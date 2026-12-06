@@ -8,6 +8,7 @@ pub mod collector;
 pub mod esxi;
 pub mod fake_apt;
 pub mod file_restore;
+pub mod flows;
 pub mod idp;
 pub mod ldap;
 pub mod promtext;
@@ -219,6 +220,7 @@ impl Env {
             backup_stores: Vec::new(),
             file_restore: None,
             hardware: None,
+            flows: None,
             known_ports: Default::default(),
         };
         // 이 노드는 지금 빌드를 돌린다.

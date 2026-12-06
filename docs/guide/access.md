@@ -81,6 +81,12 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
 - **`vm.disk`**(계획 88). 실행 중이든 꺼졌든 VM에 볼륨을 붙이고 떼기만 하는 권한(`orbivisorctl vm disk attach|detach`,
   `POST`·`DELETE /vms/{vm}/disks`) — 스펙의 다른 칸(CPU·메모리·NIC)은 `vm.config`다. `vm.config`가 있으면 이것도 된다. 볼륨 풀의
   `storage.allocate`도 필요하다. 내장 `operator`·`admin`에 있고 `viewer`에 없다. CSI 드라이버의 토큰은 `vm.config` 없이 이것만 가진다.
+- **`network.flows`**(계획 89, 32번째 권한, 기능 `flow-observe`). 흐름 관측(`/flow-watches`) 만들기·바꾸기·지우기, 기록된 흐름 읽기
+  (`GET /flows`·`/flows/live`), 보안 그룹 제안(`/flow-suggestions`) 만들기·읽기·돌려 보기 — 누가 누구와 어느 포트로 말하는지 드러내므로 내장
+  `operator`·`admin`에 있고 `viewer`에 없다. 범위의 **VM마다** 보므로 폴더 grant 사용자는 자기 폴더 VM의 흐름·관측·제안만 보고, 볼 수 없는(`system.read`가
+  없는) 상대 VM은 주소만 보인다(`peer_ref.kind: vm_hidden`). 제안 **적용·집행**은 이것만으로 안 되고 그룹 쓰기(`network.config`)와 NIC를 바꿀 VM마다
+  `vm.config`가 있어야 한다. 규칙 맞은 수(`GET /security-groups/{key}/hits`)는 그룹 읽기(`cluster.read`)다. 섞인 판에서 이 권한을 담은 역할·토큰 쓰기는
+  409 `cluster_upgrading`([흐름 관측과 보안 그룹 제안](flows.md#쓸-수-있는-때와-권한)).
 
 ## 외부 인증(LDAP)
 

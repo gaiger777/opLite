@@ -79,7 +79,7 @@ pub const TARGET_NAME: &str = "target-name";
 pub const TARGET_KIND: &str = "target-kind";
 
 /// Task 대상이 될 수 있는 종류(id가 종류를 넘어 고유하므로 처음 찾은 것이 대상이다)
-const TARGET_KINDS: [Kind; 25] = [
+const TARGET_KINDS: [Kind; 26] = [
     Kind::Vm,
     Kind::Volume,
     Kind::VolumeSnapshot,
@@ -105,6 +105,7 @@ const TARGET_KINDS: [Kind; 25] = [
     Kind::HaGroup,
     Kind::Ceph,
     Kind::Sdn,
+    Kind::FlowSuggestion,
 ];
 
 /// 요청자(id [`REQUESTED_BY`]·이름)와 대상 이름 레이블을 단다(계획 77). 레이블이라 옛 노드도 그대로 읽고, 실행기가
@@ -186,6 +187,10 @@ pub(crate) async fn create_task_with_id(
     }
     if op.needs_acme() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::ACME)?;
+    }
+    // 흐름 제안 셈 Task도 옛 노드가 풀지 못한다(계획 89-6).
+    if op.needs_flow_suggestions() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::FLOW_SUGGESTIONS)?;
     }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
@@ -819,6 +824,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::NetworkMigrate { .. } => return Some(target),
         // 인증서 하나에 주문 하나(계획 73 §11.2), 적용 묶음 하나에 적용 하나(대상 — 묶음 또는 계획)
         TaskOp::AcmeOrder { .. } | TaskOp::Apply { .. } => return Some(target),
+        // 제안 하나에 셈 하나씩 차례로(고치기가 앞 셈을 기다린다 — 계획 89-6)
+        TaskOp::FlowSuggest | TaskOp::FlowSuggestionApply => return Some(target),
         // VMware 이전 Task는 항목(`vmware-vm`)의 줄에서 차례로 — 같은 VM의 회차·정리가 겹치지 않는다(계획 72).
         TaskOp::VmwareSync { .. }
         | TaskOp::VmwareCutover
@@ -1191,6 +1198,12 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
     if task.spec.op == TaskOp::VolumeSnapshot {
         volume_snapshot::failed(ctx, task.spec.target, error).await;
     }
+    if task.spec.op == TaskOp::FlowSuggest {
+        crate::flow_suggestions::failed(&ctx.cluster, task.spec.target, error).await;
+    }
+    if task.spec.op == TaskOp::FlowSuggestionApply {
+        crate::flow_apply::failed(&ctx.cluster, task).await;
+    }
     if matches!(
         task.spec.op,
         TaskOp::VolumeCreate
@@ -1523,6 +1536,16 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::AcmeOrder { certificate, node } => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::acme::order::run(&api, *certificate, *node, task.id)).await;
+        }
+        // 흐름 제안 셈(계획 89-6): 받은 API 노드의 흐름 출처로 셈해 제안 status에 쓴다.
+        TaskOp::FlowSuggest => {
+            let api = ctx.config.api.clone().ok_or("this node runs no API")?;
+            return Box::pin(crate::flow_suggestions::compute(&api, id)).await;
+        }
+        // 흐름 제안 적용(계획 89-7): 받은 API 노드에서 요청한 주체로 그룹·NIC를 쓰고, 실패하면 되돌린다.
+        TaskOp::FlowSuggestionApply => {
+            let api = ctx.config.api.clone().ok_or("this node runs no API")?;
+            return Box::pin(crate::flow_apply::run(&api, task)).await;
         }
     };
     done.map(|()| None)

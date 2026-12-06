@@ -84,6 +84,8 @@ export const PRIVILEGES = [
   "assistant.use",
   // VM에 볼륨 붙이기·떼기만(계획 88 — 쿠버네티스 CSI). 내장 operator에 있다.
   "vm.disk",
+  // 흐름 보기·관측 켜기·제안(계획 89, VM 객체). 내장 operator에 있고 viewer에는 없다.
+  "network.flows",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -209,6 +211,7 @@ const OPERATOR: readonly Privilege[] = [
   "network.assign",
   "assistant.use",
   "vm.disk",
+  "network.flows",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */

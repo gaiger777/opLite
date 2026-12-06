@@ -364,6 +364,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/security-groups", Root(ClusterRead)),
     ("POST", "/security-groups", Root(NetworkConfig)),
     ("GET", "/security-groups/{key}", Root(ClusterRead)),
+    ("GET", "/security-groups/{key}/hits", Root(ClusterRead)),
+    ("POST", "/security-groups/-simulate", Handler),
     ("PATCH", "/security-groups/{key}", Root(NetworkConfig)),
     ("DELETE", "/security-groups/{key}", Root(NetworkConfig)),
     // HA·배치
@@ -742,6 +744,25 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volume-snapshots/{key}",
         Object(VolumeSnapshot, StorageAllocate),
     ),
+    // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
+    ("GET", "/flow-watches", List),
+    ("POST", "/flow-watches", Handler),
+    ("GET", "/flow-watches/{key}", Handler),
+    ("PATCH", "/flow-watches/{key}", Handler),
+    ("DELETE", "/flow-watches/{key}", Handler),
+    // 흐름 읽기(계획 89-5): 기록한 VM마다 `network.flows`(핸들러가 줄을 거름), 규칙 맞은 수는 그룹 읽기와 같다.
+    ("GET", "/flows", List),
+    ("GET", "/flows/live", List),
+    // 흐름 제안(계획 89-6): 관측과 같다 — 범위의 VM마다 `network.flows`(핸들러 — 못 보는 제안은 404)
+    ("GET", "/flow-suggestions", List),
+    ("POST", "/flow-suggestions", Handler),
+    ("GET", "/flow-suggestions/{key}", Handler),
+    ("PATCH", "/flow-suggestions/{key}", Handler),
+    ("DELETE", "/flow-suggestions/{key}", Handler),
+    ("POST", "/flow-suggestions/{key}/simulate", Handler),
+    ("POST", "/flow-suggestions/{key}/apply", Handler),
+    ("POST", "/flow-suggestions/{key}/enforce", Handler),
+    ("GET", "/flow-suggestions/{key}/manifest", Handler),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),

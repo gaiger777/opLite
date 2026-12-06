@@ -617,3 +617,196 @@ async fn security_groups_are_documented() {
         doc["components"]["schemas"]["Resource_SecurityGroupSpec_SecurityGroupStatus"].is_object()
     );
 }
+
+fn code(body: &Value) -> &str {
+    body["code"].as_str().unwrap_or_default()
+}
+
+/// 계획 89-1 §7.1·§7.2: 원격 그룹 규칙(있는 그룹·자기 그룹만, `remote`와 함께 못 씀), 가리켜진 그룹 지우기 409
+/// (`details.by_rule`), 기록만 모드(만들기·`PATCH`로 오가기), 단순 NIC 구성원은 `status.unresolved_members`.
+#[tokio::test]
+async fn remote_groups_and_audit_mode() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    lan_and_web(&env, &admin).await;
+    let from = |g: &str| json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": g });
+
+    let (status, body) = admin
+        .post("/security-groups", group("app", json!({})))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post(
+            "/security-groups",
+            group("db", json!({ "rules": [from("app"), from("db")] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["spec"]["rules"][0], from("app"));
+
+    // 함께 못 씀, 없는 그룹, 이름 꼴
+    let mut both = from("app");
+    both["remote"] = json!("10.0.0.0/8");
+    let (status, body) = admin
+        .post("/security-groups", group("x", json!({ "rules": [both] })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(code(&body), "remote_conflict", "{body}");
+    let (status, body) = admin
+        .post(
+            "/security-groups",
+            group("x", json!({ "rules": [from("gone")] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(code(&body), "remote_group_not_found", "{body}");
+    let (status, body) = admin
+        .patch(
+            "/security-groups/app",
+            json!({ "rules": [from("gone")] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(code(&body), "remote_group_not_found", "{body}");
+    let (status, body) = admin
+        .post(
+            "/security-groups",
+            group("x", json!({ "rules": [from("Bad!")] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 가리켜진 그룹은 지울 수 없다(자기만 가리키는 그룹은 지운다).
+    let (status, body) = admin.delete("/security-groups/app").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "security_group_in_use", "{body}");
+    assert_eq!(
+        body["details"]["by_rule"],
+        json!({ "group": "db", "rule": 1 }),
+        "{body}"
+    );
+    let (status, body) = admin
+        .patch(
+            "/security-groups/db",
+            json!({ "rules": [from("db")] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = admin
+        .post(
+            "/security-groups",
+            group("self", json!({ "rules": [from("self")] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(
+        admin.delete("/security-groups/self").await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    // 단순 NIC(lan) 구성원은 주소가 없어 원격 그룹에 들지 않는다 — 가리켜질 때만 세어 보인다.
+    let (status, body) = admin
+        .post("/vms", vm_with_groups("a", json!(["app"])))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, body) = admin.get("/security-groups/app").await;
+    assert!(body["status"].get("unresolved_members").is_none(), "{body}");
+    let (status, body) = admin
+        .patch(
+            "/security-groups/db",
+            json!({ "rules": [from("app")] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = admin.get("/security-groups/app").await;
+    assert_eq!(body["status"]["unresolved_members"], 1, "{body}");
+    let (_, list) = admin.get("/security-groups").await;
+    let app = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["name"] == "app")
+        .unwrap();
+    assert_eq!(app["status"]["unresolved_members"], 1, "{list}");
+
+    // 기록만 모드: 만들 때와 PATCH로, 집행이면 칸이 없다.
+    let (status, body) = admin
+        .post(
+            "/security-groups",
+            group("watch", json!({ "mode": "audit" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["spec"]["mode"], "audit", "{body}");
+    let (status, body) = admin
+        .patch("/security-groups/watch", json!({ "mode": "enforce" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"].get("mode").is_none(), "{body}");
+    let (status, body) = admin
+        .patch("/security-groups/watch", json!({ "mode": "audit" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["mode"], "audit", "{body}");
+    let (status, body) = admin
+        .patch("/security-groups/watch", json!({ "mode": "log" }), None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+/// 섞인 판(어느 노드가 `sg-remote-group`·`sg-audit`을 모름): 새 칸을 쓰는 만들기·바꾸기는 409 `cluster_upgrading`, 쓰지
+/// 않는 그룹은 그대로.
+#[tokio::test]
+async fn mixed_version_clusters_refuse_remote_groups_and_audit() {
+    use orbivisor_types::node::{SG_AUDIT, SG_REMOTE_GROUP};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status
+        .features
+        .retain(|f| f != SG_REMOTE_GROUP && f != SG_AUDIT);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let (s, b) = admin
+        .post("/security-groups", group("app", json!({})))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let remote =
+        json!({ "rules": [{ "direction": "in", "action": "accept", "remote_group": "app" }] });
+    for (s, b) in [
+        admin
+            .post("/security-groups", group("db", remote.clone()))
+            .await,
+        admin
+            .post("/security-groups", group("db", json!({ "mode": "audit" })))
+            .await,
+        admin
+            .patch("/security-groups/app", remote.clone(), None)
+            .await,
+        admin
+            .patch("/security-groups/app", json!({ "mode": "audit" }), None)
+            .await,
+    ] {
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        assert_eq!(code(&b), "cluster_upgrading", "{b}");
+    }
+    // 집행으로 두는 PATCH·옛 칸만 쓰는 그룹은 된다.
+    let (s, b) = admin
+        .patch(
+            "/security-groups/app",
+            json!({ "mode": "enforce", "rules": [ssh()] }),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+}

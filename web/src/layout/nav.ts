@@ -218,11 +218,16 @@ export const GROUPS: NavGroup[] = [
         ],
         folder: { to: "/inventory?kind=network", key: "nav.networkFolders" },
       },
-      one("securityGroups", "nav.menu.firewall", {
-        to: "/security-groups",
-        key: "nav.item.securityGroups",
-        kind: "security-group",
-      }),
+      // 흐름·제안(계획 89-8)은 이 항목 화면 안의 탭이다(메뉴를 늘리지 않음 — 탭은 늦게 받는 화면 조각이 그린다)
+      {
+        ...one("securityGroups", "nav.menu.firewall", {
+          to: "/security-groups",
+          key: "nav.item.securityGroups",
+          kind: "security-group",
+          keywords: "nav.firewallKeywords",
+        }),
+        match: ["/flows", "/flow-suggestions"],
+      },
       {
         id: "availability",
         key: "nav.menu.availability",

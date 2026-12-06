@@ -100,3 +100,40 @@
 # 자격 꾸러미 grant(CAPI 토큰에 바깥 네트워크 network.assign)·문서·e2e만이다. 계획 88 전체가 같은 번호 1인 까닭은 88-1~88-4의 주석대로
 # 새 칸이 비면 쓰지 않고, 새 종류·Task·칸은 기능 상수 넷(disk-ids·disk-attach·volume-snapshots·k8s-integration)이 모든 노드에 있을 때만
 # 쓰기 때문이다(막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음).
+# 계획 89-1: Rule.remote_group·SecurityGroupSpec.mode(audit)·SecurityGroupStatus.unresolved_members(응답만 — Raft에 쓰지 않음)·
+# 새 스키마 SecurityGroupMode — 새 칸은 비면(원격 그룹 없음·집행) 쓰지 않아 옛 그룹은 옛 모양 그대로이고, Rule·SecurityGroupSpec은
+# deny_unknown_fields라 앞 판이 새 칸을 풀지 못하지만 그것을 쓰는 만들기·바꾸기는 기능 상수 sg-remote-group·sg-audit이 모든 노드에
+# 있을 때만 받으므로 섞인 판에서 생기지 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 73·81·86·87·88과 같은 규칙).
+# 흐름 타입(flow.rs — LogTag·FlowKey·FlowRecord·PeerRef)은 아직 어떤 저장 자료형·API에도 쓰이지 않는다 → 같은 번호
+1 e81d2f9e61ff9ccacbe3afa589a3850bc7d4569ee02bc53d7240004de204e6d4
+# 계획 89-2: 새 종류 FlowWatch(spec.scope·until·log·note, status.nics·nodes·expired)와 권한 이름 network.flows — 앞 판은 새 종류와
+# 권한 이름을 풀지 못하지만 관측·그 권한을 담은 역할/토큰은 기능 상수 flow-observe가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지
+# 않는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 88-3과 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 4067ec5903244f6d5c3866e589a8498d4a83b2b203c241b8c3fca01d90333cf4
+# 89-1과 89-2를 합침(둘 다 같은 번호 1 — 위 두 판단 그대로, 합친 모양의 지문)
+1 4b0b524594b803e8ac452897b4161f2e1afc0075bba783b1dbf4fad13e6c7379
+# 계획 89-3: NodeStatus.flows(새 스키마 NodeFlows — 노드 흐름 수집기 상태: records_per_s·parse_errors·overloaded·last_record_ms·
+# sampled_pct) — 비면 쓰지 않아 옛 노드 상태는 옛 모양 그대로이고, 앞 판의 NodeStatus는 모르는 칸을 버린다(deny_unknown_fields 없음).
+# 수집기는 기능 상수 flow-observe가 모든 노드에 있을 때만 쓴다. 나머지(관측 체인·NFLOG·분 칸)는 노드 메모리·nftables뿐 → 같은 번호
+1 6447212a5ef5971c3ed32994c4c2fde42481a91e1ea059be423e6f92bc4e33b6
+# 계획 89-5: 경보 조건 flow_denied(AlertCondition 새 변형 — verdict·min·within_secs)는 Raft에 적히지만 만들기·바꾸기가 기능 상수
+# flow-observe가 모든 노드에 있을 때만이라 옛 노드는 읽을 일이 없다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 계획 88-3과 같은 규칙).
+# 나머지 새 스키마(FlowsResponse·FlowRow·SecurityGroupHits·RuleHits·VerdictCounts·FlowGroupBy)는 응답뿐. 흐름 보관
+# {data_dir}/flows.redb는 Raft 자료가 아닌 노드 파일로 자체 판(1)을 meta에 두고 모르는 판이면 옆으로 치운다(계획 87 노드 저장소와 같은 규칙) → 같은 번호
+1 cc8dbd712ee0aa322e2c21c52d5b01bd47c3cfab80d316518dec60a683b419d8
+# 계획 89-6: 새 종류 FlowSuggestion(spec.scope·window·group_by·egress·include_denied·edits, status.state·error·task·since·fingerprint
+# 와 셈 결과 groups·rules·fixes·warnings·stats)과 Task 종류 flow-suggest, Protocol에 순서(Ord — 직렬화 그대로) — 앞 판은 새 종류·
+# Task 종류를 풀지 못하지만 제안·셈 Task는 기능 상수 flow-suggestions가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지 않는다
+# (쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 b68fd4a00ea4398efc650c063a148fc5a1143768c080cf606165031bef81815a
+# 계획 89-5·89-6 합치기: 두 판단을 함께 — 제안 흐름 출처(SuggestSource — RecordedFlows)를 gather_flows로 잇고 피어 ReadFlows 질의·답에 날 비트(FlowQuery.days·FlowRow.days)를 더함
+# (응답·노드 메모리뿐, Raft 자료형은 그대로) → 같은 번호
+1 053f1afca3e4b3888aa92f67c4ff41b0e6d7c5a88786bc316499cb6826f2a67e
+# 계획 89-7: 제안 상태 applying·FlowSuggestionStatus.applied(빠지면 없음)·TaskOp flow-suggestion-apply를 더함. 쓰기는 기능 flow-suggestions(모든 노드)로만 —
+# 앞 판은 이 값들을 쓰지 않고 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 7385964b7d4e4c0e4b4cce1eb90f4a7c0d60b11416cbc89704c7162b8ae7a86c
+# 계획 89-9 판단(지문 그대로 — 주석만): 89-8·89-9는 저장 자료형을 바꾸지 않았다 — 웹·SDN 에이전트의 vlog/reopen·탐침 시험·문서뿐.
+# 계획 89 전체가 같은 번호 1인 까닭은 89-1~89-7의 주석대로 새 칸(Rule.remote_group·SecurityGroupSpec.mode·NodeStatus.flows·경보 flow_denied·
+# 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
+# 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
+# (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.

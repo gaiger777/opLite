@@ -10,17 +10,30 @@ export const MAX_DESCRIPTION = 200;
 /** 서버의 `MAX_NIC_SECURITY_GROUPS` */
 export const MAX_NIC_SECURITY_GROUPS = 8;
 
-/** 규칙 표의 한 행. 프로토콜이 없으면 `any`, 포트와 원격 주소가 없으면 빈 글이다. */
+/**
+ * 규칙 표의 한 행. 프로토콜이 없으면 `any`, 포트와 원격 주소가 없으면 빈 글이다. 상대가 원격 그룹(계획 89 —
+ * `remoteKind: "group"`)이면 `remoteGroup`이 그 그룹 이름이다(고르기 전에는 빈 글).
+ */
 export interface RuleRow {
   direction: Schemas["Direction"];
   action: Schemas["Action"];
   protocol: Schemas["Protocol"] | "any";
   ports: string;
   remote: string;
+  remoteKind: "address" | "group";
+  remoteGroup: string;
 }
 
 export function emptyRule(): RuleRow {
-  return { direction: "in", action: "accept", protocol: "tcp", ports: "", remote: "" };
+  return {
+    direction: "in",
+    action: "accept",
+    protocol: "tcp",
+    ports: "",
+    remote: "",
+    remoteKind: "address",
+    remoteGroup: "",
+  };
 }
 
 export function fromRule(rule: Rule): RuleRow {
@@ -30,6 +43,8 @@ export function fromRule(rule: Rule): RuleRow {
     protocol: rule.protocol ?? "any",
     ports: rule.ports ?? "",
     remote: rule.remote ?? "",
+    remoteKind: rule.remote_group ? "group" : "address",
+    remoteGroup: rule.remote_group ?? "",
   };
 }
 
@@ -47,7 +62,11 @@ export function toRule(row: RuleRow): Rule {
   if (hasPorts(row.protocol) && row.ports.trim() !== "") {
     rule.ports = row.ports.trim();
   }
-  if (row.remote.trim() !== "") {
+  if (row.remoteKind === "group") {
+    if (row.remoteGroup !== "") {
+      rule.remote_group = row.remoteGroup;
+    }
+  } else if (row.remote.trim() !== "") {
     rule.remote = row.remote.trim();
   }
   return rule;
@@ -94,6 +113,12 @@ export function validateRules(rows: RuleRow[]): Record<string, string> {
   rows.forEach((row, i) => {
     if (hasPorts(row.protocol) && row.ports.trim() !== "" && !validPorts(row.ports.trim())) {
       errors[`rules.${i}.ports`] = "securityGroups.errors.ports";
+    }
+    if (row.remoteKind === "group") {
+      if (row.remoteGroup === "") {
+        errors[`rules.${i}.remote`] = "flows.sg.errors.remoteGroup";
+      }
+      return;
     }
     const remote = row.remote.trim();
     if (remote === "") {

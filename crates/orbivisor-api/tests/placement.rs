@@ -91,6 +91,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

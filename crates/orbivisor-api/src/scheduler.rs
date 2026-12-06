@@ -1622,6 +1622,7 @@ mod tests {
             backup_stores: Vec::new(),
             file_restore: None,
             hardware: None,
+            flows: None,
         };
         n
     }

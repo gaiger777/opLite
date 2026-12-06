@@ -19,6 +19,7 @@ use orbivisor_driver::ovn::ovsdb::{
     set_value, string_set, uuid_value,
 };
 use orbivisor_types::floating_ip::FloatingIp;
+use orbivisor_types::flow_watch::{LogPolicy, NicRef};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Ipv6Mode, Network, Subnet};
 use orbivisor_types::node::Node;
@@ -29,7 +30,10 @@ use orbivisor_types::vm::{PowerState, Vm, VmPhase};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::acl::{self, AclRow, ActualAcl, ActualPortGroup, PortGroupRow};
+use super::acl::{
+    self, AclRow, ActualAcl, ActualAddressSet, ActualMeter, ActualMeterBand, ActualPortGroup,
+    AddressSetRow, MeterRow, PortGroupRow,
+};
 use super::lb::{self, ActualHealth, ActualLb, LbRow};
 use super::qos::{self, ActualQos, QosNbRow};
 use orbivisor_types::load_balancer::LoadBalancer;
@@ -110,6 +114,10 @@ pub struct NbState {
     pub port_groups: Vec<PortGroupRow>,
     /// 부하 분산의 `Load_Balancer` 행(이름 순, 계획 67 §7.2)
     pub load_balancers: Vec<LbRow>,
+    /// 원격 그룹 규칙이 가리키는 그룹의 `Address_Set`(이름 순, 계획 89 §7.1). 원격 그룹을 쓰지 않으면 비어 있다.
+    pub address_sets: Vec<AddressSetRow>,
+    /// 관측 NIC 기록 ACL의 상한 `Meter`(계획 89-4). 관측 NIC가 없으면 비어 있다.
+    pub meters: Vec<MeterRow>,
 }
 
 /// 논리 라우터 하나(Router 하나, 계획 66 §9.1)
@@ -447,7 +455,38 @@ pub fn desired_services(
     load_balancers: &[LoadBalancer],
     tag: &str,
 ) -> NbState {
+    desired_observed(
+        networks,
+        vms,
+        nodes,
+        routers,
+        floating_ips,
+        security_groups,
+        load_balancers,
+        &BTreeMap::new(),
+        tag,
+    )
+}
+
+/// [`desired_services`]에 흐름 관측(계획 89-4)을 더한 것: `observed`(NIC → 기록 정책,
+/// [`observed_nics`](orbivisor_types::flow_watch::observed_nics))의 SDN NIC는 관측 Port_Group([`acl::port_group`]의
+/// `observe`, 그룹이 없으면 [`acl::observe_only_group`])에 들고, 기록 ACL이 있으면 그 `Meter`도 바란다. 관측 NIC가 없으면
+/// [`desired_services`]와 같은 행이다.
+#[allow(clippy::too_many_arguments)]
+pub fn desired_observed(
+    networks: &[Network],
+    vms: &[Vm],
+    nodes: &[Node],
+    routers: &[Router],
+    floating_ips: &[FloatingIp],
+    security_groups: &[SecurityGroup],
+    load_balancers: &[LoadBalancer],
+    observed: &BTreeMap<NicRef, LogPolicy>,
+    tag: &str,
+) -> NbState {
     let lists: std::cell::RefCell<BTreeMap<String, PortGroupRow>> = Default::default();
+    // 목록 Port_Group의 규칙이 가리키는 원격 그룹 이름(계획 89)
+    let remote_groups: std::cell::RefCell<BTreeSet<String>> = Default::default();
     let node_ids: BTreeSet<Uuid> = nodes.iter().map(|n| n.id).collect();
     let sdn: BTreeMap<&str, &Network> = networks
         .iter()
@@ -530,197 +569,220 @@ pub fn desired_services(
     for names in router_lbs.values_mut() {
         names.sort();
     }
-    let mut switches: Vec<SwitchRow> =
-        sdn.values()
-            .map(|n| {
-                let mut external_ids = BTreeMap::from([
+    let mut switches: Vec<SwitchRow> = sdn
+        .values()
+        .map(|n| {
+            let mut external_ids = BTreeMap::from([
+                (CLUSTER_KEY.to_string(), tag.to_string()),
+                (ID_KEY.to_string(), n.id.to_string()),
+                (NAME_KEY.to_string(), n.name.clone()),
+            ]);
+            if let Some(folder) = n.spec.folder {
+                external_ids.insert(FOLDER_KEY.into(), folder.to_string());
+            }
+            let dhcp_ids = |s: &Subnet| {
+                BTreeMap::from([
                     (CLUSTER_KEY.to_string(), tag.to_string()),
                     (ID_KEY.to_string(), n.id.to_string()),
-                    (NAME_KEY.to_string(), n.name.clone()),
-                ]);
-                if let Some(folder) = n.spec.folder {
-                    external_ids.insert(FOLDER_KEY.into(), folder.to_string());
-                }
-                let dhcp_ids = |s: &Subnet| {
-                    BTreeMap::from([
-                        (CLUSTER_KEY.to_string(), tag.to_string()),
-                        (ID_KEY.to_string(), n.id.to_string()),
-                        (SUBNET_KEY.to_string(), s.cidr.to_string()),
-                    ])
-                };
-                let routed = owner.contains_key(n.name.as_str()) || n.spec.is_provider();
-                let mut dhcp: Vec<DhcpRow> = n
-                    .spec
-                    .subnets
-                    .iter()
-                    .filter(|s| s.is_ipv4() && n.spec.subnet_dhcp(s))
-                    .map(|s| DhcpRow {
-                        cidr: s.cidr.to_string(),
-                        options: dhcp_options(n, s, routed),
-                        external_ids: dhcp_ids(s),
-                    })
-                    .collect();
-                dhcp.extend(n.spec.subnets.iter().filter_map(|s| {
-                    Some(DhcpRow {
-                        cidr: s.cidr.to_string(),
-                        options: dhcpv6_options(n, s, dhcpv6_mode(s)?),
-                        external_ids: dhcp_ids(s),
-                    })
-                }));
-                let mut ports: Vec<PortRow> =
-                    vms.iter()
-                        .filter(|v| !v.spec.template)
-                        .flat_map(|v| {
-                            v.spec
-                                .nics
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, nic)| nic.network == n.name)
-                                .filter_map(move |(i, nic)| Some((v, i, nic, nic.mac?)))
+                    (SUBNET_KEY.to_string(), s.cidr.to_string()),
+                ])
+            };
+            let routed = owner.contains_key(n.name.as_str()) || n.spec.is_provider();
+            let mut dhcp: Vec<DhcpRow> = n
+                .spec
+                .subnets
+                .iter()
+                .filter(|s| s.is_ipv4() && n.spec.subnet_dhcp(s))
+                .map(|s| DhcpRow {
+                    cidr: s.cidr.to_string(),
+                    options: dhcp_options(n, s, routed),
+                    external_ids: dhcp_ids(s),
+                })
+                .collect();
+            dhcp.extend(n.spec.subnets.iter().filter_map(|s| {
+                Some(DhcpRow {
+                    cidr: s.cidr.to_string(),
+                    options: dhcpv6_options(n, s, dhcpv6_mode(s)?),
+                    external_ids: dhcp_ids(s),
+                })
+            }));
+            let mut ports: Vec<PortRow> = vms
+                .iter()
+                .filter(|v| !v.spec.template)
+                .flat_map(|v| {
+                    v.spec
+                        .nics
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, nic)| nic.network == n.name)
+                        .filter_map(move |(i, nic)| Some((v, i, nic, nic.mac?)))
+                })
+                .map(|(v, i, nic, mac)| {
+                    let mut ips = nic.ips.clone();
+                    ips.sort_by_key(|ip| !ip.is_ipv4());
+                    let address = std::iter::once(mac.to_string())
+                        .chain(ips.iter().map(ToString::to_string))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let dhcpv4 = ips
+                        .iter()
+                        .filter(|ip| ip.is_ipv4())
+                        .find_map(|ip| ipam::nic_subnet(&n.spec, *ip))
+                        .filter(|s| n.spec.subnet_dhcp(s))
+                        .map(|s| s.cidr.to_string());
+                    let dhcpv6 = ips
+                        .iter()
+                        .filter(|ip| !ip.is_ipv4())
+                        .find_map(|ip| ipam::nic_subnet(&n.spec, *ip))
+                        .filter(|s| dhcpv6_mode(s).is_some())
+                        .map(|s| s.cidr.to_string());
+                    let mut options = BTreeMap::new();
+                    let (requested, activation) = chassis(v, &node_ids);
+                    if let Some(c) = requested {
+                        options.insert(REQUESTED_CHASSIS.to_string(), c);
+                    }
+                    if let Some(a) = activation {
+                        options.insert(ACTIVATION_STRATEGY.to_string(), a.to_string());
+                    }
+                    // 서브넷이 있는 네트워크에서 주소가 없는 NIC(서브넷을 나중에 더함, 다 쓰인 서브넷의 템플릿 되돌리기,
+                    // 복원 실패)는 끈다: MAC만인 포트 보안은 어느 IP든 보내게 둔다(리뷰 1 I-4). `network ips --fill`이나
+                    // VM 편집으로 주소를 받으면 켠다. 서브넷이 없는 네트워크는 L2만이라 MAC만이 뜻한 것이다.
+                    let enabled = !ips.is_empty() || n.spec.subnets.is_empty();
+                    // 관측 NIC(계획 89-4)
+                    let observe = observed
+                        .get(&NicRef {
+                            vm: v.id,
+                            index: i as u32,
                         })
-                        .map(|(v, i, nic, mac)| {
-                            let mut ips = nic.ips.clone();
-                            ips.sort_by_key(|ip| !ip.is_ipv4());
-                            let address = std::iter::once(mac.to_string())
-                                .chain(ips.iter().map(ToString::to_string))
-                                .collect::<Vec<_>>()
-                                .join(" ");
-                            let dhcpv4 = ips
-                                .iter()
-                                .filter(|ip| ip.is_ipv4())
-                                .find_map(|ip| ipam::nic_subnet(&n.spec, *ip))
-                                .filter(|s| n.spec.subnet_dhcp(s))
-                                .map(|s| s.cidr.to_string());
-                            let dhcpv6 = ips
-                                .iter()
-                                .filter(|ip| !ip.is_ipv4())
-                                .find_map(|ip| ipam::nic_subnet(&n.spec, *ip))
-                                .filter(|s| dhcpv6_mode(s).is_some())
-                                .map(|s| s.cidr.to_string());
-                            let mut options = BTreeMap::new();
-                            let (requested, activation) = chassis(v, &node_ids);
-                            if let Some(c) = requested {
-                                options.insert(REQUESTED_CHASSIS.to_string(), c);
-                            }
-                            if let Some(a) = activation {
-                                options.insert(ACTIVATION_STRATEGY.to_string(), a.to_string());
-                            }
-                            // 서브넷이 있는 네트워크에서 주소가 없는 NIC(서브넷을 나중에 더함, 다 쓰인 서브넷의 템플릿 되돌리기,
-                            // 복원 실패)는 끈다: MAC만인 포트 보안은 어느 IP든 보내게 둔다(리뷰 1 I-4). `network ips --fill`이나
-                            // VM 편집으로 주소를 받으면 켠다. 서브넷이 없는 네트워크는 L2만이라 MAC만이 뜻한 것이다.
-                            let enabled = !ips.is_empty() || n.spec.subnets.is_empty();
-                            // 보안 그룹을 건 NIC: 그룹 목록의 Port_Group(같은 목록의 NIC는 하나를 함께 쓴다, §11.1)
-                            let port_group = (!nic.security_groups.is_empty()).then(|| {
-                                let policy = nic_policy(&nic.security_groups, security_groups);
-                                let key = policy.key();
-                                let name = acl::port_group_name(tag, &key);
-                                lists.borrow_mut().entry(name.clone()).or_insert_with(|| {
-                                    acl::port_group(tag, &policy, security_groups)
-                                });
-                                name
-                            });
-                            PortRow {
-                                name: port_name(v.id, mac),
-                                kind: String::new(),
-                                addresses: vec![address.clone()],
-                                port_security: vec![address],
-                                dhcpv4,
-                                dhcpv6,
-                                enabled: Some(enabled),
-                                tag: None,
-                                options,
-                                external_ids: BTreeMap::from([
-                                    (CLUSTER_KEY.to_string(), tag.to_string()),
-                                    (VM_KEY.to_string(), v.id.to_string()),
-                                    (NIC_KEY.to_string(), i.to_string()),
-                                ]),
-                                port_group,
-                            }
-                        })
-                        .collect();
-                // 공급자 네트워크: 노드 physnet(OVS 브리지 매핑)으로 나가는 localnet 포트(계획 66 §8)
-                if let Some(p) = n.spec.provider() {
-                    ports.push(PortRow {
-                        name: localnet_port_name(n.id),
-                        kind: "localnet".into(),
-                        addresses: vec!["unknown".into()],
-                        port_security: Vec::new(),
-                        dhcpv4: None,
-                        dhcpv6: None,
-                        enabled: None,
-                        tag: p.vlan,
-                        options: BTreeMap::from([("network_name".to_string(), p.physnet.clone())]),
+                        .copied()
+                        .filter(|l| l.allowed || l.denied);
+                    // 보안 그룹을 건 NIC: 그룹 목록의 Port_Group(같은 목록의 NIC는 하나를 함께 쓴다, §11.1). 관측 NIC는
+                    // 같은 목록이라도 기록 정책마다 따로 된 것.
+                    let port_group = if !nic.security_groups.is_empty() {
+                        let policy = nic_policy(&nic.security_groups, security_groups);
+                        let key = match observe {
+                            None => policy.key(),
+                            Some(log) => acl::observed_key(&policy.key(), log),
+                        };
+                        let name = acl::port_group_name(tag, &key);
+                        lists.borrow_mut().entry(name.clone()).or_insert_with(|| {
+                            remote_groups
+                                .borrow_mut()
+                                .extend(policy.remote_groups().into_iter().map(String::from));
+                            acl::port_group(tag, &policy, security_groups, observe)
+                        });
+                        Some(name)
+                    } else if let Some(row) =
+                        observe.and_then(|log| acl::observe_only_group(tag, log))
+                    {
+                        let name = row.name.clone();
+                        lists.borrow_mut().entry(name.clone()).or_insert(row);
+                        Some(name)
+                    } else {
+                        None
+                    };
+                    PortRow {
+                        name: port_name(v.id, mac),
+                        kind: String::new(),
+                        addresses: vec![address.clone()],
+                        port_security: vec![address],
+                        dhcpv4,
+                        dhcpv6,
+                        enabled: Some(enabled),
+                        tag: None,
+                        options,
                         external_ids: BTreeMap::from([
                             (CLUSTER_KEY.to_string(), tag.to_string()),
-                            (ID_KEY.to_string(), n.id.to_string()),
+                            (VM_KEY.to_string(), v.id.to_string()),
+                            (NIC_KEY.to_string(), i.to_string()),
                         ]),
-                        port_group: None,
-                    });
-                }
-                // 라우터 인터페이스: 라우터 포트의 짝
-                if let Some(r) = owner.get(n.name.as_str()) {
+                        port_group,
+                    }
+                })
+                .collect();
+            // 공급자 네트워크: 노드 physnet(OVS 브리지 매핑)으로 나가는 localnet 포트(계획 66 §8)
+            if let Some(p) = n.spec.provider() {
+                ports.push(PortRow {
+                    name: localnet_port_name(n.id),
+                    kind: "localnet".into(),
+                    addresses: vec!["unknown".into()],
+                    port_security: Vec::new(),
+                    dhcpv4: None,
+                    dhcpv6: None,
+                    enabled: None,
+                    tag: p.vlan,
+                    options: BTreeMap::from([("network_name".to_string(), p.physnet.clone())]),
+                    external_ids: BTreeMap::from([
+                        (CLUSTER_KEY.to_string(), tag.to_string()),
+                        (ID_KEY.to_string(), n.id.to_string()),
+                    ]),
+                    port_group: None,
+                });
+            }
+            // 라우터 인터페이스: 라우터 포트의 짝
+            if let Some(r) = owner.get(n.name.as_str()) {
+                ports.push(router_switch_port(
+                    router_switch_port_name(n.id),
+                    router_port_name(n.id),
+                    *r,
+                    false,
+                    tag,
+                ));
+            }
+            // 이 공급자 네트워크로 나가는 라우터의 게이트웨이 포트 짝(게이트웨이가 있을 때만 — 없으면 물리 망에 라우터를 보이지
+            // 않는다). `nat-addresses=router`: 게이트웨이 chassis와 분산 유동 IP의 chassis가 GARP를 보낸다.
+            for plan in &plans {
+                if plan
+                    .external
+                    .as_ref()
+                    .is_some_and(|e| e.network.id == n.id && e.enabled())
+                {
+                    let r = plan.router.id;
                     ports.push(router_switch_port(
-                        router_switch_port_name(n.id),
-                        router_port_name(n.id),
-                        *r,
-                        false,
+                        gateway_switch_port_name(r),
+                        gateway_port_name(r),
+                        r,
+                        true,
                         tag,
                     ));
                 }
-                // 이 공급자 네트워크로 나가는 라우터의 게이트웨이 포트 짝(게이트웨이가 있을 때만 — 없으면 물리 망에 라우터를 보이지
-                // 않는다). `nat-addresses=router`: 게이트웨이 chassis와 분산 유동 IP의 chassis가 GARP를 보낸다.
-                for plan in &plans {
-                    if plan
-                        .external
-                        .as_ref()
-                        .is_some_and(|e| e.network.id == n.id && e.enabled())
-                    {
-                        let r = plan.router.id;
-                        ports.push(router_switch_port(
-                            gateway_switch_port_name(r),
-                            gateway_port_name(r),
-                            r,
-                            true,
-                            tag,
-                        ));
-                    }
-                }
-                ports.sort_by(|a, b| a.name.cmp(&b.name));
-                // SDN NIC의 QoS(계획 67 §8.1)
-                let mut qos_rows: Vec<QosNbRow> = vms
-                    .iter()
-                    .filter(|v| !v.spec.template)
-                    .flat_map(|v| {
-                        v.spec
-                            .nics
-                            .iter()
-                            .filter(|nic| nic.network == n.name)
-                            .filter_map(move |nic| {
-                                Some(qos::rows(
-                                    &port_name(v.id, nic.mac?),
-                                    nic.qos.as_ref()?,
-                                    tag,
-                                ))
-                            })
-                    })
-                    .flatten()
-                    .collect();
-                qos_rows.sort();
-                SwitchRow {
-                    network: n.id,
-                    name: switch_name(n.id),
-                    external_ids,
-                    ports,
-                    dhcp,
-                    load_balancers: owner
-                        .get(n.name.as_str())
-                        .and_then(|r| router_lbs.get(r))
-                        .cloned()
-                        .unwrap_or_default(),
-                    qos: qos_rows,
-                }
-            })
-            .collect();
+            }
+            ports.sort_by(|a, b| a.name.cmp(&b.name));
+            // SDN NIC의 QoS(계획 67 §8.1)
+            let mut qos_rows: Vec<QosNbRow> = vms
+                .iter()
+                .filter(|v| !v.spec.template)
+                .flat_map(|v| {
+                    v.spec
+                        .nics
+                        .iter()
+                        .filter(|nic| nic.network == n.name)
+                        .filter_map(move |nic| {
+                            Some(qos::rows(
+                                &port_name(v.id, nic.mac?),
+                                nic.qos.as_ref()?,
+                                tag,
+                            ))
+                        })
+                })
+                .flatten()
+                .collect();
+            qos_rows.sort();
+            SwitchRow {
+                network: n.id,
+                name: switch_name(n.id),
+                external_ids,
+                ports,
+                dhcp,
+                load_balancers: owner
+                    .get(n.name.as_str())
+                    .and_then(|r| router_lbs.get(r))
+                    .cloned()
+                    .unwrap_or_default(),
+                qos: qos_rows,
+            }
+        })
+        .collect();
     switches.sort_by_key(|s| s.network);
 
     let by_id: BTreeMap<Uuid, &Node> = nodes.iter().map(|n| (n.id, n)).collect();
@@ -734,11 +796,26 @@ pub fn desired_services(
             row
         })
         .collect();
+    let remote_groups = remote_groups.into_inner();
+    let address_sets = if remote_groups.is_empty() {
+        Vec::new()
+    } else {
+        acl::address_sets(
+            tag,
+            &remote_groups,
+            security_groups,
+            &orbivisor_types::security_group::group_members(vms, networks),
+        )
+    };
+    let port_groups: Vec<PortGroupRow> = lists.into_inner().into_values().collect();
+    let meters = acl::meter_rows(tag, &port_groups);
     NbState {
         switches,
         routers,
-        port_groups: lists.into_inner().into_values().collect(),
+        port_groups,
         load_balancers: lb_rows,
+        address_sets,
+        meters,
     }
 }
 
@@ -1109,10 +1186,15 @@ pub struct NbActual {
     pub load_balancers: Vec<ActualLb>,
     pub health_checks: Vec<ActualHealth>,
     pub qos: Vec<ActualQos>,
+    /// 계획 89: 우리 `Address_Set`(원격 그룹)
+    pub address_sets: Vec<ActualAddressSet>,
+    /// 계획 89-4: 우리 `Meter`·`Meter_Band`(기록 상한)
+    pub meters: Vec<ActualMeter>,
+    pub meter_bands: Vec<ActualMeterBand>,
 }
 
 /// 우리 행을 읽는 연산들(한 트랜잭션): 스위치·포트·DHCP(태그 조건)와 `NB_Global`, 라우터·라우터 포트·경로·NAT·HA 그룹·
-/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS(태그 조건)
+/// HA chassis, Port_Group·ACL, 부하 분산·건강 검사·QoS, 원격 그룹 Address_Set, 기록 Meter·Meter_Band(태그 조건)
 pub fn read_ops(tag: &str) -> Vec<Value> {
     let ours = || {
         vec![cond(
@@ -1152,7 +1234,8 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
         json!({"op": "select", "table": "Port_Group", "where": ours(),
                "columns": ["_uuid", "name", "ports", "acls", "external_ids"]}),
         json!({"op": "select", "table": "ACL", "where": ours(),
-               "columns": ["_uuid", "priority", "direction", "match", "action", "external_ids"]}),
+               "columns": ["_uuid", "priority", "direction", "match", "action", "external_ids", "log",
+                           "name", "meter"]}),
         json!({"op": "select", "table": "Load_Balancer", "where": ours(),
                "columns": ["_uuid", "name", "protocol", "vips", "ip_port_mappings", "options", "external_ids",
                            "health_check"]}),
@@ -1160,6 +1243,12 @@ pub fn read_ops(tag: &str) -> Vec<Value> {
                "columns": ["_uuid", "vip", "options", "external_ids"]}),
         json!({"op": "select", "table": "QoS", "where": ours(),
                "columns": ["_uuid", "priority", "direction", "match", "action", "bandwidth", "external_ids"]}),
+        json!({"op": "select", "table": "Address_Set", "where": ours(),
+               "columns": ["_uuid", "name", "addresses", "external_ids"]}),
+        json!({"op": "select", "table": "Meter", "where": ours(),
+               "columns": ["_uuid", "name", "unit", "fair", "bands", "external_ids"]}),
+        json!({"op": "select", "table": "Meter_Band", "where": ours(),
+               "columns": ["_uuid", "action", "rate", "burst_size"]}),
     ]
 }
 
@@ -1362,6 +1451,14 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
                 matches: text(r, "match"),
                 action: text(r, "action"),
                 external_ids: parse_map(&r["external_ids"]),
+                // 기록이 켜진 ACL만 이름을 본다(계획 89). 옛 읽기 결과(칸 없음)는 기록 없음.
+                log: r.get("log").and_then(parse_bool).filter(|l| *l).map(|_| {
+                    r.get("name")
+                        .map(parse_strings)
+                        .and_then(|v| v.into_iter().next())
+                        .unwrap_or_default()
+                }),
+                meter: opt_text(r, "meter"),
             },
         })
         .collect();
@@ -1404,7 +1501,39 @@ pub fn parse_actual(results: &[Value]) -> NbActual {
             },
         })
         .collect();
+    let address_sets = at(15)
+        .iter()
+        .map(|r| ActualAddressSet {
+            uuid: uuid_of(r),
+            name: text(r, "name"),
+            addresses: sorted(parse_strings(&r["addresses"])),
+            external_ids: parse_map(&r["external_ids"]),
+        })
+        .collect();
+    let meters = at(16)
+        .iter()
+        .map(|r| ActualMeter {
+            uuid: uuid_of(r),
+            name: text(r, "name"),
+            unit: text(r, "unit"),
+            fair: r.get("fair").and_then(parse_bool),
+            bands: sorted(parse_uuids(&r["bands"])),
+            external_ids: parse_map(&r["external_ids"]),
+        })
+        .collect();
+    let meter_bands = at(17)
+        .iter()
+        .map(|r| ActualMeterBand {
+            uuid: uuid_of(r),
+            action: text(r, "action"),
+            rate: parse_int(&r["rate"]).unwrap_or(0),
+            burst: parse_int(&r["burst_size"]).unwrap_or(0),
+        })
+        .collect();
     NbActual {
+        address_sets,
+        meters,
+        meter_bands,
         switches,
         ports,
         dhcp,
@@ -1537,10 +1666,37 @@ pub fn plan(want: &NbState, have: &NbActual) -> Vec<Batch> {
         .iter()
         .map(|s| s.network.to_string())
         .collect();
+    // 원격 그룹 주소 집합(계획 89 — Port_Group 묶음보다 먼저: 그 ACL이 이름으로 가리킨다)
+    let sets = acl::plan_address_sets(&want.address_sets, &have.address_sets);
+    if !sets.is_empty() {
+        out.push(Batch {
+            key: "Address_Set".into(),
+            ops: sets,
+        });
+    }
+    // 기록 상한 미터(계획 89-4 — Port_Group 묶음보다 먼저: 그 ACL이 이름으로 가리킨다)
+    let meters = acl::plan_meters(&want.meters, &have.meters, &have.meter_bands);
+    if !meters.is_empty() {
+        out.push(Batch {
+            key: "Meter".into(),
+            ops: meters,
+        });
+    }
     let pg_index = acl::PortGroupIndex::new(&have.port_groups, &have.acls);
     // 목록 Port_Group마다 한 묶음(네트워크 묶음보다 먼저 — §11.3: 포트를 넣는 네트워크 묶음은 Port_Group이 있어야 간다)
     for (n, pg) in want.port_groups.iter().enumerate() {
-        let ops = acl::plan_port_group(n, pg, &pg_index);
+        let mut ops = acl::plan_port_group(n, pg, &pg_index);
+        // 기록 ACL은 그 미터가 있어야 간다(미터 묶음이 실패했으면 이 묶음도 실패 — 상한 없는 기록을 두지 않고, 포트는
+        // 옛 Port_Group에 남는다)
+        if !ops.is_empty()
+            && let Some(meter) = pg.acls.iter().find_map(|a| a.meter.as_deref())
+        {
+            ops.insert(
+                0,
+                json!({"op": "wait", "table": "Meter", "where": [cond("name", "==", json!(meter))],
+                    "columns": ["name"], "until": "==", "rows": [{"name": meter}], "timeout": 0}),
+            );
+        }
         if !ops.is_empty() {
             out.push(Batch {
                 key: pg.name.clone(),
@@ -1812,6 +1968,22 @@ pub fn plan(want: &NbState, have: &NbActual) -> Vec<Batch> {
                 ops: vec![op],
             });
         }
+    }
+    // 바라지 않는 원격 그룹 주소 집합(Port_Group 묶음 뒤 — 가리키던 ACL이 먼저 바뀐다)
+    let stale_sets = acl::delete_address_sets(&want.address_sets, &have.address_sets, &have.acls);
+    if !stale_sets.is_empty() {
+        out.push(Batch {
+            key: "Address_Set".into(),
+            ops: stale_sets,
+        });
+    }
+    // 바라지 않는 기록 미터(Port_Group 묶음 뒤, 읽은 ACL이 아직 가리키면 다음 차례에)
+    let stale_meters = acl::delete_meters(&want.meters, &have.meters, &have.acls);
+    if !stale_meters.is_empty() {
+        out.push(Batch {
+            key: "Meter".into(),
+            ops: stale_meters,
+        });
     }
     let stale_dhcp: Vec<Value> = have
         .dhcp

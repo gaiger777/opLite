@@ -42,6 +42,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { FLOW_OBSERVE, useClusterFeature } from "@/flows/feature";
+import { useFlowStrings } from "@/flows/strings";
 import { kindName } from "@/rules/describe";
 import { ExprError, parseRule } from "@/rules/expr";
 import { TemplateMenu, templateTree, useHardwareReady } from "@/rules/TemplateMenu";
@@ -199,6 +201,12 @@ export function RuleSheet({
   const leaderEvent = LEADER_EVENTS.includes(form.kind);
   // 용량 조건(계획 81)도 트리에 넣지 못한다(서버 400 — 리더가 따로 정한 때에 본다).
   const capacity = isCapacity(form.kind);
+  // 막힌 연결(계획 89-8)도 트리에 넣지 못한다(서버 400 — 노드 분 칸에만 있어 리더가 못 봄). 고르기는 모든 노드가 흐름 관측을
+  // 알 때만(이미 그 조건인 규칙은 늘), 문구는 늦게 받는 묶음(`flows.alert`).
+  const flow = form.kind === "flow_denied";
+  const flowFeature = useClusterFeature(FLOW_OBSERVE);
+  const flowStrings = useFlowStrings(flowFeature === "yes" || flow);
+  const flowOption = flowStrings && (flowFeature === "yes" || flow);
   const addHint = !nodes.isSuccess
     ? null
     : oldNodes.length > 0
@@ -207,7 +215,9 @@ export function RuleSheet({
         ? t("alerts.rules.builderEvent")
         : capacity
           ? t("alerts.rules.builderCapacity")
-          : t("alerts.rules.addConditionHint");
+          : flow && flowStrings
+            ? t("flows.alert.builder")
+            : t("alerts.rules.addConditionHint");
 
   /** 간단 모드의 조건 하나를 첫 블록으로 두고 새 조건을 더해 빌더를 편다. */
   function startBuilder() {
@@ -496,10 +506,14 @@ export function RuleSheet({
               >
                 {CONDITION_KINDS.filter(
                   (kind) =>
-                    !isSdn(kind) && !isBackupStore(kind) && !isDr(kind) && !isCapacity(kind),
+                    !isSdn(kind) &&
+                    !isBackupStore(kind) &&
+                    !isDr(kind) &&
+                    !isCapacity(kind) &&
+                    (kind !== "flow_denied" || flowOption),
                 ).map((kind) => (
                   <NativeSelectOption key={kind} value={kind}>
-                    {t(`alerts.kind.${kind}`)}
+                    {t(kind === "flow_denied" ? "flows.alert.kind" : `alerts.kind.${kind}`)}
                   </NativeSelectOption>
                 ))}
                 {/* SDN 묶음(계획 67 §11) */}
@@ -658,6 +672,64 @@ export function RuleSheet({
           )}
         </Field>
       )}
+      {flow && flowStrings && (
+        <>
+          <Field
+            id="rule-flow-verdict"
+            label={t("flows.alert.verdict")}
+            help={t("flows.alert.verdictHint")}
+          >
+            {(a11y) => (
+              <NativeSelect
+                id="rule-flow-verdict"
+                className="w-full"
+                value={form.flowVerdict}
+                onChange={(e) => change({ flowVerdict: e.target.value as RuleForm["flowVerdict"] })}
+                {...a11y}
+              >
+                <NativeSelectOption value="deny">{t("flows.verdict.deny")}</NativeSelectOption>
+                <NativeSelectOption value="would_deny">
+                  {t("flows.verdict.would_deny")}
+                </NativeSelectOption>
+              </NativeSelect>
+            )}
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field
+              id="rule-flow-min"
+              label={t("flows.alert.min")}
+              error={errors.flowMin}
+              help={t("flows.alert.minHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="rule-flow-min"
+                  inputMode="numeric"
+                  value={form.flowMin}
+                  onChange={(e) => change({ flowMin: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+            <Field
+              id="rule-flow-within"
+              label={t("flows.alert.within")}
+              error={errors.flowWithin}
+              help={t("flows.alert.withinHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="rule-flow-within"
+                  inputMode="numeric"
+                  value={form.flowWithin}
+                  onChange={(e) => change({ flowWithin: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          </div>
+        </>
+      )}
       {form.kind === "overcommit_exceeded" && (
         <Field
           id="rule-oc-resource"
@@ -735,7 +807,7 @@ export function RuleSheet({
             type="button"
             variant="outline"
             size="sm"
-            disabled={!treeReady || leaderEvent || capacity}
+            disabled={!treeReady || leaderEvent || capacity || flow}
             onClick={startBuilder}
           >
             <Plus />

@@ -2441,6 +2441,213 @@ export interface paths {
         patch: operations["patch_floating_ip"];
         trace?: never;
     };
+    "/flow-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 흐름 제안(범위의 VM마다 `network.flows`가 있는 것) */
+        get: operations["list_flow_suggestions"];
+        put?: never;
+        /**
+         * 흐름 제안을 만들고 셈 Task(`flow-suggest`, 대상은 제안)를 돌려준다(202). 범위의 VM마다 `network.flows`가 있어야 하고,
+         *     범위에 기간 동안 관측된 NIC가 없으면 409 `flows_not_observed`, 열린 제안이 16개(닫힌 것까지 64개)면 409
+         *     `flow_suggestion_limit`. 모든 노드가 `flow-suggestions`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_flow_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-suggestions/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_flow_suggestion"];
+        put?: never;
+        post?: never;
+        /** 제안을 버린다: 처음에는 `dismissed`(30일 뒤 리더가 지움 — 누가 무엇을 버렸는지 남김), 이미 버렸거나 실패한 제안은 지운다. */
+        delete: operations["delete_flow_suggestion"];
+        options?: never;
+        head?: never;
+        /**
+         * 고친 것을 바꾸거나 그대로 다시 셈한다(202, 새 셈 Task). 셈 중이면 409 `suggestion_busy`, 적용했거나 버린 제안은 409
+         *     `suggestion_closed`. 같은 입력은 같은 답이다(묶음 이름·규칙 열쇠가 같으면 고친 것을 이어받음).
+         */
+        patch: operations["patch_flow_suggestion"];
+        trace?: never;
+    };
+    "/flow-suggestions/{key}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 제안을 적용한다(202, Task `flow-suggestion-apply`, 대상은 제안). 제안이 `ready`여야 하고(`stale`은 409
+         *     `suggestion_stale` — 다시 셈), 그룹 쓰기(`network.config`)와 NIC를 바꾸는 VM마다 `vm.config`가 있어야 한다(403).
+         *     기록만은 `sg-audit`, 원격 그룹 규칙은 `sg-remote-group`, 모두 `flow-suggestions`를 모든 노드가 알아야 한다(409
+         *     `cluster_upgrading`). Task가 도는 동안 제안은 `applying`이고, 끝나면 `applied`(기록만)·`enforced`, 실패하면 되돌리고 `ready`.
+         */
+        post: operations["apply_flow_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-suggestions/{key}/enforce": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 적용한 그룹(기록만)을 집행으로 올린다(§9.3 — 사람이 부른다). 제안이 `applied`여야 하고(이미 `enforced`면 그대로 200),
+         *     그 그룹을 바꾸기(`network.config`)와 적용한 VM마다 `vm.config`가 있어야 한다. 그 사이 지운 그룹은 건너뛴다. 답은 바뀐 제안.
+         */
+        post: operations["enforce_flow_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-suggestions/{key}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 제안을 선언형 문서로 낸다(GitOps·Terraform에서 손으로 옮김). 준비된 제안은 고른 것 없이 모든 묶음·고치기를(`mode`의 모드로),
+         *     적용한 제안은 적용한 그룹과 고친 그룹의 지금 스펙과 NIC를 낸다. 셈한 뒤 고칠 그룹이 바뀌었으면 409 `suggestion_stale`.
+         */
+        get: operations["flow_suggestion_manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-suggestions/{key}/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 제안(고른 묶음·고치기 — 새 그룹은 집행으로 셈한다: "집행하면 막힐 것")을 기록된 흐름에 돌려 본다(§9.1). 볼 수 있는
+         *     제안(범위 VM마다 `network.flows`)이고 준비(`ready`·`stale`)여야 한다. 셈한 뒤 고칠 그룹의 규칙이 바뀌었으면 409
+         *     `suggestion_stale`, 고른 묶음이 고르지 않은 새 그룹을 원격 그룹으로 가리키면 400 `remote_group_unselected`.
+         */
+        post: operations["simulate_flow_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 흐름 관측(범위의 VM마다 `network.flows`가 있는 것) */
+        get: operations["list_flow_watches"];
+        put?: never;
+        /**
+         * 흐름 관측을 만든다. 범위는 칸 하나(`vms`·`folder`·`network`·`security_group`·`labels`)이고 늘 다시 셈한다(폴더에 새로
+         *     든 VM도). 범위의 VM마다 `network.flows`가 있어야 하고, 끝나지 않은 관측이 64개거나 덮는 NIC가 5,000을 넘거나 7일 남겨 두는
+         *     끝난 관측까지 256개면 409 `flow_watch_limit`. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_flow_watch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow-watches/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_flow_watch"];
+        put?: never;
+        post?: never;
+        /** 관측을 지운다(그 NIC는 다음 맞춤에서 기록을 멈춘다). 이미 남긴 흐름 기록은 보존 기간대로 남는다. */
+        delete: operations["delete_flow_watch"];
+        options?: never;
+        head?: never;
+        /**
+         * 끝 시각을 늘리거나(줄이기도 된다) 메모를 바꾼다. `If-Match`가 없으면 읽은 revision에 쓰고 그 사이 바뀌었으면 다시
+         *     읽어 바꾼다.
+         */
+        patch: operations["patch_flow_watch"];
+        trace?: never;
+    };
+    "/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 흐름 표: 범위의 VM이 기록한 새 연결을 시간 칸(UTC 정시) 단위 기간으로 합쳐 묶기대로 접는다(수가 큰 것부터). 흐름 줄은 기록한 VM의
+         *     `network.flows`가 있는 것만, 볼 수 없는 상대 VM은 `vm_hidden`. 모든 노드에 묻고 답하지 않은 노드는 `incomplete_nodes`. 모든
+         *     노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        get: operations["list_flows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flows/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** "지금" 흐름: 노드 메모리의 분 칸(최근 `minutes`분, 기본 60)을 분 단위로. 범위·거르기·권한은 `GET /flows`와 같다(`from`·`to`는 쓰지 않음). */
+        get: operations["live_flows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/folders": {
         parameters: {
             query?: never;
@@ -4459,6 +4666,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/security-groups/-simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장하기 전에 그룹·NIC 바뀜을 기록된 흐름에 돌려 본다(아무것도 바꾸지 않음): 바뀜이 닿는 NIC의 기간 흐름 가운데 막힐
+         *     것(`would_block`)과 풀릴 것(`newly_allowed`)을 그룹마다. 보는 사람이 `network.flows`를 가진 VM의 관측된 NIC 흐름만 셈하고
+         *     나머지 NIC는 `unobserved`(모름). 어디엔가 `network.flows`가 있어야 하고(403), 모든 노드가 `flow-observe`를 알아야 한다(409).
+         */
+        post: operations["simulate_security_groups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/security-groups/{key}": {
         parameters: {
             query?: never;
@@ -4469,7 +4697,10 @@ export interface paths {
         get: operations["get_security_group"];
         put?: never;
         post?: never;
-        /** VM의 NIC가 쓰고 있으면 409 `security_group_in_use` */
+        /**
+         * VM의 NIC가 쓰고 있거나 다른 그룹의 규칙이 원격 그룹으로 가리키면(계획 89 — `details.by_rule`) 409
+         *     `security_group_in_use`
+         */
         delete: operations["delete_security_group"];
         options?: never;
         head?: never;
@@ -4478,6 +4709,26 @@ export interface paths {
          *     쓰고, 그 사이 바뀌었으면 다시 읽어 바꾼다.
          */
         patch: operations["patch_security_group"];
+        trace?: never;
+    };
+    "/security-groups/{key}/hits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 보안 그룹의 규칙마다 허용·막음·막을 뻔함 수와 마지막 맞음, 그룹 NIC의 기본 들어오기 막기 수. 관측 NIC에서만 기록되므로 센 NIC 수와
+         *     그룹 NIC 수를 함께 준다. 모든 노드가 `flow-observe`를 알아야 한다(409 `cluster_upgrading`).
+         */
+        get: operations["security_group_hits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/settings": {
@@ -7470,6 +7721,20 @@ export interface components {
             days: number;
             /** @enum {string} */
             kind: "token_expiring";
+        } | {
+            /** @enum {string} */
+            kind: "flow_denied";
+            /**
+             * Format: int32
+             * @default 1
+             */
+            min: number;
+            verdict?: components["schemas"]["FlowDeniedVerdict"];
+            /**
+             * Format: int32
+             * @default 300
+             */
+            within_secs: number;
         };
         /**
          * @description 비교
@@ -7640,6 +7905,12 @@ export interface components {
             /** @description 이름 순 */
             items: components["schemas"]["ApiEndpoint"][];
         };
+        /** @description 적용이 만들거나 고친 그룹 */
+        AppliedGroup: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @description 묶음이 선언한 객체 하나 */
         AppliedObject: {
             /** @description 정규화한 선언 칸만(비밀은 지문 없이 `"$secret"`) */
@@ -7653,6 +7924,39 @@ export interface components {
              * @description 적용 뒤 객체의 revision
              */
             revision: number;
+        };
+        /** @description 적용 기록(계획 89 §9.2): 집행으로 올리기(§9.3)가 만든 그룹을 찾고, 화면이 지켜보기를 보인다. */
+        AppliedSuggestion: {
+            /**
+             * Format: int64
+             * @description 적용을 끝낸 시각(유닉스 초)과 적용 Task
+             */
+            at: number;
+            /**
+             * Format: int64
+             * @description 집행으로 올린 시각(유닉스 초)
+             */
+            enforced_at?: number;
+            /** @description 고친 기존 그룹과 그 고치기 열쇠 */
+            fixed?: components["schemas"]["AppliedGroup"][];
+            fixes?: string[];
+            /** @description 만든 그룹 */
+            groups: components["schemas"]["AppliedGroup"][];
+            /** @description 새 그룹을 만든 모드(`audit` 기본) */
+            mode: components["schemas"]["SecurityGroupMode"];
+            /** Format: int64 */
+            monitor_until?: number;
+            /** @description 새 그룹을 건 NIC */
+            nics: components["schemas"]["FlowNic"][];
+            /** Format: uuid */
+            task: string;
+            /** @description 적용은 됐지만 덜 된 것(지켜보기 관측을 만들지 못함 등) */
+            warnings?: string[];
+            /**
+             * Format: uuid
+             * @description 적용한 VM의 지켜보기 관측(막힘만, `monitor_until`까지 — 지켜보지 않거나 만들지 못했으면 없음)
+             */
+            watch?: string;
         };
         /** @description `POST /apply`의 본문 */
         ApplyRequest: {
@@ -9249,6 +9553,11 @@ export interface components {
          * @enum {string}
          */
         ComponentKind: "psu" | "fan" | "temperature" | "voltage" | "memory" | "disk" | "raid" | "processor" | "bmc" | "chassis" | "other";
+        /**
+         * @description 확신도(§8.5)
+         * @enum {string}
+         */
+        Confidence: "high" | "medium" | "low";
         ContentsResponse: {
             /** @description 바로 아래 하위 폴더(볼 수 있는 것, 이름순). 첫 페이지(`after` 없음)에만 있다. */
             folders: components["schemas"]["Resource_FolderSpec_FolderStatus"][];
@@ -9566,6 +9875,40 @@ export interface components {
             /** @description 없으면 주소의 점을 `-`로 바꾼 것(`203-0-113-120`) */
             name?: string;
             spec: components["schemas"]["FloatingIpSpec"];
+        };
+        CreateFlowSuggestionRequest: {
+            /** @description 나가기 규칙도(+ 끝 `out drop`) */
+            egress?: boolean;
+            /**
+             * @description `auto`(기본)·`label:<키>`·`folder`·`behavior`·`none`
+             * @default auto
+             */
+            group_by: string;
+            /** @description 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음) */
+            include_denied?: boolean;
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 제안 이름(없으면 `suggestion-<8자>`) */
+            name?: string;
+            scope: components["schemas"]["FlowWatchScope"];
+            /** @description 기간(유닉스 초). 없으면 지금까지 7일(범위의 관측이 늦게 시작했으면 그때부터). */
+            window?: components["schemas"]["Window"];
+        };
+        CreateFlowWatchRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            log?: components["schemas"]["LogPolicy"];
+            /** @description 관측 이름(없으면 `watch-<8자>`) */
+            name?: string;
+            note?: string;
+            scope: components["schemas"]["FlowWatchScope"];
+            /**
+             * Format: int64
+             * @description 끝 시각(유닉스 초, 지금부터 30일 안). 없으면 7일 뒤.
+             */
+            until?: number;
         };
         CreateFolderRequest: {
             kind: components["schemas"]["FolderKind"];
@@ -9890,6 +10233,11 @@ export interface components {
             spec: {
                 /** @description 200자 이하 */
                 description?: string;
+                /**
+                 * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                 *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                 */
+                mode?: components["schemas"]["SecurityGroupMode"];
                 /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                 rules?: components["schemas"]["Rule"][];
             };
@@ -10866,6 +11214,25 @@ export interface components {
             /** @description 데이터스토어 안의 `.vmx` 경로(`web01/web01.vmx`) */
             vmx: string;
         };
+        /** @description 근거 흐름 한 줄 */
+        Evidence: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            first_ms: number;
+            /** Format: int64 */
+            last_ms: number;
+            /** Format: int32 */
+            nic: number;
+            peer?: string;
+            peer_ref?: components["schemas"]["PeerRef"];
+            /** Format: int32 */
+            port: number;
+            /** Format: int32 */
+            proto: number;
+            /** Format: uuid */
+            vm: string;
+        };
         ExportVmRequest: {
             /** @description OVF `vmw:osType`(VMware guestId, 예: `ubuntu64Guest`). 없으면 가져온 VM의 원본 값, 그것도 없으면 `otherGuest64`다. */
             guest_os?: string;
@@ -11118,6 +11485,11 @@ export interface components {
             /** @description UEFI 변수(부팅 항목, Secure Boot 키)를 펌웨어 원본으로 되돌린다. */
             uefi_vars?: boolean;
         };
+        /**
+         * @description 기존 그룹 고치기의 갈래
+         * @enum {string}
+         */
+        FixKind: "narrow" | "remove";
         /** @description `GET /floating-ips` */
         FloatingIpList: {
             items: components["schemas"]["FloatingIpView"][];
@@ -11163,6 +11535,319 @@ export interface components {
             size: number;
             /** Format: int64 */
             used: number;
+        };
+        /**
+         * @description `flow_denied`가 세는 판정
+         * @enum {string}
+         */
+        FlowDeniedVerdict: "deny" | "would_deny";
+        /**
+         * @description 새 연결의 방향(기록한 NIC 쪽에서)
+         * @enum {string}
+         */
+        FlowDir: "in" | "out";
+        /**
+         * @description 흐름 질의의 묶기: 줄 열쇠로 남길 칸. 빠진 칸은 그 줄에서 없음이고 수는 더한다.
+         *
+         *     | 값 | 열쇠 |
+         *     |---|---|
+         *     | `flow`(기본) | VM·NIC·방향·상대·프로토콜·포트·판정·규칙 — 접지 않은 흐름 |
+         *     | `peer` | VM·방향·상대 — 누구와 말하나 |
+         *     | `port` | VM·방향·프로토콜·포트·판정 — 어느 서비스로 |
+         *     | `vm_pair` | VM·방향·상대·프로토콜·포트·판정 — VM 사이 선(상대는 `peer_ref`로 VM을 잇고, 판정으로 막힌 선을 가림) |
+         *     | `rule` | 방향·판정·규칙 — 규칙마다 |
+         * @enum {string}
+         */
+        FlowGroupBy: "flow" | "peer" | "port" | "vm_pair" | "rule";
+        /** @description 흐름 한 칸의 열쇠(설계 §6.1). 시간 칸은 담는 쪽(분 칸·시간 칸)이 정한다. */
+        FlowKey: {
+            dir: components["schemas"]["FlowDir"];
+            /**
+             * Format: int32
+             * @description 그 VM의 NIC 순번
+             */
+            nic: number;
+            /**
+             * @description 상대 주소: 보통 `/32`·`/128`, 열쇠가 넘쳐 접힌 칸은 `/24`·`/64`, 다 접힌 칸은 없음(어디든)
+             * @example 10.0.0.5/32
+             */
+            peer?: string;
+            /**
+             * Format: int32
+             * @description tcp·udp는 목적지(서버) 포트, icmp·icmpv6은 형, 그 밖은 0
+             */
+            port: number;
+            /**
+             * Format: int32
+             * @description IP 프로토콜 번호(6 tcp, 17 udp, 1 icmp, 58 icmpv6 …)
+             */
+            proto: number;
+            /** @example 0c1d2e3f4a5b.0 */
+            rule: string;
+            verdict: components["schemas"]["Verdict"];
+            /**
+             * Format: uuid
+             * @description 기록한 NIC의 VM
+             */
+            vm: string;
+        };
+        /** @description 기록한 NIC 하나(VM id, NIC 순번) */
+        FlowNic: {
+            /** Format: int32 */
+            nic: number;
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description 흐름 한 칸의 값 */
+        FlowRecord: components["schemas"]["FlowKey"] & {
+            /**
+             * Format: int64
+             * @description 기록된 새 연결 수
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description 처음·마지막 기록 시각(유닉스 밀리초)
+             */
+            first_ms: number;
+            /** @description 열쇠 상한으로 상대를 접은 칸 */
+            folded?: boolean;
+            /** Format: int64 */
+            last_ms: number;
+            /** @description 기록 때 푼 상대(못 풀었으면 없음) */
+            peer_ref?: components["schemas"]["PeerRef"];
+            /** @description 이 칸 동안 상한으로 놓친 기록이 있었음 */
+            sampled?: boolean;
+        };
+        /** @description 흐름 질의 답의 한 줄. 열쇠 칸은 묶기([`FlowGroupBy`])가 남긴 것만 있고, 값은 그 열쇠로 접은 칸들의 합. */
+        FlowRow: {
+            /**
+             * Format: int64
+             * @description 기록된 새 연결 수
+             */
+            count: number;
+            dir?: components["schemas"]["FlowDir"];
+            /**
+             * Format: int64
+             * @description 처음·마지막 기록 시각(유닉스 밀리초)
+             */
+            first_ms: number;
+            /** @description 접은 칸 가운데 열쇠 상한으로 상대를 접은 칸이 있음 */
+            folded?: boolean;
+            /** Format: int64 */
+            last_ms: number;
+            /** Format: int32 */
+            nic?: number;
+            /**
+             * @description 상대 주소(`/32`·`/128`, 접힌 칸은 `/24`·`/64`). 상대를 남기는 묶기인데 없으면 다 접힌 칸(어디든)
+             * @example 10.0.0.5/32
+             */
+            peer?: string;
+            /** @description 기록 때 푼 상대(같은 상대 주소의 칸 가운데 마지막 것). 보는 사람이 볼 수 없는 VM이면 `vm_hidden`(id·NIC 없음) */
+            peer_ref?: components["schemas"]["PeerRef"];
+            /** Format: int32 */
+            port?: number;
+            /** Format: int32 */
+            proto?: number;
+            /** @example 0c1d2e3f4a5b.0 */
+            rule?: string;
+            /** @description 접은 칸 가운데 상한으로 놓친 기록이 있던 칸이 있음 */
+            sampled?: boolean;
+            verdict?: components["schemas"]["Verdict"];
+            /** Format: uuid */
+            vm?: string;
+        };
+        /** @description 돌려 보기 답(계획 89 §9.1): 기간과 결과, 답하지 못한 노드·잘린 기록 */
+        FlowSimulation: components["schemas"]["Simulation"] & {
+            /** @description 답하지 못한 노드(그 노드에 기록된 흐름은 빠짐) */
+            incomplete_nodes: string[];
+            /** @description 노드 답·보관 상한으로 기록 일부가 빠짐 */
+            truncated: boolean;
+            window: components["schemas"]["Window"];
+        };
+        /** @description 적용 요청 */
+        FlowSuggestionApplyRequest: {
+            /** @description 얹을 고치기 열쇠(`fixes[].key`) — 없으면 모두 */
+            fixes?: string[];
+            /** @description 적용할 묶음 이름(`groups[].name`) — 없으면 모두 */
+            groups?: string[];
+            /**
+             * @description 새 그룹의 모드: `audit`(기본 — 막을 것을 기록하고 통과, 뒤에 `enforce`로 올림) 또는 `enforce`(곧바로 막음)
+             * @default audit
+             */
+            mode: components["schemas"]["SecurityGroupMode"];
+            /**
+             * Format: int32
+             * @description 적용한 VM의 막힘을 지켜볼 일수(막힘만 기록하는 관측, 0이면 지켜보지 않음, 30까지)
+             * @default 14
+             */
+            monitor_days: number;
+        };
+        /** @description 선언형 내보내기(§9.2): SecurityGroup 문서(새 그룹, 그다음 고친 기존 그룹)와 NIC 표 */
+        FlowSuggestionManifest: {
+            documents: components["schemas"]["Manifest"][];
+            nics: components["schemas"]["ManifestNic"][];
+        };
+        /** @description 제안 고치기 */
+        FlowSuggestionPatch: {
+            /** @description 고친 것 전체(묶음 이름 바꾸기·VM 옮기기·뺄 규칙 열쇠) — 주면 바꾸고 다시 셈한다 */
+            edits?: components["schemas"]["SuggestionEdits"];
+            /** @description 고친 것 없이 같은 요청으로 다시 셈(`stale`·`failed`에서) */
+            recompute?: boolean;
+        };
+        /** @description 제안 요청(§8.1). 만든 뒤에는 `edits`만 바뀐다(`PATCH` — 다시 셈). */
+        FlowSuggestionSpec: {
+            /** @description 사람이 고친 것(묶음 이름·VM 옮기기·뺀 규칙) */
+            edits?: components["schemas"]["SuggestionEdits"];
+            /** @description 나가기 규칙도(+ 끝 `out drop`) — 기본은 들어오기만(§18 물음 4) */
+            egress?: boolean;
+            /**
+             * @description VM을 어떻게 묶나(`auto`·`label:<키>`·`folder`·`behavior`·`none`)
+             * @default auto
+             * @example label:tier
+             */
+            group_by: string;
+            /** @description 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음) */
+            include_denied?: boolean;
+            /** @description 무엇을 보나(관측 범위와 같은 꼴, 칸 하나만) */
+            scope: components["schemas"]["FlowWatchScope"];
+            /** @description 어느 기간의 흐름으로(유닉스 초) */
+            window: components["schemas"]["Window"];
+        };
+        /** @description 제안의 결과와 상태. 셈 결과([`SuggestOutput`] — 묶음·규칙·고치기·경고·셈한 양)는 같은 높이에 펼친다. */
+        FlowSuggestionStatus: components["schemas"]["SuggestOutput"] & {
+            /** @description 적용한 것(89-7 — `applied`·`enforced`, 실패해 되돌린 적용은 없음) */
+            applied?: components["schemas"]["AppliedSuggestion"];
+            /** @description 셈하지 못한 까닭 */
+            error?: string;
+            /** @description 셈한 입력의 지문(범위 VM의 레이블·폴더·NIC, 걸린·만들·가리키는 그룹) — 다르면 `stale` */
+            fingerprint?: string;
+            /**
+             * Format: int64
+             * @description 상태가 마지막으로 바뀐 시각(유닉스 초 — 닫힌 제안 정리)
+             * @default 0
+             */
+            since: number;
+            /** @default computing */
+            state: components["schemas"]["SuggestionState"];
+            /**
+             * Format: uuid
+             * @description 마지막 셈 Task
+             */
+            task?: string;
+        };
+        /** @description 관측 NIC가 있는 노드 하나 */
+        FlowWatchNode: {
+            /**
+             * Format: int64
+             * @description 그 노드 수집기의 마지막 기록 시각(유닉스 밀리초 — 수집기가 생기면, 계획 89-3)
+             */
+            last_record_ms?: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            nics: number;
+            /**
+             * Format: uuid
+             * @default 00000000-0000-0000-0000-000000000000
+             */
+            node: string;
+            /**
+             * Format: int32
+             * @description 상한에 걸려 기록하지 못한 새 연결의 몫(백분율 — 수집기가 생기면, 계획 89-3)
+             */
+            sampled_pct?: number;
+        };
+        /** @description 흐름 관측에서 바꿀 값. 주어진 칸만 바꾼다. */
+        FlowWatchPatch: {
+            /** @description 빈 글이면 메모를 지운다. */
+            note?: string;
+            /**
+             * Format: int64
+             * @description 새 끝 시각(유닉스 초, 지금부터 30일 안). 끝난 관측도 다시 켠다(상한을 다시 본다).
+             */
+            until?: number;
+        };
+        /**
+         * @description 관측 범위: 아래 칸 중 **하나만** 준다. `vms`는 VM id, `folder`는 VM(또는 공간) 폴더 id(`recursive`면 하위 폴더도 —
+         *     기본), `network`는 네트워크 id(그 네트워크에 붙은 NIC만), `security_group`은 그룹 id(그 그룹을 건 NIC만), `labels`는
+         *     레이블이 모두 맞는 VM.
+         */
+        FlowWatchScope: {
+            /** Format: uuid */
+            folder?: string;
+            labels?: {
+                [key: string]: string;
+            };
+            /** Format: uuid */
+            network?: string;
+            /**
+             * @description `folder`의 하위 폴더도(기본 참). `folder`가 없으면 쓰지 않는다.
+             * @default true
+             */
+            recursive: boolean;
+            /** Format: uuid */
+            security_group?: string;
+            vms?: string[];
+        };
+        /** @description 흐름 관측 하나(계획 89 §5.1) */
+        FlowWatchSpec: {
+            /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+            log?: components["schemas"]["LogPolicy"];
+            /** @description 사람이 남기는 메모 */
+            note?: string;
+            /** @description 무엇을 관측하나(칸 하나만) */
+            scope: components["schemas"]["FlowWatchScope"];
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+             */
+            until: number;
+        };
+        /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+        FlowWatchStatus: {
+            /**
+             * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+             * @default false
+             */
+            expired: boolean;
+            /**
+             * Format: int32
+             * @description 지금 덮는 NIC 수
+             * @default 0
+             */
+            nics: number;
+            /**
+             * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+             * @default []
+             */
+            nodes: components["schemas"]["FlowWatchNode"][];
+        };
+        /** @description 흐름 질의의 답 */
+        FlowsResponse: {
+            /**
+             * Format: int64
+             * @description 실제로 읽은 범위(시간 칸 경계 — `live`면 분 경계)
+             */
+            from_ms: number;
+            group_by: components["schemas"]["FlowGroupBy"];
+            /** @description 답하지 않은 노드(그 노드에 기록된 흐름은 빠짐) */
+            incomplete_nodes: string[];
+            live: boolean;
+            /** @description 수가 큰 것부터 `limit`줄 */
+            rows: components["schemas"]["FlowRow"][];
+            /** Format: int64 */
+            to_ms: number;
+            /** @description `limit`이나 노드 답 상한으로 줄을 뺐음 */
+            truncated: boolean;
+            /**
+             * Format: int64
+             * @description 노드 파일 상한으로 이 시각 앞의 시간 칸을 지운 노드가 있음
+             */
+            truncated_before_ms?: number;
+            /** @description 범위에서 볼 수 있는 VM 수 */
+            vms: number;
         };
         /** @description 폴더 하나(또는 트리의 루트)의 개수 */
         FolderCounts: {
@@ -11459,6 +12144,18 @@ export interface components {
             kind: components["schemas"]["Kind"];
             /** @enum {string} */
             type: "object";
+        };
+        /** @description 그룹 하나를 이 스펙으로(없는 이름이면 새 그룹) */
+        GroupChange: {
+            name: string;
+            spec: components["schemas"]["SecurityGroupSpec"];
+        };
+        /** @description 묶음의 VM과 새 그룹을 걸 NIC(그룹 없던·관측된 NIC) */
+        GroupMember: {
+            name: string;
+            nics: number[];
+            /** Format: uuid */
+            vm: string;
         };
         /** @description 이 그룹(보통 DN)에 든 사용자는 이 역할 */
         GroupRole: {
@@ -12944,7 +13641,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -13899,6 +14596,116 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_FlowSuggestionSpec_FlowSuggestionStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 제안 요청(§8.1). 만든 뒤에는 `edits`만 바뀐다(`PATCH` — 다시 셈). */
+                spec: {
+                    /** @description 사람이 고친 것(묶음 이름·VM 옮기기·뺀 규칙) */
+                    edits?: components["schemas"]["SuggestionEdits"];
+                    /** @description 나가기 규칙도(+ 끝 `out drop`) — 기본은 들어오기만(§18 물음 4) */
+                    egress?: boolean;
+                    /**
+                     * @description VM을 어떻게 묶나(`auto`·`label:<키>`·`folder`·`behavior`·`none`)
+                     * @default auto
+                     * @example label:tier
+                     */
+                    group_by: string;
+                    /** @description 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음) */
+                    include_denied?: boolean;
+                    /** @description 무엇을 보나(관측 범위와 같은 꼴, 칸 하나만) */
+                    scope: components["schemas"]["FlowWatchScope"];
+                    /** @description 어느 기간의 흐름으로(유닉스 초) */
+                    window: components["schemas"]["Window"];
+                };
+                /** @description 제안의 결과와 상태. 셈 결과([`SuggestOutput`] — 묶음·규칙·고치기·경고·셈한 양)는 같은 높이에 펼친다. */
+                status: components["schemas"]["SuggestOutput"] & {
+                    /** @description 적용한 것(89-7 — `applied`·`enforced`, 실패해 되돌린 적용은 없음) */
+                    applied?: components["schemas"]["AppliedSuggestion"];
+                    /** @description 셈하지 못한 까닭 */
+                    error?: string;
+                    /** @description 셈한 입력의 지문(범위 VM의 레이블·폴더·NIC, 걸린·만들·가리키는 그룹) — 다르면 `stale` */
+                    fingerprint?: string;
+                    /**
+                     * Format: int64
+                     * @description 상태가 마지막으로 바뀐 시각(유닉스 초 — 닫힌 제안 정리)
+                     * @default 0
+                     */
+                    since: number;
+                    /** @default computing */
+                    state: components["schemas"]["SuggestionState"];
+                    /**
+                     * Format: uuid
+                     * @description 마지막 셈 Task
+                     */
+                    task?: string;
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_FlowWatchSpec_FlowWatchStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 흐름 관측 하나(계획 89 §5.1) */
+                spec: {
+                    /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+                    log?: components["schemas"]["LogPolicy"];
+                    /** @description 사람이 남기는 메모 */
+                    note?: string;
+                    /** @description 무엇을 관측하나(칸 하나만) */
+                    scope: components["schemas"]["FlowWatchScope"];
+                    /**
+                     * Format: int64
+                     * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+                     */
+                    until: number;
+                };
+                /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+                status: {
+                    /**
+                     * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+                     * @default false
+                     */
+                    expired: boolean;
+                    /**
+                     * Format: int32
+                     * @description 지금 덮는 NIC 수
+                     * @default 0
+                     */
+                    nics: number;
+                    /**
+                     * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+                     * @default []
+                     */
+                    nodes: components["schemas"]["FlowWatchNode"][];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_FolderSpec_FolderStatus: {
             items: {
                 /** Format: uuid */
@@ -14199,6 +15006,11 @@ export interface components {
                      *     없으면(옛 노드·위트니스) 모두 못 한다.
                      */
                     firmware_caps?: components["schemas"]["FirmwareCaps"];
+                    /**
+                     * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+                     *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+                     */
+                    flows?: components["schemas"]["NodeFlows"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
@@ -14434,12 +15246,22 @@ export interface components {
                 spec: {
                     /** @description 200자 이하 */
                     description?: string;
+                    /**
+                     * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                     *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                     */
+                    mode?: components["schemas"]["SecurityGroupMode"];
                     /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                     rules?: components["schemas"]["Rule"][];
                 };
                 status: {
                     /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
                     nics?: components["schemas"]["SecurityGroupNics"];
+                    /**
+                     * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+                     *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+                     */
+                    unresolved_members?: number;
                 };
             }[];
             /** Format: int64 */
@@ -15489,6 +16311,13 @@ export interface components {
             /** @description 중앙을 바꾸는 중이다. */
             pending?: boolean;
         };
+        /** @description 무엇을 기록하나. 허용만 끄면 막힌 것만(적용 뒤 지켜보기 — 계획 89 §9.4). */
+        LogPolicy: {
+            /** @description 허용된 새 연결 */
+            allowed?: boolean;
+            /** @description 막힌(그리고 기록만 그룹에서 막힐 뻔한) 새 연결 */
+            denied?: boolean;
+        };
         LoginRequest: {
             password: string;
             /** @description 없거나 `local`이면 로컬 사용자 */
@@ -15700,6 +16529,15 @@ export interface components {
             kind: "Network";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["NetworkSpec"];
+        };
+        /** @description NIC 하나에 걸 그룹(선언형 VM 문서는 스펙 통째라 만들지 않고 표로 준다) */
+        ManifestNic: {
+            /** Format: int32 */
+            nic: number;
+            security_groups: string[];
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
         };
         ManifestNodeHardware: {
             /** @enum {string} */
@@ -16269,6 +17107,17 @@ export interface components {
             routers: components["schemas"]["TopoRouter"][];
             vms: components["schemas"]["TopoVm"][];
         };
+        /** @description VM NIC 하나의 그룹 목록을 이것으로 */
+        NicChange: {
+            /**
+             * Format: int32
+             * @description NIC 순번(0부터)
+             */
+            nic: number;
+            security_groups: string[];
+            /** Format: uuid */
+            vm: string;
+        };
         /** @enum {string} */
         NicModel: "virtio" | "e1000e";
         /** @description 옮기기 전 NIC(되돌리기가 되살린다) */
@@ -16485,6 +17334,39 @@ export interface components {
             node: string;
             /** Format: int64 */
             revision: number;
+        };
+        /**
+         * @description 노드 흐름 수집기의 상태(계획 89-3 — 노드 status `flows`, 관측 NIC가 있거나 기록이 있었던 노드만). 수집기가 1분에 한 번
+         *     바뀔 때만 쓰고, 리더 정리가 관측 상태 `nodes[]`의 `last_record_ms`·`sampled_pct`로 옮긴다.
+         */
+        NodeFlows: {
+            /**
+             * Format: int64
+             * @description 마지막 기록 시각(유닉스 밀리초)
+             */
+            last_record_ms?: number;
+            /**
+             * @description 예산(초당 1만 줄·열쇠 상한)을 넘었다 — 관측 범위를 줄이거나 설정 `[flows] rate`를 낮추라는 표시
+             * @default false
+             */
+            overloaded: boolean;
+            /**
+             * Format: int64
+             * @description 수집기가 시작한 뒤 풀지 못한 기록 수(깨진 메시지·모르는 꼬리표·모르는 NIC)
+             * @default 0
+             */
+            parse_errors: number;
+            /**
+             * Format: int32
+             * @description 지난 1분의 초당 기록 수
+             * @default 0
+             */
+            records_per_s: number;
+            /**
+             * Format: int32
+             * @description 지난 1분에 상한으로 놓친 새 연결의 몫(백분율, 놓친 것이 없으면 0). 관측 NIC 카운터를 읽지 못했으면 없음.
+             */
+            sampled_pct?: number;
         };
         /** @description `GET /forecast`의 노드 하나(그 노드 기록 그대로 — VM 옮기기 계단이 있을 수 있다) */
         NodeForecast: {
@@ -16966,6 +17848,11 @@ export interface components {
              *     없으면(옛 노드·위트니스) 모두 못 한다.
              */
             firmware_caps?: components["schemas"]["FirmwareCaps"];
+            /**
+             * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+             *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+             */
+            flows?: components["schemas"]["NodeFlows"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
@@ -17611,6 +18498,25 @@ export interface components {
             p50?: number | null;
             /** Format: float */
             p95?: number | null;
+        };
+        /**
+         * @description 풀린 상대의 종류(설계 §6.3)
+         * @enum {string}
+         */
+        PeerKind: "vm" | "vm_hidden" | "lb" | "lb_monitor" | "router" | "node" | "external" | "external_private" | "unknown";
+        /** @description 풀린 상대 */
+        PeerRef: {
+            /**
+             * Format: uuid
+             * @description VM·LB·라우터·노드 id
+             */
+            id?: string;
+            kind: components["schemas"]["PeerKind"];
+            /**
+             * Format: int32
+             * @description VM이면 그 NIC 순번
+             */
+            nic?: number;
         };
         /** @description 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나 */
         PendingChange: {
@@ -19786,6 +20692,108 @@ export interface components {
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_FlowSuggestionSpec_FlowSuggestionStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 제안 요청(§8.1). 만든 뒤에는 `edits`만 바뀐다(`PATCH` — 다시 셈). */
+            spec: {
+                /** @description 사람이 고친 것(묶음 이름·VM 옮기기·뺀 규칙) */
+                edits?: components["schemas"]["SuggestionEdits"];
+                /** @description 나가기 규칙도(+ 끝 `out drop`) — 기본은 들어오기만(§18 물음 4) */
+                egress?: boolean;
+                /**
+                 * @description VM을 어떻게 묶나(`auto`·`label:<키>`·`folder`·`behavior`·`none`)
+                 * @default auto
+                 * @example label:tier
+                 */
+                group_by: string;
+                /** @description 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음) */
+                include_denied?: boolean;
+                /** @description 무엇을 보나(관측 범위와 같은 꼴, 칸 하나만) */
+                scope: components["schemas"]["FlowWatchScope"];
+                /** @description 어느 기간의 흐름으로(유닉스 초) */
+                window: components["schemas"]["Window"];
+            };
+            /** @description 제안의 결과와 상태. 셈 결과([`SuggestOutput`] — 묶음·규칙·고치기·경고·셈한 양)는 같은 높이에 펼친다. */
+            status: components["schemas"]["SuggestOutput"] & {
+                /** @description 적용한 것(89-7 — `applied`·`enforced`, 실패해 되돌린 적용은 없음) */
+                applied?: components["schemas"]["AppliedSuggestion"];
+                /** @description 셈하지 못한 까닭 */
+                error?: string;
+                /** @description 셈한 입력의 지문(범위 VM의 레이블·폴더·NIC, 걸린·만들·가리키는 그룹) — 다르면 `stale` */
+                fingerprint?: string;
+                /**
+                 * Format: int64
+                 * @description 상태가 마지막으로 바뀐 시각(유닉스 초 — 닫힌 제안 정리)
+                 * @default 0
+                 */
+                since: number;
+                /** @default computing */
+                state: components["schemas"]["SuggestionState"];
+                /**
+                 * Format: uuid
+                 * @description 마지막 셈 Task
+                 */
+                task?: string;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_FlowWatchSpec_FlowWatchStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 흐름 관측 하나(계획 89 §5.1) */
+            spec: {
+                /** @description 무엇을 기록하나(기본: 허용·막힘 둘 다) */
+                log?: components["schemas"]["LogPolicy"];
+                /** @description 사람이 남기는 메모 */
+                note?: string;
+                /** @description 무엇을 관측하나(칸 하나만) */
+                scope: components["schemas"]["FlowWatchScope"];
+                /**
+                 * Format: int64
+                 * @description 이 시각(유닉스 초)까지 관측한다. 만들거나 늘리는 때부터 30일 안.
+                 */
+                until: number;
+            };
+            /** @description 리더가 60초에 한 번(바뀔 때만) 쓰는 관측 상태 */
+            status: {
+                /**
+                 * @description `until`이 지났다(기록하지 않는다 — 7일 뒤 지운다)
+                 * @default false
+                 */
+                expired: boolean;
+                /**
+                 * Format: int32
+                 * @description 지금 덮는 NIC 수
+                 * @default 0
+                 */
+                nics: number;
+                /**
+                 * @description 그 NIC의 VM이 있는 노드마다(노드 id 순)
+                 * @default []
+                 */
+                nodes: components["schemas"]["FlowWatchNode"][];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_FolderSpec_FolderStatus: {
             /** Format: uuid */
             id: string;
@@ -20166,6 +21174,11 @@ export interface components {
                  *     없으면(옛 노드·위트니스) 모두 못 한다.
                  */
                 firmware_caps?: components["schemas"]["FirmwareCaps"];
+                /**
+                 * @description 흐름 수집기 상태(계획 89-3). 관측 NIC가 있는 노드의 수집기가 1분에 한 번 바뀔 때만, 모든 노드가 `flow-observe`를
+                 *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
+                 */
+                flows?: components["schemas"]["NodeFlows"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**
@@ -20420,12 +21433,22 @@ export interface components {
             spec: {
                 /** @description 200자 이하 */
                 description?: string;
+                /**
+                 * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+                 *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+                 */
+                mode?: components["schemas"]["SecurityGroupMode"];
                 /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
                 rules?: components["schemas"]["Rule"][];
             };
             status: {
                 /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
                 nics?: components["schemas"]["SecurityGroupNics"];
+                /**
+                 * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+                 *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+                 */
+                unresolved_members?: number;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -21509,6 +22532,30 @@ export interface components {
              * @example 10.0.0.0/8
              */
             remote?: string;
+            /**
+             * @description 원격 그룹(계획 89, 기능 `sg-remote-group`): 이 이름의 그룹을 건 SDN NIC의 주소(`ips`). 자기 그룹도 된다. 단순 NIC
+             *     구성원은 주소가 없어 들지 않는다. `remote`와 함께 쓸 수 없다.
+             * @example web
+             */
+            remote_group?: string;
+        };
+        /**
+         * @description 규칙 표시
+         * @enum {string}
+         */
+        RuleFlag: "dynamic_ports" | "sampled" | "folded" | "denied" | "anywhere" | "widened";
+        /** @description 규칙 하나의 맞은 수 */
+        RuleHits: {
+            /** Format: int64 */
+            allowed: number;
+            /** Format: int64 */
+            denied: number;
+            /** Format: int64 */
+            last_ms?: number;
+            /** @description 규칙 번호(1부터 — `security-group get`·`rule rm`과 같다) */
+            rule: number;
+            /** Format: int64 */
+            would_deny: number;
         };
         /**
          * @description 배치 규칙의 종류
@@ -21793,6 +22840,31 @@ export interface components {
             /** @description 패스키 응답(`navigator.credentials.get`) */
             webauthn?: components["schemas"]["AssertionCredential"];
         };
+        /** @description 보안 그룹 규칙 맞은 수(관측 NIC에서만 센다) */
+        SecurityGroupHits: {
+            /** @description 지금 관측되는(기록이 켜진) 그룹 NIC 수 — 이 NIC들만 센다 */
+            counted_nics: number;
+            /** @description 그룹을 건 NIC에서 맞는 들어오기 규칙이 없어 막은(기록만이면 막을 뻔한) 수 */
+            default_in: components["schemas"]["VerdictCounts"];
+            /** Format: int64 */
+            from_ms: number;
+            group: string;
+            incomplete_nodes: string[];
+            mode: components["schemas"]["SecurityGroupMode"];
+            /** @description 규칙마다(그룹의 규칙 차례 그대로 — 맞은 수 0인 규칙도) */
+            rules: components["schemas"]["RuleHits"][];
+            /** Format: int64 */
+            to_ms: number;
+            /** @description 그룹을 건 NIC 수(템플릿·사용자 모드 NAT 빼고) */
+            total_nics: number;
+            /** Format: int64 */
+            truncated_before_ms?: number;
+        };
+        /**
+         * @description 보안 그룹의 집행 모드(계획 89 §7.2)
+         * @enum {string}
+         */
+        SecurityGroupMode: "enforce" | "audit";
         /** @description 보안 그룹을 건 NIC 수: 단순 NIC(노드 nftables)와 SDN NIC(OVN ACL) */
         SecurityGroupNics: {
             sdn: number;
@@ -21802,18 +22874,37 @@ export interface components {
         SecurityGroupPatch: {
             /** @description 빈 글이면 설명을 지운다. */
             description?: string;
+            /** @description `enforce` 또는 `audit`(계획 89 — 기능 `sg-audit`). 기록만 → 집행으로 올리기도 이것이다. */
+            mode?: components["schemas"]["SecurityGroupMode"];
             /** @description 규칙 전체를 이것으로 바꾼다. */
             rules?: components["schemas"]["Rule"][];
+        };
+        /** @description 손 고침 돌려 보기 요청(계획 89 §9.1): 그룹(이름으로 — 있으면 바꾸고 없으면 새로)과 NIC 그룹 목록, 기간 */
+        SecurityGroupSimulateRequest: {
+            groups?: components["schemas"]["GroupChange"][];
+            nics?: components["schemas"]["NicChange"][];
+            /** @description 기간(유닉스 초). 없으면 지금까지 7일. */
+            window?: components["schemas"]["Window"];
         };
         SecurityGroupSpec: {
             /** @description 200자 이하 */
             description?: string;
+            /**
+             * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
+             *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
+             */
+            mode?: components["schemas"]["SecurityGroupMode"];
             /** @description 적힌 순서대로 보고 처음 맞는 규칙을 따른다(200개 이하). */
             rules?: components["schemas"]["Rule"][];
         };
         SecurityGroupStatus: {
             /** @description 이 그룹을 건 VM NIC 수(계획 66 §11.4). API가 응답에서만 채운다(Raft에 쓰지 않는다). */
             nics?: components["schemas"]["SecurityGroupNics"];
+            /**
+             * @description 다른 그룹의 규칙이 이 그룹을 원격 그룹으로 가리킬 때, 주소를 모으지 못한 구성원 NIC 수(계획 89 §7.1 — 단순 NIC와
+             *     주소 없는 SDN NIC; 원격 그룹 규칙에 맞지 않는다). API가 응답에서만 채운다.
+             */
+            unresolved_members?: number;
         };
         /** @description 요청을 받은 노드. */
         ServingNode: {
@@ -22365,6 +23456,72 @@ export interface components {
             steps: components["schemas"]["SimStepResult"][];
             /** @description 실제와 다를 수 있는 점 */
             warnings?: string[];
+        };
+        /** @description 판정이 바뀌는 흐름 하나: 기록(기록 때의 판정·규칙 그대로)과 지금·바뀐 뒤 판정 */
+        SimulatedFlow: components["schemas"]["FlowRecord"] & {
+            /** @description 지금 그룹으로 셈한 판정 */
+            now: components["schemas"]["Verdict"];
+            /** @description 바뀐 뒤 판정 */
+            then: components["schemas"]["Verdict"];
+            /**
+             * @description 바뀐 뒤 판정한 규칙(꼬리표 꼴 — 새 그룹은 돌려 보기 안의 id라 그룹 칸은 `group`을 본다)
+             * @example default-in
+             */
+            then_rule: string;
+        };
+        /** @description 그룹 하나의 돌려 보기 결과 */
+        SimulatedGroup: {
+            /** @description 판정을 정한 보안 그룹 이름(규칙의 그룹, 기본 판정이면 NIC의 첫 그룹) */
+            group: string;
+            /** Format: int64 */
+            newly_allowed_connections: number;
+            /**
+             * Format: int64
+             * @description 풀릴 흐름 줄 수·연결 수
+             */
+            newly_allowed_flows: number;
+            /** @description 막힐 흐름(수 큰 것부터 100줄) */
+            would_block: components["schemas"]["SimulatedFlow"][];
+            /** Format: int64 */
+            would_block_connections: number;
+            /**
+             * Format: int64
+             * @description 막힐 흐름 줄 수·연결 수(모두)
+             */
+            would_block_flows: number;
+        };
+        /** @description 돌려 보기 결과 */
+        Simulation: {
+            /** Format: int64 */
+            connections: number;
+            /**
+             * Format: int64
+             * @description 판정한 흐름 줄 수·연결 수(닿는 NIC의 것)
+             */
+            flows: number;
+            /** @description 판정이 바뀌는 흐름이 있는 그룹(이름 차례) */
+            groups: components["schemas"]["SimulatedGroup"][];
+            /** Format: int64 */
+            newly_allowed: number;
+            /**
+             * Format: int32
+             * @description 바뀜이 닿는 NIC 수와 그 가운데 기간에 관측되지 않은 NIC 수(그 흐름은 모름)
+             */
+            nics: number;
+            /**
+             * Format: int64
+             * @description 판정하지 못한 줄 수(규칙으로 나타낼 수 없는 프로토콜, 상대가 다 접힌 칸)
+             */
+            unknown: number;
+            /** @description 관측되지 않은 NIC(100개까지) */
+            unobserved: components["schemas"]["FlowNic"][];
+            /** Format: int32 */
+            unobserved_nics: number;
+            /**
+             * Format: int64
+             * @description 막힐 흐름·풀릴 흐름 줄 수 합
+             */
+            would_block: number;
         };
         /** @description 노드 하나의 이어진 주문 실패 */
         SlotFailure: {
@@ -23014,6 +24171,183 @@ export interface components {
          * @enum {string}
          */
         SubscriptionState: "none" | "active" | "expired" | "invalid" | "over_limit";
+        /** @description 제안 결과 */
+        SuggestOutput: {
+            /**
+             * @description 기존 그룹 고치기(좁히기·안 쓰는 규칙)
+             * @default []
+             */
+            fixes: components["schemas"]["SuggestedFix"][];
+            /**
+             * @description 실제로 쓴 묶기(`auto`면 고른 것)
+             * @default auto
+             * @example label:tier
+             */
+            group_by: string;
+            /** @default [] */
+            groups: components["schemas"]["SuggestedGroup"][];
+            /**
+             * @description 새 그룹의 규칙(그룹 차례, 그룹 안 적용 차례)
+             * @default []
+             */
+            rules: components["schemas"]["SuggestedRule"][];
+            /**
+             * @default {
+             *       "connections": 0,
+             *       "flows": 0,
+             *       "nics": 0,
+             *       "nics_grouped": 0,
+             *       "nics_observed": 0
+             *     }
+             */
+            stats: components["schemas"]["SuggestionStats"];
+            /** @default [] */
+            warnings: components["schemas"]["SuggestionWarning"][];
+        };
+        /** @description 기존 그룹 고치기 하나 */
+        SuggestedFix: {
+            confidence: components["schemas"]["Confidence"];
+            /** Format: int64 */
+            connections: number;
+            evidence?: components["schemas"]["Evidence"][];
+            group: string;
+            /** Format: uuid */
+            group_id: string;
+            /**
+             * Format: int32
+             * @description 그룹 안 규칙 순번(0부터 — 사람에게는 1부터)
+             */
+            index: number;
+            /** @description 고정 열쇠 `fix/<그룹>/<순번>/<narrow|remove>` */
+            key: string;
+            kind: components["schemas"]["FixKind"];
+            /** @description 바꿀 규칙(좁히기 — 빼기는 비어 있음) */
+            replacement?: components["schemas"]["Rule"][];
+            /** @description 지금 규칙 */
+            rule: components["schemas"]["Rule"];
+            /** Format: int32 */
+            score: number;
+        };
+        /** @description 묶음 하나 → 새 그룹 하나 */
+        SuggestedGroup: {
+            /** @description 묶은 까닭(`label tier=web`·`folder prod`·`behavior tcp/80,tcp/443`·`vm`·`edit`) */
+            basis: string;
+            members: components["schemas"]["GroupMember"][];
+            /** @description 묶음 이름(`web`) */
+            name: string;
+            /** @description 구성원 NIC가 모두 주소 있는 SDN NIC — 다른 규칙이 이 그룹을 원격 그룹으로 쓴다(아니면 주소) */
+            sdn_only: boolean;
+            /** @description 만들 보안 그룹 이름(`sg-web`, 이미 있는 그룹과 겹치면 꼬리 숫자) */
+            security_group: string;
+        };
+        /** @description 새 그룹의 규칙 하나 */
+        SuggestedRule: {
+            confidence: components["schemas"]["Confidence"];
+            /** Format: int64 */
+            connections: number;
+            /**
+             * Format: int32
+             * @description 본 날 수(줄의 가장 큰 값)
+             */
+            days: number;
+            /** @description 위쪽 흐름(연결 수 차례, 규칙마다 20개까지 — 크기 상한에 줄어듦) */
+            evidence?: components["schemas"]["Evidence"][];
+            flags?: components["schemas"]["RuleFlag"][];
+            /**
+             * Format: int32
+             * @description 이 규칙을 만든 흐름 줄 수(근거가 줄어도 그대로)
+             */
+            flows: number;
+            /** @description 보안 그룹 이름 */
+            group: string;
+            /** @description 고정 열쇠 `<그룹>/<in|out>/<프로토콜>/<포트|*>/<@그룹|CIDR|any>`(끝 막기는 `<그룹>/out/drop`) */
+            key: string;
+            /** Format: int32 */
+            members: number;
+            /**
+             * Format: int32
+             * @description 이 흐름이 있는 구성원 VM 수 / 구성원 VM 수
+             */
+            members_seen: number;
+            rule: components["schemas"]["Rule"];
+            /**
+             * Format: int32
+             * @description 점수(0~100)
+             */
+            score: number;
+        };
+        /** @description 사람이 고친 것(`PATCH`) — 다시 셈할 때 묶음 이름·규칙 열쇠가 같으면 이어받는다. 차례: 이름 바꾸기 → VM 옮기기 → 빼기. */
+        SuggestionEdits: {
+            /**
+             * @description 뺄 규칙·고치기 열쇠([`SuggestedRule::key`]·[`SuggestedFix::key`])
+             * @default []
+             */
+            drop: string[];
+            /**
+             * @description VM을 다른 묶음으로(VM id → 묶음 이름, 없는 이름이면 새 묶음)
+             * @default {}
+             */
+            moves: {
+                [key: string]: string;
+            };
+            /**
+             * @description 묶음 이름 바꾸기(옛 이름 → 새 이름, `sg-` 앞 이름). 이미 있는 이름이면 두 묶음을 합친다.
+             * @default {}
+             */
+            renames: {
+                [key: string]: string;
+            };
+        };
+        /** @description 제안 돌려 보기·적용·내보내기가 고르는 것 */
+        SuggestionSimulateRequest: {
+            /** @description 고치기 열쇠(`fixes[].key`) — 없으면 모두 */
+            fixes?: string[];
+            /** @description 묶음 이름(`groups[].name`) — 없으면 모두 */
+            groups?: string[];
+            /** @description 기간(유닉스 초). 없으면 제안의 기간 — 다른 기간도 된다("지난주로 만든 제안을 이번 주 흐름에"). */
+            window?: components["schemas"]["Window"];
+        };
+        /**
+         * @description 제안의 상태(§8.6)
+         * @enum {string}
+         */
+        SuggestionState: "computing" | "ready" | "failed" | "stale" | "applying" | "applied" | "enforced" | "dismissed";
+        /** @description 셈한 양 */
+        SuggestionStats: {
+            /**
+             * Format: int64
+             * @default 0
+             */
+            connections: number;
+            /**
+             * Format: int64
+             * @description 받은 흐름 줄·연결 수
+             * @default 0
+             */
+            flows: number;
+            /**
+             * Format: int32
+             * @description 범위의 NIC·관측된 NIC·새 그룹을 걸 NIC
+             * @default 0
+             */
+            nics: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            nics_grouped: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            nics_observed: number;
+        };
+        /** @description 경고(코드 + 사람 글 + 묶음·그룹) */
+        SuggestionWarning: {
+            code: string;
+            group?: string;
+            message: string;
+        };
         Summary: {
             blocked: number;
             create: number;
@@ -23450,6 +24784,12 @@ export interface components {
             snapshot?: string;
             /** Format: uuid */
             source: string;
+        } | {
+            /** @enum {string} */
+            kind: "flow-suggest";
+        } | {
+            /** @enum {string} */
+            kind: "flow-suggestion-apply";
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -24703,6 +26043,34 @@ export interface components {
             libdir?: string;
             /** @description 서버 인증서의 SHA-1 썸프린트(VDDK가 받는 꼴, 대문자 콜론 구분). 만들 때 서버가 잰다. */
             thumbprint_sha1: string;
+        };
+        /**
+         * @description 새 연결 하나의 판정
+         * @enum {string}
+         */
+        Verdict: "allow" | "deny" | "would_deny" | "observe";
+        /** @description 판정마다 센 새 연결과 마지막 시각(규칙 맞은 수) */
+        VerdictCounts: {
+            /**
+             * Format: int64
+             * @description 허용(`allow`)
+             */
+            allowed: number;
+            /**
+             * Format: int64
+             * @description 막음(`deny`)
+             */
+            denied: number;
+            /**
+             * Format: int64
+             * @description 마지막 기록 시각(유닉스 밀리초)
+             */
+            last_ms?: number;
+            /**
+             * Format: int64
+             * @description 막을 뻔함(기록만 — `would_deny`)
+             */
+            would_deny: number;
         };
         /** @enum {string} */
         VerifyMode: "full" | "metadata";
@@ -26047,6 +27415,13 @@ export interface components {
             principals: components["schemas"]["PrincipalName"][];
             /** @description 전역 역할(`none`이 아닌)이 있는 사용자 — 루트에 건 암묵 grant다. 루트 `cluster.admin`이 아니면 비어 있다. */
             users: components["schemas"]["RoleHolder"][];
+        };
+        /** @description 제안 기간(유닉스 초, `from` ≤ t < `to`) */
+        Window: {
+            /** Format: int64 */
+            from: number;
+            /** Format: int64 */
+            to: number;
         };
     };
     responses: never;
@@ -30959,6 +32334,555 @@ export interface operations {
             };
         };
     };
+    list_flow_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_FlowSuggestionSpec_FlowSuggestionStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFlowSuggestionRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowSuggestionSpec_FlowSuggestionStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed or deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowSuggestionPatch"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    apply_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowSuggestionApplyRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    enforce_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowSuggestionSpec_FlowSuggestionStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    flow_suggestion_manifest: {
+        parameters: {
+            query?: {
+                /** @description 새 그룹 문서의 모드(기본 `audit` — 적용과 같다). 적용한 제안은 지금 그룹 그대로라 쓰지 않는다. */
+                mode?: "enforce" | "audit";
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowSuggestionManifest"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    simulate_flow_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionSimulateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowSimulation"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_flow_watches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFlowWatchRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_flow_watch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowWatchPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_FlowWatchSpec_FlowWatchStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_flows: {
+        parameters: {
+            query?: {
+                /** @description 이 VM(이름 또는 id) */
+                vm?: string;
+                /** @description 이 VM 폴더(id)와 그 하위 폴더의 VM */
+                folder?: string;
+                /** @description 이 네트워크(이름 또는 id)에 붙은 NIC */
+                network?: string;
+                /** @description 이 보안 그룹(이름 또는 id)을 건 NIC */
+                security_group?: string;
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간). 시간 칸(UTC 정시) 단위로 자른다 — `live`는 쓰지 않는다. */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금). 기간은 90일까지 */
+                to?: number;
+                /** @description `live`의 최근 분 수(1~60, 기본 60) */
+                minutes?: number;
+                dir?: "in" | "out";
+                /** @description 판정(쉼표로 여럿: `allow`·`deny`·`would_deny`·`observe`) */
+                verdict?: string;
+                /** @description 프로토콜: `tcp`·`udp`·`icmp`·`icmpv6` 또는 번호 */
+                proto?: string;
+                /** @description tcp·udp 목적지 포트, icmp 형 */
+                port?: number;
+                /** @description 묶기(기본 `flow`) */
+                group_by?: "flow" | "peer" | "port" | "vm_pair" | "rule";
+                /** @description 줄 수(1~10000, 기본 1000) — 수가 큰 것부터 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    live_flows: {
+        parameters: {
+            query?: {
+                /** @description 이 VM(이름 또는 id) */
+                vm?: string;
+                /** @description 이 VM 폴더(id)와 그 하위 폴더의 VM */
+                folder?: string;
+                /** @description 이 네트워크(이름 또는 id)에 붙은 NIC */
+                network?: string;
+                /** @description 이 보안 그룹(이름 또는 id)을 건 NIC */
+                security_group?: string;
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간). 시간 칸(UTC 정시) 단위로 자른다 — `live`는 쓰지 않는다. */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금). 기간은 90일까지 */
+                to?: number;
+                /** @description `live`의 최근 분 수(1~60, 기본 60) */
+                minutes?: number;
+                dir?: "in" | "out";
+                /** @description 판정(쉼표로 여럿: `allow`·`deny`·`would_deny`·`observe`) */
+                verdict?: string;
+                /** @description 프로토콜: `tcp`·`udp`·`icmp`·`icmpv6` 또는 번호 */
+                proto?: string;
+                /** @description tcp·udp 목적지 포트, icmp 형 */
+                port?: number;
+                /** @description 묶기(기본 `flow`) */
+                group_by?: "flow" | "peer" | "port" | "vm_pair" | "rule";
+                /** @description 줄 수(1~10000, 기본 1000) — 수가 큰 것부터 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_folders: {
         parameters: {
             query?: {
@@ -35597,6 +37521,37 @@ export interface operations {
             };
         };
     };
+    simulate_security_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecurityGroupSimulateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowSimulation"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_security_group: {
         parameters: {
             query?: never;
@@ -35682,6 +37637,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_SecurityGroupSpec_SecurityGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    security_group_hits: {
+        parameters: {
+            query?: {
+                /** @description 시작(유닉스 밀리초, 기본 `to` − 24시간) */
+                from?: number;
+                /** @description 끝(유닉스 밀리초, 기본 지금) */
+                to?: number;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityGroupHits"];
                 };
             };
             "4XX": {

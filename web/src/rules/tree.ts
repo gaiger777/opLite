@@ -443,6 +443,7 @@ export function locality(kind: LeafKind): Locality {
     case "vm_metric":
     case "pool_usage":
     case "vm_failed":
+    case "flow_denied":
     case "certificate_expiring":
     case "task_failed":
     case "ha_recovery":
@@ -506,6 +507,7 @@ export function subjectOf(kind: LeafKind): Subject {
       return "load_balancer";
     case "vm_metric":
     case "vm_failed":
+    case "flow_denied":
       return "vm";
     case "pool_usage":
       return "pool";

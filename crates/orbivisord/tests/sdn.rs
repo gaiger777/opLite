@@ -918,6 +918,10 @@ async fn orbivisord_sets_up_ovn() {
     // `ruleset`)에도 걸어 같은 탐침 표가 같은지 본다(다른 것은 맺은 연결뿐 — 설계 §11.4).
     Box::pin(security_section(&d, &tag)).await;
 
+    // 11b. 흐름 관측(계획 89-9): 관측 NIC의 허용·기본 막기·기록만 연결이 OVN ACL 기록(`ovn-controller.log`의 `acl_log`)으로
+    // 수집기에 들어와 `/flows/live`·`hits`로 보이고, 새 연결을 퍼부으면 미터가 넘쳐 `sampled`가 선다.
+    Box::pin(flows_section(&d)).await;
+
     // 12. 단순 → SDN 옮기기(계획 67 §9, 스테이지 4): Linux 브리지 네트워크 `lan`의 QEMU VM은 tap만 `br-int`로(라이브),
     // 꺼진 이름공간 "VM"은 스펙만(cloud-init 주소를 그대로), 그동안 `l2gateway` 다리로 옮긴 쪽과 남은 쪽이 같은 L2다. 하나를
     // 되돌리고 끝내면 다리(NB 행·매핑·veth)가 사라진다.
@@ -2717,8 +2721,11 @@ async fn security_section(d: &Daemon, tag: &str) {
             tap: taps[0].into(),
             mac: vm_mac,
             rules: orbivisor_types::security_group::nic_policy(&names, &groups).rules,
+            audit: Default::default(),
+            audit_default_in: false,
+            observe: None,
         };
-        let text = orbivisor_driver::firewall::ruleset("sgcmp", &[nic]);
+        let text = orbivisor_driver::firewall::ruleset("sgcmp", &[nic], &[]);
         let mut child = Command::new("nft")
             .args(["-f", "-"])
             .stdin(std::process::Stdio::piped())
@@ -2873,6 +2880,216 @@ async fn security_section(d: &Daemon, tag: &str) {
     for ns in [&ovn.vm, &ovn.c1, &ovn.c2, &nft.vm, &nft.c1, &nft.c2] {
         let _ = try_run("ip", &["netns", "del", ns]);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 계획 89-9: 흐름 관측의 OVN 길(관측 Port_Group의 기록 ACL → ovn-controller.log → 수집기 → `/flows/live`·`hits`)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `n`개의 새 TCP 연결을 바로 열고 닫는다(답을 기다리지 않음 — 막히든 열리든 SYN마다 새 연결): `TO PORT N`
+const SYN_BURST: &str = r#"
+import socket, sys
+to, port, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+for _ in range(n):
+    s = socket.socket(); s.setblocking(False)
+    try: s.connect((to, port))
+    except OSError: pass
+    s.close()
+"#;
+
+/// `/flows/live`(지난 `minutes`분, 묶기 `flow`)의 VM `vm` 줄
+async fn live_rows(d: &Daemon, vm: &str) -> Vec<Value> {
+    let got = client(d)
+        .get(&format!("/flows/live?vm={vm}&group_by=flow&minutes=10"))
+        .await
+        .unwrap();
+    got["rows"].as_array().cloned().unwrap_or_default()
+}
+
+fn has_row(rows: &[Value], dir: &str, port: u16, verdict: &str) -> bool {
+    rows.iter()
+        .any(|r| r["dir"] == dir && r["port"] == port && r["verdict"] == verdict)
+}
+
+async fn flows_section(d: &Daemon) {
+    const A_IP: &str = "10.87.0.2";
+    const B_IP: &str = "10.87.0.3";
+    /// 수집기는 꼬리 읽기 1초·분 칸, 미터 통계는 1분마다 — 넉넉히
+    const FLOW_WAIT: Duration = Duration::from_secs(150);
+    let c = client(d);
+    sdn_network(d, "fl-t", &["--subnet", "10.87.0.0/24"]).await;
+    c.post(
+        "/security-groups",
+        &json!({ "name": "fl-web", "spec": { "rules": [
+            {"direction": "in", "action": "accept", "protocol": "tcp", "ports": "8080", "remote": format!("{A_IP}/32")}
+        ] } }),
+    )
+    .await
+    .unwrap();
+    c.post(
+        "/security-groups",
+        &json!({ "name": "fl-aud", "spec": { "mode": "audit", "rules": [
+            {"direction": "in", "action": "drop", "protocol": "tcp", "ports": "9090"}
+        ] } }),
+    )
+    .await
+    .unwrap();
+    // 손님 fl-a(그룹 없음 — 관측만)와 지키는 fl-b(fl-web). IPAM이 .2, .3을 준다.
+    let mut vms = Vec::new();
+    for (name, groups) in [("fl-a", json!([])), ("fl-b", json!(["fl-web"]))] {
+        let vm = c
+            .post(
+                "/vms",
+                &json!({ "name": name, "spec": {
+                    "cpu": { "cores": 1 }, "memory_mib": 256,
+                    "nics": [{ "network": "fl-t", "model": "virtio", "security_groups": groups }]
+                } }),
+            )
+            .await
+            .unwrap();
+        let id = vm["id"].as_str().unwrap().to_string();
+        let mac = vm["spec"]["nics"][0]["mac"].as_str().unwrap().to_string();
+        let ip = vm["spec"]["nics"][0]["ips"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        vms.push((id, mac, ip));
+    }
+    assert_eq!(vms[0].2, A_IP);
+    assert_eq!(vms[1].2, B_IP);
+    for ((id, mac, ip), (ns, dev)) in vms
+        .iter()
+        .zip([("oplfla", "oplfla0"), ("oplflb", "oplflb0")])
+    {
+        let port = format!("opl-{id}-{}", mac.replace(':', ""));
+        namespace_port(ns, dev, &port, mac);
+        run(
+            "ip",
+            &[
+                "netns",
+                "exec",
+                ns,
+                "ip",
+                "addr",
+                "add",
+                &format!("{ip}/24"),
+                "dev",
+                dev,
+            ],
+        );
+    }
+    let _server = Server(py_in("oplflb", ECHO_SERVER, &[]).spawn().unwrap());
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let watch = c
+        .post(
+            "/flow-watches",
+            &json!({ "name": "fl-probe", "spec": {
+                "scope": { "vms": [vms[0].0, vms[1].0] }, "until": until
+            } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(watch["status"]["nics"], 2, "{watch}");
+
+    // 1. 허용(fl-web 규칙 1)과 기본 막기: OvnSync가 관측 Port_Group을 둘 때까지 되풀이해 연결을 넣는다.
+    let started = Instant::now();
+    wait_for("allowed and denied OVN flow records", FLOW_WAIT, || async {
+        let _ = tcp_from("oplfla", B_IP, 8080);
+        let _ = tcp_from("oplfla", B_IP, 22);
+        let rows = live_rows(d, "fl-b").await;
+        has_row(&rows, "in", 8080, "allow") && has_row(&rows, "in", 22, "deny")
+    })
+    .await;
+    eprintln!(
+        "PROBE flows: first OVN records after {:?}",
+        started.elapsed()
+    );
+    let rows = live_rows(d, "fl-b").await;
+    eprintln!("fl-b rows {rows:#?}");
+    let allow = rows
+        .iter()
+        .find(|r| r["dir"] == "in" && r["port"] == 8080 && r["verdict"] == "allow")
+        .unwrap();
+    assert_eq!(allow["peer"], format!("{A_IP}/32"), "{allow}");
+    assert_eq!(allow["peer_ref"]["id"], vms[0].0.as_str(), "{allow}");
+    assert!(allow["rule"].as_str().unwrap().ends_with(".0"), "{allow}");
+    assert!(
+        rows.iter()
+            .any(|r| r["port"] == 22 && r["rule"] == "default-in")
+    );
+    // 손님 쪽: 그룹 없는 관측 NIC는 관측만(`observe`) 나가기 기록
+    wait_for("the client's observe record", FLOW_WAIT, || async {
+        has_row(&live_rows(d, "fl-a").await, "out", 8080, "observe")
+    })
+    .await;
+    let hits = c.get("/security-groups/fl-web/hits").await.unwrap();
+    eprintln!("fl-web hits {hits}");
+    assert!(hits["rules"][0]["allowed"].as_u64().unwrap() >= 1, "{hits}");
+    assert!(
+        hits["default_in"]["denied"].as_u64().unwrap() >= 1,
+        "{hits}"
+    );
+    assert_eq!(hits["counted_nics"], 1, "{hits}");
+
+    // 2. 기록만: 그룹이 모두 audit이면 막지 않고 `would_deny`로 기록한다.
+    d.ctl(&["vm", "nic-sg", "fl-b", "0", "fl-aud"])
+        .await
+        .unwrap();
+    wait_for("an audit-mode would-deny record", FLOW_WAIT, || async {
+        let through = tcp_from("oplfla", B_IP, 22);
+        through && has_row(&live_rows(d, "fl-b").await, "in", 22, "would_deny")
+    })
+    .await;
+
+    // 3. 새 연결 퍼붓기: 기록 미터(200/초, 버스트 100)가 넘쳐 그 분 칸이 `sampled`(미터 통계는 1분마다 읽음).
+    let out = py_in("oplfla", SYN_BURST, &[B_IP, "9090", "3000"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    wait_for(
+        "sampled after a burst over the log meter",
+        FLOW_WAIT,
+        || async {
+            live_rows(d, "fl-b")
+                .await
+                .iter()
+                .any(|r| r["port"] == 9090 && r["sampled"] == true)
+        },
+    )
+    .await;
+    let node = c.get("/nodes/node1").await.unwrap();
+    eprintln!("PROBE flows: collector status {}", node["status"]["flows"]);
+    assert_eq!(node["status"]["flows"]["parse_errors"], 0, "{node}");
+    // 이 판의 줄 꼴(파서 고정물 `flows/fixtures/` 감)
+    let log = std::fs::read_to_string("/var/log/ovn/ovn-controller.log").unwrap_or_default();
+    for line in log
+        .lines()
+        .filter(|l| l.contains("acl_log") && l.contains("ov1:"))
+        .take(3)
+    {
+        eprintln!("PROBE flows: acl_log line {line}");
+    }
+
+    // 치우기
+    c.delete(&format!("/flow-watches/{}", watch["id"].as_str().unwrap()))
+        .await
+        .unwrap();
+    d.ctl(&["vm", "nic-sg", "fl-b", "0"]).await.unwrap();
+    for g in ["fl-web", "fl-aud"] {
+        c.delete(&format!("/security-groups/{g}")).await.unwrap();
+    }
+    for (ns, dev) in [("oplfla", "oplfla0"), ("oplflb", "oplflb0")] {
+        let _ = try_run("ip", &["netns", "del", ns]);
+        let _ = try_run("ovs-vsctl", &["--if-exists", "del-port", "br-int", dev]);
+    }
+    for name in ["fl-a", "fl-b"] {
+        c.delete(&format!("/vms/{name}")).await.unwrap();
+    }
+    d.ctl(&["network", "delete", "fl-t"]).await.unwrap();
 }
 
 // ---------------------------------------------------------------------------------------------------------------

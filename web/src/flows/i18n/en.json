@@ -1,0 +1,407 @@
+{
+  "flows": {
+    "sg": {
+      "mode": "Mode",
+      "modeHelp": "In audit mode, drop rules and the default inbound drop log connections instead of blocking them. Use it to see what would be blocked before enforcing.",
+      "enforce": "Enforce",
+      "audit": "Audit",
+      "auditChip": "Audit only",
+      "auditHint": "Logs the connections it would block and lets them through.",
+      "remoteKindN": "Peer kind of rule {{n}}",
+      "address": "Address",
+      "group": "Group",
+      "remoteGroupN": "Remote group of rule {{n}}",
+      "pickGroup": "Pick a group",
+      "unresolved_one": "Rules use this group as a remote group, but {{count}} interface has no address (simple network) and does not match them.",
+      "unresolved_other": "Rules use this group as a remote group, but {{count}} interfaces have no address (simple network) and do not match them.",
+      "errors": {
+        "remoteGroup": "Pick a remote group."
+      },
+      "hits": "Hits",
+      "lastHit": "Last hit",
+      "hitsLine": "Hits: past {{days}} days, counted on {{counted}}/{{total}} watched NICs · default inbound drop {{denied}}",
+      "hitsNone": "Hits: none of the {{total}} NICs with this group are watched — watch them to count hits per rule.",
+      "hitsDetail": "Allowed {{allowed}} · denied {{denied}} · would deny {{would}}",
+      "wouldDenyShort": "({{count}} would deny)",
+      "simulate": "Simulate before saving",
+      "simulateBlocked_one": "With this change {{count}} connection from the past {{days}} days would be blocked (watched NICs only).",
+      "simulateBlocked_other": "With this change {{count}} connections from the past {{days}} days would be blocked (watched NICs only).",
+      "simulateClean": "With this change nothing from the past {{days}} days would be blocked (watched NICs only)."
+    },
+    "tabs": {
+      "groups": "Security groups",
+      "flows": "Flows",
+      "suggestions": "Suggestions"
+    },
+    "intro": "See which peers and ports the watched VMs opened new connections to (allowed, denied, would deny). The graph view draws connections between groups in 2D.",
+    "suggestionsIntro": "Groups VMs from recorded flows and suggests security groups that open only what was seen. Simulate to preview what would be blocked, apply in audit mode, then promote to enforce.",
+    "tableLabel": "Flows",
+    "anyProto": "Any",
+    "scope": {
+      "kind": "Scope kind",
+      "all": "All visible VMs",
+      "vm": "VM",
+      "folder": "Folder",
+      "network": "Network",
+      "security_group": "Security group",
+      "pick": "Pick one",
+      "choose": "Pick the scope's target.",
+      "folderOf": "Folder {{path}}",
+      "networkOf": "Network {{name}}",
+      "groupOf": "Security group {{name}}"
+    },
+    "period": {
+      "label": "Period",
+      "hour": "1 hour",
+      "day": "24 hours",
+      "week": "7 days",
+      "month": "30 days"
+    },
+    "verdictFilter": {
+      "label": "Verdict",
+      "all": "All verdicts",
+      "denied": "Denied and would deny",
+      "allowed": "Allowed"
+    },
+    "groupBy": {
+      "label": "Group by",
+      "flow": "Each flow",
+      "peer": "By peer",
+      "port": "By service",
+      "vm_pair": "Between VMs",
+      "rule": "By rule"
+    },
+    "view": {
+      "label": "View",
+      "table": "Table",
+      "graph": "Graph"
+    },
+    "columns": {
+      "vm": "VM",
+      "dir": "Direction",
+      "peer": "Peer",
+      "service": "Service",
+      "verdict": "Verdict",
+      "rule": "Rule",
+      "count": "Connections",
+      "last": "Last"
+    },
+    "dir": {
+      "in": "Inbound",
+      "out": "Outbound"
+    },
+    "verdict": {
+      "allow": "Allowed",
+      "deny": "Denied",
+      "would_deny": "Would deny",
+      "observe": "Observed"
+    },
+    "peer": {
+      "anywhere": "Anywhere",
+      "hidden": "VM you cannot see"
+    },
+    "peerKind": {
+      "vm": "VM",
+      "vm_hidden": "Hidden VM",
+      "lb": "Load balancer",
+      "lb_monitor": "LB health check",
+      "router": "Router",
+      "node": "Node",
+      "external": "External",
+      "external_private": "External (private)",
+      "unknown": "Unknown"
+    },
+    "rule": {
+      "default-in": "Default inbound drop",
+      "default-out": "Default outbound",
+      "observe": "Observe only (no group)",
+      "missing": "Missing rule"
+    },
+    "badge": {
+      "truncated": "Too many rows — showing the {{count}} with the most connections.",
+      "incomplete": "Some nodes did not answer and their flows are missing: {{nodes}}",
+      "truncatedBefore": "A node's flow file limit removed flows before {{time}}.",
+      "sampled": "Some rows include connections the rate limit did not record (marked ≈).",
+      "folded": "Some rows fold many peers into /24 or /64 (marked /).",
+      "sampledShort": "≈",
+      "foldedShort": "/"
+    },
+    "band": {
+      "none": "No flow watch is on — flows are recorded only while a watch is on.",
+      "active_one": "Watching: {{count}} — {{name}} ends in {{days}} days",
+      "active_other": "Watching: {{count}} — the first, {{name}}, ends in {{days}} days",
+      "sampled": "A node hit the record rate limit.",
+      "state": {
+        "computing": "Computing… this page updates when it finishes.",
+        "failed": "The computation failed.",
+        "stale": "VMs, NICs or groups changed since it was computed — recompute before applying.",
+        "applied": "Applied in audit mode: the new groups log what they would block instead of blocking. Promote to enforce once nothing would be blocked.",
+        "enforced": "Enforced.",
+        "dismissed": "Dismissed (deleted after 30 days).",
+        "applying": "Applying… creating the groups and attaching them to NICs. This page updates when it finishes."
+      },
+      "task": "View task",
+      "undone": "The last apply failed: {{error}}"
+    },
+    "empty": {
+      "rows": "No flows",
+      "rowsHint": "No new connections were recorded for this scope and period. Try a longer period or another scope.",
+      "noWatchTitle": "No flow watch is on",
+      "noWatch": "Flows are recorded only for watched VMs. Pick a folder, network, group or VM to watch (7 days by default; it turns itself off).",
+      "oldTitle": "This cluster does not know flow observation yet",
+      "old": "Some nodes do not know flow observation. Upgrade every node to use this page.",
+      "oldSuggestions": "Some nodes do not know flow suggestions. Upgrade every node to use this page.",
+      "forbiddenTitle": "You cannot see flows",
+      "forbidden": "Flows, watches and suggestions need the network.flows privilege. Ask an administrator.",
+      "suggestions": "No suggestions",
+      "suggestionsHint": "Create a suggestion for a watched scope to compute groups and rules from the recorded flows."
+    },
+    "watch": {
+      "open": "Watch flows",
+      "title": "Watch flows",
+      "description": "Records new connections on the NICs in the scope. It turns itself off when the period ends.",
+      "submit": "Start",
+      "scope": "Scope",
+      "days": "Days",
+      "daysHelp": "1–30 days. 7 or more to catch weekly jobs (weekend work, backups).",
+      "log": "Record",
+      "allowed": "Allowed connections",
+      "denied": "Denied (would deny) connections",
+      "note": "Note (optional)",
+      "created_one": "Watching for {{days}} day.",
+      "created_other": "Watching for {{days}} days.",
+      "errors": {
+        "scope": "Pick the scope's target.",
+        "days": "Use 1–30 days.",
+        "log": "Record at least one kind."
+      }
+    },
+    "graph": {
+      "boxBy": "Boxes by",
+      "by": {
+        "folder": "By folder",
+        "security_group": "By security group"
+      },
+      "byLabel": "By label {{key}}",
+      "title": "Flow graph: {{boxes}} boxes, {{edges}} connections",
+      "groupsOnly": "More than 200 VMs or 1,000 connections — only group boxes are drawn. Narrow the scope to see VM names and services.",
+      "legend": "Arrows show the direction of new connections, labels the busiest services; dashed red lines include denied (would deny) connections.",
+      "edge": "{{from}} → {{to}}: {{services}} ({{count}} connections)",
+      "ungrouped": "Ungrouped",
+      "more_one": "+{{count}} more",
+      "more_other": "+{{count}} more",
+      "box": {
+        "group": "Group",
+        "hidden": "Hidden VMs",
+        "lb": "Load balancers",
+        "node": "Nodes",
+        "external": "Outside"
+      }
+    },
+    "vm": {
+      "view": "Flows",
+      "deniedOnly": "Denied only",
+      "openAll": "Open in Flows",
+      "watch": "Watch this VM",
+      "tableLabel": "Flows of {{name}}"
+    },
+    "state": {
+      "computing": "Computing",
+      "ready": "Ready",
+      "failed": "Failed",
+      "stale": "Stale",
+      "applied": "Applied (audit)",
+      "enforced": "Enforced",
+      "dismissed": "Dismissed",
+      "applying": "Applying"
+    },
+    "confidence": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "flag": {
+      "dynamic_ports": "Dynamic ports",
+      "dynamic_portsHelp": "Many high ports folded into one range (FTP, RPC?).",
+      "sampled": "Sampled",
+      "sampledHelp": "Built from flows that include connections the rate limit did not record.",
+      "folded": "Folded",
+      "foldedHelp": "Built from flows whose peers were folded into /24 or /64.",
+      "denied": "From denied",
+      "deniedHelp": "Built from denied (would deny) flows.",
+      "anywhere": "Anywhere",
+      "anywhereHelp": "Many outside addresses — widened to anywhere.",
+      "widened": "Widened",
+      "widenedHelp": "Too many rules — addresses were widened."
+    },
+    "fix": {
+      "narrow": "Narrow",
+      "remove": "Unused rule"
+    },
+    "warning": {
+      "short_window": "{{message}}",
+      "unobserved_nics": "{{message}}",
+      "no_flows": "{{message}}",
+      "idle_group": "{{message}}",
+      "simple_members": "{{message}}",
+      "unsupported_protocol": "{{message}}",
+      "rules_widened": "{{message}}",
+      "rules_truncated": "{{message}}",
+      "egress_services_unseen": "{{message}}",
+      "fix_unobserved": "{{message}}",
+      "edit_ignored": "{{message}}",
+      "evidence_trimmed": "{{message}}",
+      "incomplete_nodes": "{{message}}",
+      "flows_truncated": "{{message}}"
+    },
+    "suggestion": {
+      "scope": "Scope",
+      "groups": "Groups",
+      "rules": "Rules",
+      "since": "Changed",
+      "window": "Window",
+      "groupBy": "Grouped by",
+      "observed": "Observed",
+      "observedValue": "NICs {{observed}}/{{nics}} · {{connections}} connections",
+      "recompute": "Recompute",
+      "recomputing": "Recomputing.",
+      "dismiss": "Dismiss",
+      "dismissTitle": "Dismiss suggestion {{name}}?",
+      "dismissDescription": "A dismissed suggestion is deleted after 30 days. Groups it created stay.",
+      "dismissed": "Dismissed suggestion {{name}}.",
+      "groupsTitle": "Groups ({{count}})",
+      "rulesTitle": "New group rules ({{count}})",
+      "fixesTitle": "Fixes to existing groups ({{count}})",
+      "groupHead": "{{name}} · {{count}} VMs · {{remote}}",
+      "remoteGroup": "referenced as a remote group",
+      "remoteCidr": "referenced by address (simple NICs)",
+      "newGroup": "New group",
+      "existingGroup": "Existing group",
+      "basis": "Basis",
+      "nics": "NICs",
+      "rule": "Rule",
+      "confidence": "Confidence",
+      "score": "Score {{score}}/100",
+      "seen": "Days · members",
+      "seenValue": "{{days}} d · {{seen}}/{{members}}",
+      "evidence": "Evidence",
+      "evidenceTitle": "Evidence — flows behind the rule",
+      "noEvidence": "No evidence (it may have been trimmed for size).",
+      "drop": "Drop",
+      "dropRule": "Drop rule {{key}}",
+      "dropped_one": "Dropped rule ({{count}}):",
+      "dropped_other": "Dropped rules ({{count}}):",
+      "restoreRule": "Restore rule {{key}}",
+      "fixKind": "Fix",
+      "change": "Change",
+      "noGroups": "No groups",
+      "noRules": "No rules",
+      "move": "Move",
+      "moveVm": "Move {{name}}",
+      "moveTo": "To another group",
+      "moveNew": "New group…",
+      "moveNewTitle": "Move {{name}} to a new group",
+      "groupName": "Group name",
+      "groupNameHelp": "Lowercase letters, digits and - (the group is sg-<name>)",
+      "groupNameError": "Use up to 41 lowercase letters, digits and -.",
+      "groupNameTaken": "That group exists — pick it from the menu."
+    },
+    "create": {
+      "open": "New suggestion",
+      "title": "New suggestion",
+      "steps": "Steps",
+      "stepName1": "1. Scope and window",
+      "stepName2": "2. Grouping and options",
+      "step1": "Pick what to cover and how many days of flows to use.",
+      "step2": "Pick how to group the VMs. Creating starts the computation; review it when it finishes.",
+      "next": "Next",
+      "days": "Past days",
+      "daysHelp": "1–30 days. Shorter than 7 rates no rule high.",
+      "groupBy": "Group VMs by",
+      "groupByHelp": "Automatic picks a label (tier, role, app), then folders, then behavior (VMs serving alike).",
+      "by": {
+        "auto": "Automatic",
+        "folder": "Folder",
+        "behavior": "Behavior (services served)",
+        "none": "One per VM"
+      },
+      "egress": "Outbound rules too",
+      "egressHelp": "Allows only the outbound seen and blocks the rest — DNS or NTP not seen may break.",
+      "includeDenied": "Include denied flows",
+      "includeDeniedHelp": "Turn denied (would deny) connections into rules too (low confidence).",
+      "name": "Name (optional)",
+      "started": "Started computing the suggestion.",
+      "errors": {
+        "days": "Use 1–30 days."
+      }
+    },
+    "simulate": {
+      "run": "Simulate",
+      "title": "Flows the new rules would block",
+      "blocked_one": "{{count}} connection in the window would be blocked.",
+      "blocked_other": "{{count}} connections in the window would be blocked.",
+      "clean": "Nothing in the window would be blocked.",
+      "opened_one": "{{count}} newly allowed.",
+      "opened_other": "{{count}} newly allowed.",
+      "unknown_one": "{{count}} unobserved NIC is unknown.",
+      "unknown_other": "{{count}} unobserved NICs are unknown.",
+      "show": "Show them",
+      "partial": "Some nodes did not answer or records were cut, so the counts may be low."
+    },
+    "apply": {
+      "open": "Apply",
+      "title": "Apply suggestion {{name}}",
+      "description": "Creates the new groups, attaches them to NICs without a group and watches denied connections on those VMs. A failure midway is rolled back.",
+      "mode": "Mode",
+      "audit": "Audit (recommended)",
+      "auditHelp": "Logs what would be blocked without blocking. Promote to enforce later.",
+      "enforce": "Enforce",
+      "enforceHelp": "Blocks right away — rare connections not seen in the window are blocked too.",
+      "days": "Watch (days)",
+      "daysHelp": "Records denied connections on the applied VMs for this many days (14 by default, 0 to not watch).",
+      "groups": "Groups to apply",
+      "submitAudit": "Apply in audit mode",
+      "submitEnforce": "Apply and enforce",
+      "errors": {
+        "days": "Use 0–30 days.",
+        "groups": "Pick at least one group."
+      }
+    },
+    "applied": {
+      "band": "Connections that would have been blocked during audit (per group):",
+      "wouldDeny_one": "{{count}} would deny · observed NICs {{counted}}/{{total}}",
+      "wouldDeny_other": "{{count}} would deny · observed NICs {{counted}}/{{total}}",
+      "facts": "Applied {{at}} ({{mode}}).",
+      "enforcedAt": "Enforced {{at}}.",
+      "watchUntil": "Watching denied connections until {{until}}.",
+      "groups": "Groups:",
+      "audit": "audit",
+      "enforce": "enforce",
+      "watchedUntil": "Watched denied connections until {{until}}."
+    },
+    "enforce": {
+      "open": "Promote to enforce",
+      "title": "Enforce suggestion {{name}}?",
+      "description": "Nothing would have been blocked during audit. Enforcing blocks new connections the rules do not allow.",
+      "risky_one": "{{count}} connection would have been blocked during audit (or it is not known yet). Add rules to the group if it is needed, or type the name to enforce anyway.",
+      "risky_other": "{{count}} connections would have been blocked during audit (or it is not known yet). Add rules to the groups if they are needed, or type the name to enforce anyway.",
+      "submit": "Enforce",
+      "done": "Suggestion {{name}} is enforced."
+    },
+    "alert": {
+      "kind": "Denied connections (flows)",
+      "condition": "{{verdict}} connections ≥ {{min}} in {{secs}} s",
+      "verdict": "Verdict",
+      "verdictHint": "Denied: blocked by an enforcing group. Would deny: what an audit group would have blocked.",
+      "min": "Connections",
+      "minHint": "Fires at this many or more (1–1,000,000).",
+      "within": "Window (s)",
+      "withinHint": "Counts over this many seconds (60–3600), on watched VMs only.",
+      "builder": "Denied-connection conditions cannot be combined (only the VM's node counts them).",
+      "errors": {
+        "min": "Use 1–1,000,000.",
+        "within": "Use 60–3600 seconds."
+      }
+    }
+  }
+}

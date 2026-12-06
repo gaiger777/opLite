@@ -505,6 +505,48 @@ pub enum AlertCondition {
         #[cfg_attr(feature = "openapi", schema(default = 30, minimum = 1, maximum = 365))]
         days: u16,
     },
+    /// VM의 관측 NIC에서 `within_secs`(60~3600초, 1분 칸 단위로 올림) 안에 막힌(`deny`, 기본) 또는 막힐 뻔한(`would_deny` —
+    /// 기록만 그룹) 새 연결이 `min`개 이상(계획 89 §9.4 — 기능 `flow-observe`, VM의 노드가 흐름 수집기의 분 칸으로 평가,
+    /// 대상 VM). 관측되지 않는 NIC는 기록이 없어 세지 않는다. 값은 센 수. 트리에 넣지 않는다.
+    FlowDenied {
+        #[serde(default)]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        verdict: FlowDeniedVerdict,
+        #[serde(default = "default_flow_min")]
+        #[cfg_attr(
+            feature = "openapi",
+            schema(default = 1, minimum = 1, maximum = 1000000)
+        )]
+        min: u32,
+        #[serde(default = "default_flow_within")]
+        #[cfg_attr(
+            feature = "openapi",
+            schema(default = 300, minimum = 60, maximum = 3600)
+        )]
+        within_secs: u32,
+    },
+}
+
+/// `flow_denied`가 세는 판정
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FlowDeniedVerdict {
+    /// 막힌 새 연결
+    #[default]
+    Deny,
+    /// 기록만 그룹이 막지 않았지만 집행이었다면 막혔을 새 연결
+    WouldDeny,
+}
+
+impl FlowDeniedVerdict {
+    /// 흐름 판정
+    pub fn verdict(self) -> crate::flow::Verdict {
+        match self {
+            Self::Deny => crate::flow::Verdict::Deny,
+            Self::WouldDeny => crate::flow::Verdict::WouldDeny,
+        }
+    }
 }
 
 /// `overcommit_exceeded`가 보는 자원
@@ -600,6 +642,14 @@ fn default_expiring_days() -> u16 {
 
 fn default_token_days() -> u16 {
     30
+}
+
+fn default_flow_min() -> u32 {
+    1
+}
+
+fn default_flow_within() -> u32 {
+    300
 }
 
 fn default_renew_failures() -> u32 {
@@ -714,6 +764,7 @@ impl AlertCondition {
             Self::CapacityRunway { .. } => "capacity_runway",
             Self::OvercommitExceeded { .. } => "overcommit_exceeded",
             Self::TokenExpiring { .. } => "token_expiring",
+            Self::FlowDenied { .. } => "flow_denied",
         }
     }
 
@@ -841,6 +892,11 @@ impl AlertCondition {
         matches!(self, Self::TokenExpiring { .. })
     }
 
+    /// 계획 89 조건(기능 `flow-observe`)인지
+    pub fn is_flow(&self) -> bool {
+        matches!(self, Self::FlowDenied { .. })
+    }
+
     /// 계획 86 조건(기능 `overcommit`)인지
     pub fn is_overcommit(&self) -> bool {
         matches!(self, Self::OvercommitExceeded { .. })
@@ -920,7 +976,7 @@ impl AlertCondition {
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
-            Self::VmMetric { .. } | Self::VmFailed => SubjectKind::Vm,
+            Self::VmMetric { .. } | Self::VmFailed | Self::FlowDenied { .. } => SubjectKind::Vm,
             Self::PoolUsage { .. } => SubjectKind::Pool,
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
@@ -939,7 +995,7 @@ impl AlertCondition {
     fn about_vms(&self) -> bool {
         matches!(
             self,
-            Self::VmMetric { .. } | Self::VmFailed | Self::HaRecovery
+            Self::VmMetric { .. } | Self::VmFailed | Self::HaRecovery | Self::FlowDenied { .. }
         )
     }
 
@@ -1020,6 +1076,15 @@ impl AlertCondition {
                 if !(1..=365).contains(days) =>
             {
                 return Err(AlertRuleError::Range("days", "use 1-365"));
+            }
+            AlertCondition::FlowDenied {
+                min, within_secs, ..
+            } if !(1..=1_000_000).contains(min) || !(60..=3600).contains(within_secs) => {
+                return Err(if (1..=1_000_000).contains(min) {
+                    AlertRuleError::Range("within_secs", "use 60-3600")
+                } else {
+                    AlertRuleError::Range("min", "use 1-1000000")
+                });
             }
             AlertCondition::CertificateRenewFailed { failures }
                 if !(1..=100).contains(failures) =>
@@ -1167,6 +1232,10 @@ pub enum AlertRuleError {
         "{0} is a capacity check the leader runs on its own schedule; it cannot go in a condition tree, keep it as its own rule"
     )]
     TreeCapacity(&'static str),
+    #[error(
+        "{0} is counted from the flow collector of the VM's node once a minute; it cannot go in a condition tree, keep it as its own rule"
+    )]
+    TreeFlow(&'static str),
 }
 
 impl AlertRuleError {
@@ -2641,6 +2710,61 @@ mod tests {
         assert!(serde_json::from_value::<AlertRuleSpec>(bad).is_err());
         let bad = json!({"condition": {"kind": "nope"}, "severity": "info", "targets": ["a"]});
         assert!(serde_json::from_value::<AlertRuleSpec>(bad).is_err());
+    }
+
+    /// 계획 89 `flow_denied`: 기본(막힘·1개·300초), 범위, VM 조건(VM 노드가 평가·`vms` 거르기), 기능 `flow-observe`, 트리에 넣지 않음.
+    #[test]
+    fn flow_denied_condition() {
+        let c: AlertCondition = serde_json::from_value(json!({"kind": "flow_denied"})).unwrap();
+        assert_eq!(
+            c,
+            AlertCondition::FlowDenied {
+                verdict: FlowDeniedVerdict::Deny,
+                min: 1,
+                within_secs: 300
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(AlertCondition::FlowDenied {
+                verdict: FlowDeniedVerdict::WouldDeny,
+                min: 5,
+                within_secs: 60
+            })
+            .unwrap(),
+            json!({"kind": "flow_denied", "verdict": "would_deny", "min": 5, "within_secs": 60})
+        );
+        assert_eq!(c.kind(), "flow_denied");
+        assert!(c.is_flow() && !c.is_event() && !c.is_k8s());
+        assert_eq!(c.evaluator(), Evaluator::Node);
+        assert_eq!(c.subject_kind(), SubjectKind::Vm);
+        assert_eq!(
+            FlowDeniedVerdict::WouldDeny.verdict(),
+            crate::flow::Verdict::WouldDeny
+        );
+        let with_vms = |condition: AlertCondition| AlertRuleSpec {
+            vms: vec!["web".into()],
+            ..rule(condition)
+        };
+        assert_eq!(with_vms(c.clone()).validate(), Ok(()));
+        for (min, within_secs, field) in [
+            (0, 300, "min"),
+            (1, 59, "within_secs"),
+            (1, 3601, "within_secs"),
+        ] {
+            let err = with_vms(AlertCondition::FlowDenied {
+                verdict: FlowDeniedVerdict::Deny,
+                min,
+                within_secs,
+            })
+            .validate()
+            .unwrap_err();
+            assert!(err.to_string().contains(field), "{err}");
+        }
+        let tree = AlertCondition::Any {
+            of: vec![Term::new(c), Term::new(AlertCondition::VmFailed)],
+        };
+        let err = with_vms(tree).validate().unwrap_err();
+        assert!(err.to_string().contains("flow collector"), "{err}");
     }
 
     #[test]

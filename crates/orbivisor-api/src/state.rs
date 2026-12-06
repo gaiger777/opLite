@@ -56,6 +56,9 @@ pub struct AppState {
     pub metrics: Option<Arc<dyn MetricsSource>>,
     /// 이 노드 계량기의 열린 칸(계획 87-3 `ReadOpenUsage`와 같은 것 — 87-4 질의의 "지금 시간"). 없으면 이 노드의 열린 칸은 빠진다.
     pub open_usage: Option<Arc<dyn orbivisor_peer::OpenUsageSource>>,
+    /// 이 노드의 흐름 보관과 분 칸(계획 89-5 `ReadFlows`와 같은 것 — 흐름 질의·경보 `flow_denied`). 없으면 이 노드의 흐름은 빠지고
+    /// (`incomplete_nodes`) `flow_denied`는 값을 모른다.
+    pub flows: Option<Arc<dyn orbivisor_peer::FlowSource>>,
     /// 이 노드의 경보 장부(계획 60, opld의 `{data_dir}/alerts`). 경보 엔진이 쓰고 API와 다른 노드(`ReadAlerts`)가 읽는다.
     /// 없으면(위트니스) 경보 API가 이 노드를 `unsupported`로 보인다.
     pub alerts: Option<crate::alerts::AlertBook>,
@@ -68,6 +71,14 @@ pub struct AppState {
     /// 이 노드 하드웨어의 지금 값(opld 하드웨어 수집기의 캐시, 계획 82 `ReadHardware`와 같은 것). 없으면(macOS·위트니스)
     /// 노드 하드웨어 응답이 `live_missing: unsupported`다.
     pub hardware: Option<Arc<dyn orbivisor_peer::HardwareSource>>,
+    /// 기록된 흐름을 읽는 출처(흐름 제안 셈 — 계획 89-6). opld가 [`crate::RecordedFlows`](노드 `flows.redb`·`ReadFlows`, 계획 89-5)를 넣는다. 없으면 제안
+    /// 셈 Task가 실패한다(`flow_source_missing`).
+    pub flow_source: Option<Arc<dyn crate::flow_suggestions::SuggestSource>>,
+    /// 이 노드가 받은 흐름 제안 적용(계획 89-7 — 제안 id → 요청한 주체·고른 것, 적용 Task가 가져간다)
+    pub(crate) flow_applies: crate::flow_apply::ApplyJobs,
+    /// 시험 자리: 흐름 제안 적용 Task가 VM NIC를 쓰기 바로 앞(그 VM을 읽은 뒤)에 VM id로 부른다 — 시험이 그 사이 쓰기를 끼워
+    /// `If-Match` 실패와 되돌림을 본다. 운영에서는 없다.
+    pub flow_apply_hook: Option<crate::flow_apply::FlowApplyHook>,
     /// OIDC 영역의 discovery·JWKS(노드 메모리)
     pub(crate) oidc: OidcCache,
     /// 이 노드가 지금 받고 있는 백업 사본 파일(백업 id, 파일 이름). 같은 파일을 두 요청이 함께 쓰지 않게 한다.
@@ -98,6 +109,8 @@ pub struct AppState {
     pub ovn: Option<crate::ovn_sync::OvnSyncConfig>,
     /// 클러스터 지표 모으기(`GET /metrics/cluster`)의 10초 캐시. 조건마다 모으기는 한 번만 돈다.
     pub(crate) digest_cache: std::sync::Mutex<crate::metrics_history::DigestCache>,
+    /// 흐름 질의(`GET /flows`, 계획 89-5)의 10초 캐시
+    pub(crate) flows_cache: crate::flows::FlowsCache,
     /// 용량 예측(`GET /forecast`, 계획 81)의 15분 캐시. 조건마다 계산은 한 번만 돈다.
     pub(crate) forecast_cache: std::sync::Mutex<crate::forecast::ForecastCache>,
     /// Prometheus 끝점(`GET /metrics`)의 5초 캐시
@@ -154,10 +167,12 @@ impl AppState {
             audit: Arc::new(AuditLog::disabled()),
             metrics: None,
             open_usage: None,
+            flows: None,
             alerts: None,
             guest: None,
             topology: None,
             hardware: None,
+            flow_source: None,
             oidc: OidcCache::default(),
             receiving_files: Default::default(),
             receive_idle_timeout: Duration::from_secs(60),
@@ -172,12 +187,15 @@ impl AppState {
             ceph_status: Default::default(),
             ovn: None,
             digest_cache: Default::default(),
+            flows_cache: Default::default(),
             forecast_cache: Default::default(),
             prometheus_cache: Default::default(),
             file_restore: Arc::default(),
             vmware: Default::default(),
             vmware_cache: Default::default(),
             plans: Default::default(),
+            flow_applies: Default::default(),
+            flow_apply_hook: None,
             acme: Default::default(),
             dashboard: Default::default(),
             simulations: Arc::new(tokio::sync::Semaphore::new(

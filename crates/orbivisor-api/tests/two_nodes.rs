@@ -115,6 +115,8 @@ struct Node {
     meter: Arc<MeterReads>,
     /// 이 노드 계량기의 열린 칸(계획 87-4 — API와 노드 간 서버가 같은 것을 읽는다)
     open_usage: Arc<FakeOpenUsage>,
+    /// 이 노드의 흐름 보관(계획 89-5 — API와 노드 간 서버가 같은 것을 읽는다)
+    flows: Arc<common::flows::FakeFlows>,
 }
 
 /// 계량기의 열린 칸(아직 장부에 넣지 않은 시간 칸)
@@ -212,6 +214,7 @@ impl Node {
                 seen: Default::default(),
             }),
             open_usage: Arc::default(),
+            flows: Arc::default(),
             file_sessions: {
                 let dir = root.path().join(format!("{id}-fr"));
                 let state = common::file_restore::node_state(
@@ -299,6 +302,7 @@ impl Node {
             service = service.with_metrics(metrics.clone());
         }
         service = service.with_open_usage(self.open_usage.clone());
+        service = service.with_flows(self.flows.clone());
         // opld처럼 API와 노드 간 서버가 같은 게시판을 읽는다.
         let board = Arc::new(PlacementBoard::default());
         if !self.placement_off {
@@ -346,6 +350,7 @@ impl Node {
         state.audit = audit;
         state.metrics = metrics;
         state.open_usage = Some(self.open_usage.clone());
+        state.flows = Some(self.flows.clone());
         state.guest = Some(self.guest.clone());
         state.file_restore = self.file_sessions.clone();
         state.placement = board;
@@ -536,6 +541,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         file_restore: None,
         hardware: None,
         known_ports: Default::default(),
+        flows: None,
     };
     r
 }
@@ -4932,4 +4938,70 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
         .unwrap();
     assert!(index > snap, "{index}");
     assert!(resp.text().await.unwrap().contains(",far,"));
+}
+
+/// 계획 89-5: 흐름 질의는 두 노드의 기록을 피어 RPC `ReadFlows`로 모아 한 줄로 합친다(VM이 노드를 옮겨도 이어짐). 읽지 못하는
+/// 노드는 빠지고 `incomplete_nodes`에 남는다. 규칙 맞은 수도 두 노드를 합친다.
+#[tokio::test]
+async fn flows_of_both_nodes_are_merged() {
+    use orbivisor_types::flow::{FlowDir, FlowKey, FlowRecord, RuleRef, Verdict};
+    let (_root, a, b) = two_nodes().await;
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let (status, vm) = admin.post("/vms", vm_request("web")).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+    let (status, g) = admin
+        .post(
+            "/security-groups",
+            serde_json::json!({ "name": "g", "spec": { "rules": [
+            { "direction": "in", "action": "accept", "protocol": "tcp", "ports": "22" } ] } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{g}");
+    let vm: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
+    let group: Uuid = g["id"].as_str().unwrap().parse().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let rec = |count, at: i64| FlowRecord {
+        key: FlowKey {
+            vm,
+            nic: 0,
+            dir: FlowDir::In,
+            peer: Some("10.0.0.5/32".parse().unwrap()),
+            proto: 6,
+            port: 22,
+            verdict: Verdict::Allow,
+            rule: RuleRef::group(group, 0),
+        },
+        count,
+        first_ms: at,
+        last_ms: at,
+        peer_ref: None,
+        sampled: false,
+        folded: false,
+    };
+    // 마이그레이션 전에는 A, 뒤에는 B가 기록했다.
+    a.flows.push(rec(2, now - 2 * 3_600_000));
+    b.flows.push(rec(3, now - 600_000));
+    let (status, body) = admin.get("/flows").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["rows"][0]["count"], 5, "{body}");
+    assert_eq!(body["rows"][0]["first_ms"], now - 2 * 3_600_000, "{body}");
+    assert_eq!(body["incomplete_nodes"], serde_json::json!([]), "{body}");
+    let (status, hits) = admin.get("/security-groups/g/hits").await;
+    assert_eq!(status, StatusCode::OK, "{hits}");
+    assert_eq!(hits["rules"][0]["allowed"], 5, "{hits}");
+
+    b.flows
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, body) = admin.get("/flows?group_by=peer").await;
+    assert_eq!(body["rows"][0]["count"], 2, "{body}");
+    assert_eq!(
+        body["incomplete_nodes"],
+        serde_json::json!(["node2"]),
+        "{body}"
+    );
 }

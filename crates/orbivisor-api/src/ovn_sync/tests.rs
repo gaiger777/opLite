@@ -407,6 +407,8 @@ async fn creates_updates_and_removes_switches_ports_and_dhcp() {
     let mut want = NbState {
         port_groups: Vec::new(),
         load_balancers: Vec::new(),
+        address_sets: Vec::new(),
+        meters: Vec::new(),
         routers: Vec::new(),
         switches: vec![
             switch(
@@ -532,6 +534,8 @@ async fn duplicate_switches_of_ours_are_collapsed() {
     let want = NbState {
         port_groups: Vec::new(),
         load_balancers: Vec::new(),
+        address_sets: Vec::new(),
+        meters: Vec::new(),
         routers: Vec::new(),
         switches: vec![switch(n, vec![], vec![])],
     };
@@ -555,6 +559,8 @@ async fn fencing_refuses_a_writer_that_read_an_older_token() {
     let want = NbState {
         port_groups: Vec::new(),
         load_balancers: Vec::new(),
+        address_sets: Vec::new(),
+        meters: Vec::new(),
         routers: Vec::new(),
         switches: vec![switch(n, vec![], vec![])],
     };
@@ -601,6 +607,8 @@ async fn one_failing_network_does_not_block_the_others() {
     let want = NbState {
         port_groups: Vec::new(),
         load_balancers: Vec::new(),
+        address_sets: Vec::new(),
+        meters: Vec::new(),
         routers: Vec::new(),
         switches: vec![
             switch(n1, vec![port("opl-taken", "10.0.0.5", None)], vec![]),
@@ -682,6 +690,8 @@ async fn five_thousand_ports_resync_quickly() {
     let want = NbState {
         port_groups: Vec::new(),
         load_balancers: Vec::new(),
+        address_sets: Vec::new(),
+        meters: Vec::new(),
         routers: Vec::new(),
         switches: networks
             .iter()

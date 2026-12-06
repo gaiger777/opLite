@@ -35,6 +35,10 @@ mod fan_out;
 mod fence;
 pub mod file_restore;
 mod firmware;
+mod flow_apply;
+mod flow_suggestions;
+mod flow_watches;
+mod flows;
 mod folders;
 mod forecast;
 mod guest;
@@ -146,6 +150,7 @@ pub use drain::start_drain;
 pub use drift::{DriftChecker, DriftCheckerConfig};
 pub use file_restore::FileRestoreSessions;
 pub use firmware::UefiVarsFetcher;
+pub use flow_suggestions::{RecordedFlows, SuggestSource};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
@@ -431,6 +436,32 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             security_groups::patch_security_group,
             security_groups::delete_security_group
         ))
+        .routes(routes!(
+            flow_watches::list_flow_watches,
+            flow_watches::create_flow_watch
+        ))
+        .routes(routes!(flows::list_flows))
+        .routes(routes!(flows::live_flows))
+        .routes(routes!(flows::security_group_hits))
+        .routes(routes!(security_groups::simulate_security_groups))
+        .routes(routes!(
+            flow_watches::get_flow_watch,
+            flow_watches::patch_flow_watch,
+            flow_watches::delete_flow_watch
+        ))
+        .routes(routes!(
+            flow_suggestions::list_flow_suggestions,
+            flow_suggestions::create_flow_suggestion
+        ))
+        .routes(routes!(
+            flow_suggestions::get_flow_suggestion,
+            flow_suggestions::patch_flow_suggestion,
+            flow_suggestions::delete_flow_suggestion
+        ))
+        .routes(routes!(flow_suggestions::simulate_flow_suggestion))
+        .routes(routes!(flow_apply::apply_flow_suggestion))
+        .routes(routes!(flow_apply::enforce_flow_suggestion))
+        .routes(routes!(flow_apply::flow_suggestion_manifest))
         .routes(routes!(r::list_ha_groups, ha_groups::create_ha_group))
         .routes(routes!(
             r::get_ha_group,

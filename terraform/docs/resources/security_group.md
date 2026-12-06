@@ -37,7 +37,8 @@ resource "orbivisor_security_group" "web" {
 
 - `description` (String)
 - `labels` (Map of String) Labels. Terraform owns the object's labels: labels set elsewhere are removed on the next apply (server labels `orbivisor.io/…` stay).
-- `rules` (Dynamic) Rules as a list of objects (the whole list is compared).
+- `mode` (String) `enforce` (default) or `audit`: an audit group logs what its drop rules would block and lets it through.
+- `rules` (Dynamic) Rules as a list of objects (the whole list is compared). A rule's `remote_group` names another group: the addresses of the SDN NICs that use it.
 
 ### Read-Only
 

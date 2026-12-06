@@ -67,6 +67,21 @@ function declarativePage(
   };
 }
 
+/**
+ * 방화벽(계획 89-8 — 보안 그룹·흐름·제안 탭)의 보기 하나. 보기들은 한 조각(`flows/pages`)이고 문구(첫 화면 묶음 밖)를 더한 뒤
+ * 그린다.
+ */
+function flowPage(
+  name:
+    "SecurityGroupsPage" | "SecurityGroupPage" | "FlowsPage" | "SuggestionsPage" | "SuggestionPage",
+) {
+  return async () => {
+    const m = await import("@/flows/pages");
+    await m.loadFlowStrings();
+    return { Component: m[name] };
+  };
+}
+
 /** 앱의 경로 표. 넘기기 시험(`routes.test.tsx`)이 같은 표로 메모리 라우터를 만든다. */
 export const appRoutes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
@@ -224,20 +239,12 @@ export const appRoutes: RouteObject[] = [
                 path: "networks/topology",
                 lazy: page(() => import("@/topology/TopologyPage"), "TopologyPage"),
               },
-              {
-                path: "security-groups",
-                lazy: page(
-                  () => import("@/security-groups/SecurityGroupsPage"),
-                  "SecurityGroupsPage",
-                ),
-              },
-              {
-                path: "security-groups/:name",
-                lazy: page(
-                  () => import("@/security-groups/SecurityGroupPage"),
-                  "SecurityGroupPage",
-                ),
-              },
+              // 방화벽: 보안 그룹·흐름·제안 탭(계획 89-8 — 메뉴 항목 하나, 탭은 화면 조각이 그린다)
+              { path: "security-groups", lazy: flowPage("SecurityGroupsPage") },
+              { path: "security-groups/:name", lazy: flowPage("SecurityGroupPage") },
+              { path: "flows", lazy: flowPage("FlowsPage") },
+              { path: "flow-suggestions", lazy: flowPage("SuggestionsPage") },
+              { path: "flow-suggestions/:name", lazy: flowPage("SuggestionPage") },
               { path: "nodes", lazy: page(() => import("@/nodes/NodesPage"), "NodesPage") },
               {
                 path: "nodes/:name",

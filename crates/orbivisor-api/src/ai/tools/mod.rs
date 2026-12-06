@@ -1,4 +1,4 @@
-//! 도우미의 도구(계획 84 §5): 다듬은 도구 13개의 목록(이름·묶음·설명·입력 JSON 스키마)과 입력 타입. 목록은 클러스터
+//! 도우미의 도구(계획 84 §5): 다듬은 도구 14개의 목록(이름·묶음·설명·입력 JSON 스키마)과 입력 타입. 목록은 클러스터
 //! 설정(허용 묶음)으로만 정해지고 이름 순이라 사용자·요청마다 바이트가 같다(캐시). 실행은 [`dispatch`]가 그 사용자의
 //! 주체로 보통 API 라우터를 불러서 하고([`exec`]), 응답은 [`project`]가 필요한 칸만 남긴다.
 //!
@@ -291,6 +291,59 @@ fn all() -> Vec<ToolDef> {
                     ("node", string("view=node: the node (name or id).")),
                 ],
                 &["view"],
+            ),
+        },
+        ToolDef {
+            name: "flows",
+            group: Topology,
+            description: "Recorded network flows (only on NICs a flow watch observes, only VMs the user may see \
+                flows of; default window 24h). view=flows (default): new connections by flow, peer, port, \
+                vm_pair or rule for one VM, folder, network or security group, largest first, with the verdict \
+                (allow, deny, would_deny for audit groups, observe for NICs without groups). view=hits: per rule \
+                of one security group the allowed, denied and would-deny counts. It cannot change rules: propose a \
+                SecurityGroup manifest with propose_change instead.",
+            input_schema: object(
+                with_time(vec![
+                    (
+                        "view",
+                        choice(&["flows", "hits"], "flows (default) or hits."),
+                    ),
+                    ("vm", string("flows: only this VM (name or id).")),
+                    (
+                        "folder",
+                        string("flows: only VMs in this folder (id) and below."),
+                    ),
+                    (
+                        "network",
+                        string("flows: only NICs on this network (name or id)."),
+                    ),
+                    (
+                        "security_group",
+                        string("flows: only NICs with this group; hits: the group (required)."),
+                    ),
+                    ("dir", choice(&["in", "out"], "flows: direction.")),
+                    (
+                        "verdict",
+                        string("flows: comma-separated allow, deny, would_deny, observe."),
+                    ),
+                    (
+                        "proto",
+                        string("flows: tcp, udp, icmp, icmpv6 or a number."),
+                    ),
+                    (
+                        "port",
+                        integer("flows: destination port (tcp/udp) or icmp type."),
+                    ),
+                    (
+                        "group_by",
+                        choice(
+                            &["flow", "peer", "port", "vm_pair", "rule"],
+                            "flows: how to group rows (default flow).",
+                        ),
+                    ),
+                    ("limit", integer("flows: rows, 1-100 (default 25).")),
+                ]),
+                &[],
             ),
         },
         ToolDef {
@@ -598,6 +651,33 @@ pub struct TopologyInput {
     pub node: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowsView {
+    #[default]
+    Flows,
+    Hits,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FlowsInput {
+    pub view: FlowsView,
+    pub vm: Option<String>,
+    pub folder: Option<String>,
+    pub network: Option<String>,
+    pub security_group: Option<String>,
+    pub dir: Option<orbivisor_types::flow::FlowDir>,
+    pub verdict: Option<String>,
+    pub proto: Option<String>,
+    pub port: Option<u16>,
+    pub group_by: Option<orbivisor_types::flow::FlowGroupBy>,
+    pub limit: Option<u32>,
+    pub range: Option<Range>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HardwareInput {
@@ -690,6 +770,7 @@ pub enum ToolCall {
     AuditSearch(AuditSearchInput),
     Capacity(CapacityInput),
     Topology(TopologyInput),
+    Flows(FlowsInput),
     Hardware(HardwareInput),
     ConfigHistory(ConfigHistoryInput),
     DataProtection(DataProtectionInput),
@@ -712,6 +793,7 @@ impl ToolCall {
             "audit_search" => Self::AuditSearch(typed(input)?),
             "capacity" => Self::Capacity(typed(input)?),
             "topology" => Self::Topology(typed(input)?),
+            "flows" => Self::Flows(typed(input)?),
             "hardware" => Self::Hardware(typed(input)?),
             "config_history" => Self::ConfigHistory(typed(input)?),
             "data_protection" => Self::DataProtection(typed(input)?),
@@ -745,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_tools_sorted_with_closed_schemas() {
+    fn fourteen_tools_sorted_with_closed_schemas() {
         let defs = definitions(&AiToolGroup::ALL);
         let names: Vec<&str> = defs.iter().map(|d| d.name).collect();
         assert_eq!(
@@ -758,6 +840,7 @@ mod tests {
                 "config_history",
                 "data_protection",
                 "find_objects",
+                "flows",
                 "get_object",
                 "hardware",
                 "metrics",
@@ -787,7 +870,7 @@ mod tests {
     #[test]
     fn groups_filter_the_list() {
         let defaults = definitions(&AiToolGroup::defaults());
-        assert_eq!(defaults.len(), 12);
+        assert_eq!(defaults.len(), 13);
         assert!(defaults.iter().all(|d| d.name != "audit_search"));
         let some = definitions(&[AiToolGroup::Metrics, AiToolGroup::Inventory]);
         let names: Vec<&str> = some.iter().map(|d| d.name).collect();

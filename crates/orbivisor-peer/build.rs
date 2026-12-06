@@ -182,6 +182,12 @@ fn main() {
             "crate::metering::OpenUsageRequest",
             "crate::metering::OpenUsageReply",
         ))
+        .method(json(
+            "read_flows",
+            "ReadFlows",
+            "crate::flows::ReadFlowsRequest",
+            "crate::flows::ReadFlowsReply",
+        ))
         .method(
             Method::builder()
                 .name("uefi_vars")

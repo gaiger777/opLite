@@ -43,6 +43,8 @@ use orbivisor_driver::ovn::ovsdb::{cond, parse_uuids};
 use orbivisor_driver::ovn::{Endpoint, NB_DB, OvsdbClient, OvsdbError, OvsdbTls, SB_DB, Transport};
 use orbivisor_types::alert::sdn::SdnObservations;
 use orbivisor_types::floating_ip::FloatingIpSpec;
+use orbivisor_types::flow_watch::{FlowWatchSpec, World, observed_nics};
+use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::network_migration::NetworkMigrationSpec;
@@ -50,7 +52,7 @@ use orbivisor_types::node::{Node, NodeSpec, SDN_SERVICES};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::sdn::{NB_PORT, SB_PORT, SDN_NAME, SdnPhase, SdnSpec, SdnSync};
-use orbivisor_types::security_group::SecurityGroupSpec;
+use orbivisor_types::security_group::{SecurityGroupMode, SecurityGroupSpec};
 use orbivisor_types::vm::VmSpec;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -319,6 +321,30 @@ impl OvnSyncer {
             Ok((_, m)) => m,
             Err(e) => return SyncOutcome::Skipped(e.to_string()),
         };
+        // 흐름 관측(계획 89-4): 관측 NIC와 기록만 그룹의 NIC. 관측이 없으면 폴더를 읽지 않는다.
+        let watches = match cluster.list::<FlowWatchSpec>() {
+            Ok((_, w)) => w,
+            Err(e) => return SyncOutcome::Skipped(e.to_string()),
+        };
+        let folders = if watches.is_empty() {
+            Vec::new()
+        } else {
+            match cluster.list::<FolderSpec>() {
+                Ok((_, f)) => f,
+                Err(e) => return SyncOutcome::Skipped(e.to_string()),
+            }
+        };
+        let observed = observed_nics(
+            &watches,
+            &World {
+                vms: &vms,
+                folders: &folders,
+                networks: &networks,
+                groups: &groups,
+            },
+            &|g| g.spec.mode == SecurityGroupMode::Audit,
+            now(),
+        );
         self.seen = vms
             .iter()
             .map(|v| (v.id, nb::VmInputs::of(&v.spec, &v.status)))
@@ -327,7 +353,7 @@ impl OvnSyncer {
             .iter()
             .map(|n| (n.id, nb::NodeInputs::of(&n.spec, &n.status)))
             .collect();
-        let mut want = nb::desired_services(
+        let mut want = nb::desired_observed(
             &networks,
             &vms,
             &nodes,
@@ -335,6 +361,7 @@ impl OvnSyncer {
             &fips,
             &groups,
             &lbs,
+            &observed,
             &self.config.tag,
         );
         // 옮기기 다리(계획 67 §9.5)
@@ -801,7 +828,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// 맞출 일이 생길 때까지 기다린다: Network·Sdn·Router·FloatingIp·SecurityGroup·LoadBalancer 변경, 논리 포트에 쓰이는 칸이 바뀐 VM 쓰기(지난 차례가
+/// 맞출 일이 생길 때까지 기다린다: Network·Sdn·Router·FloatingIp·SecurityGroup·LoadBalancer·FlowWatch(계획 89-4) 변경, 논리 포트에 쓰이는 칸이 바뀐 VM 쓰기(지난 차례가
 /// 본 것과 견줌 — 리뷰 2 m-2), 라우터 행에 쓰이는 칸이 바뀐 노드 쓰기(계획 66), VM·노드 지우기(SB chassis 청소). 구독이 끊기면 버리고 돌아가 다시 맞추게 한다.
 async fn changed(watch: &mut Option<Watch>, syncer: &OvnSyncer) {
     let Some(w) = watch else {
@@ -851,7 +878,8 @@ async fn changed(watch: &mut Option<Watch>, syncer: &OvnSyncer) {
                     | Kind::FloatingIp
                     | Kind::SecurityGroup
                     | Kind::LoadBalancer
-                    | Kind::NetworkMigration,
+                    | Kind::NetworkMigration
+                    | Kind::FlowWatch,
                 ..
             })
             | Ok(WatchEvent::Deleted {
@@ -864,7 +892,8 @@ async fn changed(watch: &mut Option<Watch>, syncer: &OvnSyncer) {
                     | Kind::FloatingIp
                     | Kind::SecurityGroup
                     | Kind::LoadBalancer
-                    | Kind::NetworkMigration,
+                    | Kind::NetworkMigration
+                    | Kind::FlowWatch,
                 ..
             }) => return,
             Ok(WatchEvent::Reset { .. }) | Err(_) => {

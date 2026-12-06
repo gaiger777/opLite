@@ -1,4 +1,4 @@
-//! 보안 그룹 만들기·바꾸기·지우기. 목록과 조회는 `resources`의 공통 핸들러다.
+//! 보안 그룹 만들기·바꾸기·지우기. 목록과 조회는 `resources`의 공통 핸들러다. 손 고침 돌려 보기(`-simulate`, 계획 89-7)도.
 
 use std::sync::Arc;
 
@@ -6,22 +6,71 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::flow_simulate::{GroupChange, NicChange, PolicyChange};
+use orbivisor_types::flow_suggest::Window;
+use orbivisor_types::node::{FLOW_OBSERVE, SG_AUDIT, SG_REMOTE_GROUP};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use orbivisor_types::security_group::{
-    Rule, SecurityGroup, SecurityGroupSpec, SecurityGroupStatus,
+    Rule, RuleError, SecurityGroup, SecurityGroupError, SecurityGroupMode, SecurityGroupSpec,
+    SecurityGroupStatus,
 };
 use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use crate::auth::{Action, Principal};
+use crate::auth::{Action, Principal, unix_now};
+use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::resources::{CreateRequest, check_name, if_match, lookup};
 use crate::state::AppState;
 
 fn validate(spec: &SecurityGroupSpec) -> Result<(), ApiError> {
-    spec.validate()
-        .map_err(|e| ApiError::bad_request(e.to_string()))
+    spec.validate().map_err(|e| {
+        let conflict = matches!(e, SecurityGroupError::Rule(_, RuleError::RemoteConflict));
+        let err = ApiError::bad_request(e.to_string());
+        if conflict {
+            err.with_code("remote_conflict")
+        } else {
+            err
+        }
+    })
+}
+
+/// 계획 89 칸의 섞인 판 게이트와 원격 그룹 확인: 원격 그룹을 쓰면 기능 `sg-remote-group`, 기록만이면 `sg-audit`이 모든
+/// 노드에 있어야 하고(409 `cluster_upgrading`), 원격 그룹은 클러스터에 있는 그룹이거나 그룹 `name` 자신이어야 한다(400
+/// `remote_group_not_found`).
+fn check_new_fields(
+    state: &AppState,
+    name: &str,
+    spec: &SecurityGroupSpec,
+) -> Result<(), ApiError> {
+    let remotes: Vec<(usize, &str)> = spec
+        .rules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.remote_group.as_deref().map(|g| (i, g)))
+        .collect();
+    if !remotes.is_empty() {
+        require_feature(&state.cluster, SG_REMOTE_GROUP)?;
+        let (_, groups) = state.cluster.list::<SecurityGroupSpec>()?;
+        for (i, g) in remotes {
+            if g != name && !groups.iter().any(|x| x.name == g) {
+                return Err(ApiError::bad_request(format!(
+                    "rule {}: remote group {g:?} does not exist",
+                    i + 1
+                ))
+                .with_code("remote_group_not_found"));
+            }
+        }
+    }
+    if spec.mode == SecurityGroupMode::Audit {
+        require_feature(&state.cluster, SG_AUDIT)?;
+    }
+    Ok(())
+}
+
+fn uses_remote_groups(spec: &SecurityGroupSpec) -> bool {
+    spec.rules.iter().any(|r| r.remote_group.is_some())
 }
 
 /// 규칙은 적힌 순서대로 보고 처음 맞는 것을 따른다.
@@ -36,6 +85,13 @@ pub async fn create_security_group(
     state.authorize(&principal, Action::Write, SecurityGroupSpec::KIND)?;
     check_name(&req.name)?;
     validate(&req.spec)?;
+    // 원격 그룹 확인과 쓰기 사이에 가리키는 그룹이 지워지지 않게(지우기와 같은 잠금)
+    let _lock = if uses_remote_groups(&req.spec) {
+        Some(state.vm_lock.lock().await)
+    } else {
+        None
+    };
+    check_new_fields(&state, &req.name, &req.spec)?;
     let mut group = Resource::new(req.name, req.spec);
     group.labels = req.labels;
     group.revision = state.cluster.create(&group).await?;
@@ -54,6 +110,10 @@ pub struct SecurityGroupPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub rules: Option<Vec<Rule>>,
+    /// `enforce` 또는 `audit`(계획 89 — 기능 `sg-audit`). 기록만 → 집행으로 올리기도 이것이다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub mode: Option<SecurityGroupMode>,
 }
 
 /// 설명이나 규칙을 바꾼다. 쓰는 VM의 노드가 곧바로 적용한다. `If-Match`가 없으면 읽은 revision에
@@ -71,6 +131,15 @@ pub async fn patch_security_group(
 ) -> Result<Json<SecurityGroup>, ApiError> {
     state.authorize(&principal, Action::Write, SecurityGroupSpec::KIND)?;
     let expected = if_match(&headers)?;
+    let _lock = if req
+        .rules
+        .as_ref()
+        .is_some_and(|r| r.iter().any(|r| r.remote_group.is_some()))
+    {
+        Some(state.vm_lock.lock().await)
+    } else {
+        None
+    };
     for _ in 0..10 {
         let group = lookup::<SecurityGroupSpec>(&state.cluster, &key)?;
         if let Some(expected) = expected
@@ -89,10 +158,14 @@ pub async fn patch_security_group(
         if let Some(rules) = &req.rules {
             spec.rules = rules.clone();
         }
+        if let Some(mode) = req.mode {
+            spec.mode = mode;
+        }
         validate(&spec)?;
         if spec == group.spec {
             return Ok(Json(group));
         }
+        check_new_fields(&state, &group.name, &spec)?;
         match state
             .cluster
             .update_spec(group.id, Some(group.revision), group.labels.clone(), &spec)
@@ -117,7 +190,8 @@ pub async fn patch_security_group(
     ))
 }
 
-/// VM의 NIC가 쓰고 있으면 409 `security_group_in_use`
+/// VM의 NIC가 쓰고 있거나 다른 그룹의 규칙이 원격 그룹으로 가리키면(계획 89 — `details.by_rule`) 409
+/// `security_group_in_use`
 #[utoipa::path(delete, path = "/security-groups/{key}", tag = "security-groups",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -146,6 +220,24 @@ pub async fn delete_security_group(
             ),
         ));
     }
+    let (_, groups) = state.cluster.list::<SecurityGroupSpec>()?;
+    if let Some((other, n)) = groups.iter().filter(|g| g.id != group.id).find_map(|g| {
+        g.spec
+            .rules
+            .iter()
+            .position(|r| r.remote_group.as_deref() == Some(group.name.as_str()))
+            .map(|i| (g, i + 1))
+    }) {
+        let mut e = ApiError::conflict(
+            "security_group_in_use",
+            format!(
+                "security group {:?} is the remote group of rule {n} of security group {:?}",
+                group.name, other.name
+            ),
+        );
+        e.details = Some(serde_json::json!({ "by_rule": { "group": other.name, "rule": n } }));
+        return Err(e);
+    }
     state
         .cluster
         .delete::<SecurityGroupSpec>(group.id, if_match(&headers)?)
@@ -164,6 +256,21 @@ pub(crate) fn count_nics(state: &AppState, group: &mut SecurityGroup) {
     ) else {
         return;
     };
+    // 원격 그룹으로 가리켜지면 주소를 모으지 못한 구성원 수(계획 89 §7.1)
+    if let Ok((_, groups)) = state.cluster.list::<SecurityGroupSpec>()
+        && groups.iter().any(|g| {
+            g.spec
+                .rules
+                .iter()
+                .any(|r| r.remote_group.as_deref() == Some(group.name.as_str()))
+        })
+    {
+        let n = orbivisor_types::security_group::group_members(&vms, &networks)
+            .unresolved
+            .remove(&group.name)
+            .unwrap_or(0);
+        group.status.unresolved_members = (n > 0).then_some(n);
+    }
     let mut nics = orbivisor_types::security_group::SecurityGroupNics::default();
     for nic in vms
         .iter()
@@ -180,4 +287,50 @@ pub(crate) fn count_nics(state: &AppState, group: &mut SecurityGroup) {
         }
     }
     group.status.nics = Some(nics);
+}
+
+/// 손 고침 돌려 보기 요청(계획 89 §9.1): 그룹(이름으로 — 있으면 바꾸고 없으면 새로)과 NIC 그룹 목록, 기간
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityGroupSimulateRequest {
+    #[serde(default)]
+    pub groups: Vec<GroupChange>,
+    #[serde(default)]
+    pub nics: Vec<NicChange>,
+    /// 기간(유닉스 초). 없으면 지금까지 7일.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub window: Option<Window>,
+}
+
+/// 저장하기 전에 그룹·NIC 바뀜을 기록된 흐름에 돌려 본다(아무것도 바꾸지 않음): 바뀜이 닿는 NIC의 기간 흐름 가운데 막힐
+/// 것(`would_block`)과 풀릴 것(`newly_allowed`)을 그룹마다. 보는 사람이 `network.flows`를 가진 VM의 관측된 NIC 흐름만 셈하고
+/// 나머지 NIC는 `unobserved`(모름). 어디엔가 `network.flows`가 있어야 하고(403), 모든 노드가 `flow-observe`를 알아야 한다(409).
+#[utoipa::path(post, path = "/security-groups/-simulate", tag = "security-groups",
+    request_body = SecurityGroupSimulateRequest,
+    responses((status = 200, body = crate::flow_suggestions::FlowSimulation), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn simulate_security_groups(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Json(req): Json<SecurityGroupSimulateRequest>,
+) -> Result<Json<crate::flow_suggestions::FlowSimulation>, ApiError> {
+    require_feature(&state.cluster, FLOW_OBSERVE)?;
+    state
+        .authz
+        .require_anywhere(&principal, orbivisor_types::authz::Privilege::NetworkFlows)?;
+    let now = unix_now();
+    let window = req.window.unwrap_or(Window {
+        from: now.saturating_sub(orbivisor_types::flow_suggestion::DEFAULT_WINDOW_SECS),
+        to: now,
+    });
+    crate::flow_suggestions::check_window(window, now)?;
+    let snap = crate::flow_watches::Snapshot::load(&state.cluster)?;
+    let change = PolicyChange {
+        groups: req.groups,
+        nics: req.nics,
+    };
+    Ok(Json(
+        crate::flow_suggestions::simulate_change(&state, &principal, &snap, &change, window)
+            .await?,
+    ))
 }

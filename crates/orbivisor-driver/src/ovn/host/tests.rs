@@ -2057,3 +2057,17 @@ async fn database_address_and_membership() {
     );
     assert_eq!(env.host.retire_db(Db::Nb, 1).unwrap(), None);
 }
+
+/// 계획 89-9: ACL 기록을 켜고 로그 파일을 다시 연다(logrotate 뒤 지운 옛 파일에 쓰던 ovn-controller — 실험실에서 찾음).
+#[tokio::test]
+async fn acl_log_is_switched_on_and_the_log_file_reopened() {
+    let env = Env::new();
+    env.host.ensure_acl_log().await.unwrap();
+    assert_eq!(
+        env.calls(),
+        [
+            "ovn-appctl -t ovn-controller vlog/set acl_log:file:info",
+            "ovn-appctl -t ovn-controller vlog/reopen",
+        ]
+    );
+}

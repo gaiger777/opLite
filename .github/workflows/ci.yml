@@ -288,7 +288,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config qemu-system-x86 ovmf qemu-utils iproute2 nftables swtpm swtpm-tools
+          sudo apt-get install -y libssl-dev pkg-config qemu-system-x86 ovmf qemu-utils iproute2 nftables swtpm swtpm-tools iperf3
           ls -l /dev/kvm
           swtpm --version
           ls /usr/share/qemu/firmware
@@ -658,7 +658,9 @@ jobs:
   # 닿는지, veth를 다시 만드는지, 빼면 내 것만 치우는지 본다. 라우터·SNAT·유동 IP·RA·DHCPv6·보안 그룹(OVN ACL과 nftables의
   # 같은 뜻)을 orbivisorctl(node sdn·network create --provider·router·fip)로 만들어 보고, 클라우드 이미지 게스트가 cloud-init
   # ipv6_slaac로 EUI-64 주소를 쓰는지 본다. 계획 67: OVN 부하 분산(분산 VIP·건강 검사 넘김·reject·바깥 VIP·출발지 고정)과
-  # NIC QoS(OVN QoS 행의 iperf3 속도·DSCP, 단순 NIC tc police)를 실제로 잰다(값은 로그의 "PROBE" 줄).
+  # NIC QoS(OVN QoS 행의 iperf3 속도·DSCP, 단순 NIC tc police)를 실제로 잰다(값은 로그의 "PROBE" 줄). 계획 89: 관측 NIC의 허용·기본 막기·
+  # 기록만 연결이 OVN ACL 기록(ovn-controller.log)으로 수집기에 들어와 /flows/live·hits에 보이고, 미터를 넘기면 sampled가 서는지 본다
+  # (이 판의 acl_log 줄은 로그의 "PROBE flows: acl_log line" — 파서 고정물 감).
   ovn:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -693,7 +695,8 @@ jobs:
   # 호스트가 올린다). orbivisorctl로 컨테이너 사이 Geneve 동서 라우팅, SNAT, 분산·중앙 유동 IP, 게이트웨이 넘김(ovn-controller
   # 멈춤·kill -9·docker kill 노드 통째)과 되돌아감, 죽은 중앙의 실제 cluster/kick, 두 chassis 라이브 마이그레이션(게스트 없는
   # QEMU VM)을 본다. 계획 67: 여러 chassis 보안 그룹, 부하 분산(멤버 c1·c3, 손님 c2, 바깥 VIP의 게이트웨이 넘김), Geneve 너머
-  # QoS(iperf3), VXLAN 원본의 옮기기 다리(다리 노드 바꾸기), 잠금, 지운 노드 끊기, 호스트 webhook으로 받는 SDN 경보. 넘김 시간은
+  # QoS(iperf3), VXLAN 원본의 옮기기 다리(다리 노드 바꾸기), 잠금, 지운 노드 끊기, 호스트 webhook으로 받는 SDN 경보, 계획 89의
+  # Geneve 너머 흐름 기록(보낸 chassis의 out·받는 chassis의 in, 수집기는 NFLOG가 있어야 떠서 nfnetlink_log를 올린다). 넘김 시간은
   # 로그의 "PROBE" 줄.
   sdn-multinode:
     runs-on: ubuntu-24.04
@@ -705,9 +708,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev pkg-config tcpdump
-          sudo modprobe -a openvswitch geneve vxlan
+          sudo modprobe -a openvswitch geneve vxlan nfnetlink_log
           sudo modprobe vport_geneve || echo "no vport_geneve module"
-          lsmod | grep -E 'openvswitch|geneve|vxlan'
+          lsmod | grep -E 'openvswitch|geneve|vxlan|nfnetlink_log'
           ls -l /dev/kvm || true
           docker version --format '{{.Server.Version}}'
           docker build -t opl-sdn-node ci/sdn-node

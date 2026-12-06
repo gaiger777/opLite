@@ -78,6 +78,8 @@
         "network_topology": "Network topology",
         "numa": "NUMA topology of node {{node}}",
         "hardware": "Hardware health of node {{node}}",
+        "flows": "Recorded flows",
+        "rule_hits": "Rule hits of security group {{group}}",
         "change": "Change {{revision}} of {{kind}} {{name}}",
         "history": "History of {{kind}} {{name}}",
         "config_history": "Configuration history",

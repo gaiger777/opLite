@@ -822,6 +822,7 @@ async fn three_container_nodes_run_ovn() {
     // 계획 67 스테이지 6
     let hook = Hook::start();
     Box::pin(security_group_section(&fleet)).await;
+    Box::pin(flows_section(&fleet)).await;
     Box::pin(alerts_setup(&fleet, &hook)).await;
     Box::pin(gateway_candidates_section(&fleet, &hook)).await;
     Box::pin(lb_section(&fleet, &hook)).await;
@@ -2013,6 +2014,86 @@ async fn security_group_section(fleet: &Fleet) {
     wait_for("ping c1 -> c3 without groups", AGENT_WAIT, || async {
         c1.ping("vma", &b_ip)
     })
+    .await;
+}
+
+/// 6a'. 흐름 관측(계획 89-9): c1의 vma → c3의 vmb 새 연결이 Geneve 너머에서 보낸 쪽 chassis(c1, from-lport ACL)에는 ns-a의
+///     `out`으로, 받는 쪽 chassis(c3, to-lport ACL)에는 ns-b의 `in`으로 기록되고, 한 `GET /flows/live`가 두 노드의 줄을 합친다.
+async fn flows_section(fleet: &Fleet) {
+    let (c1, c3) = (fleet.node("c1"), fleet.node("c3"));
+    let b_ip = ns_ipv4(c3, "vmb", "oplnsb");
+    start_server(c3, "vmb", "fl-b", 22);
+    c1.ctl_ok(&[
+        "security-group",
+        "create",
+        "fl-ssh",
+        "--rule",
+        "in accept tcp 22",
+    ])
+    .await;
+    c1.ctl_ok(&["vm", "nic-sg", "ns-b", "0", "fl-ssh"]).await;
+    c1.ctl_ok(&[
+        "flow", "watch", "create", "--vm", "ns-a", "--vm", "ns-b", "--days", "1", "--name",
+        "fl-multi",
+    ])
+    .await;
+    let rows = |vm: &'static str| async move {
+        let got = c1
+            .ctl_json(&[
+                "flow",
+                "top",
+                "--minutes",
+                "10",
+                "--group-by",
+                "flow",
+                "--vm",
+                vm,
+            ])
+            .await;
+        assert_eq!(got["incomplete_nodes"], Value::Array(vec![]), "{got}");
+        got["rows"].as_array().cloned().unwrap_or_default()
+    };
+    let has = |rows: &[Value], dir: &str, port: u16, verdict: &str| {
+        rows.iter()
+            .any(|r| r["dir"] == dir && r["port"] == port && r["verdict"] == verdict)
+    };
+    let started = Instant::now();
+    wait_for(
+        "flow records on both chassis (ns-a out on c1, ns-b in on c3)",
+        Duration::from_secs(150),
+        || async {
+            let _ = hit_from(c1, "vma", &b_ip, 22);
+            let _ = hit_from(c1, "vma", &b_ip, 8080);
+            let b = rows("ns-b").await;
+            let a = rows("ns-a").await;
+            has(&b, "in", 22, "allow")
+                && has(&b, "in", 8080, "deny")
+                && has(&a, "out", 22, "observe")
+        },
+    )
+    .await;
+    eprintln!(
+        "PROBE flows across chassis: records on both nodes after {:?}",
+        started.elapsed()
+    );
+    // 두 노드 수집기 모두 기록을 받았다(노드 상태 `flows`).
+    for n in [c1, c3] {
+        let node = c1.ctl_json(&["node", "get", n.name]).await;
+        let flows = &node["status"]["flows"];
+        eprintln!("{}: collector {flows}", n.name);
+        assert!(flows["last_record_ms"].as_u64().is_some(), "{node}");
+        assert_eq!(flows["parse_errors"], 0, "{node}");
+    }
+    // 치우기
+    c1.ctl_ok(&["flow", "watch", "delete", "fl-multi"]).await;
+    c1.ctl_ok(&["vm", "nic-sg", "ns-b", "0"]).await;
+    c1.ctl_ok(&["security-group", "delete", "fl-ssh"]).await;
+    stop_server(c3, "fl-b", 22);
+    wait_for(
+        "ping c1 -> c3 after the flow section",
+        AGENT_WAIT,
+        || async { c1.ping("vma", &b_ip) },
+    )
     .await;
 }
 

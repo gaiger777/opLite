@@ -638,6 +638,8 @@ const EVIDENCE_KO: &[(&str, &str)] = &[
     ("network_topology", "네트워크 구성도"),
     ("numa", "노드 {node} NUMA 구성"),
     ("hardware", "노드 {node} 하드웨어 상태"),
+    ("flows", "기록된 흐름"),
+    ("rule_hits", "보안 그룹 {group} 규칙 맞은 수"),
     ("change", "{kind} {name}의 변경 {revision}"),
     ("history", "{kind} {name} 설정 이력"),
     ("config_history", "설정 이력"),

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use orbivisor_driver::ovn::NB_DB;
 use orbivisor_driver::ovn::ovsdb::parse_uuids;
+use orbivisor_types::flow_watch::{LogPolicy, NicRef};
 use orbivisor_types::network::Network;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::security_group::{SecurityGroup, nic_policy};
@@ -56,7 +57,7 @@ fn port_of<'a>(w: &'a NbState, vm: &Vm) -> &'a PortRow {
 
 #[test]
 fn rules_become_ovn_matches() {
-    let m = |v: Value| acl_match(&rule(v), "pg");
+    let m = |v: Value| acl_match(&rule(v), "pg", None);
     assert_eq!(
         m(json!({"direction": "in", "action": "accept"})),
         "outport == @pg && ip"
@@ -93,6 +94,699 @@ fn rules_become_ovn_matches() {
         m(json!({"direction": "in", "action": "drop", "remote": "192.0.2.7"})),
         "outport == @pg && ip4.src == 192.0.2.7/32"
     );
+
+    // 계획 89: 원격 그룹은 주소 집합 둘(icmp는 IPv4, icmpv6은 IPv6 것만)
+    let g = |v: Value| acl_match(&rule(v), "pg", Some("opl_t_sg_x"));
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"})
+        ),
+        "outport == @pg && (ip4.src == $opl_t_sg_x_ip4 || ip6.src == $opl_t_sg_x_ip6) && tcp && tcp.dst == 5432"
+    );
+    assert_eq!(
+        g(json!({"direction": "out", "action": "accept", "remote_group": "app"})),
+        "inport == @pg && (ip4.dst == $opl_t_sg_x_ip4 || ip6.dst == $opl_t_sg_x_ip6)"
+    );
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "icmp", "remote_group": "app"})
+        ),
+        "outport == @pg && ip4.src == $opl_t_sg_x_ip4 && icmp4"
+    );
+    assert_eq!(
+        g(
+            json!({"direction": "in", "action": "accept", "protocol": "icmpv6", "remote_group": "app"})
+        ),
+        "outport == @pg && ip6.src == $opl_t_sg_x_ip6 && icmp6"
+    );
+}
+
+/// 계획 89 §7.2: 기록만 그룹의 drop은 `allow-related`(막지 않음), 들어오기 기본 막기는 NIC 그룹이 모두 기록만일 때만
+/// 통과. 기록 칸은 관측 Port_Group에만 있다(계획 89-4 — 기록만 그룹의 NIC는 `observed_nics`가 늘 `denied`로 관측한다):
+/// 기록하는 허용은 `ct.new` 짝, 막음은 한 행. 집행 그룹의 행은 그대로.
+#[test]
+fn audit_groups_become_logged_allow_acls() {
+    let mut audit = group(
+        "audit",
+        json!([{"direction": "in", "action": "drop", "protocol": "tcp", "ports": "22"},
+               {"direction": "in", "action": "accept", "protocol": "tcp", "ports": "80"}]),
+    );
+    audit.spec.mode = orbivisor_types::security_group::SecurityGroupMode::Audit;
+    let enforce = group(
+        "enforce",
+        json!([{"direction": "in", "action": "drop", "protocol": "tcp", "ports": "23"}]),
+    );
+    let groups = vec![audit.clone(), enforce.clone()];
+    let a = vm("a", 2, &["audit"]);
+    let b = vm("b", 3, &["audit", "enforce"]);
+    let vms = [a.clone(), b.clone()];
+    let h = &orbivisor_types::flow::group_prefix(audit.id);
+    type Rows = Vec<(i64, String, bool, Option<String>)>;
+    let rows = |w: &NbState, v: &Vm| -> Rows {
+        let name = port_of(w, v).port_group.clone().unwrap();
+        let g = w.port_groups.iter().find(|g| g.name == name).unwrap();
+        g.acls
+            .iter()
+            .map(|r| {
+                (
+                    r.priority,
+                    r.action.clone(),
+                    r.matches.starts_with("ct.new && "),
+                    r.log.clone(),
+                )
+            })
+            .collect()
+    };
+    // 관측하지 않으면(계획 89-1 단독): 막지 않지만 기록하지 않는다.
+    let plain = want(&vms, &groups);
+    assert_eq!(
+        rows(&plain, &a),
+        [
+            (32767, "allow-related".into(), false, None),
+            (32000, "allow-related".into(), false, None),
+            (31999, "allow-related".into(), false, None),
+            (1000, "allow-related".into(), false, None),
+            (1000, "allow-related".into(), false, None),
+        ]
+    );
+    assert!(plain.meters.is_empty());
+    // OvnSync가 넘기는 관측: 기록만 그룹의 NIC는 막힌 것만
+    let observed = orbivisor_types::flow_watch::observed_nics(
+        &[],
+        &orbivisor_types::flow_watch::World {
+            vms: &vms,
+            folders: &[],
+            networks: &[tenant()],
+            groups: &groups,
+        },
+        &|g| g.spec.mode == orbivisor_types::security_group::SecurityGroupMode::Audit,
+        0,
+    );
+    assert_eq!(observed.len(), 2);
+    let w = observe(&vms, &groups, &observed);
+    // 모두 기록만
+    assert_eq!(
+        rows(&w, &a),
+        [
+            (32767, "allow-related".into(), false, None),
+            (
+                32000,
+                "allow-related".into(),
+                true,
+                Some(format!("ov1:w:{h}.0"))
+            ),
+            (31999, "allow-related".into(), false, None),
+            (31998, "allow-related".into(), false, None),
+            (
+                1000,
+                "allow-related".into(),
+                true,
+                Some("ov1:w:default-in".into())
+            ),
+            (999, "allow-related".into(), false, None),
+            (1000, "allow-related".into(), false, None),
+        ]
+    );
+    // 섞임: 기록만 그룹의 drop은 막힐 뻔함, 집행 그룹의 drop과 기본 막기는 막음(한 행)
+    assert_eq!(
+        rows(&w, &b),
+        [
+            (32767, "allow-related".into(), false, None),
+            (
+                32000,
+                "allow-related".into(),
+                true,
+                Some(format!("ov1:w:{h}.0"))
+            ),
+            (31999, "allow-related".into(), false, None),
+            (31998, "allow-related".into(), false, None),
+            (
+                31996,
+                "drop".into(),
+                false,
+                Some(format!(
+                    "ov1:d:{}.0",
+                    orbivisor_types::flow::group_prefix(enforce.id)
+                ))
+            ),
+            (1000, "drop".into(), false, Some("ov1:d:default-in".into())),
+            (1000, "allow-related".into(), false, None),
+        ]
+    );
+    let pb = port_of(&w, &b).port_group.clone().unwrap();
+    let g = w.port_groups.iter().find(|g| g.name == pb).unwrap();
+    assert_eq!(
+        g.acls[1].external_ids[RULE_KEY], "0",
+        "the rule place stays"
+    );
+    assert_eq!(g.acls[2].external_ids, g.acls[1].external_ids, "the twin");
+    assert_eq!(g.external_ids[OBSERVE_KEY], "denied");
+}
+
+fn observe(
+    vms: &[Vm],
+    groups: &[SecurityGroup],
+    observed: &std::collections::BTreeMap<NicRef, LogPolicy>,
+) -> NbState {
+    desired_observed(&[tenant()], vms, &[], &[], &[], groups, &[], observed, TAG)
+}
+
+fn nic(v: &Vm) -> NicRef {
+    NicRef { vm: v.id, index: 0 }
+}
+
+const BOTH: LogPolicy = LogPolicy {
+    allowed: true,
+    denied: true,
+};
+
+/// 계획 89-4: 관측 NIC는 같은 그룹 목록이라도 따로 된 Port_Group에 들고 그 ACL만 기록한다 — 허용은 `ct.new && (…)`에
+/// 기록 + 기록 없는 짝(맺은 연결의 패킷마다 줄이 나지 않게), 막음은 한 행, 모두 미터 `opl_<태그>_flowlog`. 관측 아닌
+/// NIC의 Port_Group과 포트는 관측이 없을 때와 바이트까지 같다.
+#[test]
+fn observed_nics_get_their_own_logged_port_group() {
+    let web = group(
+        "web",
+        json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "80"},
+               {"direction": "in", "action": "drop", "protocol": "tcp", "ports": "22"}]),
+    );
+    let groups = [web.clone()];
+    let a = vm("a", 2, &["web"]);
+    let c = vm("c", 4, &["web"]);
+    let vms = [a.clone(), c.clone()];
+    let plain = want(&vms, &groups);
+    let w = observe(&vms, &groups, &[(nic(&a), BOTH)].into());
+    let pa = port_of(&w, &a).port_group.clone().unwrap();
+    let pc = port_of(&w, &c).port_group.clone().unwrap();
+    assert_ne!(pa, pc);
+    assert_eq!(
+        pa,
+        port_group_name(TAG, &format!("{},observe=allowed,denied", web.id))
+    );
+    // 관측 아닌 NIC: 같은 Port_Group·같은 포트
+    assert_eq!(port_of(&plain, &c), port_of(&w, &c));
+    let plain_pc = plain.port_groups.iter().find(|g| g.name == pc).unwrap();
+    assert_eq!(w.port_groups.iter().find(|g| g.name == pc), Some(plain_pc));
+    assert!(
+        plain_pc
+            .acls
+            .iter()
+            .all(|r| r.log.is_none() && r.meter.is_none())
+    );
+
+    let g = w.port_groups.iter().find(|g| g.name == pa).unwrap();
+    assert_eq!(g.external_ids[SG_LIST_KEY], "web");
+    assert_eq!(g.external_ids[OBSERVE_KEY], "allowed,denied");
+    let h = orbivisor_types::flow::group_prefix(web.id);
+    let meter = format!("opl_{TAG}_flowlog");
+    let at = |m: &str| m.replace("PG", &pa);
+    let rows: Vec<AclRow> = g.acls.clone();
+    let row = |priority,
+               direction: &str,
+               matches: &str,
+               action: &str,
+               rule: &str,
+               log: Option<String>| AclRow {
+        priority,
+        direction: direction.into(),
+        matches: at(matches),
+        action: action.into(),
+        external_ids: {
+            let mut m: std::collections::BTreeMap<String, String> = [
+                (CLUSTER_KEY.to_string(), TAG.to_string()),
+                (RULE_KEY.to_string(), rule.to_string()),
+            ]
+            .into();
+            if rule == "0" || rule == "1" {
+                m.insert(SG_KEY.into(), web.id.to_string());
+            }
+            m
+        },
+        meter: log.as_ref().map(|_| meter.clone()),
+        log,
+    };
+    assert_eq!(
+        rows,
+        [
+            row(
+                32767,
+                "to-lport",
+                "outport == @PG && udp && ((udp.src == 67 && udp.dst == 68) || (udp.src == 547 && udp.dst == 546))",
+                "allow-related",
+                "dhcp",
+                None
+            ),
+            row(
+                32000,
+                "to-lport",
+                "ct.new && (outport == @PG && tcp && tcp.dst == 80)",
+                "allow-related",
+                "0",
+                Some(format!("ov1:a:{h}.0"))
+            ),
+            row(
+                31999,
+                "to-lport",
+                "outport == @PG && tcp && tcp.dst == 80",
+                "allow-related",
+                "0",
+                None
+            ),
+            row(
+                31998,
+                "to-lport",
+                "outport == @PG && tcp && tcp.dst == 22",
+                "drop",
+                "1",
+                Some(format!("ov1:d:{h}.1"))
+            ),
+            row(
+                1000,
+                "to-lport",
+                "outport == @PG && ip",
+                "drop",
+                "default-in",
+                Some("ov1:d:default-in".into())
+            ),
+            row(
+                1000,
+                "from-lport",
+                "ct.new && (inport == @PG && ip)",
+                "allow-related",
+                "default-out",
+                Some("ov1:a:default-out".into())
+            ),
+            row(
+                999,
+                "from-lport",
+                "inport == @PG && ip",
+                "allow-related",
+                "default-out",
+                None
+            ),
+        ]
+    );
+    assert_eq!(
+        w.meters,
+        [MeterRow {
+            name: meter.clone(),
+            rate: 200,
+            burst: 100,
+            external_ids: [(CLUSTER_KEY.to_string(), TAG.to_string())].into(),
+        }]
+    );
+
+    // 막힌 것만(적용 뒤 지켜보기): 허용은 기록하지 않아 짝도 없다 — 다른 Port_Group
+    let w = observe(
+        &vms,
+        &groups,
+        &[(
+            nic(&a),
+            LogPolicy {
+                allowed: false,
+                denied: true,
+            },
+        )]
+        .into(),
+    );
+    let pd = port_of(&w, &a).port_group.clone().unwrap();
+    assert_ne!(pd, pa);
+    let g = w.port_groups.iter().find(|g| g.name == pd).unwrap();
+    let logged: Vec<(i64, Option<&str>)> = g
+        .acls
+        .iter()
+        .map(|r| (r.priority, r.log.as_deref()))
+        .collect();
+    let deny = format!("ov1:d:{h}.1");
+    assert_eq!(
+        logged,
+        [
+            (32767, None),
+            (32000, None),
+            (31998, Some(deny.as_str())),
+            (1000, Some("ov1:d:default-in")),
+            (1000, None)
+        ]
+    );
+}
+
+/// 그룹 없는 관측 NIC는 "관측만" Port_Group(모두 통과, `ov1:o:observe`), 막힌 것만 기록하는 관측이면 Port_Group 없이 그대로.
+/// 관측이 없으면 미터도 없다.
+#[test]
+fn groupless_observed_nics_only_observe() {
+    let a = vm("a", 2, &[]);
+    let b = vm("b", 3, &[]);
+    let vms = [a.clone(), b.clone()];
+    let w = observe(
+        &vms,
+        &[],
+        &[
+            (nic(&a), BOTH),
+            (
+                nic(&b),
+                LogPolicy {
+                    allowed: false,
+                    denied: true,
+                },
+            ),
+        ]
+        .into(),
+    );
+    assert_eq!(port_of(&w, &b).port_group, None);
+    let pa = port_of(&w, &a).port_group.clone().unwrap();
+    assert_eq!(pa, port_group_name(TAG, OBSERVE_ONLY_KEY));
+    assert_eq!(w.port_groups.len(), 1);
+    let g = &w.port_groups[0];
+    let rows: Vec<(i64, &str, &str, &str, Option<&str>)> = g
+        .acls
+        .iter()
+        .map(|r| {
+            (
+                r.priority,
+                r.direction.as_str(),
+                r.matches.as_str(),
+                r.action.as_str(),
+                r.log.as_deref(),
+            )
+        })
+        .collect();
+    let m = |s: &str| s.replace("PG", &pa);
+    assert_eq!(
+        rows,
+        [
+            (
+                1000,
+                "to-lport",
+                m("ct.new && (outport == @PG && ip)").as_str(),
+                "allow-related",
+                Some("ov1:o:observe")
+            ),
+            (
+                999,
+                "to-lport",
+                m("outport == @PG && ip").as_str(),
+                "allow-related",
+                None
+            ),
+            (
+                1000,
+                "from-lport",
+                m("ct.new && (inport == @PG && ip)").as_str(),
+                "allow-related",
+                Some("ov1:o:observe")
+            ),
+            (
+                999,
+                "from-lport",
+                m("inport == @PG && ip").as_str(),
+                "allow-related",
+                None
+            ),
+        ]
+    );
+    assert_eq!(w.meters.len(), 1);
+    // 관측 없음 = 계획 89 전
+    let net = tenant();
+    let none = desired_observed(
+        std::slice::from_ref(&net),
+        &vms,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &Default::default(),
+        TAG,
+    );
+    assert_eq!(none, desired_all(&[net], &vms, &[], &[], &[], &[], TAG));
+    assert!(none.port_groups.is_empty() && none.meters.is_empty());
+}
+
+/// 가짜 NB: 미터 묶음이 Port_Group보다 먼저 가고, 기록 칸·미터가 NB에 남으며, 다시 맞추면 연산 0개. 관측을 끄면 포트가
+/// 원래 Port_Group으로 돌아가고 관측 Port_Group은 지워지며, 미터는 가리키는 ACL이 없어진 다음 차례에 지운다.
+#[tokio::test]
+async fn observation_reaches_the_nb_and_goes_away() {
+    let nb = Nb::new().await;
+    let web = group(
+        "web",
+        json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "80"}]),
+    );
+    let groups = [web];
+    let a = vm("a", 2, &["web"]);
+    let vms = [a.clone()];
+    let plain = want(&vms, &groups);
+    nb.sync(&plain, "1:1").await;
+    assert!(plan(&plain, &nb.read().await).is_empty());
+
+    let w = observe(&vms, &groups, &[(nic(&a), BOTH)].into());
+    let batches = plan(&w, &nb.read().await);
+    assert_eq!(batches[0].key, "Meter", "{batches:?}");
+    // 미터가 없으면 기록 Port_Group 묶음은 가지 않는다(상한 없는 기록을 두지 않음)
+    let pg_batch = &batches[1];
+    assert_eq!(pg_batch.ops[0]["op"], "wait");
+    let r = nb.client.transact(NB_DB, pg_batch.ops.clone()).await;
+    assert!(
+        r.as_ref()
+            .map_or(true, |v| v.iter().any(|x| x.get("error").is_some())),
+        "{r:?}"
+    );
+    assert!(nb.rows("Meter").is_empty());
+    nb.sync(&w, "1:2").await;
+    assert!(plan(&w, &nb.read().await).is_empty());
+    let meters = nb.rows("Meter");
+    assert_eq!(meters.len(), 1);
+    assert_eq!(meters[0]["name"], json!(format!("opl_{TAG}_flowlog")));
+    assert_eq!(meters[0]["unit"], json!("pktps"));
+    let bands = nb.rows("Meter_Band");
+    assert_eq!(
+        (bands[0]["rate"].clone(), bands[0]["burst_size"].clone()),
+        (json!(200), json!(100))
+    );
+    let logged: Vec<_> = nb
+        .rows("ACL")
+        .into_iter()
+        .filter(|r| r["log"] == json!(true))
+        .collect();
+    assert_eq!(
+        logged.len(),
+        3,
+        "allow 80, default-in, default-out: {logged:?}"
+    );
+    assert!(logged.iter().all(
+        |r| r["meter"] == json!(format!("opl_{TAG}_flowlog")) && r["severity"] == json!("info")
+    ));
+
+    // 관측 끝
+    nb.sync(&plain, "1:3").await;
+    assert_eq!(
+        nb.rows("Meter").len(),
+        1,
+        "an ACL still pointed at it when read"
+    );
+    let batches = plan(&plain, &nb.read().await);
+    let keys: Vec<&str> = batches.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, ["Meter"]);
+    nb.sync(&plain, "1:4").await;
+    assert!(nb.rows("Meter").is_empty());
+    assert!(nb.rows("Meter_Band").is_empty());
+    assert!(!nb.rows("ACL").iter().any(|r| r["log"] == json!(true)));
+    assert_eq!(nb.rows("Port_Group").len(), 1);
+    assert!(plan(&plain, &nb.read().await).is_empty());
+}
+
+/// 계획 89 §7.1: 원격 그룹 규칙은 그 그룹의 Address_Set 둘을 가리키고, 집합은 구성원 SDN NIC의 주소다. 가짜 NB에서
+/// 주소 집합 묶음이 Port_Group보다 먼저 가고, 구성원만 바뀌면 주소 집합만 바뀌며, 가리키는 규칙이 없어지면 지운다.
+/// 원격 그룹을 쓰지 않는 클러스터는 주소 집합도, 기록 칸도 없다.
+#[tokio::test]
+async fn remote_groups_become_address_sets() {
+    let nb = Nb::new().await;
+    let app = group("app", json!([]));
+    let db = group(
+        "db",
+        json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"}]),
+    );
+    let mut groups = vec![app.clone(), db.clone()];
+    let a = vm("a", 2, &["app"]);
+    let mut c = vm("c", 4, &[]);
+    let d = vm("d", 3, &["db"]);
+    let base = address_set_base(TAG, app.id);
+    let w = want(&[a.clone(), c.clone(), d.clone()], &groups);
+    assert_eq!(
+        w.address_sets,
+        vec![
+            AddressSetRow {
+                name: format!("{base}_ip4"),
+                addresses: vec!["10.0.0.2".into()],
+                external_ids: [
+                    (CLUSTER_KEY.to_string(), TAG.to_string()),
+                    (SG_KEY.to_string(), app.id.to_string())
+                ]
+                .into(),
+            },
+            AddressSetRow {
+                name: format!("{base}_ip6"),
+                addresses: vec![],
+                external_ids: [
+                    (CLUSTER_KEY.to_string(), TAG.to_string()),
+                    (SG_KEY.to_string(), app.id.to_string())
+                ]
+                .into(),
+            },
+        ]
+    );
+    let pd = port_of(&w, &d).port_group.clone().unwrap();
+    let g = w.port_groups.iter().find(|g| g.name == pd).unwrap();
+    assert_eq!(
+        g.acls[1].matches,
+        format!(
+            "outport == @{pd} && (ip4.src == ${base}_ip4 || ip6.src == ${base}_ip6) && tcp && tcp.dst == 5432"
+        )
+    );
+    let batches = plan(&w, &nb.read().await);
+    assert_eq!(batches[0].key, "Address_Set");
+    // 기록하지 않는 ACL은 기록 칸을 쓰지 않는다(계획 89 전과 같은 연산).
+    assert!(
+        !batches
+            .iter()
+            .any(|b| b.ops.iter().any(|o| o.to_string().contains("\"log\""))),
+        "{batches:?}"
+    );
+    nb.sync(&w, "1:1").await;
+    assert_eq!(nb.rows("Address_Set").len(), 2);
+    assert!(plan(&w, &nb.read().await).is_empty());
+
+    // 구성원만 바뀜(c가 app을 검): 주소 집합 묶음 하나만, ACL·Port_Group 묶음 없음
+    c.spec.nics[0].security_groups = vec!["app".into()];
+    let w2 = want(&[a.clone(), c.clone(), d.clone()], &groups);
+    let batches = plan(&w2, &nb.read().await);
+    let keys: Vec<&str> = batches.iter().map(|b| b.key.as_str()).collect();
+    assert!(keys.contains(&"Address_Set"), "{keys:?}");
+    assert!(!keys.contains(&pd.as_str()), "{keys:?}");
+    nb.sync(&w2, "1:2").await;
+    let set = nb
+        .rows("Address_Set")
+        .into_iter()
+        .find(|r| r["name"] == json!(format!("{base}_ip4")))
+        .unwrap();
+    assert_eq!(
+        orbivisor_driver::ovn::ovsdb::parse_strings(&set["addresses"]).len(),
+        2
+    );
+    assert!(plan(&w2, &nb.read().await).is_empty());
+
+    // 가리키는 규칙을 빼면 주소 집합을 지운다 — 읽은 ACL이 아직 가리키는 동안은 두고, ACL이 바뀐 다음 차례에.
+    groups[1].spec.rules.clear();
+    let w3 = want(&[a, c, d], &groups);
+    assert!(w3.address_sets.is_empty());
+    let batches = plan(&w3, &nb.read().await);
+    assert!(
+        !batches.iter().any(|b| b.key == "Address_Set"),
+        "{batches:?}"
+    );
+    nb.sync(&w3, "1:3").await;
+    assert_eq!(nb.rows("Address_Set").len(), 2);
+    let batches = plan(&w3, &nb.read().await);
+    let keys: Vec<&str> = batches.iter().map(|b| b.key.as_str()).collect();
+    assert_eq!(keys, ["Address_Set"]);
+    nb.sync(&w3, "1:4").await;
+    assert!(nb.rows("Address_Set").is_empty());
+    assert!(plan(&w3, &nb.read().await).is_empty());
+}
+
+/// 집합 이름의 그룹 부분이 바뀌면(계획 89 합치기 — `group_prefix`를 id 앞 12자에서 끝 12자로 바꾼 판으로 올림) 새 이름의
+/// 집합을 먼저 만들고 ACL을 그리로 옮긴 뒤, 옛 이름의 집합은 다음 차례에 지운다(가리키는 ACL이 없는 순간 없음).
+#[tokio::test]
+async fn renamed_address_sets_replace_the_old_ones() {
+    let nb = Nb::new().await;
+    let mut groups = vec![
+        group("app", json!([])),
+        group(
+            "db",
+            json!([{"direction": "in", "action": "accept", "protocol": "tcp", "ports": "5432", "remote_group": "app"}]),
+        ),
+    ];
+    let vms = [vm("a", 2, &["app"]), vm("d", 3, &["db"])];
+    let w = want(&vms, &groups);
+    nb.sync(&w, "1:1").await;
+    let old = address_set_base(TAG, groups[0].id);
+    // 같은 그룹이 다른 이름을 받는다(옛 판의 이름 → 새 판의 이름과 같은 상황).
+    groups[0].id = uuid::Uuid::now_v7();
+    let new = address_set_base(TAG, groups[0].id);
+    assert_ne!(old, new);
+    let w2 = want(&vms, &groups);
+    let names = |nb_rows: Vec<serde_json::Map<String, Value>>| -> Vec<String> {
+        let mut n: Vec<String> = nb_rows
+            .iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    nb.sync(&w2, "1:2").await;
+    let mut both = vec![
+        format!("{old}_ip4"),
+        format!("{old}_ip6"),
+        format!("{new}_ip4"),
+        format!("{new}_ip6"),
+    ];
+    both.sort();
+    assert_eq!(
+        names(nb.rows("Address_Set")),
+        both,
+        "the old sets stay one round"
+    );
+    assert!(
+        nb.rows("ACL")
+            .iter()
+            .all(|a| !a["match"].as_str().unwrap().contains(&old)),
+        "ACLs moved to the new sets"
+    );
+    nb.sync(&w2, "1:3").await;
+    let mut fresh = vec![format!("{new}_ip4"), format!("{new}_ip6")];
+    fresh.sort();
+    assert_eq!(names(nb.rows("Address_Set")), fresh);
+    assert!(plan(&w2, &nb.read().await).is_empty());
+}
+
+/// 지울 주소 집합을 읽은 우리 ACL이 아직 가리키면(앞 Port_Group 묶음 실패) 두고, 이름이 앞부분만 같은 집합은 상관없다.
+#[test]
+fn address_sets_still_referenced_are_kept() {
+    let have = vec![
+        ActualAddressSet {
+            uuid: "u1".into(),
+            name: "opl_t_sg_aaaaaaaaaaaa_ip4".into(),
+            addresses: vec![],
+            external_ids: Default::default(),
+        },
+        ActualAddressSet {
+            uuid: "u2".into(),
+            name: "opl_t_sg_bbbbbbbbbbbb_ip4".into(),
+            addresses: vec![],
+            external_ids: Default::default(),
+        },
+    ];
+    let acl = |m: &str| ActualAcl {
+        uuid: "a".into(),
+        acl: AclRow {
+            priority: 1,
+            direction: "to-lport".into(),
+            matches: m.into(),
+            action: "drop".into(),
+            external_ids: Default::default(),
+            log: None,
+            meter: None,
+        },
+    };
+    let ops = delete_address_sets(
+        &[],
+        &have,
+        &[
+            acl("outport == @p && ip4.src == $opl_t_sg_aaaaaaaaaaaa_ip4"),
+            acl("outport == @p && ip4.src == $opl_t_sg_bbbbbbbbbbbb_ip4x"),
+        ],
+    );
+    assert_eq!(ops.len(), 1);
+    assert!(ops[0].to_string().contains("u2"), "{ops:?}");
 }
 
 #[test]
@@ -583,4 +1277,46 @@ async fn fifty_lists_of_fifty_rules_resync_quickly() {
     assert!(took - read < Duration::from_secs(2), "{took:?}");
     assert!(took < Duration::from_secs(30), "{took:?}");
     assert!(have.port_groups.iter().all(|g| g.ports.len() == 100));
+}
+
+/// 미터가 바라는 것과 다르면(상한이 바뀜·관리자가 고침) 새 띠로 바꾸고, 같으면 연산이 없다.
+#[test]
+fn meters_are_updated_with_a_new_band() {
+    let want = MeterRow {
+        name: "opl_t_flowlog".into(),
+        rate: 200,
+        burst: 100,
+        external_ids: [(CLUSTER_KEY.to_string(), "t".to_string())].into(),
+    };
+    let have = ActualMeter {
+        uuid: "m".into(),
+        name: "opl_t_flowlog".into(),
+        unit: "pktps".into(),
+        fair: Some(true),
+        bands: vec!["b".into()],
+        external_ids: want.external_ids.clone(),
+    };
+    let band = |rate| ActualMeterBand {
+        uuid: "b".into(),
+        action: "drop".into(),
+        rate,
+        burst: 100,
+    };
+    let w = std::slice::from_ref(&want);
+    assert!(plan_meters(w, std::slice::from_ref(&have), &[band(200)]).is_empty());
+    let ops = plan_meters(w, std::slice::from_ref(&have), &[band(50)]);
+    assert_eq!(ops.len(), 2, "{ops:?}");
+    assert_eq!(ops[0]["table"], "Meter_Band");
+    assert_eq!(ops[1]["op"], "update");
+    let unfair = ActualMeter {
+        fair: None,
+        ..have.clone()
+    };
+    assert_eq!(plan_meters(w, &[unfair], &[band(200)]).len(), 2);
+    // 아무도 가리키지 않는 우리 미터만 지운다
+    assert_eq!(
+        delete_meters(&[], std::slice::from_ref(&have), &[]).len(),
+        1
+    );
+    assert!(delete_meters(w, std::slice::from_ref(&have), &[]).is_empty());
 }

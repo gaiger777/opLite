@@ -4,7 +4,8 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
 import { SecurityGroupPage } from "@/security-groups/SecurityGroupPage";
-import { securityGroup } from "@/test/fixtures";
+import { NODE, securityGroup } from "@/test/fixtures";
+import { simulatedFlow, simulation } from "@/test/flows";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -208,4 +209,170 @@ it("shows the rule and VM counts under the header", async () => {
   open();
   const rules = await screen.findByText("Rules", { selector: "dt" });
   expect(rules.nextSibling).toHaveTextContent("2");
+});
+
+// 계획 89-1: 원격 그룹·기록만은 모든 노드가 알릴 때만 고른다.
+const NEW_NODE = { ...NODE, status: { ...NODE.status, features: ["sg-remote-group", "sg-audit"] } };
+const OLD_NODE = { ...NODE, status: { ...NODE.status, features: [] } };
+
+it("picks a remote group and the audit mode on a cluster that knows them", async () => {
+  const app = securityGroup("app", []);
+  mockLists({ "security-group": [ssh, app], node: [NEW_NODE] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/security-groups/${ssh.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ ...ssh, revision: 2 });
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByLabelText("Peer kind of rule 1"), "group");
+  // 고르지 않으면 보내지 않는다.
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByLabelText("Remote group of rule 1")).toHaveAccessibleDescription(
+    "Pick a remote group.",
+  );
+  await user.selectOptions(screen.getByLabelText("Remote group of rule 1"), "app");
+  await user.selectOptions(screen.getByLabelText("Mode"), "audit");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saved security group ssh.")).toBeInTheDocument();
+  expect(body).toEqual({
+    description: "SSH",
+    mode: "audit",
+    rules: [
+      { direction: "in", action: "accept", protocol: "tcp", ports: "22", remote_group: "app" },
+      { direction: "out", action: "drop" },
+    ],
+  });
+});
+
+it("hides the new choices on an older cluster and shows the audit chip", async () => {
+  const audit = securityGroup("ssh", [{ direction: "in", action: "accept", remote_group: "ssh" }]);
+  audit.spec.mode = "audit";
+  audit.status = { ...audit.status, unresolved_members: 2 };
+  mockLists({ "security-group": [ssh], node: [OLD_NODE] });
+  const { unmount } = open();
+  expect(await screen.findByLabelText("Remote CIDR of rule 1")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Peer kind of rule 1")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Mode")).not.toBeInTheDocument();
+  expect(screen.queryByText("Audit only")).not.toBeInTheDocument();
+  unmount();
+
+  // 이미 쓰는 그룹은 옛 판에서도 보이고 그대로 보낸다(모드는 바꾸지 않으면 보내지 않음).
+  mockLists({ "security-group": [audit], node: [OLD_NODE] });
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/security-groups/${audit.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ ...audit, revision: 2 });
+    }),
+  );
+  open();
+  expect(await screen.findByText("Audit only")).toBeInTheDocument();
+  expect(screen.getByLabelText("Remote group of rule 1")).toHaveValue("ssh");
+  expect(screen.getByLabelText("Mode")).toHaveValue("audit");
+  expect(screen.getByText(/2 interfaces have no address \(simple network\)/)).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Saved security group ssh.")).toBeInTheDocument();
+  expect(body).toEqual({
+    description: "",
+    rules: [{ direction: "in", action: "accept", remote_group: "ssh" }],
+  });
+});
+
+// 계획 89-8: 규칙 맞은 수(관측된 NIC만)와 저장 전 돌려 보기(89-7 끝점 — 흉내 어댑터)
+const FLOW_SG_NODE = {
+  ...NODE,
+  status: { ...NODE.status, features: ["sg-remote-group", "sg-audit", "flow-observe"] },
+};
+
+function hits(counted: number) {
+  return {
+    rules: [
+      { rule: 1, allowed: 120, denied: 0, would_deny: 0, last_ms: Date.now() - 60_000 },
+      { rule: 2, allowed: 0, denied: 4, would_deny: 0 },
+    ],
+    default_in: { rule: 0, allowed: 0, denied: 7, would_deny: 0 },
+    counted_nics: counted,
+    total_nics: 2,
+    incomplete_nodes: [],
+    mode: "enforce",
+  };
+}
+
+it("shows rule hits from watched NICs and blanks edited rows", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  let asked: URL | undefined;
+  server.use(
+    http.get(apiUrl(`/security-groups/${ssh.id}/hits`), ({ request }) => {
+      asked = new URL(request.url);
+      return HttpResponse.json(hits(1));
+    }),
+  );
+  open();
+  expect(
+    await screen.findByText(
+      "Hits: past 7 days, counted on 1/2 watched NICs · default inbound drop 7",
+    ),
+  ).toBeInTheDocument();
+  expect(Number(asked!.searchParams.get("to")) - Number(asked!.searchParams.get("from"))).toBe(
+    7 * 86_400_000 - 1,
+  );
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Hits" })).toBeInTheDocument();
+  const rows = within(table).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("120");
+  expect(rows[2]).toHaveTextContent("4");
+  // 고친 줄은 저장한 규칙의 맞은 수가 아니다
+  const user = userEvent.setup();
+  await user.clear(screen.getByLabelText("Ports of rule 1"));
+  await user.type(screen.getByLabelText("Ports of rule 1"), "2222");
+  expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("120");
+});
+
+it("says when no NIC with the group is watched", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  server.use(http.get(apiUrl(`/security-groups/${ssh.id}/hits`), () => HttpResponse.json(hits(0))));
+  open();
+  expect(
+    await screen.findByText(/none of the 2 NICs with this group are watched/),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
+});
+
+it("simulates the edited rules before saving", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  let body: unknown;
+  server.use(
+    http.get(apiUrl(`/security-groups/${ssh.id}/hits`), () => HttpResponse.json(hits(1))),
+    http.post(apiUrl("/security-groups/-simulate"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(
+        simulation([{ group: "ssh", would_block: [simulatedFlow({ count: 9 })] }], {
+          unobserved_nics: 2,
+          incomplete_nodes: ["node2"],
+        }),
+      );
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Simulate before saving" }));
+  const line = await screen.findByText(
+    /With this change 9 connections from the past 7 days would be blocked/,
+  );
+  expect(line).toHaveTextContent("2 unobserved NICs are unknown.");
+  expect(line).toHaveTextContent("Some nodes did not answer");
+  expect(body).toMatchObject({ groups: [{ name: "ssh", spec: { mode: "enforce" } }] });
+  expect(body).toHaveProperty("window");
+});
+
+it("hides hits and simulate on a cluster that does not observe flows", async () => {
+  mockLists({ "security-group": [ssh], node: [NEW_NODE] });
+  open();
+  await screen.findByLabelText("Ports of rule 1");
+  expect(screen.queryByRole("button", { name: "Simulate before saving" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
 });

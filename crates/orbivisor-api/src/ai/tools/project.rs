@@ -657,6 +657,26 @@ pub fn project_recommendations(v: &Value) -> Value {
 }
 
 /// 물리·네트워크·노드 토폴로지와 하드웨어: 모양이 깊어 일반 줄이기로
+/// 흐름 표: 줄은 그대로(이미 짧은 칸), 앞 `limit`줄과 범위·빠진 노드
+pub fn project_flows(v: &Value, limit: usize) -> Value {
+    let rows = list(&v["rows"]).iter().map(compact).collect();
+    let mut out = capped(rows, limit);
+    for key in [
+        "from_ms",
+        "to_ms",
+        "group_by",
+        "vms",
+        "truncated",
+        "incomplete_nodes",
+        "truncated_before_ms",
+    ] {
+        if !empty(&v[key]) && v[key] != false {
+            out[key] = v[key].clone();
+        }
+    }
+    out
+}
+
 pub fn project_tree(v: &Value) -> Value {
     compact(v)
 }
