@@ -7523,7 +7523,8 @@ fn value_name<T: ValueEnum>(v: T) -> String {
     v.to_possible_value().unwrap().get_name().to_string()
 }
 
-/// 볼륨 형식. 주지 않았으면 풀을 읽어 그 종류의 기본값으로 정한다.
+/// 볼륨 형식. 주지 않았으면 풀을 읽어 그 종류의 기본값으로 정한다. 공유 LVM 풀이면 클러스터 기능도 읽는다(모든 노드가
+/// `lvm-shared-qcow2`를 알 때만 qcow2 — 읽지 못하면(옛 서버) raw).
 async fn volume_format(
     client: &Client,
     pool: &str,
@@ -7538,16 +7539,26 @@ async fn volume_format(
                     "cannot read storage pool {pool:?} to choose a volume format; pass --format"
                 )
             })?;
-            Ok(pool_default_format(&pool))
+            let qcow2_ok = pool["spec"]["backend"]["kind"] == "lvm-shared"
+                && client.get("/cluster/features").await.is_ok_and(|c| {
+                    c["features"]
+                        .as_array()
+                        .is_some_and(|f| f.iter().any(|f| f == "lvm-shared-qcow2"))
+                });
+            Ok(pool_volume_format(&pool, qcow2_ok))
         }
     }
 }
 
-/// 풀 종류의 기본 볼륨 형식: 블록 풀(LVM-thin, ZFS, RBD, 공유 LVM)은 raw(스냅샷은 블록 스냅샷,
-/// 공유 LVM은 스냅샷 없음), 파일 풀은 qcow2
-fn pool_default_format(pool: &Value) -> Format {
+/// 풀 종류의 기본 볼륨 형식(서버의 `default_pool_format`): LVM-thin·ZFS·RBD는 raw(스냅샷은 블록 스냅샷), 공유 LVM은
+/// `lvm_shared_qcow2`(모든 노드가 앎)면 qcow2 아니면 raw, 파일 풀은 qcow2
+fn pool_volume_format(pool: &Value, lvm_shared_qcow2: bool) -> Format {
     let kind = &pool["spec"]["backend"]["kind"];
-    if kind == "lvm-thin" || kind == "zfs" || kind == "rbd" || kind == "lvm-shared" {
+    if kind == "lvm-thin"
+        || kind == "zfs"
+        || kind == "rbd"
+        || (kind == "lvm-shared" && !lvm_shared_qcow2)
+    {
         Format::Raw
     } else {
         Format::Qcow2
@@ -15437,12 +15448,16 @@ mod tests {
     #[test]
     fn volume_format_defaults_to_pool_kind() {
         let pool = |kind: &str| json!({ "spec": { "backend": { "kind": kind } } });
-        assert_eq!(pool_default_format(&pool("lvm-thin")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("zfs")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("rbd")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("lvm-shared")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("dir")), Format::Qcow2);
-        assert_eq!(pool_default_format(&pool("nfs")), Format::Qcow2);
+        for qcow2_ok in [false, true] {
+            assert_eq!(pool_volume_format(&pool("lvm-thin"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("zfs"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("rbd"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("dir"), qcow2_ok), Format::Qcow2);
+            assert_eq!(pool_volume_format(&pool("nfs"), qcow2_ok), Format::Qcow2);
+        }
+        // 계획 91-2: 공유 LVM은 모든 노드가 LV 위 qcow2를 알 때만 qcow2다.
+        assert_eq!(pool_volume_format(&pool("lvm-shared"), false), Format::Raw);
+        assert_eq!(pool_volume_format(&pool("lvm-shared"), true), Format::Qcow2);
         // --format를 주지 않으면 풀을 읽어 정하고, 주면 그대로 쓴다.
         let cli = Cli::try_parse_from([
             "oplctl", "volume", "create", "root", "--pool", "fast", "--size", "1G",

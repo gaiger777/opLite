@@ -535,6 +535,7 @@ pub const FEATURES: &[&str] = &[
     FLEET_VIEW,
     FLEET_MIGRATE,
     ISCSI_CHAP,
+    LVM_SHARED_QCOW2,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -647,6 +648,10 @@ pub const FLEET_MIGRATE: &str = "fleet-migrate";
 /// `iscsi_chap`·`iscsi_portals`. `IscsiTarget`이 모르는 칸을 거절하므로 옛 노드는 새 칸이 든 풀을 풀지 못한다 — 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`).
 pub const ISCSI_CHAP: &str = "iscsi-chap";
+/// 공유 LVM 위 qcow2(계획 91 §6·§15.1): 공유 LVM 풀의 qcow2 볼륨 만들기·가져오기·복사 대상과 그 풀의 기본 형식 qcow2. 옛 노드는
+/// 그런 볼륨을 raw만 받는다며 열지 못하므로(VM을 켜지 못함 — 깨뜨리지는 않음) 모든 노드가 알릴 때만 만들고(409
+/// `cluster_upgrading`, 기본 형식은 raw로 남음) 배치는 알리지 않는 노드를 거른다.
+pub const LVM_SHARED_QCOW2: &str = "lvm-shared-qcow2";
 
 /// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
 /// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
@@ -1400,7 +1405,8 @@ mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "iscsi-chap"
+                "iscsi-chap",
+                "lvm-shared-qcow2"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1621,7 +1627,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&ISCSI_CHAP));
+        assert_eq!(FEATURES.last(), Some(&LVM_SHARED_QCOW2));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

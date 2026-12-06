@@ -2598,6 +2598,10 @@ impl Hypervisor for QemuHypervisor {
         if disk.read_only {
             source["read-only"] = json!(true);
         }
+        // cmdline과 같이 공유 LVM 디스크는 두 노드가 게스트 TRIM을 내린다(계획 91 §8.2).
+        if disk.discard {
+            source["discard"] = json!("unmap");
+        }
         qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await?;
         let format = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
@@ -2628,6 +2632,9 @@ impl Hypervisor for QemuHypervisor {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
             if disk.read_only {
                 layer["read-only"] = json!(true);
+            }
+            if disk.discard {
+                layer["discard"] = json!("unmap");
             }
             qmp_call(qmp.blockdev_add(layer), "QMP blockdev-add").await?;
             opened.push(node.clone());
@@ -9558,6 +9565,7 @@ time.sleep(60)
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(2),
+            discard: false,
         }
     }
 
@@ -9699,6 +9707,32 @@ time.sleep(60)
         let err = hv.add_disk(id, 4, &sata, 3).await.unwrap_err();
         assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
         assert_eq!(fake.commands.lock().unwrap().len(), before);
+    }
+
+    /// 계획 91-2: 공유 LVM 디스크(`discard`)를 붙이면 두 노드가 cmdline처럼 `discard: unmap`이다.
+    #[tokio::test]
+    async fn add_disk_passes_guest_trim_down_for_shared_lvm_disks() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        let disk = RuntimeDisk {
+            path: "/dev/san/opl-a".into(),
+            discard: true,
+            ..hot_disk(DiskKind::Block)
+        };
+        hv.add_disk(id, 2, &disk, 0).await.unwrap();
+        let adds: Vec<_> = sent(&fake, &["blockdev-add"])
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            adds,
+            [
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/san/opl-a",
+                    "node-name": "disk2-file", "discard": "unmap" }),
+                serde_json::json!({ "driver": "qcow2", "file": "disk2-file", "node-name": "disk2",
+                    "discard": "unmap" }),
+            ]
+        );
     }
 
     /// 게스트가 디스크를 내려 주지 않으면 장치와 노드를 그대로 두고 false다.

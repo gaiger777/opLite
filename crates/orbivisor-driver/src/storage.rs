@@ -643,8 +643,8 @@ fn disk_location_in(
             id,
         )));
     }
+    // 공유 LVM은 블록 장치 위 raw·qcow2 둘 다다(계획 91 §6 — 형식은 QEMU의 형식 노드가 정한다).
     if let PoolBackend::LvmShared { vg, .. } = &pool.spec.backend {
-        lvm::require_shared_raw(format)?;
         return Ok(DiskLocation::Path(
             lvm::volume_device(dev, vg, id)?,
             DiskKind::Block,
@@ -2558,7 +2558,7 @@ pub(crate) mod tests {
         )
     }
 
-    /// 공유 LVM 풀의 디스크는 LVM-thin과 같은 LV 장치다. 이 노드에서 켜지 않았으면 장치 노드가 없다.
+    /// 공유 LVM 풀의 디스크는 LVM-thin과 같은 LV 장치다(raw·qcow2). 이 노드에서 켜지 않았으면 장치 노드가 없다.
     #[test]
     fn lvm_shared_disks_are_lv_devices() {
         let dev = tempfile::tempdir().unwrap();
@@ -2575,12 +2575,13 @@ pub(crate) mod tests {
         std::fs::write(&path, b"").unwrap();
         assert_eq!(
             disk_location_in(dev.path(), &p, mnt, id, ImageFormat::Raw).unwrap(),
+            DiskLocation::Path(path.clone(), DiskKind::Block)
+        );
+        // 계획 91-2: LV 위 qcow2도 같은 장치다(형식은 QEMU의 형식 노드).
+        assert_eq!(
+            disk_location_in(dev.path(), &p, mnt, id, ImageFormat::Qcow2).unwrap(),
             DiskLocation::Path(path, DiskKind::Block)
         );
-        match disk_location_in(dev.path(), &p, mnt, id, ImageFormat::Qcow2).unwrap_err() {
-            DriverError::InvalidSpec(msg) => assert_eq!(msg, "lvm-shared pools hold raw volumes"),
-            other => panic!("unexpected error: {other:?}"),
-        }
     }
 
     /// RBD 풀의 디스크는 경로가 아니라 RBD 이미지 `opl-{id}`다. 사용자가 없으면 `admin`이다.

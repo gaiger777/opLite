@@ -462,9 +462,10 @@ async fn volume_tasks_never_go_to_a_witness() {
     assert_eq!(body["code"], "pool_unavailable");
 }
 
-/// 공유 LVM 풀은 늘 공유이고 raw 볼륨만 담는다. 가져오기의 기본 형식은 raw다.
+/// 공유 LVM 풀은 늘 공유이고 raw와 LV 위 qcow2 볼륨을 담는다(계획 91-2). 가져오기의 기본 형식은 qcow2다. 기능
+/// `lvm-shared-qcow2`를 모르는 노드가 있으면(섞인 판) qcow2는 409 `cluster_upgrading`이고 기본 형식은 raw로 남는다.
 #[tokio::test]
-async fn lvm_shared_pools_are_always_shared_and_hold_raw_volumes() {
+async fn lvm_shared_pools_are_always_shared_and_hold_qcow2_or_raw_volumes() {
     let mut env = Env::start().await;
     env.stop_runner().await;
     let admin = env.admin().await;
@@ -493,33 +494,48 @@ async fn lvm_shared_pools_are_always_shared_and_hold_raw_volumes() {
     assert_eq!(body["spec"]["backend"], backend, "{body}");
     env.pool_ready("s").await;
 
-    let create = |format: &str| json!({ "name": "disk", "spec": { "pool": "s", "size_bytes": 1 << 20, "format": format } });
-    let (status, body) = admin.post("/volumes", create("qcow2")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "invalid_request");
-    assert_eq!(body["message"], "lvm-shared pools hold raw volumes");
-    let (status, body) = admin.post("/volumes", create("raw")).await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-
-    let check = |format: &str| {
-        format!("/volumes/import/check?name=up&pool=s&source_format=vmdk&size=512{format}")
+    let create = |name: &str, format: &str| json!({ "name": name, "spec": { "pool": "s", "size_bytes": 1 << 20, "format": format } });
+    for (name, format) in [("q", "qcow2"), ("r", "raw")] {
+        let (status, body) = admin.post("/volumes", create(name, format)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{format}: {body}");
+    }
+    let check = |name: &str, format: &str| {
+        format!("/volumes/import/check?name={name}&pool=s&source_format=vmdk&size=512{format}")
     };
-    let (status, body) = admin.post(&check("&format=qcow2"), Value::Null).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["message"], "lvm-shared pools hold raw volumes");
-    for format in ["&format=raw", ""] {
-        let (status, body) = admin.post(&check(format), Value::Null).await;
+    for format in ["&format=qcow2", "&format=raw", ""] {
+        let (status, body) = admin.post(&check("up", format), Value::Null).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{format}: {body}");
     }
-    let (status, task) = admin
-        .upload(
-            "/volumes/import?name=up&pool=s&source_format=raw",
-            vec![0; 512],
-        )
-        .await;
+    let upload = |name: &str| format!("/volumes/import?name={name}&pool=s&source_format=raw");
+    let (status, task) = admin.upload(&upload("up"), vec![0; 512]).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     let (_, volume) = admin.get("/volumes/up").await;
+    assert_eq!(volume["spec"]["format"], "qcow2", "{volume}");
+
+    // 섞인 판: 이 노드가 기능을 알리지 않는다.
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status
+        .features
+        .retain(|f| f != orbivisor_types::node::LVM_SHARED_QCOW2);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
+    let (status, body) = admin.post("/volumes", create("q2", "qcow2")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading", "{body}");
+    let (status, body) = admin
+        .post(&check("up2", "&format=qcow2"), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = admin.post(&check("up2", ""), Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, task) = admin.upload(&upload("up2"), vec![0; 512]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let (_, volume) = admin.get("/volumes/up2").await;
     assert_eq!(volume["spec"]["format"], "raw", "{volume}");
+    let (status, body) = admin.post("/volumes", create("r2", "raw")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
 }
 
 /// 풀 `pools`가 준비됐다고 알린 다른 노드를 저장소에 직접 만든다.

@@ -1102,7 +1102,8 @@ pub(super) async fn restore(
         .list::<VolumeSpec>()
         .map_err(|e| e.to_string())?;
     let mut taken: HashSet<String> = volumes.into_iter().map(|v| v.name).collect();
-    let format = copy_format(&source, &target, ImageFormat::Qcow2);
+    let qcow2_ok = crate::volumes::lvm_shared_qcow2(&ctx.cluster).map_err(|e| e.to_string())?;
+    let format = copy_format(&source, &target, ImageFormat::Qcow2, qcow2_ok);
     let mut copies: Vec<Volume> = Vec::with_capacity(manifest.disks.len());
     for (disk, chain) in manifest.disks.iter().zip(&chains) {
         let failed =

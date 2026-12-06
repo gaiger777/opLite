@@ -21,7 +21,7 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{FOLDERS, VMWARE_MIGRATE};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
-use orbivisor_types::storage::StoragePoolSpec;
+use orbivisor_types::storage::{StoragePoolSpec, default_pool_format};
 use orbivisor_types::vm::VmSpec;
 use orbivisor_types::vm_check::{VmCheckLevel, VmCheckProblem};
 use orbivisor_types::vmware::{
@@ -567,8 +567,9 @@ async fn check_item(
             node: None,
         });
     };
+    let qcow2_ok = crate::volumes::lvm_shared_qcow2(&state.cluster).unwrap_or(false);
     let format = |pool: &str| match state.cluster.get_by_name::<StoragePoolSpec>(pool) {
-        Ok(Some(p)) => crate::volumes::default_format(&p),
+        Ok(Some(p)) => default_pool_format(&p.spec.backend, qcow2_ok),
         _ => orbivisor_types::runtime::ImageFormat::Qcow2,
     };
     let mapped = map_vm(&MapInput {

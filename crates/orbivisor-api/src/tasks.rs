@@ -69,7 +69,7 @@ use crate::tasks::failure::coded;
 use crate::updates::Updates;
 use crate::vm_imports::ImportCredentials;
 use crate::vms::{is_stopped, vm_uses_volume};
-use crate::volumes::{block_pool_kind, usable_node};
+use crate::volumes::usable_node;
 use orbivisor_types::task_failure::code;
 
 /// Task를 만든 API 요청의 사용자 id를 담는 레이블(요청 밖에서 만든 Task — 스케줄러·HA·정리 작업 — 에는 없다)
@@ -2143,7 +2143,7 @@ async fn grow_storage(
         // ZFS는 1 MiB 단위로 올린다)를 알린다. 그래야 게스트가 보는 크기가 기록하는 크기와 같다.
         Some((vm, disk)) if vm.status.phase == VmPhase::Running => {
             let mut size_bytes = size_bytes;
-            if block_pool_kind(pool).is_some() {
+            if orbivisor_types::storage::pool_is_block(&pool.spec.backend) {
                 ctx.storage
                     .resize_volume(pool, id, volume.spec.format, size_bytes)
                     .await

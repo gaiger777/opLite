@@ -1019,7 +1019,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "iscsi-chap"
+                "iscsi-chap",
+                "lvm-shared-qcow2"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1104,7 +1105,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "iscsi-chap"
+                "iscsi-chap",
+                "lvm-shared-qcow2"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1208,7 +1210,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "iscsi-chap"
+                "iscsi-chap",
+                "lvm-shared-qcow2"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1492,6 +1495,7 @@ pub(crate) mod tests {
                     "fleet-view",
                     "fleet-migrate",
                     "iscsi-chap",
+                    "lvm-shared-qcow2",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

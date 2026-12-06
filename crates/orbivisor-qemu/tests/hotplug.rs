@@ -66,6 +66,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
+            discard: false,
         }],
         nics: vec![RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),

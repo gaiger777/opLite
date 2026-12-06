@@ -340,14 +340,53 @@ async fn lvm_shared_pool_runs_and_clones_a_vm_and_deactivates_its_disk() {
     })
     .await;
 
-    for vm in ["copy", "twin", "web"] {
+    // 계획 91-2: 형식을 적지 않으면 공유 LVM 볼륨은 LV 위 qcow2다(0 채우기 없음). VM은 host_device 위 qcow2로 열고
+    // 두 노드가 게스트 TRIM을 내린다(`discard=unmap`). 켜진 채 늘리면 LV를 늘린 뒤 QEMU(`block_resize`)가 늘린다.
+    d.ctl(&["volume", "create", "q", "--pool", "san", "--size", "64M"])
+        .await
+        .unwrap();
+    let q = c.get("/volumes/q").await.unwrap();
+    assert_eq!(q["spec"]["format"], "qcow2", "{q}");
+    let q_lv = volume_lv(&c, "q").await;
+    let q_dev = PathBuf::from("/dev").join(&vg).join(&q_lv);
+    d.ctl(&[
+        "vm", "create", "qv", "--memory", "256", "--disk", "q", "--start",
+    ])
+    .await
+    .unwrap();
+    let qv = c.get("/vms/qv").await.unwrap();
+    assert_eq!(qv["status"]["phase"], "running", "{qv}");
+    let args = cmdline(qv["status"]["pid"].as_u64().unwrap());
+    assert!(
+        args.contains(&format!(
+            "driver=host_device,filename={},node-name=disk0-file,discard=unmap",
+            q_dev.display()
+        )),
+        "{args}"
+    );
+    assert!(
+        args.contains("driver=qcow2,file=disk0-file,node-name=disk0,discard=unmap"),
+        "{args}"
+    );
+    d.ctl(&["volume", "resize", "q", "--size", "128M"])
+        .await
+        .unwrap();
+    let q = c.get("/volumes/q").await.unwrap();
+    assert_eq!(q["spec"]["size_bytes"], 128 << 20, "{q}");
+    d.ctl(&["vm", "stop", "qv", "--force"]).await.unwrap();
+    until("qcow2 disk deactivated", &d, || async { !is_active(&q_lv) }).await;
+    must("lvchange", &["-aey", &format!("{vg}/{q_lv}")]);
+    assert!(qemu_io(&q_dev, "qcow2", "read -P 0 0 128M"));
+    must("lvchange", &["-an", &format!("{vg}/{q_lv}")]);
+
+    for vm in ["copy", "twin", "web", "qv"] {
         d.ctl(&["vm", "delete", vm]).await.unwrap();
     }
-    for volume in ["copy-root", "twin-root", "root", "idle"] {
+    for volume in ["copy-root", "twin-root", "root", "idle", "q"] {
         d.ctl(&["volume", "delete", volume]).await.unwrap();
     }
     assert!(!copy_file.exists());
-    for name in [&lv, &twin, &idle] {
+    for name in [&lv, &twin, &idle, &q_lv] {
         assert!(lvs(name).is_empty(), "{}", diagnostics(&d));
     }
     // 템플릿 → 배포 → 켜기 → 기반 지우기 거절 → 평탄화 → 지우기(계획 58, 공유 LVM: 연결 복제가 없어 전체 복사 + 경고)
