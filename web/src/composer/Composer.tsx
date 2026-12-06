@@ -166,6 +166,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         setAttempted(false);
       } else if (after === "open" && made.href) {
         void navigate(made.href);
+        // 서랍 그릇은 닫는다(목록 위에서 연 것 — 그 화면의 서랍·주소로 간다)
+        onClose?.();
       } else if (onClose) {
         onClose();
       } else if (listHref) {
