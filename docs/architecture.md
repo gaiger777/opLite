@@ -247,6 +247,7 @@ HA watchdog(노드 재부팅)과 systemd watchdog(데몬 재시작)의 관계는
 | `audit/audit.log` | 감사 로그 | `crates/orbivisor-api/src/audit.rs:53` |
 | `alerts/` | 노드 알림 상태·보낸 기록 | `crates/orbivisor-api/src/alerts/book.rs:21` |
 | `metrics/*.rrd` | 지표 기록 | `crates/orbivisord/src/metrics/rrd.rs:134-147` |
+| `flows.redb` | 흐름 기록(계획 89 — 시간 칸 `flow_hour`·`rule_hour`, 자체 판 1, 보존 30일·상한 512 MiB, 모르는 판이면 `flows.redb.v{n}-{ms}`로 치움) | `crates/orbivisord/src/flows/store.rs` |
 | `vips` | 이 노드가 붙인 VIP 기록 | `crates/orbivisor-driver/src/vip.rs:106` |
 
 `run_dir/vm/<id>/`에는 `qmp.sock`, `vnc.sock`, `qga.sock`, `tpm.sock`, `qemu.pid`, `swtpm.pid`, `cidata.iso`가 있다
@@ -308,12 +309,12 @@ sequenceDiagram
 | `history` | (kind, id, revision) → 설정 기록 한 줄(lz4 JSON, 계획 73) |
 | `history_seq` | revision → (kind, id, at_ms, 줄 바이트) — 시간 차례 타임라인과 전역 보존 |
 
-- **리소스 52종** (`crates/orbivisor-types/src/resource.rs`의 `Kind`): Vm, StoragePool, Volume, Node, Task, User, ApiToken,
+- **리소스 54종** (`crates/orbivisor-types/src/resource.rs`의 `Kind`): Vm, StoragePool, Volume, Node, Task, User, ApiToken,
   Cluster, JoinToken, Network, Snapshot, SecurityGroup, Backup, BackupJob, VmImport, Settings, Realm, Remote, Session,
   VipHolder, HaGroup, PlacementRule, NodeFence, HaCheck, Ceph, AlertRule, NotificationTarget, Folder, Grant,
   AccessRole, Group, TwoFactor, CpuCatalog, Sdn, Router, FloatingIp, LoadBalancer, NetworkMigration, BackupStore(계획 68),
   VmwareSource, VmwareMigration, VmwareVm, VmExport(계획 72), ApplySet, AcmeAccount, AcmeDns, Certificate(계획 73), RecoveryPlan, DrRun(계획 76), NodeHardware(계획 82), AiAssistant(계획 84),
-  VolumeSnapshot(계획 88).
+  VolumeSnapshot(계획 88), FlowWatch, FlowSuggestion(계획 89).
 - 모든 리소스는 같은 봉투 `Resource<S,T> { id, name, revision, labels, spec, status }`다(`resource.rs:7-18`).
 - **revision은 클러스터 전체에 하나인 순서다.** 리소스의 `revision`은 마지막으로 바꾼 Raft 로그 index이고
   (`crates/orbivisor-cluster/src/state_machine.rs:381,419,427,443`), 목록의 revision은 `last_applied`다
@@ -703,6 +704,7 @@ Task는 이름 순으로 VM을 하나씩 라이브 마이그레이션하고 hard
 | `ReadAudit`, `ReadMetrics`, `ReadMetricsHistory`, `PushMetricsHistory`, `ReadAlerts` | 노드 로컬 자료 읽기·지표 기록 넘기기 |
 | `FenceStatus`, `ReadPlacement`, `NodeDisks`, `CephStatus` | 전원 상태, 배치 현황, Ceph 구성 |
 | `ReadTopology` | 노드의 실시간 빈 메모리·빈/남는 hugepages·orbivisord 친화(계획 64, 노드 토폴로지 화면) |
+| `ReadFlows` | 노드의 흐름 기록 읽기 둘 — `flows`(VM·기간·묶기·거르기, 노드가 먼저 합침)·`hits`(그룹 규칙 맞은 수), 답 16 MiB 상한(계획 89) |
 
 ### 6.2 mTLS와 클러스터 CA
 
@@ -1595,6 +1597,40 @@ graph LR
   잠금·경보는 루트. 할당량 `networks`·`load_balancers`(바깥 VIP는 `floating_ips`도 하나)를 상태 머신이 계획 66과 같은 꼴로 세고, **몫이 느는
   바꾸기**(LB에 바깥 VIP를 붙임)도 본다(`FolderUsage::of_network_member`). 유동 IP 떼기는 붙은 VM의 `vm.config`로도 된다(경로표 `Handler`).
 
+### 11.7 흐름 관측과 보안 그룹 제안 (계획 89)
+
+설계는 `docs/superpowers/specs/2026-12-06-flow-sg-design.md`, 쓰는 법은 [흐름 관측과 보안 그룹 제안](guide/flows.md)이다.
+
+```mermaid
+graph LR
+  FW["Raft: FlowWatch"] --> ON["순수 observed_nics<br/>(NIC → LogPolicy)"]
+  ON --> FA["노드 방화벽 에이전트<br/>nft 기록 줄·카운터 fl_&lt;tap&gt;"]
+  ON --> OS["리더 OvnSync<br/>관측 Port_Group·ACL log·Meter"]
+  FA -->|"NFLOG 4211"| CO["노드 수집기<br/>flows/{agent,aggregate,resolve}"]
+  OS -->|"ovn-controller.log acl_log"| CO
+  CO --> ST[("flows.redb<br/>(노드 로컬)")]
+  ST -->|"peer ReadFlows"| API["GET /flows · /flows/live · …/hits"]
+  API --> SG["Task flow-suggest → FlowSuggestion"] --> AP["simulate · Task flow-suggestion-apply · enforce"]
+```
+
+- **보안 그룹 확장**: `Rule.remote_group`(기능 `sg-remote-group` — 구성원은 그 그룹을 건 SDN NIC의 IPAM 주소, nft 이름 있는 집합 `sg_<h12>_v4/_v6`·OVN
+  `Address_Set`), `SecurityGroupSpec.mode: audit`(기능 `sg-audit` — drop 규칙·기본 들어오기 막기를 기록하고 통과, 기본 막기는 NIC 그룹이 모두 audit일 때만 늦춤).
+  펼치기는 같은 순수 `nic_policy`·`NicPolicy::decide`(판정 + 맞은 규칙 번호). 꼬리표 `LogTag` `ov1:<a|d|w|o>:<그룹 id 끝 12자>.<순번>|default-in|default-out|missing|observe`
+  (`crates/orbivisor-types/src/flow.rs`). 둘 다 쓰지 않는 클러스터의 nft 글·OVN 행은 계획 89 전과 바이트까지 같다(고정물).
+- **관측 범위**: Kind `FlowWatch`(Raft — 어느 NIC가 언제 관측되는지 한 곳에서 정해짐), 순수 `observed_nics(watches, world, audit, now)`
+  (`crates/orbivisor-types/src/flow_watch.rs`)를 노드 방화벽 에이전트와 리더 OvnSync가 함께 부른다. 리더 정리(janitor)가 60초마다 상태·`expired`·7일 뒤 지움.
+- **수집기**(`crates/orbivisord/src/flows/`, Linux만): NFLOG 받기 스레드(`orbivisor-driver/src/nflog.rs` 파서·소켓) + 1초 꼬리 읽기(`ovn_log.rs`) → 같은
+  `Observation` → 1초 되풀이 셈(`Dedup`) → 분 칸(60분, VM·분 열쇠 2,000 → /24·/64 → `*`, 전체 20만) → 닫힌 분을 2분 늦게 `flows.redb`에 더함(`query.rs`
+  `FlowNode`). 상대는 Raft watch로 만든 풀기 표(`resolve.rs` — VM NIC MAC·주소, LB, 유동 IP, 라우터, 노드). 놓친 몫은 nft 카운터 − 받은 기록, OVN 미터 버림.
+  노드 상태 `NodeStatus.flows`. NFLOG 그룹에 붙지 못하면 수집기 전체가 없다(OVN만 읽는 길은 없음).
+- **질의**: API 노드가 `ReadFlows`를 모든 노드에 묻고(`gather`, 답 없는 노드는 `incomplete_nodes`) 합친 뒤 보는 사람 권한으로 VM을 거르고 상대를 가린다
+  (`crates/orbivisor-api/src/flows.rs`, 10초·32개 캐시). 경보 `flow_denied`는 VM의 노드가 분 칸으로 평가하는 노드 경보다.
+- **제안**: 순수 엔진 `crates/orbivisor-types/src/flow_suggest.rs`(묶음·규칙·접기·확신도·근거·고치기·지문)와 `flow_simulate.rs`(돌려 보기 — 100만 줄 0.3초).
+  Kind `FlowSuggestion`, Task `flow-suggest`(흐름 출처 트레이트 `SuggestSource` — orbivisord가 `RecordedFlows`를 넣음)·`flow-suggestion-apply`(받은 API 노드의
+  메모리에 둔 요청·주체로 보통 처리기를 부르고, 실패하면 Raft에 거꾸로 되돌림). 권한 `network.flows`(32번째, operator).
+- **OVN 판**: 실험실 26.03.4(`ovn26.03-host`, OVS 3.5.3), CI `ovn`은 Ubuntu 24.04의 24.03. SDN 에이전트가 차례마다 `vlog/set acl_log:file:info`·
+  `vlog/reopen`(logrotate 뒤 지운 파일에 쓰던 ovn-controller — 계획 89-9 실험실에서 찾음).
+
 ---
 
 ## 12. 지표 수집과 감시
@@ -1853,7 +1889,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.

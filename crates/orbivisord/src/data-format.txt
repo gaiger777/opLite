@@ -132,3 +132,8 @@
 # 계획 89-7: 제안 상태 applying·FlowSuggestionStatus.applied(빠지면 없음)·TaskOp flow-suggestion-apply를 더함. 쓰기는 기능 flow-suggestions(모든 노드)로만 —
 # 앞 판은 이 값들을 쓰지 않고 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
 1 7385964b7d4e4c0e4b4cce1eb90f4a7c0d60b11416cbc89704c7162b8ae7a86c
+# 계획 89-9 판단(지문 그대로 — 주석만): 89-8·89-9는 저장 자료형을 바꾸지 않았다 — 웹·SDN 에이전트의 vlog/reopen·탐침 시험·문서뿐.
+# 계획 89 전체가 같은 번호 1인 까닭은 89-1~89-7의 주석대로 새 칸(Rule.remote_group·SecurityGroupSpec.mode·NodeStatus.flows·경보 flow_denied·
+# 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
+# 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
+# (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.

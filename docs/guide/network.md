@@ -146,9 +146,20 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
   다만 br_netfilter가 켜져 있고 `net.bridge.bridge-nf-call-iptables`가 1이면 브리지를 지나는 VM 트래픽이 호스트의
   iptables(`FORWARD`)도 지난다. Docker처럼 `FORWARD` 기본 정책을 DROP으로 두는 프로그램이 있으면 보안 그룹이 허용한
   VM 트래픽도 막힐 수 있다 — 그 sysctl을 0으로 두거나 iptables에서 VM 브리지를 허용한다.
+- **원격 그룹**(계획 89, 기능 `sg-remote-group`). 규칙의 원격을 CIDR 대신 다른 그룹으로: CLI `in accept tcp 5432 @app`, API
+  `{"remote_group": "app"}`. 그 그룹을 건 **SDN NIC의 주소**(IPAM `ips`)가 구성원이다 — 노드 nftables에는 이름 있는 집합 `sg_<그룹 id 끝 12자>_v4/_v6`,
+  OVN에는 `Address_Set` `opl_<태그>_sg_<…>_ip4/_ip6`로 그려지고 구성원이 바뀌면 집합만 바뀐다(규칙 글·ACL은 그대로). 단순 NIC는 주소를 모르고 보낸 IP를
+  위조할 수 있어 구성원이 아니다(그룹 status `unresolved_members`로 센다). `remote`와 함께면 400 `remote_conflict`, 없는 그룹 400 `remote_group_not_found`,
+  다른 그룹 규칙이 가리키는 그룹 지우기는 409 `security_group_in_use{by_rule}`. 선언형·Terraform `rule.remote_group`, 웹 규칙 편집기의 원격 고르기.
+- **기록만 모드**(계획 89, 기능 `sg-audit`). `mode: audit` 그룹은 drop 규칙에 맞은 새 연결을 **기록하고 통과**시킨다(`would_deny`) — 새 그룹을 걸기 전에
+  무엇이 막힐지 실제 흐름으로 본다. 기본 들어오기 막기는 NIC의 그룹이 **모두** 기록만일 때만 늦춘다(이미 집행 중인 그룹이 있는 NIC는 느슨해지지 않음).
+  CLI `security-group create … --mode audit`, `security-group mode GROUP enforce|audit`, API `PATCH {mode}`. 그룹 목록의 "기록만" 칩.
+  막힐 뻔한 것은 [흐름](flows.md#흐름-보기)·[규칙 맞은 수](flows.md#규칙-맞은-수)(`orbivisorctl security-group hits`)로 본다.
+- **기록·맞은 수.** 관측(`FlowWatch`)한 NIC의 판정 줄마다 같은 맞춤의 NFLOG 기록 줄과 NIC 카운터 `fl_<tap>`이 붙는다(관측 아닌 NIC의 규칙 글은 그대로) —
+  [흐름 관측과 보안 그룹 제안](flows.md).
 - **한계.** 걸러내는 것은 L3·L4 주소·포트와 보낸 MAC이다. 보낸 IP 위조(MAC은 맞고 IP만 다른 것)와 ARP 위조는
-  막지 않는다. 규칙에서 허용을 빼도 이미 맺은 연결은 끊기지 않는다(conntrack 항목이 끝날 때까지 간다). 다른 그룹을
-  원격으로 가리키는 규칙, 로그·카운터, 속도 제한, 기본 정책 바꾸기는 없다.
+  막지 않는다. 규칙에서 허용을 빼도 이미 맺은 연결은 끊기지 않는다(conntrack 항목이 끝날 때까지 간다). 원격 그룹은 SDN NIC 구성원만
+  센다. 속도 제한, 기본 정책 바꾸기, ICMP 형 칸, L7 규칙은 없다.
 
 위 설명(nftables, 노드마다의 테이블, `status.firewall`)은 **단순 NIC**의 것이다. 같은 그룹을 SDN NIC에 걸면 뜻(순서, 처음
 맞는 규칙, 기본 정책, 늘 허용되는 것)은 같고 OVN ACL이 집행한다 — 다른 점 셋은 [SDN NIC의 보안 그룹](#sdn-nic의-보안-그룹)에
@@ -812,6 +823,8 @@ orbivisorctl vm nic-sg web1 0 web          # 실행 중에도 그룹만 바꾼�
 | IP가 아니고 ARP도 아닌 프레임(LLDP, 다른 이더타입) | 들어오기는 막음(기본 막기가 ARP 말고 모두) | **들어오기도 지나감**(OVN 기본 막기는 `ip`만) |
 | 노드 요구 | `status.firewall`(nftables), 409 `firewall_unsupported` | chassis면 된다 |
 | 적용 | 노드 에이전트(0.5초 모아, 60초마다) | 리더 OvnSync(0.5초 모아, 60초마다) |
+| 원격 그룹(계획 89) | 구성원이 아니다(주소 모름) — 가리키는 규칙은 집합(SDN NIC 주소)으로 거른다 | **구성원**(IPAM 주소) — `Address_Set` |
+| 기록만·흐름 기록(계획 89) | 기록 줄 `log group 4211`(NFLOG), 카운터 `fl_<tap>` | ACL `log`·`name`·`meter`, 관측 NIC는 따로 된 관측 Port_Group |
 
 - **처음 맞는 규칙을 OVN에서.** OVN ACL은 한 층 안에서 가장 높은 우선순위의 맞는 ACL 하나가 판정하므로, NIC의 **그룹 목록**
   (순서 있음)마다 `Port_Group` 하나를 두고 그 목록의 펼친 규칙을 우선순위 내림차순(32000, 31999, …)으로 그린다. 같은 목록의
@@ -1381,7 +1394,8 @@ ovn-nbctl --db=unix:/run/orbivisor/ovn/nb.sock --no-leader-only lsp-list opl-<�
 - OVN 잠금 다음: `Port_Binding` 주인 견주기 경보, 클러스터 CA 바꾸기·인증서 폐기, Geneve IPsec, NB 읽기 전용 원격.
 - 토폴로지에서 끌어 놓아 잇기(라우터 인터페이스 만들기 따위), 노드·랙 배치(계획 70의 2.5D 클러스터 보기).
 - 라우터끼리 잇기, 공급자 네트워크를 인터페이스로, 바깥 게이트웨이 여럿·ECMP, 정책 경로, 포트 포워딩.
-- 보안 그룹을 폴더에(테넌트가 자기 그룹을 만듦), 다른 그룹을 원격으로 가리키는 규칙, ACL 로그·카운터, 관리자 정책 층.
+- 보안 그룹을 폴더에(테넌트가 자기 그룹을 만듦), 관리자 정책 층. (다른 그룹을 원격으로 가리키는 규칙과 ACL 로그·맞은 수는 계획 89 —
+  [흐름 관측과 보안 그룹 제안](flows.md).)
 - 서브넷 `default_route: false`(SDN NIC 여럿인 VM), DNS 이름, 접두사 위임, BGP·EVPN 광고, OVN 연동(IC), physnet에 물리 NIC를
   직접, 하드웨어 오프로드·DPDK, SDN 끄기와 OVN 지우기, 중앙 자동 교체.
 
