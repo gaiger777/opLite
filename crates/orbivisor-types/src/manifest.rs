@@ -328,6 +328,10 @@ pub fn secret_fields(kind: ManifestKind) -> &'static [&'static str] {
         ManifestKind::Realm => &["backend.bind_password", "backend.client_secret"],
         ManifestKind::AcmeAccount => &["eab.hmac_key"],
         ManifestKind::NodeHardware => &["bmc.password"],
+        ManifestKind::StoragePool => &[
+            "backend.iscsi.chap.secret",
+            "backend.iscsi.chap.mutual.secret",
+        ],
         ManifestKind::AcmeDns => &[
             "provider.api_token",
             "provider.secret_access_key",
@@ -381,6 +385,20 @@ mod tests {
         ));
         assert!(!secret_from_allowed(t, &["target", "headers"]));
         assert!(!secret_from_allowed(ManifestKind::Folder, &["description"]));
+        // 풀의 CHAP 비밀(계획 91) — 사용자 이름은 아니다.
+        let p = ManifestKind::StoragePool;
+        assert!(secret_from_allowed(
+            p,
+            &["backend", "iscsi", "chap", "secret"]
+        ));
+        assert!(secret_from_allowed(
+            p,
+            &["backend", "iscsi", "chap", "mutual", "secret"]
+        ));
+        assert!(!secret_from_allowed(
+            p,
+            &["backend", "iscsi", "chap", "user"]
+        ));
     }
 
     #[test]

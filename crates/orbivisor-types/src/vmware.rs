@@ -7,7 +7,6 @@
 //! 원본 VM 모양은 그 [`SourceVm`]을 함께 쓴다.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -39,37 +38,8 @@ pub const MAX_CLEANUP_FAILURES: u32 = 3;
 /// 시간 한도를 넘긴 게스트 종료가 늦게 끝나면 원본을 다시 켜는 기간(초 — 보낸 시각부터, [`VmwareVmStatus::shutdown_sent_at`])
 pub const SHUTDOWN_WATCH_S: u64 = 6 * 3600;
 
-/// 비밀 문자열. JSON은 문자열 그대로(Raft에 저장)이고 `Debug`는 `<redacted>`다. API 보기·watch·감사에는 내지 않는다.
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    /// 원본에 로그인할 때만 쓴다(로그·응답에 넣지 않는다).
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<redacted>")
-    }
-}
-
-impl From<String> for Secret {
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
+/// 비밀 문자열(계획 91에서 [`crate::secret`]으로 옮김 — 옛 경로로도 쓴다)
+pub use crate::secret::Secret;
 
 // ---- 원본 연결 ----
 

@@ -169,3 +169,8 @@
 1 57ccf6a88c87960579910a358d245e125dc479ce65b6b0ddea5e1e18bc005a1d
 # 계획 90(90-1~90-9)과 Windows on Arm(guest_os)을 합침 — 양쪽 모두 비면 쓰지 않는 칸·기능 게이트 뒤라 앞 판이 읽음 → 같은 번호
 1 457dcc2bed16f1c3b95dc16653312927bd7044debda7b6bc2fa4acd3706fe1d2
+# 계획 91-1: IscsiTarget.portals·chap(IscsiChap{user, secret, mutual: ChapPair})·PoolState.iscsi(IscsiState{initiator, sessions})를 더함.
+# 새 칸은 비면(없음·빈 목록) 쓰지 않아 옛 풀·옛 상태는 옛 바이트 그대로다. IscsiTarget은 모르는 칸을 거절하므로 옛 판은 새 칸이 든
+# 풀을 풀지 못한다 — 그런 풀은 기능 상수 iscsi-chap이 모든 노드에 있을 때만 생긴다(섞인 판에서 쓰이지 않음, 쓴 뒤 옛 판으로
+# 되돌리기는 지원하지 않음 — 90-5와 같은 규칙). PoolState.iscsi는 노드가 스스로 쓰는 상태라 앞 판은 모르는 칸을 버린다 → 같은 번호
+1 2ddbe7e25ed4b05770bdfdc0270d7e5d2e52c10f6d9b0f42dca482b997565b94

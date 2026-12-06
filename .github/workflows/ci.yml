@@ -447,6 +447,7 @@ jobs:
         timeout-minutes: 10
         env:
           IQN: iqn.2003-01.org.linux-iscsi.opl:shared
+          CHAP_IQN: iqn.2003-01.org.linux-iscsi.opl:chap
         run: |
           sudo apt-get update
           sudo apt-get install -y targetcli-fb open-iscsi lvm2-lockd sanlock
@@ -476,6 +477,15 @@ jobs:
           sudo vgchange --lockstart oplshared
           sudo vgs -o vg_name,vg_lock_type,vg_size,vg_free oplshared
           sudo lvs opltest
+          # 계획 91-1: CHAP·상호 CHAP을 요구하는 두 번째 타깃(작은 LUN — VG는 두지 않는다). 시험이 틀린 비밀·PATCH로 고침·
+          # 포털 둘(루프백 127.0.0.1·127.0.0.2 — multipath가 없으므로 준비 안 됨)을 본다.
+          truncate -s 64M "$RUNNER_TEMP/oplchap.img"
+          sudo targetcli /backstores/fileio create oplchap "$RUNNER_TEMP/oplchap.img"
+          sudo targetcli /iscsi create "$CHAP_IQN"
+          sudo targetcli "/iscsi/$CHAP_IQN/tpg1/luns" create /backstores/fileio/oplchap
+          sudo targetcli "/iscsi/$CHAP_IQN/tpg1" set attribute authentication=1 demo_mode_write_protect=0 generate_node_acls=1 cache_dynamic_acls=1
+          sudo targetcli "/iscsi/$CHAP_IQN/tpg1" set auth userid=oplnode password=Opl-Node-Chap-1 mutual_userid=opltarget mutual_password=Opl-Target-Chap-1
+          sudo targetcli ls "/iscsi/$CHAP_IQN"
       # root로 빌드하므로 캐시하지 않고 임시 디렉터리에 빌드한다.
       - name: QEMU, bridge and E2E tests as root
         run: |
@@ -492,6 +502,7 @@ jobs:
           ORBIVISOR_TEST_RBD_CONF: /etc/orbivisor-ceph/ceph.conf
           ORBIVISOR_TEST_LVM_SHARED: oplshared
           ORBIVISOR_TEST_ISCSI: 127.0.0.1,iqn.2003-01.org.linux-iscsi.opl:shared
+          ORBIVISOR_TEST_ISCSI_CHAP: 127.0.0.1:3260,127.0.0.2:3260,iqn.2003-01.org.linux-iscsi.opl:chap,oplnode,Opl-Node-Chap-1,opltarget,Opl-Target-Chap-1
           ORBIVISOR_TEST_PROMTOOL: promtool
           # 계획 64: NUMA 탐침 시험이 2M hugepages를 실행 중 예약했다가 되돌린다(`/sys` 쓰기).
           ORBIVISOR_TEST_NUMA_SYS: "1"

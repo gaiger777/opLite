@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::node::{Node, PoolState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::runtime::ImageFormat;
+use crate::secret::Secret;
 
 pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
 pub type Volume = Resource<VolumeSpec, VolumeStatus>;
@@ -116,8 +117,93 @@ pub enum PoolBackend {
 pub struct IscsiTarget {
     /// `호스트[:포트]` 또는 `[IPv6][:포트]`
     pub portal: String,
+    /// 더 로그인할 포털(계획 91 — iSCSI 다중 경로, 최대 [`MAX_EXTRA_PORTALS`]개, 겹침·`portal`과 같은 것 없음). 비면 쓰지 않아
+    /// 옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub portals: Vec<String>,
     /// 타깃 이름(`iqn.`·`eui.`·`naa.`로 시작)
     pub target: String,
+    /// CHAP 인증(계획 91). 없으면 쓰지 않아 옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub chap: Option<IscsiChap>,
+}
+
+impl IscsiTarget {
+    /// 로그인할 포털 모두(`portal` 먼저)
+    pub fn all_portals(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.portal.as_str()).chain(self.portals.iter().map(String::as_str))
+    }
+
+    /// 계획 91의 칸(CHAP·추가 포털)을 쓰는지. 쓰지 않으면 노드는 옛 길(발견 → 로그인) 그대로 로그인한다.
+    pub fn extended(&self) -> bool {
+        self.chap.is_some() || !self.portals.is_empty()
+    }
+}
+
+/// 추가 포털 수 상한(`portal`과 합쳐 8)
+pub const MAX_EXTRA_PORTALS: usize = 7;
+
+/// iSCSI CHAP 자격(계획 91 §4.1): 노드가 타깃에 자기를 증명한다. 모든 노드가 같은 자격을 쓴다. 비밀은 Raft에만 두고 API 보기·
+/// watch·설정 이력·선언형 내보내기에서 뺀다(보기에서 빠진 비밀은 비어 있는 값으로 읽히고 적지 않는다).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IscsiChap {
+    /// CHAP 사용자 이름(1~255바이트, 보이는 ASCII)
+    pub user: String,
+    /// CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub secret: Secret,
+    /// 상호 CHAP: 타깃이 노드에 자기를 증명한다. 비밀은 단방향 비밀과 달라야 한다(RFC 3720).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mutual: Option<ChapPair>,
+}
+
+/// 상호 CHAP의 타깃 쪽 자격
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ChapPair {
+    /// 타깃의 CHAP 사용자 이름(1~255바이트, 보이는 ASCII)
+    pub user: String,
+    /// 타깃의 CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub secret: Secret,
+}
+
+impl IscsiChap {
+    /// 사용자 이름 1~255바이트·비밀 12~255바이트, 모두 보이는 ASCII(0x21~0x7e), 상호 비밀은 단방향 비밀과 다름.
+    /// 오류 글에는 비밀을 넣지 않는다.
+    pub fn validate(&self) -> Result<(), PoolError> {
+        let pairs = std::iter::once((&self.user, &self.secret))
+            .chain(self.mutual.iter().map(|m| (&m.user, &m.secret)));
+        for (user, secret) in pairs {
+            if !chap_text(user, 1) {
+                return Err(PoolError::BadChapUser(user.clone()));
+            }
+            if !chap_text(secret.expose(), 12) {
+                return Err(PoolError::BadChapSecret);
+            }
+        }
+        if self
+            .mutual
+            .as_ref()
+            .is_some_and(|m| m.secret == self.secret)
+        {
+            return Err(PoolError::SameMutualSecret);
+        }
+        Ok(())
+    }
+}
+
+/// CHAP 사용자·비밀 꼴: `min`~255바이트의 보이는 ASCII
+fn chap_text(s: &str, min: usize) -> bool {
+    (min..=255).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_graphic())
 }
 
 impl StoragePoolSpec {
@@ -205,12 +291,26 @@ impl StoragePoolSpec {
                 if !valid_lvm_name(vg) {
                     return Err(PoolError::BadLvmName(vg.clone()));
                 }
-                if let Some(IscsiTarget { portal, target }) = iscsi {
-                    if !valid_portal(portal) {
-                        return Err(PoolError::BadIscsiPortal(portal.clone()));
+                if let Some(t) = iscsi {
+                    for portal in t.all_portals() {
+                        if !valid_portal(portal) {
+                            return Err(PoolError::BadIscsiPortal(portal.into()));
+                        }
                     }
-                    if !valid_iscsi_target(target) {
-                        return Err(PoolError::BadIscsiTarget(target.clone()));
+                    if t.portals.len() > MAX_EXTRA_PORTALS {
+                        return Err(PoolError::TooManyIscsiPortals(t.portals.len()));
+                    }
+                    let mut seen = std::collections::BTreeSet::new();
+                    for portal in t.all_portals() {
+                        if !seen.insert(portal.to_ascii_lowercase()) {
+                            return Err(PoolError::DuplicateIscsiPortal(portal.into()));
+                        }
+                    }
+                    if !valid_iscsi_target(&t.target) {
+                        return Err(PoolError::BadIscsiTarget(t.target.clone()));
+                    }
+                    if let Some(chap) = &t.chap {
+                        chap.validate()?;
                     }
                 }
             }
@@ -529,6 +629,16 @@ pub enum PoolError {
          starting with iqn., eui. or naa."
     )]
     BadIscsiTarget(String),
+    #[error("too many extra iscsi portals ({0}): use at most {MAX_EXTRA_PORTALS}")]
+    TooManyIscsiPortals(usize),
+    #[error("iscsi portal {0:?} is listed twice")]
+    DuplicateIscsiPortal(String),
+    #[error("invalid chap user {0:?}: use 1-255 visible ASCII characters")]
+    BadChapUser(String),
+    #[error("invalid chap secret: use 12-255 visible ASCII characters")]
+    BadChapSecret,
+    #[error("the mutual chap secret must differ from the chap secret")]
+    SameMutualSecret,
     #[error("only dir and nfs pools can store backups")]
     BackupsNotSupported,
     #[error("backup_lock_days needs a backup pool (backups: true)")]
@@ -1732,7 +1842,9 @@ mod tests {
                 vg: vg.into(),
                 iscsi: iscsi.map(|(portal, target)| IscsiTarget {
                     portal: portal.into(),
+                    portals: vec![],
                     target: target.into(),
+                    chap: None,
                 }),
             },
             nodes: vec![],
@@ -1863,6 +1975,163 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    fn chap(user: &str, secret: &str, mutual: Option<(&str, &str)>) -> IscsiChap {
+        IscsiChap {
+            user: user.into(),
+            secret: Secret::new(secret),
+            mutual: mutual.map(|(user, secret)| ChapPair {
+                user: user.into(),
+                secret: Secret::new(secret),
+            }),
+        }
+    }
+
+    /// 계획 91: CHAP·추가 포털. 없으면 옛 바이트 그대로, 있으면 왕복한다. 비밀이 빠진 보기도 풀린다(빈 비밀 — 검사에서 막힘).
+    #[test]
+    fn iscsi_chap_and_portals_round_trip_and_old_bytes_stay() {
+        let old = lvm_shared("san", Some(("10.0.0.5:3260", IQN)));
+        assert_eq!(
+            serde_json::to_string(&old.backend).unwrap(),
+            format!(
+                r#"{{"kind":"lvm-shared","vg":"san","iscsi":{{"portal":"10.0.0.5:3260","target":"{IQN}"}}}}"#
+            )
+        );
+        let mut full = old.clone();
+        let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut full.backend else {
+            unreachable!()
+        };
+        t.portals = vec!["10.0.1.5:3260".into()];
+        t.chap = Some(chap(
+            "node",
+            "node-secret-12",
+            Some(("san", "target-secret-12")),
+        ));
+        assert!(t.extended());
+        assert_eq!(
+            t.all_portals().collect::<Vec<_>>(),
+            ["10.0.0.5:3260", "10.0.1.5:3260"]
+        );
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(
+            json["backend"]["iscsi"],
+            serde_json::json!({
+                "portal": "10.0.0.5:3260", "portals": ["10.0.1.5:3260"], "target": IQN,
+                "chap": { "user": "node", "secret": "node-secret-12",
+                          "mutual": { "user": "san", "secret": "target-secret-12" } }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<StoragePoolSpec>(json).unwrap(),
+            full
+        );
+        assert_eq!(full.validate(), Ok(()));
+        // `Debug`(로그)에는 비밀이 없다.
+        let debug = format!("{full:?}");
+        assert!(
+            !debug.contains("node-secret") && !debug.contains("target-secret"),
+            "{debug}"
+        );
+        // 보기(비밀 뺌)도 풀리고 다시 적으면 비밀 칸이 없다.
+        let view: IscsiChap =
+            serde_json::from_value(serde_json::json!({ "user": "node" })).unwrap();
+        assert!(view.secret.is_empty());
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::json!({ "user": "node" })
+        );
+        assert_eq!(view.validate(), Err(PoolError::BadChapSecret));
+        // 모르는 칸은 거절한다.
+        for typo in [
+            serde_json::json!({ "user": "u", "secret": "s", "password": "p" }),
+            serde_json::json!({ "user": "u", "secret": "s", "mutual": { "user": "t", "pw": "x" } }),
+        ] {
+            assert!(
+                serde_json::from_value::<IscsiChap>(typo.clone()).is_err(),
+                "{typo}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_chap_and_extra_portals() {
+        let with = |portals: &[&str], c: Option<IscsiChap>| {
+            let mut spec = lvm_shared("san", Some(("10.0.0.5:3260", IQN)));
+            if let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut spec.backend {
+                t.portals = portals.iter().map(|p| (*p).into()).collect();
+                t.chap = c;
+            }
+            spec.validate()
+        };
+        let twelve = "abcdefghijk!";
+        let max = "x".repeat(255);
+        for ok in [
+            chap("u", twelve, None),
+            chap(&max, &max, None),
+            chap(
+                "iqn.1994-05.com.redhat:node1",
+                "~!@#$%^&*()_+",
+                Some(("t", twelve)),
+            ),
+        ] {
+            assert_eq!(with(&[], Some(ok.clone())), Ok(()), "{ok:?}");
+        }
+        let long = "x".repeat(256);
+        for (bad, err) in [
+            (
+                chap("", twelve, None),
+                PoolError::BadChapUser(String::new()),
+            ),
+            (
+                chap("a b", twelve, None),
+                PoolError::BadChapUser("a b".into()),
+            ),
+            (chap("ü", twelve, None), PoolError::BadChapUser("ü".into())),
+            (
+                chap(&long, twelve, None),
+                PoolError::BadChapUser(long.clone()),
+            ),
+            (chap("u", "abcdefghijk", None), PoolError::BadChapSecret),
+            (chap("u", "abcdefghijk l", None), PoolError::BadChapSecret),
+            (chap("u", &long, None), PoolError::BadChapSecret),
+            (
+                chap("u", twelve, Some(("", twelve))),
+                PoolError::BadChapUser(String::new()),
+            ),
+            (
+                chap("u", twelve, Some(("t", "short"))),
+                PoolError::BadChapSecret,
+            ),
+            (
+                chap("u", twelve, Some(("t", twelve))),
+                PoolError::SameMutualSecret,
+            ),
+        ] {
+            assert_eq!(with(&[], Some(bad.clone())), Err(err), "{bad:?}");
+        }
+        // 오류 글에 비밀이 없다.
+        let text = PoolError::BadChapSecret.to_string() + &PoolError::SameMutualSecret.to_string();
+        assert!(!text.contains(twelve));
+
+        let seven: Vec<String> = (1..=7).map(|i| format!("10.0.{i}.5")).collect();
+        let seven: Vec<&str> = seven.iter().map(String::as_str).collect();
+        assert_eq!(with(&seven, None), Ok(()));
+        let mut eight = seven.clone();
+        eight.push("10.0.9.5");
+        assert_eq!(with(&eight, None), Err(PoolError::TooManyIscsiPortals(8)));
+        assert_eq!(
+            with(&["san-b", "SAN-B"], None),
+            Err(PoolError::DuplicateIscsiPortal("SAN-B".into()))
+        );
+        assert_eq!(
+            with(&["10.0.0.5:3260"], None),
+            Err(PoolError::DuplicateIscsiPortal("10.0.0.5:3260".into()))
+        );
+        assert_eq!(
+            with(&["fd00::5"], None),
+            Err(PoolError::BadIscsiPortal("fd00::5".into()))
+        );
     }
 
     #[test]

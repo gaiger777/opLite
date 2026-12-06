@@ -66,6 +66,7 @@ pub mod resource;
 pub mod router;
 pub mod runtime;
 pub mod sdn;
+pub mod secret;
 pub mod security_group;
 pub mod settings;
 pub mod simulate;

@@ -1018,7 +1018,8 @@ pub(crate) mod tests {
                 "flow-suggestions",
                 "guest-os",
                 "fleet-view",
-                "fleet-migrate"
+                "fleet-migrate",
+                "iscsi-chap"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1102,7 +1103,8 @@ pub(crate) mod tests {
                 "flow-suggestions",
                 "guest-os",
                 "fleet-view",
-                "fleet-migrate"
+                "fleet-migrate",
+                "iscsi-chap"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1205,7 +1207,8 @@ pub(crate) mod tests {
                 "flow-suggestions",
                 "guest-os",
                 "fleet-view",
-                "fleet-migrate"
+                "fleet-migrate",
+                "iscsi-chap"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1488,6 +1491,7 @@ pub(crate) mod tests {
                     "guest-os",
                     "fleet-view",
                     "fleet-migrate",
+                    "iscsi-chap",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

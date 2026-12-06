@@ -83,6 +83,7 @@ pub mod placement;
 mod placement_api;
 pub mod placement_board;
 mod placement_rules;
+mod pools;
 pub mod power_fence;
 mod principals;
 mod prometheus;

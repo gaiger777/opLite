@@ -5077,7 +5077,8 @@ export interface paths {
          *     볼륨을 만든 노드가 아닌 노드에 있거나 끝나지 않은 마이그레이션 Task가 있으면 409 `pool_in_use`다.
          *     백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
          *     그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
-         *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
+         *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). iSCSI 공유 LVM 풀의 CHAP(`iscsi_chap` 통째·`null`)·추가 포털
+         *     (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. 응답에 CHAP 비밀은 없다.
          */
         patch: operations["patch_pool"];
         trace?: never;
@@ -9503,6 +9504,13 @@ export interface components {
          * @enum {string}
          */
         Channel: "stable" | "testing" | "enterprise";
+        /** @description 상호 CHAP의 타깃 쪽 자격 */
+        ChapPair: {
+            /** @description 타깃의 CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다. */
+            secret?: string;
+            /** @description 타깃의 CHAP 사용자 이름(1~255바이트, 보이는 ASCII) */
+            user: string;
+        };
         /** @enum {string} */
         ChassisState: "missing" | "configuring" | "ready" | "down" | "unknown";
         /** @description 한 노드에서 검사 하나의 결과. 노드가 리스 갱신에 실어 리더에 보내고(판단용), 노드 상태에도 쓴다(화면용). */
@@ -14445,10 +14453,40 @@ export interface components {
          * @enum {string}
          */
         Ipv6Mode: "slaac" | "dhcpv6-stateful" | "dhcpv6-stateless";
+        /**
+         * @description iSCSI CHAP 자격(계획 91 §4.1): 노드가 타깃에 자기를 증명한다. 모든 노드가 같은 자격을 쓴다. 비밀은 Raft에만 두고 API 보기·
+         *     watch·설정 이력·선언형 내보내기에서 뺀다(보기에서 빠진 비밀은 비어 있는 값으로 읽히고 적지 않는다).
+         */
+        IscsiChap: {
+            /** @description 상호 CHAP: 타깃이 노드에 자기를 증명한다. 비밀은 단방향 비밀과 달라야 한다(RFC 3720). */
+            mutual?: components["schemas"]["ChapPair"];
+            /** @description CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다. */
+            secret?: string;
+            /** @description CHAP 사용자 이름(1~255바이트, 보이는 ASCII) */
+            user: string;
+        };
+        /** @description 노드의 iSCSI 로그인 상태(계획 91) */
+        IscsiState: {
+            /** @description 이 노드의 이니시에이터 이름(`/etc/iscsi/initiatorname.iscsi`의 `InitiatorName=` — 타깃 ACL에 넣는다). 읽지 못했으면 없다. */
+            initiator?: string;
+            /**
+             * Format: int32
+             * @description 그 타깃에 로그인된 세션 수(포털마다 하나)
+             * @default 0
+             */
+            sessions: number;
+        };
         /** @description 노드가 로그인할 iSCSI 타깃 */
         IscsiTarget: {
+            /** @description CHAP 인증(계획 91). 없으면 쓰지 않아 옛 노드도 풀을 푼다(기능 `iscsi-chap`). */
+            chap?: components["schemas"]["IscsiChap"];
             /** @description `호스트[:포트]` 또는 `[IPv6][:포트]` */
             portal: string;
+            /**
+             * @description 더 로그인할 포털(계획 91 — iSCSI 다중 경로, 최대 [`MAX_EXTRA_PORTALS`]개, 겹침·`portal`과 같은 것 없음). 비면 쓰지 않아
+             *     옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+             */
+            portals?: string[];
             /** @description 타깃 이름(`iqn.`·`eui.`·`naa.`로 시작) */
             target: string;
         };
@@ -19888,8 +19926,8 @@ export interface components {
             used: components["schemas"]["Trend"];
         };
         /**
-         * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
-         *     값은 그대로 둔다.
+         * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
+         *     LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
          */
         PoolPatch: {
             /**
@@ -19898,6 +19936,12 @@ export interface components {
              */
             backup_lock_days?: number | null;
             backups?: boolean;
+            iscsi_chap?: components["schemas"]["IscsiChap"] | null;
+            /**
+             * @description 더 로그인할 iSCSI 포털 목록 통째(계획 91 — 빈 목록이면 `portal` 하나만). 목록에서 뺀 포털의 세션은 끊지 않는다.
+             *     루트 `cluster.admin`, 기능 `iscsi-chap`.
+             */
+            iscsi_portals?: string[];
             shared?: boolean;
         };
         /** @description 볼륨이 든 풀(그때의 이름·종류) */
@@ -19972,6 +20016,11 @@ export interface components {
              * @default null
              */
             error: string | null;
+            /**
+             * @description iSCSI 공유 LVM 풀의 이 노드 쪽(계획 91 §4.2): 이니시에이터 이름과 그 타깃의 세션 수. iSCSI가 아니면 없고 쓰지 않는다
+             *     (옛 노드는 이 칸을 버린다).
+             */
+            iscsi?: components["schemas"]["IscsiState"];
             /**
              * Format: uuid
              * @description 이 상태를 적을 때의 풀 id. 같은 이름으로 다시 만든 풀에 옛 상태를 쓰지 않게, 쓰는 쪽은 이 값이

@@ -534,6 +534,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_OS,
     FLEET_VIEW,
     FLEET_MIGRATE,
+    ISCSI_CHAP,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -642,6 +643,10 @@ pub const FLEET_VIEW: &str = "fleet-view";
 /// `vm-fleet-migrate`·`vm-fleet-move`·권한 `vm.fleet_move`·`/fleet/incoming*`·`PoolState.ceph_fsid`. 옛 노드는 새 값과 권한
 /// 이름을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 원격 클러스터에 없으면 409 `remote_upgrading`.
 pub const FLEET_MIGRATE: &str = "fleet-migrate";
+/// iSCSI CHAP·상호 CHAP·추가 포털(계획 91-1 §15.1): 공유 LVM 풀의 `iscsi.chap`·`iscsi.portals`, `PATCH /storage-pools/{key}`의
+/// `iscsi_chap`·`iscsi_portals`. `IscsiTarget`이 모르는 칸을 거절하므로 옛 노드는 새 칸이 든 풀을 풀지 못한다 — 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`).
+pub const ISCSI_CHAP: &str = "iscsi-chap";
 
 /// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
 /// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
@@ -885,6 +890,24 @@ pub struct PoolState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ceph_fsid: Option<String>,
+    /// iSCSI 공유 LVM 풀의 이 노드 쪽(계획 91 §4.2): 이니시에이터 이름과 그 타깃의 세션 수. iSCSI가 아니면 없고 쓰지 않는다
+    /// (옛 노드는 이 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub iscsi: Option<IscsiState>,
+}
+
+/// 노드의 iSCSI 로그인 상태(계획 91)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct IscsiState {
+    /// 이 노드의 이니시에이터 이름(`/etc/iscsi/initiatorname.iscsi`의 `InitiatorName=` — 타깃 ACL에 넣는다). 읽지 못했으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub initiator: Option<String>,
+    /// 그 타깃에 로그인된 세션 수(포털마다 하나)
+    pub sessions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1376,7 +1399,8 @@ mod tests {
                 "flow-suggestions",
                 "guest-os",
                 "fleet-view",
-                "fleet-migrate"
+                "fleet-migrate",
+                "iscsi-chap"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1597,7 +1621,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&FLEET_MIGRATE));
+        assert_eq!(FEATURES.last(), Some(&ISCSI_CHAP));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.
