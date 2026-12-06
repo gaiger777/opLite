@@ -2,7 +2,7 @@
 // 기본값이 채운 칸의 "자동" 칩 줄, Enter 한 번이면 만든다. 만든 뒤 카드는 새 기본값으로 비워져 다음 것을 기다린다("하나 더").
 // Esc·닫기는 접기다 — 값은 카드에 남아 다시 펼치면 그대로다. "자세히…"는 같은 값을 들고 그 흐름의 서랍으로 넘긴다.
 import { cn } from "cn";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,12 @@ export interface QuickCreateProps<V extends object> {
   onMore?(v: V): void;
   /** 펼친 채로 시작(`?create=1`) */
   defaultOpen?: boolean;
+  /**
+   * 펼침을 부르는 쪽이 쥘 때(목록 머리의 만들기 단추가 표 위 카드를 펼침): 접히면 아무것도 그리지 않고(값은 남음) 접기는
+   * `onOpenChange(false)` — 초점은 부르는 쪽 단추로.
+   */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
   className?: string;
 }
 
@@ -53,11 +59,19 @@ export function QuickCreate<V extends object>({
   onCreate,
   onMore,
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
   className,
 }: QuickCreateProps<V>) {
   const { t } = useTranslation();
   const titleId = useId();
-  const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(defaultOpen);
+  const controlled = openProp !== undefined;
+  const open = openProp ?? own;
+  const setOpen = (next: boolean) => {
+    setOwn(next);
+    onOpenChange?.(next);
+  };
   const [values, setValues] = useState<V>(initial);
   const [shownChip, setShownChip] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +87,12 @@ export function QuickCreate<V extends object>({
   };
   const focusFirst = () =>
     setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
+  // 부르는 쪽이 펼치면 첫 칸으로
+  useEffect(() => {
+    if (controlled && open) {
+      focusFirst();
+    }
+  }, [controlled, open]);
   const expand = () => {
     setOpen(true);
     focusFirst();
@@ -119,6 +139,9 @@ export function QuickCreate<V extends object>({
       {said}
     </p>
   );
+  if (!open && controlled) {
+    return announcer;
+  }
   if (!open) {
     return (
       <>
