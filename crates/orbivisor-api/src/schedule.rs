@@ -251,7 +251,11 @@ async fn tick(
     };
     attempts.retain(|id, _| vms.iter().any(|vm| vm.id == *id));
     let now = now_secs();
-    for vm in vms.iter().filter(|vm| vm.spec.snapshot_schedule.is_some()) {
+    // 계획 90: 다른 클러스터와 주고받는 중인 VM은 건너뛴다(다음 회차에 다시 본다).
+    for vm in vms
+        .iter()
+        .filter(|vm| vm.spec.snapshot_schedule.is_some() && !vm.status.fleet_held())
+    {
         let mine: Vec<Snapshot> = snapshots
             .iter()
             .filter(|s| s.spec.vm == vm.id)

@@ -62,7 +62,8 @@ pub use storage::{
     RbdSpace, RbdStorage, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VgInfo, VolumeInfo,
     VolumeSource, ZfsDataset, ZfsOps, ZfsSnapshot, ZfsSpace, ZfsStorage, ZvolInfo, check_pool_root,
     create_overlay, disk_location, is_iso_image, nbd_chain_source, nbd_source, nbd_target,
-    parse_ceph_df, parse_lvs, parse_vgs, parse_zfs_dataset, pool_root, with_convert_progress,
+    parse_ceph_df, parse_ceph_fsid, parse_lvs, parse_vgs, parse_zfs_dataset, pool_root,
+    with_convert_progress,
 };
 pub use tpm::{
     KeepFirmware, SwtpmConfig, adopt_firmware_epoch, firmware_epoch_differs, read_firmware_epoch,

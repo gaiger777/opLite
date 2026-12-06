@@ -12,10 +12,12 @@ export const PHASE_TONE: Record<Phase, StatusTone> = {
   stopping: "info",
   failed: "danger",
   migrating: "info",
+  // 다른 클러스터에서 옮겨 오는 중(계획 90) — 확정 전에는 이 클러스터 것이 아니다
+  incoming: "info",
 };
 
 /** 바뀌는 중인 단계 */
-const BUSY: ReadonlySet<Phase> = new Set(["starting", "stopping", "migrating"]);
+const BUSY: ReadonlySet<Phase> = new Set(["starting", "stopping", "migrating", "incoming"]);
 
 export function VmPhaseBadge({ vm }: { vm: Vm }) {
   const { t } = useTranslation();

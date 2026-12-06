@@ -339,6 +339,44 @@ pub fn is_shared(pool: &StoragePool) -> bool {
     }
 }
 
+/// 두 클러스터가 같은 저장소를 보는지 견줄 풀의 정체(계획 90 §8.4, 순수): NFS는 `nfs://<서버><내보내기>`(서버는 소문자,
+/// IP는 표준 꼴, IPv6는 괄호, 내보내기는 `/`로 시작하고 겹친·끝 `/` 없음), RBD는 `rbd://<ceph fsid>/<풀>[/<네임스페이스>]`
+/// (fsid는 노드가 풀을 확인할 때 읽은 `PoolState.ceph_fsid` — 모르면 정체 없음). dir·LVM-thin·ZFS·공유 LVM은 정체가 없다
+/// (늘 복사 — 공유 LVM은 lvmlockd 잠금 공간을 두 클러스터가 함께 쓰는 것을 보장할 수 없다).
+pub fn pool_identity(backend: &PoolBackend, ceph_fsid: Option<&str>) -> Option<String> {
+    match backend {
+        PoolBackend::Nfs { server, export, .. } => {
+            let host = server.trim().trim_start_matches('[').trim_end_matches(']');
+            let host = match host.parse::<std::net::IpAddr>() {
+                Ok(std::net::IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+                    Some(v4) => v4.to_string(),
+                    None => format!("[{v6}]"),
+                },
+                Ok(ip) => ip.to_string(),
+                Err(_) => host.trim_end_matches('.').to_ascii_lowercase(),
+            };
+            let parts: Vec<&str> = export.split('/').filter(|p| !p.is_empty()).collect();
+            Some(format!("nfs://{host}/{}", parts.join("/")))
+        }
+        PoolBackend::Rbd {
+            pool, namespace, ..
+        } => {
+            let fsid = ceph_fsid?.trim().to_ascii_lowercase();
+            if fsid.is_empty() {
+                return None;
+            }
+            Some(match namespace.as_deref().filter(|n| !n.is_empty()) {
+                Some(ns) => format!("rbd://{fsid}/{pool}/{ns}"),
+                None => format!("rbd://{fsid}/{pool}"),
+            })
+        }
+        PoolBackend::Dir { .. }
+        | PoolBackend::LvmThin { .. }
+        | PoolBackend::Zfs { .. }
+        | PoolBackend::LvmShared { .. } => None,
+    }
+}
+
 /// 이 백엔드의 `format` 볼륨이 스냅샷을 담을 수 있는지. 파일 풀(dir, nfs)은 qcow2 내부 스냅샷,
 /// LVM-thin 풀은 raw 볼륨의 thin 스냅샷, ZFS 풀은 raw zvol의 ZFS 스냅샷, RBD 풀은 raw 이미지의 RBD
 /// 스냅샷이다. 공유 LVM 풀은 스냅샷을 담지 못한다.
@@ -632,6 +670,11 @@ pub struct VolumeStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub disk_bytes: Option<u64>,
+    /// 다른 클러스터에서 옮겨 오는 VM의 볼륨(계획 90 설계 §8.3): 예약이 만들고 확정이 지운다. 그동안 이 볼륨은 아직 이
+    /// 클러스터 것이 아니다(고아 정리·사용량 재기가 건드리지 않음). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub incoming: bool,
 }
 
 /// 볼륨 파일이 준비됐는지. VM은 준비된 볼륨만 붙일 수 있다.
@@ -705,6 +748,119 @@ pub fn volume_snapshot_tag(id: Uuid) -> String {
 /// 디스크 태그가 볼륨 스냅샷의 것이면 그 id
 pub fn volume_snapshot_of_tag(tag: &str) -> Option<Uuid> {
     tag.strip_prefix(VOLUME_SNAPSHOT_TAG_PREFIX)?.parse().ok()
+}
+
+#[cfg(test)]
+mod pool_identity_tests {
+    use super::*;
+
+    fn nfs(server: &str, export: &str) -> PoolBackend {
+        PoolBackend::Nfs {
+            server: server.into(),
+            export: export.into(),
+            options: None,
+        }
+    }
+
+    fn rbd(pool: &str, namespace: Option<&str>) -> PoolBackend {
+        PoolBackend::Rbd {
+            pool: pool.into(),
+            namespace: namespace.map(Into::into),
+            user: Some("opl".into()),
+            conf: None,
+        }
+    }
+
+    #[test]
+    fn identity_table() {
+        let fsid = Some("0851EFA7-C274-4D7D-A734-B3A881914253");
+        let cases: Vec<(PoolBackend, Option<&str>, Option<&str>)> = vec![
+            (
+                nfs("NAS.example.", "/srv/vms/"),
+                None,
+                Some("nfs://nas.example/srv/vms"),
+            ),
+            (
+                nfs("nas.example", "srv//vms"),
+                None,
+                Some("nfs://nas.example/srv/vms"),
+            ),
+            (
+                nfs("10.0.0.5", "/export"),
+                None,
+                Some("nfs://10.0.0.5/export"),
+            ),
+            (
+                nfs("[FD00::5]", "/export"),
+                None,
+                Some("nfs://[fd00::5]/export"),
+            ),
+            (
+                nfs("fd00:0::5", "/export"),
+                None,
+                Some("nfs://[fd00::5]/export"),
+            ),
+            (
+                nfs("::ffff:10.0.0.5", "/export"),
+                None,
+                Some("nfs://10.0.0.5/export"),
+            ),
+            (
+                rbd("vms", None),
+                fsid,
+                Some("rbd://0851efa7-c274-4d7d-a734-b3a881914253/vms"),
+            ),
+            (
+                rbd("vms", Some("lab")),
+                fsid,
+                Some("rbd://0851efa7-c274-4d7d-a734-b3a881914253/vms/lab"),
+            ),
+            (rbd("vms", None), None, None),
+            (rbd("vms", None), Some(" "), None),
+            (
+                PoolBackend::Dir {
+                    path: "/var/lib/opl".into(),
+                },
+                fsid,
+                None,
+            ),
+            (
+                PoolBackend::LvmThin {
+                    vg: "vg".into(),
+                    thinpool: "tp".into(),
+                },
+                None,
+                None,
+            ),
+            (
+                PoolBackend::Zfs {
+                    dataset: "tank/opl".into(),
+                },
+                None,
+                None,
+            ),
+            (
+                PoolBackend::LvmShared {
+                    vg: "shared".into(),
+                    iscsi: None,
+                },
+                None,
+                None,
+            ),
+        ];
+        for (backend, fsid, want) in cases {
+            assert_eq!(
+                pool_identity(&backend, fsid).as_deref(),
+                want,
+                "{backend:?} {fsid:?}"
+            );
+        }
+        // 같은 내보내기를 다르게 적어도 정체가 같다
+        assert_eq!(
+            pool_identity(&nfs("NAS.example", "/srv/vms"), None),
+            pool_identity(&nfs("nas.example.", "srv/vms/"), None)
+        );
+    }
 }
 
 #[cfg(test)]

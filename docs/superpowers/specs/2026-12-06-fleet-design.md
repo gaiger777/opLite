@@ -78,7 +78,7 @@ Proxmox Datacenter Manager·`qm remote-migrate`의 자리. 계획 37 설계의 "
 |---|---|---|---|---|---|
 | 여러 클러스터 보기 | Enhanced Linked Mode: SSO 도메인 하나에 vCenter 여럿, 인벤토리·검색 한 화면 | PDM: 따로 둔 관리 기기가 원격(API 토큰)들을 모아 봄, 원격 화면 일부 | Prism Central(따로 둔 VM)이 클러스터들을 모음 | 지역·셀마다 따로, Horizon 지역 고르기 | **어느 클러스터든 허브**가 자기 원격들을 모음(새 기기 없음, §4) |
 | 모으는 길 | vCenter 사이 복제(SSO·태그·권한) | 원격 API를 주기로 읽음 | 클러스터가 PC에 보고(push) | — | 회원 쪽 **요약·조밀한 인벤토리 끝점**(ETag) + 허브 리더 수집(§5) |
-| 클러스터 사이 라이브 | vMotion이 다른 vCenter로(ELM 없이도 "Advanced Cross vCenter vMotion"), 저장소 vMotion 함께, 네트워크·폴더·풀 맞추기 화면 | `qm remote-migrate`: 대상 API 토큰 + **대상 API를 거치는 WebSocket 통로**(mtunnel)로 메모리·NBD 디스크, `--target-bridge`·`--target-storage` 맞추기(실험 기능) | 같은 이름 공간 안 클러스터 사이(동기 복제 필요) | 없음(셀 안만) | **대상 API를 거치는 통로**(§8.2) + NBD 디스크 복사 또는 같은 저장소 넘기기, 맵 셋, 같은 VM id |
+| 클러스터 사이 라이브 | vMotion이 다른 vCenter로(ELM 없이도 "Advanced Cross vCenter vMotion"), 저장소 vMotion 함께, 네트워크·폴더·풀 맞추기 화면 | `qm remote-migrate`: 대상 API 토큰 + **대상 API를 거치는 WebSocket 통로**(mtunnel)로 메모리·NBD 디스크, `--target-bridge`·`--target-storage` 맞추기(실험 기능) | Prism Central 아래 클러스터 사이 CCLM(동기 복제 VM, AOS 6.x부터 On-Demand CCLM은 복제 없이도 — 같은 CPU 기능 집합 필요) | 없음(셀 안만) | **대상 API를 거치는 통로**(§8.2) + NBD 디스크 복사 또는 같은 저장소 넘기기, 맵 셋, 같은 VM id |
 | 주인 넘기기 | 대상 vCenter에 VM 등록 → 원본에서 등록 해제 | 대상에 VM 설정을 먼저 쓰고 잠금, 끝나면 원본 지움(기본은 원본 남김 옵션도) | — | — | 대상 VM 기록 `incoming`(잠금·임대) → **대상 쓰기 한 번이 확정** → 원본 기록 정리(§8.8) |
 
 공통 모양이 이 설계의 모양이다: **(1) 클러스터는 각자 주권을 지키고, (2) 보기는 모아서, (3) 옮기기는 두 클러스터 사이 일대일 규약으로, (4) 데이터 길은 대상의 API 끝점을 거쳐 연다.**

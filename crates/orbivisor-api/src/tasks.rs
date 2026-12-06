@@ -192,6 +192,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_flow_suggestions() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::FLOW_SUGGESTIONS)?;
     }
+    // 클러스터 사이 옮기기 Task도 옛 노드가 풀지 못한다(계획 90).
+    if op.needs_fleet_migrate() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::FLEET_MIGRATE)?;
+    }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
     task.name = task.id.to_string();
@@ -1546,6 +1550,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::FlowSuggestionApply => {
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::flow_apply::run(&api, task)).await;
+        }
+        // 클러스터 사이 옮기기 Task는 90-7·90-8이 붙인다(이 판의 API는 만들지 않는다).
+        TaskOp::VmFleetMigrate { .. } | TaskOp::VmFleetMove { .. } => {
+            Err("moving VMs between clusters is not available on this node yet".to_string())
         }
     };
     done.map(|()| None)

@@ -1153,6 +1153,23 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub guest_os: Option<String>,
+    /// 다른 클러스터에서 옮겨 오는 VM의 예약(계획 90 설계 §8.3). 받는 쪽 API가 예약 때 쓰고 확정·되돌림이 지운다.
+    /// 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub incoming: Option<crate::fleet_move::FleetIncoming>,
+    /// 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fleet_move: Option<crate::fleet_move::FleetMove>,
+}
+
+impl VmStatus {
+    /// 다른 클러스터와 주고받는 중인지(받는 쪽 예약 `incoming` 또는 보내는 쪽 `fleet_move`). 그동안 이 클러스터의 다른
+    /// 동작(reconciler·HA·배치·비우기·균형·백업·예약 스냅샷·API)은 VM을 건드리지 않는다(계획 90 설계 §8.3 hold).
+    pub fn fleet_held(&self) -> bool {
+        self.phase == VmPhase::Incoming || self.incoming.is_some() || self.fleet_move.is_some()
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1375,6 +1392,10 @@ pub enum VmPhase {
     Failed,
     /// 다른 노드로 라이브 마이그레이션 중이다(원본 QEMU가 아직 돈다).
     Migrating,
+    /// 다른 클러스터에서 옮겨 오는 중이다(계획 90 설계 §8.3 — `status.incoming`의 예약). 확정 전에는 아직 이 클러스터의
+    /// 것이 아니다: reconciler·HA·배치·비우기·균형·백업 작업·예약 스냅샷이 건드리지 않고 API 동작은 409 `vm_busy`다.
+    /// 기능 상수 `fleet-migrate`가 모든 노드에 있을 때만 쓴다(옛 노드는 이 값을 풀지 못한다).
+    Incoming,
 }
 
 /// `52:54:00:12:34:56` 형식의 MAC 주소.

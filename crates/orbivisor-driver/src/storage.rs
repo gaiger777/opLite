@@ -23,7 +23,7 @@ pub use lvm::{
 };
 pub use rbd::{
     DEFAULT_USER as RBD_DEFAULT_USER, RbdOps, RbdSnapshot, RbdSpace, RbdStorage, SystemRbd,
-    parse_ceph_df,
+    parse_ceph_df, parse_ceph_fsid,
 };
 pub use storages::Storages;
 pub use zfs::{

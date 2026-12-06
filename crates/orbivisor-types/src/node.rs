@@ -532,6 +532,7 @@ pub const FEATURES: &[&str] = &[
     FLOW_OBSERVE,
     FLOW_SUGGESTIONS,
     FLEET_VIEW,
+    FLEET_MIGRATE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -636,6 +637,10 @@ pub const FLOW_SUGGESTIONS: &str = "flow-suggestions";
 /// 여러 클러스터 한 화면(계획 90 §10.1): 회원 쪽 `GET /fleet/summary`·`/fleet/inventory`(그 노드가 알면 답함 — 로컬 셈이라 섞인
 /// 판에서도 됨). 허브 쪽 끝점(`/fleet`·찾기·수집·중계 WebSocket)은 허브의 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const FLEET_VIEW: &str = "fleet-view";
+/// 클러스터 사이 옮기기(계획 90 §10.1): VM 단계 `incoming`·`VmStatus.incoming`·`fleet_move`·`VolumeStatus.incoming`·Task
+/// `vm-fleet-migrate`·`vm-fleet-move`·권한 `vm.fleet_move`·`/fleet/incoming*`·`PoolState.ceph_fsid`. 옛 노드는 새 값과 권한
+/// 이름을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 원격 클러스터에 없으면 409 `remote_upgrading`.
+pub const FLEET_MIGRATE: &str = "fleet-migrate";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -870,6 +875,11 @@ pub struct PoolState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub data_bytes: Option<u64>,
+    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
+    /// 읽는다. RBD가 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ceph_fsid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1359,7 +1369,8 @@ mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
-                "fleet-view"
+                "fleet-view",
+                "fleet-migrate"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1580,7 +1591,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&FLEET_VIEW));
+        assert_eq!(FEATURES.last(), Some(&FLEET_MIGRATE));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

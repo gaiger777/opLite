@@ -146,3 +146,11 @@
 # 자료형은 그대로(RemoteStatus는 같은 칸을 요약에서 셈할 뿐). 허브 fleet 캐시는 리더 메모리와 노드 파일 {data_dir}/fleet-cache.json뿐 —
 # cluster.redb 밖 자체 판 1(모르는 판·깨진 파일은 버리고 15초 안에 다시 모음), 피어 RPC ReadFleet은 모르는 노드가 unimplemented로 답함 → 같은 번호
 1 5d74425d82bec0ededb358afa3be4c699a31280ee2d5bc2db219660ee92bba5f
+# 계획 90-5: VmPhase incoming·VmStatus.incoming(FleetIncoming — 원본·임대·표 id·디스크 모드·상태)·VmStatus.fleet_move(FleetMove)·
+# VolumeStatus.incoming·PoolState.ceph_fsid·TaskOp vm-fleet-migrate·vm-fleet-move·권한 vm.fleet_move를 더함. 새 칸은 비면(없음·거짓)
+# 쓰지 않아 옛 기록은 옛 모양 그대로이고, 앞 판은 모르는 칸을 버린다(PoolState.ceph_fsid는 노드가 스스로 쓰는 상태). incoming 단계·
+# 예약 기록·Task·권한은 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와
+# 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 36bb999ac9fa3ba01cd86e15b69ba736eecbbae8178aff111e6f2b7a14a8c2f6
+# 90-1·90-2와 90-5를 합침(응답 자료형 + 90-5의 칸 — 각각 같은 번호, 합쳐도 앞 판이 읽음) → 같은 번호
+1 d355c075c76007951c384f84e5cc8b4024cce285e94a4d86d2610a8e33c18617

@@ -152,6 +152,8 @@ fn phase_name(phase: VmPhase) -> &'static str {
         VmPhase::Stopping => "stopping",
         VmPhase::Failed => "failed",
         VmPhase::Migrating => "migrating",
+        // 계획 90: 옮겨 오는 VM은 아직 이 클러스터 것이 아니라 [`PHASES`]에 없다(세지 않음 — 시리즈 그대로).
+        VmPhase::Incoming => "incoming",
     }
 }
 

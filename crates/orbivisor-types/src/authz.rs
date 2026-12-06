@@ -129,6 +129,9 @@ privileges! {
     /// 흐름 보기·관측 켜기·제안 만들기·돌려 보기(계획 89 §12 — VM 객체에 걸림, 폴더 상속). 누가 누구와 말하는지는 지표보다
     /// 민감해 operator에는 있고 viewer에는 없다. 그룹 쓰기는 그대로 `network.config`다.
     NetworkFlows = "network.flows",
+    /// VM을 다른 클러스터로 내보내기·다른 클러스터에서 받기(계획 90 §12 — 원본 VM 객체·대상 폴더에 걸림, 폴더 상속). VM 디스크
+    /// 전체와 소유가 클러스터 밖으로 나가므로 `vm.export`처럼 operator에 넣지 않는다(내장 admin만, 그 밖에는 grant로).
+    VmFleetMove = "vm.fleet_move",
 }
 
 impl Privilege {
@@ -687,7 +690,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 32);
+        assert_eq!(Privilege::ALL.len(), 33);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -702,8 +705,11 @@ mod tests {
         assert_eq!(Privilege::ALL[30], Privilege::VmDisk);
         assert_eq!(Privilege::VmDisk.as_str(), "vm.disk");
         // 계획 89
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::NetworkFlows));
+        assert_eq!(Privilege::ALL[31], Privilege::NetworkFlows);
         assert_eq!(Privilege::NetworkFlows.as_str(), "network.flows");
+        // 계획 90
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmFleetMove));
+        assert_eq!(Privilege::VmFleetMove.as_str(), "vm.fleet_move");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -832,6 +838,8 @@ mod tests {
         assert!(op.contains(Privilege::VmDisk) && !viewer.contains(Privilege::VmDisk));
         // 계획 89: `network.flows`는 operator에 있고 viewer에는 없다.
         assert!(op.contains(Privilege::NetworkFlows) && !viewer.contains(Privilege::NetworkFlows));
+        // 계획 90: `vm.fleet_move`는 operator에 없다(admin만).
+        assert!(!op.contains(Privilege::VmFleetMove) && !viewer.contains(Privilege::VmFleetMove));
     }
 
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과

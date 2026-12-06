@@ -37,6 +37,8 @@ pub mod file_restore;
 mod firmware;
 mod fleet;
 mod fleet_collector;
+mod fleet_incoming;
+mod fleet_move;
 mod fleet_search;
 mod flow_apply;
 mod flow_suggestions;
@@ -745,6 +747,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(fleet::fleet_overview))
         .routes(routes!(fleet::fleet_cluster))
         .routes(routes!(fleet::fleet_search))
+        // 클러스터 사이 옮기기(계획 90-5): 받는 쪽 예약·원본 쪽 미리 보기
+        .merge(fleet_incoming::routes(OpenApiRouter::new()))
 }
 
 /// API 문서. 라우터와 같은 정의에서 만들므로 경로가 어긋나지 않는다.

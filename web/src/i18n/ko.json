@@ -835,7 +835,8 @@
       "running": "실행 중",
       "stopping": "정지 중",
       "failed": "실패",
-      "migrating": "마이그레이션 중"
+      "migrating": "마이그레이션 중",
+      "incoming": "옮겨 오는 중"
     },
     "migratingTo": "{{from}} → {{to}}",
     "action": {

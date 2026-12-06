@@ -25,6 +25,7 @@ pub mod fence;
 pub mod file_restore;
 pub mod firmware;
 pub mod fleet;
+pub mod fleet_move;
 pub mod floating_ip;
 pub mod flow;
 pub mod flow_simulate;
