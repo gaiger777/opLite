@@ -5913,7 +5913,8 @@ async fn remote(
         RemoteCmd::List => {
             let list = client.get("/remotes").await?;
             if json_out {
-                print_json(out, &list)?;
+                // 다른 목록처럼 항목 배열만(계획 90-2 전과 같게)
+                print_json(out, &Value::Array(items(&list)))?;
             } else {
                 // 신선함 열(계획 90-2): 허브의 fleet 캐시에서(읽지 못하면 `-`)
                 let fresh = crate::fleet::freshness_by_remote(client).await;

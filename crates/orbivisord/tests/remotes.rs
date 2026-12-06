@@ -86,7 +86,9 @@ async fn a_remote_cluster_is_registered_polled_and_proxied() {
     let row = list.lines().nth(1).unwrap();
     let cells: Vec<&str> = row.split_whitespace().collect();
     assert_eq!(cells[..2], ["dr", "dr"], "{list}");
-    assert_eq!(cells[3..], ["1/1", "0/1", "reachable"], "{list}");
+    assert_eq!(cells[3..6], ["1/1", "0/1", "reachable"], "{list}");
+    // 신선함 열(계획 90-2): 막 등록하며 읽었으니 fresh
+    assert_eq!(cells[6], "fresh", "{list}");
 
     // prod를 거쳐 dr의 VM을 읽고 동작을 요청한다.
     let vms = prod.ctl(&["remote", "vms", "dr"]).await.unwrap();
