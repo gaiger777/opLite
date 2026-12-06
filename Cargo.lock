@@ -1757,6 +1757,7 @@ dependencies = [
  "bytes",
  "ciborium",
  "clap",
+ "flate2",
  "fs4",
  "futures-util",
  "getrandom 0.4.3",

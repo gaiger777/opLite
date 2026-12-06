@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 
 type Schemas = components["schemas"];
@@ -21,6 +21,7 @@ export const ALERTS_REFRESH_MS = 30_000;
 
 /** 활성 경보(`GET /alerts`). 다른 곳에서 따로 폴링하지 않는다. */
 export function useAlerts() {
+  const api = useApi();
   return useQuery({
     queryKey: ALERTS_KEY,
     queryFn: () => call(api.GET("/alerts")),
@@ -47,6 +48,7 @@ export function withRuleDefaults(rule: AlertRule): AlertRule {
 
 /** 경보 규칙(이름 순). 루트 `alert.read`가 읽는다(없으면 규칙 탭을 보이지 않는다). */
 export function useAlertRules(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["alert-rules"],
     queryFn: () => call(api.GET("/alert-rules")),
@@ -57,6 +59,7 @@ export function useAlertRules(enabled = true) {
 
 /** 알림 대상(이름 순). admin만 읽는다. */
 export function useNotificationTargets(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["notification-targets"],
     queryFn: () => call(api.GET("/notification-targets")),
@@ -72,6 +75,7 @@ const PERIOD_MS: Record<HistoryPeriod, number> = { day: 86_400_000, week: 7 * 86
 
 /** 보낸 알림 기록(새 것부터). 기간 시작은 읽을 때의 지금에서 센다. */
 export function useAlertHistory(period: HistoryPeriod) {
+  const api = useApi();
   return useQuery({
     queryKey: ["alert-history", period],
     queryFn: () =>

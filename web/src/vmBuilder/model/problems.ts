@@ -260,6 +260,16 @@ export function browserProblems(s: BuilderState, ctx: BuilderCtx): Problem[] {
   } else if (needsOs(s)) {
     add({ at: "disks", key: "vmBuilder.warn.noOs", level: "warn", source: "browser" });
   }
+  // Arm의 Windows(ARM64)에는 virtio 드라이버가 없다: 설치 ISO 말고 드라이버 ISO(virtio-win)를 넣은 CD가 하나 더 있어야
+  // 디스크·NIC를 쓴다.
+  if (
+    s.preset === "windows" &&
+    v.machine === "virt" &&
+    !template &&
+    v.cdroms.filter((c) => c.iso !== "").length < 2
+  ) {
+    add({ at: "cdroms", key: "vmBuilder.warn.armDrivers", level: "warn", source: "browser" });
+  }
   // 용도 카드가 약속한 것을 붙이지 못함(고치면 사라짐)
   for (const m of s.missed ?? []) {
     if (m === "os" && s.preset === "blank" && !template) {

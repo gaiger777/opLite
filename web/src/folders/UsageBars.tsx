@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { FolderKind, FolderUsageView } from "@/api/types";
 import { UsageMeter } from "@/components/UsageMeter";
 import { formatBytes, formatMib } from "@/lib/format";
@@ -84,6 +84,7 @@ export function usageBars(view: FolderUsageView, kind: FolderKind = "vm"): Bar[]
 }
 
 export function useFolderUsage(id: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["folder-usage", id],
     queryFn: () => call(api.GET("/folders/{id}/usage", { params: { path: { id } } })),

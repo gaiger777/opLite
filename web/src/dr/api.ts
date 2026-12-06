@@ -3,7 +3,7 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Node, Vm } from "@/api/types";
 import i18n from "@/i18n";
@@ -57,6 +57,7 @@ export function oldNodes(nodes: readonly Node[] | undefined): string[] {
 
 /** 복구 계획 목록(루트 `cluster.read`) */
 export function usePlans(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: PLANS_KEY,
     queryFn: () => call(api.GET("/dr-plans")),
@@ -66,6 +67,7 @@ export function usePlans(enabled = true) {
 }
 
 export function usePlan(key: string | undefined) {
+  const api = useApi();
   return useQuery({
     queryKey: planKey(key ?? ""),
     queryFn: () => call(api.GET("/dr-plans/{key}", { params: { path: { key: key! } } })),
@@ -79,6 +81,7 @@ export function usePlan(key: string | undefined) {
  * 대화상자의 복구 지점 시각 — 리뷰 2).
  */
 export function useReport(key: string | undefined, pointInTime?: number) {
+  const api = useApi();
   return useQuery({
     queryKey:
       pointInTime === undefined ? reportKey(key ?? "") : [...reportKey(key ?? ""), pointInTime],
@@ -98,6 +101,7 @@ export function useReport(key: string | undefined, pointInTime?: number) {
 
 /** 계획의 실행 기록(새것부터) */
 export function usePlanRuns(plan: string | undefined) {
+  const api = useApi();
   return useQuery({
     queryKey: planRunsKey(plan ?? ""),
     queryFn: () => call(api.GET("/dr-plans/{key}/runs", { params: { path: { key: plan! } } })),
@@ -107,6 +111,7 @@ export function usePlanRuns(plan: string | undefined) {
 }
 
 export function useRun(id: string | undefined) {
+  const api = useApi();
   return useQuery({
     queryKey: runKey(id ?? ""),
     queryFn: () => call(api.GET("/dr-runs/{key}", { params: { path: { key: id! } } })),

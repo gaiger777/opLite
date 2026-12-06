@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type {
   CephReport,
   CephStatusView,
@@ -33,6 +33,7 @@ export const INIT_STAGES = [
 
 /** 관리 Ceph. 없으면(404) null이다. `poll`이면 Ceph 화면처럼 주기적으로 다시 읽는다. */
 export function useCeph(poll = false) {
+  const api = useApi();
   return useQuery({
     queryKey: CEPH_KEY,
     queryFn: async (): Promise<CephView | null> => {
@@ -51,6 +52,7 @@ export function useCeph(poll = false) {
 
 /** Ceph 상태(mon 노드에서 읽음). 503 `ceph_unreachable`을 곧바로 보이도록 다시 시도하지 않는다. */
 export function useCephStatus(enabled: boolean) {
+  const api = useApi();
   return useQuery({
     queryKey: CEPH_STATUS_KEY,
     // openapi-fetch는 PG 상태의 짝(`[string, number]`)을 배열로 넓히므로 스키마 타입으로 되돌린다.

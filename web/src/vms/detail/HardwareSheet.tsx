@@ -2,6 +2,7 @@ import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { CreateSheet } from "@/components/CreateSheet";
 import { Button } from "@/components/ui/button";
@@ -63,6 +64,7 @@ export function HardwareSheet({
   onClose(): void;
 }) {
   const { t } = useTranslation();
+  const client = useApi();
   const form = useVmEdit(vm, add ? withNewRow(vm, step) : undefined);
   // 서버가 If-Match를 받지 않았다(watch가 아직 새 VM을 주지 않았을 수 있다) — 다시 불러올 때까지 알린다
   const [refused, setRefused] = useState(false);
@@ -81,7 +83,7 @@ export function HardwareSheet({
       const task = await form.send();
       // 실행 중인 VM의 하드웨어를 바꾸는 Task를 알림으로 지켜본다.
       if (task) {
-        void trackHotplug(task, t("tasks.op.vm-hotplug", { target: vm.name }));
+        void trackHotplug(task, t("tasks.op.vm-hotplug", { target: vm.name }), client);
       }
     } catch (err) {
       if (isConflict(err)) {

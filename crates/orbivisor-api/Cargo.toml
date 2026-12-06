@@ -63,6 +63,8 @@ base64.workspace = true
 ciborium.workspace = true
 clap.workspace = true
 fs4.workspace = true
+# fleet 인벤토리 gzip 주고받기(계획 90-2)
+flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
@@ -102,6 +104,8 @@ thiserror.workspace = true
 time = { workspace = true, features = ["parsing", "formatting"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
+# 원격 클러스터 watch·콘솔 WebSocket 중계(계획 90-3)
+tokio-tungstenite.workspace = true
 tower.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
@@ -120,4 +124,3 @@ orbivisor-qemu.workspace = true
 orbivisor-store = { workspace = true, features = ["fake-s3", "test-util"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite.workspace = true

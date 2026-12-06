@@ -330,6 +330,16 @@ pub fn parse_ceph_df(out: &[u8], pool: &str) -> Result<RbdSpace, DriverError> {
     })
 }
 
+/// `ceph fsid --format json`(`{"fsid":"…"}`)의 fsid(소문자, 계획 90 §8.4 — 같은 저장소 판정의 정체)
+pub fn parse_ceph_fsid(out: &[u8]) -> Result<String, DriverError> {
+    let v = json(out)?;
+    v.get("fsid")
+        .and_then(Value::as_str)
+        .map(|f| f.trim().to_ascii_lowercase())
+        .filter(|f| !f.is_empty())
+        .ok_or_else(|| bad_output("ceph fsid without fsid"))
+}
+
 impl SystemRbd {
     /// 이미지의 풀(네임스페이스)에 있는 이미지 이름들(`rbd ls`)
     async fn images(&self, image: &RbdTarget) -> Result<Vec<String>, DriverError> {
@@ -2342,6 +2352,12 @@ mod tests {
                 stored_bytes: 0,
             }
         );
+        assert_eq!(
+            parse_ceph_fsid(br#"{"fsid":"0851EFA7-C274-4D7D-A734-B3A881914253"}"#).unwrap(),
+            "0851efa7-c274-4d7d-a734-b3a881914253"
+        );
+        assert!(parse_ceph_fsid(br#"{"fsid":""}"#).is_err());
+        assert!(parse_ceph_fsid(b"{}").is_err());
         assert!(matches!(
             parse_ceph_df(df, "none").unwrap_err(),
             DriverError::Rbd(_)

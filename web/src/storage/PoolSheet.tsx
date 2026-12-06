@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { StoragePool, Volume } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -351,6 +351,7 @@ function SettingRow({
 }
 
 function PoolSettings({ pool }: { pool: StoragePool }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const backups = useList("backup");
@@ -522,6 +523,7 @@ export function BackupsSharedIcon() {
  * 저장 전에 몇 개가 언제까지 잠기는지 보이고 풀 이름을 치게 한다(리뷰 1 웹 중요 1).
  */
 function PoolLockDialog({ pool, onClose }: { pool: StoragePool; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const current = pool.spec.backup_lock_days;
   const [days, setDays] = useState(current ? String(current) : "");

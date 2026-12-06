@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 
@@ -37,6 +37,7 @@ export const INIT_STAGES = [
 
 /** SDN 상태. 설정 전이면 `phase`가 없다. `poll`이면 SDN 화면처럼 주기적으로 다시 읽는다. */
 export function useSdn(poll = false, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: SDN_KEY,
     queryFn: () => call(api.GET("/sdn")),
@@ -147,6 +148,7 @@ export function nodeName(nodes: readonly Node[] | undefined, id: string): string
 
 /** `GET /cluster`의 투표 멤버(노드 id). 읽지 못했으면 undefined */
 export function useVoters(enabled = true): ReadonlySet<string> | undefined {
+  const api = useApi();
   const cluster = useQuery({
     queryKey: ["cluster"],
     queryFn: () => call(api.GET("/cluster")),

@@ -7,7 +7,7 @@ use orbivisor_types::runtime::{
 };
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 use orbivisor_types::vm::{
-    Arch, DiskBus, Firmware, MAX_CDROMS, MachineType, NicModel, Q35_SATA_PORTS, Wwn,
+    Arch, DiskBus, Firmware, MAX_CDROMS, MachineType, NicModel, Q35_SATA_PORTS, VmGuestOs, Wwn,
 };
 use thiserror::Error;
 
@@ -235,8 +235,12 @@ fn build(
         );
     }
 
+    // Windows on Arm(`guest_os: windows`인 virt)은 `ramfb`다: Windows 부팅 화면은 선형 프레임 버퍼가 있어야 하는데
+    // `virtio-gpu`의 UEFI 화면(GOP)에는 없고, Windows ARM64에는 virtio-gpu 드라이버도 없다.
+    let windows_arm = windows_on_arm(spec);
     let video = match host.arch {
         Arch::X86_64 => "VGA,id=video0",
+        Arch::Aarch64 if windows_arm => "ramfb,id=video0",
         Arch::Aarch64 => "virtio-gpu-pci,id=video0",
     };
     a.opt("-device", video.to_string());
@@ -419,7 +423,8 @@ fn build(
     // 디스크 다음 포트, virt는 새 virtio-scsi 컨트롤러다. 매체는 늘 읽기 전용이고 씨앗은 부팅 장치가 아니다.
     let seed = spec.cloud_init.as_ref().map(|_| paths.cidata.as_path());
     if !spec.cdroms.is_empty() || seed.is_some() {
-        if spec.machine == MachineType::Virt {
+        // Windows on Arm은 드라이브마다 USB 저장 장치(`usb-bot`)다 — 설치 프로그램이 virtio-scsi CD를 읽지 못한다.
+        if spec.machine == MachineType::Virt && !windows_arm {
             a.opt("-device", "virtio-scsi-pci,id=scsi0".to_string());
         }
         let drives = spec
@@ -438,6 +443,7 @@ fn build(
                     sata_port += 1;
                     d
                 }
+                MachineType::Virt if windows_arm => format!("scsi-cd,bus={name}-usb.0"),
                 MachineType::Virt => "scsi-cd,bus=scsi0.0".to_string(),
             };
             if let Some(path) = medium {
@@ -457,6 +463,9 @@ fn build(
             dev.push_str(&format!(",id={name}-dev"));
             if let Some(order) = boot_order {
                 dev.push_str(&format!(",bootindex={order}"));
+            }
+            if windows_arm {
+                a.opt("-device", format!("usb-bot,id={name}-usb,bus=usb.0"));
             }
             a.opt("-device", dev);
         }
@@ -593,6 +602,11 @@ pub fn build_replica_receiver_cmdline(qmp_socket: &Path, pidfile: &Path) -> Vec<
 
 /// 실행 중 붙인 장치(순번이 켤 때 수 이상)의 루트 포트 버스 옵션. 켤 때 단 장치는 `pcie.0`이라 빈 문자열이다.
 /// 포트가 있는지는 [`check_compat`]이 먼저 본다.
+/// Windows on Arm의 장치(`ramfb`·USB CD-ROM)로 켜는지: `guest_os: windows`인 virt VM. q35는 명령줄이 그대로다.
+fn windows_on_arm(spec: &VmRuntimeSpec) -> bool {
+    spec.machine == MachineType::Virt && spec.guest_os == Some(VmGuestOs::Windows)
+}
+
 /// virtio-scsi 디스크 컨트롤러의 id(계획 88). 버스는 `vscsi0.0`이다.
 pub const SCSI_CONTROLLER: &str = "vscsi0";
 
@@ -1087,6 +1101,7 @@ mod tests {
 
     fn x86_spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            guest_os: None,
             scsi_controller: false,
             id: Uuid::nil(),
             name: "web-01".into(),
@@ -1826,6 +1841,74 @@ mod tests {
                 "scsi-cd,bus=scsi0.0,drive=cidata,id=cidata-dev",
             ],
         );
+    }
+
+    /// Windows on Arm(`guest_os: windows`인 virt): 화면은 `virtio-gpu` 대신 `ramfb`, CD·씨앗은 virtio-scsi 대신 드라이브마다
+    /// USB 저장 장치(`usb-bot` + `scsi-cd`, 장치 id는 그대로 `cd{i}-dev`)이고 TPM은 `tpm-tis-device`다. 나머지 인자는 그대로이고
+    /// 받는 쪽도 같다. q35에서는 `guest_os`가 명령줄을 바꾸지 않는다.
+    #[test]
+    fn windows_on_arm_uses_ramfb_and_usb_cdroms() {
+        let mut base = mac_spec();
+        base.cdroms = vec![
+            cdrom(Some("/pools/iso/win11-arm64.raw"), Some(1)),
+            cdrom(None, None),
+        ];
+        base.cloud_init = Some(seed());
+        base.tpm = Some(orbivisor_types::runtime::RuntimeTpm {
+            fresh: false,
+            epoch: 0,
+        });
+        let linux = build_cmdline(&base, &mac_host(), &paths()).unwrap();
+        let spec = VmRuntimeSpec {
+            guest_os: Some(VmGuestOs::Windows),
+            ..base
+        };
+        let win = build_cmdline(&spec, &mac_host(), &paths()).unwrap();
+        // 리눅스 VM의 명령줄에서: 화면을 바꾸고, virtio-scsi CD 컨트롤러를 빼고, CD마다 앞에 USB 저장 장치를 둔다.
+        let mut expected: Vec<String> = Vec::new();
+        let mut it = linux.iter().peekable();
+        while let Some(a) = it.next() {
+            if a == "-device" && it.peek().is_some_and(|n| *n == "virtio-scsi-pci,id=scsi0") {
+                it.next();
+                continue;
+            }
+            if let Some(rest) = a.strip_prefix("scsi-cd,bus=scsi0.0") {
+                let name = rest
+                    .split(",id=")
+                    .nth(1)
+                    .unwrap()
+                    .split("-dev")
+                    .next()
+                    .unwrap();
+                expected.push(format!("usb-bot,id={name}-usb,bus=usb.0"));
+                expected.push("-device".into());
+                expected.push(format!("scsi-cd,bus={name}-usb.0{rest}"));
+                continue;
+            }
+            expected.push(match a.as_str() {
+                "virtio-gpu-pci,id=video0" => "ramfb,id=video0".into(),
+                _ => a.clone(),
+            });
+        }
+        assert_eq!(win, expected);
+        for dev in [
+            "ramfb,id=video0",
+            "usb-bot,id=cd0-usb,bus=usb.0",
+            "scsi-cd,bus=cd0-usb.0,drive=cd0,id=cd0-dev,bootindex=1",
+            "scsi-cd,bus=cd1-usb.0,id=cd1-dev",
+            "scsi-cd,bus=cidata-usb.0,drive=cidata,id=cidata-dev",
+            "tpm-tis-device,tpmdev=tpm0",
+        ] {
+            assert!(win.iter().any(|a| a == dev), "{dev}: {win:#?}");
+        }
+        let incoming = build_incoming_cmdline(&spec, &mac_host(), &paths()).unwrap();
+        assert_eq!(incoming[..win.len()], win[..]);
+        // q35는 그대로다.
+        let mut x86 = x86_spec();
+        x86.cdroms = vec![cdrom(Some("/pools/iso/win11.raw"), Some(1))];
+        let plain = build_cmdline(&x86, &x86_host(), &paths()).unwrap();
+        x86.guest_os = Some(VmGuestOs::Windows);
+        assert_eq!(build_cmdline(&x86, &x86_host(), &paths()).unwrap(), plain);
     }
 
     /// 계획 88: serial·WWN·scsi 칸을 쓰지 않는 VM은 명령줄이 그대로다(위 고정물들이 그 바이트다) — 칸이 없으면 아무것도

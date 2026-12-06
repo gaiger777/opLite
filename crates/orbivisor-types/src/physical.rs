@@ -1856,6 +1856,7 @@ mod tests {
         let mut v: Vm = Resource::new(
             name,
             VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 cpu: CpuSpec {
                     sockets: 1,

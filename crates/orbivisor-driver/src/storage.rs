@@ -23,7 +23,7 @@ pub use lvm::{
 };
 pub use rbd::{
     DEFAULT_USER as RBD_DEFAULT_USER, RbdOps, RbdSnapshot, RbdSpace, RbdStorage, SystemRbd,
-    parse_ceph_df,
+    parse_ceph_df, parse_ceph_fsid,
 };
 pub use storages::Storages;
 pub use zfs::{
@@ -369,6 +369,21 @@ pub trait Storage: Send + Sync {
         socket: &Path,
     ) -> Result<NbdTarget, DriverError> {
         nbd_target(qemu_nbd, src, socket).await
+    }
+
+    /// 볼륨 원본 `src`([`volume_source`](Storage::volume_source)가 돌려준 것)를 유닉스 소켓 `socket`의 NBD 내보내기
+    /// `export`에 날 바이트로 쓴다(꺼진 채 클러스터 사이 옮기기 — 계획 90-8: 소켓은 통로 채널, 그 끝은 대상 노드의 쓰기
+    /// `qemu-nbd`). `target_is_zero`면 대상이 새로 만든 0으로 읽히는 볼륨이라 0인 부분은 쓰지 않는다. 기본은
+    /// `qemu_img`로 한다([`convert_to_nbd`]).
+    async fn write_to_nbd(
+        &self,
+        qemu_img: &Path,
+        src: &VolumeSource,
+        socket: &Path,
+        export: &str,
+        target_is_zero: bool,
+    ) -> Result<(), DriverError> {
+        convert_to_nbd(qemu_img, src, socket, export, target_is_zero).await
     }
 
     /// 증분 백업의 대상으로 backing 없는 빈 qcow2 파일 `dest`(절대 경로)를 가상 크기 `size_bytes`로
@@ -1433,6 +1448,51 @@ pub async fn nbd_target(
         export: String::new(),
         size_bytes: src.size_bytes,
     })
+}
+
+/// [`Storage::write_to_nbd`]의 `qemu-img convert` 인자(계획 90-8): `-n`(대상은 만들어 둔 NBD 내보내기), 새 볼륨이면
+/// `--target-is-zero`(0인 부분을 쓰지 않음 — 씬 유지), `-t writeback`(끝에 `FLUSH`를 보내 대상 `qemu-nbd`가 내려 쓴다 —
+/// convert의 기본 `unsafe`는 보내지 않는다), 대상은 옵션 문자열 `driver=nbd,server.type=unix,…`(형식이 그 안에 있어 `-O`
+/// 없음 — 날 바이트). 원본을 여는 인자는 복사와 같다(잠금을 무시하지 않음 — 꺼진 VM).
+pub fn nbd_convert_args(
+    src: &VolumeSource,
+    socket: &Path,
+    export: &str,
+    target_is_zero: bool,
+) -> Result<Vec<String>, DriverError> {
+    let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
+    if target_is_zero {
+        args.push("--target-is-zero".into());
+    }
+    args.extend([
+        "-t".into(),
+        "writeback".into(),
+        "--target-image-opts".into(),
+    ]);
+    args.extend(convert_from(src, false, None)?);
+    let mut target = format!(
+        "driver=nbd,server.type=unix,server.path={}",
+        path_str(socket)?.replace(',', ",,")
+    );
+    if !export.is_empty() {
+        target.push_str(&format!(",export={}", export.replace(',', ",,")));
+    }
+    args.push(target);
+    Ok(args)
+}
+
+/// 볼륨 원본 `src`를 `qemu-img convert`(`qemu_img`)로 유닉스 소켓 `socket`의 NBD 내보내기 `export`에 쓴다
+/// ([`nbd_convert_args`]). 실패하면 `ToolFailed`(stderr).
+pub async fn convert_to_nbd(
+    qemu_img: &Path,
+    src: &VolumeSource,
+    socket: &Path,
+    export: &str,
+    target_is_zero: bool,
+) -> Result<(), DriverError> {
+    let args = nbd_convert_args(src, socket, export, target_is_zero)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_qemu_img(qemu_img, &args).await.map(|_| ())
 }
 
 /// [`Storage::export_volume`]: `qemu-img convert -c -O qcow2`로 `{dest}.part`에 쓰고(`-t writeback`:
@@ -3514,6 +3574,63 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
+    }
+
+    /// 꺼진 채 클러스터 사이 옮기기(계획 90-8): 원본을 복사와 같은 인자로 열고 `-n --target-is-zero -t writeback`으로 통로
+    /// 소켓의 NBD 내보내기에 날 바이트로 쓴다(대상은 옵션 문자열 — `-O` 없음, `,`는 `,,`). 새 볼륨이 아니면 0도 쓰고,
+    /// 내보내기 이름이 있으면 붙인다. 실패하면 `ToolFailed`.
+    #[tokio::test]
+    async fn write_to_nbd_converts_into_the_tunnel_socket() {
+        let tools = tempfile::tempdir().unwrap();
+        let args = tools.path().join("args");
+        let qemu_img = fake_tool(tools.path(), &format!("printf '%s\\n' \"$@\" > {args:?}"));
+        let storage = dir_storage(qemu_img.clone());
+        let src = VolumeSource {
+            path: "/pools/local/v.qcow2".into(),
+            format: ImageFormat::Qcow2,
+            snapshot: None,
+            size_bytes: 5,
+            rbd: None,
+        };
+        let sock = Path::new("/run/opl/fleet/t,1/nbd:0.sock");
+        storage
+            .write_to_nbd(&qemu_img, &src, sock, "", true)
+            .await
+            .unwrap();
+        let got = std::fs::read_to_string(&args).unwrap();
+        assert_eq!(
+            got.lines().collect::<Vec<_>>(),
+            [
+                "convert",
+                "-q",
+                "-n",
+                "--target-is-zero",
+                "-t",
+                "writeback",
+                "--target-image-opts",
+                "-f",
+                "qcow2",
+                "/pools/local/v.qcow2",
+                "driver=nbd,server.type=unix,server.path=/run/opl/fleet/t,,1/nbd:0.sock",
+            ]
+        );
+        let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false).unwrap();
+        assert_eq!(
+            got[2..5],
+            ["-n".to_string(), "-t".into(), "writeback".into()]
+        );
+        assert_eq!(
+            got.last().unwrap(),
+            "driver=nbd,server.type=unix,server.path=/s,export=disk0"
+        );
+        let failing = fake_tool(tools.path(), "echo 'Connection refused' >&2\nexit 1");
+        let err = convert_to_nbd(&failing, &src, sock, "", true)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, DriverError::ToolFailed { stderr, .. } if stderr.contains("refused")),
+            "{err:?}"
+        );
     }
 
     /// VM 내보내기(계획 72): 원본을 복사와 같은 인자로 열고(잠금은 지킨다) `-O vmdk -o subformat=streamOptimized,…`로

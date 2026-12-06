@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
+import { useApiScope } from "@/api/client";
 import type { Node } from "@/api/types";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
@@ -83,6 +84,15 @@ export const NODE_TABS = [
   "history",
 ] as const;
 
+/** 원격 들어가기(계획 90-4 — `fleet/remoteRoutes.ts`)의 탭: CPU·NUMA·네트워크 탭은 중계 허용 목록 밖의 경로를 읽는다 */
+const REMOTE_NODE_TABS: readonly (typeof NODE_TABS)[number][] = [
+  "overview",
+  "monitor",
+  "hardware",
+  "vms",
+  "history",
+];
+
 /** 옛 탭 값 → 새 탭(계획 85-4 전의 `metrics`) */
 const MOVED: Record<string, (typeof NODE_TABS)[number]> = { metrics: "monitor" };
 
@@ -113,7 +123,10 @@ const HardwareTab = lazy(async () => {
 function NodeTabs({ node }: { node: Node }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
-  const tab = NODE_TABS.find((id) => id === params.get("tab")) ?? "overview";
+  // 원격 들어가기(계획 90-4)에서는 중계 허용 목록 밖을 읽는 탭(CPU·NUMA·네트워크)이 없다
+  const tabs =
+    useApiScope() === null ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id));
+  const tab = tabs.find((id) => id === params.get("tab")) ?? "overview";
   const select = (value: string) =>
     setParams(
       (p) => {
@@ -127,7 +140,7 @@ function NodeTabs({ node }: { node: Node }) {
     <Tabs value={tab} onValueChange={select}>
       {/* 휴대폰에서는 앞의 탭 5개까지 + "더 보기"(탭 여덟이 옆으로 밀리던 것 — 계획 85-8) */}
       <DetailTabsList
-        tabs={NODE_TABS.map((id) => ({ id, label: t(`nodes.tab.${id}`) }))}
+        tabs={tabs.map((id) => ({ id, label: t(`nodes.tab.${id}`) }))}
         value={tab}
         onSelect={select}
       />

@@ -1,18 +1,15 @@
-//! 원격 클러스터 `/api/v1/remotes`와 리더가 원격의 상태를 모으는 [`RemotePoller`]. 원격은 누구나
-//! 읽고 admin만 바꾼다. 저장한 API 토큰은 응답에 넣지 않고 토큰의 id(`token_id`)만 보인다. 원격은
+//! 원격 클러스터 `/api/v1/remotes`와 리더가 원격의 상태를 모으는 [`RemotePoller`](계획 90-2부터 fleet 수집 —
+//! [`crate::fleet_collector`]). 원격은 누구나 읽고 admin만 바꾼다. 원격은 64개까지 등록한다(409 `remote_limit`). 저장한 API 토큰은 응답에 넣지 않고 토큰의 id(`token_id`)만 보인다. 원격은
 //! watch로도 내보내지 않는다(토큰을 담고 있다).
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
-use orbivisor_types::remote::{
-    NodeCounts, Remote, RemoteSpec, RemoteStatus, VmCounts, normalize_url, token_id,
-};
+use orbivisor_types::remote::{Remote, RemoteSpec, RemoteStatus, normalize_url, token_id};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -23,12 +20,13 @@ use uuid::Uuid;
 use crate::auth::{Action, Principal};
 use crate::backups::now;
 use crate::error::{ApiError, Json};
+use crate::fleet_collector::{Prev, RemotePollerConfig};
 use crate::remote_client::{RemoteClient, RemoteError, fetch_ca};
 use crate::resources::{List, check_name, if_match, lookup};
 use crate::state::AppState;
 
-/// 원격 하나의 상태를 모으는 시간 제한
-const COLLECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 등록할 수 있는 원격 수(설계 §5.5 — 허브 캐시 예산)
+pub(crate) const MAX_REMOTES: usize = 64;
 /// 만들기·바꾸기 전에 원격을 확인하는 시간 제한(전체)
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -213,11 +211,23 @@ pub async fn create_remote(
     let mut spec = spec_of(&req, None)?;
     // 옛 노드는 새 종류를 풀지 못한다.
     crate::cluster::require_current(&state.cluster)?;
+    check_remote_limit(&state.cluster)?;
     verify(&state, &mut spec).await?;
     let mut remote: Remote = Resource::new(name, spec);
     remote.revision = state.cluster.create(&remote).await?;
     let remote = refresh(&state, remote).await;
     Ok((StatusCode::CREATED, Json(remote.into())))
+}
+
+/// 원격이 이미 [`MAX_REMOTES`]개면 409 `remote_limit`
+fn check_remote_limit(cluster: &Cluster) -> Result<(), ApiError> {
+    if cluster.list::<RemoteSpec>()?.1.len() >= MAX_REMOTES {
+        return Err(ApiError::conflict(
+            "remote_limit",
+            format!("at most {MAX_REMOTES} remote clusters can be registered"),
+        ));
+    }
+    Ok(())
 }
 
 #[utoipa::path(get, path = "/remotes/{key}", tag = "remotes",
@@ -323,11 +333,45 @@ pub async fn delete_remote(
     state.authorize(&principal, Action::Write, RemoteSpec::KIND)?;
     let remote = lookup::<RemoteSpec>(&state.cluster, &key)?;
     crate::cluster::require_current(&state.cluster)?;
+    check_not_in_use(&state, &remote)?;
     state
         .cluster
         .delete::<RemoteSpec>(remote.id, if_match(&headers)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 진행 중인 클러스터 사이 옮기기(계획 90 §8.10)가 이 원격을 쓰면 409 `remote_in_use`: VM의 `fleet_move`가 가리키거나
+/// 끝나지 않은 옮기기 Task가 있다. 지우면 옮기기가 대상에 닿지 못해 확정을 확인할 수 없다.
+fn check_not_in_use(state: &AppState, remote: &Remote) -> Result<(), ApiError> {
+    use orbivisor_types::task::{TaskOp, TaskSpec};
+    use orbivisor_types::vm::VmSpec;
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    let moving = vms.iter().find(|v| {
+        v.status
+            .fleet_move
+            .as_ref()
+            .is_some_and(|m| m.remote == remote.name)
+    });
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    let task = tasks.iter().any(|t| {
+        !t.status.state.is_finished()
+            && matches!(&t.spec.op,
+                TaskOp::VmFleetMigrate { remote: r, .. } | TaskOp::VmFleetMove { remote: r, .. } if *r == remote.id)
+    });
+    if moving.is_some() || task {
+        return Err(ApiError::conflict(
+            "remote_in_use",
+            format!(
+                "remote {:?} is used by a VM move between clusters{}; wait for it to finish",
+                remote.name,
+                moving
+                    .map(|v| format!(" (VM {:?})", v.name))
+                    .unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 원격 상태를 곧 다시 모아 적고 돌려준다.
@@ -384,9 +428,18 @@ pub async fn probe_remote(
     }))
 }
 
-/// 상태를 모아(10초 제한) 바뀌었으면 적고 원격을 돌려준다.
+/// 원격을 곧 읽어(10초 제한 — 수집기와 같은 길, 인벤토리까지) 이 노드의 fleet 캐시에 넣고 상태가 바뀌었으면 적은 뒤
+/// 원격을 돌려준다.
 async fn refresh(state: &AppState, remote: Remote) -> Remote {
-    let collected = collect_remote(&remote).await;
+    let outcome = crate::fleet_collector::poll_remote(&remote, &Prev::default()).await;
+    let collected = crate::fleet_collector::outcome_status(&outcome);
+    state.fleet.apply(
+        remote.id,
+        &remote.name,
+        outcome,
+        tokio::time::Instant::now(),
+        &RemotePollerConfig::default(),
+    );
     recorded(&state.cluster, remote, collected).await
 }
 
@@ -411,22 +464,9 @@ async fn recorded(cluster: &Cluster, mut remote: Remote, collected: RemoteStatus
     }
 }
 
-/// 저장한 CA로 연결해 상태를 모은다(10초 제한).
-async fn collect_remote(remote: &Remote) -> RemoteStatus {
-    let work = async {
-        match RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token) {
-            Ok(client) => collect(&client).await,
-            Err(e) => unreachable_status(&e),
-        }
-    };
-    tokio::time::timeout(COLLECT_TIMEOUT, work)
-        .await
-        .unwrap_or_else(|_| unreachable_status(&"timed out collecting the status"))
-}
-
 /// 모은 상태가 저장된 것과 다르면 `checked_at`을 지금으로 해 적는다(같으면 쓰지 않는다 — Raft 부하).
 /// 그 사이 원격이 바뀌었으면 쓰지 않는다. 적었으면 새 revision과 상태.
-async fn record(
+pub(crate) async fn record(
     cluster: &Cluster,
     remote: &Remote,
     mut status: RemoteStatus,
@@ -448,6 +488,7 @@ async fn record(
     }
 }
 
+#[cfg(test)]
 fn unreachable_status(e: &dyn std::fmt::Display) -> RemoteStatus {
     RemoteStatus {
         reachable: false,
@@ -456,112 +497,7 @@ fn unreachable_status(e: &dyn std::fmt::Display) -> RemoteStatus {
     }
 }
 
-/// 원격이 돌려주는 목록(필요한 필드만 읽는다 — 원격의 버전이 달라도 읽히게)
-#[derive(Deserialize)]
-struct Items<T> {
-    items: Vec<T>,
-}
-
-#[derive(Deserialize)]
-struct ClusterName {
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct RemoteNode {
-    #[serde(default)]
-    spec: RemoteNodeSpec,
-    #[serde(default)]
-    status: RemoteNodeStatus,
-}
-
-#[derive(Default, Deserialize)]
-struct RemoteNodeSpec {
-    #[serde(default)]
-    witness: bool,
-}
-
-#[derive(Default, Deserialize)]
-struct RemoteNodeStatus {
-    #[serde(default)]
-    online: bool,
-    #[serde(default)]
-    cpus: u64,
-    #[serde(default)]
-    memory_mib: u64,
-    #[serde(default)]
-    version: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RemoteVm {
-    #[serde(default)]
-    status: RemoteVmStatus,
-}
-
-#[derive(Default, Deserialize)]
-struct RemoteVmStatus {
-    #[serde(default)]
-    phase: String,
-}
-
-/// `GET /cluster`, `/nodes`, `/vms`를 읽어 상태를 계산한다(`checked_at`은 비운다).
-async fn collect(client: &RemoteClient) -> RemoteStatus {
-    let read = async {
-        let cluster: ClusterName = client.get_json("/cluster").await?;
-        let nodes: Items<RemoteNode> = client.get_json("/nodes").await?;
-        let vms: Items<RemoteVm> = client.get_json("/vms").await?;
-        Ok::<_, RemoteError>(summarize(cluster.name, &nodes.items, &vms.items))
-    };
-    read.await.unwrap_or_else(|e| unreachable_status(&e))
-}
-
-/// 노드 수·CPU·메모리는 위트니스를 빼고, 버전은 위트니스를 포함한 노드 가운데 가장 낮은 것이다.
-fn summarize(cluster_name: String, nodes: &[RemoteNode], vms: &[RemoteVm]) -> RemoteStatus {
-    let version = nodes
-        .iter()
-        .filter_map(|n| n.status.version.as_deref())
-        .min_by(|a, b| orbivisor_types::version::compare(a, b))
-        .map(str::to_string);
-    let hosts: Vec<&RemoteNode> = nodes.iter().filter(|n| !n.spec.witness).collect();
-    RemoteStatus {
-        reachable: true,
-        checked_at: None,
-        error: None,
-        cluster_name: Some(cluster_name),
-        version,
-        nodes: Some(NodeCounts {
-            total: hosts.len() as u64,
-            online: hosts.iter().filter(|n| n.status.online).count() as u64,
-        }),
-        vms: Some(VmCounts {
-            total: vms.len() as u64,
-            running: vms.iter().filter(|v| v.status.phase == "running").count() as u64,
-        }),
-        cpus: Some(hosts.iter().map(|n| n.status.cpus).sum()),
-        memory_gib: Some(hosts.iter().map(|n| n.status.memory_mib).sum::<u64>() / 1024),
-    }
-}
-
-/// 원격 상태 수집 설정
-#[derive(Debug, Clone)]
-pub struct RemotePollerConfig {
-    /// 모을 때가 됐는지 확인하는 간격
-    pub tick: Duration,
-    /// 원격마다 상태를 모으는 간격
-    pub interval: Duration,
-}
-
-impl Default for RemotePollerConfig {
-    fn default() -> Self {
-        Self {
-            tick: Duration::from_secs(5),
-            interval: Duration::from_secs(30),
-        }
-    }
-}
-
-/// 원격 상태 수집 반복 작업. 모든 노드에서 띄우고, 리더인 노드에서만 모은다.
+/// 원격 상태 수집 반복 작업(fleet 수집기 — [`crate::fleet_collector`]). 모든 노드에서 띄우고, 리더인 노드에서만 모은다.
 pub struct RemotePoller {
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
@@ -572,7 +508,7 @@ impl RemotePoller {
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
-            task: tokio::spawn(run(state, config, rx)),
+            task: tokio::spawn(crate::fleet_collector::run(state, config, rx)),
         }
     }
 
@@ -582,134 +518,9 @@ impl RemotePoller {
     }
 }
 
-async fn run(
-    state: Arc<AppState>,
-    config: RemotePollerConfig,
-    mut shutdown: oneshot::Receiver<()>,
-) {
-    let mut interval = tokio::time::interval(config.tick);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // 원격마다 마지막으로 모은 때(리더의 메모리에만)
-    let mut polled: HashMap<Uuid, Instant> = HashMap::new();
-    loop {
-        tokio::select! {
-            _ = &mut shutdown => return,
-            _ = interval.tick() => {}
-        }
-        tokio::select! {
-            _ = &mut shutdown => return,
-            _ = tick(&state, &config, &mut polled) => {}
-        }
-    }
-}
-
-async fn tick(state: &AppState, config: &RemotePollerConfig, polled: &mut HashMap<Uuid, Instant>) {
-    let cluster = &state.cluster;
-    if cluster.members().leader != Some(cluster.id()) {
-        // 다시 리더가 되면 곧 모은다.
-        polled.clear();
-        return;
-    }
-    // 옛 노드는 원격 종류를 풀지 못한다.
-    if crate::cluster::require_current(cluster).is_err() {
-        return;
-    }
-    // 새 리더는 이전 커밋을 아직 적용하지 않았을 수 있으므로 장벽 뒤에 읽는다.
-    if cluster.read_barrier().await.is_err() {
-        return;
-    }
-    let Ok((_, remotes)) = cluster.list::<RemoteSpec>() else {
-        return;
-    };
-    polled.retain(|id, _| remotes.iter().any(|r| r.id == *id));
-    let due: Vec<Remote> = remotes
-        .into_iter()
-        .filter(|r| {
-            polled
-                .get(&r.id)
-                .is_none_or(|t| t.elapsed() >= config.interval)
-        })
-        .collect();
-    let started = Instant::now();
-    for remote in &due {
-        polled.insert(remote.id, started);
-    }
-    // 원격들을 동시에 모은다(각각 10초 제한).
-    futures_util::future::join_all(due.into_iter().map(|remote| async move {
-        let status = collect_remote(&remote).await;
-        if let Err(e) = record(cluster, &remote, status).await {
-            tracing::warn!(remote = %remote.name, error = %e, "cannot record the remote status");
-        }
-    }))
-    .await;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn node(witness: bool, online: bool, version: Option<&str>) -> RemoteNode {
-        RemoteNode {
-            spec: RemoteNodeSpec { witness },
-            status: RemoteNodeStatus {
-                online,
-                cpus: 8,
-                memory_mib: 16 * 1024 + 512,
-                version: version.map(str::to_string),
-            },
-        }
-    }
-
-    fn vm(phase: &str) -> RemoteVm {
-        RemoteVm {
-            status: RemoteVmStatus {
-                phase: phase.into(),
-            },
-        }
-    }
-
-    #[test]
-    fn summaries_leave_witnesses_out_and_take_the_lowest_version() {
-        let nodes = [
-            node(false, true, Some("0.37.0")),
-            node(false, false, None),
-            node(true, true, Some("0.36.1")),
-        ];
-        let vms = [vm("running"), vm("stopped"), vm("running")];
-        let status = summarize("dr".into(), &nodes, &vms);
-        assert_eq!(
-            status,
-            RemoteStatus {
-                reachable: true,
-                checked_at: None,
-                error: None,
-                cluster_name: Some("dr".into()),
-                version: Some("0.36.1".into()),
-                nodes: Some(NodeCounts {
-                    total: 2,
-                    online: 1
-                }),
-                vms: Some(VmCounts {
-                    total: 3,
-                    running: 2
-                }),
-                cpus: Some(16),
-                memory_gib: Some(33),
-            }
-        );
-        assert_eq!(summarize("dr".into(), &[], &[]).version, None);
-    }
-
-    #[test]
-    fn remote_lists_ignore_fields_this_build_does_not_know() {
-        let nodes: Items<RemoteNode> = serde_json::from_value(serde_json::json!({
-            "revision": 9,
-            "items": [{ "id": "x", "spec": { "witness": false, "new": 1 },
-                        "status": { "online": true, "cpus": 2, "memory_mib": 2048, "later": [] } }]
-        }))
-        .unwrap();
-        assert_eq!(summarize("c".into(), &nodes.items, &[]).cpus, Some(2));
-    }
 
     #[test]
     fn the_token_is_kept_only_for_the_same_url_and_ca() {

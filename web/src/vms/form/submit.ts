@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, api, type ApiClient, call } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { trackTask, waitForTask } from "@/tasks/tasks";
 import { toSpec, type VmFormValues, volumeRequest } from "@/vms/form";
@@ -11,8 +11,9 @@ export async function postVolume(
   body: ReturnType<typeof volumeRequest>,
   label: string,
   signal: AbortSignal,
+  client: ApiClient = api,
 ): Promise<void> {
-  const task = await call(api.POST("/volumes", { body }));
+  const task = await call(client.POST("/volumes", { body }));
   trackTask(task, label);
   await waitForTask(queryClient, task.id, signal);
 }
@@ -29,10 +30,11 @@ export async function updateVm(
   revision: Vm["revision"] | undefined,
   values: VmFormValues,
   sdn: readonly boolean[] = [],
+  client: ApiClient = api,
 ): Promise<string | null> {
   let response: Response | undefined;
   await call(
-    api
+    client
       .PUT("/vms/{key}", {
         params: {
           path: { key: vm.id },
@@ -56,10 +58,11 @@ export async function changeCdrom(
   vm: Vm,
   drive: number,
   iso: string | null,
+  client: ApiClient = api,
 ): Promise<string | null> {
   let response: Response | undefined;
   await call(
-    api
+    client
       .POST("/vms/{key}/cdrom", {
         params: { path: { key: vm.id } },
         body: { drive, iso },
@@ -73,9 +76,13 @@ export async function changeCdrom(
 }
 
 /** 핫플러그 Task를 읽어 알림으로 지켜본다. 읽지 못하면(이미 지워짐 등) 알리지 않는다. */
-export async function trackHotplug(id: string, label: string): Promise<void> {
+export async function trackHotplug(
+  id: string,
+  label: string,
+  client: ApiClient = api,
+): Promise<void> {
   try {
-    const task = await call(api.GET("/tasks/{key}", { params: { path: { key: id } } }));
+    const task = await call(client.GET("/tasks/{key}", { params: { path: { key: id } } }));
     trackTask(task, label);
   } catch {
     // 저장은 끝났다. 결과는 VM의 작업 탭에서 볼 수 있다.

@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
 
-import { api } from "@/api/client";
+import { type ApiClient, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network, Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -87,6 +87,7 @@ const MTU_DEFAULT: Record<Kind, number> = {
 };
 
 export function networkSpec(
+  api: ApiClient,
   t: TFunction,
   start: (ctx: Ctx) => NetworkForm,
 ): ComposerSpec<NetworkForm, NetworkRequest, NetworkWorld> {
@@ -498,6 +499,7 @@ function SubnetsForm(p: PickerProps<NetworkForm, NetworkWorld>) {
  * 프리셋·비슷하게(원본 키 — id나 이름)·넘겨받은 초안.
  */
 export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; onClose(): void }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
   const networks = useList("network");
@@ -521,7 +523,7 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
   const { preset, from, draft } = start;
   const spec = useMemo(
     () => {
-      const s = networkSpec(t, (c) => {
+      const s = networkSpec(api, t, (c) => {
         const drafted = draft ? takeDraft<Partial<NetworkForm>>("network", draft) : null;
         const source = from
           ? c.world.networks.find((n) => n.id === from || n.name === from)
@@ -540,7 +542,7 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
     },
     // 문구가 바뀌면 다시(값은 작성기가 쥔다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, i18n.language, bridges],
+    [api, t, i18n.language, bridges],
   );
   if (!ready) {
     return null;

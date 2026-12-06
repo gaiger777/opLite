@@ -536,6 +536,25 @@ pub const CLIENT_HEADER: HeaderName = HeaderName::from_static("orbivisor-client"
 /// 바꾸는 까닭(설정 이력에 남는다, 200자 — 계획 73)
 pub const REASON_HEADER: HeaderName = HeaderName::from_static("orbivisor-change-reason");
 
+/// 다른 클러스터(허브)의 중계가 붙이는 `<허브 클러스터>/<사용자>`(계획 90-3). 권한에는 쓰지 않고 감사 줄 `detail`에만
+/// 남긴다 — 주체는 여전히 토큰 주인이고, 이 값은 그 토큰을 쓴 쪽이 댄 말이다.
+pub const ON_BEHALF_OF_HEADER: HeaderName = HeaderName::from_static("x-orbivisor-on-behalf-of");
+/// [`ON_BEHALF_OF_HEADER`]에서 남기는 최대 바이트
+const MAX_ON_BEHALF_OF: usize = 200;
+
+/// 감사 `detail`에 덧붙일 `on-behalf-of=<값>`. 보이는 ASCII만 남기고(허브는 그 밖을 퍼센트 인코딩한다) 200바이트로 자른다.
+fn on_behalf_of(headers: &HeaderMap) -> Option<String> {
+    let value: String = headers
+        .get(&ON_BEHALF_OF_HEADER)?
+        .as_bytes()
+        .iter()
+        .filter(|b| b.is_ascii_graphic())
+        .take(MAX_ON_BEHALF_OF)
+        .map(|b| char::from(*b))
+        .collect();
+    (!value.is_empty()).then(|| format!("on-behalf-of={value}"))
+}
+
 /// 요청 머리에서 출처를 만든다(주체는 인증 뒤 [`AuditSlot::set_principal`]이 채운다).
 fn change_meta(headers: &HeaderMap, request: Uuid) -> (ChangeMeta, bool) {
     let client = headers
@@ -703,6 +722,7 @@ pub(crate) async fn layer(
         return next.run(req).await;
     }
     let path = api_path(req.uri().path()).to_string();
+    let on_behalf_of = on_behalf_of(req.headers());
     // 감사 줄 id를 먼저 정해 같은 요청의 설정 이력 줄과 잇는다(계획 73 §7.1).
     let id = Uuid::now_v7();
     let (meta, client_header) = change_meta(req.headers(), id);
@@ -771,11 +791,11 @@ pub(crate) async fn layer(
         status: response.status().as_u16(),
         duration_ms: start.elapsed().as_millis() as u64,
         // 도우미의 미리 보기 POST는 어느 대화의 어느 도구 호출인지 설명 앞에 적는다.
-        detail: match (ai_detail, data.detail) {
-            (Some(tag), Some(detail)) => Some(format!("{tag}; {detail}")),
-            (Some(tag), None) => Some(tag),
-            (None, detail) => detail,
-        },
+        // 다른 클러스터의 중계로 온 요청은 허브 쪽 사용자를 끝에 덧붙인다(계획 90-3).
+        detail: [ai_detail, data.detail, on_behalf_of]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| format!("{a}; {b}")),
         outcome: data.outcome,
         task: data.task,
         folders: data.folders,
@@ -797,6 +817,33 @@ pub(crate) fn record_stream(
     detail: String,
 ) {
     let path = api_path(path).to_string();
+    let target = target(template, &path);
+    record_action(
+        state,
+        principal,
+        ip,
+        format!("GET {template}"),
+        target,
+        path,
+        status,
+        started,
+        detail,
+    );
+}
+
+/// 미들웨어 밖에서 이름 붙인 동작(`remote.console` — 계획 90-3)의 GET 감사 항목. `path`는 `/api/v1` 아래 경로다.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_action(
+    state: &AppState,
+    principal: &Principal,
+    ip: std::net::IpAddr,
+    action: String,
+    target: Option<AuditTarget>,
+    path: String,
+    status: u16,
+    started: Instant,
+    detail: String,
+) {
     state.audit.record(AuditEntry {
         id: Uuid::now_v7(),
         time: now_ms(),
@@ -810,8 +857,8 @@ pub(crate) fn record_stream(
             AuditAuth::Session
         },
         ip: ip.to_canonical().to_string(),
-        action: format!("GET {template}"),
-        target: target(template, &path),
+        action,
+        target,
         method: "GET".into(),
         path,
         status,
@@ -1381,6 +1428,34 @@ mod tests {
             .unwrap()
             .len() as u64
             + 1
+    }
+
+    /// 다른 클러스터 중계의 `X-Orbivisor-On-Behalf-Of`는 보이는 ASCII만 200바이트까지 남긴다(계획 90-3).
+    #[test]
+    fn on_behalf_of_keeps_visible_ascii_only() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(on_behalf_of(&headers), None);
+        for (value, got) in [
+            ("lab/alice", Some("on-behalf-of=lab/alice")),
+            ("lab/a b\tc", Some("on-behalf-of=lab/abc")),
+            ("   ", None),
+        ] {
+            headers.insert(&ON_BEHALF_OF_HEADER, value.parse().unwrap());
+            assert_eq!(on_behalf_of(&headers).as_deref(), got, "{value:?}");
+        }
+        headers.insert(
+            &ON_BEHALF_OF_HEADER,
+            axum::http::HeaderValue::from_bytes(b"lab/\xea\xb9\x80x").unwrap(),
+        );
+        assert_eq!(
+            on_behalf_of(&headers).as_deref(),
+            Some("on-behalf-of=lab/x")
+        );
+        headers.insert(&ON_BEHALF_OF_HEADER, "a".repeat(300).parse().unwrap());
+        assert_eq!(
+            on_behalf_of(&headers).unwrap().len(),
+            "on-behalf-of=".len() + 200
+        );
     }
 
     #[test]

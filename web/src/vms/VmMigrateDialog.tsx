@@ -1,7 +1,7 @@
-import { type RefObject, useState } from "react";
+import { lazy, type ReactNode, type RefObject, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, Vm } from "@/api/types";
@@ -12,27 +12,127 @@ import { ListPending } from "@/components/ListPending";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { useVmCan } from "@/auth/usePermissions";
 import { useVmCpu } from "@/cpu/cpu";
+import { loadFleetStrings } from "@/fleet/strings";
 import { formatBytes } from "@/lib/format";
 import { numaInUse, useVmNuma } from "@/numa/numa";
 import { poolsUsableOn } from "@/storage/pools";
 import { trackTask } from "@/tasks/tasks";
 import { availability } from "@/vms/actions";
-import { localDisks, migrationTargets } from "@/vms/migrate";
+import { fleetReady, localDisks, migrationTargets } from "@/vms/migrate";
 
-/** 실행 중인 VM의 라이브 마이그레이션 대화상자. 열 때만 그린다. */
+// 다른 클러스터로 옮기기(계획 90-9): 고를 때 부품과 문구(`fleet/i18n`)를 함께 받는다.
+const FleetMoveDialog = lazy(() =>
+  Promise.all([
+    import("@/fleet/FleetMoveForm"),
+    import("@/fleet/strings").then((m) => m.loadFleetStrings()),
+  ]).then(([m]) => ({ default: m.FleetMoveDialog })),
+);
+
+type Where = "here" | "remote";
+
+/**
+ * VM 옮기기 대화상자. 열 때만 그린다. 다른 클러스터로 옮길 수 있으면(이 VM의 `vm.fleet_move` + 이 클러스터의 모든 노드가
+ * `fleet-migrate`) 위에 "이 클러스터 / 다른 클러스터"를 고른다(설계 §7.6) — 이 클러스터로는 실행 중인 VM의 라이브
+ * 마이그레이션, 다른 클러스터로는 라이브·꺼서 옮기기다.
+ */
 export function VmMigrateDialog({
   vm,
   initialNode,
+  initialWhere,
+  initialRemote,
+  initialMode,
   onClose,
   returnFocus,
 }: {
   vm: Vm;
   /** 미리 고를 노드 id(팔레트의 `migrate web to node2`). 후보가 아니면 첫 후보다. */
   initialNode?: string;
+  /** 처음 고른 쪽(없으면 이 클러스터에서 옮길 수 없고 다른 클러스터로 옮길 수 있을 때만 다른 클러스터) */
+  initialWhere?: Where;
+  /** 다른 클러스터 쪽에 미리 고를 원격·방식(이전 마법사) */
+  initialRemote?: string;
+  initialMode?: "live" | "cold";
   onClose(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const { t, i18n } = useTranslation();
+  const can = useVmCan(vm);
+  const nodes = useList("node");
+  const vmTasks = useTaskIndex().get(vm.id) ?? [];
+  const fleet = can("vm.fleet_move") && fleetReady(nodes.data);
+  // 이 클러스터 안으로 옮기기는 `vm.migrate`(노드를 고르려면 노드 읽기도 — 대화상자가 그렇다고 말한다)
+  const local = can("vm.migrate");
+  const localOk = local && availability(vm, "migrate", vmTasks).ok;
+  const [chosen, setWhere] = useState<Where | null>(initialWhere ?? null);
+  const where = chosen ?? (!localOk && fleet ? "remote" : "here");
+  // 고르기 문구는 `fleet/i18n`에 있다(첫 화면 문구 묶음 밖) — 옮길 수 있을 때만 받는다.
+  const [strings, setStrings] = useState(() => i18n.exists("fleet.move.where.here"));
+  useEffect(() => {
+    if (fleet && !strings) void loadFleetStrings().then(() => setStrings(true));
+  }, [fleet, strings]);
+  const choice = fleet && local && strings && (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="mb-1 text-sm font-medium">{t("fleet.move.where.label")}</legend>
+      <div className="flex flex-wrap gap-2">
+        {(["here", "remote"] as const).map((w) => (
+          <label
+            key={w}
+            className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm has-[:checked]:border-brand"
+          >
+            <input
+              type="radio"
+              name="migrate-where"
+              checked={where === w}
+              onChange={() => setWhere(w)}
+            />
+            {t(`fleet.move.where.${w}`)}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+  if (where === "remote" && fleet) {
+    return (
+      <Suspense fallback={null}>
+        <FleetMoveDialog
+          vm={vm}
+          where={choice}
+          initialRemote={initialRemote}
+          initialMode={initialMode}
+          onClose={onClose}
+          returnFocus={returnFocus}
+        />
+      </Suspense>
+    );
+  }
+  return (
+    <LocalMigrateDialog
+      vm={vm}
+      initialNode={initialNode}
+      where={choice || undefined}
+      onClose={onClose}
+      returnFocus={returnFocus}
+    />
+  );
+}
+
+/** 실행 중인 VM을 이 클러스터의 다른 노드로 라이브 마이그레이션 */
+function LocalMigrateDialog({
+  vm,
+  initialNode,
+  where,
+  onClose,
+  returnFocus,
+}: {
+  vm: Vm;
+  initialNode?: string;
+  where?: ReactNode;
+  onClose(): void;
+  returnFocus?: RefObject<HTMLElement | null>;
+}) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   // 배치 규칙을 넘는 것은 규칙을 쓸 수 있는 사용자(admin)만이다(서버도 403으로 막는다).
@@ -130,6 +230,7 @@ export function VmMigrateDialog({
       onClose={onClose}
       onSubmit={submit}
     >
+      {where}
       {!able.ok && <p className="text-sm text-muted-foreground">{t(able.reason)}</p>}
       {!perms.reads("node") ? (
         // 노드 목록은 루트 `cluster.read`다. 없으면 목록이 오지 않으니 기다리지 않고 그렇다고 말한다.

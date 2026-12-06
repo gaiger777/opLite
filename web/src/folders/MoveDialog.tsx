@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useList } from "@/api/live";
+import { useApi } from "@/api/client";
 import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
@@ -210,6 +211,7 @@ export function MoveDialog({
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
+  const client = useApi();
   const folders = useList("folder");
   const inv = useMemo(() => buildInventory(folders.data), [folders.data]);
   const kinds = [...new Set(items.map((i) => i.kind))];
@@ -230,6 +232,7 @@ export function MoveDialog({
     const results = await moveItems(
       moveId(dest) === "root" ? null : dest,
       able.map(({ kind, key }) => ({ kind, key })),
+      client,
     );
     await afterMove(queryClient, able);
     announceMove(t, nodeLabel(t, inv, dest), results);

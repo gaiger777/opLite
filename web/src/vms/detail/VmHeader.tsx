@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { type RefObject, useId, useMemo, useRef } from "react";
+import { lazy, type RefObject, Suspense, useId, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 
@@ -38,8 +38,17 @@ import {
 } from "@/vms/actions";
 import { haEnabled } from "@/vms/ha";
 import { needsRestart } from "@/vms/hotplug";
+import { fleetReady } from "@/vms/migrate";
 import { useTemplateReasons, type VmDialog } from "@/vms/VmMenu";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
+
+// 다른 클러스터로 옮기는 중·받는 중의 단계 줄(계획 90-9): 그때만 부품과 문구(`fleet/i18n`)를 받는다.
+const FleetMoveStatus = lazy(() =>
+  Promise.all([
+    import("@/fleet/FleetMoveProgress"),
+    import("@/fleet/strings").then((m) => m.loadFleetStrings()),
+  ]).then(([m]) => ({ default: m.FleetMoveStatus })),
+);
 
 /** 전원 단추 옆 화살표 메뉴의 동작 */
 const SECONDARY: readonly VmAction[] = ["reboot", "force-stop"];
@@ -85,13 +94,18 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
   const progress = migrationTask ? describeProgress(migrationTask, t) : null;
   // 이 VM의 권한(폴더·객체 grant). 없는 동작은 숨긴다.
   const can = useVmCan(vm);
+  // 다른 클러스터로 옮기기(계획 90-9): 이 VM의 `vm.fleet_move`와 이 클러스터의 기능. 꺼진 VM도 옮길 수 있다(꺼서 옮기기).
+  const fleetMove = can("vm.fleet_move") && fleetReady(nodes.data);
   // 옮기기는 대상 노드를 골라야 한다: 노드를 읽지 못하면(루트 `cluster.read` 없음) 보이지 않는다.
-  const migrate = can("vm.migrate") && perms.reads("node");
+  const migrate = (can("vm.migrate") && perms.reads("node")) || fleetMove;
   const operate = can("vm.power");
   const write = can("vm.config");
-  // Task 목록을 아직 모르면 Task 때문에는 막지 않는다(서버에 맡긴다).
+  // Task 목록을 아직 모르면 Task 때문에는 막지 않는다(서버에 맡긴다). 멈춘 VM도 다른 클러스터로는 옮길 수 있다.
   const reasonOf = (action: VmOperation) => {
     const able = availability(vm, action, vmTasks);
+    if (!able.ok && action === "migrate" && fleetMove && able.reason === "vms.reason.stopped") {
+      return null;
+    }
     return able.ok ? null : able.reason;
   };
   const consoleReason = reasonOf("console");
@@ -186,13 +200,19 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
         </>
       }
       meta={
-        (target || progress) && (
-          <>
-            {target && node && (
-              <span>{t("vms.migratingTo", { from: node.name, to: target.name })}</span>
-            )}
-            {progress && <span className="ml-2">{progress}</span>}
-          </>
+        vm.status.fleet_move || vm.status.incoming ? (
+          <Suspense fallback={null}>
+            <FleetMoveStatus vm={vm} />
+          </Suspense>
+        ) : (
+          (target || progress) && (
+            <>
+              {target && node && (
+                <span>{t("vms.migratingTo", { from: node.name, to: target.name })}</span>
+              )}
+              {progress && <span className="ml-2">{progress}</span>}
+            </>
+          )
         )
       }
       facts={[

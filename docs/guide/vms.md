@@ -69,7 +69,8 @@ orbivisorctl vm cdrom remove web --drive 1                  # 꺼진 VM만
 ```
 
 - q35는 내장 AHCI의 `ide-cd`(Windows 설치 프로그램이 드라이버 없이 읽음)이고 SATA 포트 6개를 SATA 디스크 → CD-ROM →
-  cloud-init 드라이브가 나눠 쓴다(넘치면 400). virt(aarch64)는 `virtio-scsi-pci` + `scsi-cd`다. 컨트롤러와 드라이브는
+  cloud-init 드라이브가 나눠 쓴다(넘치면 400). virt(aarch64)는 `virtio-scsi-pci` + `scsi-cd`다 — `guest_os: windows`인 virt
+  VM(Windows on Arm, [아래](#windows-11-on-arm))은 드라이브마다 USB 저장 장치(`usb-bot` + `scsi-cd`)다. 컨트롤러와 드라이브는
   명령줄 끝에 두어 CD를 더해도 디스크·NIC의 PCI 주소가 바뀌지 않는다.
 - **실행 중 넣기·빼기**: `vm cdrom insert|eject`, 웹 VM 상세 "하드웨어" 탭의 CD/DVD 표, 또는 스펙의 매체만 바꾼 PUT이
   핫플러그 Task(`vm-hotplug`)로 도는 QEMU의 매체를 바꾼다. 트레이를 **강제로** 열므로 게스트가 잠가도 바뀐다(게스트에 매체
@@ -485,7 +486,7 @@ orbivisorctl vm get win                            # stderr: tpm: on (state on n
   set win --secure-boot on --reset-uefi-vars, boot entries are lost) …`)다. 변수 초기화와 함께 바꾼다(아래). 몰래
   초기화하지 않는다.
 
-**Windows 11 미리 채우기.** 스펙에 OS 종류 칸은 없고 클라이언트가 값을 채운다.
+**Windows 11 미리 채우기.** 클라이언트가 장치 값을 채운다(스펙의 `guest_os`는 Arm에서만 쓴다 — 아래).
 
 ```bash
 orbivisorctl vm create win11 --preset windows11 --disk win11-disk0 --cdrom win11.iso --network lan
@@ -496,6 +497,29 @@ q35·UEFI(다른 `--machine`·`--firmware`는 거절), `tpm`·`secure_boot`·`gu
 주지 않았을 때), 디스크 버스 SATA, NIC e1000e다 — 드라이버 없이 설치되게 한 것이고, VirtIO 드라이버를 넣은 뒤 VirtIO로
 바꾸라고 알린다. 따로 준 값(`--cores`, `--tpm off` 등)이 이긴다. CLI는 볼륨을 만들지 않으므로 `--disk`로 준 볼륨의 버스만
 바꾼다. 웹 새 VM 폼의 "Windows 11" 프리셋은 64 GiB 디스크까지 채운다.
+
+<a id="windows-11-on-arm"></a>**Windows 11 on Arm(aarch64 `virt`).** 웹 VM 만들기의 "Windows 11·서버" 카드는 고른 노드(자동
+배치면 정해 둔 머신 — 처음 값은 클러스터의 아키텍처)가 Arm이면 Windows 11 ARM64 장치로 채운다. **Windows 11 ARM64 설치
+ISO**를 쓴다.
+
+| | x86_64(`q35`) | Arm(`virt`) |
+|---|---|---|
+| 펌웨어 | UEFI·Secure Boot·TPM(`tpm-crb`) | UEFI(AAVMF)·TPM(`tpm-tis-device`), Secure Boot는 노드 펌웨어에 MS 키를 등록한 aarch64 Secure Boot descriptor가 있을 때만 |
+| 디스크·NIC | SATA·e1000e(드라이버 없이 설치) | virtio-blk·virtio-net — **virtio-win 드라이버 ISO가 꼭 있어야 한다** |
+| 화면·CD | VGA, 내장 AHCI `ide-cd` | `ramfb`(`virtio-gpu` 대신), CD마다 USB 저장 장치(`usb-bot` + `scsi-cd`) |
+| 키보드·마우스 | USB(xHCI) 키보드·태블릿 | 같다 |
+
+- Windows ARM64에는 virtio 드라이버가 없고 SATA(virt에는 AHCI가 없다)·e1000e 드라이버도 없다. 그래서 디스크·NIC는 virtio이고
+  드라이버는 virtio-win ISO의 ARM64 드라이버다: 설치 ISO를 첫 CD(먼저 부팅), virtio-win ISO를 둘째 CD에 넣고, 설치 프로그램의
+  디스크 고르기에서 **드라이버 로드** → `viostor\w11\ARM64`, 네트워크는 `NetKVM\w11\ARM64`(OOBE의 "드라이버 설치"나 설치 뒤
+  장치 관리자)다. 웹 검사는 드라이버 ISO가 없으면 경고한다.
+- 스펙은 `machine: virt`와 `guest_os: windows`다. `guest_os: windows`는 virt에서만 장치를 바꾼다: 화면 `ramfb`(Windows 부팅
+  화면은 선형 프레임 버퍼가 있어야 하는데 `virtio-gpu`의 UEFI 화면에는 없다), CD-ROM·cloud-init 씨앗은 USB 저장 장치(설치
+  프로그램이 virtio-scsi CD를 읽지 못한다). q35에서는 명령줄이 그대로다. 실행 중에는 바꿀 수 없고(**409** `vm_running`), 모든
+  노드가 `guest-os` 기능을 알려야 받는다(**409** `cluster_upgrading`).
+- 섞인 클러스터: 장치를 정한 Windows VM은 다른 아키텍처의 노드에 놓을 수 없다(웹 "CPU 아키텍처가 다릅니다", 서버 스케줄러는
+  머신의 아키텍처 노드만 고른다). Arm Windows를 만들려면 먼저 Arm 노드를 고르고 카드를 고른다.
+- CLI `--preset windows11`은 지금도 q35만이다. Arm Windows는 웹이나 API로 만든다.
 
 **초기화와 Secure Boot 바꾸기.** 꺼진 VM의 UEFI 변수(부팅 항목)나 TPM 상태를 지운다. 다음 켜기에서 새로 만든다.
 

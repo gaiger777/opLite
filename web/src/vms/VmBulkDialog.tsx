@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Task, Vm } from "@/api/types";
@@ -66,6 +66,7 @@ export function VmBulkDialog({
   /** 요청을 보내기 시작했다(고르기를 푼다). */
   onStarted(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();

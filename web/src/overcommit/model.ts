@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
@@ -103,6 +103,7 @@ export const PREVIEW_DELAY_MS = 400;
  * 그대로 보인다. `body`가 null이면 묻지 않는다.
  */
 export function useOvercommitPreview(body: OvercommitPreviewRequest | null) {
+  const api = useApi();
   const key = body === null ? null : JSON.stringify(body);
   const [debounced, setDebounced] = useState(key);
   useEffect(() => {

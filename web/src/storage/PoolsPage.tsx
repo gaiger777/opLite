@@ -3,7 +3,7 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { StoragePool } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -58,6 +58,7 @@ const HEALTH_RANK: Record<PoolHealth, number> = {
  * 쓰임 칩 · [열기] ⋯. 공유·백업 스위치와 잠금 정책·권한은 상세 서랍(`?pool=<이름>`)의 설정·권한 탭에 있다.
  */
 export function PoolsPage() {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const pools = useList("storage-pool");

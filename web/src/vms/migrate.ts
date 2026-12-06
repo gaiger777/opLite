@@ -45,3 +45,15 @@ export function localDisks(
     return volume && pool && !isShared(pool) ? [{ volume, pool }] : [];
   });
 }
+
+/**
+ * 다른 클러스터로 옮기기(계획 90 `fleet-migrate`)를 이 클러스터가 받는지: 모든 노드가 그 기능을 알린다. 노드 목록을 모르면
+ * 아니다(섞인 판이면 서버가 409 `cluster_upgrading`).
+ */
+export function fleetReady(nodes: readonly Node[] | undefined): boolean {
+  return (
+    nodes !== undefined &&
+    nodes.length > 0 &&
+    nodes.every((n) => (n.status.features ?? []).includes("fleet-migrate"))
+  );
+}

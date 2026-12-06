@@ -188,6 +188,12 @@ fn main() {
             "crate::flows::ReadFlowsRequest",
             "crate::flows::ReadFlowsReply",
         ))
+        .method(json(
+            "read_fleet",
+            "ReadFleet",
+            "crate::fleet::ReadFleetRequest",
+            "crate::fleet::ReadFleetReply",
+        ))
         .method(
             Method::builder()
                 .name("uefi_vars")
@@ -285,6 +291,18 @@ fn main() {
             Method::builder()
                 .name("console")
                 .route_name("Console")
+                .input_type("bytes::Bytes")
+                .output_type("bytes::Bytes")
+                .codec_path("crate::codec::RawCodec")
+                .client_streaming()
+                .server_streaming()
+                .build(),
+        )
+        // 클러스터 사이 옮기기 통로(계획 90-6): 요청을 받은 API 노드와 대상 노드 사이의 바이트 흐름(콘솔과 같은 꼴)
+        .method(
+            Method::builder()
+                .name("fleet_tunnel")
+                .route_name("FleetTunnel")
                 .input_type("bytes::Bytes")
                 .output_type("bytes::Bytes")
                 .codec_path("crate::codec::RawCodec")

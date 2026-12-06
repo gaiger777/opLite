@@ -13,7 +13,6 @@
       "cpuNowhere": "No node can run this CPU model.",
       "cpuCannotRun": "Node {{name}} cannot run CPU model {{model}}: {{why}}",
       "arch": "{{name}} has a different CPU architecture.",
-      "windowsArch": "Windows 11 needs an x86_64 node (q35).",
       "isoLocalHa": "ISO {{name}} is in a node-local pool; HA VMs need ISOs in a shared pool.",
       "nodeWitness": "{{name}} is a witness node and runs no VMs.",
       "nodeOffline": "Node {{name}} is offline.",
@@ -41,7 +40,8 @@
       "noOs": "Nothing to boot an OS from — attach an image or an ISO (the disks are empty and no CD has an ISO).",
       "missedOs": "Could not apply the OS settings of the chosen use — this is a blank VM.",
       "missedDisk": "No pool you may use, so no disk was attached.",
-      "missedNic": "No network you may use, so the NIC is on user (NAT)."
+      "missedNic": "No network you may use, so the NIC is on user (NAT).",
+      "armDrivers": "Windows on Arm needs the virtio-win driver ISO to use its disks and NICs — put it in a second CD."
     },
     "problem": {
       "nameTaken": "A VM named {{name}} already exists."
@@ -52,6 +52,7 @@
       "what": {
         "diskBus": "disk bus per disk",
         "nicModel": "NIC model per NIC",
+        "guestOs": "Guest OS (Windows on Arm devices)",
         "mac": "fixed MAC addresses",
         "numa": "CPU placement and NUMA",
         "schedule": "snapshot schedule",
@@ -254,7 +255,8 @@
       },
       "windows": {
         "title": "Windows 11 or Server",
-        "text": "UEFI, Secure Boot and TPM on, with devices the Windows installer knows (SATA, e1000e). A CD drive for the installer ISO boots first."
+        "text": "UEFI, Secure Boot and TPM on, with devices the Windows installer knows (SATA, e1000e). A CD drive for the installer ISO boots first.",
+        "textArm": "Windows 11 ARM64 on Arm nodes: UEFI and TPM (Secure Boot only if the node firmware has it), virtio disks and NICs, so the virtio-win driver ISO is required. A CD drive for the installer ISO boots first."
       },
       "iso": {
         "title": "Install from ISO",
@@ -281,8 +283,7 @@
       "noPermission": "You have no folder where you may create VMs. You can look around, but Create will be refused — ask an administrator for vm.create.",
       "started": "Starting as {{name}}.",
       "templateGone": "The template in the address does not exist (deleted, or not a template). Pick a use again.",
-      "blocked": "Cannot start as {{name}}: {{reason}}",
-      "windowsArm": "This cluster has only Arm (virt) nodes, so it cannot create Windows VMs."
+      "blocked": "Cannot start as {{name}}: {{reason}}"
     },
     "pic": {
       "title": "VM diagram",
@@ -306,6 +307,7 @@
       },
       "security": "Firmware and security",
       "secureBoot": "Secure Boot",
+      "windowsArm": "Windows on Arm devices",
       "agent": "Guest agent",
       "inAdvanced": "Change in advanced settings",
       "fit": {
@@ -354,11 +356,14 @@
       "open": "Pick the OS (image or ISO)",
       "text": "The disks are empty. Start from a template (images downloaded in the image library included — the disk is copied from that image), or put an installer ISO in the CD drive (the CD boots first).",
       "windowsText": "Put the Windows installer ISO in the CD drive (it boots first). The disk and NIC driver ISO (virtio-win) can go in a second CD, if you want.",
+      "windowsTextArm": "Put the Windows 11 ARM64 installer ISO in the first CD (it boots first) and the virtio-win driver ISO in the second. At the disk step of setup use \"Load driver\" and pick viostor\\w11\\ARM64; for the network pick NetKVM\\w11\\ARM64.",
       "templates": "From a template or image",
       "noTemplates": "No templates — download an image in the image library and it becomes a template.",
       "iso": "Installer ISO (CD)",
       "installIso": "Windows installer ISO",
+      "installIsoArm": "Windows 11 ARM64 installer ISO",
       "driversIso": "Driver ISO (virtio-win, optional)",
+      "driversIsoArm": "Driver ISO (virtio-win, required)",
       "noIsos": "No ISOs — upload one in ISO files.",
       "done": "Done",
       "later": "Pick later",

@@ -329,13 +329,8 @@ export function accepts(t: Thing, at: string, s: BuilderState, ctx: BuilderCtx):
     case "cpu":
       return cpuCheck(t.model, ctx, v.node);
     case "os":
-      // Windows 프리셋은 q35다.
-      if (t.os === "windows" && ctx.nodes) {
-        const chosen = ctx.nodes.find((n) => n.id === v.node);
-        if (chosen ? archMismatch(chosen, "q35") : v.machine === "virt") {
-          return no("windowsArch");
-        }
-      }
+      // Windows 프리셋은 고른 노드·머신의 아키텍처를 따른다(x86_64 q35, Arm virt — `windowsMachine`). TPM이 없으면 부품이
+      // 막힌다(`parts`).
       return OK;
     case "template": {
       const vm = ctx.vms.find((x) => x.id === t.vm);

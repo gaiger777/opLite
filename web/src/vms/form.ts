@@ -224,6 +224,8 @@ export interface VmFormValues {
   tpm: boolean;
   /** Secure Boot 펌웨어. UEFI가 있어야 한다. */
   secureBoot: boolean;
+  /** 게스트 OS(`guest_os`): `windows`인 virt VM은 Windows ARM64가 드라이버 없이 쓰는 장치(ramfb·USB CD)로 켠다. 비면 없음 */
+  guestOs: Schemas["VmGuestOs"] | "";
   /** QEMU 게스트 에이전트 채널(`guest_agent`). 끄더라도 아래 두 값은 남겨 다시 켤 때 쓴다. */
   guestAgent: boolean;
   /** 스냅샷·백업·복제 때 게스트의 파일 시스템을 얼린다(`freeze_fs`). */
@@ -293,6 +295,7 @@ export function emptyForm(machine: VmFormValues["machine"], folder = ""): VmForm
     ...agentFields(undefined),
     tpm: false,
     secureBoot: false,
+    guestOs: "",
     pinned: false,
     start: true,
   };
@@ -352,6 +355,7 @@ export function fromVm(vm: Vm): VmFormValues {
     ...haFields(haPolicy(s)),
     tpm: s.tpm ?? false,
     secureBoot: s.secure_boot ?? false,
+    guestOs: s.guest_os ?? "",
     ...agentFields(s.guest_agent),
     pinned: s.placement?.pinned ?? false,
     start: false,
@@ -370,15 +374,22 @@ function agentFields(
 }
 
 /**
- * "Windows 11" 미리 채우기(CLI의 `vm create --preset windows11`과 같은 값): q35·UEFI·Secure Boot·TPM·게스트 에이전트,
- * 2코어·4096 MiB, 디스크는 SATA, NIC는 e1000e(Windows 설치 프로그램에 VirtIO 드라이버가 없다). 이름·노드 등 다른 값은 둔다.
+ * "Windows 11" 미리 채우기: UEFI·TPM·게스트 에이전트, 2코어·4096 MiB. 이름·노드 등 다른 값은 둔다.
+ * - x86_64(`q35`, CLI의 `vm create --preset windows11`과 같은 값): Secure Boot, 디스크는 SATA, NIC는 e1000e(Windows 설치
+ *   프로그램에 VirtIO 드라이버가 없다).
+ * - Arm(`virt`, Windows 11 ARM64): `guest_os: windows`(화면 ramfb·USB CD — 설치 프로그램이 드라이버 없이 쓴다), Secure
+ *   Boot는 `secureBoot`(노드 펌웨어가 있을 때만), 디스크는 virtio-blk, NIC는 virtio다 — Windows ARM64에는 SATA·e1000e·virtio
+ *   드라이버가 다 없어 어느 쪽이든 virtio-win 드라이버 ISO가 있어야 하고, virtio가 그 ISO의 ARM64 드라이버(viostor·NetKVM)다.
  */
-export function windows11(v: VmFormValues): VmFormValues {
-  return {
+export function windows11(
+  v: VmFormValues,
+  machine: Schemas["MachineType"] = "q35",
+  secureBoot = true,
+): VmFormValues {
+  const common: VmFormValues = {
     ...v,
-    machine: "q35",
+    machine,
     firmware: "uefi",
-    secureBoot: true,
     tpm: true,
     guestAgent: true,
     agentFreeze: true,
@@ -386,9 +397,41 @@ export function windows11(v: VmFormValues): VmFormValues {
     sockets: 1,
     cores: "2",
     memory: "4096",
+  };
+  if (machine === "virt") {
+    return {
+      ...common,
+      secureBoot,
+      guestOs: "windows",
+      disks: v.disks.map((d) => (d.bus === "sata" ? { ...d, bus: "virtio-blk" } : d)),
+      nics: v.nics.map((n) => ({ ...n, model: "virtio" })),
+    };
+  }
+  return {
+    ...common,
+    secureBoot: true,
+    guestOs: "",
     disks: v.disks.map((d) => ({ ...d, bus: "sata" })),
     nics: v.nics.map((n) => ({ ...n, model: "e1000e" })),
   };
+}
+
+/**
+ * Windows 프리셋이 쓸 머신: 고른 노드의 아키텍처, 아니면 정해 둔 머신(자동 배치 — 처음 값은 클러스터의 기본 머신,
+ * [`defaultMachine`]), 그것도 없으면 노드들의 기본 머신. 노드 목록을 모르면 `q35`다.
+ */
+export function windowsMachine(
+  v: Pick<VmFormValues, "machine" | "node">,
+  nodes: Node[] | undefined,
+): Schemas["MachineType"] {
+  const chosen = nodes?.find((n) => n.id === v.node)?.status.arch;
+  if (chosen) {
+    return MACHINE_OF[chosen];
+  }
+  if (v.machine !== "") {
+    return v.machine;
+  }
+  return nodes ? defaultMachine(nodes) : "q35";
 }
 
 /** 정책(없으면 null)의 폼 값. 정책이 없으면 기본 정책의 값을 채워 둔다. */
@@ -779,6 +822,7 @@ export function toSpec(
     // 끈 TPM·Secure Boot와 없는 에이전트는 보내지 않는다(옛 클러스터는 이 필드를 모른다).
     ...(v.tpm && { tpm: true }),
     ...(v.secureBoot && { secure_boot: true }),
+    ...(v.guestOs !== "" && { guest_os: v.guestOs }),
     ...(v.guestAgent && {
       guest_agent: {
         freeze_fs: v.agentFreeze,

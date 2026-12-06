@@ -357,9 +357,25 @@ describe("accepts", () => {
     const win = build([["os:windows", "vm"]]);
     expect(verdict("node:n3", "placement", win)).toBe("no:vmBuilder.reason.arch");
     expect(verdict("node:n2", "placement", win)).toBe("no:vmForm.tpmNodeOff");
-    expect(verdict("os:windows", "vm", build([["node:n3", "placement"]]))).toBe(
-      "no:vmBuilder.reason.windowsArch",
+    // Arm 노드를 고른 뒤의 Windows는 Arm 장치로 얹힌다(막지 않음).
+    const armFirst = build([["node:n3", "placement"]]);
+    expect(verdict("os:windows", "vm", armFirst)).toBe("ok");
+    const armWin = build([["os:windows", "vm"]], ctx, armFirst);
+    expect(armWin.values).toMatchObject({ machine: "virt", guestOs: "windows" });
+    expect(verdict("node:n1", "placement", armWin)).toBe("no:vmBuilder.reason.arch");
+    // Arm Windows에 더하는 디스크·NIC는 virtio다(x86_64 Windows는 SATA·e1000e).
+    const more = build(
+      [
+        ["pool:ceph", "disks"],
+        ["network:lan", "nics"],
+      ],
+      ctx,
+      armWin,
     );
+    expect(more.values.disks.at(-1)).toMatchObject({ bus: "virtio-blk" });
+    expect(more.values.nics.at(-1)).toMatchObject({ model: "virtio" });
+    const x86More = build([["pool:ceph", "disks"]], ctx, win);
+    expect(x86More.values.disks.at(-1)).toMatchObject({ bus: "sata" });
   });
 
   it("blocks a node that hard rules keep the VM off", () => {

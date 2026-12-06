@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { type ApiClient, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node, StoragePool } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -89,6 +89,7 @@ export function PoolCreate({
   preset?: string;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const nodes = useList("node");
@@ -101,13 +102,14 @@ export function PoolCreate({
     folders: folder.options,
   };
   const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
-  const spec = useMemo(() => poolSpec(t, from, preset), [t, from, preset]);
+  const spec = useMemo(() => poolSpec(api, t, from, preset), [api, t, from, preset]);
   return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} />;
 }
 
 type T = ReturnType<typeof useTranslation>["t"];
 
 function poolSpec(
+  api: ApiClient,
   t: T,
   from: StoragePool | undefined,
   preset: string | undefined,

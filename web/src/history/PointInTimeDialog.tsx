@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,7 @@ export function PointInTimeDialog({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const client = useApi();
   const perms = usePermissions();
   const sets = useApplySets(perms.reads("apply-set"));
   const [mode, setMode] = useState<"time" | "revision">("time");
@@ -137,7 +139,7 @@ export function PointInTimeDialog({
     setError(null);
     const asked = body();
     try {
-      const view = await planRestorePoint(asked);
+      const view = await planRestorePoint(asked, client);
       setPlanned({ view, key: JSON.stringify(asked) });
     } catch (err) {
       setError(errorMessage(t, err));

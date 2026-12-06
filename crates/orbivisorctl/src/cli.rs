@@ -379,6 +379,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: RemoteCmd,
     },
+    /// 여러 클러스터 한 화면(허브): `fleet status`(클러스터 표 — 신선함), `fleet nodes`(노드 건강 칸), `fleet search <q>`
+    /// (모든 클러스터 찾기)
+    Fleet {
+        #[command(subcommand)]
+        cmd: crate::fleet::FleetCmd,
+    },
 }
 
 #[derive(Args)]
@@ -2302,6 +2308,9 @@ enum VmCmd {
     },
     /// 꺼진 VM을 파일 풀(dir·NFS)에 OVF 패키지로 내보낸다(vSphere·Workstation·VirtualBox가 받는 OVA로 내려받는다, `vm.export`).
     Export(crate::vm_export::VmExportArgs),
+    /// 꺼진 VM을 다른 클러스터(원격)로 같은 id로 옮긴다(QEMU 판이 달라도 — 계획 90-8, `vm.fleet_move`). `--dry-run`은
+    /// 미리 보기, `--shutdown`은 켜진 VM을 먼저 끈다, `--start`는 옮긴 뒤 대상에서 켠다.
+    FleetMove(crate::fleet_move::FleetMoveArgs),
     /// NIC의 보안 그룹을 바꾼다. 실행 중이어도 곧바로 적용된다. 그룹을 주지 않으면 모두 뺀다.
     NicSg {
         vm: String,
@@ -2385,6 +2394,16 @@ enum VmCmd {
         /// hard 배치 규칙을 넘어 옮긴다(관리자만, 감사 기록에 남음). 노드 조건과 메모리는 그대로 본다.
         #[arg(long)]
         force: bool,
+    },
+    /// 실행 중인 VM을 다른 클러스터(원격)로 라이브로 옮긴다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음)
+    /// 원본 클러스터에서 지운다(계획 90-7). `--wait`이면 단계·바이트를 보이고, 확정을 모르면(`in_doubt`) 끝 코드 3.
+    FleetMigrate(crate::fleet::FleetMigrateArgs),
+    /// 확정을 모르는(`in_doubt`) 클러스터 사이 옮기기를 대상에 다시 물어 푼다(계획 90-7).
+    FleetResolve {
+        vm: String,
+        /// 대상에 묻지 않고 원본을 다시 돌린다(admin) — 대상이 확정했다면 VM이 두 클러스터에서 돈다.
+        #[arg(long)]
+        force_keep_source: bool,
     },
     Delete {
         vm: String,
@@ -5821,8 +5840,16 @@ fn remote_state(status: &Value) -> String {
     }
 }
 
-/// `remote list`의 열
-const REMOTE_HEADERS: &[&str] = &["NAME", "CLUSTER", "VERSION", "NODES", "VMS", "STATUS"];
+/// `remote list`의 열(신선함 — 계획 90-2)
+const REMOTE_LIST_HEADERS: &[&str] = &[
+    "NAME",
+    "CLUSTER",
+    "VERSION",
+    "NODES",
+    "VMS",
+    "STATUS",
+    "FRESHNESS",
+];
 
 /// `remote list`의 한 행
 fn remote_row(r: &Value) -> Vec<String> {
@@ -5898,7 +5925,27 @@ async fn remote(
     match cmd {
         RemoteCmd::List => {
             let list = client.get("/remotes").await?;
-            print_list(out, json_out, &list, REMOTE_HEADERS, remote_row)?;
+            if json_out {
+                // 다른 목록처럼 항목 배열만(계획 90-2 전과 같게)
+                print_json(out, &Value::Array(items(&list)))?;
+            } else {
+                // 신선함 열(계획 90-2): 허브의 fleet 캐시에서(읽지 못하면 `-`)
+                let fresh = crate::fleet::freshness_by_remote(client).await;
+                let rows: Vec<Vec<String>> = items(&list)
+                    .iter()
+                    .map(|r| {
+                        let mut row = remote_row(r);
+                        row.push(
+                            r["name"]
+                                .as_str()
+                                .and_then(|n| fresh.get(n).cloned())
+                                .unwrap_or_else(|| "-".into()),
+                        );
+                        row
+                    })
+                    .collect();
+                table(out, REMOTE_LIST_HEADERS, &rows)?;
+            }
         }
         RemoteCmd::Show { name } => {
             show(out, &client.get(&format!("/remotes/{}", seg(&name))).await?)?
@@ -8177,6 +8224,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         } => metrics_vms(&client, &args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Audit(args) => audit(&client, args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Remote { cmd } => remote(&client, cmd, json_out, out).await?,
+        Cmd::Fleet { cmd } => crate::fleet::fleet(&client, cmd, json_out, out).await?,
     }
     Ok(())
 }
@@ -10063,6 +10111,16 @@ async fn vm(
             ))
             .await?
         }
+        VmCmd::FleetMove(args) => {
+            Box::pin(crate::fleet_move::vm_fleet_move(
+                client,
+                args,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
         VmCmd::Export(args) => {
             Box::pin(crate::vm_export::vm_export(
                 client,
@@ -10458,6 +10516,13 @@ async fn vm(
             pool,
             force,
         } => vm_migrate(client, &vm, &node, pool, force, out, &mut std::io::stderr()).await?,
+        VmCmd::FleetMigrate(args) => {
+            crate::fleet::fleet_migrate(client, args, json_out, out, &mut std::io::stderr()).await?
+        }
+        VmCmd::FleetResolve {
+            vm,
+            force_keep_source,
+        } => crate::fleet::fleet_resolve(client, &vm, force_keep_source, out).await?,
         VmCmd::Delete { vm, with_snapshots } => {
             if with_snapshots {
                 // 내부 스냅샷은 서로 독립이라 차례는 상관없다. VM을 지울 수 없는데 스냅샷만
@@ -21780,11 +21845,15 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         );
     }
 
-    /// `remote list`는 원격마다 한 줄, `show`·`refresh`는 `키: 값` 줄이다.
+    /// `remote list`는 원격마다 한 줄(신선함은 허브의 `GET /fleet`에서), `show`·`refresh`는 `키: 값` 줄이다.
     #[tokio::test]
     async fn remote_list_and_refresh() {
         let (base, seen) = fake_api_bodies(|path| match path {
             "/api/v1/remotes" => json!({ "revision": 9, "items": [sample_remote()] }),
+            "/api/v1/fleet" => json!({ "clusters": [
+                { "name": "hub", "state": "fresh" },
+                { "name": "dr-site", "remote": "dr", "state": "stale" }
+            ] }),
             _ => sample_remote(),
         })
         .await;
@@ -21795,8 +21864,8 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "NAME  CLUSTER  VERSION  NODES  VMS  STATUS\n\
-             dr    dr-site  0.37.0   2/3    4/5  reachable\n"
+            "NAME  CLUSTER  VERSION  NODES  VMS  STATUS     FRESHNESS\n\
+             dr    dr-site  0.37.0   2/3    4/5  reachable  stale\n"
         );
         let mut out = Vec::new();
         remote(
@@ -21821,6 +21890,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             lines,
             [
                 "GET /api/v1/remotes HTTP/1.1",
+                "GET /api/v1/fleet HTTP/1.1",
                 "POST /api/v1/remotes/dr/actions/refresh HTTP/1.1",
             ]
         );

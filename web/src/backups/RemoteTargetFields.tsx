@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { backupPools } from "@/backups/backups";
 import { Field } from "@/components/Field";
@@ -46,6 +46,7 @@ export function RemoteTargetFields({
   errors: { remote?: string; pool?: string };
   onChange(value: RemoteTarget): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   // 원격 목록은 루트 `cluster.read`다. 없으면 묻지 않고 한 줄로 알린다(정한 값은 그대로 둔다).
   const readable = usePermissions().reads("remote");

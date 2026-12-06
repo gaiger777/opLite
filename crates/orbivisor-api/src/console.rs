@@ -28,7 +28,7 @@ use crate::state::AppState;
 const CONSOLE_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 열린 콘솔이 아직 `vm.console`을 가졌는지 다시 보는 간격(리뷰 2 N7)
-const RECHECK: Duration = Duration::from_secs(2);
+pub(crate) const RECHECK: Duration = Duration::from_secs(2);
 
 #[utoipa::path(get, path = "/vms/{key}/console", tag = "vms",
     params(("key" = String, Path, description = "id or name")),

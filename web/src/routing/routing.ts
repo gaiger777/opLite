@@ -3,7 +3,7 @@
 // 지금 게이트웨이(NB — Raft 사건이 없는 살아 있는 상태)뿐이다.
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Network, Node, SecurityGroup, Vm } from "@/api/types";
 import { ipFamily, isSdnNetwork } from "@/sdn/ips";
@@ -33,16 +33,17 @@ export const MAX_PHYSNETS = 8;
  * 연 라우터 하나만 `useRouter`로 읽는다(리뷰 1 웹 I1: 목록마다 NB 전체를 읽지 않게).
  */
 export function useRouters(enabled = true) {
+  const client = useApi();
   return useQuery({
     queryKey: [...ROUTERS_KEY, "spec"],
-    queryFn: fetchRouters,
+    queryFn: () => fetchRouters(client),
     select: (list) => list.items,
     enabled,
   });
 }
 
-function fetchRouters() {
-  return call(api.GET("/routers", { params: { query: { live: false } } }));
+function fetchRouters(client: ApiClient = api) {
+  return call(client.GET("/routers", { params: { query: { live: false } } }));
 }
 
 /**
@@ -50,9 +51,10 @@ function fetchRouters() {
  * 붙일 NIC와 라우터에 이을 수 있는 네트워크를 서버와 같게 고른다(리뷰 2 웹 I1). 라우터 목록과 같은 질의(캐시)다.
  */
 export function useRouted(enabled = true) {
+  const client = useApi();
   return useQuery({
     queryKey: [...ROUTERS_KEY, "spec"],
-    queryFn: fetchRouters,
+    queryFn: () => fetchRouters(client),
     select: (list) => list.routed ?? [],
     enabled,
   });
@@ -60,6 +62,7 @@ export function useRouted(enabled = true) {
 
 /** 라우터 하나와 NB의 지금 게이트웨이(`GET /routers/{key}`) — 연 서랍만 읽는다. */
 export function useRouter(id: string | null) {
+  const api = useApi();
   return useQuery({
     queryKey: [...ROUTERS_KEY, "live", id],
     queryFn: () => call(api.GET("/routers/{key}", { params: { path: { key: id! } } })),
@@ -73,6 +76,7 @@ export function useRouter(id: string | null) {
  * 그것들로 셈해진다 — `LiveProvider`).
  */
 export function useFloatingIps(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: FIPS_KEY,
     queryFn: () => call(api.GET("/floating-ips")),

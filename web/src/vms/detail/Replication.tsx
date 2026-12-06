@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { ReplicationState, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -48,6 +48,7 @@ const REPLICATE_ERROR_CODES = ["vm_busy"];
  * 켜진 뒤에도 남고, 그 기록을 모르는 옛 노드가 쓴 복구 중 `last_error`는 그대로 보인다.
  */
 export function Replication({ vm }: { vm: Vm }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const can = useVmCan(vm);
   const hint = useId();

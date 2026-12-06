@@ -1016,6 +1016,9 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
+                "fleet-view",
+                "fleet-migrate",
                 "ai-create-draft"
             ])
         );
@@ -1098,6 +1101,9 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
+                "fleet-view",
+                "fleet-migrate",
                 "ai-create-draft"
             ])
         );
@@ -1199,6 +1205,9 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
+                "fleet-view",
+                "fleet-migrate",
                 "ai-create-draft"
             ])
         );
@@ -1479,6 +1488,9 @@ pub(crate) mod tests {
                     "sg-audit",
                     "flow-observe",
                     "flow-suggestions",
+                    "guest-os",
+                    "fleet-view",
+                    "fleet-migrate",
                     "ai-create-draft",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

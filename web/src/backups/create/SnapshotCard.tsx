@@ -3,7 +3,7 @@
 // 대화상자 그대로(`POST /vms/{key}/snapshots {name, description, memory}`).
 import { useTranslation } from "react-i18next";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { Field } from "@/components/Field";
@@ -42,6 +42,7 @@ export function memoryReason(vm: Vm, block: boolean): string | null {
 }
 
 export function SnapshotCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const snapshots = useList("snapshot");
   const volumes = useList("volume");

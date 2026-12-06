@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -26,6 +26,7 @@ import { TaskStateBadge, useTargetLookup } from "@/tasks/TasksPage";
  * 화면들과 같은 쿼리 키라 이미 받았으면 다시 읽지 않고, `useTargetLookup`이 그 캐시에서 찾는다.
  */
 function useNamesFor(task: Task) {
+  const api = useApi();
   const perms = usePermissions();
   const kind = task.spec.op.kind;
   const op = task.spec.op;
@@ -61,6 +62,7 @@ function useNamesFor(task: Task) {
  * 그 Task를 한 번 읽은 응답의 `Date` 머리로 잰다(리뷰 S4). 끝난 Task(서버 시각끼리)에는 읽지 않는다.
  */
 function useServerSkew(id: string, enabled: boolean): number {
+  const api = useApi();
   const query = useQuery({
     queryKey: ["task-clock", id],
     queryFn: async () => {

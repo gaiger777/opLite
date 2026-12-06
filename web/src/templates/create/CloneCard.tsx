@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm, VmSpec } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
@@ -68,6 +68,7 @@ const cpuOf = (spec: VmSpec): CpuPick => ({
 const FIELDS = "grid items-start gap-3 sm:grid-cols-2";
 
 export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const vms = useList("vm");
   const snapshots = useList("snapshot");

@@ -52,7 +52,7 @@ import {
   VM_METRICS,
 } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
-import { api, ApiError, call, toApiError } from "@/api/client";
+import { type ApiClient, ApiError, call, toApiError, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
@@ -252,7 +252,11 @@ export function ruleProblems(v: RuleValues, w: RuleWorld): Problem[] {
 }
 
 /** 지금 평가: 429면 `Retry-After`만큼 기다렸다 다시(사용자마다 5초에 한 번) */
-async function preview(spec: AlertRuleSpec, signal: AbortSignal): Promise<PreviewResponse> {
+async function preview(
+  api: ApiClient,
+  spec: AlertRuleSpec,
+  signal: AbortSignal,
+): Promise<PreviewResponse> {
   for (;;) {
     const { data, error, response } = await api.POST("/alert-rules/-preview", {
       body: { spec },
@@ -995,6 +999,7 @@ const isDefault = (f: RuleForm) =>
   f.enabled;
 
 function ruleSpec(
+  api: ApiClient,
   t: TFunction,
   first: RuleValues,
   rule: AlertRule | null,
@@ -1148,7 +1153,7 @@ function ruleSpec(
     // 5초 한도를 다투지 않게.
     serverCheck: {
       body: (v) => (v.builder ? null : previewSpecOf(v)),
-      run: preview,
+      run: (spec, signal) => preview(api, spec, signal),
       problems: (r) => {
         const firing = r.subjects.filter((s) => s.truth === "true").length;
         return firing > 0
@@ -1204,6 +1209,7 @@ export function RuleComposer({
   onClose(): void;
   onDone(): Promise<unknown>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const targets = useNotificationTargets();
@@ -1225,7 +1231,7 @@ export function RuleComposer({
         first = named(first, { taken } as RuleWorld);
       }
     }
-    return ruleSpec(t, first, rule, setFailed, onDone);
+    return ruleSpec(api, t, first, rule, setFailed, onDone);
   });
   // 목록은 이름으로 비교한다(다시 읽어도 같으면 같은 값 — 작성기의 검사·서버 확인을 다시 하지 않게)
   const oldKey = (nodes.data ?? [])

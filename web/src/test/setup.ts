@@ -56,6 +56,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import composerEn from "@/composer/i18n/en.json";
 import composerKo from "@/composer/i18n/ko.json";
+import fleetEn from "@/fleet/i18n/en.json";
+import fleetKo from "@/fleet/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 import accessCreateEn from "@/accounts/create/i18n/en.json";
@@ -104,6 +106,7 @@ for (const [en, ko] of [
   [kubernetesEn, kubernetesKo],
   [flowsEn, flowsKo],
   [composerEn, composerKo],
+  [fleetEn, fleetKo],
   [homeEditEn, homeEditKo],
   [netCreateEn, netCreateKo],
   [placementCreateEn, placementCreateKo],

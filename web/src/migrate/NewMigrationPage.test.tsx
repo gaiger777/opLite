@@ -8,6 +8,7 @@ import { NewMigrationPage } from "@/migrate/NewMigrationPage";
 import { resetUploads } from "@/storage/upload";
 import { expectNoAxeViolations } from "@/test/axe";
 import { FakeXhr } from "@/test/fakeXhr";
+import { fleetCluster } from "@/test/fleet";
 import { NODE, pool, remote, vm, vmImport, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -318,6 +319,57 @@ it("makes a recovery plan for VMs of another Orbivisor cluster", async () => {
     name: "dr-move",
     spec: { source: "dr", pool: "fast", groups: [{ vms: [{ vm: "web" }] }] },
   });
+});
+
+it("moves a VM of this cluster to another Orbivisor with the same id (live or powered off)", async () => {
+  const user = userEvent.setup();
+  setup();
+  const fleetNode = { ...NODE, status: { ...NODE.status, features: ["fleet-migrate"] } };
+  const dr = fleetCluster("dr-site", { remote: "dr" });
+  dr.summary!.cluster.features = ["fleet-view", "fleet-migrate"];
+  mockLists({
+    node: [fleetNode],
+    vm: [vm("web", "running"), vm("db", "stopped")],
+    "storage-pool": [pool("fast")],
+  });
+  server.use(
+    http.get(apiUrl("/fleet"), () =>
+      HttpResponse.json({ clusters: [fleetCluster("lab"), dr], generated_at: Date.now() }),
+    ),
+    ...["storage-pools", "networks", "security-groups", "folders"].map((path) =>
+      http.get(apiUrl(`/remotes/dr/api/${path}`), () =>
+        HttpResponse.json({ revision: 1, items: [] }),
+      ),
+    ),
+  );
+  open("orbivisor");
+  await user.click(await screen.findByRole("button", { name: /^Next: Connection/ }));
+  const how = await screen.findByRole("group", { name: "How to move" });
+  expect(within(how).getByRole("radio", { name: /^With a DR plan/ })).toBeChecked();
+  await user.click(within(how).getByRole("radio", { name: /^Live move/ }));
+  await user.click(screen.getByRole("radio", { name: /^dr/ }));
+  await user.click(screen.getByRole("button", { name: /^Next: Choose VMs/ }));
+  // 라이브는 이 클러스터의 실행 중인 VM만
+  const list = await screen.findByRole("group", { name: "VM of this cluster to send to dr" });
+  expect(within(list).getByRole("radio", { name: /web/ })).toBeInTheDocument();
+  expect(within(list).queryByRole("radio", { name: /db/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Open the move" }));
+  expect(screen.getByText("Choose the VM to move.")).toBeVisible();
+  await user.click(within(list).getByRole("radio", { name: /web/ }));
+  await user.click(screen.getByRole("button", { name: "Open the move" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  expect(await within(dialog).findByRole("radio", { name: "Another cluster" })).toBeChecked();
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeChecked();
+  await vi.waitFor(() => expect(within(dialog).getByLabelText("Target cluster")).toHaveValue("dr"));
+});
+
+it("keeps only the DR plan path without vm.fleet_move or the cluster feature", async () => {
+  const user = userEvent.setup();
+  setup();
+  open("orbivisor");
+  await user.click(await screen.findByRole("button", { name: /^Next: Connection/ }));
+  await screen.findByRole("radio", { name: /dr/ });
+  expect(screen.queryByRole("group", { name: "How to move" })).not.toBeInTheDocument();
 });
 
 it("opens the VMware connection dialog from the summary", async () => {

@@ -144,6 +144,7 @@ export const DRAWN_KEYS = [
   "guestWatchSecs",
   "tpm",
   "secureBoot",
+  "guestOs",
   "guestAgent",
   "pinned",
   "start",

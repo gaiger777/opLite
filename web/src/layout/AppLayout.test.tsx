@@ -123,6 +123,7 @@ it("lists every group's items for admins", async () => {
   expect(names("Migration")).toEqual(["Migrate & import"]);
   expect(names("Overview")).toEqual(["Dashboard", "Folders", "Alerts", "Tasks", "Change history"]);
   expect(names("Administration")).toEqual([
+    "Fleet",
     "Settings",
     "Users & permissions",
     "Audit log",
@@ -240,6 +241,7 @@ it("shows operators only the administration items they can read", async () => {
   shell("/settings", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(links(group(nav, "Administration"))).toEqual([
+    ["Fleet", "/fleet"],
     ["Settings", "/settings"],
     ["Subscription", "/settings/subscription"],
   ]);
@@ -452,6 +454,7 @@ it("keeps the administration items as icons fixed below the rail", async () => {
     return el!;
   });
   expect(links(admin)).toEqual([
+    ["", "/fleet"],
     ["", "/settings"],
     ["", "/settings/users"],
     ["", "/audit"],

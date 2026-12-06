@@ -434,6 +434,16 @@ pub(crate) fn check_no_migration(state: &AppState, vm: &Vm) -> Result<(), ApiErr
 /// 표시를 쓴 뒤에야 움직이므로, spec을 쓰기 직전에 다시 읽은 VM으로 보면 검사와 쓰기 사이에 시작한
 /// 마이그레이션도 막는다([`check_no_migration`]의 Task 검사는 그 전에 지나갔을 수 있다).
 pub(crate) fn check_not_migrating(vm: &Vm) -> Result<(), ApiError> {
+    // 계획 90: 다른 클러스터와 주고받는 VM(받는 쪽 예약 `incoming`·보내는 쪽 `fleet_move`)도 같다.
+    if vm.status.fleet_held() {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "VM {:?} is moving between clusters; try again when the move has finished",
+                vm.name
+            ),
+        ));
+    }
     if vm.status.phase == VmPhase::Migrating || vm.status.migration.is_some() {
         return Err(ApiError::conflict(
             "vm_busy",

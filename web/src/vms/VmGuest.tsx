@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { Field as FormField } from "@/components/Field";
@@ -145,6 +145,7 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
   const can = useVmCan(vm);
   const hint = useId();
   const queryClient = useQueryClient();
+  const client = useApi();
   const guest = useGuest(vm);
   const [refreshing, setRefreshing] = useState(false);
   const [cooling, setCooling] = useState(false);
@@ -166,7 +167,7 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
     setCooling(true);
     setRefreshError(null);
     try {
-      const data = await fetchGuest(vm, true);
+      const data = await fetchGuest(vm, true, client);
       queryClient.setQueryData(guestKey(vm), data);
     } catch (err) {
       setRefreshError(errorMessage(t, err));
@@ -322,6 +323,7 @@ export function GuestPasswordDialog({
   info: GuestInfo | undefined;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const [user, setUser] = useState(info?.os?.id === "mswindows" ? "Administrator" : "root");
   const [password, setPassword] = useState("");

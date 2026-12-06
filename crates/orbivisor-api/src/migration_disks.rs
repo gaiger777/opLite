@@ -199,6 +199,11 @@ pub(crate) fn decide(
     if migrating.is_some_and(|m| m.task == record.task) {
         return Cleanup::Keep;
     }
+    // 클러스터 사이 옮기기(계획 90-7)는 `status.migration`을 쓰지 않는다: 받는 쪽 예약(`incoming`)이나 보내는 쪽 표시
+    // (`fleet_move`)가 이 기록의 Task를 가리키면 아직 끝나지 않았다(확정·되돌림·정리가 기록을 다룬다).
+    if vm.is_some_and(|vm| fleet_task(vm) == Some(record.task)) {
+        return Cleanup::Keep;
+    }
     let here = |v: &RecordedVolume| {
         volume(v.id).is_some_and(|r| r.status.node == Some(me) && r.spec.pool == v.pool)
     };
@@ -222,6 +227,15 @@ pub(crate) fn decide(
     } else {
         Cleanup::Delete(delete)
     }
+}
+
+/// VM이 진행 중인 클러스터 사이 옮기기의 Task(받는 쪽 예약 `incoming`의 원본 Task, 보내는 쪽 `fleet_move`의 Task)
+pub(crate) fn fleet_task(vm: &Vm) -> Option<Uuid> {
+    vm.status
+        .incoming
+        .as_ref()
+        .map(|i| i.from.task)
+        .or_else(|| vm.status.fleet_move.as_ref().map(|m| m.task))
 }
 
 /// 이 노드의 기록(`vm`이 있으면 그 VM의 것만)을 [`decide`]대로 정리한다(`abandoned`는 원본이 버린
@@ -355,6 +369,7 @@ mod tests {
         Resource::new(
             "web",
             VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
                 numa: None,
@@ -478,6 +493,67 @@ mod tests {
                 Cleanup::Delete(r.volumes.clone())
             );
         }
+    }
+
+    /// 클러스터 사이 옮기기(계획 90-7): 받는 쪽 예약·보내는 쪽 표시가 그 Task를 가리키는 동안은 남기고(정리가 기록을 잊어
+    /// 되돌림이 만든 사본을 지우지 못하게 되지 않게), 끝나면 평소 규칙 — 받는 쪽 기록·볼륨이 사라졌으면 만든 사본을 지운다.
+    #[test]
+    fn fleet_moves_keep_their_records_until_they_end() {
+        use orbivisor_types::fleet_move::{
+            FleetIncoming, FleetIncomingState, FleetMove, FleetMoveState, FleetOrigin,
+        };
+        let me = Uuid::now_v7();
+        let v = volume("local", me);
+        let target = record(Role::Target, &v);
+        let mut current = vm(me);
+        current.status.incoming = Some(FleetIncoming {
+            from: FleetOrigin {
+                cluster: "a".into(),
+                cluster_id: Uuid::nil(),
+                ca_fingerprint: String::new(),
+                vm: current.id,
+                task: target.task,
+                user: "admin".into(),
+            },
+            lease_until: 1,
+            ticket_id: Uuid::nil(),
+            disks: vec![],
+            state: FleetIncomingState::Ready,
+        });
+        assert_eq!(
+            decide(&target, me, Some(&current), |_| Some(v.clone()), None),
+            Cleanup::Keep
+        );
+        // 확정됨: 볼륨이 이 노드의 진짜 디스크다.
+        current.status.incoming = None;
+        assert_eq!(
+            decide(&target, me, Some(&current), |_| Some(v.clone()), None),
+            Cleanup::Forget
+        );
+        // 되돌려 기록이 사라졌다: 만든 사본을 지운다.
+        assert_eq!(
+            decide(&target, me, None, |_| None, None),
+            Cleanup::Delete(target.volumes.clone())
+        );
+        // 보내는 쪽: 옮기는 동안은 원본 기록을 남기고, 정리가 VM·볼륨 기록을 지운 뒤에는 원본을 지운다.
+        let source = record(Role::Source, &v);
+        let mut sending = vm(me);
+        sending.status.fleet_move = Some(FleetMove {
+            remote: "b".into(),
+            cluster: "b".into(),
+            task: source.task,
+            state: FleetMoveState::Finalizing,
+            target_node: None,
+            started_at: 1,
+        });
+        assert_eq!(
+            decide(&source, me, Some(&sending), |_| Some(v.clone()), None),
+            Cleanup::Keep
+        );
+        assert_eq!(
+            decide(&source, me, None, |_| None, None),
+            Cleanup::Delete(source.volumes.clone())
+        );
     }
 
     #[test]
