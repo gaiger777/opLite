@@ -56,7 +56,7 @@ export function Picker({
   title: string;
   trigger: ReactElement;
   children: ReactNode;
-  wide?: boolean;
+  wide?: boolean | "xl";
   titleId?: string;
   /** 열 때 제목에 초점(설명을 먼저 읽게) */
   focusTitle?: boolean;
@@ -110,7 +110,7 @@ export function Picker({
           sideOffset={6}
           collisionPadding={12}
           aria-labelledby={heading}
-          className={cn("cx-pop", wide && "cx-pop-wide")}
+          className={cn("cx-pop", wide === "xl" ? "cx-pop-xl" : wide && "cx-pop-wide")}
           onOpenAutoFocus={autoFocus(focus)}
           {...dismiss}
         >

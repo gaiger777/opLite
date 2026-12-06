@@ -29,6 +29,7 @@ export const COMPOSER_STYLE = `
 .cx-hit:focus-visible,.cx-add:focus-visible,.cx-opt:focus-visible,.cx-card:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .cx-pop{z-index:50;display:flex;flex-direction:column;width:min(22rem,calc(100vw - 1.5rem));max-height:min(32rem,var(--radix-popover-content-available-height));overflow-y:auto;overscroll-behavior:contain;gap:.75rem;padding:.875rem;border-radius:.75rem;background:var(--popover);color:var(--popover-foreground);font-size:.875rem;box-shadow:0 12px 32px -8px rgb(0 0 0/.22),0 0 0 1px color-mix(in oklab,var(--foreground) 10%,transparent);outline:none;transform-origin:var(--radix-popover-content-transform-origin)}
 .cx-pop-wide{width:min(30rem,calc(100vw - 1.5rem))}
+.cx-pop-xl{width:min(60rem,calc(100vw - 1.5rem));max-height:min(46rem,var(--radix-popover-content-available-height))}
 .cx-sheet{max-height:88dvh;overflow-y:auto;padding:1rem 1rem max(1rem,env(safe-area-inset-bottom));gap:.75rem}
 .cx-list{display:flex;flex-direction:column;gap:2px;max-height:16rem;overflow-y:auto;overscroll-behavior:contain;margin:0 -.25rem;padding:0 .25rem}
 .cx-opt{display:flex;align-items:center;gap:.5rem;min-height:2.5rem;border-radius:.5rem;padding:.375rem .5rem;cursor:pointer;font-size:.875rem}
