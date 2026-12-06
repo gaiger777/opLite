@@ -622,6 +622,149 @@ pub async fn fleet_search(
     }))
 }
 
+/// 끝난 옮기기를 보여 주는 기간(설계 §11 — 30일)
+const MOVES_KEEP_MS: u64 = 30 * 24 * 3600 * 1000;
+
+/// 옮기기 단계·예약 단계의 글(`kebab-case` 직렬화 그대로)
+fn state_name(value: impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// 이 클러스터에 들고 나는 클러스터 사이 옮기기(설계 §11): 진행 중(보내는 VM의 `fleet_move`, 받는 VM의 `incoming`)과
+/// 지난 30일에 끝난 보내기 Task(`vm-fleet-migrate`·`vm-fleet-move`). 볼 수 있는 VM의 줄만(VM이 없어진 끝난 줄은 루트를
+/// 모두 보는 주체만). 진행 중이 먼저, 그 안에서 최근이 먼저.
+#[utoipa::path(get, path = "/fleet/moves", tag = "fleet",
+    responses((status = 200, body = Vec<orbivisor_types::fleet_move::FleetMoveRow>),
+              (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn fleet_moves(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<Vec<orbivisor_types::fleet_move::FleetMoveRow>>, ApiError> {
+    use orbivisor_types::authz::Privilege;
+    use orbivisor_types::authz_eval::AuthzTarget;
+    use orbivisor_types::fleet_move::{FleetMoveDirection, FleetMoveRow};
+    use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
+    use orbivisor_types::vm::VmSpec;
+    let cluster = &state.cluster;
+    let index = state.authz.index(Subject::from(&principal))?;
+    let sees = |vm: &Vm| {
+        index.is_all()
+            || index
+                .get(&AuthzTarget::Object {
+                    kind: Kind::Vm,
+                    id: vm.id,
+                    folder: vm.spec.folder,
+                })
+                .contains(Privilege::SystemRead)
+    };
+    let (_, vms) = cluster.list::<VmSpec>()?;
+    let (_, tasks) = cluster.list::<TaskSpec>()?;
+    let (_, remotes) = cluster.list::<RemoteSpec>()?;
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let mut rows = Vec::new();
+    let mut live = std::collections::HashSet::new();
+    for vm in vms.iter().filter(|vm| sees(vm)) {
+        if let Some(m) = &vm.status.fleet_move {
+            live.insert(m.task);
+            let progress = tasks
+                .iter()
+                .find(|t| t.id == m.task)
+                .and_then(|t| t.status.progress.clone());
+            rows.push(FleetMoveRow {
+                vm: vm.id,
+                name: vm.name.clone(),
+                direction: FleetMoveDirection::Out,
+                peer: m.cluster.clone(),
+                task: m.task,
+                state: state_name(m.state),
+                stage: progress.as_ref().map(|p| p.stage.clone()),
+                done_bytes: progress.as_ref().map_or(0, |p| p.done_bytes),
+                total_bytes: progress.as_ref().map_or(0, |p| p.total_bytes),
+                started_at: m.started_at,
+                finished_at: None,
+                error: None,
+            });
+        }
+        if let Some(i) = &vm.status.incoming {
+            rows.push(FleetMoveRow {
+                vm: vm.id,
+                name: vm.name.clone(),
+                direction: FleetMoveDirection::In,
+                peer: i.from.cluster.clone(),
+                task: i.from.task,
+                state: state_name(i.state),
+                stage: None,
+                done_bytes: 0,
+                total_bytes: 0,
+                started_at: 0,
+                finished_at: None,
+                error: None,
+            });
+        }
+    }
+    for t in &tasks {
+        let remote = match &t.spec.op {
+            TaskOp::VmFleetMigrate { remote, .. } | TaskOp::VmFleetMove { remote, .. } => *remote,
+            _ => continue,
+        };
+        let finished = t.status.finished_at.unwrap_or(0);
+        if live.contains(&t.id)
+            || !t.status.state.is_finished()
+            || finished + MOVES_KEEP_MS < now_ms
+        {
+            continue;
+        }
+        match vms.iter().find(|vm| vm.id == t.spec.target) {
+            Some(vm) if !sees(vm) => continue,
+            None if !index.is_all() => continue,
+            _ => {}
+        }
+        rows.push(FleetMoveRow {
+            vm: t.spec.target,
+            name: t
+                .labels
+                .get(crate::tasks::TARGET_NAME)
+                .cloned()
+                .unwrap_or_default(),
+            direction: FleetMoveDirection::Out,
+            peer: remotes
+                .iter()
+                .find(|r| r.id == remote)
+                .map(|r| {
+                    r.status
+                        .cluster_name
+                        .clone()
+                        .unwrap_or_else(|| r.name.clone())
+                })
+                .unwrap_or_default(),
+            task: t.id,
+            state: if t.status.state == TaskState::Succeeded {
+                "succeeded".into()
+            } else {
+                "failed".into()
+            },
+            stage: None,
+            done_bytes: 0,
+            total_bytes: 0,
+            started_at: t.status.started_at.unwrap_or(0) / 1000,
+            finished_at: Some(finished / 1000),
+            error: t.status.error.clone(),
+        });
+    }
+    rows.sort_by_key(|r| {
+        (
+            r.finished_at.is_some(),
+            std::cmp::Reverse(r.finished_at.unwrap_or(r.started_at)),
+        )
+    });
+    Ok(Json(rows))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

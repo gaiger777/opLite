@@ -929,6 +929,15 @@ pub struct FleetSection {
     /// 리더 메모리 fleet 캐시 상한(MiB, 기본 128). 넘으면 큰 원격부터 인벤토리를 버린다.
     #[serde(default = "default_fleet_cache_mib")]
     pub cache_mib: u32,
+    /// 클러스터 사이 옮기기 통로의 대역폭 상한(MiB/s, 0 = 없음 — 계획 90-7). 요청의 `bandwidth_mib`가 이긴다.
+    #[serde(default)]
+    pub bandwidth_mib: u64,
+    /// 클러스터 사이 옮기기의 commit 응답이 모호할 때 대상에 묻는 동안(기본 10분). 지나면 `in_doubt`.
+    #[serde(
+        default = "default_fleet_commit_timeout",
+        deserialize_with = "deserialize_duration"
+    )]
+    pub commit_timeout: Duration,
 }
 
 impl Default for FleetSection {
@@ -936,6 +945,8 @@ impl Default for FleetSection {
         Self {
             summary_interval: default_fleet_summary_interval(),
             cache_mib: default_fleet_cache_mib(),
+            bandwidth_mib: 0,
+            commit_timeout: default_fleet_commit_timeout(),
         }
     }
 }
@@ -945,6 +956,9 @@ fn default_fleet_summary_interval() -> Duration {
 }
 fn default_fleet_cache_mib() -> u32 {
     128
+}
+fn default_fleet_commit_timeout() -> Duration {
+    Duration::from_secs(10 * 60)
 }
 
 fn default_remotes_interval() -> Duration {
@@ -3323,7 +3337,20 @@ mod tests {
         let p = c.remote_poller_config();
         assert_eq!(p.summary_interval, Duration::from_secs(5));
         assert_eq!(p.cache_bytes, 16 << 20);
-        for bad in ["summary_interval = \"0s\"", "cache_mib = -1", "other = 1"] {
+        // 클러스터 사이 옮기기(계획 90-7)
+        assert_eq!(c.fleet.bandwidth_mib, 0);
+        assert_eq!(c.fleet.commit_timeout, Duration::from_secs(600));
+        let c = parse(
+            "name = \"n\"\naddress = \"h\"\n[fleet]\nbandwidth_mib = 100\ncommit_timeout = \"2m\"",
+        );
+        assert_eq!(c.fleet.bandwidth_mib, 100);
+        assert_eq!(c.fleet.commit_timeout, Duration::from_secs(120));
+        for bad in [
+            "summary_interval = \"0s\"",
+            "cache_mib = -1",
+            "other = 1",
+            "commit_timeout = \"0s\"",
+        ] {
             assert!(
                 toml::from_str::<Config>(&format!("name = \"n\"\naddress = \"h\"\n[fleet]\n{bad}"))
                     .is_err(),

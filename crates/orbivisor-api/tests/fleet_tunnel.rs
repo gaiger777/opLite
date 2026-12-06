@@ -48,16 +48,19 @@ async fn target() -> Target {
 async fn target_with(tweak: impl FnOnce(axum::Router) -> axum::Router) -> Target {
     let run = short_dir();
     let dir = run.path().to_path_buf();
+    let storage = Arc::new(FakeStorage::default());
+    let receiver_storage = storage.clone();
     let mut env = Env::start_with_state(move |s| {
-        s.fleet_tunnels = Arc::new(FleetTunnels::new(s.cluster.clone(), s.node, dir));
+        s.fleet_tunnels = Arc::new(FleetTunnels::new(s.cluster.clone(), s.node, dir.clone()));
+        // 라이브 예약은 대상 노드의 받기를 부른다(계획 90-7).
+        common::install_fleet_receiver(s, receiver_storage, dir.join("fleet-in"));
     })
     .await;
-    env.start_runner_with(Arc::new(FakeStorage::default()))
-        .await;
+    env.start_runner_with(storage).await;
     let mut n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
     n.status.cpu = Some(NodeCpu {
         catalog: String::new(),
-        qemu: "9.2.0".into(),
+        qemu: orbivisor_driver::mock::MOCK_QEMU_VERSION.into(),
         accel: "tcg".into(),
         vendor: None,
         model_id: None,
@@ -91,8 +94,10 @@ async fn reserve(t: &Target, name: &str) -> (Uuid, Uuid, Value) {
         },
         "vm": { "id": vm, "name": name, "spec": spec, "labels": {} },
         "cpu_resolved": { "model": "host" },
-        "source_cpu": { "qemu": "9.2.0", "accel": "tcg", "catalog": "" },
+        "source_cpu": { "qemu": orbivisor_driver::mock::MOCK_QEMU_VERSION, "accel": "tcg", "catalog": "" },
     });
+    let mut body = body;
+    common::add_running_hardware(&mut body);
     let (status, reserved) = t.admin.post("/fleet/incoming", body).await;
     assert_eq!(status, StatusCode::CREATED, "{reserved}");
     (vm, task, reserved)

@@ -37,6 +37,7 @@ pub mod file_restore;
 mod firmware;
 mod fleet;
 mod fleet_collector;
+mod fleet_commit;
 mod fleet_incoming;
 mod fleet_move;
 mod fleet_search;
@@ -754,6 +755,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(fleet::fleet_overview))
         .routes(routes!(fleet::fleet_cluster))
         .routes(routes!(fleet::fleet_search))
+        .routes(routes!(fleet::fleet_moves))
+        .routes(routes!(fleet_move::resolve_fleet_migrate))
         // 클러스터 사이 옮기기(계획 90-5): 받는 쪽 예약·원본 쪽 미리 보기
         .merge(fleet_incoming::routes(OpenApiRouter::new()))
 }

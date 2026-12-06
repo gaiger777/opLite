@@ -1,7 +1,8 @@
 //! 받는 쪽 예약(계획 90 설계 §8.3·§8.8·§8.9, 90-5): `POST /fleet/incoming`(검사 차례 1~6, `dry_run`이면 미리 보기, 통과하면
 //! VM·볼륨 기록 `incoming` + IPAM(스펙의 주소 — Raft가 겹침을 막는다) + 통로 표), `GET /fleet/incoming/{vm}`·`renew`·
 //! `wait`·`commit`·`abort`. 이 단계의 `wait`·`commit`은 기록 전이만 한다 — 대상 노드의 받는 QEMU는 90-7이 잇는다.
-//! 예약 응답의 `endpoints`는 대상 노드의 API 주소, 표는 통로 끝점(`fleet_tunnel.rs`, 90-6)이 확인한다.
+//! 예약 응답의 `endpoints`는 대상 노드의 API 주소, 표는 통로 끝점(`fleet_tunnel.rs`, 90-6)이 확인한다. 90-7부터 라이브
+//! 예약은 대상 노드에 받는 QEMU를 띄우고(`prepare_target`), `wait`는 그 QEMU를 기다리고, `abort`는 그것을 끈다.
 //! 임대가 지난 예약은 리더 정리([`upkeep`])가 되돌린다. 확정과 되돌림의 첫 쓰기는 같은 VM 기록을 revision 확인으로
 //! 다투므로 둘 중 하나만 이긴다.
 //!
@@ -16,6 +17,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_peer::{IncomingError, IncomingMigration, MigrateIncomingRequest, Transport};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::fleet_move::{
     self as fm, FleetDiskMode, FleetIncoming, FleetIncomingRequest, FleetIncomingState,
@@ -233,6 +235,12 @@ async fn plan(
     }
     if req.from.vm != req.vm.id {
         return Err(ApiError::bad_request("from.vm and vm.id differ"));
+    }
+    // 라이브 예약의 받는 QEMU는 원본 QEMU의 모양으로 켠다(90-7) — 그 기록이 있어야 기다리고 끈다.
+    if req.cpu_resolved.is_some() && req.hardware.is_none() {
+        return Err(ApiError::bad_request(
+            "a live reservation needs the hardware of the running VM",
+        ));
     }
     crate::resources::check_name(&req.vm.name)?;
     if req.folder.is_some() {
@@ -643,10 +651,102 @@ async fn remove_records(cluster: &Cluster, vm: Uuid, volumes: &[Uuid]) -> Result
     Ok(())
 }
 
-/// 대상 노드가 받을 준비를 한다. 90-5는 기록 전이만 하므로 할 것이 없다 — 90-7이 대상 노드에 `MigrateIncoming`
-/// (통로 모드)을 보내 받는 QEMU·볼륨·NBD를 준비한다.
-async fn prepare_target(_state: &AppState, _vm: &Vm) -> Result<(), ApiError> {
-    Ok(())
+// ---------------------------------------------------------------------------------------------------------------
+// 대상 노드 부르기(90-7): 이 노드가 대상 노드면 바로(`AppState.fleet_receiver`), 아니면 노드 사이 RPC
+// ---------------------------------------------------------------------------------------------------------------
+
+/// 대상 노드 `node`의 마이그레이션 받기를 부른다.
+enum TargetCall {
+    Incoming(MigrateIncomingRequest),
+    Wait(IncomingMigration),
+    Abort(IncomingMigration),
+}
+
+async fn call_target(state: &AppState, node: Uuid, call: TargetCall) -> Result<(), IncomingError> {
+    if node == state.node
+        && let Some(receiver) = &state.fleet_receiver
+    {
+        return match call {
+            TargetCall::Incoming(req) => receiver.incoming(req).await.map(drop),
+            TargetCall::Wait(req) => receiver.wait(req).await,
+            TargetCall::Abort(req) => receiver.abort(req).await,
+        };
+    }
+    let peers = state
+        .peers
+        .as_ref()
+        .ok_or_else(|| IncomingError::Unavailable("this node cannot reach other nodes".into()))?;
+    let addr = state
+        .cluster
+        .members()
+        .addr(orbivisor_cluster::types::NodeId(node))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            IncomingError::Unavailable(format!("node {node} is not a cluster member"))
+        })?;
+    match call {
+        TargetCall::Incoming(req) => peers.migrate_incoming(&addr, req).await.map(drop),
+        TargetCall::Wait(req) => peers.migrate_incoming_wait(&addr, req).await,
+        TargetCall::Abort(req) => peers.migrate_incoming_abort(&addr, req).await,
+    }
+}
+
+/// 대상 노드의 거절·실패를 예약의 오류로(원본에는 409 `remote_rejected{code}`로 간다)
+fn target_error(e: IncomingError) -> ApiError {
+    match e {
+        IncomingError::Incompatible(m) => ApiError::conflict("migration_incompatible", m),
+        IncomingError::Rejected(m) if m.starts_with(crate::incoming::SHARED_VOLUME_MISSING) => {
+            ApiError::conflict("shared_volume_missing", m)
+        }
+        IncomingError::Rejected(m) => ApiError::conflict("target_refused", m),
+        IncomingError::Failed(m) => ApiError::conflict("target_failed", m),
+        IncomingError::Unavailable(m) => {
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "target_unavailable", m)
+        }
+    }
+}
+
+/// 대상 노드가 받을 준비를 한다(설계 §8.3 — 90-7): 라이브 예약이면 대상 노드에 `MigrateIncoming`(통로 모드 — 받는
+/// QEMU를 `-incoming defer`로 띄우고 유닉스 소켓에서 듣고, 복사 모드 볼륨을 만들어 NBD로 내보내고, 같은 저장소 모드
+/// 이미지가 보이는지 본다)을 보낸다. 꺼진 채 예약(`cpu_resolved` 없음)은 여기서 할 것이 없다(90-8이 정한다).
+async fn prepare_target(
+    state: &AppState,
+    vm: &Vm,
+    req: &FleetIncomingRequest,
+    target: Uuid,
+    disks: &[IncomingDisk],
+) -> Result<(), ApiError> {
+    let Some(source) = req
+        .source_cpu
+        .as_ref()
+        .filter(|_| req.cpu_resolved.is_some())
+    else {
+        return Ok(());
+    };
+    let copies = disks
+        .iter()
+        .filter(|d| d.mode == FleetDiskMode::Copy)
+        .map(|d| {
+            let size_bytes = req
+                .disks
+                .iter()
+                .find(|x| x.volume == d.volume)
+                .map_or(0, |x| x.size_bytes);
+            orbivisor_peer::IncomingDisk {
+                volume: d.volume,
+                size_bytes,
+                base_synced_at: None,
+            }
+        })
+        .collect();
+    let call = TargetCall::Incoming(MigrateIncomingRequest {
+        vm: vm.id,
+        task: req.from.task,
+        qemu_version: source.qemu.clone(),
+        disks: copies,
+        transport: Transport::Tunnel,
+    });
+    call_target(state, target, call).await.map_err(target_error)
 }
 
 /// 다른 클러스터에서 옮겨 올 VM을 예약한다(설계 §8.3). 검사 차례: 기능·규약 판·권한 → id·이름(409 `vm_exists`·
@@ -689,6 +789,11 @@ pub async fn reserve_incoming(
             disks: planned.disks.clone(),
             state: FleetIncomingState::Preparing,
         }),
+        // 받는 QEMU는 원본 QEMU의 모양으로 켠다(90-7 — 맵을 적용한 하드웨어 기록).
+        hardware: req
+            .hardware
+            .as_ref()
+            .map(|hw| fm::map_hardware(hw, &req.networks, &req.security_groups)),
         ..VmStatus::default()
     };
     let mut made = Vec::new();
@@ -705,7 +810,7 @@ pub async fn reserve_incoming(
     }
     // 대상 노드 준비(90-7) → `ready`. 실패하면 만든 것을 스스로 지운다(설계 §8.9 3).
     let ready = async {
-        prepare_target(&state, &vm).await?;
+        prepare_target(&state, &vm, &req, planned.target, &planned.disks).await?;
         let current = cluster
             .get::<VmSpec>(vm.id)?
             .ok_or_else(|| ApiError::conflict("incoming_aborted", "the reservation is gone"))?;
@@ -727,6 +832,16 @@ pub async fn reserve_incoming(
         Ok::<_, ApiError>(())
     };
     if let Err(e) = ready.await {
+        // 대상 노드가 무엇을 했는지 모를 수 있다(시간 초과) — 받는 QEMU·만든 볼륨을 먼저 치우게 한다(닿지 않으면 그 노드의 정리가).
+        if req.cpu_resolved.is_some() {
+            let abort = TargetCall::Abort(IncomingMigration {
+                vm: vm.id,
+                task: req.from.task,
+            });
+            if let Err(e) = call_target(&state, planned.target, abort).await {
+                tracing::warn!(vm = %vm.id, error = %e, "cannot abort the receiving side of a failed reservation");
+            }
+        }
         remove_records(cluster, vm.id, &made).await.ok();
         return Err(e);
     }
@@ -892,6 +1007,20 @@ pub async fn wait_incoming(
     let vm = reserved_vm(&state, &principal, id)?.ok_or_else(|| absent(id))?;
     match &vm.status.incoming {
         Some(i) if i.from.task == body.task && i.state == FleetIncomingState::Ready => {
+            // 대상 노드의 받는 QEMU가 메모리를 다 받았는지(90-7). 꺼진 채 예약(하드웨어 기록 없음)은 받는 QEMU가 없다.
+            if vm.status.hardware.is_some() {
+                let node = vm.status.node.or(vm.spec.node).unwrap_or_default();
+                let wait = TargetCall::Wait(IncomingMigration {
+                    vm: id,
+                    task: body.task,
+                });
+                call_target(&state, node, wait).await.map_err(|e| match e {
+                    IncomingError::Unavailable(m) => {
+                        ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "target_unavailable", m)
+                    }
+                    e => ApiError::conflict("incoming_failed", e.to_string()),
+                })?;
+            }
             Ok(Json(status_of(id, Some(&vm))))
         }
         Some(i) if i.from.task == body.task && i.state == FleetIncomingState::Preparing => Err(
@@ -985,6 +1114,16 @@ pub async fn abort_incoming(
         audit.quiet();
         return Ok(Json(status_of(id, None)));
     };
+    // 대상 노드의 받는 QEMU를 끄고 복사 모드 볼륨을 지우게 한 뒤 기록을 지운다(닿지 않으면 그 노드의 정리가 — 기록이 없는
+    // 받는 QEMU를 끄고 만든 사본을 지운다).
+    let node = vm.status.node.or(vm.spec.node).unwrap_or_default();
+    let abort = TargetCall::Abort(IncomingMigration {
+        vm: id,
+        task: body.task,
+    });
+    if let Err(e) = call_target(&state, node, abort).await {
+        tracing::warn!(vm = %id, error = %e, "cannot abort the receiving side of a fleet reservation");
+    }
     roll_back(&state.cluster, &vm).await?;
     audit.detail(format!(
         "vm.fleet_migrate.abort vm {} task={}",

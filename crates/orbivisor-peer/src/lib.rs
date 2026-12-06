@@ -73,7 +73,7 @@ pub use metrics::{
 };
 pub use migration::{
     IncomingDisk, IncomingError, IncomingMigration, MigrateIncomingRequest,
-    MigrateIncomingResponse, MigrationReceiver,
+    MigrateIncomingResponse, MigrationReceiver, Transport,
 };
 pub use monitor::{LEASE_LIVENESS, NodeMonitor, NodeMonitorConfig, renew_liveness};
 pub use placement::{PlacementRequest, PlacementSource};

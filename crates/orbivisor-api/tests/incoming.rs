@@ -147,6 +147,7 @@ impl Setup {
             task,
             qemu_version: MOCK_QEMU_VERSION.into(),
             disks: vec![],
+            transport: Default::default(),
         }
     }
 

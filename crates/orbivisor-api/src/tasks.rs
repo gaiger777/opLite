@@ -13,6 +13,7 @@ mod export;
 pub(crate) mod failure;
 pub(crate) mod file_restore;
 mod firmware;
+mod fleet_migrate;
 mod hotplug;
 mod import;
 pub(crate) mod live_restore;
@@ -239,6 +240,12 @@ pub struct TaskRunnerConfig {
     /// 마이그레이션 디스크 기록 파일의 디렉터리(opld의 `{data_dir}/migration-disks`). 받는 쪽
     /// (`IncomingConfig::migration_disks`)과 같다. 없으면 로컬 디스크를 복사하는 마이그레이션은 실패한다.
     pub migration_disks: Option<PathBuf>,
+    /// 클러스터 사이 옮기기 통로의 대역폭(바이트/초, `[fleet] bandwidth_mib` — 없으면 제한 없음, 계획 90-7). 요청의
+    /// `bandwidth_mib`가 이긴다.
+    pub fleet_bandwidth: Option<u64>,
+    /// 클러스터 사이 옮기기의 commit 응답이 모호할 때 대상에 묻는 동안(`[fleet] commit_timeout`, 기본 10분 — 계획 90-7).
+    /// 지나면 `in_doubt`.
+    pub fleet_commit_timeout: Duration,
     /// 스냅샷·복제가 UEFI 변수를 복사하기 전에, 변수 파일이 다른 노드에 있으면 받아 온다. 없으면
     /// 이 노드의 파일을 그대로 쓴다.
     pub firmware: Option<Arc<dyn FirmwareFetcher>>,
@@ -327,6 +334,8 @@ impl TaskRunnerConfig {
             migration_timeout: Duration::from_secs(30 * 60),
             migration_disk_timeout: Duration::from_secs(12 * 3600),
             migration_disks: None,
+            fleet_bandwidth: None,
+            fleet_commit_timeout: Duration::from_secs(10 * 60),
             firmware: None,
             import_credentials: Arc::default(),
             updates: None,
@@ -871,6 +880,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmFirmwareReset { .. }
                 | TaskOp::FileRestoreToGuest { .. }
                 | TaskOp::VmExport { .. }
+                | TaskOp::VmFleetMigrate { .. }
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -980,6 +990,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VolumeFlatten
             // 볼륨 복사(계획 88)도 디스크 크기만큼 복사한다.
             | TaskOp::VolumeCopy { .. }
+            // 클러스터 사이 라이브 옮기기(계획 90-7)는 마이그레이션처럼 단계마다 한도가 있고 확정 중에 버리면 안 된다.
+            | TaskOp::VmFleetMigrate { .. }
     ) || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
@@ -1192,6 +1204,9 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
     }
     if let TaskOp::VmReplicate { .. } = task.spec.op {
         vm_replicate::discard(ctx, task, error).await;
+    }
+    if let TaskOp::VmFleetMigrate { remote, .. } = task.spec.op {
+        fleet_migrate::discard(ctx, task, remote, error).await;
     }
     if task.spec.op.is_ceph() {
         ceph::finished(ctx, task, Some(error)).await;
@@ -1551,8 +1566,12 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::flow_apply::run(&api, task)).await;
         }
-        // 클러스터 사이 옮기기 Task는 90-7·90-8이 붙인다(이 판의 API는 만들지 않는다).
-        TaskOp::VmFleetMigrate { .. } | TaskOp::VmFleetMove { .. } => {
+        // 라이브 클러스터 사이 옮기기(계획 90-7)
+        TaskOp::VmFleetMigrate { remote, request } => {
+            return Box::pin(fleet_migrate::run(ctx, task, *remote, request)).await;
+        }
+        // 꺼진 채 옮기기 Task는 90-8이 붙인다.
+        TaskOp::VmFleetMove { .. } => {
             Err("moving VMs between clusters is not available on this node yet".to_string())
         }
     };

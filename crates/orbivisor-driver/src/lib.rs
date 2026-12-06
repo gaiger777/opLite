@@ -43,9 +43,9 @@ pub use hypervisor::{
     LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 pub use migration::{
-    CatchUp, CatchUpState, IncomingPorts, MIGRATION_TLS_ID, MigrateOptions, MigrateTarget,
-    MirrorOptions, MirrorProgress, MirrorTarget, NBD_TLS_ID, format_duration, migration_tls_dir,
-    tcp_uri, write_migration_tls,
+    CatchUp, CatchUpState, FLEET_MIGRATION_SOCKET, FLEET_NBD_SOCKET, IncomingPorts,
+    MIGRATION_TLS_ID, MigrateOptions, MigrateTarget, MirrorOptions, MirrorProgress, MirrorTarget,
+    NBD_TLS_ID, format_duration, migration_tls_dir, tcp_uri, unix_socket, write_migration_tls,
 };
 pub use mock::{
     CatchUpCall, GuestAnswer, HotplugCall, IncrementalCall, MOCK_INCREMENT_BYTES, MockGuestFs,

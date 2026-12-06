@@ -38,6 +38,42 @@ pub struct MigrateOptions {
     pub devices: Option<Vec<String>>,
 }
 
+/// 클러스터 사이 통로(계획 90-7)의 받는 쪽 소켓 이름: `{run_dir}/fleet-in/<vm>/` 아래 마이그레이션 스트림·NBD 서버.
+/// 통로 채널 이름(`migration`·`nbd`)에 `.sock`을 붙인 것이다.
+pub const FLEET_MIGRATION_SOCKET: &str = "migration.sock";
+pub const FLEET_NBD_SOCKET: &str = "nbd.sock";
+
+/// 호스트 칸이 유닉스 소켓(또는 그 디렉터리)의 절대 경로이면 그 경로(계획 90-7). 호스트 이름·IP는 `/`로 시작하지 않는다.
+/// [`MigrateTarget`]·[`MirrorTarget`]의 `host`, `start_incoming`의 `listen_host`가 이 꼴이면 TLS 없이 유닉스 소켓을 쓴다.
+pub fn unix_socket(host: &str) -> Option<&Path> {
+    host.starts_with('/').then(|| Path::new(host))
+}
+
+impl MigrateTarget {
+    /// 유닉스 소켓 `path`로 보낸다(TLS 없음 — 통로가 망 구간을 감싼다, 계획 90-7).
+    pub fn unix(path: &Path) -> Self {
+        Self {
+            host: path.display().to_string(),
+            port: 0,
+            tls_hostname: String::new(),
+        }
+    }
+}
+
+impl MirrorTarget {
+    /// 디스크 `disk`를 유닉스 소켓 `path`의 NBD 내보내기 `disk{i}`로 미러한다(TLS 없음, 계획 90-7).
+    pub fn unix(disk: usize, path: &Path, format: ImageFormat) -> Self {
+        Self {
+            disk,
+            host: path.display().to_string(),
+            port: 0,
+            export: format!("disk{disk}"),
+            tls_hostname: String::new(),
+            format,
+        }
+    }
+}
+
 /// 받는 QEMU가 연 포트
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IncomingPorts {

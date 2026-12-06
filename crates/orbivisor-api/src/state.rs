@@ -142,6 +142,9 @@ pub struct AppState {
     /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6 — 받는 소켓 `{run_dir}/fleet-in/…`·예약마다 연결 상한). 노드 사이 서버의
     /// `FleetTunnel`과 같은 것을 써야 한다. 기본 자리는 올린 이미지 디렉터리 옆의 `run`(opld는 드라이버의 `run_dir`을 넣는다).
     pub fleet_tunnels: Arc<crate::fleet_tunnel::FleetTunnels>,
+    /// 이 노드의 마이그레이션 받기(계획 90-7 — opld의 `IncomingMigrations`, 노드 사이 서버와 같은 것). 클러스터 사이 예약의
+    /// 대상 노드가 이 노드면 받는 쪽 API가 노드 사이 RPC 대신 바로 부른다. 없으면 `peers`로 부른다.
+    pub fleet_receiver: Option<Arc<dyn orbivisor_peer::MigrationReceiver>>,
 }
 
 impl AppState {
@@ -217,6 +220,7 @@ impl AppState {
             ai,
             fleet: Arc::default(),
             fleet_tunnels,
+            fleet_receiver: None,
         }
     }
 }

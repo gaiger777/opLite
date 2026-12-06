@@ -40,6 +40,233 @@ pub(crate) enum FleetCmd {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// 이 클러스터에 들고 나는 클러스터 사이 옮기기(진행 중 + 30일): VM·방향·상대 클러스터·상태·단계·바이트·Task
+    Moves,
+}
+
+/// `vm fleet-migrate`(계획 90-7): 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(같은 id·MAC·IP).
+#[derive(clap::Args)]
+pub(crate) struct FleetMigrateArgs {
+    pub vm: String,
+    /// 대상 원격(이름이나 id)
+    #[arg(long)]
+    pub remote: String,
+    /// 대상 노드(대상 클러스터의 이름이나 id, 없으면 대상이 고름)
+    #[arg(long)]
+    pub node: Option<String>,
+    /// 대상 폴더 id(대상 클러스터의 것)
+    #[arg(long)]
+    pub folder: Option<String>,
+    /// 대상에서 쓸 이름
+    #[arg(long)]
+    pub name: Option<String>,
+    /// 원본 풀 → 대상 풀(없는 이름은 같은 이름)
+    #[arg(long = "pool", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
+    pub pools: Vec<(String, String)>,
+    #[arg(long = "network", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
+    pub networks: Vec<(String, String)>,
+    #[arg(long = "security-group", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
+    pub security_groups: Vec<(String, String)>,
+    /// 통로 대역폭 상한(MiB/s)
+    #[arg(long)]
+    pub bandwidth: Option<u64>,
+    /// `host`·`max` CPU 막기를 넘긴다(admin)
+    #[arg(long)]
+    pub force_cpu: bool,
+    /// 검사만 하고 미리 보기를 보인다
+    #[arg(long)]
+    pub dry_run: bool,
+    /// 끝날 때까지 기다리며 단계·바이트를 보인다(`in_doubt`면 끝 코드 3)
+    #[arg(long)]
+    pub wait: bool,
+}
+
+/// 옮기기 요청 본문
+fn migrate_body(a: &FleetMigrateArgs) -> Value {
+    let map = |pairs: &[(String, String)]| -> serde_json::Map<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect()
+    };
+    let mut body = serde_json::json!({ "remote": a.remote });
+    for (key, value) in [
+        ("node", a.node.clone().map(Value::String)),
+        ("folder", a.folder.clone().map(Value::String)),
+        ("name", a.name.clone().map(Value::String)),
+        ("bandwidth_mib", a.bandwidth.map(Value::from)),
+    ] {
+        if let Some(v) = value {
+            body[key] = v;
+        }
+    }
+    for (key, pairs) in [
+        ("pools", &a.pools),
+        ("networks", &a.networks),
+        ("security_groups", &a.security_groups),
+    ] {
+        if !pairs.is_empty() {
+            body[key] = Value::Object(map(pairs));
+        }
+    }
+    if a.force_cpu {
+        body["force_cpu"] = Value::Bool(true);
+    }
+    body
+}
+
+/// 미리 보기의 줄들(대상 노드·디스크·NIC·경고·막힘)
+fn preview_lines(p: &Value) -> Vec<String> {
+    let mut out = vec![format!("target node: {}", cell(&p["target_node"]))];
+    for d in p["disks"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "disk {}: {} -> pool {} ({})",
+            cell(&d["volume"]),
+            cell(&d["mode"]),
+            cell(&d["pool"]),
+            cell(&d["format"])
+        ));
+    }
+    for n in p["nics"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "nic {}: network {} (L2 {})",
+            cell(&n["index"]),
+            cell(&n["network"]),
+            cell(&n["l2"])
+        ));
+    }
+    for w in p["warnings"].as_array().into_iter().flatten() {
+        out.push(format!("warning: {}", w.as_str().unwrap_or_default()));
+    }
+    for b in p["blocked"].as_array().into_iter().flatten() {
+        out.push(format!("blocked: {}", b.as_str().unwrap_or_default()));
+    }
+    out
+}
+
+/// `in_doubt` 실패의 안내와 끝 코드 3
+fn in_doubt_exit(vm: &str, error: &str) -> crate::declarative::Exit {
+    crate::declarative::Exit {
+        code: 3,
+        message: Some(format!(
+            "{error}\nthe move is in doubt: run `orbivisorctl vm fleet-resolve {vm}` once the remote cluster is reachable"
+        )),
+    }
+}
+
+pub(crate) async fn fleet_migrate(
+    client: &Client,
+    a: FleetMigrateArgs,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let body = migrate_body(&a);
+    let path = format!("/vms/{}/fleet-migrate", seg(&a.vm));
+    if a.dry_run {
+        let p = client.post(&format!("{path}?dry_run=true"), &body).await?;
+        if json_out {
+            return Ok(print_json(out, &p)?);
+        }
+        for line in preview_lines(&p) {
+            writeln!(out, "{line}")?;
+        }
+        return Ok(());
+    }
+    let task = client.post(&path, &body).await?;
+    let id = cell(&task["id"]);
+    if !a.wait {
+        if json_out {
+            return Ok(print_json(out, &task)?);
+        }
+        writeln!(out, "moving vm {} to {}: task {id}", a.vm, a.remote)?;
+        return Ok(());
+    }
+    let mut last = String::new();
+    let done = client
+        .wait_task_watch(&task, std::time::Duration::from_secs(24 * 3600), |t| {
+            let p = &t["status"]["progress"];
+            let now = match (p["stage"].as_str(), p["total_bytes"].as_u64()) {
+                (Some(stage), Some(total)) if total > 0 => format!(
+                    "{stage} {}/{} MiB",
+                    p["done_bytes"].as_u64().unwrap_or(0) >> 20,
+                    total >> 20
+                ),
+                (Some(stage), _) => stage.to_string(),
+                _ => String::new(),
+            };
+            if !now.is_empty() && now != last {
+                writeln!(err, "{now}")?;
+                last = now;
+            }
+            Ok(())
+        })
+        .await;
+    match done {
+        Ok(t) => {
+            if json_out {
+                return Ok(print_json(out, &t)?);
+            }
+            for w in t["status"]["error"].as_str().into_iter() {
+                writeln!(err, "warning: {w}")?;
+            }
+            writeln!(out, "vm {} moved to {}", a.vm, a.remote)?;
+            Ok(())
+        }
+        Err(e) if e.to_string().contains("fleet_commit_unknown") => {
+            Err(in_doubt_exit(&a.vm, &e.to_string()).into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `vm fleet-resolve`(계획 90-7): `in_doubt`인 옮기기를 대상에 다시 물어 푼다. `force_keep_source`는 묻지 않고 원본을 다시
+/// 돌린다(admin — 대상이 확정했다면 두 벌이 돈다).
+pub(crate) async fn fleet_resolve(
+    client: &Client,
+    vm: &str,
+    force_keep_source: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let body = if force_keep_source {
+        serde_json::json!({ "force": "keep-source" })
+    } else {
+        serde_json::json!({})
+    };
+    let r = client
+        .post(&format!("/vms/{}/fleet-migrate/resolve", seg(vm)), &body)
+        .await?;
+    let outcome = cell(&r["outcome"]);
+    match outcome.as_str() {
+        "committed" => writeln!(
+            out,
+            "vm {vm} was committed by the remote cluster; the source is cleaned up"
+        )?,
+        "rolled-back" => writeln!(out, "vm {vm} was not committed; it keeps running here")?,
+        _ => writeln!(
+            out,
+            "vm {vm} kept in this cluster without asking the remote (if the remote committed it, it runs twice)"
+        )?,
+    }
+    Ok(())
+}
+
+const MOVE_HEADERS: &[&str] = &["VM", "DIRECTION", "PEER", "STATE", "STAGE", "BYTES", "TASK"];
+
+fn move_row(m: &Value) -> Vec<String> {
+    let bytes = match (m["done_bytes"].as_u64(), m["total_bytes"].as_u64()) {
+        (Some(d), Some(t)) if t > 0 => format!("{}/{} MiB", d >> 20, t >> 20),
+        _ => "-".into(),
+    };
+    vec![
+        cell(&m["name"]),
+        cell(&m["direction"]),
+        cell(&m["peer"]),
+        cell(&m["state"]),
+        m["stage"].as_str().unwrap_or("-").to_string(),
+        bytes,
+        cell(&m["task"]),
+    ]
 }
 
 fn now_ms() -> i64 {
@@ -285,6 +512,14 @@ pub(crate) async fn fleet(
                 writeln!(out, "{note}")?;
             }
         }
+        FleetCmd::Moves => {
+            let r = client.get("/fleet/moves").await?;
+            if json_out {
+                return Ok(print_json(out, &r)?);
+            }
+            let rows: Vec<Vec<String>> = r.as_array().into_iter().flatten().map(move_row).collect();
+            table(out, MOVE_HEADERS, &rows)?;
+        }
     }
     Ok(())
 }
@@ -432,6 +667,79 @@ mod tests {
         assert_eq!(
             paths[1],
             "/api/v1/fleet/search?q=web+ip%3A10.&kind=vm&limit=5"
+        );
+    }
+
+    /// `vm fleet-migrate`의 본문(맵·대역폭·force), 기다림이 `in_doubt` 실패를 끝 코드 3으로, `fleet moves` 표, `vm fleet-resolve`
+    /// 강제 본문(계획 90-7)
+    #[tokio::test]
+    async fn fleet_migrate_waits_and_maps_in_doubt_to_exit_3() {
+        use crate::fake_api::fake_api;
+        let a = FleetMigrateArgs {
+            vm: "web".into(),
+            remote: "b".into(),
+            node: None,
+            folder: None,
+            name: Some("web2".into()),
+            pools: vec![("local".into(), "fast".into())],
+            networks: vec![("lan".into(), "lan-b".into())],
+            security_groups: vec![],
+            bandwidth: Some(50),
+            force_cpu: false,
+            dry_run: false,
+            wait: true,
+        };
+        assert_eq!(
+            migrate_body(&a),
+            json!({ "remote": "b", "name": "web2", "bandwidth_mib": 50,
+                    "pools": { "local": "fast" }, "networks": { "lan": "lan-b" } })
+        );
+        let (client, seen) = fake_api(|method, path| match (method, path) {
+            ("POST", "/api/v1/vms/web/fleet-migrate") => (202, json!({ "id": "t1" })),
+            ("GET", "/api/v1/tasks/t1") => (
+                200,
+                json!({ "id": "t1", "status": { "state": "failed",
+                    "error": "fleet_commit_unknown: cannot tell whether remote cluster \"b\" committed" } }),
+            ),
+            ("GET", "/api/v1/fleet/moves") => (
+                200,
+                json!([{ "vm": "v", "name": "web", "direction": "out", "peer": "b", "task": "t1",
+                         "state": "copying", "stage": "copying-disks", "done_bytes": 1048576,
+                         "total_bytes": 4194304, "started_at": 1 }]),
+            ),
+            ("POST", "/api/v1/vms/web/fleet-migrate/resolve") => {
+                (200, json!({ "vm": "v", "outcome": "kept-source" }))
+            }
+            _ => (404, json!({})),
+        })
+        .await;
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let e = fleet_migrate(&client, a, false, &mut out, &mut err)
+            .await
+            .unwrap_err();
+        let exit = e.downcast::<crate::declarative::Exit>().unwrap();
+        assert_eq!(exit.code, 3);
+        assert!(exit.message.unwrap().contains("vm fleet-resolve web"));
+        let mut out = Vec::new();
+        fleet(&client, FleetCmd::Moves, false, &mut out)
+            .await
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("copying-disks") && text.contains("1/4 MiB"),
+            "{text}"
+        );
+        let mut out = Vec::new();
+        fleet_resolve(&client, "web", true, &mut out).await.unwrap();
+        let bodies: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.body.to_string())
+            .collect();
+        assert!(
+            bodies.iter().any(|b| b.contains("keep-source")),
+            "{bodies:?}"
         );
     }
 }

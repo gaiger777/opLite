@@ -2576,6 +2576,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fleet/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이 클러스터에 들고 나는 클러스터 사이 옮기기(설계 §11): 진행 중(보내는 VM의 `fleet_move`, 받는 VM의 `incoming`)과
+         *     지난 30일에 끝난 보내기 Task(`vm-fleet-migrate`·`vm-fleet-move`). 볼 수 있는 VM의 줄만(VM이 없어진 끝난 줄은 루트를
+         *     모두 보는 주체만). 진행 중이 먼저, 그 안에서 최근이 먼저.
+         */
+        get: operations["fleet_moves"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fleet/search": {
         parameters: {
             query?: never;
@@ -6056,13 +6077,37 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(설계 §8). 이 단계는 `dry_run=true`만 받는다 — 원본 쪽 검사(템플릿 409
-         *     `vm_is_template`, 바쁨 409 `vm_busy`, 꺼짐 409 `vm_not_running`, 스냅샷·볼륨 스냅샷 409 `migration_unsupported`,
-         *     복제 409 `vm_replicated`)와 원격 기능(409 `remote_upgrading`) 뒤 대상의 미리 보기를 불러 200
-         *     `FleetMigratePreview`(대상이 막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`). 로컬에
-         *     `fleet-migrate`가 없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`, `force_cpu`는 admin.
+         * 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(설계 §8). 원본 쪽 검사(템플릿 409 `vm_is_template`, 바쁨 409 `vm_busy`,
+         *     꺼짐 409 `vm_not_running`, 스냅샷·볼륨 스냅샷 409 `migration_unsupported`, 복제 409 `vm_replicated`)와 원격 기능(409
+         *     `remote_upgrading`) 뒤 `dry_run`이면 대상의 미리 보기를 불러 200 `FleetMigratePreview`(대상이 막으면 409 `remote_rejected`,
+         *     닿지 않으면 502 `remote_unreachable`). 아니면 VM을 잠그고(`Migrating` + 옮기기 표시 `reserving`) 원본 노드에서 도는 202
+         *     Task `vm-fleet-migrate`(예약·통로·디스크·메모리·확정·원본 정리 — `tasks/fleet_migrate.rs`). 로컬에 `fleet-migrate`가
+         *     없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`, `force_cpu`는 admin.
          */
         post: operations["fleet_migrate_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/fleet-migrate/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `in_doubt`인(또는 Task가 끝났는데 확정을 보냈을 수 있는 단계에 남은) 옮기기를 푼다(설계 §8.9): 대상에 다시 물어 확정됐으면
+         *     원본 기록을 지우고(`committed` — 원본 노드가 멈춘 원본 QEMU를 끄고 복사한 원본 디스크를 지운다), 확정되지 않았으면(예약이
+         *     아직 이 Task의 것이면 먼저 되돌림을 보낸다) 표시를 지운다(`rolled-back` — 원본 노드의 reconciler가 원본을 이어서
+         *     실행한다). 대상에 닿지 않으면 409 `fleet_commit_unknown`. `force: "keep-source"`(admin)는 묻지 않고 원본을 다시 돌린다 —
+         *     대상이 확정했다면 두 벌이 돈다. 옮기기가 아직 돌면 409 `vm_busy`, 옮기는 중이 아니면 409 `fleet_not_in_doubt`.
+         */
+        post: operations["resolve_fleet_migrate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11916,6 +11961,11 @@ export interface components {
             /** @description `host`·`max` CPU 막기를 넘긴다(원본 쪽 admin만 — 원본이 보고 보낸다) */
             force_cpu?: boolean;
             from: components["schemas"]["FleetOrigin"];
+            /**
+             * @description 원본 QEMU의 실행 중 하드웨어 기록(라이브만, 90-7): 받는 QEMU를 원본과 같은 모양(CPU·NUMA·장치·CD-ROM)으로 켠다.
+             *     대상이 맵을 적용해(NIC 네트워크·보안 그룹) 예약 기록의 `status.hardware`로 둔다.
+             */
+            hardware?: components["schemas"]["RunningHardware"];
             /** @description 원본 네트워크 이름 → L2 모양(L2 이어짐 판정용) */
             network_l2?: {
                 [key: string]: components["schemas"]["NetworkL2"];
@@ -12065,6 +12115,49 @@ export interface components {
             to: string;
         };
         /**
+         * @description 옮기기 방향
+         * @enum {string}
+         */
+        FleetMoveDirection: "out" | "in";
+        /** @description `GET /fleet/moves`의 줄 하나(설계 §11 — 진행 중 + 30일) */
+        FleetMoveRow: {
+            direction: components["schemas"]["FleetMoveDirection"];
+            /** Format: int64 */
+            done_bytes?: number;
+            /** @description 실패 까닭(끝난 실패만) */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 끝난 시각(유닉스 초, 진행 중이면 없음)
+             */
+            finished_at?: number;
+            /** @description VM 이름(끝난 옮기기는 Task의 대상 이름) */
+            name: string;
+            /** @description 상대 클러스터(나감: 원격 이름, 들어옴: 원본 클러스터 이름) */
+            peer: string;
+            /** @description 진행 단계(Task 진행률 `stage`) */
+            stage?: string;
+            /**
+             * Format: int64
+             * @description 시작 시각(유닉스 초, 모르면 0)
+             */
+            started_at?: number;
+            /**
+             * @description 진행 중이면 단계(`reserving|copying|migrating|committing|finalizing|in-doubt`, 들어옴은 `preparing|ready|aborting`),
+             *     끝났으면 `succeeded|failed`
+             */
+            state: string;
+            /**
+             * Format: uuid
+             * @description 옮기기 Task(들어옴은 원본 클러스터의 Task)
+             */
+            task: string;
+            /** Format: int64 */
+            total_bytes?: number;
+            /** Format: uuid */
+            vm: string;
+        };
+        /**
          * @description 보내는 쪽 옮기기의 단계(설계 §8.1·§8.9)
          * @enum {string}
          */
@@ -12188,6 +12281,21 @@ export interface components {
             ticket: string;
             /** @description 대상 쪽 경고(L2·보안 그룹 규칙 다름·빠진 것) */
             warnings?: string[];
+        };
+        /** @description `POST /vms/{key}/fleet-migrate/resolve` 본문(설계 §8.9 `in_doubt` 풀기) */
+        FleetResolveRequest: {
+            /**
+             * @description `keep-source`(admin): 대상에 묻지 않고 원본을 다시 돌린다 — 대상이 확정했다면 두 벌이 돈다. 확인 글로 이 값을 그대로
+             *     적는다.
+             */
+            force?: string;
+        };
+        /** @description 풀기 결과 */
+        FleetResolveResult: {
+            /** @description `committed`(대상이 확정 — 원본을 정리한다)·`rolled-back`(확정 안 됨 — 원본을 다시 돌린다)·`kept-source`(강제) */
+            outcome: string;
+            /** Format: uuid */
+            vm: string;
         };
         /** @description 찾기 결과 한 줄 */
         FleetSearchHit: {
@@ -33410,6 +33518,33 @@ export interface operations {
             };
         };
     };
+    fleet_moves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMoveRow"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     fleet_search: {
         parameters: {
             query?: {
@@ -41363,6 +41498,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FleetMigratePreview"];
+                };
+            };
+            /** @description The move started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve_fleet_migrate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetResolveResult"];
                 };
             };
             "4XX": {

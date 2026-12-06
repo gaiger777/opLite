@@ -129,6 +129,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/fleet", Root(ClusterRead)),
     ("GET", "/fleet/clusters/{cluster}", Root(ClusterRead)),
     ("GET", "/fleet/search", Root(ClusterRead)),
+    // 들고 나는 옮기기(계획 90-7): VM 줄은 핸들러가 그 VM을 읽을 수 있는 것만 남긴다.
+    ("GET", "/fleet/moves", Root(ClusterRead)),
+    // `in_doubt` 풀기(계획 90-7): VM의 `vm.fleet_move`, `force`는 핸들러가 admin을 본다.
+    (
+        "POST",
+        "/vms/{key}/fleet-migrate/resolve",
+        Object(Vm, VmFleetMove),
+    ),
     // 노드
     ("GET", "/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}", Root(ClusterRead)),

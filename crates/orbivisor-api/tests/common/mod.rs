@@ -706,6 +706,30 @@ pub fn vm_request(name: &str) -> Value {
     })
 }
 
+/// 라이브 예약 본문에 원본 QEMU의 하드웨어 기록을 싣는다(계획 90-7): MAC이 없는 NIC에는 VM id로 정한 MAC을 주고
+/// (도는 VM은 MAC이 정해져 있다) `vm.spec`으로 켠 모양을 `hardware`로 둔다.
+#[allow(dead_code)]
+pub fn add_running_hardware(body: &mut Value) {
+    let id: Uuid = serde_json::from_value(body["vm"]["id"].clone()).unwrap();
+    let b = id.as_bytes();
+    let spec = &mut body["vm"]["spec"];
+    for (n, nic) in spec["nics"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if nic.get("mac").is_none() {
+            nic["mac"] = json!(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[14], b[15], n));
+        }
+    }
+    let s: orbivisor_types::vm::VmSpec = serde_json::from_value(spec.clone()).unwrap();
+    body["hardware"] = json!({
+        "cpu": s.cpu, "memory_mib": s.memory_mib, "firmware": s.firmware, "machine": s.machine,
+        "disks": s.disks, "nics": s.nics,
+    });
+}
+
 /// `FakeStorage::copy_sources`의 (대상, 원본, 태그, 잠금 무시)
 pub type CopySource = (Uuid, Uuid, Option<String>, bool);
 
@@ -1440,4 +1464,39 @@ impl Storage for FakeStorage {
         self.record("flatten", id).await;
         Ok(())
     }
+}
+
+/// 받는 쪽 API가 부를 이 노드의 마이그레이션 받기(`IncomingMigrations`, 계획 90-7)를 건다: 받는 소켓 뿌리는 `fleet_in`,
+/// 디스크 기록은 `{dir}/migration-disks`(Task 실행기와 같다), 저장소는 `storage`.
+#[allow(dead_code)]
+pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, fleet_in: PathBuf) {
+    let dir = state.upload_dir.parent().unwrap().to_path_buf();
+    let receiver = orbivisor_api::IncomingMigrations::new(
+        state.cluster.clone(),
+        state.hv.clone(),
+        orbivisor_api::IncomingConfig {
+            node: state.node,
+            mount_root: MOUNT_ROOT.into(),
+            storage: storage as Arc<dyn Storage>,
+            listen_host: "127.0.0.1".into(),
+            ports: 61100..=61199,
+            migration_disks: dir.join("migration-disks"),
+        },
+    )
+    .with_fleet_in(fleet_in);
+    state.fleet_receiver = Some(Arc::new(receiver));
+}
+
+/// 클러스터 사이 옮기기의 대상 클러스터(계획 90-7): 받는 쪽 API가 이 노드의 마이그레이션 받기(통로 받는 소켓
+/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기와 받기가 같은 `storage`를 쓴다.
+#[allow(dead_code)]
+pub async fn fleet_target(storage: Arc<FakeStorage>) -> Env {
+    let receiver_storage = storage.clone();
+    let mut env = Env::start_with_state(move |state| {
+        let run = state.upload_dir.with_file_name("run");
+        install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
+    })
+    .await;
+    env.start_runner_with(storage).await;
+    env
 }

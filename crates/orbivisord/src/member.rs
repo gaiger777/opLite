@@ -789,13 +789,17 @@ impl Member {
             }),
         ));
         // UEFI 변수·TPM 상태 파일은 드라이버의 state_dir(데이터 디렉터리)에 있다.
+        // 다른 클러스터에서 옮겨 오는 VM(계획 90-7)은 통로 받는 끝과 같은 `{run_dir}/fleet-in/<vm>/`에서 받는다. 받는 쪽 API는
+        // 대상 노드가 이 노드면 노드 사이 RPC 대신 같은 받기를 바로 부른다.
+        let incoming = Arc::new(
+            incoming
+                .with_firewall(gate.clone())
+                .with_replicas(replicas.clone())
+                .with_host_alloc(host_alloc.clone())
+                .with_fleet_in(config.run_dir.join("fleet-in")),
+        );
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
-            .with_migrations(Arc::new(
-                incoming
-                    .with_firewall(gate.clone())
-                    .with_replicas(replicas.clone())
-                    .with_host_alloc(host_alloc.clone()),
-            ))
+            .with_migrations(incoming.clone())
             .with_replicas(Arc::new(replicas.clone()))
             .with_uefi_vars(config.data_dir.clone())
             .with_firmware_copies(vars_templates)
@@ -874,6 +878,7 @@ impl Member {
             state.placement = placement;
             state.fleet = fleet;
             state.fleet_tunnels = fleet_tunnels;
+            state.fleet_receiver = Some(incoming.clone());
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {
@@ -1100,6 +1105,10 @@ impl Member {
             (config.migration.bandwidth_mib > 0).then_some(config.migration.bandwidth_mib << 20);
         runner_config.migration_timeout = config.migration.timeout;
         runner_config.migration_disk_timeout = config.migration.disk_timeout;
+        // 클러스터 사이 옮기기(계획 90-7)
+        runner_config.fleet_bandwidth =
+            (config.fleet.bandwidth_mib > 0).then_some(config.fleet.bandwidth_mib << 20);
+        runner_config.fleet_commit_timeout = config.fleet.commit_timeout;
         // 받는 쪽(IncomingConfig)과 같은 디렉터리다.
         runner_config.migration_disks = Some(config.data_dir.join(MIGRATION_DISKS_DIR));
         // 핫플러그 Task가 보안 그룹을 건 NIC를 붙이기 전에 규칙을 넣는다(reconciler와 같은 문).

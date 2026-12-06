@@ -262,7 +262,9 @@ impl Node {
                 // Task 실행기(`runner_config`)와 같다.
                 migration_disks: work.join("migration-disks"),
             },
-        );
+        )
+        // 다른 클러스터에서 옮겨 오는 VM의 받는 소켓(계획 90-7 — 통로와 같은 뿌리)
+        .with_fleet_in(self._tunnel_dir.path().join("fleet-in"));
         // opld처럼 API와 노드 간 서버가 같은 감사 로그를 쓴다.
         let audit = Arc::new(if self.audit_off {
             AuditLog::disabled()
@@ -5107,7 +5109,7 @@ async fn a_tunnel_reaching_another_api_node_is_forwarded_to_the_target_node() {
     let mut status = a.cluster.get::<NodeSpec>(b.id).unwrap().unwrap().status;
     status.cpu = Some(orbivisor_types::cpu::NodeCpu {
         catalog: String::new(),
-        qemu: "9.2.0".into(),
+        qemu: orbivisor_driver::mock::MOCK_QEMU_VERSION.into(),
         accel: "tcg".into(),
         vendor: None,
         model_id: None,
@@ -5122,22 +5124,19 @@ async fn a_tunnel_reaching_another_api_node_is_forwarded_to_the_target_node() {
     let (vm, task) = (Uuid::now_v7(), Uuid::now_v7());
     let mut spec = vm_request("mv-1")["spec"].clone();
     spec["power"] = serde_json::json!("running");
-    let (status, reserved) = admin
-        .post(
-            "/fleet/incoming",
-            serde_json::json!({
-                "protocol": 1,
-                "from": {
-                    "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
-                    "vm": vm, "task": task, "user": "admin"
-                },
-                "vm": { "id": vm, "name": "mv-1", "spec": spec, "labels": {} },
-                "node": "node2",
-                "cpu_resolved": { "model": "host" },
-                "source_cpu": { "qemu": "9.2.0", "accel": "tcg", "catalog": "" },
-            }),
-        )
-        .await;
+    let mut body = serde_json::json!({
+        "protocol": 1,
+        "from": {
+            "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
+            "vm": vm, "task": task, "user": "admin"
+        },
+        "vm": { "id": vm, "name": "mv-1", "spec": spec, "labels": {} },
+        "node": "node2",
+        "cpu_resolved": { "model": "host" },
+        "source_cpu": { "qemu": orbivisor_driver::mock::MOCK_QEMU_VERSION, "accel": "tcg", "catalog": "" },
+    });
+    common::add_running_hardware(&mut body);
+    let (status, reserved) = admin.post("/fleet/incoming", body).await;
     assert_eq!(status, StatusCode::CREATED, "{reserved}");
     assert_eq!(reserved["target_node"], b.id.to_string());
     let (_echo, mut events) = echo_server(&b.tunnels.socket_path(vm, "migration"));

@@ -790,7 +790,7 @@ impl QemuHypervisor {
     async fn setup_migration(
         &self,
         qmp: &QmpClient,
-        endpoint: TlsEndpoint,
+        endpoint: Option<TlsEndpoint>,
         tls_hostname: Option<&str>,
         bandwidth: Option<u64>,
         dirty_bitmaps: bool,
@@ -798,12 +798,15 @@ impl QemuHypervisor {
     ) -> Result<(), DriverError> {
         // 처음이면 없어서 실패한다.
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(MIGRATION_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
-        let add = qmp.add_tls_creds(MIGRATION_TLS_ID, &dir, endpoint);
-        flatten(
-            tokio::time::timeout(QMP_TIMEOUT, add).await,
-            "QMP object-add",
-        )?;
+        // 유닉스 소켓(계획 90-7 통로)이면 TLS를 끈다(빈 `tls-creds`).
+        if let Some(endpoint) = endpoint {
+            let dir = migration_tls_dir(&self.config.state_dir);
+            let add = qmp.add_tls_creds(MIGRATION_TLS_ID, &dir, endpoint);
+            flatten(
+                tokio::time::timeout(QMP_TIMEOUT, add).await,
+                "QMP object-add",
+            )?;
+        }
         // dirty-bitmaps: 증분 백업의 비트맵을 넘긴다. 양쪽 디스크 노드 이름이 같다(`disk{i}`).
         let caps = [
             ("events", true),
@@ -817,7 +820,11 @@ impl QemuHypervisor {
             "QMP migrate-set-capabilities",
         )?;
         let params = MigrationParameters {
-            tls_creds: Some(MIGRATION_TLS_ID.into()),
+            tls_creds: Some(if endpoint.is_some() {
+                MIGRATION_TLS_ID.into()
+            } else {
+                String::new()
+            }),
             tls_hostname: tls_hostname.map(str::to_string),
             max_bandwidth: bandwidth,
         };
@@ -839,8 +846,11 @@ impl QemuHypervisor {
     ) -> Result<IncomingPorts, DriverError> {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
+        if let Some(dir) = crate::migration::unix_socket(host) {
+            return listen_incoming_unix(qmp, self, dir, exports).await;
+        }
         // 받는 쪽은 보내는 쪽이 넘긴 비트맵만 받는다.
-        self.setup_migration(qmp, TlsEndpoint::Server, None, None, true, false)
+        self.setup_migration(qmp, Some(TlsEndpoint::Server), None, None, true, false)
             .await?;
         let no_port = |e: NoPort| {
             DriverError::Migration(match e {
@@ -2081,16 +2091,20 @@ impl Hypervisor for QemuHypervisor {
         let dirty_bitmaps =
             catch_up.is_none() && migrated_bitmaps(&query_disks(qmp).await?, &mirrored);
         let pause = opts.switchover_mirrors || catch_up.is_some();
+        let unix = crate::migration::unix_socket(&target.host);
         self.setup_migration(
             qmp,
-            TlsEndpoint::Client,
-            Some(&target.tls_hostname),
+            unix.is_none().then_some(TlsEndpoint::Client),
+            unix.is_none().then_some(target.tls_hostname.as_str()),
             opts.bandwidth,
             dirty_bitmaps,
             pause,
         )
         .await?;
-        let uri = tcp_uri(&target.host, target.port);
+        let uri = match unix {
+            Some(path) => format!("unix:{}", path.display()),
+            None => tcp_uri(&target.host, target.port),
+        };
         tracing::info!(%id, %uri, mirrors = mirrored.len(), catch_up = catch_up.is_some(), "migrating VM");
         flatten(
             tokio::time::timeout(QMP_TIMEOUT, qmp.migrate(&uri)).await,
@@ -2169,12 +2183,18 @@ impl Hypervisor for QemuHypervisor {
             }
         }
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(NBD_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
-        let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client);
-        flatten(
-            tokio::time::timeout(QMP_TIMEOUT, add).await,
-            "QMP object-add",
-        )?;
+        // 유닉스 소켓 대상(계획 90-7 통로)뿐이면 TLS 객체가 필요 없다.
+        if targets
+            .iter()
+            .any(|t| crate::migration::unix_socket(&t.host).is_none())
+        {
+            let dir = migration_tls_dir(&self.config.state_dir);
+            let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client);
+            flatten(
+                tokio::time::timeout(QMP_TIMEOUT, add).await,
+                "QMP object-add",
+            )?;
+        }
         let result = start_mirrors(qmp, targets, opts.speed).await;
         let result = match result {
             Ok(ids) => wait_mirrors_ready(qmp, &ids, opts).await,
@@ -3192,6 +3212,56 @@ fn mirror_failed(job: &JobInfo) -> DriverError {
         job.id,
         job.error.as_deref().unwrap_or("it ended early")
     ))
+}
+
+/// [`QemuHypervisor::listen_incoming`]의 유닉스 소켓 길(계획 90-7 — 클러스터 사이 통로의 받는 끝): 디렉터리 `dir`(0700)에
+/// `exports`가 있으면 NBD 서버(`nbd.sock`, TLS 없음, 쓰기 가능 내보내기 `disk{i}`)를 띄우고 `migration.sock`에서 받기
+/// 시작한다. 포트는 없으므로 0(NBD가 있으면 `Some(0)`)을 돌려준다.
+async fn listen_incoming_unix(
+    qmp: &QmpClient,
+    hv: &QemuHypervisor,
+    dir: &Path,
+    exports: &[usize],
+) -> Result<IncomingPorts, DriverError> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let migration = dir.join(crate::migration::FLEET_MIGRATION_SOCKET);
+    let nbd_path = dir.join(crate::migration::FLEET_NBD_SOCKET);
+    remove_if_exists(&migration)?;
+    remove_if_exists(&nbd_path)?;
+    hv.setup_migration(qmp, None, None, None, true, false)
+        .await?;
+    let mut nbd = None;
+    if !exports.is_empty() {
+        let start = qmp.nbd_server_start_unix(&nbd_path);
+        flatten(
+            tokio::time::timeout(QMP_TIMEOUT, start).await,
+            "QMP nbd-server-start",
+        )?;
+        let nodes = query_disk_nodes(qmp).await?;
+        for i in exports {
+            let export = format!("{EXPORT_PREFIX}{i}");
+            let node = nodes.get(*i).cloned().ok_or_else(|| {
+                DriverError::InvalidSpec(format!("the VM has no disk {i} to export"))
+            })?;
+            let add = qmp.block_export_add_nbd(&export, &node, &node);
+            flatten(
+                tokio::time::timeout(QMP_TIMEOUT, add).await,
+                "QMP block-export-add",
+            )?;
+        }
+        nbd = Some(0);
+    }
+    let uri = format!("unix:{}", migration.display());
+    flatten(
+        tokio::time::timeout(QMP_TIMEOUT, qmp.migrate_incoming(&uri)).await,
+        "QMP migrate-incoming",
+    )?;
+    Ok(IncomingPorts { migration: 0, nbd })
 }
 
 /// 디스크마다 대상 NBD 노드를 열고 미러 작업을 시작한다. 시작한 작업 id(= 노드 이름)를 돌려준다.

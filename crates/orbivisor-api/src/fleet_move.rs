@@ -1,13 +1,15 @@
 //! 보내는 쪽 클러스터 사이 옮기기(계획 90 설계 §8.1 1, 90-5): `POST /vms/{key}/fleet-migrate?dry_run=true` — 원본 쪽
 //! 검사(실행 중·바쁨·템플릿·스냅샷·볼륨 스냅샷·복제·핫플러그) 뒤 대상 클러스터의 `POST /fleet/incoming?dry_run=true`를
 //! 원격 토큰으로 불러 대상 쪽 막힘을 그대로 돌려준다(409 `remote_rejected{code, message}`). 대상이 `fleet-migrate`를
-//! 모르면 409 `remote_upgrading`. 실제 옮기기 Task(`vm-fleet-migrate`)는 90-7이 붙인다.
+//! 모르면 409 `remote_upgrading`. `dry_run`이 아니면 VM을 잠그고 옮기기 Task(`vm-fleet-migrate`, 90-7)를 만든다.
+//! `in_doubt` 풀기는 `POST /vms/{key}/fleet-migrate/resolve`(90-7).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use orbivisor_types::authz::Privilege;
@@ -44,7 +46,7 @@ use crate::state::AppState;
 const MAX_REMOTE_JSON: usize = 4 << 20;
 
 /// 원격에 JSON 요청 하나를 보내고 (상태, 본문 JSON)을 돌려준다. 본문이 JSON이 아니면 `Null`.
-async fn remote_json(
+pub(crate) async fn remote_json(
     client: &RemoteClient,
     method: Method,
     path: &str,
@@ -78,7 +80,7 @@ async fn remote_json(
 }
 
 /// 원격이 막은 답을 409 `remote_rejected{code, message}`로(403이면 code `forbidden` — 원격 토큰 주인의 권한이 모자람)
-fn remote_rejected(remote: &str, status: StatusCode, body: &Value) -> ApiError {
+pub(crate) fn remote_rejected(remote: &str, status: StatusCode, body: &Value) -> ApiError {
     let code = match status {
         StatusCode::FORBIDDEN => "forbidden".to_string(),
         _ => body["code"].as_str().unwrap_or("error").to_string(),
@@ -178,7 +180,7 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
 }
 
 /// 예약 요청을 만든다(원본 쪽 기록에서). `task`는 옮기기 Task(미리 보기는 nil).
-fn incoming_request(
+pub(crate) fn incoming_request(
     state: &AppState,
     principal: &Principal,
     vm: &Vm,
@@ -281,6 +283,7 @@ fn incoming_request(
             catalog: node_cpu.catalog,
         }),
         force_cpu: req.force_cpu,
+        hardware: vm.status.hardware.clone(),
     })
 }
 
@@ -305,15 +308,17 @@ fn source_warnings(state: &AppState, vm: &Vm) -> Result<Vec<String>, ApiError> {
     Ok(out)
 }
 
-/// 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(설계 §8). 이 단계는 `dry_run=true`만 받는다 — 원본 쪽 검사(템플릿 409
-/// `vm_is_template`, 바쁨 409 `vm_busy`, 꺼짐 409 `vm_not_running`, 스냅샷·볼륨 스냅샷 409 `migration_unsupported`,
-/// 복제 409 `vm_replicated`)와 원격 기능(409 `remote_upgrading`) 뒤 대상의 미리 보기를 불러 200
-/// `FleetMigratePreview`(대상이 막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`). 로컬에
-/// `fleet-migrate`가 없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`, `force_cpu`는 admin.
+/// 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(설계 §8). 원본 쪽 검사(템플릿 409 `vm_is_template`, 바쁨 409 `vm_busy`,
+/// 꺼짐 409 `vm_not_running`, 스냅샷·볼륨 스냅샷 409 `migration_unsupported`, 복제 409 `vm_replicated`)와 원격 기능(409
+/// `remote_upgrading`) 뒤 `dry_run`이면 대상의 미리 보기를 불러 200 `FleetMigratePreview`(대상이 막으면 409 `remote_rejected`,
+/// 닿지 않으면 502 `remote_unreachable`). 아니면 VM을 잠그고(`Migrating` + 옮기기 표시 `reserving`) 원본 노드에서 도는 202
+/// Task `vm-fleet-migrate`(예약·통로·디스크·메모리·확정·원본 정리 — `tasks/fleet_migrate.rs`). 로컬에 `fleet-migrate`가
+/// 없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`, `force_cpu`는 admin.
 #[utoipa::path(post, path = "/vms/{key}/fleet-migrate", tag = "vms",
     params(("key" = String, Path, description = "id or name"), IncomingQuery),
     request_body = FleetMigrateRequest,
     responses((status = 200, description = "Preview (dry run)", body = FleetMigratePreview),
+              (status = 202, description = "The move started", body = orbivisor_types::task::Task),
               (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn fleet_migrate_vm(
     State(state): State<Arc<AppState>>,
@@ -322,7 +327,7 @@ pub async fn fleet_migrate_vm(
     Path(key): Path<String>,
     Query(query): Query<IncomingQuery>,
     Json(req): Json<FleetMigrateRequest>,
-) -> Result<Json<FleetMigratePreview>, ApiError> {
+) -> Result<Response, ApiError> {
     let cluster = &state.cluster;
     let vm = lookup::<VmSpec>(cluster, &key)?;
     require_feature(cluster, FLEET_MIGRATE)?;
@@ -331,14 +336,6 @@ pub async fn fleet_migrate_vm(
             .authz
             .require_root(&principal, Privilege::ClusterAdmin)?;
     }
-    if !query.dry_run {
-        return Err(ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "not_implemented",
-            "live migration to another cluster is not available yet; use dry_run=true to preview it",
-        ));
-    }
-    audit.quiet();
     state.authorize(&principal, Action::Read, RemoteSpec::KIND)?;
     let remote = lookup::<RemoteSpec>(cluster, &req.remote)?;
     check_source_vm(&state, &vm)?;
@@ -366,6 +363,23 @@ pub async fn fleet_migrate_vm(
         e.details = Some(json!({ "remote": remote.name, "feature": FLEET_MIGRATE }));
         return Err(e);
     }
+    if !query.dry_run {
+        let task = start_fleet_migrate(&state, &vm, &remote, &req).await?;
+        let mut detail = format!(
+            "vm.fleet_migrate.start vm {} to={} task={}",
+            vm.name, remote.name, task.id
+        );
+        for (from, to) in req.networks.iter().chain(&req.security_groups) {
+            detail.push_str(&format!(" map {from}={to}"));
+        }
+        if req.force_cpu {
+            detail.push_str("; force cpu");
+        }
+        audit.detail(detail);
+        audit.folders([vm.spec.folder]);
+        return Ok((StatusCode::ACCEPTED, Json(task)).into_response());
+    }
+    audit.quiet();
     let value = serde_json::to_value(&body).map_err(ApiError::internal)?;
     let (status, answer) = remote_json(
         &client,
@@ -386,5 +400,185 @@ pub async fn fleet_migrate_vm(
     let mut warnings = source_warnings(&state, &vm)?;
     warnings.append(&mut preview.warnings);
     preview.warnings = warnings;
-    Ok(Json(preview))
+    Ok(Json(preview).into_response())
+}
+
+/// VM을 잠그고(설계 §8.1 2 — `Migrating` + 옮기기 표시 `reserving`, revision 확인) 원본 노드의 Task를 만든다. 잠근 뒤 다시
+/// 검사한다(검사와 쓰기 사이에 시작한 동작). Task를 만들지 못하면 표시를 푼다.
+async fn start_fleet_migrate(
+    state: &AppState,
+    vm: &Vm,
+    remote: &orbivisor_types::remote::Remote,
+    req: &FleetMigrateRequest,
+) -> Result<orbivisor_types::task::Task, ApiError> {
+    let cluster = &state.cluster;
+    let id = Uuid::now_v7();
+    let mut current = vm.clone();
+    let node = loop {
+        check_source_vm(state, &current)?;
+        let node = current
+            .spec
+            .node
+            .ok_or_else(|| ApiError::conflict("vm_not_running", "the VM has no node"))?;
+        let mut status = current.status.clone();
+        status.phase = VmPhase::Migrating;
+        status.fleet_move = Some(fm::FleetMove {
+            remote: remote.name.clone(),
+            cluster: remote
+                .status
+                .cluster_name
+                .clone()
+                .unwrap_or_else(|| remote.name.clone()),
+            task: id,
+            state: fm::FleetMoveState::Reserving,
+            target_node: None,
+            started_at: crate::backups::now(),
+        });
+        match cluster
+            .update_status_checked::<VmSpec>(current.id, current.revision, &status)
+            .await
+        {
+            Ok(_) => break node,
+            Err(orbivisor_cluster::ClusterError::Rejected(
+                orbivisor_cluster::types::Rejection::RevisionMismatch { .. },
+            )) => {
+                current = cluster
+                    .get::<VmSpec>(vm.id)?
+                    .ok_or_else(|| ApiError::not_found("VM was deleted"))?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let op = orbivisor_types::task::TaskOp::VmFleetMigrate {
+        remote: remote.id,
+        request: req.clone(),
+    };
+    match crate::tasks::create_task_with_id(cluster, id, op, vm.id, node).await {
+        Ok(task) => Ok(task),
+        Err(e) => {
+            if let Err(e) = crate::fleet_commit::release(cluster, vm.id, id).await {
+                tracing::warn!(vm = %vm.id, error = %e, "cannot release the fleet move mark");
+            }
+            Err(e)
+        }
+    }
+}
+
+/// `in_doubt`인(또는 Task가 끝났는데 확정을 보냈을 수 있는 단계에 남은) 옮기기를 푼다(설계 §8.9): 대상에 다시 물어 확정됐으면
+/// 원본 기록을 지우고(`committed` — 원본 노드가 멈춘 원본 QEMU를 끄고 복사한 원본 디스크를 지운다), 확정되지 않았으면(예약이
+/// 아직 이 Task의 것이면 먼저 되돌림을 보낸다) 표시를 지운다(`rolled-back` — 원본 노드의 reconciler가 원본을 이어서
+/// 실행한다). 대상에 닿지 않으면 409 `fleet_commit_unknown`. `force: "keep-source"`(admin)는 묻지 않고 원본을 다시 돌린다 —
+/// 대상이 확정했다면 두 벌이 돈다. 옮기기가 아직 돌면 409 `vm_busy`, 옮기는 중이 아니면 409 `fleet_not_in_doubt`.
+#[utoipa::path(post, path = "/vms/{key}/fleet-migrate/resolve", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = fm::FleetResolveRequest,
+    responses((status = 200, body = fm::FleetResolveResult),
+              (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn resolve_fleet_migrate(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<fm::FleetResolveRequest>,
+) -> Result<Json<fm::FleetResolveResult>, ApiError> {
+    let cluster = &state.cluster;
+    let vm = lookup::<VmSpec>(cluster, &key)?;
+    let Some(mark) = vm.status.fleet_move.clone() else {
+        return Err(ApiError::conflict(
+            "fleet_not_in_doubt",
+            format!("VM {:?} is not being moved to another cluster", vm.name),
+        ));
+    };
+    let running = cluster
+        .get::<orbivisor_types::task::TaskSpec>(mark.task)?
+        .is_some_and(|t| !t.status.state.is_finished());
+    if running {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "the move of VM {:?} is still running (task {})",
+                vm.name, mark.task
+            ),
+        ));
+    }
+    let outcome = match req.force.as_deref() {
+        Some(fm::FORCE_KEEP_SOURCE) => {
+            state
+                .authz
+                .require_root(&principal, Privilege::ClusterAdmin)?;
+            crate::fleet_commit::release(cluster, vm.id, mark.task)
+                .await
+                .map_err(ApiError::internal)?;
+            "kept-source"
+        }
+        Some(other) => {
+            return Err(ApiError::bad_request(format!(
+                "force must be {:?}, not {other:?}",
+                fm::FORCE_KEEP_SOURCE
+            )));
+        }
+        None => {
+            let remote = lookup::<RemoteSpec>(cluster, &mark.remote)?;
+            let client =
+                RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token)
+                    .map_err(remote_unreachable)?;
+            let unknown = |why: String| {
+                ApiError::conflict(
+                    "fleet_commit_unknown",
+                    format!(
+                        "cannot tell whether remote cluster {:?} committed VM {:?}: {why}; try again, or force keep-source",
+                        remote.name, vm.name
+                    ),
+                )
+            };
+            let status = crate::fleet_commit::status(&client, vm.id)
+                .await
+                .map_err(unknown)?;
+            match fm::commit_verdict(Some(&status), mark.task) {
+                fm::CommitVerdict::Committed => {
+                    crate::fleet_commit::set_state(
+                        cluster,
+                        vm.id,
+                        mark.task,
+                        fm::FleetMoveState::Finalizing,
+                        None,
+                    )
+                    .await
+                    .map_err(ApiError::internal)?;
+                    crate::fleet_commit::remove_records(cluster, &vm)
+                        .await
+                        .map_err(ApiError::internal)?;
+                    "committed"
+                }
+                fm::CommitVerdict::NotCommitted => {
+                    if matches!(
+                        status.phase,
+                        fm::FleetIncomingPhase::Ready | fm::FleetIncomingPhase::Preparing
+                    ) {
+                        crate::fleet_commit::call(&client, vm.id, mark.task, "abort")
+                            .await
+                            .map_err(unknown)?;
+                    }
+                    crate::fleet_commit::release(cluster, vm.id, mark.task)
+                        .await
+                        .map_err(ApiError::internal)?;
+                    "rolled-back"
+                }
+                fm::CommitVerdict::Unknown => {
+                    return Err(unknown(
+                        "the remote cluster holds another reservation for this VM".into(),
+                    ));
+                }
+            }
+        }
+    };
+    audit.detail(format!(
+        "vm.fleet_migrate.resolve vm {} task={} outcome={outcome}",
+        vm.name, mark.task
+    ));
+    audit.folders([vm.spec.folder]);
+    Ok(Json(fm::FleetResolveResult {
+        vm: vm.id,
+        outcome: outcome.into(),
+    }))
 }

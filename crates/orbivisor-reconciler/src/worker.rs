@@ -407,6 +407,11 @@ impl Worker {
             self.held_event = None;
             return Ok(());
         }
+        // 다른 클러스터로 옮기는 중인 VM(계획 90-7 `fleet_move`)은 옮기기 Task와 그 복구가 QEMU·상태를 다룬다: 멈춘 원본을
+        // 이어서 실행하거나 표시를 지우면 확정됐을 수도 있는 VM이 두 클러스터에서 돈다. 표시가 지워지면 다시 깨어 맞춘다.
+        if vm.status.fleet_move.is_some() {
+            return Ok(());
+        }
         // 남은 마이그레이션을 정리하는 쓰기는 과반수가 있어야 하므로 그 전에 끈다.
         self.fence(&vm).await?;
         if vm.status.migration.is_some() || vm.status.phase == VmPhase::Migrating {

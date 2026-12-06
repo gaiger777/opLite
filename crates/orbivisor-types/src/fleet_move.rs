@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::cpu::{Accel, CpuCatalogSpec, NodeCpu, ResolvedCpu};
 use crate::network::NetworkSpec;
 use crate::runtime::ImageFormat;
-use crate::vm::{VmSpec, VmStatus};
+use crate::vm::{RunningHardware, VmSpec, VmStatus};
 
 /// 예약 규약 판(설계 §10.1 `fleet_protocol: 1`). 두 클러스터의 Orbivisor 판이 달라도 이 판이 같으면 옮긴다.
 pub const INCOMING_PROTOCOL: u32 = 1;
@@ -409,6 +409,11 @@ pub struct FleetIncomingRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub force_cpu: bool,
+    /// 원본 QEMU의 실행 중 하드웨어 기록(라이브만, 90-7): 받는 QEMU를 원본과 같은 모양(CPU·NUMA·장치·CD-ROM)으로 켠다.
+    /// 대상이 맵을 적용해(NIC 네트워크·보안 그룹) 예약 기록의 `status.hardware`로 둔다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub hardware: Option<RunningHardware>,
 }
 
 /// 미리 보기 디스크 하나
@@ -692,10 +697,176 @@ pub fn incoming_phase(status: Option<&VmStatus>) -> FleetIncomingPhase {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// 라이브 옮기기 Task(90-7): 하드웨어 맵·`in_doubt` 판정·옮기기 목록·풀기
+// ---------------------------------------------------------------------------------------------------------------
+
+/// 원본 QEMU의 하드웨어 기록에 맵을 적용한다(설계 §8.5, 순수): NIC 네트워크·보안 그룹 이름을 대상 이름으로, 호스트 배치는
+/// 지운다(대상 노드가 고른다). 디스크 이름·MAC·주소는 같다.
+pub fn map_hardware(
+    hw: &RunningHardware,
+    networks: &BTreeMap<String, String>,
+    security_groups: &BTreeMap<String, String>,
+) -> RunningHardware {
+    let mut out = hw.clone();
+    for nic in &mut out.nics {
+        nic.network = mapped(networks, &nic.network).to_string();
+        for g in &mut nic.security_groups {
+            *g = mapped(security_groups, g).to_string();
+        }
+    }
+    out.host_placement = None;
+    out
+}
+
+/// commit 뒤 원본이 대상에 물어 얻은 판정(설계 §8.9)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitVerdict {
+    /// 대상이 확정했다 — 원본을 정리한다.
+    Committed,
+    /// 확정되지 않았음이 확실하다(되돌렸거나, 없거나, 아직 준비 중·준비됨이라 되돌림을 보낼 수 있다) — 원본을 다시 돌린다.
+    NotCommitted,
+    /// 아직 모른다(대상에 닿지 못함·다른 Task의 예약) — 다시 묻는다.
+    Unknown,
+}
+
+/// commit 응답이 모호할 때 `GET /fleet/incoming/{vm}`의 답으로 판정한다(설계 §8.9, 순수). 그 Task의 예약이 `ready`·
+/// `preparing`이면 commit이 닿지 않은 것이다 — 되돌림(`abort`)을 보내 확정을 막은 뒤에만 원본을 돌린다(부르는 쪽). 다른
+/// Task의 예약이면 모른다(같은 id로 다른 옮기기 — 사람이 볼 일).
+pub fn commit_verdict(status: Option<&FleetIncomingStatus>, task: Uuid) -> CommitVerdict {
+    let Some(s) = status else {
+        return CommitVerdict::Unknown;
+    };
+    match s.phase {
+        FleetIncomingPhase::Committed => CommitVerdict::Committed,
+        FleetIncomingPhase::Absent | FleetIncomingPhase::Aborting => CommitVerdict::NotCommitted,
+        FleetIncomingPhase::Preparing | FleetIncomingPhase::Ready if s.task == Some(task) => {
+            CommitVerdict::NotCommitted
+        }
+        FleetIncomingPhase::Preparing | FleetIncomingPhase::Ready => CommitVerdict::Unknown,
+    }
+}
+
+/// 옮기기 방향
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum FleetMoveDirection {
+    /// 이 클러스터에서 다른 클러스터로
+    Out,
+    /// 다른 클러스터에서 이 클러스터로
+    In,
+}
+
+/// `GET /fleet/moves`의 줄 하나(설계 §11 — 진행 중 + 30일)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetMoveRow {
+    pub vm: Uuid,
+    /// VM 이름(끝난 옮기기는 Task의 대상 이름)
+    pub name: String,
+    pub direction: FleetMoveDirection,
+    /// 상대 클러스터(나감: 원격 이름, 들어옴: 원본 클러스터 이름)
+    pub peer: String,
+    /// 옮기기 Task(들어옴은 원본 클러스터의 Task)
+    pub task: Uuid,
+    /// 진행 중이면 단계(`reserving|copying|migrating|committing|finalizing|in-doubt`, 들어옴은 `preparing|ready|aborting`),
+    /// 끝났으면 `succeeded|failed`
+    pub state: String,
+    /// 진행 단계(Task 진행률 `stage`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub stage: Option<String>,
+    #[serde(default)]
+    pub done_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    /// 시작 시각(유닉스 초, 모르면 0)
+    #[serde(default)]
+    pub started_at: u64,
+    /// 끝난 시각(유닉스 초, 진행 중이면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub finished_at: Option<u64>,
+    /// 실패 까닭(끝난 실패만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub error: Option<String>,
+}
+
+/// `POST /vms/{key}/fleet-migrate/resolve` 본문(설계 §8.9 `in_doubt` 풀기)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetResolveRequest {
+    /// `keep-source`(admin): 대상에 묻지 않고 원본을 다시 돌린다 — 대상이 확정했다면 두 벌이 돈다. 확인 글로 이 값을 그대로
+    /// 적는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub force: Option<String>,
+}
+
+/// 강제 풀기의 확인 값
+pub const FORCE_KEEP_SOURCE: &str = "keep-source";
+
+/// 풀기 결과
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetResolveResult {
+    pub vm: Uuid,
+    /// `committed`(대상이 확정 — 원본을 정리한다)·`rolled-back`(확정 안 됨 — 원본을 다시 돌린다)·`kept-source`(강제)
+    pub outcome: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cpu::CpuSource;
+
+    #[test]
+    fn commit_verdicts() {
+        let task = Uuid::now_v7();
+        let st = |phase, t: Option<Uuid>| FleetIncomingStatus {
+            vm: Uuid::nil(),
+            phase,
+            task: t,
+            lease_until: None,
+        };
+        use FleetIncomingPhase::*;
+        let cases = [
+            (Some(st(Committed, None)), CommitVerdict::Committed),
+            (Some(st(Absent, None)), CommitVerdict::NotCommitted),
+            (Some(st(Aborting, Some(task))), CommitVerdict::NotCommitted),
+            (Some(st(Ready, Some(task))), CommitVerdict::NotCommitted),
+            (Some(st(Preparing, Some(task))), CommitVerdict::NotCommitted),
+            (
+                Some(st(Ready, Some(Uuid::now_v7()))),
+                CommitVerdict::Unknown,
+            ),
+            (None, CommitVerdict::Unknown),
+        ];
+        for (status, want) in cases {
+            assert_eq!(commit_verdict(status.as_ref(), task), want, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn hardware_maps_rename_nics_and_drop_the_placement() {
+        let hw: RunningHardware = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": 1 }, "memory_mib": 256, "firmware": "bios", "machine": "virt",
+            "nics": [{ "network": "lan", "model": "virtio", "security_groups": ["web"] }],
+            "host_placement": { "node": Uuid::nil() }
+        }))
+        .unwrap();
+        let out = map_hardware(
+            &hw,
+            &BTreeMap::from([("lan".into(), "lan-b".into())]),
+            &BTreeMap::from([("web".into(), "web-b".into())]),
+        );
+        assert_eq!(out.nics[0].network, "lan-b");
+        assert_eq!(out.nics[0].security_groups, vec!["web-b".to_string()]);
+        assert_eq!(out.host_placement, None);
+    }
 
     #[test]
     fn channel_names() {

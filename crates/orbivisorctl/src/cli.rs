@@ -2392,6 +2392,16 @@ enum VmCmd {
         #[arg(long)]
         force: bool,
     },
+    /// 실행 중인 VM을 다른 클러스터(원격)로 라이브로 옮긴다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음)
+    /// 원본 클러스터에서 지운다(계획 90-7). `--wait`이면 단계·바이트를 보이고, 확정을 모르면(`in_doubt`) 끝 코드 3.
+    FleetMigrate(crate::fleet::FleetMigrateArgs),
+    /// 확정을 모르는(`in_doubt`) 클러스터 사이 옮기기를 대상에 다시 물어 푼다(계획 90-7).
+    FleetResolve {
+        vm: String,
+        /// 대상에 묻지 않고 원본을 다시 돌린다(admin) — 대상이 확정했다면 VM이 두 클러스터에서 돈다.
+        #[arg(long)]
+        force_keep_source: bool,
+    },
     Delete {
         vm: String,
         /// 스냅샷을 하나씩 먼저 지운다.
@@ -10493,6 +10503,13 @@ async fn vm(
             pool,
             force,
         } => vm_migrate(client, &vm, &node, pool, force, out, &mut std::io::stderr()).await?,
+        VmCmd::FleetMigrate(args) => {
+            crate::fleet::fleet_migrate(client, args, json_out, out, &mut std::io::stderr()).await?
+        }
+        VmCmd::FleetResolve {
+            vm,
+            force_keep_source,
+        } => crate::fleet::fleet_resolve(client, &vm, force_keep_source, out).await?,
         VmCmd::Delete { vm, with_snapshots } => {
             if with_snapshots {
                 // 내부 스냅샷은 서로 독립이라 차례는 상관없다. VM을 지울 수 없는데 스냅샷만

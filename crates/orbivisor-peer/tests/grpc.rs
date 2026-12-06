@@ -1052,6 +1052,7 @@ async fn migration_requests_reach_the_receiver_of_a_member() {
         task,
         qemu_version: version.into(),
         disks: vec![],
+        transport: Default::default(),
     };
     assert_eq!(
         peers
@@ -1224,6 +1225,7 @@ async fn incoming_migrations_run_on_the_work_runtime() {
         task: Uuid::now_v7(),
         qemu_version: "8.2.2".into(),
         disks: vec![],
+        transport: Default::default(),
     };
     nodes[0]
         .peers
@@ -1407,6 +1409,7 @@ async fn a_panicking_handler_answers_internal() {
         task: Uuid::now_v7(),
         qemu_version: "8.2.2".into(),
         disks: vec![],
+        transport: Default::default(),
     };
     let err = nodes[0]
         .peers

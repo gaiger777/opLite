@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::{Env, FakeStorage, TlsServer, WAIT, mark_pool_ready, vm_request};
 use orbivisor_api::{ClusterJanitor, ClusterJanitorConfig};
+use orbivisor_driver::{Hypervisor as _, RuntimeStatus};
 use orbivisor_types::cpu::NodeCpu;
 use orbivisor_types::fleet_move::{FleetMove, FleetMoveState};
 use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec};
@@ -30,7 +31,7 @@ async fn set_cpu(env: &Env) {
     let mut n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
     n.status.cpu = Some(NodeCpu {
         catalog: String::new(),
-        qemu: "9.2.0".into(),
+        qemu: orbivisor_driver::mock::MOCK_QEMU_VERSION.into(),
         accel: "tcg".into(),
         vendor: None,
         model_id: None,
@@ -57,9 +58,8 @@ async fn set_feature(env: &Env, on: bool) {
 }
 
 async fn target() -> Env {
-    let mut env = Env::start().await;
-    env.start_runner_with(Arc::new(FakeStorage::default()))
-        .await;
+    // 라이브 예약은 대상 노드의 받기를 부른다(계획 90-7).
+    let env = common::fleet_target(Arc::new(FakeStorage::default())).await;
     set_cpu(&env).await;
     env
 }
@@ -78,13 +78,17 @@ fn incoming(name: &str, vm: Uuid, task: Uuid, live: bool) -> Value {
     });
     if live {
         body["cpu_resolved"] = json!({ "model": "host" });
-        body["source_cpu"] = json!({ "qemu": "9.2.0", "accel": "tcg", "catalog": "" });
+        common::add_running_hardware(&mut body);
+        body["source_cpu"] = json!({ "qemu": orbivisor_driver::mock::MOCK_QEMU_VERSION, "accel": "tcg", "catalog": "" });
     }
     body
 }
 
 fn mac(body: &mut Value, mac: &str) {
     body["vm"]["spec"]["nics"][0]["mac"] = json!(mac);
+    if body.get("hardware").is_some() {
+        common::add_running_hardware(body);
+    }
 }
 
 async fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -119,6 +123,7 @@ async fn reservations_preview_record_conflict_and_abort() {
         "volume": disk, "name": "web-root", "size_bytes": 1u64 << 30, "format": "qcow2",
         "target_pool": "old"
     }]);
+    common::add_running_hardware(&mut body);
     body["pools"] = Value::Null;
     body.as_object_mut().unwrap().remove("pools");
     // 맵이 없는 풀 이름 그대로면 409 pool_not_found
@@ -231,9 +236,11 @@ async fn reservations_hold_renew_and_commit_once() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // 붙잡기: 원하는 상태가 running이어도 켜지 않는다.
+    // 붙잡기: 원하는 상태가 running이어도 켜지 않는다 — 도는 것은 받기만 하는 QEMU(통로 소켓에서 듣는다)뿐이다.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(env.pid(vm).await, None);
+    let receiving = env.hv.inspect(vm).await.unwrap().map(|s| s.status);
+    assert_ne!(receiving, Some(RuntimeStatus::Running));
+    assert!(env.hv.incoming_listen(vm).is_some());
     assert_eq!(
         env.cluster.get::<VmSpec>(vm).unwrap().unwrap().status.phase,
         VmPhase::Incoming
@@ -313,10 +320,15 @@ async fn reservations_hold_renew_and_commit_once() {
         StatusCode::CONFLICT,
         "incoming_committed",
     );
-    // 확정 뒤에는 이 클러스터의 VM: reconciler가 켠다.
+    // 확정 뒤에는 이 클러스터의 VM: reconciler가 받은 QEMU를 이어 돌린다.
     let deadline = Instant::now() + WAIT;
-    while env.pid(vm).await.is_none() {
-        assert!(Instant::now() < deadline, "the committed VM did not start");
+    while env.hv.inspect(vm).await.unwrap().map(|s| s.status) != Some(RuntimeStatus::Running) {
+        assert!(
+            Instant::now() < deadline,
+            "the committed VM did not start: {:?} {:?}",
+            env.hv.inspect(vm).await,
+            env.cluster.get::<VmSpec>(vm).unwrap().unwrap().status
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -495,7 +507,7 @@ async fn pair() -> Pair {
 }
 
 /// 원본 쪽 미리 보기: 대상의 미리 보기를 그대로(대상 노드·NIC), 대상이 막으면 409 `remote_rejected{code}`, 대상이 기능을
-/// 모르면 409 `remote_upgrading`, 실제 옮기기는 아직 501. 옮기기가 쓰는 원격은 지우지 못한다(409 `remote_in_use`).
+/// 모르면 409 `remote_upgrading`. 옮기기가 쓰는 원격은 지우지 못한다(409 `remote_in_use`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn source_preview_asks_the_remote_and_maps_its_refusals() {
     let p = pair().await;
@@ -517,11 +529,6 @@ async fn source_preview_asks_the_remote_and_maps_its_refusals() {
             .unwrap()
             .is_none()
     );
-
-    let got = admin
-        .post("/vms/web/fleet-migrate", json!({ "remote": "b" }))
-        .await;
-    assert_eq!(got.0, StatusCode::NOT_IMPLEMENTED, "{}", got.1);
 
     // 대상에 같은 이름이 있으면 대상의 코드를 실어 409 remote_rejected
     let remote_admin = p.remote.admin().await;

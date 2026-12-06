@@ -154,3 +154,8 @@
 1 36bb999ac9fa3ba01cd86e15b69ba736eecbbae8178aff111e6f2b7a14a8c2f6
 # 90-1·90-2와 90-5를 합침(응답 자료형 + 90-5의 칸 — 각각 같은 번호, 합쳐도 앞 판이 읽음) → 같은 번호
 1 d355c075c76007951c384f84e5cc8b4024cce285e94a4d86d2610a8e33c18617
+# 계획 90-7: 요청·응답 자료형만 — FleetIncomingRequest.hardware(원본 QEMU 모양, 요청에만), POST /vms/{key}/fleet-migrate의 202 Task,
+# /vms/{key}/fleet-migrate/resolve(FleetResolveRequest·FleetResolveResult), GET /fleet/moves(FleetMoveRow·FleetMoveDirection). Raft에 쓰는
+# 자료형은 그대로(옮기기 표시 FleetMove·Task 연산은 90-5의 것), 피어 RPC MigrateIncomingRequest.transport는 tcp면 쓰지 않아 옛 노드와
+# 같은 모양 → 같은 번호
+1 33a099badb7383b53ca3cf0e0a744930ba36992403f12ee5d5b74160226bee2d
