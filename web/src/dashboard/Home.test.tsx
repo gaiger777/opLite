@@ -1,9 +1,10 @@
 // 계획 80-5 홈(대시보드 2차에서 다시 짬): 노드별 현황 카드(할당은 숫자 + 눈금 있는 사용 차트), 표·맵 전환, VM별 사용량,
-// 차트마다의 기간, 화면 구성 서랍.
-import { screen, waitFor, within } from "@testing-library/react";
+// 차트마다의 기간, 대시보드에서 바로 편집.
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { DEFAULT_LAYOUT } from "@/dashboard/layout";
 import { NODE_LIVE_KEY } from "@/dashboard/usage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
@@ -396,29 +397,62 @@ it("starts every chart from the old page-level period, read as the nearest new o
   expect(on.length).toBeGreaterThanOrEqual(5);
 });
 
-it("customizes the home in a drawer: switches, order, presets and reset, saved per user", async () => {
+const saved = () => JSON.parse(localStorage.getItem(`opl.${ADMIN.user}.home.layout`)!);
+
+/** 편집 모드에 들어간 홈(좁은 화면 — jsdom의 matchMedia는 맞지 않는다고 답한다) */
+async function editHome() {
   home();
   const user = userEvent.setup();
-  const { container } = renderPage(<DashboardPage />);
+  const page = renderPage(<DashboardPage />);
   await screen.findByRole("group", { name: "node-a" });
   const widgets = () =>
-    [...container.querySelectorAll("[data-widget]")].map((el) => el.getAttribute("data-widget"));
-  await user.click(screen.getByRole("button", { name: "Customize" }));
-  const drawer = await screen.findByRole("dialog", { name: "Customize" });
-  const list = within(drawer).getByRole("list", { name: "Widgets" });
-  // 끄기 → 홈에서 빠지고 저장된다.
-  await user.click(within(list).getByRole("switch", { name: "Show VM usage" }));
+    [...page.container.querySelectorAll("[data-widget]")].map((el) =>
+      el.getAttribute("data-widget"),
+    );
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  // 편집 조각은 늦게 읽는다(처음 받을 때 시험 기계가 바쁘면 1초를 넘긴다)
+  const bar = await screen.findByRole("group", { name: "Edit dashboard" }, { timeout: 5000 });
+  await screen.findByRole("button", { name: "Move Alerts" });
+  return { user, page, widgets, bar };
+}
+
+it("edits the home in place: on and off, hide and add back, presets and reset, saved per user", async () => {
+  const { user, page, widgets, bar } = await editHome();
+  expect(page.router.state.location.search).toBe("?edit=1");
+  // 화면 구성 서랍은 없다 — 카드마다 손잡이와 단추
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Move Health strip" })).toHaveAttribute(
+    "aria-roledescription",
+    "movable widget",
+  );
+  // 숨기기 → 홈에서 빠지고 저장된다
+  await user.click(screen.getByRole("button", { name: "Hide VM usage" }));
   expect(widgets()).not.toContain("vmUsage");
-  const saved = () => JSON.parse(localStorage.getItem(`opl.${ADMIN.user}.home.layout`)!);
   expect(saved().hidden).toContain("vmUsage");
-  // 키보드로 순서 바꾸기
-  await user.click(within(list).getByRole("button", { name: "Move Alerts up" }));
-  expect(saved().order.indexOf("alerts")).toBeLessThan(saved().order.indexOf("vmUsage"));
+  expect(saved().v).toBe(5);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    'VM usage hidden. Add it back from "Add widget".',
+  );
+  // 위젯 추가(도구 줄): 숨긴 위젯 고르기 — 이름·설명, 권한 없는 것은 없다(관리자)
+  await user.click(within(bar).getByRole("button", { name: "Add widget" }));
+  const picker = await screen.findByRole("dialog", { name: "Add widget" });
+  expect(within(picker).getByRole("button", { name: /Storage pool usage/ })).toBeEnabled();
+  await expectNoAxeViolations(picker);
+  await user.click(within(picker).getByRole("button", { name: /VM usage/ }));
+  expect(widgets()).toContain("vmUsage");
+  expect(saved().hidden).not.toContain("vmUsage");
+  // 화면 끝의 점선 칸에서도 — 끝에 붙는다
+  await user.click(screen.getByRole("button", { name: "Add a widget at the end" }));
+  const end = await screen.findByRole("dialog", { name: "Add a widget at the end" });
+  await user.click(within(end).getByRole("button", { name: /Storage pool usage/ }));
+  expect(widgets().at(-1)).toBe("pools");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Move Storage pool usage" })).toHaveFocus(),
+  );
   // 프리셋: 최소 → 상태 띠·자원 줄·경보·작업만
-  await user.click(within(drawer).getByRole("radio", { name: "Minimal" }));
+  await user.click(within(bar).getByRole("radio", { name: "Minimal" }));
   expect(widgets()).toEqual(["health", "resources", "alerts", "tasks"]);
-  await user.click(within(drawer).getByRole("button", { name: "Reset to default" }));
-  // 상태 띠·자원 줄(한 줄 전체) → 왼쪽 노드·VM → 오른쪽 기둥 경보·작업·용량 여유·즐겨찾기
+  await user.click(within(bar).getByRole("button", { name: "Reset to default" }));
   expect(widgets()).toEqual([
     "health",
     "resources",
@@ -429,13 +463,161 @@ it("customizes the home in a drawer: switches, order, presets and reset, saved p
     "capacity",
     "favorites",
   ]);
-  // 화면 구성 중에는 빈 즐겨찾기도 자리가 보인다
+  // 편집 중에는 빈 즐겨찾기도 자리가 보인다
   expect(screen.getByRole("region", { name: "Favorites" })).toHaveTextContent("No favorites yet");
-  expect(within(drawer).getByRole("radio", { name: "Operator" })).toBeChecked();
-  await expectNoAxeViolations(drawer);
-  await user.click(within(drawer).getByRole("button", { name: "Done" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-});
+  expect(within(bar).getByRole("radio", { name: "Operator" })).toBeChecked();
+  await expectNoAxeViolations(page.container);
+  // 완료 → 보기로(바꾼 것은 이미 저장됨)
+  await user.click(within(bar).getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("group", { name: "Edit dashboard" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Move Alerts" })).not.toBeInTheDocument();
+  expect(page.router.state.location.search).toBe("");
+  expect(saved().order.slice(0, 2)).toEqual(["health", "resources"]);
+}, 15_000);
+
+it("reorders with the up and down buttons and with the keyboard, and cancel puts the layout back", async () => {
+  const { user, widgets, bar } = await editHome();
+  const before = saved;
+  expect(localStorage.getItem(`opl.${ADMIN.user}.home.layout`)).toBeNull();
+  // 위·아래 단추(한 열 — 좁은 화면)
+  await user.click(screen.getByRole("button", { name: "Move Alerts up" }));
+  expect(widgets().indexOf("alerts")).toBeLessThan(widgets().indexOf("vmUsage"));
+  expect(screen.getByRole("status")).toHaveTextContent("Alerts moved to before VM usage.");
+  expect(screen.getByRole("button", { name: "Move Health strip up" })).toBeDisabled();
+  // 키보드: 손잡이에서 Space로 들고 화살표로 옮기고 Space로 놓는다
+  const handle = screen.getByRole("button", { name: "Move Recent tasks" });
+  handle.focus();
+  await user.keyboard(" ");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Picked up Recent tasks. Arrow keys choose a place, Space drops, Escape cancels.",
+  );
+  await user.keyboard("{ArrowUp}{ArrowUp}");
+  // 놓을 자리에 빈 칸이 열린다
+  expect(screen.getByText("Drop Recent tasks here")).toBeInTheDocument();
+  await user.keyboard(" ");
+  expect(widgets().slice(2, 5)).toEqual(["nodes", "tasks", "alerts"]);
+  expect(screen.getByRole("status")).toHaveTextContent("Dropped Recent tasks on before Alerts.");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Move Recent tasks" })).toHaveFocus(),
+  );
+  // Esc는 든 것을 내려놓는다(순서 그대로)
+  await user.keyboard(" {ArrowDown}{Escape}");
+  expect(widgets().slice(2, 5)).toEqual(["nodes", "tasks", "alerts"]);
+  expect(screen.queryByText(/^Drop Recent tasks here/)).not.toBeInTheDocument();
+  expect(before().order.indexOf("tasks")).toBeLessThan(before().order.indexOf("alerts"));
+  // 취소 → 편집 전 배치(기본값)로 되돌려 저장
+  await user.click(within(bar).getByRole("button", { name: "Cancel" }));
+  expect(widgets()).toEqual([
+    "health",
+    "resources",
+    "nodes",
+    "vmUsage",
+    "alerts",
+    "tasks",
+    "capacity",
+    "favorites",
+  ]);
+  expect(saved().order).toEqual(DEFAULT_LAYOUT.order);
+  expect(screen.queryByRole("group", { name: "Edit dashboard" })).not.toBeInTheDocument();
+}, 15_000);
+
+/** 넓은 화면(두 열 편집): 편집 캔버스의 줄·열·카드 자리를 지어 준다(jsdom은 자리를 재지 않는다) */
+function wideScreen() {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === "(min-width: 1400px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  const rect = (x: number, y: number, w: number, h: number) => new DOMRect(x, y, w, h);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const canvas = document.querySelector("[data-edit-canvas]");
+    if (this === canvas) return rect(0, 0, 800, 700);
+    const rows = canvas ? [...canvas.querySelectorAll(":scope > [data-edit-row]")] : [];
+    // 한 줄 전체는 높이 60, 두 열 줄은 600(줄 사이 20)
+    const top = (i: number) => i * 80;
+    const r = rows.indexOf(this);
+    if (r !== -1) return rect(0, top(r), 800, this.dataset.editCard ? 60 : 600);
+    if (this.dataset.editCol) {
+      const row = rows.indexOf(this.parentElement!);
+      return this.dataset.editCol.endsWith(":main")
+        ? rect(0, top(row), 500, 600)
+        : rect(520, top(row), 280, 600);
+    }
+    if (this.dataset.editCard && this.parentElement?.dataset.editCol) {
+      const col = this.parentElement;
+      const box = col.getBoundingClientRect();
+      const j = [...col.querySelectorAll(":scope > [data-edit-card]")].indexOf(this);
+      return rect(box.left, box.top + j * 110, box.width, 100);
+    }
+    return rect(0, 0, 0, 0);
+  });
+}
+
+it("moves widgets between the columns on a wide screen by pointer, keyboard and the column button", async () => {
+  wideScreen();
+  const { user, page } = await editHome();
+  const column = (col: "main" | "side") =>
+    [...page.container.querySelectorAll(`[data-edit-col$=":${col}"] > [data-edit-card]`)].map(
+      (el) => el.getAttribute("data-edit-card"),
+    );
+  expect(column("main")).toEqual(["nodes", "vmUsage"]);
+  expect(column("side")).toEqual(["alerts", "tasks", "capacity", "favorites"]);
+  // 마우스로 끌기: 오른쪽 기둥의 최근 작업 → 왼쪽 열의 VM별 사용량 앞(빈 칸이 그 자리에 열린다)
+  const handle = screen.getByRole("button", { name: "Move Recent tasks" });
+  fireEvent.pointerDown(handle, {
+    button: 0,
+    isPrimary: true,
+    clientX: 600,
+    clientY: 280,
+    pointerType: "mouse",
+  });
+  fireEvent.pointerMove(window, { clientX: 300, clientY: 290 });
+  fireEvent.pointerMove(window, { clientX: 100, clientY: 280 });
+  const hole = screen.getByText("Drop Recent tasks here");
+  expect(hole.parentElement?.nextElementSibling).toHaveAttribute("data-edit-card", "vmUsage");
+  expect(page.container.querySelector('[data-edit-card="tasks"]')).toHaveAttribute("data-lifted");
+  fireEvent.pointerUp(window, { clientX: 100, clientY: 280 });
+  expect(column("main")).toEqual(["nodes", "tasks", "vmUsage"]);
+  expect(column("side")).toEqual(["alerts", "capacity", "favorites"]);
+  expect(saved().place).toEqual({ tasks: "main" });
+  // 제 카드 바로 아래 틈은 "제자리"(빈 칸 없이 놓아도 그대로)
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Move Alerts" }), {
+    button: 0,
+    isPrimary: true,
+    clientX: 600,
+    clientY: 170,
+    pointerType: "mouse",
+  });
+  fireEvent.pointerMove(window, { clientX: 600, clientY: 250 });
+  expect(page.container.querySelector('[data-edit-card="alerts"]')).toHaveAttribute("data-stay");
+  expect(screen.queryByText("Drop Alerts here")).not.toBeInTheDocument();
+  fireEvent.pointerUp(window, { clientX: 600, clientY: 250 });
+  expect(column("side")).toEqual(["alerts", "capacity", "favorites"]);
+  // 키보드: 오른쪽 기둥 맨 위에서 위로 → 왼쪽 열 끝
+  screen.getByRole("button", { name: "Move Alerts" }).focus();
+  await user.keyboard(" {ArrowUp} ");
+  expect(column("main")).toEqual(["nodes", "tasks", "vmUsage", "alerts"]);
+  // 열 단추: 왼쪽 열의 최근 작업을 다시 오른쪽 기둥으로(열 표시가 없어진다)
+  await user.click(screen.getByRole("button", { name: "Move Recent tasks to the side column" }));
+  expect(column("side")).toEqual(["tasks", "capacity", "favorites"]);
+  expect(saved().place).toEqual({ alerts: "main" });
+  // 왼쪽 열 끝의 점선 칸으로 숨긴 위젯 켜기(한 줄 전체 위젯은 고를 수 없다)
+  await user.click(screen.getByRole("button", { name: "Add a widget to the main column" }));
+  const picker = await screen.findByRole("dialog", { name: "Add a widget to the main column" });
+  expect(within(picker).queryByRole("button", { name: /Health strip/ })).not.toBeInTheDocument();
+  await user.click(within(picker).getByRole("button", { name: /Storage pool usage/ }));
+  expect(column("main").at(-1)).toBe("pools");
+  expect(saved().place).toEqual({ alerts: "main", pools: "main" });
+}, 15_000);
 
 it("shows what is left of the setup on the dashboard and reopens the guide from the menu (review 1)", async () => {
   home();
