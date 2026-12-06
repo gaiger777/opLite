@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useFleet } from "@/fleet/FleetPage";
-import { FRESH_TONE, type FleetSearchHit, hitHref } from "@/fleet/model";
+import { duplicateVms, FRESH_TONE, type FleetSearchHit, hitHref } from "@/fleet/model";
 import { useDebounced } from "@/lib/useDebounced";
 
 const KINDS = ["vm", "node", "network", "pool"] as const;
@@ -120,6 +120,16 @@ export function FleetSearchPage() {
               })}
             </p>
           )}
+          {duplicateVms(data.items).map((d) => (
+            // 두 클러스터에서 같은 VM id가 돈다(설계 §8.9 — `in_doubt`를 원본 지키기로 풀었는데 대상도 확정했을 때)
+            <p
+              key={d.id}
+              role="alert"
+              className="rounded-md border border-danger bg-danger-soft text-danger-fg px-3 py-2 text-sm font-medium"
+            >
+              {t("fleet.search.duplicate", { name: d.name, list: d.clusters.join(", ") })}
+            </p>
+          ))}
           <p role="status" className="text-sm text-muted-foreground">
             {data.items.length === 0
               ? t("fleet.search.none")

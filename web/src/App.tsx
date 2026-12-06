@@ -86,7 +86,7 @@ function flowPage(
 
 /** 전체 클러스터(계획 90-4)의 보기 하나. 보기들은 한 조각(`fleet/pages`)이고 문구(첫 화면 묶음 밖)를 더한 뒤 그린다. */
 function fleetPage(
-  name: "FleetPage" | "FleetSearchPage" | "RemoteScopeLayout" | "RemoteElsewherePage",
+  name: "FleetPage" | "FleetSearchPage" | "MovesPage" | "RemoteScopeLayout" | "RemoteElsewherePage",
 ) {
   return async () => {
     const m = await import("@/fleet/pages");
@@ -353,10 +353,11 @@ export const appRoutes: RouteObject[] = [
               { path: "apply-sets", lazy: declarativePage("ApplySetsPage") },
               { path: "apply-sets/:name", lazy: declarativePage("ApplySetPage") },
               { path: "remotes", lazy: page(() => import("@/remotes/RemotesPage"), "RemotesPage") },
-              // 전체 클러스터(계획 90-4): 개요·찾기와 원격 연결(예전 원격 클러스터 주소·토큰 관리, admin — 옛
+              // 전체 클러스터(계획 90-4): 개요·찾기·옮기기 목록(90-9)과 원격 연결(예전 원격 클러스터 주소·토큰 관리, admin — 옛
               // `/remotes/-manage`는 넘기기). 들어가기 화면(`/fleet/c/:remote/…`)은 `withRemoteScope`가 더한다.
               { path: "fleet", lazy: fleetPage("FleetPage") },
               { path: "fleet/search", lazy: fleetPage("FleetSearchPage") },
+              { path: "fleet/moves", lazy: fleetPage("MovesPage") },
               {
                 path: "fleet/connections",
                 lazy: page(() => import("@/remotes/RemotesManagePage"), "RemotesManagePage"),

@@ -220,6 +220,8 @@
       "POST /vms/{key}/guest/password": "VM {{key}} 게스트 비밀번호 바꾸기",
       "POST /vms/{key}/live-restore/cancel": "VM {{key}} 라이브 복원 취소",
       "POST /vms/{key}/fleet-migrate": "VM {{key}} 다른 클러스터로 옮기기",
+      "POST /vms/{key}/fleet-migrate/resolve": "VM {{key}}의 클러스터 사이 옮기기 풀기",
+      "POST /vms/{key}/fleet-move": "VM {{key}} 꺼서 다른 클러스터로 옮기기",
       "POST /fleet/incoming": "다른 클러스터에서 옮겨 올 VM 예약",
       "POST /fleet/incoming/{vm}/renew": "옮겨 오는 VM {{vm}} 예약 늘리기",
       "POST /fleet/incoming/{vm}/wait": "옮겨 오는 VM {{vm}} 기다리기",

@@ -290,6 +290,7 @@ it("moves remote cluster management to the fleet item's connections tab for admi
   ).toEqual([
     ["Overview", "/fleet"],
     ["Search", "/fleet/search"],
+    ["Moves", "/fleet/moves"],
     ["Connections", "/fleet/connections"],
   ]);
 });

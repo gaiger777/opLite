@@ -304,7 +304,7 @@ export const GROUPS: NavGroup[] = [
     key: "nav.group.admin",
     keywords: "nav.oldArea.settings",
     items: [
-      // 전체 클러스터(계획 90 — 설계 §7.1): 개요·찾기와 원격 연결(admin — 예전 "원격 클러스터" 탭). 원격 들어가기 화면
+      // 전체 클러스터(계획 90 — 설계 §7.1): 개요·찾기·옮기기 목록과 원격 연결(admin — 예전 "원격 클러스터" 탭). 원격 들어가기 화면
       // (`/fleet/c/<원격>/…`)도 이 항목이다.
       {
         id: "fleet",
@@ -312,6 +312,7 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/fleet", key: "nav.fleetOverview", kind: "remote", keywords: "nav.fleetKeywords" },
           { to: "/fleet/search", key: "nav.fleetSearch", kind: "remote" },
+          { to: "/fleet/moves", key: "nav.fleetMoves", kind: "remote" },
           { to: "/fleet/connections", key: "nav.fleetConnections", admin: true },
         ],
       },

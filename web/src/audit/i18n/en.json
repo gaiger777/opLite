@@ -220,6 +220,8 @@
       "POST /vms/{key}/guest/password": "Change the guest password of VM {{key}}",
       "POST /vms/{key}/live-restore/cancel": "Cancel the live restore of VM {{key}}",
       "POST /vms/{key}/fleet-migrate": "Move VM {{key}} to another cluster",
+      "POST /vms/{key}/fleet-migrate/resolve": "Resolve the cross-cluster move of VM {{key}}",
+      "POST /vms/{key}/fleet-move": "Move VM {{key}} to another cluster powered off",
       "POST /fleet/incoming": "Reserve a VM moving in from another cluster",
       "POST /fleet/incoming/{vm}/renew": "Renew the reservation of the VM moving in {{vm}}",
       "POST /fleet/incoming/{vm}/wait": "Wait for the VM moving in {{vm}}",

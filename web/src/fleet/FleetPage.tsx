@@ -20,9 +20,11 @@ import {
   type FleetCluster,
   fleetTotals,
   FRESH_TONE,
+  inDoubt,
   TILE_LIMIT,
   tilesShown,
 } from "@/fleet/model";
+import { useMoves } from "@/fleet/MovesPage";
 import { NodeTiles, TileLegend } from "@/fleet/NodeTiles";
 import { formatBytes, formatMib, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
@@ -59,6 +61,8 @@ export function FleetPage() {
   const blocked = blockedKey(fleet.error);
   const clusters = fleet.data?.clusters ?? [];
   const tiles = tilesShown(clusters);
+  // 풀어야 하는 옮기기(계획 90-9 — 설계 §8.9): 옛 서버(404)면 띠 없음
+  const doubt = (useMoves(!blocked).data ?? []).filter(inDoubt);
   return (
     <div className="flex flex-col gap-4">
       <PageHeader nav="/fleet" description={t("fleet.intro")} />
@@ -76,6 +80,19 @@ export function FleetPage() {
               className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
             >
               {t("fleet.unavailable")}
+            </p>
+          )}
+          {doubt.length > 0 && (
+            <p
+              role="alert"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-danger bg-danger-soft text-danger-fg px-3 py-2 text-sm"
+            >
+              <span className="font-medium">
+                {t("fleet.moves.doubtTitle", { count: doubt.length })}
+              </span>
+              <Link to="/fleet/moves" className="underline underline-offset-4">
+                {t("fleet.moves.open")}
+              </Link>
             </p>
           )}
           <Totals clusters={clusters} />

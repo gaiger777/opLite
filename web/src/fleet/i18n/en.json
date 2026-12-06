@@ -94,7 +94,8 @@
         "node": "Node",
         "ips": "Addresses",
         "folder": "Folder"
-      }
+      },
+      "duplicate": "Same VM running in two clusters: {{name}} in {{list}}. Turn one copy off."
     },
     "scope": {
       "banner": "Remote cluster: {{name}}",
@@ -106,6 +107,149 @@
       "elsewhere": "This screen doesn't open over the relay",
       "elsewhereHint": "Open screens such as settings, users, permissions and SDN editing in the remote cluster's own web.",
       "path": "Path {{path}}"
+    },
+    "move": {
+      "description": "Moves the VM to another Orbivisor cluster with the same id. The server checks everything first (preview); nothing changes until you start.",
+      "remote": "Target cluster",
+      "remoteHint": "A remote cluster registered on the Fleet › Connections tab.",
+      "pickRemote": "Choose a cluster",
+      "blocked": {
+        "upgrade": "{{name}} (needs an upgrade for moves)",
+        "unreachable": "{{name}} (unreachable)"
+      },
+      "noRemotes": "No remote cluster is registered. Add one on Fleet › Connections.",
+      "mode": "How",
+      "modes": {
+        "live": "Live",
+        "liveHint": "Keeps the guest running; same MAC and IPs.",
+        "cold": "Powered off",
+        "coldHint": "Works across QEMU versions and CPUs; the VM is off while it moves."
+      },
+      "liveNeedsRunning": "Only a running VM moves live.",
+      "shutdownFirst": "The VM is running: it is shut down (ACPI) before the move.",
+      "node": "Target node",
+      "auto": "Automatic",
+      "folder": "Folder",
+      "rootFolder": "/ (root)",
+      "loading": "Reading the pools, networks and security groups of {{name}}…",
+      "poolMap": "Storage pools",
+      "networkMap": "Networks",
+      "groupMap": "Security groups",
+      "mapTo": "Target for {{name}}",
+      "pick": "Choose…",
+      "sameName": "{{name}} (same name)",
+      "mapMissing": "{{name}} has no item with the same name for every row. Choose the targets.",
+      "shared": "Same storage — no copy",
+      "copy": "Copy {{size}}",
+      "l2": {
+        "same": "Same L2",
+        "unknown": "L2 unknown",
+        "different": "Different L2"
+      },
+      "bandwidth": "Bandwidth limit (MiB/s)",
+      "bandwidthHint": "Empty uses the cluster setting ([fleet] bandwidth_mib).",
+      "bandwidthDefault": "Cluster setting",
+      "bandwidthError": "Enter a whole number of MiB/s.",
+      "start": "Start it in the target cluster afterwards",
+      "newIps": "Take new addresses from the target's IPAM (SDN NICs)",
+      "checking": "Checking with the target cluster…",
+      "ready": "The target cluster accepts this move.",
+      "summary": "Target node {{node}} · copies {{size}}",
+      "ipsChange": "Some NICs get new addresses in the target cluster.",
+      "warnings": "Warnings",
+      "blockedTitle": "This move can't start",
+      "coldHint": "A powered-off move doesn't need the same QEMU version or CPU.",
+      "useCold": "Move powered off instead",
+      "codes": {
+        "migration_incompatible": "The target node runs a different QEMU version, so a live move isn't possible.",
+        "cpu_incompatible": "The target node can't run this VM's CPU model live.",
+        "remote_upgrading": "The target cluster doesn't support moves yet (upgrade it).",
+        "cluster_upgrading": "This cluster is still upgrading; moves open once every node runs the new version.",
+        "forbidden": "The target cluster's token may not receive VMs there (vm.fleet_move, vm.create, storage, network).",
+        "vm_running": "The VM is running. Shut it down or choose a live move.",
+        "vm_replicated": "The VM is replicated. Turn replication off before moving it.",
+        "vm_exists": "The target cluster already has a VM with this id.",
+        "name_conflict": "The target cluster already has a VM with this name.",
+        "quota_exceeded": "The target folder's quota would be exceeded."
+      },
+      "submitLive": "Move live",
+      "submitCold": "Move powered off",
+      "op": "Move {{vm}} to {{cluster}}",
+      "where": {
+        "label": "Move to",
+        "here": "This cluster",
+        "remote": "Another cluster"
+      }
+    },
+    "stage": {
+      "reserving": "Reserving",
+      "copying-disks": "Copying disks",
+      "migrating-memory": "Moving memory",
+      "committing": "Committing",
+      "finalizing": "Cleaning up",
+      "in-doubt": "In doubt",
+      "preparing": "Preparing",
+      "ready": "Ready",
+      "aborting": "Rolling back"
+    },
+    "progress": {
+      "moving": "Moving to cluster {{cluster}}",
+      "stages": "Move stages",
+      "inDoubt": "Move to {{cluster}} is in doubt — the VM is not running anywhere.",
+      "resolve": "Resolve",
+      "incoming": "Arriving from cluster {{cluster}} ({{state}})"
+    },
+    "moves": {
+      "intro": "VMs moving between this cluster and other clusters, and the moves finished in the last 30 days.",
+      "running": "In progress",
+      "done": "Finished (30 days)",
+      "noRunning": "Nothing is moving.",
+      "noDone": "No moves in the last 30 days.",
+      "col": {
+        "vm": "VM",
+        "direction": "Direction",
+        "state": "State",
+        "progress": "Progress",
+        "started": "Started",
+        "finished": "Finished"
+      },
+      "toPeer": "to {{peer}}",
+      "fromPeer": "from {{peer}}",
+      "copied": "Disk copy of {{name}}",
+      "state": {
+        "reserving": "Reserving",
+        "copying": "Copying disks",
+        "migrating": "Moving memory",
+        "committing": "Committing",
+        "finalizing": "Cleaning up",
+        "in-doubt": "In doubt",
+        "preparing": "Preparing",
+        "ready": "Ready",
+        "aborting": "Rolling back",
+        "succeeded": "Moved",
+        "failed": "Failed"
+      },
+      "doubtTitle_one": "{{count}} move is in doubt",
+      "doubtTitle_other": "{{count}} moves are in doubt",
+      "doubtHint": "The commit was sent but the target's answer was lost. The VM is paused on both sides until you resolve it.",
+      "open": "Open moves",
+      "resolve": "Resolve…",
+      "resolveTitle": "Resolve the move of {{name}}",
+      "resolveDescription": "Asks {{peer}} whether it committed the move: if so the source is cleaned up, otherwise the source runs again.",
+      "resolveHow": "How to resolve",
+      "ask": "Ask {{peer}}",
+      "askHint": "Safe: the same decision the move would have made. Fails if {{peer}} can't be reached.",
+      "keepSource": "Keep the source (force)",
+      "keepSourceHint": "Without asking, runs the VM here again. Only when {{peer}} is gone for good.",
+      "keepSourceRisk": "If {{peer}} did commit, the same VM runs in two clusters (same MAC and IPs). Make sure the copy in {{peer}} is off or gone.",
+      "typeToConfirm": "Type {{text}} to confirm",
+      "outcome": {
+        "committed": "{{peer}} had committed: {{name}} now lives there and the source is cleaned up.",
+        "rolled-back": "{{peer}} had not committed: {{name}} runs here again.",
+        "kept-source": "{{name}} runs here again (forced)."
+      },
+      "moving": "Moving",
+      "arriving": "Arriving"
     }
   }
 }

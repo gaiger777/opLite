@@ -106,3 +106,145 @@ export function hitHref(hit: FleetSearchHit): string {
   }[hit.row.k];
   return clusterHref(hit.cluster, path);
 }
+
+// ── 클러스터 사이 옮기기(계획 90-9 — 설계 §7.6) ──
+
+export type FleetMoveRow = components["schemas"]["FleetMoveRow"];
+export type FleetMigratePreview = components["schemas"]["FleetMigratePreview"];
+export type FleetMigrateRequest = components["schemas"]["FleetMigrateRequest"];
+export type L2 = components["schemas"]["L2"];
+
+/** 클러스터 사이 옮기기 기능(설계 §10.1) — 이 클러스터의 모든 노드와 대상 클러스터가 알려야 한다 */
+export const FLEET_MIGRATE = "fleet-migrate";
+
+/** 옮기기 방식: 라이브(켜진 채) · 꺼서(같은 id) */
+export type MoveMode = "live" | "cold";
+
+/** 옮겨 갈 수 있는 원격 하나: 기능이 없거나(옛 판) 요약이 없으면(닿지 않음) 까닭과 함께 막는다 */
+export interface MoveTarget {
+  remote: string;
+  name: string;
+  blocked: "upgrade" | "unreachable" | null;
+  nodes: FleetNodeTile[];
+}
+
+/** `GET /fleet`의 원격 가운데 옮겨 갈 곳(허브 자신은 뺌) */
+export function moveTargets(clusters: readonly FleetCluster[]): MoveTarget[] {
+  return clusters.flatMap((c) => {
+    if (!c.remote) return [];
+    const features = c.summary?.cluster.features;
+    const blocked = !c.summary
+      ? "unreachable"
+      : (features ?? []).includes(FLEET_MIGRATE)
+        ? null
+        : "upgrade";
+    return [{ remote: c.remote, name: c.name, blocked, nodes: c.summary?.nodes ?? [] }];
+  });
+}
+
+/**
+ * 맵의 기본값(설계 §8.5 — 없는 이름은 같은 이름): 대상에 같은 이름이 있으면 그 이름, 없으면 `""`(골라야 함). 이미 고른 값이
+ * 대상에 있으면 그대로 둔다.
+ */
+export function defaultMap(
+  sources: readonly string[],
+  targets: readonly string[],
+  chosen: Record<string, string> = {},
+): Record<string, string> {
+  return Object.fromEntries(
+    sources.map((s) => {
+      const picked = chosen[s];
+      if (picked && targets.includes(picked)) return [s, picked];
+      return [s, targets.includes(s) ? s : ""];
+    }),
+  );
+}
+
+/** 요청에 실을 맵: 같은 이름은 빼고(서버 기본), 고르지 않은 줄도 뺀다. 남은 것이 없으면 `undefined` */
+export function mapBody(map: Record<string, string>): Record<string, string> | undefined {
+  const entries = Object.entries(map).filter(([s, d]) => d !== "" && d !== s);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/** 막힌 까닭의 코드: 대상이 막았으면(`remote_rejected`) 대상의 코드 */
+export function blockCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null || !("code" in error)) return null;
+  const { code, details } = error as { code: string; details?: unknown };
+  if (code === "remote_rejected" && typeof details === "object" && details !== null) {
+    const inner = (details as { code?: unknown }).code;
+    if (typeof inner === "string") return inner;
+  }
+  return code;
+}
+
+/** 라이브가 이 까닭으로 막히면 꺼서 옮기기를 권한다(설계 §8.6 — QEMU 판·CPU·가속기가 달라도 꺼서는 된다) */
+const COLD_WORKS = new Set(["migration_incompatible", "cpu_incompatible", "migration_unsupported"]);
+
+/**
+ * 라이브 미리 보기의 막힘이 꺼서 옮기기로 풀리는지. `migration_unsupported`는 대상이 막았을 때만(가속기 다름) — 원본의 같은
+ * 코드는 스냅샷이라 꺼서도 막힌다.
+ */
+export function suggestCold(error: unknown): boolean {
+  const code = blockCode(error);
+  if (code === null || !COLD_WORKS.has(code)) return false;
+  return code !== "migration_unsupported" || (error as { code: string }).code === "remote_rejected";
+}
+
+/** 진행 단계(설계 §8.13). 꺼서 옮기기는 메모리 단계가 없다. */
+export const MOVE_STAGES = {
+  live: ["reserving", "copying-disks", "migrating-memory", "committing", "finalizing"],
+  cold: ["reserving", "copying-disks", "committing", "finalizing"],
+} as const satisfies Record<MoveMode, readonly string[]>;
+
+/** 옮기기 표시의 단계(`FleetMoveState`) → 진행 단계 이름 */
+export function stageOf(state: string, progressStage?: string): string {
+  if (progressStage && progressStage !== "") return progressStage;
+  return state === "copying" ? "copying-disks" : state === "migrating" ? "migrating-memory" : state;
+}
+
+/** 진행 줄의 차례(0부터) — 모르는 단계는 -1 */
+export function stageIndex(mode: MoveMode, stage: string): number {
+  return (MOVE_STAGES[mode] as readonly string[]).indexOf(stage);
+}
+
+export const L2_TONE: Record<L2, StatusTone> = {
+  same: "success",
+  unknown: "warning",
+  different: "danger",
+};
+
+/** `/fleet/moves` 줄이 `in_doubt`인지(손으로 풀어야 함) */
+export function inDoubt(row: Pick<FleetMoveRow, "state" | "direction">): boolean {
+  return row.direction === "out" && row.state === "in-doubt";
+}
+
+/** 진행 중인 줄(끝나지 않음) */
+export function moveRunning(row: Pick<FleetMoveRow, "finished_at" | "state">): boolean {
+  return row.finished_at === undefined && row.state !== "succeeded" && row.state !== "failed";
+}
+
+/** 줄의 상태 칩 색 */
+export function moveTone(row: FleetMoveRow): StatusTone {
+  if (row.state === "in-doubt" || row.state === "failed") return "danger";
+  if (row.state === "succeeded") return "success";
+  if (row.state === "aborting") return "warning";
+  return "info";
+}
+
+/** "두 클러스터에 같은 VM이 실행 중"(설계 §8.9 — `force keep-source` 뒤 대상도 확정했을 때): 찾기 줄에서 같은 VM id가 둘 이상의
+ * 클러스터에서 옮기는 중이 아닌 채 실행 중이면 그 VM과 클러스터들 */
+export function duplicateVms(
+  hits: readonly FleetSearchHit[],
+): { id: string; name: string; clusters: string[] }[] {
+  const running = new Map<string, { name: string; clusters: Set<string> }>();
+  for (const hit of hits) {
+    if (hit.row.k !== "vm" || hit.row.state !== "running" || hit.moving_between || hit.row.moving)
+      continue;
+    const seen = running.get(hit.row.id) ?? { name: hit.row.name, clusters: new Set<string>() };
+    seen.clusters.add(hit.cluster.name);
+    running.set(hit.row.id, seen);
+  }
+  return [...running.entries()]
+    .filter(([, v]) => v.clusters.size > 1)
+    .map(([id, v]) => ({ id, name: v.name, clusters: [...v.clusters].sort() }));
+}

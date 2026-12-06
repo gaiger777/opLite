@@ -46,12 +46,15 @@ export function isReverting(vmTasks: readonly Task[]): boolean {
 }
 
 /**
- * 서버의 `check_no_migration`: 옮기는 중이거나(`migrating`) 이 VM의 마이그레이션 Task가 끝나지 않았다. 이때
- * 서버는 다른 동작을 모두 받지 않는다(vm_busy).
+ * 서버의 `check_no_migration`: 옮기는 중이거나(`migrating`) 이 VM의 마이그레이션 Task가 끝나지 않았다. 다른 클러스터로
+ * 옮기는 중(`fleet_move` — 꺼서 옮기기는 `migrating`이 아님)이거나 받는 중(`incoming`)도 같다(계획 90). 이때 서버는 다른
+ * 동작을 모두 받지 않는다(vm_busy).
  */
 export function isMigrating(vm: Vm, vmTasks: readonly Task[]): boolean {
   return (
     vm.status.phase === "migrating" ||
+    vm.status.fleet_move != null ||
+    vm.status.incoming != null ||
     vmTasks.some(
       (task) =>
         task.spec.op.kind === "vm-migrate" &&

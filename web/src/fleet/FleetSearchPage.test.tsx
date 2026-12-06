@@ -86,3 +86,21 @@ it("filters by kind and cluster through the address", async () => {
   expect(await screen.findByRole("option", { name: "Site B" })).toBeInTheDocument();
   expect(screen.getByLabelText("Cluster")).toHaveValue("b");
 });
+
+it("warns in red when the same VM runs in two clusters", async () => {
+  const row = { k: "vm", id: "v9", name: "web-9", state: "running" };
+  server.use(
+    http.get(apiUrl("/fleet/search"), () =>
+      HttpResponse.json({
+        items: [
+          { cluster: { name: "hub", state: "fresh" }, row },
+          { cluster: { name: "Site B", remote: "b", state: "fresh" }, row },
+        ],
+      }),
+    ),
+  );
+  renderPage(<FleetSearchPage />, { path: "/fleet/search", url: "/fleet/search?q=web" });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Same VM running in two clusters: web-9 in Site B, hub. Turn one copy off.",
+  );
+});

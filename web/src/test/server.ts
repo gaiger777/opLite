@@ -40,6 +40,8 @@ export const server = setupServer(
   http.get(apiUrl("/network-migrations"), () => HttpResponse.json({ revision: 1, items: [] })),
   http.get(apiUrl("/alert-rules"), () => HttpResponse.json({ revision: 1, items: [] })),
   http.get(apiUrl("/backup-stores"), () => HttpResponse.json({ revision: 1, items: [] })),
+  // 계획 90-9: 클러스터 사이 옮기기 목록(전체 클러스터 개요의 `in_doubt` 띠가 읽는다)
+  http.get(apiUrl("/fleet/moves"), () => HttpResponse.json([])),
   http.get(apiUrl("/vms/:key/guest"), () => HttpResponse.json({ state: "no_agent" })),
   // CPU(계획 63): x86_64 노드 하나(카탈로그를 아직 알리지 않음), 기준 끔인 클러스터의 관리자 응답 모양이다. 기준이
   // 없으면 `cluster`에 `current`가 없다(리뷰 1 웹 #1 — 있으면 새 VM이 `cluster`로 시작한다). 다만 노드마다의 목록
