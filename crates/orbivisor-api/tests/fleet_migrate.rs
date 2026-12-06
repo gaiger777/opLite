@@ -8,11 +8,11 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{Env, FakeStorage, TlsServer, WAIT, mark_pool_ready, vm_request};
+use common::{Env, FakeStorage, TlsServer, WAIT, mark_pool_ready, set_pool_state, vm_request};
 use orbivisor_driver::DriverError;
 use orbivisor_types::cpu::NodeCpu;
 use orbivisor_types::fleet_move::{FleetMove, FleetMoveState};
-use orbivisor_types::node::NodeSpec;
+use orbivisor_types::node::{NodeSpec, PoolState};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{Volume, VolumePhase, VolumeSpec};
@@ -21,6 +21,9 @@ use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+/// 같은 저장소 모드에서 두 클러스터의 RBD 풀이 놓인 Ceph 클러스터
+const CEPH_FSID: &str = "6f1c1a52-0000-4000-8000-000000000090";
 
 async fn set_cpu(env: &Env) {
     let mut n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
@@ -74,10 +77,11 @@ async fn register(on: &Env, name: &str, target: &Env, server: &TlsServer) {
 }
 
 /// 두 클러스터 모두에 풀 `pool`(`backend`), 원본에 그 풀의 볼륨 `web-root`(이 노드, 준비됨)와 그것을 디스크로 쓰는 실행 중
-/// VM `web`. `shared`면 대상이 원본을 원격으로 등록한다(같은 저장소 판정의 조건 — 설계 §13).
+/// VM `web`. `shared`면 대상이 원본을 원격으로 등록하고 두 노드가 풀의 Ceph fsid를 같게 알린다(같은 저장소 판정의 조건 —
+/// 설계 §13·§8.4).
 async fn pair(backend: Value, shared: bool) -> (Pair, Uuid, Uuid) {
     let a_storage = Arc::new(FakeStorage::default());
-    // 원본 reconciler도 같은 가짜 저장소로 디스크를 켠다(NFS 풀을 마운트하지 않는다).
+    // 원본 reconciler도 같은 가짜 저장소로 디스크를 켠다(실제 저장소를 건드리지 않는다).
     let rc_storage = a_storage.clone();
     let mut a = Env::start_with(
         move |rc| rc.storage = rc_storage as Arc<dyn orbivisor_driver::Storage>,
@@ -108,14 +112,28 @@ async fn pair(backend: Value, shared: bool) -> (Pair, Uuid, Uuid) {
             )
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
-        mark_pool_ready(&env.cluster, env.node, "store").await;
+        if shared {
+            let state = PoolState {
+                ready: true,
+                ceph_fsid: Some(CEPH_FSID.into()),
+                ..Default::default()
+            };
+            set_pool_state(&env.cluster, env.node, "store", state).await;
+        } else {
+            mark_pool_ready(&env.cluster, env.node, "store").await;
+        }
     }
     let mut volume: Volume = Resource::new(
         "web-root",
         VolumeSpec {
             pool: "store".into(),
             size_bytes: 1 << 20,
-            format: ImageFormat::Qcow2,
+            // RBD 볼륨은 raw다.
+            format: if shared {
+                ImageFormat::Raw
+            } else {
+                ImageFormat::Qcow2
+            },
             content: Default::default(),
             base: None,
         },
@@ -238,15 +256,17 @@ async fn a_running_vm_moves_live_with_its_disk_copied() {
     assert_eq!(moves[0]["name"], "web");
 }
 
-/// 같은 저장소 모드(같은 NFS 정체, 대상이 원본을 원격으로 앎): 디스크를 복사하지 않고(미러 없음) 어느 쪽도 그 이미지를 지우지
-/// 않는다. 원본 클러스터의 볼륨 기록만 사라지고 대상은 같은 볼륨 id를 쓴다.
+/// 같은 저장소 모드(같은 RBD 정체, 대상이 원본을 원격으로 앎): 디스크를 복사하지 않고(미러 없음) 어느 쪽도 그 이미지를 지우지
+/// 않는다. 원본 클러스터의 볼륨 기록만 사라지고 대상은 같은 볼륨 id를 쓴다. NFS가 아니라 RBD인 것은 NFS 디스크의 위치가
+/// 실제 마운트(`/proc/self/mountinfo`)를 요구해 시험에서 VM을 띄울 수 없어서다(RBD 위치는 이미지 이름뿐 — NFS 정체는
+/// `pool_identity` 단위 시험).
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "opld uses NFS pools only on Linux (the reconciler and the receiver refuse them elsewhere)"
+    ignore = "opld uses RBD pools only on Linux (the reconciler refuses them elsewhere)"
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_shared_storage_mode_never_deletes_the_image() {
-    let backend = json!({ "kind": "nfs", "server": "nas.example", "export": "/vol/vms" });
+    let backend = json!({ "kind": "rbd", "pool": "vms" });
     let (p, vm, volume) = pair(backend, true).await;
     let task = start_move(&p).await;
     let done = p.a.admin().await.wait_task(&task).await;
