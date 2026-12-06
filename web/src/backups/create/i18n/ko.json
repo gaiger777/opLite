@@ -76,7 +76,7 @@
       "options": "기다림·상태",
       "noOverrides": "모든 노드 같음",
       "failingNow_one": "지금 {{nodes}}에서 실패 중: 기다림 뒤 대응합니다",
-      "failingNow_other": "지금 노드 {{count}}개({{nodes}})에서 실패 중: 기다림 뒤 대응합니다",
+      "failingNow_other": "지금 {{nodes}}에서 실패 중: 기다림 뒤 대응합니다",
       "sentence": "{{role}}을(를) 위해 {{target}}을(를) 검사하고, {{secs}}초 동안 실패하면 {{action}}."
     },
     "backupJobs": {
