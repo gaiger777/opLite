@@ -17,11 +17,8 @@ const source = (file: string) => {
 /** B 옆 서랍으로 옮긴 만들기·고치기(계획 85-6) */
 const SHEETS = [
   "/src/backups/BackupJobsPage.tsx",
-  "/src/alerts/RuleForm.tsx",
   "/src/ha-groups/HaGroupsPage.tsx",
   "/src/ha-checks/HaChecksPage.tsx",
-  "/src/placement/PlacementRulesPage.tsx",
-  "/src/alerts/NotificationTargetsPage.tsx",
 ];
 /** 고치기는 만들기와 같은 그릇 — 백업 저장소 설정(칸 7)도 서랍 */
 const EDIT_SHEETS = ["/src/backupStores/StoreSheet.tsx"];
@@ -44,6 +41,11 @@ const COMPOSERS = [
   "/src/networks/create/NetworkCreate.tsx",
   "/src/lb/create/LbCreate.tsx",
   "/src/routing/create/RouterCreate.tsx",
+  // 배치 규칙 만들기·고치기(만들기 개편 CX-7)
+  "/src/placement/create/PlacementCreate.tsx",
+  // 경보 규칙·알림 대상 만들기·고치기(만들기 개편 CX-7 — 85-6 서랍에서)
+  "/src/alerts/create/rule.tsx",
+  "/src/alerts/create/target.tsx",
 ];
 
 /**

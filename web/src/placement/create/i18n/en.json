@@ -1,0 +1,64 @@
+{
+  "placementCreate": {
+    "editTitle": "Edit {{name}}",
+    "saved": "Placement rule {{name}} saved.",
+    "created": "Placement rule {{name}} created.",
+    "kindHint": {
+      "affinity": "The VMs always run on one node and move together; one of them alone cannot be migrated.",
+      "anti-affinity": "No two of the VMs run on the same node.",
+      "soft-affinity": "Prefers one node for the VMs; each VM elsewhere adds the weight.",
+      "soft-anti-affinity": "Prefers different nodes; each other VM on the same node adds the weight.",
+      "node-affinity": "The VMs run only on the chosen nodes.",
+      "node-anti-affinity": "The VMs never run on the chosen nodes.",
+      "soft-node-affinity": "Prefers the chosen nodes; another node adds the weight.",
+      "soft-node-anti-affinity": "Avoids the chosen nodes; a chosen node adds the weight."
+    },
+    "vmBy": "Choose VMs",
+    "byNames": "By name",
+    "byLabel": "By label",
+    "vmNames": "VM names",
+    "vmTag": "VM label",
+    "vmTagHint": "KEY=VALUE (such as app=web). Applies to every VM with this label.",
+    "nodeBy": "Choose nodes",
+    "nodeTag": "Node label",
+    "nodeTagHint": "KEY=VALUE (such as disk=ssd). Node labels are set on the Nodes page.",
+    "weightHint": "1 to 100, 50 if empty. When 'if possible' rules clash, the larger number wins.",
+    "haMayViolate": "HA recovery may break this rule",
+    "haMayViolateHint": "If HA can recover a VM only by breaking the rule, it starts the VM anyway and shows the broken rule. Otherwise the VM stays off.",
+    "enabled": "On (an off rule is ignored)",
+    "errors": {
+      "exists": "A placement rule with this name already exists.",
+      "tag": "Use KEY=VALUE, such as zone=rack-a.",
+      "twoVms": "Name at least two VMs.",
+      "oneVm": "Name at least one VM.",
+      "vmNames": "Use valid VM names, each once.",
+      "nodes": "Choose at least one node.",
+      "weight": "From 1 to 100."
+    },
+    "nameHelp": "The name of this rule in lists, such as web-spread or db-on-ssd.",
+    "vmByHelp": "Name the VMs the rule applies to, or pick them by label. With a label, VMs that get the same label later follow too.",
+    "nodeByHelp": "Pick nodes one by one or by node label (such as disk=ssd). Node labels are set on the Nodes page.",
+    "nameAuto": "A free name",
+    "notYet": "Not created yet",
+    "otherName": "A VM not created yet",
+    "otherNameHint": "Rules may name VMs you create later.",
+    "add": "Add",
+    "matchCount": "{{count}} match now",
+    "matchCount_one": "{{count}} matches now",
+    "nodeChoice": {
+      "none": "The VMs with each other",
+      "names": "Nodes by name",
+      "tag": "Nodes by label"
+    },
+    "options": "Importance and HA",
+    "haKeeps": "HA keeps it",
+    "weightIs": "Importance {{weight}}",
+    "weightDefault": "Importance 50 (the default)",
+    "sentenceVm": "{{kind}}: {{vms}} VMs match now.",
+    "sentenceNode": "{{kind}}: {{vms}} VMs and {{nodes}} nodes match now.",
+    "preset": {
+      "spread": "Two on different nodes (hard)",
+      "together": "Same node if possible"
+    }
+  }
+}

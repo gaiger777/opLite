@@ -1,40 +1,27 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Mail, Plus, X } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { Mail, Plus } from "lucide-react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useNotificationTargets, type NotificationTargetView } from "@/alerts/alerts";
-import {
-  checkTargetForm,
-  destinationText,
-  emptyTargetForm,
-  SMTP_TLS,
-  targetFormOf,
-  targetRequestOf,
-  usesToken,
-  WEBHOOK_FORMATS,
-  type TargetForm,
-} from "@/alerts/targets";
+import { destinationText } from "@/alerts/targets";
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { Field } from "@/components/Field";
-import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { ListPending } from "@/components/ListPending";
 import { RowActions } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { SettingsDraftProvider } from "@/settings/draft";
 import { SettingRow, SettingsCard } from "@/settings/parts";
+
+/** 대상 작성기(만들기 개편 CX-7) — 처음 열 때 조각과 문구를 받는다 */
+const TargetComposer = lazy(() => import("@/alerts/create/load").then((m) => m.targetComposer()));
 
 /**
  * 알림 대상(SMTP·webhook): 목록, 만들기·고치기·지우기, 시험 보내기. 비밀이 있어 admin만 다루고 watch로 받지 않는다.
@@ -45,14 +32,25 @@ export function NotificationTargetsPage() {
   const admin = perms.can("read", "notification-target");
   const queryClient = useQueryClient();
   const targets = useNotificationTargets(admin);
-  const [dialog, setDialog] = useState<{ target: NotificationTargetView | null } | null>(null);
+  const [dialog, setDialog] = useState<{
+    target: NotificationTargetView | null;
+    seed?: NotificationTargetView;
+  } | null>(null);
   const [deleting, setDeleting] = useState<NotificationTargetView | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["notification-targets"] });
-  // "+ 만들기"·처음 설정 도우미(`?create=1`, 계획 80-8)가 만들기 대화상자를 연다.
-  useCreateParam(() => setDialog({ target: null }), admin, targets.isSuccess);
+  // "+ 만들기"·처음 설정 도우미(`?create=1`, 계획 80-8)가 만들기 작성기를 연다(`&from=<이름>`이면 비슷하게).
+  useCreateParam(
+    ({ from }) =>
+      setDialog({
+        target: null,
+        seed: targets.data?.find((x) => x.name === from || x.id === from),
+      }),
+    admin,
+    targets.isSuccess,
+  );
 
   if (!admin) {
     return (
@@ -152,6 +150,10 @@ export function NotificationTargetsPage() {
                         reason: testing === target.id ? t("alerts.targets.testing") : null,
                         onSelect: () => void test(target),
                       }}
+                      similar={(el) => {
+                        opener.current = el;
+                        setDialog({ target: null, seed: target });
+                      }}
                       items={[
                         {
                           id: "edit",
@@ -180,13 +182,23 @@ export function NotificationTargetsPage() {
           </SettingsCard>
         )}
         {dialog && (
-          <TargetDialog
-            target={dialog.target}
-            taken={list.map((x) => x.name)}
-            returnFocus={opener}
-            onClose={() => setDialog(null)}
-            onDone={changed}
-          />
+          <Suspense fallback={null}>
+            <TargetComposer
+              target={dialog.target}
+              seed={dialog.seed}
+              taken={list.map((x) => x.name)}
+              onClose={() => {
+                setDialog(null);
+                // 작성기 서랍은 연 단추를 모른다 — 단추가 아직 있으면 그리로
+                setTimeout(() => {
+                  if (opener.current?.isConnected) {
+                    opener.current.focus();
+                  }
+                });
+              }}
+              onDone={changed}
+            />
+          </Suspense>
         )}
         <ConfirmDialog
           open={deleteOpen}
@@ -208,354 +220,5 @@ export function NotificationTargetsPage() {
         />
       </div>
     </SettingsDraftProvider>
-  );
-}
-
-/** 대상 만들기(`target`이 null)와 고치기. 열 때만 그린다. */
-function TargetDialog({
-  target,
-  taken,
-  returnFocus,
-  onClose,
-  onDone,
-}: {
-  target: NotificationTargetView | null;
-  taken: string[];
-  returnFocus: RefObject<HTMLElement | null>;
-  onClose(): void;
-  onDone(): Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [form, setForm] = useState<TargetForm>(() =>
-    target ? targetFormOf(target) : emptyTargetForm(),
-  );
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const change = (part: Partial<TargetForm>) => setForm((f) => ({ ...f, ...part }));
-  const saved = target?.target;
-  const hasPassword = saved?.kind === "smtp" && saved.has_password;
-  const hasToken = saved?.kind === "webhook" && saved.has_token;
-
-  async function submit() {
-    const found = checkTargetForm(form, target, taken);
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const body = targetRequestOf(form, target);
-    if (target) {
-      await call(
-        api.PUT("/notification-targets/{key}", {
-          params: { path: { key: target.id }, header: { "If-Match": target.revision } },
-          body,
-        }),
-      );
-      toast.success(t("alerts.targets.saved", { name: target.name }));
-    } else {
-      await call(api.POST("/notification-targets", { body }));
-      toast.success(t("alerts.targets.created", { name: form.name }));
-    }
-    await onDone();
-  }
-
-  const text = (
-    id: string,
-    key: "host" | "port" | "user" | "from" | "to" | "url",
-    label: string,
-    hint?: string,
-  ) => (
-    <Field id={id} label={label} error={errors[key]} help={hint}>
-      {(a11y) => (
-        <Input
-          id={id}
-          autoComplete="off"
-          spellCheck={false}
-          value={form[key]}
-          onChange={(e) => change({ [key]: e.target.value })}
-          {...a11y}
-        />
-      )}
-    </Field>
-  );
-
-  const setHeader = (i: number, part: { name?: string; value?: string }) =>
-    change({ headers: form.headers.map((h, j) => (j === i ? { ...h, ...part } : h)) });
-
-  return (
-    <CreateSheet
-      // SMTP 칸이 많다 — 1440에서도 칸이 두 줄로 나란히 들어 서랍 안 스크롤이 없다
-      size="xl"
-      title={
-        target
-          ? t("alerts.targets.editTitle", { name: target.name })
-          : t("alerts.targets.createTitle")
-      }
-      description={t("alerts.targets.formDescription")}
-      submitLabel={target ? t("common.save") : t("common.create")}
-      returnFocus={returnFocus}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      {/* 종류는 만들 때만 고른다. */}
-      {!target && (
-        <Field
-          id="target-kind"
-          label={t("alerts.targets.kind")}
-          help={t("help.notificationTargets.kind")}
-          info="notificationTargets.kind"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="target-kind"
-              className="w-full"
-              value={form.kind}
-              onChange={(e) => {
-                change({ kind: e.target.value as TargetForm["kind"] });
-                setErrors({});
-              }}
-              {...a11y}
-            >
-              <NativeSelectOption value="webhook">
-                {t("alerts.targets.kinds.webhook")}
-              </NativeSelectOption>
-              <NativeSelectOption value="smtp">{t("alerts.targets.kinds.smtp")}</NativeSelectOption>
-            </NativeSelect>
-          )}
-        </Field>
-      )}
-      <Field
-        id="target-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.notificationTargets.name")}
-      >
-        {(a11y) => (
-          <Input
-            id="target-name"
-            autoComplete="off"
-            readOnly={target !== null}
-            value={form.name}
-            onChange={(e) => change({ name: e.target.value })}
-            {...a11y}
-          />
-        )}
-      </Field>
-      {form.kind === "smtp" ? (
-        <>
-          {text(
-            "target-host",
-            "host",
-            t("alerts.targets.host"),
-            t("help.notificationTargets.host"),
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            {text(
-              "target-port",
-              "port",
-              t("alerts.targets.port"),
-              t("help.notificationTargets.port"),
-            )}
-            <Field
-              id="target-tls"
-              label={t("alerts.targets.tls")}
-              help={t("help.notificationTargets.tls")}
-            >
-              {(a11y) => (
-                <NativeSelect
-                  id="target-tls"
-                  className="w-full"
-                  value={form.tls}
-                  onChange={(e) => change({ tls: e.target.value as TargetForm["tls"] })}
-                  {...a11y}
-                >
-                  {SMTP_TLS.map((tls) => (
-                    <NativeSelectOption key={tls} value={tls}>
-                      {t(`alerts.targets.tlsModes.${tls}`)}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              )}
-            </Field>
-          </div>
-          {text("target-user", "user", t("alerts.targets.user"), t("alerts.targets.userHint"))}
-          <Field
-            id="target-password"
-            label={t("alerts.targets.password")}
-            error={errors.password}
-            help={
-              hasPassword ? t("alerts.targets.secretSaved") : t("help.notificationTargets.password")
-            }
-          >
-            {(a11y) => (
-              <Input
-                id="target-password"
-                type="password"
-                autoComplete="new-password"
-                disabled={form.clearPassword}
-                value={form.password}
-                onChange={(e) => change({ password: e.target.value })}
-                {...a11y}
-              />
-            )}
-          </Field>
-          {hasPassword && (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="target-clear-password"
-                checked={form.clearPassword}
-                onCheckedChange={(on) => change({ clearPassword: on === true, password: "" })}
-              />
-              <Label htmlFor="target-clear-password">{t("alerts.targets.clearPassword")}</Label>
-            </div>
-          )}
-          {text(
-            "target-from",
-            "from",
-            t("alerts.targets.from"),
-            t("help.notificationTargets.from"),
-          )}
-          {text("target-to", "to", t("alerts.targets.to"), t("alerts.targets.toHint"))}
-        </>
-      ) : (
-        <>
-          {text(
-            "target-url",
-            "url",
-            t("alerts.targets.url"),
-            target ? t("alerts.targets.urlSaved") : t("alerts.targets.urlHint"),
-          )}
-          <Field
-            id="target-format"
-            label={t("alerts.targets.format")}
-            help={t("help.notificationTargets.format")}
-            info="notificationTargets.format"
-          >
-            {(a11y) => (
-              <NativeSelect
-                id="target-format"
-                className="w-full"
-                value={form.format}
-                onChange={(e) => change({ format: e.target.value as TargetForm["format"] })}
-                {...a11y}
-              >
-                {WEBHOOK_FORMATS.map((f) => (
-                  <NativeSelectOption key={f} value={f}>
-                    {t(`alerts.targets.formats.${f}`)}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            )}
-          </Field>
-          {usesToken(form.format) && (
-            <>
-              <Field
-                id="target-token"
-                label={t("alerts.targets.token")}
-                error={errors.token}
-                help={
-                  hasToken ? t("alerts.targets.secretSaved") : t("help.notificationTargets.token")
-                }
-              >
-                {(a11y) => (
-                  <Input
-                    id="target-token"
-                    type="password"
-                    autoComplete="new-password"
-                    disabled={form.clearToken}
-                    value={form.token}
-                    onChange={(e) => change({ token: e.target.value })}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-              {hasToken && (
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="target-clear-token"
-                    checked={form.clearToken}
-                    onCheckedChange={(on) => change({ clearToken: on === true, token: "" })}
-                  />
-                  <Label htmlFor="target-clear-token">{t("alerts.targets.clearToken")}</Label>
-                </div>
-              )}
-            </>
-          )}
-          {errors.token && !usesToken(form.format) && (
-            <p className="text-xs text-destructive">{t(errors.token)}</p>
-          )}
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">{t("alerts.targets.headers")}</legend>
-            <p className="text-xs text-muted-foreground">{t("help.notificationTargets.headers")}</p>
-            {form.headers.map((header, i) => (
-              <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-                <Input
-                  aria-label={t("alerts.targets.headerName", { n: i + 1 })}
-                  autoComplete="off"
-                  spellCheck={false}
-                  readOnly={header.saved}
-                  value={header.name}
-                  onChange={(e) => setHeader(i, { name: e.target.value })}
-                />
-                <Input
-                  aria-label={t("alerts.targets.headerValue", { n: i + 1 })}
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={header.saved ? t("alerts.targets.headerKept") : ""}
-                  value={header.value}
-                  onChange={(e) => setHeader(i, { value: e.target.value })}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("alerts.targets.removeHeader", { n: i + 1 })}
-                  onClick={() => change({ headers: form.headers.filter((_, j) => j !== i) })}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-            {errors.headers && <p className="text-xs text-destructive">{t(errors.headers)}</p>}
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  change({ headers: [...form.headers, { name: "", value: "", saved: false }] })
-                }
-              >
-                <Plus />
-                {t("alerts.targets.addHeader")}
-              </Button>
-            </div>
-          </fieldset>
-          <Field
-            id="target-ca"
-            label={t("alerts.targets.caPem")}
-            help={t("alerts.targets.caPemHint")}
-          >
-            {(a11y) => (
-              <textarea
-                id="target-ca"
-                rows={3}
-                spellCheck={false}
-                className="rounded-md border bg-transparent px-3 py-2 font-mono text-xs"
-                value={form.caPem}
-                onChange={(e) => change({ caPem: e.target.value })}
-                {...a11y}
-              />
-            )}
-          </Field>
-        </>
-      )}
-      <div className="flex items-center gap-2">
-        <Checkbox
-          id="target-enabled"
-          checked={form.enabled}
-          onCheckedChange={(on) => change({ enabled: on === true })}
-        />
-        <Label htmlFor="target-enabled">{t("alerts.targets.enabled")}</Label>
-      </div>
-    </CreateSheet>
   );
 }

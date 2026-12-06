@@ -28,7 +28,7 @@ export function subjectOf(vm: Vm): RuleSubject {
 }
 
 /** 서버의 `tag_matches`: 레이블에 `key=value`의 키가 있고 값이 같은지 */
-function tagMatches(tag: string, labels: Record<string, string> | undefined): boolean {
+export function tagMatches(tag: string, labels: Record<string, string> | undefined): boolean {
   const at = tag.indexOf("=");
   return at > 0 && labels?.[tag.slice(0, at)] === tag.slice(at + 1);
 }

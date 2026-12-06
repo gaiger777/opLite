@@ -7,8 +7,6 @@ import { http, HttpResponse } from "msw";
 import { BackupJobsPage } from "@/backups/BackupJobsPage";
 import { HaChecksPage } from "@/ha-checks/HaChecksPage";
 import { HaGroupsPage } from "@/ha-groups/HaGroupsPage";
-import { NotificationTargetsPage } from "@/alerts/NotificationTargetsPage";
-import { PlacementRulesPage } from "@/placement/PlacementRulesPage";
 import { NODE, pool } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
@@ -23,14 +21,7 @@ const CASES: [string, () => React.ReactElement, string, string[], { path?: strin
   ],
   ["Create HA group", () => <HaGroupsPage />, "Create HA group", []],
   ["Create HA check", () => <HaChecksPage />, "Create HA check", []],
-  ["Create placement rule", () => <PlacementRulesPage />, "Create placement rule", []],
-  [
-    "Create notification target",
-    () => <NotificationTargetsPage />,
-    "Create notification target",
-    [],
-    { path: "/settings/notifications" },
-  ],
+  // 알림 대상은 작성기 서랍(만들기 개편 CX-7 — `alerts/NotificationTargetsPage.test.tsx`)
 ];
 
 it.each(CASES)(
