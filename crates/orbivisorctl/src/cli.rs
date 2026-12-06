@@ -2308,6 +2308,9 @@ enum VmCmd {
     },
     /// 꺼진 VM을 파일 풀(dir·NFS)에 OVF 패키지로 내보낸다(vSphere·Workstation·VirtualBox가 받는 OVA로 내려받는다, `vm.export`).
     Export(crate::vm_export::VmExportArgs),
+    /// 꺼진 VM을 다른 클러스터(원격)로 같은 id로 옮긴다(QEMU 판이 달라도 — 계획 90-8, `vm.fleet_move`). `--dry-run`은
+    /// 미리 보기, `--shutdown`은 켜진 VM을 먼저 끈다, `--start`는 옮긴 뒤 대상에서 켠다.
+    FleetMove(crate::fleet_move::FleetMoveArgs),
     /// NIC의 보안 그룹을 바꾼다. 실행 중이어도 곧바로 적용된다. 그룹을 주지 않으면 모두 뺀다.
     NicSg {
         vm: String,
@@ -10105,6 +10108,16 @@ async fn vm(
         VmCmd::LiveRestore { cmd } => {
             Box::pin(crate::backup_store::live_restore(
                 client, cmd, json_out, out,
+            ))
+            .await?
+        }
+        VmCmd::FleetMove(args) => {
+            Box::pin(crate::fleet_move::vm_fleet_move(
+                client,
+                args,
+                json_out,
+                out,
+                &mut std::io::stderr(),
             ))
             .await?
         }

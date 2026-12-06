@@ -771,6 +771,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 통로(계획 90-6 — OpenAPI 밖): 그 VM의 `vm.fleet_move`와 표를 핸들러가 본다.
     ("GET", "/fleet/incoming/{vm}/tunnel/{channel}", Handler),
     ("POST", "/vms/{key}/fleet-migrate", Object(Vm, VmFleetMove)),
+    ("POST", "/vms/{key}/fleet-move", Object(Vm, VmFleetMove)),
     // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
     ("GET", "/flow-watches", List),
     ("POST", "/flow-watches", Handler),

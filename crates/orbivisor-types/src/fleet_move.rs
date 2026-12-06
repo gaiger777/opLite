@@ -37,6 +37,57 @@ pub fn valid_channel(name: &str) -> bool {
         })
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// 꺼진 채 옮기기(계획 90-8 — 설계 §9)의 통로 채널
+// ---------------------------------------------------------------------------------------------------------------
+
+/// UEFI 변수 파일 채널
+pub const CHANNEL_UEFI_VARS: &str = "file:uefi-vars";
+/// TPM 상태 파일 채널
+pub const CHANNEL_TPM: &str = "file:tpm";
+/// 파일 채널로 받는 파일의 크기 상한(설계 §9 — 256 MiB)
+pub const MAX_FILE_BYTES: u64 = 256 << 20;
+
+/// 꺼진 채 옮기기의 디스크 채널 이름 `nbd:<디스크 차례>`(대상 노드의 쓰기 `qemu-nbd` 하나에 연결 하나). 라이브의
+/// `nbd`(받는 QEMU의 NBD 서버 — 90-7)와 다른 이름이다.
+pub fn cold_disk_channel(index: usize) -> String {
+    format!("nbd:{index}")
+}
+
+/// 꺼진 채 옮기기의 채널(`nbd:<i>`·`file:<이름>`)이면 디스크 차례(파일 채널은 `None`)와 함께 돌려준다. 대상 노드는 이
+/// 채널들을 받는 소켓이 아니라 스스로(쓰기 `qemu-nbd`·파일 받기) 받는다.
+pub fn cold_channel(channel: &str) -> Option<Option<usize>> {
+    if let Some(i) = channel.strip_prefix("nbd:") {
+        return i.parse().ok().map(Some);
+    }
+    channel.starts_with("file:").then_some(None)
+}
+
+/// 파일 채널의 대상 쪽 답(한 줄 JSON — 원본이 쓰기를 닫은 뒤 받는다)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReceipt {
+    /// 받아 두었는지(버렸으면 `false`와 `warning`)
+    pub kept: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// 받지 못함(크기 상한·쓰기 실패) — 원본이 옮기기를 실패로 한다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// 받은 UEFI 변수 파일을 쓸지(설계 §9 — 템플릿 크기가 다르면 펌웨어가 다른 빌드라 QEMU가 pflash 크기 다름으로 켜지
+/// 못한다: 버리고 경고, 대상이 처음 켤 때 템플릿에서 새로 만든다). `template`은 대상 노드의 변수 템플릿 크기(모르면
+/// 받아 둔다).
+pub fn vars_fit(received: u64, template: Option<u64>) -> Result<(), String> {
+    match template {
+        Some(t) if t != received => Err(format!(
+            "the UEFI variables ({received} bytes) do not fit the firmware of the target node (template \
+             {t} bytes); the VM starts with fresh variables there"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// 예약을 보낸 쪽(원본 클러스터·VM·Task·요청한 사람)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -414,6 +465,10 @@ pub struct FleetIncomingRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub hardware: Option<RunningHardware>,
+    /// SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기만 — 계획 90-8)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub new_ips: bool,
 }
 
 /// 미리 보기 디스크 하나
@@ -555,6 +610,14 @@ pub struct FleetMigrateRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub force_cpu: bool,
+    /// SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기 `fleet-move`만 — 라이브는 주소를 바꿀 수 없다)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub new_ips: bool,
+    /// 확정 뒤 대상 클러스터에서 켠다(꺼진 채 옮기기만 — 켜지 못해도 옮기기는 성공, 경고)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub start: bool,
 }
 
 /// 예약 전이를 막은 까닭(`code`는 409 오류 코드)
@@ -866,6 +929,31 @@ mod tests {
         assert_eq!(out.nics[0].network, "lan-b");
         assert_eq!(out.nics[0].security_groups, vec!["web-b".to_string()]);
         assert_eq!(out.host_placement, None);
+    }
+
+    #[test]
+    fn cold_channels_and_vars_fit() {
+        assert_eq!(cold_disk_channel(3), "nbd:3");
+        assert!(valid_channel(&cold_disk_channel(15)));
+        assert_eq!(cold_channel("nbd:0"), Some(Some(0)));
+        assert_eq!(cold_channel(CHANNEL_UEFI_VARS), Some(None));
+        assert_eq!(cold_channel(CHANNEL_TPM), Some(None));
+        // 라이브 채널·이상한 차례는 꺼진 채 옮기기 채널이 아니다
+        assert_eq!(cold_channel("nbd"), None);
+        assert_eq!(cold_channel("migration"), None);
+        assert_eq!(cold_channel("nbd:x"), None);
+        assert!(vars_fit(540_672, Some(540_672)).is_ok());
+        assert!(vars_fit(540_672, None).is_ok());
+        let e = vars_fit(131_072, Some(540_672)).unwrap_err();
+        assert!(e.contains("131072") && e.contains("540672"), "{e}");
+        let r: FileReceipt = serde_json::from_str(r#"{"kept":true}"#).unwrap();
+        assert_eq!(
+            r,
+            FileReceipt {
+                kept: true,
+                ..Default::default()
+            }
+        );
     }
 
     #[test]

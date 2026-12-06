@@ -18,6 +18,7 @@ mod fake_api;
 mod file_restore;
 mod firmware;
 mod fleet;
+mod fleet_move;
 mod flow;
 mod hardware;
 mod history;

@@ -1,0 +1,488 @@
+//! 꺼진 채 클러스터 사이 옮기기(계획 90-8 — 설계 §9): 원본 `POST /vms/{key}/fleet-move`(미리 보기·`shutdown`·Task
+//! `vm-fleet-move`)가 대상에 예약하고 통로 채널 `nbd:<i>`로 디스크를 대상 노드의 쓰기 NBD 내보내기에 쓰고, 확정한 뒤 원본을
+//! 정리한다. 두 클러스터 모두 `FakeStorage`(같은 프로세스 NBD — `qemu-img`·`qemu-nbd` 없이)와 MockHypervisor다. 대상의 QEMU
+//! 판이 달라 라이브는 막혀도 꺼서는 옮겨지고, 같은 저장소 모드는 복사·지우기가 없으며, 디스크 중간 실패는 되돌린다(원본에
+//! 남고 대상의 반쯤 받은 볼륨은 치운다). `start`면 대상에서 켜고, 켜지 못해도 옮기기는 성공(경고).
+
+mod common;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::{Client, Env, FakeStorage, TlsServer, WAIT, mark_pool_ready, vm_request};
+use orbivisor_api::FleetTunnels;
+use orbivisor_types::cpu::NodeCpu;
+use orbivisor_types::node::NodeSpec;
+use orbivisor_types::resource::Resource;
+use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, VolumePhase, VolumeSpec};
+use orbivisor_types::vm::{PowerState, VmPhase, VmSpec};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+const MIB: usize = 1 << 20;
+
+fn code(got: &(StatusCode, Value), status: StatusCode, code: &str) {
+    assert_eq!(got.0, status, "{}", got.1);
+    assert_eq!(got.1["code"], code, "{}", got.1);
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// 노드가 알린 CPU(QEMU 판을 일부러 다르게 — 라이브는 막히고 꺼서는 된다)
+async fn set_cpu(env: &Env, qemu: &str) {
+    let mut n = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    n.status.cpu = Some(NodeCpu {
+        catalog: String::new(),
+        qemu: qemu.into(),
+        accel: "tcg".into(),
+        vendor: None,
+        model_id: None,
+        probed_at: 1,
+        error: None,
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &n.status)
+        .await
+        .unwrap();
+}
+
+/// 풀 `name`(dir 또는 같은 NFS 내보내기)을 저장소에 직접 만들고 이 노드에서 준비됐다고 적는다.
+async fn pool(env: &Env, name: &str, nfs: bool) {
+    let backend = if nfs {
+        PoolBackend::Nfs {
+            server: "nas.example".into(),
+            export: "/vms".into(),
+            options: None,
+        }
+    } else {
+        let path = env.dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        PoolBackend::Dir { path }
+    };
+    let pool = Resource::new(
+        name,
+        StoragePoolSpec {
+            backend,
+            nodes: vec![],
+            shared: false,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+        },
+    );
+    env.cluster.create(&pool).await.unwrap();
+    mark_pool_ready(&env.cluster, env.node, name).await;
+}
+
+/// 0인 1 MiB 조각과 무늬 조각이 섞인 디스크 내용
+fn content(len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| {
+            if (i / MIB) % 2 == 1 {
+                0
+            } else {
+                (i % 251) as u8 + 1
+            }
+        })
+        .collect()
+}
+
+struct Pair {
+    src: Env,
+    dst: Env,
+    admin: Client,
+    src_storage: Arc<FakeStorage>,
+    dst_storage: Arc<FakeStorage>,
+    disk: Uuid,
+    data: Vec<u8>,
+    _tls: TlsServer,
+    _run: TempDir,
+}
+
+/// 원본 클러스터(VM `web` — 디스크 `web-root` 하나, 풀 `local`, 원격 `b` 등록)와 대상 클러스터(풀 `local`, 다른 QEMU 판).
+/// `nfs`면 두 클러스터의 풀이 같은 NFS 내보내기이고 대상이 원본을 원격으로 등록한다(같은 저장소 모드). `tweak`은 대상 HTTPS
+/// 앞에 끼운다(켜기 실패 흉내).
+async fn pair(nfs: bool, tweak: impl FnOnce(axum::Router) -> axum::Router) -> Pair {
+    // 대상: 받는 소켓은 짧은 디렉터리(macOS 소켓 경로 한도)
+    let run = tempfile::Builder::new()
+        .prefix("ofm")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let dir = run.path().to_path_buf();
+    let mut dst = Env::start_with_state(move |s| {
+        s.fleet_tunnels = Arc::new(FleetTunnels::new(s.cluster.clone(), s.node, dir));
+    })
+    .await;
+    let dst_storage = Arc::new(FakeStorage::default());
+    dst_storage.enable_sources();
+    dst.stop_runner().await;
+    dst.start_runner_with(dst_storage.clone()).await;
+    set_cpu(&dst, "9.2.0").await;
+    pool(&dst, "local", nfs).await;
+    let tls = dst.serve_tls_with(tweak).await;
+
+    let mut src = Env::start().await;
+    set_cpu(&src, "8.2.0").await;
+    pool(&src, "local", nfs).await;
+    let src_storage = Arc::new(FakeStorage::default());
+    src_storage.enable_sources();
+    let data = content(4 * MIB);
+    let mut v = Resource::new(
+        "web-root",
+        VolumeSpec {
+            pool: "local".into(),
+            size_bytes: data.len() as u64,
+            format: ImageFormat::Qcow2,
+            content: Default::default(),
+            base: None,
+        },
+    );
+    src.cluster.create(&v).await.unwrap();
+    v.status.phase = VolumePhase::Ready;
+    v.status.node = (!nfs).then_some(src.node);
+    src.cluster
+        .update_status::<VolumeSpec>(v.id, &v.status)
+        .await
+        .unwrap();
+    src_storage.seed(v.id, data.clone());
+    src.stop_runner().await;
+    src.start_runner_with(src_storage.clone()).await;
+
+    let admin = src.admin().await;
+    let token = dst.admin().await.token.unwrap();
+    let (status, body) = admin
+        .post(
+            "/remotes",
+            json!({
+                "name": "b", "url": tls.url, "ca_fingerprint": dst.ca_fingerprint(),
+                "token": token
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    if nfs {
+        // 대상이 원본을 원격으로 알아야 같은 저장소를 믿는다(설계 §13).
+        let src_tls = src.serve_tls().await;
+        let src_token = src.admin().await.token.unwrap();
+        let (status, body) = dst
+            .admin()
+            .await
+            .post(
+                "/remotes",
+                json!({
+                    "name": "a", "url": src_tls.url, "ca_fingerprint": src.ca_fingerprint(),
+                    "token": src_token
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        std::mem::forget(src_tls);
+    }
+    let mut req = vm_request("web");
+    req["spec"]["disks"] = json!([{ "volume": "web-root", "bus": "virtio-blk" }]);
+    req["spec"]["nics"] =
+        json!([{ "network": "user", "model": "virtio", "mac": "52:54:00:12:34:56" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    Pair {
+        src,
+        dst,
+        admin,
+        src_storage,
+        dst_storage,
+        disk: v.id,
+        data,
+        _tls: tls,
+        _run: run,
+    }
+}
+
+fn src_vm(p: &Pair) -> Option<orbivisor_types::vm::Vm> {
+    p.src.cluster.get_by_name::<VmSpec>("web").unwrap()
+}
+
+async fn start_move(p: &Pair, query: &str, body: Value) -> Value {
+    let (status, task) = p
+        .admin
+        .post(&format!("/vms/web/fleet-move{query}"), body)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(task["spec"]["op"]["kind"], "vm-fleet-move", "{task}");
+    task
+}
+
+/// 다른 QEMU 판인 대상: 켜진 VM의 라이브 미리 보기는 대상이 막고(`migration_incompatible`), 꺼서 옮기기는 켜진 VM을 409
+/// `vm_running`으로 막다가 `shutdown=true`면 끄고 옮긴다. 대상에는 같은 id·MAC의 꺼진 VM과 같은 내용의 볼륨이 생기고(0 조각은
+/// 쓰지 않음), 원본에는 VM·볼륨 기록과 원본 이미지가 남지 않는다. `start`면 대상에서 켠다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_move_copies_the_disk_and_commits_on_another_qemu() {
+    let p = pair(false, |app| app).await;
+    let id = src_vm(&p).unwrap().id;
+    let (status, body) = p.admin.post("/vms/web/actions/start", Value::Null).await;
+    assert!(status.is_success(), "{body}");
+    if body["id"].is_string() {
+        p.admin.wait_task(&body).await;
+    }
+    until("the source VM to run", || {
+        src_vm(&p).is_some_and(|v| v.status.phase == VmPhase::Running)
+    })
+    .await;
+    let got = p
+        .admin
+        .post(
+            "/vms/web/fleet-migrate?dry_run=true",
+            json!({ "remote": "b" }),
+        )
+        .await;
+    code(&got, StatusCode::CONFLICT, "remote_rejected");
+    assert_eq!(
+        got.1["details"]["code"], "migration_incompatible",
+        "{}",
+        got.1
+    );
+    code(
+        &p.admin
+            .post("/vms/web/fleet-move", json!({ "remote": "b" }))
+            .await,
+        StatusCode::CONFLICT,
+        "vm_running",
+    );
+    // 미리 보기: 디스크 복사, 대상에 아무것도 쓰지 않음
+    let (status, preview) = p
+        .admin
+        .post(
+            "/vms/web/fleet-move?dry_run=true&shutdown=true",
+            json!({ "remote": "b" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["disks"][0]["mode"], "copy", "{preview}");
+    assert_eq!(preview["target_node"], p.dst.node.to_string());
+    assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_none());
+    assert_eq!(src_vm(&p).unwrap().spec.power, PowerState::Running);
+    // `force_cpu`는 라이브만
+    let got = p
+        .admin
+        .post(
+            "/vms/web/fleet-move?shutdown=true",
+            json!({ "remote": "b", "force_cpu": true }),
+        )
+        .await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+
+    let task = start_move(
+        &p,
+        "?shutdown=true",
+        json!({ "remote": "b", "start": true }),
+    )
+    .await;
+    // 옮기는 동안 VM은 붙잡힌다(다른 동작 409)
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+
+    // 원본: 기록·이미지 없음
+    assert!(src_vm(&p).is_none());
+    assert!(p.src.cluster.get::<VolumeSpec>(p.disk).unwrap().is_none());
+    assert_eq!(p.src_storage.deleted(), [p.disk]);
+    assert_eq!(p.src_storage.nbd_writes(), [p.disk]);
+    // 대상: 같은 id·MAC, 확정됨, 같은 내용
+    let vm = p.dst.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(vm.status.incoming.is_none());
+    assert_eq!(
+        vm.spec.nics[0].mac.unwrap().to_string(),
+        "52:54:00:12:34:56"
+    );
+    let vol = p.dst.cluster.get::<VolumeSpec>(p.disk).unwrap().unwrap();
+    assert!(!vol.status.incoming);
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+    // `start`: 대상이 켠다
+    let dst = p.dst.cluster.clone();
+    until("the moved VM to start on the target", || {
+        dst.get::<VmSpec>(id)
+            .unwrap()
+            .is_some_and(|v| v.spec.power == PowerState::Running)
+    })
+    .await;
+    // 감사(원본 쪽)
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (status, audit) = p.admin.get("/audit").await;
+        assert_eq!(status, StatusCode::OK, "{audit}");
+        if audit.to_string().contains("vm.fleet_move.out") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no vm.fleet_move.out audit: {audit}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// 같은 저장소 모드(두 클러스터가 같은 NFS 내보내기·서로 원격): 복사하지 않고(`nbd` 쓰기 없음) 원본은 기록만 지운다 — 어떤
+/// 길에서도 이미지를 지우지 않는다. 대상이 켜기를 거절하면 옮기기는 성공하고 경고를 남긴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_storage_moves_without_copying_and_a_failed_start_warns() {
+    let p = pair(true, |app| {
+        app.layer(axum::middleware::from_fn(
+            |req: axum::extract::Request, next: axum::middleware::Next| async move {
+                if req.uri().path().ends_with("/actions/start") {
+                    return axum::response::IntoResponse::into_response((
+                        StatusCode::CONFLICT,
+                        axum::Json(json!({ "code": "quota_exceeded", "message": "no room" })),
+                    ));
+                }
+                next.run(req).await
+            },
+        ))
+    })
+    .await;
+    let id = src_vm(&p).unwrap().id;
+    let (status, preview) = p
+        .admin
+        .post("/vms/web/fleet-move?dry_run=true", json!({ "remote": "b" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["disks"][0]["mode"], "shared", "{preview}");
+
+    let task = start_move(&p, "", json!({ "remote": "b", "start": true })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let warning = done["status"]["error"].as_str().unwrap_or_default();
+    assert!(warning.contains("did not start"), "{done}");
+    assert!(src_vm(&p).is_none());
+    assert!(p.src.cluster.get::<VolumeSpec>(p.disk).unwrap().is_none());
+    assert!(p.src_storage.deleted().is_empty());
+    assert!(p.src_storage.nbd_writes().is_empty());
+    assert!(p.dst_storage.deleted().is_empty());
+    let vm = p.dst.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(vm.status.incoming.is_none());
+    assert_eq!(vm.spec.power, PowerState::Stopped);
+}
+
+/// 디스크를 반쯤 쓰다 끊기면 Task가 실패하고 되돌린다: 원본 VM은 꺼진 채 남고(표시 지움, 다시 옮길 수 있음), 대상은 예약을
+/// 지우고 반쯤 받은 볼륨 이미지를 치운다. 다시 옮기면 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_copy_rolls_back_and_can_be_retried() {
+    let p = pair(false, |app| app).await;
+    let id = src_vm(&p).unwrap().id;
+    p.src_storage.fail_nbd_writes(1);
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + WAIT;
+    let failed = loop {
+        let (_, t) = p.admin.get(&format!("/tasks/{task_id}")).await;
+        if t["status"]["state"] == "failed" {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "the move did not fail: {t}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        failed["status"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot copy disk"),
+        "{failed}"
+    );
+    let vm = src_vm(&p).unwrap();
+    assert!(vm.status.fleet_move.is_none(), "{:?}", vm.status.fleet_move);
+    assert_eq!(vm.spec.power, PowerState::Stopped);
+    assert!(p.src_storage.deleted().is_empty());
+    assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_none());
+    let storage = p.dst_storage.clone();
+    let disk = p.disk;
+    until("the target to remove the half-received volume", || {
+        !storage.has_file(disk)
+    })
+    .await;
+
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+    assert!(src_vm(&p).is_none());
+}
+
+/// `new_ips`는 꺼진 채 옮기기만(라이브 예약은 400), 템플릿은 409.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_ips_is_for_stopped_moves_only() {
+    let p = pair(false, |app| app).await;
+    let dst_admin = p.dst.admin().await;
+    let (vm, task) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut spec = vm_request("live")["spec"].clone();
+    spec["power"] = json!("running");
+    let body = json!({
+        "protocol": 1,
+        "from": {
+            "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
+            "vm": vm, "task": task, "user": "admin"
+        },
+        "vm": { "id": vm, "name": "live", "spec": spec, "labels": {} },
+        "cpu_resolved": { "model": "host" },
+        "source_cpu": { "qemu": "9.2.0", "accel": "tcg", "catalog": "" },
+        "new_ips": true,
+    });
+    let got = dst_admin.post("/fleet/incoming?dry_run=true", body).await;
+    assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
+    // 꺼진 채 미리 보기는 new_ips를 받는다.
+    let (status, preview) = p
+        .admin
+        .post(
+            "/vms/web/fleet-move?dry_run=true",
+            json!({ "remote": "b", "new_ips": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+}
+
+/// UEFI 변수 파일은 통로 채널 `file:uefi-vars`로 간다: 대상 노드의 변수 템플릿과 크기가 같으면 대상 VM 상태 디렉터리에 같은
+/// 바이트로 두고(원본 파일은 지움), 크기가 다르면 버리고 경고한다(대상이 처음 켤 때 템플릿에서 새로).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn uefi_variables_follow_or_are_dropped_with_a_warning() {
+    let p = pair(false, |app| app).await;
+    let vars: Vec<u8> = (0..128 * 1024).map(|i| (i % 253) as u8).collect();
+    p.dst.hv.set_vars_template_bytes(Some(vars.len() as u64));
+    let src_state = p.src.dir.path().join("state");
+    let dst_state = p.dst.dir.path().join("state");
+    for (name, fits) in [("u1", true), ("u2", false)] {
+        let mut req = vm_request(name);
+        req["spec"]["firmware"] = json!("uefi");
+        let (status, body) = p.admin.post("/vms", req).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id: Uuid = serde_json::from_value(body["id"].clone()).unwrap();
+        let file = orbivisor_driver::uefi_vars_path(&src_state, id);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &vars).unwrap();
+        if !fits {
+            p.dst.hv.set_vars_template_bytes(Some(64 * 1024));
+        }
+        let (status, task) = p
+            .admin
+            .post(&format!("/vms/{name}/fleet-move"), json!({ "remote": "b" }))
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        let done = p.admin.wait_task(&task).await;
+        assert_eq!(done["status"]["state"], "succeeded", "{done}");
+        assert!(!file.exists(), "the source keeps its UEFI variables");
+        let moved = orbivisor_driver::uefi_vars_path(&dst_state, id);
+        let warning = done["status"]["error"].as_str().unwrap_or_default();
+        if fits {
+            assert_eq!(std::fs::read(&moved).unwrap(), vars);
+            assert!(warning.is_empty(), "{done}");
+        } else {
+            assert!(!moved.exists());
+            assert!(warning.contains("do not fit"), "{done}");
+        }
+        assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_some());
+    }
+}

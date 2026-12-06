@@ -2377,6 +2377,16 @@ impl Hypervisor for QemuHypervisor {
         }
     }
 
+    async fn uefi_vars_template_bytes(&self, secure_boot: bool) -> Option<u64> {
+        let host = &self.config.host;
+        let template = match (&host.secure_boot, secure_boot) {
+            (Some(pair), true) => &pair.vars_template,
+            (None, true) => return None,
+            (_, false) => &host.uefi_vars_template,
+        };
+        tokio::fs::metadata(template).await.ok().map(|m| m.len())
+    }
+
     async fn cpu_catalog(&self) -> Result<CpuProbe, DriverError> {
         let host = &self.config.host;
         orbivisor_qemu::cpu::probe(

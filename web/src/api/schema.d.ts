@@ -6114,6 +6114,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/fleet-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 꺼진 VM을 다른 클러스터로 옮긴다(설계 §9): 원본 쪽 검사(템플릿·바쁨·켜짐 409 `vm_running` — `shutdown=true`면 먼저
+         *     ACPI로 끈다·스냅샷·볼륨 스냅샷 409 `migration_unsupported`·복제 409 `vm_replicated`), 원격 기능(409 `remote_upgrading`),
+         *     대상의 미리 보기(막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`). `dry_run`이면 200
+         *     `FleetMigratePreview`, 아니면 VM에 옮기기 표시를 쓰고 202 Task `vm-fleet-move`(디스크가 있는 노드에서 돈다 — 예약·디스크
+         *     복사·UEFI 변수·TPM·확정·원본 정리, `start`면 대상에서 켬). QEMU 판·CPU가 달라도 옮긴다(CPU는 대상이 켤 때 새로
+         *     해석). 로컬에 `fleet-migrate`가 없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`.
+         */
+        post: operations["fleet_move_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/guest": {
         parameters: {
             query?: never;
@@ -11974,6 +11998,8 @@ export interface components {
             networks?: {
                 [key: string]: string;
             };
+            /** @description SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기만 — 계획 90-8) */
+            new_ips?: boolean;
             /** @description 대상 노드(id 또는 이름). 없으면 대상이 고른다. */
             node?: string;
             /**
@@ -12078,6 +12104,8 @@ export interface components {
             networks?: {
                 [key: string]: string;
             };
+            /** @description SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기 `fleet-move`만 — 라이브는 주소를 바꿀 수 없다) */
+            new_ips?: boolean;
             /** @description 대상 노드(id 또는 이름, 대상 클러스터의 것) */
             node?: string;
             /** @description 원본 풀 이름 → 대상 풀 이름(없는 이름은 같은 이름) */
@@ -12089,6 +12117,8 @@ export interface components {
             security_groups?: {
                 [key: string]: string;
             };
+            /** @description 확정 뒤 대상 클러스터에서 켠다(꺼진 채 옮기기만 — 켜지 못해도 옮기기는 성공, 경고) */
+            start?: boolean;
         };
         /** @description 보내는 쪽 VM 기록의 옮기기 표시(`VmStatus.fleet_move`, 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다(90-7). */
         FleetMove: {
@@ -41541,6 +41571,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FleetResolveResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_move_vm: {
+        parameters: {
+            query?: {
+                /** @description 검사만 하고 미리 보기를 돌려준다(아무것도 쓰지 않는다) */
+                dry_run?: boolean;
+                /** @description 켜진 VM이면 먼저 ACPI로 끈다(없으면 켜진 VM은 409 `vm_running`) */
+                shutdown?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetMigrateRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview (dry run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMigratePreview"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
                 };
             };
             "4XX": {

@@ -159,3 +159,9 @@
 # 자료형은 그대로(옮기기 표시 FleetMove·Task 연산은 90-5의 것), 피어 RPC MigrateIncomingRequest.transport는 tcp면 쓰지 않아 옛 노드와
 # 같은 모양 → 같은 번호
 1 33a099badb7383b53ca3cf0e0a744930ba36992403f12ee5d5b74160226bee2d
+# 계획 90-8: FleetMigrateRequest(TaskOp vm-fleet-move 안)·FleetIncomingRequest에 new_ips·start(거짓이면 쓰지 않음 — 옛 기록 그대로,
+# 앞 판은 모르는 칸을 버림). vm-fleet-move Task는 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다 → 같은 번호
+1 68120ceda4172a4b16f44064e10c2d0ea0935ca1ad80368ba0db65573902a28c
+# 90-7과 90-8을 합침(FleetIncomingRequest.hardware + new_ips, FleetMigrateRequest.new_ips·start — 각각 같은 번호, 모두 비면
+# 쓰지 않는 칸이라 합쳐도 앞 판이 읽음) → 같은 번호
+1 ab74d9164f0933f015418cf65280d9b45f88289974c8ab35439f73c9f879dea7
