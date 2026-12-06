@@ -280,3 +280,101 @@ it("hides the new choices on an older cluster and shows the audit chip", async (
     rules: [{ direction: "in", action: "accept", remote_group: "ssh" }],
   });
 });
+
+// 계획 89-8: 규칙 맞은 수(관측된 NIC만)와 저장 전 돌려 보기(89-7 끝점 — 흉내 어댑터)
+const FLOW_SG_NODE = {
+  ...NODE,
+  status: { ...NODE.status, features: ["sg-remote-group", "sg-audit", "flow-observe"] },
+};
+
+function hits(counted: number) {
+  return {
+    rules: [
+      { rule: 1, allowed: 120, denied: 0, would_deny: 0, last_ms: Date.now() - 60_000 },
+      { rule: 2, allowed: 0, denied: 4, would_deny: 0 },
+    ],
+    default_in: { rule: 0, allowed: 0, denied: 7, would_deny: 0 },
+    counted_nics: counted,
+    total_nics: 2,
+    incomplete_nodes: [],
+    mode: "enforce",
+  };
+}
+
+it("shows rule hits from watched NICs and blanks edited rows", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  let asked: URL | undefined;
+  server.use(
+    http.get(apiUrl(`/security-groups/${ssh.id}/hits`), ({ request }) => {
+      asked = new URL(request.url);
+      return HttpResponse.json(hits(1));
+    }),
+  );
+  open();
+  expect(
+    await screen.findByText(
+      "Hits: past 7 days, counted on 1/2 watched NICs · default inbound drop 7",
+    ),
+  ).toBeInTheDocument();
+  expect(Number(asked!.searchParams.get("to")) - Number(asked!.searchParams.get("from"))).toBe(
+    7 * 86_400_000 - 1,
+  );
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Hits" })).toBeInTheDocument();
+  const rows = within(table).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("120");
+  expect(rows[2]).toHaveTextContent("4");
+  // 고친 줄은 저장한 규칙의 맞은 수가 아니다
+  const user = userEvent.setup();
+  await user.clear(screen.getByLabelText("Ports of rule 1"));
+  await user.type(screen.getByLabelText("Ports of rule 1"), "2222");
+  expect(within(table).getAllByRole("row")[1]).not.toHaveTextContent("120");
+});
+
+it("says when no NIC with the group is watched", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  server.use(http.get(apiUrl(`/security-groups/${ssh.id}/hits`), () => HttpResponse.json(hits(0))));
+  open();
+  expect(
+    await screen.findByText(/none of the 2 NICs with this group are watched/),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
+});
+
+it("simulates the edited rules before saving (89-7 mock)", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
+  let body: unknown;
+  server.use(
+    http.get(apiUrl(`/security-groups/${ssh.id}/hits`), () => HttpResponse.json(hits(1))),
+    http.post(apiUrl("/security-groups/simulate"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({
+        from_ms: 0,
+        to_ms: 1,
+        unknown_nics: 0,
+        groups: [
+          {
+            group: "ssh",
+            newly_allowed: 0,
+            would_block: [{ vm: "v", nic: 0, dir: "in", proto: 6, port: 22, count: 9, last_ms: 0 }],
+          },
+        ],
+      });
+    }),
+  );
+  open();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Simulate before saving" }));
+  expect(
+    await screen.findByText(/With this change 9 connections from the past 7 days would be blocked/),
+  ).toBeInTheDocument();
+  expect(body).toMatchObject({ groups: [{ name: "ssh", spec: { mode: "enforce" } }] });
+});
+
+it("hides hits and simulate on a cluster that does not observe flows", async () => {
+  mockLists({ "security-group": [ssh], node: [NEW_NODE] });
+  open();
+  await screen.findByLabelText("Ports of rule 1");
+  expect(screen.queryByRole("button", { name: "Simulate before saving" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
+});

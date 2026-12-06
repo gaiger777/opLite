@@ -317,3 +317,35 @@ it("leaves the repeat interval empty when the server did not send one and saves 
   expect(ruleFormOf(rule({ repeat_secs: 0 })).repeatSecs).toBe("0");
   expect(checkRuleForm({ ...form, repeatSecs: "30" }, null).repeatSecs).toBeDefined();
 });
+
+it("edits the denied-connections condition like the server checks it (plan 89-8)", () => {
+  const flow = rule({
+    condition: { kind: "flow_denied", verdict: "would_deny", min: 5, within_secs: 600 },
+    vms: ["web"],
+    for_secs: 0,
+  });
+  const form = ruleFormOf(flow);
+  expect(form).toMatchObject({ flowVerdict: "would_deny", flowMin: "5", flowWithin: "600" });
+  expect(ruleSpecOf(form)).toEqual(flow.spec);
+  expect(CONDITION_KINDS).toContain("flow_denied");
+  const fresh = { ...emptyRuleForm(), name: "denied", kind: "flow_denied" as const };
+  expect(ruleSpecOf(fresh).condition).toEqual({
+    kind: "flow_denied",
+    verdict: "deny",
+    min: 1,
+    within_secs: 300,
+  });
+  expect(checkRuleForm({ ...fresh, flowMin: "0", flowWithin: "30" }, null)).toMatchObject({
+    flowMin: "flows.alert.errors.min",
+    flowWithin: "flows.alert.errors.within",
+  });
+  expect(checkRuleForm({ ...fresh, flowMin: "1000000", flowWithin: "3600" }, null)).toEqual({});
+  expect(
+    conditionText(i18n.getFixedT("en"), {
+      kind: "flow_denied",
+      verdict: "deny",
+      min: 3,
+      within_secs: 300,
+    }),
+  ).toBe("Denied connections ≥ 3 in 300 s");
+});

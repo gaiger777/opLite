@@ -40,11 +40,16 @@ import {
   validateRules,
 } from "@/security-groups/rules";
 import { groupNics } from "@/routing/routing";
-import { groupUsers } from "@/security-groups/SecurityGroupsPage";
+import { AuditChip, groupUsers } from "@/security-groups/SecurityGroupsPage";
+import { blockedCount, type SimulateResult, simulateGroups } from "@/flows/actions";
+import { FLOW_OBSERVE, isOldServer, type SecurityGroupHits, useHits } from "@/flows/api";
+import { Stamp } from "@/components/Stamp";
 
 /** 원격 그룹 규칙·기록만 모드(계획 89-1)의 기능: 노드를 읽을 수 있고 모든 노드가 알릴 때만 고르게 한다(섞인 판은 409). */
 const REMOTE_GROUP = "sg-remote-group";
 const AUDIT = "sg-audit";
+/** 맞은 수·돌려 보기의 기간(지난 7일 — 설계 §11 "저장 전 돌려 보기") */
+const HITS_DAYS = 7;
 
 /** 보안 그룹 하나: 설명과 규칙 표. 쓰기 권한이 없으면 읽기만 한다. */
 export function SecurityGroupPage() {
@@ -90,6 +95,44 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{ message: string; conflict: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  // 규칙 맞은 수(계획 89-5 끝점 — 관측된 NIC에서만 센다). 시간 칸으로 잘라 화면을 다시 그려도 같은 질의다.
+  const observe = cluster(FLOW_OBSERVE);
+  const [hitsTo] = useState(() => Math.floor(Date.now() / 3_600_000) * 3_600_000 + 3_599_999);
+  const hitsFrom = hitsTo + 1 - HITS_DAYS * 86_400_000;
+  const hits = useHits(group.id, hitsFrom, hitsTo, observe);
+  const counted = hits.data && hits.data.counted_nics > 0 ? hits.data : undefined;
+  const savedRules = (group.spec.rules ?? []).map((r) => JSON.stringify(toRule(fromRule(r))));
+  // 고친 줄(옮김·바꿈)은 저장한 규칙의 맞은 수와 맞지 않으므로 그 줄은 비운다
+  const hitsOf = (i: number, row: RuleRow) =>
+    counted && savedRules[i] === JSON.stringify(toRule(row))
+      ? counted.rules.find((r) => r.rule === i + 1)
+      : undefined;
+  const simulating = observe && write && perms.anywhere("network.flows");
+  const [simulation, setSimulation] = useState<SimulateResult | "running" | null>(null);
+  const [simError, setSimError] = useState<string | null>(null);
+
+  /** 저장 전 돌려 보기(89-7 `POST /security-groups/simulate`): 이 바뀜으로 지난 7일 흐름 중 무엇이 막히나 */
+  async function simulate() {
+    const found = validateRules(rows);
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      return;
+    }
+    setSimulation("running");
+    setSimError(null);
+    const to = Math.floor(Date.now() / 1000);
+    try {
+      setSimulation(
+        await simulateGroups({
+          groups: [{ name: group.name, spec: { rules: rows.map(toRule), mode } }],
+          window: { from: to - HITS_DAYS * 86_400, to },
+        }),
+      );
+    } catch (err) {
+      setSimulation(null);
+      setSimError(isOldServer(err) ? t("flows.simulate.unsupported") : errorMessage(t, err));
+    }
+  }
 
   // 행을 넣거나 빼거나 옮기면 행 번호로 단 오류가 다른 행을 가리키므로 지운다.
   const changeRows = (next: RuleRow[]) => {
@@ -178,14 +221,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
         status={
           <>
             <TerraformChip labels={group.labels} />
-            {savedMode === "audit" && (
-              <span
-                title={t("flows.sg.auditHint")}
-                className="inline-flex items-center rounded-md bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning-fg"
-              >
-                {t("flows.sg.auditChip")}
-              </span>
-            )}
+            {savedMode === "audit" && <AuditChip />}
           </>
         }
         menu={config.items}
@@ -209,6 +245,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
         />
       </div>
       <p className="text-sm text-muted-foreground">{t("securityGroups.always")}</p>
+      {hits.data && <HitsLine hits={hits.data} />}
       {(group.status.unresolved_members ?? 0) > 0 && (
         <p className="text-sm text-warning-fg">
           {t("flows.sg.unresolved", { count: group.status.unresolved_members })}
@@ -260,6 +297,12 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
                 <TableHead>{t("securityGroups.protocol")}</TableHead>
                 <TableHead>{t("securityGroups.ports")}</TableHead>
                 <TableHead>{t("securityGroups.remote")}</TableHead>
+                {counted && (
+                  <>
+                    <TableHead className="text-right">{t("flows.sg.hits")}</TableHead>
+                    <TableHead>{t("flows.sg.lastHit")}</TableHead>
+                  </>
+                )}
                 {write && (
                   <TableHead>
                     <span className="sr-only">{t("vms.actions")}</span>
@@ -403,6 +446,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
                         </p>
                       )}
                     </TableCell>
+                    {counted && <HitsCells hit={hitsOf(i, row)} audit={savedMode === "audit"} />}
                     {write && (
                       <TableCell className="text-right whitespace-nowrap">
                         <Button
@@ -482,13 +526,99 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
           )}
         </div>
       )}
+      {simError && <p className="text-sm text-destructive">{simError}</p>}
+      {simulation && simulation !== "running" && <SimulateLine result={simulation} />}
       {write && (
-        <div>
+        <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy}>
             {t("common.save")}
           </Button>
+          {simulating && rows.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || simulation === "running"}
+              onClick={() => void simulate()}
+            >
+              {t("flows.sg.simulate")}
+            </Button>
+          )}
         </div>
       )}
     </form>
+  );
+}
+
+/** 맞은 수 머리 줄: 기간·센 NIC(관측된 것만)·기본 들어오기 막은 수 */
+function HitsLine({ hits }: { hits: SecurityGroupHits }) {
+  const { t } = useTranslation();
+  const d = hits.default_in;
+  return (
+    <p className="text-sm text-muted-foreground">
+      {hits.counted_nics === 0
+        ? t("flows.sg.hitsNone", { total: hits.total_nics })
+        : t("flows.sg.hitsLine", {
+            days: HITS_DAYS,
+            counted: hits.counted_nics,
+            total: hits.total_nics,
+            denied: (d.denied + d.would_deny).toLocaleString(),
+          })}
+      {hits.incomplete_nodes.length > 0 &&
+        ` ${t("flows.badge.incomplete", { nodes: hits.incomplete_nodes.join(", ") })}`}
+    </p>
+  );
+}
+
+/** 규칙 줄의 맞은 수(허용·막음·막을 뻔함 합)와 마지막 맞음 */
+function HitsCells({
+  hit,
+  audit,
+}: {
+  hit: SecurityGroupHits["rules"][number] | undefined;
+  audit: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!hit) {
+    return (
+      <>
+        <TableCell className="text-right text-muted-foreground">—</TableCell>
+        <TableCell className="text-muted-foreground">—</TableCell>
+      </>
+    );
+  }
+  const total = hit.allowed + hit.denied + hit.would_deny;
+  return (
+    <>
+      <TableCell
+        className="text-right tabular-nums"
+        title={t("flows.sg.hitsDetail", {
+          allowed: hit.allowed,
+          denied: hit.denied,
+          would: hit.would_deny,
+        })}
+      >
+        {total.toLocaleString()}
+        {audit && hit.would_deny > 0 && (
+          <span className="ml-1 text-xs text-warning-fg">
+            {t("flows.sg.wouldDenyShort", { count: hit.would_deny })}
+          </span>
+        )}
+      </TableCell>
+      <TableCell>{hit.last_ms ? <Stamp time={new Date(hit.last_ms)} /> : "—"}</TableCell>
+    </>
+  );
+}
+
+/** 저장 전 돌려 보기 결과 띠 */
+function SimulateLine({ result }: { result: SimulateResult }) {
+  const { t } = useTranslation();
+  const blocked = blockedCount(result);
+  return (
+    <p role="status" className={`text-sm ${blocked > 0 ? "text-warning-fg" : "text-success-fg"}`}>
+      {blocked > 0
+        ? t("flows.sg.simulateBlocked", { count: blocked, days: HITS_DAYS })
+        : t("flows.sg.simulateClean", { days: HITS_DAYS })}{" "}
+      {result.unknown_nics > 0 && t("flows.simulate.unknown", { count: result.unknown_nics })}
+    </p>
   );
 }

@@ -6,7 +6,8 @@ import { type AlertRule, withRuleDefaults } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { assistantState } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
-import { findEnabledButton, renderPage } from "@/test/render";
+import { FLOW_NODE } from "@/test/flows";
+import { findEnabledButton, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
@@ -735,4 +736,58 @@ it("keeps each rule busy on its own when two switches are flipped one after anot
   expect(pool()).toHaveAttribute("aria-busy", "true");
   gates.get("r2")!();
   await waitFor(() => expect(pool()).not.toHaveAttribute("aria-busy"));
+});
+
+it("offers the denied-connections condition only when every node observes flows (plan 89-8)", async () => {
+  const sent: unknown[] = [];
+  mockLists({ node: [FLOW_NODE] });
+  server.use(
+    rules([]),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.post(apiUrl("/alert-rules"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(RULE, { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await findEnabledButton("Create rule"));
+  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
+  await user.type(within(dialog).getByLabelText("Name"), "denied");
+  await user.selectOptions(within(dialog).getByLabelText("Condition"), "flow_denied");
+  await user.selectOptions(within(dialog).getByLabelText("Verdict"), "would_deny");
+  const min = within(dialog).getByLabelText("Connections");
+  await user.clear(min);
+  await user.type(min, "0");
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(within(dialog).getByLabelText("Connections")).toHaveAccessibleDescription(
+    /Use 1–1,000,000\./,
+  );
+  await user.clear(min);
+  await user.type(min, "10");
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(await screen.findByText("Alert rule denied created.")).toBeInTheDocument();
+  expect(sent).toMatchObject([
+    {
+      name: "denied",
+      spec: {
+        condition: { kind: "flow_denied", verdict: "would_deny", min: 10, within_secs: 300 },
+      },
+    },
+  ]);
+});
+
+it("hides the denied-connections condition on a cluster with older nodes (plan 89-8)", async () => {
+  mockLists({ node: [{ ...FLOW_NODE, status: { ...FLOW_NODE.status, features: [] } }] });
+  server.use(
+    rules([]),
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  const user = userEvent.setup();
+  renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
+  await user.click(await findEnabledButton("Create rule"));
+  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
+  const condition = within(dialog).getByLabelText("Condition");
+  expect(within(condition).queryByRole("option", { name: /Denied connections/ })).toBeNull();
+  expect(within(condition).getByRole("option", { name: /VM failed/i })).toBeInTheDocument();
 });

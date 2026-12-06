@@ -1438,6 +1438,22 @@
         "when": "To see which VMs, volumes and load balancers belong to which k8s cluster, or whether PVs and load balancers were left after a cluster was deleted.",
         "caution": "Read-only. Changing or deleting a Kubernetes-managed VM, volume or load balancer here may be undone by Kubernetes or lose data — manage them from the management cluster."
       }
+    },
+    "flows": {
+      "page": {
+        "what": "See whom the watched VMs actually open new connections to and on which ports: peer (VM, load balancer, router, outside), direction, service, verdict (allowed, denied, would deny), rule and count.",
+        "how": "A watch (scope + period) logs the first packet of each new connection at every firewall rule of its NICs — node nftables for simple NICs, OVN ACL logs for SDN NICs. Nodes keep minute and hour buckets for 30 days; this page asks every node and merges. The graph groups VMs by folder, security group or label and draws lines between boxes.",
+        "when": "Before writing security groups, to see what is actually needed; to find why a connection is blocked; to choose a scope for a suggestion.",
+        "caution": "Counts new connections only (no bytes or duration). Above the per-second limit some are not recorded and rows are marked (≈). VMs you cannot see show only their address. A watch turns on connection tracking even for NICs without a group, so give it a scope and an end."
+      }
+    },
+    "flowSuggestions": {
+      "page": {
+        "what": "Splits VMs into groups (tiers) from the recorded flows and suggests a security group per group that opens only what was seen, plus narrowing and unused-rule fixes for existing groups. Each rule has a confidence and evidence (top flows).",
+        "how": "Grouping is automatic (label tier, role, app → folder → VMs serving alike), a label, folder, behavior or one per VM. Rules between groups use a remote group (SDN NICs) or observed addresses (simple NICs). Simulate replays the window's flows against the new rules. Apply starts in audit mode (log, do not block); a person promotes it to enforce once nothing would be blocked.",
+        "when": "After watching for 7 days or more, to start micro-segmentation or to narrow wide-open existing groups.",
+        "caution": "Rare connections not seen in the window (month-end jobs, failover) are not in the rules — catch them in audit mode, the 14-day watch and the 'denied connections' alert. A window shorter than 7 days rates no rule high."
+      }
     }
   }
 }

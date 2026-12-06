@@ -12,6 +12,7 @@ export type LinkRole = Schemas["LinkRole"];
 export type HaAlertLevel = Schemas["HaAlertLevel"];
 export type RunwayResource = Schemas["RunwayResource"];
 export type OvercommitResource = Schemas["OvercommitResource"];
+export type FlowDeniedVerdict = Schemas["FlowDeniedVerdict"];
 
 export const CONDITION_KINDS: readonly ConditionKind[] = [
   "node_metric",
@@ -19,6 +20,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "pool_usage",
   "node_offline",
   "vm_failed",
+  // 막힌(막힐 뻔한) 연결(계획 89-5) — VM이 도는 노드가 평가한다. 트리에 넣지 않는다. 기능 `flow-observe`.
+  "flow_denied",
   "task_failed",
   "ha_recovery",
   // 관찰 모드 HA 검사가 대응했을 일(계획 82-7 §8.4) — 리더가 한 번 보내는 이벤트, 트리에 넣지 않는다.
@@ -217,7 +220,9 @@ export const LINK_DEFAULTS: typeof SDN_DEFAULTS = [
 
 /** `vms`로 거를 수 있는 조건(서버의 `about_vms`) */
 export function aboutVms(kind: ConditionKind): boolean {
-  return kind === "vm_metric" || kind === "vm_failed" || kind === "ha_recovery";
+  return (
+    kind === "vm_metric" || kind === "vm_failed" || kind === "ha_recovery" || kind === "flow_denied"
+  );
 }
 
 /** 규칙 폼. 숫자는 입력 그대로(글)이고 보낼 때 바꾼다. */
@@ -252,6 +257,10 @@ export interface RuleForm {
   runwayResources: RunwayResource[];
   /** `overcommit_exceeded`의 자원 */
   ocResource: OvercommitResource;
+  /** `flow_denied`의 판정·문턱(연결 수)·창(초, 글) */
+  flowVerdict: FlowDeniedVerdict;
+  flowMin: string;
+  flowWithin: string;
   /** 폼이 고치지 않는 조건(인증서 조건 — `CONDITION_KINDS` 밖)의 받은 값. 고치면 그대로 돌려보낸다(문턱값을 지키려고). */
   rawCondition?: AlertCondition;
 }
@@ -281,6 +290,9 @@ export function emptyRuleForm(): RuleForm {
     runwayDays: "30",
     runwayResources: [],
     ocResource: "any",
+    flowVerdict: "deny",
+    flowMin: "1",
+    flowWithin: "300",
   };
 }
 
@@ -304,6 +316,11 @@ export function conditionFields(c: AlertCondition): Partial<RuleForm> {
       runwayResources: [...(c.resources ?? [])],
     }),
     ...(c.kind === "overcommit_exceeded" && { ocResource: c.resource ?? "any" }),
+    ...(c.kind === "flow_denied" && {
+      flowVerdict: c.verdict ?? "deny",
+      flowMin: String(c.min),
+      flowWithin: String(c.within_secs),
+    }),
     ...(!CONDITION_KINDS.includes(c.kind) && { rawCondition: c }),
   };
 }
@@ -391,6 +408,16 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
       errors.runwayDays = "alerts.rules.errors.runwayDays";
     }
   }
+  if (form.kind === "flow_denied") {
+    const min = integer(form.flowMin);
+    if (min === null || min < 1 || min > 1_000_000) {
+      errors.flowMin = "flows.alert.errors.min";
+    }
+    const within = integer(form.flowWithin);
+    if (within === null || within < 60 || within > 3600) {
+      errors.flowWithin = "flows.alert.errors.within";
+    }
+  }
   if (!isEvent(form.kind)) {
     const f = integer(form.forSecs);
     if (f === null || f > 86_400) {
@@ -439,6 +466,13 @@ export function conditionOf(form: RuleForm): AlertCondition {
       return { kind: form.kind, level: form.haLevel };
     case "overcommit_exceeded":
       return { kind: form.kind, resource: form.ocResource };
+    case "flow_denied":
+      return {
+        kind: form.kind,
+        verdict: form.flowVerdict,
+        min: integer(form.flowMin)!,
+        within_secs: integer(form.flowWithin)!,
+      };
     case "capacity_runway":
       return {
         kind: form.kind,
@@ -541,7 +575,7 @@ export function conditionGroup(c: AlertCondition): RuleGroup {
   if (isBackupStore(kind) || kind === "backup_job_failed" || kind === "pool_usage") {
     return "storage";
   }
-  if (kind === "vm_metric" || kind === "vm_failed") return "vm";
+  if (kind === "vm_metric" || kind === "vm_failed" || kind === "flow_denied") return "vm";
   if (kind.startsWith("node_") || isLink(kind)) return "node";
   return "other";
 }

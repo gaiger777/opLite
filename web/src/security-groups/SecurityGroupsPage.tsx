@@ -12,13 +12,13 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
-import { PageHeader } from "@/components/PageHeader";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FirewallHeader } from "@/flows/FirewallHeader";
 
 import { groupNics } from "@/routing/routing";
 import { MAX_DESCRIPTION } from "@/security-groups/rules";
@@ -54,9 +54,13 @@ export function SecurityGroupsPage() {
       value: (group) => group.name,
       className: "font-medium",
       cell: (group) => (
-        <Link to={href(group)} className="underline-offset-4 hover:underline">
-          {group.name}
-        </Link>
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <Link to={href(group)} className="underline-offset-4 hover:underline">
+            {group.name}
+          </Link>
+          {/* 기록만 그룹(계획 89-1): 막지 않고 기록만 한다 */}
+          {group.spec.mode === "audit" && <AuditChip />}
+        </span>
       ),
     },
     {
@@ -130,9 +134,8 @@ export function SecurityGroupsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
+      <FirewallHeader
         id="security-groups-title"
-        nav="/security-groups"
         help="securityGroups"
         intro={t("help.securityGroups.intro")}
         actions={
@@ -190,6 +193,19 @@ export function SecurityGroupsPage() {
         }}
       />
     </div>
+  );
+}
+
+/** "기록만" 칩(그룹 목록·상세 머리 — 계획 89-1·89-8) */
+export function AuditChip() {
+  const { t } = useTranslation();
+  return (
+    <span
+      title={t("flows.sg.auditHint")}
+      className="inline-flex items-center rounded-md bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning-fg"
+    >
+      {t("flows.sg.auditChip")}
+    </span>
   );
 }
 
