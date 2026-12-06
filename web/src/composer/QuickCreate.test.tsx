@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import { QuickCreate } from "@/composer/QuickCreate";
 import { uniqueName } from "@/composer/suggest";
@@ -167,4 +168,43 @@ it("keeps the card when the flow reports an input error", async () => {
   await waitFor(() => expect(onCreate).toHaveBeenCalled());
   expect(screen.getByLabelText("Name")).toHaveValue("data");
   expect(screen.getByRole("status")).toHaveTextContent("");
+});
+
+it("leaves the button to the page when the page holds the open state", async () => {
+  const user = userEvent.setup();
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Page create
+        </button>
+        <QuickCreate<{ name: string }>
+          title="New thing"
+          openLabel="Create thing"
+          open={open}
+          onOpenChange={setOpen}
+          initial={() => ({ name: "a" })}
+          fields={(v, set) => (
+            <label>
+              Name
+              <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
+            </label>
+          )}
+          onCreate={vi.fn()}
+        />
+      </>
+    );
+  }
+  render(<Page />);
+  // 접힌 카드는 제 단추를 그리지 않는다
+  expect(screen.queryByRole("button", { name: "Create thing" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Page create" }));
+  const name = await screen.findByLabelText("Name");
+  await waitFor(() => expect(name).toHaveFocus());
+  await user.type(name, "b");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("form")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Page create" }));
+  expect(await screen.findByLabelText("Name")).toHaveValue("ab");
 });

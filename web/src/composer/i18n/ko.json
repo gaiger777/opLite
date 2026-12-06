@@ -132,7 +132,9 @@
       "listView": "목록으로 보기",
       "code": "요청 보기",
       "undo": "되돌리기",
-      "undone": "되돌렸습니다."
+      "undone": "되돌렸습니다.",
+      "preset": "프리셋…",
+      "presetApplied": "프리셋 {{name}}에서 채웠습니다."
     },
     "rail": {
       "label": "요약",

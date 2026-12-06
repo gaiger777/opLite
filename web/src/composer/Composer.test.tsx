@@ -395,6 +395,66 @@ describe("create", () => {
   });
 });
 
+describe("presets, confirm and closing", () => {
+  it("fills values from a preset in the head and undoes it", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.presets = [
+      { id: "zfs", label: "Local ZFS", apply: (v) => ({ ...v, kind: "zfs", name: "tank" }) },
+    ];
+    open("page", s);
+    await screen.findByText("New pool");
+    await u.selectOptions(screen.getByRole("combobox", { name: "Preset…" }), "zfs");
+    expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: ZFS");
+    expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: tank");
+    expect(screen.getByRole("status")).toHaveTextContent("Filled in from preset Local ZFS.");
+    // 고르기 칸은 늘 "프리셋…"으로 돌아온다(같은 것을 다시 고를 수 있게)
+    expect(screen.getByRole("combobox", { name: "Preset…" })).toHaveValue("");
+    // 고르기 칸 안의 ⌘Z는 브라우저 것 — 칸 밖에서
+    act(() => (document.activeElement as HTMLElement).blur());
+    await u.keyboard("{Meta>}z{/Meta}");
+    expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: Choose…");
+  });
+
+  it("asks before sending and sends nothing when the answer is no", async () => {
+    const u = user();
+    const s = spec();
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    s.spec.confirm = confirm;
+    open("page", s);
+    await screen.findByText("New pool");
+    await choose(u, await openPanel(u, "Kind"), "ZFS");
+    await fillIn(u, "Pool name", "tank", await openPanel(u, "Name"));
+    await u.keyboard("{Enter}");
+    await create(u);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(s.submit).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
+    await create(u);
+    await waitFor(() => expect(s.submit).toHaveBeenCalledTimes(1));
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ name: "tank" }), ctx);
+  });
+
+  it("asks before discarding a changed sheet and closes an unchanged one at once", async () => {
+    const u = user();
+    const onClose = vi.fn();
+    const s = spec();
+    renderPage(<Composer spec={s.spec} ctx={ctx} as="sheet" onClose={onClose} />, {
+      path: "/pools",
+    });
+    await screen.findByRole("dialog", { name: "New pool" });
+    await u.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await choose(u, await openPanel(u, "Kind"), "NFS");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Kind" })).toBeNull());
+    await u.keyboard("{Escape}");
+    const ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await u.click(within(ask).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+  });
+});
+
 describe("list view", () => {
   it("flattens every panel's picker into one form and remembers the choice", async () => {
     const u = user();

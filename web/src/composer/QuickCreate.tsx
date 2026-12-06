@@ -2,7 +2,7 @@
 // 기본값이 채운 칸의 "자동" 칩 줄, Enter 한 번이면 만든다. 만든 뒤 카드는 새 기본값으로 비워져 다음 것을 기다린다("하나 더").
 // Esc·닫기는 접기다 — 값은 카드에 남아 다시 펼치면 그대로다. "자세히…"는 같은 값을 들고 그 흐름의 서랍으로 넘긴다.
 import { cn } from "cn";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,12 @@ export interface QuickCreateProps<V extends object> {
   onMore?(v: V): void;
   /** 펼친 채로 시작(`?create=1`) */
   defaultOpen?: boolean;
+  /**
+   * 펼침을 화면이 쥠(머리의 만들기 단추가 카드를 펼 때): 접히면 카드는 아무것도 그리지 않고(값은 남음) 단추는 화면의 것이다 —
+   * 접을 때 `onOpenChange(false)`, 화면이 그 단추로 초점을 돌린다.
+   */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
   className?: string;
 }
 
@@ -53,11 +59,18 @@ export function QuickCreate<V extends object>({
   onCreate,
   onMore,
   defaultOpen = false,
+  open: held,
+  onOpenChange,
   className,
 }: QuickCreateProps<V>) {
   const { t } = useTranslation();
   const titleId = useId();
-  const [open, setOpen] = useState(defaultOpen);
+  const [own, setOwn] = useState(defaultOpen);
+  const open = held ?? own;
+  const setOpen = (o: boolean) => {
+    setOwn(o);
+    onOpenChange?.(o);
+  };
   const [values, setValues] = useState<V>(initial);
   const [shownChip, setShownChip] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +79,12 @@ export function QuickCreate<V extends object>({
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  // 화면이 펼치면 첫 칸으로
+  useEffect(() => {
+    if (held) {
+      setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
+    }
+  }, [held]);
 
   const set = (patch: Partial<V>) => {
     setValues((v) => ({ ...v, ...patch }));
@@ -120,6 +139,9 @@ export function QuickCreate<V extends object>({
     </p>
   );
   if (!open) {
+    if (held !== undefined) {
+      return announcer;
+    }
     return (
       <>
         <Button ref={opener} className={className} onClick={expand}>

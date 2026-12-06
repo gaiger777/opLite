@@ -132,7 +132,9 @@
       "listView": "View as a list",
       "code": "View the request",
       "undo": "Undo",
-      "undone": "Undone."
+      "undone": "Undone.",
+      "preset": "Preset…",
+      "presetApplied": "Filled in from preset {{name}}."
     },
     "rail": {
       "label": "Summary",

@@ -72,6 +72,13 @@ export interface ServerCheckSpec<V, W, B, R> {
   supported?(ctx: CreateCtx<W>): boolean;
 }
 
+/** 내장 프리셋(설계 §7): 값만 채운다(머리 "프리셋"에서 고름) */
+export interface Preset<V, W> {
+  id: string;
+  label: string;
+  apply(v: V, ctx: CreateCtx<W>): V;
+}
+
 export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   id: string;
   title(v: V): string;
@@ -92,4 +99,7 @@ export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   mask?(req: Req): Req;
   /** CLI가 있는 흐름만 */
   cli?(req: Req): string;
+  presets?: Preset<V, W>[];
+  /** 보내기 전 한 번 더 묻기(되돌릴 수 없는 값 — 백업 잠금). 거짓이면 보내지 않는다. */
+  confirm?(v: V, ctx: CreateCtx<W>): Promise<boolean>;
 }

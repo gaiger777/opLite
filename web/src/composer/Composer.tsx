@@ -8,6 +8,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -71,6 +72,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [code, setCode] = useState(false);
   const [after, setAfter] = useState<After>("open");
   const [list, toggleList] = useListView();
+  // 바뀐 서랍을 닫을 때 버릴지 묻기(`CreateSheet`와 같은 규칙)
+  const [asking, setAsking] = useState(false);
   // 첫 문제의 칸(고르기 창을 열 때 초점)
   const [focusField, setFocusField] = useState<string | null>(null);
   // 서랍 몸(고르기 창을 붙일 곳)
@@ -148,6 +151,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
     const controller = new AbortController();
     abort.current = controller;
     try {
+      if (spec.confirm && !(await spec.confirm(v, ctx))) {
+        setBusy(false);
+        return;
+      }
       const made: Created = await spec.submit(spec.request(v, ctx), controller.signal);
       if (controller.signal.aborted) {
         return;
@@ -319,6 +326,28 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
     <div className="flex flex-wrap items-center gap-2">
       {heading}
       <div className={cn("ml-auto flex flex-wrap items-center gap-2", as === "sheet" && "pr-8")}>
+        {spec.presets && spec.presets.length > 0 && (
+          <NativeSelect
+            size="sm"
+            aria-label={t("composer.head.preset")}
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const preset = spec.presets!.find((p) => p.id === e.target.value);
+              if (preset) {
+                setHist((h) => record(h, preset.apply(h.present, ctx)));
+                announce(t("composer.head.presetApplied", { name: preset.label }));
+              }
+            }}
+          >
+            <NativeSelectOption value="">{t("composer.head.preset")}</NativeSelectOption>
+            {spec.presets.map((p) => (
+              <NativeSelectOption key={p.id} value={p.id}>
+                {p.label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
         <ListViewToggle list={list} onToggle={toggleList} />
         <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>
           {t("composer.head.code")}
@@ -376,12 +405,32 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
 
   if (as === "sheet") {
     return (
-      <Sheet open onOpenChange={(o) => !o && onClose?.()}>
+      <Sheet
+        open
+        onOpenChange={(o) => {
+          if (o || busy) {
+            return;
+          }
+          if (hist.past.length > 0) {
+            setAsking(true);
+          } else {
+            onClose?.();
+          }
+        }}
+      >
         <SheetContent size="xl" side="right" className="flex flex-col gap-3 overflow-y-auto p-4">
           <div ref={setBody} className="contents">
             {content(<SheetTitle>{title}</SheetTitle>)}
             <SheetDescription className="sr-only">{spec.sentence(v, ctx)}</SheetDescription>
           </div>
+          <ConfirmDialog
+            open={asking}
+            onOpenChange={setAsking}
+            title={t("forms.discardTitle")}
+            description={t("forms.discardDescription")}
+            confirmLabel={t("forms.discard")}
+            onConfirm={async () => onClose?.()}
+          />
         </SheetContent>
       </Sheet>
     );
