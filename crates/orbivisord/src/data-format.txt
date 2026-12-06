@@ -129,3 +129,6 @@
 # 계획 89-5·89-6 합치기: 두 판단을 함께 — 제안 흐름 출처(SuggestSource — RecordedFlows)를 gather_flows로 잇고 피어 ReadFlows 질의·답에 날 비트(FlowQuery.days·FlowRow.days)를 더함
 # (응답·노드 메모리뿐, Raft 자료형은 그대로) → 같은 번호
 1 053f1afca3e4b3888aa92f67c4ff41b0e6d7c5a88786bc316499cb6826f2a67e
+# 계획 89-7: 제안 상태 applying·FlowSuggestionStatus.applied(빠지면 없음)·TaskOp flow-suggestion-apply를 더함. 쓰기는 기능 flow-suggestions(모든 노드)로만 —
+# 앞 판은 이 값들을 쓰지 않고 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 7385964b7d4e4c0e4b4cce1eb90f4a7c0d60b11416cbc89704c7162b8ae7a86c

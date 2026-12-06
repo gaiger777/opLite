@@ -1030,6 +1030,24 @@ async fn apply_needs_group_and_vm_rights() {
         .post("/flow-suggestions/shop/simulate", json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{sim}");
+    // 손 고침 돌려 보기: 볼 수 없는 VM(cli-1, 폴더 b)의 NIC는 세지도 보이지도 않는다
+    let cli = vm_of(&env, "cli-1");
+    let (status, sim) = alice
+        .post(
+            "/security-groups/-simulate",
+            json!({
+                "groups": [{ "name": "sg-x", "spec": { "rules": [] } }],
+                "nics": [{ "vm": cli, "nic": 0, "security_groups": ["sg-x"] }],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    assert_eq!(
+        (&sim["nics"], &sim["unobserved_nics"]),
+        (&json!(0), &json!(0)),
+        "{sim}"
+    );
+    assert!(!sim.to_string().contains(&cli.to_string()), "{sim}");
     let (status, body) = alice.post("/flow-suggestions/shop/apply", json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(suggestion(&admin, "shop").await["status"]["state"], "ready");

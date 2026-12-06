@@ -759,7 +759,7 @@ pub(crate) async fn simulate_change(
     let before = snap.world();
     let changed = apply_change(&before, change).map_err(bad)?;
     let after = changed.world(&before);
-    let affected = affected_nics(&before, &after);
+    let mut affected = affected_nics(&before, &after);
     let index = state.authz.index(principal.into())?;
     let readable = |vm: Uuid| {
         index.is_all()
@@ -770,9 +770,11 @@ pub(crate) async fn simulate_change(
                         .contains(Privilege::NetworkFlows)
             })
     };
+    // 볼 수 없는 VM의 NIC는 셈에도 목록(`unobserved`)에도 넣지 않는다(리뷰 1 — VM id가 새지 않게).
+    affected.retain(|nic| readable(nic.vm));
     let (_, watches) = state.cluster.list::<FlowWatchSpec>()?;
     let mut observed = observed_spans(&watches, &before, window);
-    observed.retain(|nic, _| affected.contains(nic) && readable(nic.vm));
+    observed.retain(|nic, _| affected.contains(nic));
     let vms: BTreeSet<Uuid> = observed.keys().map(|n| n.vm).collect();
     let rows = if vms.is_empty() {
         SuggestRows::default()
