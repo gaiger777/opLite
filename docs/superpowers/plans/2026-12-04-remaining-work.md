@@ -33,6 +33,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 - Claude API 키(선택), fleet(30대 이상 멀티 클러스터) 앞당길지, Mac 정리 항목, 특허 확인 칸(공개 여부·단계·팀명), 발명 신고 양식 글을 /patent/4에 파일로 둘지.
 
 ## 다음 로드맵
-- K8s → flow→SG → fleet → energy (번호는 이어서).
+- K8s → flow→SG → fleet → **SAN 개선** → energy (번호는 이어서 — 계획 90 fleet, 91 SAN 개선, 92 energy).
+- 계획 91 SAN 개선(2026-12-06 사용자 요청 "계획 90 끝나고 SAN 개선 계획으로"): 공유 LVM(iSCSI·FC·멀티패스) 풀의 제약 줄이기 — iSCSI CHAP 인증, 공유 LVM 스냅샷(LVM 스냅샷 또는 LV 위 qcow2), 공유 LVM을 클러스터 사이 "같은 저장소" 판정(계획 90 `pool_identity`)에 넣기. 함께 볼 것: 씬 프로비저닝(만들 때 0 채우기 대신), raw만인 제약, 백업 보관 위치. 계획 90 다음에 설계부터.
 - 계획 88 쿠버네티스 연동(CSI 드라이버·CCM·Cluster API 공급자 + 서버의 디스크 serial·virtio-scsi·붙이기 끝점·볼륨 스냅샷·토큰 레이블 울타리, `k8s/` Go 모듈): 설계·계획 작성(2026-12-05, 가지 `feat/plan88-k8s`), 단계 88-1~88-11 구현(2026-12-06) — `2026-12-05-plan88-kubernetes.md`. 주인 물음 9개는 권고안으로 진행. 실험실 e2e 한 번 통과(aarch64 TCG, 작업 클러스터 서기·PVC·스냅샷·블록·다시 붙이기·LB·늘리기/줄이기·울타리·지우기, 32분, 남은 것 0). 남음: 탐침 `k8s-kvm`(x86) 한 번, main 합치기·CI, 실험실에 88-11 CLI 고침 배포.
 - 계획 89 흐름 관측 → 보안 그룹 제안(집행 평면의 새 연결 기록 — nftables NFLOG·OVN ACL 로그, 노드 로컬 `flows.redb` 30일, 원격 그룹 `Rule.remote_group`·기록만 모드 `mode: audit`, 제안 `FlowSuggestion`·돌려 보기·승인 적용·집행, 권한 `network.flows`, 웹 방화벽 탭): 설계·계획 작성(2026-12-06, 가지 `feat/plan89-flow-sg`), 단계 89-1~89-9 구현(2026-12-06) — `2026-12-06-plan89-flow-sg.md`. 주인 물음 9개는 권고안으로 진행. 실험실 확인 통과(svc01·svc02, VXLAN + SDN, VM 다섯, 옮기기 중 관측, 제안 → 돌려 보기 → 기록만 → 막힐 뻔함·경보 → 집행 → 막힘·경보, 몰림의 `sampled`) — 실험실에서 찾은 OVN 로그 다시 열기·다이어그램 선 가림 고침. 실험실 OVN은 26.03.4(설계의 24.03.8이 아님). 남음: 탐침 `ovn`·`sdn-multinode`·`linux-kvm` 한 번(24.03 acl_log 고정물은 탐침 PROBE 줄에서), main 합치기·CI, 적용 중 실패 되돌림의 실험실 확인(경합을 못 만듦 — 단위·API 시험만).
