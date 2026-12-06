@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -8,13 +8,18 @@ import { PageHeader } from "@/components/PageHeader";
 import { withoutSecrets } from "@/composer/draft";
 import { startOvaUpload } from "@/imports/ova";
 import type { FlowHost } from "@/migrate/create/common";
+import { ImportTarget } from "@/migrate/create/ImportTarget";
+import { MigrationCreate } from "@/migrate/create/MigrationCreate";
+import { loadMigrateCreateStrings } from "@/migrate/create/strings";
 import { missingPrivilege, type SourceId, SOURCES, sourceOf } from "@/migrate/sources";
 import type { UploadState } from "@/storage/upload";
 
-const MigrationCreate = lazy(() =>
-  import("@/migrate/create/load").then((m) => m.loadMigrationCreate()),
+// 작성기 문구(`migrateCreate.*`·작성기·빌더 문구)는 처음 열 때 받는다 — 받을 때까지 기다리는 문(코드는 이 조각에 함께)
+const StringsReady = lazy(() =>
+  loadMigrateCreateStrings().then(() => ({
+    default: ({ children }: { children: ReactNode }) => children,
+  })),
 );
-const ImportTarget = lazy(() => import("@/migrate/create/load").then((m) => m.loadImportTarget()));
 
 /** 이 탭에 남기는 초안(원본마다 고친 값 — 비밀·파일·읽은 목록은 빼고, 만들면 지움) */
 export const MIGRATION_DRAFT = "migrations:new";
@@ -173,33 +178,35 @@ export function NewMigrationPage() {
   }
   return (
     <Suspense fallback={<ListPending error={null} />}>
-      {importing ? (
-        <ImportTarget
-          name={importing}
-          upload={source.id === "ova" ? upload : null}
-          onRetry={() => {
-            setUpload(null);
-            choose(source.id);
-          }}
-          onDone={() => drafts.forget(source.id)}
-        />
-      ) : (
-        <MigrationCreate
-          key={source.id}
-          source={source.id}
-          host={host}
-          sendOva={(file, name) => {
-            setUpload({ kind: "sending", percent: 0 });
-            startOvaUpload(
-              file,
-              name,
-              t,
-              (imp) => void navigate(`/imports/${encodeURIComponent(imp)}`),
-              setUpload,
-            );
-          }}
-        />
-      )}
+      <StringsReady>
+        {importing ? (
+          <ImportTarget
+            name={importing}
+            upload={source.id === "ova" ? upload : null}
+            onRetry={() => {
+              setUpload(null);
+              choose(source.id);
+            }}
+            onDone={() => drafts.forget(source.id)}
+          />
+        ) : (
+          <MigrationCreate
+            key={source.id}
+            source={source.id}
+            host={host}
+            sendOva={(file, name) => {
+              setUpload({ kind: "sending", percent: 0 });
+              startOvaUpload(
+                file,
+                name,
+                t,
+                (imp) => void navigate(`/imports/${encodeURIComponent(imp)}`),
+                setUpload,
+              );
+            }}
+          />
+        )}
+      </StringsReady>
     </Suspense>
   );
 }
