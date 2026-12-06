@@ -1,0 +1,111 @@
+{
+  "fleet": {
+    "intro": "등록한 원격 클러스터들과 이 클러스터를 한 화면에서 봅니다. 허브가 15초마다 요약을 모으고, 칸을 누르면 그 클러스터의 화면으로 들어갑니다.",
+    "self": "이 클러스터",
+    "enter": "들어가기",
+    "enterName": "{{name}}에 들어가기",
+    "totals": {
+      "label": "전체 합",
+      "clusters": "클러스터",
+      "nodes": "노드",
+      "vms": "VM",
+      "alerts": "경보",
+      "moving": "옮기는 중"
+    },
+    "of": "{{a}} / {{b}}",
+    "alertCounts": "위험 {{critical}} · 주의 {{warning}}",
+    "fresh": {
+      "fresh": "최신",
+      "stale": "오래됨",
+      "unreachable": "닿지 않음",
+      "limited": "일부만",
+      "unauthorized": "토큰 거절",
+      "other": "알 수 없음"
+    },
+    "age": "{{age}} 받음",
+    "never": "아직 받지 못함",
+    "upgrading": "업그레이드 중",
+    "limitedHint": "이 클러스터를 올리면 건강·경보·찾기가 온전해집니다.",
+    "truncated": "인벤토리 일부만 있음",
+    "version": "판 {{version}}",
+    "cpu": "CPU",
+    "memory": "메모리",
+    "storage": "저장소",
+    "tiles": "노드 건강",
+    "tilesShow": "노드 칸 보기 ({{count}})",
+    "tilesHide": "노드 칸 접기",
+    "tilesOff": "노드 칸이 {{count}}개라 {{limit}}개 상한을 넘어 클러스터 카드만 보입니다.",
+    "tile": {
+      "online": "온라인",
+      "offline": "오프라인",
+      "maintenance": "유지 보수",
+      "critical": "위험 경보 {{count}}",
+      "warning": "주의 경보 {{count}}",
+      "load": "CPU {{cpu}} · 메모리 {{mem}}",
+      "vms": "VM {{count}}대 실행",
+      "noLoad": "부하 모름"
+    },
+    "legend": {
+      "ok": "정상",
+      "warn": "주의",
+      "critical": "위험",
+      "maint": "유지 보수",
+      "down": "오프라인"
+    },
+    "empty": "등록한 원격 클러스터가 없습니다",
+    "emptyHint": "연결 탭에서 원격 클러스터의 주소와 토큰을 더하면 여기에 함께 보입니다.",
+    "addRemote": "원격 클러스터 더하기",
+    "upgradingCluster": "이 클러스터의 노드가 모두 새 판이 되면 전체 클러스터 화면이 열립니다.",
+    "oldServer": "이 클러스터의 서버가 전체 클러스터 화면을 모릅니다. 업그레이드한 뒤 쓸 수 있습니다.",
+    "unavailable": "허브 리더에 닿지 않아 마지막으로 받은 값을 보입니다.",
+    "search": {
+      "intro": "모든 클러스터의 VM·노드·네트워크·풀을 허브가 모은 인벤토리에서 찾습니다. 낱말 여럿은 모두 맞아야 합니다.",
+      "label": "찾을 것",
+      "placeholder": "이름, ip:10.0.5., mac:52:54:00:, label:tier=web, id:0193…",
+      "kind": "종류",
+      "cluster": "클러스터",
+      "all": "모두",
+      "kinds": {
+        "vm": "VM",
+        "node": "노드",
+        "network": "네트워크",
+        "pool": "스토리지 풀",
+        "other": "기타"
+      },
+      "prompt": "찾을 이름이나 주소를 넣으세요.",
+      "none": "맞는 것이 없습니다.",
+      "count": "{{count}}개",
+      "truncated": "앞의 {{count}}개만 보입니다. 낱말을 더해 좁히세요.",
+      "incomplete": "다음 클러스터는 결과가 온전하지 않을 수 있습니다: {{list}}",
+      "reason": {
+        "stale": "오래됨",
+        "unreachable": "닿지 않음",
+        "truncated": "인벤토리 일부",
+        "limited": "옛 판",
+        "unauthorized": "토큰 거절",
+        "other": "알 수 없음"
+      },
+      "moving": "{{from}} → {{to}} 옮기는 중",
+      "col": {
+        "name": "이름",
+        "kind": "종류",
+        "cluster": "클러스터",
+        "state": "상태",
+        "node": "노드",
+        "ips": "주소",
+        "folder": "폴더"
+      }
+    },
+    "scope": {
+      "banner": "원격 클러스터: {{name}}",
+      "version": "판 {{version}}",
+      "openWeb": "{{name}}의 웹에서 열기",
+      "back": "전체 클러스터",
+      "readOnly": "읽기 전용 — 원격에 바꾸는 일은 이 클러스터의 관리자만 합니다.",
+      "notFound": "원격 클러스터 {{name}}이(가) 없습니다.",
+      "elsewhere": "이 화면은 중계로 열지 않습니다",
+      "elsewhereHint": "설정·사용자·권한·SDN 편집 같은 화면은 원격 클러스터의 웹에서 여세요.",
+      "path": "경로 {{path}}"
+    }
+  }
+}

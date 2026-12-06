@@ -261,13 +261,13 @@ export const GROUPS: NavGroup[] = [
           { to: "/backup-stores", key: "nav.backupStores", kind: "backup-store" },
         ],
       },
-      // 원격 클러스터의 상태·복제와 주소·토큰 관리, DR 복구 계획·실행(계획 76). 실행 화면(`/dr-runs/<id>`)도 이 항목이다.
+      // 원격 클러스터의 상태·복제, DR 복구 계획·실행(계획 76). 실행 화면(`/dr-runs/<id>`)도 이 항목이다. 주소·토큰 관리는
+      // 전체 클러스터의 연결 탭이다(계획 90).
       {
         id: "replication",
         key: "nav.menu.replication",
         pages: [
           { to: "/remotes", key: "nav.replication", kind: "remote" },
-          { to: "/remotes/-manage", key: "nav.remotes", admin: true },
           { to: "/dr-plans", key: "nav.item.dr", kind: "recovery-plan" },
         ],
         match: ["/dr-runs"],
@@ -299,11 +299,22 @@ export const GROUPS: NavGroup[] = [
     ],
   },
   {
-    // 사이드바 아래 고정 영역(계획 80 §1): 항목 4개, 스크롤 없음
+    // 사이드바 아래 고정 영역(계획 80 §1): 항목 5개(계획 90 전체 클러스터), 스크롤 없음
     id: "admin",
     key: "nav.group.admin",
     keywords: "nav.oldArea.settings",
     items: [
+      // 전체 클러스터(계획 90 — 설계 §7.1): 개요·찾기와 원격 연결(admin — 예전 "원격 클러스터" 탭). 원격 들어가기 화면
+      // (`/fleet/c/<원격>/…`)도 이 항목이다.
+      {
+        id: "fleet",
+        key: "nav.menu.fleet",
+        pages: [
+          { to: "/fleet", key: "nav.fleetOverview", kind: "remote", keywords: "nav.fleetKeywords" },
+          { to: "/fleet/search", key: "nav.fleetSearch", kind: "remote" },
+          { to: "/fleet/connections", key: "nav.fleetConnections", admin: true },
+        ],
+      },
       {
         id: "settings",
         key: "nav.menu.settings",
@@ -376,7 +387,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/infra", to: "/nodes", groups: ["infra"] },
   { from: "/protect", to: "/backups" },
   { from: "/activity", to: "/tasks" },
-  { from: "/settings/remotes", to: "/remotes/-manage" },
+  { from: "/settings/remotes", to: "/fleet/connections" },
+  { from: "/remotes/-manage", to: "/fleet/connections" },
   // 계획 71 빌더 보기는 계획 77-5에서 VM 만들기 한 화면이 되었다.
   { from: "/vms/-new/builder", to: "/vms/-new" },
   // VMware 전용 화면·가져오기 목록은 이전·가져오기 하나가 되었다(계획 80-7). 목록은 그 원본으로 거른다.
@@ -417,7 +429,7 @@ export function isLegacyPath(pathname: string) {
 
 /** 사이드바 없이 전체 폭으로 보이는 경로(콘솔) */
 export function isFullWidth(pathname: string) {
-  return /^\/vms\/[^/]+\/console\/?$/.test(pathname);
+  return /^(\/fleet\/c\/[^/]+)?\/vms\/[^/]+\/console\/?$/.test(pathname);
 }
 
 /**
@@ -568,6 +580,25 @@ export function crumbsOf(
     return [group, { label: itemLabel }];
   }
   const path = pathname.replace(/\/+$/, "");
+  // 원격 들어가기(계획 90-4): "관리 › 전체 클러스터 › B › 그 화면의 경로"(링크는 범위 주소, 화면 경로의 묶음 칸은 뺀다)
+  const scope = /^(\/fleet\/c\/([^/]+))(\/.*)?$/.exec(path);
+  if (scope) {
+    const inner = crumbsOf(scope[3] ?? "/", gate, t, label);
+    let name = scope[2]!;
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // 깨진 주소는 그대로 보인다
+    }
+    return [
+      group,
+      { label: itemLabel, to: "/fleet" },
+      { label: name, to: scope[1] },
+      ...(inner.length > 1 && !inner[0]!.to ? inner.slice(1) : inner).map((c) =>
+        c.to ? { ...c, to: scope[1] + (c.to === "/" ? "" : c.to) } : c,
+      ),
+    ];
+  }
   const rest = path.slice(hit.prefix.length + 1).split("/")[0] ?? "";
   const title = t(pageTitleKey(hit));
   // 항목과 이름이 같은 화면(이전·가져오기의 첫 탭, 백업 › 백업)은 한 번만

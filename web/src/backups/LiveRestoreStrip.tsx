@@ -2,7 +2,7 @@ import { History } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import type { Vm } from "@/api/types";
@@ -35,6 +35,7 @@ export function livePercent(done = 0, total = 0): number | undefined {
  * 그 자리에서 까닭과 함께 막힌다.
  */
 export function LiveRestoreStrip({ vm }: { vm: Vm }) {
+  const api = useApi();
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const backups = useList("backup");

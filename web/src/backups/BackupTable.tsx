@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Backup, Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -170,6 +170,7 @@ export function BackupTable({
   /** 정말 빈 목록일 때 표 대신 그릴 안내(EmptyState) */
   emptyState?: React.ReactNode;
 }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
   const vms = useList("vm");
@@ -816,6 +817,7 @@ function RestoreDialog({
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const vms = useList("vm");
@@ -1057,6 +1059,7 @@ function StoreTargetDialog({
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const [store, setStore] = useState(stores[0]?.name ?? "");
 
@@ -1120,6 +1123,7 @@ function ReplicateDialog({
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const [target, setTarget] = useState<RemoteTarget>({ remote: "", pool: "" });
   const [errors, setErrors] = useState<{ remote?: string; pool?: string }>({});

@@ -275,20 +275,22 @@ it("opens /dr-plans under Protection", async () => {
   expect(screen.getByRole("button", { name: "Protection menu" })).toHaveAttribute("data-current");
 });
 
-it("merges remote clusters into one item with the manage tab for admins", async () => {
-  renderApp("/remotes/-manage");
+it("moves remote cluster management to the fleet item's connections tab for admins", async () => {
+  // 옛 주소(계획 90 전 복제·재해 복구의 "원격 클러스터" 탭)는 전체 클러스터 › 연결로 넘어간다.
+  const router = renderApp("/remotes/-manage");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Remote clusters" }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: "Connections" }, { timeout: 3000 }),
   ).toBeInTheDocument();
-  const tabs = screen.getByRole("navigation", { name: "Replication & DR pages" });
+  expect(where(router)).toBe("/fleet/connections");
+  const tabs = screen.getByRole("navigation", { name: "Fleet pages" });
   expect(
     within(tabs)
       .getAllByRole("link")
       .map((l) => [l.textContent, l.getAttribute("href")]),
   ).toEqual([
-    ["Remote replication", "/remotes"],
-    ["Remote clusters", "/remotes/-manage"],
-    ["Disaster recovery (DR)", "/dr-plans"],
+    ["Overview", "/fleet"],
+    ["Search", "/fleet/search"],
+    ["Connections", "/fleet/connections"],
   ]);
 });
 

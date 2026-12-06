@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import {
   LIVE_MS,
   mergeSamples,
@@ -36,6 +36,7 @@ export async function fetchListUsage(
   ids: readonly string[],
   acc: Map<string, VmUsage>,
   now = Date.now(),
+  client: ApiClient = api,
 ): Promise<Map<string, VmUsage>> {
   const wanted = ids.slice(0, MAX_VMS);
   // 처음 보거나, 마지막 점이 창보다 오래된(껐다 켠) VM은 따로 창부터 묻는다 — 옛 점이 `since`를 끌어내리지 않게(리뷰 2 작음 1)
@@ -53,7 +54,7 @@ export async function fetchListUsage(
   const ask = async (vms: string[], since: number | undefined) => {
     if (vms.length === 0) return [];
     const res = await call(
-      api.GET("/metrics/vms", {
+      client.GET("/metrics/vms", {
         params: {
           query: {
             vms: vms.join(","),
@@ -77,11 +78,12 @@ export async function fetchListUsage(
 
 /** 지금 쪽의 도는 VM(`ids`)의 사용. VM id → 줄 */
 export function useListUsage(ids: readonly string[], enabled: boolean) {
+  const client = useApi();
   const acc = useRef(new Map<string, VmUsage>());
   const key = [...ids].sort().join(",");
   return useQuery({
     queryKey: ["vms", "list-usage", key],
-    queryFn: () => fetchListUsage(ids, acc.current),
+    queryFn: () => fetchListUsage(ids, acc.current, undefined, client),
     refetchInterval: LIVE_MS,
     refetchIntervalInBackground: false,
     // 쪽이 바뀌어도 앞 값을 보인다(새 쪽 줄은 첫 답까지 비어 있다).
@@ -96,6 +98,7 @@ export function useListUsage(ids: readonly string[], enabled: boolean) {
  * 순위는 상위 100개뿐이라 도는 VM이 100개를 넘으면 그 뒤는 원래 차례다). 점은 쓰지 않으므로 최근 30초만 받는다.
  */
 export function useUsageRank(sort: VmSort | undefined, enabled: boolean) {
+  const api = useApi();
   return useQuery({
     queryKey: ["vms", "usage-rank", sort],
     queryFn: async () => {

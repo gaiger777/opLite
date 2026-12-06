@@ -16,10 +16,11 @@ import {
   type ViewKind,
   type WatchEvent,
 } from "@/api/live";
+import { useApi, useApiScope, wsUrl } from "@/api/client";
 import type { Settings, WatchKind } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { Permissions } from "@/auth/permissions";
-import { fetchPermissions, PERMISSIONS_KEY } from "@/auth/usePermissions";
+import { fetchPermissions, PERMISSIONS_KEY, scopedRole } from "@/auth/usePermissions";
 
 export type LiveStatus = "connecting" | "live" | "offline";
 
@@ -30,21 +31,22 @@ const MAX_RETRY_MS = 30_000;
 /** 이만큼 이어져 있다 끊기면 다시 1초부터 기다린다. 곧바로 끊기면(lagged 등) 계속 늘린다. */
 const STABLE_MS = 30_000;
 
-function watchUrl(kinds: readonly string[], since: number) {
-  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${window.location.host}/api/v1/watch?kinds=${kinds.join(",")}&since=${since}`;
-}
-
 /**
  * 로그인한 동안 목록을 모두 읽고, 그중 가장 작은 revision부터 watch를 하나 열어 변경을 캐시에 반영한다.
  * 이어 받을 수 없으면(오류, reset, 연결 끊김, 권한 바뀜 `permissions`) 목록을 다시 읽고 새로 연다. 연결마다 내
  * 권한(`/permissions/mine`)을 먼저 다시 읽고, 루트에서 읽어야 하는 종류(노드·설정 등)는 읽을 수 있을 때만
- * 받는다(폴더 사용자는 403을 받는다).
+ * 받는다(폴더 사용자는 403을 받는다). 원격 범위(계획 90-4)면 중계로 목록을 읽고 중계 watch를 연다 — 보기 목록 종류는
+ * 중계가 admin에게만 열어 주므로 받지 않는다.
  */
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<LiveStatus>("connecting");
-  const role = useOptionalPrincipal()?.role ?? "admin";
+  const client = useApi();
+  const remote = useApiScope();
+  const hubRole = useOptionalPrincipal()?.role ?? "admin";
+  const role = scopedRole(hubRole, remote);
+  // 원격 범위에서 admin이 아니면 원격 권한을 묻지 않는다(중계가 막는다)
+  const askPermissions = remote === null || hubRole === "admin";
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -85,15 +87,21 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       let views: ViewKind[];
       let settings: boolean;
       try {
-        const perms = await queryClient
-          .fetchQuery({ queryKey: PERMISSIONS_KEY, queryFn: fetchPermissions, retry: false })
-          .then(
-            (mine) => new Permissions(mine),
-            // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
-            () => Permissions.fromRole(role),
-          );
+        const perms = askPermissions
+          ? await queryClient
+              .fetchQuery({
+                queryKey: PERMISSIONS_KEY,
+                queryFn: () => fetchPermissions(client),
+                retry: false,
+              })
+              .then(
+                (mine) => new Permissions(mine),
+                // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
+                () => Permissions.fromRole(role),
+              )
+          : Permissions.fromRole(role);
         kinds = KINDS.filter((kind) => perms.reads(kind));
-        views = VIEW_KINDS.filter((kind) => perms.reads(kind));
+        views = remote === null ? VIEW_KINDS.filter((kind) => perms.reads(kind)) : [];
         settings = perms.reads("settings");
         // 더는 읽을 수 없는 종류(권한을 잃었다)의 옛 목록은 버린다. 남겨 두면 다시 바뀌지 않는 목록이 보인다.
         for (const kind of KINDS) {
@@ -110,7 +118,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             // 다시 시도는 여기의 backoff만 한다.
             queryClient.fetchQuery({
               queryKey: listKey(kind),
-              queryFn: () => fetchList(kind),
+              queryFn: () => fetchList(kind, client),
               retry: false,
             }),
           ),
@@ -131,7 +139,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const ws = new WebSocket(
-        watchUrl([...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])], since),
+        wsUrl(
+          `/watch?kinds=${[...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])].join(",")}&since=${since}`,
+          remote,
+        ),
       );
       socket = ws;
       let openedAt: number | undefined;
@@ -218,7 +229,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       socket?.close();
       socket = null;
     };
-  }, [queryClient, role]);
+  }, [queryClient, role, client, remote, askPermissions]);
 
   return <LiveContext value={status}>{children}</LiveContext>;
 }

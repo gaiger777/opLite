@@ -122,7 +122,7 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
         (remotes.isSuccess && remotes.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {t("migrations.remote.none")}{" "}
-            <Link to="/remotes/-manage" className="underline underline-offset-4">
+            <Link to="/fleet/connections" className="underline underline-offset-4">
               {t("nav.remotes")}
             </Link>
           </p>

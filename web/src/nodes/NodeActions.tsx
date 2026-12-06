@@ -3,7 +3,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { listKey, useList, useSettings, type List } from "@/api/live";
 import { optimistic, putResource } from "@/api/optimistic";
 import { useTaskIndex } from "@/api/taskIndex";
@@ -85,6 +85,7 @@ type NodeDialog =
  * 대화상자를 닫으면 마지막으로 누른 메뉴 단추(`trigger`)로 포커스가 돌아간다.
  */
 export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } = {}) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
@@ -462,6 +463,7 @@ function LabelsDialog({
   returnFocus: React.RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [text, setText] = useState(() => labelText(node.labels));

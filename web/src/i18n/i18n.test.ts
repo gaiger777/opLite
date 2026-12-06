@@ -48,6 +48,8 @@ import kubernetesEn from "@/kubernetes/i18n/en.json";
 import kubernetesKo from "@/kubernetes/i18n/ko.json";
 import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
+import fleetEn from "@/fleet/i18n/en.json";
+import fleetKo from "@/fleet/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -105,6 +107,8 @@ it("has the same keys in every language", () => {
     [kubernetesEn, kubernetesKo, "kubernetes"],
     // 흐름 관측 → 보안 그룹 제안(계획 89 — `flows/strings.ts`)
     [flowsEn, flowsKo, "flows"],
+    // 전체 클러스터(계획 90-4 — `fleet/strings.ts`)
+    [fleetEn, fleetKo, "fleet"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

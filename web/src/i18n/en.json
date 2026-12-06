@@ -342,7 +342,8 @@
       "migrate": "Migrate & import",
       "applySets": "Managed as code",
       "settings": "Settings",
-      "users": "Users & permissions"
+      "users": "Users & permissions",
+      "fleet": "Fleet"
     },
     "tab": {
       "home": "Home",
@@ -362,7 +363,11 @@
     "aiAssistant": "AI assistant",
     "aiAssistantKeywords": "AI, assistant, Claude, LLM, chat",
     "usageKeywords": "usage, metering, billing, chargeback, showback, vCPU-hours, GiB-hours, packets, CSV",
-    "kubernetesKeywords": "Kubernetes, k8s, k8s cluster, control plane, worker, PV, persistent volume, CAPI, CSI, CCM"
+    "kubernetesKeywords": "Kubernetes, k8s, k8s cluster, control plane, worker, PV, persistent volume, CAPI, CSI, CCM",
+    "fleetOverview": "Overview",
+    "fleetSearch": "Search",
+    "fleetConnections": "Connections",
+    "fleetKeywords": "fleet, remote clusters, multi-cluster, all clusters"
   },
   "header": {
     "language": "Language",

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Unit } from "@/charts/format";
 
@@ -83,6 +83,7 @@ export function fieldStats(series: Series, field: string): Stat {
 
 /** 노드 지표 기록 */
 export function useNodeHistory(key: string, range: Range, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["history", "node", key, range],
     queryFn: () =>
@@ -96,6 +97,7 @@ export function useNodeHistory(key: string, range: Range, enabled = true) {
 
 /** VM 지표 기록(VM 주인 노드가 답한다) */
 export function useVmHistory(key: string, range: Range, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["history", "vm", key, range],
     queryFn: () =>
@@ -107,6 +109,7 @@ export function useVmHistory(key: string, range: Range, enabled = true) {
 
 /** 클러스터 모으기(클러스터 열·노드 줄·상위 VM·풀). 대시보드 위젯들이 같은 캐시를 나눠 쓴다. */
 export function useClusterHistory(range: Range, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["history", "cluster", range],
     queryFn: () => call(api.GET("/metrics/cluster", { params: { query: { range } } })),

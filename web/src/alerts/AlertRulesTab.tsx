@@ -16,7 +16,7 @@ import {
 import { isTree, type RulePrefill, RuleSheet } from "@/alerts/RuleForm";
 import { conditionGroup, isDefaultRule, RULE_GROUPS } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
@@ -124,6 +124,7 @@ export function AlertRulesTab({
   /** 미리 채운 대화상자를 닫음 */
   onPrefillDone?(): void;
 } = {}) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const admin = perms.can("write", "alert-rule");
@@ -491,6 +492,7 @@ export function AttachDefaultsDialog({
   onClose(): void;
   onDone(): Promise<void>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const targets = useNotificationTargets();
   const [chosen, setChosen] = useState<string[]>([]);

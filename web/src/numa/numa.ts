@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { RunningHardware, Vm, VmSpec } from "@/api/types";
 
@@ -30,6 +30,7 @@ export const NUMA_KEY = ["numa"] as const;
 
 /** 노드의 토폴로지·세 집합·사용(`GET /nodes/{key}/topology`, 루트 `cluster.read`) */
 export function useNodeTopology(key: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...NUMA_KEY, "node", key],
     queryFn: () => call(api.GET("/nodes/{key}/topology", { params: { path: { key } } })),
@@ -41,6 +42,7 @@ export function useNodeTopology(key: string, enabled = true) {
 
 /** 노드마다 전용 CPU·hugepages 사용 요약(`GET /topology/usage`, 루트 `cluster.read`) */
 export function useTopologyUsage(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...NUMA_KEY, "usage"],
     queryFn: () => call(api.GET("/topology/usage")),
@@ -52,6 +54,7 @@ export function useTopologyUsage(enabled = true) {
 
 /** VM의 NUMA와 노드마다 받을 수 있는지(`GET /vms/{key}/numa`, 마이그레이션 대화상자) */
 export function useVmNuma(key: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...NUMA_KEY, "vm", key],
     queryFn: () => call(api.GET("/vms/{key}/numa", { params: { path: { key } } })),

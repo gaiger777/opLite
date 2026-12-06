@@ -3,7 +3,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -42,6 +42,7 @@ import {
 
 /** VM 상세의 스냅샷 탭: 나무 목록과 만들기·되돌리기·삭제 */
 export function VmSnapshots({ vm }: { vm: Vm }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const can = useVmCan(vm);
   const snapshots = useList("snapshot");
@@ -418,6 +419,7 @@ function CreateSnapshotDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");

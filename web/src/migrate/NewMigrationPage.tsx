@@ -417,7 +417,7 @@ function SourceSummary({
               </Button>
             ) : (
               <Button variant="outline" className="w-full" asChild>
-                <Link to="/remotes/-manage">
+                <Link to="/fleet/connections">
                   <Plus />
                   {t("migrations.summary.newConnection")}
                 </Link>

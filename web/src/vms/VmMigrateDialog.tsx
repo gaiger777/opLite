@@ -1,7 +1,7 @@
 import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, Vm } from "@/api/types";
@@ -33,6 +33,7 @@ export function VmMigrateDialog({
   onClose(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   // 배치 규칙을 넘는 것은 규칙을 쓸 수 있는 사용자(admin)만이다(서버도 403으로 막는다).

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -159,11 +159,11 @@ export function MigrationWizard({ source, onClose }: { source: Network; onClose(
  * 계획만 받는다(`?dry_run=true`, 200 `MigrationPlan`). 원본의 모든 VM을 계획한다(`vms` 없이 — 뺀 VM은 화면에서만 흐리게 두어
  * 다시 넣을 수 있다, 리뷰 1 I6). 이름은 보내지 않는다(서버가 `<원본>-to-<대상>`, 쓰였으면 `-2`… — 리뷰 1 I2).
  */
-async function dryRun(spec: MigrationSpec): Promise<MigrationPlan> {
+async function dryRun(spec: MigrationSpec, client: ApiClient = api): Promise<MigrationPlan> {
   const all: MigrationSpec = { ...spec };
   delete all.vms;
   const plan = await call(
-    api.POST("/network-migrations", {
+    client.POST("/network-migrations", {
       params: { query: { dry_run: true } },
       body: { spec: all },
     }),
@@ -181,6 +181,7 @@ function TargetStep({
   spec: MigrationSpec;
   onPlanned(spec: MigrationSpec, plan: MigrationPlan): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
@@ -282,7 +283,7 @@ function TargetStep({
         ...(spec.vms && { vms: spec.vms }),
         ...(spec.addresses && { addresses: spec.addresses }),
       };
-      const plan = await dryRun(nextSpec);
+      const plan = await dryRun(nextSpec, api);
       onPlanned(nextSpec, plan);
     } catch (err) {
       setFailure(errorMessage(t, err));
@@ -509,6 +510,7 @@ function PlanStep({
   onCreated(id: string): void;
   onStarted(id: string): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const nodes = useList("node");
@@ -564,7 +566,7 @@ function PlanStep({
     setFailure(null);
     try {
       const next = edited();
-      onReplan(next, await dryRun(next));
+      onReplan(next, await dryRun(next, api));
     } catch (err) {
       setFailure(errorMessage(t, err));
     } finally {
@@ -889,6 +891,7 @@ function ProgressStep({
   onFinish(): void;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const vms = useList("vm");
@@ -1211,6 +1214,7 @@ function FinishStep({
   onBack(): void;
   onDone(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();

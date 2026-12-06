@@ -5,12 +5,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PHYSICAL_KEY } from "@/physical/api";
 
 export function ForgetPort({ node, port }: { node: string; port: string }) {
+  const api = useApi();
   const { t } = useTranslation();
   const write = usePermissions().can("write", "node");
   const queryClient = useQueryClient();

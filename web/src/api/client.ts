@@ -1,4 +1,5 @@
 import createClient, { type Middleware } from "openapi-fetch";
+import { createContext, useContext } from "react";
 
 import type { components, paths } from "@/api/schema";
 
@@ -97,13 +98,52 @@ const network: Middleware = {
   },
 };
 
-/** 같은 출처의 `/api/v1`. 세션 쿠키는 브라우저가 붙인다. */
-export const api = createClient<paths>({
-  baseUrl: `${window.location.origin}/api/v1`,
-  // 부를 때마다 전역 fetch를 찾는다(테스트의 MSW가 나중에 바꾼다).
-  fetch: (request) => globalThis.fetch(request),
-});
-api.use(unauthorized, network);
+/**
+ * `baseUrl`로 가는 API 클라이언트. 세션 쿠키는 브라우저가 붙인다. 원격 클러스터 들어가기(계획 90-4 — `api/scope.tsx`)는
+ * 이 클러스터의 중계 주소로 같은 클라이언트를 만든다.
+ */
+export function createApiClient(baseUrl: string) {
+  const client = createClient<paths>({
+    baseUrl,
+    // 부를 때마다 전역 fetch를 찾는다(테스트의 MSW가 나중에 바꾼다).
+    fetch: (request) => globalThis.fetch(request),
+  });
+  client.use(unauthorized, network);
+  return client;
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** 같은 출처의 `/api/v1` */
+export const api = createApiClient(`${window.location.origin}/api/v1`);
+
+/**
+ * API 범위(계획 90-4 — 설계 §7.3): 원격 클러스터 들어가기 화면은 이 클러스터의 중계(`/api/v1/remotes/<원격>/api`)로 같은
+ * 화면을 그린다(공급자는 `api/scope.tsx`). 범위 밖(지금의 모든 화면)은 전역 `api` 그대로라 요청이 바이트까지 같다. 범위를
+ * 읽는 훅은 화면 조각마다 이미 받는 이 모듈에 둔다 — 따로 모듈이면 늦게 받는 조각들이 그것을 가져와 첫 화면 묶음이 갈라진다.
+ */
+export const ScopeContext = createContext<{ remote: string; client: ApiClient } | null>(null);
+
+/** 지금 범위의 API 클라이언트(범위 밖이면 전역 `api`) */
+export function useApi(): ApiClient {
+  return useContext(ScopeContext)?.client ?? api;
+}
+
+/** 지금 범위의 원격 이름(범위 밖이면 `null`) */
+export function useApiScope(): string | null {
+  return useContext(ScopeContext)?.remote ?? null;
+}
+
+/** 원격 `remote`의 API 바탕 경로(출처 뒤) */
+export function remoteApiPath(remote: string) {
+  return `/api/v1/remotes/${encodeURIComponent(remote)}/api`;
+}
+
+/** API WebSocket 주소(`path`는 `/watch?…`처럼 `/api/v1` 뒤). 원격 범위면 중계 주소다. */
+export function wsUrl(path: string, remote: string | null = null) {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${window.location.host}${remote ? remoteApiPath(remote) : "/api/v1"}${path}`;
+}
 
 type ErrorBody = components["schemas"]["ErrorBody"];
 

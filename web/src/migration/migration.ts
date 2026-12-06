@@ -1,7 +1,7 @@
 // 단순 → SDN 네트워크 옮기기(계획 67 §9)의 질의와 순수 도움 함수. 목록은 watch(`network-migration`)가 오면 다시 읽는다.
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { StatusTone } from "@/components/StatusChip";
 
@@ -23,6 +23,7 @@ export const MAX_PARALLEL = 8;
 
 /** 옮기기 목록(끝난 기록 포함) */
 export function useMigrations(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: MIGRATIONS_KEY,
     queryFn: () => call(api.GET("/network-migrations")),

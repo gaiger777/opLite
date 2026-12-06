@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { failedChanges, pendingFieldLabel, pendingReasonKey } from "@/vms/hotplu
  * 볼 수 있다(`actions/hotplug` — 게스트가 드라이버를 올린 뒤 등).
  */
 export function PendingChanges({ vm }: { vm: Vm }) {
+  const api = useApi();
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const host = useVmActionHost();

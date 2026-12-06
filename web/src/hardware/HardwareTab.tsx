@@ -9,7 +9,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -42,6 +42,7 @@ export const hardwareKey = (node: string) => ["node-hardware", node] as const;
 
 /** 지금 값과 요약(`GET /nodes/{key}/hardware`) — 10초마다, 문서가 숨으면 멈춘다. */
 export function useNodeHardware(node: string, enabled: boolean) {
+  const api = useApi();
   return useQuery({
     queryKey: hardwareKey(node),
     queryFn: async () =>

@@ -2,7 +2,7 @@
 // `/flow-suggestions`(계획 89-2·89-5·89-6 끝점). 돌려 보기·적용·집행(계획 89-7)은 `actions.ts`.
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, ApiError, call } from "@/api/client";
+import { api, type ApiClient, ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { FlowsResponse, FlowSuggestion, FlowWatch } from "@/flows/model";
 
@@ -34,6 +34,7 @@ function retry(count: number, error: unknown) {
 }
 
 export function useFlows(live: boolean, query: Record<string, string | number>, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["flows", live, query],
     queryFn: (): Promise<FlowsResponse> =>
@@ -50,6 +51,7 @@ export function useFlows(live: boolean, query: Record<string, string | number>, 
 
 /** 흐름 관측 목록 — 리더가 상태를 60초에 한 번 쓴다 */
 export function useFlowWatches(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["flow-watches"],
     queryFn: async (): Promise<FlowWatch[]> =>
@@ -61,6 +63,7 @@ export function useFlowWatches(enabled = true) {
 }
 
 export function useCreateWatch() {
+  const api = useApi();
   const client = useQueryClient();
   return async (body: CreateWatch) => {
     const watch = await call(api.POST("/flow-watches", { body }));
@@ -71,15 +74,16 @@ export function useCreateWatch() {
 
 /** 규칙 맞은 수(기간은 유닉스 밀리초) */
 export function useHits(group: string, from: number, to: number, enabled = true) {
-  return useQuery({ ...hitsQuery(group, from, to), enabled });
+  const api = useApi();
+  return useQuery({ ...hitsQuery(group, from, to, api), enabled });
 }
 
-function hitsQuery(group: string, from: number, to: number) {
+function hitsQuery(group: string, from: number, to: number, client: ApiClient = api) {
   return {
     queryKey: ["security-group-hits", group, from, to],
     queryFn: (): Promise<SecurityGroupHits> =>
       call(
-        api.GET("/security-groups/{key}/hits", {
+        client.GET("/security-groups/{key}/hits", {
           params: { path: { key: group }, query: { from, to } },
         }),
       ),
@@ -89,7 +93,8 @@ function hitsQuery(group: string, from: number, to: number) {
 
 /** 여러 그룹의 맞은 수(제안이 만든 그룹 — 많아야 64개, 서버 캐시 10초) */
 export function useHitsOf(groups: readonly string[], from: number, to: number) {
-  return useQueries({ queries: groups.map((g) => hitsQuery(g, from, to)) });
+  const api = useApi();
+  return useQueries({ queries: groups.map((g) => hitsQuery(g, from, to, api)) });
 }
 
 /** 막힐 뻔한 수(규칙 + 기본 들어오기) */
@@ -106,6 +111,7 @@ function pollWhileComputing(items: FlowSuggestion[] | FlowSuggestion | undefined
 }
 
 export function useSuggestions(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["flow-suggestions"],
     queryFn: async (): Promise<FlowSuggestion[]> =>
@@ -117,6 +123,7 @@ export function useSuggestions(enabled = true) {
 }
 
 export function useSuggestion(key: string) {
+  const api = useApi();
   return useQuery({
     queryKey: ["flow-suggestions", key],
     queryFn: (): Promise<FlowSuggestion> =>
@@ -130,6 +137,7 @@ export function useSuggestion(key: string) {
 
 /** 제안 쓰기: 만들기(→ 셈 Task)·고치기(다시 셈)·버리기. 쓴 뒤 목록과 그 제안을 다시 읽는다. */
 export function useSuggestionWrites() {
+  const api = useApi();
   const client = useQueryClient();
   const refresh = () => client.invalidateQueries({ queryKey: ["flow-suggestions"] });
   return {

@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import {
   api,
+  type ApiClient,
   call,
   currentAuthEpoch,
   NetworkError,
@@ -50,9 +51,14 @@ export const NO_RESPONSE_MS = 2 * 60 * 1000;
  * 본문을 보내기 전에 서버가 받을 수 있는지 묻는다(`/volumes/import/check`, 204). 권한·이름·풀·공간 따위로
  * 거절하면 `ApiError`를 던진다.
  */
-export async function checkUpload(size: number, params: UploadParams, signal?: AbortSignal) {
+export async function checkUpload(
+  size: number,
+  params: UploadParams,
+  signal?: AbortSignal,
+  client: ApiClient = api,
+) {
   await call(
-    api.POST("/volumes/import/check", {
+    client.POST("/volumes/import/check", {
       params: {
         query: {
           name: params.name,
