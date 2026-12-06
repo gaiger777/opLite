@@ -915,7 +915,9 @@ async fn a_suggestion_is_simulated_applied_and_enforced() {
 #[tokio::test]
 async fn a_failed_apply_is_undone() {
     let flows = Arc::new(FakeFlows::default());
-    let target: Arc<Mutex<Option<(Arc<orbivisor_cluster::Cluster>, Uuid)>>> = Arc::default();
+    // 바꿀 VM(훅이 그 VM의 차례에 레이블을 바꿈)
+    type Target = Option<(Arc<orbivisor_cluster::Cluster>, Uuid)>;
+    let target: Arc<Mutex<Target>> = Arc::default();
     let (source, hooked): (Arc<dyn SuggestSource>, _) = (flows.clone(), target.clone());
     let env = Env::start_with_state(move |s| {
         s.flow_source = Some(source);

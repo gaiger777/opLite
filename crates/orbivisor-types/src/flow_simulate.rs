@@ -583,7 +583,7 @@ impl Selected {
 fn fixed_rules(group: &SecurityGroup, fixes: &[&SuggestedFix]) -> Result<Vec<Rule>, SelectError> {
     let mut rules = group.spec.rules.clone();
     let mut sorted: Vec<&&SuggestedFix> = fixes.iter().collect();
-    sorted.sort_by(|a, b| b.index.cmp(&a.index));
+    sorted.sort_by_key(|f| std::cmp::Reverse(f.index));
     let mut last = None;
     for f in sorted {
         let i = f.index as usize;
