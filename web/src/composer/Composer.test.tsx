@@ -335,6 +335,21 @@ describe("create", () => {
     expect(screen.getByRole("button", { name: /^Cannot create yet/ })).toBeInTheDocument();
   });
 
+  it("keeps an empty required panel's problems for after Create is pressed", async () => {
+    const u = user();
+    open();
+    await screen.findByText("New pool");
+    // 처음에는 "필수"일 뿐 — 빨갛지 않다
+    expect(panel("Name")).not.toHaveAttribute("data-level");
+    expect(within(panel("Name")).queryByText("Blocked")).toBeNull();
+    await create(u);
+    await screen.findByRole("dialog", { name: "Name" });
+    expect(panel("Name")).toHaveAttribute("data-level", "error");
+    expect(
+      within(panel("Name")).getByText("Blocked", { selector: ".cx-state" }),
+    ).toBeInTheDocument();
+  });
+
   it("creates with ⌘Enter, sends the request as is, and opens what it made", async () => {
     const u = user();
     const { submit, router } = open();

@@ -102,6 +102,13 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const all = [...browser, ...fromServer];
   const filled = (p: PanelSpec<V, W>) => p.filled?.(v) ?? p.summary(v, ctx) !== "";
   const left = panels.filter((p) => p.required && !filled(p)).length;
+  // 아직 안 채운 필수 패널의 문제는 만들기를 누르기 전까지 감춘다(상태는 "필수" — 빈 폼이 처음부터 빨갛지 않게)
+  const shown = attempted
+    ? all
+    : all.filter((x) => {
+        const p = panels.find((p) => p.id === x.at);
+        return !(p?.required && !filled(p));
+      });
 
   const apply = (id: string, next: V) => {
     setHist((h) => record(h, next));
@@ -120,6 +127,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       select(null);
     },
     close: () => select(null),
+    tried: attempted,
   });
 
   function back() {
@@ -202,7 +210,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const blocked = attempted ? blocking(all) : null;
   /** 패널의 공통 속성(제목·문제·상태 칩·빛남) */
   const panelOf = (p: PanelSpec<V, W>) => {
-    const own = all.filter((x) => x.at === p.id);
+    const own = shown.filter((x) => x.at === p.id);
     const why = p.auto?.(v, ctx) ?? null;
     return {
       label: p.title,
@@ -367,7 +375,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           <Rail
             sentence={spec.sentence(v, ctx)}
             left={left}
-            problems={all}
+            problems={shown}
             text={text}
             onProblem={goTo}
             server={check ? server : undefined}
