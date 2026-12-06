@@ -1,14 +1,13 @@
+import { presetOf, toggle } from "@/dashboard/edit/ops";
 import {
   DEFAULT_LAYOUT,
   LAYOUT_KEY,
   LAYOUT_VERSION,
-  moveTo,
   parseLayout,
+  placeOf,
   presetLayout,
-  presetOf,
   readLayout,
   rowsOf,
-  toggle,
   WIDGETS,
   writeLayout,
 } from "@/dashboard/layout";
@@ -46,7 +45,7 @@ it("drops the old map thumbnail widget from a saved layout (version 3)", () => {
   expect(migrated.order).not.toContain("map");
   // 요약 숫자는 그 자리의 상태 띠 + 자원 줄(판 4)
   expect(migrated.order.slice(0, 5)).toEqual(["health", "resources", "nodes", "alerts", "tasks"]);
-  expect(LAYOUT_VERSION).toBe(4);
+  expect(LAYOUT_VERSION).toBe(5);
 });
 
 it("reads a saved layout, drops unknown widgets and adds new ones at the end", () => {
@@ -211,15 +210,37 @@ it("saves the layout per user in the browser", () => {
   expect(readLayout("bob")).toEqual(DEFAULT_LAYOUT);
 });
 
-it("toggles and moves widgets", () => {
-  const off = toggle(DEFAULT_LAYOUT, "vmUsage", false);
-  expect(off.hidden).toContain("vmUsage");
-  expect(toggle(off, "vmUsage", true).hidden).not.toContain("vmUsage");
-  const moved = moveTo(DEFAULT_LAYOUT, "alerts", 0);
-  expect(moved.order.slice(0, 2)).toEqual(["alerts", "health"]);
-  expect(moveTo(DEFAULT_LAYOUT, "health", 99).order.at(-1)).toBe("health");
-  expect(moved.hidden).toEqual(moved.order.filter((w) => DEFAULT_LAYOUT.hidden.includes(w)));
-  expect(presetOf(moved)).toBeUndefined();
+it("keeps a version 4 layout as it was and reads the columns of version 5", () => {
+  // 판 4(열 없음): 순서·켜짐 그대로, 모두 기본 열
+  const v4 = {
+    order: ["alerts", "health", "resources", "nodes", "vmUsage", "tasks", "favorites", "capacity"],
+    hidden: ["favorites"],
+    v: 4,
+  };
+  const old = parseLayout(JSON.stringify(v4));
+  expect(old.order.slice(0, 8)).toEqual(v4.order);
+  expect(old.hidden).toEqual(expect.arrayContaining(["favorites", "pools", "clusterCharts"]));
+  expect(old.place).toEqual({});
+  // 판 4 이전에 `place`가 있었어도(손댄 값) 읽지 않는다
+  expect(parseLayout(JSON.stringify({ ...v4, place: { alerts: "main" } })).place).toEqual({});
+  // 판 5: 다른 열로 옮긴 위젯만 남긴다(기본 열·한 줄 전체 위젯·모르는 값은 버린다)
+  const v5 = parseLayout(
+    JSON.stringify({
+      ...v4,
+      v: 5,
+      place: { alerts: "main", nodes: "main", health: "side", tasks: "up", gone: "side" },
+    }),
+  );
+  expect(v5.place).toEqual({ alerts: "main" });
+  expect(placeOf(v5, "alerts")).toBe("main");
+  expect(placeOf(v5, "tasks")).toBe("side");
+  expect(placeOf(v5, "health")).toBe("full");
+  // 저장하고 다시 읽어도 같다
+  writeLayout("dave", v5);
+  expect(JSON.parse(localStorage.getItem(`opl.dave.${LAYOUT_KEY}`)!).v).toBe(5);
+  expect(readLayout("dave")).toEqual(v5);
+  // 열을 옮긴 배치는 프리셋이 아니다
+  expect(presetOf({ ...DEFAULT_LAYOUT, place: { tasks: "main" } })).toBeUndefined();
 });
 
 it("puts full-width widgets alone and pairs the main and side widgets between them", () => {
@@ -234,6 +255,10 @@ it("puts full-width widgets alone and pairs the main and side widgets between th
       main: ["nodes", "vmUsage"],
       side: ["alerts", "tasks", "capacity", "favorites"],
     },
+  ]);
+  // 옮긴 열(판 5)
+  expect(rowsOf(["nodes", "alerts"], (id) => (id === "alerts" ? "main" : "main"))).toEqual([
+    { kind: "split", main: ["nodes", "alerts"], side: [] },
   ]);
   expect(rowsOf(["alerts", "health", "tasks"])).toEqual([
     { kind: "split", main: [], side: ["alerts"] },

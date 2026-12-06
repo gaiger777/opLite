@@ -1,10 +1,11 @@
 // VM 만들기 한 화면(계획 77-5 — 계획 71 빌더와 폼을 합침, 진단 §4.3): `/vms/-new`. 첫 단계는 용도 카드(`?purpose=` 없음),
-// 고르면 VM 그림 화면이다 — 왼쪽 짧은 부품 상자(누르면 붙음, 끌어도 됨), 가운데 VM 그림(본체 둘레에 CPU·메모리·디스크·CD·
-// NIC·첫 부팅·보호 칸, 붙은 부품은 그림 위 카드로 고침), 오른쪽 고정 요약·검사(이름·폴더·배치(노드와 여유 막대)·펌웨어·
-// 서버 미리 확인·만들기), 고급은 오른쪽 서랍. 값은 폼과 같은 `VmFormValues`이고 요청도 같은 함수(`requests`)다. 1280px
-// 이상은 한 화면(부품 상자와 검사 결과만 안에서 스크롤), 그 밑은 차례대로 쌓고(이름·폴더 → 그림 → 요약) 만들기는 페이지 아래
+// 고르면 VM 구성도 화면이다 — 가운데 구성도에 VM 전체(CPU·메모리, 본체의 디스크·CD, 배치·NIC·첫 부팅·보호·펌웨어)가
+// 칸으로 있고 칸을 누르면 그 자리에 고르기 창이 열린다(`Chassis`·`Picker`), 오른쪽 고정 요약·검사(이름·폴더·놓일 노드의 여유
+// 막대·서버 미리 확인·만들기), 고급은 오른쪽 서랍. 값은 폼과 같은 `VmFormValues`이고 요청도 같은 함수(`requests`)다. 1280px
+// 이상은 한 화면(구성도와 검사 결과만 안에서 스크롤), 그 밑은 차례대로 쌓고(이름·폴더 → 구성도 → 요약) 만들기는 페이지 아래
 // 고정 띠다.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -15,7 +16,6 @@ import { usePermissions, usePermissionsReady } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
 import { archOf, useCpuModels } from "@/cpu/cpu";
-import { DndProvider, useDnd } from "@/dnd/DndProvider";
 import { folderTree } from "@/folders/folders";
 import { isTemplate } from "@/templates/templates";
 import { sameSpaceFirst } from "@/inventory/model";
@@ -26,8 +26,7 @@ import { Chassis } from "@/vmBuilder/Chassis";
 import { BuilderContext, type BuilderApi } from "@/vmBuilder/context";
 import { Advanced } from "@/vmBuilder/Advanced";
 import { defaultFolder } from "@/vmBuilder/draft";
-import type { Thing } from "@/vmBuilder/labels";
-import { accepts } from "@/vmBuilder/model/accepts";
+import { partLabel, slotLabel } from "@/vmBuilder/labels";
 import { drop } from "@/vmBuilder/model/drop";
 import { blocking, browserProblems, type Problem, problems } from "@/vmBuilder/model/problems";
 import { checkBody, requests, type RuleRequest, zoneRule } from "@/vmBuilder/model/requests";
@@ -50,7 +49,6 @@ import {
   setName,
   undo,
 } from "@/vmBuilder/model/state";
-import { PartsPanel } from "@/vmBuilder/PartsPanel";
 import { Purposes } from "@/vmBuilder/Purposes";
 import { CodeSheet, CreateBar, focusProblem, NameFields, Summary } from "@/vmBuilder/Summary";
 import { useServerCheck } from "@/vmBuilder/useServerCheck";
@@ -61,38 +59,78 @@ import { postVolume } from "@/vms/form/submit";
 const VM_CHECK = "vm-check";
 
 // 만들기 화면만의 모양: 첫 화면 CSS(Tailwind)에 넣지 않고 이 조각 안에 둔다(계획 71 설계 §4). 1280px 이상은 머리줄(3.5rem)과
-// 본문 여백(위아래 1.5rem)을 뺀 높이에 셋 칸이 들어가고 부품 상자와 검사 결과만 안에서 스크롤한다.
+// 본문 여백(위아래 1.5rem)을 뺀 높이에 두 칸(구성도·요약)이 들어가고 구성도와 검사 결과만 안에서 스크롤한다. 고르기 창은
+// 몸(portal)에 붙으므로 `.vb` 밖에서도 맞는 이름(`vb-pop` 등)이다. 움직임(고른 칸 반짝임)은 줄이기를 고르지 않았을 때만.
 const STYLE = `
 .vb-grid{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
 @media(min-width:1280px){.vb-page{height:calc(100dvh - 6.5rem);min-height:36rem}
-.vb-grid{flex:1;min-height:0;grid-template-columns:14rem minmax(0,1fr) 19rem;align-items:stretch}
-.vb-col{min-height:0;display:flex;flex-direction:column;overflow-y:auto}
-.vb-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding-right:.25rem}
+.vb-grid{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 19rem;align-items:stretch}
+.vb-col{min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain}
+.vb-center{padding:.25rem}
 .vb-checks{flex:1 1 auto;min-height:4.5rem;overflow-y:auto;overscroll-behavior:contain}}
 @media(max-width:1279px){.vb input,.vb select,.vb textarea,.vb button{scroll-margin-bottom:6rem}}
-.vb [data-drop=ok]{outline:2px solid var(--brand);outline-offset:2px}
-.vb [data-drop=ok][data-over]{background:color-mix(in oklab,var(--brand) 12%,transparent)}
-.vb [data-held]{outline:2px dashed var(--brand);outline-offset:1px}
-.vb-part{touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .vb-bar{position:sticky;bottom:0;padding-bottom:max(.5rem,env(safe-area-inset-bottom))}
 .vb-bar-page{z-index:20;margin-inline:-.25rem;border-width:1px 0 0;box-shadow:0 -4px 12px -8px rgb(0 0 0/.25)}
+@media(max-width:767px){.vb-bar-page{bottom:4.5rem;margin-inline:0;border-width:1px;border-radius:.75rem;padding-bottom:.75rem}}
 .vb-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .vb-range{height:44px;width:100%;accent-color:var(--brand)}
-.vb-pre{max-height:60vh}
 .vb [data-level=error]{border-color:var(--danger)}
 .vb [data-level=warn]{border-color:var(--warning)}
-.vb p[data-level=error],.vb button[data-level=error]{color:var(--danger-fg)}
-.vb p[data-level=warn],.vb button[data-level=warn]{color:var(--warning-fg)}
-.vb-pic{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
-@media(min-width:640px){.vb-pic{grid-template-columns:minmax(0,1fr) minmax(9.5rem,32%);grid-template-areas:"cmp cmp" "box nic";align-items:start}
-.vb-cmp{grid-area:cmp}.vb-chassis{grid-area:box}.vb-nic{grid-area:nic}
-.vb-port{position:relative}
-.vb-port-t::after{content:"";position:absolute;bottom:-.8rem;left:35%;height:.75rem;border-left:3px solid var(--border)}
-.vb-port-r::after{content:"";position:absolute;top:1.4rem;left:-.8rem;width:.75rem;border-top:3px solid var(--border)}}
-.vb-box{border-width:2px;border-radius:1rem;background:linear-gradient(var(--card),var(--card)) padding-box}
+.vb p[data-level=error],.vb button[data-level=error],.vb span[data-level=error]{color:var(--danger-fg)}
+.vb p[data-level=warn],.vb button[data-level=warn],.vb span[data-level=warn]{color:var(--warning-fg)}
+.vb-hint{font-size:.8125rem;color:var(--muted-foreground)}
+.vb-pic{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr);align-items:start}
+@media(min-width:768px){.vb-pic{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
+.vb-span{grid-column:1/-1}
+.vb-stack{display:flex;flex-direction:column;gap:.75rem;min-width:0}
+.vb-panel{display:flex;flex-direction:column;gap:.5rem;min-width:0;border:1px solid var(--border);border-radius:.75rem;background:var(--card);padding:.75rem;box-shadow:0 1px 2px rgb(0 0 0/.04);transition:border-color .15s,box-shadow .15s}
+.vb-panel[data-open],.vb-row[data-open]{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in oklab,var(--brand) 18%,transparent)}
+.vb-panel[data-flash],.vb-row[data-flash]{border-color:var(--brand);background:color-mix(in oklab,var(--brand) 7%,var(--card))}
+.vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;gap:.625rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
+.vb-box>.vb-panel{box-shadow:none}
+.vb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.625rem;min-width:0;border-radius:.625rem;background:var(--card);border:1px solid var(--border);padding:.5rem .625rem}
 .vb-led{width:.5rem;height:.5rem;border-radius:9999px;background:var(--border)}
+.vb-compute{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
+@media(min-width:480px){.vb-compute{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.vb-big{font-size:1.125rem;line-height:1.5rem;font-weight:600;color:var(--foreground)}
+.vb-chip{min-width:2.25rem;min-height:2rem;border:1px solid var(--border);border-radius:.5rem;padding:0 .5rem;font-size:.8125rem;background:var(--background);transition:background-color .15s,border-color .15s}
+.vb-chip:hover:not(:disabled){border-color:var(--brand);background:var(--brand-soft)}
+.vb-chip[aria-pressed=true]{border-color:var(--brand);background:var(--brand);color:var(--brand-foreground);font-weight:600}
+.vb-chip:focus-visible,.vb-hit:focus-visible,.vb-add:focus-visible,.vb-opt:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.vb-hit{display:flex;align-items:center;gap:.5rem;width:100%;min-height:2.75rem;text-align:left;border:1px solid var(--border);border-radius:.625rem;background:var(--background);padding:.5rem .625rem;transition:background-color .15s,border-color .15s}
+.vb-hit:hover:not(:disabled){border-color:color-mix(in oklab,var(--brand) 55%,var(--border));background:var(--brand-soft)}
+.vb-hit[data-empty]{border-style:dashed}
+.vb-hit[aria-expanded=true]{border-color:var(--brand);background:var(--brand-soft)}
+.vb-chev{color:var(--muted-foreground);transition:transform .15s}
+.vb-hit:hover .vb-chev,.vb-hit[aria-expanded=true] .vb-chev{color:var(--brand);transform:translateX(2px)}
+.vb-row{display:flex;flex-direction:column;gap:.25rem;border:1px solid transparent;border-radius:.75rem;padding:1px;min-width:0}
+.vb-hit-row{flex:1;min-width:0}
+.vb-boot{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:1.25rem;height:1.25rem;border-radius:9999px;background:var(--brand-soft);color:var(--brand-fg);font-size:.6875rem;font-weight:700}
+.vb-tag{border:1px solid var(--border);border-radius:9999px;padding:0 .5rem;background:var(--card)}
+.vb-add{display:flex;align-items:center;gap:.5rem;width:100%;min-height:2.5rem;border:1.5px dashed color-mix(in oklab,var(--brand) 45%,var(--border));border-radius:.625rem;padding:.375rem .75rem;color:var(--brand-fg);font-size:.875rem;transition:background-color .15s,border-color .15s}
+.vb-add-big{min-height:3.75rem;padding:.625rem .875rem}
+.vb-add:hover:not(:disabled),.vb-add[aria-expanded=true]{border-color:var(--brand);background:var(--brand-soft)}
+.vb-add:disabled,.vb-hit:disabled{opacity:.6}
+.vb-problem{display:flex;align-items:flex-start;gap:.25rem;font-size:.75rem}
+.vb-pop{z-index:50;display:flex;flex-direction:column;width:min(22rem,calc(100vw - 1.5rem));max-height:min(32rem,var(--radix-popover-content-available-height));overflow-y:auto;overscroll-behavior:contain;gap:.75rem;padding:.875rem;border-radius:.75rem;background:var(--popover);color:var(--popover-foreground);font-size:.875rem;box-shadow:0 12px 32px -8px rgb(0 0 0/.22),0 0 0 1px color-mix(in oklab,var(--foreground) 10%,transparent);outline:none;transform-origin:var(--radix-popover-content-transform-origin)}
+.vb-pop-wide{width:min(30rem,calc(100vw - 1.5rem))}
+.vb-sheet{max-height:88dvh;overflow-y:auto;padding:1rem 1rem max(1rem,env(safe-area-inset-bottom));gap:.75rem}
+.vb-list{display:flex;flex-direction:column;gap:2px;max-height:16rem;overflow-y:auto;overscroll-behavior:contain;margin:0 -.25rem;padding:0 .25rem}
+.vb-opt{display:flex;align-items:center;gap:.5rem;min-height:2.5rem;border-radius:.5rem;padding:.375rem .5rem;cursor:pointer;font-size:.875rem}
+.vb-opt:hover,.vb-opt:focus{background:var(--muted)}
+.vb-opt[aria-selected=true]{background:var(--brand-soft)}
+.vb-opt[aria-disabled=true]{cursor:not-allowed;opacity:.65}
+.vb-opt-detail{font-size:.75rem;color:var(--muted-foreground);overflow-wrap:anywhere}
+.vb-opt-detail[data-level=warn]{color:var(--warning-fg)}
+.vb-opt-group{padding:.5rem .5rem .25rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-foreground)}
+.vb-fields{display:flex;flex-direction:column;gap:.75rem;border-top:1px solid var(--border);padding-top:.75rem;min-width:0}
 .vb-bars{height:.5rem;border-radius:9999px;background:var(--muted);overflow:hidden;display:flex}
 .vb-bars>span{display:block;height:100%}
+@media(prefers-reduced-motion:no-preference){.vb-panel[data-flash],.vb-row[data-flash]{animation:vb-flash 1.2s ease-out}
+@keyframes vb-pop{from{opacity:0;transform:scale(.97) translateY(-2px)}}
+.vb-pop{animation:vb-pop .12s ease-out}
+@keyframes vb-flash{0%{box-shadow:0 0 0 0 color-mix(in oklab,var(--brand) 55%,transparent)}100%{box-shadow:0 0 0 10px transparent}}}
+@media(prefers-reduced-motion:reduce){.vb-panel,.vb-hit,.vb-chip,.vb-add,.vb-chev{transition:none}}
 `;
 
 export function BuilderPage() {
@@ -163,8 +201,17 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     present: initialState(machine, folder),
   }));
   const apply = (next: BuilderState) => setHist((h) => record(h, next));
-  // 고른 칸(그림 위 카드 — 칸 살피기나 OS 고르기 `os`)
+  // 열린 고르기 창(칸 id — 칸·줄이나 OS 고르기 `os`)
   const [selected, select] = useState<string | null>(null);
+  // 방금 바뀐 칸(고른 효과 — 잠깐 밝힘)
+  const [flashing, setFlashing] = useState<string | null>(null);
+  useEffect(() => {
+    if (flashing === null) {
+      return;
+    }
+    const timer = setTimeout(() => setFlashing(null), 1400);
+    return () => clearTimeout(timer);
+  }, [flashing]);
   // 주소로 바로 연 용도(`?purpose=linux`)는 세상을 읽은 뒤 한 번 얹는다(카드에서 고르면 그때 얹음).
   const [applied, setApplied] = useState<Purpose | null>(null);
   const s = hist.present;
@@ -291,8 +338,11 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   /** 카드를 골랐다: 새 틀에 그 용도를 얹고 주소에 적는다(뒤로 가면 카드). */
   const choose = (p: Purpose, template?: string) => {
     setRefused(null);
-    // 그림의 첫 칸(또는 OS 고르기)에 초점 — 그린 뒤에
-    focusTo.current = { heading: start(p, template) };
+    // 그림의 첫 칸에 초점 — 그린 뒤에(OS 고르기 창은 열 때 스스로 제목에 초점을 준다)
+    const heading = start(p, template);
+    if (heading !== "os") {
+      focusTo.current = { heading };
+    }
     const next = new URLSearchParams(params);
     next.set("purpose", p);
     // 카드를 다시 고르면 업로드에서 온 이미지·ISO는 놓는다
@@ -365,7 +415,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
-  // 놓은 뒤 초점(설계 §6.1 "끝난 뒤 초점"): 새·옮긴 블록, 아니면 놓은 칸의 제목
+  // 끝난 뒤 초점(설계 §6.1): 옮긴 블록이나 뺀 목록의 제목, 용도를 고른 뒤 첫 칸 제목
   useEffect(() => {
     const to = focusTo.current;
     if (to) {
@@ -440,23 +490,43 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
         focusTo.current = list
           ? { block: `${list.list}.${list.index ?? next.values[list.list].length - 1}` }
           : { heading: thing.list };
-      } else if (list && list.index === null) {
-        // 목록에 더함: 새 블록으로 초점, 개수를 읽는다.
-        const n = next.values[list.list].length;
-        focusTo.current = { block: `${list.list}.${n - 1}` };
-        return t(`vmBuilder.page.count.${list.list}`, { count: n });
-      } else {
-        // 블록 줄(디스크 1 등)이면 그 블록, 아니면 칸 제목
-        focusTo.current = list ? { block: slot } : { heading: slot };
-      }
-      if (thing.kind === "ci") {
-        select("cloudInit");
-      }
-      if (thing.kind === "block" && slot === "trash") {
-        select(null);
+        if (list) {
+          setFlashing(`${list.list}.${list.index ?? next.values[list.list].length - 1}`);
+        }
+        if (slot === "trash") {
+          select(null);
+        }
       }
       return undefined;
     },
+    choose(part, slot, keepOpen = false) {
+      const next = drop(s, part, slot, ctx);
+      if (next === s) {
+        return false;
+      }
+      apply(next);
+      const target = slotOf(slot);
+      const list = target && listOf(target);
+      // 목록에 더했으면 새 줄, 아니면 그 칸(줄)을 밝히고 알린다(목록이면 개수도).
+      const added = list && list.index === null ? next.values[list.list].length : 0;
+      setFlashing(added && list ? `${list.list}.${added - 1}` : slot);
+      if (!keepOpen) {
+        select(null);
+      }
+      const said = t("vmBuilder.pick.applied", {
+        item: partLabel(t, part) || t("vmBuilder.pick.emptyDrive"),
+        slot: slotLabel(t, slot, s),
+      });
+      setSaid(
+        added && list
+          ? `${said} ${t(`vmBuilder.page.count.${list.list}`, { count: added })}`
+          : said,
+      );
+      return true;
+    },
+    flash: setFlashing,
+    flashing,
+    announce: setSaid,
     edit: (patch) =>
       setHist((h) => ({
         ...h,
@@ -471,10 +541,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   };
 
   function back() {
-    // 든 채·만드는 중에는 되돌리지 않는다(든 블록의 자리가 사라지거나 보내는 값이 바뀜). 든 채는 틀이 `<html>`에 다는
-    // `data-dnd-held`로 안다(`lib/shortcuts` `dndHeld`와 같음 — 그것을 가져오면 첫 화면 묶음이 나뉜다).
-    const held = document.documentElement.hasAttribute("data-dnd-held");
-    if (hist.past.length > 0 && !busy && !held) {
+    // 만드는 중에는 되돌리지 않는다(보내는 값이 바뀜).
+    if (hist.past.length > 0 && !busy) {
       setHist(undo);
       setSaid(t("vmBuilder.page.undone"));
     }
@@ -599,93 +667,85 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const blocked = blocking(all);
   return (
     <BuilderContext.Provider value={builder}>
-      <DndProvider<Thing>
-        accepts={(item, slot) => accepts(item, slot, s, ctx)}
-        onDrop={(item, slot) => builder.put(item, slot)}
-      >
-        <style>{STYLE}</style>
-        <div className="vb vb-page flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold">{t("vmForm.createTitle")}</h1>
+      <style>{STYLE}</style>
+      <div className="vb vb-page flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-semibold">{t("vmForm.createTitle")}</h1>
+          {purpose && (
+            <p className="flex items-center gap-1 text-sm text-muted-foreground">
+              <span>
+                {t("vmBuilder.purpose.chosen", { name: t(`vmBuilder.purpose.${purpose}.title`) })}
+              </span>
+              <Button variant="link" size="sm" className="h-auto px-1" asChild>
+                <Link to={{ search: withoutPurpose(params) }}>{t("vmBuilder.purpose.change")}</Link>
+              </Button>
+            </p>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {purpose && (
-              <p className="flex items-center gap-1 text-sm text-muted-foreground">
-                <span>
-                  {t("vmBuilder.purpose.chosen", { name: t(`vmBuilder.purpose.${purpose}.title`) })}
-                </span>
-                <Button variant="link" size="sm" className="h-auto px-1" asChild>
-                  <Link to={{ search: withoutPurpose(params) }}>
-                    {t("vmBuilder.purpose.change")}
-                  </Link>
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={() => openAdvanced()}>
+                  {t("vmBuilder.page.advanced")}
                 </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>
+                  {t("vmBuilder.page.code")}
+                </Button>
+                <UndoButton disabled={hist.past.length === 0 || busy} onClick={back} />
+              </>
+            )}
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/vms">{t("common.cancel")}</Link>
+            </Button>
+          </div>
+        </div>
+        <div role="status" className="sr-only">
+          {said}
+        </div>
+        {!purpose ? (
+          <>
+            {refused && (
+              <p role="alert" className="text-sm" data-level="warn">
+                {refused.why}
               </p>
             )}
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              {purpose && (
-                <>
-                  <Button type="button" variant="outline" size="sm" onClick={() => openAdvanced()}>
-                    {t("vmBuilder.page.advanced")}
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>
-                    {t("vmBuilder.page.code")}
-                  </Button>
-                  <UndoButton disabled={hist.past.length === 0 || busy} onClick={back} />
-                </>
-              )}
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/vms">{t("common.cancel")}</Link>
-              </Button>
-            </div>
-          </div>
-          <p role="status" className="sr-only">
-            {said}
-          </p>
-          {!purpose ? (
-            <>
-              {refused && (
-                <p role="alert" className="text-sm" data-level="warn">
-                  {refused.why}
-                </p>
-              )}
-              <Purposes state={fresh()} loading={!loaded} last={applied} onChoose={choose} />
-            </>
-          ) : (
-            <>
-              <div className="vb-grid">
-                <PartsPanel narrow={narrow} />
-                {narrow && (
-                  <div className="rounded-lg border bg-card p-3">
-                    <NameFields />
-                  </div>
-                )}
-                <Chassis narrow={narrow} />
-                <Summary
-                  server={server}
-                  failure={alert}
-                  blocked={attempted ? blocked : null}
-                  onCreate={tryCreate}
-                  narrow={narrow}
-                />
-              </div>
+            <Purposes state={fresh()} loading={!loaded} last={applied} onChoose={choose} />
+          </>
+        ) : (
+          <>
+            <div className="vb-grid">
               {narrow && (
-                <CreateBar
-                  fixed
-                  failure={alert}
-                  blocked={attempted ? blocked : null}
-                  onCreate={tryCreate}
-                />
+                <div className="rounded-lg border bg-card p-3">
+                  <NameFields />
+                </div>
               )}
-            </>
-          )}
-          {code && <CodeSheet onClose={() => setCode(false)} />}
-          {advanced && (
-            <Advanced
-              onClose={() => setAdvanced(false)}
-              attempted={attempted}
-              focusInvalid={advanced === "invalid"}
-            />
-          )}
-        </div>
-      </DndProvider>
+              <Chassis />
+              <Summary
+                server={server}
+                failure={alert}
+                blocked={attempted ? blocked : null}
+                onCreate={tryCreate}
+                narrow={narrow}
+              />
+            </div>
+            {narrow && (
+              <CreateBar
+                fixed
+                failure={alert}
+                blocked={attempted ? blocked : null}
+                onCreate={tryCreate}
+              />
+            )}
+          </>
+        )}
+        {code && <CodeSheet onClose={() => setCode(false)} />}
+        {advanced && (
+          <Advanced
+            onClose={() => setAdvanced(false)}
+            attempted={attempted}
+            focusInvalid={advanced === "invalid"}
+          />
+        )}
+      </div>
     </BuilderContext.Provider>
   );
 }
@@ -711,25 +771,25 @@ function withoutPurpose(params: URLSearchParams): string {
   return q ? `?${q}` : "";
 }
 
-/** 되돌리기 단추: 든 채(끌기·누르기·키보드)에는 꺼진다. */
+/** 되돌리기 단추 */
 function UndoButton({ disabled, onClick }: { disabled: boolean; onClick(): void }) {
   const { t } = useTranslation();
-  const phase = useDnd().state.phase;
   return (
     <Button
       type="button"
       variant="outline"
       size="sm"
       className="ml-auto"
-      disabled={disabled || phase === "dragging" || phase === "picked"}
+      disabled={disabled}
       onClick={onClick}
     >
+      <Undo2 aria-hidden />
       {t("vmBuilder.page.undo")}
     </Button>
   );
 }
 
-/** 1280px 밑(한 칸으로 쌓고 부품 상자가 서랍이 됨 — 계획 77-5) */
+/** 1280px 밑(한 칸으로 쌓음 — 계획 77-5) */
 export function useNarrow(): boolean {
   const query = "(max-width: 1279px)";
   const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);

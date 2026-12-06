@@ -1,9 +1,8 @@
-// 오른쪽 고정 요약·검사(계획 77-5 — 진단 §4.3, EC2 요약 판·vSphere 호환성 판): 이름·폴더, 배치 칸(놓일 노드 — 자동이면 서버
-// 미리 확인이 고른 노드 — 와 그 노드의 여유 막대: 이미 쓴 것 + 이 VM, 실제보다 많이 나눠 주면 경고), 펌웨어·보안 한 줄, 서버
+// 오른쪽 고정 요약·검사(계획 77-5 — 진단 §4.3, EC2 요약 판·vSphere 호환성 판): 이름·폴더, 놓일 노드(고른 노드 — 자동이면 서버
+// 미리 확인이 고른 노드 — 배치는 구성도의 칸에서 고름)의 여유 막대(이미 쓴 것 + 이 VM, 실제보다 많이 나눠 주면 경고), 서버
 // 확인 상태와 문제(누르면 그 칸 — 서랍에서만 고치는 칸이면 서랍을 열고 그 칸), 만든 뒤 켜기와 만들기 단추(늘 보임 — 막는 문제가
 // 있으면 누를 때 보이고 그 칸으로). 고급 설정·요청 보기(JSON·CLI) 단추는 화면 머리줄에 있다. 1280px 밑에서는 이름·폴더가 그림
 // 위로 가고 요약은 그림 아래, 만들기 줄은 페이지 아래 고정 띠다.
-import { MapPin, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,12 +15,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { useDnd } from "@/dnd/DndProvider";
 import { serverErrorMessage } from "@/i18n/errors";
 import { formatBytes, formatMib } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
-import { SlotBox } from "@/vmBuilder/Chassis";
 import { useBuilder } from "@/vmBuilder/context";
 import { partLabel, problemSlot, problemText, type Thing } from "@/vmBuilder/labels";
 import { cliText } from "@/vmBuilder/model/cli";
@@ -99,12 +96,11 @@ export function Summary({
 }) {
   const { t } = useTranslation();
   const b = useBuilder();
-  const dnd = useDnd();
   const [all, setAll] = useState(false);
   const check = server.check;
   const count = check?.problems.length ?? 0;
   // 서버 확인 결과가 바뀌면 알림 줄에 읽는다(초점은 옮기지 않음 — 계획 71 설계 §11).
-  const { announce } = dnd;
+  const { announce } = b;
   useEffect(() => {
     if (server.at > 0) {
       announce(count ? t("vmBuilder.check.problems", { count }) : t("vmBuilder.check.ok"));
@@ -122,43 +118,13 @@ export function Summary({
           ? t("vmBuilder.check.needName")
           : t(`vmBuilder.check.${server.status}`);
   const shown = all ? b.list : b.list.slice(0, SHOWN);
-  const security = [
-    v.firmware === "uefi" ? "UEFI" : "BIOS",
-    v.secureBoot && t("vmBuilder.pic.secureBoot"),
-    v.tpm && "TPM",
-    v.guestAgent && t("vmBuilder.pic.agent"),
-  ].filter(Boolean);
-
   return (
     <aside
       aria-label={t("vmBuilder.page.side")}
       className="vb-col vb-side flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3"
     >
       {!narrow && <NameFields />}
-      <SlotBox
-        id="placement"
-        icon={<MapPin aria-hidden className="size-3.5" />}
-        info={{ topic: "vmForm.placement", line: t("vmBuilder.slotInfo.placement") }}
-      >
-        <NodeSelect />
-        <Room />
-      </SlotBox>
-      <div className="flex min-w-0 items-center gap-1.5 text-xs">
-        <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="sr-only">{t("vmBuilder.pic.security")}: </span>
-        <span className="min-w-0 truncate" title={t("vmBuilder.pic.security")}>
-          {security.join(" · ")}
-        </span>
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="ml-auto h-auto shrink-0 p-0 text-xs"
-          onClick={() => b.openAdvanced()}
-        >
-          {t("vmBuilder.pic.inAdvanced")}
-        </Button>
-      </div>
+      <Room />
       {/* 1280px 이상은 검사 결과만 요약 안에서 스크롤한다(만들기 띠와 그림은 그대로 — 리뷰 I5). */}
       <section aria-labelledby="vb-checks" className="vb-checks flex flex-col gap-1">
         <h2 id="vb-checks" className="text-xs font-medium text-muted-foreground">
@@ -334,53 +300,6 @@ function FolderSelect() {
         {list.map((p) => (
           <NativeSelectOption key={p.id} value={p.kind === "folder" ? p.folder : ""}>
             {p.name}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-    </div>
-  );
-}
-
-/** 놓일 노드 고르기: 자동·노드(못 쓰면 흐림)·장애 영역. 노드를 읽지 못하면 "서버가 고름" */
-function NodeSelect() {
-  const { t } = useTranslation();
-  const b = useBuilder();
-  const list = useMemo(
-    () => parts(b.s, b.ctx).filter((p) => p.group === "placement"),
-    [b.s, b.ctx],
-  );
-  if (b.ctx.nodes === null) {
-    return (
-      <p className="self-end text-xs text-muted-foreground">
-        {t("vmBuilder.page.placementServer")}
-      </p>
-    );
-  }
-  const value = b.s.zone
-    ? `zone:${b.s.zone.value}`
-    : b.s.values.node
-      ? `node:${b.s.values.node}`
-      : "auto";
-  return (
-    <div className="flex min-w-0 flex-col">
-      <Label htmlFor="vb-node" className="sr-only">
-        {t("common.node")}
-      </Label>
-      <NativeSelect
-        id="vb-node"
-        className="w-full"
-        disabled={b.busy}
-        value={value}
-        onChange={(e) => {
-          const part = list.find((p) => p.id === e.target.value);
-          if (part) {
-            b.put({ ...part, label: partLabel(t, part) } as Thing, "placement");
-          }
-        }}
-      >
-        {list.map((p) => (
-          <NativeSelectOption key={p.id} value={p.id} disabled={!!p.blocked}>
-            {partLabel(t, p)}
           </NativeSelectOption>
         ))}
       </NativeSelect>

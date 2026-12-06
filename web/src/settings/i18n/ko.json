@@ -72,6 +72,21 @@
       "concurrency": "복구 때 한 노드에서 동시에 켤 VM",
       "concurrencyShort": "많으면 빠르지만 부하가 급증합니다(1~32)."
     },
+    "voters": {
+      "title": "클러스터 정족수",
+      "name": "투표 멤버 수",
+      "short": "쓰기 확정과 리더 선거에 투표하는 노드 수의 상한입니다.",
+      "value": "최대 {{count}}대",
+      "tolerates": "투표 멤버 {{voters}}대 — {{failures}}대까지 죽어도 클러스터가 계속 동작합니다.",
+      "tradeoff": "많으면 더 많은 장애를 견디지만 쓰기마다 더 큰 과반을 기다립니다. 투표 전용 노드(위트니스)도 하나로 셉니다.",
+      "gradual": "리더가 한 번에 하나씩, 과반을 지키며 천천히 맞춥니다(zone이 고르게 퍼지게). 리더와 위트니스는 내리지 않습니다.",
+      "live": "지금 멤버십",
+      "counts": "투표 멤버 {{voters}} · 대기 learner {{learners}} · 관찰 노드 {{observers}}",
+      "leader": "리더",
+      "witness": "위트니스",
+      "fewer_one": "노드가 {{count}}대뿐이라 투표 멤버는 {{limit}}대보다 적습니다. 상한은 최대값이고 노드를 더하면 늘어납니다.",
+      "fewer_other": "노드가 {{count}}대뿐이라 투표 멤버는 {{limit}}대보다 적습니다. 상한은 최대값이고 노드를 더하면 늘어납니다."
+    },
     "cpu": {
       "title": "CPU·호환성",
       "modeShort": "VM의 cluster CPU 모델을 어떻게 정할지 고릅니다. 노드 사이 실시간 이전의 호환성을 정합니다.",
