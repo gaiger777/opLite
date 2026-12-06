@@ -2,7 +2,8 @@
 //! 등록하고 상태를 모으는지, 등록 확인 순서와 오류 코드(지문 틀림·자기 자신·토큰 틀림·꺼진 원격),
 //! 토큰을 내보내지 않음과 PUT의 token 규칙, 권한, 옛 노드 409, `probe`, `refresh`, 상태 수집(바뀔 때만
 //! 쓰기, 원격이 꺼지면 reachable false), 중계(`/remotes/{key}/api/{*path}` — 읽기와 VM 동작, 권한,
-//! 원격 쪽 권한, 막힌 경로, 꺼진 원격 502, 감사).
+//! 원격 쪽 권한, 막힌 경로, 꺼진 원격 502, 감사), WebSocket 중계(계획 90-3 — watch·콘솔, 권한, 원격 거절의 닫는 까닭,
+//! 콘솔 권한 다시 보기, 연결 상한, 감사 `remote.console`, 원격 감사의 On-Behalf-Of).
 
 mod common;
 
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Env, TlsServer, WAIT, vm_request};
+use futures_util::{SinkExt, StreamExt};
 use orbivisor_api::{RemotePoller, RemotePollerConfig};
 use orbivisor_types::audit::{AuditEntry, AuditQuery, AuditTarget};
 use orbivisor_types::node::{NodeSpec, NodeStatus};
@@ -19,6 +21,9 @@ use orbivisor_types::version::BUILD;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 fn assert_error(got: &(StatusCode, Value), status: StatusCode, code: &str) {
     assert_eq!(got.0, status, "{}", got.1);
@@ -793,9 +798,9 @@ async fn raw_get(env: &Env, token: &str, path: &str) -> (u16, Value) {
     (status, serde_json::from_str(body).unwrap_or(Value::Null))
 }
 
-/// `.`·`..`·빈 조각은 400, watch와 콘솔은 404 `remote_path_unsupported`.
+/// `.`·`..`·빈 조각은 400, WebSocket 요청이 아닌 watch와 콘솔도 400(계획 90-3 — 전에는 404 `remote_path_unsupported`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_proxy_refuses_dot_empty_watch_and_console_paths() {
+async fn the_proxy_refuses_dot_empty_and_plain_watch_and_console_paths() {
     let (local, admin, _r) = registered().await;
     let token = admin.token.clone().unwrap();
     for bad in [
@@ -810,14 +815,14 @@ async fn the_proxy_refuses_dot_empty_watch_and_console_paths() {
         assert_eq!(status, 400, "{bad}: {got}");
         assert_eq!(got["code"], "invalid_request", "{bad}: {got}");
     }
-    for unsupported in ["watch", "watch?kinds=vm", "%77atch", "vms/web/console"] {
-        let (status, got) =
-            raw_get(&local, &token, &format!("/remotes/dr/api/{unsupported}")).await;
-        assert_eq!(status, 404, "{unsupported}: {got}");
-        assert_eq!(
-            got["code"], "remote_path_unsupported",
-            "{unsupported}: {got}"
-        );
+    for plain in [
+        "watch?kinds=vm&since=0",
+        "%77atch?kinds=vm&since=0",
+        "vms/web/console",
+    ] {
+        let (status, got) = raw_get(&local, &token, &format!("/remotes/dr/api/{plain}")).await;
+        assert_eq!(status, 400, "{plain}: {got}");
+        assert_eq!(got["code"], "invalid_request", "{plain}: {got}");
     }
     // 이름에 점이 든 조각은 막지 않는다.
     let (status, got) = raw_get(&local, &token, "/remotes/dr/api/vms/a.b").await;
@@ -901,6 +906,10 @@ async fn proxied_changes_are_audited_here() {
         !entries.iter().any(|e| e.action.starts_with("GET ")),
         "{entries:#?}"
     );
+    // 원격은 토큰 주인으로 적고, 허브 쪽 사용자는 detail에만 남긴다(계획 90-3).
+    let there = audited(&r.env, "POST /vms/{key}/actions/{action}").await;
+    assert_eq!(there.user.as_deref(), Some("admin"));
+    assert_eq!(there.detail.as_deref(), Some("on-behalf-of=test/admin"));
 }
 
 /// 이 클러스터의 admin이 아니면 중계로 읽을 수 있는 것은 허용 목록의 자원과 `auth/whoami`뿐이다(원격
@@ -1026,4 +1035,258 @@ async fn the_proxy_uses_the_stored_ca() {
     let (status, got) = admin.post("/remotes/dr/actions/refresh", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(hits(&r.server), 1);
+}
+
+/// `env`의 감사 로그에서 `action`인 가장 새 항목(나타날 때까지 기다린다)
+async fn audited(env: &Env, action: &str) -> AuditEntry {
+    let start = Instant::now();
+    loop {
+        let entries: Vec<AuditEntry> = env
+            .state
+            .audit
+            .read(AuditQuery {
+                since: 0,
+                until: u64::MAX,
+                user: None,
+                action: None,
+                limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        if let Some(entry) = entries.into_iter().find(|e| e.action == action) {
+            return entry;
+        }
+        assert!(start.elapsed() < WAIT, "no audit entry {action}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// 이 클러스터의 `path`(`/api/v1` 아래)로 WebSocket을 연다.
+async fn ws(
+    client: &common::Client,
+    path: &str,
+) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
+    let url = format!("{}/api/v1{path}", client.base.replace("http://", "ws://"));
+    let mut req = url.into_client_request().unwrap();
+    let token = client.token.as_ref().unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    tokio_tungstenite::connect_async(req).await.map(|(s, _)| s)
+}
+
+/// 핸드셰이크가 HTTP `status`로 거절되었다.
+fn refused(got: Result<Socket, tokio_tungstenite::tungstenite::Error>, status: u16) {
+    match got {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert_eq!(resp.status().as_u16(), status)
+        }
+        Err(e) => panic!("expected HTTP {status}, got {e}"),
+        Ok(_) => panic!("expected HTTP {status}, got a socket"),
+    }
+}
+
+/// 다음 메시지(10초 안)
+async fn next(ws: &mut Socket) -> Message {
+    tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .expect("no message")
+        .expect("closed")
+        .unwrap()
+}
+
+/// 닫기 프레임의 (코드, 까닭)
+async fn closed(ws: &mut Socket) -> (u16, String) {
+    loop {
+        match next(ws).await {
+            Message::Close(Some(frame)) => return (frame.code.into(), frame.reason.to_string()),
+            Message::Close(None) => return (u16::from(CloseCode::Status), String::new()),
+            _ => {}
+        }
+    }
+}
+
+/// 다음 JSON 글 메시지
+async fn next_json(ws: &mut Socket) -> Value {
+    loop {
+        if let Message::Text(text) = next(ws).await {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+/// watch 중계: 원격의 사건이 중계로 오고, 허용 목록 밖 종류는 admin만(403), 원격이 거절하면 닫는 까닭으로 알린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_proxy_relays_watch_events() {
+    let (local, admin, r) = registered().await;
+    let remote_admin = r.env.admin().await;
+    let viewer = local.user("viewer", "viewer").await;
+    let (_, list) = viewer.get("/remotes/dr/api/vms").await;
+    let since = list["revision"].as_u64().unwrap();
+    let mut socket = ws(
+        &viewer,
+        &format!("/remotes/dr/api/watch?kinds=vm,task&since={since}"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        remote_admin.post("/vms", vm_request("web")).await.0,
+        StatusCode::CREATED
+    );
+    let ev = next_json(&mut socket).await;
+    assert_eq!(ev["type"], "put", "{ev}");
+    assert_eq!(ev["kind"], "vm", "{ev}");
+    assert_eq!(ev["resource"]["name"], "web", "{ev}");
+
+    // 허용 목록 밖 종류(grant·그룹)는 이 클러스터의 admin만.
+    for kinds in ["vm,grant", "group"] {
+        refused(
+            ws(
+                &viewer,
+                &format!("/remotes/dr/api/watch?kinds={kinds}&since={since}"),
+            )
+            .await,
+            403,
+        );
+    }
+    // 원격이 거절하면(모르는 종류 400) 연결을 받은 뒤 `4000 + 상태`와 원격 오류 코드로 닫는다.
+    let mut socket = ws(&admin, "/remotes/dr/api/watch?kinds=user&since=0")
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut socket).await, (4400, "invalid_request".into()));
+    // 없는 원격은 404.
+    refused(
+        ws(&admin, "/remotes/nope/api/watch?kinds=vm&since=0").await,
+        404,
+    );
+}
+
+/// 가짜 VNC 서버: 연결마다 인사말을 보내고 받은 것을 그대로 돌려준다.
+fn fake_vnc(path: std::path::PathBuf) {
+    let listener = tokio::net::UnixListener::bind(path).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut conn, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                conn.write_all(b"RFB 003.008\n").await.unwrap();
+                let mut buf = [0u8; 64];
+                while let Ok(n) = conn.read(&mut buf).await {
+                    if n == 0 || conn.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// 콘솔 중계: 가짜 VNC 바이트가 오가고, 루트 `vm.console`이 없으면 403, 열린 뒤 잃으면 닫히며, 원격 토큰이 콘솔을 못 열면
+/// 원격 거절로 닫힌다. 허브에 `remote.console`, 원격에 토큰 주인과 On-Behalf-Of가 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_proxy_relays_the_console() {
+    let (local, admin, r) = registered().await;
+    let remote_admin = r.env.admin().await;
+    // 유닉스 소켓 경로 길이 제한 때문에 /tmp 아래 짧은 경로를 쓴다.
+    let tmp = tempfile::Builder::new()
+        .prefix("opl")
+        .tempdir_in("/tmp")
+        .unwrap();
+    r.env.hv.set_console_dir(tmp.path());
+    assert_eq!(
+        remote_admin.post("/vms", vm_request("web")).await.0,
+        StatusCode::CREATED
+    );
+    remote_admin.act("web", "start").await;
+    let (_, vm) = remote_admin.get("/vms/web").await;
+    fake_vnc(
+        tmp.path()
+            .join(format!("{}.vnc", vm["id"].as_str().unwrap())),
+    );
+
+    let mut socket = ws(&admin, "/remotes/dr/api/vms/web/console").await.unwrap();
+    assert_eq!(
+        next(&mut socket).await,
+        Message::binary(b"RFB 003.008\n".to_vec())
+    );
+    socket
+        .send(Message::binary(b"ping".to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(next(&mut socket).await, Message::binary(b"ping".to_vec()));
+    drop(socket);
+    let here = audited(&local, "remote.console").await;
+    assert_eq!(here.status, 101);
+    assert_eq!(here.user.as_deref(), Some("admin"));
+    assert_eq!(here.path, "/remotes/dr/api/vms/web/console");
+    assert_eq!(
+        here.target,
+        Some(AuditTarget {
+            kind: "remotes".into(),
+            key: "dr".into(),
+        })
+    );
+    assert_eq!(here.detail.as_deref(), Some("remote=dr vm=web"));
+    let there = audited(&r.env, "GET /vms/{key}/console").await;
+    assert_eq!(there.user.as_deref(), Some("admin"));
+    assert_eq!(there.detail.as_deref(), Some("on-behalf-of=test/admin"));
+
+    // 루트 `vm.console`이 없으면(viewer) 403.
+    let viewer = local.user("viewer", "viewer").await;
+    refused(ws(&viewer, "/remotes/dr/api/vms/web/console").await, 403);
+
+    // operator는 열고, 역할을 viewer로 내리면 2초 다시 보기로 닫힌다.
+    let operator = local.user("op", "operator").await;
+    let mut socket = ws(&operator, "/remotes/dr/api/vms/web/console")
+        .await
+        .unwrap();
+    assert_eq!(
+        next(&mut socket).await,
+        Message::binary(b"RFB 003.008\n".to_vec())
+    );
+    let (status, got) = admin
+        .put("/users/op", json!({ "role": "viewer" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(closed(&mut socket).await, (4403, "forbidden".into()));
+
+    // 원격의 viewer 토큰으로 등록한 원격은 원격 쪽 거절(403)로 닫힌다.
+    let reader = r.env.user("reader", "viewer").await.token.unwrap();
+    let mut req = body("dr-view", &r);
+    req["token"] = json!(reader);
+    assert_eq!(admin.post("/remotes", req).await.0, StatusCode::CREATED);
+    let mut socket = ws(&admin, "/remotes/dr-view/api/vms/web/console")
+        .await
+        .unwrap();
+    assert_eq!(closed(&mut socket).await, (4403, "forbidden".into()));
+}
+
+/// 이 노드에서 원격 하나에 여는 WebSocket 중계는 32개까지(429). 하나를 닫으면 다시 열린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn websocket_relays_are_capped_per_remote() {
+    let (_local, admin, _r) = registered().await;
+    let path = "/remotes/dr/api/watch?kinds=vm&since=0";
+    let mut open = Vec::new();
+    for _ in 0..32 {
+        open.push(ws(&admin, path).await.unwrap());
+    }
+    refused(ws(&admin, path).await, 429);
+    let mut first = open.remove(0);
+    first.close(None).await.unwrap();
+    drop(first);
+    let start = Instant::now();
+    loop {
+        match ws(&admin, path).await {
+            Ok(socket) => {
+                open.push(socket);
+                break;
+            }
+            Err(e) => {
+                assert!(start.elapsed() < WAIT, "still refused: {e}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
 }

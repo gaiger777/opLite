@@ -1,6 +1,7 @@
 //! 원격 Orbivisor 클러스터의 HTTPS 클라이언트. TLS는 원격 클러스터 CA 하나만 믿고 호스트 이름은 확인하지
 //! 않는다(노드 인증서의 이름은 노드마다 다르다). CA는 등록할 때 받아 지문을 확인하고 저장한 인증서
 //! 하나다. 요청마다 새 연결을 연다(HTTP/1.1). 리다이렉트는 따르지 않는다(3xx는 그대로 응답).
+//! WebSocket(watch·콘솔 중계, 계획 90-3)도 같은 TLS·토큰으로 연다.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,6 +27,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, Sleep};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// TCP 연결과 TLS 핸드셰이크의 시간 제한
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -233,6 +236,52 @@ impl RemoteClient {
             .headers_mut()
             .insert(AUTHORIZATION, self.authorization.clone());
         send(&self.target, self.config.clone(), request, header_timeout).await
+    }
+}
+
+/// 원격 클러스터와 연 WebSocket
+pub type RemoteSocket = WebSocketStream<TlsStream<TcpStream>>;
+
+impl RemoteClient {
+    /// `/api/v1` 아래 `path_and_query`로 WebSocket을 연다. `headers`에 더해 `Host`·`Authorization`(저장한 토큰)과
+    /// WebSocket 머리를 채운다. TCP·TLS는 10초, 핸드셰이크 응답은 10초까지 기다린다. 원격이 101이 아니게 답하면
+    /// [`RemoteError::Status`]의 둘째 값이 오류 본문의 `code`(없으면 상태 이름)다 — 중계가 닫는 까닭으로 옮긴다.
+    pub async fn websocket(
+        &self,
+        path_and_query: &str,
+        headers: HeaderMap,
+    ) -> Result<RemoteSocket, RemoteError> {
+        let uri = self.target.uri(path_and_query)?;
+        let mut request = format!("wss://{}{uri}", self.target.authority)
+            .into_client_request()
+            .map_err(invalid)?;
+        for (name, value) in &headers {
+            request.headers_mut().append(name, value.clone());
+        }
+        request.headers_mut().insert(
+            HOST,
+            HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
+        );
+        request
+            .headers_mut()
+            .insert(AUTHORIZATION, self.authorization.clone());
+        let tls = connect(&self.target, self.config.clone()).await?;
+        let handshake = tokio_tungstenite::client_async(request, tls);
+        match tokio::time::timeout(HEADER_TIMEOUT, handshake).await {
+            Err(_) => Err(unreachable("timed out waiting for a response")),
+            Ok(Ok((socket, _))) => Ok(socket),
+            Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
+                let status = response.status();
+                let code = response
+                    .body()
+                    .as_deref()
+                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+                    .and_then(|v| v.get("code")?.as_str().map(str::to_string))
+                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
+                Err(RemoteError::Status(status.as_u16(), code))
+            }
+            Ok(Err(e)) => Err(unreachable(e)),
+        }
     }
 }
 

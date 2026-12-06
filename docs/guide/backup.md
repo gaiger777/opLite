@@ -1420,7 +1420,7 @@ orbivisorctl remote remove dr
 
     | 경로(`{*path}`) | `GET`·`HEAD` | 그 밖의 메서드 |
     |---|---|---|
-    | 첫 조각이 `vms`·`volumes`·`storage-pools`·`backup-stores`·`networks`·`security-groups`·`snapshots`·`backups`·`backup-jobs`·`vm-imports`·`nodes`·`tasks`·`cluster`·`version`·`settings`·`subscription`, 또는 정확히 `auth/whoami` | viewer 이상 | admin |
+    | 첫 조각이 `vms`·`volumes`·`storage-pools`·`backup-stores`·`networks`·`security-groups`·`snapshots`·`backups`·`backup-jobs`·`vm-imports`·`ha-groups`·`ha-checks`·`placement-rules`·`placement`·`nodes`·`tasks`·`cluster`·`version`·`settings`·`subscription`·`alerts`·`metrics`·`folders`(`grants`·`members`·`permissions`·`access` 조각이 든 경로는 빼고)·`capacity`·`topology`·`fleet`(계획 90-3), 또는 정확히 `auth/whoami` | viewer 이상 | admin |
     | 그 밖(`users`·`tokens`·`realms`·`audit`·`telemetry`·`remotes`·다른 `auth/*`·모르는 조각) | admin | admin |
 
   - 보내는 헤더는 `Content-Type`·`Content-Length`·`If-Match`·`Accept`뿐이다(쿠키·`Origin`·원래 `Authorization` 등은 보내지
@@ -1428,14 +1428,25 @@ orbivisorctl remote remove dr
     원격이 보낸 HTML·SVG 따위가 이 클러스터 출처의 페이지로 실행되지 않게 `Content-Type`은 `application/json`(매개변수
     허용)일 때만 그대로, 그 밖(없음 포함)은 `application/octet-stream`으로 하며 늘 `X-Content-Type-Options: nosniff`와
     `Content-Security-Policy: default-src 'none'; sandbox`를 붙인다.
-  - 경로 조각에 `.`·`..`·빈 조각이 있으면(퍼센트 인코딩 `%2e` 등도) **400** `invalid_request`, `watch`로 시작하는 경로와 VM
-    콘솔(`vms/<VM>/console`, WebSocket)은 **404** `remote_path_unsupported`, 원격에 닿지 못하면(연결·TLS·시간 제한) **502**
+  - 경로 조각에 `.`·`..`·빈 조각이 있으면(퍼센트 인코딩 `%2e` 등도) **400** `invalid_request`, 원격에 닿지 못하면(연결·TLS·시간 제한) **502**
     `remote_unreachable`이다. 원격이 저장된 토큰을 거절하면(**401** — 원격에서 토큰을 지움 등) 본문을 버리고 **502**
     `remote_unauthorized` "the remote cluster refused the stored token; update it with `orbivisorctl remote set --token-file`"다
     (이 클러스터의 로그인 문제로 보이지 않게 — orbivisorctl은 이 메시지를 그대로 보이고 웹은 로그아웃하지 않는다). 원격의 그 밖의
     오류 응답(**403** 포함 **4xx**·**5xx**)은 그대로 온다.
   - 감사: 중계한 바꾸는 요청은 이 클러스터의 감사 로그에 `action` `"<METHOD> /remotes/{key}/api/{*path}"`, `target`
     `remotes/<키>`, `detail` `remote=<이름> <METHOD> /<경로>`로 남고, 원격 클러스터의 감사 로그에는 토큰 주인의 요청으로 남는다.
+  - 누가 보냈나(계획 90-3): 모든 중계 요청에 `X-Orbivisor-On-Behalf-Of: <이 클러스터>/<사용자>`(보이는 ASCII 밖은 퍼센트
+    인코딩)를 붙인다. 받는 클러스터는 권한에 쓰지 않고 감사 줄 `detail` 끝에 `on-behalf-of=<값>`으로만 남긴다(주체는 여전히 토큰 주인).
+  - WebSocket 중계(계획 90-3): `GET watch?kinds=…&since=…`와 `GET vms/<VM>/console`은 원격의 watch·콘솔에 WebSocket으로
+    잇는다(저장한 CA·토큰). watch는 구독 종류가 모두 `vm`·`volume`·`storage-pool`·`backup-store`·`node`·`task`·`network`·
+    `snapshot`·`security-group`·`backup`·`backup-job`·`vm-import`·`settings`·`ha-group`·`placement-rule`·`folder`·
+    `volume-snapshot`이면 viewer 이상, 그 밖(grant·역할·그룹 등)은 admin이다. 콘솔은 원격 읽기와 이 클러스터 **루트**의
+    `vm.console`(operator 이상 — 원격 VM에는 폴더 grant를 걸 자리가 없다)이 있어야 하고, 열린 뒤 2초마다 다시 보아 잃으면 닫는
+    까닭 `4403 forbidden`으로 닫는다. 콘솔 열기는 감사 `action` `remote.console`(`target` `remotes/<키>`, `detail`
+    `remote=<키> vm=<VM>`, 상태는 원격이 답한 것)로 남는다. 원격이 거절하면 연결을 받은 뒤 닫는 까닭 `4000 + 상태`와 원격
+    오류 `code`(예: `4403 forbidden`)로 닫고, 저장한 토큰 거절은 `4502 remote_unauthorized`, 닿지 못하면 `4502
+    remote_unreachable`이다. WebSocket 요청이 아니면 **400** `invalid_request`. 노드마다 원격 하나에 32개까지 열고 넘으면
+    **429** `too_many_connections`(`Retry-After: 10`)다.
   - 중계는 API 문서(OpenAPI)에 넣지 않는다(원격 API가 그대로 보이므로). 원격 쪽 API는 원격의 `openapi.json`을 본다.
 - **웹.** "원격 클러스터" 메뉴(모두에게): 원격마다 카드(이름, 연결됨·연결 안 됨, URL, 클러스터 이름, 버전, 노드
   online/total, VM running/total, CPU, 메모리, 닿지 않으면 오류 문구), 10초마다 다시 읽는다. admin은 추가(이름, URL을 넣고
