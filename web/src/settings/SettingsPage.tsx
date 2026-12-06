@@ -18,6 +18,7 @@ import { SettingsSearch } from "@/settings/SettingsSearch";
 import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
 import { TelemetrySection } from "@/settings/TelemetrySection";
 import { UpdatesSection } from "@/settings/UpdatesSection";
+import { VotersSection } from "@/settings/VotersSection";
 
 /**
  * 처음 설정 도우미를 숨겼는지(사용자별, 이 브라우저). `?guide=1`(팔레트 "처음 설정 도우미 다시 보기")로 들어오면 숨긴
@@ -116,9 +117,10 @@ export function SettingsPage() {
         <TelemetrySection write={write} order={1} />
         <UpdatesSection write={write} order={2} />
         <HaSection write={write} order={3} />
-        <OvercommitSection write={write} order={4} />
-        <CpuSettingsSection write={write} order={5} />
-        <PrometheusSection write={write} order={6} />
+        <VotersSection write={write} order={4} />
+        <OvercommitSection write={write} order={5} />
+        <CpuSettingsSection write={write} order={6} />
+        <PrometheusSection write={write} order={7} />
         <SaveBar />
       </div>
     </SettingsDraftProvider>
