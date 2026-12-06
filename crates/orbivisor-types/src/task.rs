@@ -440,6 +440,17 @@ pub enum TaskOp {
     /// 새 그룹(VM마다 If-Match) → 적용한 VM에 막힘만 지켜보기 관측. 중간에 실패하면 한 것을 거꾸로 되돌린다. 요청을 받은 API
     /// 노드에서 요청한 주체로 돈다(그 노드가 다시 시작하면 실패). 제안의 줄에 선다.
     FlowSuggestionApply,
+    /// 실행 중인 대상 VM을 다른 클러스터(`Remote` `remote`)로 라이브로 옮긴다(계획 90 설계 §8, 90-7). 원본 노드에서 돈다.
+    /// 기능 `fleet-migrate`가 모든 노드에 있을 때만 만든다.
+    VmFleetMigrate {
+        remote: Uuid,
+        request: crate::fleet_move::FleetMigrateRequest,
+    },
+    /// 꺼진 대상 VM을 다른 클러스터로 옮긴다(계획 90 설계 §9, 90-8). 원본 노드에서 돈다.
+    VmFleetMove {
+        remote: Uuid,
+        request: crate::fleet_move::FleetMigrateRequest,
+    },
 }
 
 impl TaskOp {
@@ -542,6 +553,14 @@ impl TaskOp {
     /// 흐름 제안 기능(계획 89, `node::FLOW_SUGGESTIONS`)을 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_flow_suggestions(&self) -> bool {
         matches!(self, TaskOp::FlowSuggest | TaskOp::FlowSuggestionApply)
+    }
+
+    /// 클러스터 사이 옮기기 기능(계획 90, `node::FLEET_MIGRATE`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_fleet_migrate(&self) -> bool {
+        matches!(
+            self,
+            TaskOp::VmFleetMigrate { .. } | TaskOp::VmFleetMove { .. }
+        )
     }
 
     /// VM 내보내기 기능(계획 72, `node::VM_EXPORT`)을 모르는 노드가 풀지 못하는 Task인지

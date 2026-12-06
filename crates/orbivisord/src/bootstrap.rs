@@ -1015,7 +1015,8 @@ pub(crate) mod tests {
                 "sg-remote-group",
                 "sg-audit",
                 "flow-observe",
-                "flow-suggestions"
+                "flow-suggestions",
+                "fleet-migrate"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1096,7 +1097,8 @@ pub(crate) mod tests {
                 "sg-remote-group",
                 "sg-audit",
                 "flow-observe",
-                "flow-suggestions"
+                "flow-suggestions",
+                "fleet-migrate"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1196,7 +1198,8 @@ pub(crate) mod tests {
                 "sg-remote-group",
                 "sg-audit",
                 "flow-observe",
-                "flow-suggestions"
+                "flow-suggestions",
+                "fleet-migrate"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1476,6 +1479,7 @@ pub(crate) mod tests {
                     "sg-audit",
                     "flow-observe",
                     "flow-suggestions",
+                    "fleet-migrate",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

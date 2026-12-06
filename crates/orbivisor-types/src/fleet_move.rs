@@ -1,0 +1,992 @@
+//! 클러스터 사이 옮기기(계획 90 설계 §8·§9): 받는 쪽 예약(VM 기록 `incoming`)과 보내는 쪽 표시(`fleet_move`)의 자료형,
+//! 예약 요청·미리 보기, 순수 판정(맵 적용·L2 이어짐·CPU 검사·예약 전이). 기능 상수 `fleet-migrate`(양쪽 클러스터의
+//! 모든 노드) 뒤에서만 쓴다.
+//!
+//! 90-1의 `fleet.rs`(요약·인벤토리)와 따로 둔다 — 두 단계가 나란히 만들어져 같은 새 파일을 두 번 만들지 않게.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::cpu::{Accel, CpuCatalogSpec, NodeCpu, ResolvedCpu};
+use crate::network::NetworkSpec;
+use crate::runtime::ImageFormat;
+use crate::vm::{VmSpec, VmStatus};
+
+/// 예약 규약 판(설계 §10.1 `fleet_protocol: 1`). 두 클러스터의 Orbivisor 판이 달라도 이 판이 같으면 옮긴다.
+pub const INCOMING_PROTOCOL: u32 = 1;
+/// 예약 임대(설계 §8.3): 보내는 쪽이 30초마다 늘린다. 지나면 받는 쪽 리더가 되돌린다.
+pub const LEASE_SECS: u64 = 120;
+/// 받는 쪽 클러스터마다 진행 중인 예약 상한(설계 §13 — 넘으면 409 `fleet_busy`)
+pub const MAX_INCOMING: usize = 8;
+/// 통로 표의 수명(설계 §8.2)
+pub const TICKET_SECS: u64 = 30 * 60;
+
+/// 예약을 보낸 쪽(원본 클러스터·VM·Task·요청한 사람)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetOrigin {
+    /// 원본 클러스터 이름
+    pub cluster: String,
+    /// 원본 클러스터 정보 리소스 id
+    pub cluster_id: Uuid,
+    /// 원본 클러스터 CA 지문(`sha256:<16진 소문자>`). 받는 쪽이 이 클러스터를 원격으로 등록했으면(같은 지문) 같은 저장소
+    /// 모드를 허락한다(설계 §13).
+    pub ca_fingerprint: String,
+    /// 원본 VM id(받는 쪽도 같은 id)
+    pub vm: Uuid,
+    /// 원본 노드의 옮기기 Task. 예약의 renew·wait·commit·abort는 이 Task로만 된다.
+    pub task: Uuid,
+    /// 원본에서 옮기기를 요청한 사람(감사 detail에만)
+    pub user: String,
+}
+
+/// 예약의 단계
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum FleetIncomingState {
+    /// 기록을 만들었고 대상 노드가 받을 준비를 한다(90-7: 받는 QEMU·볼륨·NBD)
+    Preparing,
+    /// 받을 준비가 됐다 — 확정을 받는다.
+    Ready,
+    /// 되돌리는 중(abort·임대 끝). 확정과 같은 기록을 다투는 첫 쓰기라 둘 중 하나만 이긴다.
+    Aborting,
+}
+
+/// 디스크를 옮기는 길(설계 §8.4)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum FleetDiskMode {
+    /// NBD로 대상 풀에 복사한다.
+    Copy,
+    /// 두 클러스터가 같은 저장소(같은 [`crate::storage::pool_identity`])를 본다 — 복사 없이 같은 이미지를 넘긴다.
+    /// 어떤 길에서도 백엔드 이미지를 지우지 않는다.
+    Shared,
+}
+
+/// 예약한 디스크 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IncomingDisk {
+    /// 볼륨 id(원본과 같음)
+    pub volume: Uuid,
+    pub mode: FleetDiskMode,
+}
+
+/// 받는 쪽 VM 기록의 예약(`VmStatus.incoming`, 설계 §8.3). VM 기록 하나가 예약·잠금·확정의 유일한 근거다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetIncoming {
+    pub from: FleetOrigin,
+    /// 임대가 끝나는 시각(유닉스 초)
+    pub lease_until: u64,
+    /// 통로 표의 id(표에 서명해 담긴다 — 예약이 끝나면 그 표는 무효)
+    pub ticket_id: Uuid,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disks: Vec<IncomingDisk>,
+    pub state: FleetIncomingState,
+}
+
+/// 보내는 쪽 옮기기의 단계(설계 §8.1·§8.9)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum FleetMoveState {
+    Reserving,
+    Copying,
+    Migrating,
+    /// commit을 보내기 직전에 쓴다 — 이 뒤로는 B에 확정이 아님을 확인한 뒤에만 원본을 다시 돌린다.
+    Committing,
+    Finalizing,
+    /// commit 응답을 끝내 모름 — 사람이 푼다(`resolve`).
+    InDoubt,
+}
+
+/// 보내는 쪽 VM 기록의 옮기기 표시(`VmStatus.fleet_move`, 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다(90-7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetMove {
+    /// 대상 `Remote` 이름
+    pub remote: String,
+    /// 대상 클러스터 이름(원격이 알린 이름)
+    pub cluster: String,
+    pub task: Uuid,
+    pub state: FleetMoveState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub target_node: Option<Uuid>,
+    /// 시작 시각(유닉스 초)
+    pub started_at: u64,
+}
+
+/// L2 이어짐 판정에 쓰는 네트워크의 모양(설계 §8.5). 원본이 자기 네트워크마다 보내고 대상이 자기 것과 견준다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum NetworkL2 {
+    /// QEMU 사용자 모드 NAT(`user`) — 게스트마다 따로라 L2가 없다.
+    User,
+    /// 노드의 Linux 브리지(+VLAN)
+    Bridge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        vlan: Option<u16>,
+    },
+    /// SDN 공급자 네트워크(물리 망 + VLAN)
+    Provider {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        vlan: Option<u16>,
+    },
+    /// VXLAN·SDN Geneve — 클러스터마다 따로인 L2
+    Overlay,
+}
+
+/// 네트워크 스펙의 L2 모양(`None`이면 사용자 모드 NAT)
+pub fn network_l2(spec: Option<&NetworkSpec>) -> NetworkL2 {
+    let Some(spec) = spec else {
+        return NetworkL2::User;
+    };
+    if let Some(p) = spec.provider() {
+        return NetworkL2::Provider { vlan: p.vlan };
+    }
+    if spec.is_sdn() || spec.vxlan.is_some() {
+        return NetworkL2::Overlay;
+    }
+    NetworkL2::Bridge { vlan: spec.vlan }
+}
+
+/// 두 클러스터의 NIC 네트워크가 같은 L2인지(설계 §8.5 — 경고만, 막지 않는다)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum L2 {
+    Same,
+    Unknown,
+    Different,
+}
+
+/// 원본 `from`과 대상 `to` 네트워크의 L2 이어짐. 오버레이는 늘 다름(클러스터마다 따로), 공급자 네트워크 둘은 VLAN이
+/// 같으면 같음, 브리지가 섞이면 망 바깥을 알 수 없어 VLAN이 같을 때 모름, VLAN이 다르면 다름. 사용자 모드끼리는
+/// 같음(주소가 게스트마다 따로라 잃을 것이 없다).
+pub fn l2_continuity(from: NetworkL2, to: NetworkL2) -> L2 {
+    use NetworkL2::*;
+    match (from, to) {
+        (User, User) => L2::Same,
+        (User, _) | (_, User) | (Overlay, _) | (_, Overlay) => L2::Different,
+        (Provider { vlan: a }, Provider { vlan: b }) if a == b => L2::Same,
+        (Provider { .. }, Provider { .. }) => L2::Different,
+        (Bridge { vlan: a } | Provider { vlan: a }, Bridge { vlan: b } | Provider { vlan: b })
+            if a == b =>
+        {
+            L2::Unknown
+        }
+        _ => L2::Different,
+    }
+}
+
+/// 원본 이름 → 대상 이름 맵에서 이름을 찾는다(없으면 같은 이름 — 계획 76 복원 맵과 같은 꼴)
+pub fn mapped<'a>(map: &'a BTreeMap<String, String>, name: &'a str) -> &'a str {
+    map.get(name).map_or(name, String::as_str)
+}
+
+/// 원본 VM 스펙에 맵을 적용한 대상 스펙(설계 §8.3 3·§8.5): NIC 네트워크·NIC 보안 그룹 이름을 바꾸고 MAC·주소는 그대로,
+/// 노드는 `node`, 폴더는 `folder`(대상 클러스터의 폴더 — 원본 폴더 id는 뜻이 없다), 전원은 `power`. 대상에 없는 것
+/// (HA 그룹·복제 대상·배치 고정 — 원본 클러스터의 노드·그룹을 가리킴)은 빼고 그 경고를 돌려준다.
+pub fn apply_maps(
+    spec: &VmSpec,
+    networks: &BTreeMap<String, String>,
+    security_groups: &BTreeMap<String, String>,
+    node: Option<Uuid>,
+    folder: Option<Uuid>,
+) -> (VmSpec, Vec<String>) {
+    let mut out = spec.clone();
+    let mut warnings = Vec::new();
+    for nic in &mut out.nics {
+        nic.network = mapped(networks, &nic.network).to_string();
+        for g in &mut nic.security_groups {
+            *g = mapped(security_groups, g).to_string();
+        }
+    }
+    out.node = node;
+    out.folder = folder;
+    if !out.replication.is_empty() {
+        warnings.push("replication targets stay in the source cluster".into());
+        out.replication.clear();
+    }
+    if out.placement.take().is_some() {
+        warnings.push("node pinning is dropped (it named a node of the source cluster)".into());
+    }
+    if let Some(ha) = &mut out.ha
+        && let Some(group) = ha.group.take()
+    {
+        warnings.push(format!(
+            "HA group {group:?} is dropped (groups are per cluster)"
+        ));
+    }
+    (out, warnings)
+}
+
+/// CPU 검사가 막은 까닭: `code`는 409 오류 코드(`migration_unsupported`·`migration_incompatible`·`cpu_incompatible`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetCpuRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// 원본 노드의 CPU 문맥(예약 요청에 담겨 온다)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetSourceCpu {
+    /// 원본 노드 QEMU 판
+    pub qemu: String,
+    /// `kvm`·`hvf`·`tcg`
+    pub accel: String,
+    /// 원본 노드의 CPU 카탈로그 해시(없으면 빈 문자열)
+    #[serde(default)]
+    pub catalog: String,
+}
+
+/// 클러스터 사이 라이브 CPU 검사(설계 §8.6, 순수): 가속기가 같아야(아니면 `migration_unsupported`), QEMU 판이 정확히
+/// 같아야(`migration_incompatible`) 한다. `host`·`max`는 클러스터 안과 달리 막는다(`cpu_incompatible`) — 원본·대상
+/// 카탈로그 해시가 같거나, 둘 다 TCG(같은 QEMU 판이면 같은 CPU)이거나, `force`(admin)면 통과. 그 밖은 대상 카탈로그로
+/// [`crate::cpu::can_run`].
+pub fn fleet_cpu_check(
+    resolved: &ResolvedCpu,
+    source: &FleetSourceCpu,
+    target: &NodeCpu,
+    catalog: Option<&CpuCatalogSpec>,
+    force: bool,
+) -> Result<(), FleetCpuRefusal> {
+    if source.accel != target.accel {
+        return Err(FleetCpuRefusal {
+            code: "migration_unsupported",
+            message: format!(
+                "the source node runs {} and the target node {}; live migration needs the same accelerator \
+                 (use fleet-move to move it powered off)",
+                source.accel, target.accel
+            ),
+        });
+    }
+    if source.qemu != target.qemu {
+        return Err(FleetCpuRefusal {
+            code: "migration_incompatible",
+            message: format!(
+                "the source node runs QEMU {} and the target node QEMU {}; live migration needs the same \
+                 version (use fleet-move to move it powered off)",
+                source.qemu, target.qemu
+            ),
+        });
+    }
+    let host_or_max = matches!(resolved.model.as_str(), "host" | "max");
+    if host_or_max {
+        let same_catalog = !source.catalog.is_empty() && source.catalog == target.catalog;
+        let tcg = Accel::parse(&target.accel) == Some(Accel::Tcg);
+        if !(same_catalog || tcg || force) {
+            return Err(FleetCpuRefusal {
+                code: "cpu_incompatible",
+                message: format!(
+                    "the VM runs the {} CPU model and the target node has a different CPU catalog; \
+                     an administrator may force it",
+                    resolved.model
+                ),
+            });
+        }
+    }
+    let Some(catalog) = catalog else {
+        if host_or_max && resolved.flags.is_empty() {
+            return Ok(());
+        }
+        return Err(FleetCpuRefusal {
+            code: "cpu_incompatible",
+            message: "the target node has no CPU catalog yet".into(),
+        });
+    };
+    crate::cpu::can_run(resolved, catalog).map_err(|m| FleetCpuRefusal {
+        code: "cpu_incompatible",
+        message: m.to_string(),
+    })
+}
+
+/// 예약 요청의 디스크 하나(설계 §8.3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetIncomingDisk {
+    /// 볼륨 id(대상도 같은 id)
+    pub volume: Uuid,
+    /// 볼륨 이름(대상도 같은 이름 — VM 디스크가 이름으로 가리킨다)
+    pub name: String,
+    pub size_bytes: u64,
+    pub format: ImageFormat,
+    /// 원본 풀의 정체(NFS·RBD만, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub pool_identity: Option<String>,
+    /// 대상 풀 이름
+    pub target_pool: String,
+}
+
+/// 예약 요청의 VM(설계 §8.3 — 스펙은 원본 그대로, 맵은 대상이 적용)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetIncomingVm {
+    pub id: Uuid,
+    /// 대상에서 쓸 이름(원본 이름 또는 바꾼 이름)
+    pub name: String,
+    pub spec: VmSpec,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub labels: BTreeMap<String, String>,
+}
+
+/// `POST /fleet/incoming` 본문(설계 §8.3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetIncomingRequest {
+    /// 규약 판([`INCOMING_PROTOCOL`]). 모르면 409 `fleet_protocol_unsupported`.
+    pub protocol: u32,
+    pub from: FleetOrigin,
+    pub vm: FleetIncomingVm,
+    /// 대상 노드(id 또는 이름). 없으면 대상이 고른다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub node: Option<String>,
+    /// 대상 폴더(id). 없으면 루트.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub folder: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub disks: Vec<FleetIncomingDisk>,
+    /// 원본 네트워크 이름 → 대상 네트워크 이름(없는 이름은 같은 이름)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub networks: BTreeMap<String, String>,
+    /// 원본 보안 그룹 이름 → 대상 보안 그룹 이름
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub security_groups: BTreeMap<String, String>,
+    /// 원본 네트워크 이름 → L2 모양(L2 이어짐 판정용)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub network_l2: BTreeMap<String, NetworkL2>,
+    /// 원본 보안 그룹 이름 → 규칙 해시(대상 그룹과 다르면 경고)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub security_group_rules: BTreeMap<String, String>,
+    /// 켤 때 해석한 CPU(꺼진 채 옮기기는 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub cpu_resolved: Option<ResolvedCpu>,
+    /// 원본 노드의 QEMU 판·가속기·카탈로그(라이브만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub source_cpu: Option<FleetSourceCpu>,
+    /// `host`·`max` CPU 막기를 넘긴다(원본 쪽 admin만 — 원본이 보고 보낸다)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub force_cpu: bool,
+}
+
+/// 미리 보기 디스크 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetPreviewDisk {
+    pub volume: Uuid,
+    pub mode: FleetDiskMode,
+    /// 대상 풀
+    pub pool: String,
+    pub format: ImageFormat,
+    /// 옮길 바이트(같은 저장소면 0)
+    pub bytes: u64,
+}
+
+/// 미리 보기 NIC 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetPreviewNic {
+    pub index: usize,
+    /// 대상 네트워크 이름
+    pub network: String,
+    pub l2: L2,
+    /// 주소(SDN IPAM)를 그대로 쓰는지
+    pub ip_kept: bool,
+}
+
+/// 클러스터 사이 옮기기 미리 보기(설계 §8.1 1). 대상의 `dry_run`이 대상 쪽을, 원본이 원본 쪽 경고를 더한다.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetMigratePreview {
+    /// 대상 노드 id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub target_node: Option<Uuid>,
+    /// 대상 노드 이름
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub target_node_name: Option<String>,
+    #[serde(default)]
+    pub disks: Vec<FleetPreviewDisk>,
+    #[serde(default)]
+    pub nics: Vec<FleetPreviewNic>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// 막는 까닭(지금은 늘 비어 있다 — 막히면 409로 답한다)
+    #[serde(default)]
+    pub blocked: Vec<String>,
+}
+
+/// 예약 응답(설계 §8.3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetReservation {
+    /// 통로 표(HMAC, 30분)
+    pub ticket: String,
+    /// 통로를 열 주소(대상 노드 API 먼저 — 90-6이 채운다, 지금은 비어 있다)
+    #[serde(default)]
+    pub endpoints: Vec<String>,
+    pub target_node: Uuid,
+    #[serde(default)]
+    pub disks: Vec<IncomingDisk>,
+    pub lease_secs: u64,
+    /// 대상 쪽 경고(L2·보안 그룹 규칙 다름·빠진 것)
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// 받는 쪽 예약의 지금 모습(`GET /fleet/incoming/{vm}`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum FleetIncomingPhase {
+    Preparing,
+    Ready,
+    Aborting,
+    /// VM이 이 클러스터 것이 됐다(확정됨)
+    Committed,
+    /// 그 VM의 기록이 없다(되돌렸거나 예약한 적 없음)
+    Absent,
+}
+
+/// `GET /fleet/incoming/{vm}` 응답
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetIncomingStatus {
+    pub vm: Uuid,
+    pub phase: FleetIncomingPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub task: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub lease_until: Option<u64>,
+}
+
+/// renew·wait·commit·abort 본문: 예약한 Task
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetIncomingTask {
+    pub task: Uuid,
+}
+
+/// `POST /vms/{key}/fleet-migrate` 본문(설계 §11)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FleetMigrateRequest {
+    /// 대상 `Remote`(id 또는 이름)
+    pub remote: String,
+    /// 대상 노드(id 또는 이름, 대상 클러스터의 것)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub node: Option<String>,
+    /// 대상 폴더 id(대상 클러스터의 것)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub folder: Option<Uuid>,
+    /// 대상에서 쓸 이름(없으면 원본 이름)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub name: Option<String>,
+    /// 원본 풀 이름 → 대상 풀 이름(없는 이름은 같은 이름)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub pools: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub networks: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub security_groups: BTreeMap<String, String>,
+    /// 통로 대역폭 상한(MiB/s, 0·없음 = 설정값)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub bandwidth_mib: Option<u64>,
+    /// `host`·`max` CPU 막기를 넘긴다(admin)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub force_cpu: bool,
+}
+
+/// 예약 전이를 막은 까닭(`code`는 409 오류 코드)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingRefusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+fn refuse(code: &'static str, message: impl Into<String>) -> IncomingRefusal {
+    IncomingRefusal {
+        code,
+        message: message.into(),
+    }
+}
+
+/// 예약이 그 Task의 것인지 보고 예약을 돌려준다(아니면 409 `incoming_aborted` — 다른 예약이거나 이미 끝남)
+fn owned(status: &VmStatus, task: Uuid) -> Result<&FleetIncoming, IncomingRefusal> {
+    match &status.incoming {
+        Some(i) if i.from.task == task => Ok(i),
+        _ => Err(refuse(
+            "incoming_aborted",
+            "there is no reservation of this task for the VM (it was aborted or never made)",
+        )),
+    }
+}
+
+/// 확정 전이(설계 §8.8, 순수): 그 Task의 예약이 `ready`이고 임대 안이면 `phase: running`·`incoming` 지움·
+/// `firmware_node = node`(UEFI)인 새 status. 되돌리는 중이면 409 `incoming_aborted`, 임대가 지났으면 409
+/// `lease_expired`, 아직 준비 중이면 409 `incoming_not_ready`. 쓰는 쪽은 읽은 revision으로 확인 쓰기를 한다 — 되돌림의
+/// 첫 쓰기([`abort_transition`])와 같은 기록을 다투므로 둘 중 하나만 이긴다.
+pub fn commit_transition(
+    status: &VmStatus,
+    task: Uuid,
+    node: Uuid,
+    uefi: bool,
+    now: u64,
+) -> Result<VmStatus, IncomingRefusal> {
+    let incoming = owned(status, task)?;
+    match incoming.state {
+        FleetIncomingState::Aborting => {
+            return Err(refuse(
+                "incoming_aborted",
+                "the reservation is being rolled back",
+            ));
+        }
+        FleetIncomingState::Preparing => {
+            return Err(refuse(
+                "incoming_not_ready",
+                "the target node is not ready to receive the VM yet",
+            ));
+        }
+        FleetIncomingState::Ready => {}
+    }
+    if incoming.lease_until <= now {
+        return Err(refuse(
+            "lease_expired",
+            "the reservation lease has expired; the target cluster rolls it back",
+        ));
+    }
+    let mut next = status.clone();
+    next.incoming = None;
+    next.phase = crate::vm::VmPhase::Running;
+    next.node = Some(node);
+    if uefi {
+        next.firmware_node = Some(node);
+    }
+    Ok(next)
+}
+
+/// 되돌림의 첫 쓰기(설계 §8.3 임대, 순수): 그 예약을 `aborting`으로. 이미 되돌리는 중이면 `None`(쓸 것 없음). `task`가
+/// `None`이면(리더 정리) 임대가 지난 예약만 되돌린다 — 아직 임대 안이면 409 `lease_active`.
+pub fn abort_transition(
+    status: &VmStatus,
+    task: Option<Uuid>,
+    now: u64,
+) -> Result<Option<VmStatus>, IncomingRefusal> {
+    let incoming = match task {
+        Some(task) => owned(status, task)?,
+        None => status
+            .incoming
+            .as_ref()
+            .ok_or_else(|| refuse("incoming_aborted", "the VM has no reservation"))?,
+    };
+    if incoming.state == FleetIncomingState::Aborting {
+        return Ok(None);
+    }
+    if task.is_none() && incoming.lease_until > now {
+        return Err(refuse(
+            "lease_active",
+            "the reservation lease is still active",
+        ));
+    }
+    let mut next = status.clone();
+    if let Some(i) = &mut next.incoming {
+        i.state = FleetIncomingState::Aborting;
+    }
+    Ok(Some(next))
+}
+
+/// 임대 늘리기(순수): 그 Task의 예약이 되돌리는 중이 아니고 임대 안이면 `lease_until = now + LEASE_SECS`
+pub fn renew_transition(
+    status: &VmStatus,
+    task: Uuid,
+    now: u64,
+) -> Result<VmStatus, IncomingRefusal> {
+    let incoming = owned(status, task)?;
+    if incoming.state == FleetIncomingState::Aborting {
+        return Err(refuse(
+            "incoming_aborted",
+            "the reservation is being rolled back",
+        ));
+    }
+    if incoming.lease_until <= now {
+        return Err(refuse(
+            "lease_expired",
+            "the reservation lease has expired; the target cluster rolls it back",
+        ));
+    }
+    let mut next = status.clone();
+    if let Some(i) = &mut next.incoming {
+        i.lease_until = now + LEASE_SECS;
+    }
+    Ok(next)
+}
+
+/// 받는 쪽 VM 기록이 보이는 예약의 모습(`GET /fleet/incoming/{vm}`). VM 기록이 없으면 `Absent`, 예약 없는 기록은
+/// `Committed`(같은 id는 예약만이 만든다).
+pub fn incoming_phase(status: Option<&VmStatus>) -> FleetIncomingPhase {
+    match status {
+        None => FleetIncomingPhase::Absent,
+        Some(s) => match &s.incoming {
+            None => FleetIncomingPhase::Committed,
+            Some(i) => match i.state {
+                FleetIncomingState::Preparing => FleetIncomingPhase::Preparing,
+                FleetIncomingState::Ready => FleetIncomingPhase::Ready,
+                FleetIncomingState::Aborting => FleetIncomingPhase::Aborting,
+            },
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cpu::CpuSource;
+
+    fn origin(task: Uuid) -> FleetOrigin {
+        FleetOrigin {
+            cluster: "a".into(),
+            cluster_id: Uuid::nil(),
+            ca_fingerprint: "ab".repeat(32),
+            vm: Uuid::nil(),
+            task,
+            user: "admin".into(),
+        }
+    }
+
+    fn reserved(task: Uuid, state: FleetIncomingState, lease_until: u64) -> VmStatus {
+        VmStatus {
+            phase: crate::vm::VmPhase::Incoming,
+            incoming: Some(FleetIncoming {
+                from: origin(task),
+                lease_until,
+                ticket_id: Uuid::nil(),
+                disks: vec![],
+                state,
+            }),
+            ..VmStatus::default()
+        }
+    }
+
+    #[test]
+    fn l2_table() {
+        use NetworkL2::*;
+        let cases = [
+            (User, User, L2::Same),
+            (User, Bridge { vlan: None }, L2::Different),
+            (Bridge { vlan: None }, Bridge { vlan: None }, L2::Unknown),
+            (
+                Bridge { vlan: Some(7) },
+                Bridge { vlan: Some(7) },
+                L2::Unknown,
+            ),
+            (
+                Bridge { vlan: Some(7) },
+                Bridge { vlan: Some(8) },
+                L2::Different,
+            ),
+            (
+                Provider { vlan: Some(7) },
+                Provider { vlan: Some(7) },
+                L2::Same,
+            ),
+            (Provider { vlan: None }, Provider { vlan: None }, L2::Same),
+            (
+                Provider { vlan: Some(7) },
+                Provider { vlan: None },
+                L2::Different,
+            ),
+            (
+                Bridge { vlan: Some(7) },
+                Provider { vlan: Some(7) },
+                L2::Unknown,
+            ),
+            (Overlay, Overlay, L2::Different),
+            (Bridge { vlan: None }, Overlay, L2::Different),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(l2_continuity(a, b), want, "{a:?} → {b:?}");
+        }
+    }
+
+    #[test]
+    fn network_shapes() {
+        let bridge: NetworkSpec = serde_json::from_value(serde_json::json!({
+            "bridge": "vmbr0", "vlan": 7
+        }))
+        .unwrap();
+        assert_eq!(
+            network_l2(Some(&bridge)),
+            NetworkL2::Bridge { vlan: Some(7) }
+        );
+        let vxlan: NetworkSpec =
+            serde_json::from_value(serde_json::json!({ "vxlan": { "vni": 5 } })).unwrap();
+        assert_eq!(network_l2(Some(&vxlan)), NetworkL2::Overlay);
+        let sdn: NetworkSpec = serde_json::from_value(serde_json::json!({ "sdn": {} })).unwrap();
+        assert_eq!(network_l2(Some(&sdn)), NetworkL2::Overlay);
+        let provider: NetworkSpec = serde_json::from_value(serde_json::json!({
+            "sdn": { "provider": { "physnet": "lan", "vlan": 9 } }
+        }))
+        .unwrap();
+        assert_eq!(
+            network_l2(Some(&provider)),
+            NetworkL2::Provider { vlan: Some(9) }
+        );
+        assert_eq!(network_l2(None), NetworkL2::User);
+        // 직렬화 모양(요청 본문)
+        assert_eq!(
+            serde_json::to_value(NetworkL2::Bridge { vlan: Some(7) }).unwrap(),
+            serde_json::json!({ "kind": "bridge", "vlan": 7 })
+        );
+    }
+
+    #[test]
+    fn maps_rename_networks_and_groups_and_drop_cluster_bound_fields() {
+        let spec: VmSpec = serde_json::from_value(serde_json::json!({
+            "cpu": { "cores": 1 },
+            "memory_mib": 256,
+            "machine": "virt",
+            "node": Uuid::now_v7(),
+            "folder": Uuid::now_v7(),
+            "placement": { "pinned": true },
+            "nics": [
+                { "network": "lan", "model": "virtio", "mac": "52:54:00:00:00:01", "security_groups": ["web"] },
+                { "network": "keep", "model": "virtio" }
+            ]
+        }))
+        .unwrap();
+        let networks = BTreeMap::from([("lan".to_string(), "lan-b".to_string())]);
+        let groups = BTreeMap::from([("web".to_string(), "web-b".to_string())]);
+        let node = Uuid::now_v7();
+        let (out, warnings) = apply_maps(&spec, &networks, &groups, Some(node), None);
+        assert_eq!(out.nics[0].network, "lan-b");
+        assert_eq!(out.nics[0].security_groups, vec!["web-b".to_string()]);
+        assert_eq!(out.nics[0].mac, spec.nics[0].mac);
+        assert_eq!(out.nics[1].network, "keep");
+        assert_eq!(out.node, Some(node));
+        assert_eq!(out.folder, None);
+        assert_eq!(out.placement, None);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    fn cpu(model: &str) -> ResolvedCpu {
+        ResolvedCpu {
+            model: model.into(),
+            flags: BTreeMap::new(),
+            enforce: false,
+            source: CpuSource::Spec,
+            dropped_mask: vec![],
+        }
+    }
+
+    fn node_cpu(qemu: &str, accel: &str, catalog: &str) -> NodeCpu {
+        NodeCpu {
+            catalog: catalog.into(),
+            qemu: qemu.into(),
+            accel: accel.into(),
+            ..NodeCpu::default()
+        }
+    }
+
+    fn src(qemu: &str, accel: &str, catalog: &str) -> FleetSourceCpu {
+        FleetSourceCpu {
+            qemu: qemu.into(),
+            accel: accel.into(),
+            catalog: catalog.into(),
+        }
+    }
+
+    #[test]
+    fn cpu_check_table() {
+        let code = |r: Result<(), FleetCpuRefusal>| r.err().map(|e| e.code);
+        // 가속기 다름 → 라이브 안 됨
+        assert_eq!(
+            code(fleet_cpu_check(
+                &cpu("max"),
+                &src("10.1.0", "kvm", "c1"),
+                &node_cpu("10.1.0", "tcg", "c1"),
+                None,
+                false
+            )),
+            Some("migration_unsupported")
+        );
+        // QEMU 판 다름
+        assert_eq!(
+            code(fleet_cpu_check(
+                &cpu("max"),
+                &src("10.1.0", "kvm", "c1"),
+                &node_cpu("10.2.0", "kvm", "c1"),
+                None,
+                false
+            )),
+            Some("migration_incompatible")
+        );
+        // host: 카탈로그 다르면 막고, 같거나 force면 통과
+        let other = node_cpu("10.1.0", "kvm", "c2");
+        let same = node_cpu("10.1.0", "kvm", "c1");
+        let s = src("10.1.0", "kvm", "c1");
+        assert_eq!(
+            code(fleet_cpu_check(&cpu("host"), &s, &other, None, false)),
+            Some("cpu_incompatible")
+        );
+        assert_eq!(
+            code(fleet_cpu_check(&cpu("host"), &s, &same, None, false)),
+            None
+        );
+        assert_eq!(
+            code(fleet_cpu_check(&cpu("host"), &s, &other, None, true)),
+            None
+        );
+        // 빈 카탈로그 해시는 같음으로 치지 않는다
+        assert_eq!(
+            code(fleet_cpu_check(
+                &cpu("host"),
+                &src("10.1.0", "kvm", ""),
+                &node_cpu("10.1.0", "kvm", ""),
+                None,
+                false
+            )),
+            Some("cpu_incompatible")
+        );
+        // TCG끼리 max는 같은 QEMU 판이면 같음
+        assert_eq!(
+            code(fleet_cpu_check(
+                &cpu("max"),
+                &src("10.1.0", "tcg", "c1"),
+                &node_cpu("10.1.0", "tcg", "c9"),
+                None,
+                false
+            )),
+            None
+        );
+        // 명명 모델인데 대상 카탈로그가 없으면 막음
+        assert_eq!(
+            code(fleet_cpu_check(&cpu("Haswell-v4"), &s, &same, None, false)),
+            Some("cpu_incompatible")
+        );
+    }
+
+    #[test]
+    fn commit_and_abort_transitions() {
+        let task = Uuid::now_v7();
+        let node = Uuid::now_v7();
+        let ready = reserved(task, FleetIncomingState::Ready, 100);
+        // 확정: running·incoming 지움·firmware_node
+        let next = commit_transition(&ready, task, node, true, 50).unwrap();
+        assert_eq!(next.phase, crate::vm::VmPhase::Running);
+        assert_eq!(next.incoming, None);
+        assert_eq!(next.firmware_node, Some(node));
+        assert_eq!(next.node, Some(node));
+        // 다른 Task·임대 끝·준비 중·되돌리는 중
+        let code = |r: Result<VmStatus, IncomingRefusal>| r.err().map(|e| e.code);
+        assert_eq!(
+            code(commit_transition(&ready, Uuid::now_v7(), node, false, 50)),
+            Some("incoming_aborted")
+        );
+        assert_eq!(
+            code(commit_transition(&ready, task, node, false, 100)),
+            Some("lease_expired")
+        );
+        assert_eq!(
+            code(commit_transition(
+                &reserved(task, FleetIncomingState::Preparing, 100),
+                task,
+                node,
+                false,
+                50
+            )),
+            Some("incoming_not_ready")
+        );
+        let aborting = abort_transition(&ready, Some(task), 50).unwrap().unwrap();
+        assert_eq!(
+            aborting.incoming.as_ref().unwrap().state,
+            FleetIncomingState::Aborting
+        );
+        assert_eq!(
+            code(commit_transition(&aborting, task, node, false, 50)),
+            Some("incoming_aborted")
+        );
+        // 되돌리기는 멱등
+        assert_eq!(abort_transition(&aborting, Some(task), 50).unwrap(), None);
+        // 리더 정리는 임대가 지난 것만
+        assert_eq!(
+            abort_transition(&ready, None, 50).unwrap_err().code,
+            "lease_active"
+        );
+        assert!(abort_transition(&ready, None, 100).unwrap().is_some());
+        // 늘리기
+        let renewed = renew_transition(&ready, task, 50).unwrap();
+        assert_eq!(renewed.incoming.unwrap().lease_until, 50 + LEASE_SECS);
+        assert_eq!(
+            code(renew_transition(&ready, task, 100)),
+            Some("lease_expired")
+        );
+    }
+
+    #[test]
+    fn phases() {
+        let task = Uuid::now_v7();
+        assert_eq!(incoming_phase(None), FleetIncomingPhase::Absent);
+        assert_eq!(
+            incoming_phase(Some(&VmStatus::default())),
+            FleetIncomingPhase::Committed
+        );
+        assert_eq!(
+            incoming_phase(Some(&reserved(task, FleetIncomingState::Ready, 1))),
+            FleetIncomingPhase::Ready
+        );
+    }
+
+    #[test]
+    fn status_round_trip() {
+        let task = Uuid::now_v7();
+        let status = reserved(task, FleetIncomingState::Preparing, 7);
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["phase"], "incoming");
+        assert_eq!(json["incoming"]["state"], "preparing");
+        assert_eq!(serde_json::from_value::<VmStatus>(json).unwrap(), status);
+        // 비면 쓰지 않는다(옛 VM 기록 모양 그대로)
+        let json = serde_json::to_value(VmStatus::default()).unwrap();
+        assert!(json.get("incoming").is_none() && json.get("fleet_move").is_none());
+    }
+}

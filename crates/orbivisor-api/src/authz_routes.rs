@@ -744,6 +744,16 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volume-snapshots/{key}",
         Object(VolumeSnapshot, StorageAllocate),
     ),
+    // 클러스터 사이 옮기기(계획 90-5): 받는 쪽 예약은 본문의 폴더·풀·네트워크(핸들러 — `vm.fleet_move`·`vm.create`·
+    // `storage.allocate`·`network.assign`), 예약 뒤는 그 VM의 `vm.fleet_move`(핸들러 — 없는 VM은 `absent`), 원본 쪽은 VM의
+    // `vm.fleet_move`
+    ("POST", "/fleet/incoming", Handler),
+    ("GET", "/fleet/incoming/{vm}", Handler),
+    ("POST", "/fleet/incoming/{vm}/renew", Handler),
+    ("POST", "/fleet/incoming/{vm}/wait", Handler),
+    ("POST", "/fleet/incoming/{vm}/commit", Handler),
+    ("POST", "/fleet/incoming/{vm}/abort", Handler),
+    ("POST", "/vms/{key}/fleet-migrate", Object(Vm, VmFleetMove)),
     // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
     ("GET", "/flow-watches", List),
     ("POST", "/flow-watches", Handler),

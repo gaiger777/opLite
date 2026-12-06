@@ -137,3 +137,9 @@
 # 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
 # 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
 # (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.
+# 계획 90-5: VmPhase incoming·VmStatus.incoming(FleetIncoming — 원본·임대·표 id·디스크 모드·상태)·VmStatus.fleet_move(FleetMove)·
+# VolumeStatus.incoming·PoolState.ceph_fsid·TaskOp vm-fleet-migrate·vm-fleet-move·권한 vm.fleet_move를 더함. 새 칸은 비면(없음·거짓)
+# 쓰지 않아 옛 기록은 옛 모양 그대로이고, 앞 판은 모르는 칸을 버린다(PoolState.ceph_fsid는 노드가 스스로 쓰는 상태). incoming 단계·
+# 예약 기록·Task·권한은 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와
+# 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 36bb999ac9fa3ba01cd86e15b69ba736eecbbae8178aff111e6f2b7a14a8c2f6

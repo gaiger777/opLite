@@ -323,11 +323,45 @@ pub async fn delete_remote(
     state.authorize(&principal, Action::Write, RemoteSpec::KIND)?;
     let remote = lookup::<RemoteSpec>(&state.cluster, &key)?;
     crate::cluster::require_current(&state.cluster)?;
+    check_not_in_use(&state, &remote)?;
     state
         .cluster
         .delete::<RemoteSpec>(remote.id, if_match(&headers)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 진행 중인 클러스터 사이 옮기기(계획 90 §8.10)가 이 원격을 쓰면 409 `remote_in_use`: VM의 `fleet_move`가 가리키거나
+/// 끝나지 않은 옮기기 Task가 있다. 지우면 옮기기가 대상에 닿지 못해 확정을 확인할 수 없다.
+fn check_not_in_use(state: &AppState, remote: &Remote) -> Result<(), ApiError> {
+    use orbivisor_types::task::{TaskOp, TaskSpec};
+    use orbivisor_types::vm::VmSpec;
+    let (_, vms) = state.cluster.list::<VmSpec>()?;
+    let moving = vms.iter().find(|v| {
+        v.status
+            .fleet_move
+            .as_ref()
+            .is_some_and(|m| m.remote == remote.name)
+    });
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    let task = tasks.iter().any(|t| {
+        !t.status.state.is_finished()
+            && matches!(&t.spec.op,
+                TaskOp::VmFleetMigrate { remote: r, .. } | TaskOp::VmFleetMove { remote: r, .. } if *r == remote.id)
+    });
+    if moving.is_some() || task {
+        return Err(ApiError::conflict(
+            "remote_in_use",
+            format!(
+                "remote {:?} is used by a VM move between clusters{}; wait for it to finish",
+                remote.name,
+                moving
+                    .map(|v| format!(" (VM {:?})", v.name))
+                    .unwrap_or_default()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 원격 상태를 곧 다시 모아 적고 돌려준다.
