@@ -1,5 +1,6 @@
-//! `orbivisorctl flow …`(계획 89): 흐름 관측 범위 `flow watch create|list|extend|delete`(89-2). 범위는 하나 —
-//! `--vm`(여럿)·`--folder`·`--network`·`--security-group`·`--label k=v`(여럿, 모두 맞는 VM). 이름은 CLI가 id로 바꿔 보낸다.
+//! `orbivisorctl flow …`(계획 89): 흐름 관측 범위 `flow watch create|list|extend|delete`(89-2), 보안 그룹 제안
+//! `flow suggest`·`flow suggestion list|get|dismiss`(89-6). 범위는 하나 — `--vm`(여럿)·`--folder`·`--network`·
+//! `--security-group`·`--label k=v`(여럿, 모두 맞는 VM). 이름은 CLI가 id로 바꿔 보낸다.
 
 use std::io::Write;
 
@@ -18,6 +19,63 @@ pub(crate) enum FlowCmd {
         #[command(subcommand)]
         cmd: WatchCmd,
     },
+    /// 기록된 흐름에서 보안 그룹을 제안한다(셈이 끝날 때까지 기다려 요약을 보인다)
+    Suggest(SuggestArgs),
+    /// 보안 그룹 제안 보기·버리기
+    Suggestion {
+        #[command(subcommand)]
+        cmd: SuggestionCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SuggestionCmd {
+    /// 볼 수 있는 제안
+    List,
+    /// 제안 하나: 묶음·규칙(확신도)·고치기·경고
+    Get { suggestion: String },
+    /// 버린다(이미 버렸거나 실패한 제안은 지운다)
+    Dismiss { suggestion: String },
+}
+
+#[derive(Debug, Clone, Args)]
+pub(crate) struct SuggestArgs {
+    /// 제안 이름(없으면 서버가 `suggestion-<8자>`)
+    #[arg(long)]
+    pub name: Option<String>,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
+    /// 기간: 지금까지 `7d`·`36h`(기본: 7일, 관측이 늦게 시작했으면 그때부터)
+    #[arg(long, value_parser = parse_since)]
+    pub since: Option<u64>,
+    /// 묶기: `auto`(기본)·`label:<키>`·`folder`·`behavior`·`none`
+    #[arg(long)]
+    pub group_by: Option<String>,
+    /// 나가기 규칙도(+ 끝 out drop)
+    #[arg(long)]
+    pub egress: bool,
+    /// 막힌(막힐 뻔한) 흐름도 규칙으로(확신도 낮음)
+    #[arg(long)]
+    pub include_denied: bool,
+    /// 셈을 기다리지 않는다
+    #[arg(long)]
+    pub no_wait: bool,
+}
+
+/// `7d`·`36h` → 초
+fn parse_since(s: &str) -> Result<u64, String> {
+    let (n, unit) = s.split_at(s.len().saturating_sub(1));
+    let n: u64 = n
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("expected a duration like 7d or 36h, not {s:?}"))?;
+    match unit {
+        "d" if n <= 90 => Ok(n * 86_400),
+        "h" if n <= 90 * 24 => Ok(n * 3_600),
+        "d" | "h" => Err("at most 90 days".into()),
+        _ => Err(format!("expected a duration like 7d or 36h, not {s:?}")),
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -38,11 +96,26 @@ pub(crate) enum WatchCmd {
 }
 
 #[derive(Debug, Clone, Args)]
-#[command(group(ArgGroup::new("scope").required(true).args(["vms", "folder", "network", "security_group", "labels"])))]
 pub(crate) struct CreateArgs {
     /// 관측 이름(없으면 서버가 `watch-<8자>`)
     #[arg(long)]
     pub name: Option<String>,
+    #[command(flatten)]
+    pub scope: ScopeArgs,
+    /// 관측 일수(1~30)
+    #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..=30))]
+    pub days: u64,
+    /// 막힌(그리고 막힐 뻔한) 연결만 기록한다.
+    #[arg(long)]
+    pub denied_only: bool,
+    #[arg(long)]
+    pub note: Option<String>,
+}
+
+/// 범위(칸 하나)
+#[derive(Debug, Clone, Args)]
+#[command(group(ArgGroup::new("scope").required(true).args(["vms", "folder", "network", "security_group", "labels"])))]
+pub(crate) struct ScopeArgs {
     /// 이 VM들(이름 또는 id, 여럿)
     #[arg(long = "vm")]
     pub vms: Vec<String>,
@@ -61,14 +134,6 @@ pub(crate) struct CreateArgs {
     /// 레이블이 모두 맞는 VM(`k=v`, 여럿)
     #[arg(long = "label", value_parser = parse_label)]
     pub labels: Vec<(String, String)>,
-    /// 관측 일수(1~30)
-    #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..=30))]
-    pub days: u64,
-    /// 막힌(그리고 막힐 뻔한) 연결만 기록한다.
-    #[arg(long)]
-    pub denied_only: bool,
-    #[arg(long)]
-    pub note: Option<String>,
 }
 
 fn parse_label(s: &str) -> Result<(String, String), String> {
@@ -91,7 +156,7 @@ async fn id_of(client: &Client, path: &str, key: &str) -> anyhow::Result<String>
 }
 
 /// 인자의 범위(이름은 id로)
-async fn scope(client: &Client, a: &CreateArgs) -> anyhow::Result<Value> {
+async fn scope(client: &Client, a: &ScopeArgs) -> anyhow::Result<Value> {
     if !a.vms.is_empty() {
         let mut ids = vec![];
         for vm in &a.vms {
@@ -202,10 +267,14 @@ pub(crate) async fn flow(
     json_out: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
-    let FlowCmd::Watch { cmd } = cmd;
+    let cmd = match cmd {
+        FlowCmd::Watch { cmd } => cmd,
+        FlowCmd::Suggest(a) => return suggest(client, a, json_out, out).await,
+        FlowCmd::Suggestion { cmd } => return suggestion(client, cmd, json_out, out).await,
+    };
     match cmd {
         WatchCmd::Create(a) => {
-            let scope = scope(client, &a).await?;
+            let scope = scope(client, &a.scope).await?;
             let created = client
                 .post("/flow-watches", &create_body(&a, scope, now()))
                 .await
@@ -255,6 +324,230 @@ pub(crate) async fn flow(
     Ok(())
 }
 
+/// `flow suggest`의 본문
+fn suggest_body(a: &SuggestArgs, scope: Value, now: u64) -> Value {
+    let mut body = json!({ "scope": scope });
+    if let Some(name) = &a.name {
+        body["name"] = json!(name);
+    }
+    if let Some(secs) = a.since {
+        body["window"] = json!({ "from": now.saturating_sub(secs), "to": now });
+    }
+    if let Some(g) = &a.group_by {
+        body["group_by"] = json!(g);
+    }
+    if a.egress {
+        body["egress"] = json!(true);
+    }
+    if a.include_denied {
+        body["include_denied"] = json!(true);
+    }
+    body
+}
+
+async fn suggest(
+    client: &Client,
+    a: SuggestArgs,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let scope = scope(client, &a.scope).await?;
+    let task = client
+        .post("/flow-suggestions", &suggest_body(&a, scope, now()))
+        .await
+        .context("cannot create the flow suggestion")?;
+    let name = cell(&task["labels"]["target-name"]);
+    if a.no_wait {
+        if json_out {
+            print_json(out, &task)?;
+        } else {
+            writeln!(
+                out,
+                "flow suggestion {name} computing (task {})",
+                cell(&task["id"])
+            )?;
+        }
+        return Ok(());
+    }
+    client.wait_task(&task).await?;
+    let got = client
+        .get(&format!(
+            "/flow-suggestions/{}",
+            cell(&task["spec"]["target"])
+        ))
+        .await?;
+    if json_out {
+        Ok(print_json(out, &got)?)
+    } else {
+        show(out, &got)
+    }
+}
+
+const SUGGESTION_HEADERS: &[&str] = &[
+    "NAME", "STATE", "GROUP BY", "GROUPS", "RULES", "FIXES", "WINDOW",
+];
+
+fn suggestion_row(s: &Value) -> Vec<String> {
+    let len = |k: &str| s["status"][k].as_array().map_or(0, Vec::len).to_string();
+    let w = &s["spec"]["window"];
+    let days = w["to"]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_sub(w["from"].as_u64().unwrap_or(0)) as f64
+        / 86_400.0;
+    vec![
+        cell(&s["name"]),
+        cell(&s["status"]["state"]),
+        cell(&s["status"]["group_by"]),
+        len("groups"),
+        len("rules"),
+        len("fixes"),
+        format!("{days:.1}d"),
+    ]
+}
+
+/// 규칙 한 줄(`in tcp 443 from @sg-web`)
+fn rule_text(r: &Value) -> String {
+    let mut t = format!("{} {}", cell(&r["direction"]), cell(&r["action"]));
+    if let Some(p) = r["protocol"].as_str() {
+        t.push_str(&format!(" {p}"));
+    }
+    if let Some(p) = r["ports"].as_str() {
+        t.push_str(&format!(" {p}"));
+    }
+    let from = if r["direction"] == "in" { "from" } else { "to" };
+    if let Some(g) = r["remote_group"].as_str() {
+        t.push_str(&format!(" {from} @{g}"));
+    } else if let Some(c) = r["remote"].as_str() {
+        t.push_str(&format!(" {from} {c}"));
+    }
+    t
+}
+
+/// 제안 요약: 묶음·규칙(확신도·연결 수)·고치기·경고
+fn show(out: &mut (dyn Write + Send), s: &Value) -> anyhow::Result<()> {
+    let st = &s["status"];
+    writeln!(
+        out,
+        "suggestion {}: {} (group by {})",
+        cell(&s["name"]),
+        cell(&st["state"]),
+        cell(&st["group_by"])
+    )?;
+    if let Some(e) = st["error"].as_str() {
+        writeln!(out, "error: {e}")?;
+    }
+    let groups: Vec<Vec<String>> = st["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let members: Vec<String> = g["members"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| cell(&m["name"]))
+                .collect();
+            vec![
+                cell(&g["security_group"]),
+                cell(&g["basis"]),
+                members.join(","),
+            ]
+        })
+        .collect();
+    if !groups.is_empty() {
+        table(out, &["GROUP", "BASIS", "MEMBERS"], &groups)?;
+    }
+    let rules: Vec<Vec<String>> = st["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            vec![
+                cell(&r["group"]),
+                rule_text(&r["rule"]),
+                cell(&r["confidence"]),
+                r["connections"].as_u64().unwrap_or(0).to_string(),
+                r["days"].as_u64().unwrap_or(0).to_string(),
+            ]
+        })
+        .collect();
+    if !rules.is_empty() {
+        table(
+            out,
+            &["GROUP", "RULE", "CONFIDENCE", "CONNECTIONS", "DAYS"],
+            &rules,
+        )?;
+    }
+    let fixes: Vec<Vec<String>> = st["fixes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let to: Vec<String> = f["replacement"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(rule_text)
+                .collect();
+            vec![
+                cell(&f["group"]),
+                (f["index"].as_u64().unwrap_or(0) + 1).to_string(),
+                cell(&f["kind"]),
+                rule_text(&f["rule"]),
+                if to.is_empty() {
+                    "-".into()
+                } else {
+                    to.join("; ")
+                },
+            ]
+        })
+        .collect();
+    if !fixes.is_empty() {
+        table(out, &["GROUP", "RULE#", "FIX", "NOW", "BECOMES"], &fixes)?;
+    }
+    for w in st["warnings"].as_array().into_iter().flatten() {
+        writeln!(out, "warning: {}", cell(&w["message"]))?;
+    }
+    Ok(())
+}
+
+async fn suggestion(
+    client: &Client,
+    cmd: SuggestionCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    match cmd {
+        SuggestionCmd::List => {
+            let list = items(&client.get("/flow-suggestions").await?);
+            if json_out {
+                print_json(out, &Value::Array(list))?;
+            } else {
+                let rows: Vec<_> = list.iter().map(suggestion_row).collect();
+                table(out, SUGGESTION_HEADERS, &rows)?;
+            }
+        }
+        SuggestionCmd::Get { suggestion } => {
+            let got = client
+                .get(&format!("/flow-suggestions/{}", seg(&suggestion)))
+                .await?;
+            if json_out {
+                print_json(out, &got)?;
+            } else {
+                show(out, &got)?;
+            }
+        }
+        SuggestionCmd::Dismiss { suggestion } => {
+            client
+                .delete(&format!("/flow-suggestions/{}", seg(&suggestion)))
+                .await?;
+            writeln!(out, "flow suggestion {suggestion} dismissed")?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -284,13 +577,13 @@ mod tests {
     #[test]
     fn parsing() {
         let a = create(&["--folder", "/prod", "--days", "3", "--denied-only"]);
-        assert_eq!(a.folder.as_deref(), Some("/prod"));
+        assert_eq!(a.scope.folder.as_deref(), Some("/prod"));
         assert!(a.denied_only && a.days == 3);
         let a = create(&["--vm", "web-1", "--vm", "web-2"]);
-        assert_eq!(a.vms, vec!["web-1", "web-2"]);
+        assert_eq!(a.scope.vms, vec!["web-1", "web-2"]);
         assert_eq!(a.days, 7);
         let a = create(&["--label", "tier=web", "--label", "env=prod"]);
-        assert_eq!(a.labels.len(), 2);
+        assert_eq!(a.scope.labels.len(), 2);
         for bad in [
             &["watch", "create"][..],
             &["watch", "create", "--vm", "a", "--folder", "/x"],
@@ -350,6 +643,91 @@ mod tests {
         assert_eq!(
             log_cell(&json!({ "allowed": false, "denied": true })),
             "denied"
+        );
+    }
+
+    fn suggest_args(args: &[&str]) -> SuggestArgs {
+        match parse(&[&["suggest"][..], args].concat()).unwrap() {
+            FlowCmd::Suggest(a) => a,
+            _ => unreachable!(),
+        }
+    }
+
+    /// `flow suggest`: 범위 하나, `--since 7d|36h`(90일까지), 본문은 준 것만. `flow suggestion list|get|dismiss`
+    #[test]
+    fn suggest_parsing_and_body() {
+        let a = suggest_args(&[
+            "--folder",
+            "/prod",
+            "--since",
+            "3d",
+            "--group-by",
+            "label:tier",
+            "--egress",
+        ]);
+        assert_eq!(a.since, Some(3 * 86_400));
+        assert_eq!(
+            suggest_body(&a, json!({ "folder": "f" }), 1_000_000),
+            json!({ "scope": { "folder": "f" }, "window": { "from": 1_000_000 - 3 * 86_400, "to": 1_000_000 },
+                    "group_by": "label:tier", "egress": true })
+        );
+        let a = suggest_args(&[
+            "--vm",
+            "a",
+            "--name",
+            "s1",
+            "--include-denied",
+            "--since",
+            "36h",
+        ]);
+        assert_eq!(a.since, Some(36 * 3_600));
+        assert_eq!(
+            suggest_body(
+                &SuggestArgs { since: None, ..a },
+                json!({ "vms": ["x"] }),
+                0
+            ),
+            json!({ "scope": { "vms": ["x"] }, "name": "s1", "include_denied": true })
+        );
+        for bad in [
+            &["suggest"][..],
+            &["suggest", "--vm", "a", "--folder", "/x"],
+            &["suggest", "--vm", "a", "--since", "91d"],
+            &["suggest", "--vm", "a", "--since", "0d"],
+            &["suggest", "--vm", "a", "--since", "7w"],
+            &["suggestion", "get"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        for ok in [
+            &["suggestion", "list"][..],
+            &["suggestion", "get", "s1"],
+            &["suggestion", "dismiss", "s1"],
+        ] {
+            assert!(parse(ok).is_ok(), "{ok:?}");
+        }
+    }
+
+    /// 표 한 줄·규칙 글
+    #[test]
+    fn suggestion_rows() {
+        let s = json!({
+            "name": "s1", "spec": { "window": { "from": 0, "to": 7 * 86_400 } },
+            "status": { "state": "ready", "group_by": "auto", "groups": [{}, {}], "rules": [{}], "fixes": [] },
+        });
+        assert_eq!(
+            suggestion_row(&s),
+            vec!["s1", "ready", "auto", "2", "1", "0", "7.0d"]
+        );
+        assert_eq!(
+            rule_text(
+                &json!({ "direction": "in", "action": "allow", "protocol": "tcp", "ports": "443", "remote_group": "sg-web" })
+            ),
+            "in allow tcp 443 from @sg-web"
+        );
+        assert_eq!(
+            rule_text(&json!({ "direction": "out", "action": "drop" })),
+            "out drop"
         );
     }
 }

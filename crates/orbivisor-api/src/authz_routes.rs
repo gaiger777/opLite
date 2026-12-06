@@ -748,6 +748,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/flow-watches/{key}", Handler),
     ("PATCH", "/flow-watches/{key}", Handler),
     ("DELETE", "/flow-watches/{key}", Handler),
+    // 흐름 제안(계획 89-6): 관측과 같다 — 범위의 VM마다 `network.flows`(핸들러 — 못 보는 제안은 404)
+    ("GET", "/flow-suggestions", List),
+    ("POST", "/flow-suggestions", Handler),
+    ("GET", "/flow-suggestions/{key}", Handler),
+    ("PATCH", "/flow-suggestions/{key}", Handler),
+    ("DELETE", "/flow-suggestions/{key}", Handler),
     // 이미지 카탈로그
     ("GET", "/image-catalog", Root(SystemRead)),
     ("POST", "/image-catalog", Root(ClusterAdmin)),

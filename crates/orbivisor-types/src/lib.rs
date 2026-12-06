@@ -27,6 +27,7 @@ pub mod firmware;
 pub mod floating_ip;
 pub mod flow;
 pub mod flow_suggest;
+pub mod flow_suggestion;
 pub mod flow_watch;
 pub mod folder;
 pub mod forecast;

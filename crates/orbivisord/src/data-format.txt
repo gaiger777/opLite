@@ -116,3 +116,8 @@
 # sampled_pct) — 비면 쓰지 않아 옛 노드 상태는 옛 모양 그대로이고, 앞 판의 NodeStatus는 모르는 칸을 버린다(deny_unknown_fields 없음).
 # 수집기는 기능 상수 flow-observe가 모든 노드에 있을 때만 쓴다. 나머지(관측 체인·NFLOG·분 칸)는 노드 메모리·nftables뿐 → 같은 번호
 1 6447212a5ef5971c3ed32994c4c2fde42481a91e1ea059be423e6f92bc4e33b6
+# 계획 89-6: 새 종류 FlowSuggestion(spec.scope·window·group_by·egress·include_denied·edits, status.state·error·task·since·fingerprint
+# 와 셈 결과 groups·rules·fixes·warnings·stats)과 Task 종류 flow-suggest, Protocol에 순서(Ord — 직렬화 그대로) — 앞 판은 새 종류·
+# Task 종류를 풀지 못하지만 제안·셈 Task는 기능 상수 flow-suggestions가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지 않는다
+# (쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 b68fd4a00ea4398efc650c063a148fc5a1143768c080cf606165031bef81815a
