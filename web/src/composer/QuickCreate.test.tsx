@@ -170,42 +170,40 @@ it("keeps the card when the flow reports an input error", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("");
 });
 
-it("lets the caller hold the open state (a list header button opens the card above the table)", async () => {
+it("lets the page hold the open state, keeping values while folded", async () => {
   const user = userEvent.setup();
-  function Page() {
+  function Held() {
     const [open, setOpen] = useState(false);
     return (
       <>
         <button type="button" onClick={() => setOpen(true)}>
-          New
+          Add
         </button>
         <QuickCreate<{ name: string }>
-          title="New volume"
-          openLabel="Create volume"
+          title="New thing"
+          openLabel="unused"
           open={open}
           onOpenChange={setOpen}
-          initial={() => ({ name: "data-1" })}
+          initial={() => ({ name: "" })}
           fields={(v, set) => (
             <label>
               Name
               <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
             </label>
           )}
-          onCreate={async () => {}}
+          onCreate={vi.fn()}
         />
       </>
     );
   }
-  render(<Page />);
-  // 접힌 동안은 단추를 그리지 않는다(부르는 쪽 단추가 연다)
-  expect(screen.queryByRole("button", { name: "Create volume" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "New" }));
-  await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
-  await user.clear(screen.getByLabelText("Name"));
-  await user.type(screen.getByLabelText("Name"), "kept");
+  render(<Held />);
+  expect(screen.queryByRole("button", { name: "unused" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  const name = await screen.findByLabelText("Name");
+  await waitFor(() => expect(name).toHaveFocus());
+  await user.type(name, "kept");
   await user.keyboard("{Escape}");
-  expect(screen.queryByRole("form")).toBeNull();
-  // 다시 펼치면 값이 그대로
-  await user.click(screen.getByRole("button", { name: "New" }));
-  expect(screen.getByLabelText("Name")).toHaveValue("kept");
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByLabelText("Name")).toHaveValue("kept");
 });

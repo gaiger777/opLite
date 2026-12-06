@@ -2538,7 +2538,6 @@
     "empty": "No users.",
     "roleHint": "Administrator: changes everything, including users and settings. Operator: changes VMs and volumes. Viewer: only looks. Operators and viewers cannot see user accounts.",
     "createTitle": "Create a user",
-    "created": "Created user {{name}}.",
     "changeRole": "Change role",
     "roleTitle": "Change the role of {{name}}",
     "roleChanged": "{{name}} is now {{role}}.",
@@ -2569,40 +2568,14 @@
     "adminOnly": "Only administrators can manage realms.",
     "empty": "No realms. Only local users can sign in.",
     "display": "Display name",
-    "displayHint": "Shown on the sign-in page. Leave empty to show the name.",
     "kind": "Kind",
     "kinds": {
       "ldap": "LDAP",
       "oidc": "OIDC"
     },
     "url": "URL",
-    "urlHint": "The directory server address. ldap:// encrypts after connecting (StartTLS); ldaps:// encrypts from the start (for example ldaps://dc1.example.com).",
-    "baseDn": "Base DN",
-    "bindDn": "Bind DN",
-    "bindDnHint": "The service account used to look users up (for example cn=orbivisor,ou=svc,dc=example,dc=com). Leave empty to look up anonymously.",
-    "bindPassword": "Bind password",
-    "bindPasswordSaved": "A password is saved. Leave this empty to keep it.",
-    "clearBindPassword": "Clear the saved password",
-    "userFilter": "User filter",
-    "userFilterHint": "How to find a user by sign-in name. {username} becomes the name typed (for example (sAMAccountName={username})).",
-    "groupAttr": "Group attribute",
-    "caPem": "CA certificate (PEM)",
-    "caPemHint": "Only for a directory server signed by a private CA: paste that CA. Leave empty to use the CAs the system trusts.",
-    "timeout": "Timeout (seconds)",
-    "groups": "Group to role mapping",
-    "groupsHint": "The role for each directory group. Group DNs ignore letter case; a member of several groups gets the highest role.",
-    "groupN": "Group {{n}}",
-    "groupRoleN": "Role of group {{n}}",
-    "removeGroupN": "Remove group {{n}}",
-    "addGroup": "Add group",
-    "defaultRole": "Default role",
-    "noDefaultRole": "None (refuse sign-in)",
     "createTitle": "Create an LDAP realm",
-    "editTitle": "Edit realm {{name}}",
-    "formDescription": "The role is set again from the mapping each time a user signs in.",
     "editNamed": "Edit {{name}}",
-    "created": "Created realm {{name}}.",
-    "saved": "Saved realm {{name}}.",
     "deleted": "Deleted realm {{name}}.",
     "deleteTitle": "Delete realm {{name}}?",
     "deleteDescription": "Users of this realm can no longer sign in, and their sessions and API tokens stop working. The users stay; creating a realm with the same name lets them in again.",
@@ -2645,24 +2618,6 @@
       "scopes": "Include openid.",
       "clientSecretAgain": "Enter the client secret again: the issuer, client ID or CA certificate changed."
     },
-    "createOidcTitle": "Create an OIDC realm",
-    "issuer": "Issuer",
-    "issuerHint": "The IdP address. Enter the issuer from the IdP's settings exactly, including any trailing / (for example https://sso.example.com/realms/corp).",
-    "clientId": "Client ID",
-    "clientSecret": "Client secret",
-    "clientSecretHint": "Leave empty for a public client (PKCE only).",
-    "clientSecretSaved": "A secret is saved. Leave this empty to keep it.",
-    "clearClientSecret": "Clear the saved secret (public client)",
-    "scopes": "Scopes",
-    "scopesHint": "What to ask the IdP for at sign-in. Separate with spaces; openid is required (for example openid profile email).",
-    "usernameClaim": "Username claim",
-    "groupsClaim": "Groups claim",
-    "groupsClaimHint": "The token field with the user's groups (usually groups). Roles per group are matched against these values.",
-    "redirectUri": "Redirect URI",
-    "redirectUriHint": "Register this address with the identity provider. Each node address you sign in through needs its own. Behind a reverse proxy, register the address the proxy passes as the Host.",
-    "copyRedirectUri": "Copy the redirect URI",
-    "oidcCaPemHint": "Only for an IdP signed by a private CA: paste that CA. Leave empty to use the CAs the system trusts.",
-    "oidcGroupsHint": "The role for each group name. Letter case is ignored; a member of several groups gets the highest role.",
     "oidcTestDescription": "Checks the identity provider's discovery document and signing keys. No one signs in."
   },
   "tokens": {
@@ -2676,7 +2631,6 @@
     "created": "Created",
     "empty": "No API tokens.",
     "createTitle": "Create an API token",
-    "createDescription": "The token makes requests for me, with my role. It is shown only once, so copy it right away.",
     "secretTitle": "Token {{name}} was created",
     "secretDescription": "Copy the token now. It cannot be shown again.",
     "secret": "Token",
@@ -4465,8 +4419,6 @@
     "folder": "Folder",
     "root": "Top level",
     "createTitle": "Create a folder",
-    "createIn": "In {{path}}",
-    "created": "Created folder {{path}}.",
     "badName": "Use 1–64 characters without “/” and without spaces at the ends.",
     "rename": "Rename",
     "renameTitle": "Rename {{name}}",
@@ -4565,12 +4517,8 @@
     "builtin": "built-in",
     "empty": "No roles.",
     "createTitle": "Create a role",
-    "editTitle": "Edit role {{name}}",
     "editNamed": "Edit {{name}}",
-    "badName": "Use a resource name that is not admin, operator, viewer or none.",
-    "noPrivileges": "Choose at least one privilege.",
     "kept": "Kept: {{privileges}} — not known to this version of the web interface.",
-    "saved": "Saved role {{name}}.",
     "deleteTitle": "Delete role {{name}}?",
     "deleteDescription": "A role that permissions use cannot be deleted.",
     "deleted": "Deleted role {{name}}.",
@@ -6633,13 +6581,11 @@
     },
     "users": {
       "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Permissions page.",
-      "empty": "Create users so people other than the administrator can sign in as operators or viewers.",
-      "name": "The name used to sign in (for example kim). It cannot change later."
+      "empty": "Create users so people other than the administrator can sign in as operators or viewers."
     },
     "tokens": {
       "intro": "Keys that scripts and tools such as Terraform or Prometheus use instead of a password. A token has all of its creator's rights (global role plus folder and VM permissions), narrowed to its scope if you set one. Deleting it stops whatever uses it at once.",
-      "empty": "Create an API token so scripts and other tools can manage this cluster. It is shown only once, when created.",
-      "name": "A name that says where the token is used (for example terraform, prometheus)."
+      "empty": "Create an API token so scripts and other tools can manage this cluster. It is shown only once, when created."
     },
     "account": {
       "intro": "Set up two-factor sign-in: one more check after your password. Use a code from an authenticator app on your phone or a passkey (fingerprint, security key), and save the recovery codes in case you lose both."
@@ -6670,15 +6616,6 @@
     "realms": {
       "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC — Keycloak, Azure AD, Google and others). Users become <name>@<realm>, and their role is set from their groups at every sign-in.",
       "empty": "Without a realm, only the local users made here can sign in. Create one to let people sign in with company accounts.",
-      "kind": "LDAP: an in-house directory such as Active Directory or OpenLDAP. OIDC: a sign-in service such as Keycloak, Azure AD or Google (the browser goes there to sign in).",
-      "name": "The name after the user name (for example corp → kim@corp). local is reserved, and it cannot change later.",
-      "clientId": "The client ID you get when you register this cluster as an app in the IdP.",
-      "usernameClaim": "The token field used as the sign-in name. Usually preferred_username or email.",
-      "baseDn": "Where in the directory to start looking for users (for example dc=example,dc=com).",
-      "bindPassword": "The password of the service account above. It is not shown again after saving.",
-      "groupAttr": "The user attribute that lists their groups. Usually memberOf.",
-      "timeout": "If the directory or IdP does not answer in this time, the sign-in fails. 1–30 s.",
-      "defaultRole": "The role for users who match no group. None means they cannot sign in (recommended).",
       "testUser": "The sign-in name of a directory user to test with (without the realm).",
       "testPassword": "That user's password. Used only for the test, never saved.",
       "create": "Create a sign-in realm"
@@ -6694,9 +6631,7 @@
     },
     "roles": {
       "intro": "A role is a set of things someone can do (a privilege list). Besides the built-in roles (administrator, operator, viewer), make roles such as \"backups only\" and give them on the Permissions page.",
-      "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\".",
-      "name": "The name you pick on the Permissions page (for example backup-operator). admin, operator, viewer and none are reserved.",
-      "description": "A short note on what the role is for. It shows in the list."
+      "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\"."
     },
     "groups": {
       "intro": "A group is a set of people you give permissions to at once. Add local users directly, or link a company directory group (LDAP, OIDC) so its members join when they sign in.",
@@ -6715,8 +6650,7 @@
     "folders": {
       "name": "The folder name (for example prod, team-a). Up to 64 characters, without '/'.",
       "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and, for VM folders, counts toward the quota.",
-      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota.",
-      "kind": "A workspace holds VMs, networks and storage pools together, so one permission covers a whole team. A single-kind folder holds only that kind."
+      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
     },
     "aboutPageOf": "About {{name}}",
     "ransomware": {

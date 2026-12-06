@@ -2538,7 +2538,6 @@
     "empty": "사용자가 없습니다.",
     "roleHint": "관리자: 사용자·설정까지 모두 바꿈. 운영자: VM과 볼륨을 바꿈. 조회자: 보기만 함. 운영자·조회자는 사용자 계정을 볼 수 없습니다.",
     "createTitle": "사용자 만들기",
-    "created": "사용자 {{name}}을(를) 만들었습니다.",
     "changeRole": "역할 바꾸기",
     "roleTitle": "{{name}}의 역할 바꾸기",
     "roleChanged": "{{name}}의 역할을 {{role}}(으)로 바꿨습니다.",
@@ -2569,40 +2568,14 @@
     "adminOnly": "인증 영역은 관리자만 관리할 수 있습니다.",
     "empty": "영역이 없습니다. 로컬 사용자만 로그인합니다.",
     "display": "표시 이름",
-    "displayHint": "로그인 화면에 보입니다. 비우면 이름이 보입니다.",
     "kind": "종류",
     "kinds": {
       "ldap": "LDAP",
       "oidc": "OIDC"
     },
     "url": "URL",
-    "urlHint": "디렉터리 서버 주소입니다. ldap://는 연결 뒤 암호화(StartTLS), ldaps://는 처음부터 암호화합니다(예: ldaps://dc1.example.com).",
-    "baseDn": "기준 DN",
-    "bindDn": "바인드 DN",
-    "bindDnHint": "사용자를 찾을 때 쓸 서비스 계정입니다(예: cn=orbivisor,ou=svc,dc=example,dc=com). 비우면 익명으로 찾습니다.",
-    "bindPassword": "바인드 비밀번호",
-    "bindPasswordSaved": "저장된 비밀번호가 있습니다. 비워 두면 그대로 둡니다.",
-    "clearBindPassword": "저장된 비밀번호 지우기",
-    "userFilter": "사용자 필터",
-    "userFilterHint": "로그인 이름으로 사용자를 찾는 조건입니다. {username}이 입력한 이름으로 바뀝니다(예: (sAMAccountName={username})).",
-    "groupAttr": "그룹 속성",
-    "caPem": "CA 인증서(PEM)",
-    "caPemHint": "사설 CA로 서명된 디렉터리 서버일 때만 그 CA를 붙여 넣습니다. 비우면 시스템이 믿는 CA를 씁니다.",
-    "timeout": "시간 제한(초)",
-    "groups": "그룹별 역할",
-    "groupsHint": "디렉터리 그룹마다 줄 역할입니다. 그룹 DN은 대소문자를 가리지 않고, 여러 그룹이면 가장 높은 역할을 받습니다.",
-    "groupN": "그룹 {{n}}",
-    "groupRoleN": "그룹 {{n}}의 역할",
-    "removeGroupN": "그룹 {{n}} 빼기",
-    "addGroup": "그룹 더하기",
-    "defaultRole": "기본 역할",
-    "noDefaultRole": "없음(로그인 거절)",
     "createTitle": "LDAP 영역 만들기",
-    "editTitle": "영역 {{name}} 고치기",
-    "formDescription": "역할은 사용자가 로그인할 때마다 매핑으로 다시 정해집니다.",
     "editNamed": "{{name}} 고치기",
-    "created": "영역 {{name}}을(를) 만들었습니다.",
-    "saved": "영역 {{name}}을(를) 저장했습니다.",
     "deleted": "영역 {{name}}을(를) 삭제했습니다.",
     "deleteTitle": "영역 {{name}}을(를) 삭제할까요?",
     "deleteDescription": "이 영역의 사용자는 더 로그인할 수 없고, 세션과 API 토큰도 멈춥니다. 사용자는 남으며 같은 이름의 영역을 다시 만들면 다시 로그인할 수 있습니다.",
@@ -2645,24 +2618,6 @@
       "scopes": "openid를 넣으세요.",
       "clientSecretAgain": "issuer·클라이언트 ID·CA 인증서를 바꿨으니 클라이언트 비밀을 다시 넣으세요."
     },
-    "createOidcTitle": "OIDC 영역 만들기",
-    "issuer": "Issuer",
-    "issuerHint": "IdP 주소입니다. IdP 설정에 나오는 issuer를 끝의 /까지 그대로 넣으세요(예: https://sso.example.com/realms/corp).",
-    "clientId": "클라이언트 ID",
-    "clientSecret": "클라이언트 비밀",
-    "clientSecretHint": "공개 클라이언트(PKCE만)면 비워 두세요.",
-    "clientSecretSaved": "저장된 비밀이 있습니다. 비워 두면 그대로 둡니다.",
-    "clearClientSecret": "저장된 비밀 지우기(공개 클라이언트)",
-    "scopes": "Scope",
-    "scopesHint": "로그인 때 IdP에 요청할 정보입니다. 공백으로 나누고 openid가 꼭 있어야 합니다(예: openid profile email).",
-    "usernameClaim": "사용자 이름 클레임",
-    "groupsClaim": "그룹 클레임",
-    "groupsClaimHint": "사용자의 그룹 목록을 담은 토큰 항목입니다(보통 groups). 그룹별 역할을 여기 값과 맞춥니다.",
-    "redirectUri": "리디렉트 URI",
-    "redirectUriHint": "이 주소를 IdP에 등록하세요. 로그인에 쓰는 노드 주소마다 따로 등록해야 합니다. 리버스 프록시 뒤라면 프록시가 Host로 넘기는 주소를 등록하세요.",
-    "copyRedirectUri": "리디렉트 URI 복사",
-    "oidcCaPemHint": "사설 CA로 서명된 IdP일 때만 그 CA를 붙여 넣습니다. 비우면 시스템이 믿는 CA를 씁니다.",
-    "oidcGroupsHint": "그룹 이름마다 줄 역할입니다. 대소문자를 가리지 않고, 여러 그룹이면 가장 높은 역할을 받습니다.",
     "oidcTestDescription": "IdP의 discovery 문서와 서명 키를 확인합니다. 아무도 로그인하지 않습니다."
   },
   "tokens": {
@@ -2676,7 +2631,6 @@
     "created": "만든 시각",
     "empty": "API 토큰이 없습니다.",
     "createTitle": "API 토큰 만들기",
-    "createDescription": "토큰은 내 역할로 나 대신 요청합니다. 만든 뒤 한 번만 보이니 바로 복사하세요.",
     "secretTitle": "토큰 {{name}}을(를) 만들었습니다",
     "secretDescription": "지금 토큰을 복사하세요. 다시 볼 수 없습니다.",
     "secret": "토큰",
@@ -4465,8 +4419,6 @@
     "folder": "폴더",
     "root": "맨 위",
     "createTitle": "폴더 만들기",
-    "createIn": "{{path}} 안에",
-    "created": "폴더 {{path}}을(를) 만들었습니다.",
     "badName": "“/” 없이, 앞뒤 공백 없이 1~64자로 쓰세요.",
     "rename": "이름 바꾸기",
     "renameTitle": "{{name}} 이름 바꾸기",
@@ -4565,12 +4517,8 @@
     "builtin": "내장",
     "empty": "역할이 없습니다.",
     "createTitle": "역할 만들기",
-    "editTitle": "역할 {{name}} 고치기",
     "editNamed": "{{name}} 고치기",
-    "badName": "admin·operator·viewer·none이 아닌 리소스 이름을 쓰세요.",
-    "noPrivileges": "권한을 하나 이상 고르세요.",
     "kept": "그대로 둠: {{privileges}} — 이 버전의 웹 화면이 모르는 권한입니다.",
-    "saved": "역할 {{name}}을(를) 저장했습니다.",
     "deleteTitle": "역할 {{name}}을(를) 지울까요?",
     "deleteDescription": "권한이 쓰는 역할은 지울 수 없습니다.",
     "deleted": "역할 {{name}}을(를) 지웠습니다.",
@@ -6633,13 +6581,11 @@
     },
     "users": {
       "intro": "이 클러스터에 로그인할 수 있는 사용자입니다(로컬 사용자와, 회사 계정으로 한 번 이상 로그인한 사용자). 전역 역할로 클러스터 전체에서 할 수 있는 일을 정하고, 폴더·VM마다 더 줄 권한은 권한 화면에서 정합니다.",
-      "empty": "사용자를 만들면 관리자 말고도 운영자·조회자로 로그인할 수 있습니다.",
-      "name": "로그인할 때 쓸 이름입니다(예: kim). 만든 뒤에는 바꿀 수 없습니다."
+      "empty": "사용자를 만들면 관리자 말고도 운영자·조회자로 로그인할 수 있습니다."
     },
     "tokens": {
       "intro": "스크립트·Terraform·Prometheus 같은 도구가 비밀번호 대신 쓰는 열쇠입니다. 토큰은 만든 사람이 가진 권한(전역 역할 + 폴더·VM 권한)을 그대로 쓰고, 범위를 정하면 그 안으로만 줄어듭니다. 지우면 그 토큰을 쓰는 곳은 곧바로 멈춥니다.",
-      "empty": "API 토큰을 만들면 스크립트나 다른 도구가 이 클러스터를 다룰 수 있습니다. 만들 때 한 번만 보입니다.",
-      "name": "어디에 쓰는 토큰인지 알 수 있는 이름입니다(예: terraform, prometheus)."
+      "empty": "API 토큰을 만들면 스크립트나 다른 도구가 이 클러스터를 다룰 수 있습니다. 만들 때 한 번만 보입니다."
     },
     "account": {
       "intro": "비밀번호 다음에 한 번 더 확인하는 2단계 인증을 설정합니다. 휴대폰 인증 앱 코드나 패스키(지문·보안 키)를 쓰고, 둘 다 잃었을 때를 위해 복구 코드를 저장해 두세요."
@@ -6670,15 +6616,6 @@
     "realms": {
       "intro": "회사 계정(Active Directory·LDAP)이나 로그인 서비스(OIDC — Keycloak·Azure AD·Google 등)로 이 클러스터에 로그인하게 합니다. 사용자는 <이름>@<영역>이 되고, 역할은 로그인할 때마다 그 사람의 그룹으로 정해집니다.",
       "empty": "영역이 없으면 이 화면에서 만든 로컬 사용자만 로그인합니다. 회사 계정으로 로그인하게 하려면 영역을 만드세요.",
-      "kind": "LDAP: Active Directory·OpenLDAP 같은 사내 디렉터리. OIDC: Keycloak·Azure AD·Google 같은 로그인 서비스(브라우저로 넘겨 로그인).",
-      "name": "사용자 이름 뒤에 붙는 이름입니다(예: corp → kim@corp). local은 쓸 수 없고 만든 뒤에는 바꿀 수 없습니다.",
-      "clientId": "IdP에 이 클러스터를 앱으로 등록하면 받는 클라이언트 ID입니다.",
-      "usernameClaim": "로그인 이름으로 쓸 토큰 항목입니다. 보통 preferred_username 이나 email.",
-      "baseDn": "사용자를 찾기 시작할 디렉터리 위치입니다(예: dc=example,dc=com).",
-      "bindPassword": "위 서비스 계정의 비밀번호입니다. 저장한 뒤 다시 보이지 않습니다.",
-      "groupAttr": "사용자 항목에서 속한 그룹을 담은 속성입니다. 보통 memberOf.",
-      "timeout": "디렉터리·IdP가 이 시간 안에 답하지 않으면 로그인을 실패로 봅니다. 1~30초.",
-      "defaultRole": "어느 그룹에도 맞지 않는 사용자가 받을 역할입니다. '없음'이면 그 사용자는 로그인할 수 없습니다(권장).",
       "testUser": "시험할 디렉터리 사용자의 로그인 이름입니다(영역 이름 없이).",
       "testPassword": "그 사용자의 비밀번호입니다. 시험에만 쓰고 저장하지 않습니다.",
       "create": "인증 영역 만들기"
@@ -6694,9 +6631,7 @@
     },
     "roles": {
       "intro": "역할은 할 수 있는 일(권한 목록)의 묶음입니다. 내장 역할(관리자·운영자·조회자) 말고 '백업만 하는 사람' 같은 역할을 만들어 권한 화면에서 줍니다.",
-      "empty": "역할을 만들면 '스냅샷만 찍는 사람'처럼 꼭 필요한 일만 맡길 수 있습니다.",
-      "name": "권한 화면에서 고를 이름입니다(예: backup-operator). admin·operator·viewer·none은 쓸 수 없습니다.",
-      "description": "이 역할이 무엇을 위한 것인지 짧게 적습니다. 목록에 보입니다."
+      "empty": "역할을 만들면 '스냅샷만 찍는 사람'처럼 꼭 필요한 일만 맡길 수 있습니다."
     },
     "groups": {
       "intro": "그룹은 권한을 한 번에 줄 사람들의 묶음입니다. 로컬 사용자를 직접 넣거나, 회사 디렉터리 그룹(LDAP·OIDC)을 연결하면 그 멤버가 로그인할 때 들어옵니다.",
@@ -6715,8 +6650,7 @@
     "folders": {
       "name": "폴더 이름입니다(예: prod, team-a). '/' 없이 64자까지 씁니다.",
       "folder": "새로 만들 것을 넣을 폴더입니다. 폴더에 '안까지 적용'으로 준 권한을 받고, VM 폴더라면 그 할당량에 셉니다.",
-      "destination": "옮길 폴더입니다. 옮기면 새 폴더에 '안까지 적용'으로 준 권한과, VM 폴더라면 그 할당량을 따릅니다.",
-      "kind": "공간은 VM·네트워크·스토리지 풀을 함께 담아 권한 한 번으로 팀 전체에 닿습니다. 한 종류 폴더는 그 종류만 담습니다."
+      "destination": "옮길 폴더입니다. 옮기면 새 폴더에 '안까지 적용'으로 준 권한과, VM 폴더라면 그 할당량을 따릅니다."
     },
     "aboutPageOf": "{{name}} 화면은?",
     "ransomware": {

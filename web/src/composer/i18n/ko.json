@@ -126,9 +126,7 @@
       "open": "열기",
       "another": "하나 더",
       "list": "목록으로",
-      "created": "{{name}}을(를) 만들었습니다.",
-      "saving": "저장하는 중…",
-      "saved": "{{name}}을(를) 저장했습니다."
+      "created": "{{name}}을(를) 만들었습니다."
     },
     "head": {
       "listView": "목록으로 보기",

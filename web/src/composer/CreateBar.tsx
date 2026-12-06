@@ -14,7 +14,6 @@ export function CreateBar({
   busy = false,
   extra,
   label,
-  busyLabel,
   fixed = false,
   className,
 }: {
@@ -28,8 +27,6 @@ export function CreateBar({
   extra?: ReactNode;
   /** 단추 글(기본 "만들기") */
   label?: string;
-  /** 일하는 동안 단추 글(기본 "만드는 중…") */
-  busyLabel?: string;
   /** 아래 고정 띠(단추가 늘어나지 않음) */
   fixed?: boolean;
   className?: string;
@@ -45,7 +42,7 @@ export function CreateBar({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">{extra}</div>
         <Button type="button" className={cn(!fixed && "flex-1")} disabled={busy} onClick={onCreate}>
-          {busy ? (busyLabel ?? t("composer.create.creating")) : (label ?? t("common.create"))}
+          {busy ? t("composer.create.creating") : (label ?? t("common.create"))}
         </Button>
       </div>
       {blocked && (

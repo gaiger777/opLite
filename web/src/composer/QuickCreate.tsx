@@ -38,8 +38,8 @@ export interface QuickCreateProps<V extends object> {
   /** 펼친 채로 시작(`?create=1`) */
   defaultOpen?: boolean;
   /**
-   * 펼침을 부르는 쪽이 쥘 때(목록 머리의 만들기 단추가 표 위 카드를 펼침): 접히면 아무것도 그리지 않고(값은 남음) 접기는
-   * `onOpenChange(false)` — 초점은 부르는 쪽 단추로.
+   * 바깥이 펼침을 쥔다(목록 머리의 "만들기" 단추·동작 단추에 붙은 팝오버). 주면 접힌 카드는 아무것도 그리지 않고(값은 남음),
+   * 펼쳐질 때 첫 칸에 초점, 접기·Esc는 `onOpenChange(false)` — 초점은 바깥이 연 단추로 돌린다.
    */
   open?: boolean;
   onOpenChange?(open: boolean): void;
@@ -59,19 +59,14 @@ export function QuickCreate<V extends object>({
   onCreate,
   onMore,
   defaultOpen = false,
-  open: openProp,
+  open: held,
   onOpenChange,
   className,
 }: QuickCreateProps<V>) {
   const { t } = useTranslation();
   const titleId = useId();
   const [own, setOwn] = useState(defaultOpen);
-  const controlled = openProp !== undefined;
-  const open = openProp ?? own;
-  const setOpen = (next: boolean) => {
-    setOwn(next);
-    onOpenChange?.(next);
-  };
+  const open = held ?? own;
   const [values, setValues] = useState<V>(initial);
   const [shownChip, setShownChip] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,21 +82,25 @@ export function QuickCreate<V extends object>({
   };
   const focusFirst = () =>
     setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
-  // 부르는 쪽이 펼치면 첫 칸으로
-  useEffect(() => {
-    if (controlled && open) {
-      focusFirst();
-    }
-  }, [controlled, open]);
   const expand = () => {
-    setOpen(true);
+    setOwn(true);
     focusFirst();
   };
   const collapse = () => {
-    setOpen(false);
     setError(null);
+    if (held !== undefined) {
+      onOpenChange?.(false);
+      return;
+    }
+    setOwn(false);
     setTimeout(() => opener.current?.focus());
   };
+  // 바깥이 펼치면 첫 칸으로
+  useEffect(() => {
+    if (held) {
+      setTimeout(() => form.current?.querySelector<HTMLElement>(FIRST_INPUT)?.focus());
+    }
+  }, [held]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -139,10 +138,10 @@ export function QuickCreate<V extends object>({
       {said}
     </p>
   );
-  if (!open && controlled) {
-    return announcer;
-  }
   if (!open) {
+    if (held !== undefined) {
+      return announcer;
+    }
     return (
       <>
         <Button ref={opener} className={className} onClick={expand}>

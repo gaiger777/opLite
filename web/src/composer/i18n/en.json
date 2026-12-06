@@ -126,9 +126,7 @@
       "open": "Open it",
       "another": "Create another",
       "list": "Back to the list",
-      "created": "Created {{name}}.",
-      "saving": "Saving…",
-      "saved": "Saved {{name}}."
+      "created": "Created {{name}}."
     },
     "head": {
       "listView": "View as a list",

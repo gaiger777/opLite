@@ -200,17 +200,24 @@ it("creates a workspace and a folder of a chosen kind inside it", async () => {
   const user = userEvent.setup();
   open(`/inventory?folder=${TEAM_A}`);
   await user.click(await screen.findByRole("button", { name: "New folder" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a folder" });
-  expect(within(dialog).getByLabelText("Type")).toHaveValue("workspace");
-  await user.selectOptions(within(dialog).getByLabelText("Type"), "network");
-  await user.type(within(dialog).getByLabelText("Name"), "lan");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  // 단추에 붙은 빠른 카드: 부모는 지금 자리(자동 칩), 종류는 칩 뒤에
+  const card = await screen.findByRole("form", { name: "Create a folder" });
+  expect(
+    within(card).getByRole("button", { name: /^In: .* \(auto: Where you are now\)$/ }),
+  ).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /^Type: Workspace .*\(auto/ }));
+  expect(within(card).getByLabelText("Type")).toHaveValue("workspace");
+  await user.selectOptions(within(card).getByLabelText("Type"), "network");
+  await user.type(within(card).getByLabelText("Name"), "lan{Enter}");
   await waitFor(() => expect(created).toEqual([{ name: "lan", kind: "network", parent: TEAM_A }]));
+  // 하나 더: 카드는 열린 채 비워진다
+  expect(within(card).getByLabelText("Name")).toHaveValue("");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Create a folder" })).toBeNull());
   await user.click(screen.getByRole("button", { name: "New workspace" }));
-  const space = await screen.findByRole("dialog", { name: "Create a workspace" });
-  expect(within(space).queryByLabelText("Type")).not.toBeInTheDocument();
-  await user.type(within(space).getByLabelText("Name"), "team-b");
-  await user.click(within(space).getByRole("button", { name: "Create" }));
+  const space = await screen.findByRole("form", { name: "Create a workspace" });
+  expect(within(space).queryByRole("button", { name: /^Type/ })).not.toBeInTheDocument();
+  await user.type(within(space).getByLabelText("Name"), "team-b{Enter}");
   await waitFor(() => expect(created).toContainEqual({ name: "team-b", kind: "workspace" }));
 });
 

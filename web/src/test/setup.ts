@@ -58,6 +58,8 @@ import composerEn from "@/composer/i18n/en.json";
 import composerKo from "@/composer/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
+import accessCreateEn from "@/accounts/create/i18n/en.json";
+import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
 
@@ -95,6 +97,11 @@ for (const [en, ko] of [
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);
+}
+// 흐름 만들기 문구(맨 위 `create` — 흐름 묶음끼리 깊게 합친다, 만들기 개편 설계 §12)
+for (const [en, ko] of [[accessCreateEn, accessCreateKo]] as const) {
+  i18n.addResourceBundle("en", "translation", en, true, false);
+  i18n.addResourceBundle("ko", "translation", ko, true, false);
 }
 
 // uPlot은 캔버스를 쓰므로 jsdom에서 그리지 않는다. 차트는 받은 선 이름만 보이는 가짜다(설계 §13).

@@ -50,6 +50,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
+import accessCreateEn from "@/accounts/create/i18n/en.json";
+import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
 
@@ -117,6 +119,14 @@ it("has the same keys in every language", () => {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);
     expect(Object.keys(en)).not.toContain(top);
+  }
+  // 흐름 만들기 문구(만들기 개편 설계 §12 — 맨 위 `create`, 기본 묶음의 `create.*`(머리 "+" 메뉴)와 깊게 합친다): 계정·접근(CX-5)
+  for (const [one, two] of [[accessCreateEn, accessCreateKo]] as const) {
+    expect(keys(two).sort()).toEqual(keys(one).sort());
+    expect(Object.keys(one)).toEqual(["create"]);
+    for (const kind of Object.keys(one.create)) {
+      expect(Object.keys(en.create)).not.toContain(kind);
+    }
   }
 });
 

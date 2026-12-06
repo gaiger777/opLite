@@ -335,6 +335,21 @@ describe("create", () => {
     expect(screen.getByRole("button", { name: /^Cannot create yet/ })).toBeInTheDocument();
   });
 
+  it("keeps an empty required panel's problems for after Create is pressed", async () => {
+    const u = user();
+    open();
+    await screen.findByText("New pool");
+    // 처음에는 "필수"일 뿐 — 빨갛지 않다
+    expect(panel("Name")).not.toHaveAttribute("data-level");
+    expect(within(panel("Name")).queryByText("Blocked")).toBeNull();
+    await create(u);
+    await screen.findByRole("dialog", { name: "Name" });
+    expect(panel("Name")).toHaveAttribute("data-level", "error");
+    expect(
+      within(panel("Name")).getByText("Blocked", { selector: ".cx-state" }),
+    ).toBeInTheDocument();
+  });
+
   it("creates with ⌘Enter, sends the request as is, and opens what it made", async () => {
     const u = user();
     const { submit, router } = open();
@@ -482,7 +497,7 @@ describe("accessibility", () => {
   });
 });
 
-describe("presets, editing and add tiles", () => {
+describe("presets and add tiles", () => {
   it("fills values from a head preset (undoable) and never creates by itself", async () => {
     const u = user();
     const s = spec();
@@ -500,20 +515,6 @@ describe("presets, editing and add tiles", () => {
     expect(s.submit).not.toHaveBeenCalled();
     await u.click(screen.getByRole("button", { name: "Undo" }));
     expect(screen.getByRole("button", { name: "Name: Choose…" })).toBeInTheDocument();
-  });
-
-  it("saves in edit mode and closes without the after-create choice", async () => {
-    const u = user();
-    const s = spec();
-    s.spec.edit = true;
-    s.spec.initial = () => ({ kind: "nfs", name: "old", nodes: [], size: "32" });
-    const onClose = vi.fn();
-    renderPage(<Composer spec={s.spec} ctx={ctx} as="sheet" onClose={onClose} />);
-    await screen.findByRole("dialog", { name: "New pool" });
-    expect(screen.queryByRole("combobox", { name: "After creating" })).toBeNull();
-    await u.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(s.submit).toHaveBeenCalledTimes(1);
   });
 
   it("draws an add panel as a dashed tile that opens its picker", async () => {
@@ -543,5 +544,31 @@ describe("presets, editing and add tiles", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add a size" });
     await u.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("edit", () => {
+  it("saves with the same request and closes, without the after-create choice", async () => {
+    const u = user();
+    const s = spec();
+    const onClose = vi.fn();
+    renderPage(
+      <Composer
+        spec={{ ...s.spec, initial: () => ({ kind: "nfs", name: "p1", nodes: [], size: "8" }) }}
+        ctx={ctx}
+        as="sheet"
+        edit
+        onClose={onClose}
+      />,
+      { path: "/pools" },
+    );
+    await screen.findByText("New pool");
+    expect(screen.queryByRole("combobox", { name: /After creating/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(s.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "nfs", name: "p1", size_gib: 8 }),
+    );
   });
 });

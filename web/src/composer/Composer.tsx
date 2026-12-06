@@ -47,6 +47,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   as = "page",
   onClose,
   listHref,
+  edit = false,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -55,6 +56,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   onClose?(): void;
   /** 만든 뒤 "목록으로"(화면 그릇) */
   listHref?: string;
+  /** 고치기(설계 §4.8): 단추는 "저장", "만든 뒤" 고르기 없음, 저장하면 닫음(목록으로) */
+  edit?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -99,6 +102,13 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const all = [...browser, ...fromServer];
   const filled = (p: PanelSpec<V, W>) => p.filled?.(v) ?? p.summary(v, ctx) !== "";
   const left = panels.filter((p) => p.required && !filled(p)).length;
+  // 아직 안 채운 필수 패널의 문제는 만들기를 누르기 전까지 감춘다(상태는 "필수" — 빈 폼이 처음부터 빨갛지 않게)
+  const shown = attempted
+    ? all
+    : all.filter((x) => {
+        const p = panels.find((p) => p.id === x.at);
+        return !(p?.required && !filled(p));
+      });
 
   const apply = (id: string, next: V) => {
     setHist((h) => record(h, next));
@@ -117,6 +127,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       select(null);
     },
     close: () => select(null),
+    tried: attempted,
   });
 
   function back() {
@@ -152,13 +163,12 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       if (controller.signal.aborted) {
         return;
       }
-      announce(
-        t(spec.edit ? "composer.create.saved" : "composer.create.created", { name: made.name }),
-      );
-      if (spec.edit) {
-        if (onClose) {
-          onClose();
-        } else if (listHref) {
+      if (!edit) {
+        announce(t("composer.create.created", { name: made.name }));
+      }
+      if (edit) {
+        onClose?.();
+        if (!onClose && listHref) {
           void navigate(listHref);
         }
       } else if (after === "another") {
@@ -202,7 +212,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const blocked = attempted ? blocking(all) : null;
   /** 패널의 공통 속성(제목·문제·상태 칩·빛남) */
   const panelOf = (p: PanelSpec<V, W>) => {
-    const own = all.filter((x) => x.at === p.id);
+    const own = shown.filter((x) => x.at === p.id);
     const why = p.auto?.(v, ctx) ?? null;
     return {
       label: p.title,
@@ -318,10 +328,9 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       blocked={blocked && text(blocked)}
       onBlocked={() => blocked && goTo(blocked)}
       onCreate={tryCreate}
-      label={spec.edit ? t("common.save") : undefined}
-      busyLabel={spec.edit ? t("composer.create.saving") : undefined}
+      label={edit ? t("common.save") : undefined}
       extra={
-        !spec.edit && (
+        !edit && (
           <label className="flex items-center gap-2 text-sm">
             {t("composer.create.after")}
             <NativeSelect
@@ -403,7 +412,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           <Rail
             sentence={spec.sentence(v, ctx)}
             left={left}
-            problems={all}
+            problems={shown}
             text={text}
             onProblem={goTo}
             server={check ? server : undefined}

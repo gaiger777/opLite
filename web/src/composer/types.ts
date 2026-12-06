@@ -23,6 +23,8 @@ export interface PickerProps<V, W> {
   /** 값을 바꾸고 창을 닫는다(목록·카드에서 하나 고름, 작은 폼 적용). */
   choose(next: V): void;
   close(): void;
+  /** 만들기를 눌렀는지 — 전에는 빈 칸의 오류를 감춰도 된다 */
+  tried?: boolean;
 }
 
 /** 캔버스 격자 자리(1부터) */
@@ -102,6 +104,4 @@ export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   /** CLI가 있는 흐름만 */
   cli?(req: Req): string;
   presets?: Preset<V, W>[];
-  /** 고치기(설계 §4.8): 단추가 "저장", "만든 뒤" 고르기 없이 저장하면 닫는다(서랍)·목록으로(화면) */
-  edit?: boolean;
 }

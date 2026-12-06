@@ -255,14 +255,14 @@ it("creates a network after checking its fields", async () => {
   await fillPanel(user, "Name", { Name: "user" });
   await fillPanel(user, "Bridge", { Bridge: "", "VLAN tag (optional)": "0x10" });
   expect(within(panelOf("Name")).getByText("The name user is reserved for NAT.")).toBeVisible();
+  // 만들기는 첫 문제의 칸으로 간다(빈 필수 칸의 문제는 만들기를 누른 뒤에 보인다)
+  await create(user);
+  const nameDialog = await screen.findByRole("dialog", { name: "Name" });
+  expect(within(nameDialog).getByLabelText("Name")).toHaveFocus();
   expect(
     within(panelOf("Bridge")).getByText("Use 1–15 characters without /, : or spaces."),
   ).toBeVisible();
   expect(within(panelOf("Bridge")).getByText("Use a number from 1 to 4094.")).toBeVisible();
-  // 만들기는 첫 문제의 칸으로 간다
-  await create(user);
-  const nameDialog = await screen.findByRole("dialog", { name: "Name" });
-  expect(within(nameDialog).getByLabelText("Name")).toHaveFocus();
   expect(body).toBeUndefined();
 
   await fillIn(user, "Name", "lan", nameDialog);

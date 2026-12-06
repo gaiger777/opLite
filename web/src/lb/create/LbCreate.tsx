@@ -295,7 +295,6 @@ export function lbSpec(
     id: "load-balancer",
     title: () => (lb ? t("lb.editTitle", { name: lb.name }) : t("lb.createTitle")),
     initial: start,
-    edit,
     cols: 2,
     panels: [
       {
@@ -954,5 +953,5 @@ export function LbCreate({
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} />;
+  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} edit={lb !== null} />;
 }

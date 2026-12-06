@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus } from "lucide-react";
-import { useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -12,9 +12,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { CopyButton } from "@/components/CopyButton";
-import { Field } from "@/components/Field";
 import { focusBack } from "@/components/focusBack";
-import { FormDialog } from "@/components/FormDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -30,8 +28,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useCreateParam } from "@/lib/createParam";
 import { uuidTime } from "@/lib/format";
-import { validName } from "@/vms/form";
+
+// 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
+const QuickToken = lazy(() => import("@/accounts/create/load").then((m) => m.quickToken()));
 
 type Token = components["schemas"]["TokenView"];
 type CreatedToken = components["schemas"]["CreatedToken"];
@@ -53,7 +54,14 @@ export function TokensPage() {
   // 남의 토큰을 다루는 것은 관리자뿐이다(서버의 may_manage와 같은 규칙).
   const admin = perms.can("write", "api-token");
   const users = useUsers(admin);
+  // 빠른 카드: 한 번 펼치면 남겨 둔다(접어도 값이 남게)
   const [creating, setCreating] = useState(false);
+  const [card, setCard] = useState(false);
+  const create = () => {
+    setCard(true);
+    setCreating(true);
+  };
+  useCreateParam(create, true);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [deleting, setDeleting] = useState<Token | null>(null);
   // 만들기·비밀값 대화상자를 닫으면 "만들기" 버튼으로 돌아간다.
@@ -151,12 +159,30 @@ export function TokensPage() {
         help="tokens"
         intro={t("help.tokens.intro")}
         actions={
-          <Button ref={opener} onClick={() => setCreating(true)}>
+          <Button ref={opener} aria-expanded={creating} onClick={create}>
             <Plus />
             {t("tokens.createTitle")}
           </Button>
         }
       />
+      {card && (
+        <Suspense fallback={null}>
+          <QuickToken
+            open={creating}
+            onOpenChange={(o) => {
+              setCreating(o);
+              if (!o) {
+                setTimeout(() => opener.current?.focus());
+              }
+            }}
+            taken={(tokens.data ?? []).filter((x) => x.user === me.user).map((x) => x.name)}
+            onCreated={(token) => {
+              setCreated(token);
+              void changed();
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="tokens"
         labelledBy="tokens-title"
@@ -177,7 +203,7 @@ export function TokensPage() {
             description={t("help.tokens.empty")}
             help="tokens.page"
             action={
-              <Button onClick={() => setCreating(true)}>
+              <Button onClick={create}>
                 <Plus />
                 {t("tokens.createTitle")}
               </Button>
@@ -185,16 +211,6 @@ export function TokensPage() {
           />
         }
       />
-      {creating && (
-        <CreateTokenDialog
-          returnFocus={opener}
-          onClose={() => setCreating(false)}
-          onCreated={(token) => {
-            setCreated(token);
-            void changed();
-          }}
-        />
-      )}
       {created && (
         <SecretDialog created={created} returnFocus={opener} onClose={() => setCreated(null)} />
       )}
@@ -220,52 +236,6 @@ export function fenceText(token: Token): string {
   return Object.entries(token.scope?.fence ?? {})
     .map(([k, v]) => `${k}=${v}`)
     .join(", ");
-}
-
-function CreateTokenDialog({
-  returnFocus,
-  onClose,
-  onCreated,
-}: {
-  returnFocus: RefObject<HTMLElement | null>;
-  onClose(): void;
-  onCreated(token: CreatedToken): void;
-}) {
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | undefined>();
-
-  async function submit() {
-    const invalid = validName(name) ? undefined : "forms.name";
-    setError(invalid);
-    if (invalid) {
-      return false;
-    }
-    onCreated(await call(api.POST("/tokens", { body: { name } })));
-  }
-
-  return (
-    <FormDialog
-      title={t("tokens.createTitle")}
-      description={t("tokens.createDescription")}
-      submitLabel={t("common.create")}
-      returnFocus={returnFocus}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field id="token-name" label={t("common.name")} error={error} help={t("help.tokens.name")}>
-        {(a11y) => (
-          <Input
-            id="token-name"
-            autoComplete="off"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-    </FormDialog>
-  );
 }
 
 /** 만든 토큰의 비밀값. 서버는 다시 보여 주지 않으므로 "완료"로만 닫는다. */
