@@ -83,8 +83,10 @@ impl FlowAgent {
                 .spawn(move || read_loop(&socket, &tx, &stop, &overflow))
                 .ok()?
         };
-        let mut collector = Collector::default();
-        collector.aggregator = node.aggregator.clone();
+        let collector = Collector {
+            aggregator: node.aggregator.clone(),
+            ..Collector::default()
+        };
         node.set_collecting(true);
         let (shutdown, shutdown_rx) = oneshot::channel();
         let source = OvnLogSource::new(&config.flows.ovn_log);
@@ -181,6 +183,7 @@ struct Ovn {
     host: Arc<OvnHost>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     cluster: Arc<Cluster>,
     tag: String,
