@@ -13,7 +13,7 @@ import { DEFAULT_HA } from "@/vms/ha";
 
 /** CLI 플래그가 없는 칸(주석 줄 `vmBuilder.cli.what.<칸>`) */
 export type Missing =
-  "diskBus" | "nicModel" | "mac" | "numa" | "schedule" | "folder" | "templateSg";
+  "diskBus" | "nicModel" | "guestOs" | "mac" | "numa" | "schedule" | "folder" | "templateSg";
 
 export interface CliPlan {
   /** 앞에 쓸 파일(user-data 등) */
@@ -154,6 +154,9 @@ function vmCreate(
   }
   if (v.nics.some((n) => n.model !== (preset ? "e1000e" : "virtio"))) {
     missing.add("nicModel");
+  }
+  if (v.guestOs !== "") {
+    missing.add("guestOs");
   }
   // 프리셋이 켜는 것은 끈 값을, 아니면 켠 값을 적는다.
   for (const [flag, on] of [

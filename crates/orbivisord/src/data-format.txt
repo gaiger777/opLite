@@ -137,3 +137,5 @@
 # 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
 # 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
 # (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.
+# Windows on Arm: VmSpec.guest_os(선택 칸) — 기능 상수 guest-os로 막혀 섞인 판에서 쓰이지 않음 → 같은 번호
+1 57ccf6a88c87960579910a358d245e125dc479ce65b6b0ddea5e1e18bc005a1d

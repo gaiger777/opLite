@@ -535,6 +535,7 @@ mod tests {
         };
         let vm = |model: CpuModel, phase: VmPhase| {
             let spec = VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
                 numa: None,

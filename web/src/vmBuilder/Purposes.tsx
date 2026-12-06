@@ -26,6 +26,7 @@ import {
   PURPOSES,
   purposeBlocked,
   templates,
+  windowsOnArm,
 } from "@/vmBuilder/model/purposes";
 import type { BuilderState } from "@/vmBuilder/model/state";
 
@@ -72,6 +73,8 @@ export function Purposes({
   // 이 폴더에도 다른 폴더에도 VM을 만들 권한이 없다(만들기를 눌러 403을 받기 전에 알림 — 리뷰 S5)
   const cannot = !parts(state, b.ctx).some((x) => x.kind === "folder");
   const noDisk = loading ? undefined : noDiskReason(state, b.ctx);
+  // Windows 카드는 Arm(virt)이면 Windows 11 ARM64 장치를 알린다.
+  const arm = windowsOnArm(state, b.ctx);
   return (
     <section
       aria-labelledby="vb-purpose"
@@ -109,7 +112,9 @@ export function Purposes({
               </span>
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="font-medium">{p(`${id}.title`)}</span>
-                <span className="text-xs text-muted-foreground">{p(`${id}.text`)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {p(id === "windows" && arm ? "windows.textArm" : `${id}.text`)}
+                </span>
                 {size && id !== "blank" && (
                   <span className="text-xs">
                     {[p("size", { cores: size.cores, memory: formatMib(size.memory) }), disks]

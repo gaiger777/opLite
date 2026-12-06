@@ -13,7 +13,6 @@
       "cpuNowhere": "이 CPU 모델을 켤 수 있는 노드가 없습니다.",
       "cpuCannotRun": "노드 {{name}}에서 CPU 모델 {{model}}을(를) 켤 수 없습니다: {{why}}",
       "arch": "{{name}}은(는) CPU 아키텍처가 다릅니다.",
-      "windowsArch": "Windows 11은 x86_64 노드(q35)가 있어야 합니다.",
       "isoLocalHa": "ISO {{name}}은(는) 노드 로컬 풀에 있습니다. HA VM은 공유 풀의 ISO만 씁니다.",
       "nodeWitness": "{{name}}은(는) 위트니스 노드라 VM을 켜지 않습니다.",
       "nodeOffline": "노드 {{name}}이(가) 오프라인입니다.",
@@ -41,7 +40,8 @@
       "noOs": "부팅할 OS가 없습니다 — 이미지나 ISO를 붙이세요(디스크는 비어 있고 CD에 ISO가 없습니다).",
       "missedOs": "고른 용도의 OS 설정을 얹지 못했습니다 — 빈 VM입니다.",
       "missedDisk": "쓸 수 있는 풀이 없어(권한) 디스크를 붙이지 못했습니다.",
-      "missedNic": "쓸 수 있는 네트워크가 없어 NIC를 user(NAT)에 붙였습니다."
+      "missedNic": "쓸 수 있는 네트워크가 없어 NIC를 user(NAT)에 붙였습니다.",
+      "armDrivers": "Arm의 Windows는 virtio-win 드라이버 ISO가 있어야 디스크·NIC를 씁니다 — 둘째 CD에 넣으세요."
     },
     "problem": {
       "nameTaken": "이름이 {{name}}인 VM이 이미 있습니다."
@@ -52,6 +52,7 @@
       "what": {
         "diskBus": "디스크마다의 버스",
         "nicModel": "NIC마다의 모델",
+        "guestOs": "게스트 OS(Arm용 Windows 장치)",
         "mac": "고정 MAC 주소",
         "numa": "CPU 배치와 NUMA",
         "schedule": "스냅샷 예약",
@@ -267,7 +268,8 @@
       },
       "windows": {
         "title": "Windows 11·서버",
-        "text": "UEFI·보안 부팅·TPM을 켜고 Windows 설치가 알아보는 장치(SATA·e1000e)를 씁니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다."
+        "text": "UEFI·보안 부팅·TPM을 켜고 Windows 설치가 알아보는 장치(SATA·e1000e)를 씁니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다.",
+        "textArm": "Arm 노드에 Windows 11 ARM64로 만듭니다: UEFI·TPM(보안 부팅은 노드 펌웨어가 지원할 때만), 디스크·NIC는 virtio라 virtio-win 드라이버 ISO가 꼭 있어야 합니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다."
       },
       "iso": {
         "title": "ISO로 설치",
@@ -294,8 +296,7 @@
       "noPermission": "VM을 만들 권한이 있는 폴더가 없습니다. 둘러볼 수는 있지만 만들기는 거절됩니다 — 관리자에게 vm.create 권한을 받으세요.",
       "started": "{{name}}(으)로 시작합니다.",
       "templateGone": "주소의 템플릿이 없습니다(지웠거나 템플릿이 아님). 용도를 다시 고르세요.",
-      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}",
-      "windowsArm": "이 클러스터는 Arm(virt) 노드뿐이라 Windows VM을 만들 수 없습니다."
+      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}"
     },
     "pic": {
       "title": "VM 구성도",
@@ -319,6 +320,7 @@
       },
       "security": "펌웨어·보안",
       "secureBoot": "보안 부팅",
+      "windowsArm": "Arm용 Windows 장치",
       "agent": "게스트 에이전트",
       "inAdvanced": "고급 설정에서 바꾸기",
       "fit": {
@@ -367,11 +369,14 @@
       "open": "OS 고르기(이미지·ISO)",
       "text": "디스크는 비어 있습니다. 템플릿(이미지 라이브러리에서 받은 이미지 포함 — 디스크를 그 이미지에서 복사)에서 시작하거나, 설치 ISO를 CD에 넣으세요(CD가 먼저 부팅).",
       "windowsText": "Windows 설치 ISO를 CD 드라이브에 넣으세요(먼저 부팅). 디스크·NIC 드라이버(virtio-win) ISO는 선택으로 둘째 CD에 넣습니다.",
+      "windowsTextArm": "Windows 11 ARM64 설치 ISO를 첫 CD에(먼저 부팅), virtio-win 드라이버 ISO를 둘째 CD에 넣으세요. 설치 프로그램의 디스크 고르기에서 \"드라이버 로드\"로 viostor\\w11\\ARM64를, 네트워크는 NetKVM\\w11\\ARM64를 고릅니다.",
       "templates": "템플릿·이미지에서",
       "noTemplates": "템플릿이 없습니다 — 이미지 라이브러리에서 이미지를 받으면 템플릿이 생깁니다.",
       "iso": "설치 ISO(CD)",
       "installIso": "Windows 설치 ISO",
+      "installIsoArm": "Windows 11 ARM64 설치 ISO",
       "driversIso": "드라이버 ISO(virtio-win, 선택)",
+      "driversIsoArm": "드라이버 ISO(virtio-win, 꼭 필요)",
       "noIsos": "ISO가 없습니다 — ISO 파일 화면에서 올리세요.",
       "done": "다 했음",
       "later": "나중에 고르기",

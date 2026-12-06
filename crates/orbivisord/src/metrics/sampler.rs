@@ -779,6 +779,7 @@ mod tests {
         let vm = Resource::new(
             name,
             VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
                 numa: None,
@@ -813,6 +814,7 @@ mod tests {
     async fn start(f: &Fixture, id: Uuid) {
         f.hv.start(
             &VmRuntimeSpec {
+                guest_os: None,
                 scsi_controller: false,
                 id,
                 name: "web".into(),
