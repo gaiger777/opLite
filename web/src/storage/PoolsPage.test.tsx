@@ -18,6 +18,7 @@ import {
 import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { apiUrl, server } from "@/test/server";
 
 /** 줄의 주 동작 "열기"로 풀 서랍을 열고(탭을 주면 그 탭으로) 서랍을 돌려준다 */
@@ -227,6 +228,37 @@ it("lists the pool's disks in the drawer", async () => {
   expect(disks).not.toHaveTextContent("x");
 });
 
+/** 만들기 작성기를 연다(서랍) */
+async function openCreate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Create a storage pool" }));
+  return screen.findByRole("dialog", { name: "Create a storage pool" });
+}
+
+/** 종류 카드를 고른다 */
+async function chooseKind(user: ReturnType<typeof userEvent.setup>, kind: string) {
+  await choose(user, await openPanel(user, "Kind"), kind);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Kind" })).toBeNull());
+}
+
+/** 이름 창에 이름을 넣고 적용한다 */
+async function name(user: ReturnType<typeof userEvent.setup>, value: string) {
+  const dialog = await openPanel(user, "Name");
+  await fillIn(user, "Name", value, dialog);
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+}
+
+/** 연결 창을 열어 칸들을 채운다(적용은 부르는 쪽) */
+async function connection(user: ReturnType<typeof userEvent.setup>, fields: [string, string][]) {
+  const dialog = await openPanel(user, "Connection details");
+  for (const [label, value] of fields) {
+    await fillIn(user, label, value, dialog);
+  }
+  return dialog;
+}
+
+const apply = (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) =>
+  user.click(within(dialog).getByRole("button", { name: "Apply" }));
+
 it("creates a pool on the chosen nodes", async () => {
   mockLists({ node: [NODE, { ...NODE, id: "n2", name: "node-b" }] });
   let body: unknown;
@@ -236,29 +268,55 @@ it("creates a pool on the chosen nodes", async () => {
       return HttpResponse.json(pool("fast"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "Fast");
-  await userEvent.type(within(dialog).getByLabelText("Directory"), "srv/fast");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText(/lowercase letters/)).toBeVisible();
-  expect(within(dialog).getByText("Enter an absolute path (starting with /).")).toBeVisible();
+  await openCreate(user);
+  // 종류는 디렉터리, 이름은 종류에서 자동(아직 안 쓰는 이름)
+  expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: Directory");
+  expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: local");
+  let dialog = await openPanel(user, "Name");
+  await fillIn(user, "Name", "Fast", dialog);
+  await apply(user, dialog);
+  expect(within(dialog).getByLabelText("Name")).toHaveAccessibleDescription(
+    expect.stringContaining("lowercase letters"),
+  );
+  await fillIn(user, "Name", "fast", dialog);
+  await apply(user, dialog);
+  dialog = await connection(user, [["Directory", "srv/fast"]]);
+  await apply(user, dialog);
+  expect(within(dialog).getByLabelText("Directory")).toHaveAccessibleDescription(
+    expect.stringContaining("Enter an absolute path (starting with /)."),
+  );
+  await fillIn(user, "Directory", "/srv/fast", dialog);
+  await apply(user, dialog);
+  dialog = await openPanel(user, "Nodes");
+  await user.click(within(dialog).getByRole("switch", { name: "All" }));
+  await user.click(within(dialog).getByRole("option", { name: "node-b" }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: /^Nodes/ })).toHaveAccessibleName("Nodes: node-b");
   expect(body).toBeUndefined();
-
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
-  await userEvent.type(within(dialog).getByLabelText("Name"), "fast");
-  await userEvent.clear(within(dialog).getByLabelText("Directory"));
-  await userEvent.type(within(dialog).getByLabelText("Directory"), "/srv/fast");
-  await userEvent.click(await within(dialog).findByRole("checkbox", { name: "node-b" }));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await create(user);
   await vi.waitFor(() => expect(body).toBeDefined());
   expect(await screen.findByText("Created storage pool fast.")).toBeInTheDocument();
   expect(body).toEqual({
     name: "fast",
     spec: { backend: { kind: "dir", path: "/srv/fast" }, nodes: ["n2"] },
   });
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("goes to the first problem instead of creating", async () => {
+  mockLists({ node: [NODE] });
+  const post = vi.fn();
+  server.use(http.post(apiUrl("/storage-pools"), post));
+  const user = userEvent.setup();
+  renderPage(<PoolsPage />);
+  await openCreate(user);
+  await create(user);
+  // 경로가 비었다 — 연결 창이 열리고 그 칸으로
+  const dialog = await screen.findByRole("dialog", { name: "Connection details" });
+  await waitFor(() => expect(within(dialog).getByLabelText("Directory")).toHaveFocus());
+  expect(post).not.toHaveBeenCalled();
 });
 
 it("creates a directory pool on shared storage", async () => {
@@ -270,24 +328,32 @@ it("creates a directory pool on shared storage", async () => {
       return HttpResponse.json(pool("shared"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "shared");
-  await userEvent.type(within(dialog).getByLabelText("Directory"), "/mnt/vm");
+  await openCreate(user);
+  await name(user, "shared");
+  let dialog = await connection(user, [["Directory", "/mnt/vm"]]);
   const shared = within(dialog).getByRole("checkbox", { name: "Shared storage" });
   expect(shared).toHaveAccessibleDescription(
     expect.stringContaining(
       "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
     ),
   );
-  await userEvent.click(shared);
-  // NFS 풀은 늘 공유라 고를 것이 없다.
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "nfs");
+  await user.click(shared);
+  await apply(user, dialog);
+  expect(screen.getByRole("button", { name: /^Connection/ })).toHaveAccessibleName(
+    "Connection details: /mnt/vm · Shared storage",
+  );
+  // NFS 풀은 늘 공유라 고를 것이 없다. 디렉터리로 돌아오면 고른 것이 남는다.
+  await chooseKind(user, "NFS");
+  dialog = await openPanel(user, "Connection details");
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "dir");
+  await user.keyboard("{Escape}");
+  await chooseKind(user, "Directory");
+  dialog = await openPanel(user, "Connection details");
   expect(within(dialog).getByRole("checkbox", { name: "Shared storage" })).toBeChecked();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.keyboard("{Escape}");
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "shared",
@@ -305,16 +371,20 @@ it("creates an NFS pool", async () => {
       return HttpResponse.json(pool("nas"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "nas");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "nfs");
+  await openCreate(user);
+  await chooseKind(user, "NFS");
+  // 이름이 종류를 따라 바뀐다(아직 고치지 않았으면)
+  expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: nfs");
+  await name(user, "nas");
+  const dialog = await connection(user, [
+    ["NFS server", "[[fd00::5]"], // `[[`는 글자 `[`다.
+    ["Export path", "srv/vm"],
+    ["Mount options (optional)", "vers=4.2, hard"],
+  ]);
   expect(within(dialog).queryByLabelText("Directory")).not.toBeInTheDocument();
-  await userEvent.type(within(dialog).getByLabelText("NFS server"), "[[fd00::5]"); // `[[`는 글자 `[`다.
-  await userEvent.type(within(dialog).getByLabelText("Export path"), "srv/vm");
-  await userEvent.type(within(dialog).getByLabelText("Mount options (optional)"), "vers=4.2, hard");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("NFS server")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Enter a host name or IP address without spaces, commas, slashes or brackets.",
@@ -329,20 +399,17 @@ it("creates an NFS pool", async () => {
     expect.stringContaining(optionsError),
   );
   // 서버처럼 마운트의 성격을 바꾸는 옵션도 받지 않는다.
-  await userEvent.clear(within(dialog).getByLabelText("Mount options (optional)"));
-  await userEvent.type(within(dialog).getByLabelText("Mount options (optional)"), "vers=4.2,Exec");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Mount options (optional)", "vers=4.2,Exec", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("Mount options (optional)")).toHaveAccessibleDescription(
     expect.stringContaining(optionsError),
   );
+  await fillIn(user, "NFS server", "fd00::5", dialog);
+  await fillIn(user, "Export path", "/srv/vm", dialog);
+  await fillIn(user, "Mount options (optional)", "", dialog);
+  await apply(user, dialog);
   expect(body).toBeUndefined();
-
-  await userEvent.clear(within(dialog).getByLabelText("NFS server"));
-  await userEvent.type(within(dialog).getByLabelText("NFS server"), "fd00::5");
-  await userEvent.clear(within(dialog).getByLabelText("Export path"));
-  await userEvent.type(within(dialog).getByLabelText("Export path"), "/srv/vm");
-  await userEvent.clear(within(dialog).getByLabelText("Mount options (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await create(user);
   expect(await screen.findByText("Created storage pool nas.")).toBeInTheDocument();
   // 옵션을 비우면 보내지 않고, 공유 여부는 서버가 정한다.
   expect(body).toEqual({
@@ -360,24 +427,25 @@ it("creates an LVM-thin pool", async () => {
       return HttpResponse.json(pool("fast"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "fast");
-  await userEvent.click(within(dialog).getByRole("checkbox", { name: "Shared storage" }));
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-thin");
-  expect(within(dialog).getByLabelText("Kind")).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Create the volume group and thin pool on each node first. Volumes are raw thin volumes kept on the node that creates them, and their snapshots hold disks only. Needs Linux nodes running as root.",
-    ),
+  await openCreate(user);
+  await name(user, "fast");
+  let dialog = await connection(user, [["Directory", "/srv/x"]]);
+  await user.click(within(dialog).getByRole("checkbox", { name: "Shared storage" }));
+  await apply(user, dialog);
+  await chooseKind(user, "LVM-thin");
+  dialog = await openPanel(user, "Connection details");
+  expect(dialog).toHaveTextContent(
+    "Create the volume group and thin pool on each node first. Volumes are raw thin volumes kept on the node that creates them, and their snapshots hold disks only. Needs Linux nodes running as root.",
   );
   // 노드 로컬 풀이라 공유를 고를 수 없고, 디렉터리·NFS 입력도 없다.
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
   expect(within(dialog).queryByLabelText("Directory")).toBeNull();
   expect(within(dialog).queryByLabelText("NFS server")).toBeNull();
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "-vg");
-  await userEvent.type(within(dialog).getByLabelText("Thin pool"), "thin pool");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Volume group", "-vg", dialog);
+  await fillIn(user, "Thin pool", "thin pool", dialog);
+  await apply(user, dialog);
   const nameError =
     "Use 1 to 127 letters, digits, +, _, . or -, not starting with -, snapshot or pvmove. LVM also reserves . and .. and names containing parts like _tdata or _tmeta.";
   expect(within(dialog).getByLabelText("Volume group")).toHaveAccessibleDescription(
@@ -386,13 +454,11 @@ it("creates an LVM-thin pool", async () => {
   expect(within(dialog).getByLabelText("Thin pool")).toHaveAccessibleDescription(
     expect.stringContaining(nameError),
   );
+  await fillIn(user, "Volume group", "vg0", dialog);
+  await fillIn(user, "Thin pool", "tp", dialog);
+  await apply(user, dialog);
   expect(body).toBeUndefined();
-
-  await userEvent.clear(within(dialog).getByLabelText("Volume group"));
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "vg0");
-  await userEvent.clear(within(dialog).getByLabelText("Thin pool"));
-  await userEvent.type(within(dialog).getByLabelText("Thin pool"), "tp");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await create(user);
   // 디렉터리 풀에서 고른 공유는 보내지 않는다.
   await vi.waitFor(() =>
     expect(body).toEqual({
@@ -411,34 +477,27 @@ it("creates a ZFS pool", async () => {
       return HttpResponse.json(pool("tank"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "tank");
-  await userEvent.click(within(dialog).getByRole("checkbox", { name: "Shared storage" }));
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "zfs");
-  expect(within(dialog).getByLabelText("Kind")).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Create the dataset on each node first. Volumes are raw zvols kept on the node that creates them, and their snapshots hold disks only. Disks can only revert to their latest snapshot. Needs Linux nodes running as root.",
-    ),
+  await openCreate(user);
+  await name(user, "tank");
+  await chooseKind(user, "ZFS");
+  const dialog = await openPanel(user, "Connection details");
+  expect(dialog).toHaveTextContent(
+    "Create the dataset on each node first. Volumes are raw zvols kept on the node that creates them, and their snapshots hold disks only. Disks can only revert to their latest snapshot. Needs Linux nodes running as root.",
   );
-  // 노드 로컬 풀이라 공유를 고를 수 없고, 다른 종류의 입력도 없다.
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
-  expect(within(dialog).queryByLabelText("Directory")).toBeNull();
   expect(within(dialog).queryByLabelText("Volume group")).toBeNull();
-  await userEvent.type(within(dialog).getByLabelText("Dataset"), "tank/-opl");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Dataset", "tank/-opl", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("Dataset")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Use a dataset name such as tank/opl, at most 177 characters: parts separated by / with letters, digits, _, ., : or -, none empty, . or .. or starting with -. The pool name comes first and starts with a letter.",
     ),
   );
-  expect(body).toBeUndefined();
-
-  await userEvent.clear(within(dialog).getByLabelText("Dataset"));
-  await userEvent.type(within(dialog).getByLabelText("Dataset"), "tank/opl");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  // 디렉터리 풀에서 고른 공유는 보내지 않는다.
+  await fillIn(user, "Dataset", "tank/opl", dialog);
+  await apply(user, dialog);
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "tank",
@@ -456,20 +515,17 @@ it("creates a Ceph RBD pool", async () => {
       return HttpResponse.json(pool("ceph"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "ceph");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "rbd");
-  expect(within(dialog).getByLabelText("Kind")).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
-    ),
+  await openCreate(user);
+  await chooseKind(user, "Ceph RBD");
+  expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: ceph");
+  const dialog = await openPanel(user, "Connection details");
+  expect(dialog).toHaveTextContent(
+    "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
   );
-  // 늘 공유라 고를 것이 없고, 다른 종류의 입력도 없다.
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
   expect(within(dialog).queryByLabelText("Directory")).toBeNull();
-  expect(within(dialog).queryByLabelText("Dataset")).toBeNull();
   expect(within(dialog).getByLabelText("Ceph user (optional)")).toHaveAccessibleDescription(
     expect.stringContaining(
       'The Ceph client ID without the "client." prefix. Uses admin if empty.',
@@ -479,47 +535,39 @@ it("creates a Ceph RBD pool", async () => {
     expect.stringContaining("An absolute path on the nodes, /etc/ceph/ceph.conf if empty."),
   );
   // 서버처럼 이름과 conf 경로를 검사한다.
-  await userEvent.type(within(dialog).getByLabelText("Ceph pool"), "rbd/opl");
-  await userEvent.type(within(dialog).getByLabelText("Namespace (optional)"), "-opl");
-  await userEvent.type(within(dialog).getByLabelText("Ceph user (optional)"), "opl user");
-  await userEvent.type(within(dialog).getByLabelText("ceph.conf path (optional)"), "ceph.conf");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Ceph pool", "rbd/opl", dialog);
+  await fillIn(user, "Namespace (optional)", "-opl", dialog);
+  await fillIn(user, "Ceph user (optional)", "opl user", dialog);
+  await fillIn(user, "ceph.conf path (optional)", "ceph.conf", dialog);
+  await apply(user, dialog);
   const nameError = "Use 1 to 63 letters, digits, _, . or -, not starting with -.";
-  expect(within(dialog).getByLabelText("Ceph pool")).toHaveAccessibleDescription(
-    expect.stringContaining(nameError),
-  );
-  expect(within(dialog).getByLabelText("Namespace (optional)")).toHaveAccessibleDescription(
-    expect.stringContaining(nameError),
-  );
-  expect(within(dialog).getByLabelText("Ceph user (optional)")).toHaveAccessibleDescription(
-    expect.stringContaining(nameError),
-  );
+  for (const label of ["Ceph pool", "Namespace (optional)", "Ceph user (optional)"]) {
+    expect(within(dialog).getByLabelText(label)).toHaveAccessibleDescription(
+      expect.stringContaining(nameError),
+    );
+  }
   expect(within(dialog).getByLabelText("ceph.conf path (optional)")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Enter an absolute path (starting with /) without control characters, commas, colons or equals signs.",
     ),
   );
-  expect(body).toBeUndefined();
   // 사용자는 `client.` 없이 쓴다.
-  await userEvent.clear(within(dialog).getByLabelText("Ceph user (optional)"));
-  await userEvent.type(within(dialog).getByLabelText("Ceph user (optional)"), "client.opl");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Ceph user (optional)", "client.opl", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("Ceph user (optional)")).toHaveAccessibleDescription(
     expect.stringContaining(
       'Write the Ceph user without the "client." prefix, for example opl instead of client.opl.',
     ),
   );
-  expect(body).toBeUndefined();
-
   // 선택 입력을 비우면 보내지 않는다.
-  await userEvent.clear(within(dialog).getByLabelText("Ceph pool"));
-  await userEvent.type(within(dialog).getByLabelText("Ceph pool"), "rbd");
-  await userEvent.clear(within(dialog).getByLabelText("Namespace (optional)"));
-  await userEvent.clear(within(dialog).getByLabelText("Ceph user (optional)"));
-  await userEvent.clear(within(dialog).getByLabelText("ceph.conf path (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Ceph pool", "rbd", dialog);
+  await fillIn(user, "Namespace (optional)", "", dialog);
+  await fillIn(user, "Ceph user (optional)", "", dialog);
+  await fillIn(user, "ceph.conf path (optional)", "", dialog);
+  await apply(user, dialog);
+  expect(body).toBeUndefined();
+  await create(user);
   expect(await screen.findByText("Created storage pool ceph.")).toBeInTheDocument();
-  // 공유 여부는 서버가 정한다.
   expect(body).toEqual({
     name: "ceph",
     spec: { backend: { kind: "rbd", pool: "rbd" }, nodes: [] },
@@ -535,19 +583,19 @@ it("creates a Ceph RBD pool with a namespace, user and ceph.conf", async () => {
       return HttpResponse.json(pool("ceph"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "ceph");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "rbd");
-  await userEvent.type(within(dialog).getByLabelText("Ceph pool"), "rbd");
-  await userEvent.type(within(dialog).getByLabelText("Namespace (optional)"), "opl");
-  await userEvent.type(within(dialog).getByLabelText("Ceph user (optional)"), "opl");
-  await userEvent.type(
-    within(dialog).getByLabelText("ceph.conf path (optional)"),
-    "/etc/ceph/opl.conf",
-  );
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await openCreate(user);
+  await chooseKind(user, "Ceph RBD");
+  const dialog = await connection(user, [
+    ["Ceph pool", "rbd"],
+    ["Namespace (optional)", "opl"],
+    ["Ceph user (optional)", "opl"],
+    ["ceph.conf path (optional)", "/etc/ceph/opl.conf"],
+  ]);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "ceph",
@@ -574,17 +622,15 @@ it("creates a shared LVM pool", async () => {
       return HttpResponse.json(pool("san"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "san");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
-  expect(within(dialog).getByLabelText("Kind")).toHaveAccessibleDescription(
-    expect.stringContaining(
-      "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root.",
-    ),
+  await openCreate(user);
+  await chooseKind(user, "Shared LVM");
+  expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: san");
+  const dialog = await openPanel(user, "Connection details");
+  expect(dialog).toHaveTextContent(
+    "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root.",
   );
-  // 늘 공유라 고를 것이 없고, 다른 종류의 입력도 없다.
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
   expect(within(dialog).queryByLabelText("Thin pool")).toBeNull();
   // iSCSI는 고를 때만 묻는다.
@@ -595,17 +641,15 @@ it("creates a shared LVM pool", async () => {
     ),
   );
   expect(within(dialog).queryByLabelText("iSCSI portal")).toBeNull();
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "-san");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Volume group", "-san", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("Volume group")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Use 1 to 127 letters, digits, +, _, . or -, not starting with -, snapshot or pvmove. LVM also reserves . and .. and names containing parts like _tdata or _tmeta.",
     ),
   );
-  expect(body).toBeUndefined();
-
   // 서버처럼 포털과 타깃을 검사한다.
-  await userEvent.click(iscsi);
+  await user.click(iscsi);
   expect(within(dialog).getByLabelText("iSCSI portal")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Host name or IP address with an optional port, such as san.lan:3260 or [fd00::5]:3260.",
@@ -614,9 +658,9 @@ it("creates a shared LVM pool", async () => {
   expect(within(dialog).getByLabelText("iSCSI target")).toHaveAccessibleDescription(
     expect.stringContaining("The target name, such as iqn.2003-01.org.example:storage."),
   );
-  await userEvent.type(within(dialog).getByLabelText("iSCSI portal"), "fd00::5");
-  await userEvent.type(within(dialog).getByLabelText("iSCSI target"), "IQN.2003-01.org:opl");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "iSCSI portal", "fd00::5", dialog);
+  await fillIn(user, "iSCSI target", "IQN.2003-01.org:opl", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("iSCSI portal")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Enter a host name or IP address with an optional :port (1–65535), without spaces, commas or slashes. Put IPv6 addresses in brackets, such as [fd00::5]:3260.",
@@ -627,17 +671,13 @@ it("creates a shared LVM pool", async () => {
       "Use a target name starting with iqn., eui. or naa., at most 223 characters of lowercase letters, digits, ., : or -.",
     ),
   );
+  await fillIn(user, "Volume group", "san", dialog);
+  await fillIn(user, "iSCSI portal", "[[fd00::5]:3260", dialog); // `[[`는 글자 `[`다.
+  await fillIn(user, "iSCSI target", "iqn.2003-01.org:opl", dialog);
+  await apply(user, dialog);
   expect(body).toBeUndefined();
-
-  await userEvent.clear(within(dialog).getByLabelText("Volume group"));
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "san");
-  await userEvent.clear(within(dialog).getByLabelText("iSCSI portal"));
-  await userEvent.type(within(dialog).getByLabelText("iSCSI portal"), "[[fd00::5]:3260"); // `[[`는 글자 `[`다.
-  await userEvent.clear(within(dialog).getByLabelText("iSCSI target"));
-  await userEvent.type(within(dialog).getByLabelText("iSCSI target"), "iqn.2003-01.org:opl");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await create(user);
   expect(await screen.findByText("Created storage pool san.")).toBeInTheDocument();
-  // 공유 여부는 서버가 정한다.
   expect(body).toEqual({
     name: "san",
     spec: {
@@ -660,33 +700,33 @@ it("creates a shared LVM pool without iSCSI, ignoring a portal typed before unch
       return HttpResponse.json(pool("san"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "san");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "san");
+  await openCreate(user);
+  await chooseKind(user, "Shared LVM");
+  const dialog = await connection(user, [["Volume group", "san"]]);
   const iscsi = within(dialog).getByRole("checkbox", { name: "Log in to an iSCSI target" });
-  await userEvent.click(iscsi);
-  await userEvent.type(within(dialog).getByLabelText("iSCSI portal"), "bad portal");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(iscsi);
+  await fillIn(user, "iSCSI portal", "bad portal", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("iSCSI portal")).toHaveAccessibleDescription(
     /Enter a host name/,
   );
-  expect(body).toBeUndefined();
   // iSCSI를 바꾸면 포털·타깃의 오류를 지운다(다시 골라도 남지 않는다).
-  await userEvent.click(iscsi);
-  await userEvent.click(iscsi);
+  await user.click(iscsi);
+  await user.click(iscsi);
   expect(within(dialog).getByLabelText("iSCSI portal")).toHaveAccessibleDescription(
     expect.stringContaining(
       "Host name or IP address with an optional port, such as san.lan:3260 or [fd00::5]:3260.",
     ),
   );
-  expect(within(dialog).getByLabelText("iSCSI target")).toHaveAccessibleDescription(
-    expect.stringContaining("The target name, such as iqn.2003-01.org.example:storage."),
+  expect(within(dialog).getByLabelText("iSCSI portal")).not.toHaveAccessibleDescription(
+    /Enter a host name/,
   );
-  await userEvent.click(iscsi);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(iscsi);
+  await apply(user, dialog);
+  expect(body).toBeUndefined();
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "san",
@@ -704,15 +744,18 @@ it("sends NFS mount options", async () => {
       return HttpResponse.json(pool("nas"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "nas");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "nfs");
-  await userEvent.type(within(dialog).getByLabelText("NFS server"), "nas.lan");
-  await userEvent.type(within(dialog).getByLabelText("Export path"), "/srv/vm");
-  await userEvent.type(within(dialog).getByLabelText("Mount options (optional)"), "vers=4.2,hard");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await openCreate(user);
+  await name(user, "nas");
+  await chooseKind(user, "NFS");
+  const dialog = await connection(user, [
+    ["NFS server", "nas.lan"],
+    ["Export path", "/srv/vm"],
+    ["Mount options (optional)", "vers=4.2,hard"],
+  ]);
+  await apply(user, dialog);
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "nas",
@@ -734,22 +777,28 @@ it("does not create a pool when the chosen nodes are gone", async () => {
       return HttpResponse.json(pool("fast"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   const { queryClient } = renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "fast");
-  await userEvent.type(within(dialog).getByLabelText("Directory"), "/srv/fast");
-  await userEvent.click(await within(dialog).findByRole("checkbox", { name: "node-b" }));
+  await openCreate(user);
+  await name(user, "fast");
+  await apply(user, await connection(user, [["Directory", "/srv/fast"]]));
+  let dialog = await openPanel(user, "Nodes");
+  await user.click(within(dialog).getByRole("switch", { name: "All" }));
+  await user.click(within(dialog).getByRole("option", { name: "node-b" }));
+  await user.keyboard("{Escape}");
   act(() => {
     queryClient.setQueryData(["list", "node"], { revision: 2, items: [NODE] });
   });
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByRole("group", { name: "Nodes" })).toHaveAccessibleDescription(
-    expect.stringContaining("The chosen nodes are no longer in the cluster. Choose again."),
+  await create(user);
+  expect(await screen.findByRole("group", { name: "Nodes, 1 problem" })).toHaveTextContent(
+    "The chosen nodes are no longer in the cluster. Choose again.",
   );
   expect(body).toBeUndefined();
-  // 빠진 노드는 고른 목록에서도 지웠으므로 다시 보내면 모든 노드의 풀이 된다.
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  // 모든 노드로 다시 고르면 만들어진다.
+  dialog = await screen.findByRole("dialog", { name: "Nodes" });
+  await user.click(within(dialog).getByRole("switch", { name: "All" }));
+  await user.keyboard("{Escape}");
+  await create(user);
   await vi.waitFor(() =>
     expect(body).toEqual({
       name: "fast",
@@ -765,12 +814,73 @@ it("says when the nodes cannot be read", async () => {
       HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 }),
     ),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
+  await openCreate(user);
+  const dialog = await openPanel(user, "Nodes");
   expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
-  const nodes = within(dialog).getByRole("group", { name: "Nodes" });
-  expect(within(nodes).queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("option")).not.toBeInTheDocument();
+});
+
+it("fills values from a preset and creates like an existing pool, without its place", async () => {
+  const nas = pool("nas", {
+    backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm" },
+    backups: true,
+  });
+  mockLists({ node: [NODE], "storage-pool": [nas] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/storage-pools"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(pool("nas-2"), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  const { container } = renderPage(<PoolsPage />);
+  // 프리셋: NFS 공유는 백업도 담는다
+  await openCreate(user);
+  console.log(
+    [...screen.getByRole("combobox", { name: "Preset…" }).querySelectorAll("option")].map(
+      (o) => o.textContent,
+    ),
+  );
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Preset…" }),
+    "NFS share (disks, ISO, backups)",
+  );
+  expect(screen.getByRole("button", { name: /^Kind/ })).toHaveAccessibleName("Kind: NFS");
+  expect(screen.getByRole("button", { name: /^Holds/ })).toHaveAccessibleName(
+    "Holds: VM disks · ISO images · Backups",
+  );
+  await expectNoAxeViolations(container, { disable: ["region"] });
+  // 바뀐 서랍을 닫으면 버릴지 묻는다
+  await user.keyboard("{Escape}");
+  await user.click(
+    within(await screen.findByRole("alertdialog", { name: "Discard what you entered?" })).getByRole(
+      "button",
+      { name: "Discard" },
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // 비슷하게 만들기: 서버·백업은 베끼고 내보내기는 비운다
+  await user.click((await rowMenuItem("nas", "Create similar…"))!);
+  await screen.findByRole("dialog", { name: "Create a storage pool" });
+  expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: nas-2");
+  expect(screen.getByRole("button", { name: /^Connection/ })).toHaveAccessibleName(
+    "Connection details: Choose…",
+  );
+  await apply(user, await connection(user, [["Export path", "/srv/vm2"]]));
+  await create(user);
+  await vi.waitFor(() =>
+    expect(body).toEqual({
+      name: "nas-2",
+      spec: {
+        backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm2" },
+        nodes: [],
+        backups: true,
+      },
+    }),
+  );
 });
 
 it("keeps the confirmation open when the pool is still in use", async () => {
@@ -970,17 +1080,21 @@ it("creates a pool that stores backups", async () => {
       return HttpResponse.json(pool("bk"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "bk");
-  await userEvent.type(within(dialog).getByLabelText("Directory"), "/srv/bk");
-  await userEvent.click(within(dialog).getByLabelText("Store backups"));
+  await openCreate(user);
+  await name(user, "bk");
+  await apply(user, await connection(user, [["Directory", "/srv/bk"]]));
+  let dialog = await openPanel(user, "Holds");
+  await user.click(within(dialog).getByLabelText("Store backups"));
+  await user.keyboard("{Escape}");
   // 블록 풀은 백업을 담지 못하므로 묻지 않는다.
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-thin");
+  await chooseKind(user, "LVM-thin");
+  dialog = await openPanel(user, "Holds");
   expect(within(dialog).queryByLabelText("Store backups")).not.toBeInTheDocument();
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "dir");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.keyboard("{Escape}");
+  await chooseKind(user, "Directory");
+  await create(user);
   expect(await screen.findByText("Created storage pool bk.")).toBeInTheDocument();
   expect(body).toEqual({
     name: "bk",

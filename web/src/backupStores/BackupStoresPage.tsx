@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Lock, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -11,7 +11,6 @@ import { usePermissions } from "@/auth/usePermissions";
 import { RansomwareHelpMenu } from "@/backups/RansomwareHelp";
 import { LastGc, LastVerify, StorePhase } from "@/backupStores/chips";
 import { StoreSheet } from "@/backupStores/StoreSheet";
-import { StoreWizard } from "@/backupStores/StoreWizard";
 import {
   type BackupStore,
   backendText,
@@ -34,6 +33,9 @@ import { useCreateParam } from "@/lib/createParam";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { formatBytes } from "@/lib/format";
 
+/** 저장소 만들기 작성기(늦게 받는 조각 — 문구와 함께) */
+const StoreCreate = lazy(() => import("@/storage/create/load").then((m) => m.loadStoreCreate()));
+
 /** 저장소 서랍의 주소 키(`?store=<이름>` — 계획 85-7) */
 export const STORE_PARAM = "store";
 const PHASES = ["initializing", "ready", "failed"] as const;
@@ -51,10 +53,11 @@ export function BackupStoresPage() {
   const queryClient = useQueryClient();
   const stores = useBackupStores(perms.reads("backup-store"));
   const pools = useList("storage-pool");
-  const [creating, setCreating] = useState(false);
+  // 만들기 작성기: 비슷하게 만들기의 원본(이름) — 빈 글이면 새로
+  const [creating, setCreating] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<BackupStore | null>(null);
   const write = perms.has("storage.config");
-  useCreateParam(() => setCreating(true), write, stores.isSuccess && pools.isSuccess);
+  useCreateParam(({ from }) => setCreating(from ?? ""), write, stores.isSuccess && pools.isSuccess);
   const items = [...(stores.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const state = useTableState("backup-stores");
   const drawer = useDrawerParam(STORE_PARAM);
@@ -88,7 +91,7 @@ export function BackupStoresPage() {
     opener.from(el, () => drawer.open(store.name));
 
   const createButton = write && (
-    <Button disabled={!pools.isSuccess} onClick={() => setCreating(true)}>
+    <Button disabled={!pools.isSuccess} onClick={() => setCreating("")}>
       <Plus />
       {t("backupStores.create")}
     </Button>
@@ -208,6 +211,7 @@ export function BackupStoresPage() {
       cell: (store) => (
         <RowActions
           name={store.name}
+          similar={write ? (el) => opener.from(el, () => setCreating(store.name)) : null}
           primary={{
             id: "open",
             label: t("table.open"),
@@ -263,8 +267,14 @@ export function BackupStoresPage() {
           />
         }
       />
-      {creating && (
-        <StoreWizard taken={items.map((s) => s.name)} onClose={() => setCreating(false)} />
+      {creating !== null && (
+        <Suspense fallback={null}>
+          <StoreCreate
+            taken={items.map((s) => s.name)}
+            from={items.find((s) => s.name === creating || s.id === creating)}
+            onClose={() => setCreating(null)}
+          />
+        </Suspense>
       )}
       {open && <StoreSheet store={open} onClose={drawer.close} />}
       <ConfirmDialog

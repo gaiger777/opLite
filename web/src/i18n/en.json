@@ -1842,7 +1842,6 @@
       "ready": "Ready"
     },
     "createTitle": "Create an empty volume",
-    "createDescription": "Creates an empty disk in a storage pool. Attach it to a VM in the VM's settings.",
     "deleteTitle": "Delete volume {{name}}?",
     "deleteDescription": "The disk image and all data on it are deleted.",
     "resize": "Resize",
@@ -1948,16 +1947,11 @@
     "restartNote": "You started uploading this file before ({{sent}} / {{total}} received). You changed the name, pool or format, so what was received is discarded and the upload starts over."
   },
   "pools": {
-    "path": "Directory",
-    "nodes": "Nodes",
     "volumes": "Volumes",
     "empty": "No storage pools.",
     "allNodes": "All nodes",
     "createTitle": "Create a storage pool",
-    "createDescription": "Where volumes are kept: a directory on each node, an NFS export that the nodes mount, an LVM thin pool or ZFS dataset on each node, a Ceph RBD pool, or a volume group shared by the nodes.",
-    "pathHint": "An absolute path on the nodes.",
     "shared": "Shared storage",
-    "sharedHint": "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
     "sharedState": "Shared",
     "localState": "Node-local",
     "sharedNamed": "Shared storage: {{name}}",
@@ -1972,8 +1966,6 @@
     "sharingErrors": {
       "pool_in_use": "A VM uses this pool's volumes away from the node that created them, or is migrating: {{message}}"
     },
-    "nodesHint": "Leave all unchecked to use it on every node.",
-    "created": "Created storage pool {{name}}.",
     "deleteTitle": "Delete storage pool {{name}}?",
     "deleteDescription": "Only the pool is removed. Files in its directory or export, images in its Ceph pool and logical volumes in its shared volume group are kept.",
     "deleted": "Deleted storage pool {{name}}.",
@@ -1996,12 +1988,6 @@
       "rbd": "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
       "lvm-shared": "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root."
     },
-    "server": "NFS server",
-    "serverHint": "Host name or IP address.",
-    "export": "Export path",
-    "exportHint": "The absolute path the server exports, such as /srv/vm.",
-    "options": "Mount options (optional)",
-    "optionsHint": "Comma-separated options passed to mount -o after nosuid,nodev,noexec,retry=0, such as vers=4.2,hard.",
     "state": {
       "ready": "Ready",
       "notReady": "Not ready",
@@ -2009,9 +1995,7 @@
       "offline": "Offline"
     },
     "errors": {
-      "path": "Enter an absolute path (starting with /).",
       "export": "Enter an absolute path (starting with /) without control characters.",
-      "nodesGone": "The chosen nodes are no longer in the cluster. Choose again.",
       "server": "Enter a host name or IP address without spaces, commas, slashes or brackets.",
       "options": "Separate the options with commas, without spaces. bind, rbind, remount, move, suid, dev, exec, helper, bg and x-* options are not allowed.",
       "lvmName": "Use 1 to 127 letters, digits, +, _, . or -, not starting with -, snapshot or pvmove. LVM also reserves . and .. and names containing parts like _tdata or _tmeta.",
@@ -2022,21 +2006,6 @@
       "portal": "Enter a host name or IP address with an optional :port (1–65535), without spaces, commas or slashes. Put IPv6 addresses in brackets, such as [fd00::5]:3260.",
       "target": "Use a target name starting with iqn., eui. or naa., at most 223 characters of lowercase letters, digits, ., : or -."
     },
-    "vg": "Volume group",
-    "thinpool": "Thin pool",
-    "dataset": "Dataset",
-    "cephPool": "Ceph pool",
-    "namespace": "Namespace (optional)",
-    "cephUser": "Ceph user (optional)",
-    "cephUserHint": "The Ceph client ID without the \"client.\" prefix. Uses admin if empty.",
-    "cephConf": "ceph.conf path (optional)",
-    "cephConfHint": "An absolute path on the nodes, /etc/ceph/ceph.conf if empty.",
-    "iscsi": "Log in to an iSCSI target",
-    "iscsiHint": "Each node logs in to the target before using the volume group. Leave unchecked when the nodes already see the LUN, such as over Fibre Channel.",
-    "portal": "iSCSI portal",
-    "portalHint": "Host name or IP address with an optional port, such as san.lan:3260 or [fd00::5]:3260.",
-    "target": "iSCSI target",
-    "targetHint": "The target name, such as iqn.2003-01.org.example:storage.",
     "backups": "Backups",
     "backupsNamed": "Store backups: {{name}}",
     "backupsState": "Stored",
@@ -2113,8 +2082,7 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found.",
-    "connection": "Connection details"
+    "notFound": "Storage pool {{name}} was not found."
   },
   "networks": {
     "kind": "Type",
@@ -3640,13 +3608,8 @@
   },
   "downloads": {
     "open": "Download from URL",
-    "title": "Download a disk image",
-    "isoTitle": "Download an ISO image",
-    "description": "A node that can use the pool downloads the file, so it must reach the URL (set HTTPS_PROXY on the nodes for a proxy). Give the SHA-256 checksum to check the file.",
     "submit": "Download",
     "url": "URL",
-    "sha256": "SHA-256 (optional)",
-    "sha256Hint": "64 hex digits from the publisher's checksum file.",
     "errors": {
       "url": "Enter an http or https URL.",
       "sha256": "Use 64 hex digits."
@@ -5901,26 +5864,8 @@
     "deleteDescription": "Only the store resource is removed. The data in the bucket or directory stays; remove it by hand. A store that still has backups cannot be deleted.",
     "deleted": "Backup store {{name}} deleted.",
     "createTitle": "Create a backup store",
-    "createDescription": "Choose where the pieces go, whether they are encrypted, and when space cleanup and verification run.",
-    "created": "Backup store {{name}} created. It is being initialized.",
     "done": "Done",
-    "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
-    "endpoint": "Endpoint",
-    "endpointHint": "An https:// URL, such as https://s3.eu-central-1.amazonaws.com or your MinIO address.",
-    "region": "Region",
-    "bucket": "Bucket",
-    "prefix": "Prefix (optional)",
-    "prefixHint": "A folder inside the bucket, such as orbivisor/. Leave empty to use the whole bucket.",
-    "pathStyle": "Path-style addresses (MinIO, Ceph RGW)",
-    "accessKeyId": "Access key ID",
-    "secretKey": "Secret access key",
-    "secretHint": "Kept in the cluster database only. It is never shown again.",
-    "caPem": "CA certificate (optional)",
-    "caHint": "PEM of the CA that signed the endpoint certificate. Leave empty to trust the system roots.",
     "readOnly": "Attach read-only",
-    "readOnlyHint": "Opens a store another cluster owns, to restore from it (disaster recovery). Backups, deletes and cleanup are blocked; Scan adds its backups here.",
-    "storeId": "Store ID",
-    "storeIdHint": "The directory name under store/ in the pool, written by the cluster that made the store.",
     "encrypt": {
       "none": "No encryption",
       "generate": "Encrypt with a new key",
@@ -5938,7 +5883,6 @@
     "unlockHint": "The passphrase given when the key was escrowed.",
     "escrowPassphrase": "Escrow passphrase (optional)",
     "escrowHint": "Also wraps the key with this passphrase inside the store, so the store can be opened without this cluster. At least 8 characters. The passphrase is not saved.",
-    "scheduleHint": "Times are UTC. Space cleanup removes pieces no backup uses any more; verification re-reads pieces and checks them.",
     "gcAt": "Cleanup time (UTC)",
     "gcDays": "Cleanup days",
     "verifyScheduled": "Verify on a schedule",
@@ -5980,7 +5924,6 @@
       "printTitle": "Orbivisor backup store {{name}}",
       "printBlocked": "The print window was blocked. Allow pop-ups, or copy the key.",
       "saved": "I have stored the recovery key",
-      "confirmFirst": "Confirm that you have stored the recovery key before closing. It is shown only now.",
       "title": "Key",
       "aes": "AES-256-GCM on the nodes",
       "fingerprint": "Fingerprint:",
@@ -6120,12 +6063,6 @@
       "failed": "The recovery failed."
     },
     "recovering": "Recovering to a point in time",
-    "section": {
-      "backend": "Location",
-      "schedule": "Cleanup and verification",
-      "lock": "Backup lock"
-    },
-    "s3Advanced": "More: region, prefix, path style, CA",
     "notFound": "Backup store {{name}} does not exist. It was deleted or the address is wrong."
   },
   "liveRestore": {
@@ -6299,13 +6236,6 @@
     "pools": {
       "intro": "Where VM disks (volumes) and backups are kept. A 'local' pool is separate on each node; a 'shared' pool is used by all nodes. VMs on shared pools move between nodes quickly and HA can restart them anywhere (on local pools, only where a replica exists).",
       "empty": "To create VMs you need a pool for their disks. The simplest is a folder (directory) on each node.",
-      "name": "The name screens and VM settings use for this pool. Lowercase letters, digits and - only (not at the start or end); it cannot be changed later.",
-      "vg": "An LVM volume group that already exists on the nodes (check with `vgs`).",
-      "thinpool": "The LVM area that only takes the space VMs actually write. In `lvs`, its attributes start with 'twi'.",
-      "sharedVg": "The shared volume group on a LUN every node sees (check with `vgs`).",
-      "dataset": "A ZFS dataset that already exists on the nodes (e.g. tank/opl, see `zfs list`). VM disks become zvols under it.",
-      "cephPool": "An RBD pool that already exists in Ceph. With Orbivisor-managed Ceph, use a pool made on the Ceph page.",
-      "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty.",
       "lock": "Nobody can delete a backup for this many days after it is made (1–3650). Empty is off. It can only grow later.",
       "lockSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
@@ -6376,11 +6306,6 @@
     },
     "backupStores": {
       "intro": "A backup store keeps identical content only once. Backups are cut into pieces and each identical piece is stored once; cleanup removes pieces no backup uses to give the space back.",
-      "name": "The name screens and backup schedules use for this store. Lowercase letters, digits and - only (not at the start or end).",
-      "backend": "Where the pieces are actually kept: a backup pool (a folder or NFS on the nodes) or an S3-compatible bucket (AWS S3, MinIO and so on).",
-      "region": "The region of the bucket, such as us-east-1. Without regions (like MinIO), us-east-1 usually works.",
-      "bucket": "The S3 bucket that holds the pieces. Create it first.",
-      "accessKeyId": "The access key ID of an S3 user that can read, write, list and delete objects in the bucket (without delete, cleanup fails and space keeps growing).",
       "verifyMode": "Full re-reads every piece the checked backups use, to find damage (slow). Metadata only checks those pieces exist (fast).",
       "gcAt": "When the space cleanup starts (UTC, HH:MM). Pick a time with few backups running, such as 05:00.",
       "escrowPassphrase": "The passphrase that wraps the key (8+ characters). With the store and this passphrase you can open the backups even without this cluster.",
@@ -6419,10 +6344,6 @@
       "empty": "You need an ISO file to install an OS. Upload one from your computer or download it straight from the publisher's URL."
     },
     "downloads": {
-      "url": "The http or https address of the file. A node that uses the pool must reach it directly.",
-      "name": "The name for the downloaded file. Filled in from the URL's file name.",
-      "pool": "The storage pool for the file. A shared pool is best when VMs on several nodes will use it.",
-      "sourceFormat": "The format of the file being downloaded. VMware disks are vmdk.",
       "format": "The format kept in the pool. qcow2 takes only what is written and supports snapshots; raw is a little faster."
     },
     "uploads": {
@@ -6451,9 +6372,6 @@
     "volumes": {
       "intro": "The VM disks (volumes). Create an empty disk, upload or download an image as a disk, grow disks or delete them.",
       "empty": "There are no disks yet. Creating a VM creates its disk, and you can also create an empty disk here.",
-      "name": "The name of the disk. VM settings attach it by this name.",
-      "pool": "The storage pool for the disk. On a shared pool the VM moves to other nodes quickly.",
-      "size": "The disk size the VM sees. A qcow2 disk only takes what is written. It can only grow later.",
       "format": "qcow2: takes only what is written, supports snapshots (recommended). raw: one plain file, a little faster, but no snapshots on directory and NFS pools.",
       "newSize": "Only a larger size works. Grow the partition inside the guest afterwards."
     },

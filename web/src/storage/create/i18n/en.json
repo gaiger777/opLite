@@ -1,0 +1,164 @@
+{
+  "storageCreate": {
+    "pool": {
+      "sentence": "Create {{kind}} pool {{name}} at {{place}} on {{where}}.",
+      "allNodes": "All nodes",
+      "everyNode": "all nodes",
+      "someNodes_one": "{{count}} node",
+      "someNodes_other": "{{count}} nodes",
+      "useIso": "ISO images",
+      "onlyDisks": "This kind holds VM disks only. Directory and NFS pools also hold ISO images and backups.",
+      "why": {
+        "name": "Named after the kind, not used yet",
+        "allNodes": "Every node (the default)",
+        "folder": "The folder you were looking at"
+      },
+      "kindShort": {
+        "dir": "A directory on each node, or a mount every node shares",
+        "nfs": "An NFS export every node mounts",
+        "lvm-thin": "Thin volumes in a volume group on each node",
+        "zfs": "zvols in a ZFS dataset on each node",
+        "rbd": "Block images in a Ceph pool",
+        "lvm-shared": "One volume group on a SAN LUN all nodes see"
+      },
+      "preset": {
+        "local-dir": "Node-local directory",
+        "nfs-share": "NFS share (disks, ISO, backups)",
+        "ceph-rbd": "Ceph RBD"
+      }
+    },
+    "free": "{{size}} free",
+    "store": {
+      "sentence": "Create backup store {{name}} in {{where}} ({{encryption}}).",
+      "backend": {
+        "pool": "A directory or NFS pool that stores backups",
+        "s3": "A bucket on an S3-compatible service, off this cluster"
+      },
+      "access": "New or existing",
+      "fresh": "A new store",
+      "attach": "Attach read-only (store {{id}})",
+      "lockOff": "Off",
+      "lockDays_one": "{{count}} day",
+      "lockDays_other": "{{count}} days",
+      "gc": "Cleanup",
+      "verify": "Verification",
+      "verifyOff": "Off",
+      "daily": "Every day {{at}}",
+      "newPool": "Create a backup pool",
+      "why": {
+        "name": "Not used yet"
+      }
+    },
+    "volume": {
+      "created": "Creating volume {{name}}.",
+      "noPool": "No storage pool can hold volumes on a node that is online.",
+      "why": {
+        "format": "The pool's default format"
+      }
+    },
+    "image": {
+      "isoTitle": "Add an ISO image",
+      "diskTitle": "Add a disk image",
+      "url": "Or download from URL",
+      "fileHint": "Drop a file here or choose one; it is uploaded through {{node}}.",
+      "source": "Choose a file to upload or enter a URL to download from.",
+      "uploading": "Uploading {{name}}.",
+      "downloading": "Downloading {{name}}.",
+      "why": {
+        "source": "From the file name"
+      }
+    },
+    "backupStores": {
+      "accessKeyId": "Access key ID",
+      "bucket": "Bucket",
+      "caHint": "PEM of the CA that signed the endpoint certificate. Leave empty to trust the system roots.",
+      "caPem": "CA certificate (optional)",
+      "createDescription": "Choose where the pieces go, whether they are encrypted, and when space cleanup and verification run.",
+      "created": "Backup store {{name}} created. It is being initialized.",
+      "endpoint": "Endpoint",
+      "endpointHint": "An https:// URL, such as https://s3.eu-central-1.amazonaws.com or your MinIO address.",
+      "key": {
+        "confirmFirst": "Confirm that you have stored the recovery key before closing. It is shown only now."
+      },
+      "pathStyle": "Path-style addresses (MinIO, Ceph RGW)",
+      "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
+      "prefix": "Prefix (optional)",
+      "prefixHint": "A folder inside the bucket, such as orbivisor/. Leave empty to use the whole bucket.",
+      "readOnlyHint": "Opens a store another cluster owns, to restore from it (disaster recovery). Backups, deletes and cleanup are blocked; Scan adds its backups here.",
+      "region": "Region",
+      "s3Advanced": "More: region, prefix, path style, CA",
+      "secretHint": "Kept in the cluster database only. It is never shown again.",
+      "secretKey": "Secret access key",
+      "section": {
+        "backend": "Location",
+        "lock": "Backup lock"
+      },
+      "storeId": "Store ID",
+      "storeIdHint": "The directory name under store/ in the pool, written by the cluster that made the store."
+    },
+    "downloads": {
+      "sha256": "SHA-256 (optional)",
+      "sha256Hint": "64 hex digits from the publisher's checksum file."
+    },
+    "help": {
+      "backupStores": {
+        "accessKeyId": "The access key ID of an S3 user that can read, write, list and delete objects in the bucket (without delete, cleanup fails and space keeps growing).",
+        "bucket": "The S3 bucket that holds the pieces. Create it first.",
+        "name": "The name screens and backup schedules use for this store. Lowercase letters, digits and - only (not at the start or end).",
+        "region": "The region of the bucket, such as us-east-1. Without regions (like MinIO), us-east-1 usually works."
+      },
+      "downloads": {
+        "pool": "The storage pool for the file. A shared pool is best when VMs on several nodes will use it.",
+        "url": "The http or https address of the file. A node that uses the pool must reach it directly."
+      },
+      "pools": {
+        "cephPool": "An RBD pool that already exists in Ceph. With Orbivisor-managed Ceph, use a pool made on the Ceph page.",
+        "dataset": "A ZFS dataset that already exists on the nodes (e.g. tank/opl, see `zfs list`). VM disks become zvols under it.",
+        "name": "The name screens and VM settings use for this pool. Lowercase letters, digits and - only (not at the start or end); it cannot be changed later.",
+        "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty.",
+        "sharedVg": "The shared volume group on a LUN every node sees (check with `vgs`).",
+        "thinpool": "The LVM area that only takes the space VMs actually write. In `lvs`, its attributes start with 'twi'.",
+        "vg": "An LVM volume group that already exists on the nodes (check with `vgs`)."
+      },
+      "volumes": {
+        "name": "The name of the disk. VM settings attach it by this name.",
+        "pool": "The storage pool for the disk. On a shared pool the VM moves to other nodes quickly.",
+        "size": "The disk size the VM sees. A qcow2 disk only takes what is written. It can only grow later."
+      }
+    },
+    "pools": {
+      "cephConf": "ceph.conf path (optional)",
+      "cephConfHint": "An absolute path on the nodes, /etc/ceph/ceph.conf if empty.",
+      "cephPool": "Ceph pool",
+      "cephUser": "Ceph user (optional)",
+      "cephUserHint": "The Ceph client ID without the \"client.\" prefix. Uses admin if empty.",
+      "connection": "Connection details",
+      "created": "Created storage pool {{name}}.",
+      "dataset": "Dataset",
+      "errors": {
+        "nodesGone": "The chosen nodes are no longer in the cluster. Choose again.",
+        "path": "Enter an absolute path (starting with /)."
+      },
+      "export": "Export path",
+      "exportHint": "The absolute path the server exports, such as /srv/vm.",
+      "iscsi": "Log in to an iSCSI target",
+      "iscsiHint": "Each node logs in to the target before using the volume group. Leave unchecked when the nodes already see the LUN, such as over Fibre Channel.",
+      "namespace": "Namespace (optional)",
+      "nodes": "Nodes",
+      "nodesHint": "Leave all unchecked to use it on every node.",
+      "options": "Mount options (optional)",
+      "optionsHint": "Comma-separated options passed to mount -o after nosuid,nodev,noexec,retry=0, such as vers=4.2,hard.",
+      "path": "Directory",
+      "pathHint": "An absolute path on the nodes.",
+      "portal": "iSCSI portal",
+      "portalHint": "Host name or IP address with an optional port, such as san.lan:3260 or [fd00::5]:3260.",
+      "server": "NFS server",
+      "serverHint": "Host name or IP address.",
+      "sharedHint": "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
+      "target": "iSCSI target",
+      "targetHint": "The target name, such as iqn.2003-01.org.example:storage.",
+      "thinpool": "Thin pool",
+      "vg": "Volume group"
+    }
+  }
+}

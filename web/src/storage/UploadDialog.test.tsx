@@ -2,8 +2,10 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { useState } from "react";
+
 import { resetUploads } from "@/storage/upload";
-import { VolumesPage } from "@/storage/VolumesPage";
+import { UploadDialog } from "@/storage/UploadDialog";
 import { FakeXhr } from "@/test/fakeXhr";
 import { NODE, pool, poolState } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -17,12 +19,10 @@ afterEach(() => {
 
 const nas = pool("nas", { backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm" } });
 
-/** 디스크 화면 머리: 주 단추는 "빈 볼륨 만들기", 올리기는 붙은 화살표 메뉴에 있다(계획 85-5) */
-async function openUpload() {
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
-  );
-  await userEvent.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+/** 이주 화면(`DiskFlow`)이 여는 올리기 서랍 — 디스크 화면은 CX-3부터 빠른 카드(`storage/create/ImageCard`)를 쓴다 */
+function Host() {
+  const [open, setOpen] = useState(true);
+  return open ? <UploadDialog onClose={() => setOpen(false)} /> : null;
 }
 
 it("uploads a chosen file into a new volume", async () => {
@@ -47,8 +47,7 @@ it("uploads a chosen file into a new volume", async () => {
     ),
     http.post(apiUrl("/volumes/import/check"), () => new HttpResponse(null, { status: 204 })),
   );
-  renderPage(<VolumesPage />);
-  await openUpload();
+  renderPage(<Host />);
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByText(/connected to \(node-a\)/)).toBeInTheDocument();
   await userEvent.click(within(dialog).getByRole("button", { name: "Upload" }));
@@ -92,8 +91,7 @@ it("imports into LVM-thin pools as raw", async () => {
     ),
     http.post(apiUrl("/volumes/import/check"), () => new HttpResponse(null, { status: 204 })),
   );
-  renderPage(<VolumesPage />);
-  await openUpload();
+  renderPage(<Host />);
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   await userEvent.upload(within(dialog).getByLabelText("Image file"), new File(["disk"], "a.vmdk"));
   await userEvent.selectOptions(await within(dialog).findByLabelText("Storage pool"), "fast");
@@ -113,8 +111,7 @@ it("imports into LVM-thin pools as raw", async () => {
 it("says when it cannot tell the node it is connected to", async () => {
   mockLists({ "storage-pool": [pool("local")], node: [NODE] });
   // whoami가 노드를 알리지 않았다(노드를 읽지 못한다).
-  renderPage(<VolumesPage />, { as: { user: ADMIN.user, name: ADMIN.name, role: ADMIN.role } });
-  await openUpload();
+  renderPage(<Host />, { as: { user: ADMIN.user, name: ADMIN.name, role: ADMIN.role } });
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "Cannot tell which node you are connected to.",
@@ -137,8 +134,7 @@ it("offers every visible pool to a folder user who cannot read nodes", async () 
       }),
     ),
   );
-  renderPage(<VolumesPage />, { as: { ...ADMIN, role: "none" } });
-  await openUpload();
+  renderPage(<Host />, { as: { ...ADMIN, role: "none" } });
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByText(/connected to \(node-a\)/)).toBeInTheDocument();
   const select = within(dialog).getByLabelText("Storage pool");
@@ -167,8 +163,7 @@ it("says when the pools cannot be read instead of saying there are none", async 
       }),
     ),
   );
-  renderPage(<VolumesPage />);
-  await openUpload();
+  renderPage(<Host />);
   const dialog = await screen.findByRole("dialog", { name: "Upload a disk image" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",

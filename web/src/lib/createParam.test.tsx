@@ -21,7 +21,6 @@ it.each([
   ["/storage-pools", <PoolsPage />, "Create a storage pool"],
   ["/networks", <NetworksPage />, "Create a network"],
   ["/backup-jobs", <BackupJobsPage />, "Create backup schedule"],
-  ["/isos", <IsosPage />, "Upload an ISO image"],
 ])(
   "opens the create dialog of %s from ?create=1 and drops the query",
   async (path, page, title) => {
@@ -30,6 +29,13 @@ it.each([
     expect(router.state.location.search).toBe("?x=1");
   },
 );
+
+// 만들기 개편 CX-3: ISO는 목록 위 제자리 빠른 카드(올리기·받기 한 카드)
+it("opens the ISO card from ?create=1 and drops the query", async () => {
+  const { router } = renderPage(<IsosPage />, { path: "/isos", url: "/isos?create=1&x=1" });
+  expect(await screen.findByRole("form", { name: "Add an ISO image" })).toBeInTheDocument();
+  expect(router.state.location.search).toBe("?x=1");
+});
 
 it("does not open it for a role that cannot create", async () => {
   const { router } = renderPage(<PoolsPage />, {

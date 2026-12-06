@@ -63,11 +63,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     to: "/storage-pools?create=1",
     gate: { privilege: "cluster.admin", root: true },
     terms: "storage pool nfs lvm zfs ceph rbd iscsi",
+    similar: true,
   },
   {
     id: "volume",
     group: "storage",
-    to: "/volumes",
+    to: "/volumes?create=1",
     gate: { privilege: "storage.allocate" },
     terms: "volume disk",
   },
@@ -84,6 +85,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     to: "/backup-stores?create=1",
     gate: { privilege: "storage.config", root: true },
     terms: "backup store s3 dedup repository",
+    similar: true,
   },
   {
     id: "network",

@@ -9,19 +9,12 @@ import { HaChecksPage } from "@/ha-checks/HaChecksPage";
 import { HaGroupsPage } from "@/ha-groups/HaGroupsPage";
 import { NotificationTargetsPage } from "@/alerts/NotificationTargetsPage";
 import { PlacementRulesPage } from "@/placement/PlacementRulesPage";
-import { PoolsPage } from "@/storage/PoolsPage";
 import { NODE, pool } from "@/test/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const CASES: [string, () => React.ReactElement, string, string[], { path?: string }?][] = [
-  [
-    "Create a storage pool",
-    () => <PoolsPage />,
-    "Create a storage pool",
-    ["Basics", "Connection details", "Nodes"],
-  ],
   [
     "Create backup schedule",
     () => <BackupJobsPage />,

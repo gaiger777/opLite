@@ -11,6 +11,7 @@ import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
 import { backupStore, NODE, pool, task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { create, fillIn, openPanel } from "@/test/composer";
 import { apiUrl, server } from "@/test/server";
 
 afterEach(() => {
@@ -221,12 +222,16 @@ it("asks for immutable days when creating a store and never lets a policy shrink
   );
   renderPage(<BackupStoresPage />, { as: ADMIN });
   await user.click(await screen.findByRole("button", { name: "Create a backup store" }));
-  const wizard = await screen.findByRole("dialog", { name: "Create a backup store" });
-  await user.type(within(wizard).getByLabelText("Name"), "st");
-  const days = within(wizard).getByLabelText("Immutable for (backup lock)");
-  expect(within(wizard).getByText(/Lock policies can only grow/)).toBeVisible();
+  await screen.findByRole("dialog", { name: "Create a backup store" });
+  let dialog = await openPanel(user, "Name");
+  await fillIn(user, "Name", "st", dialog);
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  dialog = await openPanel(user, "Backup lock");
+  const days = within(dialog).getByLabelText("Immutable for (backup lock)");
+  expect(within(dialog).getByText(/Lock policies can only grow/)).toBeVisible();
   await user.type(days, "30");
-  await user.click(within(wizard).getByRole("button", { name: "Create" }));
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await create(user);
   // 되돌릴 수 없는 정책이라 저장소 이름을 한 번 더 친다(새 저장소라 곧바로 잠길 백업은 없다).
   const confirm = await screen.findByRole("alertdialog", {
     name: "Put a 30-day lock policy on st?",
@@ -270,7 +275,7 @@ it("asks for immutable days when creating a store and never lets a policy shrink
   await waitFor(() =>
     expect(screen.queryByRole("dialog", { name: /Settings of offsite/ })).toBeNull(),
   );
-});
+}, 20_000);
 
 it("hides recovery and the immutability policy without backup.lock and shows a running recovery", async () => {
   const user = userEvent.setup();

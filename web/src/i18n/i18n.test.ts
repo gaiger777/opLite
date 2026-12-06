@@ -50,6 +50,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
+import storageCreateEn from "@/storage/create/i18n/en.json";
+import storageCreateKo from "@/storage/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -109,6 +111,8 @@ it("has the same keys in every language", () => {
     [flowsEn, flowsKo, "flows"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
+    // 스토리지 만들기 흐름(만들기 개편 CX-3 — `storage/create/load.ts`)
+    [storageCreateEn, storageCreateKo, "storageCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -1,0 +1,526 @@
+// 풀 만들기 작성기(만들기 개편 설계 §11 — C서): [종류 카드] → [연결(종류별 작은 폼)], [이름]·[노드(여럿, 기본 모두)]·[쓰임]·[폴더].
+// 값 꼴·검사·요청은 `pool.ts`(옛 서랍의 것 그대로 — 바이트 같음). 프리셋 셋, 비슷하게 만들기(`from`).
+import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
+import type { Node, StoragePool } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
+import { Field } from "@/components/Field";
+import { ListPending } from "@/components/ListPending";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ChoiceCards, ChoiceList, MultiPick } from "@/composer/Choices";
+import { Composer } from "@/composer/Composer";
+import type { Problem } from "@/composer/problems";
+import type { ComposerSpec, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
+import { useNewFolder } from "@/folders/FolderSelect";
+import {
+  emptyPoolForm,
+  holdsFiles,
+  POOL_KINDS,
+  POOL_PRESETS,
+  type CreatePoolRequest,
+  type PoolForm,
+  poolErrors,
+  poolFormFrom,
+  poolRequest,
+  withKind,
+} from "@/storage/create/pool";
+import { LocalForm, only } from "@/storage/create/parts";
+
+interface World {
+  nodes: Node[] | undefined;
+  nodesError: unknown;
+  taken: string[];
+  folders: ReturnType<typeof useNewFolder>["options"];
+}
+
+/** 칸 → 패널·요소 id */
+const FIELDS: Record<string, [panel: string, id: string]> = {
+  name: ["name", "pool-name"],
+  path: ["connection", "pool-path"],
+  server: ["connection", "pool-server"],
+  export: ["connection", "pool-export"],
+  options: ["connection", "pool-options"],
+  vg: ["connection", "pool-vg"],
+  thinpool: ["connection", "pool-thinpool"],
+  portal: ["connection", "pool-portal"],
+  target: ["connection", "pool-target"],
+  dataset: ["connection", "pool-dataset"],
+  cephPool: ["connection", "pool-ceph-pool"],
+  namespace: ["connection", "pool-namespace"],
+  cephUser: ["connection", "pool-ceph-user"],
+  cephConf: ["connection", "pool-ceph-conf"],
+  nodes: ["nodes", "pool-nodes"],
+};
+const CONNECTION = Object.keys(FIELDS).filter((k) => FIELDS[k]![0] === "connection");
+
+const known = (w: World) => (w.nodes ?? []).map((n) => n.id);
+
+/** 연결 한 줄(목록의 "위치"와 같은 꼴) */
+function where(v: PoolForm): string {
+  switch (v.kind) {
+    case "dir":
+      return v.path;
+    case "nfs":
+      return v.nfsServer && v.nfsExport ? `${v.nfsServer}:${v.nfsExport}` : "";
+    case "lvm-thin":
+      return v.vg && v.thinpool ? `${v.vg}/${v.thinpool}` : "";
+    case "zfs":
+      return v.dataset;
+    case "rbd":
+      return v.cephPool && (v.namespace ? `${v.cephPool}/${v.namespace}` : v.cephPool);
+    case "lvm-shared":
+      return v.vg && (v.iscsi && v.target ? `${v.vg} · ${v.target}` : v.vg);
+  }
+}
+
+export function PoolCreate({
+  from,
+  preset,
+  onClose,
+}: {
+  /** 비슷하게 만들기의 원본 */
+  from?: StoragePool;
+  preset?: string;
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const perms = usePermissions();
+  const nodes = useList("node");
+  const pools = useList("storage-pool");
+  const folder = useNewFolder("storage", "storage.config");
+  const world: World = {
+    nodes: nodes.data,
+    nodesError: nodes.error,
+    taken: (pools.data ?? []).map((p) => p.name),
+    folders: folder.options,
+  };
+  const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
+  const spec = useMemo(() => poolSpec(t, from, preset), [t, from, preset]);
+  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} />;
+}
+
+type T = ReturnType<typeof useTranslation>["t"];
+
+function poolSpec(
+  t: T,
+  from: StoragePool | undefined,
+  preset: string | undefined,
+): ComposerSpec<PoolForm, CreatePoolRequest, World> {
+  const nodeName = (w: World, id: string) => w.nodes?.find((n) => n.id === id)?.name ?? id;
+  const panels: PanelSpec<PoolForm, World>[] = [
+    {
+      id: "kind",
+      title: t("pools.kind"),
+      required: true,
+      at: { col: 1, row: 1 },
+      wide: true,
+      summary: (v) => t(`pools.kinds.${v.kind}`),
+      picker: ({ v, ctx, choose }) => (
+        <ChoiceCards
+          label={t("pools.kind")}
+          choices={POOL_KINDS.map((kind) => ({
+            id: kind,
+            label: t(`pools.kinds.${kind}`),
+            description: t(`storageCreate.pool.kindShort.${kind}`),
+            current: v.kind === kind,
+            onChoose: () => choose(withKind(v, kind, ctx.world.taken)),
+          }))}
+        />
+      ),
+    },
+    {
+      id: "connection",
+      title: t("storageCreate.pools.connection"),
+      required: true,
+      at: { col: 2, row: 1 },
+      wide: true,
+      summary: (v) => {
+        const text = where(v);
+        return text && v.kind === "dir" && v.shared ? `${text} · ${t("pools.shared")}` : text;
+      },
+      picker: ({ v, ctx, choose }) => (
+        <LocalForm
+          v={v}
+          choose={choose}
+          check={(next) => only(poolErrors(next, known(ctx.world)), CONNECTION)}
+        >
+          {(l, set, errors) => <Connection v={l} set={set} errors={errors} />}
+        </LocalForm>
+      ),
+    },
+    {
+      id: "name",
+      title: t("common.name"),
+      required: true,
+      at: { col: 1, row: 2 },
+      summary: (v) => v.name,
+      auto: (v) => (v.nameAuto ? t("storageCreate.pool.why.name") : null),
+      picker: ({ v, ctx, choose }) => (
+        <LocalForm
+          v={v}
+          choose={(next) => choose({ ...next, nameAuto: next.name === v.name && v.nameAuto })}
+          check={(next) => only(poolErrors(next, known(ctx.world)), ["name"])}
+        >
+          {(l, set, errors) => (
+            <Field
+              id="pool-name"
+              label={t("common.name")}
+              error={errors.name}
+              help={t("storageCreate.help.pools.name")}
+            >
+              {(a11y) => (
+                <Input
+                  id="pool-name"
+                  value={l.name}
+                  onChange={(e) => set({ name: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          )}
+        </LocalForm>
+      ),
+    },
+    {
+      id: "nodes",
+      title: t("storageCreate.pools.nodes"),
+      at: { col: 2, row: 2 },
+      wide: true,
+      summary: (v, ctx) =>
+        v.nodes.length === 0
+          ? t("storageCreate.pool.allNodes")
+          : v.nodes.map((id) => nodeName(ctx.world, id)).join(", "),
+      auto: (v) => (v.nodes.length === 0 ? t("storageCreate.pool.why.allNodes") : null),
+      picker: (p) => <NodesPicker {...p} />,
+    },
+    {
+      id: "uses",
+      title: t("pools.uses"),
+      at: { col: 1, row: 3 },
+      summary: (v) =>
+        [
+          t("pools.useVmDisks"),
+          ...(holdsFiles(v.kind) ? [t("storageCreate.pool.useIso")] : []),
+          ...(holdsFiles(v.kind) && v.backups ? [t("pools.useBackups")] : []),
+        ].join(" · "),
+      picker: ({ v, set }) =>
+        holdsFiles(v.kind) ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="pool-backups"
+                data-autofocus=""
+                checked={v.backups}
+                onCheckedChange={(on) => set({ ...v, backups: on === true })}
+                aria-describedby="pool-backups-hint"
+              />
+              <Label htmlFor="pool-backups">{t("pools.storeBackups")}</Label>
+            </div>
+            <p id="pool-backups-hint" className="text-xs text-muted-foreground">
+              {t("pools.storeBackupsHint")}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t("storageCreate.pool.onlyDisks")}</p>
+        ),
+    },
+    {
+      id: "folder",
+      title: t("folders.folder"),
+      at: { col: 2, row: 3 },
+      visible: (_, ctx) => ctx.world.folders.any,
+      summary: (v, ctx) =>
+        v.folder === ""
+          ? t("folders.root")
+          : (ctx.world.folders.inside.find((f) => f.id === v.folder)?.path ?? v.folder),
+      auto: (v, ctx) =>
+        v.folder !== "" && v.folder === ctx.folder ? t("storageCreate.pool.why.folder") : null,
+      picker: ({ v, ctx, choose }) => (
+        <ChoiceList
+          label={t("folders.folder")}
+          choices={[
+            ...(ctx.world.folders.root ? [{ id: "", path: t("folders.root") }] : []),
+            ...ctx.world.folders.inside,
+          ].map((f) => ({
+            id: f.id || "root",
+            label: f.path,
+            current: v.folder === f.id,
+            onChoose: () => choose({ ...v, folder: f.id }),
+          }))}
+        />
+      ),
+    },
+  ];
+
+  return {
+    id: "pool",
+    title: () => t("pools.createTitle"),
+    initial: (ctx) => {
+      const start = from
+        ? poolFormFrom(from, ctx.world.taken)
+        : emptyPoolForm(ctx.world.taken, ctx.folder);
+      const chosen = POOL_PRESETS.find((p) => p.id === preset);
+      return chosen ? chosen.apply(start, ctx.world.taken) : start;
+    },
+    panels,
+    links: [{ from: "kind", to: "connection" }],
+    problems: (v, ctx) =>
+      Object.entries(poolErrors(v, known(ctx.world))).map(([field, key]): Problem => ({
+        at: FIELDS[field]![0],
+        field: FIELDS[field]![1],
+        key,
+        level: "error",
+        source: "browser",
+      })),
+    request: (v, ctx) => poolRequest(v, known(ctx.world)),
+    submit: async (req) => {
+      await call(api.POST("/storage-pools", { body: req }));
+      toast.success(t("storageCreate.pools.created", { name: req.name }));
+      return { name: req.name };
+    },
+    sentence: (v, ctx) =>
+      t("storageCreate.pool.sentence", {
+        kind: t(`pools.kinds.${v.kind}`),
+        name: v.name || "…",
+        where:
+          v.nodes.length === 0
+            ? t("storageCreate.pool.everyNode")
+            : t("storageCreate.pool.someNodes", { count: v.nodes.length }),
+        place: where(v) || "…",
+        nodes: ctx.world.nodes?.length ?? 0,
+      }),
+    presets: POOL_PRESETS.map((p) => ({
+      id: p.id,
+      label: t(`storageCreate.pool.preset.${p.id}`),
+      apply: (v, ctx) => p.apply(v, ctx.world.taken),
+    })),
+  };
+}
+
+/** 종류별 연결 칸(옛 서랍의 칸 그대로 — 같은 id·이름표·설명) */
+function Connection({
+  v,
+  set,
+  errors,
+}: {
+  v: PoolForm;
+  set(patch: Partial<PoolForm>, clear?: readonly string[]): void;
+  errors: Record<string, string>;
+}) {
+  const { t } = useTranslation();
+  const text = (
+    id: string,
+    key: keyof PoolForm,
+    label: string,
+    error: string | undefined,
+    help: string,
+    placeholder?: string,
+    info?: string,
+  ) => (
+    <Field key={id} id={id} label={label} error={error} help={help} info={info}>
+      {(a11y) => (
+        <Input
+          id={id}
+          placeholder={placeholder}
+          value={v[key] as string}
+          onChange={(e) => set({ [key]: e.target.value })}
+          {...a11y}
+        />
+      )}
+    </Field>
+  );
+  const check = (id: string, key: "shared" | "iscsi", label: string, hint: string) => (
+    <div key={id} className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={id}
+          checked={v[key]}
+          // iSCSI를 바꾸면 포털·타깃의 앞 오류는 맞지 않으므로 지운다.
+          onCheckedChange={(on) =>
+            set({ [key]: on === true }, key === "iscsi" ? ["portal", "target"] : [])
+          }
+          aria-describedby={`${id}-hint`}
+        />
+        <Label htmlFor={id}>{label}</Label>
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {hint}
+      </p>
+    </div>
+  );
+  const fields = {
+    dir: [
+      text(
+        "pool-path",
+        "path",
+        t("storageCreate.pools.path"),
+        errors.path,
+        t("storageCreate.pools.pathHint"),
+        "/var/lib/orbivisor/pool",
+      ),
+      // 밖에서 마운트한 공유 디렉터리. 공유가 아닌 풀의 VM은 볼륨이 있는 노드에서만 돈다.
+      check("pool-shared", "shared", t("pools.shared"), t("storageCreate.pools.sharedHint")),
+    ],
+    nfs: [
+      text(
+        "pool-server",
+        "nfsServer",
+        t("storageCreate.pools.server"),
+        errors.server,
+        t("storageCreate.pools.serverHint"),
+        "nas.lan",
+      ),
+      text(
+        "pool-export",
+        "nfsExport",
+        t("storageCreate.pools.export"),
+        errors.export,
+        t("storageCreate.pools.exportHint"),
+        "/srv/vm",
+      ),
+      text(
+        "pool-options",
+        "nfsOptions",
+        t("storageCreate.pools.options"),
+        errors.options,
+        t("storageCreate.pools.optionsHint"),
+      ),
+    ],
+    "lvm-thin": [
+      text(
+        "pool-vg",
+        "vg",
+        t("storageCreate.pools.vg"),
+        errors.vg,
+        t("storageCreate.help.pools.vg"),
+        "vg0",
+      ),
+      text(
+        "pool-thinpool",
+        "thinpool",
+        t("storageCreate.pools.thinpool"),
+        errors.thinpool,
+        t("storageCreate.help.pools.thinpool"),
+        "thinpool",
+        "storageCreate.pools.thinpool",
+      ),
+    ],
+    zfs: [
+      text(
+        "pool-dataset",
+        "dataset",
+        t("storageCreate.pools.dataset"),
+        errors.dataset,
+        t("storageCreate.help.pools.dataset"),
+        "tank/opl",
+      ),
+    ],
+    rbd: [
+      text(
+        "pool-ceph-pool",
+        "cephPool",
+        t("storageCreate.pools.cephPool"),
+        errors.cephPool,
+        t("storageCreate.help.pools.cephPool"),
+        "rbd",
+      ),
+      text(
+        "pool-namespace",
+        "namespace",
+        t("storageCreate.pools.namespace"),
+        errors.namespace,
+        t("storageCreate.help.pools.namespace"),
+      ),
+      text(
+        "pool-ceph-user",
+        "cephUser",
+        t("storageCreate.pools.cephUser"),
+        errors.cephUser,
+        t("storageCreate.pools.cephUserHint"),
+      ),
+      text(
+        "pool-ceph-conf",
+        "cephConf",
+        t("storageCreate.pools.cephConf"),
+        errors.cephConf,
+        t("storageCreate.pools.cephConfHint"),
+      ),
+    ],
+    "lvm-shared": [
+      text(
+        "pool-vg",
+        "vg",
+        t("storageCreate.pools.vg"),
+        errors.vg,
+        t("storageCreate.help.pools.sharedVg"),
+        "san",
+      ),
+      // FC·멀티패스처럼 노드가 이미 LUN을 보면 로그인하지 않는다.
+      check(
+        "pool-iscsi",
+        "iscsi",
+        t("storageCreate.pools.iscsi"),
+        t("storageCreate.pools.iscsiHint"),
+      ),
+      ...(v.iscsi
+        ? [
+            text(
+              "pool-portal",
+              "portal",
+              t("storageCreate.pools.portal"),
+              errors.portal,
+              t("storageCreate.pools.portalHint"),
+              "san.lan:3260",
+            ),
+            text(
+              "pool-target",
+              "target",
+              t("storageCreate.pools.target"),
+              errors.target,
+              t("storageCreate.pools.targetHint"),
+              "iqn.2003-01.org.example:storage",
+            ),
+          ]
+        : []),
+    ],
+  }[v.kind];
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">{t(`pools.kindHint.${v.kind}`)}</p>
+      {fields}
+    </>
+  );
+}
+
+/** 노드 고르기: "모두"(빈 목록 — 기본)나 고른 노드. "모두"를 끄고 아직 고르지 않았으면 그대로 모든 노드다. */
+function NodesPicker({ v, ctx, set }: PickerProps<PoolForm, World>) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(v.nodes.length === 0);
+  const ids = known(ctx.world);
+  return (
+    <div id="pool-nodes" tabIndex={-1} className="flex flex-col gap-2 outline-none">
+      {ctx.world.nodes === undefined ? (
+        <ListPending error={ctx.world.nodesError} />
+      ) : (
+        <MultiPick
+          label={t("storageCreate.pools.nodes")}
+          items={ctx.world.nodes.map((n) => ({ id: n.id, label: n.name }))}
+          value={v.nodes.filter((id) => ids.includes(id))}
+          all={all}
+          onAll={(on) => {
+            setAll(on);
+            set({ ...v, nodes: [] });
+          }}
+          onChange={(nodes) => set({ ...v, nodes })}
+        />
+      )}
+      <p className="text-xs text-muted-foreground">{t("storageCreate.pools.nodesHint")}</p>
+    </div>
+  );
+}

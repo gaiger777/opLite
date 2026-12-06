@@ -6,13 +6,20 @@ import type { List } from "@/api/live";
 import type { Volume } from "@/api/types";
 import { volumeNameError } from "@/storage/volumes";
 import { VolumesPage } from "@/storage/VolumesPage";
+import { resetUploads } from "@/storage/upload";
 import { resetTasks } from "@/tasks/tasks";
+import { FakeXhr } from "@/test/fakeXhr";
 import { installVm, isoVolume, NODE, pool, poolState, task, vm, volume } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
-afterEach(resetTasks);
+afterEach(() => {
+  resetTasks();
+  resetUploads();
+  vi.unstubAllGlobals();
+});
 
 it("checks new volume names like the server", () => {
   expect(volumeNameError("data", [])).toBeUndefined();
@@ -77,37 +84,53 @@ it("creates an empty volume and follows its task", async () => {
       return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
     }),
   );
-  renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "root");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("A volume with this name already exists.")).toBeVisible();
-  expect(within(dialog).getByText("Choose a storage pool.")).toBeVisible();
+  const user = userEvent.setup();
+  const { container } = renderPage(<VolumesPage />);
+  await user.click(await screen.findByRole("button", { name: "Create an empty volume" }));
+  // 목록 위 제자리 카드: 이름 `data-N`에 초점, 풀은 쓸 수 있는 하나(자동), 형식은 풀의 기본
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  const name = within(card).getByLabelText("Name");
+  await waitFor(() => expect(name).toHaveFocus());
+  expect(name).toHaveValue("data-1");
+  expect(
+    within(card).getByRole("button", {
+      name: "Storage pool: local (auto: The only one you can use)",
+    }),
+  ).toBeInTheDocument();
+  await expectNoAxeViolations(container);
+  await user.clear(name);
+  await user.type(name, "root");
+  await user.keyboard("{Enter}");
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "A volume with this name already exists.",
+  );
+  await user.click(within(card).getByRole("button", { name: /^Storage pool/ }));
+  const pools = within(within(card).getByLabelText("Storage pool")).getAllByRole("option");
+  expect(pools.map((o) => o.textContent)).toEqual(["local"]);
 
-  const pools = within(within(dialog).getByLabelText("Storage pool")).getAllByRole("option");
-  expect(pools.map((o) => o.textContent)).toEqual(["—", "local"]);
-
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
-  await userEvent.type(within(dialog).getByLabelText("Name"), "data");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "local");
-  await userEvent.clear(within(dialog).getByLabelText("Size (GiB)"));
-  await userEvent.type(within(dialog).getByLabelText("Size (GiB)"), "0.5");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Format"), "raw");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.clear(name);
+  await user.type(name, "data");
+  await user.clear(within(card).getByLabelText("Size (GiB)"));
+  await user.type(within(card).getByLabelText("Size (GiB)"), "0.5");
+  await user.click(within(card).getByRole("button", { name: /^Format/ }));
+  await user.selectOptions(within(card).getByLabelText("Format"), "raw");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Create volume data")).toBeInTheDocument();
   expect(body).toEqual({
     name: "data",
     spec: { pool: "local", size_bytes: 512 * 1024 ** 2, format: "raw" },
   });
+  // 하나 더: 다음 이름으로 비워진다
+  await waitFor(() => expect(within(card).getByLabelText("Name")).toHaveValue("data-1"));
+  expect(screen.getByRole("status")).toHaveTextContent("Creating volume data.");
 });
 
-it("makes volumes in LVM-thin pools raw", async () => {
-  const fast = pool("fast", { backend: { kind: "lvm-thin", vg: "vg0", thinpool: "tp" } });
+it("creates with one Enter in the roomiest pool and opens from ?create=1", async () => {
+  const big = poolState("big", { available_bytes: 900 * 1024 ** 3, total_bytes: 1000 * 1024 ** 3 });
   mockLists({
-    "storage-pool": [pool("local"), fast],
+    "storage-pool": [pool("local"), pool("big")],
     volume: [],
-    node: [{ ...NODE, status: { ...NODE.status, pools: { fast: poolState("fast") } } }],
+    node: [{ ...NODE, status: { ...NODE.status, pools: { local: poolState("local"), big } } }],
   });
   let body: unknown;
   server.use(
@@ -116,26 +139,79 @@ it("makes volumes in LVM-thin pools raw", async () => {
       return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
     }),
   );
+  const user = userEvent.setup();
+  const { router } = renderPage(<VolumesPage />, { path: "/volumes", url: "/volumes?create=1" });
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  expect(
+    within(card).getByRole("button", {
+      name: "Storage pool: big (auto: The pool with the most free space)",
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(within(card).getByLabelText("Name")).toHaveFocus());
+  await user.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(body).toEqual({
+      name: "data-1",
+      spec: { pool: "big", size_bytes: 16 * 1024 ** 3, format: "qcow2" },
+    }),
+  );
+  // Esc는 접고 초점은 머리의 단추로
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Create an empty volume" })[0]).toHaveFocus(),
+  );
+});
+
+it("makes volumes in LVM-thin pools raw", async () => {
+  const fast = pool("fast", { backend: { kind: "lvm-thin", vg: "vg0", thinpool: "tp" } });
+  mockLists({
+    "storage-pool": [pool("local"), fast],
+    volume: [],
+    node: [
+      {
+        ...NODE,
+        status: { ...NODE.status, pools: { fast: poolState("fast"), local: poolState("local") } },
+      },
+    ],
+  });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/volumes"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
+    }),
+  );
+  const user = userEvent.setup();
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
-  const format = within(dialog).getByLabelText("Format");
-  const formats = () =>
+  await user.click(await screen.findByRole("button", { name: "Create an empty volume" }));
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  // 칩은 한 번에 하나만 펼친다
+  const pick = async (name: string) => {
+    await user.click(within(card).getByRole("button", { name: /^Storage pool/ }));
+    await user.selectOptions(within(card).getByLabelText("Storage pool"), name);
+    await user.click(within(card).getByRole("button", { name: /^Format/ }));
+    return within(card).getByLabelText("Format");
+  };
+  const formats = (format: HTMLElement) =>
     within(format)
       .getAllByRole("option")
       .map((o) => o.textContent);
+  let format = await pick("local");
   expect(format).toHaveValue("qcow2");
   // LVM-thin 풀은 raw 볼륨만 둔다.
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "fast");
+  format = await pick("fast");
   expect(format).toHaveValue("raw");
-  expect(formats()).toEqual(["raw"]);
+  expect(formats(format)).toEqual(["raw"]);
   // 디렉터리 풀로 바꾸면 그 풀의 기본 형식(qcow2)으로 돌아간다.
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "local");
+  format = await pick("local");
   expect(format).toHaveValue("qcow2");
-  expect(formats()).toEqual(["qcow2", "raw"]);
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "fast");
-  await userEvent.type(within(dialog).getByLabelText("Name"), "data");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(formats(format)).toEqual(["qcow2", "raw"]);
+  await pick("fast");
+  await user.clear(within(card).getByLabelText("Name"));
+  await user.type(within(card).getByLabelText("Name"), "data");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Create volume data")).toBeInTheDocument();
   expect(body).toEqual({
     name: "data",
@@ -152,13 +228,11 @@ it("says when the pools cannot be read", async () => {
   );
   renderPage(<VolumesPage />);
   await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+  expect(await screen.findByRole("alert")).toHaveTextContent(
     "You do not have permission to do this.",
   );
 });
 
-// VM 목록을 읽지 못하면 쓰는 VM이 없는지 모른다. 모르는 노드는 id 끝으로 보인다.
 it("does not offer a delete without the VMs", async () => {
   mockLists({
     volume: [volume("data", "local", { node: "019a0f3c-0000-7000-8000-00000000abcd" })],
@@ -332,22 +406,24 @@ it("downloads a disk image from a URL", async () => {
   );
   renderPage(<VolumesPage />);
   const user = userEvent.setup();
-  // 머리의 주 단추는 "빈 볼륨 만들기", 받기·올리기는 붙은 화살표 메뉴에 있다
+  // 머리의 주 단추는 "빈 볼륨 만들기", 받기·올리기는 붙은 화살표 메뉴 — 둘 다 한 카드(파일 끌어 놓기 + URL)
   await user.click(
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
   await user.click(await screen.findByRole("menuitem", { name: "Download from URL" }));
-  const dialog = await screen.findByRole("dialog", { name: "Download a disk image" });
+  const card = await screen.findByRole("form", { name: "Add a disk image" });
   await user.type(
-    within(dialog).getByLabelText("URL"),
+    within(card).getByLabelText("Or download from URL"),
     "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
   );
-  await user.clear(within(dialog).getByLabelText("Name"));
-  await user.type(within(dialog).getByLabelText("Name"), "noble");
-  await user.selectOptions(within(dialog).getByLabelText("Storage pool"), "local");
-  expect(within(dialog).getByLabelText("File format")).toHaveValue("qcow2");
-  await user.selectOptions(within(dialog).getByLabelText("Format"), "raw");
-  await user.click(within(dialog).getByRole("button", { name: "Download" }));
+  await user.clear(within(card).getByLabelText("Name"));
+  await user.type(within(card).getByLabelText("Name"), "noble");
+  expect(within(card).getByRole("button", { name: /^File format/ })).toHaveAccessibleName(
+    "File format: qcow2 (auto: From the file name)",
+  );
+  await user.click(within(card).getByRole("button", { name: /^Format/ }));
+  await user.selectOptions(within(card).getByLabelText("Format"), "raw");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Download volume noble")).toBeInTheDocument();
   expect(body).toEqual({
     name: "noble",
@@ -356,6 +432,73 @@ it("downloads a disk image from a URL", async () => {
     source_format: "qcow2",
     format: "raw",
   });
+});
+
+it("uploads a disk image from the same card into a pool on the connected node", async () => {
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  // 접속한 노드(n1)에서 쓸 수 없는 풀(다른 노드의 풀, 준비되지 않은 NFS 풀)은 고를 수 없다.
+  const nas = pool("nas", { backend: { kind: "nfs", server: "nas.lan", export: "/srv/vm" } });
+  const here = {
+    ...NODE,
+    status: { ...NODE.status, pools: { nas: poolState("nas", { ready: false, error: "down" }) } },
+  };
+  mockLists({
+    "storage-pool": [pool("local"), pool("far", { nodes: ["n2"] }), nas],
+    node: [here],
+    volume: [],
+  });
+  server.use(
+    http.post(apiUrl("/volumes/import/check"), () => new HttpResponse(null, { status: 204 })),
+  );
+  renderPage(<VolumesPage />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  expect(within(card).getByText(/uploaded through node-a/)).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "Choose a file to upload or enter a URL to download from.",
+  );
+  await user.upload(
+    within(card).getByLabelText("Image file"),
+    new File(["disk"], "Ubuntu 24.04.qcow2"),
+  );
+  expect(within(card).getByLabelText("Name")).toHaveValue("ubuntu-24-04");
+  // 파일을 고르면 URL 칸은 쓰지 않는다
+  expect(within(card).getByLabelText("Or download from URL")).toBeDisabled();
+  expect(within(card).getByRole("button", { name: /^File format/ })).toHaveAccessibleName(
+    "File format: qcow2 (auto: From the file name)",
+  );
+  await user.click(within(card).getByRole("button", { name: /^Storage pool/ }));
+  const pools = within(within(card).getByLabelText("Storage pool")).getAllByRole("option");
+  expect(pools.map((o) => o.textContent)).toEqual(["local"]);
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  // 확인을 통과한 뒤에 보낸다.
+  await vi.waitFor(() => expect(FakeXhr.last).toBeDefined());
+  expect(FakeXhr.last!.url).toContain(
+    "/volumes/import?name=ubuntu-24-04&pool=local&format=qcow2&source_format=qcow2",
+  );
+  expect(await screen.findByText(/^Uploading ubuntu-24-04: 0%/)).toBeInTheDocument();
+});
+
+it("says when it cannot tell the node it is connected to before uploading", async () => {
+  mockLists({ "storage-pool": [pool("local")], node: [NODE], volume: [] });
+  // whoami가 노드를 알리지 않았다(노드를 읽지 못한다).
+  renderPage(<VolumesPage />, { as: { user: ADMIN.user, name: ADMIN.name, role: ADMIN.role } });
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.upload(within(card).getByLabelText("Image file"), new File(["disk"], "a.raw"));
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "Cannot tell which node you are connected to.",
+  );
 });
 
 it("shows linked clones' bases and flattens a stopped VM's disk", async () => {
@@ -418,7 +561,7 @@ it("explains an empty volume list with a create button and more help", async () 
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   // 머리의 단추(첫째)와 빈 상태 판의 단추(둘째)가 같은 이름이다 — 빈 상태 판의 것을 누른다
   await userEvent.click(screen.getAllByRole("button", { name: "Create an empty volume" })[1]!);
-  expect(await screen.findByRole("dialog", { name: "Create an empty volume" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "Create an empty volume" })).toBeInTheDocument();
 });
 
 it("keeps the table when only ISO images are hidden", async () => {

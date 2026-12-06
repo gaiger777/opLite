@@ -1,18 +1,16 @@
 import { Download, Plus, Upload } from "lucide-react";
-import { type RefObject, useMemo, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
-import type { components } from "@/api/schema";
 import type { Vm, Volume } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
-import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
@@ -22,21 +20,20 @@ import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { DownloadDialog } from "@/isos/DownloadDialog";
 import { isIso } from "@/isos/isos";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
-import { choosablePools, poolFormats } from "@/storage/pools";
-import { UploadDialog } from "@/storage/UploadDialog";
-import { usePoolNodes } from "@/storage/usePoolNodes";
-import { volumeNameError } from "@/storage/volumes";
+import { useCreateParam } from "@/lib/createParam";
 import { trackTask } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
 import { isStopped } from "@/vms/actions";
 import { gibToBytes } from "@/vms/form";
 
 const MIB = 1024 ** 2;
+
+/** 빈 볼륨·디스크 이미지 빠른 카드(늦게 받는 조각 — 문구와 함께) */
+const VolumeCard = lazy(() => import("@/storage/create/load").then((m) => m.loadVolumeCard()));
+const ImageCard = lazy(() => import("@/storage/create/load").then((m) => m.loadImageCard()));
 
 /** 주소 쿼리의 거름 키 */
 const ISO_KEY = ["iso"];
@@ -47,9 +44,20 @@ export function VolumesPage() {
   const volumes = useList("volume");
   const vms = useList("vm");
   const nodes = useList("node");
-  const [creating, setCreating] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  // 목록 위 제자리 카드: 빈 볼륨·디스크 이미지(올리기·받기). null은 아직 연 적 없음 — 접어도 값은 카드에 남는다
+  const [creating, setCreating] = useState<boolean | null>(null);
+  const [adding, setAdding] = useState<boolean | null>(null);
+  const create = () => {
+    setAdding((a) => (a === null ? null : false));
+    setCreating(true);
+  };
+  const add = () => {
+    setCreating((c) => (c === null ? null : false));
+    setAdding(true);
+  };
+  /** 접으면 머리의 단추로 */
+  const back = () =>
+    setTimeout(() => document.querySelector<HTMLElement>("#volumes-add button")?.focus());
   const state = useTableState("volumes", ISO_KEY);
   // ISO 이미지는 ISO 화면에서 다룬다. 거르기 칩(`?iso=1`)으로 함께 볼 수 있다.
   const showIsos = state.get("iso") === "1";
@@ -62,6 +70,7 @@ export function VolumesPage() {
   const opener = useRef<HTMLElement | null>(null);
   // 볼륨 권한은 그 VM·풀을 따른다(계획 62). 어딘가에 권한이 있으면 단추를 두고 서버가 막는다.
   const write = perms.anywhere("storage.allocate");
+  useCreateParam(create, write);
   // 서버는 VM spec의 디스크와 CD-ROM 매체로 사용 중인지 판단한다(`attached_to`는 마지막으로 실행한 VM이다).
   const userByVolume = useMemo(() => {
     const users = new Map<string, Vm>();
@@ -275,28 +284,57 @@ export function VolumesPage() {
         intro={t("help.volumes.intro")}
         actions={
           write && (
-            <SplitButton
-              icon={<Plus />}
-              label={t("volumes.createTitle")}
-              onClick={() => setCreating(true)}
-              items={[
-                {
-                  id: "upload",
-                  icon: <Upload />,
-                  label: t("uploads.open"),
-                  onSelect: () => setUploading(true),
-                },
-                {
-                  id: "download",
-                  icon: <Download />,
-                  label: t("downloads.open"),
-                  onSelect: () => setDownloading(true),
-                },
-              ]}
-            />
+            <div id="volumes-add">
+              <SplitButton
+                icon={<Plus />}
+                label={t("volumes.createTitle")}
+                onClick={create}
+                items={[
+                  {
+                    id: "upload",
+                    icon: <Upload />,
+                    label: t("uploads.open"),
+                    onSelect: add,
+                  },
+                  {
+                    id: "download",
+                    icon: <Download />,
+                    label: t("downloads.open"),
+                    onSelect: add,
+                  },
+                ]}
+              />
+            </div>
           )
         }
       />
+      {creating !== null && (
+        <Suspense fallback={null}>
+          <VolumeCard
+            open={creating}
+            onOpenChange={(o) => {
+              setCreating(o);
+              if (!o) {
+                back();
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {adding !== null && (
+        <Suspense fallback={null}>
+          <ImageCard
+            content="disk"
+            open={adding}
+            onOpenChange={(o) => {
+              setAdding(o);
+              if (!o) {
+                back();
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="volumes"
         rows={shown}
@@ -315,7 +353,7 @@ export function VolumesPage() {
               help="volumes.page"
               action={
                 write && (
-                  <Button onClick={() => setCreating(true)}>
+                  <Button onClick={create}>
                     <Plus />
                     {t("volumes.createTitle")}
                   </Button>
@@ -339,9 +377,6 @@ export function VolumesPage() {
           },
         ]}
       />
-      {creating && <CreateVolumeDialog onClose={() => setCreating(false)} />}
-      {uploading && <UploadDialog onClose={() => setUploading(false)} />}
-      {downloading && <DownloadDialog content="disk" onClose={() => setDownloading(false)} />}
       {resizingVolume && (
         <ResizeVolumeDialog
           volume={resizingVolume}
@@ -383,142 +418,6 @@ export function VolumesPage() {
         {deleting && <KubernetesDeleteWarning labels={deleting.labels} what="volume" />}
       </ConfirmDialog>
     </div>
-  );
-}
-
-function CreateVolumeDialog({ onClose }: { onClose(): void }) {
-  const { t } = useTranslation();
-  const pools = useList("storage-pool");
-  const volumes = useList("volume");
-  const nodes = usePoolNodes();
-  // 서버는 풀을 쓸 수 있는 온라인 노드에 볼륨을 만든다. 그런 노드가 없는 풀은 고를 수 없다(노드를 읽지 못하면 모두).
-  const usable = choosablePools(pools.data ?? [], nodes);
-  const [name, setName] = useState("");
-  const [pool, setPool] = useState("");
-  const [sizeGib, setSizeGib] = useState("16");
-  const [format, setFormat] = useState<components["schemas"]["ImageFormat"]>("qcow2");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // 형식은 풀 종류를 따른다(LVM-thin 풀은 raw만). 풀을 바꾸면 그 풀의 기본 형식으로 돌린다.
-  const formats = poolFormats(usable.find((p) => p.name === pool));
-  const choosePool = (chosen: string) => {
-    setPool(chosen);
-    setFormat(poolFormats(usable.find((p) => p.name === chosen))[0]);
-  };
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    const nameError = volumeNameError(name, volumes.data?.map((v) => v.name) ?? []);
-    if (nameError) {
-      found.name = nameError;
-    }
-    if (!pool) {
-      found.pool = "vmForm.errors.pool";
-    }
-    const size = gibToBytes(sizeGib);
-    if (size === undefined) {
-      found.size = "vmForm.errors.size";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const task = await call(
-      api.POST("/volumes", {
-        body: { name, spec: { pool, size_bytes: size!, format } },
-      }),
-    );
-    trackTask(task, t("tasks.op.volume-create", { target: name }));
-  }
-
-  return (
-    <FormDialog
-      title={t("volumes.createTitle")}
-      description={t("volumes.createDescription")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field
-        id="volume-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.volumes.name")}
-      >
-        {(a11y) => (
-          <Input
-            id="volume-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      {!pools.isSuccess && <ListPending error={pools.error} />}
-      <Field
-        id="volume-pool"
-        label={t("volumes.pool")}
-        error={errors.pool}
-        help={t("help.volumes.pool")}
-      >
-        {(a11y) => (
-          <NativeSelect
-            id="volume-pool"
-            className="w-full"
-            value={pool}
-            onChange={(e) => choosePool(e.target.value)}
-            {...a11y}
-          >
-            <NativeSelectOption value="">—</NativeSelectOption>
-            {usable.map((p) => (
-              <NativeSelectOption key={p.id} value={p.name}>
-                {p.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      <div className="grid grid-cols-2 gap-4">
-        <Field
-          id="volume-size"
-          label={t("vmForm.sizeGib")}
-          error={errors.size}
-          help={t("help.volumes.size")}
-          info="volumes.size"
-        >
-          {(a11y) => (
-            <Input
-              id="volume-size"
-              inputMode="decimal"
-              value={sizeGib}
-              onChange={(e) => setSizeGib(e.target.value)}
-              {...a11y}
-            />
-          )}
-        </Field>
-        <Field
-          id="volume-format"
-          label={t("volumes.format")}
-          help={t("help.volumes.format")}
-          info="volumes.format"
-        >
-          {(a11y) => (
-            <NativeSelect
-              id="volume-format"
-              className="w-full"
-              value={format}
-              onChange={(e) => setFormat(e.target.value as typeof format)}
-              {...a11y}
-            >
-              {formats.map((f) => (
-                <NativeSelectOption key={f} value={f}>
-                  {f}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-      </div>
-    </FormDialog>
   );
 }
 

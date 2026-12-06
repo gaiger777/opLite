@@ -26,9 +26,9 @@ it("describes the input with the help line", () => {
 });
 
 it("keeps the help line under the error (plan 77-4)", () => {
-  const input = setup("pools.errors.path");
+  const input = setup("pools.errors.export");
   expect(input).toHaveAccessibleDescription(
-    "Lowercase letters. Enter an absolute path (starting with /).",
+    "Lowercase letters. Enter an absolute path (starting with /) without control characters.",
   );
   expect(input).toBeInvalid();
   expect(screen.getByText("Lowercase letters.")).toBeVisible();
