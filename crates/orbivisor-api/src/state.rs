@@ -136,6 +136,9 @@ pub struct AppState {
     /// AI 운영 도우미(계획 84 — 도구가 부를 라우터, 이 노드가 집인 대화·사용량 파일 `{data_dir}/ai`). 기본 자리는 올린
     /// 이미지 디렉터리 옆의 `ai`(opld의 `{data_dir}/uploads` → `{data_dir}/ai`)다. 노드 사이 서버와 같은 것을 써야 한다.
     pub ai: Arc<crate::ai::service::AiService>,
+    /// fleet 캐시(계획 90-2 — 리더면 원격들의 요약·인벤토리, 리더가 아니면 `ReadFleet` 답 5초 캐시). 노드 사이 서버의
+    /// `FleetCacheSource`와 같은 것을 써야 한다.
+    pub fleet: Arc<crate::fleet_collector::FleetCache>,
 }
 
 impl AppState {
@@ -204,6 +207,7 @@ impl AppState {
             uploads: Default::default(),
             overcommit_previews: Default::default(),
             ai,
+            fleet: Arc::default(),
         }
     }
 }

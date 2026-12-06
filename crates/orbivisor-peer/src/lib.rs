@@ -5,7 +5,7 @@
 //! 보낸다(`build.rs`). 서비스는 Raft RPC, 리더 전달, 생존 확인, 관찰 노드의 Follow, VM 콘솔 중계, 라이브 마이그레이션
 //! 받기, 로컬 디스크 복제 받기, UEFI 변수·TPM 상태 파일 보내기와 펌웨어 사본 받기, 게스트 에이전트, 감사 로그 읽기, 경보·알림 기록 읽기, 지표와 지표 기록 읽기·VM 기록 밀어 넘기기, 펜싱 방법으로 전원 읽기, 리더의 최적 배치 상태 읽기,
 //! Ceph를 세울 노드의 디스크 목록과 Ceph 상태 읽기, 노드 토폴로지·하드웨어의 지금 값 읽기, VM 내보내기 파일 내려받기, 계량 곁
-//! 장부 메우기, 노드 흐름 보관 읽기다.
+//! 장부 메우기, 노드 흐름 보관 읽기, 리더의 fleet 캐시 읽기다.
 
 pub mod ai;
 pub mod alerts;
@@ -18,6 +18,7 @@ pub mod fault;
 pub mod fence;
 pub mod file_restore;
 pub mod firmware;
+pub mod fleet;
 pub mod flows;
 pub mod guest;
 pub mod hardware;
@@ -53,6 +54,7 @@ pub use firmware::{
     PurgeFirmwareRequest, PushFirmwareRequest, TpmStateError, UefiVarsChunk, UefiVarsError,
     VarsTemplates, read_chunks, sha256_hex,
 };
+pub use fleet::{FleetSource, MAX_FLEET_REPLY_BYTES, ReadFleetReply, ReadFleetRequest};
 pub use flows::{FlowSource, MAX_FLOWS_REPLY_BYTES, ReadFlowsReply, ReadFlowsRequest};
 pub use guest::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,

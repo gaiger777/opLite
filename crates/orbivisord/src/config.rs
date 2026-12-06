@@ -91,6 +91,8 @@ pub struct Config {
     #[serde(default)]
     pub remotes: RemotesSection,
     #[serde(default)]
+    pub fleet: FleetSection,
+    #[serde(default)]
     pub runtime: RuntimeSection,
     #[serde(default)]
     pub api: ApiSection,
@@ -563,6 +565,16 @@ impl Config {
         self.ha.node_ha()
     }
 
+    /// 원격 수집(계획 90-2 fleet 수집기) 설정: `[remotes]`·`[fleet]`과 캐시 파일 `{data_dir}/fleet-cache.json`
+    pub fn remote_poller_config(&self) -> RemotePollerConfig {
+        RemotePollerConfig {
+            summary_interval: self.fleet.summary_interval,
+            cache_bytes: (self.fleet.cache_mib as usize) << 20,
+            cache_file: Some(self.data_dir.join("fleet-cache.json")),
+            ..self.remotes.poller_config()
+        }
+    }
+
     /// 균형 조정기 설정. 시험 빌드(`migration-it`)는 `[test] placement_interval_secs`로 회차 간격을 줄이고 1초마다
     /// 확인한다.
     pub fn balancer_config(&self) -> BalancerConfig {
@@ -899,8 +911,40 @@ impl RemotesSection {
         RemotePollerConfig {
             tick: self.tick,
             interval: self.interval,
+            ..RemotePollerConfig::default()
         }
     }
+}
+
+/// 여러 클러스터 한 화면의 허브 수집(계획 90-2, 리더)
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetSection {
+    /// `fleet-view` 원격의 요약을 읽는 간격(기본 15초)
+    #[serde(
+        default = "default_fleet_summary_interval",
+        deserialize_with = "deserialize_duration"
+    )]
+    pub summary_interval: Duration,
+    /// 리더 메모리 fleet 캐시 상한(MiB, 기본 128). 넘으면 큰 원격부터 인벤토리를 버린다.
+    #[serde(default = "default_fleet_cache_mib")]
+    pub cache_mib: u32,
+}
+
+impl Default for FleetSection {
+    fn default() -> Self {
+        Self {
+            summary_interval: default_fleet_summary_interval(),
+            cache_mib: default_fleet_cache_mib(),
+        }
+    }
+}
+
+fn default_fleet_summary_interval() -> Duration {
+    Duration::from_secs(15)
+}
+fn default_fleet_cache_mib() -> u32 {
+    128
 }
 
 fn default_remotes_interval() -> Duration {
@@ -3259,6 +3303,30 @@ mod tests {
                     "name = \"n\"\naddress = \"h\"\n[remotes]\n{bad}"
                 ))
                 .is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn fleet_section_defaults_and_overrides() {
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(c.fleet, FleetSection::default());
+        let p = c.remote_poller_config();
+        assert_eq!(p.summary_interval, Duration::from_secs(15));
+        assert_eq!(p.cache_bytes, 128 << 20);
+        assert_eq!(p.interval, Duration::from_secs(30));
+        assert!(p.cache_file.unwrap().ends_with("fleet-cache.json"));
+        let c = parse(
+            "name = \"n\"\naddress = \"h\"\n[fleet]\nsummary_interval = \"5s\"\ncache_mib = 16",
+        );
+        let p = c.remote_poller_config();
+        assert_eq!(p.summary_interval, Duration::from_secs(5));
+        assert_eq!(p.cache_bytes, 16 << 20);
+        for bad in ["summary_interval = \"0s\"", "cache_mib = -1", "other = 1"] {
+            assert!(
+                toml::from_str::<Config>(&format!("name = \"n\"\naddress = \"h\"\n[fleet]\n{bad}"))
+                    .is_err(),
                 "{bad}"
             );
         }

@@ -379,6 +379,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: RemoteCmd,
     },
+    /// 여러 클러스터 한 화면(허브): `fleet status`(클러스터 표 — 신선함), `fleet nodes`(노드 건강 칸), `fleet search <q>`
+    /// (모든 클러스터 찾기)
+    Fleet {
+        #[command(subcommand)]
+        cmd: crate::fleet::FleetCmd,
+    },
 }
 
 #[derive(Args)]
@@ -5821,8 +5827,16 @@ fn remote_state(status: &Value) -> String {
     }
 }
 
-/// `remote list`의 열
-const REMOTE_HEADERS: &[&str] = &["NAME", "CLUSTER", "VERSION", "NODES", "VMS", "STATUS"];
+/// `remote list`의 열(신선함 — 계획 90-2)
+const REMOTE_LIST_HEADERS: &[&str] = &[
+    "NAME",
+    "CLUSTER",
+    "VERSION",
+    "NODES",
+    "VMS",
+    "STATUS",
+    "FRESHNESS",
+];
 
 /// `remote list`의 한 행
 fn remote_row(r: &Value) -> Vec<String> {
@@ -5898,7 +5912,26 @@ async fn remote(
     match cmd {
         RemoteCmd::List => {
             let list = client.get("/remotes").await?;
-            print_list(out, json_out, &list, REMOTE_HEADERS, remote_row)?;
+            if json_out {
+                print_json(out, &list)?;
+            } else {
+                // 신선함 열(계획 90-2): 허브의 fleet 캐시에서(읽지 못하면 `-`)
+                let fresh = crate::fleet::freshness_by_remote(client).await;
+                let rows: Vec<Vec<String>> = items(&list)
+                    .iter()
+                    .map(|r| {
+                        let mut row = remote_row(r);
+                        row.push(
+                            r["name"]
+                                .as_str()
+                                .and_then(|n| fresh.get(n).cloned())
+                                .unwrap_or_else(|| "-".into()),
+                        );
+                        row
+                    })
+                    .collect();
+                table(out, REMOTE_LIST_HEADERS, &rows)?;
+            }
         }
         RemoteCmd::Show { name } => {
             show(out, &client.get(&format!("/remotes/{}", seg(&name))).await?)?
@@ -8177,6 +8210,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         } => metrics_vms(&client, &args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Audit(args) => audit(&client, args, json_out, out, &mut std::io::stderr()).await?,
         Cmd::Remote { cmd } => remote(&client, cmd, json_out, out).await?,
+        Cmd::Fleet { cmd } => crate::fleet::fleet(&client, cmd, json_out, out).await?,
     }
     Ok(())
 }
@@ -21780,11 +21814,15 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         );
     }
 
-    /// `remote list`는 원격마다 한 줄, `show`·`refresh`는 `키: 값` 줄이다.
+    /// `remote list`는 원격마다 한 줄(신선함은 허브의 `GET /fleet`에서), `show`·`refresh`는 `키: 값` 줄이다.
     #[tokio::test]
     async fn remote_list_and_refresh() {
         let (base, seen) = fake_api_bodies(|path| match path {
             "/api/v1/remotes" => json!({ "revision": 9, "items": [sample_remote()] }),
+            "/api/v1/fleet" => json!({ "clusters": [
+                { "name": "hub", "state": "fresh" },
+                { "name": "dr-site", "remote": "dr", "state": "stale" }
+            ] }),
             _ => sample_remote(),
         })
         .await;
@@ -21795,8 +21833,8 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "NAME  CLUSTER  VERSION  NODES  VMS  STATUS\n\
-             dr    dr-site  0.37.0   2/3    4/5  reachable\n"
+            "NAME  CLUSTER  VERSION  NODES  VMS  STATUS     FRESHNESS\n\
+             dr    dr-site  0.37.0   2/3    4/5  reachable  stale\n"
         );
         let mut out = Vec::new();
         remote(
@@ -21821,6 +21859,7 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             lines,
             [
                 "GET /api/v1/remotes HTTP/1.1",
+                "GET /api/v1/fleet HTTP/1.1",
                 "POST /api/v1/remotes/dr/actions/refresh HTTP/1.1",
             ]
         );

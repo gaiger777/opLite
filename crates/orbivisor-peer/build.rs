@@ -188,6 +188,12 @@ fn main() {
             "crate::flows::ReadFlowsRequest",
             "crate::flows::ReadFlowsReply",
         ))
+        .method(json(
+            "read_fleet",
+            "ReadFleet",
+            "crate::fleet::ReadFleetRequest",
+            "crate::fleet::ReadFleetReply",
+        ))
         .method(
             Method::builder()
                 .name("uefi_vars")

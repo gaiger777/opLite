@@ -8,6 +8,7 @@ pub mod collector;
 pub mod esxi;
 pub mod fake_apt;
 pub mod file_restore;
+pub mod fleet_sim;
 pub mod flows;
 pub mod idp;
 pub mod ldap;

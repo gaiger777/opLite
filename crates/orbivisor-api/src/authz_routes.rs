@@ -125,6 +125,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1): 지금 원격 수집이 읽는 `/nodes`와 같은 무게. 볼 수 없는 VM은 핸들러가 뺀다.
     ("GET", "/fleet/summary", Root(ClusterRead)),
     ("GET", "/fleet/inventory", Root(ClusterRead)),
+    // 허브 쪽(계획 90-2): 원격의 숫자·VM 목록은 이미 viewer가 중계로 읽는다. 허브 자신의 줄은 핸들러가 볼 수 없는 것을 뺀다.
+    ("GET", "/fleet", Root(ClusterRead)),
+    ("GET", "/fleet/clusters/{cluster}", Root(ClusterRead)),
+    ("GET", "/fleet/search", Root(ClusterRead)),
     // 노드
     ("GET", "/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}", Root(ClusterRead)),

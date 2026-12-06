@@ -3,6 +3,12 @@
 //! 필요하다(경로표). 인벤토리는 목록 API처럼 볼 수 없는 VM·네트워크·풀을 뺀다 — 원격 관리자가 폴더 범위 토큰을 주면 허브는
 //! 그 폴더만 본다. 기능 `fleet-view`는 이 노드가 알면 답한다(섞인 판에서도 — 로컬 셈).
 //!
+//! 허브 쪽 끝점(계획 90-2 — 설계 §5.4·§6): `GET /fleet`(허브 자신 + 원격 클러스터들의 요약·신선함), `GET /fleet/clusters/{cluster}`
+//! (한 클러스터와 인벤토리 쪽), `GET /fleet/search`(모든 클러스터의 인벤토리 찾기). 허브 자신은 이 노드가 로컬로 셈하고(늘 `fresh`,
+//! 이 주체에게 보이는 줄만), 원격 몫은 리더의 fleet 캐시([`crate::fleet_collector`])에서 읽는다 — 이 노드가 리더가 아니면 피어
+//! RPC `ReadFleet`으로 묻고(답 5초 캐시) 닿지 않으면 503 `fleet_unavailable`. 원격이 없으면 리더에 묻지 않는다. 허브 쪽 끝점은
+//! 모든 노드가 `fleet-view`를 알릴 때만(409 `cluster_upgrading`). 인벤토리는 `Accept-Encoding: gzip`이면 gzip으로 답한다.
+//!
 //! 요약의 셈: 노드 칸은 Node 상태(+ 리더면 리스에 실린 부하 요약 — 리더가 아니면 CPU·사용 메모리가 빔), VM 수는 인벤토리
 //! 메모리 표, 경보는 Raft의 리더 경보와 이 노드의 노드 경보(`firing`만), 용량 합·HA는 `GET /capacity`와 같은 셈을 리비전마다
 //! 한 번(대시보드 캐시).
@@ -11,21 +17,27 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::types::NodeId;
+use orbivisor_peer::{ReadFleetReply, ReadFleetRequest};
 use orbivisor_types::alert::{AlertRuleSpec, AlertState, AlertSubject, Severity, SubjectKind};
 use orbivisor_types::capacity::{self, Capacity};
 use orbivisor_types::fleet::{
-    FLEET_PROTOCOL, FleetAlertCounts, FleetCapacity, FleetClusterInfo, FleetHa, FleetHaState,
-    FleetInventory, FleetNodeAlerts, FleetNodeRole, FleetNodeTile, FleetSummary, FleetVmCounts,
+    FLEET_PROTOCOL, FleetAlertCounts, FleetCapacity, FleetCluster, FleetClusterInfo,
+    FleetClusterPage, FleetFreshness, FleetHa, FleetHaState, FleetHitCluster, FleetInventory,
+    FleetNodeAlerts, FleetNodeRole, FleetNodeTile, FleetOverview, FleetSearchParams,
+    FleetSearchResult, FleetSummary, FleetVmCounts, InventoryRow,
 };
+use orbivisor_types::node::FLEET_VIEW;
 use orbivisor_types::node::{Node, NodeSpec};
+use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::version;
 use orbivisor_types::vm::{Vm, VmPhase};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::auth::Principal;
@@ -256,14 +268,23 @@ pub async fn fleet_summary(
     State(state): State<Arc<AppState>>,
     principal: Principal,
 ) -> Result<Json<FleetSummary>, ApiError> {
+    Ok(Json(local_summary(&state, &principal).await?.0))
+}
+
+/// 이 클러스터의 요약과 이 주체에게 보이는 인벤토리 줄 전부(상한으로 자르기 전)
+async fn local_summary(
+    state: &AppState,
+    principal: &Principal,
+) -> Result<(FleetSummary, Vec<InventoryRow>), ApiError> {
     let cluster = &state.cluster;
-    let info = crate::cluster::cluster_info(&state)?;
+    let info = crate::cluster::cluster_info(state)?;
     let revision = cluster.revision();
     let nodes = cluster.list::<NodeSpec>()?.1;
-    let index = state.authz.index(Subject::from(&principal))?;
+    let index = state.authz.index(Subject::from(principal))?;
     let snap = state.inventory.snapshot().await?;
-    let inventory_etag = inventory::rows_etag(&inventory::fleet_rows(&snap, &index));
-    let alerts = firing(&state)?;
+    let rows = inventory::fleet_rows(&snap, &index);
+    let inventory_etag = inventory::rows_etag(&rows);
+    let alerts = firing(state)?;
     let observers: Vec<Uuid> = cluster.members().observers.keys().map(|n| n.0).collect();
     let (capacity, ha) = state.dashboard.fleet.get_or(revision, || {
         let inv = crate::overcommit_api::limits_inventory(cluster)?;
@@ -273,18 +294,19 @@ pub async fn fleet_summary(
         Ok::<_, ApiError>((capacity_part(&cap), ha_part(&inv.nodes, &inv.vms)))
     })?;
     let (cluster_info, upgrading) = cluster_part(info.name, info.id, &nodes);
-    Ok(Json(FleetSummary {
+    let summary = FleetSummary {
         cluster: cluster_info,
         revision,
         inventory_etag,
-        nodes: node_tiles(&nodes, &observers, &snap, &loads(&state), &alerts),
+        nodes: node_tiles(&nodes, &observers, &snap, &loads(state), &alerts),
         vms: vm_counts(&snap),
         alerts: alert_counts(&alerts),
         capacity,
         ha,
         upgrading,
         generated_at: now_ms(),
-    }))
+    };
+    Ok((summary, rows))
 }
 
 /// `If-None-Match`가 `etag`를 담았는지(`*`·약한 표시 `W/` 받음)
@@ -320,12 +342,308 @@ pub async fn fleet_inventory(
     if not_modified(&headers, &inv.etag) {
         return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response());
     }
-    Ok(([(header::ETAG, etag)], Json(inv)).into_response())
+    if accepts_gzip(&headers) {
+        let body = serde_json::to_vec(&inv).map_err(ApiError::internal)?;
+        let gz = gzip(&body).map_err(ApiError::internal)?;
+        return Ok((
+            [
+                (header::ETAG, etag),
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                ),
+                (header::CONTENT_ENCODING, HeaderValue::from_static("gzip")),
+                (header::VARY, HeaderValue::from_static("accept-encoding")),
+            ],
+            gz,
+        )
+            .into_response());
+    }
+    Ok((
+        [
+            (header::ETAG, etag),
+            (header::VARY, HeaderValue::from_static("accept-encoding")),
+        ],
+        Json(inv),
+    )
+        .into_response())
+}
+
+/// `Accept-Encoding`이 gzip을 받는지(`q=0`이면 아님)
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|t| {
+            let mut parts = t.split(';').map(str::trim);
+            let name = parts.next().unwrap_or("");
+            let zero = parts.any(|p| {
+                p.strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+                    .is_some_and(|q| q == 0.0)
+            });
+            (name.eq_ignore_ascii_case("gzip") || name == "*") && !zero
+        })
+}
+
+fn gzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(
+        Vec::with_capacity(data.len() / 4),
+        flate2::Compression::fast(),
+    );
+    enc.write_all(data)?;
+    enc.finish()
+}
+
+// ---- 허브 쪽(계획 90-2) ----
+
+/// 리더의 `ReadFleet`을 기다리는 시간
+const READ_FLEET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn fleet_unavailable(why: impl std::fmt::Display) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "fleet_unavailable",
+        format!("cannot read the fleet cache from the leader: {why}"),
+    )
+}
+
+/// 원격 몫: 리더면 캐시에서, 아니면 리더에 `ReadFleet`(5초 캐시). 못 읽으면 503 `fleet_unavailable`.
+async fn remote_part(
+    state: &AppState,
+    remotes: &[orbivisor_types::remote::Remote],
+    req: ReadFleetRequest,
+) -> Result<ReadFleetReply, ApiError> {
+    let cluster = &state.cluster;
+    let members = cluster.members();
+    if members.leader == Some(cluster.id()) {
+        return state
+            .fleet
+            .read(remotes, &req)
+            .map_err(ApiError::bad_request);
+    }
+    let key = serde_json::to_string(&req).map_err(ApiError::internal)?;
+    if let Some(reply) = state.fleet.cached_read(&key) {
+        return Ok(reply);
+    }
+    let leader = members
+        .leader
+        .ok_or_else(|| fleet_unavailable("no leader"))?;
+    let addr = members
+        .addr(leader)
+        .ok_or_else(|| fleet_unavailable("the leader has no address"))?;
+    let peers = state
+        .peers
+        .as_ref()
+        .ok_or_else(|| fleet_unavailable("no node-to-node connection"))?;
+    let reply = match tokio::time::timeout(
+        READ_FLEET_TIMEOUT,
+        peers.read_fleet(leader, addr, req, READ_FLEET_TIMEOUT),
+    )
+    .await
+    {
+        Ok(Ok(Some(reply))) => reply,
+        Ok(Ok(None)) => {
+            return Err(fleet_unavailable(
+                "the leader does not keep the fleet cache",
+            ));
+        }
+        Ok(Err(status)) => return Err(fleet_unavailable(status.message())),
+        Err(_) => return Err(fleet_unavailable("timed out")),
+    };
+    state.fleet.remember_read(key, reply.clone());
+    Ok(reply)
+}
+
+/// 허브 자신의 클러스터 칸(늘 `fresh`)
+fn local_cluster(summary: FleetSummary, rows: usize) -> FleetCluster {
+    let at = summary.generated_at;
+    FleetCluster {
+        name: summary.cluster.name.clone(),
+        remote: None,
+        state: FleetFreshness::Fresh,
+        summary: Some(summary),
+        fetched_at: Some(at),
+        inventory_at: Some(at),
+        inventory_rows: rows as u64,
+        inventory_truncated: false,
+        error: None,
+    }
+}
+
+/// 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
+/// `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+#[utoipa::path(get, path = "/fleet", tag = "fleet",
+    responses((status = 200, body = FleetOverview), (status = "4XX", body = crate::error::ErrorBody),
+              (status = 503, body = crate::error::ErrorBody)))]
+pub async fn fleet_overview(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<FleetOverview>, ApiError> {
+    crate::cluster::require_feature(&state.cluster, FLEET_VIEW)?;
+    let (summary, rows) = local_summary(&state, &principal).await?;
+    let mut clusters = vec![local_cluster(summary, rows.len())];
+    let remotes = state.cluster.list::<RemoteSpec>()?.1;
+    if !remotes.is_empty() {
+        match remote_part(&state, &remotes, ReadFleetRequest::Overview).await? {
+            ReadFleetReply::Overview(r) => clusters.extend(r),
+            _ => return Err(fleet_unavailable("the leader answered another read")),
+        }
+    }
+    Ok(Json(FleetOverview {
+        clusters,
+        generated_at: now_ms(),
+    }))
+}
+
+/// `GET /fleet/clusters/{cluster}`의 쿼리
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FleetPageQuery {
+    /// 이 종류의 줄만(`vm`·`node`·`network`·`pool`)
+    kind: Option<String>,
+    /// 건너뛸 줄 수(기본 0)
+    offset: Option<usize>,
+    /// 줄 수(기본 200, 최대 1,000)
+    limit: Option<usize>,
+}
+
+/// 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
+/// 없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+#[utoipa::path(get, path = "/fleet/clusters/{cluster}", tag = "fleet",
+    params(("cluster" = String, Path, description = "remote name, or this cluster's name"), FleetPageQuery),
+    responses((status = 200, body = FleetClusterPage), (status = "4XX", body = crate::error::ErrorBody),
+              (status = 503, body = crate::error::ErrorBody)))]
+pub async fn fleet_cluster(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path(key): Path<String>,
+    Query(q): Query<FleetPageQuery>,
+) -> Result<Json<FleetClusterPage>, ApiError> {
+    crate::cluster::require_feature(&state.cluster, FLEET_VIEW)?;
+    let kind = q.kind.as_deref().filter(|k| !k.is_empty());
+    let parsed = kind
+        .map(crate::fleet_search::parse_kind)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    let offset = q.offset.unwrap_or(0);
+    let limit = q
+        .limit
+        .unwrap_or(crate::fleet_search::DEFAULT_LIMIT)
+        .clamp(1, crate::fleet_search::MAX_LIMIT);
+    let remotes = state.cluster.list::<RemoteSpec>()?.1;
+    if remotes.iter().any(|r| r.name == key) {
+        let req = ReadFleetRequest::Cluster {
+            remote: key.clone(),
+            kind: kind.map(str::to_string),
+            offset,
+            limit,
+        };
+        return match remote_part(&state, &remotes, req).await? {
+            ReadFleetReply::Cluster(Some(page)) => Ok(Json(*page)),
+            ReadFleetReply::Cluster(None) => Err(ApiError::not_found(format!(
+                "no cluster {key:?} in the fleet"
+            ))),
+            _ => Err(fleet_unavailable("the leader answered another read")),
+        };
+    }
+    let info = crate::cluster::cluster_info(&state)?;
+    if key != info.name {
+        return Err(ApiError::not_found(format!(
+            "no cluster {key:?} in the fleet"
+        )));
+    }
+    let (summary, rows) = local_summary(&state, &principal).await?;
+    let n = rows.len();
+    Ok(Json(crate::fleet_collector::page_of(
+        local_cluster(summary, n),
+        &rows,
+        parsed,
+        offset,
+        limit,
+    )))
+}
+
+/// 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
+/// (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
+/// 중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+#[utoipa::path(get, path = "/fleet/search", tag = "fleet",
+    params(
+        ("q" = Option<String>, Query, description = "words (name part), ip:, mac:, id: prefixes, label:key[=value]; all must match"),
+        ("kind" = Option<String>, Query, description = "vm, node, network or pool"),
+        ("cluster" = Option<String>, Query, description = "remote name, or this cluster's name"),
+        ("state" = Option<String>, Query, description = "row state"),
+        ("limit" = Option<usize>, Query, description = "default 200, at most 1000")),
+    responses((status = 200, body = FleetSearchResult), (status = "4XX", body = crate::error::ErrorBody),
+              (status = 503, body = crate::error::ErrorBody)))]
+pub async fn fleet_search(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Query(p): Query<FleetSearchParams>,
+) -> Result<Json<FleetSearchResult>, ApiError> {
+    crate::cluster::require_feature(&state.cluster, FLEET_VIEW)?;
+    let q = crate::fleet_search::parse(&p).map_err(ApiError::bad_request)?;
+    let info = crate::cluster::cluster_info(&state)?;
+    let mut hits = Vec::new();
+    if q.wants_cluster(&info.name) {
+        let index = state.authz.index(Subject::from(&principal))?;
+        let snap = state.inventory.snapshot().await?;
+        let inv = crate::fleet_search::Indexed::new(inventory::fleet_rows(&snap, &index));
+        let me = FleetHitCluster {
+            name: info.name.clone(),
+            remote: None,
+            state: FleetFreshness::Fresh,
+        };
+        let mut local = Vec::new();
+        crate::fleet_search::collect(&q, &me, &inv, &mut local);
+        hits.extend(local.into_iter().map(|(_, h)| h));
+    }
+    let remotes = state.cluster.list::<RemoteSpec>()?.1;
+    let mut incomplete = Vec::new();
+    let mut truncated = false;
+    if remotes.iter().any(|r| q.wants_cluster(&r.name)) {
+        match remote_part(&state, &remotes, ReadFleetRequest::Search(p)).await? {
+            ReadFleetReply::Search(r) => {
+                hits.extend(r.items);
+                incomplete = r.incomplete;
+                truncated = r.truncated;
+            }
+            _ => return Err(fleet_unavailable("the leader answered another read")),
+        }
+    }
+    let (items, cut) = crate::fleet_search::finish(&q, hits);
+    Ok(Json(FleetSearchResult {
+        items,
+        incomplete,
+        truncated: truncated || cut,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accept_encoding_forms() {
+        let h = |v: &str| {
+            let mut m = HeaderMap::new();
+            m.insert(header::ACCEPT_ENCODING, HeaderValue::from_str(v).unwrap());
+            m
+        };
+        assert!(accepts_gzip(&h("gzip")));
+        assert!(accepts_gzip(&h("br, GZIP;q=0.5")));
+        assert!(accepts_gzip(&h("*")));
+        assert!(!accepts_gzip(&h("gzip;q=0")));
+        assert!(!accepts_gzip(&h("br, deflate")));
+        assert!(!accepts_gzip(&HeaderMap::new()));
+        let data = br#"{"rows":[]}"#.repeat(100);
+        let gz = gzip(&data).unwrap();
+        assert!(gz.len() < data.len());
+        assert_eq!(crate::remote_client::gunzip(&gz, data.len()).unwrap(), data);
+    }
 
     #[test]
     fn if_none_match_forms() {

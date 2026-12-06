@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
-use hyper::header::{ACCEPT, AUTHORIZATION, HOST, HeaderMap, HeaderValue};
+use hyper::header::{
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, ETAG, HOST, HeaderMap, HeaderValue,
+    IF_NONE_MATCH,
+};
 use hyper::{Method, Request, Response, Uri};
 use hyper_util::rt::TokioIo;
 use orbivisor_types::remote::normalize_url;
@@ -40,6 +43,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CA_BYTES: usize = 64 << 10;
 /// [`RemoteClient::get_json`] 본문의 최대 크기
 const MAX_JSON_BYTES: usize = 4 << 20;
+/// [`RemoteClient::get_conditional`] 본문의 최대 크기(압축을 푼 뒤 — 인벤토리 8 MiB 상한의 두 배)
+const MAX_CONDITIONAL_BYTES: usize = 16 << 20;
 /// 오류 응답에서 메시지를 읽을 본문의 최대 크기
 const MAX_ERROR_BYTES: usize = 64 << 10;
 
@@ -189,6 +194,61 @@ impl RemoteClient {
         })
     }
 
+    /// 조건부 `GET <path>`(계획 90-2 — fleet 인벤토리): `etag`를 주면 `If-None-Match`로 보내 바뀌지 않았으면
+    /// [`Conditional::NotModified`]. gzip으로 받고(`Accept-Encoding: gzip`) 풀어 JSON으로 읽는다(푼 뒤 16 MiB까지).
+    /// 2xx·304가 아니면 [`RemoteError::Status`].
+    pub async fn get_conditional<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> Result<Conditional<T>, RemoteError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        if let Some(etag) = etag {
+            let value = HeaderValue::from_str(&format!("\"{etag}\""))
+                .map_err(|_| invalid("the ETag is not a valid header value"))?;
+            headers.insert(IF_NONE_MATCH, value);
+        }
+        let response = self
+            .request(Method::GET, path, headers, Empty::<Bytes>::new())
+            .await?;
+        if response.status() == hyper::StatusCode::NOT_MODIFIED {
+            return Ok(Conditional::NotModified);
+        }
+        let got_etag = response
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                v.trim()
+                    .trim_start_matches("W/")
+                    .trim_matches('"')
+                    .to_string()
+            });
+        let gzip = response
+            .headers()
+            .get(CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"));
+        let body = success(response, MAX_CONDITIONAL_BYTES, path).await?;
+        let body = if gzip {
+            gunzip(&body, MAX_CONDITIONAL_BYTES)
+                .map_err(|e| invalid(format!("cannot decompress {path}: {e}")))?
+        } else {
+            body
+        };
+        let value = serde_json::from_slice(&body).map_err(|e| {
+            invalid(format!(
+                "the remote cluster answered invalid JSON for {path}: {e}"
+            ))
+        })?;
+        Ok(Conditional::Changed {
+            value,
+            etag: got_etag,
+        })
+    }
+
     /// 요청 하나를 보내고 응답을 그대로 돌려준다(상태를 보지 않고 본문 한도도 없다). 본문은 흘려
     /// 보내고, 보내는 본문과 받는 본문 모두 조각 사이가 60초를 넘으면 끊는다. 응답 헤더는 본문을 다
     /// 보낸 뒤 10초까지 기다린다. `headers`에 더해 `Host`와 `Authorization`(저장한 토큰)을 이
@@ -237,6 +297,29 @@ impl RemoteClient {
             .insert(AUTHORIZATION, self.authorization.clone());
         send(&self.target, self.config.clone(), request, header_timeout).await
     }
+}
+
+/// [`RemoteClient::get_conditional`]의 답
+#[derive(Debug)]
+pub enum Conditional<T> {
+    /// 304 — 준 `ETag`와 같다
+    NotModified,
+    /// 새 값과 그 `ETag`(머리가 없으면 없음)
+    Changed { value: T, etag: Option<String> },
+}
+
+/// gzip 본문을 `limit`바이트까지 푼다(넘으면 오류 — 압축 폭탄).
+pub(crate) fn gunzip(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    if out.len() > limit {
+        return Err(format!("larger than {limit} bytes"));
+    }
+    Ok(out)
 }
 
 /// 원격 클러스터와 연 WebSocket
@@ -602,6 +685,17 @@ mod tests {
             Target::parse("http://h"),
             Err(RemoteError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn gzip_bodies_are_limited() {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&[b'a'; 1000]).unwrap();
+        let gz = enc.finish().unwrap();
+        assert_eq!(gunzip(&gz, 1000).unwrap().len(), 1000);
+        assert!(gunzip(&gz, 999).is_err());
+        assert!(gunzip(b"not gzip", 1000).is_err());
     }
 
     #[test]

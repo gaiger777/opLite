@@ -271,6 +271,172 @@ pub enum MoveDir {
     Other,
 }
 
+/// 허브가 본 원격 클러스터 값의 신선함(계획 90-2 — 설계 §5.3). 나이는 원격의 `generated_at`이 아니라 허브가 받은 시각으로 잰다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FleetFreshness {
+    /// 요약을 `2 × summary_interval` 안에 받았다(허브 자신은 늘 이것)
+    Fresh,
+    /// 값은 있으나 그보다 오래됐다(또는 아직 모으지 못했다)
+    Stale,
+    /// 마지막 시도가 실패했다(마지막 값 + 오류)
+    Unreachable,
+    /// `fleet-view`를 모르는 옛 원격 — `/cluster`·`/nodes`·`/vms`로 읽은 숫자와 VM·노드 줄만
+    Limited,
+    /// 원격이 토큰을 거절했다(401·403)
+    Unauthorized,
+    /// 이 판이 모르는 값
+    #[serde(other)]
+    Other,
+}
+
+/// `GET /fleet`의 클러스터 하나(허브 자신 포함)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetCluster {
+    /// 클러스터 이름(요약에서 — 아직 모르면 원격 이름)
+    pub name: String,
+    /// 원격 리소스 이름. 허브 자신이면 없다. `GET /fleet/clusters/{cluster}`·찾기의 `cluster`에는 이것(자신은 `name`)을 준다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub remote: Option<String>,
+    pub state: FleetFreshness,
+    /// 마지막으로 받은 요약(옛 원격이면 아는 칸만 채운 것)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub summary: Option<FleetSummary>,
+    /// 허브가 요약을 받은 때(유닉스 ms, 허브의 시계)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fetched_at: Option<i64>,
+    /// 허브가 인벤토리를 받은 때(유닉스 ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub inventory_at: Option<i64>,
+    /// 허브가 들고 있는 인벤토리 줄 수
+    pub inventory_rows: u64,
+    /// 인벤토리가 온전하지 않다(원격이 상한으로 잘랐거나, 허브 캐시 상한으로 버렸다)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub inventory_truncated: bool,
+    /// 마지막 시도의 오류
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub error: Option<String>,
+}
+
+/// `GET /fleet`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetOverview {
+    /// 허브 자신이 먼저, 그다음 원격 이름 순
+    pub clusters: Vec<FleetCluster>,
+    /// 답을 만든 때(유닉스 ms)
+    pub generated_at: i64,
+}
+
+/// `GET /fleet/clusters/{cluster}`의 응답: 클러스터 하나와 인벤토리 쪽
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetClusterPage {
+    pub cluster: FleetCluster,
+    /// `offset`부터 `limit`줄(종류를 주면 그 종류만)
+    pub rows: Vec<InventoryRow>,
+    /// 거른 뒤 전체 줄 수
+    pub total: u64,
+    pub offset: u64,
+}
+
+/// 찾기 줄의 클러스터
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetHitCluster {
+    pub name: String,
+    /// 원격 리소스 이름(허브 자신이면 없음)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub remote: Option<String>,
+    pub state: FleetFreshness,
+}
+
+/// 두 클러스터에 같은 VM id가 보여 한 줄로 합친 표시("A → B 옮기는 중")
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetMoveBetween {
+    /// 내보내는 클러스터 이름
+    pub from: String,
+    /// 받는 클러스터 이름
+    pub to: String,
+}
+
+/// 찾기 결과 한 줄
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetSearchHit {
+    pub cluster: FleetHitCluster,
+    pub row: InventoryRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub moving_between: Option<FleetMoveBetween>,
+}
+
+/// 찾기가 온전하지 않은 까닭
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FleetIncompleteReason {
+    Stale,
+    Unreachable,
+    /// 인벤토리가 잘렸거나 허브 캐시 상한으로 버려졌다
+    Truncated,
+    Limited,
+    Unauthorized,
+    /// 이 판이 모르는 값
+    #[serde(other)]
+    Other,
+}
+
+/// 찾기에서 온전하지 않은 클러스터
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetIncomplete {
+    /// 원격 이름(허브 자신이면 클러스터 이름)
+    pub cluster: String,
+    pub reason: FleetIncompleteReason,
+}
+
+/// `GET /fleet/search`의 응답
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FleetSearchResult {
+    /// 맞음 정도·클러스터·이름 순
+    pub items: Vec<FleetSearchHit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub incomplete: Vec<FleetIncomplete>,
+    /// `limit`을 넘어 뒤 줄을 뺐다
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub truncated: bool,
+}
+
+/// 찾기 질의(`GET /fleet/search`의 쿼리 — 피어 RPC `ReadFleet`에도 그대로 실린다)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FleetSearchParams {
+    /// 낱말(이름 부분·대소문자 무시), `ip:<앞부분>`, `mac:<앞부분>`, `label:<열쇠>[=<값>]`, `id:<앞부분>` — 여럿은 AND
+    pub q: String,
+    /// `vm`·`node`·`network`·`pool`
+    pub kind: Option<String>,
+    /// 원격 이름(허브 자신은 클러스터 이름)
+    pub cluster: Option<String>,
+    /// 줄의 `state`(대소문자 무시)
+    pub state: Option<String>,
+    /// 기본 200, 최대 1,000
+    pub limit: Option<usize>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -107,6 +107,8 @@ pub struct PeerService {
     open_usage: Option<Arc<dyn OpenUsageSource>>,
     /// 이 노드의 흐름 보관(계획 89-5). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
     flows: Option<Arc<dyn crate::flows::FlowSource>>,
+    /// 리더의 fleet 캐시(계획 90-2). 없으면 `unimplemented`로 거부한다(옛 노드와 같다).
+    fleet: Option<Arc<dyn crate::fleet::FleetSource>>,
     /// Raft·리스가 아닌 처리(마이그레이션 받기, 콘솔 중계, UEFI 변수·감사 로그·지표 읽기)를 돌릴
     /// 실행기. 없으면 서버의 실행기에서 돈다.
     work: Option<Handle>,
@@ -136,6 +138,7 @@ impl PeerService {
             exports: None,
             open_usage: None,
             flows: None,
+            fleet: None,
             work: None,
         }
     }
@@ -218,6 +221,12 @@ impl PeerService {
     /// 이 노드의 흐름 보관(계획 89-5 `ReadFlows`)을 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
     pub fn with_flows(mut self, source: Arc<dyn crate::flows::FlowSource>) -> Self {
         self.flows = Some(source);
+        self
+    }
+
+    /// 리더면 fleet 캐시(계획 90-2 `ReadFleet`)를 `source`로 읽는다. 없으면 `unimplemented`로 거부한다.
+    pub fn with_fleet(mut self, source: Arc<dyn crate::fleet::FleetSource>) -> Self {
+        self.fleet = Some(source);
         self
     }
 
@@ -790,6 +799,27 @@ impl Peer for PeerService {
             })
             .await?
             .map_err(Status::internal)?;
+        Ok(Response::new(reply))
+    }
+
+    async fn read_fleet(
+        &self,
+        req: Request<crate::fleet::ReadFleetRequest>,
+    ) -> Result<Response<crate::fleet::ReadFleetReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .fleet
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep the fleet cache"))?;
+        let r = req.into_inner();
+        let reply = self
+            .offload(async move {
+                tokio::task::spawn_blocking(move || source.read(&r))
+                    .await
+                    .map_err(|e| e.to_string())?
+            })
+            .await?
+            .map_err(Status::failed_precondition)?;
         Ok(Response::new(reply))
     }
 

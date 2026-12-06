@@ -141,3 +141,8 @@
 # FleetNodeAlerts·FleetVmCounts·FleetAlertCounts·FleetCapacity·FleetHa·FleetHaState·FleetInventory·InventoryRow·InventoryKind·FleetMoving·
 # MoveDir). Raft·노드 파일에 쓰는 자료형은 그대로(기능 이름 fleet-view는 NodeStatus.features의 문자열 하나 — 앞 판도 모르는 이름을 그대로 둠) → 같은 번호
 1 0675a0513dc37c2d2ad97c1a2f5b29b30810239eb54b7558254788e5462616ed
+# 계획 90-2: 응답 자료형만 — GET /fleet·/fleet/clusters/{cluster}·/fleet/search의 새 스키마(FleetFreshness·FleetCluster·FleetOverview·
+# FleetClusterPage·FleetHitCluster·FleetMoveBetween·FleetSearchHit·FleetIncompleteReason·FleetIncomplete·FleetSearchResult). Raft에 쓰는
+# 자료형은 그대로(RemoteStatus는 같은 칸을 요약에서 셈할 뿐). 허브 fleet 캐시는 리더 메모리와 노드 파일 {data_dir}/fleet-cache.json뿐 —
+# cluster.redb 밖 자체 판 1(모르는 판·깨진 파일은 버리고 15초 안에 다시 모음), 피어 RPC ReadFleet은 모르는 노드가 unimplemented로 답함 → 같은 번호
+1 5d74425d82bec0ededb358afa3be4c699a31280ee2d5bc2db219660ee92bba5f

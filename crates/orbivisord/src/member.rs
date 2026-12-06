@@ -691,6 +691,12 @@ impl Member {
             cluster.clone(),
             placement.clone(),
         ));
+        // fleet 캐시(계획 90-2): 리더의 수집기·API와 다른 노드의 `ReadFleet`(노드 간 서버)이 같은 캐시를 읽는다.
+        let fleet = Arc::new(orbivisor_api::FleetCache::default());
+        let fleet_source = Arc::new(orbivisor_api::FleetCacheSource::new(
+            cluster.clone(),
+            fleet.clone(),
+        ));
         // Ceph Task·에이전트와 API(디스크 목록, Ceph 상태), 다른 노드(노드 간 서버)가 같은 단계들을 쓴다.
         let ceph = Arc::new(config.ceph.host());
         // SDN Task와 에이전트가 같은 단계들을 쓴다(계획 65). OVS 포트·chassis의 표시는 클러스터 태그다.
@@ -801,6 +807,7 @@ impl Member {
             .with_flows(flow_node.clone())
             .with_fence(fence_source)
             .with_placement(placement_source)
+            .with_fleet(fleet_source)
             .with_ceph(ceph_source)
             .with_work(rt.work.clone());
         if let Some(source) = &topology_source {
@@ -857,6 +864,7 @@ impl Member {
             state.hardware = hardware_source.clone();
             state.fence = fence;
             state.placement = placement;
+            state.fleet = fleet;
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {
@@ -1255,7 +1263,7 @@ impl Member {
                         config.replication.scheduler_config(),
                     ),
                     TelemetryReporter::spawn(state.clone(), telemetry_config),
-                    RemotePoller::spawn(state.clone(), config.remotes.poller_config()),
+                    RemotePoller::spawn(state.clone(), config.remote_poller_config()),
                     AlertEngine::spawn(state.clone(), config.alert_engine_config()),
                 )
             });

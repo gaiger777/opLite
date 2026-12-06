@@ -36,6 +36,8 @@ mod fence;
 pub mod file_restore;
 mod firmware;
 mod fleet;
+mod fleet_collector;
+mod fleet_search;
 mod flow_apply;
 mod flow_suggestions;
 mod flow_watches;
@@ -151,6 +153,7 @@ pub use drain::start_drain;
 pub use drift::{DriftChecker, DriftCheckerConfig};
 pub use file_restore::FileRestoreSessions;
 pub use firmware::UefiVarsFetcher;
+pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
@@ -162,7 +165,7 @@ pub use ovn_sync::{
 };
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
-pub use remotes::{RemotePoller, RemotePollerConfig};
+pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
@@ -738,6 +741,10 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1)
         .routes(routes!(fleet::fleet_summary))
         .routes(routes!(fleet::fleet_inventory))
+        // 여러 클러스터 한 화면 — 허브 쪽(계획 90-2)
+        .routes(routes!(fleet::fleet_overview))
+        .routes(routes!(fleet::fleet_cluster))
+        .routes(routes!(fleet::fleet_search))
 }
 
 /// API 문서. 라우터와 같은 정의에서 만들므로 경로가 어긋나지 않는다.

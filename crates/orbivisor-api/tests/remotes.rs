@@ -609,6 +609,9 @@ async fn the_poller_records_changes_only_and_unreachable_remotes() {
         RemotePollerConfig {
             tick: Duration::from_millis(50),
             interval: Duration::from_millis(100),
+            summary_interval: Duration::from_millis(100),
+            backoff_max: Duration::from_millis(200),
+            ..RemotePollerConfig::default()
         },
     );
     let get = || {

@@ -63,6 +63,8 @@ base64.workspace = true
 ciborium.workspace = true
 clap.workspace = true
 fs4.workspace = true
+# fleet 인벤토리 gzip 주고받기(계획 90-2)
+flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true

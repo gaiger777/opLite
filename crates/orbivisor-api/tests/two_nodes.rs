@@ -7,6 +7,7 @@
 //! 지표: 한 노드의 지표 API가 다른 노드의 지표를 읽고, 지표를 모르는 노드와 닿지 않는 노드를 알린다.
 //! OIDC: 한 노드에서 시작한 로그인을 다른 노드가 끝낸다(상태 쿠키의 키는 클러스터 CA 키에서).
 //! 최적 배치: 리더가 아닌 노드의 API가 리더의 노드 부하를 노드 사이 RPC로 읽어 보이고 VM을 놓는다.
+//! fleet(계획 90-2): 리더가 아닌 노드의 `GET /fleet`·찾기가 리더의 fleet 캐시를 `ReadFleet`으로 읽는다.
 //! 게스트 에이전트: 한 노드의 API가 다른 노드에서 도는 VM의 게스트 정보를 읽고 비밀번호를 설정한다.
 //! 파일 복원(계획 69): 한 노드의 API가 다른 노드의 세션을 열고 보고 내려받고(흐름을 끊으면 에이전트 흐름이 취소됨) 닫는다.
 //! AI 도우미(계획 84): 집이 아닌 노드로 대화·흐름·승인, egress 노드로 넘기기 — 세 노드(받은 노드·집·셋째)도 하나(계획 84-9).
@@ -312,6 +313,12 @@ impl Node {
                 fail: self.placement_fail.clone(),
             }));
         }
+        // opld처럼 API와 노드 간 서버가 같은 fleet 캐시를 읽는다(계획 90-2).
+        let fleet = Arc::new(orbivisor_api::FleetCache::default());
+        service = service.with_fleet(Arc::new(orbivisor_api::FleetCacheSource::new(
+            self.cluster.clone(),
+            fleet.clone(),
+        )));
         let listener = self.listener.take().unwrap();
         let tls = self.tls.clone();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -354,6 +361,7 @@ impl Node {
         state.guest = Some(self.guest.clone());
         state.file_restore = self.file_sessions.clone();
         state.placement = board;
+        state.fleet = fleet;
         state.ceph = Some(ceph);
         let state = Arc::new(state);
         self.state = Some(state.clone());
@@ -3302,6 +3310,69 @@ async fn renew_load(leader: &Node, node: Uuid, permille: u16) {
         })
         .await
         .unwrap();
+}
+
+/// 계획 90-2: 리더가 아닌 노드의 `GET /fleet`·`/fleet/search`·`/fleet/clusters/{c}`는 리더의 fleet 캐시를 피어 RPC `ReadFleet`으로
+/// 읽는다(허브 자신의 칸은 그 노드가 로컬로).
+#[tokio::test]
+async fn a_follower_reads_the_fleet_from_the_leader() {
+    let (_root, a, b) = two_nodes().await;
+    let (leader, follower) = leader_first(&a, &b).await;
+    // 허브 자신의 칸에 클러스터 이름이 든다. 수집기는 모든 노드가 이 빌드일 때만 돈다(opld가 적는 판).
+    common::seed_cluster_info(&leader.cluster).await;
+    for node in [leader, follower] {
+        let mut status = leader
+            .cluster
+            .get::<NodeSpec>(node.id)
+            .unwrap()
+            .unwrap()
+            .status;
+        status.version = Some(orbivisor_types::version::BUILD.to_string());
+        leader
+            .cluster
+            .update_status::<NodeSpec>(node.id, &status)
+            .await
+            .unwrap();
+    }
+    let sim =
+        common::fleet_sim::FleetSim::start(common::fleet_sim::SimOptions::new("far", 2, 4)).await;
+    sim.register(&leader.cluster, "far").await;
+    let poller = orbivisor_api::RemotePoller::spawn(
+        leader.state.clone().unwrap(),
+        orbivisor_api::RemotePollerConfig {
+            tick: Duration::from_millis(50),
+            summary_interval: Duration::from_millis(300),
+            ..Default::default()
+        },
+    );
+    let admin = login_at(&follower.base, "admin", ADMIN_PASSWORD).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let overview = loop {
+        let (status, o) = admin.get("/fleet").await;
+        if status == StatusCode::OK && o["clusters"][1]["state"] == "fresh" {
+            break o;
+        }
+        assert!(Instant::now() < deadline, "{o}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        overview["clusters"].as_array().unwrap().len(),
+        2,
+        "{overview}"
+    );
+    assert_eq!(overview["clusters"][0]["state"], "fresh");
+    assert_eq!(overview["clusters"][1]["remote"], "far");
+    assert_eq!(overview["clusters"][1]["inventory_rows"], 6);
+    let (status, r) = admin.get("/fleet/search?q=far-vm-0000").await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["items"].as_array().unwrap().len(), 4, "{r}");
+    let (status, page) = admin.get("/fleet/clusters/far?kind=node").await;
+    assert_eq!(
+        (status, page["total"].as_u64()),
+        (StatusCode::OK, Some(2)),
+        "{page}"
+    );
+    poller.shutdown().await;
 }
 
 /// 리더가 아닌 노드의 `GET /placement`는 리더에 노드 사이 RPC로 물어 리더의 노드 부하를 보이고, 그 노드의 VM 시작도

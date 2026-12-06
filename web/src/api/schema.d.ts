@@ -2395,6 +2395,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fleet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
+         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+         */
+        get: operations["fleet_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/clusters/{cluster}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
+         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+         */
+        get: operations["fleet_cluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fleet/inventory": {
         parameters: {
             query?: never;
@@ -2408,6 +2448,27 @@ export interface paths {
          *     응답 머리 `ETag`(요약의 `inventory_etag`)를 `If-None-Match`로 주면 바뀌지 않았을 때 304(본문 없음). 루트 `cluster.read`.
          */
         get: operations["fleet_inventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
+         *     (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
+         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+         */
+        get: operations["fleet_search"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11568,6 +11629,35 @@ export interface components {
              */
             vcpus_total: number;
         };
+        /** @description `GET /fleet`의 클러스터 하나(허브 자신 포함) */
+        FleetCluster: {
+            /** @description 마지막 시도의 오류 */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 허브가 요약을 받은 때(유닉스 ms, 허브의 시계)
+             */
+            fetched_at?: number;
+            /**
+             * Format: int64
+             * @description 허브가 인벤토리를 받은 때(유닉스 ms)
+             */
+            inventory_at?: number;
+            /**
+             * Format: int64
+             * @description 허브가 들고 있는 인벤토리 줄 수
+             */
+            inventory_rows: number;
+            /** @description 인벤토리가 온전하지 않다(원격이 상한으로 잘랐거나, 허브 캐시 상한으로 버렸다) */
+            inventory_truncated?: boolean;
+            /** @description 클러스터 이름(요약에서 — 아직 모르면 원격 이름) */
+            name: string;
+            /** @description 원격 리소스 이름. 허브 자신이면 없다. `GET /fleet/clusters/{cluster}`·찾기의 `cluster`에는 이것(자신은 `name`)을 준다. */
+            remote?: string;
+            state: components["schemas"]["FleetFreshness"];
+            /** @description 마지막으로 받은 요약(옛 원격이면 아는 칸만 채운 것) */
+            summary?: components["schemas"]["FleetSummary"];
+        };
         /** @description 요약의 클러스터 정보 */
         FleetClusterInfo: {
             /** @description 모든 노드가 알리는 기능(이름 순, `GET /cluster/features`와 같은 셈) */
@@ -11588,6 +11678,24 @@ export interface components {
             /** @description 답한 노드의 orbivisord 빌드 판 */
             version: string;
         };
+        /** @description `GET /fleet/clusters/{cluster}`의 응답: 클러스터 하나와 인벤토리 쪽 */
+        FleetClusterPage: {
+            cluster: components["schemas"]["FleetCluster"];
+            /** Format: int64 */
+            offset: number;
+            /** @description `offset`부터 `limit`줄(종류를 주면 그 종류만) */
+            rows: components["schemas"]["InventoryRow"][];
+            /**
+             * Format: int64
+             * @description 거른 뒤 전체 줄 수
+             */
+            total: number;
+        };
+        /**
+         * @description 허브가 본 원격 클러스터 값의 신선함(계획 90-2 — 설계 §5.3). 나이는 원격의 `generated_at`이 아니라 허브가 받은 시각으로 잰다.
+         * @enum {string}
+         */
+        FleetFreshness: "fresh" | "stale" | "unreachable" | "limited" | "unauthorized" | "other";
         /** @description HA 요약 */
         FleetHa: {
             /**
@@ -11602,6 +11710,24 @@ export interface components {
          * @enum {string}
          */
         FleetHaState: "off" | "ok" | "degraded" | "other";
+        /** @description 찾기 줄의 클러스터 */
+        FleetHitCluster: {
+            name: string;
+            /** @description 원격 리소스 이름(허브 자신이면 없음) */
+            remote?: string;
+            state: components["schemas"]["FleetFreshness"];
+        };
+        /** @description 찾기에서 온전하지 않은 클러스터 */
+        FleetIncomplete: {
+            /** @description 원격 이름(허브 자신이면 클러스터 이름) */
+            cluster: string;
+            reason: components["schemas"]["FleetIncompleteReason"];
+        };
+        /**
+         * @description 찾기가 온전하지 않은 까닭
+         * @enum {string}
+         */
+        FleetIncompleteReason: "stale" | "unreachable" | "truncated" | "limited" | "unauthorized" | "other";
         /** @description `GET /fleet/inventory`의 응답 */
         FleetInventory: {
             /** @description 이 답의 판(응답 머리 `ETag`의 따옴표 안 값) */
@@ -11610,6 +11736,13 @@ export interface components {
             rows: components["schemas"]["InventoryRow"][];
             /** @description 상한([`INVENTORY_MAX_ROWS`]줄·[`INVENTORY_MAX_BYTES`])을 넘어 뒤쪽 줄이 빠졌다 */
             truncated?: boolean;
+        };
+        /** @description 두 클러스터에 같은 VM id가 보여 한 줄로 합친 표시("A → B 옮기는 중") */
+        FleetMoveBetween: {
+            /** @description 내보내는 클러스터 이름 */
+            from: string;
+            /** @description 받는 클러스터 이름 */
+            to: string;
         };
         /** @description 클러스터 사이로 옮기는 중인 VM 줄의 표시 */
         FleetMoving: {
@@ -11656,6 +11789,30 @@ export interface components {
              * @description 이 노드에서 도는 VM 수
              */
             vms_running: number;
+        };
+        /** @description `GET /fleet`의 응답 */
+        FleetOverview: {
+            /** @description 허브 자신이 먼저, 그다음 원격 이름 순 */
+            clusters: components["schemas"]["FleetCluster"][];
+            /**
+             * Format: int64
+             * @description 답을 만든 때(유닉스 ms)
+             */
+            generated_at: number;
+        };
+        /** @description 찾기 결과 한 줄 */
+        FleetSearchHit: {
+            cluster: components["schemas"]["FleetHitCluster"];
+            moving_between?: components["schemas"]["FleetMoveBetween"];
+            row: components["schemas"]["InventoryRow"];
+        };
+        /** @description `GET /fleet/search`의 응답 */
+        FleetSearchResult: {
+            incomplete?: components["schemas"]["FleetIncomplete"][];
+            /** @description 맞음 정도·클러스터·이름 순 */
+            items: components["schemas"]["FleetSearchHit"][];
+            /** @description `limit`을 넘어 뒤 줄을 뺐다 */
+            truncated?: boolean;
         };
         /** @description `GET /fleet/summary`의 응답: 이 클러스터의 작은 요약(노드 64대에서 ~16 KiB) */
         FleetSummary: {
@@ -32442,6 +32599,86 @@ export interface operations {
             };
         };
     };
+    fleet_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetOverview"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_cluster: {
+        parameters: {
+            query?: {
+                /** @description 이 종류의 줄만(`vm`·`node`·`network`·`pool`) */
+                kind?: string;
+                /** @description 건너뛸 줄 수(기본 0) */
+                offset?: number;
+                /** @description 줄 수(기본 200, 최대 1,000) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description remote name, or this cluster's name */
+                cluster: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetClusterPage"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     fleet_inventory: {
         parameters: {
             query?: never;
@@ -32470,6 +32707,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_search: {
+        parameters: {
+            query?: {
+                /** @description words (name part), ip:, mac:, id: prefixes, label:key[=value]; all must match */
+                q?: string;
+                /** @description vm, node, network or pool */
+                kind?: string;
+                /** @description remote name, or this cluster's name */
+                cluster?: string;
+                /** @description row state */
+                state?: string;
+                /** @description default 200, at most 1000 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetSearchResult"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             "4XX": {
                 headers: {
