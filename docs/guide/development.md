@@ -485,13 +485,14 @@ pnpm -C web build && cargo test -p orbivisord --features web-it --test web brows
 뒤 둘째 단계로 다시 로그인하는지 본다.
 
 셋째 브라우저 E2E(`web/e2e/builder.spec.ts`, 계획 71·77-5)는 `web.rs`의 `browser_builds_vms_with_the_builder`가 돌린다. Rust 쪽이 dir 풀
-`local`, 이름이 겹칠 볼륨 `b1-disk0`, vCPU 할당량 1인 폴더 `/q`를 준비하고, 브라우저는 VM 만들기 한 화면으로 꺼진 VM 셋을 만든다: (1) 1440 × 900
-마우스 — 모든 VM › 만들기 → 용도 카드 "빈 VM", 문서 높이 ≤ 화면, 이름 전 오류 없음, user NIC를 끌어 붙인 뒤 그 블록을 "빼기"로 끌고, 풀·네트워크를
-끌어 놓고, 이름이 겹치는 볼륨의 브라우저 오류(만들기를 누르면 까닭), 4096 GiB 디스크의 서버 경고 `pool_space`(디스크 줄), 요약에서 폴더 `/q`를
-고르면 서버 오류 `quota_exceeded`(VM 본체), vCPU 1·메모리 1 GiB 칩으로 통과, 요청 보기 서랍의 JSON·CLI 글, 만들기 → `/vms/b1`, (2) 키보드만
-(메모리 칩, `Space`·`Tab`·`Space`, 알림 줄, `Esc` 초점), (3) 390 × 844 용도 카드 → "Add parts" 서랍 → 누르면 붙음, 가로 스크롤 없음. 끝에 Rust가 CLI로
-만든 VM의 스펙·볼륨·폴더를 본다. 터치 길게 누르기는 vitest에만 있다(Playwright Desktop Chrome에 터치가 없음). 세 시험은 spec 하나씩을 돌리고
-하나씩 차례로 돈다.
+`local`, 이름이 겹칠 볼륨 `b1-disk0`, vCPU 할당량 1인 폴더 `/q`를 준비하고, 브라우저는 VM 만들기 한 화면(가운데 VM 구성도의 칸을 누르면 그
+자리에 고르기 창이 뜸)으로 꺼진 VM 셋을 만든다: (1) 1440 × 900 마우스 — 모든 VM › 만들기 → 용도 카드 "빈 VM", 문서 높이 ≤ 화면, 이름 전 오류
+없음, "Add a NIC" 창에서 user NIC를 더한 뒤 그 줄의 `⋮` › Remove로 빼고, "Add a disk"·"Add a NIC" 창에서 풀의 새 디스크·user를 고르고, 이름이
+겹치는 볼륨의 브라우저 오류(만들기를 누르면 까닭), 디스크 줄의 창에서 볼륨 이름을 바꾸고 4096 GiB로 키운 서버 경고 `pool_space`(디스크 줄),
+요약에서 폴더 `/q`를 고르면 서버 오류 `quota_exceeded`(VM 본체), vCPU 1·메모리 1 GiB 칩으로 통과, 요청 보기 서랍의 JSON·CLI 글, 만들기 →
+`/vms/b1`, (2) 키보드만(메모리 칩 `Space`, 더하기 타일 `Enter` → 첫 항목에 초점 → `Enter`, `Esc`로 닫으면 초점이 타일로, `↓`로 user까지, 알림
+줄의 개수), (3) 390 × 844 용도 카드 → 더하기 타일의 고르기 창이 아래 서랍으로 열리고 고르면 닫힘, 가로 스크롤 없음. 끝에 Rust가 CLI로 만든 VM의
+스펙·볼륨·폴더를 본다. 세 시험은 spec 하나씩을 돌리고 하나씩 차례로 돈다.
 
 넷째 브라우저 E2E(`web/e2e/history.spec.ts`, 계획 73)는 `web.rs`의 `browser_restores_a_vm_from_its_config_history`가 돌린다(QEMU를 켜지
 않음). Rust 쪽이 꺼진 VM `hist`(메모리 256 MiB)를 CLI로 만들고, 브라우저는 웹 편집으로 메모리를 512로 바꾼 뒤 VM ⋯ "설정 기록…" 서랍에서

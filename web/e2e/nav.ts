@@ -2,18 +2,28 @@ import type { Page } from "@playwright/test";
 
 /**
  * 왼쪽 사이드바에서 항목을 연다(계획 80 — 위 메뉴는 스크롤, 관리는 아래 고정). 창이 낮으면(Playwright 기본 1280×720 —
- * 880px 미만) 지금 화면이 아닌 묶음은 접혀 있으므로 접힌 묶음을 먼저 모두 펼친다(리뷰 1·2). `tab`을 주면 그 항목의 화면 안
- * 탭을 더 누른다. 이동 경로에도 같은 이름의 링크가 있으므로 사이드바 안에서 찾는다.
+ * 880px 미만) 지금 화면이 아닌 묶음은 접혀 있고 한 번에 한 묶음만 열린다(다른 묶음을 열면 먼저 연 묶음이 닫힘). 그래서
+ * 항목이 보일 때까지 접힌 묶음을 하나씩 펼쳐 본다(접힌 묶음은 항목을 그리지 않아 어느 묶음에 있는지 미리 알 수 없다).
+ * `tab`을 주면 그 항목의 화면 안 탭을 더 누른다. 이동 경로에도 같은 이름의 링크가 있으므로 사이드바 안에서 찾는다.
  */
 export async function openItem(page: Page, item: string, tab?: string) {
   const nav = page.getByRole("navigation", { name: "Main" });
-  const folded = nav.locator('button[aria-controls^="nav-list-"][aria-expanded="false"]');
-  while ((await folded.count()) > 0) {
-    await folded.first().click();
-  }
   // 숫자가 붙은 항목은 이름 뒤에 " (울리는 경보 n개)"가 붙는다 — 이름 앞부분으로 찾는다.
   const escaped = item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await nav.getByRole("link", { name: new RegExp(`^${escaped}( \\(.*\\))?$`) }).click();
+  const link = nav.getByRole("link", { name: new RegExp(`^${escaped}( \\(.*\\))?$`) });
+  const groups = nav.locator('button[aria-controls^="nav-list-"]');
+  // 화면을 막 옮긴 뒤면 사이드바가 아직 없을 수 있다 — 항목이나 접기 단추가 보일 때까지 기다린다.
+  await link.or(groups).first().waitFor();
+  const count = await groups.count();
+  for (let i = 0; i < count && !(await link.isVisible()); i += 1) {
+    const group = groups.nth(i);
+    if ((await group.getAttribute("aria-expanded")) === "false") {
+      await group.click();
+      // 펼친 목록이 그려진 뒤에 항목을 본다.
+      await nav.locator(`#${await group.getAttribute("aria-controls")}`).waitFor();
+    }
+  }
+  await link.click();
   if (tab) {
     await openPageTab(page, item, tab);
   }
