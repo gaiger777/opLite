@@ -76,6 +76,33 @@ it("copies a store backup to a backup store of the remote cluster", async () => 
   await waitFor(() => expect(body).toEqual({ remote: "dr", pool: "dr-st" }));
 });
 
+/** 백업 일정 작성기의 패널을 눌러 그 고르기 창 */
+async function openPanelOf(user: ReturnType<typeof userEvent.setup>, title: string) {
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${title}`) }));
+  return screen.findByRole("dialog", { name: new RegExp(`^${title}`) });
+}
+
+const gone = (title: string) =>
+  waitFor(() => expect(screen.queryByRole("dialog", { name: new RegExp(`^${title}`) })).toBeNull());
+
+/** 어디로 창에서 대상을 고른다 */
+async function target(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  const dialog = await openPanelOf(user, "Where to");
+  await user.click(within(dialog).getByRole("option", { name }));
+  await gone("Where to");
+}
+
+/** 복사 창에서 원격 dr과 그 대상을 고른다 */
+async function replicate(user: ReturnType<typeof userEvent.setup>, label: string, pick: string) {
+  const dialog = await openPanelOf(user, "Copies and replication");
+  await within(dialog).findByRole("option", { name: "dr" });
+  await user.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
+  await within(dialog).findByRole("option", { name: pick });
+  await user.selectOptions(within(dialog).getByLabelText(label), pick);
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await gone("Copies and replication");
+}
+
 it("a store job copies to a remote store and a changed target clears the remote choice", async () => {
   const user = userEvent.setup();
   mockLists({ "storage-pool": [pool("bk", { backups: true })] });
@@ -89,29 +116,24 @@ it("a store job copies to a remote store and a changed target clears the remote 
   );
   renderPage(<BackupJobsPage />);
   await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  await user.type(within(dialog).getByLabelText("Name"), "offsite");
-  await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
+  await screen.findByRole("dialog", { name: "Create backup schedule" });
   // 풀 작업은 원격의 백업 풀을 고른다.
-  await within(dialog).findByRole("option", { name: "dr" });
-  await user.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
-  await within(dialog).findByRole("option", { name: "dr-bk" });
-  await user.selectOptions(
-    within(dialog).getByLabelText("Backup pool on the remote cluster"),
-    "dr-bk",
-  );
+  await replicate(user, "Backup pool on the remote cluster", "dr-bk");
   // 저장소 작업으로 바꾸면 원격 저장소를 다시 고른다.
-  await user.selectOptions(within(dialog).getByLabelText("Target"), "store:st");
+  await target(user, /^st/);
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  const dialog = await screen.findByRole("dialog", { name: /^Copies and replication/ });
   const stores = within(dialog).getByLabelText("Backup store on the remote cluster");
   await within(dialog).findByRole("option", { name: "dr-st" });
   expect(stores).toHaveValue("");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
   expect(within(dialog).getByText("Choose a backup store.")).toBeVisible();
   await user.selectOptions(stores, "dr-s3");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await gone("Copies and replication");
+  await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() =>
     expect(body).toMatchObject({
-      name: "offsite",
+      name: "daily-all",
       spec: { store: "st", replicate: { remote: "dr", pool: "dr-s3" } },
     }),
   );
@@ -173,18 +195,11 @@ it("says when no remote store has the same key", async () => {
 
 // 리뷰 2(N3): 목록이 오기 전에 고른 원격 대상은 그 뒤 대상 종류가 바뀌면(늦게 온 저장소 목록) 다시 고른다 — 원격 풀을
 // 원격 저장소 이름으로 보내지 않는다.
-it("asks again for the remote target when a late list changes a new job's target kind", async () => {
+
+it("asks again for a remote pool when a store job's target goes back to a pool", async () => {
   const user = userEvent.setup();
-  mockLists({ "storage-pool": [] });
+  mockLists({ "storage-pool": [pool("bk", { backups: true })] });
   remoteDr();
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  server.use(
-    http.get(apiUrl("/backup-stores"), async () => {
-      await gate;
-      return HttpResponse.json({ revision: 1, items: [ST] });
-    }),
-  );
   let body: unknown;
   server.use(
     http.post(apiUrl("/backup-jobs"), async ({ request }) => {
@@ -194,29 +209,22 @@ it("asks again for the remote target when a late list changes a new job's target
   );
   renderPage(<BackupJobsPage />);
   await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  await user.type(within(dialog).getByLabelText("Name"), "offsite");
-  await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
-  await within(dialog).findByRole("option", { name: "dr" });
-  await user.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
+  await screen.findByRole("dialog", { name: "Create backup schedule" });
+  await target(user, /^st/);
+  await replicate(user, "Backup store on the remote cluster", "dr-st");
+  await target(user, /^bk/);
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  const dialog = await screen.findByRole("dialog", { name: /^Copies and replication/ });
+  const pools = within(dialog).getByLabelText("Backup pool on the remote cluster");
   await within(dialog).findByRole("option", { name: "dr-bk" });
-  await user.selectOptions(
-    within(dialog).getByLabelText("Backup pool on the remote cluster"),
-    "dr-bk",
-  );
-  release();
-  expect(await within(dialog).findByLabelText("Target")).toHaveValue("store:st");
-  const stores = await within(dialog).findByLabelText("Backup store on the remote cluster");
-  await within(dialog).findByRole("option", { name: "dr-st" });
-  expect(stores).toHaveValue("");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("Choose a backup store.")).toBeVisible();
-  await user.selectOptions(stores, "dr-st");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(pools).toHaveValue("");
+  await user.selectOptions(pools, "dr-bk");
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await gone("Copies and replication");
+  await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() =>
     expect(body).toMatchObject({
-      name: "offsite",
-      spec: { store: "st", replicate: { remote: "dr", pool: "dr-st" } },
+      spec: { pool: "bk", replicate: { remote: "dr", pool: "dr-bk" } },
     }),
   );
 });

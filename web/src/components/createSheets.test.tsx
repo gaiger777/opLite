@@ -4,9 +4,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { BackupJobsPage } from "@/backups/BackupJobsPage";
-import { HaChecksPage } from "@/ha-checks/HaChecksPage";
-import { HaGroupsPage } from "@/ha-groups/HaGroupsPage";
 import { NotificationTargetsPage } from "@/alerts/NotificationTargetsPage";
 import { PlacementRulesPage } from "@/placement/PlacementRulesPage";
 import { NODE, pool } from "@/test/fixtures";
@@ -15,14 +12,6 @@ import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
 const CASES: [string, () => React.ReactElement, string, string[], { path?: string }?][] = [
-  [
-    "Create backup schedule",
-    () => <BackupJobsPage />,
-    "Create backup schedule",
-    ["Basics", "Retention and copies"],
-  ],
-  ["Create HA group", () => <HaGroupsPage />, "Create HA group", []],
-  ["Create HA check", () => <HaChecksPage />, "Create HA check", []],
   ["Create placement rule", () => <PlacementRulesPage />, "Create placement rule", []],
   [
     "Create notification target",

@@ -1,7 +1,7 @@
 // VM 상세 "개요" 탭(계획 85-2, 진단 §3.2): "이 VM이 지금 어떤가"를 한 화면에 — 사용 타일 넷(홈 자원 카드와 같은 모양: 지금 값 +
 // 작은 추세), 하드웨어 요약, 설정 표, 접어 둔 고급 값 / 옆 칸: 콘솔, 최근 작업, 보호(백업·일정·스냅샷·HA·복제).
-import { Archive, Monitor } from "lucide-react";
-import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Monitor } from "lucide-react";
+import { Suspense, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -9,7 +9,7 @@ import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
 import { newestFirst as newestBackups } from "@/backups/backups";
-import { CreateBackupDialog } from "@/backups/VmBackups";
+import { BackupNowButton } from "@/backups/BackupNowButton";
 import { DetailLayout, DetailSlot } from "@/components/DetailLayout";
 import { Section } from "@/components/Section";
 import { Stamp } from "@/components/Stamp";
@@ -598,8 +598,6 @@ function Protection({ vm }: { vm: Vm }) {
   const snapshots = useList("snapshot");
   const pools = useList("storage-pool");
   const jobs = useList("backup-job");
-  const [creating, setCreating] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
   const mine = newestBackups((backups.data ?? []).filter((b) => b.spec.vm === vm.id));
   // 마지막 백업 = 되돌릴 수 있는(준비된) 것 가운데 가장 새 것 — 만드는 중이거나 실패한 것은 세지 않는다
   const last = mine.find((b) => b.status.phase === "ready" && b.status.created_at != null)?.status
@@ -628,18 +626,11 @@ function Protection({ vm }: { vm: Vm }) {
       card
       actions={
         can("backup.create") && (
-          <Button
-            variant="outline"
+          <BackupNowButton
+            vm={vm}
             size="sm"
             disabled={blocked || !pools.isSuccess || !backups.isSuccess}
-            onClick={(e) => {
-              opener.current = e.currentTarget;
-              setCreating(true);
-            }}
-          >
-            <Archive />
-            {t("backups.create")}
-          </Button>
+          />
         )
       }
     >
@@ -702,14 +693,6 @@ function Protection({ vm }: { vm: Vm }) {
             synced: formatTime(new Date(recovery.synced_at * 1000), i18n.language),
           })}
         </p>
-      )}
-      {creating && (
-        <CreateBackupDialog
-          vm={vm}
-          taken={(backups.data ?? []).map((b) => b.name)}
-          returnFocus={opener}
-          onClose={() => setCreating(false)}
-        />
       )}
     </Section>
   );

@@ -1281,10 +1281,7 @@
     "memorySize": "Included ({{size}})",
     "create": "Take snapshot",
     "createTitle": "Take a snapshot of {{name}}",
-    "createDescription": "Saves the VM's disks, firmware variables and settings so you can return to this point later.",
     "includeMemory": "Include memory",
-    "includeMemoryHint": "Also saves the running state. Reverting resumes the VM where it was.",
-    "hotplugHint": "The VM's hardware changed while it runs or has changes waiting for a restart, so the snapshot holds only its disks. Restart the VM to include memory.",
     "unsupported": "Only VMs whose disks are all qcow2, all in LVM-thin pools, all in ZFS pools, or all in Ceph RBD pools can take snapshots. {{volume}} is {{format}}.",
     "busy": "The VM is starting, stopping or migrating. Snapshots can be taken, reverted and deleted once it settles.",
     "revert": "Revert",
@@ -1296,7 +1293,6 @@
     "deleteTitle": "Delete snapshot {{name}}?",
     "deleteDescription": "The snapshot is deleted. Snapshots taken after it are kept, and the VM's current state does not change.",
     "op": {
-      "create": "Take snapshot {{name}} of {{vm}}",
       "revert": "Revert {{vm}} to {{name}}",
       "delete": "Delete snapshot {{name}} of {{vm}}"
     },
@@ -1402,13 +1398,7 @@
     "pageHint": "Backups of every VM, including VMs that were deleted. Take a backup from the Backups tab of a VM.",
     "create": "Back up now",
     "createTitle": "Back up {{name}}",
-    "createDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The copy is kept after the VM is deleted.",
-    "runningDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The VM keeps running: the disks are copied as they were at one moment, like after a power cut.",
     "noPools": "No storage pool stores backups. Turn on \"Store backups\" for a directory or NFS pool in Storage pools.",
-    "name": "Name (optional)",
-    "nameHint": "Leave empty to name it after the VM and the UTC time, such as web-20261104-030000.",
-    "incremental": "Incremental if possible",
-    "incrementalHint": "Copies only the blocks changed since the last backup of this VM in the pool. A full backup is taken when that is not possible, such as when the VM is stopped or has no earlier backup there.",
     "busy": "The VM is starting, stopping or migrating. Back it up when it has settled.",
     "restore": "Restore",
     "restoreNamed": "Restore {{name}}",
@@ -1423,14 +1413,12 @@
     "deleteTitle": "Delete backup {{name}}?",
     "deleteDescription": "The backup files are removed from the backup pool, and the copies sent to remote clusters are deleted too. This cannot be undone.",
     "op": {
-      "create": "Back up {{vm}}",
       "restore": "Restore {{backup}} as {{name}}",
       "delete": "Delete backup {{name}}",
       "verify": "Verify backup {{name}}",
       "liveRestore": "Live restore {{backup}} as {{name}}"
     },
     "errors": {
-      "exists": "A backup with this name already exists.",
       "vmExists": "A VM with this name already exists.",
       "pool": "Choose a storage pool.",
       "remote": "Choose a remote cluster.",
@@ -1439,11 +1427,7 @@
       "securityGroup": "Choose a security group."
     },
     "target": "Target",
-    "targetHint": "A backup pool keeps one whole file per disk. A backup store keeps each identical piece only once, saving space.",
     "storeTarget": "backup store",
-    "poolsGroup": "Backup pools",
-    "storesGroup": "Backup stores",
-    "encryptedStore": "{{name}} (encrypted)",
     "store": "Backup store",
     "verified": "Verified",
     "verify": {
@@ -1466,7 +1450,6 @@
     "copy": "Copy to store",
     "copyNamed": "Copy {{name}} to another backup store",
     "copyDescription": "Copies the backup into another store, sending only the pieces that store does not have. The copy is a separate backup with its own retention.",
-    "incrementalStoreHint": "Reads only the blocks changed since the last backup of this VM in the store. Every backup still has a complete index, so any backup can be restored or deleted on its own.",
     "browse": "Browse files",
     "browseNamed": "Browse files of {{name}}",
     "browseUnavailable": "Browsing files needs the orbivisor-restore-image package on at least one node.",
@@ -1586,14 +1569,7 @@
       "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
     },
     "nowTitle": "Back up a VM now",
-    "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
-    "noVms": "There is no VM you can back up now: none you may back up, or no VMs at all.",
-    "vmBusy": "{{name}} — not now",
-    "moreActions": "More",
-    "chooseVm": "Choose a VM",
-    "vmBecameBusy": "{{name}} is now starting, stopping or live-restoring, so it was unselected. Choose another VM or choose it when it finishes.",
-    "cannotNoVm": "Choose a VM to back up.",
-    "cannotBusy": "The chosen VM is busy, so it cannot be backed up now."
+    "moreActions": "More"
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
@@ -1633,26 +1609,12 @@
     "editNamed": "Edit {{name}}",
     "deleteNamed": "Delete backup schedule {{name}}",
     "createTitle": "Create backup schedule",
-    "createDescription": "Backs up the chosen VMs to a backup pool on the chosen days and deletes the backups the retention rules no longer keep.",
-    "editTitle": "Edit {{name}}",
-    "editDescription": "Changes apply from the next run. A run in progress finishes.",
-    "target": "VMs to back up",
     "targets": {
-      "all": "All VMs",
-      "names": "VMs by name",
-      "labels": "VMs with labels"
+      "all": "All VMs"
     },
-    "names": "VM names",
-    "namesHint": "Separate names with commas.",
-    "labels": "Labels",
-    "labelsHint": "KEY=VALUE pairs separated by commas (such as tier=prod). Only VMs with all of them are backed up.",
     "atHint": "HH:MM in this browser's time zone, such as 03:00. Pick a quiet time.",
-    "days": "Days",
     "daysHint": "Leave every day unchecked to run every day.",
     "retention": "Retention",
-    "retentionHint": "For example Last 3, Daily 7, Weekly 4 keeps the 3 newest backups + one a day for the last 7 days + one a week for the last 4 weeks, and deletes the rest. All 0 keeps everything.",
-    "fullEvery": "Incremental backups between full backups",
-    "fullEveryHint": "With 6, it repeats 'one full + six of only the changes'. Larger is faster and smaller, but a restore reads more pieces. 0 is always full.",
     "fullEveryShort_one": "Incremental, full after {{count}} incremental backup",
     "fullEveryShort_other": "Incremental, full after {{count}} incremental backups",
     "keepLabel": {
@@ -1661,14 +1623,7 @@
       "weekly": "Weekly",
       "monthly": "Monthly"
     },
-    "enabled": "Run on schedule",
     "replicate": "Remote copy",
-    "replicateLabel": "Copy to a remote cluster",
-    "noReplicate": "Do not copy",
-    "replicateHint": "Each backup this schedule makes is copied to this backup pool of the remote cluster. Failed copies are tried again at the next run.",
-    "replicateStoreHint": "Each backup this schedule makes is copied to this backup store of the remote cluster. Failed copies are tried again at the next run.",
-    "created": "Backup schedule {{name}} created.",
-    "saved": "Backup schedule {{name}} saved.",
     "deleted": "Backup schedule {{name}} deleted.",
     "deleteTitle": "Delete backup schedule {{name}}?",
     "deleteDescription": "The schedule stops running. The backups it made are kept.",
@@ -1683,17 +1638,6 @@
       "copySame": "Choose another store than the job's store."
     },
     "copiesTo": "copies to {{store}}",
-    "copyTo": "Copy to another store",
-    "copyStore": "Copy store",
-    "copyHint": "Each backup of this schedule is also copied there once it is ready, such as from a fast local store to S3.",
-    "noCopy": "Do not copy",
-    "copyKeepLabel": "{{unit}} (copies)",
-    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
-    "section": {
-      "keep": "Retention and copies"
-    },
-    "atIn": "Time ({{zone}})",
-    "atUtc": "Saved on the server as {{days}} {{at}} UTC. Pick a quiet time.",
     "scheduleIn": "Schedule ({{zone}})",
     "switchNamed": "Turn on {{name}}",
     "switchedOn": "Turned on backup schedule {{name}}.",
@@ -3178,16 +3122,6 @@
     "deleteDescription": "VMs must not use the group. Placed VMs stay where they are.",
     "deleted": "HA group {{name}} deleted.",
     "createTitle": "Create HA group",
-    "editTitle": "Edit {{name}}",
-    "dialogDescription": "HA VMs choose a group in their HA settings. VMs that are already placed are not moved.",
-    "saved": "HA group {{name}} saved.",
-    "created": "HA group {{name}} created.",
-    "priorityOf": "Priority of {{node}}",
-    "nodesHint": "Pick the nodes that may take the VMs and give each an order number (0–1000, larger goes first). For example node1=2, node2=1 makes node1 first and node2 second.",
-    "restrictedLabel": "Only on the group's nodes",
-    "restrictedHint": "VMs never move outside the chosen nodes. If they are all down, the VM waits stopped and shows why.",
-    "nofailbackLabel": "No failback",
-    "nofailbackHint": "When the first-choice node returns, VMs stay where they are instead of moving back (avoids the short extra move).",
     "errors": {
       "exists": "An HA group with this name already exists.",
       "nodes": "Choose at least one node.",
@@ -3200,21 +3134,12 @@
     "empty": "No HA checks.",
     "role": "What it checks",
     "target": "Target",
-    "targetKind": "Check",
     "onFail": "On failure",
     "grace": "Wait time",
     "graceLabel": "Wait time (seconds)",
-    "graceHint": "The check must keep failing this long before anything happens. Default 10 (10–600). Longer ignores short blips but recovers later.",
     "seconds": "{{n}} s",
     "overrides": "Node overrides",
-    "overridesHint": "A different target on some nodes, such as another interface name. Other nodes use the target above.",
-    "overrideNode": "Node of override {{n}}",
-    "chooseNode": "Choose a node",
-    "addOverride": "Add node override",
-    "removeOverride": "Remove the override for {{node}}",
-    "ofNode": "{{field}} on {{node}}",
     "roleDefault": "(default)",
-    "defaultAction": "Default: {{action}}",
     "enabled": "On",
     "disabled": "Off",
     "enabledLabel": "Check on all nodes",
@@ -3230,22 +3155,6 @@
       "vm": "VM network",
       "node": "Whole node"
     },
-    "roleHint": {
-      "management": "The network used to manage the node. VMs can keep running without it, so by default it only warns.",
-      "storage": "Whether the node reaches the shared storage holding VM disks. If not, VMs using those disks are started again on another node.",
-      "vm": "A network VMs use. If it fails, VMs on it are moved to another node while running (live migration).",
-      "node": "When one node is at risk (several conditions). All HA VMs on that node are affected."
-    },
-    "kinds": {
-      "link": "Link",
-      "ping": "Ping",
-      "pool": "Pool"
-    },
-    "kindHint": {
-      "link": "Passes while the interface has a link. For a bond, losing some ports only shows as degraded; losing all fails.",
-      "ping": "Pings each address once (2 seconds); passes when at least Need addresses answer. Via picks the interface (Linux only).",
-      "pool": "Reads a small file on the pool (NFS, shared directory), checks the iSCSI sessions and multipath paths (shared LVM) or asks the Ceph OSDs (RBD)."
-    },
     "actions": {
       "warn": "Warn",
       "migrate": "Live migrate",
@@ -3256,8 +3165,6 @@
     "deleteDescription": "Nodes stop running the check. VMs already moved stay where they are.",
     "deleted": "HA check {{name}} deleted.",
     "createTitle": "Create HA check",
-    "editTitle": "Edit {{name}}",
-    "dialogDescription": "All nodes in the cluster must run a version that knows HA checks.",
     "saved": "HA check {{name}} saved.",
     "created": "HA check {{name}} created.",
     "errors": {

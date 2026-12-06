@@ -16,10 +16,7 @@ const source = (file: string) => {
 
 /** B 옆 서랍으로 옮긴 만들기·고치기(계획 85-6) */
 const SHEETS = [
-  "/src/backups/BackupJobsPage.tsx",
   "/src/alerts/RuleForm.tsx",
-  "/src/ha-groups/HaGroupsPage.tsx",
-  "/src/ha-checks/HaChecksPage.tsx",
   "/src/placement/PlacementRulesPage.tsx",
   "/src/alerts/NotificationTargetsPage.tsx",
 ];
@@ -44,6 +41,10 @@ const COMPOSERS = [
   "/src/networks/create/NetworkCreate.tsx",
   "/src/lb/create/LbCreate.tsx",
   "/src/routing/create/RouterCreate.tsx",
+  // 백업 일정·HA 그룹·HA 검사(85-6 서랍에서 — CX-6)
+  "/src/backups/create/JobCreate.tsx",
+  "/src/ha-groups/create/GroupCreate.tsx",
+  "/src/ha-checks/create/CheckCreate.tsx",
 ];
 
 /**
@@ -110,6 +111,7 @@ it("has no fixed-height scroll box inside the moved forms (one scrolling body)",
     ...SHEETS_858,
     "/src/storage/create/PoolCreate.tsx",
     "/src/storage/create/StoreCreate.tsx",
+    ...COMPOSERS.slice(-3),
     "/src/dr/PlanEditor.tsx",
   ]) {
     const boxes = source(file).match(/\bmax-h-[^\s"'`]+/g) ?? [];

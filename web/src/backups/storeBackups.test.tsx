@@ -171,8 +171,9 @@ it("backs up a VM to a backup store", async () => {
   );
   renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=backups" });
   await user.click(await screen.findByRole("button", { name: "Back up now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Back up web" });
-  const target = await within(dialog).findByLabelText("Target");
+  const card = await screen.findByRole("dialog", { name: "Back up web" });
+  await user.click(await within(card).findByRole("button", { name: /^Target: bk \(auto/ }));
+  const target = within(card).getByLabelText("Target");
   expect(
     within(target)
       .getAllByRole("option")
@@ -180,9 +181,10 @@ it("backs up a VM to a backup store", async () => {
   ).toEqual(["bk", "st", "s3 (encrypted)"]);
   expect(target).toHaveValue("pool:bk");
   await user.selectOptions(target, "store:st");
-  expect(dialog).toHaveTextContent("Every backup still has a complete index");
-  await user.click(within(dialog).getByLabelText("Incremental if possible"));
-  await user.click(within(dialog).getByRole("button", { name: "Back up now" }));
+  await user.click(within(card).getByRole("button", { name: /^Kind: Full/ }));
+  expect(card).toHaveTextContent("Every backup still has a complete index");
+  await user.click(within(card).getByLabelText("Incremental if possible"));
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   await waitFor(() => expect(body).toEqual({ store: "st", incremental: true }));
 });
 
@@ -252,6 +254,12 @@ it("blocks backing up a VM during a live restore", async () => {
   ).toBeVisible();
 });
 
+/** 백업 일정 작성기의 패널을 눌러 그 고르기 창 */
+async function openPanelOf(user: ReturnType<typeof userEvent.setup>, title: string) {
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${title}`) }));
+  return screen.findByRole("dialog", { name: new RegExp(`^${title}`) });
+}
+
 it("makes a job that backs up to a store and copies to another store", async () => {
   const user = userEvent.setup();
   mockLists({ "storage-pool": [pool("bk", { backups: true })] });
@@ -265,25 +273,89 @@ it("makes a job that backs up to a store and copies to another store", async () 
   );
   renderPage(<BackupJobsPage />);
   await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  await user.type(within(dialog).getByLabelText("Name"), "tiered");
-  await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
+  await screen.findByRole("dialog", { name: "Create backup schedule" });
   // 풀 작업에는 복사본이 없다.
+  let dialog = await openPanelOf(user, "Copies and replication");
   expect(within(dialog).queryByLabelText("Copy store")).toBeNull();
-  await user.selectOptions(within(dialog).getByLabelText("Target"), "store:st");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Copies/ })).toBeNull());
+  dialog = await openPanelOf(user, "Where to");
+  expect(within(dialog).getByRole("option", { name: /^s3.*Encrypted/ })).toBeVisible();
+  await user.click(within(dialog).getByRole("option", { name: /^st/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Where to/ })).toBeNull());
+  expect(screen.getByRole("button", { name: /^Where to/ })).toHaveAccessibleName(
+    /^Where to: store st/,
+  );
+  dialog = await openPanelOf(user, "Copies and replication");
   await user.selectOptions(within(dialog).getByLabelText("Copy store"), "s3");
   await user.type(within(dialog).getByLabelText("Daily (copies)"), "90");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Copies/ })).toBeNull());
+  await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() =>
-    expect(body).toMatchObject({
-      name: "tiered",
+    expect(body).toEqual({
+      name: "daily-all",
       spec: {
+        vms: { all: true },
         store: "st",
         copy_to: { store: "s3", keep: { last: 0, daily: 90, weekly: 0, monthly: 0 } },
+        schedule: { at: "01:00", days: [] },
+        keep: { last: 0, daily: 7, weekly: 4, monthly: 0 },
+        enabled: true,
       },
     }),
   );
-  expect((body as { spec: object }).spec).not.toHaveProperty("pool");
+});
+
+it("waits for late stores and defaults a new job to the first store when there is no backup pool", async () => {
+  const user = userEvent.setup();
+  mockLists({ "storage-pool": [] });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  server.use(
+    http.get(apiUrl("/backup-stores"), async () => {
+      await gate;
+      return HttpResponse.json({ revision: 1, items: [ST] });
+    }),
+  );
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
+  release();
+  await screen.findByRole("dialog", { name: "Create backup schedule" });
+  expect(await screen.findByRole("button", { name: /^Where to/ })).toHaveAccessibleName(
+    /^Where to: store st/,
+  );
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toMatchObject({ name: "daily-all", spec: { store: "st" } }));
+});
+
+it("keeps showing a job's copy target that can no longer take backups", async () => {
+  const RO = backupStore("ro", 6, { spec: { read_only: true } });
+  const job = backupJob("tiered", 1, {
+    spec: {
+      pool: undefined,
+      store: "st",
+      copy_to: { store: "ro", keep: { last: 0, daily: 90, weekly: 0, monthly: 0 } },
+    },
+  });
+  mockLists({ "storage-pool": [pool("bk", { backups: true })], "backup-job": [job] });
+  stores([ST, RO]);
+  const user = userEvent.setup();
+  renderPage(<BackupJobsPage />);
+  await user.click(await screen.findByRole("button", { name: "Edit tiered" }));
+  await screen.findByRole("dialog", { name: "Edit tiered" });
+  expect(screen.getByRole("button", { name: /^Copies and replication/ })).toHaveAccessibleName(
+    /^Copies and replication: copies to ro/,
+  );
+  const dialog = await openPanelOf(user, "Copies and replication");
+  expect(within(dialog).getByLabelText("Copy store")).toHaveValue("ro");
 });
 
 // 리뷰 1(M1·M10·M12): 풀과 같은 이름의 저장소도 옮길 곳이고, 크기 정렬은 저장소 백업의 새 데이터로, 행에는 링크가 가는 id가 있다.
@@ -316,53 +388,7 @@ it("moves into a store named like the pool, sorts store backups by new data and 
 });
 
 // 리뷰 1(M9): 백업 풀이 없고 저장소 목록이 대화상자를 연 뒤에 와도 새 작업은 첫 저장소로 간다.
-it("defaults a new job to the first store when the stores arrive after the dialog opens", async () => {
-  const user = userEvent.setup();
-  mockLists({ "storage-pool": [] });
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  server.use(
-    http.get(apiUrl("/backup-stores"), async () => {
-      await gate;
-      return HttpResponse.json({ revision: 1, items: [ST] });
-    }),
-  );
-  let body: unknown;
-  server.use(
-    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json({}, { status: 201 });
-    }),
-  );
-  renderPage(<BackupJobsPage />);
-  await user.click(await screen.findByRole("button", { name: "Create backup schedule" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  release();
-  expect(await within(dialog).findByLabelText("Target")).toHaveValue("store:st");
-  await user.type(within(dialog).getByLabelText("Name"), "late");
-  await user.type(within(dialog).getByLabelText("Time (UTC)"), "03:00");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  await waitFor(() => expect(body).toMatchObject({ name: "late", spec: { store: "st" } }));
-});
-
 // 리뷰 1(M8): 복사 대상이 이제 받을 수 없는 저장소여도 "복사 안 함"이 아니라 그 저장소로 보인다.
-it("keeps showing a job's copy target that can no longer take backups", async () => {
-  const RO = backupStore("ro", 6, { spec: { read_only: true } });
-  const job = backupJob("tiered", 1, {
-    spec: {
-      pool: undefined,
-      store: "st",
-      copy_to: { store: "ro", keep: { last: 0, daily: 90, weekly: 0, monthly: 0 } },
-    },
-  });
-  mockLists({ "storage-pool": [pool("bk", { backups: true })], "backup-job": [job] });
-  stores([ST, RO]);
-  renderPage(<BackupJobsPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit tiered" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit tiered" });
-  await waitFor(() => expect(within(dialog).getByLabelText("Copy store")).toHaveValue("ro"));
-});
-
 // 리뷰 2(N1): `backup_in_use`는 부모·만드는 중인 증분의 base·라이브 복원의 세 뜻이라 서버의 설명을 보인다. 라이브 복원이
 // 쓰는 백업은 지우기 단추부터 막는다.
 it("blocks deleting a backup that a live restore uses and shows why the server refused", async () => {

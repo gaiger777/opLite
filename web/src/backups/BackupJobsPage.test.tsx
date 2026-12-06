@@ -6,6 +6,7 @@ import { BackupJobsPage } from "@/backups/BackupJobsPage";
 import { RemoteTargetFields } from "@/backups/RemoteTargetFields";
 import { formatStamp } from "@/lib/format";
 import { backupJob, pool, remote } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
@@ -15,7 +16,6 @@ beforeEach(() => {
   vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(0);
 });
 const SCHEDULE = "Schedule (UTC)";
-const TIME = "Time (UTC)";
 
 const nightly = backupJob("nightly", 1, {
   spec: {
@@ -134,6 +134,130 @@ it("shows where a job copies its backups", async () => {
   expect(cells(table, "offsite")("Remote copy")).toHaveTextContent("dr / dr-bk");
 });
 
+/** 작성기 서랍을 연다 */
+async function openCreate() {
+  await create();
+  return screen.findByRole("dialog", { name: "Create backup schedule" });
+}
+
+/** 이름이 `title`로 시작하는 패널 값 단추 */
+const panel = (title: string) => screen.getByRole("button", { name: new RegExp(`^${title}`) });
+
+const apply = (dialog: HTMLElement) =>
+  userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+
+/** 창이 닫힐 때까지 */
+const closed = (name: string) =>
+  waitFor(() => expect(screen.queryByRole("dialog", { name })).toBeNull());
+
+it("creates a job with the recommended defaults in one click", async () => {
+  // 다른 일정이 01:00에 돈다 — 조용한 시각은 30분 떨어진 01:30. 여유가 가장 큰 백업 풀 자동.
+  mockLists({
+    "backup-job": [backupJob("early", 8, { spec: { schedule: { at: "01:00", days: [] } } })],
+    "storage-pool": [pool("local"), pool("bk", { backups: true })],
+  });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(backupJob("daily-all", 9), { status: 201 });
+    }),
+  );
+  const { container } = renderPage(<BackupJobsPage />);
+  await openCreate();
+  expect(panel("What")).toHaveAccessibleName("What: All VMs");
+  expect(panel("Where to")).toHaveAccessibleName(/^Where to: bk/);
+  expect(panel("When")).toHaveAccessibleName(/^When: Every day 01:30 \(UTC\)/);
+  expect(panel("How long")).toHaveAccessibleName(/^How long: 7 daily, 4 weekly/);
+  expect(panel("Name")).toHaveAccessibleName(/^Name: daily-all/);
+  // 시각표 칸 이름에 다른 일정
+  const when = await openPanelOf("When");
+  expect(within(when).getByRole("gridcell", { name: /^Mon 01:30/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(
+    within(when).getByRole("gridcell", { name: "Mon 01:30 · also runs: early" }),
+  ).toBeVisible();
+  // 시각을 적는 글 칸은 없다
+  expect(within(when).queryByRole("textbox")).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  await closed("When");
+  await expectNoAxeViolations(container, { disable: ["region"] });
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect(await screen.findByText("Backup schedule daily-all created.")).toBeInTheDocument();
+  expect(body).toEqual({
+    name: "daily-all",
+    spec: {
+      vms: { all: true },
+      pool: "bk",
+      schedule: { at: "01:30", days: [] },
+      keep: { last: 0, daily: 7, weekly: 4, monthly: 0 },
+      enabled: true,
+    },
+  });
+});
+
+/** 패널을 눌러 그 고르기 창 */
+async function openPanelOf(title: string) {
+  await userEvent.click(panel(title));
+  return screen.findByRole("dialog", { name: new RegExp(`^${title}`) });
+}
+
+it("paints days on the weekly grid with arrows and Space", async () => {
+  mockLists({ "storage-pool": [pool("bk", { backups: true })] });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(backupJob("prod", 9), { status: 201 });
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  await openCreate();
+  const when = await openPanelOf("When");
+  const grid = within(when).getByRole("grid", { name: "Weekly schedule (UTC)" });
+  // 칸은 7요일 × 24시, 첫 칸은 일정의 시각(월 01:00)
+  expect(within(grid).getAllByRole("gridcell")).toHaveLength(7 * 24);
+  const mon1 = within(grid).getByRole("gridcell", { name: "Mon 01:00" });
+  expect(mon1).toHaveAttribute("tabindex", "0");
+  mon1.focus();
+  // 매일에서 월을 지우고, 아래로(화)·Space로 화도 지운다 — 남은 수~일
+  await userEvent.keyboard(" ");
+  expect(mon1).toHaveAttribute("aria-selected", "false");
+  await userEvent.keyboard("{ArrowDown} ");
+  expect(within(grid).getByRole("gridcell", { name: "Tue 01:00" })).toHaveAttribute(
+    "aria-selected",
+    "false",
+  );
+  // 오른쪽 둘(03시)에서 Space — 일정이 03:00으로 옮기고 그 요일(화)을 켠다
+  await userEvent.keyboard("{ArrowRight}{ArrowRight} ");
+  expect(within(grid).getByRole("gridcell", { name: "Tue 03:00" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(within(grid).getByRole("gridcell", { name: "Wed 03:00" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(within(grid).getByRole("gridcell", { name: "Mon 03:00" })).toHaveAttribute(
+    "aria-selected",
+    "false",
+  );
+  await userEvent.selectOptions(within(when).getByLabelText("Minute"), ":15");
+  await userEvent.keyboard("{Escape}");
+  await closed("When");
+  expect(panel("When")).toHaveAccessibleName(/^When: Tue, Wed, Thu, Fri, Sat, Sun 03:15 \(UTC\)/);
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toMatchObject({
+    spec: { schedule: { at: "03:15", days: ["tue", "wed", "thu", "fri", "sat", "sun"] } },
+  });
+});
+
+let posts = 0;
 it("creates a job that copies its backups to a remote cluster", async () => {
   mockLists({ "storage-pool": [pool("bk", { backups: true })] });
   mockRemotes();
@@ -141,28 +265,44 @@ it("creates a job that copies its backups to a remote cluster", async () => {
   server.use(
     http.post(apiUrl("/backup-jobs"), async ({ request }) => {
       body = await request.json();
+      posts++;
       return HttpResponse.json(copying, { status: 201 });
     }),
   );
   renderPage(<BackupJobsPage />);
-  await create();
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "offsite");
-  await userEvent.type(within(dialog).getByLabelText(TIME), "03:00");
+  await openCreate();
+  let dialog = await openPanelOf("Copies and replication");
   await within(dialog).findByRole("option", { name: "dr" });
   await userEvent.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
   await within(dialog).findByRole("option", { name: "dr-bk2" });
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await apply(dialog);
+  await closed("Copies and replication");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  // 원격 풀이 비었다 — 그 창이 열리고 까닭을 보인다
+  dialog = await screen.findByRole("dialog", { name: /^Copies and replication/ });
   expect(within(dialog).getByText("Choose a storage pool.")).toBeVisible();
   await userEvent.selectOptions(
     within(dialog).getByLabelText("Backup pool on the remote cluster"),
     "dr-bk2",
   );
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(await screen.findByText("Backup schedule offsite created.")).toBeInTheDocument();
-  expect(body).toMatchObject({
-    name: "offsite",
-    spec: { pool: "bk", replicate: { remote: "dr", pool: "dr-bk2" } },
+  await apply(dialog);
+  await closed("Copies and replication");
+  expect(panel("Copies and replication")).toHaveAccessibleName(
+    /^Copies and replication: dr \/ dr-bk2/,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  expect((await screen.findAllByText("Backup schedule daily-all created."))[0]).toBeInTheDocument();
+  expect(posts).toBe(1);
+  expect(body).toEqual({
+    name: "daily-all",
+    spec: {
+      vms: { all: true },
+      pool: "bk",
+      schedule: { at: "01:00", days: [] },
+      keep: { last: 0, daily: 7, weekly: 4, monthly: 0 },
+      enabled: true,
+      replicate: { remote: "dr", pool: "dr-bk2" },
+    },
   });
 });
 
@@ -178,7 +318,9 @@ it("turns off copying to a remote cluster", async () => {
   );
   renderPage(<BackupJobsPage />);
   await userEvent.click(await screen.findByRole("button", { name: "Edit offsite" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit offsite" });
+  await screen.findByRole("dialog", { name: "Edit offsite" });
+  const dialog = await openPanelOf("Copies and replication");
+  await within(dialog).findByRole("option", { name: "dr-bk" });
   expect(within(dialog).getByLabelText("Copy to a remote cluster")).toHaveValue("dr");
   expect(within(dialog).getByLabelText("Backup pool on the remote cluster")).toHaveValue("dr-bk");
   await userEvent.selectOptions(
@@ -188,7 +330,9 @@ it("turns off copying to a remote cluster", async () => {
   expect(
     within(dialog).queryByLabelText("Backup pool on the remote cluster"),
   ).not.toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await apply(dialog);
+  await closed("Copies and replication");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Backup schedule offsite saved.")).toBeInTheDocument();
   expect(body).toEqual({ replicate: null });
 });
@@ -207,42 +351,115 @@ it("creates a job after checking the form", async () => {
     }),
   );
   renderPage(<BackupJobsPage />);
-  await create();
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
+  await openCreate();
   // 백업 풀만 고를 수 있다.
+  let dialog = await openPanelOf("Where to");
   expect(
-    within(within(dialog).getByLabelText("Backup pool"))
+    within(dialog)
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["bk", "bk2"]);
+  ).toEqual([expect.stringMatching(/^bk/), expect.stringMatching(/^bk2/)]);
+  await userEvent.click(within(dialog).getByRole("option", { name: /^bk2/ }));
+  await closed("Where to");
+  // 레이블로 — 비운 채 만들면 그 칸으로
+  dialog = await openPanelOf("What");
+  await userEvent.click(within(dialog).getByRole("option", { name: /^VMs with labels/ }));
+  await userEvent.keyboard("{Escape}");
+  await closed("What");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  dialog = await screen.findByRole("dialog", { name: /^What/ });
+  expect(within(dialog).getByLabelText("Labels")).toHaveAccessibleDescription(
+    expect.stringContaining("Enter at least one KEY=VALUE label."),
+  );
+  await userEvent.type(within(dialog).getByLabelText("Labels"), "tier=prod");
+  await apply(dialog);
+  await closed("What");
+  // 이름은 대상에서 — 이미 있는 이름이면 까닭
+  dialog = await openPanelOf("Name");
+  expect(within(dialog).getByLabelText("Name")).toHaveValue("daily-prod");
+  await userEvent.clear(within(dialog).getByLabelText("Name"));
   await userEvent.type(within(dialog).getByLabelText("Name"), "nightly");
-  await userEvent.selectOptions(within(dialog).getByLabelText("VMs to back up"), "labels");
-  await userEvent.type(within(dialog).getByLabelText(TIME), "25:00");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(
-    within(dialog).getByText("A backup schedule with this name already exists."),
-  ).toBeVisible();
-  expect(within(dialog).getByText("Enter at least one KEY=VALUE label.")).toBeVisible();
-  expect(within(dialog).getByText("Enter a time from 00:00 to 23:59.")).toBeVisible();
-
+  expect(within(dialog).getByLabelText("Name")).toHaveAccessibleDescription(
+    expect.stringContaining("A backup schedule with this name already exists."),
+  );
   await userEvent.clear(within(dialog).getByLabelText("Name"));
   await userEvent.type(within(dialog).getByLabelText("Name"), "prod");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Backup pool"), "bk2");
-  await userEvent.type(within(dialog).getByLabelText("Labels"), "tier=prod");
-  await userEvent.clear(within(dialog).getByLabelText(TIME));
-  await userEvent.type(within(dialog).getByLabelText(TIME), "01:30");
-  await userEvent.click(within(dialog).getByLabelText("Sat"));
+  await apply(dialog);
+  await closed("Name");
+  // 보존: 직접
+  dialog = await openPanelOf("How long");
+  await userEvent.clear(within(dialog).getByLabelText("Daily"));
+  await userEvent.clear(within(dialog).getByLabelText("Weekly"));
   await userEvent.type(within(dialog).getByLabelText("Last"), "2");
   await userEvent.type(within(dialog).getByLabelText("Monthly"), "6");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await apply(dialog);
+  await closed("How long");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
   expect(await screen.findByText("Backup schedule prod created.")).toBeInTheDocument();
   expect(body).toEqual({
     name: "prod",
     spec: {
       vms: { labels: { tier: "prod" } },
       pool: "bk2",
-      schedule: { at: "01:30", days: ["sat"] },
+      // nightly(03:00)과 30분 넘게 떨어진 첫 밤 시각
+      schedule: { at: "01:00", days: [] },
       keep: { last: 2, daily: 0, weekly: 0, monthly: 6 },
+      enabled: true,
+    },
+  });
+});
+
+it("offers retention presets and the weekly preset", async () => {
+  mockLists({ "storage-pool": [pool("bk", { backups: true })] });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(backupJob("x", 9), { status: 201 });
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  await openCreate();
+  await userEvent.selectOptions(screen.getByLabelText("Preset"), "Weekly");
+  expect(panel("When")).toHaveAccessibleName(/^When: Sun 01:00/);
+  const dialog = await openPanelOf("How long");
+  await userEvent.click(within(dialog).getByRole("option", { name: /^Last 7/ }));
+  await closed("How long");
+  expect(panel("How long")).toHaveAccessibleName(/^How long: last 7/);
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toMatchObject({
+    spec: {
+      schedule: { at: "01:00", days: ["sun"] },
+      keep: { last: 7, daily: 0, weekly: 0, monthly: 0 },
+    },
+  });
+});
+
+it("creates a similar job from a row", async () => {
+  mockLists({ "backup-job": [nightly], "storage-pool": [pool("bk", { backups: true })] });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(backupJob("nightly-2", 9), { status: 201 });
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  await userEvent.click((await rowMenuItem("nightly", "Create similar…"))!);
+  await screen.findByRole("dialog", { name: "Create backup schedule" });
+  expect(panel("Name")).toHaveAccessibleName(/^Name: nightly-2/);
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toEqual({
+    name: "nightly-2",
+    spec: {
+      vms: { labels: { tier: "prod" } },
+      pool: "bk",
+      schedule: { at: "03:00", days: ["mon", "wed"] },
+      keep: { last: 2, daily: 0, weekly: 4, monthly: 0 },
       enabled: true,
     },
   });
@@ -251,26 +468,143 @@ it("creates a job after checking the form", async () => {
 it("edits a job and sends only what changed", async () => {
   mockLists({ "backup-job": [nightly], "storage-pool": [pool("bk", { backups: true })] });
   mockRemotes();
-  let body: unknown;
+  const bodies: unknown[] = [];
   server.use(
     http.patch(apiUrl(`/backup-jobs/${nightly.id}`), async ({ request }) => {
-      body = await request.json();
+      bodies.push(await request.json());
       return HttpResponse.json(nightly);
     }),
   );
   renderPage(<BackupJobsPage />);
   await userEvent.click(await screen.findByRole("button", { name: "Edit nightly" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit nightly" });
-  expect(within(dialog).getByLabelText("Labels")).toHaveValue("tier=prod");
-  expect(within(dialog).getByLabelText("Mon")).toBeChecked();
-  expect(within(dialog).getByLabelText("Weekly")).toHaveValue("4");
-  // 바꾼 것이 없으면 저장하지 않는다.
-  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-  await userEvent.click(within(dialog).getByLabelText("Mon"));
-  await userEvent.click(within(dialog).getByLabelText("Run on schedule"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await screen.findByRole("dialog", { name: "Edit nightly" });
+  expect(panel("What")).toHaveAccessibleName("What: tier=prod");
+  expect(panel("When")).toHaveAccessibleName(/^When: Mon, Wed 03:00/);
+  // 이름은 고치지 않는다
+  expect(screen.queryByRole("button", { name: /^Name/ })).toBeNull();
+  const when = await openPanelOf("When");
+  await userEvent.click(within(when).getByRole("gridcell", { name: "Mon 03:00" }));
+  await userEvent.keyboard("{Escape}");
+  await closed("When");
+  const mode = await openPanelOf("Mode");
+  await userEvent.click(within(mode).getByLabelText("Run on schedule"));
+  await apply(mode);
+  await closed("Mode");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Backup schedule nightly saved.")).toBeInTheDocument();
-  expect(body).toEqual({ schedule: { at: "03:00", days: ["wed"] }, enabled: false });
+  expect(bodies).toEqual([{ schedule: { at: "03:00", days: ["wed"] }, enabled: false }]);
+});
+
+it("saves nothing when an edit changes nothing", async () => {
+  mockLists({ "backup-job": [nightly], "storage-pool": [pool("bk", { backups: true })] });
+  mockRemotes();
+  const patch = vi.fn();
+  server.use(http.patch(apiUrl(`/backup-jobs/${nightly.id}`), patch));
+  renderPage(<BackupJobsPage />);
+  await userEvent.click(await screen.findByRole("button", { name: "Edit nightly" }));
+  await screen.findByRole("dialog", { name: "Edit nightly" });
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patch).not.toHaveBeenCalled();
+});
+
+it("makes incremental backups between full ones", async () => {
+  const incremental = backupJob("daily", 5, { spec: { full_every: 6 } });
+  mockLists({ "backup-job": [incremental, off], "storage-pool": [pool("bk", { backups: true })] });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.patch(apiUrl(`/backup-jobs/${off.id}`), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(off);
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  const table = await screen.findByRole("table", { name: "Backup schedules" });
+  await within(table).findByText("daily");
+  expect(cells(table, "daily")(SCHEDULE)).toHaveTextContent(
+    "Incremental, full after 6 incremental backups",
+  );
+  expect(cells(table, "weekly")(SCHEDULE)).not.toHaveTextContent("Incremental");
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit weekly" }));
+  await screen.findByRole("dialog", { name: "Edit weekly" });
+  let dialog = await openPanelOf("Mode");
+  const every = within(dialog).getByLabelText("Incremental backups between full backups");
+  expect(every).toHaveValue("0");
+  await userEvent.clear(every);
+  await userEvent.type(every, "x");
+  await apply(dialog);
+  await closed("Mode");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  dialog = await screen.findByRole("dialog", { name: /^Mode/ });
+  expect(
+    within(dialog).getByLabelText("Incremental backups between full backups"),
+  ).toHaveAccessibleDescription(expect.stringContaining("Enter a whole number of 0 or more."));
+  await userEvent.clear(within(dialog).getByLabelText("Incremental backups between full backups"));
+  await userEvent.type(
+    within(dialog).getByLabelText("Incremental backups between full backups"),
+    "6",
+  );
+  await apply(dialog);
+  await closed("Mode");
+  // 증분 백업도 원격으로 복제한다.
+  dialog = await openPanelOf("Copies and replication");
+  await within(dialog).findByRole("option", { name: "dr" });
+  await userEvent.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
+  await within(dialog).findByRole("option", { name: "dr-bk" });
+  await userEvent.selectOptions(
+    within(dialog).getByLabelText("Backup pool on the remote cluster"),
+    "dr-bk",
+  );
+  await apply(dialog);
+  await closed("Copies and replication");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Backup schedule weekly saved.")).toBeInTheDocument();
+  expect(body).toEqual({ full_every: 6, replicate: { remote: "dr", pool: "dr-bk" } });
+});
+
+it("takes the time in the browser time zone and sends UTC (03:00 KST is 18:00 UTC the day before)", async () => {
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-540);
+  mockLists({
+    "backup-job": [backupJob("seoul", 7, { spec: { schedule: { at: "18:00", days: ["sun"] } } })],
+    "storage-pool": [pool("bk", { backups: true })],
+  });
+  mockRemotes();
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(backupJob("prod", 9), { status: 201 });
+    }),
+  );
+  renderPage(<BackupJobsPage />);
+  const table = await screen.findByRole("table", { name: "Backup schedules" });
+  await within(table).findByText("seoul");
+  // 서버의 일 18:00 UTC는 서울의 월 03:00 — 풍선은 UTC
+  expect(cells(table, "seoul")("Schedule (UTC+9)")).toHaveTextContent("Mon 03:00");
+  expect(
+    within(cells(table, "seoul")("Schedule (UTC+9)")!).getByTitle("Sun 18:00 UTC"),
+  ).toBeInTheDocument();
+
+  await openCreate();
+  // 매주(일) 프리셋에서 월 03시를 누르면 그 시로 옮기며 월을 켜고, 일 03시를 눌러 일을 끈다
+  await userEvent.selectOptions(screen.getByLabelText("Preset"), "Weekly");
+  const when = await openPanelOf("When");
+  const grid = within(when).getByRole("grid", { name: "Weekly schedule (UTC+9)" });
+  // 다른 일정(seoul)은 이 시간대의 월 03시에 돈다
+  await userEvent.click(
+    within(grid).getByRole("gridcell", { name: "Mon 03:00 · also runs: seoul" }),
+  );
+  await userEvent.click(within(grid).getByRole("gridcell", { name: /^Sun 03:00/ }));
+  expect(
+    within(when).getByText("Saved on the server as Sun 18:00 UTC. Pick a quiet time."),
+  ).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await closed("When");
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toMatchObject({ spec: { schedule: { at: "18:00", days: ["sun"] } } });
 });
 
 it("runs a job now and explains a refusal", async () => {
@@ -335,48 +669,6 @@ it("lets operators change jobs and viewers only read them", async () => {
   expect(screen.queryByRole("button", { name: "Create backup schedule" })).not.toBeInTheDocument();
 });
 
-it("makes incremental backups between full ones", async () => {
-  const incremental = backupJob("daily", 5, { spec: { full_every: 6 } });
-  mockLists({ "backup-job": [incremental, off], "storage-pool": [pool("bk", { backups: true })] });
-  mockRemotes();
-  let body: unknown;
-  server.use(
-    http.patch(apiUrl(`/backup-jobs/${off.id}`), async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json(off);
-    }),
-  );
-  renderPage(<BackupJobsPage />);
-  const table = await screen.findByRole("table", { name: "Backup schedules" });
-  await within(table).findByText("daily");
-  expect(cells(table, "daily")(SCHEDULE)).toHaveTextContent(
-    "Incremental, full after 6 incremental backups",
-  );
-  expect(cells(table, "weekly")(SCHEDULE)).not.toHaveTextContent("Incremental");
-
-  await userEvent.click(screen.getByRole("button", { name: "Edit weekly" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit weekly" });
-  const every = within(dialog).getByLabelText("Incremental backups between full backups");
-  expect(every).toHaveValue("0");
-  await userEvent.clear(every);
-  await userEvent.type(every, "x");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(within(dialog).getByText("Enter a whole number of 0 or more.")).toBeVisible();
-  // 증분 백업도 원격으로 복제한다.
-  await userEvent.clear(every);
-  await userEvent.type(every, "6");
-  await within(dialog).findByRole("option", { name: "dr" });
-  await userEvent.selectOptions(within(dialog).getByLabelText("Copy to a remote cluster"), "dr");
-  await within(dialog).findByRole("option", { name: "dr-bk" });
-  await userEvent.selectOptions(
-    within(dialog).getByLabelText("Backup pool on the remote cluster"),
-    "dr-bk",
-  );
-  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(await screen.findByText("Backup schedule weekly saved.")).toBeInTheDocument();
-  expect(body).toEqual({ full_every: 6, replicate: { remote: "dr", pool: "dr-bk" } });
-});
-
 it("turns a job off from its row switch and undoes it from the toast", async () => {
   mockLists({ "backup-job": [nightly] });
   const bodies: unknown[] = [];
@@ -425,42 +717,6 @@ it("keeps each row busy on its own when two switches are flipped one after anoth
   await waitFor(() =>
     expect(screen.getByRole("switch", { name: "Turn on weekly" })).not.toHaveAttribute("aria-busy"),
   );
-});
-
-it("takes the time in the browser time zone and sends UTC (03:00 KST is 18:00 UTC the day before)", async () => {
-  vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-540);
-  mockLists({
-    "backup-job": [backupJob("seoul", 7, { spec: { schedule: { at: "18:00", days: ["sun"] } } })],
-    "storage-pool": [pool("bk", { backups: true })],
-  });
-  mockRemotes();
-  let body: unknown;
-  server.use(
-    http.post(apiUrl("/backup-jobs"), async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json(backupJob("prod", 9), { status: 201 });
-    }),
-  );
-  renderPage(<BackupJobsPage />);
-  const table = await screen.findByRole("table", { name: "Backup schedules" });
-  await within(table).findByText("seoul");
-  // 서버의 일 18:00 UTC는 서울의 월 03:00 — 풍선은 UTC
-  expect(cells(table, "seoul")("Schedule (UTC+9)")).toHaveTextContent("Mon 03:00");
-  expect(
-    within(cells(table, "seoul")("Schedule (UTC+9)")!).getByTitle("Sun 18:00 UTC"),
-  ).toBeInTheDocument();
-
-  await create();
-  const dialog = await screen.findByRole("dialog", { name: "Create backup schedule" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "prod");
-  await userEvent.type(within(dialog).getByLabelText("Time (UTC+9)"), "03:00");
-  await userEvent.click(within(dialog).getByLabelText("Mon"));
-  expect(
-    within(dialog).getByText("Saved on the server as Sun 18:00 UTC. Pick a quiet time."),
-  ).toBeVisible();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  await waitFor(() => expect(body).toBeDefined());
-  expect(body).toMatchObject({ spec: { schedule: { at: "18:00", days: ["sun"] } } });
 });
 
 it("explains the remote picker to users who cannot read remotes", async () => {

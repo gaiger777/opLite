@@ -39,10 +39,10 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { ChoiceCards, ChoiceList } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
 import type { Problem } from "@/composer/problems";
-import { QuickCreate } from "@/composer/QuickCreate";
 import { roomiestPool, uniqueName } from "@/composer/suggest";
 import type { ComposerSpec, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
 import { formatBytes } from "@/lib/format";
+import { BackupPoolCard } from "@/storage/create/BackupPoolCard";
 import { LocalForm, only } from "@/storage/create/parts";
 import { poolCapacity } from "@/storage/pools";
 import { trackTask } from "@/tasks/tasks";
@@ -561,44 +561,6 @@ function PoolPicker({ v, ctx, choose }: PickerProps<StoreValues, World>) {
       )}
       <p className="text-xs text-muted-foreground">{t("storageCreate.backupStores.poolHint")}</p>
     </div>
-  );
-}
-
-/** 패널 안 빠른 카드: 디렉터리 백업 풀 하나(한 겹만 — 이 안에서 또 만들기는 없음) */
-function BackupPoolCard({ taken, onMade }: { taken: string[]; onMade(pool: string): void }) {
-  const { t } = useTranslation();
-  return (
-    <QuickCreate<{ name: string; path: string }>
-      title={t("storageCreate.store.newPool")}
-      openLabel={t("storageCreate.store.newPool")}
-      defaultOpen
-      initial={() => ({ name: uniqueName("backups", taken), path: "/var/lib/orbivisor/backups" })}
-      fields={(f, set) => (
-        <>
-          <label className="flex flex-col gap-1 text-sm">
-            {t("common.name")}
-            <Input value={f.name} onChange={(e) => set({ name: e.target.value })} />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            {t("storageCreate.pools.path")}
-            <Input value={f.path} onChange={(e) => set({ path: e.target.value })} />
-          </label>
-        </>
-      )}
-      problem={(f) => (f.path.startsWith("/") ? null : t("storageCreate.pools.errors.path"))}
-      onCreate={async (f) => {
-        await call(
-          api.POST("/storage-pools", {
-            body: {
-              name: f.name,
-              spec: { backend: { kind: "dir", path: f.path }, nodes: [], backups: true },
-            },
-          }),
-        );
-        toast.success(t("storageCreate.pools.created", { name: f.name }));
-        onMade(f.name);
-      }}
-    />
   );
 }
 

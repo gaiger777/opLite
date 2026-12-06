@@ -92,6 +92,7 @@ it("adds the same two items to a list row menu", async () => {
   renderPage(<HaGroupsPage />, { path: "/ha-groups" });
   await user.click(await screen.findByRole("button", { name: "Actions for rack-a" }));
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
+    "Create similar…",
     "Change history…",
     "Export as YAML",
     "Delete",
