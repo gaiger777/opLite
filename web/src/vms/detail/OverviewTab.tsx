@@ -5,6 +5,7 @@ import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { useApiScope } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { usePermissions, useVmCan } from "@/auth/usePermissions";
@@ -478,6 +479,7 @@ const PREVIEW_IDLE_MS = 3 * 60 * 1000;
  */
 function ConsoleCard({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
+  const remote = useApiScope();
   const [preview, setPreview] = useState(false);
   const live = vm.status.phase === "running" || vm.status.phase === "migrating";
   const href = `/vms/${encodeURIComponent(vm.name)}/console`;
@@ -518,7 +520,7 @@ function ConsoleCard({ vm }: { vm: Vm }) {
     >
       {live && preview ? (
         <Suspense fallback={<div className="aspect-video w-full rounded-md bg-black" />}>
-          <VmConsole vm={vm} preview />
+          <VmConsole vm={vm} preview remote={remote} />
         </Suspense>
       ) : (
         <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-md bg-neutral-900 text-[13px] text-neutral-300">

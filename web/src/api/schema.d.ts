@@ -2395,6 +2395,250 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fleet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 허브 자신과 원격 클러스터들(허브 자신이 먼저, 그다음 원격 이름 순)의 요약과 신선함(`fresh`·`stale`·`unreachable`·
+         *     `limited`·`unauthorized`). 원격 값은 리더가 15초마다 모은 캐시다. 루트 `cluster.read`, 모든 노드가 `fleet-view`를 알릴 때만.
+         */
+        get: operations["fleet_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/clusters/{cluster}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터 하나(원격 이름, 허브 자신은 그 클러스터 이름)의 요약·신선함과 인벤토리 쪽(종류로 거른 뒤 `offset`부터 `limit`줄).
+         *     없는 이름은 404, 모르는 종류는 400. 루트 `cluster.read`.
+         */
+        get: operations["fleet_cluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 다른 클러스터에서 옮겨 올 VM을 예약한다(설계 §8.3). 검사 차례: 기능·규약 판·권한 → id·이름(409 `vm_exists`·
+         *     `name_conflict`)·진행 중 상한(409 `fleet_busy`) → 맵 적용(409 `network_not_found`·`security_group_not_found`·
+         *     `mac_conflict`·`ip_conflict`·`ip_out_of_subnet`) → 노드(배치·CPU 409 `cpu_incompatible`·QEMU 409
+         *     `migration_incompatible`·가속기 409 `migration_unsupported`·펌웨어 409 `firmware_mismatch`) → 디스크(풀·같은
+         *     저장소·공간) → 폴더 할당량(409 `quota_exceeded`). `dry_run`이면 200 미리 보기, 아니면 VM 기록(`phase: incoming`)·
+         *     볼륨 기록(`incoming`)을 만들고 201 예약(통로 표·임대 120초).
+         */
+        post: operations["reserve_incoming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming/{vm}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 예약의 지금 모습(설계 §8.9 — 원본이 commit 응답을 모를 때 되풀이해 묻는다): 준비 중·준비됨·되돌리는 중·확정됨·없음 */
+        get: operations["get_incoming"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming/{vm}/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 되돌린다(설계 §8.9): 그 Task의 예약을 `aborting`으로 쓴 뒤(확정과 다투는 첫 쓰기) VM·볼륨 기록을 지운다(IPAM은 VM
+         *     기록과 함께 풀린다). 없으면 200(멱등 — `absent`), 이미 확정됐으면 409 `incoming_committed`.
+         */
+        post: operations["abort_incoming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming/{vm}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 확정(설계 §8.8): 그 Task의 예약이 `ready`·임대 안이면 revision 확인 쓰기 하나로 `phase: running`(`incoming` 지움,
+         *     UEFI면 `firmware_node = T`) — 이 쓰기가 성공한 순간 VM은 이 클러스터의 것이다. 그다음 볼륨 기록의 `incoming`을
+         *     지운다(멱등 — 다시 불러도 고친다). 이미 확정됐으면 200(멱등). 되돌리는 중이거나 없으면 409 `incoming_aborted`,
+         *     임대가 지났으면 409 `lease_expired`. 90-5는 기록만 바꾼다 — 대상 노드의 `cont`는 90-7.
+         */
+        post: operations["commit_incoming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming/{vm}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 임대를 늘린다(120초 — 원본이 30초마다). 되돌리는 중이면 409 `incoming_aborted`, 지났으면 409 `lease_expired`. */
+        post: operations["renew_incoming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/incoming/{vm}/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 대상 노드의 받는 QEMU가 메모리를 다 받았는지 기다린다. 90-5는 기록만 본다 — 그 Task의 예약이 `ready`면 200
+         *     (90-7이 대상 노드에 `MigrateIncomingWait`를 묻는다).
+         */
+        post: operations["wait_incoming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 조밀한 인벤토리: 노드·네트워크·풀·VM 줄(노드·네트워크·풀 다음 VM, 종류 안에서는 이름 순 — 이름·폴더 경로·레이블·상태·
+         *     노드·IP·MAC·크기·종류). 볼 수 없는 VM·네트워크·풀은 빠진다. 20,000줄·8 MiB를 넘으면 뒤를 자르고 `truncated`.
+         *     응답 머리 `ETag`(요약의 `inventory_etag`)를 `If-None-Match`로 주면 바뀌지 않았을 때 304(본문 없음). 루트 `cluster.read`.
+         */
+        get: operations["fleet_inventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이 클러스터에 들고 나는 클러스터 사이 옮기기(설계 §11): 진행 중(보내는 VM의 `fleet_move`, 받는 VM의 `incoming`)과
+         *     지난 30일에 끝난 보내기 Task(`vm-fleet-migrate`·`vm-fleet-move`). 볼 수 있는 VM의 줄만(VM이 없어진 끝난 줄은 루트를
+         *     모두 보는 주체만). 진행 중이 먼저, 그 안에서 최근이 먼저.
+         */
+        get: operations["fleet_moves"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 모든 클러스터(허브 자신 + 원격 캐시)의 VM·노드·네트워크·풀 찾기. `q`: 낱말(이름 부분·대소문자 무시), `ip:`·`mac:`·`id:`
+         *     (앞부분), `label:<열쇠>[=<값>]` — 여럿은 AND. 순서는 (맞음 정도, 클러스터, 이름), 같은 VM id가 두 클러스터에 보이면(옮기는
+         *     중) 한 줄. 신선하지 않거나 잘린 원격은 `incomplete`. 루트 `cluster.read`(허브 자신의 줄은 볼 수 있는 것만).
+         */
+        get: operations["fleet_search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fleet/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이 클러스터의 작은 요약: 클러스터 정보(이름·id·판·가장 낮은 판·기능·규약 판 1), 이 주체의 인벤토리 판
+         *     (`inventory_etag`), 노드 건강 칸, VM 수, `firing` 경보 수, 용량 합, HA, 판이 섞였는지. 이 노드의 로컬 상태로 셈한다
+         *     (CPU·사용 메모리는 리더가 답할 때만). 루트 `cluster.read`.
+         */
+        get: operations["fleet_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/floating-ips": {
         parameters: {
             query?: never;
@@ -5817,6 +6061,78 @@ export interface paths {
          *     아니면 400). Task가 끝날 때까지 켜기는 409 `vm_busy`다.
          */
         post: operations["reset_firmware"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/fleet-migrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 실행 중인 VM을 다른 클러스터로 라이브로 옮긴다(설계 §8). 원본 쪽 검사(템플릿 409 `vm_is_template`, 바쁨 409 `vm_busy`,
+         *     꺼짐 409 `vm_not_running`, 스냅샷·볼륨 스냅샷 409 `migration_unsupported`, 복제 409 `vm_replicated`)와 원격 기능(409
+         *     `remote_upgrading`) 뒤 `dry_run`이면 대상의 미리 보기를 불러 200 `FleetMigratePreview`(대상이 막으면 409 `remote_rejected`,
+         *     닿지 않으면 502 `remote_unreachable`). 아니면 VM을 잠그고(`Migrating` + 옮기기 표시 `reserving`) 원본 노드에서 도는 202
+         *     Task `vm-fleet-migrate`(예약·통로·디스크·메모리·확정·원본 정리 — `tasks/fleet_migrate.rs`). 로컬에 `fleet-migrate`가
+         *     없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`, `force_cpu`는 admin.
+         */
+        post: operations["fleet_migrate_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/fleet-migrate/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `in_doubt`인(또는 Task가 끝났는데 확정을 보냈을 수 있는 단계에 남은) 옮기기를 푼다(설계 §8.9 — 라이브 `vm-fleet-migrate`·
+         *     꺼진 채 `vm-fleet-move` 함께, 표시만 본다): 대상에 다시 물어 확정됐으면
+         *     원본 기록을 지우고(`committed` — 원본 노드가 멈춘 원본 QEMU를 끄고 복사한 원본 디스크를 지운다), 확정되지 않았으면(예약이
+         *     아직 이 Task의 것이면 먼저 되돌림을 보낸다) 표시를 지운다(`rolled-back` — 원본 노드의 reconciler가 원본을 이어서
+         *     실행한다). 대상에 닿지 않으면 409 `fleet_commit_unknown`. `force: "keep-source"`(admin)는 묻지 않고 원본을 다시 돌린다 —
+         *     대상이 확정했다면 두 벌이 돈다. 옮기기가 아직 돌면 409 `vm_busy`, 옮기는 중이 아니면 409 `fleet_not_in_doubt`.
+         */
+        post: operations["resolve_fleet_migrate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/fleet-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 꺼진 VM을 다른 클러스터로 옮긴다(설계 §9): 원본 쪽 검사(템플릿·바쁨·켜짐 409 `vm_running` — `shutdown=true`면 먼저
+         *     ACPI로 끈다·스냅샷·볼륨 스냅샷 409 `migration_unsupported`·복제 409 `vm_replicated`), 원격 기능(409 `remote_upgrading`),
+         *     대상의 미리 보기(막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`). `dry_run`이면 200
+         *     `FleetMigratePreview`, 아니면 VM에 옮기기 표시를 쓰고 202 Task `vm-fleet-move`(디스크가 있는 노드에서 돈다 — 예약·디스크
+         *     복사·UEFI 변수·TPM·확정·원본 정리, `start`면 대상에서 켬). QEMU 판·CPU가 달라도 옮긴다(CPU는 대상이 켤 때 새로
+         *     해석). 로컬에 `fleet-migrate`가 없으면 409 `cluster_upgrading`. 권한은 VM의 `vm.fleet_move`.
+         */
+        post: operations["fleet_move_vm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11496,6 +11812,596 @@ export interface components {
          * @enum {string}
          */
         FixKind: "narrow" | "remove";
+        /** @description 클러스터의 `firing` 경보 수 */
+        FleetAlertCounts: {
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            info: number;
+            /** Format: int64 */
+            warning: number;
+        };
+        /** @description 용량 합(`GET /capacity`의 `totals`와 같은 셈 — 온라인 노드와 공유 풀) */
+        FleetCapacity: {
+            /**
+             * Format: int64
+             * @description 만든 VM의 메모리 합
+             */
+            mem_alloc_mib: number;
+            /** Format: int64 */
+            mem_total_mib: number;
+            /** Format: int64 */
+            storage_total_bytes: number;
+            /**
+             * Format: int64
+             * @description 디스크마다 한 번 센 사용(모르면 풀마다의 합)
+             */
+            storage_used_bytes: number;
+            /**
+             * Format: int64
+             * @description 만든 VM의 vCPU 합(꺼진 것 포함, 템플릿 빼고)
+             */
+            vcpus_alloc: number;
+            /**
+             * Format: int64
+             * @description 노드 스레드 합
+             */
+            vcpus_total: number;
+        };
+        /** @description `GET /fleet`의 클러스터 하나(허브 자신 포함) */
+        FleetCluster: {
+            /** @description 마지막 시도의 오류 */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 허브가 요약을 받은 때(유닉스 ms, 허브의 시계)
+             */
+            fetched_at?: number;
+            /**
+             * Format: int64
+             * @description 허브가 인벤토리를 받은 때(유닉스 ms)
+             */
+            inventory_at?: number;
+            /**
+             * Format: int64
+             * @description 허브가 들고 있는 인벤토리 줄 수
+             */
+            inventory_rows: number;
+            /** @description 인벤토리가 온전하지 않다(원격이 상한으로 잘랐거나, 허브 캐시 상한으로 버렸다) */
+            inventory_truncated?: boolean;
+            /** @description 클러스터 이름(요약에서 — 아직 모르면 원격 이름) */
+            name: string;
+            /** @description 원격 리소스 이름. 허브 자신이면 없다. `GET /fleet/clusters/{cluster}`·찾기의 `cluster`에는 이것(자신은 `name`)을 준다. */
+            remote?: string;
+            state: components["schemas"]["FleetFreshness"];
+            /** @description 마지막으로 받은 요약(옛 원격이면 아는 칸만 채운 것) */
+            summary?: components["schemas"]["FleetSummary"];
+        };
+        /** @description 요약의 클러스터 정보 */
+        FleetClusterInfo: {
+            /** @description 모든 노드가 알리는 기능(이름 순, `GET /cluster/features`와 같은 셈) */
+            features: string[];
+            /**
+             * Format: int32
+             * @description [`FLEET_PROTOCOL`]
+             */
+            fleet_protocol: number;
+            /**
+             * Format: uuid
+             * @description 클러스터 정보 리소스의 id(클러스터를 만들 때 정해져 바뀌지 않는다)
+             */
+            id: string;
+            /** @description 노드들 가운데 가장 낮은 판(판을 적은 노드가 없으면 없음) */
+            min_version?: string;
+            name: string;
+            /** @description 답한 노드의 orbivisord 빌드 판 */
+            version: string;
+        };
+        /** @description `GET /fleet/clusters/{cluster}`의 응답: 클러스터 하나와 인벤토리 쪽 */
+        FleetClusterPage: {
+            cluster: components["schemas"]["FleetCluster"];
+            /** Format: int64 */
+            offset: number;
+            /** @description `offset`부터 `limit`줄(종류를 주면 그 종류만) */
+            rows: components["schemas"]["InventoryRow"][];
+            /**
+             * Format: int64
+             * @description 거른 뒤 전체 줄 수
+             */
+            total: number;
+        };
+        /**
+         * @description 디스크를 옮기는 길(설계 §8.4)
+         * @enum {string}
+         */
+        FleetDiskMode: "copy" | "shared";
+        /**
+         * @description 허브가 본 원격 클러스터 값의 신선함(계획 90-2 — 설계 §5.3). 나이는 원격의 `generated_at`이 아니라 허브가 받은 시각으로 잰다.
+         * @enum {string}
+         */
+        FleetFreshness: "fresh" | "stale" | "unreachable" | "limited" | "unauthorized" | "other";
+        /** @description HA 요약 */
+        FleetHa: {
+            /**
+             * Format: int64
+             * @description HA로 지키는 VM 수(`ignored` 빼고, 템플릿 빼고)
+             */
+            protected_vms: number;
+            state: components["schemas"]["FleetHaState"];
+        };
+        /**
+         * @description HA 상태
+         * @enum {string}
+         */
+        FleetHaState: "off" | "ok" | "degraded" | "other";
+        /** @description 찾기 줄의 클러스터 */
+        FleetHitCluster: {
+            name: string;
+            /** @description 원격 리소스 이름(허브 자신이면 없음) */
+            remote?: string;
+            state: components["schemas"]["FleetFreshness"];
+        };
+        /** @description 받는 쪽 VM 기록의 예약(`VmStatus.incoming`, 설계 §8.3). VM 기록 하나가 예약·잠금·확정의 유일한 근거다. */
+        FleetIncoming: {
+            disks?: components["schemas"]["IncomingDisk"][];
+            from: components["schemas"]["FleetOrigin"];
+            /**
+             * Format: int64
+             * @description 임대가 끝나는 시각(유닉스 초)
+             */
+            lease_until: number;
+            state: components["schemas"]["FleetIncomingState"];
+            /**
+             * Format: uuid
+             * @description 통로 표의 id(표에 서명해 담긴다 — 예약이 끝나면 그 표는 무효)
+             */
+            ticket_id: string;
+        };
+        /** @description 예약 요청의 디스크 하나(설계 §8.3) */
+        FleetIncomingDisk: {
+            format: components["schemas"]["ImageFormat"];
+            /** @description 볼륨 이름(대상도 같은 이름 — VM 디스크가 이름으로 가리킨다) */
+            name: string;
+            /** @description 원본 풀의 정체(NFS·RBD만, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드. */
+            pool_identity?: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description 대상 풀 이름 */
+            target_pool: string;
+            /**
+             * Format: uuid
+             * @description 볼륨 id(대상도 같은 id)
+             */
+            volume: string;
+        };
+        /**
+         * @description 받는 쪽 예약의 지금 모습(`GET /fleet/incoming/{vm}`)
+         * @enum {string}
+         */
+        FleetIncomingPhase: "preparing" | "ready" | "aborting" | "committed" | "absent";
+        /** @description `POST /fleet/incoming` 본문(설계 §8.3) */
+        FleetIncomingRequest: {
+            /** @description 켤 때 해석한 CPU(꺼진 채 옮기기는 없음) */
+            cpu_resolved?: components["schemas"]["ResolvedCpu"];
+            disks?: components["schemas"]["FleetIncomingDisk"][];
+            /**
+             * Format: uuid
+             * @description 대상 폴더(id). 없으면 루트.
+             */
+            folder?: string;
+            /** @description `host`·`max` CPU 막기를 넘긴다(원본 쪽 admin만 — 원본이 보고 보낸다) */
+            force_cpu?: boolean;
+            from: components["schemas"]["FleetOrigin"];
+            /**
+             * @description 원본 QEMU의 실행 중 하드웨어 기록(라이브만, 90-7): 받는 QEMU를 원본과 같은 모양(CPU·NUMA·장치·CD-ROM)으로 켠다.
+             *     대상이 맵을 적용해(NIC 네트워크·보안 그룹) 예약 기록의 `status.hardware`로 둔다.
+             */
+            hardware?: components["schemas"]["RunningHardware"];
+            /** @description 원본 네트워크 이름 → L2 모양(L2 이어짐 판정용) */
+            network_l2?: {
+                [key: string]: components["schemas"]["NetworkL2"];
+            };
+            /** @description 원본 네트워크 이름 → 대상 네트워크 이름(없는 이름은 같은 이름) */
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기만 — 계획 90-8) */
+            new_ips?: boolean;
+            /** @description 대상 노드(id 또는 이름). 없으면 대상이 고른다. */
+            node?: string;
+            /**
+             * Format: int32
+             * @description 규약 판([`INCOMING_PROTOCOL`]). 모르면 409 `fleet_protocol_unsupported`.
+             */
+            protocol: number;
+            /** @description 원본 보안 그룹 이름 → 규칙 해시(대상 그룹과 다르면 경고) */
+            security_group_rules?: {
+                [key: string]: string;
+            };
+            /** @description 원본 보안 그룹 이름 → 대상 보안 그룹 이름 */
+            security_groups?: {
+                [key: string]: string;
+            };
+            /** @description 원본 노드의 QEMU 판·가속기·카탈로그(라이브만) */
+            source_cpu?: components["schemas"]["FleetSourceCpu"];
+            vm: components["schemas"]["FleetIncomingVm"];
+        };
+        /**
+         * @description 예약의 단계
+         * @enum {string}
+         */
+        FleetIncomingState: "preparing" | "ready" | "aborting";
+        /** @description `GET /fleet/incoming/{vm}` 응답 */
+        FleetIncomingStatus: {
+            /** Format: int64 */
+            lease_until?: number;
+            phase: components["schemas"]["FleetIncomingPhase"];
+            /** Format: uuid */
+            task?: string;
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description renew·wait·commit·abort 본문: 예약한 Task */
+        FleetIncomingTask: {
+            /** Format: uuid */
+            task: string;
+        };
+        /** @description 예약 요청의 VM(설계 §8.3 — 스펙은 원본 그대로, 맵은 대상이 적용) */
+        FleetIncomingVm: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 대상에서 쓸 이름(원본 이름 또는 바꾼 이름) */
+            name: string;
+            spec: components["schemas"]["VmSpec"];
+        };
+        /** @description 찾기에서 온전하지 않은 클러스터 */
+        FleetIncomplete: {
+            /** @description 원격 이름(허브 자신이면 클러스터 이름) */
+            cluster: string;
+            reason: components["schemas"]["FleetIncompleteReason"];
+        };
+        /**
+         * @description 찾기가 온전하지 않은 까닭
+         * @enum {string}
+         */
+        FleetIncompleteReason: "stale" | "unreachable" | "truncated" | "limited" | "unauthorized" | "other";
+        /** @description `GET /fleet/inventory`의 응답 */
+        FleetInventory: {
+            /** @description 이 답의 판(응답 머리 `ETag`의 따옴표 안 값) */
+            etag: string;
+            /** @description 노드·네트워크·풀·VM 차례, 종류 안에서는 이름 순 */
+            rows: components["schemas"]["InventoryRow"][];
+            /** @description 상한([`INVENTORY_MAX_ROWS`]줄·[`INVENTORY_MAX_BYTES`])을 넘어 뒤쪽 줄이 빠졌다 */
+            truncated?: boolean;
+        };
+        /** @description 클러스터 사이 옮기기 미리 보기(설계 §8.1 1). 대상의 `dry_run`이 대상 쪽을, 원본이 원본 쪽 경고를 더한다. */
+        FleetMigratePreview: {
+            /** @description 막는 까닭(지금은 늘 비어 있다 — 막히면 409로 답한다) */
+            blocked?: string[];
+            disks?: components["schemas"]["FleetPreviewDisk"][];
+            nics?: components["schemas"]["FleetPreviewNic"][];
+            /**
+             * Format: uuid
+             * @description 대상 노드 id
+             */
+            target_node?: string;
+            /** @description 대상 노드 이름 */
+            target_node_name?: string;
+            warnings?: string[];
+        };
+        /** @description `POST /vms/{key}/fleet-migrate` 본문(설계 §11) */
+        FleetMigrateRequest: {
+            /**
+             * Format: int64
+             * @description 통로 대역폭 상한(MiB/s, 0·없음 = 설정값)
+             */
+            bandwidth_mib?: number;
+            /**
+             * Format: uuid
+             * @description 대상 폴더 id(대상 클러스터의 것)
+             */
+            folder?: string;
+            /** @description `host`·`max` CPU 막기를 넘긴다(admin) */
+            force_cpu?: boolean;
+            /** @description 대상에서 쓸 이름(없으면 원본 이름) */
+            name?: string;
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description SDN NIC 주소를 대상 IPAM에서 새로 받는다(꺼진 채 옮기기 `fleet-move`만 — 라이브는 주소를 바꿀 수 없다) */
+            new_ips?: boolean;
+            /** @description 대상 노드(id 또는 이름, 대상 클러스터의 것) */
+            node?: string;
+            /** @description 원본 풀 이름 → 대상 풀 이름(없는 이름은 같은 이름) */
+            pools?: {
+                [key: string]: string;
+            };
+            /** @description 대상 `Remote`(id 또는 이름) */
+            remote: string;
+            security_groups?: {
+                [key: string]: string;
+            };
+            /** @description 확정 뒤 대상 클러스터에서 켠다(꺼진 채 옮기기만 — 켜지 못해도 옮기기는 성공, 경고) */
+            start?: boolean;
+        };
+        /** @description 보내는 쪽 VM 기록의 옮기기 표시(`VmStatus.fleet_move`, 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다(90-7). */
+        FleetMove: {
+            /** @description 대상 클러스터 이름(원격이 알린 이름) */
+            cluster: string;
+            /** @description 대상 `Remote` 이름 */
+            remote: string;
+            /**
+             * Format: int64
+             * @description 시작 시각(유닉스 초)
+             */
+            started_at: number;
+            state: components["schemas"]["FleetMoveState"];
+            /** Format: uuid */
+            target_node?: string;
+            /** Format: uuid */
+            task: string;
+        };
+        /** @description 두 클러스터에 같은 VM id가 보여 한 줄로 합친 표시("A → B 옮기는 중") */
+        FleetMoveBetween: {
+            /** @description 내보내는 클러스터 이름 */
+            from: string;
+            /** @description 받는 클러스터 이름 */
+            to: string;
+        };
+        /**
+         * @description 옮기기 방향
+         * @enum {string}
+         */
+        FleetMoveDirection: "out" | "in";
+        /** @description `GET /fleet/moves`의 줄 하나(설계 §11 — 진행 중 + 30일) */
+        FleetMoveRow: {
+            direction: components["schemas"]["FleetMoveDirection"];
+            /** Format: int64 */
+            done_bytes?: number;
+            /** @description 실패 까닭(끝난 실패만) */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 끝난 시각(유닉스 초, 진행 중이면 없음)
+             */
+            finished_at?: number;
+            /** @description VM 이름(끝난 옮기기는 Task의 대상 이름) */
+            name: string;
+            /** @description 상대 클러스터(나감: 원격 이름, 들어옴: 원본 클러스터 이름) */
+            peer: string;
+            /** @description 진행 단계(Task 진행률 `stage`) */
+            stage?: string;
+            /**
+             * Format: int64
+             * @description 시작 시각(유닉스 초, 모르면 0)
+             */
+            started_at?: number;
+            /**
+             * @description 진행 중이면 단계(`reserving|copying|migrating|committing|finalizing|in-doubt`, 들어옴은 `preparing|ready|aborting`),
+             *     끝났으면 `succeeded|failed`
+             */
+            state: string;
+            /**
+             * Format: uuid
+             * @description 옮기기 Task(들어옴은 원본 클러스터의 Task)
+             */
+            task: string;
+            /** Format: int64 */
+            total_bytes?: number;
+            /** Format: uuid */
+            vm: string;
+        };
+        /**
+         * @description 보내는 쪽 옮기기의 단계(설계 §8.1·§8.9)
+         * @enum {string}
+         */
+        FleetMoveState: "reserving" | "copying" | "migrating" | "committing" | "finalizing" | "in-doubt";
+        /** @description 클러스터 사이로 옮기는 중인 VM 줄의 표시 */
+        FleetMoving: {
+            dir: components["schemas"]["MoveDir"];
+            /** @description 상대 클러스터 이름 */
+            peer_cluster: string;
+        };
+        /** @description 노드 칸의 경보 수 */
+        FleetNodeAlerts: {
+            /** Format: int32 */
+            critical: number;
+            /** Format: int32 */
+            warning: number;
+        };
+        /**
+         * @description 노드가 클러스터에 무엇으로 참여하는지(learner는 투표 멤버가 되는 중이라 `voter`로 보인다)
+         * @enum {string}
+         */
+        FleetNodeRole: "voter" | "observer" | "witness" | "other";
+        /** @description 노드 하나의 건강 칸 */
+        FleetNodeTile: {
+            /** @description 이 노드에 걸린 `firing` 경보 수 */
+            alerts: components["schemas"]["FleetNodeAlerts"];
+            /**
+             * Format: int32
+             * @description 지난 1분 CPU 사용률(%, 모든 코어 합 100). 부하 요약은 리더 메모리에만 있어 리더가 아닌 노드가 답하면 없다.
+             */
+            cpu_pct?: number;
+            /** Format: uuid */
+            id: string;
+            maintenance: boolean;
+            /** Format: int64 */
+            mem_total_mib: number;
+            /**
+             * Format: int64
+             * @description 사용 메모리(부하 요약 — `cpu_pct`와 같이 없을 수 있다)
+             */
+            mem_used_mib?: number;
+            name: string;
+            online: boolean;
+            role: components["schemas"]["FleetNodeRole"];
+            /**
+             * Format: int32
+             * @description 이 노드에서 도는 VM 수
+             */
+            vms_running: number;
+        };
+        /** @description 예약을 보낸 쪽(원본 클러스터·VM·Task·요청한 사람) */
+        FleetOrigin: {
+            /**
+             * @description 원본 클러스터 CA 지문(`sha256:<16진 소문자>`). 받는 쪽이 이 클러스터를 원격으로 등록했으면(같은 지문) 같은 저장소
+             *     모드를 허락한다(설계 §13).
+             */
+            ca_fingerprint: string;
+            /** @description 원본 클러스터 이름 */
+            cluster: string;
+            /**
+             * Format: uuid
+             * @description 원본 클러스터 정보 리소스 id
+             */
+            cluster_id: string;
+            /**
+             * Format: uuid
+             * @description 원본 노드의 옮기기 Task. 예약의 renew·wait·commit·abort는 이 Task로만 된다.
+             */
+            task: string;
+            /** @description 원본에서 옮기기를 요청한 사람(감사 detail에만) */
+            user: string;
+            /**
+             * Format: uuid
+             * @description 원본 VM id(받는 쪽도 같은 id)
+             */
+            vm: string;
+        };
+        /** @description `GET /fleet`의 응답 */
+        FleetOverview: {
+            /** @description 허브 자신이 먼저, 그다음 원격 이름 순 */
+            clusters: components["schemas"]["FleetCluster"][];
+            /**
+             * Format: int64
+             * @description 답을 만든 때(유닉스 ms)
+             */
+            generated_at: number;
+        };
+        /** @description 미리 보기 디스크 하나 */
+        FleetPreviewDisk: {
+            /**
+             * Format: int64
+             * @description 옮길 바이트(같은 저장소면 0)
+             */
+            bytes: number;
+            format: components["schemas"]["ImageFormat"];
+            mode: components["schemas"]["FleetDiskMode"];
+            /** @description 대상 풀 */
+            pool: string;
+            /** Format: uuid */
+            volume: string;
+        };
+        /** @description 미리 보기 NIC 하나 */
+        FleetPreviewNic: {
+            index: number;
+            /** @description 주소(SDN IPAM)를 그대로 쓰는지 */
+            ip_kept: boolean;
+            l2: components["schemas"]["L2"];
+            /** @description 대상 네트워크 이름 */
+            network: string;
+        };
+        /** @description 예약 응답(설계 §8.3) */
+        FleetReservation: {
+            disks?: components["schemas"]["IncomingDisk"][];
+            /** @description 통로를 열 주소(대상 노드의 API `https://<주소>` — 원본은 그 뒤에 원격 URL을 붙여 앞에서부터 시도한다) */
+            endpoints?: string[];
+            /** Format: int64 */
+            lease_secs: number;
+            /** Format: uuid */
+            target_node: string;
+            /** @description 통로 표(HMAC, 30분) */
+            ticket: string;
+            /** @description 대상 쪽 경고(L2·보안 그룹 규칙 다름·빠진 것) */
+            warnings?: string[];
+        };
+        /** @description `POST /vms/{key}/fleet-migrate/resolve` 본문(설계 §8.9 `in_doubt` 풀기) */
+        FleetResolveRequest: {
+            /**
+             * @description `keep-source`(admin): 대상에 묻지 않고 원본을 다시 돌린다 — 대상이 확정했다면 두 벌이 돈다. 확인 글로 이 값을 그대로
+             *     적는다.
+             */
+            force?: string;
+        };
+        /** @description 풀기 결과 */
+        FleetResolveResult: {
+            /** @description `committed`(대상이 확정 — 원본을 정리한다)·`rolled-back`(확정 안 됨 — 원본을 다시 돌린다)·`kept-source`(강제) */
+            outcome: string;
+            /** Format: uuid */
+            vm: string;
+        };
+        /** @description 찾기 결과 한 줄 */
+        FleetSearchHit: {
+            cluster: components["schemas"]["FleetHitCluster"];
+            moving_between?: components["schemas"]["FleetMoveBetween"];
+            row: components["schemas"]["InventoryRow"];
+        };
+        /** @description `GET /fleet/search`의 응답 */
+        FleetSearchResult: {
+            incomplete?: components["schemas"]["FleetIncomplete"][];
+            /** @description 맞음 정도·클러스터·이름 순 */
+            items: components["schemas"]["FleetSearchHit"][];
+            /** @description `limit`을 넘어 뒤 줄을 뺐다 */
+            truncated?: boolean;
+        };
+        /** @description 원본 노드의 CPU 문맥(예약 요청에 담겨 온다) */
+        FleetSourceCpu: {
+            /** @description `kvm`·`hvf`·`tcg` */
+            accel: string;
+            /** @description 원본 노드의 CPU 카탈로그 해시(없으면 빈 문자열) */
+            catalog?: string;
+            /** @description 원본 노드 QEMU 판 */
+            qemu: string;
+        };
+        /** @description `GET /fleet/summary`의 응답: 이 클러스터의 작은 요약(노드 64대에서 ~16 KiB) */
+        FleetSummary: {
+            /** @description `firing` 경보 수 */
+            alerts: components["schemas"]["FleetAlertCounts"];
+            capacity: components["schemas"]["FleetCapacity"];
+            cluster: components["schemas"]["FleetClusterInfo"];
+            /**
+             * Format: int64
+             * @description 답을 만든 때(유닉스 ms, 답한 노드의 시계 — 허브는 나이를 받은 시각으로 잰다)
+             */
+            generated_at: number;
+            ha: components["schemas"]["FleetHa"];
+            /**
+             * @description 이 주체에게 보이는 인벤토리의 판(`GET /fleet/inventory`의 `ETag`와 같은 값, 따옴표 없이). 바뀌었을 때만 인벤토리를
+             *     다시 읽는다.
+             */
+            inventory_etag: string;
+            /** @description 노드 건강 칸(이름 순) */
+            nodes: components["schemas"]["FleetNodeTile"][];
+            /**
+             * Format: int64
+             * @description 답한 노드가 적용한 Raft 리비전
+             */
+            revision: number;
+            /** @description 노드의 orbivisord 판이 섞였다(롤링 업그레이드 중이거나 판을 적지 않은 옛 노드가 있음) */
+            upgrading: boolean;
+            vms: components["schemas"]["FleetVmCounts"];
+        };
+        /** @description VM 수(템플릿 빼고) */
+        FleetVmCounts: {
+            /**
+             * Format: int64
+             * @description 다른 클러스터에서 옮겨 오는 중(받는 쪽 예약)
+             */
+            incoming: number;
+            /**
+             * Format: int64
+             * @description 클러스터 안 라이브 마이그레이션 중
+             */
+            migrating: number;
+            /** Format: int64 */
+            running: number;
+            /** Format: int64 */
+            total: number;
+        };
         /** @description `GET /floating-ips` */
         FloatingIpList: {
             items: components["schemas"]["FloatingIpView"][];
@@ -13164,6 +14070,15 @@ export interface components {
             /** @description ESXi·vCenter 데이터스토어의 VM. 비밀번호는 여기에 없다(받은 노드의 메모리에만 둔다). */
             esxi: components["schemas"]["EsxiSource"];
         };
+        /** @description 예약한 디스크 하나 */
+        IncomingDisk: {
+            mode: components["schemas"]["FleetDiskMode"];
+            /**
+             * Format: uuid
+             * @description 볼륨 id(원본과 같음)
+             */
+            volume: string;
+        };
         /**
          * @description [`CloudInit::instance_id`]의 꼴
          * @enum {string}
@@ -13377,6 +14292,52 @@ export interface components {
             kind: string;
             name: string;
             summary: components["schemas"]["InventorySummary"];
+        };
+        /**
+         * @description 인벤토리 줄의 종류
+         * @enum {string}
+         */
+        InventoryKind: "vm" | "node" | "network" | "pool" | "other";
+        /** @description 인벤토리 한 줄(없는 칸은 빠진다) */
+        InventoryRow: {
+            /** @description 보이는 폴더 경로(`/team-a/prod`). 루트에 있거나 볼 수 없는 폴더에 있으면 빠진다. 노드는 없다. */
+            folder_path?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description VM은 NIC 주소(SDN IPAM), 노드는 API 주소의 호스트 */
+            ips?: string[];
+            k: components["schemas"]["InventoryKind"];
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description VM NIC의 MAC */
+            macs?: string[];
+            /**
+             * Format: int64
+             * @description VM 메모리, 노드 메모리
+             */
+            mem_mib?: number;
+            /** @description 다른 클러스터와 들고 나는 중인 VM */
+            moving?: components["schemas"]["FleetMoving"];
+            name: string;
+            /** @description 네트워크 종류(`bridge`·`vlan`·`vxlan`·`sdn`·`provider`) */
+            network_kind?: string;
+            /** @description VM이 도는(없으면 정한) 노드 이름 */
+            node?: string;
+            /** @description 풀 백엔드(`dir`·`nfs`·`rbd`·…) */
+            pool_kind?: string;
+            /**
+             * @description VM은 단계(`running`·`stopped`·…), 노드는 `online`·`offline`·`maintenance`, 풀은 `ok`·`unknown`(크기를 아직 모름),
+             *     네트워크는 `ok`
+             */
+            state: string;
+            /** @description 템플릿 VM */
+            template?: boolean;
+            /**
+             * Format: int32
+             * @description VM vCPU, 노드 CPU 수
+             */
+            vcpus?: number;
         };
         /** @description 표에 쓰는 몇 칸(종류마다 다름, 없는 칸은 빠진다) */
         InventorySummary: {
@@ -13685,6 +14646,11 @@ export interface components {
              */
             speed_mbps?: number;
         };
+        /**
+         * @description 두 클러스터의 NIC 네트워크가 같은 L2인지(설계 §8.5 — 경고만, 막지 않는다)
+         * @enum {string}
+         */
+        L2: "same" | "unknown" | "different";
         /** @description 마지막 시험 장애 조치 */
         LastTest: {
             /**
@@ -15661,6 +16627,8 @@ export interface components {
                      *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
                      */
                     firmware_node?: string;
+                    /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
+                    fleet_move?: components["schemas"]["FleetMove"];
                     /**
                      * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
                      *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -15673,6 +16641,11 @@ export interface components {
                      *     없어지면 지운다. 옛 노드는 이 필드를 무시한다.
                      */
                     hardware?: components["schemas"]["RunningHardware"];
+                    /**
+                     * @description 다른 클러스터에서 옮겨 오는 VM의 예약(계획 90 설계 §8.3). 받는 쪽 API가 예약 때 쓰고 확정·되돌림이 지운다.
+                     *     없으면 쓰지 않는다.
+                     */
+                    incoming?: components["schemas"]["FleetIncoming"];
                     /** @default null */
                     last_error: string | null;
                     /**
@@ -16054,6 +17027,11 @@ export interface components {
                      *     할당량에 막히지 않는다(이미 커진 디스크를 기록에서 숨기지 않게). Task가 기록한 뒤 지운다. 없으면 쓰지 않는다.
                      */
                     disk_bytes?: number;
+                    /**
+                     * @description 다른 클러스터에서 옮겨 오는 VM의 볼륨(계획 90 설계 §8.3): 예약이 만들고 확정이 지운다. 그동안 이 볼륨은 아직 이
+                     *     클러스터 것이 아니다(고아 정리·사용량 재기가 건드리지 않음). 거짓이면 쓰지 않는다.
+                     */
+                    incoming?: boolean;
                     /**
                      * Format: uuid
                      * @description 볼륨을 만든 Task를 실행하는 노드. 그 노드만 시작할 때 남은 고아 볼륨을 정리한다.
@@ -16935,6 +17913,11 @@ export interface components {
         };
         /** @description 옮길 수 있으면 `true`, 아니면 까닭 */
         Movable: boolean | components["schemas"]["NotMovable"];
+        /**
+         * @description 옮기는 방향
+         * @enum {string}
+         */
+        MoveDir: "in" | "out" | "other";
         MoveMembersRequest: {
             items: components["schemas"]["MemberRef"][];
         };
@@ -17020,6 +18003,24 @@ export interface components {
         };
         /** @enum {string} */
         NetworkKind: "standard" | "dv-portgroup" | "opaque";
+        /** @description L2 이어짐 판정에 쓰는 네트워크의 모양(설계 §8.5). 원본이 자기 네트워크마다 보내고 대상이 자기 것과 견준다. */
+        NetworkL2: {
+            /** @enum {string} */
+            kind: "user";
+        } | {
+            /** @enum {string} */
+            kind: "bridge";
+            /** Format: int32 */
+            vlan?: number;
+        } | {
+            /** @enum {string} */
+            kind: "provider";
+            /** Format: int32 */
+            vlan?: number;
+        } | {
+            /** @enum {string} */
+            kind: "overlay";
+        };
         /** @description 만든 옮기기와 그 계획(VM NIC마다 막는 까닭·경고) */
         NetworkMigrationCreated: components["schemas"]["Resource_NetworkMigrationSpec_NetworkMigrationStatus"] & {
             plan: components["schemas"]["MigrationPlan"];
@@ -18949,6 +19950,11 @@ export interface components {
              * @default 0
              */
             available_bytes: number;
+            /**
+             * @description RBD 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
+             *     읽는다. RBD가 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             */
+            ceph_fsid?: string;
             /**
              * Format: int64
              * @description 풀 자체가 쓴 바이트: dir 풀은 풀 디렉터리 아래 파일의 할당 블록 합(5분마다 잰다 — 64 MiB·1 % 넘게 바뀌어야 다시
@@ -21930,6 +22936,8 @@ export interface components {
                  *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
                  */
                 firmware_node?: string;
+                /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
+                fleet_move?: components["schemas"]["FleetMove"];
                 /**
                  * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
                  *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -21942,6 +22950,11 @@ export interface components {
                  *     없어지면 지운다. 옛 노드는 이 필드를 무시한다.
                  */
                 hardware?: components["schemas"]["RunningHardware"];
+                /**
+                 * @description 다른 클러스터에서 옮겨 오는 VM의 예약(계획 90 설계 §8.3). 받는 쪽 API가 예약 때 쓰고 확정·되돌림이 지운다.
+                 *     없으면 쓰지 않는다.
+                 */
+                incoming?: components["schemas"]["FleetIncoming"];
                 /** @default null */
                 last_error: string | null;
                 /**
@@ -22303,6 +23316,11 @@ export interface components {
                  *     할당량에 막히지 않는다(이미 커진 디스크를 기록에서 숨기지 않게). Task가 기록한 뒤 지운다. 없으면 쓰지 않는다.
                  */
                 disk_bytes?: number;
+                /**
+                 * @description 다른 클러스터에서 옮겨 오는 VM의 볼륨(계획 90 설계 §8.3): 예약이 만들고 확정이 지운다. 그동안 이 볼륨은 아직 이
+                 *     클러스터 것이 아니다(고아 정리·사용량 재기가 건드리지 않음). 거짓이면 쓰지 않는다.
+                 */
+                incoming?: boolean;
                 /**
                  * Format: uuid
                  * @description 볼륨을 만든 Task를 실행하는 노드. 그 노드만 시작할 때 남은 고아 볼륨을 정리한다.
@@ -24808,6 +25826,18 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "flow-suggestion-apply";
+        } | {
+            /** @enum {string} */
+            kind: "vm-fleet-migrate";
+            /** Format: uuid */
+            remote: string;
+            request: components["schemas"]["FleetMigrateRequest"];
+        } | {
+            /** @enum {string} */
+            kind: "vm-fleet-move";
+            /** Format: uuid */
+            remote: string;
+            request: components["schemas"]["FleetMigrateRequest"];
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -26467,7 +27497,7 @@ export interface components {
             wanted: string;
         };
         /** @enum {string} */
-        VmPhase: "stopped" | "starting" | "running" | "stopping" | "failed" | "migrating";
+        VmPhase: "stopped" | "starting" | "running" | "stopping" | "failed" | "migrating" | "incoming";
         /** @description VM의 최적 배치 옵션 */
         VmPlacement: {
             /** @description 균형 조정기가 옮기지 않는다(HA 복구·비우기·사용자 마이그레이션은 그대로 옮긴다). */
@@ -26669,6 +27699,8 @@ export interface components {
              *     다른 노드에서 켤 때 이 노드에서 변수를 받아 온다. BIOS VM은 늘 없다.
              */
             firmware_node?: string;
+            /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
+            fleet_move?: components["schemas"]["FleetMove"];
             /**
              * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
              *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -26681,6 +27713,11 @@ export interface components {
              *     없어지면 지운다. 옛 노드는 이 필드를 무시한다.
              */
             hardware?: components["schemas"]["RunningHardware"];
+            /**
+             * @description 다른 클러스터에서 옮겨 오는 VM의 예약(계획 90 설계 §8.3). 받는 쪽 API가 예약 때 쓰고 확정·되돌림이 지운다.
+             *     없으면 쓰지 않는다.
+             */
+            incoming?: components["schemas"]["FleetIncoming"];
             /** @default null */
             last_error: string | null;
             /**
@@ -27351,6 +28388,11 @@ export interface components {
              *     할당량에 막히지 않는다(이미 커진 디스크를 기록에서 숨기지 않게). Task가 기록한 뒤 지운다. 없으면 쓰지 않는다.
              */
             disk_bytes?: number;
+            /**
+             * @description 다른 클러스터에서 옮겨 오는 VM의 볼륨(계획 90 설계 §8.3): 예약이 만들고 확정이 지운다. 그동안 이 볼륨은 아직 이
+             *     클러스터 것이 아니다(고아 정리·사용량 재기가 건드리지 않음). 거짓이면 쓰지 않는다.
+             */
+            incoming?: boolean;
             /**
              * Format: uuid
              * @description 볼륨을 만든 Task를 실행하는 노드. 그 노드만 시작할 때 남은 고아 볼륨을 정리한다.
@@ -32205,6 +33247,434 @@ export interface operations {
                 };
             };
             "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetOverview"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_cluster: {
+        parameters: {
+            query?: {
+                /** @description 이 종류의 줄만(`vm`·`node`·`network`·`pool`) */
+                kind?: string;
+                /** @description 건너뛸 줄 수(기본 0) */
+                offset?: number;
+                /** @description 줄 수(기본 200, 최대 1,000) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description remote name, or this cluster's name */
+                cluster: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetClusterPage"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reserve_incoming: {
+        parameters: {
+            query?: {
+                /** @description 검사만 하고 미리 보기를 돌려준다(아무것도 쓰지 않는다) */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetIncomingRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview (dry run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMigratePreview"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetReservation"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_incoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetIncomingStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    abort_incoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetIncomingTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetIncomingStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    commit_incoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetIncomingTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetIncomingStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    renew_incoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetIncomingTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetIncomingStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    wait_incoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id */
+                vm: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetIncomingTask"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetIncomingStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_inventory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description an earlier ETag; 304 when unchanged */
+                "If-None-Match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    /** @description inventory version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetInventory"];
+                };
+            };
+            /** @description unchanged since the given ETag */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_moves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMoveRow"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_search: {
+        parameters: {
+            query?: {
+                /** @description words (name part), ip:, mac:, id: prefixes, label:key[=value]; all must match */
+                q?: string;
+                /** @description vm, node, network or pool */
+                kind?: string;
+                /** @description remote name, or this cluster's name */
+                cluster?: string;
+                /** @description row state */
+                state?: string;
+                /** @description default 200, at most 1000 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetSearchResult"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetSummary"];
+                };
+            };
+            "4XX": {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40056,6 +41526,135 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_migrate_vm: {
+        parameters: {
+            query?: {
+                /** @description 검사만 하고 미리 보기를 돌려준다(아무것도 쓰지 않는다) */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetMigrateRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview (dry run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMigratePreview"];
+                };
+            };
+            /** @description The move started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resolve_fleet_migrate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetResolveResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    fleet_move_vm: {
+        parameters: {
+            query?: {
+                /** @description 검사만 하고 미리 보기를 돌려준다(아무것도 쓰지 않는다) */
+                dry_run?: boolean;
+                /** @description 켜진 VM이면 먼저 ACPI로 끈다(없으면 켜진 VM은 409 `vm_running`) */
+                shutdown?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetMigrateRequest"];
+            };
+        };
+        responses: {
+            /** @description Preview (dry run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetMigratePreview"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
                 };
             };
             "4XX": {

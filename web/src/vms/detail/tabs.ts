@@ -12,6 +12,16 @@ export const VM_TABS = [
 ] as const;
 export type VmTab = (typeof VM_TABS)[number];
 
+/** 원격 들어가기(계획 90-4 — `fleet/remoteRoutes.ts`)의 탭: 권한 탭은 원격의 grant라 원격 웹으로 */
+export const REMOTE_VM_TABS: readonly VmTab[] = [
+  "overview",
+  "monitor",
+  "hardware",
+  "recovery",
+  "guest",
+  "history",
+];
+
 /** 원본(JSON) 서랍을 여는 쿼리 */
 export const RAW_PARAM = "raw";
 /** "스냅샷·백업" 탭에서 백업 표로 내려가는 해시 */

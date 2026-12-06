@@ -212,7 +212,22 @@
       "errors": {
         "remote": "Choose a remote cluster.",
         "vms": "Choose at least one VM.",
-        "pool": "Choose a pool."
+        "pool": "Choose a pool.",
+        "vm": "Choose the VM to move."
+      },
+      "how": {
+        "label": "How to move",
+        "live": "Live move",
+        "liveHint": "Moves the running VM to that cluster with the same id, MAC and IPs. The guest keeps running.",
+        "cold": "Move powered off",
+        "coldHint": "Shuts the VM down and moves it with the same id. For when QEMU versions or CPUs rule out a live move.",
+        "dr": "With a DR plan",
+        "drHint": "Brings several VMs here in order, changing IPs, from backup copies (new ids).",
+        "pick": "VM of this cluster to send to {{remote}}",
+        "direction": "Same-id moves start on the cluster that runs the VM — this sends a VM of this cluster to {{remote}}. To bring a VM of {{remote}} here, open its move on {{remote}}'s web.",
+        "moves": "Moves list",
+        "noVms": "No VM can be sent.",
+        "open": "Open the move"
       }
     },
     "target": {

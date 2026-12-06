@@ -1512,7 +1512,8 @@ fn relocating(vm: &Vm) -> Option<Uuid> {
     (vm.spec.node == Some(from)
         && vm.spec.power == PowerState::Running
         && vm.spec.ha_active()
-        && vm.status.live_restore.is_none())
+        && vm.status.live_restore.is_none()
+        && !vm.status.fleet_held())
     .then_some(from)
 }
 
@@ -2195,11 +2196,14 @@ pub(crate) fn runs_ha(vm: &Vm, node: Uuid) -> bool {
 }
 
 /// 노드 `node`에 배정된 HA VM으로 실행하기로 된 것. `state: stopped`는 꺼져 있어도 노드를 옮긴다.
-/// 라이브 복원 중인 VM(계획 68 §11.4)은 오버레이가 그 노드에만 있어 다른 노드로 옮기지 않는다.
+/// 라이브 복원 중인 VM(계획 68 §11.4)은 오버레이가 그 노드에만 있어 다른 노드로 옮기지 않는다. 다른 클러스터와 주고받는
+/// 중인 VM(계획 90)도 건드리지 않는다.
 pub(crate) fn recoverable(vm: &Vm, node: Uuid) -> bool {
     vm.spec.node == Some(node)
         && vm.spec.ha_active()
         && vm.status.live_restore.is_none()
+        // 계획 90: 다른 클러스터와 주고받는 중인 VM은 아직(또는 더는) 이 클러스터 것이 아니다.
+        && !vm.status.fleet_held()
         && (vm.spec.power == PowerState::Running || stays_stopped(vm))
 }
 

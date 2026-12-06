@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Task } from "@/api/types";
@@ -17,6 +17,7 @@ import { useVmActions } from "@/vms/actions";
  * `retry`는 시작만 바로 보내고 정지·다시 시작·강제 정지는 다른 곳처럼 확인 대화상자를 거친다. `busy`는 요청 중인 Task.
  */
 export function useRetry() {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const vms = useList("vm");

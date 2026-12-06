@@ -7,6 +7,8 @@
 //! 지표: 한 노드의 지표 API가 다른 노드의 지표를 읽고, 지표를 모르는 노드와 닿지 않는 노드를 알린다.
 //! OIDC: 한 노드에서 시작한 로그인을 다른 노드가 끝낸다(상태 쿠키의 키는 클러스터 CA 키에서).
 //! 최적 배치: 리더가 아닌 노드의 API가 리더의 노드 부하를 노드 사이 RPC로 읽어 보이고 VM을 놓는다.
+//! fleet(계획 90-2): 리더가 아닌 노드의 `GET /fleet`·찾기가 리더의 fleet 캐시를 `ReadFleet`으로 읽는다.
+//! 클러스터 사이 옮기기 통로(계획 90-6): 대상 노드가 아닌 API 노드가 받은 통로를 `FleetTunnel`로 대상 노드의 받는 소켓에 넘긴다.
 //! 게스트 에이전트: 한 노드의 API가 다른 노드에서 도는 VM의 게스트 정보를 읽고 비밀번호를 설정한다.
 //! 파일 복원(계획 69): 한 노드의 API가 다른 노드의 세션을 열고 보고 내려받고(흐름을 끊으면 에이전트 흐름이 취소됨) 닫는다.
 //! AI 도우미(계획 84): 집이 아닌 노드로 대화·흐름·승인, egress 노드로 넘기기 — 세 노드(받은 노드·집·셋째)도 하나(계획 84-9).
@@ -117,6 +119,9 @@ struct Node {
     open_usage: Arc<FakeOpenUsage>,
     /// 이 노드의 흐름 보관(계획 89-5 — API와 노드 간 서버가 같은 것을 읽는다)
     flows: Arc<common::flows::FakeFlows>,
+    /// 클러스터 사이 옮기기 통로의 받는 끝(계획 90-6 — API와 노드 간 서버가 함께 쓴다). 받는 소켓은 짧은 `_tunnel_dir`에.
+    tunnels: Arc<orbivisor_api::FleetTunnels>,
+    _tunnel_dir: TempDir,
 }
 
 /// 계량기의 열린 칸(아직 장부에 넣지 않은 시간 칸)
@@ -177,7 +182,19 @@ impl Node {
                 .with_forwarder(peers.clone()),
         );
         let hv = Arc::new(MockHypervisor::default());
+        // 유닉스 소켓 경로 길이 한도(macOS 104바이트) 안의 짧은 자리
+        let tunnel_dir = tempfile::Builder::new()
+            .prefix("oft")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let tunnels = Arc::new(orbivisor_api::FleetTunnels::new(
+            cluster.clone(),
+            id,
+            tunnel_dir.path().to_path_buf(),
+        ));
         Node {
+            tunnels,
+            _tunnel_dir: tunnel_dir,
             id,
             name: name.into(),
             addr,
@@ -245,7 +262,9 @@ impl Node {
                 // Task 실행기(`runner_config`)와 같다.
                 migration_disks: work.join("migration-disks"),
             },
-        );
+        )
+        // 다른 클러스터에서 옮겨 오는 VM의 받는 소켓(계획 90-7 — 통로와 같은 뿌리)
+        .with_fleet_in(self._tunnel_dir.path().join("fleet-in"));
         // opld처럼 API와 노드 간 서버가 같은 감사 로그를 쓴다.
         let audit = Arc::new(if self.audit_off {
             AuditLog::disabled()
@@ -303,6 +322,7 @@ impl Node {
         }
         service = service.with_open_usage(self.open_usage.clone());
         service = service.with_flows(self.flows.clone());
+        service = service.with_fleet_tunnels(self.tunnels.clone());
         // opld처럼 API와 노드 간 서버가 같은 게시판을 읽는다.
         let board = Arc::new(PlacementBoard::default());
         if !self.placement_off {
@@ -312,6 +332,12 @@ impl Node {
                 fail: self.placement_fail.clone(),
             }));
         }
+        // opld처럼 API와 노드 간 서버가 같은 fleet 캐시를 읽는다(계획 90-2).
+        let fleet = Arc::new(orbivisor_api::FleetCache::default());
+        service = service.with_fleet(Arc::new(orbivisor_api::FleetCacheSource::new(
+            self.cluster.clone(),
+            fleet.clone(),
+        )));
         let listener = self.listener.take().unwrap();
         let tls = self.tls.clone();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -354,6 +380,8 @@ impl Node {
         state.guest = Some(self.guest.clone());
         state.file_restore = self.file_sessions.clone();
         state.placement = board;
+        state.fleet = fleet;
+        state.fleet_tunnels = self.tunnels.clone();
         state.ceph = Some(ceph);
         let state = Arc::new(state);
         self.state = Some(state.clone());
@@ -3304,6 +3332,69 @@ async fn renew_load(leader: &Node, node: Uuid, permille: u16) {
         .unwrap();
 }
 
+/// 계획 90-2: 리더가 아닌 노드의 `GET /fleet`·`/fleet/search`·`/fleet/clusters/{c}`는 리더의 fleet 캐시를 피어 RPC `ReadFleet`으로
+/// 읽는다(허브 자신의 칸은 그 노드가 로컬로).
+#[tokio::test]
+async fn a_follower_reads_the_fleet_from_the_leader() {
+    let (_root, a, b) = two_nodes().await;
+    let (leader, follower) = leader_first(&a, &b).await;
+    // 허브 자신의 칸에 클러스터 이름이 든다. 수집기는 모든 노드가 이 빌드일 때만 돈다(opld가 적는 판).
+    common::seed_cluster_info(&leader.cluster).await;
+    for node in [leader, follower] {
+        let mut status = leader
+            .cluster
+            .get::<NodeSpec>(node.id)
+            .unwrap()
+            .unwrap()
+            .status;
+        status.version = Some(orbivisor_types::version::BUILD.to_string());
+        leader
+            .cluster
+            .update_status::<NodeSpec>(node.id, &status)
+            .await
+            .unwrap();
+    }
+    let sim =
+        common::fleet_sim::FleetSim::start(common::fleet_sim::SimOptions::new("far", 2, 4)).await;
+    sim.register(&leader.cluster, "far").await;
+    let poller = orbivisor_api::RemotePoller::spawn(
+        leader.state.clone().unwrap(),
+        orbivisor_api::RemotePollerConfig {
+            tick: Duration::from_millis(50),
+            summary_interval: Duration::from_millis(300),
+            ..Default::default()
+        },
+    );
+    let admin = login_at(&follower.base, "admin", ADMIN_PASSWORD).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let overview = loop {
+        let (status, o) = admin.get("/fleet").await;
+        if status == StatusCode::OK && o["clusters"][1]["state"] == "fresh" {
+            break o;
+        }
+        assert!(Instant::now() < deadline, "{o}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        overview["clusters"].as_array().unwrap().len(),
+        2,
+        "{overview}"
+    );
+    assert_eq!(overview["clusters"][0]["state"], "fresh");
+    assert_eq!(overview["clusters"][1]["remote"], "far");
+    assert_eq!(overview["clusters"][1]["inventory_rows"], 6);
+    let (status, r) = admin.get("/fleet/search?q=far-vm-0000").await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["items"].as_array().unwrap().len(), 4, "{r}");
+    let (status, page) = admin.get("/fleet/clusters/far?kind=node").await;
+    assert_eq!(
+        (status, page["total"].as_u64()),
+        (StatusCode::OK, Some(2)),
+        "{page}"
+    );
+    poller.shutdown().await;
+}
+
 /// 리더가 아닌 노드의 `GET /placement`는 리더에 노드 사이 RPC로 물어 리더의 노드 부하를 보이고, 그 노드의 VM 시작도
 /// 그 부하로 덜 바쁜 노드를 고른다.
 #[tokio::test]
@@ -5004,4 +5095,136 @@ async fn flows_of_both_nodes_are_merged() {
         serde_json::json!(["node2"]),
         "{body}"
     );
+}
+
+/// 클러스터 사이 옮기기 통로(계획 90-6): 대상 노드(B)가 아닌 API 노드(A)가 HTTPS Upgrade를 받아 피어 RPC `FleetTunnel`로 B의
+/// 받는 소켓에 넘긴다. 메아리와 16 MiB 왕복 해시가 같고, A 쪽 소켓에는 자리가 없다(B가 센다). 원본이 연결을 닫으면 B의 받는
+/// 소켓이 EOF를 본다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tunnel_reaching_another_api_node_is_forwarded_to_the_target_node() {
+    use axum::serve::ListenerExt;
+    use common::tunnel::{Echo, echo_server, pattern, round_trip, sha256};
+    let (_root, a, b) = two_nodes().await;
+    common::seed_cluster_info(&a.cluster).await;
+    let mut status = a.cluster.get::<NodeSpec>(b.id).unwrap().unwrap().status;
+    status.cpu = Some(orbivisor_types::cpu::NodeCpu {
+        catalog: String::new(),
+        qemu: orbivisor_driver::mock::MOCK_QEMU_VERSION.into(),
+        accel: "tcg".into(),
+        vendor: None,
+        model_id: None,
+        probed_at: 1,
+        error: None,
+    });
+    a.cluster
+        .update_status::<NodeSpec>(b.id, &status)
+        .await
+        .unwrap();
+    let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
+    let (vm, task) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut spec = vm_request("mv-1")["spec"].clone();
+    spec["power"] = serde_json::json!("running");
+    let mut body = serde_json::json!({
+        "protocol": 1,
+        "from": {
+            "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
+            "vm": vm, "task": task, "user": "admin"
+        },
+        "vm": { "id": vm, "name": "mv-1", "spec": spec, "labels": {} },
+        "node": "node2",
+        "cpu_resolved": { "model": "host" },
+        "source_cpu": { "qemu": orbivisor_driver::mock::MOCK_QEMU_VERSION, "accel": "tcg", "catalog": "" },
+    });
+    common::add_running_hardware(&mut body);
+    let (status, reserved) = admin.post("/fleet/incoming", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{reserved}");
+    assert_eq!(reserved["target_node"], b.id.to_string());
+    let (_echo, mut events) = echo_server(&b.tunnels.socket_path(vm, "migration"));
+
+    // A의 API를 노드 인증서로 HTTPS 서비스한다(원격 URL 자리 — 앞단이 A로 보낸 것과 같다).
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", tcp.local_addr().unwrap());
+    let config = orbivisor_peer::tls::api_server_config(&a.tls).unwrap();
+    let listener = orbivisor_peer::tls::TlsListener::new(tcp, config)
+        .unwrap()
+        .tap_io(|_| {});
+    let app = orbivisor_api::router(a.state.clone().unwrap());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
+    });
+
+    let src = tempfile::Builder::new()
+        .prefix("oft")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let client = orbivisor_api::remote_client::RemoteClient::new(
+        &url,
+        &a.tls.ca_pem,
+        admin.token.as_deref().unwrap(),
+    )
+    .unwrap();
+    let tunnel = orbivisor_api::Tunnel::open(
+        src.path(),
+        task,
+        orbivisor_api::TunnelTarget {
+            client,
+            endpoints: vec![url.clone()],
+            vm,
+            ticket: reserved["ticket"].as_str().unwrap().into(),
+            bandwidth: 0,
+        },
+    )
+    .unwrap();
+    let path = tunnel.channel("migration").unwrap();
+    let (n, hash) = round_trip(
+        tokio::net::UnixStream::connect(&path).await.unwrap(),
+        b"hello",
+    )
+    .await;
+    assert_eq!(
+        (n, hash),
+        (5, sha256(b"hello")),
+        "{:?}",
+        tunnel.last_error()
+    );
+    let data = pattern(16 << 20, 11);
+    let (n, hash) = tokio::time::timeout(
+        Duration::from_secs(120),
+        round_trip(tokio::net::UnixStream::connect(&path).await.unwrap(), &data),
+    )
+    .await
+    .unwrap();
+    assert_eq!((n, hash), (data.len(), sha256(&data)));
+    assert_eq!(tunnel.bytes()["migration"].0, 5 + (16 << 20));
+    // 받는 소켓은 연결마다 EOF를 보았다(반쯤 닫힘이 피어 흐름을 건넜다).
+    let mut eofs = Vec::new();
+    while let Ok(Some(e)) = tokio::time::timeout(Duration::from_secs(5), events.recv()).await {
+        if let Echo::Eof(n) = e {
+            eofs.push(n);
+            if eofs.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(eofs, [5, 16 << 20]);
+    // 원본이 그냥 닫으면 B 쪽도 EOF를 본다.
+    let mut c = tokio::net::UnixStream::connect(&path).await.unwrap();
+    c.write_all(b"xyz").await.unwrap();
+    let mut buf = [0u8; 3];
+    c.read_exact(&mut buf).await.unwrap();
+    drop(c);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), events.recv()).await {
+            Ok(Some(Echo::Eof(3))) => break,
+            Ok(Some(_)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert!(Instant::now() < deadline);
+    }
+    server.abort();
 }

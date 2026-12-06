@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { listKey, useList, type List } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -30,6 +30,7 @@ export function VmDeleteDialog({
   afterRemove?(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const snapshots = useList("snapshot");

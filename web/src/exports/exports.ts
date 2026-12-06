@@ -2,7 +2,7 @@
 // 다시 읽는다(`LiveProvider`의 `REFRESH_ON.task`).
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { api, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { StoragePool, Vm } from "@/api/types";
 import { startDownload } from "@/fileRestore/download";
@@ -14,6 +14,7 @@ export const EXPORTS_KEY = ["vm-exports"] as const;
 
 /** 내보내기 목록(내보낸 VM을 읽을 수 있는 것만 — 서버가 거른다) */
 export function useExports() {
+  const api = useApi();
   return useQuery({
     queryKey: EXPORTS_KEY,
     queryFn: () => call(api.GET("/vm-exports")),

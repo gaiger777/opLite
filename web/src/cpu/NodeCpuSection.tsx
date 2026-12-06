@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
@@ -30,6 +30,7 @@ import { trackTask, waitForTask } from "@/tasks/tasks";
  * `cluster.read`가 있어야 보인다. 위트니스는 VM을 돌리지 않아 없다.
  */
 export function NodeCpuSection({ node }: { node: Node }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();

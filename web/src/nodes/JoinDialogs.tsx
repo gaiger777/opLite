@@ -2,7 +2,7 @@ import { Check, Plus } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
 import { usePermissions } from "@/auth/usePermissions";
@@ -78,6 +78,7 @@ function IssueDialog({
   onClose(): void;
   onIssued(token: JoinToken): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const [ttl, setTtl] = useState<number>(TTLS[0]);
 

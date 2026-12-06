@@ -500,6 +500,39 @@ impl Peers {
             receiver: ConsoleReceiver { inbound },
         })
     }
+
+    /// `addr`의 노드(대상 노드)에 클러스터 사이 옮기기 통로 연결 하나를 연다(계획 90-6 `FleetTunnel`). 대상 노드가 표·예약을
+    /// 확인하고 받는 소켓에 이은 뒤에 돌아온다. 돌려준 끝은 바이트 연결이다 — 쓰기를 닫으면(`shutdown`) 대상 소켓의 쓰기도
+    /// 닫히고, 대상이 닫으면 읽기가 EOF다.
+    pub async fn fleet_tunnel(
+        &self,
+        addr: &str,
+        tunnel: &crate::fleet::FleetTunnelRequest,
+    ) -> Result<tokio::io::DuplexStream, crate::fleet::TunnelRefusal> {
+        use crate::fleet::TunnelRefusal;
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let mut req = Request::new(ReceiverStream::new(rx));
+        let value = serde_json::to_string(tunnel)
+            .ok()
+            .and_then(|v| MetadataValue::try_from(v).ok())
+            .ok_or_else(|| TunnelRefusal::Forbidden("invalid tunnel request".into()))?;
+        req.metadata_mut()
+            .insert(crate::fleet::FLEET_TUNNEL_METADATA, value);
+        // 요청 스트림은 한 번만 보낼 수 있어 다른 링크로 다시 보내지 않는다.
+        let links = self.node_links(addr, || vec![addr.to_string()]);
+        let pick = self.pick(Lane::Bulk, addr, &links, Counts::ConnectOnly);
+        let (mut client, attempt) = self
+            .attempt(Lane::Bulk, addr, pick, Counts::ConnectOnly)
+            .map_err(|s| TunnelRefusal::from_status(&s))?;
+        let reply = client.fleet_tunnel(req).await;
+        attempt.finish(&reply);
+        let inbound = reply
+            .map_err(|s| TunnelRefusal::from_status(&s))?
+            .into_inner();
+        let (near, far) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(crate::fleet::bridge_stream(inbound, far, tx, |b| b));
+        Ok(near)
+    }
 }
 
 impl Peers {
@@ -1251,6 +1284,30 @@ impl Peers {
                 req.set_timeout(timeout);
                 addressed(&mut req, Some(node));
                 async move { within(timeout, client.read_flows(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
+    /// 노드 `leader`(첫 링크 `addr`)의 fleet 캐시를 읽는다(계획 90-2). 그 노드가 이 RPC를 모르면 None이다. 리더가 아니면
+    /// `failed_precondition`이다.
+    pub async fn read_fleet(
+        &self,
+        leader: NodeId,
+        addr: &str,
+        request: crate::fleet::ReadFleetRequest,
+        timeout: Duration,
+    ) -> Result<Option<crate::fleet::ReadFleetReply>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(request.clone());
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(leader));
+                async move { within(timeout, client.read_fleet(req)).await }
             })
             .await;
         match reply {

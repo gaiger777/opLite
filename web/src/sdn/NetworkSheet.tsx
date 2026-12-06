@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { putResource } from "@/api/optimistic";
 import type { Network } from "@/api/types";
 import { ListPending } from "@/components/ListPending";
@@ -46,6 +46,7 @@ export function ipsKey(id: string) {
  * OVN을 읽지 않는 목록용 질의다(네트워크 목록의 사용률 — 행마다 NB·SB를 읽지 않게, 리뷰 1 #10).
  */
 export function useNetworkIps(network: Network, enabled = true, live = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...ipsKey(network.id), live ? "live" : "usage"],
     queryFn: () =>
@@ -123,6 +124,7 @@ export function NetworkSheet({
  * 분산기 VIP가 그 길을 쓰면 서버가 409 `fip_in_use`·`lb_in_use`다.
  */
 export function RouterSection({ network, writes }: { network: Network; writes: boolean }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const routed = useRouted();
@@ -176,6 +178,7 @@ export function addsSubnets(saved: readonly SubnetRow[], rows: readonly SubnetRo
 }
 
 export function SubnetsSection({ network, writes }: { network: Network; writes: boolean }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // 고치기 시작한 리비전(If-Match). 그 사이 다른 사람이 바꿨으면 412 revision_mismatch다.

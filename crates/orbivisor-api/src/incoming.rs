@@ -11,13 +11,14 @@ use orbivisor_cluster::Cluster;
 use orbivisor_driver::{DriverError, Hypervisor, StopMode, Storage};
 use orbivisor_peer::{
     IncomingDisk, IncomingError, IncomingMigration, MigrateIncomingRequest,
-    MigrateIncomingResponse, MigrationReceiver,
+    MigrateIncomingResponse, MigrationReceiver, Transport,
 };
 use orbivisor_reconciler::FirewallGate;
 use orbivisor_reconciler::HostAllocator;
 use orbivisor_reconciler::cpu::CpuRefusal;
 use orbivisor_reconciler::host_alloc::Shape;
 use orbivisor_reconciler::resolve::incoming_spec;
+use orbivisor_types::fleet_move::{FleetDiskMode, FleetIncomingState};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::vm::{DiskMove, Vm, VmPhase, VmSpec};
@@ -30,6 +31,10 @@ use crate::replica_receive::IncomingReplicas;
 /// 부르므로 이 노드의 저장소가 조금 늦을 수 있다.
 const STATUS_WAIT: Duration = Duration::from_secs(10);
 const STATUS_POLL: Duration = Duration::from_millis(50);
+
+/// 같은 저장소 모드 디스크의 이미지가 대상 노드에 없을 때 받기 거절 글의 머리(계획 90-7 — 받는 쪽 API가 409
+/// `shared_volume_missing`으로 바꾼다)
+pub(crate) const SHARED_VOLUME_MISSING: &str = "shared volume missing: ";
 
 pub struct IncomingConfig {
     /// 이 노드의 id
@@ -60,6 +65,9 @@ pub struct IncomingMigrations {
     replicas: Option<IncomingReplicas>,
     /// 이 노드의 할당기(계획 64, reconciler와 같다): 받는 QEMU의 pCPU·호스트 노드·hugepages를 고르고 예약한다.
     host_alloc: Arc<HostAllocator>,
+    /// 다른 클러스터에서 옮겨 오는 VM의 받는 소켓 뿌리 `{run_dir}/fleet-in`(계획 90-7 — 통로 끝점이 `<vm>/<채널>.sock`에
+    /// 잇는다). 없으면 통로 받기(`transport: tunnel`)를 하지 않는다.
+    fleet_in: Option<PathBuf>,
 }
 
 impl IncomingMigrations {
@@ -71,7 +79,14 @@ impl IncomingMigrations {
             config: Arc::new(config),
             firewall: None,
             replicas: None,
+            fleet_in: None,
         }
+    }
+
+    /// 다른 클러스터에서 옮겨 오는 VM을 `{dir}/<vm>/`의 유닉스 소켓으로 받는다(계획 90-7, `dir`은 `{run_dir}/fleet-in`).
+    pub fn with_fleet_in(mut self, dir: PathBuf) -> Self {
+        self.fleet_in = Some(dir);
+        self
     }
 
     /// reconciler와 같은 할당기를 쓴다(계획 64).
@@ -115,6 +130,161 @@ impl IncomingMigrations {
             ));
         }
         Ok(vm)
+    }
+
+    /// VM이 다른 클러스터에서 `task`로 이 노드에 옮겨 오는 예약(계획 90-7 — `incoming`, 되돌리는 중 아님)이면 그 VM.
+    fn fleet_here(&self, vm: Option<Vm>, id: Uuid, task: Uuid) -> Result<Vm, String> {
+        let vm = vm.ok_or_else(|| format!("VM {id} not found"))?;
+        let ok =
+            vm.status.node == Some(self.config.node)
+                && vm.status.incoming.as_ref().is_some_and(|i| {
+                    i.from.task == task && i.state != FleetIncomingState::Aborting
+                });
+        if !ok {
+            return Err(format!(
+                "VM {:?} is not being moved to this node by task {task}",
+                vm.name
+            ));
+        }
+        Ok(vm)
+    }
+
+    /// 받는 쪽 API가 막 쓴 예약이 보일 때까지 잠시 기다린다(그 API 노드가 이 노드가 아닐 수 있다).
+    async fn wait_fleet_here(&self, id: Uuid, task: Uuid) -> Result<Vm, IncomingError> {
+        let deadline = tokio::time::Instant::now() + STATUS_WAIT;
+        loop {
+            match self.fleet_here(self.read_vm(id)?, id, task) {
+                Ok(vm) => return Ok(vm),
+                Err(why) if tokio::time::Instant::now() >= deadline => {
+                    return Err(IncomingError::Rejected(why));
+                }
+                Err(_) => tokio::time::sleep(STATUS_POLL).await,
+            }
+        }
+    }
+
+    /// 다른 클러스터에서 옮겨 오는 VM을 받을 준비를 한다(계획 90-7 — 설계 §8.3): 예약의 복사 모드 디스크가 요청과 같은지,
+    /// 같은 저장소 모드 디스크의 이미지가 이 노드에서 보이는지(없으면 [`SHARED_VOLUME_MISSING`]) 본 뒤 복사할 디스크를
+    /// 만들고 받는 QEMU를 `{fleet_in}/<vm>/`의 유닉스 소켓(마이그레이션·NBD, TLS 없음)으로 띄운다.
+    async fn incoming_fleet(
+        &self,
+        req: MigrateIncomingRequest,
+    ) -> Result<MigrateIncomingResponse, IncomingError> {
+        let root = self.fleet_in.clone().ok_or_else(|| {
+            IncomingError::Failed("this node cannot receive VMs from other clusters".into())
+        })?;
+        let vm = self.wait_fleet_here(req.vm, req.task).await?;
+        let reserved = vm
+            .status
+            .incoming
+            .as_ref()
+            .map_or(&[][..], |i| &i.disks[..]);
+        if !reserved
+            .iter()
+            .filter(|d| d.mode == FleetDiskMode::Copy)
+            .map(|d| d.volume)
+            .eq(req.disks.iter().map(|d| d.volume))
+        {
+            return Err(IncomingError::Rejected(format!(
+                "the disks to copy of VM {:?} do not match its reservation",
+                vm.name
+            )));
+        }
+        let failed = |e: orbivisor_cluster::ClusterError| IncomingError::Failed(e.to_string());
+        let mut plan = Vec::new();
+        for d in reserved {
+            let volume = self
+                .cluster
+                .get::<VolumeSpec>(d.volume)
+                .map_err(failed)?
+                .ok_or_else(|| IncomingError::Rejected(format!("volume {} not found", d.volume)))?;
+            if d.mode == FleetDiskMode::Copy {
+                plan.push(DiskMove {
+                    volume: volume.id,
+                    pool: volume.spec.pool.clone(),
+                    format: volume.spec.format,
+                    existing: false,
+                });
+                continue;
+            }
+            // 같은 저장소: 정체가 같아도 마운트가 다른 곳일 수 있다(설계 §8.4) — 이미지가 이 노드에서 보여야 한다.
+            let pool = self
+                .cluster
+                .get_by_name::<StoragePoolSpec>(&volume.spec.pool)
+                .map_err(failed)?
+                .ok_or_else(|| {
+                    IncomingError::Rejected(format!(
+                        "storage pool {:?} not found",
+                        volume.spec.pool
+                    ))
+                })?;
+            match self
+                .config
+                .storage
+                .volume_info(&pool, volume.id, volume.spec.format)
+                .await
+            {
+                Ok(_) => {}
+                Err(DriverError::VolumeNotFound(_)) => {
+                    return Err(IncomingError::Rejected(format!(
+                        "{SHARED_VOLUME_MISSING}disk {:?} is not in storage pool {:?} on this node",
+                        volume.name, pool.name
+                    )));
+                }
+                Err(e) => {
+                    return Err(IncomingError::Failed(format!(
+                        "cannot read disk {:?}: {e}",
+                        volume.name
+                    )));
+                }
+            }
+        }
+        self.stop_earlier(&req).await?;
+        self.sync_firewall(&vm).await?;
+        let exports = self.exports(&vm, &plan).map_err(IncomingError::Failed)?;
+        let listen = root.join(vm.id.to_string());
+        let this = self.clone();
+        tokio::spawn(async move {
+            this.receive(req, exports, Some((plan, listen.display().to_string())))
+                .await
+        })
+        .await
+        .map_err(|e| IncomingError::Failed(format!("receiving the migration failed: {e}")))?
+    }
+
+    /// 앞선 마이그레이션(다른 Task)의 받는 QEMU가 남아 있으면 끈다.
+    async fn stop_earlier(&self, req: &MigrateIncomingRequest) -> Result<(), IncomingError> {
+        let fail = |e: orbivisor_driver::DriverError| IncomingError::Failed(e.to_string());
+        let left = self.hv.list_incoming().await.map_err(fail)?;
+        if left
+            .iter()
+            .any(|&(id, task)| id == req.vm && task != req.task)
+        {
+            tracing::info!(vm = %req.vm, task = %req.task, "stopping the receiving QEMU of an earlier migration");
+            self.hv.stop(req.vm, StopMode::Force).await.map_err(fail)?;
+        }
+        Ok(())
+    }
+
+    /// 보안 그룹을 건 단순 네트워크 NIC가 있으면 받는 QEMU(tap)를 띄우기 전에 방화벽 규칙을 넣는다. 넣지 못하면
+    /// 받지 않는다. 네트워크를 읽지 못하면 모든 NIC를 단순 NIC로 본다(넣는 쪽). SDN NIC의 그룹은 OVN ACL이다(계획 66 §11.4).
+    async fn sync_firewall(&self, vm: &Vm) -> Result<(), IncomingError> {
+        let networks = self
+            .cluster
+            .list::<orbivisor_types::network::NetworkSpec>()
+            .map(|(_, n)| n)
+            .unwrap_or_default();
+        if vm.spec.has_simple_firewall(&networks) {
+            let Some(gate) = &self.firewall else {
+                return Err(IncomingError::Failed(
+                    "firewall: this node has no firewall (nftables)".into(),
+                ));
+            };
+            gate.sync()
+                .await
+                .map_err(|e| IncomingError::Failed(format!("firewall: {e}")))?;
+        }
+        Ok(())
     }
 
     /// 복사할 디스크를 이 노드에 만든다(설계 §3.3의 4): 디스크마다 기록 파일(`target`)에 먼저 적고
@@ -269,10 +439,12 @@ impl IncomingMigrations {
     /// 노드에 오는 중인지 다시 본다. 이 VM의 남은 디스크 기록을 정리한 뒤에도 같은 (볼륨, 풀)을 적은 다른
     /// Task의 기록이 남았으면(지우지 못했다) 받지 않는다(그 기록의 정리가 같은 위치의 새 디스크를 지우지
     /// 않게).
+    /// `fleet`이면(계획 90-7) 다른 클러스터에서 옮겨 오는 VM이다: 그 복사 계획과 받는 소켓 디렉터리(듣는 곳).
     async fn receive(
         &self,
         req: MigrateIncomingRequest,
         exports: Vec<usize>,
+        fleet: Option<(Vec<DiskMove>, String)>,
     ) -> Result<MigrateIncomingResponse, IncomingError> {
         let c = &self.config;
         let records = if req.disks.is_empty() {
@@ -280,14 +452,22 @@ impl IncomingMigrations {
         } else {
             Some(migration_disks::lock(&c.migration_disks).await)
         };
-        let vm = self
-            .migrating_here(self.read_vm(req.vm)?, req.vm, req.task)
-            .map_err(IncomingError::Rejected)?;
-        let plan = vm
-            .status
-            .migration
-            .as_ref()
-            .map_or(&[][..], |m| &m.disks[..]);
+        let read = self.read_vm(req.vm)?;
+        let vm = match &fleet {
+            Some(_) => self.fleet_here(read, req.vm, req.task),
+            None => self.migrating_here(read, req.vm, req.task),
+        }
+        .map_err(IncomingError::Rejected)?;
+        let (plan, listen) = match &fleet {
+            Some((plan, listen)) => (&plan[..], listen.as_str()),
+            None => (
+                vm.status
+                    .migration
+                    .as_ref()
+                    .map_or(&[][..], |m| &m.disks[..]),
+                c.listen_host.as_str(),
+            ),
+        };
         let mut made = Vec::new();
         if let Some(records) = &records {
             // 같은 VM이 되돌아오면 이 노드에 남은 원본 사본이 새 볼륨을 막는다.
@@ -326,7 +506,7 @@ impl IncomingMigrations {
                     }
                     Ok(()) => match self
                         .hv
-                        .start_incoming(&spec, req.task, &c.listen_host, c.ports.clone(), &exports)
+                        .start_incoming(&spec, req.task, listen, c.ports.clone(), &exports)
                         .await
                     {
                         Ok(ports) => Ok((ports, spec.host_placement)),
@@ -529,6 +709,9 @@ impl MigrationReceiver for IncomingMigrations {
                 req.qemu_version
             )));
         }
+        if req.transport == Transport::Tunnel {
+            return self.incoming_fleet(req).await;
+        }
         let vm = self.wait_migrating_here(req.vm, req.task).await?;
         let plan = vm
             .status
@@ -545,48 +728,34 @@ impl MigrationReceiver for IncomingMigrations {
                 vm.name
             )));
         }
-        let fail = |e: orbivisor_driver::DriverError| IncomingError::Failed(e.to_string());
-        let left = self.hv.list_incoming().await.map_err(fail)?;
-        if left
-            .iter()
-            .any(|&(id, task)| id == req.vm && task != req.task)
-        {
-            tracing::info!(vm = %req.vm, task = %req.task, "stopping the receiving QEMU of an earlier migration");
-            self.hv.stop(req.vm, StopMode::Force).await.map_err(fail)?;
-        }
-        // 보안 그룹을 건 단순 네트워크 NIC가 있으면 받는 QEMU(tap)를 띄우기 전에 방화벽 규칙을 넣는다. 넣지 못하면
-        // 받지 않는다. 네트워크를 읽지 못하면 모든 NIC를 단순 NIC로 본다(넣는 쪽). SDN NIC의 그룹은 OVN ACL이다(계획 66 §11.4).
-        let networks = self
-            .cluster
-            .list::<orbivisor_types::network::NetworkSpec>()
-            .map(|(_, n)| n)
-            .unwrap_or_default();
-        if vm.spec.has_simple_firewall(&networks) {
-            let Some(gate) = &self.firewall else {
-                return Err(IncomingError::Failed(
-                    "firewall: this node has no firewall (nftables)".into(),
-                ));
-            };
-            gate.sync()
-                .await
-                .map_err(|e| IncomingError::Failed(format!("firewall: {e}")))?;
-        }
+        self.stop_earlier(&req).await?;
+        self.sync_firewall(&vm).await?;
         let exports = self.exports(&vm, plan).map_err(IncomingError::Failed)?;
         // 원본의 RPC가 끊겨도 디스크 만들기·기록과 받는 QEMU 띄우기를 함께 끝낸다(원본은 늦은 결과를
         // 되돌림으로 다룬다).
         let this = self.clone();
-        tokio::spawn(async move { this.receive(req, exports).await })
+        tokio::spawn(async move { this.receive(req, exports, None).await })
             .await
             .map_err(|e| IncomingError::Failed(format!("receiving the migration failed: {e}")))?
     }
 
     async fn wait(&self, req: IncomingMigration) -> Result<(), IncomingError> {
-        self.migrating_here(self.read_vm(req.vm)?, req.vm, req.task)
-            .map_err(IncomingError::Rejected)?;
+        let vm = self.read_vm(req.vm)?;
+        // 다른 클러스터에서 옮겨 오는 VM(계획 90-7)도 같은 받는 QEMU를 기다린다.
+        let fleet = self.fleet_here(vm.clone(), req.vm, req.task).is_ok();
+        if !fleet {
+            self.migrating_here(vm, req.vm, req.task)
+                .map_err(IncomingError::Rejected)?;
+        }
         self.hv
             .incoming_wait(req.vm)
             .await
-            .map_err(|e| IncomingError::Failed(e.to_string()))
+            .map_err(|e| IncomingError::Failed(e.to_string()))?;
+        // 메모리를 다 받았다: 통로 받는 소켓은 더 쓰이지 않는다(듣던 소켓은 QEMU가 닫는다).
+        if fleet && let Some(root) = &self.fleet_in {
+            let _ = std::fs::remove_dir_all(root.join(req.vm.to_string()));
+        }
+        Ok(())
     }
 
     /// 확정 전이면(`spec.node`가 이 노드가 아니다) 이 Task의 받는 중 표시가 있는 QEMU를 끄고 디스크를
@@ -604,11 +773,58 @@ impl MigrationReceiver for IncomingMigrations {
 }
 
 impl IncomingMigrations {
+    /// 다른 클러스터에서 옮겨 오는 예약(계획 90-7 — 아직 확정 전)을 버린다: 이 Task의 받는 QEMU를 끄고 디스크를 끈 뒤 이
+    /// 받기가 만든 복사 모드 볼륨(기록 파일의 `created`)만 지우고 기록과 받는 소켓 디렉터리를 지운다. 같은 저장소 모드
+    /// 이미지는 기록에 없으므로 어떤 길에서도 지우지 않는다. 다른 Task의 예약이면 거절한다.
+    async fn abort_fleet(
+        &self,
+        records: &migration_disks::Records,
+        vm: &Vm,
+        reserved: Uuid,
+        req: IncomingMigration,
+    ) -> Result<(), IncomingError> {
+        if reserved != req.task {
+            return Err(IncomingError::Rejected(format!(
+                "VM {:?} is reserved by another move (task {reserved})",
+                vm.name
+            )));
+        }
+        let fail = |e: orbivisor_driver::DriverError| IncomingError::Failed(e.to_string());
+        let left = self.hv.list_incoming().await.map_err(fail)?;
+        if left.contains(&(req.vm, req.task)) {
+            tracing::info!(vm = %req.vm, task = %req.task, "stopping the receiving QEMU of an aborted move from another cluster");
+            self.hv.stop(req.vm, StopMode::Force).await.map_err(fail)?;
+        }
+        self.host_alloc.release(req.vm);
+        let made: Vec<RecordedVolume> = migration_disks::load(records.dir(), req.task)
+            .map(|r| r.volumes)
+            .unwrap_or_default();
+        deactivate_disks(&self.cluster, &*self.config.storage, vm, &made).await;
+        let created: Vec<RecordedVolume> = made.into_iter().filter(|v| v.created).collect();
+        if migration_disks::delete_volumes(&self.cluster, &*self.config.storage, vm.id, &created)
+            .await
+            && let Err(e) = migration_disks::remove(records.dir(), req.task)
+        {
+            tracing::warn!(vm = %vm.id, error = %e, "cannot remove a migration disk record");
+        }
+        if let Some(root) = &self.fleet_in {
+            let _ = std::fs::remove_dir_all(root.join(req.vm.to_string()));
+        }
+        Ok(())
+    }
+
     /// [`abort`](MigrationReceiver::abort)의 본문
     async fn abort_receiving(&self, req: IncomingMigration) -> Result<(), IncomingError> {
         let c = &self.config;
         let records = migration_disks::lock(&c.migration_disks).await;
         let vm = self.read_vm(req.vm)?;
+        if let Some(vm) = &vm
+            && let Some(incoming) = &vm.status.incoming
+        {
+            return self
+                .abort_fleet(&records, vm, incoming.from.task, req)
+                .await;
+        }
         if let Some(vm) = &vm {
             if vm.spec.node == Some(self.config.node) {
                 return Err(IncomingError::Rejected(format!(

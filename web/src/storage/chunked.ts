@@ -9,6 +9,7 @@ import { useSyncExternalStore } from "react";
 import {
   ApiError,
   api,
+  type ApiClient,
   call,
   currentAuthEpoch,
   NetworkError,
@@ -315,7 +316,11 @@ function gone(err: unknown): boolean {
 }
 
 /** 다 보낼 때까지 조각을 보내고(보내는 동안 그 조각의 해시를 앞서 센다) 끝낸다. 멈추면(일시정지·취소) 조용히 돌아온다. */
-async function pump(key: string, onTask: (task: Task, item: UploadItem) => void) {
+async function pump(
+  key: string,
+  onTask: (task: Task, item: UploadItem) => void,
+  client: ApiClient = api,
+) {
   const run = runs.get(key);
   const item = items.find((x) => x.key === key);
   if (!run || !item?.id) {
@@ -325,7 +330,7 @@ async function pump(key: string, onTask: (task: Task, item: UploadItem) => void)
   const id = item.id;
   let failures = 0;
   try {
-    let confirmed = (await call(api.GET("/uploads/{id}", { params: { path: { id } }, signal })))
+    let confirmed = (await call(client.GET("/uploads/{id}", { params: { path: { id } }, signal })))
       .offset;
     patch(key, { phase: "uploading", sent: confirmed, error: null });
     run.samples = [];
@@ -380,8 +385,9 @@ async function pump(key: string, onTask: (task: Task, item: UploadItem) => void)
         }
         // 끊긴 조각이 어디까지 닿았는지 묻는다(못 물으면 다음 조각 실패가 알린다).
         try {
-          confirmed = (await call(api.GET("/uploads/{id}", { params: { path: { id } }, signal })))
-            .offset;
+          confirmed = (
+            await call(client.GET("/uploads/{id}", { params: { path: { id } }, signal }))
+          ).offset;
         } catch {
           // 다음 시도에서
         }
@@ -394,7 +400,7 @@ async function pump(key: string, onTask: (task: Task, item: UploadItem) => void)
       return;
     }
     patch(key, { phase: "completing", sent: item.size, speed: null, error: null });
-    const task = await completeWithRetry(item, hash.hex(), signal);
+    const task = await completeWithRetry(item, hash.hex(), signal, client);
     runs.delete(key);
     hashes.delete(key);
     patch(key, { phase: "processing", task: task.id, kept: false });
@@ -420,10 +426,10 @@ async function pump(key: string, onTask: (task: Task, item: UploadItem) => void)
 }
 
 /** 끝내기에서 응답만 잃었을 때(다시 보내면 기록이 없어 404): 그 이름의 볼륨을 만든 가져오기 Task(리뷰 I8) */
-async function findImportTask(name: string): Promise<Task | undefined> {
+async function findImportTask(name: string, client: ApiClient = api): Promise<Task | undefined> {
   try {
-    const volume = await call(api.GET("/volumes/{key}", { params: { path: { key: name } } }));
-    const { items: tasks } = await call(api.GET("/tasks"));
+    const volume = await call(client.GET("/volumes/{key}", { params: { path: { key: name } } }));
+    const { items: tasks } = await call(client.GET("/tasks"));
     return tasks
       .filter((t) => t.spec.op.kind === "volume-import" && t.spec.target === volume.id)
       .at(-1);
@@ -436,12 +442,13 @@ async function completeWithRetry(
   item: UploadItem,
   sha256: string,
   signal: AbortSignal,
+  client: ApiClient = api,
 ): Promise<Task> {
   const id = item.id!;
   for (let tries = 0; ; tries++) {
     try {
       return await call(
-        api.POST("/uploads/{id}/complete", {
+        client.POST("/uploads/{id}/complete", {
           params: { path: { id } },
           body: { sha256 },
           signal,
@@ -449,7 +456,7 @@ async function completeWithRetry(
       );
     } catch (err) {
       if (tries > 0 && err instanceof ApiError && err.status === 404) {
-        const task = await findImportTask(item.name);
+        const task = await findImportTask(item.name, client);
         if (task) {
           return task;
         }
@@ -463,10 +470,10 @@ async function completeWithRetry(
 }
 
 /** 서버의 업로드를 버린다. 연결 오류·잠깐의 문제면 잠시 뒤 다시 보낸다. 이미 없으면(404) 된 것이다. */
-async function discardOnServer(id: string): Promise<void> {
+async function discardOnServer(id: string, client: ApiClient = api): Promise<void> {
   for (let tries = 0; ; tries++) {
     try {
-      await call(api.DELETE("/uploads/{id}", { params: { path: { id } } }));
+      await call(client.DELETE("/uploads/{id}", { params: { path: { id } } }));
       return;
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -497,6 +504,7 @@ export function startChunked(
   params: UploadParams,
   onTask: (task: Task, item: UploadItem) => void,
   fingerprint: Fingerprint,
+  client: ApiClient = api,
 ): string {
   const existing = resumableFor(file, fingerprint);
   if (existing) {
@@ -532,7 +540,7 @@ export function startChunked(
   ];
   emit();
   void call(
-    api.POST("/uploads", {
+    client.POST("/uploads", {
       body: {
         name: params.name,
         pool: params.pool,
@@ -547,7 +555,7 @@ export function startChunked(
     (up) => {
       const phase = items.find((x) => x.key === key)?.phase;
       if (phase === "cancelled" || phase === "discarding") {
-        void discardOnServer(up.id).catch(() => {});
+        void discardOnServer(up.id, client).catch(() => {});
         return;
       }
       files.set(key, { file, chunk: up.chunk_size > 0 ? up.chunk_size : DEFAULT_CHUNK });
@@ -650,10 +658,10 @@ export function dismissUpload(key: string) {
  * 서버에 남은 내 업로드(탭을 닫았거나 다른 탭·브라우저에서 연 것)를 "파일을 다시 골라 잇기" 항목으로 더한다. 이미 있는 것은
  * 둔다. 기능이 없거나 읽지 못하면 아무것도 하지 않는다.
  */
-export async function loadServerUploads() {
+export async function loadServerUploads(client: ApiClient = api) {
   let list: ServerUpload[];
   try {
-    list = (await call(api.GET("/uploads"))).items;
+    list = (await call(client.GET("/uploads"))).items;
   } catch {
     return;
   }

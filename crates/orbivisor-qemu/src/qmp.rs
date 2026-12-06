@@ -723,16 +723,26 @@ impl QmpClient {
         self.execute("blockdev-add", Some(args)).await.map(drop)
     }
 
-    /// NBD 서버의 내보내기에 TLS로 붙는 블록 노드를 연다(미러 대상).
+    /// NBD 서버의 내보내기에 TLS로 붙는 블록 노드를 연다(미러 대상). `host`가 절대 경로면 그 유닉스 소켓에 TLS 없이 붙는다
+    /// (계획 90-7 — 클러스터 사이 통로의 원본 쪽 소켓, 망 구간은 통로가 TLS로 감싼다).
     pub async fn blockdev_add_nbd(&self, nbd: &NbdBlockdev) -> Result<(), QmpError> {
-        let args = json!({
-            "driver": "nbd",
-            "node-name": nbd.node_name,
-            "server": { "type": "inet", "host": nbd.host, "port": nbd.port.to_string() },
-            "export": nbd.export,
-            "tls-creds": nbd.tls_creds,
-            "tls-hostname": nbd.tls_hostname,
-        });
+        let args = if nbd.host.starts_with('/') {
+            json!({
+                "driver": "nbd",
+                "node-name": nbd.node_name,
+                "server": { "type": "unix", "path": nbd.host },
+                "export": nbd.export,
+            })
+        } else {
+            json!({
+                "driver": "nbd",
+                "node-name": nbd.node_name,
+                "server": { "type": "inet", "host": nbd.host, "port": nbd.port.to_string() },
+                "export": nbd.export,
+                "tls-creds": nbd.tls_creds,
+                "tls-hostname": nbd.tls_hostname,
+            })
+        };
         self.execute("blockdev-add", Some(args)).await.map(drop)
     }
 
@@ -2645,6 +2655,24 @@ mod tests {
                 "driver": "nbd", "node-name": "opl-mirror-0",
                 "server": { "type": "inet", "host": "10.0.0.2", "port": "60001" },
                 "export": "disk0", "tls-creds": "opl-nbd-tls", "tls-hostname": "10.0.0.2"
+            })
+        );
+        // 유닉스 소켓(계획 90-7 통로)은 TLS 없이
+        let unix = NbdBlockdev {
+            host: "/run/opl/fleet/t/nbd.sock".into(),
+            port: 0,
+            tls_creds: String::new(),
+            tls_hostname: String::new(),
+            ..nbd.clone()
+        };
+        let (r, cmd) = tokio::join!(client.blockdev_add_nbd(&unix), reply(&mut fake, json!({})));
+        r.unwrap();
+        assert_eq!(
+            cmd["arguments"],
+            json!({
+                "driver": "nbd", "node-name": "opl-mirror-0",
+                "server": { "type": "unix", "path": "/run/opl/fleet/t/nbd.sock" },
+                "export": "disk0"
             })
         );
 

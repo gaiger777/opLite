@@ -1,7 +1,7 @@
 // 설정 기록(계획 73 §12)의 질의. 이력은 watch 종류가 아니다 — 화면을 열 때·거르기를 바꿀 때·되돌리기를 시작한 뒤 다시 읽는다.
 import { type QueryClient, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import { planOf } from "@/declarative/api";
 import type { components } from "@/api/schema";
 import {
@@ -103,6 +103,7 @@ export const PAGE = 100;
 
 /** 타임라인(새것부터, `next_before`로 다음 쪽). 거르기의 기간은 읽을 때의 지금부터 잰다. */
 export function useTimeline(filter: HistoryFilter) {
+  const api = useApi();
   return useInfiniteQuery({
     queryKey: [...HISTORY_KEY, "timeline", filter],
     initialPageParam: undefined as number | undefined,
@@ -132,6 +133,7 @@ export function useTimeline(filter: HistoryFilter) {
 
 /** 리소스 하나의 이력(⋯ 메뉴의 "설정 기록…" 서랍) */
 export function useResourceHistory(kind: string, key: string) {
+  const api = useApi();
   return useQuery({
     queryKey: [...HISTORY_KEY, "resource", kind, key],
     queryFn: () => call(api.GET("/history/{kind}/{key}", { params: { path: { kind, key } } })),
@@ -141,6 +143,7 @@ export function useResourceHistory(kind: string, key: string) {
 
 /** 줄 하나의 전체 spec과 비교(`prev`·`live`·revision) */
 export function useHistoryDetail(entry: HistoryEntry, compare: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     enabled,
     queryKey: [...HISTORY_KEY, "row", entry.kind, entry.id, entry.revision, compare],
@@ -164,10 +167,11 @@ export async function refreshHistory(queryClient: QueryClient) {
 export async function planRestoreOne(
   entry: HistoryEntry,
   body: Omit<HistoryRestoreRequest, "revision">,
+  client: ApiClient = api,
 ) {
   return planOf(
     await call(
-      api.POST("/history/{kind}/{key}/restore", {
+      client.POST("/history/{kind}/{key}/restore", {
         params: { path: { kind: entry.kind, key: entry.id } },
         body: { ...body, revision: entry.revision, dry_run: true },
       }),
@@ -176,8 +180,11 @@ export async function planRestoreOne(
 }
 
 /** 시점 되돌리기의 계획(`dry_run`) */
-export async function planRestorePoint(body: Omit<PointRestoreRequest, "dry_run">) {
-  return planOf(await call(api.POST("/history/restore", { body: { ...body, dry_run: true } })));
+export async function planRestorePoint(
+  body: Omit<PointRestoreRequest, "dry_run">,
+  client: ApiClient = api,
+) {
+  return planOf(await call(client.POST("/history/restore", { body: { ...body, dry_run: true } })));
 }
 
 /** 사람이 읽는 주체: 사용자 이름(토큰이면 토큰 이름도), 없으면 system */

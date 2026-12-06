@@ -7,6 +7,8 @@
 //! 네트워크 옮기기는 화면에서 옮기지 않는 기록이라 세지 않는다.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,14 +19,18 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::fleet::{
+    FleetInventory, INVENTORY_MAX_BYTES, INVENTORY_MAX_ROWS, InventoryKind, InventoryRow,
+};
 use orbivisor_types::floating_ip::FloatingIpSpec;
 use orbivisor_types::folder::{Folder, FolderKind, FolderSpec, FolderStatus, MAX_FOLDER_DEPTH};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::network::NetworkSpec;
+use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::router::RouterSpec;
 use orbivisor_types::storage::{StoragePoolSpec, StoragePoolStatus};
-use orbivisor_types::vm::{VmPhase, VmSpec, VmStatus};
+use orbivisor_types::vm::{MacAddr, VmPhase, VmSpec, VmStatus};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -104,6 +110,44 @@ pub(crate) struct Entry {
     pub name: String,
     pub folder: Option<Uuid>,
     pub summary: InventorySummary,
+    /// fleet 인벤토리(계획 90)만 쓰는 칸
+    pub fleet: FleetBits,
+}
+
+/// fleet 인벤토리 줄(계획 90-1)에 더 드는 칸: 레이블, VM NIC의 MAC·주소
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FleetBits {
+    pub labels: BTreeMap<String, String>,
+    pub macs: Vec<MacAddr>,
+    pub ips: Vec<IpAddr>,
+}
+
+/// fleet 인벤토리(계획 90-1)의 노드 줄
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NodeEntry {
+    pub id: Uuid,
+    pub name: String,
+    pub labels: BTreeMap<String, String>,
+    pub online: bool,
+    pub maintenance: bool,
+    /// API 주소의 호스트
+    pub host: Option<String>,
+    pub cpus: u32,
+    pub memory_mib: u64,
+}
+
+fn node_of(raw: &RawResource) -> Option<NodeEntry> {
+    let (spec, status): (NodeSpec, NodeStatus) = typed(raw)?;
+    Some(NodeEntry {
+        id: raw.id,
+        name: raw.name.clone(),
+        labels: raw.labels.clone(),
+        online: status.online,
+        maintenance: spec.maintenance,
+        host: crate::cluster::host_of(&spec.address).map(str::to_string),
+        cpus: status.cpus,
+        memory_mib: status.memory_mib,
+    })
 }
 
 impl Entry {
@@ -129,9 +173,19 @@ fn typed<S: ResourceSpec>(raw: &RawResource) -> Option<(S, S::Status)> {
 
 /// 저장된 리소스 하나의 줄. 인벤토리에 들지 않는 종류나 풀 수 없는 스펙은 None이다.
 fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
+    let mut fleet = FleetBits {
+        labels: raw.labels.clone(),
+        ..FleetBits::default()
+    };
     let (folder, summary) = match kind {
         Kind::Vm => {
             let (spec, status): (VmSpec, VmStatus) = typed(raw)?;
+            fleet.macs = spec.nics.iter().filter_map(|n| n.mac).collect();
+            fleet.ips = spec
+                .nics
+                .iter()
+                .flat_map(|n| n.ips.iter().copied())
+                .collect();
             let summary = InventorySummary {
                 phase: Some(status.phase),
                 node: status.node.or(spec.node),
@@ -209,6 +263,7 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
         name: raw.name.clone(),
         folder,
         summary,
+        fleet,
     })
 }
 
@@ -219,6 +274,8 @@ pub(crate) struct Snapshot {
     pub revision: u64,
     pub items: HashMap<(Kind, Uuid), Arc<Entry>>,
     pub folders: HashMap<Uuid, Arc<Folder>>,
+    /// 노드(fleet 인벤토리만 쓴다 — 폴더에 들지 않아 개수·내용·찾기에는 없다)
+    pub nodes: HashMap<Uuid, Arc<NodeEntry>>,
 }
 
 impl Snapshot {
@@ -233,6 +290,11 @@ impl Snapshot {
                     } else {
                         self.folders.remove(&resource.id);
                     }
+                } else if kind == Kind::Node {
+                    match node_of(&resource) {
+                        Some(n) => self.nodes.insert(resource.id, Arc::new(n)),
+                        None => self.nodes.remove(&resource.id),
+                    };
                 } else if MEMBER_KINDS.contains(&kind) {
                     match entry_of(kind, &resource) {
                         Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
@@ -243,6 +305,8 @@ impl Snapshot {
             WatchEvent::Deleted { kind, resource, .. } => {
                 if kind == Kind::Folder {
                     self.folders.remove(&resource.id);
+                } else if kind == Kind::Node {
+                    self.nodes.remove(&resource.id);
                 } else {
                     self.items.remove(&(kind, resource.id));
                 }
@@ -298,6 +362,11 @@ fn load(c: &Cluster) -> Result<Snapshot, ApiError> {
     };
     for f in c.list::<FolderSpec>()?.1 {
         snap.folders.insert(f.id, Arc::new(f));
+    }
+    for raw in c.list_raw(Kind::Node)?.1 {
+        if let Some(n) = node_of(&raw) {
+            snap.nodes.insert(raw.id, Arc::new(n));
+        }
     }
     for kind in MEMBER_KINDS {
         for raw in c.list_raw(kind)?.1 {
@@ -1091,6 +1160,156 @@ pub async fn inventory_search(
     Ok(Json(search(&snap, &index, &q)?))
 }
 
+// ---- fleet 인벤토리(계획 90-1) ----
+
+/// VM 단계의 이름(`running`·…)
+fn phase_name(phase: VmPhase) -> String {
+    match serde_json::to_value(phase) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => String::new(),
+    }
+}
+
+/// 줄 차례: 노드·네트워크·풀(적다) 다음 VM — 상한에 걸려도 적은 종류가 빠지지 않게
+fn kind_rank(k: InventoryKind) -> u8 {
+    match k {
+        InventoryKind::Node => 0,
+        InventoryKind::Network => 1,
+        InventoryKind::Pool => 2,
+        _ => 3,
+    }
+}
+
+/// 이 주체에게 보이는 fleet 인벤토리 줄 전부(노드·네트워크·풀·VM 차례, 종류 안에서는 이름 순). 노드는 루트
+/// `cluster.read`(경로표)로 보이고, VM·네트워크·풀은 목록 API처럼 볼 수 있는 것만 든다.
+pub(crate) fn fleet_rows(snap: &Snapshot, index: &EffectiveIndex) -> Vec<InventoryRow> {
+    let view = View::new(snap, index);
+    let mut rows: Vec<InventoryRow> = Vec::with_capacity(snap.nodes.len() + snap.items.len());
+    rows.extend(snap.nodes.values().map(|n| {
+        InventoryRow {
+            k: InventoryKind::Node,
+            id: n.id,
+            name: n.name.clone(),
+            folder_path: None,
+            labels: n.labels.clone(),
+            state: if n.maintenance {
+                "maintenance"
+            } else if n.online {
+                "online"
+            } else {
+                "offline"
+            }
+            .into(),
+            node: None,
+            ips: n.host.iter().cloned().collect(),
+            macs: Vec::new(),
+            vcpus: Some(n.cpus),
+            mem_mib: Some(n.memory_mib),
+            pool_kind: None,
+            network_kind: None,
+            template: false,
+            moving: None,
+        }
+    }));
+    let mut paths: HashMap<Uuid, String> = HashMap::new();
+    for e in snap.items.values() {
+        let k = match e.kind {
+            Kind::Vm => InventoryKind::Vm,
+            Kind::Network => InventoryKind::Network,
+            Kind::StoragePool => InventoryKind::Pool,
+            _ => continue,
+        };
+        if !view.sees(e) {
+            continue;
+        }
+        let folder_path = view
+            .location(e)
+            .map(|f| paths.entry(f).or_insert_with(|| view.path(Some(f))).clone());
+        let s = &e.summary;
+        let state = match k {
+            InventoryKind::Vm => phase_name(s.phase.unwrap_or_default()),
+            InventoryKind::Pool if s.capacity_bytes.is_none() => "unknown".into(),
+            _ => "ok".into(),
+        };
+        rows.push(InventoryRow {
+            k,
+            id: e.id,
+            name: e.name.clone(),
+            folder_path,
+            labels: e.fleet.labels.clone(),
+            state,
+            node: s
+                .node
+                .and_then(|n| snap.nodes.get(&n))
+                .map(|n| n.name.clone()),
+            ips: e.fleet.ips.iter().map(ToString::to_string).collect(),
+            macs: e.fleet.macs.iter().map(ToString::to_string).collect(),
+            vcpus: s.vcpus,
+            mem_mib: s.memory_mib.map(u64::from),
+            pool_kind: s.kind.clone().filter(|_| k == InventoryKind::Pool),
+            network_kind: s.kind.clone().filter(|_| k == InventoryKind::Network),
+            template: s.template,
+            moving: None,
+        });
+    }
+    rows.sort_by(|a, b| {
+        (kind_rank(a.k), a.name.as_str(), a.id).cmp(&(kind_rank(b.k), b.name.as_str(), b.id))
+    });
+    rows
+}
+
+/// 줄들의 판: 보이는 줄 전부(상한으로 자르기 전)의 내용 해시. 줄에 드는 칸이 바뀔 때만 바뀌어, 줄에 들지 않는 종류
+/// (사용자·Task·백업 등)나 칸(VM 상태의 오류 글 등)이 바뀌어도 그대로다. 주체마다 보이는 줄이 다르므로 grant가 바뀌어도
+/// 바뀐다. 같은 빌드면 노드가 달라도 같은 값이다(`DefaultHasher::new`는 고정 열쇠).
+pub(crate) fn rows_etag(rows: &[InventoryRow]) -> String {
+    let mut h = DefaultHasher::new();
+    rows.hash(&mut h);
+    format!("v1-{:016x}", h.finish())
+}
+
+/// JSON 바이트 수만 세는 쓰개
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 앞에서부터 `max_rows`줄·`max_bytes`(줄 JSON과 쉼표) 안에 드는 줄만 남긴다. 잘랐으면 참.
+fn cap_rows(rows: &mut Vec<InventoryRow>, max_rows: usize, max_bytes: usize) -> bool {
+    let mut bytes = 0usize;
+    let mut keep = 0usize;
+    for row in rows.iter().take(max_rows) {
+        let mut n = ByteCount(1);
+        if serde_json::to_writer(&mut n, row).is_err() || bytes + n.0 > max_bytes {
+            break;
+        }
+        bytes += n.0;
+        keep += 1;
+    }
+    let truncated = keep < rows.len();
+    rows.truncate(keep);
+    truncated
+}
+
+/// `GET /fleet/inventory`의 답(상한 [`INVENTORY_MAX_ROWS`]줄·[`INVENTORY_MAX_BYTES`])
+pub(crate) fn fleet_inventory(snap: &Snapshot, index: &EffectiveIndex) -> FleetInventory {
+    let mut rows = fleet_rows(snap, index);
+    let etag = rows_etag(&rows);
+    let truncated = cap_rows(&mut rows, INVENTORY_MAX_ROWS, INVENTORY_MAX_BYTES);
+    FleetInventory {
+        etag,
+        rows,
+        truncated,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -1098,6 +1317,7 @@ mod tests {
     use orbivisor_types::auth::Role;
     use orbivisor_types::authz::{GrantSpec, GrantTarget, GroupSpec, PrincipalRef, RoleRef};
     use orbivisor_types::authz_eval::{AuthzSnapshot, FolderNode, UserEntry};
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -1144,6 +1364,7 @@ mod tests {
                 memory_mib: Some(2048),
                 ..InventorySummary::default()
             },
+            fleet: FleetBits::default(),
         }
     }
 
@@ -1361,6 +1582,244 @@ mod tests {
         assert!(
             search_time < Duration::from_millis(50),
             "search {search_time:?}"
+        );
+    }
+
+    // ---- fleet 인벤토리(계획 90-1) ----
+
+    fn raw(kind_id: u128, name: &str, revision: u64, spec: Value, status: Value) -> RawResource {
+        Resource {
+            id: id(kind_id),
+            name: name.into(),
+            revision,
+            labels: [("env".to_string(), "prod".to_string())].into(),
+            spec,
+            status,
+        }
+    }
+
+    fn put(snap: &mut Snapshot, kind: Kind, resource: RawResource) {
+        snap.apply(WatchEvent::Put { kind, resource });
+    }
+
+    /// 종류 넷(노드·네트워크·풀·VM)이 저장된 리소스에서 줄로: 노드 이름·IP·MAC·상태, 차례(노드·네트워크·풀·VM)
+    fn fleet_world() -> Snapshot {
+        let mut snap = Snapshot::default();
+        put(
+            &mut snap,
+            Kind::Node,
+            raw(
+                1,
+                "n1",
+                1,
+                json!({ "address": "10.0.0.1:8006", "maintenance": false, "witness": false }),
+                json!({ "online": true, "cpus": 8, "memory_mib": 16384 }),
+            ),
+        );
+        put(
+            &mut snap,
+            Kind::Network,
+            raw(2, "lan", 2, json!({ "bridge": "vmbr0" }), json!({})),
+        );
+        put(
+            &mut snap,
+            Kind::StoragePool,
+            raw(
+                3,
+                "local",
+                3,
+                json!({ "backend": { "kind": "dir", "path": "/var/lib/x" } }),
+                json!({ "total_bytes": 100, "available_bytes": 40 }),
+            ),
+        );
+        put(
+            &mut snap,
+            Kind::Vm,
+            raw(
+                4,
+                "web",
+                4,
+                json!({ "cpu": { "cores": 2 }, "memory_mib": 1024, "machine": "virt", "disks": [],
+                        "nics": [{ "network": "lan", "model": "virtio", "mac": "52:54:00:00:00:01",
+                                   "ips": ["10.1.0.5"] }] }),
+                json!({ "phase": "running", "node": id(1) }),
+            ),
+        );
+        snap
+    }
+
+    fn admin_index() -> EffectiveIndex {
+        let auth = AuthzSnapshot {
+            users: [(
+                id(9),
+                UserEntry {
+                    role: Role::Admin,
+                    realm: None,
+                    external_groups: vec![],
+                },
+            )]
+            .into(),
+            ..AuthzSnapshot::default()
+        };
+        EffectiveIndex::build(&auth, id(9), None, 1)
+    }
+
+    #[test]
+    fn fleet_rows_from_the_table() {
+        let snap = fleet_world();
+        let rows = fleet_rows(&snap, &admin_index());
+        let kinds: Vec<InventoryKind> = rows.iter().map(|r| r.k).collect();
+        assert_eq!(
+            kinds,
+            [
+                InventoryKind::Node,
+                InventoryKind::Network,
+                InventoryKind::Pool,
+                InventoryKind::Vm
+            ]
+        );
+        let node = &rows[0];
+        assert_eq!(
+            (
+                node.state.as_str(),
+                node.ips.clone(),
+                node.vcpus,
+                node.mem_mib
+            ),
+            ("online", vec!["10.0.0.1".to_string()], Some(8), Some(16384))
+        );
+        assert_eq!(rows[1].network_kind.as_deref(), Some("bridge"));
+        assert_eq!(
+            (rows[2].pool_kind.as_deref(), rows[2].state.as_str()),
+            (Some("dir"), "ok")
+        );
+        let vm = &rows[3];
+        assert_eq!(vm.state, "running");
+        assert_eq!(vm.node.as_deref(), Some("n1"));
+        assert_eq!(vm.ips, ["10.1.0.5"]);
+        assert_eq!(vm.macs, ["52:54:00:00:00:01"]);
+        assert_eq!((vm.vcpus, vm.mem_mib), (Some(2), Some(1024)));
+        assert_eq!(vm.labels["env"], "prod");
+        assert_eq!(vm.folder_path, None);
+        assert_eq!(vm.moving, None);
+        // 볼 수 없으면 VM·네트워크·풀은 빠지고 노드만 남는다(노드는 경로표의 루트 `cluster.read`로 본다).
+        let nobody = EffectiveIndex::build(&AuthzSnapshot::default(), id(10), None, 1);
+        let seen: Vec<InventoryKind> = fleet_rows(&snap, &nobody).iter().map(|r| r.k).collect();
+        assert_eq!(seen, [InventoryKind::Node]);
+    }
+
+    /// 판은 줄에 드는 것이 바뀔 때만 바뀐다: 관계없는 종류(Task)·줄에 들지 않는 칸(VM 오류 글)은 그대로, VM 단계·노드
+    /// 온라인은 바뀜.
+    #[test]
+    fn fleet_etag_follows_rows_only() {
+        let admin = admin_index();
+        let mut snap = fleet_world();
+        let etag = |s: &Snapshot| rows_etag(&fleet_rows(s, &admin));
+        let first = etag(&snap);
+        assert_eq!(first, etag(&fleet_world()), "same rows, same etag");
+        put(
+            &mut snap,
+            Kind::Task,
+            raw(50, "t", 10, json!({ "op": "x" }), json!({})),
+        );
+        let vm_spec = json!({ "cpu": { "cores": 2 }, "memory_mib": 1024, "machine": "virt", "disks": [],
+                              "nics": [{ "network": "lan", "model": "virtio", "mac": "52:54:00:00:00:01",
+                                         "ips": ["10.1.0.5"] }] });
+        put(
+            &mut snap,
+            Kind::Vm,
+            raw(
+                4,
+                "web",
+                11,
+                vm_spec.clone(),
+                json!({ "phase": "running", "node": id(1), "last_error": "old" }),
+            ),
+        );
+        assert_eq!(etag(&snap), first);
+        put(
+            &mut snap,
+            Kind::Vm,
+            raw(
+                4,
+                "web",
+                12,
+                vm_spec,
+                json!({ "phase": "stopped", "node": id(1) }),
+            ),
+        );
+        let stopped = etag(&snap);
+        assert_ne!(stopped, first);
+        put(
+            &mut snap,
+            Kind::Node,
+            raw(
+                1,
+                "n1",
+                13,
+                json!({ "address": "10.0.0.1:8006", "maintenance": false, "witness": false }),
+                json!({ "online": false, "cpus": 8, "memory_mib": 16384 }),
+            ),
+        );
+        assert_ne!(etag(&snap), stopped);
+    }
+
+    /// 상한: 줄 수나 바이트를 넘으면 앞쪽만 남고 `truncated`
+    #[test]
+    fn fleet_rows_are_capped() {
+        let (snap, ..) = world([1, 1, 1, 1, 1, 1], 50, 0);
+        let rows = fleet_rows(&snap, &admin_index());
+        assert_eq!(rows.len(), 50);
+        let mut by_rows = rows.clone();
+        assert!(cap_rows(&mut by_rows, 10, usize::MAX));
+        assert_eq!(by_rows, rows[..10]);
+        let one = serde_json::to_vec(&rows[0]).unwrap().len() + 1;
+        let mut by_bytes = rows.clone();
+        assert!(cap_rows(&mut by_bytes, usize::MAX, one * 3 + one / 2));
+        assert_eq!(by_bytes.len(), 3);
+        let mut all = rows.clone();
+        assert!(!cap_rows(&mut all, INVENTORY_MAX_ROWS, INVENTORY_MAX_BYTES));
+        assert_eq!(all.len(), 50);
+    }
+
+    /// 설계 §5.5: VM 5,000대(+ 노드 64)에서 인벤토리 답(줄 + 판 + 상한)과 요약의 판 셈이 요청당 20 ms 안(릴리스·디버그
+    /// 모두 — 디버그는 넉넉히 다섯 배).
+    #[test]
+    fn fleet_inventory_is_cheap_at_5000_vms() {
+        let (mut snap, ..) = world([10, 20, 40, 40, 40, 40], 5_000, 0);
+        for n in 0..64u128 {
+            snap.nodes.insert(
+                id(9_000_000 + n),
+                Arc::new(NodeEntry {
+                    id: id(9_000_000 + n),
+                    name: format!("node-{n:02}"),
+                    labels: BTreeMap::new(),
+                    online: true,
+                    maintenance: false,
+                    host: Some(format!("10.0.0.{n}")),
+                    cpus: 64,
+                    memory_mib: 512 * 1024,
+                }),
+            );
+        }
+        let admin = admin_index();
+        let inventory = best(5, || {
+            let inv = fleet_inventory(&snap, &admin);
+            assert_eq!(inv.rows.len(), 5_064);
+            assert!(!inv.truncated);
+        });
+        let summary_etag = best(5, || {
+            rows_etag(&fleet_rows(&snap, &admin));
+        });
+        let limit = if cfg!(debug_assertions) { 100 } else { 20 };
+        println!("fleet inventory {inventory:?}, summary etag {summary_etag:?}");
+        assert!(
+            inventory < Duration::from_millis(limit),
+            "inventory {inventory:?}"
+        );
+        assert!(
+            summary_etag < Duration::from_millis(limit),
+            "etag {summary_etag:?}"
         );
     }
 }

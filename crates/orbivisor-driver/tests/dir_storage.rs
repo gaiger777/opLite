@@ -1396,6 +1396,99 @@ async fn qemu_nbd_target_writes_zeroes_and_flushes_a_volume_thin() {
     assert!(matches!(e, DriverError::InvalidSpec(_)), "{e}");
 }
 
+/// 꺼진 채 클러스터 사이 옮기기의 디스크 길(계획 90-8): 대상은 새 볼륨을 쓰기 `qemu-nbd`로 유닉스 소켓에 내보내고, 원본은
+/// `qemu-img convert -n --target-is-zero`로 그 소켓에 쓴다(`write_to_nbd`). 내용이 같고(`qemu-img compare`), 0인 곳은 쓰지
+/// 않아 대상 qcow2가 씬으로 남는다(`qemu-img map` — 데이터 2 MiB만). 원본 qcow2 → 대상 qcow2·raw.
+#[tokio::test]
+async fn a_volume_is_converted_into_a_qemu_nbd_target() {
+    let tmp = tempfile::Builder::new()
+        .prefix("opl")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let pool = pool(tmp.path());
+    let storage = DirStorage::new("qemu-img", MNT);
+    let src_id = Uuid::now_v7();
+    let src_path = storage
+        .create_volume(&pool, src_id, 32 * MIB, ImageFormat::Qcow2)
+        .await
+        .unwrap();
+    assert!(qemu_io(&src_path, "write -P 0x5a 1M 1M"));
+    assert!(qemu_io(&src_path, "write -P 0xa5 20M 1M"));
+    let src = storage
+        .volume_source(&pool, src_id, ImageFormat::Qcow2, None)
+        .await
+        .unwrap();
+    for format in [ImageFormat::Qcow2, ImageFormat::Raw] {
+        let f = if format == ImageFormat::Qcow2 {
+            "qcow2"
+        } else {
+            "raw"
+        };
+        let id = Uuid::now_v7();
+        let path = storage
+            .create_volume(&pool, id, 32 * MIB, format)
+            .await
+            .unwrap();
+        let dst = storage
+            .volume_source(&pool, id, format, None)
+            .await
+            .unwrap();
+        let sock = tmp.path().join(format!("nbd-{f}.sock"));
+        let target = storage
+            .open_target(Path::new("qemu-nbd"), &dst, &sock)
+            .await
+            .unwrap();
+        storage
+            .write_to_nbd(
+                Path::new("qemu-img"),
+                &src,
+                &target.socket,
+                &target.export,
+                true,
+            )
+            .await
+            .unwrap();
+        target.close().await;
+        qemu_img(&[
+            "compare",
+            "-f",
+            "qcow2",
+            "-F",
+            f,
+            src_path.to_str().unwrap(),
+            path.to_str().unwrap(),
+        ]);
+        if format == ImageFormat::Qcow2 {
+            qemu_img(&["check", path.to_str().unwrap()]);
+            let out = std::process::Command::new("qemu-img")
+                .args(["map", "--output=json", "-f", f, path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            let map: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let allocated: u64 = map
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["data"] == true)
+                .map(|e| e["length"].as_u64().unwrap())
+                .sum();
+            assert_eq!(allocated, 2 * MIB, "{map}");
+        }
+    }
+    // 듣지 않는 소켓: qemu-img가 실패하고 그 까닭을 돌려준다.
+    let e = storage
+        .write_to_nbd(
+            Path::new("qemu-img"),
+            &src,
+            &tmp.path().join("none.sock"),
+            "",
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(e, DriverError::ToolFailed { .. }), "{e}");
+}
+
 #[tokio::test]
 async fn qemu_nbd_exports_a_volume_and_its_snapshot() {
     use orbivisor_store::nbd::{BASE_ALLOCATION, NbdClient, STATE_ZERO};

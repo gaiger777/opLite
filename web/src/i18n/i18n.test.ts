@@ -48,6 +48,8 @@ import kubernetesEn from "@/kubernetes/i18n/en.json";
 import kubernetesKo from "@/kubernetes/i18n/ko.json";
 import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
+import fleetEn from "@/fleet/i18n/en.json";
+import fleetKo from "@/fleet/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 
@@ -107,6 +109,8 @@ it("has the same keys in every language", () => {
     [kubernetesEn, kubernetesKo, "kubernetes"],
     // 흐름 관측 → 보안 그룹 제안(계획 89 — `flows/strings.ts`)
     [flowsEn, flowsKo, "flows"],
+    // 전체 클러스터(계획 90-4 — `fleet/strings.ts`)
+    [fleetEn, fleetKo, "fleet"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
   ] as const) {

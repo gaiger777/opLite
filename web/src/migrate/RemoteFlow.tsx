@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
+import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -16,10 +17,23 @@ import type { FlowProps } from "@/migrate/flow";
 import { StepForm } from "@/migrate/WizardSteps";
 import { remoteVms, useRemotes } from "@/remotes/remotes";
 import { validName } from "@/vms/form";
+import { fleetReady } from "@/vms/migrate";
+
+// 같은 id로 옮기기(계획 90-9)는 VM 옮기기 대화상자의 "다른 클러스터" 쪽을 그대로 연다.
+const VmMigrateDialog = lazy(() =>
+  import("@/vms/VmMigrateDialog").then((m) => ({ default: m.VmMigrateDialog })),
+);
 
 /** 다른 Orbivisor 원본의 단계(원본 표 `orbivisor`: 원본 · 연결 · VM 고르기 · 대상 맞추기 · 확인) */
 type Step = "connect" | "vms" | "target" | "confirm";
 const STEPS: readonly Step[] = ["connect", "vms", "target", "confirm"];
+
+/**
+ * 옮기는 방법(설계 §7.6): 라이브·꺼서(같은 id — 이 클러스터의 VM을 그 원격으로, 옮기기 대화상자) · DR 계획(여러 VM·차례·IP
+ * 바꾸기 — 원격의 VM을 이쪽으로, 아래 단계). 같은 id로 옮기기는 이 클러스터의 `fleet-migrate`와 `vm.fleet_move`가 있을 때만 보인다.
+ */
+type How = "live" | "cold" | "dr";
+const HOWS: readonly How[] = ["live", "cold", "dr"];
 
 /**
  * 다른 Orbivisor 클러스터 원본(계획 76 원격·복제·DR 재사용): ① 연결한 원격 고르기 ② 그 원격의 VM 고르기(프록시로 읽음)
@@ -32,6 +46,12 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
   const queryClient = useQueryClient();
   const remotes = useRemotes();
   const pools = useList("storage-pool");
+  const nodes = useList("node");
+  const localVms = useList("vm");
+  const fleet = usePermissions().anywhere("vm.fleet_move") && fleetReady(nodes.data);
+  const [how, setHow] = useState<How>("dr");
+  const same = fleet && how !== "dr";
+  const [moving, setMoving] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("connect");
   const [remote, setRemote] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -43,7 +63,7 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
   const vms = useQuery({
     queryKey: ["remote-vms", remote],
     queryFn: ({ signal }) => remoteVms(remote, signal),
-    enabled: remote !== "" && step !== "connect",
+    enabled: remote !== "" && step !== "connect" && !same,
   });
 
   async function submit() {
@@ -52,7 +72,7 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
       found.remote = "migrations.remote.errors.remote";
     }
     if (step === "vms" && selected.length === 0) {
-      found.vms = "migrations.remote.errors.vms";
+      found.vms = same ? "migrations.remote.errors.vm" : "migrations.remote.errors.vms";
     }
     if (step === "target") {
       if (!validName(name)) {
@@ -64,6 +84,11 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
     }
     setErrors(found);
     if (Object.keys(found).length > 0) {
+      return false;
+    }
+    if (step === "vms" && same) {
+      // 같은 id로 옮기기: 고른 VM의 옮기기 대화상자(다른 클러스터 쪽)를 연다
+      setMoving(selected[0]!);
       return false;
     }
     if (step === "connect" && name === "") {
@@ -100,29 +125,67 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
 
   const toggle = (vm: string, on: boolean) =>
     setSelected((s) => (on ? [...s, vm] : s.filter((x) => x !== vm)));
+  // 같은 id로 옮길 이 클러스터의 VM: 라이브는 실행 중인 것만, 템플릿은 빼고
+  const sendable = (localVms.data ?? [])
+    .filter((v) => v.spec.template !== true)
+    .filter((v) => how !== "live" || v.status.phase === "running")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const movingVm = localVms.data?.find((v) => v.name === moving);
 
   return (
     <StepForm
       title={t(`migrations.remote.${step}.title`)}
       description={t(`migrations.remote.${step}.description`)}
       submitLabel={
-        step === "confirm"
-          ? t("migrations.remote.create")
-          : t("migrations.wizard.nextTo", {
-              step: t(
-                `migrations.step.${step === "connect" ? "vms" : step === "vms" ? "target" : "confirm"}`,
-              ),
-            })
+        same && step === "vms"
+          ? t("migrations.remote.how.open")
+          : step === "confirm"
+            ? t("migrations.remote.create")
+            : t("migrations.wizard.nextTo", {
+                step: t(
+                  `migrations.step.${step === "connect" ? "vms" : step === "vms" ? "target" : "confirm"}`,
+                ),
+              })
       }
       onBack={back}
       onClose={() => {}}
       onSubmit={submit}
     >
+      {step === "connect" && fleet && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">{t("migrations.remote.how.label")}</legend>
+          <div className="grid gap-2 md:grid-cols-3">
+            {HOWS.map((h) => (
+              <label
+                key={h}
+                className="flex items-start gap-3 rounded-lg border bg-card p-3 text-sm has-[:checked]:border-brand"
+              >
+                <input
+                  type="radio"
+                  name="migrate-how"
+                  className="mt-1"
+                  checked={how === h}
+                  onChange={() => {
+                    setHow(h);
+                    setSelected([]);
+                  }}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="font-medium">{t(`migrations.remote.how.${h}`)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(`migrations.remote.how.${h}Hint`)}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {step === "connect" &&
         (remotes.isSuccess && remotes.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {t("migrations.remote.none")}{" "}
-            <Link to="/remotes/-manage" className="underline underline-offset-4">
+            <Link to="/fleet/connections" className="underline underline-offset-4">
               {t("nav.remotes")}
             </Link>
           </p>
@@ -163,7 +226,62 @@ export function RemoteFlow({ onBack, onStep }: FlowProps) {
             )}
           </fieldset>
         ))}
-      {step === "vms" && (
+      {step === "vms" && same && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">
+            {t("migrations.remote.how.pick", { remote })}
+          </legend>
+          <p className="text-sm text-muted-foreground">
+            {t("migrations.remote.how.direction", { remote })}{" "}
+            <Link to="/fleet/moves" className="underline underline-offset-4">
+              {t("migrations.remote.how.moves")}
+            </Link>
+          </p>
+          {!localVms.data ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("migrations.remote.loading")}
+            </p>
+          ) : sendable.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("migrations.remote.how.noVms")}</p>
+          ) : (
+            <ul className="flex flex-col divide-y rounded-lg border bg-card">
+              {sendable.map((vm) => (
+                <li key={vm.id}>
+                  <label className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <input
+                      type="radio"
+                      name="migrate-send"
+                      checked={selected[0] === vm.name}
+                      onChange={() => setSelected([vm.name])}
+                    />
+                    <span className="min-w-0 flex-1 truncate font-medium">{vm.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(`vms.phase.${vm.status.phase}`, { defaultValue: vm.status.phase })}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          {errors.vms && (
+            <p role="alert" className="text-xs text-destructive">
+              {t(errors.vms)}
+            </p>
+          )}
+          {movingVm && (
+            <Suspense fallback={null}>
+              <VmMigrateDialog
+                vm={movingVm}
+                initialWhere="remote"
+                initialRemote={remote}
+                initialMode={how === "live" ? "live" : "cold"}
+                onClose={() => setMoving(null)}
+              />
+            </Suspense>
+          )}
+        </fieldset>
+      )}
+      {step === "vms" && !same && (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-sm font-medium">
             {t("migrations.remote.vmsOf", { remote })}

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 
+import { useApiScope } from "@/api/client";
 import { useList } from "@/api/live";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
@@ -16,6 +17,7 @@ export function ConsolePage() {
   const perms = usePermissions();
   const vms = useList("vm");
   const vm = useVmByName(name);
+  const remote = useApiScope();
   // 콘솔은 그 VM의 콘솔 권한이 있어야 연다(서버도 막는다).
   if (vm ? !perms.has("vm.console", objectTarget("vm", vm)) : !perms.anywhere("vm.console")) {
     return (
@@ -57,7 +59,7 @@ export function ConsolePage() {
           </p>
         }
       >
-        <VmConsole vm={vm} />
+        <VmConsole vm={vm} remote={remote} />
       </Suspense>
     </div>
   );

@@ -1,6 +1,6 @@
 // 계획 89-7 끝점(돌려 보기·적용·집행)의 호출 — 생성 타입(`schema.d.ts`)과 같은 `api` 클라이언트(401 처리 미들웨어).
 // 제안 돌려 보기·적용·집행은 기능 `flow-suggestions`, 손 고침 돌려 보기는 `flow-observe`가 덮는다(그 기능을 아는 서버면 끝점이 있다).
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Task } from "@/api/types";
 import type { Evidence, FlowSuggestion } from "@/flows/model";
@@ -17,14 +17,19 @@ export type SecurityGroupSimulateRequest = Schemas["SecurityGroupSimulateRequest
 export function simulateSuggestion(
   key: string,
   body: SuggestionSimulateRequest = {},
+  client: ApiClient = api,
 ): Promise<FlowSimulation> {
-  return call(api.POST("/flow-suggestions/{key}/simulate", { params: { path: { key } }, body }));
+  return call(client.POST("/flow-suggestions/{key}/simulate", { params: { path: { key } }, body }));
 }
 
 /** `POST /flow-suggestions/{key}/apply` → 202 Task `flow-suggestion-apply`(제안은 곧바로 `applying`, 중간 실패는 서버가 되돌림) */
-export async function applySuggestion(s: FlowSuggestion, body: ApplyRequest): Promise<Task> {
+export async function applySuggestion(
+  s: FlowSuggestion,
+  body: ApplyRequest,
+  client: ApiClient = api,
+): Promise<Task> {
   return (await call(
-    api.POST("/flow-suggestions/{key}/apply", {
+    client.POST("/flow-suggestions/{key}/apply", {
       params: { path: { key: s.id }, header: { "If-Match": s.revision } },
       body,
     }),
@@ -32,15 +37,21 @@ export async function applySuggestion(s: FlowSuggestion, body: ApplyRequest): Pr
 }
 
 /** `POST /flow-suggestions/{key}/enforce` → 200 바뀐 제안(`applied`만 — 그 밖 409 `suggestion_not_applied`) */
-export async function enforceSuggestion(key: string): Promise<FlowSuggestion> {
+export async function enforceSuggestion(
+  key: string,
+  client: ApiClient = api,
+): Promise<FlowSuggestion> {
   return (await call(
-    api.POST("/flow-suggestions/{key}/enforce", { params: { path: { key } } }),
+    client.POST("/flow-suggestions/{key}/enforce", { params: { path: { key } } }),
   )) as FlowSuggestion;
 }
 
 /** `POST /security-groups/-simulate` — 그룹 화면의 "저장 전 돌려 보기"(그룹은 이름으로 — 있으면 바꾸고 없으면 새로) */
-export function simulateGroups(body: SecurityGroupSimulateRequest): Promise<FlowSimulation> {
-  return call(api.POST("/security-groups/-simulate", { body }));
+export function simulateGroups(
+  body: SecurityGroupSimulateRequest,
+  client: ApiClient = api,
+): Promise<FlowSimulation> {
+  return call(client.POST("/security-groups/-simulate", { body }));
 }
 
 /** 막힐 연결 수(모든 그룹) */

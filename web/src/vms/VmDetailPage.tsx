@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
+import { useApiScope } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { LiveRestoreStrip } from "@/backups/LiveRestoreStrip";
@@ -23,7 +24,14 @@ import { HardwareTab } from "@/vms/detail/HardwareTab";
 import { HistoryTab } from "@/vms/detail/HistoryTab";
 import { OverviewTab } from "@/vms/detail/OverviewTab";
 import { Replication } from "@/vms/detail/Replication";
-import { BACKUPS_HASH, legacyTarget, RAW_PARAM, tabOf, VM_TABS } from "@/vms/detail/tabs";
+import {
+  BACKUPS_HASH,
+  legacyTarget,
+  RAW_PARAM,
+  REMOTE_VM_TABS,
+  tabOf,
+  VM_TABS,
+} from "@/vms/detail/tabs";
 import { VmHeader } from "@/vms/detail/VmHeader";
 import { VmGuestCard, VmGuestTab } from "@/vms/VmGuest";
 import { VmMetrics } from "@/vms/VmMetrics";
@@ -51,7 +59,10 @@ export function VmDetailPage() {
   const [params, setParams] = useSearchParams();
   const { search } = useLocation();
   const moved = legacyTarget(name, search);
-  const tab = tabOf(params);
+  // 원격 들어가기(계획 90-4)에서는 권한 탭이 없다(원격의 grant — 원격 웹으로)
+  const tabs =
+    useApiScope() === null ? VM_TABS : VM_TABS.filter((id) => REMOTE_VM_TABS.includes(id));
+  const tab = tabs.find((id) => id === tabOf(params)) ?? "overview";
   const set = (key: string, value: string | null) =>
     // 다른 쿼리 값은 그대로 둔다.
     setParams(
@@ -90,7 +101,7 @@ export function VmDetailPage() {
       <Tabs value={tab} onValueChange={(value) => set("tab", value)}>
         {/* 휴대폰에서는 앞의 탭 5개까지 + "더 보기"(탭 줄을 옆으로 밀지 않는다 — 계획 85-8) */}
         <DetailTabsList
-          tabs={VM_TABS.map((id) => ({ id, label: t(`vms.tab.${id}`) }))}
+          tabs={tabs.map((id) => ({ id, label: t(`vms.tab.${id}`) }))}
           value={tab}
           onSelect={(value) => set("tab", value)}
           triggerClassName="flex-none px-2.5"

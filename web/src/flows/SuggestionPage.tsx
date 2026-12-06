@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
+import { useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
@@ -104,6 +105,7 @@ export function SuggestionPage() {
 function Detail({ s }: { s: FlowSuggestion }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const client = useApi();
   const perms = usePermissions();
   const writes = useSuggestionWrites();
   const scopeText = useScopeText();
@@ -157,7 +159,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
     setSimulation("running");
     setSimError(null);
     try {
-      setSimulation(await simulateSuggestion(s.id));
+      setSimulation(await simulateSuggestion(s.id, undefined, client));
     } catch (err) {
       setSimulation(null);
       setSimError(errorMessage(t, err));
@@ -934,6 +936,7 @@ function NewGroupDialog({
  */
 function ApplyDialog({ s, onClose }: { s: FlowSuggestion; onClose(): void }) {
   const { t } = useTranslation();
+  const client = useApi();
   const writes = useSuggestionWrites();
   const groups = s.status.groups ?? [];
   const [mode, setMode] = useState<"audit" | "enforce">("audit");
@@ -960,13 +963,17 @@ function ApplyDialog({ s, onClose }: { s: FlowSuggestion; onClose(): void }) {
         if (Object.keys(found).length > 0) {
           return false;
         }
-        const task: Task = await applySuggestion(s, {
-          mode,
-          monitor_days: n,
-          ...(picked.size < groups.length && {
-            groups: groups.filter((g) => picked.has(g.name)).map((g) => g.name),
-          }),
-        });
+        const task: Task = await applySuggestion(
+          s,
+          {
+            mode,
+            monitor_days: n,
+            ...(picked.size < groups.length && {
+              groups: groups.filter((g) => picked.has(g.name)).map((g) => g.name),
+            }),
+          },
+          client,
+        );
         // 진행·결과(경고 글 포함)는 Task 알림이, 상태(`applying` → `applied`/`enforced`)는 이 화면이 보인다
         trackTask(task, t("tasks.op.flow-suggestion-apply", { target: s.name }));
         await writes.refresh();
@@ -1053,6 +1060,7 @@ function EnforceDialog({
   onOpenChange(open: boolean): void;
 }) {
   const { t } = useTranslation();
+  const client = useApi();
   const writes = useSuggestionWrites();
   const { known, total } = useWouldDeny(s);
   // 막힐 뻔한 것이 있거나 아직 모르면 이름을 입력해야 진행한다
@@ -1068,7 +1076,7 @@ function EnforceDialog({
       confirmLabel={t("flows.enforce.submit")}
       typeToConfirm={risky ? s.name : undefined}
       onConfirm={async () => {
-        await enforceSuggestion(s.id);
+        await enforceSuggestion(s.id, client);
         await writes.refresh();
         toast.success(t("flows.enforce.done", { name: s.name }));
       }}

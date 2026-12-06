@@ -611,6 +611,8 @@ async fn advance(
         let queue: Vec<Uuid> = vms
             .iter()
             .filter(|vm| job.spec.vms.matches(vm))
+            // 계획 90: 다른 클러스터와 주고받는 중인 VM은 이 회차에서 뺀다.
+            .filter(|vm| !vm.status.fleet_held())
             .map(|vm| vm.id)
             .collect();
         // 이름으로 골랐는데 그 VM이 없으면 오류로 남긴다.

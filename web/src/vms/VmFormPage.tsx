@@ -12,6 +12,7 @@ import {
 } from "react-router";
 
 import { useList } from "@/api/live";
+import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ListPending } from "@/components/ListPending";
@@ -59,6 +60,7 @@ function firstInvalid(section: HTMLElement): HTMLElement | null {
 function VmForm({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const client = useApi();
   // 하드웨어 탭의 서랍에서 "편집 화면에서 이어서 고치기"로 왔으면 그 서랍의 값을 이어 받는다(이 VM의 것일 때만).
   const carried = useLocation().state as CarriedEdit | null;
   const form = useVmEdit(vm, carried?.vm === vm.id ? () => carried.values : undefined);
@@ -135,7 +137,7 @@ function VmForm({ vm }: { vm: Vm }) {
       const task = await form.send();
       // 실행 중인 VM의 하드웨어를 바꾸는 Task를 알림으로 지켜본다.
       if (task) {
-        void trackHotplug(task, t("tasks.op.vm-hotplug", { target: vm.name }));
+        void trackHotplug(task, t("tasks.op.vm-hotplug", { target: vm.name }), client);
       }
       if (!signal.aborted) {
         void navigate(`/vms/${encodeURIComponent(vm.name)}`);

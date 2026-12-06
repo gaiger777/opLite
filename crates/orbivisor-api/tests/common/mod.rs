@@ -8,10 +8,12 @@ pub mod collector;
 pub mod esxi;
 pub mod fake_apt;
 pub mod file_restore;
+pub mod fleet_sim;
 pub mod flows;
 pub mod idp;
 pub mod ldap;
 pub mod promtext;
+pub mod tunnel;
 pub mod ustar;
 
 use std::collections::BTreeMap;
@@ -704,6 +706,30 @@ pub fn vm_request(name: &str) -> Value {
     })
 }
 
+/// 라이브 예약 본문에 원본 QEMU의 하드웨어 기록을 싣는다(계획 90-7): MAC이 없는 NIC에는 VM id로 정한 MAC을 주고
+/// (도는 VM은 MAC이 정해져 있다) `vm.spec`으로 켠 모양을 `hardware`로 둔다.
+#[allow(dead_code)]
+pub fn add_running_hardware(body: &mut Value) {
+    let id: Uuid = serde_json::from_value(body["vm"]["id"].clone()).unwrap();
+    let b = id.as_bytes();
+    let spec = &mut body["vm"]["spec"];
+    for (n, nic) in spec["nics"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if nic.get("mac").is_none() {
+            nic["mac"] = json!(format!("52:54:00:{:02x}:{:02x}:{:02x}", b[14], b[15], n));
+        }
+    }
+    let s: orbivisor_types::vm::VmSpec = serde_json::from_value(spec.clone()).unwrap();
+    body["hardware"] = json!({
+        "cpu": s.cpu, "memory_mib": s.memory_mib, "firmware": s.firmware, "machine": s.machine,
+        "disks": s.disks, "nics": s.nics,
+    });
+}
+
 /// `FakeStorage::copy_sources`의 (대상, 원본, 태그, 잠금 무시)
 pub type CopySource = (Uuid, Uuid, Option<String>, bool);
 
@@ -771,6 +797,10 @@ pub struct FakeStorage {
     contents: std::sync::Mutex<std::collections::HashMap<Uuid, Arc<std::sync::Mutex<Vec<u8>>>>>,
     /// `open_target`으로 연 수(볼륨마다)
     opened_targets: std::sync::Mutex<std::collections::HashMap<Uuid, usize>>,
+    /// `write_to_nbd`로 보낸 볼륨(차례대로 — 계획 90-8 꺼진 채 옮기기의 원본)
+    nbd_writes: std::sync::Mutex<Vec<Uuid>>,
+    /// 남은 횟수만큼 `write_to_nbd`가 반쯤 쓰고 실패한다.
+    failing_nbd_writes: std::sync::Mutex<usize>,
 }
 
 impl FakeStorage {
@@ -963,6 +993,26 @@ impl FakeStorage {
         let all = self.contents.lock().unwrap();
         let mut d = all.get(&id).expect("volume was written").lock().unwrap();
         d[offset..offset + data.len()].copy_from_slice(data);
+    }
+
+    /// 볼륨 `id`의 내용을 정한다(꺼진 채 옮기기의 원본 — `write_to_nbd`가 보낸다). 크기도 그 길이로.
+    pub fn seed(&self, id: Uuid, data: Vec<u8>) {
+        self.set_size(id, data.len() as u64);
+        self.files.lock().unwrap().insert(id);
+        self.contents
+            .lock()
+            .unwrap()
+            .insert(id, Arc::new(std::sync::Mutex::new(data)));
+    }
+
+    /// `write_to_nbd`로 보낸 볼륨(차례대로)
+    pub fn nbd_writes(&self) -> Vec<Uuid> {
+        self.nbd_writes.lock().unwrap().clone()
+    }
+
+    /// 다음 `n`번의 `write_to_nbd`가 앞 절반만 쓰고 실패한다.
+    pub fn fail_nbd_writes(&self, n: usize) {
+        *self.failing_nbd_writes.lock().unwrap() = n;
     }
 
     /// 볼륨 `id`를 `open_target`으로 연 수
@@ -1305,6 +1355,61 @@ impl Storage for FakeStorage {
             Box::new(stop),
         ))
     }
+    /// 원본 볼륨의 메모리 내용(없으면 0)을 같은 프로세스 NBD 클라이언트로 `socket`에 쓴다(`qemu-img convert` 없이 —
+    /// 계획 90-8). `target_is_zero`면 0인 1 MiB 조각은 건너뛴다. 끝에 `FLUSH`.
+    async fn write_to_nbd(
+        &self,
+        _: &Path,
+        src: &VolumeSource,
+        socket: &Path,
+        export: &str,
+        target_is_zero: bool,
+    ) -> Result<(), DriverError> {
+        let id: Uuid = src
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| DriverError::InvalidSpec("not a fake volume".into()))?;
+        self.nbd_writes.lock().unwrap().push(id);
+        let mut data = self
+            .contents
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|d| d.lock().unwrap().clone())
+            .unwrap_or_default();
+        data.resize(src.size_bytes as usize, 0);
+        let failing = {
+            let mut left = self.failing_nbd_writes.lock().unwrap();
+            let f = *left > 0;
+            *left = left.saturating_sub(1);
+            f
+        };
+        let fail = |e: orbivisor_store::nbd::NbdError| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: e.to_string(),
+        };
+        let mut c = orbivisor_store::nbd::NbdClient::connect(socket, export, &[])
+            .await
+            .map_err(fail)?;
+        let end = if failing { data.len() / 2 } else { data.len() };
+        for (i, chunk) in data[..end].chunks(1 << 20).enumerate() {
+            if target_is_zero && chunk.iter().all(|b| *b == 0) {
+                continue;
+            }
+            c.write((i << 20) as u64, chunk).await.map_err(fail)?;
+        }
+        if failing {
+            return Err(DriverError::ToolFailed {
+                tool: "qemu-img",
+                stderr: "Connection reset by peer".into(),
+            });
+        }
+        c.flush().await.map_err(fail)?;
+        c.disconnect().await.map_err(fail)?;
+        Ok(())
+    }
     /// `dest`에 [`FakeStorage::vmdk_bytes`]를 쓴다(`export_vmdk`로 적는다). 실패를 주입했으면 반쯤 쓰고 실패한다.
     async fn export_vmdk(&self, src: &VolumeSource, dest: &Path, _: u8) -> Result<(), DriverError> {
         let id: Uuid = src
@@ -1438,4 +1543,39 @@ impl Storage for FakeStorage {
         self.record("flatten", id).await;
         Ok(())
     }
+}
+
+/// 받는 쪽 API가 부를 이 노드의 마이그레이션 받기(`IncomingMigrations`, 계획 90-7)를 건다: 받는 소켓 뿌리는 `fleet_in`,
+/// 디스크 기록은 `{dir}/migration-disks`(Task 실행기와 같다), 저장소는 `storage`.
+#[allow(dead_code)]
+pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, fleet_in: PathBuf) {
+    let dir = state.upload_dir.parent().unwrap().to_path_buf();
+    let receiver = orbivisor_api::IncomingMigrations::new(
+        state.cluster.clone(),
+        state.hv.clone(),
+        orbivisor_api::IncomingConfig {
+            node: state.node,
+            mount_root: MOUNT_ROOT.into(),
+            storage: storage as Arc<dyn Storage>,
+            listen_host: "127.0.0.1".into(),
+            ports: 61100..=61199,
+            migration_disks: dir.join("migration-disks"),
+        },
+    )
+    .with_fleet_in(fleet_in);
+    state.fleet_receiver = Some(Arc::new(receiver));
+}
+
+/// 클러스터 사이 옮기기의 대상 클러스터(계획 90-7): 받는 쪽 API가 이 노드의 마이그레이션 받기(통로 받는 소켓
+/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기와 받기가 같은 `storage`를 쓴다.
+#[allow(dead_code)]
+pub async fn fleet_target(storage: Arc<FakeStorage>) -> Env {
+    let receiver_storage = storage.clone();
+    let mut env = Env::start_with_state(move |state| {
+        let run = state.upload_dir.with_file_name("run");
+        install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
+    })
+    .await;
+    env.start_runner_with(storage).await;
+    env
 }

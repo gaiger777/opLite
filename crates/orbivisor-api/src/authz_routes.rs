@@ -122,6 +122,21 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/remotes/{key}/actions/refresh", Root(ClusterAdmin)),
     // 메서드에 따라 읽기·쓰기(핸들러가 루트에서 본다)
     ("*", "/remotes/{key}/api/{*path}", Handler),
+    // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1): 지금 원격 수집이 읽는 `/nodes`와 같은 무게. 볼 수 없는 VM은 핸들러가 뺀다.
+    ("GET", "/fleet/summary", Root(ClusterRead)),
+    ("GET", "/fleet/inventory", Root(ClusterRead)),
+    // 허브 쪽(계획 90-2): 원격의 숫자·VM 목록은 이미 viewer가 중계로 읽는다. 허브 자신의 줄은 핸들러가 볼 수 없는 것을 뺀다.
+    ("GET", "/fleet", Root(ClusterRead)),
+    ("GET", "/fleet/clusters/{cluster}", Root(ClusterRead)),
+    ("GET", "/fleet/search", Root(ClusterRead)),
+    // 들고 나는 옮기기(계획 90-7): VM 줄은 핸들러가 그 VM을 읽을 수 있는 것만 남긴다.
+    ("GET", "/fleet/moves", Root(ClusterRead)),
+    // `in_doubt` 풀기(계획 90-7): VM의 `vm.fleet_move`, `force`는 핸들러가 admin을 본다.
+    (
+        "POST",
+        "/vms/{key}/fleet-migrate/resolve",
+        Object(Vm, VmFleetMove),
+    ),
     // 노드
     ("GET", "/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}", Root(ClusterRead)),
@@ -744,6 +759,19 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volume-snapshots/{key}",
         Object(VolumeSnapshot, StorageAllocate),
     ),
+    // 클러스터 사이 옮기기(계획 90-5): 받는 쪽 예약은 본문의 폴더·풀·네트워크(핸들러 — `vm.fleet_move`·`vm.create`·
+    // `storage.allocate`·`network.assign`), 예약 뒤는 그 VM의 `vm.fleet_move`(핸들러 — 없는 VM은 `absent`), 원본 쪽은 VM의
+    // `vm.fleet_move`
+    ("POST", "/fleet/incoming", Handler),
+    ("GET", "/fleet/incoming/{vm}", Handler),
+    ("POST", "/fleet/incoming/{vm}/renew", Handler),
+    ("POST", "/fleet/incoming/{vm}/wait", Handler),
+    ("POST", "/fleet/incoming/{vm}/commit", Handler),
+    ("POST", "/fleet/incoming/{vm}/abort", Handler),
+    // 통로(계획 90-6 — OpenAPI 밖): 그 VM의 `vm.fleet_move`와 표를 핸들러가 본다.
+    ("GET", "/fleet/incoming/{vm}/tunnel/{channel}", Handler),
+    ("POST", "/vms/{key}/fleet-migrate", Object(Vm, VmFleetMove)),
+    ("POST", "/vms/{key}/fleet-move", Object(Vm, VmFleetMove)),
     // 흐름 관측(계획 89): 범위의 VM마다 `network.flows`(핸들러 — 못 보는 관측은 404)
     ("GET", "/flow-watches", List),
     ("POST", "/flow-watches", Handler),
@@ -1071,7 +1099,7 @@ mod tests {
         assert!(missing.is_empty(), "routes without a rule: {missing:?}");
     }
 
-    /// 표에 문서에 없는 낡은 경로가 없고(문서에 넣지 않는 원격 중계만 `*`), 같은 (메서드, 경로)가 두 번 없다.
+    /// 표에 문서에 없는 낡은 경로가 없고(문서에 넣지 않는 원격 중계 `*`와 옮기기 통로만), 같은 (메서드, 경로)가 두 번 없다.
     #[test]
     fn every_rule_is_a_documented_route() {
         let documented = documented();
@@ -1080,6 +1108,9 @@ mod tests {
             assert!(seen.insert((*m, *p)), "duplicate rule {m} {p}");
             if *m == "*" {
                 assert_eq!(*p, "/remotes/{key}/api/{*path}");
+                continue;
+            }
+            if *p == "/fleet/incoming/{vm}/tunnel/{channel}" {
                 continue;
             }
             assert!(

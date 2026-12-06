@@ -565,6 +565,8 @@ struct MockState {
     launch_specs: Vec<VmRuntimeSpec>,
     /// `start_incoming`으로 받으려 한 VM의 런타임 스펙(실패한 시도 포함)
     incoming_specs: Vec<VmRuntimeSpec>,
+    /// `start_incoming`의 듣는 곳(VM별 마지막 — 통로 받기는 소켓 디렉터리, 계획 90-7)
+    incoming_listens: HashMap<Uuid, String>,
     /// 실행 중인 VM의 핫플러그 상태. VM이 꺼지면 사라진다.
     hot: HashMap<Uuid, HotState>,
     /// `set_hotplug_caps`로 정한 능력(없으면 vCPU·메모리 모두)
@@ -621,6 +623,8 @@ struct MockState {
     quiesce_calls: Vec<(Uuid, bool)>,
     /// `set_firmware_caps`로 정한 능력(없으면 TPM·Secure Boot 모두)
     firmware_caps: Option<FirmwareCaps>,
+    /// `uefi_vars_template_bytes`가 알릴 크기(없으면 모름)
+    vars_template_bytes: Option<u64>,
     /// `set_cpu_catalog`로 정한 탐침 결과(없으면 [`mock_cpu_probe`]), 문자열은 실패
     cpu_catalog: Option<Result<CpuProbe, String>>,
     /// `cpu_catalog` 호출 수
@@ -909,6 +913,11 @@ impl MockHypervisor {
     /// 이후 `firmware_caps`가 이 능력을 돌려준다.
     pub fn set_firmware_caps(&self, caps: FirmwareCaps) {
         self.state.lock().unwrap().firmware_caps = Some(caps);
+    }
+
+    /// 이후 `uefi_vars_template_bytes`가 이 크기를 알린다(계획 90-8 — 받은 변수 파일 크기 견주기).
+    pub fn set_vars_template_bytes(&self, bytes: Option<u64>) {
+        self.state.lock().unwrap().vars_template_bytes = bytes;
     }
 
     /// 이후 `cpu_catalog`가 이 결과를 돌려준다(`Err`는 [`DriverError::CpuProbe`]).
@@ -1350,6 +1359,16 @@ impl MockHypervisor {
     /// `start_incoming`으로 받으려 한 VM의 런타임 스펙(실패한 시도 포함)
     pub fn incoming_specs(&self) -> Vec<VmRuntimeSpec> {
         self.state.lock().unwrap().incoming_specs.clone()
+    }
+
+    /// VM `id`를 받으려 한 마지막 `start_incoming`의 듣는 곳(호스트, 또는 통로 받기의 소켓 디렉터리 — 계획 90-7)
+    pub fn incoming_listen(&self, id: Uuid) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .incoming_listens
+            .get(&id)
+            .cloned()
     }
 
     /// 다음 `set_vcpus` 한 번을 들어온 곳에서 멈춘다(`hotplug_reached`로 기다리고 `release_hotplug`로 놓는다). 그
@@ -2545,10 +2564,15 @@ impl Hypervisor for MockHypervisor {
         &self,
         vm: &VmRuntimeSpec,
         task: Uuid,
-        _listen_host: &str,
+        listen_host: &str,
         ports: RangeInclusive<u16>,
         exports: &[usize],
     ) -> Result<IncomingPorts, DriverError> {
+        self.state
+            .lock()
+            .unwrap()
+            .incoming_listens
+            .insert(vm.id, listen_host.to_string());
         let hold = std::mem::take(&mut self.state.lock().unwrap().hold_next_start);
         if hold {
             self.start_reached.notify_one();
@@ -2912,6 +2936,10 @@ impl Hypervisor for MockHypervisor {
             tpm: true,
             secure_boot: true,
         })
+    }
+
+    async fn uefi_vars_template_bytes(&self, _secure_boot: bool) -> Option<u64> {
+        self.state.lock().unwrap().vars_template_bytes
     }
 
     async fn cpu_catalog(&self) -> Result<CpuProbe, DriverError> {

@@ -7,7 +7,7 @@ import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Node } from "@/api/types";
 import { Field } from "@/components/Field";
@@ -159,6 +159,7 @@ export function BmcDialog({
   onClose(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const key = settingsKey(node.id);

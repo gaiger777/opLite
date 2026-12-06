@@ -18,6 +18,28 @@ pub struct MigrateIncomingRequest {
     /// 공유 풀만의 마이그레이션은 옛 노드도 읽는다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<IncomingDisk>,
+    /// 받는 길(계획 90-7). `tunnel`이면 다른 클러스터에서 옮겨 오는 VM이다: VM 기록이 `incoming` 예약이고(원본 노드의
+    /// `Migrating`이 아님), 받는 QEMU와 NBD 서버가 `{run_dir}/fleet-in/<vm>/`의 유닉스 소켓에서 TLS 없이 듣는다(통로가
+    /// 망 구간을 TLS로 감싼다). 기본(`tcp`)이면 빼고 보내므로 옛 노드도 읽는다.
+    #[serde(default, skip_serializing_if = "Transport::is_tcp")]
+    pub transport: Transport,
+}
+
+/// 받는 QEMU가 듣는 길
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    /// 클러스터 안: TCP + 노드 인증서 TLS(`[migration] ports`)
+    #[default]
+    Tcp,
+    /// 클러스터 사이(계획 90): 유닉스 소켓, QEMU TLS 없음
+    Tunnel,
+}
+
+impl Transport {
+    pub fn is_tcp(&self) -> bool {
+        *self == Transport::Tcp
+    }
 }
 
 /// 대상 노드에 만들 디스크 하나: 볼륨과 원본의 가상 크기
@@ -101,6 +123,7 @@ mod tests {
             task,
             qemu_version: "8.2.2".into(),
             disks: vec![],
+            transport: Transport::Tcp,
         };
         // 옛 노드가 보내고 읽는 모양 그대로다.
         let old = serde_json::json!({ "vm": vm, "task": task, "qemu_version": "8.2.2" });
@@ -114,6 +137,16 @@ mod tests {
             size_bytes: 1 << 30,
             base_synced_at: None,
         });
+        let tunnel = MigrateIncomingRequest {
+            transport: Transport::Tunnel,
+            ..req.clone()
+        };
+        let json = serde_json::to_value(&tunnel).unwrap();
+        assert_eq!(json["transport"], "tunnel");
+        assert_eq!(
+            serde_json::from_value::<MigrateIncomingRequest>(json).unwrap(),
+            tunnel
+        );
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(
             json["disks"],
