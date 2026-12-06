@@ -1629,9 +1629,6 @@
     "dstNote": "The local time shifts with daylight saving time (the server stores UTC)."
   },
   "imports": {
-    "uploadTitle": "Upload an OVA",
-    "uploadDescription": "The file goes to the node you are connected to ({{node}}) and stays there until the import is done or deleted. The import runs on that node.",
-    "file": "OVA file",
     "uploaded": "Uploaded {{name}}. Review the proposed settings and run the import.",
     "review": "Review",
     "noResponse": "{{name}}: no response from the server. Check the import list for the result.",
@@ -1697,25 +1694,6 @@
       "datacenter": "Enter the datacenter.",
       "vm": "Choose a VM."
     },
-    "esxiTitle": "Import from ESXi",
-    "esxiDescription": "The node you are connected to ({{node}}) connects to VMware and runs the import. The password stays only in that node's memory, so if that node restarts, create the import again.",
-    "host": "Host",
-    "port": "Port",
-    "user": "User",
-    "password": "Password",
-    "datacenter": "Datacenter",
-    "datacenterHint": "ha-datacenter for an ESXi host; for vCenter, the datacenter name.",
-    "connect": "Connect",
-    "untrusted": "{{host}} presented a certificate that is not trusted yet. Check that this SHA-256 fingerprint matches the certificate of the ESXi host before you continue.",
-    "fingerprint": "Certificate fingerprint (SHA-256)",
-    "trust": "Trust and continue",
-    "vms": "Virtual machines",
-    "noVms": "No VMs were found in the top-level folders of the datastores.",
-    "datastore": "Datastore",
-    "locked": "The VM looks powered on (lock files found). Power it off before importing.",
-    "next": "Next",
-    "back": "Back",
-    "chosenVm": "Source",
     "esxiSource": "ESXi",
     "diskFileEsxi": "File on the datastore",
     "credentialsLost": "The ESXi password is no longer on this node (orbivisord restarted or the request was interrupted). Delete this import and create it again.",
@@ -5951,8 +5929,6 @@
       "sourceFormat": "The format of the file. VMware disks are vmdk; cloud images are usually qcow2."
     },
     "imports": {
-      "ovaFile": "An .ova file exported from VMware. It goes to the node you are connected to.",
-      "ovaName": "The name of this import. Filled in from the file name.",
       "vmName": "The name of the VM to create. It must not clash with another VM.",
       "sockets": "Number of virtual CPU sockets. Keeping the source value is safest.",
       "cores": "Cores per socket. Sockets × cores is the VM's vCPU count.",
@@ -5960,12 +5936,7 @@
       "firmware": "How the source VM booted. Changing it may stop the VM from booting; keep the source value.",
       "diskBus": "How disks are attached. Keep the suggestion made for the source OS: virtio-blk is fast but the guest needs its driver (most Linux has it); SATA works without drivers (suggested for Windows). A Windows guest without the driver does not boot on virtio-blk.",
       "nicModel": "The network card type. Keep the suggestion: virtio is fast but needs a guest driver (most Linux has it); e1000e works without drivers (suggested for Windows).",
-      "network": "Choose which Orbivisor network the card on this source network joins.",
-      "esxiHost": "The name or IP address of the ESXi host or vCenter.",
-      "esxiPort": "The HTTPS port, usually 443.",
-      "esxiUser": "The VMware user to log in as (e.g. root, administrator@vsphere.local).",
-      "esxiPassword": "That user's password. It is kept only in the memory of the node running the import, never stored.",
-      "esxiName": "The name of this import. Filled in from the chosen VM's name."
+      "network": "Choose which Orbivisor network the card on this source network joins."
     },
     "volumes": {
       "intro": "The VM disks (volumes). Create an empty disk, upload or download an image as a disk, grow disks or delete them.",

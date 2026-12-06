@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { openItem, openPageTab } from "./nav";
 
 // 계획 72·80-7: 이전·가져오기의 VMware 원본으로 따뜻한 이전을 끝까지 한다 — 원본 연결 더하기(지문을 보고 믿기) → 새 이전
@@ -59,34 +59,50 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   const sources = page.getByRole("table", { name: "Source connections" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
-  // ② 마법사: VMware 카드 → 연결 → 나무에서 Prod 폴더의 web01 → 기본 풀·켜지 않기 → 방식·일정(계획 이름) → 미리 확인 → 시작
+  // ② 작성기(CX-10): [원본] VMware 카드 → [연결] → [VM] 나무에서 Prod 폴더의 web01 → [네트워크]·[데이터스토어](기본 풀) →
+  // [대상 기본값] 켜지 않기 → [계획 이름] → rail의 미리 확인(초안이 생김) → 시작
   await migrateView(page, "Migrate & import");
   await page.getByRole("link", { name: "New migration" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "New migration" })).toBeVisible();
-  await page.getByRole("radio", { name: /VMware vCenter · ESXi/ }).click();
-  await page.getByRole("button", { name: "Next: Connection" }).click();
-  // 연결 단계는 원본 연결만(계획 이름은 방식·일정 단계 — 리뷰 1)
-  await page
-    .getByRole("combobox", { name: "Source connection" })
-    .selectOption({ label: `vc1 (${vsphere.host})` });
-  await page.getByRole("button", { name: "Next" }).click();
-  const vms = page.getByRole("table", { name: "Source VMs" });
-  await page
+  const panel = async (title: string) => {
+    await page.getByRole("button", { name: new RegExp(`^${title}:`) }).click();
+    return page.getByRole("dialog", { name: new RegExp(`^${title}`) });
+  };
+  const apply = (dialog: Locator) => dialog.getByRole("button", { name: "Apply" }).click();
+  await (await panel("Source")).getByRole("option", { name: /^VMware vCenter · ESXi/ }).click();
+  await (await panel("Source connection")).getByRole("option", { name: /^vc1/ }).click();
+  const pick = await panel("VMs");
+  await pick
     .getByRole("navigation", { name: "Inventory" })
     .getByRole("button", { name: /^Prod/ })
     .click();
-  await vms.getByRole("checkbox", { name: "web01" }).check();
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByLabel("VM Network", { exact: true }).selectOption(network);
-  await page.getByLabel("dvpg-web", { exact: true }).selectOption(network);
-  await page.getByLabel("Default pool", { exact: true }).selectOption(pool);
-  await page.getByLabel("Start the new VM after cutover", { exact: true }).uncheck();
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByLabel("Migration plan name", { exact: true }).fill("wave1");
-  await page.getByRole("button", { name: "Next" }).click();
-  const results = page.getByRole("table", { name: "Check results" });
-  await expect(results.getByRole("row", { name: /web01/ })).not.toContainText("Blocked");
-  await page.getByRole("button", { name: "Start 1 VM" }).click();
+  await pick
+    .getByRole("table", { name: "Source VMs" })
+    .getByRole("checkbox", { name: "web01" })
+    .check();
+  await page.keyboard.press("Escape");
+  const nets = await panel("Networks");
+  await nets.getByLabel("VM Network", { exact: true }).selectOption(network);
+  await nets.getByLabel("dvpg-web", { exact: true }).selectOption(network);
+  await apply(nets);
+  const stores = await panel("Datastores");
+  await stores.getByLabel("Default pool", { exact: true }).selectOption(pool);
+  await apply(stores);
+  const options = await panel("Target defaults");
+  await options.getByLabel("Start the new VM after cutover", { exact: true }).uncheck();
+  await apply(options);
+  const name = await panel("Migration plan name");
+  await name.getByLabel("Migration plan name", { exact: true }).fill("wave1");
+  await apply(name);
+  await expect(page.getByText(/^The check saved draft plan wave1/).first()).toBeVisible({
+    timeout: 60_000,
+  });
+  const check = await panel("Check");
+  await expect(
+    check.getByRole("table", { name: "Check results" }).getByRole("row", { name: /web01/ }),
+  ).not.toContainText("Blocked");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Start migration" }).click();
   await expect(page).toHaveURL(/\/vmware-migrations\/wave1$/);
 
   // ③ 전체 복사 뒤 동기화 중 → 전환(대화상자가 원본 처리를 알린다) → 끝남

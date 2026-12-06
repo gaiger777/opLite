@@ -4,9 +4,10 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
 import { putResource } from "@/api/optimistic";
-import { NewMigrationPage } from "@/migrate/NewMigrationPage";
+import { MIGRATION_DRAFT, NewMigrationPage } from "@/migrate/NewMigrationPage";
 import { resetUploads } from "@/storage/upload";
 import { expectNoAxeViolations } from "@/test/axe";
+import { choose, fillIn } from "@/test/composer";
 import { FakeXhr } from "@/test/fakeXhr";
 import { NODE, pool, remote, vm, vmImport, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -15,6 +16,7 @@ import { vmwareSource } from "@/test/vmware";
 
 afterEach(() => {
   toast.dismiss();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   resetUploads();
 });
@@ -65,77 +67,71 @@ function open(source?: string, as = ADMIN) {
   });
 }
 
-const current = () => screen.getByRole("listitem", { current: "step" });
+type User = ReturnType<typeof userEvent.setup>;
 
-it("shows the source cards by group with what the chosen source can do", async () => {
+/** 패널 값 단추(이름 `<제목>: <요약>`) */
+const slot = (title: string) =>
+  screen.getByRole("button", {
+    name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`),
+  });
+
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** 패널 값 단추를 눌러(작성기 조각을 늦게 받으니 기다린다) 그 고르기 창을 돌려준다 */
+async function openPanel(user: User, title: string): Promise<HTMLElement> {
+  await user.click(
+    await screen.findByRole("button", { name: new RegExp(`^${esc(title)}:`) }, { timeout: 3000 }),
+  );
+  return screen.findByRole("dialog", { name: new RegExp(`^${esc(title)}`) });
+}
+
+async function apply(user: User, dialog: HTMLElement) {
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+}
+
+it("shows the source cards by group on the first panel and switches the composer", async () => {
   const user = userEvent.setup();
   setup();
   const { container, router } = open();
   expect(await screen.findByRole("heading", { level: 1, name: "New migration" })).toBeVisible();
-  expect(current()).toHaveTextContent("Source");
-  const groups = ["Virtualization platforms", "Files", "Orbivisor"].map((name) =>
-    within(screen.getByRole("group", { name }))
-      .getAllByRole("radio")
-      .map((r) => r.querySelector("span.font-semibold")!.textContent),
-  );
-  expect(groups).toEqual([
-    ["VMware vCenter · ESXi", "Proxmox VE", "Microsoft Hyper-V"],
-    ["OVA · OVF", "Disk image", "ESXi datastore files"],
-    ["Another Orbivisor cluster"],
-  ]);
-  // 처음에는 고를 수 있는 첫 원본(VMware)이고, 오른쪽에 할 수 있는 일과 저장된 연결(상태)
-  expect(screen.getByRole("radio", { name: /VMware vCenter/ })).toBeChecked();
-  const summary = screen.getByRole("complementary", { name: "VMware vCenter · ESXi" });
-  expect(within(summary).getAllByRole("listitem")[0]).toHaveTextContent(
-    "Copies disks ahead while the VM keeps running (warm migration)",
-  );
-  expect(await within(summary).findByText("vc1")).toBeInTheDocument();
-  expect(within(summary).getByText("vc1").closest("li")).toHaveTextContent(
-    "vc1.example.com · vSphere 8.0.2Connected",
-  );
-  expect(within(summary).getByText("esx7").closest("li")).toHaveTextContent("Failed");
-  expect(within(summary).getByRole("button", { name: "New connection" })).toBeInTheDocument();
+  // 처음에는 고를 수 있는 첫 원본(VMware)
+  expect(await screen.findByRole("button", { name: /^Source: VMware vCenter/ })).toBeVisible();
   await expectNoAxeViolations(container);
-
-  // "준비 중" 카드는 고르지 않고 안내만
-  await user.click(screen.getByRole("radio", { name: /Proxmox VE/ }));
-  expect(screen.getByRole("status")).toHaveTextContent("Proxmox VE is coming in a later release.");
-  expect(screen.getByRole("radio", { name: /Proxmox VE/ })).not.toBeChecked();
-
-  // 카드는 한 라디오 묶음: 고른 카드만 Tab에 걸리고, 화살표로 옮겨 고른다(준비 중 카드는 건너뜀)
-  expect(screen.getByRole("radiogroup", { name: "Source" })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: /VMware vCenter/ })).toHaveAttribute("tabindex", "0");
-  expect(screen.getByRole("radio", { name: /Proxmox VE/ })).toHaveAttribute(
-    "aria-disabled",
+  const cards = await openPanel(user, "Source");
+  const groups = ["Virtualization platforms", "Files", "Orbivisor"].map((name) =>
+    within(within(cards).getByRole("listbox", { name }))
+      .getAllByRole("option")
+      .map(
+        (o) =>
+          o.querySelector("span.font-medium, span.font-semibold")?.textContent ?? o.textContent,
+      ),
+  );
+  expect(groups.map((g) => g.length)).toEqual([3, 3, 1]);
+  expect(within(cards).getByRole("option", { name: /^VMware vCenter/ })).toHaveAttribute(
+    "aria-selected",
     "true",
   );
-  screen.getByRole("radio", { name: /VMware vCenter/ }).focus();
-  await user.keyboard("{ArrowRight}");
-  expect(screen.getByRole("radio", { name: /OVA · OVF/ })).toHaveFocus();
-  expect(screen.getByRole("radio", { name: /OVA · OVF/ })).toBeChecked();
-
-  // 다른 원본을 고르면 주소(기록을 쌓지 않고 바꿔 씀)·요약·다음 단계 이름이 바뀐다
-  await user.click(screen.getByRole("radio", { name: /Disk image/ }));
+  // "준비 중" 카드는 고르지 않고 까닭을 말한다
+  const proxmox = within(cards).getByRole("option", { name: /^Proxmox VE/ });
+  expect(proxmox).toHaveAttribute("aria-disabled", "true");
+  expect(proxmox).toHaveTextContent(/Proxmox VE is coming in a later release/);
+  // 다른 원본을 고르면 주소(기록을 쌓지 않고 바꿔 씀)와 작성기가 바뀐다
+  await choose(user, cards, "Disk image");
   expect(router.state.location.search).toBe("?source=disk");
   expect(router.state.historyAction).toBe("REPLACE");
-  expect(screen.getByRole("complementary", { name: "Disk image" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /^Next: Upload file/ })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: /^Disk: Choose/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create VM" })).toBeInTheDocument();
 });
 
-it("dims every source a viewer may not use and says why", async () => {
+it("dims every source a viewer may not use and says so when none is left", async () => {
   setup();
   open(undefined, { ...ADMIN, role: "viewer" });
-  const ova = await screen.findByRole("radio", { name: /OVA · OVF/ });
-  await vi.waitFor(() => expect(ova).toHaveAttribute("aria-disabled", "true"));
-  expect(ova).toHaveAccessibleDescription(/You lack the permission for this source \(vm\.create\)/);
-  expect(screen.getByRole("radio", { name: /Another Orbivisor/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No source is open to you: each needs a permission you lack.",
   );
-  expect(screen.getByRole("button", { name: /^Next/ })).toBeDisabled();
 });
 
-it("uploads an OVA and matches the target inside the wizard", async () => {
+it("uploads an OVA and matches the target in place", async () => {
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
   const user = userEvent.setup();
   setup();
@@ -143,50 +139,52 @@ it("uploads an OVA and matches the target inside the wizard", async () => {
     http.post(apiUrl("/vm-imports/ova/check"), () => new HttpResponse(null, { status: 204 })),
   );
   const { router, queryClient } = open("ova");
-  // 단계 표시는 마법사가 실제로 보이는 단계만
-  expect(
-    within(await screen.findByRole("list", { name: "Steps" }))
-      .getAllByRole("listitem")
-      .map((li) => li.textContent),
-  ).toEqual(["1Source", "2Upload file", "3Target mapping"]);
-  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
-  expect(current()).toHaveTextContent("Upload file");
-  expect(screen.getByRole("heading", { name: "Upload an OVA" })).toBeInTheDocument();
-  // 오른쪽 요약은 다음 단계에서도 남는다
-  expect(screen.getByRole("complementary", { name: "OVA · OVF" })).toBeInTheDocument();
-  // 뒤로 가면 원본 카드
-  await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("radio", { name: /OVA · OVF/ })).toBeChecked();
-  await user.click(screen.getByRole("button", { name: /^Next: Upload file/ }));
-  // 고른 파일은 ×로 지울 수 있다(85-6 리뷰 1) — 지우면 다시 고르라고 한다
-  await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Old.ova"));
-  await user.click(screen.getByRole("button", { name: "Remove Old.ova" }));
-  expect(screen.queryByText("Old.ova")).not.toBeInTheDocument();
-  expect(screen.getByText("Choose a file")).toBeVisible();
-  await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Web01.ova"));
-  await user.click(screen.getByRole("button", { name: /^Start upload/ }));
-  expect(screen.getByText("An import with this name already exists.")).toBeVisible();
-  await user.clear(screen.getByLabelText("Name"));
-  await user.type(screen.getByLabelText("Name"), "web02");
-  await user.click(screen.getByRole("button", { name: /^Start upload/ }));
-  // 목록으로 나가지 않고 대상 맞추기에서 다 올리기를 기다린다
-  expect(current()).toHaveTextContent("Target mapping");
-  expect(screen.getByRole("status")).toHaveTextContent(/Uploading web02/);
+  // 파일을 고르면 창이 닫히고, 고른 파일은 ×로 지울 수 있다
+  let file = await openPanel(user, "OVA file");
+  await user.upload(within(file).getByLabelText("OVA file"), new File(["ova"], "Old.ova"));
+  expect(await screen.findByRole("button", { name: /^OVA file: Old\.ova/ })).toBeVisible();
+  file = await openPanel(user, "OVA file");
+  await user.click(within(file).getByRole("button", { name: "Remove Old.ova" }));
+  expect(await screen.findByRole("button", { name: /^OVA file: Choose/ })).toBeVisible();
+  file = await openPanel(user, "OVA file");
+  await user.upload(within(file).getByLabelText("OVA file"), new File(["ova"], "Web01.ova"));
+  // 파일 이름에서 지은 이름(web01)은 이미 있는 가져오기다
+  expect(slot("Name")).toHaveTextContent("web01");
+  await user.click(screen.getByRole("button", { name: "Start upload" }));
+  // 막는 문제가 있으면 그 패널을 연다
+  const name = await screen.findByRole("dialog", { name: /^Name/ });
+  expect(within(name).getByText("An import with this name already exists.")).toBeVisible();
+  await fillIn(user, "Name", "web02", name);
+  await apply(user, name);
+  await user.click(screen.getByRole("button", { name: "Start upload" }));
+  // 목록으로 나가지 않고 같은 자리에서 다 올리기를 기다린다
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?source=ova&import=web02"));
+  await vi.waitFor(() =>
+    expect(screen.getAllByRole("status").map((x) => x.textContent)).toContainEqual(
+      expect.stringMatching(/^Uploading web02/),
+    ),
+  );
   expect(router.state.location.pathname).toBe("/migrations/-new");
   await vi.waitFor(() => expect(FakeXhr.last).toBeDefined());
   expect(FakeXhr.last!.url).toContain("/vm-imports/ova?name=web02&file_name=Web01.ova");
-  // 서버가 풀어 본 가져오기가 오면 실행 폼
+  // 서버가 풀어 본 가져오기가 오면 대상 작성기
   act(() => putResource(queryClient, "vm-import", vmImport("web02", 2)));
   expect(await screen.findByRole("button", { name: "Import" })).toBeInTheDocument();
   expect(screen.getByText(/Source VM Web 01/)).toBeInTheDocument();
+  // 이름은 가져오기 이름, 풀은 가져오기 노드에서 여유 가장 큰 풀(추천값)
+  expect(slot("New VM name")).toHaveTextContent("web02");
+  expect(slot("Storage pool for the disks")).toHaveTextContent("fast");
+  expect(slot("NICs")).toBeInTheDocument();
 });
 
-it("walks the ESXi steps inside the wizard", async () => {
+it("connects to ESXi, picks a VM and keeps the password in memory only", async () => {
   const user = userEvent.setup();
   setup();
+  const sent: unknown[] = [];
   server.use(
-    http.post(apiUrl("/vm-imports/esxi/browse"), () =>
-      HttpResponse.json({
+    http.post(apiUrl("/vm-imports/esxi/browse"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({
         datastores: [
           {
             name: "datastore1",
@@ -204,30 +202,42 @@ it("walks the ESXi steps inside the wizard", async () => {
             ],
           },
         ],
-      }),
-    ),
+      });
+    }),
+    http.post(apiUrl("/vm-imports/esxi"), async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json(vmImport("db", 3, { phase: "importing" }), { status: 201 });
+    }),
   );
-  open("esxi");
-  await user.click(await screen.findByRole("button", { name: /^Next: Connection/ }));
-  expect(current()).toHaveTextContent("Connection");
-  await user.type(screen.getByLabelText("Host"), "esxi1.lab");
-  await user.type(screen.getByLabelText("User"), "root");
-  await user.click(screen.getByRole("button", { name: /^Connect/ }));
-  const table = await screen.findByRole("table", { name: "Virtual machines" });
-  expect(current()).toHaveTextContent("Choose VMs");
-  await user.click(within(table).getByRole("radio", { name: "db (datastore1)" }));
-  await user.click(screen.getByRole("button", { name: /^Next/ }));
-  // 이름은 VM 고르기의 끝, 다음은 마법사 안의 대상 맞추기
-  expect(current()).toHaveTextContent("Choose VMs");
-  expect(screen.getByLabelText("Name")).toHaveValue("db");
-  expect(screen.getByRole("button", { name: /^Next: Target mapping/ })).toBeInTheDocument();
-  // 아래 "뒤로"는 앞 단계로(VM 목록), 다시 뒤로는 연결, 그다음은 원본 카드
-  await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("table", { name: "Virtual machines" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByLabelText("Host")).toHaveValue("esxi1.lab");
-  await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(screen.getByRole("radio", { name: /ESXi datastore files/ })).toBeChecked();
+  const { router } = open("esxi");
+  const conn = await openPanel(user, "Connection");
+  await user.type(within(conn).getByLabelText("Host"), "esxi1.lab");
+  await user.type(within(conn).getByLabelText("User"), "root");
+  await user.type(within(conn).getByLabelText("Password"), "pw");
+  await user.click(within(conn).getByRole("button", { name: "Connect" }));
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(JSON.stringify(sent[0])).toBe(
+    '{"host":"esxi1.lab","port":443,"user":"root","password":"pw","datacenter":"ha-datacenter"}',
+  );
+  const vmDialog = await openPanel(user, "VM");
+  await choose(user, vmDialog, "db");
+  expect(slot("Name")).toHaveTextContent("db");
+  // 탭 초안에는 비밀번호가 없다
+  expect(sessionStorage.getItem(MIGRATION_DRAFT)).toContain("esxi1.lab");
+  expect(sessionStorage.getItem(MIGRATION_DRAFT)).not.toContain("pw");
+  // 원본을 바꿨다 돌아와도 연결(비밀번호 포함)은 메모리에 남는다
+  await choose(user, await openPanel(user, "Source"), "Disk image");
+  await screen.findByRole("button", { name: /^Disk:/ });
+  await choose(user, await openPanel(user, "Source"), "ESXi datastore files");
+  expect(await screen.findByRole("button", { name: /^Connection: root@esxi1\.lab/ })).toBeVisible();
+  const again = await openPanel(user, "Connection");
+  expect(within(again).getByLabelText("Password")).toHaveValue("pw");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Create import" }));
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?source=esxi&import=db"));
+  expect(JSON.stringify(sent[1])).toBe(
+    '{"name":"db","connection":{"host":"esxi1.lab","port":443,"user":"root","password":"pw","datacenter":"ha-datacenter"},"datastore":"datastore1","vmx":"db/db.vmx"}',
+  );
 });
 
 it("makes a VM from an uploaded disk image with filled-in settings", async () => {
@@ -243,41 +253,31 @@ it("makes a VM from an uploaded disk image with filled-in settings", async () =>
     }),
   );
   const { router } = open("disk");
-  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
+  const disks = await openPanel(user, "Disk");
   // 붙은 디스크는 없고, 가져오는 중인 디스크는 고를 수 없다
-  const select = screen.getByLabelText("Disk");
-  expect(within(select).queryByText(/busy/)).not.toBeInTheDocument();
-  expect(within(select).getByRole("option", { name: "incoming (importing…)" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Upload a disk image" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /^Next: VM settings/ }));
-  expect(screen.getByText("Choose a ready disk.")).toBeVisible();
-  await user.selectOptions(select, "web-disk");
-  await user.click(screen.getByRole("button", { name: /^Next: VM settings/ }));
-
-  expect(current()).toHaveTextContent("VM settings");
-  expect(screen.getByLabelText("Name")).toHaveValue("web-disk");
-  expect(screen.getByLabelText("vCPUs")).toHaveValue("2");
-  await user.selectOptions(screen.getByLabelText("Network"), "lan");
-  await user.clear(screen.getByLabelText("Memory (MiB)"));
-  await user.type(screen.getByLabelText("Memory (MiB)"), "4096");
-  await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
-
-  expect(current()).toHaveTextContent("Confirm");
-  await user.click(screen.getByRole("button", { name: /^Create VM/ }));
+  expect(within(disks).queryByRole("option", { name: /^busy/ })).not.toBeInTheDocument();
+  expect(within(disks).getByRole("option", { name: /^incoming/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(within(disks).getByRole("button", { name: "Upload a disk image" })).toBeInTheDocument();
+  await choose(user, disks, "web-disk");
+  expect(slot("Name")).toHaveTextContent("web-disk");
+  const compute = await openPanel(user, "CPU & memory");
+  await fillIn(user, "Memory (MiB)", "4096", compute);
+  await apply(user, compute);
+  const nics = await openPanel(user, "NICs");
+  await user.selectOptions(within(nics).getByLabelText("nic0 network"), "lan");
+  await apply(user, nics);
+  await user.click(screen.getByRole("button", { name: "Create VM" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/vms/web-disk"));
-  // 이전 출처 레이블은 서버가 단다 — 웹은 질의로 알린다(리뷰 2 중요 4)
+  // 이전 출처 레이블은 서버가 단다 — 웹은 질의로 알린다
   expect(from).toBe("disk_image");
-  expect(body).toMatchObject({
-    name: "web-disk",
-    spec: {
-      cpu: { sockets: 1, cores: 2 },
-      memory_mib: 4096,
-      firmware: "bios",
-      disks: [{ volume: "web-disk", bus: "virtio-blk", boot_order: 1 }],
-      nics: [{ network: "lan", model: "virtio" }],
-      power: "running",
-    },
-  });
+  expect(JSON.stringify(body)).toBe(
+    '{"name":"web-disk","spec":{"cpu":{"sockets":1,"cores":2,"model":"host"},"memory_mib":4096,"firmware":"bios","machine":"q35","disks":[{"volume":"web-disk","bus":"virtio-blk","boot_order":1}],"nics":[{"network":"lan","model":"virtio","mac":null}],"node":null,"power":"running","restart":"never","snapshot_schedule":null,"ha":false}}',
+  );
+  // 만들면 탭 초안을 지운다
+  expect(JSON.parse(sessionStorage.getItem(MIGRATION_DRAFT) ?? "{}")).not.toHaveProperty("disk");
 });
 
 it("makes a recovery plan for VMs of another Orbivisor cluster", async () => {
@@ -296,37 +296,19 @@ it("makes a recovery plan for VMs of another Orbivisor cluster", async () => {
     }),
   );
   const { router } = open("orbivisor");
-  const summary = await screen.findByRole("complementary", { name: "Another Orbivisor cluster" });
-  expect(await within(summary).findByText("dr")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /^Next: Connection/ }));
-  await user.click(screen.getByRole("button", { name: /^Next: Choose VMs/ }));
-  expect(screen.getByText("Choose a remote cluster.")).toBeVisible();
-  await user.click(screen.getByRole("radio", { name: /dr/ }));
-  await user.click(screen.getByRole("button", { name: /^Next: Choose VMs/ }));
-  expect(current()).toHaveTextContent("Choose VMs");
-  await user.click(await screen.findByRole("checkbox", { name: /web/ }));
-  await user.click(screen.getByRole("button", { name: /^Next: Target mapping/ }));
-  expect(screen.getByLabelText("Plan name")).toHaveValue("dr-move");
-  await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
-  expect(screen.getByText("Choose a pool.")).toBeVisible();
-  await user.selectOptions(screen.getByLabelText("Pool"), "fast");
-  await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
-  await user.click(screen.getByRole("button", { name: /^Create recovery plan/ }));
+  await choose(user, await openPanel(user, "Connection"), "dr");
+  const vms = await openPanel(user, "Choose VMs");
+  await user.click(await within(vms).findByRole("option", { name: /^web/ }));
+  await user.keyboard("{Escape}");
+  // 풀과 이름은 추천값(여유 가장 큰 풀, `<원격>-move`)
+  expect(slot("Pool")).toHaveTextContent("fast");
+  expect(slot("Plan name")).toHaveTextContent("dr-move");
+  await user.click(screen.getByRole("button", { name: "Create recovery plan" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans/dr-move"));
   expect(from).toBe("orbivisor");
-  expect(body).toMatchObject({
-    name: "dr-move",
-    spec: { source: "dr", pool: "fast", groups: [{ vms: [{ vm: "web" }] }] },
-  });
-});
-
-it("opens the VMware connection dialog from the summary", async () => {
-  const user = userEvent.setup();
-  setup();
-  open("vmware");
-  const summary = await screen.findByRole("complementary", { name: "VMware vCenter · ESXi" });
-  await user.click(within(summary).getByRole("button", { name: "New connection" }));
-  expect(await screen.findByRole("dialog", { name: "Connect a vCenter or ESXi" })).toBeVisible();
+  expect(JSON.stringify(body)).toBe(
+    '{"name":"dr-move","spec":{"source":"dr","pool":"fast","rpo_target_secs":86400,"on_timeout":"continue","groups":[{"name":"group-1","wait":"running","timeout_secs":600,"delay_secs":0,"vms":[{"vm":"web"}]}]}}',
+  );
 });
 
 it("creates a VMware connection in place when there is none, and picks it", async () => {
@@ -343,17 +325,9 @@ it("creates a VMware connection in place when there is none, and picks it", asyn
     }),
   );
   open("vmware");
-  await user.click(await screen.findByRole("button", { name: /^Next: Connection/ }));
-  expect(await screen.findByText("No saved vCenter or ESXi connection yet.")).toBeInTheDocument();
-  // 연결이 없으면 다음으로 갈 수 없고, 요약 칸에는 "새 연결"이 겹쳐 있지 않다
-  expect(screen.getByRole("button", { name: /^Next: VMs/ })).toBeDisabled();
-  expect(
-    within(screen.getByRole("complementary")).queryByRole("button", { name: "New connection" }),
-  ).toBeNull();
-  // 링크로 마법사를 떠나지 않고 같은 자리에서 대화상자
-  expect(screen.queryByRole("link", { name: "Source connections" })).not.toBeInTheDocument();
-  const form = screen.getByRole("heading", { level: 2, name: "Connection" }).closest("section")!;
-  await user.click(within(form as HTMLElement).getByRole("button", { name: "New connection" }));
+  const conn = await openPanel(user, "Source connection");
+  expect(await within(conn).findByText("No saved vCenter or ESXi connection yet.")).toBeVisible();
+  await user.click(within(conn).getByRole("button", { name: "New connection" }));
   const dialog = await screen.findByRole("dialog", { name: "Connect a vCenter or ESXi" });
   await user.type(within(dialog).getByLabelText("Name"), "vc9");
   await user.type(within(dialog).getByLabelText("Host"), "vc9.example.com");
@@ -361,26 +335,43 @@ it("creates a VMware connection in place when there is none, and picks it", asyn
   await user.type(within(dialog).getByLabelText("Password"), "s3cret-pass");
   await user.click(within(dialog).getByRole("button", { name: "Connect" }));
   // 만든 연결을 바로 고른다(onSaved)
-  await vi.waitFor(() =>
-    expect(screen.getByRole("combobox", { name: "Source connection" })).toHaveValue(
-      vmwareSource("vc9").id,
-    ),
-  );
+  expect(
+    await screen.findByRole("button", { name: /^Source connection: vc9 · vc9\.example\.com/ }),
+  ).toBeVisible();
 });
 
-it("starts over from the source cards when the address names another source", async () => {
-  const user = userEvent.setup();
+it("opens the panel an old step address names and tidies the address", async () => {
+  setup();
+  const { router } = renderPage(<NewMigrationPage />, {
+    path: "/migrations/-new",
+    url: "/migrations/-new?source=orbivisor&step=connect",
+  });
+  expect(await screen.findByRole("dialog", { name: /^Connection/ })).toBeVisible();
+  await vi.waitFor(() => expect(router.state.location.search).toBe("?source=orbivisor"));
+});
+
+it("switches the composer when the address names another source", async () => {
   setup();
   const { router } = open("ova");
-  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
-  expect(current()).toHaveTextContent("Upload file");
-  // 뒤로 가기 등으로 주소의 원본이 바뀌면 앞 원본의 단계가 남지 않는다(리뷰 C4)
+  expect(await screen.findByRole("button", { name: /^OVA file:/ })).toBeVisible();
   await act(() => router.navigate("/migrations/-new?source=disk"));
-  expect(current()).toHaveTextContent("Source");
-  expect(screen.getByRole("radio", { name: /Disk image/ })).toBeChecked();
+  expect(await screen.findByRole("button", { name: /^Disk:/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^OVA file:/ })).not.toBeInTheDocument();
 });
 
-it("says in the wizard when the OVA upload is refused and uploads again (review 2)", async () => {
+it("keeps the draft through a refresh", async () => {
+  const user = userEvent.setup();
+  setup();
+  const first = open("disk");
+  await choose(user, await openPanel(user, "Disk"), "web-disk");
+  expect(slot("Name")).toHaveTextContent("web-disk");
+  first.unmount();
+  open("disk");
+  expect(await screen.findByRole("button", { name: /^Disk: web-disk/ })).toBeVisible();
+  expect(slot("Name")).toHaveTextContent("web-disk");
+});
+
+it("says in place when the OVA upload is refused and uploads again", async () => {
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
   const user = userEvent.setup();
   setup();
@@ -390,43 +381,12 @@ it("says in the wizard when the OVA upload is refused and uploads again (review 
     ),
   );
   open("ova");
-  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
-  await user.upload(screen.getByLabelText("OVA file"), new File(["ova"], "Big.ova"));
-  await user.clear(screen.getByLabelText("Name"));
-  await user.type(screen.getByLabelText("Name"), "big");
-  await user.click(screen.getByRole("button", { name: /^Start upload/ }));
-  // 끝없이 "올리는 중"이 아니라 마법사 안에 까닭과 다시 올리기
+  const file = await openPanel(user, "OVA file");
+  await user.upload(within(file).getByLabelText("OVA file"), new File(["ova"], "Big.ova"));
+  await user.click(screen.getByRole("button", { name: "Start upload" }));
+  // 끝없이 "올리는 중"이 아니라 까닭과 다시 올리기
   expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not upload big:/);
   await user.click(screen.getByRole("button", { name: "Upload again" }));
-  expect(current()).toHaveTextContent("Upload file");
-  expect(screen.getByLabelText("Name")).toHaveValue("big");
-});
-
-it("asks before changing the source past the first step and hides it on the last (review 2)", async () => {
-  const user = userEvent.setup();
-  setup();
-  open("disk");
-  await user.click(await screen.findByRole("button", { name: /^Next: Upload file/ }));
-  const summary = () => screen.getByRole("complementary", { name: "Disk image" });
-  // 첫 단계에서는 묻지 않고 돌아간다
-  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
-  expect(screen.getByRole("radio", { name: /Disk image/ })).toBeChecked();
-  await user.click(screen.getByRole("button", { name: /^Next: Upload file/ }));
-  await user.selectOptions(screen.getByLabelText("Disk"), "web-disk");
-  await user.click(screen.getByRole("button", { name: /^Next: VM settings/ }));
-  expect(current()).toHaveTextContent("VM settings");
-  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
-  const ask = await screen.findByRole("alertdialog", { name: "Change the source?" });
-  await user.click(within(ask).getByRole("button", { name: "Cancel" }));
-  expect(current()).toHaveTextContent("VM settings");
-  await user.click(screen.getByRole("button", { name: /^Next: Confirm/ }));
-  // 마지막 단계에서는 없다
-  expect(current()).toHaveTextContent("Confirm");
-  expect(within(summary()).queryByRole("button", { name: "Change source" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Back" }));
-  await user.click(within(summary()).getByRole("button", { name: "Change source" }));
-  await user.click(
-    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Change source" }),
-  );
-  expect(await screen.findByRole("radio", { name: /Disk image/ })).toBeChecked();
+  // 이름은 남고 파일은 다시 고른다
+  expect(await screen.findByRole("button", { name: /^Name: big/ })).toBeVisible();
 });

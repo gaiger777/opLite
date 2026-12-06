@@ -46,10 +46,8 @@ const ALLOWED: Record<string, number> = {
   "/src/nodes/NodeFenceDialog.tsx": 1,
   "/src/ceph/AddOsdDialog.tsx": 1,
   "/src/realms/RealmsPage.tsx": 1, // 로그인 방식 시험 단계
-  "/src/imports/EsxiImportDialog.tsx": 1,
   "/src/vms/VmBulkDialog.tsx": 1,
   "/src/migration/MigrationWizard.tsx": 2,
-  "/src/vmware/MigrationWizard.tsx": 2,
   "/src/vmware/PreflightTable.tsx": 1,
   "/src/vmware/VmPicker.tsx": 1,
   // 차트의 범례·"표로 보기"

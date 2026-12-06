@@ -1,7 +1,6 @@
 {
   "vmware": {
     "back": "뒤로",
-    "nextTo": "다음: {{step}}",
     "yes": "예",
     "no": "아니요",
     "countOf": "{{state}} {{count}}",
@@ -238,13 +237,10 @@
     },
     "wizard": {
       "step": {
-        "source": "연결",
         "vms": "VM 고르기",
-        "mapping": "대상 맞추기",
         "policy": "방식·일정",
         "check": "확인"
       },
-      "pickSource": "원본 고르기",
       "noSources": "아직 저장한 vCenter·ESXi 연결이 없습니다.",
       "draftLocked": "초안 {{name}}을(를) 이미 저장했습니다. 이름·원본·방식은 그대로입니다.",
       "reload": "다시 읽기",
@@ -300,12 +296,9 @@
     "mapping": {
       "networks": "네트워크",
       "networksHint": "고른 VM이 쓰는 네트워크만 보입니다. 비워 두면 확인 단계가 알려 줍니다.",
-      "sourceNetwork": "VMware 네트워크",
-      "ourNetwork": "Orbivisor 네트워크",
       "unmapped": "맞추지 않음",
       "datastores": "데이터스토어",
       "datastore": "데이터스토어",
-      "pool": "스토리지 풀",
       "useDefault": "기본 풀",
       "defaultPool": "기본 풀",
       "none": "없음",
@@ -351,7 +344,6 @@
       "protectSourceHint": "원본 NIC를 켤 때 끊긴 채로 두게 하고 설명을 붙입니다."
     },
     "preflight": {
-      "running": "VM마다 확인하는 중…",
       "summary": "통과 {{ok}} · 경고 {{warn}} · 막힘 {{blocked}}",
       "table": "확인 결과",
       "vm": "VM",

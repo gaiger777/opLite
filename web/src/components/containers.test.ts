@@ -48,6 +48,9 @@ const COMPOSERS = [
   // 템플릿 배포·이미지 받기(CX-9 — 85-8 서랍에서)
   "/src/templates/create/DeployCreate.tsx",
   "/src/images/create/DownloadCreate.tsx",
+  // 새 이전·대상 맞추기(CX-10 — 화면 마법사에서 작성기 화면으로)
+  "/src/migrate/create/MigrationCreate.tsx",
+  "/src/migrate/create/ImportTarget.tsx",
 ];
 
 /**
