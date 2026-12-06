@@ -82,8 +82,14 @@ const PREVIEW = {
 async function openRemote(v: Vm = web) {
   renderPage(<VmMigrateDialog vm={v} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: `Migrate ${v.name}` });
+  expect(dialog).not.toHaveAttribute("data-slot", "create-sheet");
   await userEvent.click(await within(dialog).findByRole("radio", { name: "Another cluster" }));
-  return screen.findByRole("dialog", { name: `Migrate ${v.name}` });
+  // 다른 클러스터 쪽은 칸이 4개를 넘어 옆 서랍이다(이 클러스터 안 옮기기는 대화상자)
+  return waitFor(() => {
+    const sheet = screen.getByRole("dialog", { name: `Migrate ${v.name}` });
+    expect(sheet).toHaveAttribute("data-slot", "create-sheet");
+    return sheet;
+  });
 }
 
 it("picks a remote, maps by name, shows the no-copy and L2 chips and starts a live move", async () => {
@@ -198,9 +204,10 @@ it("opens a stopped VM on the other-cluster side with only the powered-off move"
   mockLists({ vm: [off], node: NODES, volume: [], "storage-pool": [] });
   remoteLists();
   renderPage(<VmMigrateDialog vm={off} onClose={() => {}} />);
-  // 노드를 읽으면 다른 클러스터 쪽 대화상자로 바뀐다
+  // 노드를 읽으면 다른 클러스터 쪽 옆 서랍으로 바뀐다
   expect(await screen.findByRole("radio", { name: "Another cluster" })).toBeChecked();
   const dialog = screen.getByRole("dialog", { name: "Migrate off" });
+  expect(dialog).toHaveAttribute("data-slot", "create-sheet");
   expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
   expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
 });

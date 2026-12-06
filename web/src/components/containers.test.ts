@@ -54,6 +54,9 @@ const COMPOSERS = [
   "/src/images/create/DownloadCreate.tsx",
 ];
 
+/** 칸이 5개 이상이라 옆 서랍인 것(계획 90-9 뒤 고침): 다른 클러스터로 옮기기 — 이 클러스터 안 옮기기는 대화상자 그대로 */
+const SHEETS_909 = ["/src/fleet/FleetMoveForm.tsx"];
+
 /**
  * 칸이 4개를 넘어도 대화상자로 두는 것(파일 → 원본의 칸 수 — 함께 보이지 않는 갈래 칸도 센다). 새로 더하지 않는다: 칸이 5개 이상인 새 폼은
  * `CreateSheet`로.
@@ -64,8 +67,8 @@ const KEPT: Record<string, number> = {
   "/src/permissions/PermissionsPanel.tsx": 5,
 };
 
-it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-8", () => {
-  for (const file of SHEETS) {
+it("uses the side sheet (not a dialog) for the forms moved in plans 85-6, 85-8 and 90-9", () => {
+  for (const file of [...SHEETS, ...SHEETS_909]) {
     const text = source(file);
     expect(text, file).toMatch(/<CreateSheet\b/);
     expect(text, file).not.toMatch(/<FormDialog\b/);
@@ -117,6 +120,7 @@ it("has no fixed-height scroll box inside the moved forms (one scrolling body)",
     "/src/backups/create/JobCreate.tsx",
     "/src/ha-groups/create/GroupCreate.tsx",
     "/src/ha-checks/create/CheckCreate.tsx",
+    ...SHEETS_909,
     "/src/dr/PlanEditor.tsx",
   ]) {
     const boxes = source(file).match(/\bmax-h-[^\s"'`]+/g) ?? [];
