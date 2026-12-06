@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { SecurityGroupPage } from "@/security-groups/SecurityGroupPage";
 import { NODE, securityGroup } from "@/test/fixtures";
+import { simulatedFlow, simulation } from "@/test/flows";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -341,34 +342,31 @@ it("says when no NIC with the group is watched", async () => {
   expect(screen.queryByRole("columnheader", { name: "Hits" })).not.toBeInTheDocument();
 });
 
-it("simulates the edited rules before saving (89-7 mock)", async () => {
+it("simulates the edited rules before saving", async () => {
   mockLists({ "security-group": [ssh], node: [FLOW_SG_NODE] });
   let body: unknown;
   server.use(
     http.get(apiUrl(`/security-groups/${ssh.id}/hits`), () => HttpResponse.json(hits(1))),
-    http.post(apiUrl("/security-groups/simulate"), async ({ request }) => {
+    http.post(apiUrl("/security-groups/-simulate"), async ({ request }) => {
       body = await request.json();
-      return HttpResponse.json({
-        from_ms: 0,
-        to_ms: 1,
-        unknown_nics: 0,
-        groups: [
-          {
-            group: "ssh",
-            newly_allowed: 0,
-            would_block: [{ vm: "v", nic: 0, dir: "in", proto: 6, port: 22, count: 9, last_ms: 0 }],
-          },
-        ],
-      });
+      return HttpResponse.json(
+        simulation([{ group: "ssh", would_block: [simulatedFlow({ count: 9 })] }], {
+          unobserved_nics: 2,
+          incomplete_nodes: ["node2"],
+        }),
+      );
     }),
   );
   open();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Simulate before saving" }));
-  expect(
-    await screen.findByText(/With this change 9 connections from the past 7 days would be blocked/),
-  ).toBeInTheDocument();
+  const line = await screen.findByText(
+    /With this change 9 connections from the past 7 days would be blocked/,
+  );
+  expect(line).toHaveTextContent("2 unobserved NICs are unknown.");
+  expect(line).toHaveTextContent("Some nodes did not answer");
   expect(body).toMatchObject({ groups: [{ name: "ssh", spec: { mode: "enforce" } }] });
+  expect(body).toHaveProperty("window");
 });
 
 it("hides hits and simulate on a cluster that does not observe flows", async () => {

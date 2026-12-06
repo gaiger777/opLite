@@ -1,5 +1,6 @@
 // 흐름·관측·제안 화면(계획 89-8) 시험의 서버 모양
 import type { Node } from "@/api/types";
+import type { FlowSimulation, SimulatedFlow } from "@/flows/actions";
 import type { FlowRow, FlowsResponse, FlowSuggestion, FlowWatch } from "@/flows/model";
 import { folderId, NODE } from "@/test/fixtures";
 
@@ -70,4 +71,54 @@ export function suggestion(
       ...status,
     },
   } as unknown as FlowSuggestion;
+}
+
+/** 막힐 흐름 한 줄(돌려 보기 답 — 기록 칸 + 지금·뒤 판정) */
+export function simulatedFlow(extra: Partial<SimulatedFlow>): SimulatedFlow {
+  return {
+    vm: "019a0f3c-0000-7000-8001-000000000001",
+    nic: 0,
+    dir: "in",
+    proto: 6,
+    port: 22,
+    rule: "default-in",
+    verdict: "allow",
+    count: 1,
+    first_ms: 0,
+    last_ms: 0,
+    now: "allow",
+    then: "deny",
+    then_rule: "default-in",
+    ...extra,
+  } as SimulatedFlow;
+}
+
+/** 돌려 보기 답(89-7 `FlowSimulation`): 그룹마다 막힐 흐름 — 줄·연결 수는 그 흐름으로 센다 */
+export function simulation(
+  groups: { group: string; would_block: SimulatedFlow[]; newly_allowed?: number }[],
+  extra: Partial<FlowSimulation> = {},
+): FlowSimulation {
+  const sum = (rows: SimulatedFlow[]) => rows.reduce((n, f) => n + f.count, 0);
+  return {
+    window: { from: 0, to: 1 },
+    nics: 3,
+    unobserved_nics: 0,
+    unobserved: [],
+    flows: 40,
+    connections: 1234,
+    unknown: 0,
+    would_block: groups.reduce((n, g) => n + g.would_block.length, 0),
+    newly_allowed: groups.reduce((n, g) => n + (g.newly_allowed ?? 0), 0),
+    groups: groups.map((g) => ({
+      group: g.group,
+      would_block: g.would_block,
+      would_block_flows: g.would_block.length,
+      would_block_connections: sum(g.would_block),
+      newly_allowed_flows: g.newly_allowed ?? 0,
+      newly_allowed_connections: g.newly_allowed ?? 0,
+    })),
+    incomplete_nodes: [],
+    truncated: false,
+    ...extra,
+  };
 }

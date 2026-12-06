@@ -524,6 +524,7 @@ export function stateTone(
     case "failed":
       return "danger";
     case "computing":
+    case "applying":
       return "info";
     case "dismissed":
       return "neutral";
@@ -562,11 +563,6 @@ export function ruleService(rule: Rule, any: string): string {
   }
   const name = rule.protocol.toUpperCase().replace("ICMPV6", "ICMPv6");
   return rule.ports ? `${name} ${rule.ports}` : name;
-}
-
-/** 제안에서 만든 그룹 이름(적용 뒤 맞은 수를 읽을 그룹) */
-export function suggestedGroups(s: FlowSuggestion): string[] {
-  return (s.status.groups ?? []).map((g) => g.security_group);
 }
 
 /** 고친 것에 VM 하나를 다른 묶음으로 옮김을 더한다(같은 묶음이면 옮김을 지움) */

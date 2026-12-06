@@ -7,8 +7,8 @@ import type { FlowSuggestion } from "@/flows/model";
 import { SuggestionPage } from "@/flows/SuggestionPage";
 import { SuggestionsPage } from "@/flows/SuggestionsPage";
 import { expectNoAxeViolations } from "@/test/axe";
-import { folder, securityGroup, vm } from "@/test/fixtures";
-import { FLOW_NODE, suggestion } from "@/test/flows";
+import { folder, vm } from "@/test/fixtures";
+import { FLOW_NODE, simulatedFlow, simulation, suggestion } from "@/test/flows";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -258,106 +258,227 @@ describe("detail", () => {
     }
   });
 
-  it("simulates, applies in audit mode and promotes to enforce (89-7 mock)", async () => {
+  it("simulates with the real result shape and shows the blocked flows", async () => {
     const s = suggestion("tiers", READY);
-    const calls: { path: string; body: unknown }[] = [];
-    const record = async ({ request }: { request: Request }) => {
-      const text = await request.text();
-      calls.push({ path: new URL(request.url).pathname, body: text ? JSON.parse(text) : null });
-    };
+    let body: unknown;
     server.use(
-      http.post(apiUrl(`/flow-suggestions/${s.id}/simulate`), async (info) => {
-        await record(info);
-        return HttpResponse.json({
-          from_ms: 0,
-          to_ms: 1,
-          unknown_nics: 1,
-          groups: [
-            {
-              group: "db",
-              newly_allowed: 0,
-              would_block: [
-                {
-                  vm: db1.id,
-                  nic: 0,
-                  dir: "in",
-                  peer: "10.0.0.7/32",
-                  peer_ref: { kind: "vm_hidden" },
-                  proto: 6,
-                  port: 22,
-                  count: 4,
-                  last_ms: Date.now(),
-                },
-              ],
-            },
-          ],
-        });
-      }),
-      http.post(apiUrl(`/flow-suggestions/${s.id}/apply`), async (info) => {
-        await record(info);
-        return HttpResponse.json({ id: "t4" }, { status: 202 });
+      http.post(apiUrl(`/flow-suggestions/${s.id}/simulate`), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(
+          simulation(
+            [
+              {
+                group: "sg-db",
+                would_block: [
+                  simulatedFlow({
+                    vm: db1.id,
+                    peer: "10.0.0.7/32",
+                    peer_ref: { kind: "vm_hidden" },
+                    count: 4,
+                    last_ms: Date.now(),
+                  }),
+                ],
+              },
+              { group: "sg-web", would_block: [], newly_allowed: 2 },
+            ],
+            { unobserved_nics: 1, truncated: true },
+          ),
+        );
       }),
     );
     detail(s);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Simulate" }));
-    expect(
-      await screen.findByText(/4 connections in the window would be blocked/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/1 unobserved NIC is unknown/)).toBeInTheDocument();
+    const band = await screen.findByText(/4 connections in the window would be blocked/);
+    expect(band).toHaveTextContent("2 newly allowed.");
+    expect(band).toHaveTextContent("1 unobserved NIC is unknown.");
+    expect(band).toHaveTextContent("Some nodes did not answer or records were cut");
+    expect(body).toEqual({});
     await user.click(screen.getByRole("button", { name: "Show them" }));
     const drawer = await screen.findByRole("dialog", { name: /Evidence/ });
     expect(drawer).toHaveAccessibleDescription("Flows the new rules would block");
     expect(within(drawer).getByText("VM you cannot see")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-
-    await user.click(screen.getByRole("button", { name: "Apply" }));
-    const dialog = await screen.findByRole("dialog", { name: "Apply suggestion tiers" });
-    expect(within(dialog).getByLabelText("Watch (days)")).toHaveValue(14);
-    await user.click(within(dialog).getByLabelText("sg-db"));
-    await user.click(within(dialog).getByRole("button", { name: "Apply in audit mode" }));
-    expect(await screen.findByText("Applying suggestion tiers.")).toBeInTheDocument();
-    expect(calls.map((c) => c.path.replace(/.*\/flow-suggestions/, ""))).toEqual([
-      `/${s.id}/simulate`,
-      `/${s.id}/apply`,
-    ]);
-    expect(calls[1]!.body).toEqual({ mode: "audit", monitor_days: 14, groups: ["web"] });
   });
 
-  it("asks for the name before enforcing when something would have been blocked", async () => {
-    const s = suggestion("tiers", { ...READY, state: "applied" });
-    const web = { ...securityGroup("sg-web"), spec: { rules: [], mode: "audit" as const } };
-    const db = { ...securityGroup("sg-db"), spec: { rules: [], mode: "audit" as const } };
-    mockLists({
-      node: [FLOW_NODE],
-      vm: [web1, web2, db1],
-      folder: [prod],
-      "security-group": [web, db],
-    });
-    let enforced = false;
+  it("shows a simulate error from the server", async () => {
+    const s = suggestion("tiers", READY);
     server.use(
-      http.get(apiUrl("/flow-suggestions"), () => HttpResponse.json({ revision: 1, items: [s] })),
-      http.get(apiUrl(`/flow-suggestions/${s.name}`), () => HttpResponse.json(s)),
-      http.get(apiUrl("/security-groups/:key/hits"), ({ params }) =>
+      http.post(apiUrl(`/flow-suggestions/${s.id}/simulate`), () =>
+        HttpResponse.json(
+          { code: "suggestion_stale", message: "the security group sg-ssh changed" },
+          { status: 409 },
+        ),
+      ),
+    );
+    detail(s);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Simulate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the security group sg-ssh changed");
+  });
+
+  it("applies in audit mode, follows applying → applied and promotes to enforce", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const ready = suggestion("tiers", READY);
+    const applied: Partial<FlowSuggestion["status"]> = {
+      ...READY,
+      state: "applied",
+      applied: {
+        at: now,
+        task: "019a0f3c-0000-7000-800b-000000000004",
+        mode: "audit",
+        groups: [
+          { id: "019a0f3c-0000-7000-8007-000000000001", name: "sg-web" },
+          { id: "019a0f3c-0000-7000-8007-000000000002", name: "sg-db" },
+        ],
+        nics: [{ vm: web1.id, nic: 0 }],
+        watch: "019a0f3c-0000-7000-8009-000000000001",
+        monitor_until: now + 14 * 86_400,
+        warnings: ["could not create the watch: 8 flow watches at most"],
+      },
+    };
+    let current = ready;
+    const calls: { path: string; body: unknown; ifMatch: string | null }[] = [];
+    mockLists({ node: [FLOW_NODE], vm: [web1, web2, db1], folder: [prod] });
+    server.use(
+      http.get(apiUrl("/flow-suggestions"), () =>
+        HttpResponse.json({ revision: 1, items: [current] }),
+      ),
+      http.get(apiUrl("/flow-suggestions/tiers"), () => HttpResponse.json(current)),
+      http.get(apiUrl("/security-groups/:key/hits"), () =>
         HttpResponse.json({
           rules: [],
-          default_in: { rule: 0, allowed: 0, denied: 0, would_deny: params.key === db.id ? 3 : 0 },
+          default_in: { rule: 0, allowed: 0, denied: 0, would_deny: 0 },
           counted_nics: 1,
           total_nics: 1,
           incomplete_nodes: [],
           mode: "audit",
         }),
       ),
-      http.post(apiUrl(`/flow-suggestions/${s.id}/enforce`), () => {
-        enforced = true;
-        return HttpResponse.json({ id: "t5" }, { status: 202 });
+      http.post(apiUrl(`/flow-suggestions/${ready.id}/apply`), async ({ request }) => {
+        calls.push({
+          path: "apply",
+          body: await request.json(),
+          ifMatch: request.headers.get("if-match"),
+        });
+        current = suggestion("tiers", {
+          ...READY,
+          state: "applying",
+          task: "019a0f3c-0000-7000-800b-000000000004",
+        });
+        return HttpResponse.json(
+          {
+            id: "019a0f3c-0000-7000-800b-000000000004",
+            revision: 9,
+            labels: {},
+            spec: { op: { kind: "flow-suggestion-apply" }, target: ready.id },
+            status: { state: "pending" },
+          },
+          { status: 202 },
+        );
       }),
+      http.post(apiUrl(`/flow-suggestions/${ready.id}/enforce`), () => {
+        calls.push({ path: "enforce", body: null, ifMatch: null });
+        current = suggestion("tiers", {
+          ...applied,
+          state: "enforced",
+          applied: { ...applied.applied!, enforced_at: now + 60 },
+        });
+        return HttpResponse.json(current);
+      }),
+    );
+    const { container } = renderPage(<SuggestionPage />, {
+      path: "/flow-suggestions/:name",
+      url: "/flow-suggestions/tiers",
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    const dialog = await screen.findByRole("dialog", { name: "Apply suggestion tiers" });
+    expect(within(dialog).getByLabelText("Watch (days)")).toHaveValue(14);
+    await user.click(within(dialog).getByLabelText("sg-db"));
+    await user.click(within(dialog).getByRole("button", { name: "Apply in audit mode" }));
+    expect(await screen.findByText("Apply flow suggestion tiers")).toBeInTheDocument();
+    expect(calls[0]).toEqual({
+      path: "apply",
+      body: { mode: "audit", monitor_days: 14, groups: ["web"] },
+      ifMatch: "3",
+    });
+
+    // 적용 중: 상태 띠 + Task 링크, 동작 단추 없음
+    expect(await screen.findByText(/Applying… creating the groups/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View task" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("task=019a0f3c-0000-7000-800b-000000000004"),
+    );
+    for (const name of ["Simulate", "Apply", "Dismiss"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+
+    // Task가 끝나 기록만 적용: 지켜보기 끝·경고·막힐 뻔한 것 띠(셈 중이라 2초마다 다시 읽음)
+    current = suggestion("tiers", applied);
+    expect(
+      await screen.findByText(/Applied in audit mode/, {}, { timeout: 5_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Watching denied connections until/)).toBeInTheDocument();
+    expect(
+      screen.getByText("could not create the watch: 8 flow watches at most"),
+    ).toBeInTheDocument();
+    expect(await screen.findAllByText(/0 would deny · observed NICs 1\/1/)).toHaveLength(2);
+    await expectNoAxeViolations(container);
+
+    // 막힐 뻔한 것이 없으면 확인만으로 집행
+    await user.click(screen.getByRole("button", { name: "Promote to enforce" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Enforce suggestion tiers?" });
+    expect(within(confirm).queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Enforce" }));
+    expect(await screen.findByText("Suggestion tiers is enforced.")).toBeInTheDocument();
+    expect(calls.map((c) => c.path)).toEqual(["apply", "enforce"]);
+    expect(await screen.findByText(/Enforced .*\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Promote to enforce" })).not.toBeInTheDocument();
+  }, 10_000);
+
+  it("asks for the name before enforcing when something would have been blocked", async () => {
+    const s = suggestion("tiers", {
+      ...READY,
+      state: "applied",
+      applied: {
+        at: Math.floor(Date.now() / 1000) - 3_600,
+        task: "019a0f3c-0000-7000-800b-000000000004",
+        mode: "audit",
+        groups: [
+          { id: "019a0f3c-0000-7000-8007-000000000001", name: "sg-web" },
+          { id: "019a0f3c-0000-7000-8007-000000000002", name: "sg-db" },
+        ],
+        nics: [],
+      },
+    });
+    setup([s]);
+    server.use(
+      http.get(apiUrl("/security-groups/:key/hits"), ({ params }) =>
+        HttpResponse.json({
+          rules: [],
+          default_in: {
+            rule: 0,
+            allowed: 0,
+            denied: 0,
+            would_deny: params.key === "019a0f3c-0000-7000-8007-000000000002" ? 3 : 0,
+          },
+          counted_nics: 1,
+          total_nics: 1,
+          incomplete_nodes: [],
+          mode: "audit",
+        }),
+      ),
+      // 그 사이 다른 사람이 상태를 바꿨다 — 서버가 409로 알린다
+      http.post(apiUrl(`/flow-suggestions/${s.id}/enforce`), () =>
+        HttpResponse.json(
+          { code: "suggestion_not_applied", message: "the suggestion is ready, not applied" },
+          { status: 409 },
+        ),
+      ),
     );
     renderPage(<SuggestionPage />, {
       path: "/flow-suggestions/:name",
       url: "/flow-suggestions/tiers",
     });
-    expect(await screen.findByText(/Applied in audit mode/)).toBeInTheDocument();
     expect(await screen.findByText(/3 would deny · observed NICs 1\/1/)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Promote to enforce" }));
@@ -367,22 +488,21 @@ describe("detail", () => {
     expect(submit).toBeDisabled();
     await user.type(within(dialog).getByRole("textbox"), "tiers");
     await user.click(submit);
-    expect(await screen.findByText("Enforcing suggestion tiers.")).toBeInTheDocument();
-    expect(enforced).toBe(true);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "the suggestion is ready, not applied",
+    );
   });
 
-  it("says when the server cannot simulate yet", async () => {
-    const s = suggestion("tiers", READY);
-    server.use(
-      http.post(apiUrl(`/flow-suggestions/${s.id}/simulate`), () =>
-        HttpResponse.json(
-          { code: "not_found", message: `no API at /flow-suggestions/${s.id}/simulate` },
-          { status: 404 },
-        ),
-      ),
+  it("shows why the last apply was undone", async () => {
+    detail(
+      suggestion("tiers", {
+        ...READY,
+        error: "vm db1 changed; everything this apply changed was undone",
+      }),
     );
-    detail(s);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Simulate" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("This server cannot simulate yet.");
+    expect(
+      await screen.findByText(/The last apply failed: vm db1 changed; everything/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
   });
 });

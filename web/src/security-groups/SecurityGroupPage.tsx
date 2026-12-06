@@ -41,8 +41,8 @@ import {
 } from "@/security-groups/rules";
 import { groupNics } from "@/routing/routing";
 import { AuditChip, groupUsers } from "@/security-groups/SecurityGroupsPage";
-import { blockedCount, type SimulateResult, simulateGroups } from "@/flows/actions";
-import { FLOW_OBSERVE, isOldServer, type SecurityGroupHits, useHits } from "@/flows/api";
+import { blockedCount, type FlowSimulation, simulateGroups } from "@/flows/actions";
+import { FLOW_OBSERVE, type SecurityGroupHits, useHits } from "@/flows/api";
 import { Stamp } from "@/components/Stamp";
 
 /** 원격 그룹 규칙·기록만 모드(계획 89-1)의 기능: 노드를 읽을 수 있고 모든 노드가 알릴 때만 고르게 한다(섞인 판은 409). */
@@ -108,10 +108,10 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
       ? counted.rules.find((r) => r.rule === i + 1)
       : undefined;
   const simulating = observe && write && perms.anywhere("network.flows");
-  const [simulation, setSimulation] = useState<SimulateResult | "running" | null>(null);
+  const [simulation, setSimulation] = useState<FlowSimulation | "running" | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
 
-  /** 저장 전 돌려 보기(89-7 `POST /security-groups/simulate`): 이 바뀜으로 지난 7일 흐름 중 무엇이 막히나 */
+  /** 저장 전 돌려 보기(89-7 `POST /security-groups/-simulate`): 이 바뀜으로 지난 7일 흐름 중 무엇이 막히나 */
   async function simulate() {
     const found = validateRules(rows);
     setErrors(found);
@@ -130,7 +130,7 @@ function RulesEditor({ group, groupNames }: { group: SecurityGroup; groupNames: 
       );
     } catch (err) {
       setSimulation(null);
-      setSimError(isOldServer(err) ? t("flows.simulate.unsupported") : errorMessage(t, err));
+      setSimError(errorMessage(t, err));
     }
   }
 
@@ -610,7 +610,7 @@ function HitsCells({
 }
 
 /** 저장 전 돌려 보기 결과 띠 */
-function SimulateLine({ result }: { result: SimulateResult }) {
+function SimulateLine({ result }: { result: FlowSimulation }) {
   const { t } = useTranslation();
   const blocked = blockedCount(result);
   return (
@@ -618,7 +618,8 @@ function SimulateLine({ result }: { result: SimulateResult }) {
       {blocked > 0
         ? t("flows.sg.simulateBlocked", { count: blocked, days: HITS_DAYS })
         : t("flows.sg.simulateClean", { days: HITS_DAYS })}{" "}
-      {result.unknown_nics > 0 && t("flows.simulate.unknown", { count: result.unknown_nics })}
+      {result.unobserved_nics > 0 && t("flows.simulate.unknown", { count: result.unobserved_nics })}{" "}
+      {(result.truncated || result.incomplete_nodes.length > 0) && t("flows.simulate.partial")}
     </p>
   );
 }

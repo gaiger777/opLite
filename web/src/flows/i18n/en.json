@@ -137,8 +137,11 @@
         "stale": "VMs, NICs or groups changed since it was computed — recompute before applying.",
         "applied": "Applied in audit mode: the new groups log what they would block instead of blocking. Promote to enforce once nothing would be blocked.",
         "enforced": "Enforced.",
-        "dismissed": "Dismissed (deleted after 30 days)."
-      }
+        "dismissed": "Dismissed (deleted after 30 days).",
+        "applying": "Applying… creating the groups and attaching them to NICs. This page updates when it finishes."
+      },
+      "task": "View task",
+      "undone": "The last apply failed: {{error}}"
     },
     "empty": {
       "rows": "No flows",
@@ -209,7 +212,8 @@
       "stale": "Stale",
       "applied": "Applied (audit)",
       "enforced": "Enforced",
-      "dismissed": "Dismissed"
+      "dismissed": "Dismissed",
+      "applying": "Applying"
     },
     "confidence": {
       "high": "High",
@@ -342,7 +346,7 @@
       "unknown_one": "{{count}} unobserved NIC is unknown.",
       "unknown_other": "{{count}} unobserved NICs are unknown.",
       "show": "Show them",
-      "unsupported": "This server cannot simulate yet."
+      "partial": "Some nodes did not answer or records were cut, so the counts may be low."
     },
     "apply": {
       "open": "Apply",
@@ -354,20 +358,26 @@
       "enforce": "Enforce",
       "enforceHelp": "Blocks right away — rare connections not seen in the window are blocked too.",
       "days": "Watch (days)",
-      "daysHelp": "Records denied connections on the applied VMs for this many days (14 by default).",
+      "daysHelp": "Records denied connections on the applied VMs for this many days (14 by default, 0 to not watch).",
       "groups": "Groups to apply",
       "submitAudit": "Apply in audit mode",
       "submitEnforce": "Apply and enforce",
-      "started": "Applying suggestion {{name}}.",
       "errors": {
-        "days": "Use 1–30 days.",
+        "days": "Use 0–30 days.",
         "groups": "Pick at least one group."
       }
     },
     "applied": {
       "band": "Connections that would have been blocked during audit (per group):",
       "wouldDeny_one": "{{count}} would deny · observed NICs {{counted}}/{{total}}",
-      "wouldDeny_other": "{{count}} would deny · observed NICs {{counted}}/{{total}}"
+      "wouldDeny_other": "{{count}} would deny · observed NICs {{counted}}/{{total}}",
+      "facts": "Applied {{at}} ({{mode}}).",
+      "enforcedAt": "Enforced {{at}}.",
+      "watchUntil": "Watching denied connections until {{until}}.",
+      "groups": "Groups:",
+      "audit": "audit",
+      "enforce": "enforce",
+      "watchedUntil": "Watched denied connections until {{until}}."
     },
     "enforce": {
       "open": "Promote to enforce",
@@ -376,7 +386,7 @@
       "risky_one": "{{count}} connection would have been blocked during audit (or it is not known yet). Add rules to the group if it is needed, or type the name to enforce anyway.",
       "risky_other": "{{count}} connections would have been blocked during audit (or it is not known yet). Add rules to the groups if they are needed, or type the name to enforce anyway.",
       "submit": "Enforce",
-      "started": "Enforcing suggestion {{name}}."
+      "done": "Suggestion {{name}} is enforced."
     },
     "alert": {
       "kind": "Denied connections (flows)",

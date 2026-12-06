@@ -1,5 +1,5 @@
 // 흐름·관측·제안 화면(계획 89-8)의 질의와 쓰기: `/flows`·`/flows/live`·`/flow-watches`·`/security-groups/{key}/hits`·
-// `/flow-suggestions`(계획 89-2·89-5·89-6 끝점). 돌려 보기·적용·집행(계획 89-7)은 아직 서버 스키마가 없어 `actions.ts`가 맡는다.
+// `/flow-suggestions`(계획 89-2·89-5·89-6 끝점). 돌려 보기·적용·집행(계획 89-7)은 `actions.ts`.
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, ApiError, call } from "@/api/client";
@@ -97,10 +97,12 @@ export function wouldDeny(hits: SecurityGroupHits): number {
   return hits.rules.reduce((n, r) => n + r.would_deny, 0) + hits.default_in.would_deny;
 }
 
-/** 셈 중인 제안이 있으면 자주 다시 읽는다(제안은 watch 대신 질의 — 첫 화면 구독 종류를 늘리지 않음) */
+/** 셈·적용 중인 제안이 있으면 자주 다시 읽는다(제안은 watch 대신 질의 — 첫 화면 구독 종류를 늘리지 않음) */
 function pollWhileComputing(items: FlowSuggestion[] | FlowSuggestion | undefined) {
   const list = items === undefined ? [] : Array.isArray(items) ? items : [items];
-  return list.some((s) => s.status.state === "computing") ? 2_000 : 30_000;
+  return list.some((s) => s.status.state === "computing" || s.status.state === "applying")
+    ? 2_000
+    : 30_000;
 }
 
 export function useSuggestions(enabled = true) {

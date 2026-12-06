@@ -33,12 +33,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { type Task } from "@/api/types";
 import {
   applySuggestion,
   asEvidence,
   blockedCount,
   enforceSuggestion,
-  type SimulateResult,
+  type FlowSimulation,
+  openedCount,
   simulateSuggestion,
 } from "@/flows/actions";
 import { isOldServer, useHitsOf, useSuggestion, useSuggestionWrites, wouldDeny } from "@/flows/api";
@@ -57,14 +59,16 @@ import {
   stateTone,
   type SuggestedFix,
   type SuggestedRule,
-  suggestedGroups,
   withDrop,
   withMove,
 } from "@/flows/model";
 import { useScopeText } from "@/flows/SuggestionsPage";
 import { errorMessage } from "@/i18n/errors";
+import { formatStamp } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { useList } from "@/api/live";
+import { TASK_PARAM } from "@/tasks/center";
+import { trackTask } from "@/tasks/tasks";
 
 /** 지켜보기(적용 뒤 막힘만 관측) 기본·상한 날(설계 §9.2) */
 const MONITOR_DAYS = 14;
@@ -114,7 +118,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
   const [applying, setApplying] = useState(false);
   const [enforcing, setEnforcing] = useState(false);
   const [dismissing, setDismissing] = useState(false);
-  const [simulation, setSimulation] = useState<SimulateResult | "running" | null>(null);
+  const [simulation, setSimulation] = useState<FlowSimulation | "running" | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const groups = s.status.groups ?? [];
   const rules = s.status.rules ?? [];
@@ -156,7 +160,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
       setSimulation(await simulateSuggestion(s.id));
     } catch (err) {
       setSimulation(null);
-      setSimError(isOldServer(err) ? t("flows.simulate.unsupported") : errorMessage(t, err));
+      setSimError(errorMessage(t, err));
     }
   }
 
@@ -376,7 +380,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
       <ResourceHeader
         name={s.name}
         status={
-          <StatusChip tone={stateTone(state)} busy={state === "computing"}>
+          <StatusChip tone={stateTone(state)} busy={state === "computing" || state === "applying"}>
             {t(`flows.state.${state}`)}
           </StatusChip>
         }
@@ -428,11 +432,14 @@ function Detail({ s }: { s: FlowSuggestion }) {
                 {t("flows.enforce.open")}
               </Button>
             )}
-            {!closed(state) && state !== "applied" && perms.anywhere("network.flows") && (
-              <Button variant="ghost" onClick={() => setDismissing(true)}>
-                {t("flows.suggestion.dismiss")}
-              </Button>
-            )}
+            {!closed(state) &&
+              state !== "applied" &&
+              state !== "applying" &&
+              perms.anywhere("network.flows") && (
+                <Button variant="ghost" onClick={() => setDismissing(true)}>
+                  {t("flows.suggestion.dismiss")}
+                </Button>
+              )}
           </div>
         }
       />
@@ -464,6 +471,7 @@ function Detail({ s }: { s: FlowSuggestion }) {
           )}
         />
       )}
+      {s.status.applied && <AppliedBand s={s} />}
       {state === "applied" && <WouldDenyBand s={s} />}
       <Section title={t("flows.suggestion.groupsTitle", { count: groups.length })}>
         <DataTable
@@ -584,12 +592,29 @@ function RuleText({ rule }: { rule: SuggestedRule["rule"] }) {
   );
 }
 
-/** 셈 중·실패·낡음·버림·적용·집행 띠 */
+/** 셈 중·실패·낡음·버림·적용 중(Task 링크)·적용·집행 띠, 되돌린 적용의 오류 */
 function StateBand({ s }: { s: FlowSuggestion }) {
   const { t } = useTranslation();
   const state = s.status.state;
   if (state === "ready") {
-    return null;
+    // 실패해 되돌린 적용은 `ready` + 오류(Task 오류와 같은 글)
+    return s.status.error ? (
+      <p role="status" className="text-sm text-destructive">
+        {t("flows.band.undone", { error: s.status.error })}
+      </p>
+    ) : null;
+  }
+  if (state === "applying") {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("flows.band.state.applying")}{" "}
+        {s.status.task && (
+          <Link to={`?${TASK_PARAM}=${s.status.task}`} className="underline underline-offset-4">
+            {t("flows.band.task")}
+          </Link>
+        )}
+      </p>
+    );
   }
   const tone =
     state === "failed"
@@ -606,10 +631,10 @@ function StateBand({ s }: { s: FlowSuggestion }) {
 }
 
 /** 돌려 보기 결과 띠(89-7): "지난 기간 흐름 중 n개가 막힘"(관측 NIC만) + 목록 서랍 */
-function SimulateBand({ result, onShow }: { result: SimulateResult; onShow(): void }) {
+function SimulateBand({ result, onShow }: { result: FlowSimulation; onShow(): void }) {
   const { t } = useTranslation();
   const blocked = blockedCount(result);
-  const opened = result.groups.reduce((n, g) => n + g.newly_allowed, 0);
+  const opened = openedCount(result);
   return (
     <div
       role="status"
@@ -621,7 +646,9 @@ function SimulateBand({ result, onShow }: { result: SimulateResult; onShow(): vo
       <span className="min-w-0 flex-1">
         {blocked > 0 ? t("flows.simulate.blocked", { count: blocked }) : t("flows.simulate.clean")}{" "}
         {t("flows.simulate.opened", { count: opened })}{" "}
-        {result.unknown_nics > 0 && t("flows.simulate.unknown", { count: result.unknown_nics })}
+        {result.unobserved_nics > 0 &&
+          t("flows.simulate.unknown", { count: result.unobserved_nics })}{" "}
+        {(result.truncated || result.incomplete_nodes.length > 0) && t("flows.simulate.partial")}
       </span>
       {blocked > 0 && (
         <Button variant="link" size="sm" className="h-auto p-0" onClick={onShow}>
@@ -632,14 +659,58 @@ function SimulateBand({ result, onShow }: { result: SimulateResult; onShow(): vo
   );
 }
 
+/** 적용·집행 사실(`status.applied`): 언제·어느 모드, 만든·고친 그룹, 지켜보기 끝, 집행한 때, 경고 */
+function AppliedBand({ s }: { s: FlowSuggestion }) {
+  const { t } = useTranslation();
+  const a = s.status.applied!;
+  // 기록만 적용이면 만든 그룹은 아래 "막힐 뻔한 것" 띠가 보인다
+  const groups = [...(s.status.state === "applied" ? [] : a.groups), ...(a.fixed ?? [])];
+  const now = useNow(60_000);
+  const stamp = (secs: number) => formatStamp(new Date(secs * 1000));
+  return (
+    <div className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+      <p>
+        {t("flows.applied.facts", { at: stamp(a.at), mode: t(`flows.applied.${a.mode}`) })}
+        {a.enforced_at !== undefined &&
+          ` ${t("flows.applied.enforcedAt", { at: stamp(a.enforced_at) })}`}
+        {a.watch &&
+          a.monitor_until !== undefined &&
+          ` ${t(a.monitor_until * 1000 > now ? "flows.applied.watchUntil" : "flows.applied.watchedUntil", { until: stamp(a.monitor_until) })}`}
+      </p>
+      {groups.length > 0 && (
+        <p className="flex flex-wrap gap-x-2">
+          <span>{t("flows.applied.groups")}</span>
+          {groups.map((g) => (
+            <Link
+              key={g.id}
+              to={`/security-groups/${encodeURIComponent(g.name)}`}
+              className="font-mono text-xs underline-offset-4 hover:underline"
+            >
+              {g.name}
+            </Link>
+          ))}
+        </p>
+      )}
+      {(a.warnings ?? []).length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-warning-fg">
+          {a.warnings!.map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** 적용 뒤(기록만): 만든 그룹의 막힐 뻔한 수(맞은 수 — 적용한 때부터, 지켜보기 상한 안) */
 function useWouldDeny(s: FlowSuggestion) {
-  const groups = useList("security-group");
-  const names = suggestedGroups(s);
-  const made = (groups.data ?? []).filter((g) => names.includes(g.name));
+  const made = s.status.applied?.groups ?? [];
   const now = useNow(60_000);
   const to = Math.floor(now / 3_600_000) * 3_600_000 + 3_600_000 - 1;
-  const from = Math.max(s.status.since * 1000, to + 1 - MAX_MONITOR_DAYS * DAY_MS);
+  const from = Math.max(
+    (s.status.applied?.at ?? s.status.since) * 1000,
+    to + 1 - MAX_MONITOR_DAYS * DAY_MS,
+  );
   const hits = useHitsOf(
     made.map((g) => g.id),
     from,
@@ -879,7 +950,7 @@ function ApplyDialog({ s, onClose }: { s: FlowSuggestion; onClose(): void }) {
       onSubmit={async () => {
         const n = Number(days);
         const found: Record<string, string> = {};
-        if (!Number.isInteger(n) || n < 1 || n > MAX_MONITOR_DAYS) {
+        if (days.trim() === "" || !Number.isInteger(n) || n < 0 || n > MAX_MONITOR_DAYS) {
           found.days = "flows.apply.errors.days";
         }
         if (picked.size === 0) {
@@ -889,15 +960,16 @@ function ApplyDialog({ s, onClose }: { s: FlowSuggestion; onClose(): void }) {
         if (Object.keys(found).length > 0) {
           return false;
         }
-        await applySuggestion(s.id, {
+        const task: Task = await applySuggestion(s, {
           mode,
           monitor_days: n,
           ...(picked.size < groups.length && {
             groups: groups.filter((g) => picked.has(g.name)).map((g) => g.name),
           }),
         });
+        // 진행·결과(경고 글 포함)는 Task 알림이, 상태(`applying` → `applied`/`enforced`)는 이 화면이 보인다
+        trackTask(task, t("tasks.op.flow-suggestion-apply", { target: s.name }));
         await writes.refresh();
-        toast.success(t("flows.apply.started", { name: s.name }));
       }}
     >
       <fieldset className="flex flex-col gap-2">
@@ -929,7 +1001,7 @@ function ApplyDialog({ s, onClose }: { s: FlowSuggestion; onClose(): void }) {
           <Input
             id="apply-days"
             type="number"
-            min={1}
+            min={0}
             max={MAX_MONITOR_DAYS}
             className="w-28"
             value={days}
@@ -998,7 +1070,7 @@ function EnforceDialog({
       onConfirm={async () => {
         await enforceSuggestion(s.id);
         await writes.refresh();
-        toast.success(t("flows.enforce.started", { name: s.name }));
+        toast.success(t("flows.enforce.done", { name: s.name }));
       }}
     />
   );
