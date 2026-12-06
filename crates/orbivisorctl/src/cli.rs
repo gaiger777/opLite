@@ -1877,6 +1877,16 @@ enum SecurityGroupCmd {
         #[arg(value_parser = ["enforce", "audit"])]
         mode: String,
     },
+    /// 규칙을 바꾸기 전에 기록된 흐름에 돌려 본다(아무것도 바꾸지 않음 — 계획 89): 막힐 흐름·풀릴 흐름. 파일은 규칙 JSON
+    /// 목록이나 `{"rules": [...]}`(`-`면 표준 입력, `get --json`의 출력도 된다). 없는 그룹이면 새 그룹으로 셈한다.
+    Simulate {
+        group: String,
+        #[arg(short = 'f', long = "file", value_name = "FILE")]
+        file: PathBuf,
+        /// 이 시각부터: `24h`·`7d`, 유닉스 밀리초나 RFC 3339(기본 7일 전)
+        #[arg(long)]
+        since: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -8250,8 +8260,59 @@ async fn security_group(
                 .await?;
             writeln!(out, "security group {group}: mode {mode}")?;
         }
+        SecurityGroupCmd::Simulate { group, file, since } => {
+            let current = client
+                .get(&format!("/security-groups/{}", seg(&group)))
+                .await
+                .ok();
+            let body = security_group_simulate_body(
+                &group,
+                current.as_ref(),
+                read_fence_file(&file)?,
+                since.as_deref(),
+                crate::metrics::now_ms(),
+            )?;
+            let sim = client.post("/security-groups/-simulate", &body).await?;
+            if json_out {
+                print_json(out, &sim)?;
+            } else {
+                crate::flow::write_simulation(out, &sim)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// `security-group simulate`의 본문: 지금 그룹(있으면)의 설명·모드에 파일의 규칙, 기간은 `since`(기본 7일)부터 지금까지
+fn security_group_simulate_body(
+    group: &str,
+    current: Option<&Value>,
+    file: Value,
+    since: Option<&str>,
+    now_ms: i64,
+) -> anyhow::Result<Value> {
+    let rules = match file {
+        Value::Array(rules) => Value::Array(rules),
+        Value::Object(mut o) if o.contains_key("rules") => o.remove("rules").unwrap(),
+        Value::Object(mut o) if o.get("spec").is_some_and(|s| s.get("rules").is_some()) => {
+            o.remove("spec").unwrap()["rules"].take()
+        }
+        _ => bail!("the file must hold a JSON list of rules or {{\"rules\": [...]}}"),
+    };
+    let mut spec = current
+        .map(|g| g["spec"].clone())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    spec["rules"] = rules;
+    let from_ms = match since {
+        Some(s) => crate::metrics::time_ms(s, now_ms)?,
+        None => now_ms - 7 * 86_400_000,
+    };
+    let to = (now_ms / 1000).max(0) as u64;
+    Ok(json!({
+        "groups": [{ "name": group, "spec": spec }],
+        "window": { "from": (from_ms / 1000).max(0) as u64, "to": to },
+    }))
 }
 
 async fn backup(
@@ -15984,6 +16045,34 @@ mod tests {
             parse(&["delete", "web"]).unwrap(),
             SecurityGroupCmd::Delete { group } if group == "web"
         ));
+        // 돌려 보기(계획 89-7): 지금 그룹의 모드는 두고 규칙만 파일의 것으로, 기간은 7일 전부터
+        assert!(matches!(
+            parse(&["simulate", "web", "-f", "-", "--since", "24h"]).unwrap(),
+            SecurityGroupCmd::Simulate { group, since: Some(s), .. } if group == "web" && s == "24h"
+        ));
+        assert!(parse(&["simulate", "web"]).is_err());
+        let rule =
+            json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "443" });
+        let current = json!({ "spec": { "mode": "audit", "rules": [] } });
+        let now = 30 * 86_400_000;
+        let want = json!({
+            "groups": [{ "name": "web", "spec": { "mode": "audit", "rules": [rule] } }],
+            "window": { "from": 23 * 86_400, "to": 30 * 86_400 },
+        });
+        for file in [
+            json!([rule]),
+            json!({ "rules": [rule] }),
+            json!({ "name": "web", "spec": { "rules": [rule] } }),
+        ] {
+            assert_eq!(
+                security_group_simulate_body("web", Some(&current), file, None, now).unwrap(),
+                want
+            );
+        }
+        let new = security_group_simulate_body("new", None, json!([]), Some("1d"), now).unwrap();
+        assert_eq!(new["groups"][0]["spec"], json!({ "rules": [] }));
+        assert_eq!(new["window"]["from"], 29 * 86_400);
+        assert!(security_group_simulate_body("web", None, json!("x"), None, now).is_err());
     }
 
     /// 규칙 번호는 1부터다. 범위 밖이면 아무것도 바꾸지 않고 실패한다.

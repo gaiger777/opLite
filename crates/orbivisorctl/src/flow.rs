@@ -1,5 +1,5 @@
 //! `orbivisorctl flow …`(계획 89): 흐름 관측 범위 `flow watch create|list|extend|delete`(89-2), 보안 그룹 제안
-//! `flow suggest`·`flow suggestion list|get|dismiss`(89-6). 범위는 하나 —
+//! `flow suggest`·`flow suggestion list|get|dismiss`(89-6)·`simulate|apply|enforce|manifest`(89-7). 범위는 하나 —
 //! `--vm`(여럿)·`--folder`·`--network`·`--security-group`·`--label k=v`(여럿, 모두 맞는 VM). 이름은 CLI가 id로 바꿔 보낸다.
 //! 기록 읽기 `flow list`(시간 칸, `GET /flows`)·`flow top`("지금" 분 칸, `GET /flows/live`)(89-5).
 
@@ -96,6 +96,62 @@ pub(crate) enum SuggestionCmd {
     Get { suggestion: String },
     /// 버린다(이미 버렸거나 실패한 제안은 지운다)
     Dismiss { suggestion: String },
+    /// 기록된 흐름에 돌려 본다: 새 그룹을 집행하면 막힐 흐름·풀릴 흐름(그룹마다)
+    Simulate {
+        suggestion: String,
+        #[command(flatten)]
+        pick: PickArgs,
+        /// 다른 기간: 지금까지 `7d`·`36h`(기본: 제안의 기간)
+        #[arg(long, value_parser = parse_since)]
+        since: Option<u64>,
+    },
+    /// 적용한다(기본 기록만 — 막을 것을 기록하고 통과, 뒤에 `enforce`로 올림). 끝날 때까지 기다린다.
+    Apply {
+        suggestion: String,
+        #[command(flatten)]
+        pick: PickArgs,
+        /// 새 그룹을 곧바로 집행으로
+        #[arg(long)]
+        enforce: bool,
+        /// 적용한 VM의 막힘을 지켜볼 일수(0이면 지켜보지 않음)
+        #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u16).range(0..=30))]
+        monitor_days: u16,
+        /// 기다리지 않고 Task만 보인다
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 기록만으로 적용한 그룹을 집행으로 올린다
+    Enforce { suggestion: String },
+    /// 선언형 SecurityGroup 문서(YAML)와 NIC에 걸 그룹(주석). 적용한 제안은 지금 그룹 그대로
+    Manifest {
+        suggestion: String,
+        /// 새 그룹 문서의 모드(기본 audit)
+        #[arg(long, value_parser = ["audit", "enforce"])]
+        mode: Option<String>,
+    },
+}
+
+/// 묶음·고치기 고르기(없으면 모두)
+#[derive(Debug, Clone, Args)]
+pub(crate) struct PickArgs {
+    /// 이 묶음만(묶음 이름 — `suggestion get`의 GROUP에서 `sg-` 앞, 여럿)
+    #[arg(long = "group", value_name = "NAME")]
+    pub groups: Vec<String>,
+    /// 이 고치기만(고치기 열쇠, 여럿)
+    #[arg(long = "fix", value_name = "KEY")]
+    pub fixes: Vec<String>,
+}
+
+impl PickArgs {
+    fn into_body(self, mut body: Value) -> Value {
+        if !self.groups.is_empty() {
+            body["groups"] = json!(self.groups);
+        }
+        if !self.fixes.is_empty() {
+            body["fixes"] = json!(self.fixes);
+        }
+        body
+    }
 }
 
 #[derive(Debug, Clone, Args)]
@@ -761,8 +817,242 @@ async fn suggestion(
                 .await?;
             writeln!(out, "flow suggestion {suggestion} dismissed")?;
         }
+        SuggestionCmd::Simulate {
+            suggestion,
+            pick,
+            since,
+        } => {
+            let mut body = pick.into_body(json!({}));
+            if let Some(secs) = since {
+                let to = now();
+                body["window"] = json!({ "from": to.saturating_sub(secs), "to": to });
+            }
+            let sim = client
+                .post(
+                    &format!("/flow-suggestions/{}/simulate", seg(&suggestion)),
+                    &body,
+                )
+                .await?;
+            if json_out {
+                print_json(out, &sim)?;
+            } else {
+                write_simulation(out, &sim)?;
+            }
+        }
+        SuggestionCmd::Apply {
+            suggestion,
+            pick,
+            enforce,
+            monitor_days,
+            no_wait,
+        } => {
+            let body = pick.into_body(json!({
+                "mode": if enforce { "enforce" } else { "audit" },
+                "monitor_days": monitor_days,
+            }));
+            let path = format!("/flow-suggestions/{}", seg(&suggestion));
+            let task = client.post(&format!("{path}/apply"), &body).await?;
+            if no_wait {
+                if json_out {
+                    print_json(out, &task)?;
+                } else {
+                    writeln!(
+                        out,
+                        "flow suggestion {suggestion} applying (task {})",
+                        cell(&task["id"])
+                    )?;
+                }
+                return Ok(());
+            }
+            client.wait_task(&task).await?;
+            let got = client.get(&path).await?;
+            if json_out {
+                print_json(out, &got)?;
+            } else {
+                write_applied(out, &got)?;
+            }
+        }
+        SuggestionCmd::Enforce { suggestion } => {
+            let got = client
+                .post(
+                    &format!("/flow-suggestions/{}/enforce", seg(&suggestion)),
+                    &json!({}),
+                )
+                .await?;
+            if json_out {
+                print_json(out, &got)?;
+            } else {
+                write_applied(out, &got)?;
+            }
+        }
+        SuggestionCmd::Manifest { suggestion, mode } => {
+            let path = format!("/flow-suggestions/{}/manifest", seg(&suggestion));
+            let q: Vec<(&str, String)> = mode.into_iter().map(|m| ("mode", m)).collect();
+            let m = client
+                .send(client.request(reqwest::Method::GET, &path).query(&q))
+                .await?;
+            if json_out {
+                print_json(out, &m)?;
+            } else {
+                write!(out, "{}", manifest_text(&m)?)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// 돌려 보기 요약: 셈한 흐름·모름, 그룹마다 막힐·풀릴 수와 막힐 흐름 표
+pub(crate) fn write_simulation(out: &mut (dyn Write + Send), s: &Value) -> anyhow::Result<()> {
+    let n = |k: &str| s[k].as_u64().unwrap_or(0);
+    writeln!(
+        out,
+        "{} NICs ({} not observed), {} flows / {} connections judged, {} unknown",
+        n("nics"),
+        n("unobserved_nics"),
+        n("flows"),
+        n("connections"),
+        n("unknown")
+    )?;
+    writeln!(
+        out,
+        "would block {} flows, newly allow {} flows",
+        n("would_block"),
+        n("newly_allowed")
+    )?;
+    let groups: Vec<Vec<String>> = s["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            vec![
+                cell(&g["group"]),
+                format!(
+                    "{} ({})",
+                    g["would_block_flows"].as_u64().unwrap_or(0),
+                    g["would_block_connections"].as_u64().unwrap_or(0)
+                ),
+                format!(
+                    "{} ({})",
+                    g["newly_allowed_flows"].as_u64().unwrap_or(0),
+                    g["newly_allowed_connections"].as_u64().unwrap_or(0)
+                ),
+            ]
+        })
+        .collect();
+    if !groups.is_empty() {
+        table(
+            out,
+            &["GROUP", "BLOCKS (CONN)", "NEWLY ALLOWS (CONN)"],
+            &groups,
+        )?;
+    }
+    let blocked: Vec<Vec<String>> = s["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|g| {
+            g["would_block"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |f| {
+                    vec![
+                        cell(&g["group"]),
+                        cell(&f["dir"]),
+                        cell(&f["peer"]),
+                        format!("{}/{}", cell(&f["proto"]), cell(&f["port"])),
+                        f["count"].as_u64().unwrap_or(0).to_string(),
+                    ]
+                })
+        })
+        .collect();
+    if !blocked.is_empty() {
+        table(
+            out,
+            &["GROUP", "DIR", "PEER", "PROTO/PORT", "CONNECTIONS"],
+            &blocked,
+        )?;
+    }
+    if !s["incomplete_nodes"].as_array().is_none_or(Vec::is_empty) {
+        writeln!(
+            out,
+            "warning: nodes that did not answer: {}",
+            s["incomplete_nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(cell)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
+    }
+    Ok(())
+}
+
+/// 적용한 제안 요약: 상태·만든 그룹·고친 그룹·NIC 수·지켜보기
+fn write_applied(out: &mut (dyn Write + Send), s: &Value) -> anyhow::Result<()> {
+    let st = &s["status"];
+    writeln!(
+        out,
+        "suggestion {}: {}",
+        cell(&s["name"]),
+        cell(&st["state"])
+    )?;
+    if let Some(e) = st["error"].as_str() {
+        writeln!(out, "error: {e}")?;
+    }
+    let a = &st["applied"];
+    if a.is_null() {
+        return Ok(());
+    }
+    let names = |k: &str| {
+        a[k].as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| cell(&g["name"]))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    writeln!(
+        out,
+        "mode {}, groups [{}], fixed [{}], {} NICs",
+        cell(&a["mode"]),
+        names("groups"),
+        names("fixed"),
+        a["nics"].as_array().map_or(0, Vec::len)
+    )?;
+    if let Some(until) = a["monitor_until"].as_i64() {
+        writeln!(
+            out,
+            "denied flows of the applied VMs are watched until {}",
+            crate::cli::unix_time(until)
+        )?;
+    }
+    for w in a["warnings"].as_array().into_iter().flatten() {
+        writeln!(out, "warning: {}", cell(w))?;
+    }
+    Ok(())
+}
+
+/// 내보내기 글: SecurityGroup 문서(YAML) 뒤에 NIC에 걸 그룹을 주석으로
+fn manifest_text(m: &Value) -> anyhow::Result<String> {
+    let docs: Vec<Value> = m["documents"].as_array().cloned().unwrap_or_default();
+    let mut text = crate::declarative::to_yaml(&docs)?;
+    for n in m["nics"].as_array().into_iter().flatten() {
+        let groups: Vec<String> = n["security_groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(cell)
+            .collect();
+        text.push_str(&format!(
+            "# VM {} NIC {}: security_groups [{}]\n",
+            cell(&n["vm_name"]),
+            cell(&n["nic"]),
+            groups.join(", ")
+        ));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -989,6 +1279,84 @@ mod tests {
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
         }
+    }
+
+    /// 89-7: 고르기·적용 인자, 돌려 보기 요약, 내보내기 글
+    #[test]
+    fn apply_and_simulate() {
+        let FlowCmd::Suggestion {
+            cmd:
+                SuggestionCmd::Apply {
+                    suggestion,
+                    pick,
+                    enforce,
+                    monitor_days,
+                    no_wait,
+                },
+        } = parse(&[
+            "suggestion",
+            "apply",
+            "shop",
+            "--group",
+            "web",
+            "--group",
+            "db",
+            "--fix",
+            "k1",
+        ])
+        .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(suggestion, "shop");
+        assert!(!enforce && !no_wait && monitor_days == 14);
+        assert_eq!(
+            pick.into_body(json!({})),
+            json!({ "groups": ["web", "db"], "fixes": ["k1"] })
+        );
+        for bad in [
+            &["suggestion", "apply", "s", "--monitor-days", "31"][..],
+            &["suggestion", "simulate", "s", "--since", "91d"],
+            &["suggestion", "manifest", "s", "--mode", "log"],
+            &["suggestion", "enforce"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse(&["suggestion", "simulate", "s", "--since", "3d"]).is_ok());
+        assert!(parse(&["suggestion", "manifest", "s", "--mode", "enforce"]).is_ok());
+
+        let sim = json!({
+            "nics": 2, "unobserved_nics": 1, "flows": 5, "connections": 900, "unknown": 0,
+            "would_block": 1, "newly_allowed": 0, "incomplete_nodes": [],
+            "groups": [{ "group": "sg-web", "would_block_flows": 1, "would_block_connections": 800,
+                "newly_allowed_flows": 0, "newly_allowed_connections": 0,
+                "would_block": [{ "dir": "in", "peer": "203.0.113.10/32", "proto": 6, "port": 443, "count": 800 }] }],
+        });
+        let mut buf = Vec::new();
+        write_simulation(&mut buf, &sim).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(
+            text.starts_with("2 NICs (1 not observed), 5 flows / 900 connections judged"),
+            "{text}"
+        );
+        assert!(text.contains("would block 1 flows"), "{text}");
+        assert!(
+            text.contains("203.0.113.10/32") && text.contains("6/443"),
+            "{text}"
+        );
+
+        let m = json!({
+            "documents": [{ "apiVersion": "orbivisor.io/v1", "kind": "SecurityGroup",
+                "metadata": { "name": "sg-web" }, "spec": { "mode": "audit", "rules": [] } }],
+            "nics": [{ "vm": "x", "vm_name": "web-1", "nic": 0, "security_groups": ["sg-web"] }],
+        });
+        let text = manifest_text(&m).unwrap();
+        assert!(text.starts_with("---\n"), "{text}");
+        assert!(text.contains("kind: SecurityGroup"), "{text}");
+        assert!(
+            text.ends_with("# VM web-1 NIC 0: security_groups [sg-web]\n"),
+            "{text}"
+        );
     }
 
     /// 표 한 줄·규칙 글
