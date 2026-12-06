@@ -67,6 +67,12 @@ function useEntries(): Entry[] {
       keywords: `${t("settings.ha.title")} HA concurrency`,
     },
     {
+      id: "voters",
+      name: t("settingsUi.voters.name"),
+      description: t("settingsUi.voters.short"),
+      keywords: `${t("settingsUi.voters.title")} 과반 voters quorum raft witness`,
+    },
+    {
       id: "overcommit",
       name: t("settingsUi.overcommit.limit"),
       description: t("settingsUi.overcommit.limitShort"),
