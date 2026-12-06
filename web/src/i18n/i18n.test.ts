@@ -50,6 +50,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
+import netCreateEn from "@/networks/create/i18n/en.json";
+import netCreateKo from "@/networks/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -109,6 +111,8 @@ it("has the same keys in every language", () => {
     [flowsEn, flowsKo, "flows"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
+    // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
+    [netCreateEn, netCreateKo, "netCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

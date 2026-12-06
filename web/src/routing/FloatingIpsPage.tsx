@@ -1,18 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
@@ -21,25 +19,27 @@ import { useTableState } from "@/components/data-table/state";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
+import { useCreateParam } from "@/lib/createParam";
 import {
   type FipState,
   type FloatingIp,
-  isProvider,
-  type NicChoice,
-  nicChoices,
   refreshRouting,
   serverText,
   useFloatingIps,
-  useRouted,
 } from "@/routing/routing";
-import { ipFamily } from "@/sdn/ips";
 import { sdnReady, useSdn } from "@/sdn/sdn";
-import { validName } from "@/vms/form";
+import { NicSelect, targetOf, useNicChoices } from "@/routing/fipNics";
+
+// 만들기 빠른 카드는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
+const FipQuick = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/routing/create/FipQuick"),
+    import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+  ]);
+  return { default: m.FipQuick };
+});
 
 const STATE_TONE: Record<FipState["kind"], StatusTone> = {
   unattached: "neutral",
@@ -65,11 +65,6 @@ export function FipStateChip({ state }: { state: FipState }) {
   );
 }
 
-/** NIC 후보의 이름 `web #1 (tenant-a)` */
-function nicLabel(t: (key: string, values?: Record<string, unknown>) => string, c: NicChoice) {
-  return t("fip.nicLabel", { vm: c.vm.name, n: c.index + 1, network: c.network });
-}
-
 /**
  * 네트워크 › 라우터·유동 IP › 유동 IP(계획 66): 목록(주소·대상 VM·상태 칩)과 만들기·붙이기 대화상자. 붙이기는 라우팅되는 NIC만
  * 고를 수 있고 막힌 NIC는 까닭과 함께 보인다.
@@ -83,7 +78,10 @@ export function FloatingIpsPage() {
   const sdn = useSdn(false, readsSdn);
   const blocked = sdn.isSuccess && !sdnReady(sdn.data);
   const queryClient = useQueryClient();
-  const [creating, setCreating] = useState(false);
+  // null: 아직 연 적 없음(빠른 카드 조각을 받지 않음)
+  const [creating, setCreating] = useState<boolean | null>(null);
+  const createRef = useRef<HTMLButtonElement>(null);
+  useCreateParam(() => setCreating(true), perms.anywhere("network.config") && !blocked);
   const [attaching, setAttaching] = useState<FloatingIp | null>(null);
   const [detaching, setDetaching] = useState<FloatingIp | null>(null);
   const [deleting, setDeleting] = useState<FloatingIp | null>(null);
@@ -97,7 +95,7 @@ export function FloatingIpsPage() {
   const opener = useOpener();
 
   const createButton = write && (
-    <Button disabled={blocked} onClick={() => setCreating(true)}>
+    <Button ref={createRef} disabled={blocked} onClick={() => setCreating(true)}>
       <Plus />
       {t("fip.create")}
     </Button>
@@ -189,6 +187,20 @@ export function FloatingIpsPage() {
           {t("router.sdnNotReady")}
         </p>
       )}
+      {/* 만들기 빠른 카드(표 위 제자리 — 만들기 개편 CX-4). 한 번 펼치면 접어도 값이 남게 둔다. */}
+      {creating !== null && (
+        <Suspense fallback={null}>
+          <FipQuick
+            open={creating}
+            onOpenChange={(open) => {
+              setCreating(open);
+              if (!open) {
+                createRef.current?.focus();
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="floating-ips"
         labelledBy="fips-title"
@@ -211,7 +223,7 @@ export function FloatingIpsPage() {
           />
         }
       />
-      {creating && <CreateFipDialog onClose={() => setCreating(false)} />}
+
       {attaching && (
         <AttachDialog
           fip={attaching}
@@ -291,213 +303,6 @@ function TargetCell({ fip }: { fip: FloatingIp }) {
       )}
       <span className="font-mono text-xs text-muted-foreground">{target.mac}</span>
     </span>
-  );
-}
-
-/**
- * NIC 후보 고르기: 라우팅되는 NIC만 고를 수 있다. 막힌 NIC는 까닭을 붙여 고를 수 없게 보인다(서버의 409
- * `fip_not_routable`·`fip_in_use`를 미리 알린다). `vm.config`가 없는 VM은 서버가 403이므로 막는다.
- */
-function useNicChoices(network: string, self?: string) {
-  const perms = usePermissions();
-  const vms = useList("vm");
-  const networks = useList("network");
-  // 읽을 수 없는 라우터 뒤의 NIC도 서버가 알리는 `routed`로 고른다(리뷰 2 웹 I1).
-  const routed = useRouted();
-  const fips = useFloatingIps();
-  const ready = vms.data && networks.data && routed.data && fips.data;
-  const choices = ready
-    ? nicChoices(network, vms.data!, networks.data!, routed.data!, fips.data!, self).map((c) =>
-        c.reason || perms.has("vm.config", objectTarget("vm", c.vm))
-          ? c
-          : { ...c, reason: { key: "fip.why.denied" } },
-      )
-    : [];
-  return { ready: !!ready, choices };
-}
-
-function NicSelect({
-  id,
-  choices,
-  value,
-  optional,
-  error,
-  onChange,
-}: {
-  id: string;
-  choices: NicChoice[];
-  value: string;
-  optional?: boolean;
-  error?: string;
-  onChange(value: string): void;
-}) {
-  const { t } = useTranslation();
-  const usable = choices.some((c) => !c.reason);
-  return (
-    <>
-      <Field
-        id={id}
-        label={t(optional ? "fip.attachOptional" : "fip.nic")}
-        error={error}
-        help={t("fip.nicHint")}
-        info="fip.nic"
-      >
-        {(a11y) => (
-          <NativeSelect
-            id={id}
-            className="w-full"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            {...a11y}
-          >
-            <NativeSelectOption value="">
-              {t(optional ? "fip.noAttach" : "fip.pickNic")}
-            </NativeSelectOption>
-            {choices.map((c) => (
-              <NativeSelectOption
-                key={`${c.vm.id}/${c.mac}`}
-                value={`${c.vm.id}/${c.mac}`}
-                disabled={!!c.reason}
-              >
-                {c.reason
-                  ? t("fip.blockedNic", {
-                      nic: nicLabel(t, c),
-                      reason: t(c.reason.key, c.reason.values),
-                    })
-                  : nicLabel(t, c)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      {!usable && <p className="text-xs text-muted-foreground">{t("fip.noRoutableNic")}</p>}
-    </>
-  );
-}
-
-/** `vmId/mac` → 붙일 대상 */
-function targetOf(value: string): { vm: string; mac: string } | null {
-  const at = value.indexOf("/");
-  return at > 0 ? { vm: value.slice(0, at), mac: value.slice(at + 1) } : null;
-}
-
-function CreateFipDialog({ onClose }: { onClose(): void }) {
-  const { t } = useTranslation();
-  const perms = usePermissions();
-  const queryClient = useQueryClient();
-  const folder = useNewFolder("network", "network.config");
-  const networks = useList("network");
-  const providers = (networks.data ?? []).filter(
-    (n) => isProvider(n) && perms.has("network.assign", objectTarget("network", n)),
-  );
-  const [network, setNetwork] = useState("");
-  const chosenNetwork = network || providers[0]?.name || "";
-  const [address, setAddress] = useState("");
-  const [name, setName] = useState("");
-  const [nic, setNic] = useState("");
-  const { choices } = useNicChoices(chosenNetwork);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    if (chosenNetwork === "") {
-      found.network = "fip.errors.network";
-    }
-    if (address.trim() !== "" && ipFamily(address.trim()) !== 4) {
-      found.address = "fip.errors.address";
-    }
-    if (name !== "" && !validName(name)) {
-      found.name = "forms.name";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const target = targetOf(nic);
-    const created = await call(
-      api.POST("/floating-ips", {
-        body: {
-          ...(name !== "" && { name }),
-          spec: {
-            network: chosenNetwork,
-            ...(address.trim() !== "" && { address: address.trim() }),
-            ...(folder.value && { folder: folder.value }),
-            ...(target && { target }),
-          },
-        },
-      }),
-    );
-    await refreshRouting(queryClient);
-    toast.success(t("fip.created", { address: created.spec.address ?? created.name }));
-  }
-
-  return (
-    <FormDialog
-      title={t("fip.createTitle")}
-      description={t("fip.createDescription")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <FolderSelect id="fip-folder" state={folder} />
-      <Field
-        id="fip-network"
-        label={t("fip.network")}
-        error={errors.network}
-        help={t("help.fip.network")}
-      >
-        {(a11y) => (
-          <NativeSelect
-            id="fip-network"
-            className="w-full"
-            value={chosenNetwork}
-            onChange={(e) => {
-              setNetwork(e.target.value);
-              setNic("");
-            }}
-            {...a11y}
-          >
-            {providers.length === 0 && (
-              <NativeSelectOption value="">{t("fip.noProvider")}</NativeSelectOption>
-            )}
-            {providers.map((n) => (
-              <NativeSelectOption key={n.id} value={n.name}>
-                {n.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )}
-      </Field>
-      <Field
-        id="fip-address"
-        label={t("fip.addressOptional")}
-        error={errors.address}
-        help={t("fip.addressHint")}
-      >
-        {(a11y) => (
-          <Input
-            id="fip-address"
-            placeholder="203.0.113.120"
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <Field
-        id="fip-name"
-        label={t("fip.nameOptional")}
-        error={errors.name}
-        help={t("fip.nameHint")}
-      >
-        {(a11y) => (
-          <Input id="fip-name" value={name} onChange={(e) => setName(e.target.value)} {...a11y} />
-        )}
-      </Field>
-      {chosenNetwork !== "" && (
-        <NicSelect id="fip-nic" choices={choices} value={nic} optional onChange={setNic} />
-      )}
-    </FormDialog>
   );
 }
 

@@ -35,14 +35,17 @@ const SHEETS_858 = [
   "/src/templates/DeployDialog.tsx",
   "/src/images/ImageDownloadDialog.tsx",
   "/src/realms/RealmsPage.tsx",
-  "/src/networks/NetworksPage.tsx",
-  "/src/lb/LoadBalancersPage.tsx",
   "/src/certs/dialogs.tsx",
   "/src/storage/UploadDialog.tsx",
   "/src/isos/DownloadDialog.tsx",
-  "/src/routing/RoutersPage.tsx",
   "/src/numa/NodeTopologySection.tsx",
   "/src/exports/ExportDialog.tsx",
+];
+/** 85-8 서랍에서 작성기 서랍(`Composer`)으로 옮긴 만들기(만들기 개편 CX-4) */
+const COMPOSERS = [
+  "/src/networks/create/NetworkCreate.tsx",
+  "/src/lb/create/LbCreate.tsx",
+  "/src/routing/create/RouterCreate.tsx",
 ];
 
 /**
@@ -66,6 +69,9 @@ it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-
   }
   for (const file of SHEETS_858) {
     expect(source(file), file).not.toMatch(/<FormDialog\b/);
+  }
+  for (const file of COMPOSERS) {
+    expect(source(file), file).toMatch(/<Composer\b/);
   }
   // 백업 저장소 만들기: 단계 셋이 같은 서랍의 구획들(+ 백업 잠금, 복구 키도 같은 서랍) — 서랍 틀은 `CreateSheet`와 같다
   const wizard = source("/src/backupStores/StoreWizard.tsx");

@@ -194,6 +194,30 @@ it("plans, shows blockers and the cloud-init warning, then creates and starts", 
   expect(within(sheet).getByText("0 of 1 moved")).toBeVisible();
 });
 
+it("suggests the subnet of the source VMs' addresses for a new SDN network", async () => {
+  cluster();
+  mockLists({
+    node: [N1],
+    network: [LAN, TLAN],
+    vm: [
+      {
+        ...WEB,
+        spec: {
+          ...WEB.spec,
+          nics: [{ network: "lan", model: "virtio", mac: "52:54:00:00:00:01", ips: ["10.1.2.7"] }],
+        },
+      },
+    ],
+  });
+  renderPage(<MigrationWizard source={LAN} onClose={() => {}} />);
+  await userEvent.click(await screen.findByLabelText("A new SDN network with the same subnet"));
+  expect(await screen.findByDisplayValue("10.1.2.0/24")).toHaveAccessibleDescription(
+    /The subnet of the source network/,
+  );
+  // 게이트웨이는 물리 라우터 — 모르니 비운다
+  expect(screen.getByLabelText("Gateway (optional)")).toHaveValue("");
+});
+
 it("creates a new SDN network with the same subnet before planning", async () => {
   cluster();
   const sent: unknown[] = [];
@@ -218,7 +242,13 @@ it("creates a new SDN network with the same subnet before planning", async () =>
   const user = userEvent.setup();
   renderPage(<MigrationWizard source={LAN} onClose={() => {}} />);
   await user.click(await screen.findByLabelText("A new SDN network with the same subnet"));
+  // VM 주소를 모르면 다른 망과 겹치지 않는 다음 /24를 권한다(만들기 개편 CX-4)
+  expect(screen.getByLabelText("Subnet (CIDR)")).toHaveValue("192.168.0.0/24");
+  expect(screen.getByLabelText("Gateway (optional)")).toHaveValue("192.168.0.1");
+  await user.clear(screen.getByLabelText("Subnet (CIDR)"));
   await user.type(screen.getByLabelText("Subnet (CIDR)"), "192.168.10.0/24");
+  // 손대면 권한 게이트웨이는 비운다
+  expect(screen.getByLabelText("Gateway (optional)")).toHaveValue("");
   await user.type(screen.getByLabelText("Gateway (optional)"), "192.168.10.1");
   await user.selectOptions(screen.getByLabelText("Mode"), "Live");
   await user.click(screen.getByRole("button", { name: "Make the plan" }));
@@ -613,6 +643,7 @@ it("doesn't create the new SDN network twice when planning fails (review 1 M2)",
   const user = userEvent.setup();
   renderPage(<MigrationWizard source={LAN} onClose={() => {}} />);
   await user.click(await screen.findByLabelText("A new SDN network with the same subnet"));
+  await user.clear(screen.getByLabelText("Subnet (CIDR)"));
   await user.type(screen.getByLabelText("Subnet (CIDR)"), "192.168.10.0/24");
   await user.click(screen.getByRole("button", { name: "Make the plan" }));
   expect(await screen.findByRole("alert")).toBeVisible();

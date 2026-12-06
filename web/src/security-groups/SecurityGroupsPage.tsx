@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -10,19 +10,24 @@ import type { SecurityGroup, Vm } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { FirewallHeader } from "@/flows/FirewallHeader";
 
+import { useCreateParam } from "@/lib/createParam";
 import { groupNics } from "@/routing/routing";
-import { MAX_DESCRIPTION } from "@/security-groups/rules";
-import { validName } from "@/vms/form";
+
+// 만들기 빠른 카드는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
+const SgQuick = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/security-groups/create/SgQuick"),
+    import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+  ]);
+  return { default: m.SgQuick };
+});
 
 /** 그룹을 NIC에 건 VM 수 */
 export function groupUsers(group: SecurityGroup, vms: Vm[]): number {
@@ -37,9 +42,12 @@ export function SecurityGroupsPage() {
   const groups = useList("security-group");
   const vms = useList("vm");
   const networks = useList("network");
-  const [creating, setCreating] = useState(false);
+  // null: 아직 연 적 없음(빠른 카드 조각을 받지 않음)
+  const [creating, setCreating] = useState<boolean | null>(null);
+  const createRef = useRef<HTMLButtonElement>(null);
   const [deleting, setDeleting] = useState<SecurityGroup | null>(null);
   const write = perms.can("write", "security-group");
+  useCreateParam(() => setCreating(true), write);
   const state = useTableState("security-groups");
   const opener = useOpener();
   const href = (group: SecurityGroup) => `/security-groups/${encodeURIComponent(group.name)}`;
@@ -140,13 +148,27 @@ export function SecurityGroupsPage() {
         intro={t("help.securityGroups.intro")}
         actions={
           write && (
-            <Button onClick={() => setCreating(true)}>
+            <Button ref={createRef} onClick={() => setCreating(true)}>
               <Plus />
               {t("securityGroups.createTitle")}
             </Button>
           )
         }
       />
+      {/* 만들기 빠른 카드(표 위 제자리 — 만들기 개편 CX-4). 한 번 펼치면 접어도 값이 남게 둔다. */}
+      {creating !== null && (
+        <Suspense fallback={null}>
+          <SgQuick
+            open={creating}
+            onOpenChange={(open) => {
+              setCreating(open);
+              if (!open) {
+                createRef.current?.focus();
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="security-groups"
         labelledBy="security-groups-title"
@@ -178,7 +200,7 @@ export function SecurityGroupsPage() {
           />
         }
       />
-      {creating && <CreateGroupDialog onClose={() => setCreating(false)} />}
+
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
@@ -206,68 +228,5 @@ export function AuditChip() {
     >
       {t("flows.sg.auditChip")}
     </span>
-  );
-}
-
-/** 이름과 설명으로 빈 그룹을 만들고, 규칙을 적도록 그 그룹의 화면으로 간다. */
-function CreateGroupDialog({ onClose }: { onClose(): void }) {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    if (!validName(name)) {
-      found.name = "forms.name";
-    }
-    if (description.length > MAX_DESCRIPTION) {
-      found.description = "securityGroups.errors.description";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const spec = { rules: [], ...(description !== "" && { description }) };
-    await call(api.POST("/security-groups", { body: { name, spec } }));
-    toast.success(t("securityGroups.created", { name }));
-    void navigate(`/security-groups/${encodeURIComponent(name)}`);
-  }
-
-  return (
-    <FormDialog
-      title={t("securityGroups.createTitle")}
-      description={t("securityGroups.createDescription")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field
-        id="group-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.securityGroups.name")}
-      >
-        {(a11y) => (
-          <Input id="group-name" value={name} onChange={(e) => setName(e.target.value)} {...a11y} />
-        )}
-      </Field>
-      <Field
-        id="group-description"
-        label={t("securityGroups.descriptionOptional")}
-        error={errors.description}
-        help={t("help.securityGroups.description")}
-      >
-        {(a11y) => (
-          <Input
-            id="group-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-    </FormDialog>
   );
 }
