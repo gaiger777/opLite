@@ -481,3 +481,29 @@ describe("accessibility", () => {
     await expectNoAxeViolations(document.body, { disable: ["region"] });
   });
 });
+
+describe("edit", () => {
+  it("saves with the same request and closes, without the after-create choice", async () => {
+    const u = user();
+    const s = spec();
+    const onClose = vi.fn();
+    renderPage(
+      <Composer
+        spec={{ ...s.spec, initial: () => ({ kind: "nfs", name: "p1", nodes: [], size: "8" }) }}
+        ctx={ctx}
+        as="sheet"
+        edit
+        onClose={onClose}
+      />,
+      { path: "/pools" },
+    );
+    await screen.findByText("New pool");
+    expect(screen.queryByRole("combobox", { name: /After creating/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(s.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "nfs", name: "p1", size_gib: 8 }),
+    );
+  });
+});

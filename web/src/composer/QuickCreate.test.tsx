@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import { QuickCreate } from "@/composer/QuickCreate";
 import { uniqueName } from "@/composer/suggest";
@@ -167,4 +168,42 @@ it("keeps the card when the flow reports an input error", async () => {
   await waitFor(() => expect(onCreate).toHaveBeenCalled());
   expect(screen.getByLabelText("Name")).toHaveValue("data");
   expect(screen.getByRole("status")).toHaveTextContent("");
+});
+
+it("lets the page hold the open state, keeping values while folded", async () => {
+  const user = userEvent.setup();
+  function Held() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Add
+        </button>
+        <QuickCreate<{ name: string }>
+          title="New thing"
+          openLabel="unused"
+          open={open}
+          onOpenChange={setOpen}
+          initial={() => ({ name: "" })}
+          fields={(v, set) => (
+            <label>
+              Name
+              <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
+            </label>
+          )}
+          onCreate={vi.fn()}
+        />
+      </>
+    );
+  }
+  render(<Held />);
+  expect(screen.queryByRole("button", { name: "unused" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  const name = await screen.findByLabelText("Name");
+  await waitFor(() => expect(name).toHaveFocus());
+  await user.type(name, "kept");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByLabelText("Name")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByLabelText("Name")).toHaveValue("kept");
 });

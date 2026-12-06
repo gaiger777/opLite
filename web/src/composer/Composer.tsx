@@ -47,6 +47,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   as = "page",
   onClose,
   listHref,
+  edit = false,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -55,6 +56,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   onClose?(): void;
   /** 만든 뒤 "목록으로"(화면 그릇) */
   listHref?: string;
+  /** 고치기(설계 §4.8): 단추는 "저장", "만든 뒤" 고르기 없음, 저장하면 닫음(목록으로) */
+  edit?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -152,8 +155,15 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       if (controller.signal.aborted) {
         return;
       }
-      announce(t("composer.create.created", { name: made.name }));
-      if (after === "another") {
+      if (!edit) {
+        announce(t("composer.create.created", { name: made.name }));
+      }
+      if (edit) {
+        onClose?.();
+        if (!onClose && listHref) {
+          void navigate(listHref);
+        }
+      } else if (after === "another") {
         setHist({ past: [], present: spec.initial(ctx) });
         setAttempted(false);
       } else if (after === "open" && made.href) {
@@ -295,20 +305,25 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       blocked={blocked && text(blocked)}
       onBlocked={() => blocked && goTo(blocked)}
       onCreate={tryCreate}
+      label={edit ? t("common.save") : undefined}
       extra={
-        <label className="flex items-center gap-2 text-sm">
-          {t("composer.create.after")}
-          <NativeSelect
-            size="sm"
-            value={after}
-            disabled={busy}
-            onChange={(e) => setAfter(e.target.value as After)}
-          >
-            <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
-            <NativeSelectOption value="another">{t("composer.create.another")}</NativeSelectOption>
-            <NativeSelectOption value="list">{t("composer.create.list")}</NativeSelectOption>
-          </NativeSelect>
-        </label>
+        !edit && (
+          <label className="flex items-center gap-2 text-sm">
+            {t("composer.create.after")}
+            <NativeSelect
+              size="sm"
+              value={after}
+              disabled={busy}
+              onChange={(e) => setAfter(e.target.value as After)}
+            >
+              <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
+              <NativeSelectOption value="another">
+                {t("composer.create.another")}
+              </NativeSelectOption>
+              <NativeSelectOption value="list">{t("composer.create.list")}</NativeSelectOption>
+            </NativeSelect>
+          </label>
+        )
       }
     />
   );
