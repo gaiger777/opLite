@@ -356,6 +356,7 @@
     "changedDetail": "Items are grouped by task, and Administration (settings, users and permissions, audit log, subscription) always stays at the bottom of the sidebar. Search (⌘K) also finds the old names.",
     "tasksKeywords": "task history, tasks, activity",
     "topologyKeywords": "topology, topology diagram, picture, network topology, diagram",
+    "firewallKeywords": "flows, flow watch, suggestions, connections",
     "foldersKeywords": "folders, workspace, workspaces, VM folders, network folders, storage folders, inventory, permissions, access, quota",
     "badgeFolders": "{{n}} folders",
     "aiAssistant": "AI assistant",

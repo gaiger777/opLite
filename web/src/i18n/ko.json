@@ -356,6 +356,7 @@
     "changedDetail": "할 일별 묶음으로 정리했고, 관리(설정·사용자·권한·감사 로그·구독)는 사이드바 아래에 늘 보입니다. 찾기(⌘K)는 옛 이름으로도 찾습니다.",
     "tasksKeywords": "작업 기록, 작업, task, 활동",
     "topologyKeywords": "토폴로지, 토폴로지 그림, 그림, 네트워크 토폴로지, 구성도, 다이어그램, topology",
+    "firewallKeywords": "흐름, 관측, 제안, 흐름 제안, 연결, flow",
     "foldersKeywords": "폴더, 공간, 워크스페이스, VM 폴더, 네트워크 폴더, 스토리지 폴더, 인벤토리, 권한, Permissions, 할당량",
     "badgeFolders": "폴더 {{n}}개",
     "aiAssistant": "AI 도우미",

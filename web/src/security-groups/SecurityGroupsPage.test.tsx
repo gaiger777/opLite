@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import { SecurityGroupsPage } from "@/security-groups/SecurityGroupsPage";
 import { sdnNetwork, securityGroup, vm } from "@/test/fixtures";
+import { FLOW_NODE } from "@/test/flows";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
@@ -153,4 +154,34 @@ it("explains an empty group list with a create button and more help", async () =
   expect(
     await screen.findByRole("dialog", { name: "Create a security group" }),
   ).toBeInTheDocument();
+});
+
+it("marks audit groups and shows the firewall tabs (plan 89-8)", async () => {
+  const audit = { ...securityGroup("trial"), spec: { rules: [], mode: "audit" as const } };
+  mockLists({ "security-group": [ssh, audit], node: [FLOW_NODE] });
+  renderPage(<SecurityGroupsPage />, { path: "/security-groups" });
+  const table = await screen.findByRole("table", { name: "Firewall" });
+  const row = (await within(table).findByRole("link", { name: "trial" })).closest("tr")!;
+  expect(within(row).getByText("Audit only")).toBeInTheDocument();
+  const sshRow = within(table).getByRole("link", { name: "ssh" }).closest("tr")!;
+  expect(within(sshRow).queryByText("Audit only")).not.toBeInTheDocument();
+  const tabs = await screen.findByRole("navigation", { name: /Firewall/ });
+  expect(within(tabs).getByRole("link", { name: "Security groups" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(within(tabs).getByRole("link", { name: "Suggestions" })).toHaveAttribute(
+    "href",
+    "/flow-suggestions",
+  );
+});
+
+it("shows no firewall tabs to a viewer without network.flows", async () => {
+  mockLists({ "security-group": [ssh], node: [FLOW_NODE] });
+  renderPage(<SecurityGroupsPage />, {
+    path: "/security-groups",
+    as: { ...ADMIN, role: "viewer" },
+  });
+  await screen.findByRole("table", { name: "Firewall" });
+  expect(screen.queryByRole("navigation", { name: /Firewall/ })).not.toBeInTheDocument();
 });

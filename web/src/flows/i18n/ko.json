@@ -16,6 +16,381 @@
       "unresolved_other": "이 그룹을 원격 그룹으로 쓰는 규칙이 있지만 인터페이스 {{count}}개는 주소가 없어(단순 네트워크) 그 규칙에 맞지 않습니다.",
       "errors": {
         "remoteGroup": "원격 그룹을 고르세요."
+      },
+      "hits": "맞은 수",
+      "lastHit": "마지막 맞음",
+      "hitsLine": "맞은 수: 지난 {{days}}일, 관측된 NIC {{counted}}/{{total}}에서 셈 · 기본 들어오기 막기 {{denied}}",
+      "hitsNone": "맞은 수: 이 그룹을 건 NIC {{total}}개 가운데 관측되는 것이 없습니다 — 관측을 켜면 규칙마다 셉니다.",
+      "hitsDetail": "허용 {{allowed}} · 막음 {{denied}} · 막힐 뻔함 {{would}}",
+      "wouldDenyShort": "(막힐 뻔함 {{count}})",
+      "simulate": "저장 전 돌려 보기",
+      "simulateBlocked_one": "이 바뀜으로 지난 {{days}}일 흐름 중 {{count}}개 연결이 막힙니다(관측된 NIC만).",
+      "simulateBlocked_other": "이 바뀜으로 지난 {{days}}일 흐름 중 {{count}}개 연결이 막힙니다(관측된 NIC만).",
+      "simulateClean": "이 바뀜으로 지난 {{days}}일 흐름 중 막히는 것이 없습니다(관측된 NIC만)."
+    },
+    "tabs": {
+      "groups": "보안 그룹",
+      "flows": "흐름",
+      "suggestions": "제안"
+    },
+    "intro": "관측을 켠 VM이 누구와 어느 포트로 새 연결을 맺었는지(허용·막힘·막힐 뻔함) 봅니다. 다이어그램 보기는 묶음 사이 연결을 2D로 보입니다.",
+    "suggestionsIntro": "기록된 흐름으로 VM을 묶고 그만큼만 여는 보안 그룹을 제안합니다. 돌려 보기로 막힐 연결을 미리 보고, 기록만으로 적용한 뒤 집행으로 올립니다.",
+    "tableLabel": "흐름",
+    "anyProto": "모두",
+    "scope": {
+      "kind": "범위 종류",
+      "all": "볼 수 있는 VM 모두",
+      "vm": "VM",
+      "folder": "폴더",
+      "network": "네트워크",
+      "security_group": "보안 그룹",
+      "pick": "고르기",
+      "choose": "범위의 대상을 고르세요.",
+      "folderOf": "폴더 {{path}}",
+      "networkOf": "네트워크 {{name}}",
+      "groupOf": "보안 그룹 {{name}}"
+    },
+    "period": {
+      "label": "기간",
+      "hour": "1시간",
+      "day": "24시간",
+      "week": "7일",
+      "month": "30일"
+    },
+    "verdictFilter": {
+      "label": "판정",
+      "all": "모든 판정",
+      "denied": "막힘·막힐 뻔함",
+      "allowed": "허용"
+    },
+    "groupBy": {
+      "label": "묶기",
+      "flow": "흐름마다",
+      "peer": "상대마다",
+      "port": "서비스마다",
+      "vm_pair": "VM 사이",
+      "rule": "규칙마다"
+    },
+    "view": {
+      "label": "보기",
+      "table": "표",
+      "graph": "다이어그램"
+    },
+    "columns": {
+      "vm": "VM",
+      "dir": "방향",
+      "peer": "상대",
+      "service": "서비스",
+      "verdict": "판정",
+      "rule": "규칙",
+      "count": "연결 수",
+      "last": "마지막"
+    },
+    "dir": {
+      "in": "들어옴",
+      "out": "나감"
+    },
+    "verdict": {
+      "allow": "허용",
+      "deny": "막힘",
+      "would_deny": "막힐 뻔함",
+      "observe": "관측"
+    },
+    "peer": {
+      "anywhere": "어디든",
+      "hidden": "볼 수 없는 VM"
+    },
+    "peerKind": {
+      "vm": "VM",
+      "vm_hidden": "볼 수 없는 VM",
+      "lb": "부하 분산기",
+      "lb_monitor": "LB 검사",
+      "router": "라우터",
+      "node": "노드",
+      "external": "바깥",
+      "external_private": "바깥(사설)",
+      "unknown": "모름"
+    },
+    "rule": {
+      "default-in": "기본 들어오기 막기",
+      "default-out": "기본 나가기",
+      "observe": "관측만(그룹 없음)",
+      "missing": "없는 규칙"
+    },
+    "badge": {
+      "truncated": "줄이 많아 연결 수가 큰 {{count}}줄만 보입니다.",
+      "incomplete": "답하지 않은 노드가 있어 그 노드의 흐름이 빠졌습니다: {{nodes}}",
+      "truncatedBefore": "노드 기록 파일 상한으로 {{time}} 앞의 흐름은 지워졌습니다.",
+      "sampled": "상한에 걸려 기록하지 못한 연결이 섞인 줄이 있습니다(표시 ≈).",
+      "folded": "상대가 많아 /24·/64로 접힌 줄이 있습니다(표시 /).",
+      "sampledShort": "≈",
+      "foldedShort": "/"
+    },
+    "band": {
+      "none": "켜진 관측이 없습니다 — 관측을 켜야 흐름이 기록됩니다.",
+      "active_one": "관측 중 {{count}} — {{name}} {{days}}일 남음",
+      "active_other": "관측 중 {{count}} — 가장 먼저 끝나는 {{name}} {{days}}일 남음",
+      "sampled": "기록 상한에 걸린 노드가 있습니다.",
+      "state": {
+        "computing": "셈하는 중입니다… 끝나면 이 화면이 바뀝니다.",
+        "failed": "셈하지 못했습니다.",
+        "stale": "셈한 뒤 VM·NIC·그룹이 바뀌었습니다 — 적용하려면 다시 셈하세요.",
+        "applied": "기록만으로 적용했습니다: 새 그룹은 막지 않고 막힐 뻔한 연결을 기록합니다. 막힐 뻔한 것이 없으면 집행으로 올리세요.",
+        "enforced": "집행 중입니다.",
+        "dismissed": "버린 제안입니다(30일 뒤 지워짐)."
+      }
+    },
+    "empty": {
+      "rows": "흐름이 없습니다",
+      "rowsHint": "이 범위·기간에 기록된 새 연결이 없습니다. 기간을 늘리거나 범위를 바꿔 보세요.",
+      "noWatchTitle": "관측이 꺼져 있습니다",
+      "noWatch": "흐름은 관측을 켠 VM에서만 기록됩니다. 폴더·네트워크·그룹·VM을 골라 관측을 켜세요(기본 7일, 끝나면 저절로 꺼짐).",
+      "oldTitle": "이 클러스터는 아직 흐름 관측을 모릅니다",
+      "old": "흐름 관측을 모르는 노드가 있습니다. 모든 노드를 새 판으로 올리면 이 화면을 씁니다.",
+      "oldSuggestions": "제안을 모르는 노드가 있습니다. 모든 노드를 새 판으로 올리면 이 화면을 씁니다.",
+      "forbiddenTitle": "흐름을 볼 권한이 없습니다",
+      "forbidden": "흐름·관측·제안은 network.flows 권한이 있어야 봅니다. 관리자에게 요청하세요.",
+      "suggestions": "제안이 없습니다",
+      "suggestionsHint": "관측한 범위를 골라 제안을 만들면 기록된 흐름으로 묶음과 규칙을 셈합니다."
+    },
+    "watch": {
+      "open": "관측 켜기",
+      "title": "흐름 관측 켜기",
+      "description": "고른 범위의 NIC에서 새 연결을 기록합니다. 기간이 끝나면 저절로 꺼집니다.",
+      "submit": "켜기",
+      "scope": "범위",
+      "days": "기간(일)",
+      "daysHelp": "1~30일. 한 주 주기(주말 일·백업)를 보려면 7일 이상.",
+      "log": "기록할 것",
+      "allowed": "허용된 연결",
+      "denied": "막힌(막힐 뻔한) 연결",
+      "note": "메모(선택)",
+      "created_one": "{{days}}일 동안 관측합니다.",
+      "created_other": "{{days}}일 동안 관측합니다.",
+      "errors": {
+        "scope": "범위의 대상을 고르세요.",
+        "days": "1~30일로 적으세요.",
+        "log": "하나는 기록해야 합니다."
+      }
+    },
+    "graph": {
+      "boxBy": "상자 묶기",
+      "by": {
+        "folder": "폴더마다",
+        "security_group": "보안 그룹마다"
+      },
+      "byLabel": "레이블 {{key}}마다",
+      "title": "흐름 다이어그램: 상자 {{boxes}}개, 선 {{edges}}개",
+      "groupsOnly": "VM이 200개 또는 선이 1,000개를 넘어 묶음 상자만 보입니다. 범위를 좁히면 VM 이름과 서비스가 보입니다.",
+      "legend": "화살표는 새 연결의 방향, 이름표는 연결 수가 큰 서비스, 끊은 붉은 선은 막힌(막힐 뻔한) 연결이 있는 선입니다.",
+      "edge": "{{from}} → {{to}}: {{services}} ({{count}}회)",
+      "ungrouped": "묶음 없음",
+      "more_one": "+{{count}}대 더",
+      "more_other": "+{{count}}대 더",
+      "box": {
+        "group": "묶음",
+        "hidden": "볼 수 없는 VM",
+        "lb": "부하 분산기",
+        "node": "노드",
+        "external": "바깥"
+      }
+    },
+    "vm": {
+      "view": "흐름",
+      "deniedOnly": "막힘만",
+      "openAll": "흐름 화면에서",
+      "watch": "이 VM 관측",
+      "tableLabel": "{{name}}의 흐름"
+    },
+    "state": {
+      "computing": "셈하는 중",
+      "ready": "준비됨",
+      "failed": "실패",
+      "stale": "낡음",
+      "applied": "기록만 적용",
+      "enforced": "집행",
+      "dismissed": "버림"
+    },
+    "confidence": {
+      "high": "확신 높음",
+      "medium": "확신 보통",
+      "low": "확신 낮음"
+    },
+    "flag": {
+      "dynamic_ports": "동적 포트",
+      "dynamic_portsHelp": "높은 포트가 많아 범위 하나로 접었습니다(FTP·RPC?).",
+      "sampled": "놓친 기록",
+      "sampledHelp": "상한에 걸려 기록하지 못한 연결이 섞인 흐름에서 나왔습니다.",
+      "folded": "접힌 상대",
+      "foldedHelp": "상대가 /24·/64로 접힌 흐름에서 나왔습니다.",
+      "denied": "막힌 흐름",
+      "deniedHelp": "막힌(막힐 뻔한) 흐름에서 나온 규칙입니다.",
+      "anywhere": "어디서나",
+      "anywhereHelp": "서로 다른 바깥 주소가 많아 어디서나로 넓혔습니다.",
+      "widened": "넓힘",
+      "widenedHelp": "규칙이 많아 주소를 넓혔습니다."
+    },
+    "fix": {
+      "narrow": "좁히기",
+      "remove": "안 쓰는 규칙"
+    },
+    "warning": {
+      "short_window": "기간이 7일보다 짧아 한 주 주기(주말 일·백업)를 못 봤을 수 있습니다 — 확신 높음인 규칙이 없습니다.",
+      "unobserved_nics": "기간 동안 관측되지 않은 그룹 없는 NIC가 있어 그 NIC에는 그룹이 없습니다.",
+      "no_flows": "이 범위·기간에 기록된 흐름이 없습니다.",
+      "idle_group": "{{group}}에 들어오기 규칙이 없습니다 — 집행하면 구성원으로 오는 새 연결이 모두 막힙니다.",
+      "simple_members": "{{group}}에 단순 네트워크 구성원이 있어, 이 그룹을 가리키는 규칙은 원격 그룹 대신 관측된 주소를 씁니다.",
+      "unsupported_protocol": "규칙으로 적을 수 없는 IP 프로토콜이 있어 뺐습니다(tcp·udp·icmp·icmpv6만).",
+      "rules_widened": "{{group}}의 규칙이 너무 많아 주소를 주소족 전체로 넓혔습니다.",
+      "rules_truncated": "{{group}}의 규칙이 그래도 많아 확신이 낮은 것을 뺐습니다.",
+      "egress_services_unseen": "{{group}}: 나가기 서비스(DNS 등)를 보지 못했습니다 — 집행하면 막힙니다(이름 풀이 실패 등).",
+      "fix_unobserved": "보안 그룹 {{group}}을 단 NIC가 기간 내내 관측되지 않아 좁히기·안 쓰는 규칙 고치기를 내지 않습니다.",
+      "edit_ignored": "더는 맞지 않는 고친 것(묶음·VM·뺀 규칙)이 있어 무시했습니다.",
+      "evidence_trimmed": "크기 상한 때문에 근거를 줄였습니다.",
+      "incomplete_nodes": "답하지 않은 노드가 있어 그 노드의 흐름 없이 셈했습니다.",
+      "flows_truncated": "흐름이 많거나 노드 기록 파일 상한으로 앞 기간이 지워져 일부 흐름 없이 셈했습니다."
+    },
+    "suggestion": {
+      "scope": "범위",
+      "groups": "묶음",
+      "rules": "규칙",
+      "since": "바뀐 때",
+      "window": "기간",
+      "groupBy": "묶기",
+      "observed": "관측",
+      "observedValue": "NIC {{observed}}/{{nics}} · 연결 {{connections}}",
+      "recompute": "다시 셈",
+      "recomputing": "다시 셈합니다.",
+      "dismiss": "버리기",
+      "dismissTitle": "제안 {{name}}을 버릴까요?",
+      "dismissDescription": "버린 제안은 30일 뒤 지워집니다. 만든 그룹은 그대로입니다.",
+      "dismissed": "제안 {{name}}을 버렸습니다.",
+      "groupsTitle": "묶음 {{count}}",
+      "rulesTitle": "새 그룹 규칙 {{count}}",
+      "fixesTitle": "기존 그룹 고치기 {{count}}",
+      "groupHead": "{{name}} · VM {{count}} · {{remote}}",
+      "remoteGroup": "원격 그룹으로 가리킴",
+      "remoteCidr": "주소로 가리킴(단순 NIC)",
+      "newGroup": "새 그룹",
+      "existingGroup": "기존 그룹",
+      "basis": "묶은 까닭",
+      "nics": "NIC",
+      "rule": "규칙",
+      "confidence": "확신도",
+      "score": "점수 {{score}}/100",
+      "seen": "본 날·구성원",
+      "seenValue": "{{days}}일 · {{seen}}/{{members}}",
+      "evidence": "근거",
+      "evidenceTitle": "근거 — 규칙을 만든 흐름",
+      "noEvidence": "근거가 없습니다(크기 상한으로 줄었을 수 있음).",
+      "drop": "빼기",
+      "dropRule": "규칙 {{key}} 빼기",
+      "dropped_one": "뺀 규칙 {{count}}:",
+      "dropped_other": "뺀 규칙 {{count}}:",
+      "restoreRule": "규칙 {{key}} 되살리기",
+      "fixKind": "고치기",
+      "change": "바꿈",
+      "noGroups": "묶음이 없습니다",
+      "noRules": "규칙이 없습니다",
+      "move": "옮기기",
+      "moveVm": "{{name}} 옮기기",
+      "moveTo": "다른 묶음으로",
+      "moveNew": "새 묶음…",
+      "moveNewTitle": "{{name}}을 새 묶음으로",
+      "groupName": "묶음 이름",
+      "groupNameHelp": "소문자·숫자·-(만들 그룹은 sg-<이름>)",
+      "groupNameError": "소문자·숫자·-로 41자까지 적으세요.",
+      "groupNameTaken": "이미 있는 묶음입니다 — 메뉴에서 그 묶음을 고르세요."
+    },
+    "create": {
+      "open": "새 제안",
+      "title": "새 제안",
+      "steps": "단계",
+      "stepName1": "1. 범위·기간",
+      "stepName2": "2. 묶기·선택",
+      "step1": "무엇을, 지난 며칠의 흐름으로 셈할지 고릅니다.",
+      "step2": "VM을 어떻게 묶을지 고릅니다. 만들면 셈이 돌고 끝나면 검토합니다.",
+      "next": "다음",
+      "days": "지난 며칠",
+      "daysHelp": "1~30일. 7일보다 짧으면 확신 높음인 규칙이 없습니다.",
+      "groupBy": "묶기",
+      "groupByHelp": "자동: 레이블(tier·role·app) → 폴더 → 행동(받는 서비스가 닮은 VM) 차례로 고릅니다.",
+      "by": {
+        "auto": "자동",
+        "folder": "폴더",
+        "behavior": "행동(받는 서비스)",
+        "none": "VM마다"
+      },
+      "egress": "나가기 규칙도",
+      "egressHelp": "본 나가기만 허용하고 나머지를 막습니다 — 보지 못한 DNS·NTP가 막힐 수 있습니다.",
+      "includeDenied": "막힌 흐름도 넣기",
+      "includeDeniedHelp": "막힌(막힐 뻔한) 연결도 규칙으로(확신 낮음).",
+      "name": "이름(선택)",
+      "started": "제안을 셈하기 시작했습니다.",
+      "errors": {
+        "days": "1~30일로 적으세요."
+      }
+    },
+    "simulate": {
+      "run": "돌려 보기",
+      "title": "새 규칙이면 막힐 흐름",
+      "blocked_one": "제안 기간의 흐름 중 {{count}}개 연결이 막힙니다.",
+      "blocked_other": "제안 기간의 흐름 중 {{count}}개 연결이 막힙니다.",
+      "clean": "제안 기간의 흐름 중 막히는 것이 없습니다.",
+      "opened_one": "새로 열리는 것 {{count}}.",
+      "opened_other": "새로 열리는 것 {{count}}.",
+      "unknown_one": "관측되지 않은 NIC {{count}}개는 모릅니다.",
+      "unknown_other": "관측되지 않은 NIC {{count}}개는 모릅니다.",
+      "show": "막힐 흐름 보기",
+      "unsupported": "이 서버는 아직 돌려 보기를 모릅니다."
+    },
+    "apply": {
+      "open": "적용",
+      "title": "제안 {{name}} 적용",
+      "description": "새 그룹을 만들어 그룹 없는 NIC에 걸고, 적용한 VM의 막힌 연결을 지켜봅니다. 중간에 실패하면 되돌립니다.",
+      "mode": "모드",
+      "audit": "기록만(권장)",
+      "auditHelp": "막지 않고 막힐 뻔한 연결을 기록합니다. 뒤에 집행으로 올립니다.",
+      "enforce": "집행",
+      "enforceHelp": "바로 막습니다 — 관측 기간에 없던 드문 연결도 막힙니다.",
+      "days": "지켜보기(일)",
+      "daysHelp": "적용한 VM의 막힌 연결을 이 기간 기록합니다(기본 14일).",
+      "groups": "적용할 묶음",
+      "submitAudit": "기록만으로 적용",
+      "submitEnforce": "집행으로 적용",
+      "started": "제안 {{name}}을 적용합니다.",
+      "errors": {
+        "days": "1~30일로 적으세요.",
+        "groups": "묶음을 하나 이상 고르세요."
+      }
+    },
+    "applied": {
+      "band": "기록만 기간 동안 막힐 뻔한 연결(그룹마다):",
+      "wouldDeny_one": "막힐 뻔함 {{count}} · 관측 NIC {{counted}}/{{total}}",
+      "wouldDeny_other": "막힐 뻔함 {{count}} · 관측 NIC {{counted}}/{{total}}"
+    },
+    "enforce": {
+      "open": "집행으로 올리기",
+      "title": "제안 {{name}}을 집행할까요?",
+      "description": "기록만 기간에 막힐 뻔한 연결이 없었습니다. 집행하면 규칙에 없는 새 연결을 막습니다.",
+      "risky_one": "기록만 기간에 막힐 뻔한 연결이 {{count}}개 있습니다(또는 아직 모름). 필요한 연결이면 그 그룹에 규칙을 더한 뒤 올리세요. 그래도 집행하려면 이름을 입력하세요.",
+      "risky_other": "기록만 기간에 막힐 뻔한 연결이 {{count}}개 있습니다(또는 아직 모름). 필요한 연결이면 그 그룹에 규칙을 더한 뒤 올리세요. 그래도 집행하려면 이름을 입력하세요.",
+      "submit": "집행",
+      "started": "제안 {{name}}을 집행합니다."
+    },
+    "alert": {
+      "kind": "막힌 연결(흐름)",
+      "condition": "{{verdict}} 연결 {{min}}개 이상 / {{secs}}초",
+      "verdict": "판정",
+      "verdictHint": "막힘: 집행 그룹이 막은 것. 막힐 뻔함: 기록만 그룹이 막았을 것.",
+      "min": "연결 수",
+      "minHint": "이만큼 이상이면 울립니다(1~1,000,000).",
+      "within": "창(초)",
+      "withinHint": "지난 이 시간 동안 셉니다(60~3600). 관측된 VM에서만 셉니다.",
+      "builder": "막힌 연결 조건은 다른 조건과 묶을 수 없습니다(VM 노드에서만 셈).",
+      "errors": {
+        "min": "1~1,000,000으로 적으세요.",
+        "within": "60~3600초로 적으세요."
       }
     }
   }

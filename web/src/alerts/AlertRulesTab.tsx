@@ -33,6 +33,7 @@ import { errorMessage } from "@/i18n/errors";
 import { undoToast } from "@/lib/undo";
 import { hwConditionText, kindName, metricName } from "@/rules/describe";
 import { printRule } from "@/rules/expr";
+import { useFlowStrings } from "@/flows/strings";
 import { loadRuleStrings } from "@/rules/strings";
 import type { Leaf, LeafKind } from "@/rules/tree";
 
@@ -79,6 +80,14 @@ export function conditionText(t: TFunction, c: AlertCondition): string {
           ? "alerts.condition.overcommit_exceeded"
           : `alerts.condition.overcommit_exceeded_${c.resource}`,
       );
+    case "flow_denied":
+      // 문구는 늦게 받는 묶음(`flows.alert` — 규칙 표가 그 조건이 있으면 받는다)
+      return t("flows.alert.condition", {
+        verdict: t(`flows.verdict.${c.verdict ?? "deny"}`),
+        min: c.min,
+        secs: c.within_secs,
+        defaultValue: "flow_denied",
+      });
     case "capacity_runway": {
       const text = t("alerts.condition.capacity_runway", { days: c.days ?? 30 });
       return c.resources?.length
@@ -128,6 +137,8 @@ export function AlertRulesTab({
   useEffect(() => {
     void loadRuleStrings().then(() => setStrings(true));
   }, []);
+  // 막힌 연결 조건(계획 89-8)의 문구는 흐름 묶음에 있다 — 그 조건의 규칙이 있을 때만 받는다
+  useFlowStrings((rules.data ?? []).some((r) => r.spec.condition.kind === "flow_denied"));
   const prefilled = useRef(false);
   useEffect(() => {
     if (prefill && admin && rules.isSuccess && !prefilled.current) {
