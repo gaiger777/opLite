@@ -1013,9 +1013,13 @@ fn write_applied(out: &mut (dyn Write + Send), s: &Value) -> anyhow::Result<()> 
             .collect::<Vec<_>>()
             .join(",")
     };
+    let enforced = a["enforced_at"]
+        .as_i64()
+        .map(|at| format!(", enforced {}", crate::cli::unix_time(at)))
+        .unwrap_or_default();
     writeln!(
         out,
-        "mode {}, groups [{}], fixed [{}], {} NICs",
+        "applied as {}, groups [{}], fixed [{}], {} NICs{enforced}",
         cell(&a["mode"]),
         names("groups"),
         names("fixed"),
@@ -1379,6 +1383,34 @@ mod tests {
         assert_eq!(
             rule_text(&json!({ "direction": "out", "action": "drop" })),
             "out drop"
+        );
+    }
+
+    /// 적용 줄은 적용한 모드를 "applied as"로, 집행했으면 그 때를 함께 — 집행 뒤 "mode audit"로 읽히지 않게(계획 89-9 실험실)
+    #[test]
+    fn applied_line_says_how_it_was_applied() {
+        let text = |applied: Value| {
+            let mut out = Vec::new();
+            write_applied(
+                &mut out,
+                &json!({ "name": "shop", "status": { "state": "enforced", "applied": applied } }),
+            )
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let base =
+            json!({ "mode": "audit", "groups": [{ "name": "sg-db" }], "fixed": [], "nics": [{}] });
+        assert!(
+            text(base.clone()).contains("applied as audit, groups [sg-db], fixed [], 1 NICs\n"),
+            "{}",
+            text(base.clone())
+        );
+        let mut enforced = base;
+        enforced["enforced_at"] = json!(1_796_528_800);
+        let t = text(enforced);
+        assert!(
+            t.contains("applied as audit, groups [sg-db], fixed [], 1 NICs, enforced 2026-12-06 03:46 UTC\n"),
+            "{t}"
         );
     }
 }
