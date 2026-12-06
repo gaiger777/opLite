@@ -13,6 +13,11 @@
 //! 7. **원본 정리**: 멈춘 원본 QEMU를 끄고 디스크를 끈 뒤 VM·볼륨 기록을 지우고(IPAM이 함께 풀린다) 기록 파일대로 복사한
 //!    원본 볼륨을 지운다(같은 저장소 모드 이미지는 어떤 길에서도 지우지 않는다), UEFI 변수·TPM 파일을 지운다.
 //!
+//! 공유 LVM(sanlock VG, 계획 91-4 §9.4)은 클러스터 안 라이브 마이그레이션처럼 활성화를 넘긴다: 예약 전에 같은 저장소가 될 수
+//! 있는 디스크(정체가 있는 공유 LVM)를 이 노드에서 공유로 바꾸고(T가 받는 QEMU 전에 공유로 켠다), 같은 저장소가 아니게
+//! 정해진 디스크는 곧바로 배타로 되돌린다. 확정 뒤 T reconciler가 배타로 바꾸고(이 노드가 끌 때까지 일시 오류로 다시), 원본
+//! 정리가 이 노드에서 끈다. 되돌리면 T가 끄고 이 노드가 다시 배타로. 어느 길에서도 LV를 지우지 않는다.
+//!
 //! 확정 전 실패와 중단은 [`discard`](실행기의 실패 정리)가 다룬다 — 확정을 보냈을 수 있는 단계면 대상에 먼저 묻는다
 //! (설계 §8.9 "S 워커 다시 뜸 규칙"). 그동안 reconciler는 표시가 있는 VM을 건드리지 않는다.
 
@@ -25,7 +30,7 @@ use orbivisor_types::fleet_move::{
 };
 use orbivisor_types::hotplug;
 use orbivisor_types::remote::{Remote, RemoteSpec};
-use orbivisor_types::storage::VolumeSpec;
+use orbivisor_types::storage::{StoragePoolSpec, VolumeSpec};
 use orbivisor_types::task::Task;
 use orbivisor_types::vm::Vm;
 use tokio::sync::watch;
@@ -125,6 +130,22 @@ pub(super) async fn run(
     };
     let body = crate::fleet_move::incoming_request(&api, &principal, &vm, req, task.id)
         .map_err(|e| e.message)?;
+    // 공유 LVM 활성화 넘기기(계획 91-4 §9.4): 대상이 받는 QEMU를 띄우기 전에 공유로. 작업자는 보류가 풀리면 다시 배타로
+    // 바꿀 수 있게 표시해 둔다(되돌림 뒤 다른 쪽이 끌 때까지 다시 한다).
+    let handed: Vec<Uuid> = body
+        .disks
+        .iter()
+        .filter(|d| d.pool_identity.is_some() && d.volume_group_uuid.is_some())
+        .map(|d| d.volume)
+        .collect();
+    let _hold = if handed.is_empty() {
+        None
+    } else {
+        Some(super::migrate::Hold::begin(&ctx.reconciler, id).await)
+    };
+    set_volumes_shared(ctx, &handed, true)
+        .await
+        .map_err(|e| format!("cannot share the disks with the target cluster: {e}"))?;
     let value = serde_json::to_value(&body).map_err(|e| e.to_string())?;
     let (status, answer) = remote_json(
         &client,
@@ -139,6 +160,15 @@ pub(super) async fn run(
     }
     let reservation: FleetReservation = serde_json::from_value(answer)
         .map_err(|e| format!("the remote cluster answered an invalid reservation: {e}"))?;
+    // 같은 저장소가 아니게 정해진(복사) 공유 디스크는 다시 이 노드만 쓴다.
+    let copied: Vec<Uuid> = handed
+        .iter()
+        .copied()
+        .filter(|v| mode_of(&reservation, *v) != FleetDiskMode::Shared)
+        .collect();
+    if let Err(e) = set_volumes_shared(ctx, &copied, false).await {
+        tracing::warn!(vm = %id, error = %e, "cannot make a copied shared lvm disk exclusive again; the reconciler retries");
+    }
     fc::set_state(
         &ctx.cluster,
         id,
@@ -294,6 +324,34 @@ pub(super) async fn run(
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
 }
 
+/// 볼륨 `volumes`를 이 노드에서 공유(`share_volume`) 또는 다시 배타(`exclusive_volume`)로 바꾼다(공유 LVM — 다른 풀은 할
+/// 일이 없다). 처음 실패에서 멈춘다.
+async fn set_volumes_shared(ctx: &Ctx, volumes: &[Uuid], shared: bool) -> Result<(), String> {
+    for id in volumes {
+        let volume = ctx
+            .cluster
+            .get::<VolumeSpec>(*id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("volume {id} not found"))?;
+        let pool = ctx
+            .cluster
+            .get_by_name::<StoragePoolSpec>(&volume.spec.pool)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("storage pool {:?} not found", volume.spec.pool))?;
+        let done = if shared {
+            ctx.storage
+                .share_volume(&pool, volume.id, volume.spec.format)
+                .await
+        } else {
+            ctx.storage
+                .exclusive_volume(&pool, volume.id, volume.spec.format)
+                .await
+        };
+        done.map_err(|e| format!("disk {:?}: {e}", volume.name))?;
+    }
+    Ok(())
+}
+
 /// 복사 모드 디스크의 미러 대상(통로 채널 `nbd` 소켓의 `disk{i}`)과 기록 파일에 적을 원본 볼륨. 같은 저장소 모드 디스크는
 /// 어디에도 넣지 않는다.
 fn plan_copies(
@@ -403,6 +461,14 @@ async fn roll_back(ctx: &Ctx, vm: &Vm, task: Uuid, client: Option<&RemoteClient>
         && let Err(e) = fc::call(client, id, task, "abort").await
     {
         tracing::warn!(vm = %id, error = %e, "cannot abort the fleet reservation; it expires with its lease");
+    }
+    // 공유 LVM 활성화 되돌리기(계획 91-4 §9.4): 대상이 끈 뒤 다시 이 노드만. 대상에 닿지 않아 아직 공유면 작업자가 다시
+    // 한다(대상 임대가 끝나면 대상이 끈다). 공유 LVM이 아닌 풀은 할 일이 없다.
+    if let Err(e) =
+        orbivisor_reconciler::resolve::set_disks_shared(&ctx.cluster, vm, &*ctx.storage, false)
+            .await
+    {
+        tracing::info!(vm = %id, error = %e, "the disks are still shared with the target cluster; the reconciler retries");
     }
     match ctx.hv.inspect(id).await {
         Ok(Some(state))

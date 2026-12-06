@@ -8052,6 +8052,9 @@ export interface components {
              * @default 300
              */
             within_secs: number;
+        } | {
+            /** @enum {string} */
+            kind: "pool_lock_host_conflict";
         };
         /**
          * @description 비교
@@ -11968,9 +11971,15 @@ export interface components {
         /** @description 예약 요청의 디스크 하나(설계 §8.3) */
         FleetIncomingDisk: {
             format: components["schemas"]["ImageFormat"];
+            /**
+             * @description 원본 풀이 공유 LVM이면 그 VG를 준비한 원본 노드들의 sanlock host_id(계획 91-4 §9.3 — 대상이 자기 노드들의 host_id와
+             *     겹치면 409 `lock_host_conflict`). 원본 노드 가운데 host_id를 모르는 것이 있으면 없다(대상은 같은 VG면 409
+             *     `same_volume_group`). 공유 LVM이 아니면 없고 쓰지 않는다(기능 `lvm-shared-identity`).
+             */
+            lock_host_ids?: number[];
             /** @description 볼륨 이름(대상도 같은 이름 — VM 디스크가 이름으로 가리킨다) */
             name: string;
-            /** @description 원본 풀의 정체(NFS·RBD만, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드. */
+            /** @description 원본 풀의 정체(NFS·RBD·sanlock 공유 LVM, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드. */
             pool_identity?: string;
             /** Format: int64 */
             size_bytes: number;
@@ -11981,6 +11990,11 @@ export interface components {
              * @description 볼륨 id(대상도 같은 id)
              */
             volume: string;
+            /**
+             * @description 원본 풀이 공유 LVM이면 그 VG UUID(잠금 종류와 상관없이 — dlm VG도). 대상이 같은 VG에 복사하려 하면(같은 이름 LV가
+             *     부딪침) 미리 409 `same_volume_group`으로 막는 근거(계획 91-4 §9.3 4). 공유 LVM이 아니면 없고 쓰지 않는다.
+             */
+            volume_group_uuid?: string;
         };
         /**
          * @description 받는 쪽 예약의 지금 모습(`GET /fleet/incoming/{vm}`)
@@ -20034,6 +20048,11 @@ export interface components {
              */
             ready: boolean;
             /**
+             * @description 공유 LVM 풀의 VG 정체와 이 노드의 sanlock host_id(계획 91-4 §9.2 — 같은 저장소 판정·host_id 겹침 검사). 노드가 풀을
+             *     확인할 때 `vgs`·`lvmconfig`로 읽는다. 공유 LVM이 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             */
+            shared_vg?: components["schemas"]["SharedVgState"];
+            /**
              * Format: int64
              * @default 0
              */
@@ -24221,6 +24240,19 @@ export interface components {
              * @description 그 풀 볼륨의 실제 사용(`status.allocated_bytes` 합 — 모르는 볼륨은 0). 이 칸 전의 서버에는 없다.
              */
             volumes_used_bytes?: number;
+        };
+        /** @description 한 노드에서 본 공유 VG(계획 91-4 §9.2) */
+        SharedVgState: {
+            /**
+             * Format: int32
+             * @description 이 노드의 lvmlockd host_id(`lvmconfig local/host_id`, 1~2000). 같은 sanlock VG를 보는 모든 호스트에서 달라야 한다.
+             *     읽지 못했으면 없다.
+             */
+            host_id?: number;
+            /** @description 잠금 종류(`vg_lock_type`): `sanlock`·`dlm` */
+            lock_type: string;
+            /** @description VG UUID(`vgs -o vg_uuid` 그대로 — 대소문자 구분). 같은 VG를 보는 모든 호스트에서 같다. */
+            uuid: string;
         };
         /**
          * @description 호스트 종료 때 노드가 한 일

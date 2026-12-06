@@ -716,7 +716,8 @@ async fn deactivate_idle_volumes(ctx: &Ctx) {
 }
 
 /// 이 노드가 쓰는 볼륨([`deactivate_idle_volumes`]이 그대로 두는 볼륨)과 볼륨별 형식. 이 노드로
-/// 마이그레이션하는 중인 VM의 디스크도 쓰는 중이다(받는 QEMU를 띄우기 전에 켠다). 이 노드에서 보내는
+/// 마이그레이션하는 중인 VM의 디스크와 다른 클러스터에서 이 노드로 옮겨 오는 예약(`incoming`)의 디스크도 쓰는
+/// 중이다(받는 QEMU를 띄우기 전에 켠다). 이 노드에서 보내는
 /// 중인 VM은 원하는 상태가 running이고 마이그레이션 Task가 있다.
 async fn volumes_in_use(ctx: &Ctx) -> Result<(HashSet<Uuid>, HashMap<Uuid, ImageFormat>), String> {
     let me = ctx.config.node;
@@ -754,7 +755,9 @@ async fn volumes_in_use(ctx: &Ctx) -> Result<(HashSet<Uuid>, HashMap<Uuid, Image
         let used = task_vms.contains(&vm.id)
             || running.iter().any(|r| r.id == vm.id)
             || (vm.spec.node == Some(me) && vm.spec.power == PowerState::Running)
-            || vm.status.migration.as_ref().is_some_and(|m| m.node == me);
+            || vm.status.migration.as_ref().is_some_and(|m| m.node == me)
+            // 다른 클러스터에서 이 노드로 옮겨 오는 예약(계획 91-4 §9.4 — 확정 전 공유로 켠 LV·꺼진 채 받는 쓰기 내보내기)
+            || (vm.status.incoming.is_some() && vm.spec.node == Some(me));
         if used {
             // 떼는 중인 디스크(도는 QEMU에 아직 붙음)도 쓰는 중이다.
             let held = vm.status.hardware.iter().flat_map(|hw| &hw.disks);

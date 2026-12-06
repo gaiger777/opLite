@@ -7864,6 +7864,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     } else {
                         table(out, POOL_NODE_HEADERS, &pool_node_rows(&pool, &nodes))?;
                     }
+                    write_shared_vg(out, &pool, &nodes)?;
                 }
             }
             PoolCmd::Create(args) => {
@@ -11647,6 +11648,53 @@ fn pool_iscsi_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
             row
         })
         .collect()
+}
+
+/// `pool get`의 공유 VG 열(계획 91-4 — 공유 LVM 풀만)
+const SHARED_VG_HEADERS: &[&str] = &["NODE", "VG UUID", "LOCK", "HOST_ID"];
+
+/// 공유 LVM 풀이면 노드마다 알린 VG UUID·잠금 종류·lvmlockd host_id 표와, 같은 sanlock VG에 같은 host_id를 알린 노드가 있으면
+/// 경고 줄(계획 91-4 §9.6). VG를 알린 노드가 없거나 다른 풀이면 아무것도 쓰지 않는다.
+fn write_shared_vg(out: &mut dyn Write, pool: &Value, nodes: &[Value]) -> anyhow::Result<()> {
+    if pool["spec"]["backend"]["kind"] != "lvm-shared" {
+        return Ok(());
+    }
+    let mut rows = Vec::new();
+    let mut by_host: std::collections::BTreeMap<(String, u64), Vec<String>> = Default::default();
+    for n in pool_nodes(pool, nodes).into_iter().flatten() {
+        let vg = &pool_state(pool, n)["shared_vg"];
+        if !vg.is_object() {
+            continue;
+        }
+        if let (Some(id), "sanlock") = (
+            vg["host_id"].as_u64(),
+            vg["lock_type"].as_str().unwrap_or(""),
+        ) {
+            by_host
+                .entry((cell(&vg["uuid"]), id))
+                .or_default()
+                .push(cell(&n["name"]));
+        }
+        rows.push(vec![
+            cell(&n["name"]),
+            cell(&vg["uuid"]),
+            cell(&vg["lock_type"]),
+            vg["host_id"].as_u64().map_or("-".into(), |h| h.to_string()),
+        ]);
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    writeln!(out)?;
+    table(out, SHARED_VG_HEADERS, &rows)?;
+    for ((_, id), names) in by_host.into_iter().filter(|(_, n)| n.len() > 1) {
+        writeln!(
+            out,
+            "warning: host_id {id} is used by {}; give every host that sees the volume group its own host_id",
+            names.join(", ")
+        )?;
+    }
+    Ok(())
 }
 
 /// 토큰 문자열 `opl_<id>_<secret>`의 id
@@ -15750,6 +15798,46 @@ mod tests {
              id-gone  false  -     -          node not found\n\
              b        false  -     -          no status reported yet\n"
         );
+    }
+
+    /// 계획 91-4: 공유 LVM 풀의 `pool get`은 노드마다 VG UUID·잠금·host_id를 따로 표로 보이고, 같은 sanlock VG에 같은
+    /// host_id를 알린 노드가 있으면 경고 줄. 공유 VG를 알린 노드가 없거나 다른 풀이면 아무것도 쓰지 않는다.
+    #[test]
+    fn shared_vg_table_and_host_id_warning() {
+        let pool = json!({
+            "id": "p1", "name": "san",
+            "spec": { "backend": { "kind": "lvm-shared", "vg": "san" }, "nodes": [], "shared": true },
+        });
+        let node = |name: &str, vg: Value| {
+            json!({
+                "id": format!("id-{name}"), "name": name, "spec": { "address": "a" },
+                "status": { "online": true, "pools": { "san": { "pool_id": "p1", "ready": true, "shared_vg": vg } } },
+            })
+        };
+        let nodes = vec![
+            node(
+                "a",
+                json!({ "uuid": "U1", "lock_type": "sanlock", "host_id": 1 }),
+            ),
+            node(
+                "b",
+                json!({ "uuid": "U1", "lock_type": "sanlock", "host_id": 1 }),
+            ),
+            node("c", json!({ "uuid": "U1", "lock_type": "sanlock" })),
+        ];
+        let mut out = Vec::new();
+        write_shared_vg(&mut out, &pool, &nodes).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\nNODE  VG UUID  LOCK     HOST_ID\n\
+             a     U1       sanlock  1\n\
+             b     U1       sanlock  1\n\
+             c     U1       sanlock  -\n\
+             warning: host_id 1 is used by a, b; give every host that sees the volume group its own host_id\n"
+        );
+        let mut out = Vec::new();
+        write_shared_vg(&mut out, &pool, &[node("a", Value::Null)]).unwrap();
+        assert!(out.is_empty());
     }
 
     #[test]

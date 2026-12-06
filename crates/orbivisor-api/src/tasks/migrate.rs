@@ -165,13 +165,13 @@ pub(super) async fn migrate(
 
 /// `begin_migration`을 끝에(실패, 버려진 future 포함) 푼다. 버려져서 풀리면 작업자가 opld 재시작
 /// 때처럼 남은 마이그레이션을 되돌린다.
-struct Hold {
+pub(super) struct Hold {
     reconciler: ReconcilerHandle,
     id: Uuid,
 }
 
 impl Hold {
-    async fn begin(reconciler: &ReconcilerHandle, id: Uuid) -> Self {
+    pub(super) async fn begin(reconciler: &ReconcilerHandle, id: Uuid) -> Self {
         reconciler.begin_migration(id).await;
         Self {
             reconciler: reconciler.clone(),

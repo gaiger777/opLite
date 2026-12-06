@@ -25,14 +25,14 @@ use orbivisor_types::fleet_move::{
     FleetReservation, IncomingDisk, IncomingRefusal, L2, NetworkL2,
 };
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec};
+use orbivisor_types::node::{FLEET_MIGRATE, LVM_SHARED_IDENTITY, NodeSpec, all_have};
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, VolumeStatus,
-    is_shared, pool_identity, pool_state_on, pool_usable_on,
+    PoolBackend, PoolIdentityInput, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec,
+    VolumeStatus, is_shared, pool_identity, pool_lock_host_ids, pool_state_on, pool_usable_on,
 };
 use orbivisor_types::vm::{Firmware, PowerState, Vm, VmPhase, VmSpec, VmStatus};
 use ring::{hkdf, hmac};
@@ -470,6 +470,8 @@ async fn plan(
     }
     // 5. 디스크: 대상 노드에서 쓸 수 있는 풀, 같은 저장소 판정, 남은 공간
     let trusted = origin_registered(cluster, &req.from.ca_fingerprint)?;
+    let all_nodes = cluster.list::<NodeSpec>()?.1;
+    let identity_feature = all_have(&all_nodes, LVM_SHARED_IDENTITY);
     let mut disks = Vec::new();
     let mut preview_disks = Vec::new();
     let mut need: BTreeMap<String, u64> = BTreeMap::new();
@@ -487,8 +489,44 @@ async fn plan(
                 ),
             ));
         }
-        let fsid = pool_state_on(pool, &target_node).and_then(|s| s.ceph_fsid.as_deref());
-        let mine = pool_identity(&pool.spec.backend, fsid);
+        let state = pool_state_on(pool, &target_node);
+        let mine = pool_identity(&pool.spec.backend, PoolIdentityInput::of(state));
+        // 계획 91-4 §9.3: 대상 풀이 원본과 같은 공유 VG면(VG UUID — 잠금 종류와 상관없이) 같은 저장소로 넘기거나 분명한
+        // 409로 막는다(복사는 같은 VG에 같은 이름 LV를 만들려다 부딪친다).
+        let my_vg = state
+            .and_then(|s| s.shared_vg.as_ref())
+            .filter(|_| matches!(pool.spec.backend, PoolBackend::LvmShared { .. }));
+        if let (Some(vg), Some(theirs)) = (my_vg, d.volume_group_uuid.as_deref())
+            && vg.uuid == theirs
+        {
+            let PoolBackend::LvmShared { vg: vg_name, .. } = &pool.spec.backend else {
+                unreachable!("filtered above");
+            };
+            let target_hosts = pool_lock_host_ids(pool, &all_nodes, &vg.uuid);
+            let mode = fm::same_vg_mode(&fm::SameVgCheck {
+                disk: &d.name,
+                vg: vg_name,
+                identity_matches: mine.is_some() && d.pool_identity == mine,
+                trusted,
+                feature: identity_feature,
+                source_hosts: d.lock_host_ids.as_deref(),
+                target_hosts: target_hosts.as_deref(),
+            })
+            .map_err(conflict)?;
+            disks.push(IncomingDisk {
+                volume: d.volume,
+                mode,
+            });
+            // 같은 LV를 넘기므로 형식도 원본 그대로다.
+            preview_disks.push(FleetPreviewDisk {
+                volume: d.volume,
+                mode,
+                pool: pool.name.clone(),
+                format: d.format,
+                bytes: 0,
+            });
+            continue;
+        }
         let mode = match (&d.pool_identity, &mine) {
             (Some(a), Some(b)) if a == b && trusted => FleetDiskMode::Shared,
             (Some(a), Some(b)) if a == b => {
@@ -600,11 +638,14 @@ async fn plan(
     };
     let volumes = planned_volumes
         .into_iter()
-        .zip(&disks)
-        .map(|(mut v, d)| {
+        .zip(disks.iter().zip(&req.disks))
+        .map(|(mut v, (d, from))| {
             // 로컬 풀 볼륨의 노드는 위에서 대상 노드로 놓았다(공유 풀은 없음). 복사 모드의 이미지는 대상 노드가 만든다(90-7) — 그때까지 준비되지 않음.
             if d.mode == FleetDiskMode::Copy {
                 v.status.phase = VolumePhase::Pending;
+            } else {
+                // 같은 저장소는 같은 이미지를 넘긴다 — 형식도 원본 그대로(공유 LVM qcow2, 계획 91).
+                v.spec.format = from.format;
             }
             v
         })
@@ -1284,6 +1325,8 @@ mod tests {
             format: ImageFormat::Raw,
             pool_identity: None,
             target_pool: "p".into(),
+            lock_host_ids: None,
+            volume_group_uuid: None,
         };
     }
 }

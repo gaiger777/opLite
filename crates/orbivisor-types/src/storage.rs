@@ -439,11 +439,33 @@ pub fn is_shared(pool: &StoragePool) -> bool {
     }
 }
 
+/// [`pool_identity`]가 보는 노드 쪽 사실(그 풀을 확인한 노드의 `PoolState`에서)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PoolIdentityInput<'a> {
+    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`PoolState.ceph_fsid`)
+    pub ceph_fsid: Option<&'a str>,
+    /// 공유 LVM 풀의 VG(`PoolState.shared_vg`, 계획 91-4)
+    pub shared_vg: Option<&'a crate::node::SharedVgState>,
+}
+
+impl<'a> PoolIdentityInput<'a> {
+    /// 노드가 알린 풀 상태에서
+    pub fn of(state: Option<&'a PoolState>) -> Self {
+        Self {
+            ceph_fsid: state.and_then(|s| s.ceph_fsid.as_deref()),
+            shared_vg: state.and_then(|s| s.shared_vg.as_ref()),
+        }
+    }
+}
+
 /// 두 클러스터가 같은 저장소를 보는지 견줄 풀의 정체(계획 90 §8.4, 순수): NFS는 `nfs://<서버><내보내기>`(서버는 소문자,
 /// IP는 표준 꼴, IPv6는 괄호, 내보내기는 `/`로 시작하고 겹친·끝 `/` 없음), RBD는 `rbd://<ceph fsid>/<풀>[/<네임스페이스>]`
-/// (fsid는 노드가 풀을 확인할 때 읽은 `PoolState.ceph_fsid` — 모르면 정체 없음). dir·LVM-thin·ZFS·공유 LVM은 정체가 없다
-/// (늘 복사 — 공유 LVM은 lvmlockd 잠금 공간을 두 클러스터가 함께 쓰는 것을 보장할 수 없다).
-pub fn pool_identity(backend: &PoolBackend, ceph_fsid: Option<&str>) -> Option<String> {
+/// (fsid는 노드가 풀을 확인할 때 읽은 `PoolState.ceph_fsid` — 모르면 정체 없음), 공유 LVM은 `lvm-shared://<VG UUID>`(계획
+/// 91-4 §9.2 — 잠금 종류가 `sanlock`일 때만: sanlock 잠금 공간은 VG 안에 있어 같은 VG를 보는 모든 호스트가 어느 클러스터든
+/// 같은 잠금을 쓴다. dlm은 corosync 클러스터마다 잠금이 따로라 정체 없음. UUID는 LVM 꼴 그대로 — 대소문자 구분). IQN·WWN은
+/// 쓰지 않는다(경로마다 이름이 다르고 같은 LUN에 새 VG를 만들면 내용이 다르다). dir·LVM-thin·ZFS는 정체가 없다(늘 복사).
+pub fn pool_identity(backend: &PoolBackend, input: PoolIdentityInput<'_>) -> Option<String> {
+    let ceph_fsid = input.ceph_fsid;
     match backend {
         PoolBackend::Nfs { server, export, .. } => {
             let host = server.trim().trim_start_matches('[').trim_end_matches(']');
@@ -470,10 +492,12 @@ pub fn pool_identity(backend: &PoolBackend, ceph_fsid: Option<&str>) -> Option<S
                 None => format!("rbd://{fsid}/{pool}"),
             })
         }
-        PoolBackend::Dir { .. }
-        | PoolBackend::LvmThin { .. }
-        | PoolBackend::Zfs { .. }
-        | PoolBackend::LvmShared { .. } => None,
+        PoolBackend::LvmShared { .. } => {
+            let vg = input.shared_vg?;
+            let uuid = vg.uuid.trim();
+            (vg.lock_type == "sanlock" && !uuid.is_empty()).then(|| format!("lvm-shared://{uuid}"))
+        }
+        PoolBackend::Dir { .. } | PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } => None,
     }
 }
 
@@ -530,6 +554,49 @@ pub fn pool_format_known_on(backend: &PoolBackend, format: ImageFormat, node: &N
 /// 풀의 노드 목록이 이 노드를 허용하는지(`nodes`가 비었거나 포함)
 pub fn pool_listed_on(pool: &StoragePool, node: Uuid) -> bool {
     pool.spec.nodes.is_empty() || pool.spec.nodes.contains(&node)
+}
+
+/// 공유 LVM 풀 `pool`의 VG(UUID `uuid`)를 준비했다고 알린 노드들의 sanlock host_id(계획 91-4 §9.3, 작은 차례·한 번씩).
+/// 그런 노드 가운데 host_id를 모르는 것이 있으면 `None`(겹침을 확인할 수 없다).
+pub fn pool_lock_host_ids(pool: &StoragePool, nodes: &[Node], uuid: &str) -> Option<Vec<u16>> {
+    let mut ids = std::collections::BTreeSet::new();
+    for vg in nodes
+        .iter()
+        .filter_map(|n| pool_state_on(pool, n)?.shared_vg.as_ref())
+        .filter(|vg| vg.uuid == uuid)
+    {
+        ids.insert(vg.host_id?);
+    }
+    Some(ids.into_iter().collect())
+}
+
+/// 한 클러스터 안에서 공유 LVM 풀 `pool`의 같은 sanlock VG에 같은 host_id를 알린 노드들(계획 91-4 §9.6 — 경보
+/// `pool_lock_host_conflict`·`pool get` 경고): (host_id, 노드 이름들) — host_id 차례, 이름 차례. 겹침이 없으면 빔.
+pub fn pool_lock_host_clashes(pool: &StoragePool, nodes: &[Node]) -> Vec<(u16, Vec<String>)> {
+    if !matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
+        return Vec::new();
+    }
+    let mut by: std::collections::BTreeMap<(&str, u16), Vec<String>> = Default::default();
+    for n in nodes {
+        let Some(vg) = pool_state_on(pool, n).and_then(|s| s.shared_vg.as_ref()) else {
+            continue;
+        };
+        if let (Some(id), "sanlock") = (vg.host_id, vg.lock_type.as_str()) {
+            by.entry((vg.uuid.as_str(), id))
+                .or_default()
+                .push(n.name.clone());
+        }
+    }
+    let mut out: Vec<(u16, Vec<String>)> = by
+        .into_iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|((_, id), mut names)| {
+            names.sort();
+            (id, names)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// 노드가 알린 이 풀의 상태. 상태의 `pool_id`가 풀 id와 다르면(같은 이름으로 다시 만든 풀, 옛 상태)
@@ -996,17 +1063,142 @@ mod pool_identity_tests {
             ),
         ];
         for (backend, fsid, want) in cases {
+            let input = PoolIdentityInput {
+                ceph_fsid: fsid,
+                shared_vg: None,
+            };
             assert_eq!(
-                pool_identity(&backend, fsid).as_deref(),
+                pool_identity(&backend, input).as_deref(),
                 want,
                 "{backend:?} {fsid:?}"
             );
         }
         // 같은 내보내기를 다르게 적어도 정체가 같다
         assert_eq!(
-            pool_identity(&nfs("NAS.example", "/srv/vms"), None),
-            pool_identity(&nfs("nas.example.", "srv/vms/"), None)
+            pool_identity(&nfs("NAS.example", "/srv/vms"), Default::default()),
+            pool_identity(&nfs("nas.example.", "srv/vms/"), Default::default())
         );
+    }
+
+    /// 계획 91-4: 공유 LVM은 sanlock VG만 `lvm-shared://<VG UUID>`(UUID 그대로 — 대소문자 구분), dlm·잠금 모름·VG 모름·빈
+    /// UUID는 정체 없음. 다른 백엔드는 공유 VG 칸을 보지 않는다.
+    #[test]
+    fn lvm_shared_identity_is_the_vg_uuid_of_sanlock_vgs() {
+        use crate::node::SharedVgState;
+        let backend = PoolBackend::LvmShared {
+            vg: "shared".into(),
+            iscsi: None,
+        };
+        let vg = |uuid: &str, lock: &str| SharedVgState {
+            uuid: uuid.into(),
+            lock_type: lock.into(),
+            host_id: Some(1),
+        };
+        let id = |state: Option<&SharedVgState>| {
+            pool_identity(
+                &backend,
+                PoolIdentityInput {
+                    ceph_fsid: None,
+                    shared_vg: state,
+                },
+            )
+        };
+        let uuid = "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s";
+        assert_eq!(
+            id(Some(&vg(uuid, "sanlock"))).as_deref(),
+            Some("lvm-shared://Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s")
+        );
+        assert_ne!(
+            id(Some(&vg(uuid, "sanlock"))),
+            id(Some(&vg(&uuid.to_ascii_lowercase(), "sanlock")))
+        );
+        assert_eq!(id(Some(&vg(uuid, "dlm"))), None);
+        assert_eq!(id(Some(&vg(uuid, ""))), None);
+        assert_eq!(id(Some(&vg(" ", "sanlock"))), None);
+        assert_eq!(id(None), None);
+        // host_id를 몰라도 정체는 같다(겹침 검사는 따로).
+        let mut unknown = vg(uuid, "sanlock");
+        unknown.host_id = None;
+        assert_eq!(id(Some(&unknown)), id(Some(&vg(uuid, "sanlock"))));
+        let dir = PoolBackend::Dir {
+            path: "/var/lib/opl".into(),
+        };
+        let input = PoolIdentityInput {
+            ceph_fsid: None,
+            shared_vg: Some(&vg(uuid, "sanlock")),
+        };
+        assert_eq!(pool_identity(&dir, input), None);
+    }
+
+    /// 계획 91-4: 같은 VG를 준비한 노드들의 host_id(모르는 노드가 있으면 없음)와 클러스터 안 겹침(sanlock만, 다른 VG·옛
+    /// 상태·다른 풀은 보지 않음).
+    #[test]
+    fn lock_host_ids_and_clashes() {
+        use crate::node::{NodeSpec, SharedVgState};
+        let pool: StoragePool = Resource::new(
+            "san",
+            StoragePoolSpec {
+                backend: PoolBackend::LvmShared {
+                    vg: "san".into(),
+                    iscsi: None,
+                },
+                nodes: vec![],
+                shared: true,
+                backups: false,
+                folder: None,
+                backup_lock_days: None,
+            },
+        );
+        let node = |name: &str, uuid: &str, lock: &str, host: Option<u16>, pool_id: Uuid| {
+            let mut n: Node = Resource::new(
+                name,
+                NodeSpec {
+                    address: "a".into(),
+                    maintenance: false,
+                    witness: false,
+                    roles: None,
+                    sdn: None,
+                    host_resources: None,
+                },
+            );
+            n.status.pools.insert(
+                "san".into(),
+                PoolState {
+                    pool_id,
+                    ready: true,
+                    shared_vg: Some(SharedVgState {
+                        uuid: uuid.into(),
+                        lock_type: lock.into(),
+                        host_id: host,
+                    }),
+                    ..Default::default()
+                },
+            );
+            n
+        };
+        let id = pool.id;
+        let nodes = vec![
+            node("c", "U1", "sanlock", Some(2), id),
+            node("a", "U1", "sanlock", Some(1), id),
+            node("b", "U1", "sanlock", Some(2), id),
+            node("d", "U2", "sanlock", Some(1), id),
+            node("e", "U1", "sanlock", Some(1), Uuid::now_v7()),
+        ];
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U1"), Some(vec![1, 2]));
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U2"), Some(vec![1]));
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U3"), Some(vec![]));
+        assert_eq!(
+            pool_lock_host_clashes(&pool, &nodes),
+            vec![(2, vec!["b".to_string(), "c".to_string()])]
+        );
+        let mut unknown = nodes.clone();
+        unknown.push(node("f", "U1", "sanlock", None, id));
+        assert_eq!(pool_lock_host_ids(&pool, &unknown, "U1"), None);
+        let dlm = vec![
+            node("a", "U1", "dlm", Some(1), id),
+            node("b", "U1", "dlm", Some(1), id),
+        ];
+        assert!(pool_lock_host_clashes(&pool, &dlm).is_empty());
     }
 }
 

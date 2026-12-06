@@ -1029,6 +1029,15 @@ impl Engine {
                     }
                     None => continue,
                 },
+                // 클러스터 안 sanlock host_id 겹침(계획 91-4 §9.6): 노드 상태의 공유 VG. 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::PoolLockHostConflict => {
+                    match lock_host_findings(self.cluster(), nodes) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The storage pool was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 // 오버커밋 한도 넘침(계획 86): 노드·VM·설정으로 스케줄러와 같은 셈. 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::OvercommitExceeded { resource } => {
                     match crate::overcommit_api::limits_inventory(self.cluster()) {
@@ -1183,15 +1192,16 @@ impl Engine {
     /// (`defaults_installed`·`capacity_defaults_installed`)로 깐 이름을 읽는다([`installed_defaults`]). 쓰기가 실패하면 다음
     /// tick에 다시 한다(이미 만든 것은 이름으로 건너뛴다).
     ///
-    /// 용량 규칙 둘(계획 81)은 모든 노드가 `capacity-forecast`를, 하드웨어 규칙 넷(계획 82 §7.5)은 `hardware-health`를 알 때만
-    /// 깐다(그 전에는 옛 노드가 조건을 풀지 못한다 — 다음에 모두 알면 그때 한 번). 섞인 판(계획 81 노드가 있음)에서는 계획
+    /// 용량 규칙 둘(계획 81)은 모든 노드가 `capacity-forecast`를, 하드웨어 규칙 넷(계획 82 §7.5)은 `hardware-health`를, host_id
+    /// 겹침(계획 91-4)은 `lvm-shared-identity`를 알 때만 깐다(그 전에는 옛 노드가 조건을 풀지 못한다 — 다음에 모두 알면 그때 한 번). 섞인 판(계획 81 노드가 있음)에서는 계획
     /// 81 리더처럼 두 표지만 쓴다.
     async fn install_defaults(&mut self, nodes: &[Node]) {
         use orbivisor_types::alert::{
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, OVERCOMMIT, RULE_BUILDER, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, LVM_SHARED_IDENTITY, OVERCOMMIT,
+            RULE_BUILDER, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1203,10 +1213,12 @@ impl Engine {
         let capacity = all_have(nodes, CAPACITY_FORECAST);
         let hardware = all_have(nodes, HARDWARE_HEALTH);
         let overcommit = all_have(nodes, OVERCOMMIT);
+        let lvm_identity = all_have(nodes, LVM_SHARED_IDENTITY);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
                 && (overcommit || !spec.condition.is_overcommit())
+                && (lvm_identity || !spec.condition.is_lvm_shared_identity())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1232,7 +1244,7 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
-        let done = listed && capacity && hardware && overcommit;
+        let done = listed && capacity && hardware && overcommit && lvm_identity;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2260,6 +2272,46 @@ pub(super) fn token_findings(
                     format!("API token {} expires in {left} day(s); rotate it", t.name)
                 });
                 Some((subject, soon, detail))
+            })
+            .collect(),
+    )
+}
+
+/// 공유 LVM 풀마다: 같은 sanlock VG에 같은 host_id를 알린 노드가 둘 이상이면 참(계획 91-4 §9.6 — 겹친 host_id와 노드).
+/// 공유 LVM이 아닌 풀은 대상이 아니다.
+pub(super) fn lock_host_findings(
+    c: &Cluster,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::storage::{PoolBackend, StoragePoolSpec, pool_lock_host_clashes};
+    let (_, pools) = c.list::<StoragePoolSpec>().ok()?;
+    Some(
+        pools
+            .iter()
+            .filter(|p| matches!(p.spec.backend, PoolBackend::LvmShared { .. }))
+            .map(|p| {
+                let clashes = pool_lock_host_clashes(p, nodes);
+                let subject = AlertSubject {
+                    kind: SubjectKind::Pool,
+                    id: p.id,
+                    name: p.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                let detail = (!clashes.is_empty()).then(|| {
+                    let lines: Vec<String> = clashes
+                        .iter()
+                        .map(|(id, names)| format!("- host_id {id}: {}", names.join(", ")))
+                        .collect();
+                    format!(
+                        "Nodes of storage pool {} use the same lvmlockd host_id; give every host that sees the \
+                         volume group its own host_id (lvmlocal.conf local/host_id):\n{}",
+                        p.name,
+                        lines.join("\n")
+                    )
+                });
+                (subject, !clashes.is_empty(), detail)
             })
             .collect(),
     )

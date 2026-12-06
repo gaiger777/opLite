@@ -691,3 +691,96 @@ async fn a_restarted_source_finishes_or_rolls_back_a_stopped_move() {
     })
     .await;
 }
+
+/// 두 클러스터의 풀 `local`을 같은 sanlock 공유 VG로 바꾸고 노드가 그 VG(UUID)·host_id를 알린 것처럼 적는다(계획 91-4).
+async fn as_shared_lvm(env: &Env, host_id: u16) {
+    use orbivisor_types::node::{PoolState, SharedVgState};
+    let mut pool = env
+        .cluster
+        .get_by_name::<StoragePoolSpec>("local")
+        .unwrap()
+        .unwrap();
+    pool.spec.backend = PoolBackend::LvmShared {
+        vg: "san".into(),
+        iscsi: None,
+    };
+    pool.spec.shared = true;
+    env.cluster
+        .update_spec(pool.id, None, pool.labels.clone(), &pool.spec)
+        .await
+        .unwrap();
+    let state = PoolState {
+        ready: true,
+        shared_vg: Some(SharedVgState {
+            uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
+            lock_type: "sanlock".into(),
+            host_id: Some(host_id),
+        }),
+        ..Default::default()
+    };
+    common::set_pool_state(&env.cluster, env.node, "local", state).await;
+}
+
+/// 계획 91-4: 같은 sanlock VG를 보는 두 클러스터 사이 꺼진 채 옮기기는 복사하지 않고 기록만 넘긴다 — 디스크가 꺼져 있어
+/// 넘길 활성화가 없고(공유·배타 바꾸기 없음) 어느 쪽도 LV를 지우지 않는다. 대상이 `lvm-shared-identity`를 모르면 409
+/// `remote_upgrading`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_vm_moves_on_the_same_shared_vg_without_handing_over_activation() {
+    use orbivisor_types::node::{LVM_SHARED_IDENTITY, NodeSpec};
+    let p = pair(true, |app| app).await;
+    as_shared_lvm(&p.src, 1).await;
+    as_shared_lvm(&p.dst, 2).await;
+    let id = src_vm(&p).unwrap().id;
+
+    // 대상이 아직 새 판이 아니면 막는다(옛 대상은 새 칸을 풀지 못하고 같은 VG면 복사가 부딪친다).
+    let mut n = p.dst.cluster.get::<NodeSpec>(p.dst.node).unwrap().unwrap();
+    n.status.features.retain(|f| f != LVM_SHARED_IDENTITY);
+    p.dst
+        .cluster
+        .update_status::<NodeSpec>(p.dst.node, &n.status)
+        .await
+        .unwrap();
+    code(
+        &p.admin
+            .post("/vms/web/fleet-move?dry_run=true", json!({ "remote": "b" }))
+            .await,
+        StatusCode::CONFLICT,
+        "remote_upgrading",
+    );
+    n.status.features.push(LVM_SHARED_IDENTITY.into());
+    p.dst
+        .cluster
+        .update_status::<NodeSpec>(p.dst.node, &n.status)
+        .await
+        .unwrap();
+
+    let (status, preview) = p
+        .admin
+        .post("/vms/web/fleet-move?dry_run=true", json!({ "remote": "b" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["disks"][0]["mode"], "shared", "{preview}");
+    assert_eq!(preview["disks"][0]["bytes"], 0, "{preview}");
+
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let done = p.admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(src_vm(&p).is_none());
+    assert!(p.src.cluster.get::<VolumeSpec>(p.disk).unwrap().is_none());
+    let moved = p.dst.cluster.get::<VolumeSpec>(p.disk).unwrap().unwrap();
+    assert_eq!(moved.spec.format, ImageFormat::Qcow2);
+    assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_some());
+    assert!(p.src_storage.nbd_writes().is_empty());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for storage in [&p.src_storage, &p.dst_storage] {
+        assert!(storage.deleted().is_empty());
+        assert!(
+            storage
+                .calls()
+                .iter()
+                .all(|(c, _)| *c != "share" && *c != "exclusive"),
+            "{:?}",
+            storage.calls()
+        );
+    }
+}

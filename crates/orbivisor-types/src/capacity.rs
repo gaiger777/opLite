@@ -1243,6 +1243,7 @@ mod tests {
             data_bytes: data,
             ceph_fsid: None,
             iscsi: None,
+            shared_vg: None,
         }
     }
 

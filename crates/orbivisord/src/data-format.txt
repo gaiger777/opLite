@@ -174,3 +174,9 @@
 # 풀을 풀지 못한다 — 그런 풀은 기능 상수 iscsi-chap이 모든 노드에 있을 때만 생긴다(섞인 판에서 쓰이지 않음, 쓴 뒤 옛 판으로
 # 되돌리기는 지원하지 않음 — 90-5와 같은 규칙). PoolState.iscsi는 노드가 스스로 쓰는 상태라 앞 판은 모르는 칸을 버린다 → 같은 번호
 1 2ddbe7e25ed4b05770bdfdc0270d7e5d2e52c10f6d9b0f42dca482b997565b94
+# 계획 91-4: PoolState.shared_vg(SharedVgState — 공유 LVM VG UUID·잠금 종류·lvmlockd host_id, 노드가 스스로 쓰는 상태)·
+# FleetIncomingDisk.lock_host_ids·volume_group_uuid(요청에만)·경보 조건 pool_lock_host_conflict를 더함. 새 칸은 비면 쓰지 않아 옛 기록은
+# 옛 모양 그대로이고 앞 판은 모르는 칸을 버린다. 새 경보 조건은 기능 상수 lvm-shared-identity가 모든 노드에 있을 때만 생긴다 → 같은 번호
+1 41c2f9f8455eb7d007d0792bb00fa097f7a3ebc7dde07e5fce48be4d56f51a46
+# 계획 91-1·91-2·91-4를 합침 → 같은 번호
+1 c5bc9126e178788a91fc57b51f46b692cf2df0b477696190bebbf5e83cbebdcf
