@@ -56,6 +56,14 @@ import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
+import placementCreateEn from "@/placement/create/i18n/en.json";
+import placementCreateKo from "@/placement/create/i18n/ko.json";
+import alertCreateEn from "@/alerts/create/i18n/en.json";
+import alertCreateKo from "@/alerts/create/i18n/ko.json";
+import certCreateEn from "@/certs/create/i18n/en.json";
+import certCreateKo from "@/certs/create/i18n/ko.json";
+import connCreateEn from "@/remotes/create/i18n/en.json";
+import connCreateKo from "@/remotes/create/i18n/ko.json";
 import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
 
@@ -121,6 +129,13 @@ it("has the same keys in every language", () => {
     [storageCreateEn, storageCreateKo, "storageCreate"],
     // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
     [netCreateEn, netCreateKo, "netCreate"],
+    // 배치 규칙 만들기 흐름(CX-7 — `placement/create/load.ts`)
+    [placementCreateEn, placementCreateKo, "placementCreate"],
+    // 경보 규칙·알림 대상 만들기(CX-7 — `alerts/create/strings.ts`)
+    [alertCreateEn, alertCreateKo, "alertCreate"],
+    // 인증서·연결 만들기 흐름(CX-8 — `certs/create/load.ts`·`remotes/create/load.ts`)
+    [certCreateEn, certCreateKo, "certCreate"],
+    [connCreateEn, connCreateKo, "connCreate"],
     // 보호 만들기 흐름(CX-6 — `backups/create/strings.ts`)
     [protectCreateEn, protectCreateKo, "protectCreate"],
   ] as const) {

@@ -101,30 +101,30 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     if (!validName(form.name)) {
       found.name = "forms.name";
     } else if (taken.includes(form.name)) {
-      found.name = "placementRules.errors.exists";
+      found.name = "placementCreate.errors.exists";
     }
   }
   if (form.vmBy === "tag") {
     if (!validTag(form.vmTag.trim())) {
-      found.vms = "placementRules.errors.tag";
+      found.vms = "placementCreate.errors.tag";
     }
   } else {
     const names = parseNames(form.vms);
     if (names.length < (isVmRule(form.kind) ? 2 : 1)) {
       found.vms = isVmRule(form.kind)
-        ? "placementRules.errors.twoVms"
-        : "placementRules.errors.oneVm";
+        ? "placementCreate.errors.twoVms"
+        : "placementCreate.errors.oneVm";
     } else if (names.some((n) => !validName(n)) || new Set(names).size !== names.length) {
-      found.vms = "placementRules.errors.vmNames";
+      found.vms = "placementCreate.errors.vmNames";
     }
   }
   if (!isVmRule(form.kind)) {
     if (form.nodeBy === "tag") {
       if (!validTag(form.nodeTag.trim())) {
-        found.nodes = "placementRules.errors.tag";
+        found.nodes = "placementCreate.errors.tag";
       }
     } else if (form.nodes.length === 0) {
-      found.nodes = "placementRules.errors.nodes";
+      found.nodes = "placementCreate.errors.nodes";
     }
   }
   const weight = form.weight.trim();
@@ -133,7 +133,7 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     weight !== "" &&
     !(/^\d+$/.test(weight) && Number(weight) >= 1 && Number(weight) <= MAX_WEIGHT)
   ) {
-    found.weight = "placementRules.errors.weight";
+    found.weight = "placementCreate.errors.weight";
   }
   return found;
 }

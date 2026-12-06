@@ -62,6 +62,14 @@ import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
+import alertCreateEn from "@/alerts/create/i18n/en.json";
+import alertCreateKo from "@/alerts/create/i18n/ko.json";
+import placementCreateEn from "@/placement/create/i18n/en.json";
+import placementCreateKo from "@/placement/create/i18n/ko.json";
+import certCreateEn from "@/certs/create/i18n/en.json";
+import certCreateKo from "@/certs/create/i18n/ko.json";
+import connCreateEn from "@/remotes/create/i18n/en.json";
+import connCreateKo from "@/remotes/create/i18n/ko.json";
 import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
 
@@ -96,6 +104,10 @@ for (const [en, ko] of [
   [composerEn, composerKo],
   [homeEditEn, homeEditKo],
   [netCreateEn, netCreateKo],
+  [placementCreateEn, placementCreateKo],
+  [alertCreateEn, alertCreateKo],
+  [certCreateEn, certCreateKo],
+  [connCreateEn, connCreateKo],
   [protectCreateEn, protectCreateKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);

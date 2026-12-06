@@ -151,9 +151,10 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "placement-rule",
     group: "protection",
-    to: "/placement-rules",
+    to: "/placement-rules?create=1",
     gate: { write: "placement-rule" },
     terms: "placement rule affinity anti-affinity",
+    similar: true,
   },
   {
     id: "dr-plan",
@@ -168,6 +169,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     to: "/alerts/rules/-new",
     gate: { write: "alert-rule" },
     terms: "alert rule alarm",
+    similar: true,
   },
   {
     id: "notification-target",
@@ -175,11 +177,12 @@ export const CATALOG: readonly CatalogEntry[] = [
     to: "/settings/notifications?create=1",
     gate: { write: "notification-target" },
     terms: "notification target email smtp webhook",
+    similar: true,
   },
   {
     id: "flow-watch",
     group: "monitoring",
-    to: "/flows",
+    to: "/flows?create=1",
     gate: { privilege: "network.flows" },
     terms: "flow watch observe traffic",
   },
@@ -222,14 +225,15 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "certificate",
     group: "access",
-    to: "/settings/certificates",
+    to: "/settings/certificates?create=1",
     gate: { write: "certificate" },
     terms: "certificate tls acme lets encrypt",
+    similar: true,
   },
   {
     id: "remote",
     group: "access",
-    to: "/remotes/-manage",
+    to: "/remotes/-manage?create=1",
     gate: { write: "remote" },
     terms: "remote cluster connection",
   },

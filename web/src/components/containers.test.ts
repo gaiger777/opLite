@@ -15,11 +15,7 @@ const source = (file: string) => {
 };
 
 /** B 옆 서랍으로 옮긴 만들기·고치기(계획 85-6) */
-const SHEETS = [
-  "/src/alerts/RuleForm.tsx",
-  "/src/placement/PlacementRulesPage.tsx",
-  "/src/alerts/NotificationTargetsPage.tsx",
-];
+const SHEETS: string[] = []; // 모두 작성기 서랍으로 옮김(만들기 개편 CX-6·CX-7 — 아래 `COMPOSERS`)
 /** 고치기는 만들기와 같은 그릇 — 백업 저장소 설정(칸 7)도 서랍 */
 const EDIT_SHEETS = ["/src/backupStores/StoreSheet.tsx"];
 
@@ -30,8 +26,7 @@ const FIELD = /<(?:Field|Checkbox|FolderSelect|FilePicker|[A-Z]\w*Fields?)\b/g;
 const SHEETS_858 = [
   "/src/templates/DeployDialog.tsx",
   "/src/images/ImageDownloadDialog.tsx",
-  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`)
-  "/src/certs/dialogs.tsx",
+  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`), 인증서도(CX-8 — `certs/create/cert.tsx`)
   "/src/storage/UploadDialog.tsx",
   "/src/numa/NodeTopologySection.tsx",
   "/src/exports/ExportDialog.tsx",
@@ -41,6 +36,13 @@ const COMPOSERS = [
   "/src/networks/create/NetworkCreate.tsx",
   "/src/lb/create/LbCreate.tsx",
   "/src/routing/create/RouterCreate.tsx",
+  // 배치 규칙 만들기·고치기(만들기 개편 CX-7)
+  "/src/placement/create/PlacementCreate.tsx",
+  // 경보 규칙·알림 대상 만들기·고치기(만들기 개편 CX-7 — 85-6 서랍에서)
+  "/src/alerts/create/rule.tsx",
+  "/src/alerts/create/target.tsx",
+  // 인증서(CX-8)
+  "/src/certs/create/cert.tsx",
   // 백업 일정·HA 그룹·HA 검사(85-6 서랍에서 — CX-6)
   "/src/backups/create/JobCreate.tsx",
   "/src/ha-groups/create/GroupCreate.tsx",
@@ -111,7 +113,9 @@ it("has no fixed-height scroll box inside the moved forms (one scrolling body)",
     ...SHEETS_858,
     "/src/storage/create/PoolCreate.tsx",
     "/src/storage/create/StoreCreate.tsx",
-    ...COMPOSERS.slice(-3),
+    "/src/backups/create/JobCreate.tsx",
+    "/src/ha-groups/create/GroupCreate.tsx",
+    "/src/ha-checks/create/CheckCreate.tsx",
     "/src/dr/PlanEditor.tsx",
   ]) {
     const boxes = source(file).match(/\bmax-h-[^\s"'`]+/g) ?? [];

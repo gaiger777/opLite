@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Server } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -26,6 +26,11 @@ import {
   type VmwareSource,
 } from "@/vmware/api";
 import { SourceDialog } from "@/vmware/SourceDialog";
+
+// 더하기 빠른 카드(만들기 개편 CX-8) — 조각과 문구는 처음 펼칠 때 받는다.
+const QuickVmwareSource = lazy(() =>
+  import("@/remotes/create/load").then((m) => m.loadQuickVmwareSource()),
+);
 
 /** 원본 상태 칩: 마지막 확인이 실패했으면 그 까닭, 무료 ESXi면 읽기만 */
 function SourceState({ source }: { source: VmwareSource }) {
@@ -61,7 +66,9 @@ export function SourcesPage() {
   const queryClient = useQueryClient();
   const sources = useSources(perms.reads("vmware-source"));
   const admin = perms.has("cluster.admin");
-  const [adding, setAdding] = useState(false);
+  // 빠른 카드: 한 번 펼치면 남겨 둔다(접어도 값이 남게) — 없음은 아직 펼친 적 없음
+  const [adding, setAdding] = useState<boolean | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [editing, setEditing] = useState<VmwareSource | null>(null);
   const [deleting, setDeleting] = useState<VmwareSource | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
@@ -184,7 +191,13 @@ export function SourcesPage() {
   ];
 
   const addButton = admin && (
-    <Button onClick={() => setAdding(true)}>
+    <Button
+      aria-expanded={adding === true}
+      onClick={(e) => {
+        opener.current = e.currentTarget;
+        setAdding(true);
+      }}
+    >
       <Plus />
       {t("vmware.source.add")}
     </Button>
@@ -199,6 +212,20 @@ export function SourcesPage() {
         intro={t("vmware.help.sourcesIntro")}
         actions={items.length > 0 && addButton}
       />
+      {adding !== null && (
+        <Suspense fallback={null}>
+          <QuickVmwareSource
+            open={adding}
+            onOpenChange={(open) => {
+              setAdding(open);
+              if (!open) {
+                setTimeout(() => opener.current?.isConnected && opener.current.focus());
+              }
+            }}
+            taken={items.map((s) => s.name)}
+          />
+        </Suspense>
+      )}
       {sources.data === undefined ? (
         <ListPending error={sources.error} />
       ) : items.length === 0 ? (
@@ -223,7 +250,6 @@ export function SourcesPage() {
           empty={t("vmware.sources.empty")}
         />
       )}
-      {adding && <SourceDialog taken={items.map((s) => s.name)} onClose={() => setAdding(false)} />}
       {editing && (
         <SourceDialog
           source={editing}

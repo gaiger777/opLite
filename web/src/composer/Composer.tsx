@@ -49,6 +49,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   onClose,
   listHref,
   edit = false,
+  size = "xl",
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -59,6 +60,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   listHref?: string;
   /** 고치기(설계 §4.8): 단추는 "저장", "만든 뒤" 고르기 없음, 저장하면 닫음(목록으로) */
   edit?: boolean;
+  /** 서랍 그릇의 크기(그림이 넓으면 `full` — 설계 §4.2) */
+  size?: "xl" | "full";
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -457,7 +460,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           }
         }}
       >
-        <SheetContent size="xl" side="right" className="flex flex-col gap-3 overflow-y-auto p-4">
+        <SheetContent size={size} side="right" className="flex flex-col gap-3 overflow-y-auto p-4">
           <div ref={setBody} className="contents">
             {content(<SheetTitle>{title}</SheetTitle>)}
             <SheetDescription className="sr-only">{spec.sentence(v, ctx)}</SheetDescription>

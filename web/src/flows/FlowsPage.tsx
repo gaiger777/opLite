@@ -1,5 +1,5 @@
 import { Eye, Waypoints } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
@@ -35,10 +35,14 @@ import {
   watchSummary,
   writeScope,
 } from "@/flows/model";
-import { ScopePicker, WatchDialog } from "@/flows/WatchDialog";
+import { ScopePicker } from "@/flows/scope";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { errorMessage } from "@/i18n/errors";
+import { useCreateParam } from "@/lib/createParam";
 import { useNow } from "@/lib/useNow";
+
+// 관측 빠른 카드는 처음 펼칠 때 받는다(빠른 카드 조각·공통 문구 — 만들기 개편 CX-7)
+const WatchCard = lazy(() => import("@/flows/create/load").then((m) => m.loadWatchCard()));
 
 const GROUP_BYS: FlowGroupBy[] = ["flow", "peer", "port", "vm_pair", "rule"];
 const VERDICTS = ["", "deny,would_deny", "allow"] as const;
@@ -77,7 +81,10 @@ export function FlowsPage() {
   const ready = scope.kind === "all" || scope.id !== "";
   const flows = useFlows(live, query, usable && ready);
   const watches = useFlowWatches(usable);
-  const [watching, setWatching] = useState(false);
+  // 목록 위 제자리 카드(null은 아직 연 적 없음 — 접어도 값은 카드에 남는다)
+  const [watching, setWatching] = useState<boolean | null>(null);
+  const watchButton = useRef<HTMLButtonElement>(null);
+  useCreateParam(() => setWatching(true), usable);
   const set = (change: (p: URLSearchParams) => void) =>
     setParams(
       (p) => {
@@ -100,7 +107,7 @@ export function FlowsPage() {
       intro={t("flows.intro")}
       actions={
         usable && (
-          <Button variant="outline" onClick={() => setWatching(true)}>
+          <Button ref={watchButton} variant="outline" onClick={() => setWatching(true)}>
             <Eye />
             {t("flows.watch.open")}
           </Button>
@@ -125,6 +132,20 @@ export function FlowsPage() {
   return (
     <div className="flex flex-col gap-4">
       {header}
+      {watching !== null && (
+        <Suspense fallback={null}>
+          <WatchCard
+            scope={scope}
+            open={watching}
+            onOpenChange={(o) => {
+              setWatching(o);
+              if (!o) {
+                setTimeout(() => watchButton.current?.focus());
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <WatchBand summary={summary} loading={watches.isPending} onWatch={() => setWatching(true)} />
       <div className="flex flex-wrap items-center gap-2">
         <ScopePicker id="flows-scope" scope={scope} onChange={setScope} allowAll />
@@ -228,7 +249,6 @@ export function FlowsPage() {
           }
         />
       )}
-      {watching && <WatchDialog initial={scope} onClose={() => setWatching(false)} />}
     </div>
   );
 }

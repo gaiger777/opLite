@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { BellPlus, BellRing, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -13,7 +13,7 @@ import {
   type AlertCondition,
   type AlertRule,
 } from "@/alerts/alerts";
-import { isTree, type RulePrefill, RuleSheet } from "@/alerts/RuleForm";
+import { isTree, type RulePrefill } from "@/alerts/RuleForm";
 import { conditionGroup, isDefaultRule, RULE_GROUPS } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
 import { api, ApiError, call } from "@/api/client";
@@ -111,6 +111,9 @@ export function missingTarget(err: unknown): string | null {
   return /notification target "([^"]+)" not found/.exec(err.message)?.[1] ?? null;
 }
 
+/** 규칙 작성기(만들기 개편 CX-7) — 처음 열 때 조각과 문구를 받는다 */
+const RuleComposer = lazy(() => import("@/alerts/create/load").then((m) => m.ruleComposer()));
+
 /** 규칙 표가 주소에 두는 거름 키(탭을 바꾸면 `AlertsPage`가 `q`·`sort`와 함께 지운다) */
 export const RULE_FILTER_KEYS = ["enabled", "severity"] as const;
 
@@ -129,9 +132,11 @@ export function AlertRulesTab({
   const admin = perms.can("write", "alert-rule");
   const queryClient = useQueryClient();
   const rules = useAlertRules();
-  const [dialog, setDialog] = useState<{ rule: AlertRule | null; prefill?: RulePrefill } | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<{
+    rule: AlertRule | null;
+    prefill?: RulePrefill;
+    seed?: AlertRule;
+  } | null>(null);
   // 조건 문장(하드웨어 조건 이름·템플릿)은 빌더 문구에 있다 — 규칙 탭을 열 때 받는다.
   const [, setStrings] = useState(false);
   useEffect(() => {
@@ -143,9 +148,12 @@ export function AlertRulesTab({
   useEffect(() => {
     if (prefill && admin && rules.isSuccess && !prefilled.current) {
       prefilled.current = true;
-      setDialog({ rule: null, prefill });
+      // `&from=<id 또는 이름>`이면 비슷하게 만들기
+      const from = prefill.from;
+      const seed = from ? rules.data.find((r) => r.id === from || r.name === from) : undefined;
+      setDialog({ rule: null, prefill: seed ? undefined : prefill, seed });
     }
-  }, [prefill, admin, rules.isSuccess]);
+  }, [prefill, admin, rules.isSuccess, rules.data]);
   const [deleting, setDeleting] = useState<AlertRule | null>(null);
   // 켬/끔을 보내는 중인 규칙들(줄마다 따로 — 둘을 잇따라 바꿔도 앞의 것이 끝났다고 뒤의 것이 풀리지 않게)
   const [switching, setSwitching] = useState<ReadonlySet<string>>(() => new Set());
@@ -336,6 +344,7 @@ export function AlertRulesTab({
                     opener.from(el, () => setDialog({ rule }));
                   },
                 }}
+                similar={(el) => opener.from(el, () => setDialog({ rule: null, seed: rule }))}
                 items={[
                   {
                     id: "delete",
@@ -432,19 +441,23 @@ export function AlertRulesTab({
         label={t("alerts.tab.rules")}
       />
       {dialog && (
-        <RuleSheet
-          rule={dialog.rule}
-          prefill={dialog.prefill}
-          taken={list.map((r) => r.name)}
-          returnFocus={opener.ref}
-          onClose={() => {
-            setDialog(null);
-            if (dialog.prefill) {
-              onPrefillDone?.();
-            }
-          }}
-          onDone={changed}
-        />
+        <Suspense fallback={null}>
+          <RuleComposer
+            rule={dialog.rule}
+            prefill={dialog.prefill}
+            seed={dialog.seed}
+            taken={list.map((r) => r.name)}
+            onClose={() => {
+              setDialog(null);
+              if (dialog.prefill || prefill) {
+                onPrefillDone?.();
+              }
+              // 작성기 서랍은 연 단추를 모른다 — 단추가 아직 있으면 그리로
+              opener.back();
+            }}
+            onDone={changed}
+          />
+        </Suspense>
       )}
       {attachOpen && (
         <AttachDefaultsDialog

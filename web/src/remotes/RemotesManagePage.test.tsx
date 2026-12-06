@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { RemotesManagePage } from "@/remotes/RemotesManagePage";
+import { expectNoAxeViolations } from "@/test/axe";
 import { remote } from "@/test/fixtures";
 import { renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
@@ -15,83 +16,97 @@ function mockRemotes(...items: ReturnType<typeof remote>[]) {
   server.use(http.get(apiUrl("/remotes"), () => HttpResponse.json({ revision: 1, items })));
 }
 
-it("adds a remote after the CA fingerprint is fetched and confirmed", async () => {
-  mockRemotes();
-  let probed: unknown;
+it("adds a remote from the quick card: the CA is fetched as you stop typing, then confirmed", async () => {
+  const user = userEvent.setup();
+  mockRemotes(remote("dr"));
+  const probed: unknown[] = [];
   let body: unknown;
   server.use(
     http.post(apiUrl("/remotes/probe"), async ({ request }) => {
-      probed = await request.json();
-      return HttpResponse.json({ url: "https://dr.example:8006", ca_fingerprint: NEW_FP });
+      probed.push(await request.json());
+      return HttpResponse.json({ url: "https://dr2.example:8006", ca_fingerprint: NEW_FP });
     }),
     http.post(apiUrl("/remotes"), async ({ request }) => {
       body = await request.json();
-      return HttpResponse.json(remote("dr"), { status: 201 });
+      return HttpResponse.json(remote("dr2"), { status: 201 });
     }),
   );
-  renderPage(<RemotesManagePage />);
-  expect(await screen.findByText("No remote clusters.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Add a remote cluster" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Add" }));
-  const dialog = await screen.findByRole("dialog", { name: "Add a remote cluster" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "dr");
-  await userEvent.type(within(dialog).getByLabelText("URL"), "https://dr.example:8006/");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-  expect(within(dialog).getByText("Get the CA of this URL first.")).toBeVisible();
-  expect(within(dialog).getByText("Enter an API token of the remote cluster.")).toBeVisible();
-
-  await userEvent.click(within(dialog).getByRole("button", { name: "Get the CA" }));
-  expect(await within(dialog).findByText(NEW_FP)).toBeVisible();
-  // 지문은 이름이 붙은 값(dt·dd)이다.
-  expect(within(dialog).getByRole("term")).toHaveTextContent("CA fingerprint");
-  expect(within(dialog).getByRole("definition")).toHaveTextContent(NEW_FP);
-  expect(probed).toEqual({ url: "https://dr.example:8006/" });
-  // 서버가 정규화한 URL로 바꾼다.
-  expect(within(dialog).getByLabelText("URL")).toHaveValue("https://dr.example:8006");
-  await userEvent.type(within(dialog).getByLabelText("API token"), TOKEN);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-  expect(
-    within(dialog).getByText("Check the fingerprint against the remote cluster and confirm it."),
-  ).toBeVisible();
-  expect(body).toBeUndefined();
-
-  await userEvent.click(
-    within(dialog).getByRole("checkbox", { name: /matches the CA fingerprint/ }),
+  const { container } = renderPage(<RemotesManagePage />);
+  await screen.findByText("dr");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  const card = await screen.findByRole("form", { name: "Add a remote cluster" });
+  await waitFor(() => expect(within(card).getByLabelText("URL")).toHaveFocus());
+  // 토큰은 다른 클러스터에서 만든다(안내)
+  expect(card).toHaveTextContent("open Settings › API tokens, create a token");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "Enter the URL of a node of the remote cluster.",
   );
-  await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-  expect(await screen.findByText("Added remote cluster dr.")).toBeInTheDocument();
+  await user.type(within(card).getByLabelText("URL"), "https://dr2.example:8006/");
+  // 이름은 URL의 호스트에서(자동), CA는 치기를 멈춘 뒤 한 번만
+  expect(
+    within(card).getByRole("button", { name: "Name: dr2 (auto: From the URL)" }),
+  ).toBeInTheDocument();
+  expect(await within(card).findByText(NEW_FP)).toBeVisible();
+  expect(probed).toEqual([{ url: "https://dr2.example:8006/" }]);
+  expect(within(card).getByRole("term")).toHaveTextContent("CA fingerprint");
+  expect(within(card).getByText("Saved as https://dr2.example:8006")).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "Check the fingerprint against the remote cluster and confirm it.",
+  );
+  await user.click(within(card).getByRole("checkbox", { name: /matches the CA fingerprint/ }));
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "Enter an API token of the remote cluster.",
+  );
+  expect(body).toBeUndefined();
+  await user.type(within(card).getByLabelText("API token"), `${TOKEN}{Enter}`);
+  expect((await screen.findAllByText("Added remote cluster dr2."))[0]).toBeInTheDocument();
   expect(body).toEqual({
-    name: "dr",
-    url: "https://dr.example:8006",
+    name: "dr2",
+    url: "https://dr2.example:8006",
     ca_fingerprint: NEW_FP,
     token: TOKEN,
   });
+  // 하나 더: 카드는 비워진다(토큰도)
+  await waitFor(() => expect(within(card).getByLabelText("API token")).toHaveValue(""));
+  await expectNoAxeViolations(container);
 });
 
-it("asks for the CA again when the URL changes and shows why it could not be fetched", async () => {
+it("shows why the CA could not be fetched and gets it again", async () => {
+  const user = userEvent.setup();
   mockRemotes();
+  let calls = 0;
   server.use(
-    http.post(apiUrl("/remotes/probe"), () =>
-      HttpResponse.json(
-        { code: "remote_unreachable", message: "connection refused" },
-        { status: 502 },
-      ),
-    ),
+    http.post(apiUrl("/remotes/probe"), () => {
+      calls += 1;
+      return calls === 1
+        ? HttpResponse.json(
+            { code: "remote_unreachable", message: "connection refused" },
+            { status: 502 },
+          )
+        : HttpResponse.json({ url: "https://gone.example", ca_fingerprint: NEW_FP });
+    }),
   );
   renderPage(<RemotesManagePage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Add" }));
-  const dialog = await screen.findByRole("dialog");
-  await userEvent.type(within(dialog).getByLabelText("URL"), "https://gone.example");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Get the CA" }));
+  await user.click(await screen.findByRole("button", { name: "Add" }));
+  const card = await screen.findByRole("form", { name: "Add a remote cluster" });
+  await user.type(within(card).getByLabelText("URL"), "https://gone.example");
   expect(
-    await within(dialog).findByText(
+    await within(card).findByText(
       "Could not get the CA: Cannot reach the remote cluster (connection refused).",
     ),
   ).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: "Get the CA again" }));
+  expect(await within(card).findByText(NEW_FP)).toBeVisible();
+  // URL을 바꾸면 받은 지문은 낡은 것이다
+  await user.type(within(card).getByLabelText("URL"), "x");
+  expect(within(card).queryByText(NEW_FP)).not.toBeInTheDocument();
 });
 
-it("shows why the server refused the remote", async () => {
+it("shows why the server refused the remote, from ?create=1", async () => {
+  const user = userEvent.setup();
   mockRemotes();
   server.use(
     http.post(apiUrl("/remotes/probe"), () =>
@@ -104,16 +119,13 @@ it("shows why the server refused the remote", async () => {
       ),
     ),
   );
-  renderPage(<RemotesManagePage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Add" }));
-  const dialog = await screen.findByRole("dialog");
-  await userEvent.type(within(dialog).getByLabelText("Name"), "dr");
-  await userEvent.type(within(dialog).getByLabelText("URL"), "https://dr.example");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Get the CA" }));
-  await userEvent.click(await within(dialog).findByRole("checkbox"));
-  await userEvent.type(within(dialog).getByLabelText("API token"), TOKEN);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+  renderPage(<RemotesManagePage />, { path: "/remotes/-manage", url: "/remotes/-manage?create=1" });
+  const card = await screen.findByRole("form", { name: "Add a remote cluster" });
+  await user.type(within(card).getByLabelText("URL"), "https://dr.example");
+  await user.click(await within(card).findByRole("checkbox"));
+  await user.type(within(card).getByLabelText("API token"), TOKEN);
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent(
     "The remote cluster rejected the API token.",
   );
 });

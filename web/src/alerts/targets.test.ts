@@ -71,13 +71,13 @@ it("keeps saved SMTP secrets by leaving the password out", () => {
 it("asks for the SMTP password again when the server or user changes", () => {
   const form = { ...targetFormOf(SMTP), host: "smtp.other.example" };
   expect(checkTargetForm(form, SMTP, [])).toEqual({
-    password: "alerts.targets.errors.passwordAgain",
+    password: "alertCreate.target.errors.passwordAgain",
   });
   expect(checkTargetForm({ ...form, password: "x" }, SMTP, [])).toEqual({});
   expect(checkTargetForm({ ...form, clearPassword: true }, SMTP, [])).toEqual({});
   // TLS 방식만 바꿔도(평문으로 낮추기) 다시 묻는다.
   expect(checkTargetForm({ ...targetFormOf(SMTP), tls: "none" }, SMTP, [])).toEqual({
-    password: "alerts.targets.errors.passwordAgain",
+    password: "alertCreate.target.errors.passwordAgain",
   });
 });
 
@@ -112,13 +112,13 @@ it("keeps the webhook URL, token and header values unless changed", () => {
 it("asks for webhook secrets again when the URL or CA changes", () => {
   const form = { ...targetFormOf(HOOK), url: "https://other.example.com/topic" };
   expect(checkTargetForm(form, HOOK, [])).toEqual({
-    token: "alerts.targets.errors.tokenAgain",
-    headers: "alerts.targets.errors.headersAgain",
+    token: "alertCreate.target.errors.tokenAgain",
+    headers: "alertCreate.target.errors.headersAgain",
   });
   // 같은 출처의 다른 경로도 비밀을 다시 묻는다(그 경로가 받은 요청을 보여 주는 곳일 수 있다).
   expect(checkTargetForm({ ...form, url: "https://ntfy.example.com/new" }, HOOK, [])).toEqual({
-    token: "alerts.targets.errors.tokenAgain",
-    headers: "alerts.targets.errors.headersAgain",
+    token: "alertCreate.target.errors.tokenAgain",
+    headers: "alertCreate.target.errors.headersAgain",
   });
   expect(
     checkTargetForm(
@@ -131,7 +131,7 @@ it("asks for webhook secrets again when the URL or CA changes", () => {
 
 it("checks a new target", () => {
   const form = { ...emptyTargetForm(), name: "hook" };
-  expect(checkTargetForm(form, null, [])).toEqual({ url: "alerts.targets.errors.url" });
+  expect(checkTargetForm(form, null, [])).toEqual({ url: "alertCreate.target.errors.url" });
   expect(
     checkTargetForm(
       {
@@ -145,17 +145,17 @@ it("checks a new target", () => {
       ["hook"],
     ),
   ).toEqual({
-    name: "alerts.targets.errors.taken",
-    token: "alerts.targets.errors.tokenUnused",
-    headers: "alerts.targets.errors.header",
+    name: "alertCreate.target.errors.taken",
+    token: "alertCreate.target.errors.tokenUnused",
+    headers: "alertCreate.target.errors.header",
   });
   const smtp = { ...form, kind: "smtp" as const, port: "0", password: "p" };
   expect(checkTargetForm(smtp, null, [])).toEqual({
-    host: "alerts.targets.errors.host",
-    port: "alerts.targets.errors.port",
-    from: "alerts.targets.errors.from",
-    to: "alerts.targets.errors.to",
-    password: "alerts.targets.errors.passwordWithoutUser",
+    host: "alertCreate.target.errors.host",
+    port: "alertCreate.target.errors.port",
+    from: "alertCreate.target.errors.from",
+    to: "alertCreate.target.errors.to",
+    password: "alertCreate.target.errors.passwordWithoutUser",
   });
   expect(
     targetRequestOf(

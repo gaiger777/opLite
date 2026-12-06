@@ -1,5 +1,5 @@
 import { Eye, Waypoints } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -14,9 +14,11 @@ import { isForbidden, isOldServer, useFlows, useFlowWatches } from "@/flows/api"
 import { Badges, WatchBand } from "@/flows/bands";
 import { FlowTable } from "@/flows/FlowTable";
 import { flowQuery, periodOfRange, watchCovers, watchSummary } from "@/flows/model";
-import { WatchDialog } from "@/flows/WatchDialog";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { useNow } from "@/lib/useNow";
+
+// 관측 빠른 카드는 처음 펼칠 때 받는다(만들기 개편 CX-7)
+const WatchCard = lazy(() => import("@/flows/create/load").then((m) => m.loadWatchCard()));
 
 /**
  * VM 모니터의 "흐름" 보기(설계 §11): 이 VM의 흐름 표(기간은 모니터 범위 — 1년은 30일), "막힘만" 거르기, 이 VM을 덮는 관측 띠와
@@ -26,7 +28,9 @@ export function VmFlowsView({ vm, range }: { vm: Vm; range: string }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const [deniedOnly, setDeniedOnly] = useState(false);
-  const [watching, setWatching] = useState(false);
+  // VM 범위의 관측 빠른 카드(null은 아직 연 적 없음)
+  const [watching, setWatching] = useState<boolean | null>(null);
+  const watchButton = useRef<HTMLButtonElement>(null);
   const now = useNow(60_000);
   const { live, query } = flowQuery(
     { kind: "vm", id: vm.id },
@@ -71,13 +75,27 @@ export function VmFlowsView({ vm, range }: { vm: Vm; range: string }) {
             <Link to={`/flows?vm=${encodeURIComponent(vm.id)}`}>{t("flows.vm.openAll")}</Link>
           </Button>
           {perms.anywhere("network.flows") && (
-            <Button variant="outline" size="sm" onClick={() => setWatching(true)}>
+            <Button ref={watchButton} variant="outline" size="sm" onClick={() => setWatching(true)}>
               <Eye />
               {t("flows.vm.watch")}
             </Button>
           )}
         </div>
       </div>
+      {watching !== null && (
+        <Suspense fallback={null}>
+          <WatchCard
+            scope={{ kind: "vm", id: vm.id }}
+            open={watching}
+            onOpenChange={(o) => {
+              setWatching(o);
+              if (!o) {
+                setTimeout(() => watchButton.current?.focus());
+              }
+            }}
+          />
+        </Suspense>
+      )}
       {flows.data && <Badges res={flows.data} />}
       <FlowTable
         id="vm-flows"
@@ -98,9 +116,6 @@ export function VmFlowsView({ vm, range }: { vm: Vm; range: string }) {
           />
         }
       />
-      {watching && (
-        <WatchDialog initial={{ kind: "vm", id: vm.id }} onClose={() => setWatching(false)} />
-      )}
     </div>
   );
 }

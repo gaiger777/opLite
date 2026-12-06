@@ -156,7 +156,7 @@ it("draws the group graph from VM pairs", async () => {
   expect(screen.getByText("web → app: TCP 8080 (5 connections)")).toBeInTheDocument();
 });
 
-it("asks to start a watch when none is on", async () => {
+it("asks to start a watch when none is on and starts one from the quick card", async () => {
   setup({ rows: [], watches: [] });
   open();
   expect(await screen.findByText("No flow watch is on")).toBeInTheDocument();
@@ -168,18 +168,65 @@ it("asks to start a watch when none is on", async () => {
       return HttpResponse.json(watch("new", 7), { status: 201 });
     }),
   );
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000);
   const user = userEvent.setup();
   await user.click(screen.getAllByRole("button", { name: "Watch flows" })[0]!);
-  const dialog = await screen.findByRole("dialog", { name: "Watch flows" });
-  await user.click(within(dialog).getByRole("button", { name: "Start" }));
-  expect(await within(dialog).findByText("Pick the scope's target.")).toBeInTheDocument();
-  await user.selectOptions(within(dialog).getByLabelText("Scope kind"), "vm");
-  await user.selectOptions(within(dialog).getByLabelText("VM"), web1.id);
-  await user.click(within(dialog).getByRole("button", { name: "Start" }));
-  expect(await screen.findByText("Watching for 7 days.")).toBeInTheDocument();
-  expect(body).toMatchObject({
+  const card = await screen.findByRole("form", { name: "Watch flows" });
+  // 첫 칸(범위 종류)에 초점, 기간·기록은 "자동" 칩
+  await waitFor(() => expect(within(card).getByLabelText("Scope kind")).toHaveFocus());
+  expect(
+    within(card).getByRole("button", {
+      name: "Days: 7 days (auto: A week catches weekly jobs (weekend work, backups))",
+    }),
+  ).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  expect(await within(card).findByText("Pick the scope's target.")).toBeInTheDocument();
+  await user.selectOptions(within(card).getByLabelText("Scope kind"), "vm");
+  // 대상은 쳐서 찾는다(이름으로 고르고 id로 보냄)
+  await user.type(within(card).getByLabelText("VM"), "web1{Enter}");
+  expect((await screen.findAllByText("Watching for 7 days."))[0]).toBeInTheDocument();
+  expect(body).toEqual({
     scope: { vms: [web1.id], recursive: true },
+    until: 1_765_000_000 + 7 * 86_400,
     log: { allowed: true, denied: true },
+  });
+  now.mockRestore();
+  await expectNoAxeViolations(card);
+  // Esc는 접기 — 초점은 머리의 단추로
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(card).not.toBeInTheDocument());
+});
+
+it("opens the watch card from the address with a note and only denied flows", async () => {
+  setup({ rows: [], watches: [] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/flow-watches"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(watch("new", 3), { status: 201 });
+    }),
+  );
+  renderPage(<FlowsPage />, { path: "/flows", url: `/flows?vm=${web1.id}&create=1` });
+  const card = await screen.findByRole("form", { name: "Watch flows" });
+  const user = userEvent.setup();
+  // 흐름 화면의 범위로 채움
+  await waitFor(() => expect(within(card).getByLabelText("VM")).toHaveValue("web1"));
+  await user.click(within(card).getByRole("button", { name: /^Days:/ }));
+  await user.clear(within(card).getByLabelText("Days"));
+  await user.type(within(card).getByLabelText("Days"), "3");
+  await user.click(within(card).getByRole("button", { name: /^Record:/ }));
+  await user.click(within(card).getByLabelText("Allowed connections"));
+  await user.click(within(card).getByRole("button", { name: /^Note \(optional\):/ }));
+  await user.type(within(card).getByLabelText("Note (optional)"), "  before cutover ");
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000);
+  await user.click(within(card).getByRole("button", { name: "Create" }));
+  expect((await screen.findAllByText("Watching for 3 days."))[0]).toBeInTheDocument();
+  now.mockRestore();
+  expect(body).toEqual({
+    scope: { vms: [web1.id], recursive: true },
+    until: 1_765_000_000 + 3 * 86_400,
+    log: { allowed: false, denied: true },
+    note: "before cutover",
   });
 });
 

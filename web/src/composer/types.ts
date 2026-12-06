@@ -48,8 +48,8 @@ export interface PanelSpec<V, W> {
   /** 보이는지(없으면 늘) */
   visible?(v: V, ctx: CreateCtx<W>): boolean;
   at: GridAt;
-  /** 창을 넓게(카드·여럿 고르기) */
-  wide?: boolean;
+  /** 창을 넓게(카드·여럿 고르기), `"xl"`은 아주 넓게(전용 — 경보 규칙 나무) */
+  wide?: boolean | "xl";
   /** 더하기 칸(묶음 끝의 "＋" — 서브넷·듣개): 패널 틀·상태 칩 없이 점선 타일, 제목이 단추 글·요약이 한 줄 안내 */
   add?: boolean;
   picker(p: PickerProps<V, W>): ReactNode;

@@ -54,6 +54,7 @@ export function AlertsPage() {
           when: params.get("when") ?? undefined,
           nodes: params.get("nodes") ?? undefined,
           name: params.get("name") ?? undefined,
+          from: params.get("from") ?? undefined,
         }
       : undefined,
   );

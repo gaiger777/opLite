@@ -129,7 +129,7 @@ describe("list", () => {
     await expectNoAxeViolations(container);
   });
 
-  it("shows the empty state and creates a suggestion in two steps", async () => {
+  it("shows the empty state and creates a suggestion from one quick card", async () => {
     setup([]);
     let body: unknown;
     server.use(
@@ -142,24 +142,66 @@ describe("list", () => {
     expect(await screen.findByText("No suggestions")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getAllByRole("button", { name: "New suggestion" })[0]!);
-    const dialog = await screen.findByRole("dialog", { name: "New suggestion" });
-    await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(await within(dialog).findByText("Pick the scope's target.")).toBeInTheDocument();
-    await user.selectOptions(within(dialog).getByLabelText("Folder"), prod.id);
-    await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    await user.selectOptions(await within(dialog).findByLabelText("Group VMs by"), "behavior");
-    await user.click(within(dialog).getByLabelText(/Outbound rules too/));
-    await user.type(within(dialog).getByLabelText("Name (optional)"), "tiers");
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    const card = await screen.findByRole("form", { name: "New suggestion" });
+    await user.click(within(card).getByRole("button", { name: "Create" }));
+    expect(await within(card).findByText("Pick the scope's target.")).toBeInTheDocument();
+    await user.type(within(card).getByLabelText("Folder"), "/prod");
+    // 묶기는 "자동", 나가기 규칙·이름은 칩 안
+    await user.click(
+      within(card).getByRole("button", { name: /^Group VMs by: Automatic \(auto:/ }),
+    );
+    await user.selectOptions(within(card).getByLabelText("Group VMs by"), "behavior");
+    await user.click(within(card).getByRole("button", { name: /^Options:/ }));
+    await user.click(within(card).getByLabelText(/Outbound rules too/));
+    await user.click(within(card).getByRole("button", { name: /^Name:/ }));
+    await user.type(within(card).getByLabelText("Name (optional)"), "tiers");
+    await expectNoAxeViolations(card);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000);
+    await user.click(within(card).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/flow-suggestions/tiers"));
-    expect(body).toMatchObject({
+    now.mockRestore();
+    expect(body).toEqual({
       scope: { folder: prod.id, recursive: true },
+      window: { from: 1_765_000_000 - 7 * 86_400, to: 1_765_000_000 },
       group_by: "behavior",
       egress: true,
       name: "tiers",
     });
-    const { window } = body as { window: { from: number; to: number } };
-    expect(window.to - window.from).toBe(7 * 86_400);
+  });
+
+  it("sends only the scope, window and grouping when nothing else is chosen", async () => {
+    setup([]);
+    let body: unknown;
+    server.use(
+      http.post(apiUrl("/flow-suggestions"), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ id: "t1" }, { status: 202 });
+      }),
+    );
+    const { router } = renderPage(<SuggestionsPage />, { path: "/flow-suggestions" });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: "New suggestion" }))[0]!);
+    const card = await screen.findByRole("form", { name: "New suggestion" });
+    await user.type(within(card).getByLabelText("Folder"), "/prod");
+    await user.clear(within(card).getByLabelText("Past days"));
+    await user.type(within(card).getByLabelText("Past days"), "31");
+    await user.keyboard("{Enter}");
+    expect(await within(card).findByText("Use 1–30 days.")).toBeInTheDocument();
+    await user.clear(within(card).getByLabelText("Past days"));
+    await user.type(within(card).getByLabelText("Past days"), "14");
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000);
+    await user.keyboard("{Enter}");
+    expect(
+      (await screen.findAllByText("Started computing the suggestion."))[0],
+    ).toBeInTheDocument();
+    now.mockRestore();
+    expect(body).toEqual({
+      scope: { folder: prod.id, recursive: true },
+      window: { from: 1_765_000_000 - 14 * 86_400, to: 1_765_000_000 },
+      group_by: "auto",
+    });
+    // 이름이 없으면 목록에 남는다(카드는 다음 것을 기다린다)
+    expect(router.state.location.pathname).toBe("/flow-suggestions");
   });
 
   it("says when the cluster does not know suggestions", async () => {
