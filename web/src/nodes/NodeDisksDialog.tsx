@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Node } from "@/api/types";
-import { DiskTable, useNodeDisks } from "@/ceph/AddOsdDialog";
+import { DiskTable, useNodeDisks } from "@/ceph/disks";
 import { focusBack } from "@/components/focusBack";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
