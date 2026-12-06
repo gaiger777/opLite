@@ -95,7 +95,8 @@
         "blocked": "Blocked"
       },
       "autoWhy": "Auto: {{why}}",
-      "choose": "Choose…"
+      "choose": "Choose…",
+      "assisted": "Filled by assistant"
     },
     "check": {
       "error": "Error",
@@ -135,7 +136,8 @@
       "undone": "Undone.",
       "preset": "Preset",
       "presetPick": "Start from a preset…",
-      "presetApplied": "Filled in from the preset {{name}}."
+      "presetApplied": "Filled in from the preset {{name}}.",
+      "assist": "Fill with assistant"
     },
     "rail": {
       "label": "Summary",

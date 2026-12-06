@@ -695,6 +695,8 @@ export function jobSpec(
       const spec = specOf(v, ctx.world.offset);
       return job ? patchOf(job, spec) : { name: v.name, spec };
     },
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로(시각은 이 화면의 시간대로)
+    fromRequest: (body, _v, ctx) => editJob(body as BackupJob, ctx.world.offset),
     submit: async (body) => {
       if (job) {
         // 바꾼 것이 없으면 보내지 않는다(옛 서랍은 저장 단추를 막았다)
@@ -794,5 +796,14 @@ export function JobCreate({
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" edit={job !== null} onClose={onClose} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      edit={job !== null}
+      onClose={onClose}
+      draft={draft}
+    />
+  );
 }

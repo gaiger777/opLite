@@ -61,6 +61,8 @@ export interface RulePrefill {
   name?: string;
   /** 비슷하게 만들기의 원본 규칙(id 또는 이름 — `&from=`) */
   from?: string;
+  /** 도우미 초안 id(`&draft=` — CX-12) */
+  draft?: string;
 }
 
 /** 규칙 작성기의 값: 간단 폼과 (펼쳤으면) 조건 빌더 */

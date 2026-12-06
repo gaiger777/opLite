@@ -464,6 +464,11 @@ function placementSpec(
       editing
         ? { labels: rule.labels, spec: ruleSpecOf(v) }
         : { name: v.name, spec: ruleSpecOf(v) },
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로(이름이 없으면 기본값)
+    fromRequest: (body, v) => {
+      const read = ruleFormOf(body as PlacementRule);
+      return { ...read, name: read.name || v.name };
+    },
     submit: async (body) => {
       if (!("name" in body)) {
         await call(
@@ -551,5 +556,14 @@ export function PlacementCreate({
     });
     return s;
   });
-  return <Composer spec={spec} ctx={ctx} as="sheet" edit={rule !== null} onClose={onClose} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      edit={rule !== null}
+      onClose={onClose}
+      draft={start.draft}
+    />
+  );
 }

@@ -1096,6 +1096,15 @@ function ruleSpec(
       const spec = specOf(v);
       return rule ? { labels: rule.labels, spec } : { name: v.form.name, spec };
     },
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로(이름이 없으면 기본값)
+    fromRequest: (body, v) => {
+      const read = ruleValueOf(body as AlertRule);
+      return {
+        ...read,
+        nameAuto: false,
+        form: { ...read.form, name: read.form.name || v.form.name },
+      };
+    },
     submit: async (body) => {
       onFailed(null);
       try {
@@ -1245,6 +1254,14 @@ export function RuleComposer({
     [rule, taken, targetKey, oldKey, nodesReady, hwReady, canMakeTarget, perms, failed],
   );
   return (
-    <Composer spec={spec} ctx={ctx} as="sheet" size="full" edit={rule !== null} onClose={onClose} />
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      size="full"
+      edit={rule !== null}
+      onClose={onClose}
+      draft={prefill?.draft}
+    />
   );
 }

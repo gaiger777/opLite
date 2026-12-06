@@ -140,6 +140,34 @@ export function fromNetwork(
   };
 }
 
+/**
+ * 도우미 초안(CX-12): 서버가 검사한 `POST /networks` 본문을 값으로. 준 값은 그대로(유일 값을 다시 셈하지 않는다 — 겹치면 검사가
+ * 알린다), 주지 않은 칸은 그 종류의 기본값(`v`).
+ */
+export function networkFromRequest(
+  req: NetworkRequest,
+  v: NetworkForm,
+  world: { networks: readonly Network[]; nodes: readonly Node[] },
+): NetworkForm {
+  const s = req.spec;
+  const kind = kindOf(s);
+  const base = kind === v.kind ? v : withKind(v, kind, world);
+  const provider = kind === "provider";
+  const vlan = provider ? s.sdn?.provider?.vlan : s.vlan;
+  const subnets = s.subnets?.map((x: Subnet) => ({ ...subnetRow(x, provider), saved: false }));
+  return {
+    ...base,
+    name: req.name || base.name,
+    bridge: s.bridge ?? base.bridge,
+    vlan: vlan === null || vlan === undefined ? base.vlan : String(vlan),
+    vni: s.vxlan?.vni ? String(s.vxlan.vni) : base.vni,
+    physnet: s.sdn?.provider?.physnet ?? base.physnet,
+    mtu: s.mtu ? String(s.mtu) : base.mtu,
+    subnets: subnets ?? base.subnets,
+    folder: s.folder ?? base.folder,
+  };
+}
+
 /** 숫자만 받는다(`Number`는 "0x10"·"1e3"도 읽는다). */
 const inRange = (value: string, min: number, max: number) =>
   /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;

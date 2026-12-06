@@ -627,6 +627,11 @@ export function checkSpec(
     },
     request: (v) =>
       check ? { labels: check.labels, spec: toSpec(v) } : { name: v.name, spec: toSpec(v) },
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로(이름이 없으면 기본값)
+    fromRequest: (body, v) => {
+      const read = editCheck(body as HaCheck);
+      return { ...read, name: read.name || v.name };
+    },
     submit: async (body) => {
       if (check) {
         // 바꾼 것이 없으면 보내지 않는다(옛 서랍은 저장 단추를 막았다)
@@ -715,5 +720,14 @@ export function CheckCreate({
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" edit={check !== null} onClose={onClose} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      edit={check !== null}
+      onClose={onClose}
+      draft={draft}
+    />
+  );
 }

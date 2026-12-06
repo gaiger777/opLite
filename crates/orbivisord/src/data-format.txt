@@ -137,3 +137,7 @@
 # 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
 # 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
 # (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.
+# 만들기 개편 CX-12: 도우미 제안 종류 create_draft(AiProposalKind)와 AiProposalView.resource(없으면 빠짐)를 더함. 초안은 기능 ai-create-draft가
+# 모든 노드에 있을 때만 생기고(대화 파일·노드 사이 답), 앞 판은 이 값들 없는 자료를 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 —
+# 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 a29ded7240fb6fe7066e2d880aaf444e6854d7429e11c17ff437b8bd0aa57bb4
