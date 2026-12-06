@@ -356,3 +356,48 @@ async fn lvm_shared_pool_runs_and_clones_a_vm_and_deactivates_its_disk() {
     d.ctl(&["pool", "delete", "san"]).await.unwrap();
     d.stop();
 }
+
+/// 계획 91-4 첫 일(설계 §9.1·§9.6 — 탐침): sanlock이 같은 host_id로 같은 잠금 공간에 두 번째로 드는 호스트를 거절하는지.
+/// 두 클러스터가 같은 VG를 함께 쓰는 안전(`lock_host_conflict` 검사 밖의 마지막 방어)이 이 성질에 기댄다. 한 호스트에서
+/// 흉내 낸다: 시험 파일에 잠금 공간을 만들고(`sanlock direct init`) 데몬이 host_id 1로 들어간 뒤(`client add_lockspace`)
+/// 데몬 밖의 `sanlock direct acquire_id`가 같은 host_id 1(거절돼야 함)과 다른 host_id 2(돼야 함)의 delta lease를 잡아 본다.
+/// 결과는 `PROBE` 줄로도 남긴다. 거절되지 않으면 설계 §9.6의 대안(겹친 두 번째 노드를 준비 안 됨으로)을 따른다.
+#[test]
+fn sanlock_refuses_a_second_host_with_the_same_host_id() {
+    let dir = std::path::Path::new("/var/tmp/opl-sanlock-probe");
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    must("chmod", &["0777", dir.to_str().unwrap()]);
+    let disk = dir.join("leases");
+    let file = std::fs::File::create(&disk).unwrap();
+    file.set_len(8 << 20).unwrap();
+    drop(file);
+    must("chmod", &["0666", disk.to_str().unwrap()]);
+    let space = |host: u32| format!("oplprobe:{host}:{}:0", disk.display());
+    must("sanlock", &["direct", "init", "-s", &space(0)]);
+    must("sanlock", &["client", "add_lockspace", "-s", &space(1)]);
+    let acquire = |host: u32| {
+        let out = output("sanlock", &["direct", "acquire_id", "-s", &space(host)]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ok = out.status.success() && !text.contains("done -");
+        eprintln!("PROBE sanlock direct acquire_id host_id {host}: ok={ok} {text:?}");
+        ok
+    };
+    let same = acquire(1);
+    let other = acquire(2);
+    if other {
+        let _ = output("sanlock", &["direct", "release_id", "-s", &space(2)]);
+    }
+    let _ = output("sanlock", &["client", "rem_lockspace", "-s", &space(1)]);
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(other, "a free host_id must be acquirable (probe setup)");
+    assert!(
+        !same,
+        "sanlock let a second host join with host_id 1 that a live host holds; \
+         follow design §9.6 (mark the duplicate node not ready)"
+    );
+}

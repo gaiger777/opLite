@@ -261,7 +261,8 @@ struct ConditionArgs {
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
     /// sdn_physnet_not_ready, sdn_lb_member_down, 용량(계획 81) ha_capacity_insufficient(`--level`),
-    /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리)
+    /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리), 공유 LVM(계획 91-4)
+    /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
@@ -309,6 +310,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "ha_capacity_insufficient",
     "capacity_runway",
     "overcommit_exceeded",
+    "pool_lock_host_conflict",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1692,6 +1694,11 @@ mod tests {
         assert_eq!(
             rule_create(&["r", "--condition", "overcommit_exceeded"]).unwrap()["spec"]["condition"],
             json!({ "kind": "overcommit_exceeded" })
+        );
+        // 계획 91-4: 클러스터 안 sanlock host_id 겹침
+        assert_eq!(
+            rule_create(&["r", "--condition", "pool_lock_host_conflict"]).unwrap()["spec"]["condition"],
+            json!({ "kind": "pool_lock_host_conflict" })
         );
         assert!(
             rule_create(&["r", "--condition", "capacity_runway", "--level", "degraded"])

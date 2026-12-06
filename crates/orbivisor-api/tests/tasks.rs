@@ -343,6 +343,7 @@ async fn volumes_left_active_are_deactivated() {
         ("snapping", "san", true),
         ("making", "san", false),
         ("coming", "san", true),
+        ("arriving", "san", true),
     ] {
         let mut volume: Volume = Resource::new(
             name,
@@ -390,6 +391,38 @@ async fn volumes_left_active_are_deactivated() {
         .update_status::<VmSpec>(moving.id, &moving.status)
         .await
         .unwrap();
+    // 계획 91-4: 다른 클러스터에서 이 노드로 옮겨 오는 예약(확정 전 — 꺼진 채 받는 쓰기 내보내기·공유로 켠 LV)
+    let mut spec: VmSpec =
+        serde_json::from_value(common::vm_request("arriving")["spec"].clone()).unwrap();
+    spec.node = Some(env.node);
+    spec.nics.clear();
+    spec.disks = vec![DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
+        volume: "arriving".into(),
+        bus: DiskBus::VirtioBlk,
+        boot_order: None,
+    }];
+    let mut arriving: Vm = Resource::new("arriving", spec);
+    arriving.status.phase = VmPhase::Incoming;
+    arriving.status.incoming = Some(
+        serde_json::from_value(serde_json::json!({
+            "from": {
+                "cluster": "src", "cluster_id": Uuid::now_v7(), "ca_fingerprint": "sha256:00",
+                "vm": arriving.id, "task": Uuid::now_v7(), "user": "admin"
+            },
+            "lease_until": u64::MAX / 2,
+            "ticket_id": Uuid::now_v7(),
+            "state": "ready"
+        }))
+        .unwrap(),
+    );
+    env.cluster.create(&arriving).await.unwrap();
+    env.cluster
+        .update_status::<VmSpec>(arriving.id, &arriving.status)
+        .await
+        .unwrap();
     let running = TaskState::Running;
     let resize = TaskOp::VolumeResize {
         size_bytes: 2 << 20,
@@ -417,7 +450,9 @@ async fn volumes_left_active_are_deactivated() {
         v.sort();
         v
     };
-    let want = kept(&["boot", "resizing", "snapping", "making", "coming"]);
+    let want = kept(&[
+        "boot", "resizing", "snapping", "making", "coming", "arriving",
+    ]);
     let active = || {
         let mut v = storage.active();
         v.sort();

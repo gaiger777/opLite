@@ -1242,6 +1242,7 @@ mod tests {
             device: device.map(str::to_string),
             data_bytes: data,
             ceph_fsid: None,
+            shared_vg: None,
         }
     }
 

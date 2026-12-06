@@ -662,3 +662,121 @@ async fn source_checks_refuse_snapshots_and_stopped_vms() {
         "vm_not_running",
     );
 }
+
+/// 계획 91-4 §9.3: 대상 풀이 원본과 같은 공유 VG(VG UUID)를 보면 — sanlock 정체가 같고 서로 등록했고 host_id가 겹치지
+/// 않으면 같은 저장소(복사 0·형식 그대로), host_id가 겹치면 409 `lock_host_conflict`, dlm·원본 host_id 없음·등록 안 함은
+/// 409 `same_volume_group`(복사가 같은 이름 LV에 부딪치기 전에). 다른 VG면 그대로 복사.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_lvm_reservations_hand_over_or_refuse_clearly() {
+    use orbivisor_types::node::{PoolState, SharedVgState};
+    let env = target().await;
+    let admin = env.admin().await;
+    let (status, pool) = admin
+        .post(
+            "/storage-pools",
+            json!({ "name": "san", "spec": { "backend": { "kind": "lvm-shared", "vg": "san" } } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{pool}");
+    let uuid = "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s";
+    let set_lock = |lock: &'static str| {
+        let cluster = env.cluster.clone();
+        let node = env.node;
+        async move {
+            let state = PoolState {
+                ready: true,
+                total_bytes: 1 << 40,
+                available_bytes: 1 << 40,
+                shared_vg: Some(SharedVgState {
+                    uuid: uuid.into(),
+                    lock_type: lock.into(),
+                    host_id: Some(3),
+                }),
+                ..Default::default()
+            };
+            common::set_pool_state(&cluster, node, "san", state).await;
+        }
+    };
+    set_lock("sanlock").await;
+    let body = |identity: Option<&str>, vg: &str, hosts: Option<Vec<u16>>| {
+        let vm = Uuid::now_v7();
+        let mut b = incoming("web", vm, Uuid::now_v7(), false);
+        b["vm"]["spec"]["disks"] = json!([{ "volume": "web-root", "bus": "virtio-blk" }]);
+        let mut disk = json!({
+            "volume": Uuid::now_v7(), "name": "web-root", "size_bytes": 1u64 << 30, "format": "qcow2",
+            "target_pool": "san", "volume_group_uuid": vg
+        });
+        if let Some(i) = identity {
+            disk["pool_identity"] = json!(i);
+        }
+        if let Some(h) = hosts {
+            disk["lock_host_ids"] = json!(h);
+        }
+        b["disks"] = json!([disk]);
+        b
+    };
+    let identity = format!("lvm-shared://{uuid}");
+    let preview = |b: Value| {
+        let admin = &admin;
+        async move { admin.post("/fleet/incoming?dry_run=true", b).await }
+    };
+
+    // 등록하지 않은 원본 → same_volume_group
+    let got = preview(body(Some(&identity), uuid, Some(vec![1, 2]))).await;
+    code(&got, StatusCode::CONFLICT, "same_volume_group");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("register the source cluster"),
+        "{}",
+        got.1
+    );
+
+    // 원본을 원격으로 등록(같은 CA 지문)
+    let remote = orbivisor_types::resource::Resource::new(
+        "a",
+        orbivisor_types::remote::RemoteSpec {
+            url: "https://127.0.0.1:1".into(),
+            ca_fingerprint: "sha256:00".into(),
+            token: "t".into(),
+            ca_pem: String::new(),
+        },
+    );
+    env.cluster.create(&remote).await.unwrap();
+
+    let (status, got) = preview(body(Some(&identity), uuid, Some(vec![1, 2]))).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["disks"][0]["mode"], "shared", "{got}");
+    assert_eq!(got["disks"][0]["bytes"], 0, "{got}");
+    assert_eq!(got["disks"][0]["format"], "qcow2", "{got}");
+
+    // host_id 겹침
+    let got = preview(body(Some(&identity), uuid, Some(vec![3]))).await;
+    code(&got, StatusCode::CONFLICT, "lock_host_conflict");
+    assert!(
+        got.1["message"]
+            .as_str()
+            .unwrap()
+            .contains("host_id 3 is used"),
+        "{}",
+        got.1
+    );
+    // 옛 원본(host_id 없음)
+    let got = preview(body(Some(&identity), uuid, None)).await;
+    code(&got, StatusCode::CONFLICT, "same_volume_group");
+    // 다른 VG → 복사
+    let (status, got) = preview(body(None, "Other-VG", Some(vec![1]))).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["disks"][0]["mode"], "copy", "{got}");
+
+    // dlm: 정체가 없어도 같은 VG면 막는다
+    set_lock("dlm").await;
+    let got = preview(body(None, uuid, Some(vec![1]))).await;
+    code(&got, StatusCode::CONFLICT, "same_volume_group");
+    assert!(
+        got.1["message"].as_str().unwrap().contains("only sanlock"),
+        "{}",
+        got.1
+    );
+}

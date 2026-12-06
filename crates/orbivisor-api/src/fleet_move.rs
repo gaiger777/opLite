@@ -20,13 +20,14 @@ use orbivisor_types::fleet_move::{
     FleetMigrateRequest, FleetMove, FleetMoveState, FleetOrigin, FleetSourceCpu,
 };
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec};
+use orbivisor_types::node::{FLEET_MIGRATE, LVM_SHARED_IDENTITY, NodeSpec};
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{
-    StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec, pool_identity, pool_state_on,
+    PoolBackend, PoolIdentityInput, StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec, pool_identity,
+    pool_lock_host_ids, pool_state_on,
 };
 use orbivisor_types::task::TaskOp;
 use orbivisor_types::vm::{PowerState, Vm, VmPhase, VmSpec};
@@ -242,6 +243,7 @@ pub(crate) fn base_incoming_request(
         orbivisor_peer::pki::fingerprint(&info.spec.ca_cert_pem).map_err(ApiError::internal)?;
     let (_, volumes) = cluster.list::<VolumeSpec>()?;
     let (_, pools) = cluster.list::<StoragePoolSpec>()?;
+    let (_, nodes) = cluster.list::<NodeSpec>()?;
     let mut disks = Vec::new();
     for d in &vm.spec.disks {
         let v = volumes.iter().find(|v| v.name == d.volume).ok_or_else(|| {
@@ -251,10 +253,14 @@ pub(crate) fn base_incoming_request(
             )
         })?;
         let pool = pools.iter().find(|p| p.name == v.spec.pool);
-        let identity = pool.and_then(|p| {
-            let fsid = pool_state_on(p, node).and_then(|s| s.ceph_fsid.as_deref());
-            pool_identity(&p.spec.backend, fsid)
-        });
+        let state = pool.and_then(|p| pool_state_on(p, node));
+        let identity =
+            pool.and_then(|p| pool_identity(&p.spec.backend, PoolIdentityInput::of(state)));
+        // 계획 91-4: 공유 LVM이면 VG UUID(잠금 종류와 상관없이 — 대상이 같은 VG로 복사하기를 막는 근거)와 그 VG를 준비한
+        // 이 클러스터 노드들의 host_id.
+        let shared_vg = pool
+            .filter(|p| matches!(p.spec.backend, PoolBackend::LvmShared { .. }))
+            .and_then(|p| Some((p, state?.shared_vg.as_ref()?)));
         disks.push(FleetIncomingDisk {
             volume: v.id,
             name: v.name.clone(),
@@ -262,6 +268,8 @@ pub(crate) fn base_incoming_request(
             format: v.spec.format,
             pool_identity: identity,
             target_pool: fm::mapped(&req.pools, &v.spec.pool).to_string(),
+            lock_host_ids: shared_vg.and_then(|(p, vg)| pool_lock_host_ids(p, &nodes, &vg.uuid)),
+            volume_group_uuid: shared_vg.map(|(_, vg)| vg.uuid.clone()),
         });
     }
     let (_, networks) = cluster.list::<NetworkSpec>()?;
@@ -366,9 +374,10 @@ pub async fn fleet_migrate_vm(
     let remote = lookup::<RemoteSpec>(cluster, &req.remote)?;
     check_source_vm(&state, &vm)?;
     let body = incoming_request(&state, &principal, &vm, &req, Uuid::nil())?;
+    require_identity_feature(&state, &body)?;
     let client = RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token)
         .map_err(remote_unreachable)?;
-    check_remote_feature(&client, &remote.name).await?;
+    check_remote_feature(&client, &remote.name, &body).await?;
     if !query.dry_run {
         let task = start_fleet_migrate(&state, &vm, &remote, &req).await?;
         let mut detail = format!(
@@ -592,25 +601,48 @@ pub async fn resolve_fleet_migrate(
 
 /// 원격 기능(설계 §10.1 — 원격의 모든 노드가 `fleet-migrate`를 알아야): 모르면 409 `remote_upgrading{remote, feature}`,
 /// 원격이 막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`
-async fn check_remote_feature(client: &RemoteClient, remote: &str) -> Result<(), ApiError> {
+async fn check_remote_feature(
+    client: &RemoteClient,
+    remote: &str,
+    body: &FleetIncomingRequest,
+) -> Result<(), ApiError> {
     let (status, features) = remote_json(client, Method::GET, "/cluster/features", None)
         .await
         .map_err(remote_unreachable)?;
     if !status.is_success() {
         return Err(remote_rejected(remote, status, &features));
     }
-    let knows = features["features"]
-        .as_array()
-        .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(FLEET_MIGRATE)));
-    if !knows {
+    let knows = |feature: &str| {
+        features["features"]
+            .as_array()
+            .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(feature)))
+    };
+    let upgrading = |feature: &str, what: &str| {
         let mut e = ApiError::conflict(
             "remote_upgrading",
-            format!(
-                "remote cluster {remote:?} does not support moving VMs between clusters yet; upgrade it first"
-            ),
+            format!("remote cluster {remote:?} does not support {what} yet; upgrade it first"),
         );
-        e.details = Some(json!({ "remote": remote, "feature": FLEET_MIGRATE }));
-        return Err(e);
+        e.details = Some(json!({ "remote": remote, "feature": feature }));
+        e
+    };
+    if !knows(FLEET_MIGRATE) {
+        return Err(upgrading(FLEET_MIGRATE, "moving VMs between clusters"));
+    }
+    // 계획 91-4 §9.3 3: 공유 LVM 디스크의 새 칸은 옛 대상이 풀지 못하고(`deny_unknown_fields`), 같은 VG면 복사가 부딪친다.
+    if body.disks.iter().any(|d| d.volume_group_uuid.is_some()) && !knows(LVM_SHARED_IDENTITY) {
+        return Err(upgrading(
+            LVM_SHARED_IDENTITY,
+            "moving disks of shared LVM pools between clusters",
+        ));
+    }
+    Ok(())
+}
+
+/// 공유 LVM 디스크를 싣는 예약 요청은 이 클러스터의 모든 노드가 `lvm-shared-identity`를 알 때만(계획 91-4 §9.3 3 — 원본
+/// 노드가 활성화를 넘긴다). 아니면 409 `cluster_upgrading`.
+fn require_identity_feature(state: &AppState, body: &FleetIncomingRequest) -> Result<(), ApiError> {
+    if body.disks.iter().any(|d| d.volume_group_uuid.is_some()) {
+        require_feature(&state.cluster, LVM_SHARED_IDENTITY)?;
     }
     Ok(())
 }
@@ -773,9 +805,10 @@ pub async fn fleet_move_vm(
     let node = cold_source_node(&state, &vm)?;
     let client = RemoteClient::new(&remote.spec.url, &remote.spec.ca_pem, &remote.spec.token)
         .map_err(remote_unreachable)?;
-    check_remote_feature(&client, &remote.name).await?;
     let mut body = base_incoming_request(&state, &principal.name, &vm, &req, Uuid::nil(), &node)?;
     body.new_ips = req.new_ips;
+    require_identity_feature(&state, &body)?;
+    check_remote_feature(&client, &remote.name, &body).await?;
     let value = serde_json::to_value(&body).map_err(ApiError::internal)?;
     let (status, answer) = remote_json(
         &client,

@@ -109,9 +109,11 @@ pub struct VgInfo {
     pub lock_type: String,
     pub size_bytes: u64,
     pub free_bytes: u64,
+    /// VG UUID(`vg_uuid` — 계획 91-4 같은 저장소 정체). 묻지 않았으면 빈 문자열이다.
+    pub uuid: String,
 }
 
-/// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free`의 출력을
+/// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free[,vg_uuid]`의 출력을
 /// 읽는다. 값은 문자열로 오지만 숫자도 받는다.
 pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
     let bad = |what: String| DriverError::Lvm(format!("unparseable vgs output: {what}"));
@@ -143,6 +145,7 @@ pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
             lock_type: field("vg_lock_type").unwrap_or_default(),
             size_bytes: number("vg_size", &size)?,
             free_bytes: number("vg_free", &free)?,
+            uuid: field("vg_uuid").unwrap_or_default(),
         });
     }
     Ok(vgs)
@@ -2097,6 +2100,7 @@ mod tests {
                 lock_type: "sanlock".into(),
                 size_bytes: 10 << 30,
                 free_bytes: 4 << 30,
+                uuid: String::new(),
             })
         }
     }
@@ -3983,13 +3987,51 @@ mod tests {
         assert!(parse_lv_tags(b"  \n").is_empty());
     }
 
+    /// 계획 91-4 §9.5: 두 클러스터가 같은 VG를 쓸 때 어느 쪽도 기록에 없는 LV를 지우지 않는다 — 지우기(`delete_volume`)
+    /// 밖의 길(켜기·공유·배타·끄기·켜진 목록·정보·동기화 — 남은 활성화 정리·fleet 넘기기·되돌리기·원본 정리가 쓰는 것)은
+    /// 어떤 LV에도 `lvremove`를 부르지 않는다. 다른 클러스터가 만든 `opl-` LV도 그대로다.
+    #[tokio::test]
+    async fn shared_paths_other_than_delete_never_remove_an_lv() {
+        let (lvm, storage) = setup_shared("/nonexistent/qemu-img");
+        let p = shared_pool();
+        let (mine, theirs) = (Uuid::now_v7(), Uuid::now_v7());
+        storage.create_volume(&p, mine, 1 << 20, RAW).await.unwrap();
+        lvm.lvs.lock().unwrap().insert(
+            format!("opl-{theirs}"),
+            FakeLv {
+                size: 1 << 20,
+                active: true,
+                skip: false,
+            },
+        );
+        lvm.taken();
+        for id in [mine, theirs, Uuid::now_v7()] {
+            let _ = storage.activate_volume(&p, id, RAW).await;
+            let _ = storage.share_volume(&p, id, RAW).await;
+            let _ = storage.exclusive_volume(&p, id, RAW).await;
+            let _ = storage.sync_volume(&p, id, RAW).await;
+            let _ = storage.active_volumes(&p).await;
+            let _ = storage.volume_info(&p, id, RAW).await;
+            let _ = storage.deactivate_volume(&p, id, RAW).await;
+            let _ = storage.capacity(&p).await;
+        }
+        let log = lvm.taken();
+        assert!(!log.is_empty());
+        assert!(log.iter().all(|l| !l.starts_with("remove")), "{log:?}");
+        let mut names = lvm.names();
+        names.sort();
+        let mut want = vec![format!("opl-{mine}"), format!("opl-{theirs}")];
+        want.sort();
+        assert_eq!(names, want);
+    }
+
     #[test]
     fn parses_vgs_json() {
         let out = br#"  {
       "report": [
           {
               "vg": [
-                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296"},
+                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296", "vg_uuid":"Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s"},
                   {"vg_name":"local", "vg_lock_type":"", "vg_size":4096, "vg_free":0}
               ]
           }
@@ -4004,12 +4046,14 @@ mod tests {
                     lock_type: "sanlock".into(),
                     size_bytes: 10 << 30,
                     free_bytes: 4 << 30,
+                    uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
                 },
                 VgInfo {
                     name: "local".into(),
                     lock_type: String::new(),
                     size_bytes: 4096,
                     free_bytes: 0,
+                    uuid: String::new(),
                 },
             ]
         );

@@ -21,7 +21,7 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
-use orbivisor_types::node::{NodeSpec, NodeStatus, PoolState};
+use orbivisor_types::node::{NodeSpec, NodeStatus, PoolState, SharedVgState};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{
     IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
@@ -111,8 +111,13 @@ pub trait MountOps: Send + Sync + 'static {
     async fn iscsi_login(&self, portal: &str, target: &str) -> Result<(), String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
     async fn lvm_lockstart(&self, vg: &str) -> Result<(), String>;
-    /// `vgs`로 읽은 VG `vg`. 실패하면 stderr.
+    /// `vgs`로 읽은 VG `vg`(UUID 포함). 실패하면 stderr.
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String>;
+    /// 이 노드의 lvmlockd host_id(`lvmconfig --typeconfig current local/host_id`, 계획 91-4 — 같은 VG를 보는 호스트끼리
+    /// 겹치면 안 된다). 정해지지 않았거나 읽지 못하면 그 까닭(풀 준비는 막지 않는다).
+    async fn lvm_host_id(&self) -> Result<u16, String> {
+        Err("not supported".into())
+    }
 }
 
 /// 실제 명령과 파일시스템
@@ -281,7 +286,7 @@ impl MountOps for SystemMount {
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String> {
         let out = tokio::process::Command::new("vgs")
             .args(["--reportformat", "json", "--units", "b", "--nosuffix", "-o"])
-            .arg("vg_name,vg_lock_type,vg_size,vg_free")
+            .arg("vg_name,vg_lock_type,vg_size,vg_free,vg_uuid")
             .arg(vg)
             .env("LC_ALL", "C")
             .env("LVM_SUPPRESS_FD_WARNINGS", "1")
@@ -299,6 +304,24 @@ impl MountOps for SystemMount {
             .find(|v| v.name == vg)
             .ok_or_else(|| format!("volume group {vg} not found"))
     }
+
+    async fn lvm_host_id(&self) -> Result<u16, String> {
+        let out = run_to_end("lvmconfig", &["--typeconfig", "current", "local/host_id"]).await?;
+        if !out.status.success() {
+            return Err(failure("lvmconfig", &out));
+        }
+        parse_lvm_host_id(&String::from_utf8_lossy(&out.stdout))
+            .ok_or_else(|| "local/host_id is not set to 1-2000".into())
+    }
+}
+
+/// `lvmconfig local/host_id`의 출력(`host_id=3`)에서 host_id(1~2000 — lvmlockd sanlock이 받는 범위). 없거나 범위 밖이면 없음.
+fn parse_lvm_host_id(out: &str) -> Option<u16> {
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("host_id"))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .filter_map(|v| v.trim().parse::<u16>().ok())
+        .find(|id| (1..=2000).contains(id))
 }
 
 /// `iscsiadm -m session`의 출력(`tcp: [1] 10.0.0.9:3260,1 iqn.… (non-flash)`)에 타깃 `target`의
@@ -961,6 +984,7 @@ impl Pools {
                     device: Some(format!("lvm-thin:{vg}/{thinpool}")),
                     data_bytes: Some(lv.used_bytes()),
                     ceph_fsid: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
                 Ok(Err(e)) => not_ready(id, e),
@@ -984,6 +1008,7 @@ impl Pools {
                     device: Some(format!("zfs:{dataset}")),
                     data_bytes: Some(ds.space.used_bytes),
                     ceph_fsid: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -1039,7 +1064,8 @@ impl Pools {
 
     /// 공유 LVM 풀 확인 작업. 앞 작업이 아직 돌고 있으면 그것을, 아니면 새 작업을 돌려준다.
     /// iSCSI 로그인(있으면)과 잠금 시작은 시간 제한 없이 기다리고, `vgs`는 시간 제한이 지나면 죽인다.
-    /// 잠금 종류가 `sanlock`·`dlm`인 공유 VG면 준비됐고, 용량은 VG의 크기와 남은 공간이다.
+    /// 잠금 종류가 `sanlock`·`dlm`인 공유 VG면 준비됐고, 용량은 VG의 크기와 남은 공간이다. VG UUID를 읽었으면 그
+    /// 정체·잠금 종류와 이 노드의 host_id(읽지 못하면 없음)를 `shared_vg`에 적는다(계획 91-4 — 같은 저장소 판정).
     fn lvm_shared_check(
         &mut self,
         id: Uuid,
@@ -1060,15 +1086,33 @@ impl Pools {
             if let Err(e) = prepare.await {
                 return not_ready(id, e);
             }
-            match tokio::time::timeout(timeout, ops.lvm_vg(&vg)).await {
-                Ok(Ok(info)) if matches!(info.lock_type.as_str(), "sanlock" | "dlm") => PoolState {
-                    pool_id: id,
-                    ready: true,
-                    error: None,
-                    total_bytes: info.size_bytes,
-                    available_bytes: info.free_bytes,
-                    ..Default::default()
-                },
+            let check = async {
+                let info = ops.lvm_vg(&vg).await?;
+                let shared_vg = if info.uuid.is_empty() {
+                    None
+                } else {
+                    Some(SharedVgState {
+                        uuid: info.uuid.clone(),
+                        lock_type: info.lock_type.clone(),
+                        host_id: ops.lvm_host_id().await.ok(),
+                    })
+                };
+                Ok::<_, String>((info, shared_vg))
+            };
+            match tokio::time::timeout(timeout, check).await {
+                Ok(Ok((info, shared_vg)))
+                    if matches!(info.lock_type.as_str(), "sanlock" | "dlm") =>
+                {
+                    PoolState {
+                        pool_id: id,
+                        ready: true,
+                        error: None,
+                        total_bytes: info.size_bytes,
+                        available_bytes: info.free_bytes,
+                        shared_vg,
+                        ..Default::default()
+                    }
+                }
                 Ok(Ok(_)) => not_ready(
                     id,
                     format!("volume group {vg} is not a shared (lvmlockd) VG"),
@@ -1142,6 +1186,7 @@ impl Pools {
                     device: space.device,
                     data_bytes: None,
                     ceph_fsid: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
                 Ok(Err(e)) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -1406,6 +1451,8 @@ mod tests {
         iscsi_error: Mutex<Option<String>>,
         /// 참이면 잠금 시작이 풀릴 때까지 멈춘다.
         hang_lockstart: AtomicBool,
+        /// `lvmconfig local/host_id`의 답(없으면 실패)
+        host_id: Mutex<Option<u16>>,
     }
 
     impl FakeMount {
@@ -1548,6 +1595,13 @@ mod tests {
                 return Err(format!("Volume group \"{vg}\" not found"));
             }
             Ok(())
+        }
+
+        async fn lvm_host_id(&self) -> Result<u16, String> {
+            self.host_id
+                .lock()
+                .unwrap()
+                .ok_or_else(|| "Configuration node local/host_id not found".into())
         }
 
         async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String> {
@@ -2232,6 +2286,7 @@ mod tests {
             lock_type: lock_type.into(),
             size_bytes,
             free_bytes,
+            uuid: String::new(),
         }
     }
 
@@ -2288,6 +2343,59 @@ mod tests {
             ]
         );
         s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 91-4: VG UUID를 읽으면 공유 VG의 정체·잠금 종류·이 노드의 host_id(읽지 못하면 없음)를 적는다. UUID를 모르면
+    /// (빈 값) 적지 않는다.
+    #[tokio::test]
+    async fn records_the_shared_vg_identity_and_host_id() {
+        let mut s = setup().await;
+        let uuid = "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s";
+        {
+            let mut vgs = s.fake.vgs.lock().unwrap();
+            let mut san = vg("san", "sanlock", 100 * GIB, 40 * GIB);
+            san.uuid = uuid.into();
+            vgs.insert("san".into(), san);
+            let mut fc = vg("fc", "dlm", 100 * GIB, 40 * GIB);
+            fc.uuid = "Dlm000".into();
+            vgs.insert("fc".into(), fc);
+            vgs.insert("old".into(), vg("old", "sanlock", 100 * GIB, 40 * GIB));
+        }
+        *s.fake.host_id.lock().unwrap() = Some(3);
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        let fc = s.pool("fc", lvm_shared("fc", None), vec![]).await;
+        let old = s.pool("old", lvm_shared("old", None), vec![]).await;
+        s.pools.settle().await;
+        let states = s.states();
+        let with = |pool: &StoragePool, uuid: &str, lock: &str, host: Option<u16>| PoolState {
+            shared_vg: Some(SharedVgState {
+                uuid: uuid.into(),
+                lock_type: lock.into(),
+                host_id: host,
+            }),
+            ..ready(pool)
+        };
+        assert_eq!(states["san"], with(&san, uuid, "sanlock", Some(3)));
+        assert_eq!(states["fc"], with(&fc, "Dlm000", "dlm", Some(3)));
+        assert_eq!(states["old"], ready(&old));
+
+        // host_id를 읽지 못하면 없이 적고 풀은 그대로 준비됐다.
+        *s.fake.host_id.lock().unwrap() = None;
+        s.pools.settle().await;
+        assert_eq!(s.states()["san"], with(&san, uuid, "sanlock", None));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// `lvmconfig local/host_id`의 출력: 1~2000만, 빈칸·여러 줄 견딤.
+    #[test]
+    fn parses_the_lvm_host_id() {
+        assert_eq!(parse_lvm_host_id("host_id=1\n"), Some(1));
+        assert_eq!(parse_lvm_host_id("  host_id = 2000\n"), Some(2000));
+        assert_eq!(parse_lvm_host_id("local {\n\thost_id=7\n}\n"), Some(7));
+        assert_eq!(parse_lvm_host_id("host_id=0\n"), None);
+        assert_eq!(parse_lvm_host_id("host_id=2001\n"), None);
+        assert_eq!(parse_lvm_host_id("host_idx=3\n"), None);
+        assert_eq!(parse_lvm_host_id(""), None);
     }
 
     /// iSCSI 로그인이 실패하면 그 이유로 준비되지 않았고 잠금을 시작하지 않는다.
