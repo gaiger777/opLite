@@ -41,7 +41,7 @@ pub trait FlowSource: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use orbivisor_types::flow::VerdictCounts;
+    use orbivisor_types::flow::{FlowRow, VerdictCounts};
 
     use super::*;
 
@@ -60,6 +60,15 @@ mod tests {
         for reply in [
             ReadFlowsReply::Hits(hits),
             ReadFlowsReply::Flows(FlowAnswer::default()),
+            // 날 비트(u128)는 64비트를 넘어도 남는다(흐름 제안).
+            ReadFlowsReply::Flows(FlowAnswer {
+                rows: vec![FlowRow {
+                    count: 1,
+                    days: (1 << 90) | 1,
+                    ..FlowRow::default()
+                }],
+                ..FlowAnswer::default()
+            }),
         ] {
             let json = serde_json::to_vec(&reply).unwrap();
             assert_eq!(

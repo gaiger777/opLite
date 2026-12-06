@@ -70,6 +70,8 @@ pub(crate) struct Gathered {
     pub truncated_before_ms: Option<i64>,
     /// 답하지 않은 노드(이름)
     pub incomplete_nodes: Vec<String>,
+    /// 답한 노드 수
+    pub answered: usize,
 }
 
 /// 모든 노드(위트니스 빼고)에 `req`를 묻는다: 답들과 답하지 않은 노드 이름(오프라인·닿지 않음·이 읽기를 모르는 옛 노드).
@@ -163,6 +165,7 @@ pub(crate) async fn gather_flows(state: &AppState, q: FlowQuery) -> Gathered {
     let mut rows = FlowRows::default();
     let mut out = Gathered {
         incomplete_nodes,
+        answered: replies.len(),
         ..Gathered::default()
     };
     for r in replies {
@@ -498,6 +501,7 @@ async fn answer(
             nics: scope.nics,
             ..filter
         },
+        days: false,
     };
     let g = state.flows_cache.get_or_fill(state, q, limit).await;
     response.truncated = g.truncated;

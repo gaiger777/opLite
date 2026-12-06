@@ -848,6 +848,7 @@ impl Member {
             state.metrics = Some(metrics_source);
             state.open_usage = Some(meter_collector.clone());
             state.flows = Some(flow_node.clone());
+            state.flow_source = Some(Arc::new(orbivisor_api::RecordedFlows));
             state.alerts = Some(alert_book);
             state.guest = Some(guest.clone());
             state.file_restore = file_sessions.clone();

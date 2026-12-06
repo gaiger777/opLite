@@ -21,7 +21,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 36] = [
+const WATCHABLE: [Kind; 37] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -71,6 +71,8 @@ const WATCHABLE: [Kind; 36] = [
     Kind::VolumeSnapshot,
     // 계획 89: 흐름 관측(구독은 어디에서든 `network.flows`, 사건은 목록처럼 범위의 VM마다 `network.flows`인 것만)
     Kind::FlowWatch,
+    // 계획 89-6: 흐름 제안(관측과 같다 — 사건마다 범위의 VM에 `network.flows`, 상태 셈·상대 VM 가림은 목록처럼)
+    Kind::FlowSuggestion,
 ];
 
 /// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant). 나머지는 구독할 때 종류 단위로 루트에서 본다.
@@ -127,7 +129,7 @@ pub async fn watch(
 ) -> Result<Response, ApiError> {
     let kinds = parse_kinds(&q.kinds)?;
     for kind in kinds.iter().filter(|k| !per_event(**k)) {
-        if *kind == Kind::FlowWatch {
+        if matches!(*kind, Kind::FlowWatch | Kind::FlowSuggestion) {
             state
                 .authz
                 .require_anywhere(&principal, Privilege::NetworkFlows)?;
@@ -337,6 +339,16 @@ impl Filter {
         if kind == Kind::FlowWatch
             && !crate::flow_watches::visible_json(&self.state.cluster, &self.index, &resource.spec)
         {
+            return Verdict::Skip;
+        }
+        if kind == Kind::FlowSuggestion {
+            let mut event = event;
+            if let WatchEvent::Put { resource, .. } | WatchEvent::Deleted { resource, .. } =
+                &mut event
+                && crate::flow_suggestions::present_json(&self.state.cluster, &self.index, resource)
+            {
+                return Verdict::Send(event, false);
+            }
             return Verdict::Skip;
         }
         if !scoped {

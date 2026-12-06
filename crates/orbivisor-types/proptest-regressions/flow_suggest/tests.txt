@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6c70720e0154f492616220a53a4eb89392ac8b64cb19ec7a3e76eb092ba43b99 # shrinks to c = Case { vms: [(false, None), (false, None)], flows: [(Some(0), 1, 58, 22, 1, 1)], group_by: 0, egress: false }

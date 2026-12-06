@@ -121,3 +121,11 @@
 # 나머지 새 스키마(FlowsResponse·FlowRow·SecurityGroupHits·RuleHits·VerdictCounts·FlowGroupBy)는 응답뿐. 흐름 보관
 # {data_dir}/flows.redb는 Raft 자료가 아닌 노드 파일로 자체 판(1)을 meta에 두고 모르는 판이면 옆으로 치운다(계획 87 노드 저장소와 같은 규칙) → 같은 번호
 1 cc8dbd712ee0aa322e2c21c52d5b01bd47c3cfab80d316518dec60a683b419d8
+# 계획 89-6: 새 종류 FlowSuggestion(spec.scope·window·group_by·egress·include_denied·edits, status.state·error·task·since·fingerprint
+# 와 셈 결과 groups·rules·fixes·warnings·stats)과 Task 종류 flow-suggest, Protocol에 순서(Ord — 직렬화 그대로) — 앞 판은 새 종류·
+# Task 종류를 풀지 못하지만 제안·셈 Task는 기능 상수 flow-suggestions가 모든 노드에 있을 때만 만들므로 섞인 판에서 생기지 않는다
+# (쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 b68fd4a00ea4398efc650c063a148fc5a1143768c080cf606165031bef81815a
+# 계획 89-5·89-6 합치기: 두 판단을 함께 — 제안 흐름 출처(SuggestSource — RecordedFlows)를 gather_flows로 잇고 피어 ReadFlows 질의·답에 날 비트(FlowQuery.days·FlowRow.days)를 더함
+# (응답·노드 메모리뿐, Raft 자료형은 그대로) → 같은 번호
+1 053f1afca3e4b3888aa92f67c4ff41b0e6d7c5a88786bc316499cb6826f2a67e

@@ -71,6 +71,9 @@ pub struct AppState {
     /// 이 노드 하드웨어의 지금 값(opld 하드웨어 수집기의 캐시, 계획 82 `ReadHardware`와 같은 것). 없으면(macOS·위트니스)
     /// 노드 하드웨어 응답이 `live_missing: unsupported`다.
     pub hardware: Option<Arc<dyn orbivisor_peer::HardwareSource>>,
+    /// 기록된 흐름을 읽는 출처(흐름 제안 셈 — 계획 89-6). opld가 [`crate::RecordedFlows`](노드 `flows.redb`·`ReadFlows`, 계획 89-5)를 넣는다. 없으면 제안
+    /// 셈 Task가 실패한다(`flow_source_missing`).
+    pub flow_source: Option<Arc<dyn crate::flow_suggestions::SuggestSource>>,
     /// OIDC 영역의 discovery·JWKS(노드 메모리)
     pub(crate) oidc: OidcCache,
     /// 이 노드가 지금 받고 있는 백업 사본 파일(백업 id, 파일 이름). 같은 파일을 두 요청이 함께 쓰지 않게 한다.
@@ -164,6 +167,7 @@ impl AppState {
             guest: None,
             topology: None,
             hardware: None,
+            flow_source: None,
             oidc: OidcCache::default(),
             receiving_files: Default::default(),
             receive_idle_timeout: Duration::from_secs(60),

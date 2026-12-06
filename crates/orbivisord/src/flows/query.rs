@@ -128,7 +128,7 @@ impl FlowNode {
             .unwrap()
             .each_in(memory_from, to_minute, |c| {
                 if (vms.is_empty() || vms.contains(&c.key.vm)) && q.filter.admits(&c.key) {
-                    rows.add(q.group_by.row(c));
+                    rows.add(q.row(c));
                 }
             });
         drop(flushed);
@@ -249,6 +249,7 @@ mod tests {
             live,
             group_by: FlowGroupBy::Port,
             filter: FlowFilter::default(),
+            days: false,
         })
         .unwrap()
         .rows

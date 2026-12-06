@@ -7,7 +7,8 @@
 //! 끝났거나 쓸 수 없게 된(주인이 없거나 비밀번호가 바뀐) 로그인 세션을 지운다(가용성 설계 §4). 실패로 끝낸
 //! Ceph Task가 잡은 자리(`CephStatus.pending`)를 놓는다. 어느 노드도 가리키지 않고 만든 지 1시간이 넘은 CPU 카탈로그
 //! (계획 63 §7)를 지우고, 클러스터 CPU 기준을 다시 셈해 기록한다([`crate::cpu_baseline`], 계획 63 §9). 흐름 관측의 상태를
-//! 셈하고 끝난 지 7일 지난 관측을 지운다([`crate::flow_watches::upkeep`], 계획 89).
+//! 셈하고 끝난 지 7일 지난 관측을 지운다([`crate::flow_watches::upkeep`], 계획 89). 흐름 제안의 stale을 판정하고 닫힌 지
+//! 30일 지난 제안을 지운다([`crate::flow_suggestions::upkeep`], 계획 89-6).
 //! 리더가 아니어도 하는 일: 이 노드의 AI 도우미 대화·사용량 파일의 보존 청소(계획 84 §7), 계량 곁 장부의 빈 구간
 //! 메우기와 보존 정리(계획 87-2). 리더는 모든 노드가 기능을 알 때 계량을 한 번 켠다.
 
@@ -142,6 +143,8 @@ struct Seen {
     grants_swept: Option<Instant>,
     /// 흐름 관측 상태를 마지막으로 셈한 시각(계획 89)
     flow_watches: Option<Instant>,
+    /// 흐름 제안을 마지막으로 정리한 시각(계획 89-6)
+    flow_suggestions: Option<Instant>,
 }
 
 /// AI 도우미 대화 파일의 보존 청소 간격(노드마다 — 보존은 일 단위라 한 시간마다면 넉넉하다)
@@ -483,6 +486,8 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     }
     // 흐름 관측(계획 89): 상태(NIC 수·노드·끝남)를 60초마다 바뀔 때만 쓰고 끝난 지 7일 지난 것을 지운다.
     crate::flow_watches::upkeep(cluster, &mut seen.flow_watches).await;
+    // 흐름 제안(계획 89-6): stale 판정·닫힌 지 30일 지난 것 지우기·결과 없이 끝난 셈 실패로
+    crate::flow_suggestions::upkeep(cluster, &mut seen.flow_suggestions).await;
     // 클러스터 CPU 기준: 노드·카탈로그·설정이 바뀌었으면 다시 셈해 쓰고 바뀜을 기록한다.
     crate::cpu_baseline::record(state).await;
     // 지우기 Task가 파일이 있는 노드에서 파일과 리소스를 지운다. 만들지 못하면(노드가 오프라인 등) 다음

@@ -45,6 +45,10 @@ const FENCED_WRITES: &[(&str, &str)] = &[
     ("POST", "/flow-watches"),
     ("PATCH", "/flow-watches/{key}"),
     ("DELETE", "/flow-watches/{key}"),
+    // 계획 89-6: 흐름 제안 — 범위는 관측과 같은 규칙(핸들러가 본다)
+    ("POST", "/flow-suggestions"),
+    ("PATCH", "/flow-suggestions/{key}"),
+    ("DELETE", "/flow-suggestions/{key}"),
 ];
 
 /// 경로 객체가 울타리 안이어야 하는 쓰기가 아닌 것: 복제의 경로 객체는 원본(템플릿)이다 — 새 VM에 울타리를 붙인다.

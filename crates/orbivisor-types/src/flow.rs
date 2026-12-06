@@ -311,6 +311,9 @@ pub struct NodeFlows {
 /// 한 시간(밀리초)
 pub const MS_PER_HOUR: i64 = 3_600_000;
 
+/// 하루(밀리초)
+pub const MS_PER_DAY: i64 = 24 * MS_PER_HOUR;
+
 /// 시간 칸 번호(유닉스 밀리초 / 3,600,000 — UTC 정시)
 pub fn hour_of(ms: i64) -> u32 {
     u32::try_from(ms.div_euclid(MS_PER_HOUR)).unwrap_or(0)
@@ -397,6 +400,24 @@ pub struct FlowQuery {
     pub group_by: FlowGroupBy,
     #[serde(default)]
     pub filter: FlowFilter,
+    /// 줄마다 기록된 UTC 날을 [`FlowRow::days`]에 담는다(흐름 제안 — 계획 89-6). 옛 노드는 모르는 칸이라 버리고 날 없이 답한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub days: bool,
+}
+
+impl FlowQuery {
+    /// 칸 하나를 이 질의의 줄로(묶기, `days`면 그 칸의 날 비트)
+    pub fn row(&self, r: &FlowRecord) -> FlowRow {
+        let mut row = self.group_by.row(r);
+        if self.days {
+            let day = r.first_ms.div_euclid(MS_PER_DAY) - self.from_ms.div_euclid(MS_PER_DAY);
+            row.days = u32::try_from(day)
+                .ok()
+                .and_then(|d| 1u128.checked_shl(d))
+                .unwrap_or(0);
+        }
+        row
+    }
 }
 
 /// 흐름 질의 답의 한 줄. 열쇠 칸은 묶기([`FlowGroupBy`])가 남긴 것만 있고, 값은 그 열쇠로 접은 칸들의 합.
@@ -443,6 +464,14 @@ pub struct FlowRow {
     /// 접은 칸 가운데 열쇠 상한으로 상대를 접은 칸이 있음
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folded: bool,
+    /// 이 줄이 기록된 UTC 날(질의 `from_ms`의 날이 비트 0) — 질의가 `days`를 물었을 때만(피어 답 안쪽, API 응답에는 없음)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(ignore))]
+    pub days: u128,
+}
+
+fn is_zero(v: &u128) -> bool {
+    *v == 0
 }
 
 /// 줄 열쇠(묶기가 남긴 칸)
@@ -481,6 +510,17 @@ impl FlowRow {
         self.last_ms = self.last_ms.max(other.last_ms);
         self.sampled |= other.sampled;
         self.folded |= other.folded;
+        self.days |= other.days;
+    }
+
+    /// 기록된 서로 다른 UTC 날 수: 날 비트가 있으면 그 수, 없으면(옛 노드) `1 + (last_ms − first_ms) / 하루`(위쪽 어림)
+    pub fn seen_days(&self) -> u32 {
+        if self.days != 0 {
+            self.days.count_ones()
+        } else {
+            u32::try_from(1 + (self.last_ms - self.first_ms).max(0) / MS_PER_DAY)
+                .unwrap_or(u32::MAX)
+        }
     }
 
     /// `group_by: flow` 줄의 [`FlowRecord`](열쇠 칸이 하나라도 없으면 없음)
@@ -532,6 +572,7 @@ impl FlowGroupBy {
             last_ms: r.last_ms,
             sampled: r.sampled,
             folded: r.folded,
+            days: 0,
         }
     }
 }
@@ -976,5 +1017,38 @@ mod tests {
             serde_json::to_value(&q).unwrap(),
             json!({"from_ms": 1, "to_ms": 2, "group_by": "flow", "filter": {}})
         );
+        // 날 비트(흐름 제안): 질의 `from_ms`의 날이 비트 0, 같은 날 두 칸은 한 날, 노드 둘의 같은 날도 한 날(합집합)
+        let from_ms = 10 * MS_PER_DAY + 5 * MS_PER_HOUR;
+        let q = FlowQuery {
+            from_ms,
+            to_ms: from_ms + 3 * MS_PER_DAY,
+            days: true,
+            ..FlowQuery::default()
+        };
+        let cell = |at: i64| FlowRecord {
+            first_ms: at,
+            last_ms: at,
+            ..rec(1, "10.0.0.1/32", 22, Verdict::Allow, 1, 0)
+        };
+        let mut rows = FlowRows::default();
+        for at in [
+            from_ms,
+            from_ms + MS_PER_HOUR,
+            11 * MS_PER_DAY,
+            13 * MS_PER_DAY + 1,
+        ] {
+            rows.add(q.row(&cell(at)));
+        }
+        let mut other = FlowRows::default();
+        other.add(q.row(&cell(11 * MS_PER_DAY + 7)));
+        rows.add(other.finish(|_| true).0.remove(0));
+        let row = rows.finish(|_| true).0.remove(0);
+        assert_eq!((row.days, row.seen_days(), row.count), (0b1011, 3, 5));
+        assert!(serde_json::to_value(&row).unwrap()["days"].is_number());
+        // 날을 묻지 않은 줄(옛 노드·API 응답)은 칸이 없고 날 수는 처음~마지막 어림
+        let mut plain = FlowQuery::default().row(&cell(0));
+        assert!(serde_json::to_value(&plain).unwrap().get("days").is_none());
+        plain.last_ms = 2 * MS_PER_DAY;
+        assert_eq!(plain.seen_days(), 3);
     }
 }

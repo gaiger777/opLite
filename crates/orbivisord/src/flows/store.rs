@@ -250,7 +250,7 @@ impl FlowStore {
         }
         self.cells(hours, &q.vms, |c| {
             if q.filter.admits(&c.key) {
-                rows.add(q.group_by.row(&c));
+                rows.add(q.row(&c));
             }
         })?;
         self.truncated_before(hours.0)

@@ -89,7 +89,7 @@ fn folder_slot(folder: Uuid) -> AuthzTarget {
 }
 
 /// 이 관측을 볼 수 있나: 어디에서든 `network.flows`가 있고, 지금 범위의 VM마다(폴더 범위면 그 폴더 안에도) 있다.
-fn visible(index: &EffectiveIndex, spec: &FlowWatchSpec, world: &World<'_>) -> bool {
+pub(crate) fn visible(index: &EffectiveIndex, spec: &FlowWatchSpec, world: &World<'_>) -> bool {
     if index.is_all() {
         return true;
     }
@@ -132,7 +132,7 @@ pub(crate) fn visible_json(
 
 /// 만들기의 권한: 범위가 가리키는 것이 있어야 하고(400), 범위의 VM마다 `network.flows`(그 VM을 읽을 수도 없으면 404,
 /// 읽을 수 있으면 403), 폴더 범위면 그 폴더 안에 새로 둘 VM에도.
-fn require_scope(
+pub(crate) fn require_scope(
     state: &AppState,
     principal: &Principal,
     spec: &FlowWatchSpec,
@@ -192,7 +192,7 @@ fn require_scope(
 
 /// 울타리 토큰(계획 88)의 범위: 울타리를 벗어날 수 없는 것만 — `vms`(모두 울타리 안) 또는 울타리 레이블을 모두 담은
 /// `labels`. 폴더·네트워크·그룹 범위는 나중에 울타리 밖 VM을 덮을 수 있어 403 `fence_violation`.
-fn require_fenced_scope(
+pub(crate) fn require_fenced_scope(
     fence: Option<&crate::fence::Fence>,
     spec: &FlowWatchSpec,
     world: &World<'_>,

@@ -46,7 +46,7 @@ impl FlowSource for FakeFlows {
                         && q.filter.admits(&r.key)
                         && (h0..=h1).contains(&h)
                     {
-                        rows.add(q.group_by.row(r));
+                        rows.add(q.row(r));
                     }
                 }
                 ReadFlowsReply::Flows(FlowAnswer {

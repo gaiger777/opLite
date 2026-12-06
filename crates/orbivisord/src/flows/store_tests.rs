@@ -57,6 +57,7 @@ fn query(vms: Vec<Uuid>, from_ms: i64, to_ms: i64, group_by: FlowGroupBy) -> Flo
         live: false,
         group_by,
         filter: FlowFilter::default(),
+        days: false,
     }
 }
 
