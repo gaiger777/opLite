@@ -13,7 +13,6 @@
       "cpuNowhere": "이 CPU 모델을 켤 수 있는 노드가 없습니다.",
       "cpuCannotRun": "노드 {{name}}에서 CPU 모델 {{model}}을(를) 켤 수 없습니다: {{why}}",
       "arch": "{{name}}은(는) CPU 아키텍처가 다릅니다.",
-      "windowsArch": "Windows 11은 x86_64 노드(q35)가 있어야 합니다.",
       "isoLocalHa": "ISO {{name}}은(는) 노드 로컬 풀에 있습니다. HA VM은 공유 풀의 ISO만 씁니다.",
       "nodeWitness": "{{name}}은(는) 위트니스 노드라 VM을 켜지 않습니다.",
       "nodeOffline": "노드 {{name}}이(가) 오프라인입니다.",
@@ -41,7 +40,8 @@
       "noOs": "부팅할 OS가 없습니다 — 이미지나 ISO를 붙이세요(디스크는 비어 있고 CD에 ISO가 없습니다).",
       "missedOs": "고른 용도의 OS 설정을 얹지 못했습니다 — 빈 VM입니다.",
       "missedDisk": "쓸 수 있는 풀이 없어(권한) 디스크를 붙이지 못했습니다.",
-      "missedNic": "쓸 수 있는 네트워크가 없어 NIC를 user(NAT)에 붙였습니다."
+      "missedNic": "쓸 수 있는 네트워크가 없어 NIC를 user(NAT)에 붙였습니다.",
+      "armDrivers": "Arm의 Windows는 virtio-win 드라이버 ISO가 있어야 디스크·NIC를 씁니다 — 둘째 CD에 넣으세요."
     },
     "problem": {
       "nameTaken": "이름이 {{name}}인 VM이 이미 있습니다."
@@ -52,6 +52,7 @@
       "what": {
         "diskBus": "디스크마다의 버스",
         "nicModel": "NIC마다의 모델",
+        "guestOs": "게스트 OS(Arm용 Windows 장치)",
         "mac": "고정 MAC 주소",
         "numa": "CPU 배치와 NUMA",
         "schedule": "스냅샷 예약",
@@ -63,16 +64,7 @@
       "masked": "첫 부팅 설정(cloud-init) 비밀번호를 ********로 가렸습니다. 보내기 전에 진짜 비밀번호로 바꾸세요."
     },
     "page": {
-      "parts": "부품",
-      "addParts": "부품 더하기",
-      "filter": "부품 거르기",
-      "noParts": "맞는 부품이 없습니다.",
       "placementServer": "VM을 둘 곳은 서버가 정합니다.",
-      "more": "{{name}} 더하는 곳",
-      "noTarget": "지금 이 부품을 받을 칸이 없습니다.",
-      "addTo": "{{slot}}에 더하기",
-      "inspect": "고치기",
-      "dropHere": "여기에 놓기",
       "baseBlank": "시작점: 빈 VM",
       "baseTemplate": "시작점: 템플릿 {{name}}(복사해 배포)",
       "compute": "vCPU {{vcpus}}개 · {{memory}} · CPU {{model}}",
@@ -103,32 +95,12 @@
         "nics_one": "NIC {{count}}개.",
         "nics_other": "NIC {{count}}개."
       },
-      "grip": "{{name}} 들기",
       "advanced": "고급 설정",
       "code": "요청 보기(JSON·CLI)",
       "codeText": "만들기를 누르면 보낼 요청 그대로입니다 — 스크립트나 CLI로 같은 VM을 만들 때 쓰세요.",
-      "partsHint": "누르면 VM에 붙습니다. 끌어서 원하는 칸에 놓아도 됩니다.",
-      "fewer": "접기",
-      "morePartsN_one": "{{count}}개 더",
-      "morePartsN_other": "{{count}}개 더",
       "inspectSlot": "{{slot}} 고치기"
     },
-    "group": {
-      "size": "크기",
-      "os": "운영 체제",
-      "cpu": "CPU 모델",
-      "disk": "디스크",
-      "media": "설치 매체",
-      "template": "템플릿",
-      "network": "네트워크",
-      "cloudInit": "첫 부팅 자동 설정",
-      "placement": "배치",
-      "protection": "보호",
-      "folder": "폴더"
-    },
     "part": {
-      "role": "끌 수 있는 부품",
-      "blockRole": "끌 수 있는 블록",
       "size": {
         "s": "작게",
         "m": "보통",
@@ -189,16 +161,14 @@
       "problems_other": "{{name}}, 문제 {{count}}개"
     },
     "empty": {
-      "disks": "+를 누르거나 풀·볼륨을 여기에 놓으세요.",
-      "cdroms": "ISO를 누르거나 여기에 놓으세요.",
-      "nics": "+를 누르거나 네트워크를 여기에 놓으세요.",
-      "cloudInit": "사용자·SSH 키 같은 조각을 누르면 켜집니다.",
-      "protection": "고가용성(HA)을 누르면 켜집니다.",
-      "trash": "뺄 블록을 여기에 놓으세요."
+      "disks": "풀에 새 디스크, 또는 있는 볼륨",
+      "cdroms": "설치 ISO, 또는 빈 드라이브",
+      "nics": "VM을 네트워크에 연결",
+      "cloudInit": "눌러서 사용자·SSH 키·주소 설정",
+      "protection": "눌러서 고가용성(HA) 켜기"
     },
     "inspect": {
       "title": "{{slot}} 설정",
-      "close": "설정 닫기",
       "vcpus": "vCPU",
       "memory": "메모리(MiB)",
       "model": "CPU 모델",
@@ -298,7 +268,8 @@
       },
       "windows": {
         "title": "Windows 11·서버",
-        "text": "UEFI·보안 부팅·TPM을 켜고 Windows 설치가 알아보는 장치(SATA·e1000e)를 씁니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다."
+        "text": "UEFI·보안 부팅·TPM을 켜고 Windows 설치가 알아보는 장치(SATA·e1000e)를 씁니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다.",
+        "textArm": "Arm 노드에 Windows 11 ARM64로 만듭니다: UEFI·TPM(보안 부팅은 노드 펌웨어가 지원할 때만), 디스크·NIC는 virtio라 virtio-win 드라이버 ISO가 꼭 있어야 합니다. 설치 ISO를 넣을 CD 드라이브가 먼저 부팅합니다."
       },
       "iso": {
         "title": "ISO로 설치",
@@ -325,8 +296,7 @@
       "noPermission": "VM을 만들 권한이 있는 폴더가 없습니다. 둘러볼 수는 있지만 만들기는 거절됩니다 — 관리자에게 vm.create 권한을 받으세요.",
       "started": "{{name}}(으)로 시작합니다.",
       "templateGone": "주소의 템플릿이 없습니다(지웠거나 템플릿이 아님). 용도를 다시 고르세요.",
-      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}",
-      "windowsArm": "이 클러스터는 Arm(virt) 노드뿐이라 Windows VM을 만들 수 없습니다."
+      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}"
     },
     "pic": {
       "title": "VM 구성도",
@@ -340,9 +310,9 @@
         "linux": "Linux",
         "windows": "Windows 11"
       },
-      "addDisk": "새 디스크 붙이기",
-      "addCdrom": "CD 드라이브 더하기",
-      "addNic": "네트워크(NIC) 붙이기",
+      "addDisk": "디스크 추가",
+      "addCdrom": "CD 드라이브 추가",
+      "addNic": "NIC 추가",
       "bootOrder": "부팅 순서: {{order}}",
       "boot": {
         "disk": "디스크 {{n}}",
@@ -350,13 +320,22 @@
       },
       "security": "펌웨어·보안",
       "secureBoot": "보안 부팅",
+      "windowsArm": "Arm용 Windows 장치",
       "agent": "게스트 에이전트",
       "inAdvanced": "고급 설정에서 바꾸기",
       "fit": {
         "fits": "노드 메모리에 넉넉히 들어갑니다.",
         "tight": "노드 메모리가 빠듯합니다.",
         "over": "노드에 남은 메모리보다 큽니다 — 켜지 못할 수 있습니다."
-      }
+      },
+      "hint": "VM의 칸을 누르면 거기에 들어갈 것을 고를 수 있습니다.",
+      "base": "시작점",
+      "noVolume": "(VM 이름을 따름)",
+      "bootN": "부팅 {{n}}번째",
+      "serverPicks": "서버가 고름",
+      "pinned": "이 노드에 고정",
+      "autoText": "여유 있는 노드를 서버가 고릅니다",
+      "off": "꺼짐"
     },
     "room": {
       "chosen": "{{node}}의 여유",
@@ -390,11 +369,14 @@
       "open": "OS 고르기(이미지·ISO)",
       "text": "디스크는 비어 있습니다. 템플릿(이미지 라이브러리에서 받은 이미지 포함 — 디스크를 그 이미지에서 복사)에서 시작하거나, 설치 ISO를 CD에 넣으세요(CD가 먼저 부팅).",
       "windowsText": "Windows 설치 ISO를 CD 드라이브에 넣으세요(먼저 부팅). 디스크·NIC 드라이버(virtio-win) ISO는 선택으로 둘째 CD에 넣습니다.",
+      "windowsTextArm": "Windows 11 ARM64 설치 ISO를 첫 CD에(먼저 부팅), virtio-win 드라이버 ISO를 둘째 CD에 넣으세요. 설치 프로그램의 디스크 고르기에서 \"드라이버 로드\"로 viostor\\w11\\ARM64를, 네트워크는 NetKVM\\w11\\ARM64를 고릅니다.",
       "templates": "템플릿·이미지에서",
       "noTemplates": "템플릿이 없습니다 — 이미지 라이브러리에서 이미지를 받으면 템플릿이 생깁니다.",
       "iso": "설치 ISO(CD)",
       "installIso": "Windows 설치 ISO",
+      "installIsoArm": "Windows 11 ARM64 설치 ISO",
       "driversIso": "드라이버 ISO(virtio-win, 선택)",
+      "driversIsoArm": "드라이버 ISO(virtio-win, 꼭 필요)",
       "noIsos": "ISO가 없습니다 — ISO 파일 화면에서 올리세요.",
       "done": "다 했음",
       "later": "나중에 고르기",
@@ -402,6 +384,36 @@
       "fromTemplate": "템플릿 {{name}}에서 만듭니다.",
       "inserted": "ISO {{name}}을(를) CD에 넣었습니다.",
       "close": "OS 고르기 닫기"
+    },
+    "pick": {
+      "close": "닫기",
+      "search": "{{what}} 찾기",
+      "noMatch": "맞는 것이 없습니다.",
+      "none": "고를 것이 없습니다.",
+      "cannot": "여기에는 고를 수 없습니다.",
+      "applied": "{{slot}}: {{item}}을(를) 골랐습니다.",
+      "removed": "{{item}}을(를) 뺐습니다.",
+      "moved": "{{item}}을(를) {{slot}}(으)로 옮겼습니다.",
+      "settings": "세부 설정",
+      "sizes": "크기 프리셋",
+      "disks": "더할 디스크",
+      "noDisks": "쓸 수 있는 풀이나 남는 볼륨이 없습니다.",
+      "newDisk": "풀에 새 디스크(20 GiB)",
+      "volumes": "있는 볼륨",
+      "pool": "풀",
+      "isos": "ISO 파일",
+      "emptyDrive": "빈 드라이브",
+      "emptyDriveText": "ISO는 나중에 넣기",
+      "eject": "ISO 없음(빈 드라이브)",
+      "ejectText": "ISO 꺼내기",
+      "networks": "네트워크",
+      "nicChoices": "네트워크·보안 그룹·주소",
+      "address": "주소(첫 부팅 설정)",
+      "snippets": "켜고 채울 것",
+      "ciOff": "첫 부팅 설정 끄기",
+      "haOff": "보호 없음",
+      "nodes": "노드",
+      "zones": "장애 영역"
     }
   }
 }

@@ -275,16 +275,18 @@ export function NavTree({ onNavigate }: { onNavigate?(): void }) {
   const edges = useScrollEdges(scroller);
   const short = useShort();
   const here = hit?.group.id;
-  // 낮은 창: 지금 화면의 묶음은 늘 펼친다(접기 단추가 아니다). 다른 묶음은 사용자가 누른 값(명시 상태 — 화면을 옮겨도
-  // 그대로)이고, 누른 적이 없으면 개요만 펼친다(리뷰 2 심각 1 — 펼친 묶음의 항목을 누르면 다시 접히던 것).
-  const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
-  const isOpen = (id: string) => id === here || (opened[id] ?? id === "overview");
+  // 낮은 창: 지금 화면의 묶음은 늘 펼친다(접기 단추가 아니다). 다른 묶음은 하나만 펼친다 — 하나를 열면 먼저 연 묶음이
+  // 닫힌다(사용자 요청 12/6). 누른 값은 화면을 옮겨도 그대로이고(리뷰 2 심각 1 — 펼친 묶음의 항목을 누르면 다시 접히던 것),
+  // 누른 적이 없으면 개요만 펼친다. `null`은 모두 접음.
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const isOpen = (id: string) =>
+    id === here || (chosen === undefined ? id === "overview" : chosen === id);
   useEffect(() => {
     const current = scroller.current?.querySelector<HTMLElement>('a[aria-current="page"]');
     // jsdom에는 scrollIntoView가 없다.
     current?.scrollIntoView?.({ block: "nearest" });
   }, [pathname]);
-  const toggle = (id: string) => setOpened((o) => ({ ...o, [id]: !isOpen(id) }));
+  const toggle = (id: string) => setChosen(isOpen(id) ? null : id);
   const admin = groups.filter((group) => group.id === ADMIN_GROUP);
   return (
     <nav aria-label={t("nav.main")} className="flex min-h-0 flex-1 flex-col">

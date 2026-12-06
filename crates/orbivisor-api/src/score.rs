@@ -410,6 +410,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
                 numa: None,

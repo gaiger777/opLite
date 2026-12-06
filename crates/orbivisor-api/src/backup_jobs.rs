@@ -1285,6 +1285,7 @@ mod tests {
 
     fn vm_spec() -> VmSpec {
         VmSpec {
+            guest_os: None,
             scsi_controller: false,
             hugepages: None,
             numa: None,

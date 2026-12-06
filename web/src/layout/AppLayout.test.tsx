@@ -290,13 +290,40 @@ it("folds the groups on a short window but keeps every group name in view (revie
   );
   // 떠난 묶음은 접기 단추로 돌아오고 접히지 않는다(누른 적 없으면 지금 화면이었던 동안만 펼침)
   expect(header("Infrastructure")).toHaveAttribute("aria-expanded", "false");
-  // 사용자가 연 개요·접은 묶음은 그대로
+  // 보호를 열 때 개요는 닫혔다(하나만 펼침). 사용자가 연 묶음은 화면을 옮겨도 그대로
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
   await user.click(header("Overview"));
-  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "true");
   await user.click(within(nav).getByRole("link", { name: "Backups" }));
-  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "true");
   // 관리는 접지 않는다
   expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  short.mockRestore();
+});
+
+it("keeps only one folded group open on a short window", async () => {
+  const user = userEvent.setup();
+  const short = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    ...original(query),
+    matches: query.includes("min-width") || query.includes("max-height"),
+  }));
+  shell("/nodes");
+  const nav = await screen.findByRole("navigation", { name: "Main" });
+  const header = (name: string) => within(nav).getByRole("button", { name });
+  // 다른 묶음을 열면 먼저 열린 묶음(처음엔 개요)이 닫힌다
+  await user.click(header("Protection"));
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
+  await user.click(header("Migration"));
+  expect(header("Migration")).toHaveAttribute("aria-expanded", "true");
+  expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
+  // 지금 화면의 묶음은 그대로 펼침
+  expect(within(nav).getByRole("link", { name: "Nodes & cluster" })).toBeInTheDocument();
+  // 연 묶음을 다시 누르면 모두 접힌다
+  await user.click(header("Migration"));
+  expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
   short.mockRestore();
 });
 

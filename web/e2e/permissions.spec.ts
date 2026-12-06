@@ -103,8 +103,10 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await expect(page.getByLabel("Node", { exact: true })).toHaveCount(0);
   await page.getByLabel("Name", { exact: true }).fill("a2");
   await page.getByRole("button", { name: "Edit CPU & memory" }).click();
-  await page.getByRole("textbox", { name: "Memory (MiB)" }).fill("256");
-  await page.getByRole("button", { name: "Close settings" }).click();
+  const compute = page.getByRole("dialog", { name: "CPU & memory" });
+  await compute.getByRole("textbox", { name: "Memory (MiB)" }).fill("256");
+  await compute.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(compute).toBeHidden();
   await page.getByRole("checkbox", { name: "Start after creating" }).uncheck();
   await expect(
     page.getByRole("complementary").getByText("Server check: passed.", { exact: true }),

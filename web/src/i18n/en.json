@@ -6766,9 +6766,8 @@
       "month": "month",
       "year": "year"
     },
-    "customize": "Customize",
-    "customizeHint": "Turn widgets on or off and drag them (or use the arrows) to reorder. Saved per user in this browser.",
-    "nothingShown": "No widgets are on. Turn some on in \"Customize\".",
+    "customize": "Edit",
+    "nothingShown": "No widgets are on. Add some with \"Edit\".",
     "widget": {
       "health": "Health strip",
       "resources": "Resources",
@@ -6781,31 +6780,6 @@
       "favorites": "Favorites",
       "capacity": "Capacity runway"
     },
-    "widgetHint": {
-      "health": "Quorum, nodes, VMs, alerts, node failure cover and backups at a glance",
-      "resources": "CPU, memory, storage and network: current value, allocation and a trend chart with axes",
-      "nodes": "Per node: allocation (numbers) and usage (live charts) — cards, table, map",
-      "vmUsage": "Allocated and used for the top 8 VMs, sortable",
-      "alerts": "Alerts firing, critical first",
-      "tasks": "The 4 most recent tasks — state and exact time",
-      "pools": "Used and disk allocated per pool",
-      "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
-      "favorites": "Pinned VMs and nodes",
-      "capacity": "When CPU, memory and storage fill up, and node failure cover"
-    },
-    "widgetNoAccess": "Needs permission to read the cluster.",
-    "presets": "Presets",
-    "preset": {
-      "operator": "Operator",
-      "capacity": "Capacity planning",
-      "minimal": "Minimal"
-    },
-    "resetLayout": "Reset to default",
-    "widgets": "Widgets",
-    "moveUp": "Move {{name}} up",
-    "moveDown": "Move {{name}} down",
-    "show": "Show {{name}}",
-    "done": "Done",
     "ofHealthy": "/ {{total}} healthy",
     "offlineCount_one": "{{count}} offline",
     "offlineCount_other": "{{count}} offline",

@@ -313,6 +313,7 @@ async fn resolve(
     }
     let mut spec = VmRuntimeSpec {
         scsi_controller: vm.spec.scsi_controller,
+        guest_os: vm.spec.guest_os,
         id: vm.id,
         name: vm.name.clone(),
         cpu: vm.spec.cpu.clone(),

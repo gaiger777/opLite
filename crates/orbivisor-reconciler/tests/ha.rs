@@ -882,6 +882,7 @@ async fn received_ha_vm_is_continued_only_with_the_lease() {
         .await
         .unwrap();
     let spec = VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id: vm.id,
         name: vm.name.clone(),

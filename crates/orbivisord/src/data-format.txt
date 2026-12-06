@@ -165,3 +165,7 @@
 # 90-7과 90-8을 합침(FleetIncomingRequest.hardware + new_ips, FleetMigrateRequest.new_ips·start — 각각 같은 번호, 모두 비면
 # 쓰지 않는 칸이라 합쳐도 앞 판이 읽음) → 같은 번호
 1 ab74d9164f0933f015418cf65280d9b45f88289974c8ab35439f73c9f879dea7
+# Windows on Arm: VmSpec.guest_os(선택 칸) — 기능 상수 guest-os로 막혀 섞인 판에서 쓰이지 않음 → 같은 번호
+1 57ccf6a88c87960579910a358d245e125dc479ce65b6b0ddea5e1e18bc005a1d
+# 계획 90(90-1~90-9)과 Windows on Arm(guest_os)을 합침 — 양쪽 모두 비면 쓰지 않는 칸·기능 게이트 뒤라 앞 판이 읽음 → 같은 번호
+1 457dcc2bed16f1c3b95dc16653312927bd7044debda7b6bc2fa4acd3706fe1d2

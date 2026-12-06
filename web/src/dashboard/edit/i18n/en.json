@@ -1,0 +1,65 @@
+{
+  "homeEdit": {
+    "hint": "Drag a card by its handle, or focus the handle and press Space, then the arrow keys. Changes are saved as you go; Cancel puts back the layout from before editing.",
+    "toolbar": "Edit dashboard",
+    "presets": "Presets",
+    "preset": {
+      "operator": "Operator",
+      "capacity": "Capacity planning",
+      "minimal": "Minimal"
+    },
+    "reset": "Reset to default",
+    "add": "Add widget",
+    "addTo": {
+      "main": "Add a widget to the main column",
+      "side": "Add a widget to the side column",
+      "end": "Add a widget at the end"
+    },
+    "cancel": "Cancel",
+    "done": "Done",
+    "role": "movable widget",
+    "move": "Move {{name}}",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "hide": "Hide {{name}}",
+    "toMain": "Move {{name}} to the main column",
+    "toSide": "Move {{name}} to the side column",
+    "picked": "Picked up {{name}}. Arrow keys choose a place, Space drops, Escape cancels.",
+    "dropHere": "Drop {{name}} here",
+    "stays": "Stays here",
+    "slot": {
+      "before": "before {{name}}",
+      "rowBefore": "above the columns starting with {{name}}",
+      "endMain": "end of the main column",
+      "endSide": "end of the side column",
+      "end": "the end"
+    },
+    "movedTo": "{{name}} moved to {{slot}}.",
+    "movedColumn": {
+      "main": "{{name}} moved to the main column.",
+      "side": "{{name}} moved to the side column."
+    },
+    "hidden": "{{name}} hidden. Add it back from \"Add widget\".",
+    "added": "{{name}} added.",
+    "allShown": "Every widget is already on the dashboard.",
+    "widgetHint": {
+      "health": "Quorum, nodes, VMs, alerts, node failure cover and backups at a glance",
+      "resources": "CPU, memory, storage and network: current value, allocation and a trend chart with axes",
+      "nodes": "Per node: allocation (numbers) and usage (live charts) — cards, table, map",
+      "vmUsage": "Allocated and used for the top 8 VMs, sortable",
+      "alerts": "Alerts firing, critical first",
+      "tasks": "The 4 most recent tasks — state and exact time",
+      "pools": "Used and disk allocated per pool",
+      "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
+      "favorites": "Pinned VMs and nodes",
+      "capacity": "When CPU, memory and storage fill up, and node failure cover"
+    },
+    "noAccess": "Needs permission to read the cluster.",
+    "phoneOff": "Not shown on a phone.",
+    "place": {
+      "full": "Full width",
+      "main": "Main column",
+      "side": "Side column"
+    }
+  }
+}

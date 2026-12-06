@@ -50,6 +50,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import fleetEn from "@/fleet/i18n/en.json";
 import fleetKo from "@/fleet/i18n/ko.json";
+import homeEditEn from "@/dashboard/edit/i18n/en.json";
+import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -109,6 +111,8 @@ it("has the same keys in every language", () => {
     [flowsEn, flowsKo, "flows"],
     // 전체 클러스터(계획 90-4 — `fleet/strings.ts`)
     [fleetEn, fleetKo, "fleet"],
+    // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
+    [homeEditEn, homeEditKo, "homeEdit"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

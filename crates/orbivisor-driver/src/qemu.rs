@@ -5215,6 +5215,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),
             name: "t".into(),

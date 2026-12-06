@@ -1,7 +1,8 @@
-// 만들기 화면 조각들이 함께 보는 것(계획 71 설계 §8, 계획 77-5): 지금 상태·세상·문제, 상태 바꾸기, 고른 칸(그림 위 카드).
+// 만들기 화면 조각들이 함께 보는 것(계획 71 설계 §8, 계획 77-5): 지금 상태·세상·문제, 상태 바꾸기, 열린 고르기 창과 고른 효과.
 import { createContext, useContext } from "react";
 
 import type { Thing } from "@/vmBuilder/labels";
+import type { Part } from "@/vmBuilder/model/parts";
 import type { Problem } from "@/vmBuilder/model/problems";
 import type { VmCheck } from "@/vmBuilder/model/requests";
 import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
@@ -20,7 +21,7 @@ export interface BuilderApi {
   check: VmCheck | null;
   /** 고급 설정 서랍을 연다(`focusInvalid`면 오류를 보이고 첫 틀린 칸으로 — 서랍에서 고치는 문제를 눌렀을 때). */
   openAdvanced(focusInvalid?: boolean): void;
-  /** 놓기·빼기·순서 바꾸기(되돌리기에 쌓음). 알림 줄 끝에 붙일 글을 돌려준다. */
+  /** 블록 옮기기·빼기와 폴더(되돌리기에 쌓음). 알림 줄 끝에 붙일 글을 돌려준다. */
   put(thing: Thing, slot: string): string | undefined;
   /** 살피기의 칸 고치기(쌓지 않음) */
   edit(patch: Partial<VmFormValues>): void;
@@ -30,8 +31,17 @@ export interface BuilderApi {
   record(next: BuilderState): void;
   /** 템플릿 바탕에서 빈 VM으로(템플릿을 놓기 전 값, 되돌리기에 쌓음) */
   blank(): void;
+  /** 열린 고르기 창(칸 id — `disks`·`disks.0`·`compute`·`os` 등) */
   selected: string | null;
   select(id: string | null): void;
+  /** 고르기 창에서 부품을 골랐다: 놓고(되돌리기에 쌓음) 창을 닫고 바뀐 칸을 반짝이고 알린다. 놓지 못하면 false */
+  choose(part: Part, slot: string, keepOpen?: boolean): boolean;
+  /** 바뀐 칸을 잠깐 밝힌다(고른 효과). */
+  flash(id: string): void;
+  /** 지금 밝힌 칸 */
+  flashing: string | null;
+  /** 화면 읽기에 알린다. */
+  announce(text: string): void;
   /** 보내는 중(고치지 못함) */
   busy: boolean;
 }

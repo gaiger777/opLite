@@ -62,7 +62,7 @@ const ALERT = {
 // 노드 부하·풀·용량 위젯은 섞인 판 클러스터의 홈에만 있다(계획 75 — 새 홈은 할당·사용 표가 맡는다). 풀·클러스터 차트는
 // 기본 프리셋에서 꺼져 있어 모든 위젯을 켜 둔다(계획 80-5 화면 구성).
 beforeEach(() => {
-  writeLayout(ADMIN.user, { order: [...WIDGETS], hidden: [] });
+  writeLayout(ADMIN.user, { order: [...WIDGETS], hidden: [], place: {} });
   server.use(
     http.get(apiUrl("/capacity"), () =>
       HttpResponse.json({ code: "cluster_upgrading", message: "upgrading" }, { status: 409 }),

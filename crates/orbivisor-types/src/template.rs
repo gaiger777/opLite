@@ -351,6 +351,7 @@ impl TemplateDraft {
     /// 꺼진 템플릿 VM 스펙
     pub fn vm_spec(&self, volume: &str) -> Result<VmSpec, TemplateError> {
         let spec = VmSpec {
+            guest_os: None,
             scsi_controller: false,
             hugepages: self.hugepages,
             numa: self.numa.clone(),

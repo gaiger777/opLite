@@ -72,6 +72,21 @@
       "concurrency": "VMs started at once per node during recovery",
       "concurrencyShort": "More is faster but causes a load spike (1–32)."
     },
+    "voters": {
+      "title": "Cluster quorum",
+      "name": "Voting members",
+      "short": "Upper limit on the nodes that vote on writes and leader elections.",
+      "value": "Up to {{count}}",
+      "tolerates": "{{voters}} voters — the cluster keeps working with up to {{failures}} down.",
+      "tradeoff": "More voters tolerate more failures, but every write waits for a larger majority. A vote-only node (witness) counts as one.",
+      "gradual": "The leader adjusts membership gradually and safely: one change at a time, keeping a majority, spreading voters across zones. It never demotes the leader or the witness.",
+      "live": "Current membership",
+      "counts": "Voters {{voters}} · standby learners {{learners}} · observers {{observers}}",
+      "leader": "leader",
+      "witness": "witness",
+      "fewer_one": "The cluster has only {{count}} node, so there are fewer than {{limit}} voters. The limit is a ceiling; voters grow as nodes join.",
+      "fewer_other": "The cluster has only {{count}} nodes, so there are fewer than {{limit}} voters. The limit is a ceiling; voters grow as nodes join."
+    },
     "cpu": {
       "title": "CPU & compatibility",
       "modeShort": "How VMs with the cluster CPU model get their CPU. Sets live-migration compatibility between nodes.",

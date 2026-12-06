@@ -9,6 +9,7 @@ import {
   purposeBlocked,
   PURPOSES,
   webGroup,
+  windowsOnArm,
   withImage,
 } from "@/vmBuilder/model/purposes";
 import { nodeRoom, percent, targetNode } from "@/vmBuilder/model/room";
@@ -83,17 +84,82 @@ describe("use cards", () => {
     expect(noDiskReason(start(), builderCtx())).toBeUndefined();
   });
 
-  it("block Windows on an Arm-only cluster with the same rule as dropping, and apply nothing then", () => {
+  it("give Windows on an Arm-only cluster the Windows 11 ARM64 devices instead of blocking it", () => {
     const arm = builderCtx({ nodes: [NODE_ARM] });
     const virt = initialState("virt");
-    expect(purposeBlocked("windows", virt, arm)).toEqual({ key: "vmBuilder.purpose.windowsArm" });
-    expect(purposeBlocked("linux", virt, arm)).toBeUndefined();
-    // 주소로 열어도 Windows가 아닌 VM을 Windows라 부르지 않는다: 아무것도 얹지 않고 알린다.
+    expect(purposeBlocked("windows", virt, arm)).toBeUndefined();
+    expect(windowsOnArm(virt, arm)).toBe(true);
     const s = applyPurpose(virt, "windows", arm);
-    expect(s.values.disks).toEqual([]);
-    expect(s.preset).toBe("blank");
-    expect(s.missed).toEqual(["os"]);
-    expect(problems(s, arm).map((x) => x.key)).toContain("vmBuilder.warn.missedOs");
+    expect(s.preset).toBe("windows");
+    expect(s.missed).toBeUndefined();
+    // UEFI·TPM, 노드 펌웨어에 Secure Boot가 있으면 켠다. 화면 ramfb·USB CD(guest_os), 디스크·NIC는 virtio.
+    expect(s.values).toMatchObject({
+      machine: "virt",
+      firmware: "uefi",
+      tpm: true,
+      secureBoot: true,
+      guestOs: "windows",
+      cores: "4",
+      memory: "8192",
+    });
+    expect(s.values.disks).toEqual([expect.objectContaining({ bus: "virtio-blk", sizeGib: "64" })]);
+    expect(s.values.nics).toEqual([expect.objectContaining({ model: "virtio" })]);
+    expect(s.values.cdroms).toEqual([{ iso: "", bootOrder: "1" }]);
+    // 드라이버 ISO가 없으면 경고 — 설치 ISO와 드라이버 ISO를 넣으면 사라진다.
+    const warned = (x: typeof s) =>
+      problems(x, arm)
+        .filter((p) => p.key === "vmBuilder.warn.armDrivers")
+        .map((p) => p.at);
+    expect(warned(s)).toEqual(["cdroms"]);
+    const both = insertIso(insertIso(s, arm, "alpine"), arm, "alpine", "drivers");
+    expect(both.values.cdroms.map((c) => c.iso)).toEqual(["alpine", "alpine"]);
+    expect(warned(both)).toEqual([]);
+  });
+
+  it("turn Secure Boot off for Windows on Arm when no Arm node firmware has it, and block without TPM", () => {
+    const noSb = builderCtx({
+      nodes: [{ ...NODE_ARM, status: { ...NODE_ARM.status, firmware_caps: { tpm: true } } }],
+    });
+    const s = applyPurpose(initialState("virt"), "windows", noSb);
+    expect(s.values).toMatchObject({ machine: "virt", tpm: true, secureBoot: false });
+    // x86_64 노드가 Secure Boot를 가져도 Arm 자리에는 쓰지 않는다(자동 배치는 Arm 노드에만 놓인다).
+    const mixedArm = builderCtx({
+      nodes: [
+        NODE_A,
+        { ...NODE_ARM, status: { ...NODE_ARM.status, firmware_caps: { tpm: true } } },
+      ],
+    });
+    expect(applyPurpose(initialState("virt"), "windows", mixedArm).values.secureBoot).toBe(false);
+    const noTpm = builderCtx({
+      nodes: [{ ...NODE_ARM, status: { ...NODE_ARM.status, firmware_caps: {} } }],
+    });
+    expect(purposeBlocked("windows", initialState("virt"), noTpm)?.key).toBe("vmForm.tpmNoNode");
+  });
+
+  it("keep the x86_64 Windows devices on an x86-only cluster and follow the chosen node in a mixed one", () => {
+    const x86 = builderCtx({ nodes: [NODE_A] });
+    expect(windowsOnArm(start(), x86)).toBe(false);
+    const win = applyPurpose(start(), "windows", x86);
+    expect(win.values).toMatchObject({ machine: "q35", secureBoot: true, guestOs: "" });
+    expect(win.values.disks[0]).toMatchObject({ bus: "sata" });
+    expect(win.values.nics[0]).toMatchObject({ model: "e1000e" });
+    expect(problems(win, x86).map((p) => p.key)).not.toContain("vmBuilder.warn.armDrivers");
+    // 섞인 클러스터: 자동 배치는 클러스터의 기본 머신(q35), Arm 노드를 고르면 Arm 장치
+    const mixed = builderCtx();
+    expect(applyPurpose(start(), "windows", mixed).values.machine).toBe("q35");
+    const onArm = {
+      ...start(),
+      values: { ...start().values, node: "n3", machine: "virt" as const },
+    };
+    expect(windowsOnArm(onArm, mixed)).toBe(true);
+    const armWin = applyPurpose(onArm, "windows", mixed);
+    expect(armWin.values).toMatchObject({ machine: "virt", guestOs: "windows" });
+    expect(armWin.values.nics[0]).toMatchObject({ model: "virtio" });
+    // 장치를 정한 Windows는 다른 아키텍처의 노드에 놓이지 않는다.
+    expect(problems(armWin, mixed).map((p) => p.key)).not.toContain("vmBuilder.reason.arch");
+    expect(
+      problems({ ...win, values: { ...win.values, node: "n3" } }, mixed).map((p) => p.key),
+    ).toContain("vmBuilder.reason.arch");
   });
 
   it("give a web server a smaller size and a security group that opens 80/443", () => {

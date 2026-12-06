@@ -1016,6 +1016,7 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
                 "fleet-view",
                 "fleet-migrate"
             ])
@@ -1099,6 +1100,7 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
                 "fleet-view",
                 "fleet-migrate"
             ])
@@ -1201,6 +1203,7 @@ pub(crate) mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
                 "fleet-view",
                 "fleet-migrate"
             ])
@@ -1482,6 +1485,7 @@ pub(crate) mod tests {
                     "sg-audit",
                     "flow-observe",
                     "flow-suggestions",
+                    "guest-os",
                     "fleet-view",
                     "fleet-migrate",
                 ]),

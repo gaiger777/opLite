@@ -122,6 +122,20 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub scsi_controller: bool,
+    /// 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+    /// `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+    /// 명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub guest_os: Option<VmGuestOs>,
+}
+
+/// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum VmGuestOs {
+    Windows,
 }
 
 /// VM의 게스트 에이전트 설정(계획 59). JSON `{}`은 기본값 그대로 켠다는 뜻이고, 기본값인 칸은 쓰지 않는다.

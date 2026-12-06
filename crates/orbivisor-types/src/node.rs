@@ -531,6 +531,7 @@ pub const FEATURES: &[&str] = &[
     SG_AUDIT,
     FLOW_OBSERVE,
     FLOW_SUGGESTIONS,
+    GUEST_OS,
     FLEET_VIEW,
     FLEET_MIGRATE,
 ];
@@ -641,6 +642,10 @@ pub const FLEET_VIEW: &str = "fleet-view";
 /// `vm-fleet-migrate`·`vm-fleet-move`·권한 `vm.fleet_move`·`/fleet/incoming*`·`PoolState.ceph_fsid`. 옛 노드는 새 값과 권한
 /// 이름을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 원격 클러스터에 없으면 409 `remote_upgrading`.
 pub const FLEET_MIGRATE: &str = "fleet-migrate";
+
+/// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
+/// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const GUEST_OS: &str = "guest-os";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1369,6 +1374,7 @@ mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
                 "fleet-view",
                 "fleet-migrate"
             ])
