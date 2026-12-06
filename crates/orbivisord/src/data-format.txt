@@ -154,3 +154,6 @@
 1 36bb999ac9fa3ba01cd86e15b69ba736eecbbae8178aff111e6f2b7a14a8c2f6
 # 90-1·90-2와 90-5를 합침(응답 자료형 + 90-5의 칸 — 각각 같은 번호, 합쳐도 앞 판이 읽음) → 같은 번호
 1 d355c075c76007951c384f84e5cc8b4024cce285e94a4d86d2610a8e33c18617
+# 계획 90-8: FleetMigrateRequest(TaskOp vm-fleet-move 안)·FleetIncomingRequest에 new_ips·start(거짓이면 쓰지 않음 — 옛 기록 그대로,
+# 앞 판은 모르는 칸을 버림). vm-fleet-move Task는 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다 → 같은 번호
+1 68120ceda4172a4b16f44064e10c2d0ea0935ca1ad80368ba0db65573902a28c

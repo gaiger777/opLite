@@ -13,6 +13,8 @@ mod export;
 pub(crate) mod failure;
 pub(crate) mod file_restore;
 mod firmware;
+pub(crate) mod fleet_move;
+pub(crate) mod fleet_receive;
 mod hotplug;
 mod import;
 pub(crate) mod live_restore;
@@ -392,6 +394,16 @@ impl TaskRunner {
         reconciler: ReconcilerHandle,
         config: TaskRunnerConfig,
     ) -> Self {
+        // 꺼진 채 클러스터 사이 옮기기를 받는 것(계획 90-8): 이 노드 API의 통로 받는 끝에 건다.
+        fleet_receive::attach(
+            config.api.as_ref(),
+            cluster.clone(),
+            config.node,
+            storage.clone(),
+            hv.clone(),
+            config.qemu_nbd.clone(),
+            config.state_dir.clone(),
+        );
         let ctx = Arc::new(Ctx {
             cluster,
             storage,
@@ -871,6 +883,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmFirmwareReset { .. }
                 | TaskOp::FileRestoreToGuest { .. }
                 | TaskOp::VmExport { .. }
+                | TaskOp::VmFleetMove { .. }
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -980,6 +993,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VolumeFlatten
             // 볼륨 복사(계획 88)도 디스크 크기만큼 복사한다.
             | TaskOp::VolumeCopy { .. }
+            // 꺼진 채 클러스터 사이 옮기기(계획 90-8)도 디스크 크기만큼 보낸다(확정 모호는 `COMMIT_WAIT`).
+            | TaskOp::VmFleetMove { .. }
     ) || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
@@ -1192,6 +1207,9 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
     }
     if let TaskOp::VmReplicate { .. } = task.spec.op {
         vm_replicate::discard(ctx, task, error).await;
+    }
+    if let TaskOp::VmFleetMove { remote, .. } = task.spec.op {
+        fleet_move::discard(ctx, task, remote).await;
     }
     if task.spec.op.is_ceph() {
         ceph::finished(ctx, task, Some(error)).await;
@@ -1551,8 +1569,12 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             let api = ctx.config.api.clone().ok_or("this node runs no API")?;
             return Box::pin(crate::flow_apply::run(&api, task)).await;
         }
-        // 클러스터 사이 옮기기 Task는 90-7·90-8이 붙인다(이 판의 API는 만들지 않는다).
-        TaskOp::VmFleetMigrate { .. } | TaskOp::VmFleetMove { .. } => {
+        // 꺼진 채 클러스터 사이 옮기기(계획 90-8)
+        TaskOp::VmFleetMove { remote, request } => {
+            return Box::pin(fleet_move::run(ctx, task, *remote, request)).await;
+        }
+        // 라이브 클러스터 사이 옮기기 Task는 90-7이 붙인다.
+        TaskOp::VmFleetMigrate { .. } => {
             Err("moving VMs between clusters is not available on this node yet".to_string())
         }
     };

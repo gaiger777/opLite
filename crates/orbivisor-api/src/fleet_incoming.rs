@@ -311,6 +311,16 @@ async fn plan(
         node,
         req.folder,
     );
+    // 꺼진 채 옮기기의 `new_ips`(계획 90-8): SDN NIC 주소를 비워 이 클러스터 IPAM이 새로 주게 한다(라이브는 주소를 바꿀
+    // 수 없다).
+    if req.new_ips {
+        if live {
+            return Err(ApiError::bad_request(
+                "new_ips applies only to moving a stopped VM",
+            ));
+        }
+        spec.nics.iter_mut().for_each(|n| n.ips.clear());
+    }
     // 배치·과다 할당 검사는 켜질 VM으로 한다(꺼진 채 옮겨도 대상 노드가 받는다 — 노드가 있어야 한다).
     spec.power = PowerState::Running;
     crate::vms::check_attachments(state, principal, &spec, None)?;
@@ -930,7 +940,13 @@ pub async fn commit_incoming(
             vm.spec.firmware == Firmware::Uefi,
             now,
         )
-        .map(Some)
+        .map(|mut next| {
+            // 꺼진 채 옮겨 온 VM(계획 90-8)은 꺼진 채로 확정된다.
+            if vm.spec.power == PowerState::Stopped {
+                next.phase = VmPhase::Stopped;
+            }
+            Some(next)
+        })
     })
     .await?
     .ok_or_else(|| absent(id))?;
@@ -1053,6 +1069,7 @@ pub(crate) fn routes(
         .routes(routes!(commit_incoming))
         .routes(routes!(abort_incoming))
         .routes(routes!(crate::fleet_move::fleet_migrate_vm))
+        .routes(routes!(crate::fleet_move::fleet_move_vm))
 }
 
 #[cfg(test)]

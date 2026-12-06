@@ -411,6 +411,8 @@ pub struct FleetTunnels {
     node: Uuid,
     run_dir: PathBuf,
     open: Arc<Mutex<HashMap<Uuid, usize>>>,
+    /// 꺼진 채 옮기기 채널(`nbd:<i>`·`file:*`)을 받는 것(계획 90-8 — 이 노드의 Task 실행기가 건다)
+    receiver: Mutex<Option<Arc<crate::tasks::fleet_receive::FleetReceiver>>>,
 }
 
 /// 열린 통로 연결 하나의 자리(버리면 센 것을 돌려놓는다)
@@ -439,7 +441,13 @@ impl FleetTunnels {
             node,
             run_dir,
             open: Arc::default(),
+            receiver: Mutex::default(),
         }
+    }
+
+    /// 꺼진 채 옮기기 채널을 받는 것을 건다(나중에 건 것이 이긴다 — 실행기를 다시 띄움).
+    pub(crate) fn set_receiver(&self, receiver: Arc<crate::tasks::fleet_receive::FleetReceiver>) {
+        *self.receiver.lock().unwrap_or_else(|e| e.into_inner()) = Some(receiver);
     }
 
     /// 받는 소켓 자리 `{run_dir}/fleet-in/<vm>/<채널>.sock`
@@ -466,6 +474,31 @@ impl FleetTunnels {
                 open: self.open.clone(),
             }
         };
+        // 꺼진 채 옮기기 채널(계획 90-8)은 받는 소켓이 아니라 이 노드가 스스로 받는다(쓰기 `qemu-nbd`·파일).
+        if orbivisor_types::fleet_move::cold_channel(channel).is_some() {
+            let receiver = self
+                .receiver
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+                .ok_or_else(|| {
+                    TunnelRefusal::Unavailable(
+                        "this node cannot receive the disks of a stopped move".into(),
+                    )
+                })?;
+            let record = self
+                .cluster
+                .get::<VmSpec>(vm)
+                .map_err(|e| TunnelRefusal::Unavailable(e.to_string()))?
+                .ok_or_else(|| TunnelRefusal::Gone(format!("VM {vm}: there is no reservation")))?;
+            let dir = self.socket_path(vm, channel);
+            let dir = dir.parent().unwrap_or(&self.run_dir);
+            let (stream, held) = receiver.open(&record, channel, dir).await?;
+            return Ok(TunnelEnd {
+                stream,
+                slot: Box::new((slot, held)),
+            });
+        }
         let stream = UnixStream::connect(self.socket_path(vm, channel))
             .await
             .map_err(|e| {

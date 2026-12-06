@@ -562,6 +562,12 @@ pub trait Hypervisor: Send + Sync {
     /// `emulator` TPM 백엔드가 있을 때, Secure Boot는 MS 키를 등록한 펌웨어(firmware descriptor·설정)가 있을 때다.
     async fn firmware_caps(&self) -> FirmwareCaps;
 
+    /// 이 노드가 새 UEFI 변수 파일을 만드는 템플릿의 크기(`secure_boot`면 MS 키를 등록한 변수 원본). 다른 클러스터에서
+    /// 받은 변수 파일이 이 노드의 펌웨어에 맞는지 견준다(계획 90-8 — 크기가 다르면 pflash가 맞지 않는다). 모르면 `None`.
+    async fn uefi_vars_template_bytes(&self, _secure_boot: bool) -> Option<u64> {
+        None
+    }
+
     /// 이 노드 QEMU의 CPU 모델·플래그(계획 63 §6). QEMU를 VM과 같은 머신·가속기로 `-S`로 한 번 띄워 QMP로 묻고 끈다
     /// (보통 1초 안쪽, 30초 제한). 카탈로그와 호스트 CPU(KVM의 `full host`)를 돌려준다.
     async fn cpu_catalog(&self) -> Result<CpuProbe, DriverError>;

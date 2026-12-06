@@ -773,6 +773,10 @@ pub struct FakeStorage {
     contents: std::sync::Mutex<std::collections::HashMap<Uuid, Arc<std::sync::Mutex<Vec<u8>>>>>,
     /// `open_target`으로 연 수(볼륨마다)
     opened_targets: std::sync::Mutex<std::collections::HashMap<Uuid, usize>>,
+    /// `write_to_nbd`로 보낸 볼륨(차례대로 — 계획 90-8 꺼진 채 옮기기의 원본)
+    nbd_writes: std::sync::Mutex<Vec<Uuid>>,
+    /// 남은 횟수만큼 `write_to_nbd`가 반쯤 쓰고 실패한다.
+    failing_nbd_writes: std::sync::Mutex<usize>,
 }
 
 impl FakeStorage {
@@ -965,6 +969,26 @@ impl FakeStorage {
         let all = self.contents.lock().unwrap();
         let mut d = all.get(&id).expect("volume was written").lock().unwrap();
         d[offset..offset + data.len()].copy_from_slice(data);
+    }
+
+    /// 볼륨 `id`의 내용을 정한다(꺼진 채 옮기기의 원본 — `write_to_nbd`가 보낸다). 크기도 그 길이로.
+    pub fn seed(&self, id: Uuid, data: Vec<u8>) {
+        self.set_size(id, data.len() as u64);
+        self.files.lock().unwrap().insert(id);
+        self.contents
+            .lock()
+            .unwrap()
+            .insert(id, Arc::new(std::sync::Mutex::new(data)));
+    }
+
+    /// `write_to_nbd`로 보낸 볼륨(차례대로)
+    pub fn nbd_writes(&self) -> Vec<Uuid> {
+        self.nbd_writes.lock().unwrap().clone()
+    }
+
+    /// 다음 `n`번의 `write_to_nbd`가 앞 절반만 쓰고 실패한다.
+    pub fn fail_nbd_writes(&self, n: usize) {
+        *self.failing_nbd_writes.lock().unwrap() = n;
     }
 
     /// 볼륨 `id`를 `open_target`으로 연 수
@@ -1306,6 +1330,61 @@ impl Storage for FakeStorage {
             src.size_bytes,
             Box::new(stop),
         ))
+    }
+    /// 원본 볼륨의 메모리 내용(없으면 0)을 같은 프로세스 NBD 클라이언트로 `socket`에 쓴다(`qemu-img convert` 없이 —
+    /// 계획 90-8). `target_is_zero`면 0인 1 MiB 조각은 건너뛴다. 끝에 `FLUSH`.
+    async fn write_to_nbd(
+        &self,
+        _: &Path,
+        src: &VolumeSource,
+        socket: &Path,
+        export: &str,
+        target_is_zero: bool,
+    ) -> Result<(), DriverError> {
+        let id: Uuid = src
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| DriverError::InvalidSpec("not a fake volume".into()))?;
+        self.nbd_writes.lock().unwrap().push(id);
+        let mut data = self
+            .contents
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|d| d.lock().unwrap().clone())
+            .unwrap_or_default();
+        data.resize(src.size_bytes as usize, 0);
+        let failing = {
+            let mut left = self.failing_nbd_writes.lock().unwrap();
+            let f = *left > 0;
+            *left = left.saturating_sub(1);
+            f
+        };
+        let fail = |e: orbivisor_store::nbd::NbdError| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: e.to_string(),
+        };
+        let mut c = orbivisor_store::nbd::NbdClient::connect(socket, export, &[])
+            .await
+            .map_err(fail)?;
+        let end = if failing { data.len() / 2 } else { data.len() };
+        for (i, chunk) in data[..end].chunks(1 << 20).enumerate() {
+            if target_is_zero && chunk.iter().all(|b| *b == 0) {
+                continue;
+            }
+            c.write((i << 20) as u64, chunk).await.map_err(fail)?;
+        }
+        if failing {
+            return Err(DriverError::ToolFailed {
+                tool: "qemu-img",
+                stderr: "Connection reset by peer".into(),
+            });
+        }
+        c.flush().await.map_err(fail)?;
+        c.disconnect().await.map_err(fail)?;
+        Ok(())
     }
     /// `dest`에 [`FakeStorage::vmdk_bytes`]를 쓴다(`export_vmdk`로 적는다). 실패를 주입했으면 반쯤 쓰고 실패한다.
     async fn export_vmdk(&self, src: &VolumeSource, dest: &Path, _: u8) -> Result<(), DriverError> {
