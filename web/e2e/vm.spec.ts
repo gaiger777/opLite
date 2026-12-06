@@ -258,14 +258,18 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "Create VM", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
-  // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림에 이름·메모리(살피기 칸)·올린 볼륨 root(부품을 누르면 디스크 칸에 붙음)
+  // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림에 이름·메모리(CPU·메모리 고르기 창)·올린 볼륨 root("디스크 추가" 고르기 창)
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await page.getByLabel("Name", { exact: true }).fill("web");
   await page.getByRole("button", { name: "Edit CPU & memory" }).click();
-  await page.getByRole("textbox", { name: "Memory (MiB)" }).fill("256");
-  await page.getByRole("button", { name: "Close settings" }).click();
-  await page.getByRole("searchbox", { name: "Filter parts" }).fill("root");
-  await page.getByRole("button", { name: /^root\b/ }).click();
+  const compute = page.getByRole("dialog", { name: "CPU & memory" });
+  await compute.getByRole("textbox", { name: "Memory (MiB)" }).fill("256");
+  await compute.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(compute).toBeHidden();
+  await page.getByRole("button", { name: "Add a disk", exact: true }).click();
+  const diskPicker = page.getByRole("dialog", { name: "Add a disk" });
+  await diskPicker.getByRole("option", { name: /^root\b/ }).click();
+  await expect(diskPicker).toBeHidden();
   await expect(page.getByRole("button", { name: /^Disk 1 \(root\) / })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Start after creating" })).toBeChecked();
   await expect(
