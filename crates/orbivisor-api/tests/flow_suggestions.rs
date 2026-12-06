@@ -712,3 +712,365 @@ async fn next_event(ws: &mut Socket) -> Value {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------- 89-7
+
+/// `name` 보안 그룹(없으면 None)
+async fn group(client: &Client, name: &str) -> Option<Value> {
+    let (status, g) = client.get(&format!("/security-groups/{name}")).await;
+    (status == StatusCode::OK).then_some(g)
+}
+
+async fn nic_groups(client: &Client, vm: &str) -> Value {
+    let (status, v) = client.get(&format!("/vms/{vm}")).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    // 빈 목록은 빠진다
+    match &v["spec"]["nics"][0]["security_groups"] {
+        Value::Null => json!([]),
+        g => g.clone(),
+    }
+}
+
+async fn computed(env: &Env, admin: &Client, flows: &FakeFlows, name: &str) -> String {
+    let (a, _) = setup(env, admin).await;
+    fill(env, flows);
+    let (status, task) = admin
+        .post(
+            "/flow-suggestions",
+            json!({ "name": name, "scope": { "folder": a }, "group_by": "label:tier" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    admin.wait_task(&task).await;
+    assert_eq!(suggestion(admin, name).await["status"]["state"], "ready");
+    a
+}
+
+/// 돌려 보기(제안은 제 흐름을 막지 않음, 고른 묶음만) → 내보내기 → 적용(기록만, 14일 막힘 관측) → 닫힘 409 → 집행(되풀이 200).
+/// 손 고침 돌려 보기는 막힐 흐름을 그룹마다.
+#[tokio::test]
+async fn a_suggestion_is_simulated_applied_and_enforced() {
+    let flows = Arc::new(FakeFlows::default());
+    let env = env_with(&flows).await;
+    let admin = env.admin().await;
+    computed(&env, &admin, &flows, "shop").await;
+
+    let (status, sim) = admin
+        .post("/flow-suggestions/shop/simulate", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    assert_eq!(
+        (&sim["nics"], &sim["unobserved_nics"], &sim["flows"]),
+        (&json!(3), &json!(0), &json!(4)),
+        "{sim}"
+    );
+    assert_eq!(sim["connections"], 4610, "{sim}");
+    assert_eq!(
+        (&sim["would_block"], &sim["newly_allowed"]),
+        (&json!(0), &json!(0)),
+        "{sim}"
+    );
+    let (status, sim) = admin
+        .post(
+            "/flow-suggestions/shop/simulate",
+            json!({ "groups": ["web"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    assert_eq!(
+        (&sim["nics"], &sim["flows"]),
+        (&json!(2), &json!(3)),
+        "{sim}"
+    );
+    let (status, body) = admin
+        .post(
+            "/flow-suggestions/shop/simulate",
+            json!({ "groups": ["nope"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 손 고침: 빈 그룹을 web-1에 걸면 web-1의 흐름 둘(810 연결)이 막힘
+    let w1 = vm_of(&env, "web-1");
+    let (status, sim) = admin
+        .post(
+            "/security-groups/-simulate",
+            json!({
+                "groups": [{ "name": "sg-empty", "spec": { "rules": [] } }],
+                "nics": [{ "vm": w1, "nic": 0, "security_groups": ["sg-empty"] }],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    assert_eq!(
+        (&sim["nics"], &sim["would_block"]),
+        (&json!(1), &json!(2)),
+        "{sim}"
+    );
+    assert_eq!(sim["groups"][0]["group"], "sg-empty", "{sim}");
+    assert_eq!(sim["groups"][0]["would_block_connections"], 810, "{sim}");
+    assert_eq!(sim["groups"][0]["would_block"][0]["count"], 800, "{sim}");
+    let (status, body) = admin
+        .post(
+            "/security-groups/-simulate",
+            json!({ "nics": [{ "vm": w1, "nic": 0, "security_groups": ["nope"] }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 내보내기: 새 그룹 둘(기록만)과 NIC 셋
+    let (status, m) = admin.get("/flow-suggestions/shop/manifest").await;
+    assert_eq!(status, StatusCode::OK, "{m}");
+    let names: Vec<&str> = m["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["metadata"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["sg-db", "sg-web"], "{m}");
+    assert_eq!(m["documents"][0]["kind"], "SecurityGroup");
+    assert_eq!(m["documents"][0]["spec"]["mode"], "audit");
+    assert_eq!(m["nics"].as_array().unwrap().len(), 3, "{m}");
+    let (_, m) = admin
+        .get("/flow-suggestions/shop/manifest?mode=enforce")
+        .await;
+    assert!(m["documents"][0]["spec"].get("mode").is_none(), "{m}");
+
+    // 적용(기록만)
+    let (status, task) = admin.post("/flow-suggestions/shop/apply", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(task["spec"]["op"]["kind"], "flow-suggestion-apply");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let s = suggestion(&admin, "shop").await;
+    assert_eq!(s["status"]["state"], "applied", "{s}");
+    let applied = &s["status"]["applied"];
+    assert_eq!(applied["task"], task["id"]);
+    assert_eq!(applied["mode"], "audit");
+    assert_eq!(applied["groups"].as_array().unwrap().len(), 2, "{s}");
+    assert_eq!(applied["nics"].as_array().unwrap().len(), 3, "{s}");
+    let until = applied["monitor_until"].as_u64().unwrap();
+    assert!(until.abs_diff(now() + 14 * DAY) < 60, "{s}");
+    for g in ["sg-web", "sg-db"] {
+        let g = group(&admin, g).await.expect("group made");
+        assert_eq!(g["spec"]["mode"], "audit", "{g}");
+        assert!(!g["spec"]["rules"].as_array().unwrap().is_empty(), "{g}");
+    }
+    assert_eq!(nic_groups(&admin, "web-1").await, json!(["sg-web"]));
+    assert_eq!(nic_groups(&admin, "db-1").await, json!(["sg-db"]));
+    assert_eq!(nic_groups(&admin, "cli-1").await, json!([]));
+    let watch_id = applied["watch"].as_str().unwrap();
+    let (_, w) = admin.get(&format!("/flow-watches/{watch_id}")).await;
+    assert_eq!(
+        w["spec"]["log"],
+        json!({ "allowed": false, "denied": true }),
+        "{w}"
+    );
+    assert_eq!(
+        w["spec"]["scope"]["vms"].as_array().unwrap().len(),
+        3,
+        "{w}"
+    );
+    assert_eq!(w["spec"]["note"], "suggestion shop");
+    // 적용한 제안의 내보내기는 지금 그룹·NIC
+    let (_, m) = admin.get("/flow-suggestions/shop/manifest").await;
+    assert_eq!(m["documents"].as_array().unwrap().len(), 2, "{m}");
+    assert!(
+        m["nics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["vm_name"] == "web-2" && n["security_groups"] == json!(["sg-web"])),
+        "{m}"
+    );
+    // 닫힘: 다시 적용·돌려 보기·고치기 409
+    for (status, body) in [
+        admin.post("/flow-suggestions/shop/apply", json!({})).await,
+        admin
+            .post("/flow-suggestions/shop/simulate", json!({}))
+            .await,
+    ] {
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::CONFLICT, "suggestion_closed"),
+            "{body}"
+        );
+    }
+
+    // 집행(사람이) → 그룹이 enforce, 되풀이해도 200
+    for _ in 0..2 {
+        let (status, s) = admin
+            .post("/flow-suggestions/shop/enforce", json!({}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{s}");
+        assert_eq!(s["status"]["state"], "enforced", "{s}");
+        assert!(s["status"]["applied"]["enforced_at"].is_u64(), "{s}");
+    }
+    let g = group(&admin, "sg-web").await.unwrap();
+    assert!(g["spec"].get("mode").is_none(), "{g}");
+}
+
+/// 셋째 VM(이름 차례 web-2)이 그 사이 바뀌면(If-Match 412) 앞의 두 VM의 NIC를 되돌리고 만든 그룹을 지운다 — 제안은 ready로,
+/// 까닭과 함께. 다시 셈하면 다시 적용할 수 있다.
+#[tokio::test]
+async fn a_failed_apply_is_undone() {
+    let flows = Arc::new(FakeFlows::default());
+    let target: Arc<Mutex<Option<(Arc<orbivisor_cluster::Cluster>, Uuid)>>> = Arc::default();
+    let (source, hooked): (Arc<dyn SuggestSource>, _) = (flows.clone(), target.clone());
+    let env = Env::start_with_state(move |s| {
+        s.flow_source = Some(source);
+        s.flow_apply_hook = Some(Arc::new(move |vm: Uuid| {
+            let t = hooked.lock().unwrap().clone();
+            let f: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+                Box::pin(async move {
+                    if let Some((cluster, id)) = t
+                        && id == vm
+                    {
+                        let v = cluster.get::<VmSpec>(id).unwrap().unwrap();
+                        let mut labels = v.labels.clone();
+                        labels.insert("touched".into(), "yes".into());
+                        cluster
+                            .update_spec(id, Some(v.revision), labels, &v.spec)
+                            .await
+                            .unwrap();
+                    }
+                });
+            f
+        }));
+    })
+    .await;
+    let admin = env.admin().await;
+    computed(&env, &admin, &flows, "shop").await;
+    *target.lock().unwrap() = Some((env.cluster.clone(), vm_of(&env, "web-2")));
+
+    let (status, task) = admin
+        .post("/flow-suggestions/shop/apply", json!({ "monitor_days": 3 }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "failed", "{done}");
+    let error = done["status"]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("revision_mismatch"), "{done}");
+    assert!(error.contains("was undone"), "{done}");
+    for vm in ["db-1", "web-1", "web-2"] {
+        assert_eq!(nic_groups(&admin, vm).await, json!([]), "{vm}");
+    }
+    assert!(group(&admin, "sg-web").await.is_none());
+    assert!(group(&admin, "sg-db").await.is_none());
+    let s = suggestion(&admin, "shop").await;
+    // web-2의 레이블이 바뀌어 지문이 달라졌으므로 stale(까닭은 남음)
+    assert_eq!(s["status"]["state"], "stale", "{s}");
+    assert!(
+        s["status"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("revision_mismatch"),
+        "{s}"
+    );
+    assert!(s["status"].get("applied").is_none(), "{s}");
+    // stale이면 적용 409, 다시 셈하면 적용된다
+    *target.lock().unwrap() = None;
+    let (status, body) = admin.post("/flow-suggestions/shop/apply", json!({})).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "suggestion_stale"),
+        "{body}"
+    );
+    let (_, task) = admin
+        .patch("/flow-suggestions/shop", json!({ "recompute": true }), None)
+        .await;
+    admin.wait_task(&task).await;
+    let (status, task) = admin
+        .post(
+            "/flow-suggestions/shop/apply",
+            json!({ "mode": "enforce", "monitor_days": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    let s = suggestion(&admin, "shop").await;
+    assert_eq!(s["status"]["state"], "enforced", "{s}");
+    assert!(s["status"]["applied"].get("watch").is_none(), "{s}");
+    assert!(
+        group(&admin, "sg-web").await.unwrap()["spec"]
+            .get("mode")
+            .is_none()
+    );
+}
+
+/// 권한: 폴더 a operator(`network.flows`·`vm.config`는 있고 루트 `network.config`는 없음)는 돌려 보기는 되고 적용 403,
+/// viewer는 손 고침 돌려 보기 403. 섞인 판이면 돌려 보기·적용·집행 409.
+#[tokio::test]
+async fn apply_needs_group_and_vm_rights() {
+    let flows = Arc::new(FakeFlows::default());
+    let env = env_with(&flows).await;
+    let admin = env.admin().await;
+    let a = computed(&env, &admin, &flows, "shop").await;
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    let (status, grant) = admin
+        .post(
+            "/grants",
+            json!({
+                "principal": { "type": "user", "id": user["id"] },
+                "role": { "type": "builtin", "role": "operator" },
+                "target": { "type": "folder", "id": a },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{grant}");
+    let alice = env.login("alice", "password-1").await;
+    let (status, sim) = alice
+        .post("/flow-suggestions/shop/simulate", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sim}");
+    let (status, body) = alice.post("/flow-suggestions/shop/apply", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(suggestion(&admin, "shop").await["status"]["state"], "ready");
+    let (status, body) = admin
+        .post(
+            "/flow-suggestions/shop/apply",
+            json!({ "monitor_days": 31 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = admin
+        .post("/flow-suggestions/shop/enforce", json!({}))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "suggestion_not_applied"),
+        "{body}"
+    );
+    let viewer = env.user("viewer", "viewer").await;
+    let (status, body) = viewer.post("/security-groups/-simulate", json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features.retain(|f| f != FLOW_SUGGESTIONS);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    for path in ["simulate", "apply", "enforce"] {
+        let (s, b) = admin
+            .post(&format!("/flow-suggestions/shop/{path}"), json!({}))
+            .await;
+        assert_eq!(
+            (s, code(&b)),
+            (StatusCode::CONFLICT, "cluster_upgrading"),
+            "{path} {b}"
+        );
+    }
+}
