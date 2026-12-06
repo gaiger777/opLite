@@ -390,6 +390,43 @@ pub fn pool_kind_supports_snapshots(backend: &PoolBackend, format: ImageFormat) 
     }
 }
 
+/// 이 백엔드의 볼륨이 담을 수 있는 형식(계획 91 §6.2 — "이 풀은 어떤 형식을 담나"의 한 곳). 첫 값이 형식을 적지 않았을
+/// 때의 기본이다([`default_pool_format`]). 파일 풀(dir, nfs)은 qcow2·raw, LVM-thin·ZFS·RBD는 raw만, 공유 LVM은
+/// `lvm_shared_qcow2`(모든 노드가 [`crate::node::LVM_SHARED_QCOW2`]를 앎)면 LV 위 qcow2·raw, 아니면 raw만이다.
+pub fn pool_formats(backend: &PoolBackend, lvm_shared_qcow2: bool) -> &'static [ImageFormat] {
+    const FILE: &[ImageFormat] = &[ImageFormat::Qcow2, ImageFormat::Raw];
+    const RAW: &[ImageFormat] = &[ImageFormat::Raw];
+    match backend {
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => FILE,
+        PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => RAW,
+        PoolBackend::LvmShared { .. } if lvm_shared_qcow2 => FILE,
+        PoolBackend::LvmShared { .. } => RAW,
+    }
+}
+
+/// 형식을 적지 않은 새 볼륨의 형식: [`pool_formats`]의 첫 값(파일 풀·공유 LVM(기능 있음)은 qcow2, 그 밖은 raw)
+pub fn default_pool_format(backend: &PoolBackend, lvm_shared_qcow2: bool) -> ImageFormat {
+    pool_formats(backend, lvm_shared_qcow2)[0]
+}
+
+/// 볼륨이 파일이 아니라 저장소가 만든 블록 장치·이미지인 풀(LVM-thin, ZFS, RBD, 공유 LVM)인지. 형식과는 따로다(공유 LVM은
+/// 블록 장치 위 qcow2도 담는다). QEMU가 블록 장치를 스스로 늘리지 못하므로 실행 중 크기 늘리기는 저장소로 먼저 늘린다.
+pub fn pool_is_block(backend: &PoolBackend) -> bool {
+    !matches!(backend, PoolBackend::Dir { .. } | PoolBackend::Nfs { .. })
+}
+
+/// 노드 `node`가 이 풀의 `format` 볼륨을 열 수 있는지(빌드가 앎): 공유 LVM qcow2 볼륨은
+/// [`crate::node::LVM_SHARED_QCOW2`]를 알리는 노드만 연다(옛 노드는 raw만 받아 VM을 켜지 못한다). 그 밖은 늘 참.
+pub fn pool_format_known_on(backend: &PoolBackend, format: ImageFormat, node: &Node) -> bool {
+    !matches!(backend, PoolBackend::LvmShared { .. })
+        || format == ImageFormat::Raw
+        || node
+            .status
+            .features
+            .iter()
+            .any(|f| f == crate::node::LVM_SHARED_QCOW2)
+}
+
 /// 풀의 노드 목록이 이 노드를 허용하는지(`nodes`가 비었거나 포함)
 pub fn pool_listed_on(pool: &StoragePool, node: Uuid) -> bool {
     pool.spec.nodes.is_empty() || pool.spec.nodes.contains(&node)
@@ -1465,6 +1502,56 @@ mod tests {
                 "{backend:?}"
             );
         }
+    }
+
+    /// 계획 91-2: 풀이 담는 형식과 기본 형식은 한 표다. 공유 LVM만 기능(모든 노드가 앎)에 따라 qcow2를 더한다.
+    #[test]
+    fn pool_formats_and_default_format() {
+        use ImageFormat::{Qcow2, Raw};
+        let dir = PoolBackend::Dir {
+            path: "/srv/p".into(),
+        };
+        let shared = lvm_shared("vg0", None).backend;
+        for (backend, with, without, block) in [
+            (&dir, &[Qcow2, Raw][..], &[Qcow2, Raw][..], false),
+            (
+                &nfs("nas", "/srv/vm", None).backend,
+                &[Qcow2, Raw],
+                &[Qcow2, Raw],
+                false,
+            ),
+            (&lvm("vg0", "tp").backend, &[Raw], &[Raw], true),
+            (&zfs("tank/opl").backend, &[Raw], &[Raw], true),
+            (&rbd("rbd").backend, &[Raw], &[Raw], true),
+            (&shared, &[Qcow2, Raw], &[Raw], true),
+        ] {
+            assert_eq!(pool_formats(backend, true), with, "{backend:?}");
+            assert_eq!(pool_formats(backend, false), without, "{backend:?}");
+            assert_eq!(default_pool_format(backend, true), with[0], "{backend:?}");
+            assert_eq!(
+                default_pool_format(backend, false),
+                without[0],
+                "{backend:?}"
+            );
+            assert_eq!(pool_is_block(backend), block, "{backend:?}");
+        }
+        // 공유 LVM qcow2 볼륨은 기능을 알리는 노드만 연다. raw와 다른 풀은 늘 연다.
+        let mut node: Node = Resource::new(
+            "n1",
+            crate::node::NodeSpec {
+                address: "10.0.0.1:8007".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+                sdn: None,
+                host_resources: None,
+            },
+        );
+        assert!(!pool_format_known_on(&shared, Qcow2, &node));
+        assert!(pool_format_known_on(&shared, Raw, &node));
+        assert!(pool_format_known_on(&dir, Qcow2, &node));
+        node.status.features = vec![crate::node::LVM_SHARED_QCOW2.into()];
+        assert!(pool_format_known_on(&shared, Qcow2, &node));
     }
 
     fn zfs(dataset: &str) -> StoragePoolSpec {

@@ -28292,7 +28292,10 @@ export interface components {
             checksum_url?: string;
             /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
             content?: components["schemas"]["VolumeContent"];
-            /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 블록 풀은 raw, 그 밖은 qcow2. ISO는 늘 raw) */
+            /**
+             * @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw.
+             *     ISO는 늘 raw)
+             */
             format?: components["schemas"]["ImageFormat"];
             name: string;
             pool: string;
@@ -43266,7 +43269,7 @@ export interface operations {
             query: {
                 name: string;
                 pool: string;
-                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2) */
+                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw) */
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
@@ -43305,7 +43308,7 @@ export interface operations {
             query: {
                 name: string;
                 pool: string;
-                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2) */
+                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw) */
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk) */

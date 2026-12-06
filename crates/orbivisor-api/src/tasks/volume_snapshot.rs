@@ -7,12 +7,10 @@ use orbivisor_cluster::ClusterError;
 use orbivisor_driver::DriverError;
 use orbivisor_types::storage::{
     StoragePool, Volume, VolumeSnapshot, VolumeSnapshotSpec, VolumeSnapshotState,
-    VolumeSnapshotStatus, volume_snapshot_tag,
+    VolumeSnapshotStatus, pool_is_block, volume_snapshot_tag,
 };
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use uuid::Uuid;
-
-use crate::volumes::block_pool_kind;
 
 use super::snapshot::{check_local, check_settled, now_secs};
 use super::{Ctx, mark_ready, volume_and_pool};
@@ -38,7 +36,7 @@ fn running_user(
         return Ok(None);
     };
     check_settled(&vm)?;
-    if vm.status.phase != VmPhase::Running || block_pool_kind(pool).is_some() {
+    if vm.status.phase != VmPhase::Running || pool_is_block(&pool.spec.backend) {
         return Ok(None);
     }
     if vm.status.node != Some(ctx.config.node) {

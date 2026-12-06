@@ -46,6 +46,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
+            discard: false,
         }],
         nics: vec![RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),

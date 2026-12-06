@@ -3809,6 +3809,7 @@ mod tests {
             format,
             bus: DiskBus::VirtioBlk,
             boot_order: None,
+            discard: false,
         };
         VmRuntimeSpec {
             disks: vec![disk(ImageFormat::Qcow2), disk(ImageFormat::Raw)],
@@ -4650,6 +4651,7 @@ mod tests {
             format,
             bus: DiskBus::VirtioBlk,
             boot_order: None,
+            discard: false,
         }
     }
 
