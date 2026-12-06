@@ -153,3 +153,34 @@ it("returns focus to the ⋯ button when what a menu item opened closes (useOpen
     expect(screen.getByRole("button", { name: "Actions for lan" })).toHaveFocus(),
   );
 });
+
+it("offers create similar first in the ⋯ menu only when the flow turns it on", async () => {
+  const user = userEvent.setup();
+  const similar = vi.fn();
+  const { rerender } = render(<RowActions name="lan" items={[action("perms", "Permissions")]} />);
+  await user.click(screen.getByRole("button", { name: "Actions for lan" }));
+  expect(
+    within(await screen.findByRole("menu"))
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent),
+  ).toEqual(["Permissions"]);
+  await user.keyboard("{Escape}");
+  rerender(<RowActions name="lan" items={[action("perms", "Permissions")]} similar={similar} />);
+  const more = screen.getByRole("button", { name: "Actions for lan" });
+  await user.click(more);
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((i) => i.textContent),
+  ).toEqual(["Create similar…", "Permissions"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Create similar…" }));
+  expect(similar).toHaveBeenCalledWith(more);
+});
+
+it("shows the ⋯ menu for create similar alone", async () => {
+  const user = userEvent.setup();
+  render(<RowActions name="lan" similar={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Actions for lan" }));
+  expect(await screen.findByRole("menuitem", { name: "Create similar…" })).toBeInTheDocument();
+});

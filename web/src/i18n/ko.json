@@ -7075,7 +7075,8 @@
     "more": "더 보기"
   },
   "rowActions": {
-    "named": "{{name}} {{action}}"
+    "named": "{{name}} {{action}}",
+    "similar": "비슷하게 만들기…"
   },
   "filePicker": {
     "drop": "파일을 여기에 끌어다 놓거나",

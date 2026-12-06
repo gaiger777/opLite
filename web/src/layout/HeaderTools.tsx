@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
@@ -40,8 +40,11 @@ export function SearchButton({ onOpen }: { onOpen(): void }) {
   );
 }
 
+const Launcher = lazy(() => import("@/composer/load").then((m) => m.loadLauncher()));
+
 /**
- * "+"(만들기) 메뉴. 쓰기 권한이 있는 것만 보이고, 하나도 없으면(viewer) 단추가 없다. `c` 단축키가 연다(`open`).
+ * "+"(만들기) 단추. 누르거나 `c`(`open`)를 누르면 만들기 판(`composer/Launcher` — 처음 열 때 받는 늦은 조각)이 열린다. 첫 화면
+ * 묶음에는 단추와 `import()`만 든다(`composer/bundle.test.ts`). 만들 수 있는 것이 하나도 없으면(viewer) 단추가 없다.
  */
 export function CreateMenu({
   open,
@@ -52,33 +55,37 @@ export function CreateMenu({
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
-  const navigate = useNavigate();
-  const items = createItems(perms);
-  if (items.length === 0) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [wanted, setWanted] = useState(false);
+  if (open && !wanted) {
+    setWanted(true);
+  }
+  if (createItems(perms).length === 0) {
     return null;
   }
   const Icon = ACTION_ICONS.create;
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        {/* 중립 아이콘 단추(계획 85 진단 C8): 브랜드 파랑은 화면의 주 동작 하나에만 쓴다 */}
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label={t("create.menu")}
-          title={t("common.create")}
-        >
-          <Icon />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {items.map((item) => (
-          <DropdownMenuItem key={item.id} onSelect={() => void navigate(item.to)}>
-            {t(`create.${item.id}`)}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      {/* 중립 아이콘 단추(계획 85 진단 C8): 브랜드 파랑은 화면의 주 동작 하나에만 쓴다 */}
+      <Button
+        ref={anchor}
+        variant="outline"
+        size="icon"
+        aria-label={t("create.menu")}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-keyshortcuts="C"
+        title={t("common.create")}
+        onClick={() => onOpenChange(!open)}
+      >
+        <Icon />
+      </Button>
+      {wanted && (
+        <Suspense fallback={null}>
+          <Launcher open={open} onOpenChange={onOpenChange} anchor={anchor} />
+        </Suspense>
+      )}
+    </>
   );
 }
 

@@ -7075,7 +7075,8 @@
     "more": "More"
   },
   "rowActions": {
-    "named": "{{action}} {{name}}"
+    "named": "{{action}} {{name}}",
+    "similar": "Create similar…"
   },
   "filePicker": {
     "drop": "Drop a file here, or",

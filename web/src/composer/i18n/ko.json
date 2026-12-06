@@ -1,0 +1,77 @@
+{
+  "composer": {
+    "launcher": {
+      "title": "만들기",
+      "search": "만들 것",
+      "placeholder": "무엇을 만들까요?",
+      "results": "만들 수 있는 것",
+      "empty": "“{{query}}”에 맞는 만들기가 없습니다.",
+      "recent": "최근에 만든 것",
+      "similar": "{{name}}와 비슷하게",
+      "describe": "도우미에게 말로 설명하기…",
+      "assistant": "도우미",
+      "hint": {
+        "select": "고르기",
+        "open": "열기",
+        "close": "닫기"
+      }
+    },
+    "group": {
+      "compute": "가상 머신·이미지",
+      "storage": "스토리지",
+      "network": "네트워크",
+      "protection": "보호·배치",
+      "monitoring": "경보·흐름",
+      "access": "접근·연결"
+    },
+    "kind": {
+      "vm": "가상 머신",
+      "import": "VM 가져오기",
+      "vmware-source": "VMware 연결",
+      "image": "카탈로그 이미지",
+      "pool": "스토리지 풀",
+      "volume": "볼륨",
+      "iso": "ISO 이미지",
+      "backup-store": "백업 저장소",
+      "network": "네트워크",
+      "router": "라우터",
+      "floating-ip": "유동 IP",
+      "load-balancer": "부하 분산기",
+      "security-group": "보안 그룹",
+      "backup-job": "백업 일정",
+      "ha-group": "HA 그룹",
+      "ha-check": "HA 검사",
+      "placement-rule": "배치 규칙",
+      "dr-plan": "복구 계획",
+      "alert-rule": "경보 규칙",
+      "notification-target": "알림 대상",
+      "flow-watch": "흐름 관측",
+      "user": "사용자",
+      "api-token": "API 토큰",
+      "group": "그룹",
+      "role": "역할",
+      "realm": "로그인 영역",
+      "certificate": "인증서",
+      "remote": "원격 클러스터"
+    },
+    "quick": {
+      "create": "만들기",
+      "close": "닫기",
+      "more": "자세히…",
+      "auto": "자동",
+      "autoList": "자동으로 채운 값",
+      "chip": "{{label}}: {{value}}",
+      "chipAuto": "{{label}}: {{value}} (자동: {{why}})",
+      "created": "만들었습니다."
+    },
+    "why": {
+      "onlyOne": "쓸 수 있는 것이 하나뿐",
+      "roomiestPool": "여유 공간이 가장 큰 풀",
+      "roomiestNode": "메모리 여유가 가장 큰 노드",
+      "nextFreeCidr": "{{block}} 안의 다음 빈 범위",
+      "quietNight": "다른 일정과 30분 넘게 떨어진 밤 시각",
+      "quietDay": "밤이 꽉 차 다른 일정과 30분 넘게 떨어진 시각",
+      "quietBusy": "모든 시각이 다른 일정과 가까움"
+    }
+  }
+}
