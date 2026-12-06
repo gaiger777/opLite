@@ -6,6 +6,7 @@ import type { RecoveryPlanSpec } from "@/dr/api";
 import { forgetPlanEdits } from "@/dr/edits";
 import { NewPlanPage, PlanPage } from "@/dr/PlanPage";
 import { expectNoAxeViolations } from "@/test/axe";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { DR_NODE, plan, PLAN_ID, report, run, RUN_ID } from "@/test/dr";
 import { backup, backupJob, pool, providerNetwork, remote, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -323,100 +324,188 @@ it("shows viewers the plan without actions or save", async () => {
   expect(screen.queryByRole("button", { name: "Move web up" })).not.toBeInTheDocument();
 });
 
-it("creates a plan from the editor", async () => {
-  const user = userEvent.setup();
-  setup();
-  const sent: { name: string; spec: RecoveryPlanSpec }[] = [];
+/** 새 계획 작성기(만들기 개편 CX-11): 있는 계획 목록과 보낸 본문 */
+function acceptPlans(existing = [plan()]) {
+  const sent: string[] = [];
   server.use(
+    http.get(apiUrl("/dr-plans"), () => HttpResponse.json({ revision: 1, items: existing })),
     http.post(apiUrl("/dr-plans"), async ({ request }) => {
-      const body = (await request.json()) as { name: string; spec: RecoveryPlanSpec };
-      sent.push(body);
+      const text = await request.text();
+      sent.push(text);
+      const body = JSON.parse(text) as { name: string; spec: RecoveryPlanSpec };
       return HttpResponse.json(plan(body.name, { spec: body.spec }), { status: 201 });
     }),
   );
+  return sent;
+}
+
+it("creates a plan in the composer with the same request body", async () => {
+  const user = userEvent.setup();
+  setup();
+  const sent = acceptPlans();
   const { router, container } = renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
-  // 계획 85-6: 단계 화면 — 기본 → VM·차례 → 네트워크 맞추기 → 확인, 오른쪽 요약
-  const steps = await screen.findByRole("list", { name: "Steps" });
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
-  await user.click(screen.getByRole("button", { name: "Next: VMs and order" }));
-  expect(await screen.findByText("Fix the marked fields.")).toBeInTheDocument();
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
-  expect(sent).toHaveLength(0);
-  await user.type(screen.getByLabelText("Name"), "app");
-  await user.selectOptions(screen.getByLabelText("Source cluster"), "prod");
-  await user.selectOptions(screen.getByLabelText("Restore pool"), "fast");
-  await user.click(screen.getByRole("button", { name: "Next: VMs and order" }));
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent(
-    "VMs and order",
-  );
-  // 빈 그룹은 넘어가지 않는다
-  await user.click(screen.getByRole("button", { name: "Next: Network mapping" }));
-  expect(await screen.findByText("Fix the marked fields.")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Add VMs" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(await within(dialog).findByLabelText(/app1/));
-  await user.click(within(dialog).getByRole("button", { name: "Add 1 VM" }));
-  await user.click(screen.getByRole("button", { name: "Next: Network mapping" }));
-  await user.click(screen.getByRole("button", { name: "Next: Confirm" }));
-  const summary = screen.getByRole("complementary", { name: "New plan" });
-  expect(summary).toHaveTextContent("app");
-  expect(summary).toHaveTextContent("Groups: 1 · VMs: 1");
-  expect(screen.getByText("Group 1: group-1")).toBeVisible();
+  // 기본값: 원천은 하나뿐인 원격, 이름은 원천에서, 풀은 여유 가장 큰 것(같으면 이름 순) — "자동" 칩
+  const source = await screen.findByRole("button", { name: "Source cluster: prod" });
+  expect(source.closest("[role=group]")).toHaveTextContent("Auto");
+  expect(screen.getByRole("button", { name: "Name: prod-dr" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Restore pool: fast" })).toBeInTheDocument();
+  expect(screen.getByText(/Recover 0 VMs of prod in 1 groups into pool fast/)).toBeInTheDocument();
   await expectNoAxeViolations(container, { disable: ["region"] });
-  await user.click(screen.getByRole("button", { name: "Create" }));
+  // 빈 그룹이면 만들기가 그 그룹 창을 연다
+  await create(user);
+  const group = await screen.findByRole("dialog", { name: "Group 1" });
+  expect(within(group).getByText("Add at least one VM.")).toBeInTheDocument();
+  expect(sent).toHaveLength(0);
+  // 창 안에서 VM을 더한다(원천 VM·이 클러스터의 사본)
+  await choose(user, group, "app1");
+  await user.click(within(group).getByRole("button", { name: "Add 1 VM" }));
+  expect(within(group).getByText("app1")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  expect(
+    screen.getByRole("button", { name: "Group 1: group-1 · VM running · app1" }),
+  ).toBeInTheDocument();
+  const pool = await openPanel(user, "Restore pool");
+  await choose(user, pool, "local");
+  await create(user);
   await waitFor(() => expect(sent).toHaveLength(1));
-  expect(sent[0]).toMatchObject({
-    name: "app",
+  expect(sent[0]).toBe(
+    JSON.stringify({
+      name: "prod-dr",
+      spec: {
+        source: "prod",
+        pool: "local",
+        rpo_target_secs: 86_400,
+        on_timeout: "continue",
+        groups: [
+          {
+            name: "group-1",
+            wait: "running",
+            timeout_secs: 600,
+            delay_secs: 0,
+            vms: [{ vm: "app1" }],
+          },
+        ],
+      },
+    }),
+  );
+  await waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans/prod-dr"));
+});
+
+it("orders groups in the order window and sends the maps and RPO", async () => {
+  const user = userEvent.setup();
+  setup();
+  const sent = acceptPlans();
+  renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
+  // 그룹 둘(더하기 칸), 차례 창에서 바꾸기
+  await user.click(await screen.findByRole("button", { name: /^Add group/ }));
+  const add = await screen.findByRole("dialog", { name: "Add group" });
+  expect(within(add).getByLabelText("Group name")).toHaveValue("group-2");
+  await fillIn(user, "Group name", "db", add);
+  await user.click(within(add).getByRole("button", { name: "Add group" }));
+  for (const [n, vm] of [
+    ["1", "app1"],
+    ["2", "db9"],
+  ] as const) {
+    const g = await openPanel(user, `Group ${n}`);
+    await choose(user, g, vm);
+    await user.click(within(g).getByRole("button", { name: "Add 1 VM" }));
+    await user.keyboard("{Escape}");
+  }
+  const order = await openPanel(user, "Boot order");
+  await user.click(within(order).getByRole("button", { name: "Move db up" }));
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Boot order: db › group-1" })).toBeInTheDocument();
+  const rpo = await openPanel(user, "RPO and failures");
+  await user.click(within(rpo).getByRole("button", { name: "4 h" }));
+  await user.selectOptions(within(rpo).getByLabelText("When a VM fails or times out"), "stop");
+  await user.click(within(rpo).getByRole("button", { name: "Apply" }));
+  const nets = await openPanel(user, "Network map");
+  await user.click(within(nets).getByRole("button", { name: "Add" }));
+  await user.type(within(nets).getByLabelText("Source name 1"), "lan");
+  await user.type(within(nets).getByLabelText("Name here 1"), "dr-lan");
+  await user.keyboard("{Escape}");
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(JSON.parse(sent[0]!)).toEqual({
+    name: "prod-dr",
     spec: {
       source: "prod",
       pool: "fast",
-      rpo_target_secs: 86_400,
-      groups: [{ name: "group-1", wait: "running", timeout_secs: 600, vms: [{ vm: "app1" }] }],
+      rpo_target_secs: 14_400,
+      on_timeout: "stop",
+      networks: { lan: "dr-lan" },
+      groups: [
+        { name: "db", wait: "running", timeout_secs: 600, delay_secs: 0, vms: [{ vm: "db9" }] },
+        {
+          name: "group-1",
+          wait: "running",
+          timeout_secs: 600,
+          delay_secs: 0,
+          vms: [{ vm: "app1" }],
+        },
+      ],
     },
   });
-  await waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans/app"));
 });
 
-// 85-6 리뷰 1: VM 고르기 대화상자(포털)의 제출이 단계 폼을 제출하지 않는다, 단계는 주소에, 고친 초안을 두고 떠나면 묻는다
-it("keeps the step when VMs are added and moves between steps with the history", async () => {
+it("turns an old step address into the open panel and keeps the draft on reload", async () => {
   const user = userEvent.setup();
   setup();
-  const { router } = renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
-  await user.type(await screen.findByLabelText("Name"), "app");
-  await user.selectOptions(screen.getByLabelText("Source cluster"), "prod");
-  await user.selectOptions(screen.getByLabelText("Restore pool"), "fast");
-  await user.click(screen.getByRole("button", { name: "Next: VMs and order" }));
-  expect(router.state.location.search).toBe("?step=groups");
-  // 단계가 바뀌면 포커스는 단계 제목으로
-  expect(screen.getByRole("heading", { name: "Step 2 of 4: VMs and order" })).toHaveFocus();
-  await user.click(screen.getByRole("button", { name: "Add VMs" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(await within(dialog).findByLabelText(/app1/));
-  await user.click(within(dialog).getByRole("button", { name: "Add 1 VM" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(screen.queryByText("Fix the marked fields.")).not.toBeInTheDocument();
-  expect(router.state.location.search).toBe("?step=groups");
-  const steps = screen.getByRole("list", { name: "Steps" });
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent(
-    "VMs and order",
-  );
-  // 뒤로 가기는 앞 단계로(초안은 남는다)
-  await act(() => router.navigate(-1));
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
-  expect(screen.getByLabelText("Name")).toHaveValue("app");
-  // 고친 초안을 두고 취소하면 묻는다
-  await user.click(screen.getByRole("link", { name: "Cancel" }));
+  acceptPlans();
+  const first = renderPage(<NewPlanPage />, {
+    path: "/dr-plans/-new",
+    url: "/dr-plans/-new?step=groups",
+  });
+  // `?step=groups` → 그룹 1 창이 열린 채(주소는 지움)
+  const group = await screen.findByRole("dialog", { name: "Group 1" });
+  await waitFor(() => expect(first.router.state.location.search).toBe(""));
+  await user.keyboard("{Escape}");
+  const name = await openPanel(user, "Name");
+  await fillIn(user, "Name", "app", name);
+  await user.click(within(name).getByRole("button", { name: "Apply" }));
+  expect(group).not.toBeInTheDocument();
+  first.unmount();
+  // 새로 고침: 이 탭의 초안이 남는다
+  const again = renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
+  expect(await screen.findByRole("button", { name: "Name: app" })).toBeInTheDocument();
+  // 고친 초안을 두고 떠나면 묻고, 버리면 초안도 지운다
+  await act(() => again.router.navigate("/dr-plans"));
   const ask = await screen.findByRole("alertdialog", { name: "Discard what you entered?" });
-  expect(router.state.location.pathname).toBe("/dr-plans/-new");
   await user.click(within(ask).getByRole("button", { name: "Discard" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans"));
+  await waitFor(() => expect(again.router.state.location.pathname).toBe("/dr-plans"));
+  again.unmount();
+  renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
+  expect(await screen.findByRole("button", { name: "Name: prod-dr" })).toBeInTheDocument();
 });
 
-it("opens a later step from the address only when the earlier steps are filled", async () => {
+it("makes a similar plan without the VMs, which belong to one plan only", async () => {
   setup();
-  renderPage(<NewPlanPage />, { path: "/dr-plans/-new", url: "/dr-plans/-new?step=confirm" });
-  const steps = await screen.findByRole("list", { name: "Steps" });
-  expect(within(steps).getByRole("listitem", { current: "step" })).toHaveTextContent("Basics");
+  acceptPlans();
+  renderPage(<NewPlanPage />, { path: "/dr-plans/-new", url: "/dr-plans/-new?from=web-tier" });
+  expect(await screen.findByRole("button", { name: "Name: web-tier-2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Restore pool: local" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Boot order: db › web" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Group 1: Choose/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Network map: lan → dr-lan" })).toBeInTheDocument();
+});
+
+it("blocks creating while some nodes lack DR plans", async () => {
+  const user = userEvent.setup();
+  setup();
+  const sent = acceptPlans();
+  mockLists({
+    node: [
+      DR_NODE,
+      { ...DR_NODE, id: "n2", name: "node-b", status: { ...DR_NODE.status, features: [] } },
+    ],
+  });
+  renderPage(<NewPlanPage />, { path: "/dr-plans/-new" });
+  await screen.findByRole("button", { name: /^Source cluster/ });
+  await create(user);
+  expect(
+    await screen.findAllByText("Some nodes do not support DR plans yet (node-b)."),
+  ).not.toHaveLength(0);
+  expect(sent).toHaveLength(0);
 });
 
 it("links the other plan that already holds a VM", async () => {

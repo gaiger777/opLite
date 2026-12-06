@@ -162,6 +162,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     to: "/dr-plans/-new",
     gate: { write: "recovery-plan" },
     terms: "disaster recovery dr plan",
+    similar: true,
   },
   {
     id: "alert-rule",
