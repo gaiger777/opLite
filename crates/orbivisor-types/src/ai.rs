@@ -643,6 +643,9 @@ pub enum AiProposalKind {
     HistoryRestore,
     VmAction,
     NodeDrain,
+    /// 만들기 초안(만들기 개편 CX-12): 서버는 만들기 요청 꼴로 검사(미리 보기가 있는 것은 미리 보기)만 한다. 승인·실행은
+    /// 없다 — 사람이 웹 작성기에서 열어 고치고 만든다.
+    CreateDraft,
 }
 
 /// 제안 상태
@@ -721,6 +724,11 @@ pub struct AiProposalView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub action: Option<String>,
+    /// `create_draft`의 만들 종류(웹 만들기 판의 id — `network`·`load-balancer`·`ha-group`·`ha-check`·`backup-job`·
+    /// `alert-rule`·`placement-rule`). `request.body`가 그 만들기 요청이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub resource: Option<String>,
     /// 서버가 계산한 미리 보기(dry run 응답 그대로): `apply`·`history_restore`는 계획(`PlanView` — 경보 규칙·HA 검사
     /// 문서가 있으면 `extra`에 지금 울릴 대상), `vm_action`은 `VmActionPreview`나 `VmMigratePreview`, `node_drain`은
     /// 시뮬레이션(`SimulateResponse`). 검사에서 걸렸으면 `{"error": {"code", "message"}}`(`blocked`).
@@ -1260,6 +1268,7 @@ mod tests {
             },
             target: "web".into(),
             action: Some("stop".into()),
+            resource: None,
             preview: json!({ "checks": [] }),
             blocked: false,
             preview_hash: "abc".into(),

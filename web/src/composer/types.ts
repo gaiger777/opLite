@@ -106,4 +106,9 @@ export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   presets?: Preset<V, W>[];
   /** 보내기 전 한 번 더 묻기(되돌릴 수 없는 값 — 백업 잠금). 거짓이면 보내지 않는다. */
   confirm?(v: V, ctx: CreateCtx<W>): Promise<boolean>;
+  /**
+   * 도우미 만들기 초안(설계 §9 — CX-12): 서버가 그 리소스의 만들기 요청 꼴(`POST` 본문)로 검사한 몸을 값으로(`v`는 기본값).
+   * 있는 흐름만 `?create=1&draft=<id>`의 도우미 초안을 받고, 바뀐 패널에 "도우미가 채움" 칩이 붙는다.
+   */
+  fromRequest?(body: unknown, v: V, ctx: CreateCtx<W>): V;
 }

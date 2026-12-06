@@ -252,6 +252,17 @@ export function allowedEntries(
   );
 }
 
+/** 도우미 초안을 여는 주소: 그 흐름 `?create=1&draft=<id>`(초안을 두지 못했으면 초안 없이 — CX-12) */
+export function draftHref(entry: CatalogEntry, draft: string | null): string {
+  const [path, query = ""] = entry.to.split("?");
+  const params = new URLSearchParams(query);
+  params.set("create", "1");
+  if (draft) {
+    params.set("draft", draft);
+  }
+  return `${path}?${params}`;
+}
+
 /** "비슷하게 만들기" 주소: 그 흐름 `?create=1&from=<키>`. 흐름이 받지 않으면 null. */
 export function similarHref(entry: CatalogEntry, key: string): string | null {
   if (!entry.similar) {

@@ -531,6 +531,7 @@ pub const FEATURES: &[&str] = &[
     SG_AUDIT,
     FLOW_OBSERVE,
     FLOW_SUGGESTIONS,
+    AI_CREATE_DRAFT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -632,6 +633,9 @@ pub const FLOW_OBSERVE: &str = "flow-observe";
 /// 흐름 → 보안 그룹 제안(계획 89 §8, §14.1): Kind `flow-suggestion`·Task `flow-suggest`·`/flow-suggestions`. 옛 노드는 새 종류와
 /// Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const FLOW_SUGGESTIONS: &str = "flow-suggestions";
+/// 도우미 만들기 초안(만들기 개편 CX-12): 제안 종류 `create_draft`(승인·실행 없음 — 웹 작성기가 채워 보인다)와 `AiProposalView.resource`.
+/// 옛 노드는 새 제안 종류를 풀지 못하므로(대화는 노드 사이로 오간다) 모든 노드가 알릴 때만 도우미가 초안을 낸다.
+pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1354,7 +1358,8 @@ mod tests {
                 "sg-remote-group",
                 "sg-audit",
                 "flow-observe",
-                "flow-suggestions"
+                "flow-suggestions",
+                "ai-create-draft"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1575,7 +1580,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&FLOW_SUGGESTIONS));
+        assert_eq!(FEATURES.last(), Some(&AI_CREATE_DRAFT));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

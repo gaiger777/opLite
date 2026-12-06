@@ -95,7 +95,8 @@
         "blocked": "막힘"
       },
       "autoWhy": "자동: {{why}}",
-      "choose": "고르기…"
+      "choose": "고르기…",
+      "assisted": "도우미가 채움"
     },
     "check": {
       "error": "오류",
@@ -135,7 +136,8 @@
       "undone": "되돌렸습니다.",
       "preset": "프리셋",
       "presetPick": "프리셋에서 시작…",
-      "presetApplied": "프리셋 {{name}}으로 채웠습니다."
+      "presetApplied": "프리셋 {{name}}으로 채웠습니다.",
+      "assist": "도우미로 채우기"
     },
     "rail": {
       "label": "요약",

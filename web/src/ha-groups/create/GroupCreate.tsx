@@ -347,6 +347,13 @@ export function groupSpec(
       group
         ? { labels: group.labels, spec: groupSpecOf(v) }
         : { name: v.name, spec: groupSpecOf(v) },
+    // 도우미 초안(CX-12): 만들기 본문을 고치기 값 꼴로
+    fromRequest: (body, v) => ({
+      ...v,
+      ...groupFormOf(body as HaGroup),
+      nameAuto: false,
+      nodesAuto: false,
+    }),
     submit: async (body) => {
       if (group) {
         // 바꾼 것이 없으면 보내지 않는다(옛 서랍은 저장 단추를 막았다)
@@ -419,5 +426,14 @@ export function GroupCreate({
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" edit={group !== null} onClose={onClose} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      edit={group !== null}
+      onClose={onClose}
+      draft={draft}
+    />
+  );
 }

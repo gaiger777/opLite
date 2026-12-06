@@ -51,6 +51,7 @@ impl ProposalSink for Proposals {
             request: draft.request,
             target: draft.target,
             action: draft.action,
+            resource: draft.resource,
             preview: draft.preview,
             blocked: draft.blocked,
             preview_hash: draft.preview_hash.clone(),

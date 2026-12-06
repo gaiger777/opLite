@@ -2,7 +2,7 @@
 // 누르면 붙은 고르기 창), 요약·만들기 줄(rail)을 그린다. 그릇은 둘 — 전체 화면(`page`)과 목록 위 넓은 서랍(`sheet`, 고르기 창은
 // 서랍 몸에 붙음). 만들기는 늘 눌리고 막는 문제가 있으면 첫 문제 패널을 열어 그 칸으로 간다. ⌘/Ctrl+Enter 만들기, ⌘/Ctrl+Z
 // 되돌리기, 바뀜은 알림 줄에.
-import { Undo2 } from "lucide-react";
+import { Sparkles, Undo2 } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import { Announcer, useAnnounce } from "@/composer/announce";
 import { Canvas } from "@/composer/Canvas";
 import { CodeSheet, type CodeTab } from "@/composer/CodeSheet";
 import { CreateBar, useCreateKey } from "@/composer/CreateBar";
+import { AI_CREATE_DRAFT, takeAssistantDraft } from "@/composer/draft";
 import { type History, record, undo, useUndoKey } from "@/composer/history";
 import { ListViewToggle, useListView } from "@/composer/ListView";
 import { AddTile, Panel, panelState, ValueButton } from "@/composer/Panel";
@@ -26,7 +27,9 @@ import { ComposerStyle } from "@/composer/style";
 import type { ComposerSpec, Created, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
 import { useNarrow } from "@/composer/useNarrow";
 import { useServerCheck } from "@/composer/useServerCheck";
+import { useClusterFeature } from "@/flows/feature";
 import { errorMessage } from "@/i18n/errors";
+import { openAssistant, useAssistantAllowed } from "@/layout/assistantEntry";
 import { cn } from "@/lib/utils";
 
 /** 만든 뒤: 연다, 하나 더(같은 값에서 — 이름은 흐름의 기본값으로), 목록으로 */
@@ -50,6 +53,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   listHref,
   edit = false,
   size = "xl",
+  draft,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -62,13 +66,34 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   edit?: boolean;
   /** 서랍 그릇의 크기(그림이 넓으면 `full` — 설계 §4.2) */
   size?: "xl" | "full";
+  /** 넘겨받은 초안 id(`?create=1&draft=`) — 도우미 초안이면(`spec.fromRequest`가 있는 흐름) 작성기가 받아 채운다 */
+  draft?: string;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const text = useProblemText();
   const narrow = useNarrow();
-  const [hist, setHist] = useState<History<V>>(() => ({ past: [], present: spec.initial(ctx) }));
+  // 처음 값: 흐름의 기본값, 도우미 초안이 있으면 그 위에(바뀐 패널은 "도우미가 채움")
+  const [first] = useState(() => {
+    const base = spec.initial(ctx);
+    const asked = !edit && draft && spec.fromRequest ? takeAssistantDraft(spec.id, draft) : null;
+    if (!asked || !spec.fromRequest) {
+      return { v: base, filled: [] as string[] };
+    }
+    const v = spec.fromRequest(asked, base, ctx);
+    const filled = spec.panels
+      .filter((p) => p.summary(v, ctx) !== p.summary(base, ctx))
+      .map((p) => p.id);
+    return { v, filled };
+  });
+  const [hist, setHist] = useState<History<V>>(() => ({ past: [], present: first.v }));
   const v = hist.present;
+  // 도우미가 채운 패널(사람이 그 패널을 고치면 칩이 빠진다)
+  const [assisted, setAssisted] = useState<readonly string[]>(first.filled);
+  const assistant = useAssistantAllowed();
+  const drafts = useClusterFeature(AI_CREATE_DRAFT);
+  const canAssist =
+    !edit && assistant && !!spec.fromRequest && drafts !== "no" && drafts !== undefined;
   const [selected, select] = useState<string | null>(null);
   const [flashing, setFlashing] = useState<string | null>(null);
   const [said, announce] = useAnnounce();
@@ -118,6 +143,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
 
   const apply = (id: string, next: V) => {
     setHist((h) => record(h, next));
+    setAssisted((a) => (a.includes(id) ? a.filter((x) => x !== id) : a));
     setFlashing(id);
     const panel = spec.panels.find((p) => p.id === id);
     if (panel) {
@@ -183,6 +209,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         }
       } else if (after === "another") {
         setHist({ past: [], present: spec.initial(ctx) });
+        setAssisted([]);
         setAttempted(false);
       } else if (after === "open" && made.href) {
         void navigate(made.href);
@@ -223,7 +250,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   /** 패널의 공통 속성(제목·문제·상태 칩·빛남) */
   const panelOf = (p: PanelSpec<V, W>) => {
     const own = shown.filter((x) => x.at === p.id);
-    const why = p.auto?.(v, ctx) ?? null;
+    // 도우미가 채운 값은 작성기가 고른 것이 아니다(자동 칩 대신 "도우미가 채움")
+    const why = assisted.includes(p.id) ? null : (p.auto?.(v, ctx) ?? null);
     return {
       label: p.title,
       headingId: headingId(p.id),
@@ -232,6 +260,15 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       state: panelState(own, { required: p.required, filled: filled(p), auto: why !== null }),
       why: why ?? undefined,
       flash: flashing === p.id,
+      action: assisted.includes(p.id) ? (
+        <span
+          data-assisted=""
+          className="inline-flex items-center gap-1 rounded-full border border-brand/40 px-1.5 text-[11px] leading-5 text-brand"
+        >
+          <Sparkles aria-hidden className="size-3" />
+          {t("composer.panel.assisted")}
+        </span>
+      ) : undefined,
     };
   };
   // 다음 빈 필수 패널(창 아래 "다음 ▸")
@@ -388,6 +425,18 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
               </NativeSelectOption>
             ))}
           </NativeSelect>
+        )}
+        {canAssist && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => openAssistant({ context: { kind: "create", name: spec.id } })}
+          >
+            <Sparkles aria-hidden />
+            {t("composer.head.assist")}
+          </Button>
         )}
         <ListViewToggle list={list} onToggle={toggleList} />
         <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>

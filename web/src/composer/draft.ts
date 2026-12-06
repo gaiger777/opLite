@@ -87,3 +87,20 @@ export function takeDraft<T = unknown>(kind: string, id: string, now = Date.now(
     return null;
   }
 }
+
+/** 도우미가 만들기 초안을 낼 수 있는지(서버 기능 — CX-12). 없으면 "말로 만들기"·"도우미로 채우기"·"작성기에서 열기"가 없다. */
+export const AI_CREATE_DRAFT = "ai-create-draft";
+
+/** 도우미 초안(만들기 요청 꼴 — CX-12)의 초안 종류: 흐름의 값 초안과 섞이지 않게 앞머리를 붙인다. */
+export const assistantDraftKind = (kind: string) => `ai:${kind}`;
+
+/** 받아 간 도우미 초안(id마다): 작성기가 다시 붙어도(개발 모드 두 번 그리기·목록을 다시 읽는 동안 비었다 다시 그림) 같은 값을 받는다 */
+const takenAssistant = new Map<string, unknown>();
+
+/** 흐름 `kind`의 도우미 초안을 받는다(`takeDraft` — 같은 id는 처음 받은 값을 다시 준다). */
+export function takeAssistantDraft(kind: string, id: string): unknown {
+  if (!takenAssistant.has(id)) {
+    takenAssistant.set(id, takeDraft(assistantDraftKind(kind), id));
+  }
+  return takenAssistant.get(id) ?? null;
+}
