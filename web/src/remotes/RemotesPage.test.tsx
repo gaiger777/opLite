@@ -118,6 +118,6 @@ it("explains remote clusters and links to adding one when there are none", async
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Add a remote cluster" })).toHaveAttribute(
     "href",
-    "/remotes/-manage",
+    "/fleet/connections",
   );
 });

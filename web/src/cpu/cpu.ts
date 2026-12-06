@@ -1,7 +1,7 @@
 // 게스트 CPU 모델·플래그(계획 63): 서버 응답을 묻는 훅과 화면이 쓰는 순수 함수.
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { PendingChange, Vm } from "@/api/types";
 
@@ -23,6 +23,7 @@ export function archOf(machine: Schemas["MachineType"] | ""): Schemas["Arch"] | 
 
 /** 아키텍처의 모델 목록(`GET /cpu/models`). 아키텍처를 모르면 서버가 노드들의 아키텍처로 고른다. */
 export function useCpuModels(arch: Schemas["Arch"] | undefined, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CPU_KEY, "models", arch ?? ""],
     queryFn: () => call(api.GET("/cpu/models", { params: { query: arch ? { arch } : {} } })),
@@ -34,6 +35,7 @@ export function useCpuModels(arch: Schemas["Arch"] | undefined, enabled = true) 
 
 /** 아키텍처의 플래그 이름(`GET /cpu/flags`) */
 export function useCpuFlags(arch: Schemas["Arch"] | undefined, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CPU_KEY, "flags", arch ?? ""],
     queryFn: () => call(api.GET("/cpu/flags", { params: { query: arch ? { arch } : {} } })),
@@ -45,6 +47,7 @@ export function useCpuFlags(arch: Schemas["Arch"] | undefined, enabled = true) {
 
 /** 클러스터 CPU 기준(`GET /cpu/baseline`, 루트 `cluster.read`) */
 export function useCpuBaseline(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CPU_KEY, "baseline"],
     queryFn: () => call(api.GET("/cpu/baseline")),
@@ -56,6 +59,7 @@ export function useCpuBaseline(enabled = true) {
 
 /** 노드의 CPU 탐침과 카탈로그(`GET /nodes/{key}/cpu`, 루트 `cluster.read`) */
 export function useNodeCpu(key: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CPU_KEY, "node", key],
     queryFn: () => call(api.GET("/nodes/{key}/cpu", { params: { path: { key } } })),
@@ -67,6 +71,7 @@ export function useNodeCpu(key: string, enabled = true) {
 
 /** VM의 CPU와 노드마다 받을 수 있는지(`GET /vms/{key}/cpu`, 마이그레이션 대화상자) */
 export function useVmCpu(key: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: [...CPU_KEY, "vm", key],
     queryFn: () => call(api.GET("/vms/{key}/cpu", { params: { path: { key } } })),

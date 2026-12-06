@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { NodeDisk } from "@/api/types";
 import { CEPH_KEY, confirmWipe, diskChoice } from "@/ceph/ceph";
@@ -25,6 +25,7 @@ import { trackTask } from "@/tasks/tasks";
 
 /** 노드의 디스크 목록(`GET /nodes/{key}/disks`). 노드에 묻는 것이라 다시 시도하지 않고 오류를 곧바로 보인다. */
 export function useNodeDisks(node: string) {
+  const api = useApi();
   return useQuery({
     queryKey: ["node-disks", node],
     queryFn: () => call(api.GET("/nodes/{key}/disks", { params: { path: { key: node } } })),
@@ -137,6 +138,7 @@ export function AddOsdDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const nodes = useList("node");

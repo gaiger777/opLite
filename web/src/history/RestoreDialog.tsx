@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ApiError } from "@/api/client";
+import { ApiError, useApi } from "@/api/client";
 import { FormDialog } from "@/components/FormDialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,6 +46,7 @@ export function onlyManagedElsewhere(plan: PlanView): boolean {
 export function RestoreDialog({ entry, onClose }: { entry: HistoryEntry; onClose(): void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const client = useApi();
   const [reason, setReason] = useState("");
   // 이름이 겹쳐 새 이름으로 살릴 때: 입력 중인 값과 계획에 쓴 값
   const [name, setName] = useState("");
@@ -59,7 +60,7 @@ export function RestoreDialog({ entry, onClose }: { entry: HistoryEntry; onClose
   };
   const plan = useQuery({
     queryKey: ["history-restore-plan", entry.kind, entry.id, entry.revision, asName, force],
-    queryFn: () => planRestoreOne(entry, options),
+    queryFn: () => planRestoreOne(entry, options, client),
     retry: false,
     gcTime: 0,
   });
@@ -74,7 +75,7 @@ export function RestoreDialog({ entry, onClose }: { entry: HistoryEntry; onClose
     let target = view;
     // 사유는 계획에 담긴다 — 사유를 적었으면 사유와 함께 다시 세워 같은 계획일 때만 적용한다.
     if (reason.trim()) {
-      const again = await planRestoreOne(entry, { ...options, reason: reason.trim() });
+      const again = await planRestoreOne(entry, { ...options, reason: reason.trim() }, client);
       if (!sameSteps(again, view)) {
         setShown(again);
         throw new Error(t("history.restore.changed"));

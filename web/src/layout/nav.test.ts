@@ -61,8 +61,9 @@ it("has five task groups plus administration last, and the account group outside
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
   ).toHaveLength(18);
-  // 관리 영역은 항목 4개(아래 고정 — 스크롤 없음, 계획 80 §1)
+  // 관리 영역은 항목 5개(아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터 — 1440×900 스크린샷으로 확인)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
+    "fleet",
     "settings",
     "users",
     "audit",
@@ -182,6 +183,9 @@ it("knows nothing of unknown pages", () => {
 
 it("shows the console full width", () => {
   expect(isFullWidth("/vms/web/console")).toBe(true);
+  // 원격 들어가기의 콘솔(계획 90-4)
+  expect(isFullWidth("/fleet/c/b/vms/web/console")).toBe(true);
+  expect(isFullWidth("/fleet/c/b/vms/web")).toBe(false);
   expect(isFullWidth("/vms/web")).toBe(false);
   expect(isFullWidth("/vms/console")).toBe(false);
 });
@@ -195,8 +199,9 @@ it("redirects every old address that no longer has a page to a page that exists"
     // 옛 주소는 넘기기 경로다(화면이 아니다).
     expect(routeOf(from)).toBe(from.slice(1));
   }
-  // 원격 클러스터 관리(예전 설정 › 원격 클러스터)는 백업·복구의 원격 항목 하나로 모였다.
-  expect(LEGACY_REDIRECTS).toContainEqual({ from: "/settings/remotes", to: "/remotes/-manage" });
+  // 원격 클러스터 관리(예전 설정 › 원격 클러스터, 그 뒤 복제·재해 복구의 탭)는 전체 클러스터의 연결 탭이 되었다(계획 90).
+  expect(LEGACY_REDIRECTS).toContainEqual({ from: "/settings/remotes", to: "/fleet/connections" });
+  expect(LEGACY_REDIRECTS).toContainEqual({ from: "/remotes/-manage", to: "/fleet/connections" });
   expect(LEGACY_REDIRECTS.map((r) => r.from)).toEqual(
     expect.arrayContaining(["/infra", "/protect", "/activity"]),
   );
@@ -238,11 +243,18 @@ it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role
   const items = Object.fromEntries(
     visibleGroups(gate(role)).map((g) => [g.id, visibleItems(g, gate(role)).map((i) => i.id)]),
   );
-  expect(items.admin).toEqual(["settings", "subscription"]);
-  // 원격 클러스터 상태는 누구나 읽고, 관리 탭은 admin만이다.
+  expect(items.admin).toEqual(["fleet", "settings", "subscription"]);
+  // 원격 클러스터 상태·전체 클러스터는 누구나 읽고, 연결(관리) 탭은 admin만이다.
   const remotes = allItems.find((i) => i.id === "replication")!;
   expect(itemHome(remotes, gate(role))).toBe("/remotes");
-  expect(pageVisible(remotes.pages[1]!, gate(role))).toBe(false);
+  const fleet = allItems.find((i) => i.id === "fleet")!;
+  expect(itemHome(fleet, gate(role))).toBe("/fleet");
+  expect(
+    pageVisible(
+      fleet.pages.find((p) => p.to === "/fleet/connections")!,
+      gate(role),
+    ),
+  ).toBe(false);
   // 설정의 알림·보안 탭은 admin만이다.
   const settings = allItems.find((i) => i.id === "settings")!;
   expect(settings.pages.filter((p) => pageVisible(p, gate(role))).map((p) => p.to)).toEqual([
@@ -367,6 +379,31 @@ it.each([
       { label: "svc01" },
     ],
   ],
+  // 원격 들어가기(계획 90-4): 전체 클러스터 › 원격 › 그 화면(링크는 범위 주소)
+  [
+    "/fleet/c/site%20b/nodes/svc01",
+    [
+      { label: "Administration" },
+      { label: "Fleet", to: "/fleet" },
+      { label: "site b", to: "/fleet/c/site%20b" },
+      { label: "Nodes & cluster", to: "/fleet/c/site%20b/nodes" },
+      { label: "Nodes", to: "/fleet/c/site%20b/nodes" },
+      { label: "svc01" },
+    ],
+  ],
+  [
+    "/fleet/c/b",
+    [
+      { label: "Administration" },
+      { label: "Fleet", to: "/fleet" },
+      { label: "b", to: "/fleet/c/b" },
+      { label: "Dashboard" },
+    ],
+  ],
+  [
+    "/fleet/search",
+    [{ label: "Administration" }, { label: "Fleet", to: "/fleet" }, { label: "Search" }],
+  ],
 ])("builds the breadcrumb of %s", (pathname, crumbs) => {
   expect(crumbsOf(pathname, gate("admin"), t)).toEqual(crumbs);
 });
@@ -401,7 +438,8 @@ it("knows the old addresses so the shell does not deny them before redirecting",
   expect(isLegacyPath("/settings/remotes")).toBe(true);
   expect(isLegacyPath("/settings/remotes/")).toBe(true);
   expect(isLegacyPath("/settings")).toBe(false);
-  expect(isLegacyPath("/remotes/-manage")).toBe(false);
+  expect(isLegacyPath("/remotes/-manage")).toBe(true);
+  expect(isLegacyPath("/fleet/connections")).toBe(false);
 });
 
 it("shows Folders only to people who can see a folder or read the root", () => {

@@ -12,9 +12,14 @@ type State = "connecting" | "connected" | "failed";
 /** 한 번에 입력할 최대 글자 수 */
 export const PASTE_LIMIT = 4096;
 
-export function consoleUrl(vm: Vm) {
+/**
+ * 콘솔 WebSocket 주소. 원격 범위(계획 90-4)면 이 클러스터의 콘솔 중계다(`api/client.ts`의 `wsUrl`과 같은 꼴 — noVNC 조각이
+ * API 클라이언트 모듈을 가져오지 않게 여기서 짓는다).
+ */
+export function consoleUrl(vm: Vm, remote: string | null = null) {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${window.location.host}/api/v1/vms/${encodeURIComponent(vm.id)}/console`;
+  const base = remote ? `/api/v1/remotes/${encodeURIComponent(remote)}/api` : "/api/v1";
+  return `${scheme}://${window.location.host}${base}/vms/${encodeURIComponent(vm.id)}/console`;
 }
 
 /**
@@ -22,7 +27,16 @@ export function consoleUrl(vm: Vm) {
  * 출처라 브라우저가 붙인다. 연결이 끊기면 다시 연결 버튼을 보여 준다. `preview`면 화면만 작게 보인다(보기 전용 — VM 개요의
  * 콘솔 칸, 입력은 받지 않는다).
  */
-export default function VmConsole({ vm, preview = false }: { vm: Vm; preview?: boolean }) {
+export default function VmConsole({
+  vm,
+  preview = false,
+  remote = null,
+}: {
+  vm: Vm;
+  preview?: boolean;
+  /** 원격 범위의 원격 이름(`useApiScope()`) */
+  remote?: string | null;
+}) {
   const { t } = useTranslation();
   const screen = useRef<HTMLDivElement>(null);
   const rfb = useRef<RFB | null>(null);
@@ -36,7 +50,7 @@ export default function VmConsole({ vm, preview = false }: { vm: Vm; preview?: b
       return;
     }
     setState("connecting");
-    const client = new RFB(screen.current, consoleUrl(vm));
+    const client = new RFB(screen.current, consoleUrl(vm, remote));
     client.scaleViewport = true;
     client.viewOnly = preview;
     // disconnect()의 이벤트는 나중에 온다. 다시 연결한 뒤 앞 연결의 이벤트는 무시한다.
@@ -54,7 +68,7 @@ export default function VmConsole({ vm, preview = false }: { vm: Vm; preview?: b
     };
     // VM id가 같으면 상태가 바뀌어도 다시 연결하지 않는다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vm.id, running, attempt]);
+  }, [vm.id, running, attempt, remote]);
 
   async function paste() {
     try {

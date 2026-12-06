@@ -2,7 +2,7 @@
 // `metering`을 알 때만 답한다 — 옛 서버(끝점 없음)·섞인 판은 404(`metering_unavailable`), 장부를 읽을 수 없으면 503.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 
 type Schemas = components["schemas"];
@@ -196,6 +196,7 @@ export function vmsQuery(period: Period, filter: VmFilter, tz = browserZone()) {
 }
 
 export function useUsageVms(period: Period, filter: VmFilter, enabled = true) {
+  const api = useApi();
   const query = vmsQuery(period, filter);
   return useQuery({
     queryKey: ["usage", "vms", query],
@@ -212,6 +213,7 @@ export function useUsageVms(period: Period, filter: VmFilter, enabled = true) {
 }
 
 export function useUsageFolders(period: Period, enabled = true) {
+  const api = useApi();
   const query = periodQuery(period);
   return useQuery({
     queryKey: ["usage", "folders", query],
@@ -223,6 +225,7 @@ export function useUsageFolders(period: Period, enabled = true) {
 }
 
 export function useUsageVolumes(period: Period, enabled = true) {
+  const api = useApi();
   const query = periodQuery(period);
   return useQuery({
     queryKey: ["usage", "volumes", query],
@@ -236,6 +239,7 @@ export function useUsageVolumes(period: Period, enabled = true) {
 
 /** VM 하나(지운 VM도 id로). `step`이 없으면 서버가 기간에 맞춰 고른다. */
 export function useUsageVm(key: string, period: Period, step?: Step, enabled = true) {
+  const api = useApi();
   const query = { ...periodQuery(period), ...(step && { step }) };
   return useQuery({
     queryKey: ["usage", "vm", key, query],

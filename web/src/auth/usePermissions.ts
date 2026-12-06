@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi, useApiScope } from "@/api/client";
 import { useOptionalPrincipal, usePrincipal } from "@/auth/AuthProvider";
 import type { Vm } from "@/api/types";
 import { objectTarget, Permissions, type Privilege } from "@/auth/permissions";
@@ -9,8 +9,16 @@ import { objectTarget, Permissions, type Privilege } from "@/auth/permissions";
 /** 내 권한의 캐시 키. 실시간 연결이 열 때마다 다시 읽는다(`LiveProvider`). */
 export const PERMISSIONS_KEY = ["permissions", "mine"] as const;
 
-export function fetchPermissions() {
-  return call(api.GET("/permissions/mine"));
+export function fetchPermissions(client: ApiClient = api) {
+  return call(client.GET("/permissions/mine"));
+}
+
+/**
+ * 원격 범위(계획 90-4)에서 볼 역할: 중계 쓰기는 이 클러스터의 admin만 하므로 admin이 아니면 읽기만(viewer) — 원격 권한을
+ * 묻지 않는다. admin이면 원격의 `/permissions/mine`(토큰 주인의 권한)을 받기 전까지 viewer다.
+ */
+export function scopedRole<R extends string>(role: R, remote: string | null): R | "viewer" {
+  return remote === null ? role : "viewer";
 }
 
 /**
@@ -19,8 +27,8 @@ export function fetchPermissions() {
  * admin처럼 모두 보인다.
  */
 export function usePermissions(): Permissions {
-  const { me, mine } = useMine();
-  const role = me?.role ?? "admin";
+  const { me, mine, remote } = useMine();
+  const role = scopedRole(me?.role ?? "admin", remote);
   return useMemo(
     () => (mine.data ? new Permissions(mine.data) : Permissions.fromRole(role)),
     [mine.data, role],
@@ -29,14 +37,16 @@ export function usePermissions(): Permissions {
 
 function useMine() {
   const me = useOptionalPrincipal();
+  const client = useApi();
+  const remote = useApiScope();
   const mine = useQuery({
     queryKey: PERMISSIONS_KEY,
-    queryFn: fetchPermissions,
+    queryFn: () => fetchPermissions(client),
     staleTime: Infinity,
     retry: false,
-    enabled: me !== null,
+    enabled: me !== null && (remote === null || me.role === "admin"),
   });
-  return { me, mine };
+  return { me, mine, remote };
 }
 
 /**
@@ -44,8 +54,8 @@ function useMine() {
  * 정하는 화면(새 VM의 폴더)과 "권한 없음" 안내가 기다린다.
  */
 export function usePermissionsReady(): boolean {
-  const { me, mine } = useMine();
-  return me === null || mine.isFetched;
+  const { me, mine, remote } = useMine();
+  return me === null || mine.isFetched || (remote !== null && me.role !== "admin");
 }
 
 /** 탭 보이기·마지막 탭 기억에 쓰는 사용자와 권한(`nav.ts`의 `NavUser`) */

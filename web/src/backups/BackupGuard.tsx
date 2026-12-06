@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { type List, listKey, useList } from "@/api/live";
 import type { Backup } from "@/api/types";
 import {
@@ -218,6 +218,7 @@ export function LockDialog({
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const store = useStoreBackup();
   const zoned = useZoned();
@@ -356,6 +357,7 @@ export function DismissDialog({
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const store = useStoreBackup();
   return (

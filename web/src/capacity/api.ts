@@ -3,7 +3,7 @@
 // 뒤 쓸 수 있음"). 시뮬레이션은 읽기 전용이다(Raft 쓰기·Task·감사 없음).
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, api, type ApiClient, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 
 export type Trend = components["schemas"]["Trend"];
@@ -54,6 +54,7 @@ export function useForecast(
   /** "만약" vCPU 비율(계획 86 — 없으면 서버가 설정 `overcommit`의 비율을 쓴다) */
   vcpuRatio?: number,
 ) {
+  const api = useApi();
   return useQuery({
     queryKey: vcpuRatio === undefined ? ["forecast", window] : ["forecast", window, vcpuRatio],
     queryFn: () =>
@@ -72,6 +73,7 @@ export function useForecast(
 }
 
 export function useHaReadiness(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["ha", "readiness"],
     queryFn: () => call(api.GET("/ha/readiness")),
@@ -86,8 +88,9 @@ export function simulate(
   steps: SimStep[],
   readiness = true,
   signal?: AbortSignal,
+  client: ApiClient = api,
 ): Promise<SimulateResponse> {
-  return call(api.POST("/simulate", { body: { steps, readiness, use_load: true }, signal }));
+  return call(client.POST("/simulate", { body: { steps, readiness, use_load: true }, signal }));
 }
 
 /** 429 `simulation_busy`(다른 시뮬레이션 둘이 도는 중)는 잠시 뒤 세 번까지 다시 묻는다. 503 시간 넘김·그 밖은 묻지 않는다. */
@@ -104,9 +107,10 @@ const previewRetryDelay = (attempt: number) => Math.min(1000 + attempt * 500, 20
  * 판정의 `computed_at`)이 바뀌면 새로 묻는다 — 그동안 같은 단계의 앞 답을 그대로 보인다. 화면을 떠나면 묻던 것을 취소한다(`signal`).
  */
 export function useStepPreview(step: SimStep, version?: number) {
+  const client = useApi();
   return useQuery({
     queryKey: ["simulate", step, version],
-    queryFn: ({ signal }) => simulate([step], false, signal),
+    queryFn: ({ signal }) => simulate([step], false, signal, client),
     staleTime: 30_000,
     // 같은 단계의 앞 판정 답만 이어 보인다(다른 노드의 답을 잠깐이라도 보이지 않게)
     placeholderData: (previous, query) =>

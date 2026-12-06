@@ -2,7 +2,7 @@ import { Archive } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -126,6 +126,7 @@ export function CreateBackupDialog({
   returnFocus: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const blocked = (v: Vm) => isBusy(v) || !!v.status.live_restore;

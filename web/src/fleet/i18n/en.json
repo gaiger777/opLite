@@ -1,0 +1,111 @@
+{
+  "fleet": {
+    "intro": "See this cluster and the remote clusters you registered on one screen. The hub collects a summary every 15 seconds; open a card or tile to enter that cluster's screens.",
+    "self": "This cluster",
+    "enter": "Enter",
+    "enterName": "Enter {{name}}",
+    "totals": {
+      "label": "Fleet totals",
+      "clusters": "Clusters",
+      "nodes": "Nodes",
+      "vms": "VMs",
+      "alerts": "Alerts",
+      "moving": "Moving"
+    },
+    "of": "{{a}} / {{b}}",
+    "alertCounts": "Critical {{critical}} · Warning {{warning}}",
+    "fresh": {
+      "fresh": "Fresh",
+      "stale": "Stale",
+      "unreachable": "Unreachable",
+      "limited": "Limited",
+      "unauthorized": "Token refused",
+      "other": "Unknown"
+    },
+    "age": "Received {{age}}",
+    "never": "Not received yet",
+    "upgrading": "Upgrading",
+    "limitedHint": "Upgrade this cluster for full health, alerts and search.",
+    "truncated": "Inventory incomplete",
+    "version": "Version {{version}}",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "storage": "Storage",
+    "tiles": "Node health",
+    "tilesShow": "Show node tiles ({{count}})",
+    "tilesHide": "Hide node tiles",
+    "tilesOff": "There are {{count}} node tiles, over the limit of {{limit}}, so only cluster cards are shown.",
+    "tile": {
+      "online": "Online",
+      "offline": "Offline",
+      "maintenance": "Maintenance",
+      "critical": "{{count}} critical alerts",
+      "warning": "{{count}} warning alerts",
+      "load": "CPU {{cpu}} · memory {{mem}}",
+      "vms": "{{count}} VMs running",
+      "noLoad": "Load unknown"
+    },
+    "legend": {
+      "ok": "Healthy",
+      "warn": "Warning",
+      "critical": "Critical",
+      "maint": "Maintenance",
+      "down": "Offline"
+    },
+    "empty": "No remote clusters registered",
+    "emptyHint": "Add a remote cluster's address and token on the Connections tab to see it here.",
+    "addRemote": "Add remote cluster",
+    "upgradingCluster": "The fleet screen opens once every node of this cluster runs the new version.",
+    "oldServer": "This cluster's server doesn't know the fleet screen yet. Upgrade it to use this page.",
+    "unavailable": "The hub leader can't be reached; showing the last values received.",
+    "search": {
+      "intro": "Find VMs, nodes, networks and pools across every cluster in the inventory the hub collected. All words must match.",
+      "label": "Search for",
+      "placeholder": "name, ip:10.0.5., mac:52:54:00:, label:tier=web, id:0193…",
+      "kind": "Kind",
+      "cluster": "Cluster",
+      "all": "All",
+      "kinds": {
+        "vm": "VM",
+        "node": "Node",
+        "network": "Network",
+        "pool": "Storage pool",
+        "other": "Other"
+      },
+      "prompt": "Type a name or an address.",
+      "none": "Nothing matches.",
+      "count": "{{count}} results",
+      "truncated": "Only the first {{count}} are shown. Add words to narrow down.",
+      "incomplete": "Results may be incomplete for: {{list}}",
+      "reason": {
+        "stale": "stale",
+        "unreachable": "unreachable",
+        "truncated": "partial inventory",
+        "limited": "old version",
+        "unauthorized": "token refused",
+        "other": "unknown"
+      },
+      "moving": "Moving {{from}} → {{to}}",
+      "col": {
+        "name": "Name",
+        "kind": "Kind",
+        "cluster": "Cluster",
+        "state": "State",
+        "node": "Node",
+        "ips": "Addresses",
+        "folder": "Folder"
+      }
+    },
+    "scope": {
+      "banner": "Remote cluster: {{name}}",
+      "version": "Version {{version}}",
+      "openWeb": "Open in {{name}}'s web",
+      "back": "Fleet",
+      "readOnly": "Read only: only administrators of this cluster make changes on remotes.",
+      "notFound": "There is no remote cluster {{name}}.",
+      "elsewhere": "This screen doesn't open over the relay",
+      "elsewhereHint": "Open screens such as settings, users, permissions and SDN editing in the remote cluster's own web.",
+      "path": "Path {{path}}"
+    }
+  }
+}

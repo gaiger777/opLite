@@ -7,7 +7,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, PlacementMove, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -241,6 +241,7 @@ function MoveSheet({
   nodeName(key: string): string;
   onApplied(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const queryClient = useQueryClient();

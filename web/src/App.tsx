@@ -4,6 +4,7 @@ import { createBrowserRouter, type RouteObject, RouterProvider } from "react-rou
 
 import { LiveProvider } from "@/api/LiveProvider";
 import { createQueryClient } from "@/api/queryClient";
+import { RemoteScope } from "@/api/scope";
 import { TaskIndexProvider } from "@/api/taskIndex";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { RequireAuth } from "@/auth/RequireAuth";
@@ -15,6 +16,7 @@ import { FolderRedirect, Redirect } from "@/layout/Redirect";
 import { RouteError } from "@/layout/RouteError";
 import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
+import { REMOTE_ROUTES } from "@/fleet/remoteRoutes";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -82,6 +84,46 @@ function flowPage(
   };
 }
 
+/** 전체 클러스터(계획 90-4)의 보기 하나. 보기들은 한 조각(`fleet/pages`)이고 문구(첫 화면 묶음 밖)를 더한 뒤 그린다. */
+function fleetPage(
+  name: "FleetPage" | "FleetSearchPage" | "RemoteScopeLayout" | "RemoteElsewherePage",
+) {
+  return async () => {
+    const m = await import("@/fleet/pages");
+    await m.loadFleetStrings();
+    return { Component: m[name] };
+  };
+}
+
+/**
+ * 셸 화면들에 원격 들어가기(계획 90-4 — 설계 §7.3)를 더한다: 들어가기 표(`fleet/remoteRoutes.ts`)의 화면을 `/fleet/c/:remote`
+ * 아래에 한 번 더 둔다(같은 화면이 중계 위에서 그려진다). 표에 없는 경로는 "원격 웹에서 열기" 화면이다.
+ */
+function withRemoteScope(pages: RouteObject[]): RouteObject[] {
+  const drill = pages.filter((route) =>
+    (REMOTE_ROUTES as readonly string[]).includes(route.index ? "" : (route.path ?? "-")),
+  );
+  return [
+    ...pages,
+    {
+      // 범위 틀(캐시·API 범위·중계 watch)은 첫 화면 묶음의 것, 원격 띠·링크 바꾸기는 늦게 받는 조각
+      path: "fleet/c/:remote",
+      element: <RemoteScope />,
+      children: [
+        {
+          lazy: fleetPage("RemoteScopeLayout"),
+          children: [
+            ...drill,
+            // VM 만들기는 `vms/:name`이 아니다(원격 웹으로)
+            { path: "vms/-new", lazy: fleetPage("RemoteElsewherePage") },
+            { path: "*", lazy: fleetPage("RemoteElsewherePage") },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
 /** 앱의 경로 표. 넘기기 시험(`routes.test.tsx`)이 같은 표로 메모리 라우터를 만든다. */
 export const appRoutes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
@@ -107,7 +149,7 @@ export const appRoutes: RouteObject[] = [
           {
             // 화면의 오류(받지 못한 조각 포함)는 셸(사이드바·머리) 안에 보인다.
             errorElement: <RouteError />,
-            children: [
+            children: withRemoteScope([
               { index: true, element: <DashboardPage /> },
               { path: "vms", element: <VmListPage /> },
               // 통합 폴더 화면(계획 83). 옛 폴더 보기 `/{vm,network,storage}-folders`는 넘기기(`LEGACY_REDIRECTS`), 옛 폴더
@@ -311,9 +353,12 @@ export const appRoutes: RouteObject[] = [
               { path: "apply-sets", lazy: declarativePage("ApplySetsPage") },
               { path: "apply-sets/:name", lazy: declarativePage("ApplySetPage") },
               { path: "remotes", lazy: page(() => import("@/remotes/RemotesPage"), "RemotesPage") },
-              // 원격 클러스터 주소·토큰 관리(예전 설정 › 원격 클러스터, admin): 백업·복구 › 원격 클러스터·복제의 화면 안 탭
+              // 전체 클러스터(계획 90-4): 개요·찾기와 원격 연결(예전 원격 클러스터 주소·토큰 관리, admin — 옛
+              // `/remotes/-manage`는 넘기기). 들어가기 화면(`/fleet/c/:remote/…`)은 `withRemoteScope`가 더한다.
+              { path: "fleet", lazy: fleetPage("FleetPage") },
+              { path: "fleet/search", lazy: fleetPage("FleetSearchPage") },
               {
-                path: "remotes/-manage",
+                path: "fleet/connections",
                 lazy: page(() => import("@/remotes/RemotesManagePage"), "RemotesManagePage"),
               },
               {
@@ -392,7 +437,7 @@ export const appRoutes: RouteObject[] = [
                 element: <Redirect redirect={redirect} />,
               })),
               { path: "*", element: <NotFoundPage /> },
-            ],
+            ]),
           },
         ],
       },

@@ -4,7 +4,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePrincipal } from "@/auth/AuthProvider";
 import type { components } from "@/api/schema";
@@ -392,12 +392,15 @@ export interface NodeLive {
 
 export const NODE_LIVE_KEY = ["home", "nodes-live"] as const;
 
-export async function fetchNodeLive(prev: NodeLive | undefined): Promise<NodeLive> {
+export async function fetchNodeLive(
+  prev: NodeLive | undefined,
+  client: ApiClient = api,
+): Promise<NodeLive> {
   // `since`는 지난번에 답한 노드만으로 정한다. 답하지 않은(끊긴·뺀) 노드의 옛 끝 시각에 묶이면 5초마다 살아 있는 모든
   // 노드의 1시간 치를 다시 받는다(리뷰 C1). 돌아온 노드는 그 `since` 뒤의 점부터 잇는다(사이는 빈다).
   const since = prev ? minLast(prev.answered.map((id) => prev.series[id] ?? [])) : undefined;
   const res = await call(
-    api.GET("/metrics/nodes", { params: { query: since === undefined ? {} : { since } } }),
+    client.GET("/metrics/nodes", { params: { query: since === undefined ? {} : { since } } }),
   );
   // 이번에 답하지 않은 노드는 마지막으로 받은 점을 둔다(선이 끊기지 않게 — 카드가 따로 "닿지 않음"을 보인다).
   const series: NodeLive["series"] = { ...prev?.series };
@@ -417,9 +420,10 @@ export async function fetchNodeLive(prev: NodeLive | undefined): Promise<NodeLiv
 /** 모든 노드의 5초 지표(1시간까지 쌓음). 앞 답을 캐시에서 읽어 `since`로 새 점만 묻는다. */
 export function useNodeLive(enabled = true) {
   const qc = useQueryClient();
+  const client = useApi();
   return useQuery({
     queryKey: NODE_LIVE_KEY,
-    queryFn: () => fetchNodeLive(qc.getQueryData<NodeLive>(NODE_LIVE_KEY)),
+    queryFn: () => fetchNodeLive(qc.getQueryData<NodeLive>(NODE_LIVE_KEY), client),
     refetchInterval: LIVE_MS,
     refetchIntervalInBackground: false,
     enabled,
@@ -433,6 +437,7 @@ export function historyQuery(range: Exclude<HomeRange, "hour">) {
 
 /** 노드 하나의 기간 기록(1시간이면 묻지 않는다 — 실시간 점을 쓴다) */
 export function useNodeTrendHistory(key: string, range: HomeRange, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["history", "node", key, "home", range],
     queryFn: async () =>
@@ -451,6 +456,7 @@ export function useNodeTrendHistory(key: string, range: HomeRange, enabled = tru
 }
 
 export function useVmTrendHistory(key: string, range: HomeRange, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["history", "vm", key, "home", range],
     queryFn: async () =>
@@ -486,6 +492,7 @@ export async function fetchVmUsage(
   prev: VmUsageData | undefined,
   now = Date.now(),
   windowMs?: number,
+  client: ApiClient = api,
 ): Promise<VmUsageData> {
   const old = new Map((prev?.vms ?? []).map((v) => [v.vm, v.samples]));
   const merge = (v: VmUsage): VmUsage => ({
@@ -499,7 +506,7 @@ export async function fetchVmUsage(
         : (minLast((prev?.vms ?? []).filter((v) => v.usage === "ok").map((v) => v.samples)) ??
           now - windowMs);
     const res = await call(
-      api.GET("/metrics/vms", {
+      client.GET("/metrics/vms", {
         params: { query: { sort, limit, ...(after === undefined ? {} : { since: after }) } },
       }),
     );
@@ -508,7 +515,7 @@ export async function fetchVmUsage(
   // 지난 답에서 읽힌(`ok`) VM만으로 정한다 — 꺼진·닿지 않는 VM의 옛 점에 묶이지 않게(리뷰 C1)
   const since = minLast(prev.vms.filter((v) => v.usage === "ok").map((v) => v.samples));
   const res = await call(
-    api.GET("/metrics/vms", {
+    client.GET("/metrics/vms", {
       params: {
         query: {
           vms: prev.vms.map((v) => v.vm).join(","),
@@ -529,11 +536,12 @@ export async function fetchVmUsage(
 
 export function useVmUsage(sort: VmSort, limit: number, enabled = true, windowMs?: number) {
   const qc = useQueryClient();
+  const client = useApi();
   const key = vmUsageKey(sort, limit);
   return useQuery({
     queryKey: key,
     queryFn: () =>
-      fetchVmUsage(sort, limit, qc.getQueryData<VmUsageData>(key), Date.now(), windowMs),
+      fetchVmUsage(sort, limit, qc.getQueryData<VmUsageData>(key), Date.now(), windowMs, client),
     refetchInterval: LIVE_MS,
     refetchIntervalInBackground: false,
     enabled,
@@ -548,6 +556,7 @@ export const VM_METRICS_FEATURE = "vm-metrics-list";
  * `pending`. 노드를 읽을 수 없으면(폴더 사용자 — 끝점이 읽을 수 있는 VM만 준다) 물어 본다(`yes`).
  */
 export function useVmUsageSupport(clusterRead: boolean): "yes" | "no" | "pending" {
+  const api = useApi();
   const serving = usePrincipal().node?.id;
   const nodes = useList("node");
   const cluster = useQuery({

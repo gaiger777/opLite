@@ -2,7 +2,7 @@
 // 뺀 보기라 사건으로 고치지 않는다). 백업 표·작업 폼·VM 백업 탭도 이 질의로 저장소를 고른다.
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Backup, Weekday } from "@/api/types";
 import { policyDaysError } from "@/backups/locks";
@@ -45,6 +45,7 @@ export const STORES_KEY = ["backup-stores"] as const;
 
 /** 저장소 목록(`GET /backup-stores`, 루트 `system.read`). 읽을 수 없으면 묻지 않는다. */
 export function useBackupStores(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: STORES_KEY,
     queryFn: () => call(api.GET("/backup-stores")),

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { Task, Vm } from "@/api/types";
 import { errorMessage } from "@/i18n/errors";
 import { trackTask } from "@/tasks/tasks";
@@ -174,6 +174,7 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
 }
 
 export function useVmActions() {
+  const api = useApi();
   const { t } = useTranslation();
 
   async function request(vm: Vm, action: VmAction) {

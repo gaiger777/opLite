@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { NicSpec, Vm, Volume } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -359,6 +359,7 @@ function qosText(
  * 붙이기는 유동 IP 보기에서).
  */
 function NicFip({ vm, fip }: { vm: Vm; fip: ReturnType<typeof fipOn> }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const queryClient = useQueryClient();
@@ -417,6 +418,7 @@ const CDROM_ERROR_CODES = [...HOTPLUG_ERROR_CODES, "volume_not_ready"];
  * QEMU의 매체가 스펙과 다르면(바꾸는 중이거나 실패) 그것을 보인다. 드라이브 더하기·빼기는 고치기 화면에서(멈춘 VM).
  */
 function Cdroms({ vm, action }: { vm: Vm; action: React.ReactNode }) {
+  const client = useApi();
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const volumes = useList("volume");
@@ -453,9 +455,9 @@ function Cdroms({ vm, action }: { vm: Vm; action: React.ReactNode }) {
       ? t("vms.cdrom.insertLabel", { name: vm.name, drive, iso })
       : t("vms.cdrom.ejectLabel", { name: vm.name, drive });
     try {
-      const task = await changeCdrom(vm, drive, iso);
+      const task = await changeCdrom(vm, drive, iso, client);
       if (task) {
-        void trackHotplug(task, target);
+        void trackHotplug(task, target, client);
       } else {
         toast.success(t("tasks.done", { label: target }));
       }

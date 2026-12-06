@@ -13,7 +13,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node, Vm } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
@@ -1070,6 +1070,7 @@ export function NodesOverview({ phone }: { phone: boolean }) {
 
 /** 리더 노드 id(`/cluster` — 홈의 다른 칸과 같은 캐시) */
 function useLeader(): string | undefined {
+  const api = useApi();
   const cluster = useQuery({ queryKey: ["cluster"], queryFn: () => call(api.GET("/cluster")) });
   return cluster.data?.leader ?? undefined;
 }

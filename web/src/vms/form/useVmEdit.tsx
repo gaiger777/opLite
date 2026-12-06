@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useList } from "@/api/live";
+import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
 import { choosableIsos } from "@/isos/isos";
@@ -33,6 +34,7 @@ import { formSnapshotSupport } from "@/vms/snapshots";
  * 빈 줄을 더해 둔다).
  */
 export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValues) {
+  const client = useApi();
   const nodes = useList("node");
   const pools = useList("storage-pool");
   const networks = useList("network");
@@ -149,7 +151,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
   }
 
   /** 보낸다(`PUT /vms/{key}`, 읽은 revision으로). 서버가 핫플러그 Task를 만들었으면 그 id */
-  const send = () => updateVm(vm, seen.revision, values, sdnNics);
+  const send = () => updateVm(vm, seen.revision, values, sdnNics, client);
 
   /** 구획 하나의 칸들(지금 `vms/form/*` 부품 그대로) */
   function section(step: FormStep) {

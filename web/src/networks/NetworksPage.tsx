@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useConfigMenu } from "@/declarative/ConfigMenu";
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -69,6 +69,7 @@ const FIT = { rowHeight: 48 };
 const isBuiltin = (row: Row): row is typeof BUILTIN => "builtin" in row;
 
 export function NetworksPage() {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const networks = useList("network");
@@ -494,6 +495,7 @@ function SubnetsCell({ network }: { network: Network }) {
  * 사용자(루트 `cluster.read`가 없는 폴더 위임자)에게는 막지 않고 서버에 맡긴다.
  */
 function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const folder = useNewFolder("network", "network.config");
   const nodes = useList("node");

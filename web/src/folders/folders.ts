@@ -1,5 +1,5 @@
 // 인벤토리 폴더(계획 62 설계 §5·§13 웹): 종류별 트리 셋, 경로, 하위 트리, 옮기기 API.
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call } from "@/api/client";
 import type { Folder, FolderKind } from "@/api/types";
 import type { MemberKind } from "@/auth/permissions";
 
@@ -103,9 +103,10 @@ export function membersOf<T extends Foldered>(
 export async function moveItems(
   folder: string | null,
   items: readonly { kind: MemberKind; key: string }[],
+  client: ApiClient = api,
 ) {
   const result = await call(
-    api.POST("/folders/{id}/members", {
+    client.POST("/folders/{id}/members", {
       params: { path: { id: folder ?? ROOT_ID } },
       body: { items: [...items] },
     }),

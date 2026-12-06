@@ -32,7 +32,7 @@ import {
   type RuleForm,
 } from "@/alerts/rules";
 import { SEVERITIES } from "@/alerts/severity";
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { CreateSheet, FormSection } from "@/components/CreateSheet";
 import { Field } from "@/components/Field";
@@ -176,6 +176,7 @@ export function RuleSheet({
   onClose(): void;
   onDone(): Promise<void>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const targets = useNotificationTargets();
   const [initial] = useState(() => initialState(rule, prefill));

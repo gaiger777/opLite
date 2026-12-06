@@ -1,7 +1,7 @@
 import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node } from "@/api/types";
@@ -48,6 +48,7 @@ export function NodeUpdatesDialog({
   onClose(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
   const nodes = useList("node");

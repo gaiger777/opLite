@@ -1,7 +1,7 @@
 import { type RefObject, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, ApiError, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm, Volume } from "@/api/types";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
@@ -60,6 +60,7 @@ export function VmCloneDialog({
   onClose(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const vms = useList("vm");
   const snapshots = useList("snapshot");

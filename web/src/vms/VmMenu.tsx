@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useHref } from "react-router";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Vm } from "@/api/types";
@@ -181,6 +181,7 @@ export function VmConfirm({
   afterRemove?(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   return (
