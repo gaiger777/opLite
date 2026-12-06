@@ -3,96 +3,15 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import type { Folder, FolderKind, FolderQuota } from "@/api/types";
+import type { Folder, FolderQuota } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 /** 폴더 이름 규칙(서버 `validate_folder_name`): 1~64자, `/` 없음, 앞뒤 공백 없음 */
 export function validFolderName(name: string): boolean {
   return name.length > 0 && [...name].length <= 64 && !name.includes("/") && name.trim() === name;
-}
-
-/**
- * 새 폴더(부모가 없으면 그 트리의 루트 바로 아래). 만든 폴더를 돌려준다. `kinds`가 둘 이상이면 종류를 고른다(공간 아래에는
- * 공간이나 종류 폴더 — 계획 83).
- */
-export function CreateFolderDialog({
-  kind: initial,
-  kinds,
-  parent,
-  parentPath,
-  title,
-  onClose,
-  onCreated,
-}: {
-  kind: FolderKind;
-  kinds?: readonly FolderKind[];
-  parent: string | null;
-  parentPath: string;
-  title?: string;
-  onClose(): void;
-  onCreated?(folder: Folder): void;
-}) {
-  const { t } = useTranslation();
-  const [kind, setKind] = useState(initial);
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | undefined>();
-
-  async function submit() {
-    if (!validFolderName(name)) {
-      setError("folders.badName");
-      return false;
-    }
-    const folder = await call(
-      api.POST("/folders", { body: { name, kind, ...(parent && { parent }) } }),
-    );
-    toast.success(t("folders.created", { path: `${parentPath.replace(/\/$/, "")}/${name}` }));
-    onCreated?.(folder);
-  }
-
-  return (
-    <FormDialog
-      title={title ?? t("folders.createTitle")}
-      description={t("folders.createIn", { path: parentPath })}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      {kinds && kinds.length > 1 && (
-        <Field id="folder-kind" label={t("folders.kind")} help={t("help.folders.kind")}>
-          {(a11y) => (
-            <NativeSelect
-              id="folder-kind"
-              className="w-full"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as FolderKind)}
-              {...a11y}
-            >
-              {kinds.map((k) => (
-                <NativeSelectOption key={k} value={k}>
-                  {t(`folders.kindName.${k}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-      )}
-      <Field id="folder-name" label={t("common.name")} error={error} help={t("help.folders.name")}>
-        {(a11y) => (
-          <Input
-            id="folder-name"
-            autoComplete="off"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-    </FormDialog>
-  );
 }
 
 export function RenameFolderDialog({ folder, onClose }: { folder: Folder; onClose(): void }) {

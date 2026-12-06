@@ -287,3 +287,24 @@ function oidcBackend(form: RealmForm, editing: boolean): RealmRequest["backend"]
     timeout_secs: Number(form.timeout),
   };
 }
+
+/**
+ * 비슷하게 만들기(만들기 개편 설계 §7): 같은 설정에서 이름은 겹치지 않게(`이름-2`…), 비밀(바인드 비밀번호·클라이언트 비밀)은 비운다
+ * — 바인드 DN이 있으면 검사가 비밀번호를 다시 넣으라고 한다.
+ */
+export function similarForm(form: RealmForm, taken: readonly string[]): RealmForm {
+  let name = form.name;
+  for (let n = 2; taken.includes(name); n++) {
+    const suffix = `-${n}`;
+    name = `${form.name.slice(0, 63 - suffix.length).replace(/-+$/, "")}${suffix}`;
+  }
+  return {
+    ...form,
+    name,
+    bindPassword: "",
+    clearBindPassword: false,
+    clientSecret: "",
+    clearClientSecret: false,
+    groups: form.groups.map((g) => ({ ...g })),
+  };
+}

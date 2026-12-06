@@ -34,7 +34,7 @@ const FIELD = /<(?:Field|Checkbox|FolderSelect|FilePicker|[A-Z]\w*Fields?)\b/g;
 const SHEETS_858 = [
   "/src/templates/DeployDialog.tsx",
   "/src/images/ImageDownloadDialog.tsx",
-  "/src/realms/RealmsPage.tsx",
+  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`)
   "/src/networks/NetworksPage.tsx",
   "/src/lb/LoadBalancersPage.tsx",
   "/src/certs/dialogs.tsx",

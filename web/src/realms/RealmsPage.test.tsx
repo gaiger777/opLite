@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { RealmsPage } from "@/realms/RealmsPage";
+import { expectNoAxeViolations } from "@/test/axe";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { ADMIN, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
@@ -37,6 +39,60 @@ const LAB = {
   backend: { ...CORP.backend, url: "ldap://10.0.0.5:389", has_bind_password: false },
   roles: { groups: [] },
 };
+
+type User = ReturnType<typeof userEvent.setup>;
+
+// 작성기 패널(만들기 개편 CX-5): 칸 이름표 → 그 칸이 든 패널
+const PANEL: Record<string, string> = {
+  Name: "Name",
+  "Display name": "Name",
+  URL: "Connection",
+  "Base DN": "Connection",
+  Issuer: "Connection",
+  "Client ID": "Connection",
+  "Bind DN": "Sign-in to the directory",
+  "Bind password": "Sign-in to the directory",
+  "Client secret": "Sign-in to the directory",
+  "User filter": "Finding users",
+  "Group attribute": "Finding users",
+  Scopes: "Finding users",
+  "Username claim": "Finding users",
+  "Groups claim": "Finding users",
+  "CA certificate (PEM)": "TLS and timeout",
+  "Timeout (seconds)": "TLS and timeout",
+};
+
+/** 칸이 든 패널의 고르기 창을 연다(열린 창이 있으면 닫고) */
+async function panelOf(user: User, label: string) {
+  if (screen.queryByRole("dialog", { name: new RegExp(`^${PANEL[label]}`) })) {
+    return screen.getByRole("dialog", { name: new RegExp(`^${PANEL[label]}`) });
+  }
+  return openPanel(user, PANEL[label]!);
+}
+
+/** 칸들을 채우고(빈 글이면 비움) 그 패널마다 적용한다 */
+async function fill(user: User, fields: [label: string, value: string][]) {
+  for (const [label, value] of fields) {
+    const pick = await panelOf(user, label);
+    await fillIn(user, label, value, pick);
+    await user.click(within(pick).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(pick).not.toBeInTheDocument());
+  }
+}
+
+/** 작성기에 이 문제가 보인다(패널·요약 줄) */
+function shows(sheet: HTMLElement, text: string) {
+  expect(within(sheet).getAllByText(text)[0]).toBeVisible();
+}
+
+/** 열린 고르기 창과 작성기 서랍을 닫는다 */
+async function closeAll(user: User, sheet: HTMLElement) {
+  while (sheet.isConnected) {
+    await user.keyboard("{Escape}");
+  }
+}
+
+// 패널을 여러 번 여닫는 긴 시험은 30초까지 기다린다(부하가 큰 머신에서 5초를 넘음).
 
 /** 영역 목록. 돌려받은 함수로 다음 읽기의 목록을 바꾼다. */
 function realms(list: unknown[]) {
@@ -92,59 +148,83 @@ it("creates an LDAP realm with a group mapping", async () => {
     }),
   );
   const user = userEvent.setup();
-  renderPage(<RealmsPage />);
+  const { container } = renderPage(<RealmsPage />);
   await screen.findByText("corp");
   await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
-  // 서버의 기본값으로 시작한다.
-  expect(within(dialog).getByLabelText("User filter")).toHaveValue(
+  // 작성기 서랍: 종류 카드·이름·연결·바인드·사용자 찾기(고급)·TLS·그룹 → 역할·기본 역할
+  const sheet = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
+  // 서버의 기본값으로 시작한다(고급 패널은 "자동").
+  expect(
+    within(sheet).getByRole("button", {
+      name: /^Finding users \(advanced\): \(&\(objectClass=person\)\(uid=\{username\}\)\) · memberOf/,
+    }),
+  ).toBeInTheDocument();
+  expect(
+    within(sheet).getByRole("button", { name: /^TLS and timeout \(advanced\): System CAs · 10 s/ }),
+  ).toBeInTheDocument();
+  let pick = await openPanel(user, "Finding users");
+  expect(within(pick).getByLabelText("User filter")).toHaveValue(
     "(&(objectClass=person)(uid={username}))",
   );
-  expect(within(dialog).getByLabelText("Group attribute")).toHaveValue("memberOf");
-  expect(within(dialog).getByLabelText("Timeout (seconds)")).toHaveValue("10");
+  expect(within(pick).getByLabelText("Group attribute")).toHaveValue("memberOf");
+  await user.keyboard("{Escape}");
+  await expectNoAxeViolations(container);
 
   // `local`은 예약된 이름이고, 주소와 base DN이 있어야 하며, 시간 제한은 30초까지다.
-  await user.type(within(dialog).getByLabelText("Name"), "local");
-  await user.clear(within(dialog).getByLabelText("Timeout (seconds)"));
-  await user.type(within(dialog).getByLabelText("Timeout (seconds)"), "31");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("local is reserved for local users.")).toBeVisible();
-  expect(within(dialog).getByText("Use a whole number of seconds from 1 to 30.")).toBeVisible();
-  expect(
-    within(dialog).getByText("Use ldap://host[:port] (with StartTLS) or ldaps://host[:port]."),
-  ).toBeVisible();
+  await fill(user, [
+    ["Name", "local"],
+    ["Timeout (seconds)", "31"],
+  ]);
+  await create(user);
+  shows(sheet, "local is reserved for local users.");
+  shows(sheet, "Use a whole number of seconds from 1 to 30.");
+  shows(sheet, "Use ldap://host[:port] (with StartTLS) or ldaps://host[:port].");
   expect(body).toBeUndefined();
+  // 만들기는 첫 문제의 창을 그 칸에 초점을 두고 연다
+  pick = await screen.findByRole("dialog", { name: /^Name/ });
+  await waitFor(() => expect(within(pick).getByLabelText("Name")).toHaveFocus());
 
-  await user.clear(within(dialog).getByLabelText("Name"));
-  await user.type(within(dialog).getByLabelText("Name"), "lab");
-  await user.type(within(dialog).getByLabelText("Display name"), "Lab LDAP");
-  await user.type(within(dialog).getByLabelText("URL"), "ldap://10.0.0.5:389");
-  await user.type(within(dialog).getByLabelText("Base DN"), "dc=lab,dc=example");
-  await user.type(within(dialog).getByLabelText("Bind DN"), "cn=svc,dc=lab,dc=example");
-  await user.type(within(dialog).getByLabelText("Bind password"), "svc-secret");
-  await user.type(within(dialog).getByLabelText("CA certificate (PEM)"), "-----BEGIN CERT");
-  await user.clear(within(dialog).getByLabelText("Timeout (seconds)"));
-  await user.type(within(dialog).getByLabelText("Timeout (seconds)"), "5");
+  await fill(user, [
+    ["Name", "lab"],
+    ["Display name", "Lab LDAP"],
+    ["URL", "ldap://10.0.0.5:389"],
+    ["Base DN", "dc=lab,dc=example"],
+    ["Bind DN", "cn=svc,dc=lab,dc=example"],
+    ["Bind password", "svc-secret"],
+    ["CA certificate (PEM)", "-----BEGIN CERT"],
+    ["Timeout (seconds)", "5"],
+  ]);
   // 그룹 셋을 더하고 가운데 것을 뺀다. 빈 그룹 행의 오류는 입력의 설명이다.
+  pick = await openPanel(user, "Group to role mapping");
   for (let i = 0; i < 3; i++) {
-    await user.click(within(dialog).getByRole("button", { name: "Add group" }));
+    await user.click(within(pick).getByRole("button", { name: "Add group" }));
   }
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByLabelText("Group 1")).toHaveAccessibleDescription(
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
+  await create(user);
+  pick = await screen.findByRole("dialog", { name: /^Group to role mapping/ });
+  expect(within(pick).getByLabelText("Group 1")).toHaveAccessibleDescription(
     "Enter a group DN or remove the row.",
   );
-  expect(within(dialog).getByLabelText("Group 1")).toBeInvalid();
+  expect(within(pick).getByLabelText("Group 1")).toBeInvalid();
   expect(body).toBeUndefined();
-  await user.type(within(dialog).getByLabelText("Group 1"), "cn=admins,dc=lab,dc=example");
-  await user.selectOptions(within(dialog).getByLabelText("Role of group 1"), "admin");
-  await user.type(within(dialog).getByLabelText("Group 2"), "cn=gone,dc=lab,dc=example");
-  await user.type(within(dialog).getByLabelText("Group 3"), "cn=ops,dc=lab,dc=example");
-  await user.selectOptions(within(dialog).getByLabelText("Role of group 3"), "operator");
-  await user.click(within(dialog).getByRole("button", { name: "Remove group 2" }));
-  await user.selectOptions(within(dialog).getByLabelText("Default role"), "viewer");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.type(within(pick).getByLabelText("Group 1"), "cn=admins,dc=lab,dc=example");
+  await user.selectOptions(within(pick).getByLabelText("Role of group 1"), "admin");
+  await user.type(within(pick).getByLabelText("Group 2"), "cn=gone,dc=lab,dc=example");
+  await user.type(within(pick).getByLabelText("Group 3"), "cn=ops,dc=lab,dc=example");
+  await user.selectOptions(within(pick).getByLabelText("Role of group 3"), "operator");
+  await user.click(within(pick).getByRole("button", { name: "Remove group 2" }));
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
+  pick = await openPanel(user, "Default role");
+  await choose(user, pick, "Viewer");
+  // 요청 보기는 비밀을 가린다
+  await user.click(within(sheet).getByRole("button", { name: "View the request" }));
+  const code = await screen.findByRole("dialog", { name: "View the request" });
+  expect(code).toHaveTextContent('"bind_password": "••••••"');
+  expect(code).not.toHaveTextContent("svc-secret");
+  await user.keyboard("{Escape}");
+  await create(user);
 
-  expect(await screen.findByText("Created realm lab.")).toBeInTheDocument();
+  expect((await screen.findAllByText("Created realm lab."))[0]).toBeInTheDocument();
   expect(body).toEqual({
     name: "lab",
     display: "Lab LDAP",
@@ -167,8 +247,8 @@ it("creates an LDAP realm with a group mapping", async () => {
       default: "viewer",
     },
   });
-  expect(await screen.findByText("lab")).toBeInTheDocument();
-});
+  expect(await screen.findByRole("cell", { name: "lab" })).toBeInTheDocument();
+}, 30_000);
 
 it("keeps, replaces or clears the bind password when editing", async () => {
   realms([CORP]);
@@ -189,26 +269,29 @@ it("keeps, replaces or clears the bind password when editing", async () => {
     await user.click((await rowMenuItem("corp", "Edit"))!);
     return screen.findByRole("dialog", { name: "Edit realm corp" });
   }
-  async function save(dialog: HTMLElement) {
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  async function save(sheet: HTMLElement) {
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sheet).not.toBeInTheDocument());
   }
 
-  // 비워 두면 보내지 않아 저장된 비밀번호가 남는다.
-  let dialog = await edit();
-  expect(within(dialog).getByLabelText("Name")).toHaveValue("corp");
-  expect(within(dialog).getByLabelText("Name")).toHaveAttribute("readonly");
-  expect(within(dialog).getByLabelText("Bind password")).toHaveValue("");
-  expect(
-    within(dialog).getByText("A password is saved. Leave this empty to keep it."),
-  ).toBeVisible();
-  expect(within(dialog).getByLabelText("Group 1")).toHaveValue(
-    "cn=ops,ou=groups,dc=corp,dc=example",
-  );
-  expect(within(dialog).getByLabelText("Default role")).toHaveValue("viewer");
-  await user.clear(within(dialog).getByLabelText("Display name"));
-  await save(dialog);
-  expect(await screen.findByText("Saved realm corp.")).toBeInTheDocument();
+  // 비워 두면 보내지 않아 저장된 비밀번호가 남는다. 고치기도 같은 작성기다(종류 카드 없음).
+  let sheet = await edit();
+  expect(within(sheet).queryByRole("button", { name: /^Kind/ })).toBeNull();
+  let pick = await openPanel(user, "Name");
+  expect(within(pick).getByLabelText("Name")).toHaveValue("corp");
+  expect(within(pick).getByLabelText("Name")).toHaveAttribute("readonly");
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "Sign-in to the directory");
+  expect(within(pick).getByLabelText("Bind password")).toHaveValue("");
+  expect(within(pick).getByText("A password is saved. Leave this empty to keep it.")).toBeVisible();
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "Group to role mapping");
+  expect(within(pick).getByLabelText("Group 1")).toHaveValue("cn=ops,ou=groups,dc=corp,dc=example");
+  await user.keyboard("{Escape}");
+  expect(within(sheet).getByRole("button", { name: "Default role: Viewer" })).toBeInTheDocument();
+  await fill(user, [["Display name", ""]]);
+  await save(sheet);
+  expect((await screen.findAllByText("Saved realm corp."))[0]).toBeInTheDocument();
   expect(sent[0]!.ifMatch).toBe("7");
   expect(sent[0]!.body).toEqual({
     backend: {
@@ -227,26 +310,26 @@ it("keeps, replaces or clears the bind password when editing", async () => {
   });
 
   // 새 비밀번호를 넣으면 바꾼다.
-  dialog = await edit();
-  await user.type(within(dialog).getByLabelText("Bind password"), "new-secret");
-  await save(dialog);
+  sheet = await edit();
+  await fill(user, [["Bind password", "new-secret"]]);
+  await save(sheet);
   expect(sent[1]!.body.backend.bind_password).toBe("new-secret");
 
   // 지우기를 고르면 빈 글을 보낸다(입력은 막힌다). 바인드 DN도 비워야 한다(익명 검색).
-  dialog = await edit();
-  await user.click(within(dialog).getByLabelText("Clear the saved password"));
-  expect(within(dialog).getByLabelText("Bind password")).toBeDisabled();
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(
-    within(dialog).getByText("To clear the saved password, also clear the bind DN."),
-  ).toBeVisible();
+  sheet = await edit();
+  pick = await openPanel(user, "Sign-in to the directory");
+  await user.click(within(pick).getByLabelText("Clear the saved password"));
+  expect(within(pick).getByLabelText("Bind password")).toBeDisabled();
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
+  shows(sheet, "To clear the saved password, also clear the bind DN.");
   expect(sent).toHaveLength(2);
-  await user.clear(within(dialog).getByLabelText("Bind DN"));
-  await save(dialog);
+  await fill(user, [["Bind DN", ""]]);
+  await save(sheet);
   expect(sent[2]!.body.backend.bind_password).toBe("");
   expect(sent[2]!.body.backend).not.toHaveProperty("bind_dn");
   expect(sent).toHaveLength(3);
-});
+}, 30_000);
 
 it("asks for the bind password again when the server changes", async () => {
   realms([CORP, LAB]);
@@ -268,29 +351,25 @@ it("asks for the bind password again when the server changes", async () => {
     ["CA certificate (PEM)", "-----BEGIN CERT"],
   ] as const) {
     await user.click((await rowMenuItem("corp", "Edit"))!);
-    const dialog = await screen.findByRole("dialog", { name: "Edit realm corp" });
-    await user.clear(within(dialog).getByLabelText(label));
-    await user.type(within(dialog).getByLabelText(label), value);
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(within(dialog).getByText(again)).toBeVisible();
+    const sheet = await screen.findByRole("dialog", { name: "Edit realm corp" });
+    await fill(user, [[label, value]]);
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    shows(sheet, again);
     expect(sent).toHaveLength(0);
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await closeAll(user, sheet);
   }
 
   // 바인드 DN만 비우면 비밀번호를 다시 넣을 것이 아니라 저장된 비밀번호 지우기를 골라야 한다.
   await user.click((await rowMenuItem("corp", "Edit"))!);
   const cleared = await screen.findByRole("dialog", { name: "Edit realm corp" });
-  await user.clear(within(cleared).getByLabelText("Bind DN"));
+  await fill(user, [["Bind DN", ""]]);
   await user.click(within(cleared).getByRole("button", { name: "Save" }));
-  expect(
-    within(cleared).getByText(
-      'The bind DN is empty: choose "Clear the saved password" to search anonymously.',
-    ),
-  ).toBeVisible();
+  shows(cleared, 'The bind DN is empty: choose "Clear the saved password" to search anonymously.');
   expect(within(cleared).queryByText(again)).not.toBeInTheDocument();
   expect(sent).toHaveLength(0);
-  await user.click(within(cleared).getByLabelText("Clear the saved password"));
+  const pick = await screen.findByRole("dialog", { name: /^Sign-in to the directory/ });
+  await user.click(within(pick).getByLabelText("Clear the saved password"));
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
   await user.click(within(cleared).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(cleared).not.toBeInTheDocument());
   expect(sent[0]!.backend.bind_password).toBe("");
@@ -298,12 +377,13 @@ it("asks for the bind password again when the server changes", async () => {
 
   // 새 비밀번호와 함께면 보낸다.
   await user.click((await rowMenuItem("corp", "Edit"))!);
-  const dialog = await screen.findByRole("dialog", { name: "Edit realm corp" });
-  await user.clear(within(dialog).getByLabelText("URL"));
-  await user.type(within(dialog).getByLabelText("URL"), "ldaps://other.example");
-  await user.type(within(dialog).getByLabelText("Bind password"), "svc-secret");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  const sheet = await screen.findByRole("dialog", { name: "Edit realm corp" });
+  await fill(user, [
+    ["URL", "ldaps://other.example"],
+    ["Bind password", "svc-secret"],
+  ]);
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sheet).not.toBeInTheDocument());
   expect(sent[1]!.backend).toMatchObject({
     url: "ldaps://other.example",
     bind_password: "svc-secret",
@@ -313,13 +393,51 @@ it("asks for the bind password again when the server changes", async () => {
   await user.click((await rowMenuItem("lab", "Edit"))!);
   const lab = await screen.findByRole("dialog", { name: "Edit realm lab" });
   await user.click(within(lab).getByRole("button", { name: "Save" }));
+  shows(lab, "Enter a bind password for the bind DN, or clear the bind DN to search anonymously.");
+  // 저장은 첫 문제의 창을 그 칸에 열어 둔다
+  const bind = await screen.findByRole("dialog", { name: /^Sign-in to the directory/ });
+  expect(within(bind).getByLabelText("Bind password")).toBeInvalid();
+}, 30_000);
+
+it("creates a similar realm with the same settings and the secrets left empty", async () => {
+  realms([CORP]);
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/realms"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(LAB, { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<RealmsPage />);
+  await user.click((await rowMenuItem("corp", "Create similar…"))!);
+  const sheet = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
   expect(
-    within(lab).getByText(
-      "Enter a bind password for the bind DN, or clear the bind DN to search anonymously.",
-    ),
-  ).toBeVisible();
-  expect(within(lab).getByLabelText("Bind password")).toBeInvalid();
-});
+    within(sheet).getByRole("button", { name: /^Name: corp-2 — Corp directory/ }),
+  ).toBeInTheDocument();
+  expect(
+    within(sheet).getByRole("button", { name: /^Connection: ldaps:\/\/ldap\.corp\.example/ }),
+  ).toBeInTheDocument();
+  // 비밀번호는 베끼지 않는다 — 바인드 DN이 있으니 다시 넣으라고 한다
+  await create(user);
+  shows(
+    sheet,
+    "Enter a bind password for the bind DN, or clear the bind DN to search anonymously.",
+  );
+  expect(body).toBeUndefined();
+  const pick = await screen.findByRole("dialog", { name: /^Sign-in to the directory/ });
+  expect(within(pick).getByLabelText("Bind password")).toHaveValue("");
+  await fillIn(user, "Bind password", "svc-secret", pick);
+  await user.keyboard("{Enter}");
+  await create(user);
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body).toEqual({
+    name: "corp-2",
+    display: "Corp directory",
+    backend: { ...CORP.backend, has_bind_password: undefined, bind_password: "svc-secret" },
+    roles: CORP.roles,
+  });
+}, 30_000);
 
 it("deletes a realm after confirming", async () => {
   const change = realms([CORP, LAB]);
@@ -466,63 +584,73 @@ it("creates an OIDC realm and shows the redirect URI to register", async () => {
     }),
   );
   const user = userEvent.setup();
-  renderPage(<RealmsPage />);
+  const { container } = renderPage(<RealmsPage />);
   await screen.findByText("corp");
   await user.click(screen.getByRole("button", { name: "Create an LDAP realm" }));
-  let dialog = await screen.findByRole("dialog", { name: "Create an LDAP realm" });
-  await user.selectOptions(within(dialog).getByLabelText("Kind"), "oidc");
-  dialog = await screen.findByRole("dialog", { name: "Create an OIDC realm" });
-  expect(within(dialog).queryByLabelText("Base DN")).not.toBeInTheDocument();
+  await screen.findByRole("dialog", { name: "Create an LDAP realm" });
+  // 종류 카드
+  let pick = await openPanel(user, "Kind");
+  await choose(user, pick, "OIDC");
+  const sheet = await screen.findByRole("dialog", { name: "Create an OIDC realm" });
   // 서버의 기본값으로 시작한다.
-  expect(within(dialog).getByLabelText("Scopes")).toHaveValue("openid profile email");
-  expect(within(dialog).getByLabelText("Username claim")).toHaveValue("preferred_username");
-  expect(within(dialog).getByLabelText("Groups claim")).toHaveValue("groups");
-  expect(within(dialog).getByLabelText("Timeout (seconds)")).toHaveValue("10");
+  pick = await openPanel(user, "Finding users");
+  expect(within(pick).queryByLabelText("User filter")).not.toBeInTheDocument();
+  expect(within(pick).getByLabelText("Scopes")).toHaveValue("openid profile email");
+  expect(within(pick).getByLabelText("Username claim")).toHaveValue("preferred_username");
+  expect(within(pick).getByLabelText("Groups claim")).toHaveValue("groups");
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "Connection");
+  expect(within(pick).queryByLabelText("Base DN")).not.toBeInTheDocument();
   // 이 노드의 콜백 주소를 IdP에 등록하도록 보이고 복사할 수 있다.
   const uri = `${window.location.origin}/api/v1/auth/oidc/callback`;
-  expect(within(dialog).getByLabelText("Redirect URI")).toHaveValue(uri);
-  expect(within(dialog).getByLabelText("Redirect URI")).toHaveAttribute("readonly");
-  await user.click(within(dialog).getByRole("button", { name: "Copy the redirect URI" }));
+  expect(within(pick).getByLabelText("Redirect URI")).toHaveValue(uri);
+  expect(within(pick).getByLabelText("Redirect URI")).toHaveAttribute("readonly");
+  await user.click(within(pick).getByRole("button", { name: "Copy the redirect URI" }));
   expect(await navigator.clipboard.readText()).toBe(uri);
+  await expectNoAxeViolations(container);
+  await user.keyboard("{Escape}");
 
   // 서버 검증과 같은 검사: https issuer(쿼리 없음), client ID, openid scope, 클레임 이름.
-  await user.type(within(dialog).getByLabelText("Name"), "okta");
-  await user.type(within(dialog).getByLabelText("Issuer"), "http://corp.okta.example");
-  await user.clear(within(dialog).getByLabelText("Scopes"));
-  await user.type(within(dialog).getByLabelText("Scopes"), "profile email");
-  await user.clear(within(dialog).getByLabelText("Groups claim"));
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(
-    within(dialog).getByText("Use https://host[:port][/path] without a query or fragment."),
-  ).toBeVisible();
-  expect(within(dialog).getByLabelText("Client ID")).toHaveAccessibleDescription(
+  await fill(user, [
+    ["Name", "okta"],
+    ["Issuer", "http://corp.okta.example"],
+    ["Scopes", "profile email"],
+    ["Groups claim", ""],
+  ]);
+  await create(user);
+  shows(sheet, "Use https://host[:port][/path] without a query or fragment.");
+  shows(sheet, "Include openid.");
+  pick = await screen.findByRole("dialog", { name: /^Connection/ });
+  expect(within(pick).getByLabelText("Client ID")).toHaveAccessibleDescription(
     expect.stringContaining("Enter a value."),
   );
-  expect(within(dialog).getByText("Include openid.")).toBeVisible();
-  expect(within(dialog).getByLabelText("Groups claim")).toBeInvalid();
-  await user.clear(within(dialog).getByLabelText("Issuer"));
-  await user.type(within(dialog).getByLabelText("Issuer"), "https://corp.okta.example/?x=1");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByLabelText("Issuer")).toBeInvalid();
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "Finding users");
+  expect(within(pick).getByLabelText("Groups claim")).toBeInvalid();
+  await user.keyboard("{Escape}");
+  await fill(user, [["Issuer", "https://corp.okta.example/?x=1"]]);
+  await create(user);
+  pick = await screen.findByRole("dialog", { name: /^Connection/ });
+  expect(within(pick).getByLabelText("Issuer")).toBeInvalid();
   expect(body).toBeUndefined();
+  await user.keyboard("{Escape}");
 
-  await user.type(within(dialog).getByLabelText("Display name"), "Okta");
-  await user.clear(within(dialog).getByLabelText("Issuer"));
-  await user.type(
-    within(dialog).getByLabelText("Issuer"),
-    "https://corp.okta.example/oauth2/default",
-  );
-  await user.type(within(dialog).getByLabelText("Client ID"), "oplite");
-  await user.type(within(dialog).getByLabelText("Client secret"), "client-secret");
-  await user.clear(within(dialog).getByLabelText("Scopes"));
-  await user.type(within(dialog).getByLabelText("Scopes"), " openid  profile email groups ");
-  await user.type(within(dialog).getByLabelText("Groups claim"), "groups");
-  await user.click(within(dialog).getByRole("button", { name: "Add group" }));
-  await user.type(within(dialog).getByLabelText("Group 1"), "opl-admins");
-  await user.selectOptions(within(dialog).getByLabelText("Role of group 1"), "admin");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fill(user, [
+    ["Display name", "Okta"],
+    ["Issuer", "https://corp.okta.example/oauth2/default"],
+    ["Client ID", "oplite"],
+    ["Client secret", "client-secret"],
+    ["Scopes", " openid  profile email groups "],
+    ["Groups claim", "groups"],
+  ]);
+  pick = await openPanel(user, "Group to role mapping");
+  await user.click(within(pick).getByRole("button", { name: "Add group" }));
+  await user.type(within(pick).getByLabelText("Group 1"), "opl-admins");
+  await user.selectOptions(within(pick).getByLabelText("Role of group 1"), "admin");
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
+  await create(user);
 
-  expect(await screen.findByText("Created realm okta.")).toBeInTheDocument();
+  expect((await screen.findAllByText("Created realm okta."))[0]).toBeInTheDocument();
   expect(body).toEqual({
     name: "okta",
     display: "Okta",
@@ -538,7 +666,7 @@ it("creates an OIDC realm and shows the redirect URI to register", async () => {
     },
     roles: { groups: [{ group: "opl-admins", role: "admin" }] },
   });
-});
+}, 30_000);
 
 it("keeps, replaces or clears the client secret when editing", async () => {
   realms([OKTA]);
@@ -558,22 +686,28 @@ it("keeps, replaces or clears the client secret when editing", async () => {
     await user.click((await rowMenuItem("okta", "Edit"))!);
     return screen.findByRole("dialog", { name: "Edit realm okta" });
   }
-  async function save(dialog: HTMLElement) {
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  async function save(sheet: HTMLElement) {
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sheet).not.toBeInTheDocument());
   }
   const again = "Enter the client secret again: the issuer, client ID or CA certificate changed.";
 
   // 비워 두면 보내지 않아 저장된 비밀이 남는다. 종류는 고칠 수 없다.
-  let dialog = await edit();
-  expect(within(dialog).queryByLabelText("Kind")).not.toBeInTheDocument();
-  expect(within(dialog).getByLabelText("Issuer")).toHaveValue(
-    "https://corp.okta.example/oauth2/default",
-  );
-  expect(within(dialog).getByLabelText("Scopes")).toHaveValue("openid profile email groups");
-  expect(within(dialog).getByLabelText("Client secret")).toHaveValue("");
-  expect(within(dialog).getByText("A secret is saved. Leave this empty to keep it.")).toBeVisible();
-  await save(dialog);
+  let sheet = await edit();
+  expect(within(sheet).queryByRole("button", { name: /^Kind/ })).not.toBeInTheDocument();
+  expect(
+    within(sheet).getByRole("button", {
+      name: /^Connection: https:\/\/corp\.okta\.example\/oauth2\/default/,
+    }),
+  ).toBeInTheDocument();
+  let pick = await openPanel(user, "Finding users");
+  expect(within(pick).getByLabelText("Scopes")).toHaveValue("openid profile email groups");
+  await user.keyboard("{Escape}");
+  pick = await openPanel(user, "Sign-in to the directory");
+  expect(within(pick).getByLabelText("Client secret")).toHaveValue("");
+  expect(within(pick).getByText("A secret is saved. Leave this empty to keep it.")).toBeVisible();
+  await user.keyboard("{Escape}");
+  await save(sheet);
   expect(sent[0]!.ifMatch).toBe("9");
   expect(sent[0]!.body.backend).toEqual({
     kind: "oidc",
@@ -591,36 +725,36 @@ it("keeps, replaces or clears the client secret when editing", async () => {
     ["Client ID", "other"],
     ["CA certificate (PEM)", "-----BEGIN CERT"],
   ] as const) {
-    dialog = await edit();
-    await user.clear(within(dialog).getByLabelText(label));
-    await user.type(within(dialog).getByLabelText(label), value);
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(within(dialog).getByText(again)).toBeVisible();
+    sheet = await edit();
+    await fill(user, [[label, value]]);
+    await user.click(within(sheet).getByRole("button", { name: "Save" }));
+    shows(sheet, again);
     expect(sent).toHaveLength(1);
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await closeAll(user, sheet);
   }
 
   // 새 비밀과 함께면 보낸다.
-  dialog = await edit();
-  await user.clear(within(dialog).getByLabelText("Client ID"));
-  await user.type(within(dialog).getByLabelText("Client ID"), "other");
-  await user.type(within(dialog).getByLabelText("Client secret"), "new-secret");
-  await save(dialog);
+  sheet = await edit();
+  await fill(user, [
+    ["Client ID", "other"],
+    ["Client secret", "new-secret"],
+  ]);
+  await save(sheet);
   expect(sent[1]!.body.backend).toMatchObject({ client_id: "other", client_secret: "new-secret" });
 
   // 지우기를 고르면 빈 글을 보낸다(공개 클라이언트). 입력은 막히고 바뀐 issuer도 괜찮다.
-  dialog = await edit();
-  await user.click(within(dialog).getByLabelText("Clear the saved secret (public client)"));
-  expect(within(dialog).getByLabelText("Client secret")).toBeDisabled();
-  await user.clear(within(dialog).getByLabelText("Issuer"));
-  await user.type(within(dialog).getByLabelText("Issuer"), "https://other.example");
-  await save(dialog);
+  sheet = await edit();
+  pick = await openPanel(user, "Sign-in to the directory");
+  await user.click(within(pick).getByLabelText("Clear the saved secret (public client)"));
+  expect(within(pick).getByLabelText("Client secret")).toBeDisabled();
+  await user.click(within(pick).getByRole("button", { name: "Apply" }));
+  await fill(user, [["Issuer", "https://other.example"]]);
+  await save(sheet);
   expect(sent[2]!.body.backend).toMatchObject({
     issuer: "https://other.example",
     client_secret: "",
   });
-});
+}, 30_000);
 
 it("edits a public client without asking for a secret", async () => {
   const pub = { ...OKTA, backend: { ...OKTA.backend, has_client_secret: false } };
@@ -635,15 +769,19 @@ it("edits a public client without asking for a secret", async () => {
   const user = userEvent.setup();
   renderPage(<RealmsPage />);
   await user.click((await rowMenuItem("okta", "Edit"))!);
-  const dialog = await screen.findByRole("dialog", { name: "Edit realm okta" });
-  expect(within(dialog).getByText("Leave empty for a public client (PKCE only).")).toBeVisible();
+  const sheet = await screen.findByRole("dialog", { name: "Edit realm okta" });
   expect(
-    within(dialog).queryByLabelText("Clear the saved secret (public client)"),
+    within(sheet).getByRole("button", { name: /^Sign-in to the directory: Public client/ }),
+  ).toBeInTheDocument();
+  const pick = await openPanel(user, "Sign-in to the directory");
+  expect(within(pick).getByText("Leave empty for a public client (PKCE only).")).toBeVisible();
+  expect(
+    within(pick).queryByLabelText("Clear the saved secret (public client)"),
   ).not.toBeInTheDocument();
-  await user.clear(within(dialog).getByLabelText("Issuer"));
-  await user.type(within(dialog).getByLabelText("Issuer"), "https://other.example/");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  await user.keyboard("{Escape}");
+  await fill(user, [["Issuer", "https://other.example/"]]);
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sheet).not.toBeInTheDocument());
   expect(body!.backend.issuer).toBe("https://other.example/");
   expect(body!.backend).not.toHaveProperty("client_secret");
 });

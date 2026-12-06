@@ -2,7 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, Pencil, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -17,7 +17,6 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
-import { InfoButton } from "@/components/InfoButton";
 import { PageHeader } from "@/components/PageHeader";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
@@ -45,11 +44,13 @@ import {
   useObjectNames,
   usePrincipalNames,
 } from "@/permissions/PermissionsPanel";
+import { useCreateParam } from "@/lib/createParam";
+import { checkGroup, type GroupValues, groupSpec } from "@/permissions/groupForm";
 import { errorMessage } from "@/i18n/errors";
-import { validName } from "@/vms/form";
 
-/** 디렉터리 그룹 이름의 최대 길이(서버 `MAX_EXTERNAL_GROUP`) */
-const MAX_EXTERNAL_GROUP = 1024;
+// 만들기 빠른 카드·작성기(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 열 때 받는다.
+const QuickGroup = lazy(() => import("@/accounts/create/load").then((m) => m.quickGroup()));
+const RoleComposer = lazy(() => import("@/accounts/create/load").then((m) => m.roleComposer()));
 
 /** 관리자가 아니면 읽지 않고 안내한다(주소로 바로 들어올 수 있다). */
 function AdminOnly({ title }: { title: string }) {
@@ -333,6 +334,7 @@ export function RolesPage() {
   const [picked, setPicked] = useState<string | null>(null);
   const current = roles.data?.find((r) => r.name === picked) ?? roles.data?.[0];
   const roleName = (role: AccessRole) => (role.builtin ? t(`roles.${role.name}`) : role.name);
+  useCreateParam(() => setEditing("new"), admin, roles.isSuccess);
 
   if (!admin) {
     return <AdminOnly title={t("nav.roles")} />;
@@ -440,15 +442,18 @@ export function RolesPage() {
         </div>
       )}
       {editing && (
-        <RoleDialog
-          role={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
-          onDone={async (saved) => {
-            // 새로 만든(고친) 역할을 골라 둔다.
-            setPicked(saved);
-            await changed();
-          }}
-        />
+        <Suspense fallback={null}>
+          <RoleComposer
+            role={editing === "new" ? null : editing}
+            roles={roles.data ?? []}
+            onClose={() => setEditing(null)}
+            onDone={async (saved) => {
+              // 새로 만든(고친) 역할을 골라 둔다.
+              setPicked(saved);
+              await changed();
+            }}
+          />
+        </Suspense>
       )}
       <ConfirmDialog
         open={removing !== null}
@@ -468,145 +473,6 @@ export function RolesPage() {
   );
 }
 
-function RoleDialog({
-  role,
-  onClose,
-  onDone,
-}: {
-  role: AccessRole | null;
-  onClose(): void;
-  onDone(saved: string): Promise<unknown>;
-}) {
-  const { t } = useTranslation();
-  const [name, setName] = useState(role?.name ?? "");
-  const [description, setDescription] = useState(role?.description ?? "");
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(role?.privileges ?? []));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // 이 웹이 모르는 권한(새 서버가 더한 것). 고를 칸이 없으니 그대로 두고 함께 보낸다(PUT은 목록을 바꿔 쓴다).
-  const unknown = (role?.privileges ?? []).filter(
-    (p) => !(PRIVILEGES as readonly string[]).includes(p),
-  );
-  const toggle = (p: string, on: boolean) =>
-    setChosen((prev) => {
-      const next = new Set(prev);
-      if (on) {
-        next.add(p);
-      } else {
-        next.delete(p);
-      }
-      return next;
-    });
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    if (!role && (!validName(name) || ["admin", "operator", "viewer", "none"].includes(name))) {
-      found.name = "roleEditor.badName";
-    }
-    if (chosen.size === 0) {
-      found.privileges = "roleEditor.noPrivileges";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const privileges = [...PRIVILEGES.filter((p) => chosen.has(p)), ...unknown];
-    if (role) {
-      await call(
-        api.PUT("/access-roles/{key}", {
-          params: { path: { key: role.id! }, header: { "If-Match": role.revision } },
-          body: { privileges, description },
-        }),
-      );
-    } else {
-      await call(api.POST("/access-roles", { body: { name, privileges, description } }));
-    }
-    toast.success(t("roleEditor.saved", { name }));
-    await onDone(name);
-  }
-
-  return (
-    <FormDialog
-      size="lg"
-      title={role ? t("roleEditor.editTitle", { name: role.name }) : t("roleEditor.createTitle")}
-      submitLabel={role ? t("common.save") : t("common.create")}
-
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      {!role && (
-        <Field
-          id="role-name"
-          label={t("common.name")}
-          error={errors.name}
-          help={t("help.roles.name")}
-        >
-          {(a11y) => (
-            <Input
-              id="role-name"
-              autoComplete="off"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              {...a11y}
-            />
-          )}
-        </Field>
-      )}
-      <Field
-        id="role-description"
-        label={t("roleEditor.description")}
-        help={t("help.roles.description")}
-      >
-        {(a11y) => (
-          <Input
-            id="role-description"
-            autoComplete="off"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-2 flex items-center gap-1 text-sm font-medium">
-          {t("roleEditor.privileges")}
-          <InfoButton topic="roles.page" label={t("roleEditor.privileges")} />
-        </legend>
-        {errors.privileges && (
-          <p role="alert" className="text-xs text-destructive">
-            {t(errors.privileges)}
-          </p>
-        )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {PRIVILEGE_GROUPS.map((group) => (
-            <div key={group.id} className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground uppercase">
-                {group.id}
-              </span>
-              {group.privileges.map((p) => (
-                <div key={p} className="flex items-center gap-2">
-                  <Checkbox
-                    id={`priv-${p}`}
-                    checked={chosen.has(p)}
-                    onCheckedChange={(v) => toggle(p, v === true)}
-                  />
-                  <Label htmlFor={`priv-${p}`} className="font-mono text-xs">
-                    {p}
-                  </Label>
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-        {unknown.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {t("roleEditor.kept", { privileges: unknown.join(", ") })}
-          </p>
-        )}
-      </fieldset>
-    </FormDialog>
-  );
-}
-
 /** 설정 › 그룹: 로컬 멤버와 연결한 디렉터리 그룹(LDAP·OIDC 영역의 그룹 이름) */
 export function GroupsPage() {
   const { t } = useTranslation();
@@ -615,7 +481,17 @@ export function GroupsPage() {
   const queryClient = useQueryClient();
   const groups = useGroups(admin);
   const users = useUsers(admin);
-  const [editing, setEditing] = useState<Group | "new" | null>(null);
+  // 고치기, 또는 빠른 카드의 "자세히…"(같은 값을 들고 대화상자로)
+  const [editing, setEditing] = useState<Group | { draft: GroupValues } | null>(null);
+  // 빠른 카드(만들기 개편 CX-5): 한 번 펼치면 남겨 둔다(접어도 값이 남게). 넘겨받은 초안이 오면 새로 그린다(`key`).
+  const [creating, setCreating] = useState(false);
+  const [card, setCard] = useState<{ key: number; draft?: string } | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const create = (draft?: string) => {
+    setCard((c) => (draft || !c ? { key: (c?.key ?? 0) + 1, draft } : c));
+    setCreating(true);
+  };
+  useCreateParam(({ draft }) => create(draft), admin);
   const [removing, setRemoving] = useState<Group | null>(null);
   const userName = useMemo(() => new Map(users.data?.map((u) => [u.id, u.name])), [users.data]);
   const changed = () => queryClient.invalidateQueries({ queryKey: ["groups"] });
@@ -683,12 +559,33 @@ export function GroupsPage() {
         help="groups"
         intro={t("help.groups.intro")}
         actions={
-          <Button onClick={() => setEditing("new")}>
+          <Button ref={opener} aria-expanded={creating} onClick={() => create()}>
             <Plus />
             {t("groupEditor.createTitle")}
           </Button>
         }
       />
+      {card && (
+        <Suspense fallback={null}>
+          <QuickGroup
+            key={card.key}
+            open={creating}
+            onOpenChange={(o) => {
+              setCreating(o);
+              if (!o) {
+                setTimeout(() => opener.current?.focus());
+              }
+            }}
+            users={users.data ?? []}
+            draft={card.draft}
+            onMore={(draft) => {
+              setCreating(false);
+              setEditing({ draft });
+            }}
+            onDone={changed}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="groups"
         labelledBy="groups-title"
@@ -708,7 +605,7 @@ export function GroupsPage() {
             description={t("help.groups.empty")}
             help="groups.page"
             action={
-              <Button onClick={() => setEditing("new")}>
+              <Button onClick={() => create()}>
                 <Plus />
                 {t("groupEditor.createTitle")}
               </Button>
@@ -718,7 +615,8 @@ export function GroupsPage() {
       />
       {editing && (
         <GroupDialog
-          group={editing === "new" ? null : editing}
+          group={"draft" in editing ? null : editing}
+          draft={"draft" in editing ? editing.draft : undefined}
           onClose={() => setEditing(null)}
           onDone={changed}
         />
@@ -748,10 +646,13 @@ export function GroupsPage() {
 
 function GroupDialog({
   group,
+  draft,
   onClose,
   onDone,
 }: {
   group: Group | null;
+  /** 만들기: 빠른 카드의 "자세히…"가 넘긴 값 */
+  draft?: GroupValues;
   onClose(): void;
   onDone(): Promise<unknown>;
 }) {
@@ -762,38 +663,29 @@ function GroupDialog({
     queryFn: () => call(api.GET("/realms")),
     select: (list) => list.items,
   });
-  const [name, setName] = useState(group?.name ?? "");
-  const [description, setDescription] = useState(group?.spec.description ?? "");
-  const [members, setMembers] = useState<ReadonlySet<string>>(
-    () => new Set(group?.spec.members ?? []),
+  const [name, setName] = useState(group?.name ?? draft?.name ?? "");
+  const [description, setDescription] = useState(
+    group?.spec.description ?? draft?.description ?? "",
   );
-  const [external, setExternal] = useState<ExternalGroupRef[]>(group?.spec.external ?? []);
+  const [members, setMembers] = useState<ReadonlySet<string>>(
+    () => new Set(group?.spec.members ?? draft?.members ?? []),
+  );
+  const [external, setExternal] = useState<ExternalGroupRef[]>(
+    group?.spec.external ?? draft?.external ?? [],
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   // 지운 영역(목록을 읽은 뒤에만 안다). 선택 칸에 "(지워짐)"으로 보이고 저장을 막는다(리뷰 2).
   const deleted = (realm: string) =>
     realm !== "" && realms.isSuccess && !realms.data.some((r) => r.name === realm);
 
   async function submit() {
-    const found: Record<string, string> = {};
-    if (!group && !validName(name)) {
-      found.name = "forms.name";
-    }
-    if (external.some((e) => !e.realm || !e.group.trim())) {
-      found.external = "groupEditor.badExternal";
-    } else if (external.some((e) => deleted(e.realm))) {
-      found.external = "groupEditor.deletedRealm";
-    } else if (external.some((e) => e.group.trim().length > MAX_EXTERNAL_GROUP)) {
-      found.external = "groupEditor.longExternal";
-    }
+    const values = { name, description, members: [...members], external };
+    const found = checkGroup(values, { creating: !group, deleted });
     setErrors(found);
     if (Object.keys(found).length > 0) {
       return false;
     }
-    const spec = {
-      members: [...members],
-      external: external.map((e) => ({ realm: e.realm, group: e.group.trim() })),
-      description,
-    };
+    const spec = groupSpec(values);
     if (group) {
       await call(
         api.PUT("/groups/{key}", {
