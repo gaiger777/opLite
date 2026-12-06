@@ -53,10 +53,20 @@ pub fn meter_band_drops(text: &str, ids: &BTreeSet<u32>) -> u64 {
 
 impl OvnHost {
     /// ovn-controller가 ACL 기록을 로그 파일에 info로 쓰게 한다(멱등 — SDN 에이전트가 시작·차례마다 부른다).
+    ///
+    /// 그다음 `vlog/reopen`: 로그 파일이 돌려졌는데(logrotate) ovn-controller가 지운 옛 파일에 계속 쓰면 수집기가 읽는
+    /// 새 파일은 비어 있다 — 실험실(Rocky 10, `ovn26.03`)에서 배포판 logrotate의 postrotate `vlog/reopen`이 듣지 않아
+    /// ovn-controller가 `ovn-controller.log-<날짜> (deleted)`에 쓰고 있었다(계획 89-9). OVS의 reopen은 같은 파일(장치·inode)이면
+    /// 아무것도 하지 않으므로 차례마다 불러도 된다.
     pub async fn ensure_acl_log(&self) -> Result<(), OvnError> {
         self.run_ok(&Cmd::new(
             "ovn-appctl",
             &["-t", "ovn-controller", "vlog/set", ACL_LOG_VLOG],
+        ))
+        .await?;
+        self.run_ok(&Cmd::new(
+            "ovn-appctl",
+            &["-t", "ovn-controller", "vlog/reopen"],
         ))
         .await
         .map(|_| ())
