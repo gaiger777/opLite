@@ -30,8 +30,7 @@ const FIELD = /<(?:Field|Checkbox|FolderSelect|FilePicker|[A-Z]\w*Fields?)\b/g;
 const SHEETS_858 = [
   "/src/templates/DeployDialog.tsx",
   "/src/images/ImageDownloadDialog.tsx",
-  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`)
-  "/src/certs/dialogs.tsx",
+  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`), 인증서도(CX-8 — `certs/create/cert.tsx`)
   "/src/storage/UploadDialog.tsx",
   "/src/numa/NodeTopologySection.tsx",
   "/src/exports/ExportDialog.tsx",
@@ -46,6 +45,8 @@ const COMPOSERS = [
   // 경보 규칙·알림 대상 만들기·고치기(만들기 개편 CX-7 — 85-6 서랍에서)
   "/src/alerts/create/rule.tsx",
   "/src/alerts/create/target.tsx",
+  // 인증서(CX-8)
+  "/src/certs/create/cert.tsx",
 ];
 
 /**

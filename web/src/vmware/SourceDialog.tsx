@@ -24,7 +24,7 @@ import {
 /** 연결 칸 → (처음 보는 인증서면) 지문 확인 */
 type Step = "form" | "trust";
 
-interface SourceForm {
+export interface SourceForm {
   name: string;
   host: string;
   port: string;
@@ -90,6 +90,20 @@ export function checkSourceForm(
   return errors;
 }
 
+/** 더하기 본문(`POST /vmware-sources`) — 빠른 카드(`remotes/create/vmwareSource.tsx`)도 같은 함수를 쓴다 */
+export function sourceCreateBody(form: SourceForm, fingerprint?: string): CreateSourceRequest {
+  return {
+    name: form.name,
+    host: form.host.trim(),
+    port: Number(form.port),
+    user: form.user.trim(),
+    password: form.password,
+    ...(form.datacenter.trim() ? { datacenter_hint: form.datacenter.trim() } : {}),
+    ...(form.vddk ? { vddk: form.libdir.trim() ? { libdir: form.libdir.trim() } : {} } : {}),
+    ...(fingerprint ? { fingerprint } : {}),
+  };
+}
+
 /**
  * vCenter·ESXi 연결을 더하거나 고친다. 처음 보는 인증서면 서버가 알려 준 지문(SHA-256, VDDK에 쓰는 SHA-1)을 보이고 믿기로
  * 하면 다시 보낸다(`EsxiImportDialog`와 같은 흐름). 비밀번호는 이 컴포넌트의 상태에만 있고 요청 본문으로만 보낸다(서버는
@@ -116,19 +130,6 @@ export function SourceDialog({
   const [offered, setOffered] = useState<{ fingerprint: string; thumbprint?: string } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (patch: Partial<SourceForm>) => setForm((f) => ({ ...f, ...patch }));
-
-  function createBody(fingerprint?: string): CreateSourceRequest {
-    return {
-      name: form.name,
-      host: form.host.trim(),
-      port: Number(form.port),
-      user: form.user.trim(),
-      password: form.password,
-      ...(form.datacenter.trim() ? { datacenter_hint: form.datacenter.trim() } : {}),
-      ...(form.vddk ? { vddk: form.libdir.trim() ? { libdir: form.libdir.trim() } : {} } : {}),
-      ...(fingerprint ? { fingerprint } : {}),
-    };
-  }
 
   /** 바꾼 칸만(`SourcePatch`) */
   function patchBody(fingerprint?: string): SourcePatch {
@@ -168,7 +169,9 @@ export function SourceDialog({
           }),
         );
       } else {
-        const created = await call(api.POST("/vmware-sources", { body: createBody(fingerprint) }));
+        const created = await call(
+          api.POST("/vmware-sources", { body: sourceCreateBody(form, fingerprint) }),
+        );
         onSaved?.(created.id);
       }
     } catch (err) {

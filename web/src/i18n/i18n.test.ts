@@ -60,6 +60,10 @@ import placementCreateEn from "@/placement/create/i18n/en.json";
 import placementCreateKo from "@/placement/create/i18n/ko.json";
 import alertCreateEn from "@/alerts/create/i18n/en.json";
 import alertCreateKo from "@/alerts/create/i18n/ko.json";
+import certCreateEn from "@/certs/create/i18n/en.json";
+import certCreateKo from "@/certs/create/i18n/ko.json";
+import connCreateEn from "@/remotes/create/i18n/en.json";
+import connCreateKo from "@/remotes/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -127,6 +131,9 @@ it("has the same keys in every language", () => {
     [placementCreateEn, placementCreateKo, "placementCreate"],
     // 경보 규칙·알림 대상 만들기(CX-7 — `alerts/create/strings.ts`)
     [alertCreateEn, alertCreateKo, "alertCreate"],
+    // 인증서·연결 만들기 흐름(CX-8 — `certs/create/load.ts`·`remotes/create/load.ts`)
+    [certCreateEn, certCreateKo, "certCreate"],
+    [connCreateEn, connCreateKo, "connCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

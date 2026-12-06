@@ -222,14 +222,15 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "certificate",
     group: "access",
-    to: "/settings/certificates",
+    to: "/settings/certificates?create=1",
     gate: { write: "certificate" },
     terms: "certificate tls acme lets encrypt",
+    similar: true,
   },
   {
     id: "remote",
     group: "access",
-    to: "/remotes/-manage",
+    to: "/remotes/-manage?create=1",
     gate: { write: "remote" },
     terms: "remote cluster connection",
   },
