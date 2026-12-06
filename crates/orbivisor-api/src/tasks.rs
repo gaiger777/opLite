@@ -1224,7 +1224,7 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
         fleet_migrate::discard(ctx, task, remote, error).await;
     }
     if let TaskOp::VmFleetMove { remote, .. } = task.spec.op {
-        fleet_move::discard(ctx, task, remote).await;
+        fleet_move::discard(ctx, task, remote, error).await;
     }
     if task.spec.op.is_ceph() {
         ceph::finished(ctx, task, Some(error)).await;

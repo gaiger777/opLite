@@ -7,49 +7,45 @@
 //! 3. **디스크**: 복사 모드 디스크마다 통로 채널 `nbd:<i>`(대상 노드의 쓰기 `qemu-nbd`)에 `qemu-img convert -n
 //!    --target-is-zero`([`Storage::write_to_nbd`](orbivisor_driver::Storage::write_to_nbd)). 같은 저장소 모드는 복사 없음.
 //! 4. **펌웨어**: UEFI 변수·TPM 상태를 `file:uefi-vars`·`file:tpm`으로 보낸다(대상이 템플릿 크기가 다른 변수는 버리고 경고).
-//! 5. **확정**: `state: committing`을 쓴 뒤 `POST …/commit`. 4xx면 확정 안 됨(되돌림), 닿지 않거나 5xx면 [`COMMIT_WAIT`]
-//!    동안 다시 보내고(멱등) 끝내 모르면 `in_doubt`(`fleet_commit_unknown`).
-//! 6. **원본 정리**: 복사한 원본 볼륨 이미지를 지우고(같은 저장소는 기록만), 이 노드의 펌웨어 파일, VM 기록(IPAM이 함께
-//!    풀린다)·볼륨 기록을 지운다. 감사 `vm.fleet_move.out`.
+//! 5. **확정**: `state: committing`을 쓴 뒤 `POST …/commit`(라이브와 같은 [`fleet_commit::commit`](crate::fleet_commit::commit)):
+//!    4xx면 확정 안 됨(되돌림), 모호하면 `[fleet] commit_timeout` 동안 대상에 묻고 끝내 모르면 `in_doubt`(Task 실패
+//!    `fleet_commit_unknown` — `POST /vms/{key}/fleet-migrate/resolve`가 푼다).
+//! 6. **원본 정리**: VM 기록(IPAM이 함께 풀린다)·볼륨 기록을 지우고, 이 노드의 기록 파일(`source` — 복사한 디스크만 적는다)대로
+//!    원본 이미지를 지운다(같은 저장소 모드 이미지는 어떤 길에서도 지우지 않는다), 펌웨어 파일을 지운다. 감사 `vm.fleet_move.out`.
 //! 7. `start`면 대상에서 켠다(대상의 켜기 Task) — 실패해도 옮기기는 성공(경고).
 //!
-//! 확정 전 실패는 [`discard`](실행기의 실패 정리)가 대상에 `abort`를 보내고 표시를 지운다 — VM은 꺼진 채 원본에 남는다.
+//! 실패와 중단은 [`discard`](실행기의 실패 정리)가 라이브와 같은 규칙으로 다룬다: 확정 전이면 대상에 `abort`를 보내고 표시를
+//! 지운다(VM은 꺼진 채 원본에 남는다), 확정을 보냈을 수 있으면 대상에 물어 정리를 잇거나 되돌리거나 `in_doubt`로 둔다.
 
-use std::path::Path;
 use std::time::Duration;
 
 use axum::http::Method;
 use orbivisor_driver::{uefi_vars_path, vm_state_dir};
+use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::fleet_move::{
-    self as fm, FileReceipt, FleetDiskMode, FleetMigrateRequest, FleetMoveState, FleetReservation,
+    self as fm, CommitVerdict, FileReceipt, FleetDiskMode, FleetMigrateRequest, FleetMoveState,
+    FleetReservation,
 };
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::remote::{Remote, RemoteSpec};
-use orbivisor_types::storage::{StoragePool, Volume, VolumeSpec};
+use orbivisor_types::storage::{StoragePool, Volume};
 use orbivisor_types::task::{Task, TaskProgress, TaskSpec, TaskState, TaskStatus};
-use orbivisor_types::vm::{Firmware, PowerState, Vm, VmSpec};
-use serde_json::json;
+use orbivisor_types::vm::{Firmware, PowerState, Vm};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use super::Ctx;
 use super::snapshot::{check_local, fetch_vars, get_vm, is_down, ready_disks};
-use crate::fleet_move::{remote_json, remote_rejected, write_fleet_move};
+use crate::fleet_commit::{self as fc, Commit, Renewer};
+use crate::fleet_move::{remote_json, remote_rejected};
 use crate::fleet_tunnel::{Tunnel, TunnelTarget, tunnel_endpoints};
+use crate::migration_disks::{self, DiskRecord, RecordedVolume, Role};
 use crate::remote_client::RemoteClient;
 
 /// 꺼지기를 기다리는 한도(`shutdown=true` — ACPI가 듣지 않으면 reconciler가 그 전에 강제로 끈다)
 const STOP_WAIT: Duration = Duration::from_secs(15 * 60);
-/// 예약 임대를 늘리는 간격(임대 120초)
-const RENEW_EVERY: Duration = Duration::from_secs(30);
-/// commit 응답이 모호할 때 다시 보내는 동안(설계 §8.9 — `[fleet] commit_timeout` 기본과 같다)
-const COMMIT_WAIT: Duration = Duration::from_secs(10 * 60);
 /// 파일 채널 답의 크기 상한
 const MAX_RECEIPT: u64 = 64 * 1024;
-
-fn path(vm: Uuid, what: &str) -> String {
-    format!("/fleet/incoming/{vm}/{what}")
-}
 
 /// 원격 호출 오류를 Task 오류 글로
 fn remote_error(remote: &str, e: impl std::fmt::Display) -> String {
@@ -82,23 +78,18 @@ async fn progress(ctx: &Ctx, task: Uuid, stage: &str, done: u64, total: u64) {
     }
 }
 
-/// 옮기기 단계를 적는다(표시가 이 Task의 것일 때만)
-async fn set_state(
-    ctx: &Ctx,
-    vm: Uuid,
-    task: Uuid,
-    state: FleetMoveState,
-    target: Option<Uuid>,
-) -> Result<(), String> {
-    write_fleet_move(&ctx.cluster, vm, task, |m| {
-        if let Some(m) = m {
-            m.state = state;
-            if target.is_some() {
-                m.target_node = target;
-            }
-        }
-    })
-    .await
+/// 감사 한 줄(원본 클러스터 — `vm.fleet_move.*`). API가 없는 노드면 적지 않는다.
+fn audit(ctx: &Ctx, action: &str, vm: &str, detail: String) {
+    if let Some(api) = &ctx.config.api {
+        api.audit.record(crate::audit::system_entry(
+            action,
+            AuditTarget {
+                kind: "vms".into(),
+                key: vm.to_string(),
+            },
+            detail,
+        ));
+    }
 }
 
 fn remote_of(ctx: &Ctx, id: Uuid) -> Result<(Remote, RemoteClient), String> {
@@ -172,8 +163,8 @@ pub(super) async fn run(
     }
     let reservation: FleetReservation = serde_json::from_value(answer)
         .map_err(|e| format!("the remote cluster answered an invalid reservation: {e}"))?;
-    set_state(
-        ctx,
+    fc::set_state(
+        &ctx.cluster,
         id,
         task.id,
         FleetMoveState::Copying,
@@ -188,8 +179,37 @@ pub(super) async fn run(
     let renewer = Renewer::spawn(again()?, id, task.id);
     let mut warnings = reservation.warnings.clone();
 
+    // 복사하는 원본 볼륨을 이 노드의 기록 파일(`source`)에 먼저 적는다 — 확정 뒤(또는 `resolve` 뒤 노드 정리가) 원본
+    // 이미지를 지우는 근거. 같은 저장소 모드 볼륨은 적지 않는다(어떤 길에서도 지우지 않음).
+    let copies: Vec<RecordedVolume> = disks
+        .iter()
+        .filter(|(v, _)| mode_of(&reservation, v.id) == FleetDiskMode::Copy)
+        .map(|(v, _)| RecordedVolume {
+            id: v.id,
+            pool: v.spec.pool.clone(),
+            format: v.spec.format,
+            created: false,
+        })
+        .collect();
+    if !copies.is_empty() {
+        let dir = ctx
+            .config
+            .migration_disks
+            .as_ref()
+            .ok_or("this node keeps no migration disk records")?;
+        let record = DiskRecord {
+            vm: id,
+            task: task.id,
+            role: Role::Source,
+            volumes: copies,
+        };
+        let _records = migration_disks::lock(dir).await;
+        migration_disks::write(dir, &record)
+            .map_err(|e| format!("cannot record the disks to copy: {e}"))?;
+    }
+
     // 3·4. 통로로 디스크와 펌웨어
-    let bandwidth = req.bandwidth_mib.unwrap_or(0) << 20;
+    let bandwidth = super::fleet_migrate::bandwidth(ctx, req);
     let tunnel = Tunnel::open(
         &ctx.config.backup_run_dir,
         task.id,
@@ -208,19 +228,25 @@ pub(super) async fn run(
 
     // 5. 확정
     progress(ctx, task.id, "committing", 0, 0).await;
-    set_state(ctx, id, task.id, FleetMoveState::Committing, None).await?;
-    match commit(&client, id, task.id).await {
+    fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::Committing, None).await?;
+    match fc::commit(&client, id, task.id, ctx.config.fleet_commit_timeout).await {
         Commit::Done => {}
         Commit::Refused(e) => {
             // 확정되지 않았다(대상이 되돌렸거나 되돌리는 중): 실패 정리가 표시를 지운다.
-            set_state(ctx, id, task.id, FleetMoveState::Copying, None).await?;
+            fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::Copying, None).await?;
             return Err(format!(
                 "remote cluster {:?} did not commit the move: {e}",
                 remote.name
             ));
         }
         Commit::Unknown(e) => {
-            set_state(ctx, id, task.id, FleetMoveState::InDoubt, None).await?;
+            fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::InDoubt, None).await?;
+            audit(
+                ctx,
+                "vm.fleet_move.in_doubt",
+                &vm.name,
+                format!("to={} task={} error={e}", remote.name, task.id),
+            );
             return Err(format!(
                 "fleet_commit_unknown: cannot tell whether remote cluster {:?} committed VM {:?} ({e}); \
                  the VM stays stopped in both clusters until the move is resolved",
@@ -232,24 +258,22 @@ pub(super) async fn run(
 
     // 6. 원본 정리
     progress(ctx, task.id, "finalizing", 0, 0).await;
-    set_state(ctx, id, task.id, FleetMoveState::Finalizing, None).await?;
-    finalize(ctx, &vm, &disks, &reservation, &mut warnings).await?;
+    fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::Finalizing, None).await?;
+    finalize(ctx, &vm, &mut warnings).await?;
     let copied: u64 = disks
         .iter()
         .filter(|(v, _)| mode_of(&reservation, v.id) == FleetDiskMode::Copy)
         .map(|(v, _)| v.spec.size_bytes)
         .sum();
-    api.audit.record(crate::audit::system_entry(
+    audit(
+        ctx,
         "vm.fleet_move.out",
-        orbivisor_types::audit::AuditTarget {
-            kind: "vms".into(),
-            key: vm.name.clone(),
-        },
+        &vm.name,
         format!(
             "to={}/{} task={} vm={} bytes={copied} user={user}",
             remote.name, reservation.target_node, task.id, vm.id
         ),
-    ));
+    );
 
     // 7. 대상에서 켜기
     if req.start {
@@ -282,32 +306,6 @@ fn mode_of(reservation: &FleetReservation, volume: Uuid) -> FleetDiskMode {
         .iter()
         .find(|d| d.volume == volume)
         .map_or(FleetDiskMode::Copy, |d| d.mode)
-}
-
-/// 예약 임대를 늘리는 일(버리면 멈춘다)
-struct Renewer(tokio::task::AbortHandle);
-
-impl Renewer {
-    fn spawn(client: RemoteClient, vm: Uuid, task: Uuid) -> Self {
-        let handle = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(RENEW_EVERY).await;
-                let body = json!({ "task": task });
-                if let Err(e) =
-                    remote_json(&client, Method::POST, &path(vm, "renew"), Some(&body)).await
-                {
-                    tracing::warn!(%vm, error = %e, "cannot renew the fleet reservation");
-                }
-            }
-        });
-        Self(handle.abort_handle())
-    }
-}
-
-impl Drop for Renewer {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 /// 복사 모드 디스크마다 통로 채널 `nbd:<i>`로 쓴다.
@@ -440,125 +438,119 @@ async fn send_firmware(
     Ok(())
 }
 
-enum Commit {
-    Done,
-    /// 확정되지 않음이 확실하다(4xx — 되돌렸거나 되돌리는 중·임대 끝)
-    Refused(String),
-    /// 모른다(닿지 않음·5xx가 [`COMMIT_WAIT`] 동안)
-    Unknown(String),
-}
-
-/// 확정을 보낸다(설계 §8.9 7): 2xx면 확정, 4xx면 확정 안 됨, 닿지 않거나 5xx면 [`COMMIT_WAIT`] 동안 다시 보낸다(대상의
-/// commit은 같은 Task로 멱등 — 이미 확정됐으면 200).
-async fn commit(client: &RemoteClient, vm: Uuid, task: Uuid) -> Commit {
-    let body = json!({ "task": task });
-    let deadline = tokio::time::Instant::now() + COMMIT_WAIT;
-    loop {
-        let last = match remote_json(client, Method::POST, &path(vm, "commit"), Some(&body)).await {
-            Ok((s, _)) if s.is_success() => return Commit::Done,
-            Ok((s, body)) if s.is_client_error() => {
-                return Commit::Refused(format!(
-                    "{} ({})",
-                    body["message"].as_str().unwrap_or_default(),
-                    body["code"].as_str().unwrap_or("error")
-                ));
-            }
-            Ok((s, body)) => format!("HTTP {s}: {}", body["message"].as_str().unwrap_or_default()),
-            Err(e) => e.to_string(),
-        };
-        if tokio::time::Instant::now() >= deadline {
-            return Commit::Unknown(last);
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
-}
-
-/// 원본 정리(설계 §8.8): 복사한 원본 볼륨 이미지(같은 저장소는 기록만), 이 노드의 펌웨어 파일, VM 기록(IPAM이 함께
-/// 풀린다), 볼륨 기록. 이미지·파일을 지우지 못하면 경고만(기록은 지운다 — VM은 이미 대상 것이다).
-async fn finalize(
-    ctx: &Ctx,
-    vm: &Vm,
-    disks: &[(Volume, StoragePool)],
-    reservation: &FleetReservation,
-    warnings: &mut Vec<String>,
-) -> Result<(), String> {
-    match ctx.cluster.delete::<VmSpec>(vm.id, None).await {
-        Ok(_)
-        | Err(orbivisor_cluster::ClusterError::Rejected(
-            orbivisor_cluster::types::Rejection::NotFound { .. },
-        )) => {}
-        Err(e) => return Err(format!("cannot remove the moved VM record: {e}")),
-    }
-    for (volume, pool) in disks {
-        // 같은 저장소 모드의 이미지는 어떤 길에서도 지우지 않는다(대상이 같은 이미지를 연다).
-        if mode_of(reservation, volume.id) == FleetDiskMode::Copy
-            && let Err(e) = ctx
-                .storage
-                .delete_volume(pool, volume.id, volume.spec.format)
-                .await
+/// 원본 정리(설계 §8.8, 확정 뒤 — 멱등): VM·볼륨 기록을 지우고(IPAM이 함께 풀린다), 기록 파일대로 복사한 원본 이미지를
+/// 지우고(같은 저장소 모드 이미지는 적지 않아 지우지 않는다), 이 노드의 펌웨어 파일을 지운다. 지우지 못한 파일은 경고(이미지는
+/// 노드 정리가 다시 지운다).
+async fn finalize(ctx: &Ctx, vm: &Vm, warnings: &mut Vec<String>) -> Result<(), String> {
+    fc::remove_records(&ctx.cluster, vm).await?;
+    if let Some(dir) = &ctx.config.migration_disks {
+        let records = migration_disks::lock(dir).await;
+        migration_disks::clean_up(
+            &ctx.cluster,
+            &*ctx.storage,
+            &*ctx.hv,
+            ctx.config.node,
+            &records,
+            Some(vm.id),
+            None,
+        )
+        .await;
+        if migration_disks::list(dir)
+            .iter()
+            .any(|r| r.vm == vm.id && r.role == Role::Source)
         {
-            warnings.push(format!(
-                "cannot remove the source copy of volume {:?}: {e}",
-                volume.name
-            ));
-        }
-        match ctx.cluster.delete::<VolumeSpec>(volume.id, None).await {
-            Ok(_)
-            | Err(orbivisor_cluster::ClusterError::Rejected(
-                orbivisor_cluster::types::Rejection::NotFound { .. },
-            )) => {}
-            Err(e) => warnings.push(format!(
-                "cannot remove the record of volume {:?}: {e}",
-                volume.name
-            )),
+            warnings.push(
+                "the source copy of a moved disk is still there; the node sweep removes it".into(),
+            );
         }
     }
     if let Some(state) = &ctx.config.state_dir {
-        let removed = remove_dir(&vm_state_dir(state, vm.id)).await;
-        if let Err(e) = removed {
-            warnings.push(format!("cannot remove the firmware files of the VM: {e}"));
+        match tokio::fs::remove_dir_all(vm_state_dir(state, vm.id)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                warnings.push(format!("cannot remove the firmware files of the VM: {e}"));
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
-async fn remove_dir(dir: &Path) -> std::io::Result<()> {
-    match tokio::fs::remove_dir_all(dir).await {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+/// 확정 전 되돌림(설계 §9): 대상에 되돌림을 보내고(닿지 않으면 대상 임대가 끝나 대상이 되돌린다) 기록 파일과 표시를 지운다
+/// — VM은 꺼진 채 원본에 남는다(원본 이미지는 그대로).
+async fn roll_back(ctx: &Ctx, vm: &Vm, task: Uuid, client: Option<&RemoteClient>) {
+    let id = vm.id;
+    if let Some(client) = client
+        && let Err(e) = fc::call(client, id, task, "abort").await
+    {
+        tracing::warn!(vm = %vm.name, error = %e, "cannot abort the fleet reservation; it expires with its lease");
+    }
+    if let Some(dir) = &ctx.config.migration_disks {
+        let _records = migration_disks::lock(dir).await;
+        if let Err(e) = migration_disks::remove(dir, task) {
+            tracing::warn!(vm = %vm.name, error = %e, "cannot remove a migration disk record");
+        }
+    }
+    if let Err(e) = fc::release(&ctx.cluster, id, task).await {
+        tracing::warn!(vm = %vm.name, error = %e, "cannot release the fleet move mark");
     }
 }
 
-/// 실패 정리(실행기 `cleanup`): 확정 전이면(`reserving`·`copying`) 대상에 `abort`를 보내고(닿지 않으면 대상 임대가 끝나
-/// 대상이 되돌린다) 표시를 지운다. 확정을 보낸 뒤(`committing`·`finalizing`·`in_doubt`)는 표시를 둔다 — 확정됐을 수 있어
-/// 사람이 풀거나(90-7 `resolve`) 다시 뜬 워커가 대상에 물어 잇는다.
-pub(super) async fn discard(ctx: &Ctx, task: &Task, remote: Uuid) {
+/// 실패 정리(실행기 `cleanup` — 실패와 opld 재시작으로 중단된 Task 모두, 라이브 [`super::fleet_migrate::discard`]와 같은
+/// 규칙): 이 Task의 표시가 남았으면
+/// - 확정을 보내기 전(`reserving`·`copying`)이면 되돌린다(VM은 꺼진 채 원본에).
+/// - 확정을 보냈을 수 있으면(`committing`·`finalizing`) 대상에 묻는다([`fc::settle`]): 확정이면 원본 정리를 잇고, 확정 안
+///   됨이면 되돌리고, 모르면 `in_doubt`(`resolve`가 푼다).
+/// - `in_doubt`면 그대로 둔다.
+pub(super) async fn discard(ctx: &Ctx, task: &Task, remote: Uuid, error: &str) {
     let id = task.spec.target;
     let Ok(vm) = get_vm(ctx, id) else {
         return;
     };
-    let Some(mark) = vm.status.fleet_move.as_ref().filter(|m| m.task == task.id) else {
+    let Some(mark) = vm.status.fleet_move.clone().filter(|m| m.task == task.id) else {
         return;
     };
-    if !matches!(
-        mark.state,
-        FleetMoveState::Reserving | FleetMoveState::Copying
-    ) {
-        tracing::warn!(vm = %vm.name, state = ?mark.state, "a failed fleet move keeps its mark; resolve it");
+    let client = remote_of(ctx, remote).ok().map(|(_, c)| c);
+    if !fc::maybe_committed(&mark) {
+        roll_back(ctx, &vm, task.id, client.as_ref()).await;
         return;
     }
-    if let Ok((remote, client)) = remote_of(ctx, remote) {
-        let body = json!({ "task": task.id });
-        match remote_json(&client, Method::POST, &path(id, "abort"), Some(&body)).await {
-            Ok((s, _)) if s.is_success() => {}
-            Ok((s, body)) => tracing::warn!(vm = %vm.name, remote = %remote.name, status = %s,
-                message = %body["message"].as_str().unwrap_or_default(), "the remote did not abort the fleet reservation"),
-            Err(e) => tracing::warn!(vm = %vm.name, remote = %remote.name, error = %e,
-                "cannot abort the fleet reservation; it expires with its lease"),
-        }
+    if mark.state == FleetMoveState::InDoubt {
+        return;
     }
-    if let Err(e) = write_fleet_move(&ctx.cluster, id, task.id, |m| *m = None).await {
-        tracing::warn!(vm = %vm.name, error = %e, "cannot release the fleet move mark");
+    match fc::settle(client.as_ref(), id, task.id).await {
+        CommitVerdict::Committed => {
+            tracing::info!(vm = %vm.name, "the target cluster committed the move; finishing the source cleanup");
+            let mut warnings = Vec::new();
+            let _ =
+                fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::Finalizing, None).await;
+            if let Err(e) = finalize(ctx, &vm, &mut warnings).await {
+                tracing::warn!(vm = %vm.name, error = %e, "cannot finish the source cleanup; resolve the move");
+                return;
+            }
+            audit(
+                ctx,
+                "vm.fleet_move.out",
+                &vm.name,
+                format!(
+                    "to={} task={} vm={} resumed-cleanup",
+                    mark.remote, task.id, vm.id
+                ),
+            );
+        }
+        CommitVerdict::NotCommitted => roll_back(ctx, &vm, task.id, None).await,
+        CommitVerdict::Unknown => {
+            if let Err(e) =
+                fc::set_state(&ctx.cluster, id, task.id, FleetMoveState::InDoubt, None).await
+            {
+                tracing::warn!(vm = %vm.name, error = %e, "cannot mark the move in doubt");
+            }
+            audit(
+                ctx,
+                "vm.fleet_move.in_doubt",
+                &vm.name,
+                format!("to={} task={} error={error}", mark.remote, task.id),
+            );
+        }
     }
 }
 
@@ -582,6 +574,5 @@ mod tests {
         };
         assert_eq!(mode_of(&r, a), FleetDiskMode::Shared);
         assert_eq!(mode_of(&r, b), FleetDiskMode::Copy);
-        assert_eq!(path(a, "commit"), format!("/fleet/incoming/{a}/commit"));
     }
 }

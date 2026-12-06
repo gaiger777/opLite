@@ -21,8 +21,7 @@ use orbivisor_driver::{
 };
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::fleet_move::{
-    CommitVerdict, FleetDiskMode, FleetIncomingPhase, FleetMigrateRequest, FleetMoveState,
-    FleetReservation,
+    CommitVerdict, FleetDiskMode, FleetMigrateRequest, FleetMoveState, FleetReservation,
 };
 use orbivisor_types::hotplug;
 use orbivisor_types::remote::{Remote, RemoteSpec};
@@ -86,7 +85,7 @@ fn mode_of(reservation: &FleetReservation, volume: Uuid) -> FleetDiskMode {
 }
 
 /// 대역폭(바이트/초, 0 = 없음): 요청의 `bandwidth_mib`, 없으면 `[fleet] bandwidth_mib`
-fn bandwidth(ctx: &Ctx, req: &FleetMigrateRequest) -> u64 {
+pub(super) fn bandwidth(ctx: &Ctx, req: &FleetMigrateRequest) -> u64 {
     match req.bandwidth_mib {
         Some(mib) if mib > 0 => mib << 20,
         _ => ctx.config.fleet_bandwidth.unwrap_or(0),
@@ -457,27 +456,7 @@ pub(super) async fn discard(ctx: &Ctx, task: &Task, remote: Uuid, error: &str) {
     if mark.state == FleetMoveState::InDoubt {
         return;
     }
-    let verdict = match &client {
-        Some(c) => match fc::status(c, id).await {
-            Ok(s) => match orbivisor_types::fleet_move::commit_verdict(Some(&s), task.id) {
-                // 이 Task의 예약이 아직 있다: 되돌림을 먼저 보내 확정을 막는다(막지 못하면 모른다).
-                CommitVerdict::NotCommitted
-                    if matches!(
-                        s.phase,
-                        FleetIncomingPhase::Ready | FleetIncomingPhase::Preparing
-                    ) =>
-                {
-                    match fc::call(c, id, task.id, "abort").await {
-                        Ok(()) => CommitVerdict::NotCommitted,
-                        Err(_) => fc::ask(c, id, task.id).await,
-                    }
-                }
-                v => v,
-            },
-            Err(_) => CommitVerdict::Unknown,
-        },
-        None => CommitVerdict::Unknown,
-    };
+    let verdict = fc::settle(client.as_ref(), id, task.id).await;
     match verdict {
         CommitVerdict::Committed => {
             tracing::info!(vm = %vm.name, "the target cluster committed the move; finishing the source cleanup");

@@ -1,7 +1,7 @@
 //! 클러스터 사이 옮기기의 원본 쪽 공통 단계(계획 90-7 — 설계 §8.8·§8.9): 대상 예약 부르기(`renew`·`wait`·`commit`·
 //! `abort`·상태), commit 응답이 모호할 때의 판정, 옮기기 표시(`VmStatus.fleet_move`) 쓰기, 확정 전 되돌림의 기록 쓰기,
-//! 확정 뒤 원본 기록 지우기. 라이브 Task(`tasks/fleet_migrate.rs`)와 `resolve` 끝점이 쓰고, 꺼진 채 옮기기(90-8)도 같은
-//! 단계를 쓸 수 있게 노드 로컬 일(QEMU·디스크 파일)은 넣지 않는다.
+//! 확정 뒤 원본 기록 지우기. 라이브 Task(`tasks/fleet_migrate.rs`)·꺼진 채 옮기기 Task(`tasks/fleet_move.rs`, 90-8)와
+//! `resolve` 끝점이 함께 쓴다 — 노드 로컬 일(QEMU·디스크 파일)은 넣지 않는다.
 
 use std::time::Duration;
 
@@ -67,6 +67,32 @@ pub(crate) async fn status(client: &RemoteClient, vm: Uuid) -> Result<FleetIncom
 /// 대상에 물어 확정됐는지 판정한다(설계 §8.9). 닿지 않으면 [`CommitVerdict::Unknown`].
 pub(crate) async fn ask(client: &RemoteClient, vm: Uuid, task: Uuid) -> CommitVerdict {
     fm::commit_verdict(status(client, vm).await.ok().as_ref(), task)
+}
+
+/// 확정을 보냈을 수 있는 옮기기를 다시 뜬 원본이 판정한다(설계 §8.9 "S 워커 다시 뜸 규칙" — 라이브·꺼진 채 함께): 대상에
+/// 묻고, 이 Task의 예약이 아직 있으면(`ready`·`preparing`) 되돌림을 먼저 보내 확정을 막는다(막지 못하면 다시 묻는다).
+/// 원격을 모르거나 닿지 않으면 [`CommitVerdict::Unknown`].
+pub(crate) async fn settle(client: Option<&RemoteClient>, vm: Uuid, task: Uuid) -> CommitVerdict {
+    let Some(client) = client else {
+        return CommitVerdict::Unknown;
+    };
+    let Ok(s) = status(client, vm).await else {
+        return CommitVerdict::Unknown;
+    };
+    match fm::commit_verdict(Some(&s), task) {
+        CommitVerdict::NotCommitted
+            if matches!(
+                s.phase,
+                fm::FleetIncomingPhase::Ready | fm::FleetIncomingPhase::Preparing
+            ) =>
+        {
+            match call(client, vm, task, "abort").await {
+                Ok(()) => CommitVerdict::NotCommitted,
+                Err(_) => ask(client, vm, task).await,
+            }
+        }
+        v => v,
+    }
 }
 
 /// 임대를 늘리는 뒤 일(버리면 멈춘다)

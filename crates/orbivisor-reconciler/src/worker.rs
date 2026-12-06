@@ -409,7 +409,12 @@ impl Worker {
         }
         // 다른 클러스터로 옮기는 중인 VM(계획 90-7 `fleet_move`)은 옮기기 Task와 그 복구가 QEMU·상태를 다룬다: 멈춘 원본을
         // 이어서 실행하거나 표시를 지우면 확정됐을 수도 있는 VM이 두 클러스터에서 돈다. 표시가 지워지면 다시 깨어 맞춘다.
-        if vm.status.fleet_move.is_some() {
+        // 다만 꺼진 채 옮기기(90-8 `shutdown=true`)가 예약 전(`reserving`)에 원하는 상태를 꺼짐으로 바꿨으면 끄기는 여기서
+        // 한다(옮기기 Task가 꺼지기를 기다린다 — 끄기만 하므로 두 벌이 돌 일이 없다).
+        if vm.status.fleet_move.as_ref().is_some_and(|m| {
+            !(m.state == orbivisor_types::fleet_move::FleetMoveState::Reserving
+                && vm.spec.power == PowerState::Stopped)
+        }) {
             return Ok(());
         }
         // 남은 마이그레이션을 정리하는 쓰기는 과반수가 있어야 하므로 그 전에 끈다.

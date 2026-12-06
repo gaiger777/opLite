@@ -486,3 +486,208 @@ async fn uefi_variables_follow_or_are_dropped_with_a_warning() {
         assert!(p.dst.cluster.get::<VmSpec>(id).unwrap().is_some());
     }
 }
+
+/// 확정 응답이 모호하면(대상은 확정했지만 commit 답이 502이고 상태 묻기도 닿지 않음) 라이브와 같은 공통 확정(`fleet_commit`)이
+/// `commit_timeout` 동안 묻다가 `in_doubt`로 둔다: Task 실패 `fleet_commit_unknown`, 원본 VM·이미지는 남고 `/fleet/moves`에
+/// `in-doubt` 줄. 대상에 다시 닿으면 `resolve`가 확정을 보고 원본 기록을 지우고, 노드 정리가 기록 파일(`source`)대로 복사한
+/// 원본 이미지를 지운다. 끝난 Task도 `/fleet/moves`에 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ambiguous_commit_is_in_doubt_until_resolved() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let ambiguous = Arc::new(AtomicBool::new(true));
+    let flag = ambiguous.clone();
+    let mut p = pair(false, move |app| {
+        app.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let on = flag.load(Ordering::SeqCst);
+                async move {
+                    use axum::response::IntoResponse;
+                    let path = req.uri().path().to_string();
+                    let rest = path.strip_prefix("/api/v1/fleet/incoming/").unwrap_or("");
+                    if on
+                        && req.method() == axum::http::Method::GET
+                        && !rest.is_empty()
+                        && !rest.contains('/')
+                    {
+                        return axum::http::StatusCode::BAD_GATEWAY.into_response();
+                    }
+                    let commit = on && rest.ends_with("/commit");
+                    let response = next.run(req).await;
+                    if commit {
+                        // 대상은 확정했지만 답이 사라졌다.
+                        return axum::http::StatusCode::BAD_GATEWAY.into_response();
+                    }
+                    response
+                }
+            },
+        ))
+    })
+    .await;
+    p.src.stop_runner().await;
+    p.src
+        .start_runner_config(p.src_storage.clone(), |c| {
+            c.fleet_commit_timeout = Duration::from_secs(1);
+            c.tag_sweep = Duration::from_millis(200);
+        })
+        .await;
+    let id = src_vm(&p).unwrap().id;
+    let task = start_move(&p, "", json!({ "remote": "b" })).await;
+    let task_id = task["id"].as_str().unwrap().to_string();
+    let failed = p.admin.wait_task(&task).await;
+    assert_eq!(failed["status"]["state"], "failed", "{failed}");
+    assert!(
+        failed["status"]["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("fleet_commit_unknown:"),
+        "{failed}"
+    );
+    let vm = src_vm(&p).unwrap();
+    let mark = vm.status.fleet_move.clone().unwrap();
+    assert_eq!(
+        mark.state,
+        orbivisor_types::fleet_move::FleetMoveState::InDoubt
+    );
+    assert_eq!(vm.spec.power, PowerState::Stopped);
+    assert!(p.src_storage.deleted().is_empty());
+    // 대상은 확정했다(꺼진 채).
+    let moved = p.dst.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(moved.status.incoming.is_none());
+    // `/fleet/moves`: 진행 중 줄(`in-doubt`) 하나 — 같은 Task의 끝난 줄은 겹쳐 보이지 않는다.
+    let (status, moves) = p.admin.get("/fleet/moves").await;
+    assert_eq!(status, StatusCode::OK, "{moves}");
+    let rows: Vec<&Value> = moves
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["task"] == task_id.as_str())
+        .collect();
+    assert_eq!(rows.len(), 1, "{moves}");
+    assert_eq!(rows[0]["state"], "in-doubt", "{moves}");
+    assert_eq!(rows[0]["direction"], "out", "{moves}");
+    assert_eq!(rows[0]["vm"], id.to_string(), "{moves}");
+
+    // 대상에 닿지 않는 동안 resolve는 409 `fleet_commit_unknown`
+    let got = p
+        .admin
+        .post("/vms/web/fleet-migrate/resolve", json!({}))
+        .await;
+    code(&got, StatusCode::CONFLICT, "fleet_commit_unknown");
+    ambiguous.store(false, Ordering::SeqCst);
+    let got = p
+        .admin
+        .post("/vms/web/fleet-migrate/resolve", json!({}))
+        .await;
+    assert_eq!(got.0, StatusCode::OK, "{}", got.1);
+    assert_eq!(got.1["outcome"], "committed", "{}", got.1);
+    assert!(src_vm(&p).is_none());
+    assert!(p.src.cluster.get::<VolumeSpec>(p.disk).unwrap().is_none());
+    let storage = p.src_storage.clone();
+    let disk = p.disk;
+    until("the node sweep to remove the copied source image", || {
+        storage.deleted() == [disk]
+    })
+    .await;
+    assert_eq!(p.dst_storage.contents(p.disk).unwrap(), p.data);
+    // 끝난 꺼진 채 옮기기 Task(`vm-fleet-move`)도 `/fleet/moves`에 남는다.
+    let (_, moves) = p.admin.get("/fleet/moves").await;
+    let row = moves
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["task"] == task_id.as_str())
+        .unwrap_or_else(|| panic!("{moves}"));
+    assert_eq!(row["state"], "failed", "{row}");
+    assert_eq!(row["name"], "web", "{row}");
+}
+
+/// 원본 opld가 다시 뜨면 중단된 꺼진 채 옮기기 Task의 정리가 라이브와 같은 규칙으로 잇는다: 확정을 보내기 전(`copying`)이면
+/// 되돌리고(VM은 꺼진 채 원본에), 보냈을 수 있으면(`committing`) 대상에 물어 확정이면 원본 정리를 마친다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_source_finishes_or_rolls_back_a_stopped_move() {
+    use orbivisor_types::fleet_move::{FleetMove, FleetMoveState};
+    use orbivisor_types::task::{TaskOp, TaskSpec, TaskState, TaskStatus};
+    let mut p = pair(false, |app| app).await;
+    let vm = src_vm(&p).unwrap().id;
+    let remote = p
+        .src
+        .cluster
+        .get_by_name::<orbivisor_types::remote::RemoteSpec>("b")
+        .unwrap()
+        .unwrap()
+        .id;
+    let node = p.src.node;
+    let interrupt = |env: &Env, state: FleetMoveState| {
+        let cluster = env.cluster.clone();
+        async move {
+            let task = Uuid::now_v7();
+            let mut v = cluster.get::<VmSpec>(vm).unwrap().unwrap();
+            v.status.fleet_move = Some(FleetMove {
+                remote: "b".into(),
+                cluster: "b".into(),
+                task,
+                state,
+                target_node: None,
+                started_at: 1,
+            });
+            cluster
+                .update_status::<VmSpec>(vm, &v.status)
+                .await
+                .unwrap();
+            let mut t: orbivisor_types::task::Task = Resource::new(
+                "",
+                TaskSpec {
+                    op: TaskOp::VmFleetMove {
+                        remote,
+                        request: serde_json::from_value(json!({ "remote": "b" })).unwrap(),
+                    },
+                    target: vm,
+                    node,
+                },
+            );
+            t.id = task;
+            t.name = task.to_string();
+            t.status = serde_json::from_value::<TaskStatus>(json!({ "state": "running" })).unwrap();
+            cluster.create(&t).await.unwrap();
+            cluster
+                .update_status::<TaskSpec>(task, &t.status)
+                .await
+                .unwrap();
+            task
+        }
+    };
+
+    // 확정 전 → 되돌림(꺼진 채 원본에, 이미지 그대로)
+    p.src.stop_runner().await;
+    interrupt(&p.src, FleetMoveState::Copying).await;
+    p.src.start_runner_with(p.src_storage.clone()).await;
+    let src = p.src.cluster.clone();
+    until("the interrupted move to roll back", || {
+        src.get::<VmSpec>(vm)
+            .unwrap()
+            .is_some_and(|v| v.status.fleet_move.is_none())
+    })
+    .await;
+    assert_eq!(src_vm(&p).unwrap().spec.power, PowerState::Stopped);
+    assert!(p.src_storage.deleted().is_empty());
+
+    // 확정을 보냈을 수 있음 + 대상이 확정함 → 원본 정리
+    p.src.stop_runner().await;
+    let spec: VmSpec = serde_json::from_value(vm_request("web")["spec"].clone()).unwrap();
+    let mut rec: orbivisor_types::vm::Vm = Resource::new("web", spec);
+    rec.id = vm;
+    p.dst.cluster.create(&rec).await.unwrap();
+    let task = interrupt(&p.src, FleetMoveState::Committing).await;
+    p.src.start_runner_with(p.src_storage.clone()).await;
+    let disk = p.disk;
+    until("the source cleanup to finish", || {
+        src.get::<VmSpec>(vm).unwrap().is_none() && src.get::<VolumeSpec>(disk).unwrap().is_none()
+    })
+    .await;
+    until("the interrupted task to fail", || {
+        src.get::<TaskSpec>(task)
+            .unwrap()
+            .is_some_and(|t| t.status.state == TaskState::Failed)
+    })
+    .await;
+}

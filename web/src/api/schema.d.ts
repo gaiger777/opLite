@@ -6101,7 +6101,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `in_doubt`인(또는 Task가 끝났는데 확정을 보냈을 수 있는 단계에 남은) 옮기기를 푼다(설계 §8.9): 대상에 다시 물어 확정됐으면
+         * `in_doubt`인(또는 Task가 끝났는데 확정을 보냈을 수 있는 단계에 남은) 옮기기를 푼다(설계 §8.9 — 라이브 `vm-fleet-migrate`·
+         *     꺼진 채 `vm-fleet-move` 함께, 표시만 본다): 대상에 다시 물어 확정됐으면
          *     원본 기록을 지우고(`committed` — 원본 노드가 멈춘 원본 QEMU를 끄고 복사한 원본 디스크를 지운다), 확정되지 않았으면(예약이
          *     아직 이 Task의 것이면 먼저 되돌림을 보낸다) 표시를 지운다(`rolled-back` — 원본 노드의 reconciler가 원본을 이어서
          *     실행한다). 대상에 닿지 않으면 409 `fleet_commit_unknown`. `force: "keep-source"`(admin)는 묻지 않고 원본을 다시 돌린다 —
