@@ -531,6 +531,7 @@ pub const FEATURES: &[&str] = &[
     SG_AUDIT,
     FLOW_OBSERVE,
     FLOW_SUGGESTIONS,
+    GUEST_OS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -632,6 +633,10 @@ pub const FLOW_OBSERVE: &str = "flow-observe";
 /// 흐름 → 보안 그룹 제안(계획 89 §8, §14.1): Kind `flow-suggestion`·Task `flow-suggest`·`/flow-suggestions`. 옛 노드는 새 종류와
 /// Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const FLOW_SUGGESTIONS: &str = "flow-suggestions";
+
+/// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
+/// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const GUEST_OS: &str = "guest-os";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1354,7 +1359,8 @@ mod tests {
                 "sg-remote-group",
                 "sg-audit",
                 "flow-observe",
-                "flow-suggestions"
+                "flow-suggestions",
+                "guest-os"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1575,7 +1581,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&FLOW_SUGGESTIONS));
+        assert_eq!(FEATURES.last(), Some(&GUEST_OS));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

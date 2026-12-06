@@ -1227,17 +1227,57 @@ describe("after the review of plan 77-5", () => {
     });
   });
 
-  it("dims the Windows card on an Arm-only cluster and refuses ?purpose=windows with the reason", async () => {
+  it("sends a Windows card on an Arm-only cluster as Windows 11 ARM64: virt, virtio, guest_os and a driver CD", async () => {
     world({ nodes: [NODE_ARM] });
-    open("windows");
-    expect(
-      await screen.findByText(
-        "Cannot start as Windows 11 or Server: This cluster has only Arm (virt) nodes, so it cannot create Windows VMs.",
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(apiUrl("/volumes"), () =>
+        HttpResponse.json(task("t-vol", "volume-create", "v1"), { status: 202 }),
       ),
-    ).toBeInTheDocument();
-    const card = screen.getByRole("button", { name: /^Windows 11 or Server/ });
-    expect(card).toBeDisabled();
-    expect(card).toHaveTextContent("This cluster has only Arm (virt) nodes");
+      http.post(apiUrl("/vms"), async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(vm("win", "stopped"), { status: 201 });
+      }),
+    );
+    const { queryClient } = open("");
+    const user = userEvent.setup();
+    const card = await screen.findByRole("button", { name: /^Windows 11 or Server/ });
+    await waitFor(() => expect(card).toBeEnabled());
+    expect(card).toHaveTextContent("Windows 11 ARM64 on Arm nodes");
+    await user.click(card);
+    const picker = screen.getByRole("dialog", { name: "Pick the OS" });
+    expect(within(picker).getByText("Windows 11 ARM64 installer ISO")).toBeInTheDocument();
+    expect(within(picker).getByText("Driver ISO (virtio-win, required)")).toBeInTheDocument();
+    await user.click(within(picker).getAllByRole("option", { name: /^alpine/ })[0]!);
+    // 드라이버 ISO가 없으면 검사가 경고한다.
+    expect(
+      await screen.findAllByText(/Windows on Arm needs the virtio-win driver ISO/),
+    ).not.toHaveLength(0);
+    await user.click(within(picker).getAllByRole("option", { name: /^alpine/ })[1]!);
+    await waitFor(() =>
+      expect(screen.queryByText(/Windows on Arm needs the virtio-win driver ISO/)).toBeNull(),
+    );
+    await user.click(within(picker).getByRole("button", { name: "Done" }));
+    await user.type(screen.getByLabelText("Name"), "win");
+    await user.click(create());
+    const done = {
+      ...task("t-vol", "volume-create", "v1"),
+      status: { state: "succeeded", error: null },
+    };
+    queryClient.setQueryData<List<Task>>(["list", "task"], { revision: 2, items: [done as Task] });
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      spec: {
+        machine: "virt",
+        firmware: "uefi",
+        secure_boot: true,
+        tpm: true,
+        guest_os: "windows",
+        disks: [{ bus: "virtio-blk" }],
+        nics: [{ model: "virtio" }],
+        cdroms: [{ iso: "alpine", boot_order: 1 }, { iso: "alpine" }],
+      },
+    });
   });
 
   it("does not let a card be pressed before the lists are read", async () => {

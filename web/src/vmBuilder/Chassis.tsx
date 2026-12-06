@@ -710,6 +710,7 @@ function Firmware() {
     v.firmware === "uefi" ? "UEFI" : "BIOS",
     v.secureBoot && t("vmBuilder.pic.secureBoot"),
     v.tpm && "TPM",
+    v.guestOs === "windows" && v.machine === "virt" && t("vmBuilder.pic.windowsArm"),
     v.guestAgent && t("vmBuilder.pic.agent"),
   ]
     .filter(Boolean)

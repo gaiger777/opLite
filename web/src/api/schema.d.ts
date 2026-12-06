@@ -10294,6 +10294,12 @@ export interface components {
                  */
                 guest_agent?: components["schemas"]["GuestAgentSpec"];
                 /**
+                 * @description 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+                 *     `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+                 *     명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                guest_os?: components["schemas"]["VmGuestOs"];
+                /**
                  * @description HA VM: 노드가 펜싱되면 다른 노드에서 켠다. HA 가능 노드(펜싱이 켜진 노드)에서만 돈다.
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
@@ -15572,6 +15578,12 @@ export interface components {
                      *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
                      */
                     guest_agent?: components["schemas"]["GuestAgentSpec"];
+                    /**
+                     * @description 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+                     *     `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+                     *     명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+                     */
+                    guest_os?: components["schemas"]["VmGuestOs"];
                     /**
                      * @description HA VM: 노드가 펜싱되면 다른 노드에서 켠다. HA 가능 노드(펜싱이 켜진 노드)에서만 돈다.
                      *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
@@ -21836,6 +21848,12 @@ export interface components {
                  */
                 guest_agent?: components["schemas"]["GuestAgentSpec"];
                 /**
+                 * @description 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+                 *     `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+                 *     명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                guest_os?: components["schemas"]["VmGuestOs"];
+                /**
                  * @description HA VM: 노드가 펜싱되면 다른 노드에서 켠다. HA 가능 노드(펜싱이 켜진 노드)에서만 돈다.
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
@@ -25615,6 +25633,12 @@ export interface components {
                  */
                 guest_agent?: components["schemas"]["GuestAgentSpec"];
                 /**
+                 * @description 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+                 *     `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+                 *     명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+                 */
+                guest_os?: components["schemas"]["VmGuestOs"];
+                /**
                  * @description HA VM: 노드가 펜싱되면 다른 노드에서 켠다. HA 가능 노드(펜싱이 켜진 노드)에서만 돈다.
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
@@ -26287,6 +26311,11 @@ export interface components {
             /** @description OVF에 넣지 못한 것(vTPM·CD·cloud-init 등) */
             warnings?: string[];
         };
+        /**
+         * @description VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
+         * @enum {string}
+         */
+        VmGuestOs: "windows";
         /** @description VM의 HA 정책. */
         VmHa: {
             /** @description HA 그룹 이름. 없으면 그룹 없이 아무 노드로 복구한다. */
@@ -26557,6 +26586,12 @@ export interface components {
              *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
              */
             guest_agent?: components["schemas"]["GuestAgentSpec"];
+            /**
+             * @description 게스트 OS(Windows on Arm). `windows`인 `virt` VM은 Windows ARM64가 드라이버 없이 쓰는 장치로 켠다: 화면은
+             *     `virtio-gpu` 대신 `ramfb`, CD-ROM·cloud-init 씨앗은 virtio-scsi 대신 USB 저장 장치(`usb-bot`). `q35`에서는
+             *     명령줄이 그대로다. 실행 중에는 바꿀 수 없다. 없으면 쓰지 않아 옛 노드도 VM을 푼다.
+             */
+            guest_os?: components["schemas"]["VmGuestOs"];
             /**
              * @description HA VM: 노드가 펜싱되면 다른 노드에서 켠다. HA 가능 노드(펜싱이 켜진 노드)에서만 돈다.
              *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.

@@ -162,6 +162,7 @@ async fn received_vm_is_not_fetched() {
     });
     env.create(&vm).await;
     let spec = VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id: vm.id,
         name: vm.name.clone(),

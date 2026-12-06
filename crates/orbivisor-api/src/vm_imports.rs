@@ -793,6 +793,7 @@ pub(crate) fn import_spec(
         })
         .collect::<Result<_, String>>()?;
     let mut spec = VmSpec {
+        guest_os: None,
         scsi_controller: false,
         hugepages: None,
         numa: None,

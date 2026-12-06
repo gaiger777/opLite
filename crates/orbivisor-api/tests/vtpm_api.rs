@@ -627,3 +627,53 @@ async fn the_guest_password_is_set_but_never_recorded() {
     let all = serde_json::to_string(&entries).unwrap();
     assert!(!all.contains("s3cret"), "{all}");
 }
+
+/// Windows 11 on Arm(웹 Windows 카드의 Arm 장치): virt·UEFI·TPM·Secure Boot·게스트 에이전트·virtio 디스크·NIC와
+/// `guest_os: windows`, 설치 ISO·드라이버 ISO CD 둘을 받는다. 게스트 OS는 실행 중에 바꾸지 못하고(409 `vm_running`),
+/// `guest-os`를 모르는 노드가 있으면 받지 않는다(409 `cluster_upgrading`).
+#[tokio::test]
+async fn windows_on_arm_spec_is_accepted() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let id = uefi_vm(&admin, "win-arm", |s| {
+        s["tpm"] = json!(true);
+        s["secure_boot"] = json!(true);
+        s["guest_agent"] = json!({});
+        s["guest_os"] = json!("windows");
+        s["cdroms"] = json!([{ "boot_order": 1 }, {}]);
+    })
+    .await;
+    let vm = get_vm(&env, id);
+    assert_eq!(vm.spec.machine, orbivisor_types::vm::MachineType::Virt);
+    assert_eq!(
+        vm.spec.guest_os,
+        Some(orbivisor_types::vm::VmGuestOs::Windows)
+    );
+    let (_, body) = admin.get("/vms/win-arm").await;
+    assert_eq!(body["spec"]["guest_os"], "windows", "{body}");
+    // 꺼진 VM에서는 바꾼다.
+    let (status, body) = put_spec(&admin, "win-arm", |s| {
+        s.as_object_mut().unwrap().remove("guest_os");
+    })
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(get_vm(&env, id).spec.guest_os, None);
+    let (status, body) = put_spec(&admin, "win-arm", |s| s["guest_os"] = json!("windows")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 켜진 VM은 409 `vm_running`
+    succeeded(&admin.act("win-arm", "start").await);
+    let (status, body) = put_spec(&admin, "win-arm", |s| {
+        s.as_object_mut().unwrap().remove("guest_os");
+    })
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "vm_running");
+    // 옛 노드가 있으면 받지 않는다.
+    drop_feature(&env, orbivisor_types::node::GUEST_OS).await;
+    let mut req = vm_request("win-old");
+    req["spec"]["firmware"] = json!("uefi");
+    req["spec"]["guest_os"] = json!("windows");
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "cluster_upgrading");
+}

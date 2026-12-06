@@ -1,6 +1,6 @@
 // OS 고르기(계획 77-5 리뷰 I1): 용도 카드는 디스크에 OS를 넣지 않는다. 리눅스·웹·DB 카드는 고른 직후 그림 위에 이 카드를
 // 열어(구성도 머리의 "OS 고르기" 단추에 붙은 고르기 창) 템플릿(이미지 라이브러리에서 받은 이미지는 템플릿이 된다 — 디스크를 그 이미지에서 복사)이나 설치 ISO(CD 드라이브,
-// 먼저 부팅)를 고르게 한다. Windows는 설치 ISO와 선택으로 virtio 드라이버 ISO(둘째 CD)다. 고르지 않아도 되고 그때는 검사가
+// 먼저 부팅)를 고르게 한다. Windows는 설치 ISO와 virtio 드라이버 ISO(둘째 CD — x86_64는 선택, Arm은 꼭 필요)다. 고르지 않아도 되고 그때는 검사가
 // "부팅할 OS가 없습니다"라고 경고한다. 값은 놓기(`drop`)로 바꾸므로 놓기 규칙(아키텍처·HA·SATA 포트)이 같다.
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -22,6 +22,8 @@ export function OsPicker() {
   const isos = all.filter((p): p is PartOf<"iso"> => p.kind === "iso");
   const templates = all.filter((p): p is PartOf<"template"> => p.kind === "template");
   const windows = s.preset === "windows";
+  // Arm(virt)의 Windows 11 ARM64는 드라이버 ISO가 꼭 필요하다(virtio 디스크·NIC).
+  const arm = windows && s.values.machine === "virt" ? "Arm" : "";
   const o = (key: string, values?: Record<string, unknown>) => t(`vmBuilder.os.${key}`, values);
   const done = (said: string) => {
     b.select(null);
@@ -55,7 +57,7 @@ export function OsPicker() {
   const cd = (i: number) => s.values.cdroms[i]?.iso ?? "";
   return (
     <>
-      <p className="text-xs text-muted-foreground">{o(windows ? "windowsText" : "text")}</p>
+      <p className="text-xs text-muted-foreground">{o(windows ? `windowsText${arm}` : "text")}</p>
       {!windows && (
         <Choices
           title={o("templates")}
@@ -72,7 +74,7 @@ export function OsPicker() {
         />
       )}
       <Choices
-        title={o(windows ? "installIso" : "iso")}
+        title={o(windows ? `installIso${arm}` : "iso")}
         empty={o("noIsos")}
         list={isos}
         current={cd(0)}
@@ -80,7 +82,7 @@ export function OsPicker() {
       />
       {windows && (
         <Choices
-          title={o("driversIso")}
+          title={o(`driversIso${arm}`)}
           empty={o("noIsos")}
           list={isos}
           current={cd(1)}
