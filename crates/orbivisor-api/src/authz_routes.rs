@@ -122,6 +122,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/remotes/{key}/actions/refresh", Root(ClusterAdmin)),
     // 메서드에 따라 읽기·쓰기(핸들러가 루트에서 본다)
     ("*", "/remotes/{key}/api/{*path}", Handler),
+    // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1): 지금 원격 수집이 읽는 `/nodes`와 같은 무게. 볼 수 없는 VM은 핸들러가 뺀다.
+    ("GET", "/fleet/summary", Root(ClusterRead)),
+    ("GET", "/fleet/inventory", Root(ClusterRead)),
     // 노드
     ("GET", "/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}", Root(ClusterRead)),

@@ -107,6 +107,8 @@ async fn openapi_document_is_served_without_login() {
         "/placement",
         "/topology/physical",
         "/capacity",
+        "/fleet/summary",
+        "/fleet/inventory",
         "/placement/recommendations",
         "/placement/recommendations/{id}/apply",
         "/vm-imports",

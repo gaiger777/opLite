@@ -137,3 +137,7 @@
 # 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
 # 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
 # (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.
+# 계획 90-1: 응답 자료형만 — GET /fleet/summary·/fleet/inventory의 새 스키마(FleetSummary·FleetClusterInfo·FleetNodeTile·FleetNodeRole·
+# FleetNodeAlerts·FleetVmCounts·FleetAlertCounts·FleetCapacity·FleetHa·FleetHaState·FleetInventory·InventoryRow·InventoryKind·FleetMoving·
+# MoveDir). Raft·노드 파일에 쓰는 자료형은 그대로(기능 이름 fleet-view는 NodeStatus.features의 문자열 하나 — 앞 판도 모르는 이름을 그대로 둠) → 같은 번호
+1 0675a0513dc37c2d2ad97c1a2f5b29b30810239eb54b7558254788e5462616ed

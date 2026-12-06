@@ -35,6 +35,7 @@ mod fan_out;
 mod fence;
 pub mod file_restore;
 mod firmware;
+mod fleet;
 mod flow_apply;
 mod flow_suggestions;
 mod flow_watches;
@@ -734,6 +735,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(usage::usage_folders))
         .routes(routes!(usage::usage_volumes))
         .routes(routes!(usage::usage_export))
+        // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1)
+        .routes(routes!(fleet::fleet_summary))
+        .routes(routes!(fleet::fleet_inventory))
 }
 
 /// API 문서. 라우터와 같은 정의에서 만들므로 경로가 어긋나지 않는다.
