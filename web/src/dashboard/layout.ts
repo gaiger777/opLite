@@ -3,6 +3,8 @@
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 
 /** 위젯(보이는 순서의 기본). 이름·설명 문구는 `home.widget.<id>`·`home.widgetHint.<id>`. */
+export type Column = "main" | "side";
+
 export const WIDGETS = [
   "health",
   "resources",
@@ -22,7 +24,7 @@ export type WidgetId = (typeof WIDGETS)[number];
  * 노드별 현황도 왼쪽이다 — 오른쪽 기둥(경보·작업)이 상태 띠·자원 줄 바로 아래, 노드별 현황과 같은 높이에서 시작한다(사용자
  * 피드백: 기둥이 VM별 사용량 줄에서 시작해 노드 카드 옆이 비었다). 좁은 화면·휴대폰은 한 열이다.
  */
-export const PLACE: Record<WidgetId, "full" | "main" | "side"> = {
+export const PLACE: Record<WidgetId, "full" | Column> = {
   health: "full",
   resources: "full",
   nodes: "main",
@@ -54,8 +56,10 @@ export type PresetName = keyof typeof PRESETS;
  * 용량 여유(`capacity`, 계획 81)는 판을 올리지 않는다 — 저장 뒤에 생긴 위젯이라 `parseLayout`이 끝에 켜진 채 붙인다.
  * 판 4(클러스터 대시보드): 요약 숫자(`summary`)가 상태 띠(`health`)와 자원 줄(`resources`)로 나뉘었다 — 옛 배치의 `summary`
  * 자리에 둘을 넣는다. 옛 운영자 기본 그대로인 배치는 새 기본이 된다(클러스터 부하 차트 끔, 용량 여유는 오른쪽 기둥).
+ * 판 5(대시보드에서 바로 편집): 위젯마다 열(`place` — 왼쪽 넓은 열·오른쪽 기둥)을 바꿀 수 있다. 판 4까지의 배치는 순서·켜짐
+ * 그대로 모두 기본 열이다.
  */
-export const LAYOUT_VERSION = 4;
+export const LAYOUT_VERSION = 5;
 /** 판 3까지의 운영자 기본에서 켜진 위젯(`summary`는 이미 둘로 바꾼 뒤, 클러스터 부하 차트는 빼고 견준다) */
 const OLD_OPERATOR: readonly WidgetId[] = [
   "health",
@@ -72,13 +76,20 @@ export interface HomeLayout {
   /** 모든 위젯의 순서(켜지 않은 것도 자리를 기억한다) */
   order: WidgetId[];
   hidden: WidgetId[];
+  /** 기본 자리(`PLACE`)와 다른 열로 옮긴 위젯(판 5 — 대시보드에서 바로 편집). 한 줄 전체 위젯은 열이 없다. */
+  place: Partial<Record<WidgetId, Column>>;
 }
 
-/** 프리셋: 켠 위젯을 그 순서로 앞에, 나머지는 기본 순서로 뒤에 끈 채 */
+/** 위젯이 그려질 자리: 한 줄 전체이거나, 옮긴 열이거나, 기본 열 */
+export function placeOf(layout: HomeLayout, id: WidgetId): "full" | Column {
+  return PLACE[id] === "full" ? "full" : (layout.place[id] ?? PLACE[id]);
+}
+
+/** 프리셋: 켠 위젯을 그 순서로 앞에, 나머지는 기본 순서로 뒤에 끈 채(열은 기본 자리) */
 export function presetLayout(name: PresetName): HomeLayout {
   const on: readonly WidgetId[] = PRESETS[name];
   const off = WIDGETS.filter((w) => !on.includes(w));
-  return { order: [...on, ...off], hidden: off };
+  return { order: [...on, ...off], hidden: off, place: {} };
 }
 
 export const DEFAULT_LAYOUT = presetLayout("operator");
@@ -92,7 +103,12 @@ const isWidget = (v: unknown): v is WidgetId => WIDGETS.includes(v as WidgetId);
 export function parseLayout(raw: string | null): HomeLayout {
   if (!raw) return DEFAULT_LAYOUT;
   try {
-    const v = JSON.parse(raw) as Partial<HomeLayout> & { v?: unknown };
+    const v = JSON.parse(raw) as {
+      order?: unknown;
+      hidden?: unknown;
+      place?: unknown;
+      v?: unknown;
+    };
     if (!Array.isArray(v.order)) return DEFAULT_LAYOUT;
     const saved = typeof v.v === "number" ? v.v : 1;
     // 판 4 전의 `summary`는 그 자리의 상태 띠 + 자원 줄
@@ -112,7 +128,21 @@ export function parseLayout(raw: string | null): HomeLayout {
     if (saved < 4 && shown.join() === OLD_OPERATOR.join()) {
       return DEFAULT_LAYOUT;
     }
-    return { order, hidden: order.filter((w) => hidden.has(w)) };
+    // 판 5의 열: 열이 있는 위젯의 다른 열만(기본 열·모르는 값은 버린다)
+    const place: HomeLayout["place"] = {};
+    if (saved >= 5 && typeof v.place === "object" && v.place) {
+      for (const [w, col] of Object.entries(v.place)) {
+        if (
+          isWidget(w) &&
+          PLACE[w] !== "full" &&
+          PLACE[w] !== col &&
+          (col === "main" || col === "side")
+        ) {
+          place[w] = col;
+        }
+      }
+    }
+    return { order, hidden: order.filter((w) => hidden.has(w)), place };
   } catch {
     return DEFAULT_LAYOUT;
   }
@@ -128,44 +158,21 @@ export function writeLayout(user: string, layout: HomeLayout) {
   writeUserPref(user, LAYOUT_KEY, JSON.stringify({ ...layout, v: LAYOUT_VERSION }));
 }
 
-/** 켜고 끄기 */
-export function toggle(layout: HomeLayout, id: WidgetId, on: boolean): HomeLayout {
-  const hidden = layout.hidden.filter((w) => w !== id);
-  return {
-    ...layout,
-    hidden: on ? hidden : layout.order.filter((w) => hidden.includes(w) || w === id),
-  };
-}
-
-/** `id`를 `to` 자리(순서 안의 번호)로 옮긴다. 범위를 넘으면 끝에 맞춘다. */
-export function moveTo(layout: HomeLayout, id: WidgetId, to: number): HomeLayout {
-  const rest = layout.order.filter((w) => w !== id);
-  const at = Math.max(0, Math.min(rest.length, to));
-  const order = [...rest.slice(0, at), id, ...rest.slice(at)];
-  return { order, hidden: order.filter((w) => layout.hidden.includes(w)) };
-}
-
-/** 고른 프리셋과 같으면 그 이름 */
-export function presetOf(layout: HomeLayout): PresetName | undefined {
-  return (Object.keys(PRESETS) as PresetName[]).find((name) => {
-    const p = presetLayout(name);
-    const shown = (l: HomeLayout) => l.order.filter((w) => !l.hidden.includes(w)).join();
-    return shown(p) === shown(layout);
-  });
-}
-
 export type Row =
   { kind: "full"; id: WidgetId } | { kind: "split"; main: WidgetId[]; side: WidgetId[] };
 
 /**
  * 보이는 위젯을 줄로: `full`은 혼자, 그 사이에 이어진 `main`·`side`는 한 줄의 두 열이다(넓은 화면). 한쪽 열만 있으면 그 열이
- * 줄 전체를 쓴다(`DashboardPage`).
+ * 줄 전체를 쓴다(`DashboardPage`). 자리는 `place`(옮긴 열 — `placeOf`)가 정한다.
  */
-export function rowsOf(visible: readonly WidgetId[]): Row[] {
+export function rowsOf(
+  visible: readonly WidgetId[],
+  place: (id: WidgetId) => "full" | Column = (id) => PLACE[id],
+): Row[] {
   const rows: Row[] = [];
   for (const id of visible) {
-    const place = PLACE[id];
-    if (place === "full") {
+    const at = place(id);
+    if (at === "full") {
       rows.push({ kind: "full", id });
       continue;
     }
@@ -174,7 +181,7 @@ export function rowsOf(visible: readonly WidgetId[]): Row[] {
       last = { kind: "split", main: [], side: [] };
       rows.push(last);
     }
-    last[place].push(id);
+    last[at].push(id);
   }
   return rows;
 }

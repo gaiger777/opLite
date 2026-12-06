@@ -1,0 +1,65 @@
+{
+  "homeEdit": {
+    "hint": "카드를 손잡이로 끌어 옮기거나, 손잡이에서 Space를 누르고 화살표로 옮깁니다. 바꾼 것은 바로 저장되고, 취소하면 편집 전 배치로 돌아갑니다.",
+    "toolbar": "대시보드 편집",
+    "presets": "프리셋",
+    "preset": {
+      "operator": "운영자",
+      "capacity": "용량 계획",
+      "minimal": "최소"
+    },
+    "reset": "기본값으로",
+    "add": "위젯 추가",
+    "addTo": {
+      "main": "왼쪽 열에 위젯 추가",
+      "side": "오른쪽 기둥에 위젯 추가",
+      "end": "맨 끝에 위젯 추가"
+    },
+    "cancel": "취소",
+    "done": "완료",
+    "role": "옮길 수 있는 위젯",
+    "move": "{{name}} 옮기기",
+    "moveUp": "{{name}} 위로",
+    "moveDown": "{{name}} 아래로",
+    "hide": "{{name}} 숨기기",
+    "toMain": "{{name}}을(를) 왼쪽 열로",
+    "toSide": "{{name}}을(를) 오른쪽 기둥으로",
+    "picked": "{{name}}을(를) 들었습니다. 화살표로 자리를 고르고 Space로 놓고 Esc로 취소합니다.",
+    "dropHere": "{{name}}을(를) 여기에 놓기",
+    "stays": "제자리",
+    "slot": {
+      "before": "{{name}} 앞",
+      "rowBefore": "{{name}}부터 시작하는 두 열 위",
+      "endMain": "왼쪽 열 끝",
+      "endSide": "오른쪽 기둥 끝",
+      "end": "맨 끝"
+    },
+    "movedTo": "{{name}}: {{slot}}(으)로 옮겼습니다.",
+    "movedColumn": {
+      "main": "{{name}}: 왼쪽 열로 옮겼습니다.",
+      "side": "{{name}}: 오른쪽 기둥으로 옮겼습니다."
+    },
+    "hidden": "{{name}}을(를) 숨겼습니다. \"위젯 추가\"에서 다시 켭니다.",
+    "added": "{{name}}을(를) 켰습니다.",
+    "allShown": "모든 위젯이 이미 대시보드에 있습니다.",
+    "widgetHint": {
+      "health": "쿼럼·노드·VM·경보·노드 장애 대비·백업이 괜찮은지 한 줄로",
+      "resources": "CPU·메모리·스토리지·네트워크의 지금 값, 할당, 축이 있는 추세 차트",
+      "nodes": "노드마다 할당(숫자)과 사용(실시간 차트) — 카드·표·맵",
+      "vmUsage": "상위 8 VM의 할당과 사용, 정렬 전환",
+      "alerts": "울리는 경보, 위험 먼저",
+      "tasks": "최근 작업 4개 — 상태와 정확한 시각",
+      "pools": "풀마다 사용·디스크 할당",
+      "clusterCharts": "CPU·메모리·디스크·네트워크 큰 차트(평균·최대·최소 표)",
+      "favorites": "고정한 VM·노드",
+      "capacity": "CPU·메모리·스토리지가 언제 차는지와 노드 장애 대비"
+    },
+    "noAccess": "클러스터를 읽을 권한이 있어야 보입니다.",
+    "phoneOff": "휴대폰에서는 보이지 않습니다.",
+    "place": {
+      "full": "한 줄 전체",
+      "main": "왼쪽 열",
+      "side": "오른쪽 기둥"
+    }
+  }
+}

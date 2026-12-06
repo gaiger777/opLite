@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { LayoutDashboard, MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, SquarePen } from "lucide-react";
 import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
@@ -25,7 +25,7 @@ import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
 import { HealthPill, HealthStrip, useClusterHealth } from "@/dashboard/HealthStrip";
 import {
   type HomeLayout,
-  PLACE,
+  placeOf,
   readLayout,
   rowsOf,
   type WidgetId,
@@ -43,7 +43,7 @@ import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TasksPage";
 import { RUNNING_SHOW_MS } from "@/tasks/unread";
 
-// 노드별 현황·VM별 사용량·화면 구성 서랍은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
+// 노드별 현황·VM별 사용량은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
 const loadWidgets = () =>
   Promise.all([
     import("@/dashboard/HomeWidgets"),
@@ -51,7 +51,6 @@ const loadWidgets = () =>
   ]).then(([m]) => m);
 const NodesOverview = lazy(() => loadWidgets().then((m) => ({ default: m.NodesOverview })));
 const VmUsageWidget = lazy(() => loadWidgets().then((m) => ({ default: m.VmUsageWidget })));
-const CustomizeDrawer = lazy(() => loadWidgets().then((m) => ({ default: m.CustomizeDrawer })));
 const LinkAlertsCard = lazy(() => loadWidgets().then((m) => ({ default: m.LinkAlertsCard })));
 const ResourcesWidget = lazy(() => loadWidgets().then((m) => ({ default: m.ResourcesWidget })));
 // 큰 클러스터 부하 차트(기본 꺼짐)도 위젯 묶음에서 받는다 — 차트 틀(`MetricChart`)은 자원 줄의 대화상자와 함께 쓴다
@@ -73,6 +72,11 @@ const MapDrawer = lazy(() =>
     import("@/dnd/strings").then((s) => s.loadDndStrings()),
   ]).then(([m]) => ({ default: m.MapDrawer })),
 );
+
+// 대시보드에서 바로 편집(`?edit`)은 편집에 들어갈 때 읽는 조각이다 — 위젯 묶음이 연다(`HomeWidgets.loadEditMode`)
+const loadEdit = () => loadWidgets().then((m) => m.loadEditMode());
+const EditCanvas = lazy(() => loadEdit().then((m) => ({ default: m.EditCanvas })));
+const EditToolbar = lazy(() => loadEdit().then((m) => ({ default: m.EditToolbar })));
 
 /** 클러스터를 읽어야 보이는 위젯(노드·용량·클러스터 지표). 폴더 사용자는 상태 띠(VM·경보)·VM·경보·작업·즐겨찾기만. */
 const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
@@ -328,32 +332,28 @@ function Dashboard() {
         return <ForecastWidget />;
     }
   };
-  const box = (id: WidgetId) => (
-    <div
-      key={id}
-      data-widget={id}
-      className={cn(
-        // 그릴 것이 없는 위젯(즐겨찾기 없음)은 자리도 간격도 차지하지 않는다
-        "min-w-0 empty:hidden",
-        editing && "rounded-xl outline-2 outline-offset-4 outline-brand/50 outline-dashed",
-      )}
+  const body = (id: WidgetId) => (
+    <Suspense
+      fallback={
+        // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게) — 카드의 최소 높이와 같은 상수에서 나온다
+        id === "resources" ? (
+          <div
+            aria-hidden
+            data-resources-hold
+            className={cn("animate-pulse rounded-xl bg-muted/60", RESOURCE_ROW_HOLD)}
+          />
+        ) : (
+          loading
+        )
+      }
     >
-      <Suspense
-        fallback={
-          // 자원 줄은 받는 동안 제 높이의 빈 칸(아래 위젯이 밀리지 않게) — 카드의 최소 높이와 같은 상수에서 나온다
-          id === "resources" ? (
-            <div
-              aria-hidden
-              data-resources-hold
-              className={cn("animate-pulse rounded-xl bg-muted/60", RESOURCE_ROW_HOLD)}
-            />
-          ) : (
-            loading
-          )
-        }
-      >
-        {widget(id)}
-      </Suspense>
+      {widget(id)}
+    </Suspense>
+  );
+  const box = (id: WidgetId) => (
+    // 그릴 것이 없는 위젯(즐겨찾기 없음)은 자리도 간격도 차지하지 않는다
+    <div key={id} data-widget={id} className="min-w-0 empty:hidden">
+      {body(id)}
     </div>
   );
 
@@ -361,7 +361,7 @@ function Dashboard() {
   if (phone) {
     content = visible.map(box);
   } else {
-    content = rowsOf(visible).map((row) => {
+    content = rowsOf(visible, (id) => placeOf(layout, id)).map((row) => {
       if (row.kind === "full") return box(row.id);
       const key = [...row.main, ...row.side].join("-");
       const column = (ids: WidgetId[]) => (
@@ -375,7 +375,7 @@ function Dashboard() {
             key={key}
             className={cn(
               "grid grid-cols-1 gap-5",
-              PLACE[ids[0]!] === "side" && "lg:grid-cols-2 2xl:grid-cols-3",
+              placeOf(layout, ids[0]!) === "side" && "lg:grid-cols-2 2xl:grid-cols-3",
             )}
           >
             {ids.map(box)}
@@ -429,37 +429,67 @@ function Dashboard() {
         badge={clusterRead && <HealthPill tiles={health.tiles} />}
         description={summary || undefined}
         actions={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={editing}
-              onClick={() => setEditing(!editing)}
-            >
-              <LayoutDashboard aria-hidden />
-              <span className={phone ? "sr-only" : undefined}>{t("home.customize")}</span>
-            </Button>
-            {/* ⋯: 처음 설정 다시 보기(설계 §6) */}
-            {settingsWrite && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="icon-sm" aria-label={t("home.more")}>
-                    <MoreHorizontal aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem asChild>
-                    <Link to="/settings?guide=1">{t("home.setupAgain")}</Link>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </>
+          editing ? (
+            <Suspense fallback={null}>
+              <EditToolbar
+                layout={layout}
+                onChange={setLayout}
+                onDone={() => setEditing(false)}
+                visible={visible}
+                unavailable={unavailable}
+                phone={phone}
+              />
+            </Suspense>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  // 편집 조각을 미리 받기 시작한다(누른 뒤 그릴 때까지 기다림을 줄인다)
+                  void loadEdit();
+                  setEditing(true);
+                }}
+              >
+                <SquarePen aria-hidden />
+                <span className={phone ? "sr-only" : undefined}>{t("home.customize")}</span>
+              </Button>
+              {/* ⋯: 처음 설정 다시 보기(설계 §6) */}
+              {settingsWrite && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="icon-sm" aria-label={t("home.more")}>
+                      <MoreHorizontal aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem asChild>
+                      <Link to="/settings?guide=1">{t("home.setupAgain")}</Link>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </>
+          )
         }
       />
       <Notices />
-      {content}
-      {visible.length === 0 && (
+      {editing ? (
+        // 편집 조각을 받는 동안은 보던 화면 그대로
+        <Suspense fallback={content}>
+          <EditCanvas
+            layout={layout}
+            onChange={setLayout}
+            visible={visible}
+            unavailable={unavailable}
+            phone={phone}
+            render={body}
+          />
+        </Suspense>
+      ) : (
+        content
+      )}
+      {!editing && visible.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("home.nothingShown")}</p>
       )}
       {!clusterRead && (
@@ -468,17 +498,6 @@ function Dashboard() {
       {mapOpen && (
         <Suspense fallback={null}>
           <MapDrawer onClose={closeMap} />
-        </Suspense>
-      )}
-      {editing && (
-        <Suspense fallback={null}>
-          <CustomizeDrawer
-            open
-            onClose={() => setEditing(false)}
-            layout={layout}
-            onChange={setLayout}
-            unavailable={unavailable}
-          />
         </Suspense>
       )}
     </div>
