@@ -207,3 +207,27 @@ it("lets the page hold the open state, keeping values while folded", async () =>
   await user.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByLabelText("Name")).toHaveValue("kept");
 });
+
+it("names the create button with the flow's verb", async () => {
+  const user = userEvent.setup();
+  const made: string[] = [];
+  render(
+    <QuickCreate<{ name: string }>
+      title="Clone web"
+      openLabel="Clone"
+      defaultOpen
+      submitLabel="Clone"
+      initial={() => ({ name: "web-clone" })}
+      fields={(v, set) => (
+        <label>
+          Name
+          <input value={v.name} onChange={(e) => set({ name: e.target.value })} />
+        </label>
+      )}
+      onCreate={async (v) => void made.push(v.name)}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /^Create/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^Clone/ }));
+  expect(made).toEqual(["web-clone"]);
+});
