@@ -50,6 +50,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   listHref,
   edit = false,
   size = "xl",
+  panel,
+  onChange,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -62,6 +64,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   edit?: boolean;
   /** 서랍 그릇의 크기(그림이 넓으면 `full` — 설계 §4.2) */
   size?: "xl" | "full";
+  /** 처음 연 채로 둘 패널(`?panel=` — 설계 §4.7) */
+  panel?: string;
+  /** 값이 바뀔 때(화면 그릇의 초안 저장·떠날 때 묻기) */
+  onChange?(v: V): void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -69,7 +75,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const narrow = useNarrow();
   const [hist, setHist] = useState<History<V>>(() => ({ past: [], present: spec.initial(ctx) }));
   const v = hist.present;
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<string | null>(panel ?? null);
   const [flashing, setFlashing] = useState<string | null>(null);
   const [said, announce] = useAnnounce();
   const [attempted, setAttempted] = useState(false);
@@ -86,6 +92,11 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [body, setBody] = useState<HTMLElement | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  const changed = useRef(onChange);
+  useEffect(() => {
+    changed.current = onChange;
+  });
+  useEffect(() => changed.current?.(v), [v]);
 
   useEffect(() => {
     if (flashing === null) {

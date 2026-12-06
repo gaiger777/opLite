@@ -612,3 +612,18 @@ describe("edit", () => {
     );
   });
 });
+
+describe("address and changes", () => {
+  it("opens the panel named in the address and reports every change", async () => {
+    const u = user();
+    const s = spec();
+    const seen: Pool[] = [];
+    renderPage(<Composer spec={s.spec} ctx={ctx} panel="size" onChange={(v) => seen.push(v)} />, {
+      path: "/pools/-new",
+    });
+    const dialog = await screen.findByRole("dialog", { name: /^Size/ });
+    expect(seen.at(-1)).toMatchObject({ size: "32" });
+    await choose(u, dialog, "64 GiB");
+    await waitFor(() => expect(seen.at(-1)).toMatchObject({ size: "64" }));
+  });
+});
