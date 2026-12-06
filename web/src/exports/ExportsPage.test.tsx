@@ -56,7 +56,7 @@ describe("VM menu", () => {
     );
   });
 
-  it("starts an export task from the dialog the exports view opens", async () => {
+  it("starts an export task from the card the exports view opens", async () => {
     const user = userEvent.setup();
     mockLists({
       vm: [WEB],
@@ -85,29 +85,80 @@ describe("VM menu", () => {
       path: "/vm-exports",
       url: "/vm-exports?export=web",
     });
-    const dialog = await screen.findByRole("dialog", { name: "Export web as OVA" });
-    // 파일을 둘 수 있는 풀(dir·NFS)만
-    const pools = within(dialog).getByLabelText("Pool");
-    await within(pools).findByRole("option", { name: "nfs1 (nfs)" });
+    // 목록 위에 빠른 카드가 펼쳐진다(만들기 개편 CX-9).
+    const card = await screen.findByRole("form", { name: "Export web as OVA" });
+    // 파일을 둘 수 있는 풀(dir·NFS)만 — 자동 칩(여유가 가장 큰 풀)
+    await user.click(
+      await within(card).findByRole("button", {
+        name: "Pool: nfs1 (auto: The pool with the most free space)",
+      }),
+    );
+    // 꺼진 aarch64 VM의 OS는 짐작하지 않는다(서버 기본).
+    expect(
+      within(card).getByRole("button", { name: /^VMware guest OS: Server default \(auto: / }),
+    ).toBeInTheDocument();
+    const pools = within(card).getByLabelText("Pool");
     expect(
       within(pools)
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["local (dir)", "nfs1 (nfs)"]);
     await user.selectOptions(pools, "nfs1");
-    await user.clear(within(dialog).getByLabelText("Hardware version"));
-    await user.type(within(dialog).getByLabelText("Hardware version"), "5");
-    await user.click(within(dialog).getByRole("button", { name: "Export" }));
-    expect(within(dialog).getByText("Enter a number from 7 to 21.")).toBeInTheDocument();
-    await user.clear(within(dialog).getByLabelText("Hardware version"));
-    await user.type(within(dialog).getByLabelText("Hardware version"), "19");
-    await user.click(within(dialog).getByLabelText("Keep MAC addresses"));
-    await user.click(within(dialog).getByRole("button", { name: "Export" }));
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(body).toEqual({ pool: "nfs1", hw_version: 19, keep_macs: true });
+    await user.click(within(card).getByRole("button", { name: /^Hardware version: 14/ }));
+    await user.clear(within(card).getByLabelText("Hardware version"));
+    await user.type(within(card).getByLabelText("Hardware version"), "5");
+    await user.click(within(card).getByRole("button", { name: "Export" }));
+    expect(within(card).getByRole("alert")).toHaveTextContent("Enter a number from 7 to 21.");
+    await user.clear(within(card).getByLabelText("Hardware version"));
+    await user.type(within(card).getByLabelText("Hardware version"), "19");
+    await user.click(within(card).getByRole("button", { name: /^Keep MAC addresses: / }));
+    await user.click(within(card).getByLabelText("Keep MAC addresses"));
+    await user.click(within(card).getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(card).not.toBeInTheDocument());
+    // 옛 서랍과 같은 본문(키 차례까지)
+    expect(JSON.stringify(body)).toBe('{"pool":"nfs1","hw_version":19,"keep_macs":true}');
     expect(await screen.findByText("Exporting web-x.")).toBeInTheDocument();
     // 닫으면 주소의 `export`를 지운다(다시 열지 않게)
     expect(router.state.location.search).toBe("");
+  });
+
+  it("exports with one Enter, guessing the VMware guest OS from the VM's OS", async () => {
+    const user = userEvent.setup();
+    const ubuntu = {
+      ...WEB,
+      spec: { ...WEB.spec, machine: "q35" as const },
+      status: { ...WEB.status, guest_os: "Ubuntu 24.04.1 LTS" },
+    };
+    mockLists({
+      vm: [ubuntu],
+      node: [NODE],
+      "storage-pool": [pool("local")],
+    });
+    let body: unknown;
+    server.use(
+      http.post(apiUrl("/vms/:key/export"), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(
+          {
+            export: exportOf("web-x", 9, { phase: "pending" }),
+            task: task("t9", "vm-export", WEB.id),
+          },
+          { status: 202 },
+        );
+      }),
+      http.get(apiUrl("/vm-exports"), () => HttpResponse.json({ revision: 1, items: [] })),
+    );
+    renderPage(<ExportsPage />, { path: "/vm-exports", url: "/vm-exports?export=web" });
+    const card = await screen.findByRole("form", { name: "Export web as OVA" });
+    expect(
+      await within(card).findByRole("button", {
+        name: "VMware guest OS: ubuntu64Guest (auto: From the VM's OS (Ubuntu 24.04.1 LTS))",
+      }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(within(card).getByLabelText("Name")).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(card).not.toBeInTheDocument());
+    expect(JSON.stringify(body)).toBe('{"pool":"local","guest_os":"ubuntu64Guest"}');
   });
 
   it("explains why a running VM cannot be exported", async () => {
@@ -133,14 +184,15 @@ describe("VM menu", () => {
       ),
     );
     renderPage(<ExportsPage />, { path: "/vm-exports", url: "/vm-exports?export=web" });
-    const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Export" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    const card = await screen.findByRole("form", { name: "Export web as OVA" });
+    await within(card).findByRole("button", { name: /^Pool: local/ });
+    await user.click(within(card).getByRole("button", { name: "Export" }));
+    expect(await within(card).findByRole("alert")).toHaveTextContent(
       "The pool does not have room for the disks: needs 9 GiB, 2 GiB free",
     );
   });
 
-  it("does not open the dialog from a link for a running VM", async () => {
+  it("does not open the card from a link for a running VM", async () => {
     mockLists({ vm: [WEB, RUNNING], node: [NODE] });
     server.use(
       http.get(apiUrl("/vm-exports"), () => HttpResponse.json({ revision: 1, items: [] })),
@@ -150,7 +202,7 @@ describe("VM menu", () => {
       url: "/vm-exports?export=app",
     });
     expect(await screen.findByText("The VM is running.")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
     expect(router.state.location.search).toBe("");
   });
 

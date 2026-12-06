@@ -5,7 +5,9 @@ import { toast } from "sonner";
 
 import type { Network, Principal, Vm, Volume } from "@/api/types";
 import { resetTasks } from "@/tasks/tasks";
+import { deployRequests, initialDeploy } from "@/templates/create/deploy";
 import { TemplatesPage } from "@/templates/TemplatesPage";
+import { openPanel } from "@/test/composer";
 import { NODE, pool, task, vm, volume } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
@@ -159,6 +161,28 @@ async function openDeploy() {
   return { user, dialog };
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+
+/** 고르기 창의 "적용"을 누르고 창이 닫히기를 기다린다. */
+async function apply(user: User, picker: HTMLElement) {
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+}
+
+/** 창 안의 칸을 비우고 친다. */
+async function retype(user: User, picker: HTMLElement, label: string, value: string) {
+  const field = within(picker).getByLabelText(label);
+  await user.clear(field);
+  if (value) {
+    await user.type(field, value);
+  }
+}
+
+/** 배포 작성기의 "만들기" */
+async function deploy(user: User) {
+  await user.click(screen.getByRole("button", { name: "Create" }));
+}
+
 it("deploys several VMs from a name pattern with overrides", async () => {
   mockLists({
     vm: [tmpl, web1],
@@ -169,48 +193,70 @@ it("deploys several VMs from a name pattern with overrides", async () => {
   });
   const bodies = captureDeploy();
   renderPage(<TemplatesPage />);
-  const { user, dialog } = await openDeploy();
+  const { user } = await openDeploy();
   // 디렉터리 풀의 디스크는 연결 복제다.
-  expect(await within(dialog).findByText("Linked clone")).toBeInTheDocument();
-  const name = within(dialog).getByLabelText("New VM name");
-  await user.clear(name);
-  await user.type(name, "web-{{n}");
-  await user.clear(within(dialog).getByLabelText("Count"));
-  await user.type(within(dialog).getByLabelText("Count"), "3");
-  await user.clear(within(dialog).getByLabelText("First number"));
-  await user.type(within(dialog).getByLabelText("First number"), "2");
-  expect(within(dialog).getByText("VMs: web-2, web-3, web-4")).toBeInTheDocument();
-  await user.type(within(dialog).getByLabelText("vCPUs"), "4");
-  await user.selectOptions(within(dialog).getByLabelText("nic0 network"), "dmz");
-  await user.type(within(dialog).getByLabelText("disk0 new size (GiB, grow only)"), "8");
+  let picker = await openPanel(user, "Disk copies");
+  expect(within(picker).getByText("Linked clone")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+
+  // 이름·개수: `{n}` 미리 보기
+  picker = await openPanel(user, "Name and count");
+  expect(within(picker).getByLabelText("New VM name")).toHaveValue("tmpl-{n}");
+  await retype(user, picker, "New VM name", "web-{{n}");
+  await retype(user, picker, "Count", "3");
+  await retype(user, picker, "First number", "2");
+  expect(within(picker).getByText("VMs: web-2, web-3, web-4")).toBeInTheDocument();
+  await apply(user, picker);
+
+  // VM 패널 묶음(빌더와 같은 패널): vCPU·NIC·디스크·첫 부팅
+  picker = await openPanel(user, "CPU & memory");
+  await user.type(within(picker).getByLabelText("vCPUs"), "4");
+  await apply(user, picker);
+  picker = await openPanel(user, "NICs");
+  await user.selectOptions(within(picker).getByLabelText("nic0 network"), "dmz");
+  await apply(user, picker);
+  picker = await openPanel(user, "Disks");
+  await user.type(within(picker).getByLabelText("disk0 new size (GiB, grow only)"), "8");
+  await apply(user, picker);
   // 여러 VM에 같은 호스트 이름은 거절한다.
-  await user.click(within(dialog).getByLabelText("Set up the guest on first boot (cloud-init)"));
-  await user.type(within(dialog).getByLabelText("Host name"), "web");
-  await user.click(within(dialog).getByLabelText("Start after deploying"));
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
-  expect(within(dialog).getByText("Enter a size larger than the current size.")).toBeVisible();
+  picker = await openPanel(user, "First-boot setup");
+  await user.click(within(picker).getByLabelText("Set up the guest on first boot (cloud-init)"));
+  await user.type(within(picker).getByLabelText("Host name"), "web");
+  await apply(user, picker);
+  picker = await openPanel(user, "After deploying");
+  await user.click(within(picker).getByRole("option", { name: /^Start after deploying/ }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+
+  await deploy(user);
   expect(
-    within(dialog).getByText(
+    (await screen.findAllByText("Enter a size larger than the current size."))[0],
+  ).toBeInTheDocument();
+  expect(
+    screen.getAllByText(
       "Several VMs cannot share one host name. Leave it empty to use the VM names.",
-    ),
-  ).toBeVisible();
+    )[0],
+  ).toBeInTheDocument();
   expect(bodies).toEqual([]);
 
-  await user.clear(within(dialog).getByLabelText("Host name"));
-  await user.clear(within(dialog).getByLabelText("disk0 new size (GiB, grow only)"));
-  await user.type(within(dialog).getByLabelText("disk0 new size (GiB, grow only)"), "32");
-  await user.type(within(dialog).getByLabelText("User"), "ops");
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(bodies).toEqual(
-    ["web-2", "web-3", "web-4"].map((n) => ({
-      name: n,
-      vcpus: 4,
-      nics: ["dmz"],
-      disks: [32 * 1024 ** 3],
-      cloud_init: { user: "ops" },
-      start: true,
-    })),
+  // 첫 문제(디스크) 창이 열려 있다.
+  picker = await screen.findByRole("dialog", { name: /^Disks/ });
+  await retype(user, picker, "disk0 new size (GiB, grow only)", "32");
+  await apply(user, picker);
+  picker = await openPanel(user, "First-boot setup");
+  await retype(user, picker, "Host name", "");
+  await user.type(within(picker).getByLabelText("User"), "ops");
+  await apply(user, picker);
+  await deploy(user);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Deploy from tmpl" })).not.toBeInTheDocument(),
+  );
+  // 옛 서랍과 같은 본문(키 차례까지), 차례대로 VM마다 하나
+  expect(bodies.map((b) => JSON.stringify(b))).toEqual(
+    ["web-2", "web-3", "web-4"].map(
+      (n) =>
+        `{"name":"${n}","vcpus":4,"nics":["dmz"],"disks":[${32 * 1024 ** 3}],"cloud_init":{"user":"ops"},"start":true}`,
+    ),
   );
   expect(await screen.findByText("Deploy web-2 from tmpl")).toBeInTheDocument();
 });
@@ -230,23 +276,50 @@ it("refuses linked clones a disk cannot have and stops after a refused deploy", 
   });
   const bodies = captureDeploy(2);
   renderPage(<TemplatesPage />);
-  const { user, dialog } = await openDeploy();
-  expect(await within(dialog).findByText(/Cannot be linked — full copy/)).toBeInTheDocument();
-  await user.selectOptions(within(dialog).getByLabelText("Disk copies"), "linked");
-  await user.clear(within(dialog).getByLabelText("Count"));
-  await user.type(within(dialog).getByLabelText("Count"), "3");
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
-  expect(within(dialog).getByText("Some disks cannot be linked clones.")).toBeVisible();
+  const { user } = await openDeploy();
+  let picker = await openPanel(user, "Disk copies");
+  expect(within(picker).getByText(/Cannot be linked — full copy/)).toBeInTheDocument();
+  await user.click(within(picker).getByRole("option", { name: /^All linked/ }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  picker = await openPanel(user, "Name and count");
+  await retype(user, picker, "Count", "3");
+  await apply(user, picker);
+  await deploy(user);
+  expect(
+    (await screen.findAllByText("Some disks cannot be linked clones."))[0],
+  ).toBeInTheDocument();
+  expect(bodies).toEqual([]);
 
-  await user.selectOptions(within(dialog).getByLabelText("Disk copies"), "full");
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  picker = await screen.findByRole("dialog", { name: /^Disk copies/ });
+  await user.click(within(picker).getByRole("option", { name: /^Full copies/ }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  await deploy(user);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Deploy from tmpl" })).not.toBeInTheDocument(),
+  );
   // 둘째가 거절되면 셋째는 보내지 않는다.
-  expect(bodies).toEqual([
-    { name: "tmpl-1", linked: false },
-    { name: "tmpl-2", linked: false },
+  expect(bodies.map((b) => JSON.stringify(b))).toEqual([
+    '{"name":"tmpl-1","linked":false}',
+    '{"name":"tmpl-2","linked":false}',
   ]);
   expect(await screen.findByText(/Stopped: could not deploy tmpl-2 \(1 more/)).toBeInTheDocument();
+});
+
+it("builds the default deploy request like the old drawer", () => {
+  // 아무것도 고치지 않으면 이름만 — 템플릿의 풀·노드·크기 그대로
+  const w = {
+    template: tmpl,
+    vms: [tmpl],
+    volumes: [root],
+    pools: [pool("local")],
+    nodes: [NODE],
+    networks: [lan],
+  };
+  const v = { ...initialDeploy(w), count: "2" };
+  expect(JSON.stringify(deployRequests(v, w))).toBe('[{"name":"tmpl-1"},{"name":"tmpl-2"}]');
+  expect(JSON.stringify(deployRequests({ ...v, mode: "linked", pool: "local" }, w))).toBe(
+    '[{"name":"tmpl-1","linked":true,"pool":"local"},{"name":"tmpl-2","linked":true,"pool":"local"}]',
+  );
 });
 
 it("shows templates in the VM list and blocks starting them", async () => {
@@ -315,18 +388,22 @@ it("checks the template's NUMA nodes against an overridden vCPU count", async ()
   });
   const bodies = captureDeploy();
   renderPage(<TemplatesPage />);
-  const { user, dialog } = await openDeploy();
-  await user.type(within(dialog).getByLabelText("vCPUs"), "4");
+  const { user } = await openDeploy();
+  let picker = await openPanel(user, "CPU & memory");
+  await user.type(within(picker).getByLabelText("vCPUs"), "4");
   expect(
-    await within(dialog).findByText(
+    await within(picker).findByText(
       "Choose a node count that divides the number of sockets (1–8).",
     ),
   ).toBeVisible();
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
+  await apply(user, picker);
+  await deploy(user);
   expect(bodies).toEqual([]);
   // 노드를 하나로 고르면 보낸다.
-  await user.selectOptions(within(dialog).getByLabelText("Guest NUMA nodes"), "1 NUMA node");
-  await user.click(within(dialog).getByRole("button", { name: "Deploy" }));
+  picker = await screen.findByRole("dialog", { name: /^CPU & memory/ });
+  await user.selectOptions(within(picker).getByLabelText("Guest NUMA nodes"), "1 NUMA node");
+  await apply(user, picker);
+  await deploy(user);
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({ vcpus: 4, numa: { nodes: 1 } });
 });

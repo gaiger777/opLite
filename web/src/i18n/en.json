@@ -1322,26 +1322,7 @@
     "replicated": "This VM is replicated to other nodes. Replicas do not keep snapshots; remove the replication first."
   },
   "clone": {
-    "title": "Clone {{name}}",
-    "description": "A new stopped VM is made with full copies of the disks. It gets new MAC addresses and no snapshot schedule.",
-    "name": "New VM name",
-    "source": "Source",
-    "current": "Current state (stopped VM only)",
-    "snapshot": "Snapshot {{name}}",
-    "running": "The VM is not stopped. Stop it first or choose a snapshot.",
-    "busy": "The VM is starting, stopping or migrating. Try again when it has settled.",
-    "gone": "The chosen snapshot no longer exists or is not ready. Choose another source.",
-    "goneOption": "Chosen snapshot (no longer available)",
-    "pool": "Storage pool for the disks",
-    "samePool": "Same pool as each source disk",
-    "submit": "Clone",
-    "op": "Clone {{vm}} to {{name}}",
-    "errors": {
-      "exists": "A VM with this name already exists.",
-      "poolNotOnNode": "That storage pool is not available on the node holding the VM.",
-      "poolUnavailable": "That storage pool is not ready on the node holding the VM."
-    },
-    "nicIps": "Interface {{n}} ({{network}}) IP addresses"
+    "title": "Clone {{name}}"
   },
   "backups": {
     "vm": "VM",
@@ -3427,7 +3408,6 @@
   },
   "downloads": {
     "open": "Download from URL",
-    "submit": "Download",
     "url": "URL",
     "errors": {
       "url": "Enter an http or https URL.",
@@ -3459,40 +3439,7 @@
     "convertTitle": "Convert {{name}} to a template?",
     "convertDescription": "A template cannot be started and its disks cannot be changed. Deploy VMs from it; convert it back while it has no linked clones.",
     "converted": "Converted {{name}} to a template.",
-    "deployTitle": "Deploy from {{name}}",
-    "deployDescription": "Empty fields keep the template's values. The deploy task runs on the template's node.",
     "deployOp": "Deploy {{name}} from {{template}}",
-    "deployStopped": "Stopped: could not deploy {{name}} ({{rest}} more not deployed): {{error}}",
-    "name": "New VM name",
-    "nameHint": "For several VMs {n} becomes a number (e.g. web-{n}).",
-    "preview": "VMs: {{names}}",
-    "count": "Count",
-    "first": "First number",
-    "mode": "Disk copies",
-    "modes": {
-      "auto": "Linked where possible",
-      "linked": "All linked",
-      "full": "Full copies"
-    },
-    "modeHint": {
-      "auto": "Disks that cannot be linked are copied in full, with a warning.",
-      "linked": "Refused if any disk cannot be a linked clone.",
-      "full": "Makes disks independent of the base (takes longer)."
-    },
-    "node": "Node to run on",
-    "nodeHint": "The node must reach the disks (a shared pool or its own local pool).",
-    "anyNode": "Not set (scheduler)",
-    "memoryMib": "Memory (MiB)",
-    "diskLine": "disk{{n}}: {{volume}} ({{size}})",
-    "diskLinked": "Linked clone",
-    "diskFull": "Full copy",
-    "diskNotLinkable": "Cannot be linked — full copy (other pool, or the pool cannot hold linked clones)",
-    "diskSize": "disk{{n}} new size (GiB, grow only)",
-    "nics": "NIC networks",
-    "nicNetwork": "nic{{n}} network",
-    "keepNetwork": "Keep ({{network}})",
-    "ciNote": "With first-boot setup on, only the fields you fill in override the template. When deploying several, leave the host name empty (each VM's name is used).",
-    "start": "Start after deploying",
     "reason": {
       "notStopped": "Only a stopped VM can become a template.",
       "snapshots": "Delete its snapshots first.",
@@ -3506,14 +3453,8 @@
     "errors": {
       "count": "Enter a number from 1 to 100.",
       "first": "Enter a whole number of 0 or more.",
-      "pattern": "Put {n} in the name to deploy several VMs.",
-      "notLinkable": "Some disks cannot be linked clones.",
-      "vcpus": "Enter a number from 1 to 256.",
-      "memory": "Enter a whole number of at least 64 MiB.",
-      "hostname": "Several VMs cannot share one host name. Leave it empty to use the VM names.",
-      "staticIp": "Several VMs cannot share one static address."
+      "pattern": "Put {n} in the name to deploy several VMs."
     },
-    "nicIps": "Interface {{n}} IP addresses",
     "emptyTitle": "No templates yet",
     "fromImage": "Get one from the image library",
     "fromVm": "Turn a VM into a template"
@@ -3540,33 +3481,9 @@
     "queued": "Waiting to download",
     "removeTitle": "Remove catalog entry {{name}} ({{arch}})?",
     "removeDescription": "Removes it from the list only. Downloaded volumes and templates are kept.",
-    "downloadTitle": "Download {{name}}",
-    "downloadDescription": "A node that can use the pool downloads the image and its checksum file, so it must reach the publisher.",
-    "downloadTemplateOp": "Download volume {{name}} and create template {{template}}",
-    "imageSize": "Image disk size: {{size}}",
-    "volumeName": "Volume name",
-    "makeTemplate": "Create a template after downloading",
-    "templateName": "Template name",
-    "diskSize": "Disk size (GiB)",
-    "addTitle": "Add a catalog entry",
-    "addDescription": "An image entry for this cluster only. Use the same id for each architecture; built-in ids cannot be used.",
-    "id": "id",
-    "idHint": "Lowercase letters, digits, . and -, up to 57; start and end with a letter or digit (e.g. myos-1.0).",
-    "title": "Title",
-    "os": "Distribution",
-    "version": "Version",
-    "sumsUrl": "Checksum file URL",
-    "digest": "Hash (hex)",
-    "defaultUser": "Default user (optional)",
-    "minSize": "Disk size (GiB, optional)",
     "errors": {
-      "network": "Choose a network.",
-      "size": "Smaller than the image's disk size.",
-      "id": "Start with a lowercase letter or digit and use only lowercase letters, digits, ., _ and - (up to 63).",
-      "required": "Enter a value.",
       "sha256": "Use 64 hex digits.",
-      "sha512": "Use 128 hex digits.",
-      "aarch64Bios": "aarch64 images need UEFI."
+      "sha512": "Use 128 hex digits."
     },
     "download": "Download"
   },
@@ -6018,29 +5935,7 @@
     },
     "images": {
       "intro": "Cloud images of well-known Linux distributions. Download (⬇) puts one in a pool as a disk and can also make a template you can stamp VMs from right away.",
-      "empty": "There are no images to download. An administrator can add in-house images to the list.",
-      "pool": "The storage pool for the downloaded disk. For a template used on several nodes, a shared pool (NFS, Ceph) is best.",
-      "volumeName": "The name of the downloaded disk (volume). Empty uses the suggested name shown in grey.",
-      "makeTemplate": "When on, a stopped template VM is made from the disk after the download. VMs can be cloned from a template in seconds.",
-      "templateName": "The name of the template VM. You pick it by this name in Templates and when creating VMs.",
-      "network": "The network the template's network card joins. Cloned VMs start on it too.",
-      "cpus": "Number of virtual CPUs. 2 by default; clones can change it.",
-      "memory": "Memory size. 2048 MiB (2 GiB) by default.",
-      "size": "Cannot be smaller than the image. It can grow later but never shrink. Empty keeps the image size.",
-      "add": {
-        "title": "The name shown in the list (e.g. Corp Ubuntu 24.04).",
-        "os": "The distribution name (e.g. ubuntu), used to filter the list.",
-        "version": "The distribution version (e.g. 24.04).",
-        "url": "The http or https address the nodes download the image from. The nodes must be able to reach it.",
-        "arch": "The CPU type of the image. It must match the nodes for the VM to start.",
-        "firmware": "How the image boots. Modern cloud images mostly use UEFI, older ones BIOS.",
-        "format": "The format of the downloaded file. Cloud images are usually qcow2.",
-        "checksumKind": "How to check that the downloaded file is not broken or tampered with. Pick the checksum file when the publisher has one.",
-        "sumsUrl": "The address of the publisher's checksum file (e.g. …/SHA256SUMS). The node finds the image's hash in it.",
-        "digest": "The image hash (hex) the publisher announced. The download fails if the file does not match.",
-        "defaultUser": "The login user built into the image (e.g. ubuntu). Used as the default when making a template.",
-        "minSize": "The size of the image's disk. Template disks cannot be made smaller than this."
-      }
+      "empty": "There are no images to download. An administrator can add in-house images to the list."
     },
     "isos": {
       "intro": "ISO files for installing operating systems. Upload one or download it from a URL, then put it in a VM's CD-ROM to install.",
@@ -6181,11 +6076,6 @@
       "node": "Node to move the VM to. It pauses very briefly at the end. Disabled nodes can't run this VM's CPU.",
       "pool": "Pool on the target node for the copied node-local disks. By default, the pool with the same name."
     },
-    "clone": {
-      "name": "Name of the new VM: 1–63 lowercase letters, digits or - (not at the start or end).",
-      "source": "What to copy. The current state works only for a stopped VM; pick a snapshot to copy a running VM as of that point.",
-      "pool": "Pool for the new disks. By default, the same pool as the source disks."
-    },
     "snapshots": {
       "name": "A name to recognise the snapshot by (e.g. before-upgrade).",
       "description": "Note what it was taken before, to find it later (optional)."
@@ -6193,15 +6083,6 @@
     "templates": {
       "intro": "A template is a VM master copy that can't be started. Deploying it creates a VM with the same setup in seconds; disks are linked clones that store only their changes.",
       "empty": "Download an OS image from the image library as a template, or choose Convert to template from a stopped VM's menu."
-    },
-    "deploy": {
-      "count": "How many VMs to create (1–100). For several, put {n} in the name.",
-      "first": "First number for {n}. E.g. 1 gives web-1, web-2…",
-      "pool": "Pool for the new disks. Keep the default (the template's pool) for fast linked clones.",
-      "cpus": "Empty keeps the template's value.",
-      "memory": "Empty keeps the template's value (MiB, 1024 = 1 GiB).",
-      "diskSize": "Empty keeps the template's size. It can't be smaller than the template; you can grow it later but never shrink it.",
-      "nic": "Network for this interface. Leave it to keep the template's network."
     },
     "migration": {
       "target": "SDN network to move the VM interfaces to. It needs the same subnet as the source so addresses stay.",

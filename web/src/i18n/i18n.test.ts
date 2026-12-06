@@ -66,6 +66,8 @@ import connCreateEn from "@/remotes/create/i18n/en.json";
 import connCreateKo from "@/remotes/create/i18n/ko.json";
 import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
+import vmSideCreateEn from "@/templates/create/i18n/en.json";
+import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -138,6 +140,8 @@ it("has the same keys in every language", () => {
     [connCreateEn, connCreateKo, "connCreate"],
     // 보호 만들기 흐름(CX-6 — `backups/create/strings.ts`)
     [protectCreateEn, protectCreateKo, "protectCreate"],
+    // VM 곁 만들기 흐름(CX-9 — `templates/create/strings.ts`)
+    [vmSideCreateEn, vmSideCreateKo, "vmSideCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

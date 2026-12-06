@@ -53,7 +53,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "image",
     group: "compute",
-    to: "/images",
+    to: "/images?create=1",
     gate: { write: "settings" },
     terms: "image catalog cloud template",
   },

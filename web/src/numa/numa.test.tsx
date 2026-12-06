@@ -864,13 +864,18 @@ it("clones a VM without its hugepages", async () => {
   renderPage(<VmCloneDialog vm={stopped} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
   const user = userEvent.setup();
-  await user.type(within(dialog).getByLabelText("New VM name"), "db2");
+  const name = await within(dialog).findByLabelText("New VM name");
+  await user.clear(name);
+  await user.type(name, "db2");
+  // 배치·NUMA는 "자세히…"에 있다(만들기 개편 CX-9 — 빠른 카드).
+  await user.click(within(dialog).getByRole("button", { name: "More options…" }));
   await user.click(within(dialog).getByText("CPU placement and NUMA"));
   await user.selectOptions(within(dialog).getByLabelText("Hugepages"), "");
-  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Clone" })).toBeEnabled());
   await user.click(within(dialog).getByRole("button", { name: "Clone" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toEqual({ name: "db2", snapshot: null, pool: null, no_hugepages: true });
+  expect(JSON.stringify(bodies[0])).toBe(
+    '{"name":"db2","snapshot":null,"pool":null,"no_hugepages":true}',
+  );
 });
 
 // ---- 리뷰 2 웹

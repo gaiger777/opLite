@@ -315,11 +315,13 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByTestId("vm-phase")).toHaveText("Running");
   await expect(before.getByText("Current", { exact: true })).toBeVisible();
 
-  // 실행 중인 VM은 지금 상태를 복사하지 않으므로 복제 대화상자는 최근 스냅샷을 원본으로 고른다.
+  // 실행 중인 VM은 지금 상태를 복사하지 않으므로 복제 카드는 최근 스냅샷을 원본으로 고른다(자동 칩 — 만들기 개편 CX-9).
   // 디스크를 QEMU가 쥐고 있어도 스냅샷에서는 복사할 수 있다.
   await vmMenu(page, "web", "Clone");
   dialog = page.getByRole("dialog", { name: "Clone web" });
-  await expect(dialog.getByLabel("Source").locator("option:checked")).toHaveText("Snapshot before");
+  await expect(
+    dialog.getByRole("button", { name: /^Source: Snapshot before \(auto: / }),
+  ).toBeVisible();
   await dialog.getByLabel("New VM name").fill("copy");
   await dialog.getByRole("button", { name: "Clone", exact: true }).click();
   await expect(dialog).toBeHidden();

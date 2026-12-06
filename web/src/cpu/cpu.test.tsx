@@ -1115,17 +1115,18 @@ it("clones with another CPU model only when it was changed", async () => {
   );
   renderPage(<VmCloneDialog vm={db} onClose={() => {}} />);
   const dialog = await screen.findByRole("dialog", { name: /db/ });
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "db-copy");
+  const name = await within(dialog).findByLabelText("New VM name");
+  await userEvent.clear(name);
+  await userEvent.type(name, "db-copy");
+  // CPU 모델은 "자세히…"에 있다(만들기 개편 CX-9 — 빠른 카드).
+  await userEvent.click(within(dialog).getByRole("button", { name: "More options…" }));
   await userEvent.click(within(dialog).getByText("CPU model and flags"));
   const model = await within(dialog).findByLabelText("CPU model");
   await within(dialog).findAllByRole("option", { name: /Skylake-Server-v5/ });
   await userEvent.selectOptions(model, "Skylake-Server-v5");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toEqual({
-    name: "db-copy",
-    snapshot: null,
-    pool: null,
-    cpu_model: "Skylake-Server-v5",
-  });
+  expect(JSON.stringify(bodies[0])).toBe(
+    '{"name":"db-copy","snapshot":null,"pool":null,"cpu_model":"Skylake-Server-v5"}',
+  );
 });

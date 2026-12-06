@@ -7,6 +7,7 @@ import type { Network, Principal } from "@/api/types";
 import { type CatalogEntry, defaultVolumeName, digestError, validCatalogId } from "@/images/images";
 import { ImagesPage } from "@/images/ImagesPage";
 import { resetTasks } from "@/tasks/tasks";
+import { openPanel } from "@/test/composer";
 import { NODE, pool, task, vm } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
@@ -142,6 +143,42 @@ it("lists catalog images by architecture with downloads in progress", async () =
   expect(screen.getByText("Architecture: aarch64")).toBeVisible();
 });
 
+/** 받기 응답. 받은 본문을 모은다. */
+function captureDownload() {
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/image-catalog/ubuntu-24.04/download"), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(task("t1", "volume-download", "v9"), { status: 202 });
+    }),
+  );
+  return bodies;
+}
+
+it("downloads an image with one Enter to the roomiest pool", async () => {
+  mockLists({ node: [NODE], network: [lan], vm: [], "storage-pool": [pool("local")] });
+  mockCatalog([entry()]);
+  const bodies = captureDownload();
+  renderPage(<ImagesPage />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
+  );
+  // 목록 위에 빠른 카드(만들기 개편 CX-9): 풀은 자동, 볼륨 이름은 비우면 서버의 제안 이름
+  const card = await screen.findByRole("form", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
+  expect(within(card).getByLabelText("Volume name")).toHaveAttribute("placeholder", "ubuntu-24-04");
+  expect(
+    await within(card).findByRole("button", {
+      name: "Storage pool: local (auto: The only one you can use)",
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(within(card).getByLabelText("Volume name")).toHaveFocus());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(card).not.toBeInTheDocument());
+  expect(JSON.stringify(bodies)).toBe('[{"pool":"local","arch":"x86_64"}]');
+  expect(await screen.findByText("Download volume ubuntu-24-04")).toBeInTheDocument();
+});
+
 it("downloads an image and creates a template from it", async () => {
   mockLists({
     node: [NODE],
@@ -150,56 +187,55 @@ it("downloads an image and creates a template from it", async () => {
     "storage-pool": [pool("local")],
   });
   mockCatalog([entry()]);
-  let body: unknown;
-  server.use(
-    http.post(apiUrl("/image-catalog/ubuntu-24.04/download"), async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json(task("t1", "volume-download", "v9"), { status: 202 });
-    }),
-  );
+  const bodies = captureDownload();
   renderPage(<ImagesPage />);
   const user = userEvent.setup();
   await user.click(
     await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
-  expect(within(dialog).getByLabelText("Volume name")).toHaveAttribute(
-    "placeholder",
-    "ubuntu-24-04",
-  );
-  await user.click(within(dialog).getByLabelText("Create a template after downloading"));
-  const name = within(dialog).getByLabelText("Template name");
+  const card = await screen.findByRole("form", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
+  // "템플릿도": 이름과 네트워크 두 칸이 더 보인다.
+  await user.click(within(card).getByLabelText("Create a template after downloading"));
+  const name = within(card).getByLabelText("Template name");
   expect(name).toHaveValue("ubuntu-24-04-tmpl");
   await user.clear(name);
   await user.type(name, "ubuntu-tmpl");
-  await user.type(within(dialog).getByLabelText("Disk size (GiB)"), "2");
-  await user.click(within(dialog).getByRole("button", { name: "Download" }));
-  expect(within(dialog).getByText("Choose a storage pool.")).toBeVisible();
-  expect(within(dialog).getByText("A VM with this name already exists.")).toBeVisible();
-  expect(within(dialog).getByText("Choose a network.")).toBeVisible();
-  expect(within(dialog).getByText("Smaller than the image's disk size.")).toBeVisible();
-
-  await user.selectOptions(await within(dialog).findByLabelText("Storage pool"), "local");
+  await user.click(within(card).getByRole("button", { name: "Download" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("A VM with this name already exists.");
   await user.clear(name);
   await user.type(name, "noble");
-  await user.selectOptions(within(dialog).getByLabelText("Network"), "lan");
-  await user.clear(within(dialog).getByLabelText("Disk size (GiB)"));
-  await user.type(within(dialog).getByLabelText("Disk size (GiB)"), "20");
-  await user.type(within(dialog).getByLabelText("SSH public keys"), "ssh-ed25519 AAAA me");
-  await user.click(within(dialog).getByRole("button", { name: "Download" }));
+  await user.click(within(card).getByRole("button", { name: "Download" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Choose a network.");
+  await user.selectOptions(within(card).getByLabelText("Network"), "lan");
+
+  // "자세히…": 같은 값을 들고 작성기 서랍으로 — VM 패널 묶음(템플릿 배포와 같은 패널)
+  await user.click(within(card).getByRole("button", { name: "More options…" }));
+  await screen.findByRole("dialog", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
+  let picker = await openPanel(user, "Disks");
+  await user.type(within(picker).getByLabelText("Disk size (GiB)"), "2");
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  expect(
+    (await screen.findAllByText("Smaller than the image's disk size."))[0],
+  ).toBeInTheDocument();
+  expect(bodies).toEqual([]);
+
+  picker = await screen.findByRole("dialog", { name: /^Disks/ });
+  await user.clear(within(picker).getByLabelText("Disk size (GiB)"));
+  await user.type(within(picker).getByLabelText("Disk size (GiB)"), "20");
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  picker = await openPanel(user, "First-boot setup");
+  await user.type(within(picker).getByLabelText("SSH public keys"), "ssh-ed25519 AAAA me");
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
+  await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(body).toEqual({
-    pool: "local",
-    arch: "x86_64",
-    template: {
-      name: "noble",
-      network: "lan",
-      vcpus: 2,
-      memory_mib: 2048,
-      size_bytes: 20 * 1024 ** 3,
-      cloud_init: { ssh_keys: ["ssh-ed25519 AAAA me"] },
-    },
-  });
+  // 옛 서랍과 같은 본문(키 차례까지)
+  expect(JSON.stringify(bodies)).toBe(
+    `[{"pool":"local","arch":"x86_64","template":{"name":"noble","network":"lan","vcpus":2,"memory_mib":2048,"size_bytes":${20 * 1024 ** 3},"cloud_init":{"ssh_keys":["ssh-ed25519 AAAA me"]}}}]`,
+  );
   expect(
     await screen.findByText("Download volume ubuntu-24-04 and create template noble"),
   ).toBeInTheDocument();
@@ -252,8 +288,9 @@ it("offers the template step only with root vm.create, and every pool without no
   await user.click(
     await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
-  const pools = within(dialog).getByLabelText("Storage pool");
+  const card = await screen.findByRole("form", { name: "Download Ubuntu 24.04 LTS (x86_64)" });
+  await user.click(await within(card).findByRole("button", { name: /^Storage pool: / }));
+  const pools = within(card).getByLabelText("Storage pool");
   await waitFor(() =>
     expect(
       within(pools)
@@ -262,7 +299,7 @@ it("offers the template step only with root vm.create, and every pool without no
     ).toEqual(expect.arrayContaining(["local", "far"])),
   );
   expect(
-    within(dialog).queryByLabelText("Create a template after downloading"),
+    within(card).queryByLabelText("Create a template after downloading"),
   ).not.toBeInTheDocument();
 });
 
@@ -296,36 +333,79 @@ it("lets admins add and remove custom entries", async () => {
   await waitFor(() => expect(removed).toBe("aarch64"));
 
   await user.click(screen.getByRole("button", { name: "Add entry" }));
-  const dialog = await screen.findByRole("dialog", { name: "Add a catalog entry" });
-  await user.type(within(dialog).getByLabelText("id"), "Bad");
-  await user.selectOptions(within(dialog).getByLabelText("File check"), "sha512");
-  await user.type(within(dialog).getByLabelText("Hash (hex)"), "abc");
-  await user.click(within(dialog).getByRole("button", { name: "Add entry" }));
-  expect(within(dialog).getByText("Use 128 hex digits.")).toBeVisible();
-  expect(within(dialog).getAllByText("Enter a value.")).toHaveLength(3);
+  // URL 먼저(만들기 개편 CX-9 — 빠른 카드): 파일 이름에서 나머지를 짐작한다.
+  const card = await screen.findByRole("form", { name: "Add a catalog entry" });
+  await waitFor(() => expect(within(card).getByLabelText("URL")).toHaveFocus());
+  await user.type(within(card).getByLabelText("URL"), "https://mirror.lan/myos-2.0.qcow2");
+  await user.selectOptions(within(card).getByLabelText("File check"), "sha512");
+  await user.type(within(card).getByLabelText("Hash (hex)"), "abc");
+  await user.click(within(card).getByRole("button", { name: "Add entry" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Use 128 hex digits.");
+  await user.clear(within(card).getByLabelText("Hash (hex)"));
+  await user.type(within(card).getByLabelText("Hash (hex)"), "B".repeat(128));
+  // 짐작한 id는 칩으로 보인다. 모르는 배포판은 적어야 한다.
+  expect(
+    within(card).getByRole("button", { name: "id: myos-2.0 (auto: From the URL)" }),
+  ).toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: "Add entry" }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Distribution: Enter a value.");
   expect(added).toBeUndefined();
 
-  await user.clear(within(dialog).getByLabelText("id"));
-  await user.type(within(dialog).getByLabelText("id"), "myos-2.0");
-  await user.type(within(dialog).getByLabelText("Title"), "My OS 2.0");
-  await user.type(within(dialog).getByLabelText("Distribution"), "myos");
-  await user.type(within(dialog).getByLabelText("Version"), "2.0");
-  await user.type(within(dialog).getByLabelText("URL"), "https://mirror.lan/myos-2.0.qcow2");
-  await user.clear(within(dialog).getByLabelText("Hash (hex)"));
-  await user.type(within(dialog).getByLabelText("Hash (hex)"), "B".repeat(128));
-  await user.click(within(dialog).getByRole("button", { name: "Add entry" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(added).toEqual({
-    id: "myos-2.0",
-    title: "My OS 2.0",
-    os: "myos",
-    version: "2.0",
-    arch: "x86_64",
-    url: "https://mirror.lan/myos-2.0.qcow2",
-    checksum: { kind: "sha512", value: "b".repeat(128) },
-    source_format: "qcow2",
-    firmware: "uefi",
-  });
+  // "자세히…"는 열한 칸을 모두 펼친다.
+  await user.click(within(card).getByRole("button", { name: "More options…" }));
+  expect(within(card).getByLabelText("id")).toHaveValue("myos-2.0");
+  await user.clear(within(card).getByLabelText("Title"));
+  await user.type(within(card).getByLabelText("Title"), "My OS 2.0");
+  await user.type(within(card).getByLabelText("Distribution"), "myos");
+  await user.clear(within(card).getByLabelText("Version"));
+  await user.type(within(card).getByLabelText("Version"), "2.0");
+  await user.click(within(card).getByRole("button", { name: "Add entry" }));
+  await waitFor(() => expect(added).toBeDefined());
+  // 옛 대화상자와 같은 본문(키 차례까지)
+  expect(JSON.stringify(added)).toBe(
+    JSON.stringify({
+      id: "myos-2.0",
+      title: "My OS 2.0",
+      os: "myos",
+      version: "2.0",
+      arch: "x86_64",
+      url: "https://mirror.lan/myos-2.0.qcow2",
+      checksum: { kind: "sha512", value: "b".repeat(128) },
+      source_format: "qcow2",
+      firmware: "uefi",
+    }),
+  );
+});
+
+it("guesses a catalog entry from a well-known image URL", async () => {
+  mockLists({ node: [NODE] });
+  mockCatalog([]);
+  let added: unknown;
+  server.use(
+    http.post(apiUrl("/image-catalog"), async ({ request }) => {
+      const image = (await request.json()) as CatalogEntry;
+      added = image;
+      return HttpResponse.json(image, { status: 201 });
+    }),
+  );
+  // 만들기 판·첫 걸음의 `?create=1`은 카드를 편다.
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?create=1" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("form", { name: "Add a catalog entry" });
+  await user.type(
+    within(card).getByLabelText("URL"),
+    "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-arm64.qcow2",
+  );
+  await user.type(
+    within(card).getByLabelText("Checksum file URL"),
+    "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+  );
+  expect(
+    within(card).getByRole("button", { name: /^Architecture: aarch64 \(auto: / }),
+  ).toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(added).toBeDefined());
+  expect(added).toMatchObject({ id: "debian-12", os: "debian", version: "12", arch: "aarch64" });
 });
 
 it("explains an empty catalog with an add button and more help", async () => {
@@ -337,5 +417,5 @@ it("explains an empty catalog with an add button and more help", async () => {
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   const [, add] = screen.getAllByRole("button", { name: "Add entry" });
   await userEvent.click(add!);
-  expect(await screen.findByRole("dialog", { name: "Add a catalog entry" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "Add a catalog entry" })).toBeInTheDocument();
 });
