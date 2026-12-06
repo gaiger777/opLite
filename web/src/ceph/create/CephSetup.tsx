@@ -12,12 +12,7 @@ import { useList } from "@/api/live";
 import type { CephView, Node, Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { CEPH_KEY, INIT_STAGES } from "@/ceph/ceph";
-import {
-  cephSpec,
-  type CephStep,
-  type CephWorld,
-  initialCeph,
-} from "@/ceph/create/setup";
+import { cephSpec, type CephStep, type CephWorld, initialCeph } from "@/ceph/create/setup";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer/Composer";
 import { errorMessage } from "@/i18n/errors";
@@ -30,7 +25,11 @@ type StepState = "done" | "running" | "failed" | "todo";
 /** 함께 내도 되는 요청(앞 것을 기다리지 않음) */
 const BATCH = new Set(["/ceph/osds", "/ceph/clients"]);
 
-function stepLabel(t: ReturnType<typeof useTranslation>["t"], s: CephStep, name: (id: string) => string) {
+function stepLabel(
+  t: ReturnType<typeof useTranslation>["t"],
+  s: CephStep,
+  name: (id: string) => string,
+) {
   switch (s.path) {
     case "/ceph":
       return t("tasks.op.ceph-init", { node: name(s.node) });
@@ -79,8 +78,7 @@ export function CephRun({
   const [again, setAgain] = useState(false);
   const posting = useRef(false);
   const name = (id: string) => nodes.find((n) => n.id === id)?.name ?? id;
-  const taskOf = (s: CephStep): Task | undefined =>
-    tasks.data?.find((x) => x.id === sent[s.id]);
+  const taskOf = (s: CephStep): Task | undefined => tasks.data?.find((x) => x.id === sent[s.id]);
   const already = (s: CephStep) =>
     s.path === "/ceph"
       ? ceph?.phase === "ready"
@@ -171,7 +169,10 @@ export function CephRun({
         })
     : null;
   const byNode = nodes
-    .map((n) => ({ node: n, list: steps.map((s, i) => ({ s, i })).filter(({ s }) => "node" in s && s.node === n.id) }))
+    .map((n) => ({
+      node: n,
+      list: steps.map((s, i) => ({ s, i })).filter(({ s }) => "node" in s && s.node === n.id),
+    }))
     .filter((x) => x.list.length > 0);
   const rest = steps.map((s, i) => ({ s, i })).filter(({ s }) => !("node" in s));
   const row = ({ s, i }: { s: CephStep; i: number }) => {
@@ -189,7 +190,10 @@ export function CephRun({
       >
         <Icon
           aria-hidden
-          className={cn("mt-0.5 size-4 shrink-0", states[i] === "running" && "motion-safe:animate-spin")}
+          className={cn(
+            "mt-0.5 size-4 shrink-0",
+            states[i] === "running" && "motion-safe:animate-spin",
+          )}
         />
         <span className="min-w-0 [overflow-wrap:anywhere]">
           {stepLabel(t, s, name)}
@@ -232,13 +236,22 @@ export function CephRun({
       )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {byNode.map(({ node, list }) => (
-          <div key={node.id} role="group" aria-label={node.name} className="rounded-xl border bg-card p-3">
+          <div
+            key={node.id}
+            role="group"
+            aria-label={node.name}
+            className="rounded-xl border bg-card p-3"
+          >
             <p className="mb-2 font-medium">{node.name}</p>
             <ul className="flex flex-col gap-1.5">{list.map(row)}</ul>
           </div>
         ))}
         {rest.length > 0 && (
-          <div role="group" aria-label={t("setupCreate.ceph.pool")} className="rounded-xl border bg-card p-3">
+          <div
+            role="group"
+            aria-label={t("setupCreate.ceph.pool")}
+            className="rounded-xl border bg-card p-3"
+          >
             <p className="mb-2 font-medium">{t("setupCreate.ceph.pool")}</p>
             <ul className="flex flex-col gap-1.5">{rest.map(row)}</ul>
           </div>

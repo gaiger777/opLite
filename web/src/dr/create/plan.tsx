@@ -692,7 +692,7 @@ export function planSpecOf(
       title: t("dr.edit.groupN", { n: i + 1 }),
       required: true,
       wide: "xl" as const,
-      at: { col: 1, row: 4 + i, span: 2 },
+      at: { col: 1, row: 3 + i, span: 2 },
       visible: (v) => i < v.groups.length,
       filled: (v) => (v.groups[i]?.vms.length ?? 0) > 0,
       summary: (v) => {
@@ -712,7 +712,7 @@ export function planSpecOf(
       id: `add${i}`,
       title: t("dr.edit.addGroup"),
       add: true,
-      at: { col: 1, row: 4 + i, span: 2 },
+      at: { col: 1, row: 3 + i, span: 2 },
       visible: (v) => v.groups.length === i,
       summary: () => t("dr.create.addGroupHint"),
       picker: (p) => <AddGroupPicker {...p} />,
@@ -781,7 +781,7 @@ export function planSpecOf(
         id: "order",
         title: t("dr.create.order"),
         wide: true,
-        at: { col: 1, row: 3, span: 2 },
+        at: { col: 3, row: 6 },
         visible: (v) => v.groups.length > 1,
         summary: (v) =>
           v.groups.map((g, i) => g.name || t("dr.edit.groupN", { n: i + 1 })).join(" › "),

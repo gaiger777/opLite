@@ -3340,84 +3340,38 @@
     "pools": "풀",
     "mon": {
       "add": "모니터 추가",
-      "addTitle": "Ceph 모니터 추가",
-      "addDescription": "노드가 Ceph 패키지를 설치하고 모니터 정족수에 들어갑니다. 서로 다른 노드의 모니터 셋이면 노드 하나가 꺼져도 Ceph가 돕니다.",
       "limit": "Ceph 클러스터에 모니터가 이미 {{n}}개 있습니다(최대).",
       "even": "모니터가 홀수(3이나 5)여야 정족수를 가장 잘 지킵니다."
     },
     "mgr": {
-      "add": "매니저 추가",
-      "addTitle": "Ceph 매니저 추가",
-      "addDescription": "노드가 Ceph 패키지를 설치하고, 활성 매니저가 멈추면 이어받는 대기 매니저를 돌립니다."
+      "add": "매니저 추가"
     },
     "osd": {
-      "add": "Ceph 디스크(OSD) 추가",
-      "addTitle": "Ceph 디스크(OSD) 추가",
-      "addDescription": "고른 디스크 하나를 통째로 Ceph 저장 공간(OSD)으로 씁니다. 노드에 Ceph 패키지를 설치하고, 디스크의 기존 내용은 지웁니다.",
-      "wipeAndAdd": "지우고 OSD 추가",
-      "typeDevice": "모든 데이터를 지우려면 {{device}}을(를) 입력하세요",
-      "wipeWarning": "디스크가 비어 있지 않습니다: {{reasons}}. 모두 지워집니다."
+      "add": "Ceph 디스크(OSD) 추가"
     },
     "pool": {
       "create": "풀 만들기",
-      "createTitle": "Ceph 풀 만들기",
-      "createDescription": "Ceph에 RBD 풀을 만들고, 모든 노드가 관리 클라이언트 설정으로 쓰는 공유 스토리지 풀로 등록합니다.",
       "cephPool": "Ceph 풀",
-      "cephPoolHint": "비워 두면 스토리지 풀 이름을 씁니다.",
       "storagePool": "스토리지 풀",
       "size": "사본 수(size)",
-      "sizeHint": "Ceph 디스크가 켜진 노드가 {{hosts}}대입니다. 사본마다 다른 노드에 둡니다.",
       "sizeOne": "size 1은 사본을 하나만 둡니다: 그 디스크가 고장 나면 데이터를 잃습니다.",
       "sizeTwo": "size 2는 사본 하나가 꺼졌을 때 데이터를 잃을 수 있습니다. 3을 권장합니다.",
-      "singleConfirm": "중복 사본이 없음을 이해했습니다",
       "stored": "저장됨",
       "available": "남은 공간"
     },
     "clients": {
-      "title": "Ceph 클라이언트 패키지 설치",
-      "description": "Ceph 데몬이 없는 노드가 Ceph 풀을 쓰려면 ceph-common과 QEMU rbd 드라이버(qemu-block-extra)가 있어야 합니다. 클라이언트 설정은 이미 쓰여 있습니다.",
-      "install": "클라이언트 패키지 설치",
-      "none": "온라인 노드가 모두 이미 Ceph 데몬을 돌리거나 위트니스입니다."
+      "install": "클라이언트 패키지 설치"
     },
     "disk": {
       "available": "쓸 수 있음",
       "wipe": "지워야 함",
       "blocked": "쓰는 중",
       "none": "노드가 알린 디스크가 없습니다.",
-      "choose": "고르기",
       "device": "장치",
       "size": "크기",
       "type": "종류",
       "model": "모델",
       "table": "디스크"
-    },
-    "wizard": {
-      "title": "Ceph 구성",
-      "steps": {
-        "network": "노드와 네트워크",
-        "progress": "만들기",
-        "mons": "모니터",
-        "osds": "Ceph 디스크(OSD)",
-        "pool": "풀",
-        "clients": "클라이언트 패키지"
-      },
-      "networkHint": "첫 모니터와 매니저가 이 노드에서 돕니다. 노드들은 같은 Ceph 릴리스, 맞춘 시계(NTP), 열린 포트 3300, 6789, 6800-7300/tcp가 필요합니다.",
-      "initNode": "첫 노드",
-      "publicHint": "모니터와 클라이언트의 네트워크(CIDR)입니다. 노드 주소로 채웠습니다. 비워 두면 서버가 같은 방법으로 정합니다.",
-      "clusterHint": "Ceph 디스크끼리 사본을 주고받을 때 따로 쓸 네트워크(CIDR, 선택)입니다. 비우면 위 네트워크를 같이 씁니다.",
-      "create": "Ceph 구성",
-      "stages": "구성 단계",
-      "failed": "Ceph 구성이 실패했습니다: {{error}}",
-      "next": "다음",
-      "finish": "마치기",
-      "busy": "Ceph 작업이 진행 중입니다.",
-      "haveMons": "지금 모니터: {{n}}개({{names}})",
-      "haveOsds": "OSD가 있는 노드: {{names}}",
-      "haveHosts": "OSD가 up인 호스트: {{n}}개",
-      "monsHint": "다른 노드 둘에 모니터를 하나씩 더하세요. 모니터 셋(과반 2)이면 노드 하나가 꺼져도 Ceph가 돕니다. 건너뛸 수 있습니다.",
-      "osdsHint": "노드마다 빈 디스크를 통째로 Ceph 디스크(OSD)로 더하세요. 내용이 있는 디스크는 지워야 하고, 쓰는 중인 디스크는 고를 수 없습니다.",
-      "poolHint": "Ceph 풀을 만들어 스토리지 풀로 등록하세요. 먼저 OSD를 더하세요.",
-      "clientsHint": "Ceph 데몬이 없는 노드의 VM도 풀을 쓰도록 클라이언트 패키지를 설치할 수 있습니다(선택)."
     },
     "empty": {
       "title": "Ceph 클러스터 없음",
@@ -4721,39 +4675,6 @@
     "notReadyHint": "SDN 네트워크를 만들려면 먼저 인프라 › 네트워크 › SDN 상태에서 SDN(OVN)을 설정하세요.",
     "statusUnknown": "SDN 상태를 읽지 못했습니다({{error}}). 네트워크를 만들 때 서버가 확인합니다.",
     "mtuHint": "비우면 1442(터널 머리 58바이트를 뺀 값) — 보통 그대로 두세요. 물리망이 큰 패킷(점보 프레임)을 받으면 키울 수 있습니다.",
-    "wizard": {
-      "title": "SDN(OVN) 설정",
-      "steps": {
-        "centrals": "중앙 노드",
-        "progress": "설치",
-        "chassis": "노드 연결"
-      },
-      "centralsHint": "SDN 설정을 저장하고 나눠 줄 '중앙 노드'를 1·3·5대 고르세요(3대면 1대가 죽어도 계속 됩니다). 첫 노드를 먼저 세우고 나머지는 하나씩 합류합니다. 꾸러미는 apt로 설치합니다.",
-      "centralNodes": "중앙 노드",
-      "voter": "투표 멤버",
-      "initNode": "먼저 세움",
-      "address": "첫 노드의 중앙 주소(선택)",
-      "addressHint": "선택. 다른 노드가 이 중앙에 닿을 주소입니다. 비우면 노드 주소이고, 노드 주소나 클러스터 링크 주소 가운데 하나여야 합니다.",
-      "start": "설치",
-      "stages": "설정 단계",
-      "moreCentrals": "다른 중앙 노드",
-      "addCentral": "{{node}}: {{state}}",
-      "addState": {
-        "done": "중앙",
-        "waiting": "기다리는 중",
-        "later": "첫 노드 다음",
-        "pending": "대기",
-        "running": "합류 중",
-        "succeeded": "중앙",
-        "failed": "실패"
-      },
-      "failed": "설정하지 못했습니다: {{error}}",
-      "addFailed": "{{node}}을(를) 더하지 못했습니다: {{error}}",
-      "next": "다음",
-      "chassisHint": "SDN 네트워크의 VM을 돌릴 노드에는 모두 연결 프로그램(chassis)을 설치해야 합니다. 중앙 노드에는 이미 있습니다. 나중에 합류하는 노드에는 저절로 설치하지 않습니다.",
-      "finish": "마치기",
-      "installed": "첫 중앙을 설치했습니다."
-    },
     "retry": "다시 하기",
     "retryOn": "{{node}}에서 설정 다시 하기",
     "phase": "상태",

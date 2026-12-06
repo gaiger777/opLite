@@ -132,9 +132,7 @@ it("sets up Ceph from the node map and runs the requests in the same order", asy
   const user = userEvent.setup();
   await startSetup(user);
   // 노드 지도: 위트니스는 없고, 첫 노드·모니터 둘을 미리 칠한다(꺼진 노드는 역할 없음).
-  expect(
-    await screen.findByRole("button", { name: /^First node: node-a/ }),
-  ).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^First node: node-a/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^Network: 10\.0\.0\.0\/24/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^node-c: monitor/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^node-b: Offline/ })).toBeInTheDocument();

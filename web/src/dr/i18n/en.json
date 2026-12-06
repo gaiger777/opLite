@@ -430,8 +430,8 @@
       "vms_other": "{{count}} VMs",
       "addGroupHint": "Groups start one after another, in order.",
       "old": "Some nodes do not support DR plans yet ({{nodes}}).",
-      "sentence_one": "Recover {{count}} VM of {{source}} in {{groups}} groups into pool {{pool}}",
-      "sentence_other": "Recover {{count}} VMs of {{source}} in {{groups}} groups into pool {{pool}}"
+      "sentence_one": "Recover {{count}} VM of {{source}} into pool {{pool}} (groups: {{groups}})",
+      "sentence_other": "Recover {{count}} VMs of {{source}} into pool {{pool}} (groups: {{groups}})"
     }
   }
 }

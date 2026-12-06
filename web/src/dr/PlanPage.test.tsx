@@ -349,7 +349,9 @@ it("creates a plan in the composer with the same request body", async () => {
   expect(source.closest("[role=group]")).toHaveTextContent("Auto");
   expect(screen.getByRole("button", { name: "Name: prod-dr" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Restore pool: fast" })).toBeInTheDocument();
-  expect(screen.getByText(/Recover 0 VMs of prod in 1 groups into pool fast/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/Recover 0 VMs of prod into pool fast \(groups: 1\)/),
+  ).toBeInTheDocument();
   await expectNoAxeViolations(container, { disable: ["region"] });
   // 빈 그룹이면 만들기가 그 그룹 창을 연다
   await create(user);

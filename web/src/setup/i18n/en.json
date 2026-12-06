@@ -53,8 +53,8 @@
       "sizeWhyUnknown": "Three copies on different nodes",
       "singleConfirm": "I understand that there is no redundancy",
       "singleNeeded": "Confirm that a single copy has no redundancy.",
-      "sentence_one": "Set up Ceph on {{node}} with {{mons}} monitors and {{osds}} disk.",
-      "sentence_other": "Set up Ceph on {{node}} with {{mons}} monitors and {{osds}} disks.",
+      "sentence_one": "Set up Ceph on {{node}} with {{mons}} monitors and {{count}} disk.",
+      "sentence_other": "Set up Ceph on {{node}} with {{mons}} monitors and {{count}} disks.",
       "running": "Setting up Ceph",
       "stages": "Setup steps",
       "failed": "Setting up Ceph failed: {{error}}",
@@ -90,6 +90,46 @@
         "pick": "Choose at least one node."
       },
       "poolWhy": "Created when Ceph disks are chosen"
+    },
+    "sdn": {
+      "centralsHint": "Choose 1, 3 or 5 central nodes that store and hand out the SDN settings (with 3, one can fail and SDN keeps working). The first is set up first and the others join one at a time. Packages are installed with apt.",
+      "voter": "voting member",
+      "initNode": "set up first",
+      "address": "Central address of the first node (optional)",
+      "addressHint": "Optional. The address other nodes use to reach this central node. Defaults to the node's address; it must be the node's address or one of its cluster link addresses.",
+      "stages": "Setup steps",
+      "moreCentrals": "More central nodes",
+      "addCentral": "{{node}}: {{state}}",
+      "addState": {
+        "done": "central",
+        "waiting": "waiting",
+        "later": "after the first node",
+        "pending": "queued",
+        "running": "joining",
+        "succeeded": "central",
+        "failed": "failed"
+      },
+      "failed": "The setup failed: {{error}}",
+      "addFailed": "Adding {{node}} failed: {{error}}",
+      "installed": "The first central is installed.",
+      "title": "Set up SDN (OVN)",
+      "run": "Install",
+      "centrals": "Central nodes",
+      "centralsRequired": "Choose at least one central node.",
+      "centralsWhy": "The voting cluster members",
+      "addressShort": "First node's address",
+      "nodeAddress": "The node's address",
+      "chassis": "Connected nodes (chassis)",
+      "chassisHint": "Every node that runs VMs on SDN networks needs the connector program (chassis). Central nodes already have it. Nodes that join later do not get it by themselves.",
+      "chassisNone": "Every node is a central node.",
+      "chassisOff": "None now",
+      "chassisAll": "All other nodes",
+      "chassisWhy": "Every node can run VMs on SDN networks",
+      "chassisAfter": "The connector program is being installed on the other nodes. Install it on the rest here or later.",
+      "progress": "Installation",
+      "done": "SDN is set up.",
+      "sentence_one": "Set up SDN with {{count}} central node, starting on {{node}}.",
+      "sentence_other": "Set up SDN with {{count}} central nodes, starting on {{node}}."
     }
   }
 }

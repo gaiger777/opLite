@@ -88,51 +88,52 @@ export function MonCard({
   const full = role === "mon" && ceph.mons.length >= MAX_MONS;
   const warning = role === "mon" ? monWarning(ceph.mons.length + 1) : null;
   const title = t(`setupCreate.ceph.${role}.title`);
+  const description = (
+    <p className="text-xs text-muted-foreground">{t(`setupCreate.ceph.${role}.description`)}</p>
+  );
+  if (full || choices.length === 0) {
+    return (
+      <div className="flex flex-col gap-3">
+        {description}
+        <p role="status" className="text-sm text-muted-foreground">
+          {full ? t("ceph.mon.limit", { n: MAX_MONS }) : t("ceph.noNodes")}
+        </p>
+      </div>
+    );
+  }
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">{t(`setupCreate.ceph.${role}.description`)}</p>
-      {full ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t("ceph.mon.limit", { n: MAX_MONS })}
-        </p>
-      ) : choices.length === 0 ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t("ceph.noNodes")}
-        </p>
-      ) : (
-        <QuickCreate<{ node: string }>
-          title={title}
-          openLabel={title}
-          open
-          onOpenChange={(o) => !o && onClose()}
-          className={CARD}
-          initial={() => ({ node: choices.find((n) => n.status.online)?.id ?? "" })}
-          fields={(v, set) => (
-            <>
-              <NodeSelect
-                id="ceph-role-node"
-                label={t("common.node")}
-                help={t(`setupCreate.ceph.${role}.nodeHint`)}
-                nodes={choices}
-                value={v.node}
-                onChange={(node) => set({ node })}
-              />
-              {warning && <p className="basis-full text-xs text-warning-fg">{t(warning)}</p>}
-            </>
-          )}
-          problem={(v) => (v.node === "" ? t("ceph.noNodes") : null)}
-          onCreate={async (v) => {
-            const target = choices.find((n) => n.id === v.node)!;
-            const task = await call(
-              api.POST(role === "mon" ? "/ceph/mons" : "/ceph/mgrs", { body: { node: target.id } }),
-            );
-            trackTask(task, t(`tasks.op.ceph-${role}-add`, { node: target.name }));
-            await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
-            onClose();
-          }}
-        />
+    <QuickCreate<{ node: string }>
+      title={title}
+      openLabel={title}
+      open
+      onOpenChange={(o) => !o && onClose()}
+      className={CARD}
+      initial={() => ({ node: choices.find((n) => n.status.online)?.id ?? "" })}
+      fields={(v, set) => (
+        <div className="flex flex-col gap-3">
+          {description}
+          <NodeSelect
+            id="ceph-role-node"
+            label={t("common.node")}
+            help={t(`setupCreate.ceph.${role}.nodeHint`)}
+            nodes={choices}
+            value={v.node}
+            onChange={(node) => set({ node })}
+          />
+          {warning && <p className="text-xs text-warning-fg">{t(warning)}</p>}
+        </div>
       )}
-    </div>
+      problem={(v) => (v.node === "" ? t("ceph.noNodes") : null)}
+      onCreate={async (v) => {
+        const target = choices.find((n) => n.id === v.node)!;
+        const task = await call(
+          api.POST(role === "mon" ? "/ceph/mons" : "/ceph/mgrs", { body: { node: target.id } }),
+        );
+        trackTask(task, t(`tasks.op.ceph-${role}-add`, { node: target.name }));
+        await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
+        onClose();
+      }}
+    />
   );
 }
 
@@ -155,60 +156,56 @@ export function OsdCard({ onClose }: { onClose(): void }) {
   const unconfirmed = (picks: OsdPick[]) =>
     picks.find((d) => d.wipe && !confirmWipe({ path: d.path, by_id: d.byId } as NodeDisk, d.typed));
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">{t("setupCreate.ceph.osd.description")}</p>
-      <QuickCreate<{ node: string; picks: OsdPick[] }>
-        title={title}
-        openLabel={title}
-        open
-        onOpenChange={(o) => !o && onClose()}
-        className={CARD}
-        initial={() => ({ node: choices[0]!.id, picks: [] })}
-        fields={(v, set) => {
-          const node = choices.find((n) => n.id === v.node) ?? choices[0]!;
-          return (
-            <>
-              <NodeSelect
-                id="ceph-osd-node"
-                label={t("common.node")}
-                help={t("setupCreate.ceph.osd.nodeHint")}
-                nodes={choices}
-                value={v.node}
-                onChange={(id) => set({ node: id, picks: [] })}
-              />
-              <div className="basis-full">
-                <DiskPicks node={node} picks={v.picks} onChange={(picks) => set({ picks })} />
-              </div>
-            </>
+    <QuickCreate<{ node: string; picks: OsdPick[] }>
+      title={title}
+      openLabel={title}
+      open
+      onOpenChange={(o) => !o && onClose()}
+      className={CARD}
+      initial={() => ({ node: choices[0]!.id, picks: [] })}
+      fields={(v, set) => {
+        const node = choices.find((n) => n.id === v.node) ?? choices[0]!;
+        return (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">{t("setupCreate.ceph.osd.description")}</p>
+            <NodeSelect
+              id="ceph-osd-node"
+              label={t("common.node")}
+              help={t("setupCreate.ceph.osd.nodeHint")}
+              nodes={choices}
+              value={v.node}
+              onChange={(id) => set({ node: id, picks: [] })}
+            />
+            <DiskPicks node={node} picks={v.picks} onChange={(picks) => set({ picks })} />
+          </div>
+        );
+      }}
+      problem={(v) => {
+        if (v.picks.length === 0) {
+          return t("setupCreate.ceph.osd.none");
+        }
+        const d = unconfirmed(v.picks);
+        return d ? t("setupCreate.ceph.wipeUnconfirmed", { device: d.path }) : null;
+      }}
+      onCreate={async (v) => {
+        const target = choices.find((n) => n.id === v.node)!;
+        // 디스크마다 하나씩(OSD Task는 함께 돌 수 있다). 실패하면 거기서 멈추고 오류를 보인다 — 다시 누르면 보낸 것은 건너뛴다.
+        for (const d of v.picks) {
+          const key = `${target.id}:${d.path}`;
+          if (posted.current.has(key)) {
+            continue;
+          }
+          const task = await call(
+            api.POST("/ceph/osds", { body: { node: target.id, device: d.device, wipe: d.wipe } }),
           );
-        }}
-        problem={(v) => {
-          if (v.picks.length === 0) {
-            return t("setupCreate.ceph.osd.none");
-          }
-          const d = unconfirmed(v.picks);
-          return d ? t("setupCreate.ceph.wipeUnconfirmed", { device: d.path }) : null;
-        }}
-        onCreate={async (v) => {
-          const target = choices.find((n) => n.id === v.node)!;
-          // 디스크마다 하나씩(OSD Task는 함께 돌 수 있다). 실패하면 거기서 멈추고 오류를 보인다 — 다시 누르면 보낸 것은 건너뛴다.
-          for (const d of v.picks) {
-            const key = `${target.id}:${d.path}`;
-            if (posted.current.has(key)) {
-              continue;
-            }
-            const task = await call(
-              api.POST("/ceph/osds", { body: { node: target.id, device: d.device, wipe: d.wipe } }),
-            );
-            posted.current.add(key);
-            trackTask(task, t("tasks.op.ceph-osd-add", { node: target.name, device: d.path }));
-          }
-          posted.current.clear();
-          await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
-          onClose();
-        }}
-      />
-    </div>
+          posted.current.add(key);
+          trackTask(task, t("tasks.op.ceph-osd-add", { node: target.name, device: d.path }));
+        }
+        posted.current.clear();
+        await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
+        onClose();
+      }}
+    />
   );
 }
 
@@ -232,121 +229,125 @@ export function PoolCard({ hosts, onClose }: { hosts: number | undefined; onClos
     return null;
   }
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">{t("setupCreate.ceph.poolCard.description")}</p>
-      <QuickCreate<PoolForm>
-        title={title}
-        openLabel={title}
-        open
-        onOpenChange={(o) => !o && onClose()}
-        className={CARD}
-        initial={() => ({ name: uniqueName("ceph", taken), pool: "", size: null, single: false })}
-        fields={(v, set) => {
-          const warning = sizeWarning(sizeOf(v));
-          return (
-            <>
-              <Field id="ceph-pool-name" label={t("common.name")} help={t("setupCreate.ceph.poolNameHint")}>
-                {(a11y) => (
-                  <Input
-                    id="ceph-pool-name"
-                    autoComplete="off"
-                    value={v.name}
-                    onChange={(e) => set({ name: e.target.value })}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-              {warning && <p className="basis-full text-xs text-warning-fg">{t(warning)}</p>}
-              {sizeOf(v) === 1 && (
-                <label className="flex basis-full items-center gap-2 text-sm">
-                  <input
-                    id="ceph-pool-single"
-                    type="checkbox"
-                    checked={v.single}
-                    onChange={(e) => set({ single: e.target.checked })}
-                  />
-                  {t("setupCreate.ceph.singleConfirm")}
-                </label>
+    <QuickCreate<PoolForm>
+      title={title}
+      openLabel={title}
+      open
+      onOpenChange={(o) => !o && onClose()}
+      className={CARD}
+      initial={() => ({ name: uniqueName("ceph", taken), pool: "", size: null, single: false })}
+      fields={(v, set) => {
+        const warning = sizeWarning(sizeOf(v));
+        return (
+          <div className="flex flex-col gap-3">
+            <p className="text-xs text-muted-foreground">
+              {t("setupCreate.ceph.poolCard.description")}
+            </p>
+            <Field
+              id="ceph-pool-name"
+              label={t("common.name")}
+              help={t("setupCreate.ceph.poolNameHint")}
+            >
+              {(a11y) => (
+                <Input
+                  id="ceph-pool-name"
+                  autoComplete="off"
+                  value={v.name}
+                  onChange={(e) => set({ name: e.target.value })}
+                  {...a11y}
+                />
               )}
-            </>
-          );
-        }}
-        chips={(v, set) => [
-          {
-            id: "size",
-            label: t("setupCreate.ceph.size"),
-            value: String(sizeOf(v)),
-            why:
-              v.size === null
-                ? hosts === undefined
-                  ? t("setupCreate.ceph.sizeWhyUnknown")
-                  : t("setupCreate.ceph.sizeHint", { hosts })
-                : undefined,
-            field: (
-              <Field id="ceph-pool-size" label={t("setupCreate.ceph.size")} info="ceph.poolSize">
-                {(a11y) => (
-                  <NativeSelect
-                    id="ceph-pool-size"
-                    value={sizeOf(v)}
-                    onChange={(e) => set({ size: Number(e.target.value), single: false })}
-                    {...a11y}
-                  >
-                    {[1, 2, 3].map((n) => (
-                      <NativeSelectOption key={n} value={n}>
-                        {n}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                )}
-              </Field>
-            ),
-          },
-          {
-            id: "pool",
-            label: t("setupCreate.ceph.cephPool"),
-            value: v.pool || v.name,
-            why: v.pool === "" ? t("setupCreate.ceph.cephPoolHint") : undefined,
-            field: (
-              <Field id="ceph-pool-pool" label={t("setupCreate.ceph.cephPool")}>
-                {(a11y) => (
-                  <Input
-                    id="ceph-pool-pool"
-                    placeholder={v.name}
-                    value={v.pool}
-                    onChange={(e) => set({ pool: e.target.value })}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-            ),
-          },
-        ]}
-        problem={(v) => {
-          if (!validName(v.name)) {
-            return t("forms.name");
-          }
-          const bad = v.pool === "" ? undefined : cephNameError(v.pool);
-          if (bad) {
-            return t(bad);
-          }
-          return sizeOf(v) === 1 && !v.single ? t("setupCreate.ceph.singleNeeded") : null;
-        }}
-        onCreate={async (v) => {
-          const size = sizeOf(v);
-          const task = await call(
-            api.POST("/ceph/pools", {
-              body: { name: v.name, size, ...(v.pool !== "" && { pool: v.pool }) },
-            }),
-          );
-          trackTask(
-            task,
-            t("tasks.op.ceph-pool-create", { name: v.name, pool: v.pool || v.name, size }),
-          );
-          await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
-          onClose();
-        }}
-      />
-    </div>
+            </Field>
+            {warning && <p className="text-xs text-warning-fg">{t(warning)}</p>}
+            {sizeOf(v) === 1 && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  id="ceph-pool-single"
+                  type="checkbox"
+                  checked={v.single}
+                  onChange={(e) => set({ single: e.target.checked })}
+                />
+                {t("setupCreate.ceph.singleConfirm")}
+              </label>
+            )}
+          </div>
+        );
+      }}
+      chips={(v, set) => [
+        {
+          id: "size",
+          label: t("setupCreate.ceph.size"),
+          value: String(sizeOf(v)),
+          why:
+            v.size === null
+              ? hosts === undefined
+                ? t("setupCreate.ceph.sizeWhyUnknown")
+                : t("setupCreate.ceph.sizeHint", { hosts })
+              : undefined,
+          field: (
+            <Field id="ceph-pool-size" label={t("setupCreate.ceph.size")} info="ceph.poolSize">
+              {(a11y) => (
+                <NativeSelect
+                  id="ceph-pool-size"
+                  value={sizeOf(v)}
+                  onChange={(e) => set({ size: Number(e.target.value), single: false })}
+                  {...a11y}
+                >
+                  {[1, 2, 3].map((n) => (
+                    <NativeSelectOption key={n} value={n}>
+                      {n}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+          ),
+        },
+        {
+          id: "pool",
+          label: t("setupCreate.ceph.cephPool"),
+          value: v.pool || v.name,
+          why: v.pool === "" ? t("setupCreate.ceph.cephPoolHint") : undefined,
+          field: (
+            <Field id="ceph-pool-pool" label={t("setupCreate.ceph.cephPool")}>
+              {(a11y) => (
+                <Input
+                  id="ceph-pool-pool"
+                  placeholder={v.name}
+                  value={v.pool}
+                  onChange={(e) => set({ pool: e.target.value })}
+                  {...a11y}
+                />
+              )}
+            </Field>
+          ),
+        },
+      ]}
+      problem={(v) => {
+        if (!validName(v.name)) {
+          return t("forms.name");
+        }
+        const bad = v.pool === "" ? undefined : cephNameError(v.pool);
+        if (bad) {
+          return t(bad);
+        }
+        return sizeOf(v) === 1 && !v.single ? t("setupCreate.ceph.singleNeeded") : null;
+      }}
+      onCreate={async (v) => {
+        const size = sizeOf(v);
+        const task = await call(
+          api.POST("/ceph/pools", {
+            body: { name: v.name, size, ...(v.pool !== "" && { pool: v.pool }) },
+          }),
+        );
+        trackTask(
+          task,
+          t("tasks.op.ceph-pool-create", { name: v.name, pool: v.pool || v.name, size }),
+        );
+        await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
+        onClose();
+      }}
+    />
   );
 }
 
@@ -359,60 +360,69 @@ export function ClientsCard({ ceph, onClose }: { ceph: CephView; onClose(): void
     (n) => !n.spec.witness && n.status.online && cephRoles(ceph, n.id).length === 0,
   );
   const title = t("setupCreate.ceph.clients.title");
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-xs text-muted-foreground">{t("setupCreate.ceph.clients.description")}</p>
-      {choices.length === 0 ? (
+  const description = (
+    <p className="text-xs text-muted-foreground">{t("setupCreate.ceph.clients.description")}</p>
+  );
+  if (choices.length === 0) {
+    return (
+      <div className="flex flex-col gap-3">
+        {description}
         <p role="status" className="text-sm text-muted-foreground">
           {t("setupCreate.ceph.clients.none")}
         </p>
-      ) : (
-        <QuickCreate<{ skipped: string[] }>
-          title={title}
-          openLabel={title}
-          open
-          onOpenChange={(o) => !o && onClose()}
-          className={CARD}
-          initial={() => ({ skipped: [] })}
-          fields={(v, set) => (
-            <fieldset className="flex basis-full flex-col gap-1.5">
-              <legend className="mb-1 text-sm font-medium">{t("setupCreate.ceph.clients.nodes")}</legend>
-              {choices.map((n) => (
-                <label key={n.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={!v.skipped.includes(n.id)}
-                    onChange={(e) =>
-                      set({
-                        skipped: e.target.checked
-                          ? v.skipped.filter((id) => id !== n.id)
-                          : [...v.skipped, n.id],
-                      })
-                    }
-                  />
-                  {n.name}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          problem={(v) =>
-            choices.every((n) => v.skipped.includes(n.id)) ? t("setupCreate.ceph.clients.pick") : null
-          }
-          onCreate={async (v) => {
-            // 하나가 실패하면 거기서 멈추고 그 오류를 보인다 — 다시 누르면 이미 시작한 노드는 건너뛴다.
-            for (const node of choices.filter((n) => !v.skipped.includes(n.id))) {
-              if (posted.current.has(node.id)) {
-                continue;
-              }
-              const task = await call(api.POST("/ceph/clients", { body: { node: node.id } }));
-              posted.current.add(node.id);
-              trackTask(task, t("tasks.op.ceph-client-install", { node: node.name }));
-            }
-            posted.current.clear();
-            onClose();
-          }}
-        />
+      </div>
+    );
+  }
+  return (
+    <QuickCreate<{ skipped: string[] }>
+      title={title}
+      openLabel={title}
+      open
+      onOpenChange={(o) => !o && onClose()}
+      className={CARD}
+      initial={() => ({ skipped: [] })}
+      fields={(v, set) => (
+        <div className="flex flex-col gap-3">
+          {description}
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="mb-1 text-sm font-medium">
+              {t("setupCreate.ceph.clients.nodes")}
+            </legend>
+            {choices.map((n) => (
+              <label key={n.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={!v.skipped.includes(n.id)}
+                  onChange={(e) =>
+                    set({
+                      skipped: e.target.checked
+                        ? v.skipped.filter((id) => id !== n.id)
+                        : [...v.skipped, n.id],
+                    })
+                  }
+                />
+                {n.name}
+              </label>
+            ))}
+          </fieldset>
+        </div>
       )}
-    </div>
+      problem={(v) =>
+        choices.every((n) => v.skipped.includes(n.id)) ? t("setupCreate.ceph.clients.pick") : null
+      }
+      onCreate={async (v) => {
+        // 하나가 실패하면 거기서 멈추고 그 오류를 보인다 — 다시 누르면 이미 시작한 노드는 건너뛴다.
+        for (const node of choices.filter((n) => !v.skipped.includes(n.id))) {
+          if (posted.current.has(node.id)) {
+            continue;
+          }
+          const task = await call(api.POST("/ceph/clients", { body: { node: node.id } }));
+          posted.current.add(node.id);
+          trackTask(task, t("tasks.op.ceph-client-install", { node: node.name }));
+        }
+        posted.current.clear();
+        onClose();
+      }}
+    />
   );
 }

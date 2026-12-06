@@ -59,7 +59,13 @@ export interface CephValues {
   clients: string[];
   clientsAuto: boolean;
   /** 풀: `on`이 null이면 자동(OSD 디스크를 고르면 만든다) */
-  pool: { on: boolean | null; name: string; cephPool: string; size: number | null; single: boolean };
+  pool: {
+    on: boolean | null;
+    name: string;
+    cephPool: string;
+    size: number | null;
+    single: boolean;
+  };
 }
 
 export interface CephWorld {
@@ -108,7 +114,9 @@ export function initialCeph(w: CephWorld): CephValues {
     mons,
     monsAuto: true,
     osds: {},
-    clients: w.nodes.filter((n) => online(n) && n.id !== init && !mons.includes(n.id)).map((n) => n.id),
+    clients: w.nodes
+      .filter((n) => online(n) && n.id !== init && !mons.includes(n.id))
+      .map((n) => n.id),
     clientsAuto: true,
     pool: {
       on: null,
@@ -402,11 +410,7 @@ export function DiskPicks({
                   .filter(Boolean)
                   .join(" · ")}
               </span>
-              <span
-                className={
-                  choice.kind === "available" ? "text-xs" : "text-xs text-warning-fg"
-                }
-              >
+              <span className={choice.kind === "available" ? "text-xs" : "text-xs text-warning-fg"}>
                 {t(`ceph.disk.${choice.kind}`)}
                 {choice.kind === "wipe" && ` — ${choice.reasons.join(", ")}`}
                 {choice.kind === "blocked" && ` — ${choice.reason}`}
@@ -427,9 +431,7 @@ export function DiskPicks({
                     value={pick.typed}
                     onChange={(e) =>
                       onChange(
-                        picks.map((p) =>
-                          p.path === d.path ? { ...p, typed: e.target.value } : p,
-                        ),
+                        picks.map((p) => (p.path === d.path ? { ...p, typed: e.target.value } : p)),
                       )
                     }
                     {...a11y}
@@ -454,7 +456,14 @@ function NodePicker({ i, p }: { i: number; p: P }) {
   }
   const first = node.id === v.init;
   const mon = first || v.mons.includes(node.id);
-  const box = (id: string, label: string, checked: boolean, disabled: boolean, on: (x: boolean) => void, hint?: string) => (
+  const box = (
+    id: string,
+    label: string,
+    checked: boolean,
+    disabled: boolean,
+    on: (x: boolean) => void,
+    hint?: string,
+  ) => (
     <div className="flex flex-col gap-0.5">
       <label htmlFor={id} className="flex items-center gap-2 text-sm">
         <input
@@ -626,7 +635,9 @@ export function cephSpec(
       wide: "xl" as const,
       at: { col: (i % 3) + 1, row: 2 + Math.floor(i / 3) },
       summary: (v) =>
-        online(n) ? rolesText(t, v, n.id) || t("setupCreate.ceph.role.none") : t("setupCreate.ceph.offline"),
+        online(n)
+          ? rolesText(t, v, n.id) || t("setupCreate.ceph.role.none")
+          : t("setupCreate.ceph.offline"),
       auto: (v) =>
         v.monsAuto && n.id !== v.init && v.mons.includes(n.id)
           ? t("setupCreate.ceph.monsWhy")
@@ -694,7 +705,7 @@ export function cephSpec(
       t("setupCreate.ceph.sentence", {
         node: ctx.world.nodes.find((n) => n.id === v.init)?.name ?? "…",
         mons: 1 + v.mons.filter((m) => m !== v.init).length,
-        osds: Object.values(v.osds).reduce((n, d) => n + d.length, 0),
+        count: Object.values(v.osds).reduce((n, d) => n + d.length, 0),
       }),
   };
 }

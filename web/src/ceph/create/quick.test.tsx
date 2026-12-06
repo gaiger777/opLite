@@ -122,9 +122,9 @@ function poolCard(hosts: number | undefined) {
 it("creates a pool named apart from the others with three copies by default", async () => {
   const { sent, user } = poolCard(4);
   await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("ceph-2"));
-  expect(
-    screen.getByRole("button", { name: /Copies \(size\).*3/ }),
-  ).toHaveAccessibleName(/4 nodes have Ceph disks/);
+  expect(screen.getByRole("button", { name: /Copies \(size\).*3/ })).toHaveAccessibleName(
+    /4 nodes have Ceph disks/,
+  );
   await user.click(screen.getByRole("button", { name: /^Create/ }));
   expect(
     await screen.findByText("Create Ceph pool ceph-2 as storage pool ceph-2 (size 3)"),
