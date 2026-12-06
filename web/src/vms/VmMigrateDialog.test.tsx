@@ -102,6 +102,8 @@ it("migrates a running VM to the chosen node", async () => {
   openDetail();
   await userEvent.click(await screen.findByRole("button", { name: "Migrate" }));
   const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  // 이 클러스터 안 옮기기는 칸이 적어 대화상자 그대로(다른 클러스터 쪽만 옆 서랍)
+  expect(dialog).not.toHaveAttribute("data-slot", "create-sheet");
   const target = within(dialog).getByLabelText("Target node");
   await waitFor(() =>
     expect(

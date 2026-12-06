@@ -45,6 +45,10 @@ const COMPOSERS = [
   "/src/backups/create/JobCreate.tsx",
   "/src/ha-groups/create/GroupCreate.tsx",
   "/src/ha-checks/create/CheckCreate.tsx",
+  // DR 계획(화면)·Ceph 구성(화면)·SDN 설정(서랍) — CX-11
+  "/src/dr/create/PlanCreate.tsx",
+  "/src/ceph/create/CephSetup.tsx",
+  "/src/sdn/create/SdnSetup.tsx",
   // 템플릿 배포·이미지 받기(CX-9 — 85-8 서랍에서)
   "/src/templates/create/DeployCreate.tsx",
   "/src/images/create/DownloadCreate.tsx",
@@ -52,6 +56,9 @@ const COMPOSERS = [
   "/src/migrate/create/MigrationCreate.tsx",
   "/src/migrate/create/ImportTarget.tsx",
 ];
+
+/** 칸이 5개 이상이라 옆 서랍인 것(계획 90-9 뒤 고침): 다른 클러스터로 옮기기 — 이 클러스터 안 옮기기는 대화상자 그대로 */
+const SHEETS_909 = ["/src/fleet/FleetMoveForm.tsx"];
 
 /**
  * 칸이 4개를 넘어도 대화상자로 두는 것(파일 → 원본의 칸 수 — 함께 보이지 않는 갈래 칸도 센다). 새로 더하지 않는다: 칸이 5개 이상인 새 폼은
@@ -63,8 +70,8 @@ const KEPT: Record<string, number> = {
   "/src/permissions/PermissionsPanel.tsx": 5,
 };
 
-it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-8", () => {
-  for (const file of SHEETS) {
+it("uses the side sheet (not a dialog) for the forms moved in plans 85-6, 85-8 and 90-9", () => {
+  for (const file of [...SHEETS, ...SHEETS_909]) {
     const text = source(file);
     expect(text, file).toMatch(/<CreateSheet\b/);
     expect(text, file).not.toMatch(/<FormDialog\b/);
@@ -85,10 +92,6 @@ it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-
   ]) {
     expect(source(file), file).toMatch(/as="sheet"/);
   }
-  // DR 새 계획은 단계 화면(위 단계 줄 + 오른쪽 요약 + 아래 뒤로·다음)
-  const plan = source("/src/dr/PlanPage.tsx");
-  expect(plan).toMatch(/<WizardSteps\b/);
-  expect(plan).toMatch(/<WizardActions\b/);
 });
 
 it("keeps dialogs to four fields at most", () => {
@@ -120,6 +123,7 @@ it("has no fixed-height scroll box inside the moved forms (one scrolling body)",
     "/src/backups/create/JobCreate.tsx",
     "/src/ha-groups/create/GroupCreate.tsx",
     "/src/ha-checks/create/CheckCreate.tsx",
+    ...SHEETS_909,
     "/src/dr/PlanEditor.tsx",
   ]) {
     const boxes = source(file).match(/\bmax-h-[^\s"'`]+/g) ?? [];

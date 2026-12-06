@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useHref } from "react-router";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Vm } from "@/api/types";
@@ -31,12 +31,15 @@ import {
 import { VmCloneDialog } from "@/vms/VmCloneDialog";
 import { VmDeleteDialog } from "@/vms/VmDeleteDialog";
 import { useVmActionHost } from "@/vms/actionHost";
-import { VmMigrateDialog } from "@/vms/VmMigrateDialog";
 import { VmSnapshotDialog } from "@/vms/VmSnapshots";
 
 // 템플릿 배포 서랍은 열 때 받는다(VM 목록이 첫 화면 — `CreateSheet`는 늦게 받는 조각, 계획 85-8)
 const DeployDialog = lazy(() =>
   import("@/templates/DeployDialog").then((m) => ({ default: m.DeployDialog })),
+);
+// 옮기기 대화상자도 열 때 받는다(계획 90-9 — 다른 클러스터 고르기가 더해져도 첫 화면 묶음이 커지지 않게)
+const VmMigrateDialog = lazy(() =>
+  import("@/vms/VmMigrateDialog").then((m) => ({ default: m.VmMigrateDialog })),
 );
 
 /** 목록 행의 동작 메뉴 */
@@ -181,6 +184,7 @@ export function VmConfirm({
   afterRemove?(): void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const vmTasks = useTaskIndex().get(vm.id) ?? [];
   return (
@@ -227,7 +231,9 @@ export function VmConfirm({
       )}
       {which === "clone" && <VmCloneDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />}
       {which === "migrate" && (
-        <VmMigrateDialog vm={vm} initialNode={node} onClose={onClose} returnFocus={returnFocus} />
+        <Suspense fallback={null}>
+          <VmMigrateDialog vm={vm} initialNode={node} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
       )}
       {which === "deploy" && (
         <Suspense fallback={null}>

@@ -56,6 +56,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import composerEn from "@/composer/i18n/en.json";
 import composerKo from "@/composer/i18n/ko.json";
+import fleetEn from "@/fleet/i18n/en.json";
+import fleetKo from "@/fleet/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 import accessCreateEn from "@/accounts/create/i18n/en.json";
@@ -72,6 +74,8 @@ import connCreateEn from "@/remotes/create/i18n/en.json";
 import connCreateKo from "@/remotes/create/i18n/ko.json";
 import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
+import setupCreateEn from "@/setup/i18n/en.json";
+import setupCreateKo from "@/setup/i18n/ko.json";
 import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
@@ -106,6 +110,7 @@ for (const [en, ko] of [
   [kubernetesEn, kubernetesKo],
   [flowsEn, flowsKo],
   [composerEn, composerKo],
+  [fleetEn, fleetKo],
   [homeEditEn, homeEditKo],
   [netCreateEn, netCreateKo],
   [placementCreateEn, placementCreateKo],
@@ -113,6 +118,7 @@ for (const [en, ko] of [
   [certCreateEn, certCreateKo],
   [connCreateEn, connCreateKo],
   [protectCreateEn, protectCreateKo],
+  [setupCreateEn, setupCreateKo],
   [vmSideCreateEn, vmSideCreateKo],
   [migrateCreateEn, migrateCreateKo],
 ] as const) {

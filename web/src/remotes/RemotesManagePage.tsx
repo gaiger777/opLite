@@ -27,8 +27,8 @@ import { type RemoteView, useRemotes } from "@/remotes/remotes";
 const QuickRemote = lazy(() => import("@/remotes/create/load").then((m) => m.loadQuickRemote()));
 
 /**
- * 백업·복구 › 원격 클러스터·복제 › 원격 클러스터(admin, 예전 설정 › 원격 클러스터): 주소·CA 지문·토큰을 더하고 고치고
- * 지운다. 상태 카드와 원격 VM은 같은 항목의 원격 복제 탭(`RemotesPage`)에 있다.
+ * 관리 › 전체 클러스터 › 연결(admin, 계획 90 — 예전 복제·재해 복구 › 원격 클러스터): 주소·CA 지문·토큰을 더하고 고치고
+ * 지운다. 상태 카드와 원격 VM은 복제·재해 복구의 원격 복제 탭(`RemotesPage`)에 있다.
  */
 export function RemotesManagePage() {
   const { t } = useTranslation();
@@ -126,7 +126,7 @@ export function RemotesManagePage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         id="remotes-title"
-        nav="/remotes/-manage"
+        nav="/fleet/connections"
         help="remotes"
         intro={t("remotes.manageHint")}
         actions={

@@ -2,7 +2,7 @@
 // 둘 다 루트 `cluster.read`가 있어야 하고, 섞인 판 클러스터(기능 `operator-dashboard`가 모두에 없음)는 409 `cluster_upgrading`이다.
 import { useQuery } from "@tanstack/react-query";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 
 export type PhysicalTopology = components["schemas"]["PhysicalTopology"];
@@ -35,6 +35,7 @@ function retry(count: number, error: unknown): boolean {
 }
 
 export function usePhysicalTopology(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: PHYSICAL_KEY,
     queryFn: () => call(api.GET("/topology/physical")),
@@ -45,6 +46,7 @@ export function usePhysicalTopology(enabled = true) {
 }
 
 export function useCapacity(enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: CAPACITY_KEY,
     queryFn: () => call(api.GET("/capacity")),
@@ -56,6 +58,7 @@ export function useCapacity(enabled = true) {
 
 /** 노드의 가장 새 표본(`GET /nodes/{key}/metrics`, 지난 1분) — 인터페이스별 rx/tx·오류는 마지막 점에만 있다(계획 75 §3.1). */
 export function useNodeSample(key: string, enabled = true) {
+  const api = useApi();
   return useQuery({
     queryKey: ["metrics", "node", key, "latest"],
     queryFn: () =>

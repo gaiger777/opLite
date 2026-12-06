@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { MetricChart } from "@/charts/MetricChart";
 import { NODE_CHARTS, type Range, useClusterHistory } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
@@ -293,6 +293,7 @@ function VmDetail({
   physical?: PhysicalTopology;
   nodeName(id?: string | null): string;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const nodeId = vm.status.node ?? undefined;
   const cap = capacity.nodes.find((n) => n.id === nodeId);

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::cloud_init::CloudInitSeed;
 use crate::cpu::ResolvedCpu;
 use crate::numa::{CpuSet, HostPlacement, ResolvedNuma};
-use crate::vm::{CpuSpec, DiskBus, Firmware, MacAddr, MachineType, NicModel, Wwn};
+use crate::vm::{CpuSpec, DiskBus, Firmware, MacAddr, MachineType, NicModel, VmGuestOs, Wwn};
 
 /// 하이퍼바이저 드라이버가 받는, 이름 참조가 모두 풀린 VM 정의.
 /// Volume 이름은 파일 경로로, Network 이름은 백엔드로, MAC은 실제 값으로 바뀌어 있다.
@@ -75,6 +75,10 @@ pub struct VmRuntimeSpec {
     /// 옛 정의와 바이트까지 같다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scsi_controller: bool,
+    /// 게스트 OS([`crate::vm::VmSpec::guest_os`]). `virt`의 Windows는 화면 `ramfb`·USB CD-ROM이다. 없으면 쓰지 않아 옛
+    /// 정의와 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_os: Option<VmGuestOs>,
 }
 
 /// QEMU 스레드를 둘 호스트 CPU(계획 64 §10). 작업자·받는 쪽이 이 노드의 세 집합과 배치로 셈해 드라이버에 준다.

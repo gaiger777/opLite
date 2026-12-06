@@ -3,7 +3,7 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Network, Vm } from "@/api/types";
 import { isOverlay, type RoutedNetwork, type Router, routedOf } from "@/routing/routing";
@@ -71,6 +71,7 @@ export function withHealth(
  * 않게). `live`면 멤버 건강(SB)을 따로 30초마다 읽어 얹는다. 폴더 보기의 객체 목록은 `live` 없이 부른다.
  */
 export function useLoadBalancers(enabled = true, live = true) {
+  const api = useApi();
   const spec = useQuery({
     queryKey: [...LBS_KEY, "spec"],
     queryFn: () => call(api.GET("/load-balancers", { params: { query: { live: false } } })),

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useConfigMenu } from "@/declarative/ConfigMenu";
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -63,6 +63,7 @@ const FIT = { rowHeight: 48 };
 const isBuiltin = (row: Row): row is typeof BUILTIN => "builtin" in row;
 
 export function NetworksPage() {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const networks = useList("network");

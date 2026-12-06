@@ -353,6 +353,10 @@ pub fn movable(
     if vm.status.phase != VmPhase::Running || vm.status.migration.is_some() {
         return Err("not running");
     }
+    // 계획 90: 다른 클러스터로 옮기는 중(보내는 쪽 `fleet_move`)이면 건드리지 않는다.
+    if vm.status.fleet_held() {
+        return Err("moving to another cluster");
+    }
     if vm.spec.pinned() {
         return Err("pinned");
     }
@@ -1052,6 +1056,7 @@ mod tests {
         let mut v: Vm = Resource::new(
             name,
             VmSpec {
+                guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
                 numa: None,

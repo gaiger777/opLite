@@ -20,8 +20,8 @@ import { type RemoteView, useRemotes } from "@/remotes/remotes";
 
 /**
  * 백업·복구 › 원격 클러스터·복제 › 원격 복제: 원격 클러스터의 상태 카드, 원격으로 사본을 보내는 백업 작업, 원격 VM
- * 보기(카드의 이름)다. 상태는 리더가 모은 것을 10초마다 다시 읽는다. 추가·고치기·지우기는 같은 항목의 원격 클러스터
- * 탭(`RemotesManagePage`)에 있다.
+ * 보기(카드의 이름)다. 상태는 리더가 모은 것을 10초마다 다시 읽는다. 추가·고치기·지우기는 전체 클러스터의 연결
+ * 탭(`RemotesManagePage`, 계획 90)에 있다.
  */
 export function RemotesPage() {
   const { t } = useTranslation();
@@ -56,7 +56,7 @@ export function RemotesPage() {
           action={
             admin && (
               <Button asChild>
-                <Link to="/remotes/-manage">{t("remotes.addTitle")}</Link>
+                <Link to="/fleet/connections">{t("remotes.addTitle")}</Link>
               </Button>
             )
           }

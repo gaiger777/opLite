@@ -137,7 +137,41 @@
 # 제안 applied)은 비면 쓰지 않거나 기능 상수 넷(sg-remote-group·sg-audit·flow-observe·flow-suggestions)이 모든 노드에 있을 때만 쓰고,
 # 새 종류 FlowWatch·FlowSuggestion·Task flow-suggest·flow-suggestion-apply·권한 network.flows도 같은 기능 뒤에서만 생기기 때문이다
 # (막는 것은 번호가 아니라 기능 게이트, 쓴 뒤 옛 판으로 되돌리기는 지원하지 않음). 노드 파일 {data_dir}/flows.redb는 Raft 밖 자체 판 1.
+# 계획 90-1: 응답 자료형만 — GET /fleet/summary·/fleet/inventory의 새 스키마(FleetSummary·FleetClusterInfo·FleetNodeTile·FleetNodeRole·
+# FleetNodeAlerts·FleetVmCounts·FleetAlertCounts·FleetCapacity·FleetHa·FleetHaState·FleetInventory·InventoryRow·InventoryKind·FleetMoving·
+# MoveDir). Raft·노드 파일에 쓰는 자료형은 그대로(기능 이름 fleet-view는 NodeStatus.features의 문자열 하나 — 앞 판도 모르는 이름을 그대로 둠) → 같은 번호
+1 0675a0513dc37c2d2ad97c1a2f5b29b30810239eb54b7558254788e5462616ed
+# 계획 90-2: 응답 자료형만 — GET /fleet·/fleet/clusters/{cluster}·/fleet/search의 새 스키마(FleetFreshness·FleetCluster·FleetOverview·
+# FleetClusterPage·FleetHitCluster·FleetMoveBetween·FleetSearchHit·FleetIncompleteReason·FleetIncomplete·FleetSearchResult). Raft에 쓰는
+# 자료형은 그대로(RemoteStatus는 같은 칸을 요약에서 셈할 뿐). 허브 fleet 캐시는 리더 메모리와 노드 파일 {data_dir}/fleet-cache.json뿐 —
+# cluster.redb 밖 자체 판 1(모르는 판·깨진 파일은 버리고 15초 안에 다시 모음), 피어 RPC ReadFleet은 모르는 노드가 unimplemented로 답함 → 같은 번호
+1 5d74425d82bec0ededb358afa3be4c699a31280ee2d5bc2db219660ee92bba5f
+# 계획 90-5: VmPhase incoming·VmStatus.incoming(FleetIncoming — 원본·임대·표 id·디스크 모드·상태)·VmStatus.fleet_move(FleetMove)·
+# VolumeStatus.incoming·PoolState.ceph_fsid·TaskOp vm-fleet-migrate·vm-fleet-move·권한 vm.fleet_move를 더함. 새 칸은 비면(없음·거짓)
+# 쓰지 않아 옛 기록은 옛 모양 그대로이고, 앞 판은 모르는 칸을 버린다(PoolState.ceph_fsid는 노드가 스스로 쓰는 상태). incoming 단계·
+# 예약 기록·Task·권한은 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 — 89-2와
+# 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 36bb999ac9fa3ba01cd86e15b69ba736eecbbae8178aff111e6f2b7a14a8c2f6
+# 90-1·90-2와 90-5를 합침(응답 자료형 + 90-5의 칸 — 각각 같은 번호, 합쳐도 앞 판이 읽음) → 같은 번호
+1 d355c075c76007951c384f84e5cc8b4024cce285e94a4d86d2610a8e33c18617
+# 계획 90-7: 요청·응답 자료형만 — FleetIncomingRequest.hardware(원본 QEMU 모양, 요청에만), POST /vms/{key}/fleet-migrate의 202 Task,
+# /vms/{key}/fleet-migrate/resolve(FleetResolveRequest·FleetResolveResult), GET /fleet/moves(FleetMoveRow·FleetMoveDirection). Raft에 쓰는
+# 자료형은 그대로(옮기기 표시 FleetMove·Task 연산은 90-5의 것), 피어 RPC MigrateIncomingRequest.transport는 tcp면 쓰지 않아 옛 노드와
+# 같은 모양 → 같은 번호
+1 33a099badb7383b53ca3cf0e0a744930ba36992403f12ee5d5b74160226bee2d
+# 계획 90-8: FleetMigrateRequest(TaskOp vm-fleet-move 안)·FleetIncomingRequest에 new_ips·start(거짓이면 쓰지 않음 — 옛 기록 그대로,
+# 앞 판은 모르는 칸을 버림). vm-fleet-move Task는 기능 상수 fleet-migrate가 모든 노드에 있을 때만 생긴다 → 같은 번호
+1 68120ceda4172a4b16f44064e10c2d0ea0935ca1ad80368ba0db65573902a28c
+# 90-7과 90-8을 합침(FleetIncomingRequest.hardware + new_ips, FleetMigrateRequest.new_ips·start — 각각 같은 번호, 모두 비면
+# 쓰지 않는 칸이라 합쳐도 앞 판이 읽음) → 같은 번호
+1 ab74d9164f0933f015418cf65280d9b45f88289974c8ab35439f73c9f879dea7
+# Windows on Arm: VmSpec.guest_os(선택 칸) — 기능 상수 guest-os로 막혀 섞인 판에서 쓰이지 않음 → 같은 번호
+1 57ccf6a88c87960579910a358d245e125dc479ce65b6b0ddea5e1e18bc005a1d
+# 계획 90(90-1~90-9)과 Windows on Arm(guest_os)을 합침 — 양쪽 모두 비면 쓰지 않는 칸·기능 게이트 뒤라 앞 판이 읽음 → 같은 번호
+1 457dcc2bed16f1c3b95dc16653312927bd7044debda7b6bc2fa4acd3706fe1d2
 # 만들기 개편 CX-12: 도우미 제안 종류 create_draft(AiProposalKind)와 AiProposalView.resource(없으면 빠짐)를 더함. 초안은 기능 ai-create-draft가
 # 모든 노드에 있을 때만 생기고(대화 파일·노드 사이 답), 앞 판은 이 값들 없는 자료를 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 —
 # 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
 1 a29ded7240fb6fe7066e2d880aaf444e6854d7429e11c17ff437b8bd0aa57bb4
+# CX(create_draft)와 계획 90·Windows on Arm을 합침 → 같은 번호
+1 358e4d89584611c2d073b3ab54cdb147e7873300c40d70a1d606c19d6d4cfb0a

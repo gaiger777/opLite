@@ -9,6 +9,7 @@ import { resetUploads } from "@/storage/upload";
 import { expectNoAxeViolations } from "@/test/axe";
 import { choose, fillIn } from "@/test/composer";
 import { FakeXhr } from "@/test/fakeXhr";
+import { fleetCluster } from "@/test/fleet";
 import { NODE, pool, remote, vm, vmImport, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
@@ -389,4 +390,58 @@ it("says in place when the OVA upload is refused and uploads again", async () =>
   await user.click(screen.getByRole("button", { name: "Upload again" }));
   // 이름은 남고 파일은 다시 고른다
   expect(await screen.findByRole("button", { name: /^Name: big/ })).toBeVisible();
+});
+
+it("moves a VM of this cluster to another Orbivisor with the same id (live or powered off)", async () => {
+  const user = userEvent.setup();
+  setup();
+  const fleetNode = { ...NODE, status: { ...NODE.status, features: ["fleet-migrate"] } };
+  const dr = fleetCluster("dr-site", { remote: "dr" });
+  dr.summary!.cluster.features = ["fleet-view", "fleet-migrate"];
+  mockLists({
+    node: [fleetNode],
+    vm: [vm("web", "running"), vm("db", "stopped")],
+    "storage-pool": [pool("fast")],
+  });
+  server.use(
+    http.get(apiUrl("/fleet"), () =>
+      HttpResponse.json({ clusters: [fleetCluster("lab"), dr], generated_at: Date.now() }),
+    ),
+    ...["storage-pools", "networks", "security-groups", "folders"].map((path) =>
+      http.get(apiUrl(`/remotes/dr/api/${path}`), () =>
+        HttpResponse.json({ revision: 1, items: [] }),
+      ),
+    ),
+  );
+  const { router } = open("orbivisor");
+  // 옮기는 방법은 DR 계획이 기본
+  expect(
+    await screen.findByRole("button", { name: /^How to move: With a DR plan/ }, { timeout: 3000 }),
+  ).toBeVisible();
+  await choose(user, await openPanel(user, "How to move"), "Live move");
+  await choose(user, await openPanel(user, "Connection"), "dr");
+  // 같은 id로 옮기면 풀·계획 이름은 묻지 않는다
+  expect(screen.queryByRole("button", { name: /^Pool:/ })).not.toBeInTheDocument();
+  // 라이브는 이 클러스터의 실행 중인 VM만
+  const list = await openPanel(user, "Choose VMs");
+  expect(within(list).getByRole("option", { name: /^web/ })).toBeInTheDocument();
+  expect(within(list).queryByRole("option", { name: /^db/ })).not.toBeInTheDocument();
+  await choose(user, list, "web");
+  await user.click(screen.getByRole("button", { name: "Open the move" }));
+  const dialog = await screen.findByRole("dialog", { name: "Migrate web" });
+  expect(await within(dialog).findByRole("radio", { name: "Another cluster" })).toBeChecked();
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeChecked();
+  await vi.waitFor(() => expect(within(dialog).getByLabelText("Target cluster")).toHaveValue("dr"));
+  // 대화상자를 닫으면 옮기기 목록으로
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/fleet/moves"));
+});
+
+it("keeps only the DR plan path without vm.fleet_move or the cluster feature", async () => {
+  setup();
+  open("orbivisor");
+  expect(
+    await screen.findByRole("button", { name: /^Connection:/ }, { timeout: 3000 }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^How to move:/ })).not.toBeInTheDocument();
 });

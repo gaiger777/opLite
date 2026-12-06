@@ -4,7 +4,7 @@
 // 대화상자 그대로(`POST /vms/{key}/backups {pool|store, name?, incremental?}`).
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
@@ -66,6 +66,7 @@ export function BackupNowCard({
   choices?: readonly Vm[];
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const perms = usePermissions();
   const backups = useList("backup");

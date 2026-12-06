@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { useAlertRules, useNotificationTargets } from "@/alerts/alerts";
 import { AttachDefaultsDialog } from "@/alerts/AlertRulesTab";
 import { isDefaultRule, isLink, LINK_DEFAULTS } from "@/alerts/rules";
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import { usePermissions } from "@/auth/usePermissions";
 import { FormDialog } from "@/components/FormDialog";
@@ -93,6 +93,7 @@ export function LinkAlertsCard() {
 }
 
 function LinkDefaultsDialog({ taken, onClose }: { taken: string[]; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const targets = useNotificationTargets();

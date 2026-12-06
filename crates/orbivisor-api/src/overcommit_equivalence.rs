@@ -114,6 +114,7 @@ fn gen_vm(rng: &mut Rng, i: u128, nodes: &[Node]) -> Vm {
     let node = (running && rng.chance(90) || !running && rng.chance(30))
         .then(|| nodes[rng.below(nodes.len() as u64) as usize].id);
     let mut spec = VmSpec {
+        guest_os: None,
         scsi_controller: false,
         hugepages: None,
         numa: None,

@@ -356,6 +356,10 @@ pub(crate) fn prepare_with(
     if spec.uses_disk_attach() {
         require_feature(&state.cluster, DISK_ATTACH)?;
     }
+    // 게스트 OS(Windows on Arm의 장치)는 옛 노드가 풀지 못한다.
+    if spec.guest_os.is_some() {
+        require_feature(&state.cluster, orbivisor_types::node::GUEST_OS)?;
+    }
     // instance-id = VM id(계획 88-4)는 옛 노드가 풀지 못한다.
     if spec
         .cloud_init
@@ -1582,6 +1586,10 @@ pub(crate) async fn write_spec(
         let (spec, labels) = (next.spec, next.labels);
         if spec.node != current.spec.node && !is_stopped(&current) {
             return Err(vm_running(&current, "move"));
+        }
+        // 게스트 OS는 화면·CD 장치를 바꾼다(virt) — 도는 QEMU와 마이그레이션 대상이 어긋나지 않게 꺼진 VM에서만.
+        if spec.guest_os != current.spec.guest_os && !is_stopped(&current) {
+            return Err(vm_running(&current, "change the guest OS of"));
         }
         if !is_stopped(&current) {
             check_running_ips(&current, &spec)?;

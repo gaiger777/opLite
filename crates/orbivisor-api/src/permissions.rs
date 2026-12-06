@@ -17,7 +17,8 @@ use orbivisor_types::authz_eval::{AuthzTarget, chain_of, groups_of, reaches};
 use orbivisor_types::folder::FolderSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{
-    AI_ASSISTANT, BACKUP_LOCKS, DISK_ATTACH, FILE_RESTORE, FLOW_OBSERVE, FOLDERS, VM_EXPORT,
+    AI_ASSISTANT, BACKUP_LOCKS, DISK_ATTACH, FILE_RESTORE, FLEET_MIGRATE, FLOW_OBSERVE, FOLDERS,
+    VM_EXPORT,
 };
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
@@ -53,7 +54,7 @@ fn bad(e: impl std::fmt::Display) -> ApiError {
 /// `backup.file_restore`(계획 69)는 옛 노드가 이름을 버려 권한 판단이 노드마다 달라지므로 모든 노드가 `file-restore`를
 /// 알 때만. `vm.export`(계획 72)도 같은 까닭으로 모든 노드가 `vm-export`를, `backup.lock`(계획 78)은 `backup-locks`를 알 때만.
 /// `assistant.use`(계획 84)는 `ai-assistant`를 알 때만, `vm.disk`(계획 88)는 `disk-attach`를 알 때만, `network.flows`(계획 89)는
-/// `flow-observe`를 알 때만.
+/// `flow-observe`를 알 때만, `vm.fleet_move`(계획 90)는 `fleet-migrate`를 알 때만.
 pub(crate) fn check_privilege_features(
     cluster: &Cluster,
     privileges: &[String],
@@ -65,6 +66,7 @@ pub(crate) fn check_privilege_features(
         (Privilege::AssistantUse, AI_ASSISTANT),
         (Privilege::VmDisk, DISK_ATTACH),
         (Privilege::NetworkFlows, FLOW_OBSERVE),
+        (Privilege::VmFleetMove, FLEET_MIGRATE),
     ] {
         if privileges.iter().any(|p| p == privilege.as_str()) {
             require_feature(cluster, feature)?;

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
 import type { Vm } from "@/api/types";
 import { haPolicy } from "@/vms/ha";
@@ -34,9 +34,13 @@ export function guestKey(vm: Vm) {
 }
 
 /** `GET /vms/{key}/guest`. `refresh`면 노드가 에이전트에 새로 묻는다. */
-export function fetchGuest(vm: Vm, refresh = false): Promise<GuestInfoResponse> {
+export function fetchGuest(
+  vm: Vm,
+  refresh = false,
+  client: ApiClient = api,
+): Promise<GuestInfoResponse> {
   return call(
-    api.GET("/vms/{key}/guest", {
+    client.GET("/vms/{key}/guest", {
       params: { path: { key: vm.id }, ...(refresh && { query: { refresh: true } }) },
     }),
   );
@@ -44,9 +48,10 @@ export function fetchGuest(vm: Vm, refresh = false): Promise<GuestInfoResponse> 
 
 /** VM의 게스트 정보. `enabled`가 거짓이면 묻지 않는다. */
 export function useGuest(vm: Vm, enabled = true) {
+  const client = useApi();
   return useQuery({
     queryKey: guestKey(vm),
-    queryFn: () => fetchGuest(vm),
+    queryFn: () => fetchGuest(vm, false, client),
     enabled,
     refetchInterval: GUEST_POLL_MS,
   });

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -195,6 +195,7 @@ export function FirmwareResetDialog({
   secureBoot?: boolean;
   onClose(): void;
 }) {
+  const api = useApi();
   const { t } = useTranslation();
   const ids = useId();
   const current = vm.spec.secure_boot ?? false;

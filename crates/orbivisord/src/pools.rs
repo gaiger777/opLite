@@ -100,6 +100,11 @@ pub trait MountOps: Send + Sync + 'static {
         user: &str,
         conf: Option<&str>,
     ) -> Result<RbdSpace, String>;
+    /// Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정). 클라이언트 id `user`, ceph.conf `conf`로
+    /// 접속한다. 읽지 못하면 그 까닭(풀 준비는 막지 않는다).
+    async fn ceph_fsid(&self, _user: &str, _conf: Option<&str>) -> Result<String, String> {
+        Err("not supported".into())
+    }
     /// QEMU에 rbd 블록 드라이버가 있는지. 없으면 그 이유.
     async fn qemu_rbd(&self) -> Result<(), String>;
     /// 타깃 `target`의 세션이 없으면 포털 `portal`에서 찾아 로그인한다. 실패하면 stderr.
@@ -210,6 +215,11 @@ impl MountOps for SystemMount {
         ceph("rbd", user, conf, &ls).await?;
         let df = ceph("ceph", user, conf, &["df", "detail", "--format", "json"]).await?;
         orbivisor_driver::parse_ceph_df(&df, pool).map_err(|e| e.to_string())
+    }
+
+    async fn ceph_fsid(&self, user: &str, conf: Option<&str>) -> Result<String, String> {
+        let out = ceph("ceph", user, conf, &["fsid", "--format", "json"]).await?;
+        orbivisor_driver::parse_ceph_fsid(&out).map_err(|e| e.to_string())
     }
 
     /// 빠진 인자(풀)로 rbd 드라이브를 열어 본다. 드라이버가 있으면 인자 오류로, 없으면(Homebrew
@@ -950,6 +960,7 @@ impl Pools {
                     available_bytes: lv.size_bytes - lv.used_bytes(),
                     device: Some(format!("lvm-thin:{vg}/{thinpool}")),
                     data_bytes: Some(lv.used_bytes()),
+                    ceph_fsid: None,
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
                 Ok(Err(e)) => not_ready(id, e),
@@ -972,6 +983,7 @@ impl Pools {
                     available_bytes: ds.space.available_bytes,
                     device: Some(format!("zfs:{dataset}")),
                     data_bytes: Some(ds.space.used_bytes),
+                    ceph_fsid: None,
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -1002,16 +1014,21 @@ impl Pools {
                     ops.qemu_rbd().await?;
                     qemu_rbd.store(true, Ordering::SeqCst);
                 }
-                ops.rbd_pool(&pool, namespace.as_deref(), &user, conf.as_deref())
-                    .await
+                let space = ops
+                    .rbd_pool(&pool, namespace.as_deref(), &user, conf.as_deref())
+                    .await?;
+                // 계획 90: 같은 저장소 판정의 정체. 읽지 못해도 풀은 준비됐다(정체가 없으면 늘 복사).
+                let fsid = ops.ceph_fsid(&user, conf.as_deref()).await.ok();
+                Ok::<_, String>((space, fsid))
             };
             match tokio::time::timeout(timeout, check).await {
-                Ok(Ok(space)) => PoolState {
+                Ok(Ok((space, ceph_fsid))) => PoolState {
                     pool_id: id,
                     ready: true,
                     error: None,
                     total_bytes: space.available_bytes.saturating_add(space.stored_bytes),
                     available_bytes: space.available_bytes,
+                    ceph_fsid,
                     ..Default::default()
                 },
                 Ok(Err(e)) => not_ready(id, e),
@@ -1124,6 +1141,7 @@ impl Pools {
                     available_bytes: space.capacity.available_bytes,
                     device: space.device,
                     data_bytes: None,
+                    ceph_fsid: None,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
                 Ok(Err(e)) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -1378,6 +1396,8 @@ mod tests {
         rbd: Mutex<BTreeMap<String, RbdSpace>>,
         /// 참이면 `rbd`가 풀릴 때까지 멈춘다.
         hang_rbd: AtomicBool,
+        /// `ceph fsid`의 답(없으면 실패)
+        ceph_fsid: Mutex<Option<String>>,
         /// 참이면 QEMU에 rbd 블록 드라이버가 없다.
         no_qemu_rbd: AtomicBool,
         /// 이름별 VG
@@ -1487,6 +1507,14 @@ mod tests {
             self.rbd.lock().unwrap().get(&spec).copied().ok_or_else(|| {
                 format!("rbd: error opening pool '{pool}': (2) No such file or directory")
             })
+        }
+
+        async fn ceph_fsid(&self, _user: &str, _conf: Option<&str>) -> Result<String, String> {
+            self.ceph_fsid
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| "no fsid".into())
         }
 
         async fn qemu_rbd(&self) -> Result<(), String> {
@@ -2163,6 +2191,28 @@ mod tests {
         // QEMU의 rbd 드라이버는 한 번 확인하면 다시 확인하지 않는다.
         s.pools.tick().await.unwrap();
         assert!(!s.fake.calls().contains(&"qemu rbd".to_string()));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 90: RBD 풀을 확인할 때 Ceph fsid를 읽어 같은 저장소 판정의 정체로 적는다(읽지 못하면 없음 — 위 시험).
+    #[tokio::test]
+    async fn records_the_ceph_fsid_of_rbd_pools() {
+        let mut s = setup().await;
+        s.fake
+            .rbd
+            .lock()
+            .unwrap()
+            .insert("rbd".into(), space(40 * GIB, 60 * GIB));
+        *s.fake.ceph_fsid.lock().unwrap() = Some("0851efa7-c274-4d7d-a734-b3a881914253".into());
+        let r = s.pool("r", rbd("rbd", None, None, None), vec![]).await;
+        s.pools.settle().await;
+        assert_eq!(
+            s.states()["r"],
+            PoolState {
+                ceph_fsid: Some("0851efa7-c274-4d7d-a734-b3a881914253".into()),
+                ..ready(&r)
+            }
+        );
         s.cluster.shutdown().await.unwrap();
     }
 

@@ -1,7 +1,7 @@
 // 새 이전 작성기의 그릇(만들기 개편 CX-10): 원본마다 세상(지금 흐름이 읽던 목록 그대로)을 읽어 그 원본의 작성기를 화면 그릇으로
 // 그린다. 원본을 바꾸면 화면(`NewMigrationPage`)이 다른 원본의 그릇으로 바꾼다 — 값은 화면이 원본마다 쥔다.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -38,9 +38,14 @@ import {
   vmwareErrorText,
 } from "@/vmware/api";
 import type { WizardForm } from "@/vmware/inventory";
+import { fleetReady } from "@/vms/migrate";
 import { SourceDialog } from "@/vmware/SourceDialog";
 
 const LIST = "/migrations";
+
+const VmMigrateDialog = lazy(() =>
+  import("@/vms/VmMigrateDialog").then((m) => ({ default: m.VmMigrateDialog })),
+);
 
 function DiskCreate({ host }: { host: FlowHost }) {
   const { t, i18n } = useTranslation();
@@ -152,6 +157,15 @@ function RemoteCreate({ host }: { host: FlowHost }) {
   const remotes = useRemotes();
   const pools = useList("storage-pool");
   const nodes = useList("node");
+  const local = useList("vm");
+  // 같은 id로 옮기기(계획 90-9)는 VM 옮기기 대화상자의 "다른 클러스터" 쪽을 그대로 연다(닫히면 작성기가 옮기기 목록으로).
+  const [moving, setMoving] = useState<{
+    vm: string;
+    remote: string;
+    mode: "live" | "cold";
+    done(): void;
+  } | null>(null);
+  const [same, setSame] = useState(false);
   const spec = useMemo(
     () =>
       remoteSpec(t, host, perms, {
@@ -160,28 +174,52 @@ function RemoteCreate({ host }: { host: FlowHost }) {
           await queryClient.invalidateQueries({ queryKey: ["dr-plans"] });
           toast.success(t("migrations.remote.created", { name }));
         },
+        move: (req) => new Promise<void>((done) => setMoving({ ...req, done })),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [t, i18n.language],
   );
+  const fleet = perms.anywhere("vm.fleet_move") && fleetReady(nodes.data);
+  const movingVm = moving && local.data?.find((v) => v.name === moving.vm);
   return (
-    <Composer
-      spec={spec}
-      ctx={{
-        world: {
-          remotes: remotes.data ?? [],
-          pools: pools.data ?? [],
-          nodes: nodes.data ?? [],
-        },
-        perms,
-        folder: "",
-        ready: settled(remotes) && settled(pools) && settled(nodes),
-      }}
-      listHref={LIST}
-      panel={host.panel}
-      action={t("migrations.remote.create")}
-      onChange={host.onChange}
-    />
+    <>
+      <Composer
+        spec={spec}
+        ctx={{
+          world: {
+            remotes: remotes.data ?? [],
+            pools: pools.data ?? [],
+            nodes: nodes.data ?? [],
+            fleet,
+            local: local.data ?? [],
+          },
+          perms,
+          folder: "",
+          ready: settled(remotes) && settled(pools) && settled(nodes) && settled(local),
+        }}
+        listHref={LIST}
+        panel={host.panel}
+        action={t(same && fleet ? "migrations.remote.how.open" : "migrations.remote.create")}
+        onChange={(v) => {
+          setSame((v as { how?: string }).how !== "dr");
+          host.onChange(v);
+        }}
+      />
+      {movingVm && (
+        <Suspense fallback={null}>
+          <VmMigrateDialog
+            vm={movingVm}
+            initialWhere="remote"
+            initialRemote={moving.remote}
+            initialMode={moving.mode}
+            onClose={() => {
+              moving.done();
+              setMoving(null);
+            }}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { useAlerts } from "@/alerts/alerts";
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useCluster, useList } from "@/api/live";
 import { useTaskIndex } from "@/api/taskIndex";
 import { usePermissions } from "@/auth/usePermissions";
@@ -71,6 +71,7 @@ export function migrationProgress(
 
 /** 지도가 읽는 것 모두. `input`은 노드·VM 목록이 오기 전에는 `null`. */
 export function useClusterMapData() {
+  const api = useApi();
   const perms = usePermissions();
   const nodes = useList("node");
   const vms = useList("vm");

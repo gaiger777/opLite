@@ -48,6 +48,8 @@ import kubernetesEn from "@/kubernetes/i18n/en.json";
 import kubernetesKo from "@/kubernetes/i18n/ko.json";
 import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
+import fleetEn from "@/fleet/i18n/en.json";
+import fleetKo from "@/fleet/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 import storageCreateEn from "@/storage/create/i18n/en.json";
@@ -66,6 +68,8 @@ import connCreateEn from "@/remotes/create/i18n/en.json";
 import connCreateKo from "@/remotes/create/i18n/ko.json";
 import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
+import setupCreateEn from "@/setup/i18n/en.json";
+import setupCreateKo from "@/setup/i18n/ko.json";
 import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
@@ -127,6 +131,8 @@ it("has the same keys in every language", () => {
     [kubernetesEn, kubernetesKo, "kubernetes"],
     // 흐름 관측 → 보안 그룹 제안(계획 89 — `flows/strings.ts`)
     [flowsEn, flowsKo, "flows"],
+    // 전체 클러스터(계획 90-4 — `fleet/strings.ts`)
+    [fleetEn, fleetKo, "fleet"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
     // 스토리지 만들기 흐름(만들기 개편 CX-3 — `storage/create/load.ts`)
@@ -142,6 +148,8 @@ it("has the same keys in every language", () => {
     [connCreateEn, connCreateKo, "connCreate"],
     // 보호 만들기 흐름(CX-6 — `backups/create/strings.ts`)
     [protectCreateEn, protectCreateKo, "protectCreate"],
+    // Ceph·SDN 세우기와 Ceph 빠른 카드(CX-11 — `setup/strings.ts`)
+    [setupCreateEn, setupCreateKo, "setupCreate"],
     // VM 곁 만들기 흐름(CX-9 — `templates/create/strings.ts`)
     [vmSideCreateEn, vmSideCreateKo, "vmSideCreate"],
     // 새 이전 작성기(CX-10 — `migrate/create/strings.ts`)

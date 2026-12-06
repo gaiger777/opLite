@@ -53,10 +53,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   listHref,
   edit = false,
   size = "xl",
-  draft,
   panel,
   onChange,
   action,
+  draft,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -69,14 +69,14 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   edit?: boolean;
   /** 서랍 그릇의 크기(그림이 넓으면 `full` — 설계 §4.2) */
   size?: "xl" | "full";
-  /** 넘겨받은 초안 id(`?create=1&draft=`) — 도우미 초안이면(`spec.fromRequest`가 있는 흐름) 작성기가 받아 채운다 */
-  draft?: string;
   /** 처음 연 채로 둘 패널(`?panel=` — 설계 §4.7) */
   panel?: string;
   /** 값이 바뀔 때(화면 그릇의 초안 저장·떠날 때 묻기) */
   onChange?(v: V): void;
   /** 만들기 단추 글(설정을 차례로 실행하는 흐름 — Ceph·SDN): 주면 "만든 뒤" 고르기가 없다 */
   action?: string;
+  /** 넘겨받은 초안 id(`?create=1&draft=`) — 도우미 초안이면(`spec.fromRequest`가 있는 흐름) 작성기가 받아 채운다 */
+  draft?: string;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();

@@ -3,7 +3,7 @@ import { lazy, type RefObject, Suspense, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
@@ -33,6 +33,7 @@ const SnapshotCard = lazy(() => import("@/backups/create/load").then((m) => m.lo
 
 /** VM 상세의 스냅샷 탭: 나무 목록과 만들기·되돌리기·삭제 */
 export function VmSnapshots({ vm }: { vm: Vm }) {
+  const api = useApi();
   const { t, i18n } = useTranslation();
   const can = useVmCan(vm);
   const snapshots = useList("snapshot");

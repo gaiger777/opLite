@@ -57,11 +57,29 @@ it("sends the same ESXi import body as the old dialog", () => {
 });
 
 it("sends the same recovery plan body as the old Orbivisor flow", () => {
-  const w = { remotes: [remote("dr")], pools: [pool("fast")], nodes: [NODE] };
+  const w = {
+    remotes: [remote("dr")],
+    pools: [pool("fast")],
+    nodes: [NODE],
+    fleet: true,
+    local: [],
+  };
   // 이름·풀을 비우면 `<원격>-move`와 여유 가장 큰 풀
-  expect(json(remoteRequest({ ...initialRemote(), remote: "dr", vms: ["web"] }, w))).toBe(
-    '{"name":"dr-move","spec":{"source":"dr","pool":"fast","rpo_target_secs":86400,"on_timeout":"continue","groups":[{"name":"group-1","wait":"running","timeout_secs":600,"delay_secs":0,"vms":[{"vm":"web"}]}]}}',
-  );
+  const plan =
+    '{"name":"dr-move","spec":{"source":"dr","pool":"fast","rpo_target_secs":86400,"on_timeout":"continue","groups":[{"name":"group-1","wait":"running","timeout_secs":600,"delay_secs":0,"vms":[{"vm":"web"}]}]}}';
+  expect(json(remoteRequest({ ...initialRemote(), remote: "dr", vms: ["web"] }, w))).toBe(plan);
+  // 같은 id로 옮길 수 없으면 고른 방법과 상관없이 DR 계획(계획 90-9)
+  expect(
+    json(
+      remoteRequest(
+        { ...initialRemote(), how: "live", remote: "dr", vms: ["web"] },
+        { ...w, fleet: false },
+      ),
+    ),
+  ).toBe(plan);
+  expect(
+    json(remoteRequest({ ...initialRemote(), how: "cold", send: "db", remote: "dr" }, w)),
+  ).toBe('{"move":{"vm":"db","remote":"dr","mode":"cold"}}');
 });
 
 it("sends the same import run body as the old run form", () => {

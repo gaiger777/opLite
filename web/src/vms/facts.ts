@@ -3,6 +3,7 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { uuidTime } from "@/lib/format";
 import { vmAddresses } from "@/vms/addresses";
@@ -60,11 +61,12 @@ export const asksGuest = (vm: Vm) => running(vm) && agentChannel(vm);
  */
 export function useGuestInfos(vms: readonly Vm[]): (vm: Vm) => GuestInfoResponse | undefined {
   const queryClient = useQueryClient();
+  const client = useApi();
   const asked = vms.filter(asksGuest);
   const results = useQueries({
     queries: asked.map((vm) => ({
       queryKey: guestKey(vm),
-      queryFn: () => fetchGuest(vm),
+      queryFn: () => fetchGuest(vm, false, client),
       refetchInterval: 60_000,
       refetchIntervalInBackground: false,
       staleTime: 30_000,

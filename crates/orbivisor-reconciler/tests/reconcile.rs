@@ -64,6 +64,8 @@ async fn starts_assigned_vm_and_records_status() {
             live_restore: None,
             started_at: got.status.started_at,
             guest_os: None,
+            fleet_move: None,
+            incoming: None,
         }
     );
 }

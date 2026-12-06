@@ -35,6 +35,13 @@ mod fan_out;
 mod fence;
 pub mod file_restore;
 mod firmware;
+mod fleet;
+mod fleet_collector;
+mod fleet_commit;
+mod fleet_incoming;
+mod fleet_move;
+mod fleet_search;
+pub mod fleet_tunnel;
 mod flow_apply;
 mod flow_suggestions;
 mod flow_watches;
@@ -150,6 +157,8 @@ pub use drain::start_drain;
 pub use drift::{DriftChecker, DriftCheckerConfig};
 pub use file_restore::FileRestoreSessions;
 pub use firmware::UefiVarsFetcher;
+pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
+pub use fleet_tunnel::{FleetTunnels, Tunnel, TunnelTarget};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
@@ -161,7 +170,7 @@ pub use ovn_sync::{
 };
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
-pub use remotes::{RemotePoller, RemotePollerConfig};
+pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
@@ -257,6 +266,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             remotes::delete_remote
         ))
         .routes(routes!(remotes::refresh_remote))
+        // 클러스터 사이 옮기기 통로(계획 90-6 — 날 바이트 HTTP Upgrade)는 API 문서에 넣지 않는다.
+        .route(
+            "/fleet/incoming/{vm}/tunnel/{channel}",
+            get(fleet_tunnel::tunnel),
+        )
         // 모든 메서드를 받는 중계는 API 문서에 넣지 않는다.
         .route(
             "/remotes/{key}/api/{*path}",
@@ -734,6 +748,17 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(usage::usage_folders))
         .routes(routes!(usage::usage_volumes))
         .routes(routes!(usage::usage_export))
+        // 여러 클러스터 한 화면 — 회원 쪽(계획 90-1)
+        .routes(routes!(fleet::fleet_summary))
+        .routes(routes!(fleet::fleet_inventory))
+        // 여러 클러스터 한 화면 — 허브 쪽(계획 90-2)
+        .routes(routes!(fleet::fleet_overview))
+        .routes(routes!(fleet::fleet_cluster))
+        .routes(routes!(fleet::fleet_search))
+        .routes(routes!(fleet::fleet_moves))
+        .routes(routes!(fleet_move::resolve_fleet_migrate))
+        // 클러스터 사이 옮기기(계획 90-5): 받는 쪽 예약·원본 쪽 미리 보기
+        .merge(fleet_incoming::routes(OpenApiRouter::new()))
 }
 
 /// API 문서. 라우터와 같은 정의에서 만들므로 경로가 어긋나지 않는다.

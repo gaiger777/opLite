@@ -8,7 +8,6 @@
       "description": "복구 계획은 원격(운영) 클러스터의 VM을 그룹 차례로 이 클러스터에 되살립니다.",
       "new": "새 계획",
       "newTitle": "새 복구 계획",
-      "newDescription": "운영 클러스터, 부팅 그룹, 이 클러스터에서 바꿀 네트워크·IP를 고릅니다.",
       "empty": "복구 계획 없음",
       "emptyHint": "원격 클러스터의 백업을 이곳으로 복제해 두고, 계획을 만들어 시험한 뒤 장애 때 장애 조치합니다."
     },
@@ -415,21 +414,24 @@
       "delay": "이 그룹이 준비된 뒤 다음 그룹을 켜기 전에 더 기다릴 시간(초)입니다. 보통 0.",
       "reprotectRemote": "되살린 VM의 백업 사본을 보낼 원격 클러스터입니다. 운영 사이트가 돌아오면 그쪽으로 되돌릴 수 있습니다."
     },
-    "wizard": {
-      "steps": "단계",
-      "step": {
-        "basics": "기본",
-        "groups": "VM·차례",
-        "maps": "네트워크 맞추기",
-        "confirm": "확인"
-      },
-      "next": "다음: {{step}}",
-      "back": "뒤로",
-      "summary": "새 계획",
-      "maps": "이름 맞추기",
-      "groupsCount": "그룹 {{groups}}개 · VM {{vms}}개",
-      "confirmHint": "이 차례로 켭니다. 고치려면 뒤로 가세요.",
-      "stepOf": "단계 {{n}}/{{total}} · {{name}}"
+    "create": {
+      "nameWhy": "원천 클러스터에서",
+      "nameTaken": "같은 이름의 계획이 있습니다.",
+      "noRemotes": "아직 등록한 원격 클러스터가 없습니다. 운영 클러스터를 원격으로 더하세요 — 그곳에서 API 토큰을 만들어 여기에 붙여 넣습니다.",
+      "folderSame": "백업한 VM의 폴더",
+      "sourceBackupPoolNone": "없음(계획된 이전에만)",
+      "recovery": "RPO·실패하면",
+      "rpoChoices": "RPO 목표",
+      "rpoHours": "{{h}}시간",
+      "rpoOff": "RPO 끔",
+      "order": "부팅 차례",
+      "orderHint": "위 그룹부터 켭니다. 그룹을 끌거나 화살표를 쓰세요.",
+      "vms_one": "VM {{count}}대",
+      "vms_other": "VM {{count}}대",
+      "addGroupHint": "그룹은 차례대로 하나씩 켭니다.",
+      "old": "일부 노드가 아직 DR 계획을 모릅니다({{nodes}}).",
+      "sentence_one": "{{source}}의 VM {{count}}대를 그룹 {{groups}}개로 {{pool}} 풀에 복구",
+      "sentence_other": "{{source}}의 VM {{count}}대를 그룹 {{groups}}개로 {{pool}} 풀에 복구"
     }
   }
 }

@@ -56,7 +56,8 @@
     "remote": {
       "why": "From the remote cluster name",
       "sentence_one": "Make recovery plan {{name}} that brings {{count}} VM from {{remote}} into pool {{pool}}.",
-      "sentence_other": "Make recovery plan {{name}} that brings {{count}} VMs from {{remote}} into pool {{pool}}."
+      "sentence_other": "Make recovery plan {{name}} that brings {{count}} VMs from {{remote}} into pool {{pool}}.",
+      "moveSentence": "Move {{vm}} of this cluster to {{remote}} with the same id ({{how}})."
     },
     "target": {
       "title": "Match the target — {{name}}",

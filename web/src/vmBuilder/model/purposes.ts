@@ -5,6 +5,7 @@ import { drop } from "@/vmBuilder/model/drop";
 import { type Part, parts, USER_NETWORK } from "@/vmBuilder/model/parts";
 import type { BuilderCtx, BuilderState, Missed, Reason } from "@/vmBuilder/model/state";
 import { isTemplate } from "@/templates/templates";
+import { windowsMachine } from "@/vms/form";
 
 /** 카드 차례(화면의 차례) */
 export const PURPOSES = [
@@ -50,7 +51,7 @@ export function picksOs(p: Purpose | null): p is "linux" | "web" | "database" | 
 
 /**
  * 카드를 쓸 수 없는 까닭(흐린 카드). 템플릿이 없거나, OS 프리셋을 놓을 수 없다 — 놓기 규칙(`accepts`)과 같은 검사다
- * (Windows는 TPM이 없거나 Arm(virt) 노드뿐인 클러스터).
+ * (Windows는 TPM이 있는 노드가 없을 때).
  */
 export function purposeBlocked(p: Purpose, s: BuilderState, ctx: BuilderCtx): Reason | undefined {
   if (p === "template" && !ctx.vms.some(isTemplate)) {
@@ -61,12 +62,15 @@ export function purposeBlocked(p: Purpose, s: BuilderState, ctx: BuilderCtx): Re
   if (part) {
     const v = accepts(part, "vm", s, ctx);
     if (!v.ok) {
-      return v.reason?.key === "vmBuilder.reason.windowsArch"
-        ? { key: "vmBuilder.purpose.windowsArm" }
-        : v.reason;
+      return v.reason;
     }
   }
   return undefined;
+}
+
+/** Windows 카드가 얹을 장치의 아키텍처: Arm(`virt` — Windows 11 ARM64)이면 참(`windowsMachine`과 같다) */
+export function windowsOnArm(s: BuilderState, ctx: BuilderCtx): boolean {
+  return windowsMachine(s.values, ctx.nodes ?? undefined) === "virt";
 }
 
 /** 새 디스크를 둘 풀: 첫 공유 풀(옮기기 쉬움), 없으면 첫 풀 — 만들 권한이 있는 것만 */

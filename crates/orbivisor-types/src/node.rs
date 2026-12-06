@@ -531,6 +531,9 @@ pub const FEATURES: &[&str] = &[
     SG_AUDIT,
     FLOW_OBSERVE,
     FLOW_SUGGESTIONS,
+    GUEST_OS,
+    FLEET_VIEW,
+    FLEET_MIGRATE,
     AI_CREATE_DRAFT,
 ];
 
@@ -633,6 +636,18 @@ pub const FLOW_OBSERVE: &str = "flow-observe";
 /// 흐름 → 보안 그룹 제안(계획 89 §8, §14.1): Kind `flow-suggestion`·Task `flow-suggest`·`/flow-suggestions`. 옛 노드는 새 종류와
 /// Task를 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const FLOW_SUGGESTIONS: &str = "flow-suggestions";
+/// 여러 클러스터 한 화면(계획 90 §10.1): 회원 쪽 `GET /fleet/summary`·`/fleet/inventory`(그 노드가 알면 답함 — 로컬 셈이라 섞인
+/// 판에서도 됨). 허브 쪽 끝점(`/fleet`·찾기·수집·중계 WebSocket)은 허브의 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const FLEET_VIEW: &str = "fleet-view";
+/// 클러스터 사이 옮기기(계획 90 §10.1): VM 단계 `incoming`·`VmStatus.incoming`·`fleet_move`·`VolumeStatus.incoming`·Task
+/// `vm-fleet-migrate`·`vm-fleet-move`·권한 `vm.fleet_move`·`/fleet/incoming*`·`PoolState.ceph_fsid`. 옛 노드는 새 값과 권한
+/// 이름을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 원격 클러스터에 없으면 409 `remote_upgrading`.
+pub const FLEET_MIGRATE: &str = "fleet-migrate";
+
+/// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
+/// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const GUEST_OS: &str = "guest-os";
+
 /// 도우미 만들기 초안(만들기 개편 CX-12): 제안 종류 `create_draft`(승인·실행 없음 — 웹 작성기가 채워 보인다)와 `AiProposalView.resource`.
 /// 옛 노드는 새 제안 종류를 풀지 못하므로(대화는 노드 사이로 오간다) 모든 노드가 알릴 때만 도우미가 초안을 낸다.
 pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
@@ -870,6 +885,11 @@ pub struct PoolState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub data_bytes: Option<u64>,
+    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`ceph fsid`, 계획 90 §8.4 — 같은 저장소 판정의 정체). 노드가 풀을 확인할 때
+    /// 읽는다. RBD가 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ceph_fsid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1359,6 +1379,9 @@ mod tests {
                 "sg-audit",
                 "flow-observe",
                 "flow-suggestions",
+                "guest-os",
+                "fleet-view",
+                "fleet-migrate",
                 "ai-create-draft"
             ])
         );

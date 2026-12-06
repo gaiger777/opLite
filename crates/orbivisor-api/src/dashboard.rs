@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::capacity::{self, Capacity};
+use orbivisor_types::fleet::{FleetCapacity, FleetHa};
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{LINK_ALERTS, Node, NodeSpec, NodeStatus, OPERATOR_DASHBOARD};
 use orbivisor_types::physical::{self, PhysicalTopology};
@@ -38,7 +39,7 @@ impl<K, V> Default for Memo<K, V> {
 impl<K: PartialEq, V: Clone> Memo<K, V> {
     /// 열쇠가 같으면 둔 값, 아니면 `compute`로 새로 계산해 둔다. 계산은 잠금 밖에서 한다(느린 계산이 다른 읽기를
     /// 막지 않게 — 동시에 둘이 계산하면 나중 것이 남는다).
-    fn get_or<E>(&self, key: K, compute: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+    pub(crate) fn get_or<E>(&self, key: K, compute: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
         if let Some((k, v)) = self.0.lock().expect("memo lock").as_ref()
             && *k == key
         {
@@ -80,6 +81,8 @@ fn require_dashboard(cluster: &orbivisor_cluster::Cluster) -> Result<(), ApiErro
 pub(crate) struct DashboardCache {
     physical: Memo<u64, PhysicalTopology>,
     capacity: Memo<CapacityKey, Capacity>,
+    /// fleet 요약(계획 90-1)의 Raft에서 셈하는 몫(용량 합·HA) — 리비전마다
+    pub(crate) fleet: Memo<u64, (FleetCapacity, FleetHa)>,
 }
 
 /// 물리 ↔ 가상 네트워크 관계: 노드마다 포트(본딩·VLAN·LLDP 이웃·역할)·브리지(업링크·네트워크·VM NIC 수)·underlay·

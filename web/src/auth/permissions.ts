@@ -86,6 +86,8 @@ export const PRIVILEGES = [
   "vm.disk",
   // 흐름 보기·관측 켜기·제안(계획 89, VM 객체). 내장 operator에 있고 viewer에는 없다.
   "network.flows",
+  // 다른 클러스터로 VM 옮기기·받기(계획 90, VM 객체·대상 폴더). 내장 admin에만 있다(operator에 없다).
+  "vm.fleet_move",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 

@@ -77,6 +77,8 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             v.spec.node == Some(node)
                 && v.spec.power == PowerState::Running
                 && !v.spec.template
+                // 계획 90: 다른 클러스터에서 옮겨 오는 중인 VM은 아직 이 클러스터 것이 아니다.
+                && !v.status.fleet_held()
                 && !not_moved.contains_key(&v.id)
         });
         vms.sort_by(|a, b| a.name.cmp(&b.name));

@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api } from "@/api/client";
+import { useApi } from "@/api/client";
 import { putResource } from "@/api/optimistic";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -183,6 +183,7 @@ export function NodeSdnSection({ node }: { node: Node }) {
 }
 
 function NodeSdnDialog({ node, onClose }: { node: Node; onClose(): void }) {
+  const api = useApi();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // 연 때의 노드(판·스펙·레이블): 그사이 다른 곳에서 바꿨으면 서버가 412로 알린다(호스트 자원 대화상자와 같다).

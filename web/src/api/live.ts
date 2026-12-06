@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { ApiError, api, call } from "@/api/client";
+import { ApiError, api, type ApiClient, call, useApi } from "@/api/client";
 import type { Resources, WatchKind } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 
@@ -129,37 +129,40 @@ export function listKey(kind: WatchKind) {
   return ["list", kind] as const;
 }
 
-export async function fetchList<K extends WatchKind>(kind: K): Promise<List<Resources[K]>> {
+export async function fetchList<K extends WatchKind>(
+  kind: K,
+  client: ApiClient = api,
+): Promise<List<Resources[K]>> {
   const list = await (() => {
     switch (kind) {
       case "vm":
-        return call(api.GET("/vms"));
+        return call(client.GET("/vms"));
       case "volume":
-        return call(api.GET("/volumes"));
+        return call(client.GET("/volumes"));
       case "storage-pool":
-        return call(api.GET("/storage-pools"));
+        return call(client.GET("/storage-pools"));
       case "node":
-        return call(api.GET("/nodes"));
+        return call(client.GET("/nodes"));
       case "task":
-        return call(api.GET("/tasks"));
+        return call(client.GET("/tasks"));
       case "network":
-        return call(api.GET("/networks"));
+        return call(client.GET("/networks"));
       case "snapshot":
-        return call(api.GET("/snapshots"));
+        return call(client.GET("/snapshots"));
       case "security-group":
-        return call(api.GET("/security-groups"));
+        return call(client.GET("/security-groups"));
       case "backup":
-        return call(api.GET("/backups"));
+        return call(client.GET("/backups"));
       case "backup-job":
-        return call(api.GET("/backup-jobs"));
+        return call(client.GET("/backup-jobs"));
       case "vm-import":
-        return call(api.GET("/vm-imports"));
+        return call(client.GET("/vm-imports"));
       case "ha-group":
-        return call(api.GET("/ha-groups"));
+        return call(client.GET("/ha-groups"));
       case "placement-rule":
-        return call(api.GET("/placement-rules"));
+        return call(client.GET("/placement-rules"));
       case "folder":
-        return call(api.GET("/folders"));
+        return call(client.GET("/folders"));
     }
   })();
   return list as List<Resources[K]>;
@@ -199,9 +202,10 @@ export function applyEvent<T extends Versioned>(list: List<T>, event: WatchEvent
  */
 export function useList<K extends WatchKind>(kind: K) {
   const readable = usePermissions().reads(kind);
+  const client = useApi();
   return useQuery({
     queryKey: listKey(kind),
-    queryFn: () => fetchList(kind),
+    queryFn: () => fetchList(kind, client),
     staleTime: Infinity,
     select: (list) => list.items,
     enabled: readable,
@@ -214,9 +218,10 @@ export function useList<K extends WatchKind>(kind: K) {
  */
 export function useSettings() {
   const readable = usePermissions().reads("settings");
+  const client = useApi();
   return useQuery({
     queryKey: SETTINGS_KEY,
-    queryFn: () => call(api.GET("/settings")),
+    queryFn: () => call(client.GET("/settings")),
     staleTime: Infinity,
     enabled: readable,
   });
@@ -225,9 +230,10 @@ export function useSettings() {
 /** 구독 상태. 노드 수와 시각으로 서버가 계산한다. 시각에 따라 만료되므로 한 시간마다 다시 읽는다. */
 export function useSubscription() {
   const readable = usePermissions().reads("settings");
+  const client = useApi();
   return useQuery({
     queryKey: SUBSCRIPTION_KEY,
-    queryFn: () => call(api.GET("/subscription")),
+    queryFn: () => call(client.GET("/subscription")),
     staleTime: Infinity,
     refetchInterval: SUBSCRIPTION_REFRESH_MS,
     enabled: readable,
@@ -243,9 +249,10 @@ export const CLUSTER_REFRESH_MS = 10_000;
  * 않고 그 밖의 실패는 한 번만 다시 묻는다(다음 주기에 또 묻는다).
  */
 export function useCluster(enabled = true) {
+  const client = useApi();
   return useQuery({
     queryKey: CLUSTER_KEY,
-    queryFn: () => call(api.GET("/cluster")),
+    queryFn: () => call(client.GET("/cluster")),
     refetchInterval: CLUSTER_REFRESH_MS,
     retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 1,
     enabled,

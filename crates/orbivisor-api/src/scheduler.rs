@@ -1671,6 +1671,7 @@ mod tests {
 
     fn spec(memory_mib: u32, node: Option<Uuid>, power: PowerState) -> VmSpec {
         VmSpec {
+            guest_os: None,
             scsi_controller: false,
             hugepages: None,
             numa: None,

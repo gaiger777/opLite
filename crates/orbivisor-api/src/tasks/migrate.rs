@@ -438,6 +438,7 @@ async fn send(
         task: migration.task,
         qemu_version,
         disks: disks.clone(),
+        transport: Default::default(),
     };
     let reply = peers.migrate_incoming(addr, req).await.map_err(|e| {
         let e = e.to_string();
@@ -1315,8 +1316,21 @@ pub(super) async fn sweep(ctx: &Ctx) {
                     // 남은 볼륨은 실행기의 정리가 끈다.
                     Ok(None) => {
                         tracing::info!(vm = %state.id, "stopping the source QEMU of a deleted VM");
-                        if let Err(e) = ctx.hv.stop_migrated(state.id).await {
-                            tracing::warn!(vm = %state.id, error = %e, "cannot stop the migrated source QEMU");
+                        match ctx.hv.stop_migrated(state.id).await {
+                            // 다른 클러스터로 옮겨 확정된 VM(계획 90-7 — `resolve`가 기록을 지웠다)의 UEFI 변수·TPM 파일도
+                            // 이 클러스터에서는 더 쓰이지 않는다.
+                            Ok(true) => {
+                                if let Some(dir) = &ctx.config.state_dir {
+                                    let _ = tokio::fs::remove_dir_all(
+                                        orbivisor_driver::vm_state_dir(dir, state.id),
+                                    )
+                                    .await;
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::warn!(vm = %state.id, error = %e, "cannot stop the migrated source QEMU");
+                            }
                         }
                     }
                     Err(e) => tracing::warn!(vm = %state.id, error = %e, "cannot read VM"),

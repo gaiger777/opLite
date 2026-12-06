@@ -1,6 +1,7 @@
 //! 원격 Orbivisor 클러스터의 HTTPS 클라이언트. TLS는 원격 클러스터 CA 하나만 믿고 호스트 이름은 확인하지
 //! 않는다(노드 인증서의 이름은 노드마다 다르다). CA는 등록할 때 받아 지문을 확인하고 저장한 인증서
 //! 하나다. 요청마다 새 연결을 연다(HTTP/1.1). 리다이렉트는 따르지 않는다(3xx는 그대로 응답).
+//! WebSocket(watch·콘솔 중계, 계획 90-3)과 클러스터 사이 옮기기 통로의 HTTP Upgrade(계획 90-6)도 같은 TLS·토큰으로 연다.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -9,7 +10,10 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
-use hyper::header::{ACCEPT, AUTHORIZATION, HOST, HeaderMap, HeaderValue};
+use hyper::header::{
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING, ETAG, HOST, HeaderMap,
+    HeaderValue, IF_NONE_MATCH, UPGRADE,
+};
 use hyper::{Method, Request, Response, Uri};
 use hyper_util::rt::TokioIo;
 use orbivisor_types::remote::normalize_url;
@@ -26,6 +30,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, Sleep};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 /// TCP 연결과 TLS 핸드셰이크의 시간 제한
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,6 +43,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CA_BYTES: usize = 64 << 10;
 /// [`RemoteClient::get_json`] 본문의 최대 크기
 const MAX_JSON_BYTES: usize = 4 << 20;
+/// [`RemoteClient::get_conditional`] 본문의 최대 크기(압축을 푼 뒤 — 인벤토리 8 MiB 상한의 두 배)
+const MAX_CONDITIONAL_BYTES: usize = 16 << 20;
 /// 오류 응답에서 메시지를 읽을 본문의 최대 크기
 const MAX_ERROR_BYTES: usize = 64 << 10;
 
@@ -186,6 +194,61 @@ impl RemoteClient {
         })
     }
 
+    /// 조건부 `GET <path>`(계획 90-2 — fleet 인벤토리): `etag`를 주면 `If-None-Match`로 보내 바뀌지 않았으면
+    /// [`Conditional::NotModified`]. gzip으로 받고(`Accept-Encoding: gzip`) 풀어 JSON으로 읽는다(푼 뒤 16 MiB까지).
+    /// 2xx·304가 아니면 [`RemoteError::Status`].
+    pub async fn get_conditional<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> Result<Conditional<T>, RemoteError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        if let Some(etag) = etag {
+            let value = HeaderValue::from_str(&format!("\"{etag}\""))
+                .map_err(|_| invalid("the ETag is not a valid header value"))?;
+            headers.insert(IF_NONE_MATCH, value);
+        }
+        let response = self
+            .request(Method::GET, path, headers, Empty::<Bytes>::new())
+            .await?;
+        if response.status() == hyper::StatusCode::NOT_MODIFIED {
+            return Ok(Conditional::NotModified);
+        }
+        let got_etag = response
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                v.trim()
+                    .trim_start_matches("W/")
+                    .trim_matches('"')
+                    .to_string()
+            });
+        let gzip = response
+            .headers()
+            .get(CONTENT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("gzip"));
+        let body = success(response, MAX_CONDITIONAL_BYTES, path).await?;
+        let body = if gzip {
+            gunzip(&body, MAX_CONDITIONAL_BYTES)
+                .map_err(|e| invalid(format!("cannot decompress {path}: {e}")))?
+        } else {
+            body
+        };
+        let value = serde_json::from_slice(&body).map_err(|e| {
+            invalid(format!(
+                "the remote cluster answered invalid JSON for {path}: {e}"
+            ))
+        })?;
+        Ok(Conditional::Changed {
+            value,
+            etag: got_etag,
+        })
+    }
+
     /// 요청 하나를 보내고 응답을 그대로 돌려준다(상태를 보지 않고 본문 한도도 없다). 본문은 흘려
     /// 보내고, 보내는 본문과 받는 본문 모두 조각 사이가 60초를 넘으면 끊는다. 응답 헤더는 본문을 다
     /// 보낸 뒤 10초까지 기다린다. `headers`에 더해 `Host`와 `Authorization`(저장한 토큰)을 이
@@ -233,6 +296,149 @@ impl RemoteClient {
             .headers_mut()
             .insert(AUTHORIZATION, self.authorization.clone());
         send(&self.target, self.config.clone(), request, header_timeout).await
+    }
+}
+
+/// [`RemoteClient::get_conditional`]의 답
+#[derive(Debug)]
+pub enum Conditional<T> {
+    /// 304 — 준 `ETag`와 같다
+    NotModified,
+    /// 새 값과 그 `ETag`(머리가 없으면 없음)
+    Changed { value: T, etag: Option<String> },
+}
+
+/// gzip 본문을 `limit`바이트까지 푼다(넘으면 오류 — 압축 폭탄).
+pub(crate) fn gunzip(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(data)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    if out.len() > limit {
+        return Err(format!("larger than {limit} bytes"));
+    }
+    Ok(out)
+}
+
+/// 원격 클러스터와 연 WebSocket
+pub type RemoteSocket = WebSocketStream<TlsStream<TcpStream>>;
+
+impl RemoteClient {
+    /// `/api/v1` 아래 `path_and_query`로 WebSocket을 연다. `headers`에 더해 `Host`·`Authorization`(저장한 토큰)과
+    /// WebSocket 머리를 채운다. TCP·TLS는 10초, 핸드셰이크 응답은 10초까지 기다린다. 원격이 101이 아니게 답하면
+    /// [`RemoteError::Status`]의 둘째 값이 오류 본문의 `code`(없으면 상태 이름)다 — 중계가 닫는 까닭으로 옮긴다.
+    pub async fn websocket(
+        &self,
+        path_and_query: &str,
+        headers: HeaderMap,
+    ) -> Result<RemoteSocket, RemoteError> {
+        let uri = self.target.uri(path_and_query)?;
+        let mut request = format!("wss://{}{uri}", self.target.authority)
+            .into_client_request()
+            .map_err(invalid)?;
+        for (name, value) in &headers {
+            request.headers_mut().append(name, value.clone());
+        }
+        request.headers_mut().insert(
+            HOST,
+            HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
+        );
+        request
+            .headers_mut()
+            .insert(AUTHORIZATION, self.authorization.clone());
+        let tls = connect(&self.target, self.config.clone()).await?;
+        let handshake = tokio_tungstenite::client_async(request, tls);
+        match tokio::time::timeout(HEADER_TIMEOUT, handshake).await {
+            Err(_) => Err(unreachable("timed out waiting for a response")),
+            Ok(Ok((socket, _))) => Ok(socket),
+            Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
+                let status = response.status();
+                let code = response
+                    .body()
+                    .as_deref()
+                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+                    .and_then(|v| v.get("code")?.as_str().map(str::to_string))
+                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
+                Err(RemoteError::Status(status.as_u16(), code))
+            }
+            Ok(Err(e)) => Err(unreachable(e)),
+        }
+    }
+}
+
+/// 원격 클러스터와 HTTP Upgrade로 연 날 바이트 연결(계획 90-6 통로)
+pub type RemoteUpgraded = TokioIo<hyper::upgrade::Upgraded>;
+
+/// 앞단 프록시가 Upgrade를 넘기지 않을 때의 문구(설계 §8.2)
+pub const NO_UPGRADE: &str = "the API endpoint does not pass HTTP upgrade; if a front proxy (HAProxy, nginx) sits before \
+     the API, forward the Connection and Upgrade headers";
+
+impl RemoteClient {
+    /// 같은 CA·토큰으로 다른 주소(`url`)에 요청하는 클라이언트(계획 90-6 — 통로가 대상 노드의 API에 바로 붙을 때)
+    pub fn at(&self, url: &str) -> Result<Self, RemoteError> {
+        Ok(Self {
+            target: Target::parse(url)?,
+            config: self.config.clone(),
+            authorization: self.authorization.clone(),
+        })
+    }
+
+    /// `GET <path>`를 HTTP/1.1 Upgrade(`Connection: Upgrade`, `Upgrade: <protocol>`)로 보내 101이면 날 바이트 연결을
+    /// 돌려준다(계획 90-6 통로). `headers`에 더해 `Host`·`Authorization`(저장한 토큰)을 채운다. TCP·TLS는 10초, 응답은
+    /// 10초까지 기다린다(부르는 쪽이 더 짧게 끊을 수 있다). 101이 아니면 [`RemoteError::Status`](오류 본문의 `message`),
+    /// 426이거나 2xx이거나 101의 `Upgrade`가 다르면 앞단이 Upgrade를 넘기지 않은 것으로 보고 [`NO_UPGRADE`].
+    pub async fn upgrade(
+        &self,
+        path_and_query: &str,
+        headers: HeaderMap,
+        protocol: &str,
+    ) -> Result<RemoteUpgraded, RemoteError> {
+        let mut request = Request::get(self.target.uri(path_and_query)?)
+            .body(Empty::<Bytes>::new())
+            .map_err(invalid)?;
+        *request.headers_mut() = headers;
+        let h = request.headers_mut();
+        h.insert(
+            HOST,
+            HeaderValue::from_str(&self.target.authority).map_err(invalid)?,
+        );
+        h.insert(AUTHORIZATION, self.authorization.clone());
+        h.insert(CONNECTION, HeaderValue::from_static("upgrade"));
+        h.insert(UPGRADE, HeaderValue::from_str(protocol).map_err(invalid)?);
+        let tls = connect(&self.target, self.config.clone()).await?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .map_err(unreachable)?;
+        tokio::spawn(async move {
+            let _ = connection.with_upgrades().await;
+        });
+        let response = tokio::time::timeout(HEADER_TIMEOUT, sender.send_request(request))
+            .await
+            .map_err(|_| unreachable("timed out waiting for a response"))?
+            .map_err(unreachable)?;
+        let status = response.status();
+        if status != hyper::StatusCode::SWITCHING_PROTOCOLS {
+            if status == hyper::StatusCode::UPGRADE_REQUIRED || status.is_success() {
+                return Err(RemoteError::Status(status.as_u16(), NO_UPGRADE.into()));
+            }
+            let response = response.map(|body| IdleTimeout::new(body, None));
+            return Err(success(response, 0, path_and_query)
+                .await
+                .err()
+                .unwrap_or_else(|| RemoteError::Status(status.as_u16(), NO_UPGRADE.into())));
+        }
+        let agreed = response
+            .headers()
+            .get(UPGRADE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case(protocol));
+        if !agreed {
+            return Err(invalid(NO_UPGRADE));
+        }
+        let upgraded = hyper::upgrade::on(response).await.map_err(unreachable)?;
+        Ok(TokioIo::new(upgraded))
     }
 }
 
@@ -553,6 +759,17 @@ mod tests {
             Target::parse("http://h"),
             Err(RemoteError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn gzip_bodies_are_limited() {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&[b'a'; 1000]).unwrap();
+        let gz = enc.finish().unwrap();
+        assert_eq!(gunzip(&gz, 1000).unwrap().len(), 1000);
+        assert!(gunzip(&gz, 999).is_err());
+        assert!(gunzip(b"not gzip", 1000).is_err());
     }
 
     #[test]

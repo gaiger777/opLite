@@ -12,7 +12,15 @@ import {
   renumber,
 } from "@/vmBuilder/model/state";
 import { DEFAULT_NET, emptyCloudInit, type NetRow } from "@/vms/cloudInit";
-import { defaultMachine, emptyDisk, emptyForm, type NicRow, type VmFormValues } from "@/vms/form";
+import {
+  defaultMachine,
+  emptyDisk,
+  emptyForm,
+  firmwareUnavailable,
+  type NicRow,
+  type VmFormValues,
+  windowsMachine,
+} from "@/vms/form";
 import { applyPreset } from "@/vms/form/steps";
 
 /** 패키지 조각이 비어 있는 user-data에 넣는 글(게스트 에이전트 꾸러미) */
@@ -123,6 +131,8 @@ export function drop(s: BuilderState, t: Thing, at: string, ctx: BuilderCtx): Bu
   const index = "index" in slot ? slot.index : null;
   const v = s.values;
   const windows = s.preset === "windows";
+  // x86_64 Windows는 드라이버 없이 설치되는 SATA·e1000e, Arm Windows는 virtio(virtio-win ARM64 드라이버)다.
+  const legacy = windows && v.machine === "q35";
   const set = (patch: Partial<VmFormValues>, extra: Partial<BuilderState> = {}): BuilderState => ({
     ...s,
     ...extra,
@@ -143,7 +153,19 @@ export function drop(s: BuilderState, t: Thing, at: string, ctx: BuilderCtx): Bu
         memory: String(SIZES[t.size].memory),
       });
     case "os": {
-      const next = applyPreset(t.os, s.preset, v);
+      const machine = windowsMachine(v, ctx.nodes ?? undefined);
+      const next = applyPreset(t.os, s.preset, v, {
+        machine,
+        // x86_64는 늘 켠다(지금 그대로). Arm은 고른 노드(자동이면 Arm 노드 가운데 하나)의 펌웨어에 Secure Boot가 있을
+        // 때만 켠다.
+        secureBoot:
+          machine === "q35" ||
+          !firmwareUnavailable(
+            ctx.nodes?.filter((n) => n.status.arch !== "x86_64"),
+            v.node,
+            "secure_boot",
+          ),
+      });
       return { ...s, values: next, preset: t.os };
     }
     case "cpu":
@@ -178,7 +200,7 @@ export function drop(s: BuilderState, t: Thing, at: string, ctx: BuilderCtx): Bu
                 ...emptyDisk(v.name, v.disks.length),
                 pool: t.pool,
                 sizeGib: NEW_DISK_GIB,
-                bus: windows ? "sata" : "virtio-blk",
+                bus: legacy ? "sata" : "virtio-blk",
                 // 명시 부팅 순서는 비운다(기본 규칙: 디스크 차례, CD는 뒤).
                 bootOrder: "",
               },
@@ -197,7 +219,7 @@ export function drop(s: BuilderState, t: Thing, at: string, ctx: BuilderCtx): Bu
               volume: t.volume,
               pool: "",
               sizeGib: "",
-              bus: windows ? "sata" : "virtio-blk",
+              bus: legacy ? "sata" : "virtio-blk",
               bootOrder: "",
             },
           ],
@@ -215,7 +237,7 @@ export function drop(s: BuilderState, t: Thing, at: string, ctx: BuilderCtx): Bu
             ...v.nics,
             {
               network: t.network,
-              model: windows ? "e1000e" : "virtio",
+              model: legacy ? "e1000e" : "virtio",
               mac: "",
               securityGroups: [],
               ips: "",
