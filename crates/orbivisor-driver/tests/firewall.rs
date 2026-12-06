@@ -713,3 +713,112 @@ async fn observed_nics_log_new_connections_to_nflog() {
     );
     apply(&nft, &tag, vec![]).await;
 }
+
+/// `N`번 짧은 TCP 연결을 열고 닫는 데 걸린 초(`TO PORT N`)
+const CONNECT_LOOP: &str = "
+import socket, sys, time
+to, port, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+t = time.monotonic()
+for _ in range(n):
+    socket.create_connection((to, port), timeout=2).close()
+print(time.monotonic() - t)
+";
+
+/// 계획 89-9: 관측의 값(탐침 PROBE 줄 — x86 숫자). 같은 두 이름공간 VM 사이에서 관측 없이·관측(그룹 + 허용 기록, NFLOG를
+/// 받는 쪽 있음)으로 짧은 연결 초당 수와, `iperf3`이 있으면 TCP 처리량을 잰다. 숫자는 참고(러너마다 다름) — 단언은 둘 다 됨뿐.
+#[tokio::test]
+async fn observation_cost_probe() {
+    const N: &str = "2000";
+    let host = Netns::new();
+    ip(&["-n", &host.0, "link", "add", "br0", "type", "bridge"]);
+    ip(&["-n", &host.0, "link", "set", "br0", "up"]);
+    let a = Vm::new(&host, "192.168.87.1/24");
+    let b = Vm::new(&host, "192.168.87.2/24");
+    let _server = Proc(
+        b.ns.exec(&["python3", "-c", SERVER, "5432"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let iperf =
+        b.ns.exec(&["iperf3", "-s"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+            .map(Proc);
+    wait_for("A can connect to B:5432", || {
+        a.connect("192.168.87.2", 5432)
+    })
+    .await;
+    let tag = random_hex(12);
+    let nft = Nft::in_netns(&host.0);
+    let group = Uuid::new_v4();
+    let plain = b.nic(&["in accept tcp 5201", "in accept tcp 5432"]);
+    let mut observed = plain.clone();
+    observed.observe = Some(Observe {
+        log: LogPolicy::default(),
+        tags: vec![
+            LogTag {
+                verdict: Verdict::Allow,
+                rule: RuleRef::group(group, 0),
+            },
+            LogTag {
+                verdict: Verdict::Allow,
+                rule: RuleRef::group(group, 1),
+            },
+        ],
+        only: false,
+    });
+    let measure = |label: &'static str| {
+        let out =
+            a.ns.exec(&["python3", "-c", CONNECT_LOOP, "192.168.87.2", "5432", N])
+                .output()
+                .unwrap();
+        assert!(out.status.success(), "{label}: {out:?}");
+        let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        let rate = N.parse::<f64>().unwrap() / secs;
+        let gbits = iperf.as_ref().and_then(|_| {
+            let out =
+                a.ns.exec(&["iperf3", "-c", "192.168.87.2", "-t", "3", "-J"])
+                    .output()
+                    .ok()?;
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+            v["end"]["sum_received"]["bits_per_second"]
+                .as_f64()
+                .map(|b| b / 1e9)
+        });
+        (rate, gbits)
+    };
+    let limits = LogLimits {
+        group: 4232,
+        ..LogLimits::default()
+    };
+    nft.apply(&ruleset_with(&tag, &[plain], &[], &limits))
+        .await
+        .unwrap();
+    let off = measure("observe off");
+    nft.apply(&ruleset_with(&tag, &[observed], &[], &limits))
+        .await
+        .unwrap();
+    // 받는 쪽이 없으면 커널이 기록을 버리므로 실제처럼 NFLOG 그룹에 붙어 받는 동안 잰다.
+    let (ready, reader) = nflog_in(&host.0, 4232, 12);
+    ready.recv().unwrap();
+    let on = measure("observe on");
+    let got = reader.join().unwrap();
+    let counted = counter(&host, &tag, &b.tap);
+    eprintln!(
+        "PROBE flows nft observe off/on: {:.0} / {:.0} new connections/s, iperf3 {:?} / {:?} Gbit/s, \
+         {} records received of {counted} counted (limit 200/s, burst 100)",
+        off.0,
+        on.0,
+        off.1,
+        on.1,
+        got.len()
+    );
+    assert!(off.0 > 0.0 && on.0 > 0.0);
+    assert!(counted >= N.parse::<u64>().unwrap(), "{counted}");
+    assert!(!got.is_empty());
+    apply(&nft, &tag, vec![]).await;
+}
