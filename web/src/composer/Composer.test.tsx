@@ -612,3 +612,27 @@ describe("edit", () => {
     );
   });
 });
+
+describe("address and changes", () => {
+  it("opens the panel named in the address and reports every change", async () => {
+    const u = user();
+    const s = spec();
+    const seen: Pool[] = [];
+    renderPage(<Composer spec={s.spec} ctx={ctx} panel="size" onChange={(v) => seen.push(v)} />, {
+      path: "/pools/-new",
+    });
+    const dialog = await screen.findByRole("dialog", { name: /^Size/ });
+    expect(seen.at(-1)).toMatchObject({ size: "32" });
+    await choose(u, dialog, "64 GiB");
+    await waitFor(() => expect(seen.at(-1)).toMatchObject({ size: "64" }));
+  });
+});
+
+describe("action", () => {
+  it("names the create button after the action and drops the after-create choice", async () => {
+    const s = spec();
+    renderPage(<Composer spec={s.spec} ctx={ctx} action="Set up" />, { path: "/pools/-new" });
+    expect(await screen.findByRole("button", { name: "Set up" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /After creating/ })).toBeNull();
+  });
+});

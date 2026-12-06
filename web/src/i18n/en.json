@@ -3332,84 +3332,38 @@
     "pools": "Pools",
     "mon": {
       "add": "Add monitor",
-      "addTitle": "Add a Ceph monitor",
-      "addDescription": "The node installs the Ceph packages and joins the monitor quorum. Three monitors on different nodes keep Ceph running when one node is down.",
       "limit": "The Ceph cluster already has {{n}} monitors, the most it can have here.",
       "even": "An odd number of monitors (3 or 5) keeps quorum best."
     },
     "mgr": {
-      "add": "Add manager",
-      "addTitle": "Add a Ceph manager",
-      "addDescription": "The node installs the Ceph packages and runs a standby manager that takes over when the active one stops."
+      "add": "Add manager"
     },
     "osd": {
-      "add": "Add Ceph disk (OSD)",
-      "addTitle": "Add a Ceph disk (OSD)",
-      "addDescription": "The chosen disk becomes Ceph storage (an OSD) as a whole. The node installs the Ceph packages, and what is on the disk is erased.",
-      "wipeAndAdd": "Erase and add OSD",
-      "typeDevice": "Type {{device}} to erase all data on it",
-      "wipeWarning": "The disk is not empty: {{reasons}}. Everything on it is erased."
+      "add": "Add Ceph disk (OSD)"
     },
     "pool": {
       "create": "Create pool",
-      "createTitle": "Create a Ceph pool",
-      "createDescription": "Creates an RBD pool in Ceph and registers it as a shared storage pool that every node uses through the managed client configuration.",
       "cephPool": "Ceph pool",
-      "cephPoolHint": "Leave empty to use the storage pool name.",
       "storagePool": "Storage pool",
       "size": "Copies (size)",
-      "sizeHint": "{{hosts}} nodes have Ceph disks up. Each copy is kept on a different node.",
       "sizeOne": "Size 1 keeps a single copy: data is lost when that disk fails.",
       "sizeTwo": "Size 2 can lose data when one copy is down; 3 is recommended.",
-      "singleConfirm": "I understand that there is no redundancy",
       "stored": "Stored",
       "available": "Available"
     },
     "clients": {
-      "title": "Install Ceph client packages",
-      "description": "Nodes without Ceph daemons need ceph-common and QEMU's rbd driver (qemu-block-extra) to use the Ceph pools. Their client configuration is already written.",
-      "install": "Install client packages",
-      "none": "Every online node already runs Ceph daemons or is a witness."
+      "install": "Install client packages"
     },
     "disk": {
       "available": "Available",
       "wipe": "Must be erased",
       "blocked": "In use",
       "none": "The node reported no disks.",
-      "choose": "Choose",
       "device": "Device",
       "size": "Size",
       "type": "Type",
       "model": "Model",
       "table": "Disks"
-    },
-    "wizard": {
-      "title": "Set up Ceph",
-      "steps": {
-        "network": "Node and network",
-        "progress": "Create",
-        "mons": "Monitors",
-        "osds": "Ceph disks (OSDs)",
-        "pool": "Pool",
-        "clients": "Client packages"
-      },
-      "networkHint": "The first monitor and manager run on this node. Nodes need the same Ceph release, synchronised clocks (NTP) and open ports 3300, 6789 and 6800-7300/tcp.",
-      "initNode": "First node",
-      "publicHint": "The network of monitors and clients (CIDR). Filled in from the node's address; leave empty to let the server choose it the same way.",
-      "clusterHint": "Optional separate network (CIDR) for Ceph disks to copy data to each other. Empty uses the network above.",
-      "create": "Set up Ceph",
-      "stages": "Setup steps",
-      "failed": "Setting up Ceph failed: {{error}}",
-      "next": "Next",
-      "finish": "Finish",
-      "busy": "A Ceph task is running.",
-      "haveMons": "Monitors now: {{n}} ({{names}})",
-      "haveOsds": "Nodes with OSDs: {{names}}",
-      "haveHosts": "Hosts with OSDs up: {{n}}",
-      "monsHint": "Add a monitor on two more nodes, one each. With three monitors (a majority of 2), Ceph keeps running when one node is down. You can skip this.",
-      "osdsHint": "Add each node's empty disks as whole Ceph disks (OSDs). Disks with data must be erased; disks in use cannot be chosen.",
-      "poolHint": "Create a Ceph pool and register it as a storage pool. Add OSDs first.",
-      "clientsHint": "Optionally install the Ceph client packages on nodes without Ceph daemons so that their VMs can use the pools."
     },
     "empty": {
       "title": "No Ceph cluster",
@@ -4649,39 +4603,6 @@
     "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN status.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
-    "wizard": {
-      "title": "Set up SDN (OVN)",
-      "steps": {
-        "centrals": "Central nodes",
-        "progress": "Installation",
-        "chassis": "Node connectors"
-      },
-      "centralsHint": "Choose 1, 3 or 5 central nodes that store and hand out the SDN settings (with 3, one can fail and SDN keeps working). The first is set up first and the others join one at a time. Packages are installed with apt.",
-      "centralNodes": "Central nodes",
-      "voter": "voting member",
-      "initNode": "set up first",
-      "address": "Central address of the first node (optional)",
-      "addressHint": "Optional. The address other nodes use to reach this central node. Defaults to the node's address; it must be the node's address or one of its cluster link addresses.",
-      "start": "Install",
-      "stages": "Setup steps",
-      "moreCentrals": "More central nodes",
-      "addCentral": "{{node}}: {{state}}",
-      "addState": {
-        "done": "central",
-        "waiting": "waiting",
-        "later": "after the first node",
-        "pending": "queued",
-        "running": "joining",
-        "succeeded": "central",
-        "failed": "failed"
-      },
-      "failed": "The setup failed: {{error}}",
-      "addFailed": "Adding {{node}} failed: {{error}}",
-      "next": "Next",
-      "chassisHint": "Every node that runs VMs on SDN networks needs the connector program (chassis). Central nodes already have it. Nodes that join later do not get it by themselves.",
-      "finish": "Finish",
-      "installed": "The first central is installed."
-    },
     "retry": "Retry",
     "retryOn": "Retry the setup on {{node}}",
     "phase": "State",

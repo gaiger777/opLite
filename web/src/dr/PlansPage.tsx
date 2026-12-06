@@ -44,7 +44,13 @@ export function PlansPage() {
   const nodes = useList("node");
   const old = oldNodes(nodes.data);
   const write = perms.can("write", "recovery-plan") && nodes.data !== undefined && old.length === 0;
-  useCreateParam(() => void navigate("/dr-plans/-new"), write);
+  // `?create=1`(+ `from`·`panel`·`draft`)은 새 계획 작성기 화면으로 넘긴다
+  useCreateParam((p) => {
+    const q = new URLSearchParams(
+      Object.entries(p).filter((e): e is [string, string] => e[1] !== undefined),
+    );
+    void navigate(`/dr-plans/-new${q.size > 0 ? `?${q}` : ""}`);
+  }, write);
   const items = plans.data ?? [];
   const state = useTableState("dr-plans");
 
@@ -132,6 +138,9 @@ export function PlansPage() {
         <RowActions
           name={p.name}
           primary={{ id: "open", label: t("table.open"), onSelect: () => void navigate(href(p)) }}
+          similar={
+            write ? () => void navigate(`/dr-plans/-new?from=${encodeURIComponent(p.name)}`) : null
+          }
         />
       ),
     },

@@ -45,6 +45,10 @@ const COMPOSERS = [
   "/src/backups/create/JobCreate.tsx",
   "/src/ha-groups/create/GroupCreate.tsx",
   "/src/ha-checks/create/CheckCreate.tsx",
+  // DR 계획(화면)·Ceph 구성(화면)·SDN 설정(서랍) — CX-11
+  "/src/dr/create/PlanCreate.tsx",
+  "/src/ceph/create/CephSetup.tsx",
+  "/src/sdn/create/SdnSetup.tsx",
   // 템플릿 배포·이미지 받기(CX-9 — 85-8 서랍에서)
   "/src/templates/create/DeployCreate.tsx",
   "/src/images/create/DownloadCreate.tsx",
@@ -82,10 +86,6 @@ it("uses the side sheet (not a dialog) for the forms moved in plans 85-6 and 85-
   ]) {
     expect(source(file), file).toMatch(/as="sheet"/);
   }
-  // DR 새 계획은 단계 화면(위 단계 줄 + 오른쪽 요약 + 아래 뒤로·다음)
-  const plan = source("/src/dr/PlanPage.tsx");
-  expect(plan).toMatch(/<WizardSteps\b/);
-  expect(plan).toMatch(/<WizardActions\b/);
 });
 
 it("keeps dialogs to four fields at most", () => {

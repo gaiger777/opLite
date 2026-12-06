@@ -7,6 +7,7 @@ import { listKey } from "@/api/live";
 import type { Node, Principal } from "@/api/types";
 import { SdnPage } from "@/sdn/SdnPage";
 import { expectNoAxeViolations } from "@/test/axe";
+import { fillIn, openPanel } from "@/test/composer";
 import { resetTasks } from "@/tasks/tasks";
 import { NODE, readyChassis, sdnNode, sdnTask, sdnView } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -47,7 +48,7 @@ function cluster(nodes: Node[], voters: string[]) {
   );
 }
 
-it("tells viewers that SDN is not set up and offers admins the wizard", async () => {
+it("tells viewers that SDN is not set up and offers admins the setup", async () => {
   mockLists({ node: [sdnNode(1)] });
   cluster([sdnNode(1)], ["n1"]);
   const { unmount } = renderPage(<SdnPage />, { as: VIEWER });
@@ -120,9 +121,14 @@ it("sets up the centrals one at a time and installs the chassis", async () => {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Start the SDN setup" }));
   // 투표 멤버 셋을 미리 고르고, 막힌 노드는 까닭과 함께 고를 수 없다(위트니스는 없음).
-  const pick = await screen.findByRole("group", { name: "Central nodes" });
-  await waitFor(() => expect(within(pick).getByLabelText("node-b")).toBeChecked());
+  await screen.findByRole("button", { name: /^Central nodes: node-a, node-b, node-c/ });
+  expect(
+    screen.getByRole("button", { name: /^Connected nodes \(chassis\): All other nodes/ }),
+  ).toBeInTheDocument();
+  const dialog = await openPanel(user, "Central nodes");
+  const pick = within(dialog).getByRole("group", { name: "Central nodes" });
   expect(within(pick).getByLabelText("node-a")).toBeChecked();
+  expect(within(pick).getByLabelText("node-b")).toBeChecked();
   expect(within(pick).getByLabelText("node-c")).toBeChecked();
   expect(within(pick).getByLabelText("node-d")).toBeDisabled();
   expect(within(pick).getByText("offline")).toBeInTheDocument();
@@ -131,25 +137,30 @@ it("sets up the centrals one at a time and installs the chassis", async () => {
   await user.click(within(pick).getByLabelText("node-c"));
   // 둘이면 짝수 경고
   expect(
-    screen.getByText("2 central nodes tolerate no more failures than one fewer. Use 3 or 5."),
+    within(dialog).getByText(
+      "2 central nodes tolerate no more failures than one fewer. Use 3 or 5.",
+    ),
   ).toBeInTheDocument();
   await user.click(within(pick).getByLabelText("node-c"));
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await expectNoAxeViolations(document.body, { disable: ["region"] });
   await user.click(screen.getByRole("button", { name: "Install" }));
+  // 지금과 같은 차례: 첫 세우기 → 중앙 하나씩 → chassis 모두
   await waitFor(() =>
     expect(posts).toEqual([
       ["init", { node: "n1" }],
       ["add", { node: "n2" }],
       ["add", { node: "n3" }],
+      ["chassis", { all: true }],
     ]),
   );
-  const next = screen.getByRole("button", { name: "Next" });
-  await waitFor(() => expect(next).toBeEnabled());
+  expect(await screen.findByText(/skipped offline nodes: node-d/)).toBeInTheDocument();
   // 셋으로 가는 길의 "2개" 경고는 보이지 않는다(리뷰 1 #8 — 곧 셋이 된다).
   expect(screen.queryByText(/will have 2 central nodes/)).not.toBeInTheDocument();
-  await user.click(next);
-  await user.click(await screen.findByRole("button", { name: "Install on all nodes" }));
-  expect(await screen.findByText(/skipped offline nodes: node-d/)).toBeInTheDocument();
-  expect(posts.at(-1)).toEqual(["chassis", { all: true }]);
+  const finish = screen.getByRole("button", { name: "Finish" });
+  await waitFor(() => expect(finish).toBeEnabled());
+  await user.click(finish);
+  expect(await screen.findByRole("button", { name: "Install on all nodes" })).toBeInTheDocument();
 });
 
 it("shows why the setup failed and retries on the same node", async () => {
@@ -175,10 +186,10 @@ it("shows why the setup failed and retries on the same node", async () => {
   renderPage(<SdnPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Start the SDN setup" }));
-  await user.type(
-    await screen.findByLabelText("Central address of the first node (optional)"),
-    "10.0.0.1",
-  );
+  await screen.findByRole("button", { name: /^Central nodes: node-a/ });
+  const address = await openPanel(user, "First node's address");
+  await fillIn(user, "Central address of the first node (optional)", "10.0.0.1", address);
+  await user.click(within(address).getByRole("button", { name: "Apply" }));
   await user.click(screen.getByRole("button", { name: "Install" }));
   expect(
     await screen.findByText("The setup failed: apt-get install ovn-central failed"),
@@ -191,6 +202,84 @@ it("shows why the setup failed and retries on the same node", async () => {
     expect(posts).toEqual([
       { node: "n1", address: "10.0.0.1" },
       { node: "n1", address: "10.0.0.1" },
+    ]),
+  );
+});
+
+it("retries a failed central without repeating the done steps and connects only the chosen nodes", async () => {
+  const a = sdnNode(1);
+  const b = sdnNode(2);
+  const c = sdnNode(3);
+  const d = sdnNode(4);
+  const nodes = [a, b, c, d];
+  cluster(nodes, ["n1", "n2", "n3"]);
+  const centrals: Node[] = [];
+  const posts: unknown[] = [];
+  let tries = 0;
+  server.use(
+    http.get(apiUrl("/sdn"), () =>
+      HttpResponse.json(
+        centrals.length === 0 ? { centrals: [], chassis: [], tasks: [] } : sdnView(centrals, nodes),
+      ),
+    ),
+    http.post(apiUrl("/sdn"), async ({ request }) => {
+      posts.push(["init", await request.json()]);
+      centrals.push(a);
+      return HttpResponse.json(sdnTask("t-init", "sdn-init", "n1"), { status: 202 });
+    }),
+    http.post(apiUrl("/sdn/centrals"), async ({ request }) => {
+      const body = (await request.json()) as { node: string };
+      posts.push(["add", body]);
+      // node-b는 처음 한 번 실패한다.
+      if (body.node === "n2" && tries++ === 0) {
+        return HttpResponse.json(sdnTask("t-add-n2-failed", "sdn-central-add", "n2"), {
+          status: 202,
+        });
+      }
+      centrals.push(nodes.find((n) => n.id === body.node)!);
+      return HttpResponse.json(sdnTask(`t-add-${body.node}`, "sdn-central-add", body.node), {
+        status: 202,
+      });
+    }),
+    http.post(apiUrl("/sdn/chassis"), async ({ request }) => {
+      posts.push(["chassis", await request.json()]);
+      return HttpResponse.json([], { status: 202 });
+    }),
+  );
+  mockLists({
+    node: [...nodes, sdnNode(5)],
+    task: [
+      sdnTask("t-init", "sdn-init", "n1", { state: "succeeded" }),
+      sdnTask("t-add-n2-failed", "sdn-central-add", "n2", { state: "failed", error: "raft" }),
+      sdnTask("t-add-n2", "sdn-central-add", "n2", { state: "succeeded" }),
+      sdnTask("t-add-n3", "sdn-central-add", "n3", { state: "succeeded" }),
+    ],
+  });
+  renderPage(<SdnPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Start the SDN setup" }));
+  await screen.findByRole("button", { name: /^Central nodes: node-a, node-b, node-c/ });
+  // node-e는 빼고 node-d만 연결한다.
+  const chassis = await openPanel(user, "Connected nodes");
+  await user.click(within(chassis).getByLabelText("node-e"));
+  await user.click(within(chassis).getByRole("button", { name: "Close" }));
+  expect(
+    screen.getByRole("button", { name: /^Connected nodes \(chassis\): node-d/ }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Install" }));
+  expect(await screen.findByText("Adding node-b failed: raft")).toBeInTheDocument();
+  expect(posts).toEqual([
+    ["init", { node: "n1" }],
+    ["add", { node: "n2" }],
+  ]);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(posts).toEqual([
+      ["init", { node: "n1" }],
+      ["add", { node: "n2" }],
+      ["add", { node: "n2" }],
+      ["add", { node: "n3" }],
+      ["chassis", { nodes: ["n4"] }],
     ]),
   );
 });
@@ -232,8 +321,7 @@ it("shows the server's even-count warning when the chosen centrals end even", as
   renderPage(<SdnPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Start the SDN setup" }));
-  const pick = await screen.findByRole("group", { name: "Central nodes" });
-  await waitFor(() => expect(within(pick).getByLabelText("node-b")).toBeChecked());
+  await screen.findByRole("button", { name: /^Central nodes: node-a, node-b/ });
   await user.click(screen.getByRole("button", { name: "Install" }));
   expect(await screen.findByText(/will have 2 central nodes/)).toBeInTheDocument();
 });
@@ -477,11 +565,10 @@ it("hands a wizard whose first node died over to the move", async () => {
   const { queryClient } = renderPage(<SdnPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Start the SDN setup" }));
-  const pick = await screen.findByRole("group", { name: "Central nodes" });
-  await waitFor(() => expect(within(pick).getByLabelText("node-a")).toBeChecked());
+  await screen.findByRole("button", { name: /^Central nodes: node-a/ });
   await user.click(screen.getByRole("button", { name: "Install" }));
   expect(await screen.findByText(/The setup failed: lost/)).toBeInTheDocument();
-  // 단계가 바뀌면 초점이 새 단계로 간다(리뷰 2 웹 M-3).
+  // 서랍이 닫히면 초점이 진행 카드로 간다(리뷰 2 웹 M-3).
   expect(screen.getByLabelText("Installation")).toHaveFocus();
   nodes = [sdnNode(1, undefined, { online: false }), b];
   mockLists({

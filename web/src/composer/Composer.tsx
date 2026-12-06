@@ -53,6 +53,9 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   listHref,
   edit = false,
   size = "xl",
+  panel,
+  onChange,
+  action,
   draft,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
@@ -66,6 +69,12 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   edit?: boolean;
   /** 서랍 그릇의 크기(그림이 넓으면 `full` — 설계 §4.2) */
   size?: "xl" | "full";
+  /** 처음 연 채로 둘 패널(`?panel=` — 설계 §4.7) */
+  panel?: string;
+  /** 값이 바뀔 때(화면 그릇의 초안 저장·떠날 때 묻기) */
+  onChange?(v: V): void;
+  /** 만들기 단추 글(설정을 차례로 실행하는 흐름 — Ceph·SDN): 주면 "만든 뒤" 고르기가 없다 */
+  action?: string;
   /** 넘겨받은 초안 id(`?create=1&draft=`) — 도우미 초안이면(`spec.fromRequest`가 있는 흐름) 작성기가 받아 채운다 */
   draft?: string;
 }) {
@@ -94,7 +103,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const drafts = useClusterFeature(AI_CREATE_DRAFT);
   const canAssist =
     !edit && assistant && !!spec.fromRequest && drafts !== "no" && drafts !== undefined;
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<string | null>(panel ?? null);
   const [flashing, setFlashing] = useState<string | null>(null);
   const [said, announce] = useAnnounce();
   const [attempted, setAttempted] = useState(false);
@@ -111,6 +120,11 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [body, setBody] = useState<HTMLElement | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  const changed = useRef(onChange);
+  useEffect(() => {
+    changed.current = onChange;
+  });
+  useEffect(() => changed.current?.(v), [v]);
 
   useEffect(() => {
     if (flashing === null) {
@@ -375,9 +389,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       blocked={blocked && text(blocked)}
       onBlocked={() => blocked && goTo(blocked)}
       onCreate={tryCreate}
-      label={edit ? t("common.save") : undefined}
+      label={edit ? t("common.save") : action}
       extra={
-        !edit && (
+        !edit &&
+        !action && (
           <label className="flex items-center gap-2 text-sm">
             {t("composer.create.after")}
             <NativeSelect

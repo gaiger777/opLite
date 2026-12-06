@@ -8,7 +8,6 @@
       "description": "Recovery plans bring the VMs of a remote (production) cluster back up on this cluster, group by group.",
       "new": "New plan",
       "newTitle": "New recovery plan",
-      "newDescription": "Pick the production cluster, the boot groups and how networks and IPs change on this cluster.",
       "empty": "No recovery plans",
       "emptyHint": "Replicate backups of a remote cluster here, then make a plan, test it, and fail over when disaster strikes."
     },
@@ -415,21 +414,24 @@
       "delay": "Extra seconds to wait after this group is ready before starting the next. Usually 0.",
       "reprotectRemote": "The remote cluster that receives backup copies of the recovered VMs, so you can move back when the production site returns."
     },
-    "wizard": {
-      "steps": "Steps",
-      "step": {
-        "basics": "Basics",
-        "groups": "VMs and order",
-        "maps": "Network mapping",
-        "confirm": "Confirm"
-      },
-      "next": "Next: {{step}}",
-      "back": "Back",
-      "summary": "New plan",
-      "maps": "Name mappings",
-      "groupsCount": "Groups: {{groups}} · VMs: {{vms}}",
-      "confirmHint": "VMs start in this order. Go back to change it.",
-      "stepOf": "Step {{n}} of {{total}}: {{name}}"
+    "create": {
+      "nameWhy": "From the source cluster",
+      "nameTaken": "Another plan has this name.",
+      "noRemotes": "No remote cluster is registered yet. Add the production cluster as a remote: make an API token there and paste it here.",
+      "folderSame": "The backed up VM's folder",
+      "sourceBackupPoolNone": "None (only for planned migrations)",
+      "recovery": "RPO and failures",
+      "rpoChoices": "RPO target",
+      "rpoHours": "{{h}} h",
+      "rpoOff": "RPO off",
+      "order": "Boot order",
+      "orderHint": "Groups start from the top. Drag a group or use the arrows.",
+      "vms_one": "{{count}} VM",
+      "vms_other": "{{count}} VMs",
+      "addGroupHint": "Groups start one after another, in order.",
+      "old": "Some nodes do not support DR plans yet ({{nodes}}).",
+      "sentence_one": "Recover {{count}} VM of {{source}} into pool {{pool}} (groups: {{groups}})",
+      "sentence_other": "Recover {{count}} VMs of {{source}} into pool {{pool}} (groups: {{groups}})"
     }
   }
 }
