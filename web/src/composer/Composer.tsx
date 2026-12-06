@@ -52,6 +52,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   size = "xl",
   panel,
   onChange,
+  action,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -68,6 +69,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   panel?: string;
   /** 값이 바뀔 때(화면 그릇의 초안 저장·떠날 때 묻기) */
   onChange?(v: V): void;
+  /** 만들기 단추 글(설정을 차례로 실행하는 흐름 — Ceph·SDN): 주면 "만든 뒤" 고르기가 없다 */
+  action?: string;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -349,9 +352,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       blocked={blocked && text(blocked)}
       onBlocked={() => blocked && goTo(blocked)}
       onCreate={tryCreate}
-      label={edit ? t("common.save") : undefined}
+      label={edit ? t("common.save") : action}
       extra={
-        !edit && (
+        !edit &&
+        !action && (
           <label className="flex items-center gap-2 text-sm">
             {t("composer.create.after")}
             <NativeSelect

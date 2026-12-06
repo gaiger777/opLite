@@ -627,3 +627,12 @@ describe("address and changes", () => {
     await waitFor(() => expect(seen.at(-1)).toMatchObject({ size: "64" }));
   });
 });
+
+describe("action", () => {
+  it("names the create button after the action and drops the after-create choice", async () => {
+    const s = spec();
+    renderPage(<Composer spec={s.spec} ctx={ctx} action="Set up" />, { path: "/pools/-new" });
+    expect(await screen.findByRole("button", { name: "Set up" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /After creating/ })).toBeNull();
+  });
+});
