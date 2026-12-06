@@ -3,7 +3,7 @@
 // 서랍 몸에 붙음). 만들기는 늘 눌리고 막는 문제가 있으면 첫 문제 패널을 열어 그 칸으로 간다. ⌘/Ctrl+Enter 만들기, ⌘/Ctrl+Z
 // 되돌리기, 바뀜은 알림 줄에.
 import { Undo2 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -17,7 +17,7 @@ import { CodeSheet, type CodeTab } from "@/composer/CodeSheet";
 import { CreateBar, useCreateKey } from "@/composer/CreateBar";
 import { type History, record, undo, useUndoKey } from "@/composer/history";
 import { ListViewToggle, useListView } from "@/composer/ListView";
-import { Panel, panelState, ValueButton } from "@/composer/Panel";
+import { AddTile, Panel, panelState, ValueButton } from "@/composer/Panel";
 import { Picker, PickerContainer } from "@/composer/Picker";
 import { blocking, focusProblem, type Problem } from "@/composer/problems";
 import { Rail } from "@/composer/Rail";
@@ -152,8 +152,16 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       if (controller.signal.aborted) {
         return;
       }
-      announce(t("composer.create.created", { name: made.name }));
-      if (after === "another") {
+      announce(
+        t(spec.edit ? "composer.create.saved" : "composer.create.created", { name: made.name }),
+      );
+      if (spec.edit) {
+        if (onClose) {
+          onClose();
+        } else if (listHref) {
+          void navigate(listHref);
+        }
+      } else if (after === "another") {
         setHist({ past: [], present: spec.initial(ctx) });
         setAttempted(false);
       } else if (after === "open" && made.href) {
@@ -219,54 +227,67 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
         const shown = panelOf(p);
         const summary = p.summary(v, ctx);
         const next = nextEmpty(p.id);
+        const picker = (trigger: ReactElement) => (
+          <Picker
+            open={selected === p.id}
+            onOpenChange={(o) => {
+              setFocusField(null);
+              // 다른 창이 열리며 이 창이 닫히면 그 창을 둔다
+              select((now) => (o ? p.id : now === p.id ? null : now));
+            }}
+            returnFocus={selected === null || selected === p.id}
+            title={p.title}
+            wide={p.wide}
+            focus={selected === p.id ? (focusField ?? undefined) : undefined}
+            trigger={trigger}
+          >
+            {p.picker(props(p))}
+            {next && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="self-end"
+                onClick={() => select(next)}
+              >
+                {t("composer.pick.next")}
+              </Button>
+            )}
+          </Picker>
+        );
         return {
           id: p.id,
           at: p.at,
-          node: (
+          node: p.add ? (
+            picker(
+              <AddTile
+                id={buttonId(p.id)}
+                data-panel-button=""
+                label={p.title}
+                hint={summary || undefined}
+                disabled={busy || !ctx.ready}
+              />,
+            )
+          ) : (
             <Panel {...shown} level={2} open={selected === p.id}>
-              <Picker
-                open={selected === p.id}
-                onOpenChange={(o) => {
-                  setFocusField(null);
-                  // 다른 창이 열리며 이 창이 닫히면 그 창을 둔다
-                  select((now) => (o ? p.id : now === p.id ? null : now));
-                }}
-                returnFocus={selected === null || selected === p.id}
-                title={p.title}
-                wide={p.wide}
-                focus={selected === p.id ? (focusField ?? undefined) : undefined}
-                trigger={
-                  <ValueButton
-                    id={buttonId(p.id)}
-                    data-panel-button=""
-                    label={`${p.title}: ${summary || t("composer.panel.choose")}`}
-                    empty={summary === ""}
-                    disabled={busy || !ctx.ready}
+              {picker(
+                <ValueButton
+                  id={buttonId(p.id)}
+                  data-panel-button=""
+                  label={`${p.title}: ${summary || t("composer.panel.choose")}`}
+                  empty={summary === ""}
+                  disabled={busy || !ctx.ready}
+                >
+                  <span
+                    className={cn(
+                      "truncate text-sm",
+                      summary ? "font-medium" : "text-muted-foreground",
+                    )}
                   >
-                    <span
-                      className={cn(
-                        "truncate text-sm",
-                        summary ? "font-medium" : "text-muted-foreground",
-                      )}
-                    >
-                      {summary || t("composer.panel.choose")}
-                    </span>
-                  </ValueButton>
-                }
-              >
-                {p.picker(props(p))}
-                {next && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="self-end"
-                    onClick={() => select(next)}
-                  >
-                    {t("composer.pick.next")}
-                  </Button>
-                )}
-              </Picker>
+                    {summary || t("composer.panel.choose")}
+                  </span>
+                </ValueButton>,
+              )}
             </Panel>
           ),
         };
@@ -295,20 +316,26 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       blocked={blocked && text(blocked)}
       onBlocked={() => blocked && goTo(blocked)}
       onCreate={tryCreate}
+      label={spec.edit ? t("common.save") : undefined}
+      busyLabel={spec.edit ? t("composer.create.saving") : undefined}
       extra={
-        <label className="flex items-center gap-2 text-sm">
-          {t("composer.create.after")}
-          <NativeSelect
-            size="sm"
-            value={after}
-            disabled={busy}
-            onChange={(e) => setAfter(e.target.value as After)}
-          >
-            <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
-            <NativeSelectOption value="another">{t("composer.create.another")}</NativeSelectOption>
-            <NativeSelectOption value="list">{t("composer.create.list")}</NativeSelectOption>
-          </NativeSelect>
-        </label>
+        !spec.edit && (
+          <label className="flex items-center gap-2 text-sm">
+            {t("composer.create.after")}
+            <NativeSelect
+              size="sm"
+              value={after}
+              disabled={busy}
+              onChange={(e) => setAfter(e.target.value as After)}
+            >
+              <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
+              <NativeSelectOption value="another">
+                {t("composer.create.another")}
+              </NativeSelectOption>
+              <NativeSelectOption value="list">{t("composer.create.list")}</NativeSelectOption>
+            </NativeSelect>
+          </label>
+        )
       }
     />
   );
@@ -319,6 +346,28 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
     <div className="flex flex-wrap items-center gap-2">
       {heading}
       <div className={cn("ml-auto flex flex-wrap items-center gap-2", as === "sheet" && "pr-8")}>
+        {spec.presets && spec.presets.length > 0 && (
+          <NativeSelect
+            size="sm"
+            aria-label={t("composer.head.preset")}
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const preset = spec.presets?.find((x) => x.id === e.target.value);
+              if (preset) {
+                setHist((h) => record(h, preset.apply(h.present, ctx)));
+                announce(t("composer.head.presetApplied", { name: preset.label }));
+              }
+            }}
+          >
+            <NativeSelectOption value="">{t("composer.head.presetPick")}</NativeSelectOption>
+            {spec.presets.map((x) => (
+              <NativeSelectOption key={x.id} value={x.id}>
+                {x.label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
         <ListViewToggle list={list} onToggle={toggleList} />
         <Button type="button" variant="outline" size="sm" onClick={() => setCode(true)}>
           {t("composer.head.code")}

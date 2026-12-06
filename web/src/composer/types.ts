@@ -48,6 +48,8 @@ export interface PanelSpec<V, W> {
   at: GridAt;
   /** 창을 넓게(카드·여럿 고르기) */
   wide?: boolean;
+  /** 더하기 칸(묶음 끝의 "＋" — 서브넷·듣개): 패널 틀·상태 칩 없이 점선 타일, 제목이 단추 글·요약이 한 줄 안내 */
+  add?: boolean;
   picker(p: PickerProps<V, W>): ReactNode;
 }
 
@@ -72,6 +74,13 @@ export interface ServerCheckSpec<V, W, B, R> {
   supported?(ctx: CreateCtx<W>): boolean;
 }
 
+/** 내장 프리셋(설계 §7): 값만 채운다 — 머리 "프리셋"에서 고르면 지금 값 위에 덮고(되돌리기 됨) 만들지는 않는다. */
+export interface Preset<V, W> {
+  id: string;
+  label: string;
+  apply(v: V, ctx: CreateCtx<W>): V;
+}
+
 export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   id: string;
   title(v: V): string;
@@ -92,4 +101,7 @@ export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   mask?(req: Req): Req;
   /** CLI가 있는 흐름만 */
   cli?(req: Req): string;
+  presets?: Preset<V, W>[];
+  /** 고치기(설계 §4.8): 단추가 "저장", "만든 뒤" 고르기 없이 저장하면 닫는다(서랍)·목록으로(화면) */
+  edit?: boolean;
 }

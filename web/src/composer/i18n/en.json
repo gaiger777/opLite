@@ -126,13 +126,18 @@
       "open": "Open it",
       "another": "Create another",
       "list": "Back to the list",
-      "created": "Created {{name}}."
+      "created": "Created {{name}}.",
+      "saving": "Saving…",
+      "saved": "Saved {{name}}."
     },
     "head": {
       "listView": "View as a list",
       "code": "View the request",
       "undo": "Undo",
-      "undone": "Undone."
+      "undone": "Undone.",
+      "preset": "Preset",
+      "presetPick": "Start from a preset…",
+      "presetApplied": "Filled in from the preset {{name}}."
     },
     "rail": {
       "label": "Summary",

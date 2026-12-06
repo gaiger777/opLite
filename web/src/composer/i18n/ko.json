@@ -126,13 +126,18 @@
       "open": "열기",
       "another": "하나 더",
       "list": "목록으로",
-      "created": "{{name}}을(를) 만들었습니다."
+      "created": "{{name}}을(를) 만들었습니다.",
+      "saving": "저장하는 중…",
+      "saved": "{{name}}을(를) 저장했습니다."
     },
     "head": {
       "listView": "목록으로 보기",
       "code": "요청 보기",
       "undo": "되돌리기",
-      "undone": "되돌렸습니다."
+      "undone": "되돌렸습니다.",
+      "preset": "프리셋",
+      "presetPick": "프리셋에서 시작…",
+      "presetApplied": "프리셋 {{name}}으로 채웠습니다."
     },
     "rail": {
       "label": "요약",

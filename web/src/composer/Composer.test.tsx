@@ -481,3 +481,67 @@ describe("accessibility", () => {
     await expectNoAxeViolations(document.body, { disable: ["region"] });
   });
 });
+
+describe("presets, editing and add tiles", () => {
+  it("fills values from a head preset (undoable) and never creates by itself", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.presets = [
+      { id: "nfs", label: "NFS share", apply: (v) => ({ ...v, kind: "nfs", name: "share" }) },
+    ];
+    open("page", s);
+    await screen.findByText("New pool");
+    await u.selectOptions(screen.getByRole("combobox", { name: "Preset" }), "nfs");
+    expect(screen.getByRole("button", { name: "Kind: NFS" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Name: share" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Filled in from the preset NFS share.");
+    // 고르기 칸은 다시 비어 같은 프리셋을 또 고를 수 있다
+    expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("");
+    expect(s.submit).not.toHaveBeenCalled();
+    await u.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("button", { name: "Name: Choose…" })).toBeInTheDocument();
+  });
+
+  it("saves in edit mode and closes without the after-create choice", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.edit = true;
+    s.spec.initial = () => ({ kind: "nfs", name: "old", nodes: [], size: "32" });
+    const onClose = vi.fn();
+    renderPage(<Composer spec={s.spec} ctx={ctx} as="sheet" onClose={onClose} />);
+    await screen.findByRole("dialog", { name: "New pool" });
+    expect(screen.queryByRole("combobox", { name: "After creating" })).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(s.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws an add panel as a dashed tile that opens its picker", async () => {
+    const u = user();
+    const s = spec();
+    s.spec.panels = [
+      ...s.spec.panels,
+      {
+        id: "more",
+        title: "Add a size",
+        add: true,
+        at: { col: 2, row: 3 },
+        summary: () => "Up to 4",
+        picker: ({ close }) => (
+          <button type="button" onClick={close}>
+            Done
+          </button>
+        ),
+      },
+    ];
+    open("page", s);
+    await screen.findByText("New pool");
+    const tile = screen.getByRole("button", { name: /^Add a size/ });
+    expect(tile).toHaveClass("cx-add");
+    expect(tile).toHaveTextContent("Up to 4");
+    await u.click(tile);
+    const dialog = await screen.findByRole("dialog", { name: "Add a size" });
+    await u.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
