@@ -503,16 +503,95 @@ pub fn pool_identity(backend: &PoolBackend, input: PoolIdentityInput<'_>) -> Opt
 
 /// 이 백엔드의 `format` 볼륨이 스냅샷을 담을 수 있는지. 파일 풀(dir, nfs)은 qcow2 내부 스냅샷,
 /// LVM-thin 풀은 raw 볼륨의 thin 스냅샷, ZFS 풀은 raw zvol의 ZFS 스냅샷, RBD 풀은 raw 이미지의 RBD
-/// 스냅샷이다. 공유 LVM 풀은 스냅샷을 담지 못한다.
+/// 스냅샷이다. 공유 LVM 풀은 LV 위 qcow2의 내부 스냅샷(계획 91 §7.2 — 파일 풀과 같은 방식)이고 raw LV는 담지 못한다.
 pub fn pool_kind_supports_snapshots(backend: &PoolBackend, format: ImageFormat) -> bool {
     match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => format == ImageFormat::Qcow2,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::LvmShared { .. } => {
+            format == ImageFormat::Qcow2
+        }
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => {
             format == ImageFormat::Raw
         }
-        PoolBackend::LvmShared { .. } => false,
     }
 }
+
+/// 공유 LVM qcow2 볼륨의 클러스터 크기(계획 91 §6.1 `cluster_size=128k,extended_l2=on`)
+pub const SHARED_QCOW2_CLUSTER: u64 = 128 << 10;
+
+/// 공유 LVM qcow2 볼륨 LV의 여유 최소(64 MiB, 계획 91 §6.1·§7.3)
+pub const SHARED_QCOW2_SLACK_MIN: u64 = 64 << 20;
+
+/// 공유 LVM LV 크기의 단위(1 MiB)
+pub const SHARED_LV_UNIT: u64 = 1 << 20;
+
+/// 가상 크기 `virtual_bytes`인 공유 LVM qcow2 볼륨(128 KiB 클러스터·extended L2·16비트 refcount)의 모든 클러스터를 쓴
+/// 크기 — `qemu-img measure`의 `fully-allocated`와 같은 셈(QEMU `qcow2_calc_prealloc_size`: 머리 1 클러스터 + L2 표 +
+/// L1 표 + refcount 표·블록 + 데이터). API가 qemu-img 없이 스냅샷 예약을 셈한다(계획 91 §7.3).
+pub fn qcow2_fully_allocated(virtual_bytes: u64) -> u64 {
+    const L2E: u64 = 16; // extended L2 항목
+    const L1E: u64 = 8;
+    const REFTABLE_E: u64 = 8;
+    const REFCOUNT_BITS: u64 = 16;
+    let c = SHARED_QCOW2_CLUSTER;
+    let data = virtual_bytes.div_ceil(c) * c;
+    let mut meta = c; // 머리
+    let nl2e = (data / c).div_ceil(c / L2E) * (c / L2E);
+    meta += nl2e * L2E;
+    let nl1e = (nl2e * L2E / c).div_ceil(c / L1E) * (c / L1E);
+    meta += nl1e * L1E;
+    // refcount 표·블록(QEMU `qcow2_refcount_metadata_size`, 넉넉히 늘리기 없음)
+    let clusters = (meta + data) / c;
+    let (per_block, per_table) = (c * 8 / REFCOUNT_BITS, c / REFTABLE_E);
+    let (mut table, mut blocks, mut n) = (0u64, 0u64, 0u64);
+    loop {
+        let last = n;
+        blocks = (clusters + table + blocks).div_ceil(per_block);
+        table = blocks.div_ceil(per_table);
+        n = clusters + blocks + table;
+        if n == last {
+            break;
+        }
+    }
+    meta + (blocks + table) * c + data
+}
+
+/// 스냅샷 예약 셈의 입력(계획 91 §7.3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SnapshotReserve {
+    /// 지금 가상 크기의 모든 클러스터를 쓴 크기([`qcow2_fully_allocated`] — M)
+    pub fully_allocated: u64,
+    /// 만들고 난 뒤 이 볼륨의 내부 스냅샷 수(VM 스냅샷 + 볼륨 스냅샷 + 끝나지 않은 백업 임시 스냅샷 — n)
+    pub snapshots_after: u32,
+    /// 이 볼륨에 든 메모리 상태의 합(메모리 스냅샷의 `vmstate`는 VM의 첫 디스크에만 든다 — V)
+    pub vmstate_bytes: u64,
+}
+
+/// 내부 스냅샷을 담는 공유 LVM qcow2 볼륨의 LV가 가져야 할 크기(계획 91 §7.3, 순수): `M × (1 + n) + V`에 여유
+/// max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다. 스냅샷 뒤 게스트가 모든 블록을 다시 써도(스냅샷마다 디스크 한 벌) LV가 모자라지
+/// 않게 하는 최악 몫이다. 스냅샷이 없으면 만들 때의 LV 크기와 같다. LV는 이만큼 늘리기만 하고 줄이지 않는다.
+pub fn snapshot_reserve(r: SnapshotReserve) -> u64 {
+    let base = r
+        .fully_allocated
+        .saturating_mul(1 + u64::from(r.snapshots_after))
+        .saturating_add(r.vmstate_bytes);
+    let slack = SHARED_QCOW2_SLACK_MIN.max(base.div_ceil(200));
+    base.saturating_add(slack).div_ceil(SHARED_LV_UNIT) * SHARED_LV_UNIT
+}
+
+/// 켜진 VM의 디스크 LV를 스냅샷 전에 늘리는 길(계획 91 §7.3 — 91-2 첫 일 탐침 `running_qemu_writes_past_the_old_end_after_lvextend`가
+/// 정한다). 탐침 결과에 따라 [`RUNNING_SNAPSHOT_RESERVE`] 한 줄만 바꾼다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunningReserve {
+    /// `lvextend`만 한다: 도는 QEMU가 처음 연 길이를 넘어 늘린 곳에 쓴다(oVirt가 기대는 동작).
+    Extend,
+    /// `lvextend` 뒤 그 VM의 QEMU에게 장치 크기를 다시 읽게 한다(파일 노드 다시 읽기 — 탐침이 Extend를 거절하면).
+    ExtendAndRefresh,
+    /// 켜진 VM은 늘리지 않는다: 예약이 이미 있어야 찍고, 없으면 "VM을 끄고 찍으라"로 실패한다(마지막 대안).
+    OnlyIfReserved,
+}
+
+/// 지금 쓰는 켜진 VM 예약 길. **91-2 탐침이 아직 돌지 않았다** — 결과가 오면 여기만 고친다.
+pub const RUNNING_SNAPSHOT_RESERVE: RunningReserve = RunningReserve::Extend;
 
 /// 이 백엔드의 볼륨이 담을 수 있는 형식(계획 91 §6.2 — "이 풀은 어떤 형식을 담나"의 한 곳). 첫 값이 형식을 적지 않았을
 /// 때의 기본이다([`default_pool_format`]). 파일 풀(dir, nfs)은 qcow2·raw, LVM-thin·ZFS·RBD는 raw만, 공유 LVM은
@@ -1791,7 +1870,7 @@ mod tests {
             (&lvm, false, true),
             (&zfs, false, true),
             (&rbd("rbd").backend, false, true),
-            (&lvm_shared("vg0", None).backend, false, false),
+            (&lvm_shared("vg0", None).backend, true, false),
         ] {
             assert_eq!(
                 pool_kind_supports_snapshots(backend, ImageFormat::Qcow2),
@@ -1804,6 +1883,64 @@ mod tests {
                 "{backend:?}"
             );
         }
+    }
+
+    /// 계획 91-3: qemu-img 없이 셈한 fully-allocated가 `qemu-img measure -O qcow2 -o cluster_size=128k,extended_l2=on`
+    /// (QEMU 10)과 같다.
+    #[test]
+    fn qcow2_fully_allocated_matches_qemu_img_measure() {
+        for (size, fully) in [
+            (1u64 << 20, 1_703_936u64),
+            (1 << 30, 1_074_397_184),
+            (10 << 30, 10_739_384_320),
+            (100 << 30, 107_389_386_752),
+            (1 << 40, 1_099_663_147_008),
+            (3_000_000_000, 3_001_024_512),
+        ] {
+            assert_eq!(qcow2_fully_allocated(size), fully, "{size}");
+        }
+    }
+
+    /// 계획 91-3 §7.3: LV = M × (1 + n) + V + 여유 max(64 MiB, 0.5 %), 1 MiB로 올림. 메모리는 첫 디스크에만 오므로
+    /// 부르는 쪽이 그 디스크에만 V를 준다.
+    #[test]
+    fn snapshot_reserve_table() {
+        const MIB: u64 = 1 << 20;
+        let m = qcow2_fully_allocated(10 << 30);
+        let r = |n, v| {
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: m,
+                snapshots_after: n,
+                vmstate_bytes: v,
+            })
+        };
+        let up = |b: u64| b.div_ceil(MIB) * MIB;
+        // 스냅샷 없음 = 만들 때의 LV(여유 64 MiB — 0.5 %인 약 51 MiB보다 큼)
+        assert_eq!(r(0, 0), up(m + 64 * MIB));
+        // 스냅샷 0→3: 디스크 한 벌씩, 여유는 0.5 %
+        for n in 1..=3u32 {
+            let base = m * (1 + u64::from(n));
+            assert_eq!(
+                r(n, 0),
+                up(base + (64 * MIB).max(base.div_ceil(200))),
+                "{n}"
+            );
+        }
+        assert!(r(1, 0) < r(2, 0) && r(2, 0) < r(3, 0));
+        // 메모리 4 GiB(첫 디스크) — 다른 디스크는 V 없이 셈한다.
+        assert_eq!(
+            r(1, 4 << 30),
+            up(2 * m + (4 << 30) + (2 * m + (4 << 30)).div_ceil(200))
+        );
+        assert!(r(1, 4 << 30) > r(1, 0));
+        // 1 MiB 배수, 작은 디스크도 여유 64 MiB
+        let tiny = snapshot_reserve(SnapshotReserve {
+            fully_allocated: qcow2_fully_allocated(1 << 20),
+            snapshots_after: 1,
+            vmstate_bytes: 0,
+        });
+        assert_eq!(tiny % MIB, 0);
+        assert!(tiny >= 2 * qcow2_fully_allocated(1 << 20) + 64 * MIB);
     }
 
     /// 계획 91-2: 풀이 담는 형식과 기본 형식은 한 표다. 공유 LVM만 기능(모든 노드가 앎)에 따라 qcow2를 더한다.

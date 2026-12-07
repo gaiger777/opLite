@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Client, Env, vm_request};
+use common::{Client, Env, set_pool_state, vm_request};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
@@ -458,9 +458,10 @@ async fn lvm_disks_take_disk_snapshots_of_one_method() {
     assert_eq!(body["code"], "snapshot_unsupported");
 }
 
-/// 공유 LVM 디스크는 스냅샷을 담지 못한다. 그런 디스크가 하나라도 있는 VM의 스냅샷은 409다.
+/// 공유 LVM의 raw 디스크(두꺼운 LV)는 스냅샷을 담지 못한다(계획 91 §7.2). 그런 디스크가 하나라도 있는 VM의 스냅샷은
+/// 409이고, qcow2로 복사하라고 알린다.
 #[tokio::test]
-async fn lvm_shared_disks_cannot_be_snapshotted() {
+async fn lvm_shared_raw_disks_cannot_be_snapshotted() {
     let env = env().await;
     let admin = env.admin().await;
     pool(&env, vec![]).await;
@@ -483,14 +484,105 @@ async fn lvm_shared_disks_cannot_be_snapshotted() {
         let (status, body) = admin.post(&format!("/vms/{vm}/snapshots"), request).await;
         assert_eq!(status, StatusCode::CONFLICT, "{vm}: {body}");
         assert_eq!(body["code"], "snapshot_unsupported");
+        let message = body["message"].as_str().unwrap();
+        assert!(
+            message.contains("raw disks in storage pool \"san\" have no snapshots"),
+            "{body}"
+        );
+        assert!(message.contains("--format qcow2"), "{body}");
+    }
+}
+
+/// 계획 91-3 §7.3: 공유 LVM qcow2 디스크는 내부 스냅샷(메모리 포함)을 담는다. 미리 보기(`dry_run`)는 더 잡을 공간
+/// (`reserve_bytes`)을 보이고 아무것도 만들지 않는다. VG의 남은 공간이 모자라면 미리 보기도 만들기도 507
+/// `insufficient_storage`다(예약 스냅샷도 같은 길이라 실패로 적힌다).
+#[tokio::test]
+async fn lvm_shared_qcow2_disks_reserve_snapshot_space_up_front() {
+    use orbivisor_types::node::PoolState;
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    let env = env().await;
+    let admin = env.admin().await;
+    let backend = PoolBackend::LvmShared {
+        vg: "san".into(),
+        iscsi: None,
+    };
+    block_volume(&env, "san", backend, "s0", ImageFormat::Qcow2).await;
+    let web = vm_with_disks(&admin, "web", &["s0"]).await;
+    set_vm_status(&env, web, VmPhase::Running, Some(env.node)).await;
+    let memory = u64::from(
+        env.cluster
+            .get::<VmSpec>(web)
+            .unwrap()
+            .unwrap()
+            .spec
+            .memory_mib,
+    ) << 20;
+    let fully_allocated = qcow2_fully_allocated(MIB);
+    let lv = snapshot_reserve(SnapshotReserve {
+        fully_allocated,
+        snapshots_after: 1,
+        vmstate_bytes: memory,
+    });
+    // 볼륨 상태에 LV 크기가 없으면 만들 때의 크기(스냅샷 없음)로 본다.
+    let grow = lv
+        - snapshot_reserve(SnapshotReserve {
+            fully_allocated,
+            ..Default::default()
+        });
+
+    let tasks = env.cluster.list::<TaskSpec>().unwrap().1.len();
+    let (status, preview) = admin
+        .post("/vms/web/snapshots?dry_run=true", json!({ "name": "a" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview,
+        json!({ "vm": "web", "memory": true, "reserve_bytes": grow, "disks": [
+            { "volume": "s0", "pool": "san", "lv_bytes": lv, "grow_bytes": grow },
+        ] })
+    );
+    assert!(env.cluster.list::<SnapshotSpec>().unwrap().1.is_empty());
+    assert_eq!(env.cluster.list::<TaskSpec>().unwrap().1.len(), tasks);
+
+    // VG에 남은 공간이 모자라다.
+    let short = PoolState {
+        ready: true,
+        total_bytes: 100 << 30,
+        available_bytes: grow - 1,
+        ..Default::default()
+    };
+    set_pool_state(&env.cluster, env.node, "san", short).await;
+    for path in ["/vms/web/snapshots?dry_run=true", "/vms/web/snapshots"] {
+        let (status, body) = admin.post(path, json!({ "name": "a" })).await;
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE, "{path}: {body}");
+        assert_eq!(body["code"], "insufficient_storage");
         assert!(
             body["message"]
                 .as_str()
                 .unwrap()
-                .contains("disks in storage pool \"san\" cannot be snapshotted"),
+                .contains("more in volume group san"),
             "{body}"
         );
     }
+    assert!(env.cluster.list::<SnapshotSpec>().unwrap().1.is_empty());
+
+    // 메모리 없이는 한 벌만 더 든다 — 남은 공간에 든다.
+    let disk_only = snapshot_reserve(SnapshotReserve {
+        fully_allocated,
+        snapshots_after: 1,
+        vmstate_bytes: 0,
+    }) - snapshot_reserve(SnapshotReserve {
+        fully_allocated,
+        ..Default::default()
+    });
+    assert!(disk_only < grow - 1);
+    let (status, body) = admin
+        .post(
+            "/vms/web/snapshots",
+            json!({ "name": "d", "memory": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
 }
 
 #[tokio::test]

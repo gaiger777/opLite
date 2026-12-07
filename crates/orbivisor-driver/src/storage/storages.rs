@@ -383,6 +383,18 @@ impl Storage for Storages {
             .await
     }
 
+    async fn reserve_snapshot(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        bytes: u64,
+    ) -> Result<bool, DriverError> {
+        self.backend(pool)?
+            .reserve_snapshot(pool, id, format, bytes)
+            .await
+    }
+
     async fn resize_volume(
         &self,
         pool: &StoragePool,

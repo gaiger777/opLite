@@ -10934,6 +10934,21 @@ export interface components {
             /** Format: uuid */
             volume: string;
         };
+        /** @description 공유 LVM qcow2 디스크 하나의 예약 */
+        DiskReserve: {
+            /**
+             * Format: int64
+             * @description 지금보다 더 잡을 몫
+             */
+            grow_bytes: number;
+            /**
+             * Format: int64
+             * @description 스냅샷 뒤 LV가 가져야 할 크기
+             */
+            lv_bytes: number;
+            pool: string;
+            volume: string;
+        };
         DiskSpec: {
             /** Format: int32 */
             boot_order?: number | null;
@@ -24726,6 +24741,22 @@ export interface components {
         SmtpTls: "starttls" | "tls" | "none";
         /** @enum {string} */
         SnapshotPhase: "pending" | "ready";
+        /**
+         * @description `POST /vms/{key}/snapshots?dry_run=true`의 답: 검사를 모두 지났고, 찍으면 공유 LVM qcow2 디스크의 LV를 이만큼 늘린다
+         *     (계획 91 §7.3). 남은 공간이 모자라면 미리 보기도 507이다.
+         */
+        SnapshotPreview: {
+            /** @description 공유 LVM qcow2 디스크마다의 예약 */
+            disks: components["schemas"]["DiskReserve"][];
+            /** @description 메모리 상태도 담는다 */
+            memory: boolean;
+            /**
+             * Format: int64
+             * @description 더 잡을 공간의 합(바이트) — 디스크마다의 `grow_bytes`의 합. 공유 LVM qcow2 디스크가 없으면 0
+             */
+            reserve_bytes: number;
+            vm: string;
+        };
         /** @description 예약 스냅샷: 주기마다 스냅샷을 만들고, 예약으로 만든 것을 `keep`개만 남긴다. */
         SnapshotSchedule: {
             every: components["schemas"]["ScheduleEvery"];
@@ -42112,7 +42143,10 @@ export interface operations {
     };
     create_snapshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 검사만 하고 만들지 않는다(200 [`SnapshotPreview`], Task 없음, 감사에 적지 않는다). */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description VM id or name */
@@ -42126,12 +42160,22 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a SnapshotPreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            /** @description insufficient_storage: the volume group cannot hold the snapshot reserve */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

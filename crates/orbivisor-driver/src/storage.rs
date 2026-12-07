@@ -283,6 +283,19 @@ pub trait Storage: Send + Sync {
         self.snapshot_tags(pool, id, format).await
     }
 
+    /// 내부 스냅샷을 찍기 전에 볼륨이 저장소에서 `bytes`만큼의 자리를 갖게 한다(계획 91 §7.3 — 공유 LVM qcow2는 LV를
+    /// 그만큼 늘리고 줄이지 않는다). 이미 그 이상이면 할 일이 없다. 늘렸으면 `true`. 기본은 할 일이 없다(파일 풀은
+    /// 파일이 자라고, 블록 스냅샷 풀은 스냅샷이 스스로 자리를 잡는다). VM이 실행 중이어도 부를 수 있다(그 VM의 노드에서).
+    async fn reserve_snapshot(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _format: ImageFormat,
+        _bytes: u64,
+    ) -> Result<bool, DriverError> {
+        Ok(false)
+    }
+
     /// 정지한 볼륨의 크기를 `size_bytes`로 늘린다. 줄이지는 않는다(실패한다).
     /// 실제 크기는 `volume_info`로 확인한다.
     async fn resize_volume(
@@ -760,45 +773,19 @@ impl DirStorage {
         self.existing_path(pool, id, format).await
     }
 
-    /// `qemu-img info`의 JSON 출력.
-    async fn info_json(&self, path: &Path, format: ImageFormat) -> Result<Value, DriverError> {
-        // -U: 실행 중인 VM이 잡고 있는 이미지 잠금을 무시하고 읽기만 한다.
-        let out = self
-            .qemu_img(&[
-                "info",
-                "-U",
-                "--output=json",
-                "-f",
-                fmt_name(format),
-                path_str(path)?,
-            ])
-            .await?;
-        serde_json::from_slice(&out).map_err(|e| DriverError::ToolFailed {
-            tool: "qemu-img",
-            stderr: format!("unparseable info output: {e}"),
-        })
+    /// 파일 `path`의 qemu-img 이미지([`Image`])
+    fn image<'a>(&'a self, path: &'a Path, format: ImageFormat) -> Image<'a> {
+        Image {
+            qemu_img: &self.qemu_img,
+            path,
+            format,
+            block: false,
+        }
     }
 
-    async fn tags_at(&self, path: &Path, format: ImageFormat) -> Result<Vec<String>, DriverError> {
-        let json = self.info_json(path, format).await?;
-        // 스냅샷이 없으면 snapshots 항목이 없다.
-        let Some(snapshots) = json.get("snapshots") else {
-            return Ok(Vec::new());
-        };
-        snapshots
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|s| {
-                s.get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .ok_or_else(|| DriverError::ToolFailed {
-                        tool: "qemu-img",
-                        stderr: format!("info output has a snapshot without name: {s}"),
-                    })
-            })
-            .collect()
+    /// `qemu-img info`의 JSON 출력.
+    async fn info_json(&self, path: &Path, format: ImageFormat) -> Result<Value, DriverError> {
+        self.image(path, format).info().await
     }
 
     /// 풀 안의 임시 파일(`.{id}.{fmt}.{난수}.part`)에 이미지를 만든 뒤 `path`로 하드 링크한다. qemu-img는 기존 파일을
@@ -860,50 +847,13 @@ impl DirStorage {
         Ok(path)
     }
 
-    /// 꺼진 qcow2 볼륨의 dirty bitmap 이름들(`qemu-img info`의 `format-specific.data.bitmaps`)
-    async fn bitmaps_at(
-        &self,
-        path: &Path,
-        format: ImageFormat,
-    ) -> Result<Vec<String>, DriverError> {
-        let json = self.info_json(path, format).await?;
-        Ok(json
-            .pointer("/format-specific/data/bitmaps")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|b| b.get("name").and_then(Value::as_str))
-            .map(str::to_string)
-            .collect())
-    }
-
-    /// `qemu-img bitmap {op} … {name}`. 볼륨을 쓰는 VM이 없어야 한다.
-    async fn bitmap_op(
-        &self,
-        path: &Path,
-        format: ImageFormat,
-        op: &str,
-        name: &str,
-    ) -> Result<(), DriverError> {
-        let opts = image_opts(path, format)?;
-        self.qemu_img(&["bitmap", op, "--image-opts", &opts, name])
-            .await?;
-        Ok(())
-    }
-
-    /// 이름이 `opl-`로 시작하는 dirty bitmap을 모두 지운다(백업 비트맵만 아니라 복제·마이그레이션 비트맵도 덮는다
-    /// — 스냅샷 되돌리기·오프라인 크기 바꾸기처럼 QEMU 밖에서 디스크가 바뀌면 복제도 다음은 전체여야 한다).
+    /// 이름이 `opl-`로 시작하는 dirty bitmap을 모두 지운다([`Image::remove_backup_bitmaps`]).
     async fn remove_backup_bitmaps(
         &self,
         path: &Path,
         format: ImageFormat,
     ) -> Result<(), DriverError> {
-        for name in self.bitmaps_at(path, format).await? {
-            if name.starts_with(BITMAP_PREFIX) {
-                self.bitmap_op(path, format, "--remove", &name).await?;
-            }
-        }
-        Ok(())
+        self.image(path, format).remove_backup_bitmaps().await
     }
 }
 
@@ -1640,6 +1590,149 @@ fn image_opts(path: &Path, format: ImageFormat) -> Result<String, DriverError> {
     ))
 }
 
+/// qemu-img로 다루는 꺼진 이미지 하나: 파일 풀의 볼륨 파일이나 공유 LVM의 LV 장치(계획 91 §7.2 — LV 위 qcow2). 내부
+/// 스냅샷·dirty bitmap의 몸을 파일 풀과 공유 LVM이 함께 쓴다.
+pub(super) struct Image<'a> {
+    pub qemu_img: &'a Path,
+    pub path: &'a Path,
+    pub format: ImageFormat,
+    /// 블록 장치(`file.driver=host_device`)
+    pub block: bool,
+}
+
+impl Image<'_> {
+    /// `--image-opts` 옵션 문자열([`image_opts`] — 블록 장치면 `file.driver=host_device`를 더한다)
+    fn opts(&self) -> Result<String, DriverError> {
+        let opts = image_opts(self.path, self.format)?;
+        Ok(match self.block {
+            true => format!("{opts},file.driver=host_device"),
+            false => opts,
+        })
+    }
+
+    async fn qemu_img(&self, args: &[&str]) -> Result<Vec<u8>, DriverError> {
+        run_qemu_img(self.qemu_img, args).await
+    }
+
+    /// `qemu-img info`의 JSON 출력.
+    pub async fn info(&self) -> Result<Value, DriverError> {
+        // -U: 실행 중인 VM이 잡고 있는 이미지 잠금을 무시하고 읽기만 한다.
+        let out = self
+            .qemu_img(&[
+                "info",
+                "-U",
+                "--output=json",
+                "-f",
+                fmt_name(self.format),
+                path_str(self.path)?,
+            ])
+            .await?;
+        serde_json::from_slice(&out).map_err(|e| DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: format!("unparseable info output: {e}"),
+        })
+    }
+
+    /// 내부 스냅샷 태그들(만든 순서)
+    pub async fn tags(&self) -> Result<Vec<String>, DriverError> {
+        let json = self.info().await?;
+        // 스냅샷이 없으면 snapshots 항목이 없다.
+        let Some(snapshots) = json.get("snapshots") else {
+            return Ok(Vec::new());
+        };
+        snapshots
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                s.get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .ok_or_else(|| DriverError::ToolFailed {
+                        tool: "qemu-img",
+                        stderr: format!("info output has a snapshot without name: {s}"),
+                    })
+            })
+            .collect()
+    }
+
+    /// 내부 스냅샷 `tag`를 만든다. 같은 태그가 이미 있으면 `InvalidSpec`(`id`는 글에 쓰는 볼륨).
+    pub async fn snapshot_create(&self, id: Uuid, tag: &str) -> Result<(), DriverError> {
+        // qemu-img는 이름이 겹치는 스냅샷도 만든다.
+        if self.tags().await?.iter().any(|t| t == tag) {
+            return Err(DriverError::InvalidSpec(format!(
+                "snapshot {tag} already exists on volume {id}"
+            )));
+        }
+        let opts = self.opts()?;
+        self.qemu_img(&["snapshot", "-q", "--image-opts", "-c", tag, &opts])
+            .await?;
+        Ok(())
+    }
+
+    /// 내부 스냅샷 `tag`로 되돌린다.
+    pub async fn snapshot_revert(&self, tag: &str) -> Result<(), DriverError> {
+        let opts = self.opts()?;
+        self.qemu_img(&["snapshot", "-q", "--image-opts", "-a", tag, &opts])
+            .await?;
+        Ok(())
+    }
+
+    /// 내부 스냅샷 `tag`를 지운다. `-d`는 태그가 없으면 실패하므로 먼저 확인한다. 겹친 태그가 있으면 모두 지운다.
+    pub async fn snapshot_delete(&self, tag: &str) -> Result<(), DriverError> {
+        let count = self.tags().await?.iter().filter(|t| *t == tag).count();
+        let opts = self.opts()?;
+        for _ in 0..count {
+            self.qemu_img(&["snapshot", "-q", "--image-opts", "-d", tag, &opts])
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// 꺼진 qcow2 볼륨의 dirty bitmap 이름들(`qemu-img info`의 `format-specific.data.bitmaps`)
+    pub async fn bitmaps(&self) -> Result<Vec<String>, DriverError> {
+        let json = self.info().await?;
+        Ok(json
+            .pointer("/format-specific/data/bitmaps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b.get("name").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// `qemu-img bitmap {op} … {name}`. 볼륨을 쓰는 VM이 없어야 한다.
+    pub async fn bitmap_op(&self, op: &str, name: &str) -> Result<(), DriverError> {
+        let opts = self.opts()?;
+        self.qemu_img(&["bitmap", op, "--image-opts", &opts, name])
+            .await?;
+        Ok(())
+    }
+
+    /// 이름이 `opl-`로 시작하는 dirty bitmap을 모두 지운다(백업 비트맵만 아니라 복제·마이그레이션 비트맵도 덮는다
+    /// — 스냅샷 되돌리기·오프라인 크기 바꾸기처럼 QEMU 밖에서 디스크가 바뀌면 복제도 다음은 전체여야 한다).
+    pub async fn remove_backup_bitmaps(&self) -> Result<(), DriverError> {
+        for name in self.bitmaps().await? {
+            if name.starts_with(BITMAP_PREFIX) {
+                self.bitmap_op("--remove", &name).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 증분 백업의 dirty bitmap `name`만 남긴다([`Storage::set_backup_bitmap`]): 다른 백업 비트맵과 같은 이름을 지우고
+    /// `name`을 새로 만든다.
+    pub async fn set_backup_bitmap(&self, name: &str) -> Result<(), DriverError> {
+        for other in self.bitmaps().await? {
+            if is_backup_bitmap(&other) || other == name {
+                self.bitmap_op("--remove", &other).await?;
+            }
+        }
+        self.bitmap_op("--add", name).await
+    }
+}
+
 fn src_fmt_name(format: SourceFormat) -> &'static str {
     match format {
         SourceFormat::Vmdk => "vmdk",
@@ -1911,16 +2004,7 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        // qemu-img는 이름이 겹치는 스냅샷도 만든다.
-        if self.tags_at(&path, format).await?.iter().any(|t| t == tag) {
-            return Err(DriverError::InvalidSpec(format!(
-                "snapshot {tag} already exists on volume {id}"
-            )));
-        }
-        let opts = image_opts(&path, format)?;
-        self.qemu_img(&["snapshot", "-q", "--image-opts", "-c", tag, &opts])
-            .await?;
-        Ok(())
+        self.image(&path, format).snapshot_create(id, tag).await
     }
 
     async fn snapshot_revert(
@@ -1931,10 +2015,7 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        let opts = image_opts(&path, format)?;
-        self.qemu_img(&["snapshot", "-q", "--image-opts", "-a", tag, &opts])
-            .await?;
-        Ok(())
+        self.image(&path, format).snapshot_revert(tag).await
     }
 
     async fn snapshot_delete(
@@ -1945,19 +2026,7 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        // `-d`는 태그가 없으면 실패하므로 먼저 확인한다. 겹친 태그가 있으면 모두 지운다.
-        let count = self
-            .tags_at(&path, format)
-            .await?
-            .iter()
-            .filter(|t| *t == tag)
-            .count();
-        let opts = image_opts(&path, format)?;
-        for _ in 0..count {
-            self.qemu_img(&["snapshot", "-q", "--image-opts", "-d", tag, &opts])
-                .await?;
-        }
-        Ok(())
+        self.image(&path, format).snapshot_delete(tag).await
     }
 
     async fn snapshot_tags(
@@ -1967,7 +2036,7 @@ impl Storage for DirStorage {
         format: ImageFormat,
     ) -> Result<Vec<String>, DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        self.tags_at(&path, format).await
+        self.image(&path, format).tags().await
     }
 
     async fn resize_volume(
@@ -2086,12 +2155,7 @@ impl Storage for DirStorage {
         }
         let path = self.existing_path(pool, id, format).await?;
         // 다른 백업 비트맵만 지운다. 같은 이름이 남아 있어도(다시 시도) 지운 뒤 새로 만든다.
-        for other in self.bitmaps_at(&path, format).await? {
-            if is_backup_bitmap(&other) || other == name {
-                self.bitmap_op(&path, format, "--remove", &other).await?;
-            }
-        }
-        self.bitmap_op(&path, format, "--add", name).await
+        self.image(&path, format).set_backup_bitmap(name).await
     }
 
     async fn drop_backup_bitmaps(

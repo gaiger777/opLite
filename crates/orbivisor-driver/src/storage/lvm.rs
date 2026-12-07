@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
 use super::{
-    Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, fmt_name,
-    path_str, run_qemu_img, source_virtual_size,
+    Capacity, Image, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
+    fmt_name, path_str, run_qemu_img, source_virtual_size,
 };
 use crate::error::DriverError;
 
@@ -1139,14 +1139,14 @@ const SHARED_QCOW2_OPTIONS: &str = "cluster_size=128k,extended_l2=on";
 /// qcow2 볼륨의 가상 크기(바이트)를 LV에 적는 태그의 앞부분. `volume_info`가 LV를 켜지 않고 답한다.
 const VSIZE_TAG: &str = "opl-vsize-";
 
-/// qcow2 볼륨 LV의 여유 최소(64 MiB)
-const QCOW2_SLACK_MIN: u64 = 64 << 20;
-
 /// qcow2 볼륨의 LV 크기(순수, 계획 91 §6.1): 모든 클러스터를 쓴 크기(`qemu-img measure`의 `fully-allocated` —
-/// 가상 크기 + 메타데이터)에 여유 max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다.
+/// 가상 크기 + 메타데이터)에 여유 max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다 — 스냅샷이 없을 때의
+/// [`snapshot_reserve`](orbivisor_types::storage::snapshot_reserve)(§7.3)와 같은 셈이다.
 pub(super) fn qcow2_lv_bytes(fully_allocated: u64) -> u64 {
-    let slack = QCOW2_SLACK_MIN.max(fully_allocated.div_ceil(200));
-    (fully_allocated + slack).div_ceil(SHARED_SIZE_UNIT) * SHARED_SIZE_UNIT
+    orbivisor_types::storage::snapshot_reserve(orbivisor_types::storage::SnapshotReserve {
+        fully_allocated,
+        ..Default::default()
+    })
 }
 
 /// qemu-img가 qcow2 가상 크기를 올리는 단위(512 바이트)로 올린 크기
@@ -1192,14 +1192,32 @@ fn held_elsewhere(e: DriverError) -> DriverError {
     }
 }
 
+/// raw 볼륨의 스냅샷을 다루려 했다(공유 LVM은 LV 위 qcow2만 내부 스냅샷을 담는다 — 계획 91 §7.2).
 fn no_snapshots() -> DriverError {
-    DriverError::InvalidSpec("lvm-shared pools have no snapshots".into())
+    DriverError::InvalidSpec(
+        "raw volumes in lvm-shared pools have no snapshots; copy them to qcow2 volumes".into(),
+    )
+}
+
+/// 공유 LVM에서 스냅샷을 담는 형식(qcow2)인지. 아니면 [`no_snapshots`].
+fn require_snapshots(format: ImageFormat) -> Result<(), DriverError> {
+    match format {
+        ImageFormat::Qcow2 => Ok(()),
+        ImageFormat::Raw => Err(no_snapshots()),
+    }
+}
+
+/// LVM이 LV를 끄지 못한 까닭이 "열려 있음"(이 노드의 QEMU가 쓰는 중)인지
+fn in_use(e: &DriverError) -> bool {
+    matches!(e, DriverError::Lvm(msg) if msg.contains(LV_IN_USE))
 }
 
 /// 공유 LVM 풀(`lvm-shared`)의 볼륨. 볼륨은 공유 VG의 두꺼운 LV(raw, 또는 그 위 qcow2 — 계획 91 §6)이고, 쓰는 동안만
 /// 이 노드에서 배타 활성화한다(VM 디스크면 [`activate_volume`](Storage::activate_volume)부터
 /// [`deactivate_volume`](Storage::deactivate_volume)까지). 라이브 마이그레이션 동안만 원본·대상이
-/// 공유로 켠다([`share_volume`](Storage::share_volume)). 스냅샷은 없다.
+/// 공유로 켠다([`share_volume`](Storage::share_volume)). qcow2 볼륨은 파일 풀처럼 이미지 안의 내부 스냅샷을 담고(계획 91
+/// §7.2 — 꺼진 볼륨은 잠깐 켜서 `qemu-img snapshot`, 켜진 VM은 API가 QMP로), 찍기 전에 LV를 예약만큼 늘린다
+/// ([`reserve_snapshot`](Storage::reserve_snapshot) — §7.3). raw 볼륨은 스냅샷이 없다.
 pub struct LvmSharedStorage {
     qemu_img: PathBuf,
     ops: Arc<dyn LvmOps>,
@@ -1520,6 +1538,44 @@ impl LvmSharedStorage {
         self.set_vsize(vg, name, size).await
     }
 
+    /// 장치 `path`의 qcow2 이미지([`Image`] — 파일 풀의 내부 스냅샷·비트맵 몸을 장치로)
+    fn image<'a>(&'a self, path: &'a Path) -> Image<'a> {
+        Image {
+            qemu_img: &self.qemu_img,
+            path,
+            format: ImageFormat::Qcow2,
+            block: true,
+        }
+    }
+
+    /// qcow2 볼륨 LV를 qemu-img로 다루게 켠다(계획 91 §7.2): 꺼져 있으면 배타 활성화하고([`activate_ready`](Self::activate_ready)
+    /// — 다른 노드가 켜 두었으면 일시 오류) 장치와 "원래 켜져 있었는지"를 돌려준다. 다 쓰면 [`close_image`](Self::close_image).
+    /// 이 노드에서 켜져 있으면 그대로 쓴다(QEMU가 열고 있으면 qemu-img가 이미지 잠금으로 거절한다).
+    async fn open_image<'p>(
+        &self,
+        pool: &'p StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<(&'p str, PathBuf, bool), DriverError> {
+        require_snapshots(format)?;
+        let vg = Self::target(pool, format)?;
+        let lv = self.activate_ready(vg, id).await?;
+        match device_node(&self.dev, vg, &lv.name) {
+            Ok(path) => Ok((vg, path, lv.is_active())),
+            Err(e) => {
+                self.close_image(vg, id, lv.is_active()).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// [`open_image`](Self::open_image)가 켰으면 끈다(끄지 못하면 로그만 — 남은 활성화 정리가 끈다).
+    async fn close_image(&self, vg: &str, id: Uuid, was_active: bool) {
+        if !was_active {
+            self.deactivate_quietly(vg, id).await;
+        }
+    }
+
     /// 만들다 만 볼륨 LV를 지운다. 지우지 못하면 로그만 남긴다.
     async fn remove_partial(&self, vg: &str, id: Uuid) {
         if let Err(del) = self.ops.remove(vg, &volume_lv(id)).await {
@@ -1767,47 +1823,131 @@ impl Storage for LvmSharedStorage {
         Ok(true)
     }
 
-    fn supports_snapshots(&self, _: &StoragePool, _: ImageFormat) -> bool {
-        false
+    /// LV 위 qcow2만 내부 스냅샷을 담는다(계획 91 §7.2).
+    fn supports_snapshots(&self, _: &StoragePool, format: ImageFormat) -> bool {
+        format == ImageFormat::Qcow2
     }
 
+    /// 꺼진 qcow2 볼륨: 잠깐 켜서 `qemu-img snapshot -c`(파일 풀과 같은 몸 — [`Image`]) 뒤 끈다. 예약(LV 늘리기)은 부르는
+    /// 쪽이 먼저 한다([`reserve_snapshot`](Storage::reserve_snapshot)).
     async fn snapshot_create(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let made = self.image(&path).snapshot_create(id, tag).await;
+        self.close_image(vg, id, was).await;
+        made
     }
 
+    /// 되돌린 뒤 가상 크기 태그를 이미지의 크기로 맞춘다(스냅샷 뒤 늘린 크기는 되돌아간다). LV는 줄이지 않는다.
     async fn snapshot_revert(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let reverted = async {
+            self.image(&path).snapshot_revert(tag).await?;
+            let size = self.image(&path).info().await?["virtual-size"]
+                .as_u64()
+                .ok_or_else(|| DriverError::ToolFailed {
+                    tool: "qemu-img",
+                    stderr: "info output has no virtual-size".into(),
+                })?;
+            self.set_vsize(vg, &volume_lv(id), size).await
+        };
+        let reverted = reverted.await;
+        self.close_image(vg, id, was).await;
+        reverted
     }
 
     async fn snapshot_delete(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let deleted = self.image(&path).snapshot_delete(tag).await;
+        self.close_image(vg, id, was).await;
+        deleted
     }
 
+    /// 꺼진 볼륨도 읽으려면 켜야 한다(`info -U`라 켜진 VM의 볼륨도 읽는다).
     async fn snapshot_tags(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
     ) -> Result<Vec<String>, DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let tags = self.image(&path).tags().await;
+        self.close_image(vg, id, was).await;
+        tags
+    }
+
+    /// qcow2 볼륨 LV가 `bytes`보다 작으면 그 크기로 늘린다(`lvextend` — 0 채우기 없음, 줄이지 않음, 계획 91 §7.3). 켜진
+    /// VM의 볼륨이면 그 VM의 노드(배타 활성화를 쥔 노드)에서만 되고, 다른 노드가 켜 두었으면 일시 오류다. 이 노드가 크기를
+    /// 늘리는 중이면([`Zeroing`]) 일시 오류다.
+    async fn reserve_snapshot(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        bytes: u64,
+    ) -> Result<bool, DriverError> {
+        require_snapshots(format)?;
+        let vg = Self::target(pool, format)?;
+        let name = volume_lv(id);
+        let _zeroing = Zeroing::begin(&self.zeroing, vg, &name)?;
+        if self.existing(vg, id).await?.size_bytes >= bytes {
+            return Ok(false);
+        }
+        self.ops
+            .extend(vg, &name, bytes)
+            .await
+            .map_err(held_elsewhere)?;
+        Ok(true)
+    }
+
+    /// 꺼진 qcow2 볼륨에 증분 백업의 비트맵을 둔다(잠깐 켠다). raw는 할 일이 없다.
+    async fn set_backup_bitmap(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        name: &str,
+    ) -> Result<(), DriverError> {
+        if format == ImageFormat::Raw {
+            return Ok(());
+        }
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let set = self.image(&path).set_backup_bitmap(name).await;
+        self.close_image(vg, id, was).await;
+        set
+    }
+
+    /// 꺼진 qcow2 볼륨의 `opl-` 비트맵을 지운다(되돌리기 전 — 잠깐 켠다). raw는 할 일이 없다.
+    async fn drop_backup_bitmaps(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<(), DriverError> {
+        if format == ImageFormat::Raw {
+            return Ok(());
+        }
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let dropped = self.image(&path).remove_backup_bitmaps().await;
+        self.close_image(vg, id, was).await;
+        dropped
     }
 
     /// qcow2 볼륨은 [`resize_qcow2`](Self::resize_qcow2)다(0으로 채우지 않는다). raw 볼륨은 아래와 같다.
@@ -1866,8 +2006,8 @@ impl Storage for LvmSharedStorage {
         zeroed
     }
 
-    /// 볼륨 LV를 배타 활성화하고 남은 0 채우기를 마친 뒤 읽게 한다. 스냅샷이 없으므로 `tag`는
-    /// `InvalidSpec`이다.
+    /// 볼륨 LV를 배타 활성화하고 남은 0 채우기를 마친 뒤 읽게 한다. `tag`는 qcow2 볼륨의 내부 스냅샷이다(raw는
+    /// `InvalidSpec`). 크기는 지금 가상 크기다(파일 풀과 같다).
     async fn volume_source(
         &self,
         pool: &StoragePool,
@@ -1877,7 +2017,7 @@ impl Storage for LvmSharedStorage {
     ) -> Result<VolumeSource, DriverError> {
         let vg = Self::target(pool, format)?;
         if tag.is_some() {
-            return Err(no_snapshots());
+            require_snapshots(format)?;
         }
         let lv = self.activate_ready(vg, id).await?;
         let size_bytes = match self.virtual_bytes(vg, &lv, format).await {
@@ -1892,13 +2032,13 @@ impl Storage for LvmSharedStorage {
         Ok(VolumeSource {
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
-            snapshot: None,
+            snapshot: tag.map(str::to_string),
             size_bytes,
             rbd: None,
         })
     }
 
-    /// 볼륨 LV를 끈다.
+    /// 볼륨 LV를 끈다. 이 노드의 QEMU가 열고 있으면(실행 중인 VM의 스냅샷을 읽었다) 켠 채로 둔다.
     async fn release_source(
         &self,
         pool: &StoragePool,
@@ -1908,9 +2048,12 @@ impl Storage for LvmSharedStorage {
     ) -> Result<(), DriverError> {
         let vg = Self::target(pool, format)?;
         if tag.is_some() {
-            return Err(no_snapshots());
+            require_snapshots(format)?;
         }
-        self.ops.set_active(vg, &volume_lv(id), false).await
+        match self.ops.set_active(vg, &volume_lv(id), false).await {
+            Err(e) if in_use(&e) => Ok(()),
+            r => r,
+        }
     }
 
     /// 원본 볼륨을 켜서 그 크기로 대상 볼륨 LV를 만들고 써 넣은 뒤 둘 다 끈다.
@@ -3711,8 +3854,11 @@ mod tests {
                 available_bytes: 4 << 30,
             }
         );
+        // raw LV는 스냅샷이 없다(qcow2만 — 계획 91 §7.2).
+        lvm.taken();
         assert!(!storage.supports_snapshots(&p, RAW));
-        let no = "lvm-shared pools have no snapshots";
+        assert!(storage.supports_snapshots(&p, ImageFormat::Qcow2));
+        let no = "raw volumes in lvm-shared pools have no snapshots";
         invalid(
             storage.snapshot_create(&p, id, RAW, "t").await.unwrap_err(),
             no,
@@ -3733,6 +3879,14 @@ mod tests {
                 .unwrap_err(),
             no,
         );
+        invalid(
+            storage
+                .reserve_snapshot(&p, id, RAW, 4 << 20)
+                .await
+                .unwrap_err(),
+            no,
+        );
+        assert!(lvm.taken().is_empty());
     }
 
     /// 늘린 부분을 0으로 채우지 못하면 오류이고 태그가 남는다. 다시 하면 LV가 이미 그 크기여도 늘리기
@@ -4127,7 +4281,7 @@ mod tests {
     const QCOW2: ImageFormat = ImageFormat::Qcow2;
 
     /// 부를 때마다 인자를 한 줄로 `{dir}/calls`에 덧붙이는 가짜 qemu-img. `measure`는 `--size N`에 대해 모든 클러스터를
-    /// 쓴 크기 N + N/512를, `info`는 가상 크기 1000을 알린다. `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
+    /// 쓴 크기 N + N/512를, `info`는 `{dir}/info.json`(없으면 가상 크기 1000)을 알린다. `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
     fn logging_qemu_img(dir: &Path) -> PathBuf {
         let path = dir.join("logging-qemu-img");
         let (calls, d) = (dir.join("calls"), dir.display());
@@ -4137,7 +4291,7 @@ mod tests {
                 "#!/bin/sh\necho \"$*\" >> {calls:?}\n\
                  if [ -e \"{d}/fail-$1\" ]; then echo \"$1 broken\" >&2; exit 1; fi\n\
                  case \"$1\" in\n\
-                 info) echo '{{\"virtual-size\": 1000}}' ;;\n\
+                 info) if [ -e \"{d}/info.json\" ]; then cat \"{d}/info.json\"; else echo '{{\"virtual-size\": 1000}}'; fi ;;\n\
                  measure) prev=; for a in \"$@\"; do [ \"$prev\" = --size ] && n=$a; prev=$a; done\n\
                  echo \"{{\\\"required\\\": 393216, \\\"fully-allocated\\\": $((n + n / 512))}}\" ;;\n\
                  esac\n"
@@ -4341,6 +4495,257 @@ mod tests {
                 .await
                 .unwrap_err(),
         );
+    }
+
+    /// 계획 91-3 §7.3: 스냅샷 전 예약 — LV가 필요한 크기보다 작으면 그 크기로만 늘리고(0 채우기 없음), 이미 크면 할 일이
+    /// 없다(줄이지 않는다). 켜진 VM의 노드(LV를 켠 노드)에서도 되고, 다른 노드가 켜 두었으면 일시 오류다.
+    #[tokio::test]
+    async fn shared_reserve_extends_only_when_short() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        let need = 3 * made;
+        assert!(storage.reserve_snapshot(&p, id, QCOW2, need).await.unwrap());
+        assert_eq!(lvm.taken(), [format!("extend vg0/{lv} {need}")]);
+        assert_eq!(lvm.lv(&lv).unwrap().size, need);
+        // 이미 그만큼(또는 더) 있으면 늘리지도 줄이지도 않는다(스냅샷을 지운 뒤 더 작은 셈).
+        for less in [need, made] {
+            assert!(!storage.reserve_snapshot(&p, id, QCOW2, less).await.unwrap());
+        }
+        assert!(lvm.taken().is_empty());
+        assert_eq!(lvm.lv(&lv).unwrap().size, need);
+        assert!(
+            qemu_calls(tools.path()).is_empty(),
+            "no qemu-img for a reserve"
+        );
+        // 켜진 VM(이 노드에서 켜고 열림): LV를 켠 채로 늘린다.
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.open.lock().unwrap().push(lv.clone());
+        lvm.taken();
+        assert!(
+            storage
+                .reserve_snapshot(&p, id, QCOW2, need + (1 << 20))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            lvm.taken(),
+            [format!("extend vg0/{lv} {}", need + (1 << 20))]
+        );
+        assert!(lvm.lv(&lv).unwrap().active);
+        // 다른 노드가 켜 두었으면 일시 오류다.
+        lvm.open.lock().unwrap().clear();
+        lvm.lvs.lock().unwrap().get_mut(&lv).unwrap().active = false;
+        lvm.held.lock().unwrap().push(lv);
+        held(
+            storage
+                .reserve_snapshot(&p, id, QCOW2, need * 2)
+                .await
+                .unwrap_err(),
+        );
+        // 없는 볼륨
+        assert!(matches!(
+            storage
+                .reserve_snapshot(&p, Uuid::now_v7(), QCOW2, 1)
+                .await
+                .unwrap_err(),
+            DriverError::VolumeNotFound(_)
+        ));
+    }
+
+    /// 계획 91-3 §7.2: 꺼진 qcow2 볼륨의 스냅샷은 LV를 배타 활성화해 파일 풀과 같은 `qemu-img snapshot`을 장치에(`host_device`)
+    /// 한 뒤 끈다. 이 노드에서 이미 켜져 있으면 켠 채로 둔다. 다른 노드가 켜 두었으면 일시 오류이고 qemu-img를 부르지 않는다.
+    #[tokio::test]
+    async fn shared_qcow2_snapshots_activate_the_lv_around_qemu_img() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+        let dev = lvm.node(&lv);
+        let opts = format!(
+            "driver=qcow2,file.filename={},file.driver=host_device",
+            dev.display()
+        );
+        let info = format!("info -U --output=json -f qcow2 {}", dev.display());
+        let around = |what: &[String]| {
+            let mut v = vec![format!("activate-ex vg0/{lv}")];
+            v.extend_from_slice(what);
+            v.push(format!("deactivate vg0/{lv}"));
+            v
+        };
+
+        storage.snapshot_create(&p, id, QCOW2, "t1").await.unwrap();
+        assert_eq!(lvm.taken(), around(&[]));
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                format!("snapshot -q --image-opts -c t1 {opts}")
+            ]
+        );
+        assert!(!lvm.lv(&lv).unwrap().active);
+
+        // 태그 읽기·지우기(있는 태그만 — `info`가 알림)
+        std::fs::write(
+            tools.path().join("info.json"),
+            r#"{"virtual-size": 1073741824, "snapshots": [{"name": "t1"}, {"name": "t2"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            storage.snapshot_tags(&p, id, QCOW2).await.unwrap(),
+            ["t1", "t2"]
+        );
+        storage.snapshot_delete(&p, id, QCOW2, "t2").await.unwrap();
+        storage
+            .snapshot_delete(&p, id, QCOW2, "gone")
+            .await
+            .unwrap();
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                info.clone(),
+                format!("snapshot -q --image-opts -d t2 {opts}"),
+                info.clone(),
+            ]
+        );
+        assert_eq!(lvm.taken().len(), 6, "each call activates and deactivates");
+        // 같은 태그가 있으면 만들지 않는다.
+        let err = storage
+            .snapshot_create(&p, id, QCOW2, "t1")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        // 되돌리기: 비트맵을 지우고 되돌린 뒤 가상 크기 태그를 이미지 크기로 맞춘다(스냅샷 뒤 늘린 크기는 되돌아간다).
+        lvm.tags
+            .lock()
+            .unwrap()
+            .insert(lv.clone(), vec![format!("opl-vsize-{}", 2u64 << 30)]);
+        std::fs::write(
+            tools.path().join("info.json"),
+            r#"{"virtual-size": 1073741824, "snapshots": [{"name": "t1"}],
+               "format-specific": {"data": {"bitmaps": [{"name": "opl-backup-1"}, {"name": "x"}]}}}"#,
+        )
+        .unwrap();
+        storage.drop_backup_bitmaps(&p, id, QCOW2).await.unwrap();
+        storage.snapshot_revert(&p, id, QCOW2, "t1").await.unwrap();
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                format!("bitmap --remove --image-opts {opts} opl-backup-1"),
+                format!("snapshot -q --image-opts -a t1 {opts}"),
+                info.clone(),
+            ]
+        );
+        assert_eq!(
+            lvm.taken(),
+            [
+                around(&[]),
+                around(&[
+                    format!("addtag vg0/{lv} opl-vsize-{}", 1u64 << 30),
+                    format!("deltag vg0/{lv} opl-vsize-{}", 2u64 << 30),
+                ]),
+            ]
+            .concat()
+        );
+        assert_eq!(
+            storage
+                .volume_info(&p, id, QCOW2)
+                .await
+                .unwrap()
+                .virtual_bytes,
+            1 << 30
+        );
+        // raw 볼륨의 비트맵은 할 일이 없다.
+        storage.drop_backup_bitmaps(&p, id, RAW).await.unwrap();
+        assert!(lvm.taken().is_empty());
+
+        // 이 노드에서 켜져 있으면(남은 활성화) 켠 채로 쓴다.
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.taken();
+        storage.snapshot_tags(&p, id, QCOW2).await.unwrap();
+        assert!(lvm.taken().is_empty());
+        assert!(lvm.lv(&lv).unwrap().active);
+        storage.deactivate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        // qemu-img가 실패해도 켠 LV는 끈다.
+        std::fs::write(tools.path().join("fail-snapshot"), b"").unwrap();
+        storage
+            .snapshot_create(&p, id, QCOW2, "t3")
+            .await
+            .unwrap_err();
+        assert_eq!(lvm.taken(), around(&[]));
+        assert!(!lvm.lv(&lv).unwrap().active);
+        std::fs::remove_file(tools.path().join("fail-snapshot")).unwrap();
+        qemu_calls(tools.path());
+
+        // 다른 노드가 켜 두었다 → 일시 오류, qemu-img 없음
+        lvm.held.lock().unwrap().push(lv.clone());
+        held(
+            storage
+                .snapshot_create(&p, id, QCOW2, "t3")
+                .await
+                .unwrap_err(),
+        );
+        assert!(qemu_calls(tools.path()).is_empty());
+    }
+
+    /// 계획 91-3: 스냅샷에서 읽기 — 켠 장치의 스냅샷을 원본으로 준다. 이 노드의 QEMU가 열고 있으면(실행 중인 VM의 임시
+    /// 스냅샷을 읽었다) 내놓을 때 LV를 켠 채로 둔다.
+    #[tokio::test]
+    async fn shared_qcow2_source_reads_a_snapshot() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        let src = storage
+            .volume_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (src.path.clone(), src.snapshot.as_deref(), src.size_bytes),
+            (lvm.node(&lv), Some("t1"), 1 << 30)
+        );
+        storage
+            .release_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("deactivate vg0/{lv}")
+            ]
+        );
+        // 실행 중인 VM이 연 LV
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.open.lock().unwrap().push(lv.clone());
+        storage
+            .volume_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        storage
+            .release_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert!(lvm.lv(&lv).unwrap().active);
     }
 
     /// 계획 91-2: qcow2 볼륨으로 가져오기·복사 — 빈 qcow2 LV를 만들어(0 채우기 없음) `convert -n --target-is-zero -O qcow2`로

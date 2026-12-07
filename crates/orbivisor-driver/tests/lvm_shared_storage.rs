@@ -687,6 +687,88 @@ async fn qcow2_volumes_read_zeroes_without_zeroing() {
     storages.delete_volume(&local, out, QCOW2).await.unwrap();
 }
 
+/// 계획 91-3 §7.2·§7.3: 꺼진 공유 LVM qcow2 볼륨의 내부 스냅샷. 예약(`reserve_snapshot`)이 LV를 M×(1+n)+V+여유까지 늘리고
+/// (이미 크면 그대로), 가상 크기만큼 쓴 뒤 찍고 전체를 다시 써도 이미지 끝이 LV 안이다(최악 몫). 태그 보기·되돌리기(옛 무늬)·
+/// 지우기가 LV를 켜고 끈다.
+#[tokio::test]
+async fn qcow2_snapshots_fit_in_the_reserved_lv() {
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    let _serial = SERIAL.lock().await;
+    let pool = shared_pool();
+    let storage = storage();
+    let id = Uuid::now_v7();
+    let path = storage
+        .create_volume(&pool, id, 64 * MIB, QCOW2)
+        .await
+        .unwrap();
+    let before = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    let lv_bytes = snapshot_reserve(SnapshotReserve {
+        fully_allocated: qcow2_fully_allocated(64 * MIB),
+        snapshots_after: 1,
+        vmstate_bytes: 0,
+    });
+    assert!(
+        storage
+            .reserve_snapshot(&pool, id, QCOW2, lv_bytes)
+            .await
+            .unwrap()
+    );
+    let reserved = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert!(reserved.allocated_bytes >= lv_bytes, "{reserved:?}");
+    assert!(reserved.allocated_bytes > before.allocated_bytes);
+    assert_eq!(reserved.virtual_bytes, 64 * MIB);
+    // 이미 잡혀 있으면 늘리지 않는다.
+    assert!(
+        !storage
+            .reserve_snapshot(&pool, id, QCOW2, lv_bytes)
+            .await
+            .unwrap()
+    );
+
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "write -P 0x11 0 64M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_create(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    assert!(!is_active(id), "{}", state());
+    assert_eq!(
+        storage.snapshot_tags(&pool, id, QCOW2).await.unwrap(),
+        ["s1"]
+    );
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "write -P 0x22 0 64M"));
+    let end = image_end(&path);
+    assert!(end <= reserved.allocated_bytes, "{end} > {reserved:?}");
+    println!(
+        "PROBE snapshot-reserve: image end {end} of LV {} (reserve {lv_bytes})",
+        reserved.allocated_bytes
+    );
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+
+    storage
+        .snapshot_revert(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "read -P 0x11 0 64M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_delete(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    assert!(
+        storage
+            .snapshot_tags(&pool, id, QCOW2)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!is_active(id), "{}", state());
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+}
+
 /// `qemu-storage-daemon`. 버려지면 끝낸다.
 struct Daemon(std::process::Child);
 

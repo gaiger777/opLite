@@ -180,3 +180,5 @@
 1 41c2f9f8455eb7d007d0792bb00fa097f7a3ebc7dde07e5fce48be4d56f51a46
 # 계획 91-1·91-2·91-4를 합침 → 같은 번호
 1 c5bc9126e178788a91fc57b51f46b692cf2df0b477696190bebbf5e83cbebdcf
+# 계획 91-3: 응답 전용 스키마 SnapshotPreview·DiskReserve(`POST /vms/{key}/snapshots?dry_run=true`)를 더함 — 저장 자료형은 그대로 → 같은 번호
+1 7fe213964756c7e55422260f3a9a6d184ccf9d8bb6450463bc0ffa7b3eb5ff80

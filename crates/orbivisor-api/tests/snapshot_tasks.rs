@@ -1873,6 +1873,68 @@ async fn running_vm_lvm_shared_qcow2_disk_grows_in_storage_before_qemu() {
     );
 }
 
+/// 계획 91-3 §7.3: 공유 LVM qcow2 디스크의 실행 중 스냅샷(메모리 포함)은 LV에 내부 스냅샷의 자리(디스크 한 벌 + 메모리
+/// 상태)를 먼저 잡고 QEMU로 찍는다. 잡은 LV 크기를 볼륨 상태에 적는다. 볼륨 스냅샷(계획 88)도 같은 디스크를 QEMU로 찍고
+/// 한 벌을 더 잡는다.
+#[tokio::test]
+async fn running_vm_lvm_shared_qcow2_snapshots_reserve_the_lv_first() {
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    let mut env = Env::start().await;
+    let admin = env.admin().await;
+    let shared = PoolBackend::LvmShared {
+        vg: "san".into(),
+        iscsi: None,
+    };
+    let (lvs, storage) = block_volumes(&mut env, &[("s", shared, &["s0"])]).await;
+    let volume = env.cluster.get::<VolumeSpec>(lvs[0]).unwrap().unwrap();
+    let spec = VolumeSpec {
+        format: ImageFormat::Qcow2,
+        ..volume.spec
+    };
+    env.cluster
+        .update_spec(lvs[0], None, volume.labels, &spec)
+        .await
+        .unwrap();
+    let vm = running_block_vm(&env, &admin, "web", &["s0"]).await;
+    let memory = u64::from(
+        env.cluster
+            .get::<VmSpec>(vm)
+            .unwrap()
+            .unwrap()
+            .spec
+            .memory_mib,
+    ) << 20;
+    let lv = |snapshots_after| {
+        snapshot_reserve(SnapshotReserve {
+            fully_allocated: qcow2_fully_allocated(1 << 20),
+            snapshots_after,
+            vmstate_bytes: memory,
+        })
+    };
+
+    let (status, task) = admin
+        .post("/vms/web/snapshots", json!({ "name": "a" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(storage.calls(), [("reserve", lvs[0])]);
+    let taken = env.hv.snapshots(vm);
+    assert_eq!(taken.len(), 1);
+    assert!(taken[0].1, "memory was not saved: {taken:?}");
+    assert_eq!(storage.reserved(lvs[0]), Some(lv(1)));
+    let s0 = env.cluster.get::<VolumeSpec>(lvs[0]).unwrap().unwrap();
+    assert_eq!(s0.status.allocated_bytes, Some(lv(1)));
+
+    let (status, task) = admin
+        .post("/volume-snapshots", json!({ "name": "v", "volume": "s0" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    assert_eq!(storage.calls(), [("reserve", lvs[0]), ("reserve", lvs[0])]);
+    assert_eq!(env.hv.disk_snapshots(vm, 0).len(), 1);
+    assert_eq!(storage.reserved(lvs[0]), Some(lv(2)));
+}
+
 #[tokio::test]
 async fn running_vm_lvm_disk_grows_in_storage_before_qemu() {
     let mut env = Env::start().await;

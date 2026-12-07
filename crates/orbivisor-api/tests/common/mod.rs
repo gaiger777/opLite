@@ -756,6 +756,8 @@ pub struct FakeStorage {
     import_formats: std::sync::Mutex<Vec<(Uuid, ImageFormat)>>,
     /// `resize_volume`이 크기를 이 단위로 올린다(LVM의 extent처럼). 0이면 그대로다.
     resize_unit: std::sync::Mutex<u64>,
+    /// `reserve_snapshot`이 잡은 볼륨마다의 LV 크기(계획 91-3). 더 작은 요청은 늘리지 않는다.
+    reserved: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
     /// `snapshot_many`로 한 번에 찍은 볼륨들
     snapshot_groups: std::sync::Mutex<Vec<Vec<Uuid>>>,
     /// 볼륨마다 스냅샷 태그(만든 순서). 만들기·지우기가 바꾼다.
@@ -806,6 +808,11 @@ pub struct FakeStorage {
 impl FakeStorage {
     pub fn calls(&self) -> Vec<(&'static str, Uuid)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `reserve_snapshot`이 잡은 LV 크기
+    pub fn reserved(&self, id: Uuid) -> Option<u64> {
+        self.reserved.lock().unwrap().get(&id).copied()
     }
 
     /// `volume_info`가 알릴 크기
@@ -1283,6 +1290,20 @@ impl Storage for FakeStorage {
             .into_iter()
             .filter(|t| !fresh.contains(t))
             .collect())
+    }
+    async fn reserve_snapshot(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+        bytes: u64,
+    ) -> Result<bool, DriverError> {
+        self.record("reserve", id).await;
+        let mut reserved = self.reserved.lock().unwrap();
+        let lv = reserved.entry(id).or_default();
+        let grew = bytes > *lv;
+        *lv = (*lv).max(bytes);
+        Ok(grew)
     }
     async fn resize_volume(
         &self,
