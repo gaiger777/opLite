@@ -1,14 +1,13 @@
 //! 노드 전원 관리 API(계획 93-5): 설정(`/nodes/{key}/power-settings`)·권한·옛 노드, 수동 대기의 판정(`dpm_refused`·미리
 //! 보기), 대기 → 깨우기 차례 전체(비우기·`node-standby`·BMC 켜기·WoL `node-wake`), 깨우기 시험, 깨우기 실패, 이 노드의
 //! `node-standby`·`node-wake` 실행기, 선언 적용. 다른 노드는 저장소에만 있고(실행기 없음) 그 Task·온라인은 시험이 쓴다.
-//! 차례는 [`power_sequence`]를 직접 불러 민다(`power_tick`을 길게 두어 배경 고리는 끼어들지 않는다).
+//! 차례는 [`power_sequence`]를 직접 불러 민다(전원 관리자 — 93-6 — 는 띄우지 않는다).
 
 mod common;
 
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use common::fake_bmc::Bmc;
 use common::{Env, FakeStorage};
@@ -23,9 +22,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// 배경 고리가 끼어들지 않는 API
+/// 전원 관리자 없는 API
 async fn env() -> Env {
-    Env::start_with_state(|s| s.power_tick = Duration::from_secs(3600)).await
+    Env::start().await
 }
 
 /// 저장소에만 있는 켜진 노드(실행기 없음). `edit`로 바꾼다.

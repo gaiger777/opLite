@@ -4,8 +4,8 @@
 //!
 //! 차례(§8.2 — `active → evacuating → powering_off → standby → waking → active`)는 [`power_sequence`] 한 걸음씩이다: 노드의
 //! 사실을 모아 순수 [`advance`]로 단계를 옮기고 옮김에 딸린 일(대기 Task 만들기·유지보수 풀기·다음 깨우기 방법)을 한다. 진행은
-//! `NodePower.status`(Raft)에 있다. 93-6 전원 관리자(리더) 전에는 요청을 받은 API 노드가 [`drive`]로 [`AppState::power_tick`]마다
-//! 민다(그 노드가 멈추면 93-6이 생길 때까지 다시 요청해야 한다).
+//! `NodePower.status`(Raft)에 있고, 리더의 전원 관리자([`crate::power_manager`], 계획 93-6)가 틱마다 민다(리더가 바뀌면 새
+//! 리더가 잇는다).
 //!
 //! 깨우기(§11.2·§11.3): WoL은 같은 서브넷의 켜진 노드에 `node-wake` Task(그 노드가 매직 패킷을 보냄), BMC(`NodeHardware.bmc`
 //! 또는 펜싱의 첫 Redfish·IPMI)·명령은 이 노드가 [`PowerFence::on`](crate::power_fence::PowerFence::on)으로 하고 끝난 기록
@@ -21,7 +21,7 @@ use orbivisor_types::ceph::{CEPH_NAME, CephSpec};
 use orbivisor_types::dpm::{
     Asker, DpmInputs, DpmNode, DpmSettings, NodePower, NodePowerSpec, NodePowerStatus, Observed,
     OffPlan, OnSim, PowerBy, PowerPhase, TaskSeen, WakeKind, WakeMethod, WakeTry, WolCandidate,
-    WolSend, advance, judge_off, parse_mac, wake_sender, wol_port,
+    WolSend, advance, fill_saved, judge_off, parse_mac, wake_sender, wol_port,
 };
 use orbivisor_types::fence::{CommandFence, FenceMethod, NodeFenceSpec};
 use orbivisor_types::hardware::Health;
@@ -78,7 +78,7 @@ impl From<NodePower> for NodePowerView {
     }
 }
 
-fn stored(state: &AppState, node: Uuid) -> Result<Option<NodePower>, ApiError> {
+pub(crate) fn stored(state: &AppState, node: Uuid) -> Result<Option<NodePower>, ApiError> {
     Ok(state.cluster.get::<NodePowerSpec>(node)?)
 }
 
@@ -87,7 +87,7 @@ fn not_set(node: &Node) -> ApiError {
 }
 
 /// 노드 `node`의 BMC 켜기 방법: `NodeHardware.bmc`(`from_fence`면 펜싱의 첫 Redfish·IPMI), 없으면 펜싱의 첫 Redfish·IPMI 방법
-fn bmc_method(state: &AppState, node: Uuid) -> Result<Option<FenceMethod>, ApiError> {
+pub(crate) fn bmc_method(state: &AppState, node: Uuid) -> Result<Option<FenceMethod>, ApiError> {
     let fence = state.cluster.get::<NodeFenceSpec>(node)?.map(|f| f.spec);
     let hardware = state.cluster.get::<NodeHardwareSpec>(node)?;
     let from_hardware = hardware
@@ -186,7 +186,7 @@ async fn clear_verified(state: &AppState, node: Uuid) -> Result<(), ApiError> {
 }
 
 /// status를 다시 읽어 `edit`하고 revision 확인으로 쓴다(부딪치면 다시). `edit`이 거짓이면 쓰지 않는다.
-async fn update_status(
+pub(crate) async fn update_status(
     state: &AppState,
     node: Uuid,
     edit: impl Fn(&mut NodePowerStatus) -> bool,
@@ -262,7 +262,7 @@ pub(crate) async fn delete_with_node(state: &AppState, node: &Node) -> Result<()
     Ok(())
 }
 
-fn phase_str(phase: PowerPhase) -> &'static str {
+pub(crate) fn phase_str(phase: PowerPhase) -> &'static str {
     match phase {
         PowerPhase::Active => "active",
         PowerPhase::Evacuating => "evacuating",
@@ -283,8 +283,8 @@ pub(crate) struct Collected {
     pub nodes: Vec<DpmNode>,
     pub all_have_dpm: bool,
     pub upgrading: bool,
-    inv: Inventory,
-    spec: orbivisor_types::settings::SettingsSpec,
+    pub inv: Inventory,
+    pub spec: orbivisor_types::settings::SettingsSpec,
 }
 
 pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
@@ -456,7 +456,7 @@ pub struct DpmOffPreview {
 }
 
 /// 거절(설계 §10 코드)
-fn refused(node: &Node, skip: &orbivisor_types::dpm::Skip) -> ApiError {
+pub(crate) fn refused(node: &Node, skip: &orbivisor_types::dpm::Skip) -> ApiError {
     let mut e = ApiError::conflict(
         "dpm_refused",
         format!(
@@ -495,7 +495,7 @@ pub async fn standby_node(
         };
         return Ok((StatusCode::OK, Json(preview)).into_response());
     }
-    let task = begin_standby(&state, &node, PowerBy::Manual, None).await?;
+    let task = begin_standby(&state, &node, PowerBy::Manual, None, now()).await?;
     Ok((StatusCode::ACCEPTED, Json(task)).into_response())
 }
 
@@ -549,18 +549,18 @@ pub async fn power_test_node(
     require_feature(&state.cluster, DPM)?;
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     judge(&state, &node, q.ignore_limits).await?;
-    let task = begin_standby(&state, &node, PowerBy::Manual, Some(secs)).await?;
+    let task = begin_standby(&state, &node, PowerBy::Manual, Some(secs), now()).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// `evacuating`으로 쓰고 비우기를 시작한다. 비우기를 시작하지 못하면 `active`로 되돌린다.
-async fn begin_standby(
-    state: &Arc<AppState>,
+/// `evacuating`으로 쓰고(때 `t`) 비우기를 시작한다. 비우기를 시작하지 못하면 `active`로 되돌린다.
+pub(crate) async fn begin_standby(
+    state: &AppState,
     node: &Node,
     by: PowerBy,
     test: Option<u32>,
+    t: u64,
 ) -> Result<Task, ApiError> {
-    let t = now();
     let by_power = !node.spec.maintenance;
     let began = update_status(state, node.id, |s| {
         if s.phase != PowerPhase::Active {
@@ -616,11 +616,10 @@ async fn begin_standby(
         target(node),
         format!("{}: {what} started (evacuating)", by_str(by)),
     ));
-    drive(state.clone(), node.id);
     Ok(task)
 }
 
-fn by_str(by: PowerBy) -> &'static str {
+pub(crate) fn by_str(by: PowerBy) -> &'static str {
     match by {
         PowerBy::Dpm => "dpm",
         PowerBy::Manual => "manual",
@@ -661,14 +660,17 @@ pub async fn wake_node(
             ),
         ));
     }
-    let task = begin_wake(&state, &node, PowerBy::Manual).await?;
-    drive(state.clone(), node.id);
+    let task = begin_wake(&state, &node, PowerBy::Manual, now()).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// `waking`으로 쓰고 첫 방법으로 깨운다.
-async fn begin_wake(state: &AppState, node: &Node, by: PowerBy) -> Result<Task, ApiError> {
-    let t = now();
+/// `waking`으로 쓰고(때 `t`) 첫 방법으로 깨운다.
+pub(crate) async fn begin_wake(
+    state: &AppState,
+    node: &Node,
+    by: PowerBy,
+    t: u64,
+) -> Result<Task, ApiError> {
     let began = update_status(state, node.id, |s| {
         if !matches!(s.phase, PowerPhase::Standby | PowerPhase::WakeFailed) {
             return false;
@@ -849,7 +851,11 @@ fn wol_route(state: &AppState, node: &Node, mac: &str) -> Result<WolRoute, ApiEr
 // 차례
 
 /// 노드의 사실(§8.2 옮김의 입력)
-fn observe(state: &AppState, node: &Node, power: &NodePower) -> Result<Observed, ApiError> {
+pub(crate) fn observe(
+    state: &AppState,
+    node: &Node,
+    power: &NodePower,
+) -> Result<Observed, ApiError> {
     let task = match power.status.task {
         None => TaskSeen::None,
         Some(id) => match state.cluster.get::<TaskSpec>(id)? {
@@ -890,15 +896,31 @@ pub async fn power_sequence(
     node: Uuid,
     now: u64,
 ) -> Result<Option<NodePowerStatus>, ApiError> {
+    power_sequence_with(state, node, now, None).await
+}
+
+/// [`power_sequence`]에 BMC로 읽은 전원(`powering_off`의 꺼짐 확인 — 전원 관리자가 읽음)을 더한 것. 깨어나 닫힌 대기 기록에는
+/// 아낀 Wh(유휴 W − 대기 W, [`fill_saved`])를 채운다.
+pub(crate) async fn power_sequence_with(
+    state: &AppState,
+    node: Uuid,
+    now: u64,
+    bmc_power: Option<orbivisor_types::fence::Power>,
+) -> Result<Option<NodePowerStatus>, ApiError> {
     let Some(power) = stored(state, node)? else {
         return Ok(None);
     };
     let Some(target) = state.cluster.get::<NodeSpec>(node)? else {
         return Ok(None);
     };
-    let observed = observe(state, &target, &power)?;
+    let mut observed = observe(state, &target, &power)?;
+    observed.bmc_power = bmc_power;
     let before = &power.status;
     let mut next = advance(before, &observed, now);
+    if let Some(next) = next.as_mut() {
+        let idle = idle_w(&target);
+        fill_saved(next, idle, power.spec.standby_w);
+    }
     // 깨우기 시도가 곧바로 실패함(보낼 노드 없음·BMC 거절) — 5분을 기다리지 않고 다음 방법
     if next.is_none()
         && before.phase == PowerPhase::Waking
@@ -932,7 +954,7 @@ pub async fn power_sequence(
             .test_wake_after_secs
             .is_some_and(|secs| now >= before.since + u64::from(secs));
     if test_wake {
-        begin_wake(state, &target, before.by.unwrap_or(PowerBy::Manual)).await?;
+        begin_wake(state, &target, before.by.unwrap_or(PowerBy::Manual), now).await?;
         return Ok(stored(state, node)?.map(|p| p.status));
     }
     let Some(mut next) = next else {
@@ -1002,39 +1024,11 @@ pub async fn power_sequence(
     Ok(stored(state, node)?.map(|p| p.status))
 }
 
-/// 노드의 차례를 [`AppState::power_tick`]마다 민다(이 API 노드에서 하나만). 끝 단계(`active`·`wake_failed`, 시험이 아닌 `standby`)
-/// 에 닿거나 설정이 지워지면 멈춘다.
-pub(crate) fn drive(state: Arc<AppState>, node: Uuid) {
-    if !state.power_driving.lock().unwrap().insert(node) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(state.power_tick).await;
-            if let Err(e) = power_sequence(&state, node, now()).await {
-                tracing::warn!(node = %node, error = %e.message, "cannot advance the node power sequence");
-            }
-            if needs_driving(&state, node) {
-                continue;
-            }
-            state.power_driving.lock().unwrap().remove(&node);
-            // 빼는 사이 깨우기 요청이 왔으면(그 요청의 `drive`는 이 고리를 보고 돌아갔다) 이어서 민다.
-            if !(needs_driving(&state, node) && state.power_driving.lock().unwrap().insert(node)) {
-                break;
-            }
-        }
-    });
-}
-
-/// 아직 밀 차례가 있나(끝 단계가 아님)
-fn needs_driving(state: &AppState, node: Uuid) -> bool {
-    match stored(state, node) {
-        Ok(None) => false,
-        Ok(Some(p)) => match p.status.phase {
-            PowerPhase::Active | PowerPhase::WakeFailed => false,
-            PowerPhase::Standby => p.status.test_wake_after_secs.is_some(),
-            _ => true,
-        },
-        Err(_) => true,
-    }
+/// 노드의 유휴 W(93-1 `NodeStatus.power`)
+pub(crate) fn idle_w(node: &Node) -> Option<f32> {
+    node.status
+        .power
+        .as_ref()
+        .and_then(|p| p.idle_w)
+        .map(|w| w as f32)
 }

@@ -947,6 +947,20 @@ impl Engine {
                     let f = joined_findings(&rule.spec, nodes, now);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 깨우지 못한 대기 노드(계획 93-6): `NodePower` 단계와 전원 관리자의 BMC 읽기(같은 프로세스의 게시판)
+                AlertCondition::NodeWakeFailed => {
+                    let powered_on = self.state.placement.read().powered_on;
+                    match wake_failed_findings(self.cluster(), &rule.spec, nodes, &powered_on, now)
+                    {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node or its power settings were removed.",
+                        ),
+                        None => continue,
+                    }
+                }
                 AlertCondition::BackupJobFailed => self.backup_failed(now, &rule),
                 // 백업 저장소(계획 68 §10.5·§6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::BackupVerifyFailed => match verify_findings(self.cluster()) {
@@ -1175,6 +1189,7 @@ impl Engine {
                 nodes,
                 power: Some(&power),
                 sdn: sdn.map(|w| w.inputs(nodes, observed, self.last_observed.as_ref(), now)),
+                powered_on: self.state.placement.read().powered_on,
             };
             trees::leader_verdicts(&world, rule.id, &rule.spec, &mut self.leader_timers, now)?
         } else {
@@ -1201,7 +1216,7 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, LVM_SHARED_IDENTITY, OVERCOMMIT,
+            ALERT_SAFETY, CAPACITY_FORECAST, DPM, HARDWARE_HEALTH, LVM_SHARED_IDENTITY, OVERCOMMIT,
             RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
@@ -1216,12 +1231,14 @@ impl Engine {
         let overcommit = all_have(nodes, OVERCOMMIT);
         let sdn_builtin = all_have(nodes, SDN_BUILTIN);
         let lvm_identity = all_have(nodes, LVM_SHARED_IDENTITY);
+        let dpm = all_have(nodes, DPM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
                 && (overcommit || !spec.condition.is_overcommit())
                 && (sdn_builtin || !spec.condition.is_sdn_auto())
                 && (lvm_identity || !spec.condition.is_lvm_shared_identity())
+                && (dpm || !spec.condition.is_dpm())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1247,7 +1264,8 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
-        let done = listed && capacity && hardware && overcommit && sdn_builtin && lvm_identity;
+        let done =
+            listed && capacity && hardware && overcommit && sdn_builtin && lvm_identity && dpm;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2559,6 +2577,55 @@ fn installed_defaults(mark: &orbivisor_types::settings::AlertsStatus) -> Vec<Str
 pub(super) fn cert_days(state: &AppState) -> Option<f64> {
     crate::acme::soonest_expiry(&state.acme)
         .map(|not_after| (not_after - crate::backups::now() as i64) as f64 / 86_400.0)
+}
+
+/// 전원 관리 설정이 있는 노드마다(계획 93-6): 단계 `wake_failed`, 또는 `standby`인데 BMC가 켜졌다고 답한 지
+/// [`POWERED_ON_ALERT_SECS`](crate::power_manager::POWERED_ON_ALERT_SECS)가 지났으면 참. 목록을 읽지 못하면 None.
+pub(super) fn wake_failed_findings(
+    c: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+    powered_on: &BTreeMap<Uuid, u64>,
+    now: i64,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::dpm::{NodePowerSpec, PowerPhase};
+    let (_, powers) = c.list::<NodePowerSpec>().ok()?;
+    let now_s = u64::try_from(now / 1000).unwrap_or(0);
+    Some(
+        powers
+            .iter()
+            .filter_map(|p| {
+                let n = nodes.iter().find(|n| n.id == p.id)?;
+                spec.applies_to_node(&n.name).then_some(())?;
+                let failed = p.status.phase == PowerPhase::WakeFailed;
+                let stuck = p.status.phase == PowerPhase::Standby
+                    && powered_on.get(&p.id).is_some_and(|at| {
+                        now_s.saturating_sub(*at) >= crate::power_manager::POWERED_ON_ALERT_SECS
+                    });
+                let detail = if failed {
+                    Some(format!(
+                        "Node {} did not wake: {}",
+                        n.name,
+                        p.status
+                            .last_error
+                            .as_deref()
+                            .unwrap_or("no wake method brought it back")
+                    ))
+                } else {
+                    stuck.then(|| format!("Node {} powered on but did not join", n.name))
+                };
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                Some((subject, failed || stuck, detail))
+            })
+            .collect(),
+    )
 }
 
 /// 노드마다: 합류를 받은 API가 남긴 [`JOINED_AT_LABEL`](유닉스 ms)이 [`NODE_JOINED_WINDOW_MS`] 안이면 참(계획 79). 라벨이

@@ -170,11 +170,14 @@ pub(crate) fn placement_rule(message: String, rules: Vec<String>) -> ApiError {
 
 /// 노드를 고르지 못한 VM의 409: [`schedule_error`]에 더해 `no_node`면 노드마다 맞지 않는 까닭(이 VM 아키텍처의 위트니스
 /// 아닌 노드)을 문구 끝과 `details.nodes`에 붙인다 — 예: CPU 모델을 켤 수 있는 노드가 없음(계획 63).
-fn no_node_error(vm: &Vm, inv: &Inventory, e: ScheduleError) -> ApiError {
+///
+/// 계획 93-6: 자리가 없어 거절했으면 리더의 전원 관리자에 알린다(대기 노드를 깨움 — [`crate::power_manager::record_shortfall`]).
+fn no_node_error(state: &AppState, vm: &Vm, inv: &Inventory, e: ScheduleError) -> ApiError {
     let mut err = schedule_error(e);
     if err.code != "no_node" {
         return err;
     }
+    crate::power_manager::record_shortfall(state, &err.message);
     let arch = vm.spec.machine.arch();
     let reasons: BTreeMap<String, String> = inv
         .nodes
@@ -278,7 +281,12 @@ pub(crate) fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
 /// 이 VM을 켜도 HA 용량 예약이 남는지 본다(아니면 409 `ha_capacity`).
 fn check_ha_capacity(state: &AppState, inv: &Inventory, vm: &Vm) -> Result<(), ApiError> {
     let settings = crate::settings::current(&state.cluster)?.spec;
-    ha_capacity(inv, &settings, vm).map_err(|c| ha_capacity_error(vm, c))
+    ha_capacity(inv, &settings, vm).map_err(|c| {
+        let e = ha_capacity_error(vm, c);
+        // 계획 93-6: HA 예약이 모자라면 대기 노드를 깨운다.
+        crate::power_manager::record_shortfall(state, &e.message);
+        e
+    })
 }
 
 /// 저장하기 전에 VM의 spec을 검증하고 채운다: 빠진 MAC 할당, 참조 확인, 필요하면 노드 배치.
@@ -558,7 +566,7 @@ pub(crate) fn prepare_with(
     }
     if vm.spec.power == PowerState::Running && vm.spec.node.is_none() {
         vm.spec.node =
-            Some(schedule_with(vm, &inv, scorer).map_err(|e| no_node_error(vm, &inv, e))?);
+            Some(schedule_with(vm, &inv, scorer).map_err(|e| no_node_error(state, vm, &inv, e))?);
         // 스케줄러가 고른 노드도 복제 대상이면 안 된다.
         if vm
             .spec
@@ -2648,7 +2656,7 @@ fn start_spec(
     if spec.node.is_none() {
         let inv = load()?;
         spec.node =
-            Some(schedule_with(&me, &inv, scorer).map_err(|e| no_node_error(&me, &inv, e))?);
+            Some(schedule_with(&me, &inv, scorer).map_err(|e| no_node_error(state, &me, &inv, e))?);
     }
     // 끄는 중에 디스크·NIC를 바꾼 VM은 QEMU가 끝난 뒤 켠다.
     if spec.power != PowerState::Running

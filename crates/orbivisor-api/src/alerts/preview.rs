@@ -245,6 +245,7 @@ fn leader_preview(state: &AppState, spec: &AlertRuleSpec) -> Result<NodePreview,
         sdn: sdn
             .as_ref()
             .map(|w| w.inputs(&nodes, observed.as_ref(), None, now)),
+        powered_on: Default::default(),
     };
     let verdicts = trees::leader_verdicts(&world, Uuid::nil(), &spec_now, &mut Timers::new(), now)
         .ok_or_else(|| {

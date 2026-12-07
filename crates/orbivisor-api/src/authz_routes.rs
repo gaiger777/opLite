@@ -187,6 +187,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/nodes/{key}/standby", Root(ClusterAdmin)),
     ("POST", "/nodes/{key}/wake", Root(ClusterAdmin)),
     ("POST", "/nodes/{key}/power-test", Root(ClusterAdmin)),
+    // DPM(계획 93-6): 상태·미리 보기는 루트 `cluster.read`, 추천 적용은 노드를 끄는 일이라 admin
+    ("GET", "/dpm", Root(ClusterRead)),
+    ("POST", "/dpm/preview", Root(ClusterRead)),
+    (
+        "POST",
+        "/dpm/recommendations/{id}/apply",
+        Root(ClusterAdmin),
+    ),
     // AI 운영 도우미(계획 84): 설정은 API 키가 있어 admin, 공개는 `assistant.use`
     ("GET", "/ai/settings", Root(ClusterAdmin)),
     ("PUT", "/ai/settings", Root(ClusterAdmin)),

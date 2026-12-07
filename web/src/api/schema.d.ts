@@ -1996,6 +1996,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dpm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * DPM 상태: 설정, 리더 전원 관리자의 마지막 판단(끄기를 멈춘 까닭·노드마다 후보 아닌 까닭·추천·최근 행동), 전원 관리 설정이
+         *     있는 노드의 단계와 아낀 Wh. 루트 `cluster.read`.
+         */
+        get: operations["get_dpm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dpm/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * DPM 미리 보기: 지금 클러스터를 설정(`settings`를 얹은 것)으로 판단해 본다 — 리더의 전원 관리자와 같은 순수 함수이고 아무것도
+         *     바꾸지 않는다. 끌 노드와 계획(`off`), 깨울 노드(`wake`), 끄기를 멈춘 까닭(`hold`), 노드마다 후보가 아닌 첫 까닭(`skipped`). 설정이
+         *     틀리면 400, 모든 노드가 `dpm`을 알아야 한다(409 `cluster_upgrading`). 루트 `cluster.read`.
+         */
+        post: operations["preview_dpm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dpm/recommendations/{id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 추천을 적용한다(모드 `recommend`): 리더가 지금 상태로 다시 확인한 뒤 끄기(비우기 Task, 202)나 깨우기(첫 깨우기 시도 Task,
+         *     202)를 시작한다. 리더가 아니면 409 `recommendation_stale`(리더에 보낼 것), 없는 추천 404 `recommendation_not_found`, 모드가
+         *     바뀌었거나 노드 단계가 바뀌었으면 409 `recommendation_stale`, 다시 본 판정이 거절하면 409 `dpm_refused`(`details.code`). admin.
+         */
+        post: operations["apply_dpm_recommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dr-plans": {
         parameters: {
             query?: never;
@@ -8206,6 +8268,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "pool_lock_host_conflict";
+        } | {
+            /** @enum {string} */
+            kind: "node_wake_failed";
         };
         /**
          * @description 비교
@@ -11259,6 +11324,45 @@ export interface components {
             paths: components["schemas"]["EntryPath"][];
             volume: string;
         };
+        /** @description 관리자가 한 일(최근 [`MAX_DPM_ACTIONS`]개, 새것이 끝) */
+        DpmAction: {
+            action: components["schemas"]["DpmActionKind"];
+            /**
+             * Format: int64
+             * @description 유닉스 초
+             */
+            at: number;
+            /** @description 사람 글(영어) */
+            detail: string;
+            /** @description 노드 이름 */
+            name: string;
+            /** Format: uuid */
+            node: string;
+        };
+        /**
+         * @description 추천·행동의 종류
+         * @enum {string}
+         */
+        DpmActionKind: "standby" | "wake" | "revert";
+        /** @description 리더 전원 관리자의 마지막 판단(메모리 — 리더가 바뀌면 비고 다음 틱에 다시 셈) */
+        DpmBoard: {
+            actions?: components["schemas"]["DpmAction"][];
+            /**
+             * Format: float
+             * @description 켜진 노드들의 지금 사용률 `U`(%, 용량 가중 — 모르면 없다)
+             */
+            cluster_u?: number;
+            /**
+             * Format: int64
+             * @description 마지막 판단(유닉스 초)
+             */
+            computed_at?: number;
+            /** @description 끄기를 멈춘 클러스터 까닭(없으면 노드 규칙만 봄) */
+            hold?: components["schemas"]["OffHold"];
+            recommendations?: components["schemas"]["DpmRecommendation"][];
+            /** @description 노드마다 끄기 후보가 아닌 첫 까닭(이름 순) */
+            skipped?: components["schemas"]["Skip"][];
+        };
         /**
          * @description DPM 넣기/빼기
          * @enum {string}
@@ -11269,12 +11373,88 @@ export interface components {
          * @enum {string}
          */
         DpmMode: "off" | "recommend" | "auto";
+        /** @description 노드 하나의 전원 단계(전원 관리 설정이 있는 노드) */
+        DpmNodeView: {
+            by?: components["schemas"]["PowerBy"];
+            /**
+             * Format: int32
+             * @description 최근 대기 기록(50개까지)의 대기 횟수
+             */
+            cycles: number;
+            dpm: components["schemas"]["DpmMembership"];
+            last_error?: string;
+            /** @description 노드 이름 */
+            name: string;
+            /** Format: uuid */
+            node: string;
+            phase: components["schemas"]["PowerPhase"];
+            /**
+             * Format: int64
+             * @description 그 기록의 아낀 Wh 합(대기 중이면 지금까지 근사)
+             */
+            saved_wh: number;
+            /**
+             * Format: int64
+             * @description 이 단계에 들어온 때(유닉스 초, 모르면 0)
+             */
+            since: number;
+            /** @description 깨우기 방법(차례대로) */
+            wake: components["schemas"]["WakeKind"][];
+            wake_verified?: components["schemas"]["WakeVerified"];
+        };
         /** @description 수동 대기 미리 보기 */
         DpmOffPreview: {
             /** @description 노드 이름 */
             node: string;
             plan: components["schemas"]["OffPlan"];
         };
+        /** @description 판단 결과 */
+        DpmPlan: {
+            hold?: components["schemas"]["OffHold"];
+            off?: components["schemas"]["OffPlan"];
+            /** @description 노드마다 후보가 아닌 첫 까닭(이름 순) */
+            skipped: components["schemas"]["Skip"][];
+            transitions: components["schemas"]["Transition"][];
+            wake: components["schemas"]["WakePlan"][];
+        };
+        /** @description `POST /dpm/preview`의 답 */
+        DpmPreview: {
+            plan: components["schemas"]["DpmPlan"];
+            /** @description 본 설정(얹은 뒤) */
+            settings: components["schemas"]["DpmSettings"];
+        };
+        /** @description `POST /dpm/preview`의 몸 */
+        DpmPreviewRequest: {
+            /** @description 지금 설정에 얹어 볼 DPM 설정(준 칸만 — `PATCH /settings`의 `energy.dpm`과 같은 꼴). 없으면 지금 설정 */
+            settings?: Record<string, never>;
+        };
+        /** @description `recommend` 모드의 추천 하나(`POST /dpm/recommendations/{id}/apply`가 다시 확인한 뒤 실행) */
+        DpmRecommendation: {
+            action: components["schemas"]["DpmActionKind"];
+            /**
+             * Format: uuid
+             * @description 같은 노드·같은 일의 추천이 남아 있는 동안 그대로다(리더가 바뀌면 새로).
+             */
+            id: string;
+            /** @description 노드 이름 */
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** @description 끄기 추천의 계획 */
+            off?: components["schemas"]["OffPlan"];
+            /** @description 깨우기 추천의 까닭 */
+            reason?: components["schemas"]["WakeReason"];
+            /**
+             * Format: int64
+             * @description 처음 추천한 때(유닉스 초)
+             */
+            since: number;
+        };
+        /**
+         * @description 끄기 후보가 아닌 까닭 — 설계 §10 표 그대로(규칙 번호는 [`DpmRefusal::rule`])
+         * @enum {string}
+         */
+        DpmRefusal: "voter" | "leader" | "witness" | "cluster_degraded" | "standby_learner" | "sdn_central" | "sdn_gateway" | "ceph" | "excluded" | "maintenance" | "busy" | "no_wake" | "wake_unverified" | "bmc_unreachable" | "hardware" | "wake_failed" | "unmovable_vm" | "local_disks" | "replica_target" | "backup" | "ha_readiness" | "ha_reserve" | "overcommit" | "load" | "min_hosts" | "cooldown" | "window";
         /** @description `SettingsSpec.energy.dpm`(설계 §9.4). 기본값과 같은 칸은 쓰지 않는다. */
         DpmSettings: {
             /**
@@ -11344,6 +11524,25 @@ export interface components {
             target_low_pct: number;
             /** @description 끄기 허용 창(비면 아무 때나 — 내다보기가 막음). 시간대는 탄소 일정과 같다. */
             windows?: components["schemas"]["DpmWindow"][];
+        };
+        /** @description `GET /dpm` */
+        DpmStatus: {
+            /** @description 리더 전원 관리자의 마지막 판단·추천·최근 행동(리더가 아직 판단하지 않았거나 닿지 않으면 없다) */
+            board?: components["schemas"]["DpmBoard"];
+            /** @description 전원 관리 설정이 있는 노드(이름 순) */
+            nodes: components["schemas"]["DpmNodeView"][];
+            /**
+             * Format: int64
+             * @description 모든 노드의 아낀 Wh 합(근사)
+             */
+            saved_wh: number;
+            /** @description 지금 DPM 설정(기본값 포함) */
+            settings: components["schemas"]["DpmSettings"];
+            /**
+             * Format: int32
+             * @description 대기(`standby`·`wake_failed`) 노드 수
+             */
+            standby: number;
         };
         /** @description 끄기 허용 창 하나: `days`에 시작하는 `from`~`until`(`until`이 `from`보다 이르면 자정을 넘김, `24:00` 받음) */
         DpmWindow: {
@@ -11744,6 +11943,14 @@ export interface components {
             generate?: boolean;
             /** @description 복구 키(`OPK1-…`) */
             recovery_key?: string;
+        };
+        /** @description 에너지 설정에서 바꿀 값(계획 93) */
+        EnergyPatch: {
+            /**
+             * @description DPM 설정(`orbivisor_types::dpm::DpmSettings`)의 준 칸(예: `{"mode": "auto", "target_low_pct": 40}`). 기본값으로 돌아간
+             *     칸은 쓰지 않는다.
+             */
+            dpm?: Record<string, never>;
         };
         /** @description `SettingsSpec.energy` */
         EnergySettings: {
@@ -19760,6 +19967,11 @@ export interface components {
             kind: string;
             privileges: string[];
         };
+        /**
+         * @description 클러스터 전체가 끄기를 멈춘 까닭(노드 규칙이 아니라 §9.2 1~3)
+         * @enum {string}
+         */
+        OffHold: "mode_off" | "mixed_versions" | "upgrading" | "in_transition" | "waking" | "not_idle" | "lookahead" | "no_history";
         /** @description 끌 노드 */
         OffPlan: {
             /**
@@ -20233,6 +20445,8 @@ export interface components {
          *     노드 사이 RPC(`ReadPlacement`)로 읽는다.
          */
         PlacementStatus: {
+            /** @description 리더 전원 관리자의 마지막 판단(계획 93-6, `GET /dpm`). 이 칸을 모르는 옛 리더나 아직 판단하지 않은 리더의 답에는 없다. */
+            dpm?: components["schemas"]["DpmBoard"];
             /** @description HA의 마지막 미리 고르기가 낸 N+1 판정(계획 81, `GET /ha/readiness`). 이 칸을 모르는 옛 리더의 답에는 없다. */
             ha_readiness?: components["schemas"]["HaReadinessReport"];
             /**
@@ -24698,6 +24912,11 @@ export interface components {
              */
             dr_max_parallel?: number;
             /**
+             * @description 에너지(계획 93): `dpm`은 DPM 설정의 준 칸만 바꾼다(범위 밖 400, 모든 노드가 `dpm`을 알아야 한다). 모드를 `off`로 바꾸면
+             *     리더의 전원 관리자가 대기 노드를 모두 깨운다.
+             */
+            energy?: components["schemas"]["EnergyPatch"];
+            /**
              * @description HA 복구를 위해 비워 둘 용량: `{"nodes": N}`(메모리가 가장 큰 노드 N대, 1~8), `{"percent": P}`(1~90),
              *     `"none"`(예약 없음). HA VM을 켤 때 넘으면 409 `ha_capacity`다.
              */
@@ -25295,6 +25514,14 @@ export interface components {
              * @description 막힐 흐름·풀릴 흐름 줄 수 합
              */
             would_block: number;
+        };
+        /** @description 후보가 아닌 노드 */
+        Skip: {
+            code: components["schemas"]["DpmRefusal"];
+            /** @description 사람 글(영어) */
+            detail: string;
+            /** Format: uuid */
+            node: string;
         };
         /** @description 노드 하나의 이어진 주문 실패 */
         SlotFailure: {
@@ -27023,6 +27250,13 @@ export interface components {
         TotpEnrollment: {
             secret: string;
             uri: string;
+        };
+        /** @description 단계 옮김(관리자가 status를 쓰고 행동 — 유지보수 풀기·다음 깨우기 방법 등) */
+        Transition: {
+            from: components["schemas"]["PowerPhase"];
+            /** Format: uuid */
+            node: string;
+            status: components["schemas"]["NodePowerStatus"];
         };
         /** @description 자원 하나의 추세와 예측 */
         Trend: {
@@ -29228,6 +29462,21 @@ export interface components {
             /** @description 첫 줄에 `on`이나 `off`를 찍는다. */
             status: string;
         };
+        /** @description 깨울 노드 */
+        WakePlan: {
+            /** @description 관리자가 스스로 한다(`auto`, 또는 `recommend`의 안전 깨우기) — 아니면 추천만 */
+            auto: boolean;
+            /** @description 첫 깨우기 방법 */
+            method: components["schemas"]["WakeKind"];
+            /** Format: uuid */
+            node: string;
+            reason: components["schemas"]["WakeReason"];
+        };
+        /**
+         * @description 깨우는 까닭(설계 §9.3)
+         * @enum {string}
+         */
+        WakeReason: "load" | "lookahead" | "ha_readiness" | "node_failure" | "shortfall" | "mode_off" | "excluded";
         /** @description `waking`에서 쓰는 방법 */
         WakeTry: {
             /**
@@ -33306,6 +33555,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CpuModels"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_dpm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DpmStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_dpm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DpmPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DpmPreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    apply_dpm_recommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description recommendation id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
                 };
             };
             "4XX": {

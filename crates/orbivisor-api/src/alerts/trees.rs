@@ -355,6 +355,8 @@ pub(crate) struct LeaderWorld<'a> {
     pub sdn: Option<SdnInputs<'a>>,
     /// 오프라인 노드의 전원 읽기(리더 경보 엔진의 것 — 없으면 `node_power_off` 잎은 오프라인 노드에서 모름)
     pub power: Option<&'a HashMap<Uuid, PowerSeen>>,
+    /// 대기 노드인데 BMC가 켜졌다고 처음 답한 때(전원 관리자의 게시판 — 리더가 아니면 비었다, 계획 93-6)
+    pub powered_on: std::collections::BTreeMap<Uuid, u64>,
 }
 
 fn from_bools(list: Vec<(AlertSubject, bool, Option<String>)>) -> LeafFindings {
@@ -374,6 +376,7 @@ fn leader_leaf(
     use super::engine::{
         drift_findings, joined_findings, lock_host_findings, renew_findings, rpo_findings,
         source_returned, store_findings, suspicion_findings, token_findings, verify_findings,
+        wake_failed_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -393,6 +396,13 @@ fn leader_leaf(
         }
         AlertCondition::ApplySetDrift => from_bools(drift_findings(w.cluster)?),
         AlertCondition::PoolLockHostConflict => from_bools(lock_host_findings(w.cluster, w.nodes)?),
+        AlertCondition::NodeWakeFailed => from_bools(wake_failed_findings(
+            w.cluster,
+            spec,
+            w.nodes,
+            &w.powered_on,
+            now,
+        )?),
         AlertCondition::TokenExpiring { days } => {
             from_bools(token_findings(w.cluster, *days, crate::auth::unix_now())?)
         }

@@ -182,6 +182,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::simulate::HaCmd,
     },
+    /// DPM(계획 93): 한가할 때 비투표 노드를 대기에 넣고 필요하면 깨운다 — 상태·설정·미리 보기·추천 적용
+    Dpm {
+        #[command(subcommand)]
+        cmd: crate::dpm::DpmCmd,
+    },
     /// AI 운영 도우미에게 묻는다(계획 84): 답과 근거 목록(누르면 그 화면), 바꾸기는 서버 미리 보기로 만든 제안 카드로만 —
     /// `ai approve`로 사람이 승인해야 적용된다. 진행 줄은 표준 오류가 터미널일 때만, Ctrl-C는 질문을 멈춘다.
     Ask(crate::ask::AskArgs),
@@ -8373,6 +8378,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
+        Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
         Cmd::Ask(args) => {
             use std::io::IsTerminal;
             let mut stderr = std::io::stderr();

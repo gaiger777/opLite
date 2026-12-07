@@ -42,6 +42,12 @@ pub(crate) struct Board {
     pub settle: Duration,
     /// HA 관리자의 마지막 미리 고르기(리더일 때, 계획 81). HA 관리자가 틱마다 쓴다.
     pub ha: Option<HaBoard>,
+    /// 전원 관리자의 마지막 판단(리더일 때, 계획 93-6). 전원 관리자가 틱마다 쓰고 리더 자리를 잃으면 비운다.
+    pub dpm: Option<orbivisor_types::dpm::DpmBoard>,
+    /// 배치가 자리 없음으로 마지막으로 거절한 때(유닉스 초, 계획 93-6 — 이 노드나 다른 노드가 `RecordPlacementShortfall`로 알림)
+    pub shortfall_at: Option<u64>,
+    /// 대기 노드인데 BMC가 켜졌다고 처음 답한 때(유닉스 초, 전원 관리자가 5분마다 읽음 — 경보 `node_wake_failed`)
+    pub powered_on: BTreeMap<Uuid, u64>,
 }
 
 /// HA 관리자가 게시판에 쓰는 미리 고르기 결과
@@ -76,6 +82,21 @@ impl PlacementBoard {
 
     pub(crate) fn update(&self, f: impl FnOnce(&mut Board)) {
         f(&mut self.0.lock().unwrap());
+    }
+
+    /// 전원 관리자의 마지막 판단(계획 93-6 — 시험이 본다)
+    pub fn dpm(&self) -> Option<orbivisor_types::dpm::DpmBoard> {
+        self.0.lock().unwrap().dpm.clone()
+    }
+
+    /// 대기 노드인데 BMC가 켜졌다고 처음 답한 때(계획 93-6 — 시험이 본다)
+    pub fn powered_on(&self) -> BTreeMap<Uuid, u64> {
+        self.0.lock().unwrap().powered_on.clone()
+    }
+
+    /// 배치가 자리 없음으로 마지막으로 거절한 때(계획 93-6 — 시험이 본다)
+    pub fn shortfall_at(&self) -> Option<u64> {
+        self.0.lock().unwrap().shortfall_at
     }
 
     /// 추천 `id`를 적용해 만든 마이그레이션 Task를 적는다(없는 추천이면 그대로).
@@ -164,6 +185,7 @@ pub fn placement_status(
         nodes,
         recommendations: board.recommendations,
         ha_readiness,
+        dpm: board.dpm,
         hidden_recommendations: 0,
     })
 }
@@ -216,5 +238,16 @@ impl orbivisor_peer::PlacementSource for PlacementStatusSource {
         let status = placement_status(&self.cluster, &self.board).map_err(|e| e.to_string())?;
         *self.cache.lock().unwrap() = Some((now, term, status.clone()));
         Ok(status)
+    }
+
+    /// 다른 노드의 배치가 자리 없음으로 거절했다(계획 93-6 `RecordPlacementShortfall`) — 리더 메모리에 적는다.
+    async fn shortfall(&self, reason: String) -> Result<(), String> {
+        if self.cluster.members().leader != Some(self.cluster.id()) {
+            return Err("not the leader".into());
+        }
+        tracing::debug!(%reason, "placement shortfall reported");
+        self.board
+            .update(|b| b.shortfall_at = Some(crate::auth::unix_now()));
+        Ok(())
     }
 }

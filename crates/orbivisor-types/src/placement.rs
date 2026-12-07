@@ -409,6 +409,10 @@ pub struct PlacementStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ha_readiness: Option<crate::simulate::HaReadinessReport>,
+    /// 리더 전원 관리자의 마지막 판단(계획 93-6, `GET /dpm`). 이 칸을 모르는 옛 리더나 아직 판단하지 않은 리더의 답에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub dpm: Option<crate::dpm::DpmBoard>,
     /// 요청자가 볼 수 없는(폴더 권한) VM이라 `recommendations`에서 이름·id 없이 뺀 수(계획 81 리뷰 2). API가 요청자마다
     /// 채운다(리더가 만든 상태에는 늘 0).
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -894,6 +898,7 @@ mod tests {
             nodes: vec![node.clone()],
             recommendations: vec![],
             ha_readiness: None,
+            dpm: None,
             hidden_recommendations: 0,
         };
         let json = serde_json::to_value(&status).unwrap();

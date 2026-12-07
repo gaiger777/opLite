@@ -219,3 +219,7 @@
 1 5fee56860ef54a1f7b99b9732b83475b0453cbac415ae508a26dc2c2423cb7da
 # 계획 93-1 + 93-4·93-5 합침: 위 두 판단(전력 칸·NodePower·Task)을 함께 담은 모양. 모두 선택 칸·기능 뒤에서만 쓰므로 같은 번호
 1 f072abfbe16f2e134bf750acc70cad63f55ab686e74eb16979a656ab94c9483b
+# 계획 93-6: 경보 조건 node_wake_failed(기본 안전 규칙 default-node-wake-failed — 기능 dpm이 모든 노드에 있을 때만 깔고 받음), 노드 사이 답
+# PlacementStatus.dpm(DpmBoard — 없으면 빠짐, 옛 노드는 모르는 칸을 무시), 응답·요청 자료형 DpmStatus·DpmNodeView·DpmPreview·DpmPreviewRequest·
+# SettingsPatch.energy(EnergyPatch)를 더함. 저장하는 새 값은 경보 조건 하나뿐이고 기능 뒤라 섞인 판에서 쓰이지 않음 → 같은 번호
+1 16fcad1b8dc927ff7d2fc436eaa83710c9c1164f79f8a8ed588dcdb80f3bfa42

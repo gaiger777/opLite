@@ -1975,6 +1975,150 @@ pub fn standby_check(f: &StandbyFacts) -> Result<(), String> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 아낀 전력·대기 구간(93-6)
+
+/// 대기 한 번에 아낀 Wh(설계 §8.1 `saved_wh` = 대기 시간 × (유휴 W − 대기 W)). 아직 깨어나지 않았으면 `now`까지 센다. 유휴 W를
+/// 모르면 없다. 대기 W를 두지 않았으면 0으로 본다.
+pub fn saved_wh(
+    cycle: &PowerCycle,
+    idle_w: Option<f32>,
+    standby_w: Option<f32>,
+    now: u64,
+) -> Option<u64> {
+    let idle = idle_w?;
+    let saved_w = (idle - standby_w.unwrap_or(0.0)).max(0.0);
+    let secs = cycle.on_at.unwrap_or(now).saturating_sub(cycle.off_at);
+    Some((f64::from(saved_w) * secs as f64 / 3600.0).round() as u64)
+}
+
+/// 닫혔는데 아낀 Wh가 비어 있는 대기 기록에 [`saved_wh`]를 채운다. 무엇이든 채웠으면 참.
+pub fn fill_saved(
+    status: &mut NodePowerStatus,
+    idle_w: Option<f32>,
+    standby_w: Option<f32>,
+) -> bool {
+    let mut changed = false;
+    for c in status
+        .cycles
+        .iter_mut()
+        .filter(|c| c.on_at.is_some() && c.saved_wh.is_none())
+    {
+        c.saved_wh = saved_wh(c, idle_w, standby_w, 0);
+        changed |= c.saved_wh.is_some();
+    }
+    changed
+}
+
+/// 노드의 대기 구간 `[off_at, on_at)`(유닉스 초, 오래된 것부터)을 `[from, until)`로 자른다. 아직 대기면 `now`까지다. 93-2
+/// `/energy`의 kWh 셈(`energy::integrate`의 `standby_spans`)에 그대로 넘긴다.
+pub fn standby_spans(status: &NodePowerStatus, from: u64, until: u64, now: u64) -> Vec<(u64, u64)> {
+    status
+        .cycles
+        .iter()
+        .filter_map(|c| {
+            let a = c.off_at.max(from);
+            let b = c.on_at.unwrap_or(now).min(until);
+            (a < b).then_some((a, b))
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 게시판(리더 메모리 — `GET /dpm`, 노드 사이 `ReadPlacement` 답의 `dpm`)
+
+/// 추천·행동의 종류
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DpmActionKind {
+    /// 대기에 넣기 시작함(비우기)
+    Standby,
+    /// 깨우기 시작함
+    Wake,
+    /// 끄기를 되돌림(비우는 중 안전 규칙이 깨짐·깨울 일이 생김)
+    Revert,
+}
+
+/// `recommend` 모드의 추천 하나(`POST /dpm/recommendations/{id}/apply`가 다시 확인한 뒤 실행)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DpmRecommendation {
+    /// 같은 노드·같은 일의 추천이 남아 있는 동안 그대로다(리더가 바뀌면 새로).
+    pub id: Uuid,
+    pub node: Uuid,
+    /// 노드 이름
+    pub name: String,
+    pub action: DpmActionKind,
+    /// 끄기 추천의 계획
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub off: Option<OffPlan>,
+    /// 깨우기 추천의 까닭
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub reason: Option<WakeReason>,
+    /// 처음 추천한 때(유닉스 초)
+    pub since: u64,
+}
+
+/// 관리자가 한 일(최근 [`MAX_DPM_ACTIONS`]개, 새것이 끝)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DpmAction {
+    /// 유닉스 초
+    pub at: u64,
+    pub node: Uuid,
+    /// 노드 이름
+    pub name: String,
+    pub action: DpmActionKind,
+    /// 사람 글(영어)
+    pub detail: String,
+}
+
+/// 게시판의 최근 행동 수
+pub const MAX_DPM_ACTIONS: usize = 20;
+
+/// 리더 전원 관리자의 마지막 판단(메모리 — 리더가 바뀌면 비고 다음 틱에 다시 셈)
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DpmBoard {
+    /// 마지막 판단(유닉스 초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub computed_at: Option<u64>,
+    /// 끄기를 멈춘 클러스터 까닭(없으면 노드 규칙만 봄)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub hold: Option<OffHold>,
+    /// 켜진 노드들의 지금 사용률 `U`(%, 용량 가중 — 모르면 없다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cluster_u: Option<f32>,
+    /// 노드마다 끄기 후보가 아닌 첫 까닭(이름 순)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub skipped: Vec<Skip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub recommendations: Vec<DpmRecommendation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub actions: Vec<DpmAction>,
+}
+
+/// 실수 칸(`cluster_u`·`OffPlan.saved_w`)은 늘 유한하다(NaN을 쓰지 않음). `PlacementStatus`가 `Eq`라 둔다.
+impl Eq for DpmBoard {}
+
+impl DpmBoard {
+    /// 행동을 적는다(오래된 것을 버림).
+    pub fn push_action(&mut self, action: DpmAction) {
+        self.actions.push(action);
+        let over = self.actions.len().saturating_sub(MAX_DPM_ACTIONS);
+        self.actions.drain(..over);
+    }
+}
+
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }

@@ -27,6 +27,7 @@ mod cpu;
 mod cpu_baseline;
 mod dashboard;
 mod declarative;
+mod dpm_api;
 pub mod dr;
 mod drain;
 mod drift;
@@ -87,6 +88,7 @@ pub mod placement_board;
 mod placement_rules;
 mod pools;
 pub mod power_fence;
+pub mod power_manager;
 mod principals;
 mod prometheus;
 pub mod proxy;
@@ -176,6 +178,7 @@ pub use ovn_sync::{
 };
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
+pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
@@ -327,6 +330,9 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(node_power::standby_node))
         .routes(routes!(node_power::wake_node))
         .routes(routes!(node_power::power_test_node))
+        .routes(routes!(dpm_api::get_dpm))
+        .routes(routes!(dpm_api::preview_dpm))
+        .routes(routes!(dpm_api::apply_dpm_recommendation))
         // AI 운영 도우미(계획 84)
         .routes(routes!(
             ai::api::get_ai_settings,

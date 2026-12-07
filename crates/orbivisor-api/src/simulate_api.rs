@@ -948,6 +948,37 @@ pub(crate) fn simulate_off(
     }
 }
 
+/// DPM 깨우기 시뮬레이션(계획 93 §9.3 HA 대비 — `dpm::plan`의 `simulate_on`): 대기 노드 `nodes`를 켜진(유지보수 아님) 노드로
+/// 되돌린 상태의 N+1·`ha_reserve`. `nodes`가 비면 지금 상태의 판정이다(HA 관리자의 값이 아직 없을 때).
+pub(crate) fn simulate_on(
+    mut inv: Inventory,
+    settings: &SettingsSpec,
+    nodes: &[Uuid],
+) -> orbivisor_types::dpm::OnSim {
+    inv.nodes.sort_by_key(|n| n.id);
+    inv.vms.sort_by_key(|v| v.id);
+    for n in inv.nodes.iter_mut().filter(|n| nodes.contains(&n.id)) {
+        n.status.online = true;
+        n.spec.maintenance = false;
+    }
+    let scoring = Scoring {
+        loads: Loads::default(),
+        policy: settings.placement().policy,
+    };
+    let scorer = scoring.scorer();
+    let cases: Vec<(&Node, FailureOutcome)> = inv
+        .nodes
+        .iter()
+        .filter(|n| n.status.ha.is_some())
+        .map(|n| (n, failure_outcome(&inv, &[n.id], eligible, &scorer)))
+        .collect();
+    let reserve = settings.ha_reserve.map(|r| reserve_check(&inv, r));
+    orbivisor_types::dpm::OnSim {
+        readiness: readiness(&inv, &cases, reserve.clone()).level,
+        reserve_ok: reserve.is_none_or(|r| r.ok),
+    }
+}
+
 /// 노드(이름들 또는 레이블의 노드 모두)가 죽는다: HA 복구와 같은 조각으로 옮김·못 놓음·노드 뒤 상태를 구하고, 사본에서
 /// 죽은 노드를 오프라인으로, 옮긴 VM을 새 노드로 둔다(뒤 단계가 그 클러스터를 본다).
 fn fail(

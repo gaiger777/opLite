@@ -140,6 +140,22 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(default)]
     pub acknowledge_memory_risk: bool,
+    /// 에너지(계획 93): `dpm`은 DPM 설정의 준 칸만 바꾼다(범위 밖 400, 모든 노드가 `dpm`을 알아야 한다). 모드를 `off`로 바꾸면
+    /// 리더의 전원 관리자가 대기 노드를 모두 깨운다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub energy: Option<EnergyPatch>,
+}
+
+/// 에너지 설정에서 바꿀 값(계획 93)
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnergyPatch {
+    /// DPM 설정(`orbivisor_types::dpm::DpmSettings`)의 준 칸(예: `{"mode": "auto", "target_low_pct": 40}`). 기본값으로 돌아간
+    /// 칸은 쓰지 않는다.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>, nullable = false, default)]
+    pub dpm: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// 오버커밋률에서 바꿀 값(계획 86)
@@ -690,10 +706,16 @@ pub async fn patch_settings(
         && req.dr_max_parallel.is_none()
         && req.metering.is_none()
         && req.overcommit.is_none()
+        && req.energy.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering or overcommit",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit or energy",
         ));
+    }
+    // 옛 노드는 설정 `energy.dpm`을 풀지 못한다(계획 93, 검증보다 먼저). 검증은 쓰기 안에서 지금 설정에 합쳐 한다.
+    let dpm_patch = req.energy.as_ref().and_then(|e| e.dpm.as_ref());
+    if dpm_patch.is_some() {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::DPM)?;
     }
     // 옛 노드는 설정 `metering`을 풀지 못한다(계획 87, 검증보다 먼저).
     if let Some(patch) = req.metering {
@@ -946,9 +968,39 @@ pub async fn patch_settings(
             }
             *overcommit_notes.lock().unwrap() = notes;
         }
+        // 모두 기본값이면 쓰지 않는다(`energy`도 비면 빠진다).
+        if let Some(patch) = dpm_patch {
+            let current = spec
+                .energy
+                .as_ref()
+                .and_then(|e| e.dpm.clone())
+                .unwrap_or_default();
+            let next = crate::dpm_api::merge_settings(&current, patch)?;
+            let energy = spec.energy.get_or_insert_default();
+            energy.dpm = (!next.is_default()).then_some(next);
+            if energy.is_empty() {
+                spec.energy = None;
+            }
+        }
         Ok(())
     })
     .await?;
+    if dpm_patch.is_some() {
+        let mode = written
+            .spec
+            .energy
+            .as_ref()
+            .and_then(|e| e.dpm.as_ref())
+            .map(|d| d.mode)
+            .unwrap_or_default();
+        audit.detail(format!(
+            "settings dpm mode={}",
+            serde_json::to_value(mode)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default()
+        ));
+    }
     let overcommit_notes = overcommit_notes.into_inner().unwrap();
     if !overcommit_notes.is_empty() {
         audit.detail(overcommit_notes.join("; "));

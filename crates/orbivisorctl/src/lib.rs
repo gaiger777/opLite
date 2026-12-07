@@ -12,6 +12,7 @@ mod config;
 mod console;
 mod cpu;
 mod declarative;
+mod dpm;
 mod dr;
 #[cfg(test)]
 mod fake_api;
