@@ -310,6 +310,26 @@ impl Daemon {
         );
     }
 
+    /// opld가 스스로 끝났으면(시험 빌드의 `[test] host_poweroff = "exit"`) 거두고 다시 띄운다(기다리지 않음 — 가짜 BMC·WoL이
+    /// 부른다, 계획 93-8). 아직 돌고 있으면 아무것도 하지 않고 false다.
+    pub fn respawn_if_exited(&mut self) -> bool {
+        if let Some(child) = self.child.as_mut() {
+            if child.try_wait().unwrap().is_none() {
+                return false;
+            }
+            self.child = None;
+        }
+        self.spawn();
+        true
+    }
+
+    /// opld가 스스로 끝났는지(돌고 있거나 띄우지 않았으면 false)
+    pub fn exited(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|c| c.try_wait().unwrap().is_some())
+    }
+
     /// `start`한 뒤 아직 멈추지 않았는지
     pub fn is_running(&self) -> bool {
         self.child.is_some()

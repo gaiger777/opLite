@@ -164,6 +164,7 @@ impl Case {
             reserve_ok: self.reserve_ok,
             lookahead: self.lookahead,
             shortfall: self.shortfall,
+            minute_secs: 60,
             simulate_off: &off_logged,
             simulate_on: on,
         };
@@ -198,6 +199,7 @@ impl Case {
             reserve_ok: self.reserve_ok,
             lookahead: self.lookahead,
             shortfall: self.shortfall,
+            minute_secs: 60,
             simulate_off: off,
             simulate_on: &ok_on,
         };
@@ -972,6 +974,10 @@ fn mode_off_wakes_every_standby_node() {
             .all(|w| w.auto && w.reason == WakeReason::ModeOff)
     );
     assert_eq!(plan.hold, Some(OffHold::ModeOff));
+    // 손으로 넣은 대기(수동·깨우기 시험)는 깨우지 않는다(DPM을 켜지 않은 클러스터의 `node standby`).
+    case.node_mut("l5").status.by = Some(PowerBy::Manual);
+    let woken: Vec<Uuid> = case.run().wake.iter().map(|w| w.node).collect();
+    assert_eq!(woken, vec![id(4), id(6)]);
     // 끌 노드가 있어도 끄지 않음
     let case = Case {
         settings: DpmSettings::default(),

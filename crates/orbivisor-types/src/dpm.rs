@@ -910,6 +910,9 @@ pub struct DpmInputs<'a> {
     pub lookahead: Lookahead,
     /// 지난 5분에 배치가 자리 없음으로 거절함
     pub shortfall: bool,
+    /// 설정의 "분" 하나(초): 끄기 사이·깨운 뒤 다시 끄기까지(`off_cooldown_mins`·`min_on_mins`)를 이 단위로 센다. 늘 60이고 여러 데몬
+    /// 시험(`orbivisord` `[test] dpm_minute_secs`)만 줄인다.
+    pub minute_secs: u64,
     pub simulate_off: &'a dyn Fn(Uuid) -> OffSim,
     pub simulate_on: &'a dyn Fn(&[Uuid]) -> OnSim,
 }
@@ -1398,7 +1401,7 @@ fn cheap_rules(
             .iter()
             .filter_map(|v| v.status.cycles.iter().map(|c| c.off_at).max())
             .max();
-        let cooldown = u64::from(s.off_cooldown_mins) * 60;
+        let cooldown = u64::from(s.off_cooldown_mins) * inputs.minute_secs;
         if let Some(at) = last_off
             && now.saturating_sub(at) < cooldown
         {
@@ -1411,7 +1414,7 @@ fn cheap_rules(
                 ),
             ));
         }
-        let min_on = u64::from(s.min_on_mins) * 60;
+        let min_on = u64::from(s.min_on_mins) * inputs.minute_secs;
         if let Some(at) = view.status.last_on_at()
             && now.saturating_sub(at) < min_on
         {
@@ -1635,12 +1638,18 @@ pub fn plan(inputs: &DpmInputs) -> DpmPlan {
     // 깨우기
     let order = wake_order(&views);
     let mut wake: Vec<(&DpmNode, WakeReason)> = Vec::new();
+    // 끄기 해제(모드 off·빼기)는 DPM이 재운 노드만 깨운다 — 손으로 넣은 대기(`node standby`·깨우기 시험)는 DPM을 켜지 않은 클러스터에서도
+    // 그대로 둔다.
+    let released = order.iter().filter(|n| {
+        views
+            .iter()
+            .any(|v| v.node.id == n.id && v.status.by != Some(PowerBy::Manual))
+    });
     if s.mode == DpmMode::Off {
-        wake.extend(order.iter().map(|n| (*n, WakeReason::ModeOff)));
+        wake.extend(released.map(|n| (*n, WakeReason::ModeOff)));
     } else {
         wake.extend(
-            order
-                .iter()
+            released
                 .filter(|n| {
                     n.power
                         .as_ref()

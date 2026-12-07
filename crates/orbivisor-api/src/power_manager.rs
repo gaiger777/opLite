@@ -198,6 +198,7 @@ impl Prepared {
             reserve_ok: self.reserve_ok,
             lookahead: self.lookahead,
             shortfall: self.shortfall,
+            minute_secs: c.minute_secs,
             simulate_off: &simulate_off,
             simulate_on: &simulate_on,
         };
@@ -238,6 +239,7 @@ impl Prepared {
             reserve_ok: true,
             lookahead: self.lookahead,
             shortfall: self.shortfall,
+            minute_secs: c.minute_secs,
             simulate_off: &simulate_off,
             simulate_on: &simulate_on,
         };
@@ -254,6 +256,11 @@ impl Prepared {
             Err(s) => Err(s),
         }
     }
+}
+
+/// 분으로 정한 간격 `secs`(자리 모자람 기억·부하 다시 읽기)를 설정의 "분" 단위([`Collected::minute_secs`])로 고친다.
+fn in_minutes(c: &Collected, secs: u64) -> u64 {
+    secs * c.minute_secs / 60
 }
 
 /// 허용 창의 시간대(설계 §9.4 — 탄소 일정과 같음): `energy.carbon.timezone`, 없으면 UTC.
@@ -318,7 +325,7 @@ pub(crate) async fn prepare(
         .placement
         .read()
         .shortfall_at
-        .is_some_and(|at| at > now || now - at < SHORTFALL_SECS);
+        .is_some_and(|at| at > now || now - at < in_minutes(&collected, SHORTFALL_SECS));
     let joint = cluster.raft().is_some_and(|raft| {
         raft.metrics()
             .borrow()
@@ -384,7 +391,7 @@ async fn loads(state: &AppState, c: &Collected, now: u64) -> LoadCache {
         && cache.minutes == minutes
         && cache.hours == hours
         && now >= cache.at
-        && now - cache.at < LOAD_EVERY_SECS
+        && now - cache.at < in_minutes(c, LOAD_EVERY_SECS)
     {
         return cache;
     }

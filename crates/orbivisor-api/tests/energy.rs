@@ -1,6 +1,6 @@
 //! 에너지 API(계획 93-2): `GET /energy`·`/energy/history`(가짜 전력 기록 노드 — kWh·탄소·coverage·PUE·`recompute`, 옛 노드
 //! `unsupported`·꺼진 노드 `unreachable`), `PATCH /settings`의 `energy.carbon`(검사·권한·섞인 판 409·지움), 경보 지표 `power_w`의
-//! 기능 게이트. 다른 노드에 묻기는 `two_nodes.rs`의 기록 길과 같다.
+//! 기능 게이트, 대기 구간(`NodePower.status.cycles` → `standby_s`). 다른 노드에 묻기는 `two_nodes.rs`의 기록 길과 같다.
 
 mod common;
 
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use common::Env;
 use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
+use orbivisor_types::dpm::{NodePower, NodePowerSpec, PowerCycle, PowerPhase};
 use orbivisor_types::metrics::{
     Cf, HistoryQuery, HistoryReply, HistoryScope, MetricsQuery, NodeSample, NodeSeries,
 };
@@ -347,4 +348,71 @@ async fn the_power_alert_metric_needs_every_node_to_know_it() {
     let (status, body) = admin.post("/alert-rules", rule("hot-power-2")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "cluster_upgrading");
+}
+
+/// 대기 구간(계획 93-6 → 93-2 연결, 93-8): `NodePower.status.cycles`가 `/energy`의 노드 줄과 `/energy/history`의 `standby_s`·
+/// `standby_kwh`(`standby_w` × 대기 시간)로 나오고, `coverage`의 분모에서 빠진다. 아직 대기인 구간은 지금까지 센다.
+#[tokio::test]
+async fn energy_reports_standby_seconds_from_the_power_cycles() {
+    let (env, _source) = start().await;
+    let viewer = env.user("vera", "viewer").await;
+    let now = u64::try_from(now_ms() / 1000).unwrap();
+    let mut p: NodePower = Resource::new(
+        "node1",
+        serde_json::from_value(json!({ "wake": [{ "kind": "bmc" }], "standby_w": 10 })).unwrap(),
+    );
+    p.id = env.node;
+    // 닫힌 대기 120초 하나와 1시간 범위 밖의 옛 대기 하나
+    p.status.cycles = vec![
+        PowerCycle {
+            off_at: now - 2 * 3600,
+            on_at: Some(now - 2 * 3600 + 600),
+            ..PowerCycle::default()
+        },
+        PowerCycle {
+            off_at: now - 180,
+            on_at: Some(now - 60),
+            ..PowerCycle::default()
+        },
+    ];
+    env.cluster.create(&p).await.unwrap();
+
+    let (status, body) = viewer.get("/energy/history?range=hour&node=node1").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let t = &body["totals"];
+    assert_eq!(t["standby_s"], 120, "{t}");
+    // 10 W × 120초
+    assert!(near(&t["standby_kwh"], 10.0 * 120.0 / 3_600_000.0), "{t}");
+    // 표본은 대기 중에도 600 W로 차 있다(가짜) — 분모가 대기를 빼므로 coverage는 1로 잘린다.
+    assert!(near(&t["coverage"], 1.0), "{t}");
+
+    // `/energy`의 노드 줄: 오늘(UTC 자정부터)에 든 만큼
+    let midnight = now - now % 86_400;
+    let overlap = |a: u64, b: u64| b.min(now).saturating_sub(a.max(midnight));
+    let want = overlap(now - 2 * 3600, now - 2 * 3600 + 600) + overlap(now - 180, now - 60);
+    let (status, body) = viewer.get("/energy").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let me = &body["nodes"][0];
+    assert_eq!(me["name"], "node1");
+    assert_eq!(me["phase"], "active");
+    assert_eq!(me["today"]["standby_s"], want, "{me}");
+    assert_eq!(body["today"]["standby_s"], want, "{body}");
+    assert_eq!(body["standby_nodes"], 0);
+
+    // 아직 대기면 지금까지 센다(대기 노드 수에도 든다).
+    p.status.phase = PowerPhase::Standby;
+    p.status.cycles.push(PowerCycle {
+        off_at: now - 30,
+        ..PowerCycle::default()
+    });
+    env.cluster
+        .update_status::<NodePowerSpec>(p.id, &p.status)
+        .await
+        .unwrap();
+    let (_, body) = viewer.get("/energy/history?range=hour&node=node1").await;
+    let s = body["totals"]["standby_s"].as_u64().unwrap();
+    assert!((150..=160).contains(&s), "{body}");
+    let (_, body) = viewer.get("/energy").await;
+    assert_eq!(body["standby_nodes"], 1);
+    assert_eq!(body["nodes"][0]["phase"], "standby");
 }

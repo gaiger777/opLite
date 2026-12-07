@@ -127,6 +127,11 @@ impl Shared {
         self.power.lock().unwrap().idle().0.map(f64::from)
     }
 
+    /// 노드 전력을 늘 `watts`로 본다(모델 원천 — 시험 빌드 `[test] power_w`).
+    pub fn fix_power(&self, watts: f64) {
+        self.power.lock().unwrap().fixed_w = Some(watts);
+    }
+
     /// 전력 기록 `Min30` 칸(1주)의 MIN·AVG로 유휴 W를 배운다(계획 93-2 — 지표 기록이 하루 한 번 부른다). 배웠으면 참.
     pub fn learn_power_idle(&self, mins: &[f64], avgs: &[f64]) -> bool {
         self.power.lock().unwrap().learn_idle(mins, avgs)

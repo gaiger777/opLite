@@ -285,6 +285,8 @@ pub(crate) struct Collected {
     pub upgrading: bool,
     pub inv: Inventory,
     pub spec: orbivisor_types::settings::SettingsSpec,
+    /// 설정의 "분" 하나(초, [`AppState::dpm_minute_secs`])
+    pub minute_secs: u64,
 }
 
 pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
@@ -396,6 +398,7 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
         upgrading,
         inv,
         spec,
+        minute_secs: state.dpm_minute_secs,
     })
 }
 
@@ -424,6 +427,7 @@ impl Collected {
             reserve_ok: true,
             lookahead: Default::default(),
             shortfall: false,
+            minute_secs: self.minute_secs,
             simulate_off: &simulate_off,
             simulate_on: &simulate_on,
         };

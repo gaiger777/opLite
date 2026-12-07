@@ -742,9 +742,12 @@ impl Member {
             });
         // 하드웨어 수집기(계획 82, Linux만): 캐시를 지표 측정기(최고 온도)·API·다른 노드(`ReadHardware`)가 함께 읽는다.
         let hardware_config = config.hardware_config();
-        let hardware_shared = hardware_config
-            .as_ref()
-            .map(|_| Arc::new(crate::hardware::Shared::default()));
+        // 시험 빌드의 고정 전력(`[test] power_w`)은 수집기가 없어도 캐시를 둔다.
+        let hardware_shared = (hardware_config.is_some() || config.fixed_power_w().is_some())
+            .then(|| Arc::new(crate::hardware::Shared::default()));
+        if let (Some(shared), Some(w)) = (&hardware_shared, config.fixed_power_w()) {
+            shared.fix_power(w);
+        }
         let hardware_source: Option<Arc<dyn orbivisor_peer::HardwareSource>> =
             hardware_shared.as_ref().map(|shared| {
                 Arc::new(crate::hardware::LiveSource {
@@ -887,6 +890,8 @@ impl Member {
             state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
+            state.dpm_history = config.dpm_history();
+            state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
             state.placement = placement;
             state.fleet = fleet;
@@ -1152,8 +1157,8 @@ impl Member {
         runner_config.backup_serve_exe = std::env::current_exe().ok();
         runner_config.backup_serve_scope = config.hypervisor.systemd_scope;
         // DPM(계획 93-5): 대기에 들어갈 때 WoL 켜고 `systemctl poweroff`, 다른 노드를 깨우는 매직 패킷(UDP 9)
-        runner_config.host_power = Some(Arc::new(orbivisor_driver::CommandHostPower::default()));
-        runner_config.wake = Some(Arc::new(orbivisor_driver::UdpWakeSender::default()));
+        runner_config.host_power = Some(Arc::new(config.host_power()));
+        runner_config.wake = Some(Arc::new(config.wake_sender()));
         // ESXi 가져오기의 자격 증명은 API가 받아 두고 가져오기 Task가 쓴다.
         runner_config.import_credentials = state.import_credentials.clone();
         runner_config.ceph = Some(ceph.clone());
@@ -1273,7 +1278,7 @@ impl Member {
         });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
-            orbivisor_api::PowerManager::spawn(state.clone(), Default::default())
+            orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
         });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {

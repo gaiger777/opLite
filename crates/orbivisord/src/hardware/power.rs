@@ -221,6 +221,8 @@ pub struct PowerCache {
     /// 마지막 표본이 고른 원천
     last: Option<PowerSource>,
     pub wol: Vec<WolPort>,
+    /// 늘 이 W(모델 원천 — 시험 빌드 `[test] power_w`)
+    pub fixed_w: Option<f64>,
 }
 
 impl PowerCache {
@@ -269,6 +271,7 @@ impl PowerCache {
     /// 표본 하나: 모델 값을 CPU 사용률로 고치고 원천을 골라 돌려준다. 측정 원천 값은 유휴 배우기에 넣는다.
     pub fn sample(&mut self, cpu: Option<f64>) -> Option<PowerNow> {
         match (self.config.model(), cpu) {
+            _ if self.fixed_w.is_some() => self.set(PowerSource::Model, self.fixed_w, None),
             (Some((idle, max)), Some(cpu)) => {
                 self.set(PowerSource::Model, Some(model_watts(idle, max, cpu)), None)
             }

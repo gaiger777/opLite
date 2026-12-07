@@ -81,6 +81,11 @@ migration-it = []
 # E2E. qemu-it의 준비물과 qemu-img가 필요하다.
 # 제어 소켓의 `POST /v1/test/isolate`·`/v1/test/heal`로 노드 간 통신을 끊고 잇는다(orbivisor-peer `fault-it`).
 ha-it = ["orbivisor-peer/fault-it"]
+# 한 호스트의 orbivisord 다섯(투표 셋)과 QEMU VM으로 DPM 대기·깨우기를 끝까지 보는 E2E(계획 93-8, `tests/dpm.rs`): 시험 고리 설정
+# `[test] host_poweroff = "exit"`(대기 Task가 호스트를 끄는 대신 프로세스를 끝냄)·`wol_target`(매직 패킷을 시험의 가짜 WoL 수신기로)·
+# `power_w`(고정 전력)·`dpm_tick_secs`(관리자 틱)·`dpm_minute_secs`(설정의 "분"을 초로)·`dpm_load_pct`(고정 CPU 부하 기록).
+# 가짜 Redfish(`orbivisor-api/tests/common/fake_bmc.rs`)와 가짜 WoL 수신기가 데몬을 다시 띄운다. qemu-it의 준비물과 qemu-img가 필요하다.
+dpm-it = []
 # 시험 빌드에만 있는 굶김 시험 고리: 설정 `[test] block_api_ms`와 제어 소켓의 `POST /v1/test/block-api`
 # (`api` 실행기의 작업자를 모두 막음)·`GET /v1/test/raft`(리더·임기·리스 나이). 배포 빌드에는 넣지 않는다.
 # orbivisord 셋으로 리더의 `api` 실행기를 막아도 HA 리스와 Raft 리더가 그대로인지 보는 시험(QEMU 없음).
@@ -185,6 +190,7 @@ uuid.workspace = true
 [dev-dependencies]
 orbivisorctl.workspace = true
 orbivisor-store = { workspace = true, features = ["test-util"] }
+base64.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
