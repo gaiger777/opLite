@@ -60,6 +60,7 @@ fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
 /// UEFI VM(OS 없음)
 fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),
         name: "fleece-vm".into(),

@@ -20,6 +20,7 @@ fn host() -> HostProfile {
 
 fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id,
         name: "it-vm".into(),
