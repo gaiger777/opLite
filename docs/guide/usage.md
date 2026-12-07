@@ -10,6 +10,7 @@ VM마다 **무엇을 얼마나 가졌나**(vCPU·메모리·붙은 볼륨 크기
 - [청구 기준 셋](#청구-기준-셋)
 - [실효와 보류](#실효와-보류)
 - [덮음과 품질 표시](#덮음과-품질-표시)
+- [전력량과 탄소](#전력량과-탄소)
 - [확정](#확정)
 - [기간과 시간대](#기간과-시간대)
 - [화면](#화면)
@@ -98,6 +99,21 @@ API 구간의 `configured_vcpus`·`configured_memory_mib`. 다시 켜면 그때 
 | `no_tap` | 사용자 모드 NIC라 네트워크를 잴 수 없음 |
 | `no_blockstats` | 디스크 카운터를 읽지 못함 |
 | `before_start` | 기간 일부가 계량 시작 전 |
+| `power_estimated` | 그 시간 전력 원천이 추정(RAPL·모델) — 전력량·탄소가 거칠다. **`include=energy` 없는 내보내기에는 싣지 않는다**(바이트 그대로) |
+
+## 전력량과 탄소
+
+계획 93(기능 `usage-energy` — 모든 노드가 알 때만 쓴다). VM을 돌리는 노드가 5초마다 셈한 **VM 추정 전력 몫**(동적 = CPU 시간 비, 유휴 = 할당 메모리 비 —
+공식은 [에너지와 전원 관리](energy.md#vm-전력-몫))을 다른 사용 합과 같은 정시 칸에 적분해 `energy_mwh`(밀리와트시)·`co2_mg`(그 표본 시각의 탄소 강도 —
+[탄소](energy.md#탄소와-pue))를 쌓는다. 1 mWh·1 mg 아래 나머지는 VM마다 넘겨 이어 센다(작은 VM도 덜 세지 않게).
+
+- **답.** `/usage/vms`·`/usage/vms/{key}`(합·막대)·`/usage/folders`의 합에 `energy_kwh`·`co2_kg`(셋째 자리, 0이면 빠짐), 정렬 키 `energy_kwh`·`co2_kg`.
+  화면 **가상 머신 › 사용량**에 전력량(kWh)·CO₂(kg) 열.
+- **내보내기.** `include=energy`일 때만 `vms`·`vm`·`folders` 끝에 `energy_kwh`·`co2_kg` 두 열(`volumes`에는 없음). 없으면 바이트까지 전과 같다(같은 장부에 전력 칸이
+  있어도). CLI `orbivisorctl usage [vm|folders] --include energy`(표는 `TX_PKT` 뒤 `KWH`·`CO2_KG`, `-o csv`는 내보내기 그대로).
+- **PUE를 곱하지 않는다**(VM 몫은 IT 부하). 노드 몫(`P_host` — 빈 자리·호스트)은 VM 장부에 없다 — 노드 kWh는 `orbivisorctl energy`.
+- **추정이다.** 원천이 RAPL·모델이면 품질 `power_estimated`. 탄소 설정이 없던 시간은 탄소 0. 전력 원천이 없는 노드에서 돈 시간은 0이다.
+- 곁 장부의 날 줄·날 합은 전력 칸이 있을 때만 새 형식(판 2)으로 쓴다 — 기능을 쓰지 않으면 바이트·`digest` 그대로. 전력 칸을 쓴 뒤 옛 판으로 되돌리기는 지원하지 않는다.
 
 ## 확정
 
@@ -134,6 +150,7 @@ orbivisorctl usage --from 2026-11-01T00:00:00+09:00 --until 2026-12-01T00:00:00+
 orbivisorctl usage vm web-01 --period 1w             # 할당 구간 표 + 단계 막대(지운 VM은 id로)
 orbivisorctl usage folders --period this-month
 orbivisorctl usage volumes --unattached
+orbivisorctl usage --include energy -o csv > energy.csv   # 끝에 energy_kwh·co2_kg(계획 93)
 ```
 
 표의 시각은 연도 포함 절대 시각이다. `-o csv`는 서버 내보내기를 그대로 받는다(아래 열). `-o json`은 API 답 그대로.
@@ -144,7 +161,7 @@ orbivisorctl usage volumes --unattached
 | `GET /api/v1/usage/vms/{id 또는 이름}` | 한 VM(지운 것도): 할당 구간(`segments` — 실효·보류·노드·`changed_by`), 디스크 크기 구간(`disks`), 단계 막대(`step=hour\|day\|week\|month\|year`, 점 ≤ 1000), 합계 |
 | `GET /api/v1/usage/folders` | 폴더(하위 포함)별 — 구간마다 그때 폴더로 나눔 |
 | `GET /api/v1/usage/volumes?attached=false` | 붙지 않은 동안의 볼륨 GiB·시간(`true`면 붙은 동안, 없으면 전부) |
-| `GET /api/v1/usage/export?kind=vms\|vm\|folders\|volumes&format=csv\|json` | 위와 같은 질의를 흘려 냄(감사 `usage.export`) |
+| `GET /api/v1/usage/export?kind=vms\|vm\|folders\|volumes&format=csv\|json` | 위와 같은 질의를 흘려 냄(감사 `usage.export`), `include=energy`면 끝에 전력 두 열 |
 
 기간은 모두 같은 매개변수다: `period`(`1h`·`1d`·`1w`·`1mo`·`1y`·`today`·`yesterday`·`this_week`·`prev_week`·`this_month`(기본)·`prev_month`·`this_year`·
 `prev_year`·`custom`) 또는 `from`·`until`(유닉스 ms 또는 RFC 3339), `tz`. 모든 답의 머리: `from_ms`·`until_ms`·`tz`·`window`·`hour_aligned`·`open`·
@@ -184,6 +201,13 @@ RFC 4180, UTF-8(BOM 없음), 줄 끝 LF, 열 이름·차례 고정(영어 snake_
 | `disk_byte_ms` | 바이트·ms | 원 정수 |
 | `cpu_ns` | ns | 원 정수 |
 | `measured_ms` | ms | 측정이 덮은 시간 |
+
+`include=energy`일 때만 끝에 두 열이 더 붙는다(`vms`·`vm`·`folders`):
+
+| 열 | 단위 | 뜻 |
+|---|---|---|
+| `energy_kwh` | kWh | 추정 전력량(셋째 자리, PUE 곱하지 않음) |
+| `co2_kg` | kg CO₂e | 잰 때의 강도로 셈한 탄소(셋째 자리) |
 
 요금 쪽이 다른 반올림·단위로 다시 셈하려면 원 정수 열을 쓴다(예: vCPU·시간 = `vcpu_ms_running` ÷ 3,600,000).
 

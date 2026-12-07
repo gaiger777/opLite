@@ -238,3 +238,10 @@
 1 16fcad1b8dc927ff7d2fc436eaa83710c9c1164f79f8a8ed588dcdb80f3bfa42
 # 계획 93-2·93-3 + 93-6 합침: 위 판단들을 함께 담은 모양(EnergyPatch에 carbon·dpm 둘) → 같은 번호
 1 6d530f172f180ad2461ff272296e34b6ecae357a7ea3a4fa67c588fda11deffd
+# 계획 93 전체 판단(93-9 — 지문 줄 없음, 위 줄들의 정리): 계획 93이 더한 저장 자료는 모두 "비면 쓰지 않음 + 기능 게이트"다 — NodeHardwareSpec.power·
+# NodeStatus.power(power-metrics), SettingsSpec.energy.carbon(power-metrics)·energy.dpm(dpm), 종류 NodePower·TaskOp node-standby·node-wake·CommandFence.on·
+# 경보 조건 node_wake_failed(dpm), UsageSlot·UsageTotals energy_mwh·co2_mg와 곁 장부 날 줄·날 합 판 2(usage-energy — 전력 칸이 있을 때만). 표본 칸
+# (power_*·co2_rate)은 저장 자료형이 아니고, RRD 칸 id 18·19는 따로 둔 metrics/power/node.rrd에만 든다(기존 node.rrd 칸 목록 그대로). 기능을 쓰지 않는
+# 클러스터는 바이트 그대로이고 섞인 판에서는 새 자료가 생기지 않으므로 DATA_FORMAT은 1 그대로다. 다만 업그레이드를 마치고 기능을 쓴 뒤(NodePower·energy
+# 설정·전력 칸을 쓴 뒤) 노드를 앞 판으로 내려 깔기는 지원하지 않는다(계획 87·82와 같은 규칙) — 되돌리기 전에 NodePower·energy 설정·node_wake_failed
+# 규칙을 지우고 대기 노드를 깨운다. 계량 장부의 판 2 줄은 지울 수 없어, 전력 칸을 쓴 장부는 앞 판으로 되돌릴 수 없다.
