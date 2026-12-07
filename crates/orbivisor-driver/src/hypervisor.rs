@@ -404,6 +404,19 @@ pub trait Hypervisor: Send + Sync {
     async fn block_resize(&self, id: Uuid, disk: usize, size_bytes: u64)
     -> Result<(), DriverError>;
 
+    /// 실행 중인 VM의 `disk`번째 디스크(스펙의 `disks` 순서)가 놓인 블록 장치 노드(`disk{i}-file`)를 같은 옵션으로 다시
+    /// 연다(QMP `blockdev-reopen`, 계획 91 §7.3의 대안 — `lvextend`로 늘린 공유 LVM 장치의 끝을 도는 QEMU가 다시 읽게).
+    /// [`orbivisor_types::storage::RunningReserve::ExtendAndRefresh`]일 때만 부른다. 기본은 할 일이 없다.
+    async fn refresh_disk(&self, _id: Uuid, _disk: usize) -> Result<(), DriverError> {
+        Ok(())
+    }
+
+    /// 쓸 자리가 없어(`ENOSPC`) 멈춘 디스크의 순번(스펙의 `disks` 순서) — QMP `query-block`의 `io-status: nospace`(계획 91
+    /// §7.3 안전망: 예약 셈이 틀려 공유 LVM LV가 찬 VM). 기본은 없다.
+    async fn nospace_disks(&self, _id: Uuid) -> Result<Vec<usize>, DriverError> {
+        Ok(Vec::new())
+    }
+
     /// 실행 중인 VM을 멈춘다(QMP `stop`). 돌아오면 게스트의 블록 I/O가 끝나 있으므로 디스크를
     /// 바깥에서 찍을 수 있다. 반드시 `resume`으로 이어서 실행한다. 그러지 못한 채 opld가 끝나면
     /// 다음에 다시 붙을 때(`start`) 이어서 실행한다.

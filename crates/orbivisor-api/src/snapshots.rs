@@ -4,14 +4,17 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::cloud_init::{CloudInit, PASSWORD_MASK, is_crypt_hash};
 use orbivisor_types::cpu::{CpuFlag, CpuModel};
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{FOLDERS, HOTPLUG, K8S_INTEGRATION, NodeSpec, TEMPLATES};
+use orbivisor_types::node::{
+    FOLDERS, HOTPLUG, K8S_INTEGRATION, LVM_SHARED_QCOW2, NodeSpec, TEMPLATES,
+};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec, SnapshotStatus};
 use orbivisor_types::storage::{
@@ -21,8 +24,8 @@ use orbivisor_types::storage::{
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::template::{CloneOverrides, apply_overrides, grown_disks};
 use orbivisor_types::vm::{PowerState, RunningHardware, Vm, VmPhase, VmSpec};
-use serde::Deserialize;
-use utoipa::ToSchema;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::audit::AuditNote;
@@ -32,6 +35,7 @@ use crate::cluster::{missing_feature, require_feature};
 use crate::error::{ApiError, Json};
 use crate::resources::{List, check_name, lookup};
 use crate::score::Scorer;
+use crate::snapshot_reserve::{self, Adding, LvReserve};
 use crate::state::AppState;
 use crate::tasks::{LINKED_ONLY_FROM_TEMPLATES, create_task, unlinkable};
 use crate::vms::{
@@ -53,6 +57,39 @@ pub struct CreateSnapshotRequest {
     pub description: String,
     /// 메모리 상태도 담는다. 기본은 VM이 실행 중이고 디스크가 있으며 실행 중에 바꾼 하드웨어가 없으면 true다.
     pub memory: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSnapshotQuery {
+    /// 검사만 하고 만들지 않는다(200 [`SnapshotPreview`], Task 없음, 감사에 적지 않는다).
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// `POST /vms/{key}/snapshots?dry_run=true`의 답: 검사를 모두 지났고, 찍으면 공유 LVM qcow2 디스크의 LV를 이만큼 늘린다
+/// (계획 91 §7.3). 남은 공간이 모자라면 미리 보기도 507이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SnapshotPreview {
+    pub vm: String,
+    /// 메모리 상태도 담는다
+    pub memory: bool,
+    /// 더 잡을 공간의 합(바이트) — 디스크마다의 `grow_bytes`의 합. 공유 LVM qcow2 디스크가 없으면 0
+    pub reserve_bytes: u64,
+    /// 공유 LVM qcow2 디스크마다의 예약
+    pub disks: Vec<DiskReserve>,
+}
+
+/// 공유 LVM qcow2 디스크 하나의 예약
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct DiskReserve {
+    pub volume: String,
+    pub pool: String,
+    /// 스냅샷 뒤 LV가 가져야 할 크기
+    pub lv_bytes: u64,
+    /// 지금보다 더 잡을 몫
+    pub grow_bytes: u64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -487,8 +524,8 @@ pub(crate) fn check_no_task(
     Ok(())
 }
 
-/// 디스크 스냅샷을 블록 장치의 스냅샷으로 두는 풀의 종류(`lvm-thin`, `zfs`, `rbd`). 파일 풀(qcow2
-/// 내부 스냅샷)과 스냅샷이 없는 공유 LVM 풀이면 `None`.
+/// 디스크 스냅샷을 블록 장치의 스냅샷으로 두는 풀의 종류(`lvm-thin`, `zfs`, `rbd`). 파일 풀과 공유 LVM 풀(qcow2
+/// 내부 스냅샷 — 공유 LVM은 LV 안, 계획 91 §7.2)이면 `None`.
 pub(crate) fn block_snapshot_kind(pool: &StoragePool) -> Option<&'static str> {
     match pool.spec.backend {
         PoolBackend::LvmThin { .. } => Some("lvm-thin"),
@@ -537,11 +574,13 @@ pub(crate) fn check_disks(state: &AppState, vm: &Vm) -> Result<Option<&'static s
                 ApiError::bad_request(format!("storage pool {:?} not found", volume.spec.pool))
             })?;
         if !pool_kind_supports_snapshots(&pool.spec.backend, volume.spec.format) {
-            // 공유 LVM 풀은 어떤 형식의 스냅샷도 담지 못한다.
+            // 공유 LVM 풀의 raw(두꺼운 LV)는 스냅샷이 없다 — qcow2로 복사하면 된다(계획 91 §7.2).
             let why = if matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
                 format!(
-                    "disks in storage pool {:?} cannot be snapshotted",
-                    pool.name
+                    "raw disks in storage pool {:?} have no snapshots; copy the volume to a qcow2 \
+                     volume (volume create --from-volume {} --format qcow2) and use that, or back \
+                     the VM up to a backup store",
+                    pool.name, disk.volume
                 )
             } else {
                 let only = if uses_block_snapshots(&pool) {
@@ -561,6 +600,10 @@ pub(crate) fn check_disks(state: &AppState, vm: &Vm) -> Result<Option<&'static s
                     vm.name, disk.volume
                 ),
             ));
+        }
+        // 공유 LVM 위 qcow2의 내부 스냅샷은 그것을 아는 노드만 찍는다(계획 91-3).
+        if snapshot_reserve::needs_reserve(&pool, &volume) {
+            require_feature(&state.cluster, LVM_SHARED_QCOW2)?;
         }
         let this = block_snapshot_kind(&pool);
         if method.replace(this).is_some_and(|before| before != this) {
@@ -743,13 +786,21 @@ fn mask_snapshot(state: &AppState, principal: &Principal, snapshot: &mut Snapsho
 #[utoipa::path(post, path = "/vms/{key}/snapshots", tag = "snapshots",
     params(("key" = String, Path, description = "VM id or name")),
     request_body = CreateSnapshotRequest,
-    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+    params(("key" = String, Path, description = "VM id or name"), CreateSnapshotQuery),
+    request_body = CreateSnapshotRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>,
+            description = "the task; with dry_run=true the answer is 200 and a SnapshotPreview instead"),
+        (status = "4XX", body = crate::error::ErrorBody),
+        (status = 507, body = crate::error::ErrorBody,
+            description = "insufficient_storage: the volume group cannot hold the snapshot reserve")))]
 pub async fn create_snapshot(
     State(state): State<Arc<AppState>>,
     _principal: Principal,
+    audit: AuditNote,
     Path(key): Path<String>,
+    Query(query): Query<CreateSnapshotQuery>,
     Json(req): Json<CreateSnapshotRequest>,
-) -> Result<(StatusCode, Json<Task>), ApiError> {
+) -> Result<Response, ApiError> {
     check_name(&req.name)?;
     if req.description.chars().count() > MAX_DESCRIPTION_CHARS {
         return Err(ApiError::bad_request(format!(
@@ -757,8 +808,28 @@ pub async fn create_snapshot(
         )));
     }
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    if query.dry_run {
+        audit.quiet();
+        let (memory, reserves) = plan_create(&state, &vm, req.memory, false)?;
+        let disks: Vec<DiskReserve> = reserves
+            .iter()
+            .map(|r| DiskReserve {
+                volume: r.volume.name.clone(),
+                pool: r.pool.name.clone(),
+                lv_bytes: r.lv_bytes,
+                grow_bytes: r.grow_bytes,
+            })
+            .collect();
+        return Ok(Json(SnapshotPreview {
+            vm: vm.name.clone(),
+            memory,
+            reserve_bytes: snapshot_reserve::grow_bytes(&reserves),
+            disks,
+        })
+        .into_response());
+    }
     let task = start_create(&state, &vm, req.name, req.description, req.memory, false).await?;
-    Ok((StatusCode::ACCEPTED, Json(task)))
+    Ok((StatusCode::ACCEPTED, Json(task)).into_response())
 }
 
 /// [`create_snapshot`]의 본문: `pending` 스냅샷과 그것을 채울 Task를 만든다. 예약 작업도 쓴다
@@ -771,6 +842,56 @@ pub(crate) async fn start_create(
     memory: Option<bool>,
     scheduled: bool,
 ) -> Result<Task, ApiError> {
+    let (memory, _) = plan_create(state, vm, memory, scheduled)?;
+    let mut snapshot: Snapshot = Resource::new(
+        "",
+        SnapshotSpec {
+            vm: vm.id,
+            name,
+            parent: vm.status.snapshot,
+            memory,
+            description,
+            scheduled,
+            vm_spec: vm.spec.clone(),
+            // 옛 노드는 이 필드가 있는 스냅샷을 읽지 못한다. 없으면 되돌리기가 배치 없이 켠다.
+            hardware: if memory && missing_feature(&state.cluster, HOTPLUG)?.is_empty() {
+                vm.status.hardware.clone()
+            } else {
+                None
+            },
+        },
+    );
+    snapshot.name = snapshot.id.to_string();
+    // 같은 VM에 같은 이름이 있으면 저장소가 거부한다(409 name_taken).
+    state.cluster.create(&snapshot).await?;
+    let op = TaskOp::SnapshotCreate {
+        snapshot: snapshot.id,
+    };
+    match create_task(&state.cluster, op, vm.id, vm_node(state, vm)).await {
+        Ok(task) => Ok(task),
+        Err(e) => {
+            // 채울 Task가 없는 pending 스냅샷은 이름만 차지한다. 지우지 못하면 주인 노드의
+            // Task 실행기가 다음 시작에 고아로 지운다.
+            if let Err(d) = state
+                .cluster
+                .delete::<SnapshotSpec>(snapshot.id, None)
+                .await
+            {
+                tracing::warn!(snapshot = %snapshot.id, error = %d, "cannot remove snapshot without a task");
+            }
+            Err(e)
+        }
+    }
+}
+
+/// 스냅샷을 찍을 수 있는지 모두 확인하고 메모리를 담을지와 공유 LVM qcow2 디스크의 예약(계획 91 §7.3)을 돌려준다. 예약이
+/// VG의 남은 공간보다 크면 507 `insufficient_storage`.
+fn plan_create(
+    state: &AppState,
+    vm: &Vm,
+    memory: Option<bool>,
+    scheduled: bool,
+) -> Result<(bool, Vec<LvReserve>), ApiError> {
     // 템플릿은 스냅샷이 없다(되돌리기가 연결 복제의 기반을 바꾼다).
     check_not_template(vm)?;
     // 복제본은 활성 층만 담아 승격·마이그레이션 뒤 스냅샷 기록이 매달린다.
@@ -847,45 +968,19 @@ pub(crate) async fn start_create(
             vm.name
         )));
     }
-    let mut snapshot: Snapshot = Resource::new(
-        "",
-        SnapshotSpec {
-            vm: vm.id,
-            name,
-            parent: vm.status.snapshot,
-            memory,
-            description,
-            scheduled,
-            vm_spec: vm.spec.clone(),
-            // 옛 노드는 이 필드가 있는 스냅샷을 읽지 못한다. 없으면 되돌리기가 배치 없이 켠다.
-            hardware: if memory && missing_feature(&state.cluster, HOTPLUG)?.is_empty() {
-                vm.status.hardware.clone()
-            } else {
-                None
-            },
+    // 메모리 상태는 첫 디스크에 든다. 크기는 아직 모르므로 VM의 메모리 크기로 잡는다.
+    let disks = snapshot_reserve::vm_disks(&state.cluster, &vm.spec)?;
+    let adding = Adding {
+        snapshots: 1,
+        vmstate_bytes: if memory {
+            u64::from(vm.spec.memory_mib) << 20
+        } else {
+            0
         },
-    );
-    snapshot.name = snapshot.id.to_string();
-    // 같은 VM에 같은 이름이 있으면 저장소가 거부한다(409 name_taken).
-    state.cluster.create(&snapshot).await?;
-    let op = TaskOp::SnapshotCreate {
-        snapshot: snapshot.id,
     };
-    match create_task(&state.cluster, op, vm.id, vm_node(state, vm)).await {
-        Ok(task) => Ok(task),
-        Err(e) => {
-            // 채울 Task가 없는 pending 스냅샷은 이름만 차지한다. 지우지 못하면 주인 노드의
-            // Task 실행기가 다음 시작에 고아로 지운다.
-            if let Err(d) = state
-                .cluster
-                .delete::<SnapshotSpec>(snapshot.id, None)
-                .await
-            {
-                tracing::warn!(snapshot = %snapshot.id, error = %d, "cannot remove snapshot without a task");
-            }
-            Err(e)
-        }
-    }
+    let reserves = snapshot_reserve::reserves(&state.cluster, &disks, adding)?;
+    snapshot_reserve::check_room(&state.cluster, &reserves)?;
+    Ok((memory, reserves))
 }
 
 /// 디스크·UEFI 변수·VM 스펙을 스냅샷 것으로 되돌릴 Task를 돌려준다(202). 실행 중이면 강제로 끈다.

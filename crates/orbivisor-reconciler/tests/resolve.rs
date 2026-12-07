@@ -306,6 +306,7 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
+            discard: false,
         }]
     );
     assert_eq!(
@@ -1111,6 +1112,7 @@ async fn resolves_rbd_volumes_to_images() {
             format: ImageFormat::Raw,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
+            discard: false,
         }]
     );
 }

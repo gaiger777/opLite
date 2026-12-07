@@ -372,8 +372,8 @@ fn leader_leaf(
 ) -> Option<LeafFindings> {
     let c = t.condition;
     use super::engine::{
-        drift_findings, joined_findings, renew_findings, rpo_findings, source_returned,
-        store_findings, suspicion_findings, token_findings, verify_findings,
+        drift_findings, joined_findings, lock_host_findings, renew_findings, rpo_findings,
+        source_returned, store_findings, suspicion_findings, token_findings, verify_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -392,6 +392,7 @@ fn leader_leaf(
             from_bools(renew_findings(w.cluster, *failures)?)
         }
         AlertCondition::ApplySetDrift => from_bools(drift_findings(w.cluster)?),
+        AlertCondition::PoolLockHostConflict => from_bools(lock_host_findings(w.cluster, w.nodes)?),
         AlertCondition::TokenExpiring { days } => {
             from_bools(token_findings(w.cluster, *days, crate::auth::unix_now())?)
         }

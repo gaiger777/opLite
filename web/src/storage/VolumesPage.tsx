@@ -24,6 +24,9 @@ import { isIso } from "@/isos/isos";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
 import { useCreateParam } from "@/lib/createParam";
+import { clusterHas, LVM_SHARED_QCOW2, onSharedLvm } from "@/storage/san";
+import { CopyToQcow2Dialog } from "@/storage/SanParts";
+import { useSanStrings } from "@/storage/sanStrings";
 import { trackTask } from "@/tasks/tasks";
 import { isTemplate } from "@/templates/templates";
 import { isStopped } from "@/vms/actions";
@@ -44,6 +47,7 @@ export function VolumesPage() {
   const volumes = useList("volume");
   const vms = useList("vm");
   const nodes = useList("node");
+  const pools = useList("storage-pool");
   // 목록 위 제자리 카드: 빈 볼륨·디스크 이미지(올리기·받기). null은 아직 연 적 없음 — 접어도 값은 카드에 남는다
   const [creating, setCreating] = useState<boolean | null>(null);
   const [adding, setAdding] = useState<boolean | null>(null);
@@ -63,6 +67,9 @@ export function VolumesPage() {
   const showIsos = state.get("iso") === "1";
   const [deleting, setDeleting] = useState<Volume | null>(null);
   const [flattening, setFlattening] = useState<Volume | null>(null);
+  // 공유 LVM raw 볼륨 → 같은 풀 qcow2 사본(계획 91 §11). 모든 노드가 LV 위 qcow2를 알 때만.
+  const [copying, setCopying] = useState<Volume | null>(null);
+  const copies = useSanStrings() && clusterHas(nodes.data, LVM_SHARED_QCOW2);
   // 볼륨 id. 대화상자는 살아 있는 목록에서 찾아 지금 크기를 최신으로 보인다.
   const [resizing, setResizing] = useState<string | null>(null);
   const resizingVolume = volumes.data?.find((v) => v.id === resizing);
@@ -249,6 +256,18 @@ export function VolumesPage() {
               },
             }}
             items={[
+              copies &&
+                volume.spec.format === "raw" &&
+                !isIso(volume) &&
+                onSharedLvm(volume, pools.data ?? []) && {
+                  id: "copy-qcow2",
+                  label: t("san.volumes.copy"),
+                  reason: flattenReason && t(flattenReason),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setCopying(volume);
+                  },
+                },
               volume.spec.base != null && {
                 id: "flatten",
                 label: t("volumes.flatten"),
@@ -377,6 +396,9 @@ export function VolumesPage() {
           },
         ]}
       />
+      {copying && (
+        <CopyToQcow2Dialog volume={copying} returnFocus={opener} onClose={() => setCopying(null)} />
+      )}
       {resizingVolume && (
         <ResizeVolumeDialog
           volume={resizingVolume}

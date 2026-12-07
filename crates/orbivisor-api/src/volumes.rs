@@ -12,14 +12,17 @@ use futures_util::StreamExt;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::cloud_init::PASSWORD_MASK;
-use orbivisor_types::node::{INSTALL_MEDIA, NodeSpec, TEMPLATES, VOLUME_SNAPSHOTS};
+use orbivisor_types::node::{
+    INSTALL_MEDIA, LVM_SHARED_QCOW2, NodeSpec, TEMPLATES, VOLUME_SNAPSHOTS,
+};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotSpec;
 use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase,
-    VolumeSnapshotSpec, VolumeSnapshotState, VolumeSpec, is_shared, pool_error_on, pool_holds_isos,
-    pool_kind_supports_snapshots, pool_listed_on, pool_usable_on,
+    VolumeSnapshotSpec, VolumeSnapshotState, VolumeSpec, default_pool_format, is_shared,
+    pool_error_on, pool_formats, pool_holds_isos, pool_is_block, pool_kind_supports_snapshots,
+    pool_listed_on, pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
@@ -151,39 +154,57 @@ pub(crate) fn find_pool(state: &AppState, name: &str) -> Result<StoragePool, Api
         .ok_or_else(|| ApiError::bad_request(format!("storage pool {name:?} not found")))
 }
 
-/// 볼륨이 raw 블록 장치나 이미지인 블록 풀의 종류(`lvm-thin`, `zfs`, `rbd`, `lvm-shared`). 파일
-/// 풀(dir, nfs)이면 `None`.
-pub(crate) fn block_pool_kind(pool: &StoragePool) -> Option<&'static str> {
-    match pool.spec.backend {
-        PoolBackend::LvmThin { .. } => Some("lvm-thin"),
-        PoolBackend::Zfs { .. } => Some("zfs"),
-        PoolBackend::Rbd { .. } => Some("rbd"),
-        PoolBackend::LvmShared { .. } => Some("lvm-shared"),
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => None,
-    }
+/// 모든 노드가 공유 LVM 위 qcow2([`LVM_SHARED_QCOW2`])를 아는지 — [`pool_formats`]·[`default_pool_format`]의 인자
+pub(crate) fn lvm_shared_qcow2(cluster: &Cluster) -> Result<bool, ClusterError> {
+    Ok(crate::cluster::missing_feature(cluster, LVM_SHARED_QCOW2)?.is_empty())
 }
 
-/// 풀이 `format` 볼륨을 담을 수 있는지. 블록 풀(LVM-thin, ZFS, RBD, 공유 LVM)은 raw만 담는다.
-pub(crate) fn check_pool_format(pool: &StoragePool, format: ImageFormat) -> Result<(), ApiError> {
-    let Some(kind) = block_pool_kind(pool) else {
-        return Ok(());
-    };
-    if format != ImageFormat::Raw {
+/// 형식을 적지 않은 새 볼륨의 형식(계획 91 §6.1 — [`default_pool_format`]): 파일 풀은 qcow2, LVM-thin·ZFS·RBD는 raw, 공유
+/// LVM은 모든 노드가 앎이면 qcow2(아니면 raw)
+pub(crate) fn pool_default(
+    cluster: &Cluster,
+    pool: &StoragePool,
+) -> Result<ImageFormat, ClusterError> {
+    Ok(default_pool_format(
+        &pool.spec.backend,
+        lvm_shared_qcow2(cluster)?,
+    ))
+}
+
+/// 풀이 `format` 볼륨을 담을 수 있는지([`pool_formats`]). 담지 못하면 400 `{종류} pools hold raw volumes`, 공유 LVM
+/// qcow2를 모르는 노드가 있으면 409 `cluster_upgrading`.
+pub(crate) fn check_volume_format(
+    cluster: &Cluster,
+    pool: &StoragePool,
+    format: ImageFormat,
+) -> Result<(), ApiError> {
+    if !pool_formats(&pool.spec.backend, true).contains(&format) {
+        let kind = serde_json::to_value(&pool.spec.backend)
+            .ok()
+            .and_then(|v| v["kind"].as_str().map(str::to_string))
+            .unwrap_or_default();
         return Err(ApiError::bad_request(format!(
             "{kind} pools hold raw volumes"
         )));
     }
+    if !pool_formats(&pool.spec.backend, false).contains(&format) {
+        require_feature(cluster, LVM_SHARED_QCOW2)?;
+    }
     Ok(())
 }
 
-/// 형식을 적지 않았을 때의 볼륨 형식: 블록 풀([`block_pool_kind`])은 raw, 그 밖은 스냅샷을 담을 수 있는
-/// qcow2
-pub(crate) fn default_format(pool: &StoragePool) -> ImageFormat {
-    if block_pool_kind(pool).is_some() {
-        ImageFormat::Raw
-    } else {
-        ImageFormat::Qcow2
-    }
+/// 새 볼륨의 형식: 적었으면 그것, 아니면 풀의 기본([`pool_default`]). 풀이 담는지 본다([`check_volume_format`]).
+pub(crate) fn new_volume_format(
+    cluster: &Cluster,
+    pool: &StoragePool,
+    format: Option<ImageFormat>,
+) -> Result<ImageFormat, ApiError> {
+    let format = match format {
+        Some(format) => format,
+        None => pool_default(cluster, pool)?,
+    };
+    check_volume_format(cluster, pool, format)?;
+    Ok(format)
 }
 
 /// ISO 볼륨의 규칙(계획 57): dir·NFS 풀에만 두고 형식과 원본 형식은 raw다. `how`는 원본 형식 문구의 동사
@@ -236,7 +257,7 @@ pub(crate) fn check_new_volume(
     state
         .authz
         .require(principal, Privilege::StorageAllocate, &pool)?;
-    check_pool_format(&pool, req.spec.format)?;
+    check_volume_format(&state.cluster, &pool, req.spec.format)?;
     let node = pool_node(state, &pool)?;
     Ok((pool, node))
 }
@@ -421,7 +442,7 @@ pub async fn create_volume(
 pub struct ImportQuery {
     pub name: String,
     pub pool: String,
-    /// 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2)
+    /// 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw)
     #[serde(default)]
     #[param(inline)]
     pub format: Option<ImageFormat>,
@@ -440,7 +461,7 @@ pub struct ImportQuery {
 pub struct ImportCheckQuery {
     pub name: String,
     pub pool: String,
-    /// 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2)
+    /// 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw)
     #[serde(default)]
     #[param(inline)]
     pub format: Option<ImageFormat>,
@@ -486,9 +507,7 @@ pub(crate) fn check_import_target(
     let format = if iso {
         check_iso(&pool, q.format, Some(q.source_format), "upload")?
     } else {
-        let format = q.format.unwrap_or_else(|| default_format(&pool));
-        check_pool_format(&pool, format)?;
-        format
+        new_volume_format(&state.cluster, &pool, q.format)?
     };
     check_pool_on(state, &pool, state.node, || {
         format!(
@@ -621,7 +640,8 @@ pub struct VolumeDownloadRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub source_format: Option<SourceFormat>,
-    /// 만들 볼륨의 형식 (생략하면 풀 종류로: 블록 풀은 raw, 그 밖은 qcow2. ISO는 늘 raw)
+    /// 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw.
+    /// ISO는 늘 raw)
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub format: Option<ImageFormat>,
@@ -797,9 +817,7 @@ pub async fn download_volume(
         .authz
         .require(&principal, Privilege::StorageAllocate, &pool)?;
     let format = if req.content.is_disk() {
-        let format = req.format.unwrap_or_else(|| default_format(&pool));
-        check_pool_format(&pool, format)?;
-        format
+        new_volume_format(&state.cluster, &pool, req.format)?
     } else {
         check_iso(&pool, req.format, req.source_format, "download")?
     };
@@ -1223,7 +1241,7 @@ pub async fn flatten_volume(
         check_not_busy(&state, vm)?;
         check_no_snapshot_task(&state, vm)?;
         let snapshots = count_snapshots(&state, vm.id)?;
-        if block_pool_kind(&pool).is_none() && snapshots > 0 {
+        if !pool_is_block(&pool.spec.backend) && snapshots > 0 {
             return Err(ApiError::conflict(
                 "vm_has_snapshots",
                 format!(
@@ -1346,5 +1364,37 @@ mod tests {
             DownloadCheck::parse(None, None, None).unwrap(),
             DownloadCheck::default()
         );
+    }
+
+    /// 계획 91-2: "블록 풀이면 raw" 판정은 `orbivisor_types::storage::pool_formats`·`default_pool_format`·`pool_is_block`
+    /// 한 곳이다. 옛 판정 함수 이름(API의 셋, 드라이버의 공유 LVM raw 검사)이 저장소의 Rust 원본 어디에도 다시 생기지 않게 본다.
+    #[test]
+    fn pool_format_rules_live_in_one_place() {
+        let old = [
+            ["block", "_pool_kind"].concat(),
+            ["check", "_pool_format"].concat(),
+            ["fn default", "_format("].concat(),
+            ["default", "_format(&"].concat(),
+            ["require_shared", "_raw"].concat(),
+        ];
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut stack = vec![crates];
+        let mut found = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n != "target") {
+                        stack.push(path);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for name in old.iter().filter(|n| text.contains(n.as_str())) {
+                        found.push(format!("{}: {name}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "ad-hoc pool format checks: {found:#?}");
     }
 }

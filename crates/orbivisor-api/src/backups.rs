@@ -524,13 +524,22 @@ pub(crate) fn check_backup(state: &AppState, vm: &Vm, dest: &Dest) -> Result<Uui
         return Err(ApiError::conflict(
             "vm_running",
             format!(
-                "VM {:?} is running and its disk {:?} cannot be snapshotted; stop it to back it up",
+                "VM {:?} is running and its disk {:?} cannot be snapshotted; stop it to back it up \
+                 to a pool, or use a backup store (backups to a store read running disks without \
+                 snapshots)",
                 vm.name, volume.name
             ),
         ));
     }
     if !is_stopped(vm) {
         check_disks(state, vm)?;
+        // 공유 LVM qcow2 디스크는 임시 스냅샷의 자리를 미리 잡는다(계획 91 §7.3) — VG에 없으면 507.
+        let adding = crate::snapshot_reserve::Adding {
+            snapshots: 1,
+            vmstate_bytes: 0,
+        };
+        let reserves = crate::snapshot_reserve::reserves(&state.cluster, &disks, adding)?;
+        crate::snapshot_reserve::check_room(&state.cluster, &reserves)?;
     }
     let node = backup_node(state, vm, dest, &disks)?;
     check_pool_on(state, pool, node, || {

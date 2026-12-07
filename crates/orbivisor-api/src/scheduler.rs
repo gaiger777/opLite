@@ -17,19 +17,18 @@ use orbivisor_types::numa::{
 use orbivisor_types::overcommit::{self, Allocatable, OvercommitSettings};
 use orbivisor_types::placement::{HaGroup, HaGroupSpec, PlacementRule, PlacementRuleSpec};
 use orbivisor_types::replication::{ReplicaVolume, replica_ready};
-use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::sdn::ChassisState;
 use orbivisor_types::settings::{HaReserve, SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::simulate::ReserveCheck;
 use orbivisor_types::storage::{
-    StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_usable_on,
+    StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared, pool_format_known_on,
+    pool_formats, pool_usable_on,
 };
 use orbivisor_types::vm::{Arch, DiskMove, HaState, PowerState, RunningHardware, Vm, VmSpec};
 use uuid::Uuid;
 
 use crate::placement::{self, Assign};
 use crate::score::Scorer;
-use crate::volumes::block_pool_kind;
 
 /// [`schedule`]가 노드를 고르지 못한 이유
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -138,6 +137,17 @@ impl<'a> VmCpu<'a> {
 }
 
 impl Inventory {
+    /// 모든 노드가 공유 LVM 위 qcow2([`LVM_SHARED_QCOW2`](orbivisor_types::node::LVM_SHARED_QCOW2))를 아는지(계획 91
+    /// §15.3 — 모르는 노드가 있는 동안 공유 LVM은 raw만 담는다)
+    pub fn lvm_shared_qcow2(&self) -> bool {
+        self.nodes.iter().all(|n| {
+            n.status
+                .features
+                .iter()
+                .any(|f| f == orbivisor_types::node::LVM_SHARED_QCOW2)
+        })
+    }
+
     pub fn load(cluster: &Cluster) -> Result<Self, ClusterError> {
         let mut inv = Self {
             nodes: cluster.list::<NodeSpec>()?.1,
@@ -284,7 +294,8 @@ impl Inventory {
 
     /// 이 VM의 디스크가 있는 풀을 모두 쓸 수 있는 노드인지. 공유가 아닌 풀의 볼륨은 그 파일이 있는
     /// 노드(볼륨을 만든 노드)에서만 쓸 수 있다. 그 노드를 모르면 풀이 그 노드 하나에만 있을 때만 쓸 수 있다(파일이 어느
-    /// 노드에 있는지 모르는 볼륨을 다른 노드에서 켜지 않는다). `moves`의 볼륨(옮길 디스크)은 보지 않는다. CD-ROM에 넣은
+    /// 노드에 있는지 모르는 볼륨을 다른 노드에서 켜지 않는다). 공유 LVM qcow2 볼륨은 그것을 아는 노드에서만 쓴다(계획 91
+    /// §15.3 — [`pool_format_known_on`]). `moves`의 볼륨(옮길 디스크)은 보지 않는다. CD-ROM에 넣은
     /// ISO도 같다(노드 로컬 풀의 ISO는 그 노드에서만).
     fn reaches_disks(&self, spec: &VmSpec, node: &Node, moves: &[DiskMove]) -> bool {
         let media = spec.cdroms.iter().filter_map(|c| c.iso.as_ref());
@@ -306,7 +317,9 @@ impl Inventory {
                     Some(n) => n == node.id,
                     None => pool.spec.nodes == [node.id],
                 };
-                pool_usable_on(pool, node) && (is_shared(pool) || here)
+                pool_usable_on(pool, node)
+                    && (is_shared(pool) || here)
+                    && pool_format_known_on(&pool.spec.backend, volume.spec.format, node)
             })
     }
 
@@ -1008,9 +1021,10 @@ pub fn vm_fits_admit(
 }
 
 /// 마이그레이션이 옮길 디스크(노드 로컬 풀의 디스크): 디스크마다 대상 풀(`pool`, 없으면 같은 이름의
-/// 풀)과 대상 형식. 대상 풀이 블록 풀(raw만 담음)이면 raw, 아니면 지금 형식이다. 공유 풀의 디스크와
-/// 볼륨·풀 기록이 없는 디스크는 옮기지 않는다.
+/// 풀)과 대상 형식. 대상 풀이 지금 형식을 담으면([`pool_formats`]) 그대로, 아니면 그 풀의 기본 형식(raw만 담는 블록
+/// 풀은 raw)이다. 공유 풀의 디스크와 볼륨·풀 기록이 없는 디스크는 옮기지 않는다.
 pub fn disk_moves(spec: &VmSpec, inv: &Inventory, pool: Option<&StoragePool>) -> Vec<DiskMove> {
+    let qcow2_ok = inv.lvm_shared_qcow2();
     spec.disks
         .iter()
         .filter_map(|disk| {
@@ -1020,10 +1034,11 @@ pub fn disk_moves(spec: &VmSpec, inv: &Inventory, pool: Option<&StoragePool>) ->
                 return None;
             }
             let target = pool.unwrap_or(source);
-            let format = if block_pool_kind(target).is_some() {
-                ImageFormat::Raw
-            } else {
+            let formats = pool_formats(&target.spec.backend, qcow2_ok);
+            let format = if formats.contains(&volume.spec.format) {
                 volume.spec.format
+            } else {
+                formats[0]
             };
             Some(DiskMove {
                 volume: volume.id,
@@ -2449,6 +2464,61 @@ mod tests {
         inv.pools[0].spec.nodes = vec![b.id];
         assert!(node_fits(&me, &inv, &a).is_err());
         assert_eq!(node_fits(&me, &inv, &b), Ok(()));
+    }
+
+    /// 계획 91-2: 공유 LVM의 qcow2 디스크는 `lvm-shared-qcow2`를 알리는 노드에만 놓는다(옛 노드는 그 디스크를 열지
+    /// 못한다). raw 디스크는 어느 노드든 된다. 옮기는 디스크의 형식은 대상 풀이 담으면 그대로다(모두 앎일 때).
+    #[test]
+    fn shared_lvm_qcow2_disks_skip_nodes_without_the_feature() {
+        let (a, mut b) = (node(4096), node(4096));
+        b.status.features = vec![orbivisor_types::node::LVM_SHARED_QCOW2.into()];
+        let mut san = pool("san", true);
+        san.spec.backend = PoolBackend::LvmShared {
+            vg: "san".into(),
+            iscsi: None,
+        };
+        let mut me = spec(512, None, PowerState::Running);
+        me.disks.push(DiskSpec {
+            read_only: false,
+            serial: None,
+            wwn: None,
+            volume: "root".into(),
+            bus: DiskBus::VirtioBlk,
+            boot_order: None,
+        });
+        let mut root = volume("root", "san", None);
+        root.spec.format = ImageFormat::Qcow2;
+        let mut inv = Inventory {
+            nodes: vec![
+                with_pool(a.clone(), &san, true),
+                with_pool(b.clone(), &san, true),
+            ],
+            volumes: vec![root],
+            pools: vec![san.clone()],
+            ..Default::default()
+        };
+        assert!(!inv.lvm_shared_qcow2());
+        assert_eq!(
+            node_fits(&me, &inv, &inv.nodes[0]),
+            Err("node \"n\" cannot use the storage pools of the VM's disks".into())
+        );
+        assert_eq!(node_fits(&me, &inv, &inv.nodes[1]), Ok(()));
+        inv.volumes[0].spec.format = ImageFormat::Raw;
+        assert_eq!(node_fits(&me, &inv, &inv.nodes[0]), Ok(()));
+
+        // 노드 로컬 qcow2 디스크를 공유 LVM으로 옮기면: 모두 알면 qcow2 그대로, 아니면 raw.
+        me.disks[0].volume = "data".into();
+        let data = volume("data", "local", Some(a.id));
+        inv.volumes = vec![data.clone()];
+        inv.pools.push(pool("local", false));
+        let moved = |inv: &Inventory| disk_moves(&me, inv, Some(&san))[0].format;
+        assert_eq!(moved(&inv), ImageFormat::Raw);
+        inv.nodes[0]
+            .status
+            .features
+            .push(orbivisor_types::node::LVM_SHARED_QCOW2.into());
+        assert!(inv.lvm_shared_qcow2());
+        assert_eq!(moved(&inv), ImageFormat::Qcow2);
     }
 
     /// CD-ROM의 ISO도 디스크처럼 본다: 노드 로컬 풀의 ISO는 그 노드에서만, 공유 풀의 ISO는 어디서나. 빈 드라이브는

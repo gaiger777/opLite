@@ -150,6 +150,17 @@ pub async fn create_volume_snapshot(
     }
     let pool = find_pool(&state, &volume.spec.pool)?;
     check_snapshot_support(&pool, &volume)?;
+    // 공유 LVM qcow2(계획 91-3): 그것을 아는 노드만 찍고, 스냅샷 자리를 잡을 공간이 VG에 없으면 507.
+    if crate::snapshot_reserve::needs_reserve(&pool, &volume) {
+        require_feature(&state.cluster, orbivisor_types::node::LVM_SHARED_QCOW2)?;
+        let adding = crate::snapshot_reserve::Adding {
+            snapshots: 1,
+            vmstate_bytes: 0,
+        };
+        let disks = [(volume.clone(), pool.clone())];
+        let reserves = crate::snapshot_reserve::reserves(&state.cluster, &disks, adding)?;
+        crate::snapshot_reserve::check_room(&state.cluster, &reserves)?;
+    }
     if state
         .cluster
         .get_by_name::<VolumeSnapshotSpec>(&req.name)?

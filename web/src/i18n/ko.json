@@ -1329,7 +1329,7 @@
     "mixed": "디스크가 모두 qcow2이거나, 모두 LVM-thin 풀에 있거나, 모두 ZFS 풀에 있거나, 모두 Ceph RBD 풀에 있는 VM만 스냅샷을 만들 수 있습니다. 이 VM에는 여러 방식이 섞여 있습니다.",
     "blockHint": "LVM-thin·ZFS·Ceph RBD 풀의 디스크는 메모리 없이 저장합니다. 실행 중인 VM은 저장하는 동안 잠깐 멈춥니다.",
     "zfsLatest": "ZFS 풀의 디스크는 가장 최근 스냅샷으로만 되돌릴 수 있습니다.",
-    "sharedLvm": "공유 LVM 풀의 디스크는 스냅샷을 만들 수 없습니다. {{volume}}이(가) 공유 LVM 풀에 있습니다.",
+    "sharedLvm": "{{volume}}은(는) 공유 LVM 풀의 raw 디스크라 스냅샷을 만들 수 없습니다. qcow2로 복사해(볼륨 › qcow2로 복사) 사본을 붙이세요.",
     "replicated": "이 VM은 다른 노드로 복제합니다. 복제본은 스냅샷을 담지 않으므로 먼저 복제를 빼세요."
   },
   "clone": {
@@ -1900,7 +1900,7 @@
       "lvm-thin": "먼저 각 노드에 볼륨 그룹과 thin pool을 만드세요. 볼륨은 만든 노드에 두는 raw thin 볼륨이고, 스냅샷은 디스크만 담습니다. root로 도는 Linux 노드에서만 됩니다.",
       "zfs": "먼저 각 노드에 데이터셋을 만드세요. 볼륨은 만든 노드에 두는 raw zvol이고, 스냅샷은 디스크만 담습니다. 디스크는 가장 최근 스냅샷으로만 되돌릴 수 있습니다. root로 도는 Linux 노드에서만 됩니다.",
       "rbd": "먼저 Ceph 풀을 만들고 각 노드에 ceph.conf와 키링을 두세요. 볼륨은 풀의 모든 노드가 쓰는 raw RBD 이미지이고, 스냅샷은 디스크만 담습니다. QEMU rbd 드라이버(qemu-block-extra)와 rbd 명령(ceph-common)이 있는 Linux 노드에서만 됩니다.",
-      "lvm-shared": "먼저 모든 노드가 보는 LUN에 공유 볼륨 그룹(vgcreate --shared)을 만들고, 각 노드에서 sanlock이나 dlm과 함께 lvmlockd를 띄우세요. 볼륨은 풀의 모든 노드가 쓰는 raw 논리 볼륨이고, 스냅샷은 없습니다. root로 도는 Linux 노드에서만 됩니다."
+      "lvm-shared": "먼저 모든 노드가 보는 LUN에 공유 볼륨 그룹(vgcreate --shared)을 만들고, 각 노드에서 sanlock이나 dlm과 함께 lvmlockd를 띄우세요. 볼륨은 풀의 모든 노드가 쓰는 논리 볼륨입니다 — qcow2(스냅샷 됨)나 raw. root로 도는 Linux 노드에서만 됩니다."
     },
     "state": {
       "ready": "준비됨",
@@ -2707,7 +2707,7 @@
     "scheduleRaw": "{{volume}}이(가) {{format}}이라 예약 스냅샷이 실패합니다. 디스크가 모두 qcow2이거나, 모두 LVM-thin 풀에 있거나, 모두 ZFS 풀에 있거나, 모두 Ceph RBD 풀에 있어야 합니다.",
     "scheduleMemoryHint": "VM이 실행 중이고 디스크가 있을 때만 메모리도 저장합니다.",
     "scheduleMixed": "스냅샷 방식(qcow2, LVM-thin 풀, ZFS 풀, Ceph RBD 풀)이 다른 디스크가 섞여 있어 예약 스냅샷이 실패합니다.",
-    "scheduleSharedLvm": "{{volume}}이(가) 공유 LVM 풀에 있어 예약 스냅샷이 실패합니다.",
+    "scheduleSharedLvm": "{{volume}}이(가) 공유 LVM 풀의 raw 디스크라 예약 스냅샷이 실패합니다.",
     "ha": "고가용성(HA)",
     "haHint": "노드가 죽으면 다른 노드에서 이 VM을 자동으로 다시 켭니다. 장애 노드 강제 차단이 켜진 노드에서만 동작합니다.",
     "haNodeOff": "{{node}}의 장애 노드 강제 차단이 꺼져 있어 HA VM을 돌릴 수 없습니다.",

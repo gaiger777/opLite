@@ -1,5 +1,6 @@
 // 풀 만들기 작성기(만들기 개편 설계 §11 — C서): [종류 카드] → [연결(종류별 작은 폼)], [이름]·[노드(여럿, 기본 모두)]·[쓰임]·[폴더].
 // 값 꼴·검사·요청은 `pool.ts`(옛 서랍의 것 그대로 — 바이트 같음). 프리셋 셋, 비슷하게 만들기(`from`).
+// 공유 LVM의 iSCSI는 모든 노드가 `iscsi-chap`을 알면 추가 포털·CHAP·상호 CHAP 칸이 연결 창에 더 있다(계획 91 — 비밀은 값에만, 요청 보기는 가림).
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ import { useNewFolder } from "@/folders/FolderSelect";
 import {
   emptyPoolForm,
   holdsFiles,
+  maskChap,
   POOL_KINDS,
   POOL_PRESETS,
   type CreatePoolRequest,
@@ -31,12 +33,16 @@ import {
   withKind,
 } from "@/storage/create/pool";
 import { LocalForm, only } from "@/storage/create/parts";
+import { clusterHas, ISCSI_CHAP } from "@/storage/san";
+import { ChapFields, PortalList } from "@/storage/SanParts";
 
 interface World {
   nodes: Node[] | undefined;
   nodesError: unknown;
   taken: string[];
   folders: ReturnType<typeof useNewFolder>["options"];
+  /** 모든 노드가 `iscsi-chap`을 앎(계획 91 — 추가 포털·CHAP 칸) */
+  san: boolean;
 }
 
 /** 칸 → 패널·요소 id */
@@ -50,6 +56,10 @@ const FIELDS: Record<string, [panel: string, id: string]> = {
   thinpool: ["connection", "pool-thinpool"],
   portal: ["connection", "pool-portal"],
   target: ["connection", "pool-target"],
+  "chap.user": ["connection", "pool-chap-user"],
+  "chap.secret": ["connection", "pool-chap-secret"],
+  "chap.mutualUser": ["connection", "pool-chap-mutual-user"],
+  "chap.mutualSecret": ["connection", "pool-chap-mutual-secret"],
   dataset: ["connection", "pool-dataset"],
   cephPool: ["connection", "pool-ceph-pool"],
   namespace: ["connection", "pool-namespace"],
@@ -100,6 +110,7 @@ export function PoolCreate({
     nodesError: nodes.error,
     taken: (pools.data ?? []).map((p) => p.name),
     folders: folder.options,
+    san: clusterHas(nodes.data, ISCSI_CHAP),
   };
   const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
   const spec = useMemo(() => poolSpec(api, t, from, preset), [api, t, from, preset]);
@@ -150,9 +161,9 @@ function poolSpec(
         <LocalForm
           v={v}
           choose={choose}
-          check={(next) => only(poolErrors(next, known(ctx.world)), CONNECTION)}
+          check={(next) => only(poolErrors(next, known(ctx.world), ctx.world.san), CONNECTION)}
         >
-          {(l, set, errors) => <Connection v={l} set={set} errors={errors} />}
+          {(l, set, errors) => <Connection v={l} set={set} errors={errors} san={ctx.world.san} />}
         </LocalForm>
       ),
     },
@@ -273,14 +284,18 @@ function poolSpec(
     panels,
     links: [{ from: "kind", to: "connection" }],
     problems: (v, ctx) =>
-      Object.entries(poolErrors(v, known(ctx.world))).map(([field, key]): Problem => ({
-        at: FIELDS[field]![0],
-        field: FIELDS[field]![1],
-        key,
-        level: "error",
-        source: "browser",
-      })),
-    request: (v, ctx) => poolRequest(v, known(ctx.world)),
+      Object.entries(poolErrors(v, known(ctx.world), ctx.world.san)).map(
+        ([field, key]): Problem => ({
+          at: FIELDS[field]![0],
+          field: FIELDS[field]![1],
+          key,
+          level: "error",
+          source: "browser",
+        }),
+      ),
+    request: (v, ctx) => poolRequest(v, known(ctx.world), ctx.world.san),
+    // 요청 보기에서 CHAP 비밀은 가린다(계획 91)
+    mask: maskChap,
     submit: async (req) => {
       await call(api.POST("/storage-pools", { body: req }));
       toast.success(t("storageCreate.pools.created", { name: req.name }));
@@ -310,10 +325,13 @@ function Connection({
   v,
   set,
   errors,
+  san,
 }: {
   v: PoolForm;
   set(patch: Partial<PoolForm>, clear?: readonly string[]): void;
   errors: Record<string, string>;
+  /** 추가 포털·CHAP 칸(계획 91) */
+  san: boolean;
 }) {
   const { t } = useTranslation();
   const text = (
@@ -488,6 +506,50 @@ function Connection({
               t("storageCreate.pools.targetHint"),
               "iqn.2003-01.org.example:storage",
             ),
+            ...(san
+              ? [
+                  <PortalList
+                    key="pool-portals"
+                    id="pool-portals"
+                    portals={v.portals}
+                    primary={v.portal}
+                    onChange={(portals) => set({ portals })}
+                  />,
+                  <div key="pool-chap" className="flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="pool-chap"
+                        checked={v.chapOn}
+                        onCheckedChange={(on) =>
+                          set(
+                            { chapOn: on === true },
+                            CHAP_ERRORS.map((f) => `chap.${f}`),
+                          )
+                        }
+                        aria-describedby="pool-chap-hint"
+                      />
+                      <Label htmlFor="pool-chap">{t("san.chap.enable")}</Label>
+                    </div>
+                    <p id="pool-chap-hint" className="text-xs text-muted-foreground">
+                      {t("san.chap.enableHint")}
+                    </p>
+                  </div>,
+                  ...(v.chapOn
+                    ? [
+                        <ChapFields
+                          key="pool-chap-fields"
+                          value={v.chap}
+                          onChange={(chap) => set({ chap })}
+                          errors={Object.fromEntries(
+                            CHAP_ERRORS.flatMap((f) =>
+                              errors[`chap.${f}`] ? [[f, errors[`chap.${f}`]]] : [],
+                            ),
+                          )}
+                        />,
+                      ]
+                    : []),
+                ]
+              : []),
           ]
         : []),
     ],
@@ -499,6 +561,9 @@ function Connection({
     </>
   );
 }
+
+/** CHAP 칸 이름(오류 `chap.<칸>`) */
+const CHAP_ERRORS = ["user", "secret", "mutualUser", "mutualSecret"] as const;
 
 /** 노드 고르기: "모두"(빈 목록 — 기본)나 고른 노드. "모두"를 끄고 아직 고르지 않았으면 그대로 모든 노드다. */
 function NodesPicker({ v, ctx, set }: PickerProps<PoolForm, World>) {

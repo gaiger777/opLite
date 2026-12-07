@@ -53,8 +53,8 @@ graph LR
   `k8s.orbivisor.io/cluster=<클러스터>`가 붙고, 구성 요소의 토큰은 그 레이블 안만 바꾼다(레이블 울타리 — [자격 꾸러미](#자격-꾸러미)).
 - **CSI 노드 플러그인은 Orbivisor 자격이 없다.** 노드 id는 DMI `product_uuid`(= VM id)에서, 디스크는 WWN으로 찾는다. 자격은 CSI
   컨트롤러·CCM 파드의 Secret에만 있다.
-- 이름 규칙: providerID `orbivisor://<vm-id>`, CSI 볼륨 id = 볼륨 id, 디스크 serial `ov` + 볼륨 id 16진 앞 18자, WWN NAA-5
-  `0x5` + 볼륨 id 16진 앞 15자, region = Orbivisor 클러스터 이름, zone = VM이 도는 노드의 레이블 `zone`(없으면 노드 이름),
+- 이름 규칙: providerID `orbivisor://<vm-id>`, CSI 볼륨 id = 볼륨 id, 디스크 serial `ov` + 볼륨 id 16진 뒤 18자, WWN NAA-5
+  `0x5` + 볼륨 id 16진 뒤 15자, region = Orbivisor 클러스터 이름, zone = VM이 도는 노드의 레이블 `zone`(없으면 노드 이름),
   instance-type `c<vCPU>m<GiB>`.
 
 ## 시작하기

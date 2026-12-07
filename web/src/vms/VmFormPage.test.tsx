@@ -394,7 +394,9 @@ it("warns that disks in shared LVM pools cannot be snapshotted on a schedule", a
   const user = userEvent.setup();
   await user.selectOptions(await screen.findByLabelText("Take snapshots"), "daily");
   expect(
-    screen.getByText("web-root is in a shared LVM pool, so scheduled snapshots will fail."),
+    screen.getByText(
+      "web-root is a raw disk in a shared LVM pool, so scheduled snapshots will fail.",
+    ),
   ).toBeVisible();
   // 스냅샷이 없으므로 메모리도 묻지 않는다.
   expect(screen.queryByLabelText("Include memory")).not.toBeInTheDocument();

@@ -177,13 +177,17 @@ export function blockSnapshotKind(
 
 /**
  * 풀에 둘 수 있는 볼륨 형식. 첫 값이 기본값이고 스냅샷을 담는 형식이다(서버의
- * `pool_kind_supports_snapshots`). 블록 풀(LVM-thin, ZFS, RBD, 공유 LVM)은 raw만 둔다(공유 LVM 풀은
- * 스냅샷이 없다). 풀을 모르면 파일 풀처럼 본다.
+ * `pool_formats`·`pool_kind_supports_snapshots`). 블록 풀(LVM-thin, ZFS, RBD)은 raw만 둔다. 공유 LVM 풀은 모든 노드가
+ * LV 위 qcow2를 알면(`sharedQcow2` — 기능 `lvm-shared-qcow2`, 계획 91) qcow2(기본)·raw, 아니면 raw만. 풀을 모르면 파일 풀처럼 본다.
  */
-export function poolFormats(pool: StoragePool | undefined): [ImageFormat, ...ImageFormat[]] {
-  return blockSnapshotKind(pool) || pool?.spec.backend.kind === "lvm-shared"
-    ? ["raw"]
-    : ["qcow2", "raw"];
+export function poolFormats(
+  pool: StoragePool | undefined,
+  sharedQcow2 = false,
+): [ImageFormat, ...ImageFormat[]] {
+  if (pool?.spec.backend.kind === "lvm-shared") {
+    return sharedQcow2 ? ["qcow2", "raw"] : ["raw"];
+  }
+  return blockSnapshotKind(pool) ? ["raw"] : ["qcow2", "raw"];
 }
 
 /** 서버의 `char::is_control`처럼 C0·C1 제어 문자와 DEL */

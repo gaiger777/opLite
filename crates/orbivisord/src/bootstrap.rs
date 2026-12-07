@@ -1019,7 +1019,10 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1104,7 +1107,10 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1208,7 +1214,10 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1492,6 +1501,9 @@ pub(crate) mod tests {
                     "fleet-view",
                     "fleet-migrate",
                     "ai-create-draft",
+                    "iscsi-chap",
+                    "lvm-shared-qcow2",
+                    "lvm-shared-identity",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

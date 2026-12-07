@@ -25,14 +25,15 @@ use orbivisor_types::fleet_move::{
     FleetReservation, IncomingDisk, IncomingRefusal, L2, NetworkL2,
 };
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{FLEET_MIGRATE, NodeSpec};
+use orbivisor_types::node::{FLEET_MIGRATE, LVM_SHARED_IDENTITY, NodeSpec, all_have};
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, VolumeStatus,
-    is_shared, pool_identity, pool_state_on, pool_usable_on,
+    PoolBackend, PoolIdentityInput, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec,
+    VolumeStatus, default_pool_format, is_shared, pool_formats, pool_identity, pool_lock_host_ids,
+    pool_state_on, pool_usable_on,
 };
 use orbivisor_types::vm::{Firmware, PowerState, Vm, VmPhase, VmSpec, VmStatus};
 use ring::{hkdf, hmac};
@@ -171,11 +172,17 @@ pub(crate) fn rules_hash(spec: &SecurityGroupSpec) -> String {
     crate::auth::sha256_hex(&serde_json::to_string(&spec.rules).unwrap_or_default())
 }
 
-/// 대상 풀의 형식: 파일 풀(dir·NFS)은 원본 형식 그대로, 블록 풀은 raw(설계 §8.4)
-fn target_format(backend: &PoolBackend, source: ImageFormat) -> ImageFormat {
-    match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => source,
-        _ => ImageFormat::Raw,
+/// 복사 대상 풀의 형식: 풀이 담으면 원본 형식 그대로([`pool_formats`] — 파일 풀, 모든 노드가 알면 공유 LVM qcow2(계획
+/// 91-2)), 아니면 그 풀의 기본(블록 풀은 raw, 설계 §8.4)
+fn target_format(
+    backend: &PoolBackend,
+    source: ImageFormat,
+    lvm_shared_qcow2: bool,
+) -> ImageFormat {
+    if pool_formats(backend, lvm_shared_qcow2).contains(&source) {
+        source
+    } else {
+        default_pool_format(backend, lvm_shared_qcow2)
     }
 }
 
@@ -333,6 +340,7 @@ async fn plan(
     spec.power = PowerState::Running;
     crate::vms::check_attachments(state, principal, &spec, None)?;
     let (_, pools) = cluster.list::<StoragePoolSpec>()?;
+    let lvm_shared_qcow2 = crate::volumes::lvm_shared_qcow2(cluster)?;
     let mut planned_volumes = Vec::new();
     for d in &req.disks {
         let pool = pools
@@ -349,7 +357,7 @@ async fn plan(
             VolumeSpec {
                 pool: pool.name.clone(),
                 size_bytes: d.size_bytes,
-                format: target_format(&pool.spec.backend, d.format),
+                format: target_format(&pool.spec.backend, d.format, lvm_shared_qcow2),
                 content: Default::default(),
                 base: None,
             },
@@ -470,6 +478,8 @@ async fn plan(
     }
     // 5. 디스크: 대상 노드에서 쓸 수 있는 풀, 같은 저장소 판정, 남은 공간
     let trusted = origin_registered(cluster, &req.from.ca_fingerprint)?;
+    let all_nodes = cluster.list::<NodeSpec>()?.1;
+    let identity_feature = all_have(&all_nodes, LVM_SHARED_IDENTITY);
     let mut disks = Vec::new();
     let mut preview_disks = Vec::new();
     let mut need: BTreeMap<String, u64> = BTreeMap::new();
@@ -487,8 +497,44 @@ async fn plan(
                 ),
             ));
         }
-        let fsid = pool_state_on(pool, &target_node).and_then(|s| s.ceph_fsid.as_deref());
-        let mine = pool_identity(&pool.spec.backend, fsid);
+        let state = pool_state_on(pool, &target_node);
+        let mine = pool_identity(&pool.spec.backend, PoolIdentityInput::of(state));
+        // 계획 91-4 §9.3: 대상 풀이 원본과 같은 공유 VG면(VG UUID — 잠금 종류와 상관없이) 같은 저장소로 넘기거나 분명한
+        // 409로 막는다(복사는 같은 VG에 같은 이름 LV를 만들려다 부딪친다).
+        let my_vg = state
+            .and_then(|s| s.shared_vg.as_ref())
+            .filter(|_| matches!(pool.spec.backend, PoolBackend::LvmShared { .. }));
+        if let (Some(vg), Some(theirs)) = (my_vg, d.volume_group_uuid.as_deref())
+            && vg.uuid == theirs
+        {
+            let PoolBackend::LvmShared { vg: vg_name, .. } = &pool.spec.backend else {
+                unreachable!("filtered above");
+            };
+            let target_hosts = pool_lock_host_ids(pool, &all_nodes, &vg.uuid);
+            let mode = fm::same_vg_mode(&fm::SameVgCheck {
+                disk: &d.name,
+                vg: vg_name,
+                identity_matches: mine.is_some() && d.pool_identity == mine,
+                trusted,
+                feature: identity_feature,
+                source_hosts: d.lock_host_ids.as_deref(),
+                target_hosts: target_hosts.as_deref(),
+            })
+            .map_err(conflict)?;
+            disks.push(IncomingDisk {
+                volume: d.volume,
+                mode,
+            });
+            // 같은 LV를 넘기므로 형식도 원본 그대로다.
+            preview_disks.push(FleetPreviewDisk {
+                volume: d.volume,
+                mode,
+                pool: pool.name.clone(),
+                format: d.format,
+                bytes: 0,
+            });
+            continue;
+        }
         let mode = match (&d.pool_identity, &mine) {
             (Some(a), Some(b)) if a == b && trusted => FleetDiskMode::Shared,
             (Some(a), Some(b)) if a == b => {
@@ -600,11 +646,14 @@ async fn plan(
     };
     let volumes = planned_volumes
         .into_iter()
-        .zip(&disks)
-        .map(|(mut v, d)| {
+        .zip(disks.iter().zip(&req.disks))
+        .map(|(mut v, (d, from))| {
             // 로컬 풀 볼륨의 노드는 위에서 대상 노드로 놓았다(공유 풀은 없음). 복사 모드의 이미지는 대상 노드가 만든다(90-7) — 그때까지 준비되지 않음.
             if d.mode == FleetDiskMode::Copy {
                 v.status.phase = VolumePhase::Pending;
+            } else {
+                // 같은 저장소는 같은 이미지를 넘긴다 — 형식도 원본 그대로(공유 LVM qcow2, 계획 91).
+                v.spec.format = from.format;
             }
             v
         })
@@ -1266,11 +1315,34 @@ mod tests {
     #[test]
     fn target_formats() {
         let dir = PoolBackend::Dir { path: "/p".into() };
-        assert_eq!(target_format(&dir, ImageFormat::Qcow2), ImageFormat::Qcow2);
+        assert_eq!(
+            target_format(&dir, ImageFormat::Qcow2, false),
+            ImageFormat::Qcow2
+        );
         let zfs = PoolBackend::Zfs {
             dataset: "t".into(),
         };
-        assert_eq!(target_format(&zfs, ImageFormat::Qcow2), ImageFormat::Raw);
+        assert_eq!(
+            target_format(&zfs, ImageFormat::Qcow2, true),
+            ImageFormat::Raw
+        );
+        // 계획 91-2: 공유 LVM으로 복사하는 qcow2는 모든 노드가 공유 LVM qcow2를 알면 qcow2 그대로, 아니면 raw
+        let shared = PoolBackend::LvmShared {
+            vg: "v".into(),
+            iscsi: None,
+        };
+        assert_eq!(
+            target_format(&shared, ImageFormat::Qcow2, true),
+            ImageFormat::Qcow2
+        );
+        assert_eq!(
+            target_format(&shared, ImageFormat::Qcow2, false),
+            ImageFormat::Raw
+        );
+        assert_eq!(
+            target_format(&shared, ImageFormat::Raw, true),
+            ImageFormat::Raw
+        );
     }
 
     #[test]
@@ -1284,6 +1356,8 @@ mod tests {
             format: ImageFormat::Raw,
             pool_identity: None,
             target_pool: "p".into(),
+            lock_host_ids: None,
+            volume_group_uuid: None,
         };
     }
 }

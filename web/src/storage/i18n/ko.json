@@ -1,0 +1,85 @@
+{
+  "san": {
+    "chap": {
+      "title": "CHAP 인증",
+      "enable": "CHAP 인증 쓰기",
+      "enableHint": "모든 노드가 같은 사용자·비밀로 로그인합니다. 타깃에도 같은 자격을 넣으세요.",
+      "user": "CHAP 사용자",
+      "userHint": "타깃이 노드에게 바라는 사용자입니다.",
+      "secret": "CHAP 비밀",
+      "secretHint": "보이는 ASCII 12~255자. 쓰기만 하고 다시 보이지 않습니다.",
+      "mutual": "상호 CHAP",
+      "mutualHint": "타깃도 노드에게 자기를 증명해, 노드가 가짜 타깃에 붙지 않습니다. 권합니다.",
+      "mutualUser": "타깃 사용자",
+      "mutualUserOptional": "타깃 사용자(상호 CHAP, 선택)",
+      "mutualUserHint": "비우면 단방향 CHAP입니다.",
+      "mutualSecret": "타깃 비밀",
+      "mutualSecretHint": "CHAP 비밀과 달라야 합니다."
+    },
+    "portals": {
+      "label": "추가 포털(다중 경로)",
+      "hint": "같은 타깃의 다른 포털. 노드마다 모든 포털에 로그인하며, LUN이 multipathd 위에 있어야 합니다.",
+      "add": "더하기",
+      "remove": "포털 {{portal}} 빼기",
+      "none": "없음"
+    },
+    "errors": {
+      "user": "공백 없이 보이는 ASCII 1~255자로 쓰세요.",
+      "secret": "공백 없이 보이는 ASCII 12~255자로 쓰세요.",
+      "sameSecret": "타깃 비밀은 CHAP 비밀과 달라야 합니다.",
+      "portalPrimary": "이미 주 포털입니다.",
+      "portalTaken": "이미 목록에 있는 포털입니다.",
+      "portalMax": "추가 포털은 7개까지입니다."
+    },
+    "settings": {
+      "chapDescription": "노드가 이 사용자·비밀로 iSCSI 타깃에 로그인합니다. 비밀은 보이지 않습니다.",
+      "chapOn": "켜짐 · 사용자 {{user}}",
+      "chapOnMutual": "켜짐 · 사용자 {{user}} · 상호({{mutual}})",
+      "chapOff": "꺼짐",
+      "chapChange": "바꾸기",
+      "chapSet": "설정",
+      "chapOffButton": "끄기",
+      "chapChangeNamed": "{{name}}의 CHAP 바꾸기",
+      "chapOffNamed": "{{name}}의 CHAP 끄기",
+      "chapTitle": "{{name}}의 CHAP",
+      "chapDialogDescription": "비밀은 보이지 않으니 다시 넣으세요. 지금 세션은 그대로이고, 노드는 다음 로그인부터 새 자격을 씁니다.",
+      "chapSaved": "{{name}}의 CHAP을 저장했습니다.",
+      "offTitle": "{{name}}의 CHAP을 끌까요?",
+      "offDescription": "노드는 다음 로그인부터 CHAP을 보내지 않습니다. 지금 세션은 끊지 않습니다.",
+      "offDone": "{{name}}의 CHAP을 껐습니다.",
+      "portalsTitle": "추가 포털",
+      "portalsDescription": "{{portal}} 말고도 노드마다 로그인하는 포털입니다. 빼도 그 세션은 끊지 않습니다.",
+      "portalsEdit": "고치기",
+      "portalsEditNamed": "{{name}}의 추가 포털 고치기",
+      "portalsDialogTitle": "{{name}}의 추가 포털",
+      "portalsSaved": "{{name}}의 포털을 저장했습니다."
+    },
+    "node": {
+      "initiator": "이니시에이터",
+      "copyInitiator": "{{node}}의 이니시에이터 이름 복사",
+      "sessions_one": "세션 {{count}}개",
+      "sessions_other": "세션 {{count}}개",
+      "vg": "VG {{uuid}}",
+      "lock": "잠금 {{type}}",
+      "hostId": "host_id {{id}}",
+      "clash": "같은 볼륨 그룹에서 {{nodes}}이(가) host_id {{id}}를 함께 씁니다. 호스트마다 다른 host_id를 주세요(lvmlocal.conf) — sanlock이 두 번째를 거절합니다."
+    },
+    "volumes": {
+      "formatQcow2": "qcow2: 스냅샷 됨, 0 채우기 없이 곧바로 만듦.",
+      "formatRaw": "raw: 스냅샷 없음, 조금 빠름.",
+      "copy": "qcow2로 복사",
+      "copyTitle": "{{name}}을(를) qcow2로 복사",
+      "copyDescription": "같은 풀에 qcow2 사본을 통째로 만듭니다. 그다음 VM에서 {{name}} 대신 사본을 붙이고 옛 볼륨을 지우세요 — 사본은 스냅샷을 찍을 수 있습니다.",
+      "copyName": "새 볼륨 이름"
+    },
+    "snapshot": {
+      "checking": "볼륨 그룹의 자리를 확인하는 중…",
+      "reserve": "이 스냅샷은 볼륨 그룹에서 {{size}}를 더 잡습니다.",
+      "reserved": "이 스냅샷의 자리는 볼륨 그룹에 이미 잡혀 있습니다.",
+      "noRoom": "볼륨 그룹에 이 스냅샷의 자리가 없습니다: {{message}}"
+    },
+    "backup": {
+      "rawRunning": "{{volume}}은(는) 공유 LVM 풀의 raw 디스크라, 켜진 VM은 백업 저장소로만 백업합니다. 저장소를 고르거나 VM을 끄세요."
+    }
+  }
+}

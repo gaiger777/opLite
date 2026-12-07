@@ -35,6 +35,8 @@ import { pairText } from "@/physical/disks";
 import { isShared, poolCapacity, poolHealth, poolLocation, poolNodes } from "@/storage/pools";
 import { PoolStatus } from "@/storage/PoolStatus";
 import { PoolHealthChip } from "@/storage/PoolHealthChip";
+import { LockHostClash, SanNodeFacts, SanSettings } from "@/storage/SanParts";
+import { useSanStrings } from "@/storage/sanStrings";
 
 /** 풀 상세 서랍의 주소 키(`/storage-pools?pool=local`) */
 export const POOL_PARAM = "pool";
@@ -163,6 +165,9 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
     pool.spec.backups === true &&
     others.some((name) => pools.data?.find((p) => p.name === name)?.spec.backups !== true);
   const capOf = (name: string) => (shared ? caps[0] : caps.find((c) => c.node === name));
+  // 공유 LVM: 노드마다 이니시에이터·세션·VG UUID·잠금·host_id와 host_id 겹침 띠(계획 91 — 문구는 늦게 받는 `san` 묶음)
+  const san = useSanStrings() && pool.spec.backend.kind === "lvm-shared";
+  const list = poolNodes(pool, nodeList);
   return (
     <div className="flex flex-col gap-5 pt-2">
       <Section
@@ -170,8 +175,9 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
         title={t("pools.overview.nodes")}
         description={(pool.spec.nodes ?? []).length === 0 ? t("pools.allNodes") : undefined}
       >
+        {san && <LockHostClash nodes={list} />}
         <ul className="flex flex-col divide-y rounded-lg border">
-          {poolNodes(pool, nodeList).map((n) => {
+          {list.map((n) => {
             const c = !n.offline && n.state?.ready ? capOf(n.name) : undefined;
             return (
               <li
@@ -205,6 +211,7 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}
+                {san && !n.offline && <SanNodeFacts node={n.name} state={n.state} />}
               </li>
             );
           })}
@@ -365,6 +372,7 @@ function PoolSettings({ pool }: { pool: StoragePool }) {
   const [sharingOpen, setSharingOpen] = useState(false);
   const [locking, setLocking] = useState(false);
   const dir = pool.spec.backend.kind === "dir";
+  const san = useSanStrings();
 
   // 백업 표시는 확인 없이 바꾼다. 백업이 남은 풀은 끌 수 없다(서버가 409).
   async function setBackups(on: boolean) {
@@ -471,6 +479,7 @@ function PoolSettings({ pool }: { pool: StoragePool }) {
           }
         />
       )}
+      {san && <SanSettings pool={pool} />}
       {locking && <PoolLockDialog pool={pool} onClose={() => setLocking(false)} />}
       <ConfirmDialog
         open={sharingOpen}

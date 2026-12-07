@@ -452,6 +452,10 @@ struct MockState {
     snapshots: HashMap<Uuid, Vec<(String, bool)>>,
     /// `block_resize`로 바꾼 (VM, 디스크 번호)별 크기
     disk_sizes: HashMap<(Uuid, usize), u64>,
+    /// `refresh_disk`로 다시 연 (VM, 디스크 순번)(차례대로)
+    refreshed_disks: Vec<(Uuid, usize)>,
+    /// `nospace_disks`가 알릴 VM별 디스크 순번
+    nospace: HashMap<Uuid, Vec<usize>>,
     /// `snapshot_disk`로 디스크 하나에 만든 (VM, 디스크 번호)별 태그(볼륨 스냅샷, 계획 88)
     disk_snapshots: HashMap<(Uuid, usize), Vec<String>>,
     /// `pause`로 멈추고 아직 `resume`하지 않은 VM
@@ -972,6 +976,16 @@ impl MockHypervisor {
     }
 
     /// `block_resize`로 마지막에 바꾼 크기
+    /// VM `id`의 디스크 `disks`(순번)가 쓸 자리가 없어 멈춘 것으로 알린다(`nospace_disks`).
+    pub fn set_nospace(&self, id: Uuid, disks: Vec<usize>) {
+        self.state.lock().unwrap().nospace.insert(id, disks);
+    }
+
+    /// `refresh_disk`로 다시 연 (VM, 디스크 순번)(차례대로)
+    pub fn refreshed_disks(&self) -> Vec<(Uuid, usize)> {
+        self.state.lock().unwrap().refreshed_disks.clone()
+    }
+
     pub fn disk_size(&self, id: Uuid, disk: usize) -> Option<u64> {
         self.state
             .lock()
@@ -2422,6 +2436,19 @@ impl Hypervisor for MockHypervisor {
         Ok(())
     }
 
+    async fn refresh_disk(&self, id: Uuid, disk: usize) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        st.refreshed_disks.push((id, disk));
+        Ok(())
+    }
+
+    async fn nospace_disks(&self, id: Uuid) -> Result<Vec<usize>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(st.nospace.get(&id).cloned().unwrap_or_default())
+    }
+
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {
         let mut st = self.state.lock().unwrap();
         st.pauses.push((id, "pause"));
@@ -3809,6 +3836,7 @@ mod tests {
             format,
             bus: DiskBus::VirtioBlk,
             boot_order: None,
+            discard: false,
         };
         VmRuntimeSpec {
             disks: vec![disk(ImageFormat::Qcow2), disk(ImageFormat::Raw)],
@@ -4650,6 +4678,7 @@ mod tests {
             format,
             bus: DiskBus::VirtioBlk,
             boot_order: None,
+            discard: false,
         }
     }
 

@@ -21,10 +21,11 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
-use orbivisor_types::node::{NodeSpec, NodeStatus, PoolState};
+use orbivisor_types::node::{IscsiState, NodeSpec, NodeStatus, PoolState, SharedVgState};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{
-    IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE, VolumeSpec, is_shared,
+    IscsiChap, IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE,
+    VolumeSpec, is_shared,
 };
 use orbivisor_types::vm::{VmPhase, VmSpec};
 use tokio::sync::{Notify, oneshot};
@@ -50,10 +51,15 @@ const LVS_TIMED_OUT: &str = "lvs timed out";
 const ZFS_TIMED_OUT: &str = "zfs timed out";
 const RBD_TIMED_OUT: &str = "rbd timed out";
 const VGS_TIMED_OUT: &str = "vgs timed out";
+const PVS_TIMED_OUT: &str = "pvs timed out";
 /// `iscsiadm`의 종료 코드: 세션이 이미 있다(ISCSI_ERR_SESS_EXISTS).
 const ISCSI_SESSION_EXISTS: i32 = 15;
-/// `iscsiadm -m session`의 종료 코드: 세션이 하나도 없다(ISCSI_ERR_NO_OBJS_FOUND).
+/// `iscsiadm -m session`의 종료 코드: 세션이 하나도 없다(ISCSI_ERR_NO_OBJS_FOUND). `-m node -T -p`(기록 보기)에서는 기록이 없다.
 const ISCSI_NO_SESSIONS: i32 = 21;
+/// `iscsiadm --login`의 종료 코드: 타깃이 CHAP 인증을 거절했다(ISCSI_ERR_LOGIN_AUTH_FAILED).
+const ISCSI_AUTH_FAILED: i32 = 24;
+/// 이 노드의 iSCSI 이니시에이터 이름 파일
+const INITIATOR_NAME_FILE: &str = "/etc/iscsi/initiatorname.iscsi";
 const NFS_NOT_RESPONDING: &str = "nfs server not responding";
 const DIR_NOT_RESPONDING: &str = "pool directory not responding";
 const MOUNT_IN_PROGRESS: &str = "mount in progress";
@@ -71,6 +77,316 @@ pub struct DirSpace {
     pub capacity: Capacity,
     /// 그 디렉터리가 놓인 장치(`dev:{st_dev}`). 모르면 없다.
     pub device: Option<String>,
+}
+
+/// 노드가 iSCSI 타깃에 로그인할 재료(계획 91 §4.2). CHAP·추가 포털이 없으면 옛 길(발견 → 로그인) 그대로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IscsiLogin {
+    pub portal: String,
+    pub portals: Vec<String>,
+    pub target: String,
+    pub chap: Option<IscsiChap>,
+    /// 노드 기록에 쓴 자격의 SHA-256(`{data_dir}/iscsi/{풀 id}.applied`, 0600) — 바뀌었을 때만 다시 쓴다.
+    pub applied: PathBuf,
+}
+
+impl IscsiLogin {
+    fn new(t: IscsiTarget, applied: PathBuf) -> Self {
+        Self {
+            portal: t.portal,
+            portals: t.portals,
+            target: t.target,
+            chap: t.chap,
+            applied,
+        }
+    }
+
+    /// 로그인할 포털 모두(`portal` 먼저)
+    fn all_portals(&self) -> Vec<&str> {
+        std::iter::once(self.portal.as_str())
+            .chain(self.portals.iter().map(String::as_str))
+            .collect()
+    }
+
+    /// 계획 91 길(정적 기록·인증 쓰기·포털마다 로그인)을 쓰는지
+    fn extended(&self) -> bool {
+        self.chap.is_some() || !self.portals.is_empty()
+    }
+
+    /// 노드 기록에 쓸 것(타깃·포털·자격)의 SHA-256(16진). 비밀은 지문으로만 남는다(파일은 0600).
+    fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let chap = self.chap.as_ref().map(|c| {
+            (
+                c.user.as_str(),
+                c.secret.expose(),
+                c.mutual
+                    .as_ref()
+                    .map(|m| (m.user.as_str(), m.secret.expose())),
+            )
+        });
+        let text = serde_json::to_string(&(&self.target, self.all_portals(), chap))
+            .expect("strings serialize");
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
+/// 끝난 명령의 결과(종료 코드·stdout·stderr)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CmdOut {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl CmdOut {
+    fn ok(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// 실패 글: stderr 첫 줄(비면 종료 코드). 명령 인자(비밀)는 넣지 않는다.
+    fn failure(&self, program: &str) -> String {
+        self.stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .map_or_else(
+                || match self.code {
+                    Some(code) => format!("{program} failed: exit status: {code}"),
+                    None => format!("{program} failed: killed by a signal"),
+                },
+                str::to_string,
+            )
+    }
+}
+
+/// 명령 실행(계획 91 iSCSI 길 — 시험은 가짜로 인자를 모은다)
+#[async_trait]
+pub trait Runner: Send + Sync {
+    /// `program args`를 끝까지 실행한다. 실행하지 못하면 그 까닭.
+    async fn run(&self, program: &str, args: &[String]) -> Result<CmdOut, String>;
+}
+
+/// 실제 명령
+struct SystemRunner;
+
+#[async_trait]
+impl Runner for SystemRunner {
+    async fn run(&self, program: &str, args: &[String]) -> Result<CmdOut, String> {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = run_to_end(program, &args).await?;
+        Ok(CmdOut {
+            code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+}
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| (*a).to_string()).collect()
+}
+
+/// 포털의 노드 기록 보기(`-m node -T T -p P` — 없으면 종료 코드 21)
+fn iscsi_record_args(target: &str, portal: &str) -> Vec<String> {
+    strings(&["-m", "node", "-T", target, "-p", portal])
+}
+
+/// 포털의 정적 노드 기록 만들기(발견 없이 — 계획 91 §4.2 2번)
+fn iscsi_new_record_args(target: &str, portal: &str) -> Vec<String> {
+    strings(&["-m", "node", "-T", target, "-p", portal, "-o", "new"])
+}
+
+/// 노드 기록의 인증 칸 쓰기(`-o update -n 칸 -v 값`) 차례. CHAP이 없으면 `authmethod None`과 칸 비우기, 상호 CHAP이 없으면
+/// 상호 칸 비우기. open-iscsi는 비밀을 인자로만 받는다(§4.3 — 자격이 바뀔 때만 부른다).
+fn iscsi_auth_args(target: &str, portal: &str, chap: Option<&IscsiChap>) -> Vec<Vec<String>> {
+    let (method, user, secret) = match chap {
+        Some(c) => ("CHAP", c.user.as_str(), c.secret.expose()),
+        None => ("None", "", ""),
+    };
+    let (user_in, secret_in) = chap
+        .and_then(|c| c.mutual.as_ref())
+        .map_or(("", ""), |m| (m.user.as_str(), m.secret.expose()));
+    [
+        ("node.session.auth.authmethod", method),
+        ("node.session.auth.username", user),
+        ("node.session.auth.password", secret),
+        ("node.session.auth.username_in", user_in),
+        ("node.session.auth.password_in", secret_in),
+    ]
+    .iter()
+    .map(|(name, value)| {
+        strings(&[
+            "-m", "node", "-T", target, "-p", portal, "-o", "update", "-n", name, "-v", value,
+        ])
+    })
+    .collect()
+}
+
+/// 포털 하나에 로그인
+fn iscsi_portal_login_args(target: &str, portal: &str) -> Vec<String> {
+    strings(&["-m", "node", "-T", target, "-p", portal, "--login"])
+}
+
+/// 포털 로그인의 결과: 0·15(세션 있음)는 성공, 24는 CHAP 거절 글, 그 밖은 stderr 첫 줄
+fn iscsi_login_result(portal: &str, out: &CmdOut) -> Result<(), String> {
+    match out.code {
+        Some(0) | Some(ISCSI_SESSION_EXISTS) => Ok(()),
+        Some(ISCSI_AUTH_FAILED) => Err(format!(
+            "iscsi login to {portal} failed: CHAP authentication rejected (check the chap user and secret on the target)"
+        )),
+        _ => Err(format!(
+            "iscsi login to {portal} failed: {}",
+            out.failure("iscsiadm")
+        )),
+    }
+}
+
+/// 옛 길(CHAP·추가 포털 없음 — 계획 91 전과 같은 명령): 타깃의 세션이 있으면 그대로 둔다. 없으면 sendtargets로 찾은 뒤
+/// 로그인하고(종료 코드 15 "세션 있음"은 성공) `udevadm settle`.
+pub async fn iscsi_login_discovery(
+    run: &dyn Runner,
+    portal: &str,
+    target: &str,
+) -> Result<(), String> {
+    let out = run.run("iscsiadm", &strings(&["-m", "session"])).await?;
+    if out.code != Some(ISCSI_NO_SESSIONS) {
+        if !out.ok() {
+            return Err(out.failure("iscsiadm"));
+        }
+        if iscsi_session_count(&out.stdout, target) > 0 {
+            return Ok(());
+        }
+    }
+    let discovery = strings(&["-m", "discovery", "-t", "sendtargets", "-p", portal]);
+    let out = run.run("iscsiadm", &discovery).await?;
+    if !out.ok() {
+        return Err(out.failure("iscsiadm"));
+    }
+    let out = run
+        .run("iscsiadm", &iscsi_portal_login_args(target, portal))
+        .await?;
+    if !out.ok() && out.code != Some(ISCSI_SESSION_EXISTS) {
+        return Err(out.failure("iscsiadm"));
+    }
+    let out = run.run("udevadm", &strings(&["settle"])).await?;
+    if !out.ok() {
+        return Err(out.failure("udevadm"));
+    }
+    Ok(())
+}
+
+/// 계획 91 길: 포털마다 정적 기록(없으면 만듦) → 자격이 바뀌었거나 기록을 새로 만들었으면 인증 칸 쓰기(세션은 끊지 않는다) →
+/// 타깃의 세션이 포털 수보다 적으면 포털마다 로그인 → `udevadm settle`. 한 포털이라도 세션이 있으면 성공이다(다른 경로가 빠진
+/// 것은 상태의 세션 수와 HA 경로 검사가 보인다). 오류 글에는 명령 인자(비밀)를 넣지 않는다.
+pub async fn iscsi_login_static(run: &dyn Runner, login: &IscsiLogin) -> Result<(), String> {
+    let target = login.target.as_str();
+    let portals = login.all_portals();
+    let mut created = false;
+    for portal in &portals {
+        let out = run
+            .run("iscsiadm", &iscsi_record_args(target, portal))
+            .await?;
+        match out.code {
+            Some(0) => {}
+            Some(ISCSI_NO_SESSIONS) => {
+                let out = run
+                    .run("iscsiadm", &iscsi_new_record_args(target, portal))
+                    .await?;
+                if !out.ok() {
+                    return Err(format!(
+                        "cannot add the iscsi node record for {portal}: {}",
+                        out.failure("iscsiadm")
+                    ));
+                }
+                created = true;
+            }
+            _ => {
+                return Err(format!(
+                    "cannot read the iscsi node record for {portal}: {}",
+                    out.failure("iscsiadm")
+                ));
+            }
+        }
+    }
+    let digest = login.digest();
+    let applied = std::fs::read_to_string(&login.applied).ok();
+    if created || applied.as_deref().map(str::trim) != Some(digest.as_str()) {
+        for portal in &portals {
+            for args in iscsi_auth_args(target, portal, login.chap.as_ref()) {
+                let out = run.run("iscsiadm", &args).await?;
+                if !out.ok() {
+                    return Err(format!(
+                        "cannot set the iscsi login settings for {portal}: {}",
+                        out.failure("iscsiadm")
+                    ));
+                }
+            }
+        }
+        write_applied(&login.applied, &digest)
+            .map_err(|e| format!("cannot write {}: {e}", login.applied.display()))?;
+    }
+    let out = run.run("iscsiadm", &strings(&["-m", "session"])).await?;
+    let sessions = match out.code {
+        Some(ISCSI_NO_SESSIONS) => 0,
+        Some(0) => iscsi_session_count(&out.stdout, target),
+        _ => return Err(out.failure("iscsiadm")),
+    };
+    if sessions >= portals.len() {
+        return Ok(());
+    }
+    let mut first_error = None;
+    let mut logged_in = sessions > 0;
+    for portal in &portals {
+        let out = run
+            .run("iscsiadm", &iscsi_portal_login_args(target, portal))
+            .await?;
+        match iscsi_login_result(portal, &out) {
+            Ok(()) => logged_in = true,
+            Err(e) => {
+                tracing::debug!(%portal, error = %e, "iscsi login failed");
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    if !logged_in && let Some(e) = first_error {
+        return Err(e);
+    }
+    let out = run.run("udevadm", &strings(&["settle"])).await?;
+    if !out.ok() {
+        return Err(out.failure("udevadm"));
+    }
+    Ok(())
+}
+
+/// 적용한 자격의 지문을 0600 파일로 쓴다(디렉터리가 없으면 만든다).
+fn write_applied(path: &Path, digest: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(digest.as_bytes())
+}
+
+/// `/etc/iscsi/initiatorname.iscsi`의 `InitiatorName=`(주석·빈 값은 건넌다)
+fn parse_initiator_name(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| l.strip_prefix("InitiatorName="))
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
 }
 
 /// 마운트와 풀 디렉터리 확인. 테스트는 가짜로 바꾼다.
@@ -107,12 +423,22 @@ pub trait MountOps: Send + Sync + 'static {
     }
     /// QEMU에 rbd 블록 드라이버가 있는지. 없으면 그 이유.
     async fn qemu_rbd(&self) -> Result<(), String>;
-    /// 타깃 `target`의 세션이 없으면 포털 `portal`에서 찾아 로그인한다. 실패하면 stderr.
-    async fn iscsi_login(&self, portal: &str, target: &str) -> Result<(), String>;
+    /// iSCSI 타깃에 로그인한다. CHAP·추가 포털이 없으면 타깃의 세션이 없을 때 포털에서 찾아 로그인하고(옛 길), 있으면
+    /// [`iscsi_login_static`]. 실패하면 그 까닭(비밀은 넣지 않는다).
+    async fn iscsi_login(&self, login: &IscsiLogin) -> Result<(), String>;
+    /// 이 노드의 이니시에이터 이름과 타깃 `target`의 로그인된 세션 수
+    async fn iscsi_state(&self, target: &str) -> IscsiState;
+    /// VG `vg`의 PV가 모두 다중 경로(dm-multipath, 경로 둘 이상) 장치인지. 읽지 못하면 그 까닭.
+    async fn vg_multipath(&self, vg: &str) -> Result<bool, String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
     async fn lvm_lockstart(&self, vg: &str) -> Result<(), String>;
-    /// `vgs`로 읽은 VG `vg`. 실패하면 stderr.
+    /// `vgs`로 읽은 VG `vg`(UUID 포함). 실패하면 stderr.
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String>;
+    /// 이 노드의 lvmlockd host_id(`lvmconfig --typeconfig current local/host_id`, 계획 91-4 — 같은 VG를 보는 호스트끼리
+    /// 겹치면 안 된다). 정해지지 않았거나 읽지 못하면 그 까닭(풀 준비는 막지 않는다).
+    async fn lvm_host_id(&self) -> Result<u16, String> {
+        Err("not supported".into())
+    }
 }
 
 /// 실제 명령과 파일시스템
@@ -238,34 +564,34 @@ impl MountOps for SystemMount {
         qemu_rbd_result(&String::from_utf8_lossy(&out.stderr))
     }
 
-    /// 세션이 있으면 그대로 둔다. 없으면 sendtargets로 찾은 뒤 로그인하고, 장치 노드가 생길 때까지
+    /// 옛 길: 세션이 있으면 그대로 둔다. 없으면 sendtargets로 찾은 뒤 로그인하고, 장치 노드가 생길 때까지
     /// 기다린다. 그 사이 다른 쪽이 로그인했으면(세션이 이미 있음) 성공이다. 시간 제한으로 죽이지
-    /// 않는다(iscsiadm이 스스로 시간 제한을 둔다).
-    async fn iscsi_login(&self, portal: &str, target: &str) -> Result<(), String> {
-        let out = run_to_end("iscsiadm", &["-m", "session"]).await?;
-        if out.status.code() != Some(ISCSI_NO_SESSIONS) {
-            if !out.status.success() {
-                return Err(failure("iscsiadm", &out));
-            }
-            if iscsi_session_present(&String::from_utf8_lossy(&out.stdout), target) {
-                return Ok(());
-            }
+    /// 않는다(iscsiadm이 스스로 시간 제한을 둔다). CHAP·추가 포털이 있으면 [`iscsi_login_static`].
+    async fn iscsi_login(&self, login: &IscsiLogin) -> Result<(), String> {
+        if login.extended() {
+            return iscsi_login_static(&SystemRunner, login).await;
         }
-        let discovery = ["-m", "discovery", "-t", "sendtargets", "-p", portal];
-        let out = run_to_end("iscsiadm", &discovery).await?;
-        if !out.status.success() {
-            return Err(failure("iscsiadm", &out));
+        iscsi_login_discovery(&SystemRunner, &login.portal, &login.target).await
+    }
+
+    async fn iscsi_state(&self, target: &str) -> IscsiState {
+        let net = orbivisor_driver::NetFs::default();
+        IscsiState {
+            initiator: std::fs::read_to_string(INITIATOR_NAME_FILE)
+                .ok()
+                .and_then(|t| parse_initiator_name(&t)),
+            sessions: u32::try_from(orbivisor_driver::iscsi_sessions(&net, target))
+                .unwrap_or(u32::MAX),
         }
-        let login = ["-m", "node", "-T", target, "-p", portal, "--login"];
-        let out = run_to_end("iscsiadm", &login).await?;
-        if !out.status.success() && out.status.code() != Some(ISCSI_SESSION_EXISTS) {
-            return Err(failure("iscsiadm", &out));
-        }
-        let out = run_to_end("udevadm", &["settle"]).await?;
-        if !out.status.success() {
-            return Err(failure("udevadm", &out));
-        }
-        Ok(())
+    }
+
+    async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
+        let devices = orbivisor_driver::pvs(Path::new("pvs"), vg).await?;
+        let net = orbivisor_driver::NetFs::default();
+        Ok(!devices.is_empty()
+            && devices
+                .iter()
+                .all(|d| orbivisor_driver::pv_paths(&net, d).total >= 2))
     }
 
     /// 처음에는 sanlock 임대 때문에 오래 걸릴 수 있다. 이미 시작했으면 곧바로 끝난다. 시간 제한으로
@@ -281,7 +607,7 @@ impl MountOps for SystemMount {
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String> {
         let out = tokio::process::Command::new("vgs")
             .args(["--reportformat", "json", "--units", "b", "--nosuffix", "-o"])
-            .arg("vg_name,vg_lock_type,vg_size,vg_free")
+            .arg("vg_name,vg_lock_type,vg_size,vg_free,vg_uuid")
             .arg(vg)
             .env("LC_ALL", "C")
             .env("LVM_SUPPRESS_FD_WARNINGS", "1")
@@ -299,14 +625,33 @@ impl MountOps for SystemMount {
             .find(|v| v.name == vg)
             .ok_or_else(|| format!("volume group {vg} not found"))
     }
+
+    async fn lvm_host_id(&self) -> Result<u16, String> {
+        let out = run_to_end("lvmconfig", &["--typeconfig", "current", "local/host_id"]).await?;
+        if !out.status.success() {
+            return Err(failure("lvmconfig", &out));
+        }
+        parse_lvm_host_id(&String::from_utf8_lossy(&out.stdout))
+            .ok_or_else(|| "local/host_id is not set to 1-2000".into())
+    }
 }
 
-/// `iscsiadm -m session`의 출력(`tcp: [1] 10.0.0.9:3260,1 iqn.… (non-flash)`)에 타깃 `target`의
-/// 세션이 있는지. 포털은 보지 않는다(호스트 이름 포털도 세션에는 주소로 보인다).
-fn iscsi_session_present(sessions: &str, target: &str) -> bool {
+/// `lvmconfig local/host_id`의 출력(`host_id=3`)에서 host_id(1~2000 — lvmlockd sanlock이 받는 범위). 없거나 범위 밖이면 없음.
+fn parse_lvm_host_id(out: &str) -> Option<u16> {
+    out.lines()
+        .filter_map(|l| l.trim().strip_prefix("host_id"))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .filter_map(|v| v.trim().parse::<u16>().ok())
+        .find(|id| (1..=2000).contains(id))
+}
+
+/// `iscsiadm -m session`의 출력(`tcp: [1] 10.0.0.9:3260,1 iqn.… (non-flash)`)에서 타깃 `target`의
+/// 세션 수. 포털은 보지 않는다(호스트 이름 포털도 세션에는 주소로 보인다).
+fn iscsi_session_count(sessions: &str, target: &str) -> usize {
     sessions
         .lines()
-        .any(|l| l.split_whitespace().nth(3) == Some(target))
+        .filter(|l| l.split_whitespace().nth(3) == Some(target))
+        .count()
 }
 
 /// 명령을 끝까지 실행해 결과를 돌려준다. 바꾸는 명령이므로 버려져도 죽이지 않는다.
@@ -552,6 +897,8 @@ struct Pools {
     node: Uuid,
     /// NFS 풀을 마운트하는 디렉터리(`{data_dir}/pools`)
     mount_root: PathBuf,
+    /// 공유 LVM 풀마다 노드 기록에 쓴 iSCSI 자격의 지문(`{data_dir}/iscsi/{풀 id}.applied` — 계획 91)
+    iscsi_dir: PathBuf,
     ops: Arc<dyn MountOps>,
     /// 이 OS가 NFS 마운트를 지원하는지(Linux)
     nfs_supported: bool,
@@ -639,10 +986,13 @@ fn next_backoff(prev: Option<Duration>) -> Duration {
 impl Pools {
     fn new(cluster: Arc<Cluster>, mount_root: PathBuf, ops: Arc<dyn MountOps>) -> Self {
         let NodeId(node) = cluster.id();
+        // `mount_root`는 `{data_dir}/pools`다.
+        let iscsi_dir = mount_root.parent().unwrap_or(&mount_root).join("iscsi");
         Self {
             cluster,
             node,
             mount_root,
+            iscsi_dir,
             ops,
             nfs_supported: cfg!(target_os = "linux"),
             lvm_supported: cfg!(target_os = "linux"),
@@ -719,7 +1069,10 @@ impl Pools {
                     block_checks.push((*pool, task));
                 }
                 Step::LvmShared(vg, iscsi) => {
-                    let task = self.lvm_shared_check(pool.id, vg, iscsi);
+                    let login = iscsi.map(|t| {
+                        IscsiLogin::new(t, self.iscsi_dir.join(format!("{}.applied", pool.id)))
+                    });
+                    let task = self.lvm_shared_check(pool.id, vg, login);
                     lvm_shared_checks.push((*pool, task));
                 }
             }
@@ -961,6 +1314,8 @@ impl Pools {
                     device: Some(format!("lvm-thin:{vg}/{thinpool}")),
                     data_bytes: Some(lv.used_bytes()),
                     ceph_fsid: None,
+                    iscsi: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
                 Ok(Err(e)) => not_ready(id, e),
@@ -984,6 +1339,8 @@ impl Pools {
                     device: Some(format!("zfs:{dataset}")),
                     data_bytes: Some(ds.space.used_bytes),
                     ceph_fsid: None,
+                    iscsi: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -1039,12 +1396,15 @@ impl Pools {
 
     /// 공유 LVM 풀 확인 작업. 앞 작업이 아직 돌고 있으면 그것을, 아니면 새 작업을 돌려준다.
     /// iSCSI 로그인(있으면)과 잠금 시작은 시간 제한 없이 기다리고, `vgs`는 시간 제한이 지나면 죽인다.
-    /// 잠금 종류가 `sanlock`·`dlm`인 공유 VG면 준비됐고, 용량은 VG의 크기와 남은 공간이다.
+    /// 잠금 종류가 `sanlock`·`dlm`인 공유 VG면 준비됐고, 용량은 VG의 크기와 남은 공간이다. iSCSI면 이니시에이터 이름과
+    /// 세션 수를 상태에 적고(로그인이 실패해도 — 타깃 ACL을 맞출 때 쓴다), 세션이 둘 이상인데 VG가 다중 경로 장치 위에
+    /// 있지 않으면 준비되지 않았다(같은 LUN을 두 장치로 보면 LVM이 섞어 쓸 수 있다 — 계획 91 §4.2 5번). VG UUID를 읽었으면 그
+    /// 정체·잠금 종류와 이 노드의 host_id(읽지 못하면 없음)를 `shared_vg`에 적는다(계획 91-4 — 같은 저장소 판정).
     fn lvm_shared_check(
         &mut self,
         id: Uuid,
         vg: String,
-        iscsi: Option<IscsiTarget>,
+        iscsi: Option<IscsiLogin>,
     ) -> JoinHandle<PoolState> {
         if let Some(task) = self.lvm_shared_checks.remove(&id) {
             return task;
@@ -1052,30 +1412,76 @@ impl Pools {
         let (ops, timeout) = (self.ops.clone(), self.check_timeout);
         tokio::spawn(async move {
             let prepare = async {
-                if let Some(t) = &iscsi {
-                    ops.iscsi_login(&t.portal, &t.target).await?;
+                if let Some(login) = &iscsi {
+                    ops.iscsi_login(login).await?;
                 }
                 ops.lvm_lockstart(&vg).await
             };
-            if let Err(e) = prepare.await {
-                return not_ready(id, e);
+            let prepared = prepare.await;
+            let state = match &iscsi {
+                Some(login) => Some(ops.iscsi_state(&login.target).await),
+                None => None,
+            };
+            let with_iscsi = |s: PoolState| PoolState {
+                iscsi: state.clone(),
+                ..s
+            };
+            if let Err(e) = prepared {
+                return with_iscsi(not_ready(id, e));
             }
-            match tokio::time::timeout(timeout, ops.lvm_vg(&vg)).await {
-                Ok(Ok(info)) if matches!(info.lock_type.as_str(), "sanlock" | "dlm") => PoolState {
-                    pool_id: id,
-                    ready: true,
-                    error: None,
-                    total_bytes: info.size_bytes,
-                    available_bytes: info.free_bytes,
-                    ..Default::default()
-                },
-                Ok(Ok(_)) => not_ready(
-                    id,
-                    format!("volume group {vg} is not a shared (lvmlockd) VG"),
-                ),
-                Ok(Err(e)) => not_ready(id, e),
-                Err(_) => not_ready(id, VGS_TIMED_OUT.into()),
+            let check = async {
+                let info = ops.lvm_vg(&vg).await?;
+                let shared_vg = if info.uuid.is_empty() {
+                    None
+                } else {
+                    Some(SharedVgState {
+                        uuid: info.uuid.clone(),
+                        lock_type: info.lock_type.clone(),
+                        host_id: ops.lvm_host_id().await.ok(),
+                    })
+                };
+                Ok::<_, String>((info, shared_vg))
+            };
+            let (info, shared_vg) = match tokio::time::timeout(timeout, check).await {
+                Ok(Ok((info, shared_vg)))
+                    if matches!(info.lock_type.as_str(), "sanlock" | "dlm") =>
+                {
+                    (info, shared_vg)
+                }
+                Ok(Ok(_)) => {
+                    return with_iscsi(not_ready(
+                        id,
+                        format!("volume group {vg} is not a shared (lvmlockd) VG"),
+                    ));
+                }
+                Ok(Err(e)) => return with_iscsi(not_ready(id, e)),
+                Err(_) => return with_iscsi(not_ready(id, VGS_TIMED_OUT.into())),
+            };
+            if let (Some(login), Some(s)) = (&iscsi, &state)
+                && s.sessions > 1
+            {
+                let error = match tokio::time::timeout(timeout, ops.vg_multipath(&vg)).await {
+                    Ok(Ok(true)) => None,
+                    Ok(Ok(false)) => Some(format!(
+                        "multiple iscsi sessions to {} but volume group {vg} is not on a multipath device; configure multipathd",
+                        login.target
+                    )),
+                    Ok(Err(e)) => Some(e),
+                    Err(_) => Some(PVS_TIMED_OUT.into()),
+                };
+                if let Some(e) = error {
+                    return with_iscsi(not_ready(id, e));
+                }
             }
+            with_iscsi(PoolState {
+                pool_id: id,
+                ready: true,
+                error: None,
+                total_bytes: info.size_bytes,
+                available_bytes: info.free_bytes,
+                shared_vg,
+                ..Default::default()
+            })
         })
     }
 
@@ -1142,6 +1548,8 @@ impl Pools {
                     device: space.device,
                     data_bytes: None,
                     ceph_fsid: None,
+                    iscsi: None,
+                    shared_vg: None,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
                 Ok(Err(e)) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -1404,8 +1812,16 @@ mod tests {
         vgs: Mutex<BTreeMap<String, VgInfo>>,
         /// iSCSI 로그인 오류
         iscsi_error: Mutex<Option<String>>,
+        /// 받은 iSCSI 로그인 재료
+        logins: Mutex<Vec<IscsiLogin>>,
+        /// 타깃의 세션 수
+        iscsi_sessions: AtomicU64,
+        /// 참이면 VG가 다중 경로 장치 위에 있다.
+        multipath: AtomicBool,
         /// 참이면 잠금 시작이 풀릴 때까지 멈춘다.
         hang_lockstart: AtomicBool,
+        /// `lvmconfig local/host_id`의 답(없으면 실패)
+        host_id: Mutex<Option<u16>>,
     }
 
     impl FakeMount {
@@ -1525,15 +1941,28 @@ mod tests {
             Ok(())
         }
 
-        async fn iscsi_login(&self, portal: &str, target: &str) -> Result<(), String> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("iscsiadm login {target} -p {portal}"));
+        async fn iscsi_login(&self, login: &IscsiLogin) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!(
+                "iscsiadm login {} -p {}",
+                login.target, login.portal
+            ));
+            self.logins.lock().unwrap().push(login.clone());
             match self.iscsi_error.lock().unwrap().clone() {
                 Some(e) => Err(e),
                 None => Ok(()),
             }
+        }
+
+        async fn iscsi_state(&self, _target: &str) -> IscsiState {
+            IscsiState {
+                initiator: Some(INITIATOR.into()),
+                sessions: self.iscsi_sessions.load(Ordering::SeqCst) as u32,
+            }
+        }
+
+        async fn vg_multipath(&self, vg: &str) -> Result<bool, String> {
+            self.calls.lock().unwrap().push(format!("pvs {vg}"));
+            Ok(self.multipath.load(Ordering::SeqCst))
         }
 
         async fn lvm_lockstart(&self, vg: &str) -> Result<(), String> {
@@ -1548,6 +1977,13 @@ mod tests {
                 return Err(format!("Volume group \"{vg}\" not found"));
             }
             Ok(())
+        }
+
+        async fn lvm_host_id(&self) -> Result<u16, String> {
+            self.host_id
+                .lock()
+                .unwrap()
+                .ok_or_else(|| "Configuration node local/host_id not found".into())
         }
 
         async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String> {
@@ -2221,8 +2657,23 @@ mod tests {
             vg: vg.into(),
             iscsi: iscsi.map(|(portal, target)| IscsiTarget {
                 portal: portal.into(),
+                portals: vec![],
                 target: target.into(),
+                chap: None,
             }),
+        }
+    }
+
+    const INITIATOR: &str = "iqn.1994-05.com.redhat:n1";
+
+    /// iSCSI 풀의 상태에 붙는 이 노드 쪽(가짜: 이니시에이터 이름 고정)
+    fn with_iscsi(state: PoolState, sessions: u32) -> PoolState {
+        PoolState {
+            iscsi: Some(IscsiState {
+                initiator: Some(INITIATOR.into()),
+                sessions,
+            }),
+            ..state
         }
     }
 
@@ -2232,6 +2683,7 @@ mod tests {
             lock_type: lock_type.into(),
             size_bytes,
             free_bytes,
+            uuid: String::new(),
         }
     }
 
@@ -2258,7 +2710,7 @@ mod tests {
 
         s.pools.settle().await;
         let states = s.states();
-        assert_eq!(states["san"], ready(&san));
+        assert_eq!(states["san"], with_iscsi(ready(&san), 0));
         assert_eq!(states["fc"], ready(&fc));
         assert_eq!(
             states["local"],
@@ -2290,6 +2742,59 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
+    /// 계획 91-4: VG UUID를 읽으면 공유 VG의 정체·잠금 종류·이 노드의 host_id(읽지 못하면 없음)를 적는다. UUID를 모르면
+    /// (빈 값) 적지 않는다.
+    #[tokio::test]
+    async fn records_the_shared_vg_identity_and_host_id() {
+        let mut s = setup().await;
+        let uuid = "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s";
+        {
+            let mut vgs = s.fake.vgs.lock().unwrap();
+            let mut san = vg("san", "sanlock", 100 * GIB, 40 * GIB);
+            san.uuid = uuid.into();
+            vgs.insert("san".into(), san);
+            let mut fc = vg("fc", "dlm", 100 * GIB, 40 * GIB);
+            fc.uuid = "Dlm000".into();
+            vgs.insert("fc".into(), fc);
+            vgs.insert("old".into(), vg("old", "sanlock", 100 * GIB, 40 * GIB));
+        }
+        *s.fake.host_id.lock().unwrap() = Some(3);
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        let fc = s.pool("fc", lvm_shared("fc", None), vec![]).await;
+        let old = s.pool("old", lvm_shared("old", None), vec![]).await;
+        s.pools.settle().await;
+        let states = s.states();
+        let with = |pool: &StoragePool, uuid: &str, lock: &str, host: Option<u16>| PoolState {
+            shared_vg: Some(SharedVgState {
+                uuid: uuid.into(),
+                lock_type: lock.into(),
+                host_id: host,
+            }),
+            ..ready(pool)
+        };
+        assert_eq!(states["san"], with(&san, uuid, "sanlock", Some(3)));
+        assert_eq!(states["fc"], with(&fc, "Dlm000", "dlm", Some(3)));
+        assert_eq!(states["old"], ready(&old));
+
+        // host_id를 읽지 못하면 없이 적고 풀은 그대로 준비됐다.
+        *s.fake.host_id.lock().unwrap() = None;
+        s.pools.settle().await;
+        assert_eq!(s.states()["san"], with(&san, uuid, "sanlock", None));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// `lvmconfig local/host_id`의 출력: 1~2000만, 빈칸·여러 줄 견딤.
+    #[test]
+    fn parses_the_lvm_host_id() {
+        assert_eq!(parse_lvm_host_id("host_id=1\n"), Some(1));
+        assert_eq!(parse_lvm_host_id("  host_id = 2000\n"), Some(2000));
+        assert_eq!(parse_lvm_host_id("local {\n\thost_id=7\n}\n"), Some(7));
+        assert_eq!(parse_lvm_host_id("host_id=0\n"), None);
+        assert_eq!(parse_lvm_host_id("host_id=2001\n"), None);
+        assert_eq!(parse_lvm_host_id("host_idx=3\n"), None);
+        assert_eq!(parse_lvm_host_id(""), None);
+    }
+
     /// iSCSI 로그인이 실패하면 그 이유로 준비되지 않았고 잠금을 시작하지 않는다.
     #[tokio::test]
     async fn lvm_shared_pools_need_the_iscsi_login() {
@@ -2309,7 +2814,52 @@ mod tests {
             s.fake.calls(),
             [format!("iscsiadm login {IQN} -p 10.0.0.9")]
         );
-        assert_eq!(s.states()["san"], not_ready(san.id, error.into()));
+        // 로그인이 실패해도 이니시에이터 이름은 보인다(타깃 ACL을 맞출 때 쓴다).
+        assert_eq!(
+            s.states()["san"],
+            with_iscsi(not_ready(san.id, error.into()), 0)
+        );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 계획 91: CHAP·추가 포털이 든 풀은 그 재료와 `{data_dir}/iscsi/{풀 id}.applied`를 넘긴다. 세션이 둘 이상인데 VG가 다중
+    /// 경로 장치 위에 있지 않으면 준비되지 않았다.
+    #[tokio::test]
+    async fn lvm_shared_pools_pass_chap_and_need_multipath_for_many_sessions() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        let mut backend = lvm_shared("san", Some(("10.0.0.9", IQN)));
+        let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut backend else {
+            unreachable!()
+        };
+        t.portals = vec!["10.0.1.9".into()];
+        t.chap = Some(chap(None));
+        let san = s.pool("san", backend, vec![]).await;
+        s.fake.iscsi_sessions.store(2, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        let logins = std::mem::take(&mut *s.fake.logins.lock().unwrap());
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].portals, ["10.0.1.9"]);
+        assert_eq!(logins[0].chap, Some(chap(None)));
+        assert_eq!(
+            logins[0].applied,
+            s.root
+                .parent()
+                .unwrap()
+                .join(format!("iscsi/{}.applied", san.id))
+        );
+        let error = format!(
+            "multiple iscsi sessions to {IQN} but volume group san is not on a multipath device; configure multipathd"
+        );
+        assert_eq!(s.states()["san"], with_iscsi(not_ready(san.id, error), 2));
+        assert!(s.fake.calls().contains(&"pvs san".to_string()));
+        s.fake.multipath.store(true, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], with_iscsi(ready(&san), 2));
         s.cluster.shutdown().await.unwrap();
     }
 
@@ -2402,20 +2952,419 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
-    /// `iscsiadm -m session`의 출력에서 타깃의 세션을 찾는다(포털은 보지 않는다).
+    /// `iscsiadm -m session`의 출력에서 타깃의 세션을 센다(포털은 보지 않는다).
     #[test]
-    fn finds_iscsi_sessions_by_target() {
+    fn counts_iscsi_sessions_by_target() {
         let sessions = format!(
             "tcp: [1] 127.0.0.1:3260,1 {IQN} (non-flash)\n\
-             tcp: [2] [fd00::9]:3260,1 iqn.2003-01.org.other:x (non-flash)\n"
+             tcp: [2] [fd00::9]:3260,1 iqn.2003-01.org.other:x (non-flash)\n\
+             tcp: [3] 127.0.0.2:3260,1 {IQN} (non-flash)\n"
         );
-        assert!(iscsi_session_present(&sessions, IQN));
-        assert!(iscsi_session_present(&sessions, "iqn.2003-01.org.other:x"));
-        assert!(!iscsi_session_present(
-            &sessions,
-            "iqn.2003-01.org.linux-iscsi.san"
+        assert_eq!(iscsi_session_count(&sessions, IQN), 2);
+        assert_eq!(iscsi_session_count(&sessions, "iqn.2003-01.org.other:x"), 1);
+        assert_eq!(
+            iscsi_session_count(&sessions, "iqn.2003-01.org.linux-iscsi.san"),
+            0
+        );
+        assert_eq!(iscsi_session_count("", IQN), 0);
+    }
+
+    #[test]
+    fn reads_the_initiator_name() {
+        let text =
+            "## DO NOT EDIT\n#InitiatorName=iqn.old\nInitiatorName=iqn.1994-05.com.redhat:abc\n";
+        assert_eq!(
+            parse_initiator_name(text).as_deref(),
+            Some("iqn.1994-05.com.redhat:abc")
+        );
+        assert_eq!(parse_initiator_name("InitiatorName=\n"), None);
+        assert_eq!(parse_initiator_name(""), None);
+    }
+
+    const SECRET: &str = "node-secret-12";
+    const MUTUAL_SECRET: &str = "target-secret-12";
+
+    fn chap(mutual: Option<&str>) -> IscsiChap {
+        IscsiChap {
+            user: "node".into(),
+            secret: orbivisor_types::secret::Secret::new(SECRET),
+            mutual: mutual.map(|user| orbivisor_types::storage::ChapPair {
+                user: user.into(),
+                secret: orbivisor_types::secret::Secret::new(MUTUAL_SECRET),
+            }),
+        }
+    }
+
+    /// 가짜 명령: 부른 인자를 모으고, 명령마다 정한 결과를 돌려준다(없으면 성공).
+    #[derive(Default)]
+    struct FakeRunner {
+        calls: Mutex<Vec<String>>,
+        /// 인자 글의 앞부분 → 결과(먼저 맞는 것)
+        results: Mutex<Vec<(String, CmdOut)>>,
+    }
+
+    impl FakeRunner {
+        fn on(&self, prefix: &str, code: i32, stdout: &str, stderr: &str) {
+            self.results.lock().unwrap().push((
+                prefix.into(),
+                CmdOut {
+                    code: Some(code),
+                    stdout: stdout.into(),
+                    stderr: stderr.into(),
+                },
+            ));
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::mem::take(&mut self.calls.lock().unwrap())
+        }
+    }
+
+    #[async_trait]
+    impl Runner for FakeRunner {
+        async fn run(&self, program: &str, args: &[String]) -> Result<CmdOut, String> {
+            let line = format!("{program} {}", args.join(" "));
+            self.calls.lock().unwrap().push(line.clone());
+            Ok(self
+                .results
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(prefix, _)| line.starts_with(prefix.as_str()))
+                .map_or_else(
+                    || CmdOut {
+                        code: Some(0),
+                        ..Default::default()
+                    },
+                    |(_, out)| out.clone(),
+                ))
+        }
+    }
+
+    fn login(dir: &Path, portals: &[&str], chap: Option<IscsiChap>) -> IscsiLogin {
+        IscsiLogin {
+            portal: "10.0.0.9:3260".into(),
+            portals: portals.iter().map(|p| (*p).into()).collect(),
+            target: IQN.into(),
+            chap,
+            applied: dir.join("iscsi/pool.applied"),
+        }
+    }
+
+    fn auth(portal: &str, values: [&str; 5]) -> Vec<String> {
+        [
+            "authmethod",
+            "username",
+            "password",
+            "username_in",
+            "password_in",
+        ]
+        .iter()
+        .zip(values)
+        .map(|(name, value)| {
+            format!(
+                "iscsiadm -m node -T {IQN} -p {portal} -o update -n node.session.auth.{name} -v {value}"
+            )
+        })
+        .collect()
+    }
+
+    /// 옛 길(CHAP·추가 포털 없음): 계획 91 전과 같은 명령 — 세션이 있으면 그대로, 없으면 발견 → 로그인 → settle.
+    #[tokio::test]
+    async fn the_discovery_login_keeps_its_commands() {
+        let run = FakeRunner::default();
+        run.on(
+            "iscsiadm -m session",
+            21,
+            "",
+            "iscsiadm: No active sessions.",
+        );
+        iscsi_login_discovery(&run, "10.0.0.9", IQN).await.unwrap();
+        assert_eq!(
+            run.calls(),
+            [
+                "iscsiadm -m session".to_string(),
+                "iscsiadm -m discovery -t sendtargets -p 10.0.0.9".into(),
+                format!("iscsiadm -m node -T {IQN} -p 10.0.0.9 --login"),
+                "udevadm settle".into(),
+            ]
+        );
+        let run = FakeRunner::default();
+        let present = format!("tcp: [1] 10.0.0.9:3260,1 {IQN} (non-flash)\n");
+        run.on("iscsiadm -m session", 0, &present, "");
+        iscsi_login_discovery(&run, "10.0.0.9", IQN).await.unwrap();
+        assert_eq!(run.calls(), ["iscsiadm -m session"]);
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 21, "", "");
+        run.on(
+            "iscsiadm -m discovery",
+            4,
+            "",
+            "iscsiadm: cannot make connection to 10.0.0.9: Connection refused\n",
+        );
+        assert_eq!(
+            iscsi_login_discovery(&run, "10.0.0.9", IQN).await,
+            Err("iscsiadm: cannot make connection to 10.0.0.9: Connection refused".into())
+        );
+    }
+
+    /// 새 길: 포털마다 정적 기록(없으면 `-o new`) → 인증 쓰기 → 세션이 모자라면 포털마다 로그인 → settle. 지문은 0600 파일에.
+    /// 같은 자격이면 다시 쓰지 않고, 세션이 다 있으면 로그인하지 않는다.
+    #[tokio::test]
+    async fn the_static_login_writes_records_and_auth_only_when_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let l = login(dir.path(), &["10.0.1.9:3260"], Some(chap(None)));
+        let run = FakeRunner::default();
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 -o new"),
+            0,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 --login"),
+            0,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 -o update"),
+            0,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260"),
+            21,
+            "",
+            "iscsiadm: No records found",
+        );
+        run.on("iscsiadm -m session", 21, "", "");
+        iscsi_login_static(&run, &l).await.unwrap();
+        let mut want = vec![
+            format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260"),
+            format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260"),
+            format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 -o new"),
+        ];
+        want.extend(auth("10.0.0.9:3260", ["CHAP", "node", SECRET, "", ""]));
+        want.extend(auth("10.0.1.9:3260", ["CHAP", "node", SECRET, "", ""]));
+        want.extend([
+            "iscsiadm -m session".to_string(),
+            format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 --login"),
+            format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 --login"),
+            "udevadm settle".into(),
+        ]);
+        assert_eq!(run.calls(), want);
+        let digest = std::fs::read_to_string(&l.applied).unwrap();
+        assert_eq!(digest, l.digest());
+        assert!(!digest.contains(SECRET));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&l.applied).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // 같은 자격·기록 있음·세션 둘: 보기만 한다.
+        let run = FakeRunner::default();
+        let both = format!(
+            "tcp: [1] 10.0.0.9:3260,1 {IQN} (non-flash)\ntcp: [2] 10.0.1.9:3260,1 {IQN} (non-flash)\n"
+        );
+        run.on("iscsiadm -m session", 0, &both, "");
+        iscsi_login_static(&run, &l).await.unwrap();
+        assert_eq!(
+            run.calls(),
+            [
+                format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260"),
+                format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260"),
+                "iscsiadm -m session".into(),
+            ]
+        );
+
+        // 자격이 바뀌면(상호 CHAP을 더함) 세션이 있어도 인증을 다시 쓴다 — 세션은 끊지 않는다(로그아웃 없음).
+        let mutual = login(dir.path(), &["10.0.1.9:3260"], Some(chap(Some("san"))));
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 0, &both, "");
+        iscsi_login_static(&run, &mutual).await.unwrap();
+        let mut want = vec![
+            format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260"),
+            format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260"),
+        ];
+        want.extend(auth(
+            "10.0.0.9:3260",
+            ["CHAP", "node", SECRET, "san", MUTUAL_SECRET],
         ));
-        assert!(!iscsi_session_present("", IQN));
+        want.extend(auth(
+            "10.0.1.9:3260",
+            ["CHAP", "node", SECRET, "san", MUTUAL_SECRET],
+        ));
+        want.push("iscsiadm -m session".into());
+        assert_eq!(run.calls(), want);
+        assert!(!run.calls().iter().any(|c| c.contains("logout")));
+
+        // CHAP을 끄면(추가 포털만) `authmethod None`과 칸 비우기
+        let off = login(dir.path(), &["10.0.1.9:3260"], None);
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 0, &both, "");
+        iscsi_login_static(&run, &off).await.unwrap();
+        let calls = run.calls();
+        for portal in ["10.0.0.9:3260", "10.0.1.9:3260"] {
+            for line in auth(portal, ["None", "", "", "", ""]) {
+                assert!(calls.contains(&line), "{line} in {calls:?}");
+            }
+        }
+        // 기록을 누가 지웠으면 다시 만들고 인증도 다시 쓴다(지문이 같아도).
+        let run = FakeRunner::default();
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 -o new"),
+            0,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 -o update"),
+            0,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260"),
+            21,
+            "",
+            "",
+        );
+        run.on("iscsiadm -m session", 0, &both, "");
+        iscsi_login_static(&run, &off).await.unwrap();
+        assert!(
+            run.calls()
+                .iter()
+                .any(|c| c.ends_with("authmethod -v None"))
+        );
+    }
+
+    /// 종료 코드 24는 CHAP 거절 글이고, 15(세션 있음)는 성공이다. 어느 실패 글·tracing 기록에도 비밀이 없다.
+    #[tokio::test]
+    async fn login_failures_name_chap_and_never_the_secret() {
+        use std::io::Write;
+        #[derive(Clone, Default)]
+        struct Buf(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let dir = tempfile::tempdir().unwrap();
+        let l = login(dir.path(), &[], Some(chap(Some("san"))));
+        let mut errors = Vec::new();
+        // 인증 거절(24)
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 21, "", "");
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 --login"),
+            24,
+            "",
+            "iscsiadm: Login failed to authenticate with target\n",
+        );
+        let e = iscsi_login_static(&run, &l).await.unwrap_err();
+        assert_eq!(
+            e,
+            "iscsi login to 10.0.0.9:3260 failed: CHAP authentication rejected (check the chap user and secret on the target)"
+        );
+        errors.push(e);
+        // 세션이 이미 있음(15)은 성공
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 21, "", "");
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 --login"),
+            15,
+            "",
+            "",
+        );
+        iscsi_login_static(&run, &l).await.unwrap();
+        // 인증 쓰기 실패(지문을 지워 다시 쓰게 한다)
+        std::fs::remove_file(&l.applied).unwrap();
+        let run = FakeRunner::default();
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 -o update"),
+            7,
+            "",
+            "",
+        );
+        let e = iscsi_login_static(&run, &l).await.unwrap_err();
+        assert_eq!(
+            e,
+            "cannot set the iscsi login settings for 10.0.0.9:3260: iscsiadm failed: exit status: 7"
+        );
+        assert!(!l.applied.exists(), "a failed write is tried again");
+        errors.push(e);
+        // 그 밖의 로그인 실패
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 21, "", "");
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 --login"),
+            8,
+            "",
+            "iscsiadm: initiator reported error (8 - connection timed out)",
+        );
+        errors.push(iscsi_login_static(&run, &l).await.unwrap_err());
+        // 기록 만들기 실패
+        let run = FakeRunner::default();
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260 -o new"),
+            6,
+            "",
+            "",
+        );
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.0.9:3260"),
+            21,
+            "",
+            "",
+        );
+        errors.push(iscsi_login_static(&run, &l).await.unwrap_err());
+
+        let logs = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(logs.contains("iscsi login failed"), "{logs}");
+        for text in errors.iter().chain([&logs]) {
+            assert!(
+                !text.contains(SECRET) && !text.contains(MUTUAL_SECRET),
+                "{text}"
+            );
+        }
+        // `Debug`(로그에 재료를 적어도)에도 없다.
+        let debug = format!("{l:?}");
+        assert!(
+            !debug.contains(SECRET) && !debug.contains(MUTUAL_SECRET),
+            "{debug}"
+        );
+    }
+
+    /// 포털 하나라도 세션이 생기면 성공이다(다른 경로가 빠진 것은 세션 수로 보인다).
+    #[tokio::test]
+    async fn one_logged_in_portal_is_enough() {
+        let dir = tempfile::tempdir().unwrap();
+        let l = login(dir.path(), &["10.0.1.9:3260"], None);
+        let run = FakeRunner::default();
+        run.on("iscsiadm -m session", 21, "", "");
+        run.on(
+            &format!("iscsiadm -m node -T {IQN} -p 10.0.1.9:3260 --login"),
+            8,
+            "",
+            "iscsiadm: connection timed out",
+        );
+        iscsi_login_static(&run, &l).await.unwrap();
+        assert_eq!(run.calls().last().unwrap(), "udevadm settle");
     }
 
     /// QEMU에 rbd 블록 드라이버가 없으면 RBD 풀은 그 이유로 준비되지 않았고 `rbd`를 부르지 않는다.

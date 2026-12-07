@@ -1,0 +1,85 @@
+{
+  "san": {
+    "chap": {
+      "title": "CHAP authentication",
+      "enable": "Use CHAP authentication",
+      "enableHint": "Every node logs in with the same user and secret. Set the same credentials on the target.",
+      "user": "CHAP user",
+      "userHint": "The user the target expects from the nodes.",
+      "secret": "CHAP secret",
+      "secretHint": "12–255 visible ASCII characters. It is stored write-only and never shown again.",
+      "mutual": "Mutual CHAP",
+      "mutualHint": "The target proves itself to the nodes too, so a node can't attach to a fake target. Recommended.",
+      "mutualUser": "Target user",
+      "mutualUserOptional": "Target user (mutual CHAP, optional)",
+      "mutualUserHint": "Leave empty for one-way CHAP.",
+      "mutualSecret": "Target secret",
+      "mutualSecretHint": "Must differ from the CHAP secret."
+    },
+    "portals": {
+      "label": "Extra portals (multipath)",
+      "hint": "Other portals of the same target. Each node logs in to every portal; the LUN must be on multipathd.",
+      "add": "Add",
+      "remove": "Remove portal {{portal}}",
+      "none": "None"
+    },
+    "errors": {
+      "user": "Use 1–255 visible ASCII characters, without spaces.",
+      "secret": "Use 12–255 visible ASCII characters, without spaces.",
+      "sameSecret": "The target secret must differ from the CHAP secret.",
+      "portalPrimary": "This is already the main portal.",
+      "portalTaken": "This portal is already in the list.",
+      "portalMax": "At most 7 extra portals."
+    },
+    "settings": {
+      "chapDescription": "Nodes log in to the iSCSI target with this user and secret. The secret is never shown.",
+      "chapOn": "On · user {{user}}",
+      "chapOnMutual": "On · user {{user}} · mutual ({{mutual}})",
+      "chapOff": "Off",
+      "chapChange": "Change",
+      "chapSet": "Set up",
+      "chapOffButton": "Turn off",
+      "chapChangeNamed": "Change CHAP of {{name}}",
+      "chapOffNamed": "Turn off CHAP of {{name}}",
+      "chapTitle": "CHAP for {{name}}",
+      "chapDialogDescription": "Enter the secrets again — they are never shown. Current sessions stay up; nodes use the new credentials at their next login.",
+      "chapSaved": "Saved CHAP for {{name}}.",
+      "offTitle": "Turn off CHAP for {{name}}?",
+      "offDescription": "Nodes stop sending CHAP at their next login. Current sessions are not disconnected.",
+      "offDone": "Turned off CHAP for {{name}}.",
+      "portalsTitle": "Extra portals",
+      "portalsDescription": "Portals each node logs in to besides {{portal}}. Removing one does not log its sessions out.",
+      "portalsEdit": "Edit",
+      "portalsEditNamed": "Edit extra portals of {{name}}",
+      "portalsDialogTitle": "Extra portals for {{name}}",
+      "portalsSaved": "Saved the portals of {{name}}."
+    },
+    "node": {
+      "initiator": "Initiator",
+      "copyInitiator": "Copy the initiator name of {{node}}",
+      "sessions_one": "{{count}} session",
+      "sessions_other": "{{count}} sessions",
+      "vg": "VG {{uuid}}",
+      "lock": "lock {{type}}",
+      "hostId": "host_id {{id}}",
+      "clash": "host_id {{id}} is used by {{nodes}} on the same volume group. Give every host its own host_id (lvmlocal.conf) — sanlock refuses the second one."
+    },
+    "volumes": {
+      "formatQcow2": "qcow2: snapshots, created at once without zeroing.",
+      "formatRaw": "raw: no snapshots, a little faster.",
+      "copy": "Copy to qcow2",
+      "copyTitle": "Copy {{name}} to qcow2",
+      "copyDescription": "Makes a full qcow2 copy in the same pool. Then attach the copy to the VM in place of {{name}} and delete the old volume — the copy can take snapshots.",
+      "copyName": "New volume name"
+    },
+    "snapshot": {
+      "checking": "Checking the room in the volume group…",
+      "reserve": "This snapshot reserves {{size}} more in the volume group.",
+      "reserved": "The room for this snapshot is already reserved in the volume group.",
+      "noRoom": "The volume group does not have room for this snapshot: {{message}}"
+    },
+    "backup": {
+      "rawRunning": "{{volume}} is a raw disk in a shared LVM pool: a running VM backs up only to a backup store. Choose a store or stop the VM."
+    }
+  }
+}

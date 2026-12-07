@@ -32,8 +32,8 @@ use crate::resources::{List, check_name};
 use crate::state::AppState;
 use crate::vms::crypt_password;
 use crate::volumes::{
-    DownloadCheck, check_pool_format, check_volume_name, default_format, find_pool, pool_node,
-    redact_url, start_download,
+    DownloadCheck, check_volume_name, find_pool, new_volume_format, pool_node, redact_url,
+    start_download,
 };
 
 /// 목록의 카탈로그 항목: 이미지와 출처, 이미 받은 볼륨
@@ -335,8 +335,7 @@ pub async fn download_catalog_image(
             .authz
             .require_root(&principal, orbivisor_types::authz::Privilege::VmCreate)?;
     }
-    let format = default_format(&pool);
-    check_pool_format(&pool, format)?;
+    let format = new_volume_format(&state.cluster, &pool, None)?;
     let arch = match req.arch {
         Some(arch) => arch,
         None => {

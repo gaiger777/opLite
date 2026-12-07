@@ -20,7 +20,7 @@ use orbivisor_types::placement::{
 use orbivisor_types::resource::{Resource, ResourceSpec, validate_name};
 use orbivisor_types::security_group::{SecurityGroupSpec, SecurityGroupStatus};
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
+    IscsiChap, PoolBackend, StoragePool, StoragePoolSpec, StoragePoolStatus, VolumeSnapshotSpec,
     VolumeSnapshotStatus, VolumeSpec, VolumeStatus,
 };
 use orbivisor_types::task::{TaskOp, TaskSpec, TaskStatus};
@@ -39,7 +39,7 @@ use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::state::AppState;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::FOLDERS;
+use orbivisor_types::node::{FOLDERS, ISCSI_CHAP};
 
 /// 목록의 레이블 거르기(계획 88 §7.4) 문서: `?label=k=v`(여러 번 = 그리고), `?label=k`는 그 키가 있는 것. 읽기는
 /// [`LabelFilter`]가 한다(같은 이름을 여러 번 받으려고 질의를 직접 읽는다).
@@ -451,7 +451,9 @@ list_and_get!(
     StoragePoolStatus,
     "/storage-pools",
     "/storage-pools/{key}",
-    "storage"
+    "storage",
+    // iSCSI CHAP 비밀은 쓰기만(계획 91)
+    |_, _, _, pool| crate::pools::redact(&mut pool.spec)
 );
 list_and_get!(
     list_volumes,
@@ -621,6 +623,12 @@ pub async fn create_pool(
     if spec.folder.is_some() {
         require_feature(&state.cluster, FOLDERS)?;
     }
+    // iSCSI CHAP·추가 포털은 모든 노드가 알아야 받는다(계획 91 — 옛 노드는 새 칸이 든 풀을 풀지 못한다).
+    if let PoolBackend::LvmShared { iscsi: Some(t), .. } = &spec.backend
+        && t.extended()
+    {
+        require_feature(&state.cluster, ISCSI_CHAP)?;
+    }
     // 백업 잠금 정책은 모든 노드가 알아야 받는다(계획 78).
     crate::backup_locks::check_policy(&state, &principal, "", None, spec.backup_lock_days)?;
     state.authz.require_new(
@@ -636,6 +644,7 @@ pub async fn create_pool(
     let mut pool = Resource::new(req.name, spec);
     pool.labels = req.labels;
     pool.revision = state.cluster.create(&pool).await?;
+    crate::pools::redact(&mut pool.spec);
     Ok((StatusCode::CREATED, Json(pool)))
 }
 
@@ -730,8 +739,8 @@ pub async fn delete_pool(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
-/// 값은 그대로 둔다.
+/// 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
+/// LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PoolPatch {
@@ -745,6 +754,16 @@ pub struct PoolPatch {
     #[serde(default, deserialize_with = "crate::backup_jobs::present")]
     #[schema(value_type = Option<u32>, nullable, minimum = 1, maximum = 3650)]
     pub backup_lock_days: Option<Option<u32>>,
+    /// iSCSI CHAP 자격 통째(계획 91 — 비밀 포함, `null`이면 끔). 노드는 다음 확인에서 노드 기록의 인증을 바꾸지만 있는 세션은
+    /// 끊지 않는다(다음 다시 로그인부터 새 자격). 루트 `cluster.admin`, 기능 `iscsi-chap`.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<IscsiChap>, nullable)]
+    pub iscsi_chap: Option<Option<IscsiChap>>,
+    /// 더 로그인할 iSCSI 포털 목록 통째(계획 91 — 빈 목록이면 `portal` 하나만). 목록에서 뺀 포털의 세션은 끊지 않는다.
+    /// 루트 `cluster.admin`, 기능 `iscsi-chap`.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub iscsi_portals: Option<Vec<String>>,
 }
 
 /// 디렉터리 풀의 `shared`(다른 백엔드는 400, 루트 `cluster.admin`)와 백업 풀 표시 `backups`(dir·NFS 풀만 켤 수
@@ -752,7 +771,8 @@ pub struct PoolPatch {
 /// 볼륨을 만든 노드가 아닌 노드에 있거나 끝나지 않은 마이그레이션 Task가 있으면 409 `pool_in_use`다.
 /// 백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
 /// 그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
-/// 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
+/// 모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). iSCSI 공유 LVM 풀의 CHAP(`iscsi_chap` 통째·`null`)·추가 포털
+/// (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. 응답에 CHAP 비밀은 없다.
 #[utoipa::path(patch, path = "/storage-pools/{key}", tag = "storage",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = PoolPatch,
@@ -764,10 +784,25 @@ pub async fn patch_pool(
     headers: HeaderMap,
     Json(req): Json<PoolPatch>,
 ) -> Result<Json<StoragePool>, ApiError> {
-    if req.shared.is_none() && req.backups.is_none() && req.backup_lock_days.is_none() {
+    let iscsi_change = req.iscsi_chap.is_some() || req.iscsi_portals.is_some();
+    if req.shared.is_none()
+        && req.backups.is_none()
+        && req.backup_lock_days.is_none()
+        && !iscsi_change
+    {
         return Err(ApiError::bad_request(
-            "give shared, backups or backup_lock_days",
+            "give shared, backups, backup_lock_days, iscsi_chap or iscsi_portals",
         ));
+    }
+    // iSCSI 칸(계획 91): 모든 노드가 알아야 하고(기능 검사가 권한 검사보다 먼저다), 노드가 그 자격으로 외부 장치에 붙으므로 풀
+    // 만들기와 같은 루트 `cluster.admin`이다.
+    if iscsi_change {
+        require_feature(&state.cluster, ISCSI_CHAP)?;
+        require_host_admin(
+            &state,
+            &principal,
+            "changing the iscsi login of a storage pool",
+        )?;
     }
     let expected = if_match(&headers)?;
     // VM 옮기기·마이그레이션 요청의 검사와 엇갈리지 않게 한다.
@@ -797,6 +832,23 @@ pub async fn patch_pool(
             )));
         }
         let mut spec = pool.spec.clone();
+        if iscsi_change {
+            let PoolBackend::LvmShared {
+                iscsi: Some(target),
+                ..
+            } = &mut spec.backend
+            else {
+                return Err(ApiError::bad_request(
+                    "only lvm-shared pools with iscsi can change iscsi_chap or iscsi_portals",
+                ));
+            };
+            if let Some(chap) = &req.iscsi_chap {
+                target.chap = chap.clone();
+            }
+            if let Some(portals) = &req.iscsi_portals {
+                target.portals = portals.clone();
+            }
+        }
         spec.shared = req.shared.unwrap_or(spec.shared);
         spec.backups = req.backups.unwrap_or(spec.backups);
         if let Some(days) = req.backup_lock_days {
@@ -819,6 +871,8 @@ pub async fn patch_pool(
         spec.validate()
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
         if spec == pool.spec {
+            let mut pool = pool;
+            crate::pools::redact(&mut pool.spec);
             return Ok(Json(pool));
         }
         // 공유가 아닌 풀의 백업은 쓴 노드에만 있다(`status.node`). 공유 여부를 바꾸면 그 기록이 틀린다.
@@ -863,6 +917,8 @@ pub async fn patch_pool(
             }
             return Err(e);
         }
+        let mut written = written;
+        crate::pools::redact(&mut written.spec);
         return Ok(Json(written));
     }
     Err(ApiError::conflict(

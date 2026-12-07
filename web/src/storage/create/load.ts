@@ -3,6 +3,7 @@
 // 부딪혀 흐름 묶음 이름(`storageCreate`)을 맨 위 키로 둔다.
 import { loadComposerStrings } from "@/composer/strings";
 import i18n from "@/i18n";
+import { loadSanStrings } from "@/storage/sanStrings";
 
 export async function loadStorageCreateStrings(): Promise<void> {
   if (i18n.exists("storageCreate.pool.sentence", { lng: "en" })) {
@@ -15,8 +16,9 @@ export async function loadStorageCreateStrings(): Promise<void> {
 
 const strings = () => Promise.all([loadComposerStrings(), loadStorageCreateStrings()]);
 
+// 풀 작성기의 CHAP·추가 포털과 볼륨 카드의 공유 LVM 형식 설명은 SAN 문구(계획 91 `san` 묶음)를 함께 받는다.
 export async function loadPoolCreate() {
-  const [m] = await Promise.all([import("./PoolCreate"), strings()]);
+  const [m] = await Promise.all([import("./PoolCreate"), strings(), loadSanStrings()]);
   return { default: m.PoolCreate };
 }
 
@@ -26,7 +28,7 @@ export async function loadStoreCreate() {
 }
 
 export async function loadVolumeCard() {
-  const [m] = await Promise.all([import("./VolumeCard"), strings()]);
+  const [m] = await Promise.all([import("./VolumeCard"), strings(), loadSanStrings()]);
   return { default: m.VolumeCard };
 }
 

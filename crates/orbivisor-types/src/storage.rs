@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::node::{Node, PoolState};
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::runtime::ImageFormat;
+use crate::secret::Secret;
 
 pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
 pub type Volume = Resource<VolumeSpec, VolumeStatus>;
@@ -116,8 +117,93 @@ pub enum PoolBackend {
 pub struct IscsiTarget {
     /// `호스트[:포트]` 또는 `[IPv6][:포트]`
     pub portal: String,
+    /// 더 로그인할 포털(계획 91 — iSCSI 다중 경로, 최대 [`MAX_EXTRA_PORTALS`]개, 겹침·`portal`과 같은 것 없음). 비면 쓰지 않아
+    /// 옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub portals: Vec<String>,
     /// 타깃 이름(`iqn.`·`eui.`·`naa.`로 시작)
     pub target: String,
+    /// CHAP 인증(계획 91). 없으면 쓰지 않아 옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub chap: Option<IscsiChap>,
+}
+
+impl IscsiTarget {
+    /// 로그인할 포털 모두(`portal` 먼저)
+    pub fn all_portals(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.portal.as_str()).chain(self.portals.iter().map(String::as_str))
+    }
+
+    /// 계획 91의 칸(CHAP·추가 포털)을 쓰는지. 쓰지 않으면 노드는 옛 길(발견 → 로그인) 그대로 로그인한다.
+    pub fn extended(&self) -> bool {
+        self.chap.is_some() || !self.portals.is_empty()
+    }
+}
+
+/// 추가 포털 수 상한(`portal`과 합쳐 8)
+pub const MAX_EXTRA_PORTALS: usize = 7;
+
+/// iSCSI CHAP 자격(계획 91 §4.1): 노드가 타깃에 자기를 증명한다. 모든 노드가 같은 자격을 쓴다. 비밀은 Raft에만 두고 API 보기·
+/// watch·설정 이력·선언형 내보내기에서 뺀다(보기에서 빠진 비밀은 비어 있는 값으로 읽히고 적지 않는다).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IscsiChap {
+    /// CHAP 사용자 이름(1~255바이트, 보이는 ASCII)
+    pub user: String,
+    /// CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub secret: Secret,
+    /// 상호 CHAP: 타깃이 노드에 자기를 증명한다. 비밀은 단방향 비밀과 달라야 한다(RFC 3720).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mutual: Option<ChapPair>,
+}
+
+/// 상호 CHAP의 타깃 쪽 자격
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ChapPair {
+    /// 타깃의 CHAP 사용자 이름(1~255바이트, 보이는 ASCII)
+    pub user: String,
+    /// 타깃의 CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다.
+    #[serde(default, skip_serializing_if = "Secret::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, write_only))]
+    pub secret: Secret,
+}
+
+impl IscsiChap {
+    /// 사용자 이름 1~255바이트·비밀 12~255바이트, 모두 보이는 ASCII(0x21~0x7e), 상호 비밀은 단방향 비밀과 다름.
+    /// 오류 글에는 비밀을 넣지 않는다.
+    pub fn validate(&self) -> Result<(), PoolError> {
+        let pairs = std::iter::once((&self.user, &self.secret))
+            .chain(self.mutual.iter().map(|m| (&m.user, &m.secret)));
+        for (user, secret) in pairs {
+            if !chap_text(user, 1) {
+                return Err(PoolError::BadChapUser(user.clone()));
+            }
+            if !chap_text(secret.expose(), 12) {
+                return Err(PoolError::BadChapSecret);
+            }
+        }
+        if self
+            .mutual
+            .as_ref()
+            .is_some_and(|m| m.secret == self.secret)
+        {
+            return Err(PoolError::SameMutualSecret);
+        }
+        Ok(())
+    }
+}
+
+/// CHAP 사용자·비밀 꼴: `min`~255바이트의 보이는 ASCII
+fn chap_text(s: &str, min: usize) -> bool {
+    (min..=255).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_graphic())
 }
 
 impl StoragePoolSpec {
@@ -205,12 +291,26 @@ impl StoragePoolSpec {
                 if !valid_lvm_name(vg) {
                     return Err(PoolError::BadLvmName(vg.clone()));
                 }
-                if let Some(IscsiTarget { portal, target }) = iscsi {
-                    if !valid_portal(portal) {
-                        return Err(PoolError::BadIscsiPortal(portal.clone()));
+                if let Some(t) = iscsi {
+                    for portal in t.all_portals() {
+                        if !valid_portal(portal) {
+                            return Err(PoolError::BadIscsiPortal(portal.into()));
+                        }
                     }
-                    if !valid_iscsi_target(target) {
-                        return Err(PoolError::BadIscsiTarget(target.clone()));
+                    if t.portals.len() > MAX_EXTRA_PORTALS {
+                        return Err(PoolError::TooManyIscsiPortals(t.portals.len()));
+                    }
+                    let mut seen = std::collections::BTreeSet::new();
+                    for portal in t.all_portals() {
+                        if !seen.insert(portal.to_ascii_lowercase()) {
+                            return Err(PoolError::DuplicateIscsiPortal(portal.into()));
+                        }
+                    }
+                    if !valid_iscsi_target(&t.target) {
+                        return Err(PoolError::BadIscsiTarget(t.target.clone()));
+                    }
+                    if let Some(chap) = &t.chap {
+                        chap.validate()?;
                     }
                 }
             }
@@ -339,11 +439,33 @@ pub fn is_shared(pool: &StoragePool) -> bool {
     }
 }
 
+/// [`pool_identity`]가 보는 노드 쪽 사실(그 풀을 확인한 노드의 `PoolState`에서)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PoolIdentityInput<'a> {
+    /// RBD 풀이 놓인 Ceph 클러스터의 fsid(`PoolState.ceph_fsid`)
+    pub ceph_fsid: Option<&'a str>,
+    /// 공유 LVM 풀의 VG(`PoolState.shared_vg`, 계획 91-4)
+    pub shared_vg: Option<&'a crate::node::SharedVgState>,
+}
+
+impl<'a> PoolIdentityInput<'a> {
+    /// 노드가 알린 풀 상태에서
+    pub fn of(state: Option<&'a PoolState>) -> Self {
+        Self {
+            ceph_fsid: state.and_then(|s| s.ceph_fsid.as_deref()),
+            shared_vg: state.and_then(|s| s.shared_vg.as_ref()),
+        }
+    }
+}
+
 /// 두 클러스터가 같은 저장소를 보는지 견줄 풀의 정체(계획 90 §8.4, 순수): NFS는 `nfs://<서버><내보내기>`(서버는 소문자,
 /// IP는 표준 꼴, IPv6는 괄호, 내보내기는 `/`로 시작하고 겹친·끝 `/` 없음), RBD는 `rbd://<ceph fsid>/<풀>[/<네임스페이스>]`
-/// (fsid는 노드가 풀을 확인할 때 읽은 `PoolState.ceph_fsid` — 모르면 정체 없음). dir·LVM-thin·ZFS·공유 LVM은 정체가 없다
-/// (늘 복사 — 공유 LVM은 lvmlockd 잠금 공간을 두 클러스터가 함께 쓰는 것을 보장할 수 없다).
-pub fn pool_identity(backend: &PoolBackend, ceph_fsid: Option<&str>) -> Option<String> {
+/// (fsid는 노드가 풀을 확인할 때 읽은 `PoolState.ceph_fsid` — 모르면 정체 없음), 공유 LVM은 `lvm-shared://<VG UUID>`(계획
+/// 91-4 §9.2 — 잠금 종류가 `sanlock`일 때만: sanlock 잠금 공간은 VG 안에 있어 같은 VG를 보는 모든 호스트가 어느 클러스터든
+/// 같은 잠금을 쓴다. dlm은 corosync 클러스터마다 잠금이 따로라 정체 없음. UUID는 LVM 꼴 그대로 — 대소문자 구분). IQN·WWN은
+/// 쓰지 않는다(경로마다 이름이 다르고 같은 LUN에 새 VG를 만들면 내용이 다르다). dir·LVM-thin·ZFS는 정체가 없다(늘 복사).
+pub fn pool_identity(backend: &PoolBackend, input: PoolIdentityInput<'_>) -> Option<String> {
+    let ceph_fsid = input.ceph_fsid;
     match backend {
         PoolBackend::Nfs { server, export, .. } => {
             let host = server.trim().trim_start_matches('[').trim_end_matches(']');
@@ -370,29 +492,190 @@ pub fn pool_identity(backend: &PoolBackend, ceph_fsid: Option<&str>) -> Option<S
                 None => format!("rbd://{fsid}/{pool}"),
             })
         }
-        PoolBackend::Dir { .. }
-        | PoolBackend::LvmThin { .. }
-        | PoolBackend::Zfs { .. }
-        | PoolBackend::LvmShared { .. } => None,
+        PoolBackend::LvmShared { .. } => {
+            let vg = input.shared_vg?;
+            let uuid = vg.uuid.trim();
+            (vg.lock_type == "sanlock" && !uuid.is_empty()).then(|| format!("lvm-shared://{uuid}"))
+        }
+        PoolBackend::Dir { .. } | PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } => None,
     }
 }
 
 /// 이 백엔드의 `format` 볼륨이 스냅샷을 담을 수 있는지. 파일 풀(dir, nfs)은 qcow2 내부 스냅샷,
 /// LVM-thin 풀은 raw 볼륨의 thin 스냅샷, ZFS 풀은 raw zvol의 ZFS 스냅샷, RBD 풀은 raw 이미지의 RBD
-/// 스냅샷이다. 공유 LVM 풀은 스냅샷을 담지 못한다.
+/// 스냅샷이다. 공유 LVM 풀은 LV 위 qcow2의 내부 스냅샷(계획 91 §7.2 — 파일 풀과 같은 방식)이고 raw LV는 담지 못한다.
 pub fn pool_kind_supports_snapshots(backend: &PoolBackend, format: ImageFormat) -> bool {
     match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => format == ImageFormat::Qcow2,
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } | PoolBackend::LvmShared { .. } => {
+            format == ImageFormat::Qcow2
+        }
         PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => {
             format == ImageFormat::Raw
         }
-        PoolBackend::LvmShared { .. } => false,
     }
+}
+
+/// 공유 LVM qcow2 볼륨의 클러스터 크기(계획 91 §6.1 `cluster_size=128k,extended_l2=on`)
+pub const SHARED_QCOW2_CLUSTER: u64 = 128 << 10;
+
+/// 공유 LVM qcow2 볼륨 LV의 여유 최소(64 MiB, 계획 91 §6.1·§7.3)
+pub const SHARED_QCOW2_SLACK_MIN: u64 = 64 << 20;
+
+/// 공유 LVM LV 크기의 단위(1 MiB)
+pub const SHARED_LV_UNIT: u64 = 1 << 20;
+
+/// 가상 크기 `virtual_bytes`인 공유 LVM qcow2 볼륨(128 KiB 클러스터·extended L2·16비트 refcount)의 모든 클러스터를 쓴
+/// 크기 — `qemu-img measure`의 `fully-allocated`와 같은 셈(QEMU `qcow2_calc_prealloc_size`: 머리 1 클러스터 + L2 표 +
+/// L1 표 + refcount 표·블록 + 데이터). API가 qemu-img 없이 스냅샷 예약을 셈한다(계획 91 §7.3).
+pub fn qcow2_fully_allocated(virtual_bytes: u64) -> u64 {
+    const L2E: u64 = 16; // extended L2 항목
+    const L1E: u64 = 8;
+    const REFTABLE_E: u64 = 8;
+    const REFCOUNT_BITS: u64 = 16;
+    let c = SHARED_QCOW2_CLUSTER;
+    let data = virtual_bytes.div_ceil(c) * c;
+    let mut meta = c; // 머리
+    let nl2e = (data / c).div_ceil(c / L2E) * (c / L2E);
+    meta += nl2e * L2E;
+    let nl1e = (nl2e * L2E / c).div_ceil(c / L1E) * (c / L1E);
+    meta += nl1e * L1E;
+    // refcount 표·블록(QEMU `qcow2_refcount_metadata_size`, 넉넉히 늘리기 없음)
+    let clusters = (meta + data) / c;
+    let (per_block, per_table) = (c * 8 / REFCOUNT_BITS, c / REFTABLE_E);
+    let (mut table, mut blocks, mut n) = (0u64, 0u64, 0u64);
+    loop {
+        let last = n;
+        blocks = (clusters + table + blocks).div_ceil(per_block);
+        table = blocks.div_ceil(per_table);
+        n = clusters + blocks + table;
+        if n == last {
+            break;
+        }
+    }
+    meta + (blocks + table) * c + data
+}
+
+/// 스냅샷 예약 셈의 입력(계획 91 §7.3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SnapshotReserve {
+    /// 지금 가상 크기의 모든 클러스터를 쓴 크기([`qcow2_fully_allocated`] — M)
+    pub fully_allocated: u64,
+    /// 만들고 난 뒤 이 볼륨의 내부 스냅샷 수(VM 스냅샷 + 볼륨 스냅샷 + 끝나지 않은 백업 임시 스냅샷 — n)
+    pub snapshots_after: u32,
+    /// 이 볼륨에 든 메모리 상태의 합(메모리 스냅샷의 `vmstate`는 VM의 첫 디스크에만 든다 — V)
+    pub vmstate_bytes: u64,
+}
+
+/// 내부 스냅샷을 담는 공유 LVM qcow2 볼륨의 LV가 가져야 할 크기(계획 91 §7.3, 순수): `M × (1 + n) + V`에 여유
+/// max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다. 스냅샷 뒤 게스트가 모든 블록을 다시 써도(스냅샷마다 디스크 한 벌) LV가 모자라지
+/// 않게 하는 최악 몫이다. 스냅샷이 없으면 만들 때의 LV 크기와 같다. LV는 이만큼 늘리기만 하고 줄이지 않는다.
+pub fn snapshot_reserve(r: SnapshotReserve) -> u64 {
+    let base = r
+        .fully_allocated
+        .saturating_mul(1 + u64::from(r.snapshots_after))
+        .saturating_add(r.vmstate_bytes);
+    let slack = SHARED_QCOW2_SLACK_MIN.max(base.div_ceil(200));
+    base.saturating_add(slack).div_ceil(SHARED_LV_UNIT) * SHARED_LV_UNIT
+}
+
+/// 켜진 VM의 디스크 LV를 스냅샷 전에 늘리는 길(계획 91 §7.3 — 91-2 첫 일 탐침 `running_qemu_writes_past_the_old_end_after_lvextend`가
+/// 정한다). 탐침 결과에 따라 [`RUNNING_SNAPSHOT_RESERVE`] 한 줄만 바꾼다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunningReserve {
+    /// `lvextend`만 한다: 도는 QEMU가 처음 연 길이를 넘어 늘린 곳에 쓴다(oVirt가 기대는 동작).
+    Extend,
+    /// `lvextend` 뒤 그 VM의 QEMU에게 장치 크기를 다시 읽게 한다(파일 노드 다시 읽기 — 탐침이 Extend를 거절하면).
+    ExtendAndRefresh,
+    /// 켜진 VM은 늘리지 않는다: 예약이 이미 있어야 찍고, 없으면 "VM을 끄고 찍으라"로 실패한다(마지막 대안).
+    OnlyIfReserved,
+}
+
+/// 지금 쓰는 켜진 VM 예약 길. **91-2 탐침이 아직 돌지 않았다** — 결과가 오면 여기만 고친다.
+pub const RUNNING_SNAPSHOT_RESERVE: RunningReserve = RunningReserve::Extend;
+
+/// 이 백엔드의 볼륨이 담을 수 있는 형식(계획 91 §6.2 — "이 풀은 어떤 형식을 담나"의 한 곳). 첫 값이 형식을 적지 않았을
+/// 때의 기본이다([`default_pool_format`]). 파일 풀(dir, nfs)은 qcow2·raw, LVM-thin·ZFS·RBD는 raw만, 공유 LVM은
+/// `lvm_shared_qcow2`(모든 노드가 [`crate::node::LVM_SHARED_QCOW2`]를 앎)면 LV 위 qcow2·raw, 아니면 raw만이다.
+pub fn pool_formats(backend: &PoolBackend, lvm_shared_qcow2: bool) -> &'static [ImageFormat] {
+    const FILE: &[ImageFormat] = &[ImageFormat::Qcow2, ImageFormat::Raw];
+    const RAW: &[ImageFormat] = &[ImageFormat::Raw];
+    match backend {
+        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => FILE,
+        PoolBackend::LvmThin { .. } | PoolBackend::Zfs { .. } | PoolBackend::Rbd { .. } => RAW,
+        PoolBackend::LvmShared { .. } if lvm_shared_qcow2 => FILE,
+        PoolBackend::LvmShared { .. } => RAW,
+    }
+}
+
+/// 형식을 적지 않은 새 볼륨의 형식: [`pool_formats`]의 첫 값(파일 풀·공유 LVM(기능 있음)은 qcow2, 그 밖은 raw)
+pub fn default_pool_format(backend: &PoolBackend, lvm_shared_qcow2: bool) -> ImageFormat {
+    pool_formats(backend, lvm_shared_qcow2)[0]
+}
+
+/// 볼륨이 파일이 아니라 저장소가 만든 블록 장치·이미지인 풀(LVM-thin, ZFS, RBD, 공유 LVM)인지. 형식과는 따로다(공유 LVM은
+/// 블록 장치 위 qcow2도 담는다). QEMU가 블록 장치를 스스로 늘리지 못하므로 실행 중 크기 늘리기는 저장소로 먼저 늘린다.
+pub fn pool_is_block(backend: &PoolBackend) -> bool {
+    !matches!(backend, PoolBackend::Dir { .. } | PoolBackend::Nfs { .. })
+}
+
+/// 노드 `node`가 이 풀의 `format` 볼륨을 열 수 있는지(빌드가 앎): 공유 LVM qcow2 볼륨은
+/// [`crate::node::LVM_SHARED_QCOW2`]를 알리는 노드만 연다(옛 노드는 raw만 받아 VM을 켜지 못한다). 그 밖은 늘 참.
+pub fn pool_format_known_on(backend: &PoolBackend, format: ImageFormat, node: &Node) -> bool {
+    !matches!(backend, PoolBackend::LvmShared { .. })
+        || format == ImageFormat::Raw
+        || node
+            .status
+            .features
+            .iter()
+            .any(|f| f == crate::node::LVM_SHARED_QCOW2)
 }
 
 /// 풀의 노드 목록이 이 노드를 허용하는지(`nodes`가 비었거나 포함)
 pub fn pool_listed_on(pool: &StoragePool, node: Uuid) -> bool {
     pool.spec.nodes.is_empty() || pool.spec.nodes.contains(&node)
+}
+
+/// 공유 LVM 풀 `pool`의 VG(UUID `uuid`)를 준비했다고 알린 노드들의 sanlock host_id(계획 91-4 §9.3, 작은 차례·한 번씩).
+/// 그런 노드 가운데 host_id를 모르는 것이 있으면 `None`(겹침을 확인할 수 없다).
+pub fn pool_lock_host_ids(pool: &StoragePool, nodes: &[Node], uuid: &str) -> Option<Vec<u16>> {
+    let mut ids = std::collections::BTreeSet::new();
+    for vg in nodes
+        .iter()
+        .filter_map(|n| pool_state_on(pool, n)?.shared_vg.as_ref())
+        .filter(|vg| vg.uuid == uuid)
+    {
+        ids.insert(vg.host_id?);
+    }
+    Some(ids.into_iter().collect())
+}
+
+/// 한 클러스터 안에서 공유 LVM 풀 `pool`의 같은 sanlock VG에 같은 host_id를 알린 노드들(계획 91-4 §9.6 — 경보
+/// `pool_lock_host_conflict`·`pool get` 경고): (host_id, 노드 이름들) — host_id 차례, 이름 차례. 겹침이 없으면 빔.
+pub fn pool_lock_host_clashes(pool: &StoragePool, nodes: &[Node]) -> Vec<(u16, Vec<String>)> {
+    if !matches!(pool.spec.backend, PoolBackend::LvmShared { .. }) {
+        return Vec::new();
+    }
+    let mut by: std::collections::BTreeMap<(&str, u16), Vec<String>> = Default::default();
+    for n in nodes {
+        let Some(vg) = pool_state_on(pool, n).and_then(|s| s.shared_vg.as_ref()) else {
+            continue;
+        };
+        if let (Some(id), "sanlock") = (vg.host_id, vg.lock_type.as_str()) {
+            by.entry((vg.uuid.as_str(), id))
+                .or_default()
+                .push(n.name.clone());
+        }
+    }
+    let mut out: Vec<(u16, Vec<String>)> = by
+        .into_iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|((_, id), mut names)| {
+            names.sort();
+            (id, names)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// 노드가 알린 이 풀의 상태. 상태의 `pool_id`가 풀 id와 다르면(같은 이름으로 다시 만든 풀, 옛 상태)
@@ -529,6 +812,16 @@ pub enum PoolError {
          starting with iqn., eui. or naa."
     )]
     BadIscsiTarget(String),
+    #[error("too many extra iscsi portals ({0}): use at most {MAX_EXTRA_PORTALS}")]
+    TooManyIscsiPortals(usize),
+    #[error("iscsi portal {0:?} is listed twice")]
+    DuplicateIscsiPortal(String),
+    #[error("invalid chap user {0:?}: use 1-255 visible ASCII characters")]
+    BadChapUser(String),
+    #[error("invalid chap secret: use 12-255 visible ASCII characters")]
+    BadChapSecret,
+    #[error("the mutual chap secret must differ from the chap secret")]
+    SameMutualSecret,
     #[error("only dir and nfs pools can store backups")]
     BackupsNotSupported,
     #[error("backup_lock_days needs a backup pool (backups: true)")]
@@ -849,17 +1142,142 @@ mod pool_identity_tests {
             ),
         ];
         for (backend, fsid, want) in cases {
+            let input = PoolIdentityInput {
+                ceph_fsid: fsid,
+                shared_vg: None,
+            };
             assert_eq!(
-                pool_identity(&backend, fsid).as_deref(),
+                pool_identity(&backend, input).as_deref(),
                 want,
                 "{backend:?} {fsid:?}"
             );
         }
         // 같은 내보내기를 다르게 적어도 정체가 같다
         assert_eq!(
-            pool_identity(&nfs("NAS.example", "/srv/vms"), None),
-            pool_identity(&nfs("nas.example.", "srv/vms/"), None)
+            pool_identity(&nfs("NAS.example", "/srv/vms"), Default::default()),
+            pool_identity(&nfs("nas.example.", "srv/vms/"), Default::default())
         );
+    }
+
+    /// 계획 91-4: 공유 LVM은 sanlock VG만 `lvm-shared://<VG UUID>`(UUID 그대로 — 대소문자 구분), dlm·잠금 모름·VG 모름·빈
+    /// UUID는 정체 없음. 다른 백엔드는 공유 VG 칸을 보지 않는다.
+    #[test]
+    fn lvm_shared_identity_is_the_vg_uuid_of_sanlock_vgs() {
+        use crate::node::SharedVgState;
+        let backend = PoolBackend::LvmShared {
+            vg: "shared".into(),
+            iscsi: None,
+        };
+        let vg = |uuid: &str, lock: &str| SharedVgState {
+            uuid: uuid.into(),
+            lock_type: lock.into(),
+            host_id: Some(1),
+        };
+        let id = |state: Option<&SharedVgState>| {
+            pool_identity(
+                &backend,
+                PoolIdentityInput {
+                    ceph_fsid: None,
+                    shared_vg: state,
+                },
+            )
+        };
+        let uuid = "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s";
+        assert_eq!(
+            id(Some(&vg(uuid, "sanlock"))).as_deref(),
+            Some("lvm-shared://Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s")
+        );
+        assert_ne!(
+            id(Some(&vg(uuid, "sanlock"))),
+            id(Some(&vg(&uuid.to_ascii_lowercase(), "sanlock")))
+        );
+        assert_eq!(id(Some(&vg(uuid, "dlm"))), None);
+        assert_eq!(id(Some(&vg(uuid, ""))), None);
+        assert_eq!(id(Some(&vg(" ", "sanlock"))), None);
+        assert_eq!(id(None), None);
+        // host_id를 몰라도 정체는 같다(겹침 검사는 따로).
+        let mut unknown = vg(uuid, "sanlock");
+        unknown.host_id = None;
+        assert_eq!(id(Some(&unknown)), id(Some(&vg(uuid, "sanlock"))));
+        let dir = PoolBackend::Dir {
+            path: "/var/lib/opl".into(),
+        };
+        let input = PoolIdentityInput {
+            ceph_fsid: None,
+            shared_vg: Some(&vg(uuid, "sanlock")),
+        };
+        assert_eq!(pool_identity(&dir, input), None);
+    }
+
+    /// 계획 91-4: 같은 VG를 준비한 노드들의 host_id(모르는 노드가 있으면 없음)와 클러스터 안 겹침(sanlock만, 다른 VG·옛
+    /// 상태·다른 풀은 보지 않음).
+    #[test]
+    fn lock_host_ids_and_clashes() {
+        use crate::node::{NodeSpec, SharedVgState};
+        let pool: StoragePool = Resource::new(
+            "san",
+            StoragePoolSpec {
+                backend: PoolBackend::LvmShared {
+                    vg: "san".into(),
+                    iscsi: None,
+                },
+                nodes: vec![],
+                shared: true,
+                backups: false,
+                folder: None,
+                backup_lock_days: None,
+            },
+        );
+        let node = |name: &str, uuid: &str, lock: &str, host: Option<u16>, pool_id: Uuid| {
+            let mut n: Node = Resource::new(
+                name,
+                NodeSpec {
+                    address: "a".into(),
+                    maintenance: false,
+                    witness: false,
+                    roles: None,
+                    sdn: None,
+                    host_resources: None,
+                },
+            );
+            n.status.pools.insert(
+                "san".into(),
+                PoolState {
+                    pool_id,
+                    ready: true,
+                    shared_vg: Some(SharedVgState {
+                        uuid: uuid.into(),
+                        lock_type: lock.into(),
+                        host_id: host,
+                    }),
+                    ..Default::default()
+                },
+            );
+            n
+        };
+        let id = pool.id;
+        let nodes = vec![
+            node("c", "U1", "sanlock", Some(2), id),
+            node("a", "U1", "sanlock", Some(1), id),
+            node("b", "U1", "sanlock", Some(2), id),
+            node("d", "U2", "sanlock", Some(1), id),
+            node("e", "U1", "sanlock", Some(1), Uuid::now_v7()),
+        ];
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U1"), Some(vec![1, 2]));
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U2"), Some(vec![1]));
+        assert_eq!(pool_lock_host_ids(&pool, &nodes, "U3"), Some(vec![]));
+        assert_eq!(
+            pool_lock_host_clashes(&pool, &nodes),
+            vec![(2, vec!["b".to_string(), "c".to_string()])]
+        );
+        let mut unknown = nodes.clone();
+        unknown.push(node("f", "U1", "sanlock", None, id));
+        assert_eq!(pool_lock_host_ids(&pool, &unknown, "U1"), None);
+        let dlm = vec![
+            node("a", "U1", "dlm", Some(1), id),
+            node("b", "U1", "dlm", Some(1), id),
+        ];
+        assert!(pool_lock_host_clashes(&pool, &dlm).is_empty());
     }
 }
 
@@ -1452,7 +1870,7 @@ mod tests {
             (&lvm, false, true),
             (&zfs, false, true),
             (&rbd("rbd").backend, false, true),
-            (&lvm_shared("vg0", None).backend, false, false),
+            (&lvm_shared("vg0", None).backend, true, false),
         ] {
             assert_eq!(
                 pool_kind_supports_snapshots(backend, ImageFormat::Qcow2),
@@ -1465,6 +1883,114 @@ mod tests {
                 "{backend:?}"
             );
         }
+    }
+
+    /// 계획 91-3: qemu-img 없이 셈한 fully-allocated가 `qemu-img measure -O qcow2 -o cluster_size=128k,extended_l2=on`
+    /// (QEMU 10)과 같다.
+    #[test]
+    fn qcow2_fully_allocated_matches_qemu_img_measure() {
+        for (size, fully) in [
+            (1u64 << 20, 1_703_936u64),
+            (1 << 30, 1_074_397_184),
+            (10 << 30, 10_739_384_320),
+            (100 << 30, 107_389_386_752),
+            (1 << 40, 1_099_663_147_008),
+            (3_000_000_000, 3_001_024_512),
+        ] {
+            assert_eq!(qcow2_fully_allocated(size), fully, "{size}");
+        }
+    }
+
+    /// 계획 91-3 §7.3: LV = M × (1 + n) + V + 여유 max(64 MiB, 0.5 %), 1 MiB로 올림. 메모리는 첫 디스크에만 오므로
+    /// 부르는 쪽이 그 디스크에만 V를 준다.
+    #[test]
+    fn snapshot_reserve_table() {
+        const MIB: u64 = 1 << 20;
+        let m = qcow2_fully_allocated(10 << 30);
+        let r = |n, v| {
+            snapshot_reserve(SnapshotReserve {
+                fully_allocated: m,
+                snapshots_after: n,
+                vmstate_bytes: v,
+            })
+        };
+        let up = |b: u64| b.div_ceil(MIB) * MIB;
+        // 스냅샷 없음 = 만들 때의 LV(여유 64 MiB — 0.5 %인 약 51 MiB보다 큼)
+        assert_eq!(r(0, 0), up(m + 64 * MIB));
+        // 스냅샷 0→3: 디스크 한 벌씩, 여유는 0.5 %
+        for n in 1..=3u32 {
+            let base = m * (1 + u64::from(n));
+            assert_eq!(
+                r(n, 0),
+                up(base + (64 * MIB).max(base.div_ceil(200))),
+                "{n}"
+            );
+        }
+        assert!(r(1, 0) < r(2, 0) && r(2, 0) < r(3, 0));
+        // 메모리 4 GiB(첫 디스크) — 다른 디스크는 V 없이 셈한다.
+        assert_eq!(
+            r(1, 4 << 30),
+            up(2 * m + (4 << 30) + (2 * m + (4 << 30)).div_ceil(200))
+        );
+        assert!(r(1, 4 << 30) > r(1, 0));
+        // 1 MiB 배수, 작은 디스크도 여유 64 MiB
+        let tiny = snapshot_reserve(SnapshotReserve {
+            fully_allocated: qcow2_fully_allocated(1 << 20),
+            snapshots_after: 1,
+            vmstate_bytes: 0,
+        });
+        assert_eq!(tiny % MIB, 0);
+        assert!(tiny >= 2 * qcow2_fully_allocated(1 << 20) + 64 * MIB);
+    }
+
+    /// 계획 91-2: 풀이 담는 형식과 기본 형식은 한 표다. 공유 LVM만 기능(모든 노드가 앎)에 따라 qcow2를 더한다.
+    #[test]
+    fn pool_formats_and_default_format() {
+        use ImageFormat::{Qcow2, Raw};
+        let dir = PoolBackend::Dir {
+            path: "/srv/p".into(),
+        };
+        let shared = lvm_shared("vg0", None).backend;
+        for (backend, with, without, block) in [
+            (&dir, &[Qcow2, Raw][..], &[Qcow2, Raw][..], false),
+            (
+                &nfs("nas", "/srv/vm", None).backend,
+                &[Qcow2, Raw],
+                &[Qcow2, Raw],
+                false,
+            ),
+            (&lvm("vg0", "tp").backend, &[Raw], &[Raw], true),
+            (&zfs("tank/opl").backend, &[Raw], &[Raw], true),
+            (&rbd("rbd").backend, &[Raw], &[Raw], true),
+            (&shared, &[Qcow2, Raw], &[Raw], true),
+        ] {
+            assert_eq!(pool_formats(backend, true), with, "{backend:?}");
+            assert_eq!(pool_formats(backend, false), without, "{backend:?}");
+            assert_eq!(default_pool_format(backend, true), with[0], "{backend:?}");
+            assert_eq!(
+                default_pool_format(backend, false),
+                without[0],
+                "{backend:?}"
+            );
+            assert_eq!(pool_is_block(backend), block, "{backend:?}");
+        }
+        // 공유 LVM qcow2 볼륨은 기능을 알리는 노드만 연다. raw와 다른 풀은 늘 연다.
+        let mut node: Node = Resource::new(
+            "n1",
+            crate::node::NodeSpec {
+                address: "10.0.0.1:8007".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+                sdn: None,
+                host_resources: None,
+            },
+        );
+        assert!(!pool_format_known_on(&shared, Qcow2, &node));
+        assert!(pool_format_known_on(&shared, Raw, &node));
+        assert!(pool_format_known_on(&dir, Qcow2, &node));
+        node.status.features = vec![crate::node::LVM_SHARED_QCOW2.into()];
+        assert!(pool_format_known_on(&shared, Qcow2, &node));
     }
 
     fn zfs(dataset: &str) -> StoragePoolSpec {
@@ -1732,7 +2258,9 @@ mod tests {
                 vg: vg.into(),
                 iscsi: iscsi.map(|(portal, target)| IscsiTarget {
                     portal: portal.into(),
+                    portals: vec![],
                     target: target.into(),
+                    chap: None,
                 }),
             },
             nodes: vec![],
@@ -1863,6 +2391,163 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    fn chap(user: &str, secret: &str, mutual: Option<(&str, &str)>) -> IscsiChap {
+        IscsiChap {
+            user: user.into(),
+            secret: Secret::new(secret),
+            mutual: mutual.map(|(user, secret)| ChapPair {
+                user: user.into(),
+                secret: Secret::new(secret),
+            }),
+        }
+    }
+
+    /// 계획 91: CHAP·추가 포털. 없으면 옛 바이트 그대로, 있으면 왕복한다. 비밀이 빠진 보기도 풀린다(빈 비밀 — 검사에서 막힘).
+    #[test]
+    fn iscsi_chap_and_portals_round_trip_and_old_bytes_stay() {
+        let old = lvm_shared("san", Some(("10.0.0.5:3260", IQN)));
+        assert_eq!(
+            serde_json::to_string(&old.backend).unwrap(),
+            format!(
+                r#"{{"kind":"lvm-shared","vg":"san","iscsi":{{"portal":"10.0.0.5:3260","target":"{IQN}"}}}}"#
+            )
+        );
+        let mut full = old.clone();
+        let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut full.backend else {
+            unreachable!()
+        };
+        t.portals = vec!["10.0.1.5:3260".into()];
+        t.chap = Some(chap(
+            "node",
+            "node-secret-12",
+            Some(("san", "target-secret-12")),
+        ));
+        assert!(t.extended());
+        assert_eq!(
+            t.all_portals().collect::<Vec<_>>(),
+            ["10.0.0.5:3260", "10.0.1.5:3260"]
+        );
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(
+            json["backend"]["iscsi"],
+            serde_json::json!({
+                "portal": "10.0.0.5:3260", "portals": ["10.0.1.5:3260"], "target": IQN,
+                "chap": { "user": "node", "secret": "node-secret-12",
+                          "mutual": { "user": "san", "secret": "target-secret-12" } }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<StoragePoolSpec>(json).unwrap(),
+            full
+        );
+        assert_eq!(full.validate(), Ok(()));
+        // `Debug`(로그)에는 비밀이 없다.
+        let debug = format!("{full:?}");
+        assert!(
+            !debug.contains("node-secret") && !debug.contains("target-secret"),
+            "{debug}"
+        );
+        // 보기(비밀 뺌)도 풀리고 다시 적으면 비밀 칸이 없다.
+        let view: IscsiChap =
+            serde_json::from_value(serde_json::json!({ "user": "node" })).unwrap();
+        assert!(view.secret.is_empty());
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::json!({ "user": "node" })
+        );
+        assert_eq!(view.validate(), Err(PoolError::BadChapSecret));
+        // 모르는 칸은 거절한다.
+        for typo in [
+            serde_json::json!({ "user": "u", "secret": "s", "password": "p" }),
+            serde_json::json!({ "user": "u", "secret": "s", "mutual": { "user": "t", "pw": "x" } }),
+        ] {
+            assert!(
+                serde_json::from_value::<IscsiChap>(typo.clone()).is_err(),
+                "{typo}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_chap_and_extra_portals() {
+        let with = |portals: &[&str], c: Option<IscsiChap>| {
+            let mut spec = lvm_shared("san", Some(("10.0.0.5:3260", IQN)));
+            if let PoolBackend::LvmShared { iscsi: Some(t), .. } = &mut spec.backend {
+                t.portals = portals.iter().map(|p| (*p).into()).collect();
+                t.chap = c;
+            }
+            spec.validate()
+        };
+        let twelve = "abcdefghijk!";
+        let max = "x".repeat(255);
+        for ok in [
+            chap("u", twelve, None),
+            chap(&max, &max, None),
+            chap(
+                "iqn.1994-05.com.redhat:node1",
+                "~!@#$%^&*()_+",
+                Some(("t", twelve)),
+            ),
+        ] {
+            assert_eq!(with(&[], Some(ok.clone())), Ok(()), "{ok:?}");
+        }
+        let long = "x".repeat(256);
+        for (bad, err) in [
+            (
+                chap("", twelve, None),
+                PoolError::BadChapUser(String::new()),
+            ),
+            (
+                chap("a b", twelve, None),
+                PoolError::BadChapUser("a b".into()),
+            ),
+            (chap("ü", twelve, None), PoolError::BadChapUser("ü".into())),
+            (
+                chap(&long, twelve, None),
+                PoolError::BadChapUser(long.clone()),
+            ),
+            (chap("u", "abcdefghijk", None), PoolError::BadChapSecret),
+            (chap("u", "abcdefghijk l", None), PoolError::BadChapSecret),
+            (chap("u", &long, None), PoolError::BadChapSecret),
+            (
+                chap("u", twelve, Some(("", twelve))),
+                PoolError::BadChapUser(String::new()),
+            ),
+            (
+                chap("u", twelve, Some(("t", "short"))),
+                PoolError::BadChapSecret,
+            ),
+            (
+                chap("u", twelve, Some(("t", twelve))),
+                PoolError::SameMutualSecret,
+            ),
+        ] {
+            assert_eq!(with(&[], Some(bad.clone())), Err(err), "{bad:?}");
+        }
+        // 오류 글에 비밀이 없다.
+        let text = PoolError::BadChapSecret.to_string() + &PoolError::SameMutualSecret.to_string();
+        assert!(!text.contains(twelve));
+
+        let seven: Vec<String> = (1..=7).map(|i| format!("10.0.{i}.5")).collect();
+        let seven: Vec<&str> = seven.iter().map(String::as_str).collect();
+        assert_eq!(with(&seven, None), Ok(()));
+        let mut eight = seven.clone();
+        eight.push("10.0.9.5");
+        assert_eq!(with(&eight, None), Err(PoolError::TooManyIscsiPortals(8)));
+        assert_eq!(
+            with(&["san-b", "SAN-B"], None),
+            Err(PoolError::DuplicateIscsiPortal("SAN-B".into()))
+        );
+        assert_eq!(
+            with(&["10.0.0.5:3260"], None),
+            Err(PoolError::DuplicateIscsiPortal("10.0.0.5:3260".into()))
+        );
+        assert_eq!(
+            with(&["fd00::5"], None),
+            Err(PoolError::BadIscsiPortal("fd00::5".into()))
+        );
     }
 
     #[test]

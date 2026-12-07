@@ -1520,29 +1520,33 @@ async fn migrates_a_vm_on_a_shared_lvm_pool() {
     .await
     .unwrap();
     p.wait_pool_ready("san").await;
-    d.ctl(&[
-        "volume", "create", "mig-root", "--pool", "san", "--size", "64M", "--format", "raw",
-    ])
-    .await
-    .unwrap();
-    let volume = c.get("/volumes/mig-root").await.unwrap();
-    let lv = format!("{vg}/opl-{}", volume["id"].as_str().unwrap());
+    // 계획 91-2: LV 위 qcow2 디스크도 같은 길로 옮긴다(받는 QEMU가 이미지를 비활성으로 열고 넘겨받을 때 연다).
+    for format in ["raw", "qcow2"] {
+        d.ctl(&[
+            "volume", "create", "mig-root", "--pool", "san", "--size", "64M", "--format", format,
+        ])
+        .await
+        .unwrap();
+        let volume = c.get("/volumes/mig-root").await.unwrap();
+        assert_eq!(volume["spec"]["format"], format, "{volume}");
+        let lv = format!("{vg}/opl-{}", volume["id"].as_str().unwrap());
 
-    d.ctl(&[
-        "vm", "create", "web", "--memory", "256", "--disk", "mig-root", "--node", "node1",
-        "--start",
-    ])
-    .await
-    .unwrap();
-    // 원본 노드가 배타로 쥔 LV
-    must("lvchange", &["-aey", &lv]);
-    migrate(&p, 0, 1).await;
-    must("lvchange", &["-aey", &lv]);
-    migrate(&p, 1, 0).await;
-    must("lvchange", &["-aey", &lv]);
-    d.ctl(&["vm", "stop", "web", "--force"]).await.unwrap();
-    d.ctl(&["vm", "delete", "web"]).await.unwrap();
-    d.ctl(&["volume", "delete", "mig-root"]).await.unwrap();
+        d.ctl(&[
+            "vm", "create", "web", "--memory", "256", "--disk", "mig-root", "--node", "node1",
+            "--start",
+        ])
+        .await
+        .unwrap();
+        // 원본 노드가 배타로 쥔 LV
+        must("lvchange", &["-aey", &lv]);
+        migrate(&p, 0, 1).await;
+        must("lvchange", &["-aey", &lv]);
+        migrate(&p, 1, 0).await;
+        must("lvchange", &["-aey", &lv]);
+        d.ctl(&["vm", "stop", "web", "--force"]).await.unwrap();
+        d.ctl(&["vm", "delete", "web"]).await.unwrap();
+        d.ctl(&["volume", "delete", "mig-root"]).await.unwrap();
+    }
     d.ctl(&["pool", "delete", "san"]).await.unwrap();
 }
 

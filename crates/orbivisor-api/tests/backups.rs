@@ -406,8 +406,13 @@ async fn running_vms_need_disks_that_can_be_snapshotted() {
     volume(&env, "local", "root", ImageFormat::Qcow2).await;
     volume(&env, "local", "raw", ImageFormat::Raw).await;
     volume(&env, "san", "lun", ImageFormat::Raw).await;
+    volume(&env, "san", "lun2", ImageFormat::Qcow2).await;
     let mixed = vm_with_disks(&admin, "mixed", &["root", "raw"]).await;
     let shared = vm_with_disks(&admin, "shared", &["lun"]).await;
+    // 공유 LVM의 qcow2 디스크는 내부 임시 스냅샷으로 실행 중에도 풀에 백업한다(계획 91-3).
+    let qcow2 = vm_with_disks(&admin, "shared-qcow2", &["lun2"]).await;
+    set_vm_status(&env, qcow2, VmPhase::Running, Some(env.node)).await;
+    backup_ok(&admin, "shared-qcow2", json!({ "pool": "backups" })).await;
 
     for (vm, name, disk) in [(mixed, "mixed", "raw"), (shared, "shared", "lun")] {
         set_vm_status(&env, vm, VmPhase::Running, Some(env.node)).await;
@@ -416,6 +421,7 @@ async fn running_vms_need_disks_that_can_be_snapshotted() {
         let message = got.1["message"].as_str().unwrap();
         assert!(message.contains(disk), "{message}");
         assert!(message.contains("stop it to back it up"), "{message}");
+        assert!(message.contains("use a backup store"), "{message}");
         // 멈춘 VM은 된다.
         set_vm_status(&env, vm, VmPhase::Stopped, None).await;
         backup_ok(&admin, name, json!({ "pool": "backups" })).await;

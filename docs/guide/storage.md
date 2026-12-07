@@ -103,7 +103,8 @@ orbivisorctl volume snapshot delete snap-1
   지우면 이름을 다시 쓴다). 권한은 볼륨을 볼 수 있고 그 풀에 `storage.allocate`(스냅샷의 주인은 붙은 VM이 아니라 풀이다).
 - 충돌 일관이다(게스트를 얼리지 않는다). 켜진 VM의 qcow2 디스크는 그 QEMU가 디스크 하나만 내부 스냅샷으로 찍고, 블록
   풀(LVM-thin·ZFS·RBD)은 켜져 있어도 저장소 스냅샷이다. 저장소 이름은 `vs-<스냅샷 id>`라 VM 스냅샷 목록·정리가 건드리지 않는다.
-- 풀이 담지 못하면 **400** `snapshot_unsupported`(공유 LVM, 파일 풀의 raw).
+- 풀이 담지 못하면 **400** `snapshot_unsupported`(공유 LVM raw, 파일 풀의 raw). 공유 LVM qcow2는 담는다(계획 91 — LV 예약은
+  [공유 LVM 풀](#공유-lvmiscsi-풀)의 "스냅샷" 줄).
 - 새 볼륨은 **같은 풀**의 전체 복사다(연결 복제가 아니다 — 출처·스냅샷을 지워도 남는다). 다른 풀이면 400, 크기가 출처보다
   작으면 400(크면 복사 뒤 늘린다). 켜진 VM이 쓰는 볼륨을 출처로 하면 잠깐 스냅샷을 찍어 읽고 지운다(그 풀이 스냅샷을
   못 하면 409 `vm_running`).
@@ -448,13 +449,15 @@ orbivisorctl pool get ceph                           # 노드별 준비·Ceph �
 관리자가 큰 LUN 하나에 공유 VG를 한 번 만들면 Orbivisor가 그 안에 볼륨마다 두꺼운 LV `opl-{볼륨 id}`를 만들고, VM에는
 [LVM-thin 풀](#lvm-thin-풀)처럼 블록 장치(`/dev/{VG}/opl-{볼륨 id}`, QEMU `host_device`)로 붙인다. 여러 노드가 같은
 VG를 바꾸므로 노드 사이 잠금은 LVM의 **lvmlockd**(sanlock 또는 dlm)가 맡고, LV는 쓰는 노드 하나에서만 켠다(배타
-활성화). `--iscsi-portal`·`--iscsi-target`을 주면 orbivisord가 노드마다 그 타깃에 로그인한다. 모든 노드가 같은 LV를 보는
-**공유 풀**이고 **스냅샷이 없다**.
+활성화). `--iscsi-portal`·`--iscsi-target`을 주면 orbivisord가 노드마다 그 타깃에 로그인한다(계획 91부터 CHAP·상호 CHAP·
+추가 포털도). 모든 노드가 같은 LV를 보는 **공유 풀**이다. 볼륨은 계획 91부터 기본이 **LV 위 qcow2**(스냅샷 됨, 0 채우기 없이
+곧바로 만듦)이고 raw도 고를 수 있다(raw는 스냅샷이 없다).
 
 관리자가 미리 할 일(Orbivisor는 타깃·LUN·VG를 만들지 않고 잠금 데몬을 설치하지 않는다):
 
 ```bash
-# 1. 스토리지: LUN 하나를 모든 노드에 내보낸다. iSCSI면 타깃의 이니시에이터 ACL로 노드만 들인다(CHAP은 지원하지 않는다).
+# 1. 스토리지: LUN 하나를 모든 노드에 내보낸다. iSCSI면 타깃의 이니시에이터 ACL로 노드만 들이고(이니시에이터 이름은
+#    풀 서랍 개요·`pool get`에 노드마다 보인다), 되도록 CHAP과 상호 CHAP을 켠다(타깃에 같은 자격).
 # 2. 노드마다: 잠금 데몬과 iSCSI 이니시에이터. sanlock은 watchdog이 필요하다(하드웨어가 없으면 softdog).
 sudo apt install lvm2-lockd sanlock open-iscsi
 sudo modprobe softdog                                # 하드웨어 watchdog이 없을 때만(부팅 때 올라오게 둔다)
@@ -467,22 +470,70 @@ sudo iscsiadm -m node -T iqn.2003-01.org.example:storage -p san.lan --login
 sudo vgcreate --shared san /dev/disk/by-path/ip-10.0.0.9:3260-iscsi-iqn.2003-01.org.example:storage-lun-0
 # 그다음은 Orbivisor가 한다: 노드마다 로그인하고 잠금을 시작한다(vgchange --lockstart).
 orbivisorctl pool create san --lvm-shared san --iscsi-portal san.lan:3260 --iscsi-target iqn.2003-01.org.example:storage
+orbivisorctl pool create san2 --lvm-shared san2 --iscsi-portal 10.20.0.5:3260 --iscsi-extra-portal 10.21.0.5:3260 \
+  --iscsi-target iqn.2003-01.org.example:array2 \
+  --chap-user orbivisor --chap-secret-file /root/chap.secret \
+  --mutual-chap-user array2 --mutual-chap-secret-file /root/chap-target.secret   # CHAP·상호 CHAP·포털 둘(다중 경로)
 orbivisorctl pool create fc --lvm-shared fcvg        # 노드가 이미 LUN을 보면(FC 등) iSCSI 옵션 없이
-orbivisorctl volume create db --pool san --size 20G  # --format을 생략하면 raw
+orbivisorctl volume create db --pool san --size 20G  # --format을 생략하면 qcow2(모든 노드가 lvm-shared-qcow2를 알 때 — 아니면 raw)
 orbivisorctl pool list                               # LOCATION: san @ san.lan:3260 iqn.2003-01.org.example:storage
-orbivisorctl pool get san                            # 노드별 준비·VG 크기·남은 공간·오류
+orbivisorctl pool get san                            # 노드별 준비·VG 크기·남은 공간·오류, INITIATOR·SESSIONS, VG UUID·LOCK·HOST_ID
+orbivisorctl pool set san --chap-user orbivisor --chap-secret-stdin < /root/chap.secret   # 자격 통째 바꾸기(세션은 그대로)
+orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊지 않는다)
 ```
 
-- **공유, raw만, 스냅샷 없음.** VM은 풀이 준비된 어느 노드에서나 돈다. `--shared`는 필요 없고 함께 쓸 수 없으며
-  API의 `"shared": false`는 **400** `invalid_request`("lvm-shared pools are always shared")다. 볼륨은 raw이고 qcow2
-  볼륨을 만들거나 가져오면 **400**("lvm-shared pools hold raw volumes"). `orbivisorctl`·웹·API 가져오기는 형식을 생략하면
-  raw로 정한다. 공유 LVM 디스크가 있는 VM의 스냅샷은 **409** `snapshot_unsupported`("disks in storage pool … cannot
-  be snapshotted")이고 그런 VM의 예약 스냅샷도 실패한다(웹은 스냅샷 버튼을 이유와 함께 막고 예약을 켜면 알린다).
-  그래서 복제는 멈춘 VM의 지금 상태로만 한다.
+- **공유, qcow2(기본)·raw.** VM은 풀이 준비된 어느 노드에서나 돈다. `--shared`는 필요 없고 함께 쓸 수 없으며
+  API의 `"shared": false`는 **400** `invalid_request`("lvm-shared pools are always shared")다. 볼륨은 LV 위 **qcow2**
+  (계획 91 — `cluster_size=128k,extended_l2=on,preallocation=off`, LV 크기 = qcow2를 다 채운 크기 + 여유 max(64 MiB, 0.5 %),
+  가상 크기는 LV 태그 `opl-vsize-<바이트>`)나 **raw**다. `orbivisorctl`·웹·API는 형식을 생략하면 모든 노드가 기능
+  `lvm-shared-qcow2`를 알 때 qcow2, 아니면 raw로 정한다(섞인 판에서 qcow2를 청하면 **409** `cluster_upgrading`, 배치는
+  qcow2 공유 LVM 디스크를 모르는 노드에 VM을 놓지 않는다). 웹 빈 볼륨 빠른 카드는 공유 LVM 풀이면 형식 칩에서 qcow2(기본, "스냅샷 됨·0 채우기 없이
+  곧바로")·raw("스냅샷 없음·조금 빠름")를 고르고, VM 빌더의 새 디스크도 같은 기본 형식으로 만든다. 공유 LVM 디스크는 QEMU에 `discard=unmap`으로 붙어 게스트 TRIM이 qcow2를
+  거쳐 LV(배열 씬 LUN이면 배열)까지 간다.
+- **스냅샷(qcow2만).** 공유 LVM qcow2 디스크는 파일 풀처럼 qcow2 **내부 스냅샷**이다 — VM 스냅샷(메모리 포함)·예약 스냅샷·
+  되돌리기·지우기·볼륨 스냅샷·실행 중 풀 백업이 되고, 디렉터리·NFS qcow2 디스크와 섞어도 된다(블록 풀과는 안 된다). 스냅샷이
+  디스크 쓰기를 막지 않게 찍기 전에 LV를 **최악 몫**(스냅샷마다 디스크 한 벌 + 메모리 상태)까지 `lvextend`로 미리 늘리고
+  지워도 **줄이지 않는다**(지운 자리는 qcow2 안에서 다시 쓴다). VG의 남은 공간이 모자라면 스냅샷·볼륨 스냅샷·실행 중 풀 백업이
+  미리 **507** `insufficient_storage`("snapshot needs N GiB more in volume group V …")다. `POST /vms/{key}/snapshots?dry_run=true`는
+  200 `{memory, reserve_bytes, disks[]}`로 더 잡을 몫을 알리고, 웹 스냅샷 카드("스냅샷 찍기" 단추)가 "이 스냅샷은 볼륨 그룹에서 N GiB를 더
+  잡습니다"(모자라면 507 글)를 보인다. **raw 디스크**는 지금처럼 스냅샷이 없어 **409** `snapshot_unsupported`("raw disks in
+  storage pool … have no snapshots; copy the volume to a qcow2 …")이고 예약 스냅샷도 실패한다(웹은 스냅샷 버튼 대신 "qcow2로
+  복사해 사본을 붙이세요"를 보이고 예약을 켜면 알린다). VM이 쓰는 중 VG가 차서 쓰기가 멈추면(`io-status: nospace`) VM 상태 글이
+  "disk N (volume V) ran out of space in volume group G"다.
+- **raw → qcow2.** 자리에서 바꾸지 않고 복사한다: VM을 끄고 `orbivisorctl volume create db-q --from-volume db --format qcow2`
+  (같은 풀 전체 복사 — 웹은 볼륨 ⋯ 메뉴의 "qcow2로 복사"가 같은 요청을 보낸다, 켜진 VM의 디스크면 까닭과 함께 막힘) → VM
+  디스크 바꿔 끼우기(`vm disk detach|attach`) → 옛 볼륨 지우기.
+- **백업.** 백업 저장소(계획 68)를 권한다 — fleecing이라 두 형식 모두 실행 중에도 백업된다. 백업 풀(디렉터리·NFS)은 qcow2
+  디스크면 실행 중에도(임시 내부 스냅샷), raw면 꺼서만(실행 중이면 409 `vm_running` "… use a backup store"; 웹 "지금 백업" 카드도
+  백업 풀을 고르면 그렇게 알린다).
 - **이름과 접속.** VG 이름은 [LVM-thin 풀](#lvm-thin-풀)과 같은 규칙이다(틀리면 **400** "invalid lvm name …"). 포털은
   `호스트[:포트]`이고 IPv6 주소는 대괄호로 감싼다(`[fd00::5]:3260`, 포트 1–65535). 타깃은 `iqn.`·`eui.`·`naa.`로
   시작하고 소문자·숫자·`.`·`:`·`-`로 된 223자 이하다. 틀리면 **400**("invalid iscsi portal …", "invalid iscsi
   target …"). `--iscsi-portal`과 `--iscsi-target`은 함께 쓴다.
+- **CHAP·상호 CHAP·추가 포털(계획 91, 기능 `iscsi-chap`).** `iscsi.chap{user, secret, mutual?{user, secret}}`(사용자 1~255,
+  비밀 12~255 보이는 ASCII, 상호 비밀은 단방향 비밀과 달라야 함 — 틀리면 400)과 `iscsi.portals`(더 로그인할 포털, 최대 7, 겹침·
+  주 포털과 같음 400). 모든 노드가 같은 자격을 쓴다. **비밀은 쓰기만** 한다: 풀 보기·목록·watch·설정 기록(`$secret`)·선언형
+  내보내기(`secretRef`)·AI 도구 어디에도 나오지 않고, CLI는 파일·표준 입력으로만 받으며, 웹은 보이지 않는 칸(`type=password`,
+  자동 채우기 끔 — 풀 작성기 연결 창, 모든 노드가 `iscsi-chap`을 알 때만)에서만 받고 요청 보기는 가리며 "비슷하게 만들기"는 사용자만
+  베끼고, 바꿀 때 다시 넣게 한다. 바꾸기는 `PATCH /storage-pools/{key}`의 `iscsi_chap`(통째, `null`이면 끄기)·
+  `iscsi_portals`(목록 통째)이고 루트 `cluster.admin`이다(웹: 풀 서랍 설정 탭 "CHAP 인증 — 바꾸기·끄기", "추가 포털 — 고치기").
+  **자격을 바꾸거나 끄거나 포털을 빼도 세션은 끊지 않는다** — 노드는 다음 다시 로그인부터 새 자격을 쓴다(타깃이 옛·새 비밀을 함께
+  받지 못하면 노드를 하나씩 유지 보수로; 뺀 포털은 손으로 `iscsiadm -m node -T T -p P --logout`). CHAP이나 추가 포털이 있으면
+  노드는 발견(sendtargets) 없이 포털마다 정적 노드 기록(`-m node -o new`)을 만들고, 자격의 SHA-256이 `{data_dir}/iscsi/{풀 id}.applied`
+  (0600)와 다를 때만 인증 칸을 쓰며(`-o update` — 비밀이 그 짧은 동안 그 노드의 `iscsiadm` 인자에 보인다), 세션이 포털보다 적으면
+  포털마다 `--login`한다. 인증 실패(종료 코드 24)는 `"iscsi login to P failed: CHAP authentication rejected (check the chap user and
+  secret on the target)"`. 세션이 둘 이상인데 VG의 PV가 multipath 장치가 아니면 준비 안 됨(`"… configure multipathd"`). 칸이 없는
+  풀은 계획 91 전과 같은 길(발견 → 로그인)이고 저장 바이트도 같다. 섞인 판에서 새 칸은 **409** `cluster_upgrading`이고, 웹은 모든
+  노드가 기능을 알 때만 CHAP·추가 포털 칸을 보인다(옛 서버면 숨김, 바꾸기 단추 없이 상태만).
+- **노드마다 보이는 것.** `PoolState.iscsi{initiator, sessions}`(이니시에이터 이름 — 타깃 ACL에 넣는다, 그 타깃의 세션 수)와
+  `PoolState.shared_vg{uuid, lock_type, host_id}`(`vgs -o vg_uuid,vg_lock_type`·`lvmconfig local/host_id`). 웹 풀 서랍 개요의 노드
+  줄이 이니시에이터(복사 단추)·세션 수·VG UUID·잠금·host_id를 보이고, 같은 VG에서 host_id가 겹친 노드가 있으면 경고 띠를 보인다
+  (경보 조건 `pool_lock_host_conflict`, 기본 규칙 `default-pool-lock-host-conflict`와 같은 판단 — host_id는 VG를 보는 모든 호스트에서
+  달라야 한다).
+- **두 클러스터가 같은 VG(계획 91-4, 기능 `lvm-shared-identity`).** sanlock 공유 VG는 정체 `lvm-shared://<VG UUID>`를 가져, 같은 VG를
+  보는 다른 클러스터로 [옮기기](vms.md)가 디스크를 복사하지 않고 활성화만 넘긴다(어떤 길에서도 LV를 지우지 않음). 양쪽 호스트의
+  host_id가 겹치면 **409** `lock_host_conflict`, 같은 VG인데 넘길 수 없으면(dlm 잠금·host_id 모름) **409** `same_volume_group`, 원격이
+  기능을 모르면 409 `remote_upgrading`. 웹 옮기기 대화상자는 "같은 저장소 — 복사 없음" 칩과 두 409의 글을 보인다.
 - **업그레이드 먼저.** 공유 LVM 풀을 만들기 전에 클러스터의 모든 노드를 이 기능이 있는 버전으로 올린다(예전 orbivisord는
   모르는 종류의 풀을 읽지 못한다).
 - **노드별 상태.** orbivisord(root)는 15초마다 풀을 준비한다: iSCSI 타깃이 있으면 그 타깃의 세션이 없을 때 `iscsiadm`으로
@@ -494,7 +545,9 @@ orbivisorctl pool get san                            # 노드별 준비·VG 크�
   vg lock start in progress"`로 알리고 다음 확인에서 결과를 거둔다. 풀을 지워도 로그아웃하거나 잠금을 멈추지 않는다.
 - **macOS 미지원.** macOS 노드는 "lvm-shared pools are not supported on macOS"로 알리고, 그 노드에 놓인 공유 LVM
   디스크의 VM은 이유와 함께 꺼진다.
-- **볼륨 만들기.** LV는 켜지 않고 만든 뒤(`lvcreate -an -Zn -Wn`, 크기는 1 MiB 배수로 올린다) 이 노드에서 배타
+- **볼륨 만들기.** qcow2 볼륨은 `qemu-img measure`로 LV 크기를 정해 켜지 않고 만든 뒤 배타 활성화해 `qemu-img create`하고 태그를
+  붙여 끈다 — **0 채우기가 없어** 크기와 상관없이 곧바로다(쓰지 않은 곳은 qcow2가 0으로 읽으므로 옛 데이터가 보이지 않는다,
+  실패하면 LV를 지운다). raw 볼륨은 LV를 켜지 않고 만든 뒤(`lvcreate -an -Zn -Wn`, 크기는 1 MiB 배수로 올린다) 이 노드에서 배타
   활성화해 `blkdiscard -z`로 모두 0으로 채우고 끈다. 0 채우기는 크기에 비례해 걸리므로 시간 제한이 없다(SAN이 WRITE
   SAME·UNMAP 오프로드를 하면 빠르다). 켜거나 채우지 못하면 LV를 지운다. 두꺼운 LV는 만들 때 자리를 잡으므로 VG가
   모자라면 만들기가 실패하고 게스트의 쓰기가 나중에 실패하지는 않는다. 가져오기·복사의 대상도 이렇게 만든 뒤
