@@ -629,7 +629,7 @@ it("creates a shared LVM pool", async () => {
   expect(screen.getByRole("button", { name: /^Name/ })).toHaveAccessibleName("Name: san");
   const dialog = await openPanel(user, "Connection details");
   expect(dialog).toHaveTextContent(
-    "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root.",
+    "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are logical volumes that every node of the pool can use — qcow2 with snapshots, or raw. Needs Linux nodes running as root.",
   );
   expect(within(dialog).queryByRole("checkbox", { name: "Shared storage" })).toBeNull();
   expect(within(dialog).queryByLabelText("Thin pool")).toBeNull();

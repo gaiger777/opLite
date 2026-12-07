@@ -1,6 +1,7 @@
 //! LVM-thin 풀: VG의 thin pool 안에 볼륨마다 thin LV `opl-{id}`(raw)를 두고, 스냅샷은 thin 스냅샷
 //! LV `opl-{id}-s-{tag}`로 둔다. 공유 LVM 풀: 공유(lvmlockd) VG 안에 볼륨마다 두꺼운 LV `opl-{id}`
-//! (raw)를 두고 쓰는 노드에서만 배타 활성화한다. LVM 명령은 [`LvmOps`] 뒤에 있다(테스트는 가짜).
+//! (raw, 또는 LV 위 qcow2 — 계획 91 §6)를 두고 쓰는 노드에서만 배타 활성화한다. LVM 명령은 [`LvmOps`] 뒤에 있다(테스트는
+//! 가짜).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
 use super::{
-    Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, path_str,
-    run_qemu_img, source_virtual_size,
+    Capacity, Image, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
+    fmt_name, path_str, run_qemu_img, source_virtual_size,
 };
 use crate::error::DriverError;
 
@@ -109,9 +110,11 @@ pub struct VgInfo {
     pub lock_type: String,
     pub size_bytes: u64,
     pub free_bytes: u64,
+    /// VG UUID(`vg_uuid` — 계획 91-4 같은 저장소 정체). 묻지 않았으면 빈 문자열이다.
+    pub uuid: String,
 }
 
-/// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free`의 출력을
+/// `vgs --reportformat json --units b --nosuffix -o vg_name,vg_lock_type,vg_size,vg_free[,vg_uuid]`의 출력을
 /// 읽는다. 값은 문자열로 오지만 숫자도 받는다.
 pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
     let bad = |what: String| DriverError::Lvm(format!("unparseable vgs output: {what}"));
@@ -143,6 +146,7 @@ pub fn parse_vgs(out: &[u8]) -> Result<Vec<VgInfo>, DriverError> {
             lock_type: field("vg_lock_type").unwrap_or_default(),
             size_bytes: number("vg_size", &size)?,
             free_bytes: number("vg_free", &free)?,
+            uuid: field("vg_uuid").unwrap_or_default(),
         });
     }
     Ok(vgs)
@@ -1124,18 +1128,38 @@ impl Storage for LvmThinStorage {
     }
 }
 
-/// 공유 LVM 풀은 raw 볼륨만 담는다.
-pub(super) fn require_shared_raw(format: ImageFormat) -> Result<(), DriverError> {
-    match format {
-        ImageFormat::Raw => Ok(()),
-        ImageFormat::Qcow2 => Err(DriverError::InvalidSpec(
-            "lvm-shared pools hold raw volumes".into(),
-        )),
-    }
-}
-
 /// 공유 LVM 볼륨의 크기 단위(1 MiB)
 const SHARED_SIZE_UNIT: u64 = 1 << 20;
+
+/// 공유 LVM qcow2 볼륨의 qcow2 옵션(계획 91 §6.1): 128 KiB 클러스터로 메타데이터를 줄이고 extended L2(4 KiB
+/// subcluster)로 작은 쓰기의 COW를 줄인다. `preallocation=off` — 블록 장치에서 미리 잡은 클러스터는 0 표시 없이 LV의 옛
+/// 내용을 가리킬 수 있다. 쓰지 않은 곳은 0으로 읽히므로 LV를 0으로 채우지 않는다.
+const SHARED_QCOW2_OPTIONS: &str = "cluster_size=128k,extended_l2=on";
+
+/// qcow2 볼륨의 가상 크기(바이트)를 LV에 적는 태그의 앞부분. `volume_info`가 LV를 켜지 않고 답한다.
+const VSIZE_TAG: &str = "opl-vsize-";
+
+/// qcow2 볼륨의 LV 크기(순수, 계획 91 §6.1): 모든 클러스터를 쓴 크기(`qemu-img measure`의 `fully-allocated` —
+/// 가상 크기 + 메타데이터)에 여유 max(64 MiB, 0.5 %)를 더해 1 MiB로 올린다 — 스냅샷이 없을 때의
+/// [`snapshot_reserve`](orbivisor_types::storage::snapshot_reserve)(§7.3)와 같은 셈이다.
+pub(super) fn qcow2_lv_bytes(fully_allocated: u64) -> u64 {
+    orbivisor_types::storage::snapshot_reserve(orbivisor_types::storage::SnapshotReserve {
+        fully_allocated,
+        ..Default::default()
+    })
+}
+
+/// qemu-img가 qcow2 가상 크기를 올리는 단위(512 바이트)로 올린 크기
+fn qcow2_virtual(size_bytes: u64) -> u64 {
+    size_bytes.div_ceil(512) * 512
+}
+
+/// 태그들 가운데 가상 크기 태그(`opl-vsize-{바이트}`)의 값. 늘리다 끊겨 둘이 남았으면 큰 것(새 태그를 먼저 붙인다).
+fn vsize_of(tags: &[String]) -> Option<u64> {
+    tags.iter()
+        .filter_map(|t| t.strip_prefix(VSIZE_TAG)?.parse::<u64>().ok())
+        .max()
+}
 
 /// 늘린 뒤 아직 0으로 채우지 않은 부분의 시작(바이트)을 LV에 적는 태그의 앞부분
 const ZERO_FROM_TAG: &str = "opl-zero-from-";
@@ -1155,6 +1179,9 @@ const LV_HELD_BY: &str = "locked by other host";
 /// 다른 노드가 VG 잠금을 쥐고 있다는 lvmlockd의 말("VG ... lock failed: held by other host")
 const VG_HELD_BY: &str = "held by other host";
 
+/// 열린 LV를 끄려 했다는 LVM의 말("Logical volume vg/lv in use.")
+const LV_IN_USE: &str = "in use";
+
 /// 공유 VG에서 다른 노드가 잠금을 쥐어 실패한 LVM 명령은 일시 오류로 바꾼다. 이 말이 든 줄은 앞에
 /// 경고 줄("Retrying ex lock …")이 있어도 오류에 담긴다([`LVM`]).
 fn held_elsewhere(e: DriverError) -> DriverError {
@@ -1165,14 +1192,32 @@ fn held_elsewhere(e: DriverError) -> DriverError {
     }
 }
 
+/// raw 볼륨의 스냅샷을 다루려 했다(공유 LVM은 LV 위 qcow2만 내부 스냅샷을 담는다 — 계획 91 §7.2).
 fn no_snapshots() -> DriverError {
-    DriverError::InvalidSpec("lvm-shared pools have no snapshots".into())
+    DriverError::InvalidSpec(
+        "raw volumes in lvm-shared pools have no snapshots; copy them to qcow2 volumes".into(),
+    )
 }
 
-/// 공유 LVM 풀(`lvm-shared`)의 볼륨. 볼륨은 공유 VG의 두꺼운 LV이고, 쓰는 동안만 이 노드에서
-/// 배타 활성화한다(VM 디스크면 [`activate_volume`](Storage::activate_volume)부터
+/// 공유 LVM에서 스냅샷을 담는 형식(qcow2)인지. 아니면 [`no_snapshots`].
+fn require_snapshots(format: ImageFormat) -> Result<(), DriverError> {
+    match format {
+        ImageFormat::Qcow2 => Ok(()),
+        ImageFormat::Raw => Err(no_snapshots()),
+    }
+}
+
+/// LVM이 LV를 끄지 못한 까닭이 "열려 있음"(이 노드의 QEMU가 쓰는 중)인지
+fn in_use(e: &DriverError) -> bool {
+    matches!(e, DriverError::Lvm(msg) if msg.contains(LV_IN_USE))
+}
+
+/// 공유 LVM 풀(`lvm-shared`)의 볼륨. 볼륨은 공유 VG의 두꺼운 LV(raw, 또는 그 위 qcow2 — 계획 91 §6)이고, 쓰는 동안만
+/// 이 노드에서 배타 활성화한다(VM 디스크면 [`activate_volume`](Storage::activate_volume)부터
 /// [`deactivate_volume`](Storage::deactivate_volume)까지). 라이브 마이그레이션 동안만 원본·대상이
-/// 공유로 켠다([`share_volume`](Storage::share_volume)). 스냅샷은 없다.
+/// 공유로 켠다([`share_volume`](Storage::share_volume)). qcow2 볼륨은 파일 풀처럼 이미지 안의 내부 스냅샷을 담고(계획 91
+/// §7.2 — 꺼진 볼륨은 잠깐 켜서 `qemu-img snapshot`, 켜진 VM은 API가 QMP로), 찍기 전에 LV를 예약만큼 늘린다
+/// ([`reserve_snapshot`](Storage::reserve_snapshot) — §7.3). raw 볼륨은 스냅샷이 없다.
 pub struct LvmSharedStorage {
     qemu_img: PathBuf,
     ops: Arc<dyn LvmOps>,
@@ -1206,7 +1251,7 @@ impl Drop for Zeroing<'_> {
 }
 
 impl LvmSharedStorage {
-    /// 원본의 가상 크기로 볼륨 LV를 만들고 raw로 변환해 써 넣는다.
+    /// 원본의 가상 크기로 볼륨 LV를 만들고 `format`(raw·qcow2)으로 변환해 써 넣는다.
     async fn import_from(
         &self,
         pool: &StoragePool,
@@ -1215,9 +1260,9 @@ impl LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let vg = Self::target(pool, format)?;
-        let from = src.args(Some("raw"))?;
+        let from = src.args(Some(fmt_name(format)))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
-        self.fill(vg, id, size, &from).await
+        self.fill(vg, id, size, &from, format).await
     }
 
     pub fn new(qemu_img: impl Into<PathBuf>, ops: Arc<dyn LvmOps>) -> Self {
@@ -1285,9 +1330,8 @@ impl LvmSharedStorage {
         done.map(|()| lv)
     }
 
-    /// 풀의 VG. raw가 아니면 `InvalidSpec`.
-    fn target(pool: &StoragePool, format: ImageFormat) -> Result<&str, DriverError> {
-        require_shared_raw(format)?;
+    /// 풀의 VG. 볼륨은 raw이거나 LV 위 qcow2다(계획 91 §6).
+    fn target(pool: &StoragePool, _format: ImageFormat) -> Result<&str, DriverError> {
         match &pool.spec.backend {
             PoolBackend::LvmShared { vg, .. } => Ok(vg),
             PoolBackend::Dir { .. }
@@ -1310,14 +1354,95 @@ impl LvmSharedStorage {
             .ok_or(DriverError::VolumeNotFound(id))
     }
 
-    /// 볼륨 LV를 만들어 배타 활성화하고 0으로 채운다(켜 둔 채 돌려준다). 크기는 1 MiB 배수로
-    /// 올린다. 켜거나 채우지 못하면 만든 LV를 지운다.
-    async fn create_lv(&self, vg: &str, id: Uuid, size_bytes: u64) -> Result<PathBuf, DriverError> {
+    /// `format` 볼륨(가상 크기 `size_bytes`)의 LV 크기: raw는 1 MiB 배수로 올린 크기, qcow2는 [`qcow2_lv_bytes`]
+    /// (`qemu-img measure`).
+    async fn lv_bytes(&self, format: ImageFormat, size_bytes: u64) -> Result<u64, DriverError> {
+        match format {
+            ImageFormat::Raw => Ok(size_bytes.div_ceil(SHARED_SIZE_UNIT) * SHARED_SIZE_UNIT),
+            ImageFormat::Qcow2 => {
+                let size = size_bytes.to_string();
+                let args = [
+                    "measure",
+                    "--output=json",
+                    "-O",
+                    "qcow2",
+                    "-o",
+                    SHARED_QCOW2_OPTIONS,
+                    "--size",
+                    &size,
+                ];
+                let out = run_qemu_img(&self.qemu_img, &args).await?;
+                let fully = serde_json::from_slice::<Value>(&out)
+                    .ok()
+                    .and_then(|v| v["fully-allocated"].as_u64())
+                    .ok_or_else(|| DriverError::ToolFailed {
+                        tool: "qemu-img",
+                        stderr: "qemu-img measure did not report the fully allocated size".into(),
+                    })?;
+                Ok(qcow2_lv_bytes(fully))
+            }
+        }
+    }
+
+    /// qcow2 볼륨의 가상 크기(태그 `opl-vsize-{바이트}`). 태그가 없으면(만들다 끊긴 LV) 오류다.
+    async fn vsize(&self, vg: &str, name: &str) -> Result<u64, DriverError> {
+        vsize_of(&self.ops.tags(vg, name).await?).ok_or_else(|| {
+            DriverError::Lvm(format!(
+                "lv {vg}/{name} has no virtual size tag ({VSIZE_TAG}…)"
+            ))
+        })
+    }
+
+    /// 볼륨의 가상 크기: raw는 LV 크기, qcow2는 태그
+    async fn virtual_bytes(
+        &self,
+        vg: &str,
+        lv: &LvInfo,
+        format: ImageFormat,
+    ) -> Result<u64, DriverError> {
+        match format {
+            ImageFormat::Raw => Ok(lv.size_bytes),
+            ImageFormat::Qcow2 => self.vsize(vg, &lv.name).await,
+        }
+    }
+
+    /// 가상 크기 태그를 `size`로 바꾼다. 새 태그를 먼저 붙이고 옛 태그를 뗀다(끊겨도 큰 값이 남는다 — [`vsize_of`]).
+    async fn set_vsize(&self, vg: &str, name: &str, size: u64) -> Result<(), DriverError> {
+        let old = self.ops.tags(vg, name).await?;
+        let tag = format!("{VSIZE_TAG}{size}");
+        if !old.contains(&tag) {
+            self.ops
+                .set_tag(vg, name, &tag, true)
+                .await
+                .map_err(held_elsewhere)?;
+        }
+        for stale in old
+            .iter()
+            .filter(|t| t.starts_with(VSIZE_TAG) && **t != tag)
+        {
+            self.ops
+                .set_tag(vg, name, stale, false)
+                .await
+                .map_err(held_elsewhere)?;
+        }
+        Ok(())
+    }
+
+    /// 볼륨 LV를 만들어 배타 활성화하고 켜 둔 채 돌려준다. raw는 LV를 0으로 채우고(지운 볼륨의 옛 데이터를 내주지 않게),
+    /// qcow2는 채우지 않고 그 위에 qcow2를 만들어(쓰지 않은 곳은 0으로 읽힌다) 가상 크기 태그를 붙인다. 크기는 1 MiB 배수로
+    /// 올린다. 켜거나 채우거나 만들지 못하면 만든 LV를 지운다.
+    async fn create_lv(
+        &self,
+        vg: &str,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+    ) -> Result<PathBuf, DriverError> {
         let name = volume_lv(id);
         if self.ops.list(vg).await?.iter().any(|lv| lv.name == name) {
             return Err(DriverError::VolumeExists(id));
         }
-        let size = size_bytes.div_ceil(SHARED_SIZE_UNIT) * SHARED_SIZE_UNIT;
+        let size = self.lv_bytes(format, size_bytes).await?;
         self.ops
             .create_linear(vg, &name, size)
             .await
@@ -1327,8 +1452,30 @@ impl LvmSharedStorage {
                 .activate_exclusive(vg, &name)
                 .await
                 .map_err(held_elsewhere)?;
-            self.ops.zero(vg, &name, 0).await?;
-            device_node(&self.dev, vg, &name)
+            let path = device_node(&self.dev, vg, &name)?;
+            match format {
+                ImageFormat::Raw => self.ops.zero(vg, &name, 0).await?,
+                ImageFormat::Qcow2 => {
+                    let virt = qcow2_virtual(size_bytes);
+                    let (opts, virt_arg) = (
+                        format!("{SHARED_QCOW2_OPTIONS},preallocation=off"),
+                        virt.to_string(),
+                    );
+                    let args = [
+                        "create",
+                        "-q",
+                        "-f",
+                        "qcow2",
+                        "-o",
+                        &opts,
+                        path_str(&path)?,
+                        &virt_arg,
+                    ];
+                    run_qemu_img(&self.qemu_img, &args).await?;
+                    self.set_vsize(vg, &name, virt).await?;
+                }
+            }
+            Ok(path)
         };
         match zeroed.await {
             Ok(path) => Ok(path),
@@ -1336,6 +1483,96 @@ impl LvmSharedStorage {
                 self.remove_partial(vg, id).await;
                 Err(e)
             }
+        }
+    }
+
+    /// qcow2 볼륨을 가상 크기 `size_bytes`로 늘린다(계획 91 §6.1): LV를 새 크기의 몫([`lv_bytes`](Self::lv_bytes))까지
+    /// 늘리고(0 채우기 없음 — qcow2는 새 자리를 0으로 읽는다) 이미지를 늘린 뒤 가상 크기 태그를 바꾼다. 이 노드에서 켜져
+    /// 있고 LVM이 끄기를 "in use"로 거절하면(QEMU가 열고 있다 — 실행 중인 VM) 이미지는 API가 그 QEMU의 `block_resize`로
+    /// 늘리므로 LV와 태그만 바꾼다. 꺼져 있었거나 남은 활성화였으면 배타 활성화해 `qemu-img resize`하고 끈다. 태그가 이미
+    /// 그 크기 이상이면 할 일이 없다(LV를 늘린 뒤 끊겼으면 다시 하면 이어 한다). 다른 노드가 켜 두었으면 일시 오류다.
+    /// [`Zeroing`]은 부르는 쪽이 쥔다.
+    async fn resize_qcow2(
+        &self,
+        vg: &str,
+        lv: &LvInfo,
+        size_bytes: u64,
+    ) -> Result<(), DriverError> {
+        let name = lv.name.as_str();
+        let size = qcow2_virtual(size_bytes);
+        if self.vsize(vg, name).await? >= size {
+            return Ok(());
+        }
+        let need = self.lv_bytes(ImageFormat::Qcow2, size).await?;
+        if lv.size_bytes < need {
+            self.ops
+                .extend(vg, name, need)
+                .await
+                .map_err(held_elsewhere)?;
+        }
+        let in_use = match lv.is_active() {
+            false => false,
+            true => match self.ops.set_active(vg, name, false).await {
+                Ok(()) => false,
+                Err(DriverError::Lvm(msg)) if msg.contains(LV_IN_USE) => true,
+                Err(e) => return Err(held_elsewhere(e)),
+            },
+        };
+        if !in_use {
+            self.ops
+                .activate_exclusive(vg, name)
+                .await
+                .map_err(held_elsewhere)?;
+            let resized = async {
+                let path = device_node(&self.dev, vg, name)?;
+                let size = size.to_string();
+                let args = ["resize", "-q", "-f", "qcow2", path_str(&path)?, &size];
+                run_qemu_img(&self.qemu_img, &args).await.map(drop)
+            };
+            let resized = resized.await;
+            if let Err(e) = self.ops.set_active(vg, name, false).await {
+                tracing::warn!(vg, lv = name, error = %e, "cannot deactivate volume");
+            }
+            resized?;
+        }
+        self.set_vsize(vg, name, size).await
+    }
+
+    /// 장치 `path`의 qcow2 이미지([`Image`] — 파일 풀의 내부 스냅샷·비트맵 몸을 장치로)
+    fn image<'a>(&'a self, path: &'a Path) -> Image<'a> {
+        Image {
+            qemu_img: &self.qemu_img,
+            path,
+            format: ImageFormat::Qcow2,
+            block: true,
+        }
+    }
+
+    /// qcow2 볼륨 LV를 qemu-img로 다루게 켠다(계획 91 §7.2): 꺼져 있으면 배타 활성화하고([`activate_ready`](Self::activate_ready)
+    /// — 다른 노드가 켜 두었으면 일시 오류) 장치와 "원래 켜져 있었는지"를 돌려준다. 다 쓰면 [`close_image`](Self::close_image).
+    /// 이 노드에서 켜져 있으면 그대로 쓴다(QEMU가 열고 있으면 qemu-img가 이미지 잠금으로 거절한다).
+    async fn open_image<'p>(
+        &self,
+        pool: &'p StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<(&'p str, PathBuf, bool), DriverError> {
+        require_snapshots(format)?;
+        let vg = Self::target(pool, format)?;
+        let lv = self.activate_ready(vg, id).await?;
+        match device_node(&self.dev, vg, &lv.name) {
+            Ok(path) => Ok((vg, path, lv.is_active())),
+            Err(e) => {
+                self.close_image(vg, id, lv.is_active()).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// [`open_image`](Self::open_image)가 켰으면 끈다(끄지 못하면 로그만 — 남은 활성화 정리가 끈다).
+    async fn close_image(&self, vg: &str, id: Uuid, was_active: bool) {
+        if !was_active {
+            self.deactivate_quietly(vg, id).await;
         }
     }
 
@@ -1353,16 +1590,18 @@ impl LvmSharedStorage {
         }
     }
 
-    /// 새 볼륨 LV를 만들어(0으로 채운다) `qemu-img convert -n --target-is-zero`로 써 넣은 뒤 끈다.
-    /// 쓰다 실패하면 볼륨 LV를 지운다.
+    /// 새 `format` 볼륨 LV를 만들어(raw는 0으로 채우고 qcow2는 빈 이미지 — 둘 다 0으로 읽힌다)
+    /// `qemu-img convert -n --target-is-zero`로 써 넣은 뒤 끈다(`from`에 `-O format`이 든다). 쓰다 실패하면 볼륨 LV를
+    /// 지운다.
     async fn fill(
         &self,
         vg: &str,
         id: Uuid,
         size_bytes: u64,
         from: &[String],
+        format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
-        let path = self.create_lv(vg, id, size_bytes).await?;
+        let path = self.create_lv(vg, id, size_bytes, format).await?;
         let written = async {
             let mut args = vec!["convert", "-q", "-n", "--target-is-zero"];
             args.extend(from.iter().map(String::as_str));
@@ -1380,7 +1619,7 @@ impl LvmSharedStorage {
 
 #[async_trait]
 impl Storage for LvmSharedStorage {
-    /// 만들어 0으로 채운 뒤 끈다. 돌려주는 장치 경로는 켜야 생긴다.
+    /// 만들어(raw는 0으로 채우고 qcow2는 채우지 않음) 끈다. 돌려주는 장치 경로는 켜야 생긴다.
     async fn create_volume(
         &self,
         pool: &StoragePool,
@@ -1389,7 +1628,7 @@ impl Storage for LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let vg = Self::target(pool, format)?;
-        self.create_lv(vg, id, size_bytes).await?;
+        self.create_lv(vg, id, size_bytes, format).await?;
         self.deactivate_quietly(vg, id).await;
         Ok(device_path(&self.dev, vg, &volume_lv(id)))
     }
@@ -1554,7 +1793,7 @@ impl Storage for LvmSharedStorage {
             .collect())
     }
 
-    /// 두꺼운 LV이므로 크기만큼 쓴다.
+    /// 두꺼운 LV이므로 LV 크기만큼 쓴다. 가상 크기는 raw면 LV 크기, qcow2면 태그다(LV를 켜지 않는다).
     async fn volume_info(
         &self,
         pool: &StoragePool,
@@ -1564,7 +1803,7 @@ impl Storage for LvmSharedStorage {
         let vg = Self::target(pool, format)?;
         let lv = self.existing(vg, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: lv.size_bytes,
+            virtual_bytes: self.virtual_bytes(vg, &lv, format).await?,
             allocated_bytes: lv.size_bytes,
         })
     }
@@ -1579,54 +1818,140 @@ impl Storage for LvmSharedStorage {
         })
     }
 
-    /// 새 볼륨은 만들 때 0으로 채운다.
+    /// 새 볼륨은 0으로 읽힌다(raw는 만들 때 0으로 채우고, qcow2는 쓰지 않은 곳을 0으로 읽는다).
     async fn target_reads_zero(&self, _pool: &StoragePool) -> Result<bool, DriverError> {
         Ok(true)
     }
 
-    fn supports_snapshots(&self, _: &StoragePool, _: ImageFormat) -> bool {
-        false
+    /// LV 위 qcow2만 내부 스냅샷을 담는다(계획 91 §7.2).
+    fn supports_snapshots(&self, _: &StoragePool, format: ImageFormat) -> bool {
+        format == ImageFormat::Qcow2
     }
 
+    /// 꺼진 qcow2 볼륨: 잠깐 켜서 `qemu-img snapshot -c`(파일 풀과 같은 몸 — [`Image`]) 뒤 끈다. 예약(LV 늘리기)은 부르는
+    /// 쪽이 먼저 한다([`reserve_snapshot`](Storage::reserve_snapshot)).
     async fn snapshot_create(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let made = self.image(&path).snapshot_create(id, tag).await;
+        self.close_image(vg, id, was).await;
+        made
     }
 
+    /// 되돌린 뒤 가상 크기 태그를 이미지의 크기로 맞춘다(스냅샷 뒤 늘린 크기는 되돌아간다). LV는 줄이지 않는다.
     async fn snapshot_revert(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let reverted = async {
+            self.image(&path).snapshot_revert(tag).await?;
+            let size = self.image(&path).info().await?["virtual-size"]
+                .as_u64()
+                .ok_or_else(|| DriverError::ToolFailed {
+                    tool: "qemu-img",
+                    stderr: "info output has no virtual-size".into(),
+                })?;
+            self.set_vsize(vg, &volume_lv(id), size).await
+        };
+        let reverted = reverted.await;
+        self.close_image(vg, id, was).await;
+        reverted
     }
 
     async fn snapshot_delete(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
-        _: &str,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        tag: &str,
     ) -> Result<(), DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let deleted = self.image(&path).snapshot_delete(tag).await;
+        self.close_image(vg, id, was).await;
+        deleted
     }
 
+    /// 꺼진 볼륨도 읽으려면 켜야 한다(`info -U`라 켜진 VM의 볼륨도 읽는다).
     async fn snapshot_tags(
         &self,
-        _: &StoragePool,
-        _: Uuid,
-        _: ImageFormat,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
     ) -> Result<Vec<String>, DriverError> {
-        Err(no_snapshots())
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let tags = self.image(&path).tags().await;
+        self.close_image(vg, id, was).await;
+        tags
     }
 
+    /// qcow2 볼륨 LV가 `bytes`보다 작으면 그 크기로 늘린다(`lvextend` — 0 채우기 없음, 줄이지 않음, 계획 91 §7.3). 켜진
+    /// VM의 볼륨이면 그 VM의 노드(배타 활성화를 쥔 노드)에서만 되고, 다른 노드가 켜 두었으면 일시 오류다. 이 노드가 크기를
+    /// 늘리는 중이면([`Zeroing`]) 일시 오류다.
+    async fn reserve_snapshot(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        bytes: u64,
+    ) -> Result<bool, DriverError> {
+        require_snapshots(format)?;
+        let vg = Self::target(pool, format)?;
+        let name = volume_lv(id);
+        let _zeroing = Zeroing::begin(&self.zeroing, vg, &name)?;
+        if self.existing(vg, id).await?.size_bytes >= bytes {
+            return Ok(false);
+        }
+        self.ops
+            .extend(vg, &name, bytes)
+            .await
+            .map_err(held_elsewhere)?;
+        Ok(true)
+    }
+
+    /// 꺼진 qcow2 볼륨에 증분 백업의 비트맵을 둔다(잠깐 켠다). raw는 할 일이 없다.
+    async fn set_backup_bitmap(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+        name: &str,
+    ) -> Result<(), DriverError> {
+        if format == ImageFormat::Raw {
+            return Ok(());
+        }
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let set = self.image(&path).set_backup_bitmap(name).await;
+        self.close_image(vg, id, was).await;
+        set
+    }
+
+    /// 꺼진 qcow2 볼륨의 `opl-` 비트맵을 지운다(되돌리기 전 — 잠깐 켠다). raw는 할 일이 없다.
+    async fn drop_backup_bitmaps(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<(), DriverError> {
+        if format == ImageFormat::Raw {
+            return Ok(());
+        }
+        let (vg, path, was) = self.open_image(pool, id, format).await?;
+        let dropped = self.image(&path).remove_backup_bitmaps().await;
+        self.close_image(vg, id, was).await;
+        dropped
+    }
+
+    /// qcow2 볼륨은 [`resize_qcow2`](Self::resize_qcow2)다(0으로 채우지 않는다). raw 볼륨은 아래와 같다.
+    ///
     /// 늘린 뒤 새 부분(늘리기 전 크기부터 끝까지)을 0으로 채운다. 새 익스텐트에는 지운 볼륨의 옛
     /// 데이터가 남아 있을 수 있다. 꺼져 있으면 배타 활성화해 채운 뒤 끄고, 이 노드에서 켜져 있으면
     /// (실행 중인 VM) 켠 채로 둔다. 다른 노드가 켜 두었으면 일시 오류다.
@@ -1647,6 +1972,9 @@ impl Storage for LvmSharedStorage {
         let name = volume_lv(id);
         let _zeroing = Zeroing::begin(&self.zeroing, vg, &name)?;
         let lv = self.existing(vg, id).await?;
+        if format == ImageFormat::Qcow2 {
+            return self.resize_qcow2(vg, &lv, size_bytes).await;
+        }
         let marked = self.pending_zero(vg, &name).await?;
         let grow = lv.size_bytes < size_bytes;
         if !grow && marked.is_none() {
@@ -1678,8 +2006,8 @@ impl Storage for LvmSharedStorage {
         zeroed
     }
 
-    /// 볼륨 LV를 배타 활성화하고 남은 0 채우기를 마친 뒤 읽게 한다. 스냅샷이 없으므로 `tag`는
-    /// `InvalidSpec`이다.
+    /// 볼륨 LV를 배타 활성화하고 남은 0 채우기를 마친 뒤 읽게 한다. `tag`는 qcow2 볼륨의 내부 스냅샷이다(raw는
+    /// `InvalidSpec`). 크기는 지금 가상 크기다(파일 풀과 같다).
     async fn volume_source(
         &self,
         pool: &StoragePool,
@@ -1689,19 +2017,28 @@ impl Storage for LvmSharedStorage {
     ) -> Result<VolumeSource, DriverError> {
         let vg = Self::target(pool, format)?;
         if tag.is_some() {
-            return Err(no_snapshots());
+            require_snapshots(format)?;
         }
         let lv = self.activate_ready(vg, id).await?;
+        let size_bytes = match self.virtual_bytes(vg, &lv, format).await {
+            Ok(size) => size,
+            Err(e) => {
+                if !lv.is_active() {
+                    self.deactivate_quietly(vg, id).await;
+                }
+                return Err(e);
+            }
+        };
         Ok(VolumeSource {
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
-            snapshot: None,
-            size_bytes: lv.size_bytes,
+            snapshot: tag.map(str::to_string),
+            size_bytes,
             rbd: None,
         })
     }
 
-    /// 볼륨 LV를 끈다.
+    /// 볼륨 LV를 끈다. 이 노드의 QEMU가 열고 있으면(실행 중인 VM의 스냅샷을 읽었다) 켠 채로 둔다.
     async fn release_source(
         &self,
         pool: &StoragePool,
@@ -1711,9 +2048,12 @@ impl Storage for LvmSharedStorage {
     ) -> Result<(), DriverError> {
         let vg = Self::target(pool, format)?;
         if tag.is_some() {
-            return Err(no_snapshots());
+            require_snapshots(format)?;
         }
-        self.ops.set_active(vg, &volume_lv(id), false).await
+        match self.ops.set_active(vg, &volume_lv(id), false).await {
+            Err(e) if in_use(&e) => Ok(()),
+            r => r,
+        }
     }
 
     /// 원본 볼륨을 켜서 그 크기로 대상 볼륨 LV를 만들고 써 넣은 뒤 둘 다 끈다.
@@ -1738,7 +2078,8 @@ impl Storage for LvmSharedStorage {
         };
         let copied = async {
             let from = convert_from(&source, force_share, Some(dst_format))?;
-            self.fill(vg, dst_id, source.size_bytes, &from).await
+            self.fill(vg, dst_id, source.size_bytes, &from, dst_format)
+                .await
         };
         let copied = copied.await;
         guard.release().await;
@@ -1783,6 +2124,8 @@ mod tests {
         /// thin pool `tp`가 새 블록을 0으로 채우는지(`lv_attr` 여덟째 글자 `z`)
         zero: Mutex<bool>,
         on_list: Mutex<Option<OnList>>,
+        /// 이 노드의 QEMU가 연 LV(끄기를 LVM이 "in use"로 거절한다)
+        open: Mutex<Vec<String>>,
         dev: tempfile::TempDir,
     }
 
@@ -1801,6 +2144,7 @@ mod tests {
                 stuck: Mutex::default(),
                 zero: Mutex::new(true),
                 on_list: Mutex::default(),
+                open: Mutex::default(),
                 dev: tempfile::tempdir().unwrap(),
             }
         }
@@ -1994,6 +2338,11 @@ mod tests {
         async fn set_active(&self, vg: &str, name: &str, active: bool) -> Result<(), DriverError> {
             let op = if active { "activate" } else { "deactivate" };
             self.call(format!("{op} {vg}/{name}"))?;
+            if !active && self.open.lock().unwrap().iter().any(|lv| lv == name) {
+                return Err(DriverError::Lvm(format!(
+                    "lvchange: Logical volume {vg}/{name} in use."
+                )));
+            }
             let mut lvs = self.lvs.lock().unwrap();
             lvs.get_mut(name).ok_or_else(|| Self::missing(name))?.active = active;
             self.sync_nodes(&lvs);
@@ -2097,6 +2446,7 @@ mod tests {
                 lock_type: "sanlock".into(),
                 size_bytes: 10 << 30,
                 free_bytes: 4 << 30,
+                uuid: String::new(),
             })
         }
     }
@@ -3240,13 +3590,6 @@ mod tests {
             matches!(err, DriverError::VolumeExists(v) if v == id),
             "{err:?}"
         );
-        invalid(
-            storage
-                .create_volume(&p, Uuid::now_v7(), 1 << 20, ImageFormat::Qcow2)
-                .await
-                .unwrap_err(),
-            "lvm-shared pools hold raw volumes",
-        );
         assert_eq!(lvm.taken(), Vec::<String>::new());
         // 다른 종류의 풀은 다루지 않는다.
         invalid(
@@ -3377,13 +3720,6 @@ mod tests {
         assert!(matches!(err, DriverError::Timeout(LV_ZEROING)), "{err:?}");
         storage.zeroing.lock().unwrap().remove(&zeroing);
         assert_eq!(lvm.taken(), [format!("activate-sh vg0/{lv}")]);
-        invalid(
-            storage
-                .share_volume(&p, id, ImageFormat::Qcow2)
-                .await
-                .unwrap_err(),
-            "lvm-shared pools hold raw volumes",
-        );
     }
 
     /// 마이그레이션 뒤: 이 노드에서 켜져 있으면 다시 배타로 바꾸고, 꺼져 있으면 켜지 않는다. 다른
@@ -3518,8 +3854,11 @@ mod tests {
                 available_bytes: 4 << 30,
             }
         );
+        // raw LV는 스냅샷이 없다(qcow2만 — 계획 91 §7.2).
+        lvm.taken();
         assert!(!storage.supports_snapshots(&p, RAW));
-        let no = "lvm-shared pools have no snapshots";
+        assert!(storage.supports_snapshots(&p, ImageFormat::Qcow2));
+        let no = "raw volumes in lvm-shared pools have no snapshots";
         invalid(
             storage.snapshot_create(&p, id, RAW, "t").await.unwrap_err(),
             no,
@@ -3540,6 +3879,14 @@ mod tests {
                 .unwrap_err(),
             no,
         );
+        invalid(
+            storage
+                .reserve_snapshot(&p, id, RAW, 4 << 20)
+                .await
+                .unwrap_err(),
+            no,
+        );
+        assert!(lvm.taken().is_empty());
     }
 
     /// 늘린 부분을 0으로 채우지 못하면 오류이고 태그가 남는다. 다시 하면 LV가 이미 그 크기여도 늘리기
@@ -3931,6 +4278,534 @@ mod tests {
         assert!(!lvm.names().contains(&format!("opl-{other}")));
     }
 
+    const QCOW2: ImageFormat = ImageFormat::Qcow2;
+
+    /// 부를 때마다 인자를 한 줄로 `{dir}/calls`에 덧붙이는 가짜 qemu-img. `measure`는 `--size N`에 대해 모든 클러스터를
+    /// 쓴 크기 N + N/512를, `info`는 `{dir}/info.json`(없으면 가상 크기 1000)을 알린다. `{dir}/fail-{명령}`이 있으면 그 명령이 실패한다.
+    fn logging_qemu_img(dir: &Path) -> PathBuf {
+        let path = dir.join("logging-qemu-img");
+        let (calls, d) = (dir.join("calls"), dir.display());
+        crate::storage::tests::write_script(
+            &path,
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> {calls:?}\n\
+                 if [ -e \"{d}/fail-$1\" ]; then echo \"$1 broken\" >&2; exit 1; fi\n\
+                 case \"$1\" in\n\
+                 info) if [ -e \"{d}/info.json\" ]; then cat \"{d}/info.json\"; else echo '{{\"virtual-size\": 1000}}'; fi ;;\n\
+                 measure) prev=; for a in \"$@\"; do [ \"$prev\" = --size ] && n=$a; prev=$a; done\n\
+                 echo \"{{\\\"required\\\": 393216, \\\"fully-allocated\\\": $((n + n / 512))}}\" ;;\n\
+                 esac\n"
+            ),
+        );
+        path
+    }
+
+    /// `logging_qemu_img`가 적은 호출(읽은 뒤 비운다)
+    fn qemu_calls(dir: &Path) -> Vec<String> {
+        let file = dir.join("calls");
+        let calls = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        calls.lines().map(str::to_string).collect()
+    }
+
+    /// 가상 크기 `n` 바이트 qcow2 볼륨의 `measure` 인자
+    fn measure(n: u64) -> String {
+        format!("measure --output=json -O qcow2 -o cluster_size=128k,extended_l2=on --size {n}")
+    }
+
+    /// 계획 91-2: qcow2 볼륨의 LV 크기 = 모든 클러스터를 쓴 크기 + max(64 MiB, 0.5 %)를 1 MiB로 올림
+    #[test]
+    fn qcow2_lv_bytes_adds_slack() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(qcow2_lv_bytes(0), 64 * MIB);
+        assert_eq!(qcow2_lv_bytes(1 << 30), (1 << 30) + 64 * MIB);
+        assert_eq!(qcow2_lv_bytes((1 << 30) + 1), (1 << 30) + 65 * MIB);
+        // 0.5 %가 64 MiB보다 크면 0.5 %다(100 GiB → 512 MiB).
+        assert_eq!(qcow2_lv_bytes(100 << 30), (100 << 30) + 512 * MIB);
+        assert_eq!(vsize_of(&["opl-vsize-5".into(), "x".into()]), Some(5));
+        assert_eq!(
+            vsize_of(&["opl-vsize-5".into(), "opl-vsize-9".into()]),
+            Some(9)
+        );
+        assert_eq!(vsize_of(&["opl-zero-from-5".into()]), None);
+    }
+
+    /// 계획 91-2: qcow2 볼륨은 `measure`로 잰 크기의 LV를 만들어 배타 활성화하고 **0으로 채우지 않고** 그 위에 qcow2를
+    /// 만든 뒤(128k 클러스터·extended L2·`preallocation=off`) 가상 크기 태그를 붙이고 끈다. 정보의 가상 크기는 태그(LV를
+    /// 켜지 않는다), 사용량은 LV 크기다. raw 길은 그대로다.
+    #[tokio::test]
+    async fn shared_creates_qcow2_volumes_without_zeroing() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        // 가상 크기는 qemu-img처럼 512로 올린다: 1 GiB + 1 → 1 GiB + 512.
+        let virt = (1u64 << 30) + 512;
+        let size = qcow2_lv_bytes(virt + virt / 512);
+        let path = storage
+            .create_volume(&p, id, (1 << 30) + 1, QCOW2)
+            .await
+            .unwrap();
+        assert_eq!(path, lvm.node(&lv));
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("create-linear vg0 {lv} {size}"),
+                format!("activate-ex vg0/{lv}"),
+                format!("addtag vg0/{lv} opl-vsize-{virt}"),
+                format!("deactivate vg0/{lv}"),
+            ]
+        );
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                measure((1 << 30) + 1),
+                format!(
+                    "create -q -f qcow2 -o cluster_size=128k,extended_l2=on,preallocation=off {} {virt}",
+                    path.display()
+                ),
+            ]
+        );
+        assert!(!lvm.lv(&lv).unwrap().active);
+        assert!(storage.target_reads_zero(&p).await.unwrap());
+        assert_eq!(
+            storage.volume_info(&p, id, QCOW2).await.unwrap(),
+            VolumeInfo {
+                virtual_bytes: virt,
+                allocated_bytes: size,
+            }
+        );
+        assert!(lvm.taken().is_empty(), "volume_info does not activate");
+
+        // qcow2를 만들지 못하거나 태그를 붙이지 못하면 만든 LV를 지운다(0 채우기는 어느 쪽에도 없다).
+        std::fs::write(tools.path().join("fail-create"), b"").unwrap();
+        let other = Uuid::now_v7();
+        let err = storage
+            .create_volume(&p, other, 1 << 30, QCOW2)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DriverError::ToolFailed { .. }), "{err:?}");
+        let (b, size) = (
+            format!("opl-{other}"),
+            qcow2_lv_bytes((1 << 30) + (1 << 21)),
+        );
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("create-linear vg0 {b} {size}"),
+                format!("activate-ex vg0/{b}"),
+                format!("remove vg0/{b}"),
+            ]
+        );
+        std::fs::remove_file(tools.path().join("fail-create")).unwrap();
+        lvm.fail_on(format!("addtag vg0/{b} opl-vsize-{}", 1u64 << 30));
+        storage
+            .create_volume(&p, other, 1 << 30, QCOW2)
+            .await
+            .unwrap_err();
+        assert_eq!(lvm.taken().last().unwrap(), &format!("remove vg0/{b}"));
+        assert_eq!(lvm.names(), [lv]);
+        // `measure`가 실패하면 LV를 만들지 않는다.
+        std::fs::write(tools.path().join("fail-measure"), b"").unwrap();
+        storage
+            .create_volume(&p, Uuid::now_v7(), 1 << 30, QCOW2)
+            .await
+            .unwrap_err();
+        assert!(lvm.taken().is_empty());
+    }
+
+    /// 계획 91-2: qcow2 볼륨 늘리기 — 꺼져 있으면 LV를 새 몫까지 늘리고(0 채우기 없음) 배타 활성화해 `qemu-img resize`한 뒤
+    /// 끄고 태그를 바꾼다. 이 노드의 QEMU가 열고 있으면(끄기를 LVM이 "in use"로 거절) 이미지는 API가 QMP로 늘리므로 LV와
+    /// 태그만 바꾼다. 태그가 이미 그 크기면 할 일이 없다.
+    #[tokio::test]
+    async fn shared_qcow2_resize_grows_the_lv_then_the_image() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        let (two, three) = (2u64 << 30, 3u64 << 30);
+        storage.resize_volume(&p, id, QCOW2, two).await.unwrap();
+        let dev = lvm.node(&lv);
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("extend vg0/{lv} {}", qcow2_lv_bytes(two + two / 512)),
+                format!("activate-ex vg0/{lv}"),
+                format!("deactivate vg0/{lv}"),
+                format!("addtag vg0/{lv} opl-vsize-{two}"),
+                format!("deltag vg0/{lv} opl-vsize-{}", 1u64 << 30),
+            ]
+        );
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                measure(two),
+                format!("resize -q -f qcow2 {} {two}", dev.display())
+            ]
+        );
+        assert!(!lvm.lv(&lv).unwrap().active);
+        assert_eq!(
+            storage
+                .volume_info(&p, id, QCOW2)
+                .await
+                .unwrap()
+                .virtual_bytes,
+            two
+        );
+        // 같은 크기(또는 작게)는 할 일이 없다.
+        storage.resize_volume(&p, id, QCOW2, two).await.unwrap();
+        assert!(lvm.taken().is_empty());
+        assert!(qemu_calls(tools.path()).is_empty());
+
+        // 실행 중인 VM: LV가 켜져 있고 열려 있다 → LV와 태그만(이미지는 QMP `block_resize`).
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.open.lock().unwrap().push(lv.clone());
+        lvm.taken();
+        storage.resize_volume(&p, id, QCOW2, three).await.unwrap();
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("extend vg0/{lv} {}", qcow2_lv_bytes(three + three / 512)),
+                format!("deactivate vg0/{lv}"),
+                format!("addtag vg0/{lv} opl-vsize-{three}"),
+                format!("deltag vg0/{lv} opl-vsize-{two}"),
+            ]
+        );
+        assert_eq!(qemu_calls(tools.path()), [measure(three)]);
+        assert!(lvm.lv(&lv).unwrap().active);
+        assert_eq!(
+            storage
+                .volume_info(&p, id, QCOW2)
+                .await
+                .unwrap()
+                .virtual_bytes,
+            three
+        );
+        // 다른 노드가 켜 두었으면 일시 오류다.
+        lvm.open.lock().unwrap().clear();
+        lvm.lvs.lock().unwrap().get_mut(&lv).unwrap().active = false;
+        lvm.held.lock().unwrap().push(lv);
+        held(
+            storage
+                .resize_volume(&p, id, QCOW2, 4 << 30)
+                .await
+                .unwrap_err(),
+        );
+    }
+
+    /// 계획 91-3 §7.3: 스냅샷 전 예약 — LV가 필요한 크기보다 작으면 그 크기로만 늘리고(0 채우기 없음), 이미 크면 할 일이
+    /// 없다(줄이지 않는다). 켜진 VM의 노드(LV를 켠 노드)에서도 되고, 다른 노드가 켜 두었으면 일시 오류다.
+    #[tokio::test]
+    async fn shared_reserve_extends_only_when_short() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        let made = lvm.lv(&lv).unwrap().size;
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        let need = 3 * made;
+        assert!(storage.reserve_snapshot(&p, id, QCOW2, need).await.unwrap());
+        assert_eq!(lvm.taken(), [format!("extend vg0/{lv} {need}")]);
+        assert_eq!(lvm.lv(&lv).unwrap().size, need);
+        // 이미 그만큼(또는 더) 있으면 늘리지도 줄이지도 않는다(스냅샷을 지운 뒤 더 작은 셈).
+        for less in [need, made] {
+            assert!(!storage.reserve_snapshot(&p, id, QCOW2, less).await.unwrap());
+        }
+        assert!(lvm.taken().is_empty());
+        assert_eq!(lvm.lv(&lv).unwrap().size, need);
+        assert!(
+            qemu_calls(tools.path()).is_empty(),
+            "no qemu-img for a reserve"
+        );
+        // 켜진 VM(이 노드에서 켜고 열림): LV를 켠 채로 늘린다.
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.open.lock().unwrap().push(lv.clone());
+        lvm.taken();
+        assert!(
+            storage
+                .reserve_snapshot(&p, id, QCOW2, need + (1 << 20))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            lvm.taken(),
+            [format!("extend vg0/{lv} {}", need + (1 << 20))]
+        );
+        assert!(lvm.lv(&lv).unwrap().active);
+        // 다른 노드가 켜 두었으면 일시 오류다.
+        lvm.open.lock().unwrap().clear();
+        lvm.lvs.lock().unwrap().get_mut(&lv).unwrap().active = false;
+        lvm.held.lock().unwrap().push(lv);
+        held(
+            storage
+                .reserve_snapshot(&p, id, QCOW2, need * 2)
+                .await
+                .unwrap_err(),
+        );
+        // 없는 볼륨
+        assert!(matches!(
+            storage
+                .reserve_snapshot(&p, Uuid::now_v7(), QCOW2, 1)
+                .await
+                .unwrap_err(),
+            DriverError::VolumeNotFound(_)
+        ));
+    }
+
+    /// 계획 91-3 §7.2: 꺼진 qcow2 볼륨의 스냅샷은 LV를 배타 활성화해 파일 풀과 같은 `qemu-img snapshot`을 장치에(`host_device`)
+    /// 한 뒤 끈다. 이 노드에서 이미 켜져 있으면 켠 채로 둔다. 다른 노드가 켜 두었으면 일시 오류이고 qemu-img를 부르지 않는다.
+    #[tokio::test]
+    async fn shared_qcow2_snapshots_activate_the_lv_around_qemu_img() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+        let dev = lvm.node(&lv);
+        let opts = format!(
+            "driver=qcow2,file.filename={},file.driver=host_device",
+            dev.display()
+        );
+        let info = format!("info -U --output=json -f qcow2 {}", dev.display());
+        let around = |what: &[String]| {
+            let mut v = vec![format!("activate-ex vg0/{lv}")];
+            v.extend_from_slice(what);
+            v.push(format!("deactivate vg0/{lv}"));
+            v
+        };
+
+        storage.snapshot_create(&p, id, QCOW2, "t1").await.unwrap();
+        assert_eq!(lvm.taken(), around(&[]));
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                format!("snapshot -q --image-opts -c t1 {opts}")
+            ]
+        );
+        assert!(!lvm.lv(&lv).unwrap().active);
+
+        // 태그 읽기·지우기(있는 태그만 — `info`가 알림)
+        std::fs::write(
+            tools.path().join("info.json"),
+            r#"{"virtual-size": 1073741824, "snapshots": [{"name": "t1"}, {"name": "t2"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            storage.snapshot_tags(&p, id, QCOW2).await.unwrap(),
+            ["t1", "t2"]
+        );
+        storage.snapshot_delete(&p, id, QCOW2, "t2").await.unwrap();
+        storage
+            .snapshot_delete(&p, id, QCOW2, "gone")
+            .await
+            .unwrap();
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                info.clone(),
+                format!("snapshot -q --image-opts -d t2 {opts}"),
+                info.clone(),
+            ]
+        );
+        assert_eq!(lvm.taken().len(), 6, "each call activates and deactivates");
+        // 같은 태그가 있으면 만들지 않는다.
+        let err = storage
+            .snapshot_create(&p, id, QCOW2, "t1")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        // 되돌리기: 비트맵을 지우고 되돌린 뒤 가상 크기 태그를 이미지 크기로 맞춘다(스냅샷 뒤 늘린 크기는 되돌아간다).
+        lvm.tags
+            .lock()
+            .unwrap()
+            .insert(lv.clone(), vec![format!("opl-vsize-{}", 2u64 << 30)]);
+        std::fs::write(
+            tools.path().join("info.json"),
+            r#"{"virtual-size": 1073741824, "snapshots": [{"name": "t1"}],
+               "format-specific": {"data": {"bitmaps": [{"name": "opl-backup-1"}, {"name": "x"}]}}}"#,
+        )
+        .unwrap();
+        storage.drop_backup_bitmaps(&p, id, QCOW2).await.unwrap();
+        storage.snapshot_revert(&p, id, QCOW2, "t1").await.unwrap();
+        assert_eq!(
+            qemu_calls(tools.path()),
+            [
+                info.clone(),
+                format!("bitmap --remove --image-opts {opts} opl-backup-1"),
+                format!("snapshot -q --image-opts -a t1 {opts}"),
+                info.clone(),
+            ]
+        );
+        assert_eq!(
+            lvm.taken(),
+            [
+                around(&[]),
+                around(&[
+                    format!("addtag vg0/{lv} opl-vsize-{}", 1u64 << 30),
+                    format!("deltag vg0/{lv} opl-vsize-{}", 2u64 << 30),
+                ]),
+            ]
+            .concat()
+        );
+        assert_eq!(
+            storage
+                .volume_info(&p, id, QCOW2)
+                .await
+                .unwrap()
+                .virtual_bytes,
+            1 << 30
+        );
+        // raw 볼륨의 비트맵은 할 일이 없다.
+        storage.drop_backup_bitmaps(&p, id, RAW).await.unwrap();
+        assert!(lvm.taken().is_empty());
+
+        // 이 노드에서 켜져 있으면(남은 활성화) 켠 채로 쓴다.
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.taken();
+        storage.snapshot_tags(&p, id, QCOW2).await.unwrap();
+        assert!(lvm.taken().is_empty());
+        assert!(lvm.lv(&lv).unwrap().active);
+        storage.deactivate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.taken();
+        qemu_calls(tools.path());
+
+        // qemu-img가 실패해도 켠 LV는 끈다.
+        std::fs::write(tools.path().join("fail-snapshot"), b"").unwrap();
+        storage
+            .snapshot_create(&p, id, QCOW2, "t3")
+            .await
+            .unwrap_err();
+        assert_eq!(lvm.taken(), around(&[]));
+        assert!(!lvm.lv(&lv).unwrap().active);
+        std::fs::remove_file(tools.path().join("fail-snapshot")).unwrap();
+        qemu_calls(tools.path());
+
+        // 다른 노드가 켜 두었다 → 일시 오류, qemu-img 없음
+        lvm.held.lock().unwrap().push(lv.clone());
+        held(
+            storage
+                .snapshot_create(&p, id, QCOW2, "t3")
+                .await
+                .unwrap_err(),
+        );
+        assert!(qemu_calls(tools.path()).is_empty());
+    }
+
+    /// 계획 91-3: 스냅샷에서 읽기 — 켠 장치의 스냅샷을 원본으로 준다. 이 노드의 QEMU가 열고 있으면(실행 중인 VM의 임시
+    /// 스냅샷을 읽었다) 내놓을 때 LV를 켠 채로 둔다.
+    #[tokio::test]
+    async fn shared_qcow2_source_reads_a_snapshot() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        let lv = format!("opl-{id}");
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        let src = storage
+            .volume_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            (src.path.clone(), src.snapshot.as_deref(), src.size_bytes),
+            (lvm.node(&lv), Some("t1"), 1 << 30)
+        );
+        storage
+            .release_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            lvm.taken(),
+            [
+                format!("activate-ex vg0/{lv}"),
+                format!("deactivate vg0/{lv}")
+            ]
+        );
+        // 실행 중인 VM이 연 LV
+        storage.activate_volume(&p, id, QCOW2).await.unwrap();
+        lvm.open.lock().unwrap().push(lv.clone());
+        storage
+            .volume_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        storage
+            .release_source(&p, id, QCOW2, Some("t1"))
+            .await
+            .unwrap();
+        assert!(lvm.lv(&lv).unwrap().active);
+    }
+
+    /// 계획 91-2: qcow2 볼륨으로 가져오기·복사 — 빈 qcow2 LV를 만들어(0 채우기 없음) `convert -n --target-is-zero -O qcow2`로
+    /// 써 넣는다. qcow2 원본의 크기는 가상 크기(태그)다.
+    #[tokio::test]
+    async fn shared_imports_and_copies_into_qcow2() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let p = shared_pool();
+        let (id, dst) = (Uuid::now_v7(), Uuid::now_v7());
+        let (a, b) = (format!("opl-{id}"), format!("opl-{dst}"));
+        let src = Path::new("/up/disk.vmdk");
+        let path = storage
+            .import_volume(&p, id, src, SourceFormat::Vmdk, QCOW2)
+            .await
+            .unwrap();
+        let calls = qemu_calls(tools.path());
+        assert_eq!(calls[0], "info --output=json -f vmdk /up/disk.vmdk");
+        assert_eq!(calls[1], measure(1000));
+        assert!(calls[2].starts_with("create -q -f qcow2 "), "{calls:?}");
+        assert_eq!(
+            calls[3],
+            format!(
+                "convert -q -n --target-is-zero -f vmdk -O qcow2 /up/disk.vmdk {}",
+                path.display()
+            )
+        );
+        assert!(!lvm.taken().iter().any(|c| c.starts_with("zero")));
+
+        let source = storage.volume_source(&p, id, QCOW2, None).await.unwrap();
+        assert_eq!((source.size_bytes, source.format), (1024, QCOW2));
+        storage.release_source(&p, id, QCOW2, None).await.unwrap();
+        lvm.taken();
+        storage
+            .copy_volume(&p, id, QCOW2, None, false, &p, dst, QCOW2)
+            .await
+            .unwrap();
+        let calls = qemu_calls(tools.path());
+        assert_eq!(calls[0], measure(1024));
+        assert_eq!(
+            calls[2],
+            format!(
+                "convert -q -n --target-is-zero -f qcow2 -O qcow2 {} {}",
+                lvm.node(&a).display(),
+                lvm.node(&b).display()
+            )
+        );
+        let log = lvm.taken();
+        assert!(!log.iter().any(|c| c.starts_with("zero")), "{log:?}");
+        assert!(!lvm.lv(&a).unwrap().active && !lvm.lv(&b).unwrap().active);
+        // 태그가 없는 qcow2 LV(만들다 끊김)는 크기를 모른다는 오류다 — 켰던 LV는 끈다.
+        lvm.tags.lock().unwrap().remove(&a);
+        let err = storage
+            .volume_source(&p, id, QCOW2, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("virtual size tag"), "{err}");
+        assert!(!lvm.lv(&a).unwrap().active);
+    }
+
     /// lvmlockd가 다른 노드의 잠금 때문에 거절하면(LV 또는 VG) 일시 오류다. 다른 LVM 오류는 그대로다.
     #[test]
     fn locks_held_by_other_hosts_are_transient() {
@@ -3983,13 +4858,51 @@ mod tests {
         assert!(parse_lv_tags(b"  \n").is_empty());
     }
 
+    /// 계획 91-4 §9.5: 두 클러스터가 같은 VG를 쓸 때 어느 쪽도 기록에 없는 LV를 지우지 않는다 — 지우기(`delete_volume`)
+    /// 밖의 길(켜기·공유·배타·끄기·켜진 목록·정보·동기화 — 남은 활성화 정리·fleet 넘기기·되돌리기·원본 정리가 쓰는 것)은
+    /// 어떤 LV에도 `lvremove`를 부르지 않는다. 다른 클러스터가 만든 `opl-` LV도 그대로다.
+    #[tokio::test]
+    async fn shared_paths_other_than_delete_never_remove_an_lv() {
+        let (lvm, storage) = setup_shared("/nonexistent/qemu-img");
+        let p = shared_pool();
+        let (mine, theirs) = (Uuid::now_v7(), Uuid::now_v7());
+        storage.create_volume(&p, mine, 1 << 20, RAW).await.unwrap();
+        lvm.lvs.lock().unwrap().insert(
+            format!("opl-{theirs}"),
+            FakeLv {
+                size: 1 << 20,
+                active: true,
+                skip: false,
+            },
+        );
+        lvm.taken();
+        for id in [mine, theirs, Uuid::now_v7()] {
+            let _ = storage.activate_volume(&p, id, RAW).await;
+            let _ = storage.share_volume(&p, id, RAW).await;
+            let _ = storage.exclusive_volume(&p, id, RAW).await;
+            let _ = storage.sync_volume(&p, id, RAW).await;
+            let _ = storage.active_volumes(&p).await;
+            let _ = storage.volume_info(&p, id, RAW).await;
+            let _ = storage.deactivate_volume(&p, id, RAW).await;
+            let _ = storage.capacity(&p).await;
+        }
+        let log = lvm.taken();
+        assert!(!log.is_empty());
+        assert!(log.iter().all(|l| !l.starts_with("remove")), "{log:?}");
+        let mut names = lvm.names();
+        names.sort();
+        let mut want = vec![format!("opl-{mine}"), format!("opl-{theirs}")];
+        want.sort();
+        assert_eq!(names, want);
+    }
+
     #[test]
     fn parses_vgs_json() {
         let out = br#"  {
       "report": [
           {
               "vg": [
-                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296"},
+                  {"vg_name":"san", "vg_lock_type":"sanlock", "vg_size":"10737418240", "vg_free":"4294967296", "vg_uuid":"Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s"},
                   {"vg_name":"local", "vg_lock_type":"", "vg_size":4096, "vg_free":0}
               ]
           }
@@ -4004,12 +4917,14 @@ mod tests {
                     lock_type: "sanlock".into(),
                     size_bytes: 10 << 30,
                     free_bytes: 4 << 30,
+                    uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
                 },
                 VgInfo {
                     name: "local".into(),
                     lock_type: String::new(),
                     size_bytes: 4096,
                     free_bytes: 0,
+                    uuid: String::new(),
                 },
             ]
         );

@@ -352,6 +352,11 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
             Pointer(&["backend", "s3", "secret_access_key"]),
         ],
         Kind::VmwareSource => &[Key("password")],
+        // iSCSI CHAP 비밀(계획 91) — `secret`이라는 칸은 다른 갈래에 없지만 자리를 정확히 적는다.
+        Kind::StoragePool => &[
+            Pointer(&["backend", "iscsi", "chap", "secret"]),
+            Pointer(&["backend", "iscsi", "chap", "mutual", "secret"]),
+        ],
         Kind::AiAssistant => &[Pointer(&["api_key"])],
         Kind::Settings => &[
             Pointer(&["subscription"]),
@@ -618,6 +623,38 @@ mod tests {
             history_mask(Kind::VmwareSource, Some(&next), &json!({ "host": "vc" })),
             json!({ "host": "vc", "password": mark("cleared") })
         );
+        // 풀의 CHAP 비밀(계획 91): 단방향·상호 모두, 사용자 이름은 남는다.
+        let pool = |secret: &str, mutual: Option<&str>| {
+            let mut chap = json!({ "user": "node", "secret": secret });
+            if let Some(m) = mutual {
+                chap["mutual"] = json!({ "user": "san", "secret": m });
+            }
+            json!({ "backend": { "kind": "lvm-shared", "vg": "san",
+                "iscsi": { "portal": "p", "target": "iqn.x:y", "chap": chap } } })
+        };
+        let first = pool("chap-secret-1", Some("mutual-secret-1"));
+        let masked = history_mask(Kind::StoragePool, None, &first);
+        assert_eq!(masked["backend"]["iscsi"]["chap"]["secret"], mark("set"));
+        assert_eq!(
+            masked["backend"]["iscsi"]["chap"]["mutual"]["secret"],
+            mark("set")
+        );
+        assert_eq!(masked["backend"]["iscsi"]["chap"]["user"], "node");
+        let next = pool("chap-secret-2", None);
+        let masked = history_mask(Kind::StoragePool, Some(&first), &next);
+        assert_eq!(
+            masked["backend"]["iscsi"]["chap"]["secret"],
+            mark("changed")
+        );
+        assert!(!masked.to_string().contains("secret-"), "{masked}");
+        assert_eq!(
+            history_mask(Kind::StoragePool, Some(&next), &next)["backend"]["iscsi"]["chap"]["secret"],
+            mark("same")
+        );
+        let off = json!({ "backend": { "kind": "lvm-shared", "vg": "san",
+            "iscsi": { "portal": "p", "target": "iqn.x:y" } } });
+        let masked = history_mask(Kind::StoragePool, Some(&next), &off);
+        assert!(!masked.to_string().contains("secret-"), "{masked}");
         // 비밀 칸이 없는 종류는 그대로다.
         let net = json!({ "password": "not-a-secret-field" });
         assert_eq!(history_mask(Kind::Network, None, &net), net);

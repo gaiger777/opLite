@@ -1699,6 +1699,60 @@ impl Hypervisor for QemuHypervisor {
         flatten(r, "QMP block_resize")
     }
 
+    /// 블록 장치 파일 노드를 cmdline·`add_disk`와 같은 옵션(`host_device`, 공유 LVM이라 `discard=unmap`)으로 다시 연다.
+    /// 파일 노드가 블록 장치가 아니면 `InvalidSpec`.
+    async fn refresh_disk(&self, id: Uuid, disk: usize) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let file = format!("{}-file", disk_node_at(&handle.qmp, disk).await?);
+        let nodes = qmp_call(
+            handle
+                .qmp
+                .execute("query-named-block-nodes", Some(json!({ "flat": true }))),
+            "QMP query-named-block-nodes",
+        )
+        .await?;
+        let filename = nodes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|n| n["node-name"] == file.as_str() && n["drv"] == "host_device")
+            .and_then(|n| n["file"].as_str())
+            .ok_or_else(|| {
+                DriverError::InvalidSpec(format!("disk {disk} is not on a block device"))
+            })?
+            .to_string();
+        let options = json!({
+            "driver": "host_device", "node-name": file, "filename": filename, "discard": "unmap",
+        });
+        let reopen = handle
+            .qmp
+            .execute("blockdev-reopen", Some(json!({ "options": [options] })));
+        qmp_call(reopen, "QMP blockdev-reopen").await.map(drop)
+    }
+
+    async fn nospace_disks(&self, id: Uuid) -> Result<Vec<usize>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let blocks = qmp_call(handle.qmp.execute("query-block", None), "QMP query-block").await?;
+        let full: Vec<usize> = blocks
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["io-status"] == "nospace")
+            .filter_map(|b| disk_device_index(b["qdev"].as_str()?))
+            .collect();
+        if full.is_empty() {
+            return Ok(Vec::new());
+        }
+        // QEMU 번호를 순번으로(가운데 디스크를 뗀 VM은 다르다 — [`disk_node_at`]과 같은 차례)
+        Ok(query_disk_nodes(&handle.qmp)
+            .await?
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| disk_index(n).is_some_and(|i| full.contains(&i)))
+            .map(|(position, _)| position)
+            .collect())
+    }
+
     /// 멈추기 전에 표시([`PAUSED_MARK`])를 남긴다.
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
@@ -2598,6 +2652,10 @@ impl Hypervisor for QemuHypervisor {
         if disk.read_only {
             source["read-only"] = json!(true);
         }
+        // cmdline과 같이 공유 LVM 디스크는 두 노드가 게스트 TRIM을 내린다(계획 91 §8.2).
+        if disk.discard {
+            source["discard"] = json!("unmap");
+        }
         qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await?;
         let format = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
@@ -2628,6 +2686,9 @@ impl Hypervisor for QemuHypervisor {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
             if disk.read_only {
                 layer["read-only"] = json!(true);
+            }
+            if disk.discard {
+                layer["discard"] = json!("unmap");
             }
             qmp_call(qmp.blockdev_add(layer), "QMP blockdev-add").await?;
             opened.push(node.clone());
@@ -5681,7 +5742,7 @@ time.sleep(60)
                         serde_json::json!([
                             { "device": "", "qdev": "/machine/peripheral/disk0-dev/virtio-backend",
                               "inserted": { "node-name": root[0], "image": { "virtual-size": 64u64 << 20 } } },
-                            { "device": "", "qdev": "/machine/peripheral/disk1-dev",
+                            { "device": "", "qdev": "/machine/peripheral/disk1-dev", "io-status": "nospace",
                               "inserted": { "node-name": root[1], "image": { "virtual-size": 1u64 << 30 } } },
                             cd,
                         ])
@@ -5716,7 +5777,8 @@ time.sleep(60)
                             { "node-name": "disk1", "drv": "raw", "dirty-bitmaps": [
                                 { "name": "opl-a", "recording": true, "persistent": false },
                             ] },
-                            { "node-name": "disk1-file", "drv": "file" },
+                            { "node-name": "disk1-file", "drv": "host_device",
+                              "file": "/dev/san/opl-b" },
                             { "node-name": "disk0", "drv": "qcow2", "dirty-bitmaps": [
                                 { "name": "user", "recording": true, "persistent": true },
                                 { "name": "opl-a", "recording": true, "persistent": true },
@@ -7503,6 +7565,46 @@ time.sleep(60)
             serde_json::json!({ "node": "disk0", "name": "opl-old" })
         );
         assert!(at("block-dirty-bitmap-remove") < at("block_resize"));
+    }
+
+    /// 계획 91-3 §7.3 대안: 블록 장치 파일 노드를 같은 옵션으로 다시 연다(`blockdev-reopen`). 파일이면 거절한다.
+    #[tokio::test]
+    async fn refresh_disk_reopens_the_block_device_node() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let fake = fake_qmp(&dir, "running").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+
+        hv.refresh_disk(vm.id, 1).await.unwrap();
+        let commands = fake.commands.lock().unwrap().clone();
+        let arguments = fake.arguments.lock().unwrap().clone();
+        let at = commands
+            .iter()
+            .position(|c| c == "blockdev-reopen")
+            .unwrap();
+        assert_eq!(
+            arguments[at],
+            serde_json::json!({ "options": [{ "driver": "host_device", "node-name": "disk1-file",
+                "filename": "/dev/san/opl-b", "discard": "unmap" }] })
+        );
+        let err = hv.refresh_disk(vm.id, 0).await.unwrap_err();
+        assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
+    }
+
+    /// 계획 91-3 §7.3 안전망: `io-status: nospace`인 디스크의 순번
+    #[tokio::test]
+    async fn nospace_disks_reads_the_io_status() {
+        let tmp = short_tempdir();
+        let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
+        let vm = spec();
+        let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
+        let _qemu = hold_pidfile(&dir).await;
+        let _fake = fake_qmp(&dir, "running").await;
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        assert_eq!(hv.nospace_disks(vm.id).await.unwrap(), [1]);
     }
 
     /// 마이그레이션 능력 `dirty-bitmaps`는 이미지에 저장되지 않는 `opl-` 비트맵이 있을 때만 켠다. qcow2의
@@ -9558,6 +9660,7 @@ time.sleep(60)
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(2),
+            discard: false,
         }
     }
 
@@ -9699,6 +9802,32 @@ time.sleep(60)
         let err = hv.add_disk(id, 4, &sata, 3).await.unwrap_err();
         assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");
         assert_eq!(fake.commands.lock().unwrap().len(), before);
+    }
+
+    /// 계획 91-2: 공유 LVM 디스크(`discard`)를 붙이면 두 노드가 cmdline처럼 `discard: unmap`이다.
+    #[tokio::test]
+    async fn add_disk_passes_guest_trim_down_for_shared_lvm_disks() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        let disk = RuntimeDisk {
+            path: "/dev/san/opl-a".into(),
+            discard: true,
+            ..hot_disk(DiskKind::Block)
+        };
+        hv.add_disk(id, 2, &disk, 0).await.unwrap();
+        let adds: Vec<_> = sent(&fake, &["blockdev-add"])
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            adds,
+            [
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/san/opl-a",
+                    "node-name": "disk2-file", "discard": "unmap" }),
+                serde_json::json!({ "driver": "qcow2", "file": "disk2-file", "node-name": "disk2",
+                    "discard": "unmap" }),
+            ]
+        );
     }
 
     /// 게스트가 디스크를 내려 주지 않으면 장치와 노드를 그대로 두고 false다.

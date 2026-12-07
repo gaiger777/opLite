@@ -75,17 +75,17 @@ func testDisk(bus string) Disk {
 func TestSysDevicesLookup(t *testing.T) {
 	f := newFakeSys(t)
 	scsi, virtio := testDisk(BusSCSI), testDisk(BusVirtioBlk)
-	if scsi.WWN != "0x50193a1b2c3d47e5" || virtio.Serial != "ov0193a1b2c3d47e5f8a" {
+	if scsi.WWN != "0x5a9b0c1d2e3f4a5b" || virtio.Serial != "ov5f8a9b0c1d2e3f4a5b" {
 		t.Fatalf("%+v %+v", scsi, virtio)
 	}
 	if dev, err := f.devices.Lookup(scsi); dev != "" || err != nil {
 		t.Fatalf("before attach: %q %v", dev, err)
 	}
-	sdb := f.disk("sdb", "wwn-0x50193a1b2c3d47e5", "device/wwid", "naa.50193A1B2C3D47E5")
+	sdb := f.disk("sdb", "wwn-0x5a9b0c1d2e3f4a5b", "device/wwid", "naa.5A9B0C1D2E3F4A5B")
 	if dev, err := f.devices.Lookup(scsi); dev != sdb || err != nil {
 		t.Fatalf("scsi: %q %v", dev, err)
 	}
-	vdb := f.disk("vdb", "virtio-ov0193a1b2c3d47e5f8a", "serial", "ov0193a1b2c3d47e5f8a")
+	vdb := f.disk("vdb", "virtio-ov5f8a9b0c1d2e3f4a5b", "serial", "ov5f8a9b0c1d2e3f4a5b")
 	if dev, err := f.devices.Lookup(virtio); dev != vdb || err != nil {
 		t.Fatalf("virtio: %q %v", dev, err)
 	}
@@ -99,11 +99,11 @@ func TestSysDevicesLookup(t *testing.T) {
 // A link whose device has another identity (a stale link, a reused name) is refused.
 func TestSysDevicesRefuseAnotherDisk(t *testing.T) {
 	f := newFakeSys(t)
-	f.disk("sdb", "wwn-0x50193a1b2c3d47e5", "device/wwid", "naa.5000000000000001")
+	f.disk("sdb", "wwn-0x5a9b0c1d2e3f4a5b", "device/wwid", "naa.5000000000000001")
 	if _, err := f.devices.Lookup(testDisk(BusSCSI)); !errors.Is(err, errWrongDevice) {
 		t.Fatalf("wrong wwid: %v", err)
 	}
-	f.disk("vdb", "virtio-ov0193a1b2c3d47e5f8a", "serial", "ov0000")
+	f.disk("vdb", "virtio-ov5f8a9b0c1d2e3f4a5b", "serial", "ov0000")
 	if _, err := f.devices.Lookup(testDisk(BusVirtioBlk)); !errors.Is(err, errWrongDevice) {
 		t.Fatalf("wrong serial: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestSysDevicesFindWaitsAndRescans(t *testing.T) {
 	f := newFakeSys(t)
 	go func() {
 		time.Sleep(50 * time.Millisecond)
-		f.disk("sdc", "wwn-0x50193a1b2c3d47e5", "device/wwid", "naa.50193a1b2c3d47e5")
+		f.disk("sdc", "wwn-0x5a9b0c1d2e3f4a5b", "device/wwid", "naa.5a9b0c1d2e3f4a5b")
 	}()
 	dev, err := f.devices.Find(context.Background(), testDisk(BusSCSI))
 	if err != nil || !strings.HasSuffix(dev, "sdc") {

@@ -329,9 +329,11 @@ it("says why a VM with disks in shared LVM pools cannot take snapshots", async (
     "storage-pool": [pool("san", { backend: { kind: "lvm-shared", vg: "san" } })],
   });
   open(scheduled);
-  // raw여도 공유 LVM 풀에는 스냅샷이 없다(서버가 409).
+  // 공유 LVM 풀의 raw 디스크는 스냅샷이 없다(서버가 409) — qcow2로 복사하면 된다(계획 91).
   expect(
-    await screen.findByText("Disks in shared LVM pools cannot be snapshotted. web-root is in one."),
+    await screen.findByText(
+      "web-root is a raw disk in a shared LVM pool, which can't be snapshotted. Copy it to qcow2 (Volumes › Copy to qcow2) and attach the copy.",
+    ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Take snapshot" })).not.toBeInTheDocument();
   // 예약 요약은 메모리를 말하지 않는다.

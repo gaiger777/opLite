@@ -300,10 +300,15 @@ fn build(
             None => format!("disk{n}"),
         };
         let ro = if disk.read_only { ",read-only=on" } else { "" };
-        a.opt("-blockdev", format!("{source},node-name=disk{n}-file{ro}"));
+        // 게스트 TRIM을 형식 노드(qcow2 클러스터 비우기)와 파일 노드(장치 BLKDISCARD)로 내린다(공유 LVM — 계획 91 §8.2).
+        let trim = if disk.discard { ",discard=unmap" } else { "" };
         a.opt(
             "-blockdev",
-            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{ro}"),
+            format!("{source},node-name=disk{n}-file{ro}{trim}"),
+        );
+        a.opt(
+            "-blockdev",
+            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{ro}{trim}"),
         );
         let mut dev = match disk.bus {
             DiskBus::VirtioBlk => format!(
@@ -1129,6 +1134,7 @@ mod tests {
                     format: ImageFormat::Qcow2,
                     bus: DiskBus::VirtioBlk,
                     boot_order: Some(1),
+                    discard: false,
                 },
                 RuntimeDisk {
                     read_only: false,
@@ -1140,6 +1146,7 @@ mod tests {
                     format: ImageFormat::Raw,
                     bus: DiskBus::Sata,
                     boot_order: None,
+                    discard: false,
                 },
             ],
             nics: vec![
@@ -1190,6 +1197,7 @@ mod tests {
                 format: ImageFormat::Qcow2,
                 bus: DiskBus::VirtioBlk,
                 boot_order: Some(1),
+                discard: false,
             }],
             nics: vec![RuntimeNic {
                 mac: "52:54:00:12:34:56".parse().unwrap(),
@@ -1523,6 +1531,7 @@ mod tests {
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: None,
+            discard: false,
         });
         spec.nics.push(RuntimeNic {
             mac: "52:54:00:12:34:58".parse().unwrap(),
@@ -1722,6 +1731,7 @@ mod tests {
                 format: ImageFormat::Raw,
                 bus: DiskBus::Sata,
                 boot_order: None,
+                discard: false,
             })
             .collect();
         assert_eq!(err(&many, &x86_host()), CmdlineError::TooManySataDevices);
@@ -1939,6 +1949,7 @@ mod tests {
             format: ImageFormat::Raw,
             bus: DiskBus::Scsi,
             boot_order: None,
+            discard: false,
         };
         spec.disks.push(data.clone());
         spec.disks.push(RuntimeDisk {
@@ -2036,6 +2047,33 @@ mod tests {
             args.iter()
                 .any(|a| a.contains("lun=1,drive=disk1,id=disk1-dev"))
         );
+    }
+
+    /// 계획 91-2: 공유 LVM 디스크(`discard`)는 두 블록 노드에 `discard=unmap`을 단다. 그 밖의 디스크 인자는 그대로다.
+    #[test]
+    fn discard_disks_pass_guest_trim_down() {
+        let base = x86_spec();
+        let before = build_cmdline(&base, &x86_host(), &paths()).unwrap();
+        let mut spec = base;
+        spec.disks[1] = RuntimeDisk {
+            path: "/dev/san/opl-a".into(),
+            kind: DiskKind::Block,
+            format: ImageFormat::Qcow2,
+            discard: true,
+            ..spec.disks[1].clone()
+        };
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        let has = |a: &str| args.iter().any(|x| x == a);
+        assert!(
+            has("driver=host_device,filename=/dev/san/opl-a,node-name=disk1-file,discard=unmap"),
+            "{args:?}"
+        );
+        assert!(
+            has("driver=qcow2,file=disk1-file,node-name=disk1,discard=unmap"),
+            "{args:?}"
+        );
+        assert_eq!(args.iter().filter(|a| a.contains("discard")).count(), 2);
+        assert!(!before.iter().any(|a| a.contains("discard")), "{before:?}");
     }
 
     /// WWN은 scsi 디스크에만, serial은 쉼표 없이 그대로.

@@ -108,6 +108,7 @@ fn spec(
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: disks[0],
+            discard: false,
         }],
         nics: vec![RuntimeNic {
             mac: "52:54:00:12:34:56".parse().unwrap(),

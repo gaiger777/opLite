@@ -502,6 +502,79 @@ async fn vm_left_paused_continues_without_resolving_disks() {
     assert_eq!(got.status.pid, pid);
 }
 
+/// 계획 91-3 §7.3 안전망: 쓸 자리가 없어(`ENOSPC`) 스스로 멈춘 VM은 끄거나 이어서 실행하지 않고 상태 글로 디스크·VG를
+/// 알린다. 다시 돌면 글을 지운다.
+#[tokio::test]
+async fn vm_paused_without_space_names_the_disk_and_volume_group() {
+    let env = Env::start_with(|c| c.resync_interval = Duration::from_millis(100)).await;
+    let vm = vm("web", env.node);
+    env.create(&vm).await;
+    let pid = env.wait(vm.id, "running", running).await.status.pid;
+    let pool: StoragePool = Resource::new(
+        "san",
+        StoragePoolSpec {
+            backend: PoolBackend::LvmShared {
+                vg: "sanvg".into(),
+                iscsi: None,
+            },
+            nodes: vec![],
+            shared: true,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+        },
+    );
+    env.cluster.create(&pool).await.unwrap();
+    let volume: Volume = Resource::new(
+        "db",
+        VolumeSpec {
+            pool: "san".into(),
+            size_bytes: 1 << 30,
+            format: ImageFormat::Qcow2,
+            content: Default::default(),
+            base: None,
+        },
+    );
+    env.cluster.create(&volume).await.unwrap();
+    let current = env.get(vm.id);
+    let mut spec = current.spec.clone();
+    spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
+        volume: "db".into(),
+        bus: DiskBus::VirtioBlk,
+        boot_order: Some(1),
+    });
+    env.cluster
+        .update_spec(vm.id, Some(current.revision), current.labels, &spec)
+        .await
+        .unwrap();
+
+    env.hv.set_nospace(vm.id, vec![0]);
+    env.hv.set_status(
+        vm.id,
+        Some(orbivisor_driver::RuntimeStatus::Other("io-error".into())),
+    );
+    let got = env
+        .wait(vm.id, "no space", |v| v.status.last_error.is_some())
+        .await;
+    assert_eq!(
+        got.status.last_error.as_deref(),
+        Some(
+            "disk 0 (volume db) ran out of space in volume group sanvg; the VM is paused until \
+             the volume has room"
+        )
+    );
+    assert_eq!(got.status.phase, VmPhase::Running);
+    assert_eq!(got.status.pid, pid);
+
+    env.hv.set_nospace(vm.id, vec![]);
+    env.hv.set_status(vm.id, None);
+    env.wait(vm.id, "cleared", |v| v.status.last_error.is_none())
+        .await;
+}
+
 #[tokio::test]
 async fn host_kill_does_not_turn_power_off() {
     let env = Env::start().await;

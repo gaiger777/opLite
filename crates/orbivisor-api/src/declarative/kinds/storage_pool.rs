@@ -1,5 +1,6 @@
-//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`뿐
-//! (`PATCH`). 잠금 정책을 줄이거나 끄는 계획은 미리 확인에서 막힘(`lock_policy_decrease`, 계획 78).
+//! 스토리지 풀(`StoragePool`): `nodes`는 노드 이름(저장은 id). 바꿀 수 있는 것은 `shared`·`backups`·`backup_lock_days`와
+//! `backend` 안의 iSCSI CHAP·추가 포털(계획 91)뿐(`PATCH`). 잠금 정책을 줄이거나 끄는 계획은 미리 확인에서 막힘
+//! (`lock_policy_decrease`, 계획 78). CHAP 비밀은 비밀 칸(`secretRef`) — 포털·타깃·사용자가 바뀌면 다시 달라(`MOVED`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,8 +16,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Adapter, Check, Done, Fut, Live, Update, World, lives_of, lock_policy_problem, roundtrip,
-    write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, World, bad, lives_of, lock_policy_problem, roundtrip,
+    secret, typed, write_labels_as,
 };
 use crate::auth::Principal;
 use crate::declarative::Problem;
@@ -27,6 +28,43 @@ use crate::resources::{
 use crate::state::AppState;
 
 pub(crate) struct PoolAdapter;
+
+/// 비밀 칸(CHAP 비밀·상호 CHAP 비밀)
+const SECRETS: &[&str] = &[
+    "backend.iscsi.chap.secret",
+    "backend.iscsi.chap.mutual.secret",
+];
+/// 비밀마다 그 비밀을 보낼 대상(포털·타깃·사용자 — 바뀌면 저장한 비밀을 채우지 않는다)
+const SECRET_TARGETS: &[(&str, &[&str])] = &[
+    (
+        "backend.iscsi.chap.secret",
+        &[
+            "/backend/iscsi/portal",
+            "/backend/iscsi/portals",
+            "/backend/iscsi/target",
+            "/backend/iscsi/chap/user",
+        ],
+    ),
+    (
+        "backend.iscsi.chap.mutual.secret",
+        &[
+            "/backend/iscsi/portal",
+            "/backend/iscsi/portals",
+            "/backend/iscsi/target",
+            "/backend/iscsi/chap/mutual/user",
+        ],
+    ),
+];
+
+/// `backend`에서 바꿀 수 있는 칸(CHAP·추가 포털)을 뺀 꼴 — 이것이 다르면 바꿀 수 없다.
+fn fixed_backend(spec: &Value) -> Value {
+    let mut backend = spec.get("backend").cloned().unwrap_or(Value::Null);
+    if let Some(iscsi) = backend.get_mut("iscsi").and_then(Value::as_object_mut) {
+        iscsi.remove("chap");
+        iscsi.remove("portals");
+    }
+    backend
+}
 
 /// `nodes`의 값을 `f`로 바꾼다(id ↔ 이름).
 fn map_nodes(spec: &Value, f: impl Fn(&str) -> Result<String, String>) -> Result<Value, String> {
@@ -67,12 +105,13 @@ impl Adapter for PoolAdapter {
         _state: Option<ManifestState>,
         world: &World,
     ) -> Result<Value, String> {
-        let spec = map_nodes(spec, |s| {
+        let mut spec = map_nodes(spec, |s| {
             world
                 .node_id(s)
                 .map(|id| id.to_string())
                 .ok_or_else(|| format!("node {s:?} not found"))
         })?;
+        secret::refs_to_keep(&mut spec, SECRETS);
         Ok(super::with(
             &spec,
             "folder",
@@ -84,11 +123,29 @@ impl Adapter for PoolAdapter {
         roundtrip::<StoragePoolSpec>(store)
     }
 
-    fn updatable(&self) -> Update {
-        Update::Fields(&["shared", "backups", "backup_lock_days"])
+    /// CHAP 비밀 참조는 그 비밀을 보낼 대상(포털·타깃·사용자)이 그대로일 때만 지금 값(계획 82 리뷰 1 B1 규칙)
+    fn keep_server_fields(
+        &self,
+        _state: &AppState,
+        _declared: &Value,
+        desired: &mut Value,
+        live: &Value,
+    ) {
+        for (path, targets) in SECRET_TARGETS {
+            let same = secret::same_at(desired, live, targets);
+            secret::restore_kept_if(desired, live, &[*path], same);
+        }
     }
 
-    /// 백업 잠금 정책은 늘리기만 된다(계획 78 §3.2).
+    fn updatable(&self) -> Update {
+        Update::Fields(&["shared", "backups", "backup_lock_days", "backend"])
+    }
+
+    fn secret_paths(&self) -> &'static [&'static str] {
+        SECRETS
+    }
+
+    /// 백업 잠금 정책은 늘리기만 된다(계획 78 §3.2). `backend`는 iSCSI CHAP·추가 포털만 바꿀 수 있다(계획 91).
     fn precheck<'a>(&'a self, check: Check<'a>) -> Fut<'a, Vec<Problem>> {
         Box::pin(async move {
             let days = |v: &Value| {
@@ -96,7 +153,7 @@ impl Adapter for PoolAdapter {
                     .and_then(Value::as_u64)
                     .map(|d| d as u32)
             };
-            Ok(lock_policy_problem(
+            let mut out: Vec<Problem> = lock_policy_problem(
                 check.name,
                 "StoragePool",
                 "backup_lock_days",
@@ -104,7 +161,21 @@ impl Adapter for PoolAdapter {
                 days(check.desired),
             )
             .into_iter()
-            .collect())
+            .collect();
+            if let Some(live) = check.live
+                && fixed_backend(&live.spec) != fixed_backend(check.desired)
+            {
+                out.push(Problem::error(
+                    "immutable",
+                    format!(
+                        "StoragePool {:?}: only backend.iscsi.chap and backend.iscsi.portals can change; delete and recreate it by hand",
+                        check.name
+                    ),
+                    Some("backend".into()),
+                ));
+            }
+            out.extend(secret::missing(check.desired, SECRETS));
+            Ok(out)
         })
     }
 
@@ -141,6 +212,7 @@ impl Adapter for PoolAdapter {
         spec: Value,
     ) -> Fut<'a, Done> {
         Box::pin(async move {
+            secret::ensure_resolved(&spec, SECRETS)?;
             let (_, Json(pool)) = Box::pin(create_pool(
                 State(state.clone()),
                 principal.clone(),
@@ -170,7 +242,7 @@ impl Adapter for PoolAdapter {
                     .any(|x| x == f)
                     .then(|| desired.get(f).and_then(Value::as_bool).unwrap_or(false))
             };
-            let patch = PoolPatch {
+            let mut patch = PoolPatch {
                 shared: field("shared"),
                 backups: field("backups"),
                 backup_lock_days: fields.iter().any(|x| x == "backup_lock_days").then(|| {
@@ -179,7 +251,28 @@ impl Adapter for PoolAdapter {
                         .and_then(Value::as_u64)
                         .map(|d| d as u32)
                 }),
+                iscsi_chap: None,
+                iscsi_portals: None,
             };
+            // `backend`는 CHAP·추가 포털만(미리 확인이 나머지를 막는다 — 여기서도 지킨다).
+            if fields.iter().any(|x| x == "backend") {
+                secret::ensure_resolved(&desired, SECRETS)?;
+                if fixed_backend(&live.spec) != fixed_backend(&desired) {
+                    return Err(ApiError::bad_request(
+                        "only backend.iscsi.chap and backend.iscsi.portals can change",
+                    )
+                    .with_code("immutable"));
+                }
+                let at = |v: &Value, p: &str| v.pointer(p).cloned().unwrap_or(Value::Null);
+                let (chap, portals) = ("/backend/iscsi/chap", "/backend/iscsi/portals");
+                if at(&desired, chap) != at(&live.spec, chap) {
+                    patch.iscsi_chap = Some(typed(&at(&desired, chap)).map_err(bad)?);
+                }
+                if at(&desired, portals) != at(&live.spec, portals) {
+                    let list: Option<Vec<String>> = typed(&at(&desired, portals)).map_err(bad)?;
+                    patch.iscsi_portals = Some(list.unwrap_or_default());
+                }
+            }
             Box::pin(patch_pool(
                 State(state.clone()),
                 principal.clone(),

@@ -16,6 +16,7 @@ import { nameFrom, roomiestPool } from "@/composer/suggest";
 import { formatBytes } from "@/lib/format";
 import { pairText } from "@/physical/disks";
 import { choosablePools, fullestCapacity, poolCapacity, poolFormats } from "@/storage/pools";
+import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { volumeNameError } from "@/storage/volumes";
 import { trackTask } from "@/tasks/tasks";
@@ -45,7 +46,7 @@ export function VolumeCard({
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const pools = useList("storage-pool");
   const volumes = useList("volume");
   const nodes = usePoolNodes();
@@ -53,12 +54,16 @@ export function VolumeCard({
   const usable = choosablePools(pools.data ?? [], nodes);
   const taken = (volumes.data ?? []).map((v) => v.name);
   const best = roomiestPool(usable, nodes ?? []);
+  // 공유 LVM은 모든 노드가 LV 위 qcow2를 알면 qcow2(기본)·raw를 고르고 형식마다 한 줄 설명(계획 91)
+  const sharedQcow2 = clusterHas(nodes, LVM_SHARED_QCOW2);
 
   const resolved = (v: Values) => {
     const pool = v.pool ?? best?.value.name ?? "";
-    const formats = poolFormats(usable.find((p) => p.name === pool));
+    const chosen = usable.find((p) => p.name === pool);
+    const formats = poolFormats(chosen, sharedQcow2);
     const format = v.format && formats.includes(v.format) ? v.format : formats[0];
-    return { name: v.name ?? nameFrom("volume", { taken }), pool, format, formats };
+    const shared = chosen?.spec.backend.kind === "lvm-shared" && formats.length > 1;
+    return { name: v.name ?? nameFrom("volume", { taken }), pool, format, formats, shared };
   };
   const free = (p: StoragePool | undefined) => {
     const c = p && fullestCapacity(poolCapacity(p, nodes ?? []));
@@ -168,7 +173,11 @@ export function VolumeCard({
               <Field
                 id="volume-format"
                 label={t("volumes.format")}
-                help={t("help.volumes.format")}
+                help={
+                  r.shared && i18n.exists("san.volumes.formatQcow2")
+                    ? t(r.format === "qcow2" ? "san.volumes.formatQcow2" : "san.volumes.formatRaw")
+                    : t("help.volumes.format")
+                }
                 info="volumes.format"
               >
                 {(a11y) => (

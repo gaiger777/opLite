@@ -93,24 +93,25 @@ func uuidHex(id string) (string, error) {
 	return h, nil
 }
 
-// Serial is the disk serial of a volume: "ov" + the first 18 hex digits of its id (20 bytes, the
-// virtio-blk limit).
+// Serial is the disk serial of a volume: "ov" + the last 18 hex digits of its id (20 bytes, the
+// virtio-blk limit). Volume ids are UUIDv7: the head is the millisecond, the tail the counter and
+// random bits, so only the tail tells apart volumes made in the same millisecond.
 func Serial(volumeID string) (string, error) {
 	h, err := uuidHex(volumeID)
 	if err != nil {
 		return "", err
 	}
-	return "ov" + h[:18], nil
+	return "ov" + h[len(h)-18:], nil
 }
 
-// WWN is the disk WWN of a volume as the API writes it: NAA-5, "0x5" + the first 15 hex digits of
+// WWN is the disk WWN of a volume as the API writes it: NAA-5, "0x5" + the last 15 hex digits of
 // its id. The guest finds the disk as /dev/disk/by-id/wwn-<WWN>.
 func WWN(volumeID string) (string, error) {
 	h, err := uuidHex(volumeID)
 	if err != nil {
 		return "", err
 	}
-	return "0x5" + h[:15], nil
+	return "0x5" + h[len(h)-15:], nil
 }
 
 // ValidName reports whether s is a valid Orbivisor resource name: 1-63 lowercase letters, digits and

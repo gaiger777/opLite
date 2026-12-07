@@ -486,3 +486,64 @@ async fn a_restarted_source_asks_the_target_before_resuming() {
     })
     .await;
 }
+
+/// 계획 91-4 §9.4: 같은 sanlock VG를 보는 두 클러스터 사이 라이브 옮기기는 복사하지 않고 활성화만 넘긴다 — 원본이 예약 전에
+/// 공유로 바꾸고(S share), 대상이 받는 QEMU 전에 공유로 켜고(T share), 확정 뒤 대상 reconciler가 배타로(T exclusive), 원본
+/// 정리가 끈다(S deactivate). 어느 쪽도 LV를 지우지 않는다. 공유 LVM 위치는 Linux에서만 풀린다(macOS reconciler는 거절).
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "opld uses shared LVM pools only on Linux (the reconciler refuses them elsewhere)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_shared_vg_hands_over_activation_without_copying() {
+    use orbivisor_types::node::SharedVgState;
+    let backend = json!({ "kind": "lvm-shared", "vg": "san" });
+    let (p, vm, volume) = pair(backend, true).await;
+    for (env, host_id) in [(&p.a, 1), (&p.b, 2)] {
+        let state = PoolState {
+            ready: true,
+            shared_vg: Some(SharedVgState {
+                uuid: "Xk3pQ2-aB1c-dE2f-gH3i-jK4l-mN5o-pQ6r7s".into(),
+                lock_type: "sanlock".into(),
+                host_id: Some(host_id),
+            }),
+            ..Default::default()
+        };
+        set_pool_state(&env.cluster, env.node, "store", state).await;
+    }
+    let task = start_move(&p).await;
+    let done = p.a.admin().await.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(p.a.hv.mirrors().iter().all(|(id, _)| *id != vm));
+    let b = p.b.cluster.clone();
+    until("the moved VM to run in the target cluster", || {
+        b.get::<VmSpec>(vm)
+            .unwrap()
+            .is_some_and(|v| v.status.phase == VmPhase::Running)
+    })
+    .await;
+    let b_storage = p.b_storage.clone();
+    until("the target to take the lv exclusively", || {
+        b_storage.calls().contains(&("exclusive", volume))
+    })
+    .await;
+    let order = |calls: Vec<(&'static str, Uuid)>| -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = calls
+            .into_iter()
+            .filter(|(c, v)| *v == volume && matches!(*c, "share" | "exclusive" | "deactivate"))
+            .map(|(c, _)| c)
+            .collect();
+        out.dedup();
+        out
+    };
+    let a_calls = order(p.a_storage.calls());
+    assert_eq!(a_calls.first(), Some(&"share"), "{a_calls:?}");
+    assert_eq!(a_calls.last(), Some(&"deactivate"), "{a_calls:?}");
+    let b_calls = order(p.b_storage.calls());
+    let share = b_calls.iter().position(|c| *c == "share").expect("T share");
+    let exclusive = b_calls.iter().position(|c| *c == "exclusive").unwrap();
+    assert!(share < exclusive, "{b_calls:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!p.a_storage.deleted().contains(&volume));
+    assert!(!p.b_storage.deleted().contains(&volume));
+}

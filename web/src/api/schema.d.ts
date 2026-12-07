@@ -5077,7 +5077,8 @@ export interface paths {
          *     볼륨을 만든 노드가 아닌 노드에 있거나 끝나지 않은 마이그레이션 Task가 있으면 409 `pool_in_use`다.
          *     백업이 남은 풀의 `backups`를 끄거나 `shared`를 바꾸면 409 `pool_in_use`다. 같은 값이면 쓰지 않고
          *     그대로 200이다. 백업 잠금 정책(`backup_lock_days`, 계획 78)은 늘리기·켜기만 되고(줄이기·끄기 409 `lock_policy_decrease`)
-         *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`).
+         *     모든 노드가 `backup-locks`를 알아야 한다(409 `cluster_upgrading`). iSCSI 공유 LVM 풀의 CHAP(`iscsi_chap` 통째·`null`)·추가 포털
+         *     (`iscsi_portals`, 계획 91)은 루트 `cluster.admin`이고 모든 노드가 `iscsi-chap`을 알아야 한다. 응답에 CHAP 비밀은 없다.
          */
         patch: operations["patch_pool"];
         trace?: never;
@@ -5981,7 +5982,7 @@ export interface paths {
         /**
          * VM에 볼륨을 디스크로 붙인다(스펙 디스크 목록 끝에 한 줄). 실행 중이면 `vm-hotplug` Task로 바로 붙이고(scsi LUN은
          *     루트 포트 없이, virtio-blk는 빈 루트 포트) 그 id를 답의 `task`와 머리 `orbivisor-task`로 준다. 꺼진 VM은 스펙만 쓴다.
-         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 앞 18자, scsi WWN `0x5` + 앞 15자).
+         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 뒤 18자, scsi WWN `0x5` + 뒤 15자).
          * @description 멱등: 같은 VM에 이미 붙었으면(준 `bus`·`serial`·`wwn`·`read_only`가 붙은 것과 같으면) 200으로 그 디스크와 끝나지 않은
          *     핫플러그 Task를 돌려준다. 다르게 붙었으면 409 `volume_in_use`, 다른 VM에 붙었으면 409 `volume_in_use`(`details.vm`).
          *     그 밖의 검사는 `PUT /vms/{key}`와 같다(컨트롤러 없이 켠 VM의 scsi 409 `hotplug_unavailable`, 앞 핫플러그가 도는 중
@@ -8056,6 +8057,9 @@ export interface components {
              * @default 300
              */
             within_secs: number;
+        } | {
+            /** @enum {string} */
+            kind: "pool_lock_host_conflict";
         };
         /**
          * @description 비교
@@ -8382,12 +8386,12 @@ export interface components {
             bus?: components["schemas"]["DiskBus"];
             /** @description 읽기 전용으로 붙인다. */
             read_only?: boolean;
-            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 앞 18자다. */
+            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 뒤 18자다. */
             serial?: string;
             /** @description 붙일 볼륨의 id 또는 이름 */
             volume: string;
             /**
-             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 앞 15자다.
+             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 뒤 15자다.
              * @example 0x5000000000000001
              */
             wwn?: string;
@@ -9508,6 +9512,13 @@ export interface components {
          * @enum {string}
          */
         Channel: "stable" | "testing" | "enterprise";
+        /** @description 상호 CHAP의 타깃 쪽 자격 */
+        ChapPair: {
+            /** @description 타깃의 CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다. */
+            secret?: string;
+            /** @description 타깃의 CHAP 사용자 이름(1~255바이트, 보이는 ASCII) */
+            user: string;
+        };
         /** @enum {string} */
         ChassisState: "missing" | "configuring" | "ready" | "down" | "unknown";
         /** @description 한 노드에서 검사 하나의 결과. 노드가 리스 갱신에 실어 리더에 보내고(판단용), 노드 상태에도 쓴다(화면용). */
@@ -10928,6 +10939,21 @@ export interface components {
             /** Format: uuid */
             volume: string;
         };
+        /** @description 공유 LVM qcow2 디스크 하나의 예약 */
+        DiskReserve: {
+            /**
+             * Format: int64
+             * @description 지금보다 더 잡을 몫
+             */
+            grow_bytes: number;
+            /**
+             * Format: int64
+             * @description 스냅샷 뒤 LV가 가져야 할 크기
+             */
+            lv_bytes: number;
+            pool: string;
+            volume: string;
+        };
         DiskSpec: {
             /** Format: int32 */
             boot_order?: number | null;
@@ -11965,9 +11991,15 @@ export interface components {
         /** @description 예약 요청의 디스크 하나(설계 §8.3) */
         FleetIncomingDisk: {
             format: components["schemas"]["ImageFormat"];
+            /**
+             * @description 원본 풀이 공유 LVM이면 그 VG를 준비한 원본 노드들의 sanlock host_id(계획 91-4 §9.3 — 대상이 자기 노드들의 host_id와
+             *     겹치면 409 `lock_host_conflict`). 원본 노드 가운데 host_id를 모르는 것이 있으면 없다(대상은 같은 VG면 409
+             *     `same_volume_group`). 공유 LVM이 아니면 없고 쓰지 않는다(기능 `lvm-shared-identity`).
+             */
+            lock_host_ids?: number[];
             /** @description 볼륨 이름(대상도 같은 이름 — VM 디스크가 이름으로 가리킨다) */
             name: string;
-            /** @description 원본 풀의 정체(NFS·RBD만, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드. */
+            /** @description 원본 풀의 정체(NFS·RBD·sanlock 공유 LVM, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드. */
             pool_identity?: string;
             /** Format: int64 */
             size_bytes: number;
@@ -11978,6 +12010,11 @@ export interface components {
              * @description 볼륨 id(대상도 같은 id)
              */
             volume: string;
+            /**
+             * @description 원본 풀이 공유 LVM이면 그 VG UUID(잠금 종류와 상관없이 — dlm VG도). 대상이 같은 VG에 복사하려 하면(같은 이름 LV가
+             *     부딪침) 미리 409 `same_volume_group`으로 막는 근거(계획 91-4 §9.3 4). 공유 LVM이 아니면 없고 쓰지 않는다.
+             */
+            volume_group_uuid?: string;
         };
         /**
          * @description 받는 쪽 예약의 지금 모습(`GET /fleet/incoming/{vm}`)
@@ -14450,10 +14487,40 @@ export interface components {
          * @enum {string}
          */
         Ipv6Mode: "slaac" | "dhcpv6-stateful" | "dhcpv6-stateless";
+        /**
+         * @description iSCSI CHAP 자격(계획 91 §4.1): 노드가 타깃에 자기를 증명한다. 모든 노드가 같은 자격을 쓴다. 비밀은 Raft에만 두고 API 보기·
+         *     watch·설정 이력·선언형 내보내기에서 뺀다(보기에서 빠진 비밀은 비어 있는 값으로 읽히고 적지 않는다).
+         */
+        IscsiChap: {
+            /** @description 상호 CHAP: 타깃이 노드에 자기를 증명한다. 비밀은 단방향 비밀과 달라야 한다(RFC 3720). */
+            mutual?: components["schemas"]["ChapPair"];
+            /** @description CHAP 비밀(12~255바이트, 보이는 ASCII). 쓰기만 — 응답에 없다. */
+            secret?: string;
+            /** @description CHAP 사용자 이름(1~255바이트, 보이는 ASCII) */
+            user: string;
+        };
+        /** @description 노드의 iSCSI 로그인 상태(계획 91) */
+        IscsiState: {
+            /** @description 이 노드의 이니시에이터 이름(`/etc/iscsi/initiatorname.iscsi`의 `InitiatorName=` — 타깃 ACL에 넣는다). 읽지 못했으면 없다. */
+            initiator?: string;
+            /**
+             * Format: int32
+             * @description 그 타깃에 로그인된 세션 수(포털마다 하나)
+             * @default 0
+             */
+            sessions: number;
+        };
         /** @description 노드가 로그인할 iSCSI 타깃 */
         IscsiTarget: {
+            /** @description CHAP 인증(계획 91). 없으면 쓰지 않아 옛 노드도 풀을 푼다(기능 `iscsi-chap`). */
+            chap?: components["schemas"]["IscsiChap"];
             /** @description `호스트[:포트]` 또는 `[IPv6][:포트]` */
             portal: string;
+            /**
+             * @description 더 로그인할 포털(계획 91 — iSCSI 다중 경로, 최대 [`MAX_EXTRA_PORTALS`]개, 겹침·`portal`과 같은 것 없음). 비면 쓰지 않아
+             *     옛 노드도 풀을 푼다(기능 `iscsi-chap`).
+             */
+            portals?: string[];
             /** @description 타깃 이름(`iqn.`·`eui.`·`naa.`로 시작) */
             target: string;
         };
@@ -19893,8 +19960,8 @@ export interface components {
             used: components["schemas"]["Trend"];
         };
         /**
-         * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`. 적지 않은
-         *     값은 그대로 둔다.
+         * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
+         *     LVM 풀의 CHAP·추가 포털(계획 91). 적지 않은 값은 그대로 둔다.
          */
         PoolPatch: {
             /**
@@ -19903,6 +19970,12 @@ export interface components {
              */
             backup_lock_days?: number | null;
             backups?: boolean;
+            iscsi_chap?: components["schemas"]["IscsiChap"] | null;
+            /**
+             * @description 더 로그인할 iSCSI 포털 목록 통째(계획 91 — 빈 목록이면 `portal` 하나만). 목록에서 뺀 포털의 세션은 끊지 않는다.
+             *     루트 `cluster.admin`, 기능 `iscsi-chap`.
+             */
+            iscsi_portals?: string[];
             shared?: boolean;
         };
         /** @description 볼륨이 든 풀(그때의 이름·종류) */
@@ -19978,6 +20051,11 @@ export interface components {
              */
             error: string | null;
             /**
+             * @description iSCSI 공유 LVM 풀의 이 노드 쪽(계획 91 §4.2): 이니시에이터 이름과 그 타깃의 세션 수. iSCSI가 아니면 없고 쓰지 않는다
+             *     (옛 노드는 이 칸을 버린다).
+             */
+            iscsi?: components["schemas"]["IscsiState"];
+            /**
              * Format: uuid
              * @description 이 상태를 적을 때의 풀 id. 같은 이름으로 다시 만든 풀에 옛 상태를 쓰지 않게, 쓰는 쪽은 이 값이
              *     풀 id와 같을 때만 믿는다. 이 필드 전의 상태는 nil이다.
@@ -19989,6 +20067,11 @@ export interface components {
              * @default false
              */
             ready: boolean;
+            /**
+             * @description 공유 LVM 풀의 VG 정체와 이 노드의 sanlock host_id(계획 91-4 §9.2 — 같은 저장소 판정·host_id 겹침 검사). 노드가 풀을
+             *     확인할 때 `vgs`·`lvmconfig`로 읽는다. 공유 LVM이 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             */
+            shared_vg?: components["schemas"]["SharedVgState"];
             /**
              * Format: int64
              * @default 0
@@ -24178,6 +24261,19 @@ export interface components {
              */
             volumes_used_bytes?: number;
         };
+        /** @description 한 노드에서 본 공유 VG(계획 91-4 §9.2) */
+        SharedVgState: {
+            /**
+             * Format: int32
+             * @description 이 노드의 lvmlockd host_id(`lvmconfig local/host_id`, 1~2000). 같은 sanlock VG를 보는 모든 호스트에서 달라야 한다.
+             *     읽지 못했으면 없다.
+             */
+            host_id?: number;
+            /** @description 잠금 종류(`vg_lock_type`): `sanlock`·`dlm` */
+            lock_type: string;
+            /** @description VG UUID(`vgs -o vg_uuid` 그대로 — 대소문자 구분). 같은 VG를 보는 모든 호스트에서 같다. */
+            uuid: string;
+        };
         /**
          * @description 호스트 종료 때 노드가 한 일
          * @enum {string}
@@ -24650,6 +24746,22 @@ export interface components {
         SmtpTls: "starttls" | "tls" | "none";
         /** @enum {string} */
         SnapshotPhase: "pending" | "ready";
+        /**
+         * @description `POST /vms/{key}/snapshots?dry_run=true`의 답: 검사를 모두 지났고, 찍으면 공유 LVM qcow2 디스크의 LV를 이만큼 늘린다
+         *     (계획 91 §7.3). 남은 공간이 모자라면 미리 보기도 507이다.
+         */
+        SnapshotPreview: {
+            /** @description 공유 LVM qcow2 디스크마다의 예약 */
+            disks: components["schemas"]["DiskReserve"][];
+            /** @description 메모리 상태도 담는다 */
+            memory: boolean;
+            /**
+             * Format: int64
+             * @description 더 잡을 공간의 합(바이트) — 디스크마다의 `grow_bytes`의 합. 공유 LVM qcow2 디스크가 없으면 0
+             */
+            reserve_bytes: number;
+            vm: string;
+        };
         /** @description 예약 스냅샷: 주기마다 스냅샷을 만들고, 예약으로 만든 것을 `keep`개만 남긴다. */
         SnapshotSchedule: {
             every: components["schemas"]["ScheduleEvery"];
@@ -28297,7 +28409,10 @@ export interface components {
             checksum_url?: string;
             /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
             content?: components["schemas"]["VolumeContent"];
-            /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 블록 풀은 raw, 그 밖은 qcow2. ISO는 늘 raw) */
+            /**
+             * @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw.
+             *     ISO는 늘 raw)
+             */
             format?: components["schemas"]["ImageFormat"];
             name: string;
             pool: string;
@@ -42033,7 +42148,10 @@ export interface operations {
     };
     create_snapshot: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 검사만 하고 만들지 않는다(200 [`SnapshotPreview`], Task 없음, 감사에 적지 않는다). */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
                 /** @description VM id or name */
@@ -42047,12 +42165,22 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the task; with dry_run=true the answer is 200 and a SnapshotPreview instead */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            /** @description insufficient_storage: the volume group cannot hold the snapshot reserve */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {
@@ -43271,7 +43399,7 @@ export interface operations {
             query: {
                 name: string;
                 pool: string;
-                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2) */
+                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw) */
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
@@ -43310,7 +43438,7 @@ export interface operations {
             query: {
                 name: string;
                 pool: string;
-                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2) */
+                /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: 파일 풀과 공유 LVM(모든 노드가 lvm-shared-qcow2를 알면)은 qcow2, 그 밖은 raw) */
                 format?: "qcow2" | "raw";
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk) */

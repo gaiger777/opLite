@@ -887,14 +887,22 @@ pub fn probe_dir(dir: &Path, probe: &str) -> std::io::Result<()> {
 
 /// 이 타깃(IQN)에 로그인된 iSCSI 세션이 있는지(`/sys/class/iscsi_session/session*`)
 pub fn iscsi_logged_in(net: &NetFs, target: &str) -> bool {
+    iscsi_sessions(net, target) > 0
+}
+
+/// 이 타깃(IQN)에 로그인된 iSCSI 세션 수(포털마다 하나 — 계획 91 다중 경로)
+pub fn iscsi_sessions(net: &NetFs, target: &str) -> usize {
     let Ok(entries) = std::fs::read_dir(net.sys.join("class/iscsi_session")) else {
-        return false;
+        return 0;
     };
-    entries.flatten().any(|e| {
-        let dir = e.path();
-        read_trim(&dir.join("targetname")).is_ok_and(|t| t == target)
-            && read_trim(&dir.join("state")).is_ok_and(|s| s == "LOGGED_IN")
-    })
+    entries
+        .flatten()
+        .filter(|e| {
+            let dir = e.path();
+            read_trim(&dir.join("targetname")).is_ok_and(|t| t == target)
+                && read_trim(&dir.join("state")).is_ok_and(|s| s == "LOGGED_IN")
+        })
+        .count()
 }
 
 /// PV 하나 아래의 경로 수
@@ -1970,7 +1978,7 @@ mod tests {
     }
 
     #[test]
-    fn iscsi_sessions() {
+    fn counts_logged_in_iscsi_sessions() {
         let tmp = tempfile::tempdir().unwrap();
         let net = NetFs::under(tmp.path());
         let target = "iqn.2026-01.example:store";
@@ -1980,6 +1988,10 @@ mod tests {
         assert!(!iscsi_logged_in(&net, target));
         iscsi_session(&net, 3, target, "LOGGED_IN");
         assert!(iscsi_logged_in(&net, target));
+        assert_eq!(iscsi_sessions(&net, target), 1);
+        // 계획 91: 포털마다 세션 하나(다중 경로)
+        iscsi_session(&net, 4, target, "LOGGED_IN");
+        assert_eq!(iscsi_sessions(&net, target), 2);
     }
 
     fn block(net: &NetFs, name: &str, state: Option<&str>) -> PathBuf {

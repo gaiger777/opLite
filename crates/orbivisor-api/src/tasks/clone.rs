@@ -14,8 +14,9 @@ use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::snapshot::SnapshotPhase;
 use orbivisor_types::storage::{
-    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec, pool_error_on, pool_listed_on,
-    pool_supports_linked_clones, pool_usable_on,
+    PoolBackend, StoragePool, StoragePoolSpec, Volume, VolumeSpec, default_pool_format,
+    pool_error_on, pool_formats, pool_is_block, pool_listed_on, pool_supports_linked_clones,
+    pool_usable_on,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec};
 use orbivisor_types::template::{CloneOverrides, apply_overrides, grown_disks};
@@ -29,7 +30,7 @@ use super::snapshot::{
 };
 use super::{Ctx, mark_ready, remove_volume};
 use crate::scheduler::{Inventory, node_fits, schedule};
-use crate::volumes::block_pool_kind;
+use crate::volumes::lvm_shared_qcow2;
 
 /// 리소스 이름의 최대 길이
 const MAX_NAME: usize = 63;
@@ -72,20 +73,22 @@ pub(crate) fn volume_name(vm: &str, volume: &str, taken: impl Fn(&str) -> bool) 
         .expect("some suffix is free")
 }
 
-/// 복사본의 형식(설계 §5): 블록 풀(LVM-thin, ZFS, RBD, 공유 LVM)은 raw만 담는다. 블록 볼륨(raw)을
-/// 파일 풀로 옮기면 그 풀에서 스냅샷을 담을 수 있는 qcow2로 바꾼다. 그 밖에는 원본 형식 그대로다.
+/// 복사본의 형식(설계 §5, 계획 91 §6.2): 대상 풀이 원본 형식을 담지 못하면([`pool_formats`] — LVM-thin·ZFS·RBD는 raw만,
+/// 공유 LVM은 `lvm_shared_qcow2`일 때만 qcow2도) 그 풀의 기본 형식이다. 블록 풀의 볼륨을 파일 풀로 옮기면 그 풀에서
+/// 스냅샷을 담을 수 있는 기본 형식(qcow2)으로 바꾼다. 그 밖에는 원본 형식 그대로다.
 pub(super) fn copy_format(
     source: &StoragePool,
     target: &StoragePool,
     format: ImageFormat,
+    lvm_shared_qcow2: bool,
 ) -> ImageFormat {
-    match (
-        block_pool_kind(source).is_some(),
-        block_pool_kind(target).is_some(),
-    ) {
-        (_, true) => ImageFormat::Raw,
-        (true, false) => ImageFormat::Qcow2,
-        (false, false) => format,
+    let (from, to) = (&source.spec.backend, &target.spec.backend);
+    if !pool_formats(to, lvm_shared_qcow2).contains(&format)
+        || (pool_is_block(from) && !pool_is_block(to))
+    {
+        default_pool_format(to, lvm_shared_qcow2)
+    } else {
+        format
     }
 }
 
@@ -217,13 +220,14 @@ pub(super) async fn clone(
         .map_err(|e| e.to_string())?;
     let mut taken: HashSet<String> = volumes.into_iter().map(|v| v.name).collect();
     let mut copies: Vec<(Volume, &StoragePool)> = Vec::with_capacity(disks.len());
+    let qcow2_ok = lvm_shared_qcow2(&ctx.cluster).map_err(|e| e.to_string())?;
     for (i, ((source, source_pool), target)) in disks.iter().zip(&targets).enumerate() {
         let copy_name = volume_name(name, &source.name, |n| taken.contains(n));
         taken.insert(copy_name.clone());
         let format = if links[i] {
             linked_format(target)
         } else {
-            copy_format(source_pool, target, source.spec.format)
+            copy_format(source_pool, target, source.spec.format, qcow2_ok)
         };
         let mut copy: Volume = Resource::new(
             copy_name,
@@ -706,29 +710,40 @@ mod tests {
             thinpool: "tp".into(),
         });
         let (raw, qcow2) = (ImageFormat::Raw, ImageFormat::Qcow2);
-        assert_eq!(copy_format(&dir, &dir, raw), raw);
-        assert_eq!(copy_format(&dir, &dir, qcow2), qcow2);
+        assert_eq!(copy_format(&dir, &dir, raw, false), raw);
+        assert_eq!(copy_format(&dir, &dir, qcow2, false), qcow2);
         // LVM-thin 풀은 raw만 담는다.
-        assert_eq!(copy_format(&dir, &lvm, qcow2), raw);
-        assert_eq!(copy_format(&lvm, &lvm, raw), raw);
+        assert_eq!(copy_format(&dir, &lvm, qcow2, false), raw);
+        assert_eq!(copy_format(&lvm, &lvm, raw, false), raw);
         // 파일 풀로 옮긴 LVM 볼륨은 스냅샷을 담을 수 있게 qcow2로 바꾼다.
-        assert_eq!(copy_format(&lvm, &dir, raw), qcow2);
+        assert_eq!(copy_format(&lvm, &dir, raw, false), qcow2);
         // ZFS 풀도 블록 풀이다.
         let zfs = pool(PoolBackend::Zfs {
             dataset: "tank/opl".into(),
         });
-        assert_eq!(copy_format(&dir, &zfs, qcow2), raw);
-        assert_eq!(copy_format(&zfs, &lvm, raw), raw);
-        assert_eq!(copy_format(&lvm, &zfs, raw), raw);
-        assert_eq!(copy_format(&zfs, &dir, raw), qcow2);
+        assert_eq!(copy_format(&dir, &zfs, qcow2, false), raw);
+        assert_eq!(copy_format(&zfs, &lvm, raw, false), raw);
+        assert_eq!(copy_format(&lvm, &zfs, raw, false), raw);
+        assert_eq!(copy_format(&zfs, &dir, raw, false), qcow2);
         // 스냅샷이 없는 공유 LVM 풀도 raw만 담는 블록 풀이다.
         let shared = pool(PoolBackend::LvmShared {
             vg: "san".into(),
             iscsi: None,
         });
-        assert_eq!(copy_format(&dir, &shared, qcow2), raw);
-        assert_eq!(copy_format(&shared, &dir, raw), qcow2);
-        assert_eq!(copy_format(&shared, &lvm, raw), raw);
+        assert_eq!(copy_format(&dir, &shared, qcow2, false), raw);
+        assert_eq!(copy_format(&shared, &dir, raw, false), qcow2);
+        assert_eq!(copy_format(&shared, &lvm, raw, false), raw);
+        // 계획 91-2: 모든 노드가 LV 위 qcow2를 알면 공유 LVM은 qcow2를 그대로 담고, 블록 풀의 raw는 그 풀의 기본(qcow2)이
+        // 된다. 파일 풀로 옮긴 공유 LVM 볼륨은 지금처럼 qcow2다. 다른 풀은 기능과 상관없다.
+        assert_eq!(copy_format(&dir, &shared, qcow2, true), qcow2);
+        assert_eq!(copy_format(&dir, &shared, raw, true), raw);
+        assert_eq!(copy_format(&shared, &shared, qcow2, true), qcow2);
+        assert_eq!(copy_format(&shared, &shared, raw, true), raw);
+        assert_eq!(copy_format(&lvm, &shared, raw, true), raw);
+        assert_eq!(copy_format(&shared, &dir, raw, true), qcow2);
+        assert_eq!(copy_format(&shared, &lvm, qcow2, true), raw);
+        assert_eq!(copy_format(&dir, &lvm, qcow2, true), raw);
+        assert_eq!(copy_format(&lvm, &dir, raw, true), qcow2);
     }
 
     #[test]

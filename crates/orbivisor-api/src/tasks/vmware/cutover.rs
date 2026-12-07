@@ -15,7 +15,7 @@
 use orbivisor_types::folder::{FolderKind, FolderSpec};
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{FOLDERS, NodeSpec};
-use orbivisor_types::storage::VolumeStatus;
+use orbivisor_types::storage::{VolumeStatus, default_pool_format};
 use orbivisor_types::vm::{MacAddr, PowerState, Vm, VmSpec};
 use orbivisor_types::vm_check::VmCheckLevel;
 use orbivisor_types::vmware::{
@@ -865,12 +865,13 @@ async fn create_target(run: &Run<'_>, warnings: &mut Vec<String>) -> Result<(), 
         .list::<NetworkSpec>()
         .map_err(|e| e.to_string())?;
     let names: Vec<String> = networks.iter().map(|n| n.name.clone()).collect();
+    let qcow2_ok = crate::volumes::lvm_shared_qcow2(&ctx.cluster).unwrap_or(false);
     let format = |pool: &str| {
         ctx.cluster
             .get_by_name::<StoragePoolSpec>(pool)
             .ok()
             .flatten()
-            .map(|p| default_format(&p))
+            .map(|p| default_pool_format(&p.spec.backend, qcow2_ok))
             .unwrap_or(ImageFormat::Qcow2)
     };
     let mapped = plan::map_vm(&plan::MapInput {

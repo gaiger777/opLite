@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { QuickCreate } from "@/composer/QuickCreate";
 import { BackupPoolCard } from "@/storage/create/BackupPoolCard";
+import { BackupRawHint } from "@/storage/SanVmParts";
 import { trackTask } from "@/tasks/tasks";
 import { isBusy, isStopped } from "@/vms/actions";
 import { validName } from "@/vms/form";
@@ -154,6 +155,10 @@ export function BackupNowCard({
                 onChange={(e) => set({ name: e.target.value })}
               />
             </Field>
+            {/* 켜진 VM의 공유 LVM raw 디스크는 백업 풀로 갈 수 없다(계획 91 — 저장소를 권함) */}
+            {vmOf(v) && !isStopped(vmOf(v)!) && targetOf(v).startsWith("pool:") && (
+              <BackupRawHint vm={vmOf(v)!} />
+            )}
           </>
         )}
         chips={(v, set) => {

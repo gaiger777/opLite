@@ -1,4 +1,6 @@
-import { builderCtx, TEMPLATE } from "@/test/builder";
+import type { Node } from "@/api/types";
+import { builderCtx, CEPH, LOCAL, NODE_A, NODE_ARM, NODE_B, TEMPLATE } from "@/test/builder";
+import { pool, poolState } from "@/test/fixtures";
 import { drop } from "@/vmBuilder/model/drop";
 import { parts } from "@/vmBuilder/model/parts";
 import {
@@ -63,6 +65,39 @@ it("creates new volumes, then the VM with the form's spec", () => {
       power: "running",
     },
   });
+});
+
+it("creates shared LVM disks in the server's default format (qcow2 once every node knows it)", () => {
+  // 계획 91: 서버 `default_pool_format`·CLI와 같다 — 모든 노드가 `lvm-shared-qcow2`를 알면 qcow2, 아니면 raw
+  const san = pool("san", { backend: { kind: "lvm-shared", vg: "san" } });
+  const withSan = (features: (n: Node) => string[]) =>
+    builderCtx({
+      pools: [CEPH, LOCAL, san],
+      nodes: [NODE_A, NODE_B, NODE_ARM].map((n) => ({
+        ...n,
+        status: {
+          ...n.status,
+          features: features(n),
+          pools: { ...n.status.pools, san: poolState("san") },
+        },
+      })),
+    });
+  const all = withSan((n) => [...(n.status.features ?? []), "lvm-shared-qcow2"]);
+  const mixed = withSan((n) =>
+    n.id === NODE_B.id
+      ? (n.status.features ?? [])
+      : [...(n.status.features ?? []), "lvm-shared-qcow2"],
+  );
+  for (const [world, format] of [
+    [all, "qcow2"],
+    [mixed, "raw"],
+  ] as const) {
+    const p = parts(initialState("q35"), world).find((x) => x.id === "pool:san")!;
+    const s = setName(drop(initialState("q35"), p, "disks", world), "db");
+    expect(JSON.stringify(requests(s, world)[0]!.body)).toBe(
+      JSON.stringify({ name: "db-disk0", spec: { pool: "san", size_bytes: 20 * GIB, format } }),
+    );
+  }
 });
 
 it("creates the zone rule before the VM", () => {

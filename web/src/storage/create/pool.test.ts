@@ -2,6 +2,7 @@
 import { pool } from "@/test/fixtures";
 import {
   emptyPoolForm,
+  maskChap,
   type PoolForm,
   poolErrors,
   poolFormFrom,
@@ -141,4 +142,55 @@ it("fills values from the three presets", () => {
   expect(dir).toMatchObject({ kind: "dir", path: "/var/lib/orbivisor/pool" });
   expect(nfs).toMatchObject({ kind: "nfs", name: "nfs", backups: true });
   expect(rbd).toMatchObject({ kind: "rbd", cephPool: "rbd", name: "ceph" });
+});
+
+it("sends extra portals and CHAP only when every node knows iscsi-chap, and masks the secrets", () => {
+  // 계획 91: 옛 서버(`san` 거짓)면 칸이 채워져 있어도 옛 꼴 그대로
+  const form = base({
+    name: "san",
+    kind: "lvm-shared",
+    vg: "san",
+    iscsi: true,
+    portal: "san.lan:3260",
+    target: "iqn.2003-01.org.example:storage",
+    portals: ["10.0.2.9:3260"],
+    chapOn: true,
+    chap: { user: "node", secret: "s", mutual: true, mutualUser: "san", mutualSecret: "s" },
+  });
+  expect(JSON.stringify(poolRequest(form, NODES))).toBe(
+    '{"name":"san","spec":{"backend":{"kind":"lvm-shared","vg":"san","iscsi":{"portal":"san.lan:3260","target":"iqn.2003-01.org.example:storage"}},"nodes":[]}}',
+  );
+  expect(Object.keys(poolErrors(form, NODES))).toEqual([]);
+  expect(Object.keys(poolErrors(form, NODES, true))).toEqual(["chap.secret", "chap.mutualSecret"]);
+  const good = {
+    ...form,
+    chap: { ...form.chap, secret: "node-secret-1", mutualSecret: "target-secret-2" },
+  };
+  const req = poolRequest(good, NODES, true);
+  expect(JSON.stringify(req)).toBe(
+    '{"name":"san","spec":{"backend":{"kind":"lvm-shared","vg":"san","iscsi":{"portal":"san.lan:3260","target":"iqn.2003-01.org.example:storage","portals":["10.0.2.9:3260"],"chap":{"user":"node","secret":"node-secret-1","mutual":{"user":"san","secret":"target-secret-2"}}}},"nodes":[]}}',
+  );
+  expect(JSON.stringify(maskChap(req))).not.toMatch(/node-secret-1|target-secret-2/);
+  // 비슷하게: 사용자만, 비밀은 비움
+  const similar = poolFormFrom(
+    pool("san", {
+      backend: {
+        kind: "lvm-shared",
+        vg: "san",
+        iscsi: {
+          portal: "san.lan:3260",
+          target: "iqn.2003-01.org.example:storage",
+          chap: { user: "node", mutual: { user: "san" } },
+        },
+      },
+    }),
+    ["san"],
+  );
+  expect(similar.chap).toEqual({
+    user: "node",
+    secret: "",
+    mutual: true,
+    mutualUser: "san",
+    mutualSecret: "",
+  });
 });

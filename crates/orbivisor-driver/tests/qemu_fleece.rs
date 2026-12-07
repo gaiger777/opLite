@@ -54,6 +54,7 @@ fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
         format,
         bus: DiskBus::VirtioBlk,
         boot_order: None,
+        discard: false,
     }
 }
 

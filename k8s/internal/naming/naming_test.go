@@ -10,11 +10,11 @@ const volID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 // The serial and WWN are the server's (crates/orbivisor-api/src/vm_disks.rs default_ids_come_from_the_volume_id).
 func TestSerialAndWWNMatchTheServer(t *testing.T) {
 	s, err := Serial(volID)
-	if err != nil || s != "ov0193a1b2c3d47e5f8a" || len(s) != 20 {
+	if err != nil || s != "ov5f8a9b0c1d2e3f4a5b" || len(s) != 20 {
 		t.Fatalf("serial %q %v", s, err)
 	}
 	w, err := WWN(volID)
-	if err != nil || w != "0x50193a1b2c3d47e5" {
+	if err != nil || w != "0x5a9b0c1d2e3f4a5b" {
 		t.Fatalf("wwn %q %v", w, err)
 	}
 	// NAA-5: the first nibble is 5, 16 hex digits.

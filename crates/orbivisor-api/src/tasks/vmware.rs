@@ -25,7 +25,9 @@ use orbivisor_driver::{DriverError, MirrorProgress};
 use orbivisor_store::nbd::NbdClient;
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::ImageFormat;
-use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec};
+use orbivisor_types::storage::{
+    StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, default_pool_format,
+};
 use orbivisor_types::task::Task;
 use orbivisor_types::vmware::{
     MAX_SYNC_FAILURES, VmwareApiKind, VmwareMigration, VmwareMigrationMode, VmwareMigrationPhase,
@@ -47,7 +49,7 @@ use crate::vmware::inventory::{self, InvVm, Inventory};
 use crate::vmware::reader::{DiskReader, FolderReader, HostRoute, NbdkitReader, VddkParams};
 use crate::vmware::soap::MoRef;
 use crate::vmware_migrations::{counts, plan};
-use crate::volumes::default_format;
+use crate::volumes::lvm_shared_qcow2;
 
 /// 디스크별 체크포인트(`copied_bytes`)를 적는 간격(바이트). 시험은 `TaskRunnerConfig::vmware_checkpoint_bytes`로 줄인다.
 pub const CHECKPOINT_BYTES: u64 = 512 << 20;
@@ -665,12 +667,13 @@ struct Target {
 async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
     let ctx = run.ctx;
     let item = get_item(ctx, run.item)?;
+    let qcow2_ok = lvm_shared_qcow2(&ctx.cluster).unwrap_or(false);
     let format = |pool: &str| {
         ctx.cluster
             .get_by_name::<StoragePoolSpec>(pool)
             .ok()
             .flatten()
-            .map(|p| default_format(&p))
+            .map(|p| default_pool_format(&p.spec.backend, qcow2_ok))
             .unwrap_or(ImageFormat::Qcow2)
     };
     let requests = plan::disk_volumes(

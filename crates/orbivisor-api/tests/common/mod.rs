@@ -30,8 +30,8 @@ use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
 use orbivisor_driver::{
-    Capacity, DirStorage, DriverError, Hypervisor, MockHypervisor, Storage, VolumeInfo,
-    VolumeSource,
+    Capacity, DirStorage, DiskLocation, DriverError, Hypervisor, MockHypervisor, Storage,
+    VolumeInfo, VolumeSource,
 };
 use orbivisor_reconciler::{
     GUEST_PING_INTERVAL, Reconciler, ReconcilerConfig, ReconcilerHandle, RestartBackoff,
@@ -40,7 +40,7 @@ use orbivisor_types::auth::{Role, UserSpec};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::node::{FEATURES, NodeSpec, NodeStatus, PoolState};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::runtime::{DiskKind, ImageFormat};
 use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, pool_kind_supports_snapshots,
 };
@@ -756,6 +756,8 @@ pub struct FakeStorage {
     import_formats: std::sync::Mutex<Vec<(Uuid, ImageFormat)>>,
     /// `resize_volume`이 크기를 이 단위로 올린다(LVM의 extent처럼). 0이면 그대로다.
     resize_unit: std::sync::Mutex<u64>,
+    /// `reserve_snapshot`이 잡은 볼륨마다의 LV 크기(계획 91-3). 더 작은 요청은 늘리지 않는다.
+    reserved: std::sync::Mutex<std::collections::HashMap<Uuid, u64>>,
     /// `snapshot_many`로 한 번에 찍은 볼륨들
     snapshot_groups: std::sync::Mutex<Vec<Vec<Uuid>>>,
     /// 볼륨마다 스냅샷 태그(만든 순서). 만들기·지우기가 바꾼다.
@@ -806,6 +808,11 @@ pub struct FakeStorage {
 impl FakeStorage {
     pub fn calls(&self) -> Vec<(&'static str, Uuid)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `reserve_snapshot`이 잡은 LV 크기
+    pub fn reserved(&self, id: Uuid) -> Option<u64> {
+        self.reserved.lock().unwrap().get(&id).copied()
     }
 
     /// `volume_info`가 알릴 크기
@@ -1128,6 +1135,21 @@ impl Storage for FakeStorage {
             available_bytes: 1 << 40,
         })
     }
+    /// 공유 LVM 풀의 볼륨은 켠 장치 노드가 없어도 `/dev/{vg}/opl-{id}` 장치로 연다(Linux의 실제 위치는 `/dev`에 노드가
+    /// 있어야 한다). 그 밖은 실제 위치다.
+    fn disk_location(
+        &self,
+        pool: &StoragePool,
+        mount_root: &Path,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<DiskLocation, DriverError> {
+        if let PoolBackend::LvmShared { .. } = pool.spec.backend {
+            let device = orbivisor_driver::pool_root(pool, mount_root).join(format!("opl-{id}"));
+            return Ok(DiskLocation::Path(device, DiskKind::Block));
+        }
+        orbivisor_driver::disk_location(pool, mount_root, id, format)
+    }
     /// 볼륨을 `activations`에 적는다.
     async fn activate_volume(
         &self,
@@ -1283,6 +1305,20 @@ impl Storage for FakeStorage {
             .into_iter()
             .filter(|t| !fresh.contains(t))
             .collect())
+    }
+    async fn reserve_snapshot(
+        &self,
+        _: &StoragePool,
+        id: Uuid,
+        _: ImageFormat,
+        bytes: u64,
+    ) -> Result<bool, DriverError> {
+        self.record("reserve", id).await;
+        let mut reserved = self.reserved.lock().unwrap();
+        let lv = reserved.entry(id).or_default();
+        let grew = bytes > *lv;
+        *lv = (*lv).max(bytes);
+        Ok(grew)
     }
     async fn resize_volume(
         &self,
@@ -1567,14 +1603,19 @@ pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, f
 }
 
 /// 클러스터 사이 옮기기의 대상 클러스터(계획 90-7): 받는 쪽 API가 이 노드의 마이그레이션 받기(통로 받는 소켓
-/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기와 받기가 같은 `storage`를 쓴다.
+/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기·받기·reconciler가 같은 `storage`를 쓴다(옮겨 온 VM을 이어 돌리는
+/// reconciler도 실제 저장소를 건드리지 않는다).
 #[allow(dead_code)]
 pub async fn fleet_target(storage: Arc<FakeStorage>) -> Env {
-    let receiver_storage = storage.clone();
-    let mut env = Env::start_with_state(move |state| {
-        let run = state.upload_dir.with_file_name("run");
-        install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
-    })
+    let (receiver_storage, rc_storage) = (storage.clone(), storage.clone());
+    let mut env = Box::pin(Env::start_full(
+        move |rc| rc.storage = rc_storage as Arc<dyn Storage>,
+        |_| async {},
+        move |state| {
+            let run = state.upload_dir.with_file_name("run");
+            install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
+        },
+    ))
     .await;
     env.start_runner_with(storage).await;
     env

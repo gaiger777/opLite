@@ -36,11 +36,11 @@ pub struct AttachDiskRequest {
     #[serde(default)]
     #[schema(nullable = false)]
     pub bus: Option<DiskBus>,
-    /// 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 앞 18자다.
+    /// 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 뒤 18자다.
     #[serde(default)]
     #[schema(nullable = false)]
     pub serial: Option<String>,
-    /// 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 앞 15자다.
+    /// 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 뒤 15자다.
     #[serde(default)]
     #[schema(value_type = Option<String>, nullable = false, example = "0x5000000000000001")]
     pub wwn: Option<Wwn>,
@@ -63,14 +63,15 @@ fn hex(id: Uuid) -> String {
     id.simple().to_string()
 }
 
-/// 서버가 채우는 serial(설계 §6): `ov` + 볼륨 id 16진 앞 18자(virtio-blk serial 상한 20바이트)
+/// 서버가 채우는 serial(설계 §6): `ov` + 볼륨 id 16진 뒤 18자(virtio-blk serial 상한 20바이트). 볼륨 id는 v7이라 앞쪽은
+/// ms 시각이고 같은 ms 안에서는 뒤쪽 카운터·난수만 다르다 — 뒤를 써야 같은 ms에 만든 볼륨끼리 겹치지 않는다.
 pub(crate) fn default_serial(volume: Uuid) -> String {
-    format!("ov{}", &hex(volume)[..18])
+    format!("ov{}", &hex(volume)[32 - 18..])
 }
 
-/// 서버가 채우는 WWN(설계 §6): NAA-5 — `0x5` + 볼륨 id 16진 앞 15자
+/// 서버가 채우는 WWN(설계 §6): NAA-5 — `0x5` + 볼륨 id 16진 뒤 15자([`default_serial`]처럼 뒤쪽)
 pub(crate) fn default_wwn(volume: Uuid) -> Wwn {
-    Wwn(u64::from_str_radix(&format!("5{}", &hex(volume)[..15]), 16).expect("hex"))
+    Wwn(u64::from_str_radix(&format!("5{}", &hex(volume)[32 - 15..]), 16).expect("hex"))
 }
 
 /// 이 끝점의 VM 권한: `vm.disk` 또는 `vm.config`(경로표는 보기만 본다 — 볼 수 없으면 404). 없으면 403.
@@ -136,7 +137,7 @@ fn check_not_elsewhere(state: &AppState, vm: &Vm, volume: &str) -> Result<(), Ap
 
 /// VM에 볼륨을 디스크로 붙인다(스펙 디스크 목록 끝에 한 줄). 실행 중이면 `vm-hotplug` Task로 바로 붙이고(scsi LUN은
 /// 루트 포트 없이, virtio-blk는 빈 루트 포트) 그 id를 답의 `task`와 머리 `orbivisor-task`로 준다. 꺼진 VM은 스펙만 쓴다.
-/// `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 앞 18자, scsi WWN `0x5` + 앞 15자).
+/// `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 뒤 18자, scsi WWN `0x5` + 뒤 15자).
 ///
 /// 멱등: 같은 VM에 이미 붙었으면(준 `bus`·`serial`·`wwn`·`read_only`가 붙은 것과 같으면) 200으로 그 디스크와 끝나지 않은
 /// 핫플러그 Task를 돌려준다. 다르게 붙었으면 409 `volume_in_use`, 다른 VM에 붙었으면 409 `volume_in_use`(`details.vm`).
@@ -315,14 +316,25 @@ pub async fn detach_disk(
 mod tests {
     use super::*;
 
-    /// 설계 §6: serial은 `ov` + 볼륨 id 16진 앞 18자(20자), WWN은 NAA-5 `0x5` + 앞 15자
+    /// 설계 §6: serial은 `ov` + 볼륨 id 16진 뒤 18자(20자), WWN은 NAA-5 `0x5` + 뒤 15자
     #[test]
     fn default_ids_come_from_the_volume_id() {
         let id: Uuid = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b".parse().unwrap();
-        assert_eq!(default_serial(id), "ov0193a1b2c3d47e5f8a");
+        assert_eq!(default_serial(id), "ov5f8a9b0c1d2e3f4a5b");
         assert_eq!(default_serial(id).len(), 20);
         assert!(orbivisor_types::vm::valid_disk_serial(&default_serial(id)));
-        assert_eq!(default_wwn(id), Wwn(0x5019_3a1b_2c3d_47e5));
+        assert_eq!(default_wwn(id), Wwn(0x5a9b_0c1d_2e3f_4a5b));
         assert!(default_wwn(id).is_naa5());
+    }
+
+    /// 볼륨 id는 v7(앞 48비트가 ms 시각, 같은 ms 안에서는 뒤쪽 카운터만 하나씩 는다)이라 같은 ms에 만든 볼륨들도
+    /// serial·WWN이 겹치지 않아야 한다.
+    #[test]
+    fn volumes_made_in_the_same_millisecond_get_different_ids() {
+        let ids: Vec<Uuid> = (0..64).map(|_| Uuid::now_v7()).collect();
+        let serials: std::collections::HashSet<_> =
+            ids.iter().map(|&id| default_serial(id)).collect();
+        let wwns: std::collections::HashSet<_> = ids.iter().map(|&id| default_wwn(id).0).collect();
+        assert_eq!((serials.len(), wwns.len()), (ids.len(), ids.len()));
     }
 }

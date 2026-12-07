@@ -12,8 +12,6 @@ use orbivisor_types::storage::{
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
 use uuid::Uuid;
 
-use crate::volumes::block_pool_kind;
-
 use super::snapshot::{check_local, check_settled, now_secs};
 use super::{Ctx, mark_ready, volume_and_pool};
 
@@ -23,7 +21,8 @@ fn get_snapshot(ctx: &Ctx, id: Uuid) -> Result<Option<VolumeSnapshot>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// 볼륨을 쓰는 켜진 VM과 그 QEMU 디스크 순번. 파일 풀(qcow2 내부 스냅샷)만 QEMU로 찍으므로 블록 풀이면 없다. VM이
+/// 볼륨을 쓰는 켜진 VM과 그 QEMU 디스크 순번. qcow2 내부 스냅샷(파일 풀, 공유 LVM의 qcow2)만 QEMU로 찍으므로 블록
+/// 스냅샷 풀이면 없다. VM이
 /// 켜지거나 꺼지는 중이면, 켜진 VM이 다른 노드에서 돌면, 떼는 중인 디스크면 오류다.
 fn running_user(
     ctx: &Ctx,
@@ -38,7 +37,7 @@ fn running_user(
         return Ok(None);
     };
     check_settled(&vm)?;
-    if vm.status.phase != VmPhase::Running || block_pool_kind(pool).is_some() {
+    if vm.status.phase != VmPhase::Running || crate::snapshots::uses_block_snapshots(pool) {
         return Ok(None);
     }
     if vm.status.node != Some(ctx.config.node) {
@@ -132,6 +131,8 @@ pub(super) async fn create(ctx: &Ctx, id: Uuid) -> Result<(), String> {
     }
     check_local(ctx, &volume, &pool)?;
     let user = running_user(ctx, &volume, &pool)?;
+    let disks = [(volume.clone(), pool.clone())];
+    super::snapshot::reserve_lvs(ctx, user.as_ref().map(|(vm, _)| vm), &disks).await?;
     let tag = volume_snapshot_tag(id);
     if let Err(e) = take(ctx, &volume, &pool, user.as_ref(), &tag).await {
         if !e.may_be_in_progress()
@@ -230,6 +231,8 @@ pub(super) async fn copy(
             if let Err(e) = drop_tag(ctx, &src, &src_pool, user.as_ref(), &tag).await {
                 tracing::warn!(volume = %src.name, tag, error = %e, "cannot remove a temporary snapshot left by an earlier try");
             }
+            let disks = [(src.clone(), src_pool.clone())];
+            super::snapshot::reserve_lvs(ctx, user.as_ref().map(|(vm, _)| vm), &disks).await?;
             take(ctx, &src, &src_pool, user.as_ref(), &tag)
                 .await
                 .map_err(|e| format!("cannot snapshot volume {:?}: {e}", src.name))?;
