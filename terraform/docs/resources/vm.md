@@ -61,6 +61,7 @@ variable "web_password" {
 - `firmware` (String) `bios` or `uefi`.
 - `folder` (String) Folder path (`/prod/web`); empty is the tree's root. Changing it replaces the object (move it with `orbivisorctl folder move` and change the path here instead).
 - `guest_agent` (Dynamic)
+- `guest_os` (String) Guest OS (`windows`): a Windows on Arm `virt` VM gets devices Windows ARM64 drives without extra drivers.
 - `ha` (Dynamic) HA: `true`/`false` or an object.
 - `hugepages` (String)
 - `labels` (Map of String) Labels. Terraform owns the object's labels: labels set elsewhere are removed on the next apply (server labels `orbivisor.io/…` stay).
@@ -70,6 +71,7 @@ variable "web_password" {
 - `placement` (Dynamic)
 - `replication` (Dynamic)
 - `restart` (String) Restart policy.
+- `scsi_controller` (Boolean) Keep a virtio-scsi controller without scsi disks, so scsi disks can be attached while running.
 - `secure_boot` (Boolean)
 - `snapshot_schedule` (Dynamic)
 - `state` (String) Power state: `running` or `stopped` (unset: Terraform does not touch the power).

@@ -231,6 +231,8 @@ var Kinds = []*Kind{
 			{Name: "secure_boot", Type: Bool},
 			{Name: "tpm", Type: Bool},
 			{Name: "template", Type: Bool, Description: "The VM is a template."},
+			{Name: "guest_os", Type: String, Description: "Guest OS (`windows`): a Windows on Arm `virt` VM gets devices Windows ARM64 drives without extra drivers."},
+			{Name: "scsi_controller", Type: Bool, Description: "Keep a virtio-scsi controller without scsi disks, so scsi disks can be attached while running."},
 			{Name: "disks", Type: Dynamic, Description: "Disks: list of `{ volume = \"name\", bus = \"virtio-blk\" }`."},
 			{Name: "cdroms", Type: Dynamic, Description: "CD-ROMs: list of objects."},
 			{Name: "nics", Type: Dynamic, Description: "NICs: list of `{ network = \"name\", model = \"virtio\", security_groups = [...] }`. The server fills MAC addresses; they are not compared unless declared."},

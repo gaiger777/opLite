@@ -1112,7 +1112,7 @@ mod pool_identity_tests {
             (rbd("vms", None), Some(" "), None),
             (
                 PoolBackend::Dir {
-                    path: "/var/lib/opl".into(),
+                    path: "/var/lib/orbivisor".into(),
                 },
                 fsid,
                 None,
@@ -1200,7 +1200,7 @@ mod pool_identity_tests {
         unknown.host_id = None;
         assert_eq!(id(Some(&unknown)), id(Some(&vg(uuid, "sanlock"))));
         let dir = PoolBackend::Dir {
-            path: "/var/lib/opl".into(),
+            path: "/var/lib/orbivisor".into(),
         };
         let input = PoolIdentityInput {
             ceph_fsid: None,

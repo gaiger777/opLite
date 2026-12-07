@@ -3669,7 +3669,7 @@ pub(crate) mod tests {
             size_bytes: 5,
             rbd: None,
         };
-        let sock = Path::new("/run/opl/fleet/t,1/nbd:0.sock");
+        let sock = Path::new("/run/orbivisor/fleet/t,1/nbd:0.sock");
         storage
             .write_to_nbd(&qemu_img, &src, sock, "", true)
             .await
@@ -3688,7 +3688,7 @@ pub(crate) mod tests {
                 "-f",
                 "qcow2",
                 "/pools/local/v.qcow2",
-                "driver=nbd,server.type=unix,server.path=/run/opl/fleet/t,,1/nbd:0.sock",
+                "driver=nbd,server.type=unix,server.path=/run/orbivisor/fleet/t,,1/nbd:0.sock",
             ]
         );
         let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false).unwrap();
