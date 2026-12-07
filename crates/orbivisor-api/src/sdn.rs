@@ -6,7 +6,7 @@
 //! 않았으면 409 `sdn_busy`). chassis 설치는 노드마다 함께 돈다. API는 Raft만 쓰고 OVN을 부르지 않는다(주소 목록의 `live`만
 //! NB·SB를 읽는다).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -16,12 +16,13 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Network, NetworkSpec, NetworkStatus, Subnet};
-use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_ROUTING, SDN_SERVICES};
+use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_BUILTIN, SDN_ROUTING, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::sdn::auto::{AutoInputs, DEFAULT_CENTRALS, DEFAULT_REPLACE_AFTER_SECS};
 use orbivisor_types::sdn::{
-    LockdownCheck, SDN_NAME, Sdn, SdnChassisRequest, SdnDeparted, SdnInitRequest,
-    SdnLockdownRequest, SdnNodeRequest, SdnPending, SdnPhase, SdnSpec, SdnStatus, SdnView,
-    allow_sets, central_address, lockdown_outside, lockdown_warnings,
+    AutoPreview, LockdownCheck, SDN_NAME, Sdn, SdnAuto, SdnAutoRequest, SdnChassisRequest,
+    SdnDeparted, SdnInitRequest, SdnLockdownRequest, SdnNodeRequest, SdnPending, SdnPhase, SdnSpec,
+    SdnStatus, SdnView, allow_sets, central_address, lockdown_outside, lockdown_warnings,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::VmSpec;
@@ -565,6 +566,243 @@ pub async fn init_sdn(
         crate::sdn_ops::init(&state, &req.node, req.address, &mut |d| audit.detail(d)).await?;
     forget_auto_records(&state.cluster, &[task.spec.node]).await;
     Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// SDN 자동 관리(계획 92)를 켜거나 바꾼다(200 `SdnView`): SDN이 없으면 자동 관리를 켠 채 첫 중앙을 세우는 중인 SDN을
+/// 만들고(잠금은 모든 노드가 `sdn-services`를 알면 켬, `node`·`address`는 첫 중앙 — 없으면 자동 관리자가 고름), 있으면 자동 관리의
+/// 뜻만 통째로 바꾼다(빠진 칸은 기본값). 꾸러미 설치·중앙 일은 리더의 자동 관리자가 Task로 한다. `dry_run`이면 아무것도 쓰지
+/// 않고 켰을 때 할 일(첫 중앙·더할 중앙·chassis를 깔 노드·빠지는 노드와 까닭)을 돌려준다(200 `AutoPreview`). 값이 틀리면 400
+/// `invalid_sdn_auto`, 없는 노드·SDN이 있는데 `node`·`address`·`node` 없는 `address`면 400, 첫 노드 오류는 `POST /sdn`과
+/// 같고, 옛 노드가 남았으면 409 `cluster_upgrading`.
+#[utoipa::path(put, path = "/sdn/auto", tag = "sdn",
+    params(AutoQuery),
+    request_body = SdnAutoRequest,
+    responses((status = 200, body = SdnView),
+        (status = 200, description = "The preview only (dry_run)", body = AutoPreview),
+        (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn set_auto(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Query(query): Query<AutoQuery>,
+    Json(req): Json<SdnAutoRequest>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    require_feature(&state.cluster, SDN)?;
+    require_feature(&state.cluster, SDN_BUILTIN)?;
+    let ids = |keys: &[String]| -> Result<BTreeSet<Uuid>, ApiError> {
+        keys.iter()
+            .map(|k| Ok(request_node(&state.cluster, k)?.id))
+            .collect()
+    };
+    let auto = SdnAuto {
+        centrals: req.centrals.unwrap_or(DEFAULT_CENTRALS),
+        replace_after_secs: req.replace_after_secs.unwrap_or(DEFAULT_REPLACE_AFTER_SECS),
+        no_chassis: ids(&req.no_chassis)?,
+        no_central: ids(&req.no_central)?,
+    };
+    auto.validate()
+        .map_err(|m| ApiError::bad_request(m).with_code("invalid_sdn_auto"))?;
+    if req.address.is_some() && req.node.is_none() {
+        return Err(ApiError::bad_request(
+            "address is the first OVN central's address; give node too",
+        ));
+    }
+    let existing = find_sdn(&state.cluster)?;
+    if existing.is_some() && (req.node.is_some() || req.address.is_some()) {
+        return Err(ApiError::bad_request(
+            "SDN (OVN) already exists; node and address only choose where a new SDN is first set up \
+             (set it up on another node with `orbivisorctl sdn init NODE`)",
+        ));
+    }
+    let first = match &req.node {
+        Some(key) => {
+            let node = central_node(&state, key)?;
+            central_ip(&node, req.address)?;
+            Some(node)
+        }
+        None => None,
+    };
+    let lockdown = crate::cluster::missing_feature(&state.cluster, SDN_SERVICES)?.is_empty();
+    let after = |existing: Option<&Sdn>| match existing {
+        Some(sdn) => {
+            let mut sdn = sdn.clone();
+            sdn.spec.auto = Some(auto.clone());
+            sdn
+        }
+        None => crate::sdn_ops::auto_sdn(
+            lockdown,
+            auto.clone(),
+            first.as_ref().map(|n| n.id),
+            req.address,
+        ),
+    };
+    if query.dry_run {
+        audit.dry_run();
+        let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+        let voters: BTreeSet<Uuid> = state.cluster.members().voters.keys().map(|n| n.0).collect();
+        let preview = orbivisor_types::sdn::auto::preview(&AutoInputs {
+            sdn: &after(existing.as_ref()),
+            nodes: &nodes,
+            unfinished_sdn_tasks: &[],
+            voters: &voters,
+            now: crate::auth::unix_now(),
+            offline_since: &BTreeMap::new(),
+        });
+        return Ok(Json(preview).into_response());
+    }
+    let mut detail = format!(
+        "sdn auto on (centrals {}, replace after {}s",
+        auto.centrals, auto.replace_after_secs
+    );
+    for (what, keys) in [
+        ("no chassis", &req.no_chassis),
+        ("no central", &req.no_central),
+    ] {
+        if !keys.is_empty() {
+            detail.push_str(&format!(", {what} {}", keys.join(",")));
+        }
+    }
+    detail.push(')');
+    if existing.is_none() {
+        detail = format!("sdn enable; {detail}");
+        if let Some(n) = &first {
+            detail.push_str(&format!(", first central {}", n.name));
+        }
+    }
+    audit.detail(detail);
+    let mut existing = existing;
+    loop {
+        let result = match &existing {
+            Some(sdn) if sdn.spec.auto.as_ref() == Some(&auto) => break,
+            Some(sdn) => {
+                let next = after(Some(sdn));
+                state
+                    .cluster
+                    .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &next.spec)
+                    .await
+            }
+            None => state.cluster.create(&after(None)).await,
+        };
+        match result {
+            Ok(_) => break,
+            // 다른 요청이 그새 만들거나 바꿨다: 다시 읽어 그 위에 쓴다.
+            Err(ClusterError::Rejected(
+                Rejection::RevisionMismatch { .. } | Rejection::NameTaken { .. },
+            )) => existing = find_sdn(&state.cluster)?,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(view(&state)?.into_response())
+}
+
+/// SDN 자동 관리를 끈다(200 `SdnView`): SDN은 그대로이고 손으로 관리한다(계획 65~67). 이미 꺼졌으면 그대로 돌려준다. SDN이
+/// 없으면 404.
+#[utoipa::path(delete, path = "/sdn/auto", tag = "sdn",
+    responses((status = 200, body = SdnView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_auto(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+) -> Result<Json<SdnView>, ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    audit.detail("sdn auto off".to_string());
+    loop {
+        let sdn = find_sdn(&state.cluster)?
+            .ok_or_else(|| ApiError::not_found("SDN (OVN) is not set up"))?;
+        if sdn.spec.auto.is_none() {
+            break;
+        }
+        let spec = SdnSpec {
+            auto: None,
+            ..sdn.spec.clone()
+        };
+        match state
+            .cluster
+            .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &spec)
+            .await
+        {
+            Ok(_) => break,
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    view(&state)
+}
+
+/// 아직 준비되지 않은 SDN을 끈다(204, 계획 92 §4.3 — `cluster init`이 켰지만 세울 수 없는 곳): 첫 중앙을 세우는 중이고 중앙이
+/// 없으며 도는 SDN Task가 없을 때만 `Sdn`을 지운다. 노드에 반쯤 깔린 꾸러미는 지우지 않는다(다음에 켜면 이어 씀). 준비된
+/// SDN은 끌 수 없다(409 `sdn_exists` — 자동 관리만 `DELETE /sdn/auto`로 끔), SDN Task가 돌면 409 `sdn_busy`, SDN이 없으면
+/// 404, 옛 노드가 남았으면 409 `cluster_upgrading`.
+#[utoipa::path(delete, path = "/sdn", tag = "sdn",
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_sdn(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+) -> Result<StatusCode, ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    require_feature(&state.cluster, SDN_BUILTIN)?;
+    audit.detail("sdn disable".to_string());
+    loop {
+        let sdn = find_sdn(&state.cluster)?
+            .ok_or_else(|| ApiError::not_found("SDN (OVN) is not set up"))?;
+        if sdn.status.phase == SdnPhase::Ready || !sdn.status.centrals.is_empty() {
+            return Err(ApiError::conflict(
+                "sdn_exists",
+                "SDN (OVN) is set up and cannot be turned off; turn automatic management off with \
+                 `orbivisorctl sdn auto off`",
+            ));
+        }
+        if let Some(p) = &sdn.status.pending
+            && pending_running(&state.cluster, p)?
+        {
+            return Err(busy(&state.cluster, p.task, p.node)?);
+        }
+        if let Some(t) = unfinished(&state.cluster)?.first() {
+            return Err(ApiError::conflict(
+                "sdn_busy",
+                format!(
+                    "an SDN task is running (task {}); wait for it to finish, then try again",
+                    t.id
+                ),
+            ));
+        }
+        match state
+            .cluster
+            .delete::<SdnSpec>(sdn.id, Some(sdn.revision))
+            .await
+        {
+            Ok(_) => return Ok(StatusCode::NO_CONTENT),
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {
+                return Ok(StatusCode::NO_CONTENT);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// `GET /sdn`과 같은 보기
+fn view(state: &AppState) -> Result<Json<SdnView>, ApiError> {
+    let sdn = find_sdn(&state.cluster)?;
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let tasks = unfinished(&state.cluster)?
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    Ok(Json(SdnView::new(sdn.as_ref(), &nodes, tasks)))
+}
+
+/// `PUT /sdn/auto`의 질의
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct AutoQuery {
+    /// 참이면 쓰지 않고 할 일만 돌려준다(200 `AutoPreview`).
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// 응답 헤더 `orbivisor-warning`(있을 때만)

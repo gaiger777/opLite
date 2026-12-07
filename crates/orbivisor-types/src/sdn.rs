@@ -631,6 +631,47 @@ pub struct SdnInitRequest {
     pub address: Option<IpAddr>,
 }
 
+/// `PUT /sdn/auto`(계획 92 §8): 자동 관리를 켜거나 바꾼다(통째로 — 빠진 칸은 기본값). SDN이 없으면 만들고 첫 노드(`node`,
+/// 없으면 자동 관리자가 고름)와 주소(`address`)를 정한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SdnAutoRequest {
+    /// 중앙 목표 수: 1·3·5(기본 3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 1, maximum = 5)
+    )]
+    pub centrals: Option<u8>,
+    /// 꺼진 중앙을 바꾸기까지 기다리는 초(기본 1800, 300~86400)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 300, maximum = 86400)
+    )]
+    pub replace_after_secs: Option<u32>,
+    /// 자동으로 chassis를 깔지 않을 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_chassis: Vec<String>,
+    /// 자동으로 중앙에 넣지 않을 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_central: Vec<String>,
+    /// SDN이 없을 때만: 첫 중앙을 세울 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
+    /// SDN이 없을 때만: 첫 중앙의 NB·SB 주소(`node`와 함께). 없으면 노드 주소의 IP
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(value_type = String, format = "ip", nullable = false, default)
+    )]
+    pub address: Option<IpAddr>,
+}
+
 /// `POST /sdn/lockdown`(계획 67 §10.4)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

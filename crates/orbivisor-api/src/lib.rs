@@ -177,10 +177,11 @@ pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfi
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
 pub use schedule::{SnapshotScheduler, SnapshotSchedulerConfig};
 pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
+pub use sdn_ops::install_new_cluster_sdn;
 pub use state::AppState;
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
 pub use tasks::sdn::update_sdn as update_sdn_status;
-pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, remove_node_key_copy};
+pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, make_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
 pub use telemetry::{TelemetryConfig, TelemetryReporter};
 pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
@@ -439,7 +440,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(network_migrations::pause_network_migration))
         .routes(routes!(network_migrations::finish_network_migration))
         .routes(routes!(network_migrations::rollback_network_migration))
-        .routes(routes!(sdn::get_sdn, sdn::init_sdn))
+        .routes(routes!(sdn::get_sdn, sdn::init_sdn, sdn::delete_sdn))
+        .routes(routes!(sdn::set_auto, sdn::delete_auto))
         .routes(routes!(sdn::add_central))
         .routes(routes!(sdn::remove_central))
         .routes(routes!(sdn::install_chassis))

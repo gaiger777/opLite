@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::Context;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError, ZONE_LABEL};
+use orbivisor_driver::distro::Distro;
 use orbivisor_peer::pki::{ClusterCa, NodeTls, cert_names};
 use orbivisor_reconciler::HaGuard;
 use orbivisor_types::auth::{Role, UserSpec};
@@ -49,21 +50,99 @@ pub fn node_id(data_dir: &Path) -> anyhow::Result<Uuid> {
     }
 }
 
+/// `cluster init`의 SDN(계획 92 §4.2 — 제어 소켓 응답의 `sdn`): 켰는지, 못 켰으면 그 까닭
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct InitSdn {
+    pub on: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// 첫 노드가 OVN을 돌릴 수 없는 까닭(꾸러미를 깔지도 찾지도 않고 본다 — 계획 92 §4.2): Linux가 아님, Debian·RHEL 계열이
+/// 아님, underlay 없음, `[sdn] central_packages`가 빔. 돌릴 수 있으면 None
+pub fn sdn_init_blocker(
+    os: &str,
+    distro: &Distro,
+    underlay: Option<IpAddr>,
+    packages: &[String],
+) -> Option<String> {
+    let reason = if os == "macos" {
+        "this node runs macOS; SDN (OVN) needs Linux nodes".to_string()
+    } else if os != "linux" {
+        format!("this node runs {os}; SDN (OVN) needs Linux nodes")
+    } else if let Distro::Other(_) = distro {
+        format!(
+            "this node runs {}; SDN (OVN) setup supports Debian/Ubuntu and RHEL-family distributions",
+            distro.name()
+        )
+    } else if underlay.is_none() {
+        "this node has no underlay address (the Geneve tunnel address); set [network] underlay"
+            .to_string()
+    } else if packages.is_empty() {
+        "[sdn] central_packages is empty".to_string()
+    } else {
+        return None;
+    };
+    Some(reason)
+}
+
 /// 새 클러스터의 첫 기록: 클러스터 정보(이름, CA), 이 노드, `admin` 사용자. 돌려준 비밀번호는
-/// 저장하지 않는다(해시만 남는다).
+/// 저장하지 않는다(해시만 남는다). `sdn`은 제어 소켓 요청의 칸이다(계획 92 §4.2): `Some(true)`면 이 노드가 OVN을 돌릴 수
+/// 있을 때만 SDN(자동 관리)과 OVN CA를 함께 만들고, 없거나 `Some(false)`면 계획 92 전과 같다. SDN을 어떻게 했는지를
+/// 함께 돌려준다(요청에 칸이 없었으면 None).
 pub async fn create_cluster(
     cluster: &Cluster,
     config: &Config,
     host: &Host,
     name: &str,
     ca: &ClusterCa,
+    sdn: Option<bool>,
+) -> anyhow::Result<(String, Option<InitSdn>)> {
+    let decided = match sdn {
+        None => None,
+        Some(false) => Some(InitSdn {
+            on: false,
+            reason: None,
+        }),
+        Some(true) => {
+            let blocker = sdn_init_blocker(
+                std::env::consts::OS,
+                &Distro::detect(),
+                config.underlay().await,
+                &config.sdn.central_packages,
+            );
+            Some(InitSdn {
+                on: blocker.is_none(),
+                reason: blocker,
+            })
+        }
+    };
+    let on = decided.as_ref().is_some_and(|d| d.on);
+    let password = write_new_cluster(cluster, config, host, name, ca, on).await?;
+    Ok((password, decided))
+}
+
+/// [`create_cluster`]의 쓰기. `sdn`이면 OVN CA를 클러스터 정보에 넣고(첫 `sdn-init`이 리더 청소 틱을 기다리지 않게) 자동
+/// 관리를 켠 SDN을 만든다.
+pub(crate) async fn write_new_cluster(
+    cluster: &Cluster,
+    config: &Config,
+    host: &Host,
+    name: &str,
+    ca: &ClusterCa,
+    sdn: bool,
 ) -> anyhow::Result<String> {
+    let ovn_ca = if sdn {
+        Some(orbivisor_api::make_ovn_ca(name).map_err(anyhow::Error::msg)?)
+    } else {
+        None
+    };
     let info = Resource::new(
         name,
         ClusterSpec {
             ca_cert_pem: ca.cert_pem.clone(),
             ca_key_pem: ca.key_pem.clone(),
-            ovn_ca: None,
+            ovn_ca,
         },
     );
     cluster.create(&info).await?;
@@ -85,6 +164,11 @@ pub async fn create_cluster(
     cluster.create(&admin).await?;
     // 계획 86 §4.4: 이 판이 만든 새 클러스터만 오버커밋 한도(×4.0·×1.0)로 시작한다(업그레이드한 클러스터는 한도 없음).
     orbivisor_api::install_new_cluster_overcommit(cluster).await?;
+    // 계획 92 §4.2: SDN을 켠 새 클러스터는 자동 관리자가 이 노드에 첫 중앙을 세운다(꾸러미 설치를 기다리지 않는다).
+    if sdn {
+        let NodeId(id) = cluster.id();
+        orbivisor_api::install_new_cluster_sdn(cluster, id).await?;
+    }
     Ok(password)
 }
 
@@ -560,6 +644,118 @@ pub(crate) mod tests {
         async fn apply(&self, _: &str) -> Result<(), DriverError> {
             Ok(())
         }
+    }
+
+    /// 계획 92 §4.2: 첫 노드가 OVN을 돌릴 수 없는 까닭(꾸러미를 보지 않음)
+    #[test]
+    fn sdn_init_blockers() {
+        let ip = Some(IpAddr::from([10, 0, 0, 1]));
+        let pk = vec!["ovn-central".to_string()];
+        let other = Distro::Other("arch".into());
+        let unknown = Distro::Other(String::new());
+        type Case<'a> = (
+            &'a str,
+            &'a Distro,
+            Option<IpAddr>,
+            &'a [String],
+            Option<&'a str>,
+        );
+        let cases: [Case; 8] = [
+            ("linux", &Distro::Debian, ip, &pk, None),
+            ("linux", &Distro::Rhel, ip, &pk, None),
+            ("macos", &Distro::Debian, ip, &pk, Some("runs macOS")),
+            ("freebsd", &Distro::Debian, ip, &pk, Some("runs freebsd")),
+            ("linux", &other, ip, &pk, Some("runs arch")),
+            ("linux", &unknown, ip, &pk, Some("an unknown distribution")),
+            ("linux", &Distro::Debian, None, &pk, Some("no underlay")),
+            (
+                "linux",
+                &Distro::Rhel,
+                ip,
+                &[],
+                Some("central_packages is empty"),
+            ),
+        ];
+        for (os, distro, underlay, packages, want) in cases {
+            let got = sdn_init_blocker(os, distro, underlay, packages);
+            match want {
+                None => assert_eq!(got, None, "{os} {distro:?}"),
+                Some(w) => assert!(
+                    got.as_deref().is_some_and(|g| g.contains(w)),
+                    "{os} {distro:?} {underlay:?}: {got:?}"
+                ),
+            }
+        }
+    }
+
+    /// 계획 92 §4.2: SDN을 켠 새 클러스터는 OVN CA와 자동 관리 SDN(잠금·표지·첫 노드)을 같은 차례에 만들고, 끈 클러스터는
+    /// 계획 92 전과 같다(SDN·OVN CA 없음).
+    #[tokio::test]
+    async fn new_cluster_with_and_without_sdn() {
+        use orbivisor_types::sdn::{SDN_NAME, SdnAuto, SdnPhase, SdnSpec};
+        let ca = ClusterCa::generate("c").unwrap();
+        for sdn in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (cluster, id) = single_node(dir.path()).await;
+            let config = test_config();
+            let mut host = Host::from_config(&config, "t").unwrap();
+            host.net = None;
+            write_new_cluster(&cluster, &config, &host, "c", &ca, sdn)
+                .await
+                .unwrap();
+            let info = cluster.list::<ClusterSpec>().unwrap().1.remove(0);
+            assert_eq!(info.spec.ovn_ca.is_some(), sdn);
+            let found = cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap();
+            if !sdn {
+                assert!(found.is_none());
+                cluster.shutdown().await.unwrap();
+                continue;
+            }
+            let found = found.unwrap();
+            assert!(found.spec.lockdown);
+            assert_eq!(found.spec.auto, Some(SdnAuto::default()));
+            assert_eq!(found.status.phase, SdnPhase::Bootstrapping);
+            assert_eq!(found.status.init_node, Some(id.0));
+            assert!(found.status.auto.unwrap().created_with_cluster);
+            cluster.shutdown().await.unwrap();
+        }
+    }
+
+    /// 소켓 요청에 칸이 없으면(옛 CLI·시험·devserver) 응답에 `sdn`이 없고 SDN을 만들지 않는다. `Some(false)`는 까닭 없이 끔.
+    #[tokio::test]
+    async fn init_without_the_sdn_field_keeps_sdn_off() {
+        use orbivisor_types::sdn::{SDN_NAME, SdnSpec};
+        let ca = ClusterCa::generate("c").unwrap();
+        for (asked, want) in [
+            (None, None),
+            (
+                Some(false),
+                Some(InitSdn {
+                    on: false,
+                    reason: None,
+                }),
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (cluster, _) = single_node(dir.path()).await;
+            let config = test_config();
+            let mut host = Host::from_config(&config, "t").unwrap();
+            host.net = None;
+            let (_, sdn) = create_cluster(&cluster, &config, &host, "c", &ca, asked)
+                .await
+                .unwrap();
+            assert_eq!(sdn, want);
+            assert!(cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().is_none());
+            cluster.shutdown().await.unwrap();
+        }
+        assert_eq!(
+            serde_json::to_value(InitSdn {
+                on: false,
+                reason: Some("why".into())
+            })
+            .unwrap(),
+            serde_json::json!({ "on": false, "reason": "why" })
+        );
     }
 
     #[test]

@@ -8,7 +8,10 @@ use axum::http::StatusCode;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::node::{Node, NodeSpec, SDN};
-use orbivisor_types::sdn::{MAX_CENTRALS, Sdn, SdnPhase, central_address};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::sdn::{
+    MAX_CENTRALS, SDN_NAME, Sdn, SdnAuto, SdnAutoState, SdnPhase, SdnSpec, central_address,
+};
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use uuid::Uuid;
 
@@ -387,4 +390,35 @@ pub(crate) async fn install_chassis(
         )
     });
     Ok((tasks, warning))
+}
+
+/// 자동 관리를 켠 채 첫 중앙을 세우는 중인 새 `Sdn`(계획 92 §4.2·§8): 첫 노드 `node`(없으면 자동 관리자가 고름)와 그 주소.
+/// 자동 관리자가 첫 중앙을 세운다(`sdn-init` — 주소 없이 부르면 `init_address`로 이어 감).
+pub(crate) fn auto_sdn(
+    lockdown: bool,
+    auto: SdnAuto,
+    node: Option<Uuid>,
+    address: Option<IpAddr>,
+) -> Sdn {
+    let mut sdn: Sdn = Resource::new(
+        SDN_NAME,
+        SdnSpec {
+            lockdown,
+            auto: Some(auto),
+        },
+    );
+    sdn.status.init_node = node;
+    sdn.status.init_address = address.map(|a| a.to_canonical());
+    sdn
+}
+
+/// 새 클러스터의 SDN(계획 92 §4.2 — SDN을 켠 `cluster init`의 bootstrap이 부른다): 잠금을 켜고 자동 관리(기본값)를 켠 채
+/// 첫 노드 `node`에서 세우는 중인 `Sdn`과 표지 `created_with_cluster`. 꾸러미는 자동 관리자의 첫 `sdn-init`이 깐다.
+pub async fn install_new_cluster_sdn(cluster: &Cluster, node: Uuid) -> Result<(), ClusterError> {
+    let mut sdn = auto_sdn(true, SdnAuto::default(), Some(node), None);
+    sdn.status.auto = Some(SdnAutoState {
+        created_with_cluster: true,
+        ..SdnAutoState::default()
+    });
+    cluster.create(&sdn).await.map(|_| ())
 }

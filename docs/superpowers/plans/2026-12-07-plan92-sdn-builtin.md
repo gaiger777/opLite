@@ -156,3 +156,43 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   node_hardware 8·network_migrate 16·node_fence 6·vms 40, orbivisor-driver lib 575(새 firewalld 고정물 — 막음·열림·trusted·꺼짐·명령 없음·기본 zone),
   orbivisor-types 1044, orbivisord `--bin` 428(1 무시), orbivisorctl 426. `schema.d.ts`(처리기 설명 한 줄)·웹 `tsc` 통과.
 - **확인하지 못한 것**: 실제 firewalld·실제 OVN 위의 자동 판(92-5 `*-it`), 실제 다중 노드의 리더 바뀜.
+
+### 92-3 (2026-12-07) — 켜기·끄기 API·`cluster init` 기본 켬·CLI
+- **한 것**: 요청 자료형 `SdnAutoRequest{centrals?, replace_after_secs?, no_chassis[], no_central[](이름·id), node?, address?}`(`orbivisor-types/src/sdn.rs`).
+  API(`orbivisor-api/src/sdn.rs`) `PUT /sdn/auto` — 기능 `sdn`·`sdn-builtin`(409 `cluster_upgrading`, 미리 보기도), 값 검사 400 `invalid_sdn_auto`,
+  Sdn이 없으면 `sdn_ops::auto_sdn`(잠금은 `sdn-services`를 모두 알면 켬, `node`는 `central_node`·`central_ip`로 검사해 `init_node`·`init_address`에)을
+  만들고 있으면 `auto`만 통째로(같은 값이면 쓰지 않음), `?dry_run=true`는 같은 모양을 순수 `auto::preview`에 넣어 200 `AutoPreview`(리비전 그대로·감사
+  `dry_run`). `DELETE /sdn/auto`(손 관리로, 이미 꺼졌으면 그대로 200), `DELETE /sdn`(준비 전·중앙 없음·`pending` Task 끝남·끝나지 않은 SDN Task
+  없음만 204, 아니면 409 `sdn_exists`·`sdn_busy`, 없으면 404, `sdn-builtin` 요구). 경로표(`authz_routes.rs`) 셋 모두 루트 `cluster.admin`, 감사 설명
+  `sdn enable; sdn auto on (…)`·`sdn auto off`·`sdn disable`. orbivisord: 소켓 `/v1/init` 본문 `sdn: Option<bool>`(없으면 끔) → `Bootstrap::Init.sdn` →
+  `bootstrap::create_cluster(…, sdn)`이 `Some(true)`면 순수 `sdn_init_blocker(os, distro, underlay, central_packages)`로 보고 되면 `write_new_cluster`가
+  첫 `ClusterSpec`에 OVN CA(`make_ovn_ca` — `ensure_ovn_ca`에서 나눔)를 넣고 마지막에 `install_new_cluster_sdn`(잠금·`auto` 기본값·`init_node` 이 노드·
+  `created_with_cluster`), 응답 `sdn: {on, reason?}`(칸이 없던 요청이면 응답에도 없음). 합류 응답에 SDN 자동 관리면 `sdn_auto: true`. CLI:
+  `cluster init [--no-sdn]`(늘 `sdn`을 보냄, 끝 줄 "SDN (OVN): setting up in the background on n1 …"/"off (까닭) …"), `cluster join` 끝 줄,
+  `cluster status`의 "SDN: off — … `sdn enable --dry-run`"(모든 노드가 `sdn-builtin`이고 SDN 없음 — `/nodes`·`/sdn`을 읽지 못하면 줄 없음),
+  `sdn enable [--centrals N] [--node N [--address IP]] [--replace-after DUR] [--dry-run]`, `sdn disable`, `sdn auto on [--dry-run]|off|set --centrals N
+  --replace-after DUR --no-chassis/--allow-chassis/--no-central/--allow-central N…`(GET → 고쳐 PUT, 이름은 id로), `sdn status` AUTO 절(뜻·빠진 노드
+  이름·대기 까닭·마지막 일·NODE·ROLE·ATTEMPTS·NEXT·ERROR, `--json` 그대로), 도움말 "저절로 깔지 않는다"·"apt로" 고침. `schema.d.ts`, `data-format.txt`
+  같은 번호 1.
+- **설계와 다른 점**: ① `cluster join`의 끝 줄은 CLI의 `GET /sdn`이 아니라 합류한 데몬의 응답 `sdn_auto`(그 노드 로컬 Raft의 `Sdn.spec.auto`) — `cluster
+  join`은 로그인 없는 소켓 명령이라 API를 부를 수 없다. ② OVN CA는 같은 쓰기 묶음이 아니라 첫 `ClusterSpec` 만들기에 넣고, `Sdn`은 오버커밋 기본값 뒤
+  따로 만든다(`create_cluster`가 원래 차례대로 쓰는 몸 — 같은 init 안). ③ 막는 까닭의 OS는 `std::env::consts::OS`, underlay는 등록과 같은
+  `config.underlay()`, 꾸러미 목록은 첫 노드가 중앙이므로 `central_packages`만(위트니스는 그 전에 거절). ④ 응답 꼴: `PUT /sdn/auto`·`DELETE /sdn/auto`는
+  200 `SdnView`, `DELETE /sdn`은 204(없으면 404). SDN이 있는데 `node`·`address`를 주거나 `node` 없이 `address`면 400. `DELETE /sdn/auto`는 기능을 요구하지
+  않음(`auto`를 지운 바이트는 옛 판도 읽음). ⑤ `sdn auto on`은 이미 켰으면 바꾸지 않고(미리 보기는 지금 값으로), SDN이 없으면 `sdn enable`을 권하는
+  오류. NEXT 칸은 도는 Task면 `running`, 멈췄으면 `stopped`. ⑥ 기존 시험·스크립트가 바뀌지 않게 `cluster init` 호출에 `--no-sdn`을 붙임:
+  `orbivisord/tests/common/mod.rs`·`tests/sdn_multinode.rs`(92-5가 기본 켬 판을 따로 더함), `k8s/test/e2e/kvm-host.sh`, ISO 시험 첫 부팅 유닛
+  `packaging/iso/preseed/orbivisor-ci-init.service`(계획 파일 목록 밖). `orbivisorctl/src/alerts.rs`의 `parse_secs`를 `pub(crate)`로(`--replace-after`).
+  ⑦ `fake_api.rs`는 고칠 것이 없었다(있는 `fake_api`로 시험). ⑧ `data-format.txt` 지문이 바뀐 것은 OpenAPI 스키마 전체를 보는 지문에 요청 자료형이
+  더해졌기 때문(저장 자료형 바뀜 없음).
+- **시험**: fmt·clippy(`--workspace --all-targets -D warnings`) 통과. `tests/sdn_auto.rs` 11(새 3 — `enable_api_previews_creates_and_changes`: 미리 보기
+  쓰기 0·검사 400 다섯·operator 403·만들기(잠금·첫 노드·주소·이름 → id)·SDN 있으면 `node` 400·통째로 바꾸기·같은 값 쓰기 0·viewer 보기·삭제 403·섞인 판
+  409(미리 보기도)·`DELETE /sdn/auto` 두 번; `disable_only_before_ready`: 없음 404·도는 첫 세우기 409 `sdn_busy`·실패로 끝나면 204·관리자 일 0·준비된
+  SDN 409 `sdn_exists`; `new_cluster_sdn_is_set_up_by_the_keeper`). orbivisor-api lib 855(3 무시), 통합 sdn 17·sdn_tasks 19·sdn_routing 9·
+  sdn_services 7·cluster 20·alerts 46·openapi 1·permissions 21·tasks 8·declarative 13·declarative_kinds_a 4·declarative_kinds_b 3·overcommit 18.
+  orbivisor-types 1044, orbivisor-cluster lib 170(+통합 모두 통과), orbivisord `--bin` 432(1 무시 — 새 `sdn_init_blockers`·`new_cluster_with_and_without_sdn`·
+  `init_without_the_sdn_field_keeps_sdn_off`·`control::init_body_sdn_is_optional`, data_format 포함), `--features qemu-it` 시험 컴파일, orbivisorctl 429
+  (lib 425 — 새 `enable_disable_and_auto_requests`·`status_auto_section`·`cluster_init_and_status_sdn_lines`). 웹 `pnpm gen:api`, `tsc --noEmit` 통과,
+  vitest(`src/sdn`·`src/alerts`·`src/api`·`src/tasks/failures`·`src/rules`) 22 파일 173 통과.
+- **확인하지 못한 것**: 실제 Linux에서 `cluster init`(기본 켬) → 첫 `sdn-init`까지(92-5 `sdn-it`), 실제 합류의 `sdn_auto` 줄(합류 직후 로컬 저장소가
+  `Sdn`을 이미 적용했다고 봄), 새 CLI와 옛 orbivisord(소켓 본문 `deny_unknown_fields`라 `sdn` 칸을 거절 — 같은 꾸러미로 함께 올리므로 받아들임).

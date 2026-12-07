@@ -458,7 +458,7 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
     if info.spec.ovn_ca.is_some() {
         return false;
     }
-    let ca = match ClusterCa::generate_ovn(&info.name) {
+    let ca = match make_ovn_ca(&info.name) {
         Ok(ca) => ca,
         Err(e) => {
             tracing::warn!(error = %e, "cannot make the OVN CA");
@@ -466,10 +466,7 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
         }
     };
     let mut spec = info.spec.clone();
-    spec.ovn_ca = Some(orbivisor_types::cluster::OvnCa {
-        cert_pem: ca.cert_pem,
-        key_pem: ca.key_pem,
-    });
+    spec.ovn_ca = Some(ca);
     match cluster
         .update_spec(info.id, Some(info.revision), info.labels.clone(), &spec)
         .await
@@ -483,6 +480,15 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
             false
         }
     }
+}
+
+/// 클러스터 `name`의 새 OVN CA([`ensure_ovn_ca`]와 SDN을 켠 `cluster init`이 같은 몸을 쓴다 — 계획 92 §4.2)
+pub fn make_ovn_ca(name: &str) -> Result<orbivisor_types::cluster::OvnCa, String> {
+    let ca = ClusterCa::generate_ovn(name).map_err(|e| e.to_string())?;
+    Ok(orbivisor_types::cluster::OvnCa {
+        cert_pem: ca.cert_pem,
+        key_pem: ca.key_pem,
+    })
 }
 
 /// `{etc}`에 계획 79 전 판이 둔 노드 신원 키 사본이 있으면 지운다(SDN을 뗀 노드처럼 [`ensure_ovn_tls`]를 부르지 않는 노드도

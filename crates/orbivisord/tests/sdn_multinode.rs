@@ -274,7 +274,9 @@ impl Node {
     async fn init(&mut self, cluster: &str) {
         let socket = self.path("opld.sock").display().to_string();
         let out = self
-            .ctl_ok(&["cluster", "init", "--name", cluster, "--socket", &socket])
+            .ctl_ok(&[
+                "cluster", "init", "--name", cluster, "--no-sdn", "--socket", &socket,
+            ])
             .await;
         let field = |prefix: &str| {
             out.lines()

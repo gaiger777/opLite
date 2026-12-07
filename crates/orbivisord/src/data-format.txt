@@ -180,3 +180,6 @@
 # 쓰고(옛 판은 SdnSpec의 모르는 칸을 거절하므로 섞인 판에서 쓰지 않음), 없으면 옛 바이트 그대로 → 같은 번호. auto를 켠 뒤 앞 판으로
 # 되돌리기는 지원하지 않는다(계획 62 folders와 같은 규칙).
 1 eaaa9af5591955d8a37dbd31640e93c35dafe183d147ff2dced0b6647dfcca0f
+# 계획 92-3: API 요청 자료형 SdnAutoRequest(PUT /sdn/auto)만 더함 — 저장 자료형은 그대로(SDN을 켠 cluster init이 쓰는 Sdn·
+# ClusterSpec.ovn_ca는 92-1·79의 칸, 소켓 /v1/init 본문의 sdn은 저장하지 않음) → 같은 번호
+1 77bbc27f309902b91c3442f33001e910387bbeb807284db3f06f91d95b2d9ad0

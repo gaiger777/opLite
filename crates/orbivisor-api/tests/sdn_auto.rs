@@ -716,3 +716,184 @@ async fn nothing_without_auto_and_waits_for_upgrades() {
         Some("waiting for every node to be upgraded (feature sdn-builtin)")
     );
 }
+
+/// 계획 92-3: `PUT /sdn/auto` — 미리 보기(쓰지 않음)·검사 400·만들기(잠금 켬·첫 노드·뺄 노드)·통째로 바꾸기·같은 값은 쓰지
+/// 않음·SDN이 있으면 `node` 400·operator 403·viewer 보기·섞인 판 409, `DELETE /sdn/auto`
+#[tokio::test]
+async fn enable_api_previews_creates_and_changes() {
+    let mut rig = Rig::start().await;
+    let me = rig.env.node;
+    let n2 = rig.add_node("n2", 2).await;
+    let admin = rig.env.admin().await;
+
+    // 미리 보기: 이 노드(투표 멤버)에 첫 중앙, n2에 chassis — 아무것도 쓰지 않는다.
+    let before = rig.env.cluster.revision();
+    let (status, preview) = admin.put("/sdn/auto?dry_run=true", json!({}), None).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["init_node"], json!(me), "{preview}");
+    assert_eq!(preview["chassis_to_install"], json!([n2]), "{preview}");
+    assert_eq!(preview["centrals_to_add"], json!([]), "{preview}");
+    assert_eq!(rig.env.cluster.revision(), before);
+    let (_, view) = admin.get("/sdn").await;
+    assert!(view["phase"].is_null(), "{view}");
+
+    // 검사
+    for (body, code) in [
+        (json!({ "centrals": 2 }), "invalid_sdn_auto"),
+        (json!({ "replace_after_secs": 10 }), "invalid_sdn_auto"),
+        (json!({ "no_chassis": ["nope"] }), "invalid_request"),
+        (json!({ "address": "10.0.0.2" }), "invalid_request"),
+        (json!({ "node": "nope" }), "invalid_request"),
+    ] {
+        let (status, e) = admin.put("/sdn/auto", body.clone(), None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} {e}");
+        assert_eq!(e["code"], code, "{body} {e}");
+    }
+    assert_eq!(rig.env.cluster.revision(), before);
+
+    // operator는 켜지 못한다.
+    let operator = rig.env.user("op", "operator").await;
+    let (status, _) = operator.put("/sdn/auto", json!({}), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 만들기: 첫 노드 n2, n2는 자동 chassis에서 뺀다(이름으로 줘도 id로 적힘).
+    let (status, view) = admin
+        .put(
+            "/sdn/auto",
+            json!({ "node": "n2", "address": "10.0.0.2", "no_chassis": ["n2"] }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["phase"], "bootstrapping", "{view}");
+    assert_eq!(view["auto"]["spec"]["centrals"], 3, "{view}");
+    assert_eq!(view["auto"]["spec"]["no_chassis"], json!([n2]), "{view}");
+    let sdn = rig.sdn();
+    assert!(sdn.spec.lockdown);
+    assert_eq!(sdn.status.init_node, Some(n2));
+    assert_eq!(sdn.status.init_address, Some("10.0.0.2".parse().unwrap()));
+    assert!(sdn.status.auto.is_none());
+    assert!(rig.tasks().is_empty(), "the keeper makes the tasks");
+
+    // SDN이 있으면 첫 노드·주소는 400, 값은 통째로 바꾼다(빠진 칸은 기본값).
+    let (status, e) = admin.put("/sdn/auto", json!({ "node": "n2" }), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
+    let (status, view) = admin.put("/sdn/auto", json!({ "centrals": 5 }), None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        rig.sdn().spec.auto,
+        Some(SdnAuto {
+            centrals: 5,
+            ..SdnAuto::default()
+        })
+    );
+    // 같은 값은 쓰지 않는다.
+    let before = rig.env.cluster.revision();
+    let (status, _) = admin.put("/sdn/auto", json!({ "centrals": 5 }), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rig.env.cluster.revision(), before);
+
+    // viewer는 본다.
+    let viewer = rig.env.user("viewer", "viewer").await;
+    let (status, view) = viewer.get("/sdn").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["auto"]["spec"]["centrals"], 5, "{view}");
+    let (status, _) = viewer.delete("/sdn/auto").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 섞인 판: 409 `cluster_upgrading`(미리 보기도)
+    rig.node_status(n2, |s| s.features.retain(|f| f != SDN_BUILTIN))
+        .await;
+    for path in ["/sdn/auto", "/sdn/auto?dry_run=true"] {
+        let (status, e) = admin.put(path, json!({}), None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{e}");
+        assert_eq!(e["code"], "cluster_upgrading", "{e}");
+    }
+
+    // 자동 관리 끄기: SDN은 그대로, 다시 해도 같음
+    for _ in 0..2 {
+        let (status, view) = admin.delete("/sdn/auto").await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        assert!(view["auto"].is_null(), "{view}");
+        assert_eq!(view["phase"], "bootstrapping", "{view}");
+    }
+    assert_eq!(rig.sdn().spec.auto, None);
+    assert!(rig.sdn().spec.lockdown);
+    assert!(!rig.tick(NOW).await);
+}
+
+/// 계획 92-3: `DELETE /sdn`은 준비 전에만 — 도는 첫 세우기가 있으면 409 `sdn_busy`, 끝나면 지움(204), 없으면 404, 준비된
+/// SDN은 409 `sdn_exists`
+#[tokio::test]
+async fn disable_only_before_ready() {
+    let mut rig = Rig::start().await;
+    let me = rig.env.node;
+    let admin = rig.env.admin().await;
+    let (status, _) = admin.delete("/sdn").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, view) = admin.put("/sdn/auto", json!({}), None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(rig.tick(NOW).await);
+    let tasks = rig.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].spec.node, me);
+    let (status, e) = admin.delete("/sdn").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["code"], "sdn_busy", "{e}");
+    rig.finish(&tasks[0], Some(code::PACKAGE_INSTALL_FAILED))
+        .await;
+    let (status, body) = admin.delete("/sdn").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        rig.env
+            .cluster
+            .get_by_name::<SdnSpec>(SDN_NAME)
+            .unwrap()
+            .is_none()
+    );
+    let (_, view) = admin.get("/sdn").await;
+    assert!(view["phase"].is_null(), "{view}");
+    assert!(!rig.tick(NOW + 600).await);
+
+    // 준비된 SDN은 끌 수 없다(자동 관리만 끔).
+    rig.report(me, true).await;
+    rig.create_sdn(SdnAuto::default(), ready_status(&[(me, "127.0.0.1")]))
+        .await;
+    let (status, e) = admin.delete("/sdn").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["code"], "sdn_exists", "{e}");
+    assert!(
+        e["message"].as_str().unwrap().contains("sdn auto off"),
+        "{e}"
+    );
+}
+
+/// 계획 92-3: SDN을 켠 `cluster init`의 SDN(`install_new_cluster_sdn`) — 잠금·자동 관리(기본값)·표지·첫 노드, 관리자가 그
+/// 노드에 첫 중앙을 세운다.
+#[tokio::test]
+async fn new_cluster_sdn_is_set_up_by_the_keeper() {
+    let mut rig = Rig::start().await;
+    let me = rig.env.node;
+    rig.add_node("n2", 2).await;
+    orbivisor_api::install_new_cluster_sdn(&rig.env.cluster, me)
+        .await
+        .unwrap();
+    let sdn = rig.sdn();
+    assert!(sdn.spec.lockdown);
+    assert_eq!(sdn.spec.auto, Some(SdnAuto::default()));
+    assert_eq!(sdn.status.phase, SdnPhase::Bootstrapping);
+    assert_eq!(sdn.status.init_node, Some(me));
+    assert!(sdn.status.auto.as_ref().unwrap().created_with_cluster);
+    let admin = rig.env.admin().await;
+    let (_, view) = admin.get("/sdn").await;
+    assert_eq!(view["auto"]["created_with_cluster"], true, "{view}");
+    assert!(rig.tick(NOW).await);
+    let tasks = rig.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].spec.node, me);
+    assert!(matches!(
+        tasks[0].spec.op,
+        TaskOp::SdnInit { address: None }
+    ));
+}

@@ -251,7 +251,9 @@ impl Daemon {
     pub async fn init(&mut self, cluster: &str) -> String {
         let socket = self.socket();
         let out = self
-            .ctl(&["cluster", "init", "--name", cluster, "--socket", &socket])
+            .ctl(&[
+                "cluster", "init", "--name", cluster, "--no-sdn", "--socket", &socket,
+            ])
             .await
             .unwrap();
         let field = |prefix: &str| {

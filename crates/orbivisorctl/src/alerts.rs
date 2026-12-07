@@ -19,7 +19,7 @@ use crate::output::{cell, json as print_json, table};
 // ---- 공통 ----
 
 /// 기간 인자(`--for`·`--repeat`): 초(단위 없음)나 `30s`·`5m`·`4h`·`1d`
-fn parse_secs(s: &str) -> Result<u32, String> {
+pub(crate) fn parse_secs(s: &str) -> Result<u32, String> {
     let ms = match s.parse::<i64>() {
         Ok(secs) => secs.checked_mul(1000),
         Err(_) => duration_ms(s),
