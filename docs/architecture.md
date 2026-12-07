@@ -528,6 +528,7 @@ sequenceDiagram
 | `TelemetryReporter` | 텔레메트리 보고 | 틱 60초, 24시간마다 | `telemetry.rs:221-229,292` |
 | `RemotePoller` | 원격 클러스터 상태 모으기 | 30초 | `remotes.rs:558-559,608` |
 | `OvnSync` | Raft의 SDN 네트워크·서브넷·VM NIC·라우터·유동 IP·보안 그룹·부하 분산기·QoS·옮기기 다리를 OVN NB에 맞추기(다른 것만, 펜싱 토큰), 지운 노드의 SB chassis 지우기(모든 노드가 `sdn-services`면 중앙 에이전트가 대신), 10초마다 게이트웨이 주인·LB 멤버 건강 관찰(SDN 경보 입력), `SdnStatus.sync`(§11.4~§11.6). `Sdn`이 `ready`가 아니면 쉼 | 바뀌면 0.5초 모아, 60초마다, 리더 확인 1초 | `ovn_sync/mod.rs:44-48,82-83,136,486` |
+| `SdnAutoKeeper` | SDN 자동 관리(계획 92, §11.4): 끝난 Task 기록 → 순수 `auto::plan` → `sdn_ops`로 `sdn-init`·`sdn-chassis-install`(동시 4)·`sdn-central-add`·`sdn-central-remove` Task 만들기, `SdnStatus.auto`의 `waiting`·`last_action`, 준비된 SDN에 SDN 경보 여덟 한 번. `SdnSpec.auto`가 없거나 모든 노드가 `sdn-builtin`이 아니면 쉼 | 바뀌면 2초 모아, 30초마다 | `sdn_auto.rs:51,133` |
 | `DriftChecker` | 적용 묶음마다 선언(`declared`)과 실제를 계획과 같은 비교 함수(`declarative::plan::compare`)로 견줘 `ApplySet.status.drift`(modified·missing·unmanaged, 칸마다 처음 바꾼 이력 줄 `by`)를 쓰기(결과가 바뀔 때만). 경보 `apply_set_drift`의 입력(계획 73) | 10초(그사이 revision이 바뀌었으면), 아니어도 300초 | `drift.rs:45-46` |
 | `AcmeRenewer` | 인증서마다 할 일(받은 것 없음·이름·키 바뀜·`renew_at` 지남, 물러서는 중 제외)을 순수 함수 `due`·`plan`으로 정해 Task `acme-order` 만들기(노드마다는 그 노드, 공유는 리더 또는 id가 가장 작은 온라인 노드, 클러스터 동시 2), 하루 한 번 ARI 창 다시 묻기, 지난 HTTP-01 답 치우기. 진행은 인증서 status(Raft)에 있어 새 리더가 잇는다(계획 73) | 60초 | `acme/renewer.rs:36` |
 | `VmwareScheduler` | VMware 이전 계획(`running`)의 항목마다 `vmware-sync`(전체·델타)·`vmware-cutover`(예약 전환 `cutover.at`, 항목에 요청 시각을 먼저 적어 한 번만)·`vmware-cleanup`(취소) Task 만들기. 계획의 동시 수·같은 ESXi 호스트·같은 노드 한도(모든 계획의 Task를 셈), 델타·전환이 새 전체 복사보다 먼저. 모든 항목이 끝난 계획을 `finished`로. 진행은 항목(Raft)에 있어 새 리더가 다음 틱에 잇는다(계획 72). 기능 `vmware-migrate`가 모든 노드에 있을 때만 | 15초 | `vmware_scheduler.rs:40-51,383` |
@@ -1373,7 +1374,8 @@ nftables 규칙 글은 바이트 그대로다(`the_ruleset_text_is_unchanged`). 
 
 설계는 `docs/superpowers/specs/2026-11-20-sdn-ovn-design.md`, 쓰는 법은 [네트워크 가이드](guide/network.md#sdn-ovn)다. OVN을
 뒷단으로 쓰고 Orbivisor가 Neutron ML2/OVN의 자리(NB에 원하는 상태를 쓰는 관리 시스템)를 맡는다. 단순 네트워크(§11.1~11.3)는
-그대로이고, 관리자가 `sdn init`을 하기 전에는 아무 루프도 일하지 않는다.
+그대로이고, SDN을 켜기 전에는(`Sdn` 리소스가 없으면) 아무 루프도 일하지 않는다. 계획 92부터 `cluster init`이 기본으로 `Sdn`을 만들고
+리더 `SdnAutoKeeper`가 세운다(아래 "자동 관리").
 
 ```mermaid
 graph LR
@@ -1428,6 +1430,20 @@ graph LR
   기다려 안 되면 받기를 거절한다(`crates/orbivisor-driver/src/qemu.rs:576`). 스케줄러 `has_sdn`은 chassis가 `ready`인 노드만
   (`crates/orbivisor-api/src/scheduler.rs:245`).
 - **TLS.** NB·SB·Raft 포트는 모두 클러스터 CA mTLS(`/etc/orbivisor/ovn/`의 노드 인증서 사본)이고 평문 리스너가 없다(§13).
+- **자동 관리(계획 92).** 설계 `docs/superpowers/specs/2026-12-07-sdn-builtin-design.md`. 뜻은 `SdnSpec.auto`(`SdnAuto{centrals 1·3·5,
+  replace_after_secs, no_chassis, no_central}` — 없으면 직렬화하지 않아 옛 바이트 그대로), 기록은 `SdnStatus.auto`(`SdnAutoState{created_with_cluster,
+  nodes: 노드마다 AutoNodeState{role, task, attempts, last_error, last_code, next_at, blocked, blocked_on}, waiting, last_action,
+  sdn_rules_installed}`, `crates/orbivisor-types/src/sdn/auto.rs`). 판단은 순수 함수 `auto::plan(&AutoInputs) -> AutoPlan`(`auto.rs:610` — 첫 중앙,
+  chassis 동시 4, 물러서기 `BACKOFF`·`BACKOFF_TAIL`, 영구 코드 멈춤, 후보 `central_candidates`·홀수 목표 `target_centrals`, 꺼진 중앙 더한 뒤 빼기,
+  stray 치우기)이고 미리 보기 `auto::preview`는 같은 판단을 "모두 성공"으로 끝까지 돌린다. 리더 루프 `SdnAutoKeeper`
+  (`crates/orbivisor-api/src/sdn_auto.rs:51`, `orbivisord/src/member.rs`에서 띄움)가 Raft watch(2초 모음)와 30초 틱마다 끝난 Task 기록(`record_outcome` —
+  Task 끝 `tasks::sdn::finished`와 함께 불러도 한 번만) → `plan` → `sdn_ops::{init, add_central, remove_central, install_chassis}`(API 처리기와
+  같은 몸 — 같은 검사·`pending`) → `waiting`·`last_action`을 바뀔 때만 쓴다. 꺼진 중앙의 "꺼진 지 얼마"는 메모리 표라 리더가 바뀌면 다시 센다.
+  Task 실패는 `OvnError::failure_code()`로 코드(`sdn_unsupported_host`·`sdn_foreign_ovn`·`sdn_release_mismatch`·`sdn_no_ovn_packages` — 영구,
+  `package_install_failed` — 일시)가 되고, 드라이버 `check` 단계가 firewalld를 읽어 경고 줄만 남긴다(바꾸지 않음). 켜는 길은 `cluster init`
+  (소켓 `/v1/init`의 `sdn: true` → `bootstrap::create_cluster`가 순수 `sdn_init_blocker`로 보고 첫 `ClusterSpec`에 OVN CA, 이어 `Sdn{lockdown, auto}`)과
+  `PUT /sdn/auto`(`?dry_run=true` 미리 보기), 끄는 길은 `DELETE /sdn/auto`(손 관리로)·`DELETE /sdn`(준비 전만)이다. 모두 기능 `sdn-builtin` 뒤(§14),
+  경보 조건 `sdn_auto_failed`(§12.5)와 기본 안전 규칙 `default-sdn-auto-failed`.
 - **없는 것.** 부하 분산·QoS·단순 → SDN 옮기기·SB RBAC·OVN 알림은 계획 67이다(라우팅·보안 그룹은 §11.5). EVPN/BGP/FRR은
   없다. VXLAN의 정적 head-end 복제는 노드 수에 비례해 BUM 트래픽이 늘므로 노드가 아주 많으면 SDN 네트워크가 낫다.
 
@@ -1715,7 +1731,8 @@ graph LR
 
 - **규칙 종류**: `node_metric`, `vm_metric`, `pool_usage`, `node_offline`, `vm_failed`, `task_failed`, `ha_recovery`,
   `backup_job_failed`(`crates/orbivisor-types/src/alert.rs`), 계획 67의 SDN 여덟(`sdn_quorum_lost`·`sdn_central_down`·`sdn_chassis_down`·
-  `sdn_gateway_unavailable`·`sdn_gateway_failover`·`sdn_sync_failed`·`sdn_physnet_not_ready`·`sdn_lb_member_down` — §11.6), 계획 75의 링크
+  `sdn_gateway_unavailable`·`sdn_gateway_failover`·`sdn_sync_failed`·`sdn_physnet_not_ready`·`sdn_lb_member_down` — §11.6)와 계획 92의
+  `sdn_auto_failed`(§11.4), 계획 75의 링크
   둘(`node_link_down{ports?, role}`·`bond_degraded` — §12.7).
 - **누가 평가하나.** 모든 비위트니스 노드에서 5초 틱 + watch로 돈다. 노드 규칙(지표, VM 실패, Task 실패, HA 복구, 로컬
   풀)은 사건이 난 노드가, 공유 풀은 온라인 노드 가운데 id가 가장 작은 노드가, `node_offline`·`backup_job_failed`와 SDN·링크 조건은
@@ -1889,7 +1906,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`, …, `sdn-builtin`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.

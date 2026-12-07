@@ -818,6 +818,11 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   maintenance first"). 아직 그 노드에서 돌거나 멈추는 중인 VM은
   옮기지 않는다. VM 만들기·편집에서 유지보수 노드를 새로 고르면 **409** `node_unavailable`("… is in maintenance and
   cannot take VMs; end maintenance first")이고, 이미 그 노드에 있는 VM의 다른 편집은 막지 않는다.
+- **SDN 자동 관리와 노드 더하기·빼기(계획 92).** SDN 자동 관리면 합류한 Linux 노드는 손 명령 없이 OVN chassis가 되고(`cluster join` 끝 줄),
+  중앙이 목표 수(기본 3)보다 적으면 그 노드가 중앙 후보가 된다. 유지보수 노드는 첫 세우기·중앙 후보에서 빠지고, 꺼진 중앙이라도 유지보수면
+  바꾸지 않는다 — 30분(`replace_after_secs`) 넘게 꺼진 중앙만 새 중앙을 먼저 더한 뒤 내쫓는다. OVN 중앙인 노드를 지우거나 `cluster leave`하려면
+  먼저 중앙에서 뺀다(409 `sdn_central_on_node` — 웹은 "중앙 역할 넘기고 지우기"). 손으로 뺀 중앙은 다시 넣지 않는다. 자세한 것은
+  [SDN 자동 관리](network.md#자동-관리-계획-92).
 - **한계.** 로컬 디스크 VM은 같은 이름의 풀로만 옮기고 스냅샷이 있으면 옮기지 못한다. 디스크 복사는 오래 걸릴 수 있다.
   한 번에 하나씩 옮기고, 진행률은 각 `vm-migrate` 작업으로 본다. 유지보수가 끝나도 VM을 원래 노드로 되돌리지 않는다. 옮기지
   못한 VM을 끄는 선택과 롤링 업그레이드 자동화(노드를 차례로 비우고 올리고 재부팅)는 없다. 볼륨 만들기·백업 같은
@@ -1446,6 +1451,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_sync_failed` | OvnSync 오류, 300초 넘게 동기화 없음, 또는 OVN 잠금 표가 맞지 않는 노드 | **리더** | SDN |
 | `--condition sdn_physnet_not_ready` | 설정한 physnet(옮기기 다리 포함)이 준비 안 됨 | **리더** | 노드 |
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
+| `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `node_link_down`(웹·API) | 노드의 랜 포트 링크가 끊김(계획 75, [링크 경보](#링크-경보)) | **리더** | 노드의 포트 |
 | `bond_degraded`(웹·API) | 본딩이 저하(구성 포트 일부가 끊기거나 사라져 이중화를 잃음 — 통째로 끊기면 `node_link_down`이 새로 내고 이 경보는 그대로) | **리더** | 노드의 본딩 |
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
@@ -1460,8 +1466,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
   (알림 대상 이름 0~16개 — 없으면 **화면에만 울리는 규칙**, 아래), `--repeat`(계속 firing이면 이 간격으로 다시, 기본 `4h`, `0`이면 다시 보내지 않음,
   `1m`~`7d`), `--send-resolved true|false`(기본 true), `--node`·`--vm`(이 노드·VM만, 이름 256개까지, 비면 모두), `--disabled`.
   `--vm`은 VM 조건(`vm-metric`·`vm-failed`·`ha-recovery`)에만, `--node`는 `backup-job-failed`에 쓰지 못한다. 이벤트 조건은
-  `--for 0`만 받고 해제 알림이 없다. SDN 조건의 `--node`는 대상이 노드인 셋(`sdn_central_down`·`sdn_chassis_down`·
-  `sdn_physnet_not_ready`)에만 쓴다. API 본문은 `POST /alert-rules {"name","spec":{"condition":{"kind":"node_metric","metric":"cpu","op":"gt","value":90},"for_secs":300,"severity":"critical","targets":["ops-mail"]}}`다.
+  `--for 0`만 받고 해제 알림이 없다. SDN 조건의 `--node`는 대상이 노드인 넷(`sdn_central_down`·`sdn_chassis_down`·
+  `sdn_physnet_not_ready`·`sdn_auto_failed`)에만 쓴다. API 본문은 `POST /alert-rules {"name","spec":{"condition":{"kind":"node_metric","metric":"cpu","op":"gt","value":90},"for_secs":300,"severity":"critical","targets":["ops-mail"]}}`다.
 - **대상 없는 규칙.** `--target`을 하나도 주지 않은 규칙은 평가하고 `alert list`·웹 경보 화면에 울리지만 아무 데도 보내지 않는다(웹 규칙
   목록에 "화면에만"). 대상 없는 규칙과 `node_joined`는 모든 노드가 기능 `alert-safety`를 알아야 만든다(아니면 **409**
   `cluster_upgrading`). 용량 조건 둘(`ha_capacity_insufficient`·`capacity_runway`)은 모든 노드가 기능 `capacity-forecast`를 알아야 한다
@@ -1562,9 +1568,9 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 19개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82).
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 21개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·92).
 클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
-`capacity-forecast`를, 하드웨어 규칙 넷(아래 끝 넷)은 `hardware-health`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
 새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
@@ -1588,6 +1594,8 @@ Severity: warning
 | `default-hw-disk-failing` | `hw_disk_failing`(`level: warning`) | warning | 0 |
 | `default-hw-memory-errors` | `hw_memory_errors`(정정 불가만 — `corrected_per_hour: 0`) | critical | 0 |
 | `default-hw-raid-degraded` | `hw_raid_degraded` | warning | 60초 |
+| `default-overcommit-exceeded` | `overcommit_exceeded`(`any` — 한도가 없으면 울리지 않음) | warning | 300초 |
+| `default-sdn-auto-failed` | `sdn_auto_failed`(SDN 자동 관리 실패 — 자동 관리가 없으면 대상이 없어 울리지 않음) | warning | 0 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의
@@ -1663,7 +1671,8 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
 - **SDN 경보 묶음.** `alert rule add-sdn-defaults --target T`(API `POST /api/v1/alert-rules/sdn-defaults {"targets": [...]}` → `{created,
   existing}`, 웹 SDN 보기의 "SDN 경보 켜기")가 `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초,
   `sdn-gateway-unavailable` critical 30초, `sdn-gateway-failover` info, `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초,
-  `sdn-lb-member-down` warning 30초를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. 모든 노드가 기능 `sdn-services`를
+  `sdn-lb-member-down` warning 30초를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
+  리더가 같은 여덟을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
 
 ### 링크 경보

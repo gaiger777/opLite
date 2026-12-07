@@ -165,6 +165,24 @@
 | 놓친 기록 | Sampled | 상한에 걸려 기록하지 못한 연결이 섞인 칸(≈) |
 | 접힌 상대 | Folded | 상대가 많아 /24·/64로 접은 칸(/) |
 
+## SDN 자동 관리
+
+계획 92. SDN 켜기 작성기·SDN 상태의 자동 관리 구획·처음 설정 도우미 SDN 줄의 낱말([SDN 자동 관리](network.md#자동-관리-계획-92)).
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| SDN 켜기 | Turn on SDN | SDN이 없는 클러스터에 SDN을 켬(`sdn enable`, `PUT /sdn/auto`). 새 클러스터는 `cluster init`이 켬 |
+| 자동 관리 | Automatic management | 리더가 첫 중앙·chassis·중앙 늘리기·꺼진 중앙 바꾸기를 손 명령 없이 함(`SdnSpec.auto`). 반대는 직접 고르기(손 관리) |
+| Orbivisor가 관리 / 직접 고르기 | Orbivisor manages it / Choose manually | SDN 켜기 작성기의 관리 방식 두 카드 |
+| 중앙 노드 목표 | Target central nodes | 자동 관리가 맞추는 중앙 수(1·3·5, 기본 3). 홀수로만 늘리고 줄이지 않음 |
+| 연결 프로그램(chassis) | Connector (chassis) | VM을 SDN에 잇는 노드의 ovn-controller·OVS. 화면 문구는 "연결 프로그램", 표·CLI는 chassis |
+| 빠질 노드 | Nodes left out | 자동으로 chassis를 깔지 않거나(`no_chassis`) 중앙에 넣지 않을(`no_central`) 노드. 손으로는 할 수 있음 |
+| 물러서기 | Back-off | 실패한 자동 일을 다시 하기까지 늘어나는 간격(2분·10분·30분·1시간, 그 뒤 6시간마다) |
+| 멈춤 | Stopped (blocked) | 영구 오류로 자동 일을 다시 하지 않는 상태. 노드가 바뀌거나 "지금 다시"까지 |
+| 지금 다시 | Retry now | 물러서기·멈춤을 지우고 그 노드의 일을 곧바로 다시(손 명령과 같음) |
+| 기다리는 까닭 | Waiting | 자동 관리자가 지금 하지 못하는 까닭(정족수 없음·후보 없음·꺼진 첫 노드 등 — 서버 글 그대로) |
+| 꺼진 중앙 바꾸기 | Replace an offline central node | `replace_after_secs`(기본 30분) 넘게 꺼진 중앙을 새 중앙을 더한 뒤 내쫓음 |
+
 ## AI 도우미
 
 계획 84. 도우미 서랍·계획 카드·설정 › AI 도우미의 낱말.

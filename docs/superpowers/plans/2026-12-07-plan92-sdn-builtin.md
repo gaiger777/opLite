@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획 작성(2026-12-07, 가지 feat/plan92-sdn) — 구현 전. 주인 물음 14개는 권고안으로 진행(설계 §17) -->
+<!-- 상태: 92-1~92-5 구현·92-6 문서 끝(2026-12-07, 가지 feat/plan92-sdn) — 탐침 결과·실험실(12/14 뒤)·main 합치기 남음. 주인 물음 14개는 권고안으로 진행(설계 §17) -->
 # Orbivisor 계획 92: SDN 내장화(A안) — `cluster init` 기본 켬·들어오는 노드 chassis 자동 설치·중앙 자동 배치 구현 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
@@ -271,3 +271,46 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   `case: [auto]`로 줄인다.
 - **확인하지 못한 것**: 실제 실행(Linux root·OVN·docker가 있는 깨끗한 러너 — 이 Mac·svc01은 컴파일만), 탐침 결과(PROBE 숫자)는 탐침 뒤 여기에.
   실험실 노드(svc01·svc02)에서는 돌리지 않는다(살아 있는 OVN·orbivisord).
+
+### 92-6 (2026-12-07) — 마무리: 문서 끝, 실험실은 12/14 뒤
+- **한 것(문서)**: `docs/guide/network.md` — SDN 머리글(계획 92부터 기본 켬, 켜지 않은 클러스터는 지금처럼 아무것도 깔지 않음), "설정하기"
+  첫머리에 두 길(자동 관리·손으로 세우기), firewalld 줄(켜기 전에 열기, 확인 단계의 경고 줄 문구·`trusted`·서비스로 연 포트), 손 판 예에
+  `cluster init --no-sdn`, 웹 "SDN 켜기"(관리 방식·직접 고르기), "새 노드에는 저절로 깔지 않는다"를 "새 노드"(자동 관리면 저절로, 손 관리면
+  `sdn chassis install`·`sdn auto on`)로, 노드 지우기(409 안내·중앙 넘기고 지우기·`no_central`·지우면 목록 정리). 새 절 **"자동 관리 (계획 92)"** —
+  `cluster init` 기본 켬·끝 줄, 인터넷 필요·`--no-sdn`·켤 수 없는 첫 노드·소켓 칸 없음, 합류 줄, 자동 관리자가 하는 일 표(첫 중앙·경보 여덟 한 번·
+  chassis 동시 4·홀수로 늘리기·꺼진 중앙 더한 뒤 빼기·stray), 실패(물러서기 표·영구 코드 넷·지금 다시·경보 문구·기본 안전 규칙), CLI(`sdn enable
+  [--dry-run]`·`sdn auto on|off|set`·`sdn disable`·`sdn status` AUTO 절·`cluster status` 줄)와 API, 웹, 업그레이드 길(바뀜 없음 → 미리 보기 → 켬,
+  섞인 판 409·쉼, 되돌리기 안 됨), 한계(줄이지 않음·OVN 지우기 없음·firewalld 안 바꿈·B안 후속·`release` 섞임). SDN 경보 표에 `sdn_auto_failed`·
+  자동 설치 묶음·`--node` 넷, 잠금 "새 클러스터는 켜진 채로"에 `sdn enable`·`cluster init`, 버전이 섞인 클러스터에 `sdn-builtin` 문단.
+  `getting-started.md`(Linux 빠른 시작·설치 뒤 `cluster init`의 SDN 줄, "SDN(OVN)은 기본으로 켜진다" 문단 — 인터넷·`--no-sdn`·`sdn disable`·firewalld),
+  `cluster.md`(경보 표 `sdn_auto_failed`·`--node` 넷, 기본 안전 규칙 21개 표 — `default-sdn-auto-failed`와 빠져 있던 `default-overcommit-exceeded`(계획 86)
+  줄, SDN 경보 묶음 자동 한 번, 유지보수 절에 "SDN 자동 관리와 노드 더하기·빼기"), `web-ui.md`(SDN 화면 표: SDN 켜기 빈 상태·관리 방식 작성기·자동으로
+  세우는 중 띠·자동 관리 구획·켜기 카드·chassis 자동 기록·노드 칩·중앙 넘기고 지우기, 처음 설정 도우미 SDN 줄, 합류 대화상자 줄), `glossary.md`(새 절
+  "SDN 자동 관리" 열한 낱말), `development.md`(`sdn-it`·`sdn-multinode-it` 자동 판·CI matrix), `architecture.md`(§11.4 첫머리와 "자동 관리(계획 92)"
+  항목, 리더 작업 표 `SdnAutoKeeper`, §12.5 조건, §14 기능 목록 `sdn-builtin`), `docs/index.md`(진행 줄·설계·계획 링크), `2026-12-04-remaining-work.md`,
+  `data-format.txt` 계획 92 전체 판단 주석(지문 줄은 그대로 — 번호 1). README는 바꾸지 않음(빠른 시작은 macOS — SDN은 까닭과 함께 꺼진 채).
+- **설계와 다른 점**: ① 계획 줄의 `docs/guide/{network,getting-started,cluster,web-ui,glossary}.md` 밖으로 `development.md`(시험 설명)를 고침.
+  ② `cluster.md` 기본 안전 규칙 수는 19 → 21(계획 86의 `default-overcommit-exceeded`가 표에 빠져 있었음 — 코드의 `default_safety_rules`와 맞춤).
+  ③ CLI 참조 문서는 따로 없다(안내서의 명령 예가 그 자리).
+- **시험**: 문서만 — 링크 검사 도구·문서 시험은 저장소에 없어(`tools/`·`scripts/`·`web/` 시험에 `docs/` 검사 없음) 새 앵커
+  `#자동-관리-계획-92`가 가리키는 제목이 있는지와 `data-format.txt`의 주석만 더했는지(마지막 지문 줄 그대로)를 손으로 확인했다. cargo는 돌리지 않음.
+- **남은 것 — 실험실(2026-12-14 뒤, 설계 §14.1)**: `lab` 클러스터(svc01·svc02, Rocky 10 aarch64, 손으로 세운 SDN, OVN 26.03.4)를 그대로 쓴다.
+  `test-vm`·`sus78`·`s78-*`·`lk78`은 건드리지 않는다. 단계마다 시각·출력을 여기에 적는다.
+  - [ ] 0. 가지 빌드를 svc01·svc02에 배포(RPM), 두 노드 `sdn-builtin` 확인(`node get`의 기능), `systemctl status orbivisord`.
+  - [ ] 1. **바뀜 없음**: `orbivisorctl sdn status --json`에 `auto` 없음, OVN 꾸러미·단위·`/etc/orbivisor/ovn` 그대로(배포 전후 `rpm -qa 'ovn*'`·
+        `systemctl list-units 'orbivisor-ovn*'` 비교), 자동 관리자가 만든 Task 0(`task list`에 `sdn-*` 새 것 없음), 감사에 `sdn.auto` 없음.
+  - [ ] 2. **미리 보기 → 켬**: `orbivisorctl sdn auto on --dry-run`(기대: 첫 중앙 없음, 더할 중앙 없음 — 노드 둘이라 중앙 하나 그대로, chassis 할 일 없음)
+        → 웹 SDN 상태의 "자동 관리 켜기" 카드 미리 보기와 같은지 → `sdn auto on` → `sdn status` AUTO 절("auto: on (centrals 3, …)"), 대기 까닭 없음,
+        Task 0, SDN 경보 여덟이 대상 없이 한 번 깔림(이미 있는 같은 이름은 그대로 — `/alert-rules`·`status.auto.sdn_rules_installed`).
+  - [ ] 3. **다시 합류 자동 chassis**: svc02의 VM을 svc01로 옮기거나 끔 → svc02 `cluster leave` → 데이터 디렉터리 비우고 다시 `cluster join`(끝 줄
+        "SDN (OVN): this node becomes an OVN chassis automatically" 확인) → 손 명령 없이 `sdn-chassis-install` Task·chassis `ready`(합류에서 준비까지 시간),
+        노드 목록 칩·`sdn status` 표.
+  - [ ] 4. **저장소 끊김 실패·물러서기·경보**: svc02에서 `dnf config-manager --disable centos-nfv-openvswitch`, OVN 꾸러미 지움(`dnf remove 'ovn26.03*'`),
+        `cluster leave` → 다시 합류 → 첫 실패 코드(`sdn_no_ovn_packages`면 멈춤, `package_install_failed`면 `next_at` +2분) 확인 → 둘째 실패(또는 멈춤)에
+        `alert list`의 `sdn_auto_failed` firing·문구 → 저장소 켬(`--enable`) → 웹 chassis 줄 "지금 다시"(또는 `sdn chassis install svc02`) → `ready`·
+        기록 지움·경보 풀림.
+  - [ ] 5. **firewalld 경고**: svc02 `firewall-cmd --zone=public --remove-port=6081/udp`(영구 아님) → `sdn chassis install svc02`(이미 ready여도 확인 단계가
+        돎) → Task 경고·CLI `warning:` 줄 "firewalld zone \"public\" … does not allow OVN port(s) 6081/udp" → `--add-port=6081/udp`로 되돌림.
+  - [ ] 6. **자동 관리 끔**: `sdn auto off` → `sdn status`에 AUTO 절 없음, `GET /sdn` `auto` 없음, 웹 "자동 관리 켜기" 카드가 다시 보임.
+  - [ ] 치우기: 저장소·firewalld 되돌림 확인, `sdn auto` 상태를 시작 때(끔)로, 실험실 기록 `2026-12-04-remaining-work.md`에 한 줄.
+  - [ ] svc01 일반 시험(`tests-on-deploy-server` 방식), GitHub 탐침 `linux-kvm` 한 번, 92-5 탐침 `ovn`·`sdn-multinode` 결과를 92-5 기록에, main 합치기·CI.
