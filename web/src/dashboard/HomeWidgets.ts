@@ -3,6 +3,7 @@
 // (`DashboardPage`).
 export { ForecastWidget } from "@/capacity/ForecastWidget";
 export { ClusterChartsWidget } from "@/dashboard/ClusterChartsWidget";
+export { EnergyWidget } from "@/dashboard/EnergyWidget";
 export { LinkAlertsCard } from "@/dashboard/LinkAlertsCard";
 export { NodesOverview } from "@/dashboard/NodesOverview";
 export { ResourcesWidget } from "@/dashboard/ResourcesWidget";

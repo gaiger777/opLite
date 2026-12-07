@@ -1467,6 +1467,30 @@
         "when": "After watching for 7 days or more, to start micro-segmentation or to narrow wide-open existing groups.",
         "caution": "Rare connections not seen in the window (month-end jobs, failover) are not in the rules — catch them in audit mode, the 14-day watch and the 'denied connections' alert. A window shorter than 7 days rates no rule high."
       }
+    },
+    "energy": {
+      "widget": {
+        "what": "How much power the cluster draws now, and the energy and carbon of today and this month.",
+        "how": "Each node reads its power from the best source it has (BMC, in-band IPMI, a power meter, RAPL or a model) every 10 seconds; energy is power over time. Carbon is energy × the intensity set in Settings › Energy, and PUE multiplies everything for the building.",
+        "when": "To see what the cluster costs to run, and what DPM saves by putting idle nodes in standby.",
+        "caution": "RAPL and the model are estimates — such values are marked. Nodes in standby draw only their standby power."
+      },
+      "source": {
+        "what": "Where this node's power reading comes from.",
+        "how": "Automatic tries the BMC (Redfish, then IPMI), in-band IPMI, a hwmon power meter, RAPL and finally a model from idle to max W by CPU use.",
+        "caution": "RAPL covers only CPU and memory; the extra W adds the rest. The model is the roughest — set idle and max W from a real measurement if you can."
+      },
+      "carbon": {
+        "what": "The carbon intensity of the electricity, used to turn kWh into CO₂e.",
+        "how": "The base intensity holds all week; schedule rows set other values for days and times in the time zone given (a later row wins). Each sample keeps the intensity of its own time.",
+        "caution": "Changing it does not rewrite past records."
+      },
+      "dpm": {
+        "what": "Distributed power management powers off idle nodes and wakes them when needed.",
+        "how": "When cluster use stays below the low mark, DPM empties one safe node (live migration) and powers it off. It wakes nodes when use stays above the high mark, when load is expected, for HA cover, after a node failure or when a VM cannot be placed. Recommend mode only suggests; automatic acts.",
+        "when": "For clusters that are quiet at night or on weekends.",
+        "caution": "Only nodes that passed a wake test are powered off automatically. Voters, the leader, Ceph and SDN central nodes and nodes with local disks are never candidates — the preview shows why per node."
+      }
     }
   }
 }

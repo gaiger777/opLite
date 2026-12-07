@@ -6149,7 +6149,8 @@
       "pools": "Storage pool usage",
       "clusterCharts": "Cluster load charts",
       "favorites": "Favorites",
-      "capacity": "Capacity runway"
+      "capacity": "Capacity runway",
+      "energy": "Energy"
     },
     "ofHealthy": "/ {{total}} healthy",
     "offlineCount_one": "{{count}} offline",

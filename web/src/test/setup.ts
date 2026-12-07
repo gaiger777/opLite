@@ -58,6 +58,8 @@ import composerEn from "@/composer/i18n/en.json";
 import composerKo from "@/composer/i18n/ko.json";
 import fleetEn from "@/fleet/i18n/en.json";
 import fleetKo from "@/fleet/i18n/ko.json";
+import energyEn from "@/energy/i18n/en.json";
+import energyKo from "@/energy/i18n/ko.json";
 import sanEn from "@/storage/i18n/en.json";
 import sanKo from "@/storage/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
@@ -115,6 +117,7 @@ for (const [en, ko] of [
   [flowsEn, flowsKo],
   [composerEn, composerKo],
   [fleetEn, fleetKo],
+  [energyEn, energyKo],
   [sanEn, sanKo],
   [homeEditEn, homeEditKo],
   [netCreateEn, netCreateKo],

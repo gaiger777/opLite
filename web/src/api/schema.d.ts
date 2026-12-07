@@ -19500,6 +19500,17 @@ export interface components {
             /** @description 물리 이더넷 포트의 WoL(`ethtool`이 없거나 포트가 없으면 비었다) */
             wol?: components["schemas"]["WolPort"][];
         };
+        /** @description `GET /nodes/{key}/power`(계획 93-1) */
+        NodePowerReading: {
+            /** @description 노드에 직접 물은 지금 W·원천마다 값·유휴·WoL 포트 */
+            live?: components["schemas"]["PowerLive"];
+            /** @description 지금 값이 없는 까닭(전력을 모르는 옛 노드는 `unsupported`) */
+            live_missing?: components["schemas"]["LiveMissing"];
+            /** @description 노드 이름 */
+            node: string;
+            /** @description 노드 상태의 전력 요약(원천·유휴·WoL — 바뀔 때만 쓰인다). 없으면 아직 모른다(옛 노드·원천 없음). */
+            summary?: components["schemas"]["NodePowerInfo"];
+        };
         /** @description 노드 하나의 전원 관리 설정(설계 §8.1) */
         NodePowerSpec: {
             /** @description `auto`면 조건이 맞을 때 끄기 후보, `exclude`면 DPM이 끄지 않는다. */
@@ -38945,7 +38956,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NodePowerView"];
+                    "application/json": components["schemas"]["NodePowerReading"];
                 };
             };
             "4XX": {

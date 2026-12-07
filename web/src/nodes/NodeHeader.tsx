@@ -1,8 +1,8 @@
-import { useId } from "react";
+import { lazy, Suspense, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
-import { useCluster } from "@/api/live";
+import { useCluster, useList } from "@/api/live";
 import type { Node } from "@/api/types";
 import { useVisit } from "@/components/PinButton";
 import { AskAiMenuItem, useAssistantAllowed } from "@/layout/assistantEntry";
@@ -10,12 +10,22 @@ import { ReasonButton, ReasonList } from "@/components/Reason";
 import { ResourceHeader } from "@/components/ResourceHeader";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { usePowerPhases } from "@/energy/api";
+import { PhaseChip } from "@/energy/PhaseChip";
+import { loadEnergyStrings } from "@/energy/strings";
 import { formatCapacity } from "@/lib/format";
 import { isFrozen, useNodeActions } from "@/nodes/NodeActions";
 import { ThisNode } from "@/nodes/ThisNode";
 import { usePermissions } from "@/auth/usePermissions";
 import { NodeSdnCell } from "@/sdn/chips";
 import { strayNodes, useSdn } from "@/sdn/sdn";
+
+// 대기 띠(계획 93-7)는 전원 단계가 있는 노드에서만 받는 조각이다(문구와 함께)
+const StandbyBand = lazy(() =>
+  Promise.all([import("@/nodes/power"), loadEnergyStrings()]).then(([m]) => ({
+    default: m.StandbyBand,
+  })),
+);
 
 /**
  * 노드 상세의 머리(`ResourceHeader`, 계획 85-4 틀 T2): 이름·상태·★·(현재 접속), 주 동작(유지보수·비우기), 케밥(업데이트·
@@ -32,6 +42,8 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   const sdn = useSdn(false, perms.reads("sdn") && !!node.status.sdn?.central);
   const stray = strayNodes(sdn.data).has(node.id);
   const cluster = useCluster(perms.has("cluster.read"));
+  // 전원 단계(계획 93-7): 모든 노드가 `dpm`을 알고 유지보수 노드가 있을 때만 묻는다
+  const power = usePowerPhases(useList("node").data).get(node.id);
   useVisit({ kind: "node", id: node.id, name: node.name });
   const witness = node.spec.witness;
   const drain = actions.write && !witness ? actions.drainReason(node) : null;
@@ -50,6 +62,7 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
             {node.spec.maintenance && (
               <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>
             )}
+            <PhaseChip phase={power?.phase} />
             {witness && <StatusChip tone="neutral">{t("dashboard.witness")}</StatusChip>}
             {isFrozen(node) && <StatusChip tone="info">{t("nodes.frozen")}</StatusChip>}
             {node.id === cluster.data?.node && <ThisNode />}
@@ -130,6 +143,11 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
       >
         <ReasonList base={hint} reasons={[drain]} className="basis-full" />
       </ResourceHeader>
+      {power && (
+        <Suspense fallback={null}>
+          <StandbyBand node={node} view={power} />
+        </Suspense>
+      )}
       {actions.dialogs}
     </>
   );

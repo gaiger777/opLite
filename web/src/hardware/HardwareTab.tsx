@@ -4,8 +4,8 @@
 // 사라져 멈춘다). 머리 오른쪽 "BMC 설정"(admin). 기능 `hardware-health`를 모르는 노드가 있으면 안내만 보인다.
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BellPlus, Check, Settings2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { BellPlus, Check, Gauge, Power, Settings2, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -16,6 +16,8 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
+import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
+import { loadEnergyStrings, useEnergyStrings } from "@/energy/strings";
 import { BmcDialog } from "@/hardware/BmcDialog";
 import {
   type Group,
@@ -38,6 +40,18 @@ import {
 } from "@/hardware/model";
 import { formatRelative, formatTime } from "@/lib/format";
 
+// 전력 원천·전원 관리 대화상자(계획 93-7)는 열 때 받는다(문구와 함께)
+const PowerMeterDialog = lazy(() =>
+  Promise.all([import("@/nodes/PowerMeterDialog"), loadEnergyStrings()]).then(([m]) => ({
+    default: m.PowerMeterDialog,
+  })),
+);
+const NodePowerDialog = lazy(() =>
+  Promise.all([import("@/nodes/NodePowerDialog"), loadEnergyStrings()]).then(([m]) => ({
+    default: m.NodePowerDialog,
+  })),
+);
+
 export const hardwareKey = (node: string) => ["node-hardware", node] as const;
 
 /** 지금 값과 요약(`GET /nodes/{key}/hardware`) — 10초마다, 문서가 숨으면 멈춘다. */
@@ -53,6 +67,13 @@ export function useNodeHardware(node: string, enabled: boolean) {
     refetchIntervalInBackground: false,
     enabled,
   });
+}
+
+/** 전력 단추 이름: 문구(`energy.*`)는 단추가 보일 때 받는다 */
+function PowerLabel({ kind }: { kind: "meter" | "power" }) {
+  const { t } = useTranslation();
+  const ready = useEnergyStrings();
+  return ready ? <>{t(kind === "meter" ? "energy.meter.open" : "energy.dialog.open")}</> : null;
 }
 
 /** 1초마다 바뀌는 지금 시각(원천 줄의 "12초 전") */
@@ -76,18 +97,48 @@ export function HardwareTab({ node }: { node: Node }) {
   const [bmc, setBmc] = useState(false);
   const bmcButton = useRef<HTMLButtonElement>(null);
   const admin = perms.has("cluster.admin");
+  // 전력(계획 93-7): 모든 노드가 `power-metrics`·`dpm`을 알 때만 단추가 있다
+  const [dialog, setDialog] = useState<"meter" | "power" | null>(null);
+  const meterButton = useRef<HTMLButtonElement>(null);
+  const powerButton = useRef<HTMLButtonElement>(null);
+  const meterOk = admin && ready && clusterHas(nodes.data, POWER_FEATURE);
+  const powerOk = admin && ready && clusterHas(nodes.data, DPM_FEATURE);
   return (
     <section aria-labelledby="node-hardware" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="node-hardware" className="font-medium">
           {t("hardwareUi.title")}
         </h2>
-        {admin && ready && (
-          <Button ref={bmcButton} variant="outline" size="sm" onClick={() => setBmc(true)}>
-            <Settings2 />
-            {t("hardwareUi.bmc.open")}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {meterOk && (
+            <Button
+              ref={meterButton}
+              variant="outline"
+              size="sm"
+              onClick={() => setDialog("meter")}
+            >
+              <Gauge />
+              <PowerLabel kind="meter" />
+            </Button>
+          )}
+          {powerOk && (
+            <Button
+              ref={powerButton}
+              variant="outline"
+              size="sm"
+              onClick={() => setDialog("power")}
+            >
+              <Power />
+              <PowerLabel kind="power" />
+            </Button>
+          )}
+          {admin && ready && (
+            <Button ref={bmcButton} variant="outline" size="sm" onClick={() => setBmc(true)}>
+              <Settings2 />
+              {t("hardwareUi.bmc.open")}
+            </Button>
+          )}
+        </div>
       </div>
       {witness ? (
         <p className="text-sm text-muted-foreground">{t("hardwareUi.witness")}</p>
@@ -104,6 +155,14 @@ export function HardwareTab({ node }: { node: Node }) {
         <HardwareBody node={node} info={info.data} />
       )}
       {bmc && <BmcDialog node={node} onClose={() => setBmc(false)} returnFocus={bmcButton} />}
+      <Suspense fallback={null}>
+        {dialog === "meter" && (
+          <PowerMeterDialog node={node} onClose={() => setDialog(null)} returnFocus={meterButton} />
+        )}
+        {dialog === "power" && (
+          <NodePowerDialog node={node} onClose={() => setDialog(null)} returnFocus={powerButton} />
+        )}
+      </Suspense>
     </section>
   );
 }

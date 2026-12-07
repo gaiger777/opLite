@@ -115,6 +115,7 @@ export type BarTone = "running" | "busy" | "failed" | "stopped";
  */
 export type NodeTag =
   | "offline"
+  | "standby"
   | "maintenance"
   | "draining"
   | "frozen"
@@ -723,7 +724,7 @@ export function railBand(count: number): number {
 function nodeTags(n: MapNode): NodeTag[] {
   const tags: NodeTag[] = [];
   if (!n.online) {
-    tags.push("offline");
+    tags.push(n.standby ? "standby" : "offline");
   }
   if (n.frozen) {
     tags.push("frozen");

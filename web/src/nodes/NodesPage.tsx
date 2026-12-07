@@ -16,6 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { UsageBar } from "@/components/UsageBar";
 import { useNodeLive } from "@/dashboard/usage";
+import { usePowerPhases } from "@/energy/api";
+import { PhaseChip } from "@/energy/PhaseChip";
 import { openHelp } from "@/help/help";
 import { formatCapacity, formatMib } from "@/lib/format";
 import { failingChecks } from "@/ha-checks/checks";
@@ -246,6 +248,8 @@ export function NodesPage() {
       (!!nodes.data?.some((n) => n.status.sdn?.central) || sdnBuiltin(nodes.data)),
   );
   const strays = strayNodes(sdn.data);
+  // 전원 단계(계획 93-7): 모든 노드가 `dpm`을 알고 유지보수 노드가 있을 때만 `GET /dpm`을 묻는다
+  const phases = usePowerPhases(nodes.data);
   const actions = useNodeActions();
   const [showingUpdates, setShowingUpdates] = useState<Node | null>(null);
   const [showingInterfaces, setShowingInterfaces] = useState<Node | null>(null);
@@ -292,7 +296,22 @@ export function NodesPage() {
       value: (node) => (node.status.online ? (node.spec.maintenance ? 1 : 2) : 0),
       // 칩 하나(오프라인·얼림 > 유지보수 > 온라인)를 고정 폭 자리에 — 상태가 바뀌어도 열이 움직이지 않는다. 리더는 얼린 노드의 HA
       // VM을 옮기지 않는다(돌아오면 그 노드에서 켠다).
-      cell: (node) => <NodeStateSlot node={node} />,
+      // 전원 단계(계획 93-7): 대기·깨우는 중인 노드는 꺼진 것이 뜻한 바라 오프라인 칩 대신 단계 칩, 그 밖의 단계는 옆에 덧붙인다
+      cell: (node) => {
+        const phase = phases.get(node.id)?.phase;
+        if (phase === "standby" || phase === "waking") return <PhaseChip phase={phase} />;
+        return (
+          <>
+            <NodeStateSlot node={node} />
+            {phase && (
+              <>
+                {" "}
+                <PhaseChip phase={phase} />
+              </>
+            )}
+          </>
+        );
+      },
     },
     {
       id: "role",

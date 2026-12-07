@@ -306,6 +306,7 @@ function Text({
 
 const TAG_TONE: Record<Exclude<MarkTag, "alerts" | "fault" | "hardware">, TagTone> = {
   offline: "danger",
+  standby: "neutral",
   frozen: "info",
   maintenance: "warning",
   draining: "warning",
@@ -425,11 +426,13 @@ const NodeShape = memo(function NodeShape({
   const b = item.box;
   const top = b.z + b.h;
   const offline = item.tags.includes("offline");
+  // 대기 노드(계획 93-7)는 꺼진 것이 뜻한 바다 — 흐리게, 테두리는 빨갛지 않게(꼬리표에 달 모양)
+  const faded = offline || item.tags.includes("standby");
   const loadOn = layers.has("load");
-  const heat = loadOn && !offline ? item.heat : null;
-  const base = offline ? FADED : NEUTRAL;
+  const heat = loadOn && !faded ? item.heat : null;
+  const base = faded ? FADED : NEUTRAL;
   // 부하 레이어를 끄면 윗면은 메모리 할당률(같은 70·90% 문턱 — 화면 고도화 1 3일차), 모르면 중립
-  const alloc = !loadOn && !offline ? (info?.allocatedPct ?? null) : null;
+  const alloc = !loadOn && !faded ? (info?.allocatedPct ?? null) : null;
   const topFill =
     heat === null
       ? alloc === null
@@ -445,7 +448,7 @@ const NodeShape = memo(function NodeShape({
 
   if (item.kind === "witness") {
     const f = prismFaces(b.x + b.w / 2, b.y + b.d / 2, b.z, (b.w / 2) * Math.SQRT2, b.h, 4);
-    const color = offline ? FADED : NEUTRAL;
+    const color = faded ? FADED : NEUTRAL;
     return (
       <>
         {f.sides.map((side, i) => (
@@ -671,6 +674,8 @@ function tagLabel(t: Translate, tag: MarkTag, info: MapNode | undefined): string
       return t("clusterMap.tagAlloc", { pct: info?.allocatedPct ?? 0 });
     case "leader":
       return `★ ${t("clusterMap.label.leader")}`;
+    case "standby":
+      return `☾ ${t("clusterMap.label.standby")}`;
     case "gateway":
       return "GW";
     case "fence":
