@@ -28,6 +28,9 @@ import { isIso } from "@/isos/isos";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
 import { choosablePools, poolFormats } from "@/storage/pools";
+import { clusterHas, LVM_SHARED_QCOW2, onSharedLvm } from "@/storage/san";
+import { CopyToQcow2Dialog } from "@/storage/SanParts";
+import { useSanStrings } from "@/storage/sanStrings";
 import { UploadDialog } from "@/storage/UploadDialog";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { volumeNameError } from "@/storage/volumes";
@@ -47,6 +50,7 @@ export function VolumesPage() {
   const volumes = useList("volume");
   const vms = useList("vm");
   const nodes = useList("node");
+  const pools = useList("storage-pool");
   const [creating, setCreating] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -55,6 +59,9 @@ export function VolumesPage() {
   const showIsos = state.get("iso") === "1";
   const [deleting, setDeleting] = useState<Volume | null>(null);
   const [flattening, setFlattening] = useState<Volume | null>(null);
+  // 공유 LVM raw 볼륨 → 같은 풀 qcow2 사본(계획 91 §11). 모든 노드가 LV 위 qcow2를 알 때만.
+  const [copying, setCopying] = useState<Volume | null>(null);
+  const copies = useSanStrings() && clusterHas(nodes.data, LVM_SHARED_QCOW2);
   // 볼륨 id. 대화상자는 살아 있는 목록에서 찾아 지금 크기를 최신으로 보인다.
   const [resizing, setResizing] = useState<string | null>(null);
   const resizingVolume = volumes.data?.find((v) => v.id === resizing);
@@ -240,6 +247,18 @@ export function VolumesPage() {
               },
             }}
             items={[
+              copies &&
+                volume.spec.format === "raw" &&
+                !isIso(volume) &&
+                onSharedLvm(volume, pools.data ?? []) && {
+                  id: "copy-qcow2",
+                  label: t("san.volumes.copy"),
+                  reason: flattenReason && t(flattenReason),
+                  onSelect: (el) => {
+                    opener.current = el;
+                    setCopying(volume);
+                  },
+                },
               volume.spec.base != null && {
                 id: "flatten",
                 label: t("volumes.flatten"),
@@ -342,6 +361,9 @@ export function VolumesPage() {
       {creating && <CreateVolumeDialog onClose={() => setCreating(false)} />}
       {uploading && <UploadDialog onClose={() => setUploading(false)} />}
       {downloading && <DownloadDialog content="disk" onClose={() => setDownloading(false)} />}
+      {copying && (
+        <CopyToQcow2Dialog volume={copying} returnFocus={opener} onClose={() => setCopying(null)} />
+      )}
       {resizingVolume && (
         <ResizeVolumeDialog
           volume={resizingVolume}
@@ -393,16 +415,26 @@ function CreateVolumeDialog({ onClose }: { onClose(): void }) {
   const nodes = usePoolNodes();
   // 서버는 풀을 쓸 수 있는 온라인 노드에 볼륨을 만든다. 그런 노드가 없는 풀은 고를 수 없다(노드를 읽지 못하면 모두).
   const usable = choosablePools(pools.data ?? [], nodes);
+  // 공유 LVM은 모든 노드가 LV 위 qcow2를 알면 qcow2(기본)·raw를 고르고 형식마다 한 줄 설명(계획 91)
+  const sharedQcow2 = clusterHas(nodes, LVM_SHARED_QCOW2);
+  const san = useSanStrings();
   const [name, setName] = useState("");
   const [pool, setPool] = useState("");
   const [sizeGib, setSizeGib] = useState("16");
   const [format, setFormat] = useState<components["schemas"]["ImageFormat"]>("qcow2");
   const [errors, setErrors] = useState<Record<string, string>>({});
   // 형식은 풀 종류를 따른다(LVM-thin 풀은 raw만). 풀을 바꾸면 그 풀의 기본 형식으로 돌린다.
-  const formats = poolFormats(usable.find((p) => p.name === pool));
+  const chosenPool = usable.find((p) => p.name === pool);
+  const formats = poolFormats(chosenPool, sharedQcow2);
+  const sharedFormats = san && chosenPool?.spec.backend.kind === "lvm-shared" && formats.length > 1;
   const choosePool = (chosen: string) => {
     setPool(chosen);
-    setFormat(poolFormats(usable.find((p) => p.name === chosen))[0]);
+    setFormat(
+      poolFormats(
+        usable.find((p) => p.name === chosen),
+        sharedQcow2,
+      )[0],
+    );
   };
 
   async function submit() {
@@ -498,7 +530,11 @@ function CreateVolumeDialog({ onClose }: { onClose(): void }) {
         <Field
           id="volume-format"
           label={t("volumes.format")}
-          help={t("help.volumes.format")}
+          help={
+            sharedFormats
+              ? t(format === "qcow2" ? "san.volumes.formatQcow2" : "san.volumes.formatRaw")
+              : t("help.volumes.format")
+          }
           info="volumes.format"
         >
           {(a11y) => (

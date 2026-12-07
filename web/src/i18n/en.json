@@ -1333,7 +1333,7 @@
     "mixed": "Only VMs whose disks are all qcow2, all in LVM-thin pools, all in ZFS pools, or all in Ceph RBD pools can take snapshots. This VM mixes them.",
     "blockHint": "Disks in LVM-thin, ZFS and Ceph RBD pools are saved without memory. A running VM pauses briefly while they are saved.",
     "zfsLatest": "Disks in ZFS pools can only revert to their latest snapshot.",
-    "sharedLvm": "Disks in shared LVM pools cannot be snapshotted. {{volume}} is in one.",
+    "sharedLvm": "{{volume}} is a raw disk in a shared LVM pool, which can't be snapshotted. Copy it to qcow2 (Volumes › Copy to qcow2) and attach the copy.",
     "replicated": "This VM is replicated to other nodes. Replicas do not keep snapshots; remove the replication first."
   },
   "clone": {
@@ -2005,7 +2005,7 @@
       "lvm-thin": "Create the volume group and thin pool on each node first. Volumes are raw thin volumes kept on the node that creates them, and their snapshots hold disks only. Needs Linux nodes running as root.",
       "zfs": "Create the dataset on each node first. Volumes are raw zvols kept on the node that creates them, and their snapshots hold disks only. Disks can only revert to their latest snapshot. Needs Linux nodes running as root.",
       "rbd": "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
-      "lvm-shared": "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root."
+      "lvm-shared": "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are logical volumes that every node of the pool can use — qcow2 with snapshots, or raw. Needs Linux nodes running as root."
     },
     "server": "NFS server",
     "serverHint": "Host name or IP address.",
@@ -2887,7 +2887,7 @@
     "scheduleRaw": "{{volume}} is {{format}}, so scheduled snapshots will fail. All disks must be qcow2, all in LVM-thin pools, all in ZFS pools, or all in Ceph RBD pools.",
     "scheduleMemoryHint": "Memory is saved only while the VM is running and has disks.",
     "scheduleMixed": "Disks with different snapshot methods (qcow2, LVM-thin pools, ZFS pools, Ceph RBD pools) are mixed, so scheduled snapshots will fail.",
-    "scheduleSharedLvm": "{{volume}} is in a shared LVM pool, so scheduled snapshots will fail.",
+    "scheduleSharedLvm": "{{volume}} is a raw disk in a shared LVM pool, so scheduled snapshots will fail.",
     "ha": "High availability (HA)",
     "haHint": "If the node fails, the VM is restarted on another node automatically. Works only on nodes with failed-node isolation (fencing) on.",
     "haNodeOff": "{{node}} has failed-node isolation (fencing) off, so it can't run HA VMs.",

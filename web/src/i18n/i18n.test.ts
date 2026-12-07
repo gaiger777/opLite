@@ -50,6 +50,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import fleetEn from "@/fleet/i18n/en.json";
 import fleetKo from "@/fleet/i18n/ko.json";
+import sanEn from "@/storage/i18n/en.json";
+import sanKo from "@/storage/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 
@@ -111,6 +113,8 @@ it("has the same keys in every language", () => {
     [flowsEn, flowsKo, "flows"],
     // 전체 클러스터(계획 90-4 — `fleet/strings.ts`)
     [fleetEn, fleetKo, "fleet"],
+    // SAN — CHAP·추가 포털·공유 VG·qcow2 공유 LVM·스냅샷 예약(계획 91-5 — `storage/sanStrings.ts`)
+    [sanEn, sanKo, "san"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
   ] as const) {

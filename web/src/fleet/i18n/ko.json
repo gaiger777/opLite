@@ -170,7 +170,9 @@
         "vm_replicated": "복제 중인 VM입니다. 복제를 끄고 옮기세요.",
         "vm_exists": "대상 클러스터에 같은 id의 VM이 이미 있습니다.",
         "name_conflict": "대상 클러스터에 같은 이름의 VM이 이미 있습니다.",
-        "quota_exceeded": "대상 폴더의 할당량을 넘습니다."
+        "quota_exceeded": "대상 폴더의 할당량을 넘습니다.",
+        "lock_host_conflict": "두 클러스터가 같은 공유 볼륨 그룹을 보지만 일부 호스트의 sanlock host_id가 같습니다. 먼저 호스트마다 다른 host_id를 주세요.",
+        "same_volume_group": "대상 풀이 같은 볼륨 그룹이지만 복사 없이 넘길 수 없습니다(dlm 잠금이거나 host_id를 모름). 모든 호스트에 host_id가 있는 sanlock 볼륨 그룹을 쓰세요."
       },
       "submitLive": "라이브로 옮기기",
       "submitCold": "꺼서 옮기기",

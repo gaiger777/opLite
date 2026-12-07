@@ -248,6 +248,10 @@
       "cause": "A VM metric crossed the rule's threshold.",
       "fix": "Check the VM's charts for when it started; look inside the guest or give it more CPU or memory."
     },
+    "pool_lock_host_conflict": {
+      "cause": "Two or more nodes that see the same shared LVM volume group use the same sanlock host_id. sanlock lets only one of them join the lockspace, so the other can't use the pool and failover onto it fails.",
+      "fix": "Give every host that sees the volume group its own host_id (local/host_id in /etc/lvm/lvmlocal.conf, 1–2000), then restart lvmlockd on the changed node. The pool drawer's overview shows each node's host_id."
+    },
     "pool_usage": {
       "cause": "A storage pool is nearly full.",
       "fix": "Delete unused volumes, snapshots or backups, or grow the pool. A full pool stops VM writes."

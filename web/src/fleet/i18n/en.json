@@ -170,7 +170,9 @@
         "vm_replicated": "The VM is replicated. Turn replication off before moving it.",
         "vm_exists": "The target cluster already has a VM with this id.",
         "name_conflict": "The target cluster already has a VM with this name.",
-        "quota_exceeded": "The target folder's quota would be exceeded."
+        "quota_exceeded": "The target folder's quota would be exceeded.",
+        "lock_host_conflict": "Both clusters see the same shared volume group, but some of their hosts use the same sanlock host_id. Give every host its own host_id first.",
+        "same_volume_group": "The target pool is the same volume group, but its disks can't be handed over without copying (dlm lock or unknown host_id). Use a sanlock volume group with a host_id on every host."
       },
       "submitLive": "Move live",
       "submitCold": "Move powered off",

@@ -51,6 +51,9 @@ import {
   zfsDatasetError,
 } from "@/storage/pools";
 import { PoolHealthChip } from "@/storage/PoolHealthChip";
+import { chapBody, chapErrors, clusterHas, EMPTY_CHAP, ISCSI_CHAP } from "@/storage/san";
+import { ChapFields, PortalList } from "@/storage/SanParts";
+import { useSanStrings } from "@/storage/sanStrings";
 import {
   BackupsSharedIcon,
   POOL_PARAM,
@@ -434,6 +437,12 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
   const [iscsi, setIscsi] = useState(false);
   const [portal, setPortal] = useState("");
   const [target, setTarget] = useState("");
+  // 계획 91: 추가 포털·CHAP(모든 노드가 `iscsi-chap`을 알 때만 — 옛 서버면 칸을 숨기고 보내지 않는다). 비밀은 이 상태에만 있다.
+  const sanFields = useSanStrings() && clusterHas(nodes.data, ISCSI_CHAP);
+  const [portals, setPortals] = useState<string[]>([]);
+  const [chapOn, setChapOn] = useState(false);
+  const [chap, setChap] = useState(EMPTY_CHAP);
+  const [chapFound, setChapFound] = useState<ReturnType<typeof chapErrors>>({});
   const [chosen, setChosen] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -482,6 +491,11 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
       const targetError = iscsi ? iscsiTargetError(target) : undefined;
       if (targetError) {
         found.target = targetError;
+      }
+      const chapProblems = iscsi && sanFields && chapOn ? chapErrors(chap) : {};
+      setChapFound(chapProblems);
+      if (Object.keys(chapProblems).length > 0) {
+        found.chap = "san.chap.title";
       }
     }
     if (kind === "zfs") {
@@ -532,7 +546,19 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
           : kind === "zfs"
             ? { kind, dataset }
             : kind === "lvm-shared"
-              ? { kind, vg, ...(iscsi && { iscsi: { portal, target } }) }
+              ? {
+                  kind,
+                  vg,
+                  ...(iscsi && {
+                    iscsi: {
+                      portal,
+                      target,
+                      // 새 칸은 쓸 때만 보낸다(옛 꼴 그대로 — 계획 91 완료 기준 1)
+                      ...(sanFields && portals.length > 0 && { portals }),
+                      ...(sanFields && chapOn && { chap: chapBody(chap) }),
+                    },
+                  }),
+                }
               : kind === "rbd"
                 ? {
                     kind,
@@ -725,6 +751,31 @@ function CreatePoolDialog({ onClose }: { onClose(): void }) {
                     />
                   )}
                 </Field>
+                {sanFields && (
+                  <>
+                    <PortalList
+                      id="pool-portals"
+                      portals={portals}
+                      primary={portal}
+                      onChange={setPortals}
+                    />
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          id="pool-chap"
+                          checked={chapOn}
+                          onCheckedChange={(v) => setChapOn(v === true)}
+                          aria-describedby="pool-chap-hint"
+                        />
+                        <Label htmlFor="pool-chap">{t("san.chap.enable")}</Label>
+                      </div>
+                      <p id="pool-chap-hint" className="text-xs text-muted-foreground">
+                        {t("san.chap.enableHint")}
+                      </p>
+                    </div>
+                    {chapOn && <ChapFields value={chap} onChange={setChap} errors={chapFound} />}
+                  </>
+                )}
               </>
             )}
           </>

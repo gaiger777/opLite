@@ -1,5 +1,5 @@
 import { Archive } from "lucide-react";
-import { type RefObject, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { call, useApi } from "@/api/client";
@@ -23,6 +23,11 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { trackTask } from "@/tasks/tasks";
 import { isBusy, isStopped } from "@/vms/actions";
 import { validName } from "@/vms/form";
+
+// 켜진 VM의 공유 LVM raw 디스크 안내(계획 91): 부품·문구는 백업 풀을 고를 때 받는다(VM 상세는 첫 화면에 미리 받음).
+const BackupRawHint = lazy(() =>
+  import("@/storage/SanVmParts").then((m) => ({ default: m.BackupRawHint })),
+);
 
 /** VM 상세의 백업 탭: 이 VM의 백업 목록과 지금 백업하기 */
 export function VmBackups({ vm }: { vm: Vm }) {
@@ -273,6 +278,11 @@ export function CreateBackupDialog({
             </NativeSelect>
           )}
         </Field>
+      )}
+      {vm && !isStopped(vm) && kind === "pool" && (
+        <Suspense fallback={null}>
+          <BackupRawHint vm={vm} />
+        </Suspense>
       )}
       <Field
         id="backup-name"

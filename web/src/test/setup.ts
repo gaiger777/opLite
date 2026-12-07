@@ -56,6 +56,8 @@ import flowsEn from "@/flows/i18n/en.json";
 import flowsKo from "@/flows/i18n/ko.json";
 import fleetEn from "@/fleet/i18n/en.json";
 import fleetKo from "@/fleet/i18n/ko.json";
+import sanEn from "@/storage/i18n/en.json";
+import sanKo from "@/storage/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
 
@@ -88,6 +90,7 @@ for (const [en, ko] of [
   [kubernetesEn, kubernetesKo],
   [flowsEn, flowsKo],
   [fleetEn, fleetKo],
+  [sanEn, sanKo],
   [homeEditEn, homeEditKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);

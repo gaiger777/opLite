@@ -581,7 +581,7 @@ it("creates a shared LVM pool", async () => {
   await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
   expect(within(dialog).getByLabelText("Kind")).toHaveAccessibleDescription(
     expect.stringContaining(
-      "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are raw logical volumes that every node of the pool can use, without snapshots. Needs Linux nodes running as root.",
+      "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are logical volumes that every node of the pool can use — qcow2 with snapshots, or raw. Needs Linux nodes running as root.",
     ),
   );
   // 늘 공유라 고를 것이 없고, 다른 종류의 입력도 없다.

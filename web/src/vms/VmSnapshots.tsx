@@ -1,5 +1,5 @@
 import { Camera } from "lucide-react";
-import { type RefObject, useId, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -405,6 +405,11 @@ export function VmSnapshotDialog({
 /** 스냅샷 만들기의 거절 가운데 번역 대신 서버의 설명을 보이는 code */
 const SERVER_REASONS = ["snapshot_unsupported", "vm_busy"];
 
+// 공유 LVM qcow2 디스크의 VG 예약 줄(계획 91): VM 상세는 첫 화면에 미리 받으므로 부품·문구는 대화상자를 열 때 받는다.
+const SnapshotReserve = lazy(() =>
+  import("@/storage/SanVmParts").then((m) => ({ default: m.SnapshotReserve })),
+);
+
 function CreateSnapshotDialog({
   vm,
   taken,
@@ -420,7 +425,7 @@ function CreateSnapshotDialog({
   onClose(): void;
 }) {
   const api = useApi();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [memory, setMemory] = useState(true);
@@ -459,6 +464,13 @@ function CreateSnapshotDialog({
       // 형식·다른 작업 이야기다).
       if (err instanceof ApiError && SERVER_REASONS.includes(err.code)) {
         throw new Error(err.message, { cause: err });
+      }
+      // VG에 스냅샷 자리가 없다(507 — 계획 91): 업로드 문구가 아니라 서버의 셈(필요·남음)을 보인다
+      if (err instanceof ApiError && err.code === "insufficient_storage") {
+        const known = i18n.exists("san.snapshot.noRoom");
+        throw new Error(known ? t("san.snapshot.noRoom", { message: err.message }) : err.message, {
+          cause: err,
+        });
       }
       throw err;
     }
@@ -518,6 +530,9 @@ function CreateSnapshotDialog({
         </div>
       )}
       {block && <p className="text-xs text-muted-foreground">{t("snapshots.blockHint")}</p>}
+      <Suspense fallback={null}>
+        <SnapshotReserve vm={vm} memory={canMemory && memory} />
+      </Suspense>
       {running && !asBooted && (
         <p className="text-xs text-muted-foreground">{t("snapshots.hotplugHint")}</p>
       )}
