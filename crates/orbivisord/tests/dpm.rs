@@ -642,12 +642,19 @@ async fn dpm_puts_a_learner_to_standby_and_wakes_it_for_need() {
     })
     .await;
     rig.probe(&format!("new leader after killing {leader}"), t);
+    // 본 그 값을 쓴다 — 되돌린 뒤 auto가 곧 다시 비우기를 시작할 수 있다(다시 읽으면 또 `evacuating`).
+    let seen = std::sync::Mutex::new(Value::Null);
     rig.until(&format!("{a} out of evacuating"), STEP, || async {
-        let p = rig.phase(&skip, a).await?;
-        Ok(!matches!(p.as_str(), "evacuating" | "powering_off"))
+        let p = rig.power(&skip, a).await?;
+        let out = !matches!(
+            p["status"]["phase"].as_str().unwrap_or(""),
+            "evacuating" | "powering_off"
+        );
+        *seen.lock().unwrap() = p;
+        Ok(out)
     })
     .await;
-    let p = rig.power(&skip, a).await.unwrap();
+    let p = seen.into_inner().unwrap();
     let outcome = p["status"]["phase"].as_str().unwrap().to_string();
     assert!(matches!(outcome.as_str(), "standby" | "active"), "{p}");
     rig.probe(
