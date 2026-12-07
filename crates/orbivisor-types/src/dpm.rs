@@ -552,7 +552,7 @@ impl DpmSettings {
 }
 
 /// `HH:MM`을 하루 안의 분으로(`allow_end`면 `24:00` = 1440도)
-fn hhmm(text: &str, allow_end: bool) -> Option<u32> {
+pub(crate) fn hhmm(text: &str, allow_end: bool) -> Option<u32> {
     let (h, m) = text.split_once(':')?;
     let two = |s: &str| {
         (s.len() == 2 && s.bytes().all(|c| c.is_ascii_digit()))
@@ -566,7 +566,7 @@ fn hhmm(text: &str, allow_end: bool) -> Option<u32> {
     (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
-fn weekday_of(w: jiff::civil::Weekday) -> Weekday {
+pub(crate) fn weekday_of(w: jiff::civil::Weekday) -> Weekday {
     use jiff::civil::Weekday as J;
     match w {
         J::Monday => Weekday::Mon,
