@@ -1471,7 +1471,7 @@
     "energy": {
       "widget": {
         "what": "How much power the cluster draws now, and the energy and carbon of today and this month.",
-        "how": "Each node reads its power from the best source it has (BMC, in-band IPMI, a power meter, RAPL or a model) every 10 seconds; energy is power over time. Carbon is energy × the intensity set in Settings › Energy, and PUE multiplies everything for the building.",
+        "how": "Each node reads its power from the best source it has (BMC, in-band IPMI, a power meter, RAPL or a model) every 5 seconds; energy is power over time. Carbon is energy × the intensity set in Settings › Energy, and PUE multiplies everything for the building.",
         "when": "To see what the cluster costs to run, and what DPM saves by putting idle nodes in standby.",
         "caution": "RAPL and the model are estimates — such values are marked. Nodes in standby draw only their standby power."
       },

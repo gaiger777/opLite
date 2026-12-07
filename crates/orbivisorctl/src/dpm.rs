@@ -16,7 +16,7 @@ pub(crate) enum DpmCmd {
     /// 설정·리더의 마지막 판단(끄기를 멈춘 까닭·추천·최근 행동)·노드마다 전원 단계와 아낀 Wh
     Status,
     /// DPM 설정의 준 칸만 바꾼다(admin): `KEY=VALUE`(예: `mode=auto target_low_pct=40 require_history=false`). 값은 JSON으로
-    /// 읽고 아니면 문자열이다. 모드를 `off`로 바꾸면 리더가 대기 노드를 모두 깨운다.
+    /// 읽고 아니면 문자열이다. 모드를 `off`로 바꾸면 리더가 DPM이 재운 대기 노드를 깨운다(손으로 재운 노드는 그대로).
     Set {
         #[arg(value_name = "KEY=VALUE", required = true)]
         values: Vec<String>,
