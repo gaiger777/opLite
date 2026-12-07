@@ -1,4 +1,4 @@
-<!-- 상태: 92-1~92-5 구현·92-6 문서 끝(2026-12-07, 가지 feat/plan92-sdn) — 탐침 결과·실험실(12/14 뒤)·main 합치기 남음. 주인 물음 14개는 권고안으로 진행(설계 §17) -->
+<!-- 상태: 92-1~92-5 구현·92-6 문서 끝, main 합침(2026-12-07) — 탐침 ovn·sdn-multinode·linux-kvm 통과, svc01 일반 시험 통과. 실험실(12/14 뒤) 남음. 주인 물음 14개는 권고안으로 진행(설계 §17) -->
 # Orbivisor 계획 92: SDN 내장화(A안) — `cluster init` 기본 켬·들어오는 노드 chassis 자동 설치·중앙 자동 배치 구현 계획
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
