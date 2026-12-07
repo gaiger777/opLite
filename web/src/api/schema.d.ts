@@ -5982,7 +5982,7 @@ export interface paths {
         /**
          * VM에 볼륨을 디스크로 붙인다(스펙 디스크 목록 끝에 한 줄). 실행 중이면 `vm-hotplug` Task로 바로 붙이고(scsi LUN은
          *     루트 포트 없이, virtio-blk는 빈 루트 포트) 그 id를 답의 `task`와 머리 `orbivisor-task`로 준다. 꺼진 VM은 스펙만 쓴다.
-         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 앞 18자, scsi WWN `0x5` + 앞 15자).
+         *     `serial`·`wwn`을 주지 않으면 서버가 볼륨 id에서 채운다(`ov` + 16진 뒤 18자, scsi WWN `0x5` + 뒤 15자).
          * @description 멱등: 같은 VM에 이미 붙었으면(준 `bus`·`serial`·`wwn`·`read_only`가 붙은 것과 같으면) 200으로 그 디스크와 끝나지 않은
          *     핫플러그 Task를 돌려준다. 다르게 붙었으면 409 `volume_in_use`, 다른 VM에 붙었으면 409 `volume_in_use`(`details.vm`).
          *     그 밖의 검사는 `PUT /vms/{key}`와 같다(컨트롤러 없이 켠 VM의 scsi 409 `hotplug_unavailable`, 앞 핫플러그가 도는 중
@@ -8386,12 +8386,12 @@ export interface components {
             bus?: components["schemas"]["DiskBus"];
             /** @description 읽기 전용으로 붙인다. */
             read_only?: boolean;
-            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 앞 18자다. */
+            /** @description 게스트가 보는 serial. 없으면 `ov` + 볼륨 id 16진 뒤 18자다. */
             serial?: string;
             /** @description 붙일 볼륨의 id 또는 이름 */
             volume: string;
             /**
-             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 앞 15자다.
+             * @description 게스트가 보는 WWN(`"0x5…"`, scsi만). 없으면 scsi 디스크에 `0x5` + 볼륨 id 16진 뒤 15자다.
              * @example 0x5000000000000001
              */
             wwn?: string;

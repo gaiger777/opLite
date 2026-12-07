@@ -200,8 +200,8 @@ Proxmox 쪽은 CSI·CCM·CAPMox의 providerID 꼴이 서로 달라 함께 쓰기
 | CSI 볼륨 id | `<volume-uuid>` | 이름이 아니라 id(이름 바꾸기에 견딤) |
 | 볼륨 이름 | CO가 준 이름(`pvc-<uid>`) 그대로 | Orbivisor 이름 규칙(소문자·숫자·`-`, 63자)에 맞음. 멱등 열쇠(§7.8) |
 | 스냅샷 이름 | CO가 준 이름(`snapshot-<uid>`) | 같은 규칙 |
-| 디스크 serial | `ov` + 볼륨 id 16진 앞 18자 | virtio-blk serial 상한 20바이트 |
-| 디스크 WWN | 볼륨 id에서 뽑은 **NAA-5 64비트**(`0x5` + 볼륨 id 16진 앞 15자) | `/dev/disk/by-id/wwn-0x…`. 겹침 확률은 볼륨 2⁶⁰개 중 — 한 VM 안에서만 겹치지 않으면 되고 서버가 붙일 때 같은 VM 안 겹침을 막음(§7.1) |
+| 디스크 serial | `ov` + 볼륨 id 16진 뒤 18자 | virtio-blk serial 상한 20바이트. 볼륨 id는 v7이라 앞은 ms 시각 — 같은 ms에 만든 볼륨끼리 앞쪽이 같으므로 뒤(카운터·난수)를 쓴다 |
+| 디스크 WWN | 볼륨 id에서 뽑은 **NAA-5 64비트**(`0x5` + 볼륨 id 16진 뒤 15자) | `/dev/disk/by-id/wwn-0x…`. 겹침 확률은 볼륨 2⁶⁰개 중(뒤 15자는 카운터·난수) — 한 VM 안에서만 겹치지 않으면 되고 서버가 붙일 때 같은 VM 안 겹침을 막음(§7.1) |
 | VM 레이블 | `k8s.orbivisor.io/cluster=<이름>`, `k8s.orbivisor.io/role=control-plane\|worker`, `k8s.orbivisor.io/machine=<ns>/<이름>` | CAPI가 붙임. 웹 보기·레이블 울타리가 씀 |
 | 볼륨 레이블 | `k8s.orbivisor.io/cluster=<이름>`, `csi.orbivisor.io/pvc=<ns>/<이름>`, `csi.orbivisor.io/pv=<pv 이름>` | CSI가 붙임(만들기 매개변수 `csi.storage.k8s.io/pvc/*` 받기 켬) |
 | LB 이름·레이블 | `k8s-<클러스터>-<ns>-<서비스>`(63자 넘으면 해시 꼬리) + `k8s.orbivisor.io/service=<ns>/<이름>`·`…/service-uid` | CCM이 붙임 |
