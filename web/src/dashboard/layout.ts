@@ -17,7 +17,13 @@ export const WIDGETS = [
   "favorites",
   "capacity",
 ] as const;
-export type WidgetId = (typeof WIDGETS)[number];
+/**
+ * 에너지 카드(계획 93-7)는 전력 원천이 있는 클러스터에서만 나오는 위젯이라 `WIDGETS`(늘 있는 위젯 — 프리셋·옛 배치 옮기기의
+ * 기준)에 넣지 않는다. 저장한 배치에 없으면 `withEnergy`가 용량 여유 뒤에 켜진 채 끼운다. 사용자가 끄거나 옮기면 그 배치에
+ * 남는다(`parseLayout`이 버리지 않는다).
+ */
+export const ENERGY = "energy";
+export type WidgetId = (typeof WIDGETS)[number] | typeof ENERGY;
 
 /**
  * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 고정 폭 기둥)로 이어 쌓는다.
@@ -36,6 +42,7 @@ export const PLACE: Record<WidgetId, "full" | Column> = {
   favorites: "side",
   // 용량 여유(계획 81): 오른쪽 기둥의 좁은 카드 — 왼쪽 열 전체 폭의 긴 막대였던 것을 줄였다(클러스터 대시보드)
   capacity: "side",
+  energy: "side",
 };
 
 export const PRESETS = {
@@ -94,7 +101,8 @@ export function presetLayout(name: PresetName): HomeLayout {
 
 export const DEFAULT_LAYOUT = presetLayout("operator");
 
-const isWidget = (v: unknown): v is WidgetId => WIDGETS.includes(v as WidgetId);
+const isWidget = (v: unknown): v is WidgetId =>
+  v === ENERGY || (WIDGETS as readonly unknown[]).includes(v);
 
 /**
  * 저장한 글을 읽는다. 모르는 위젯은 버리고(옛 판·손댄 값), 저장 뒤에 생긴 위젯은 끝에 기본 켜짐 여부대로 붙인다. 읽을 수 없으면
@@ -184,4 +192,26 @@ export function rowsOf(
     last[at].push(id);
   }
   return rows;
+}
+
+/**
+ * 그릴 배치(계획 93-7): 에너지 카드를 쓸 수 있으면(`on`) 배치에 없을 때 용량 여유 뒤(없으면 끝)에 켜진 채 끼우고, 쓸 수 없으면
+ * 뺀다(편집 목록에도 없게). 저장한 배치는 그대로다 — 편집으로 바꾸면 이 배치가 저장된다.
+ */
+export function withEnergy(layout: HomeLayout, on: boolean): HomeLayout {
+  const has = layout.order.includes(ENERGY);
+  if (!on) {
+    return has
+      ? {
+          ...layout,
+          order: layout.order.filter((w) => w !== ENERGY),
+          hidden: layout.hidden.filter((w) => w !== ENERGY),
+        }
+      : layout;
+  }
+  if (has) return layout;
+  const at = layout.order.indexOf("capacity");
+  const order = [...layout.order];
+  order.splice(at < 0 ? order.length : at + 1, 0, ENERGY);
+  return { ...layout, order };
 }

@@ -55,6 +55,7 @@ async fn node_hardware_shows_the_summary_and_the_live_values() {
         }],
         readings: psu_failed(),
         events: Vec::new(),
+        power: None,
     };
     let source = Arc::new(FakeHardware(live));
     let env = Env::start_with_state(|s| s.hardware = Some(source)).await;
@@ -508,4 +509,183 @@ async fn a_declared_secret_ref_keeps_the_password_only_for_the_same_bmc() {
     let (status, plan) = admin.post("/apply?dry_run=true", with_ca).await;
     assert_eq!(status, StatusCode::OK, "{plan}");
     assert_eq!(plan["summary"]["blocked"], 0, "{plan}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 노드 전력(계획 93-1)
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `GET /nodes/{key}/power`: 노드 상태의 요약과 노드에 물은 지금 값(원천마다 값·유휴·WoL). 전력을 모르는 옛 노드의 답은
+/// `unsupported`다. viewer도 읽는다.
+#[tokio::test]
+async fn node_power_shows_the_summary_and_the_live_values() {
+    use orbivisor_types::power::{NodePowerInfo, PowerLive, PowerSource, PowerSourceLive, WolPort};
+    let live = HardwareLive {
+        at: 1,
+        power: Some(PowerLive {
+            watts: Some(238.0),
+            source: Some(PowerSource::BmcRedfish),
+            age_s: Some(41),
+            estimated: false,
+            sources: vec![
+                PowerSourceLive {
+                    source: PowerSource::BmcRedfish,
+                    watts: Some(238.0),
+                    age_s: Some(41),
+                    error: None,
+                },
+                PowerSourceLive {
+                    source: PowerSource::Rapl,
+                    watts: Some(61.0),
+                    age_s: Some(2),
+                    error: None,
+                },
+            ],
+            idle_w: Some(142),
+            idle_learned: true,
+            wol: vec![WolPort {
+                iface: "eno1".into(),
+                mac: "3c:ec:ef:00:00:01".into(),
+                supported: true,
+                enabled: false,
+            }],
+        }),
+        ..Default::default()
+    };
+    let source = Arc::new(FakeHardware(live));
+    let env = Env::start_with_state(|s| s.hardware = Some(source)).await;
+    let viewer = env.user("v", "viewer").await;
+    let mut me = env.cluster.get::<NodeSpec>(env.node).unwrap().unwrap();
+    me.status.power = Some(NodePowerInfo {
+        source: Some(PowerSource::BmcRedfish),
+        sources: vec![PowerSource::BmcRedfish, PowerSource::Rapl],
+        idle_w: Some(142),
+        idle_learned: true,
+        wol: vec![],
+    });
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &me.status)
+        .await
+        .unwrap();
+    let (status, body) = viewer.get(&format!("/nodes/{}/power", env.node)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["summary"]["source"], "bmc_redfish");
+    assert_eq!(body["summary"]["sources"], json!(["bmc_redfish", "rapl"]));
+    assert_eq!(body["live"]["watts"], 238.0);
+    assert_eq!(body["live"]["age_s"], 41);
+    assert!(body["live"].get("estimated").is_none(), "{body}");
+    assert_eq!(
+        body["live"]["sources"][1],
+        json!({ "source": "rapl", "watts": 61.0, "age_s": 2 })
+    );
+    assert_eq!(body["live"]["wol"][0]["iface"], "eno1");
+    assert!(body.get("live_missing").is_none());
+    // 하드웨어 지금 값에도 실린다
+    let (_, hw) = viewer.get(&format!("/nodes/{}/hardware", env.node)).await;
+    assert_eq!(hw["live"]["power"]["source"], "bmc_redfish");
+    assert_eq!(
+        env.anonymous()
+            .get(&format!("/nodes/{}/power", env.node))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn node_power_is_unsupported_on_old_and_missing_nodes() {
+    // 지금 값에 전력이 없는 노드(옛 판)
+    let source = Arc::new(FakeHardware(HardwareLive::default()));
+    let env = Env::start_with_state(|s| s.hardware = Some(source)).await;
+    let admin = env.admin().await;
+    let (status, body) = admin.get(&format!("/nodes/{}/power", env.node)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["live_missing"], "unsupported");
+    assert!(body.get("summary").is_none());
+    add_node(&env, "off", false, true).await;
+    let (_, body) = admin.get("/nodes/off/power").await;
+    assert_eq!(body, json!({ "node": "off", "live_missing": "offline" }));
+    assert_eq!(
+        admin.get("/nodes/nope/power").await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// 감시 설정의 `power`: 검사(400), 모든 노드가 `power-metrics`를 알아야 함(409), 저장·보기, 다른 칸만 바꾸면 그대로.
+#[tokio::test]
+async fn power_settings_are_checked_and_need_every_node() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let path = format!("/nodes/{}/hardware-settings", env.node);
+    let (status, err) = admin
+        .put(
+            &path,
+            json!({ "power": { "idle_w": 500, "max_w": 400 } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(err["message"].as_str().unwrap().contains("idle_w"), "{err}");
+    let (status, err) = admin
+        .put(&path, json!({ "power": { "source": "pdu" } }), None)
+        .await;
+    assert!(status.is_client_error(), "{err}");
+
+    // `power-metrics`를 모르는 노드(하드웨어 감시는 앎)
+    let mut old: Node = Resource::new(
+        "old",
+        NodeSpec {
+            sdn: None,
+            host_resources: None,
+            address: "10.0.0.8:8006".into(),
+            maintenance: false,
+            witness: false,
+            roles: None,
+        },
+    );
+    old.status = NodeStatus {
+        features: orbivisor_types::node::FEATURES
+            .iter()
+            .filter(|f| **f != orbivisor_types::node::POWER_METRICS)
+            .map(|f| f.to_string())
+            .collect(),
+        ..Default::default()
+    };
+    env.cluster.create(&old).await.unwrap();
+    let body = json!({ "power": { "source": "model", "idle_w": 90, "max_w": 400 } });
+    let (status, err) = admin.put(&path, body.clone(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert_eq!(err["code"], "cluster_upgrading");
+    assert!(stored(&env, env.node).is_none());
+    // `power` 없이는 받는다(옛 바이트 그대로)
+    let (status, view) = admin.put(&path, json!({ "smart": false }), None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(view.get("power").is_none(), "{view}");
+    assert_eq!(stored(&env, env.node).unwrap().power, None);
+
+    // 옛 노드가 올라옴
+    old.status
+        .features
+        .push(orbivisor_types::node::POWER_METRICS.into());
+    env.cluster
+        .update_status::<NodeSpec>(old.id, &old.status)
+        .await
+        .unwrap();
+    let (status, view) = admin.put(&path, body, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(
+        view["power"],
+        json!({ "source": "model", "idle_w": 90, "max_w": 400 })
+    );
+    let (_, got) = admin.get(&path).await;
+    assert_eq!(got["power"]["max_w"], 400);
+    // viewer는 설정을 바꾸지 못한다
+    let viewer = env.user("v", "viewer").await;
+    assert_eq!(
+        viewer
+            .put(&path, json!({ "power": { "idle_w": 10 } }), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
 }

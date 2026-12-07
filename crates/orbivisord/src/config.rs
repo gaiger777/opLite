@@ -118,14 +118,15 @@ pub struct Config {
     pub acme: AcmeSection,
     #[serde(default)]
     pub flows: FlowsSection,
-    /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
+    /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`·`dpm-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
     /// 키로 거부한다.
     #[cfg(any(
         feature = "starve-it",
         feature = "ha-it",
         feature = "migration-it",
         feature = "qemu-it",
-        feature = "metrics-it"
+        feature = "metrics-it",
+        feature = "dpm-it"
     ))]
     #[serde(default)]
     pub test: TestSection,
@@ -675,6 +676,68 @@ impl Config {
             path: Vec::new(),
             state_dir,
         })
+    }
+
+    /// 대기에 들어가는 이 호스트의 전원(계획 93-5): `ethtool -s IF wol g`, `systemctl poweroff`. 시험 빌드(`dpm-it`)는
+    /// `[test] host_poweroff = "exit"`면 프로세스만 끝낸다(`ethtool` 대신 `true`).
+    pub fn host_power(&self) -> orbivisor_driver::CommandHostPower {
+        #[cfg(feature = "dpm-it")]
+        if self.test.host_poweroff == Some(HostPoweroff::Exit) {
+            return orbivisor_driver::CommandHostPower {
+                ethtool: "true".into(),
+                exit_instead: true,
+                ..Default::default()
+            };
+        }
+        orbivisor_driver::CommandHostPower::default()
+    }
+
+    /// WoL 매직 패킷 보내기(계획 93-5). 시험 빌드(`dpm-it`)는 `[test] wol_target`의 가짜 수신기로 보낸다.
+    pub fn wake_sender(&self) -> orbivisor_driver::UdpWakeSender {
+        orbivisor_driver::UdpWakeSender {
+            #[cfg(feature = "dpm-it")]
+            target: self.test.wol_target,
+            ..Default::default()
+        }
+    }
+
+    /// 전원 관리자 설정(2초 모음·30초 다시 봄). 시험 빌드(`dpm-it`)는 `[test] dpm_tick_secs`로 둘 다 줄인다.
+    pub fn power_manager_config(&self) -> orbivisor_api::PowerManagerConfig {
+        #[cfg(feature = "dpm-it")]
+        if let Some(secs) = self.test.dpm_tick_secs {
+            let d = Duration::from_secs(secs.max(1));
+            return orbivisor_api::PowerManagerConfig { tick: d, full: d };
+        }
+        orbivisor_api::PowerManagerConfig::default()
+    }
+
+    /// DPM 설정의 "분" 하나(초). 시험 빌드(`dpm-it`)만 `[test] dpm_minute_secs`로 줄인다.
+    pub fn dpm_minute_secs(&self) -> u64 {
+        #[cfg(feature = "dpm-it")]
+        if let Some(secs) = self.test.dpm_minute_secs {
+            return secs.max(1);
+        }
+        60
+    }
+
+    /// 전원 관리자의 부하 기록 읽기. 시험 빌드(`dpm-it`)는 `[test] dpm_load_pct`면 모든 노드·범위를 그 CPU %로 답한다.
+    pub fn dpm_history(&self) -> Option<orbivisor_api::power_manager::DpmHistory> {
+        #[cfg(feature = "dpm-it")]
+        if let Some(pct) = self.test.dpm_load_pct {
+            return Some(Arc::new(move |_, q| {
+                Ok(flat_cpu_history(&q, f32::from(pct)))
+            }));
+        }
+        None
+    }
+
+    /// 늘 이 W로 볼 노드 전력. 시험 빌드(`dpm-it`)의 `[test] power_w`만 있다.
+    pub fn fixed_power_w(&self) -> Option<f64> {
+        #[cfg(feature = "dpm-it")]
+        if let Some(w) = self.test.power_w {
+            return Some(f64::from(w));
+        }
+        None
     }
 
     /// HA 검사기가 읽는 sysfs·procfs의 뿌리. 시험 빌드(`ha-it`)는 `[test] health_root` 아래의 가짜 트리를 쓴다.
@@ -1531,13 +1594,14 @@ fn default_runtime_threads() -> usize {
 }
 
 /// 시험 고리(시험 빌드에만): 굶김 시험(설계 §3.4), 호스트 종료 정책 시험, 균형 조정기 간격(마이그레이션 시험),
-/// 핫플러그 기다림(실제 QEMU 시험), 지표 기록 주기(계획 60)
+/// 핫플러그 기다림(실제 QEMU 시험), 지표 기록 주기(계획 60), DPM 여러 데몬 시험(계획 93-8)
 #[cfg(any(
     feature = "starve-it",
     feature = "ha-it",
     feature = "migration-it",
     feature = "qemu-it",
-    feature = "metrics-it"
+    feature = "metrics-it",
+    feature = "dpm-it"
 ))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1611,6 +1675,68 @@ pub struct TestSection {
     #[cfg(feature = "soak-it")]
     #[serde(default)]
     pub task_finished_grace_secs: Option<u64>,
+    /// 대기에 들어갈 때(`node-standby`) 호스트를 끄는 대신 이 프로세스만 끝낸다(`exit` — 계획 93-8). `ethtool`도 부르지 않는다.
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub host_poweroff: Option<HostPoweroff>,
+    /// WoL 매직 패킷을 서브넷 브로드캐스트 대신 이 주소로 보낸다(가짜 WoL 수신기).
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub wol_target: Option<SocketAddr>,
+    /// 이 노드의 전력을 늘 이 W로 본다(모델 원천 — 하드웨어 수집기가 없어도 표본·전력 기록에 실린다).
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub power_w: Option<u32>,
+    /// 전원 관리자가 바뀜을 몰아 보고 다시 보는 간격(초, 기본 2·30)
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub dpm_tick_secs: Option<u64>,
+    /// DPM 설정의 "분" 하나(초, 기본 60): 끄기 사이·깨운 뒤 다시 끄기까지·자리 모자람 기억을 줄인다.
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub dpm_minute_secs: Option<u64>,
+    /// 전원 관리자가 모든 노드의 CPU 기록(지난 창·어제·지난주)을 이 %로 본다(노드 기록 대신 — 한 호스트의 데몬들은 CPU를
+    /// 함께 써서 낮음 창을 믿을 수 없다).
+    #[cfg(feature = "dpm-it")]
+    #[serde(default)]
+    pub dpm_load_pct: Option<u8>,
+}
+
+/// `[test] host_poweroff`
+#[cfg(feature = "dpm-it")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostPoweroff {
+    /// 프로세스만 끝낸다(종료 상태 0).
+    Exit,
+}
+
+/// 범위 `q`를 분마다 CPU `pct` %로 채운 기록 답(`[test] dpm_load_pct`)
+#[cfg(feature = "dpm-it")]
+fn flat_cpu_history(
+    q: &orbivisor_types::metrics::HistoryQuery,
+    pct: f32,
+) -> orbivisor_types::metrics::HistoryReply {
+    use orbivisor_types::metrics::{Cf, HistoryReply, Tier};
+    const STEP: i64 = 60_000;
+    let start = q.from - q.from.rem_euclid(STEP);
+    let count = usize::try_from((q.until - start).max(0) / STEP + 1).unwrap_or(1);
+    let column = Cf {
+        avg: vec![Some(pct); count],
+        max: vec![Some(pct); count],
+        ..Cf::default()
+    };
+    HistoryReply {
+        tier: Tier::Min1,
+        step_ms: STEP,
+        start,
+        columns: [("cpu".to_string(), column)].into(),
+        stats: Default::default(),
+        pct: Default::default(),
+        covered_from: None,
+        top: Vec::new(),
+        host_mem_mib: None,
+    }
 }
 
 #[cfg(feature = "starve-it")]

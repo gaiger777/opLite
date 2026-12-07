@@ -105,7 +105,12 @@ pub async fn get_prometheus(
     let text = state
         .prometheus_cache
         .get_or_render(Instant::now(), || async {
-            Ok::<_, ApiError>(render(&snapshot(&state)?).into())
+            let mut snap = snapshot(&state)?;
+            // 클러스터 전력(계획 93-2)은 노드마다 묻는 값이라 리더만 낸다.
+            if snap.is_leader {
+                snap.cluster_power_w = crate::energy::cluster_power_now(&state).await;
+            }
+            Ok::<_, ApiError>(render(&snap).into())
         })
         .await?;
     Ok(([(CONTENT_TYPE, CONTENT_TYPE_TEXT)], text.to_string()).into_response())
@@ -132,6 +137,8 @@ pub(crate) struct Snapshot {
     pub is_leader: bool,
     /// 이 노드가 가진 `firing` 경보 수(info, warning, critical). 경보 장부가 없는 노드(위트니스)는 None이다.
     pub alerts_firing: Option<[u64; 3]>,
+    /// 클러스터 지금 W(계획 93-2 — 리더만, 노드 마지막 표본 합). 모르면 None이다.
+    pub cluster_power_w: Option<f64>,
 }
 
 /// VM 단계(레이블 `phase`). 없는 단계도 0으로 내보내 시리즈가 사라지지 않게 한다.
@@ -236,6 +243,7 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         leader_present: health.quorum,
         is_leader: health.leader == Some(NodeId(state.node)),
         alerts_firing: crate::alerts::firing_counts(state),
+        cluster_power_w: None,
     })
 }
 
@@ -398,7 +406,31 @@ pub(crate) fn render(s: &Snapshot) -> String {
             f.add(&node, value);
             families.push(f);
         }
+        // 노드 전력(계획 93-2): 원천을 레이블로, 추정 원천(RAPL·모델)이면 1
+        if let Some(source) = n.power_source {
+            let mut f = Family::new(
+                "orbivisor_node_power_watts",
+                "Power drawn by the node in watts, by reading source (BMC, IPMI, hwmon meter, RAPL or model), last 5 s sample.",
+            );
+            f.add(&[node[0], ("source", source.as_str())], n.power_w);
+            families.push(f);
+            let mut f = Family::new(
+                "orbivisor_node_power_estimated",
+                "Whether the node power is an estimate (RAPL or model) (1) or measured (0).",
+            );
+            f.add(
+                &node,
+                n.power_w.map(|_| f64::from(u8::from(n.power_estimated))),
+            );
+            families.push(f);
+        }
     }
+    let mut f = Family::new(
+        "orbivisor_cluster_power_watts",
+        "Power drawn by all nodes in watts (sum of their last samples); only the Raft leader exports it.",
+    );
+    f.add(&[], s.cluster_power_w);
+    families.push(f);
     let mut used = Family::new(
         "orbivisor_pool_used_bytes",
         "Used bytes of a storage pool ready on this node.",
@@ -418,7 +450,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
         "VMs placed on this node; joins vm_id to the VM name.",
     );
     type VmValue = fn(&VmSample) -> Option<f64>;
-    let vm_rows: [(&'static str, &'static str, VmValue); 8] = [
+    let vm_rows: [(&'static str, &'static str, VmValue); 9] = [
         (
             "orbivisor_vm_cpu_usage_ratio",
             "CPU usage of the VM relative to its vCPUs (1 = all busy), last 5 s sample.",
@@ -458,6 +490,11 @@ pub(crate) fn render(s: &Snapshot) -> String {
             "orbivisor_vm_network_transmit_bytes_per_second",
             "Bytes sent by the VM's guest NICs per second.",
             |v| v.net_tx_bps,
+        ),
+        (
+            "orbivisor_vm_power_watts",
+            "Estimated power share of the VM in watts (CPU time share of the dynamic power plus memory share of the idle power).",
+            |v| v.power_w,
         ),
     ];
     let mut vm_families: Vec<Family> = vm_rows
@@ -504,6 +541,11 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
+            co2_rate: None,
         }
     }
 
@@ -518,6 +560,7 @@ mod tests {
             disk_write_iops: None,
             net_rx_bps: None,
             net_tx_bps: Some(3.0),
+            power_w: None,
         }
     }
 
@@ -536,6 +579,7 @@ mod tests {
             leader_present: true,
             is_leader: false,
             alerts_firing: Some([0, 2, 1]),
+            cluster_power_w: None,
         };
         let expected = r#"# HELP orbivisor_cluster_leader_present Whether this node knows a cluster leader that has a quorum (1) or not (0).
 # TYPE orbivisor_cluster_leader_present gauge
@@ -628,6 +672,41 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
         // 경보 장부가 없는 노드(위트니스)는 경보 수를 내지 않는다.
         assert!(!text.contains("orbivisor_alerts_firing"));
         assert!(!text.contains("orbivisor_pool_"));
+    }
+
+    /// 계획 93-2: 노드 전력은 원천 레이블과 추정 표시, VM은 추정 몫, 클러스터 전력은 값이 있을 때(리더)만 낸다. 전력을
+    /// 모르면 그 줄들이 없다(옛 출력 그대로).
+    #[test]
+    fn renders_power_lines() {
+        let plain = render(&Snapshot {
+            node: "node1".into(),
+            sample: Some(node_sample()),
+            vms: vec![(Uuid::from_u128(1), "web".into(), Some(vm_sample()))],
+            ..Snapshot::default()
+        });
+        assert!(!plain.contains("power"), "{plain}");
+        let mut sample = node_sample();
+        sample.power_w = Some(312.5);
+        sample.power_source = Some(orbivisor_types::power::PowerSource::Rapl);
+        sample.power_estimated = true;
+        let mut vm = vm_sample();
+        vm.power_w = Some(41.25);
+        let text = render(&Snapshot {
+            node: "node1".into(),
+            sample: Some(sample),
+            vms: vec![(Uuid::from_u128(1), "web".into(), Some(vm))],
+            cluster_power_w: Some(900.0),
+            ..Snapshot::default()
+        });
+        for line in [
+            "# TYPE orbivisor_node_power_watts gauge",
+            "orbivisor_node_power_watts{node=\"node1\",source=\"rapl\"} 312.5",
+            "orbivisor_node_power_estimated{node=\"node1\"} 1",
+            "orbivisor_cluster_power_watts 900",
+            "orbivisor_vm_power_watts{vm_id=\"00000000-0000-0000-0000-000000000001\"} 41.25",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
     }
 
     /// 만료 뒤 동시에 온 긁기는 한 번만 만들고 그 답을 함께 쓴다. TTL이 지나면 다시 만든다. 실패는 캐시하지 않는다

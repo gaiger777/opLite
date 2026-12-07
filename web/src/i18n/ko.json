@@ -6149,7 +6149,8 @@
       "pools": "스토리지 풀 사용",
       "clusterCharts": "클러스터 부하 차트",
       "favorites": "즐겨찾기",
-      "capacity": "용량 여유"
+      "capacity": "용량 여유",
+      "energy": "에너지"
     },
     "ofHealthy": "/ {{total}} 정상",
     "offlineCount_one": "오프라인 {{count}}",

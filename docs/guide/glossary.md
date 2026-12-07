@@ -207,3 +207,30 @@
 | 바깥에 연결하는 노드 | Nodes that connect out | 공급자에 연결해도 되는 노드(egress) |
 | 대체 모델 | Fallback model | 모델이 거절했을 때 공급자가 대신 쓰는 모델 |
 | 집 노드 | Home node | 대화 파일이 있는 노드(질문을 처음 받은 노드) |
+
+## 에너지와 전원 관리
+
+계획 93. 홈 에너지 위젯·노드 전력 구획·전원 관리 대화상자·설정 › 탄소·전원 관리(DPM) 카드·용량 계획 › 전원 탭의 낱말([에너지와 전원 관리](energy.md)).
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| DPM(전원 관리) | DPM (Power management) | 분산 전원 관리 — 한가한 클러스터에서 안전한 노드 하나를 비워 대기로 끄고 필요하면 깨움. 모드 끔·추천·자동(`off`·`recommend`·`auto`) |
+| 대기 | Standby | DPM이나 `node standby`가 비워 OS로 끈 노드의 단계(`standby`). 유지보수 그대로, 멤버십에 남음. 오프라인(뜻밖에 꺼짐)과 다르다 — 맵은 흐리게 + ☾ |
+| 비우는 중 / 끄는 중 / 깨우는 중 | Emptying / Powering off / Waking | 대기로 가는·돌아오는 단계(`evacuating`·`powering_off`·`waking`) |
+| 깨우기 | Wake | 대기 노드를 Wake-on-LAN·BMC 켜기·명령으로 켬. 방법마다 5분, 모두 15분 |
+| 깨우기 실패 | Wake failed | 15분 안에 깨우지 못한 단계(`wake_failed`) — 경보 `node_wake_failed`, 손으로 다시 깨울 때까지 DPM이 고르지 않음 |
+| 깨우기 시험 | Wake test | 노드를 지금 대기에 넣고 정해진 초 뒤 깨워 깨우기 방법을 증명(`power-test`, 기록 `wake_verified`). 자동 모드는 이것을 지난 노드만 끈다 |
+| 깨우기 방법 | Wake method | 노드마다 1~3개, 앞에서부터: Wake-on-LAN·BMC 켜기·명령 |
+| 전력 원천 | Power source | 노드 W를 읽는 곳 — BMC(Redfish·IPMI)·호스트 안 IPMI·전력계(hwmon)·RAPL·모델. RAPL·모델은 추정 |
+| 추정 | Estimated | 잰 값이 아닌 전력(RAPL·모델 원천, VM 몫). 계량 품질 표시 `power_estimated` |
+| 유휴 전력 | Idle power | 노드가 놀 때 쓰는 W — 설정하거나 1주 기록에서 배움("배운 값"). VM 몫의 유휴 부분과 아낀 Wh의 기준 |
+| 대기 전력 | Standby power | 대기 중 노드가 쓰는 W(`standby_w`, 설정값 — 재지 못함, 기본 0) |
+| 전력량 | Energy | kWh. 화면 열 이름 |
+| 탄소 강도 | Carbon intensity | 전기 1 kWh의 탄소(g CO₂e/kWh). 기본 강도 + 주간 일정, 잰 때의 강도로 기록 |
+| 탄소 | Carbon | 전력량 × 탄소 강도(kg CO₂e) |
+| PUE | PUE | 시설 전력 ÷ IT 전력(1.0~3.0). kWh·탄소 합에 곱함(기록·VM 사용량에는 곱하지 않음) |
+| 잰 비율 | Measured | 기간 가운데 전력 값이 있는 시간의 비율(`coverage` — 대기 시간은 분모에서 뺌) |
+| 아낌 | Saved | 대기 동안 아낀 전력량의 근사 — 대기 시간 × (유휴 W − 대기 W) |
+| 추천 / 적용 | Recommendations / Apply | 추천 모드에서 리더가 게시한 끄기·깨우기·되돌리기. 적용하면 리더가 다시 확인한 뒤 실행 |
+| 끄기 허용 창 | Power-off windows | DPM이 끌 수 있는 요일·시각(비면 아무 때나) |
+| 내다보기 | Lookahead | 어제·지난주 같은 시각의 부하로 곧 바빠질지 봄 |

@@ -52,6 +52,7 @@ import "@/dashboard/HomeWidgets";
 import {
   type Column,
   DEFAULT_LAYOUT,
+  ENERGY,
   type HomeLayout,
   PLACE,
   placeOf,
@@ -103,9 +104,11 @@ function focusLater(selector: string, fallback?: string) {
 const handleOf = (id: WidgetId) => `[data-edit-handle="${id}"]`;
 
 /** 보이지 않는 위젯과 켤 수 없는 까닭(권한·휴대폰) */
-function useHidden({ visible, unavailable, phone }: EditProps) {
+function useHidden({ layout, visible, unavailable, phone }: EditProps) {
   const { t } = useTranslation();
-  const items = WIDGETS.filter((w) => !visible.includes(w));
+  // 에너지 카드(계획 93-7)는 그릴 배치에 있을 때만(전력 원천이 있는 클러스터 — `withEnergy`) 고를 수 있다
+  const all: readonly WidgetId[] = layout.order.includes(ENERGY) ? [...WIDGETS, ENERGY] : WIDGETS;
+  const items = all.filter((w) => !visible.includes(w));
   const reason = (w: WidgetId) =>
     unavailable.has(w)
       ? t("homeEdit.noAccess")

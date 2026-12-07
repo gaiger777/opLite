@@ -229,6 +229,8 @@ struct Services {
     drift: orbivisor_api::DriftChecker,
     /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
     sdn_auto: orbivisor_api::SdnAutoKeeper,
+    /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
+    power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
     http01: Option<orbivisor_api::acme::http01::Http01Server>,
     /// 리더가 SDN 네트워크를 OVN NB에 맞추고 지운 노드의 SB chassis를 지운다(계획 65).
@@ -320,6 +322,7 @@ impl Services {
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
+        self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
         }
@@ -739,9 +742,12 @@ impl Member {
             });
         // 하드웨어 수집기(계획 82, Linux만): 캐시를 지표 측정기(최고 온도)·API·다른 노드(`ReadHardware`)가 함께 읽는다.
         let hardware_config = config.hardware_config();
-        let hardware_shared = hardware_config
-            .as_ref()
-            .map(|_| Arc::new(crate::hardware::Shared::default()));
+        // 시험 빌드의 고정 전력(`[test] power_w`)은 수집기가 없어도 캐시를 둔다.
+        let hardware_shared = (hardware_config.is_some() || config.fixed_power_w().is_some())
+            .then(|| Arc::new(crate::hardware::Shared::default()));
+        if let (Some(shared), Some(w)) = (&hardware_shared, config.fixed_power_w()) {
+            shared.fix_power(w);
+        }
         let hardware_source: Option<Arc<dyn orbivisor_peer::HardwareSource>> =
             hardware_shared.as_ref().map(|shared| {
                 Arc::new(crate::hardware::LiveSource {
@@ -884,6 +890,8 @@ impl Member {
             state.ai = ai.clone();
             state.topology = topology_source.clone();
             state.hardware = hardware_source.clone();
+            state.dpm_history = config.dpm_history();
+            state.dpm_minute_secs = config.dpm_minute_secs();
             state.fence = fence;
             state.placement = placement;
             state.fleet = fleet;
@@ -1082,6 +1090,13 @@ impl Member {
         let lease_stale = ha
             .clone()
             .map(|guard| Arc::new(move || guard.stale()) as crate::hardware::LeaseStale);
+        // 유휴 W는 전력 기록으로 배운다(계획 93-2).
+        if let Some(shared) = &hardware_shared {
+            let shared = shared.clone();
+            history.learn_idle_into(Arc::new(move |mins: &[f64], avgs: &[f64]| {
+                shared.learn_power_idle(mins, avgs)
+            }));
+        }
         let hardware = hardware_config.zip(hardware_shared).map(|(c, shared)| {
             on(&rt.work, || {
                 crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared, lease_stale)
@@ -1141,6 +1156,9 @@ impl Member {
         runner_config.qemu_img = config.qemu_img.clone();
         runner_config.backup_serve_exe = std::env::current_exe().ok();
         runner_config.backup_serve_scope = config.hypervisor.systemd_scope;
+        // DPM(계획 93-5): 대기에 들어갈 때 WoL 켜고 `systemctl poweroff`, 다른 노드를 깨우는 매직 패킷(UDP 9)
+        runner_config.host_power = Some(Arc::new(config.host_power()));
+        runner_config.wake = Some(Arc::new(config.wake_sender()));
         // ESXi 가져오기의 자격 증명은 API가 받아 두고 가져오기 Task가 쓴다.
         runner_config.import_credentials = state.import_credentials.clone();
         runner_config.ceph = Some(ceph.clone());
@@ -1257,6 +1275,10 @@ impl Member {
         // SDN 자동 관리: 리더가 첫 중앙·chassis·중앙 늘리기·바꾸기 Task를 만든다(계획 92).
         let sdn_auto = on(&rt.work, || {
             orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
+        });
+        // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
+        let power = on(&rt.work, || {
+            orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
         });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {
@@ -1375,6 +1397,7 @@ impl Member {
                 acme,
                 drift,
                 sdn_auto,
+                power,
                 http01,
                 ovn_sync,
                 telemetry,

@@ -697,6 +697,7 @@ impl Modify for ManifestSchemas {
                 ManifestKind::AcmeDns => "AcmeDnsSpec",
                 ManifestKind::Certificate => "CertificateSpec",
                 ManifestKind::NodeHardware => "NodeHardwareSpec",
+                ManifestKind::NodePower => "NodePowerSpec",
             };
             let mut object = ObjectBuilder::new()
                 .property(

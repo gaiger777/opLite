@@ -529,6 +529,7 @@ sequenceDiagram
 | `RemotePoller` | 원격 클러스터 상태 모으기 | 30초 | `remotes.rs:558-559,608` |
 | `OvnSync` | Raft의 SDN 네트워크·서브넷·VM NIC·라우터·유동 IP·보안 그룹·부하 분산기·QoS·옮기기 다리를 OVN NB에 맞추기(다른 것만, 펜싱 토큰), 지운 노드의 SB chassis 지우기(모든 노드가 `sdn-services`면 중앙 에이전트가 대신), 10초마다 게이트웨이 주인·LB 멤버 건강 관찰(SDN 경보 입력), `SdnStatus.sync`(§11.4~§11.6). `Sdn`이 `ready`가 아니면 쉼 | 바뀌면 0.5초 모아, 60초마다, 리더 확인 1초 | `ovn_sync/mod.rs:44-48,82-83,136,486` |
 | `SdnAutoKeeper` | SDN 자동 관리(계획 92, §11.4): 끝난 Task 기록 → 순수 `auto::plan` → `sdn_ops`로 `sdn-init`·`sdn-chassis-install`(동시 4)·`sdn-central-add`·`sdn-central-remove` Task 만들기, `SdnStatus.auto`의 `waiting`·`last_action`, 준비된 SDN에 SDN 경보 여덟 한 번. `SdnSpec.auto`가 없거나 모든 노드가 `sdn-builtin`이 아니면 쉼 | 바뀌면 2초 모아, 30초마다 | `sdn_auto.rs:51,133` |
+| `PowerManager` | DPM(계획 93, §5.8): 끝 단계가 아닌 노드마다 단계 옮김(`power_sequence_with` — 비우기 끝 → `node-standby`, 끄는 중·대기 노드의 BMC 전원 읽기 30초·5분, 깨우기 방법마다 5분·모두 15분), 입력 모으기(노드 부하 기록 5분 캐시·내다보기·HA 대비 게시판 값·자리 모자람 신호 5분·Raft joint) → 순수 `dpm::plan` → 되돌리기·깨우기·`auto`면 끄기 하나·`recommend`면 추천, 게시판 `PlacementBoard.dpm`(노드 사이 `ReadPlacement`로 다른 노드도 읽음), `NodePower.status`는 바뀔 때만, 경보 `node_wake_failed`. 진행은 `NodePower.status`(Raft)라 새 리더가 `read_barrier` 뒤 잇거나 되돌린다. 모든 노드가 `dpm`이 아니면 깨우기만 | 바뀌면 2초 모아, 30초마다 | `power_manager.rs:42-50,67-68,94,566`, `node_power.rs:895` |
 | `DriftChecker` | 적용 묶음마다 선언(`declared`)과 실제를 계획과 같은 비교 함수(`declarative::plan::compare`)로 견줘 `ApplySet.status.drift`(modified·missing·unmanaged, 칸마다 처음 바꾼 이력 줄 `by`)를 쓰기(결과가 바뀔 때만). 경보 `apply_set_drift`의 입력(계획 73) | 10초(그사이 revision이 바뀌었으면), 아니어도 300초 | `drift.rs:45-46` |
 | `AcmeRenewer` | 인증서마다 할 일(받은 것 없음·이름·키 바뀜·`renew_at` 지남, 물러서는 중 제외)을 순수 함수 `due`·`plan`으로 정해 Task `acme-order` 만들기(노드마다는 그 노드, 공유는 리더 또는 id가 가장 작은 온라인 노드, 클러스터 동시 2), 하루 한 번 ARI 창 다시 묻기, 지난 HTTP-01 답 치우기. 진행은 인증서 status(Raft)에 있어 새 리더가 잇는다(계획 73) | 60초 | `acme/renewer.rs:36` |
 | `VmwareScheduler` | VMware 이전 계획(`running`)의 항목마다 `vmware-sync`(전체·델타)·`vmware-cutover`(예약 전환 `cutover.at`, 항목에 요청 시각을 먼저 적어 한 번만)·`vmware-cleanup`(취소) Task 만들기. 계획의 동시 수·같은 ESXi 호스트·같은 노드 한도(모든 계획의 Task를 셈), 델타·전환이 새 전체 복사보다 먼저. 모든 항목이 끝난 계획을 `finished`로. 진행은 항목(Raft)에 있어 새 리더가 다음 틱에 잇는다(계획 72). 기능 `vmware-migrate`가 모든 노드에 있을 때만 | 15초 | `vmware_scheduler.rs:40-51,383` |
@@ -677,6 +678,16 @@ Task는 이름 순으로 VM을 하나씩 라이브 마이그레이션하고 hard
 (`crates/orbivisor-api/src/tasks/drain.rs:1-4`). 유지보수 노드는 배치와 HA 대상에서 빠진다(`scheduler.rs:294,394`). 호스트 종료
 정책(`conditional` 기본: 재부팅은 freeze, 끄기는 failover; `freeze`, `failover`, `migrate`)은
 `crates/orbivisord/src/shutdown.rs:74-81`에 있다.
+
+**대기(계획 93).** 비우기 위에 "끄고 다시 깨우기"를 얹었다. 노드마다 따로 둔 종류 `NodePower`(`NodeSpec`은 `deny_unknown_fields`라 펜싱·하드웨어처럼
+따로 — `crates/orbivisor-types/src/dpm.rs`)의 spec이 깨우기 방법(WoL·BMC·명령)·`dpm: auto|exclude`·`standby_w`를, status가 단계
+`active → evacuating → powering_off → standby → waking → active`(실패는 `wake_failed`)와 `since`·Task·`wake_verified`·기록 50개를 든다. 단계 옮김은 순수
+`advance`(`powering_off` 10분, 깨우기 방법마다 5분·모두 15분), 끌 수 있나는 순수 `plan`·`judge_off`(안전 규칙 12개 — 투표 멤버·리더·위트니스·SDN 중앙·Ceph·
+노드 로컬 볼륨 VM·복제 대상은 끄지 않음, 끈 뒤 N+1 `ok`는 `simulate`와 같은 함수)다. `evacuating`은 `start_drain`(유지보수 + `node-drain`), `powering_off`는 그 노드의
+Task `node-standby`(빈 노드·유지보수·단계를 노드가 스스로 확인 → WoL 포트에 `ethtool -s IF wol g` → 성공 기록이 Raft에 닿은 뒤 `systemctl poweroff` —
+`crates/orbivisor-api/src/tasks/power.rs`), 깨우기는 Task `node-wake`(WoL은 같은 서브넷의 켜진 노드가 UDP 9번 매직 패킷 — `crates/orbivisor-driver/src/wake.rs`,
+BMC·명령은 리더가 `PowerFence::on` 뒤 끝난 기록 Task). 대기 노드는 유지보수 그대로라 경보·HA 대상·배치에서 이미 빠지고, Raft 멤버십은 그대로라 깨어나면 따라잡는다.
+리더의 `PowerManager`(§4)가 차례를 민다. 손 대기·깨우기·깨우기 시험은 `crates/orbivisor-api/src/node_power.rs`.
 
 ---
 
@@ -1672,7 +1683,9 @@ graph LR
 
 - **메모리**: 계열마다 `VecDeque` 720개(5초 × 1시간). 1시간 동안 새 점이 없는 VM 계열은 지운다
   (`crates/orbivisord/src/metrics/store.rs:17-105`).
-- **디스크(RRD)**: `{data_dir}/metrics/node.rrd`, `metrics/vm/{id}.rrd`, `metrics/pool/{id}.rrd`.
+- **디스크(RRD)**: `{data_dir}/metrics/node.rrd`, `metrics/vm/{id}.rrd`, `metrics/pool/{id}.rrd`. 따로 둔 파일 둘 — 할당·프로비전 `metrics/alloc/`(계획 81)과
+  노드 전력 `metrics/power/node.rrd`(계획 93, 칸 `power_w` W·`co2_rate` g/h, id 18·19, 전력이 있는 표본만 쓰므로 원천 없는 노드에는 없음). 기존 파일의 칸 목록에
+  새 칸을 넣지 않는 까닭: 앞 판이 모르는 칸 id가 든 파일을 깨진 것으로 본다. 기간 kWh는 이 칸의 AVG를 적분한다(빈 칸은 `coverage` — `energy::integrate`).
 
 | 단 | 간격 × 칸 | 보존 | 칸 내용 |
 |---|---|---|---|
@@ -1750,7 +1763,9 @@ graph LR
 `GET /api/v1/metrics`(텍스트 형식 0.0.4)는 **노드마다** 자기 노드, 자기 VM, 자기 준비된 풀, 클러스터 게이지
 (`orbivisor_cluster_*`, `orbivisor_node_is_raft_leader`, `orbivisor_alerts_firing`)를 낸다. 설정 `prometheus.enabled`가
 꺼져 있으면 404, Node 읽기와 루트 VM 읽기 권한이 필요하다(viewer 토큰이면 됨). 5초 캐시, 15초보다 오래된 VM 점은 뺀다
-(`crates/orbivisor-api/src/prometheus.rs:1-456`). 그래서 Prometheus는 모든 노드를 긁어야 한다.
+(`crates/orbivisor-api/src/prometheus.rs:1-456`). 그래서 Prometheus는 모든 노드를 긁어야 한다. 계획 93의 전력 게이지
+`orbivisor_node_power_watts{node,source}`·`orbivisor_node_power_estimated`·`orbivisor_vm_power_watts`는 노드마다, `orbivisor_cluster_power_watts`는 겹쳐 더하지
+않게 **리더 노드만** 낸다(`prometheus.rs:412-429,495`).
 
 ### 12.7 운영자 대시보드: 물리 관계·용량·링크 경보 (계획 75)
 
@@ -1906,7 +1921,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`, …, `sdn-builtin`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`, …, `sdn-builtin`, `power-metrics`, `dpm`, `usage-energy`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.
@@ -1914,7 +1929,8 @@ ACME로 자동 갱신할 수 있다(계획 73).
   아는 기능의 교집합, 계획 88)로 확인한다. 이 끝점이 없는 옛 서버는 기능이 하나도 없는 것으로 본다.
 - 배경 루프도 같은 방식으로 옛 동작으로 돌아간다: `VoterKeeper`(`voter-limit`), 관찰 노드(`observer`), 리스 기반
   생존(`lease-liveness`, 없으면 Ping), 세션 공유(`shared-sessions`, 없으면 노드 메모리), 지표 기록 넘기기
-  (`metrics-history`).
+  (`metrics-history`). `PowerManager`(계획 93)는 모든 노드가 `dpm`이 아니면 끄지 않고 대기 노드 깨우기만 한다. `require_feature`는 대기(꺼진) 노드의
+  마지막 기능 목록도 세므로 옛 판 대기 노드가 남으면 새 기능이 켜지지 않는다 — 업그레이드 전에 깨운다.
 - **직렬화 호환.** 새 필드는 `#[serde(default, skip_serializing_if…)]`로 더해 옛 노드가 읽고 쓸 수 있게 한다
   (`crates/orbivisor-cluster/src/types.rs:127-148`). 옛 노드가 몰래 덮어쓰면 안 되는 변경은 새 필드 대신 **새 명령**으로
   만들어 옛 노드가 아예 실패하게 한다(예: `UpdateStatusIf`, `types.rs:54-56`). 단일 링크 노드의 `OrbNode`는 openraft
@@ -2134,6 +2150,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | 폴더(계획 62) | `AuthzIndex`가 `cluster.follow`, ApiToken도 세대를 올림 | `Authz`가 `cluster.watch`, ApiToken은 안 올림 |
 | 지표(계획 60) | 노드 RRD 약 380 KiB, 풀 약 90 KiB, `fallocate`, 넘친 알림은 하나로 합침 | 376 KiB, 92 KiB, NaN 파일 쓰고 rename, 넘치면 추적 멈추고 `overflow` 표시 |
 | 규칙 빌더·하드웨어(계획 82) | 경보 규칙 전용 쪽(`/alerts/rules/-new`)과 왼쪽 부품 상자, 템플릿 "로컬 풀 > 85 그리고 디스크 쓰기", 하드웨어 화면 "지금 읽기" | 규칙 대화상자 안 빌더(부품 상자 없음 — `[+ 조건]`과 카드 끌기, `-new`는 대화상자를 여는 주소), 템플릿은 노드 파일 시스템 > 85 %(풀은 노드 지표와 섞이지 않음), "지금 읽기" 없음 |
+| 에너지(계획 93) | 규칙 3 대기 learner 2, 모드 off면 모든 대기 노드를 깨움, 비우는 중 리더가 바뀌면 새 리더가 이음, `orbivisor_node_standby` 게이지, `node wake --all`, 자동 행동의 감사 주체 `system:dpm`, 곁 장부는 JSON이라 새 칸이 그냥 지나감 | 남는 비투표 구성원 1(`MIN_SPARE_MEMBERS`), DPM이 넣은 대기만 깨움(손 대기는 그대로), 실제 시험에서는 새 리더가 규칙 2로 되돌림, 게이지·`--all` 없음, 사용자 없는 시스템 줄(`detail`의 `dpm:`), 곁 장부 날 줄 판 2(전력 칸이 있을 때만) |
 
 ---
 

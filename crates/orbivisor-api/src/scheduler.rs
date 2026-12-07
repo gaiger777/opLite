@@ -1638,6 +1638,7 @@ mod tests {
             file_restore: None,
             hardware: None,
             flows: None,
+            power: None,
         };
         n
     }

@@ -54,7 +54,7 @@ use crate::metrics::{
 };
 use crate::migration::{IncomingMigration, MigrateIncomingRequest, MigrationReceiver};
 use crate::pki::{NodeTls, node_id_of};
-use crate::placement::{PlacementRequest, PlacementSource};
+use crate::placement::{PlacementRequest, PlacementSource, ShortfallRequest};
 use crate::proto::peer_server::{Peer, PeerServer};
 use crate::replica::{
     ReplicaAbortRequest, ReplicaFinishRequest, ReplicaPrepareRequest, ReplicaReceiver,
@@ -609,6 +609,22 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(status))
+    }
+
+    async fn record_placement_shortfall(
+        &self,
+        req: Request<ShortfallRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .placement
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep placement"))?;
+        let reason = req.into_inner().reason;
+        self.offload(async move { source.shortfall(reason).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(()))
     }
 
     async fn node_disks(

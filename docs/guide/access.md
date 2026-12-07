@@ -87,6 +87,12 @@ cargo build -p orbivisord --release --features web-ui     # web/dist를 바이�
   없는) 상대 VM은 주소만 보인다(`peer_ref.kind: vm_hidden`). 제안 **적용·집행**은 이것만으로 안 되고 그룹 쓰기(`network.config`)와 NIC를 바꿀 VM마다
   `vm.config`가 있어야 한다. 규칙 맞은 수(`GET /security-groups/{key}/hits`)는 그룹 읽기(`cluster.read`)다. 섞인 판에서 이 권한을 담은 역할·토큰 쓰기는
   409 `cluster_upgrading`([흐름 관측과 보안 그룹 제안](flows.md#쓸-수-있는-때와-권한)).
+- **전원 관리·에너지**(계획 93 — 새 권한 없음). 노드 전원 관리 설정(리소스 종류 `node-power`, `GET`·`PUT`·`DELETE /nodes/{key}/power-settings`)의 쓰기와
+  노드를 끄고 켜는 일(`POST /nodes/{key}/standby`·`wake`·`power-test`, DPM 추천 적용 `POST /dpm/recommendations/{id}/apply`), 설정 `energy`(`PATCH /settings`)는
+  루트 `cluster.admin`(내장 `admin`만 — 노드를 끄는 일이라 `operator`에 없음)이다. 깨우기 방법 `command`는 리더 노드에서 셸로 돌므로 웹은 루트 `cluster.admin`이 아니면
+  그 칸을 숨긴다. 읽기(`GET /energy`·`/energy/history`·`/nodes/{key}/power`·`/nodes/{key}/power-settings`·`/dpm`, 미리 보기 `POST /dpm/preview`)는 루트
+  `cluster.read`(viewer도 됨)다. 폴더 grant만 있는 사용자는 볼 수 없다. 전원 관리자가 스스로 한 끄기·깨우기는 감사 로그에 사용자 없는 시스템 줄
+  `power.standby`·`power.wake`(`detail`에 `dpm:`·`manual:`)로 남는다([에너지와 전원 관리](energy.md#쓸-수-있는-때와-권한)).
 
 ## 외부 인증(LDAP)
 

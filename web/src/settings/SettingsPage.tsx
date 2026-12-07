@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router";
 
-import { useSettings } from "@/api/live";
+import { useList, useSettings } from "@/api/live";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
+import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
+import { loadEnergyStrings } from "@/energy/strings";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
@@ -70,6 +72,26 @@ function useGuide() {
   };
 }
 
+// 에너지 카드(계획 93-7 — 탄소·DPM)는 모든 노드가 기능을 알 때만 받는 조각이다(문구와 함께)
+const EnergySection = lazy(() =>
+  Promise.all([import("@/settings/EnergySection"), loadEnergyStrings()]).then(([m]) => ({
+    default: m.EnergySection,
+  })),
+);
+
+/** 에너지 카드 자리: 모든 노드가 기능을 알 때만 조각을 받는다(다른 카드와 같은 때 노드 목록을 묻는다) */
+function EnergySlot({ write, order }: { write: boolean; order: number }) {
+  const nodes = useList("node");
+  const carbon = clusterHas(nodes.data, POWER_FEATURE);
+  const dpm = clusterHas(nodes.data, DPM_FEATURE);
+  if (!carbon && !dpm) return null;
+  return (
+    <Suspense fallback={null}>
+      <EnergySection write={write} order={order} carbon={carbon} dpm={dpm} />
+    </Suspense>
+  );
+}
+
 /**
  * 설정 › 일반(계획 80-8 — 설계 §6): 처음 설정 도우미, 카드 안 줄(현재 값·기본값/권장 배지·바꾸기·선택 카드), 아래 저장
  * 막대 하나, 설정 찾기(`/`). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고 admin만 바꾼다. 구독은 따로 화면이다.
@@ -126,6 +148,7 @@ export function SettingsPage() {
         <OvercommitSection write={write} order={5} />
         <CpuSettingsSection write={write} order={6} />
         <PrometheusSection write={write} order={7} />
+        <EnergySlot write={write} order={8} />
         <SaveBar />
       </div>
     </SettingsDraftProvider>

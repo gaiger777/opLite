@@ -91,6 +91,14 @@ pub struct AppState {
     pub runtimes: Option<Arc<dyn RuntimeProbe>>,
     /// 노드 전원 끄기 펜싱의 실행기(`fence-test`, 리더의 끄기). 기본은 PATH의 `ipmitool`을 쓰는 [`Fencer`]다.
     pub fence: Arc<dyn PowerFence>,
+    /// 전원 관리자(계획 93-6)가 노드 부하 기록을 읽는 길. 없으면 노드 사이 기록 읽기(`metrics_history::read_history`)다 —
+    /// 시험이 가짜 기록을 넣는다.
+    pub dpm_history: Option<crate::power_manager::DpmHistory>,
+    /// DPM 설정의 "분" 하나(초, 기본 60). 여러 데몬 시험(`orbivisord` `[test] dpm_minute_secs`)이 끄기 사이·깨운 뒤 다시 끄기까지·자리
+    /// 모자람 기억(5분)·부하 다시 읽기(5분)를 줄인다.
+    pub dpm_minute_secs: u64,
+    /// 전원 관리자의 부하 캐시와 추천 적용 잠금(리더 메모리)
+    pub(crate) dpm: crate::power_manager::DpmMemory,
     /// 균형 조정기의 마지막 결과(리더일 때). 노드 사이 RPC(`ReadPlacement`)의 답과 같은 것을 쓴다.
     pub placement: Arc<PlacementBoard>,
     /// 리더에 점수용 부하를 묻지 못했을 때 다시 묻지 않는 끝(`score::scorer`)
@@ -193,6 +201,9 @@ impl AppState {
             ha: None,
             runtimes: None,
             fence: Arc::new(Fencer::default()),
+            dpm_history: None,
+            dpm_minute_secs: 60,
+            dpm: Default::default(),
             placement: Arc::default(),
             placement_backoff: Default::default(),
             placement_apply: Default::default(),

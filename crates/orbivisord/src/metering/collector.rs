@@ -11,11 +11,14 @@
 //!   닫은 칸에 몫이 더 오면 그 칸 전체를 `rev + 1`·`late`로 다시 낸다.
 //! - **체크포인트**: 1분마다 기준·열린 칸·닫은 칸을 `{dir}/open.json`에 원자 쓰기 — 다시 켰을 때 같은 인스턴스면 그 사이 차이를
 //!   잃지 않는다.
+//! - **전력(계획 93-3, 설계 §12.1)**: 표본기의 VM 전력 몫(`power_mw` — 그 표본 간격의 평균)× 간격을 같은 시간 칸 나눔으로
+//!   `energy_mwh`에 쌓고, 표본 시각의 탄소 강도로 `co2_mg`. 같은 인스턴스의 앞 읽기가 있을 때만(첫 구간·새 인스턴스는 몫 없음).
+//!   1 mWh·1 mg보다 작은 나머지는 기준에 두어 다음 표본으로 넘긴다. 기능 `usage-energy`가 모든 노드에 있을 때만([`Collector::set_energy`]).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use orbivisor_types::metering::{MAX_METER_SLOTS, MS_PER_HOUR, Quality, UsageSlot};
 use serde::{Deserialize, Serialize};
@@ -67,7 +70,19 @@ pub struct Reading {
     pub taps: Vec<(String, Option<TapCounters>)>,
     /// tap이 없는 NIC(사용자 모드)가 있다 — 그 NIC의 트래픽은 잴 수 없다(`no_tap`)
     pub untapped: bool,
+    /// 앞 표본부터 이 읽기까지 VM 전력 몫의 평균(mW, 계획 93-3 — 노드 W를 모르면 없음)
+    pub power_mw: Option<u64>,
+    /// 그 노드 전력의 원천이 추정(RAPL·모델)이다
+    pub power_estimated: bool,
 }
+
+/// 시각(유닉스 ms)의 탄소 강도(g/kWh) — 모르면 없음
+pub type Intensity = Arc<dyn Fn(u64) -> Option<f32> + Send + Sync>;
+
+/// 1 mWh = 3,600,000 mW·ms
+const MW_MS_PER_MWH: u128 = 3_600_000;
+/// 1 mg = (mW·ms) × (mg/kWh) ÷ 3.6 × 10¹²
+const CO2_UNIT: u128 = 3_600_000_000_000;
 
 /// VM 하나의 카운터 기준
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +99,16 @@ struct Base {
     disks: BTreeMap<String, DiskCount>,
     #[serde(default)]
     taps: BTreeMap<String, TapCounters>,
+    /// 아직 칸에 넣지 않은 에너지(mW·ms, 1 mWh 아래)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    energy_rem: u64,
+    /// 아직 칸에 넣지 않은 탄소((mW·ms)·(mg/kWh), 1 mg 아래)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    co2_rem: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Base {
@@ -193,6 +218,8 @@ pub struct Collector {
     node: Uuid,
     dir: PathBuf,
     enabled: AtomicU8,
+    /// 전력을 쌓는가(기능 `usage-energy`가 모든 노드에 있음)와 그때의 탄소 강도
+    energy: Mutex<Option<Intensity>>,
     state: Mutex<State>,
 }
 
@@ -237,6 +264,7 @@ impl Collector {
             node,
             dir,
             enabled: AtomicU8::new(ENABLED_UNKNOWN),
+            energy: Mutex::new(None),
             state: Mutex::new(state),
         }
     }
@@ -262,14 +290,21 @@ impl Collector {
         }
     }
 
+    /// 전력 쌓기(계획 93-3): `Some`이면 읽기의 전력 몫을 칸에 쌓고 그 강도로 탄소를 낸다. `None`이면(기능이 모두에게 없음)
+    /// 쌓지 않고, 낼 때 칸의 전력 칸을 뺀다.
+    pub fn set_energy(&self, intensity: Option<Intensity>) {
+        *self.energy.lock().unwrap() = intensity;
+    }
+
     /// 표본기 한 번의 읽기들. `live`는 지금 도는 VM(읽기가 늦은 VM도 포함) — 없는 VM의 기준은 지운다.
     pub fn observe_tick(&self, readings: Vec<Reading>, live: &HashSet<Uuid>) {
         if !self.enabled() {
             return;
         }
+        let energy = self.energy.lock().unwrap().clone();
         let mut st = self.state.lock().unwrap();
         for r in readings {
-            observe(&mut st, self.node, r);
+            observe(&mut st, self.node, r, energy.as_ref());
         }
         st.bases.retain(|vm, _| live.contains(vm));
     }
@@ -279,7 +314,13 @@ impl Collector {
         if !self.enabled() {
             return;
         }
-        observe(&mut self.state.lock().unwrap(), self.node, reading);
+        let energy = self.energy.lock().unwrap().clone();
+        observe(
+            &mut self.state.lock().unwrap(),
+            self.node,
+            reading,
+            energy.as_ref(),
+        );
     }
 
     /// 이 VM의 지금 기준의 pid(마지막 읽기가 그 QEMU를 읽는다)
@@ -370,7 +411,11 @@ impl Collector {
                 .collect()
         };
         let mut sent = 0;
-        for (name, batch) in pending {
+        let energy = self.energy.lock().unwrap().is_some();
+        for (name, mut batch) in pending {
+            if !energy {
+                batch.slots.iter_mut().for_each(strip_energy);
+            }
             match sink.send(batch.hour, now_ms, batch.slots).await {
                 Ok(true) => {
                     let path = self.dir.join(OUTBOX_DIR).join(&name);
@@ -448,6 +493,22 @@ impl MeterSink for orbivisor_cluster::Cluster {
     }
 }
 
+/// 전력 칸을 뺀다(기능 `usage-energy`가 모두에게 없을 때 — 옛 노드가 장부에서 버려 장부가 갈라지지 않게)
+fn strip_energy(s: &mut UsageSlot) {
+    s.energy_mwh = 0;
+    s.co2_mg = 0;
+    s.quality = Quality(s.quality.0 & !Quality::POWER_ESTIMATED);
+}
+
+/// 한 구간의 전력(계획 93-3)
+#[derive(Debug, Clone, Copy)]
+struct Power {
+    mw: u64,
+    /// 탄소 강도(mg/kWh) — 모르면 없음
+    co2_mg_per_kwh: Option<u64>,
+    estimated: bool,
+}
+
 /// `prev` → `now` 카운터 차이. 기준이 없거나(새 장치) 값이 줄었으면 지금 값 전부(카운터는 0부터 센다)와 `true`.
 fn diff_or_all(prev: Option<&[u64]>, now: &[u64]) -> (Vec<u64>, bool) {
     match prev {
@@ -467,7 +528,7 @@ fn tap_array(t: &TapCounters) -> [u64; 4] {
 }
 
 /// 읽기 하나를 기준과 견주어 칸에 더한다.
-fn observe(st: &mut State, node: Uuid, r: Reading) {
+fn observe(st: &mut State, node: Uuid, r: Reading, energy: Option<&Intensity>) {
     let prev = st.bases.get(&r.vm);
     let same = prev.is_some_and(|b| b.same_instance(&r));
     if same && prev.is_some_and(|b| r.at_ms <= b.at_ms) {
@@ -505,6 +566,8 @@ fn observe(st: &mut State, node: Uuid, r: Reading) {
                         .iter()
                         .filter_map(|(n, c)| c.map(|c| (n.clone(), c)))
                         .collect(),
+                    energy_rem: 0,
+                    co2_rem: 0,
                 };
                 st.bases.insert(r.vm, base);
                 return;
@@ -584,6 +647,16 @@ fn observe(st: &mut State, node: Uuid, r: Reading) {
     }
 
     let measured = r.cpu_ns.is_some();
+    // 전력: 같은 인스턴스의 앞 읽기에서 이어진 구간만(첫 구간의 몫은 표본기도 내지 않는다)
+    let power = energy.filter(|_| !fresh).and_then(|intensity| {
+        Some(Power {
+            mw: r.power_mw?,
+            co2_mg_per_kwh: intensity(r.at_ms)
+                .filter(|g| g.is_finite() && *g > 0.0)
+                .map(|g| (f64::from(g) * 1000.0).round() as u64),
+            estimated: r.power_estimated,
+        })
+    });
     st.bases.insert(
         r.vm,
         Base {
@@ -596,10 +669,12 @@ fn observe(st: &mut State, node: Uuid, r: Reading) {
             cpu_ns: new_cpu,
             disks: new_disks,
             taps: new_taps,
+            energy_rem: base.as_ref().map_or(0, |b| b.energy_rem),
+            co2_rem: base.as_ref().map_or(0, |b| b.co2_rem),
         },
     );
     spread(
-        st, node, r.vm, instance, from, r.at_ms, usage, measured, quality,
+        st, node, r.vm, instance, from, r.at_ms, usage, measured, quality, power,
     );
 }
 
@@ -615,6 +690,7 @@ fn spread(
     usage: Usage,
     measured: bool,
     quality: Quality,
+    power: Option<Power>,
 ) {
     let from = from.min(to);
     let len = to - from;
@@ -645,6 +721,7 @@ fn spread(
             };
             given[f] += part[f];
         }
+        let energy = power.map(|p| add_energy(st, vm, p, ms));
         let Some(slot) = slot_mut(st, node, vm, hour, instance) else {
             tracing::warn!(%vm, hour, "metering: usage for an hour sealed long ago is dropped");
             continue;
@@ -657,8 +734,34 @@ fn spread(
         if estimated {
             q = q.with(Quality::ESTIMATED);
         }
+        if let Some((mwh, mg, power_estimated)) = energy {
+            slot.energy_mwh += mwh;
+            slot.co2_mg += mg;
+            if power_estimated {
+                q = q.with(Quality::POWER_ESTIMATED);
+            }
+        }
         slot.quality = q;
     }
+}
+
+/// 전력 `p`의 `ms` 동안 에너지(mWh)·탄소(mg)를 VM 기준의 나머지와 더해 정수로 내고 나머지를 둔다.
+fn add_energy(st: &mut State, vm: Uuid, p: Power, ms: u64) -> (u64, u64, bool) {
+    let Some(base) = st.bases.get_mut(&vm) else {
+        return (0, 0, p.estimated);
+    };
+    let mw_ms = u128::from(p.mw) * u128::from(ms);
+    let e = mw_ms + u128::from(base.energy_rem);
+    base.energy_rem = (e % MW_MS_PER_MWH) as u64;
+    let mg = match p.co2_mg_per_kwh {
+        Some(rate) => {
+            let c = mw_ms * u128::from(rate) + u128::from(base.co2_rem);
+            base.co2_rem = (c % CO2_UNIT) as u64;
+            (c / CO2_UNIT) as u64
+        }
+        None => 0,
+    };
+    ((e / MW_MS_PER_MWH) as u64, mg, p.estimated)
 }
 
 /// 칸 하나(열린 칸, 닫은 칸이면 `rev + 1`·`late`로 다시 엶). 오래전에 닫아 쥐고 있지 않은 시간이면 없음.

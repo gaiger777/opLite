@@ -823,6 +823,13 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   바꾸지 않는다 — 30분(`replace_after_secs`) 넘게 꺼진 중앙만 새 중앙을 먼저 더한 뒤 내쫓는다. OVN 중앙인 노드를 지우거나 `cluster leave`하려면
   먼저 중앙에서 뺀다(409 `sdn_central_on_node` — 웹은 "중앙 역할 넘기고 지우기"). 손으로 뺀 중앙은 다시 넣지 않는다. 자세한 것은
   [SDN 자동 관리](network.md#자동-관리-계획-92).
+- **대기 노드(계획 93).** DPM이나 `orbivisorctl node standby`가 노드를 비워 OS로 끈 상태다 — 유지보수 그대로(그래서 `node_offline`·노드 경보가 조용하다)이고
+  Raft 멤버십에 남는다. 노드 목록·인프라 맵에 "대기" 칩·달 표시, 노드 상세에 대기 띠와 **깨우기** 단추가 보인다. 깨우기는
+  `orbivisorctl node wake <노드>`(WoL·BMC·명령 차례로, 방법마다 5분·모두 15분 — 넘으면 `wake_failed`와 경보 `node_wake_failed`). 깨어나면 전원 관리가 켠 유지보수를
+  저절로 푼다. **롤링 업그레이드 전에 대기 노드를 모두 깨운다** — 꺼진 노드는 올라가지 않고, 옛 판 대기 노드가 남으면 새 기능이 켜지지 않는다. 한 번에 모두
+  깨우는 명령은 없다: `orbivisorctl dpm status`의 `standby:` 줄 노드마다 `node wake`, 또는 `orbivisorctl dpm set mode=off`(DPM이 넣은 대기만 깨움 — 손으로 넣은
+  대기는 손으로). 업그레이드 Task가 도는 동안 DPM은 끄기를 멈춘다. 관리자가 유지보수로 둔 노드(`node drain`·`maintenance on`)는 DPM이 끄지 않는다. 자세한 것은
+  [에너지와 전원 관리](energy.md#손으로-대기깨우기).
 - **한계.** 로컬 디스크 VM은 같은 이름의 풀로만 옮기고 스냅샷이 있으면 옮기지 못한다. 디스크 복사는 오래 걸릴 수 있다.
   한 번에 하나씩 옮기고, 진행률은 각 `vm-migrate` 작업으로 본다. 유지보수가 끝나도 VM을 원래 노드로 되돌리지 않는다. 옮기지
   못한 VM을 끄는 선택과 롤링 업그레이드 자동화(노드를 차례로 비우고 올리고 재부팅)는 없다. 볼륨 만들기·백업 같은
@@ -1452,6 +1459,8 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_physnet_not_ready` | 설정한 physnet(옮기기 다리 포함)이 준비 안 됨 | **리더** | 노드 |
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
+| `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
+| `node.power_w`(`--when`·웹·API) | 노드 전력 W(계획 93 — 단위 없이 수로, 식 `node.power_w > 600 for 5m`). 전력 원천이 없는 노드는 모름. 모든 노드가 `power-metrics`를 알아야 만든다 | 그 노드 | 노드 |
 | `node_link_down`(웹·API) | 노드의 랜 포트 링크가 끊김(계획 75, [링크 경보](#링크-경보)) | **리더** | 노드의 포트 |
 | `bond_degraded`(웹·API) | 본딩이 저하(구성 포트 일부가 끊기거나 사라져 이중화를 잃음 — 통째로 끊기면 `node_link_down`이 새로 내고 이 경보는 그대로) | **리더** | 노드의 본딩 |
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
@@ -1560,7 +1569,10 @@ Severity: warning
   `node.temp_max`·`node.net_errors`·`speed_drop=true`), 기본 하드웨어 규칙 넷(`default-hw-*`),
 - 다중 조건 HA 검사(`when`·`observe`·역할 `node` — `orbivisorctl ha-check list`의 대상 열이 `when:…`인 것, [다중 조건 검사](ha.md#다중-조건-검사)),
 - 노드 하드웨어 설정(`orbivisorctl node hardware set NODE --no-bmc`가 아니라 `DELETE /api/v1/nodes/{key}/hardware-settings` — 리소스 `NodeHardware`
-  자체를 지운다).
+  자체를 지운다),
+- 에너지(계획 93 — 기능 `power-metrics`·`dpm`·`usage-energy`): 대기 노드를 먼저 깨우고, 노드 전원 관리 설정(`orbivisorctl node power-settings delete NODE`),
+  탄소 설정(`PATCH /settings` `{"energy": {"carbon": null}}`)과 DPM 설정(모든 칸을 기본값으로 — 모두 기본이면 `energy`가 빠진다), `node_wake_failed`·`node.power_w`
+  규칙(`default-node-wake-failed` 포함), 전력 원천을 둔 노드 하드웨어 설정(위처럼 하드웨어 설정째 지움). 계량 장부에 전력 칸이 쌓였으면 되돌릴 수 없다([에너지](energy.md#쓸-수-있는-때와-권한)).
 
 다만 리더가 모든 노드가 `rule-builder`를 알게 된 뒤 쓰는 기본 규칙 표지(`status.alerts.defaults` — 깐 기본 규칙의 이름 목록)는 지울 수 없어, 그
 뒤의 앞 판 노드는 설정을 풀지 못한다(계획 79 → 78과 같은 모양 — `GET /settings`가 500, [신뢰성](../reliability.md#알려진-한계)). 그러니 업그레이드를
@@ -1568,9 +1580,9 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 22개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92).
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 23개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92·93).
 클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
-`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`를, `default-node-wake-failed`는 `dpm`을 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
 새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
@@ -1597,6 +1609,7 @@ Severity: warning
 | `default-overcommit-exceeded` | `overcommit_exceeded`(`any` — 한도가 없으면 울리지 않음) | warning | 300초 |
 | `default-sdn-auto-failed` | `sdn_auto_failed`(SDN 자동 관리 실패 — 자동 관리가 없으면 대상이 없어 울리지 않음) | warning | 0 |
 | `default-pool-lock-host-conflict` | `pool_lock_host_conflict`(같은 sanlock VG에 같은 host_id — [저장소](storage.md), 공유 LVM 풀이 없으면 울리지 않음) | warning | 0 |
+| `default-node-wake-failed` | `node_wake_failed`(대기 노드를 15분 안에 깨우지 못함·BMC로 켜졌는데 들어오지 않음 — [에너지](energy.md#경보감사prometheus), 대기 노드가 없으면 울리지 않음) | critical | 0 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의

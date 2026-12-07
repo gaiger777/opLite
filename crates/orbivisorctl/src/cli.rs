@@ -182,6 +182,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::simulate::HaCmd,
     },
+    /// DPM(계획 93): 한가할 때 비투표 노드를 대기에 넣고 필요하면 깨운다 — 상태·설정·미리 보기·추천 적용
+    Dpm {
+        #[command(subcommand)]
+        cmd: crate::dpm::DpmCmd,
+    },
     /// AI 운영 도우미에게 묻는다(계획 84): 답과 근거 목록(누르면 그 화면), 바꾸기는 서버 미리 보기로 만든 제안 카드로만 —
     /// `ai approve`로 사람이 승인해야 적용된다. 진행 줄은 표준 오류가 터미널일 때만, Ctrl-C는 질문을 멈춘다.
     Ask(crate::ask::AskArgs),
@@ -271,6 +276,9 @@ enum Cmd {
     /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
+    /// 에너지(계획 93-2): 클러스터 지금 W·오늘/이번 달 kWh·탄소, `energy history [--node N] [--range …] [--recompute]`,
+    /// `energy carbon set --intensity G [--timezone TZ] [--schedule-file F] [--pue X]`
+    Energy(crate::energy::EnergyArgs),
     /// 흐름 관측(계획 89): `flow watch create|list|extend|delete`
     Flow {
         #[command(subcommand)]
@@ -629,6 +637,37 @@ enum NodeCmd {
     Hardware {
         #[command(subcommand)]
         cmd: NodeHardwareCmd,
+    },
+    /// 노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트.
+    /// 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 둔다.
+    Power {
+        node: String,
+    },
+    /// 노드의 전원 관리 설정(계획 93): 깨우기 방법(WoL·BMC·명령)·DPM 넣기/빼기·대기 전력과 단계
+    PowerSettings {
+        #[command(subcommand)]
+        cmd: crate::power::PowerSettingsCmd,
+    },
+    /// 노드를 대기에 넣는다(admin): DPM과 같은 판정 뒤 유지보수·비우기·OS 종료. `--dry-run`은 판정과 미리 보기만,
+    /// `--ignore-limits`는 켜 둘 최소 노드·조절·허용 창을 넘는다.
+    Standby {
+        node: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        ignore_limits: bool,
+    },
+    /// 대기·깨우기 실패 노드를 첫 깨우기 방법부터 깨운다(admin).
+    Wake {
+        node: String,
+    },
+    /// 깨우기 시험(admin): 대기에 넣고 `--wake-after`초(기본 60) 뒤 깨워 `wake_verified`를 남긴다.
+    PowerTest {
+        node: String,
+        #[arg(long, value_name = "SECS")]
+        wake_after: Option<u32>,
+        #[arg(long)]
+        ignore_limits: bool,
     },
 }
 
@@ -7812,6 +7851,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
             NodeCmd::Checks { node } => node_part(&client, &node, "checks", json_out, out).await?,
             NodeCmd::Disks { node } => node_disks(&client, &node, json_out, out).await?,
+            NodeCmd::Power { node } => {
+                crate::hardware::node_power_show(&client, &node, json_out, out).await?
+            }
             NodeCmd::Hardware { cmd } => match cmd {
                 NodeHardwareCmd::Show { node } => {
                     crate::hardware::node_hardware_show(&client, &node, json_out, out).await?
@@ -7841,6 +7883,34 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                         .await?
                 }
             },
+            NodeCmd::PowerSettings { cmd } => {
+                crate::power::power_settings(&client, cmd, json_out, out).await?
+            }
+            NodeCmd::Standby {
+                node,
+                dry_run,
+                ignore_limits,
+            } => {
+                crate::power::standby(&client, &node, dry_run, ignore_limits, json_out, out).await?
+            }
+            NodeCmd::Wake { node } => {
+                crate::power::wake(&client, &node, None, false, json_out, out).await?
+            }
+            NodeCmd::PowerTest {
+                node,
+                wake_after,
+                ignore_limits,
+            } => {
+                crate::power::wake(
+                    &client,
+                    &node,
+                    Some(wake_after),
+                    ignore_limits,
+                    json_out,
+                    out,
+                )
+                .await?
+            }
         },
         Cmd::Pool { cmd } => match cmd {
             PoolCmd::List(filter) => {
@@ -8198,6 +8268,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             };
             Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
+        Cmd::Energy(args) => Box::pin(crate::energy::energy(&client, args, json_out, out)).await?,
         Cmd::Flow { cmd } => Box::pin(crate::flow::flow(&client, cmd, json_out, out)).await?,
         Cmd::K8s { cmd } => Box::pin(crate::k8s::k8s(&client, cmd, out)).await?,
         Cmd::Restore(args) => {
@@ -8311,6 +8382,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Settings { cmd } => settings(&client, cmd, json_out, out).await?,
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
+        Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
         Cmd::Ask(args) => {
             use std::io::IsTerminal;
             let mut stderr = std::io::stderr();

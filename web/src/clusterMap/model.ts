@@ -43,6 +43,8 @@ export interface MapNode {
   labels: Record<string, string>;
   online: boolean;
   maintenance: boolean;
+  /** 전원 관리가 끈 노드(대기·깨우는 중, 계획 93-7) — 오프라인 빨강 대신 흐리게 */
+  standby?: boolean;
   witness: boolean;
   frozen: boolean;
   /** `/cluster`를 읽을 수 있고 이 노드가 리더 */
@@ -150,6 +152,8 @@ export interface MapInput {
   vmsLimited?: boolean;
   /** `GET /topology/physical`(계획 75). 없거나 403·409면 `null` — 네트워크 레이어는 업링크 띠 하나 그대로. */
   physical?: PhysicalTopology | null;
+  /** 대기·깨우는 중인 노드 id(`GET /dpm`, 계획 93-7). 없으면 없음. */
+  standby?: ReadonlySet<string>;
 }
 
 /** 이름 차례: 숫자를 숫자로(`n2` < `n10`), 브라우저 언어와 상관없이 같은 차례 */
@@ -414,6 +418,7 @@ export function toModel(input: MapInput): ClusterModel {
       labels: { ...(n.labels ?? {}) },
       online: n.status.online,
       maintenance: n.spec.maintenance === true,
+      standby: input.standby?.has(n.id) === true,
       witness: n.spec.witness === true,
       frozen: !n.status.online && n.status.shutdown?.action === "freeze",
       leader: leader !== null && leader === n.id,

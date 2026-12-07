@@ -12,7 +12,9 @@ mod config;
 mod console;
 mod cpu;
 mod declarative;
+mod dpm;
 mod dr;
+mod energy;
 #[cfg(test)]
 mod fake_api;
 mod file_restore;
@@ -29,6 +31,7 @@ mod metrics;
 mod migration;
 mod numa;
 mod output;
+mod power;
 mod routing;
 mod sdn;
 mod simulate;

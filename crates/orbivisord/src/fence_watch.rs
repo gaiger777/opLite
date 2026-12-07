@@ -410,6 +410,7 @@ mod tests {
                 methods: vec![FenceMethod::Command(CommandFence {
                     off: "true".into(),
                     status: "echo on".into(),
+                    on: None,
                 })],
             },
         );

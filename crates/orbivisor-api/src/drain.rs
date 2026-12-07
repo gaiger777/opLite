@@ -122,13 +122,23 @@ pub async fn unfreeze_node(
 
 /// 노드의 `maintenance`를 참으로 쓴다(revision 확인). 다른 쓰기와 부딪치면 다시 읽어 쓴다.
 async fn set_maintenance(state: &AppState, key: &str) -> Result<(), ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, key)?;
+    set_maintenance_to(state, node.id, true).await
+}
+
+/// 노드의 `maintenance`를 `on`으로 쓴다(revision 확인 — DPM이 켠 유지보수를 깨어난 뒤 풀 때도, 계획 93-5).
+pub(crate) async fn set_maintenance_to(
+    state: &AppState,
+    id: uuid::Uuid,
+    on: bool,
+) -> Result<(), ApiError> {
     for _ in 0..10 {
-        let node = lookup::<NodeSpec>(&state.cluster, key)?;
-        if node.spec.maintenance {
+        let node = lookup::<NodeSpec>(&state.cluster, &id.to_string())?;
+        if node.spec.maintenance == on {
             return Ok(());
         }
         let spec = NodeSpec {
-            maintenance: true,
+            maintenance: on,
             ..node.spec
         };
         match state

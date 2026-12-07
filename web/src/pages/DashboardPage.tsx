@@ -29,12 +29,14 @@ import {
   readLayout,
   rowsOf,
   type WidgetId,
+  withEnergy,
   writeLayout,
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
 import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
 import { WidgetCard } from "@/dashboard/WidgetCard";
+import { hasPower } from "@/energy/gate";
 import { uuidTime } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
@@ -64,6 +66,12 @@ const ForecastWidget = lazy(() =>
     import("@/capacity/strings").then((s) => s.loadCapacityStrings()),
   ]).then(([m]) => ({ default: m.ForecastWidget })),
 );
+// 에너지 카드(계획 93-7)는 전력 원천이 있는 클러스터에서만 그리고, 그릴 때 문구(`energy.*`)도 받는다
+const EnergyWidget = lazy(() =>
+  Promise.all([loadWidgets(), import("@/energy/strings").then((s) => s.loadEnergyStrings())]).then(
+    ([m]) => ({ default: m.EnergyWidget }),
+  ),
+);
 // 큰 인프라 맵 서랍(`?map=1`) — 지도 문구와 끌기 틀 문구도 함께 받는다(옛 `/cluster/map` 화면과 같은 조각)
 const MapDrawer = lazy(() =>
   Promise.all([
@@ -85,6 +93,7 @@ const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
   "pools",
   "clusterCharts",
   "capacity",
+  "energy",
 ]);
 
 /**
@@ -258,7 +267,9 @@ function Dashboard() {
   const vms = useList("vm");
   const health = useClusterHealth(clusterRead);
   const cluster = health.cluster;
-  const [layout, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
+  const [saved, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
+  // 에너지 카드는 전력 원천이 있는 노드가 있을 때만 배치에 든다(없는 클러스터는 계획 93 전과 같은 화면·요청)
+  const layout = withEnergy(saved, clusterRead && hasPower(nodes.data));
   const setLayout = (next: HomeLayout) => {
     setLayoutState(next);
     writeLayout(user, next);
@@ -330,6 +341,8 @@ function Dashboard() {
         return <FavoritesWidget editing={editing} />;
       case "capacity":
         return <ForecastWidget />;
+      case "energy":
+        return <EnergyWidget />;
     }
   };
   const body = (id: WidgetId) => (

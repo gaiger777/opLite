@@ -375,6 +375,8 @@ async fn record_node(
             hardware: status.hardware.take(),
             // 흐름 수집기 상태(계획 89-3)는 수집기가 쓴다. 지우지 않는다.
             flows: status.flows.take(),
+            // 전력 요약(계획 93-1)은 하드웨어 수집기가 쓴다. 지우지 않는다.
+            power: status.power.take(),
         };
         true
     })
@@ -1219,7 +1221,10 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "power-metrics",
+                "dpm",
+                "usage-energy"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1308,7 +1313,10 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "power-metrics",
+                "dpm",
+                "usage-energy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1416,7 +1424,10 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "power-metrics",
+                "dpm",
+                "usage-energy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1704,6 +1715,9 @@ pub(crate) mod tests {
                     "lvm-shared-qcow2",
                     "lvm-shared-identity",
                     "sdn-builtin",
+                    "power-metrics",
+                    "dpm",
+                    "usage-energy",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

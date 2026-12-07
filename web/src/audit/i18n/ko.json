@@ -274,7 +274,14 @@
       "PUT /ai/settings": "AI 도우미 설정 바꾸기",
       "DELETE /ai/settings": "AI 도우미 설정 지우기(키 포함)",
       "POST /ai/settings/test": "AI 도우미 연결 시험",
-      "POST /overcommit/preview": "오버커밋 배율 미리 보기"
+      "POST /overcommit/preview": "오버커밋 배율 미리 보기",
+      "POST /dpm/preview": "전원 관리(DPM) 설정 미리 보기",
+      "POST /dpm/recommendations/{id}/apply": "전원 관리 추천 {{id}} 적용",
+      "PUT /nodes/{key}/power-settings": "노드 {{key}} 전원 관리(깨우기 방법) 설정",
+      "DELETE /nodes/{key}/power-settings": "노드 {{key}} 전원 관리 설정 지우기",
+      "POST /nodes/{key}/power-test": "노드 {{key}} 깨우기 시험(비우기·끄기·깨우기)",
+      "POST /nodes/{key}/standby": "노드 {{key}} 대기로 돌리기",
+      "POST /nodes/{key}/wake": "노드 {{key}} 깨우기"
     },
     "vmAction": {
       "start": "켜기",
@@ -328,6 +335,10 @@
       },
       "sdn": {
         "auto": "SDN 자동 관리"
+      },
+      "power": {
+        "standby": "전원 관리가 노드 {{key}}을(를) 대기로 돌림",
+        "wake": "전원 관리가 노드 {{key}}을(를) 깨움"
       }
     },
     "ui": {

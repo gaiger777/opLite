@@ -3,11 +3,13 @@
 노드의 전원 공급 장치(PSU)·팬·온도·전압·메모리 ECC·디스크 SMART·소프트웨어 RAID·BMC를 읽어 부품마다 건강 단계를 정하고, 나빠지면
 경보로 알린다(계획 82). 노드가 **자기 것을** 읽는다 — 호스트 안 원천(hwmon·EDAC·SMART·mdraid·`/dev/ipmi0`)과 그 노드의 BMC(Redfish·IPMI
 over LAN)다. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 경보 규칙 일반(알림 대상·상태·보내기)은
-[알림](cluster.md#알림), 여러 조건을 묶는 규칙은 [여러 조건 규칙](cluster.md#여러-조건-규칙조건-트리)에 있다.
+[알림](cluster.md#알림), 여러 조건을 묶는 규칙은 [여러 조건 규칙](cluster.md#여러-조건-규칙조건-트리)에 있다. 노드 전력(W)·kWh·DPM은
+[에너지와 전원 관리](energy.md)에 있다.
 
 - [무엇을 읽나](#무엇을-읽나)
 - [건강 단계](#건강-단계)
 - [BMC 연결](#bmc-연결)
+- [전력 원천](#전력-원천)
 - [보기: CLI·API·웹](#보기-cliapi웹)
 - [하드웨어 경보](#하드웨어-경보)
 - [노드가 꺼졌을 때 전원](#노드가-꺼졌을-때-전원)
@@ -92,7 +94,7 @@ orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 �
 - **읽기 규칙(리뷰 1).** 롤업을 읽으면 BMC는 닿는 것이다(상세·기록 실패는 원천 칸에만). 이 노드의 HA 리스가 오래되면 BMC를 읽지
   않는다. `from_fence`면 원천 칸에 펜싱 계정으로 읽는다고 적는다. 사라진 디스크·팬·PSU는 `warning`·`absent`로 남는다(본 적 없는 빈 PSU 슬롯은 부품이 아니다 — 리뷰 2). 이유 글에는 값이
   없다(값만 바뀌면 Raft에 쓰지 않는다). 시한을 넘긴 명령은 SIGTERM 뒤 2초에 SIGKILL, Redfish 응답은 1 MiB까지(JSON이 아닌 GET 200은 실패).
-- **BMC 부하.** 한 BMC에 동시에 요청 하나(연결 시험도 같은 자물쇠), Redfish는 시간당 요청 120개 상한, IPMI LAN은 명령마다 세션을 닫는다
+- **BMC 부하.** 한 BMC에 동시에 요청 하나(연결 시험도 같은 자물쇠), Redfish는 시간당 요청 180개 상한(전력 읽기 60번 포함 — 계획 93, 전력은 회차 끝에 예산 여유가 있을 때만), IPMI LAN은 명령마다 세션을 닫는다
   (세션이 4~8개뿐인 BMC가 많다 — 펜싱 명령과 겹쳐도 세션을 다 먹지 않게). 실패하면 1분 → 2 → 4 … 10분까지 물러나고, **세 번 이어**
   실패하면 BMC가 닿지 않음(`hw_bmc_unreachable`)이다.
 - **연결 시험**(`node hardware test`, 웹 "연결 시험")은 저장한 설정으로 **그 노드 자신이** 한 번 읽는다(롤업·전원, IPMI는 센서 목록). BMC
@@ -103,6 +105,26 @@ orbivisorctl node hardware set svc03 --no-bmc --smart false   # BMC를 읽지 �
   "password", "lanplus"} | {"kind": "from_fence"}, "inband_ipmi": true, "smart": true, "ignore": ["PSU3"]}`. 위트니스는 **400**, 노드를
   지우면 설정도 지운다. 선언형 종류 `NodeHardware`(`bmc.password`는 비밀 칸, [선언형 운영](declarative.md#매니페스트))와 Terraform
   `orbivisor_node_hardware`(비밀번호는 write-only `bmc_password_wo`)로도 둔다.
+
+## 전력 원천
+
+같은 BMC·호스트 안 IPMI·hwmon으로 노드의 **전력(W)**도 읽는다(계획 93 — 기능 `power-metrics`). 차례는 BMC(Redfish `EnvironmentMetrics`·`PowerControl`·PSU 합,
+IPMI `dcmi power reading`·SDR W 센서) → 호스트 안 IPMI → hwmon 전력계(`power_meter`) → RAPL(CPU·메모리만 — 추정) → 모델(유휴~최대 W 직선 — 추정)이고,
+값을 내는 첫 원천을 5초 표본에 싣는다. 원천은 이 노드의 하드웨어 설정에 함께 둔다:
+
+```bash
+orbivisorctl node hardware set svc01 --power-source auto              # 기본: 차례대로(bmc·ipmi_inband·hwmon·rapl·model·none 중 하나로 고정할 수도)
+orbivisorctl node hardware set svc02 --power-source model --idle-w 40 --max-w 90   # 원천이 없는 노드(VM·ARM)
+orbivisorctl node hardware set svc03 --power-source rapl --rapl-overhead-w 60      # RAPL + 팬·디스크·NIC·PSU 손실 덧셈
+orbivisorctl node power svc01                                         # 지금 W·원천·유휴 W·원천마다 값·WoL 포트
+```
+
+- API는 `PUT /nodes/{key}/hardware-settings`의 `power{source, idle_w?, max_w?, rapl_overhead_w?}`(W 1~20,000, `idle_w < max_w`, `0`은 CLI에서 지움) — 모든 노드가
+  `power-metrics`를 알아야 한다(409 `cluster_upgrading`). `power`를 주지 않은 다른 `hardware set`·BMC 대화상자는 전력 설정을 그대로 둔다.
+- 웹은 하드웨어 탭의 **전력 원천** 대화상자(지금 쓰는 원천·원천마다 지금 값·배운 유휴 W)와 **전원 관리** 대화상자(DPM 깨우기 방법 — [깨우기 준비](energy.md#깨우기-준비)).
+- **BMC로 깨우기(DPM)는 이 BMC 설정의 계정을 먼저 쓴다** — 위 [BMC 연결](#bmc-연결)이 권하는 읽기 전용 계정은 전원을 켤 수 없다. BMC로 깨울 노드는 `--from-fence`나 전원 권한
+  계정으로 두고 깨우기 시험을 한다.
+- 원천마다 간격·RAPL 한계·유휴 W 배우기·kWh·탄소는 [에너지와 전원 관리](energy.md#전력-읽기-원천과-차례).
 
 ## 보기: CLI·API·웹
 
@@ -183,7 +205,7 @@ HA 검사의 `power_off` 잎도 같은 읽기를 쓴다(리스가 오래된 노�
 ## 한계
 
 - **실제 BMC는 확인하지 않았다.** Redfish는 가짜 서버(DMTF 옛 `Power`/`Thermal`과 새 `PowerSubsystem`/`ThermalSubsystem` 모양)로, IPMI는 가짜
-  `ipmitool` 출력으로만 시험했다. 실제 iDRAC·iLO·XCC·Supermicro의 경로 차이·센서 이름·이벤트 글, BMC가 시간당 120요청을 견디는지는 손
+  `ipmitool` 출력으로만 시험했다. 실제 iDRAC·iLO·XCC·Supermicro의 경로 차이·센서 이름·이벤트 글, BMC가 시간당 180요청을 견디는지는 손
   확인이 남았다. 실험실(svc01·svc02)은 VM이라 hwmon·EDAC·SMART·IPMI가 모두 가짜다.
 - **정정 불가 ECC는 누적이다.** EDAC의 정정 불가 수는 부팅 뒤로 쌓이는 값이라, 한 번 생기면 `hw_memory_errors`(기본 규칙 포함)는 DIMM을
   바꾸고 **다시 부팅해** 카운터가 0이 될 때까지 참이다(풀리지 않는다). 정정 오류만 지난 1시간 창이다.

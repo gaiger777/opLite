@@ -166,6 +166,7 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/nodes/{key}/fence-test", Root(ClusterAdmin)),
     // 노드 하드웨어(계획 82): 부품 건강·센서 값은 루트 `cluster.read`
     ("GET", "/nodes/{key}/hardware", Root(ClusterRead)),
+    ("GET", "/nodes/{key}/power", Root(ClusterRead)),
     // 하드웨어 감시 설정(BMC 비밀번호 — 펜싱과 같이 admin)
     ("GET", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
     ("PUT", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
@@ -177,6 +178,21 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     (
         "POST",
         "/nodes/{key}/hardware-settings/test",
+        Root(ClusterAdmin),
+    ),
+    // 노드 전원 관리(계획 93-5): 보기는 루트 `cluster.read`, 바꾸기·대기·깨우기·시험은 노드를 끄는 일이라 admin(명령 방법도)
+    ("GET", "/nodes/{key}/power-settings", Root(ClusterRead)),
+    ("PUT", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
+    ("DELETE", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/standby", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/wake", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/power-test", Root(ClusterAdmin)),
+    // DPM(계획 93-6): 상태·미리 보기는 루트 `cluster.read`, 추천 적용은 노드를 끄는 일이라 admin
+    ("GET", "/dpm", Root(ClusterRead)),
+    ("POST", "/dpm/preview", Root(ClusterRead)),
+    (
+        "POST",
+        "/dpm/recommendations/{id}/apply",
         Root(ClusterAdmin),
     ),
     // AI 운영 도우미(계획 84): 설정은 API 키가 있어 admin, 공개는 `assistant.use`
@@ -209,6 +225,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/metrics/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}/metrics/history", Root(ClusterRead)),
     ("GET", "/metrics/cluster", Root(ClusterRead)),
+    // 에너지(계획 93-2): 노드 읽기와 같다.
+    ("GET", "/energy", Root(ClusterRead)),
+    ("GET", "/energy/history", Root(ClusterRead)),
     ("GET", "/metrics", Root(ClusterRead)),
     ("GET", "/vms/{key}/metrics", Read(Vm)),
     // VM 사용 목록(계획 80): 핸들러가 읽을 수 있는 VM만 돌려준다.

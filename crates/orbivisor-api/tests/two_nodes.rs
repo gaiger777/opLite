@@ -570,6 +570,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         hardware: None,
         known_ports: Default::default(),
         flows: None,
+        power: None,
     };
     r
 }
@@ -2565,7 +2566,10 @@ impl MetricsSource for FakeMetrics {
     fn history(&self, q: &HistoryQuery) -> Result<HistoryReply, HistoryError> {
         let digest = matches!(q.scope, HistoryScope::Digest { .. });
         let mem = match q.scope {
-            HistoryScope::Node | HistoryScope::Digest { .. } | HistoryScope::Demand => 2.0,
+            HistoryScope::Node
+            | HistoryScope::Digest { .. }
+            | HistoryScope::Demand
+            | HistoryScope::Power => 2.0,
             HistoryScope::Vm { .. } | HistoryScope::Pool { .. } => 1.0,
         };
         let cf = |v: f32| HistoryCf {
@@ -2619,6 +2623,11 @@ impl MetricsSource for FakeMetrics {
                             interfaces: Vec::new(),
                             temp_max_c: None,
                             net_errors: None,
+                            power_w: None,
+                            power_source: None,
+                            power_age_s: None,
+                            power_estimated: false,
+                            co2_rate: None,
                         })
                         .collect(),
                 }),
@@ -2641,6 +2650,7 @@ impl MetricsSource for FakeMetrics {
                             disk_write_iops: None,
                             net_rx_bps: None,
                             net_tx_bps: None,
+                            power_w: None,
                         })
                         .collect(),
                 }],
@@ -2668,6 +2678,7 @@ impl MetricsSource for FakeMetrics {
                                     disk_write_iops: None,
                                     net_rx_bps: None,
                                     net_tx_bps: None,
+                                    power_w: None,
                                 })
                                 .collect(),
                         }
@@ -4941,6 +4952,7 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
         net_tx_packets: 0,
         measured_ms: MS_PER_HOUR,
         quality: Quality::default(),
+        ..UsageSlot::default()
     };
     let past = slot(a.id, this_hour - 2 * MS_PER_HOUR, 100);
     a.cluster

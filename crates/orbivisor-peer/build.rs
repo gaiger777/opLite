@@ -129,6 +129,12 @@ fn main() {
             "orbivisor_types::placement::PlacementStatus",
         ))
         .method(json(
+            "record_placement_shortfall",
+            "RecordPlacementShortfall",
+            "crate::placement::ShortfallRequest",
+            "crate::wire::Empty",
+        ))
+        .method(json(
             "node_disks",
             "NodeDisks",
             "crate::ceph::NodeDisksRequest",

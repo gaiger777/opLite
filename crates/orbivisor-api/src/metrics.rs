@@ -47,7 +47,7 @@ pub struct MetricsParams {
 }
 
 /// 노드 하나를 읽은 결과
-enum NodeRead {
+pub(crate) enum NodeRead {
     Reply(MetricsReply),
     /// 지표를 모르는 노드(옛 노드, 지표 소스가 없는 노드)
     Unsupported,
@@ -56,7 +56,12 @@ enum NodeRead {
 }
 
 /// 노드 하나의 지표. 이 노드면 직접, 다른 노드면 노드 사이 RPC로 읽는다.
-async fn read_node(state: &AppState, id: NodeId, addr: &str, query: MetricsQuery) -> NodeRead {
+pub(crate) async fn read_node(
+    state: &AppState,
+    id: NodeId,
+    addr: &str,
+    query: MetricsQuery,
+) -> NodeRead {
     if id.0 == state.node {
         return match &state.metrics {
             Some(source) => NodeRead::Reply(source.read(&query)),

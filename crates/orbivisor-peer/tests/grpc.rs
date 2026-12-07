@@ -356,6 +356,11 @@ impl MetricsSource for FakeMetrics {
                 interfaces: Vec::new(),
                 temp_max_c: None,
                 net_errors: None,
+                power_w: None,
+                power_source: None,
+                power_age_s: None,
+                power_estimated: false,
+                co2_rate: None,
             })
             .collect();
         MetricsReply {
@@ -2005,6 +2010,8 @@ async fn fence_status_is_read_by_a_member() {
 struct FakePlacement {
     status: PlacementStatus,
     leader: std::sync::atomic::AtomicBool,
+    /// 받은 자리 모자람 알림(계획 93-6)
+    shortfalls: std::sync::Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -2014,6 +2021,14 @@ impl PlacementSource for FakePlacement {
             return Err("not the leader".into());
         }
         Ok(self.status.clone())
+    }
+
+    async fn shortfall(&self, reason: String) -> Result<(), String> {
+        if !self.leader.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("not the leader".into());
+        }
+        self.shortfalls.lock().unwrap().push(reason);
+        Ok(())
     }
 }
 
@@ -2042,11 +2057,13 @@ async fn placement_is_read_from_the_leader() {
         }],
         recommendations: vec![],
         ha_readiness: None,
+        dpm: None,
         hidden_recommendations: 0,
     };
     let source = Arc::new(FakePlacement {
         status: status.clone(),
         leader: true.into(),
+        shortfalls: Default::default(),
     });
     let placement = source.clone();
     let target = Node::start_serving(&ca, &root, move |s| s.with_placement(placement)).await;
@@ -2074,10 +2091,22 @@ async fn placement_is_read_from_the_leader() {
         .await
         .unwrap();
     assert_eq!(got, Some(status));
+    // 자리 모자람 알림(계획 93-6)
+    let sent = peers
+        .record_shortfall(target.id(), &target.addr, "no node".into(), WAIT)
+        .await
+        .unwrap();
+    assert_eq!(sent, Some(()));
+    assert_eq!(*source.shortfalls.lock().unwrap(), ["no node"]);
     // 리더가 아니면 `failed_precondition`이다.
     source
         .leader
         .store(false, std::sync::atomic::Ordering::SeqCst);
+    let err = peers
+        .record_shortfall(target.id(), &target.addr, "no node".into(), WAIT)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition, "{err:?}");
     let err = peers
         .read_placement(target.id(), &target.addr, WAIT)
         .await
@@ -2089,6 +2118,12 @@ async fn placement_is_read_from_the_leader() {
     let none = target
         .peers
         .read_placement(nodes[0].id(), &nodes[0].addr, WAIT)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+    let none = target
+        .peers
+        .record_shortfall(nodes[0].id(), &nodes[0].addr, "x".into(), WAIT)
         .await
         .unwrap();
     assert_eq!(none, None);
@@ -2303,6 +2338,7 @@ async fn the_live_hardware_is_read_from_another_node() {
             .value(91.0, Unit::Celsius),
         ],
         events: Vec::new(),
+        power: None,
     };
     let source = Arc::new(FakeHardware(live.clone()));
     let target = Node::start_serving(&ca, &root, move |s| s.with_hardware(source)).await;

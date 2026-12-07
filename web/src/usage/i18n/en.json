@@ -59,7 +59,9 @@
       "poolFolder": "Pool folder",
       "size": "Size",
       "gibHours": "GiB-hours",
-      "hours": "Unattached hours"
+      "hours": "Unattached hours",
+      "energyKwh": "Energy kWh (est.)",
+      "co2Kg": "Carbon kg CO₂e"
     },
     "deleted": "deleted",
     "template": "template",
@@ -84,7 +86,8 @@
       "clock_skew": "A node clock was more than 60 s off the leader",
       "no_tap": "A NIC without a tap (user-mode) cannot be measured",
       "no_blockstats": "Disk counters could not be read",
-      "before_start": "Part of the period is before metering started"
+      "before_start": "Part of the period is before metering started",
+      "power_estimated": "Energy comes from an estimated power source (RAPL or the model)"
     },
     "filter": {
       "search": "Find VMs",

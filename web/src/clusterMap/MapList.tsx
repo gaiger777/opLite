@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 const L = "clusterMap.label";
 
 function nodeState(t: (k: string, v?: Record<string, unknown>) => string, n: MapNode): string {
-  const parts = [t(n.online ? `${L}.online` : `${L}.offline`)];
+  const parts = [t(n.online ? `${L}.online` : n.standby ? `${L}.standby` : `${L}.offline`)];
   if (n.maintenance) {
     parts.push(t(`${L}.maintenance`));
   }

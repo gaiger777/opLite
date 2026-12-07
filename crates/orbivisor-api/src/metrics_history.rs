@@ -65,7 +65,7 @@ pub struct HistoryParams {
 
 impl HistoryParams {
     /// `now`(이 노드 시계)를 기준으로 조회를 만들고 검사한다. 맞지 않으면 400 `invalid_request`다.
-    fn query(
+    pub(crate) fn query(
         &self,
         scope: HistoryScope,
         now: i64,
@@ -151,7 +151,7 @@ pub(crate) async fn read_history(
 
 /// 기록을 읽지 못한 이유를 API 오류로 바꾼다: 옛 노드는 409 `cluster_upgrading`, 닿지 않으면 503
 /// `node_unreachable`, 잘못된 조회는 400, 파일 오류는 500.
-fn history_error(node: &str, e: HistoryError) -> ApiError {
+pub(crate) fn history_error(node: &str, e: HistoryError) -> ApiError {
     match e {
         HistoryError::Unsupported => ApiError::conflict(
             "cluster_upgrading",

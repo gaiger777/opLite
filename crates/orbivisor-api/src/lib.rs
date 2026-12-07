@@ -27,9 +27,11 @@ mod cpu;
 mod cpu_baseline;
 mod dashboard;
 mod declarative;
+mod dpm_api;
 pub mod dr;
 mod drain;
 mod drift;
+mod energy;
 pub mod error;
 mod fan_out;
 mod fence;
@@ -71,6 +73,8 @@ mod migration_disks;
 mod network_migrations;
 mod node_fence;
 mod node_hardware;
+// 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
+pub mod node_power;
 mod numa;
 pub mod oidc;
 mod oidc_login;
@@ -85,6 +89,7 @@ pub mod placement_board;
 mod placement_rules;
 mod pools;
 pub mod power_fence;
+pub mod power_manager;
 mod principals;
 mod prometheus;
 pub mod proxy;
@@ -174,6 +179,7 @@ pub use ovn_sync::{
 };
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
+pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
@@ -309,12 +315,25 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(node_fence::test_node_fence))
         // 노드 하드웨어(계획 82)
         .routes(routes!(node_hardware::get_node_hardware))
+        .routes(routes!(node_hardware::get_node_power))
         .routes(routes!(
             node_hardware::get_hardware_settings,
             node_hardware::put_hardware_settings,
             node_hardware::delete_hardware_settings
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
+        // 노드 전원 관리(계획 93-5)
+        .routes(routes!(
+            node_power::get_power_settings,
+            node_power::put_power_settings,
+            node_power::delete_power_settings
+        ))
+        .routes(routes!(node_power::standby_node))
+        .routes(routes!(node_power::wake_node))
+        .routes(routes!(node_power::power_test_node))
+        .routes(routes!(dpm_api::get_dpm))
+        .routes(routes!(dpm_api::preview_dpm))
+        .routes(routes!(dpm_api::apply_dpm_recommendation))
         // AI 운영 도우미(계획 84)
         .routes(routes!(
             ai::api::get_ai_settings,
@@ -344,6 +363,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(metrics::list_vm_metrics))
         .routes(routes!(metrics_history::get_node_history))
         .routes(routes!(metrics_history::get_cluster_history))
+        .routes(routes!(energy::get_energy))
+        .routes(routes!(energy::get_energy_history))
         .routes(routes!(prometheus::get_prometheus))
         .routes(routes!(r::list_alert_rules, alerts::create_alert_rule))
         .routes(routes!(alerts::preview::preview_alert_rule))

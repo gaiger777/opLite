@@ -3148,7 +3148,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = orbivisor_types::alert::default_safety_rules();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3160,6 +3160,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
@@ -3172,7 +3173,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 8);
+    assert_eq!(names(&rig.env).len(), 9);
     engine.shutdown().await;
 }
 
@@ -3214,6 +3215,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
@@ -3261,9 +3263,9 @@ async fn hardware_defaults_wait_for_every_node() {
             .filter(|r| r.spec.condition.is_hardware())
             .count()
     };
-    // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`은 안다 — 계획 86·91-4·92 규칙
-    // 하나씩은 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 18);
+    // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
+    // 86·91-4·92·93 규칙 하나씩은 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 19);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3292,10 +3294,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 22
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 23
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 22);
+    assert_eq!(default_rules(&rig.env).len(), 23);
     engine.shutdown().await;
 }
 
@@ -3405,6 +3407,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-joined",
             "default-node-link-down",
             "default-node-offline",
+            "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
@@ -3433,7 +3436,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 20);
+    assert_eq!(default_rules(&rig.env).len(), 21);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -3811,6 +3814,7 @@ async fn offline_nodes_carry_the_power_reading() {
                     methods: vec![FenceMethod::Command(CommandFence {
                         off: "false".into(),
                         status: status.into(),
+                        on: None,
                     })],
                 },
             );
@@ -4079,8 +4083,9 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
         capacity_marked(&rig.env)
     })
     .await;
-    // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92)
-    assert_eq!(default_rules(&rig.env).len(), 22);
+    // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
+    // 깨우기 실패 하나(계획 93)
+    assert_eq!(default_rules(&rig.env).len(), 23);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4103,7 +4108,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 21);
+    assert_eq!(default_rules(&rig.env).len(), 22);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -4382,5 +4387,83 @@ async fn overcommit_alerts_fire_per_node_and_resolve() {
     let hits = rig.hook.wait(2).await;
     assert_eq!(hits[1].json()["state"], "resolved", "{:?}", hits[1].json());
     rig.wait_alerts(|a| state_of(a).is_empty()).await;
+    engine.shutdown().await;
+}
+
+/// 계획 93-6: 깨우지 못한 대기 노드(`NodePower` 단계 `wake_failed`)에 `node_wake_failed`가 울리고, 그냥 대기인 노드는 조용하다.
+/// 손으로 깨워 `active`가 되면 풀린다.
+#[tokio::test]
+async fn a_node_that_failed_to_wake_raises_node_wake_failed() {
+    use orbivisor_types::dpm::{NodePower, NodePowerSpec, PowerPhase};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let all = || NodeStatus {
+        online: false,
+        features: orbivisor_types::node::FEATURES
+            .iter()
+            .map(|f| f.to_string())
+            .collect(),
+        ..NodeStatus::default()
+    };
+    let failed = add_node(&rig.env, "node2", all()).await;
+    let asleep = add_node(&rig.env, "node3", all()).await;
+    for (id, name, phase) in [
+        (failed, "node2", PowerPhase::WakeFailed),
+        (asleep, "node3", PowerPhase::Standby),
+    ] {
+        let mut p: NodePower = Resource::new(
+            name,
+            serde_json::from_value(json!({ "wake": [{ "kind": "bmc" }] })).unwrap(),
+        );
+        p.id = id;
+        p.status.phase = phase;
+        p.status.last_error = Some("the node did not come back within 15 minutes".into());
+        rig.env.cluster.create(&p).await.unwrap();
+    }
+    rig.rule(
+        "wake",
+        json!({"condition": {"kind": "node_wake_failed"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.starts_with("*[Orbivisor test] FIRING critical: wake on node2*"),
+        "{text}"
+    );
+    let admin = rig.env.admin().await;
+    let (_, rule) = admin.get("/alert-rules/wake").await;
+    assert_eq!(
+        rule["status"]["active"].as_array().unwrap().len(),
+        1,
+        "{rule}"
+    );
+    assert_eq!(
+        rule["status"]["active"][0]["subject"]["id"],
+        failed.to_string()
+    );
+    // 깨어남 → 풀림
+    let mut p = rig
+        .env
+        .cluster
+        .get::<NodePowerSpec>(failed)
+        .unwrap()
+        .unwrap();
+    p.status.phase = PowerPhase::Active;
+    rig.env
+        .cluster
+        .update_status::<NodePowerSpec>(failed, &p.status)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/wake").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     engine.shutdown().await;
 }

@@ -57,10 +57,12 @@ pub enum ManifestKind {
     AcmeDns,
     /// 노드 하드웨어 감시 설정(계획 82 — 이름은 노드 이름)
     NodeHardware,
+    /// 노드 전원 관리 설정(계획 93 DPM — 이름은 노드 이름, spec만)
+    NodePower,
 }
 
 impl ManifestKind {
-    pub const ALL: [ManifestKind; 26] = [
+    pub const ALL: [ManifestKind; 27] = [
         Self::Vm,
         Self::Volume,
         Self::Network,
@@ -87,6 +89,7 @@ impl ManifestKind {
         Self::AcmeAccount,
         Self::AcmeDns,
         Self::NodeHardware,
+        Self::NodePower,
     ];
 
     /// 저장소 종류
@@ -118,6 +121,7 @@ impl ManifestKind {
             Self::AcmeAccount => Kind::AcmeAccount,
             Self::AcmeDns => Kind::AcmeDns,
             Self::NodeHardware => Kind::NodeHardware,
+            Self::NodePower => Kind::NodePower,
         }
     }
 
@@ -155,6 +159,7 @@ impl ManifestKind {
             Self::AcmeAccount => "AcmeAccount",
             Self::AcmeDns => "AcmeDns",
             Self::NodeHardware => "NodeHardware",
+            Self::NodePower => "NodePower",
         }
     }
 
@@ -407,7 +412,7 @@ mod tests {
             .into_iter()
             .map(ManifestKind::kind)
             .collect();
-        assert_eq!(kinds.len(), 26);
+        assert_eq!(kinds.len(), 27);
         for m in ManifestKind::ALL {
             assert_eq!(ManifestKind::from_kind(m.kind()), Some(m));
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());

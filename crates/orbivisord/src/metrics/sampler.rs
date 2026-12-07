@@ -11,9 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::future::join_all;
 use orbivisor_cluster::Cluster;
 use orbivisor_driver::{DiskCounters, Hypervisor, RuntimeStatus};
+use orbivisor_types::energy::carbon;
 use orbivisor_types::metrics::{IfaceSample, MAX_IFACE_SAMPLES, NodeSample, VmSample};
 use orbivisor_types::network::{USER_NETWORK, tap_name};
 use orbivisor_types::node::{InterfaceKind, NodeInterface, NodeSpec};
+use orbivisor_types::power::{ShareInputs, VmShareInput, vm_shares};
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -33,6 +36,8 @@ pub const DISK_STATS_TIMEOUT: Duration = Duration::from_secs(1);
 pub const VM_TIMEOUT: Duration = Duration::from_secs(4);
 /// 같은 VM의 실패 경고를 다시 남기는 간격
 pub const WARN_EVERY: Duration = Duration::from_secs(600);
+/// `/proc/stat`의 틱 단위(USER_HZ — Linux 사용자 공간 ABI에서 100 고정)
+const PROC_STAT_HZ: u64 = 100;
 
 pub struct MetricsSampler {
     shutdown: oneshot::Sender<()>,
@@ -197,6 +202,8 @@ fn metering_reading(id: Uuid, pid: u32, at_ms: u64, raw: &RawRead, untapped: boo
         }),
         taps: raw.taps.clone(),
         untapped,
+        power_mw: None,
+        power_estimated: false,
     }
 }
 
@@ -315,6 +322,11 @@ fn node_sample(
         interfaces,
         temp_max_c,
         net_errors,
+        power_w: None,
+        power_source: None,
+        power_age_s: None,
+        power_estimated: false,
+        co2_rate: None,
     })
 }
 
@@ -365,10 +377,22 @@ fn vm_sample(
         // tap은 호스트 쪽 방향이다. 게스트가 받은 것은 호스트가 tap으로 보낸 것이다.
         net_rx_bps: tap(|t| t.1)?,
         net_tx_bps: tap(|t| t.0)?,
+        power_w: None,
     })
 }
 
 /// 지금 벽시계(유닉스 밀리초)
+/// `watts`의 탄소율(g CO2e/h) = W × 그 순간의 탄소 강도 ÷ 1000. 설정 `energy.carbon`이 없거나 읽지 못하면 없다.
+fn co2_rate(cluster: &Cluster, watts: f64, t: i64) -> Option<f64> {
+    let settings = cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .ok()
+        .flatten()?;
+    let carbon = settings.spec.energy.as_ref()?.carbon.as_ref();
+    let g = carbon::intensity_at(carbon, u64::try_from(t).ok()?)?;
+    Some(watts * f64::from(g) / 1000.0)
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -400,6 +424,54 @@ struct Sampler {
     hardware: Option<Arc<crate::hardware::Shared>>,
     /// 노드 계량기(계획 87-3). 있으면 VM 읽기를 넘긴다(차트 비율은 그대로).
     meter: Option<Arc<Collector>>,
+    /// 마지막 노드 표본의 VM 몫 재료(계획 93-1 — 노드 W를 알 때만)
+    share_base: Option<ShareBase>,
+}
+
+/// 노드 표본에서 VM 몫으로 넘기는 것
+#[derive(Debug, Clone, Copy)]
+struct ShareBase {
+    node_w: f64,
+    idle_w: Option<f64>,
+    host_cpu_ns: u64,
+    node_mem_mib: u64,
+    /// 노드 W의 원천이 추정(RAPL·모델)
+    estimated: bool,
+}
+
+/// 노드 W를 VM에 나눠 표본에 싣는다(계획 93-1, 설계 §6.1). `vms`는 (표본, 이 사이 CPU 시간 ns, 할당 메모리 MiB)이다.
+fn apply_shares(base: Option<ShareBase>, vms: &mut [(VmSample, Option<u64>, u64)]) {
+    let Some(base) = base else {
+        return;
+    };
+    let (shares, _host) = vm_shares(&ShareInputs {
+        node_w: base.node_w,
+        idle_w: base.idle_w,
+        host_cpu_ns: base.host_cpu_ns,
+        node_mem_mib: base.node_mem_mib,
+        vms: vms
+            .iter()
+            .map(|(_, cpu_ns, mem_mib)| VmShareInput {
+                cpu_ns: *cpu_ns,
+                mem_mib: *mem_mib,
+            })
+            .collect(),
+    });
+    for ((sample, cpu_ns, _), w) in vms.iter_mut().zip(shares) {
+        if cpu_ns.is_some() {
+            sample.power_w = Some(w);
+        }
+    }
+}
+
+/// 계량기 읽기에 VM 전력 몫을 단다(계획 93-3 — 차트 표본과 같은 값, mW)
+fn meter_power(readings: &mut [Reading], shares: &HashMap<Uuid, f64>, estimated: bool) {
+    for r in readings {
+        if let Some(w) = shares.get(&r.vm) {
+            r.power_mw = Some((w.max(0.0) * 1000.0).round() as u64);
+            r.power_estimated = estimated;
+        }
+    }
 }
 
 impl Sampler {
@@ -422,6 +494,7 @@ impl Sampler {
             list_warned: None,
             hardware: None,
             meter: None,
+            share_base: None,
         }
     }
 
@@ -468,16 +541,42 @@ impl Sampler {
                 .collect(),
             ethernet,
         };
+        self.share_base = None;
+        let memory = self.probe.memory();
         if let Some(prev) = &self.node
-            && let Ok(sample) = node_sample(
+            && let Ok(mut sample) = node_sample(
                 prev,
                 &now,
                 t,
-                self.probe.memory(),
+                memory,
                 self.probe.fs(&self.data_dir),
                 self.hardware.as_ref().and_then(|h| h.temp_max_c()),
             )
         {
+            // 노드 전력(계획 93-1): 하드웨어 수집기가 고른 원천의 값, 모델은 이 표본의 CPU로
+            if let Some(hw) = &self.hardware
+                && let Some(p) = hw.power_sample(sample.cpu)
+            {
+                sample.power_w = Some(p.watts);
+                sample.power_source = Some(p.source);
+                sample.power_age_s = Some(p.age_s);
+                sample.power_estimated = p.estimated;
+                // 잰 때의 탄소 강도로 탄소율(g/h, 계획 93-2 — 설정이 없으면 없음)
+                sample.co2_rate = co2_rate(&self.cluster, p.watts, t);
+                let busy = prev
+                    .cpu
+                    .zip(now.cpu)
+                    .and_then(|(a, b)| b.busy.checked_sub(a.busy));
+                if let (Some(busy), Some((_, total_mib))) = (busy, memory) {
+                    self.share_base = Some(ShareBase {
+                        node_w: p.watts,
+                        idle_w: hw.power_idle(),
+                        host_cpu_ns: busy.saturating_mul(1_000_000_000 / PROC_STAT_HZ),
+                        node_mem_mib: total_mib,
+                        estimated: p.estimated,
+                    });
+                }
+            }
             self.store.push_node(sample);
         }
         self.node = Some(now);
@@ -499,7 +598,7 @@ impl Sampler {
             .collect();
         // vCPU 수와 tap NIC 번호는 클러스터의 VM 스펙에서 온다(없으면 CPU·네트워크가 `null`). 사용자
         // 모드 NIC(`user`)는 tap이 없어 뺀다(계량기에는 잴 수 없는 NIC로 알린다).
-        let specs: HashMap<Uuid, (u32, Vec<usize>, bool)> = self
+        let specs: HashMap<Uuid, (u32, Vec<usize>, bool, u64)> = self
             .cluster
             .list::<VmSpec>()
             .map(|(_, vms)| {
@@ -508,7 +607,8 @@ impl Sampler {
                         let cpu = &vm.spec.cpu;
                         let vcpus = u32::from(cpu.sockets) * u32::from(cpu.cores);
                         let (taps, untapped) = nic_taps(&vm.spec);
-                        (vm.id, (vcpus, taps, untapped))
+                        let mem = u64::from(orbivisor_types::hotplug::allocated_memory_mib(&vm));
+                        (vm.id, (vcpus, taps, untapped, mem))
                     })
                     .collect()
             })
@@ -537,6 +637,7 @@ impl Sampler {
         let metering = self.meter.as_ref().filter(|m| m.enabled());
         let mut metered = Vec::new();
         let pids: HashMap<Uuid, u32> = running.iter().map(|vm| (vm.id, vm.pid)).collect();
+        let mut samples = Vec::new();
         for (id, reading) in readings {
             // 측정 시간을 넘었다. 직전 카운터를 두고 다음에 잰다.
             let Some(reading) = reading else { continue };
@@ -561,11 +662,27 @@ impl Sampler {
                 && let Ok(sample) =
                     vm_sample(prev, &now, t, specs.get(&id).map(|s| s.0), reading.rss_mib)
             {
-                self.store.push_vm(id, sample);
+                let cpu_ns = prev
+                    .cpu_ns
+                    .zip(now.cpu_ns)
+                    .and_then(|(a, b)| b.checked_sub(a));
+                let mem = specs.get(&id).map_or(0, |s| s.3);
+                samples.push((id, (sample, cpu_ns, mem)));
             }
             self.vms.insert(id, now);
         }
+        // VM 전력 몫(계획 93-1): 노드 W를 알면 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비
+        let (ids, mut vms): (Vec<Uuid>, Vec<_>) = samples.into_iter().unzip();
+        apply_shares(self.share_base, &mut vms);
+        let shares: HashMap<Uuid, f64> = (ids.iter().zip(&vms))
+            .filter_map(|(id, (sample, _, _))| Some((*id, sample.power_w?)))
+            .collect();
+        for (id, (sample, _, _)) in ids.into_iter().zip(vms) {
+            self.store.push_vm(id, sample);
+        }
         if let Some(meter) = metering {
+            let estimated = self.share_base.is_some_and(|b| b.estimated);
+            meter_power(&mut metered, &shares, estimated);
             meter.observe_tick(metered, &live);
         }
     }
@@ -964,6 +1081,53 @@ mod tests {
         }
     }
 
+    /// 계획 93-2: 탄소율은 W × 그 순간의 강도 ÷ 1000(g/h), 설정이 없으면 없다.
+    #[tokio::test]
+    async fn co2_rate_uses_the_intensity_at_the_sample_time() {
+        use orbivisor_types::backup_job::Weekday;
+        use orbivisor_types::energy::{CarbonSchedule, CarbonSettings, EnergySettings};
+        use orbivisor_types::resource::Resource;
+        let f = fixture().await;
+        // 2026-12-07(월) 10:00Z
+        let t = 1_796_637_600_000;
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), None);
+        f.cluster
+            .create(&Resource::new(SETTINGS_NAME, SettingsSpec::default()))
+            .await
+            .unwrap();
+        let mut settings = f
+            .cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .unwrap();
+        // 탄소 설정 없는 에너지(DPM만)도 없음
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), None);
+        settings.spec.energy = Some(EnergySettings {
+            carbon: Some(CarbonSettings {
+                intensity_g_per_kwh: 400,
+                schedule: vec![CarbonSchedule {
+                    days: vec![Weekday::Mon],
+                    from: "09:00".into(),
+                    until: "11:00".into(),
+                    intensity_g_per_kwh: 600,
+                }],
+                ..CarbonSettings::default()
+            }),
+            dpm: None,
+        });
+        f.cluster
+            .update_spec(
+                settings.id,
+                Some(settings.revision),
+                settings.labels.clone(),
+                &settings.spec,
+            )
+            .await
+            .unwrap();
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), Some(300.0));
+        assert_eq!(co2_rate(&f.cluster, 500.0, t + 3_600_000), Some(200.0));
+    }
+
     fn iface(name: &str, kind: InterfaceKind) -> NodeInterface {
         NodeInterface {
             name: name.into(),
@@ -984,6 +1148,71 @@ mod tests {
     }
 
     /// 계획 75: 대상은 이더넷·본딩·VLAN·브리지(veth·dummy·그 밖 제외), 64개까지(순서 그대로).
+    /// 계획 93-1: 노드 W를 VM에 나눈다 — 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비, VM 합 ≤ 노드 W. 노드 W를 모르면
+    /// 싣지 않는다.
+    #[test]
+    fn vm_samples_carry_their_power_share() {
+        let blank = || VmSample {
+            t: 0,
+            cpu: None,
+            mem_rss_mib: None,
+            disk_read_bps: None,
+            disk_write_bps: None,
+            disk_read_iops: None,
+            disk_write_iops: None,
+            net_rx_bps: None,
+            net_tx_bps: None,
+            power_w: None,
+        };
+        let mut vms = vec![
+            (blank(), Some(2_000_000_000), 8_192),
+            (blank(), Some(0), 8_192),
+            (blank(), None, 8_192),
+        ];
+        apply_shares(None, &mut vms);
+        assert!(vms.iter().all(|v| v.0.power_w.is_none()));
+        // 노드 200 W, 유휴 100 W, 호스트 CPU 4 s(틱 400), 메모리 32 GiB
+        let base = ShareBase {
+            node_w: 200.0,
+            idle_w: Some(100.0),
+            host_cpu_ns: 400 * (1_000_000_000 / PROC_STAT_HZ),
+            node_mem_mib: 32_768,
+            estimated: false,
+        };
+        apply_shares(Some(base), &mut vms);
+        assert_eq!(vms[0].0.power_w, Some(50.0 + 25.0));
+        assert_eq!(vms[1].0.power_w, Some(25.0));
+        // 기준이 없는 VM(막 켜짐)은 몫이 없다
+        assert_eq!(vms[2].0.power_w, None);
+        let sum: f64 = vms.iter().filter_map(|v| v.0.power_w).sum();
+        assert!(sum <= 200.0);
+    }
+
+    /// 계획 93-3: 계량기 읽기에 같은 몫(mW)과 추정 여부를 단다. 몫이 없는 VM은 없음.
+    #[test]
+    fn meter_readings_carry_the_power_share() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut readings = vec![
+            Reading {
+                vm: a,
+                ..Reading::default()
+            },
+            Reading {
+                vm: b,
+                ..Reading::default()
+            },
+        ];
+        meter_power(&mut readings, &HashMap::from([(a, 75.0004)]), true);
+        assert_eq!(
+            (readings[0].power_mw, readings[0].power_estimated),
+            (Some(75_000), true)
+        );
+        assert_eq!(
+            (readings[1].power_mw, readings[1].power_estimated),
+            (None, false)
+        );
+    }
+
     #[test]
     fn iface_targets_are_physical_bond_vlan_and_bridge() {
         let list = [

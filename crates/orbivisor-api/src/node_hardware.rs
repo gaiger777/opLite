@@ -2,6 +2,9 @@
 //! 지금 값(센서 값·SMART 요약·원천 상태, 노드 사이 RPC `ReadHardware` — 이 노드면 직접). 감시 설정(BMC 연결)
 //! `/nodes/{key}/hardware-settings`와 연결 시험 `…/test`(admin — 비밀번호는 응답에 넣지 않고 `has_password`만, watch로도
 //! 내보내지 않는다, 펜싱과 같다).
+//!
+//! 계획 93-1: `GET /nodes/{key}/power` — 노드 전력(노드 상태의 요약과 `ReadHardware` 답의 `power` — 원천마다 값·고른
+//! 원천·유휴·WoL 포트), 감시 설정의 `power`(원천 고르기·유휴/최대 W·RAPL 덧셈 — 기능 `power-metrics`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,8 +14,9 @@ use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::fence::{FenceKind, FenceMethod, NodeFenceSpec};
 use orbivisor_types::hardware::{BmcTest, HardwareLive, HardwareStatus};
-use orbivisor_types::node::{HARDWARE_HEALTH, Node, NodeSpec};
+use orbivisor_types::node::{HARDWARE_HEALTH, Node, NodeSpec, POWER_METRICS};
 use orbivisor_types::node_hardware::{Bmc, BmcConfig, NodeHardware, NodeHardwareSpec};
+use orbivisor_types::power::{NodePowerInfo, PowerLive, PowerMeterConfig};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -117,6 +121,49 @@ async fn read_live(state: &AppState, node: &Node) -> Result<HardwareLive, LiveMi
     }
 }
 
+/// `GET /nodes/{key}/power`(계획 93-1)
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct NodePowerReading {
+    /// 노드 이름
+    pub node: String,
+    /// 노드 상태의 전력 요약(원천·유휴·WoL — 바뀔 때만 쓰인다). 없으면 아직 모른다(옛 노드·원천 없음).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub summary: Option<NodePowerInfo>,
+    /// 노드에 직접 물은 지금 W·원천마다 값·유휴·WoL 포트
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub live: Option<PowerLive>,
+    /// 지금 값이 없는 까닭(전력을 모르는 옛 노드는 `unsupported`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub live_missing: Option<LiveMissing>,
+}
+
+/// 노드 전력: 노드 상태의 요약(원천·값 있는 원천·유휴 W·WoL 포트)과 노드에 직접 물은 지금 값(고른 원천의 W와 나이, BMC·
+/// RAPL 같은 원천마다의 값, 유휴 W, WoL 포트). 원천 차례는 BMC Redfish → BMC IPMI → 호스트 안 IPMI → hwmon 전력계 → RAPL →
+/// 모델이고, RAPL·모델은 `estimated`다. 지금 값을 묻지 못하면(전력을 모르는 옛 노드 포함) `live_missing`이다.
+#[utoipa::path(get, path = "/nodes/{key}/power", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    responses((status = 200, body = NodePowerReading), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_node_power(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<NodePowerReading>, ApiError> {
+    let node: Node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    let (live, live_missing) = match Box::pin(read_live(&state, &node)).await {
+        Ok(HardwareLive { power: Some(p), .. }) => (Some(p), None),
+        Ok(_) => (None, Some(LiveMissing::Unsupported)),
+        Err(missing) => (None, Some(missing)),
+    };
+    Ok(Json(NodePowerReading {
+        node: node.name.clone(),
+        summary: node.status.power.clone(),
+        live,
+        live_missing,
+    }))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // 하드웨어 감시 설정(계획 82-5 §7.3) — `/nodes/{key}/hardware-settings`(admin)
 // ---------------------------------------------------------------------------------------------------------------
@@ -154,6 +201,10 @@ pub struct NodeHardwareView {
     pub inband_ipmi: bool,
     pub smart: bool,
     pub ignore: Vec<String>,
+    /// 전력 읽기 설정(계획 93-1 — 없으면 기본: 차례대로, 유휴는 배움)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub power: Option<PowerMeterConfig>,
 }
 
 fn settings_view(
@@ -180,6 +231,7 @@ fn settings_view(
         inband_ipmi: spec.inband_ipmi,
         smart: spec.smart,
         ignore: spec.ignore.clone(),
+        power: spec.power.clone(),
     }
 }
 
@@ -284,7 +336,8 @@ pub async fn get_hardware_settings(
 /// 노드의 하드웨어 감시 설정을 통째로 둔다. BMC는 `redfish`(URL·계정 — 읽기 전용 계정을 권한다), `ipmi`(IPMI over LAN),
 /// `from_fence`(이 노드 펜싱 설정의 첫 Redfish·IPMI 방법 — 없으면 400)다. 비밀번호를 빼면 같은 종류·주소·사용자의 저장된
 /// 값을 두고(바꾸면 다시 줘야 한다 — 400), 빈 글이면 지운다. 위트니스는 400, 모든 노드가 `hardware-health`를 알아야 한다
-/// (409 `cluster_upgrading`).
+/// (409 `cluster_upgrading`). `power`(계획 93-1 — 원천 `auto|bmc|ipmi_inband|hwmon|rapl|model|none`, `idle_w`·`max_w`·
+/// `rapl_overhead_w` 1~20,000 W, 유휴 < 최대)는 모든 노드가 `power-metrics`를 알아야 한다.
 #[utoipa::path(put, path = "/nodes/{key}/hardware-settings", tag = "nodes",
     params(("key" = String, Path, description = "node id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = NodeHardwareSpec,
@@ -311,6 +364,10 @@ pub async fn put_hardware_settings(
         )));
     }
     require_feature(&state.cluster, HARDWARE_HEALTH)?;
+    // 옛 노드는 `power` 칸이 든 설정을 풀지 못한다(`deny_unknown_fields`).
+    if spec.power.is_some() {
+        require_feature(&state.cluster, POWER_METRICS)?;
+    }
     match old {
         Some(old) => {
             if spec != old.spec {

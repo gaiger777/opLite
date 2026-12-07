@@ -41,6 +41,29 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub net_errors: Option<f64>,
+    /// 노드 전력 W(계획 93-1 — 고른 원천의 마지막 값, BMC는 60초 값이 그대로 실린다). 없으면(원천 없음·옛 노드) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_w: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_source: Option<crate::power::PowerSource>,
+    /// `power_w` 값의 나이(초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_age_s: Option<u64>,
+    /// 원천이 추정이다(RAPL·모델)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub power_estimated: bool,
+    /// 탄소율 g CO2e/h(계획 93-2 — `power_w` × 잰 때의 탄소 강도 ÷ 1000). 전력이나 탄소 설정이 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub co2_rate: Option<f64>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// 표본 하나에 담는 인터페이스 수의 상한
@@ -82,6 +105,10 @@ pub struct VmSample {
     /// 게스트 기준 받기 바이트/초(tap이 없으면 `null`)
     pub net_rx_bps: Option<f64>,
     pub net_tx_bps: Option<f64>,
+    /// 추정 전력 W(계획 93-1 — 노드 W의 몫: 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비). 노드 W를 모르면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_w: Option<f64>,
 }
 
 /// 한 노드에 묻는 지표
@@ -294,6 +321,10 @@ pub enum MetricField {
     MemAlloc,
     /// 풀 프로비전(MiB): 그 풀 볼륨 `size_bytes`의 합(로컬 풀은 이 노드의 볼륨만)
     PoolProv,
+    /// 노드 전력 W(계획 93 — `power/node.rrd`에만)
+    PowerW,
+    /// 탄소율 g CO2e/h(잰 때의 강도, 설정이 없으면 모름)
+    Co2Rate,
 }
 
 impl MetricField {
@@ -316,6 +347,8 @@ impl MetricField {
             Self::VcpusAlloc => "vcpus_alloc",
             Self::MemAlloc => "mem_alloc",
             Self::PoolProv => "pool_prov",
+            Self::PowerW => "power_w",
+            Self::Co2Rate => "co2_rate",
         }
     }
 }
@@ -361,6 +394,9 @@ pub const POOL_FIELDS: [MetricField; 2] = [MetricField::PoolUsed, MetricField::P
 /// 풀 프로비전 기록의 칸(계획 81 — [`ALLOC_FIELDS`]처럼 풀 기록 파일과 따로 둔다)
 pub const PROV_FIELDS: [MetricField; 1] = [MetricField::PoolProv];
 
+/// 노드 전력 기록의 칸(계획 93 — 이 순서가 [`NodeSample::power_values`]의 순서다). 할당처럼 따로 둔 파일(`power/node.rrd`)이다.
+pub const POWER_FIELDS: [MetricField; 2] = [MetricField::PowerW, MetricField::Co2Rate];
+
 const MIB: f64 = 1024.0 * 1024.0;
 
 fn f(v: Option<f64>) -> Option<f32> {
@@ -387,6 +423,12 @@ impl NodeSample {
         ]
     }
 
+    /// [`POWER_FIELDS`] 순서의 값: 전력 W와 탄소율 g/h. 전력을 모르면 `None`(기록 파일에 쓰지 않는다).
+    pub fn power_values(&self) -> Option<[Option<f32>; 2]> {
+        let w = f(self.power_w)?;
+        Some([Some(w), f(self.co2_rate)])
+    }
+
     /// [`NodeSample::values`]를 되돌린다(기록 파일의 `Raw5s` 칸을 메모리 저장소로 되살릴 때). 값은 [`NODE_FIELDS`]
     /// 순서이고, MiB 칸은 반올림한다. 모자란 값은 `None`이다.
     pub fn from_values(t: i64, values: &[Option<f32>]) -> NodeSample {
@@ -405,6 +447,11 @@ impl NodeSample {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
+            co2_rate: None,
         }
     }
 }
@@ -442,6 +489,7 @@ impl VmSample {
             disk_write_iops: v(5).map(f64::from),
             net_rx_bps: v(6).map(f64::from),
             net_tx_bps: v(7).map(f64::from),
+            power_w: None,
         }
     }
 }
@@ -610,6 +658,9 @@ pub enum HistoryScope {
     Pool { id: Uuid },
     /// 클러스터 모으기: 노드 열의 AVG와 범위 평균 CPU 상위 VM `top`개
     Digest { top: u8 },
+    /// 노드 전력(계획 93-2): `power/node.rrd`의 `power_w`·`co2_rate` 열을 칸 그대로(점을 묶지 않음 — API가 kWh를 셈한다).
+    /// 기능 `power-metrics`를 알리는 노드에만 묻는다.
+    Power,
     /// 용량 예측(계획 81)의 VM 수요: 이 노드가 주인인 VM 기록을 `Hour6` 칸끼리 더한 열(`forecast::DEMAND_*`)과 이
     /// 노드의 호스트 몫(`host_mem_mib`). 기능 `capacity-forecast`를 알리는 노드에만 묻는다.
     Demand,
@@ -874,6 +925,7 @@ mod tests {
                     disk_write_iops: None,
                     net_rx_bps: rx,
                     net_tx_bps: None,
+                    power_w: None,
                 })
                 .collect(),
         }
@@ -925,6 +977,7 @@ mod tests {
                 disk_write_iops: None,
                 net_rx_bps: Some(0.0),
                 net_tx_bps: None,
+                power_w: None,
             }],
         };
         let json = serde_json::to_value(&series).unwrap();
@@ -945,6 +998,28 @@ mod tests {
         assert_eq!(MetricField::VcpusAlloc.as_str(), "vcpus_alloc");
         assert_eq!(MetricField::MemAlloc.as_str(), "mem_alloc");
         assert_eq!(MetricField::PoolProv.as_str(), "pool_prov");
+        for f in POWER_FIELDS {
+            assert_eq!(serde_json::to_value(f).unwrap(), f.as_str());
+        }
+        assert_eq!(
+            POWER_FIELDS.map(MetricField::as_str),
+            ["power_w", "co2_rate"]
+        );
+    }
+
+    /// 계획 93-2: 전력 기록 값은 전력을 알 때만(탄소율은 모르면 `None`), `co2_rate`는 없으면 쓰지 않는다.
+    #[test]
+    fn power_values_need_a_power_reading() {
+        let mut s = NodeSample::from_values(5_000, &[]);
+        assert_eq!(s.power_values(), None);
+        assert!(serde_json::to_value(&s).unwrap().get("co2_rate").is_none());
+        s.power_w = Some(250.0);
+        assert_eq!(s.power_values(), Some([Some(250.0), None]));
+        s.co2_rate = Some(106.0);
+        assert_eq!(s.power_values(), Some([Some(250.0), Some(106.0)]));
+        assert_eq!(serde_json::to_value(&s).unwrap()["co2_rate"], 106.0);
+        s.power_w = Some(f64::NAN);
+        assert_eq!(s.power_values(), None);
     }
 
     /// 계획 75: 인터페이스 표본이 없으면 옛 노드 점 JSON 그대로, 있으면 그대로 오가고 기록 칸에는 들지 않는다.
@@ -989,6 +1064,11 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
+            co2_rate: None,
         };
         assert_eq!(
             n.values(),
@@ -1014,6 +1094,7 @@ mod tests {
             disk_write_iops: Some(6.0),
             net_rx_bps: Some(7.0),
             net_tx_bps: Some(f64::INFINITY),
+            power_w: None,
         };
         assert_eq!(
             v.values(),
@@ -1059,6 +1140,11 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
+            co2_rate: None,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {
@@ -1071,6 +1157,7 @@ mod tests {
             disk_write_iops: None,
             net_rx_bps: Some(2.0),
             net_tx_bps: Some(4.0),
+            power_w: None,
         };
         assert_eq!(VmSample::from_values(10_000, &v.values()), v);
         // 반올림·음수·NaN·모자란 값
@@ -1129,6 +1216,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(HistoryScope::Node).unwrap(),
             serde_json::json!({"kind": "node"})
+        );
+        assert_eq!(
+            serde_json::to_value(HistoryScope::Power).unwrap(),
+            serde_json::json!({"kind": "power"})
         );
         assert_eq!(q.validate(), Ok(()));
         let bad = |f: fn(&mut HistoryQuery)| {

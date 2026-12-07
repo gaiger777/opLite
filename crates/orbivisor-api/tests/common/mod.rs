@@ -7,6 +7,7 @@ pub mod authenticator;
 pub mod collector;
 pub mod esxi;
 pub mod fake_apt;
+pub mod fake_bmc;
 pub mod file_restore;
 pub mod fleet_sim;
 pub mod flows;
@@ -224,6 +225,7 @@ impl Env {
             hardware: None,
             flows: None,
             known_ports: Default::default(),
+            power: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());
