@@ -113,7 +113,18 @@
       "start": "Start",
       "startOf": "Start {{name}}",
       "done": "Done",
-      "allDone": "Setup is complete."
+      "allDone": "Setup is complete.",
+      "sdn": {
+        "label": "SDN (virtual networks)",
+        "off": "Off",
+        "offHint": "Turn it on and Orbivisor sets it up on every node.",
+        "turnOn": "Turn on SDN",
+        "later": "Later",
+        "settingUp": "Setting up…",
+        "ready": "Ready",
+        "open": "Open SDN status",
+        "lastError": "Last error: {{error}}"
+      }
     },
     "leave": {
       "title_one": "{{count}} unsaved change",

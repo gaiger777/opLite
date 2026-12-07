@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { components } from "@/api/schema";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
-import type { NodeSdn } from "@/sdn/sdn";
+import type { AutoNodeState, NodeSdn } from "@/sdn/sdn";
 
 type Schemas = components["schemas"];
 
@@ -38,18 +38,52 @@ export function RoleChip({ role }: { role: Schemas["RaftRole"] | undefined }) {
   return <StatusChip tone={ROLE_TONE[role]}>{t(`sdn.role.${role}`)}</StatusChip>;
 }
 
+/** 자동 관리자의 chassis 기록 칩(계획 92-4): 설치하는 중·실패(시도 수)·멈춤. 기록이 없거나 아무 일도 없으면 없다. */
+function AutoChip({ auto }: { auto: AutoNodeState | undefined }) {
+  const { t } = useTranslation();
+  if (!auto || auto.role !== "chassis") {
+    return null;
+  }
+  if (auto.task) {
+    return (
+      <StatusChip tone="info" busy>
+        {t("sdn.autoChip.running")}
+      </StatusChip>
+    );
+  }
+  if (auto.blocked) {
+    return <StatusChip tone="warning">{t("sdn.autoChip.stopped")}</StatusChip>;
+  }
+  if ((auto.attempts ?? 0) > 0) {
+    return (
+      <StatusChip tone="warning">{t("sdn.autoChip.failed", { count: auto.attempts })}</StatusChip>
+    );
+  }
+  return null;
+}
+
 /**
  * 노드 목록·상세의 SDN 칸: chassis 상태와 중앙이면 NB 역할. `stray`면(중앙 목록 밖에서 OVN DB를 알린 노드 — `GET /sdn`의
- * `strays`) 중앙 역할 대신 "남은 중앙 DB"다(리뷰 2 웹 I-3).
+ * `strays`) 중앙 역할 대신 "남은 중앙 DB"다(리뷰 2 웹 I-3). `auto`(자동 관리자의 그 노드 기록)가 있으면 chassis가 준비되기
+ * 전에 자동 설치 칩을 더한다(계획 92-4).
  */
-export function NodeSdnCell({ sdn, stray = false }: { sdn: NodeSdn | undefined; stray?: boolean }) {
+export function NodeSdnCell({
+  sdn,
+  stray = false,
+  auto,
+}: {
+  sdn: NodeSdn | undefined;
+  stray?: boolean;
+  auto?: AutoNodeState;
+}) {
   const { t } = useTranslation();
   if (!sdn) {
-    return "—";
+    return auto ? <AutoChip auto={auto} /> : "—";
   }
   return (
     <span className="flex flex-wrap items-center gap-1">
       <ChassisChip sdn={sdn} />
+      {sdn.chassis !== "ready" && <AutoChip auto={auto} />}
       {sdn.central &&
         (stray ? (
           <StatusChip tone="warning">{t("sdn.strays.chip")}</StatusChip>

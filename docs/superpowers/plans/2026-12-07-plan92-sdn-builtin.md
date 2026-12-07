@@ -196,3 +196,35 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   vitest(`src/sdn`·`src/alerts`·`src/api`·`src/tasks/failures`·`src/rules`) 22 파일 173 통과.
 - **확인하지 못한 것**: 실제 Linux에서 `cluster init`(기본 켬) → 첫 `sdn-init`까지(92-5 `sdn-it`), 실제 합류의 `sdn_auto` 줄(합류 직후 로컬 저장소가
   `Sdn`을 이미 적용했다고 봄), 새 CLI와 옛 orbivisord(소켓 본문 `deny_unknown_fields`라 `sdn` 칸을 거절 — 같은 꾸러미로 함께 올리므로 받아들임).
+
+### 92-4 (2026-12-07) — 웹
+- **한 것**: `sdn/create/SdnSetup.tsx` — 모든 노드가 `sdn-builtin`을 알면 "SDN(OVN) 켜기": 맨 위 [관리 방식](기본 "Orbivisor가 관리"·"직접 고르기")
+  아래 [중앙 노드](1·3·5, 기본 3)·[첫 노드](자동/고름)·[첫 노드 주소](고를 때만)·[빠질 노드](chassis·중앙 두 목록)·[할 일](`PUT /sdn/auto?dry_run=true`
+  미리 보기 — `useServerCheck`로 값이 바뀔 때마다), "켜기" → `PUT /sdn/auto`(빈 칸은 보내지 않음) 뒤 서랍을 닫고 상태 화면이 진행을 그린다. "직접
+  고르기"는 지금 패널 셋·차례 실행 그대로, 옛 노드가 남았으면 관리 방식 패널 없이 지금 그대로(기존 SdnSetup 시험 바뀜 0). 새 `sdn/AutoCard.tsx` —
+  준비 전 위 띠(첫 세우기 Task 단계·대기 까닭, "SDN 끄기" → `DELETE /sdn` 확인, 도는 Task가 있으면 막음), "자동 관리" 구획(켬·목표·바꾸기 시간·빠진
+  노드·대기 까닭·마지막 일, 첫 세우기·중앙 기록과 "지금 다시"(`POST /sdn`·`/sdn/centrals`), admin "바꾸기"(대화상자 — 목표·바꾸기 시간 두 칸 +
+  빠질 노드 체크 두 묶음, 통째 `PUT`)·"끄기"(`DELETE /sdn/auto` 확인)), 손으로 세운 준비된 SDN의 "자동 관리 켜기" 카드(미리 보기 대화상자 → `PUT {}`),
+  chassis 표 줄의 자동 기록(설치 중·실패 n번째·다음 시각·멈춤 까닭)과 실패한 줄의 "지금 다시"(같은 `POST /sdn/chassis`). 자동 관리면 멈춘 세우기의
+  옛 "다시" 단추는 숨김(옮기기는 그대로). SDN 화면 빈 상태 "SDN 켜기"(설명 바뀜)·`?create=1`이면 서랍을 엶. 처음 설정 도우미 맨 앞 SDN 줄
+  (`settings/SetupSdnLine.tsx` — 꺼짐 "SDN 켜기 →"·"나중에"(사용자 설정 `settings.setupGuide.sdn`), 세우는 중·마지막 오류, 준비됨 ✓), 네트워크 단계
+  (`?setup=network`)는 SDN이 준비됐으면 종류 기본값 SDN. 노드 목록 SDN 칸에 자동 설치 칩(설치 중·실패 n번째·멈춤 — 모든 노드가 `sdn-builtin`이면
+  `GET /sdn`을 읽음), 노드 지우기가 409 `sdn_central_on_node`면 "중앙 역할 넘기고 지우기"(빼기 Task를 기다린 뒤 `DELETE /nodes`), 노드 추가(합류 명령)
+  대화상자에 자동 관리면 chassis가 저절로 깔린다는 줄. 새 요청은 모두 `useApi()`. 문구는 늦은 묶음 `sdn/auto/i18n`(`sdnAuto.*` — SDN 경로와 세우기
+  조각이 받음), 도우미 줄은 `settingsUi.guide.sdn.*`, 첫 화면 사전에는 노드 칩 셋·`nodes.sdnHandoff`·`cluster.joinSdnAuto`·`errors.invalid_sdn_auto`만.
+  도움말 `helpInfo.sdn.auto`. 감사 화면 문구 — `DELETE /sdn`·`PUT/DELETE /sdn/auto` 경로와 `system_entry("sdn.auto")`(92-2·92-3이 더한 것 — 웹
+  `audit/describe.test`가 요구). e2e `vm.spec.ts` SDN 시험: 도우미(`/settings?guide=1`) SDN 줄 → "SDN 켜기 →" → 서랍, 빈 상태 단추 "Turn on SDN".
+- **설계와 다른 점**: ① 미리 보기는 서랍 오른쪽 따로 칸이 아니라 패널 [할 일](요약 한 줄 + 펼친 목록) — 작성기에 요약 자리가 패널뿐. ② "직접 고르기"는
+  접힌 칸이 아니라 [관리 방식] 패널의 둘째 카드(고르면 패널 셋이 나옴). ③ 업그레이드 제안 카드는 SDN 화면 빈 상태(설명·단추가 "SDN 켜기")와 도우미
+  SDN 줄 — "나중에"는 도우미에만(SDN 화면에서 닫을 것이 없음). 도우미가 숨었으면(네 단계를 다 함) 제안도 안 보임. ④ "중앙 넘기고 지우기"는 이름을 쳐서
+  지우기를 누른 뒤 409가 오면(확인을 건너뛰지 않게), 옛 클러스터는 지금의 "SDN에서 빼기"만. ⑤ "자동 관리 켜기" 미리 보기는 확인(빨간 단추) 대화상자가
+  아니라 보통 대화상자. ⑥ 서버 글(`waiting`·`last_action`·빠진 까닭·`last_error`)은 번역하지 않고 그대로. ⑦ 머리 "+" 만들기 판에 SDN은 넣지 않음(목록이
+  정적이라 이미 켠 클러스터에도 보임 — 도우미 줄과 빈 상태가 대신). ⑧ 노드 상세 머리 SDN 칸에는 자동 칩을 넣지 않음(목록만).
+- **첫 화면 묶음**: 29751b16 420,996 B → 421,120 B(+124 B, 진입 + modulepreload + index CSS gzip -9). 처음엔 +2,579 B였다 — 도우미 SDN 줄이 대시보드가
+  받는 `SetupGuide`에 들어가 `sdn.ts`가 끌려옴(줄을 설정 화면 조각의 `SetupSdnLine`으로, `SetupGuide`는 `children`만), `NetworkCreate`가 `useSetupMode`를
+  가져와 `setupMode`가 따로 조각이 됨(주소 `?setup=network`를 바로 봄).
+- **시험**: `tsc`·`pnpm lint` 통과, 새 `src/sdn/SdnAuto.test.tsx` 13(켜기 미리 보기·본문, 직접 고르기, 준비 전 띠·끄기, 자동 구획·지금 다시·바꾸기·끄기,
+  켜기 카드, 옛 노드 숨김, 도우미 SDN 줄 넷, 네트워크 단계 SDN 기본, 노드 칩, 중앙 넘기고 지우기 — axe 포함), 전체 vitest 317 파일 3952 통과(같은
+  때 스크린샷을 함께 돌린 첫 판의 `Home.test`·`VmMetrics.test` 시간 초과는 따로 돌려 통과, 마지막 판은 모두 통과). `pnpm build` 통과. 스크린샷
+  `/Users/mskim/ai-pjt/opLite-wt/shots-p92/`(가짜 API, 11 화면 × 1440·1280×720·390 × ko·en = 66장) 넘침 0·axe 0. e2e는 돌리지 않음.
+- **확인하지 못한 것**: e2e(`web-it`) 실제 실행, 실제 서버의 미리 보기·자동 기록 문장 모양(92-5·실험실).

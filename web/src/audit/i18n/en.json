@@ -162,9 +162,12 @@
       "DELETE /routers/{key}": "Delete router {{key}}",
       "PATCH /routers/{key}": "Change router {{key}}",
       "POST /sdn": "Set up SDN",
+      "DELETE /sdn": "Turn off SDN before it is ready",
       "POST /sdn/centrals": "Add an SDN central node",
       "DELETE /sdn/centrals/{node}": "Remove SDN central node {{node}}",
       "POST /sdn/chassis": "Attach a node to SDN",
+      "PUT /sdn/auto": "Turn on or change SDN automatic management",
+      "DELETE /sdn/auto": "Turn off SDN automatic management",
       "POST /sdn/lockdown": "Lock down SDN",
       "POST /security-groups": "Create a security group",
       "DELETE /security-groups/{key}": "Delete security group {{key}}",
@@ -322,6 +325,9 @@
       },
       "settings": {
         "update": "Cluster settings changed ({{key}})"
+      },
+      "sdn": {
+        "auto": "SDN automatic management"
       }
     },
     "ui": {

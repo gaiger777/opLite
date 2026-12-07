@@ -1,0 +1,120 @@
+{
+  "sdnAuto": {
+    "title": "SDN(OVN) 켜기",
+    "run": "켜기",
+    "sentence": "SDN을 켭니다. {{node}}부터 세우고 중앙 노드 {{count}}개를 유지합니다.",
+    "sentenceAuto": "SDN을 켭니다. Orbivisor가 첫 노드를 고르고 중앙 노드 {{count}}개를 유지합니다.",
+    "started": "SDN을 뒤에서 세우고 있습니다. 이 화면에서 진행을 볼 수 있습니다.",
+    "minutes_one": "{{count}}분",
+    "minutes_other": "{{count}}분",
+    "hours_one": "{{count}}시간",
+    "hours_other": "{{count}}시간",
+    "retry": "지금 다시",
+    "retryNamed": "{{name}} 지금 다시",
+    "empty": {
+      "admin": "SDN을 켜면 Orbivisor가 알아서 세웁니다: 첫 중앙 노드, 나중에 들어오는 노드까지 모든 노드의 연결 프로그램(chassis), 클러스터가 커지면 중앙 노드 더하기. 꾸러미는 각 노드의 배포판 저장소에서 받습니다.",
+      "start": "SDN 켜기"
+    },
+    "mode": {
+      "title": "관리 방식",
+      "auto": "Orbivisor가 관리(권장)",
+      "autoHint": "첫 중앙 노드를 세우고, 나중에 들어오는 노드까지 모든 노드에 연결 프로그램을 설치하고, 중앙 노드를 목표 수만큼 유지하며 오래 꺼진 중앙 노드를 바꿉니다.",
+      "manual": "직접 고르기",
+      "manualHint": "중앙 노드와 연결할 노드를 직접 고릅니다. 나중에 들어오는 노드에는 SDN이 저절로 설치되지 않습니다.",
+      "why": "새 노드에도 SDN이 저절로 설치됨"
+    },
+    "target": {
+      "title": "중앙 노드",
+      "hint": "Orbivisor가 이 수까지 중앙 노드를 하나씩, 홀수로만 더합니다. 저절로 줄이지는 않습니다.",
+      "count_one": "중앙 노드 {{count}}개",
+      "count_other": "중앙 노드 {{count}}개",
+      "why1": "고장을 견디지 못합니다 — 노드가 한두 대일 때.",
+      "why3": "하나가 고장 나도 SDN이 계속 동작합니다(권장).",
+      "why5": "둘이 고장 나도 견딥니다 — 큰 클러스터."
+    },
+    "first": {
+      "title": "첫 노드",
+      "hint": "처음 세울 노드입니다. 첫 중앙 노드가 됩니다.",
+      "auto": "자동",
+      "autoHint": "OVN을 돌릴 수 있는 투표 멤버"
+    },
+    "exclude": {
+      "title": "빠질 노드",
+      "hint": "Orbivisor가 저절로 하지 않습니다. 연결 프로그램 설치나 중앙 노드 더하기는 손으로 할 수 있습니다.",
+      "chassis": "연결 프로그램(chassis) 자동 설치 안 함",
+      "central": "자동으로 중앙 노드로 넣지 않음",
+      "none": "없음"
+    },
+    "preview": {
+      "title": "할 일",
+      "hint": "모든 단계가 성공한다면 Orbivisor가 지금 할 일입니다.",
+      "summary": "연결 프로그램 {{chassis}} · 중앙 {{centrals}} · 빠짐 {{skipped}}",
+      "init": "{{node}}: 첫 중앙 노드와 연결 프로그램",
+      "chassis": "연결 프로그램(chassis): {{names}}",
+      "centrals": "이어서 중앙 노드를 하나씩: {{names}}",
+      "skipped": "빠짐: {{node}} — {{reason}}",
+      "nothing": "지금 할 일이 없습니다.",
+      "status": {
+        "checking": "확인하는 중…",
+        "failed": "미리 보기를 받지 못했습니다",
+        "upgrading": "모든 노드를 올린 뒤에 보입니다",
+        "forbidden": "미리 보기를 볼 권한이 없습니다"
+      }
+    },
+    "band": {
+      "title": "SDN을 자동으로 세우는 중",
+      "stage": "단계: {{stage}}",
+      "running": "진행 중…",
+      "waiting": "다음 시도를 기다리는 중입니다.",
+      "disable": "SDN 끄기",
+      "disableBusy": "도는 세우기 작업이 끝나면 끌 수 있습니다.",
+      "disableTitle": "SDN을 끌까요?",
+      "disableDescription": "SDN이 아직 준비되지 않았습니다. 세우기를 멈추고 SDN 설정을 지웁니다. 노드에 이미 설치된 꾸러미는 남고, 다시 켜면 이어서 씁니다.",
+      "disableConfirm": "끄기",
+      "disabled": "SDN을 껐습니다."
+    },
+    "section": {
+      "title": "자동 관리",
+      "hint": "Orbivisor가 새 노드에 연결 프로그램을 설치하고 중앙 노드를 유지합니다.",
+      "hintCreated": "클러스터를 만들 때 켰습니다. Orbivisor가 새 노드에 연결 프로그램을 설치하고 중앙 노드를 유지합니다.",
+      "on": "켜짐",
+      "off": "꺼짐",
+      "target": "중앙 노드 목표",
+      "replaceAfter": "꺼진 중앙 노드를 바꾸기까지",
+      "noChassis": "연결 프로그램 자동 설치 안 함",
+      "noCentral": "중앙 노드로 넣지 않음",
+      "none": "없음",
+      "waiting": "기다리는 까닭",
+      "lastAction": "마지막 일",
+      "work": "자동으로 하는 일",
+      "change": "바꾸기",
+      "turnOff": "끄기",
+      "turnOffTitle": "자동 관리를 끌까요?",
+      "turnOffDescription": "SDN은 그대로입니다. 새 노드에 연결 프로그램이 저절로 설치되지 않고 꺼진 중앙 노드도 바꾸지 않습니다 — 이 화면에서 직접 관리합니다.",
+      "turnOffConfirm": "끄기"
+    },
+    "role": {
+      "init": "첫 중앙 노드",
+      "chassis": "연결 프로그램",
+      "central": "중앙 노드"
+    },
+    "record": {
+      "running": "자동으로 설치하는 중",
+      "failed_one": "자동 설치 실패({{count}}번째) — 다음 시도 {{time}}: {{error}}",
+      "failed_other": "자동 설치 실패({{count}}번째) — 다음 시도 {{time}}: {{error}}",
+      "stopped": "자동 설치 멈춤: {{error}}"
+    },
+    "settings": {
+      "title": "자동 관리 바꾸기",
+      "description": "바로 적용됩니다. 이것으로 중앙 노드를 빼지는 않습니다.",
+      "replaceHint": "남은 중앙 노드가 과반이고 대신할 노드가 있을 때만 바꿉니다. 유지보수 중인 노드는 바꾸지 않습니다."
+    },
+    "offer": {
+      "text": "이 SDN은 손으로 관리합니다. Orbivisor가 새 노드에 연결 프로그램을 설치하고 중앙 노드를 유지하게 할 수 있습니다.",
+      "open": "자동 관리 켜기",
+      "title": "자동 관리를 켤까요?",
+      "description": "Orbivisor가 아래 일부터 합니다. 이 화면에서 다시 끌 수 있습니다.",
+      "confirm": "켜기"
+    }
+  }
+}
