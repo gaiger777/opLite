@@ -14,6 +14,7 @@ import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, pool, poolState, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
 
@@ -42,19 +43,22 @@ const iscsiPool = (chap?: { user: string; mutual?: { user: string } }, portals?:
     },
   });
 
-async function openCreate() {
-  await userEvent.click(await screen.findByRole("button", { name: "Create a storage pool" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a storage pool" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "san");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Kind"), "lvm-shared");
-  await userEvent.type(within(dialog).getByLabelText("Volume group"), "san");
-  await userEvent.click(
-    within(dialog).getByRole("checkbox", { name: "Log in to an iSCSI target" }),
-  );
-  await userEvent.type(within(dialog).getByLabelText("iSCSI portal"), "10.0.0.5:3260");
-  await userEvent.type(within(dialog).getByLabelText("iSCSI target"), "iqn.2003-01.org:opl");
+/** 풀 작성기를 열어 공유 LVM·VG·iSCSI 포털·타깃을 채운 연결 창을 돌려준다(적용은 부르는 쪽) */
+async function openCreate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Create a storage pool" }));
+  await screen.findByRole("dialog", { name: "Create a storage pool" });
+  await choose(user, await openPanel(user, "Kind"), "Shared LVM");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Kind" })).toBeNull());
+  const dialog = await openPanel(user, "Connection details");
+  await fillIn(user, "Volume group", "san", dialog);
+  await user.click(within(dialog).getByRole("checkbox", { name: "Log in to an iSCSI target" }));
+  await fillIn(user, "iSCSI portal", "10.0.0.5:3260", dialog);
+  await fillIn(user, "iSCSI target", "iqn.2003-01.org:opl", dialog);
   return dialog;
 }
+
+const apply = (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) =>
+  user.click(within(dialog).getByRole("button", { name: "Apply" }));
 
 async function openPool(name: string, tab?: string) {
   await userEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
@@ -74,69 +78,78 @@ it("creates an iSCSI pool with mutual CHAP and extra portals, checking them like
       return HttpResponse.json(pool("san"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   const { container } = renderPage(<PoolsPage />);
-  const dialog = await openCreate();
-  // 추가 포털: 꼴·주 포털·겹침을 더할 때 본다, ×로 뺀다
+  const dialog = await openCreate(user);
+  // 추가 포털: 꼴·주 포털·겹침을 더할 때 본다, ×로 뺀다(Enter는 창을 적용하지 않고 칩으로 더한다)
   const extra = within(dialog).getByLabelText("Extra portals (multipath)");
-  await userEvent.type(extra, "10.0.0.5:3260{Enter}");
+  await user.type(extra, "10.0.0.5:3260{Enter}");
   expect(extra).toHaveAccessibleDescription(expect.stringContaining("already the main portal"));
-  await userEvent.clear(extra);
-  await userEvent.type(extra, "10.0.2.9:3260{Enter}");
-  await userEvent.type(extra, "10.0.3.9:3260");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-  await userEvent.type(extra, "10.0.3.9:3260{Enter}");
+  await user.clear(extra);
+  await user.type(extra, "10.0.2.9:3260{Enter}");
+  await user.type(extra, "10.0.3.9:3260");
+  await user.click(within(dialog).getByRole("button", { name: "Add" }));
+  await user.type(extra, "10.0.3.9:3260{Enter}");
   expect(extra).toHaveAccessibleDescription(expect.stringContaining("already in the list"));
-  await userEvent.click(
-    within(dialog).getByRole("button", { name: "Remove portal 10.0.3.9:3260" }),
-  );
+  await user.click(within(dialog).getByRole("button", { name: "Remove portal 10.0.3.9:3260" }));
   // CHAP: 비밀 칸은 보이지 않고 브라우저가 채우지 않는다
-  await userEvent.click(within(dialog).getByRole("checkbox", { name: "Use CHAP authentication" }));
-  const secret = within(dialog).getByLabelText("CHAP secret");
-  expect(secret).toHaveAttribute("type", "password");
-  expect(secret).toHaveAttribute("autocomplete", "off");
-  await userEvent.type(within(dialog).getByLabelText("CHAP user"), "node");
-  await userEvent.type(secret, "short");
-  await userEvent.click(within(dialog).getByRole("checkbox", { name: "Mutual CHAP" }));
-  await userEvent.type(within(dialog).getByLabelText("Target user"), "san");
-  await userEvent.type(within(dialog).getByLabelText("Target secret"), "short");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(secret).toHaveAccessibleDescription(
+  await user.click(within(dialog).getByRole("checkbox", { name: "Use CHAP authentication" }));
+  const secret = () => within(dialog).getByLabelText("CHAP secret");
+  expect(secret()).toHaveAttribute("type", "password");
+  expect(secret()).toHaveAttribute("autocomplete", "off");
+  await fillIn(user, "CHAP user", "node", dialog);
+  await fillIn(user, "CHAP secret", "short", dialog);
+  await user.click(within(dialog).getByRole("checkbox", { name: "Mutual CHAP" }));
+  await fillIn(user, "Target user", "san", dialog);
+  await fillIn(user, "Target secret", "short", dialog);
+  await apply(user, dialog);
+  expect(secret()).toHaveAccessibleDescription(
     expect.stringContaining("Use 12–255 visible ASCII characters"),
   );
-  expect(body).toBeUndefined();
-  await userEvent.clear(secret);
-  await userEvent.type(secret, "node-secret-1");
-  await userEvent.clear(within(dialog).getByLabelText("Target secret"));
-  await userEvent.type(within(dialog).getByLabelText("Target secret"), "node-secret-1");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "CHAP secret", "node-secret-1", dialog);
+  await fillIn(user, "Target secret", "node-secret-1", dialog);
+  await apply(user, dialog);
   expect(within(dialog).getByLabelText("Target secret")).toHaveAccessibleDescription(
     expect.stringContaining("must differ from the CHAP secret"),
   );
-  await userEvent.clear(within(dialog).getByLabelText("Target secret"));
-  await userEvent.type(within(dialog).getByLabelText("Target secret"), "target-secret-2");
+  await fillIn(user, "Target secret", "target-secret-2", dialog);
   await expectNoAxeViolations(container);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await apply(user, dialog);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: /^Connection details/ })).toBeNull(),
+  );
+  // 요청 보기는 CHAP 비밀을 가린다
+  await user.click(screen.getByRole("button", { name: "View the request" }));
+  const code = await screen.findByRole("dialog", { name: "View the request" });
+  expect(code).toHaveTextContent('"secret": "***"');
+  expect(code).not.toHaveTextContent("node-secret-1");
+  expect(code).not.toHaveTextContent("target-secret-2");
+  await user.keyboard("{Escape}");
+  expect(body).toBeUndefined();
+  await create(user);
   expect(await screen.findByText("Created storage pool san.")).toBeInTheDocument();
-  expect(body).toEqual({
-    name: "san",
-    spec: {
-      backend: {
-        kind: "lvm-shared",
-        vg: "san",
-        iscsi: {
-          portal: "10.0.0.5:3260",
-          target: "iqn.2003-01.org:opl",
-          portals: ["10.0.2.9:3260"],
-          chap: {
-            user: "node",
-            secret: "node-secret-1",
-            mutual: { user: "san", secret: "target-secret-2" },
+  expect(JSON.stringify(body)).toBe(
+    JSON.stringify({
+      name: "san",
+      spec: {
+        backend: {
+          kind: "lvm-shared",
+          vg: "san",
+          iscsi: {
+            portal: "10.0.0.5:3260",
+            target: "iqn.2003-01.org:opl",
+            portals: ["10.0.2.9:3260"],
+            chap: {
+              user: "node",
+              secret: "node-secret-1",
+              mutual: { user: "san", secret: "target-secret-2" },
+            },
           },
         },
+        nodes: [],
       },
-      nodes: [],
-    },
-  });
+    }),
+  );
 });
 
 it("sends one-way CHAP without the mutual pair and no portals when none were added", async () => {
@@ -148,37 +161,93 @@ it("sends one-way CHAP without the mutual pair and no portals when none were add
       return HttpResponse.json(pool("san"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  const dialog = await openCreate();
-  await userEvent.click(within(dialog).getByRole("checkbox", { name: "Use CHAP authentication" }));
-  await userEvent.type(within(dialog).getByLabelText("CHAP user"), "node");
-  await userEvent.type(within(dialog).getByLabelText("CHAP secret"), "node-secret-1");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  const dialog = await openCreate(user);
+  await user.click(within(dialog).getByRole("checkbox", { name: "Use CHAP authentication" }));
+  await fillIn(user, "CHAP user", "node", dialog);
+  await fillIn(user, "CHAP secret", "node-secret-1", dialog);
+  await apply(user, dialog);
+  await create(user);
   await waitFor(() =>
-    expect(body).toEqual({
-      name: "san",
-      spec: {
-        backend: {
-          kind: "lvm-shared",
-          vg: "san",
-          iscsi: {
-            portal: "10.0.0.5:3260",
-            target: "iqn.2003-01.org:opl",
-            chap: { user: "node", secret: "node-secret-1" },
+    expect(JSON.stringify(body)).toBe(
+      JSON.stringify({
+        name: "san",
+        spec: {
+          backend: {
+            kind: "lvm-shared",
+            vg: "san",
+            iscsi: {
+              portal: "10.0.0.5:3260",
+              target: "iqn.2003-01.org:opl",
+              chap: { user: "node", secret: "node-secret-1" },
+            },
           },
+          nodes: [],
         },
-        nodes: [],
-      },
-    }),
+      }),
+    ),
   );
 });
 
 it("hides CHAP and extra portals while a node doesn't know them (old server)", async () => {
   mockLists({ node: [node("n1", "node-a"), { ...NODE, id: "n2", name: "node-b" }] });
+  const user = userEvent.setup();
   renderPage(<PoolsPage />);
-  const dialog = await openCreate();
+  const dialog = await openCreate(user);
   expect(within(dialog).queryByLabelText("Extra portals (multipath)")).toBeNull();
   expect(within(dialog).queryByRole("checkbox", { name: "Use CHAP authentication" })).toBeNull();
+});
+
+it("copies CHAP users but never secrets into a similar pool", async () => {
+  const source = iscsiPool({ user: "node", mutual: { user: "san" } }, ["10.0.2.9:3260"]);
+  mockLists({ node: NEW, "storage-pool": [source] });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/storage-pools"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(pool("san-2"), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<PoolsPage />);
+  await user.click((await rowMenuItem("san", "Create similar…"))!);
+  await screen.findByRole("dialog", { name: "Create a storage pool" });
+  const dialog = await openPanel(user, "Connection details");
+  expect(within(dialog).getByLabelText("CHAP user")).toHaveValue("node");
+  expect(within(dialog).getByLabelText("CHAP secret")).toHaveValue("");
+  expect(within(dialog).getByLabelText("Target user")).toHaveValue("san");
+  expect(within(dialog).getByLabelText("Target secret")).toHaveValue("");
+  expect(within(dialog).getByRole("list", { name: "Extra portals (multipath)" })).toHaveTextContent(
+    "10.0.2.9:3260",
+  );
+  await fillIn(user, "Volume group", "san2", dialog);
+  // 비밀을 다시 넣기 전에는 적용되지 않는다
+  await apply(user, dialog);
+  expect(within(dialog).getByLabelText("CHAP secret")).toHaveAccessibleDescription(
+    expect.stringContaining("Use 12–255 visible ASCII characters"),
+  );
+  await fillIn(user, "CHAP secret", "node-secret-1", dialog);
+  await fillIn(user, "Target secret", "target-secret-2", dialog);
+  await apply(user, dialog);
+  await create(user);
+  await waitFor(() =>
+    expect(body).toMatchObject({
+      name: "san-2",
+      spec: {
+        backend: {
+          iscsi: {
+            portals: ["10.0.2.9:3260"],
+            chap: {
+              user: "node",
+              secret: "node-secret-1",
+              mutual: { user: "san", secret: "target-secret-2" },
+            },
+          },
+        },
+      },
+    }),
+  );
 });
 
 it("shows each node's initiator, sessions and volume group with a host_id clash band", async () => {
@@ -304,23 +373,30 @@ it("makes shared LVM volumes qcow2 by default once every node knows it", async (
       return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<VolumesPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "data");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "san");
-  const format = within(dialog).getByLabelText("Format");
+  // 빈 볼륨 빠른 카드: 공유 LVM 풀이 하나뿐이라 풀은 자동, 형식 칩은 그 풀의 기본(qcow2)
+  await user.click(await screen.findByRole("button", { name: "Create an empty volume" }));
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  expect(within(card).getByRole("button", { name: /^Format/ })).toHaveAccessibleName(
+    expect.stringMatching(/^Format: qcow2/),
+  );
+  await fillIn(user, "Name", "data", card);
+  await user.click(within(card).getByRole("button", { name: /^Format/ }));
+  const format = within(card).getByLabelText("Format");
   expect(format).toHaveValue("qcow2");
   expect(format).toHaveAccessibleDescription("qcow2: snapshots, created at once without zeroing.");
-  await userEvent.selectOptions(format, "raw");
+  await user.selectOptions(format, "raw");
   expect(format).toHaveAccessibleDescription("raw: no snapshots, a little faster.");
-  await userEvent.selectOptions(format, "qcow2");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.selectOptions(format, "qcow2");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   await waitFor(() =>
-    expect(body).toEqual({
-      name: "data",
-      spec: { pool: "san", size_bytes: 16 * 1024 ** 3, format: "qcow2" },
-    }),
+    expect(JSON.stringify(body)).toBe(
+      JSON.stringify({
+        name: "data",
+        spec: { pool: "san", size_bytes: 16 * 1024 ** 3, format: "qcow2" },
+      }),
+    ),
   );
 });
 
@@ -336,9 +412,9 @@ it("keeps shared LVM volumes raw on an old server", async () => {
   expect(await rowMenuItem("db", "Copy to qcow2")).toBeNull();
   await userEvent.keyboard("{Escape}");
   await userEvent.click(await screen.findByRole("button", { name: "Create an empty volume" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create an empty volume" });
-  await userEvent.selectOptions(within(dialog).getByLabelText("Storage pool"), "san");
-  const format = within(dialog).getByLabelText("Format");
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  await userEvent.click(within(card).getByRole("button", { name: /^Format/ }));
+  const format = within(card).getByLabelText("Format");
   expect(format).toHaveValue("raw");
   expect(
     within(format)
@@ -443,8 +519,9 @@ it("takes snapshots of shared LVM qcow2 disks and shows the room they reserve", 
     await within(dialog).findByText("This snapshot reserves 16 GiB more in the volume group."),
   ).toBeInTheDocument();
   expect(previews.every((p) => p.dry === "true")).toBe(true);
+  await userEvent.clear(within(dialog).getByLabelText("Name"));
   await userEvent.type(within(dialog).getByLabelText("Name"), "before");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(
     await within(dialog).findByText(
       /^The volume group does not have room for this snapshot: snapshot needs 18 GiB more/,

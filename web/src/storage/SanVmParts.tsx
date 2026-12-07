@@ -1,5 +1,5 @@
 // 계획 91-5 VM 쪽 SAN 조각(스냅샷 대화상자의 VG 예약 줄, 백업 대화상자의 공유 LVM raw 안내). VM 상세는 첫 화면 묶음에 미리 받으므로
-// 이 조각과 문구(`san` 묶음)는 대화상자를 열 때 늦게 받는다(`VmSnapshots`·`VmBackups`의 `lazy`).
+// 이 조각과 문구(`san` 묶음)는 카드를 열 때 늦게 받는다(`backups/create/load.ts`의 스냅샷·지금 백업 빠른 카드).
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
@@ -46,7 +46,9 @@ export function SnapshotReserve({ vm, memory }: { vm: Vm; memory: boolean }) {
     <p
       role="status"
       data-snapshot-reserve
-      className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+      className={
+        error ? "basis-full text-xs text-destructive" : "basis-full text-xs text-muted-foreground"
+      }
     >
       {error
         ? error instanceof ApiError && error.code === "insufficient_storage"
@@ -74,7 +76,7 @@ export function BackupRawHint({ vm }: { vm: Vm }) {
   return (
     <p
       role="status"
-      className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg"
+      className="basis-full rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg"
     >
       {t("san.backup.rawRunning", { volume: raw })}
     </p>
