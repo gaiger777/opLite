@@ -19,6 +19,7 @@ import { ADMIN, mockLists, findEnabledButton, renderPage } from "@/test/render";
 import { expectNoAxeViolations } from "@/test/axe";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 
 function network(name: string, bridge: string, vlan: number | null = null): Network {
   return {
@@ -170,6 +171,35 @@ it("judges nothing without the nodes and VMs", async () => {
   );
 });
 
+/** 만들기 작성기(서랍)를 연다 */
+async function openCreate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await findEnabledButton("Create a network"));
+  return screen.findByRole("dialog", { name: "Create a network" });
+}
+
+/** 패널의 고르기 창을 열어 칸을 채우고 Enter로 넣는다(창이 닫힌다). */
+async function fillPanel(
+  user: ReturnType<typeof userEvent.setup>,
+  panel: string,
+  fields: Record<string, string>,
+) {
+  const dialog = await openPanel(user, panel);
+  for (const [label, value] of Object.entries(fields)) {
+    await fillIn(user, label, value, dialog);
+  }
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
+/** 패널(이름이 `name`으로 시작하는 묶음) */
+const panelOf = (name: string) => screen.getByRole("group", { name: new RegExp(`^${name}(,|$)`) });
+
+async function chooseKind(user: ReturnType<typeof userEvent.setup>, kind: string) {
+  const dialog = await openPanel(user, "Type");
+  await choose(user, dialog, kind);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 it("suggests the nodes' bridges except the managed VXLAN ones", async () => {
   mockLists({
     node: [
@@ -186,12 +216,14 @@ it("suggests the nodes' bridges except the managed VXLAN ones", async () => {
       },
     ],
   });
+  const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
+  await openCreate(user);
+  // 브리지가 둘이라 고르지 않는다(필수 칸이 비어 있음)
+  expect(screen.getByRole("button", { name: "Bridge: Choose…" })).toBeInTheDocument();
+  const dialog = await openPanel(user, "Bridge");
   const input = within(dialog).getByLabelText("Bridge");
   const list = document.getElementById(input.getAttribute("list")!)!;
-  await vi.waitFor(() => expect(list.querySelectorAll("option")).toHaveLength(2));
   const options = [...list.querySelectorAll("option")].map((o) => o.value);
   expect(options).toEqual(["vmbr0", "vmbr1"]);
 });
@@ -202,27 +234,53 @@ it("creates a network after checking its fields", async () => {
   server.use(
     http.post(apiUrl("/networks"), async ({ request }) => {
       body = await request.json();
+      // 만든 뒤에는 목록에도 있다(watch가 늦어도 열기가 다시 읽는다)
+      server.use(
+        http.get(apiUrl("/networks"), () =>
+          HttpResponse.json({ revision: 2, items: [network("lan", "vmbr0", 10)] }),
+        ),
+      );
       return HttpResponse.json(network("lan", "vmbr0", 10), { status: 201 });
     }),
   );
-  renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "user");
-  await userEvent.type(within(dialog).getByLabelText("VLAN tag (optional)"), "0x10");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("The name user is reserved for NAT.")).toBeVisible();
-  expect(within(dialog).getByText("Use 1–15 characters without /, : or spaces.")).toBeVisible();
-  expect(within(dialog).getByText("Use a number from 1 to 4094.")).toBeVisible();
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />, { path: "/networks" });
+  const sheet = await openCreate(user);
+  // 똑똑한 기본값: 다음 이름, 노드의 하나뿐인 브리지
+  expect(screen.getByRole("button", { name: "Name: net-1" })).toBeInTheDocument();
+  expect(within(panelOf("Name")).getByText("Auto")).toHaveAttribute(
+    "title",
+    "A name no other network uses",
+  );
+  expect(screen.getByRole("button", { name: "Bridge: vmbr0 · untagged" })).toBeInTheDocument();
+  expect(within(panelOf("Bridge")).getByText("Auto")).toHaveAttribute(
+    "title",
+    "The only one you can use",
+  );
 
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
-  await userEvent.type(within(dialog).getByLabelText("Name"), "lan");
-  await userEvent.type(within(dialog).getByLabelText("Bridge"), "vmbr0");
-  await userEvent.clear(within(dialog).getByLabelText("VLAN tag (optional)"));
-  await userEvent.type(within(dialog).getByLabelText("VLAN tag (optional)"), "10");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillPanel(user, "Name", { Name: "user" });
+  await fillPanel(user, "Bridge", { Bridge: "", "VLAN tag (optional)": "0x10" });
+  expect(within(panelOf("Name")).getByText("The name user is reserved for NAT.")).toBeVisible();
+  // 만들기는 첫 문제의 칸으로 간다(빈 필수 칸의 문제는 만들기를 누른 뒤에 보인다)
+  await create(user);
+  const nameDialog = await screen.findByRole("dialog", { name: "Name" });
+  expect(within(nameDialog).getByLabelText("Name")).toHaveFocus();
+  expect(
+    within(panelOf("Bridge")).getByText("Use 1–15 characters without /, : or spaces."),
+  ).toBeVisible();
+  expect(within(panelOf("Bridge")).getByText("Use a number from 1 to 4094.")).toBeVisible();
+  expect(body).toBeUndefined();
+
+  await fillIn(user, "Name", "lan", nameDialog);
+  await user.keyboard("{Enter}");
+  await fillPanel(user, "Bridge", { Bridge: "vmbr0", "VLAN tag (optional)": "10" });
+  await create(user);
   expect(await screen.findByText("Created network lan.")).toBeInTheDocument();
   expect(body).toEqual({ name: "lan", spec: { bridge: "vmbr0", vlan: 10 } });
+  // 만든 뒤 "열기"(기본): 만들기 서랍을 닫고 그 네트워크의 서랍을 연다(목록을 다시 읽은 뒤 — "없음"으로 닫지 않음)
+  await waitFor(() => expect(sheet).not.toBeInTheDocument());
+  expect(await screen.findByRole("dialog", { name: /lan/ })).toBeInTheDocument();
+  expect(screen.queryByText("Network lan was not found.")).not.toBeInTheDocument();
 });
 
 it("rejects VLAN tags out of range and sends no tag when empty", async () => {
@@ -234,34 +292,31 @@ it("rejects VLAN tags out of range and sends no tag when empty", async () => {
       return HttpResponse.json(network("wan", "vmbr0"), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "wan");
-  await userEvent.type(within(dialog).getByLabelText("Bridge"), "vmbr0");
-  await userEvent.type(within(dialog).getByLabelText("VLAN tag (optional)"), "5000");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("Use a number from 1 to 4094.")).toBeVisible();
+  await openCreate(user);
+  await fillPanel(user, "Name", { Name: "wan" });
+  await fillPanel(user, "Bridge", { "VLAN tag (optional)": "5000" });
+  expect(within(panelOf("Bridge")).getByText("Use a number from 1 to 4094.")).toBeVisible();
+  await create(user);
   expect(body).toBeUndefined();
+  await user.keyboard("{Escape}");
 
   // VXLAN 네트워크의 관리 이름은 브리지로 쓸 수 없다.
-  await userEvent.clear(within(dialog).getByLabelText("Bridge"));
-  await userEvent.type(within(dialog).getByLabelText("Bridge"), "oplv100");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillPanel(user, "Bridge", { Bridge: "oplv100" });
   expect(
-    within(dialog).getByText("Names like oplv100 and oplx100 are reserved for VXLAN networks."),
+    within(panelOf("Bridge")).getByText(
+      "Names like oplv100 and oplx100 are reserved for VXLAN networks.",
+    ),
   ).toBeVisible();
-  await userEvent.clear(within(dialog).getByLabelText("Bridge"));
-  await userEvent.type(within(dialog).getByLabelText("Bridge"), "vmbr0");
-
-  await userEvent.clear(within(dialog).getByLabelText("VLAN tag (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillPanel(user, "Bridge", { Bridge: "vmbr0", "VLAN tag (optional)": "" });
+  await create(user);
   expect(await screen.findByText("Created network wan.")).toBeInTheDocument();
   expect(body).toEqual({ name: "wan", spec: { bridge: "vmbr0", vlan: null } });
 });
 
 it("creates a VXLAN network with a VNI and an optional MTU", async () => {
-  mockLists({ node: [bridged] });
+  mockLists({ node: [bridged], network: [vxlan("old", 120)] });
   let body: unknown;
   server.use(
     http.post(apiUrl("/networks"), async ({ request }) => {
@@ -269,26 +324,37 @@ it("creates a VXLAN network with a VNI and an optional MTU", async () => {
       return HttpResponse.json(vxlan("ov", 100), { status: 201 });
     }),
   );
+  const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "ov");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Type"), "vxlan");
-  // VXLAN에는 브리지와 VLAN이 없다.
-  expect(within(dialog).queryByLabelText("Bridge")).not.toBeInTheDocument();
-  expect(within(dialog).queryByLabelText("VLAN tag (optional)")).not.toBeInTheDocument();
+  await openCreate(user);
+  await fillPanel(user, "Name", { Name: "ov" });
+  await chooseKind(user, "VXLAN");
+  // VXLAN에는 브리지와 VLAN이 없고, VNI는 쓰는 것 다음이 자동
+  expect(screen.queryByRole("group", { name: /^Bridge/ })).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "VNI and MTU: VNI 121 · MTU 1450 (default)" }),
+  ).toBeVisible();
+  expect(within(panelOf("VNI and MTU")).getByText("Auto")).toHaveAttribute(
+    "title",
+    "The next VNI after the ones in use",
+  );
+  const dialog = await openPanel(user, "VNI and MTU");
   expect(within(dialog).getByLabelText("MTU (optional)")).toHaveAccessibleDescription(/1450/);
-  await userEvent.type(within(dialog).getByLabelText("VNI"), "16777216");
-  await userEvent.type(within(dialog).getByLabelText("MTU (optional)"), "1000");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("Use a number from 1 to 16777215.")).toBeVisible();
-  expect(within(dialog).getByText("Use a number from 1280 to 9000.")).toBeVisible();
+  await fillIn(user, "VNI", "16777216", dialog);
+  await fillIn(user, "MTU (optional)", "1000", dialog);
+  await user.keyboard("{Enter}");
+  await create(user);
+  expect(
+    within(panelOf("VNI and MTU")).getByText("Use a number from 1 to 16777215."),
+  ).toBeVisible();
+  expect(within(panelOf("VNI and MTU")).getByText("Use a number from 1280 to 9000.")).toBeVisible();
   expect(body).toBeUndefined();
 
-  await userEvent.clear(within(dialog).getByLabelText("VNI"));
-  await userEvent.type(within(dialog).getByLabelText("VNI"), "100");
-  await userEvent.clear(within(dialog).getByLabelText("MTU (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  const again = await screen.findByRole("dialog", { name: "VNI and MTU" });
+  await fillIn(user, "VNI", "100", again);
+  await fillIn(user, "MTU (optional)", "", again);
+  await user.keyboard("{Enter}");
+  await create(user);
   expect(await screen.findByText("Created network ov.")).toBeInTheDocument();
   expect(body).toEqual({ name: "ov", spec: { vxlan: { vni: 100 } } });
 });
@@ -305,15 +371,14 @@ it("sends the MTU of a VXLAN network and explains a VNI in use", async () => {
       );
     }),
   );
+  const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "jumbo");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Type"), "vxlan");
-  await userEvent.type(within(dialog).getByLabelText("VNI"), "7");
-  await userEvent.type(within(dialog).getByLabelText("MTU (optional)"), "8950");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+  const sheet = await openCreate(user);
+  await fillPanel(user, "Name", { Name: "jumbo" });
+  await chooseKind(user, "VXLAN");
+  await fillPanel(user, "VNI and MTU", { VNI: "7", "MTU (optional)": "8950" });
+  await create(user);
+  expect(await within(sheet).findByRole("alert")).toHaveTextContent(
     "Another network already uses this VNI.",
   );
   expect(body).toEqual({ name: "jumbo", spec: { vxlan: { vni: 7 }, mtu: 8950 } });
@@ -380,21 +445,30 @@ it("lets a folder network delegator create only VXLAN and SDN networks", async (
   mockLists({ folder: [folder("teamA", "network")] });
   const user = userEvent.setup();
   renderPage(<NetworksPage />, { as: { ...ADMIN, role: "none" } });
-  await user.click(await findEnabledButton("Create a network"));
-  const dialog = screen.getByRole("dialog", { name: "Create a network" });
-  const kind = within(dialog).getByLabelText("Type");
+  await openCreate(user);
+  expect(screen.getByRole("button", { name: "Type: VXLAN" })).toBeInTheDocument();
+  // 루트에 권한이 없으면 처음 폴더는 권한이 있는 폴더
+  expect(screen.getByRole("button", { name: /^Folder: .*teamA$/ })).toBeInTheDocument();
+  // 프리셋은 SDN 사설망 하나뿐
   expect(
-    within(kind)
+    within(screen.getByRole("combobox", { name: "Preset" }))
       .getAllByRole("option")
       .map((o) => o.textContent),
-  ).toEqual(["VXLAN", "SDN (OVN)"]);
-  await user.selectOptions(kind, "sdn");
+  ).toEqual(["Start from a preset…", "VM private network (SDN /24 + DHCP)"]);
+  const dialog = await openPanel(user, "Type");
   expect(
-    within(dialog).getByText(
+    within(dialog)
+      .getAllByRole("option")
+      .map((o) => o.getAttribute("data-label")),
+  ).toEqual(["VXLAN", "SDN (OVN)"]);
+  await choose(user, dialog, "SDN (OVN)");
+  const again = await openPanel(user, "Type");
+  expect(
+    within(again).getByText(
       "The server checks that SDN (OVN) is set up when you create the network.",
     ),
   ).toBeInTheDocument();
-  expect(within(dialog).queryByText(/Cannot read the SDN state/)).not.toBeInTheDocument();
+  expect(within(again).queryByText(/Cannot read the SDN state/)).not.toBeInTheDocument();
   expect(sdnReads).toBe(0);
 });
 
@@ -496,23 +570,29 @@ it("shows IPv6 subnet sizes readably and counts the interfaces of hidden VMs", a
   expect(within(sheet).queryByText("No interfaces on this network.")).not.toBeInTheDocument();
 });
 
-it("blocks the SDN type until SDN is set up", async () => {
+it("blocks the SDN type until SDN is set up and links to the SDN setup", async () => {
   mockLists({ node: [bridged] });
+  const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await userEvent.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  const option = await within(dialog).findByRole("option", { name: "SDN (OVN) — not set up" });
-  expect(option).toBeDisabled();
+  await openCreate(user);
+  const dialog = await openPanel(user, "Type");
+  const option = await within(dialog).findByRole("option", { name: /^SDN \(OVN\)/ });
+  expect(option).toHaveAttribute("aria-disabled", "true");
+  expect(option).toHaveTextContent("SDN (OVN) — not set up");
   expect(
     within(dialog).getByText(
-      "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN status.",
+      /SDN networks need SDN \(OVN\) set up first, under Infrastructure › Networking › SDN status\./,
     ),
   ).toBeInTheDocument();
+  expect(within(dialog).getByRole("link", { name: "Set up SDN" })).toHaveAttribute("href", "/sdn");
+  // 막힌 카드는 고르지 않는다
+  await user.click(option);
+  expect(screen.getByRole("button", { name: "Type: Bridge" })).toBeInTheDocument();
 });
 
 it("creates an SDN network with subnets", async () => {
   const a = sdnNode(1, readyChassis(1, "leader"));
-  mockLists({ node: [a] });
+  mockLists({ node: [a], network: [TENANT] });
   let body: unknown;
   server.use(
     http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([a], [a]))),
@@ -523,23 +603,26 @@ it("creates an SDN network with subnets", async () => {
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await user.type(within(dialog).getByLabelText("Name"), "tenant");
-  await within(dialog).findByRole("option", { name: "SDN (OVN)" });
-  await user.selectOptions(within(dialog).getByLabelText("Type"), "sdn");
-  expect(within(dialog).queryByLabelText("VNI")).not.toBeInTheDocument();
-  expect(within(dialog).getByLabelText("MTU (optional)")).toHaveAccessibleDescription(/1442/);
-  await user.click(within(dialog).getByRole("button", { name: "Add a subnet" }));
-  await user.click(within(dialog).getByRole("button", { name: "Add a subnet" }));
+  await openCreate(user);
+  await fillPanel(user, "Name", { Name: "tenant2" });
+  await chooseKind(user, "SDN (OVN)");
+  // 다음 빈 /24가 게이트웨이·DHCP 범위와 함께 자동
+  expect(screen.getByRole("button", { name: "Subnets: 10.10.1.0/24 · DHCP" })).toBeInTheDocument();
+  expect(within(panelOf("Subnets")).getByText("Auto")).toHaveAttribute(
+    "title",
+    "The next free range in 10.10.0.0/16",
+  );
+  expect(screen.getByRole("button", { name: "MTU: MTU 1442 (default)" })).toBeInTheDocument();
+  const dialog = await openPanel(user, "Subnets");
   const first = within(dialog).getByRole("group", { name: "Subnet 1" });
-  const second = within(dialog).getByRole("group", { name: "Subnet 2" });
-  await user.type(within(first).getByLabelText("CIDR"), "10.10.0.0/24");
+  expect(within(first).getByLabelText("CIDR")).toHaveValue("10.10.1.0/24");
+  expect(within(first).getByLabelText("Gateway")).toHaveValue("10.10.1.1");
+  expect(within(first).getByLabelText("Allocation ranges")).toHaveValue("10.10.1.100-10.10.1.199");
   await user.type(within(first).getByLabelText("DNS servers"), "10.0.0.53, 1.1.1.1");
-  await user.type(within(first).getByLabelText("Allocation ranges"), "10.10.0.100-10.10.0.199");
   await user.click(within(first).getByLabelText("DHCP"));
+  await user.click(within(dialog).getByRole("button", { name: "Add a subnet" }));
+  const second = within(dialog).getByRole("group", { name: "Subnet 2" });
   await user.type(within(second).getByLabelText("CIDR"), "10.20.0.0/24");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
   // 한 네트워크에 IPv4 서브넷은 하나다.
   expect(
     within(second).getByText("A network has at most one IPv4 and one IPv6 subnet."),
@@ -548,23 +631,66 @@ it("creates an SDN network with subnets", async () => {
   await user.type(within(second).getByLabelText("CIDR"), "fd00:10::/64");
   // IPv6 서브넷에는 DHCP가 없다.
   expect(within(second).queryByLabelText("DHCP")).not.toBeInTheDocument();
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(await screen.findByText("Created network tenant.")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await create(user);
+  expect(await screen.findByText("Created network tenant2.")).toBeInTheDocument();
   expect(body).toEqual({
-    name: "tenant",
+    name: "tenant2",
     spec: {
       sdn: {},
       subnets: [
         {
-          cidr: "10.10.0.0/24",
+          cidr: "10.10.1.0/24",
+          gateway: "10.10.1.1",
           dhcp: false,
           dns_servers: ["10.0.0.53", "1.1.1.1"],
-          pools: [{ start: "10.10.0.100", end: "10.10.0.199" }],
+          pools: [{ start: "10.10.1.100", end: "10.10.1.199" }],
         },
         { cidr: "fd00:10::/64" },
       ],
     },
   });
+});
+
+it("fills an SDN private network from the preset and from the address", async () => {
+  const a = sdnNode(1, readyChassis(1, "leader"));
+  mockLists({ node: [a], network: [TENANT] });
+  server.use(http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([a], [a]))));
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />, { path: "/networks", url: "/networks?create=1&preset=private" });
+  await screen.findByRole("dialog", { name: "Create a network" });
+  expect(screen.getByRole("button", { name: "Type: SDN (OVN)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Subnets: 10.10.1.0/24 · DHCP" })).toBeInTheDocument();
+  // 머리 프리셋으로 바꾸고 되돌리기
+  await user.selectOptions(screen.getByRole("combobox", { name: "Preset" }), "bridge");
+  expect(screen.getByRole("button", { name: /^Type: Bridge/ })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.getByRole("button", { name: "Type: SDN (OVN)" })).toBeInTheDocument();
+  await expectNoAxeViolations(document.body);
+});
+
+it("creates a similar network from the row menu with fresh unique values", async () => {
+  const a = sdnNode(1, readyChassis(1, "leader"));
+  mockLists({ node: [a], network: [TENANT, vxlan("ov", 120, 1400)] });
+  let body: unknown;
+  server.use(
+    http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([a], [a]))),
+    http.post(apiUrl("/networks"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(vxlan("ov-2", 121), { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />);
+  await user.click((await rowMenuItem("ov", "Create similar…"))!);
+  await screen.findByRole("dialog", { name: "Create a network" });
+  expect(screen.getByRole("button", { name: "Name: ov-2" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "VNI and MTU: VNI 121 · MTU 1400" }),
+  ).toBeInTheDocument();
+  await create(user);
+  expect(await screen.findByText("Created network ov-2.")).toBeInTheDocument();
+  expect(body).toEqual({ name: "ov-2", spec: { vxlan: { vni: 121 }, mtu: 1400 } });
 });
 
 it("shows the addresses of an SDN network and the OVN port state", async () => {
@@ -819,14 +945,19 @@ it("creates a provider network with a physnet, VLAN and floating IP ranges", asy
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await findEnabledButton("Create a network"));
-  const dialog = await screen.findByRole("dialog", { name: "Create a network" });
-  await user.type(within(dialog).getByLabelText("Name"), "ext");
-  await within(dialog).findByRole("option", { name: "External (provider)" });
-  await user.selectOptions(within(dialog).getByLabelText("Type"), "provider");
-  expect(within(dialog).getByLabelText("MTU (optional)")).toHaveAccessibleDescription(/1500/);
-  await user.type(within(dialog).getByLabelText("Physical network"), "Ext");
-  await user.type(within(dialog).getByLabelText("VLAN tag (optional)"), "100");
+  await openCreate(user);
+  await fillPanel(user, "Name", { Name: "ext" });
+  await chooseKind(user, "External (provider)");
+  // 노드의 물리 망이 하나뿐이면 그것, 공급자 서브넷은 실제 망이라 자동으로 채우지 않는다
+  expect(
+    screen.getByRole("button", { name: "Physical network: ext · untagged · MTU 1500 (default)" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Subnets: None" })).toBeInTheDocument();
+  await fillPanel(user, "Physical network", {
+    "Physical network": "Ext",
+    "VLAN tag (optional)": "100",
+  });
+  const dialog = await openPanel(user, "Subnets");
   await user.click(within(dialog).getByRole("button", { name: "Add a subnet" }));
   const subnet = within(dialog).getByRole("group", { name: "Subnet 1" });
   // 공급자 서브넷의 DHCP는 기본 끔(물리 망의 DHCP 서버)
@@ -837,15 +968,17 @@ it("creates a provider network with a physnet, VLAN and floating IP ranges", asy
     within(subnet).getByLabelText("Floating IP ranges"),
     "203.0.113.100-203.0.113.199",
   );
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await create(user);
   expect(
-    within(dialog).getByText(
+    within(panelOf("Physical network")).getByText(
       "Use a lowercase letter, then up to 30 lowercase letters, digits or -.",
     ),
   ).toBeVisible();
-  await user.clear(within(dialog).getByLabelText("Physical network"));
-  await user.type(within(dialog).getByLabelText("Physical network"), "ext");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  const again = await screen.findByRole("dialog", { name: "Physical network" });
+  await fillIn(user, "Physical network", "ext", again);
+  await user.keyboard("{Enter}");
+  await create(user);
   expect(await screen.findByText("Created network ext.")).toBeInTheDocument();
   // 서버 경고는 아는 꼴이면 번역한다(리뷰 2 웹 m7).
   expect(

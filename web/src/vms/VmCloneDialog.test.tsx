@@ -56,6 +56,23 @@ function captureClone(v: Vm) {
   return bodies;
 }
 
+/** 빠른 카드의 칩(이름이 `label:`로 시작)을 눌러 그 칸을 편다. */
+async function openChip(dialog: HTMLElement, label: string) {
+  await userEvent.click(within(dialog).getByRole("button", { name: new RegExp(`^${label}: `) }));
+}
+
+/** 이름 칸(`<VM>-clone`으로 채워 있음)을 비우고 친다. */
+async function rename(dialog: HTMLElement, name: string) {
+  const field = within(dialog).getByLabelText("New VM name");
+  await userEvent.clear(field);
+  await userEvent.type(field, name);
+}
+
+const options = (select: HTMLElement) =>
+  within(select)
+    .getAllByRole("option")
+    .map((o) => o.textContent);
+
 it("clones a stopped VM's current state from the list menu", async () => {
   mockLists({
     vm: [db, web],
@@ -73,33 +90,57 @@ it("clones a stopped VM's current state from the list menu", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Actions for db" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "Clone" }));
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
-  expect(within(dialog).getByLabelText("Source")).toHaveValue("current");
-  const pools = within(dialog).getByLabelText("Storage pool for the disks");
+  // 이름은 `<VM>-clone`으로 채워 있고, 원본(꺼진 VM — 지금 상태)과 풀(원본과 같은 풀)은 자동 칩이다.
+  expect(await within(dialog).findByLabelText("New VM name")).toHaveValue("db-clone");
+  expect(
+    within(dialog).getByRole("button", {
+      name: "Source: Current state (stopped VM only) (auto: A stopped VM — its current state)",
+    }),
+  ).toBeInTheDocument();
   await waitFor(() =>
     expect(
-      within(pools)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Same pool as each source disk", "local", "fast"]),
+      within(dialog).getByRole("button", {
+        name: "Storage pool for the disks: Same pool as each source disk (auto: The source pool works on the VM's node)",
+      }),
+    ).toBeInTheDocument(),
   );
+  await openChip(dialog, "Storage pool for the disks");
+  const pools = within(dialog).getByLabelText("Storage pool for the disks");
+  expect(options(pools)).toEqual(["Same pool as each source disk", "local", "fast"]);
 
   // 이미 있는 VM 이름은 보내기 전에 알린다.
-  const name = within(dialog).getByLabelText("New VM name");
-  await userEvent.type(name, "web");
+  await rename(dialog, "web");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
-  expect(name).toHaveAccessibleDescription(
-    expect.stringContaining("A VM with this name already exists."),
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "A VM with this name already exists.",
   );
-  expect(name).toBeInvalid();
   expect(bodies).toEqual([]);
 
-  await userEvent.clear(name);
-  await userEvent.type(name, "db-copy");
+  await rename(dialog, "db-copy");
   await userEvent.selectOptions(pools, "fast");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
   expect(await screen.findByText("Clone db to db-copy")).toBeInTheDocument();
-  expect(bodies).toEqual([{ name: "db-copy", snapshot: null, pool: "fast" }]);
+  // 옛 대화상자와 같은 본문(키 차례까지)
+  expect(JSON.stringify(bodies)).toBe('[{"name":"db-copy","snapshot":null,"pool":"fast"}]');
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("clones a stopped VM with one Enter, keeping the source pool", async () => {
+  mockLists({
+    vm: [db],
+    node: [NODE],
+    volume: [volume("db-root", "local")],
+    "storage-pool": [pool("local")],
+  });
+  const bodies = captureClone(db);
+  openDetail(db);
+  await openMenu("Clone");
+  const dialog = await screen.findByRole("dialog", { name: "Clone db" });
+  const name = await within(dialog).findByLabelText("New VM name");
+  await waitFor(() => expect(name).toHaveFocus());
+  await userEvent.keyboard("{Enter}");
+  expect(await screen.findByText("Clone db to db-clone")).toBeInTheDocument();
+  expect(JSON.stringify(bodies)).toBe('[{"name":"db-clone","snapshot":null,"pool":null}]');
 });
 
 it("clones a running VM from its newest ready snapshot", async () => {
@@ -117,31 +158,40 @@ it("clones a running VM from its newest ready snapshot", async () => {
   openDetail(web);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone web" });
-  const source = within(dialog).getByLabelText("Source");
-  // 만드는 중이거나 다른 VM의 스냅샷은 고를 수 없다.
   await waitFor(() =>
     expect(
-      within(source)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Current state (stopped VM only)", "Snapshot upgraded", "Snapshot base"]),
+      within(dialog).getByRole("button", {
+        name: "Source: Snapshot upgraded (auto: The newest ready snapshot)",
+      }),
+    ).toBeInTheDocument(),
   );
+  await openChip(dialog, "Source");
+  const source = within(dialog).getByLabelText("Source");
+  // 만드는 중이거나 다른 VM의 스냅샷은 고를 수 없다.
+  expect(options(source)).toEqual([
+    "Current state (stopped VM only)",
+    "Snapshot upgraded",
+    "Snapshot base",
+  ]);
   expect(source).toHaveValue(upgraded.id);
   const submit = within(dialog).getByRole("button", { name: "Clone" });
 
   // 실행 중인 VM의 지금 상태는 복제할 수 없고, 그 까닭을 보인다.
   await userEvent.selectOptions(source, "current");
-  expect(source).toHaveAccessibleDescription(
+  expect(
+    within(dialog).getByText("The VM is not stopped. Stop it first or choose a snapshot."),
+  ).toBeVisible();
+  await userEvent.click(submit);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
     "The VM is not stopped. Stop it first or choose a snapshot.",
   );
-  expect(submit).toBeDisabled();
+  expect(bodies).toEqual([]);
 
   await userEvent.selectOptions(source, base.id);
-  expect(source).toHaveAccessibleDescription(expect.stringMatching(/^What to copy\./));
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "web-old");
+  await rename(dialog, "web-old");
   await userEvent.click(submit);
   expect(await screen.findByText("Clone web to web-old")).toBeInTheDocument();
-  expect(bodies).toEqual([{ name: "web-old", snapshot: base.id, pool: null }]);
+  expect(JSON.stringify(bodies)).toBe(`[{"name":"web-old","snapshot":"${base.id}","pool":null}]`);
 });
 
 it("keeps a chosen snapshot that goes away and blocks cloning", async () => {
@@ -157,45 +207,76 @@ it("keeps a chosen snapshot that goes away and blocks cloning", async () => {
   const { queryClient } = openDetail(web);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone web" });
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: /^Source: Snapshot upgraded/ }),
+    ).toBeInTheDocument(),
+  );
+  await openChip(dialog, "Source");
   const source = within(dialog).getByLabelText("Source");
-  await waitFor(() => expect(source).toHaveValue(upgraded.id));
   await userEvent.selectOptions(source, base.id);
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "web-old");
+  await rename(dialog, "web-old");
 
   // 고른 스냅샷이 지워졌다. 다른 스냅샷으로 바꾸지 않고 까닭을 보인다.
   act(() => queryClient.setQueryData(["list", "snapshot"], { revision: 2, items: [upgraded] }));
-  await waitFor(() =>
-    expect(source).toHaveAccessibleDescription(
+  expect(
+    await within(dialog).findByText(
       "The chosen snapshot no longer exists or is not ready. Choose another source.",
     ),
-  );
+  ).toBeVisible();
   expect(source).toHaveValue(base.id);
   expect(within(source).getByRole("option", { selected: true })).toHaveTextContent(
     "Chosen snapshot (no longer available)",
   );
   const submit = within(dialog).getByRole("button", { name: "Clone" });
-  expect(submit).toBeDisabled();
   await userEvent.click(submit);
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    "The chosen snapshot no longer exists or is not ready. Choose another source.",
+  );
   expect(bodies).toEqual([]);
 
   // 다시 고르면 풀린다.
   await userEvent.selectOptions(source, upgraded.id);
-  expect(source).toHaveAccessibleDescription(expect.stringMatching(/^What to copy\./));
   await userEvent.click(submit);
   expect(await screen.findByText("Clone web to web-old")).toBeInTheDocument();
-  expect(bodies).toEqual([{ name: "web-old", snapshot: upgraded.id, pool: null }]);
+  expect(JSON.stringify(bodies)).toBe(
+    `[{"name":"web-old","snapshot":"${upgraded.id}","pool":null}]`,
+  );
 });
 
 it("explains why a running VM without snapshots cannot be cloned", async () => {
   mockLists({ vm: [web], node: [NODE], volume: [volume("web-root", "local")] });
+  const bodies = captureClone(web);
   openDetail(web);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone web" });
-  expect(within(dialog).getByLabelText("Source")).toHaveAccessibleDescription(
+  expect(
+    await within(dialog).findByRole("button", {
+      name: "Source: Current state (stopped VM only) (auto: A running VM has no ready snapshot)",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).getByText("The VM is not stopped. Stop it first or choose a snapshot."),
+  ).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(
     "The VM is not stopped. Stop it first or choose a snapshot.",
   );
-  expect(within(dialog).getByRole("button", { name: "Clone" })).toBeDisabled();
+  expect(bodies).toEqual([]);
 });
+
+/** 막힌 카드: 까닭을 보이고 눌러도 보내지 않는다. */
+async function expectBusy(v: Vm) {
+  const bodies = captureClone(v);
+  openDetail(v);
+  await openMenu("Clone");
+  const dialog = await screen.findByRole("dialog", { name: "Clone web" });
+  const why = "The VM is starting, stopping or migrating. Try again when it has settled.";
+  expect(await within(dialog).findByText(why)).toBeVisible();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  expect(within(dialog).getByRole("alert")).toHaveTextContent(why);
+  expect(bodies).toEqual([]);
+}
 
 it("blocks cloning while the VM is starting", async () => {
   const starting = withDisk(vm("web", "starting"));
@@ -205,15 +286,7 @@ it("blocks cloning while the VM is starting", async () => {
     volume: [volume("web-root", "local")],
     snapshot: [snapshot("base", starting, 1)],
   });
-  openDetail(starting);
-  await openMenu("Clone");
-  const dialog = await screen.findByRole("dialog", { name: "Clone web" });
-  expect(
-    within(dialog).getByText(
-      "The VM is starting, stopping or migrating. Try again when it has settled.",
-    ),
-  ).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Clone" })).toBeDisabled();
+  await expectBusy(starting);
 });
 
 it("blocks cloning while a stop has yet to finish", async () => {
@@ -226,15 +299,7 @@ it("blocks cloning while a stop has yet to finish", async () => {
     volume: [volume("web-root", "local")],
     snapshot: [snapshot("base", halting, 1)],
   });
-  openDetail(halting);
-  await openMenu("Clone");
-  const dialog = await screen.findByRole("dialog", { name: "Clone web" });
-  expect(
-    within(dialog).getByText(
-      "The VM is starting, stopping or migrating. Try again when it has settled.",
-    ),
-  ).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Clone" })).toBeDisabled();
+  await expectBusy(halting);
 });
 
 it("shows the server's refusal in the dialog", async () => {
@@ -247,7 +312,7 @@ it("shows the server's refusal in the dialog", async () => {
   openDetail(db);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "db-copy");
+  await rename(dialog, "db-copy");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     "Another operation on this VM (start, stop, snapshot, revert, clone or migration) is in progress. Try again when it has finished.",
@@ -269,18 +334,21 @@ it("points at the pool when the VM's node cannot use it", async () => {
   openDetail(db);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "db-copy");
+  await rename(dialog, "db-copy");
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: /^Storage pool for the disks: / }),
+    ).toBeInTheDocument(),
+  );
+  await openChip(dialog, "Storage pool for the disks");
   const pools = within(dialog).getByLabelText("Storage pool for the disks");
   await waitFor(() => expect(within(pools).getAllByRole("option")).toHaveLength(3));
   await userEvent.selectOptions(pools, "fast");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
   // 업로드의 "접속한 노드" 문구가 아니라 VM이 있는 노드를 말한다.
-  await waitFor(() =>
-    expect(pools).toHaveAccessibleDescription(
-      expect.stringContaining("That storage pool is not available on the node holding the VM."),
-    ),
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "That storage pool is not available on the node holding the VM.",
   );
-  expect(pools).toBeInvalid();
   expect(screen.getByRole("dialog", { name: "Clone db" })).toBeInTheDocument();
 });
 
@@ -300,7 +368,7 @@ it("offers only pools ready on the VM's node and points at one that is not", asy
     volume: [volume("db-root", "local")],
     "storage-pool": [pool("local"), nas, fast],
   });
-  // 대화상자를 연 사이 준비되지 않게 됐다.
+  // 카드를 연 사이 준비되지 않게 됐다.
   server.use(
     http.post(apiUrl(`/vms/${db.id}/clone`), () =>
       HttpResponse.json({ code: "pool_unavailable", message: "down" }, { status: 409 }),
@@ -309,23 +377,57 @@ it("offers only pools ready on the VM's node and points at one that is not", asy
   openDetail(db);
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
-  await userEvent.type(within(dialog).getByLabelText("New VM name"), "db-copy");
-  const pools = within(dialog).getByLabelText("Storage pool for the disks");
+  await rename(dialog, "db-copy");
   await waitFor(() =>
     expect(
-      within(pools)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Same pool as each source disk", "local", "fast"]),
+      within(dialog).getByRole("button", { name: /^Storage pool for the disks: / }),
+    ).toBeInTheDocument(),
+  );
+  await openChip(dialog, "Storage pool for the disks");
+  const pools = within(dialog).getByLabelText("Storage pool for the disks");
+  await waitFor(() =>
+    expect(options(pools)).toEqual(["Same pool as each source disk", "local", "fast"]),
   );
   await userEvent.selectOptions(pools, "fast");
   await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
-  await waitFor(() =>
-    expect(pools).toHaveAccessibleDescription(
-      expect.stringContaining("That storage pool is not ready on the node holding the VM."),
-    ),
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "That storage pool is not ready on the node holding the VM.",
   );
-  expect(pools).toBeInvalid();
+});
+
+it("picks the roomiest pool on the VM's node when the source pool is not there", async () => {
+  const big = pool("big", { nodes: ["n1"] });
+  const far = pool("far", { nodes: ["n2"] });
+  const here = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      pools: {
+        local: poolState("local", { available_bytes: 10 * 2 ** 30 }),
+        big: poolState("big", { available_bytes: 900 * 2 ** 30 }),
+      },
+    },
+  };
+  mockLists({
+    vm: [db],
+    node: [here],
+    // 원본 디스크가 이 노드에서 쓸 수 없는 풀에 있다.
+    volume: [volume("db-root", "far")],
+    "storage-pool": [pool("local"), big, far],
+  });
+  const bodies = captureClone(db);
+  openDetail(db);
+  await openMenu("Clone");
+  const dialog = await screen.findByRole("dialog", { name: "Clone db" });
+  expect(
+    await within(dialog).findByRole("button", {
+      name: "Storage pool for the disks: big (auto: The pool with the most free space)",
+    }),
+  ).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Clone" }));
+  await waitFor(() =>
+    expect(JSON.stringify(bodies)).toBe('[{"name":"db-clone","snapshot":null,"pool":"big"}]'),
+  );
 });
 
 it("picks the node like the server's vm_node", () => {
@@ -357,13 +459,15 @@ it("offers the pools of the connected node when the VM has no node", async () =>
   openDetail(free, { ...OPERATOR, node: { id: "n2", name: "node-b" } });
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
-  const pools = within(dialog).getByLabelText("Storage pool for the disks");
   await waitFor(() =>
     expect(
-      within(pools)
-        .getAllByRole("option")
-        .map((o) => o.textContent),
-    ).toEqual(["Same pool as each source disk", "all", "here"]),
+      within(dialog).getByRole("button", { name: /^Storage pool for the disks: / }),
+    ).toBeInTheDocument(),
+  );
+  await openChip(dialog, "Storage pool for the disks");
+  const pools = within(dialog).getByLabelText("Storage pool for the disks");
+  await waitFor(() =>
+    expect(options(pools)).toEqual(["Same pool as each source disk", "all", "here"]),
   );
 });
 
@@ -376,12 +480,11 @@ it("offers no pools until it knows the node", async () => {
   await openMenu("Clone");
   const dialog = await screen.findByRole("dialog", { name: "Clone db" });
   await new Promise((r) => setTimeout(r, 50));
-  expect(within(dialog).getByRole("status")).toHaveTextContent("Loading");
-  expect(
-    within(within(dialog).getByLabelText("Storage pool for the disks"))
-      .getAllByRole("option")
-      .map((o) => o.textContent),
-  ).toEqual(["Same pool as each source disk"]);
+  expect(within(dialog).getByText("Loading…")).toBeInTheDocument();
+  await openChip(dialog, "Storage pool for the disks");
+  expect(options(within(dialog).getByLabelText("Storage pool for the disks"))).toEqual([
+    "Same pool as each source disk",
+  ]);
 });
 
 it("hides cloning from viewers", async () => {

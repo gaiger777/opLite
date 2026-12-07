@@ -1,0 +1,91 @@
+{
+  "migrateCreate": {
+    "disk": {
+      "noVolumes": "No unattached disk volume yet. Upload a disk image first.",
+      "importing": "Importing…",
+      "nameHint": "The name of the new VM. Filled in from the disk name.",
+      "boot": "Boot",
+      "after": "After creating",
+      "stay": "Leave the VM off",
+      "why": {
+        "name": "From the disk name"
+      },
+      "sentence": "Make VM {{name}} that boots from disk {{volume}}, {{size}}, on network {{network}}."
+    },
+    "ova": {
+      "file": "OVA file",
+      "fileHint": "An .ova file exported from VMware. It goes to the node you are connected to ({{node}}) and stays there until the import is done or deleted; the import runs on that node.",
+      "nameHint": "The name of this import. Filled in from the file name.",
+      "why": "From the file name",
+      "sentence": "Upload {{file}} to {{node}} as import {{name}}, then match the target here."
+    },
+    "esxi": {
+      "create": "Create import",
+      "host": "Host",
+      "port": "Port",
+      "user": "User",
+      "password": "Password",
+      "datacenter": "Datacenter",
+      "help": {
+        "host": "The name or IP address of the ESXi host or vCenter.",
+        "port": "The HTTPS port, usually 443.",
+        "user": "The VMware user to log in as (e.g. root, administrator@vsphere.local).",
+        "password": "That user's password. It stays in this page's memory and in the memory of the node running the import, never stored.",
+        "datacenter": "ha-datacenter for an ESXi host; for vCenter, the datacenter name.",
+        "name": "The name of this import. Filled in from the chosen VM's name."
+      },
+      "where": "The node you are connected to ({{node}}) connects to VMware and runs the import.",
+      "connect": "Connect",
+      "trust": "Trust and connect",
+      "connecting": "Connecting…",
+      "untrusted": "{{host}} presented a certificate that is not trusted yet. Check that this SHA-256 fingerprint matches the certificate of the ESXi host before you continue.",
+      "fingerprint": "Certificate fingerprint (SHA-256)",
+      "connected_one": "{{user}}@{{host}} · {{count}} VM",
+      "connected_other": "{{user}}@{{host}} · {{count}} VMs",
+      "vm": "VM",
+      "vms": "Virtual machines",
+      "noVms": "No VMs were found in the top-level folders of the datastores.",
+      "vmLine": "{{os}} · {{vcpus}} vCPU · {{memory}} · {{disks}} disks",
+      "locked": "Looks powered on (lock files found). Power it off before importing.",
+      "why": "From the VM name",
+      "errors": {
+        "connect": "Connect to the ESXi host to list its VMs."
+      },
+      "sentence": "Import {{vm}} from {{host}} as {{name}}, then match the target here."
+    },
+    "remote": {
+      "why": "From the remote cluster name",
+      "sentence_one": "Make recovery plan {{name}} that brings {{count}} VM from {{remote}} into pool {{pool}}.",
+      "sentence_other": "Make recovery plan {{name}} that brings {{count}} VMs from {{remote}} into pool {{pool}}.",
+      "moveSentence": "Move {{vm}} of this cluster to {{remote}} with the same id ({{how}})."
+    },
+    "target": {
+      "title": "Match the target — {{name}}",
+      "devices": "Firmware & devices",
+      "macs": "MAC addresses",
+      "newMacs": "New MAC addresses",
+      "noPools": "No pool is ready on {{node}}.",
+      "sentence": "Import as VM {{name}} into pool {{pool}} on networks {{networks}}."
+    },
+    "vmware": {
+      "start": "Start migration",
+      "options": "Target defaults",
+      "vms_one": "{{count}} VM: {{names}}",
+      "vms_other": "{{count}} VMs: {{names}}",
+      "networks": "{{count}} of {{total}} mapped",
+      "parallel_one": "{{count}} at a time",
+      "parallel_other": "{{count}} at a time",
+      "manualCutover": "Cut over by hand",
+      "why": {
+        "name": "Connection name and today's date"
+      },
+      "notChecked": "The check runs on its own once every required panel is filled. It saves a draft plan, as before.",
+      "draftMade": "The check saved draft plan {{name}}. It stays in the list until you start or delete it.",
+      "blocked": "{{name}} is blocked and is left out when the migration starts: {{why}}",
+      "warned": "{{name}}: {{why}}",
+      "nothing": "Every chosen VM is blocked. Fix them or choose other VMs.",
+      "sentence_one": "Migrate {{count}} VM from {{source}} as plan {{name}} ({{mode}}).",
+      "sentence_other": "Migrate {{count}} VMs from {{source}} as plan {{name}} ({{mode}})."
+    }
+  }
+}

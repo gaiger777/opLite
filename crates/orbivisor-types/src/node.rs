@@ -534,6 +534,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_OS,
     FLEET_VIEW,
     FLEET_MIGRATE,
+    AI_CREATE_DRAFT,
     ISCSI_CHAP,
     LVM_SHARED_QCOW2,
     LVM_SHARED_IDENTITY,
@@ -663,6 +664,10 @@ pub const LVM_SHARED_IDENTITY: &str = "lvm-shared-identity";
 /// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
 /// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_OS: &str = "guest-os";
+
+/// 도우미 만들기 초안(만들기 개편 CX-12): 제안 종류 `create_draft`(승인·실행 없음 — 웹 작성기가 채워 보인다)와 `AiProposalView.resource`.
+/// 옛 노드는 새 제안 종류를 풀지 못하므로(대화는 노드 사이로 오간다) 모든 노드가 알릴 때만 도우미가 초안을 낸다.
+pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1432,6 +1437,7 @@ mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
+                "ai-create-draft",
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity"

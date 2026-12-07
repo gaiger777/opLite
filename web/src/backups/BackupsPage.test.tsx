@@ -576,6 +576,16 @@ it("explains how backups are made when there are none", async () => {
   expect(screen.getByRole("button", { name: "Learn more" })).toBeVisible();
 });
 
+/** 머리의 "지금 백업"에 붙은 빠른 카드(조각이 오면) */
+async function openNow(user: ReturnType<typeof userEvent.setup>) {
+  const button = await screen.findByRole("button", { name: "Back up now" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  const card = await screen.findByRole("dialog", { name: "Back up a VM now" });
+  await within(card).findByRole("form", { name: "Back up a VM now" });
+  return card;
+}
+
 it("backs up a chosen VM now from the list header and leaves busy VMs for later", async () => {
   const starting = vm("api", "starting");
   mockLists({
@@ -592,11 +602,8 @@ it("backs up a chosen VM now from the list header and leaves busy VMs for later"
   );
   const user = userEvent.setup();
   renderPage(<BackupsPage />);
-  const button = await screen.findByRole("button", { name: "Back up now" });
-  await waitFor(() => expect(button).toBeEnabled());
-  await user.click(button);
-  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
-  const choose = within(dialog).getByLabelText("VM");
+  const card = await openNow(user);
+  const choose = within(card).getByLabelText("VM");
   // 이름 차례, 바쁜 VM은 고를 수 없고 까닭이 붙는다. 처음 고른 것은 백업할 수 있는 첫 VM
   expect(
     within(choose)
@@ -606,7 +613,7 @@ it("backs up a chosen VM now from the list header and leaves busy VMs for later"
   expect(within(choose).getByRole("option", { name: "api — not now" })).toBeDisabled();
   expect(choose).toHaveValue(gone.id);
   await user.selectOptions(choose, web.id);
-  await user.click(within(dialog).getByRole("button", { name: "Back up now" }));
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   await waitFor(() => expect(posted).not.toBeNull());
   expect(posted).toEqual({ key: web.id, body: { pool: "bk" } });
 });
@@ -625,27 +632,26 @@ it("keeps ransomware help in the header menu", async () => {
 it("explains when no VM can be backed up and never shows a made-up choice", async () => {
   const starting = vm("api", "starting");
   mockLists({ vm: [starting], backup: [], "storage-pool": [pool("bk", { backups: true })] });
+  const post = vi.fn();
+  server.use(http.post(apiUrl("/vms/:key/backups"), post));
   const user = userEvent.setup();
   renderPage(<BackupsPage />);
-  const button = await screen.findByRole("button", { name: "Back up now" });
-  await waitFor(() => expect(button).toBeEnabled());
-  await user.click(button);
-  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
-  // 바쁜 VM만 있으면 고르지 않은 채 — 막힌 백업 단추의 까닭을 말한다
-  expect(within(dialog).getByLabelText("VM")).toHaveValue("");
-  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
-  expect(within(dialog).getByText("Choose a VM to back up.")).toBeVisible();
+  const card = await openNow(user);
+  // 바쁜 VM만 있으면 고르지 않은 채 — 만들기를 누르면 까닭을 말한다
+  expect(within(card).getByLabelText("VM")).toHaveValue("");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Choose a VM to back up.");
+  expect(post).not.toHaveBeenCalled();
 });
 
-it("unselects a chosen VM that became busy and says why", async () => {
+it("says why when a chosen VM became busy", async () => {
   mockLists({ vm: [web], backup: [], "storage-pool": [pool("bk", { backups: true })] });
+  const post = vi.fn();
+  server.use(http.post(apiUrl("/vms/:key/backups"), post));
   const user = userEvent.setup();
   const { queryClient } = renderPage(<BackupsPage />);
-  const button = await screen.findByRole("button", { name: "Back up now" });
-  await waitFor(() => expect(button).toBeEnabled());
-  await user.click(button);
-  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
-  expect(within(dialog).getByLabelText("VM")).toHaveValue(web.id);
+  const card = await openNow(user);
+  expect(within(card).getByLabelText("VM")).toHaveValue(web.id);
   // 그사이 web이 멈추기 시작했다(watch)
   act(() =>
     queryClient.setQueryData(["list", "vm"], (old: { items: unknown[] } | undefined) => ({
@@ -653,25 +659,24 @@ it("unselects a chosen VM that became busy and says why", async () => {
       items: [{ ...web, status: { ...web.status, phase: "stopping" } }],
     })),
   );
-  await waitFor(() => expect(within(dialog).getByLabelText("VM")).toHaveValue(""));
-  expect(within(dialog).getByText(/web is now starting, stopping or live-restoring/)).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
   expect(
-    within(dialog).getByText("The chosen VM is busy, so it cannot be backed up now."),
+    await within(card).findByText(/web is now starting, stopping or live-restoring/),
   ).toBeVisible();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    /web is now starting, stopping or live-restoring/,
+  );
+  expect(post).not.toHaveBeenCalled();
 });
 
 it("explains an empty picker when there is no VM to back up", async () => {
   mockLists({ vm: [], backup: [], "storage-pool": [pool("bk", { backups: true })] });
   const user = userEvent.setup();
   renderPage(<BackupsPage />);
-  const button = await screen.findByRole("button", { name: "Back up now" });
-  await waitFor(() => expect(button).toBeEnabled());
-  await user.click(button);
-  const dialog = await screen.findByRole("dialog", { name: "Back up a VM now" });
-  expect(within(dialog).queryByLabelText("VM")).toBeNull();
-  expect(within(dialog).getByRole("status")).toHaveTextContent(
-    /There is no VM you can back up now/,
+  const card = await openNow(user);
+  expect(within(card).queryByLabelText("VM")).toBeNull();
+  expect(within(card).getByText(/There is no VM you can back up now/)).toHaveAttribute(
+    "role",
+    "status",
   );
-  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
 });

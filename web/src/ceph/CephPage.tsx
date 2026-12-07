@@ -1,25 +1,26 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { usePermissions } from "@/auth/usePermissions";
 import { useCeph } from "@/ceph/ceph";
 import { CephStatusView } from "@/ceph/CephStatusView";
-import { CephWizard } from "@/ceph/CephWizard";
 import { EmptyState } from "@/components/EmptyState";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 
+const CephSetup = lazy(() => import("@/ceph/create/load").then((m) => m.loadCephSetup()));
+
 /**
- * Orbivisor가 관리하는 Ceph. 없으면 admin에게 만들기 마법사를, 있으면 상태를 보인다. 마법사로 만들기 시작하면 끝내기
- * 전까지 마법사를 그대로 둔다(만든 뒤에도 mon·OSD·풀 단계가 이어진다).
+ * Orbivisor가 관리하는 Ceph. 없으면 admin에게 세우기 작성기(만들기 개편 CX-11 — 노드 지도에 역할을 칠하고 지금 차례로 실행)를,
+ * 있으면 상태를 보인다. 세우기를 시작하면 끝내기 전까지 진행 지도를 그대로 둔다(만든 뒤에도 모니터·OSD·풀 단계가 이어진다).
  */
 export function CephPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
   const ceph = useCeph(true);
   const [inWizard, setInWizard] = useState(false);
-  // 빈 상태의 주 단추를 눌러 마법사를 열었다.
+  // 빈 상태의 주 단추를 눌러 세우기를 열었다.
   const [opened, setOpened] = useState(false);
   const admin = perms.can("write", "ceph");
 
@@ -29,11 +30,16 @@ export function CephPage() {
       {ceph.data === undefined ? (
         <ListPending error={ceph.error} />
       ) : inWizard || (ceph.data === null && opened && admin) ? (
-        <CephWizard
-          ceph={ceph.data}
-          onStarted={() => setInWizard(true)}
-          onDone={() => setInWizard(false)}
-        />
+        <Suspense fallback={<ListPending error={null} />}>
+          <CephSetup
+            ceph={ceph.data}
+            onStarted={() => setInWizard(true)}
+            onDone={() => {
+              setInWizard(false);
+              setOpened(false);
+            }}
+          />
+        </Suspense>
       ) : ceph.data === null ? (
         <EmptyState
           diagram="storageSharing"

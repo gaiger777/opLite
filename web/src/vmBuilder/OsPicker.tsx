@@ -6,13 +6,13 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { Button } from "@/components/ui/button";
+import { ChoiceList } from "@/composer/Choices";
 import { formatMib } from "@/lib/format";
 import { useBuilder } from "@/vmBuilder/context";
 import type { Thing } from "@/vmBuilder/labels";
 import { drop } from "@/vmBuilder/model/drop";
 import { type Part, type PartOf, parts } from "@/vmBuilder/model/parts";
 import { insertIso } from "@/vmBuilder/model/purposes";
-import { ChoiceList } from "@/vmBuilder/Picker";
 
 export function OsPicker() {
   const { t } = useTranslation();

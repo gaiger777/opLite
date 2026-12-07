@@ -21,6 +21,10 @@ import { isTemplate } from "@/templates/templates";
 import { sameSpaceFirst } from "@/inventory/model";
 import { useFolderUsage } from "@/folders/UsageBars";
 import { errorMessage } from "@/i18n/errors";
+import { Announcer } from "@/composer/announce";
+import { useUndoKey } from "@/composer/history";
+import { ComposerStyle } from "@/composer/style";
+import { useNarrow } from "@/composer/useNarrow";
 import { trackTask } from "@/tasks/tasks";
 import { Chassis } from "@/vmBuilder/Chassis";
 import { BuilderContext, type BuilderApi } from "@/vmBuilder/context";
@@ -59,8 +63,9 @@ import { postVolume } from "@/vms/form/submit";
 const VM_CHECK = "vm-check";
 
 // 만들기 화면만의 모양: 첫 화면 CSS(Tailwind)에 넣지 않고 이 조각 안에 둔다(계획 71 설계 §4). 1280px 이상은 머리줄(3.5rem)과
-// 본문 여백(위아래 1.5rem)을 뺀 높이에 두 칸(구성도·요약)이 들어가고 구성도와 검사 결과만 안에서 스크롤한다. 고르기 창은
-// 몸(portal)에 붙으므로 `.vb` 밖에서도 맞는 이름(`vb-pop` 등)이다. 움직임(고른 칸 반짝임)은 줄이기를 고르지 않았을 때만.
+// 본문 여백(위아래 1.5rem)을 뺀 높이에 두 칸(구성도·요약)이 들어가고 구성도와 검사 결과만 안에서 스크롤한다. 칸·값 단추·고르기
+// 창의 모양은 공통(`composer/style` — 이것보다 먼저 그림)이고, 열림·빛남 테두리는 `.vb [data-level]` 뒤에 다시 적어 이긴다.
+// 움직임(고른 칸 반짝임)은 줄이기를 고르지 않았을 때만.
 const STYLE = `
 .vb-grid{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
 @media(min-width:1280px){.vb-page{height:calc(100dvh - 6.5rem);min-height:36rem}
@@ -72,7 +77,6 @@ const STYLE = `
 .vb-bar{position:sticky;bottom:0;padding-bottom:max(.5rem,env(safe-area-inset-bottom))}
 .vb-bar-page{z-index:20;margin-inline:-.25rem;border-width:1px 0 0;box-shadow:0 -4px 12px -8px rgb(0 0 0/.25)}
 @media(max-width:767px){.vb-bar-page{bottom:4.5rem;margin-inline:0;border-width:1px;border-radius:.75rem;padding-bottom:.75rem}}
-.vb-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .vb-range{height:44px;width:100%;accent-color:var(--brand)}
 .vb [data-level=error]{border-color:var(--danger)}
 .vb [data-level=warn]{border-color:var(--warning)}
@@ -83,11 +87,10 @@ const STYLE = `
 @media(min-width:768px){.vb-pic{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
 .vb-span{grid-column:1/-1}
 .vb-stack{display:flex;flex-direction:column;gap:.75rem;min-width:0}
-.vb-panel{display:flex;flex-direction:column;gap:.5rem;min-width:0;border:1px solid var(--border);border-radius:.75rem;background:var(--card);padding:.75rem;box-shadow:0 1px 2px rgb(0 0 0/.04);transition:border-color .15s,box-shadow .15s}
-.vb-panel[data-open],.vb-row[data-open]{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in oklab,var(--brand) 18%,transparent)}
-.vb-panel[data-flash],.vb-row[data-flash]{border-color:var(--brand);background:color-mix(in oklab,var(--brand) 7%,var(--card))}
+.cx-panel[data-open],.vb-row[data-open]{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in oklab,var(--brand) 18%,transparent)}
+.cx-panel[data-flash],.vb-row[data-flash]{border-color:var(--brand);background:color-mix(in oklab,var(--brand) 7%,var(--card))}
 .vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;gap:.625rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
-.vb-box>.vb-panel{box-shadow:none}
+.vb-box>.cx-panel{box-shadow:none}
 .vb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.625rem;min-width:0;border-radius:.625rem;background:var(--card);border:1px solid var(--border);padding:.5rem .625rem}
 .vb-led{width:.5rem;height:.5rem;border-radius:9999px;background:var(--border)}
 .vb-compute{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
@@ -96,41 +99,17 @@ const STYLE = `
 .vb-chip{min-width:2.25rem;min-height:2rem;border:1px solid var(--border);border-radius:.5rem;padding:0 .5rem;font-size:.8125rem;background:var(--background);transition:background-color .15s,border-color .15s}
 .vb-chip:hover:not(:disabled){border-color:var(--brand);background:var(--brand-soft)}
 .vb-chip[aria-pressed=true]{border-color:var(--brand);background:var(--brand);color:var(--brand-foreground);font-weight:600}
-.vb-chip:focus-visible,.vb-hit:focus-visible,.vb-add:focus-visible,.vb-opt:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
-.vb-hit{display:flex;align-items:center;gap:.5rem;width:100%;min-height:2.75rem;text-align:left;border:1px solid var(--border);border-radius:.625rem;background:var(--background);padding:.5rem .625rem;transition:background-color .15s,border-color .15s}
-.vb-hit:hover:not(:disabled){border-color:color-mix(in oklab,var(--brand) 55%,var(--border));background:var(--brand-soft)}
-.vb-hit[data-empty]{border-style:dashed}
-.vb-hit[aria-expanded=true]{border-color:var(--brand);background:var(--brand-soft)}
-.vb-chev{color:var(--muted-foreground);transition:transform .15s}
-.vb-hit:hover .vb-chev,.vb-hit[aria-expanded=true] .vb-chev{color:var(--brand);transform:translateX(2px)}
+.vb-chip:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .vb-row{display:flex;flex-direction:column;gap:.25rem;border:1px solid transparent;border-radius:.75rem;padding:1px;min-width:0}
 .vb-hit-row{flex:1;min-width:0}
 .vb-boot{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:1.25rem;height:1.25rem;border-radius:9999px;background:var(--brand-soft);color:var(--brand-fg);font-size:.6875rem;font-weight:700}
 .vb-tag{border:1px solid var(--border);border-radius:9999px;padding:0 .5rem;background:var(--card)}
-.vb-add{display:flex;align-items:center;gap:.5rem;width:100%;min-height:2.5rem;border:1.5px dashed color-mix(in oklab,var(--brand) 45%,var(--border));border-radius:.625rem;padding:.375rem .75rem;color:var(--brand-fg);font-size:.875rem;transition:background-color .15s,border-color .15s}
-.vb-add-big{min-height:3.75rem;padding:.625rem .875rem}
-.vb-add:hover:not(:disabled),.vb-add[aria-expanded=true]{border-color:var(--brand);background:var(--brand-soft)}
-.vb-add:disabled,.vb-hit:disabled{opacity:.6}
-.vb-problem{display:flex;align-items:flex-start;gap:.25rem;font-size:.75rem}
-.vb-pop{z-index:50;display:flex;flex-direction:column;width:min(22rem,calc(100vw - 1.5rem));max-height:min(32rem,var(--radix-popover-content-available-height));overflow-y:auto;overscroll-behavior:contain;gap:.75rem;padding:.875rem;border-radius:.75rem;background:var(--popover);color:var(--popover-foreground);font-size:.875rem;box-shadow:0 12px 32px -8px rgb(0 0 0/.22),0 0 0 1px color-mix(in oklab,var(--foreground) 10%,transparent);outline:none;transform-origin:var(--radix-popover-content-transform-origin)}
-.vb-pop-wide{width:min(30rem,calc(100vw - 1.5rem))}
-.vb-sheet{max-height:88dvh;overflow-y:auto;padding:1rem 1rem max(1rem,env(safe-area-inset-bottom));gap:.75rem}
-.vb-list{display:flex;flex-direction:column;gap:2px;max-height:16rem;overflow-y:auto;overscroll-behavior:contain;margin:0 -.25rem;padding:0 .25rem}
-.vb-opt{display:flex;align-items:center;gap:.5rem;min-height:2.5rem;border-radius:.5rem;padding:.375rem .5rem;cursor:pointer;font-size:.875rem}
-.vb-opt:hover,.vb-opt:focus{background:var(--muted)}
-.vb-opt[aria-selected=true]{background:var(--brand-soft)}
-.vb-opt[aria-disabled=true]{cursor:not-allowed;opacity:.65}
-.vb-opt-detail{font-size:.75rem;color:var(--muted-foreground);overflow-wrap:anywhere}
-.vb-opt-detail[data-level=warn]{color:var(--warning-fg)}
-.vb-opt-group{padding:.5rem .5rem .25rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted-foreground)}
 .vb-fields{display:flex;flex-direction:column;gap:.75rem;border-top:1px solid var(--border);padding-top:.75rem;min-width:0}
 .vb-bars{height:.5rem;border-radius:9999px;background:var(--muted);overflow:hidden;display:flex}
 .vb-bars>span{display:block;height:100%}
-@media(prefers-reduced-motion:no-preference){.vb-panel[data-flash],.vb-row[data-flash]{animation:vb-flash 1.2s ease-out}
-@keyframes vb-pop{from{opacity:0;transform:scale(.97) translateY(-2px)}}
-.vb-pop{animation:vb-pop .12s ease-out}
+@media(prefers-reduced-motion:no-preference){.vb-row[data-flash]{animation:vb-flash 1.2s ease-out}
 @keyframes vb-flash{0%{box-shadow:0 0 0 0 color-mix(in oklab,var(--brand) 55%,transparent)}100%{box-shadow:0 0 0 10px transparent}}}
-@media(prefers-reduced-motion:reduce){.vb-panel,.vb-hit,.vb-chip,.vb-add,.vb-chev{transition:none}}
+@media(prefers-reduced-motion:reduce){.vb-chip{transition:none}}
 `;
 
 export function BuilderPage() {
@@ -548,25 +527,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     }
   }
   // ⌘Z·Ctrl+Z(입력 칸 밖)
-  const backRef = useRef(back);
-  useEffect(() => {
-    backRef.current = back;
-  });
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "z" &&
-        !(e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")
-      ) {
-        e.preventDefault();
-        backRef.current();
-      }
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
+  useUndoKey(back);
 
   /** 만들기: 막는 문제가 있으면 모두 보이고 첫 문제로 초점, 없으면 만든다. */
   function tryCreate() {
@@ -667,6 +628,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const blocked = blocking(all);
   return (
     <BuilderContext.Provider value={builder}>
+      <ComposerStyle />
       <style>{STYLE}</style>
       <div className="vb vb-page flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -698,9 +660,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
             </Button>
           </div>
         </div>
-        <div role="status" className="sr-only">
-          {said}
-        </div>
+        <Announcer text={said} />
         {!purpose ? (
           <>
             {refused && (
@@ -787,17 +747,4 @@ function UndoButton({ disabled, onClick }: { disabled: boolean; onClick(): void 
       {t("vmBuilder.page.undo")}
     </Button>
   );
-}
-
-/** 1280px 밑(한 칸으로 쌓음 — 계획 77-5) */
-export function useNarrow(): boolean {
-  const query = "(max-width: 1279px)";
-  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const change = () => setNarrow(media.matches);
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return narrow;
 }

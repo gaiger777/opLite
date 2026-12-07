@@ -1019,6 +1019,7 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
+                "ai-create-draft",
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity"
@@ -1106,6 +1107,7 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
+                "ai-create-draft",
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity"
@@ -1212,6 +1214,7 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
+                "ai-create-draft",
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity"
@@ -1497,6 +1500,7 @@ pub(crate) mod tests {
                     "guest-os",
                     "fleet-view",
                     "fleet-migrate",
+                    "ai-create-draft",
                     "iscsi-chap",
                     "lvm-shared-qcow2",
                     "lvm-shared-identity",

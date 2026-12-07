@@ -1,0 +1,131 @@
+{
+  "certCreate": {
+    "account": {
+      "directory": "Directory",
+      "url": "Directory URL",
+      "email": "Contact email",
+      "kid": "EAB key id",
+      "hmac": "EAB HMAC key",
+      "ca": "CA root (PEM)",
+      "title": "New ACME account",
+      "created": "Registered ACME account {{name}}.",
+      "tos": "I agree to the terms of service of {{ca}}",
+      "why": {
+        "directory": "Free, and every browser trusts it"
+      }
+    },
+    "dns": {
+      "kind": "Provider",
+      "zones": "Zones",
+      "zonesHint": "Domains this provider runs, separated by commas (for example example.com). A certificate uses the provider of the zone its names belong to.",
+      "title": "New DNS provider",
+      "created": "Added DNS provider {{name}}.",
+      "why": {
+        "name": "From the provider kind"
+      }
+    },
+    "cert": {
+      "names": "Domain names",
+      "namesHint": "Type a name and press Enter, comma or space. {node} becomes the node name (per node only). *. names need DNS-01.",
+      "account": "ACME account",
+      "scope": "Shared or per node",
+      "challenge": "Ownership check",
+      "dns": "DNS provider",
+      "key": "Key",
+      "keyHint": "Default ECDSA P-256 — fast and supported by every browser. This build cannot make RSA keys.",
+      "profile": "Profile",
+      "defaultProfile": "CA default",
+      "http01Missing": "HTTP-01 needs the port 80 listener ([api] http_listen) on every node it covers. Missing on: {{nodes}}.",
+      "title": "Add a certificate",
+      "created": "Added certificate {{name}}. The leader orders it within a minute.",
+      "preview": "Goes into the certificate",
+      "noAccount": "No ACME account yet. Register one here; it is chosen right away.",
+      "noDns": "No DNS provider yet. Add one here; it is chosen right away.",
+      "nodeShared": "{node} only works per node: a shared certificate keeps it as written.",
+      "sentence": "Certificate {{name}} for {{names}}, checked with {{challenge}} through account {{account}}.",
+      "scopeLine": {
+        "shared": "Every node uses one certificate — when users come in by one name.",
+        "per_node": "Each node gets its own, by node name ({node})."
+      },
+      "challengeLine": {
+        "http01": "The CA reads a file on port 80 of each node.",
+        "dns01": "A temporary TXT record through a DNS provider. Needed for *. names and private networks."
+      },
+      "why": {
+        "name": "From the first name",
+        "dns01": "A DNS provider is set up",
+        "http01": "No DNS provider yet",
+        "key": "Fast, and every browser supports it",
+        "scope": "Users come in by one name",
+        "profile": "The CA's usual certificate"
+      }
+    },
+    "errors": {
+      "name": "Use lower-case letters, digits and hyphens (up to 63).",
+      "url": "Give the https:// URL of the ACME directory.",
+      "tos": "You must agree to the CA's terms of service.",
+      "eab": "Give both the EAB key id and the HMAC key, or neither.",
+      "hook": "The hook must be a file under /etc/orbivisor/acme-hooks/.",
+      "names": "Give at least one name.",
+      "wildcard": "Wildcard names need DNS-01.",
+      "account": "Choose an account.",
+      "dns": "Choose a DNS provider.",
+      "requiredField": "Enter {{field}}."
+    },
+    "help": {
+      "name": "The name this page uses for it. Lowercase letters, digits and hyphens, not at the start or end (for example le-prod).",
+      "directory": "The certificate authority that issues the certificates. Default Let's Encrypt (free) — pick staging while testing to avoid rate limits.",
+      "url": "The https:// ACME directory address of your in-house CA (step-ca and the like).",
+      "email": "A contact address for the CA account. Optional. Let's Encrypt no longer sends expiry emails (since 2025), so use this cluster's alert rules (certificate expiring) for expiry notices.",
+      "kid": "The EAB key id from the CA's website. Enter it with the HMAC key.",
+      "hmac": "The EAB HMAC key from the CA. It is not shown again after saving.",
+      "caHint": "Only for an in-house CA browsers do not trust yet: paste its root certificate (PEM). Usually leave it empty.",
+      "dnsName": "The name for this DNS provider. Lowercase letters, digits and hyphens (not at the start or end).",
+      "dnsKind": "Who runs DNS for your domain. If it is not listed, a hook script can connect an acme.sh or lego plugin.",
+      "dnsFields": {
+        "api_token": "A Cloudflare API token allowed to edit DNS. It is not shown again after saving.",
+        "zone_id": "The Cloudflare zone id. Leave empty to find the zone by name.",
+        "access_key_id": "The access key id of an AWS IAM user allowed to change Route 53.",
+        "secret_access_key": "The secret key of that access key. It is not shown again after saving.",
+        "region": "The AWS region. Empty means us-east-1.",
+        "hosted_zone_id": "The Route 53 hosted zone id. Leave empty to find the zone by name.",
+        "server": "The DNS server that accepts record changes (DNS UPDATE), such as 192.0.2.53:53.",
+        "key_name": "The TSIG key name registered on the DNS server.",
+        "secret": "That TSIG key's secret (base64). It is not shown again after saving.",
+        "zone": "The DNS zone to write records in, such as example.com. Usually leave it empty.",
+        "url": "The PowerDNS API address, such as http://192.0.2.10:8081.",
+        "api_key": "The PowerDNS API key. It is not shown again after saving.",
+        "server_id": "The PowerDNS server id. Empty means localhost.",
+        "path": "The program that adds and removes the TXT record. Put it under /etc/orbivisor/acme-hooks/ on every node."
+      },
+      "certName": "The name for this certificate. Lowercase letters, digits and hyphens, not at the start or end (for example api).",
+      "account": "The ACME account that orders the certificate.",
+      "challenge": "How you prove you own the domain. The default is DNS-01 when a DNS provider is set up, otherwise HTTP-01 (port 80). Use DNS-01 for wildcard names or private networks.",
+      "dns": "The DNS provider that writes the TXT record for DNS-01.",
+      "profile": "The kind of certificate the CA offers (for example Let's Encrypt's shortlived). Usually keep the CA default."
+    },
+    "directories": {
+      "letsencrypt": "Let's Encrypt",
+      "letsencrypt-staging": "Let's Encrypt (staging)",
+      "zerossl": "ZeroSSL",
+      "google": "Google Trust Services",
+      "custom": "Other ACME directory (URL)"
+    },
+    "dnsFields": {
+      "api_token": "API token",
+      "zone_id": "Zone id",
+      "access_key_id": "Access key id",
+      "secret_access_key": "Secret access key",
+      "region": "Region",
+      "hosted_zone_id": "Hosted zone id",
+      "server": "Server (ip:53)",
+      "key_name": "TSIG key name",
+      "secret": "TSIG secret (base64)",
+      "zone": "Zone",
+      "url": "API URL",
+      "api_key": "API key",
+      "server_id": "Server id",
+      "path": "Hook path"
+    }
+  }
+}

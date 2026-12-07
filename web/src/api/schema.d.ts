@@ -7594,7 +7594,7 @@ export interface components {
          * @description 제안 종류(§6.1). 삭제·권한·비밀·설정 바꾸기는 없다.
          * @enum {string}
          */
-        AiProposalKind: "apply" | "history_restore" | "vm_action" | "node_drain";
+        AiProposalKind: "apply" | "history_restore" | "vm_action" | "node_drain" | "create_draft";
         /** @description 승인 때 부를 요청 */
         AiProposalRequest: {
             body?: unknown;
@@ -7634,6 +7634,11 @@ export interface components {
              */
             preview_hash?: string;
             request: components["schemas"]["AiProposalRequest"];
+            /**
+             * @description `create_draft`의 만들 종류(웹 만들기 판의 id — `network`·`load-balancer`·`ha-group`·`ha-check`·`backup-job`·
+             *     `alert-rule`·`placement-rule`). `request.body`가 그 만들기 요청이다.
+             */
+            resource?: string;
             /** @description 적용 결과(상태·Task id) */
             result?: unknown;
             state: components["schemas"]["AiProposalState"];

@@ -182,3 +182,11 @@
 1 c5bc9126e178788a91fc57b51f46b692cf2df0b477696190bebbf5e83cbebdcf
 # 계획 91-3: 응답 전용 스키마 SnapshotPreview·DiskReserve(`POST /vms/{key}/snapshots?dry_run=true`)를 더함 — 저장 자료형은 그대로 → 같은 번호
 1 7fe213964756c7e55422260f3a9a6d184ccf9d8bb6450463bc0ffa7b3eb5ff80
+# 만들기 개편 CX-12: 도우미 제안 종류 create_draft(AiProposalKind)와 AiProposalView.resource(없으면 빠짐)를 더함. 초안은 기능 ai-create-draft가
+# 모든 노드에 있을 때만 생기고(대화 파일·노드 사이 답), 앞 판은 이 값들 없는 자료를 그대로 읽는다(쓴 뒤 옛 판으로 되돌리기는 지원하지 않음 —
+# 89-2와 같은 규칙). 기존 자료형은 그대로 → 같은 번호
+1 a29ded7240fb6fe7066e2d880aaf444e6854d7429e11c17ff437b8bd0aa57bb4
+# CX(create_draft)와 계획 90·Windows on Arm을 합침 → 같은 번호
+1 358e4d89584611c2d073b3ab54cdb147e7873300c40d70a1d606c19d6d4cfb0a
+# main(만들기 개편)과 계획 91을 합침 → 같은 번호
+1 632610d5a8e894a8021d79460cd439b21304d4e81dcd7fe30a45cf0f69f92dc2

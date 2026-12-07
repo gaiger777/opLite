@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -12,7 +12,6 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
-import { CreateSheet } from "@/components/CreateSheet";
 import { InfoButton } from "@/components/InfoButton";
 import { ConfigRowActions } from "@/components/ConfigRowActions";
 import { useOpener } from "@/components/RowActions";
@@ -34,35 +33,36 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { useFolderPaths } from "@/folders/useFolderPaths";
-import { useOpenParam } from "@/lib/createParam";
+import { useCreateParam, useOpenParam } from "@/lib/createParam";
 import { errorMessage } from "@/i18n/errors";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
 import {
-  isOverlay,
-  isProvider,
   MAX_INTERFACES,
   MAX_ROUTES,
   refreshRouting,
-  routedOf,
   type Router,
   type RouterPatch,
   serverText,
-  useRouted,
   useRouter,
   useRouters,
 } from "@/routing/routing";
 import { cidrFamily } from "@/security-groups/rules";
 import { ipFamily } from "@/sdn/ips";
 import { callWarned, sdnReady, useSdn } from "@/sdn/sdn";
-import { validName } from "@/vms/form";
-
-/** 서버의 `MAX_DESCRIPTION` */
-const MAX_DESCRIPTION = 200;
+import { useAttachable } from "@/routing/attachable";
 
 /** 외부 칸(네트워크 + 주소)·게이트웨이 칸(이름 + 안내)이 두 줄이다 */
 const FIT = { rowHeight: 52 };
+
+// 만들기 작성기는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
+const RouterCreate = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/routing/create/RouterCreate"),
+    import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+  ]);
+  return { default: m.RouterCreate };
+});
 
 /** SDN이 세워졌는지(읽을 수 없는 사용자에게는 막지 않고 서버에 맡긴다) */
 function useSdnBlocked() {
@@ -82,6 +82,8 @@ export function RoutersPage() {
   const folderPath = useFolderPaths();
   const blocked = useSdnBlocked();
   const [creating, setCreating] = useState(false);
+  // 만들기 작성기(`?create=1` — 만들기 개편 CX-4)
+  useCreateParam(() => setCreating(true), perms.anywhere("network.config") && !blocked);
   const [opened, setOpened] = useState<string | null>(null);
   // 토폴로지 그림에서 누른 라우터(`?open=<id>`)
   useOpenParam(setOpened);
@@ -249,7 +251,11 @@ export function RoutersPage() {
           />
         }
       />
-      {creating && <CreateRouterDialog onClose={() => setCreating(false)} />}
+      {creating && (
+        <Suspense fallback={null}>
+          <RouterCreate onClose={() => setCreating(false)} />
+        </Suspense>
+      )}
       {openedRouter && (
         <RouterSheet
           router={openedRouter}
@@ -324,159 +330,6 @@ export function GatewayCell({ router }: { router: Router }) {
     );
   }
   return <span className="text-muted-foreground">—</span>;
-}
-
-/**
- * 라우터에 붙일 수 있는 네트워크(서버 `check_router`와 권한): 인터페이스는 오버레이 SDN, 서브넷이 있음, 다른 라우터의
- * 인터페이스가 아님, 그 네트워크의 `network.config`(라우터는 그 네트워크 모든 VM의 기본 경로를 바꾼다 — 리뷰 1 #1).
- * 외부는 서브넷이 있는 공급자 네트워크와 `network.assign`(리뷰 1 웹 M3).
- */
-function useAttachable(self?: Router) {
-  const perms = usePermissions();
-  const networks = useList("network");
-  // 다른 라우터의 인터페이스인지는 서버의 `routed`로 본다 — 읽을 수 없는 라우터도(리뷰 2 웹 I1).
-  const routed = useRouted();
-  const all = networks.data ?? [];
-  const assigns = (n: Network) => perms.has("network.assign", objectTarget("network", n));
-  const configures = (n: Network) => perms.has("network.config", objectTarget("network", n));
-  const hasSubnet = (n: Network) => (n.spec.subnets ?? []).length > 0;
-  return {
-    interfaces: all.filter((n) => {
-      const mine = self?.spec.interfaces?.some((i) => i.network === n.name) ?? false;
-      return (
-        isOverlay(n) &&
-        hasSubnet(n) &&
-        configures(n) &&
-        (mine || routedOf(routed.data, n.name) === undefined)
-      );
-    }),
-    externals: all.filter((n) => isProvider(n) && hasSubnet(n) && assigns(n)),
-  };
-}
-
-function CreateRouterDialog({ onClose }: { onClose(): void }) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const folder = useNewFolder("network", "network.config");
-  const { interfaces, externals } = useAttachable();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [external, setExternal] = useState("");
-  const [snat, setSnat] = useState(true);
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    if (!validName(name)) {
-      found.name = "forms.name";
-    }
-    if (description.length > MAX_DESCRIPTION) {
-      found.description = "router.errors.description";
-    }
-    if (chosen.length > MAX_INTERFACES) {
-      found.interfaces = "router.errors.tooMany";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const spec = {
-      ...(folder.value && { folder: folder.value }),
-      ...(description !== "" && { description }),
-      ...(external !== "" && { external: { network: external, ...(!snat && { snat: false }) } }),
-      ...(chosen.length > 0 && { interfaces: chosen.map((network) => ({ network })) }),
-    };
-    const { warning } = await callWarned(api.POST("/routers", { body: { name, spec } }));
-    await refreshRouting(queryClient);
-    toast.success(t("router.created", { name }));
-    if (warning) {
-      toast.warning(serverText(t, warning));
-    }
-  }
-
-  return (
-    <CreateSheet
-      title={t("router.createTitle")}
-      description={t("router.createDescription")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <FolderSelect id="router-folder" state={folder} />
-      <Field
-        id="router-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.routers.name")}
-      >
-        {(a11y) => (
-          <Input
-            id="router-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <Field
-        id="router-description"
-        label={t("router.descriptionOptional")}
-        error={errors.description}
-        help={t("help.routers.description")}
-      >
-        {(a11y) => (
-          <Input
-            id="router-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <ExternalFields
-        id="router-external"
-        externals={externals}
-        network={external}
-        snat={snat}
-        onNetwork={setExternal}
-        onSnat={setSnat}
-      />
-      <div
-        role="group"
-        aria-label={t("router.interfaces")}
-        className="flex flex-col gap-1.5"
-        {...(errors.interfaces && { "aria-describedby": "router-interfaces-error" })}
-      >
-        <span className="text-sm font-medium">{t("router.interfaces")}</span>
-        {interfaces.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t("router.noAttachable")}</p>
-        ) : (
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {interfaces.map((n) => (
-              <div key={n.id} className="flex items-center gap-2">
-                <Checkbox
-                  id={`router-if-${n.name}`}
-                  checked={chosen.includes(n.name)}
-                  onCheckedChange={(on) =>
-                    setChosen(
-                      on === true ? [...chosen, n.name] : chosen.filter((x) => x !== n.name),
-                    )
-                  }
-                />
-                <Label htmlFor={`router-if-${n.name}`}>{n.name}</Label>
-              </div>
-            ))}
-          </div>
-        )}
-        {errors.interfaces && (
-          <p id="router-interfaces-error" className="text-xs text-destructive">
-            {t(errors.interfaces)}
-          </p>
-        )}
-      </div>
-    </CreateSheet>
-  );
 }
 
 /** 외부 네트워크 고르기(없음 = 안쪽끼리만)와 SNAT */

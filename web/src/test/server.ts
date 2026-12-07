@@ -159,4 +159,15 @@ export const server = setupServer(
       { status: 404 },
     ),
   ),
+  // 경보 규칙 작성기(만들기 개편 CX-7)는 rail에서 늘 "지금 평가"를 묻는다 — 기본은 대상이 없는 답.
+  http.post(apiUrl("/alert-rules/-preview"), () =>
+    HttpResponse.json({
+      evaluator: "node",
+      notes: [],
+      truncated: false,
+      unreachable: [],
+      unsupported: [],
+      subjects: [],
+    }),
+  ),
 );

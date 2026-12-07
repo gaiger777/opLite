@@ -18,6 +18,7 @@ import {
   vm,
   volume,
 } from "@/test/fixtures";
+import { openPanel } from "@/test/composer";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
@@ -200,14 +201,20 @@ it("clones a VM with an address for its SDN interface", async () => {
   await user.click(await screen.findByRole("button", { name: /^Actions for / }));
   await user.click(screen.getByRole("menuitem", { name: "Clone" }));
   const dialog = await screen.findByRole("dialog", { name: /Clone db/ });
-  await user.type(within(dialog).getByLabelText("New VM name"), "db2");
+  const name = await within(dialog).findByLabelText("New VM name");
+  await user.clear(name);
+  await user.type(name, "db2");
+  // 주소 칸은 "자세히…"에 있다(만들기 개편 CX-9 — 빠른 카드).
+  await user.click(within(dialog).getByRole("button", { name: "More options…" }));
   // 단순 네트워크 NIC에는 주소 칸이 없다.
   const ips = await within(dialog).findByLabelText("Interface 2 (tenant) IP addresses");
   expect(within(dialog).queryByLabelText(/Interface 1/)).not.toBeInTheDocument();
   await user.type(ips, "10.10.0.9");
   await user.click(within(dialog).getByRole("button", { name: "Clone" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ name: "db2", ips: [[], ["10.10.0.9"]] });
+  expect(JSON.stringify(bodies[0])).toBe(
+    '{"name":"db2","snapshot":null,"pool":null,"ips":[[],["10.10.0.9"]]}',
+  );
 });
 
 it("deploys a template with an address only for one VM", async () => {
@@ -233,27 +240,37 @@ it("deploys a template with an address only for one VM", async () => {
   renderPage(<TemplatesPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Deploy tmpl" }));
-  const dialog = await screen.findByRole("dialog", { name: "Deploy from tmpl" });
-  const ips = await within(dialog).findByLabelText("Interface 1 IP addresses");
-  await user.type(ips, "10.10.0.9");
-  await user.clear(within(dialog).getByLabelText("Count"));
-  await user.type(within(dialog).getByLabelText("Count"), "2");
-  await user.click(within(dialog).getByRole("button", { name: /^Deploy/ }));
+  await screen.findByRole("dialog", { name: "Deploy from tmpl" });
+  // 주소는 VM 패널 묶음의 NIC 패널에 있다(만들기 개편 CX-9).
+  let nics = await openPanel(user, "NICs");
+  await user.type(within(nics).getByLabelText("Interface 1 IP addresses"), "10.10.0.9");
+  await user.click(within(nics).getByRole("button", { name: "Apply" }));
+  const names = await openPanel(user, "Name and count");
+  await user.clear(within(names).getByLabelText("Count"));
+  await user.type(within(names).getByLabelText("Count"), "2");
+  await user.click(within(names).getByRole("button", { name: "Apply" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
   expect(
-    within(dialog).getByText(
-      "One address cannot go to several VMs. Deploy one VM or leave it empty.",
-    ),
+    (
+      await screen.findAllByText(
+        "One address cannot go to several VMs. Deploy one VM or leave it empty.",
+      )
+    )[0],
   ).toBeVisible();
-  await user.clear(within(dialog).getByLabelText("Count"));
-  await user.type(within(dialog).getByLabelText("Count"), "1");
+  const again = await openPanel(user, "Name and count");
+  await user.clear(within(again).getByLabelText("Count"));
+  await user.type(within(again).getByLabelText("Count"), "1");
+  await user.click(within(again).getByRole("button", { name: "Apply" }));
   // 다른 네트워크로 바꾸면 주소 칸이 사라진다.
-  await user.selectOptions(within(dialog).getByLabelText("nic0 network"), "lan");
-  expect(within(dialog).queryByLabelText("Interface 1 IP addresses")).not.toBeInTheDocument();
-  await user.selectOptions(within(dialog).getByLabelText("nic0 network"), "");
-  await user.type(within(dialog).getByLabelText("Interface 1 IP addresses"), "10.10.0.9");
-  await user.click(within(dialog).getByRole("button", { name: /^Deploy/ }));
+  nics = await openPanel(user, "NICs");
+  await user.selectOptions(within(nics).getByLabelText("nic0 network"), "lan");
+  expect(within(nics).queryByLabelText("Interface 1 IP addresses")).not.toBeInTheDocument();
+  await user.selectOptions(within(nics).getByLabelText("nic0 network"), "");
+  await user.type(within(nics).getByLabelText("Interface 1 IP addresses"), "10.10.0.9");
+  await user.click(within(nics).getByRole("button", { name: "Apply" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ ips: [["10.10.0.9"]] });
+  expect(JSON.stringify(bodies[0])).toBe('{"name":"tmpl-1","ips":[["10.10.0.9"]]}');
 });
 
 it("keeps security groups on an SDN interface and saved addresses when empty", async () => {
@@ -332,8 +349,10 @@ it("clears typed clone addresses when the source changes", async () => {
   await user.click(await screen.findByRole("button", { name: /^Actions for / }));
   await user.click(screen.getByRole("menuitem", { name: "Clone" }));
   const dialog = await screen.findByRole("dialog", { name: /Clone db/ });
+  await user.click(await within(dialog).findByRole("button", { name: "More options…" }));
   const ips = await within(dialog).findByLabelText("Interface 1 (tenant) IP addresses");
   await user.type(ips, "10.10.0.9");
+  await user.click(within(dialog).getByRole("button", { name: /^Source: / }));
   await within(dialog).findByRole("option", { name: "Snapshot before" });
   await user.selectOptions(within(dialog).getByLabelText("Source"), old.id);
   expect(within(dialog).getByLabelText("Interface 1 (tenant) IP addresses")).toHaveValue("");

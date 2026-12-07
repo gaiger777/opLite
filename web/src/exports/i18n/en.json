@@ -54,6 +54,14 @@
       "openVms": "Open the VM list"
     },
     "download": "Download",
-    "busyReason": "The OVA is being written. Delete it when it finishes."
+    "busyReason": "The OVA is being written. Delete it when it finishes.",
+    "create": {
+      "serverDefault": "Server default",
+      "guestWhy": "From the VM's OS ({{os}})",
+      "guestUnknown": "The VM's OS is not known — the server uses the imported VM's value or otherGuest64",
+      "hwWhy": "Opens on ESXi 6.7 or later",
+      "on": "On",
+      "off": "Off"
+    }
   }
 }

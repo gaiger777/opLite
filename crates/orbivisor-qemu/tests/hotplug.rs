@@ -40,6 +40,7 @@ fn layout() -> HotplugLayout {
 
 fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id,
         name: "it-hotplug".into(),

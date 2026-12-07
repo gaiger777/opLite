@@ -35,6 +35,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn spec() -> VmRuntimeSpec {
     VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),
         name: "it-vm".into(),

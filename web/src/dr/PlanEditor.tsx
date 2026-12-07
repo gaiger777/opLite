@@ -328,7 +328,7 @@ export function PlanEditor({
   );
 }
 
-function GroupCard({
+export function GroupCard({
   group,
   index,
   count,
@@ -706,7 +706,7 @@ function IpHelp() {
  * 원본 이름 → DR 이름 맵 표. 대상 칸은 이 클러스터의 이름을 제안한다(`datalist`). 줄마다 오류(반쯤 쓴 줄·겹친 원본·이름 모양)와
  * 경고(시험망 격리)를 그 줄 밑에 글로 보인다.
  */
-function MapTable({
+export function MapTable({
   title,
   help,
   pairs,

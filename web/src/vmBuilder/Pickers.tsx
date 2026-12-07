@@ -5,13 +5,13 @@
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { type Choice, ChoiceList } from "@/composer/Choices";
 import { useBuilder } from "@/vmBuilder/context";
 import { Settings } from "@/vmBuilder/Inspector";
 import { type T, partInfo, partLabel } from "@/vmBuilder/labels";
 import { accepts } from "@/vmBuilder/model/accepts";
 import { type Part, type PartOf, parts, SIZES } from "@/vmBuilder/model/parts";
 import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
-import { type Choice, ChoiceList } from "@/vmBuilder/Picker";
 import { emptyCloudInit } from "@/vms/cloudInit";
 
 /** 부품 하나를 칸 `slot`에 고르는 것: 이름·정보, 놓을 수 없으면 까닭, 놓으면 경고 */

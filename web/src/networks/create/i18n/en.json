@@ -1,0 +1,72 @@
+{
+  "netCreate": {
+    "untagged": "untagged",
+    "vlan": "VLAN {{vlan}}",
+    "vni": "VNI {{vni}}",
+    "mtu": "MTU {{mtu}}",
+    "mtuDefault": "MTU {{mtu}} (default)",
+    "sdnSetUp": "Set up SDN",
+    "panel": {
+      "vxlan": "VNI and MTU"
+    },
+    "why": {
+      "name": "A name no other network uses",
+      "vni": "The next VNI after the ones in use"
+    },
+    "sentence": "{{kind}} network {{name}}",
+    "sentence_subnets": "{{kind}} network {{name}} on {{subnets}}",
+    "preset": {
+      "private": "VM private network (SDN /24 + DHCP)",
+      "vlan": "External VLAN (provider)",
+      "bridge": "Simple bridge"
+    },
+    "noSubnets": "None",
+    "router": {
+      "panel": "Router",
+      "why": "A name no other router uses",
+      "noInterfaces": "None yet",
+      "noExternal": "No external network you can use yet. Create one here; add floating IP ranges later on the Networks page.",
+      "newExternal": "Create an external network",
+      "sentence_one": "Router {{name}} out to {{external}}, joining {{count}} network",
+      "sentence_other": "Router {{name}} out to {{external}}, joining {{count}} networks"
+    },
+    "fipAuto": "Filled in: the first free address in the floating IP ranges. Clear it to let the server pick.",
+    "sg": {
+      "rules": "Rules",
+      "nameAuto": "Filled in from the rules you pick. Change it if you like.",
+      "dbUpgrading": "Rules for “same group only” work after all nodes are upgraded.",
+      "preset": {
+        "ssh": "SSH only (22)",
+        "web": "Web (80, 443)",
+        "db": "Database from the same group (5432, 3306)",
+        "deny": "Block everything",
+        "empty": "Empty (write rules next)"
+      },
+      "hint": {
+        "ssh": "Lets in SSH (TCP 22) from anywhere. Everything else coming in is dropped; going out is allowed.",
+        "web": "Lets in HTTP and HTTPS (TCP 80 and 443) from anywhere. Everything else coming in is dropped.",
+        "db": "Lets in PostgreSQL and MySQL (TCP 5432 and 3306) only from VMs in this same group.",
+        "deny": "Drops all new traffic in and out. Replies, ARP and DHCP still work.",
+        "empty": "Creates a group with no rules and opens it so you can write them."
+      }
+    },
+    "none": "None",
+    "lb": {
+      "why": "A name no other load balancer uses",
+      "vipAuto": "Automatic",
+      "vipNext": "the next free address",
+      "vipWhy": "The server picks the next free address on the VIP network",
+      "addHint": "Another protocol and port",
+      "fixed": "This can’t change after the load balancer is created.",
+      "noMembers": "no members yet",
+      "members_one": "{{count}} member",
+      "members_other": "{{count}} members",
+      "sentence_one": "Load balancer {{name}} on {{network}} at {{vip}}, {{count}} listener",
+      "sentence_other": "Load balancer {{name}} on {{network}} at {{vip}}, {{count}} listeners",
+      "preset": {
+        "web": "Web 80 → 80 with health check",
+        "https": "HTTPS 443 passthrough"
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
@@ -14,10 +14,19 @@ import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AddImageDialog } from "@/images/AddImageDialog";
-import { ImageDownloadDialog } from "@/images/ImageDownloadDialog";
+import type { DownloadValues } from "@/images/create/download";
 import { activeDownloads, type Arch, ARCHES, type CatalogEntry } from "@/images/images";
+import { useCreateParam } from "@/lib/createParam";
 import { describeProgress } from "@/tasks/tasks";
+
+// 만들기 조각(만들기 개편 CX-9 — 빠른 카드 둘과 받기 작성기)은 처음 열 때 받는다.
+const CatalogCard = lazy(() => import("@/templates/create/load").then((m) => m.loadCatalogCard()));
+const DownloadCard = lazy(() =>
+  import("@/templates/create/load").then((m) => m.loadDownloadCard()),
+);
+const DownloadCreate = lazy(() =>
+  import("@/templates/create/load").then((m) => m.loadDownloadCreate()),
+);
 
 /** 카탈로그 질의 키(아키텍처마다) */
 export const CATALOG_KEY = ["image-catalog"] as const;
@@ -48,12 +57,18 @@ export function ImagesPage() {
   });
   const tasks = useList("task");
   const [downloading, setDownloading] = useState<CatalogEntry | null>(null);
+  // "자세히…": 카드의 값을 들고 받기 작성기 서랍으로
+  const [detailed, setDetailed] = useState<{ entry: CatalogEntry; values: DownloadValues } | null>(
+    null,
+  );
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<CatalogEntry | null>(null);
   const opener = useOpener();
   const write = perms.anywhere("storage.allocate");
   const admin = perms.can("write", "settings");
   const items = catalog.data?.items ?? [];
+  // 만들기 판·첫 걸음의 `?create=1`은 항목 더하기 카드를 편다(관리자만)
+  useCreateParam(() => setAdding(true), admin);
   // 받기가 끝나면 받은 볼륨(`volumes`)을 다시 읽는다.
   const finished = (tasks.data ?? []).filter(
     (task) => task.spec.op.kind === "volume-download" && task.status.state === "succeeded",
@@ -160,7 +175,8 @@ export function ImagesPage() {
         help="images"
         intro={t("help.images.intro")}
         actions={
-          admin && (
+          admin &&
+          !adding && (
             <Button variant="outline" onClick={() => setAdding(true)}>
               <Plus />
               {t("images.add")}
@@ -168,6 +184,27 @@ export function ImagesPage() {
           )
         }
       />
+      {adding && (
+        <Suspense fallback={null}>
+          <CatalogCard open onOpenChange={(o) => setAdding(o)} />
+        </Suspense>
+      )}
+      {downloading && (
+        <Suspense fallback={null}>
+          <DownloadCard
+            key={`${downloading.id}/${downloading.arch}`}
+            entry={downloading}
+            onClose={() => {
+              setDownloading(null);
+              opener.back();
+            }}
+            onMore={(values) => {
+              setDetailed({ entry: downloading, values });
+              setDownloading(null);
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="images"
         labelledBy="images-title"
@@ -209,16 +246,18 @@ export function ImagesPage() {
           ) : undefined
         }
       />
-      {downloading && (
-        <ImageDownloadDialog
-          entry={downloading}
-          onClose={() => {
-            setDownloading(null);
-            opener.back();
-          }}
-        />
+      {detailed && (
+        <Suspense fallback={null}>
+          <DownloadCreate
+            entry={detailed.entry}
+            start={detailed.values}
+            onClose={() => {
+              setDetailed(null);
+              opener.back();
+            }}
+          />
+        </Suspense>
       )}
-      {adding && <AddImageDialog onClose={() => setAdding(false)} />}
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => !open && setRemoving(null)}

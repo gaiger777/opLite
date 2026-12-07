@@ -159,8 +159,6 @@
     "watch": {
       "open": "Watch flows",
       "title": "Watch flows",
-      "description": "Records new connections on the NICs in the scope. It turns itself off when the period ends.",
-      "submit": "Start",
       "scope": "Scope",
       "days": "Days",
       "daysHelp": "1–30 days. 7 or more to catch weekly jobs (weekend work, backups).",
@@ -309,12 +307,6 @@
     "create": {
       "open": "New suggestion",
       "title": "New suggestion",
-      "steps": "Steps",
-      "stepName1": "1. Scope and window",
-      "stepName2": "2. Grouping and options",
-      "step1": "Pick what to cover and how many days of flows to use.",
-      "step2": "Pick how to group the VMs. Creating starts the computation; review it when it finishes.",
-      "next": "Next",
       "days": "Past days",
       "daysHelp": "1–30 days. Shorter than 7 rates no rule high.",
       "groupBy": "Group VMs by",
@@ -402,6 +394,21 @@
         "min": "Use 1–1,000,000.",
         "within": "Use 60–3600 seconds."
       }
+    },
+    "quick": {
+      "targetHelp_one": "{{count}} to choose from — type to search.",
+      "targetHelp_other": "{{count}} to choose from — type to search.",
+      "daysValue_one": "{{count}} day",
+      "daysValue_other": "{{count}} days",
+      "daysWhy": "A week catches weekly jobs (weekend work, backups)",
+      "logBoth": "Allowed and denied",
+      "logAllowed": "Allowed only",
+      "logDenied": "Denied only",
+      "logNone": "Nothing",
+      "logWhy": "Both kinds, to see what a rule would block",
+      "options": "Options",
+      "inboundOnly": "Inbound rules only",
+      "nameAuto": "Named by the server"
     }
   }
 }

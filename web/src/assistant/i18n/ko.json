@@ -282,7 +282,8 @@
           "reboot": "VM {{target}} 재시작",
           "migrate": "VM {{target}} 옮기기",
           "other": "VM {{target}}: {{action}}"
-        }
+        },
+        "create_draft": "{{resource}} {{name}} 만들기 초안"
       },
       "state": {
         "pending": "승인 대기",
@@ -290,7 +291,8 @@
         "applied": "적용됨",
         "failed": "실패",
         "rejected": "거절함",
-        "expired": "만료"
+        "expired": "만료",
+        "draft": "초안"
       },
       "expiresIn": "{{time}} 뒤 만료",
       "changed": "그사이 상태가 바뀌어 미리 보기를 새로 만들었습니다. 새 내용을 확인하고 다시 승인하세요.",
@@ -352,6 +354,21 @@
         "ok": "충족",
         "degraded": "주의",
         "insufficient": "부족"
+      },
+      "draft": {
+        "open": "작성기에서 열기",
+        "dismiss": "치우기",
+        "note": "승인하지 않습니다 — 작성기에서 열어 값을 보고 고친 뒤 직접 만듭니다.",
+        "body": "작성기에 채울 값",
+        "resource": {
+          "network": "네트워크",
+          "load-balancer": "부하 분산기",
+          "ha-group": "HA 그룹",
+          "ha-check": "HA 검사",
+          "backup-job": "백업 일정",
+          "alert-rule": "경보 규칙",
+          "placement-rule": "배치 규칙"
+        }
       }
     },
     "settings": {

@@ -1,0 +1,156 @@
+{
+  "composer": {
+    "launcher": {
+      "title": "Create",
+      "search": "What to create",
+      "placeholder": "What do you want to create?",
+      "results": "Things you can create",
+      "empty": "Nothing to create matches “{{query}}”.",
+      "recent": "Recently created",
+      "similar": "Like {{name}}",
+      "describe": "Describe it to the assistant…",
+      "assistant": "Assistant",
+      "hint": {
+        "select": "select",
+        "open": "open",
+        "close": "close"
+      }
+    },
+    "group": {
+      "compute": "Virtual machines & images",
+      "storage": "Storage",
+      "network": "Network",
+      "protection": "Protection & placement",
+      "monitoring": "Alerts & flows",
+      "access": "Access & connections"
+    },
+    "kind": {
+      "vm": "Virtual machine",
+      "import": "VM import",
+      "vmware-source": "VMware connection",
+      "image": "Catalog image",
+      "pool": "Storage pool",
+      "volume": "Volume",
+      "iso": "ISO image",
+      "backup-store": "Backup store",
+      "network": "Network",
+      "router": "Router",
+      "floating-ip": "Floating IP",
+      "load-balancer": "Load balancer",
+      "security-group": "Security group",
+      "backup-job": "Backup schedule",
+      "ha-group": "HA group",
+      "ha-check": "HA check",
+      "placement-rule": "Placement rule",
+      "dr-plan": "Recovery plan",
+      "alert-rule": "Alert rule",
+      "notification-target": "Notification target",
+      "flow-watch": "Flow watch",
+      "user": "User",
+      "api-token": "API token",
+      "group": "Group",
+      "role": "Role",
+      "realm": "Sign-in realm",
+      "certificate": "Certificate",
+      "remote": "Remote cluster"
+    },
+    "quick": {
+      "create": "Create",
+      "close": "Close",
+      "more": "More options…",
+      "auto": "auto",
+      "autoList": "Filled in for you",
+      "chip": "{{label}}: {{value}}",
+      "chipAuto": "{{label}}: {{value}} (auto: {{why}})",
+      "created": "Created."
+    },
+    "why": {
+      "onlyOne": "The only one you can use",
+      "roomiestPool": "The pool with the most free space",
+      "roomiestNode": "The node with the most free memory",
+      "nextFreeCidr": "The next free range in {{block}}",
+      "quietNight": "A night time at least 30 minutes from other schedules",
+      "quietDay": "The night is full; at least 30 minutes from other schedules",
+      "quietBusy": "Every time is near another schedule"
+    },
+    "pick": {
+      "close": "Close",
+      "search": "Search {{what}}",
+      "noMatch": "Nothing matches.",
+      "none": "Nothing to choose.",
+      "apply": "Apply",
+      "all": "All",
+      "remove": "Remove {{name}}",
+      "chosen": "Chosen: {{count}}",
+      "next": "Next ▸"
+    },
+    "panel": {
+      "problems_one": "{{name}}, {{count}} problem",
+      "problems_other": "{{name}}, {{count}} problems",
+      "state": {
+        "empty": "Required",
+        "auto": "Auto",
+        "chosen": "Set",
+        "warn": "Warning",
+        "blocked": "Blocked"
+      },
+      "autoWhy": "Auto: {{why}}",
+      "choose": "Choose…",
+      "assisted": "Filled by assistant"
+    },
+    "check": {
+      "error": "Error",
+      "warn": "Warning",
+      "less": "Less",
+      "detail": "More",
+      "list": "Problems",
+      "more": "Show {{count}} more",
+      "fewer": "Show fewer",
+      "title": "Checks",
+      "stale": "Values changed; checking again.",
+      "retry": "Check again",
+      "checking": "Checking with the server…",
+      "off": "The server check runs when the browser finds no errors.",
+      "done": "Server check done.",
+      "upgrading": "The server check works after all nodes are upgraded. The server checks when you create.",
+      "failed": "Could not check with the server. You can still create.",
+      "ok": "Server check: passed.",
+      "problems_one": "Server check: {{count}} problem.",
+      "problems_other": "Server check: {{count}} problems.",
+      "forbidden": "You may not create this here.",
+      "held": "The server check is waiting."
+    },
+    "create": {
+      "creating": "Creating…",
+      "blocked": "Cannot create yet: {{reason}}",
+      "after": "After creating",
+      "open": "Open it",
+      "another": "Create another",
+      "list": "Back to the list",
+      "created": "Created {{name}}."
+    },
+    "head": {
+      "listView": "View as a list",
+      "code": "View the request",
+      "undo": "Undo",
+      "undone": "Undone.",
+      "preset": "Preset",
+      "presetPick": "Start from a preset…",
+      "presetApplied": "Filled in from the preset {{name}}.",
+      "assist": "Fill with assistant"
+    },
+    "rail": {
+      "label": "Summary",
+      "left_one": "Required left: {{count}}",
+      "left_other": "Required left: {{count}}",
+      "ready": "Nothing required is left."
+    },
+    "code": {
+      "text": "The exact request Create sends.",
+      "json": "JSON",
+      "cli": "CLI",
+      "copyJson": "Copy the JSON request",
+      "copyCli": "Copy the commands"
+    }
+  }
+}

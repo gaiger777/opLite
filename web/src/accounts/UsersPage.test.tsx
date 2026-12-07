@@ -1,9 +1,10 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { passwordErrors } from "@/accounts/password";
 import { UsersPage } from "@/accounts/UsersPage";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -63,7 +64,7 @@ it("lists users and keeps admins from changing themselves", async () => {
   ).toBeInTheDocument();
 });
 
-it("creates a user and reads the list again", async () => {
+it("creates a user from the quick card and reads the list again", async () => {
   const change = users([ME]);
   let body: unknown;
   server.use(
@@ -73,21 +74,78 @@ it("creates a user and reads the list again", async () => {
       return HttpResponse.json(KIM, { status: 201 });
     }),
   );
-  renderPage(<UsersPage />);
-  await userEvent.click(await screen.findByRole("button", { name: "Create a user" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a user" });
-  await userEvent.type(within(dialog).getByLabelText("Name"), "kim");
-  await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "operator");
-  await userEvent.type(within(dialog).getByLabelText("New password"), "secret-123");
-  await userEvent.type(within(dialog).getByLabelText("Confirm the new password"), "secret-12");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByText("The passwords do not match.")).toBeVisible();
+  const user = userEvent.setup();
+  const { container } = renderPage(<UsersPage />);
+  await user.click(await screen.findByRole("button", { name: "Create a user" }));
+  // 목록 위에 빠른 카드가 펼쳐지고 이름 칸에 초점
+  const card = await screen.findByRole("form", { name: "New user" });
+  await waitFor(() => expect(within(card).getByLabelText("Name")).toHaveFocus());
+  // 역할은 "자동" 칩(기본 조회자) — 누르면 고르는 칸
+  const role = within(card).getByRole("button", { name: /^Role: Viewer \(auto/ });
+  await user.click(role);
+  await user.selectOptions(within(card).getByLabelText("Role"), "operator");
+  expect(within(card).getByRole("button", { name: "Role: Operator" })).toBeInTheDocument();
+  await user.type(within(card).getByLabelText("Name"), "kim");
+  await user.type(within(card).getByLabelText("New password"), "secret-123");
+  await user.type(within(card).getByLabelText("Confirm the new password"), "secret-12");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("The passwords do not match.");
 
-  await userEvent.type(within(dialog).getByLabelText("Confirm the new password"), "3");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(await screen.findByText("Created user kim.")).toBeInTheDocument();
+  await user.type(within(card).getByLabelText("Confirm the new password"), "3{Enter}");
+  // 토스트와 카드의 알림 줄
+  expect(await screen.findAllByText("Created user kim.")).toHaveLength(2);
   expect(body).toEqual({ name: "kim", role: "operator", password: "secret-123" });
-  expect(await screen.findByText("kim")).toBeInTheDocument();
+  expect(await screen.findByRole("cell", { name: "kim" })).toBeInTheDocument();
+  // 하나 더: 카드는 비워져 다음을 기다린다(비밀번호도 비움)
+  expect(within(card).getByLabelText("Name")).toHaveValue("");
+  expect(within(card).getByLabelText("New password")).toHaveValue("");
+  await expectNoAxeViolations(container);
+  // Esc는 접기 — 초점은 만들기 단추로
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("form", { name: "New user" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Create a user" })[0]).toHaveFocus(),
+  );
+});
+
+it("generates a password, shows it and keeps the request the same", async () => {
+  users([ME]);
+  let body: { password?: string } = {};
+  server.use(
+    http.post(apiUrl("/users"), async ({ request }) => {
+      body = (await request.json()) as typeof body;
+      return HttpResponse.json(KIM, { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  const { router } = renderPage(<UsersPage />, {
+    path: "/settings/users",
+    url: "/settings/users?create=1",
+  });
+  const card = await screen.findByRole("form", { name: "New user" });
+  const password = within(card).getByLabelText("New password");
+  expect(password).toHaveAttribute("type", "password");
+  await user.click(within(card).getByRole("button", { name: "Generate a password" }));
+  // 만든 비밀번호는 보이고 확인 칸도 같다
+  expect(password).toHaveAttribute("type", "text");
+  const value = (password as HTMLInputElement).value;
+  expect(value).toMatch(/^[a-zA-Z2-9]{16}$/);
+  expect(within(card).getByLabelText("Confirm the new password")).toHaveValue(value);
+  await user.click(within(card).getByRole("button", { name: "Hide the password" }));
+  expect(password).toHaveAttribute("type", "password");
+  await user.type(within(card).getByLabelText("Name"), "kim{Enter}");
+  await waitFor(() => expect(body.password).toBe(value));
+  expect(body).toEqual({ name: "kim", role: "viewer", password: value });
+  // 이어 가기: 그 사용자를 구성원으로 담은 새 그룹 카드로(초안에 비밀번호는 없다)
+  // (토스트는 앞 시험의 것이 남아 있을 수 있다 — 새것이 맨 앞)
+  // (sonner가 누름을 잡는 포인터 캡처는 jsdom에 없다 — 바로 누름)
+  fireEvent.click((await screen.findAllByRole("button", { name: "Add to a group" }))[0]!);
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/groups"));
+  const draft = new URLSearchParams(router.state.location.search).get("draft")!;
+  expect(router.state.location.search).toMatch(/^\?create=1&draft=/);
+  expect(JSON.parse(sessionStorage.getItem(`composer:draft:${draft}`)!).values).toEqual({
+    members: [KIM.id],
+  });
 });
 
 it("tells other roles that only admins manage users", async () => {
@@ -282,7 +340,7 @@ it("explains an empty user list and offers to create a user", async () => {
   expect(empty).toHaveTextContent("sign in as operators or viewers");
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create a user" }));
-  expect(await screen.findByRole("dialog", { name: "Create a user" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "New user" })).toBeInTheDocument();
 });
 
 it("opens the permissions given to a user from the row's main action", async () => {

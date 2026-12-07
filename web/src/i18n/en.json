@@ -1292,10 +1292,7 @@
     "memorySize": "Included ({{size}})",
     "create": "Take snapshot",
     "createTitle": "Take a snapshot of {{name}}",
-    "createDescription": "Saves the VM's disks, firmware variables and settings so you can return to this point later.",
     "includeMemory": "Include memory",
-    "includeMemoryHint": "Also saves the running state. Reverting resumes the VM where it was.",
-    "hotplugHint": "The VM's hardware changed while it runs or has changes waiting for a restart, so the snapshot holds only its disks. Restart the VM to include memory.",
     "unsupported": "Only VMs whose disks are all qcow2, all in LVM-thin pools, all in ZFS pools, or all in Ceph RBD pools can take snapshots. {{volume}} is {{format}}.",
     "busy": "The VM is starting, stopping or migrating. Snapshots can be taken, reverted and deleted once it settles.",
     "revert": "Revert",
@@ -1307,7 +1304,6 @@
     "deleteTitle": "Delete snapshot {{name}}?",
     "deleteDescription": "The snapshot is deleted. Snapshots taken after it are kept, and the VM's current state does not change.",
     "op": {
-      "create": "Take snapshot {{name}} of {{vm}}",
       "revert": "Revert {{vm}} to {{name}}",
       "delete": "Delete snapshot {{name}} of {{vm}}"
     },
@@ -1337,26 +1333,7 @@
     "replicated": "This VM is replicated to other nodes. Replicas do not keep snapshots; remove the replication first."
   },
   "clone": {
-    "title": "Clone {{name}}",
-    "description": "A new stopped VM is made with full copies of the disks. It gets new MAC addresses and no snapshot schedule.",
-    "name": "New VM name",
-    "source": "Source",
-    "current": "Current state (stopped VM only)",
-    "snapshot": "Snapshot {{name}}",
-    "running": "The VM is not stopped. Stop it first or choose a snapshot.",
-    "busy": "The VM is starting, stopping or migrating. Try again when it has settled.",
-    "gone": "The chosen snapshot no longer exists or is not ready. Choose another source.",
-    "goneOption": "Chosen snapshot (no longer available)",
-    "pool": "Storage pool for the disks",
-    "samePool": "Same pool as each source disk",
-    "submit": "Clone",
-    "op": "Clone {{vm}} to {{name}}",
-    "errors": {
-      "exists": "A VM with this name already exists.",
-      "poolNotOnNode": "That storage pool is not available on the node holding the VM.",
-      "poolUnavailable": "That storage pool is not ready on the node holding the VM."
-    },
-    "nicIps": "Interface {{n}} ({{network}}) IP addresses"
+    "title": "Clone {{name}}"
   },
   "backups": {
     "vm": "VM",
@@ -1413,13 +1390,7 @@
     "pageHint": "Backups of every VM, including VMs that were deleted. Take a backup from the Backups tab of a VM.",
     "create": "Back up now",
     "createTitle": "Back up {{name}}",
-    "createDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The copy is kept after the VM is deleted.",
-    "runningDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The VM keeps running: the disks are copied as they were at one moment, like after a power cut.",
     "noPools": "No storage pool stores backups. Turn on \"Store backups\" for a directory or NFS pool in Storage pools.",
-    "name": "Name (optional)",
-    "nameHint": "Leave empty to name it after the VM and the UTC time, such as web-20261104-030000.",
-    "incremental": "Incremental if possible",
-    "incrementalHint": "Copies only the blocks changed since the last backup of this VM in the pool. A full backup is taken when that is not possible, such as when the VM is stopped or has no earlier backup there.",
     "busy": "The VM is starting, stopping or migrating. Back it up when it has settled.",
     "restore": "Restore",
     "restoreNamed": "Restore {{name}}",
@@ -1434,14 +1405,12 @@
     "deleteTitle": "Delete backup {{name}}?",
     "deleteDescription": "The backup files are removed from the backup pool, and the copies sent to remote clusters are deleted too. This cannot be undone.",
     "op": {
-      "create": "Back up {{vm}}",
       "restore": "Restore {{backup}} as {{name}}",
       "delete": "Delete backup {{name}}",
       "verify": "Verify backup {{name}}",
       "liveRestore": "Live restore {{backup}} as {{name}}"
     },
     "errors": {
-      "exists": "A backup with this name already exists.",
       "vmExists": "A VM with this name already exists.",
       "pool": "Choose a storage pool.",
       "remote": "Choose a remote cluster.",
@@ -1450,11 +1419,7 @@
       "securityGroup": "Choose a security group."
     },
     "target": "Target",
-    "targetHint": "A backup pool keeps one whole file per disk. A backup store keeps each identical piece only once, saving space.",
     "storeTarget": "backup store",
-    "poolsGroup": "Backup pools",
-    "storesGroup": "Backup stores",
-    "encryptedStore": "{{name}} (encrypted)",
     "store": "Backup store",
     "verified": "Verified",
     "verify": {
@@ -1477,7 +1442,6 @@
     "copy": "Copy to store",
     "copyNamed": "Copy {{name}} to another backup store",
     "copyDescription": "Copies the backup into another store, sending only the pieces that store does not have. The copy is a separate backup with its own retention.",
-    "incrementalStoreHint": "Reads only the blocks changed since the last backup of this VM in the store. Every backup still has a complete index, so any backup can be restored or deleted on its own.",
     "browse": "Browse files",
     "browseNamed": "Browse files of {{name}}",
     "browseUnavailable": "Browsing files needs the orbivisor-restore-image package on at least one node.",
@@ -1597,14 +1561,7 @@
       "noImpact_other": "No existing backup is locked right away. New backups are locked for {{count}} days after they are made."
     },
     "nowTitle": "Back up a VM now",
-    "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
-    "noVms": "There is no VM you can back up now: none you may back up, or no VMs at all.",
-    "vmBusy": "{{name}} — not now",
-    "moreActions": "More",
-    "chooseVm": "Choose a VM",
-    "vmBecameBusy": "{{name}} is now starting, stopping or live-restoring, so it was unselected. Choose another VM or choose it when it finishes.",
-    "cannotNoVm": "Choose a VM to back up.",
-    "cannotBusy": "The chosen VM is busy, so it cannot be backed up now."
+    "moreActions": "More"
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
@@ -1644,26 +1601,12 @@
     "editNamed": "Edit {{name}}",
     "deleteNamed": "Delete backup schedule {{name}}",
     "createTitle": "Create backup schedule",
-    "createDescription": "Backs up the chosen VMs to a backup pool on the chosen days and deletes the backups the retention rules no longer keep.",
-    "editTitle": "Edit {{name}}",
-    "editDescription": "Changes apply from the next run. A run in progress finishes.",
-    "target": "VMs to back up",
     "targets": {
-      "all": "All VMs",
-      "names": "VMs by name",
-      "labels": "VMs with labels"
+      "all": "All VMs"
     },
-    "names": "VM names",
-    "namesHint": "Separate names with commas.",
-    "labels": "Labels",
-    "labelsHint": "KEY=VALUE pairs separated by commas (such as tier=prod). Only VMs with all of them are backed up.",
     "atHint": "HH:MM in this browser's time zone, such as 03:00. Pick a quiet time.",
-    "days": "Days",
     "daysHint": "Leave every day unchecked to run every day.",
     "retention": "Retention",
-    "retentionHint": "For example Last 3, Daily 7, Weekly 4 keeps the 3 newest backups + one a day for the last 7 days + one a week for the last 4 weeks, and deletes the rest. All 0 keeps everything.",
-    "fullEvery": "Incremental backups between full backups",
-    "fullEveryHint": "With 6, it repeats 'one full + six of only the changes'. Larger is faster and smaller, but a restore reads more pieces. 0 is always full.",
     "fullEveryShort_one": "Incremental, full after {{count}} incremental backup",
     "fullEveryShort_other": "Incremental, full after {{count}} incremental backups",
     "keepLabel": {
@@ -1672,14 +1615,7 @@
       "weekly": "Weekly",
       "monthly": "Monthly"
     },
-    "enabled": "Run on schedule",
     "replicate": "Remote copy",
-    "replicateLabel": "Copy to a remote cluster",
-    "noReplicate": "Do not copy",
-    "replicateHint": "Each backup this schedule makes is copied to this backup pool of the remote cluster. Failed copies are tried again at the next run.",
-    "replicateStoreHint": "Each backup this schedule makes is copied to this backup store of the remote cluster. Failed copies are tried again at the next run.",
-    "created": "Backup schedule {{name}} created.",
-    "saved": "Backup schedule {{name}} saved.",
     "deleted": "Backup schedule {{name}} deleted.",
     "deleteTitle": "Delete backup schedule {{name}}?",
     "deleteDescription": "The schedule stops running. The backups it made are kept.",
@@ -1694,17 +1630,6 @@
       "copySame": "Choose another store than the job's store."
     },
     "copiesTo": "copies to {{store}}",
-    "copyTo": "Copy to another store",
-    "copyStore": "Copy store",
-    "copyHint": "Each backup of this schedule is also copied there once it is ready, such as from a fast local store to S3.",
-    "noCopy": "Do not copy",
-    "copyKeepLabel": "{{unit}} (copies)",
-    "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
-    "section": {
-      "keep": "Retention and copies"
-    },
-    "atIn": "Time ({{zone}})",
-    "atUtc": "Saved on the server as {{days}} {{at}} UTC. Pick a quiet time.",
     "scheduleIn": "Schedule ({{zone}})",
     "switchNamed": "Turn on {{name}}",
     "switchedOn": "Turned on backup schedule {{name}}.",
@@ -1715,9 +1640,6 @@
     "dstNote": "The local time shifts with daylight saving time (the server stores UTC)."
   },
   "imports": {
-    "uploadTitle": "Upload an OVA",
-    "uploadDescription": "The file goes to the node you are connected to ({{node}}) and stays there until the import is done or deleted. The import runs on that node.",
-    "file": "OVA file",
     "uploaded": "Uploaded {{name}}. Review the proposed settings and run the import.",
     "review": "Review",
     "noResponse": "{{name}}: no response from the server. Check the import list for the result.",
@@ -1783,25 +1705,6 @@
       "datacenter": "Enter the datacenter.",
       "vm": "Choose a VM."
     },
-    "esxiTitle": "Import from ESXi",
-    "esxiDescription": "The node you are connected to ({{node}}) connects to VMware and runs the import. The password stays only in that node's memory, so if that node restarts, create the import again.",
-    "host": "Host",
-    "port": "Port",
-    "user": "User",
-    "password": "Password",
-    "datacenter": "Datacenter",
-    "datacenterHint": "ha-datacenter for an ESXi host; for vCenter, the datacenter name.",
-    "connect": "Connect",
-    "untrusted": "{{host}} presented a certificate that is not trusted yet. Check that this SHA-256 fingerprint matches the certificate of the ESXi host before you continue.",
-    "fingerprint": "Certificate fingerprint (SHA-256)",
-    "trust": "Trust and continue",
-    "vms": "Virtual machines",
-    "noVms": "No VMs were found in the top-level folders of the datastores.",
-    "datastore": "Datastore",
-    "locked": "The VM looks powered on (lock files found). Power it off before importing.",
-    "next": "Next",
-    "back": "Back",
-    "chosenVm": "Source",
     "esxiSource": "ESXi",
     "diskFileEsxi": "File on the datastore",
     "credentialsLost": "The ESXi password is no longer on this node (orbivisord restarted or the request was interrupted). Delete this import and create it again.",
@@ -1853,7 +1756,6 @@
       "ready": "Ready"
     },
     "createTitle": "Create an empty volume",
-    "createDescription": "Creates an empty disk in a storage pool. Attach it to a VM in the VM's settings.",
     "deleteTitle": "Delete volume {{name}}?",
     "deleteDescription": "The disk image and all data on it are deleted.",
     "resize": "Resize",
@@ -1959,16 +1861,11 @@
     "restartNote": "You started uploading this file before ({{sent}} / {{total}} received). You changed the name, pool or format, so what was received is discarded and the upload starts over."
   },
   "pools": {
-    "path": "Directory",
-    "nodes": "Nodes",
     "volumes": "Volumes",
     "empty": "No storage pools.",
     "allNodes": "All nodes",
     "createTitle": "Create a storage pool",
-    "createDescription": "Where volumes are kept: a directory on each node, an NFS export that the nodes mount, an LVM thin pool or ZFS dataset on each node, a Ceph RBD pool, or a volume group shared by the nodes.",
-    "pathHint": "An absolute path on the nodes.",
     "shared": "Shared storage",
-    "sharedHint": "Check when every node sees the same files at this path, such as an NFS share mounted outside Orbivisor.",
     "sharedState": "Shared",
     "localState": "Node-local",
     "sharedNamed": "Shared storage: {{name}}",
@@ -1983,8 +1880,6 @@
     "sharingErrors": {
       "pool_in_use": "A VM uses this pool's volumes away from the node that created them, or is migrating: {{message}}"
     },
-    "nodesHint": "Leave all unchecked to use it on every node.",
-    "created": "Created storage pool {{name}}.",
     "deleteTitle": "Delete storage pool {{name}}?",
     "deleteDescription": "Only the pool is removed. Files in its directory or export, images in its Ceph pool and logical volumes in its shared volume group are kept.",
     "deleted": "Deleted storage pool {{name}}.",
@@ -2007,12 +1902,6 @@
       "rbd": "Create the Ceph pool first and put ceph.conf and the keyring on each node. Volumes are raw RBD images that every node of the pool can use, and their snapshots hold disks only. Needs Linux nodes with QEMU's rbd driver (qemu-block-extra) and the rbd command (ceph-common).",
       "lvm-shared": "Create the shared volume group (vgcreate --shared) on a LUN every node sees first, and run lvmlockd with sanlock or dlm on each node. Volumes are logical volumes that every node of the pool can use — qcow2 with snapshots, or raw. Needs Linux nodes running as root."
     },
-    "server": "NFS server",
-    "serverHint": "Host name or IP address.",
-    "export": "Export path",
-    "exportHint": "The absolute path the server exports, such as /srv/vm.",
-    "options": "Mount options (optional)",
-    "optionsHint": "Comma-separated options passed to mount -o after nosuid,nodev,noexec,retry=0, such as vers=4.2,hard.",
     "state": {
       "ready": "Ready",
       "notReady": "Not ready",
@@ -2020,9 +1909,7 @@
       "offline": "Offline"
     },
     "errors": {
-      "path": "Enter an absolute path (starting with /).",
       "export": "Enter an absolute path (starting with /) without control characters.",
-      "nodesGone": "The chosen nodes are no longer in the cluster. Choose again.",
       "server": "Enter a host name or IP address without spaces, commas, slashes or brackets.",
       "options": "Separate the options with commas, without spaces. bind, rbind, remount, move, suid, dev, exec, helper, bg and x-* options are not allowed.",
       "lvmName": "Use 1 to 127 letters, digits, +, _, . or -, not starting with -, snapshot or pvmove. LVM also reserves . and .. and names containing parts like _tdata or _tmeta.",
@@ -2033,21 +1920,6 @@
       "portal": "Enter a host name or IP address with an optional :port (1–65535), without spaces, commas or slashes. Put IPv6 addresses in brackets, such as [fd00::5]:3260.",
       "target": "Use a target name starting with iqn., eui. or naa., at most 223 characters of lowercase letters, digits, ., : or -."
     },
-    "vg": "Volume group",
-    "thinpool": "Thin pool",
-    "dataset": "Dataset",
-    "cephPool": "Ceph pool",
-    "namespace": "Namespace (optional)",
-    "cephUser": "Ceph user (optional)",
-    "cephUserHint": "The Ceph client ID without the \"client.\" prefix. Uses admin if empty.",
-    "cephConf": "ceph.conf path (optional)",
-    "cephConfHint": "An absolute path on the nodes, /etc/ceph/ceph.conf if empty.",
-    "iscsi": "Log in to an iSCSI target",
-    "iscsiHint": "Each node logs in to the target before using the volume group. Leave unchecked when the nodes already see the LUN, such as over Fibre Channel.",
-    "portal": "iSCSI portal",
-    "portalHint": "Host name or IP address with an optional port, such as san.lan:3260 or [fd00::5]:3260.",
-    "target": "iSCSI target",
-    "targetHint": "The target name, such as iqn.2003-01.org.example:storage.",
     "backups": "Backups",
     "backupsNamed": "Store backups: {{name}}",
     "backupsState": "Stored",
@@ -2124,8 +1996,7 @@
       "noBackupKind": "Only directory and NFS pools hold backups.",
       "backupsKeep": "It can't be turned off while backups remain."
     },
-    "notFound": "Storage pool {{name}} was not found.",
-    "connection": "Connection details"
+    "notFound": "Storage pool {{name}} was not found."
   },
   "networks": {
     "kind": "Type",
@@ -2156,7 +2027,6 @@
     "noNode": "No node has this bridge",
     "noVlanFiltering": "VLAN filtering is off on {{nodes}}",
     "createTitle": "Create a network",
-    "createDescription": "Creates a network for VM network cards. If this is your first, 'bridge' is the simplest.",
     "created": "Created network {{name}}.",
     "deleteTitle": "Delete network {{name}}?",
     "deleteDescription": "Bridges you created on the nodes are left alone. For a VXLAN network, Orbivisor removes its bridge and tunnel device from the nodes.",
@@ -2200,7 +2070,6 @@
     "empty": "No security groups (firewall rule bundles).",
     "inUse": "Remove it from the VM interfaces first.",
     "createTitle": "Create a security group",
-    "createDescription": "Creates an empty group. You write its rules on the next screen.",
     "created": "Created security group {{name}}.",
     "deleteTitle": "Delete security group {{name}}?",
     "deleteDescription": "No VM interface uses it, so no traffic changes.",
@@ -2551,7 +2420,6 @@
     "empty": "No users.",
     "roleHint": "Administrator: changes everything, including users and settings. Operator: changes VMs and volumes. Viewer: only looks. Operators and viewers cannot see user accounts.",
     "createTitle": "Create a user",
-    "created": "Created user {{name}}.",
     "changeRole": "Change role",
     "roleTitle": "Change the role of {{name}}",
     "roleChanged": "{{name}} is now {{role}}.",
@@ -2582,40 +2450,14 @@
     "adminOnly": "Only administrators can manage realms.",
     "empty": "No realms. Only local users can sign in.",
     "display": "Display name",
-    "displayHint": "Shown on the sign-in page. Leave empty to show the name.",
     "kind": "Kind",
     "kinds": {
       "ldap": "LDAP",
       "oidc": "OIDC"
     },
     "url": "URL",
-    "urlHint": "The directory server address. ldap:// encrypts after connecting (StartTLS); ldaps:// encrypts from the start (for example ldaps://dc1.example.com).",
-    "baseDn": "Base DN",
-    "bindDn": "Bind DN",
-    "bindDnHint": "The service account used to look users up (for example cn=orbivisor,ou=svc,dc=example,dc=com). Leave empty to look up anonymously.",
-    "bindPassword": "Bind password",
-    "bindPasswordSaved": "A password is saved. Leave this empty to keep it.",
-    "clearBindPassword": "Clear the saved password",
-    "userFilter": "User filter",
-    "userFilterHint": "How to find a user by sign-in name. {username} becomes the name typed (for example (sAMAccountName={username})).",
-    "groupAttr": "Group attribute",
-    "caPem": "CA certificate (PEM)",
-    "caPemHint": "Only for a directory server signed by a private CA: paste that CA. Leave empty to use the CAs the system trusts.",
-    "timeout": "Timeout (seconds)",
-    "groups": "Group to role mapping",
-    "groupsHint": "The role for each directory group. Group DNs ignore letter case; a member of several groups gets the highest role.",
-    "groupN": "Group {{n}}",
-    "groupRoleN": "Role of group {{n}}",
-    "removeGroupN": "Remove group {{n}}",
-    "addGroup": "Add group",
-    "defaultRole": "Default role",
-    "noDefaultRole": "None (refuse sign-in)",
     "createTitle": "Create an LDAP realm",
-    "editTitle": "Edit realm {{name}}",
-    "formDescription": "The role is set again from the mapping each time a user signs in.",
     "editNamed": "Edit {{name}}",
-    "created": "Created realm {{name}}.",
-    "saved": "Saved realm {{name}}.",
     "deleted": "Deleted realm {{name}}.",
     "deleteTitle": "Delete realm {{name}}?",
     "deleteDescription": "Users of this realm can no longer sign in, and their sessions and API tokens stop working. The users stay; creating a realm with the same name lets them in again.",
@@ -2658,24 +2500,6 @@
       "scopes": "Include openid.",
       "clientSecretAgain": "Enter the client secret again: the issuer, client ID or CA certificate changed."
     },
-    "createOidcTitle": "Create an OIDC realm",
-    "issuer": "Issuer",
-    "issuerHint": "The IdP address. Enter the issuer from the IdP's settings exactly, including any trailing / (for example https://sso.example.com/realms/corp).",
-    "clientId": "Client ID",
-    "clientSecret": "Client secret",
-    "clientSecretHint": "Leave empty for a public client (PKCE only).",
-    "clientSecretSaved": "A secret is saved. Leave this empty to keep it.",
-    "clearClientSecret": "Clear the saved secret (public client)",
-    "scopes": "Scopes",
-    "scopesHint": "What to ask the IdP for at sign-in. Separate with spaces; openid is required (for example openid profile email).",
-    "usernameClaim": "Username claim",
-    "groupsClaim": "Groups claim",
-    "groupsClaimHint": "The token field with the user's groups (usually groups). Roles per group are matched against these values.",
-    "redirectUri": "Redirect URI",
-    "redirectUriHint": "Register this address with the identity provider. Each node address you sign in through needs its own. Behind a reverse proxy, register the address the proxy passes as the Host.",
-    "copyRedirectUri": "Copy the redirect URI",
-    "oidcCaPemHint": "Only for an IdP signed by a private CA: paste that CA. Leave empty to use the CAs the system trusts.",
-    "oidcGroupsHint": "The role for each group name. Letter case is ignored; a member of several groups gets the highest role.",
     "oidcTestDescription": "Checks the identity provider's discovery document and signing keys. No one signs in."
   },
   "tokens": {
@@ -2689,7 +2513,6 @@
     "created": "Created",
     "empty": "No API tokens.",
     "createTitle": "Create an API token",
-    "createDescription": "The token makes requests for me, with my role. It is shown only once, so copy it right away.",
     "secretTitle": "Token {{name}} was created",
     "secretDescription": "Copy the token now. It cannot be shown again.",
     "secret": "Token",
@@ -2759,7 +2582,6 @@
     "fingerprint": "CA fingerprint",
     "confirmFingerprint": "This matches the CA fingerprint under Settings › Certificates of the remote cluster.",
     "token": "API token",
-    "tokenHint": "Create it on the API tokens page of the remote cluster and paste it here. This cluster can do there only what that token's user may do.",
     "tokenSaved": "A token is saved. Leave this empty to keep it.",
     "cluster": "Cluster",
     "version": "Version",
@@ -2772,7 +2594,6 @@
     "memoryValue": "{{gib}} GiB",
     "reachable": "Reachable",
     "unreachable": "Unreachable",
-    "created": "Added remote cluster {{name}}.",
     "saved": "Saved remote cluster {{name}}.",
     "deleted": "Deleted remote cluster {{name}}.",
     "refreshFailed": "Could not refresh {{name}}: {{error}}",
@@ -2784,7 +2605,6 @@
       "probe": "Could not get the CA: {{error}}",
       "probeFirst": "Get the CA of this URL first.",
       "confirm": "Check the fingerprint against the remote cluster and confirm it.",
-      "token": "Enter an API token of the remote cluster.",
       "tokenAgain": "Enter the API token again: the URL or CA changed."
     },
     "manageHint": "Add, change or remove the remote clusters this cluster can see. Their status and VMs are in the Remote replication tab.",
@@ -3269,16 +3089,6 @@
     "deleteDescription": "VMs must not use the group. Placed VMs stay where they are.",
     "deleted": "HA group {{name}} deleted.",
     "createTitle": "Create HA group",
-    "editTitle": "Edit {{name}}",
-    "dialogDescription": "HA VMs choose a group in their HA settings. VMs that are already placed are not moved.",
-    "saved": "HA group {{name}} saved.",
-    "created": "HA group {{name}} created.",
-    "priorityOf": "Priority of {{node}}",
-    "nodesHint": "Pick the nodes that may take the VMs and give each an order number (0–1000, larger goes first). For example node1=2, node2=1 makes node1 first and node2 second.",
-    "restrictedLabel": "Only on the group's nodes",
-    "restrictedHint": "VMs never move outside the chosen nodes. If they are all down, the VM waits stopped and shows why.",
-    "nofailbackLabel": "No failback",
-    "nofailbackHint": "When the first-choice node returns, VMs stay where they are instead of moving back (avoids the short extra move).",
     "errors": {
       "exists": "An HA group with this name already exists.",
       "nodes": "Choose at least one node.",
@@ -3291,21 +3101,12 @@
     "empty": "No HA checks.",
     "role": "What it checks",
     "target": "Target",
-    "targetKind": "Check",
     "onFail": "On failure",
     "grace": "Wait time",
     "graceLabel": "Wait time (seconds)",
-    "graceHint": "The check must keep failing this long before anything happens. Default 10 (10–600). Longer ignores short blips but recovers later.",
     "seconds": "{{n}} s",
     "overrides": "Node overrides",
-    "overridesHint": "A different target on some nodes, such as another interface name. Other nodes use the target above.",
-    "overrideNode": "Node of override {{n}}",
-    "chooseNode": "Choose a node",
-    "addOverride": "Add node override",
-    "removeOverride": "Remove the override for {{node}}",
-    "ofNode": "{{field}} on {{node}}",
     "roleDefault": "(default)",
-    "defaultAction": "Default: {{action}}",
     "enabled": "On",
     "disabled": "Off",
     "enabledLabel": "Check on all nodes",
@@ -3321,22 +3122,6 @@
       "vm": "VM network",
       "node": "Whole node"
     },
-    "roleHint": {
-      "management": "The network used to manage the node. VMs can keep running without it, so by default it only warns.",
-      "storage": "Whether the node reaches the shared storage holding VM disks. If not, VMs using those disks are started again on another node.",
-      "vm": "A network VMs use. If it fails, VMs on it are moved to another node while running (live migration).",
-      "node": "When one node is at risk (several conditions). All HA VMs on that node are affected."
-    },
-    "kinds": {
-      "link": "Link",
-      "ping": "Ping",
-      "pool": "Pool"
-    },
-    "kindHint": {
-      "link": "Passes while the interface has a link. For a bond, losing some ports only shows as degraded; losing all fails.",
-      "ping": "Pings each address once (2 seconds); passes when at least Need addresses answer. Via picks the interface (Linux only).",
-      "pool": "Reads a small file on the pool (NFS, shared directory), checks the iSCSI sessions and multipath paths (shared LVM) or asks the Ceph OSDs (RBD)."
-    },
     "actions": {
       "warn": "Warn",
       "migrate": "Live migrate",
@@ -3347,8 +3132,6 @@
     "deleteDescription": "Nodes stop running the check. VMs already moved stay where they are.",
     "deleted": "HA check {{name}} deleted.",
     "createTitle": "Create HA check",
-    "editTitle": "Edit {{name}}",
-    "dialogDescription": "All nodes in the cluster must run a version that knows HA checks.",
     "saved": "HA check {{name}} saved.",
     "created": "HA check {{name}} created.",
     "errors": {
@@ -3391,10 +3174,6 @@
     "deleteDescription": "VMs stay where they are.",
     "deleted": "Placement rule {{name}} deleted.",
     "createTitle": "Create placement rule",
-    "editTitle": "Edit {{name}}",
-    "dialogDescription": "Conflicting 'hard' rules are refused. Nodes can also be picked by node label (such as zone=rack-a).",
-    "saved": "Placement rule {{name}} saved.",
-    "created": "Placement rule {{name}} created.",
     "kinds": {
       "affinity": "Same node (hard)",
       "anti-affinity": "Different nodes (hard)",
@@ -3404,39 +3183,6 @@
       "node-anti-affinity": "Never on these nodes (hard)",
       "soft-node-affinity": "On these nodes if possible",
       "soft-node-anti-affinity": "Away from these nodes if possible"
-    },
-    "kindHint": {
-      "affinity": "The VMs always run on one node and move together; one of them alone cannot be migrated.",
-      "anti-affinity": "No two of the VMs run on the same node.",
-      "soft-affinity": "Prefers one node for the VMs; each VM elsewhere adds the weight.",
-      "soft-anti-affinity": "Prefers different nodes; each other VM on the same node adds the weight.",
-      "node-affinity": "The VMs run only on the chosen nodes.",
-      "node-anti-affinity": "The VMs never run on the chosen nodes.",
-      "soft-node-affinity": "Prefers the chosen nodes; another node adds the weight.",
-      "soft-node-anti-affinity": "Avoids the chosen nodes; a chosen node adds the weight."
-    },
-    "vmBy": "Choose VMs",
-    "byNames": "By name",
-    "byLabel": "By label",
-    "vmNames": "VM names",
-    "vmNamesHint": "Separate names with commas. VMs you create later may be named here.",
-    "vmTag": "VM label",
-    "vmTagHint": "KEY=VALUE (such as app=web). Applies to every VM with this label.",
-    "nodeBy": "Choose nodes",
-    "nodeTag": "Node label",
-    "nodeTagHint": "KEY=VALUE (such as disk=ssd). Node labels are set on the Nodes page.",
-    "weightHint": "1 to 100, 50 if empty. When 'if possible' rules clash, the larger number wins.",
-    "haMayViolate": "HA recovery may break this rule",
-    "haMayViolateHint": "If HA can recover a VM only by breaking the rule, it starts the VM anyway and shows the broken rule. Otherwise the VM stays off.",
-    "enabled": "On (an off rule is ignored)",
-    "errors": {
-      "exists": "A placement rule with this name already exists.",
-      "tag": "Use KEY=VALUE, such as zone=rack-a.",
-      "twoVms": "Name at least two VMs.",
-      "oneVm": "Name at least one VM.",
-      "vmNames": "Use valid VM names, each once.",
-      "nodes": "Choose at least one node.",
-      "weight": "From 1 to 100."
     }
   },
   "placement": {
@@ -3564,84 +3310,38 @@
     "pools": "Pools",
     "mon": {
       "add": "Add monitor",
-      "addTitle": "Add a Ceph monitor",
-      "addDescription": "The node installs the Ceph packages and joins the monitor quorum. Three monitors on different nodes keep Ceph running when one node is down.",
       "limit": "The Ceph cluster already has {{n}} monitors, the most it can have here.",
       "even": "An odd number of monitors (3 or 5) keeps quorum best."
     },
     "mgr": {
-      "add": "Add manager",
-      "addTitle": "Add a Ceph manager",
-      "addDescription": "The node installs the Ceph packages and runs a standby manager that takes over when the active one stops."
+      "add": "Add manager"
     },
     "osd": {
-      "add": "Add Ceph disk (OSD)",
-      "addTitle": "Add a Ceph disk (OSD)",
-      "addDescription": "The chosen disk becomes Ceph storage (an OSD) as a whole. The node installs the Ceph packages, and what is on the disk is erased.",
-      "wipeAndAdd": "Erase and add OSD",
-      "typeDevice": "Type {{device}} to erase all data on it",
-      "wipeWarning": "The disk is not empty: {{reasons}}. Everything on it is erased."
+      "add": "Add Ceph disk (OSD)"
     },
     "pool": {
       "create": "Create pool",
-      "createTitle": "Create a Ceph pool",
-      "createDescription": "Creates an RBD pool in Ceph and registers it as a shared storage pool that every node uses through the managed client configuration.",
       "cephPool": "Ceph pool",
-      "cephPoolHint": "Leave empty to use the storage pool name.",
       "storagePool": "Storage pool",
       "size": "Copies (size)",
-      "sizeHint": "{{hosts}} nodes have Ceph disks up. Each copy is kept on a different node.",
       "sizeOne": "Size 1 keeps a single copy: data is lost when that disk fails.",
       "sizeTwo": "Size 2 can lose data when one copy is down; 3 is recommended.",
-      "singleConfirm": "I understand that there is no redundancy",
       "stored": "Stored",
       "available": "Available"
     },
     "clients": {
-      "title": "Install Ceph client packages",
-      "description": "Nodes without Ceph daemons need ceph-common and QEMU's rbd driver (qemu-block-extra) to use the Ceph pools. Their client configuration is already written.",
-      "install": "Install client packages",
-      "none": "Every online node already runs Ceph daemons or is a witness."
+      "install": "Install client packages"
     },
     "disk": {
       "available": "Available",
       "wipe": "Must be erased",
       "blocked": "In use",
       "none": "The node reported no disks.",
-      "choose": "Choose",
       "device": "Device",
       "size": "Size",
       "type": "Type",
       "model": "Model",
       "table": "Disks"
-    },
-    "wizard": {
-      "title": "Set up Ceph",
-      "steps": {
-        "network": "Node and network",
-        "progress": "Create",
-        "mons": "Monitors",
-        "osds": "Ceph disks (OSDs)",
-        "pool": "Pool",
-        "clients": "Client packages"
-      },
-      "networkHint": "The first monitor and manager run on this node. Nodes need the same Ceph release, synchronised clocks (NTP) and open ports 3300, 6789 and 6800-7300/tcp.",
-      "initNode": "First node",
-      "publicHint": "The network of monitors and clients (CIDR). Filled in from the node's address; leave empty to let the server choose it the same way.",
-      "clusterHint": "Optional separate network (CIDR) for Ceph disks to copy data to each other. Empty uses the network above.",
-      "create": "Set up Ceph",
-      "stages": "Setup steps",
-      "failed": "Setting up Ceph failed: {{error}}",
-      "next": "Next",
-      "finish": "Finish",
-      "busy": "A Ceph task is running.",
-      "haveMons": "Monitors now: {{n}} ({{names}})",
-      "haveOsds": "Nodes with OSDs: {{names}}",
-      "haveHosts": "Hosts with OSDs up: {{n}}",
-      "monsHint": "Add a monitor on two more nodes, one each. With three monitors (a majority of 2), Ceph keeps running when one node is down. You can skip this.",
-      "osdsHint": "Add each node's empty disks as whole Ceph disks (OSDs). Disks with data must be erased; disks in use cannot be chosen.",
-      "poolHint": "Create a Ceph pool and register it as a storage pool. Add OSDs first.",
-      "clientsHint": "Optionally install the Ceph client packages on nodes without Ceph daemons so that their VMs can use the pools."
     },
     "empty": {
       "title": "No Ceph cluster",
@@ -3651,13 +3351,7 @@
   },
   "downloads": {
     "open": "Download from URL",
-    "title": "Download a disk image",
-    "isoTitle": "Download an ISO image",
-    "description": "A node that can use the pool downloads the file, so it must reach the URL (set HTTPS_PROXY on the nodes for a proxy). Give the SHA-256 checksum to check the file.",
-    "submit": "Download",
     "url": "URL",
-    "sha256": "SHA-256 (optional)",
-    "sha256Hint": "64 hex digits from the publisher's checksum file.",
     "errors": {
       "url": "Enter an http or https URL.",
       "sha256": "Use 64 hex digits."
@@ -3688,40 +3382,7 @@
     "convertTitle": "Convert {{name}} to a template?",
     "convertDescription": "A template cannot be started and its disks cannot be changed. Deploy VMs from it; convert it back while it has no linked clones.",
     "converted": "Converted {{name}} to a template.",
-    "deployTitle": "Deploy from {{name}}",
-    "deployDescription": "Empty fields keep the template's values. The deploy task runs on the template's node.",
     "deployOp": "Deploy {{name}} from {{template}}",
-    "deployStopped": "Stopped: could not deploy {{name}} ({{rest}} more not deployed): {{error}}",
-    "name": "New VM name",
-    "nameHint": "For several VMs {n} becomes a number (e.g. web-{n}).",
-    "preview": "VMs: {{names}}",
-    "count": "Count",
-    "first": "First number",
-    "mode": "Disk copies",
-    "modes": {
-      "auto": "Linked where possible",
-      "linked": "All linked",
-      "full": "Full copies"
-    },
-    "modeHint": {
-      "auto": "Disks that cannot be linked are copied in full, with a warning.",
-      "linked": "Refused if any disk cannot be a linked clone.",
-      "full": "Makes disks independent of the base (takes longer)."
-    },
-    "node": "Node to run on",
-    "nodeHint": "The node must reach the disks (a shared pool or its own local pool).",
-    "anyNode": "Not set (scheduler)",
-    "memoryMib": "Memory (MiB)",
-    "diskLine": "disk{{n}}: {{volume}} ({{size}})",
-    "diskLinked": "Linked clone",
-    "diskFull": "Full copy",
-    "diskNotLinkable": "Cannot be linked — full copy (other pool, or the pool cannot hold linked clones)",
-    "diskSize": "disk{{n}} new size (GiB, grow only)",
-    "nics": "NIC networks",
-    "nicNetwork": "nic{{n}} network",
-    "keepNetwork": "Keep ({{network}})",
-    "ciNote": "With first-boot setup on, only the fields you fill in override the template. When deploying several, leave the host name empty (each VM's name is used).",
-    "start": "Start after deploying",
     "reason": {
       "notStopped": "Only a stopped VM can become a template.",
       "snapshots": "Delete its snapshots first.",
@@ -3735,14 +3396,8 @@
     "errors": {
       "count": "Enter a number from 1 to 100.",
       "first": "Enter a whole number of 0 or more.",
-      "pattern": "Put {n} in the name to deploy several VMs.",
-      "notLinkable": "Some disks cannot be linked clones.",
-      "vcpus": "Enter a number from 1 to 256.",
-      "memory": "Enter a whole number of at least 64 MiB.",
-      "hostname": "Several VMs cannot share one host name. Leave it empty to use the VM names.",
-      "staticIp": "Several VMs cannot share one static address."
+      "pattern": "Put {n} in the name to deploy several VMs."
     },
-    "nicIps": "Interface {{n}} IP addresses",
     "emptyTitle": "No templates yet",
     "fromImage": "Get one from the image library",
     "fromVm": "Turn a VM into a template"
@@ -3769,33 +3424,9 @@
     "queued": "Waiting to download",
     "removeTitle": "Remove catalog entry {{name}} ({{arch}})?",
     "removeDescription": "Removes it from the list only. Downloaded volumes and templates are kept.",
-    "downloadTitle": "Download {{name}}",
-    "downloadDescription": "A node that can use the pool downloads the image and its checksum file, so it must reach the publisher.",
-    "downloadTemplateOp": "Download volume {{name}} and create template {{template}}",
-    "imageSize": "Image disk size: {{size}}",
-    "volumeName": "Volume name",
-    "makeTemplate": "Create a template after downloading",
-    "templateName": "Template name",
-    "diskSize": "Disk size (GiB)",
-    "addTitle": "Add a catalog entry",
-    "addDescription": "An image entry for this cluster only. Use the same id for each architecture; built-in ids cannot be used.",
-    "id": "id",
-    "idHint": "Lowercase letters, digits, . and -, up to 57; start and end with a letter or digit (e.g. myos-1.0).",
-    "title": "Title",
-    "os": "Distribution",
-    "version": "Version",
-    "sumsUrl": "Checksum file URL",
-    "digest": "Hash (hex)",
-    "defaultUser": "Default user (optional)",
-    "minSize": "Disk size (GiB, optional)",
     "errors": {
-      "network": "Choose a network.",
-      "size": "Smaller than the image's disk size.",
-      "id": "Start with a lowercase letter or digit and use only lowercase letters, digits, ., _ and - (up to 63).",
-      "required": "Enter a value.",
       "sha256": "Use 64 hex digits.",
-      "sha512": "Use 128 hex digits.",
-      "aarch64Bios": "aarch64 images need UEFI."
+      "sha512": "Use 128 hex digits."
     },
     "download": "Download"
   },
@@ -4026,7 +3657,6 @@
     },
     "rules": {
       "create": "Create rule",
-      "condition": "Condition",
       "severity": "Severity",
       "targets": "Notification targets",
       "empty": "No alert rules.",
@@ -4036,77 +3666,34 @@
       "deleteTitle": "Delete alert rule {{name}}?",
       "deleteDescription": "Its active alerts disappear without a notification.",
       "deleted": "Alert rule {{name}} deleted.",
-      "saved": "Alert rule {{name}} saved.",
-      "created": "Alert rule {{name}} created.",
-      "editTitle": "Edit alert rule {{name}}",
-      "createTitle": "Create alert rule",
       "metric": "Metric",
       "op": "Comparison",
       "gt": "above",
       "lt": "below",
-      "value": "Threshold",
-      "unitHint": "Units: CPU and other % values in percent, memory in MiB, disk and network in bytes per second.",
       "percent": "Used above (%)",
       "ops": "Task kinds",
-      "opsHint": "Notify only when tasks of these kinds fail (for example vm-start, vm-migrate). Leave empty for every task.",
       "role": "Ports to watch",
       "roles": {
         "uplink": "Uplink and node-to-node ports only",
         "any": "All LAN ports"
       },
       "ports": "Port names",
-      "portsHint": "Port names to watch. * and ? work (for example eno*). Leave empty for every port.",
-      "forSecs": "For (seconds)",
-      "forSecsHint": "The condition must last this long before notifying. 60–300 s filters out short spikes (0–86400).",
       "noTargets": "There are no notification targets. Create one first.",
-      "repeatSecs": "Repeat every (seconds)",
-      "repeatSecsHint": "While the alert stays, notify again at this interval. 0 notifies once; otherwise 60–604800 s.",
-      "sendResolved": "Notify when resolved",
-      "nodes": "Only nodes",
-      "vms": "Only VMs",
       "plans": "Only recovery plans",
-      "namesHint": "Watch only these names (separated by commas). Leave empty for all.",
-      "enabled": "Rule is on",
       "errors": {
-        "name": "Use 1-63 lowercase letters, digits and '-', not starting or ending with '-'.",
-        "taken": "That name is already in use.",
-        "value": "Enter a number.",
-        "percent": "Enter a percentage from 0 to 100.",
-        "ports": "Use 1-64 characters without spaces, '/' or ':' (* and ? are allowed).",
-        "forSecs": "Enter whole seconds from 0 to 86400.",
-        "repeatSecs": "Enter 0, or whole seconds from 60 to 604800.",
-        "targets": "Choose 1 to 16 notification targets.",
-        "plans": "Recovery plan names: 1–63 lowercase letters, digits and '-', separated by commas.",
-        "runwayDays": "Enter whole days from 1 to 365."
+        "targets": "Choose 1 to 16 notification targets."
       },
-      "suggestedSeverity": "Recommended: {{severity}}",
       "screenOnly": "On screen only",
-      "screenOnlyHint": "Leave all unchecked to only show the alert on the Alerts page without sending it.",
       "default": "Default",
       "attach": "Attach targets to default rules",
       "attachDescription": "The {{count}} default safety rules start without notification targets and only show on screen. The chosen targets are added to all of them (targets already there stay).",
       "attachSubmit": "Attach",
       "attached": "Attached the targets to {{count}} default rules.",
       "attachTargets": "Choose at least one notification target.",
-      "addCondition": "Add condition",
-      "addConditionHint": "Combine several conditions with and/or.",
-      "builderOld": "To combine conditions, upgrade every node first (older version: {{nodes}}).",
-      "builderEvent": "This condition is an event the leader sends once, so it can't be combined with others.",
-      "builderCapacity": "Capacity conditions are checked by the leader on their own schedule, so they can't be combined with others.",
       "evaluator": {
         "node": "Node evaluates",
         "leader": "Leader evaluates"
       },
-      "haLevel": "Fire on",
-      "haLevelHint": "HA recovery is rehearsed for every single node failure. By default the alert fires only when some HA VM could not start.",
-      "haLevels": {
-        "insufficient": "HA VMs that could not start",
-        "degraded": "Also memory overcommit and broken placement rules"
-      },
-      "runwayDays": "Full within (days)",
-      "runwayDaysHint": "Fires when the capacity forecast (early end of the 80 % range) is within this many days, or the resource is already full. Forecasts with too little or unsteady data do not fire (1–365).",
-      "runwayResources": "Resources",
-      "runwayResourcesHint": "Leave all unchecked to watch actual use only (CPU, memory, pool used). Allocation (vCPU, memory, disk) can go past capacity without failing.",
       "resources": {
         "cpu": "CPU",
         "memory": "Memory",
@@ -4117,16 +3704,6 @@
       },
       "edit": "Edit",
       "search": "Find by name, condition or target",
-      "ocResource": "Resource",
-      "ocResourceHint": "Fires when the VMs set to run on a node take more vCPUs or memory than it may allocate (physical × overcommit ratio) — after lowering the ratio or an HA failover. Running VMs stay; only new starts are blocked.",
-      "ocResources": {
-        "any": "vCPU or memory",
-        "cpu": "vCPU only",
-        "memory": "Memory only"
-      },
-      "notify": "Notify",
-      "ruleSection": "Rule",
-      "durationScope": "Duration and scope",
       "rule": "Rule",
       "switchNamed": "Turn on {{name}}",
       "switchedOn": "Turned on the rule \"{{name}}\".",
@@ -4149,7 +3726,6 @@
       "adminOnly": "Only administrators can manage notification targets.",
       "testSent": "Test notification sent to {{name}}.",
       "testFailed": "Test notification to {{name}} failed: {{error}}",
-      "kind": "Kind",
       "destination": "Destination",
       "kinds": {
         "smtp": "Email (SMTP)",
@@ -4170,57 +3746,7 @@
       "deleteTitle": "Delete notification target {{name}}?",
       "deleteDescription": "Rules that still use it must be changed first.",
       "deleted": "Notification target {{name}} deleted.",
-      "saved": "Notification target {{name}} saved.",
-      "created": "Notification target {{name}} created.",
-      "editTitle": "Edit notification target {{name}}",
       "createTitle": "Create notification target",
-      "formDescription": "Secrets you leave empty keep their saved values.",
-      "host": "SMTP server",
-      "port": "Port",
-      "tls": "Security",
-      "tlsModes": {
-        "starttls": "STARTTLS",
-        "tls": "TLS",
-        "none": "None"
-      },
-      "user": "User",
-      "userHint": "The SMTP sign-in user. Leave empty to send without signing in.",
-      "password": "Password",
-      "secretSaved": "A value is saved. Leave empty to keep it.",
-      "clearPassword": "Remove the saved password",
-      "from": "From",
-      "to": "To",
-      "toHint": "Who gets the notification. Up to 20 addresses, separated by commas.",
-      "url": "URL",
-      "urlSaved": "The path and query are hidden. Leave the URL as it is to keep it.",
-      "urlHint": "The http:// or https:// address that receives the notification by POST. For Slack or Teams, the webhook URL made in that app.",
-      "format": "Format",
-      "token": "Token",
-      "clearToken": "Remove the saved token",
-      "headers": "Extra headers",
-      "headerName": "Header {{n}} name",
-      "headerValue": "Header {{n}} value",
-      "headerKept": "saved value kept",
-      "removeHeader": "Remove header {{n}}",
-      "addHeader": "Add header",
-      "caPem": "CA certificate (PEM)",
-      "caPemHint": "Only for a server with a private certificate: paste its CA. Leave empty to use the CAs the system trusts.",
-      "enabled": "Send notifications",
-      "errors": {
-        "name": "Use 1-63 lowercase letters, digits and '-', not starting or ending with '-'.",
-        "taken": "That name is already in use.",
-        "host": "Enter the SMTP server.",
-        "port": "Enter a port from 1 to 65535.",
-        "from": "Enter the sender address.",
-        "to": "Enter 1 to 20 recipient addresses.",
-        "passwordWithoutUser": "A password needs a user.",
-        "passwordAgain": "The server, port, user or TLS changed. Enter the password again or remove it.",
-        "url": "Enter an http:// or https:// URL.",
-        "tokenUnused": "Only ntfy and Gotify use a token.",
-        "tokenAgain": "The URL or CA changed. Enter the token again or remove it.",
-        "header": "Enter a name and value for each new header.",
-        "headersAgain": "The URL or CA changed. Enter the header values again or remove them."
-      },
       "empty": "No notification targets.",
       "testing": "Sending…"
     },
@@ -4315,7 +3841,8 @@
       "general": "General",
       "navigation": "Go to",
       "list": "Lists",
-      "map": "Infrastructure map"
+      "map": "Infrastructure map",
+      "composer": "Create forms"
     },
     "palette": "Command palette",
     "help": "Show this help",
@@ -4350,7 +3877,12 @@
       "rail": "From a port down to its network rail (← → between rails)",
       "railUp": "From a rail back up to its port"
     },
-    "assistant": "AI assistant"
+    "assistant": "AI assistant",
+    "composer": {
+      "create": "Create (also in a field)",
+      "undo": "Undo the last change",
+      "find": "Search a picker list"
+    }
   },
   "table": {
     "search": "Search",
@@ -4478,8 +4010,6 @@
     "folder": "Folder",
     "root": "Top level",
     "createTitle": "Create a folder",
-    "createIn": "In {{path}}",
-    "created": "Created folder {{path}}.",
     "badName": "Use 1–64 characters without “/” and without spaces at the ends.",
     "rename": "Rename",
     "renameTitle": "Rename {{name}}",
@@ -4578,12 +4108,8 @@
     "builtin": "built-in",
     "empty": "No roles.",
     "createTitle": "Create a role",
-    "editTitle": "Edit role {{name}}",
     "editNamed": "Edit {{name}}",
-    "badName": "Use a resource name that is not admin, operator, viewer or none.",
-    "noPrivileges": "Choose at least one privilege.",
     "kept": "Kept: {{privileges}} — not known to this version of the web interface.",
-    "saved": "Saved role {{name}}.",
     "deleteTitle": "Delete role {{name}}?",
     "deleteDescription": "A role that permissions use cannot be deleted.",
     "deleted": "Deleted role {{name}}.",
@@ -5061,39 +4587,6 @@
     "notReadyHint": "SDN networks need SDN (OVN) set up first, under Infrastructure › Networking › SDN status.",
     "statusUnknown": "Cannot read the SDN state ({{error}}); the server checks it when you create the network.",
     "mtuHint": "Empty means 1442 (1500 minus 58 bytes of tunnel header); usually leave it. Raise it if the physical network takes large (jumbo) frames.",
-    "wizard": {
-      "title": "Set up SDN (OVN)",
-      "steps": {
-        "centrals": "Central nodes",
-        "progress": "Installation",
-        "chassis": "Node connectors"
-      },
-      "centralsHint": "Choose 1, 3 or 5 central nodes that store and hand out the SDN settings (with 3, one can fail and SDN keeps working). The first is set up first and the others join one at a time. Packages are installed with apt.",
-      "centralNodes": "Central nodes",
-      "voter": "voting member",
-      "initNode": "set up first",
-      "address": "Central address of the first node (optional)",
-      "addressHint": "Optional. The address other nodes use to reach this central node. Defaults to the node's address; it must be the node's address or one of its cluster link addresses.",
-      "start": "Install",
-      "stages": "Setup steps",
-      "moreCentrals": "More central nodes",
-      "addCentral": "{{node}}: {{state}}",
-      "addState": {
-        "done": "central",
-        "waiting": "waiting",
-        "later": "after the first node",
-        "pending": "queued",
-        "running": "joining",
-        "succeeded": "central",
-        "failed": "failed"
-      },
-      "failed": "The setup failed: {{error}}",
-      "addFailed": "Adding {{node}} failed: {{error}}",
-      "next": "Next",
-      "chassisHint": "Every node that runs VMs on SDN networks needs the connector program (chassis). Central nodes already have it. Nodes that join later do not get it by themselves.",
-      "finish": "Finish",
-      "installed": "The first central is installed."
-    },
     "retry": "Retry",
     "retryOn": "Retry the setup on {{node}}",
     "phase": "State",
@@ -5291,7 +4784,6 @@
     },
     "create": "Create a router",
     "createTitle": "Create a router",
-    "createDescription": "Pick the SDN networks to join and, optionally, an external network to reach the outside.",
     "created": "Created router {{name}}.",
     "saved": "Saved router {{name}}.",
     "deleted": "Deleted router {{name}}.",
@@ -5362,7 +4854,6 @@
     },
     "create": "Create a floating IP",
     "createTitle": "Create a floating IP",
-    "createDescription": "Takes a free address from the external network's floating IP ranges.",
     "created": "Created floating IP {{address}}.",
     "deleted": "Deleted floating IP {{name}}.",
     "deleteTitle": "Delete floating IP {{name}}?",
@@ -5449,7 +4940,6 @@
     "create": "Create a load balancer",
     "createTitle": "Create a load balancer",
     "editTitle": "Edit load balancer {{name}}",
-    "createDescription": "The VIP and the health check addresses come from the network's allocation ranges.",
     "created": "Created load balancer {{name}} with VIP {{vip}}.",
     "saved": "Saved load balancer {{name}}.",
     "deleted": "Deleted load balancer {{name}}.",
@@ -5515,12 +5005,10 @@
     "fall": "Down after",
     "members": "Members",
     "addNicMember": "VM interface",
-    "pickNic": "Pick an interface",
     "noUsableNic": "No VM interface on this router's networks can be a member.",
     "nicLabel": "{{vm}} #{{n}} ({{network}}, {{ip}})",
     "nicMac": "Interface {{mac}}",
     "blockedNic": "{{nic}} — {{reason}}",
-    "addMember": "Add",
     "addAddressMember": "Add an address",
     "removeMember": "Remove member {{n}}",
     "why": {
@@ -5912,26 +5400,8 @@
     "deleteDescription": "Only the store resource is removed. The data in the bucket or directory stays; remove it by hand. A store that still has backups cannot be deleted.",
     "deleted": "Backup store {{name}} deleted.",
     "createTitle": "Create a backup store",
-    "createDescription": "Choose where the pieces go, whether they are encrypted, and when space cleanup and verification run.",
-    "created": "Backup store {{name}} created. It is being initialized.",
     "done": "Done",
-    "poolHint": "A directory or NFS pool that stores backups. The store lives in store/<id> inside the pool.",
-    "endpoint": "Endpoint",
-    "endpointHint": "An https:// URL, such as https://s3.eu-central-1.amazonaws.com or your MinIO address.",
-    "region": "Region",
-    "bucket": "Bucket",
-    "prefix": "Prefix (optional)",
-    "prefixHint": "A folder inside the bucket, such as orbivisor/. Leave empty to use the whole bucket.",
-    "pathStyle": "Path-style addresses (MinIO, Ceph RGW)",
-    "accessKeyId": "Access key ID",
-    "secretKey": "Secret access key",
-    "secretHint": "Kept in the cluster database only. It is never shown again.",
-    "caPem": "CA certificate (optional)",
-    "caHint": "PEM of the CA that signed the endpoint certificate. Leave empty to trust the system roots.",
     "readOnly": "Attach read-only",
-    "readOnlyHint": "Opens a store another cluster owns, to restore from it (disaster recovery). Backups, deletes and cleanup are blocked; Scan adds its backups here.",
-    "storeId": "Store ID",
-    "storeIdHint": "The directory name under store/ in the pool, written by the cluster that made the store.",
     "encrypt": {
       "none": "No encryption",
       "generate": "Encrypt with a new key",
@@ -5949,7 +5419,6 @@
     "unlockHint": "The passphrase given when the key was escrowed.",
     "escrowPassphrase": "Escrow passphrase (optional)",
     "escrowHint": "Also wraps the key with this passphrase inside the store, so the store can be opened without this cluster. At least 8 characters. The passphrase is not saved.",
-    "scheduleHint": "Times are UTC. Space cleanup removes pieces no backup uses any more; verification re-reads pieces and checks them.",
     "gcAt": "Cleanup time (UTC)",
     "gcDays": "Cleanup days",
     "verifyScheduled": "Verify on a schedule",
@@ -5991,7 +5460,6 @@
       "printTitle": "Orbivisor backup store {{name}}",
       "printBlocked": "The print window was blocked. Allow pop-ups, or copy the key.",
       "saved": "I have stored the recovery key",
-      "confirmFirst": "Confirm that you have stored the recovery key before closing. It is shown only now.",
       "title": "Key",
       "aes": "AES-256-GCM on the nodes",
       "fingerprint": "Fingerprint:",
@@ -6131,12 +5599,6 @@
       "failed": "The recovery failed."
     },
     "recovering": "Recovering to a point in time",
-    "section": {
-      "backend": "Location",
-      "schedule": "Cleanup and verification",
-      "lock": "Backup lock"
-    },
-    "s3Advanced": "More: region, prefix, path style, CA",
     "notFound": "Backup store {{name}} does not exist. It was deleted or the address is wrong."
   },
   "liveRestore": {
@@ -6310,13 +5772,6 @@
     "pools": {
       "intro": "Where VM disks (volumes) and backups are kept. A 'local' pool is separate on each node; a 'shared' pool is used by all nodes. VMs on shared pools move between nodes quickly and HA can restart them anywhere (on local pools, only where a replica exists).",
       "empty": "To create VMs you need a pool for their disks. The simplest is a folder (directory) on each node.",
-      "name": "The name screens and VM settings use for this pool. Lowercase letters, digits and - only (not at the start or end); it cannot be changed later.",
-      "vg": "An LVM volume group that already exists on the nodes (check with `vgs`).",
-      "thinpool": "The LVM area that only takes the space VMs actually write. In `lvs`, its attributes start with 'twi'.",
-      "sharedVg": "The shared volume group on a LUN every node sees (check with `vgs`).",
-      "dataset": "A ZFS dataset that already exists on the nodes (e.g. tank/opl, see `zfs list`). VM disks become zvols under it.",
-      "cephPool": "An RBD pool that already exists in Ceph. With Orbivisor-managed Ceph, use a pool made on the Ceph page.",
-      "namespace": "Separates names when several clusters share one Ceph pool. Usually left empty.",
       "lock": "Nobody can delete a backup for this many days after it is made (1–3650). Empty is off. It can only grow later.",
       "lockSet": "Now {{days}} days. It can only grow — a smaller value or an empty field is not saved."
     },
@@ -6387,11 +5842,6 @@
     },
     "backupStores": {
       "intro": "A backup store keeps identical content only once. Backups are cut into pieces and each identical piece is stored once; cleanup removes pieces no backup uses to give the space back.",
-      "name": "The name screens and backup schedules use for this store. Lowercase letters, digits and - only (not at the start or end).",
-      "backend": "Where the pieces are actually kept: a backup pool (a folder or NFS on the nodes) or an S3-compatible bucket (AWS S3, MinIO and so on).",
-      "region": "The region of the bucket, such as us-east-1. Without regions (like MinIO), us-east-1 usually works.",
-      "bucket": "The S3 bucket that holds the pieces. Create it first.",
-      "accessKeyId": "The access key ID of an S3 user that can read, write, list and delete objects in the bucket (without delete, cleanup fails and space keeps growing).",
       "verifyMode": "Full re-reads every piece the checked backups use, to find damage (slow). Metadata only checks those pieces exist (fast).",
       "gcAt": "When the space cleanup starts (UTC, HH:MM). Pick a time with few backups running, such as 05:00.",
       "escrowPassphrase": "The passphrase that wraps the key (8+ characters). With the store and this passphrase you can open the backups even without this cluster.",
@@ -6401,39 +5851,13 @@
     },
     "images": {
       "intro": "Cloud images of well-known Linux distributions. Download (⬇) puts one in a pool as a disk and can also make a template you can stamp VMs from right away.",
-      "empty": "There are no images to download. An administrator can add in-house images to the list.",
-      "pool": "The storage pool for the downloaded disk. For a template used on several nodes, a shared pool (NFS, Ceph) is best.",
-      "volumeName": "The name of the downloaded disk (volume). Empty uses the suggested name shown in grey.",
-      "makeTemplate": "When on, a stopped template VM is made from the disk after the download. VMs can be cloned from a template in seconds.",
-      "templateName": "The name of the template VM. You pick it by this name in Templates and when creating VMs.",
-      "network": "The network the template's network card joins. Cloned VMs start on it too.",
-      "cpus": "Number of virtual CPUs. 2 by default; clones can change it.",
-      "memory": "Memory size. 2048 MiB (2 GiB) by default.",
-      "size": "Cannot be smaller than the image. It can grow later but never shrink. Empty keeps the image size.",
-      "add": {
-        "title": "The name shown in the list (e.g. Corp Ubuntu 24.04).",
-        "os": "The distribution name (e.g. ubuntu), used to filter the list.",
-        "version": "The distribution version (e.g. 24.04).",
-        "url": "The http or https address the nodes download the image from. The nodes must be able to reach it.",
-        "arch": "The CPU type of the image. It must match the nodes for the VM to start.",
-        "firmware": "How the image boots. Modern cloud images mostly use UEFI, older ones BIOS.",
-        "format": "The format of the downloaded file. Cloud images are usually qcow2.",
-        "checksumKind": "How to check that the downloaded file is not broken or tampered with. Pick the checksum file when the publisher has one.",
-        "sumsUrl": "The address of the publisher's checksum file (e.g. …/SHA256SUMS). The node finds the image's hash in it.",
-        "digest": "The image hash (hex) the publisher announced. The download fails if the file does not match.",
-        "defaultUser": "The login user built into the image (e.g. ubuntu). Used as the default when making a template.",
-        "minSize": "The size of the image's disk. Template disks cannot be made smaller than this."
-      }
+      "empty": "There are no images to download. An administrator can add in-house images to the list."
     },
     "isos": {
       "intro": "ISO files for installing operating systems. Upload one or download it from a URL, then put it in a VM's CD-ROM to install.",
       "empty": "You need an ISO file to install an OS. Upload one from your computer or download it straight from the publisher's URL."
     },
     "downloads": {
-      "url": "The http or https address of the file. A node that uses the pool must reach it directly.",
-      "name": "The name for the downloaded file. Filled in from the URL's file name.",
-      "pool": "The storage pool for the file. A shared pool is best when VMs on several nodes will use it.",
-      "sourceFormat": "The format of the file being downloaded. VMware disks are vmdk.",
       "format": "The format kept in the pool. qcow2 takes only what is written and supports snapshots; raw is a little faster."
     },
     "uploads": {
@@ -6443,8 +5867,6 @@
       "sourceFormat": "The format of the file. VMware disks are vmdk; cloud images are usually qcow2."
     },
     "imports": {
-      "ovaFile": "An .ova file exported from VMware. It goes to the node you are connected to.",
-      "ovaName": "The name of this import. Filled in from the file name.",
       "vmName": "The name of the VM to create. It must not clash with another VM.",
       "sockets": "Number of virtual CPU sockets. Keeping the source value is safest.",
       "cores": "Cores per socket. Sockets × cores is the VM's vCPU count.",
@@ -6452,19 +5874,11 @@
       "firmware": "How the source VM booted. Changing it may stop the VM from booting; keep the source value.",
       "diskBus": "How disks are attached. Keep the suggestion made for the source OS: virtio-blk is fast but the guest needs its driver (most Linux has it); SATA works without drivers (suggested for Windows). A Windows guest without the driver does not boot on virtio-blk.",
       "nicModel": "The network card type. Keep the suggestion: virtio is fast but needs a guest driver (most Linux has it); e1000e works without drivers (suggested for Windows).",
-      "network": "Choose which Orbivisor network the card on this source network joins.",
-      "esxiHost": "The name or IP address of the ESXi host or vCenter.",
-      "esxiPort": "The HTTPS port, usually 443.",
-      "esxiUser": "The VMware user to log in as (e.g. root, administrator@vsphere.local).",
-      "esxiPassword": "That user's password. It is kept only in the memory of the node running the import, never stored.",
-      "esxiName": "The name of this import. Filled in from the chosen VM's name."
+      "network": "Choose which Orbivisor network the card on this source network joins."
     },
     "volumes": {
       "intro": "The VM disks (volumes). Create an empty disk, upload or download an image as a disk, grow disks or delete them.",
       "empty": "There are no disks yet. Creating a VM creates its disk, and you can also create an empty disk here.",
-      "name": "The name of the disk. VM settings attach it by this name.",
-      "pool": "The storage pool for the disk. On a shared pool the VM moves to other nodes quickly.",
-      "size": "The disk size the VM sees. A qcow2 disk only takes what is written. It can only grow later.",
       "format": "qcow2: takes only what is written, supports snapshots (recommended). raw: one plain file, a little faster, but no snapshots on directory and NFS pools.",
       "newSize": "Only a larger size works. Grow the partition inside the guest afterwards."
     },
@@ -6488,8 +5902,7 @@
     },
     "remotes": {
       "intro": "Orbivisor clusters at other sites, and the backup schedules that send copies there. If this whole site is lost, you can restore on the remote cluster.",
-      "empty": "Register an Orbivisor cluster at another site to send backup copies there. If this cluster is the standby site, register the main site and use a DR plan to bring its VMs back up here.",
-      "name": "The name this cluster uses for the remote cluster, such as dr-site. It cannot be changed later."
+      "empty": "Register an Orbivisor cluster at another site to send backup copies there. If this cluster is the standby site, register the main site and use a DR plan to bring its VMs back up here."
     },
     "fip": {
       "intro": "A floating IP (external address) ties one address of an external network to one private VM, so the outside can reach that VM directly (for example, to publish a web server). A private-range address on the external network works too.",
@@ -6501,30 +5914,11 @@
       "historyEmpty": "Use Test on a notification target to check that notifications really arrive."
     },
     "alertRules": {
-      "empty": "A rule watches a condition such as \"node CPU above 90% for 5 minutes\" and sends a notification.",
-      "name": "The name of this rule (for example node-cpu-high). Lowercase letters, digits and - (not at the start or end); it cannot change later.",
-      "condition": "What to watch. States (a value over a threshold, or something that lasts, such as a node being down — can have a duration) or events (something that happens once, such as a task failing or an HA recovery — no duration).",
-      "metric": "The value to watch.",
-      "op": "Above or below the threshold.",
-      "value": "The value that triggers the alert.",
-      "percent": "Notify when the pool is this full. 80–90 is usual.",
-      "role": "Which ports to watch for a lost link. Default: uplink, underlay and service ports with addresses, plus bridges an administrator took down.",
-      "severity": "How serious the alert is. Critical: fix now; warning: will become a problem; info: good to know.",
-      "sendResolved": "Also sends one notification when the problem clears."
+      "empty": "A rule watches a condition such as \"node CPU above 90% for 5 minutes\" and sends a notification."
     },
     "notificationTargets": {
       "intro": "Where alert notifications go (email, Slack, Teams, a webhook and more). After creating one, press Test to check it arrives, then choose its name in an alert rule.",
-      "empty": "Alerts reach email or chat only through a notification target. Create one place to receive them.",
-      "kind": "How to send. Email (SMTP) or webhook (Slack, Teams, ntfy, Gotify or your own server).",
-      "name": "The name alert rules choose (for example ops-mail). Lowercase letters, digits and - (not at the start or end); it cannot change later.",
-      "host": "The SMTP server that sends the mail (for example smtp.example.com).",
-      "port": "The SMTP port. Usually 587 for STARTTLS and 465 for TLS.",
-      "tls": "How the connection to the server is encrypted. Follow your server's instructions — usually STARTTLS.",
-      "password": "The SMTP sign-in password. It is not shown again after saving.",
-      "from": "The sender address of the mail (for example orbivisor@example.com).",
-      "format": "The message shape the receiver expects. For Slack or Teams, use the incoming webhook URL from that app.",
-      "token": "The ntfy or Gotify access token. It is not shown again after saving.",
-      "headers": "Add only when the receiving server needs an auth header (such as Authorization). Values are not shown again after saving."
+      "empty": "Alerts reach email or chat only through a notification target. Create one place to receive them."
     },
     "securityGroups": {
       "intro": "Security groups are bundles of firewall rules. Put one on a VM network card and incoming traffic is accepted only when a rule allows it, while outgoing traffic is sent unless a rule drops it. Running VMs pick it up right away.",
@@ -6591,11 +5985,6 @@
       "node": "Node to move the VM to. It pauses very briefly at the end. Disabled nodes can't run this VM's CPU.",
       "pool": "Pool on the target node for the copied node-local disks. By default, the pool with the same name."
     },
-    "clone": {
-      "name": "Name of the new VM: 1–63 lowercase letters, digits or - (not at the start or end).",
-      "source": "What to copy. The current state works only for a stopped VM; pick a snapshot to copy a running VM as of that point.",
-      "pool": "Pool for the new disks. By default, the same pool as the source disks."
-    },
     "snapshots": {
       "name": "A name to recognise the snapshot by (e.g. before-upgrade).",
       "description": "Note what it was taken before, to find it later (optional)."
@@ -6603,15 +5992,6 @@
     "templates": {
       "intro": "A template is a VM master copy that can't be started. Deploying it creates a VM with the same setup in seconds; disks are linked clones that store only their changes.",
       "empty": "Download an OS image from the image library as a template, or choose Convert to template from a stopped VM's menu."
-    },
-    "deploy": {
-      "count": "How many VMs to create (1–100). For several, put {n} in the name.",
-      "first": "First number for {n}. E.g. 1 gives web-1, web-2…",
-      "pool": "Pool for the new disks. Keep the default (the template's pool) for fast linked clones.",
-      "cpus": "Empty keeps the template's value.",
-      "memory": "Empty keeps the template's value (MiB, 1024 = 1 GiB).",
-      "diskSize": "Empty keeps the template's size. It can't be smaller than the template; you can grow it later but never shrink it.",
-      "nic": "Network for this interface. Leave it to keep the template's network."
     },
     "migration": {
       "target": "SDN network to move the VM interfaces to. It needs the same subnet as the source so addresses stay.",
@@ -6651,13 +6031,11 @@
     },
     "users": {
       "intro": "Users who can sign in to this cluster (local users, and directory users who have signed in at least once). The global role sets what they can do across the cluster; extra rights per folder or VM are set on the Permissions page.",
-      "empty": "Create users so people other than the administrator can sign in as operators or viewers.",
-      "name": "The name used to sign in (for example kim). It cannot change later."
+      "empty": "Create users so people other than the administrator can sign in as operators or viewers."
     },
     "tokens": {
       "intro": "Keys that scripts and tools such as Terraform or Prometheus use instead of a password. A token has all of its creator's rights (global role plus folder and VM permissions), narrowed to its scope if you set one. Deleting it stops whatever uses it at once.",
-      "empty": "Create an API token so scripts and other tools can manage this cluster. It is shown only once, when created.",
-      "name": "A name that says where the token is used (for example terraform, prometheus)."
+      "empty": "Create an API token so scripts and other tools can manage this cluster. It is shown only once, when created."
     },
     "account": {
       "intro": "Set up two-factor sign-in: one more check after your password. Use a code from an authenticator app on your phone or a passkey (fingerprint, security key), and save the recovery codes in case you lose both."
@@ -6677,10 +6055,7 @@
     },
     "placementRules": {
       "intro": "Rules for which nodes VMs run on. For example: the two web VMs on different nodes (so one survives a node failure), databases only on SSD nodes.",
-      "empty": "For example 'the two web VMs on different nodes' or 'databases only on SSD nodes'. Without rules, VMs go where the placement policy puts them (by default 'balance' — the least loaded node).",
-      "name": "The name of this rule in lists, such as web-spread or db-on-ssd.",
-      "vmBy": "Name the VMs the rule applies to, or pick them by label. With a label, VMs that get the same label later follow too.",
-      "nodeBy": "Pick nodes one by one or by node label (such as disk=ssd). Node labels are set on the Nodes page."
+      "empty": "For example 'the two web VMs on different nodes' or 'databases only on SSD nodes'. Without rules, VMs go where the placement policy puts them (by default 'balance' — the least loaded node)."
     },
     "placement": {
       "intro": "A VM's start node is picked by HA group priority, then 'if possible' rule penalties, then load (the least loaded node with the 'balance' policy, the fullest with 'pack'). Every 5 minutes the balancer looks at the load difference between nodes and, above the move threshold, suggests or makes VM moves."
@@ -6688,15 +6063,6 @@
     "realms": {
       "intro": "Lets people sign in with company accounts (Active Directory, LDAP) or a sign-in service (OIDC — Keycloak, Azure AD, Google and others). Users become <name>@<realm>, and their role is set from their groups at every sign-in.",
       "empty": "Without a realm, only the local users made here can sign in. Create one to let people sign in with company accounts.",
-      "kind": "LDAP: an in-house directory such as Active Directory or OpenLDAP. OIDC: a sign-in service such as Keycloak, Azure AD or Google (the browser goes there to sign in).",
-      "name": "The name after the user name (for example corp → kim@corp). local is reserved, and it cannot change later.",
-      "clientId": "The client ID you get when you register this cluster as an app in the IdP.",
-      "usernameClaim": "The token field used as the sign-in name. Usually preferred_username or email.",
-      "baseDn": "Where in the directory to start looking for users (for example dc=example,dc=com).",
-      "bindPassword": "The password of the service account above. It is not shown again after saving.",
-      "groupAttr": "The user attribute that lists their groups. Usually memberOf.",
-      "timeout": "If the directory or IdP does not answer in this time, the sign-in fails. 1–30 s.",
-      "defaultRole": "The role for users who match no group. None means they cannot sign in (recommended).",
       "testUser": "The sign-in name of a directory user to test with (without the realm).",
       "testPassword": "That user's password. Used only for the test, never saved.",
       "create": "Create a sign-in realm"
@@ -6712,9 +6078,7 @@
     },
     "roles": {
       "intro": "A role is a set of things someone can do (a privilege list). Besides the built-in roles (administrator, operator, viewer), make roles such as \"backups only\" and give them on the Permissions page.",
-      "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\".",
-      "name": "The name you pick on the Permissions page (for example backup-operator). admin, operator, viewer and none are reserved.",
-      "description": "A short note on what the role is for. It shows in the list."
+      "empty": "Create a role to hand out just the work needed, such as \"takes snapshots only\"."
     },
     "groups": {
       "intro": "A group is a set of people you give permissions to at once. Add local users directly, or link a company directory group (LDAP, OIDC) so its members join when they sign in.",
@@ -6733,8 +6097,7 @@
     "folders": {
       "name": "The folder name (for example prod, team-a). Up to 64 characters, without '/'.",
       "folder": "The folder the new item goes in. It gets the folder permissions given with 'Apply inside' and, for VM folders, counts toward the quota.",
-      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota.",
-      "kind": "A workspace holds VMs, networks and storage pools together, so one permission covers a whole team. A single-kind folder holds only that kind."
+      "destination": "Where to move them. Moved items follow the permissions given on the new folder with 'Apply inside' and, for VM folders, its quota."
     },
     "aboutPageOf": "About {{name}}",
     "ransomware": {
@@ -7060,7 +6423,8 @@
     "more": "More"
   },
   "rowActions": {
-    "named": "{{action}} {{name}}"
+    "named": "{{action}} {{name}}",
+    "similar": "Create similar…"
   },
   "filePicker": {
     "drop": "Drop a file here, or",

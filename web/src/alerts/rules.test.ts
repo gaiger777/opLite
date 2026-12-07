@@ -87,7 +87,7 @@ it("sends events without a duration and filters only where the server takes them
 it("checks the form like the server", () => {
   const ok = { ...emptyRuleForm(), name: "cpu-hot", targets: ["ops"] };
   expect(checkRuleForm(ok, [])).toEqual({});
-  expect(checkRuleForm(ok, ["cpu-hot"])).toEqual({ name: "alerts.rules.errors.taken" });
+  expect(checkRuleForm(ok, ["cpu-hot"])).toEqual({ name: "alertCreate.rule.errors.taken" });
   // 고칠 때는 이름을 보지 않는다.
   expect(checkRuleForm({ ...ok, name: "Bad Name" }, null)).toEqual({});
   expect(
@@ -96,10 +96,10 @@ it("checks the form like the server", () => {
       [],
     ),
   ).toEqual({
-    name: "alerts.rules.errors.name",
-    value: "alerts.rules.errors.value",
-    forSecs: "alerts.rules.errors.forSecs",
-    repeatSecs: "alerts.rules.errors.repeatSecs",
+    name: "alertCreate.rule.errors.name",
+    value: "alertCreate.rule.errors.value",
+    forSecs: "alertCreate.rule.errors.forSecs",
+    repeatSecs: "alertCreate.rule.errors.repeatSecs",
   });
   // 대상 없는 규칙은 화면에만 울린다(계획 79). 16개를 넘으면 안 된다.
   expect(checkRuleForm({ ...ok, targets: [] }, [])).toEqual({});
@@ -107,7 +107,7 @@ it("checks the form like the server", () => {
     checkRuleForm({ ...ok, targets: Array.from({ length: 17 }, (_, i) => `t${i}`) }, []),
   ).toEqual({ targets: "alerts.rules.errors.targets" });
   expect(checkRuleForm({ ...ok, kind: "pool_usage", percent: "101" }, [])).toEqual({
-    percent: "alerts.rules.errors.percent",
+    percent: "alertCreate.rule.errors.percent",
   });
   // 이벤트는 지속 시간·반복을 보지 않는다.
   expect(checkRuleForm({ ...ok, kind: "ha_recovery", forSecs: "x", repeatSecs: "x" }, [])).toEqual(
@@ -151,7 +151,7 @@ it("edits the link conditions with a port pattern and a role (plan 75)", () => {
   });
   for (const bad of ["eno 1", "a/b", "x".repeat(65)]) {
     expect(checkRuleForm({ ...down, ports: bad }, [])).toEqual({
-      ports: "alerts.rules.errors.ports",
+      ports: "alertCreate.rule.errors.ports",
     });
   }
   expect(checkRuleForm({ ...down, ports: "eno?" }, [])).toEqual({});
@@ -222,7 +222,7 @@ it("edits the DR conditions with a plan filter (plan 76)", () => {
   const back = ruleFormOf(rule({ condition: some.condition, for_secs: 0 }));
   expect([back.kind, back.plans]).toEqual(["dr_run_failed", "web-tier, db-tier"]);
   expect(checkRuleForm({ ...form, plans: "Web Tier" }, [])).toEqual({
-    plans: "alerts.rules.errors.plans",
+    plans: "alertCreate.rule.errors.plans",
   });
   expect(checkRuleForm({ ...form, plans: "web-tier" }, [])).toEqual({});
 });
@@ -275,7 +275,7 @@ it("edits the capacity conditions with a level, days and resources (plan 81)", (
   });
   for (const bad of ["0", "366", "x", ""]) {
     expect(checkRuleForm({ ...form, runwayDays: bad }, []).runwayDays).toBe(
-      "alerts.rules.errors.runwayDays",
+      "alertCreate.rule.errors.runwayDays",
     );
   }
   expect(checkRuleForm(form, []).runwayDays).toBeUndefined();

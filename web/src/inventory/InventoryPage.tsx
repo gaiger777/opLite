@@ -1,13 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
+import { FolderPlus, FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
-import type { FolderKind } from "@/api/types";
+import type { Folder, FolderKind } from "@/api/types";
 import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
@@ -16,8 +16,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { FolderButton } from "@/folders/create/FolderButton";
 import {
-  CreateFolderDialog,
   DeleteFolderDialog,
   NetworkQuotaDialog,
   QuotaDialog,
@@ -186,8 +186,7 @@ function TreePane({
   );
 }
 
-type Dialog =
-  "add" | "folder" | "workspace" | "rename" | "convert" | "moveFolder" | "quota" | "delete" | null;
+type Dialog = "add" | "rename" | "convert" | "moveFolder" | "quota" | "delete" | null;
 
 /**
  * 통합 폴더 화면 `/inventory`(계획 83 설계 §4): 왼쪽 트리(네 종류, 거르기·찾기·개수), 가운데 고른 폴더의 하위 폴더 +
@@ -287,6 +286,23 @@ export function InventoryPage() {
     folder.spec.kind !== "storage" &&
     perms.has("inventory.quota", parentTarget);
 
+  // 처음 공간을 만든 admin에게 추천 역할을 한 번 제안한다(설계 §6.2).
+  const offerRoles = (f: Folder) => {
+    const missing = missingRecommended(roles.data);
+    if (f.spec.kind === "workspace" && perms.has("cluster.admin") && missing.length > 0) {
+      toast(t("inventory.recommended.offer"), {
+        action: {
+          label: t("inventory.recommended.create"),
+          onClick: () =>
+            void createRecommended(t, roles.data)
+              .then(() => toast.success(t("inventory.recommended.created")))
+              .catch((err: unknown) => toast.error(recommendedError(t, err)))
+              // 하나만 만들고 실패해도 만든 것은 보이게 다시 읽는다.
+              .finally(() => void queryClient.invalidateQueries({ queryKey: ["access-roles"] })),
+        },
+      });
+    }
+  };
   const menu = folder && (canFolder || canQuota || createHere.length > 0) && (
     <>
       {createHere.map((c) => (
@@ -357,10 +373,16 @@ export function InventoryPage() {
         description={t("inventory.description")}
         actions={
           canWorkspace && (
-            <Button variant="outline" onClick={() => setDialog("workspace")}>
-              <LayoutGrid />
-              {t("inventory.newWorkspace")}
-            </Button>
+            <FolderButton
+              label={t("inventory.newWorkspace")}
+              icon={<LayoutGrid />}
+              title={t("inventory.newWorkspaceTitle")}
+              kind="workspace"
+              parent={null}
+              parentPath="/"
+              onCreated={offerRoles}
+              onOpenFolder={(f) => select(f.id)}
+            />
           )
         }
       />
@@ -388,12 +410,29 @@ export function InventoryPage() {
             params={params}
             setParam={setParam}
             actions={
-              <HeadActions
-                canAdd={canAdd}
-                canFolder={canSubfolder}
-                onAdd={() => setDialog("add")}
-                onFolder={() => setDialog("folder")}
-              />
+              <>
+                <HeadActions
+                  canAdd={canAdd}
+                  canFolder={false}
+                  onAdd={() => setDialog("add")}
+                  onFolder={() => {}}
+                />
+                {canSubfolder && (
+                  <FolderButton
+                    // 고른 폴더가 바뀌면 카드도 새로(부모가 지금 자리)
+                    key={selected}
+                    label={t("inventory.newFolder")}
+                    icon={<FolderPlus />}
+                    title={t("folders.createTitle")}
+                    kind={subKinds[0]!}
+                    kinds={subKinds}
+                    parent={folder?.id ?? null}
+                    parentPath={path}
+                    onCreated={offerRoles}
+                    onOpenFolder={(f) => select(f.id)}
+                  />
+                )}
+              </>
             }
             menu={menu}
           />
@@ -426,36 +465,6 @@ export function InventoryPage() {
           name={folder.spec.name}
           kind={folder.spec.kind}
           onClose={() => setDialog(null)}
-        />
-      )}
-      {(dialog === "folder" || dialog === "workspace") && (
-        <CreateFolderDialog
-          kind={dialog === "workspace" ? "workspace" : subKinds[0]!}
-          kinds={dialog === "workspace" ? undefined : subKinds}
-          parent={dialog === "workspace" ? null : (folder?.id ?? null)}
-          parentPath={dialog === "workspace" ? "/" : path}
-          title={dialog === "workspace" ? t("inventory.newWorkspaceTitle") : undefined}
-          onClose={() => setDialog(null)}
-          onCreated={(f) => {
-            select(f.id);
-            // 처음 공간을 만든 admin에게 추천 역할을 한 번 제안한다(설계 §6.2).
-            const missing = missingRecommended(roles.data);
-            if (f.spec.kind === "workspace" && perms.has("cluster.admin") && missing.length > 0) {
-              toast(t("inventory.recommended.offer"), {
-                action: {
-                  label: t("inventory.recommended.create"),
-                  onClick: () =>
-                    void createRecommended(t, roles.data)
-                      .then(() => toast.success(t("inventory.recommended.created")))
-                      .catch((err: unknown) => toast.error(recommendedError(t, err)))
-                      // 하나만 만들고 실패해도 만든 것은 보이게 다시 읽는다.
-                      .finally(
-                        () => void queryClient.invalidateQueries({ queryKey: ["access-roles"] }),
-                      ),
-                },
-              });
-            }
-          }}
         />
       )}
       {dialog === "rename" && folder && (

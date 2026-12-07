@@ -3,21 +3,19 @@
 // 확인 상태와 문제(누르면 그 칸 — 서랍에서만 고치는 칸이면 서랍을 열고 그 칸), 만든 뒤 켜기와 만들기 단추(늘 보임 — 막는 문제가
 // 있으면 누를 때 보이고 그 칸으로). 고급 설정·요청 보기(JSON·CLI) 단추는 화면 머리줄에 있다. 1280px 밑에서는 이름·폴더가 그림
 // 위로 가고 요약은 그림 아래, 만들기 줄은 페이지 아래 고정 띠다.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { usePrincipal } from "@/auth/AuthProvider";
-import { CopyButton } from "@/components/CopyButton";
 import { Field } from "@/components/Field";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { serverErrorMessage } from "@/i18n/errors";
+import { CodeSheet as Code } from "@/composer/CodeSheet";
+import { CreateBar as CommonBar } from "@/composer/CreateBar";
+import { focusProblem as focusOn } from "@/composer/problems";
+import { ProblemList, ServerLine } from "@/composer/Rail";
 import { formatBytes, formatMib } from "@/lib/format";
-import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { useBuilder } from "@/vmBuilder/context";
 import { partLabel, problemSlot, problemText, type Thing } from "@/vmBuilder/labels";
@@ -39,13 +37,8 @@ export function focusProblem(p: Problem, openAdvanced?: (focusInvalid: boolean) 
     return;
   }
   const at = problemSlot(p.at);
-  const el = document.getElementById(at === "name" ? "vb-name" : `vb-${at}`);
-  el?.scrollIntoView?.({ block: "nearest" });
-  el?.focus();
+  focusOn(at === "name" ? "vb-name" : `vb-${at}`);
 }
-
-/** 요약에 바로 보이는 문제 수(나머지는 "n개 더" — 요약이 한 화면을 넘지 않게) */
-const SHOWN = 3;
 
 /** 이름과 폴더(넓은 화면은 요약 맨 위, 좁은 화면은 그림 위 — 고정 띠에 가리지 않게) */
 export function NameFields() {
@@ -96,7 +89,6 @@ export function Summary({
 }) {
   const { t } = useTranslation();
   const b = useBuilder();
-  const [all, setAll] = useState(false);
   const check = server.check;
   const count = check?.problems.length ?? 0;
   // 서버 확인 결과가 바뀌면 알림 줄에 읽는다(초점은 옮기지 않음 — 계획 71 설계 §11).
@@ -117,7 +109,6 @@ export function Summary({
         : server.status === "off" && v.name === ""
           ? t("vmBuilder.check.needName")
           : t(`vmBuilder.check.${server.status}`);
-  const shown = all ? b.list : b.list.slice(0, SHOWN);
   return (
     <aside
       aria-label={t("vmBuilder.page.side")}
@@ -130,28 +121,7 @@ export function Summary({
         <h2 id="vb-checks" className="text-xs font-medium text-muted-foreground">
           {t("vmBuilder.check.title")}
         </h2>
-        <p className="text-sm" data-stale={server.stale ? "" : undefined}>
-          {status}
-          {server.stale && server.status !== "off" && (
-            <span className="block text-xs text-muted-foreground">
-              {t("vmBuilder.check.stale")}
-            </span>
-          )}
-        </p>
-        {server.status === "failed" && (
-          <p className="text-xs text-muted-foreground">
-            {serverErrorMessage(t, server.error, ["not_found"])}{" "}
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto p-0 text-xs"
-              onClick={server.retry}
-            >
-              {t("vmBuilder.check.retry")}
-            </Button>
-          </p>
-        )}
+        <ServerLine server={server} status={status} />
         {check && !server.stale && check.cpu_model && (
           <p className="text-xs text-muted-foreground">
             {[
@@ -165,51 +135,14 @@ export function Summary({
               .join(" · ")}
           </p>
         )}
-        {b.list.length > 0 && (
-          <ul
-            className={cn("flex flex-col", all && "max-h-48 overflow-y-auto")}
-            aria-label={t("vmBuilder.check.list")}
-          >
-            {shown.map((p, i) => (
-              <li key={i}>
-                <button
-                  type="button"
-                  data-level={p.level}
-                  className="w-full rounded-md px-1 py-0.5 text-left text-xs break-words hover:bg-muted"
-                  onClick={() => focusProblem(p, b.openAdvanced)}
-                >
-                  <span className="font-medium">{t(`vmBuilder.check.${p.level}`)}</span>{" "}
-                  <Short text={problemText(t, p)} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {b.list.length > SHOWN && (
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto self-start p-0 text-xs"
-            onClick={() => setAll(!all)}
-          >
-            {all
-              ? t("vmBuilder.check.fewer")
-              : t("vmBuilder.check.more", { count: b.list.length - SHOWN })}
-          </Button>
-        )}
+        <ProblemList
+          list={b.list}
+          text={(p) => problemText(t, p)}
+          onPick={(p) => focusProblem(p, b.openAdvanced)}
+        />
       </section>
       {!narrow && <CreateBar failure={failure} blocked={blocked} onCreate={onCreate} />}
     </aside>
-  );
-}
-
-/** 긴 글(서버의 영어 원문 오류 등)은 두 줄까지 — 넘으면 "자세히"로 펼친다(문제 단추 안이라 펼침 단추는 따로 두지 않고 title로). */
-function Short({ text }: { text: string }) {
-  return (
-    <span className="vb-clamp" title={text}>
-      {text}
-    </span>
   );
 }
 
@@ -229,19 +162,16 @@ export function CreateBar({
   const b = useBuilder();
   const v = b.s.values;
   return (
-    <div
-      className={cn(
-        "vb-bar flex flex-col gap-2 border-t bg-card pt-3",
-        fixed ? "vb-bar-page px-3" : "mt-auto",
-      )}
-    >
-      {failure && (
-        <p role="alert" className="text-sm text-destructive">
-          {failure}
-        </p>
-      )}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+    <CommonBar
+      className={cn("vb-bar", fixed ? "vb-bar-page px-3" : "mt-auto")}
+      fixed={fixed}
+      failure={failure}
+      blocked={blocked && problemText(t, blocked)}
+      onBlocked={() => blocked && focusProblem(blocked, b.openAdvanced)}
+      onCreate={onCreate}
+      busy={b.busy}
+      extra={
+        <>
           <Checkbox
             id="vb-start"
             checked={v.start}
@@ -249,26 +179,9 @@ export function CreateBar({
             onCheckedChange={(c) => b.edit({ start: c === true })}
           />
           <Label htmlFor="vb-start">{t("vmForm.startAfter")}</Label>
-        </div>
-        <Button
-          type="button"
-          className={cn(!fixed && "flex-1")}
-          disabled={b.busy}
-          onClick={onCreate}
-        >
-          {b.busy ? t("vmBuilder.page.creating") : t("common.create")}
-        </Button>
-      </div>
-      {blocked && (
-        <button
-          type="button"
-          className="text-left text-xs text-destructive underline"
-          onClick={() => focusProblem(blocked, b.openAdvanced)}
-        >
-          {t("vmBuilder.page.blocked", { reason: problemText(t, blocked) })}
-        </button>
-      )}
-    </div>
+        </>
+      }
+    />
   );
 }
 
@@ -407,76 +320,31 @@ function Meter({ label, bar, text }: { label: string; bar: Bar; text: string }) 
   );
 }
 
-const TABS = ["json", "cli"] as const;
-
-/** 보낼 요청 그대로(JSON·CLI, 복사) — 오른쪽 서랍 */
+/** 보낼 요청 그대로(JSON·CLI, 복사) — 오른쪽 서랍(공통 `composer/CodeSheet`) */
 export function CodeSheet({ onClose }: { onClose(): void }) {
   const { t } = useTranslation();
   const b = useBuilder();
-  const { user } = usePrincipal();
-  const [tab, setTab] = useState(() => {
-    const saved = readUserPref(user, "vmBuilder.panel");
-    return TABS.find((x) => x === saved) ?? "json";
-  });
-  const choose = (x: (typeof TABS)[number]) => {
-    setTab(x);
-    writeUserPref(user, "vmBuilder.panel", x);
-  };
   const reqs = useMemo(() => requests(b.s, b.ctx), [b.s, b.ctx]);
-  const text = tab === "json" ? jsonText(reqs, t("vmBuilder.json.masked")) : cliText(b.s, b.ctx, t);
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent size="lg" side="right" className="flex flex-col gap-3 p-4">
-        <SheetTitle>{t("vmBuilder.page.code")}</SheetTitle>
-        <SheetDescription>{t("vmBuilder.page.codeText")}</SheetDescription>
-        {/* 탭 둘(화살표 ←·→로 옮김) */}
-        <div
-          role="tablist"
-          aria-label={t("vmBuilder.page.code")}
-          className="inline-flex self-start rounded-lg border p-0.5 text-sm"
-          onKeyDown={(e) => {
-            const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-            if (dir) {
-              const next = TABS[(TABS.indexOf(tab) + dir + TABS.length) % TABS.length]!;
-              choose(next);
-              document.getElementById(`vb-tab-${next}`)?.focus();
-            }
-          }}
-        >
-          {TABS.map((x) => (
-            <button
-              key={x}
-              type="button"
-              role="tab"
-              id={`vb-tab-${x}`}
-              aria-selected={x === tab}
-              aria-controls="vb-panel"
-              tabIndex={x === tab ? 0 : -1}
-              onClick={() => choose(x)}
-              className={cn(
-                "rounded-md px-3 py-1",
-                x === tab ? "bg-muted font-medium" : "text-muted-foreground",
-              )}
-            >
-              {t(`vmBuilder.check.tab.${x}`)}
-            </button>
-          ))}
-        </div>
-        <div
-          role="tabpanel"
-          id="vb-panel"
-          aria-labelledby={`vb-tab-${tab}`}
-          className="flex min-h-0 flex-1 flex-col gap-2"
-        >
-          <CopyButton
-            text={text}
-            label={t(tab === "json" ? "vmBuilder.check.copyJson" : "vmBuilder.check.copyCli")}
-          />
-          <pre className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted p-2 text-xs">
-            {text}
-          </pre>
-        </div>
-      </SheetContent>
-    </Sheet>
+    <Code
+      title={t("vmBuilder.page.code")}
+      description={t("vmBuilder.page.codeText")}
+      pref="vmBuilder.panel"
+      onClose={onClose}
+      tabs={[
+        {
+          id: "json",
+          label: t("vmBuilder.check.tab.json"),
+          text: jsonText(reqs, t("vmBuilder.json.masked")),
+          copyLabel: t("vmBuilder.check.copyJson"),
+        },
+        {
+          id: "cli",
+          label: t("vmBuilder.check.tab.cli"),
+          text: cliText(b.s, b.ctx, t),
+          copyLabel: t("vmBuilder.check.copyCli"),
+        },
+      ]}
+    />
   );
 }

@@ -57,6 +57,23 @@ it("opens a styled listbox on click and picks an option", async () => {
   expect(select).toHaveFocus();
 });
 
+it("leaves ⌘/Ctrl+Enter to the form (the create shortcut) instead of opening", async () => {
+  const keys: boolean[] = [];
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Enter") {
+      keys.push(e.defaultPrevented);
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  render(<Metric />);
+  const select = screen.getByRole("combobox", { name: "Metric" });
+  select.focus();
+  await userEvent.keyboard("{Meta>}{Enter}{/Meta}{Control>}{Enter}{/Control}");
+  document.removeEventListener("keydown", onKey);
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  expect(keys).toEqual([false, false]);
+});
+
 it("works by keyboard: arrows skip disabled, Home/End, type-ahead, Enter, Escape", async () => {
   const onValue = vi.fn();
   render(<Metric onValue={onValue} />);

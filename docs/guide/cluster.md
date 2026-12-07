@@ -538,7 +538,7 @@ curl --cacert cluster-ca.pem -H "Authorization: Bearer $ORBIVISOR_TOKEN" -H 'Con
 ### 웹·권한
 
 관리 › 설정 › 보안·인증서의 "인증서" 탭(`/settings/certificates`)가 계정·DNS 공급자·인증서 목록(노드마다 만료·다음 갱신·오류 칩, "지금 갱신",
-만들기 대화상자 — HTTP-01이면 `http_listen`이 없는 노드 경고)이다([웹 화면](web-ui.md#변경-기록코드로-관리yaml인증서-화면)). 읽기는 루트
+계정·DNS 공급자는 빠른 카드, 인증서는 작성기 서랍 — HTTP-01이면 `http_listen`이 없는 노드 경고)이다([웹 화면](web-ui.md#변경-기록코드로-관리yaml인증서-화면)). 읽기는 루트
 `cluster.read`(가린 보기 — 비밀 칸은 없다), 쓰기·지금 갱신은 루트 `cluster.admin`이다. 감사는 `acme-account create le (letsencrypt,
 tos agreed)`·`certificate create …`·`acme-order NAME issued (serial …, until …)` 꼴이고 EAB·계정 키·DNS 비밀·공유 키는 적지 않는다.
 API는 `/acme-accounts`·`/acme-dns`·`/certificates`(GET·POST, `{key}` GET·PATCH·DELETE), `/certificates/{key}/actions/renew`,
@@ -570,7 +570,7 @@ CI는 Pebble·pebble-challtestsrv·BIND로만 시험한다(아래 한계). 실�
 - RFC 2136은 응답의 TSIG 서명을 확인하지 않고 rcode만 본다(속인 성공 응답은 CA 검증 실패로 끝난다).
 - RSA 키, TLS-ALPN-01, 내부 노드 인증서(8007 mTLS, 824일)의 갱신은 없다 — 내부 인증서는 만료 경보만 있다.
 - `[api] tls_cert` 손 파일은 시작할 때만 읽는다(ACME와 함께 쓰지 않는다).
-- `cert` 명령은 아직 `--reason`이 없다. 인증서 만들기 대화상자(웹)에는 노드 고르기·`preferred_chain`·갱신 정책·`install`이 없다(CLI·매니페스트로).
+- `cert` 명령은 아직 `--reason`이 없다. 인증서 작성기(웹)에는 노드 고르기·`preferred_chain`·갱신 정책·`install`이 없다(CLI·매니페스트로).
 - 인증서 경보 조건은 CLI 경보 명령·웹 폼에 아직 없다.
 
 ## 대규모 클러스터

@@ -75,9 +75,13 @@ it("shows a new token's secret once, with a copy button", async () => {
   );
   renderPage(<TokensPage />, { as: { ...ADMIN, role: "viewer" } });
   await user.click(await screen.findByRole("button", { name: "Create an API token" }));
-  const form = await screen.findByRole("dialog", { name: "Create an API token" });
-  await user.type(within(form).getByLabelText("Name"), "backup");
-  await user.click(within(form).getByRole("button", { name: "Create" }));
+  // 목록 위 빠른 카드: 겹치지 않는 이름이 미리 들어 있다
+  const form = await screen.findByRole("form", { name: "New API token" });
+  const name = within(form).getByLabelText("Name");
+  await vi.waitFor(() => expect(name).toHaveFocus());
+  expect(name).toHaveValue("token");
+  await user.clear(name);
+  await user.type(name, "backup{Enter}");
 
   const dialog = await screen.findByRole("dialog", { name: "Token backup was created" });
   expect(body).toEqual({ name: "backup" });
@@ -95,6 +99,8 @@ it("shows a new token's secret once, with a copy button", async () => {
   await vi.waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(screen.queryByDisplayValue("opl_abc_secret")).not.toBeInTheDocument();
   expect(await screen.findByRole("cell", { name: "backup" })).toBeInTheDocument();
+  // 하나 더: 카드는 다음 이름으로 비워져 있다
+  expect(within(form).getByLabelText("Name")).toHaveValue("token");
   // 비밀값 대화상자를 닫으면 연 버튼으로 돌아간다.
   // 목록이 비어 빈 상태 판에도 같은 단추가 있다 — 누른 것은 머리의 단추(첫째)다
   await vi.waitFor(() =>
@@ -107,8 +113,8 @@ it("returns focus to the create button after cancelling", async () => {
   tokens([]);
   renderPage(<TokensPage />);
   await user.click(await screen.findByRole("button", { name: "Create an API token" }));
-  const form = await screen.findByRole("dialog", { name: "Create an API token" });
-  await user.click(within(form).getByRole("button", { name: "Cancel" }));
+  const form = await screen.findByRole("form", { name: "New API token" });
+  await user.click(within(form).getByRole("button", { name: "Close" }));
   await vi.waitFor(() => expect(form).not.toBeInTheDocument());
   // 목록이 비어 빈 상태 판에도 같은 단추가 있다 — 누른 것은 머리의 단추(첫째)다
   await vi.waitFor(() =>
@@ -143,7 +149,7 @@ it("explains an empty list and offers to create a token", async () => {
   expect(empty).toHaveTextContent("It is shown only once, when created.");
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   await userEvent.click(within(empty).getByRole("button", { name: "Create an API token" }));
-  expect(await screen.findByRole("dialog", { name: "Create an API token" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "New API token" })).toBeInTheDocument();
 });
 
 it("shows expiry, last use and the fence of a token", async () => {

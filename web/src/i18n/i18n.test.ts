@@ -54,6 +54,28 @@ import sanEn from "@/storage/i18n/en.json";
 import sanKo from "@/storage/i18n/ko.json";
 import homeEditEn from "@/dashboard/edit/i18n/en.json";
 import homeEditKo from "@/dashboard/edit/i18n/ko.json";
+import storageCreateEn from "@/storage/create/i18n/en.json";
+import storageCreateKo from "@/storage/create/i18n/ko.json";
+import accessCreateEn from "@/accounts/create/i18n/en.json";
+import accessCreateKo from "@/accounts/create/i18n/ko.json";
+import netCreateEn from "@/networks/create/i18n/en.json";
+import netCreateKo from "@/networks/create/i18n/ko.json";
+import placementCreateEn from "@/placement/create/i18n/en.json";
+import placementCreateKo from "@/placement/create/i18n/ko.json";
+import alertCreateEn from "@/alerts/create/i18n/en.json";
+import alertCreateKo from "@/alerts/create/i18n/ko.json";
+import certCreateEn from "@/certs/create/i18n/en.json";
+import certCreateKo from "@/certs/create/i18n/ko.json";
+import connCreateEn from "@/remotes/create/i18n/en.json";
+import connCreateKo from "@/remotes/create/i18n/ko.json";
+import protectCreateEn from "@/backups/create/i18n/en.json";
+import protectCreateKo from "@/backups/create/i18n/ko.json";
+import setupCreateEn from "@/setup/i18n/en.json";
+import setupCreateKo from "@/setup/i18n/ko.json";
+import vmSideCreateEn from "@/templates/create/i18n/en.json";
+import vmSideCreateKo from "@/templates/create/i18n/ko.json";
+import migrateCreateEn from "@/migrate/create/i18n/en.json";
+import migrateCreateKo from "@/migrate/create/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -117,10 +139,37 @@ it("has the same keys in every language", () => {
     [sanEn, sanKo, "san"],
     // 대시보드 편집 모드(`dashboard/edit/strings.ts`)
     [homeEditEn, homeEditKo, "homeEdit"],
+    // 스토리지 만들기 흐름(만들기 개편 CX-3 — `storage/create/load.ts`)
+    [storageCreateEn, storageCreateKo, "storageCreate"],
+    // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
+    [netCreateEn, netCreateKo, "netCreate"],
+    // 배치 규칙 만들기 흐름(CX-7 — `placement/create/load.ts`)
+    [placementCreateEn, placementCreateKo, "placementCreate"],
+    // 경보 규칙·알림 대상 만들기(CX-7 — `alerts/create/strings.ts`)
+    [alertCreateEn, alertCreateKo, "alertCreate"],
+    // 인증서·연결 만들기 흐름(CX-8 — `certs/create/load.ts`·`remotes/create/load.ts`)
+    [certCreateEn, certCreateKo, "certCreate"],
+    [connCreateEn, connCreateKo, "connCreate"],
+    // 보호 만들기 흐름(CX-6 — `backups/create/strings.ts`)
+    [protectCreateEn, protectCreateKo, "protectCreate"],
+    // Ceph·SDN 세우기와 Ceph 빠른 카드(CX-11 — `setup/strings.ts`)
+    [setupCreateEn, setupCreateKo, "setupCreate"],
+    // VM 곁 만들기 흐름(CX-9 — `templates/create/strings.ts`)
+    [vmSideCreateEn, vmSideCreateKo, "vmSideCreate"],
+    // 새 이전 작성기(CX-10 — `migrate/create/strings.ts`)
+    [migrateCreateEn, migrateCreateKo, "migrateCreate"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);
     expect(Object.keys(en)).not.toContain(top);
+  }
+  // 흐름 만들기 문구(만들기 개편 설계 §12 — 맨 위 `create`, 기본 묶음의 `create.*`(머리 "+" 메뉴)와 깊게 합친다): 계정·접근(CX-5)
+  for (const [one, two] of [[accessCreateEn, accessCreateKo]] as const) {
+    expect(keys(two).sort()).toEqual(keys(one).sort());
+    expect(Object.keys(one)).toEqual(["create"]);
+    for (const kind of Object.keys(one.create)) {
+      expect(Object.keys(en.create)).not.toContain(kind);
+    }
   }
 });
 

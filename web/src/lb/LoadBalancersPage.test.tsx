@@ -16,6 +16,7 @@ import {
   sdnView,
   vm,
 } from "@/test/fixtures";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
@@ -179,6 +180,12 @@ it("lists load balancers with a member health bar and opens the drawer", async (
   ).toBeVisible();
 });
 
+/** 패널을 열어 고르기 창의 칸을 채우고 적용한다 */
+async function apply(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+  await user.click(within(dialog).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+}
+
 it("creates a load balancer with VM members and says why other interfaces are blocked", async () => {
   mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB, API, BARE, GOLD] });
   ready([WEB_LB]);
@@ -208,25 +215,33 @@ it("creates a load balancer with VM members and says why other interfaces are bl
   const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
   await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a load balancer" });
-  await user.type(within(dialog).getByLabelText("Name"), "app-lb");
-  expect(within(dialog).getByLabelText("VIP network")).toHaveValue("t1");
-  const pick = within(dialog).getByLabelText("VM interface");
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  // 이름·VIP 망·VIP는 자동(VIP 망은 첫 후보, VIP는 서버가 다음 빈 주소)
+  expect(screen.getByRole("button", { name: /^VIP network: t1/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^VIP: Automatic/ })).toBeVisible();
+  const name = await openPanel(user, "Name");
+  await fillIn(user, "Name", "app-lb", name);
+  await apply(user, name);
+
+  const listener = await openPanel(user, "Listener 1");
   // 라우터의 다른 인터페이스(t2)의 NIC도 된다. 템플릿·IPv4 없는 NIC는 까닭과 함께 막힌다.
-  expect(within(pick).getByRole("option", { name: "api #1 (t2, 10.20.0.2)" })).toBeEnabled();
+  expect(within(listener).getByText("bare #1 (t1, —) — no IPv4 address on t1")).toBeVisible();
+  expect(within(listener).getByText("gold #1 (t1, 10.10.0.4) — a template")).toBeVisible();
+  expect(within(listener).queryByRole("option", { name: /^gold/ })).not.toBeInTheDocument();
+  await choose(user, listener, "api #1 (t2, 10.20.0.2)");
+  await fillIn(user, /^Port/, "8080", listener);
+  await apply(user, listener);
   expect(
-    within(pick).getByRole("option", { name: "bare #1 (t1, —) — no IPv4 address on t1" }),
-  ).toBeDisabled();
-  expect(
-    within(pick).getByRole("option", { name: "gold #1 (t1, 10.10.0.4) — a template" }),
-  ).toBeDisabled();
-  await user.selectOptions(pick, "api #1 (t2, 10.20.0.2)");
-  await user.click(within(dialog).getByRole("button", { name: "Add" }));
-  await user.clear(within(dialog).getByLabelText("Port"));
-  await user.type(within(dialog).getByLabelText("Port"), "8080");
-  await user.click(within(dialog).getByRole("checkbox", { name: /External VIP on ext/ }));
-  await user.type(within(dialog).getByLabelText("Source affinity in seconds (optional)"), "60");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    screen.getByRole("button", { name: /^Listener 1: TCP\/80 · 1 member · Health check/ }),
+  ).toBeVisible();
+
+  const external = await openPanel(user, "External VIP");
+  await user.click(within(external).getByRole("checkbox", { name: /External VIP on ext/ }));
+  await apply(user, external);
+  const affinity = await openPanel(user, "Source affinity");
+  await fillIn(user, "Source affinity in seconds (optional)", "60", affinity);
+  await apply(user, affinity);
+  await create(user);
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
     name: "app-lb",
@@ -254,21 +269,77 @@ it("creates a load balancer with VM members and says why other interfaces are bl
   ).toBeInTheDocument();
 });
 
-it("checks listeners before sending", async () => {
+it("checks listeners before sending and adds listeners from the plus tile", async () => {
   mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB] });
   ready([WEB_LB]);
   const user = userEvent.setup();
+  const { container } = renderPage(<LoadBalancersPage />, {
+    path: "/load-balancers",
+    url: "/load-balancers?create=1",
+  });
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  const add = await openPanel(user, "Add a listener");
+  // 더하기 칸은 쓰지 않은 다음 포트를 권한다
+  expect(within(add).getByLabelText("VIP port")).toHaveValue("443");
+  await fillIn(user, "VIP port", "80", add);
+  await apply(user, add);
+  expect(screen.getByRole("button", { name: /^Listener 2: TCP\/80/ })).toBeVisible();
+  await create(user);
+  const second = await screen.findByRole("dialog", { name: /^Listener 2/ });
+  expect(within(second).getByText("This protocol and port is already a listener.")).toBeVisible();
+  await fillIn(user, "VIP port", "8443", second);
+  await apply(user, second);
+  expect(screen.getByRole("button", { name: /^Listener 2: TCP\/8443/ })).toBeVisible();
+  await expectNoAxeViolations(container);
+});
+
+it("starts from a preset or from an existing load balancer", async () => {
+  mockLists({ node: [N1], network: [EXT, T1, T2], vm: [WEB, API] });
+  ready([WEB_LB]);
+  const sent: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/load-balancers"), async ({ request }) => {
+      const body = (await request.json()) as { name: string; spec: Record<string, unknown> };
+      sent.push(body);
+      return HttpResponse.json(
+        {
+          id: "019a0f3c-0000-7000-800c-00000000000f",
+          name: body.name,
+          revision: 1,
+          spec: body.spec,
+          status: {},
+        },
+        { status: 201 },
+      );
+    }),
+  );
+  const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
-  await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a load balancer" });
-  await user.type(within(dialog).getByLabelText("Name"), "x");
-  await user.click(within(dialog).getByRole("button", { name: "Add a listener" }));
-  const second = within(dialog).getByRole("group", { name: "Listener 2" });
-  await user.type(within(second).getByLabelText("VIP port"), "80");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(
-    await within(dialog).findByText("This protocol and port is already a listener."),
-  ).toBeVisible();
+  // 비슷하게 만들기: 같은 망·듣개·멤버·바깥 VIP, 이름은 겹치지 않게, 주소는 서버가 다시
+  await user.click((await rowMenuItem("web-lb", "Create similar…"))!);
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  expect(screen.getByRole("button", { name: /^Name: web-lb-2/ })).toBeVisible();
+  await create(user);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual({
+    name: "web-lb-2",
+    spec: {
+      network: "t1",
+      listeners: WEB_LB.spec.listeners,
+      external: { network: "ext" },
+    },
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Create a load balancer" }),
+    ).not.toBeInTheDocument(),
+  );
+
+  // 프리셋: HTTPS 443 그대로 넘기기(머리에서 고른다)
+  await user.click(screen.getByRole("button", { name: "Create a load balancer" }));
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  await user.selectOptions(screen.getByLabelText("Preset"), "HTTPS 443 passthrough");
+  expect(screen.getByRole("button", { name: /^Listener 1: TCP\/443/ })).toBeVisible();
 });
 
 it("edits only the changed fields with If-Match and deletes", async () => {
@@ -299,10 +370,17 @@ it("edits only the changed fields with If-Match and deletes", async () => {
   const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
   await user.click(await screen.findByRole("button", { name: "Edit web-lb" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
-  expect(within(dialog).getByLabelText("VIP network")).toBeDisabled();
-  await user.type(within(dialog).getByLabelText("Description (optional)"), "front");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
+  // 같은 작성기: VIP 망·VIP는 만든 뒤 바꿀 수 없다
+  const network = await openPanel(user, "VIP network");
+  expect(
+    within(network).getByText("This can’t change after the load balancer is created."),
+  ).toBeVisible();
+  await user.keyboard("{Escape}");
+  const description = await openPanel(user, "Description (optional)");
+  await user.type(within(description).getByLabelText("Description (optional)"), "front");
+  await apply(user, description);
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
     method: "PATCH",
@@ -407,25 +485,30 @@ it("keeps an external VIP on a network the user can't see and sends it only when
   const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
   await user.click(await screen.findByRole("button", { name: "Edit web-lb" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
+  await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
   // LB가 가진 외부 네트워크 이름을 보인다.
-  expect(within(dialog).getByRole("checkbox", { name: /External VIP on ext/ })).toBeChecked();
+  const external = await openPanel(user, "External VIP");
+  expect(within(external).getByRole("checkbox", { name: /External VIP on ext/ })).toBeChecked();
+  await user.keyboard("{Escape}");
   // 라우터를 읽을 수 없어도 다른 인터페이스(t2)의 NIC를 고를 수 있다(서버가 판단).
-  const pick = within(dialog).getAllByLabelText("VM interface")[0]!;
-  expect(within(pick).getByRole("option", { name: "api #1 (t2, 10.20.0.2)" })).toBeEnabled();
-  await user.type(within(dialog).getByLabelText("Description (optional)"), "front");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  const listener = await openPanel(user, "Listener 1");
+  expect(within(listener).getByRole("option", { name: "api #1 (t2, 10.20.0.2)" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  const description = await openPanel(user, "Description (optional)");
+  await user.type(within(description).getByLabelText("Description (optional)"), "front");
+  await apply(user, description);
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).not.toHaveProperty("external");
   expect(sent[0]).toMatchObject({ description: "front" });
 
   // 바깥 VIP 주소를 바꾸면 LB의 외부 네트워크로 보낸다.
   await user.click(await screen.findByRole("button", { name: "Edit web-lb" }));
-  const again = await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
-  const ip = within(again).getByLabelText("External VIP address (optional)");
-  await user.clear(ip);
-  await user.type(ip, "203.0.113.131");
-  await user.click(within(again).getByRole("button", { name: "Save" }));
+  await screen.findByRole("dialog", { name: "Edit load balancer web-lb" });
+  const again = await openPanel(user, "External VIP");
+  await fillIn(user, "External VIP address (optional)", "203.0.113.131", again);
+  await apply(user, again);
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1]).toMatchObject({ external: { network: "ext", ip: "203.0.113.131" } });
 });
@@ -442,11 +525,10 @@ it("says the router's external network is hidden when creating (review 2 #1)", a
   const user = userEvent.setup();
   renderPage(<LoadBalancersPage />);
   await user.click(await screen.findByRole("button", { name: "Create a load balancer" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a load balancer" });
+  await screen.findByRole("dialog", { name: "Create a load balancer" });
+  const external = await openPanel(user, "External VIP");
   expect(
-    await within(dialog).findByText(
-      "External VIP (the router's external network isn't visible to you)",
-    ),
+    within(external).getByText("External VIP (the router's external network isn't visible to you)"),
   ).toBeVisible();
 });
 

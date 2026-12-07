@@ -81,6 +81,7 @@ fn spec(
 ) -> VmRuntimeSpec {
     let (disks, cds) = effective_boot(&[None], &[None, None]);
     VmRuntimeSpec {
+        guest_os: None,
         scsi_controller: false,
         id,
         name: "it-cdrom".into(),

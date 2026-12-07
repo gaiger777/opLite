@@ -68,23 +68,30 @@ export interface RowAction {
  * 빨강으로, 못 하는 동작은 흐리게 + 까닭(메뉴 항목 아래 글, 막힌 주 동작은 풍선). `items`에서 빈 값(권한 없음)은 건너뛰고, 보일 것이 없으면
  * 아무것도 그리지 않는다. `menu`는 뒤에 더할 `DropdownMenuItem`들(변경 기록·YAML — `useConfigMenu().items`)이다.
  * `DataTable`의 `actions: true` 열에 둔다(휴대폰 카드에서는 이름 줄 오른쪽).
+ * `similar`를 주면(그 흐름이 "비슷하게 만들기"를 받을 때만 — 만들기 개편 설계 §7) ⋯ 메뉴 맨 위에 "비슷하게 만들기…"가 있다.
  */
 export function RowActions({
   name,
   primary,
   items = [],
   menu,
+  similar,
 }: {
   /** 행 이름 — ⋯ 단추와 주 동작의 읽어 주기 이름에 넣는다("lan의 동작") */
   name: string;
   primary?: RowAction | null | false;
   items?: readonly (RowAction | null | false | undefined)[];
   menu?: ReactNode;
+  /** "비슷하게 만들기…": 그 흐름의 `?create=1&from=<키>`로 간다 */
+  similar?: ((opener: HTMLElement) => void) | null;
 }) {
   const { t } = useTranslation();
   const reasonId = useId();
   const more = useRef<HTMLButtonElement>(null);
-  const shown = items.filter((item): item is RowAction => !!item);
+  const shown = [
+    similar && { id: "similar", label: t("rowActions.similar"), onSelect: similar },
+    ...items,
+  ].filter((item): item is RowAction => !!item);
   const plain = shown.filter((item) => !item.destructive);
   const danger = shown.filter((item) => item.destructive);
   const More = ACTION_ICONS.more;

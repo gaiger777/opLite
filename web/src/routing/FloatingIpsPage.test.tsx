@@ -161,32 +161,72 @@ it("attaches only to routed interfaces and says why others are blocked", async (
   });
 });
 
-it("creates a floating IP from an external network", async () => {
+it("creates a floating IP from an external network with one Enter in the quick card", async () => {
   mockLists({ node: [N1], network: [EXT, T1], vm: [WEB] });
-  lists([]);
-  let body: unknown;
+  lists([floatingIpView("203.0.113.101", "ext")]);
+  const bodies: unknown[] = [];
   server.use(
     http.post(apiUrl("/floating-ips"), async ({ request }) => {
-      body = await request.json();
-      // 서버는 리소스(보기가 아님)를 201로 돌려준다 — 주소는 서버가 고른다.
-      const { id, name, revision, spec, status } = floatingIpView("203.0.113.101", "ext");
+      bodies.push(await request.json());
+      // 서버는 리소스(보기가 아님)를 201로 돌려준다.
+      const { id, name, revision, spec, status } = floatingIpView("203.0.113.102", "ext");
       return HttpResponse.json({ id, name, revision, spec, status }, { status: 201 });
     }),
   );
-  renderPage(<FloatingIpsPage />);
+  const { container } = renderPage(<FloatingIpsPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Create a floating IP" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a floating IP" });
-  expect(within(dialog).getByLabelText("External network")).toHaveValue("ext");
-  await user.selectOptions(within(dialog).getByLabelText("Attach to (optional)"), [
+  const card = await screen.findByRole("form", { name: "Create a floating IP" });
+  // 표 위 제자리 카드: 주소는 유동 범위에서 안 쓴 첫 주소(라우터 바깥 주소·있는 유동 IP를 건너뜀), 외부 망은 하나뿐이라 자동
+  const address = within(card).getByLabelText("Address (optional)");
+  await waitFor(() => expect(address).toHaveFocus());
+  expect(address).toHaveValue("203.0.113.102");
+  expect(address).toHaveAccessibleDescription(/first free address in the floating IP ranges/);
+  expect(
+    within(card).getByRole("button", {
+      name: "External network: ext (auto: The only one you can use)",
+    }),
+  ).toBeVisible();
+  await user.selectOptions(within(card).getByLabelText("Attach to (optional)"), [
     `${WEB.id}/52:54:00:00:00:01`,
   ]);
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  await waitFor(() => expect(body).toBeDefined());
-  expect(body).toEqual({
-    spec: { network: "ext", target: { vm: WEB.id, mac: "52:54:00:00:00:01" } },
+  await user.click(address);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toEqual({
+    spec: {
+      network: "ext",
+      address: "203.0.113.102",
+      target: { vm: WEB.id, mac: "52:54:00:00:00:01" },
+    },
   });
-  expect(await screen.findByText("Created floating IP 203.0.113.101.")).toBeVisible();
+  // 토스트와 카드의 알림 줄
+  expect(await screen.findAllByText("Created floating IP 203.0.113.102.")).toHaveLength(2);
+  // 카드는 다음 것을 기다린다 — 주소를 비우면 옛 대화상자처럼 서버가 고른다
+  await user.clear(within(card).getByLabelText("Address (optional)"));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect(bodies[1]).toEqual({ spec: { network: "ext" } });
+  await expectNoAxeViolations(container);
+});
+
+it("opens the quick card from the address and keeps values when folded", async () => {
+  mockLists({ node: [N1], network: [EXT, T1], vm: [WEB] });
+  lists([floatingIpView("203.0.113.101", "ext")]);
+  renderPage(<FloatingIpsPage />, { path: "/floating-ips", url: "/floating-ips?create=1" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("form", { name: "Create a floating IP" });
+  await user.click(within(card).getByRole("button", { name: /^Name \(optional\)/ }));
+  await user.type(within(card).getByLabelText("Name (optional)"), "web-in");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(card).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Create a floating IP" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Create a floating IP" }));
+  const again = await screen.findByRole("form", { name: "Create a floating IP" });
+  expect(within(again).getByRole("button", { name: /^Name \(optional\): web-in/ })).toBeVisible();
+  // 이름 규칙은 카드가 먼저 본다(펼친 칸도 그대로)
+  await user.type(within(again).getByLabelText("Name (optional)"), "_X{Enter}");
+  expect(within(again).getByRole("alert")).toHaveTextContent(/lowercase/);
 });
 
 it("deletes a floating IP with If-Match", async () => {

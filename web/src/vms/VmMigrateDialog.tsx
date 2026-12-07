@@ -22,12 +22,12 @@ import { trackTask } from "@/tasks/tasks";
 import { availability } from "@/vms/actions";
 import { fleetReady, localDisks, migrationTargets } from "@/vms/migrate";
 
-// 다른 클러스터로 옮기기(계획 90-9): 고를 때 부품과 문구(`fleet/i18n`)를 함께 받는다.
-const FleetMoveDialog = lazy(() =>
+// 다른 클러스터로 옮기기(계획 90-9): 고를 때 부품과 문구(`fleet/i18n`)를 함께 받는다. 칸이 많아 옆 서랍이다.
+const FleetMoveSheet = lazy(() =>
   Promise.all([
     import("@/fleet/FleetMoveForm"),
     import("@/fleet/strings").then((m) => m.loadFleetStrings()),
-  ]).then(([m]) => ({ default: m.FleetMoveDialog })),
+  ]).then(([m]) => ({ default: m.FleetMoveSheet })),
 );
 
 type Where = "here" | "remote";
@@ -96,7 +96,7 @@ export function VmMigrateDialog({
   if (where === "remote" && fleet) {
     return (
       <Suspense fallback={null}>
-        <FleetMoveDialog
+        <FleetMoveSheet
           vm={vm}
           where={choice}
           initialRemote={initialRemote}

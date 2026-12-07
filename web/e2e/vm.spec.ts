@@ -24,6 +24,39 @@ async function signIn(page: Page) {
 }
 
 /** VM 상세 머리의 케밥 메뉴("Actions for {vm}")에서 항목을 고른다. 주 동작(시작·정지·콘솔·옮기기) 밖은 메뉴에 있다. */
+/** 스토리지 풀 작성기(만들기 개편 CX-6): 이름·연결(디렉터리) 패널을 채우고, 백업을 담을 풀이면 "담는 것"에서 켠 뒤 만든다. */
+async function createPool(page: Page, name: string, dir: string, backups = false) {
+  await page.getByRole("button", { name: "Create a storage pool" }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Create a storage pool" });
+  const panel = async (title: string) => {
+    await sheet.getByRole("button", { name: new RegExp(`^${title}:`) }).click();
+    return page.getByRole("dialog", { name: new RegExp(`^${title}`) });
+  };
+  let dialog = await panel("Name");
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  dialog = await panel("Connection details");
+  await dialog.getByLabel("Directory", { exact: true }).fill(dir);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  if (backups) {
+    dialog = await panel("Holds");
+    await dialog.getByLabel("Store backups", { exact: true }).check();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+  await sheet.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(sheet).toBeHidden();
+}
+
+/** 네트워크 작성기의 패널 하나를 연다 */
+async function networkPanel(page: Page, title: string) {
+  await page
+    .getByRole("dialog", { name: "Create a network" })
+    .getByRole("button", { name: new RegExp(`^${title}:`) })
+    .click();
+  return page.getByRole("dialog", { name: new RegExp(`^${title}`) });
+}
+
 async function vmMenu(page: Page, vm: string, item: string) {
   await page.getByRole("button", { name: `Actions for ${vm}`, exact: true }).click();
   await page.getByRole("menuitem", { name: item, exact: true }).click();
@@ -222,12 +255,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   // 풀을 만들고 이미지를 올린다. 볼륨은 가져오기 Task가 끝나면 준비된다(watch).
   await openItem(page, "Storage");
   // 화면의 주 단추는 "<대상> 만들기"다(계획 85). 풀이 없으면 빈 상태 판에도 같은 단추가 있다 — 머리의 것을 누른다.
-  await page.getByRole("button", { name: "Create a storage pool" }).first().click();
-  let dialog = page.getByRole("dialog", { name: "Create a storage pool" });
-  await dialog.getByLabel("Name").fill("local");
-  await dialog.getByLabel("Directory").fill(poolPath);
-  await dialog.getByRole("button", { name: "Create" }).click();
-  await expect(dialog).toBeHidden();
+  await createPool(page, "local", poolPath);
   // 풀 이름 칸에는 즐겨찾기 ★도 있다.
   await expect(page.getByRole("button", { name: "Favorite local", exact: true })).toBeVisible();
 
@@ -235,18 +263,20 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   // 주 단추는 "빈 볼륨 만들기", 올리기·URL에서 받기는 붙은 화살표 메뉴(계획 85-5)
   await page.getByRole("button", { name: "Other ways besides Create an empty volume" }).click();
   await page.getByRole("menuitem", { name: "Upload image" }).click();
-  dialog = page.getByRole("dialog", { name: "Upload a disk image" });
-  await dialog.getByLabel("Image file").setInputFiles(image);
-  await expect(dialog.getByLabel("File format")).toHaveValue("raw");
-  await dialog.getByLabel("Name").fill("root");
-  await dialog.getByLabel("Storage pool").selectOption("local");
-  await dialog.getByRole("button", { name: "Upload" }).click();
-  // 계획 77-8: 같은 창이 진행 창이 되어 끝(가져오기 Task 성공)까지 남는다. 끝나면 닫고 목록을 본다.
-  await expect(dialog.getByRole("status").filter({ hasText: "Volume ready" })).toBeVisible({
+  // 빠른 카드(만들기 개편 CX-7): 파일을 고르면 형식은 파일 이름에서, 풀은 하나뿐인 local(자동 칩)
+  const card = page.getByRole("form", { name: "Add a disk image" });
+  await card.getByLabel("Image file").setInputFiles(image);
+  await expect(card.getByRole("button", { name: /^File format: raw/ })).toBeVisible();
+  await card.getByLabel("Name", { exact: true }).fill("root");
+  await expect(card.getByRole("button", { name: /^Storage pool: local/ })).toBeVisible();
+  await card.getByRole("button", { name: /^Create/ }).click();
+  // 계획 77-8: 올리기는 진행 창이 되어 끝(가져오기 Task 성공)까지 남는다. 끝나면 닫고 목록을 본다.
+  const progress = page.getByRole("dialog", { name: "Upload a disk image" });
+  await expect(progress.getByRole("status").filter({ hasText: "Volume ready" })).toBeVisible({
     timeout: 60_000,
   });
-  await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
-  await expect(dialog).toBeHidden();
+  await progress.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(progress).toBeHidden();
   const root = page
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: "root", exact: true }) });
@@ -302,10 +332,11 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   // 스냅샷은 qcow2 디스크에만 만들 수 있다. 위에서 올린 raw 이미지를 qcow2로 가져왔다는 것이 전제다.
   await page.getByRole("tab", { name: "Snapshots & backups" }).click();
   await page.getByRole("button", { name: "Take snapshot" }).click();
-  dialog = page.getByRole("dialog", { name: "Take a snapshot of web" });
-  await dialog.getByLabel("Name").fill("before");
-  await expect(dialog.getByRole("checkbox", { name: "Include memory" })).toBeChecked();
-  await dialog.getByRole("button", { name: "Take snapshot" }).click();
+  // 빠른 카드(만들기 개편 CX-9)
+  let dialog = page.getByRole("dialog", { name: "Take a snapshot of web" });
+  await dialog.getByLabel("Name", { exact: true }).fill("before");
+  await expect(dialog.getByLabel("Include memory")).toBeChecked();
+  await dialog.getByRole("button", { name: /^Create/ }).click();
   await expect(dialog).toBeHidden();
   const before = page.getByRole("row").filter({ has: page.getByRole("cell", { name: /^before/ }) });
   // 메모리 스냅샷은 느린 CI 디스크에서 2분 넘게 걸린 적이 있다(그동안 VM은 "작업 중"으로 남는다).
@@ -319,11 +350,13 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page.getByTestId("vm-phase")).toHaveText("Running");
   await expect(before.getByText("Current", { exact: true })).toBeVisible();
 
-  // 실행 중인 VM은 지금 상태를 복사하지 않으므로 복제 대화상자는 최근 스냅샷을 원본으로 고른다.
+  // 실행 중인 VM은 지금 상태를 복사하지 않으므로 복제 카드는 최근 스냅샷을 원본으로 고른다(자동 칩 — 만들기 개편 CX-9).
   // 디스크를 QEMU가 쥐고 있어도 스냅샷에서는 복사할 수 있다.
   await vmMenu(page, "web", "Clone");
   dialog = page.getByRole("dialog", { name: "Clone web" });
-  await expect(dialog.getByLabel("Source").locator("option:checked")).toHaveText("Snapshot before");
+  await expect(
+    dialog.getByRole("button", { name: /^Source: Snapshot before \(auto: / }),
+  ).toBeVisible();
   await dialog.getByLabel("New VM name").fill("copy");
   await dialog.getByRole("button", { name: "Clone", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -432,8 +465,8 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await page.getByRole("button", { name: "Take snapshot" }).click();
   dialog = page.getByRole("dialog", { name: "Take a snapshot of web" });
   await dialog.getByLabel("Name", { exact: true }).fill("off");
-  await expect(dialog.getByRole("checkbox", { name: "Include memory" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Take snapshot" }).click();
+  await expect(dialog.getByLabel("Include memory")).toHaveCount(0);
+  await dialog.getByRole("button", { name: /^Create/ }).click();
   await expect(dialog).toBeHidden();
   const off = page.getByRole("row").filter({ has: page.getByRole("cell", { name: /^off/ }) });
   await expect(off.getByText("Current", { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -587,8 +620,10 @@ test("SDN is not set up: the empty state and the blocked SDN type", async ({ pag
   await openItem(page, "Networking");
   // 머리줄의 전역 만들기 메뉴가 아니라 목록의 만들기 단추
   await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create a network" });
-  await expect(dialog.getByRole("option", { name: "SDN (OVN) — not set up" })).toBeDisabled();
+  const types = await networkPanel(page, "Type");
+  const sdn = types.getByRole("option", { name: /^SDN \(OVN\)/ });
+  await expect(sdn).toHaveAttribute("aria-disabled", "true");
+  await expect(sdn).toContainText("not set up");
 });
 
 // 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다.
@@ -615,10 +650,19 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await signIn(page);
   await openItem(page, "Networking");
   await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create a network" });
-  await dialog.getByLabel("Name", { exact: true }).fill("e2e-lan");
-  await dialog.getByLabel("Bridge", { exact: true }).fill("e2ebr0");
-  await dialog.getByRole("button", { name: "Create" }).click();
+  let panel = await networkPanel(page, "Name");
+  await panel.getByLabel("Name", { exact: true }).fill("e2e-lan");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  panel = await networkPanel(page, "Bridge");
+  await panel.getByLabel("Bridge", { exact: true }).fill("e2ebr0");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await page
+    .getByRole("dialog", { name: "Create a network" })
+    .getByRole("button", { name: "Create", exact: true })
+    .click();
+  // 만든 뒤 기본은 "열기"(그 네트워크의 서랍) — 닫고 목록을 본다
+  await expect(page).toHaveURL(/[?&]network=e2e-lan/);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("cell", { name: "e2e-lan", exact: true })).toBeVisible();
 
   await openItem(page, "Networking", "Network diagram");
@@ -656,23 +700,19 @@ test("network topology and load balancers before SDN is set up", async ({ page }
 test("create a local backup store and see it in the list", async ({ page }) => {
   await signIn(page);
   await openItem(page, "Storage");
-  await page.getByRole("button", { name: "Create a storage pool" }).first().click();
-  const poolDialog = page.getByRole("dialog", { name: "Create a storage pool" });
-  await poolDialog.getByLabel("Name", { exact: true }).fill("e2e-bk");
-  await poolDialog.getByLabel("Directory", { exact: true }).fill(backupPoolPath);
-  await poolDialog.getByLabel("Store backups", { exact: true }).check();
-  await poolDialog.getByRole("button", { name: "Create" }).click();
-  await expect(poolDialog).toBeHidden();
+  await createPool(page, "e2e-bk", backupPoolPath, true);
 
   await openItem(page, "Backups", "Backup stores");
   await expect(page).toHaveURL(/\/backup-stores$/);
   await expect(page.getByText("No backup stores")).toBeVisible();
   await page.getByRole("button", { name: "Create a backup store" }).click();
   const wizard = page.getByRole("dialog", { name: "Create a backup store" });
-  await wizard.getByLabel("Name", { exact: true }).fill("e2e-st");
-  await expect(wizard.getByLabel("Backup pool", { exact: true })).toHaveValue("e2e-bk");
-  // 계획 85-6: 단계 셋이 한 서랍의 구획 셋 — 곧바로 만든다
-  await wizard.getByRole("button", { name: "Create" }).click();
+  // 작성기(만들기 개편 CX-6): 백업 풀은 하나뿐인 e2e-bk가 골라져 있다(아래 줄이 본다) — 이름만 바꾸고 만든다
+  await wizard.getByRole("button", { name: /^Name:/ }).click();
+  const named = page.getByRole("dialog", { name: /^Name/ });
+  await named.getByLabel("Name", { exact: true }).fill("e2e-st");
+  await named.getByRole("button", { name: "Apply" }).click();
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
   await expect(wizard).toBeHidden();
   const row = page
     .getByRole("row")

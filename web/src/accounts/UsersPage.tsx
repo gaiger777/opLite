@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, UserRound } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -21,9 +21,11 @@ import { useTableState } from "@/components/data-table/state";
 import { RowActions } from "@/components/RowActions";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { validName } from "@/vms/form";
+import { useCreateParam } from "@/lib/createParam";
+
+// 만들기 빠른 카드(만들기 개편 CX-5) — 작성기 조각과 문구는 처음 펼칠 때 받는다.
+const QuickUser = lazy(() => import("@/accounts/create/load").then((m) => m.quickUser()));
 
 type User = components["schemas"]["UserView"];
 type Role = components["schemas"]["Role"];
@@ -44,8 +46,7 @@ export function useUsers(enabled = true) {
   });
 }
 
-type Dialog =
-  { kind: "create" } | { kind: "role" | "password" | "delete" | "reset2fa"; user: User };
+type Dialog = { kind: "role" | "password" | "delete" | "reset2fa"; user: User };
 
 export function UsersPage() {
   const { t } = useTranslation();
@@ -61,6 +62,15 @@ export function UsersPage() {
   const navigate = useNavigate();
   const state = useTableState("users");
   const changed = () => queryClient.invalidateQueries({ queryKey: ["users"] });
+  // 빠른 카드: 한 번 펼치면 남겨 둔다(접어도 값이 남게)
+  const [creating, setCreating] = useState(false);
+  const [card, setCard] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const create = () => {
+    setCard(true);
+    setCreating(true);
+  };
+  useCreateParam(create, admin);
 
   // 메뉴에 없지만 주소로 직접 들어올 수 있다. 관리자가 아니면 읽지 않고 안내한다.
   if (!admin) {
@@ -184,12 +194,26 @@ export function UsersPage() {
         help="users"
         intro={t("help.users.intro")}
         actions={
-          <Button onClick={() => setDialog({ kind: "create" })}>
+          <Button ref={opener} aria-expanded={creating} onClick={create}>
             <Plus />
             {t("users.createTitle")}
           </Button>
         }
       />
+      {card && (
+        <Suspense fallback={null}>
+          <QuickUser
+            open={creating}
+            onOpenChange={(o) => {
+              setCreating(o);
+              if (!o) {
+                setTimeout(() => opener.current?.focus());
+              }
+            }}
+            onDone={changed}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="users"
         labelledBy="users-title"
@@ -209,7 +233,7 @@ export function UsersPage() {
             description={t("help.users.empty")}
             help="users.page"
             action={
-              <Button onClick={() => setDialog({ kind: "create" })}>
+              <Button onClick={create}>
                 <Plus />
                 {t("users.createTitle")}
               </Button>
@@ -218,7 +242,6 @@ export function UsersPage() {
         }
       />
       <p className="text-sm text-muted-foreground">{t("users.selfNote")}</p>
-      {dialog?.kind === "create" && <CreateUserDialog onClose={close} onDone={changed} />}
       {dialog?.kind === "role" && (
         <RoleDialog user={dialog.user} returnFocus={trigger} onClose={close} onDone={changed} />
       )}
@@ -289,66 +312,6 @@ function RoleSelect({
         </NativeSelectOption>
       ))}
     </NativeSelect>
-  );
-}
-
-function CreateUserDialog({ onClose, onDone }: { onClose(): void; onDone(): Promise<void> }) {
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<Role>("viewer");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  async function submit() {
-    const found = passwordErrors(password, confirm);
-    if (!validName(name)) {
-      found.name = "forms.name";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    await call(api.POST("/users", { body: { name, role, password } }));
-    toast.success(t("users.created", { name }));
-    await onDone();
-  }
-
-  return (
-    <FormDialog
-      title={t("users.createTitle")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field
-        id="user-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.users.name")}
-      >
-        {(a11y) => (
-          <Input
-            id="user-name"
-            autoComplete="off"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <Field id="user-role" label={t("users.role")} help={t("users.roleHint")}>
-        {(a11y) => <RoleSelect value={role} onChange={setRole} a11y={a11y} />}
-      </Field>
-      <PasswordFields
-        id="user"
-        password={password}
-        confirm={confirm}
-        errors={errors}
-        onPassword={setPassword}
-        onConfirm={setConfirm}
-      />
-    </FormDialog>
   );
 }
 

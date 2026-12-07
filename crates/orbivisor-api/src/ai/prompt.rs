@@ -90,11 +90,20 @@ pub fn user_text(
         "[context]\nasked by: {user} (role: {role})\ntime: {now_utc} (UTC)\ncluster: {cluster}, {nodes} node(s)\n"
     );
     if let Some(context) = context {
-        text.push_str(&format!(
-            "on screen: {} {}\n",
-            context.kind,
-            redact(&context.name)
-        ));
+        if context.kind == "create" {
+            // 작성기 머리 "도우미로 채우기"(만들기 개편 CX-12): 이름 칸은 만들 종류(만들기 판 id)다.
+            text.push_str(&format!(
+                "on screen: the create form for {}; help fill it in and offer the result as a draft \
+                 (propose_change kind=create_draft)\n",
+                redact(&context.name)
+            ));
+        } else {
+            text.push_str(&format!(
+                "on screen: {} {}\n",
+                context.kind,
+                redact(&context.name)
+            ));
+        }
     }
     for note in notes {
         text.push_str(&redact(note));
@@ -205,6 +214,26 @@ mod tests {
             "q",
         );
         assert!(!plain.contains("on screen"));
+        // 작성기의 "도우미로 채우기": 만들 종류와 초안으로 내라는 한 줄
+        let create = user_text(
+            &mut |s| s.to_string(),
+            "a",
+            "operator",
+            "t",
+            "c",
+            1,
+            Some(&AiContextRef {
+                kind: "create".into(),
+                name: "network".into(),
+            }),
+            &[],
+            "web, 10.30.0.0/24",
+        );
+        assert!(
+            create.contains("on screen: the create form for network;")
+                && create.contains("kind=create_draft"),
+            "{create}"
+        );
         // 끝난 제안의 결과는 맥락 안에 한 줄씩 들어간다.
         let notes = ["proposal p-1: rejected by the user".to_string()];
         let told = user_text(

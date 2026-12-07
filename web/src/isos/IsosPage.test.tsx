@@ -7,6 +7,7 @@ import { resetUploads } from "@/storage/upload";
 import { resetTasks } from "@/tasks/tasks";
 import { FakeXhr } from "@/test/fakeXhr";
 import { installVm, isoVolume, NODE, pool, poolState, task, volume } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { mockLists, renderPage } from "@/test/render";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
@@ -79,35 +80,44 @@ it("downloads an ISO into a directory or NFS pool", async () => {
       return HttpResponse.json(task("t1", "volume-download", "v9"), { status: 202 });
     }),
   );
-  renderPage(<IsosPage />);
+  const { container } = renderPage(<IsosPage />);
   const user = userEvent.setup();
-  // 주 단추는 "ISO 올리기", URL에서 받기는 붙은 화살표 메뉴에 있다
+  // 주 단추는 "ISO 올리기", URL에서 받기는 붙은 화살표 메뉴에 있다 — 둘 다 한 카드
   await user.click(await screen.findByRole("button", { name: "Other ways besides Upload ISO" }));
   await user.click(await screen.findByRole("menuitem", { name: "Download from URL" }));
-  const dialog = await screen.findByRole("dialog", { name: "Download an ISO image" });
+  const card = await screen.findByRole("form", { name: "Add an ISO image" });
+  await expectNoAxeViolations(container);
   // 블록 풀에는 ISO를 두지 않는다.
-  const pools = within(within(dialog).getByLabelText("Storage pool")).getAllByRole("option");
-  expect(pools.map((o) => o.textContent)).toEqual(["—", "local", "nas"]);
-  expect(within(dialog).queryByLabelText("File format")).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /^Storage pool/ }));
+  const pools = within(within(card).getByLabelText("Storage pool")).getAllByRole("option");
+  expect(pools.map((o) => o.textContent)).toEqual(["local", "nas"]);
+  expect(within(card).queryByRole("button", { name: /^File format/ })).not.toBeInTheDocument();
 
-  await user.type(within(dialog).getByLabelText("URL"), "ftp://mirror/alpine.iso");
-  await user.type(within(dialog).getByLabelText("SHA-256 (optional)"), "abc");
-  await user.click(within(dialog).getByRole("button", { name: "Download" }));
-  expect(within(dialog).getByText("Enter an http or https URL.")).toBeVisible();
-  expect(within(dialog).getByText("Use 64 hex digits.")).toBeVisible();
-  expect(within(dialog).getByText("A volume with this name already exists.")).toBeVisible();
-
-  await user.clear(within(dialog).getByLabelText("URL"));
+  await user.type(within(card).getByLabelText("Or download from URL"), "ftp://mirror/alpine.iso");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Enter an http or https URL.");
+  await user.clear(within(card).getByLabelText("Or download from URL"));
+  await user.type(within(card).getByLabelText("Or download from URL"), "https://mirror/alpine.iso");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "A volume with this name already exists.",
+  );
+  await user.click(within(card).getByRole("button", { name: /^SHA-256/ }));
+  await user.type(within(card).getByLabelText("SHA-256 (optional)"), "abc");
+  await user.clear(within(card).getByLabelText("Or download from URL"));
   await user.type(
-    within(dialog).getByLabelText("URL"),
+    within(card).getByLabelText("Or download from URL"),
     "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/x86_64/alpine-virt-3.20.3-x86_64.iso",
   );
   // URL 끝에서 이름을 제안한다.
-  expect(within(dialog).getByLabelText("Name")).toHaveValue("alpine-virt-3-20-3-x86-64");
-  await user.clear(within(dialog).getByLabelText("SHA-256 (optional)"));
-  await user.type(within(dialog).getByLabelText("SHA-256 (optional)"), "AB".repeat(32));
-  await user.selectOptions(within(dialog).getByLabelText("Storage pool"), "nas");
-  await user.click(within(dialog).getByRole("button", { name: "Download" }));
+  expect(within(card).getByLabelText("Name")).toHaveValue("alpine-virt-3-20-3-x86-64");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent("Use 64 hex digits.");
+  await user.clear(within(card).getByLabelText("SHA-256 (optional)"));
+  await user.type(within(card).getByLabelText("SHA-256 (optional)"), "AB".repeat(32));
+  await user.click(within(card).getByRole("button", { name: /^Storage pool/ }));
+  await user.selectOptions(within(card).getByLabelText("Storage pool"), "nas");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Download volume alpine-virt-3-20-3-x86-64")).toBeInTheDocument();
   expect(body).toEqual({
     name: "alpine-virt-3-20-3-x86-64",
@@ -116,7 +126,7 @@ it("downloads an ISO into a directory or NFS pool", async () => {
     sha256: "ab".repeat(32),
     content: "iso",
   });
-});
+}, 20_000);
 
 it("uploads an ISO as raw with the iso content", async () => {
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
@@ -137,17 +147,22 @@ it("uploads an ISO as raw with the iso content", async () => {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  renderPage(<IsosPage />);
+  renderPage(<IsosPage />, { path: "/isos", url: "/isos?create=1" });
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Upload ISO" }));
-  const dialog = await screen.findByRole("dialog", { name: "Upload an ISO image" });
-  const file = within(dialog).getByLabelText("Image file");
+  // ?create=1이 같은 카드를 연다
+  const card = await screen.findByRole("form", { name: "Add an ISO image" });
+  const file = within(card).getByLabelText("Image file");
   expect(file).toHaveAttribute("accept", ".iso");
   await user.upload(file, new File(["iso"], "Alpine Virt.iso"));
-  expect(within(dialog).getByLabelText("Name")).toHaveValue("alpine-virt");
-  expect(within(dialog).queryByLabelText("Format")).not.toBeInTheDocument();
-  await user.selectOptions(await within(dialog).findByLabelText("Storage pool"), "nas");
-  await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+  expect(within(card).getByLabelText("Name")).toHaveValue("alpine-virt");
+  // 접속한 노드에서 쓸 수 있는 ISO 풀은 nas 하나 — 자동
+  expect(
+    within(card).getByRole("button", {
+      name: "Storage pool: nas (auto: The pool with the most free space)",
+    }),
+  ).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: /^Format/ })).not.toBeInTheDocument();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
   await vi.waitFor(() => expect(FakeXhr.last).toBeDefined());
   expect(FakeXhr.last!.url).toContain(
     "/volumes/import?name=alpine-virt&pool=nas&format=raw&source_format=raw&content=iso",
@@ -163,5 +178,5 @@ it("explains an empty ISO library with upload and download buttons and more help
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   const [, upload] = screen.getAllByRole("button", { name: "Upload ISO" });
   await userEvent.click(upload!);
-  expect(await screen.findByRole("dialog", { name: "Upload an ISO image" })).toBeInTheDocument();
+  expect(await screen.findByRole("form", { name: "Add an ISO image" })).toBeInTheDocument();
 });

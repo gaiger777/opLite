@@ -13,6 +13,18 @@ export interface Edit {
 /** 계획 id → 초안 */
 export const planEdits = new Map<string, Edit>();
 
+/** 새 계획 작성기가 이 탭에 남기는 초안의 자리(만들기 개편 CX-11 — 새로 고침·뒤로 가기에 남음, 만들면·버리면 지움) */
+export const PAGE_DRAFT = "composer:dr-plan";
+
+export function forgetPageDraft() {
+  try {
+    sessionStorage.removeItem(PAGE_DRAFT);
+  } catch {
+    // 저장소 없음
+  }
+}
+
 export function forgetPlanEdits() {
   planEdits.clear();
+  forgetPageDraft();
 }
