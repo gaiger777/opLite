@@ -97,7 +97,8 @@
 ## 2. 조사 — 다른 곳은 어떻게 하나 (2026-12-07, 93-6 앞에서 문서로 다시 확인)
 
 다시 확인(2026-12-07): vSphere DPM `DemandCapacityRatioTarget` 63 %·`DemandCapacityRatioToleranceHost` 18 %(→ 45~81 %),
-켜기 판단 5분(`VmDemandHistorySecsHostOn` 300 s)·끄기 판단 40분(`VmDemandHistorySecsHostOff` 2400 s) — Broadcom KB 2007560.
+켜기 판단 5분(`VmDemandHistorySecsHostOn` 300 s) — Broadcom KB 310527·2007560. 끄기 판단 40분(`VmDemandHistorySecsHostOff` 2400 s)은
+널리 쓰이는 기본값이나 이번 검색에서 원문을 찾지 못함(설정 `off_window_mins`로 바꿀 수 있어 그대로 둠).
 oVirt `power_saving` 정책의 `EnableAutomaticHostPowerManagement`·`HostsInReserve`(빈 호스트 예비 수, 모자라면 켬). OpenStack Watcher
 `saving_energy`는 Ironic으로 끄고 켜며 `min_free_hosts_num`(기본 1)·`free_used_percent`(기본 10)로 빈 노드 예비를 둔다.
 아래 표·§9 기본값은 그대로 맞다 — 바꿀 것 없음.
