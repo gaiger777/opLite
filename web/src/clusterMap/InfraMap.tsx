@@ -54,7 +54,7 @@ export type { MapSelection } from "@/clusterMap/selection";
 const MapSheet = lazy(() => import("@/clusterMap/MapSheet").then((m) => ({ default: m.MapSheet })));
 // 범례는 펼칠 때 받는다(진단 §2.6 — 그림 밑 두 줄을 차지하지 않게, 지도 칸 예산)
 const Legend = lazy(() => import("@/clusterMap/Legend").then((m) => ({ default: m.Legend })));
-// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 24 KiB)
+// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 26 KiB)
 const MapList = lazy(() => import("@/clusterMap/MapList").then((m) => ({ default: m.MapList })));
 
 /** 이만큼 넘으면 판 하나만 보기를 권한다(§9.2) */

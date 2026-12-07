@@ -1,5 +1,5 @@
 // 지도 끌어 옮기기의 그림 몫(계획 71 §10): 놓을 수 있음 밝히기, 가장자리 보기 옮기기, 키보드 옮기기 모드(`m`). 끌기가
-// 있을 때만 쓰므로 서랍 조각과 함께 받는다(`dragLogic.scene` — 지도 조각 예산 24 KiB). 오기 전에는 끌기가 없다.
+// 있을 때만 쓰므로 서랍 조각과 함께 받는다(`dragLogic.scene` — 지도 조각 예산). 오기 전에는 끌기가 없다.
 import type { TFunction } from "i18next";
 
 import type { Focus, NavKey } from "@/clusterMap/keys";
