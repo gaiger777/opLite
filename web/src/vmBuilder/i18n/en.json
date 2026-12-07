@@ -286,6 +286,8 @@
       "blocked": "Cannot start as {{name}}: {{reason}}"
     },
     "pic": {
+      "required": "Required",
+      "optional": "Optional",
       "title": "VM diagram",
       "cores": "vCPUs",
       "memory": "Memory (GiB)",

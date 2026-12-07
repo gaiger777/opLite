@@ -286,6 +286,8 @@
       "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}"
     },
     "pic": {
+      "required": "필수",
+      "optional": "선택",
       "title": "VM 구성도",
       "cores": "vCPU",
       "memory": "메모리(GiB)",

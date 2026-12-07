@@ -1,5 +1,5 @@
-// VM 구성도(VM 만들기 가운데 — 눌러서 고르는 구조): VM 전체가 칸으로 한눈에 있다. 왼쪽은 CPU·메모리와 VM 본체(머리 줄 —
-// 이름·시작점·OS 고르기, 디스크(위가 먼저 부팅)·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC·첫 부팅·보호·펌웨어. 칸이나 그
+// VM 구성도(VM 만들기 가운데 — 눌러서 고르는 구조): VM 전체가 칸으로 한눈에 있다. 필수 — 왼쪽은 CPU·메모리와 VM 본체(머리 줄 —
+// 이름·시작점·OS 고르기, 디스크(위가 먼저 부팅)·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC. 선 아래 선택 — 첫 부팅·보호·펌웨어. 칸이나 그
 // 줄을 누르면 그 자리에 고르기 창(`Picker` — 넓은 화면 팝오버, 휴대폰 아래 서랍)이 열려 예전 부품 상자에 있던 것을 고른다.
 // 고르면 창이 닫히고 바뀐 칸이 잠깐 밝아진다. 칸은 지금 값이나 분명한 빈 상태("디스크 추가")를 보이고, 문제는 그 칸에(오류
 // 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 위로·아래로·빼기(부팅 순서 바꾸기)다.
@@ -163,7 +163,6 @@ function Compute() {
   return (
     <Panel
       id="compute"
-      className="vb-span"
       icon={<Cpu aria-hidden className="size-3.5" />}
       action={
         <Picker
@@ -664,9 +663,12 @@ export function Chassis() {
           })}
         </p>
       )}
+      <div className="vb-sep" role="separator" aria-label={t("vmBuilder.pic.required")}>
+        <span>{t("vmBuilder.pic.required")}</span>
+      </div>
       <div className="vb-pic">
-        <Compute />
         <div className="vb-stack">
+          <Compute />
           <Panel id="vm" quiet className="vb-box">
             <Head />
             <ListPanel
@@ -696,10 +698,15 @@ export function Chassis() {
             addLabel={t("vmBuilder.pic.addNic")}
             addMax={MAX_NICS}
           />
-          <FirstBoot />
-          <Protection />
-          <Firmware />
         </div>
+      </div>
+      <div className="vb-sep" role="separator" aria-label={t("vmBuilder.pic.optional")}>
+        <span>{t("vmBuilder.pic.optional")}</span>
+      </div>
+      <div className="vb-opt">
+        <FirstBoot />
+        <Protection />
+        <Firmware />
       </div>
     </section>
   );
