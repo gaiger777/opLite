@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { api, type ApiClient, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
-import type { Network } from "@/api/types";
+import type { Network, Vm } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -26,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { fmt4, ip4, nextFreeCidr } from "@/composer/suggest";
 import { errorMessage } from "@/i18n/errors";
 import {
   isInstanceIdWarning,
@@ -63,6 +64,28 @@ type Step = "target" | "plan" | "progress" | "finish";
  * 계획 표(VM마다 방식·주소·출처·막힘·경고 — cloud-init instance-id 바뀜은 눈에 띄게, 주소 고쳐 넣기·VM 빼기·방식 바꾸고 다시
  * 계획) ③ 시작 → 진행(NIC마다 상태, 멈춤·이어 하기·되돌리기) ④ 끝내기(라우터 고르기). 끝나지 않은 옮기기가 있으면 ③에서 연다.
  */
+/**
+ * 새 SDN 네트워크의 CIDR 권하기(만들기 개편 CX-4): 원본 망의 VM이 가진 IPv4가 있으면 그 /24(주소가 그대로 간다 — 게이트웨이는
+ * 물리 라우터라 비움), 없으면 다른 망과 겹치지 않는 다음 /24(`nextFreeCidr`, 게이트웨이 .1). 어느 쪽도 못 정하면 null.
+ */
+export function suggestCidr(
+  source: Network,
+  networks: readonly Network[],
+  vms: readonly Vm[],
+): { cidr: string; gateway: string } | null {
+  const known = vms
+    .flatMap((vm) => vm.spec.nics ?? [])
+    .filter((nic) => nic.network === source.name)
+    .flatMap((nic) => nic.ips ?? [])
+    .map((ip) => ip4(ip.split("/")[0]!))
+    .find((n) => n !== null);
+  if (known !== undefined && known !== null) {
+    return { cidr: `${fmt4(known - (known % 256))}/24`, gateway: "" };
+  }
+  const free = nextFreeCidr(networks.filter((n) => n.name !== source.name));
+  return free ? { cidr: free.value.cidr, gateway: free.value.gateway } : null;
+}
+
 export function MigrationWizard({ source, onClose }: { source: Network; onClose(): void }) {
   const { t } = useTranslation();
   const migrations = useMigrations();
@@ -202,8 +225,13 @@ function TargetStep({
   const [target, setTarget] = useState(spec.target);
   const chosen = target || targets[0]?.name || "";
   const [newName, setNewName] = useState(`${source.name}-sdn`.slice(0, 63));
-  const [cidr, setCidr] = useState("");
-  const [gateway, setGateway] = useState("");
+  // null: 아직 손대지 않음 — 권한 값(만들기 개편 CX-4)을 보인다
+  const [cidr, setCidr] = useState<string | null>(null);
+  const [gateway, setGateway] = useState<string | null>(null);
+  const vms = useList("vm");
+  const suggested = suggestCidr(source, networks.data ?? [], vms.data ?? []);
+  const cidrValue = cidr ?? suggested?.cidr ?? "";
+  const gatewayValue = gateway ?? (cidr === null ? (suggested?.gateway ?? "") : "");
   const [mode, setMode] = useState<MigrationMode>(spec.mode ?? "auto");
   const [bridge, setBridge] = useState(spec.bridge !== false);
   const [bridgeNode, setBridgeNode] = useState(spec.bridge_node ?? "");
@@ -231,9 +259,9 @@ function TargetStep({
       if (!validName(newName)) {
         found.name = "forms.name";
       }
-      const rows = [{ ...emptySubnetRow(), cidr, gateway }];
+      const rows = [{ ...emptySubnetRow(), cidr: cidrValue, gateway: gatewayValue }];
       const subnet = subnetErrors(rows, false);
-      if (cidr.trim() === "") {
+      if (cidrValue.trim() === "") {
         found.cidr = "migration.errors.cidr";
       } else if (Object.keys(subnet).length > 0) {
         found.cidr = Object.values(subnet)[0]!;
@@ -259,7 +287,9 @@ function TargetStep({
               name: newName,
               spec: {
                 sdn: {},
-                subnets: [toSubnet({ ...emptySubnetRow(), cidr, gateway })],
+                subnets: [
+                  toSubnet({ ...emptySubnetRow(), cidr: cidrValue, gateway: gatewayValue }),
+                ],
                 ...(source.spec.folder && { folder: source.spec.folder }),
               },
             },
@@ -370,7 +400,7 @@ function TargetStep({
                 <Input
                   id="mig-new-cidr"
                   placeholder="192.168.10.0/24"
-                  value={cidr}
+                  value={cidrValue}
                   onChange={(e) => setCidr(e.target.value)}
                   {...a11y}
                 />
@@ -385,7 +415,7 @@ function TargetStep({
                 <Input
                   id="mig-new-gateway"
                   placeholder="192.168.10.1"
-                  value={gateway}
+                  value={gatewayValue}
                   onChange={(e) => setGateway(e.target.value)}
                   {...a11y}
                 />

@@ -1,0 +1,28 @@
+{
+  "connCreate": {
+    "remote": {
+      "urlHint": "The address of one node of the remote cluster, such as https://10.0.0.5:8006. The CA is fetched as soon as you stop typing.",
+      "tokenHint": "On the remote cluster, open Settings › API tokens, create a token and paste it here. This cluster can do there only what that token's user may do.",
+      "probing": "Getting the CA of this URL…",
+      "probeAgain": "Get the CA again",
+      "normalized": "Saved as {{url}}",
+      "why": {
+        "name": "From the URL"
+      },
+      "errors": {
+        "url": "Enter the URL of a node of the remote cluster.",
+        "token": "Enter an API token of the remote cluster."
+      },
+      "created": "Added remote cluster {{name}}.",
+      "nameHelp": "The name this cluster uses for the remote cluster, such as dr-site. It cannot be changed later."
+    },
+    "vmware": {
+      "trust": "I compared the fingerprint with the one vCenter or ESXi shows, and trust this certificate.",
+      "trustFirst": "Compare the fingerprint and tick that you trust the certificate.",
+      "why": {
+        "name": "From the host",
+        "port": "The HTTPS port of vCenter and ESXi"
+      }
+    }
+  }
+}

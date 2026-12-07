@@ -26,7 +26,7 @@ orbivisorctl node list                             # UNDERLAY 열: VXLAN 패킷�
 orbivisorctl vm create web --memory 1024 --disk root --nic ov --start
 ```
 
-웹은 네트워크 만들기에서 종류(브리지·VXLAN)를 고르고, 목록에 종류·브리지·VLAN/VNI·MTU를, 노드 목록에
+웹은 네트워크 작성기의 [종류] 카드에서 브리지·VXLAN을 고르고(VNI는 다음 빈 값 자동), 목록에 종류·브리지·VLAN/VNI·MTU를, 노드 목록에
 "언더레이 주소"를 보인다. API는 `POST /api/v1/networks`의 `{"spec": {"vxlan": {"vni": 1000}, "mtu": 1450}}`
 (`mtu`는 선택), Node `status.underlay`다.
 
@@ -367,8 +367,8 @@ orbivisorctl sdn status
 orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(409 sdn_last_central). 꺼진 노드는 다른 중앙이 내쫓는다
 ```
 
-웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 설정 시작" 마법사다(① 중앙 노드 — 투표 멤버 셋을 미리 고름 ② 설치 진행과
-나머지 중앙의 합류 ③ chassis — 노드마다·"모든 노드에 설치"). 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). API는
+웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 설정 시작"이 여는 작성기 서랍이다(만들기 개편 CX-11 — [중앙 노드](투표 멤버 셋
+자동)·[첫 노드 주소]·[연결할 노드(chassis)](기본 다른 노드 모두) → "설치"를 누르면 첫 세우기·나머지 중앙 합류·chassis 설치를 차례로, 실패하면 멈추고 "다시"). 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). API는
 `GET/POST /api/v1/sdn`(`{"node": "n1", "address": "10.1.0.11"}`), `POST /api/v1/sdn/centrals`(`{"node": "n2"}`),
 `DELETE /api/v1/sdn/centrals/{node}`, `POST /api/v1/sdn/chassis`(`{"nodes": [...]}` 또는 `{"all": true}`, 노드마다 Task 목록)이다.
 모두 루트 `cluster.admin`(읽기는 `cluster.read`)이다.
@@ -444,8 +444,8 @@ orbivisorctl network subnet remove tenant-b fd00:20::/64             # 그 주�
 
 `--subnet`은 `CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
 [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless][,description=TEXT]`이다(`floating`은 [공급자 네트워크](#외부공급자-네트워크와-노드-physnet),
-`ipv6-mode`는 [IPv6](#ipv6-slaacdhcpv6ra)). 웹은 네트워크 만들기의
-종류 "SDN(OVN)"과 서브넷 표, 목록에서 이름(또는 "열기")을 누르면 여는 상세 서랍 `?network=<이름>`(개요 탭의 라우터·서브넷 편집, 연결된 VM 탭의 IP 표,
+`ipv6-mode`는 [IPv6](#ipv6-slaacdhcpv6ra)). 웹은 네트워크 작성기의
+종류 "SDN(OVN)"과 [서브넷] 패널(다음 빈 /24 자동), 목록에서 이름(또는 "열기")을 누르면 여는 상세 서랍 `?network=<이름>`(개요 탭의 라우터·서브넷 편집, 연결된 VM 탭의 IP 표,
 권한 탭)이다. API는 `POST /api/v1/networks`의
 `{"spec": {"sdn": {}, "mtu": 1442, "subnets": [{"cidr": "10.10.0.0/24", "dns_servers": ["10.0.0.53"]}]}}`,
 `PATCH /api/v1/networks/{name}`(`{"subnets": [...]}` — 목록 전체, `If-Match`), `GET /api/v1/networks/{name}/ips`(`?live=false`면
@@ -642,7 +642,7 @@ orbivisorctl router get r1
 orbivisorctl router delete r1                                     # 인터페이스가 없어야 한다(409 router_in_use)
 ```
 
-웹은 **인프라 › 네트워크 › 라우터·유동 IP › 라우터**(`/routers`) 보기다. "라우터 만들기"(이을 SDN 네트워크와 바깥 네트워크)와, 이름을 누르면
+웹은 **인프라 › 네트워크 › 라우터·유동 IP › 라우터**(`/routers`) 보기다. "라우터 만들기" 작성기 서랍([바깥 네트워크](없으면 창 안 공급자 망 빠른 카드)·[이을 네트워크] — 만든 뒤 "열기")와, 이름을 누르면
 여는 서랍: 인터페이스 더하기·빼기(붙일 수 있는 네트워크만 보임), 바깥 네트워크와 SNAT 바꾸기, 정적 경로 표, 게이트웨이 표
 (노드·노드 우선순위·순위·주인), "게이트웨이 노드 없음" 경고 띠, 물리 라우터에 둘 IPv6 경로.
 
@@ -741,8 +741,8 @@ orbivisorctl fip detach web
 orbivisorctl fip delete web                                     # 붙어 있어도 지운다(떼고 지움)
 ```
 
-웹은 **인프라 › 네트워크 › 라우터·유동 IP › 유동 IP**(`/floating-ips`) 보기다. 목록(주소·붙은 VM 링크·상태 칩), "유동 IP 만들기"(바깥 네트워크,
-주소·이름은 선택, 곧바로 붙일 곳), 행마다 "붙이기"(라우팅되는 오버레이 SDN 인터페이스만 고를 수 있고, 못 고르는 것에는 까닭 —
+웹은 **인프라 › 네트워크 › 라우터·유동 IP › 유동 IP**(`/floating-ips`) 보기다. 목록(주소·붙은 VM 링크·상태 칩), "유동 IP 만들기" 빠른 카드(바깥 네트워크 하나면 자동,
+주소는 빈 첫 주소 자동·이름은 선택, 곧바로 붙일 곳), 행마다 "붙이기"(라우팅되는 오버레이 SDN 인터페이스만 고를 수 있고, 못 고르는 것에는 까닭 —
 템플릿, 라우터에 없음, IPv4 없음, 다른 유동 IP가 붙음, 권한 없음. 라우팅은 서버가 `GET /routers`의 `routed`로 알려 볼 수 없는
 라우터 뒤의 인터페이스도 고를 수 있다)·"떼기"·삭제. VM 상세 › 하드웨어의 NIC 표에 "유동 IP" 칸(링크)이 있다
 — 붙이기·떼기는 유동 IP 보기에서 한다.
@@ -901,7 +901,7 @@ orbivisorctl lb list                                      # NAME NETWORK VIP EXT
   (`online|offline|error|unchecked|missing`)·`warning`, `live_error`를 더한다(`?live=false`면 OVN을 읽지 않음). 감사 `lb create web-lb …`.
   웹 목록은 `?live=false`(OVN을 읽지 않음)를 watch 사건마다 다시 읽고, 멤버 건강만 `live`로 30초마다 따로 읽어 얹는다. 한 멤버의 경고가
   여럿이면(`; `로 이음) 하나씩 번역해 보인다. 부른 사람이 읽을 수 없는 VM의 멤버는 보기에서 VM id·MAC·주소 없이 건강만 나오고, 웹은
-  "볼 수 없는 VM"으로 보인다. 웹 고치기 대화상자는 바깥 VIP 확인란이나 주소를 바꿨을 때만 `external`을 보낸다 — 라우터의 외부
+  "볼 수 없는 VM"으로 보인다. 웹 고치기(만들기와 같은 작성기 — 바꾼 칸만 `PATCH`)는 바깥 VIP나 주소를 바꿨을 때만 `external`을 보낸다 — 라우터의 외부
   네트워크를 볼 수 없어도 있는 바깥 VIP가 그대로 남는다. 라우터를 읽을 수 없으면 멤버 후보 NIC를 라우터에 붙은 모든 오버레이
   네트워크에서 내놓고, 닿지 않는 것은 서버(400 `lb_member_unreachable`)가 가린다.
 

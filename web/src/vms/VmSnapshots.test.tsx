@@ -9,6 +9,7 @@ import { hardware, NODE, pool, replicatedVm, snapshot, task, vm, volume } from "
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
+import { VmSnapshotDialog } from "@/vms/VmSnapshots";
 
 afterEach(resetTasks);
 
@@ -31,6 +32,19 @@ const taking = snapshot("taking", web, 3, {
 });
 // 다른 VM의 스냅샷은 보이지 않는다.
 const other = snapshot("other", vm("db", "stopped"), 4);
+
+/** "스냅샷 찍기"에 붙은 빠른 카드(조각이 오면) */
+async function openCard() {
+  const card = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  await within(card).findByRole("form", { name: "Take a snapshot of web" });
+  return card;
+}
+
+/** 이름 칸(지금 시각으로 채워 있다)을 바꾼다 */
+async function name(card: HTMLElement, value: string) {
+  await userEvent.clear(within(card).getByLabelText("Name"));
+  await userEvent.type(within(card).getByLabelText("Name"), value);
+}
 
 function open(v: Vm, as = ADMIN) {
   return renderPage(<VmDetailPage />, {
@@ -92,16 +106,19 @@ it("takes a memory snapshot of a running VM and follows its task", async () => {
   );
   open(web);
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
+  // 이름은 지금 시각으로 채워 있다(Enter 한 번이면 찍는다)
+  expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toMatch(
+    /^\d{8}-\d{4}$/,
+  );
   expect(within(dialog).getByLabelText("Include memory")).toBeChecked();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "base");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "base");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(within(dialog).getByText("This VM already has a snapshot with this name.")).toBeVisible();
 
-  await userEvent.clear(within(dialog).getByLabelText("Name"));
-  await userEvent.type(within(dialog).getByLabelText("Name"), "before-upgrade");
+  await name(dialog, "before-upgrade");
   await userEvent.type(within(dialog).getByLabelText("Description"), "kernel 6.12");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Take snapshot before-upgrade of web")).toBeInTheDocument();
   expect(body).toEqual({ name: "before-upgrade", description: "kernel 6.12", memory: true });
 });
@@ -122,11 +139,11 @@ it("takes only a disk snapshot of a VM whose hardware changed while running", as
   );
   open(hot);
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
   expect(within(dialog).queryByLabelText("Include memory")).not.toBeInTheDocument();
   expect(within(dialog).getByText(/so the snapshot holds only its disks/)).toBeInTheDocument();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "base");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "base");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Take snapshot base of web")).toBeInTheDocument();
   expect(body).toEqual({ name: "base", description: "", memory: false });
 });
@@ -150,10 +167,10 @@ it.each([
   );
   open(web);
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
   expect(within(dialog).getByLabelText("Include memory")).toBeChecked();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "m");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "m");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await within(dialog).findByText(message)).toBeInTheDocument();
 });
 
@@ -170,10 +187,10 @@ it("offers only a disk snapshot of a stopped VM", async () => {
   open(off);
   expect(await screen.findByText("No snapshots.")).toBeInTheDocument();
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
   expect(within(dialog).queryByLabelText("Include memory")).not.toBeInTheDocument();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "base");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "base");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Take snapshot base of web")).toBeInTheDocument();
   expect(body).toEqual({ name: "base", description: "", memory: false });
   await waitFor(() => expect(screen.getByRole("button", { name: "Take snapshot" })).toHaveFocus());
@@ -191,10 +208,10 @@ it("takes only a disk snapshot of a running VM without disks", async () => {
   );
   open(diskless);
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
   expect(within(dialog).queryByLabelText("Include memory")).not.toBeInTheDocument();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "base");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "base");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Take snapshot base of web")).toBeInTheDocument();
   expect(body).toEqual({ name: "base", description: "", memory: false });
 });
@@ -247,7 +264,7 @@ it("takes a running VM's snapshot of disks in LVM-thin pools without memory", as
   );
   open(web);
   await userEvent.click(await screen.findByRole("button", { name: "Take snapshot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const dialog = await openCard();
   // LV 스냅샷은 메모리를 담지 못한다(서버가 409).
   expect(within(dialog).queryByLabelText("Include memory")).not.toBeInTheDocument();
   expect(
@@ -255,8 +272,8 @@ it("takes a running VM's snapshot of disks in LVM-thin pools without memory", as
       "Disks in LVM-thin, ZFS and Ceph RBD pools are saved without memory. A running VM pauses briefly while they are saved.",
     ),
   ).toBeVisible();
-  await userEvent.type(within(dialog).getByLabelText("Name"), "base");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Take snapshot" }));
+  await name(dialog, "base");
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Take snapshot base of web")).toBeInTheDocument();
   expect(body).toEqual({ name: "base", description: "", memory: false });
 });
@@ -577,4 +594,25 @@ it.each([
   open(failed);
   const shown = (await screen.findByText("Last scheduled snapshot failed:")).parentElement;
   expect(shown).toHaveTextContent(`Last scheduled snapshot failed: ${text}`);
+});
+
+it("takes a snapshot with the time as its name in one Enter from outside the tab", async () => {
+  mockLists({ vm: [web], node: [NODE], volume: [volume("web-root", "local")], snapshot: [] });
+  let body: { name: string } | undefined;
+  server.use(
+    http.post(apiUrl(`/vms/${web.id}/snapshots`), async ({ request }) => {
+      body = (await request.json()) as { name: string };
+      return HttpResponse.json(task("t1", "snapshot-create", web.id), { status: 202 });
+    }),
+  );
+  const onClose = vi.fn();
+  renderPage(<VmSnapshotDialog vm={web} onClose={onClose} />);
+  const dialog = await screen.findByRole("dialog", { name: "Take a snapshot of web" });
+  const field = await within(dialog).findByLabelText("Name");
+  await waitFor(() => expect(field).toHaveFocus());
+  const name = (field as HTMLInputElement).value;
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(body).toEqual({ name, description: "", memory: true });
+  expect(name).toMatch(/^\d{8}-\d{4}$/);
 });

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, KeyRound, Plus, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -19,7 +19,6 @@ import {
   useCertificates,
   useDnsProviders,
 } from "@/certs/api";
-import { AccountDialog, CertificateDialog, DnsDialog } from "@/certs/dialogs";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
 import { EmptyState } from "@/components/EmptyState";
@@ -29,10 +28,16 @@ import { StatusChip } from "@/components/StatusChip";
 import { RowActions } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/i18n/errors";
+import { useCreateParam } from "@/lib/createParam";
 import { formatDate } from "@/lib/format";
 import { SettingsDraftProvider } from "@/settings/draft";
 import { SettingRow, SettingsCard } from "@/settings/parts";
 import { trackTask } from "@/tasks/tasks";
+
+// 만들기(만들기 개편 CX-8): 인증서는 작성기 서랍, ACME 계정·DNS 공급자는 카드 안 빠른 카드 — 조각과 문구는 처음 열 때 받는다.
+const CertCreate = lazy(() => import("@/certs/create/load").then((m) => m.loadCertCreate()));
+const QuickAccount = lazy(() => import("@/certs/create/load").then((m) => m.loadQuickAccount()));
+const QuickDns = lazy(() => import("@/certs/create/load").then((m) => m.loadQuickDns()));
 
 type Deleting =
   | { kind: "account"; item: AcmeAccount }
@@ -130,8 +135,32 @@ export function CertificatesPage() {
   const accounts = useAccounts(readable);
   const dns = useDnsProviders(readable);
   const certs = useCertificates(readable);
-  const [creating, setCreating] = useState<"account" | "dns" | "certificate" | null>(null);
+  // 인증서 작성기(`from` — 비슷하게 만들기의 원본)
+  const [creating, setCreating] = useState<{ from?: Certificate } | null>(null);
+  // 빠른 카드: 한 번 펼치면 남겨 둔다(접어도 값이 남게) — 없음은 아직 펼친 적 없음
+  const [cards, setCards] = useState<{ account?: boolean; dns?: boolean }>({});
+  const opener = useRef<HTMLElement | null>(null);
+  const openCard = (card: "account" | "dns", el: HTMLElement) => {
+    opener.current = el;
+    setCards((c) => ({ ...c, [card]: true }));
+  };
+  const cardChange = (card: "account" | "dns") => (open: boolean) => {
+    setCards((c) => ({ ...c, [card]: open }));
+    if (!open) {
+      setTimeout(() => {
+        if (opener.current?.isConnected) {
+          opener.current.focus();
+        }
+      });
+    }
+  };
   const [deleting, setDeleting] = useState<Deleting | null>(null);
+  // `?create=1`(만들기 판), `&from=<이름>`(비슷하게 만들기)
+  useCreateParam(
+    ({ from }) => setCreating({ from: certs.data?.find((c) => c.name === from) }),
+    write,
+    certs.isSuccess,
+  );
 
   async function renew(cert: Certificate) {
     try {
@@ -200,11 +229,7 @@ export function CertificatesPage() {
           actions={
             write &&
             (certs.data?.length ?? 0) > 0 && (
-              <Button
-                size="sm"
-                disabled={accountList.length === 0}
-                onClick={() => setCreating("certificate")}
-              >
+              <Button size="sm" onClick={() => setCreating({})}>
                 <Plus />
                 {t("certs.cert.open")}
               </Button>
@@ -222,10 +247,7 @@ export function CertificatesPage() {
               help="certs.page"
               action={
                 write && (
-                  <Button
-                    disabled={accountList.length === 0}
-                    onClick={() => setCreating("certificate")}
-                  >
+                  <Button onClick={() => setCreating({})}>
                     <Plus />
                     {t("certs.cert.open")}
                   </Button>
@@ -254,6 +276,7 @@ export function CertificatesPage() {
                         label: t("certs.renewNow"),
                         onSelect: () => void renew(cert),
                       }}
+                      similar={() => setCreating({ from: cert })}
                       items={[
                         {
                           id: "delete",
@@ -285,13 +308,29 @@ export function CertificatesPage() {
           actions={
             write &&
             accountList.length > 0 && (
-              <Button size="sm" variant="outline" onClick={() => setCreating("account")}>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={cards.account === true}
+                onClick={(e) => openCard("account", e.currentTarget)}
+              >
                 <Plus />
                 {t("certs.account.open")}
               </Button>
             )
           }
         >
+          {cards.account !== undefined && (
+            <Suspense fallback={null}>
+              <div className={cards.account ? "p-3" : "contents"}>
+                <QuickAccount
+                  open={cards.account}
+                  onOpenChange={cardChange("account")}
+                  taken={accountList.map((a) => a.name)}
+                />
+              </div>
+            </Suspense>
+          )}
           {body(
             accounts,
             <EmptyState
@@ -301,7 +340,7 @@ export function CertificatesPage() {
               help="certs.directory"
               action={
                 write && (
-                  <Button onClick={() => setCreating("account")}>
+                  <Button onClick={(e) => openCard("account", e.currentTarget)}>
                     <Plus />
                     {t("certs.account.open")}
                   </Button>
@@ -357,13 +396,29 @@ export function CertificatesPage() {
           actions={
             write &&
             dnsList.length > 0 && (
-              <Button size="sm" variant="outline" onClick={() => setCreating("dns")}>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={cards.dns === true}
+                onClick={(e) => openCard("dns", e.currentTarget)}
+              >
                 <Plus />
                 {t("certs.dns.open")}
               </Button>
             )
           }
         >
+          {cards.dns !== undefined && (
+            <Suspense fallback={null}>
+              <div className={cards.dns ? "p-3" : "contents"}>
+                <QuickDns
+                  open={cards.dns}
+                  onOpenChange={cardChange("dns")}
+                  taken={dnsList.map((d) => d.name)}
+                />
+              </div>
+            </Suspense>
+          )}
           {body(
             dns,
             <EmptyState
@@ -372,7 +427,7 @@ export function CertificatesPage() {
               help="certs.challenge"
               action={
                 write && (
-                  <Button variant="outline" onClick={() => setCreating("dns")}>
+                  <Button variant="outline" onClick={(e) => openCard("dns", e.currentTarget)}>
                     <Plus />
                     {t("certs.dns.open")}
                   </Button>
@@ -410,14 +465,10 @@ export function CertificatesPage() {
           )}
         </SettingsCard>
         <ClusterCa />
-        {creating === "account" && <AccountDialog onClose={() => setCreating(null)} />}
-        {creating === "dns" && <DnsDialog onClose={() => setCreating(null)} />}
-        {creating === "certificate" && (
-          <CertificateDialog
-            accounts={accountList}
-            dns={dnsList}
-            onClose={() => setCreating(null)}
-          />
+        {creating && (
+          <Suspense fallback={null}>
+            <CertCreate from={creating.from} onClose={() => setCreating(null)} />
+          </Suspense>
         )}
         <ConfirmDialog
           open={deleting !== null}

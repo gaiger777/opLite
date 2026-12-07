@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { api, ApiError, call } from "@/api/client";
 import type { AiProposal } from "@/assistant/api";
@@ -13,13 +13,17 @@ import { explainError } from "@/assistant/errors";
 import { cleanText } from "@/assistant/text";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
+import { CATALOG, draftHref } from "@/composer/catalog";
+import { AI_CREATE_DRAFT, assistantDraftKind, putDraft } from "@/composer/draft";
 import { useOpener } from "@/components/RowActions";
 import { StatusChip, type StatusTone } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
 import type { PlanView } from "@/declarative/api";
 import i18n from "@/i18n";
+import { useClusterFeature } from "@/flows/feature";
 import { codeMessage } from "@/i18n/errors";
 import { PlanTable } from "@/declarative/PlanTable";
+import { setAssistantOpen } from "@/layout/assistantEntry";
 import { formatTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 
@@ -128,10 +132,21 @@ export function useCardTitle(): (p: AiProposal) => string {
       }
       case "node_drain":
         return t("assistant.card.title.node_drain", { target });
+      case "create_draft":
+        return t("assistant.card.title.create_draft", {
+          resource: resourceLabel(t, p),
+          name: target,
+        });
       default:
         return str(p.kind);
     }
   };
+}
+
+/** 초안이 만들 종류의 이름(모르는 종류는 그대로) */
+function resourceLabel(t: TFunction, p: AiProposal): string {
+  const resource = str(p.resource);
+  return t(`assistant.card.draft.resource.${resource}`, { defaultValue: resource });
 }
 
 /** 막힌 까닭(서버 미리 보기에서) */
@@ -408,6 +423,24 @@ function Preview({ p }: { p: AiProposal }) {
   if (p.kind === "node_drain") {
     return <DrainTable preview={preview} />;
   }
+  if (p.kind === "create_draft") {
+    // 작성기에 채울 값(서버가 그 만들기 요청 꼴로 검사한 몸)과, 경보 규칙·HA 검사면 지금 울릴 대상
+    return (
+      <>
+        <section className="flex flex-col gap-1">
+          <h4 className="text-xs font-medium">{t("assistant.card.draft.body")}</h4>
+          <pre className="max-h-60 overflow-auto rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs">
+            {JSON.stringify(p.request.body ?? {}, null, 2)}
+          </pre>
+        </section>
+        {isObject(preview.firing) && (
+          <Firing
+            extra={[{ kind: resourceLabel(t, p), name: str(p.target), firing: preview.firing }]}
+          />
+        )}
+      </>
+    );
+  }
   return <pre className="overflow-x-auto text-xs">{JSON.stringify(preview, null, 2)}</pre>;
 }
 
@@ -443,6 +476,12 @@ export function ProposalCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const opener = useOpener();
+  const navigate = useNavigate();
+  const draft = p.kind === "create_draft";
+  // 초안을 받을 흐름(만들기 판의 종류)과 서버 기능 — 없으면 "작성기에서 열기"가 없다
+  const entry = draft ? CATALOG.find((e) => e.id === p.resource) : undefined;
+  const drafts = useClusterFeature(AI_CREATE_DRAFT);
+  const canOpen = entry !== undefined && drafts !== "no" && drafts !== undefined;
   const result = isObject(p.result) ? p.result : {};
   const task = str(result.task);
   const command = `orbivisorctl ai approve ${str(p.id)}`;
@@ -469,6 +508,16 @@ export function ProposalCard({
     }
   }
 
+  /** 초안을 두고 그 흐름의 작성기를 연다(서랍은 닫아 작성기가 보이게) */
+  function openDraft() {
+    if (!entry) {
+      return;
+    }
+    const id = putDraft(assistantDraftKind(entry.id), p.request.body ?? {});
+    setAssistantOpen(false);
+    void navigate(draftHref(entry, id));
+  }
+
   async function reject() {
     setBusy(true);
     setError(null);
@@ -492,7 +541,9 @@ export function ProposalCard({
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="min-w-0 flex-1 text-sm font-semibold break-words">{title}</h3>
-        <StatusChip tone={TONE[state]}>{t(`assistant.card.state.${state}`)}</StatusChip>
+        <StatusChip tone={TONE[state]}>
+          {t(`assistant.card.state.${draft && state === "pending" ? "draft" : state}`)}
+        </StatusChip>
         {open && (
           <span
             title={formatTime(new Date(p.expires), i18n.language)}
@@ -502,7 +553,7 @@ export function ProposalCard({
           </span>
         )}
       </header>
-      <p className="text-xs text-muted-foreground">{t("assistant.card.fromServer")}</p>
+      {!draft && <p className="text-xs text-muted-foreground">{t("assistant.card.fromServer")}</p>}
       {(refreshed || state === "stale") && open && (
         <p
           role="status"
@@ -512,10 +563,14 @@ export function ProposalCard({
         </p>
       )}
       <Preview p={p} />
-      <p className="font-mono text-xs break-all text-muted-foreground">
-        {t("assistant.card.applies")} {str(p.request.method)} /api/v1{str(p.request.path)}
-        {query && `?${query}`}
-      </p>
+      {draft ? (
+        <p className="text-xs text-muted-foreground">{t("assistant.card.draft.note")}</p>
+      ) : (
+        <p className="font-mono text-xs break-all text-muted-foreground">
+          {t("assistant.card.applies")} {str(p.request.method)} /api/v1{str(p.request.path)}
+          {query && `?${query}`}
+        </p>
+      )}
       {state === "applied" && (
         <p className="flex flex-wrap items-center gap-2 text-[13px]">
           {t("assistant.card.applied")}
@@ -574,7 +629,25 @@ export function ProposalCard({
           {error}
         </p>
       )}
-      {open && owner && (
+      {open && owner && draft && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canOpen && (
+            <Button type="button" size="sm" onClick={openDraft}>
+              {t("assistant.card.draft.open")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => void reject()}
+          >
+            {t("assistant.card.draft.dismiss")}
+          </Button>
+        </div>
+      )}
+      {open && owner && !draft && (
         <div className="flex flex-wrap items-center gap-2">
           {/* 주 단추가 아니다 — 확인 대화상자에서 한 번 더 묻는다 */}
           <Button
@@ -612,7 +685,7 @@ export function ProposalCard({
       {open && !owner && (
         <p className="text-xs text-muted-foreground">{t("assistant.card.ownerOnly")}</p>
       )}
-      {open && owner && cli && (
+      {open && owner && !draft && cli && (
         <div className="flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5">
           <code className="min-w-0 flex-1 font-mono text-xs break-all">{command}</code>
           <CopyButton text={command} label={t("assistant.card.copyCli")} />

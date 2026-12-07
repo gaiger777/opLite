@@ -8,6 +8,7 @@ import { assistantState } from "@/layout/assistantEntry";
 import { expectNoAxeViolations } from "@/test/axe";
 import { FLOW_NODE } from "@/test/flows";
 import { findEnabledButton, mockLists, renderPage } from "@/test/render";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
@@ -36,6 +37,22 @@ const VIEWER = {
 
 function rules(items: AlertRule[] = [RULE]) {
   return http.get(apiUrl("/alert-rules"), () => HttpResponse.json({ revision: 1, items }));
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+// 만들기 개편 CX-7: 규칙은 작성기 서랍 — 패널을 눌러 고르기 창에서 고친다. 요청 본문은 옛 서랍과 같다.
+async function nameRule(user: User, name: string) {
+  const pop = await openPanel(user, "Name");
+  await fillIn(user, "Name", name, pop);
+  await user.click(within(pop).getByRole("button", { name: "Apply" }));
+}
+
+/** 조건 창에서 종류를 고른다(칸이 있는 종류면 창이 열린 채 — 그 창을 돌려준다) */
+async function pickCondition(user: User, kind: string) {
+  const pop = await openPanel(user, "Condition");
+  await choose(user, pop, kind);
+  return pop;
 }
 
 it("lists active alerts and nodes that did not answer", async () => {
@@ -151,16 +168,24 @@ it("creates a rule with the chosen targets", async () => {
   expect(empty).toHaveTextContent("A rule watches a condition");
   expect(within(empty).getByRole("button", { name: "Learn more" })).toBeInTheDocument();
   await user.click(within(empty).getByRole("button", { name: "Create rule" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  await user.type(within(dialog).getByLabelText("Name"), "pool-full");
-  await user.selectOptions(within(dialog).getByLabelText("Condition"), "pool_usage");
-  const percent = within(dialog).getByLabelText("Used above (%)");
-  await user.clear(percent);
-  await user.type(percent, "90");
+  const sheet = await screen.findByRole("dialog", { name: "Create alert rule" });
+  // 똑똑한 기본값: 노드 CPU > 90, 이름은 조건에서(자동), 심각도·지속은 권하는 기본값, 화면에만
+  expect(within(sheet).getByRole("button", { name: /^Name: node-cpu/ })).toBeVisible();
+  expect(within(sheet).getByRole("button", { name: /^Notify: Screen only/ })).toBeVisible();
+  const pop = await pickCondition(user, "Storage pool usage");
+  await fillIn(user, "Used above (%)", "90", pop);
+  await user.click(within(pop).getByRole("button", { name: "Apply" }));
+  // 이름이 조건을 따라 바뀐다(사람이 고치기 전)
+  expect(within(sheet).getByRole("button", { name: /^Name: pool-usage/ })).toBeVisible();
+  await nameRule(user, "pool-full");
   // 대상을 고르지 않으면 화면에만 울린다고 알려 준다(계획 79).
-  expect(within(dialog).getByText(/only show the alert on the Alerts page/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("checkbox", { name: "ops-mail" }));
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  const notify = await openPanel(user, "Notify");
+  expect(within(notify).getByText(/only show the alert on the Alerts page/)).toBeInTheDocument();
+  await choose(user, notify, "ops-mail");
+  await user.keyboard("{Escape}");
+  expect(within(sheet).getByRole("button", { name: /^Notify: ops-mail/ })).toBeVisible();
+  await expectNoAxeViolations(sheet);
+  await create(user);
   expect(await screen.findByText("Alert rule pool-full created.")).toBeInTheDocument();
   expect(sent).toEqual([
     {
@@ -196,13 +221,18 @@ it("edits and deletes a rule with the revision it read", async () => {
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await screen.findByRole("button", { name: "Edit cpu-hot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit alert rule cpu-hot" });
+  const sheet = await screen.findByRole("dialog", { name: "Edit alert rule cpu-hot" });
   // 지금 없는 대상도 골라 둔 채로 보인다.
-  expect(within(dialog).getByRole("checkbox", { name: "ops-mail" })).toBeChecked();
-  const value = within(dialog).getByLabelText("Threshold");
-  await user.clear(value);
-  await user.type(value, "95");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  const notify = await openPanel(user, "Notify");
+  expect(within(notify).getByRole("option", { name: "ops-mail" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  const pop = await openPanel(user, "Condition");
+  await fillIn(user, "Threshold", "95", pop);
+  await user.click(within(pop).getByRole("button", { name: "Apply" }));
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Alert rule cpu-hot saved.")).toBeInTheDocument();
   expect(puts).toEqual([
     {
@@ -317,6 +347,12 @@ it("offers the DR conditions with a recovery plan filter (plan 76)", async () =>
   const sent: unknown[] = [];
   server.use(
     rules([]),
+    http.get(apiUrl("/dr-plans"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [{ id: "p1", name: "web-tier", revision: 1, spec: {}, status: {} }],
+      }),
+    ),
     http.get(apiUrl("/notification-targets"), () =>
       HttpResponse.json({
         revision: 1,
@@ -345,16 +381,23 @@ it("offers the DR conditions with a recovery plan filter (plan 76)", async () =>
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await findEnabledButton("Create rule"));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  await user.type(within(dialog).getByLabelText("Name"), "dr-runs");
-  const condition = within(dialog).getByLabelText("Condition");
+  await screen.findByRole("dialog", { name: "Create alert rule" });
+  await nameRule(user, "dr-runs");
+  const condition = await openPanel(user, "Condition");
   expect(within(condition).getByRole("group", { name: "DR" })).toBeInTheDocument();
-  await user.selectOptions(condition, "dr_run_failed");
+  // 칸이 없는 종류는 고르면 창이 닫힌다
+  await choose(user, condition, "DR run failed");
+  await waitFor(() => expect(condition).not.toBeInTheDocument());
   // 계획으로 거르고, 노드로는 거르지 않는다
-  expect(within(dialog).queryByLabelText("Only nodes")).not.toBeInTheDocument();
-  await user.type(within(dialog).getByLabelText("Only recovery plans"), "web-tier");
-  await user.click(within(dialog).getByRole("checkbox", { name: "ops-mail" }));
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  const scope = await openPanel(user, "Watch");
+  expect(within(scope).queryByRole("group", { name: "Only nodes" })).not.toBeInTheDocument();
+  const plans = within(scope).getByRole("group", { name: "Only recovery plans" });
+  await choose(user, plans, "web-tier");
+  await user.keyboard("{Escape}");
+  const notify = await openPanel(user, "Notify");
+  await choose(user, notify, "ops-mail");
+  await user.keyboard("{Escape}");
+  await create(user);
   await waitFor(() =>
     expect(sent).toEqual([
       {
@@ -381,13 +424,20 @@ it("suggests critical for the DR source-returned condition (plan 76 review 1)", 
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await findEnabledButton("Create rule"));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  const severity = within(dialog).getByLabelText("Severity");
-  expect(severity).toHaveValue("warning");
-  await user.selectOptions(within(dialog).getByLabelText("Condition"), "dr_source_returned");
-  expect(severity).toHaveValue("critical");
-  expect(within(dialog).getByText(/Recommended: Critical/)).toBeInTheDocument();
-  expect(within(dialog).getByLabelText("Only recovery plans")).toBeInTheDocument();
+  const sheet = await screen.findByRole("dialog", { name: "Create alert rule" });
+  expect(
+    within(sheet).getByRole("button", { name: /^Severity and duration: Warning/ }),
+  ).toBeVisible();
+  await pickCondition(user, "DR source cluster back");
+  expect(
+    within(sheet).getByRole("button", { name: /^Severity and duration: Critical/ }),
+  ).toBeVisible();
+  const timing = await openPanel(user, "Severity and duration");
+  expect(within(timing).getByLabelText("Severity")).toHaveValue("critical");
+  expect(within(timing).getByText(/Recommended: Critical/)).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  const scope = await openPanel(user, "Watch");
+  expect(within(scope).getByRole("group", { name: "Only recovery plans" })).toBeInTheDocument();
 });
 
 it("marks screen-only rules and attaches targets to every default rule", async () => {
@@ -574,8 +624,9 @@ it("leaves the repeat interval empty with the default as a placeholder for rules
   );
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await screen.findByRole("button", { name: "Edit cpu-hot" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit alert rule cpu-hot" });
-  const repeat = within(dialog).getByLabelText("Repeat every (seconds)");
+  await screen.findByRole("dialog", { name: "Edit alert rule cpu-hot" });
+  const timing = await openPanel(user, "Severity and duration");
+  const repeat = within(timing).getByLabelText("Repeat every (seconds)");
   expect(repeat).toHaveValue("");
   expect(repeat).toHaveAttribute("placeholder", "14400");
 });
@@ -752,20 +803,21 @@ it("offers the denied-connections condition only when every node observes flows 
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await findEnabledButton("Create rule"));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  await user.type(within(dialog).getByLabelText("Name"), "denied");
-  await user.selectOptions(within(dialog).getByLabelText("Condition"), "flow_denied");
-  await user.selectOptions(within(dialog).getByLabelText("Verdict"), "would_deny");
-  const min = within(dialog).getByLabelText("Connections");
-  await user.clear(min);
-  await user.type(min, "0");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  expect(within(dialog).getByLabelText("Connections")).toHaveAccessibleDescription(
+  await screen.findByRole("dialog", { name: "Create alert rule" });
+  await nameRule(user, "denied");
+  let pop = await pickCondition(user, "Denied connections");
+  await user.selectOptions(within(pop).getByLabelText("Verdict"), "would_deny");
+  await fillIn(user, "Connections", "0", pop);
+  await user.click(within(pop).getByRole("button", { name: "Apply" }));
+  await create(user);
+  // 만들기는 첫 문제의 패널(조건)을 열고 그 칸으로
+  pop = await screen.findByRole("dialog", { name: "Condition" });
+  expect(within(pop).getByLabelText("Connections")).toHaveAccessibleDescription(
     /Use 1–1,000,000\./,
   );
-  await user.clear(min);
-  await user.type(min, "10");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await fillIn(user, "Connections", "10", pop);
+  await user.click(within(pop).getByRole("button", { name: "Apply" }));
+  await create(user);
   expect(await screen.findByText("Alert rule denied created.")).toBeInTheDocument();
   expect(sent).toMatchObject([
     {
@@ -786,8 +838,8 @@ it("hides the denied-connections condition on a cluster with older nodes (plan 8
   const user = userEvent.setup();
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await findEnabledButton("Create rule"));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  const condition = within(dialog).getByLabelText("Condition");
+  await screen.findByRole("dialog", { name: "Create alert rule" });
+  const condition = await openPanel(user, "Condition");
   expect(within(condition).queryByRole("option", { name: /Denied connections/ })).toBeNull();
   expect(within(condition).getByRole("option", { name: /VM failed/i })).toBeInTheDocument();
 });

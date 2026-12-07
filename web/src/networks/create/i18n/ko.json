@@ -1,0 +1,72 @@
+{
+  "netCreate": {
+    "untagged": "태그 없음",
+    "vlan": "VLAN {{vlan}}",
+    "vni": "VNI {{vni}}",
+    "mtu": "MTU {{mtu}}",
+    "mtuDefault": "MTU {{mtu}}(기본)",
+    "sdnSetUp": "SDN 설정하기",
+    "panel": {
+      "vxlan": "VNI와 MTU"
+    },
+    "why": {
+      "name": "다른 네트워크가 쓰지 않는 이름",
+      "vni": "쓰는 VNI 다음 번호"
+    },
+    "sentence": "{{kind}} 네트워크 {{name}}",
+    "sentence_subnets": "{{subnets}}의 {{kind}} 네트워크 {{name}}",
+    "preset": {
+      "private": "VM 사설망(SDN /24 + DHCP)",
+      "vlan": "외부 VLAN(공급자)",
+      "bridge": "단순 브리지"
+    },
+    "noSubnets": "없음",
+    "router": {
+      "panel": "라우터",
+      "why": "다른 라우터가 쓰지 않는 이름",
+      "noInterfaces": "아직 없음",
+      "noExternal": "쓸 수 있는 외부 네트워크가 아직 없습니다. 여기서 만들고 유동 IP 범위는 나중에 네트워크 화면에서 더하세요.",
+      "newExternal": "외부 네트워크 만들기",
+      "sentence_one": "{{external}}(으)로 나가고 네트워크 {{count}}개를 잇는 라우터 {{name}}",
+      "sentence_other": "{{external}}(으)로 나가고 네트워크 {{count}}개를 잇는 라우터 {{name}}"
+    },
+    "fipAuto": "자동: 유동 IP 범위에서 안 쓴 첫 주소. 비우면 서버가 고릅니다.",
+    "sg": {
+      "rules": "규칙",
+      "nameAuto": "고른 규칙에서 채웠습니다. 바꿔도 됩니다.",
+      "dbUpgrading": "\"같은 그룹에서만\" 규칙은 모든 노드를 올린 뒤에 됩니다.",
+      "preset": {
+        "ssh": "SSH만(22)",
+        "web": "웹(80, 443)",
+        "db": "같은 그룹의 DB(5432, 3306)",
+        "deny": "모두 막기",
+        "empty": "빈 그룹(규칙은 다음 화면에서)"
+      },
+      "hint": {
+        "ssh": "어디서든 SSH(TCP 22)를 들입니다. 그 밖에 들어오는 것은 막고, 나가는 것은 보냅니다.",
+        "web": "어디서든 HTTP·HTTPS(TCP 80·443)를 들입니다. 그 밖에 들어오는 것은 막습니다.",
+        "db": "같은 그룹의 VM에서만 PostgreSQL·MySQL(TCP 5432·3306)을 들입니다.",
+        "deny": "들고 나는 새 연결을 모두 막습니다. 답장·ARP·DHCP는 그대로 됩니다.",
+        "empty": "규칙 없는 그룹을 만들고 규칙을 적도록 그 그룹을 엽니다."
+      }
+    },
+    "none": "없음",
+    "lb": {
+      "why": "다른 부하 분산기가 쓰지 않는 이름",
+      "vipAuto": "자동",
+      "vipNext": "다음 빈 주소",
+      "vipWhy": "서버가 VIP 망에서 다음 빈 주소를 고릅니다",
+      "addHint": "다른 프로토콜·포트",
+      "fixed": "부하 분산기를 만든 뒤에는 바꿀 수 없습니다.",
+      "noMembers": "멤버 아직 없음",
+      "members_one": "멤버 {{count}}",
+      "members_other": "멤버 {{count}}",
+      "sentence_one": "{{network}}의 {{vip}}에서 듣는 부하 분산기 {{name}}, 리스너 {{count}}개",
+      "sentence_other": "{{network}}의 {{vip}}에서 듣는 부하 분산기 {{name}}, 리스너 {{count}}개",
+      "preset": {
+        "web": "웹 80 → 80 + 건강 검사",
+        "https": "HTTPS 443 그대로 넘기기"
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@ import type { Vm } from "@/api/types";
 import { formatTime } from "@/lib/format";
 import { resetTasks } from "@/tasks/tasks";
 import { backup, NODE, pool, task, vm } from "@/test/fixtures";
+import { expectNoAxeViolations } from "@/test/axe";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { VmDetailPage } from "@/vms/VmDetailPage";
@@ -30,6 +31,13 @@ function open(v: Vm, as = ADMIN) {
     url: `/vms/${v.name}?tab=backups`,
     as,
   });
+}
+
+/** "지금 백업"에 붙은 빠른 카드(조각이 오면) */
+async function openCard() {
+  const card = await screen.findByRole("dialog", { name: "Back up web" });
+  await within(card).findByRole("form", { name: "Back up web" });
+  return card;
 }
 
 it("lists the VM's backups, newest first", async () => {
@@ -73,38 +81,62 @@ it("backs up a running VM to the chosen backup pool and follows its task", async
       return HttpResponse.json(task("t1", "vm-backup", web.id), { status: 202 });
     }),
   );
-  open(web);
-  await userEvent.click(await screen.findByRole("button", { name: "Back up now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Back up web" });
+  const { container } = open(web);
+  const button = await screen.findByRole("button", { name: "Back up now" });
+  await userEvent.click(button);
+  // 단추에 붙은 빠른 카드
+  const card = await openCard();
   // 실행 중인 VM은 멈추지 않고 한 시점의 디스크를 복사한다고 알린다.
-  expect(dialog).toHaveTextContent("The VM keeps running");
-  const select = within(dialog).getByLabelText("Backup pool");
+  expect(card).toHaveTextContent("The VM keeps running");
+  // 이름은 비우면 서버가 정한다 — 보기 글은 그 꼴
+  expect(within(card).getByLabelText("Name (optional)")).toHaveAttribute(
+    "placeholder",
+    expect.stringMatching(/^web-\d{8}-\d{6}$/),
+  );
+  // 대상은 자동 칩(백업 풀만)
+  await userEvent.click(within(card).getByRole("button", { name: /^Backup pool: bk \(auto/ }));
+  const select = within(card).getByLabelText("Backup pool");
   expect(
     within(select)
       .getAllByRole("option")
       .map((o) => o.textContent),
   ).toEqual(["bk", "nas"]);
   await userEvent.selectOptions(select, "nas");
+  await expectNoAxeViolations(container);
   // 이름은 클러스터에서 고유하다.
-  await userEvent.type(within(dialog).getByLabelText("Name (optional)"), "web-20261104-030000");
-  await userEvent.click(within(dialog).getByRole("button", { name: "Back up now" }));
-  expect(within(dialog).getByText("A backup with this name already exists.")).toBeVisible();
-  await userEvent.clear(within(dialog).getByLabelText("Name (optional)"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Back up now" }));
-  expect(await screen.findByText("Back up web")).toBeInTheDocument();
+  await userEvent.type(within(card).getByLabelText("Name (optional)"), "web-20261104-030000");
+  await userEvent.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(within(card).getByRole("alert")).toHaveTextContent(
+    "A backup with this name already exists.",
+  );
+  await userEvent.clear(within(card).getByLabelText("Name (optional)"));
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(body).toBeDefined());
   // 이름을 비우면 보내지 않는다(서버가 정한다).
   expect(body).toEqual({ pool: "nas" });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Back up now" })).toHaveFocus());
+  expect(await screen.findByText("Back up web")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Back up web" })).toBeNull());
+  await waitFor(() => expect(button).toHaveFocus());
 });
 
-it("says when no pool stores backups", async () => {
+it("says when no pool stores backups and offers to create one", async () => {
   const off = vm("web", "stopped");
   mockLists({ vm: [off], node: [NODE], "storage-pool": [pool("local")] });
+  const post = vi.fn();
+  server.use(http.post(apiUrl(`/vms/${off.id}/backups`), post));
   open(off);
   await userEvent.click(await screen.findByRole("button", { name: "Back up now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Back up web" });
-  expect(dialog).toHaveTextContent("No storage pool stores backups.");
-  expect(within(dialog).getByRole("button", { name: "Back up now" })).toBeDisabled();
+  const card = await openCard();
+  expect(card).toHaveTextContent("No storage pool stores backups.");
+  // 막다른 길이 아니다 — 그 자리에서 백업 풀을 만든다(루트 관리자)
+  expect(within(card).getByRole("form", { name: "Create a backup pool" })).toBeVisible();
+  await userEvent.click(
+    within(within(card).getByRole("form", { name: "Back up web" })).getByRole("button", {
+      name: /^Create/,
+    }),
+  );
+  expect(within(card).getByRole("alert")).toHaveTextContent("No storage pool stores backups.");
+  expect(post).not.toHaveBeenCalled();
 });
 
 it("does not back up a VM that is starting", async () => {
@@ -146,13 +178,15 @@ it("asks for an incremental backup when chosen", async () => {
   );
   open(web);
   await userEvent.click(await screen.findByRole("button", { name: "Back up now" }));
-  const dialog = await screen.findByRole("dialog", { name: "Back up web" });
-  const incremental = within(dialog).getByLabelText("Incremental if possible");
+  const card = await openCard();
+  await userEvent.click(within(card).getByRole("button", { name: "Kind: Full" }));
+  const incremental = within(card).getByLabelText("Incremental if possible");
   expect(incremental).not.toBeChecked();
   // 할 수 없으면 서버가 전체로 한다고 알린다.
-  expect(dialog).toHaveTextContent("A full backup is taken when that is not possible");
+  expect(card).toHaveTextContent("A full backup is taken when that is not possible");
   await userEvent.click(incremental);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Back up now" }));
+  expect(within(card).getByRole("button", { name: "Kind: Incremental if possible" })).toBeVisible();
+  await userEvent.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(await screen.findByText("Back up web")).toBeInTheDocument();
   expect(body).toEqual({ pool: "bk", incremental: true });
 });

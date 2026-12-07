@@ -2,10 +2,26 @@ import { cn } from "cn";
 import type { TFunction } from "i18next";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { StatusChip } from "@/components/StatusChip";
 import type { DrPhase, DrRunKind, DrRunState, VmProtection, VmReadiness } from "@/dr/api";
 import { type DotState, isFailover, PHASE_TONE, phaseDots, rpoCounts, RUN_TONE } from "@/dr/model";
+
+/**
+ * 저장 응답의 `warnings`(계획 79 — 이 계획을 지켜보는 켠 DR 경보 규칙이 없는 조건, 서버 문구에 조건 이름이 있다)를 알림 한 번으로
+ * 보인다. 조건 이름을 알아보면 그 화면 이름으로, 아니면 서버 문구 그대로.
+ */
+export function warnAlerts(t: TFunction, warnings: readonly string[] | undefined) {
+  if (!warnings?.length) {
+    return;
+  }
+  const kinds = warnings.map((w) => /\bdr_[a-z_]+/.exec(w)?.[0]);
+  const list = kinds.every((k) => k !== undefined)
+    ? kinds.map((k) => t(`alerts.kind.${k}`)).join(", ")
+    : warnings.join(" ");
+  toast.warning(t("dr.edit.alertsMissing", { list }));
+}
 
 /**
  * 취소 확인의 설명: 실행 종류마다 취소 뒤 일(리뷰 1 웹 4) — 시험은 끝나면 뒷정리가 저절로 시작되고, 장애 조치가 만든 VM은

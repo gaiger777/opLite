@@ -15,15 +15,7 @@ const source = (file: string) => {
 };
 
 /** B 옆 서랍으로 옮긴 만들기·고치기(계획 85-6) */
-const SHEETS = [
-  "/src/storage/PoolsPage.tsx",
-  "/src/backups/BackupJobsPage.tsx",
-  "/src/alerts/RuleForm.tsx",
-  "/src/ha-groups/HaGroupsPage.tsx",
-  "/src/ha-checks/HaChecksPage.tsx",
-  "/src/placement/PlacementRulesPage.tsx",
-  "/src/alerts/NotificationTargetsPage.tsx",
-];
+const SHEETS: string[] = []; // 모두 작성기 서랍으로 옮김(만들기 개편 CX-6·CX-7 — 아래 `COMPOSERS`)
 /** 고치기는 만들기와 같은 그릇 — 백업 저장소 설정(칸 7)도 서랍 */
 const EDIT_SHEETS = ["/src/backupStores/StoreSheet.tsx"];
 
@@ -32,17 +24,37 @@ const FIELD = /<(?:Field|Checkbox|FolderSelect|FilePicker|[A-Z]\w*Fields?)\b/g;
 
 /** 칸이 5개 이상이라 계획 85-8에서 B 옆 서랍으로 옮긴 대화상자(보내는 본문은 그대로 — 그릇만 바꿈) */
 const SHEETS_858 = [
-  "/src/templates/DeployDialog.tsx",
-  "/src/images/ImageDownloadDialog.tsx",
-  "/src/realms/RealmsPage.tsx",
-  "/src/networks/NetworksPage.tsx",
-  "/src/lb/LoadBalancersPage.tsx",
-  "/src/certs/dialogs.tsx",
+  // 템플릿 배포·이미지 받기는 작성기 서랍, VM 내보내기는 빠른 카드로 옮김(만들기 개편 CX-9)
+  // 영역 만들기·고치기는 작성기 서랍으로 옮김(만들기 개편 CX-5 — `realms/create/realm.tsx`), 인증서도(CX-8 — `certs/create/cert.tsx`)
   "/src/storage/UploadDialog.tsx",
-  "/src/isos/DownloadDialog.tsx",
-  "/src/routing/RoutersPage.tsx",
   "/src/numa/NodeTopologySection.tsx",
-  "/src/exports/ExportDialog.tsx",
+];
+/** 85-8 서랍에서 작성기 서랍(`Composer`)으로 옮긴 만들기(만들기 개편 CX-4) */
+const COMPOSERS = [
+  "/src/networks/create/NetworkCreate.tsx",
+  "/src/lb/create/LbCreate.tsx",
+  "/src/routing/create/RouterCreate.tsx",
+  // 배치 규칙 만들기·고치기(만들기 개편 CX-7)
+  "/src/placement/create/PlacementCreate.tsx",
+  // 경보 규칙·알림 대상 만들기·고치기(만들기 개편 CX-7 — 85-6 서랍에서)
+  "/src/alerts/create/rule.tsx",
+  "/src/alerts/create/target.tsx",
+  // 인증서(CX-8)
+  "/src/certs/create/cert.tsx",
+  // 백업 일정·HA 그룹·HA 검사(85-6 서랍에서 — CX-6)
+  "/src/backups/create/JobCreate.tsx",
+  "/src/ha-groups/create/GroupCreate.tsx",
+  "/src/ha-checks/create/CheckCreate.tsx",
+  // DR 계획(화면)·Ceph 구성(화면)·SDN 설정(서랍) — CX-11
+  "/src/dr/create/PlanCreate.tsx",
+  "/src/ceph/create/CephSetup.tsx",
+  "/src/sdn/create/SdnSetup.tsx",
+  // 템플릿 배포·이미지 받기(CX-9 — 85-8 서랍에서)
+  "/src/templates/create/DeployCreate.tsx",
+  "/src/images/create/DownloadCreate.tsx",
+  // 새 이전·대상 맞추기(CX-10 — 화면 마법사에서 작성기 화면으로)
+  "/src/migrate/create/MigrationCreate.tsx",
+  "/src/migrate/create/ImportTarget.tsx",
 ];
 
 /** 칸이 5개 이상이라 옆 서랍인 것(계획 90-9 뒤 고침): 다른 클러스터로 옮기기 — 이 클러스터 안 옮기기는 대화상자 그대로 */
@@ -70,15 +82,16 @@ it("uses the side sheet (not a dialog) for the forms moved in plans 85-6, 85-8 a
   for (const file of SHEETS_858) {
     expect(source(file), file).not.toMatch(/<FormDialog\b/);
   }
-  // 백업 저장소 만들기: 단계 셋이 같은 서랍의 구획들(+ 백업 잠금, 복구 키도 같은 서랍) — 서랍 틀은 `CreateSheet`와 같다
-  const wizard = source("/src/backupStores/StoreWizard.tsx");
-  expect(wizard).toMatch(/data-slot="create-sheet"/);
-  expect(wizard).toMatch(/data-slot="create-sheet-footer"/);
-  expect(wizard.match(/<FormSection\b/g)?.length).toBeGreaterThanOrEqual(3);
-  // DR 새 계획은 단계 화면(위 단계 줄 + 오른쪽 요약 + 아래 뒤로·다음)
-  const plan = source("/src/dr/PlanPage.tsx");
-  expect(plan).toMatch(/<WizardSteps\b/);
-  expect(plan).toMatch(/<WizardActions\b/);
+  for (const file of COMPOSERS) {
+    expect(source(file), file).toMatch(/<Composer\b/);
+  }
+  // 풀·백업 저장소 만들기(만들기 개편 CX-3): 작성기 서랍
+  for (const file of [
+    "/src/storage/create/PoolCreate.tsx",
+    "/src/storage/create/StoreCreate.tsx",
+  ]) {
+    expect(source(file), file).toMatch(/as="sheet"/);
+  }
 });
 
 it("keeps dialogs to four fields at most", () => {
@@ -97,7 +110,7 @@ it("keeps dialogs to four fields at most", () => {
       }
     }
   }
-  expect(dialogs).toBeGreaterThan(50);
+  expect(dialogs).toBeGreaterThan(40); // 만들기 개편 흐름이 대화상자를 빠른 카드로 옮기며 준다(CX-9: 49)
   expect(over).toEqual([]);
 });
 
@@ -105,8 +118,12 @@ it("has no fixed-height scroll box inside the moved forms (one scrolling body)",
   for (const file of [
     ...SHEETS,
     ...SHEETS_858,
+    "/src/storage/create/PoolCreate.tsx",
+    "/src/storage/create/StoreCreate.tsx",
+    "/src/backups/create/JobCreate.tsx",
+    "/src/ha-groups/create/GroupCreate.tsx",
+    "/src/ha-checks/create/CheckCreate.tsx",
     ...SHEETS_909,
-    "/src/backupStores/StoreWizard.tsx",
     "/src/dr/PlanEditor.tsx",
   ]) {
     const boxes = source(file).match(/\bmax-h-[^\s"'`]+/g) ?? [];

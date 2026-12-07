@@ -534,6 +534,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_OS,
     FLEET_VIEW,
     FLEET_MIGRATE,
+    AI_CREATE_DRAFT,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -646,6 +647,10 @@ pub const FLEET_MIGRATE: &str = "fleet-migrate";
 /// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
 /// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_OS: &str = "guest-os";
+
+/// 도우미 만들기 초안(만들기 개편 CX-12): 제안 종류 `create_draft`(승인·실행 없음 — 웹 작성기가 채워 보인다)와 `AiProposalView.resource`.
+/// 옛 노드는 새 제안 종류를 풀지 못하므로(대화는 노드 사이로 오간다) 모든 노드가 알릴 때만 도우미가 초안을 낸다.
+pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1376,7 +1381,8 @@ mod tests {
                 "flow-suggestions",
                 "guest-os",
                 "fleet-view",
-                "fleet-migrate"
+                "fleet-migrate",
+                "ai-create-draft"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1597,7 +1603,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&FLEET_MIGRATE));
+        assert_eq!(FEATURES.last(), Some(&AI_CREATE_DRAFT));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

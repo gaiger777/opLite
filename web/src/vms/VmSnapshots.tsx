@@ -1,23 +1,20 @@
 import { Camera } from "lucide-react";
-import { type RefObject, useId, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { ApiError, call, useApi } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Snapshot, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
 import { ListPending } from "@/components/ListPending";
 import { ReasonButton, ReasonList } from "@/components/Reason";
 import { TableMessage } from "@/components/TableMessage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Table,
   TableBody,
@@ -30,15 +27,9 @@ import { codeMessage } from "@/i18n/errors";
 import { formatBytes, formatTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
 import { isBusy } from "@/vms/actions";
-import { memoryMatchesBoot } from "@/vms/hotplug";
-import {
-  descriptionError,
-  snapshotNameError,
-  snapshotSupport,
-  snapshotTree,
-  volumeDisk,
-  zfsNotLatest,
-} from "@/vms/snapshots";
+import { snapshotSupport, snapshotTree, volumeDisk, zfsNotLatest } from "@/vms/snapshots";
+
+const SnapshotCard = lazy(() => import("@/backups/create/load").then((m) => m.loadSnapshotCard()));
 
 /** VM 상세의 스냅샷 탭: 나무 목록과 만들기·되돌리기·삭제 */
 export function VmSnapshots({ vm }: { vm: Vm }) {
@@ -48,7 +39,6 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
   const snapshots = useList("snapshot");
   const volumes = useList("volume");
   const pools = useList("storage-pool");
-  const [creating, setCreating] = useState(false);
   // 닫히는 동안에도 대상과 동작을 남겨 두어 대화상자의 글이 바뀌지 않게 한다.
   const [confirm, setConfirm] = useState<{
     action: "revert" | "delete";
@@ -132,18 +122,7 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
               {/* 볼륨·풀 목록을 읽어야 디스크의 스냅샷 방식을 알아 만들 수 있다. */}
               {!volumes.isSuccess && <ListPending error={volumes.error} />}
               {!pools.isSuccess && <ListPending error={pools.error} />}
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || !snapshots.isSuccess || !listed}
-                onClick={(e) => {
-                  opener.current = e.currentTarget;
-                  setCreating(true);
-                }}
-              >
-                <Camera />
-                {t("snapshots.create")}
-              </Button>
+              <SnapshotButton vm={vm} disabled={busy || !snapshots.isSuccess || !listed} />
             </div>
           ))}
       </div>
@@ -314,15 +293,6 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
           })}
         </TableBody>
       </Table>
-      {creating && (
-        <CreateSnapshotDialog
-          vm={vm}
-          taken={mine.map((s) => s.spec.name)}
-          block={block}
-          returnFocus={opener}
-          onClose={() => setCreating(false)}
-        />
-      )}
       <ConfirmDialog
         open={confirmOpen && confirm?.action === "revert"}
         onOpenChange={setConfirmOpen}
@@ -366,9 +336,34 @@ export function VmSnapshots({ vm }: { vm: Vm }) {
   );
 }
 
+/** 스냅샷 단추: 누르면 단추에 붙은 팝오버에 빠른 카드(만들기 개편 CX-6 — 카드 조각과 문구는 처음 열 때) */
+function SnapshotButton({ vm, disabled }: { vm: Vm; disabled: boolean }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" disabled={disabled}>
+          <Camera />
+          {t("snapshots.create")}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label={t("snapshots.createTitle", { name: vm.name })}
+        className="w-[min(26rem,calc(100vw-2rem))] p-3"
+      >
+        <Suspense fallback={null}>
+          <SnapshotCard vm={vm} onClose={() => setOpen(false)} />
+        </Suspense>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /**
- * 스냅샷 탭 밖(팔레트)에서 여는 스냅샷 만들기. 이미 쓴 이름과 디스크의 스냅샷 방식은 목록에서 셈한다. 만들 수 없는
- * 디스크·복제 VM이면 서버가 거절하고 대화상자가 그 까닭을 보인다.
+ * 스냅샷 탭 밖(VM 메뉴·팔레트)에서 여는 스냅샷 만들기: 같은 빠른 카드를 대화상자에. 이미 쓴 이름과 디스크의 스냅샷 방식은 카드가
+ * 목록에서 셈한다. 만들 수 없는 디스크·복제 VM이면 서버가 거절하고 카드가 그 까닭을 보인다.
  */
 export function VmSnapshotDialog({
   vm,
@@ -379,148 +374,25 @@ export function VmSnapshotDialog({
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
-  const snapshots = useList("snapshot");
-  const volumes = useList("volume");
-  const pools = useList("storage-pool");
-  const support =
-    volumes.data && pools.data
-      ? snapshotSupport(
-          (vm.spec.disks ?? []).flatMap((d) => {
-            const volume = volumes.data.find((v) => v.name === d.volume);
-            return volume ? [volumeDisk(volume, pools.data)] : [];
-          }),
-        )
-      : undefined;
-  return (
-    <CreateSnapshotDialog
-      vm={vm}
-      taken={(snapshots.data ?? []).filter((s) => s.spec.vm === vm.id).map((s) => s.spec.name)}
-      block={support?.kind === "ok" && support.block}
-      returnFocus={returnFocus}
-      onClose={onClose}
-    />
-  );
-}
-
-/** 스냅샷 만들기의 거절 가운데 번역 대신 서버의 설명을 보이는 code */
-const SERVER_REASONS = ["snapshot_unsupported", "vm_busy"];
-
-function CreateSnapshotDialog({
-  vm,
-  taken,
-  block,
-  returnFocus,
-  onClose,
-}: {
-  vm: Vm;
-  taken: string[];
-  /** 디스크가 블록 스냅샷(LVM-thin, ZFS, RBD)을 쓴다(메모리를 담지 못한다). */
-  block: boolean;
-  returnFocus?: RefObject<HTMLElement | null>;
-  onClose(): void;
-}) {
-  const api = useApi();
   const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [memory, setMemory] = useState(true);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // 서버는 실행 중이고 디스크가 있는 VM만 메모리를 담는다. 그 밖에는 묻지 않고 디스크만 담는다.
-  // 블록 스냅샷은 메모리를 담지 못한다(서버가 409). 실행 중에 하드웨어를 바꿨거나 다음 재시작 때 적용할 변경이 있는
-  // VM도 디스크만 담는다(되돌리기가 켤 때 모양으로 켠다).
-  const running = vm.status.phase === "running";
-  const asBooted = memoryMatchesBoot(vm);
-  const canMemory = running && (vm.spec.disks ?? []).length > 0 && !block && asBooted;
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    const nameError = snapshotNameError(name, taken);
-    if (nameError) {
-      found.name = nameError;
-    }
-    const tooLong = descriptionError(description);
-    if (tooLong) {
-      found.description = tooLong;
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    let task;
-    try {
-      task = await call(
-        api.POST("/vms/{key}/snapshots", {
-          params: { path: { key: vm.id } },
-          body: { name, description, memory: canMemory && memory },
-        }),
-      );
-    } catch (err) {
-      // 메모리·바쁨 거절은 서버가 까닭을 말한다(목록의 VM이 늦어 핫플러그 중인 것을 모를 수 있다 — 일반 번역은 디스크
-      // 형식·다른 작업 이야기다).
-      if (err instanceof ApiError && SERVER_REASONS.includes(err.code)) {
-        throw new Error(err.message, { cause: err });
-      }
-      throw err;
-    }
-    trackTask(task, t("snapshots.op.create", { vm: vm.name, name }));
-  }
-
   return (
-    <FormDialog
-      title={t("snapshots.createTitle", { name: vm.name })}
-      description={t("snapshots.createDescription")}
-      submitLabel={t("snapshots.create")}
-      returnFocus={returnFocus}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <Field
-        id="snapshot-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.snapshots.name")}
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        aria-describedby={undefined}
+        onCloseAutoFocus={(e) => {
+          if (returnFocus?.current) {
+            e.preventDefault();
+            returnFocus.current.focus();
+          }
+        }}
       >
-        {(a11y) => (
-          <Input
-            id="snapshot-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <Field
-        id="snapshot-description"
-        label={t("snapshots.description")}
-        error={errors.description}
-        help={t("help.snapshots.description")}
-      >
-        {(a11y) => (
-          <Input
-            id="snapshot-description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      {canMemory && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="snapshot-memory"
-              checked={memory}
-              onCheckedChange={(v) => setMemory(v === true)}
-            />
-            <Label htmlFor="snapshot-memory">{t("snapshots.includeMemory")}</Label>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("snapshots.includeMemoryHint")}</p>
-        </div>
-      )}
-      {block && <p className="text-xs text-muted-foreground">{t("snapshots.blockHint")}</p>}
-      {running && !asBooted && (
-        <p className="text-xs text-muted-foreground">{t("snapshots.hotplugHint")}</p>
-      )}
-    </FormDialog>
+        <DialogTitle className="sr-only">
+          {t("snapshots.createTitle", { name: vm.name })}
+        </DialogTitle>
+        <Suspense fallback={null}>
+          <SnapshotCard vm={vm} onClose={onClose} />
+        </Suspense>
+      </DialogContent>
+    </Dialog>
   );
 }

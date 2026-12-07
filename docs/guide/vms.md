@@ -801,8 +801,8 @@ VM `spec.cpu.max_vcpus`·`spec.max_memory_mib`, `status.hardware`(아래), Node 
   있거나 핫플러그 Task가 끝나지 않은 VM은 `memory`를 주지 않은 스냅샷과 예약 스냅샷을 디스크만 찍고, `memory: true`는
   **409** `snapshot_unsupported`("…; restart it to take a snapshot with memory")다. 메모리 스냅샷은 찍을 때의 하드웨어를
   적어 두고 되돌리기는 그 하드웨어로 켠다. `hotplug`를 모르는 노드가 들어와 있는 동안 핫플러그 배치로 도는 VM은 하드웨어를
-  적을 수 없어 같은 규칙으로 디스크만 찍는다(`memory: true`는 **409** `snapshot_unsupported`). 웹의 스냅샷 대화상자도 이런
-  VM에는 메모리를 묻지 않고 까닭을 적으며, 서버가 스냅샷을 거절하면(`snapshot_unsupported`·`vm_busy` — 화면의 VM이 늦어
+  적을 수 없어 같은 규칙으로 디스크만 찍는다(`memory: true`는 **409** `snapshot_unsupported`). 웹의 스냅샷 빠른 카드도 이런
+  VM에는 메모리 칸 대신 까닭을 한 줄 적으며, 서버가 스냅샷을 거절하면(`snapshot_unsupported`·`vm_busy` — 화면의 VM이 늦어
   핫플러그 Task를 모를 때 등) 서버의 까닭을 그대로 보인다.
 - **다른 작업과.** 스냅샷·되돌리기·복제·백업 Task가 끝나지 않은 동안의 하드웨어 바꾸기(PUT·`vm hotplug`)는 **409**
   `vm_busy`이고, 디스크를 바꾸는 PUT은 그 VM 디스크의 크기 늘리기 Task가 끝나지 않았어도 **409** `vm_busy`다. 이미 만든
@@ -917,8 +917,8 @@ orbivisorctl vm reboot web                # 전원 껐다 켜기 — 보류 cpu�
 `template deploy`·`image get --template`·`import run`도 `--cpu-model`·`--cpu-flags`·`--no-cpu-flags`를 받는다(API가 Task를
 만들기 전에 확인·고정한다). 템플릿은 VM 스펙이라 모델·플래그가 연결·전체 복제로 그대로 가고, 스냅샷에서 복제(`vm clone`)와
 백업 복원도 원본 그대로다(받는 클러스터가 모르는 모델이면 꺼진 VM으로 만들어지고 켜기가 409와 까닭이다). VMware 가져오기는
-지금처럼 `host`가 기본이다(VMX의 EVC·`featMask`는 읽지 않는다). 웹은 복제·템플릿 배포 대화상자에 접힌 **"CPU 모델과 플래그"**
-(원본 값이 요약에 보이고 바꾼 칸만 보낸다)와 가져오기 실행 화면에 같은 칸이 있고, 클러스터 기준이 있으면(자동·고정)
+지금처럼 `host`가 기본이다(VMX의 EVC·`featMask`는 읽지 않는다). 웹은 복제 카드의 "자세히…"·템플릿 배포 작성기의 계산 패널에 **"CPU 모델과 플래그"**
+(원본 값이 요약에 보이고 바꾼 칸만 보낸다)와 가져오기 대상 맞추기에 같은 칸이 있고, 클러스터 기준이 있으면(자동·고정)
 가져오기는 `cluster`를 미리 고른다.
 
 웹은 VM 만들기·편집의 일반 절에 **"CPU 모델"**(찾기 상자 + 묶음 목록: 기본·클러스터 기준·호환 수준·QEMU 모델(버전), 항목마다
@@ -1127,8 +1127,8 @@ Latency Sensitivity는 읽지 않는다).
 웹은 VM 만들기·편집 › 일반의 접힌 **"CPU 배치와 NUMA"**에 소켓 수, CPU 정책, (전용이면) SMT 스레드·에뮬레이터 스레드, 게스트 NUMA
 노드(없음·자동·개수·노드마다 직접), 호스트 메모리 묶기, Hugepages가 있다. 게스트 노드 개수는 소켓 수의 약수만 보이고, 소켓이
 하나면 "소켓을 늘리세요"라고 알린다. `vm.dedicated`가 없으면 전용·hugepages를 새로 고를 수 없고 까닭이 보인다. 아래에 "이 VM의
-전용 CPU·hugepages가 들어갈 노드"(어림)와, 실행 중 VM이면 "Orbivisor가 전원을 껐다 켤 때 적용"이 보인다. 복제·배포 대화상자와
-가져오기 실행에도 같은 칸이 접혀 있다. VM 상세 › 요약의 **"CPU 배치"**가 설정·켤 때 모양·호스트 NUMA 노드·에뮬레이터 CPU·비워
+전용 CPU·hugepages가 들어갈 노드"(어림)와, 실행 중 VM이면 "Orbivisor가 전원을 껐다 켤 때 적용"이 보인다. 복제 카드의 "자세히…"·배포 작성기와
+가져오기 대상 맞추기에도 같은 칸이 있다. VM 상세 › 요약의 **"CPU 배치"**가 설정·켤 때 모양·호스트 NUMA 노드·에뮬레이터 CPU·비워
 둔 형제와 펼치는 vCPU 고정 표(vCPU 자리 → 게스트 노드 → 호스트 노드 → 호스트 CPU)를 보이고, 보류 `numa`는 "전원 껐다 켜기
 필요" 띠와 VM 목록의 "CPU 변경 대기" 보기에 함께 든다. 마이그레이션 대화상자는 둘 수 없는 노드를 "(VM의 CPU·메모리를 둘 수
 없음)"으로 막는다. 화면 위치는 [웹 화면 둘러보기](web-ui.md#numa-화면).
@@ -1360,7 +1360,7 @@ govc import.ova -name web web.ova                              # vSphere 쪽(또
 - **Task.** `vm-export`(VM 줄, 시간 제한 없음, 이어 가지 않음 — orbivisord가 다시 뜨면 실패하고 디렉터리를 지운다),
   `vm-export-delete`.
 - **웹.** VM 상세 ⋯의 "OVA로 내보내기…"(꺼진 VM, `vm.export`)는 이전 › **내보내기**(`/vm-exports?export=<VM>`)로
-  가서 대화상자(풀·이름·guestId·하드웨어 판·MAC 유지)를 연다. 진행·경고·내려받기·지우기는 그 보기에 있다.
+  가서 그 위에 빠른 카드(이름 한 칸, 풀(파일 풀 중 여유 가장 큼)·guestId(게스트 에이전트가 알린 OS로 짐작)·하드웨어 판 14·MAC 유지는 자동 칩)를 연다. 진행·경고·내려받기·지우기는 그 보기에 있다.
 - **권한.** 그 VM의 `vm.export`(내장 `operator`에 없다, 지운 VM의 내보내기는 루트) — 만들기·내려받기·지우기 모두, 만들기는 풀의
   `storage.allocate`도(403). 기능
   `vm-export`가 없는 노드가 있으면 409 `cluster_upgrading`.

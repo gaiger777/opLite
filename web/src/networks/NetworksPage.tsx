@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useId, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -9,21 +9,15 @@ import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
-import { FolderSelect, useNewFolder } from "@/folders/FolderSelect";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
-import { Field } from "@/components/Field";
-import { CreateSheet } from "@/components/CreateSheet";
 import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { errorMessage } from "@/i18n/errors";
-import { useCreateParam } from "@/lib/createParam";
+import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { migrationOf, progress, useMigrations } from "@/migration/migration";
 import { MigrationWizard } from "@/migration/MigrationWizard";
 import { StatusChip } from "@/components/StatusChip";
@@ -31,27 +25,18 @@ import { addressCount, hasUsageBar, SubnetUsageBar, useNetworkIps } from "@/sdn/
 import { NETWORK_PARAM, type NetworkTab, NetworkSheet } from "@/networks/NetworkSheet";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import {
-  DEFAULT_PROVIDER_MTU,
   isProvider,
-  knownPhysnets,
   providerLabel,
   routingUsers,
-  serverText,
   useFloatingIps,
   useRouted,
   useRouters,
-  validPhysnet,
 } from "@/routing/routing";
 import { isSdnNetwork } from "@/sdn/ips";
-import { callWarned, DEFAULT_SDN_MTU, sdnReady, useSdn } from "@/sdn/sdn";
-import { SubnetsEditor } from "@/sdn/SubnetsEditor";
-import { subnetErrors, type SubnetRow, toSubnet } from "@/sdn/subnets";
-import { validName } from "@/vms/form";
+import { sdnReady, useSdn } from "@/sdn/sdn";
 import {
   bridgeName,
   bridgeNodes,
-  DEFAULT_VXLAN_MTU,
-  type Kind,
   kindOf,
   managedName,
   mtuOf,
@@ -60,6 +45,15 @@ import {
 } from "@/networks/networks";
 
 export { bridgeName, bridgeNodes, managedName, validBridge };
+
+// 만들기 작성기는 늦게 받는다(작성기 조각·문구 — 만들기 개편 CX-4)
+const NetworkCreate = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/networks/create/NetworkCreate"),
+    import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+  ]);
+  return { default: m.NetworkCreate };
+});
 
 /** 목록의 고정 첫 줄: 늘 있는 내장 NAT(`user`). 리소스가 아니라 동작이 없다. */
 const BUILTIN = { id: "builtin-user", name: USER_NETWORK, builtin: true } as const;
@@ -75,7 +69,7 @@ export function NetworksPage() {
   const networks = useList("network");
   const nodes = useList("node");
   const vms = useList("vm");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<CreateParams | null>(null);
   const [deleting, setDeleting] = useState<Network | null>(null);
   // 계획 62: 네트워크마다 폴더가 다르다. 어딘가에 만들 수 있으면 만들기를, 행마다 그 네트워크의 권한으로 단추를
   // 보인다.
@@ -92,7 +86,8 @@ export function NetworksPage() {
     perms.has("permission.modify", objectTarget("network", network));
   // 상세 서랍(`?network=<이름>` — 개요·연결된 VM·권한). 목록이 바뀌면 새 것을 보인다.
   const drawer = useDrawerParam(NETWORK_PARAM);
-  useCreateParam(() => setCreating(true), write || bridges);
+  // 만들기 작성기(`?create=1&preset=…&from=…&draft=…` — 만들기 개편 CX-4)
+  useCreateParam((start) => setCreating(start), write || bridges);
   // VM 목록을 다 읽기 전에는 모른다(undefined).
   const users = (network: Network) =>
     vms.isSuccess
@@ -147,7 +142,13 @@ export function NetworksPage() {
     isProvider(network)
       ? providerLabel(network)
       : String(network.spec.vxlan?.vni ?? network.spec.vlan ?? "—");
-  const rowActions = (network: Network): { primary?: RowAction; items: (RowAction | false)[] } => {
+  const rowActions = (
+    network: Network,
+  ): {
+    similar: ((el: HTMLElement) => void) | null;
+    primary?: RowAction;
+    items: (RowAction | false)[];
+  } => {
     const used = users(network);
     const routingUse = routing(network);
     // VM·라우터·유동 IP가 쓰는 네트워크는 서버가 지우지 않는다 — 까닭을 메뉴에서 말한다.
@@ -160,6 +161,15 @@ export function NetworksPage() {
             ? t("networks.inUseRouting")
             : null;
     return {
+      // 비슷하게 만들기: 브리지·공급자 네트워크는 루트 `cluster.admin`만 만든다
+      similar:
+        (isSdnNetwork(network) && !isProvider(network)) || kindOf(network.spec) === "vxlan"
+          ? write
+            ? (el) => from(el, () => setCreating({ from: network.id }))
+            : null
+          : bridges
+            ? (el) => from(el, () => setCreating({ from: network.id }))
+            : null,
       primary: {
         id: "open",
         label: t("table.open"),
@@ -326,7 +336,7 @@ export function NetworksPage() {
               (다 읽은 뒤 단추가 튀어나오지 않게).
             */}
             {(write || bridges) && !(networks.isSuccess && list.length === 0) && (
-              <Button disabled={networks.isPending} onClick={() => setCreating(true)}>
+              <Button disabled={networks.isPending} onClick={() => setCreating({})}>
                 <Plus />
                 {t("networks.createTitle")}
               </Button>
@@ -369,7 +379,7 @@ export function NetworksPage() {
             help="networks.page"
             action={
               (write || bridges) && (
-                <Button onClick={() => setCreating(true)}>
+                <Button onClick={() => setCreating({})}>
                   <Plus />
                   {t("networks.createTitle")}
                 </Button>
@@ -378,7 +388,11 @@ export function NetworksPage() {
           />
         }
       />
-      {creating && <CreateNetworkDialog bridges={bridges} onClose={() => setCreating(false)} />}
+      {creating && (
+        <Suspense fallback={null}>
+          <NetworkCreate start={creating} onClose={() => setCreating(null)} />
+        </Suspense>
+      )}
       {migratingNetwork && (
         <MigrationWizard
           source={migratingNetwork}
@@ -418,17 +432,25 @@ export function NetworksPage() {
 /** 행 동작: 주 동작 "열기"(상세 서랍) + ⋯(옮기기·권한·변경 기록·YAML·삭제) */
 function NetworkRowActions({
   network,
+  similar,
   primary,
   items,
 }: {
   network: Network;
+  similar: ((el: HTMLElement) => void) | null;
   primary?: RowAction;
   items: (RowAction | false)[];
 }) {
   const config = useConfigMenu({ kind: "network", id: network.id, name: network.name });
   return (
     <>
-      <RowActions name={network.name} primary={primary} items={items} menu={config.items} />
+      <RowActions
+        name={network.name}
+        similar={similar}
+        primary={primary}
+        items={items}
+        menu={config.items}
+      />
       {config.host}
     </>
   );
@@ -486,334 +508,5 @@ function SubnetsCell({ network }: { network: Network }) {
         );
       })}
     </ul>
-  );
-}
-
-/**
- * `bridges`가 거짓이면(폴더 위임자) VXLAN·SDN만 만든다. 브리지와 공급자(외부, 계획 66 — 노드의 물리 망) 네트워크는 루트
- * `cluster.admin`이다. SDN·공급자는 OVN이 세워졌을 때만 고를 수 있다(서버 409 `sdn_not_ready`). SDN 상태를 읽을 수 없는
- * 사용자(루트 `cluster.read`가 없는 폴더 위임자)에게는 막지 않고 서버에 맡긴다.
- */
-function CreateNetworkDialog({ bridges, onClose }: { bridges: boolean; onClose(): void }) {
-  const api = useApi();
-  const { t } = useTranslation();
-  const folder = useNewFolder("network", "network.config");
-  const nodes = useList("node");
-  // 루트 cluster.read가 없는 폴더 위임자는 `GET /sdn`을 읽지 못한다(403) — 묻지 않고 서버에 맡긴다(리뷰 1 #5).
-  const readsSdn = usePermissions().reads("sdn");
-  const sdn = useSdn(false, readsSdn);
-  const sdnBlocked = sdn.isSuccess && !sdnReady(sdn.data);
-  const bridgesId = useId();
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<Kind>(bridges ? "bridge" : "vxlan");
-  const [bridge, setBridge] = useState("");
-  const [vlan, setVlan] = useState("");
-  const [vni, setVni] = useState("");
-  const [physnet, setPhysnet] = useState("");
-  const physnetsId = useId();
-  const physnets = knownPhysnets(nodes.data ?? []);
-  const sdnKind = kind === "sdn" || kind === "provider";
-  const [mtu, setMtu] = useState("");
-  const [subnets, setSubnets] = useState<SubnetRow[]>([]);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // 노드가 알린 브리지를 제안한다. 아직 브리지를 만들지 않은 노드도 있으므로 직접 쓸 수도 있다.
-  // opld가 VXLAN 네트워크에 만든 브리지(관리 이름)는 쓸 수 없으므로 뺀다.
-  const known = [...new Set((nodes.data ?? []).flatMap((n) => n.status.bridges.map((b) => b.name)))]
-    .filter((b) => !managedName(b))
-    .sort();
-
-  async function submit() {
-    const found: Record<string, string> = {};
-    if (name === USER_NETWORK) {
-      found.name = "networks.errors.reserved";
-    } else if (!validName(name)) {
-      found.name = "forms.name";
-    }
-    // 숫자만 받는다(`Number`는 "0x10"·"1e3"도 읽는다).
-    const inRange = (value: string, min: number, max: number) =>
-      /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
-    if (kind === "bridge") {
-      if (managedName(bridge)) {
-        found.bridge = "networks.errors.managed";
-      } else if (!validBridge(bridge)) {
-        found.bridge = "networks.errors.bridge";
-      }
-      if (vlan !== "" && !inRange(vlan, 1, 4094)) {
-        found.vlan = "networks.errors.vlan";
-      }
-    } else {
-      if (kind === "vxlan" && !inRange(vni, 1, 16777215)) {
-        found.vni = "networks.errors.vni";
-      }
-      if (mtu !== "" && !inRange(mtu, 1280, 9000)) {
-        found.mtu = "networks.errors.mtu";
-      }
-      if (kind === "provider") {
-        if (!validPhysnet(physnet)) {
-          found.physnet = "sdn.physnet.errors.name";
-        }
-        if (vlan !== "" && !inRange(vlan, 1, 4094)) {
-          found.vlan = "networks.errors.vlan";
-        }
-      }
-      if (sdnKind) {
-        if (sdnBlocked) {
-          found.kind = "sdn.notReadyHint";
-        }
-        Object.assign(found, subnetErrors(subnets, kind === "provider"));
-      }
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      return false;
-    }
-    const withMtu = mtu !== "" ? { mtu: Number(mtu) } : {};
-    const provider = kind === "provider";
-    const spec =
-      kind === "bridge"
-        ? { bridge, vlan: vlan === "" ? null : Number(vlan) }
-        : kind === "vxlan"
-          ? { vxlan: { vni: Number(vni) }, ...withMtu }
-          : {
-              sdn: provider
-                ? { provider: { physnet, ...(vlan !== "" && { vlan: Number(vlan) }) } }
-                : {},
-              ...withMtu,
-              ...(subnets.length > 0 && {
-                subnets: subnets.map((row) => toSubnet(row, provider)),
-              }),
-            };
-    // 공급자 네트워크: physnet이 준비된 노드가 없어도 만들고 `orbivisor-warning`으로 알린다.
-    const { warning } = await callWarned(
-      api.POST("/networks", {
-        body: { name, spec: { ...spec, ...(folder.value && { folder: folder.value }) } },
-      }),
-    );
-    toast.success(t("networks.created", { name }));
-    if (warning) {
-      toast.warning(serverText(t, warning));
-    }
-  }
-
-  return (
-    <CreateSheet
-      size="lg"
-      title={t("networks.createTitle")}
-      description={t("networks.createDescription")}
-      submitLabel={t("common.create")}
-      onClose={onClose}
-      onSubmit={submit}
-    >
-      <FolderSelect id="network-folder" state={folder} />
-      <Field
-        id="network-name"
-        label={t("common.name")}
-        error={errors.name}
-        help={t("help.networks.name")}
-      >
-        {(a11y) => (
-          <Input
-            id="network-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
-          />
-        )}
-      </Field>
-      <Field
-        id="network-kind"
-        label={t("networks.kind")}
-        error={errors.kind}
-        help={t(`networks.kindHint.${kind}`)}
-        info="networks.kind"
-      >
-        {(a11y) => (
-          <NativeSelect
-            id="network-kind"
-            className="w-full"
-            value={kind}
-            onChange={(e) => {
-              const next = e.target.value as Kind;
-              // 공급자와 오버레이의 DHCP 기본이 달라 서브넷 행을 새로 쓴다.
-              if ((next === "provider") !== (kind === "provider")) {
-                setSubnets([]);
-              }
-              setKind(next);
-            }}
-            {...a11y}
-          >
-            {bridges && (
-              <NativeSelectOption value="bridge">{t("networks.kinds.bridge")}</NativeSelectOption>
-            )}
-            <NativeSelectOption value="vxlan">{t("networks.kinds.vxlan")}</NativeSelectOption>
-            {/* OVN이 세워지기 전에는 고를 수 없다(까닭은 아래 글). */}
-            <NativeSelectOption value="sdn" disabled={sdnBlocked}>
-              {t(sdnBlocked ? "sdn.kindNotReady" : "networks.kinds.sdn")}
-            </NativeSelectOption>
-            {bridges && (
-              <NativeSelectOption value="provider" disabled={sdnBlocked}>
-                {t(sdnBlocked ? "sdn.providerNotReady" : "networks.kinds.provider")}
-              </NativeSelectOption>
-            )}
-          </NativeSelect>
-        )}
-      </Field>
-      {sdnBlocked && <p className="text-xs text-muted-foreground">{t("sdn.notReadyHint")}</p>}
-      {!readsSdn && sdnKind && (
-        <p className="text-xs text-muted-foreground">{t("sdn.serverChecks")}</p>
-      )}
-      {sdn.isError && sdnKind && (
-        <p className="text-xs text-muted-foreground">
-          {t("sdn.statusUnknown", { error: errorMessage(t, sdn.error) })}
-        </p>
-      )}
-      {kind === "bridge" ? (
-        <>
-          <Field
-            id="network-bridge"
-            label={t("networks.bridge")}
-            error={errors.bridge}
-            help={t("help.networks.bridge")}
-          >
-            {(a11y) => (
-              <Input
-                id="network-bridge"
-                list={bridgesId}
-                placeholder="vmbr0"
-                value={bridge}
-                onChange={(e) => setBridge(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          <datalist id={bridgesId}>
-            {known.map((b) => (
-              <option key={b} value={b} />
-            ))}
-          </datalist>
-          <Field
-            id="network-vlan"
-            label={t("networks.vlanOptional")}
-            error={errors.vlan}
-            help={t("networks.vlanHint")}
-            info="networks.vlan"
-          >
-            {(a11y) => (
-              <Input
-                id="network-vlan"
-                inputMode="numeric"
-                value={vlan}
-                onChange={(e) => setVlan(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-        </>
-      ) : (
-        <>
-          {kind === "provider" && (
-            <>
-              <Field
-                id="network-physnet"
-                label={t("sdn.physnet.name")}
-                error={errors.physnet}
-                help={t(physnets.length > 0 ? "sdn.physnet.pickHint" : "sdn.physnet.noneHint")}
-                info="networks.physnet"
-              >
-                {(a11y) => (
-                  <Input
-                    id="network-physnet"
-                    list={physnetsId}
-                    placeholder="ext"
-                    value={physnet}
-                    onChange={(e) => setPhysnet(e.target.value)}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-              <datalist id={physnetsId}>
-                {physnets.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
-              <Field
-                id="network-vlan"
-                label={t("networks.vlanOptional")}
-                error={errors.vlan}
-                help={t("sdn.physnet.vlanHint")}
-                info="networks.vlan"
-              >
-                {(a11y) => (
-                  <Input
-                    id="network-vlan"
-                    inputMode="numeric"
-                    value={vlan}
-                    onChange={(e) => setVlan(e.target.value)}
-                    {...a11y}
-                  />
-                )}
-              </Field>
-            </>
-          )}
-          {kind === "vxlan" && (
-            <Field
-              id="network-vni"
-              label={t("networks.vni")}
-              error={errors.vni}
-              help={t("networks.vniHint")}
-            >
-              {(a11y) => (
-                <Input
-                  id="network-vni"
-                  inputMode="numeric"
-                  value={vni}
-                  onChange={(e) => setVni(e.target.value)}
-                  {...a11y}
-                />
-              )}
-            </Field>
-          )}
-          <Field
-            id="network-mtu"
-            label={t("networks.mtuOptional")}
-            error={errors.mtu}
-            help={t(
-              kind === "provider"
-                ? "sdn.physnet.mtuHint"
-                : kind === "sdn"
-                  ? "sdn.mtuHint"
-                  : "networks.mtuHint",
-            )}
-            info="networks.mtu"
-          >
-            {(a11y) => (
-              <Input
-                id="network-mtu"
-                inputMode="numeric"
-                placeholder={String(
-                  kind === "provider"
-                    ? DEFAULT_PROVIDER_MTU
-                    : kind === "sdn"
-                      ? DEFAULT_SDN_MTU
-                      : DEFAULT_VXLAN_MTU,
-                )}
-                value={mtu}
-                onChange={(e) => setMtu(e.target.value)}
-                {...a11y}
-              />
-            )}
-          </Field>
-          {sdnKind && (
-            <SubnetsEditor
-              id="network-subnet"
-              rows={subnets}
-              errors={errors}
-              provider={kind === "provider"}
-              onChange={setSubnets}
-            />
-          )}
-        </>
-      )}
-    </CreateSheet>
   );
 }

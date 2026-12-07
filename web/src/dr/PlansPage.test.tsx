@@ -1,4 +1,5 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { PlansPage } from "@/dr/PlansPage";
@@ -64,4 +65,19 @@ it("tells which nodes lack DR plans and offers no new plan", async () => {
   ).toBeInTheDocument();
   expect(await screen.findByText("No recovery plans")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "New plan" })).not.toBeInTheDocument();
+});
+
+it("opens a similar plan from a row and passes ?create=1&from= on", async () => {
+  const user = userEvent.setup();
+  setup();
+  const { router } = renderPage(<PlansPage />, { path: "/dr-plans" });
+  const table = await screen.findByRole("table", { name: "Disaster recovery (DR)" });
+  const row = await within(table).findByRole("row", { name: /web-tier/ });
+  await user.click(within(row).getByRole("button", { name: "Actions for web-tier" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Create similar…" }));
+  expect(router.state.location.pathname).toBe("/dr-plans/-new");
+  expect(router.state.location.search).toBe("?from=web-tier");
+  await act(() => router.navigate("/dr-plans?create=1&from=web-tier&panel=g0"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/dr-plans/-new"));
+  expect(router.state.location.search).toBe("?from=web-tier&panel=g0");
 });

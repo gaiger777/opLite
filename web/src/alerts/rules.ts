@@ -375,18 +375,18 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
   const errors: Record<string, string> = {};
   if (taken) {
     if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(form.name)) {
-      errors.name = "alerts.rules.errors.name";
+      errors.name = "alertCreate.rule.errors.name";
     } else if (taken.includes(form.name)) {
-      errors.name = "alerts.rules.errors.taken";
+      errors.name = "alertCreate.rule.errors.taken";
     }
   }
   if ((form.kind === "node_metric" || form.kind === "vm_metric") && decimal(form.value) === null) {
-    errors.value = "alerts.rules.errors.value";
+    errors.value = "alertCreate.rule.errors.value";
   }
   if (form.kind === "pool_usage") {
     const p = decimal(form.percent);
     if (p === null || p < 0 || p > 100) {
-      errors.percent = "alerts.rules.errors.percent";
+      errors.percent = "alertCreate.rule.errors.percent";
     }
   }
   if (
@@ -394,18 +394,18 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     form.ports.trim() !== "" &&
     !validPortGlob(form.ports.trim())
   ) {
-    errors.ports = "alerts.rules.errors.ports";
+    errors.ports = "alertCreate.rule.errors.ports";
   }
   if (
     isDr(form.kind) &&
     splitNames(form.plans).some((p) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(p))
   ) {
-    errors.plans = "alerts.rules.errors.plans";
+    errors.plans = "alertCreate.rule.errors.plans";
   }
   if (form.kind === "capacity_runway") {
     const d = integer(form.runwayDays);
     if (d === null || d < 1 || d > 365) {
-      errors.runwayDays = "alerts.rules.errors.runwayDays";
+      errors.runwayDays = "alertCreate.rule.errors.runwayDays";
     }
   }
   if (form.kind === "flow_denied") {
@@ -421,11 +421,11 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
   if (!isEvent(form.kind)) {
     const f = integer(form.forSecs);
     if (f === null || f > 86_400) {
-      errors.forSecs = "alerts.rules.errors.forSecs";
+      errors.forSecs = "alertCreate.rule.errors.forSecs";
     }
     const r = repeatSecsOf(form);
     if (r === null || (r !== 0 && (r < 60 || r > 604_800))) {
-      errors.repeatSecs = "alerts.rules.errors.repeatSecs";
+      errors.repeatSecs = "alertCreate.rule.errors.repeatSecs";
     }
   }
   // 대상이 없으면 화면에만 울린다(계획 79).

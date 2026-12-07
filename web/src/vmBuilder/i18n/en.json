@@ -85,8 +85,6 @@
       "formCleared_one": "Cleared {{count}} field changed in advanced settings ({{names}}): a template deployment cannot carry it. Set it after creating.",
       "formCleared_other": "Cleared {{count}} fields changed in advanced settings ({{names}}): a template deployment cannot carry them. Set them after creating.",
       "side": "Summary and checks",
-      "creating": "Creating…",
-      "blocked": "Cannot create yet: {{reason}}",
       "count": {
         "disks_one": "{{count}} disk.",
         "disks_other": "{{count}} disks.",
@@ -156,9 +154,7 @@
       "placement": "Placement",
       "protection": "Protection",
       "folder": "Folder",
-      "trash": "Remove",
-      "problems_one": "{{name}}, {{count}} problem",
-      "problems_other": "{{name}}, {{count}} problems"
+      "trash": "Remove"
     },
     "empty": {
       "disks": "A new disk in a pool, or an existing volume",
@@ -223,25 +219,16 @@
       "upgrading": "The server check works after all nodes are upgraded. The server checks when you create.",
       "forbidden": "You may not create VMs in this folder.",
       "failed": "Could not check with the server. You can still create.",
-      "retry": "Check again",
-      "stale": "Values changed; checking again.",
       "node": "Runs on {{node}}",
       "cpu": "CPU model {{model}}",
       "machine": "Motherboard {{machine}}",
       "ips": "NIC {{n}} gets {{ips}}",
       "none": "No problems.",
       "template": "The server checks a template deployment when you create it.",
-      "list": "Problems",
-      "error": "Error",
-      "warn": "Warning",
       "copyJson": "Copy the JSON requests",
       "copyCli": "Copy the commands",
       "needName": "Enter a name and the server checks whether the VM can be created.",
-      "title": "Checks",
-      "more": "Show {{count}} more",
-      "fewer": "Show fewer",
-      "detail": "More",
-      "less": "Less"
+      "title": "Checks"
     },
     "help": {
       "name": "Name shown in lists and screens: 1–63 lowercase letters, digits or -. It can't be changed later."
@@ -386,10 +373,6 @@
       "close": "Close the OS picker"
     },
     "pick": {
-      "close": "Close",
-      "search": "Search {{what}}",
-      "noMatch": "Nothing matches.",
-      "none": "Nothing to choose.",
       "cannot": "Cannot be chosen here.",
       "applied": "{{slot}}: chose {{item}}.",
       "removed": "Removed {{item}}.",
@@ -414,6 +397,40 @@
       "haOff": "No protection",
       "nodes": "Nodes",
       "zones": "Failure zones"
+    },
+    "set": {
+      "disks": "Disks",
+      "compute": "{{cores}} vCPU · {{memory}}",
+      "keepCompute": "As it is",
+      "keepHint": "Empty keeps {{value}}.",
+      "memoryMib": "Memory (MiB)",
+      "memoryHint": "MiB (1024 = 1 GiB). Empty keeps {{value}}.",
+      "diskLine": "disk{{n}}: {{volume}} ({{size}})",
+      "diskSize": "disk{{n}} new size (GiB, grow only)",
+      "diskSizeAtLeast": "Disk size (GiB)",
+      "diskGrowHint": "Empty keeps the size. It can't be smaller; you can grow it later but never shrink it.",
+      "diskAtLeastHint": "Cannot be smaller than the image. It can grow later but never shrink. Empty keeps the image size.",
+      "diskTo": "{{from}} → {{to}}",
+      "nicNetwork": "nic{{n}} network",
+      "keepNetwork": "Keep ({{network}})",
+      "nicHint": "Network for this interface. Leave it to keep the network it has.",
+      "nicRequiredHint": "The network this interface joins. Cloned VMs start on it too.",
+      "nicIps": "Interface {{n}} IP addresses",
+      "ciOff": "Off",
+      "ciOn": "On",
+      "ciDefault": "The image's user",
+      "ciUser": "user {{user}}",
+      "ciKeys_one": "{{count}} SSH key",
+      "ciKeys_other": "{{count}} SSH keys",
+      "ciPassword": "password",
+      "errors": {
+        "vcpus": "Enter a number from 1 to 256.",
+        "memory": "Enter a whole number of at least 64 MiB.",
+        "hostname": "Several VMs cannot share one host name. Leave it empty to use the VM names.",
+        "staticIp": "Several VMs cannot share one static address.",
+        "network": "Choose a network.",
+        "size": "Smaller than the image's disk size."
+      }
     }
   }
 }

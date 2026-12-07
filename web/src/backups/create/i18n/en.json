@@ -1,0 +1,180 @@
+{
+  "protectCreate": {
+    "free": "{{size}} free",
+    "encrypted": "Encrypted",
+    "job": {
+      "what": "What",
+      "where": "Where to",
+      "when": "When",
+      "keep": "How long",
+      "copy": "Copies and replication",
+      "mode": "Mode",
+      "day": "Day",
+      "alsoRuns": "also runs: {{names}}",
+      "grid": "Weekly schedule ({{zone}})",
+      "gridHint": "Click a cell or drag down its column to pick the days at that hour; a cell at another hour moves the time. Arrow keys move, Space toggles. No day picked means every day.",
+      "minute": "Minute",
+      "quietHint": "Dots mark hours other schedules already use.",
+      "keepChoice": {
+        "recommended": "7 daily · 4 weekly (recommended)",
+        "last7": "Last 7",
+        "long": "14 daily · 8 weekly · 12 monthly",
+        "quarter": "13 weekly (a quarter)",
+        "all": "Keep all"
+      },
+      "keepOwn": "Your own",
+      "keepWhy": "Recommended: a week of dailies and a month of weeklies",
+      "nameWhy": "From what it backs up",
+      "noCopies": "No copies",
+      "alwaysFull": "Always full",
+      "inStore": "store {{name}}",
+      "targetLine": {
+        "all": "Every VM, including ones added later",
+        "names": "Only the VMs you pick",
+        "labels": "VMs with these labels, including later ones"
+      },
+      "preset": {
+        "nightly": "Nightly",
+        "weekly": "Weekly"
+      },
+      "sentence": "Back up {{what}} to {{where}} {{days}} at {{at}}, keep {{keep}}."
+    },
+    "now": {
+      "kind": "Kind",
+      "full": "Full"
+    },
+    "snapshot": {
+      "memoryStopped": "Memory isn't included: the VM is stopped.",
+      "memoryNoDisks": "Memory isn't included: the VM has no disks."
+    },
+    "group": {
+      "order": "Node order",
+      "orderHint": "Drag nodes (or use the arrows) to set the order. VMs run on the top node first.",
+      "equal": "All nodes equal (spread VMs)",
+      "equalOrder": "Equal: {{nodes}}",
+      "priority": "priority {{n}}",
+      "up": "Move {{node}} up",
+      "down": "Move {{node}} down",
+      "remove": "Remove {{node}}",
+      "add": "Add {{node}}",
+      "others": "Other nodes",
+      "nameWhy": "Not used yet",
+      "nodesWhy": "Every node, equal",
+      "noOptions": "Any node, fail back",
+      "sentence": "Group {{name}}: {{order}}."
+    },
+    "check": {
+      "everyNode": "Interfaces on every node",
+      "onEveryNode": "On every node",
+      "noSharedPools": "There are no shared storage pools.",
+      "targetWhy": {
+        "link": "An interface every node has",
+        "ping": "",
+        "pool": "The only shared pool"
+      },
+      "nameWhy": "From the target",
+      "options": "Wait and state",
+      "noOverrides": "Same on every node",
+      "failingNow_one": "Failing now on {{nodes}}: the action runs after the wait",
+      "failingNow_other": "Failing now on {{count}} nodes ({{nodes}}): the action runs after the wait",
+      "sentence": "Check {{target}} for {{role}}; if it fails for {{secs}} s, {{action}}."
+    },
+    "backupJobs": {
+      "editTitle": "Edit {{name}}",
+      "target": "VMs to back up",
+      "targets": {
+        "all": "All VMs",
+        "names": "VMs by name",
+        "labels": "VMs with labels"
+      },
+      "names": "VM names",
+      "labels": "Labels",
+      "labelsHint": "KEY=VALUE pairs separated by commas (such as tier=prod). Only VMs with all of them are backed up.",
+      "retentionHint": "For example Last 3, Daily 7, Weekly 4 keeps the 3 newest backups + one a day for the last 7 days + one a week for the last 4 weeks, and deletes the rest. All 0 keeps everything.",
+      "fullEvery": "Incremental backups between full backups",
+      "fullEveryHint": "With 6, it repeats 'one full + six of only the changes'. Larger is faster and smaller, but a restore reads more pieces. 0 is always full.",
+      "enabled": "Run on schedule",
+      "replicateLabel": "Copy to a remote cluster",
+      "noReplicate": "Do not copy",
+      "replicateHint": "Each backup this schedule makes is copied to this backup pool of the remote cluster. Failed copies are tried again at the next run.",
+      "replicateStoreHint": "Each backup this schedule makes is copied to this backup store of the remote cluster. Failed copies are tried again at the next run.",
+      "created": "Backup schedule {{name}} created.",
+      "saved": "Backup schedule {{name}} saved.",
+      "copyTo": "Copy to another store",
+      "copyStore": "Copy store",
+      "copyHint": "Each backup of this schedule is also copied there once it is ready, such as from a fast local store to S3.",
+      "noCopy": "Do not copy",
+      "copyKeepLabel": "{{unit}} (copies)",
+      "copyKeepHint": "Retention of the copies in the copy store. Leave all empty to use the job's retention.",
+      "atUtc": "Saved on the server as {{days}} {{at}} UTC. Pick a quiet time."
+    },
+    "haGroups": {
+      "editTitle": "Edit {{name}}",
+      "saved": "HA group {{name}} saved.",
+      "created": "HA group {{name}} created.",
+      "restrictedLabel": "Only on the group's nodes",
+      "restrictedHint": "VMs never move outside the chosen nodes. If they are all down, the VM waits stopped and shows why.",
+      "nofailbackLabel": "No failback",
+      "nofailbackHint": "When the first-choice node returns, VMs stay where they are instead of moving back (avoids the short extra move)."
+    },
+    "haChecks": {
+      "targetKind": "Check",
+      "graceHint": "The check must keep failing this long before anything happens. Default 10 (10–600). Longer ignores short blips but recovers later.",
+      "overridesHint": "A different target on some nodes, such as another interface name. Other nodes use the target above.",
+      "overrideNode": "Node of override {{n}}",
+      "chooseNode": "Choose a node",
+      "addOverride": "Add node override",
+      "removeOverride": "Remove the override for {{node}}",
+      "ofNode": "{{field}} on {{node}}",
+      "defaultAction": "Default: {{action}}",
+      "roleHint": {
+        "management": "The network used to manage the node. VMs can keep running without it, so by default it only warns.",
+        "storage": "Whether the node reaches the shared storage holding VM disks. If not, VMs using those disks are started again on another node.",
+        "vm": "A network VMs use. If it fails, VMs on it are moved to another node while running (live migration).",
+        "node": "When one node is at risk (several conditions). All HA VMs on that node are affected."
+      },
+      "kinds": {
+        "link": "Link",
+        "ping": "Ping",
+        "pool": "Pool"
+      },
+      "kindHint": {
+        "link": "Passes while the interface has a link. For a bond, losing some ports only shows as degraded; losing all fails.",
+        "ping": "Pings each address once (2 seconds); passes when at least Need addresses answer. Via picks the interface (Linux only).",
+        "pool": "Reads a small file on the pool (NFS, shared directory), checks the iSCSI sessions and multipath paths (shared LVM) or asks the Ceph OSDs (RBD)."
+      },
+      "editTitle": "Edit {{name}}"
+    },
+    "snapshots": {
+      "includeMemoryHint": "Also saves the running state. Reverting resumes the VM where it was.",
+      "hotplugHint": "The VM's hardware changed while it runs or has changes waiting for a restart, so the snapshot holds only its disks. Restart the VM to include memory.",
+      "op": {
+        "create": "Take snapshot {{name}} of {{vm}}"
+      }
+    },
+    "backups": {
+      "createDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The copy is kept after the VM is deleted.",
+      "runningDescription": "Copies the disks, firmware variables and settings of the VM to a backup pool. The VM keeps running: the disks are copied as they were at one moment, like after a power cut.",
+      "name": "Name (optional)",
+      "incremental": "Incremental if possible",
+      "incrementalHint": "Copies only the blocks changed since the last backup of this VM in the pool. A full backup is taken when that is not possible, such as when the VM is stopped or has no earlier backup there.",
+      "op": {
+        "create": "Back up {{vm}}"
+      },
+      "errors": {
+        "exists": "A backup with this name already exists."
+      },
+      "targetHint": "A backup pool keeps one whole file per disk. A backup store keeps each identical piece only once, saving space.",
+      "poolsGroup": "Backup pools",
+      "storesGroup": "Backup stores",
+      "encryptedStore": "{{name}} (encrypted)",
+      "incrementalStoreHint": "Reads only the blocks changed since the last backup of this VM in the store. Every backup still has a complete index, so any backup can be restored or deleted on its own.",
+      "vmHint": "The VM to back up. A VM that is starting, stopping or live-restoring can be chosen when it finishes.",
+      "noVms": "There is no VM you can back up now: none you may back up, or no VMs at all.",
+      "vmBusy": "{{name}} — not now",
+      "chooseVm": "Choose a VM",
+      "vmBecameBusy": "{{name}} is now starting, stopping or live-restoring, so it was unselected. Choose another VM or choose it when it finishes.",
+      "cannotNoVm": "Choose a VM to back up."
+    }
+  }
+}

@@ -15,7 +15,8 @@ import {
   sdnNode,
   sdnView,
 } from "@/test/fixtures";
-import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { ADMIN, findEnabledButton, mockLists, renderPage } from "@/test/render";
+import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { rowMenuItem } from "@/test/rowMenu";
 import { apiUrl, server } from "@/test/server";
 
@@ -235,13 +236,28 @@ it("creates a router with an external network, SNAT off and interfaces", async (
   );
   renderPage(<RoutersPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create a router" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a router" });
-  await user.type(within(dialog).getByLabelText("Name"), "r9");
-  await user.selectOptions(within(dialog).getByLabelText("External network"), "ext");
-  await user.click(within(dialog).getByLabelText(/^Let private VMs reach the internet/));
-  await user.click(within(dialog).getByRole("checkbox", { name: "t2" }));
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await user.click(await findEnabledButton("Create a router"));
+  await screen.findByRole("dialog", { name: "Create a router" });
+  // 외부 망이 하나뿐이면 그것(자동, SNAT 켬), 이름은 겹치지 않는 router
+  expect(
+    screen.getByRole("button", { name: "External network: ext · SNAT on" }),
+  ).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("group", { name: "External network" })).getByText("Auto"),
+  ).toHaveAttribute("title", "The only one you can use");
+  expect(screen.getByRole("button", { name: "Router: router" })).toBeInTheDocument();
+  const name = await openPanel(user, "Router");
+  await fillIn(user, "Name", "r9", name);
+  await user.keyboard("{Enter}");
+  const external = await openPanel(user, "External network");
+  await user.click(within(external).getByLabelText(/^Let private VMs reach the internet/));
+  expect(within(external).getByText(/With SNAT off/)).toBeVisible();
+  await user.keyboard("{Escape}");
+  const nets = await openPanel(user, "Interfaces");
+  await choose(user, nets, "t2");
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Interfaces: t2" })).toBeInTheDocument();
+  await create(user);
   await waitFor(() => expect(body).toBeDefined());
   expect(body).toEqual({
     name: "r9",
@@ -249,6 +265,67 @@ it("creates a router with an external network, SNAT off and interfaces", async (
   });
   // 경고 헤더는 아는 꼴이면 번역한다(리뷰 2 웹 m7).
   expect(await screen.findByText("No gateway node has physical network ext ready")).toBeVisible();
+});
+
+it("opens from the address and draws the router between its outside and inside networks", async () => {
+  sdnIsReady();
+  mockLists({ node: [N1], network: [EXT, T1, T2] });
+  routers([R1]);
+  renderPage(<RoutersPage />, { path: "/routers", url: "/routers?create=1" });
+  await screen.findByRole("dialog", { name: "Create a router" });
+  // 겹치지 않는 이름
+  expect(screen.getByRole("button", { name: "Router: router" })).toBeInTheDocument();
+  const canvas = screen.getByRole("group", { name: "Create a router" });
+  expect(
+    within(canvas)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"))
+      .filter(Boolean),
+  ).toEqual(["External network: ext · SNAT on", "Router: router", "Interfaces: None yet"]);
+  await expectNoAxeViolations(document.body);
+});
+
+it("creates an external network inside the external picker when there is none", async () => {
+  sdnIsReady();
+  const physnetNode = sdnNode(1, {
+    ...readyChassis(1, "leader"),
+    physnets: [{ name: "uplink", bridge: "vmbr1", ready: true }],
+  });
+  mockLists({ node: [physnetNode], network: [T1] });
+  const posted: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/networks"), async ({ request }) => {
+      posted.push(await request.json());
+      return HttpResponse.json(providerNetwork("ext", "uplink"), { status: 201 });
+    }),
+    http.post(apiUrl("/routers"), async ({ request }) => {
+      posted.push(await request.json());
+      return HttpResponse.json(routerView("router"), { status: 201 });
+    }),
+  );
+  renderPage(<RoutersPage />);
+  const user = userEvent.setup();
+  await user.click(await findEnabledButton("Create a router"));
+  await screen.findByRole("dialog", { name: "Create a router" });
+  expect(screen.getByRole("button", { name: "External network: None" })).toBeInTheDocument();
+  const external = await openPanel(user, "External network");
+  await user.click(within(external).getByRole("button", { name: "Create an external network" }));
+  const card = within(external).getByRole("form", { name: "Create an external network" });
+  expect(within(card).getByLabelText("Name")).toHaveValue("ext");
+  expect(within(card).getByLabelText("Physical network")).toHaveValue("uplink");
+  await user.type(within(card).getByLabelText("CIDR"), "203.0.113.0/24{Enter}");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "External network: ext · SNAT on" }),
+    ).toBeInTheDocument(),
+  );
+  expect(posted[0]).toEqual({
+    name: "ext",
+    spec: { sdn: { provider: { physnet: "uplink" } }, subnets: [{ cidr: "203.0.113.0/24" }] },
+  });
+  await create(user);
+  await waitFor(() => expect(posted).toHaveLength(2));
+  expect(posted[1]).toEqual({ name: "router", spec: { external: { network: "ext" } } });
 });
 
 it("hides changes from viewers", async () => {
@@ -290,15 +367,22 @@ it("offers only provider networks with a subnet as externals and only networks t
   routers([]);
   renderPage(<RoutersPage />, { as: { ...ADMIN, role: "none" } });
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create a router" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a router" });
+  await user.click(await findEnabledButton("Create a router"));
+  await screen.findByRole("dialog", { name: "Create a router" });
+  const external = await openPanel(user, "External network");
   expect(
-    within(within(dialog).getByLabelText("External network"))
+    within(external)
       .getAllByRole("option")
-      .map((o) => o.textContent),
+      .map((o) => o.getAttribute("data-label")),
   ).toEqual(["None", "ext"]);
-  expect(within(dialog).getByRole("checkbox", { name: "t1" })).toBeVisible();
-  expect(within(dialog).queryByRole("checkbox", { name: "shared" })).not.toBeInTheDocument();
+  // 루트 관리자가 아니면 외부 망을 먼저 만드는 카드가 없다
+  expect(
+    within(external).queryByRole("button", { name: "Create an external network" }),
+  ).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  const nets = await openPanel(user, "Interfaces");
+  expect(within(nets).getByRole("option", { name: /^t1/ })).toBeVisible();
+  expect(within(nets).queryByRole("option", { name: /^shared/ })).not.toBeInTheDocument();
 });
 
 it("shows a placeholder when the server hides gateway node names", async () => {
@@ -405,8 +489,9 @@ it("does not offer networks that a router the user cannot see already has", asyn
   routers([], [routerView("theirs", { interfaces: [{ network: "t2" }] })]);
   renderPage(<RoutersPage />);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Create a router" }));
-  const dialog = await screen.findByRole("dialog", { name: "Create a router" });
-  expect(within(dialog).getByRole("checkbox", { name: "t1" })).toBeVisible();
-  expect(within(dialog).queryByRole("checkbox", { name: "t2" })).not.toBeInTheDocument();
+  await user.click(await findEnabledButton("Create a router"));
+  await screen.findByRole("dialog", { name: "Create a router" });
+  const nets = await openPanel(user, "Interfaces");
+  expect(within(nets).getByRole("option", { name: /^t1/ })).toBeVisible();
+  expect(within(nets).queryByRole("option", { name: /^t2/ })).not.toBeInTheDocument();
 });

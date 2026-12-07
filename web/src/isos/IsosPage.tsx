@@ -1,5 +1,5 @@
 import { Disc, Download, Upload } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -17,13 +17,14 @@ import { SplitButton } from "@/components/SplitButton";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { Button } from "@/components/ui/button";
-import { DownloadDialog } from "@/isos/DownloadDialog";
 import { isoVolumes, usedBy } from "@/isos/isos";
 import { useCreateParam } from "@/lib/createParam";
 import { formatBytes } from "@/lib/format";
 import { isShared } from "@/storage/pools";
-import { UploadDialog } from "@/storage/UploadDialog";
 import { describeProgress, trackTask } from "@/tasks/tasks";
+
+/** 올리기·받기 빠른 카드(늦게 받는 조각 — 문구와 함께) */
+const ImageCard = lazy(() => import("@/storage/create/load").then((m) => m.loadImageCard()));
 
 /** 볼륨 상태(칩 자리 폭) */
 const PHASES = ["pending", "ready"] as const;
@@ -40,11 +41,12 @@ export function IsosPage() {
   const nodes = useList("node");
   const pools = useList("storage-pool");
   const tasksByTarget = useTaskIndex();
-  const [uploading, setUploading] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  // 올리기·받기 한 카드(목록 위 제자리): null은 아직 연 적 없음 — 접어도 값은 카드에 남는다
+  const [adding, setAdding] = useState<boolean | null>(null);
+  const add = () => setAdding(true);
   const [deleting, setDeleting] = useState<Volume | null>(null);
   const write = perms.anywhere("storage.allocate");
-  useCreateParam(() => setUploading(true), write);
+  useCreateParam(add, write);
   const state = useTableState("isos");
   const opener = useOpener();
   // 풀 이름, 이름 순
@@ -60,13 +62,13 @@ export function IsosPage() {
     <SplitButton
       icon={<Upload />}
       label={t("isos.upload")}
-      onClick={() => setUploading(true)}
+      onClick={add}
       items={[
         {
           id: "download",
           icon: <Download />,
           label: t("downloads.open"),
-          onSelect: () => setDownloading(true),
+          onSelect: add,
         },
       ]}
     />
@@ -204,8 +206,23 @@ export function IsosPage() {
         nav="/isos"
         help="isos"
         intro={t("help.isos.intro")}
-        actions={headerActions}
+        actions={headerActions && <div id="isos-add">{headerActions}</div>}
       />
+      {adding !== null && (
+        <Suspense fallback={null}>
+          <ImageCard
+            content="iso"
+            open={adding}
+            onOpenChange={(o) => {
+              setAdding(o);
+              // 접으면 머리의 단추로
+              if (!o) {
+                setTimeout(() => document.querySelector<HTMLElement>("#isos-add button")?.focus());
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <DataTable
         id="isos"
         labelledBy="isos-title"
@@ -227,11 +244,11 @@ export function IsosPage() {
             action={
               write && (
                 <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="outline" onClick={() => setDownloading(true)}>
+                  <Button variant="outline" onClick={add}>
                     <Download />
                     {t("downloads.open")}
                   </Button>
-                  <Button onClick={() => setUploading(true)}>
+                  <Button onClick={add}>
                     <Upload />
                     {t("isos.upload")}
                   </Button>
@@ -241,8 +258,6 @@ export function IsosPage() {
           />
         }
       />
-      {uploading && <UploadDialog content="iso" onClose={() => setUploading(false)} />}
-      {downloading && <DownloadDialog content="iso" onClose={() => setDownloading(false)} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}

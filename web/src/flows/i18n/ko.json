@@ -159,8 +159,6 @@
     "watch": {
       "open": "관측 켜기",
       "title": "흐름 관측 켜기",
-      "description": "고른 범위의 NIC에서 새 연결을 기록합니다. 기간이 끝나면 저절로 꺼집니다.",
-      "submit": "켜기",
       "scope": "범위",
       "days": "기간(일)",
       "daysHelp": "1~30일. 한 주 주기(주말 일·백업)를 보려면 7일 이상.",
@@ -309,12 +307,6 @@
     "create": {
       "open": "새 제안",
       "title": "새 제안",
-      "steps": "단계",
-      "stepName1": "1. 범위·기간",
-      "stepName2": "2. 묶기·선택",
-      "step1": "무엇을, 지난 며칠의 흐름으로 셈할지 고릅니다.",
-      "step2": "VM을 어떻게 묶을지 고릅니다. 만들면 셈이 돌고 끝나면 검토합니다.",
-      "next": "다음",
       "days": "지난 며칠",
       "daysHelp": "1~30일. 7일보다 짧으면 확신 높음인 규칙이 없습니다.",
       "groupBy": "묶기",
@@ -402,6 +394,21 @@
         "min": "1~1,000,000으로 적으세요.",
         "within": "60~3600초로 적으세요."
       }
+    },
+    "quick": {
+      "targetHelp_one": "고를 것 {{count}}개 — 쳐서 찾습니다.",
+      "targetHelp_other": "고를 것 {{count}}개 — 쳐서 찾습니다.",
+      "daysValue_one": "{{count}}일",
+      "daysValue_other": "{{count}}일",
+      "daysWhy": "한 주면 주간 일(주말 작업·백업)도 잡힙니다",
+      "logBoth": "허용·막힘",
+      "logAllowed": "허용만",
+      "logDenied": "막힘만",
+      "logNone": "없음",
+      "logWhy": "규칙이 막을 것을 보려고 둘 다",
+      "options": "선택",
+      "inboundOnly": "들어오는 규칙만",
+      "nameAuto": "서버가 지음"
     }
   }
 }

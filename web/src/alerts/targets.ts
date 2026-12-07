@@ -132,30 +132,30 @@ export function checkTargetForm(
   const errors: Record<string, string> = {};
   if (!view) {
     if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(form.name)) {
-      errors.name = "alerts.targets.errors.name";
+      errors.name = "alertCreate.target.errors.name";
     } else if (taken.includes(form.name)) {
-      errors.name = "alerts.targets.errors.taken";
+      errors.name = "alertCreate.target.errors.taken";
     }
   }
   const saved = view && view.target.kind === form.kind ? view : null;
   const moved = saved !== null && secretsMoved(form, saved);
   if (form.kind === "smtp") {
     if (form.host.trim() === "") {
-      errors.host = "alerts.targets.errors.host";
+      errors.host = "alertCreate.target.errors.host";
     }
     const port = Number(form.port);
     if (!/^\d+$/.test(form.port.trim()) || port < 1 || port > 65535) {
-      errors.port = "alerts.targets.errors.port";
+      errors.port = "alertCreate.target.errors.port";
     }
     if (form.from.trim() === "") {
-      errors.from = "alerts.targets.errors.from";
+      errors.from = "alertCreate.target.errors.from";
     }
     const to = split(form.to);
     if (to.length === 0 || to.length > 20) {
-      errors.to = "alerts.targets.errors.to";
+      errors.to = "alertCreate.target.errors.to";
     }
     if (form.password !== "" && form.user.trim() === "") {
-      errors.password = "alerts.targets.errors.passwordWithoutUser";
+      errors.password = "alertCreate.target.errors.passwordWithoutUser";
     } else if (
       saved?.target.kind === "smtp" &&
       saved.target.has_password &&
@@ -164,16 +164,16 @@ export function checkTargetForm(
       form.password === "" &&
       !form.clearPassword
     ) {
-      errors.password = "alerts.targets.errors.passwordAgain";
+      errors.password = "alertCreate.target.errors.passwordAgain";
     }
   } else {
     const url = form.url.trim();
     const unchanged = saved?.target.kind === "webhook" && url === saved.target.url;
     if (!unchanged && !/^https?:\/\/[^/\s]+/.test(url)) {
-      errors.url = "alerts.targets.errors.url";
+      errors.url = "alertCreate.target.errors.url";
     }
     if (form.token !== "" && !usesToken(form.format)) {
-      errors.token = "alerts.targets.errors.tokenUnused";
+      errors.token = "alertCreate.target.errors.tokenUnused";
     } else if (
       saved?.target.kind === "webhook" &&
       saved.target.has_token &&
@@ -182,12 +182,12 @@ export function checkTargetForm(
       form.token === "" &&
       !form.clearToken
     ) {
-      errors.token = "alerts.targets.errors.tokenAgain";
+      errors.token = "alertCreate.target.errors.tokenAgain";
     }
     if (form.headers.some((h) => h.name.trim() === "" || (!h.saved && h.value === ""))) {
-      errors.headers = "alerts.targets.errors.header";
+      errors.headers = "alertCreate.target.errors.header";
     } else if (moved && form.headers.some((h) => h.saved && h.value === "")) {
-      errors.headers = "alerts.targets.errors.headersAgain";
+      errors.headers = "alertCreate.target.errors.headersAgain";
     }
   }
   return errors;

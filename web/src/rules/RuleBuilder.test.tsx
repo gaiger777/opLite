@@ -5,11 +5,13 @@ import { http, HttpResponse } from "msw";
 import type { AlertRule } from "@/alerts/alerts";
 import { AlertsPage } from "@/alerts/AlertsPage";
 import { expectNoAxeViolations } from "@/test/axe";
+import { create, fillIn, openPanel } from "@/test/composer";
 import { NODE } from "@/test/fixtures";
 import { mockLists, findEnabledButton, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
-// 계획 82-3: 경보 규칙 대화상자의 조건 빌더(그리고·또는·아님 묶음, 끌어 옮기기·위아래, 식 보기, 지금 평가).
+// 계획 82-3: 경보 규칙의 조건 빌더(그리고·또는·아님 묶음, 끌어 옮기기·위아래, 식 보기, 지금 평가). 만들기 개편 CX-7부터 규칙은
+// 작성기 서랍이고 빌더는 "조건" 패널의 고르기 창 안에 그대로 든다.
 
 const READY = { ...NODE, status: { ...NODE.status, features: ["rule-builder"] } };
 
@@ -45,6 +47,15 @@ const TREE_RULE: AlertRule = {
   },
 };
 
+const EMPTY_PREVIEW = {
+  evaluator: "node",
+  notes: [],
+  truncated: false,
+  unreachable: [],
+  unsupported: [],
+  subjects: [],
+};
+
 function setup(items: AlertRule[] = [], nodes = [READY]) {
   mockLists({ node: nodes });
   const sent: { method: string; body: unknown }[] = [];
@@ -63,12 +74,15 @@ function setup(items: AlertRule[] = [], nodes = [READY]) {
   return sent;
 }
 
+/** 규칙 작성기를 열고 이름을 넣은 뒤 조건 창을 연다(창을 돌려준다) */
 async function openCreate(user: ReturnType<typeof userEvent.setup>) {
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts?tab=rules" });
   await user.click(await findEnabledButton("Create rule"));
-  const dialog = await screen.findByRole("dialog", { name: "Create alert rule" });
-  await user.type(within(dialog).getByLabelText("Name"), "busy-node");
-  return dialog;
+  await screen.findByRole("dialog", { name: "Create alert rule" });
+  const name = await openPanel(user, "Name");
+  await fillIn(user, "Name", "busy-node", name);
+  await user.click(within(name).getByRole("button", { name: "Apply" }));
+  return openPanel(user, "Condition");
 }
 
 it("builds an and/or tree from one condition, moves blocks and saves it", async () => {
@@ -105,7 +119,7 @@ it("builds an and/or tree from one condition, moves blocks and saves it", async 
   await user.click(within(dialog).getByRole("button", { name: "Add a group to the Or group" }));
   expect(within(dialog).getByRole("region", { name: "And group" })).toBeInTheDocument();
   await expectNoAxeViolations(dialog, { disable: ["region"] });
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await create(user);
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body).toMatchObject({
     name: "busy-node",
@@ -165,15 +179,21 @@ it("moves a block into another group with the keyboard", async () => {
       }),
     ).toHaveLength(3),
   );
-  // 대화상자는 열린 채
+  // 서랍과 조건 창은 열린 채
   expect(screen.getByRole("dialog", { name: "Create alert rule" })).toBeInTheDocument();
+  expect(dialog).toBeInTheDocument();
 });
 
 it("waits after a 429, evaluates now and shows each block's result", async () => {
   setup();
   let asked = 0;
+  // 간단 모드의 rail도 "지금 평가"를 묻는다 — 빌더의 단추를 누른 뒤의 물음만 센다
+  let armed = false;
   server.use(
     http.post(apiUrl("/alert-rules/-preview"), () => {
+      if (!armed) {
+        return HttpResponse.json(EMPTY_PREVIEW);
+      }
       asked += 1;
       if (asked === 1) {
         return HttpResponse.json(
@@ -218,6 +238,7 @@ it("waits after a 429, evaluates now and shows each block's result", async () =>
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
+  armed = true;
   await user.click(within(preview).getByRole("button", { name: "Evaluate now" }));
   // 429면 Retry-After만큼 기다렸다가 다시 묻는다.
   expect(await within(preview).findByText("Evaluating again in 1 s.")).toBeInTheDocument();
@@ -316,10 +337,16 @@ it("puts a server error on the block it points at", async () => {
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   await within(dialog).findByRole("region", { name: "And group" });
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
-  const first = within(dialog).getByRole("group", { name: "Condition 1: Node metric" });
+  await create(user);
+  // 서버 문구는 만들기 줄과 조건 패널에, 조건 창을 다시 열면 그 블록에
+  const sheet = screen.getByRole("dialog", { name: "Create alert rule" });
+  expect(
+    (await within(sheet).findAllByText(/split them into two rules/)).length,
+  ).toBeGreaterThanOrEqual(2);
+  const again = await openPanel(user, "Condition");
+  const first = within(again).getByRole("group", { name: "Condition 1: Node metric" });
   expect(await within(first).findByText(/split them into two rules/)).toBeInTheDocument();
-  const second = within(dialog).getByRole("group", { name: "Condition 2: Node metric" });
+  const second = within(again).getByRole("group", { name: "Condition 2: Node metric" });
   expect(within(second).getByText(/split them into two rules/)).toBeInTheDocument();
 });
 
@@ -333,8 +360,14 @@ it("lists a tree rule as an expression and edits it as text", async () => {
   );
   expect(row).toHaveTextContent("Node evaluates");
   await user.click(within(row).getByRole("button", { name: "Edit node-overload" }));
-  const dialog = await screen.findByRole("dialog", { name: "Edit alert rule node-overload" });
-  // 묶음 규칙은 빌더로 연다.
+  const sheet = await screen.findByRole("dialog", { name: "Edit alert rule node-overload" });
+  // 묶음 규칙은 빌더로 연다(패널 요약은 식).
+  expect(
+    within(sheet).getByRole("button", {
+      name: /^Condition: node\.cpu > 90 for 5m and \(node\.mem_percent > 95 or bond_degraded\)/,
+    }),
+  ).toBeVisible();
+  const dialog = await openPanel(user, "Condition");
   const root = await within(dialog).findByRole("region", { name: "And group" });
   expect(within(root).getByRole("region", { name: "Or group" })).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Expression" }));
@@ -348,7 +381,7 @@ it("lists a tree rule as an expression and edits it as text", async () => {
   // 식 그대로 저장할 수 있다(맨 위 for는 규칙의 지속 시간).
   await user.clear(text);
   await user.type(text, "(node.cpu > 80 or bond_degraded) for 2m");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await user.click(within(sheet).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body).toMatchObject({
     spec: {
@@ -378,9 +411,14 @@ it("goes back to the simple form when one condition is left", async () => {
   );
   await user.click(within(dialog).getByRole("button", { name: "Remove Condition 1: Node metric" }));
   // 남은 조건(메모리 > 90, 60초)이 간단 폼으로 — 지속 시간은 규칙(300초)에 더한다.
-  expect(within(dialog).getByLabelText("Condition")).toHaveValue("node_metric");
+  expect(within(dialog).getByRole("option", { name: "Node metric" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(within(dialog).getByLabelText("Metric")).toHaveValue("mem_percent");
-  expect(within(dialog).getByLabelText("For (seconds)")).toHaveValue("360");
+  await user.keyboard("{Escape}");
+  const timing = await openPanel(user, "Severity and duration");
+  expect(within(timing).getByLabelText("For (seconds)")).toHaveValue("360");
 });
 
 it("keeps one condition when a node does not know trees yet", async () => {
@@ -433,8 +471,13 @@ it("drops a late answer for an older condition and asks again with the current o
   setup();
   const asked: unknown[] = [];
   let release: (() => void) | null = null;
+  // 간단 모드의 rail도 "지금 평가"를 묻는다 — 빌더의 단추를 누른 뒤의 물음만 센다
+  let armed = false;
   server.use(
     http.post(apiUrl("/alert-rules/-preview"), async ({ request }) => {
+      if (!armed) {
+        return HttpResponse.json(EMPTY_PREVIEW);
+      }
       const body = (await request.json()) as { spec: { condition: unknown } };
       asked.push(body.spec.condition);
       const old = asked.length === 1;
@@ -464,6 +507,7 @@ it("drops a late answer for an older condition and asks again with the current o
   await waitFor(() => expect(add).toBeEnabled());
   await user.click(add);
   const preview = await within(dialog).findByRole("region", { name: "Evaluate now" });
+  armed = true;
   await user.click(within(preview).getByRole("button", { name: "Evaluate now" }));
   await waitFor(() => expect(asked).toHaveLength(1));
   const second = within(dialog).getByRole("group", { name: "Condition 2: Node metric" });

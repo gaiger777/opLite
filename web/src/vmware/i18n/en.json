@@ -1,7 +1,6 @@
 {
   "vmware": {
     "back": "Back",
-    "nextTo": "Next: {{step}}",
     "yes": "Yes",
     "no": "No",
     "countOf": "{{count}} {{state}}",
@@ -238,13 +237,10 @@
     },
     "wizard": {
       "step": {
-        "source": "Connection",
         "vms": "VMs",
-        "mapping": "Target mapping",
         "policy": "Mode and schedule",
         "check": "Check"
       },
-      "pickSource": "Choose a source",
       "noSources": "No saved vCenter or ESXi connection yet.",
       "draftLocked": "Draft {{name}} is already saved; its name, source and mode stay.",
       "reload": "Read again",
@@ -300,12 +296,9 @@
     "mapping": {
       "networks": "Networks",
       "networksHint": "Only networks the chosen VMs use. Leave one unmapped and the check will tell you.",
-      "sourceNetwork": "VMware network",
-      "ourNetwork": "Orbivisor network",
       "unmapped": "Not mapped",
       "datastores": "Datastores",
       "datastore": "Datastore",
-      "pool": "Storage pool",
       "useDefault": "Default pool",
       "defaultPool": "Default pool",
       "none": "None",
@@ -351,7 +344,6 @@
       "protectSourceHint": "Source NICs are set to stay disconnected at power-on and a note is added."
     },
     "preflight": {
-      "running": "Checking every VM…",
       "summary": "{{ok}} OK · {{warn}} with warnings · {{blocked}} blocked",
       "table": "Check results",
       "vm": "VM",

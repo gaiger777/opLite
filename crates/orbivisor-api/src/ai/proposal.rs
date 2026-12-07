@@ -10,6 +10,9 @@
 //!   API 라우터에 보낸다 — 경로표·처리기·할당량·잠금이 REST와 한 길이다. 변경 출처는 `assistant`([`ApprovalTag`] — 요청
 //!   확장이라 바깥 손님은 댈 수 없다), 변경 이유는 [`reason`].
 //! - 만료 15분([`PROPOSAL_TTL`] — 읽을 때 판정), 대화당 대기 5개([`MAX_PENDING`]).
+//! - 만들기 초안(`create_draft` — 만들기 개편 CX-12)은 승인·실행이 **없다**: 서버는 그 리소스의 만들기 요청 꼴로 풀어 보고
+//!   (미리 보기 끝점이 있는 경보 규칙·HA 검사는 미리 보기까지) 카드로 둘 뿐이다. 사람이 웹 작성기에서 열어 고치고 만든다.
+//!   승인 요청은 잡기 전에 400 `proposal_not_approvable`이다.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -33,7 +36,7 @@ use uuid::Uuid;
 use super::evidence::encode;
 use super::redact::truncate_chars;
 use super::tools::dispatch::{AiCallTag, Api, Failure, Reply};
-use super::tools::{ProposalKindInput, ProposeChangeInput, VmActionInput};
+use super::tools::{CreateResource, ProposalKindInput, ProposeChangeInput, VmActionInput};
 use crate::auth::{Action, Principal};
 use crate::authz_routes;
 use crate::error::ApiError;
@@ -165,6 +168,8 @@ pub struct Draft {
     pub request: AiProposalRequest,
     pub target: String,
     pub action: Option<String>,
+    /// `create_draft`의 만들 종류
+    pub resource: Option<String>,
     pub preview: Value,
     pub blocked: bool,
     pub preview_hash: String,
@@ -209,6 +214,7 @@ pub fn kind_str(kind: AiProposalKind) -> &'static str {
         AiProposalKind::HistoryRestore => "history_restore",
         AiProposalKind::VmAction => "vm_action",
         AiProposalKind::NodeDrain => "node_drain",
+        AiProposalKind::CreateDraft => "create_draft",
     }
 }
 
@@ -224,7 +230,7 @@ pub fn preview_hash(kind: AiProposalKind, preview: &Value) -> String {
                 json!({ "steps": preview["steps"], "summary": preview["summary"] })
             }
             AiProposalKind::NodeDrain => json!({ "steps": preview["steps"] }),
-            AiProposalKind::VmAction => preview.clone(),
+            AiProposalKind::VmAction | AiProposalKind::CreateDraft => preview.clone(),
         }
     };
     Sha256::digest(material.to_string().as_bytes())
@@ -246,6 +252,14 @@ pub fn tool_result(view: &AiProposalView) -> Value {
                 "vms_moved": step["moved"].as_array().map_or(0, Vec::len),
                 "vms_left": step["blocked"].as_array().map_or(0, Vec::len),
             })
+        }
+        AiProposalKind::CreateDraft => {
+            return json!({
+                "proposal": view.id,
+                "state": "draft",
+                "note": "The user now sees this as a draft card and can open it in the create form, review it \
+                         and create it there. Nothing was created, and a draft cannot be approved.",
+            });
         }
     };
     if let Some(error) = view.preview.get("error") {
@@ -313,6 +327,71 @@ const VM_ACTION: &str = "/vms/{key}/actions/{action}";
 const VM_MIGRATE: &str = "/vms/{key}/migrate";
 const NODE_DRAIN: &str = "/nodes/{key}/drain";
 
+/// `create_draft`의 만들기 길(검사용 — 부르지 않는다)
+fn create_path(resource: CreateResource) -> &'static str {
+    match resource {
+        CreateResource::Network => "/networks",
+        CreateResource::LoadBalancer => "/load-balancers",
+        CreateResource::HaGroup => "/ha-groups",
+        CreateResource::HaCheck => "/ha-checks",
+        CreateResource::BackupJob => "/backup-jobs",
+        CreateResource::AlertRule => "/alert-rules",
+        CreateResource::PlacementRule => "/placement-rules",
+    }
+}
+
+fn resource_of(path: &str) -> Option<CreateResource> {
+    CreateResource::ALL
+        .into_iter()
+        .find(|r| create_path(*r) == path)
+}
+
+/// 초안의 몸이 그 리소스의 만들기 요청 꼴인가(만들기 처리기가 받는 타입으로 풀어 본다 — 모르는 칸·틀린 타입은 거절)
+fn check_create_body(resource: CreateResource, body: &Value) -> Result<(), Failure> {
+    fn typed<T: serde::de::DeserializeOwned>(body: &Value) -> Result<(), String> {
+        serde_json::from_value::<T>(body.clone())
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+    use crate::resources::CreateRequest;
+    use orbivisor_types::{alert, backup_job, network, placement};
+    let checked = match resource {
+        CreateResource::Network => typed::<CreateRequest<network::NetworkSpec>>(body),
+        CreateResource::LoadBalancer => typed::<crate::load_balancers::CreateLoadBalancer>(body),
+        CreateResource::HaGroup => typed::<CreateRequest<placement::HaGroupSpec>>(body),
+        CreateResource::HaCheck => {
+            typed::<CreateRequest<orbivisor_types::ha_check::HaCheckSpec>>(body)
+        }
+        CreateResource::BackupJob => typed::<CreateRequest<backup_job::BackupJobSpec>>(body),
+        CreateResource::AlertRule => typed::<CreateRequest<alert::AlertRuleSpec>>(body),
+        CreateResource::PlacementRule => typed::<CreateRequest<placement::PlacementRuleSpec>>(body),
+    };
+    checked.map_err(|e| {
+        Failure::input(format!(
+            "the body is not a valid {} create request: {}",
+            resource.as_str(),
+            truncate_chars(&e, MAX_MESSAGE_CHARS)
+        ))
+    })
+}
+
+/// 초안의 몸 글(JSON 객체 하나, 매니페스트와 같은 크기 한도)
+fn create_body(resource: CreateResource, text: &str) -> Result<Value, Failure> {
+    if text.len() > MAX_MANIFEST_BYTES {
+        return Err(Failure::input(format!(
+            "the body is larger than {} KiB",
+            MAX_MANIFEST_BYTES >> 10
+        )));
+    }
+    let body = match serde_json::from_str::<Value>(text) {
+        Ok(body @ Value::Object(_)) => body,
+        Ok(_) => return Err(Failure::input("the body must be a JSON object")),
+        Err(e) => return Err(Failure::input(format!("the body is not JSON: {e}"))),
+    };
+    check_create_body(resource, &body)?;
+    Ok(body)
+}
+
 /// 입력의 모양만 보고 승인 때 부를 길을 정한다(권한 확인 전에 하는 유일한 검사 — 길을 모르면 권한을 볼 수 없다).
 fn route_of(input: &ProposeChangeInput) -> Result<Route, Failure> {
     let need = |value: &Option<String>, field: &str, kind: &str| {
@@ -360,6 +439,16 @@ fn route_of(input: &ProposeChangeInput) -> Result<Route, Failure> {
             template: NODE_DRAIN,
             key: need(&input.node, "node", "node_drain")?,
         },
+        ProposalKindInput::CreateDraft => {
+            need(&input.body, "body", "create_draft")?;
+            let resource = input
+                .resource
+                .ok_or_else(|| missing("resource", "create_draft"))?;
+            Route {
+                template: create_path(resource),
+                key: String::new(),
+            }
+        }
     })
 }
 
@@ -571,6 +660,14 @@ pub fn validate_request(kind: AiProposalKind, request: &AiProposalRequest) -> Re
                 return Err(bad("drain request"));
             }
         }
+        AiProposalKind::CreateDraft => {
+            let resource = resource_of(&request.path).ok_or_else(|| bad("create path"))?;
+            if request.query.is_some() {
+                return Err(bad("create request"));
+            }
+            let body = request.body.as_ref().ok_or_else(|| bad("create body"))?;
+            check_create_body(resource, body)?;
+        }
     }
     Ok(())
 }
@@ -607,6 +704,7 @@ pub fn warnings(
                 "Puts the node into maintenance and moves or stops every VM on it.",
             ));
         }
+        AiProposalKind::CreateDraft => {}
         AiProposalKind::Apply | AiProposalKind::HistoryRestore => {
             let docs = request
                 .body
@@ -903,6 +1001,32 @@ pub async fn preview(
             coded_simulate_warnings(&mut done.preview);
             Ok(done)
         }
+        AiProposalKind::CreateDraft => {
+            let body = body.ok_or_else(gone)?;
+            let call = match resource_of(&request.path).ok_or_else(gone)? {
+                CreateResource::AlertRule => {
+                    Some(("/alert-rules/-preview", json!({ "spec": body["spec"] })))
+                }
+                // 여러 조건 검사(`when`)만 미리 볼 수 있다(끝점이 그렇다).
+                CreateResource::HaCheck if !body["spec"]["when"].is_null() => Some((
+                    "/ha-checks/-preview",
+                    json!({ "spec": body["spec"], "name": body["name"] }),
+                )),
+                _ => None,
+            };
+            let mut preview = json!({});
+            if let Some((template, request)) = call {
+                let reply = api.post(template, &[], request).await;
+                if !reply.ok() {
+                    return Err(Failure::of(&reply));
+                }
+                preview["firing"] = reply.body;
+            }
+            Ok(Previewed {
+                preview,
+                blocked: false,
+            })
+        }
     }
 }
 
@@ -966,6 +1090,14 @@ pub(crate) async fn propose(
     input: ProposeChangeInput,
 ) -> Result<AiProposalView, Failure> {
     let route = route_of(&input)?;
+    if input.kind == ProposalKindInput::CreateDraft {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::AI_CREATE_DRAFT)
+            .map_err(|_| {
+                Failure::input(
+                    "creation drafts are not available until every node is upgraded; describe the settings instead",
+                )
+            })?;
+    }
     check_route(state, &api.principal, &route).map_err(|e| failure_of(&e))?;
     if !sink.room() {
         return Err(Failure::input(format!(
@@ -978,6 +1110,7 @@ pub(crate) async fn propose(
         query: query.map(str::to_string),
         body,
     };
+    let mut resource = None;
     let (kind, mut request, target, action) = match input.kind {
         ProposalKindInput::Apply => {
             let docs = documents(input.manifest.as_deref().unwrap_or_default())?;
@@ -1063,6 +1196,19 @@ pub(crate) async fn propose(
                 None,
             )
         }
+        ProposalKindInput::CreateDraft => {
+            let what = input
+                .resource
+                .ok_or_else(|| missing("resource", "create_draft"))?;
+            let body = create_body(what, input.body.as_deref().unwrap_or_default())?;
+            resource = Some(what.as_str().to_string());
+            (
+                AiProposalKind::CreateDraft,
+                post(route.template.into(), None, Some(body.clone())),
+                truncate_chars(body["name"].as_str().unwrap_or_default(), 128),
+                None,
+            )
+        }
     };
     let basis_revision = state.cluster.revision();
     let done = preview(api, kind, &request).await?;
@@ -1097,6 +1243,7 @@ pub(crate) async fn propose(
         request,
         target,
         action,
+        resource,
         preview: done.preview,
         blocked: done.blocked,
         basis_revision,
@@ -1108,6 +1255,14 @@ pub(crate) async fn propose(
 
 fn not_found() -> ApiError {
     ApiError::not_found("proposal not found")
+}
+
+/// 만들기 초안의 승인 요청(400): 초안은 웹 작성기에서 열어 사람이 만든다.
+pub(crate) fn not_approvable() -> ApiError {
+    ApiError::bad_request(
+        "this is a creation draft: open it in the create form and create it there; it cannot be approved",
+    )
+    .with_code("proposal_not_approvable")
 }
 
 /// 제안 하나에 할 일을 그 대화의 집 노드에서 한다. 남의 제안·없는 제안·틀린 id는 모두 같은 404다(토큰 요청에는 다른
@@ -1214,6 +1369,10 @@ pub(crate) async fn approve(
             e
         }
     };
+    // 초안은 승인이 없다(집 노드가 잡기 전에 거절한다 — 여기는 그 뒤의 지킴).
+    if view.kind == AiProposalKind::CreateDraft {
+        return Err(release(not_approvable()).await);
+    }
     // 저장된 요청을 다시 본다: 제안이 만들 수 없는 꼴이면(파일이 손대어졌다) 미리 보기도 실행도 하지 않는다.
     if let Err(failure) = validate_request(view.kind, &view.request) {
         tracing::error!(proposal = id, why = %failure.message, "a stored proposal is not a valid proposal request");
@@ -1783,6 +1942,98 @@ mod tests {
         assert!(validate_request(Apply, &get).is_err());
     }
 
+    /// 만들기 초안(CX-12): 입력은 그 리소스의 만들기 길로(권한 확인만 — 부르지 않는다), 몸은 그 만들기 요청 타입으로 풀려야
+    /// 하고, 저장된 초안도 같은 검사를 다시 받는다. 경고·결과 줄은 초안의 것이다.
+    #[test]
+    fn creation_drafts_are_typed_by_their_resource() {
+        let route = |v: Value| route_of(&input(v)).map(|r| (r.template, r.key));
+        let body = r#"{"name":"web","spec":{"bridge":"vmbr0"}}"#;
+        for resource in CreateResource::ALL {
+            let (template, key) = route(
+                json!({ "kind": "create_draft", "resource": resource.as_str(), "body": body }),
+            )
+            .unwrap();
+            assert_eq!(template, create_path(resource));
+            assert_eq!(resource_of(template), Some(resource));
+            assert!(key.is_empty());
+            assert!(
+                authz_routes::rule(&Method::POST, template).is_some(),
+                "{template}"
+            );
+        }
+        for bad in [
+            json!({ "kind": "create_draft", "resource": "network" }),
+            json!({ "kind": "create_draft", "body": body }),
+        ] {
+            assert!(route(bad.clone()).is_err(), "{bad}");
+        }
+        // 모르는 리소스는 입력 타입에서 이미 없다(사용자·토큰·영역 …).
+        for bad in ["user", "api-token", "realm", "vm", "Network"] {
+            let v = json!({ "kind": "create_draft", "resource": bad, "body": body });
+            assert!(
+                serde_json::from_value::<ProposeChangeInput>(v).is_err(),
+                "{bad}"
+            );
+        }
+
+        let network = create_body(CreateResource::Network, body).unwrap();
+        assert_eq!(network["spec"]["bridge"], "vmbr0");
+        for (resource, text, why) in [
+            (CreateResource::Network, "[]", "must be a JSON object"),
+            (CreateResource::Network, "{", "not JSON"),
+            (
+                CreateResource::Network,
+                r#"{"name":"web","spec":{"bridge":"vmbr0"},"x":1}"#,
+                "not a valid network create request",
+            ),
+            (
+                CreateResource::HaGroup,
+                r#"{"name":"g","spec":{"nodes":"n1"}}"#,
+                "not a valid ha-group create request",
+            ),
+            (
+                CreateResource::AlertRule,
+                r#"{"spec":{"condition":{"kind":"vm_failed"},"severity":"info"}}"#,
+                "not a valid alert-rule create request",
+            ),
+        ] {
+            let e = create_body(resource, text).unwrap_err();
+            assert!(e.message.contains(why), "{text}: {}", e.message);
+        }
+        let big = format!(r#"{{"name":"{}"}}"#, "x".repeat(MAX_MANIFEST_BYTES));
+        assert!(create_body(CreateResource::Network, &big).is_err());
+
+        let post = |path: &str, query: Option<&str>, body: Option<Value>| AiProposalRequest {
+            method: "POST".into(),
+            path: path.into(),
+            query: query.map(str::to_string),
+            body,
+        };
+        use AiProposalKind::CreateDraft;
+        validate_request(CreateDraft, &post("/networks", None, Some(network.clone()))).unwrap();
+        for bad in [
+            post("/users", None, Some(network.clone())),
+            post("/networks", Some("dry_run=true"), Some(network.clone())),
+            post("/networks", None, None),
+            post("/ha-groups", None, Some(network.clone())),
+            post("/apply", None, Some(json!({ "documents": [] }))),
+        ] {
+            assert!(validate_request(CreateDraft, &bad).is_err(), "{bad:?}");
+        }
+        let mut delete = post("/networks", None, Some(network.clone()));
+        delete.method = "DELETE".into();
+        assert!(validate_request(CreateDraft, &delete).is_err());
+
+        let request = post("/networks", None, Some(network));
+        assert!(warnings(CreateDraft, &request, None, &json!({})).is_empty());
+        assert_eq!(kind_str(CreateDraft), "create_draft");
+        // 지문은 미리 보기 전체(경보 규칙의 지금 울릴 대상)
+        assert_ne!(
+            preview_hash(CreateDraft, &json!({})),
+            preview_hash(CreateDraft, &json!({ "firing": { "nodes": [] } }))
+        );
+    }
+
     /// 카드의 경고 줄은 서버가 요청과 미리 보기에서 계산한다.
     #[test]
     fn warnings_come_from_the_request_and_the_preview() {
@@ -1891,6 +2142,7 @@ mod tests {
             },
             target: "web".into(),
             action: Some("shutdown".into()),
+            resource: None,
             preview: json!({}),
             blocked: false,
             preview_hash: String::new(),

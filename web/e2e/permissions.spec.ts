@@ -90,9 +90,12 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
 
-  // + 만들기 → 가상 머신: 루트에는 만들 수 없으니 /teamA가 골라져 있고 노드 칸이 없다(머신은 서버가 고른다).
+  // + 만들기 판 → 가상 머신: 루트에는 만들 수 없으니 /teamA가 골라져 있고 노드 칸이 없다(머신은 서버가 고른다).
   await page.getByRole("button", { name: "Create new" }).click();
-  await page.getByRole("menuitem", { name: "Virtual machine" }).click();
+  await page
+    .getByRole("dialog", { name: "Create" })
+    .getByRole("option", { name: /^Virtual machine/ })
+    .click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
   // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림과 오른쪽 요약(폴더·노드)
   await page.getByRole("button", { name: /^Blank VM/ }).click();

@@ -25,6 +25,7 @@
 //! 남기고, 끊긴 흐름은 다시 이어 끝난다(`assistant.spec.ts`,
 //! QEMU로 `ai-web`을 켠다 — python3·openssl이 필요하다).
 //! 계획 85-8: 작업 화면에서 실패한 작업 찾기·풀 서랍·경보 규칙 줄 스위치 끄기(`screens.spec.ts`, QEMU를 켜지 않음).
+//! 만들기 개편 CX-13: 머리 "+" 만들기 판으로 네트워크·볼륨을 만드는 누름 수(`create.spec.ts`, QEMU를 켜지 않음).
 //! 계획 87-7: 두 노드에서 1 vCPU VM을 켜고 vCPU·메모리를 바꾸고(늘림·줄임) 볼륨을 늘리고 새 볼륨으로 바꾼 뒤 다른 노드로 옮기고
 //! 지운다 — 사용량 API의 구간·디스크·내보내기(같은 질의 같은 바이트)와 화면(VM 모니터 › 사용량의 계단·바뀐 곳 판, `/usage`의 지운 VM
 //! 줄·합계 줄·내보내기·서랍·붙지 않은 볼륨)을 본다(`usage.spec.ts`, QEMU TCG로 `meter`를 켠다).
@@ -611,6 +612,56 @@ async fn browser_finds_a_failed_task_opens_a_pool_and_turns_off_a_rule() {
     );
     // 규칙 하나가 꺼졌다(웹의 줄 스위치 — 규칙 통째 PUT, `enabled`만 바뀜)
     assert_eq!(off().await, 1);
+    d.stop();
+}
+
+/// 만들기 개편 CX-13: 머리 "+" 만들기 판으로 네트워크(작성기 — 종류만 고름)와 볼륨(빠른 카드 — Enter 한 번)을 만들며 누른
+/// 횟수를 센다(`create.spec.ts`, QEMU를 켜지 않음). 볼륨 풀 `local`은 CLI로 미리 만든다.
+#[tokio::test]
+async fn browser_creates_from_the_launcher_in_few_clicks() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let mut d = Daemon::new("node1", "");
+    d.start().await;
+    d.init("web-create").await;
+    d.login().await;
+    let dir = d.path("local");
+    std::fs::create_dir(&dir).unwrap();
+    d.ctl(&["pool", "create", "local", "--path", dir.to_str().unwrap()])
+        .await
+        .unwrap();
+    d.wait_pool_ready("local").await;
+
+    let out = playwright(
+        "e2e/create.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    // 자동 값 그대로 만들어졌다: VXLAN 네트워크 하나, `local`의 `data-…` 볼륨 하나
+    let networks = d.ctl_json(&["network", "list"]).await;
+    let vxlan: Vec<_> = networks
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["spec"]["vxlan"]["vni"].as_u64().is_some())
+        .collect();
+    assert_eq!(vxlan.len(), 1, "{networks:?}");
+    let volumes = d.ctl_json(&["volume", "list"]).await;
+    let volumes = volumes.as_array().unwrap();
+    assert_eq!(volumes.len(), 1, "{volumes:?}");
+    assert!(volumes[0]["name"].as_str().unwrap().starts_with("data-"));
+    assert_eq!(volumes[0]["spec"]["pool"], "local");
     d.stop();
 }
 

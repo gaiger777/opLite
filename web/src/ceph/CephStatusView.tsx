@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -8,8 +8,6 @@ import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { CephStatusView as Status, CephView } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
-import { AddMonDialog } from "@/ceph/AddMonDialog";
-import { AddOsdDialog } from "@/ceph/AddOsdDialog";
 import {
   CEPH_KEY,
   healthTone,
@@ -18,13 +16,12 @@ import {
   useCephStatus,
   type HealthTone,
 } from "@/ceph/ceph";
-import { CreateCephPoolDialog } from "@/ceph/CreateCephPoolDialog";
-import { InstallClientsDialog } from "@/ceph/InstallClientsDialog";
 import { ListPending } from "@/components/ListPending";
 import { UsageMeter } from "@/components/UsageMeter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Table,
   TableBody,
@@ -35,6 +32,7 @@ import {
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes, formatTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { trackTask } from "@/tasks/tasks";
 
 const TONE_BADGE = {
@@ -44,7 +42,45 @@ const TONE_BADGE = {
   unknown: "outline",
 } as const satisfies Record<HealthTone, string>;
 
-type Dialog = "mon" | "mgr" | "osd" | "pool" | "clients";
+const cards = () => import("@/ceph/create/load").then((m) => m.loadCephCards());
+const MonCard = lazy(() => cards().then((m) => ({ default: m.MonCard })));
+const OsdCard = lazy(() => cards().then((m) => ({ default: m.OsdCard })));
+const PoolCard = lazy(() => cards().then((m) => ({ default: m.PoolCard })));
+const ClientsCard = lazy(() => cards().then((m) => ({ default: m.ClientsCard })));
+
+/** 동작 단추에 붙은 빠른 카드(만들기 개편 CX-11 — 카드 조각과 문구는 처음 열 때 받는다) */
+function CardButton({
+  label,
+  disabled,
+  wide = false,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  wide?: boolean;
+  children(close: () => void): ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" disabled={disabled}>
+          {label}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label={label}
+        className={cn(
+          "max-h-[min(36rem,var(--radix-popover-content-available-height))] overflow-y-auto p-3",
+          wide ? "w-[min(40rem,calc(100vw-2rem))]" : "w-[min(26rem,calc(100vw-2rem))]",
+        )}
+      >
+        <Suspense fallback={null}>{children(() => setOpen(false))}</Suspense>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** 관리 Ceph의 상태: 설정, health, mon·mgr, 호스트별 OSD, PG, 사용량, 풀, admin 동작 */
 export function CephStatusView({ ceph }: { ceph: CephView }) {
@@ -53,8 +89,6 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
   const queryClient = useQueryClient();
   const nodes = useList("node");
   const status = useCephStatus(ceph.mons.length > 0);
-  const [open, setOpen] = useState<Dialog | null>(null);
-  const trigger = useRef<HTMLButtonElement | null>(null);
   const admin = perms.can("write", "ceph");
   const ready = ceph.phase === "ready";
   const nodeName = (id: string) => nodes.data?.find((n) => n.id === id)?.name ?? id;
@@ -90,19 +124,6 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
       await queryClient.invalidateQueries({ queryKey: CEPH_KEY });
     }
   }
-
-  const action = (dialog: Dialog, label: string, disabled = !ready) => (
-    <Button
-      variant="outline"
-      disabled={disabled}
-      onClick={(e) => {
-        trigger.current = e.currentTarget;
-        setOpen(dialog);
-      }}
-    >
-      {label}
-    </Button>
-  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -155,11 +176,26 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
       )}
       {admin && (
         <div className="flex flex-wrap gap-2">
-          {action("mon", t("ceph.mon.add"))}
-          {action("mgr", t("ceph.mgr.add"))}
-          {action("osd", t("ceph.osd.add"))}
-          {action("pool", t("ceph.pool.create"))}
-          {action("clients", t("ceph.clients.install"), false)}
+          <CardButton label={t("ceph.mon.add")} disabled={!ready}>
+            {(close) => <MonCard ceph={ceph} role="mon" onClose={close} />}
+          </CardButton>
+          <CardButton label={t("ceph.mgr.add")} disabled={!ready}>
+            {(close) => <MonCard ceph={ceph} role="mgr" onClose={close} />}
+          </CardButton>
+          <CardButton label={t("ceph.osd.add")} disabled={!ready} wide>
+            {(close) => <OsdCard onClose={close} />}
+          </CardButton>
+          <CardButton label={t("ceph.pool.create")} disabled={!ready}>
+            {(close) => (
+              <PoolCard
+                hosts={report && !report.stale ? report.osd_hosts_up : undefined}
+                onClose={close}
+              />
+            )}
+          </CardButton>
+          <CardButton label={t("ceph.clients.install")} disabled={false}>
+            {(close) => <ClientsCard ceph={ceph} onClose={close} />}
+          </CardButton>
         </div>
       )}
       {report?.stale && (
@@ -175,19 +211,6 @@ export function CephStatusView({ ceph }: { ceph: CephView }) {
       ) : (
         <Report report={report} />
       )}
-      {open === "mon" || open === "mgr" ? (
-        <AddMonDialog ceph={ceph} role={open} returnFocus={trigger} onClose={() => setOpen(null)} />
-      ) : open === "osd" ? (
-        <AddOsdDialog returnFocus={trigger} onClose={() => setOpen(null)} />
-      ) : open === "pool" ? (
-        <CreateCephPoolDialog
-          hosts={report && !report.stale ? report.osd_hosts_up : undefined}
-          returnFocus={trigger}
-          onClose={() => setOpen(null)}
-        />
-      ) : open === "clients" ? (
-        <InstallClientsDialog ceph={ceph} returnFocus={trigger} onClose={() => setOpen(null)} />
-      ) : null}
     </div>
   );
 }

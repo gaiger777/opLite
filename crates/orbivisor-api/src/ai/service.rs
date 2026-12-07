@@ -22,8 +22,8 @@ use orbivisor_peer::{
 };
 use orbivisor_types::ai::{
     AI_ASSISTANT_NAME, AiAssistantSpec, AiContextRef, AiConversationMeta, AiConversationView,
-    AiEvent, AiLimits, AiProposalCounts, AiProposalState, AiProposalView, AiSentView, AiSeqEvent,
-    MAX_QUESTION_CHARS,
+    AiEvent, AiLimits, AiProposalCounts, AiProposalKind, AiProposalState, AiProposalView,
+    AiSentView, AiSeqEvent, MAX_QUESTION_CHARS,
 };
 use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditTarget};
 use orbivisor_types::auth::UserSpec;
@@ -367,6 +367,7 @@ impl Conversation {
             request: draft.request,
             target: draft.target,
             action: draft.action,
+            resource: draft.resource,
             preview: draft.preview,
             blocked: draft.blocked,
             preview_hash: draft.preview_hash.clone(),
@@ -459,6 +460,10 @@ impl Conversation {
         let claimed = inner.claims.contains_key(id) || found.applying.is_some();
         match act {
             AiProposalAct::Get | AiProposalAct::Release { .. } => unreachable!("handled above"),
+            // 만들기 초안은 승인이 없다(웹 작성기에서 사람이 만든다).
+            AiProposalAct::Claim { .. } if found.view.kind == AiProposalKind::CreateDraft => {
+                return Err(super::proposal::not_approvable());
+            }
             AiProposalAct::Claim { .. } | AiProposalAct::Reject if claimed => return Err(busy()),
             AiProposalAct::Claim { preview_hash } => {
                 // 사람이 본 카드가 지금 것이 아니다: 잡지 않고 지금 카드를 돌려준다(부른 쪽이 409 `proposal_stale`).

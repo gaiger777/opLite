@@ -54,6 +54,14 @@
       "openVms": "VM 목록 열기"
     },
     "download": "내려받기",
-    "busyReason": "OVA를 쓰는 중입니다. 끝난 뒤에 지울 수 있습니다."
+    "busyReason": "OVA를 쓰는 중입니다. 끝난 뒤에 지울 수 있습니다.",
+    "create": {
+      "serverDefault": "서버 기본",
+      "guestWhy": "VM의 OS({{os}})에서",
+      "guestUnknown": "VM의 OS를 몰라 서버가 가져온 VM의 값이나 otherGuest64를 씁니다",
+      "hwWhy": "ESXi 6.7 이상에서 열림",
+      "on": "켬",
+      "off": "끔"
+    }
   }
 }

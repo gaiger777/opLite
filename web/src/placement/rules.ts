@@ -3,18 +3,6 @@ import { validName } from "@/vms/form";
 
 type Spec = PlacementRule["spec"];
 
-/** 화면에 보이는 순서: VM끼리 규칙, VM과 노드 규칙 */
-export const RULE_KINDS: readonly RuleKind[] = [
-  "affinity",
-  "anti-affinity",
-  "soft-affinity",
-  "soft-anti-affinity",
-  "node-affinity",
-  "node-anti-affinity",
-  "soft-node-affinity",
-  "soft-node-anti-affinity",
-];
-
 /** 서버의 `MAX_WEIGHT`·`DEFAULT_WEIGHT` */
 export const MAX_WEIGHT = 100;
 export const DEFAULT_WEIGHT = 50;
@@ -101,30 +89,30 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     if (!validName(form.name)) {
       found.name = "forms.name";
     } else if (taken.includes(form.name)) {
-      found.name = "placementRules.errors.exists";
+      found.name = "placementCreate.errors.exists";
     }
   }
   if (form.vmBy === "tag") {
     if (!validTag(form.vmTag.trim())) {
-      found.vms = "placementRules.errors.tag";
+      found.vms = "placementCreate.errors.tag";
     }
   } else {
     const names = parseNames(form.vms);
     if (names.length < (isVmRule(form.kind) ? 2 : 1)) {
       found.vms = isVmRule(form.kind)
-        ? "placementRules.errors.twoVms"
-        : "placementRules.errors.oneVm";
+        ? "placementCreate.errors.twoVms"
+        : "placementCreate.errors.oneVm";
     } else if (names.some((n) => !validName(n)) || new Set(names).size !== names.length) {
-      found.vms = "placementRules.errors.vmNames";
+      found.vms = "placementCreate.errors.vmNames";
     }
   }
   if (!isVmRule(form.kind)) {
     if (form.nodeBy === "tag") {
       if (!validTag(form.nodeTag.trim())) {
-        found.nodes = "placementRules.errors.tag";
+        found.nodes = "placementCreate.errors.tag";
       }
     } else if (form.nodes.length === 0) {
-      found.nodes = "placementRules.errors.nodes";
+      found.nodes = "placementCreate.errors.nodes";
     }
   }
   const weight = form.weight.trim();
@@ -133,7 +121,7 @@ export function checkRuleForm(form: RuleForm, taken: string[] | null): Record<st
     weight !== "" &&
     !(/^\d+$/.test(weight) && Number(weight) >= 1 && Number(weight) <= MAX_WEIGHT)
   ) {
-    found.weight = "placementRules.errors.weight";
+    found.weight = "placementCreate.errors.weight";
   }
   return found;
 }
@@ -152,20 +140,4 @@ export function ruleSpecOf(form: RuleForm): Spec {
     ...(isHard(form.kind) && form.haMayViolate && { ha_may_violate: true }),
     enabled: form.enabled,
   };
-}
-
-/** 같은 스펙인지(빠진 값과 기본값은 같게 본다). 바꾼 것이 없으면 저장 버튼을 막는다. */
-export function sameRuleSpec(a: Spec, b: Spec): boolean {
-  const norm = (s: Spec) =>
-    JSON.stringify([
-      s.kind,
-      s.vms ?? [],
-      s.vm_tag ?? null,
-      [...(s.nodes ?? [])].sort(),
-      s.node_tag ?? null,
-      s.weight ?? null,
-      s.ha_may_violate ?? false,
-      s.enabled,
-    ]);
-  return norm(a) === norm(b);
 }
