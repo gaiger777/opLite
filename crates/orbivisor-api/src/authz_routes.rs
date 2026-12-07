@@ -180,6 +180,13 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/nodes/{key}/hardware-settings/test",
         Root(ClusterAdmin),
     ),
+    // 노드 전원 관리(계획 93-5): 보기는 루트 `cluster.read`, 바꾸기·대기·깨우기·시험은 노드를 끄는 일이라 admin(명령 방법도)
+    ("GET", "/nodes/{key}/power-settings", Root(ClusterRead)),
+    ("PUT", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
+    ("DELETE", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/standby", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/wake", Root(ClusterAdmin)),
+    ("POST", "/nodes/{key}/power-test", Root(ClusterAdmin)),
     // AI 운영 도우미(계획 84): 설정은 API 키가 있어 admin, 공개는 `assistant.use`
     ("GET", "/ai/settings", Root(ClusterAdmin)),
     ("PUT", "/ai/settings", Root(ClusterAdmin)),

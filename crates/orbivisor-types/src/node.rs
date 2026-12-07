@@ -545,6 +545,7 @@ pub const FEATURES: &[&str] = &[
     LVM_SHARED_IDENTITY,
     SDN_BUILTIN,
     POWER_METRICS,
+    DPM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -687,6 +688,10 @@ pub const SDN_BUILTIN: &str = "sdn-builtin";
 /// `NodeHardwareSpec`의 모르는 칸을 거절하므로 `power` 설정은 모든 노드가 알릴 때만 받고(409 `cluster_upgrading`), 노드는
 /// 모든 노드가 알릴 때만 `NodeStatus.power`를 쓴다. 표본 칸은 노드 메모리에만 있다(Raft·기록 파일 아님).
 pub const POWER_METRICS: &str = "power-metrics";
+/// DPM(계획 93 §16.1): 종류 `NodePower`, 설정 `SettingsSpec.energy.dpm`, Task `node-standby`·`node-wake`(93-5), 펜싱 명령
+/// `CommandFence.on`, 경보 조건 `node_wake_failed`, 배치 자리 모자람 신호, 리더 `PowerManager`(93-6). 옛 노드는 새 종류·칸을 풀지
+/// 못하므로 모든 노드가 알릴 때만 받고(409 `cluster_upgrading`), 섞인 판에서는 관리자가 쉰다(대기 노드가 있으면 깨우기만).
+pub const DPM: &str = "dpm";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1461,7 +1466,8 @@ mod tests {
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
                 "sdn-builtin",
-                "power-metrics"
+                "power-metrics",
+                "dpm"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1683,6 +1689,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
+        assert_eq!(FEATURES.last(), Some(&DPM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

@@ -635,6 +635,32 @@ enum NodeCmd {
     Power {
         node: String,
     },
+    /// 노드의 전원 관리 설정(계획 93): 깨우기 방법(WoL·BMC·명령)·DPM 넣기/빼기·대기 전력과 단계
+    PowerSettings {
+        #[command(subcommand)]
+        cmd: crate::power::PowerSettingsCmd,
+    },
+    /// 노드를 대기에 넣는다(admin): DPM과 같은 판정 뒤 유지보수·비우기·OS 종료. `--dry-run`은 판정과 미리 보기만,
+    /// `--ignore-limits`는 켜 둘 최소 노드·조절·허용 창을 넘는다.
+    Standby {
+        node: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        ignore_limits: bool,
+    },
+    /// 대기·깨우기 실패 노드를 첫 깨우기 방법부터 깨운다(admin).
+    Wake {
+        node: String,
+    },
+    /// 깨우기 시험(admin): 대기에 넣고 `--wake-after`초(기본 60) 뒤 깨워 `wake_verified`를 남긴다.
+    PowerTest {
+        node: String,
+        #[arg(long, value_name = "SECS")]
+        wake_after: Option<u32>,
+        #[arg(long)]
+        ignore_limits: bool,
+    },
 }
 
 /// `node hardware`
@@ -7849,6 +7875,34 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                         .await?
                 }
             },
+            NodeCmd::PowerSettings { cmd } => {
+                crate::power::power_settings(&client, cmd, json_out, out).await?
+            }
+            NodeCmd::Standby {
+                node,
+                dry_run,
+                ignore_limits,
+            } => {
+                crate::power::standby(&client, &node, dry_run, ignore_limits, json_out, out).await?
+            }
+            NodeCmd::Wake { node } => {
+                crate::power::wake(&client, &node, None, false, json_out, out).await?
+            }
+            NodeCmd::PowerTest {
+                node,
+                wake_after,
+                ignore_limits,
+            } => {
+                crate::power::wake(
+                    &client,
+                    &node,
+                    Some(wake_after),
+                    ignore_limits,
+                    json_out,
+                    out,
+                )
+                .await?
+            }
         },
         Cmd::Pool { cmd } => match cmd {
             PoolCmd::List(filter) => {

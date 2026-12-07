@@ -224,6 +224,7 @@ mod tests {
                 FenceMethod::Command(CommandFence {
                     off: "pdu off".into(),
                     status: "pdu status".into(),
+                    on: None,
                 }),
                 FenceMethod::Ipmi(IpmiFence {
                     address: "10.0.9.11".into(),

@@ -39,6 +39,9 @@ pub trait PowerFence: Send + Sync {
     /// 끄기를 요청한다(꺼졌는지는 [`status`](Self::status)로 본다).
     async fn off(&self, node: &Node, method: &FenceMethod) -> Result<(), String>;
     async fn status(&self, node: &Node, method: &FenceMethod) -> Result<Power, String>;
+    /// 켜기를 요청한다(계획 93 DPM 깨우기 — 깨어났는지는 노드가 등록하는 것으로 본다). Redfish `Reset`(`On`, 모르면
+    /// `PushPowerButton`), IPMI `chassis power on`, 명령은 `on`(없으면 오류).
+    async fn on(&self, node: &Node, method: &FenceMethod) -> Result<(), String>;
 }
 
 /// 실제 실행기: `ipmitool`, Redfish(HTTP), `/bin/sh -c`
@@ -196,6 +199,20 @@ impl PowerFence for Fencer {
         self.limited(call).await
     }
 
+    async fn on(&self, node: &Node, method: &FenceMethod) -> Result<(), String> {
+        let call = async {
+            match method {
+                FenceMethod::Ipmi(ipmi) => self.ipmi(ipmi, "on").await.map(drop),
+                FenceMethod::Redfish(redfish) => self.redfish_on(redfish).await,
+                FenceMethod::Command(CommandFence { on: Some(on), .. }) => {
+                    run_shell(node, on).await.map(drop)
+                }
+                FenceMethod::Command(_) => Err("the command method has no on command".into()),
+            }
+        };
+        self.limited(call).await
+    }
+
     async fn status(&self, node: &Node, method: &FenceMethod) -> Result<Power, String> {
         let call = async {
             match method {
@@ -292,6 +309,28 @@ impl Fencer {
         .map(drop)
     }
 
+    /// 켜기: 시스템의 허용 값을 읽어 `On`(모르면 `PushPowerButton`)으로 `Reset`한다.
+    async fn redfish_on(&self, redfish: &RedfishFence) -> Result<(), String> {
+        let client = self.redfish_client(redfish)?;
+        let system = self.redfish_system(&client, redfish).await?;
+        let body =
+            redfish_json(&client, redfish, reqwest::Method::GET, system.clone(), None).await?;
+        let reset_type = power_on_reset(&body)?;
+        let reset = parse_url(&format!(
+            "{}/Actions/ComputerSystem.Reset",
+            system.as_str().trim_end_matches('/')
+        ))?;
+        redfish_json(
+            &client,
+            redfish,
+            reqwest::Method::POST,
+            reset,
+            Some(json!({ "ResetType": reset_type })),
+        )
+        .await
+        .map(drop)
+    }
+
     async fn redfish_status(&self, redfish: &RedfishFence) -> Result<Power, String> {
         let client = self.redfish_client(redfish)?;
         let system = self.redfish_system(&client, redfish).await?;
@@ -352,6 +391,24 @@ pub fn ipmi_args(ipmi: &IpmiFence, action: &str) -> Vec<String> {
     let mut args = ipmi_connection_args(ipmi);
     args.extend(["chassis".into(), "power".into(), action.into()]);
     args
+}
+
+/// Redfish 켜기의 `ResetType`: 시스템의 `ResetType@Redfish.AllowableValues`에 `On`이 있으면(목록이 없으면 표준대로) `On`,
+/// 없고 `PushPowerButton`이 있으면 그것(켜진 노드에 누르면 꺼질 수 있으나 대기 노드는 꺼져 있다). 둘 다 없으면 오류.
+pub fn power_on_reset(system: &Value) -> Result<&'static str, String> {
+    let Some(allowed) =
+        system["Actions"]["#ComputerSystem.Reset"]["ResetType@Redfish.AllowableValues"].as_array()
+    else {
+        return Ok("On");
+    };
+    let has = |v: &str| allowed.iter().any(|a| a.as_str() == Some(v));
+    if has("On") {
+        Ok("On")
+    } else if has("PushPowerButton") {
+        Ok("PushPowerButton")
+    } else {
+        Err("the BMC allows neither On nor PushPowerButton".into())
+    }
 }
 
 /// `ipmitool chassis power status`의 출력(`Chassis Power is on|off`)
@@ -609,6 +666,37 @@ mod tests {
             [
                 "-H", "10.0.0.9", "-p", "6230", "-U", "admin", "chassis", "power", "status"
             ]
+        );
+    }
+
+    /// 계획 93-5: 켜기도 비밀번호를 인자에 넣지 않는다.
+    #[test]
+    fn ipmi_power_on_args() {
+        assert_eq!(
+            ipmi_args(&ipmi(Some("s3cret"), true), "on"),
+            [
+                "-I", "lanplus", "-H", "10.0.0.9", "-p", "6230", "-U", "admin", "-E", "chassis",
+                "power", "on"
+            ]
+        );
+    }
+
+    /// 허용 값에서 켜기 종류를 고른다(목록이 없으면 `On`).
+    #[test]
+    fn picks_the_power_on_reset_type() {
+        let allowed = |v: Value| json!({ "Actions": { "#ComputerSystem.Reset": { "target": "/x", "ResetType@Redfish.AllowableValues": v } } });
+        assert_eq!(power_on_reset(&json!({ "PowerState": "Off" })), Ok("On"));
+        assert_eq!(
+            power_on_reset(&allowed(json!(["ForceOff", "On", "PushPowerButton"]))),
+            Ok("On")
+        );
+        assert_eq!(
+            power_on_reset(&allowed(json!(["ForceOff", "PushPowerButton"]))),
+            Ok("PushPowerButton")
+        );
+        assert_eq!(
+            power_on_reset(&allowed(json!(["ForceOff", "GracefulShutdown"]))),
+            Err("the BMC allows neither On nor PushPowerButton".into())
         );
     }
 

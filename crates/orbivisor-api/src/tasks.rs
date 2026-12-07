@@ -21,6 +21,8 @@ mod import;
 pub(crate) mod live_restore;
 mod migrate;
 pub(crate) mod network_migrate;
+// DPM 대기·깨우기(계획 93-5)
+mod power;
 mod replicate;
 pub(crate) mod sdn;
 mod snapshot;
@@ -318,6 +320,10 @@ pub struct TaskRunnerConfig {
     pub vmware_sync_every: Option<Duration>,
     /// 이 노드의 계량기(계획 87-3): 마이그레이션 원본 QEMU를 끄기 직전에 마지막으로 읽는다. 없으면 부르지 않는다.
     pub final_read: Option<Arc<dyn orbivisor_driver::FinalRead>>,
+    /// Wake-on-LAN 보내기(계획 93-5 `node-wake`). 없으면 WoL 깨우기 Task는 실패한다.
+    pub wake: Option<Arc<dyn orbivisor_driver::WakeSender>>,
+    /// 이 호스트의 WoL 켜기·OS 정상 종료(계획 93-5 `node-standby`). 없으면 대기 Task는 실패한다(끄지 않는다).
+    pub host_power: Option<Arc<dyn orbivisor_driver::HostPower>>,
 }
 
 impl TaskRunnerConfig {
@@ -369,6 +375,8 @@ impl TaskRunnerConfig {
             vmware_shutdown_limit: None,
             vmware_sync_every: None,
             final_read: None,
+            wake: None,
+            host_power: None,
         }
     }
 }
@@ -1395,6 +1403,8 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Err("a node power-off task is a record and is not run".into())
         }
         TaskOp::HaCheck { .. } => Err("an HA check task is a record and is not run".into()),
+        TaskOp::NodeStandby => return power::standby(ctx, task).await,
+        TaskOp::NodeWake { .. } => return power::wake(ctx, task).await,
         TaskOp::HaCheckObserve { .. } => {
             Err("an HA check observation task is a record and is not run".into())
         }

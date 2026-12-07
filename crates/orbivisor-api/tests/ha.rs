@@ -2344,6 +2344,10 @@ impl PowerFence for FakeFence {
             Power::On
         })
     }
+
+    async fn on(&self, _: &Node, _: &FenceMethod) -> Result<(), String> {
+        Err("not used by HA".into())
+    }
 }
 
 fn fence_manager(env: &Env, fence: Arc<FakeFence>) -> HaManager {
@@ -2388,6 +2392,7 @@ async fn fence_node(env: &Env, node: Uuid, name: &str, offs: &[&str]) {
                     FenceMethod::Command(CommandFence {
                         off: off.to_string(),
                         status: "echo on".into(),
+                        on: None,
                     })
                 })
                 .collect(),

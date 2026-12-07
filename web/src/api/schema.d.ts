@@ -4254,6 +4254,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/power-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드의 전원 관리 설정과 단계. 없으면 404. */
+        get: operations["get_power_settings"];
+        /**
+         * 노드의 깨우기 방법(1~3 — `wol{mac, iface?}`·`bmc`·`command{on, status}`, 앞에서부터)·DPM 넣기/빼기(`dpm: auto|exclude`)·대기
+         *     전력(`standby_w`)을 통째로 둔다(admin). 깨우기 방법이 바뀌면 깨우기 시험 기록(`wake_verified`)을 지운다. `bmc`는 하드웨어 감시의
+         *     BMC나 펜싱의 Redfish·IPMI 방법이 있어야 한다(400). 위트니스 400, 모든 노드가 `dpm`을 알아야 한다(409 `cluster_upgrading`).
+         */
+        put: operations["put_power_settings"];
+        post?: never;
+        /** 노드의 전원 관리 설정을 지운다(admin). 끄는·대기·깨우는 중이면 409 `node_power_busy`(깨울 방법을 잃는다). 없으면 404. */
+        delete: operations["delete_power_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/power-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 깨우기 시험(설계 §11.4): 노드를 지금 대기에 넣고(수동 대기와 같은 판정) 대기에 들어간 뒤 `wake_after_secs`(기본 60초)에
+         *     첫 깨우기 방법부터 깨운다. 깨어나면 `wake_verified{method, at, secs}`를 쓴다(auto 모드는 이것이 있는 노드만 끈다). 실패하면
+         *     `wake_failed`. 비우기 Task를 돌려준다(202). 거절은 `standby`와 같다.
+         */
+        post: operations["power_test_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/standby": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드를 대기에 넣는다(설계 §10의 판정을 DPM과 똑같이 — 수동에는 `force`가 없다. 깨우기 시험 안 됨은 넘는다): 유지보수로 두고
+         *     비운 뒤(`node-drain`) 그 노드가 OS로 꺼진다(`node-standby`). 비우기 Task를 돌려준다(202). `dry_run`이면 판정과 미리 보기만
+         *     (200 `DpmOffPreview`), `ignore_limits`면 규칙 12(최소 켜진 노드·조절·허용 창)를 넘는다. 거절은 409 `dpm_refused`(`details`에
+         *     `code`·`detail`), 모든 노드가 `dpm`을 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["standby_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/topology": {
         parameters: {
             query?: never;
@@ -4336,6 +4402,26 @@ export interface paths {
          *     남았으면 409 `cluster_upgrading`.
          */
         post: operations["upgrade_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 대기·깨우기 실패 노드를 깨운다(첫 깨우기 방법부터, 방법마다 5분·모두 15분). 첫 깨우기 시도의 Task를 돌려준다(202 — WoL은
+         *     보내는 노드의 Task, BMC·명령은 끝난 기록). 대기·깨우기 실패가 아니면 409 `node_not_standby`.
+         */
+        post: operations["wake_node"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9194,6 +9280,8 @@ export interface components {
             /** @description 온라인 노드의 로컬 풀과 공유 풀의 합 */
             storage: components["schemas"]["StorageTotals"];
         };
+        /** @description 탄소 설정 자리(설계 §7.1). 칸은 93-2가 더한다 — 그 전에는 빈 객체만 받는다. */
+        CarbonSettings: Record<string, never>;
         /** @description `POST /image-catalog/{id}/download` */
         CatalogDownloadRequest: {
             /** @description 받을 항목의 아키텍처. 없으면 풀에서 받는 노드의 아키텍처다. */
@@ -9965,6 +10053,11 @@ export interface components {
         CommandFence: {
             /** @description 노드를 끈다. 0이 아닌 종료는 실패다. */
             off: string;
+            /**
+             * @description 노드를 켠다(계획 93 DPM 깨우기 — 0이 아닌 종료는 실패). 없으면 이 방법으로 켤 수 없다. `deny_unknown_fields`라 모든
+             *     노드가 기능 `dpm`을 알 때만 받는다.
+             */
+            on?: string;
             /** @description 첫 줄에 `off`나 `on`을 찍는다(그 밖은 모름). */
             status: string;
         };
@@ -11166,6 +11259,106 @@ export interface components {
             paths: components["schemas"]["EntryPath"][];
             volume: string;
         };
+        /**
+         * @description DPM 넣기/빼기
+         * @enum {string}
+         */
+        DpmMembership: "auto" | "exclude";
+        /**
+         * @description DPM 모드(최적 배치 `placement.mode`와 같은 이름)
+         * @enum {string}
+         */
+        DpmMode: "off" | "recommend" | "auto";
+        /** @description 수동 대기 미리 보기 */
+        DpmOffPreview: {
+            /** @description 노드 이름 */
+            node: string;
+            plan: components["schemas"]["OffPlan"];
+        };
+        /** @description `SettingsSpec.energy.dpm`(설계 §9.4). 기본값과 같은 칸은 쓰지 않는다. */
+        DpmSettings: {
+            /**
+             * @description `recommend`에서도 HA 대비·노드 장애 깨우기는 스스로 한다.
+             * @default true
+             */
+            auto_wake_for_ha: boolean;
+            /**
+             * Format: int32
+             * @description 어제·지난주 같은 시각부터 내다볼 시간(1~12)
+             * @default 2
+             */
+            lookahead_hours: number;
+            /**
+             * Format: int32
+             * @description 노드마다 24시간 안 끄기 수(1~10)
+             * @default 2
+             */
+            max_cycles_per_day: number;
+            /**
+             * Format: int32
+             * @description 늘 켜 둘 노드 수(2~64, 위트니스 빼고)
+             * @default 3
+             */
+            min_on_hosts: number;
+            /**
+             * Format: int32
+             * @description 깨어난 노드를 다시 끄기까지(분, 10~1440)
+             * @default 60
+             */
+            min_on_mins: number;
+            mode?: components["schemas"]["DpmMode"];
+            /**
+             * Format: int32
+             * @description 끄기와 끄기 사이(분, 5~1440)
+             * @default 30
+             */
+            off_cooldown_mins: number;
+            /**
+             * Format: int32
+             * @description 끄기 창(분, 20~240)
+             * @default 40
+             */
+            off_window_mins: number;
+            /**
+             * Format: int32
+             * @description 켜기 창(분, 2~30)
+             * @default 5
+             */
+            on_window_mins: number;
+            /**
+             * @description 내다볼 기록이 없으면 끄지 않는다(새 클러스터의 첫 1주).
+             * @default true
+             */
+            require_history: boolean;
+            /**
+             * Format: int32
+             * @description 높음 문턱(%, 20~95, 낮음 + 10 이상) — 넘는 노드가 `on_window_mins` 이어지면 깨움
+             * @default 81
+             */
+            target_high_pct: number;
+            /**
+             * Format: int32
+             * @description 낮음 문턱(%, 20~95) — 모든 켜진 노드가 이 아래로 `off_window_mins` 이어지면 끄기를 본다.
+             * @default 45
+             */
+            target_low_pct: number;
+            /** @description 끄기 허용 창(비면 아무 때나 — 내다보기가 막음). 시간대는 탄소 일정과 같다. */
+            windows?: components["schemas"]["DpmWindow"][];
+        };
+        /** @description 끄기 허용 창 하나: `days`에 시작하는 `from`~`until`(`until`이 `from`보다 이르면 자정을 넘김, `24:00` 받음) */
+        DpmWindow: {
+            days: components["schemas"]["Weekday"][];
+            /**
+             * @description `HH:MM`
+             * @example 20:00
+             */
+            from: string;
+            /**
+             * @description `HH:MM` 또는 `24:00`
+             * @example 07:00
+             */
+            until: string;
+        };
         /** @description 시험의 거품 SDN 네트워크(라우터·업링크 없음, `like` 네트워크의 CIDR 그대로) */
         DrBubble: {
             error?: string;
@@ -11551,6 +11744,13 @@ export interface components {
             generate?: boolean;
             /** @description 복구 키(`OPK1-…`) */
             recovery_key?: string;
+        };
+        /** @description `SettingsSpec.energy` */
+        EnergySettings: {
+            /** @description 탄소 강도·일정·PUE(설계 §7.1 — 93-2가 칸 몸을 채운다). 없으면 탄소는 "모름"이다. */
+            carbon?: components["schemas"]["CarbonSettings"];
+            /** @description DPM(설계 §9.4). 없으면 `off`와 기본 문턱이다. */
+            dpm?: components["schemas"]["DpmSettings"];
         };
         /**
          * @description 디렉터리 항목 종류(장치·FIFO·소켓은 `other`)
@@ -14793,7 +14993,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -17669,7 +17869,7 @@ export interface components {
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -17726,6 +17926,14 @@ export interface components {
             kind: "NodeHardware";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["NodeHardwareSpec"];
+        };
+        ManifestNodePower: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "NodePower";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["NodePowerSpec"];
         };
         ManifestNotificationTarget: {
             /** @enum {string} */
@@ -18873,16 +19081,82 @@ export interface components {
             /** @description 물리 이더넷 포트의 WoL(`ethtool`이 없거나 포트가 없으면 비었다) */
             wol?: components["schemas"]["WolPort"][];
         };
-        /** @description `GET /nodes/{key}/power`(계획 93-1) */
+        /** @description 노드 하나의 전원 관리 설정(설계 §8.1) */
+        NodePowerSpec: {
+            /** @description `auto`면 조건이 맞을 때 끄기 후보, `exclude`면 DPM이 끄지 않는다. */
+            dpm?: components["schemas"]["DpmMembership"];
+            /**
+             * Format: float
+             * @description 대기 중 전력(W, 0~200). 없으면 0으로 본다.
+             */
+            standby_w?: number;
+            /** @description 깨우기 방법(1~3, 앞에서부터 차례로) */
+            wake: components["schemas"]["WakeMethod"][];
+        };
+        /** @description 노드 하나의 전원 단계와 기록(설계 §8.1 — 리더의 전원 관리자만 쓴다) */
+        NodePowerStatus: {
+            /**
+             * @description 이 단계로 보낸 쪽
+             * @default null
+             */
+            by: components["schemas"]["PowerBy"];
+            /**
+             * @description 최근 대기(오래된 것부터, [`MAX_CYCLES`]개까지)
+             * @default []
+             */
+            cycles: components["schemas"]["PowerCycle"][];
+            /** @default null */
+            last_error: string;
+            /**
+             * @description 유지보수를 전원 관리가 켰다(깨어나면 푼다). 이미 유지보수였으면 false.
+             * @default false
+             */
+            maintenance_by_power: boolean;
+            /** @default active */
+            phase: components["schemas"]["PowerPhase"];
+            /**
+             * Format: int64
+             * @description 이 단계에 들어온 때(유닉스 초, 처음이면 0)
+             * @default 0
+             */
+            since: number;
+            /**
+             * Format: uuid
+             * @description 이 단계의 Task(`node-drain`·`node-standby`·`node-wake`)
+             * @default null
+             */
+            task: string;
+            /**
+             * Format: int32
+             * @description 깨우기 시험(`power-test`, §11.4) 중: 대기에 들어간 뒤 이만큼(초) 지나면 깨운다. 깨어나거나 실패하거나 되돌아가면 지운다.
+             * @default null
+             */
+            test_wake_after_secs: number;
+            /**
+             * Format: int64
+             * @description 마지막으로 깨우기에 실패한 때(규칙 7 — 하루 안이면 끄지 않음)
+             * @default null
+             */
+            wake_failed_at: number;
+            /**
+             * @description `waking`에서 지금 쓰는 방법(`spec.wake`의 0부터 번호)과 그 방법을 시작한 때
+             * @default null
+             */
+            wake_try: components["schemas"]["WakeTry"];
+            /**
+             * @description 깨우기 시험을 지난 기록(§11.4). 깨우기 방법을 바꾸면 지운다.
+             * @default null
+             */
+            wake_verified: components["schemas"]["WakeVerified"];
+        };
+        /** @description 노드의 전원 관리 설정과 단계 */
         NodePowerView: {
-            /** @description 노드에 직접 물은 지금 W·원천마다 값·유휴·WoL 포트 */
-            live?: components["schemas"]["PowerLive"];
-            /** @description 지금 값이 없는 까닭(전력을 모르는 옛 노드는 `unsupported`) */
-            live_missing?: components["schemas"]["LiveMissing"];
             /** @description 노드 이름 */
             node: string;
-            /** @description 노드 상태의 전력 요약(원천·유휴·WoL — 바뀔 때만 쓰인다). 없으면 아직 모른다(옛 노드·원천 없음). */
-            summary?: components["schemas"]["NodePowerInfo"];
+            /** Format: int64 */
+            revision: number;
+            spec: components["schemas"]["NodePowerSpec"];
+            status: components["schemas"]["NodePowerStatus"];
         };
         /** @description 노드를 뺐지만 손으로 할 일이 남았을 때의 `DELETE /nodes/{key}` 응답 */
         NodeRemoved: {
@@ -19485,6 +19759,24 @@ export interface components {
             id: string;
             kind: string;
             privileges: string[];
+        };
+        /** @description 끌 노드 */
+        OffPlan: {
+            /**
+             * Format: int32
+             * @description 옮겨지는 VM 수
+             */
+            moves: number;
+            /** Format: uuid */
+            node: string;
+            readiness_after: components["schemas"]["ReadinessLevel"];
+            /** @description 끄는 까닭과 덧붙임(사람 글) */
+            reasons: string[];
+            /**
+             * Format: float
+             * @description 아낄 W(유휴 W 근사, 모르면 없다)
+             */
+            saved_w?: number;
         };
         /** @description OpenID Connect 제공자(IdP). 브라우저가 IdP에서 로그인하고(인증 코드 흐름과 PKCE) 돌아온다. */
         OidcRealm: {
@@ -20318,6 +20610,28 @@ export interface components {
          * @enum {string}
          */
         Power: "on" | "off" | "unknown";
+        /** @enum {string} */
+        PowerBy: "dpm" | "manual";
+        /** @description 대기 한 번 */
+        PowerCycle: {
+            /** @description 깨운 방법 */
+            method?: components["schemas"]["WakeKind"];
+            /**
+             * Format: int64
+             * @description 대기에 들어간 때(유닉스 초)
+             */
+            off_at: number;
+            /**
+             * Format: int64
+             * @description 깨어난 때(아직 대기면 없다)
+             */
+            on_at?: number;
+            /**
+             * Format: int64
+             * @description 아낀 Wh(대기 시간 × (유휴 W − 대기 W), 93-6이 셈)
+             */
+            saved_wh?: number;
+        };
         /** @description 노드 전력의 지금 값(`HardwareLive.power` — 노드에 직접 묻는다, Raft에 두지 않는다) */
         PowerLive: {
             /** Format: int64 */
@@ -20357,6 +20671,11 @@ export interface components {
             /** @description 원천 고르기(기본 `auto` — 차례대로 처음 되는 것) */
             source?: components["schemas"]["PowerSourceSetting"];
         };
+        /**
+         * @description 단계(설계 §8.2)
+         * @enum {string}
+         */
+        PowerPhase: "active" | "evacuating" | "powering_off" | "standby" | "waking" | "wake_failed";
         /**
          * @description 전력 원천. 선언 순서가 차례다(앞이 더 믿을 만하다).
          * @enum {string}
@@ -22829,6 +23148,11 @@ export interface components {
                  * @description DR 실행 하나가 동시에 진행하는 복원·시작 수(계획 76, 1~32). 없으면 4이고 쓰지 않는다(기능 `dr-plans`).
                  */
                 dr_max_parallel?: number;
+                /**
+                 * @description 에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛
+                 *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+                 */
+                energy?: components["schemas"]["EnergySettings"];
                 /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 ha_reserve?: components["schemas"]["HaReserve"];
                 /**
@@ -24462,6 +24786,11 @@ export interface components {
              * @description DR 실행 하나가 동시에 진행하는 복원·시작 수(계획 76, 1~32). 없으면 4이고 쓰지 않는다(기능 `dr-plans`).
              */
             dr_max_parallel?: number;
+            /**
+             * @description 에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛
+             *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+             */
+            energy?: components["schemas"]["EnergySettings"];
             /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             ha_reserve?: components["schemas"]["HaReserve"];
             /**
@@ -26032,6 +26361,14 @@ export interface components {
             kind: "node-power-off";
             method?: components["schemas"]["FenceKind"];
             reason: string;
+        } | {
+            /** @enum {string} */
+            kind: "node-standby";
+        } | {
+            /** @enum {string} */
+            kind: "node-wake";
+            method: components["schemas"]["WakeKind"];
+            wol?: components["schemas"]["WolSend"];
         } | {
             action: components["schemas"]["HaCheckAction"];
             check: string;
@@ -28867,6 +29204,57 @@ export interface components {
              */
             vni: number;
         };
+        /**
+         * @description 깨우기 방법의 종류(기록·계획에 쓴다)
+         * @enum {string}
+         */
+        WakeKind: "wol" | "bmc" | "command";
+        /** @description 깨우기 방법 하나 */
+        WakeMethod: {
+            /** @description 대기에 들어갈 때 WoL을 켤 이 노드의 포트(없으면 MAC으로 찾음) */
+            iface?: string;
+            /** @enum {string} */
+            kind: "wol";
+            /** @description `aa:bb:cc:dd:ee:ff`(`-`도 받음) */
+            mac: string;
+        } | {
+            /** @enum {string} */
+            kind: "bmc";
+        } | {
+            /** @enum {string} */
+            kind: "command";
+            /** @description 켜기. 0이 아닌 종료는 실패다. */
+            on: string;
+            /** @description 첫 줄에 `on`이나 `off`를 찍는다. */
+            status: string;
+        };
+        /** @description `waking`에서 쓰는 방법 */
+        WakeTry: {
+            /**
+             * Format: int64
+             * @description 이 방법을 시작한 때(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: int32
+             * @description `spec.wake`의 번호(0부터)
+             */
+            index: number;
+        };
+        /** @description 깨우기 시험을 지난 기록 */
+        WakeVerified: {
+            /**
+             * Format: int64
+             * @description 깨어난 때(유닉스 초)
+             */
+            at: number;
+            method: components["schemas"]["WakeKind"];
+            /**
+             * Format: int32
+             * @description 깨우기 시작부터 깨어나기까지(초)
+             */
+            secs: number;
+        };
         WebauthnUser: {
             displayName: string;
             /** @description 사용자 id 바이트(base64url) */
@@ -28941,6 +29329,15 @@ export interface components {
             mac: string;
             /** @description 매직 패킷으로 깨우기를 지원한다. */
             supported: boolean;
+        };
+        /** @description WoL 깨우기 Task(`node-wake`)가 보낼 것 — 리더가 [`wake_sender`]로 고른 길 */
+        WolSend: {
+            /** @description 보낼 주소(IPv4 서브넷 브로드캐스트, IPv6 `ff02::1`) */
+            address: string;
+            /** @description 보내는 노드의 인터페이스 */
+            iface: string;
+            /** @description 깨울 노드의 MAC */
+            mac: string;
         };
     };
     responses: never;
@@ -37919,6 +38316,181 @@ export interface operations {
             };
         };
     };
+    get_power_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePowerView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_power_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodePowerSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePowerView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_power_settings: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    power_test_node: {
+        parameters: {
+            query?: {
+                /** @description 대기에 들어간 뒤 깨우기까지(초, 1~3600, 기본 60) */
+                wake_after_secs?: number;
+                /** @description 규칙 12(켜 둘 최소 노드·조절·허용 창)를 넘는다. */
+                ignore_limits?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    standby_node: {
+        parameters: {
+            query?: {
+                /** @description 끄지 않고 판정과 미리 보기만 돌려준다. */
+                dry_run?: boolean;
+                /** @description 규칙 12(켜 둘 최소 노드·조절·허용 창)를 넘는다. */
+                ignore_limits?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DpmOffPreview"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_node_topology: {
         parameters: {
             query?: never;
@@ -38010,6 +38582,36 @@ export interface operations {
         };
     };
     upgrade_node: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    wake_node: {
         parameters: {
             query?: never;
             header?: never;
