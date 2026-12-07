@@ -2332,12 +2332,20 @@ async fn flows_section(fleet: &Fleet) {
         "PROBE flows across chassis: records on both nodes after {:?}",
         started.elapsed()
     );
-    // 두 노드 수집기 모두 기록을 받았다(노드 상태 `flows`).
+    // 두 노드 수집기 모두 기록을 받았다(노드 상태 `flows`). 수집기는 상태를 1분에 한 번 쓰므로 그만큼 기다린다.
     for n in [c1, c3] {
+        wait_for(
+            &format!("{}: collector status with a record", n.name),
+            Duration::from_secs(90),
+            || async {
+                let node = c1.ctl_json(&["node", "get", n.name]).await;
+                node["status"]["flows"]["last_record_ms"].as_u64().is_some()
+            },
+        )
+        .await;
         let node = c1.ctl_json(&["node", "get", n.name]).await;
         let flows = &node["status"]["flows"];
         eprintln!("{}: collector {flows}", n.name);
-        assert!(flows["last_record_ms"].as_u64().is_some(), "{node}");
         assert_eq!(flows["parse_errors"], 0, "{node}");
     }
     // 치우기

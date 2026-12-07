@@ -83,15 +83,20 @@ const STYLE = `
 .vb p[data-level=error],.vb button[data-level=error],.vb span[data-level=error]{color:var(--danger-fg)}
 .vb p[data-level=warn],.vb button[data-level=warn],.vb span[data-level=warn]{color:var(--warning-fg)}
 .vb-hint{font-size:.8125rem;color:var(--muted-foreground)}
-.vb-pic{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr);align-items:start}
+.vb-pic{display:grid;gap:.5rem;grid-template-columns:minmax(0,1fr);align-items:start}
 @media(min-width:768px){.vb-pic{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
-.vb-span{grid-column:1/-1}
-.vb-stack{display:flex;flex-direction:column;gap:.75rem;min-width:0}
+.vb-stack{display:flex;flex-direction:column;gap:.5rem;min-width:0}
+.vb-opt{display:grid;gap:.5rem;grid-template-columns:minmax(0,1fr);align-items:start}
+@media(min-width:768px){.vb-opt{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.vb-sep{display:flex;align-items:center;gap:.5rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;color:var(--muted-foreground)}
+.vb-sep::after{content:"";flex:1;border-top:1px solid var(--border)}
+.vb .cx-panel{padding:.5rem .625rem;gap:.375rem}
+.vb .cx-hit{padding:.375rem .625rem}
 .cx-panel[data-open],.vb-row[data-open]{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in oklab,var(--brand) 18%,transparent)}
 .cx-panel[data-flash],.vb-row[data-flash]{border-color:var(--brand);background:color-mix(in oklab,var(--brand) 7%,var(--card))}
-.vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;gap:.625rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
+.vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;gap:.5rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
 .vb-box>.cx-panel{box-shadow:none}
-.vb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.625rem;min-width:0;border-radius:.625rem;background:var(--card);border:1px solid var(--border);padding:.5rem .625rem}
+.vb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;min-width:0;border-radius:.625rem;background:var(--card);border:1px solid var(--border);padding:.5rem .625rem}
 .vb-led{width:.5rem;height:.5rem;border-radius:9999px;background:var(--border)}
 .vb-compute{display:grid;gap:.75rem;grid-template-columns:minmax(0,1fr)}
 @media(min-width:480px){.vb-compute{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
