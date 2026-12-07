@@ -102,6 +102,7 @@ export function useMapDrag(
         : t("clusterMap.drag.free", { free: formatMib(Math.max(0, free)) });
     },
     onHold: setHeld,
+    move: logic.scene,
   };
 
   return { accepts, onDrop, drag };
