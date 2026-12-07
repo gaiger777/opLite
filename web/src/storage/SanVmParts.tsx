@@ -47,7 +47,7 @@ export function SnapshotReserve({ vm, memory }: { vm: Vm; memory: boolean }) {
       role="status"
       data-snapshot-reserve
       className={
-        error ? "basis-full text-xs text-destructive" : "basis-full text-xs text-muted-foreground"
+        error ? "basis-full! text-xs text-destructive" : "basis-full! text-xs text-muted-foreground"
       }
     >
       {error
@@ -76,7 +76,7 @@ export function BackupRawHint({ vm }: { vm: Vm }) {
   return (
     <p
       role="status"
-      className="basis-full rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg"
+      className="basis-full! rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg"
     >
       {t("san.backup.rawRunning", { volume: raw })}
     </p>
