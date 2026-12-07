@@ -29,6 +29,7 @@ import {
 import {
   type Basis,
   Coverage,
+  hasEnergy,
   metricColumns,
   metricTotals,
   Num,
@@ -97,6 +98,8 @@ export function VmsTable({
     };
   }, [folders.data, t]);
   const rows = data?.rows ?? [];
+  // VM 전력 몫 열(계획 93-7): 장부에 전력 칸이 있을 때만
+  const energy = hasEnergy(rows, data?.totals);
   const filtering =
     state.q !== "" ||
     state.get("folder") !== "" ||
@@ -137,7 +140,7 @@ export function VmsTable({
       value: (r) => r.folder_path,
       cell: (r) => <span className="truncate">{r.folder_path}</span>,
     },
-    ...metricColumns<UsageVmRow>(t, basis, (r) => r),
+    ...metricColumns<UsageVmRow>(t, basis, (r) => r, energy),
     {
       id: "coverage",
       header: t("usage.col.coverage"),
@@ -189,7 +192,7 @@ export function VmsTable({
             ? {
                 label: t("usage.totalsOf", { count: data.total_rows }),
                 cells: {
-                  ...metricTotals(totals, basis),
+                  ...metricTotals(totals, basis, energy),
                   coverage: <Coverage row={totals} name={t("usage.totals")} />,
                 },
                 phone: (
@@ -323,7 +326,7 @@ export function FoldersTable({
       priority: 2,
       cell: (row) => row.vms.toLocaleString(),
     },
-    ...metricColumns<UsageFolderRow>(t, basis, (r) => r),
+    ...metricColumns<UsageFolderRow>(t, basis, (r) => r, hasEnergy(rows)),
     {
       id: "coverage",
       header: t("usage.col.coverage"),

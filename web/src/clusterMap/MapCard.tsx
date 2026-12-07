@@ -35,9 +35,13 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-semibold">{node.name}</p>
       <div className="flex flex-wrap gap-1">
-        <StatusChip tone={node.online ? "success" : "danger"}>
-          {t(node.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
-        </StatusChip>
+        {node.standby ? (
+          <StatusChip tone="neutral">{t("clusterMap.label.standby")}</StatusChip>
+        ) : (
+          <StatusChip tone={node.online ? "success" : "danger"}>
+            {t(node.online ? "dashboard.nodeOnline" : "dashboard.nodeOffline")}
+          </StatusChip>
+        )}
         {node.maintenance && <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>}
         {node.frozen && <StatusChip tone="info">{t("nodes.frozen")}</StatusChip>}
         {node.witness && <StatusChip tone="neutral">{t("dashboard.witness")}</StatusChip>}

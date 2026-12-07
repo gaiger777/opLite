@@ -7,6 +7,7 @@
       "noGroup": "영역 없음",
       "online": "온라인",
       "offline": "오프라인",
+      "standby": "대기",
       "frozen": "얼림",
       "maintenance": "유지보수",
       "draining": "비우는 중 {{moving}}/{{total}}",

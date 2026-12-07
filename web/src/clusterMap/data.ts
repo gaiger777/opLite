@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAlerts } from "@/alerts/alerts";
 import { call, useApi } from "@/api/client";
 import { useCluster, useList } from "@/api/live";
+import { usePowerPhases } from "@/energy/api";
 import { useTaskIndex } from "@/api/taskIndex";
 import { usePermissions } from "@/auth/usePermissions";
 import type { Task, Vm } from "@/api/types";
@@ -97,6 +98,18 @@ export function useClusterMapData() {
   // VM 읽기가 루트 아래 모두면(관리자 따위) "볼 수 없는 VM"이 없다 — VM 읽기 권한은 `system.read`(폴더 종류)
   const vmsLimited = !perms.has("system.read", { type: "object", kind: "vm" });
 
+  // 전원 단계(계획 93-7): 모든 노드가 `dpm`을 알고 유지보수 노드가 있을 때만 묻는다. 대기·깨우는 중이면 흐리게 그린다.
+  const phases = usePowerPhases(nodes.data);
+  const standbyKey = [...phases.values()]
+    .filter((p) => p.phase === "standby" || p.phase === "waking")
+    .map((p) => p.node)
+    .sort()
+    .join(",");
+  const standby = useMemo(
+    () => (standbyKey ? new Set(standbyKey.split(",")) : undefined),
+    [standbyKey],
+  );
+
   const ready = nodes.data !== undefined && vms.data !== undefined;
   const raw = useMemo<MapInput | null>(
     () =>
@@ -111,6 +124,7 @@ export function useClusterMapData() {
             alerts: alerts.data?.alerts ?? [],
             progress,
             vmsLimited,
+            ...(standby && { standby }),
           }
         : null,
     [
@@ -125,6 +139,7 @@ export function useClusterMapData() {
       alerts.data,
       progress,
       vmsLimited,
+      standby,
     ],
   );
   const input = useCoalesced(raw, COALESCE_MS, ready);

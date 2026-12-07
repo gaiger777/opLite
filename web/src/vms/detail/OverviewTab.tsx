@@ -41,6 +41,8 @@ import { haPolicy } from "@/vms/ha";
 import { needsRestart } from "@/vms/hotplug";
 import { VmConsole } from "@/vms/lazyConsole";
 import { useListUsage } from "@/vms/listUsage";
+import { formatWatts } from "@/energy/model";
+import { useEnergyStrings } from "@/energy/strings";
 import { replicationWarning } from "@/vms/replication";
 
 /** 옆 칸 "최근 작업"의 줄 수 */
@@ -244,7 +246,29 @@ function UsageTiles({ vm }: { vm: Vm }) {
       {tile("mem", t("vms.use.mem"), memText, `/ ${formatMib(vm.spec.memory_mib)}`)}
       {tile("io", t("vms.use.io"), rateText)}
       {tile("net", t("vms.use.net"), rateText)}
+      <PowerLine watts={ok ? usage.samples.at(-1)?.power_w : undefined} />
     </section>
+  );
+}
+
+/**
+ * 지금 추정 전력(계획 93-7): 노드가 VM 표본에 실은 몫(동적 = CPU 시간 비, 유휴 = 할당 메모리 비). 전력 원천이 있는 노드의 켜진
+ * VM만 값이 있다 — 없으면 줄도 없다. 문구는 값이 있을 때 받는다.
+ */
+function PowerLine({ watts }: { watts: number | undefined }) {
+  const { t, i18n } = useTranslation();
+  const ready = useEnergyStrings(watts !== undefined);
+  if (watts === undefined || !ready) return null;
+  return (
+    <p
+      data-vm-power
+      className="col-span-full flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground"
+    >
+      <span className="font-medium text-foreground tabular-nums">
+        {t("energy.vm.watts", { w: formatWatts(watts, i18n.language) })}
+      </span>
+      <span>{t("energy.vm.estimated")}</span>
+    </p>
   );
 }
 

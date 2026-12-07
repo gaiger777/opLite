@@ -36,7 +36,7 @@ function nodeText(t: Translate, item: NodeItem, n: MapNode, slab: SlabItem | und
   if (s) {
     parts.push(s);
   }
-  parts.push(t(n.online ? `${L}.online` : `${L}.offline`));
+  parts.push(t(n.online ? `${L}.online` : n.standby ? `${L}.standby` : `${L}.offline`));
   if (n.frozen) {
     parts.push(t(`${L}.frozen`));
   }

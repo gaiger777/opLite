@@ -59,7 +59,9 @@
       "poolFolder": "풀 폴더",
       "size": "크기",
       "gibHours": "GiB·시간",
-      "hours": "붙지 않은 시간"
+      "hours": "붙지 않은 시간",
+      "energyKwh": "전력량 kWh(추정)",
+      "co2Kg": "탄소 kg CO₂e"
     },
     "deleted": "지움",
     "template": "템플릿",
@@ -84,7 +86,8 @@
       "clock_skew": "노드 시계가 리더와 60초 넘게 다름",
       "no_tap": "tap이 없는 NIC(사용자 모드)는 잴 수 없음",
       "no_blockstats": "디스크 카운터를 읽지 못함",
-      "before_start": "기간 일부가 계량 시작 전"
+      "before_start": "기간 일부가 계량 시작 전",
+      "power_estimated": "전력량이 추정 원천(RAPL·모델)에서 왔음"
     },
     "filter": {
       "search": "VM 찾기",

@@ -17,7 +17,7 @@ import {
 /** 청구 기준(설계 §3.3): 실행 = 돌던 동안, 할당 = 있던 동안. vCPU·메모리 열만 바꾼다. */
 export type Basis = "running" | "allocated";
 
-type Kind = "amount" | "count" | "bytes";
+type Kind = "amount" | "count" | "bytes" | "energy";
 
 interface Metric {
   id: string;
@@ -85,6 +85,25 @@ const METRICS: Metric[] = [
 ];
 
 /**
+ * 전력 몫 열(계획 93-7 — VM kWh·탄소 kg, 추정): 장부에 전력 칸이 있을 때만(기능 `usage-energy` — 없으면 응답에 칸이 없다).
+ */
+const ENERGY_METRICS: Metric[] = [
+  {
+    id: "energy",
+    label: "energyKwh",
+    kind: "energy",
+    priority: 3,
+    value: (a) => a.energy_kwh ?? 0,
+  },
+  { id: "co2", label: "co2Kg", kind: "energy", priority: 3.5, value: (a) => a.co2_kg ?? 0 },
+];
+
+/** 응답에 전력 칸이 있는지(0이면 칸이 빠지므로 하나라도 있으면) */
+export function hasEnergy(rows: readonly UsageAmounts[], totals?: UsageAmounts): boolean {
+  return totals?.energy_kwh !== undefined || rows.some((r) => r.energy_kwh !== undefined);
+}
+
+/**
  * 숫자 한 칸: 큰 수는 묶음(`12.4 M`·`3.2 GiB`), 풍선(`title`)에 정확한 값. 값이 바뀌어도 폭이 같게 고정폭 숫자(표가 준다).
  */
 export function Num({ value, kind }: { value: number; kind: Kind }) {
@@ -95,7 +114,9 @@ export function Num({ value, kind }: { value: number; kind: Kind }) {
       ? formatBytes(value)
       : kind === "count"
         ? formatCompact(value, lang)
-        : formatAmount(value, lang);
+        : kind === "energy"
+          ? value.toLocaleString(lang, { maximumFractionDigits: 3 })
+          : formatAmount(value, lang);
   const exact = kind === "bytes" ? `${formatExact(value, lang)} B` : formatExact(value, lang);
   return (
     <span className="whitespace-nowrap" title={text === exact ? undefined : exact}>
@@ -146,8 +167,9 @@ export function metricColumns<T>(
   t: (key: string) => string,
   basis: Basis,
   amounts: (row: T) => UsageAmounts,
+  energy = false,
 ): Column<T>[] {
-  return METRICS.map((m) => ({
+  return [...METRICS, ...(energy ? ENERGY_METRICS : [])].map((m) => ({
     id: m.id,
     header:
       m.id === "vcpu" || m.id === "memory"
@@ -161,9 +183,12 @@ export function metricColumns<T>(
 }
 
 /** 합계 줄의 칸(숫자 열 id → 칸) */
-export function metricTotals(totals: UsageAmounts, basis: Basis) {
+export function metricTotals(totals: UsageAmounts, basis: Basis, energy = false) {
   return Object.fromEntries(
-    METRICS.map((m) => [m.id, <Num key={m.id} value={m.value(totals, basis)} kind={m.kind} />]),
+    [...METRICS, ...(energy ? ENERGY_METRICS : [])].map((m) => [
+      m.id,
+      <Num key={m.id} value={m.value(totals, basis)} kind={m.kind} />,
+    ]),
   );
 }
 

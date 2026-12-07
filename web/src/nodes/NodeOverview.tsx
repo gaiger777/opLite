@@ -1,7 +1,7 @@
 // 노드 상세 "개요" 탭(계획 85-4, 진단 §3.4): "이 노드가 지금 어떤가"를 한 화면에 — 사용 타일 넷(CPU·메모리·디스크 I/O·네트워크,
 // 홈 노드 카드와 같은 5초 지표), 할당 막대(vCPU·메모리 — 오버커밋 한도가 있으면 할당 가능에 대어, 계획 86)와 디스크(파일시스템마다
 // 한 번), "이 노드가 죽으면"(계획 81) / 옆 칸: 이 노드의 VM 상위 5(CPU 순), 최근 작업, 하드웨어 한 줄.
-import { Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -27,6 +27,8 @@ import {
   useNodeLive,
   useVmUsageSupport,
 } from "@/dashboard/usage";
+import { powerSource } from "@/energy/model";
+import { loadEnergyStrings } from "@/energy/strings";
 import { badComponents, hardwareOf, TONE } from "@/hardware/model";
 import { formatBytes, formatCapacity, uuidTime } from "@/lib/format";
 import { nodeNow } from "@/nodes/live";
@@ -38,6 +40,13 @@ import { newestFirst, TASK_TONE, useTaskTarget } from "@/tasks/TasksPage";
 import { Tile } from "@/vms/detail/OverviewTab";
 import { useListUsage } from "@/vms/listUsage";
 import { vcpus } from "@/vms/VmListPage";
+
+// 전력 구획(계획 93-7)은 전력 원천이 있는 노드에서만 받는 조각이다(문구와 함께)
+const NodePowerSection = lazy(() =>
+  Promise.all([import("@/nodes/power"), loadEnergyStrings()]).then(([m]) => ({
+    default: m.NodePowerSection,
+  })),
+);
 
 /** 옆 칸 "최근 작업"·"VM 상위"의 줄 수 */
 const RECENT_TASKS = 5;
@@ -105,6 +114,13 @@ export function NodeOverview({ node }: { node: Node }) {
           <DetailSlot stack={3}>
             <Allocation node={node} />
           </DetailSlot>
+          {powerSource(node) && (
+            <DetailSlot stack={3}>
+              <Suspense fallback={null}>
+                <NodePowerSection node={node} />
+              </Suspense>
+            </DetailSlot>
+          )}
           {/* 이 노드가 죽으면(계획 81): 리더의 HA 미리 고르기 결과에서 이 노드 줄. 늦게 읽혀도 위를 밀지 않게 맨 아래 */}
           <DetailSlot stack={3}>
             <Suspense fallback={null}>

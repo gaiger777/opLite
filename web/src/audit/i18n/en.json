@@ -274,7 +274,14 @@
       "PUT /ai/settings": "Change the AI assistant settings",
       "DELETE /ai/settings": "Delete the AI assistant settings (including the key)",
       "POST /ai/settings/test": "Test the AI assistant connection",
-      "POST /overcommit/preview": "Preview overcommit ratios"
+      "POST /overcommit/preview": "Preview overcommit ratios",
+      "POST /dpm/preview": "Preview power management (DPM) settings",
+      "POST /dpm/recommendations/{id}/apply": "Apply power management recommendation {{id}}",
+      "PUT /nodes/{key}/power-settings": "Set up power management (wake methods) for node {{key}}",
+      "DELETE /nodes/{key}/power-settings": "Remove power management settings from node {{key}}",
+      "POST /nodes/{key}/power-test": "Test waking node {{key}} (empty, power off, wake)",
+      "POST /nodes/{key}/standby": "Put node {{key}} in standby",
+      "POST /nodes/{key}/wake": "Wake node {{key}}"
     },
     "vmAction": {
       "start": "Start",
@@ -328,6 +335,10 @@
       },
       "sdn": {
         "auto": "SDN automatic management"
+      },
+      "power": {
+        "standby": "Power management put node {{key}} in standby",
+        "wake": "Power management woke node {{key}}"
       }
     },
     "ui": {

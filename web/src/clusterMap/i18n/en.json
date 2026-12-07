@@ -7,6 +7,7 @@
       "noGroup": "no group",
       "online": "online",
       "offline": "offline",
+      "standby": "standby",
       "frozen": "frozen",
       "maintenance": "maintenance",
       "draining": "draining {{moving}}/{{total}}",

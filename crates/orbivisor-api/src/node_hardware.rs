@@ -123,7 +123,7 @@ async fn read_live(state: &AppState, node: &Node) -> Result<HardwareLive, LiveMi
 
 /// `GET /nodes/{key}/power`(계획 93-1)
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct NodePowerView {
+pub struct NodePowerReading {
     /// 노드 이름
     pub node: String,
     /// 노드 상태의 전력 요약(원천·유휴·WoL — 바뀔 때만 쓰인다). 없으면 아직 모른다(옛 노드·원천 없음).
@@ -145,18 +145,18 @@ pub struct NodePowerView {
 /// 모델이고, RAPL·모델은 `estimated`다. 지금 값을 묻지 못하면(전력을 모르는 옛 노드 포함) `live_missing`이다.
 #[utoipa::path(get, path = "/nodes/{key}/power", tag = "nodes",
     params(("key" = String, Path, description = "node id or name")),
-    responses((status = 200, body = NodePowerView), (status = "4XX", body = crate::error::ErrorBody)))]
+    responses((status = 200, body = NodePowerReading), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn get_node_power(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
-) -> Result<Json<NodePowerView>, ApiError> {
+) -> Result<Json<NodePowerReading>, ApiError> {
     let node: Node = lookup::<NodeSpec>(&state.cluster, &key)?;
     let (live, live_missing) = match Box::pin(read_live(&state, &node)).await {
         Ok(HardwareLive { power: Some(p), .. }) => (Some(p), None),
         Ok(_) => (None, Some(LiveMissing::Unsupported)),
         Err(missing) => (None, Some(missing)),
     };
-    Ok(Json(NodePowerView {
+    Ok(Json(NodePowerReading {
         node: node.name.clone(),
         summary: node.status.power.clone(),
         live,

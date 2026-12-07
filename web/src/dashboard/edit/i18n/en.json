@@ -52,7 +52,8 @@
       "pools": "Used and disk allocated per pool",
       "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
       "favorites": "Pinned VMs and nodes",
-      "capacity": "When CPU, memory and storage fill up, and node failure cover"
+      "capacity": "When CPU, memory and storage fill up, and node failure cover",
+      "energy": "Power now, kWh and carbon today and this month, standby nodes"
     },
     "noAccess": "Needs permission to read the cluster.",
     "phoneOff": "Not shown on a phone.",
