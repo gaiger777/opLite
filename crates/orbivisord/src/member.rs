@@ -1141,6 +1141,9 @@ impl Member {
         runner_config.qemu_img = config.qemu_img.clone();
         runner_config.backup_serve_exe = std::env::current_exe().ok();
         runner_config.backup_serve_scope = config.hypervisor.systemd_scope;
+        // DPM(계획 93-5): 대기에 들어갈 때 WoL 켜고 `systemctl poweroff`, 다른 노드를 깨우는 매직 패킷(UDP 9)
+        runner_config.host_power = Some(Arc::new(orbivisor_driver::CommandHostPower::default()));
+        runner_config.wake = Some(Arc::new(orbivisor_driver::UdpWakeSender::default()));
         // ESXi 가져오기의 자격 증명은 API가 받아 두고 가져오기 Task가 쓴다.
         runner_config.import_credentials = state.import_credentials.clone();
         runner_config.ceph = Some(ceph.clone());

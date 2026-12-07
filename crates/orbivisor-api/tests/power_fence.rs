@@ -1,23 +1,21 @@
 //! 전원 끄기 펜싱 실행기([`Fencer`])와 [`power_off`]: 가짜 `ipmitool` 셸 스크립트, 프로세스 안의 가짜 Redfish
-//! 서버(127.0.0.1), 명령 방법.
+//! 서버(127.0.0.1 — `common::fake_bmc`), 명령 방법. 계획 93-5: 켜기(`on` — Redfish `On`/`PushPowerButton`, IPMI
+//! `chassis power on`, 명령 `on`).
+
+mod common;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::extract::{Path as UrlPath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use base64::Engine;
+use common::fake_bmc::Bmc;
 use orbivisor_api::power_fence::{Fencer, PowerFence, PowerOff, power_off, power_off_within};
 use orbivisor_types::fence::{
     CommandFence, FenceKind, FenceMethod, IpmiFence, NodeFenceSpec, Power, RedfishFence,
 };
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::resource::Resource;
-use serde_json::{Value, json};
+use serde_json::json;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -38,7 +36,7 @@ fn node() -> Node {
 }
 
 /// 가짜 `ipmitool`: 부를 때마다 `<인자> pw=<IPMI_PASSWORD>`를 `calls`에 더한다. `fail`이 있으면 실패하고,
-/// `power off`면 `stuck`이 없을 때 `power`를 `off`로 바꾼다. `power status`는 `Chassis Power is <power>`다.
+/// `power off`면 `stuck`이 없을 때 `power`를 `off`로, `power on`이면 `on`으로 바꾼다. `power status`는 `Chassis Power is <power>`다.
 const IPMITOOL: &str = r#"#!/bin/sh
 d=$(dirname "$0")
 echo "$* pw=${IPMI_PASSWORD-unset}" >> "$d/calls"
@@ -48,6 +46,7 @@ if [ -f "$d/fail" ]; then
 fi
 case "$*" in
 *"power off") [ -f "$d/stuck" ] || echo off > "$d/power"; echo "Chassis Power Control: Down/Off" ;;
+*"power on") echo on > "$d/power"; echo "Chassis Power Control: Up/On" ;;
 *"power status") echo "Chassis Power is $(cat "$d/power")" ;;
 esac
 "#;
@@ -174,6 +173,7 @@ fn command(dir: &Path) -> FenceMethod {
             "echo \"$ORBIVISOR_NODE_NAME $ORBIVISOR_NODE_ID $ORBIVISOR_NODE_ADDRESS\" > {d}/env; touch {d}/off-mark"
         ),
         status: format!("if [ -f {d}/off-mark ]; then echo OFF; else echo ' on'; fi"),
+        on: None,
     })
 }
 
@@ -194,6 +194,7 @@ async fn command_gets_the_node_in_its_environment() {
     let garbage = FenceMethod::Command(CommandFence {
         off: "exit 3".into(),
         status: "echo standby; echo off".into(),
+        on: None,
     });
     assert_eq!(fencer.status(&node(), &garbage).await, Ok(Power::Unknown));
     let err = fencer.off(&node(), &garbage).await.unwrap_err();
@@ -205,6 +206,7 @@ async fn command_gets_the_node_in_its_environment() {
             &FenceMethod::Command(CommandFence {
                 off: "echo nope >&2; false".into(),
                 status: "echo on".into(),
+                on: None,
             }),
         )
         .await
@@ -219,6 +221,7 @@ async fn command_gets_the_node_in_its_environment() {
     let hang = FenceMethod::Command(CommandFence {
         off: "sleep 10".into(),
         status: "sleep 10".into(),
+        on: None,
     });
     let started = std::time::Instant::now();
     let err = slow.status(&node(), &hang).await.unwrap_err();
@@ -234,6 +237,7 @@ async fn a_command_gets_only_path_and_the_node_variables() {
     let m = FenceMethod::Command(CommandFence {
         off: "true".into(),
         status: format!("env > {d}/env; echo on"),
+        on: None,
     });
     assert_eq!(Fencer::default().status(&node(), &m).await, Ok(Power::On));
     let names: Vec<String> = read_lines(&dir.path().join("env"))
@@ -286,6 +290,7 @@ async fn power_off_falls_back_to_the_next_method() {
             FenceMethod::Command(CommandFence {
                 off: "echo broken >&2; exit 1".into(),
                 status: "echo on".into(),
+                on: None,
             }),
         ],
     };
@@ -308,6 +313,7 @@ async fn a_command_leaving_a_background_child_ends_with_the_command() {
     let m = FenceMethod::Command(CommandFence {
         off: "true".into(),
         status: "sleep 6 & echo on".into(),
+        on: None,
     });
     let started = std::time::Instant::now();
     assert_eq!(fencer.status(&node(), &m).await, Ok(Power::On));
@@ -330,6 +336,7 @@ async fn a_timed_out_command_kills_its_grandchildren() {
     let m = FenceMethod::Command(CommandFence {
         off: format!("sleep 30 & echo $! > {}; wait", pid_file.display()),
         status: "echo on".into(),
+        on: None,
     });
     let err = fencer.off(&node(), &m).await.unwrap_err();
     assert!(err.starts_with("timed out"), "{err}");
@@ -351,115 +358,6 @@ async fn a_timed_out_command_kills_its_grandchildren() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-/// 프로세스 안의 가짜 Redfish BMC. `admin:pw`만 받고(아니면 401) `Reset`의 본문을 적는다.
-#[derive(Clone, Default)]
-struct Bmc {
-    systems: Arc<AtomicUsize>,
-    off: Arc<AtomicBool>,
-    resets: Arc<Mutex<Vec<(String, Value)>>>,
-    slow: Arc<AtomicBool>,
-    /// `Reset`에 409로 답하고 끄지 않는다(이미 꺼진 노드에 409를 주는 BMC).
-    refuse: Arc<AtomicBool>,
-    /// `Systems`의 멤버가 다른 출처(포트)를 가리킨다.
-    foreign: Arc<AtomicBool>,
-    /// 시스템 리소스가 1 MiB를 넘는 본문(1), JSON이 아닌 200(2)
-    odd_body: Arc<AtomicUsize>,
-}
-
-impl Bmc {
-    async fn start(systems: usize) -> (Bmc, String) {
-        let bmc = Bmc::default();
-        bmc.systems.store(systems, Ordering::SeqCst);
-        let app = axum::Router::new()
-            .route("/redfish/v1/Systems", get(list))
-            .route("/redfish/v1/Systems/{id}", get(system))
-            .route(
-                "/redfish/v1/Systems/{id}/Actions/ComputerSystem.Reset",
-                post(reset),
-            )
-            .with_state(bmc.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        (bmc, url)
-    }
-
-    async fn check(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
-        if self.slow.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        }
-        let expected = format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode("admin:pw")
-        );
-        if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(&expected) {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        Ok(())
-    }
-}
-
-async fn list(State(bmc): State<Bmc>, headers: HeaderMap) -> Response {
-    if let Err(s) = bmc.check(&headers).await {
-        return s.into_response();
-    }
-    let prefix = if bmc.foreign.load(Ordering::SeqCst) {
-        "http://127.0.0.1:9"
-    } else {
-        ""
-    };
-    let members: Vec<Value> = (1..=bmc.systems.load(Ordering::SeqCst))
-        .map(|i| json!({ "@odata.id": format!("{prefix}/redfish/v1/Systems/{i}") }))
-        .collect();
-    axum::Json(json!({ "Members": members })).into_response()
-}
-
-async fn system(
-    State(bmc): State<Bmc>,
-    UrlPath(_id): UrlPath<String>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(s) = bmc.check(&headers).await {
-        return s.into_response();
-    }
-    match bmc.odd_body.load(Ordering::SeqCst) {
-        1 => {
-            return format!(
-                "{{\"PowerState\":\"On\",\"Pad\":\"{}\"}}",
-                "x".repeat(2 << 20)
-            )
-            .into_response();
-        }
-        2 => return "<html>login</html>".into_response(),
-        _ => {}
-    }
-    let state = if bmc.off.load(Ordering::SeqCst) {
-        "Off"
-    } else {
-        "On"
-    };
-    axum::Json(json!({ "PowerState": state })).into_response()
-}
-
-async fn reset(
-    State(bmc): State<Bmc>,
-    UrlPath(id): UrlPath<String>,
-    headers: HeaderMap,
-    axum::Json(body): axum::Json<Value>,
-) -> Response {
-    if let Err(s) = bmc.check(&headers).await {
-        return s.into_response();
-    }
-    if bmc.refuse.load(Ordering::SeqCst) {
-        return StatusCode::CONFLICT.into_response();
-    }
-    bmc.resets.lock().unwrap().push((id, body));
-    bmc.off.store(true, Ordering::SeqCst);
-    StatusCode::NO_CONTENT.into_response()
 }
 
 fn redfish(url: &str, password: &str, system_id: Option<&str>) -> FenceMethod {
@@ -616,4 +514,63 @@ async fn a_slow_redfish_times_out() {
         err.contains("timed out") || err.contains("timeout"),
         "{err}"
     );
+}
+
+/// 계획 93-5: IPMI 켜기는 `chassis power on`이고 비밀번호는 환경 변수로만 간다.
+#[tokio::test]
+async fn ipmi_powers_the_node_on() {
+    let fake = FakeIpmi::new();
+    std::fs::write(fake.dir.path().join("power"), "off\n").unwrap();
+    let fencer = fake.fencer();
+    let m = ipmi(Some("s3cret"));
+    fencer.on(&node(), &m).await.unwrap();
+    assert_eq!(fencer.status(&node(), &m).await, Ok(Power::On));
+    assert_eq!(
+        fake.calls()[0],
+        "-I lanplus -H 10.9.9.9 -p 623 -U admin -E chassis power on pw=s3cret"
+    );
+}
+
+/// Redfish 켜기는 허용 값을 읽어 `On`을 고르고, `On`을 모르는 BMC면 `PushPowerButton`을 누른다. 둘 다 모르면 보내지 않는다.
+#[tokio::test]
+async fn redfish_powers_on_with_on_or_the_power_button() {
+    let (bmc, url) = Bmc::start(1).await;
+    bmc.off.store(true, Ordering::SeqCst);
+    let fencer = Fencer::default();
+    let m = redfish(&url, "pw", None);
+    // 허용 값이 없으면 표준의 `On`
+    fencer.on(&node(), &m).await.unwrap();
+    assert_eq!(fencer.status(&node(), &m).await, Ok(Power::On));
+    bmc.allow(&["ForceOff", "PushPowerButton"]);
+    bmc.off.store(true, Ordering::SeqCst);
+    fencer.on(&node(), &m).await.unwrap();
+    assert_eq!(bmc.reset_types(), ["On", "PushPowerButton"]);
+    bmc.allow(&["ForceOff", "GracefulShutdown"]);
+    let err = fencer.on(&node(), &m).await.unwrap_err();
+    assert_eq!(err, "the BMC allows neither On nor PushPowerButton");
+    assert_eq!(bmc.resets.lock().unwrap().len(), 2);
+    assert!(
+        bmc.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset")
+    );
+}
+
+/// 명령 켜기는 `on`을 펜싱 명령과 같은 환경으로 돌리고, `on`이 없으면 켤 수 없다.
+#[tokio::test]
+async fn a_command_powers_on_only_with_an_on_command() {
+    let dir = TempDir::new().unwrap();
+    let d = dir.path().display();
+    let fencer = Fencer::default();
+    let m = FenceMethod::Command(CommandFence {
+        off: "true".into(),
+        status: "echo on".into(),
+        on: Some(format!("echo \"$ORBIVISOR_NODE_NAME\" > {d}/on")),
+    });
+    fencer.on(&node(), &m).await.unwrap();
+    assert_eq!(read_lines(&dir.path().join("on")), ["node-b"]);
+    let err = fencer.on(&node(), &command(dir.path())).await.unwrap_err();
+    assert_eq!(err, "the command method has no on command");
 }

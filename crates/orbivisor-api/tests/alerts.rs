@@ -3811,6 +3811,7 @@ async fn offline_nodes_carry_the_power_reading() {
                     methods: vec![FenceMethod::Command(CommandFence {
                         off: "false".into(),
                         status: status.into(),
+                        on: None,
                     })],
                 },
             );

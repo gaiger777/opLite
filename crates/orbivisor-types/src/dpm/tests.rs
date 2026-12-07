@@ -1513,3 +1513,128 @@ fn a_cluster_of_voters_only_has_no_candidate() {
     let codes: Vec<u8> = plan.skipped.iter().map(|s| s.code.rule()).collect();
     assert_eq!(codes, vec![1, 1, 1]);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 계획 93-5: 대기 들어가기 확인·WoL 포트·깨우기 시험 표시
+
+fn facts() -> StandbyFacts {
+    StandbyFacts {
+        phase: Some(PowerPhase::PoweringOff),
+        maintenance: true,
+        vms: Vec::new(),
+        incoming: Vec::new(),
+        tasks: 0,
+    }
+}
+
+/// `node-standby`가 노드에서 스스로 보는 차례(설계 §11.1 (1)): 하나라도 어긋나면 끄지 않는다.
+#[test]
+fn standby_check_refuses_when_the_node_is_not_ready() {
+    assert_eq!(standby_check(&facts()), Ok(()));
+    let cases: Vec<(StandbyFacts, &str)> = vec![
+        (
+            StandbyFacts {
+                phase: None,
+                ..facts()
+            },
+            "no power settings",
+        ),
+        (
+            StandbyFacts {
+                phase: Some(PowerPhase::Active),
+                ..facts()
+            },
+            "is active, not powering_off",
+        ),
+        (
+            StandbyFacts {
+                maintenance: false,
+                ..facts()
+            },
+            "not in maintenance",
+        ),
+        (
+            StandbyFacts {
+                vms: vec!["web-1".into(), "db".into()],
+                ..facts()
+            },
+            "2 VM(s) still run here: db, web-1",
+        ),
+        (
+            StandbyFacts {
+                incoming: vec!["web-2".into()],
+                ..facts()
+            },
+            "1 VM(s) are migrating here: web-2",
+        ),
+        (
+            StandbyFacts {
+                tasks: 3,
+                ..facts()
+            },
+            "3 other unfinished task(s)",
+        ),
+    ];
+    for (f, want) in cases {
+        let err = standby_check(&f).unwrap_err();
+        assert!(err.contains(want), "{err} / {want}");
+    }
+}
+
+/// WoL을 켤 포트: 방법의 `iface`가 이기고, 없으면 그 MAC의 이더넷 포트(본딩 포트도). 찾지 못하면 None.
+#[test]
+fn the_wol_port_is_the_given_iface_or_the_port_with_the_mac() {
+    let ports = vec![
+        iface("eno1", Some("3c:ec:ef:12:34:56"), &["10.0.0.5/24"]),
+        iface("eno2", Some("3c:ec:ef:12:34:57"), &[]),
+    ];
+    let wol = |mac: &str, iface: Option<&str>| WakeMethod::Wol {
+        mac: mac.into(),
+        iface: iface.map(Into::into),
+    };
+    assert_eq!(
+        wol_port(&wol("3C-EC-EF-12-34-57", None), &ports).as_deref(),
+        Some("eno2")
+    );
+    assert_eq!(
+        wol_port(&wol("3c:ec:ef:12:34:56", Some("bond0")), &ports).as_deref(),
+        Some("bond0")
+    );
+    assert_eq!(wol_port(&wol("3c:ec:ef:00:00:01", None), &ports), None);
+    assert_eq!(wol_port(&WakeMethod::Bmc, &ports), None);
+}
+
+/// 깨우기 시험 표시는 대기·깨우는 동안 남고, 깨어나거나(성공은 `wake_verified`) 실패하거나 되돌아가면 지운다.
+#[test]
+fn the_power_test_mark_lasts_until_the_node_is_back() {
+    let mut s = status(PowerPhase::PoweringOff, NOW - 60);
+    s.test_wake_after_secs = Some(60);
+    let off = advance(&s, &seen(false, TaskSeen::Succeeded), NOW).unwrap();
+    assert_eq!(off.phase, PowerPhase::Standby);
+    assert_eq!(off.test_wake_after_secs, Some(60));
+    let waking = NodePowerStatus {
+        phase: PowerPhase::Waking,
+        since: NOW,
+        ..off
+    };
+    let back = advance(&waking, &seen(true, TaskSeen::None), NOW + 90).unwrap();
+    assert_eq!(back.phase, PowerPhase::Active);
+    assert_eq!(back.test_wake_after_secs, None);
+    assert_eq!(back.wake_verified.as_ref().unwrap().secs, 90);
+    let failed = advance(&waking, &seen(false, TaskSeen::None), NOW + 901).unwrap();
+    assert_eq!(failed.phase, PowerPhase::WakeFailed);
+    assert_eq!(failed.test_wake_after_secs, None);
+    // 비우기 실패로 되돌아감
+    let mut e = status(PowerPhase::Evacuating, NOW - 60);
+    e.test_wake_after_secs = Some(60);
+    let undone = advance(&e, &seen(true, TaskSeen::Failed("x".into())), NOW).unwrap();
+    assert_eq!(undone.phase, PowerPhase::Active);
+    assert_eq!(undone.test_wake_after_secs, None);
+    // 칸이 없으면 쓰지 않는다
+    assert!(
+        serde_json::to_value(&back)
+            .unwrap()
+            .get("test_wake_after_secs")
+            .is_none()
+    );
+}

@@ -268,6 +268,10 @@ pub struct NodePowerStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub last_error: Option<String>,
+    /// 깨우기 시험(`power-test`, §11.4) 중: 대기에 들어간 뒤 이만큼(초) 지나면 깨운다. 깨어나거나 실패하거나 되돌아가면 지운다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub test_wake_after_secs: Option<u32>,
 }
 
 /// 단계(설계 §8.2)
@@ -1056,6 +1060,7 @@ pub fn advance(status: &NodePowerStatus, observed: &Observed, now: u64) -> Optio
                         secs: u32::try_from(elapsed).unwrap_or(u32::MAX),
                     });
                 }
+                next.test_wake_after_secs = None;
                 return Some(next);
             }
             let tried = status.wake_try.unwrap_or(WakeTry {
@@ -1082,6 +1087,9 @@ pub fn advance(status: &NodePowerStatus, observed: &Observed, now: u64) -> Optio
                 return None;
             }
         }
+    }
+    if matches!(next.phase, PowerPhase::Active | PowerPhase::WakeFailed) {
+        next.test_wake_after_secs = None;
     }
     Some(next)
 }
@@ -1882,6 +1890,89 @@ pub fn wake_sender(
         }
     }
     None
+}
+
+/// WoL 깨우기 Task(`node-wake`)가 보낼 것 — 리더가 [`wake_sender`]로 고른 길
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WolSend {
+    /// 깨울 노드의 MAC
+    pub mac: String,
+    /// 보내는 노드의 인터페이스
+    pub iface: String,
+    /// 보낼 주소(IPv4 서브넷 브로드캐스트, IPv6 `ff02::1`)
+    pub address: String,
+}
+
+/// WoL 방법의 포트(대기에 들어갈 때 `ethtool -s IF wol g`): 방법의 `iface`, 없으면 이 노드 인터페이스 가운데 그 MAC의 것.
+/// WoL이 아니거나 찾지 못하면 None.
+pub fn wol_port(method: &WakeMethod, interfaces: &[NodeInterface]) -> Option<String> {
+    let WakeMethod::Wol { mac, iface } = method else {
+        return None;
+    };
+    if let Some(iface) = iface {
+        return Some(iface.clone());
+    }
+    let mac = parse_mac(mac)?;
+    interfaces
+        .iter()
+        .find(|i| i.mac.as_deref().and_then(parse_mac) == Some(mac))
+        .map(|i| i.name.clone())
+}
+
+/// `node-standby`가 노드에서 스스로 보는 사실(설계 §11.1 (1))
+#[derive(Debug, Clone, Default)]
+pub struct StandbyFacts {
+    /// 이 노드 `NodePower`의 단계(없으면 None)
+    pub phase: Option<PowerPhase>,
+    /// `spec.maintenance`
+    pub maintenance: bool,
+    /// 이 노드에서 도는 VM(이름)
+    pub vms: Vec<String>,
+    /// 이 노드로 옮겨 오는 중인 VM(이름)
+    pub incoming: Vec<String>,
+    /// 이 노드의 다른 끝나지 않은 Task 수
+    pub tasks: usize,
+}
+
+/// 끌 수 있나: 리더의 판단과 노드의 사실이 어긋나면 그 까닭(Task 실패 글)
+pub fn standby_check(f: &StandbyFacts) -> Result<(), String> {
+    let list = |names: &[String]| {
+        let mut names = names.to_vec();
+        names.sort();
+        names.join(", ")
+    };
+    match f.phase {
+        None => return Err("the node has no power settings".into()),
+        Some(PowerPhase::PoweringOff) => {}
+        Some(p) => {
+            return Err(format!(
+                "the node is {}, not powering_off",
+                format!("{p:?}").to_lowercase()
+            ));
+        }
+    }
+    if !f.maintenance {
+        return Err("the node is not in maintenance".into());
+    }
+    if !f.vms.is_empty() {
+        return Err(format!(
+            "{} VM(s) still run here: {}",
+            f.vms.len(),
+            list(&f.vms)
+        ));
+    }
+    if !f.incoming.is_empty() {
+        return Err(format!(
+            "{} VM(s) are migrating here: {}",
+            f.incoming.len(),
+            list(&f.incoming)
+        ));
+    }
+    if f.tasks > 0 {
+        return Err(format!("the node has {} other unfinished task(s)", f.tasks));
+    }
+    Ok(())
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

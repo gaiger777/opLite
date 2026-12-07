@@ -159,6 +159,11 @@ pub struct CommandFence {
     pub off: String,
     /// 첫 줄에 `off`나 `on`을 찍는다(그 밖은 모름).
     pub status: String,
+    /// 노드를 켠다(계획 93 DPM 깨우기 — 0이 아닌 종료는 실패). 없으면 이 방법으로 켤 수 없다. `deny_unknown_fields`라 모든
+    /// 노드가 기능 `dpm`을 알 때만 받는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub on: Option<String>,
 }
 
 fn default_ipmi_port() -> u16 {
@@ -267,6 +272,9 @@ impl NodeFenceSpec {
                     if command.status.trim().is_empty() {
                         return Err(FenceError::Empty(n, "status"));
                     }
+                    if command.on.as_ref().is_some_and(|on| on.trim().is_empty()) {
+                        return Err(FenceError::Empty(n, "on"));
+                    }
                 }
             }
         }
@@ -364,7 +372,7 @@ mod tests {
         for bad in [
             json!([{ "kind": "ipmi", "address": "a", "user": "u", "pasword": "x" }]),
             json!([{ "kind": "redfish", "url": "https://b", "user": "u", "verify": false }]),
-            json!([{ "kind": "command", "off": "a", "status": "b", "on": "c" }]),
+            json!([{ "kind": "command", "off": "a", "status": "b", "cycle": "c" }]),
             json!([{ "kind": "ilo", "address": "a" }]),
         ] {
             assert!(spec(bad.clone()).is_err(), "{bad}");
@@ -372,6 +380,27 @@ mod tests {
         assert!(
             serde_json::from_value::<NodeFenceSpec>(json!({ "methods": [], "order": 1 })).is_err()
         );
+    }
+
+    /// 계획 93-5: 명령 방법의 켜기(`on`)는 선택 칸 — 없으면 쓰지 않아 옛 바이트 그대로, 있으면 비어 있지 않아야 한다.
+    #[test]
+    fn a_command_may_carry_an_on_command() {
+        let s = spec(json!([{ "kind": "command", "off": "pdu off", "status": "pdu status", "on": "pdu on" }]))
+            .unwrap();
+        let FenceMethod::Command(c) = &s.methods[0] else {
+            panic!("not a command");
+        };
+        assert_eq!(c.on.as_deref(), Some("pdu on"));
+        assert_eq!(s.validate(), Ok(()));
+        let old =
+            spec(json!([{ "kind": "command", "off": "pdu off", "status": "pdu status" }])).unwrap();
+        assert_eq!(
+            serde_json::to_value(&old).unwrap()["methods"][0],
+            json!({ "kind": "command", "off": "pdu off", "status": "pdu status" })
+        );
+        let empty =
+            spec(json!([{ "kind": "command", "off": "a", "status": "b", "on": " " }])).unwrap();
+        assert_eq!(empty.validate(), Err(FenceError::Empty(1, "on")));
     }
 
     #[test]

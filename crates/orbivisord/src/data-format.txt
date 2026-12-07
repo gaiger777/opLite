@@ -208,3 +208,7 @@
 # 모르는 종류를 건너뜀), SettingsSpec.energy(EnergySettings — carbon 자리·dpm, 없으면 빠짐·기본값 칸은 쓰지 않음)를 더함. 쓰는 길(API·관리자)은
 # 93-5·93-6이고 그 전에는 아무도 쓰지 않으므로 옛 바이트 그대로 → 같은 번호
 1 d4aa5c2f3218eb72dbe4d599379c2529c5bb868c4825e32f993b2b18a1e3546f
+# 계획 93-5: TaskOp node-standby·node-wake{method, wol?}(새 Task 종류 — 기능 dpm이 모든 노드에 있을 때만 만듦), NodePowerStatus.test_wake_after_secs
+# (없으면 빠짐), CommandFence.on(없으면 빠짐 — 있으면 PUT이 dpm을 요구), ManifestKind NodePower를 더함. 모두 없으면 빠지거나 dpm을 모두 알 때만
+# 쓰이므로 옛 바이트 그대로 → 같은 번호
+1 5fee56860ef54a1f7b99b9732b83475b0453cbac415ae508a26dc2c2423cb7da

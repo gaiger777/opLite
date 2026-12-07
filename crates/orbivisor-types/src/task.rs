@@ -179,6 +179,19 @@ pub enum TaskOp {
         method: Option<FenceKind>,
         reason: String,
     },
+    /// 대기 들어가기(계획 93 §11.1): 대상 노드(Task의 `node`와 같다)가 비었고·유지보수이며 자기 `NodePower` 단계가
+    /// `powering_off`인지 스스로 확인하고, WoL 깨우기가 있으면 그 포트에 WoL을 켠 뒤, 이 Task를 `succeeded`로 쓰고 Raft에
+    /// 닿은 것을 본 다음 OS를 정상 종료한다. 모든 노드가 `dpm`을 알 때만 만든다.
+    NodeStandby,
+    /// 깨우기 시도 하나(계획 93 §11.2·§11.3). 대상(`target`)은 깨울 노드다. WoL(`wol`이 있음)은 같은 서브넷의 켜진 노드
+    /// (Task의 `node`)가 매직 패킷을 보내는 실행 Task이고, BMC·명령은 리더가 한 뒤 끝난 상태로 만드는 기록 Task다
+    /// (`NodePowerOff`와 같은 꼴). 모든 노드가 `dpm`을 알 때만 만든다.
+    NodeWake {
+        method: crate::dpm::WakeKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        wol: Option<crate::dpm::WolSend>,
+    },
     /// 리더의 HA 검사 기록: 대상 노드(Task의 `node`와 같다)에서 검사 `check`가 실패해 `action`대로 대응했다
     /// (`succeeded`) 또는 대응하지 못했다(`failed`). `vms`는 대응한 VM의 이름이다. 끝난 상태로 만들고 실행기는
     /// 실행하지 않는다.
@@ -1221,6 +1234,43 @@ mod tests {
             serde_json::json!({ "kind": "vm-ha-recover", "from": from })
         );
         assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
+    }
+
+    /// 계획 93-5: 대기 들어가기와 깨우기 시도. BMC·명령 깨우기 기록은 `wol`이 없다.
+    #[test]
+    fn standby_and_wake_ops_are_tagged_by_kind() {
+        use crate::dpm::{WakeKind, WolSend};
+        let json = serde_json::json!({ "kind": "node-standby" });
+        assert_eq!(serde_json::to_value(TaskOp::NodeStandby).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<TaskOp>(json).unwrap(),
+            TaskOp::NodeStandby
+        );
+        let op = TaskOp::NodeWake {
+            method: WakeKind::Wol,
+            wol: Some(WolSend {
+                mac: "3c:ec:ef:12:34:56".into(),
+                iface: "eno1".into(),
+                address: "10.0.0.255".into(),
+            }),
+        };
+        let json = serde_json::to_value(&op).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "node-wake", "method": "wol",
+                "wol": { "mac": "3c:ec:ef:12:34:56", "iface": "eno1", "address": "10.0.0.255" } })
+        );
+        assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), op);
+        let bmc = TaskOp::NodeWake {
+            method: WakeKind::Bmc,
+            wol: None,
+        };
+        let json = serde_json::to_value(&bmc).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "node-wake", "method": "bmc" })
+        );
+        assert_eq!(serde_json::from_value::<TaskOp>(json).unwrap(), bmc);
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod ha_group;
 mod load_balancer;
 mod network;
 mod node_hardware;
+mod node_power;
 mod notification_target;
 mod placement_rule;
 mod realm;
@@ -67,7 +68,7 @@ pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + 
 /// 적용 차례(같은 층 안의 종류 차례 — §8.1 표): 폴더·풀·네트워크·보안 그룹 → 라우터 → HA 묶음 → 볼륨 → VM → 유동
 /// IP·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant → 알림 대상·경보 규칙 →
 /// 설정 → ACME 계정·DNS 공급자·인증서. 내보내기도 이 차례다(grant 열쇠가 앞 종류의 이름을 쓴다 — 역할·그룹이 grant보다 앞).
-pub(crate) const ORDER: [ManifestKind; 26] = [
+pub(crate) const ORDER: [ManifestKind; 27] = [
     ManifestKind::Folder,
     ManifestKind::StoragePool,
     ManifestKind::Network,
@@ -94,6 +95,7 @@ pub(crate) const ORDER: [ManifestKind; 26] = [
     ManifestKind::AcmeDns,
     ManifestKind::Certificate,
     ManifestKind::NodeHardware,
+    ManifestKind::NodePower,
 ];
 
 /// 적용 차례에서의 자리(다루지 않는 종류는 끝)
@@ -130,6 +132,7 @@ pub(crate) fn adapter(kind: ManifestKind) -> Option<&'static dyn Adapter> {
         ManifestKind::AcmeDns => &acme_dns::DnsAdapter,
         ManifestKind::Certificate => &certificate::CertificateAdapter,
         ManifestKind::NodeHardware => &node_hardware::NodeHardwareAdapter,
+        ManifestKind::NodePower => &node_power::NodePowerAdapter,
     })
 }
 

@@ -91,6 +91,10 @@ pub struct AppState {
     pub runtimes: Option<Arc<dyn RuntimeProbe>>,
     /// 노드 전원 끄기 펜싱의 실행기(`fence-test`, 리더의 끄기). 기본은 PATH의 `ipmitool`을 쓰는 [`Fencer`]다.
     pub fence: Arc<dyn PowerFence>,
+    /// 수동 대기·깨우기(계획 93-5)의 차례를 미는 간격(기본 2초 — 시험이 줄인다). 93-6 전원 관리자가 생기면 그 틱이 잇는다.
+    pub power_tick: Duration,
+    /// 이 API 노드가 차례를 밀고 있는 노드(같은 노드에 둘을 띄우지 않게)
+    pub(crate) power_driving: std::sync::Mutex<std::collections::BTreeSet<Uuid>>,
     /// 균형 조정기의 마지막 결과(리더일 때). 노드 사이 RPC(`ReadPlacement`)의 답과 같은 것을 쓴다.
     pub placement: Arc<PlacementBoard>,
     /// 리더에 점수용 부하를 묻지 못했을 때 다시 묻지 않는 끝(`score::scorer`)
@@ -193,6 +197,8 @@ impl AppState {
             ha: None,
             runtimes: None,
             fence: Arc::new(Fencer::default()),
+            power_tick: Duration::from_secs(2),
+            power_driving: Default::default(),
             placement: Arc::default(),
             placement_backoff: Default::default(),
             placement_apply: Default::default(),

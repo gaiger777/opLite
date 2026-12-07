@@ -29,6 +29,7 @@ mod metrics;
 mod migration;
 mod numa;
 mod output;
+mod power;
 mod routing;
 mod sdn;
 mod simulate;

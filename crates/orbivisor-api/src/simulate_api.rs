@@ -869,6 +869,85 @@ fn drain(
     Ok(out)
 }
 
+/// DPM 끄기 시뮬레이션(계획 93 §10 규칙 8·11 — `dpm::plan`의 `simulate_off`): 노드를 비우기 Task처럼 비우고(부하 없이 할당
+/// 메모리로 — 결정적) 끈 끝 상태의 N+1·`ha_reserve`·남은 켜진 노드의 메모리 사용률. 대상 고르기는 보통 입장(오버커밋 한도)을
+/// 지키므로 옮기지 못한 VM이 없으면 입장도 지난 것이다.
+pub(crate) fn simulate_off(
+    mut inv: Inventory,
+    settings: &SettingsSpec,
+    node: Uuid,
+) -> orbivisor_types::dpm::OffSim {
+    use orbivisor_types::dpm::OffSim;
+    inv.nodes.sort_by_key(|n| n.id);
+    inv.vms.sort_by_key(|v| v.id);
+    inv.volumes.sort_by_key(|v| v.id);
+    inv.pools.sort_by_key(|p| p.id);
+    let scoring = Scoring {
+        loads: Loads::default(),
+        policy: settings.placement().policy,
+    };
+    let Some(name) = inv
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .map(|n| n.name.clone())
+    else {
+        return OffSim {
+            blocked: vec![format!("node {node} is not known")],
+            moves: 0,
+            projected_u: Vec::new(),
+            readiness: orbivisor_types::simulate::ReadinessLevel::Insufficient,
+            reserve_ok: false,
+            admission_ok: false,
+        };
+    };
+    let mut warnings = BTreeSet::new();
+    let drained = drain(&mut inv, &SimDrain { node: name }, &scoring, &mut warnings);
+    let (moves, blocked) = match drained {
+        Ok(d) => (
+            u32::try_from(d.moved.len()).unwrap_or(u32::MAX),
+            d.blocked.into_iter().map(|b| b.vm_name).collect(),
+        ),
+        Err(e) => (0, vec![e.message]),
+    };
+    // 끈 노드: 오프라인
+    for n in inv.nodes.iter_mut().filter(|n| n.id == node) {
+        n.status.online = false;
+    }
+    let scorer = scoring.scorer();
+    let cases: Vec<(&Node, FailureOutcome)> = inv
+        .nodes
+        .iter()
+        .filter(|n| n.status.ha.is_some())
+        .map(|n| (n, failure_outcome(&inv, &[n.id], eligible, &scorer)))
+        .collect();
+    let reserve = settings.ha_reserve.map(|r| reserve_check(&inv, r));
+    let level = readiness(&inv, &cases, reserve.clone()).level;
+    let projected_u = inv
+        .nodes
+        .iter()
+        .filter(|n| n.status.online && !n.spec.witness && !n.spec.maintenance && n.id != node)
+        .map(|n| {
+            let used: u64 = inv
+                .vms
+                .iter()
+                .filter(|v| v.spec.node == Some(n.id) && v.spec.power == PowerState::Running)
+                .map(|v| u64::from(v.spec.memory_mib))
+                .sum();
+            let u = used as f64 * 100.0 / n.status.memory_mib.max(1) as f64;
+            (n.id, u as f32)
+        })
+        .collect();
+    OffSim {
+        admission_ok: true,
+        blocked,
+        moves,
+        projected_u,
+        readiness: level,
+        reserve_ok: reserve.is_none_or(|r| r.ok),
+    }
+}
+
 /// 노드(이름들 또는 레이블의 노드 모두)가 죽는다: HA 복구와 같은 조각으로 옮김·못 놓음·노드 뒤 상태를 구하고, 사본에서
 /// 죽은 노드를 오프라인으로, 옮긴 VM을 새 노드로 둔다(뒤 단계가 그 클러스터를 본다).
 fn fail(

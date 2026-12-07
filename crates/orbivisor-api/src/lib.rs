@@ -71,6 +71,8 @@ mod migration_disks;
 mod network_migrations;
 mod node_fence;
 mod node_hardware;
+// 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
+pub mod node_power;
 mod numa;
 pub mod oidc;
 mod oidc_login;
@@ -315,6 +317,15 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_hardware::delete_hardware_settings
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
+        // 노드 전원 관리(계획 93-5)
+        .routes(routes!(
+            node_power::get_power_settings,
+            node_power::put_power_settings,
+            node_power::delete_power_settings
+        ))
+        .routes(routes!(node_power::standby_node))
+        .routes(routes!(node_power::wake_node))
+        .routes(routes!(node_power::power_test_node))
         // AI 운영 도우미(계획 84)
         .routes(routes!(
             ai::api::get_ai_settings,

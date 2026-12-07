@@ -20,6 +20,8 @@ pub mod replication;
 pub mod storage;
 pub mod tpm;
 pub mod vip;
+// DPM 대기·깨우기의 노드 몫(계획 93-5): WoL 보내기, WoL 켜기·OS 정상 종료
+pub mod wake;
 
 pub use backup_serve::{
     BACKUP_SERVE_COMMAND, ServeHelper, backup_serve_alive, backup_serve_unit, start_backup_serve,
@@ -70,3 +72,6 @@ pub use tpm::{
     tpm_state_path, vm_tpm_dir, write_firmware_epoch,
 };
 pub use vip::{IpVip, VipAddress, VipNet, VipRecord, release_recorded};
+pub use wake::{
+    CommandHostPower, HostPower, MemoryHostPower, MemoryWakeSender, UdpWakeSender, WakeSender,
+};

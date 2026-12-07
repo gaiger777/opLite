@@ -247,6 +247,14 @@ pub async fn put_node_fence(
     let spec = spec_of(req, old.as_ref().map(|f| &f.spec))?;
     // 옛 노드는 이 종류의 로그 항목을 풀지 못한다.
     require_feature(&state.cluster, FAST_HA)?;
+    // 명령 방법의 켜기(`on`, 계획 93 DPM): `deny_unknown_fields`라 옛 노드는 그 방법을 풀지 못한다.
+    if spec
+        .methods
+        .iter()
+        .any(|m| matches!(m, FenceMethod::Command(CommandFence { on: Some(_), .. })))
+    {
+        require_feature(&state.cluster, orbivisor_types::node::DPM)?;
+    }
     match old {
         Some(old) => {
             if spec != old.spec {

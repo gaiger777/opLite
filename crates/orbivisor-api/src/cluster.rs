@@ -869,6 +869,7 @@ pub async fn delete_node(
     // 노드의 전원 끄기 펜싱 설정(BMC 비밀번호)도 남기지 않는다.
     crate::node_fence::delete_with_node(&state, &node).await?;
     crate::node_hardware::delete_with_node(&state, &node).await?;
+    crate::node_power::delete_with_node(&state, &node).await?;
     drop_replication_target(&state, node.id).await?;
     crate::settings::forget_overcommit_node(&state.cluster, node.id).await?;
     crate::sdn::forget_auto_node(&state.cluster, node.id).await;
