@@ -66,6 +66,7 @@
 - [쿠버네티스 연동 설계 — CSI 드라이버·클라우드 컨트롤러 매니저·Cluster API 공급자, 디스크 붙이기·볼륨 스냅샷·토큰 울타리 (계획 88)](superpowers/specs/2026-12-05-kubernetes-design.md)
 - [흐름 관측 → 보안 그룹 제안 설계 — 새 연결 기록(nftables·OVN ACL)·노드 로컬 흐름·원격 그룹·기록만 모드·제안·돌려 보기·승인 적용 (계획 89)](superpowers/specs/2026-12-06-flow-sg-design.md)
 - [SAN 개선 설계 — iSCSI CHAP·여러 포털·LV 위 qcow2·공유 LVM 스냅샷·클러스터 사이 같은 저장소(공유 LVM)·TRIM (계획 91)](superpowers/specs/2026-12-07-san-design.md)
+- [에너지 설계 — 노드 전력(BMC·IPMI·hwmon·RAPL·모델)·kWh·VM 몫·탄소·DPM(한가할 때 비워 끄고 WoL·BMC로 깨우기)·계량 걸기 (계획 93)](superpowers/specs/2026-12-07-energy-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -156,4 +157,5 @@
 - [계획 88: 쿠버네티스 연동 — CSI·CCM·Cluster API](superpowers/plans/2026-12-05-plan88-kubernetes.md)
 - [계획 89: 흐름 관측 → 보안 그룹 제안](superpowers/plans/2026-12-06-plan89-flow-sg.md)
 - [계획 91: SAN 개선 — CHAP·공유 LVM 스냅샷·클러스터 사이 같은 저장소·씬](superpowers/plans/2026-12-07-plan91-san.md)
+- [계획 93: 에너지 — 전력 지표·kWh·탄소·DPM](superpowers/plans/2026-12-07-plan93-energy.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
