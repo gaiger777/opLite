@@ -260,7 +260,7 @@ struct ConditionArgs {
     /// 리더가 보는 조건: 백업(계획 68) backup_verify_failed, backup_store_unavailable, 의심 백업(계획 78)
     /// backup_suspicious, SDN(계획 67) sdn_quorum_lost,
     /// sdn_central_down, sdn_chassis_down, sdn_gateway_unavailable, sdn_gateway_failover(이벤트), sdn_sync_failed,
-    /// sdn_physnet_not_ready, sdn_lb_member_down, 용량(계획 81) ha_capacity_insufficient(`--level`),
+    /// sdn_physnet_not_ready, sdn_lb_member_down, SDN 자동 관리(계획 92) sdn_auto_failed, 용량(계획 81) ha_capacity_insufficient(`--level`),
     /// capacity_runway(`--days`·`--resource`), 오버커밋(계획 86) overcommit_exceeded(CPU나 메모리)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
@@ -306,6 +306,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "sdn_sync_failed",
     "sdn_physnet_not_ready",
     "sdn_lb_member_down",
+    "sdn_auto_failed",
     "ha_capacity_insufficient",
     "capacity_runway",
     "overcommit_exceeded",

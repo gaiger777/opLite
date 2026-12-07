@@ -233,6 +233,26 @@
       "cause": "SDN setup has not finished or there is no SDN central node (OVN central).",
       "fix": "Check the setup on the SDN page and try again when it is ready."
     },
+    "sdn_unsupported_host": {
+      "title": "Node {{node}} cannot run SDN (OVN).",
+      "cause": "The node is not Linux, runs a distribution Orbivisor does not set up OVN on (Debian/Ubuntu and RHEL-family only), or its OVN is too old.",
+      "fix": "Use a supported Linux node, or leave node {{node}} out of SDN (orbivisorctl sdn auto set --no-chassis {{node}})."
+    },
+    "sdn_foreign_ovn": {
+      "title": "Node {{node}} already has another OVN.",
+      "cause": "An OVN that Orbivisor did not set up (another OVN deployment, OpenStack or another cluster) is on the node; Orbivisor does not adopt it.",
+      "fix": "Remove that OVN from node {{node}} and try again, or leave the node out of SDN."
+    },
+    "sdn_release_mismatch": {
+      "title": "Node {{node}} has a different OVN release.",
+      "cause": "The OVN major.minor release on the node differs from the one the SDN runs (mixed distributions).",
+      "fix": "Make the same OVN release installable on node {{node}} and try again, or leave the node out of SDN."
+    },
+    "sdn_no_ovn_packages": {
+      "title": "No OVN packages for node {{node}}.",
+      "cause": "The enabled repositories have no usable OVN packages and the NFV SIG repository could not be added.",
+      "fix": "Enable a repository with OVN on node {{node}} (for RHEL, the NFV SIG repository) and try again."
+    },
     "ha_node_failed": {
       "title": "Node {{node}} failed, so this task was not done.",
       "cause": "HA restarted the VM on another node; tasks left on the failed node are ended as failed.",
@@ -351,6 +371,10 @@
     "sdn_lb_member_down": {
       "cause": "A load balancer member is not answering.",
       "fix": "Check that VM and its service port."
+    },
+    "sdn_auto_failed": {
+      "cause": "Automatic SDN (OVN) setup on a node failed twice or stopped on an error it cannot get past.",
+      "fix": "Read the reason on the SDN page, fix it, then retry with orbivisorctl sdn chassis install NODE (or leave the node out)."
     },
     "dr_source_returned": {
       "cause": "The original (failed) site is back.",

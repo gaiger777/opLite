@@ -1190,7 +1190,13 @@ async fn a_live_central_kicks_a_dead_one_out() {
 
 /// 잠금을 켠 `Sdn` 리소스
 async fn create_locked(s: &Sdn, status: SdnStatus) -> Uuid {
-    let mut sdn: orbivisor_types::sdn::Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+    let mut sdn: orbivisor_types::sdn::Sdn = Resource::new(
+        SDN_NAME,
+        SdnSpec {
+            lockdown: true,
+            auto: None,
+        },
+    );
     sdn.status = status;
     s.env.cluster.create(&sdn).await.unwrap();
     sdn.id
@@ -1421,7 +1427,15 @@ async fn the_lockdown_task_waits_for_the_agents() {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let sdn = cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().unwrap();
         cluster
-            .update_spec(sdn.id, None, sdn.labels, &SdnSpec { lockdown: false })
+            .update_spec(
+                sdn.id,
+                None,
+                sdn.labels,
+                &SdnSpec {
+                    lockdown: false,
+                    auto: None,
+                },
+            )
             .await
             .unwrap();
     });

@@ -95,3 +95,29 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
 
 ## 실행 후 기록
 (단계마다 커밋·한 것·설계와 달라진 점·시험 숫자를 여기에 덧붙인다.)
+
+### 92-1 (2026-12-07) — 타입·순수 판단
+- **한 것**: `orbivisor-types/src/sdn/auto.rs`(새, 시험 `sdn/auto/tests.rs`) — `SdnAuto`(1·3·5·300~86400초·목록 64개 검사, `deny_unknown_fields`),
+  `SdnAutoState`·`AutoNodeState`·`AutoRole`, 보기 `SdnAutoView`·`SdnAutoNodeView`(`SdnView.auto`), `AutoPreview`·`AutoSkipped`, 순수 `plan`·`preview`·
+  `backoff`·`is_permanent`·`central_candidates`·`target_centrals`·`record_outcome`(Task 끝 기록 — 관리자와 Task 끝이 함께 불러도 한 번만)·`node_shape`.
+  `SdnSpec.auto`·`SdnStatus.auto`(없으면 빠짐). `TaskFailure` 코드 넷(영구, 값 `node`) + 웹 사전 ko·en. 경보 조건 `sdn_auto_failed`(`is_sdn` 안 —
+  엔진·트리가 SDN 평가 길을 그대로 탐, 준비 전에도 평가, `is_sdn_auto`로 규칙 만들기는 `sdn-builtin` 요구) + 런북 문구, 기본 안전 규칙
+  `default-sdn-auto-failed`(warning 0초, 엔진은 모든 노드가 `sdn-builtin`일 때만 깖). 기능 `sdn-builtin`(끝). 드라이버 `OvnError::{ReleaseMismatch,NoPackages}`·
+  `failure_code()`(dnf 판 고르기: SDN 판이 없고 다른 판만 있으면 판 다름, 아무것도 없으면·NFV 저장소 실패·OVS 없음은 꾸러미 없음). CLI 조건 목록,
+  웹 `rules/tree.ts` 대상 한 줄, `schema.d.ts`. `data-format.txt` 같은 번호 1.
+- **첫 일(§2 다시 확인)**: Proxmox 위키 — 8.1부터 SDN 꾸러미 기본 설치, 설정은 `/etc/pve/sdn`(클러스터 파일 시스템)로 퍼지고 노드가 적용(데이터 평면
+  브리지·VLAN·QinQ·VXLAN·EVPN/FRR). Broadcom NSX 4.2 설치 안내 — Manager 셋 권장. 표 그대로(고칠 것 없음). NSX 전송 노드 프로필 쪽 문서는 주소가 바뀌어
+  읽지 못했다(기억 그대로 둠).
+- **설계와 다른 점**: ① `AutoNodeState.blocked_on`(멈출 때 노드 모양 해시)을 더함 — "판·기능·`status.sdn`·underlay가 바뀌면 풂"을 순수하게 보려면
+  멈출 때의 모양이 있어야 한다. ② 표지 `status.alerts.sdn_auto_defaults_installed`를 두지 않음 — 계획 82의 깐 이름 목록(`status.alerts.defaults`)이
+  "뒤 판이 더한 기본 규칙만 한 번 더"를 이미 하고, `sdn-builtin` 노드는 모두 `rule-builder`를 알므로 표지가 하는 일이 없다(`AlertsStatus`는
+  `deny_unknown_fields`라 칸을 늘리면 데이터 형식만 바뀜). ③ 첫 세우기 노드가 꺼지면 `replace_after_secs`가 지난 뒤에만 다른 노드로 옮김(재부팅 중
+  옮기지 않게). ④ 꺼진 중앙 바꾸기는 중앙이 이미 다섯(상한)이면 먼저 빼고 다음에 더함(더하기가 409 `sdn_limit`). ⑤ 빼기 판단은 온라인 중앙 수로 셈
+  (막 붙은 중앙은 아직 팔로워가 아닐 수 있음). ⑥ `SdnSpec`에 칸이 늘어 기존 시험의 구조체 리터럴 여덟 곳에 `auto: None`만 더함(시험 뜻 바뀜 0),
+  드라이버 시험 둘은 바뀐 오류 종류(`ReleaseMismatch`·`NoPackages`)로 고침(문구 그대로), `tests/alerts.rs`의 기본 규칙 수·이름 목록 기대값에
+  `default-sdn-auto-failed` 하나를 더함(시험 노드가 모두 `sdn-builtin`을 앎). ⑦ 웹 사전(ko·en `taskErrors` 넷·`alertRunbook.sdn_auto_failed`)과
+  `rules/tree.ts` 대상 한 줄은 92-4가 아니라 여기서 — 새 코드·조건이 생기면 웹 시험(failures.test.ts)과 `tsc`가 바로 요구한다(화면은 바꾸지 않음).
+- **시험**: fmt·clippy(`--workspace --all-targets -D warnings`) 통과. orbivisor-types 1044(새 `sdn::auto` 18, `alert::sdn` `auto_failed_per_node`),
+  orbivisor-driver lib 574(새 2), orbivisor-cluster 244, orbivisor-api lib 854(3 무시), 통합 alerts 46·sdn 17·sdn_tasks 18·sdn_services 7·
+  sdn_routing 9·openapi 1·permissions 21·tasks 8·declarative_kinds_b 3, orbivisord `--bin` 428(1 무시, data_format 포함), orbivisorctl 426. 웹
+  `tsc --noEmit` 통과, vitest(tasks/failures·rules·alerts·sdn) 17 파일 148 통과.

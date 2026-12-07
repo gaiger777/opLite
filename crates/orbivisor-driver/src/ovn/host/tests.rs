@@ -410,7 +410,7 @@ async fn rhel_packages_fresh_node() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, OvnError::Unsupported(m) if m.contains("runs OVN 24.03")),
+        matches!(&err, OvnError::ReleaseMismatch(m) if m.contains("runs OVN 24.03")),
         "{err}"
     );
     assert!(env.calls_of("dnf -y").is_empty());
@@ -454,7 +454,7 @@ async fn rhel_packages_enable_the_nfv_repository() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, OvnError::Unsupported(m)
+        matches!(&err, OvnError::NoPackages(m)
             if m.contains("CentOS NFV SIG repository") && m.contains("Unable to find a match")),
         "{err}"
     );
@@ -2070,4 +2070,40 @@ async fn acl_log_is_switched_on_and_the_log_file_reopened() {
             "ovn-appctl -t ovn-controller vlog/reopen",
         ]
     );
+}
+
+/// 계획 92: 오류 종류 → Task 실패 코드(영구 오류만 — 나머지는 일시라 자동 관리가 물러서며 다시 한다)
+#[test]
+fn error_kinds_map_to_failure_codes() {
+    use orbivisor_types::task_failure::code;
+    let s = || "x".to_string();
+    let table = [
+        (OvnError::Unsupported(s()), Some(code::SDN_UNSUPPORTED_HOST)),
+        (OvnError::Foreign(s()), Some(code::SDN_FOREIGN_OVN)),
+        (
+            OvnError::ReleaseMismatch(s()),
+            Some(code::SDN_RELEASE_MISMATCH),
+        ),
+        (OvnError::NoPackages(s()), Some(code::SDN_NO_OVN_PACKAGES)),
+        (OvnError::Command(s()), None),
+        (OvnError::Timeout("apt-get"), None),
+        (OvnError::Io(std::io::Error::other("disk")), None),
+    ];
+    for (e, want) in table {
+        assert_eq!(e.failure_code(), want, "{e:?}");
+    }
+}
+
+/// 계획 92: 저장소에 OVN이 하나도 없으면(NFV 저장소를 더한 뒤에도) 꾸러미 없음이다(SDN 판을 알 때도).
+#[tokio::test]
+async fn rhel_without_any_ovn_is_no_packages() {
+    let env = Env::rhel();
+    env.fake()
+        .reply(REPOQUERY, CmdOutput::ok("openvswitch3.5\n"));
+    let err = env
+        .host
+        .ensure_packages(&strings(HOST_PACKAGES), Some("24.03.8"))
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, OvnError::NoPackages(_)), "{err:?}");
 }

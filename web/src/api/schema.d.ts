@@ -7903,6 +7903,9 @@ export interface components {
             kind: "sdn_lb_member_down";
         } | {
             /** @enum {string} */
+            kind: "sdn_auto_failed";
+        } | {
+            /** @enum {string} */
             kind: "backup_verify_failed";
         } | {
             /** @enum {string} */
@@ -8479,6 +8482,37 @@ export interface components {
             residentKey: string;
             userVerification: string;
         };
+        /** @description 노드 하나의 자동 일 기록(`SdnAutoState.nodes`) */
+        AutoNodeState: {
+            /**
+             * Format: int32
+             * @description 이어 실패한 수
+             */
+            attempts?: number;
+            /** @description 영구 오류로 멈췄다 — 노드 모양(판·기능·underlay·chassis)이 바뀌거나 손으로 다시 할 때까지 */
+            blocked?: boolean;
+            /** @description 멈출 때의 노드 모양([`node_shape`]). 다르면 멈춤을 푼다. */
+            blocked_on?: string;
+            /** @description 마지막 실패의 `TaskFailure` 코드 */
+            last_code?: string;
+            last_error?: string;
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초) 전에는 다시 하지 않는다.
+             */
+            next_at?: number;
+            role: components["schemas"]["AutoRole"];
+            /**
+             * Format: uuid
+             * @description 관리자가 만든 끝나지 않은(마지막) Task
+             */
+            task?: string;
+        };
+        /**
+         * @description 자동 관리자가 노드에서 하는 일
+         * @enum {string}
+         */
+        AutoRole: "init" | "chassis" | "central";
         /** @description 백업에 담은 디스크 하나. VM 스펙의 디스크 순서를 따른다. */
         BackupDisk: {
             /** @description 백업 디렉터리 안의 파일 이름(`disk{i}.qcow2`) */
@@ -23711,6 +23745,43 @@ export interface components {
         };
         /** @enum {string} */
         ScheduleEvery: "hourly" | "daily" | "weekly";
+        /** @description 자동 관리의 뜻(`SdnSpec.auto`, 계획 92 §4.1) */
+        SdnAuto: {
+            /**
+             * Format: int32
+             * @description 중앙 목표 수: 1·3·5(기본 3). 홀수로만 늘리고 저절로 줄이지 않는다.
+             * @default 3
+             */
+            centrals: number;
+            /** @description 자동으로 중앙에 넣지 않을 노드(손으로 중앙에서 뺀 노드가 저절로 들어간다) */
+            no_central?: string[];
+            /** @description 자동으로 chassis를 깔지 않을 노드(손으로 `sdn chassis install`은 된다) */
+            no_chassis?: string[];
+            /**
+             * Format: int32
+             * @description 꺼진 중앙을 바꾸기까지 기다리는 초(기본 1800, 300~86400). 유지보수 노드는 바꾸지 않는다.
+             * @default 1800
+             */
+            replace_after_secs: number;
+        };
+        /** @description 노드 하나의 자동 일 기록과 이름 */
+        SdnAutoNodeView: {
+            /** @description 노드 이름(노드가 없어졌으면 id) */
+            name: string;
+            /** Format: uuid */
+            node: string;
+            state: components["schemas"]["AutoNodeState"];
+        };
+        /** @description `GET /sdn`의 자동 관리(`SdnView.auto`): 뜻과 기록, 노드 이름 */
+        SdnAutoView: {
+            created_with_cluster?: boolean;
+            last_action?: string;
+            /** @description 노드마다의 자동 일 기록(이름 순) */
+            nodes: components["schemas"]["SdnAutoNodeView"][];
+            sdn_rules_installed?: boolean;
+            spec: components["schemas"]["SdnAuto"];
+            waiting?: string;
+        };
         /** @description 중앙 하나와 그 노드가 알린 Raft 역할 */
         SdnCentralView: {
             /** Format: ip */
@@ -23822,6 +23893,8 @@ export interface components {
         };
         /** @description `GET /sdn` */
         SdnView: {
+            /** @description 자동 관리(계획 92). 손으로 관리하면 없다. */
+            auto?: components["schemas"]["SdnAutoView"];
             centrals: components["schemas"]["SdnCentralView"][];
             /** @description 위트니스가 아닌 노드마다(이름 순)의 chassis 상태 */
             chassis: components["schemas"]["SdnChassisView"][];

@@ -159,6 +159,14 @@ codes! {
     CEPH_NO_QUORUM = "ceph_no_quorum", true, ["node"];
     /// SDN(OVN)이 아직 준비되지 않았다
     SDN_NOT_READY = "sdn_not_ready", true, [];
+    /// 이 노드에서는 OVN을 세울 수 없다(Linux가 아님, 지원하지 않는 배포판, 너무 낮은 OVN — 계획 92)
+    SDN_UNSUPPORTED_HOST = "sdn_unsupported_host", false, ["node"];
+    /// 이 노드에 Orbivisor가 만들지 않은 OVN(다른 OVN·OpenStack·다른 클러스터)이 있다(계획 92)
+    SDN_FOREIGN_OVN = "sdn_foreign_ovn", false, ["node"];
+    /// 이 노드의 OVN 판(주·부)이 SDN의 판과 다르다(계획 92)
+    SDN_RELEASE_MISMATCH = "sdn_release_mismatch", false, ["node"];
+    /// 켜진 저장소에 OVN 꾸러미가 없고 NFV 저장소도 켤 수 없다(계획 92)
+    SDN_NO_OVN_PACKAGES = "sdn_no_ovn_packages", false, ["node"];
     // HA
     /// 노드가 멈춰 HA가 VM을 다른 노드에서 다시 켰다
     HA_NODE_FAILED = "ha_node_failed", false, ["node"];

@@ -233,6 +233,26 @@
       "cause": "SDN 설치가 끝나지 않았거나 SDN 중앙 노드(OVN central)가 없습니다.",
       "fix": "SDN 화면에서 설치 상태를 확인하고, 준비되면 다시 합니다."
     },
+    "sdn_unsupported_host": {
+      "title": "노드 {{node}}에서는 SDN(OVN)을 돌릴 수 없습니다.",
+      "cause": "Linux가 아니거나, Orbivisor가 OVN을 세우지 않는 배포판이거나(Debian·Ubuntu·RHEL 계열만), OVN 판이 너무 낮습니다.",
+      "fix": "지원하는 Linux 노드를 쓰거나 노드 {{node}}를 SDN에서 뺍니다(orbivisorctl sdn auto set --no-chassis {{node}})."
+    },
+    "sdn_foreign_ovn": {
+      "title": "노드 {{node}}에 이미 다른 OVN이 있습니다.",
+      "cause": "Orbivisor가 세우지 않은 OVN(다른 OVN 배포·OpenStack·다른 클러스터)이 노드에 있습니다. Orbivisor는 그것을 넘겨받지 않습니다.",
+      "fix": "노드 {{node}}에서 그 OVN을 치우고 다시 하거나 노드를 SDN에서 뺍니다."
+    },
+    "sdn_release_mismatch": {
+      "title": "노드 {{node}}의 OVN 판이 다릅니다.",
+      "cause": "노드의 OVN 주·부 판이 SDN이 쓰는 판과 다릅니다(섞인 배포판).",
+      "fix": "노드 {{node}}에 같은 OVN 판을 깔 수 있게 한 뒤 다시 하거나 노드를 SDN에서 뺍니다."
+    },
+    "sdn_no_ovn_packages": {
+      "title": "노드 {{node}}에 깔 OVN 꾸러미가 없습니다.",
+      "cause": "켜진 저장소에 쓸 수 있는 OVN 꾸러미가 없고 NFV SIG 저장소도 더하지 못했습니다.",
+      "fix": "노드 {{node}}에 OVN이 있는 저장소(RHEL은 NFV SIG 저장소)를 켜고 다시 합니다."
+    },
     "ha_node_failed": {
       "title": "노드 {{node}}이(가) 멈춰 이 작업은 하지 못했습니다.",
       "cause": "자동 복구(HA)가 VM을 다른 노드에서 다시 켰습니다. 멈춘 노드에 남은 작업은 실패로 끝냅니다.",
@@ -351,6 +371,10 @@
     "sdn_lb_member_down": {
       "cause": "부하 분산의 대상 서버가 응답하지 않습니다.",
       "fix": "그 VM과 서비스 포트를 확인합니다."
+    },
+    "sdn_auto_failed": {
+      "cause": "노드의 SDN(OVN) 자동 설정이 두 번 실패했거나 넘어갈 수 없는 오류로 멈췄습니다.",
+      "fix": "SDN 화면에서 까닭을 읽고 고친 뒤 orbivisorctl sdn chassis install NODE로 다시 하거나 노드를 뺍니다."
     },
     "dr_source_returned": {
       "cause": "장애가 났던 원래 사이트가 돌아왔습니다.",

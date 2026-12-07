@@ -461,7 +461,13 @@ async fn create_exclusive(
             // 칸을 풀지 못하므로 끈 채로 둔다(관리자가 업그레이드 뒤 `sdn lockdown on`).
             let lockdown = matches!(op, TaskOp::SdnInit { .. })
                 && crate::cluster::missing_feature(&state.cluster, SDN_SERVICES)?.is_empty();
-            let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown });
+            let mut sdn: Sdn = Resource::new(
+                SDN_NAME,
+                SdnSpec {
+                    lockdown,
+                    auto: None,
+                },
+            );
             change(&mut sdn.status);
             sdn.status.pending = Some(pending.clone());
             match state.cluster.create(&sdn).await {

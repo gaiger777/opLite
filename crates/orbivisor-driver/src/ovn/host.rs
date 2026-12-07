@@ -100,11 +100,32 @@ pub enum OvnError {
     Command(String),
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
-    /// 이 노드에서는 할 수 없다(Linux가 아님, OVN 판이 낮음 등).
+    /// 이 노드에서는 할 수 없다(Linux가 아님, 지원하지 않는 배포판, OVN 판이 낮음 등).
     #[error("{0}")]
     Unsupported(String),
+    /// 켜진 저장소에 SDN의 OVN 판(주·부)이 없다(다른 판만 있음 — 계획 92).
+    #[error("{0}")]
+    ReleaseMismatch(String),
+    /// 켜진 저장소에 쓸 OVN·OVS 꾸러미가 없고 NFV 저장소도 더하지 못했다(계획 92).
+    #[error("{0}")]
+    NoPackages(String),
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl OvnError {
+    /// 다시 해도 같은 결과인 실패의 Task 실패 코드(계획 92 — SDN 자동 관리가 멈춘다). 나머지(명령 실패·시간 초과·입출력 —
+    /// 망·미러·dpkg 잠금)는 None이다.
+    pub fn failure_code(&self) -> Option<&'static str> {
+        use orbivisor_types::task_failure::code;
+        match self {
+            Self::Unsupported(_) => Some(code::SDN_UNSUPPORTED_HOST),
+            Self::Foreign(_) => Some(code::SDN_FOREIGN_OVN),
+            Self::ReleaseMismatch(_) => Some(code::SDN_RELEASE_MISMATCH),
+            Self::NoPackages(_) => Some(code::SDN_NO_OVN_PACKAGES),
+            Self::Command(_) | Self::Timeout(_) | Self::Io(_) => None,
+        }
+    }
 }
 
 impl From<DriverError> for OvnError {
@@ -536,9 +557,16 @@ impl OvnHost {
                 Some(v) => Some(*v),
                 None => {
                     let names = self.rpm_available().await?;
-                    let picked =
-                        pick_ovn(&ovn_streams(&names, roles), release.and_then(major_minor))
-                            .map_err(OvnError::Unsupported)?;
+                    let found = ovn_streams(&names, roles);
+                    let want = release.and_then(major_minor);
+                    // 쓸 만한 다른 판은 있는데 SDN의 판이 없으면 판 다름, 아무 판도 없으면 꾸러미 없음
+                    let picked = pick_ovn(&found, want).map_err(|e| {
+                        if want.is_some() && found.iter().any(|v| *v >= MIN_OVN) {
+                            OvnError::ReleaseMismatch(e)
+                        } else {
+                            OvnError::NoPackages(e)
+                        }
+                    })?;
                     available = Some(names);
                     Some(picked)
                 }
@@ -554,7 +582,7 @@ impl OvnHost {
                         None => self.rpm_available().await?,
                     };
                     Some(pick_ovs(&ovs_streams(&names)).ok_or_else(|| {
-                        OvnError::Unsupported(format!(
+                        OvnError::NoPackages(format!(
                             "no Open vSwitch {}.{} or newer (openvswitchX.Y) in the enabled repositories",
                             MIN_OVS.0, MIN_OVS.1
                         ))
@@ -616,7 +644,7 @@ impl OvnHost {
         )
         .await
         .map_err(|e| {
-            OvnError::Unsupported(format!(
+            OvnError::NoPackages(format!(
                 "no OVN packages in the enabled repositories, and the CentOS NFV SIG repository \
                  ({RHEL_NFV_RELEASE}) cannot be added: {e}"
             ))

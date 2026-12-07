@@ -535,6 +535,7 @@ pub const FEATURES: &[&str] = &[
     FLEET_VIEW,
     FLEET_MIGRATE,
     AI_CREATE_DRAFT,
+    SDN_BUILTIN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -651,6 +652,12 @@ pub const GUEST_OS: &str = "guest-os";
 /// 도우미 만들기 초안(만들기 개편 CX-12): 제안 종류 `create_draft`(승인·실행 없음 — 웹 작성기가 채워 보인다)와 `AiProposalView.resource`.
 /// 옛 노드는 새 제안 종류를 풀지 못하므로(대화는 노드 사이로 오간다) 모든 노드가 알릴 때만 도우미가 초안을 낸다.
 pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
+
+/// SDN 내장화(계획 92): `SdnSpec.auto`·`SdnStatus.auto`(리더의 SDN 자동 관리), 소켓 `/v1/init`의 `sdn`, `PUT/DELETE /sdn/auto`·
+/// `DELETE /sdn`, Task 실패 코드 `sdn_unsupported_host`·`sdn_foreign_ovn`·`sdn_release_mismatch`·`sdn_no_ovn_packages`, 경보
+/// 조건 `sdn_auto_failed`(기본 안전 규칙 `default-sdn-auto-failed`). 옛 노드는 `SdnSpec`의 새 칸을 풀지 못하므로(모르는 칸
+/// 거절) 모든 노드가 알릴 때만 쓰고, 자동 관리자도 그때만 일한다.
+pub const SDN_BUILTIN: &str = "sdn-builtin";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1382,7 +1389,8 @@ mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "sdn-builtin"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1603,7 +1611,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&AI_CREATE_DRAFT));
+        assert_eq!(FEATURES.last(), Some(&SDN_BUILTIN));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

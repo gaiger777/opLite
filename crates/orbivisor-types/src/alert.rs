@@ -338,6 +338,9 @@ pub enum AlertCondition {
     SdnPhysnetNotReady,
     /// 부하 분산기의 건강 검사 멤버가 죽음(계획 67, 리더, 대상 부하 분산기)
     SdnLbMemberDown,
+    /// SDN 자동 관리(계획 92)의 노드 일(chassis 설치·첫 세우기·중앙 더하기)이 두 번 넘게 실패했거나 영구 오류로 멈춤(리더,
+    /// 대상 노드 — `SdnStatus.auto.nodes`). 자동 관리가 없으면 대상이 없다. 기능 `sdn-builtin`
+    SdnAutoFailed,
     /// 백업의 마지막 검증이 실패함(계획 68, 리더, 대상 백업 — 다시 검증해 통과하거나 백업을 지우면 풀림)
     BackupVerifyFailed,
     /// 백업 저장소에 닿지 않음(계획 68, 리더가 노드 보고 `backup_stores`로 평가, 대상 저장소)
@@ -733,6 +736,7 @@ impl AlertCondition {
             Self::SdnSyncFailed => "sdn_sync_failed",
             Self::SdnPhysnetNotReady => "sdn_physnet_not_ready",
             Self::SdnLbMemberDown => "sdn_lb_member_down",
+            Self::SdnAutoFailed => "sdn_auto_failed",
             Self::BackupVerifyFailed => "backup_verify_failed",
             Self::BackupStoreUnavailable => "backup_store_unavailable",
             Self::BackupSuspicious => "backup_suspicious",
@@ -794,7 +798,13 @@ impl AlertCondition {
                 | Self::SdnSyncFailed
                 | Self::SdnPhysnetNotReady
                 | Self::SdnLbMemberDown
+                | Self::SdnAutoFailed
         )
+    }
+
+    /// SDN 자동 관리 조건(계획 92 — 기능 `sdn-builtin`)인지
+    pub fn is_sdn_auto(&self) -> bool {
+        matches!(self, Self::SdnAutoFailed)
     }
 
     /// 백업 저장소 조건(계획 68 — 기능 `backup-store`)인지
@@ -954,6 +964,7 @@ impl AlertCondition {
             | Self::SdnCentralDown
             | Self::SdnChassisDown
             | Self::SdnPhysnetNotReady
+            | Self::SdnAutoFailed
             | Self::NodeLinkDown { .. }
             | Self::BondDegraded
             | Self::NodeJoined
@@ -2486,6 +2497,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 300,
             ),
         ),
+        // 계획 92: SDN 자동 관리 실패(기능 `sdn-builtin` — 모든 노드가 알 때 깐다). 자동 관리가 없으면 대상이 없어 울리지 않는다.
+        // 둘째 실패·멈춤에서 곧바로.
+        (
+            "default-sdn-auto-failed",
+            rule(AlertCondition::SdnAutoFailed, Severity::Warning, 0),
+        ),
         // 계획 82 §7.5: 하드웨어(기능 `hardware-health` — 모든 노드가 알 때 깐다). 원천이 없는 노드에서는 늘 거짓이라 시끄럽지
         // 않다. 온도·팬은 BMC마다 문턱 품질이 달라 기본에서 뺀다(템플릿으로).
         (
@@ -2539,7 +2556,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 20);
+        assert_eq!(rules.len(), 21);
         assert_eq!(
             rules
                 .iter()
@@ -2549,6 +2566,7 @@ mod tests {
         );
         assert!(rules.iter().all(|(n, s)| s.condition.is_hardware()
             || s.condition.is_overcommit()
+            || s.condition.is_sdn_auto()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
@@ -2850,6 +2868,11 @@ mod tests {
                 AlertCondition::SdnLbMemberDown,
                 "sdn_lb_member_down",
                 SubjectKind::LoadBalancer,
+            ),
+            (
+                AlertCondition::SdnAutoFailed,
+                "sdn_auto_failed",
+                SubjectKind::Node,
             ),
         ];
         for (c, kind, subject) in all {

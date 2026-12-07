@@ -1019,7 +1019,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "sdn-builtin"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1104,7 +1105,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "sdn-builtin"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1208,7 +1210,8 @@ pub(crate) mod tests {
                 "guest-os",
                 "fleet-view",
                 "fleet-migrate",
-                "ai-create-draft"
+                "ai-create-draft",
+                "sdn-builtin"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1492,6 +1495,7 @@ pub(crate) mod tests {
                     "fleet-view",
                     "fleet-migrate",
                     "ai-create-draft",
+                    "sdn-builtin",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

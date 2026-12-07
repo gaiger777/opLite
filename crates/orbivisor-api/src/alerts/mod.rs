@@ -113,6 +113,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_flow() {
         require_feature(&state.cluster, orbivisor_types::node::FLOW_OBSERVE)?;
     }
+    // SDN 자동 관리 조건(계획 92)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_sdn_auto() {
+        require_feature(&state.cluster, orbivisor_types::node::SDN_BUILTIN)?;
+    }
     // 오버커밋 조건(계획 86)도 옛 노드가 풀지 못한다.
     if spec.condition.is_overcommit() {
         require_feature(&state.cluster, orbivisor_types::node::OVERCOMMIT)?;

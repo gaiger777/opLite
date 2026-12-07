@@ -1185,13 +1185,15 @@ impl Engine {
     ///
     /// 용량 규칙 둘(계획 81)은 모든 노드가 `capacity-forecast`를, 하드웨어 규칙 넷(계획 82 §7.5)은 `hardware-health`를 알 때만
     /// 깐다(그 전에는 옛 노드가 조건을 풀지 못한다 — 다음에 모두 알면 그때 한 번). 섞인 판(계획 81 노드가 있음)에서는 계획
-    /// 81 리더처럼 두 표지만 쓴다.
+    /// 81 리더처럼 두 표지만 쓴다. SDN 자동 관리 규칙(계획 92 `default-sdn-auto-failed`)은 `sdn-builtin`을 알 때 이름 목록으로 한
+    /// 번 깐다(이미 기본 규칙이 깔린 클러스터에도 — 따로 표지를 두지 않는다).
     async fn install_defaults(&mut self, nodes: &[Node]) {
         use orbivisor_types::alert::{
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, OVERCOMMIT, RULE_BUILDER, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, HARDWARE_HEALTH, OVERCOMMIT, RULE_BUILDER,
+            SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1203,10 +1205,12 @@ impl Engine {
         let capacity = all_have(nodes, CAPACITY_FORECAST);
         let hardware = all_have(nodes, HARDWARE_HEALTH);
         let overcommit = all_have(nodes, OVERCOMMIT);
+        let sdn_builtin = all_have(nodes, SDN_BUILTIN);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
                 && (overcommit || !spec.condition.is_overcommit())
+                && (sdn_builtin || !spec.condition.is_sdn_auto())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1232,7 +1236,7 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
-        let done = listed && capacity && hardware && overcommit;
+        let done = listed && capacity && hardware && overcommit && sdn_builtin;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);

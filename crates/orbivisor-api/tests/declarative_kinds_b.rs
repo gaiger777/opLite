@@ -418,7 +418,13 @@ async fn acme_kinds_keep_secrets_out_and_round_trip() {
 
 /// 세워진 SDN(중앙 하나)과 이 노드의 chassis·게이트웨이(계획 67 시험 꼴)
 async fn sdn_ready(env: &Env, admin: &Client) {
-    let mut sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: false });
+    let mut sdn = Resource::new(
+        SDN_NAME,
+        SdnSpec {
+            lockdown: false,
+            auto: None,
+        },
+    );
     sdn.status = SdnStatus {
         phase: SdnPhase::Ready,
         centrals: vec![SdnCentral {

@@ -175,3 +175,8 @@
 1 a29ded7240fb6fe7066e2d880aaf444e6854d7429e11c17ff437b8bd0aa57bb4
 # CX(create_draft)와 계획 90·Windows on Arm을 합침 → 같은 번호
 1 358e4d89584611c2d073b3ab54cdb147e7873300c40d70a1d606c19d6d4cfb0a
+# 계획 92-1: SdnSpec.auto(SdnAuto — 없으면 빠짐)·SdnStatus.auto(SdnAutoState — 없으면 빠짐), 경보 조건 sdn_auto_failed, Task 실패 코드 넷
+# (sdn_unsupported_host·sdn_foreign_ovn·sdn_release_mismatch·sdn_no_ovn_packages)을 더함. 새 칸은 기능 sdn-builtin이 모든 노드에 있을 때만
+# 쓰고(옛 판은 SdnSpec의 모르는 칸을 거절하므로 섞인 판에서 쓰지 않음), 없으면 옛 바이트 그대로 → 같은 번호. auto를 켠 뒤 앞 판으로
+# 되돌리기는 지원하지 않는다(계획 62 folders와 같은 규칙).
+1 eaaa9af5591955d8a37dbd31640e93c35dafe183d147ff2dced0b6647dfcca0f
