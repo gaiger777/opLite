@@ -5,6 +5,10 @@
 //! 물러나고, 세 번 이어 실패하면 닿지 않음이다. Redfish는 롤업을 읽으면 닿는 것이다 — 상세·기록을 읽지 못하면 그 원천
 //! 칸에만 적는다(계획 82 리뷰 1 B3). 설정이 바뀌거나 그만 읽으면(`Drop`·[`BmcWatch::pause`]) 도는 읽기를 취소한다.
 //! 비밀번호는 IPMI면 `IPMI_PASSWORD` 환경 변수, Redfish면 Basic 인증에만 쓴다.
+//!
+//! 계획 93-1: 회차(60초)마다 노드 전체 전력도 읽는다 — Redfish는 [`redfish::Reader::power`](보통 요청 하나), IPMI는
+//! `dcmi power reading`(하지 않는 BMC면 SDR W 센서). Redfish 전력은 남은 요청이 [`POWER_RESERVE`]보다 많을 때만 읽어
+//! 예산에 닿으면 전력이 먼저 미뤄진다(롤업·상세 먼저). 전력 읽기의 실패는 BMC 닿음을 바꾸지 않는다.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,6 +39,8 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// 상세·기록을 읽기 전에 남아 있어야 할 요청 수(롤업 몫을 남긴다)
 const DETAIL_RESERVE: usize = 20;
 const LOGS_RESERVE: usize = 5;
+/// 전력을 읽기 전에 남아 있어야 할 요청 수 — 상세의 몫보다 커서 예산에 닿으면 전력이 먼저 멈춘다(상세를 굶기지 않음).
+const POWER_RESERVE: usize = DETAIL_RESERVE + 10;
 
 /// 한 번 읽은 결과
 #[derive(Debug, Default)]
@@ -49,6 +55,8 @@ pub struct Read {
     pub partial: Option<String>,
     /// 상세나 기록을 읽어 보았다(아니면 `partial`은 지난 것을 둔다 — 롤업만 읽은 회차가 지우지 않게).
     pub tried: bool,
+    /// 노드 전체 전력(읽어 보았을 때만 — 값이 없으면 `Ok(None)`)
+    pub power: Option<Result<Option<f64>, String>>,
 }
 
 /// 읽기 세션(찾은 경로·본 기록·요청 수를 기억한다)
@@ -58,6 +66,8 @@ enum Session {
         ipmi: IpmiFence,
         bin: Option<PathBuf>,
         sel_last: Option<u64>,
+        /// `dcmi power reading`을 하는 BMC인가(None이면 아직 모름 — 하지 않으면 다시 묻지 않고 SDR W 센서로)
+        dcmi: Option<bool>,
     },
 }
 
@@ -66,6 +76,8 @@ enum Session {
 struct Due {
     detail: bool,
     logs: bool,
+    /// 노드 전체 전력(계획 93-1 — 회차마다)
+    power: bool,
 }
 
 /// BMC 하나의 일정과 상태
@@ -92,6 +104,10 @@ pub struct BmcWatch {
     pub read_at: Option<u64>,
     /// 마지막 읽기에서 상세·기록을 읽지 못한 이유(롤업은 읽었다)
     pub partial: Option<String>,
+    /// 마지막 노드 전체 전력과 읽은 때(계획 93-1)
+    power: Option<(f64, Instant)>,
+    /// 전력을 읽지 못한 이유(마지막 시도)
+    power_error: Option<String>,
 }
 
 impl Drop for BmcWatch {
@@ -130,7 +146,19 @@ impl BmcWatch {
             read_once: false,
             read_at: None,
             partial: None,
+            power: None,
+            power_error: None,
         })
+    }
+
+    /// 마지막 노드 전체 전력과 읽은 때(없으면 아직 읽지 못함)
+    pub fn power(&self) -> Option<(f64, Instant)> {
+        self.power
+    }
+
+    /// 전력을 읽지 못한 이유(마지막 시도)
+    pub fn power_error(&self) -> Option<&str> {
+        self.power_error.as_deref()
     }
 
     /// 노드 상태에 쓸 BMC 상태
@@ -166,15 +194,17 @@ impl BmcWatch {
             let due = Due {
                 detail: now >= self.next_detail,
                 logs: now >= self.next_logs,
+                power: true,
             };
             self.next = now + ROLLUP_EVERY;
             let session = self.session.clone();
             let lock = self.lock.clone();
             let last = self.last_rollup;
+            let psus = self.readings.clone();
             self.task = Some(tokio::spawn(async move {
                 let _one = lock.lock().await;
                 let mut s = session.lock().await;
-                round(&mut s, due, last).await
+                round(&mut s, due, last, &psus).await
             }));
             if due.detail {
                 self.next_detail = now + DETAIL_EVERY;
@@ -214,6 +244,17 @@ impl BmcWatch {
                 }
                 if let Some(red) = read.psu_redundancy {
                     self.psu_redundancy = red;
+                }
+                match read.power {
+                    Some(Ok(Some(w))) => {
+                        self.power = Some((w, Instant::now()));
+                        self.power_error = None;
+                    }
+                    Some(Ok(None)) => {
+                        self.power_error = Some("the BMC reports no system power".into());
+                    }
+                    Some(Err(e)) => self.power_error = Some(clip(e, MAX_REASON)),
+                    None => {}
                 }
                 read.events
             }
@@ -269,6 +310,7 @@ fn session(target: &Bmc, path: &[PathBuf]) -> Result<(BmcKind, Session), String>
                 ipmi: i.clone(),
                 bin: command::find("ipmitool", path),
                 sel_last: None,
+                dcmi: None,
             },
         ),
     })
@@ -282,7 +324,12 @@ fn memory_reading(h: Health) -> Reading {
     )
 }
 
-async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, String> {
+async fn round(
+    s: &mut Session,
+    due: Due,
+    last: Option<Health>,
+    psus: &[Reading],
+) -> Result<Read, String> {
     match s {
         Session::Redfish(reader) => {
             let rollup = reader.rollup().await?;
@@ -319,12 +366,18 @@ async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, 
                     }
                 }
             }
+            // 전력은 마지막에, 남은 요청이 넉넉할 때만(예산에 닿으면 전력이 먼저 미뤄진다).
+            if due.power && reader.budget.allows(POWER_RESERVE) {
+                let psus = read.readings.as_deref().unwrap_or(psus);
+                read.power = Some(reader.power(psus).await);
+            }
             Ok(read)
         }
         Session::Ipmi {
             ipmi: target,
             bin,
             sel_last,
+            dcmi,
         } => {
             let Some(bin) = bin.clone() else {
                 return Err("ipmitool not found: install ipmitool".into());
@@ -346,10 +399,26 @@ async fn round(s: &mut Session, due: Due, last: Option<Health>) -> Result<Read, 
                 ));
             }
             let sensors = ipmi::parse_sdr(&out.stdout, SourceKind::Ipmi);
+            // 노드 전체 전력: DCMI(하지 않는 BMC면 다시 묻지 않음) → SDR W 센서
+            let mut watts = None;
+            if due.power && *dcmi != Some(false) {
+                match command::run(&bin, &run(ipmi::dcmi_args()), &env, CALL_TIMEOUT).await {
+                    Ok(out) if out.code == Some(0) => {
+                        watts = ipmi::parse_dcmi(&out.stdout);
+                        *dcmi = Some(watts.is_some() || *dcmi == Some(true));
+                    }
+                    Ok(_) => *dcmi = Some(false),
+                    Err(_) => {}
+                }
+            }
+            let power = due
+                .power
+                .then(|| Ok(watts.or_else(|| ipmi::sdr_watts(&sensors.readings))));
             let mut read = Read {
                 readings: Some(sensors.readings),
                 psu_redundancy: Some(sensors.psu_redundancy),
                 tried: true,
+                power,
                 ..Default::default()
             };
             if due.logs
@@ -402,8 +471,10 @@ pub async fn test(target: &Bmc, path: &[PathBuf], lock: &tokio::sync::Mutex<()>)
             Due {
                 detail: true,
                 logs: false,
+                power: false,
             },
             None,
+            &[],
         )
         .await
         .map(|read| {

@@ -216,9 +216,125 @@ pub fn new_entries(entries: &[SelEntry], last: Option<u64>) -> (Option<u64>, Vec
     (Some(max), fresh)
 }
 
+/// 노드 전체 전력 읽기 인자(계획 93-1 — DCMI, 연결 인자 뒤에 붙인다)
+pub fn dcmi_args() -> Vec<String> {
+    ["dcmi", "power", "reading"].map(String::from).to_vec()
+}
+
+/// `ipmitool dcmi power reading`의 지금 W(`Instantaneous power reading: 220 Watts`). BMC가 DCMI를 하지 않거나(줄 없음·
+/// `Invalid command`) 전력 읽기가 꺼져 있으면(`Power reading state is: deactivated`·0 W) None — SDR W 센서로 내려간다.
+pub fn parse_dcmi(out: &str) -> Option<f64> {
+    let deactivated = out.lines().any(|l| {
+        let l = lower(l);
+        l.contains("power reading state is") && l.contains("deactivated")
+    });
+    if deactivated {
+        return None;
+    }
+    let line = out.lines().find(|l| {
+        lower(l)
+            .trim_start()
+            .starts_with("instantaneous power reading")
+    })?;
+    let (_, rest) = line.split_once(':')?;
+    let watts: f64 = rest.split_whitespace().next()?.parse().ok()?;
+    (watts.is_finite() && watts > 0.0).then_some(watts)
+}
+
+/// SDR의 W 센서로 노드 전체 전력(DCMI가 없을 때): 시스템 전체 센서(`Pwr Consumption`·`Total_Power`·`System Power` …)가
+/// 있으면 그 값(여럿이면 가장 큰 것), 없으면 전원 공급 장치 입력 센서(`PS1 Input Power` …)의 합. 둘 다 없으면 None.
+pub fn sdr_watts(readings: &[Reading]) -> Option<f64> {
+    let watts: Vec<(String, f64)> = readings
+        .iter()
+        .filter(|r| r.unit == Some(Unit::Watts))
+        .filter_map(|r| Some((lower(&r.id).replace('_', " "), r.value?)))
+        .filter(|(_, w)| w.is_finite() && *w > 0.0)
+        .collect();
+    const TOTAL: &[&str] = &[
+        "pwr consumption",
+        "power consumption",
+        "total power",
+        "system power",
+        "sys power",
+    ];
+    let total = watts
+        .iter()
+        .filter(|(n, _)| TOTAL.iter().any(|t| n.contains(t)))
+        .map(|(_, w)| *w)
+        .reduce(f64::max);
+    if total.is_some() {
+        return total;
+    }
+    let inputs: Vec<f64> = watts
+        .iter()
+        .filter(|(n, _)| n.starts_with("ps") && n.contains("input"))
+        .map(|(_, w)| *w)
+        .collect();
+    (!inputs.is_empty()).then(|| inputs.iter().sum())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 93-1 고정물: `ipmitool dcmi power reading`(지원·꺼짐·지원 안 함·0 W)
+    #[test]
+    fn dcmi_power_reading() {
+        let ok = "
+    Instantaneous power reading:                   220 Watts
+    Minimum during sampling period:                 71 Watts
+    Maximum during sampling period:                400 Watts
+    Average power reading over sample period:      215 Watts
+    IPMI timestamp:                           Thu Dec  7 10:00:00 2026
+    Sampling period:                          00000005 Seconds.
+    Power reading state is:                   activated
+";
+        assert_eq!(parse_dcmi(ok), Some(220.0));
+        let off = ok.replace("activated", "deactivated");
+        assert_eq!(parse_dcmi(&off), None);
+        assert_eq!(
+            parse_dcmi("DCMI request failed because: Invalid command (c1)\n"),
+            None
+        );
+        assert_eq!(
+            parse_dcmi("    Instantaneous power reading:     0 Watts\n"),
+            None
+        );
+        assert_eq!(parse_dcmi(""), None);
+        assert_eq!(dcmi_args(), ["dcmi", "power", "reading"]);
+    }
+
+    /// 계획 93-1: SDR W 센서 — 시스템 전체 센서가 있으면 그것, 없으면 PSU 입력의 합
+    #[test]
+    fn sdr_watts_prefers_the_total() {
+        let s = parse_sdr(SDR, SourceKind::Ipmi);
+        assert_eq!(sdr_watts(&s.readings), Some(140.0));
+        let psus = parse_sdr(
+            "\
+PS1 Input Power  | 70h | ok  | 10.1 | 120 Watts
+PS2 Input Power  | 71h | ok  | 10.2 | 110 Watts
+PS2 Output Power | 72h | ok  | 10.2 | 95 Watts
+CPU Power        | 73h | ok  |  3.1 | 60 Watts
+",
+            SourceKind::Ipmi,
+        );
+        assert_eq!(sdr_watts(&psus.readings), Some(230.0));
+        let total = parse_sdr(
+            "Total_Power      | 74h | ok  |  7.1 | 310 Watts\nPS1 Input Power  | 70h | ok  | 10.1 | 120 Watts\n",
+            SourceKind::Ipmi,
+        );
+        assert_eq!(sdr_watts(&total.readings), Some(310.0));
+        assert_eq!(
+            sdr_watts(
+                &parse_sdr(
+                    "CPU1 Temp | 01h | ok | 3.1 | 45 degrees C\n",
+                    SourceKind::Ipmi
+                )
+                .readings
+            ),
+            None
+        );
+    }
 
     const SDR: &str = "\
 CPU1 Temp        | 01h | ok  |  3.1 | 45 degrees C

@@ -36,6 +36,11 @@ pub struct NodeHardwareSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub ignore: Vec<String>,
+    /// 전력 읽기(계획 93-1): 원천 고르기·유휴/최대 W(모델·VM 몫의 유휴 기준)·RAPL 덧셈. 없으면 쓰지 않아 옛 바이트 그대로이고,
+    /// 옛 노드는 이 칸을 거절하므로 모든 노드가 `power-metrics`를 알 때만 받는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power: Option<crate::power::PowerMeterConfig>,
 }
 
 impl Default for NodeHardwareSpec {
@@ -45,6 +50,7 @@ impl Default for NodeHardwareSpec {
             inband_ipmi: true,
             smart: true,
             ignore: Vec::new(),
+            power: None,
         }
     }
 }
@@ -116,6 +122,9 @@ impl NodeHardwareSpec {
                 ));
             }
         }
+        if let Some(power) = &self.power {
+            power.validate()?;
+        }
         Ok(())
     }
 }
@@ -152,6 +161,28 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// 계획 93-1: `power`가 없으면 옛 바이트 그대로, 있으면 오가고 검사된다.
+    #[test]
+    fn power_settings_are_optional() {
+        let old =
+            r#"{"bmc":{"kind":"from_fence"},"inband_ipmi":true,"smart":false,"ignore":["PSU3"]}"#;
+        let s: NodeHardwareSpec = serde_json::from_str(old).unwrap();
+        assert_eq!(s.power, None);
+        assert_eq!(serde_json::to_string(&s).unwrap(), old);
+        let s: NodeHardwareSpec = serde_json::from_value(json!({
+            "power": { "source": "model", "idle_w": 90, "max_w": 400 }
+        }))
+        .unwrap();
+        assert!(s.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["power"],
+            json!({ "source": "model", "idle_w": 90, "max_w": 400 })
+        );
+        let bad: NodeHardwareSpec =
+            serde_json::from_value(json!({ "power": { "idle_w": 500, "max_w": 400 } })).unwrap();
+        assert!(bad.validate().unwrap_err().contains("idle_w"));
     }
 
     #[test]

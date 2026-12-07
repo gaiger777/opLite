@@ -209,6 +209,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub flows: Option<crate::flow::NodeFlows>,
+    /// 전력 요약(계획 93-1 — 원천·값 있는 원천·유휴 W·WoL 포트, W 값은 없음). 노드가 바뀔 때만, 모든 노드가 `power-metrics`를
+    /// 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power: Option<crate::power::NodePowerInfo>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
@@ -539,6 +544,7 @@ pub const FEATURES: &[&str] = &[
     LVM_SHARED_QCOW2,
     LVM_SHARED_IDENTITY,
     SDN_BUILTIN,
+    POWER_METRICS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -675,6 +681,12 @@ pub const AI_CREATE_DRAFT: &str = "ai-create-draft";
 /// 조건 `sdn_auto_failed`(기본 안전 규칙 `default-sdn-auto-failed`). 옛 노드는 `SdnSpec`의 새 칸을 풀지 못하므로(모르는 칸
 /// 거절) 모든 노드가 알릴 때만 쓰고, 자동 관리자도 그때만 일한다.
 pub const SDN_BUILTIN: &str = "sdn-builtin";
+
+/// 노드 전력 지표(계획 93-1): `NodeSample.power_w`·`power_source`·`power_age_s`·`power_estimated`, `VmSample.power_w`,
+/// `NodeStatus.power`, `NodeHardwareSpec.power`, `ReadHardware` 답의 `power`, `GET /nodes/{key}/power`. 옛 노드는
+/// `NodeHardwareSpec`의 모르는 칸을 거절하므로 `power` 설정은 모든 노드가 알릴 때만 받고(409 `cluster_upgrading`), 노드는
+/// 모든 노드가 알릴 때만 `NodeStatus.power`를 쓴다. 표본 칸은 노드 메모리에만 있다(Raft·기록 파일 아님).
+pub const POWER_METRICS: &str = "power-metrics";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1448,7 +1460,8 @@ mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "power-metrics"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1669,7 +1682,7 @@ mod tests {
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
-        assert_eq!(FEATURES.last(), Some(&SDN_BUILTIN));
+        assert!(FEATURES.contains(&SDN_BUILTIN));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

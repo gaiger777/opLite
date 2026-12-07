@@ -356,6 +356,10 @@ impl MetricsSource for FakeMetrics {
                 interfaces: Vec::new(),
                 temp_max_c: None,
                 net_errors: None,
+                power_w: None,
+                power_source: None,
+                power_age_s: None,
+                power_estimated: false,
             })
             .collect();
         MetricsReply {
@@ -2303,6 +2307,7 @@ async fn the_live_hardware_is_read_from_another_node() {
             .value(91.0, Unit::Celsius),
         ],
         events: Vec::new(),
+        power: None,
     };
     let source = Arc::new(FakeHardware(live.clone()));
     let target = Node::start_serving(&ca, &root, move |s| s.with_hardware(source)).await;

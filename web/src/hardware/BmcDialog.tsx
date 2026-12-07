@@ -43,6 +43,8 @@ export interface BmcForm {
   inband_ipmi: boolean;
   smart: boolean;
   ignore: string[];
+  /** 전력 읽기 설정(계획 93-1 — 이 대화상자는 고치지 않고 그대로 다시 보낸다) */
+  power?: Spec["power"];
 }
 
 export function formOf(view: View | null | undefined): BmcForm {
@@ -62,6 +64,7 @@ export function formOf(view: View | null | undefined): BmcForm {
     inband_ipmi: view?.inband_ipmi ?? true,
     smart: view?.smart ?? true,
     ignore: view?.ignore ?? [],
+    ...(view?.power && { power: view.power }),
   };
 }
 
@@ -96,6 +99,7 @@ export function specOf(f: BmcForm): Spec {
     inband_ipmi: f.inband_ipmi,
     smart: f.smart,
     ignore: f.ignore,
+    ...(f.power && { power: f.power }),
   };
 }
 

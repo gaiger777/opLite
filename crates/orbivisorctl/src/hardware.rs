@@ -1,6 +1,7 @@
 //! `node hardware show NODE`(계획 82): 노드 하드웨어의 전체 단계·원천·전원 이중화·메모리 오류·마지막 이벤트와 부품 표
 //! (지금 값이 있으면 값까지, 없으면 노드 상태의 요약만). `set`·`test`·`ignore`(계획 82-6)는 BMC 연결·무시 목록을 다룬다
-//! (`/nodes/{key}/hardware-settings`, admin).
+//! (`/nodes/{key}/hardware-settings`, admin). 계획 93-1: `node power NODE`(`GET /nodes/{key}/power`)와 `set`의 전력 칸
+//! (`--power-source`·`--idle-w`·`--max-w`·`--rapl-overhead-w`).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -142,6 +143,53 @@ pub(crate) struct HardwareSetArgs {
     /// `smartctl`로 디스크 SMART를 읽는다(기본 켬).
     #[arg(long, value_name = "BOOL")]
     pub smart: Option<bool>,
+    /// 전력 원천(계획 93-1): `auto`(차례대로 — 기본)·`bmc`·`ipmi_inband`·`hwmon`·`rapl`·`model`·`none`
+    #[arg(long, value_name = "SOURCE", value_parser = ["auto", "bmc", "ipmi_inband", "hwmon", "rapl", "model", "none"])]
+    pub power_source: Option<String>,
+    /// 유휴 W(모델 원천의 아래 끝·VM 몫의 유휴 기준 — 없으면 배움). 0이면 지운다.
+    #[arg(long, value_name = "WATTS")]
+    pub idle_w: Option<u32>,
+    /// CPU가 모두 바쁠 때의 W(모델 원천의 위 끝). 0이면 지운다.
+    #[arg(long, value_name = "WATTS")]
+    pub max_w: Option<u32>,
+    /// RAPL 값에 더할 W(팬·디스크·NIC·전원 손실). 0이면 지운다.
+    #[arg(long, value_name = "WATTS")]
+    pub rapl_overhead_w: Option<u32>,
+}
+
+impl HardwareSetArgs {
+    /// 전력 칸을 `power`에 옮긴다(0은 지움, `auto`는 칸 없음). 비면 `power`를 뺀다.
+    fn edit_power(&self, body: &mut Value) {
+        let mut power = body["power"].as_object().cloned().unwrap_or_default();
+        if let Some(source) = &self.power_source {
+            if source == "auto" {
+                power.remove("source");
+            } else {
+                power.insert("source".into(), json!(source));
+            }
+        }
+        for (key, value) in [
+            ("idle_w", self.idle_w),
+            ("max_w", self.max_w),
+            ("rapl_overhead_w", self.rapl_overhead_w),
+        ] {
+            match value {
+                Some(0) => {
+                    power.remove(key);
+                }
+                Some(w) => {
+                    power.insert(key.into(), json!(w));
+                }
+                None => {}
+            }
+        }
+        let o = body.as_object_mut().expect("an object body");
+        if power.is_empty() {
+            o.remove("power");
+        } else {
+            o.insert("power".into(), Value::Object(power));
+        }
+    }
 }
 
 fn settings_path(node: &str) -> String {
@@ -172,6 +220,9 @@ async fn put_settings(
     });
     if view["bmc"].is_object() {
         body["bmc"] = bmc_body(&view["bmc"]);
+    }
+    if view["power"].is_object() {
+        body["power"] = view["power"].clone();
     }
     edit(&mut body)?;
     let mut r = client
@@ -263,6 +314,7 @@ pub(crate) async fn node_hardware_set(
         if let Some(v) = a.smart {
             body["smart"] = json!(v);
         }
+        a.edit_power(body);
         Ok(())
     })
     .await?;
@@ -280,6 +332,92 @@ pub(crate) async fn node_hardware_set(
             out,
             "note: the power fencing account can power the node off; a read-only BMC account is safer for monitoring"
         )?;
+    }
+    Ok(())
+}
+
+/// W 값(`238 W`), 없으면 `-`
+fn watts_text(v: &Value) -> String {
+    v.as_f64().map_or("-".into(), |w| format!("{w:.0} W"))
+}
+
+/// `node power NODE`(계획 93-1): 지금 W·원천·나이, 유휴, 원천마다 값, WoL 포트
+pub(crate) async fn node_power_show(
+    client: &Client,
+    node: &str,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let info = client.get(&format!("/nodes/{}/power", seg(node))).await?;
+    if json_out {
+        return Ok(print_json(out, &info)?);
+    }
+    print_power(&info, out)
+}
+
+fn print_power(info: &Value, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
+    let name = cell(&info["node"]);
+    let live = &info["live"];
+    let summary = &info["summary"];
+    match live["source"].as_str() {
+        Some(source) => {
+            let estimated = if live["estimated"].as_bool() == Some(true) {
+                ", estimated"
+            } else {
+                ""
+            };
+            writeln!(
+                out,
+                "node {name}: {} ({source}{estimated}, {} s old)",
+                watts_text(&live["watts"]),
+                live["age_s"].as_u64().unwrap_or(0)
+            )?;
+        }
+        None => match info["live_missing"].as_str() {
+            Some(why) => writeln!(
+                out,
+                "node {name}: live power {why} (source {})",
+                summary["source"].as_str().unwrap_or("unknown")
+            )?,
+            None => writeln!(out, "node {name}: no power source")?,
+        },
+    }
+    let idle = if live.is_object() { live } else { summary };
+    if let Some(w) = idle["idle_w"].as_u64() {
+        let how = if idle["idle_learned"].as_bool() == Some(true) {
+            "learned"
+        } else {
+            "set"
+        };
+        writeln!(out, "idle: {w} W ({how})")?;
+    }
+    let sources: Vec<String> = live["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| match s["error"].as_str() {
+            Some(e) if s["watts"].is_null() => format!("{} - ({e})", cell(&s["source"])),
+            _ => format!("{} {}", cell(&s["source"]), watts_text(&s["watts"])),
+        })
+        .collect();
+    if !sources.is_empty() {
+        writeln!(out, "sources: {}", sources.join(" · "))?;
+    }
+    let wol = live["wol"].as_array().or(summary["wol"].as_array());
+    let ports: Vec<String> = wol
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let state = match (p["supported"].as_bool(), p["enabled"].as_bool()) {
+                (Some(true), Some(true)) => "on",
+                (Some(true), _) => "off",
+                _ => "unsupported",
+            };
+            format!("{} {} {state}", cell(&p["iface"]), cell(&p["mac"]))
+        })
+        .collect();
+    if !ports.is_empty() {
+        writeln!(out, "wake-on-lan: {}", ports.join(" · "))?;
     }
     Ok(())
 }
@@ -566,6 +704,101 @@ mod tests {
             node_hardware_set(&client, &no_bmc, Some("x".into()), false, &mut Vec::new())
                 .await
                 .is_err()
+        );
+    }
+
+    /// 계획 93-1: `set`의 전력 칸은 지금 `power`에 겹쳐 쓰고(0은 지움, `auto`는 칸 없음), 다른 `set`은 `power`를 그대로 둔다.
+    #[tokio::test]
+    async fn set_power_fields_keep_the_rest() {
+        let view = json!({
+            "node": "svc01", "revision": 3, "inband_ipmi": true, "smart": true, "ignore": [],
+            "power": { "source": "rapl", "rapl_overhead_w": 60 }
+        });
+        let reply = view.clone();
+        let (client, seen) = fake_api(move |method, path| match (method, path) {
+            ("GET" | "PUT", "/api/v1/nodes/svc01/hardware-settings") => (200, reply.clone()),
+            _ => (404, json!({ "code": "not_found", "message": path })),
+        })
+        .await;
+        let args = HardwareSetArgs {
+            node: "svc01".into(),
+            power_source: Some("model".into()),
+            idle_w: Some(90),
+            max_w: Some(400),
+            rapl_overhead_w: Some(0),
+            ..Default::default()
+        };
+        node_hardware_set(&client, &args, None, false, &mut Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[1].body["power"],
+            json!({ "source": "model", "idle_w": 90, "max_w": 400 })
+        );
+        let smart = HardwareSetArgs {
+            node: "svc01".into(),
+            smart: Some(false),
+            ..Default::default()
+        };
+        node_hardware_set(&client, &smart, None, false, &mut Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[3].body["power"],
+            json!({ "source": "rapl", "rapl_overhead_w": 60 })
+        );
+        let auto = HardwareSetArgs {
+            node: "svc01".into(),
+            power_source: Some("auto".into()),
+            rapl_overhead_w: Some(0),
+            ..Default::default()
+        };
+        node_hardware_set(&client, &auto, None, false, &mut Vec::new())
+            .await
+            .unwrap();
+        assert!(seen.lock().unwrap()[5].body.get("power").is_none());
+    }
+
+    #[tokio::test]
+    async fn power_shows_the_source_idle_and_ports() {
+        let reply = json!({
+            "node": "svc01",
+            "summary": { "source": "bmc_redfish", "sources": ["bmc_redfish", "rapl"], "idle_w": 142, "idle_learned": true },
+            "live": {
+                "watts": 238.4, "source": "bmc_redfish", "age_s": 41,
+                "sources": [
+                    { "source": "bmc_redfish", "watts": 238.4, "age_s": 41 },
+                    { "source": "rapl", "watts": 61.0, "age_s": 2 },
+                    { "source": "ipmi_inband", "error": "ipmitool not found: install ipmitool" }
+                ],
+                "idle_w": 142, "idle_learned": true,
+                "wol": [{ "iface": "eno1", "mac": "3c:ec:ef:00:00:01", "supported": true, "enabled": false }]
+            }
+        });
+        let (client, _) = fake_api(move |method, path| match (method, path) {
+            ("GET", "/api/v1/nodes/svc01/power") => (200, reply.clone()),
+            _ => (404, json!({ "code": "not_found", "message": path })),
+        })
+        .await;
+        let mut out = Vec::new();
+        node_power_show(&client, "svc01", false, &mut out)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "node svc01: 238 W (bmc_redfish, 41 s old)\nidle: 142 W (learned)\n\
+             sources: bmc_redfish 238 W · rapl 61 W · ipmi_inband - (ipmitool not found: install ipmitool)\n\
+             wake-on-lan: eno1 3c:ec:ef:00:00:01 off\n"
+        );
+        let mut out = Vec::new();
+        print_power(
+            &json!({ "node": "w", "live_missing": "unsupported" }),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "node w: live power unsupported (source unknown)\n"
         );
     }
 

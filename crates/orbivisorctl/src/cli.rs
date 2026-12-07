@@ -630,6 +630,11 @@ enum NodeCmd {
         #[command(subcommand)]
         cmd: NodeHardwareCmd,
     },
+    /// 노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트.
+    /// 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 둔다.
+    Power {
+        node: String,
+    },
 }
 
 /// `node hardware`
@@ -7812,6 +7817,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             }
             NodeCmd::Checks { node } => node_part(&client, &node, "checks", json_out, out).await?,
             NodeCmd::Disks { node } => node_disks(&client, &node, json_out, out).await?,
+            NodeCmd::Power { node } => {
+                crate::hardware::node_power_show(&client, &node, json_out, out).await?
+            }
             NodeCmd::Hardware { cmd } => match cmd {
                 NodeHardwareCmd::Show { node } => {
                     crate::hardware::node_hardware_show(&client, &node, json_out, out).await?

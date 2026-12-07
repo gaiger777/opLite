@@ -3545,6 +3545,10 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
         }
     }
 
@@ -3586,6 +3590,7 @@ mod tests {
             disk_write_iops: None,
             net_rx_bps: None,
             net_tx_bps: None,
+            power_w: None,
         };
         let rss = AlertCondition::VmMetric {
             metric: VmAlertMetric::MemRss,

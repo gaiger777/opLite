@@ -245,3 +245,9 @@ it("builds the body from the form without an empty password", () => {
   expect(specOf({ ...form, password: "pw" }).bmc).toHaveProperty("password", "pw");
   expect(specOf({ ...form, method: "none" })).not.toHaveProperty("bmc");
 });
+
+it("keeps the power settings it does not edit", () => {
+  const power = { source: "rapl", rapl_overhead_w: 60 };
+  expect(specOf(formOf({ ...VIEW, power } as never)).power).toEqual(power);
+  expect(specOf(formOf(VIEW as never))).not.toHaveProperty("power");
+});
