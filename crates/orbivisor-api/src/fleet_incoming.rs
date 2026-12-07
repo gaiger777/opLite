@@ -32,7 +32,8 @@ use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::{
     PoolBackend, PoolIdentityInput, StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec,
-    VolumeStatus, is_shared, pool_identity, pool_lock_host_ids, pool_state_on, pool_usable_on,
+    VolumeStatus, default_pool_format, is_shared, pool_formats, pool_identity, pool_lock_host_ids,
+    pool_state_on, pool_usable_on,
 };
 use orbivisor_types::vm::{Firmware, PowerState, Vm, VmPhase, VmSpec, VmStatus};
 use ring::{hkdf, hmac};
@@ -171,11 +172,17 @@ pub(crate) fn rules_hash(spec: &SecurityGroupSpec) -> String {
     crate::auth::sha256_hex(&serde_json::to_string(&spec.rules).unwrap_or_default())
 }
 
-/// 대상 풀의 형식: 파일 풀(dir·NFS)은 원본 형식 그대로, 블록 풀은 raw(설계 §8.4)
-fn target_format(backend: &PoolBackend, source: ImageFormat) -> ImageFormat {
-    match backend {
-        PoolBackend::Dir { .. } | PoolBackend::Nfs { .. } => source,
-        _ => ImageFormat::Raw,
+/// 복사 대상 풀의 형식: 풀이 담으면 원본 형식 그대로([`pool_formats`] — 파일 풀, 모든 노드가 알면 공유 LVM qcow2(계획
+/// 91-2)), 아니면 그 풀의 기본(블록 풀은 raw, 설계 §8.4)
+fn target_format(
+    backend: &PoolBackend,
+    source: ImageFormat,
+    lvm_shared_qcow2: bool,
+) -> ImageFormat {
+    if pool_formats(backend, lvm_shared_qcow2).contains(&source) {
+        source
+    } else {
+        default_pool_format(backend, lvm_shared_qcow2)
     }
 }
 
@@ -333,6 +340,7 @@ async fn plan(
     spec.power = PowerState::Running;
     crate::vms::check_attachments(state, principal, &spec, None)?;
     let (_, pools) = cluster.list::<StoragePoolSpec>()?;
+    let lvm_shared_qcow2 = crate::volumes::lvm_shared_qcow2(cluster)?;
     let mut planned_volumes = Vec::new();
     for d in &req.disks {
         let pool = pools
@@ -349,7 +357,7 @@ async fn plan(
             VolumeSpec {
                 pool: pool.name.clone(),
                 size_bytes: d.size_bytes,
-                format: target_format(&pool.spec.backend, d.format),
+                format: target_format(&pool.spec.backend, d.format, lvm_shared_qcow2),
                 content: Default::default(),
                 base: None,
             },
@@ -1307,11 +1315,34 @@ mod tests {
     #[test]
     fn target_formats() {
         let dir = PoolBackend::Dir { path: "/p".into() };
-        assert_eq!(target_format(&dir, ImageFormat::Qcow2), ImageFormat::Qcow2);
+        assert_eq!(
+            target_format(&dir, ImageFormat::Qcow2, false),
+            ImageFormat::Qcow2
+        );
         let zfs = PoolBackend::Zfs {
             dataset: "t".into(),
         };
-        assert_eq!(target_format(&zfs, ImageFormat::Qcow2), ImageFormat::Raw);
+        assert_eq!(
+            target_format(&zfs, ImageFormat::Qcow2, true),
+            ImageFormat::Raw
+        );
+        // 계획 91-2: 공유 LVM으로 복사하는 qcow2는 모든 노드가 공유 LVM qcow2를 알면 qcow2 그대로, 아니면 raw
+        let shared = PoolBackend::LvmShared {
+            vg: "v".into(),
+            iscsi: None,
+        };
+        assert_eq!(
+            target_format(&shared, ImageFormat::Qcow2, true),
+            ImageFormat::Qcow2
+        );
+        assert_eq!(
+            target_format(&shared, ImageFormat::Qcow2, false),
+            ImageFormat::Raw
+        );
+        assert_eq!(
+            target_format(&shared, ImageFormat::Raw, true),
+            ImageFormat::Raw
+        );
     }
 
     #[test]
