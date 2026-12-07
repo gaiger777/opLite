@@ -159,9 +159,12 @@ impl SdnAutoTicker {
             }
         }
         let mut did = self.record_finished(&sdn, &nodes, &tasks, now).await;
-        let Ok(Some(sdn)) = self.cluster().get_by_name::<SdnSpec>(SDN_NAME) else {
+        #[cfg_attr(not(any(test, feature = "sdn-multinode-it")), allow(unused_mut))]
+        let Ok(Some(mut sdn)) = self.cluster().get_by_name::<SdnSpec>(SDN_NAME) else {
             return did;
         };
+        #[cfg(any(test, feature = "sdn-multinode-it"))]
+        test_replace_after(&mut sdn);
         let unfinished: Vec<Task> = tasks
             .into_iter()
             .filter(|t| t.spec.op.is_sdn() && !t.status.state.is_finished())
@@ -453,6 +456,18 @@ impl SdnAutoTicker {
         .await;
         tracing::info!("installed the SDN alert rules (SDN set up automatically)");
         true
+    }
+}
+
+/// 시험 전용(계획 92-5 `sdn-multinode-it`): `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS`가 있으면 판단에서만 꺼진 중앙을 바꾸기까지의
+/// 시간을 그 값으로 본다(검사 하한 300초 아래도 — Raft의 spec은 그대로). 배포 빌드에는 없다.
+#[cfg(any(test, feature = "sdn-multinode-it"))]
+fn test_replace_after(sdn: &mut Sdn) {
+    let secs = std::env::var("ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok());
+    if let (Some(secs), Some(auto)) = (secs, sdn.spec.auto.as_mut()) {
+        auto.replace_after_secs = secs;
     }
 }
 

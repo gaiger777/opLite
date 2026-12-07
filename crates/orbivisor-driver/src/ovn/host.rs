@@ -243,6 +243,9 @@ pub struct OvnOptions {
     pub distro: Distro,
     /// RHEL 계열에서 OVN 전용 TLS를 읽게 하는 그룹(`openvswitch` 고정 — 시험만 바꾼다). OVS가 다른 그룹으로 돌면 거절한다.
     pub ovs_group: String,
+    /// apt가 쓸 HTTP(S) 프록시(`Acquire::http(s)::Proxy`). 시험만 쓴다 — opld는 `sdn-it` 빌드에서 시험 전용 환경 변수
+    /// `ORBIVISOR_TEST_SDN_APT_PROXY`로만 채운다(계획 92-5, 닿지 않는 프록시로 꾸러미 실패를 흉내 냄).
+    pub apt_proxy: Option<String>,
 }
 
 impl Default for OvnOptions {
@@ -256,6 +259,7 @@ impl Default for OvnOptions {
             any_os: false,
             distro: Distro::Debian,
             ovs_group: OVS_GROUP.into(),
+            apt_proxy: None,
         }
     }
 }
@@ -612,7 +616,22 @@ impl OvnHost {
     async fn apt_install(&self, packages: &[String]) -> Result<(), OvnError> {
         let missing = self.missing_packages(packages).await?;
         if !missing.is_empty() {
-            let apt = |args: Vec<String>| {
+            let proxy: Vec<String> = self
+                .options
+                .apt_proxy
+                .iter()
+                .flat_map(|p| {
+                    [
+                        "-o".to_string(),
+                        format!("Acquire::http::Proxy={p}"),
+                        "-o".to_string(),
+                        format!("Acquire::https::Proxy={p}"),
+                    ]
+                })
+                .collect();
+            // 프록시 옵션은 하위 명령 바로 뒤(꾸러미 이름 앞)
+            let apt = |mut args: Vec<String>| {
+                args.splice(1..1, proxy.iter().cloned());
                 Cmd::new("apt-get", &args)
                     .env("DEBIAN_FRONTEND", "noninteractive")
                     .timeout(self.options.install_timeout)

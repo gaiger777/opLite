@@ -118,6 +118,8 @@ numa-it = []
 # 만든다. 부하 분산·NIC QoS·단순 → SDN 옮기기·OVN 잠금(계획 67)도 API와 orbivisorctl(`lb`·`vm nic-qos`·`network migrate`·
 # `sdn lockdown`)로 — 실제 LB 트래픽·건강 검사 넘김·바깥 VIP·QoS 속도 측정(iperf3)·단순 NIC tc·옮기기 다리를 본다.
 # Linux(Ubuntu 24.04 = OVN 24.03)에서 root와 apt가 닿는 네트워크가 필요하고, 호스트에 OVN 꾸러미와 데몬을 남기므로 CI 러너(`ovn` 작업)에서만 돌린다.
+# 계획 92-5 자동 판(`#[ignore]` — 깨끗한 호스트가 따로 필요해 `--ignored`로 다른 러너에서)은 `cluster init`(기본 켬)과 시험 전용 환경 변수
+# `ORBIVISOR_TEST_SDN_APT_PROXY`(apt를 그 프록시로 — 꾸러미 실패 흉내)를 쓴다.
 sdn-it = []
 # 실제 QEMU로 백업 저장소(계획 68)에 백업·복원·라이브 복원하는 E2E(`tests/backup_store.rs` — orbivisorctl로). qemu-it의 준비물과
 # qemu-img·qemu-io·qemu-nbd가 필요하다(CI `linux-kvm`).
@@ -136,8 +138,9 @@ restore-it = ["backup-it"]
 # 여러 노드 SDN E2E(계획 66 스테이지 6): 한 호스트에 privileged systemd 컨테이너 셋(`ci/sdn-node/Dockerfile`)으로 Orbivisor
 # 노드 셋을 띄워 실제 OVN Raft 셋·Geneve·SNAT·분산·중앙 유동 IP·게이트웨이 넘김·죽은 중앙 내쫓기·두 chassis 마이그레이션을
 # orbivisorctl로 본다. Linux에서 root, docker와 이미지, 커널 모듈 openvswitch·geneve, tcpdump가 필요하고 호스트에 도커 망·
-# 브리지를 잠시 만든다(CI `sdn-multinode` 작업).
-sdn-multinode-it = []
+# 브리지를 잠시 만든다(CI `sdn-multinode` 작업). 계획 92-5 자동 판(`#[ignore]` — 컨테이너 넷, `--ignored`로 따로)은 시험 전용 환경 변수
+# `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS`로 꺼진 중앙 바꾸기를 30초로 줄인다(orbivisor-api `sdn-multinode-it`).
+sdn-multinode-it = ["orbivisor-api/sdn-multinode-it"]
 # 롤링 업그레이드 시험(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord(환경 변수 `ORBIVISOR_UPGRADE_FROM` — 앞 판 바이너리가 든
 # 디렉터리)로 노드 셋을 띄워 자료를 만든 뒤 한 노드씩 지금 판으로 바꾸며 읽기·쓰기·섞인 판 기능 막힘·자료 보존을 보고, 끝에 새 판을
 # 앞 판으로 되돌리면 어떻게 되는지 본다. qemu-img가 필요하다(QEMU는 없어도 된다). 환경 변수가 없으면 건너뛴다(CI `upgrade` 작업).

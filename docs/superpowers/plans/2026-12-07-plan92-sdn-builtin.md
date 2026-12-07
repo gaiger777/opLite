@@ -228,3 +228,46 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   때 스크린샷을 함께 돌린 첫 판의 `Home.test`·`VmMetrics.test` 시간 초과는 따로 돌려 통과, 마지막 판은 모두 통과). `pnpm build` 통과. 스크린샷
   `/Users/mskim/ai-pjt/opLite-wt/shots-p92/`(가짜 API, 11 화면 × 1440·1280×720·390 × ko·en = 66장) 넘침 0·axe 0. e2e는 돌리지 않음.
 - **확인하지 못한 것**: e2e(`web-it`) 실제 실행, 실제 서버의 미리 보기·자동 기록 문장 모양(92-5·실험실).
+
+### 92-5 (2026-12-07) — 실제 시험·CI
+- **한 것**: `orbivisord/tests/sdn.rs`(`sdn-it`)에 자동 판 `cluster_init_sets_up_sdn_automatically` — 깨끗한 호스트에서 `cluster init`(CLI 기본 켬,
+  끝 줄 "SDN (OVN): setting up in the background on node1") → `auto.created_with_cluster`·목표 3 → 관리자가 만든 `sdn-init`이 시험 전용
+  `ORBIVISOR_TEST_SDN_APT_PROXY=http://127.0.0.1:9`(닿지 않는 프록시)로 apt에서 실패 → 기록 `role: init`·`last_code: package_install_failed`·
+  `next_at`(지금 ~ +120초)·대기 글 "failed (attempt 1)"·꾸러미 없음·경보 아직 없음 → 2분 뒤 둘째 실패 → `GET /alerts`에 `sdn_auto_failed` firing →
+  변수를 지우고 다시 띄움 → `sdn init node1`(지금 다시) → ready·중앙 하나·chassis ready·기록 지움·`sdn_rules_installed`·`/alert-rules`에 SDN 경보
+  여덟·경보 풀림(PROBE 두 줄 — 첫 실패까지, 지금 다시). `orbivisord/tests/sdn_multinode.rs`(`sdn-multinode-it`)에 자동 판
+  `joining_nodes_get_sdn_automatically` — 컨테이너 넷(c4 172.30.66.14), 모든 orbivisord에 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`
+  (`systemd-run --setenv`), `cluster init c1`(기본 켬) → c2·c3 합류 → 손 명령 없이 ready·중앙 셋·chassis 셋(PROBE "join of c2 and c3 to three
+  chassis and three centrals"), c1 NB·SB `cluster/status` 서버 셋·SB `Chassis` 셋·`sdn_rules_installed`·대기 글 없음 → `docker kill c3` → 대기 글
+  "central c3 offline …; no node can replace it"(PROBE) → c4 합류 → c4 chassis ready → 중앙 c1·c2·c4(c3 없음, PROBE "c4 join to c3 replaced") →
+  c1·c2·c4의 NB·SB `cluster/status` 서버 셋에 c3 없음·c4 있음 → `sdn-central-kick` succeeded. 손 판(`orbivisord_sets_up_ovn`·
+  `three_container_nodes_run_ovn`)은 뜻 그대로(하네스만 고침 — `Node::start(env)`·`init(cluster, sdn)`·`join`이 출력을 돌려줌·`Fleet::up(image,
+  nodes, env)`, `clean`은 넷째 컨테이너·`oplv4`까지 지움). `tests/common/mod.rs` `Daemon.env`(다음 `start`부터 주는 환경 변수)·`init_sdn`
+  (`init`은 `--no-sdn` 그대로).
+  시험 전용 환경 변수: `ORBIVISOR_TEST_SDN_APT_PROXY`는 `orbivisord/src/config.rs` `SdnSection::host`가 `cfg(any(test, feature = "sdn-it"))`에서만 읽어
+  드라이버 `OvnOptions.apt_proxy`(새 칸, 기본 None — apt `update`·`install`의 하위 명령 바로 뒤에 `-o Acquire::http::Proxy=… -o
+  Acquire::https::Proxy=…`, 새 단위 시험 `apt_proxy_goes_to_both_apt_commands`)로. `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS`는 `orbivisor-api/src/sdn_auto.rs`
+  `test_replace_after`가 `cfg(any(test, feature = "sdn-multinode-it"))`에서만 — 판단에 넘기는 `Sdn`의 `auto.replace_after_secs`만 바꿈(Raft spec 그대로,
+  검사 하한 300 아래도). orbivisor-api에 기능 `sdn-multinode-it`를 새로 두고 orbivisord `sdn-multinode-it`가 켬. 배포 빌드에는 둘 다 없다.
+  CI(`.github/workflows/ci.yml`): `ovn`·`sdn-multinode`에 `strategy.matrix.case: [manual, auto]`(`fail-fast: false`) — `manual`은 지금 명령 그대로,
+  `auto`는 같은 명령 끝에 `--ignored`(`ovn` auto는 클라우드 이미지를 받지 않음). 시간 한도는 그대로(50분·60분 — 자동 판은 손 판보다 짧다: `ovn`
+  auto는 빌드 + 실패 둘(2분 물러서기) + 설치 한 번, `sdn-multinode` auto는 빌드 + apt 셋 + 중앙 더하기 둘 + c4 apt·더하기·내쫓기). actionlint 통과.
+- **설계와 다른 점**: ① 자동 판 둘은 `#[ignore]`로 두고 CI가 `--ignored`로 다른 러너에서 돌린다 — `sdn-it`는 한 호스트에 OVN 하나(손 판이
+  `/etc/orbivisor/ovn`이 없기를 요구)이고, `sdn-multinode-it`는 컨테이너·도커 망·호스트 브리지 이름이 같다. 기본 `cargo test`는 계획 92 전과 같다.
+  ② `sdn-it` 차례: 계획 줄은 "ready → 실패 흉내"지만 실패를 먼저 본다 — 드라이버는 빠진 꾸러미가 있을 때만 apt를 부르므로 한 번 깔린 뒤에는 프록시로
+  실패를 만들 수 없다. 손 명령 없이 ready가 되는 길은 `sdn-multinode-it` 자동 판이 본다(c1 첫 세우기·c2·c3 chassis·중앙 둘). ③ 경보는 둘째 실패부터라
+  (설계 §6.4) 2분 물러서기를 기다려 firing을 본다. ④ `cluster join`의 "SDN (OVN): this node becomes an OVN chassis automatically" 줄은 출력만
+  찍고 확인하지 않는다(합류 직후 로컬 저장소 반영 시점에 달림 — 92-3 확인하지 못한 것). ⑤ `ci/sdn-node/*`는 바꿀 것이 없었다.
+- **시험**: 이 Mac — fmt, clippy `--workspace --all-targets -D warnings`, `-p orbivisord --all-targets --all-features`, `-p orbivisor-api --all-targets
+  --features sdn-multinode-it` 통과. 두 시험 파일은 `cfg(target_os = "linux")`를 잠시 빼고 `clippy -p orbivisord --tests --features sdn-it,sdn-multinode-it
+  -D warnings` 통과(뺀 것은 되돌림, 실행은 안 함). orbivisord `--bin` 432(1 무시), orbivisor-api 통합 `sdn_auto` 11·`sdn_tasks` 19, lib `sdn_auto` 1,
+  orbivisor-driver `ovn::host` 42(새 `apt_proxy_goes_to_both_apt_commands`). svc01(Rocky 10 aarch64): `cargo test -p orbivisord --features
+  sdn-it,sdn-multinode-it --no-run` 컴파일 통과(실행 안 함, 대상·소스 지움). `ci.yml` actionlint 통과.
+- **GitHub에서 돌리는 법**: `ci.yml`의 `on`은 main push·`pull_request`·`workflow_dispatch`다 — **`feat/plan92-sdn`에 push만 해서는 돌지 않는다**.
+  ① 탐침(권장, 지금까지의 방식): 가지 끝에서 `ci-probe/plan92`를 만들고 `ci.yml`의 `jobs:`를 `ovn`·`sdn-multinode`만 남긴 커밋을 얹어 push →
+  `gh workflow run ci.yml --ref ci-probe/plan92`(작업 넷 — `ovn (manual)`·`ovn (auto)`·`sdn-multinode (manual)`·`sdn-multinode (auto)`) →
+  `gh run watch`, PROBE 줄은 `gh run view --log | grep PROBE`. 끝나면 탐침 가지를 지운다. ② 줄이지 않고 `gh workflow run ci.yml --ref feat/plan92-sdn`도
+  되지만 모든 작업(`linux-kvm`·`ceph`… — `k8s-kvm`만 빠짐)이 돈다. ③ PR을 열면 `pull_request`로 모든 작업이 돈다. 자동 판만 보려면 탐침의 matrix를
+  `case: [auto]`로 줄인다.
+- **확인하지 못한 것**: 실제 실행(Linux root·OVN·docker가 있는 깨끗한 러너 — 이 Mac·svc01은 컴파일만), 탐침 결과(PROBE 숫자)는 탐침 뒤 여기에.
+  실험실 노드(svc01·svc02)에서는 돌리지 않는다(살아 있는 OVN·orbivisord).

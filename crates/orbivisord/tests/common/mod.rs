@@ -25,6 +25,8 @@ pub struct Daemon {
     pub notify_socket: Option<PathBuf>,
     /// 있으면 이 시험 빌드의 orbivisord 대신 이 실행 파일을 띄운다(업그레이드 시험의 앞 판).
     pub binary: Option<PathBuf>,
+    /// opld에 더 줄 환경 변수(다음 `start`부터 — 시험 전용 변수, 계획 92-5)
+    pub env: Vec<(String, String)>,
 }
 
 /// 비어 있는 포트를 하나 고른다. 운영체제의 임시 포트 범위(Linux 32768~60999, macOS 49152~65535)
@@ -87,6 +89,7 @@ impl Daemon {
             join_url: None,
             notify_socket: None,
             binary: None,
+            env: Vec::new(),
         }
     }
 
@@ -138,6 +141,7 @@ impl Daemon {
             Some(path) => command.env("NOTIFY_SOCKET", path),
             None => command.env_remove("NOTIFY_SOCKET"),
         };
+        command.envs(self.env.iter().map(|(k, v)| (k, v)));
         self.child = Some(command.spawn().unwrap());
     }
 
@@ -247,15 +251,22 @@ impl Daemon {
         }
     }
 
-    /// `oplctl cluster init`으로 새 클러스터를 만들고 출력(비밀번호, CA 지문, 조인 URL)을 기억한다.
+    /// `oplctl cluster init --no-sdn`으로 새 클러스터를 만들고 출력(비밀번호, CA 지문, 조인 URL)을 기억한다.
     pub async fn init(&mut self, cluster: &str) -> String {
+        self.init_with(cluster, &["--no-sdn"]).await
+    }
+
+    /// `oplctl cluster init`(SDN 기본 켬, 계획 92) — 출력은 [`Self::init`]과 같이 기억한다.
+    pub async fn init_sdn(&mut self, cluster: &str) -> String {
+        self.init_with(cluster, &[]).await
+    }
+
+    async fn init_with(&mut self, cluster: &str, extra: &[&str]) -> String {
         let socket = self.socket();
-        let out = self
-            .ctl(&[
-                "cluster", "init", "--name", cluster, "--no-sdn", "--socket", &socket,
-            ])
-            .await
-            .unwrap();
+        let mut args = vec!["cluster", "init", "--name", cluster];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--socket", &socket]);
+        let out = self.ctl(&args).await.unwrap();
         let field = |prefix: &str| {
             out.lines()
                 .find_map(|l| l.trim().strip_prefix(prefix).map(str::to_string))

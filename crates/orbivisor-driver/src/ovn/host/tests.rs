@@ -268,6 +268,26 @@ async fn packages() {
     assert_eq!(env.host.versions().await.unwrap(), None);
 }
 
+/// 시험 전용 apt 프록시(계획 92-5)는 `update`·`install` 둘 다 하위 명령 바로 뒤에 붙는다. 없으면 명령이 그대로다(`packages`).
+#[tokio::test]
+async fn apt_proxy_goes_to_both_apt_commands() {
+    let env = Env::with(|o| o.apt_proxy = Some("http://127.0.0.1:9".into()));
+    env.installed(&["openvswitch-switch"]);
+    env.host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap();
+    let proxy =
+        "-o Acquire::http::Proxy=http://127.0.0.1:9 -o Acquire::https::Proxy=http://127.0.0.1:9";
+    assert_eq!(
+        env.calls_of("apt-get"),
+        [
+            format!("apt-get update {proxy} -q -o DPkg::Lock::Timeout=600"),
+            format!("apt-get install {proxy} -y -q -o DPkg::Lock::Timeout=600 ovn-host"),
+        ]
+    );
+}
+
 /// Rocky 10(CentOS NFV SIG)의 `dnf repoquery --qf '%{name}\n' 'ovn*' 'openvswitch*'` 출력(실험실 svc01, 2026-11)
 const NFV_REPO: &str = include_str!("../fixtures/dnf-repoquery-nfv.txt");
 const RPM_QA: &str = "rpm -qa --qf %{NAME}\n ovn* openvswitch*";
