@@ -8,6 +8,7 @@ import { type DenseView, type Lod, NO_DENSE } from "@/clusterMap/lod";
 import { MapScene, pillWidth } from "@/clusterMap/MapScene";
 import { type ClusterModel, toModel } from "@/clusterMap/model";
 import { elementCount, type MapLayer, scenePaths } from "@/clusterMap/paths";
+import { sceneMove } from "@/clusterMap/sceneMove";
 import { topCenter } from "@/components/iso";
 import { DndProvider } from "@/dnd/DndProvider";
 import i18n from "@/i18n";
@@ -280,7 +281,12 @@ it("does not redraw node blocks while a VM tile is dragged across nodes", () => 
           onDetail={() => {}}
           onSummaryEnter={() => {}}
           renderCard={(key) => labels.get(key)}
-          drag={{ item: (key) => ({ id: key, label: key }), free: () => null, onHold: () => {} }}
+          drag={{
+            item: (key) => ({ id: key, label: key }),
+            free: () => null,
+            onHold: () => {},
+            move: sceneMove,
+          }}
         />
       </DndProvider>,
     );

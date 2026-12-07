@@ -645,7 +645,7 @@ impl<'a> DiskLookup<'a> {
         };
         let located = match activation {
             Ok(()) => {
-                let located = disk_location(&pool, mount_root, volume.id, format);
+                let located = storage.disk_location(&pool, mount_root, volume.id, format);
                 activated.push((pool.clone(), volume.id, format));
                 located
             }
@@ -676,6 +676,8 @@ impl<'a> DiskLookup<'a> {
             format,
             bus: disk.bus,
             boot_order: disk.boot_order,
+            // 공유 LVM 디스크(두 형식)만 게스트 TRIM을 LV까지 내린다(계획 91 §8.2 — 배열 씬 LUN이 자리를 돌려받는다).
+            discard: matches!(pool.spec.backend, PoolBackend::LvmShared { .. }),
         })
     }
 

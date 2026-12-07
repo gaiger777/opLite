@@ -1,6 +1,7 @@
 //! 실제 공유 LVM 풀의 저장소 통합 테스트. 관리자가 만든 공유 VG(`ORBIVISOR_TEST_LVM_SHARED=VG`, lvmlockd의
 //! `vgcreate --shared`, 잠금을 시작한 것)에 볼륨 LV를 만들어 0으로 채우고, 배타 활성화하고 끄고,
-//! 늘리고(늘린 부분을 0으로 채운다), 가져오고, 복사하고 지운다.
+//! 늘리고(늘린 부분을 0으로 채운다), 가져오고, 복사하고 지운다. 계획 91-2: LV 위 qcow2 볼륨(0 채우기 없이 0으로 읽힘·
+//! 늘리기·복사)과 QEMU 탐침(도는 QEMU가 `lvextend` 뒤 늘어난 곳까지 씀·TRIM) — `qemu-storage-daemon`도 필요하다.
 //! `sudo -E env "PATH=$PATH" ORBIVISOR_TEST_LVM_SHARED=oplshared cargo test -p orbivisor-driver --features lvm-shared-it --test lvm_shared_storage`
 //! Linux에서 root, lvm2-lockd와 sanlock(또는 dlm), qemu-img, qemu-io가 필요하다.
 #![cfg(all(feature = "lvm-shared-it", target_os = "linux"))]
@@ -247,13 +248,6 @@ async fn create_zeroes_activates_exclusively_resizes_and_deletes() {
     assert!(
         matches!(again, Err(DriverError::VolumeExists(_))),
         "{again:?}"
-    );
-    let qcow2 = storage
-        .create_volume(&pool, Uuid::now_v7(), 64 * MIB, ImageFormat::Qcow2)
-        .await;
-    assert!(
-        matches!(qcow2, Err(DriverError::InvalidSpec(_))),
-        "{qcow2:?}"
     );
     assert!(!storage.supports_snapshots(&pool, RAW));
     let snap = storage.snapshot_create(&pool, id, RAW, "s1").await;
@@ -598,4 +592,355 @@ async fn shared_lvm_pools_make_no_linked_clones() {
     storage.release_base(&pool, base, RAW).await.unwrap();
     storage.delete_volume(&pool, base, RAW).await.unwrap();
     assert!(lvs(&lv(base)).is_empty(), "{}", state());
+}
+
+const QCOW2: ImageFormat = ImageFormat::Qcow2;
+
+/// 계획 91-2 탐침 ①(설계 §6.1·§14): 옛 무늬를 쓰고 지운 자리에 만든 qcow2 볼륨은 LV를 0으로 채우지 않았는데도 0만
+/// 읽힌다(`preallocation=off` — 쓰지 않은 클러스터는 0). 가상 크기는 태그, 사용량은 LV 크기다. 꺼진 볼륨 늘리기(LV +
+/// `qemu-img resize`)·같은 VG 복사(qcow2 → qcow2)·디렉터리 풀로 복사도 본다.
+#[tokio::test]
+async fn qcow2_volumes_read_zeroes_without_zeroing() {
+    let _serial = SERIAL.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = shared_pool();
+    let storage = storage();
+
+    let old = Uuid::now_v7();
+    storage
+        .create_volume(&pool, old, 256 * MIB, RAW)
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, old, RAW).await.unwrap();
+    assert!(qemu_io(&device(old), "raw", "write -P 0xab 0 256M"));
+    let old_ranges = pe_ranges(old);
+    storage.delete_volume(&pool, old, RAW).await.unwrap();
+
+    let id = Uuid::now_v7();
+    let path = storage
+        .create_volume(&pool, id, 128 * MIB, QCOW2)
+        .await
+        .unwrap();
+    assert!(!is_active(id), "{}", state());
+    let info = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert_eq!(info.virtual_bytes, 128 * MIB);
+    // measure(128 MiB) + 여유 64 MiB를 1 MiB로 올린 LV
+    assert!(info.allocated_bytes >= 192 * MIB, "{info:?}");
+    assert!(lv_field(id, "lv_tags").contains(&format!("opl-vsize-{}", 128 * MIB)));
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "read -P 0 0 128M"), "{}", state());
+    // 0으로 채우지 않았다: 같은 자리에 놓였으면 LV 끝(qcow2가 쓰지 않은 곳)에 옛 무늬가 그대로다.
+    let new_ranges = pe_ranges(id);
+    if new_ranges.first().map(|r| (&r.0, r.1)) == old_ranges.first().map(|r| (&r.0, r.1)) {
+        let tail = format!("read -P 0xab {} 1M", info.allocated_bytes - 2 * MIB);
+        assert!(qemu_io(&path, "raw", &tail), "{}", state());
+        println!("PROBE qcow2-on-lv: old pattern still on the device, guest reads zeroes");
+    }
+    assert!(qemu_io(&path, "qcow2", "write -P 0x5a 0 1M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+
+    // 꺼진 볼륨 늘리기: LV를 새 몫까지 늘리고 이미지를 늘린 뒤 끈다. 내용은 그대로, 늘린 곳은 0.
+    storage
+        .resize_volume(&pool, id, QCOW2, 512 * MIB)
+        .await
+        .unwrap();
+    assert!(!is_active(id), "{}", state());
+    let grown = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert_eq!(grown.virtual_bytes, 512 * MIB);
+    assert!(grown.allocated_bytes >= 576 * MIB, "{grown:?}");
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "read -P 0x5a 0 1M"));
+    assert!(qemu_io(&path, "qcow2", "read -P 0 1M 511M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+
+    // 같은 VG 안 복사(qcow2 → qcow2)와 디렉터리 풀로(qcow2)
+    let storages = Storages::new("qemu-img", Arc::new(DirStorage::new("qemu-img", MNT)))
+        .with_lvm_shared(Arc::new(storage));
+    let copy = Uuid::now_v7();
+    storages
+        .copy_volume(&pool, id, QCOW2, None, false, &pool, copy, QCOW2)
+        .await
+        .unwrap();
+    assert!(!is_active(id) && !is_active(copy), "{}", state());
+    let info = storages.volume_info(&pool, copy, QCOW2).await.unwrap();
+    assert_eq!(info.virtual_bytes, 512 * MIB);
+    storages.activate_volume(&pool, copy, QCOW2).await.unwrap();
+    assert!(qemu_io(&device(copy), "qcow2", "read -P 0x5a 0 1M"));
+    assert!(qemu_io(&device(copy), "qcow2", "read -P 0 1M 511M"));
+    storages
+        .deactivate_volume(&pool, copy, QCOW2)
+        .await
+        .unwrap();
+    let local = dir_pool(tmp.path());
+    let out = Uuid::now_v7();
+    storages
+        .copy_volume(&pool, id, QCOW2, None, false, &local, out, QCOW2)
+        .await
+        .unwrap();
+    let out_path = DirStorage::volume_path(&local, Path::new(MNT), out, QCOW2);
+    assert!(qemu_io(&out_path, "qcow2", "read -P 0x5a 0 1M"));
+
+    for v in [id, copy] {
+        storages.delete_volume(&pool, v, QCOW2).await.unwrap();
+        assert!(lvs(&lv(v)).is_empty(), "{}", state());
+    }
+    storages.delete_volume(&local, out, QCOW2).await.unwrap();
+}
+
+/// 계획 91-3 §7.2·§7.3: 꺼진 공유 LVM qcow2 볼륨의 내부 스냅샷. 예약(`reserve_snapshot`)이 LV를 M×(1+n)+V+여유까지 늘리고
+/// (이미 크면 그대로), 가상 크기만큼 쓴 뒤 찍고 전체를 다시 써도 이미지 끝이 LV 안이다(최악 몫). 태그 보기·되돌리기(옛 무늬)·
+/// 지우기가 LV를 켜고 끈다.
+#[tokio::test]
+async fn qcow2_snapshots_fit_in_the_reserved_lv() {
+    use orbivisor_types::storage::{SnapshotReserve, qcow2_fully_allocated, snapshot_reserve};
+    let _serial = SERIAL.lock().await;
+    let pool = shared_pool();
+    let storage = storage();
+    let id = Uuid::now_v7();
+    let path = storage
+        .create_volume(&pool, id, 64 * MIB, QCOW2)
+        .await
+        .unwrap();
+    let before = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    let lv_bytes = snapshot_reserve(SnapshotReserve {
+        fully_allocated: qcow2_fully_allocated(64 * MIB),
+        snapshots_after: 1,
+        vmstate_bytes: 0,
+    });
+    assert!(
+        storage
+            .reserve_snapshot(&pool, id, QCOW2, lv_bytes)
+            .await
+            .unwrap()
+    );
+    let reserved = storage.volume_info(&pool, id, QCOW2).await.unwrap();
+    assert!(reserved.allocated_bytes >= lv_bytes, "{reserved:?}");
+    assert!(reserved.allocated_bytes > before.allocated_bytes);
+    assert_eq!(reserved.virtual_bytes, 64 * MIB);
+    // 이미 잡혀 있으면 늘리지 않는다.
+    assert!(
+        !storage
+            .reserve_snapshot(&pool, id, QCOW2, lv_bytes)
+            .await
+            .unwrap()
+    );
+
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "write -P 0x11 0 64M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_create(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    assert!(!is_active(id), "{}", state());
+    assert_eq!(
+        storage.snapshot_tags(&pool, id, QCOW2).await.unwrap(),
+        ["s1"]
+    );
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "write -P 0x22 0 64M"));
+    let end = image_end(&path);
+    assert!(end <= reserved.allocated_bytes, "{end} > {reserved:?}");
+    println!(
+        "PROBE snapshot-reserve: image end {end} of LV {} (reserve {lv_bytes})",
+        reserved.allocated_bytes
+    );
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+
+    storage
+        .snapshot_revert(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(qemu_io(&path, "qcow2", "read -P 0x11 0 64M"));
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage
+        .snapshot_delete(&pool, id, QCOW2, "s1")
+        .await
+        .unwrap();
+    assert!(
+        storage
+            .snapshot_tags(&pool, id, QCOW2)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!is_active(id), "{}", state());
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+}
+
+/// `qemu-storage-daemon`. 버려지면 끝낸다.
+struct Daemon(std::process::Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// QMP 소켓에 명령 하나를 보내고 답(`return`)을 돌려준다. 오류 답이면 실패한다.
+fn qmp(socket: &Path, command: &str, arguments: serde_json::Value) -> serde_json::Value {
+    use std::io::{BufRead, Write};
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut writer = stream;
+    let mut answer = |line: &str| -> serde_json::Value {
+        if !line.is_empty() {
+            writeln!(writer, "{line}").unwrap();
+        }
+        loop {
+            let mut text = String::new();
+            assert!(reader.read_line(&mut text).unwrap() > 0, "QMP closed");
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if v.get("QMP").is_some() || v.get("return").is_some() || v.get("error").is_some() {
+                return v;
+            }
+        }
+    };
+    answer("");
+    answer(r#"{"execute":"qmp_capabilities"}"#);
+    let reply =
+        answer(&serde_json::json!({ "execute": command, "arguments": arguments }).to_string());
+    assert!(reply.get("error").is_none(), "{command}: {reply}");
+    reply["return"].clone()
+}
+
+/// `qemu-io` 명령 하나를 NBD 내보내기 `uri`에 실행하고 성공했는지 돌려준다. `discard`가 내보내기까지 가도록
+/// `--discard=unmap`으로 연다(아니면 qemu-io 쪽에서 버린다).
+fn qemu_io_nbd(uri: &str, cmd: &str) -> bool {
+    Command::new("qemu-io")
+        .args(["-f", "raw", "--discard=unmap", "-c", cmd, uri])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("run qemu-io")
+        .success()
+}
+
+/// `qemu-img check --output=json`의 이미지 끝(바이트). 깨진 곳이 없어야 한다.
+fn image_end(path: &Path) -> u64 {
+    let out = Command::new("qemu-img")
+        .args(["check", "--output=json", "-f", "qcow2"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("qemu-img check: {e}: {out:?}"));
+    assert_eq!(report["corruptions"].as_u64().unwrap_or(0), 0, "{report}");
+    report["image-end-offset"]
+        .as_u64()
+        .expect("image-end-offset")
+}
+
+/// 계획 91-2 첫 일 — QEMU 탐침(설계 §7.3·§8.2): 도는 QEMU(`qemu-storage-daemon` — VM과 같은 블록 층, 우리 명령줄처럼
+/// `host_device` 위 `qcow2`, 두 노드 `discard=unmap`)가 연 LV 위 qcow2에 가상 크기만큼 쓰고 내부 스냅샷을 찍은 뒤, LV를
+/// `lvextend`하고 **다시 열지 않고** 전체를 다시 쓴다. 다시 쓰기는 처음 LV 크기를 넘는 곳에 클러스터를 잡아야 하므로
+/// QEMU가 늘린 장치 끝까지 쓰는지를 본다(이미지 끝 > 처음 LV 크기, 깨진 곳 없음, 새 무늬). 이어 게스트 TRIM(`discard`)이
+/// qcow2 지도에서 데이터가 아닌 곳이 되는지 본다. 결과는 `PROBE` 줄로 남긴다.
+#[tokio::test]
+async fn running_qemu_writes_past_the_old_end_after_lvextend() {
+    let _serial = SERIAL.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = shared_pool();
+    let storage = storage();
+    let id = Uuid::now_v7();
+    let path = storage
+        .create_volume(&pool, id, 256 * MIB, QCOW2)
+        .await
+        .unwrap();
+    let before = storage
+        .volume_info(&pool, id, QCOW2)
+        .await
+        .unwrap()
+        .allocated_bytes;
+    // 스냅샷 뒤 전체 다시 쓰기(256 MiB 더)는 처음 LV(256 MiB + 메타데이터 + 여유 64 MiB)에 들어가지 않는다.
+    assert!(before < 512 * MIB, "{before}");
+    storage.activate_volume(&pool, id, QCOW2).await.unwrap();
+
+    let (nbd, monitor) = (tmp.path().join("nbd.sock"), tmp.path().join("qmp.sock"));
+    let daemon = Daemon(
+        Command::new("qemu-storage-daemon")
+            .arg("--blockdev")
+            .arg(format!(
+                "driver=host_device,filename={},node-name=f,discard=unmap",
+                path.display()
+            ))
+            .args([
+                "--blockdev",
+                "driver=qcow2,file=f,node-name=d,discard=unmap",
+            ])
+            .arg("--nbd-server")
+            .arg(format!("addr.type=unix,addr.path={}", nbd.display()))
+            .args(["--export", "type=nbd,id=e,node-name=d,writable=on"])
+            .arg("--chardev")
+            .arg(format!(
+                "socket,id=m,path={},server=on,wait=off",
+                monitor.display()
+            ))
+            .args(["--monitor", "chardev=m"])
+            .spawn()
+            .expect("run qemu-storage-daemon"),
+    );
+    for _ in 0..100 {
+        if nbd.exists() && monitor.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let uri = format!("nbd+unix:///d?socket={}", nbd.display());
+    assert!(qemu_io_nbd(&uri, "write -P 0x11 0 256M"), "{}", state());
+    qmp(
+        &monitor,
+        "blockdev-snapshot-internal-sync",
+        serde_json::json!({ "device": "d", "name": "s1" }),
+    );
+    let target = format!("{}/{}", vg(), lv(id));
+    let out = output("lvextend", &["-q", "-L", "+384m", &target]);
+    assert!(out.status.success(), "{out:?}{}", state());
+    let rewrote = qemu_io_nbd(&uri, "write -P 0x22 0 256M");
+    // 게스트 TRIM: 앞 64 MiB를 비운다(형식 노드가 클러스터를 놓고 파일 노드가 장치에 BLKDISCARD).
+    let trimmed = rewrote && qemu_io_nbd(&uri, "discard 0 64M");
+    qmp(&monitor, "quit", serde_json::json!({}));
+    drop(daemon);
+
+    let end = image_end(&path);
+    println!(
+        "PROBE lvextend-under-running-qemu: rewrite after snapshot {} (lv before {before} bytes, image end {end} bytes)",
+        if rewrote { "ok" } else { "FAILED" }
+    );
+    assert!(
+        rewrote,
+        "running QEMU did not write past the old end of the lv{}",
+        state()
+    );
+    assert!(end > before, "image end {end} <= lv size before {before}");
+    assert!(qemu_io(&path, "qcow2", "read -P 0x22 64M 192M"));
+    let snapshots = Command::new("qemu-img")
+        .args(["snapshot", "-l", "-f", "qcow2"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&snapshots.stdout).contains("s1"),
+        "{snapshots:?}"
+    );
+    let map = Command::new("qemu-img")
+        .args(["map", "--output=json", "-f", "qcow2"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let map: serde_json::Value = serde_json::from_slice(&map.stdout).unwrap();
+    let first = &map[0];
+    println!(
+        "PROBE guest-trim: discard {} — first map entry {first}",
+        if trimmed { "ok" } else { "FAILED" }
+    );
+    assert!(trimmed);
+    assert_eq!(first["start"], 0, "{map}");
+    assert_eq!(first["data"], false, "{map}");
+    assert!(first["length"].as_u64().unwrap() >= 64 * MIB, "{map}");
+
+    storage.deactivate_volume(&pool, id, QCOW2).await.unwrap();
+    storage.delete_volume(&pool, id, QCOW2).await.unwrap();
+    assert!(lvs(&lv(id)).is_empty(), "{}", state());
 }

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { QuickCreate } from "@/composer/QuickCreate";
 import { nameFrom } from "@/composer/suggest";
+import { SnapshotReserve } from "@/storage/SanVmParts";
 import { trackTask } from "@/tasks/tasks";
 import { memoryMatchesBoot } from "@/vms/hotplug";
 import { descriptionError, snapshotNameError, snapshotSupport, volumeDisk } from "@/vms/snapshots";
@@ -43,7 +44,7 @@ export function memoryReason(vm: Vm, block: boolean): string | null {
 
 export function SnapshotCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
   const api = useApi();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const snapshots = useList("snapshot");
   const volumes = useList("volume");
   const pools = useList("storage-pool");
@@ -106,6 +107,8 @@ export function SnapshotCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
             {reason !== null && (
               <p className="basis-full text-xs text-muted-foreground">{t(reason)}</p>
             )}
+            {/* 공유 LVM qcow2 디스크면 VG에서 더 잡을 몫(계획 91 — 서버 dry_run, 메모리마다 다시 물음) */}
+            <SnapshotReserve vm={vm} memory={reason === null && v.memory} />
           </>
         )}
         problem={(v) => {
@@ -129,6 +132,14 @@ export function SnapshotCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
             // 메모리·바쁨 거절은 서버가 까닭을 말한다(목록의 VM이 늦어 핫플러그 중인 것을 모를 수 있다).
             if (err instanceof ApiError && SERVER_REASONS.includes(err.code)) {
               throw new Error(err.message, { cause: err });
+            }
+            // VG에 스냅샷 자리가 없다(507 — 계획 91): 서버의 셈(필요·남음)을 보인다
+            if (err instanceof ApiError && err.code === "insufficient_storage") {
+              const known = i18n.exists("san.snapshot.noRoom");
+              throw new Error(
+                known ? t("san.snapshot.noRoom", { message: err.message }) : err.message,
+                { cause: err },
+              );
             }
             throw err;
           }

@@ -3148,7 +3148,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = orbivisor_types::alert::default_safety_rules();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 92의 SDN 자동 관리 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3161,6 +3161,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
             "default-overcommit-exceeded",
+            "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
         ]
     );
@@ -3171,7 +3172,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 7);
+    assert_eq!(names(&rig.env).len(), 8);
     engine.shutdown().await;
 }
 
@@ -3214,6 +3215,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
             "default-overcommit-exceeded",
+            "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
         ]
     );
@@ -3259,8 +3261,9 @@ async fn hardware_defaults_wait_for_every_node() {
             .filter(|r| r.spec.condition.is_hardware())
             .count()
     };
-    // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`sdn-builtin`은 안다 — 계획 86·92 규칙 하나씩은 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 17);
+    // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`은 안다 — 계획 86·91-4·92 규칙
+    // 하나씩은 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 18);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3289,10 +3292,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 21
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 22
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 21);
+    assert_eq!(default_rules(&rig.env).len(), 22);
     engine.shutdown().await;
 }
 
@@ -3403,6 +3406,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-link-down",
             "default-node-offline",
             "default-overcommit-exceeded",
+            "default-pool-lock-host-conflict",
             "default-sdn-auto-failed",
             "default-sdn-quorum-lost",
         ]
@@ -3429,7 +3433,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 19);
+    assert_eq!(default_rules(&rig.env).len(), 20);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4075,8 +4079,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
         capacity_marked(&rig.env)
     })
     .await;
-    // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), SDN 자동 관리 하나(계획 92)
-    assert_eq!(default_rules(&rig.env).len(), 21);
+    // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92)
+    assert_eq!(default_rules(&rig.env).len(), 22);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4099,7 +4103,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 20);
+    assert_eq!(default_rules(&rig.env).len(), 21);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

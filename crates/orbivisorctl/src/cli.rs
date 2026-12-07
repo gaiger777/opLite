@@ -1495,8 +1495,61 @@ enum PoolCmd {
     },
 }
 
+/// iSCSI CHAP 자격(계획 91). 비밀은 인자로 받지 않는다 — 파일이나 표준 입력 한 줄.
+#[derive(Args, Default)]
+struct ChapArgs {
+    /// iSCSI CHAP 사용자 이름(공유 LVM 풀의 iSCSI 타깃). 모든 노드가 같은 자격으로 로그인한다.
+    #[arg(long)]
+    chap_user: Option<String>,
+    /// CHAP 비밀(12~255자, 보이는 ASCII)을 담은 파일(끝의 줄바꿈은 뗀다)
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "chap_user",
+        conflicts_with = "chap_secret_stdin"
+    )]
+    chap_secret_file: Option<PathBuf>,
+    /// CHAP 비밀을 표준 입력 한 줄로 받는다.
+    #[arg(long, requires = "chap_user")]
+    chap_secret_stdin: bool,
+    /// 상호 CHAP: 타깃이 노드에 자기를 증명하는 사용자 이름(가짜 타깃을 막는다 — 권함)
+    #[arg(long, requires = "chap_user")]
+    mutual_chap_user: Option<String>,
+    /// 상호 CHAP 비밀을 담은 파일(단방향 비밀과 달라야 한다)
+    #[arg(long, value_name = "FILE", requires = "mutual_chap_user")]
+    mutual_chap_secret_file: Option<PathBuf>,
+}
+
+/// `--chap-…`의 `chap` 본문(`{user, secret, mutual?}`). 사용자가 없으면 없다. 비밀은 파일이나 `input`(표준 입력) 한 줄.
+fn chap_body(args: &ChapArgs, input: &mut dyn std::io::BufRead) -> anyhow::Result<Option<Value>> {
+    let Some(user) = &args.chap_user else {
+        return Ok(None);
+    };
+    let secret = match (&args.chap_secret_file, args.chap_secret_stdin) {
+        (Some(file), _) => read_password(Some(file), "")?,
+        (None, true) => {
+            let mut line = String::new();
+            input
+                .read_line(&mut line)
+                .context("cannot read the chap secret from standard input")?;
+            line.trim_end_matches(['\r', '\n']).to_string()
+        }
+        (None, false) => {
+            anyhow::bail!("--chap-user needs --chap-secret-file or --chap-secret-stdin")
+        }
+    };
+    let mut chap = json!({ "user": user, "secret": secret });
+    if let Some(mutual) = &args.mutual_chap_user {
+        let Some(file) = &args.mutual_chap_secret_file else {
+            anyhow::bail!("--mutual-chap-user needs --mutual-chap-secret-file");
+        };
+        chap["mutual"] = json!({ "user": mutual, "secret": read_password(Some(file), "")? });
+    }
+    Ok(Some(chap))
+}
+
 #[derive(Args)]
-#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days"])))]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["shared", "no_shared", "backups", "backup_lock_days", "chap_user", "no_chap", "iscsi_extra_portal", "no_iscsi_extra_portals"])))]
 struct PoolSet {
     pool: String,
     /// 모든 노드가 이 경로에서 같은 파일을 보는 공유 스토리지다.
@@ -1517,11 +1570,34 @@ struct PoolSet {
     /// `--backup-lock-days`로 정책을 켜거나 늘릴 때의 확인: 풀 이름
     #[arg(long, value_name = "NAME", requires = "backup_lock_days")]
     confirm: Option<String>,
+    /// iSCSI CHAP 자격을 통째로 바꾼다(계획 91 — 노드는 기록을 바꾸지만 있는 세션은 끊지 않는다: 다음 다시 로그인부터).
+    #[command(flatten)]
+    chap: ChapArgs,
+    /// iSCSI CHAP을 끈다(세션은 끊지 않는다).
+    #[arg(long, conflicts_with = "chap_user")]
+    no_chap: bool,
+    /// 더 로그인할 iSCSI 포털(다중 경로, 여러 번 — 목록 통째). 목록에서 뺀 포털의 세션은 끊지 않는다.
+    #[arg(
+        long,
+        value_name = "HOST[:PORT]",
+        conflicts_with = "no_iscsi_extra_portals"
+    )]
+    iscsi_extra_portal: Vec<String>,
+    /// 추가 iSCSI 포털을 모두 뺀다.
+    #[arg(long)]
+    no_iscsi_extra_portals: bool,
 }
 
-/// `pool set`의 요청 본문(`PATCH /storage-pools/{key}`). 주지 않은 값은 보내지 않는다.
+/// `pool set`의 요청 본문(`PATCH /storage-pools/{key}`). 주지 않은 값은 보내지 않는다. CHAP 자격(비밀을 읽어야 함)은
+/// [`chap_body`]가 따로 넣는다.
 fn pool_set_body(set: &PoolSet) -> Value {
     let mut body = json!({});
+    if set.no_chap {
+        body["iscsi_chap"] = Value::Null;
+    }
+    if !set.iscsi_extra_portal.is_empty() || set.no_iscsi_extra_portals {
+        body["iscsi_portals"] = json!(set.iscsi_extra_portal);
+    }
     if set.shared || set.no_shared {
         body["shared"] = json!(set.shared);
     }
@@ -1551,6 +1627,19 @@ fn pool_set_summary(set: &PoolSet) -> String {
         .backup_lock_days
         .map(|d| format!("backups locked for {d} days"));
     parts.extend(lock.as_deref());
+    if set.chap.chap_user.is_some() {
+        parts.push("chap set");
+    } else if set.no_chap {
+        parts.push("chap off");
+    }
+    let portals = (!set.iscsi_extra_portal.is_empty() || set.no_iscsi_extra_portals).then(|| {
+        if set.iscsi_extra_portal.is_empty() {
+            "no extra iscsi portals".to_string()
+        } else {
+            format!("extra iscsi portals {}", set.iscsi_extra_portal.join(" "))
+        }
+    });
+    parts.extend(portals.as_deref());
     parts.join(", ")
 }
 
@@ -1592,6 +1681,13 @@ struct PoolCreate {
     /// 공유 VG가 놓인 iSCSI 타깃 이름(IQN)
     #[arg(long, requires_all = ["lvm_shared", "iscsi_portal"], conflicts_with_all = ["path", "nfs", "lvm_thin", "zfs", "rbd"])]
     iscsi_target: Option<String>,
+    /// 더 로그인할 iSCSI 포털(다중 경로, 여러 번 — 최대 7). 노드는 포털마다 세션을 열고, 세션이 둘 이상이면 VG가
+    /// multipath 장치 위에 있어야 준비된다.
+    #[arg(long, value_name = "HOST[:PORT]", requires = "iscsi_portal")]
+    iscsi_extra_portal: Vec<String>,
+    /// iSCSI CHAP 자격(계획 91, `--iscsi-portal`과 함께)
+    #[command(flatten)]
+    chap: ChapArgs,
     /// `--path`가 모든 노드가 같은 데이터를 보는 공유 스토리지(밖에서 마운트한 공유 디렉터리)다.
     /// NFS·RBD·공유 LVM 풀은 늘 공유다.
     #[arg(long, requires = "path", conflicts_with = "nfs")]
@@ -1610,7 +1706,8 @@ struct PoolCreate {
     folder: Option<String>,
 }
 
-/// `pool create`의 요청 본문. NFS·RBD·공유 LVM 풀의 `shared`는 적지 않는다(서버가 늘 공유로 둔다).
+/// `pool create`의 요청 본문. NFS·RBD·공유 LVM 풀의 `shared`는 적지 않는다(서버가 늘 공유로 둔다). CHAP 자격(비밀을 읽어야
+/// 함)은 [`chap_body`]가 따로 넣는다.
 fn pool_create_body(args: PoolCreate) -> Value {
     let PoolCreate {
         name,
@@ -1625,6 +1722,8 @@ fn pool_create_body(args: PoolCreate) -> Value {
         lvm_shared,
         iscsi_portal,
         iscsi_target,
+        iscsi_extra_portal,
+        chap: _,
         shared,
         nodes,
         backups,
@@ -1645,9 +1744,13 @@ fn pool_create_body(args: PoolCreate) -> Value {
         }),
         (None, None, None, None, Some(vg)) => {
             // 포털과 타깃은 clap이 함께 받게 한다.
-            let iscsi = iscsi_portal
-                .zip(iscsi_target)
-                .map(|(portal, target)| json!({ "portal": portal, "target": target }));
+            let iscsi = iscsi_portal.zip(iscsi_target).map(|(portal, target)| {
+                let mut iscsi = json!({ "portal": portal, "target": target });
+                if !iscsi_extra_portal.is_empty() {
+                    iscsi["portals"] = json!(iscsi_extra_portal);
+                }
+                iscsi
+            });
             json!({ "kind": "lvm-shared", "vg": vg, "iscsi": iscsi })
         }
         (None, None, None, None, None) => json!({ "kind": "dir", "path": path }),
@@ -7424,7 +7527,8 @@ fn value_name<T: ValueEnum>(v: T) -> String {
     v.to_possible_value().unwrap().get_name().to_string()
 }
 
-/// 볼륨 형식. 주지 않았으면 풀을 읽어 그 종류의 기본값으로 정한다.
+/// 볼륨 형식. 주지 않았으면 풀을 읽어 그 종류의 기본값으로 정한다. 공유 LVM 풀이면 클러스터 기능도 읽는다(모든 노드가
+/// `lvm-shared-qcow2`를 알 때만 qcow2 — 읽지 못하면(옛 서버) raw).
 async fn volume_format(
     client: &Client,
     pool: &str,
@@ -7439,16 +7543,26 @@ async fn volume_format(
                     "cannot read storage pool {pool:?} to choose a volume format; pass --format"
                 )
             })?;
-            Ok(pool_default_format(&pool))
+            let qcow2_ok = pool["spec"]["backend"]["kind"] == "lvm-shared"
+                && client.get("/cluster/features").await.is_ok_and(|c| {
+                    c["features"]
+                        .as_array()
+                        .is_some_and(|f| f.iter().any(|f| f == "lvm-shared-qcow2"))
+                });
+            Ok(pool_volume_format(&pool, qcow2_ok))
         }
     }
 }
 
-/// 풀 종류의 기본 볼륨 형식: 블록 풀(LVM-thin, ZFS, RBD, 공유 LVM)은 raw(스냅샷은 블록 스냅샷,
-/// 공유 LVM은 스냅샷 없음), 파일 풀은 qcow2
-fn pool_default_format(pool: &Value) -> Format {
+/// 풀 종류의 기본 볼륨 형식(서버의 `default_pool_format`): LVM-thin·ZFS·RBD는 raw(스냅샷은 블록 스냅샷), 공유 LVM은
+/// `lvm_shared_qcow2`(모든 노드가 앎)면 qcow2 아니면 raw, 파일 풀은 qcow2
+fn pool_volume_format(pool: &Value, lvm_shared_qcow2: bool) -> Format {
     let kind = &pool["spec"]["backend"]["kind"];
-    if kind == "lvm-thin" || kind == "zfs" || kind == "rbd" || kind == "lvm-shared" {
+    if kind == "lvm-thin"
+        || kind == "zfs"
+        || kind == "rbd"
+        || (kind == "lvm-shared" && !lvm_shared_qcow2)
+    {
         Format::Raw
     } else {
         Format::Qcow2
@@ -7748,7 +7862,13 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 } else {
                     let nodes = items(&client.get("/nodes").await?);
                     write!(out, "{}", describe_pool(&pool))?;
-                    table(out, POOL_NODE_HEADERS, &pool_node_rows(&pool, &nodes))?;
+                    if pool["spec"]["backend"]["iscsi"].is_object() {
+                        let rows = pool_iscsi_node_rows(&pool, &nodes);
+                        table(out, POOL_ISCSI_NODE_HEADERS, &rows)?;
+                    } else {
+                        table(out, POOL_NODE_HEADERS, &pool_node_rows(&pool, &nodes))?;
+                    }
+                    write_shared_vg(out, &pool, &nodes)?;
                 }
             }
             PoolCmd::Create(args) => {
@@ -7757,7 +7877,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     Some(f) => resolve_folder(&client, "storage", f).await?,
                     None => None,
                 };
+                if args.chap.chap_user.is_some() && args.iscsi_portal.is_none() {
+                    anyhow::bail!("--chap-user needs --iscsi-portal and --iscsi-target");
+                }
+                let chap = chap_body(&args.chap, &mut std::io::stdin().lock())?;
                 let mut body = pool_create_body(*args);
+                if let Some(chap) = chap {
+                    body["spec"]["backend"]["iscsi"]["chap"] = chap;
+                }
                 if let Some(id) = folder {
                     body["spec"]["folder"] = json!(id);
                 }
@@ -7778,11 +7905,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                         set.confirm.as_deref(),
                     )?;
                 }
+                let mut body = pool_set_body(&set);
+                if let Some(chap) = chap_body(&set.chap, &mut std::io::stdin().lock())? {
+                    body["iscsi_chap"] = chap;
+                }
                 client
-                    .patch(
-                        &format!("/storage-pools/{}", seg(&set.pool)),
-                        &pool_set_body(&set),
-                    )
+                    .patch(&format!("/storage-pools/{}", seg(&set.pool)), &body)
                     .await?;
                 writeln!(out, "storage pool {}: {}", set.pool, pool_set_summary(&set))?;
             }
@@ -11493,6 +11621,24 @@ fn describe_pool(pool: &Value) -> String {
             text.push_str(&format!("{key}: {value}\n"));
         }
     }
+    // iSCSI 추가 포털·CHAP 사용자(계획 91 — 비밀은 서버가 보내지 않는다)
+    if let Some(portals) = b["iscsi"]["portals"].as_array() {
+        let list: Vec<String> = portals.iter().map(cell).collect();
+        text.push_str(&format!("extra portals: {}\n", list.join(", ")));
+    }
+    let chap = &b["iscsi"]["chap"];
+    if chap.is_object() {
+        let mutual = &chap["mutual"];
+        if mutual.is_object() {
+            text.push_str(&format!(
+                "chap: {} (mutual: {})\n",
+                cell(&chap["user"]),
+                cell(&mutual["user"])
+            ));
+        } else {
+            text.push_str(&format!("chap: {}\n", cell(&chap["user"])));
+        }
+    }
     text.push_str(&format!("shared: {}\n", cell(&pool["spec"]["shared"])));
     // 백업 풀만 적는다(옛 서버와 끈 풀은 보내지 않는다).
     if pool["spec"]["backups"] == true {
@@ -11541,6 +11687,78 @@ fn pool_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
             ]
         })
         .collect()
+}
+
+/// iSCSI 풀의 `pool get` 노드별 열(이니시에이터 이름·세션 수 — 계획 91)
+const POOL_ISCSI_NODE_HEADERS: &[&str] = &[
+    "NODE",
+    "READY",
+    "SIZE",
+    "AVAILABLE",
+    "INITIATOR",
+    "SESSIONS",
+    "ERROR",
+];
+
+/// [`pool_node_rows`]에 노드가 알린 이니시에이터 이름과 그 타깃의 세션 수를 더한다(모르면 `-`).
+fn pool_iscsi_node_rows(pool: &Value, nodes: &[Value]) -> Vec<Vec<String>> {
+    pool_node_rows(pool, nodes)
+        .into_iter()
+        .zip(pool_nodes(pool, nodes))
+        .map(|(mut row, n)| {
+            let iscsi = n.map_or(&Value::Null, |n| &pool_state(pool, n)["iscsi"]);
+            row.insert(4, cell(&iscsi["sessions"]));
+            row.insert(4, cell(&iscsi["initiator"]));
+            row
+        })
+        .collect()
+}
+
+/// `pool get`의 공유 VG 열(계획 91-4 — 공유 LVM 풀만)
+const SHARED_VG_HEADERS: &[&str] = &["NODE", "VG UUID", "LOCK", "HOST_ID"];
+
+/// 공유 LVM 풀이면 노드마다 알린 VG UUID·잠금 종류·lvmlockd host_id 표와, 같은 sanlock VG에 같은 host_id를 알린 노드가 있으면
+/// 경고 줄(계획 91-4 §9.6). VG를 알린 노드가 없거나 다른 풀이면 아무것도 쓰지 않는다.
+fn write_shared_vg(out: &mut dyn Write, pool: &Value, nodes: &[Value]) -> anyhow::Result<()> {
+    if pool["spec"]["backend"]["kind"] != "lvm-shared" {
+        return Ok(());
+    }
+    let mut rows = Vec::new();
+    let mut by_host: std::collections::BTreeMap<(String, u64), Vec<String>> = Default::default();
+    for n in pool_nodes(pool, nodes).into_iter().flatten() {
+        let vg = &pool_state(pool, n)["shared_vg"];
+        if !vg.is_object() {
+            continue;
+        }
+        if let (Some(id), "sanlock") = (
+            vg["host_id"].as_u64(),
+            vg["lock_type"].as_str().unwrap_or(""),
+        ) {
+            by_host
+                .entry((cell(&vg["uuid"]), id))
+                .or_default()
+                .push(cell(&n["name"]));
+        }
+        rows.push(vec![
+            cell(&n["name"]),
+            cell(&vg["uuid"]),
+            cell(&vg["lock_type"]),
+            vg["host_id"].as_u64().map_or("-".into(), |h| h.to_string()),
+        ]);
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    writeln!(out)?;
+    table(out, SHARED_VG_HEADERS, &rows)?;
+    for ((_, id), names) in by_host.into_iter().filter(|(_, n)| n.len() > 1) {
+        writeln!(
+            out,
+            "warning: host_id {id} is used by {}; give every host that sees the volume group its own host_id",
+            names.join(", ")
+        )?;
+    }
+    Ok(())
 }
 
 /// 토큰 문자열 `opl_<id>_<secret>`의 id
@@ -14900,6 +15118,197 @@ mod tests {
         );
     }
 
+    /// 계획 91: 추가 포털은 본문에, CHAP 비밀은 파일·표준 입력 한 줄로만(인자로 받지 않음). `pool set`은 CHAP 통째·끄기·포털 목록.
+    #[test]
+    fn pool_chap_and_extra_portals() {
+        let parse = |argv: &[&str]| Cli::try_parse_from(argv).map(|cli| cli.cmd);
+        let create = |extra: &[&str]| {
+            let mut argv = vec![
+                "oplctl",
+                "pool",
+                "create",
+                "san",
+                "--lvm-shared",
+                "san",
+                "--iscsi-portal",
+                "10.0.0.5",
+                "--iscsi-target",
+                "iqn.2003-01.org.example:san",
+            ];
+            argv.extend_from_slice(extra);
+            match parse(&argv) {
+                Ok(Cmd::Pool {
+                    cmd: PoolCmd::Create(c),
+                }) => Ok(c),
+                Ok(_) => unreachable!(),
+                Err(e) => Err(e),
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("chap");
+        std::fs::write(&secret, "Node-Chap-S3cret\n").unwrap();
+        let mutual = dir.path().join("mutual");
+        std::fs::write(&mutual, "Target-Chap-S3cret").unwrap();
+        let (secret, mutual) = (secret.to_str().unwrap(), mutual.to_str().unwrap());
+        let c = create(&[
+            "--iscsi-extra-portal",
+            "10.0.1.5",
+            "--iscsi-extra-portal",
+            "10.0.2.5",
+            "--chap-user",
+            "node",
+            "--chap-secret-file",
+            secret,
+            "--mutual-chap-user",
+            "san",
+            "--mutual-chap-secret-file",
+            mutual,
+        ])
+        .unwrap();
+        assert_eq!(
+            chap_body(&c.chap, &mut std::io::empty()).unwrap(),
+            Some(json!({ "user": "node", "secret": "Node-Chap-S3cret",
+                         "mutual": { "user": "san", "secret": "Target-Chap-S3cret" } }))
+        );
+        assert_eq!(
+            pool_create_body(*c)["spec"]["backend"]["iscsi"],
+            json!({ "portal": "10.0.0.5", "target": "iqn.2003-01.org.example:san",
+                    "portals": ["10.0.1.5", "10.0.2.5"] })
+        );
+        let c = create(&["--chap-user", "node", "--chap-secret-stdin"]).unwrap();
+        let mut input = std::io::Cursor::new("From-Stdin-S3cret\r\nrest\n");
+        assert_eq!(
+            chap_body(&c.chap, &mut input).unwrap(),
+            Some(json!({ "user": "node", "secret": "From-Stdin-S3cret" }))
+        );
+        // 비밀 없는 사용자·상호 비밀 없는 상호 사용자는 실패, CHAP 없으면 없음
+        let c = create(&["--chap-user", "node"]).unwrap();
+        assert!(chap_body(&c.chap, &mut std::io::empty()).is_err());
+        let c = create(&[
+            "--chap-user",
+            "node",
+            "--chap-secret-file",
+            secret,
+            "--mutual-chap-user",
+            "san",
+        ])
+        .unwrap();
+        assert!(chap_body(&c.chap, &mut std::io::empty()).is_err());
+        assert_eq!(
+            chap_body(&create(&[]).unwrap().chap, &mut std::io::empty()).unwrap(),
+            None
+        );
+        for bad in [
+            &["--chap-secret-file", secret][..],
+            &["--mutual-chap-user", "san"],
+            &[
+                "--chap-user",
+                "u",
+                "--chap-secret-file",
+                secret,
+                "--chap-secret-stdin",
+            ],
+            &["--chap-secret", "plain"],
+        ] {
+            assert!(create(bad).is_err(), "{bad:?}");
+        }
+
+        let set = |extra: &[&str]| {
+            let mut argv = vec!["oplctl", "pool", "set", "san"];
+            argv.extend_from_slice(extra);
+            match parse(&argv) {
+                Ok(Cmd::Pool {
+                    cmd: PoolCmd::Set(s),
+                }) => Ok((pool_set_body(&s), pool_set_summary(&s), s)),
+                Ok(_) => unreachable!(),
+                Err(e) => Err(e),
+            }
+        };
+        let (body, summary, _) = set(&["--no-chap"]).unwrap();
+        assert_eq!(
+            (body, summary),
+            (json!({ "iscsi_chap": null }), "chap off".into())
+        );
+        let (body, summary, _) = set(&[
+            "--iscsi-extra-portal",
+            "10.0.1.5",
+            "--iscsi-extra-portal",
+            "10.0.2.5",
+        ])
+        .unwrap();
+        assert_eq!(body, json!({ "iscsi_portals": ["10.0.1.5", "10.0.2.5"] }));
+        assert_eq!(summary, "extra iscsi portals 10.0.1.5 10.0.2.5");
+        let (body, _, _) = set(&["--no-iscsi-extra-portals"]).unwrap();
+        assert_eq!(body, json!({ "iscsi_portals": [] }));
+        let (body, summary, s) =
+            set(&["--chap-user", "node", "--chap-secret-file", secret]).unwrap();
+        assert_eq!((body, summary), (json!({}), "chap set".into()));
+        assert_eq!(
+            chap_body(&s.chap, &mut std::io::empty()).unwrap(),
+            Some(json!({ "user": "node", "secret": "Node-Chap-S3cret" }))
+        );
+        assert!(set(&["--no-chap", "--chap-user", "node"]).is_err());
+        assert!(set(&[]).is_err());
+    }
+
+    /// iSCSI 풀의 `pool get`: 추가 포털·CHAP 사용자 줄, 노드 표에 이니시에이터 이름·세션 수
+    #[test]
+    fn pool_get_shows_iscsi_initiators_and_sessions() {
+        let san = json!({
+            "id": "id-san",
+            "name": "san",
+            "spec": {
+                "backend": {
+                    "kind": "lvm-shared", "vg": "san",
+                    "iscsi": { "portal": "10.0.0.5", "portals": ["10.0.1.5"],
+                               "target": "iqn.2003-01.org.example:san",
+                               "chap": { "user": "node", "mutual": { "user": "san" } } }
+                },
+                "nodes": [],
+                "shared": true,
+            },
+        });
+        let node = |name: &str, state: Value| {
+            json!({ "id": format!("id-{name}"), "name": name, "spec": {},
+                    "status": { "online": true, "pools": { "san": state } } })
+        };
+        let nodes = [
+            node(
+                "a",
+                json!({ "pool_id": "id-san", "ready": true, "total_bytes": 1u64 << 30,
+                        "available_bytes": 1u64 << 29,
+                        "iscsi": { "initiator": "iqn.1994-05.com.redhat:a", "sessions": 2 } }),
+            ),
+            node(
+                "b",
+                json!({ "pool_id": "id-san", "ready": false,
+                        "error": "iscsi login to 10.0.0.5 failed: CHAP authentication rejected (check the chap user and secret on the target)",
+                        "iscsi": { "initiator": "iqn.1994-05.com.redhat:b", "sessions": 0 } }),
+            ),
+            node("c", Value::Null),
+        ];
+        let mut out = describe_pool(&san).into_bytes();
+        table(
+            &mut out,
+            POOL_ISCSI_NODE_HEADERS,
+            &pool_iscsi_node_rows(&san, &nodes),
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "pool: san\n\
+             kind: lvm-shared\n\
+             location: san @ 10.0.0.5 iqn.2003-01.org.example:san\n\
+             extra portals: 10.0.1.5\n\
+             chap: node (mutual: san)\n\
+             shared: true\n\
+             NODE  READY  SIZE    AVAILABLE  INITIATOR                 SESSIONS  ERROR\n\
+             a     true   1.0GiB  512.0MiB   iqn.1994-05.com.redhat:a  2         -\n\
+             b     false  -       -          iqn.1994-05.com.redhat:b  0         iscsi login to 10.0.0.5 failed: CHAP authentication rejected (check the chap user and secret on the target)\n\
+             c     false  -       -          -                         -         no status reported yet\n"
+        );
+    }
+
     /// 받은 요청 줄을 `seen`에 남기고 경로에 맞는 JSON을 200으로 돌려주는 작은 HTTP 서버
     async fn fake_api(
         reply: fn(&str) -> Value,
@@ -15151,12 +15560,16 @@ mod tests {
     #[test]
     fn volume_format_defaults_to_pool_kind() {
         let pool = |kind: &str| json!({ "spec": { "backend": { "kind": kind } } });
-        assert_eq!(pool_default_format(&pool("lvm-thin")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("zfs")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("rbd")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("lvm-shared")), Format::Raw);
-        assert_eq!(pool_default_format(&pool("dir")), Format::Qcow2);
-        assert_eq!(pool_default_format(&pool("nfs")), Format::Qcow2);
+        for qcow2_ok in [false, true] {
+            assert_eq!(pool_volume_format(&pool("lvm-thin"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("zfs"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("rbd"), qcow2_ok), Format::Raw);
+            assert_eq!(pool_volume_format(&pool("dir"), qcow2_ok), Format::Qcow2);
+            assert_eq!(pool_volume_format(&pool("nfs"), qcow2_ok), Format::Qcow2);
+        }
+        // 계획 91-2: 공유 LVM은 모든 노드가 LV 위 qcow2를 알 때만 qcow2다.
+        assert_eq!(pool_volume_format(&pool("lvm-shared"), false), Format::Raw);
+        assert_eq!(pool_volume_format(&pool("lvm-shared"), true), Format::Qcow2);
         // --format를 주지 않으면 풀을 읽어 정하고, 주면 그대로 쓴다.
         let cli = Cli::try_parse_from([
             "oplctl", "volume", "create", "root", "--pool", "fast", "--size", "1G",
@@ -15449,6 +15862,46 @@ mod tests {
              id-gone  false  -     -          node not found\n\
              b        false  -     -          no status reported yet\n"
         );
+    }
+
+    /// 계획 91-4: 공유 LVM 풀의 `pool get`은 노드마다 VG UUID·잠금·host_id를 따로 표로 보이고, 같은 sanlock VG에 같은
+    /// host_id를 알린 노드가 있으면 경고 줄. 공유 VG를 알린 노드가 없거나 다른 풀이면 아무것도 쓰지 않는다.
+    #[test]
+    fn shared_vg_table_and_host_id_warning() {
+        let pool = json!({
+            "id": "p1", "name": "san",
+            "spec": { "backend": { "kind": "lvm-shared", "vg": "san" }, "nodes": [], "shared": true },
+        });
+        let node = |name: &str, vg: Value| {
+            json!({
+                "id": format!("id-{name}"), "name": name, "spec": { "address": "a" },
+                "status": { "online": true, "pools": { "san": { "pool_id": "p1", "ready": true, "shared_vg": vg } } },
+            })
+        };
+        let nodes = vec![
+            node(
+                "a",
+                json!({ "uuid": "U1", "lock_type": "sanlock", "host_id": 1 }),
+            ),
+            node(
+                "b",
+                json!({ "uuid": "U1", "lock_type": "sanlock", "host_id": 1 }),
+            ),
+            node("c", json!({ "uuid": "U1", "lock_type": "sanlock" })),
+        ];
+        let mut out = Vec::new();
+        write_shared_vg(&mut out, &pool, &nodes).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\nNODE  VG UUID  LOCK     HOST_ID\n\
+             a     U1       sanlock  1\n\
+             b     U1       sanlock  1\n\
+             c     U1       sanlock  -\n\
+             warning: host_id 1 is used by a, b; give every host that sees the volume group its own host_id\n"
+        );
+        let mut out = Vec::new();
+        write_shared_vg(&mut out, &pool, &[node("a", Value::Null)]).unwrap();
+        assert!(out.is_empty());
     }
 
     #[test]

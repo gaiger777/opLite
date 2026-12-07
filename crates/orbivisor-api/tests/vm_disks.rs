@@ -330,8 +330,8 @@ async fn disks_attach_and_detach_idempotently_on_a_stopped_vm() {
         body,
         json!({ "disk": {
             "volume": "pv-a", "bus": "scsi", "boot_order": null,
-            "serial": format!("ov{}", &hex[..18]),
-            "wwn": format!("0x5{}", &hex[..15]),
+            "serial": format!("ov{}", &hex[32 - 18..]),
+            "wwn": format!("0x5{}", &hex[32 - 15..]),
         } })
     );
     let stored = env

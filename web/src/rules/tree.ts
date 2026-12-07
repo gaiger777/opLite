@@ -511,6 +511,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "flow_denied":
       return "vm";
     case "pool_usage":
+    case "pool_lock_host_conflict":
       return "pool";
     case "task_failed":
     case "ha_recovery":

@@ -71,6 +71,25 @@ const raw = (name: string, poolName: string) => {
   return { ...v, spec: { ...v.spec, format: "raw" as const } };
 };
 
+it("snapshots shared LVM qcow2 disks like file pool disks (plan 91)", () => {
+  const disk = (v: ReturnType<typeof volume>) => volumeDisk(v, pools);
+  // LV 위 qcow2는 qcow2 내부 스냅샷 — 파일 풀 qcow2와 같은 방식이라 섞어도 된다
+  expect(snapshotSupport([disk(volume("q", "san"))])).toEqual({ kind: "ok", block: false });
+  expect(snapshotSupport([disk(volume("q", "san")), disk(volume("a", "local"))])).toEqual({
+    kind: "ok",
+    block: false,
+  });
+  // 블록 스냅샷과는 섞일 수 없고, raw는 그대로 막힌다(qcow2로 복사하면 됨)
+  expect(snapshotSupport([disk(volume("q", "san")), disk(raw("b", "fast"))])).toEqual({
+    kind: "mixed",
+  });
+  const shared = disk(raw("s", "san"));
+  expect(snapshotSupport([disk(volume("q", "san")), shared])).toEqual({
+    kind: "pool",
+    disk: shared,
+  });
+});
+
 it("decides like the server whether disks can be snapshotted", () => {
   const disk = (v: ReturnType<typeof volume>) => volumeDisk(v, pools);
   // 디스크가 없으면 스냅샷 방식을 따질 것이 없다.

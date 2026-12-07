@@ -1216,6 +1216,9 @@ pub(crate) mod tests {
                 "fleet-view",
                 "fleet-migrate",
                 "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity",
                 "sdn-builtin"
             ])
         );
@@ -1302,6 +1305,9 @@ pub(crate) mod tests {
                 "fleet-view",
                 "fleet-migrate",
                 "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity",
                 "sdn-builtin"
             ])
         );
@@ -1407,6 +1413,9 @@ pub(crate) mod tests {
                 "fleet-view",
                 "fleet-migrate",
                 "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity",
                 "sdn-builtin"
             ])
         );
@@ -1691,6 +1700,9 @@ pub(crate) mod tests {
                     "fleet-view",
                     "fleet-migrate",
                     "ai-create-draft",
+                    "iscsi-chap",
+                    "lvm-shared-qcow2",
+                    "lvm-shared-identity",
                     "sdn-builtin",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],

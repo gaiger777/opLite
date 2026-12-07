@@ -22,8 +22,8 @@ use crate::error::{ApiError, Json};
 use crate::resources::CreateRequest;
 use crate::state::AppState;
 use crate::volumes::{
-    CreateVolumeRequest, ResizeRequest, check_new_volume, create_volume, default_format,
-    delete_volume, find_pool, resize_volume,
+    CreateVolumeRequest, ResizeRequest, check_new_volume, create_volume, delete_volume, find_pool,
+    lvm_shared_qcow2, pool_default, resize_volume,
 };
 
 pub(crate) struct VolumeAdapter;
@@ -65,7 +65,8 @@ impl Adapter for VolumeAdapter {
         }
     }
 
-    /// 형식을 적지 않으면 풀의 기본(블록 풀은 raw, 그 밖은 qcow2 — `POST /volumes`를 부르는 웹과 같다)
+    /// 형식을 적지 않으면 풀의 기본(파일 풀·공유 LVM(모든 노드가 앎 — 계획 91)은 qcow2, 그 밖은 raw). 같은 계획이 만들
+    /// 풀은 그 백엔드로 정한다.
     fn create_defaults(
         &self,
         state: &AppState,
@@ -84,7 +85,7 @@ impl Adapter for VolumeAdapter {
             return Ok(());
         };
         let format = match find_pool(state, &pool) {
-            Ok(p) => serde_json::to_value(default_format(&p)).expect("format"),
+            Ok(p) => serde_json::to_value(pool_default(&state.cluster, &p)?).expect("format"),
             Err(_) => {
                 // 같은 계획이 만들 풀: 그 백엔드로 정한다.
                 let backend = planned
@@ -94,6 +95,7 @@ impl Adapter for VolumeAdapter {
                     .and_then(Value::as_str);
                 match backend {
                     Some("dir" | "nfs") | None => json!("qcow2"),
+                    Some("lvm-shared") if lvm_shared_qcow2(&state.cluster)? => json!("qcow2"),
                     Some(_) => json!("raw"),
                 }
             }

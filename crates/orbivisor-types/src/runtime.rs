@@ -254,6 +254,10 @@ pub struct RuntimeDisk {
     /// 읽기 전용으로 붙인다(계획 88). 거짓이면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// 게스트 TRIM을 저장소까지 내린다(형식·파일 노드의 `discard=unmap`, 계획 91 §8.2 — 공유 LVM 디스크). 거짓이면 쓰지
+    /// 않는다(다른 풀의 디스크는 계획 91 전과 같다).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discard: bool,
 }
 
 /// 디스크 소스의 종류. QEMU에 `driver=file`, `driver=host_device` 또는 `driver=rbd`로 넘긴다.
@@ -364,7 +368,16 @@ mod tests {
         };
         let json = serde_json::to_value(&block).unwrap();
         assert_eq!(json["kind"], "block");
+        assert_eq!(json.get("discard"), None);
         assert_eq!(serde_json::from_value::<RuntimeDisk>(json).unwrap(), block);
+        // 계획 91-2: 공유 LVM 디스크만 TRIM을 내린다. 거짓은 쓰지 않아 옛 모양 그대로다.
+        let trim = RuntimeDisk {
+            discard: true,
+            ..block
+        };
+        let json = serde_json::to_value(&trim).unwrap();
+        assert_eq!(json["discard"], true);
+        assert_eq!(serde_json::from_value::<RuntimeDisk>(json).unwrap(), trim);
     }
 
     #[test]

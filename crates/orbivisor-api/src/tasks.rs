@@ -69,7 +69,7 @@ use crate::tasks::failure::coded;
 use crate::updates::Updates;
 use crate::vm_imports::ImportCredentials;
 use crate::vms::{is_stopped, vm_uses_volume};
-use crate::volumes::{block_pool_kind, usable_node};
+use crate::volumes::usable_node;
 use orbivisor_types::task_failure::code;
 
 /// Task를 만든 API 요청의 사용자 id를 담는 레이블(요청 밖에서 만든 Task — 스케줄러·HA·정리 작업 — 에는 없다)
@@ -716,7 +716,8 @@ async fn deactivate_idle_volumes(ctx: &Ctx) {
 }
 
 /// 이 노드가 쓰는 볼륨([`deactivate_idle_volumes`]이 그대로 두는 볼륨)과 볼륨별 형식. 이 노드로
-/// 마이그레이션하는 중인 VM의 디스크도 쓰는 중이다(받는 QEMU를 띄우기 전에 켠다). 이 노드에서 보내는
+/// 마이그레이션하는 중인 VM의 디스크와 다른 클러스터에서 이 노드로 옮겨 오는 예약(`incoming`)의 디스크도 쓰는
+/// 중이다(받는 QEMU를 띄우기 전에 켠다). 이 노드에서 보내는
 /// 중인 VM은 원하는 상태가 running이고 마이그레이션 Task가 있다.
 async fn volumes_in_use(ctx: &Ctx) -> Result<(HashSet<Uuid>, HashMap<Uuid, ImageFormat>), String> {
     let me = ctx.config.node;
@@ -754,7 +755,9 @@ async fn volumes_in_use(ctx: &Ctx) -> Result<(HashSet<Uuid>, HashMap<Uuid, Image
         let used = task_vms.contains(&vm.id)
             || running.iter().any(|r| r.id == vm.id)
             || (vm.spec.node == Some(me) && vm.spec.power == PowerState::Running)
-            || vm.status.migration.as_ref().is_some_and(|m| m.node == me);
+            || vm.status.migration.as_ref().is_some_and(|m| m.node == me)
+            // 다른 클러스터에서 이 노드로 옮겨 오는 예약(계획 91-4 §9.4 — 확정 전 공유로 켠 LV·꺼진 채 받는 쓰기 내보내기)
+            || (vm.status.incoming.is_some() && vm.spec.node == Some(me));
         if used {
             // 떼는 중인 디스크(도는 QEMU에 아직 붙음)도 쓰는 중이다.
             let held = vm.status.hardware.iter().flat_map(|hw| &hw.disks);
@@ -2145,7 +2148,7 @@ async fn grow_storage(
         // ZFS는 1 MiB 단위로 올린다)를 알린다. 그래야 게스트가 보는 크기가 기록하는 크기와 같다.
         Some((vm, disk)) if vm.status.phase == VmPhase::Running => {
             let mut size_bytes = size_bytes;
-            if block_pool_kind(pool).is_some() {
+            if orbivisor_types::storage::pool_is_block(&pool.spec.backend) {
                 ctx.storage
                     .resize_volume(pool, id, volume.spec.format, size_bytes)
                     .await

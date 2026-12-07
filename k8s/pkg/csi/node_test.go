@@ -213,7 +213,7 @@ func TestNodeMountVolumeLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dev := filepath.Join(n.devices.dir, "wwn-0x50193a1b2c3d47e5")
+	dev := filepath.Join(n.devices.dir, "wwn-0x5a9b0c1d2e3f4a5b")
 	if n.mounter.formats != 1 || n.mounter.formatted[dev] != "xfs" {
 		t.Fatalf("formats %d %v", n.mounter.formats, n.mounter.formatted)
 	}
@@ -287,7 +287,7 @@ func TestNodeBlockVolume(t *testing.T) {
 	if mps, _ := n.mounter.List(); len(mps) != 0 || n.mounter.formats != 0 {
 		t.Fatalf("staged a block volume: %v", mps)
 	}
-	dev := filepath.Join(n.devices.dir, "virtio-ov0193a1b2c3d47e5f8a")
+	dev := filepath.Join(n.devices.dir, "virtio-ov5f8a9b0c1d2e3f4a5b")
 	if err := os.WriteFile(dev, make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestNodeVolumeHealth(t *testing.T) {
 	if r := reason(); r != "NotMounted" {
 		t.Fatalf("unmounted: %s", r)
 	}
-	if err := os.Remove(filepath.Join(n.devices.dir, "wwn-0x50193a1b2c3d47e5")); err != nil {
+	if err := os.Remove(filepath.Join(n.devices.dir, "wwn-0x5a9b0c1d2e3f4a5b")); err != nil {
 		t.Fatal(err)
 	}
 	if r := reason(); r != "DiskMissing" {

@@ -25,7 +25,7 @@ use crate::vm_imports::ova::{Ova, extract, parse_ova};
 use crate::vm_imports::{
     CREDENTIALS_LOST, DOWNLOADED_DISK, EXTRACTED_DISK, SOURCE_OVA, import_dir, import_spec,
 };
-use crate::volumes::{UPLOAD_RESERVE_BYTES, default_format};
+use crate::volumes::{UPLOAD_RESERVE_BYTES, pool_default};
 
 fn get_import(ctx: &Ctx, id: Uuid) -> Result<Option<VmImport>, String> {
     ctx.cluster
@@ -142,7 +142,7 @@ pub(super) async fn import(
         }
     }
     let pool = ready_pool(ctx, &run.pool)?;
-    let format = default_format(&pool);
+    let format = pool_default(&ctx.cluster, &pool).map_err(|e| e.to_string())?;
     let dir = source_dir(ctx, id)?;
     let origin = match esxi {
         Some((conn, datastore)) => {

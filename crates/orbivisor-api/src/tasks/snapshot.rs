@@ -15,7 +15,8 @@ use orbivisor_types::firmware::tpm_is_current;
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec, SnapshotStatus};
 use orbivisor_types::storage::{
-    StoragePool, StoragePoolSpec, Volume, VolumePhase, VolumeSpec, is_shared,
+    RUNNING_SNAPSHOT_RESERVE, RunningReserve, StoragePool, StoragePoolSpec, Volume, VolumePhase,
+    VolumeSpec, VolumeStatus, is_shared,
 };
 use orbivisor_types::task::Task;
 use orbivisor_types::vm::{Firmware, PowerState, ScheduleError, Vm, VmPhase, VmSpec, VmStatus};
@@ -578,6 +579,73 @@ pub(super) async fn create(ctx: &Ctx, vm_id: Uuid, id: Uuid) -> Result<Option<St
     Ok(quiesced.warning())
 }
 
+/// 공유 LVM qcow2 디스크마다 이제 찍을 내부 스냅샷의 자리를 LV에 잡는다(계획 91 §7.3): 대기 중인 스냅샷·백업·복사 리소스가
+/// 이미 있으므로 더 셀 것이 없다. 실행 중인 VM은 [`RUNNING_SNAPSHOT_RESERVE`]를 따른다 — `Extend`면 그냥 늘리고,
+/// `ExtendAndRefresh`면 늘린 뒤 QEMU가 장치를 다시 열게 하고, `OnlyIfReserved`면 이미 잡혀 있을 때만 찍는다(모자라면 실패).
+/// 늘렸으면 볼륨 상태의 `allocated_bytes`를 고친다(못 고쳐도 실패하지 않는다). `running`은 디스크를 쥔 켜진 VM이다.
+pub(super) async fn reserve_lvs(
+    ctx: &Ctx,
+    running: Option<&Vm>,
+    disks: &[(Volume, StoragePool)],
+) -> Result<(), String> {
+    let reserves = crate::snapshot_reserve::reserves(&ctx.cluster, disks, Default::default())
+        .map_err(|e| e.to_string())?;
+    for r in reserves {
+        if running.is_some()
+            && RUNNING_SNAPSHOT_RESERVE == RunningReserve::OnlyIfReserved
+            && r.grow_bytes > 0
+        {
+            return Err(format!(
+                "volume {:?} has no room reserved for another snapshot; stop the VM to take it",
+                r.volume.name
+            ));
+        }
+        let grew = ctx
+            .storage
+            .reserve_snapshot(&r.pool, r.volume.id, r.volume.spec.format, r.lv_bytes)
+            .await
+            .map_err(|e| {
+                format!(
+                    "cannot reserve space for the snapshot on volume {:?}: {e}",
+                    r.volume.name
+                )
+            })?;
+        if !grew {
+            continue;
+        }
+        if let Some(vm) = running
+            && RUNNING_SNAPSHOT_RESERVE == RunningReserve::ExtendAndRefresh
+        {
+            // QEMU 디스크 순번은 붙은 차례(기록)다. 기록이 없으면 스펙 차례.
+            let name = &r.volume.name;
+            let disk = match &vm.status.hardware {
+                Some(hw) => hw.disks.iter().position(|d| &d.volume == name),
+                None => vm.spec.disks.iter().position(|d| &d.volume == name),
+            }
+            .ok_or_else(|| format!("volume {name:?} is being released by VM {:?}", vm.name))?;
+            ctx.hv.refresh_disk(vm.id, disk).await.map_err(|e| {
+                format!(
+                    "volume {:?} grew but the VM cannot see the new size: {e}",
+                    r.volume.name
+                )
+            })?;
+        }
+        let status = VolumeStatus {
+            allocated_bytes: Some(r.lv_bytes),
+            allocated_at: Some(orbivisor_types::task::now_ms()),
+            ..r.volume.status.clone()
+        };
+        if let Err(e) = ctx
+            .cluster
+            .update_status::<VolumeSpec>(r.volume.id, &status)
+            .await
+        {
+            tracing::warn!(volume = %r.volume.id, error = %e, "cannot record the reserved size");
+        }
+    }
+    Ok(())
+}
+
 /// 스냅샷 `snapshot`의 UEFI 변수·TPM 상태 사본을 지운다. 없으면 넘어간다.
 async fn remove_firmware_copies(ctx: &Ctx, vm: Uuid, snapshot: Uuid) {
     for copy in [vars_copy(ctx, vm, snapshot), tpm_copy(ctx, vm, snapshot)]
@@ -632,6 +700,8 @@ where
     {
         tracing::warn!(vm = %vm_id, error = %e, "cannot clear backup jobs left on the VM");
     }
+    // 공유 LVM qcow2 디스크는 내부 스냅샷이 쓸 자리를 먼저 잡는다(계획 91 §7.3).
+    reserve_lvs(ctx, running.then_some(vm), disks).await?;
     // 실행 중인 VM의 블록 스냅샷: VM을 멈춰 블록 I/O를 비운 뒤 풀마다 저장소로 찍고, 찍기가
     // 실패해도 반드시 이어서 실행한다(설계 §5). 멈춘 구간은 `PAUSE_LIMIT`을 넘기지 않는다. QEMU가
     // 스스로 멈춘 VM(I/O 오류 등)은 멈추지도 이어서 실행하지도 않는다([`needs_pause`]).

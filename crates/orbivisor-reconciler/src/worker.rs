@@ -1009,6 +1009,13 @@ impl Worker {
                     return self.restart_hung(vm, status).await;
                 }
                 self.poll_guest(vm, &state, &mut status).await;
+                // 쓸 자리가 없어 멈춘 디스크가 있으면 상태 글로 알린다(계획 91 §7.3 안전망 — 공유 LVM 예약 셈이 틀렸다).
+                // 끄거나 이어서 실행하지 않는다(자리를 늘린 뒤 운영자가 이어서 실행한다).
+                if state.status == RuntimeStatus::Other("io-error".into())
+                    && status.last_error.is_none()
+                {
+                    status.last_error = self.no_space(vm).await;
+                }
             }
             // 방금까지 돌던 VM이 사라졌다. 왜 꺼졌는지(게스트 종료, 크래시) 이벤트로 안 뒤에 움직인다.
             // 기다려도 오지 않으면(이벤트 유실) 원하는 상태대로 다시 시작한다.
@@ -1933,6 +1940,44 @@ impl Worker {
 
     /// 게스트 정보 수집(계획 59 §8): 에이전트 채널이 있는 VM의 에이전트에서 `guest_info_interval`마다 정보를 모아 캐시에
     /// 둔다. 답하지 않으면 앞 정보를 그대로 둔다. VM이 실행 중이 아닌 동안(일시 정지 등)은 묻지 않는다.
+    /// 쓸 자리가 없어 멈춘 디스크([`Hypervisor::nospace_disks`])의 글: "disk N (volume V) ran out of space in volume group
+    /// G"(공유 LVM) 또는 "… in storage pool P". 없거나 읽지 못하면 `None`.
+    async fn no_space(&self, vm: &Vm) -> Option<String> {
+        let disk = *self.hv.nospace_disks(self.id).await.ok()?.first()?;
+        // 도는 차례는 기록의 것이고, 기록에 없으면 스펙의 차례다.
+        let volume = match vm
+            .status
+            .hardware
+            .as_ref()
+            .and_then(|hw| hw.disks.get(disk))
+        {
+            Some(d) => d.volume.clone(),
+            None => vm.spec.disks.get(disk)?.volume.clone(),
+        };
+        let place = self
+            .cluster
+            .get_by_name::<VolumeSpec>(&volume)
+            .ok()
+            .flatten()
+            .and_then(|v| {
+                self.cluster
+                    .get_by_name::<StoragePoolSpec>(&v.spec.pool)
+                    .ok()
+                    .flatten()
+            })
+            .map(|p| match &p.spec.backend {
+                orbivisor_types::storage::PoolBackend::LvmShared { vg, .. } => {
+                    format!("volume group {vg}")
+                }
+                _ => format!("storage pool {}", p.name),
+            })
+            .unwrap_or_else(|| "its storage".into());
+        Some(format!(
+            "disk {disk} (volume {volume}) ran out of space in {place}; the VM is paused until the \
+             volume has room"
+        ))
+    }
+
     async fn poll_guest(&mut self, vm: &Vm, state: &ActualState, status: &mut VmStatus) {
         if !vm.spec.agent_channel() {
             self.forget_guest();

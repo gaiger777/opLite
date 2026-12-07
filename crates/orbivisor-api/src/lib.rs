@@ -83,6 +83,7 @@ pub mod placement;
 mod placement_api;
 pub mod placement_board;
 mod placement_rules;
+mod pools;
 pub mod power_fence;
 mod principals;
 mod prometheus;
@@ -107,6 +108,7 @@ mod security_groups;
 mod settings;
 mod simulate;
 mod simulate_api;
+mod snapshot_reserve;
 mod snapshots;
 mod state;
 pub mod stores;
@@ -212,7 +214,8 @@ use crate::resources as r;
     components(schemas(
         dr::PreflightProblem,
         vms::VmActionPreview,
-        vms::VmMigratePreview
+        vms::VmMigratePreview,
+        snapshots::SnapshotPreview
     )),
 )]
 struct ApiDoc;

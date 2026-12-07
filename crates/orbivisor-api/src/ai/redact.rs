@@ -1323,6 +1323,33 @@ mod tests {
         assert_eq!(bad["manifest"], "<17 bytes, not JSON>");
     }
 
+    /// 계획 91: 풀의 iSCSI CHAP 비밀(단방향·상호)도 도구 입력·매니페스트에서 가린다. 사용자 이름은 남는다. 도구 결과(풀
+    /// 보기)는 API가 이미 비밀을 뺀다(`pools::redact`).
+    #[test]
+    fn chap_secrets_are_masked_for_audit_excerpts() {
+        let spec = json!({ "backend": { "kind": "lvm-shared", "vg": "san", "iscsi": {
+            "portal": "10.0.0.5", "target": "iqn.2003-01.org:opl",
+            "chap": { "user": "node", "secret": "Node-Chap-S3cret",
+                      "mutual": { "user": "san", "secret": "Target-Chap-S3cret" } } } } });
+        let manifest =
+            json!([{ "kind": "StoragePool", "metadata": { "name": "san" }, "spec": spec }]);
+        for input in [
+            json!({ "spec": spec }),
+            json!({ "manifest": manifest.to_string() }),
+        ] {
+            let text = mask_secrets(&input).to_string();
+            assert!(!text.contains("S3cret"), "{text}");
+            assert!(text.contains("node") && text.contains("san"), "{text}");
+        }
+        let masked = mask_secrets(&json!({ "spec": spec }));
+        assert_eq!(masked["spec"]["backend"]["iscsi"]["chap"]["secret"], "***");
+        assert_eq!(
+            masked["spec"]["backend"]["iscsi"]["chap"]["mutual"]["secret"],
+            "***"
+        );
+        assert_eq!(masked["spec"]["backend"]["iscsi"]["chap"]["user"], "node");
+    }
+
     /// 거꾸로 된 규칙(리뷰 1 I8): 아는 안전한 칸의 짧은 글만 `data`에 남는다 — 감사 `path`, 이력의 `old`·`new`, 게스트가
     /// 알리는 이름, LLDP 설명, Task 인자, 긴 글·빈칸 든 글은 모두 `untrusted_text`로 간다.
     #[test]

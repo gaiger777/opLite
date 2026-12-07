@@ -528,6 +528,10 @@ pub enum AlertCondition {
         )]
         within_secs: u32,
     },
+    /// 한 클러스터 안 두 노드가 같은 공유 LVM 풀(같은 VG)에 같은 sanlock host_id를 알림(계획 91-4 §9.6 — 기능
+    /// `lvm-shared-identity`, 리더가 노드 상태 `pools.*.shared_vg`로 평가, 대상 풀). 같은 VG를 보는 호스트의 host_id가
+    /// 겹치면 sanlock이 LV 잠금을 지키지 못한다(준비 판정은 sanlock의 거절에 맡긴다).
+    PoolLockHostConflict,
 }
 
 /// `flow_denied`가 세는 판정
@@ -769,6 +773,7 @@ impl AlertCondition {
             Self::OvercommitExceeded { .. } => "overcommit_exceeded",
             Self::TokenExpiring { .. } => "token_expiring",
             Self::FlowDenied { .. } => "flow_denied",
+            Self::PoolLockHostConflict => "pool_lock_host_conflict",
         }
     }
 
@@ -912,6 +917,16 @@ impl AlertCondition {
         matches!(self, Self::OvercommitExceeded { .. })
     }
 
+    /// 계획 91-4 조건(기능 `lvm-shared-identity`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_lvm_shared_identity(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_lvm_shared_identity());
+        }
+        matches!(self, Self::PoolLockHostConflict)
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -937,7 +952,8 @@ impl AlertCondition {
             | Self::NodeJoined
             | Self::NodePowerOff
             | Self::HaCheckObserved
-            | Self::TokenExpiring { .. } => Evaluator::Leader,
+            | Self::TokenExpiring { .. }
+            | Self::PoolLockHostConflict => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -988,7 +1004,7 @@ impl AlertCondition {
             Self::SdnGatewayUnavailable | Self::SdnGatewayFailover => SubjectKind::Router,
             Self::SdnLbMemberDown => SubjectKind::LoadBalancer,
             Self::VmMetric { .. } | Self::VmFailed | Self::FlowDenied { .. } => SubjectKind::Vm,
-            Self::PoolUsage { .. } => SubjectKind::Pool,
+            Self::PoolUsage { .. } | Self::PoolLockHostConflict => SubjectKind::Pool,
             Self::TaskFailed { .. } | Self::HaRecovery => SubjectKind::Task,
             Self::BackupJobFailed => SubjectKind::BackupJob,
             Self::BackupVerifyFailed | Self::BackupSuspicious => SubjectKind::Backup,
@@ -1058,7 +1074,11 @@ impl AlertCondition {
             || self.is_backup_suspicion()
             || self.is_declarative()
             || self.is_dr()
-            || matches!(self, AlertCondition::CertificateRenewFailed { .. })
+            || matches!(
+                self,
+                AlertCondition::CertificateRenewFailed { .. }
+                    | AlertCondition::PoolLockHostConflict
+            )
             || (self.is_sdn() && self.subject_kind() != SubjectKind::Node)
     }
 
@@ -2534,6 +2554,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-hw-raid-degraded",
             rule(AlertCondition::HwRaidDegraded, Severity::Warning, 60),
         ),
+        // 계획 91-4 §9.6: 클러스터 안 sanlock host_id 겹침(기능 `lvm-shared-identity` — 모든 노드가 알 때 깐다). 공유 LVM
+        // 풀이 없으면 늘 거짓이다.
+        (
+            "default-pool-lock-host-conflict",
+            rule(AlertCondition::PoolLockHostConflict, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2541,6 +2567,31 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 계획 91-4: host_id 겹침 조건은 리더가 풀마다 보고, 노드 거르기를 받지 않으며, 기능 `lvm-shared-identity`다.
+    #[test]
+    fn pool_lock_host_conflict_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "pool_lock_host_conflict" })).unwrap();
+        assert_eq!(c, AlertCondition::PoolLockHostConflict);
+        assert_eq!(c.kind(), "pool_lock_host_conflict");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Pool);
+        assert!(c.is_lvm_shared_identity() && !c.is_event() && !c.is_hardware());
+        assert!(!AlertCondition::NodeOffline.is_lvm_shared_identity());
+        let spec = AlertRuleSpec {
+            enabled: true,
+            condition: c,
+            for_secs: 0,
+            severity: Severity::Warning,
+            targets: Vec::new(),
+            repeat_secs: DEFAULT_REPEAT_SECS,
+            send_resolved: true,
+            nodes: vec!["n1".into()],
+            vms: Vec::new(),
+        };
+        assert!(spec.validate().is_err());
+    }
 
     /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`, 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
     #[test]
@@ -2556,7 +2607,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 21);
+        assert_eq!(rules.len(), 22);
         assert_eq!(
             rules
                 .iter()
@@ -2567,6 +2618,7 @@ mod tests {
         assert!(rules.iter().all(|(n, s)| s.condition.is_hardware()
             || s.condition.is_overcommit()
             || s.condition.is_sdn_auto()
+            || s.condition.is_lvm_shared_identity()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

@@ -172,6 +172,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
             format: ImageFormat::Qcow2,
             bus: DiskBus::VirtioBlk,
             boot_order: Some(1),
+            discard: false,
         }],
         nics: vec![],
         guest_agent: false,

@@ -535,6 +535,9 @@ pub const FEATURES: &[&str] = &[
     FLEET_VIEW,
     FLEET_MIGRATE,
     AI_CREATE_DRAFT,
+    ISCSI_CHAP,
+    LVM_SHARED_QCOW2,
+    LVM_SHARED_IDENTITY,
     SDN_BUILTIN,
 ];
 
@@ -644,6 +647,20 @@ pub const FLEET_VIEW: &str = "fleet-view";
 /// `vm-fleet-migrate`·`vm-fleet-move`·권한 `vm.fleet_move`·`/fleet/incoming*`·`PoolState.ceph_fsid`. 옛 노드는 새 값과 권한
 /// 이름을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`). 원격 클러스터에 없으면 409 `remote_upgrading`.
 pub const FLEET_MIGRATE: &str = "fleet-migrate";
+/// iSCSI CHAP·상호 CHAP·추가 포털(계획 91-1 §15.1): 공유 LVM 풀의 `iscsi.chap`·`iscsi.portals`, `PATCH /storage-pools/{key}`의
+/// `iscsi_chap`·`iscsi_portals`. `IscsiTarget`이 모르는 칸을 거절하므로 옛 노드는 새 칸이 든 풀을 풀지 못한다 — 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`).
+pub const ISCSI_CHAP: &str = "iscsi-chap";
+/// 공유 LVM 위 qcow2(계획 91 §6·§15.1): 공유 LVM 풀의 qcow2 볼륨 만들기·가져오기·복사 대상과 그 풀의 기본 형식 qcow2. 옛 노드는
+/// 그런 볼륨을 raw만 받는다며 열지 못하므로(VM을 켜지 못함 — 깨뜨리지는 않음) 모든 노드가 알릴 때만 만들고(409
+/// `cluster_upgrading`, 기본 형식은 raw로 남음) 배치는 알리지 않는 노드를 거른다.
+pub const LVM_SHARED_QCOW2: &str = "lvm-shared-qcow2";
+/// 공유 LVM도 클러스터 사이 같은 저장소(계획 91-4 — 설계 §9·§15.1): `PoolState.shared_vg`(VG UUID·잠금 종류·sanlock
+/// host_id), 공유 LVM의 `pool_identity`(`lvm-shared://<VG UUID>`, sanlock만), 예약 요청 디스크의 `lock_host_ids`·
+/// `volume_group_uuid`, 409 `lock_host_conflict`·`same_volume_group`, 경보 조건 `pool_lock_host_conflict`. 노드 상태의
+/// 선택 칸은 옛 노드가 버린다. 같은 저장소 모드는 두 클러스터 모두 알아야 한다(로컬 409 `cluster_upgrading`, 원격 409
+/// `remote_upgrading`).
+pub const LVM_SHARED_IDENTITY: &str = "lvm-shared-identity";
 
 /// 게스트 OS(`VmSpec.guest_os` — Windows on Arm의 `ramfb` 화면·USB CD-ROM). 옛 노드는 VM 스펙의 새 칸을 풀지 못하므로
 /// (`deny_unknown_fields`) 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
@@ -897,6 +914,44 @@ pub struct PoolState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub ceph_fsid: Option<String>,
+    /// iSCSI 공유 LVM 풀의 이 노드 쪽(계획 91 §4.2): 이니시에이터 이름과 그 타깃의 세션 수. iSCSI가 아니면 없고 쓰지 않는다
+    /// (옛 노드는 이 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub iscsi: Option<IscsiState>,
+    /// 공유 LVM 풀의 VG 정체와 이 노드의 sanlock host_id(계획 91-4 §9.2 — 같은 저장소 판정·host_id 겹침 검사). 노드가 풀을
+    /// 확인할 때 `vgs`·`lvmconfig`로 읽는다. 공유 LVM이 아니거나 읽지 못했으면 없고 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub shared_vg: Option<SharedVgState>,
+}
+
+/// 노드의 iSCSI 로그인 상태(계획 91)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct IscsiState {
+    /// 이 노드의 이니시에이터 이름(`/etc/iscsi/initiatorname.iscsi`의 `InitiatorName=` — 타깃 ACL에 넣는다). 읽지 못했으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub initiator: Option<String>,
+    /// 그 타깃에 로그인된 세션 수(포털마다 하나)
+    pub sessions: u32,
+}
+
+/// 한 노드에서 본 공유 VG(계획 91-4 §9.2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SharedVgState {
+    /// VG UUID(`vgs -o vg_uuid` 그대로 — 대소문자 구분). 같은 VG를 보는 모든 호스트에서 같다.
+    pub uuid: String,
+    /// 잠금 종류(`vg_lock_type`): `sanlock`·`dlm`
+    pub lock_type: String,
+    /// 이 노드의 lvmlockd host_id(`lvmconfig local/host_id`, 1~2000). 같은 sanlock VG를 보는 모든 호스트에서 달라야 한다.
+    /// 읽지 못했으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub host_id: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1390,6 +1445,9 @@ mod tests {
                 "fleet-view",
                 "fleet-migrate",
                 "ai-create-draft",
+                "iscsi-chap",
+                "lvm-shared-qcow2",
+                "lvm-shared-identity",
                 "sdn-builtin"
             ])
         );
@@ -1612,6 +1670,33 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert_eq!(FEATURES.last(), Some(&SDN_BUILTIN));
+    }
+
+    /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).
+    #[test]
+    fn pool_state_shared_vg_is_optional() {
+        let old = r#"{"pool_id":"00000000-0000-0000-0000-000000000000","ready":true,"error":null,"total_bytes":10,"available_bytes":5}"#;
+        let state: PoolState = serde_json::from_str(old).unwrap();
+        assert_eq!(state.shared_vg, None);
+        assert_eq!(serde_json::to_string(&state).unwrap(), old);
+        let state = PoolState {
+            shared_vg: Some(SharedVgState {
+                uuid: "Ab1cD2-eF3g".into(),
+                lock_type: "sanlock".into(),
+                host_id: Some(7),
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            json["shared_vg"],
+            serde_json::json!({ "uuid": "Ab1cD2-eF3g", "lock_type": "sanlock", "host_id": 7 })
+        );
+        assert_eq!(serde_json::from_value::<PoolState>(json).unwrap(), state);
+        let unknown: SharedVgState =
+            serde_json::from_value(serde_json::json!({ "uuid": "u", "lock_type": "dlm" })).unwrap();
+        assert_eq!(unknown.host_id, None);
+        assert!(FEATURES.contains(&LVM_SHARED_IDENTITY));
     }
 
     /// 계획 80-4: VM 사용 목록을 알린다.

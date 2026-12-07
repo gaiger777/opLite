@@ -235,6 +235,19 @@ impl Filter {
         {
             crate::backup_stores::redact_json(&mut resource.spec);
         }
+        // iSCSI CHAP 비밀(계획 91)
+        if let WatchEvent::Put {
+            kind: Kind::StoragePool,
+            resource,
+        }
+        | WatchEvent::Deleted {
+            kind: Kind::StoragePool,
+            resource,
+            ..
+        } = &mut event
+        {
+            crate::pools::redact_json(&mut resource.spec);
+        }
         // 백업에는 목록·조회처럼 셈한 잠금(`status.lock`, 계획 78)을 넣는다.
         if let WatchEvent::Put {
             kind: Kind::Backup,

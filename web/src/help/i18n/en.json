@@ -150,10 +150,16 @@
       },
       "kind": {
         "what": "Chooses where and how disks are stored.",
-        "how": "Directory: simplest, a folder on the node's disk (qcow2 files — snapshots).\nLVM-thin: fast, takes only what is written, snapshots (per node).\nZFS: compression and snapshots (per node).\nNFS: a NAS share used by all nodes.\nCeph RBD: distributed storage across several nodes' disks, used by all nodes.\nShared LVM: a SAN (iSCSI/FC) LUN used by all nodes, no snapshots.",
+        "how": "Directory: simplest, a folder on the node's disk (qcow2 files — snapshots).\nLVM-thin: fast, takes only what is written, snapshots (per node).\nZFS: compression and snapshots (per node).\nNFS: a NAS share used by all nodes.\nCeph RBD: distributed storage across several nodes' disks, used by all nodes.\nShared LVM: a SAN (iSCSI/FC) LUN used by all nodes; qcow2 volumes take snapshots, raw ones don't.",
         "when": "Start with Directory. With several nodes and a NAS use NFS; with 3+ nodes that each have spare disks use Ceph.",
         "diagram": "storageSharing",
         "caution": "The kind cannot be changed later. VMs on a per-node pool are restarted by HA only on a node that has a replica of their disks."
+      },
+      "chap": {
+        "what": "CHAP makes the iSCSI target check a user and secret before a node may log in. Mutual CHAP makes the target prove itself to the node too.",
+        "how": "Every node uses the same CHAP user and secret. The secret is write-only: views, watch, history and exports never show it, and a node writes it into its iSCSI node record only when it changes. Extra portals give each node one session per portal; the LUN must then be on multipathd.",
+        "when": "Use CHAP whenever the SAN network is shared with anything else, and mutual CHAP so a node never mounts a fake LUN.",
+        "caution": "Changing the secret keeps current sessions — nodes use it at their next login. If the target can't accept the old and new secret together, put the nodes into maintenance one at a time."
       },
       "thinpool": {
         "what": "A 'thin pool' inside LVM — VM disks are promised a size but only take the space they actually write.",
@@ -536,7 +542,7 @@
         "how": "qcow2: a file that takes only what is written. Supports snapshots and linked clones.\nraw: one plain file the full size of the disk. Fewer features, a little faster.",
         "when": "Usually keep qcow2 (the default). Use raw when disk speed matters a lot, as for a database, and snapshots are not needed.",
         "diagram": "thinOvercommit",
-        "caution": "LVM-thin, ZFS, Ceph and shared LVM pools have no choice: always raw (LVM-thin, ZFS and Ceph do the snapshots themselves; shared LVM has none)."
+        "caution": "LVM-thin, ZFS and Ceph pools have no choice: always raw (the pool does the snapshots itself). Shared LVM pools take qcow2 (default — snapshots, created at once) or raw (no snapshots); on a cluster that is still upgrading, raw only."
       },
       "size": {
         "what": "The disk size promised to the VM.",

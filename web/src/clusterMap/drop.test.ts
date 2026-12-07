@@ -1,7 +1,7 @@
 // 지도 끌어 옮기기의 놓을 자리 판정(계획 71 설계 §10.2 표 — 줄마다 하나, 위에서부터 첫 것).
 import type { Node, Task } from "@/api/types";
 import { type DropCtx, dragBlock, dropCheck, toVerdict } from "@/clusterMap/drop";
-import { levelOf } from "@/clusterMap/MapScene";
+import { levelOf } from "@/clusterMap/sceneMove";
 import { mapNode, mapVm } from "@/test/clusterMap";
 import { haGroup, placementRule } from "@/test/fixtures";
 

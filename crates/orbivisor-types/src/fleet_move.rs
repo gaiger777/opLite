@@ -390,12 +390,110 @@ pub struct FleetIncomingDisk {
     pub name: String,
     pub size_bytes: u64,
     pub format: ImageFormat,
-    /// 원본 풀의 정체(NFS·RBD만, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드.
+    /// 원본 풀의 정체(NFS·RBD·sanlock 공유 LVM, [`crate::storage::pool_identity`]). 대상 풀과 같으면 같은 저장소 모드.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub pool_identity: Option<String>,
     /// 대상 풀 이름
     pub target_pool: String,
+    /// 원본 풀이 공유 LVM이면 그 VG를 준비한 원본 노드들의 sanlock host_id(계획 91-4 §9.3 — 대상이 자기 노드들의 host_id와
+    /// 겹치면 409 `lock_host_conflict`). 원본 노드 가운데 host_id를 모르는 것이 있으면 없다(대상은 같은 VG면 409
+    /// `same_volume_group`). 공유 LVM이 아니면 없고 쓰지 않는다(기능 `lvm-shared-identity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub lock_host_ids: Option<Vec<u16>>,
+    /// 원본 풀이 공유 LVM이면 그 VG UUID(잠금 종류와 상관없이 — dlm VG도). 대상이 같은 VG에 복사하려 하면(같은 이름 LV가
+    /// 부딪침) 미리 409 `same_volume_group`으로 막는 근거(계획 91-4 §9.3 4). 공유 LVM이 아니면 없고 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub volume_group_uuid: Option<String>,
+}
+
+/// 두 클러스터의 sanlock host_id 가운데 겹치는 것(계획 91-4 §9.3 2, 순수 — 작은 차례, 겹침 없으면 빔). 같은 VG를 보는 모든
+/// 호스트의 host_id는 서로 달라야 sanlock이 LV 잠금을 지킨다.
+pub fn lock_hosts_conflict(a: &[u16], b: &[u16]) -> Vec<u16> {
+    let b: std::collections::BTreeSet<u16> = b.iter().copied().collect();
+    let common: std::collections::BTreeSet<u16> =
+        a.iter().copied().filter(|h| b.contains(h)).collect();
+    common.into_iter().collect()
+}
+
+/// 대상 풀이 원본과 같은 공유 VG를 볼 때의 판정 입력(계획 91-4 §9.3)
+#[derive(Debug, Clone)]
+pub struct SameVgCheck<'a> {
+    /// 디스크 이름(글에)
+    pub disk: &'a str,
+    /// 대상 VG 이름(글에)
+    pub vg: &'a str,
+    /// 두 정체(`lvm-shared://<UUID>`)가 같다 — sanlock VG
+    pub identity_matches: bool,
+    /// 대상이 원본 클러스터를 원격으로 등록했다(같은 CA 지문)
+    pub trusted: bool,
+    /// 대상 클러스터의 모든 노드가 `lvm-shared-identity`를 안다
+    pub feature: bool,
+    /// 원본이 보낸 host_id(없으면 원본이 옛 판이거나 모름)
+    pub source_hosts: Option<&'a [u16]>,
+    /// 대상 클러스터에서 그 VG를 준비한 노드들의 host_id(하나라도 모르면 없음)
+    pub target_hosts: Option<&'a [u16]>,
+}
+
+/// 같은 VG를 보는 디스크의 모드(계획 91-4 §9.3, 순수): 정체가 같고(sanlock) 서로 등록했고 기능이 있고 양쪽 host_id를 모두
+/// 알고 겹치지 않으면 같은 저장소(`Shared`). host_id가 겹치면 409 `lock_host_conflict`. 그 밖(dlm VG·등록 안 함·섞인 판·
+/// host_id 모름)은 복사가 같은 VG에 같은 이름 LV를 만들려다 부딪치므로 409 `same_volume_group`.
+pub fn same_vg_mode(c: &SameVgCheck<'_>) -> Result<FleetDiskMode, IncomingRefusal> {
+    let (disk, vg) = (c.disk, c.vg);
+    let blocked = |why: String| {
+        refuse(
+            "same_volume_group",
+            format!(
+                "disk {disk:?}: both clusters see volume group {vg:?}; copying into it would collide with the source \
+                 volume — {why}"
+            ),
+        )
+    };
+    if !c.identity_matches {
+        return Err(blocked(
+            "only sanlock volume groups can be handed over between clusters (dlm locks are per cluster); \
+             map the disk to another storage pool"
+                .into(),
+        ));
+    }
+    if !c.trusted {
+        return Err(blocked(
+            "register the source cluster as a remote in this cluster to hand the volume over without copying".into(),
+        ));
+    }
+    if !c.feature {
+        return Err(blocked(
+            "this cluster is being upgraded; try again when every node runs the new version".into(),
+        ));
+    }
+    let Some(source) = c.source_hosts else {
+        return Err(blocked(
+            "the source cluster did not report the lvmlockd host_id of its nodes (upgrade it, or set local/host_id \
+             on every node)"
+                .into(),
+        ));
+    };
+    let Some(target) = c.target_hosts else {
+        return Err(blocked(
+            "a node of this cluster has not reported its lvmlockd host_id (set local/host_id in lvmlocal.conf)".into(),
+        ));
+    };
+    let clash = lock_hosts_conflict(source, target);
+    if !clash.is_empty() {
+        let ids: Vec<String> = clash.iter().map(u16::to_string).collect();
+        return Err(refuse(
+            "lock_host_conflict",
+            format!(
+                "host_id {} {} used by nodes in both clusters; give every host that sees volume group {vg:?} its own \
+                 host_id (lvmlocal.conf local/host_id)",
+                ids.join(", "),
+                if clash.len() == 1 { "is" } else { "are" }
+            ),
+        ));
+    }
+    Ok(FleetDiskMode::Shared)
 }
 
 /// 예약 요청의 VM(설계 §8.3 — 스펙은 원본 그대로, 맵은 대상이 적용)
@@ -884,6 +982,110 @@ pub struct FleetResolveResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 91-4: host_id 겹침은 작은 차례로 한 번씩, 없으면 빔.
+    #[test]
+    fn lock_host_ids_conflict_table() {
+        assert_eq!(lock_hosts_conflict(&[1, 2], &[3, 4]), Vec::<u16>::new());
+        assert_eq!(lock_hosts_conflict(&[3, 1, 2, 3], &[3, 2, 9]), [2, 3]);
+        assert_eq!(lock_hosts_conflict(&[], &[1]), Vec::<u16>::new());
+        assert_eq!(lock_hosts_conflict(&[1], &[]), Vec::<u16>::new());
+    }
+
+    /// 계획 91-4 §9.3: 같은 VG를 보는 디스크의 판정 차례 — 정체(sanlock)·등록·기능·원본 host_id·대상 host_id·겹침.
+    #[test]
+    fn same_vg_mode_table() {
+        let ok = SameVgCheck {
+            disk: "web-root",
+            vg: "san",
+            identity_matches: true,
+            trusted: true,
+            feature: true,
+            source_hosts: Some(&[1, 2]),
+            target_hosts: Some(&[3, 4]),
+        };
+        assert_eq!(same_vg_mode(&ok), Ok(FleetDiskMode::Shared));
+        let refused = |c: SameVgCheck<'_>| same_vg_mode(&c).unwrap_err();
+        let r = refused(SameVgCheck {
+            target_hosts: Some(&[2, 3]),
+            ..ok.clone()
+        });
+        assert_eq!(r.code, "lock_host_conflict");
+        assert!(
+            r.message
+                .starts_with("host_id 2 is used by nodes in both clusters"),
+            "{}",
+            r.message
+        );
+        assert!(r.message.contains("\"san\""), "{}", r.message);
+        let r = refused(SameVgCheck {
+            target_hosts: Some(&[1, 2]),
+            ..ok.clone()
+        });
+        assert!(
+            r.message.starts_with("host_id 1, 2 are used"),
+            "{}",
+            r.message
+        );
+        for (c, why) in [
+            (
+                SameVgCheck {
+                    identity_matches: false,
+                    ..ok.clone()
+                },
+                "only sanlock",
+            ),
+            (
+                SameVgCheck {
+                    trusted: false,
+                    ..ok.clone()
+                },
+                "register the source cluster",
+            ),
+            (
+                SameVgCheck {
+                    feature: false,
+                    ..ok.clone()
+                },
+                "being upgraded",
+            ),
+            (
+                SameVgCheck {
+                    source_hosts: None,
+                    ..ok.clone()
+                },
+                "source cluster did not report",
+            ),
+            (
+                SameVgCheck {
+                    target_hosts: None,
+                    ..ok.clone()
+                },
+                "has not reported its lvmlockd host_id",
+            ),
+        ] {
+            let r = refused(c);
+            assert_eq!(r.code, "same_volume_group");
+            assert!(
+                r.message.contains("both clusters see volume group \"san\""),
+                "{}",
+                r.message
+            );
+            assert!(r.message.contains(why), "{}", r.message);
+        }
+    }
+
+    /// 계획 91-4: 공유 LVM 칸이 없는 예약 디스크는 옛 바이트 그대로(옛 대상이 `deny_unknown_fields`로 거절하지 않게).
+    #[test]
+    fn incoming_disk_lvm_fields_are_optional() {
+        let old = serde_json::json!({
+            "volume": Uuid::nil(), "name": "d", "size_bytes": 1, "format": "raw", "target_pool": "p"
+        });
+        let disk: FleetIncomingDisk = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(disk.lock_host_ids, None);
+        assert_eq!(disk.volume_group_uuid, None);
+        assert_eq!(serde_json::to_value(&disk).unwrap(), old);
+    }
     use crate::cpu::CpuSource;
 
     #[test]

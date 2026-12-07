@@ -460,6 +460,7 @@ fn with_qcow2_disk(mut vm: VmRuntimeSpec, path: &Path) -> VmRuntimeSpec {
         format: ImageFormat::Qcow2,
         bus: DiskBus::VirtioBlk,
         boot_order: None,
+        discard: false,
     });
     vm
 }
@@ -784,6 +785,7 @@ async fn raw_disk_bitmaps_do_not_survive_a_restart() {
         format: ImageFormat::Raw,
         bus: DiskBus::VirtioBlk,
         boot_order: None,
+        discard: false,
     });
     hv.start(&vm, None).await.unwrap();
     hv.add_bitmaps(vm.id, "opl-a").await.unwrap();
@@ -1420,6 +1422,7 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
         format,
         bus: DiskBus::VirtioBlk,
         boot_order: Some(1),
+        discard: false,
     });
     hv.start(&vm, None).await.unwrap();
     let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();

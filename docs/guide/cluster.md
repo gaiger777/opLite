@@ -1568,9 +1568,9 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 21개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·92).
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 22개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92).
 클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
-`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`도 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
 새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
@@ -1596,6 +1596,7 @@ Severity: warning
 | `default-hw-raid-degraded` | `hw_raid_degraded` | warning | 60초 |
 | `default-overcommit-exceeded` | `overcommit_exceeded`(`any` — 한도가 없으면 울리지 않음) | warning | 300초 |
 | `default-sdn-auto-failed` | `sdn_auto_failed`(SDN 자동 관리 실패 — 자동 관리가 없으면 대상이 없어 울리지 않음) | warning | 0 |
+| `default-pool-lock-host-conflict` | `pool_lock_host_conflict`(같은 sanlock VG에 같은 host_id — [저장소](storage.md), 공유 LVM 풀이 없으면 울리지 않음) | warning | 0 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의

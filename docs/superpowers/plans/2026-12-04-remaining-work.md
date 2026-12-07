@@ -13,7 +13,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 - CLI로 바꾼 것이 사용량 "무엇으로"에 "API"로 적힘(`orbivisorctl`이 선언형 적용 때만 머리를 보냄, 계획 73 설정 이력도 같음) — 따로 고침.
 - 하루 두 번 켜고 끄는 VM 1,000대면 5년 사건 ≈ 0.8 GiB(예산 0.5 GiB) — 긴 soak 뒤 이진 부호화 판단.
 - 첫 화면 묶음 ko 506 KB(예산 479 KB, main도 이미 넘음 — 잼 방법이 계획 77과 같은지부터 확인).
-- 인프라 지도 묶음 gzip 26.1 kB(예산 24 KiB, 고도화 전에도 25.9) — `MapScene` 끌기 코드를 늦은 조각으로.
+- ~~인프라 지도 묶음 gzip 26.1 kB(예산 24 KiB)~~ — 2026-12-07 `fix/map-chunk`로 25.43 kB, 예산을 26 KiB로 올림(남은 것은 첫 화면 도구 띠·그림).
 - 계획 85: S3 백업 저장소 폼 1440에서 17~33 px 안쪽 스크롤(알고 둠), svc01 전체 시험·실험실 배포 확인 안 함.
 
 ## 만들기 개편(CX) — 가지 `feat/create-ux`
@@ -42,7 +42,8 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 
 ## 다음 로드맵
 - K8s → flow→SG → fleet → **SAN 개선** → **SDN 내장화** → energy (번호는 이어서 — 계획 90 fleet, 91 SAN 개선, 92 SDN 내장화, 93 energy).
-- 계획 91 SAN 개선(2026-12-06 사용자 요청 "계획 90 끝나고 SAN 개선 계획으로"): 공유 LVM(iSCSI·FC·멀티패스) 풀의 제약 줄이기 — iSCSI CHAP 인증, 공유 LVM 스냅샷(LVM 스냅샷 또는 LV 위 qcow2), 공유 LVM을 클러스터 사이 "같은 저장소" 판정(계획 90 `pool_identity`)에 넣기. 함께 볼 것: 씬 프로비저닝(만들 때 0 채우기 대신), raw만인 제약, 백업 보관 위치. 계획 90 다음에 설계부터.
+- 계획 91 SAN 개선(2026-12-06 사용자 요청 "계획 90 끝나고 SAN 개선 계획으로"): 공유 LVM(iSCSI·FC·멀티패스) 풀의 제약 줄이기 — iSCSI CHAP 인증, 공유 LVM 스냅샷(LVM 스냅샷 또는 LV 위 qcow2), 공유 LVM을 클러스터 사이 "같은 저장소" 판정(계획 90 `pool_identity`)에 넣기. 함께 볼 것: 씬 프로비저닝(만들 때 0 채우기 대신), raw만인 제약, 백업 보관 위치. 계획 90 다음에 설계부터. → 설계·계획 작성(2026-12-07, 가지 `feat/plan91-san`) — `2026-12-07-plan91-san.md`: 단계 91-1 iSCSI CHAP·상호 CHAP·여러 포털, 91-2 LV 위 qcow2(새 기본·0 채우기 없음·TRIM), 91-3 qcow2 내부 스냅샷(스냅샷마다 LV 예약), 91-4 같은 저장소 정체(VG UUID·sanlock·host_id), 91-5 웹, 91-6 마무리(실험실은 12/14 뒤). 주인 물음 12개는 권고안으로 진행.
+  - 2026-12-07: 설계·계획(`specs/2026-12-07-san-design.md`, `plans/2026-12-07-plan91-san.md`), 91-1 CHAP·91-2 공유 LVM qcow2·91-3 스냅샷(공간 미리 잡기·507)·91-4 VG 판정·91-5 웹 구현, main 합침(6f47ced7)·svc01 일반 시험 통과·실험실 배포. 같이 고친 것: 디스크 시리얼·WWN을 UUIDv7 뒤쪽에서(같은 ms 볼륨 충돌 — CSI 이름 규칙도). 남음: 91-6 실험실(12/14 뒤 — iSCSI·CHAP·lvextend 탐침·sanlock host_id), `RUNNING_SNAPSHOT_RESERVE`는 탐침 결과 따라 바꿈.
 - 계획 92 SDN 내장화(2026-12-06 사용자 결정): **A안 먼저** — 처음 설정 마법사·`cluster init`에서 SDN을 기본으로 켬(끌 수 있음), 노드가 들어오면 chassis 자동 설치(지금은 관리자가 `sdn init`·`sdn chassis install`). **B안(오프라인 OVN·OVS 꾸러미 번들)은 망 끊긴 사이트가 실제로 필요할 때** — 그때는 배포판 원본 꾸러미를 재빌드 없이 넣고(서명 그대로, OS 업데이트가 덮음), 처음 설치용으로만, CI가 번들 판의 알려진 CVE를 검사(보안 업데이트 책임 줄이기). 직접 빌드·Rust 데이터 평면은 하지 않음.
   설계·계획 작성(2026-12-07, 가지 `feat/plan92-sdn`) — 설계 `../specs/2026-12-07-sdn-builtin-design.md`, 계획 `2026-12-07-plan92-sdn-builtin.md`(단계 92-1~92-6: 타입·순수 판단 → 리더 자동 관리자 → 켜기·끄기 API·`cluster init --no-sdn`·CLI → 웹 SDN 켜기 → 실제 시험 → 문서·실험실 12/14 뒤). 주인 물음 14개는 권고안으로 진행.
   - 2026-12-07: 92-1~92-5 구현(가지 `feat/plan92-sdn`, 아직 main에 합치지 않음) — 타입·순수 판단(`SdnSpec.auto`·`auto::plan`·실패 코드 넷·경보 `sdn_auto_failed`·기능 `sdn-builtin`), 리더 `SdnAutoKeeper`·`sdn_ops`, `PUT/DELETE /sdn/auto`·`DELETE /sdn`·`cluster init` 기본 켬(`--no-sdn`)·CLI `sdn enable|disable|auto`, 웹 SDN 켜기·자동 관리 구획·처음 설정 SDN 줄(첫 화면 +124 B), `sdn-it`·`sdn-multinode-it` 자동 판(`#[ignore]`, CI matrix `auto`). 92-6 문서 끝(안내서 network·getting-started·cluster·web-ui·glossary·development, architecture §11.4, index, data-format 주석).

@@ -15,6 +15,7 @@ import {
   rbdConfError,
   zfsDatasetError,
 } from "@/storage/pools";
+import { type ChapInput, chapBody, chapErrors, EMPTY_CHAP } from "@/storage/san";
 import { validName } from "@/vms/form";
 
 export type PoolKind = StoragePool["spec"]["backend"]["kind"];
@@ -48,6 +49,12 @@ export interface PoolForm {
   iscsi: boolean;
   portal: string;
   target: string;
+  /** 더 로그인할 포털(계획 91 — 모든 노드가 `iscsi-chap`을 알 때만 보냄) */
+  portals: string[];
+  /** CHAP 인증을 씀(계획 91 — 위와 같음) */
+  chapOn: boolean;
+  /** CHAP 사용자·비밀. 비밀은 이 값(메모리)에만 있다 — 초안·비슷하게·프리셋에 남기지 않고 요청 보기는 가린다. */
+  chap: ChapInput;
   /** 고른 노드 id(비면 모든 노드) */
   nodes: string[];
   /** 폴더 id(루트는 "") */
@@ -88,6 +95,9 @@ export function emptyPoolForm(taken: Iterable<string> = [], folder = ""): PoolFo
     iscsi: false,
     portal: "",
     target: "",
+    portals: [],
+    chapOn: false,
+    chap: EMPTY_CHAP,
     nodes: [],
     folder,
   };
@@ -105,8 +115,18 @@ export function withKind(form: PoolForm, kind: PoolKind, taken: Iterable<string>
 /** 디렉터리·NFS 풀만 백업·ISO를 담는다 */
 export const holdsFiles = (kind: PoolKind) => kind === "dir" || kind === "nfs";
 
-/** 칸 → 오류 번역 키(옛 `submit`의 검사 그대로). `known`은 지금 있는 노드 id다. */
-export function poolErrors(form: PoolForm, known: readonly string[]): Record<string, string> {
+/** CHAP 칸 → 오류 칸 이름(`chap.user` 꼴) */
+const CHAP_FIELDS: readonly (keyof ChapInput)[] = ["user", "secret", "mutualUser", "mutualSecret"];
+
+/**
+ * 칸 → 오류 번역 키(옛 `submit`의 검사 그대로). `known`은 지금 있는 노드 id다. `san`은 모든 노드가 `iscsi-chap`을 아는지 —
+ * 아니면 CHAP·추가 포털 칸을 보지도 보내지도 않는다(계획 91).
+ */
+export function poolErrors(
+  form: PoolForm,
+  known: readonly string[],
+  san = false,
+): Record<string, string> {
   const found: Record<string, string> = {};
   const { kind } = form;
   if (!validName(form.name)) {
@@ -134,6 +154,12 @@ export function poolErrors(form: PoolForm, known: readonly string[]): Record<str
     // iSCSI를 고르지 않았으면 포털·타깃은 보지 않고 보내지도 않는다.
     add("portal", form.iscsi ? iscsiPortalError(form.portal) : undefined);
     add("target", form.iscsi ? iscsiTargetError(form.target) : undefined);
+    if (form.iscsi && san && form.chapOn) {
+      const chap = chapErrors(form.chap);
+      for (const field of CHAP_FIELDS) {
+        add(`chap.${field}`, chap[field]);
+      }
+    }
   }
   if (kind === "zfs") {
     add("dataset", zfsDatasetError(form.dataset));
@@ -154,8 +180,15 @@ export function poolErrors(form: PoolForm, known: readonly string[]): Record<str
 
 export type CreatePoolRequest = components["schemas"]["CreateRequest_StoragePoolSpec"];
 
-/** 검사한 값의 만들기 본문(옛 `submit` 그대로). 고른 뒤 목록에서 빠진 노드는 보내지 않는다. */
-export function poolRequest(form: PoolForm, known: readonly string[]): CreatePoolRequest {
+/**
+ * 검사한 값의 만들기 본문(옛 `submit` 그대로). 고른 뒤 목록에서 빠진 노드는 보내지 않는다. 추가 포털·CHAP은 `san`이고 쓸 때만
+ * 보낸다(옛 꼴 그대로 — 계획 91 완료 기준 1).
+ */
+export function poolRequest(
+  form: PoolForm,
+  known: readonly string[],
+  san = false,
+): CreatePoolRequest {
   const { kind } = form;
   // NFS·RBD·공유 LVM 풀의 `shared`는 보내지 않는다(서버가 늘 공유로 둔다). 빈 옵션은 커널 기본값이다.
   // LVM-thin·ZFS 풀은 노드 로컬이라 `shared`를 보내지 않는다.
@@ -171,7 +204,14 @@ export function poolRequest(form: PoolForm, known: readonly string[]): CreatePoo
             ? {
                 kind,
                 vg: form.vg,
-                ...(form.iscsi && { iscsi: { portal: form.portal, target: form.target } }),
+                ...(form.iscsi && {
+                  iscsi: {
+                    portal: form.portal,
+                    target: form.target,
+                    ...(san && form.portals.length > 0 && { portals: form.portals }),
+                    ...(san && form.chapOn && { chap: chapBody(form.chap) }),
+                  },
+                }),
               }
             : kind === "rbd"
               ? {
@@ -198,9 +238,36 @@ export function poolRequest(form: PoolForm, known: readonly string[]): CreatePoo
   return { name: form.name, spec: { ...spec, ...(form.folder && { folder: form.folder }) } };
 }
 
+/** 요청의 CHAP 비밀을 가린 사본(요청 보기) */
+export function maskChap(req: CreatePoolRequest): CreatePoolRequest {
+  const b = req.spec.backend;
+  const chap = b.kind === "lvm-shared" ? b.iscsi?.chap : undefined;
+  if (b.kind !== "lvm-shared" || !b.iscsi || !chap) {
+    return req;
+  }
+  return {
+    ...req,
+    spec: {
+      ...req.spec,
+      backend: {
+        ...b,
+        iscsi: {
+          ...b.iscsi,
+          chap: {
+            ...chap,
+            secret: "***",
+            ...(chap.mutual && { mutual: { ...chap.mutual, secret: "***" } }),
+          },
+        },
+      },
+    },
+  };
+}
+
 /**
  * 비슷하게 만들기(설계 §7): 종류·연결·노드·쓰임·폴더를 베끼고 이름은 겹치지 않게. 같은 자리를 두 풀이 나눠 쓰지 않게 그 자리의
  * 마지막 칸(디렉터리 경로·NFS 내보내기·thin pool·데이터셋·RBD 네임스페이스·공유 VG)은 비운다 — 사람이 새 자리를 넣는다.
+ * CHAP은 켜짐·사용자만 베끼고 비밀은 비운다(보기에 없고, 베끼지도 않는다 — 다시 넣는다).
  */
 export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolForm {
   const b = pool.spec.backend;
@@ -227,6 +294,14 @@ export function poolFormFrom(pool: StoragePool, taken: Iterable<string>): PoolFo
         iscsi: b.iscsi !== undefined && b.iscsi !== null,
         portal: b.iscsi?.portal ?? "",
         target: b.iscsi?.target ?? "",
+        portals: [...(b.iscsi?.portals ?? [])],
+        chapOn: !!b.iscsi?.chap,
+        chap: {
+          ...EMPTY_CHAP,
+          user: b.iscsi?.chap?.user ?? "",
+          mutual: !!b.iscsi?.chap?.mutual,
+          mutualUser: b.iscsi?.chap?.mutual?.user ?? "",
+        },
       };
     default:
       return form;
