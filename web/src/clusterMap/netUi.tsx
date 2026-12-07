@@ -1,7 +1,7 @@
 // 네트워크 층(계획 75 §4.2)의 늦게 받는 조각: 바닥 높이의 합친 경로(레일 띠·선·본딩 테두리·포트 면·빗금·×·장애 표시)와
 // 글(레일 이름·"+n"), 포트·레일 카드(지도 화면 서랍의 몸통도). 네트워크 레이어를 켤 때만 받는다(지도 조각을 가볍게). 지도
 // 조각의 모듈(`layout`·`paths`·`colors`·`MapScene`)을 실행 때 읽지 않는다 — `netPaths.ts` 머리 설명.
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -314,4 +314,48 @@ export function RailCard({
       </div>
     </div>
   );
+}
+
+/** 지도의 포트·레일 카드(서랍 몸통도)에 쓰는 것 — 지도 조각의 함수는 넘겨받는다(머리 설명) */
+interface NetCardCtx {
+  scene: MapScene;
+  nodesByKey: ReadonlyMap<string, MapNode>;
+  rails: readonly MapRail[] | null | undefined;
+  networkName(id: string): string;
+  /** `labels.ts`의 `speedText` */
+  speedText(mbps: number | null | undefined): string | null;
+  /** 레일 머리글(`labels.ts`의 `railName`) */
+  railTitle(rail: { carrier: string; kind: string; networks: number }): string;
+}
+
+/** 열쇠가 포트·레일이면 그 카드, 아니면 null */
+export function netCard(key: string, ctx: NetCardCtx): ReactNode {
+  const { scene } = ctx;
+  const port = scene.ports.get(key);
+  const portNode = port ? ctx.nodesByKey.get(port.node) : undefined;
+  if (port && portNode) {
+    const speed = portNode.net?.raw.ports.find((p) => p.name === port.name)?.speed_mbps;
+    return (
+      <PortCard
+        port={port}
+        node={portNode}
+        speed={ctx.speedText(speed)}
+        networkName={ctx.networkName}
+      />
+    );
+  }
+  const rail = scene.rails.get(key);
+  if (rail) {
+    const tones = scene.wires
+      .filter((w) => w.rail === key)
+      .map((w): [string, RailTone] => [scene.byKey.get(w.node)?.name ?? w.node, w.tone]);
+    return (
+      <RailCard
+        title={ctx.railTitle(rail)}
+        data={ctx.rails?.find((r) => r.carrier === rail.carrier)}
+        nodeTone={tones}
+      />
+    );
+  }
+  return null;
 }

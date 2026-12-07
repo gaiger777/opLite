@@ -89,9 +89,9 @@ import {
   scenePaths,
   SHADE_OPACITY,
 } from "@/clusterMap/paths";
-import { scrollStep } from "@/dnd/autoscroll";
+import type { SceneMove } from "@/clusterMap/sceneMove";
 import { useDndMaybe } from "@/dnd/DndProvider";
-import type { Item, Point as DndPoint, Verdict } from "@/dnd/types";
+import type { Item, Point as DndPoint } from "@/dnd/types";
 
 /** 네트워크 층(계획 75)의 그림: 네트워크 레이어를 켤 때 받는 늦은 조각(포트·레일 카드와 함께) */
 const NetLayer = lazy(() => import("@/clusterMap/netUi").then((m) => ({ default: m.NetLayer })));
@@ -100,8 +100,6 @@ const NetLayer = lazy(() => import("@/clusterMap/netUi").then((m) => ({ default:
 const DEFAULT_SIZE = { width: 960, height: 560 };
 /** 끌기로 본 움직임(px) — 이보다 많이 움직였으면 누르기가 아니다 */
 const CLICK_SLOP = 4;
-/** 동작 줄이기에서 끌기 가장자리 보기 옮기기의 뛰기 사이(ms) — 미끄러지지 않고 한 번에 뛴다 */
-const JUMP_MS = 600;
 
 /** 그림이 연 것(열쇠: `node:`·`unplaced`·`vm:`·`more:`·`hidden:`·`ghost:`·화살표·`port:`·`rail:`) */
 export interface MapOpen {
@@ -249,35 +247,6 @@ function glowStyle(svg: string, scene: Scene, lit: string | null, problems: bool
     css += links.map((l) => `#${svg} [data-link="${l.key}"]`).join(",") + "{opacity:1}";
   }
   return css;
-}
-
-/** 끌기 틀의 판정 → 밝히기 수준 */
-export function levelOf(v: Verdict): "ok" | "warn" | "blocked" {
-  return !v.ok ? "blocked" : v.warn ? "warn" : "ok";
-}
-
-/**
- * 끌어 옮기기의 밝히기(계획 71 §10.1): 노드마다 놓을 수 있음(브랜드 테두리)·경고(노랑 테두리)·막힘(빗금 흐림), 포인터 아래
- * 노드는 더 굵게. 원래 노드는 꼬리표("여기서")만. 블록을 다시 그리지 않고 `<style>` 한 장이다.
- */
-function dragStyle(
-  svg: string,
-  defs: string,
-  levels: readonly [string, "ok" | "warn" | "blocked"][],
-  over: string | null,
-): string {
-  const of = (level: string) => levels.filter(([, l]) => l === level).map(([k]) => k);
-  const rules: [string[], string, string][] = [
-    [of("ok"), " .cm-top", "stroke:var(--brand);stroke-width:3"],
-    [of("warn"), " .cm-top", "stroke:var(--warning);stroke-width:3"],
-    [of("blocked"), "", "opacity:.45"],
-    [of("blocked"), " .cm-top", `fill:url(#${defs}-unknown)!important`],
-    [over ? [over] : [], " .cm-top", "stroke-width:5"],
-  ];
-  return rules
-    .filter(([keys]) => keys.length > 0)
-    .map(([keys, tail, body]) => `${keys.map((k) => `#${svg} g[data-key="${k}"]${tail}`)}{${body}}`)
-    .join("");
 }
 
 /** 움직임(§8): 흐르는 점선·맥박. 동작 줄이기면 키프레임이 없다 — 점선은 멈추고 진행률 글은 남는다. */
@@ -970,6 +939,8 @@ export interface MapDrag {
   free(nodeKey: string): string | null;
   /** 든 VM이 바뀜(쪽이 그 VM의 CPU·NUMA 맞음을 묻는다) */
   onHold(vm: string | null): void;
+  /** 그림의 끌기 몫(서랍 조각과 함께 옴 — 지도 조각 예산) */
+  move: SceneMove;
 }
 
 /**
@@ -1180,47 +1151,17 @@ export function MapScene(props: MapSceneProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasDrag, findNode]);
 
-  // 끄는 동안 그림 가장자리 48px 안이면 보기를 그쪽으로 옮긴다(동작 줄이기면 미끄러지지 않고 한 번에 뛴다).
+  // 끄는 동안 그림 가장자리에서 보기 옮기기(`sceneMove.edgeScroll`)
   const dragging = ds?.phase === "dragging";
   const send = dnd?.send;
+  const edgeScroll = drag?.move.edgeScroll;
   useEffect(() => {
     const svg = svgRef.current;
-    if (!dragging || !svg || !send) {
+    if (!dragging || !svg || !send || !edgeScroll) {
       return;
     }
-    let p: DndPoint | null = null;
-    let frame = 0;
-    let jumped = -Infinity;
-    const track = (e: PointerEvent) => {
-      p = { x: e.clientX, y: e.clientY };
-    };
-    const tick = () => {
-      frame = requestAnimationFrame(tick);
-      const r = svg.getBoundingClientRect();
-      const { dx, dy } = p ? scrollStep(r, p) : { dx: 0, dy: 0 };
-      if (!p || (dx === 0 && dy === 0) || r.width === 0) {
-        return;
-      }
-      const { view: v, pan: move, reduced: still } = now.current;
-      if (still) {
-        const at = performance.now();
-        if (at - jumped < JUMP_MS) {
-          return;
-        }
-        jumped = at;
-        move((Math.sign(dx) * v.w) / 3, (Math.sign(dy) * v.h) / 3);
-      } else {
-        move((dx * v.w) / r.width, (dy * v.h) / r.width);
-      }
-      send({ type: "move", point: p, slot: findNode(p) });
-    };
-    addEventListener("pointermove", track);
-    frame = requestAnimationFrame(tick);
-    return () => {
-      removeEventListener("pointermove", track);
-      cancelAnimationFrame(frame);
-    };
-  }, [dragging, send, findNode]);
+    return edgeScroll(svg, now, send, findNode);
+  }, [dragging, send, findNode, edgeScroll]);
 
   /** 누른 곳의 VM 타일(요약 단계에는 타일이 없다) */
   const tileAt = (e: React.PointerEvent): { key: string; node: string } | null => {
@@ -1234,82 +1175,24 @@ export function MapScene(props: MapSceneProps) {
     setOrigin({ node: tile.node, tile: { kind: "tile", node: tile.node, key: tile.key } });
     dnd!.item(item.id, nodeEl(tile.node));
   };
-  /** 노드 위에서 읽을 말: 놓을 수 있음·경고·까닭, 놓을 수 있으면 메모리 여유 */
-  const overText = (item: Item, key: string): string => {
-    const v: Verdict = dnd!.verdict(item, key);
-    const slot = scene.byKey.get(key)?.name ?? key;
-    const why = (r?: { key: string; values?: Record<string, string | number> }) =>
-      r ? t(r.key, r.values) : "";
-    const text = v.ok
-      ? v.warn
-        ? t("dnd.overWarn", { slot, warn: why(v.warn) })
-        : t("dnd.overOk", { slot })
-      : v.reason
-        ? t("dnd.overNo", { slot, reason: why(v.reason) })
-        : t("dnd.overNoPlain", { slot });
-    const free = v.ok ? drag?.free(key) : null;
-    return free ? `${text} ${free}` : text;
-  };
-
-  /** 옮기기 모드의 키(§10.3): 화살표·Home·End로 노드, Enter·Space로 놓기, Esc로 취소, Tab은 취소하고 나감 */
-  const onMoveKey = (e: React.KeyboardEvent<SVGGElement>, item: Item) => {
-    const at = over ?? origin?.node ?? null;
-    const back = () => {
-      if (origin) {
-        setFocus(origin.tile);
-      }
-    };
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      dnd!.send({ type: "cancel" });
-      back();
-    } else if (e.key === "Tab") {
-      dnd!.send({ type: "cancel" });
-      back();
-    } else if ((e.key === "Enter" || e.key === " ") && at) {
-      e.preventDefault();
-      e.stopPropagation();
-      dnd!.send({ type: "drop", slot: at });
-    } else if (at && isNavKey(e.key) && e.key !== "[" && e.key !== "]") {
-      e.preventDefault();
-      e.stopPropagation();
-      const next = neighbor(scene, { kind: "node", key: at }, e.key);
-      if (next?.kind === "node" && next.key !== "unplaced") {
-        moveTo(next, true, true);
-        dnd!.send({ type: "over", slot: next.key });
-        dnd!.announce(overText(item, next.key));
-      }
-    }
-  };
-
-  /** `m`(VM 타일 단계): 옮기기 모드. 끌 수 없는 VM이면 까닭만 읽는다. */
-  const startMove = (tile: Focus & { kind: "tile" }): boolean => {
-    const it = drag?.item(tile.key) ?? null;
-    if (it === null) {
-      return false;
-    }
-    if (typeof it === "string") {
-      dnd!.announce(it);
-      return true;
-    }
-    hold(it, tile);
-    dnd!.send({ type: "pick", item: it, key: true });
-    setFocus({ kind: "node", key: tile.node });
-    const count = scene.nodes.filter(
-      (n) => n.kind !== "unplaced" && dnd!.verdict(it, n.key).ok,
-    ).length;
-    dnd!.announce(
-      count > 0
-        ? t("clusterMap.drag.start", { vm: it.label, count })
-        : t("clusterMap.drag.none", { vm: it.label }),
-    );
-    return true;
-  };
+  /** 키보드 옮기기(`sceneMove`)가 쓰는 것 */
+  const moveCtx = () => ({
+    scene,
+    dnd: dnd!,
+    t,
+    free: (key: string) => drag?.free(key) ?? null,
+    over,
+    origin,
+    setFocus,
+    moveTo,
+    hold,
+    isNavKey,
+    neighbor,
+  });
 
   const onKey = (e: React.KeyboardEvent<SVGGElement>, nodeKey: string) => {
-    if (moving && held) {
-      onMoveKey(e, held);
+    if (moving && held && drag) {
+      drag.move.onMoveKey(moveCtx(), e, held);
       return;
     }
     const current: Focus = focus && focusNode === nodeKey ? focus : { kind: "node", key: nodeKey };
@@ -1321,7 +1204,7 @@ export function MapScene(props: MapSceneProps) {
       !e.metaKey &&
       drag &&
       current.kind === "tile" &&
-      startMove(current)
+      drag.move.startMove(moveCtx(), current, drag.item(current.key))
     ) {
       e.preventDefault();
       e.stopPropagation();
@@ -1380,15 +1263,6 @@ export function MapScene(props: MapSceneProps) {
   const lit = held
     ? (over ?? origin?.node ?? null)
     : (hover ?? (focused ? focusKey : null) ?? props.selected ?? null);
-  const levels =
-    held && dnd
-      ? scene.nodes
-          .filter((n) => n.kind !== "unplaced" && n.key !== origin?.node)
-          .map(
-            (n) =>
-              [n.key, levelOf(dnd.verdict(held, n.key))] as [string, ReturnType<typeof levelOf>],
-          )
-      : [];
   const here = held && origin ? scene.byKey.get(origin.node) : undefined;
   const outlineBox = (() => {
     if (!lit) {
@@ -1548,7 +1422,12 @@ export function MapScene(props: MapSceneProps) {
   );
 
   const card = held
-    ? over && <p className="font-medium">{overText(held, over)}</p>
+    ? over &&
+      drag && (
+        <p className="font-medium">
+          {drag.move.overText({ scene, dnd: dnd!, t, free: (key) => drag.free(key) }, held, over)}
+        </p>
+      )
     : lit
       ? props.renderCard(lit)
       : null;
@@ -1650,7 +1529,16 @@ export function MapScene(props: MapSceneProps) {
         }}
       >
         <style>{glowStyle(svgId, scene, held ? null : lit, props.problemsOnly === true)}</style>
-        {held && <style>{dragStyle(svgId, defs, levels, over)}</style>}
+        {held && dnd && drag && (
+          <style>
+            {drag.move.dragStyle(
+              svgId,
+              defs,
+              drag.move.dropLevels(scene, dnd, held, origin?.node),
+              over,
+            )}
+          </style>
+        )}
         <style>{motionStyle(svgId, reduced)}</style>
         <defs>
           {(

@@ -1,10 +1,11 @@
 // 가리키기·초점 카드(계획 70 §10.1): 그림 위에 떠 있는 작은 카드(`pointer-events: none`, 화면 읽기에는 숨김 — 같은 글이
 // 원소의 `aria-label`이다). 노드는 상태 칩·CPU·메모리 막대·할당·VM 수·로컬 풀·하드웨어(계획 82)·경보, VM은 상태·vCPU·메모리·노드·HA·옮기기.
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
-import type { NodeItem } from "@/clusterMap/layout";
-import { isHa, type MapNode } from "@/clusterMap/model";
+import type { MapScene, NodeItem } from "@/clusterMap/layout";
+import { type ClusterModel, isHa, type MapNode } from "@/clusterMap/model";
 import { StatusChip } from "@/components/StatusChip";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { formatCapacity, formatMib } from "@/lib/format";
@@ -144,4 +145,47 @@ export function VmCard({
 /** 화살표·"+N" 따위: 화면 읽기 이름 그대로 */
 export function TextCard({ text }: { text: string }) {
   return <p>{text}</p>;
+}
+
+/** 가리키기 카드에 쓰는 것 */
+interface CardCtx {
+  scene: MapScene;
+  nodesByKey: ReadonlyMap<string, MapNode>;
+  vms: readonly Vm[] | undefined;
+  model: ClusterModel | null;
+  /** 포트·레일 카드(네트워크 조각이 오기 전에는 null) */
+  net(key: string): ReactNode;
+  /** 화면 읽기 이름 */
+  label(key: string): string | undefined;
+}
+
+/** 열쇠 → 가리키기 카드: 노드, VM 타일, 포트·레일, 그 밖에는 화면 읽기 이름 */
+export function mapCard(key: string, ctx: CardCtx): ReactNode {
+  const { scene, model } = ctx;
+  const node = ctx.nodesByKey.get(key);
+  const item = scene.byKey.get(key);
+  if (node && item) {
+    return <NodeCard node={node} item={item} />;
+  }
+  const tile = scene.tiles.get(key);
+  if (tile?.cell.vm && (tile.cell.kind === "vm" || tile.cell.kind === "ghost")) {
+    const vm = ctx.vms?.find((v) => v.id === tile.cell.vm);
+    if (vm) {
+      return (
+        <VmCard
+          vm={vm}
+          nodeName={(id) => model?.nodes.find((n) => n.id === id)?.name ?? "—"}
+          progress={
+            model?.moves.find((m) => m.vm === vm.id && m.kind === "migration")?.progress ?? null
+          }
+        />
+      );
+    }
+  }
+  const net = ctx.net(key);
+  if (net) {
+    return net;
+  }
+  const text = ctx.label(key);
+  return text ? <TextCard text={text} /> : null;
 }

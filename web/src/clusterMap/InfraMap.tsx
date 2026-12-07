@@ -19,7 +19,6 @@ import {
 import { MapScene, type MapOpen } from "@/clusterMap/MapScene";
 import type { DragLogic, SheetTarget } from "@/clusterMap/MapSheet";
 import { type ClusterModel, labelKeys, toModel } from "@/clusterMap/model";
-import type { RailTone } from "@/clusterMap/network";
 import { MAP_LAYERS, type MapLayer } from "@/clusterMap/paths";
 import {
   focusOf,
@@ -55,7 +54,7 @@ export type { MapSelection } from "@/clusterMap/selection";
 const MapSheet = lazy(() => import("@/clusterMap/MapSheet").then((m) => ({ default: m.MapSheet })));
 // 범례는 펼칠 때 받는다(진단 §2.6 — 그림 밑 두 줄을 차지하지 않게, 지도 칸 예산)
 const Legend = lazy(() => import("@/clusterMap/Legend").then((m) => ({ default: m.Legend })));
-// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 24 KiB)
+// "목록으로 보기"도 고를 때 받는다(화면 고도화 1 3일차 — 지도 칸 예산 26 KiB)
 const MapList = lazy(() => import("@/clusterMap/MapList").then((m) => ({ default: m.MapList })));
 
 /** 이만큼 넘으면 판 하나만 보기를 권한다(§9.2) */
@@ -520,69 +519,31 @@ function InfraMapBody({
   };
 
   const networkName = (id: string) => physicalData?.networks.find((n) => n.id === id)?.name ?? id;
-  /** 포트·레일 카드(서랍 몸통도) */
-  const netCard = (key: string) => {
-    if (!netUi) {
-      return null;
-    }
-    const { PortCard, RailCard } = netUi;
-    const port = scene?.ports.get(key);
-    const portNode = port ? nodesByKey.get(port.node) : undefined;
-    if (port && portNode) {
-      const speed = portNode.net?.raw.ports.find((p) => p.name === port.name)?.speed_mbps;
-      return (
-        <PortCard port={port} node={portNode} speed={speedText(speed)} networkName={networkName} />
-      );
-    }
-    const rail = scene?.rails.get(key);
-    if (rail && scene) {
-      const data = full?.rails?.find((r) => r.carrier === rail.carrier);
-      const tones = scene.wires
-        .filter((w) => w.rail === key)
-        .map((w): [string, RailTone] => [scene.byKey.get(w.node)?.name ?? w.node, w.tone]);
-      return (
-        <RailCard
-          title={t("clusterMap.net.railTitle", { name: railName(t, rail) })}
-          data={data}
-          nodeTone={tones}
-        />
-      );
-    }
-    return null;
-  };
+  /** 포트·레일 카드(서랍 몸통도) — 몸통은 네트워크 조각(`netUi.netCard`) */
+  const netCard = (key: string) =>
+    netUi && scene
+      ? netUi.netCard(key, {
+          scene,
+          nodesByKey,
+          rails: full?.rails,
+          networkName,
+          speedText,
+          railTitle: (rail) => t("clusterMap.net.railTitle", { name: railName(t, rail) }),
+        })
+      : null;
 
-  const renderCard = (key: string) => {
-    if (!cards) {
-      return null;
-    }
-    const { NodeCard, TextCard, VmCard } = cards;
-    const node = nodesByKey.get(key);
-    const item = scene?.byKey.get(key);
-    if (node && item) {
-      return <NodeCard node={node} item={item} />;
-    }
-    const tile = scene?.tiles.get(key);
-    if (tile?.cell.vm && (tile.cell.kind === "vm" || tile.cell.kind === "ghost")) {
-      const vm = data.vms.data?.find((v) => v.id === tile.cell.vm);
-      if (vm) {
-        return (
-          <VmCard
-            vm={vm}
-            nodeName={(id) => full?.nodes.find((n) => n.id === id)?.name ?? "—"}
-            progress={
-              full?.moves.find((m) => m.vm === vm.id && m.kind === "migration")?.progress ?? null
-            }
-          />
-        );
-      }
-    }
-    const net = netCard(key);
-    if (net) {
-      return net;
-    }
-    const text = labels.get(key);
-    return text ? <TextCard text={text} /> : null;
-  };
+  /** 가리키기 카드 — 몸통은 카드 조각(`MapCard.mapCard`) */
+  const renderCard = (key: string) =>
+    cards && scene
+      ? cards.mapCard(key, {
+          scene,
+          nodesByKey,
+          vms: data.vms.data,
+          model: full,
+          net: netCard,
+          label: (k) => labels.get(k),
+        })
+      : null;
 
   const switchMode = (m: Mode) => {
     if (m === "picture" && focus.current) {
