@@ -365,6 +365,7 @@ export function targetSpec(
 ): ComposerSpec<TargetValues, ImportRun, TargetWorld> {
   return {
     id: "migration-target",
+    opens: true,
     title: () => t("migrateCreate.target.title", { name: imp.name }),
     initial: (ctx: Ctx) => initialTarget(ctx.world),
     cols: 2,

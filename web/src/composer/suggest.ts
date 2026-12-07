@@ -90,6 +90,8 @@ export function nameFrom(
 /**
  * 여유가 가장 큰 풀: 쓸 수 있는 풀(`ok` — 권한·용도) 가운데 노드가 알린 남은 공간(`poolCapacity` — 로컬 풀은 노드 가운데 가장 큰 값,
  * `node`를 주면 그 노드에서 쓸 수 있는 풀과 그 노드의 값)이 가장 크고, 같으면 공유 풀 먼저, 그다음 이름 순. 하나뿐이면 그것. 없으면 null.
+ * 백업 풀(`backups` — 백업을 두려고 만든 풀)은 다른 풀이 없을 때만 고른다: VM 디스크·이미지의 기본 자리로 백업 풀을 고르지 않게
+ * (백업 풀만 주는 백업 흐름은 그대로).
  */
 export function roomiestPool(
   pools: readonly StoragePool[],
@@ -106,13 +108,15 @@ export function roomiestPool(
   if (usable.length === 1) {
     return { value: usable[0]!, why: "onlyOne" };
   }
+  const forDisks = usable.filter((p) => p.spec.backups !== true);
+  const choices = forDisks.length > 0 ? forDisks : usable;
   const free = (p: StoragePool) => {
     const caps = poolCapacity(p, [...nodes]).filter(
       (c) => on === undefined || c.node === null || c.node === on.name,
     );
     return Math.max(p.status.available_bytes ?? -1, ...caps.map((c) => c.free));
   };
-  const best = [...usable].sort(
+  const best = [...choices].sort(
     (a, b) =>
       free(b) - free(a) ||
       Number(isShared(b)) - Number(isShared(a)) ||

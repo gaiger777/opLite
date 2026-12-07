@@ -3841,7 +3841,8 @@
       "general": "일반",
       "navigation": "이동",
       "list": "목록",
-      "map": "인프라 맵"
+      "map": "인프라 맵",
+      "composer": "만들기 작성기"
     },
     "palette": "명령 팔레트",
     "help": "이 도움말",
@@ -3876,7 +3877,12 @@
       "rail": "포트에서 그 네트워크 레일로(← → 레일 사이)",
       "railUp": "레일에서 다시 포트로"
     },
-    "assistant": "AI 도우미"
+    "assistant": "AI 도우미",
+    "composer": {
+      "create": "만들기(입력 칸 안에서도)",
+      "undo": "방금 바꾼 것 되돌리기",
+      "find": "고르기 목록 찾기"
+    }
   },
   "table": {
     "search": "검색",

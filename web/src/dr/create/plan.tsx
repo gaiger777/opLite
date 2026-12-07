@@ -720,6 +720,7 @@ export function planSpecOf(
   );
   return {
     id: "dr-plan",
+    opens: true,
     title: () => t("dr.plans.newTitle"),
     initial: start,
     cols: 3,

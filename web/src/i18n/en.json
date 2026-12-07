@@ -3841,7 +3841,8 @@
       "general": "General",
       "navigation": "Go to",
       "list": "Lists",
-      "map": "Infrastructure map"
+      "map": "Infrastructure map",
+      "composer": "Create forms"
     },
     "palette": "Command palette",
     "help": "Show this help",
@@ -3876,7 +3877,12 @@
       "rail": "From a port down to its network rail (← → between rails)",
       "railUp": "From a rail back up to its port"
     },
-    "assistant": "AI assistant"
+    "assistant": "AI assistant",
+    "composer": {
+      "create": "Create (also in a field)",
+      "undo": "Undo the last change",
+      "find": "Search a picker list"
+    }
   },
   "table": {
     "search": "Search",

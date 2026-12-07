@@ -176,7 +176,7 @@ export function QuickCreate<V extends object>({
       <h2 id={titleId} className="text-sm font-medium">
         {title}
       </h2>
-      <div className="flex flex-wrap items-end gap-2 [&>*]:min-w-40 [&>*]:flex-1">
+      <div className="flex flex-wrap items-start gap-2 [&>*]:min-w-40 [&>*]:flex-1">
         {fields(values, set)}
       </div>
       {chipList.length > 0 && (

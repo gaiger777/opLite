@@ -240,6 +240,7 @@ export function networkSpec(
   ];
   return {
     id: "network",
+    opens: true,
     title: () => t("networks.createTitle"),
     initial: start,
     cols: 2,

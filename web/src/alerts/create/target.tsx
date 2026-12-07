@@ -21,7 +21,7 @@ import {
   usesToken,
   WEBHOOK_FORMATS,
 } from "@/alerts/targets";
-import { api, call } from "@/api/client";
+import { type ApiClient, call, useApi } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
@@ -270,6 +270,7 @@ function HeaderRows({ v, ctx, choose, tried }: Picker) {
 }
 
 function targetSpec(
+  api: ApiClient,
   t: TFunction,
   target: NotificationTargetView | null,
   first: TargetValues,
@@ -686,6 +687,7 @@ export function TargetComposer({
   onDone(): Promise<unknown>;
 }) {
   const { t } = useTranslation();
+  const api = useApi();
   const perms = usePermissions();
   // 작성기는 처음 값을 한 번 셈하므로 흐름 계약은 고정해 둔다
   const [spec] = useState(() => {
@@ -694,7 +696,7 @@ export function TargetComposer({
       : seed
         ? similarTarget(seed, taken)
         : { ...emptyTargetForm(), name: uniqueName(nameBase("webhook"), taken), nameAuto: true };
-    return targetSpec(t, target, first, onDone);
+    return targetSpec(api, t, target, first, onDone);
   });
   const ctx = useMemo<CreateCtx<TargetWorld>>(
     () => ({ world: { target, taken }, perms, folder: "", ready: true }),
@@ -715,6 +717,8 @@ export function QuickTarget({
   onCreated(name: string): void;
 }) {
   const { t } = useTranslation();
+  // 원격 범위(계획 90-4)의 규칙 작성기 안이면 규칙과 같은 클러스터에 만든다
+  const api = useApi();
   const queryClient = useQueryClient();
   return (
     <QuickCreate<{ name: string; url: string; format: TargetForm["format"] }>

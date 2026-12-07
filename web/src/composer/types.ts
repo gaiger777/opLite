@@ -97,6 +97,11 @@ export interface ComposerSpec<V, Req, W, B = unknown, R = unknown> {
   request(v: V, ctx: CreateCtx<W>): Req;
   /** 지금 `api.POST(...)`·`trackTask` 그대로 */
   submit(req: Req, signal: AbortSignal): Promise<Created>;
+  /**
+   * 만든 것을 열 화면이 있음(`submit`이 `href`를 줌). 없으면 "만든 뒤" 고르기에 "열기"가 없고 처음은 "목록으로"다(풀·저장소·배포·받기
+   * 등 — 전에는 "열기"가 닫기와 같았다).
+   */
+  opens?: boolean;
   sentence(v: V, ctx: CreateCtx<W>): string;
   serverCheck?: ServerCheckSpec<V, W, B, R>;
   /** 요청 보기 가리개(비밀) */

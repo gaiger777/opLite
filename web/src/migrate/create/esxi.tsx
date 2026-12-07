@@ -321,6 +321,7 @@ export function esxiSpec(
 ): ComposerSpec<EsxiValues, EsxiRequest, EsxiWorld> {
   return {
     id: "migration-esxi",
+    opens: true,
     title: () => t("migrations.wizard.title"),
     initial: () => (host.kept as EsxiValues | undefined) ?? initialEsxi(),
     cols: 2,

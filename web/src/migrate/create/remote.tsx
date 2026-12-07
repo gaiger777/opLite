@@ -287,6 +287,7 @@ export function remoteSpec(
 ): ComposerSpec<RemoteValues, PlanRequest | MoveRequest, RemoteWorld> {
   return {
     id: "migration-orbivisor",
+    opens: true,
     title: () => t("migrations.wizard.title"),
     initial: () => ({ ...initialRemote(), ...(host.kept as Partial<RemoteValues> | undefined) }),
     cols: 2,

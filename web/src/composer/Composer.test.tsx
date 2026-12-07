@@ -4,8 +4,9 @@ import { useState } from "react";
 
 import { ChoiceCards, ChoiceList, MultiPick, PickerForm } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
+import { readCreated } from "@/composer/recent";
 import { COMPOSER_STYLE } from "@/composer/style";
-import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
+import type { ComposerSpec, CreateCtx, Created, PickerProps } from "@/composer/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { choose, create, fillIn, openPanel } from "@/test/composer";
 import { ADMIN, renderPage } from "@/test/render";
@@ -36,9 +37,12 @@ function NameForm({ v, choose: done }: PickerProps<Pool, World>) {
   );
 }
 
-function spec(submit = vi.fn(async (r: Req) => ({ name: r.name, href: `/pools/${r.name}` }))) {
+function spec(
+  submit = vi.fn(async (r: Req): Promise<Created> => ({ name: r.name, href: `/pools/${r.name}` })),
+) {
   const s: ComposerSpec<Pool, Req, World> = {
     id: "pool",
+    opens: true,
     title: () => "New pool",
     initial: (ctx) => ({ kind: "", name: "", nodes: ctx.world.nodes, size: "32" }),
     links: [{ from: "kind", to: "name" }],
@@ -165,7 +169,9 @@ describe("panels", () => {
     const auto = within(panel("Nodes")).getByText("Auto");
     expect(auto).toHaveAttribute("title", "every node");
     expect(auto).toHaveTextContent("(every node)");
-    expect(within(panel("Size")).getByText("Set")).toBeInTheDocument();
+    // 손대지 않은 기본값은 칩 없이(중립) — "고름"은 사람이 고친 뒤
+    expect(within(panel("Size")).queryByText("Set")).toBeNull();
+    expect(panel("Size").querySelector(".cx-state")).toBeNull();
     expect(screen.getByText("Required left: 2")).toBeInTheDocument();
 
     const dialog = await openPanel(u, "Kind");
@@ -371,6 +377,8 @@ describe("create", () => {
       }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe("/pools/tank"));
+    // 만들기 판의 최근 만든 것에 남는다
+    expect(readCreated(ADMIN.user)).toEqual([{ kind: "pool", key: "tank", name: "tank" }]);
   });
 
   it("starts again after creating when asked for another", async () => {
@@ -385,6 +393,26 @@ describe("create", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Created a."));
     expect(within(panel("Kind")).getByText("Required")).toBeInTheDocument();
+  });
+
+  it("offers no open choice and goes back to the list when there is nothing to open", async () => {
+    const u = user();
+    const s = spec(vi.fn(async (r: Req): Promise<Created> => ({ name: r.name })));
+    const { router } = open("page", { ...s, spec: { ...s.spec, opens: undefined } });
+    await screen.findByText("New pool");
+    const after = screen.getByLabelText("After creating");
+    expect(after).toHaveValue("list");
+    expect(within(after).queryByRole("option", { name: "Open it" })).toBeNull();
+    expect(
+      within(after)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Create another", "Back to the list"]);
+    await choose(u, await openPanel(u, "Kind"), "LVM");
+    await fillIn(u, "Pool name", "a", await openPanel(u, "Name"));
+    await u.keyboard("{Enter}");
+    await create(u);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/pools"));
   });
 
   it("undoes with ⌘Z outside fields", async () => {
@@ -549,6 +577,9 @@ describe("presets and add tiles", () => {
     await u.selectOptions(screen.getByRole("combobox", { name: "Preset" }), "nfs");
     expect(screen.getByRole("button", { name: "Kind: NFS" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Name: share" })).toBeInTheDocument();
+    // 프리셋이 바꾼 패널은 "고름", 바꾸지 않은 패널은 칩 없이
+    expect(within(panel("Kind")).getByText("Set")).toBeInTheDocument();
+    expect(panel("Size").querySelector(".cx-state")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Filled in from the preset NFS share.");
     // 고르기 칸은 다시 비어 같은 프리셋을 또 고를 수 있다
     expect(screen.getByRole("combobox", { name: "Preset" })).toHaveValue("");

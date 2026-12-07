@@ -8,6 +8,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
+import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -19,10 +20,11 @@ import { CreateBar, useCreateKey } from "@/composer/CreateBar";
 import { AI_CREATE_DRAFT, takeAssistantDraft } from "@/composer/draft";
 import { type History, record, undo, useUndoKey } from "@/composer/history";
 import { ListViewToggle, useListView } from "@/composer/ListView";
-import { AddTile, Panel, panelState, ValueButton } from "@/composer/Panel";
+import { AddTile, Panel, type PanelState, panelState, ValueButton } from "@/composer/Panel";
 import { Picker, PickerContainer } from "@/composer/Picker";
 import { blocking, focusProblem, type Problem } from "@/composer/problems";
 import { Rail } from "@/composer/Rail";
+import { pushCreated } from "@/composer/recent";
 import { ComposerStyle } from "@/composer/style";
 import type { ComposerSpec, Created, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
 import { useNarrow } from "@/composer/useNarrow";
@@ -80,6 +82,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const me = useOptionalPrincipal();
   const text = useProblemText();
   const narrow = useNarrow();
   // 처음 값: 흐름의 기본값, 도우미 초안이 있으면 그 위에(바뀐 패널은 "도우미가 채움")
@@ -99,6 +102,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const v = hist.present;
   // 도우미가 채운 패널(사람이 그 패널을 고치면 칩이 빠진다)
   const [assisted, setAssisted] = useState<readonly string[]>(first.filled);
+  // 사람이 고친 패널(프리셋이 바꾼 패널도): 손대지 않은 패널은 "고름" 칩 없이 둔다 — 고르지 않은 값이 "고름"으로 보이지 않게
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
+  const touch = (ids: readonly string[]) =>
+    setTouched((now) => (ids.every((id) => now.has(id)) ? now : new Set([...now, ...ids])));
   const assistant = useAssistantAllowed();
   const drafts = useClusterFeature(AI_CREATE_DRAFT);
   const canAssist =
@@ -110,7 +117,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [code, setCode] = useState(false);
-  const [after, setAfter] = useState<After>("open");
+  const [after, setAfter] = useState<After>(spec.opens ? "open" : "list");
   const [list, toggleList] = useListView();
   // 바뀐 만들기 서랍을 닫을 때 버릴지 묻기(`CreateSheet`와 같은 규칙)
   const [asking, setAsking] = useState(false);
@@ -158,6 +165,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const apply = (id: string, next: V) => {
     setHist((h) => record(h, next));
     setAssisted((a) => (a.includes(id) ? a.filter((x) => x !== id) : a));
+    touch([id]);
     setFlashing(id);
     const panel = spec.panels.find((p) => p.id === id);
     if (panel) {
@@ -215,6 +223,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       }
       if (!edit) {
         announce(t("composer.create.created", { name: made.name }));
+        // 만들기 판의 최근 만든 것("비슷하게" — 판은 `?from=`을 받는 흐름만 보인다)
+        if (me && made.name) {
+          pushCreated(me.user, { kind: spec.id, key: made.name, name: made.name });
+        }
       }
       if (edit) {
         onClose?.();
@@ -224,6 +236,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       } else if (after === "another") {
         setHist({ past: [], present: spec.initial(ctx) });
         setAssisted([]);
+        setTouched(new Set());
         setAttempted(false);
       } else if (after === "open" && made.href) {
         void navigate(made.href);
@@ -271,7 +284,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       headingId: headingId(p.id),
       problems: own,
       text,
-      state: panelState(own, { required: p.required, filled: filled(p), auto: why !== null }),
+      state: shownState(
+        panelState(own, { required: p.required, filled: filled(p), auto: why !== null }),
+        touched.has(p.id),
+      ),
       why: why ?? undefined,
       flash: flashing === p.id,
       action: assisted.includes(p.id) ? (
@@ -401,7 +417,9 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
               disabled={busy}
               onChange={(e) => setAfter(e.target.value as After)}
             >
-              <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
+              {spec.opens && (
+                <NativeSelectOption value="open">{t("composer.create.open")}</NativeSelectOption>
+              )}
               <NativeSelectOption value="another">
                 {t("composer.create.another")}
               </NativeSelectOption>
@@ -428,6 +446,12 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
             onChange={(e) => {
               const preset = spec.presets?.find((x) => x.id === e.target.value);
               if (preset) {
+                const next = preset.apply(v, ctx);
+                touch(
+                  spec.panels
+                    .filter((p) => p.summary(next, ctx) !== p.summary(v, ctx))
+                    .map((p) => p.id),
+                );
                 setHist((h) => record(h, preset.apply(h.present, ctx)));
                 announce(t("composer.head.presetApplied", { name: preset.label }));
               }
@@ -570,4 +594,9 @@ function codeTabs<V, Req, W, B, R>(
     });
   }
   return tabs;
+}
+
+/** 보일 상태 칩: 손대지 않은 패널의 "고름"은 칩 없이(중립) — 기본값·고치기의 지금 값·도우미가 채운 값 */
+function shownState(state: PanelState, touched: boolean): PanelState | undefined {
+  return state === "chosen" && !touched ? undefined : state;
 }

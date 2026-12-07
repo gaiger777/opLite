@@ -136,6 +136,7 @@ export function routerSpec(
       : { at: "router", field: key === "name" ? "router-name" : "router-description" };
   return {
     id: "router",
+    opens: true,
     title: () => t("router.createTitle"),
     initial: start,
     cols: 2,

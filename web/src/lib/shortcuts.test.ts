@@ -60,6 +60,18 @@ it("labels Shift keys", () => {
   expect(keyLabel("n")).toBe("n");
 });
 
+it("lists the create form keys in help only and spells out named keys", () => {
+  expect(keyLabel("mod+Enter")).toMatch(/^(⌘Enter|Ctrl Enter)$/);
+  expect(keyLabel("mod+z")).toMatch(/^(⌘Z|Ctrl Z)$/);
+  expect(SHORTCUTS.filter((s) => s.group === "composer").map((s) => s.keys)).toEqual([
+    ["mod+Enter"],
+    ["mod+z"],
+    ["/"],
+  ]);
+  // 작성기 키는 작성기가 받는다 — 머리줄 해석기의 `/`는 목록 찾기 그대로
+  expect(createSequence().feed("/", 0)).toBe("search");
+});
+
 it("labels arrow keys and lists the map's network keys in help only", () => {
   expect(keyLabel("ArrowDown")).toBe("↓");
   expect(keyLabel("ArrowUp")).toBe("↑");
@@ -90,6 +102,9 @@ it("has a single-key shortcut for no power or delete action", () => {
     "map.port",
     "map.rail",
     "map.railUp",
+    "composer.create",
+    "composer.undo",
+    "composer.find",
   ]);
 });
 

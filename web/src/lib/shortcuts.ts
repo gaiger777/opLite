@@ -31,13 +31,16 @@ export type ShortcutId =
   | "map.move"
   | "map.port"
   | "map.rail"
-  | "map.railUp";
+  | "map.railUp"
+  | "composer.create"
+  | "composer.undo"
+  | "composer.find";
 
 export interface Shortcut {
   id: ShortcutId;
   /** 차례로 누를 키(`["g", "v"]`). `mod+k`는 ⌘K(맥)·Ctrl+K다. */
   keys: string[];
-  group: "general" | "navigation" | "list" | "map";
+  group: "general" | "navigation" | "list" | "map" | "composer";
 }
 
 /** 도움말 표의 순서이기도 하다. */
@@ -78,10 +81,16 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "map.port", keys: ["p"], group: "map" },
   { id: "map.rail", keys: ["ArrowDown"], group: "map" },
   { id: "map.railUp", keys: ["ArrowUp"], group: "map" },
+  // 만들기 작성기(만들기 개편 §4)가 받는다: 만들기(입력 칸 안에서도)·되돌리기(입력 칸 밖)·고르기 목록의 찾기 칸. 여기서는 도움말에만 보인다.
+  { id: "composer.create", keys: ["mod+Enter"], group: "composer" },
+  { id: "composer.undo", keys: ["mod+z"], group: "composer" },
+  { id: "composer.find", keys: ["/"], group: "composer" },
 ];
 
 /** 머리줄이 받는 단축키(목록 키는 표가, 지도 키는 지도가 받는다) */
-const GLOBAL = SHORTCUTS.filter((s) => s.group !== "list" && s.group !== "map");
+const GLOBAL = SHORTCUTS.filter(
+  (s) => s.group !== "list" && s.group !== "map" && s.group !== "composer",
+);
 
 /** 순서 키의 둘째 키를 기다리는 시간 */
 export const SEQUENCE_MS = 1000;
@@ -258,7 +267,8 @@ export function keyLabel(key: string): string {
     return arrow;
   }
   if (key.startsWith("mod+")) {
-    const letter = key.slice(4).toUpperCase();
+    const rest = key.slice(4);
+    const letter = rest.length === 1 ? rest.toUpperCase() : rest;
     return isMac() ? `⌘${letter}` : `Ctrl ${letter}`;
   }
   // 대문자는 Shift와 함께 누른다.

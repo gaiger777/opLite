@@ -293,6 +293,7 @@ export function diskSpec(
 ): ComposerSpec<DiskValues, DiskRequest, DiskWorld> {
   return {
     id: "migration-disk",
+    opens: true,
     title: () => t("migrations.wizard.title"),
     initial: () => (host.kept as DiskValues | undefined) ?? initialDisk(),
     cols: 2,

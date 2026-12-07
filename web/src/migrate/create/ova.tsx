@@ -122,6 +122,7 @@ export function ovaSpec(
   let file: File | null = null;
   return {
     id: "migration-ova",
+    opens: true,
     title: () => t("migrations.wizard.title"),
     initial: () => (host.kept as OvaValues | undefined) ?? initialOva(),
     cols: 2,

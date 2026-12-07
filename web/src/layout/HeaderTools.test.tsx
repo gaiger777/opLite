@@ -132,6 +132,22 @@ describe("create launcher", () => {
     expect(screen.queryByRole("button", { name: "Create new" })).not.toBeInTheDocument();
   });
 
+  it("has no button and no c launcher inside a remote cluster scope", async () => {
+    const user = userEvent.setup();
+    const { router } = shell("/fleet/c/west/networks");
+    await screen.findByRole("navigation", { name: "Main" });
+    expect(screen.queryByRole("button", { name: "Create new" })).not.toBeInTheDocument();
+    await user.keyboard("c");
+    expect(screen.queryByRole("dialog", { name: "Create" })).not.toBeInTheDocument();
+    // 범위를 떠나도 범위 안에서 누른 c로 판이 열리지 않는다
+    await router.navigate("/networks");
+    expect(await screen.findByRole("button", { name: "Create new" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByRole("dialog", { name: "Create" })).not.toBeInTheDocument();
+  });
+
   it("offers create similar for recent creations of flows that take it", async () => {
     localStorage.setItem(
       "opl.00000000-0000-0000-0000-000000000001.created",
@@ -278,6 +294,11 @@ describe("shortcuts", () => {
     await expectNoAxeViolations(document.body);
     expect(within(help).getByText("Virtual machines").nextElementSibling).toHaveTextContent(
       "gthenv",
+    );
+    // 만들기 작성기 키(만들기 개편 CX-13)
+    expect(within(help).getByRole("heading", { name: "Create forms" })).toBeInTheDocument();
+    expect(within(help).getByText("Undo the last change").nextElementSibling).toHaveTextContent(
+      /^(⌘Z|Ctrl Z)$/,
     );
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

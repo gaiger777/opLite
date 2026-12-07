@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { call, useApi } from "@/api/client";
 import { Input } from "@/components/ui/input";
 import { QuickCreate } from "@/composer/QuickCreate";
 import { uniqueName } from "@/composer/suggest";
@@ -11,6 +11,8 @@ import { uniqueName } from "@/composer/suggest";
 /** 패널 안 빠른 카드: 디렉터리 백업 풀 하나(한 겹만 — 이 안에서 또 만들기는 없음) */
 export function BackupPoolCard({ taken, onMade }: { taken: string[]; onMade(pool: string): void }) {
   const { t } = useTranslation();
+  // 원격 범위(계획 90-4)의 지금 백업 카드 안에서도 그 클러스터에 만든다
+  const api = useApi();
   return (
     <QuickCreate<{ name: string; path: string }>
       title={t("storageCreate.store.newPool")}

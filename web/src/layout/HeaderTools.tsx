@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown } from "lucide-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useMatch, useNavigate } from "react-router";
 
 import { api, call } from "@/api/client";
 import { usePermissions } from "@/auth/usePermissions";
@@ -45,6 +45,8 @@ const Launcher = lazy(() => import("@/composer/load").then((m) => m.loadLauncher
 /**
  * "+"(만들기) 단추. 누르거나 `c`(`open`)를 누르면 만들기 판(`composer/Launcher` — 처음 열 때 받는 늦은 조각)이 열린다. 첫 화면
  * 묶음에는 단추와 `import()`만 든다(`composer/bundle.test.ts`). 만들 수 있는 것이 하나도 없으면(viewer) 단추가 없다.
+ * 원격 들어가기(`/fleet/c/<원격>/…` — 계획 90-4) 안에서도 없다: 판의 흐름은 모두 이 클러스터의 화면·API라 원격을 보며 누르면 이
+ * 클러스터에 만들어진다. 원격 위 만들기는 그 범위 화면의 단추(중계 `useApi()`)가 한다.
  */
 export function CreateMenu({
   open,
@@ -57,10 +59,17 @@ export function CreateMenu({
   const perms = usePermissions();
   const anchor = useRef<HTMLButtonElement>(null);
   const [wanted, setWanted] = useState(false);
-  if (open && !wanted) {
+  const remote = useMatch("/fleet/c/:remote/*") !== null;
+  if (open && !wanted && !remote) {
     setWanted(true);
   }
-  if (createItems(perms).length === 0) {
+  // 범위 안에서 누른 `c`가 범위를 떠날 때 판을 열지 않게
+  useEffect(() => {
+    if (remote && open) {
+      onOpenChange(false);
+    }
+  }, [remote, open, onOpenChange]);
+  if (remote || createItems(perms).length === 0) {
     return null;
   }
   const Icon = ACTION_ICONS.create;

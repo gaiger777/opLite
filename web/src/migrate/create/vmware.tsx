@@ -786,6 +786,7 @@ export function vmwareSpec(
 > {
   return {
     id: "migration-vmware",
+    opens: true,
     title: () => t("migrations.wizard.title"),
     initial: () => (host.kept as WizardForm | undefined) ?? emptyWizard(),
     cols: 2,

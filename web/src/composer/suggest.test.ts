@@ -62,6 +62,19 @@ describe("roomiestPool", () => {
     expect(roomiestPool([pool("local"), shared], tie)?.value.name).toBe("nfs");
   });
 
+  it("leaves backup pools for backups unless nothing else is there", () => {
+    // 백업 풀 bk가 가장 넓어도 디스크 자리는 a
+    const roomy = [node("n1", "node-a", { a: 10, bk: 90 })];
+    const bk = pool("bk", { backups: true });
+    expect(roomiestPool([pool("a"), bk], roomy)).toEqual({
+      value: expect.objectContaining({ name: "a" }),
+      why: "roomiestPool",
+      vars: { free: 10 * GIB },
+    });
+    // 백업 풀만 있으면(백업 흐름 — `backupPools`) 그중 가장 넓은 것
+    expect(roomiestPool([bk, pool("bk2", { backups: true })], roomy)?.value.name).toBe("bk");
+  });
+
   it("takes the only usable pool and gives up when none is", () => {
     const backups = (p: ReturnType<typeof pool>) => p.spec.backups === true;
     expect(
