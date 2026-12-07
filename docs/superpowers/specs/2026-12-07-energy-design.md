@@ -94,7 +94,13 @@
 - 실험실: svc01·svc02(Rocky 10 aarch64 UTM VM, TCG) — **BMC 없음, RAPL 없음(ARM), WoL로 깨울 수 없음(UTM VM), 두 노드 모두 투표 멤버.** `test-vm`·`sus78`·`s78-*`·`lk78`은
   2026-12-14까지 건드리지 않는다.
 
-## 2. 조사 — 다른 곳은 어떻게 하나 (2026-12-07, 문서 기억 바탕 — 93-1·93-4 첫 일로 다시 확인)
+## 2. 조사 — 다른 곳은 어떻게 하나 (2026-12-07, 93-6 앞에서 문서로 다시 확인)
+
+다시 확인(2026-12-07): vSphere DPM `DemandCapacityRatioTarget` 63 %·`DemandCapacityRatioToleranceHost` 18 %(→ 45~81 %),
+켜기 판단 5분(`VmDemandHistorySecsHostOn` 300 s)·끄기 판단 40분(`VmDemandHistorySecsHostOff` 2400 s) — Broadcom KB 2007560.
+oVirt `power_saving` 정책의 `EnableAutomaticHostPowerManagement`·`HostsInReserve`(빈 호스트 예비 수, 모자라면 켬). OpenStack Watcher
+`saving_energy`는 Ironic으로 끄고 켜며 `min_free_hosts_num`(기본 1)·`free_used_percent`(기본 10)로 빈 노드 예비를 둔다.
+아래 표·§9 기본값은 그대로 맞다 — 바꿀 것 없음.
 
 | | vSphere DPM | oVirt | OpenStack Watcher | Kepler·Scaphandre | Proxmox VE·XCP-ng | Orbivisor 계획 93 |
 |---|---|---|---|---|---|---|
