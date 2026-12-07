@@ -2987,9 +2987,9 @@ async fn flows_section(d: &Daemon) {
     let watch = c
         .post(
             "/flow-watches",
-            &json!({ "name": "fl-probe", "spec": {
-                "scope": { "vms": [vms[0].0, vms[1].0] }, "until": until
-            } }),
+            &json!({
+                "name": "fl-probe", "scope": { "vms": [vms[0].0, vms[1].0] }, "until": until
+            }),
         )
         .await
         .unwrap();
