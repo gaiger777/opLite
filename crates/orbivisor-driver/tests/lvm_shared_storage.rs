@@ -916,7 +916,7 @@ async fn running_qemu_writes_past_the_old_end_after_lvextend() {
     assert!(end > before, "image end {end} <= lv size before {before}");
     assert!(qemu_io(&path, "qcow2", "read -P 0x22 64M 192M"));
     let snapshots = Command::new("qemu-img")
-        .args(["snapshot", "-l", "-f", "qcow2"])
+        .args(["snapshot", "-l"])
         .arg(&path)
         .output()
         .unwrap();

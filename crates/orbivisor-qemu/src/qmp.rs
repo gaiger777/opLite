@@ -2659,7 +2659,7 @@ mod tests {
         );
         // 유닉스 소켓(계획 90-7 통로)은 TLS 없이
         let unix = NbdBlockdev {
-            host: "/run/opl/fleet/t/nbd.sock".into(),
+            host: "/run/orbivisor/fleet/t/nbd.sock".into(),
             port: 0,
             tls_creds: String::new(),
             tls_hostname: String::new(),
@@ -2671,7 +2671,7 @@ mod tests {
             cmd["arguments"],
             json!({
                 "driver": "nbd", "node-name": "opl-mirror-0",
-                "server": { "type": "unix", "path": "/run/opl/fleet/t/nbd.sock" },
+                "server": { "type": "unix", "path": "/run/orbivisor/fleet/t/nbd.sock" },
                 "export": "disk0"
             })
         );
