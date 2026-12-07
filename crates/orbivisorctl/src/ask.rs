@@ -522,6 +522,11 @@ fn card_title(p: &Value) -> String {
         ),
         Some("vm_action") => format!("{} VM {target}", cell(&p["action"])),
         Some("node_drain") => format!("drain node {target}"),
+        Some("create_draft") => format!(
+            "draft to create {} {}",
+            cell(&p["resource"]),
+            cell(&p["request"]["body"]["name"])
+        ),
         _ => cell(&p["kind"]),
     }
 }
@@ -860,9 +865,12 @@ pub(crate) fn print_card(out: &mut dyn Write, proposal: &Value) -> anyhow::Resul
     let query = request["query"]
         .as_str()
         .map_or_else(String::new, |q| format!("?{q}"));
+    // 만들기 초안(CX-12)은 승인·실행이 없다 — 사람이 웹 작성기에서 채운 값을 보고 만든다
+    let draft = p["kind"] == "create_draft";
     writeln!(
         body,
-        "applies: {} /api/v1{}{query}",
+        "{}: {} /api/v1{}{query}",
+        if draft { "creates" } else { "applies" },
         cell(&request["method"]),
         cell(&request["path"])
     )?;
@@ -882,6 +890,13 @@ pub(crate) fn print_card(out: &mut dyn Write, proposal: &Value) -> anyhow::Resul
             if !p["preview"]["error"].is_object() {
                 writeln!(body, "blocked: {}", blocked_reason(p))?;
             }
+            writeln!(body, "reject:  orbivisorctl ai reject {id}")?;
+        }
+        _ if open && draft => {
+            writeln!(
+                body,
+                "open:    in the web composer (the assistant card's \"Open in composer\") — drafts are never approved"
+            )?;
             writeln!(body, "reject:  orbivisorctl ai reject {id}")?;
         }
         _ if open => {
@@ -2262,6 +2277,26 @@ mod tests {
                  vm/web-1  firing  cpu 97 > 90\n  \
                  applies: POST /api/v1/apply\n  \
                  approve: orbivisorctl ai approve {PROP}\n  \
+                 reject:  orbivisorctl ai reject {PROP}\n"
+            )
+        );
+
+        // 만들기 초안(CX-12): 승인 줄 대신 웹 작성기로 — 승인·실행이 없다.
+        let draft = proposal(
+            "create_draft",
+            json!({
+                "resource": "network",
+                "request": { "method": "POST", "path": "/networks",
+                    "body": { "name": "web", "spec": { "subnets": [{ "cidr": "10.30.0.0/24" }] } } },
+            }),
+        );
+        assert_eq!(
+            card(&draft),
+            format!(
+                "Proposal {PROP}: draft to create network web [pending, expires 2026-12-02T10:15:00Z]\n  \
+                 {{}}\n  \
+                 creates: POST /api/v1/networks\n  \
+                 open:    in the web composer (the assistant card's \"Open in composer\") — drafts are never approved\n  \
                  reject:  orbivisorctl ai reject {PROP}\n"
             )
         );
