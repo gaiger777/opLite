@@ -35,7 +35,11 @@ test("an admin groups a team's resources in a workspace and grants access once",
   await page.getByRole("button", { name: "New workspace" }).click();
   const create = page.getByRole("dialog", { name: "Create a workspace" });
   await create.getByLabel("Name").fill("team-a");
-  await create.getByRole("button", { name: "Create" }).click();
+  await create.getByRole("button", { name: /^Create/ }).click();
+  // 빠른 카드(만들기 개편 CX-5)는 만든 뒤 제자리에 남는다 — 알림을 보고 나무에서 그 공간을 고른다
+  await expect(page.getByText("Created folder /team-a.").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await tree.getByRole("treeitem", { name: /^team-a/ }).click();
   await expect(page.getByRole("heading", { name: "team-a", level: 2 })).toBeVisible();
   await expect(tree.getByRole("treeitem", { name: /^team-a/ })).toHaveAttribute(
     "aria-selected",

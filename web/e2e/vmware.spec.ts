@@ -43,19 +43,22 @@ async function migrateView(page: Page, view: "Migrate & import" | "Source connec
 test("migrates a running VMware VM warm, cuts it over and exports it as OVA", async ({ page }) => {
   await signIn(page);
 
-  // ① 원본: 지문 없이 연결하면 서버가 인증서 지문을 보이고, 믿으면 저장한다.
+  // ① 원본(빠른 카드 — CX-8): 지문 없이 연결하면 카드 안에 인증서 지문이 보이고, 믿는다고 체크하면 저장한다. 이름·포트는
+  // 자동 칩을 눌러 고친다.
   await migrateView(page, "Source connections");
   await page.getByRole("button", { name: "Connect vCenter or ESXi" }).click();
-  const add = page.getByRole("dialog", { name: "Connect a vCenter or ESXi" });
-  await add.getByLabel("Name", { exact: true }).fill("vc1");
+  const add = page.getByRole("form", { name: "Connect a vCenter or ESXi" });
   await add.getByLabel("Host", { exact: true }).fill(vsphere.host);
+  await add.getByRole("button", { name: /^Name: / }).click();
+  await add.getByLabel("Name", { exact: true }).fill("vc1");
+  await add.getByRole("button", { name: /^Port: / }).click();
   await add.getByLabel("Port", { exact: true }).fill(vsphere.port);
   await add.getByLabel("User", { exact: true }).fill(vsphere.user);
   await add.getByLabel("Password", { exact: true }).fill(vsphere.password);
-  await add.getByRole("button", { name: "Connect" }).click();
+  await add.getByRole("button", { name: /^Create/ }).click();
   await expect(add.getByText(vsphere.fingerprint)).toBeVisible();
-  await add.getByRole("button", { name: "Trust and connect" }).click();
-  await expect(add).toBeHidden();
+  await add.getByRole("checkbox", { name: /trust this certificate/ }).click();
+  await add.getByRole("button", { name: /^Create/ }).click();
   const sources = page.getByRole("table", { name: "Source connections" });
   await expect(sources.getByRole("row", { name: /vc1/ })).toContainText("Connected");
 
@@ -89,7 +92,7 @@ test("migrates a running VMware VM warm, cuts it over and exports it as OVA", as
   await stores.getByLabel("Default pool", { exact: true }).selectOption(pool);
   await apply(stores);
   const options = await panel("Target defaults");
-  await options.getByLabel("Start the new VM after cutover", { exact: true }).uncheck();
+  await options.getByRole("checkbox", { name: /^Start the new VM after cutover/ }).uncheck();
   await apply(options);
   const name = await panel("Migration plan name");
   await name.getByLabel("Migration plan name", { exact: true }).fill("wave1");
