@@ -5,6 +5,7 @@ import type { components } from "@/api/schema";
 import type { VmSpec } from "@/api/types";
 import { sdnNetworkNamed, splitList } from "@/sdn/ips";
 import { poolFormats } from "@/storage/pools";
+import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
 import { cloneBody } from "@/templates/templates";
 import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
 import { PASSWORD_MASK, toCloudInit } from "@/vms/cloudInit";
@@ -50,11 +51,26 @@ export function zoneRule(s: BuilderState): RuleRequest | null {
   };
 }
 
-/** 새 디스크마다의 볼륨 요청(형식은 풀 종류의 기본) */
-export function volumeRequests(s: BuilderState, ctx: Pick<BuilderCtx, "pools">): VolumeRequest[] {
+/**
+ * 새 디스크마다의 볼륨 요청(형식은 풀 종류의 기본 — 서버 `default_pool_format`·CLI와 같음: 공유 LVM은 모든 노드가
+ * `lvm-shared-qcow2`를 알면 qcow2, 아니면 raw — 계획 91)
+ */
+export function volumeRequests(
+  s: BuilderState,
+  ctx: Pick<BuilderCtx, "pools" | "nodes">,
+): VolumeRequest[] {
+  const sharedQcow2 = clusterHas(ctx.nodes, LVM_SHARED_QCOW2);
   return s.values.disks
     .filter((d) => d.kind === "new")
-    .map((d) => volumeRequest(d, poolFormats(ctx.pools.find((p) => p.name === d.pool))[0]));
+    .map((d) =>
+      volumeRequest(
+        d,
+        poolFormats(
+          ctx.pools.find((p) => p.name === d.pool),
+          sharedQcow2,
+        )[0],
+      ),
+    );
 }
 
 /** 템플릿 바탕의 배포 본문: 템플릿과 다른 칸만 덮어쓴다. */
