@@ -1223,7 +1223,8 @@ pub(crate) mod tests {
                 "lvm-shared-identity",
                 "sdn-builtin",
                 "power-metrics",
-                "dpm"
+                "dpm",
+                "usage-energy"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1314,7 +1315,8 @@ pub(crate) mod tests {
                 "lvm-shared-identity",
                 "sdn-builtin",
                 "power-metrics",
-                "dpm"
+                "dpm",
+                "usage-energy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1424,7 +1426,8 @@ pub(crate) mod tests {
                 "lvm-shared-identity",
                 "sdn-builtin",
                 "power-metrics",
-                "dpm"
+                "dpm",
+                "usage-energy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1714,6 +1717,7 @@ pub(crate) mod tests {
                     "sdn-builtin",
                     "power-metrics",
                     "dpm",
+                    "usage-energy",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

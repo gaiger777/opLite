@@ -140,6 +140,7 @@ fn slot(vm: Uuid, hour_ms: u64, packets: u64) -> UsageSlot {
         net_tx_packets: packets / 2,
         measured_ms: H,
         quality: Quality::default(),
+        ..UsageSlot::default()
     }
 }
 
@@ -602,6 +603,134 @@ async fn export_is_deterministic_and_audited() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// 계획 93-3: 장부 칸의 전력은 합에 `energy_kwh`·`co2_kg`(셋째 자리)로 실리고, 내보내기는 `include=energy`일 때만 끝에 두 열 —
+/// 없으면 같은 장부의 전력 없는 칸과 바이트까지 같다(계획 87 고정 열·품질). 전력이 없는 VM의 합에는 칸이 빠진다.
+#[tokio::test]
+async fn energy_totals_and_export_columns_only_with_include() {
+    let env = env().await;
+    let admin = env.admin().await;
+    let a = vm(1, "alpha");
+    let b = vm(2, "beta");
+    let plain: Vec<UsageSlot> = (0..24).map(|h| slot(a.id, T0 + h * H, 3)).collect();
+    let mut p = with_slots(page(), plain.clone());
+    p.events = vec![
+        ev(&a, 3, T0, EventKind::Created),
+        ev(&b, 4, T0, EventKind::Created),
+    ];
+    env.cluster.metering_import(p).await.unwrap();
+    let w = range(T0, T0 + D);
+    let exports = || async {
+        let mut out = Vec::new();
+        for q in [
+            format!("kind=vms&format=csv&{w}"),
+            format!("kind=vms&format=json&{w}"),
+            format!("kind=folders&{w}"),
+            format!("kind=vm&vm=alpha&step=hour&{w}"),
+        ] {
+            let (status, _, body) = raw(&admin, &format!("/usage/export?{q}")).await;
+            assert_eq!(status, StatusCode::OK, "{q}: {body}");
+            out.push(body);
+        }
+        out
+    };
+    let before = exports().await;
+    let list = get_ok(&admin, &format!("/usage/vms?{w}")).await;
+    assert!(row(&list, a.id).get("energy_kwh").is_none(), "{list}");
+
+    // 같은 칸을 rev 1로 — 시간마다 50 Wh·21.2 g, 추정 원천
+    let energy: Vec<UsageSlot> = plain
+        .into_iter()
+        .map(|s| UsageSlot {
+            rev: 1,
+            energy_mwh: 50_000,
+            co2_mg: 21_200,
+            quality: Quality(Quality::POWER_ESTIMATED),
+            ..s
+        })
+        .collect();
+    env.cluster
+        .metering_import(with_slots(page(), energy))
+        .await
+        .unwrap();
+    assert_eq!(
+        exports().await,
+        before,
+        "export without include=energy changed"
+    );
+
+    let list = get_ok(&admin, &format!("/usage/vms?{w}&sort=energy_kwh")).await;
+    let r = row(&list, a.id);
+    // 24 × 50 Wh = 1.2 kWh, 24 × 21.2 g = 508.8 g → 0.509 kg
+    assert_eq!(
+        (r["energy_kwh"].clone(), r["co2_kg"].clone()),
+        (json!(1.2), json!(0.509))
+    );
+    assert!(
+        r["quality"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("power_estimated"))
+    );
+    assert!(row(&list, b.id).get("energy_kwh").is_none());
+    assert_eq!(list["rows"][0]["vm"], json!(a.id));
+    assert_eq!(list["totals"]["energy_kwh"], json!(1.2));
+    let one = get_ok(&admin, &format!("/usage/vms/alpha?{w}&step=hour")).await;
+    assert_eq!(one["totals"]["co2_kg"], json!(0.509));
+    assert_eq!(one["bars"][0]["energy_kwh"], json!(0.05));
+    let folders = get_ok(&admin, &format!("/usage/folders?{w}")).await;
+    assert_eq!(folders["rows"][0]["energy_kwh"], json!(1.2));
+
+    // include=energy: 합 열 끝에 둘(차례 고정), 품질에 power_estimated
+    let (status, _, csv) = raw(
+        &admin,
+        &format!("/usage/export?kind=vms&format=csv&include=energy&{w}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{csv}");
+    let mut lines = csv.lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .ends_with(",cpu_ns,measured_ms,energy_kwh,co2_kg"),
+        "{csv}"
+    );
+    let first = lines.next().unwrap();
+    assert!(first.ends_with(",1.200,0.509"), "{first}");
+    assert!(first.contains(",power_estimated,"), "{first}");
+    assert!(lines.next().unwrap().ends_with(",0.000,0.000"));
+    let (_, _, json_body) = raw(
+        &admin,
+        &format!("/usage/export?kind=vms&format=json&include=energy,deleted&{w}"),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&json_body).unwrap();
+    assert_eq!(v["rows"][0]["energy_kwh"], json!(1.2));
+    let first = json_body.lines().nth(1).unwrap();
+    assert!(
+        first.ends_with(",\"measured_ms\":86400000,\"energy_kwh\":1.200,\"co2_kg\":0.509},"),
+        "{first}"
+    );
+    for q in [
+        format!("kind=folders&include=energy&{w}"),
+        format!("kind=vm&vm=alpha&step=hour&include=energy&{w}"),
+    ] {
+        let (_, _, body) = raw(&admin, &format!("/usage/export?{q}")).await;
+        assert!(
+            body.lines().next().unwrap().ends_with(",energy_kwh,co2_kg"),
+            "{q}: {body}"
+        );
+    }
+    let (_, _, vols) = raw(
+        &admin,
+        &format!("/usage/export?kind=volumes&include=energy&{w}"),
+    )
+    .await;
+    assert!(!vols.contains("energy"), "{vols}");
+    let (status, _) = admin.get(&format!("/usage/export?include=power&{w}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 /// 시간대: Asia/Seoul의 이번 달은 UTC 전날 15:00에 시작한다(정시 — 칸 단위로 맞음). 정시가 아닌 오프셋(+05:30)의 날 막대는

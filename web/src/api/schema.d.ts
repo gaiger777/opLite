@@ -9280,8 +9280,53 @@ export interface components {
             /** @description 온라인 노드의 로컬 풀과 공유 풀의 합 */
             storage: components["schemas"]["StorageTotals"];
         };
-        /** @description 탄소 설정 자리(설계 §7.1). 칸은 93-2가 더한다 — 그 전에는 빈 객체만 받는다. */
-        CarbonSettings: Record<string, never>;
+        /**
+         * @description 주간 일정 한 줄: `days`에 시작하는 `from`~`until`의 강도(`until`이 `from`보다 이르면 자정을 넘겨 다음 날 `until`까지,
+         *     `24:00` 받음 — DPM 허용 창과 같은 꼴)
+         */
+        CarbonSchedule: {
+            days: components["schemas"]["Weekday"][];
+            /**
+             * @description `HH:MM`
+             * @example 09:00
+             */
+            from: string;
+            /**
+             * Format: int32
+             * @description 이 시간의 강도(g CO2e/kWh, 0~2000)
+             * @example 480
+             */
+            intensity_g_per_kwh: number;
+            /**
+             * @description `HH:MM` 또는 `24:00`
+             * @example 18:00
+             */
+            until: string;
+        };
+        /**
+         * @description `SettingsSpec.energy.carbon`(설계 §7.1): 기본 강도·시간대·주간 일정·PUE. 측정기가 표본마다 [`carbon::intensity_at`]으로 그
+         *     순간의 강도를 셈해 기록에 남긴다(§7.2 — 설정을 바꿔도 지난 기록은 그대로).
+         */
+        CarbonSettings: {
+            /**
+             * Format: int32
+             * @description 기본 강도(g CO2e/kWh, 0~2000) — 일정 줄에 들지 않는 시각에 쓴다.
+             * @example 424
+             */
+            intensity_g_per_kwh: number;
+            /**
+             * Format: double
+             * @description PUE(1.0~3.0) — 응답의 kWh·탄소에 곱한다(기록에는 곱하지 않음, §7.3). 없으면 1.0이고 쓰지 않는다.
+             */
+            pue?: number;
+            /** @description 주간 일정(최대 64줄, 겹치면 뒤 줄이 이김). 비면 쓰지 않는다. */
+            schedule?: components["schemas"]["CarbonSchedule"][];
+            /**
+             * @description 일정의 시간대(IANA 이름). 비면 UTC이고 쓰지 않는다.
+             * @example Asia/Seoul
+             */
+            timezone?: string;
+        };
         /** @description `POST /image-catalog/{id}/download` */
         CatalogDownloadRequest: {
             /** @description 받을 항목의 아키텍처. 없으면 풀에서 받는 노드의 아키텍처다. */
@@ -27607,6 +27652,11 @@ export interface components {
         UsageAmounts: {
             /**
              * Format: double
+             * @description 그 탄소 kg(잰 때의 강도, 소수 셋째 자리 — 0이면 빠짐)
+             */
+            co2_kg?: number;
+            /**
+             * Format: double
              * @description 덮은 비율(0~1, 소수 셋째 자리): 측정이 덮은 시간 ÷ 사용 창 안에서 돌던 시간
              */
             coverage: number;
@@ -27631,6 +27681,11 @@ export interface components {
             disk_write_bytes: number;
             /** Format: int64 */
             disk_write_ops: number;
+            /**
+             * Format: double
+             * @description VM 전력 몫의 kWh(소수 셋째 자리, 계획 93-3 — 0이면 빠짐: 전력을 재지 않았거나 기능이 없는 클러스터)
+             */
+            energy_kwh?: number;
             /** Format: int64 */
             measured_ms: number;
             /**
@@ -27658,7 +27713,10 @@ export interface components {
             net_tx_packets: number;
             /** Format: int64 */
             present_ms: number;
-            /** @description 품질 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`) */
+            /**
+             * @description 품질 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`·
+             *     `power_estimated`)
+             */
             quality: string[];
             /**
              * Format: double
@@ -41222,12 +41280,12 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
                  *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
                  */
                 sort?: string;
                 /** @description 쪽(1부터) */
@@ -41288,12 +41346,12 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
                  *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
                  */
                 sort?: string;
                 /** @description 쪽(1부터) */
@@ -41353,12 +41411,12 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
                  *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
                  */
                 sort?: string;
                 /** @description 쪽(1부터) */
@@ -41418,12 +41476,12 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
                  *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
                  */
                 sort?: string;
                 /** @description 쪽(1부터) */
@@ -41486,12 +41544,12 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도) */
+                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
                  *     `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+                 *     `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
                  */
                 sort?: string;
                 /** @description 쪽(1부터) */

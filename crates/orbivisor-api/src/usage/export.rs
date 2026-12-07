@@ -93,11 +93,19 @@ pub(crate) const AMOUNT_COLUMNS: [&str; 26] = [
     "measured_ms",
 ];
 
-/// 합 칸들. 반올림은 원 정수에서 한 번(설계 §5.7) — `UsageAmounts`의 수(f64)가 아니라 같은 정수에서 다시 낸다.
-fn amount_cells(acc: &Acc, a: &UsageAmounts) -> Vec<Cell> {
+/// `include=energy`일 때만 합 열 끝에 붙는 열(계획 93-3 — 없으면 계획 87 바이트 그대로)
+pub(crate) const ENERGY_COLUMNS: [&str; 2] = ["energy_kwh", "co2_kg"];
+
+/// 합 칸들. 반올림은 원 정수에서 한 번(설계 §5.7) — `UsageAmounts`의 수(f64)가 아니라 같은 정수에서 다시 낸다. `energy`가
+/// 아니면 전력 열도 품질 `power_estimated`도 싣지 않는다(계획 87 바이트 그대로).
+fn amount_cells(acc: &Acc, a: &UsageAmounts, energy: bool) -> Vec<Cell> {
     let t = &acc.alloc;
     let u = &acc.usage;
-    vec![
+    let quality: Vec<&str> = (a.quality.iter())
+        .map(String::as_str)
+        .filter(|q| energy || *q != "power_estimated")
+        .collect();
+    let mut cells = vec![
         Cell::Milli(t.running_hours_milli()),
         Cell::Milli(t.vcpu_hours_milli(false)),
         Cell::Milli(t.vcpu_hours_milli(true)),
@@ -114,7 +122,7 @@ fn amount_cells(acc: &Acc, a: &UsageAmounts) -> Vec<Cell> {
         Cell::Int(u.net_rx_packets),
         Cell::Int(u.net_tx_packets),
         Cell::Milli(acc.coverage_milli()),
-        Cell::Text(a.quality.join(";")),
+        Cell::Text(quality.join(";")),
         Cell::Int(t.present_ms),
         Cell::Int(t.running_ms),
         Cell::Big(t.vcpu_ms_allocated),
@@ -124,14 +132,24 @@ fn amount_cells(acc: &Acc, a: &UsageAmounts) -> Vec<Cell> {
         Cell::Big(t.disk_byte_ms),
         Cell::Int(u.cpu_ns),
         Cell::Int(u.measured_ms),
-    ]
+    ];
+    if energy {
+        cells.extend([
+            Cell::Milli(acc.energy_kwh_milli()),
+            Cell::Milli(acc.co2_kg_milli()),
+        ]);
+    }
+    cells
 }
 
-fn table(period: &UsagePeriod, head: &[&'static str], amounts: bool) -> Table {
+fn table(period: &UsagePeriod, head: &[&'static str], amounts: bool, energy: bool) -> Table {
     let mut columns = vec!["period_from", "period_until", "tz"];
     columns.extend_from_slice(head);
     if amounts {
         columns.extend_from_slice(&AMOUNT_COLUMNS);
+    }
+    if amounts && energy {
+        columns.extend_from_slice(&ENERGY_COLUMNS);
     }
     Table {
         from_ms: period.from_ms,
@@ -162,11 +180,12 @@ fn period_cells(from_ms: u64, until_ms: u64, tz: &str) -> Vec<Cell> {
 }
 
 /// VM별(줄 차례: 폴더 경로, 이름, id)
-pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)]) -> Table {
+pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)], energy: bool) -> Table {
     let mut t = table(
         period,
         &["vm", "name", "folder", "folder_path", "deleted", "template"],
         true,
+        energy,
     );
     for (r, acc) in rows {
         let mut row = period_cells(period.from_ms, period.until_ms, &period.tz);
@@ -178,28 +197,33 @@ pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)]) -> Table {
             Cell::Bool(r.deleted),
             Cell::Bool(r.template),
         ]);
-        row.extend(amount_cells(acc, &r.amounts));
+        row.extend(amount_cells(acc, &r.amounts, energy));
         t.rows.push(row);
     }
     t
 }
 
 /// VM 하나의 단계 막대
-pub(crate) fn vm(d: &UsageVmDetail, accs: &[Acc]) -> Table {
-    let mut t = table(&d.period, &["label", "vm", "name"], true);
+pub(crate) fn vm(d: &UsageVmDetail, accs: &[Acc], energy: bool) -> Table {
+    let mut t = table(&d.period, &["label", "vm", "name"], true, energy);
     for (b, acc) in d.bars.iter().zip(accs) {
         let mut row = period_cells(b.from_ms, b.until_ms, &d.period.tz);
         row.extend([text(&b.label), Cell::Text(d.vm.to_string()), text(&d.name)]);
-        row.extend(amount_cells(acc, &b.amounts));
+        row.extend(amount_cells(acc, &b.amounts, energy));
         t.rows.push(row);
     }
     t
 }
 
 /// 폴더별(하위 포함, 경로 차례)
-pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc]) -> Table {
+pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc], energy: bool) -> Table {
     let p = &list.period;
-    let mut t = table(p, &["folder", "folder_path", "deleted", "vms"], true);
+    let mut t = table(
+        p,
+        &["folder", "folder_path", "deleted", "vms"],
+        true,
+        energy,
+    );
     for (r, acc) in list.rows.iter().zip(accs) {
         let mut row = period_cells(p.from_ms, p.until_ms, &p.tz);
         row.extend([
@@ -208,7 +232,7 @@ pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc]) -> Table {
             Cell::Bool(r.deleted),
             Cell::Int(r.vms as u64),
         ]);
-        row.extend(amount_cells(acc, &r.amounts));
+        row.extend(amount_cells(acc, &r.amounts, energy));
         t.rows.push(row);
     }
     t
@@ -231,6 +255,7 @@ pub(crate) fn volumes(list: &UsageVolumeList) -> Table {
             "gib_hours",
             "byte_ms",
         ],
+        false,
         false,
     );
     for r in &list.rows {

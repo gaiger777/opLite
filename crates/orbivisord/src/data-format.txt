@@ -219,3 +219,8 @@
 1 5fee56860ef54a1f7b99b9732b83475b0453cbac415ae508a26dc2c2423cb7da
 # 계획 93-1 + 93-4·93-5 합침: 위 두 판단(전력 칸·NodePower·Task)을 함께 담은 모양. 모두 선택 칸·기능 뒤에서만 쓰므로 같은 번호
 1 f072abfbe16f2e134bf750acc70cad63f55ab686e74eb16979a656ab94c9483b
+# 계획 93-3: UsageSlot·UsageTotals의 energy_mwh·co2_mg(0이면 빠짐)·품질 비트 power_estimated, 곁 장부 metering.redb의 날 줄·날 합 판 2(전력 칸이
+# 하나라도 있을 때만 — 없으면 판 1 바이트 그대로). 노드는 기능 usage-energy가 모든 노드에 있을 때만 칸을 채우고(기능이 사라지면 낼 때 뺌), 옛 판은
+# Command::Meter의 모르는 칸을 버리므로 섞인 판에서는 생기지 않는다. 93-2에서 먼저 가져온 CarbonSettings 칸 몸(SettingsSpec.energy.carbon — 기능
+# power-metrics 뒤)도 이 모양에 든다. 전력 칸을 쓴 뒤 옛 판으로 되돌리기는 지원하지 않는다(계획 87과 같은 규칙) → 같은 번호
+1 d9e6672fa388ec2428b5e75d625f6f52a12c59039f67afb91b2e92bcfd2385a4

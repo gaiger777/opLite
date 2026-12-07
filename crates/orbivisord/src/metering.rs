@@ -9,13 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_cluster::Cluster;
+use orbivisor_types::energy::carbon;
 use orbivisor_types::metering::UsageSlot;
+use orbivisor_types::node::USAGE_ENERGY;
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-pub use collector::{Collector, Reading, now_ms};
+pub use collector::{Collector, Intensity, Reading, now_ms};
 
 /// 주기 일의 간격(닫기는 정시+2분 뒤라 이 정도 늦어도 된다)
 pub const TICK: Duration = Duration::from_secs(10);
@@ -93,6 +95,22 @@ fn enabled_in(cluster: &Cluster) -> Option<bool> {
     }
 }
 
+/// 전력 쌓기(계획 93-3): 기능 `usage-energy`가 모든 노드에 있으면 지금 탄소 설정의 강도(설정이 없으면 늘 모름), 아니면
+/// `None`. 읽지 못하면 바깥 `None`(그대로 둔다).
+fn energy_in(cluster: &Cluster) -> Option<Option<Intensity>> {
+    if !orbivisor_api::cluster::missing_feature(cluster, USAGE_ENERGY)
+        .ok()?
+        .is_empty()
+    {
+        return Some(None);
+    }
+    let settings = cluster.get_by_name::<SettingsSpec>(SETTINGS_NAME).ok()?;
+    let c = settings.and_then(|s| s.spec.energy.and_then(|e| e.carbon));
+    Some(Some(Arc::new(move |ms| {
+        carbon::intensity_at(c.as_ref(), ms)
+    })))
+}
+
 async fn run(
     collector: Arc<Collector>,
     cluster: Arc<Cluster>,
@@ -109,6 +127,9 @@ async fn run(
         if let Some(on) = enabled_in(&cluster) {
             collector.set_enabled(on, now);
         }
+        if let Some(energy) = energy_in(&cluster) {
+            collector.set_energy(energy);
+        }
         if let Err(e) = collector.seal(now) {
             tracing::warn!(error = %e, "metering: cannot write the outbox");
         }
@@ -124,5 +145,64 @@ async fn run(
     }
     if let Err(e) = collector.checkpoint(now_ms()) {
         tracing::warn!(error = %e, "metering: cannot write the last checkpoint");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbivisor_types::energy::{CarbonSettings, EnergySettings};
+    use orbivisor_types::node::{Node, NodeSpec};
+    use orbivisor_types::resource::Resource;
+
+    use super::*;
+    use crate::bootstrap::tests::single_node;
+
+    /// 계획 93-3: 기능 `usage-energy`를 모르는 노드가 있으면(섞인 판) 쌓지 않고, 모두 알면 탄소 설정의 강도로(없으면 모름).
+    #[tokio::test]
+    async fn energy_follows_the_feature_and_the_carbon_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, node) = single_node(dir.path()).await;
+        let mut me: Node = Resource::new(
+            "n1",
+            NodeSpec {
+                sdn: None,
+                host_resources: None,
+                address: "h:8006".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+            },
+        );
+        me.id = node.0;
+        cluster.create(&me).await.unwrap();
+        assert!(energy_in(&cluster).unwrap().is_none());
+
+        let mut me = cluster.get::<NodeSpec>(node.0).unwrap().unwrap();
+        me.status.features.push(USAGE_ENERGY.into());
+        cluster
+            .update_status::<NodeSpec>(node.0, &me.status)
+            .await
+            .unwrap();
+        let f = energy_in(&cluster)
+            .unwrap()
+            .expect("every node has the feature");
+        assert_eq!(f(1_800_000_000_000), None);
+
+        let settings = Resource::new(
+            SETTINGS_NAME,
+            SettingsSpec {
+                energy: Some(EnergySettings {
+                    carbon: Some(CarbonSettings {
+                        intensity_g_per_kwh: 424,
+                        ..CarbonSettings::default()
+                    }),
+                    ..EnergySettings::default()
+                }),
+                ..SettingsSpec::default()
+            },
+        );
+        cluster.create(&settings).await.unwrap();
+        let f = energy_in(&cluster).unwrap().unwrap();
+        assert_eq!(f(1_800_000_000_000), Some(424.0));
     }
 }

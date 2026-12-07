@@ -630,6 +630,7 @@ fn slot(vm: u128, hour: u64, node: u128, rev: u32, rx: u64) -> UsageSlot {
         net_tx_packets: rx / 2,
         measured_ms: MS_PER_HOUR,
         quality: Quality::default(),
+        ..UsageSlot::default()
     }
 }
 
@@ -799,6 +800,34 @@ fn slot_rows_round_trip() {
         .collect();
     assert_eq!(decode_slots(&encode_slots(&slots)).unwrap(), slots);
     assert!(decode_slots(b"junk").is_err());
+}
+
+/// 계획 93-3: 전력 칸이 없는 줄은 판 1 바이트 그대로, 하나라도 있으면 판 2(칸마다 두 값 더)로 왕복한다. 날 합도 같다.
+#[test]
+fn energy_rows_use_version_two_only_when_present() {
+    let plain: Vec<StoredSlot> = (0..3)
+        .map(|h| StoredSlot {
+            slot: slot(9, 1000 + h, 3, 0, 5),
+            raft_index: h,
+        })
+        .collect();
+    let v1 = encode_slots(&plain);
+    assert_eq!(lz4_flex::decompress_size_prepended(&v1).unwrap()[0], 1);
+    let mut energy = plain.clone();
+    energy[1].slot.energy_mwh = 1_234;
+    energy[1].slot.co2_mg = 567;
+    let v2 = encode_slots(&energy);
+    assert_eq!(lz4_flex::decompress_size_prepended(&v2).unwrap()[0], 2);
+    assert_eq!(decode_slots(&v2).unwrap(), energy);
+    assert_eq!(decode_slots(&v1).unwrap(), plain);
+
+    let t = fold_day(plain.iter().map(|s| &s.slot));
+    assert_eq!(encode_totals(&t)[0], 1);
+    let t2 = fold_day(energy.iter().map(|s| &s.slot));
+    assert_eq!((t2.energy_mwh, t2.co2_mg), (1_234, 567));
+    assert_eq!(encode_totals(&t2)[0], 2);
+    assert_eq!(decode_totals(&encode_totals(&t2)).unwrap(), t2);
+    assert_eq!(decode_totals(&encode_totals(&t)).unwrap(), t);
 }
 
 /// 질의 읽기(계획 87-4): 날 범위·VM 거르기, 예산으로 끊은 쪽을 이어 읽으면 한 번에 읽은 것과 같고, 사건은 주체마다.

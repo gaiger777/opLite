@@ -657,6 +657,45 @@ fn quality_bits_and_day_folding() {
     assert_eq!(utc_day(T0), (T0 / DAY) as u32);
 }
 
+/// 계획 93-3: 전력 칸은 0이면 쓰지 않아 옛 칸 바이트 그대로, 있으면 왕복하고 합에 더한다.
+#[test]
+fn energy_fields_are_optional_and_add_up() {
+    let old = UsageSlot {
+        vm: Uuid::from_u128(1),
+        hour: 24,
+        cpu_ns: 5,
+        quality: Quality(Quality::LATE),
+        ..UsageSlot::default()
+    };
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("energy") && !json.contains("co2"));
+    assert_eq!(serde_json::from_str::<UsageSlot>(&json).unwrap(), old);
+    let t = serde_json::to_string(&UsageTotals::default()).unwrap();
+    assert!(!t.contains("energy") && !t.contains("co2"));
+
+    let new = UsageSlot {
+        energy_mwh: 1_500,
+        co2_mg: 636,
+        quality: Quality(Quality::POWER_ESTIMATED),
+        ..old.clone()
+    };
+    let v = serde_json::to_value(&new).unwrap();
+    assert_eq!(
+        (v["energy_mwh"].as_u64(), v["co2_mg"].as_u64()),
+        (Some(1_500), Some(636))
+    );
+    assert_eq!(serde_json::from_value::<UsageSlot>(v).unwrap(), new);
+    assert_eq!(new.quality.names(), ["power_estimated"]);
+
+    let t = fold_day(&[new.clone(), new, old]);
+    assert_eq!((t.energy_mwh, t.co2_mg, t.cpu_ns), (3_000, 1_272, 15));
+    let mut sum = UsageTotals::default();
+    sum.add(&t);
+    sum.add(&t);
+    assert_eq!((sum.energy_mwh, sum.co2_mg), (6_000, 2_544));
+    assert!(sum.quality.has(Quality::POWER_ESTIMATED));
+}
+
 #[test]
 fn changed_by_comes_from_the_change_meta() {
     let meta = ChangeMeta {

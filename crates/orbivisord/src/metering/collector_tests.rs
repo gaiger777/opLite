@@ -68,6 +68,8 @@ fn read(
             .map(|(n, t)| (n.to_string(), Some(*t)))
             .collect(),
         untapped: false,
+        power_mw: None,
+        power_estimated: false,
     }
 }
 
@@ -723,4 +725,159 @@ fn a_foreign_or_broken_checkpoint_is_ignored() {
     std::fs::write(dir.path().join(CHECKPOINT_FILE), b"{junk").unwrap();
     let broken = Collector::open(NODE, dir.path(), T0 + 20 * SEC);
     assert!(broken.pid_of(VM).is_none());
+}
+
+// ---- 계획 93-3: VM 전력 몫의 적분 ----
+
+/// 시험 강도: 앞 30분 400 g/kWh, 뒤 30분 800 g/kWh
+fn intensity() -> Intensity {
+    Arc::new(|ms: u64| {
+        Some(if ms % MS_PER_HOUR < MS_PER_HOUR / 2 {
+            400.0
+        } else {
+            800.0
+        })
+    })
+}
+
+/// 전력을 단 읽기(W)
+fn powered(at_ms: u64, cpu_s: u64, watts: u64) -> Reading {
+    Reading {
+        power_mw: Some(watts * 1_000),
+        ..read(Q1, at_ms, cpu_s, &[], &[])
+    }
+}
+
+fn energy_collector(dir: &Path) -> Collector {
+    let c = collector(dir);
+    c.set_energy(Some(intensity()));
+    c
+}
+
+/// 5초 표본 W × 간격을 시간 칸에 쌓고 같은 표본 시각의 강도로 탄소. 전력 없는 표본은 아무것도 더하지 않고, 첫 표본(기준
+/// 없음)의 몫은 버린다. 1 mWh보다 작은 나머지는 다음 표본으로 넘겨 버리지 않는다.
+#[test]
+fn power_is_integrated_over_the_interval_with_the_samples_intensity() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = energy_collector(dir.path());
+    // 첫 표본(켠 뒤 처음 — 칸은 열리지만 전력 구간 없음)
+    c.observe_tick(vec![powered(T0 + 15 * SEC, 1, 360)], &live());
+    assert_eq!(one(&c).energy_mwh, 0);
+    // 360 W × 5초 = 500 mWh, 두 번 = 1,000 mWh, 탄소 1 Wh × 400 g/kWh = 400 mg
+    c.observe_tick(vec![powered(T0 + 20 * SEC, 2, 360)], &live());
+    c.observe_tick(vec![powered(T0 + 25 * SEC, 3, 360)], &live());
+    // 전력 없는 표본: 측정 시간은 늘고 에너지는 그대로
+    c.observe_tick(vec![read(Q1, T0 + 30 * SEC, 4, &[], &[])], &live());
+    let s = one(&c);
+    assert_eq!((s.energy_mwh, s.co2_mg), (1_000, 400));
+    assert!(!s.quality.has(Quality::POWER_ESTIMATED));
+    // 1 W × 5초 = 1.39 mWh — 열두 번이면 16.7 mWh(표본마다 내림하면 12)
+    for i in 1..=12 {
+        c.observe_tick(vec![powered(T0 + (30 + 5 * i) * SEC, 4, 1)], &live());
+    }
+    assert_eq!(one(&c).energy_mwh, 1_016);
+    // 뒤 30분(800 g/kWh): 720 W × 5초 = 1 Wh → 탄소 800 mg 더
+    let late = T0 + MS_PER_HOUR / 2 + 60 * SEC;
+    c.observe_tick(vec![powered(late, 5, 0)], &live());
+    c.observe_tick(vec![powered(late + 5 * SEC, 6, 720)], &live());
+    let s = one(&c);
+    assert_eq!(s.energy_mwh, 2_016);
+    assert_eq!(s.co2_mg, 400 + 6 + 800);
+}
+
+/// 정시를 넘는 구간은 시간 비율로 두 칸에 나뉜다(합 그대로).
+#[test]
+fn power_across_the_hour_is_split_by_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = energy_collector(dir.path());
+    let end = T0 + MS_PER_HOUR;
+    c.observe_tick(vec![powered(end - 2 * SEC, 10, 0)], &live());
+    c.observe_tick(vec![powered(end + 3 * SEC, 11, 360)], &live());
+    let mut s = slots(&c);
+    s.sort_by_key(|s| s.hour);
+    assert_eq!(s.len(), 2);
+    // 360 W: 2초 → 200 mWh, 3초 → 300 mWh. 강도는 표본 시각(다음 시간 앞 30분 — 400 g/kWh)으로 둘 다.
+    assert_eq!((s[0].hour, s[0].energy_mwh), (H, 200));
+    assert_eq!((s[1].hour, s[1].energy_mwh), (H + 1, 300));
+    assert_eq!(s[0].co2_mg + s[1].co2_mg, 200);
+}
+
+/// QEMU가 바뀌면(새 인스턴스) 새 칸이고 그 첫 구간의 전력은 버린다. 추정 원천이면 `power_estimated`.
+#[test]
+fn a_new_instance_starts_without_power_and_estimates_are_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = energy_collector(dir.path());
+    c.observe_tick(vec![powered(T0 + 15 * SEC, 1, 0)], &live());
+    let mut r = powered(T0 + 20 * SEC, 2, 360);
+    r.power_estimated = true;
+    c.observe_tick(vec![r], &live());
+    let q2 = Qemu {
+        pid: 200,
+        started_ms: T0 + 22 * SEC,
+    };
+    c.observe_tick(
+        vec![Reading {
+            power_mw: Some(360_000),
+            ..read(q2, T0 + 25 * SEC, 1, &[], &[])
+        }],
+        &live(),
+    );
+    let mut s = slots(&c);
+    s.sort_by_key(|s| s.instance);
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[0].energy_mwh, 500);
+    assert!(s[0].quality.has(Quality::POWER_ESTIMATED));
+    assert_eq!(s[1].energy_mwh, 0);
+    assert!(!s[1].quality.has(Quality::POWER_ESTIMATED));
+}
+
+/// 기능이 모두에게 없으면(또는 강도 모름) 칸을 쓰지 않는다 — 옛 칸 바이트 그대로. 강도를 모르면 kWh만.
+#[tokio::test]
+async fn without_the_feature_slots_stay_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = collector(dir.path());
+    c.observe_tick(vec![powered(T0 + 15 * SEC, 1, 0)], &live());
+    c.observe_tick(vec![powered(T0 + 20 * SEC, 2, 360)], &live());
+    let s = one(&c);
+    assert_eq!((s.energy_mwh, s.co2_mg), (0, 0));
+    let json = serde_json::to_string(&s).unwrap();
+    assert!(!json.contains("energy") && !json.contains("co2"));
+
+    c.set_energy(Some(Arc::new(|_| None)));
+    c.observe_tick(vec![powered(T0 + 25 * SEC, 3, 360)], &live());
+    assert_eq!((one(&c).energy_mwh, one(&c).co2_mg), (500, 0));
+
+    // 쌓은 뒤 기능이 사라지면(옛 노드가 들어옴) 낼 때 전력 칸을 뺀다.
+    c.set_energy(None);
+    let close = (H + 1) * MS_PER_HOUR + SEAL_AFTER_MS;
+    c.seal(close).unwrap();
+    let sink = Sink {
+        fail: AtomicUsize::new(0),
+        got: Mutex::default(),
+    };
+    assert_eq!(c.flush(&sink, close).await, 1);
+    let got = sink.got.lock().unwrap().clone();
+    assert_eq!(
+        (got[0].2[0].energy_mwh, got[0].2[0].cpu_ns),
+        (0, 3_000_000_000)
+    );
+}
+
+/// 나머지는 체크포인트에 남아 다시 켜도 잃지 않는다.
+#[test]
+fn the_remainder_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let c = energy_collector(dir.path());
+        c.observe_tick(vec![powered(T0 + 15 * SEC, 1, 0)], &live());
+        // 2 W × 5초 = 2.78 mWh → 2, 나머지 0.78
+        c.observe_tick(vec![powered(T0 + 20 * SEC, 2, 2)], &live());
+        c.checkpoint(T0 + 21 * SEC).unwrap();
+    }
+    let c = Collector::open(NODE, dir.path(), T0 + 22 * SEC);
+    c.set_enabled(true, T0 + 22 * SEC);
+    c.set_energy(Some(intensity()));
+    assert_eq!(one(&c).energy_mwh, 2);
+    c.observe_tick(vec![powered(T0 + 25 * SEC, 3, 2)], &live());
+    assert_eq!(one(&c).energy_mwh, 5);
 }

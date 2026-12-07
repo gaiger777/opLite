@@ -200,6 +200,8 @@ fn metering_reading(id: Uuid, pid: u32, at_ms: u64, raw: &RawRead, untapped: boo
         }),
         taps: raw.taps.clone(),
         untapped,
+        power_mw: None,
+        power_estimated: false,
     }
 }
 
@@ -419,6 +421,8 @@ struct ShareBase {
     idle_w: Option<f64>,
     host_cpu_ns: u64,
     node_mem_mib: u64,
+    /// 노드 W의 원천이 추정(RAPL·모델)
+    estimated: bool,
 }
 
 /// 노드 W를 VM에 나눠 표본에 싣는다(계획 93-1, 설계 §6.1). `vms`는 (표본, 이 사이 CPU 시간 ns, 할당 메모리 MiB)이다.
@@ -442,6 +446,16 @@ fn apply_shares(base: Option<ShareBase>, vms: &mut [(VmSample, Option<u64>, u64)
     for ((sample, cpu_ns, _), w) in vms.iter_mut().zip(shares) {
         if cpu_ns.is_some() {
             sample.power_w = Some(w);
+        }
+    }
+}
+
+/// 계량기 읽기에 VM 전력 몫을 단다(계획 93-3 — 차트 표본과 같은 값, mW)
+fn meter_power(readings: &mut [Reading], shares: &HashMap<Uuid, f64>, estimated: bool) {
+    for r in readings {
+        if let Some(w) = shares.get(&r.vm) {
+            r.power_mw = Some((w.max(0.0) * 1000.0).round() as u64);
+            r.power_estimated = estimated;
         }
     }
 }
@@ -543,6 +557,7 @@ impl Sampler {
                         idle_w: hw.power_idle(),
                         host_cpu_ns: busy.saturating_mul(1_000_000_000 / PROC_STAT_HZ),
                         node_mem_mib: total_mib,
+                        estimated: p.estimated,
                     });
                 }
             }
@@ -643,10 +658,15 @@ impl Sampler {
         // VM 전력 몫(계획 93-1): 노드 W를 알면 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비
         let (ids, mut vms): (Vec<Uuid>, Vec<_>) = samples.into_iter().unzip();
         apply_shares(self.share_base, &mut vms);
+        let shares: HashMap<Uuid, f64> = (ids.iter().zip(&vms))
+            .filter_map(|(id, (sample, _, _))| Some((*id, sample.power_w?)))
+            .collect();
         for (id, (sample, _, _)) in ids.into_iter().zip(vms) {
             self.store.push_vm(id, sample);
         }
         if let Some(meter) = metering {
+            let estimated = self.share_base.is_some_and(|b| b.estimated);
+            meter_power(&mut metered, &shares, estimated);
             meter.observe_tick(metered, &live);
         }
     }
@@ -1094,6 +1114,7 @@ mod tests {
             idle_w: Some(100.0),
             host_cpu_ns: 400 * (1_000_000_000 / PROC_STAT_HZ),
             node_mem_mib: 32_768,
+            estimated: false,
         };
         apply_shares(Some(base), &mut vms);
         assert_eq!(vms[0].0.power_w, Some(50.0 + 25.0));
@@ -1102,6 +1123,31 @@ mod tests {
         assert_eq!(vms[2].0.power_w, None);
         let sum: f64 = vms.iter().filter_map(|v| v.0.power_w).sum();
         assert!(sum <= 200.0);
+    }
+
+    /// 계획 93-3: 계량기 읽기에 같은 몫(mW)과 추정 여부를 단다. 몫이 없는 VM은 없음.
+    #[test]
+    fn meter_readings_carry_the_power_share() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut readings = vec![
+            Reading {
+                vm: a,
+                ..Reading::default()
+            },
+            Reading {
+                vm: b,
+                ..Reading::default()
+            },
+        ];
+        meter_power(&mut readings, &HashMap::from([(a, 75.0004)]), true);
+        assert_eq!(
+            (readings[0].power_mw, readings[0].power_estimated),
+            (Some(75_000), true)
+        );
+        assert_eq!(
+            (readings[1].power_mw, readings[1].power_estimated),
+            (None, false)
+        );
     }
 
     #[test]
