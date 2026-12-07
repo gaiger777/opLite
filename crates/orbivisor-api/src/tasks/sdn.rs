@@ -79,11 +79,31 @@ pub(super) async fn perform(ctx: &Ctx, task: &Task) -> Result<Option<String>, St
     }
 }
 
-/// 끝난 SDN Task(`error`면 실패)의 뒤처리: 이 Task가 잡은 자리(`pending`)를 놓고, 실패한 첫 세우기면 그 이유를 `Sdn`
-/// 리소스에 남긴다(phase는 그대로 — 다시 하면 이어서 한다).
-pub(super) async fn finished(ctx: &Ctx, task: &Task, error: Option<&str>) {
+/// 끝난 SDN Task(`error`면 실패, `code`는 원인 코드)의 뒤처리: 이 Task가 잡은 자리(`pending`)를 놓고, 실패한 첫 세우기면
+/// 그 이유를 `Sdn` 리소스에 남긴다(phase는 그대로 — 다시 하면 이어서 한다). 자동 관리(계획 92)가 기다리던 Task면 그
+/// 노드 기록에 결과를 적는다(성공이면 지움, 실패면 시도 수·다음 시각·영구 오류 멈춤 — 관리자가 놓친 끝도 다음 틱에 적는다).
+pub(super) async fn finished(ctx: &Ctx, task: &Task, error: Option<&str>, code: Option<&str>) {
+    let shape = ctx
+        .cluster
+        .get::<NodeSpec>(task.spec.node)
+        .ok()
+        .flatten()
+        .map(|n| orbivisor_types::sdn::auto::node_shape(&n));
+    let now = unix_now();
     let result = update_sdn(&ctx.cluster, |s| {
         let mut changed = false;
+        if let Some(auto) = s.auto.as_mut() {
+            use orbivisor_types::sdn::auto::{Outcome, record_outcome};
+            let outcome = match error {
+                None => Outcome::Succeeded,
+                Some(error) => Outcome::Failed {
+                    error,
+                    code,
+                    shape: shape.clone(),
+                },
+            };
+            changed |= record_outcome(auto, task.id, outcome, now).is_some();
+        }
         if s.pending.as_ref().is_some_and(|p| p.task == task.id) {
             s.pending = None;
             changed = true;
@@ -438,7 +458,7 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
     if info.spec.ovn_ca.is_some() {
         return false;
     }
-    let ca = match ClusterCa::generate_ovn(&info.name) {
+    let ca = match make_ovn_ca(&info.name) {
         Ok(ca) => ca,
         Err(e) => {
             tracing::warn!(error = %e, "cannot make the OVN CA");
@@ -446,10 +466,7 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
         }
     };
     let mut spec = info.spec.clone();
-    spec.ovn_ca = Some(orbivisor_types::cluster::OvnCa {
-        cert_pem: ca.cert_pem,
-        key_pem: ca.key_pem,
-    });
+    spec.ovn_ca = Some(ca);
     match cluster
         .update_spec(info.id, Some(info.revision), info.labels.clone(), &spec)
         .await
@@ -463,6 +480,15 @@ pub async fn ensure_ovn_ca(cluster: &Cluster, nodes: &[Node]) -> bool {
             false
         }
     }
+}
+
+/// 클러스터 `name`의 새 OVN CA([`ensure_ovn_ca`]와 SDN을 켠 `cluster init`이 같은 몸을 쓴다 — 계획 92 §4.2)
+pub fn make_ovn_ca(name: &str) -> Result<orbivisor_types::cluster::OvnCa, String> {
+    let ca = ClusterCa::generate_ovn(name).map_err(|e| e.to_string())?;
+    Ok(orbivisor_types::cluster::OvnCa {
+        cert_pem: ca.cert_pem,
+        key_pem: ca.key_pem,
+    })
 }
 
 /// `{etc}`에 계획 79 전 판이 둔 노드 신원 키 사본이 있으면 지운다(SDN을 뗀 노드처럼 [`ensure_ovn_tls`]를 부르지 않는 노드도
@@ -726,14 +752,27 @@ impl Run<'_> {
         list
     }
 
-    /// `checking`: Linux인지, 이 노드에 남의 OVN이 없는지. 경고(`br-int`의 남의 포트)를 돌려준다.
+    /// `checking`: Linux인지, 이 노드에 남의 OVN이 없는지. 경고(`br-int`의 남의 포트, firewalld가 막는 OVN 포트 — 계획
+    /// 92)를 돌려준다. 영구 오류는 원인 코드를 적는다(자동 관리가 다시 하지 않고 멈춘다).
     async fn check(&self, joining: bool) -> Result<Vec<String>, String> {
         self.stage("checking").await;
-        self.host.check_platform().map_err(|e| e.to_string())?;
         self.host
+            .check_platform()
+            .map_err(|e| ovn_coded(self.name(), e))?;
+        let mut warnings = self
+            .host
             .check_foreign(self.name(), known_cids(self.status()), joining)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| ovn_coded(self.name(), e))?;
+        if let Some(underlay) = self.me.status.underlay {
+            // 중앙(첫 세우기·더하기·이미 중앙)이면 NB·SB 포트도 본다.
+            let s = self.status();
+            let central = joining
+                || s.init_node == Some(self.me.id)
+                || s.centrals.iter().any(|c| c.node == self.me.id);
+            warnings.extend(self.host.firewall_warnings(underlay, central).await);
+        }
+        Ok(warnings)
     }
 
     /// `installing-packages`: 꾸러미를 깔고 판이 SDN과 같은지 본다. 중앙이면 꾸러미가 만든 배포판 DB도 다시 본다(이미
@@ -750,13 +789,22 @@ impl Run<'_> {
             .host
             .ensure_packages(packages, self.status().release.as_deref())
             .await
-            .map_err(|e| {
-                super::failure::coded(
+            .map_err(|e| match e.failure_code() {
+                // 판 다름·꾸러미 없음(계획 92)은 영구 오류다.
+                Some(_) => ovn_coded(self.name(), e),
+                None => super::failure::coded(
                     TaskFailure::new(code::PACKAGE_INSTALL_FAILED).param("node", self.name()),
                     e.to_string(),
-                )
+                ),
             })?;
-        check_release(self.name(), &versions.ovn, self.status().release.as_deref())?;
+        check_release(self.name(), &versions.ovn, self.status().release.as_deref()).map_err(
+            |e| {
+                super::failure::coded(
+                    TaskFailure::new(code::SDN_RELEASE_MISMATCH).param("node", self.name()),
+                    e,
+                )
+            },
+        )?;
         if central {
             self.host
                 .check_distro_db(self.name())
@@ -1171,6 +1219,14 @@ impl Run<'_> {
         let centrals: Vec<IpAddr> = self.status().centrals.iter().map(|c| c.address).collect();
         self.chassis(&centrals).await?;
         Ok(join_warnings(warnings))
+    }
+}
+
+/// 드라이버 오류의 글. 영구 오류(`OvnError::failure_code`)면 그 원인 코드(값 `node`)를 적는다(계획 92).
+fn ovn_coded(node: &str, e: orbivisor_driver::ovn::OvnError) -> String {
+    match e.failure_code() {
+        Some(c) => super::failure::coded(TaskFailure::new(c).param("node", node), e.to_string()),
+        None => e.to_string(),
     }
 }
 

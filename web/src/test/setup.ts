@@ -78,6 +78,8 @@ import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
 import setupCreateEn from "@/setup/i18n/en.json";
 import setupCreateKo from "@/setup/i18n/ko.json";
+import sdnAutoEn from "@/sdn/auto/i18n/en.json";
+import sdnAutoKo from "@/sdn/auto/i18n/ko.json";
 import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
@@ -122,6 +124,7 @@ for (const [en, ko] of [
   [connCreateEn, connCreateKo],
   [protectCreateEn, protectCreateKo],
   [setupCreateEn, setupCreateKo],
+  [sdnAutoEn, sdnAutoKo],
   [vmSideCreateEn, vmSideCreateKo],
   [migrateCreateEn, migrateCreateKo],
 ] as const) {

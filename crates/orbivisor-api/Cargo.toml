@@ -23,6 +23,9 @@ vcsim-it = ["fake-vsphere"]
 # Pebble(Let's Encrypt의 시험 CA)·pebble-challtestsrv로 실제 ACME 흐름을 보는 시험(GitHub `acme` 작업, 계획 73). 실행 파일
 # 자리는 ORBIVISOR_TEST_PEBBLE_DIR, RFC 2136은 ORBIVISOR_TEST_BIND·ORBIVISOR_TEST_BIND_KEY로 알린다.
 acme-it = []
+# 여러 노드 SDN 시험(orbivisord `sdn-multinode-it`, 계획 92-5)이 켠다: SDN 자동 관리자가 시험 전용 환경 변수
+# `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS`로 꺼진 중앙을 바꾸기까지의 시간을 줄인다(검사 하한 300초 아래도). 배포 빌드에는 없다.
+sdn-multinode-it = []
 
 [[bin]]
 name = "fake-vsphere"

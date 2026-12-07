@@ -113,7 +113,18 @@
       "start": "시작",
       "startOf": "{{name}} 시작",
       "done": "끝남",
-      "allDone": "처음 설정을 모두 마쳤습니다."
+      "allDone": "처음 설정을 모두 마쳤습니다.",
+      "sdn": {
+        "label": "SDN(가상 네트워크)",
+        "off": "꺼짐",
+        "offHint": "켜면 Orbivisor가 모든 노드에 세웁니다.",
+        "turnOn": "SDN 켜기",
+        "later": "나중에",
+        "settingUp": "세우는 중…",
+        "ready": "준비됨",
+        "open": "SDN 상태 열기",
+        "lastError": "마지막 오류: {{error}}"
+      }
     },
     "leave": {
       "title_one": "저장하지 않은 변경 {{count}}개",

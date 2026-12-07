@@ -4,7 +4,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import type { TFunction } from "i18next";
 
@@ -57,6 +57,8 @@ export interface NetworkWorld {
   readsSdn: boolean;
   sdnError: string | null;
   folders: FolderOptions;
+  /** 처음 설정 도우미의 네트워크 단계이고 SDN이 준비됨: 종류 기본값이 SDN(계획 92-4) */
+  sdnDefault?: boolean;
 }
 
 type Ctx = CreateCtx<NetworkWorld>;
@@ -515,7 +517,15 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
   const readsSdn = perms.reads("sdn");
   const sdn = useSdn(false, readsSdn);
   const bridges = perms.has("cluster.admin");
-  const ready = settled(networks) && settled(nodes) && settled(folders);
+  // 처음 설정 도우미의 네트워크 단계(`?setup=network`): SDN이 준비됐으면 종류 기본값이 SDN(계획 92-4 — 설계 §11). 그 판단에
+  // SDN 상태를 기다린다. 주소를 바로 본다(`useSetupMode`를 가져오면 첫 화면 묶음이 갈라진다).
+  const [params] = useSearchParams();
+  const setupSdn = params.get("setup") === "network" && readsSdn;
+  const ready =
+    settled(networks) &&
+    settled(nodes) &&
+    settled(folders) &&
+    (!setupSdn || sdn.isSuccess || sdn.isError);
   const world: NetworkWorld = {
     networks: networks.data ?? [],
     nodes: nodes.data ?? [],
@@ -524,6 +534,7 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
     readsSdn,
     sdnError: sdn.isError ? errorMessage(t, sdn.error) : null,
     folders: folder.options,
+    sdnDefault: setupSdn && sdnReady(sdn.data),
   };
   const ctx: Ctx = { world, perms, folder: folder.value, ready };
   const { preset, from, draft } = start;
@@ -535,6 +546,9 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
           ? c.world.networks.find((n) => n.id === from || n.name === from)
           : undefined;
         let v = source ? fromNetwork(source, c.world, c.folder) : initialNetwork(c.world, c.folder);
+        if (!source && c.world.sdnDefault) {
+          v = withKind(v, "sdn", c.world);
+        }
         const chosen = s.presets?.find((x) => x.id === preset);
         if (chosen) {
           v = chosen.apply(v, c);

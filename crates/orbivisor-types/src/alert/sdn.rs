@@ -87,6 +87,15 @@ impl SdnFinding {
 
 /// 규칙 `rule`(SDN 조건)의 대상마다 본 결과. SDN 조건이 아니거나 SDN이 준비되지 않았으면 빈 목록이다.
 pub fn evaluate(rule: &AlertRuleSpec, inputs: &SdnInputs) -> Vec<SdnFinding> {
+    // 자동 관리 실패(계획 92)는 첫 세우기 중에도 본다.
+    if rule.condition == AlertCondition::SdnAutoFailed {
+        let mut out = inputs
+            .sdn
+            .map(|s| auto_failed(s, inputs.nodes, inputs.now_ms))
+            .unwrap_or_default();
+        out.retain(|f| rule.applies_to_node(&f.subject.name));
+        return out;
+    }
     let Some(sdn) = inputs
         .sdn
         .filter(|s| s.status.phase == SdnPhase::Ready && !s.status.centrals.is_empty())
@@ -273,6 +282,50 @@ fn chassis_down(nodes: &[Node]) -> Vec<SdnFinding> {
             if let Some(e) = &s.error {
                 detail.push_str(&format!(" ({e})"));
             }
+            Some(SdnFinding::new(node_subject(n), holds, Some(detail)))
+        })
+        .collect()
+}
+
+/// 자동 관리의 노드 일 기록마다(계획 92 §6.4): 두 번 넘게 실패했거나 멈췄으면 참. 자동 관리가 없으면 대상이 없고, 오프라인
+/// 노드는 모른다(그 노드는 `node_offline`이 알린다). 지운 노드의 기록은 대상이 아니다.
+fn auto_failed(sdn: &Sdn, nodes: &[Node], now_ms: i64) -> Vec<SdnFinding> {
+    if sdn.spec.auto.is_none() {
+        return Vec::new();
+    }
+    let Some(state) = &sdn.status.auto else {
+        return Vec::new();
+    };
+    let now = u64::try_from(now_ms / 1000).unwrap_or(0);
+    state
+        .nodes
+        .iter()
+        .filter_map(|(id, r)| {
+            let n = nodes.iter().find(|n| n.id == *id)?;
+            let holds = n.status.online.then_some(r.attempts >= 2 || r.blocked);
+            let why = r.last_error.as_deref().unwrap_or("unknown error");
+            let retry = match r.role {
+                crate::sdn::AutoRole::Init => format!("orbivisorctl sdn init {}", n.name),
+                crate::sdn::AutoRole::Central => format!("orbivisorctl sdn central add {}", n.name),
+                crate::sdn::AutoRole::Chassis => {
+                    format!("orbivisorctl sdn chassis install {}", n.name)
+                }
+            };
+            let detail = if r.blocked {
+                format!(
+                    "SDN (OVN) automatic setup on {} stopped: {why}; fix it and run `{retry}`",
+                    n.name
+                )
+            } else {
+                let next = r
+                    .next_at
+                    .map(|t| format!(", next try in {}m", t.saturating_sub(now).div_ceil(60)))
+                    .unwrap_or_default();
+                format!(
+                    "SDN (OVN) automatic setup on {} keeps failing (attempt {}{next}): {why}",
+                    n.name, r.attempts
+                )
+            };
             Some(SdnFinding::new(node_subject(n), holds, Some(detail)))
         })
         .collect()

@@ -384,6 +384,13 @@
         "when": "Turn it on only on nodes plugged into the outside network (internet line, LAN). With two or more, the outside stays reachable when one fails.",
         "diagram": "sdn",
         "caution": "Open SNAT connections are cut during a takeover."
+      },
+      "auto": {
+        "what": "With automatic management, Orbivisor keeps SDN set up by itself: it sets up the first central node, installs the connector (chassis) on every node, including nodes that join later, and adds central nodes up to the target.",
+        "how": "The cluster leader checks every 30 seconds. A failed install is tried again after 2 minutes, 10 minutes, 30 minutes, 1 hour and then every 6 hours; a lasting error (unsupported host, another OVN, a different OVN release, no OVN packages) stops until the node changes or you press Retry now. Central nodes are added only to odd counts, and one that stays offline longer than the set time is replaced: a new central node is added first, then the old one is removed.",
+        "when": "Leave it on unless you want to place every central node by hand. Leave out single nodes instead of turning it off.",
+        "diagram": "sdn",
+        "caution": "Packages come from each node's distribution repositories; a node without internet access cannot get SDN. On Rocky and Alma, firewalld may block Geneve (6081/udp) and the central ports (6641-6645/tcp)."
       }
     },
     "fip": {

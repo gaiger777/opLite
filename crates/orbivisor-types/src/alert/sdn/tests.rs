@@ -647,3 +647,80 @@ fn default_rules_cover_every_condition() {
     assert_eq!(find("sdn-sync-failed").for_secs, 120);
     assert_eq!(find("sdn-lb-member-down").for_secs, 30);
 }
+
+/// 자동 관리 실패(계획 92): 자동 관리가 없으면 대상이 없고, 둘째 실패·멈춤이면 참, 첫 실패는 거짓, 오프라인 노드는 모름. 첫
+/// 세우기 중(준비 전)에도 본다. 지운 노드의 기록은 대상이 아니다.
+#[test]
+fn auto_failed_per_node() {
+    use crate::sdn::{AutoNodeState, AutoRole, SdnAuto, SdnAutoState};
+    let rec = |role, attempts, blocked: bool| AutoNodeState {
+        role,
+        task: None,
+        attempts,
+        last_error: Some("apt-get update failed".into()),
+        last_code: Some("package_install_failed".into()),
+        next_at: (!blocked).then_some((NOW / 1000) as u64 + 600),
+        blocked,
+        blocked_on: None,
+    };
+    let mut s = sdn(&[]);
+    s.status.phase = SdnPhase::Bootstrapping;
+    let mut state = SdnAutoState::default();
+    state
+        .nodes
+        .insert(Uuid::from_u128(1), rec(AutoRole::Init, 2, false));
+    state
+        .nodes
+        .insert(Uuid::from_u128(2), rec(AutoRole::Chassis, 1, false));
+    state
+        .nodes
+        .insert(Uuid::from_u128(3), rec(AutoRole::Chassis, 1, true));
+    state
+        .nodes
+        .insert(Uuid::from_u128(4), rec(AutoRole::Chassis, 5, false));
+    state
+        .nodes
+        .insert(Uuid::from_u128(9), rec(AutoRole::Chassis, 5, false));
+    s.status.auto = Some(state);
+    let nodes = vec![
+        node(1, true, None),
+        node(2, true, None),
+        node(3, true, None),
+        node(4, false, None),
+    ];
+    let r = rule("sdn_auto_failed");
+    // 손 관리(auto 없음)면 기록이 남아도 대상이 없다.
+    assert!(evaluate(&r, &inputs(Some(&s), &nodes)).is_empty());
+    assert!(evaluate(&r, &inputs(None, &nodes)).is_empty());
+    s.spec.auto = Some(SdnAuto::default());
+    let f = evaluate(&r, &inputs(Some(&s), &nodes));
+    assert_eq!(
+        holds(&f),
+        [
+            ("n1".into(), Some(true)),
+            ("n2".into(), Some(false)),
+            ("n3".into(), Some(true)),
+            ("n4".into(), None),
+        ]
+    );
+    assert_eq!(f[0].subject.kind, SubjectKind::Node);
+    assert_eq!(
+        f[0].detail.as_deref(),
+        Some(
+            "SDN (OVN) automatic setup on n1 keeps failing (attempt 2, next try in 10m): apt-get update failed"
+        )
+    );
+    assert_eq!(
+        f[2].detail.as_deref(),
+        Some(
+            "SDN (OVN) automatic setup on n3 stopped: apt-get update failed; fix it and run `orbivisorctl sdn chassis install n3`"
+        )
+    );
+    // 노드 거르기
+    let mut r = r;
+    r.nodes = vec!["n3".into()];
+    assert_eq!(
+        holds(&evaluate(&r, &inputs(Some(&s), &nodes))),
+        [("n3".into(), Some(true))]
+    );
+}

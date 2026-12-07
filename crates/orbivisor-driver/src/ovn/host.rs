@@ -100,11 +100,32 @@ pub enum OvnError {
     Command(String),
     #[error("timed out waiting for {0}")]
     Timeout(&'static str),
-    /// 이 노드에서는 할 수 없다(Linux가 아님, OVN 판이 낮음 등).
+    /// 이 노드에서는 할 수 없다(Linux가 아님, 지원하지 않는 배포판, OVN 판이 낮음 등).
     #[error("{0}")]
     Unsupported(String),
+    /// 켜진 저장소에 SDN의 OVN 판(주·부)이 없다(다른 판만 있음 — 계획 92).
+    #[error("{0}")]
+    ReleaseMismatch(String),
+    /// 켜진 저장소에 쓸 OVN·OVS 꾸러미가 없고 NFV 저장소도 더하지 못했다(계획 92).
+    #[error("{0}")]
+    NoPackages(String),
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl OvnError {
+    /// 다시 해도 같은 결과인 실패의 Task 실패 코드(계획 92 — SDN 자동 관리가 멈춘다). 나머지(명령 실패·시간 초과·입출력 —
+    /// 망·미러·dpkg 잠금)는 None이다.
+    pub fn failure_code(&self) -> Option<&'static str> {
+        use orbivisor_types::task_failure::code;
+        match self {
+            Self::Unsupported(_) => Some(code::SDN_UNSUPPORTED_HOST),
+            Self::Foreign(_) => Some(code::SDN_FOREIGN_OVN),
+            Self::ReleaseMismatch(_) => Some(code::SDN_RELEASE_MISMATCH),
+            Self::NoPackages(_) => Some(code::SDN_NO_OVN_PACKAGES),
+            Self::Command(_) | Self::Timeout(_) | Self::Io(_) => None,
+        }
+    }
 }
 
 impl From<DriverError> for OvnError {
@@ -222,6 +243,9 @@ pub struct OvnOptions {
     pub distro: Distro,
     /// RHEL 계열에서 OVN 전용 TLS를 읽게 하는 그룹(`openvswitch` 고정 — 시험만 바꾼다). OVS가 다른 그룹으로 돌면 거절한다.
     pub ovs_group: String,
+    /// apt가 쓸 HTTP(S) 프록시(`Acquire::http(s)::Proxy`). 시험만 쓴다 — opld는 `sdn-it` 빌드에서 시험 전용 환경 변수
+    /// `ORBIVISOR_TEST_SDN_APT_PROXY`로만 채운다(계획 92-5, 닿지 않는 프록시로 꾸러미 실패를 흉내 냄).
+    pub apt_proxy: Option<String>,
 }
 
 impl Default for OvnOptions {
@@ -235,6 +259,7 @@ impl Default for OvnOptions {
             any_os: false,
             distro: Distro::Debian,
             ovs_group: OVS_GROUP.into(),
+            apt_proxy: None,
         }
     }
 }
@@ -393,6 +418,100 @@ impl OvnHost {
         Ok(self.br_int_warning().await.into_iter().collect())
     }
 
+    /// firewalld가 돌고 underlay 주소 `underlay`의 인터페이스 zone이 OVN 포트(Geneve 6081/udp, 중앙이면 NB·SB·Raft·northd
+    /// 6641~6645/tcp)를 막으면 그 경고 한 줄(계획 92). 아무것도 바꾸지 않는다. firewalld가 없거나 꺼졌거나 무엇이든 읽지
+    /// 못하면 조용히 빈 목록이다(Task를 막지 않는다). zone의 target이 ACCEPT(`trusted` 따위)면 막지 않는 것으로 본다.
+    pub async fn firewall_warnings(&self, underlay: IpAddr, central: bool) -> Vec<String> {
+        self.blocked_ports(underlay, central)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn blocked_ports(&self, underlay: IpAddr, central: bool) -> Option<Vec<String>> {
+        let out = |o: CmdOutput| {
+            o.success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let state = out(self
+            .exec(&Cmd::new("firewall-cmd", &["--state"]))
+            .await
+            .ok()?)?;
+        if state != "running" {
+            return None;
+        }
+        let addrs = out(self
+            .exec(&Cmd::new("ip", &["-o", "addr", "show"]))
+            .await
+            .ok()?)?;
+        let iface = interface_of(&addrs, underlay);
+        let mut zone = None;
+        if let Some(iface) = &iface {
+            let arg = format!("--get-zone-of-interface={iface}");
+            zone = self
+                .exec(&Cmd::new("firewall-cmd", &[arg.as_str()]))
+                .await
+                .ok()
+                .and_then(out)
+                .filter(|z| !z.is_empty());
+        }
+        let zone = match zone {
+            Some(z) => z,
+            None => out(self
+                .exec(&Cmd::new("firewall-cmd", &["--get-default-zone"]))
+                .await
+                .ok()?)?,
+        };
+        if zone.is_empty() {
+            return None;
+        }
+        let zone_arg = format!("--zone={zone}");
+        let target = self
+            .exec(&Cmd::new(
+                "firewall-cmd",
+                &["--permanent", zone_arg.as_str(), "--get-target"],
+            ))
+            .await
+            .ok()
+            .and_then(out);
+        if zone == "trusted" || target.as_deref() == Some("ACCEPT") {
+            return Some(Vec::new());
+        }
+        let mut ports = vec!["6081/udp".to_string()];
+        if central {
+            ports.extend((6641..=6645).map(|p| format!("{p}/tcp")));
+        }
+        let mut blocked = Vec::new();
+        for port in ports {
+            let query = format!("--query-port={port}");
+            let o = self
+                .exec(&Cmd::new(
+                    "firewall-cmd",
+                    &[zone_arg.as_str(), query.as_str()],
+                ))
+                .await
+                .ok()?;
+            // 0 = 열림, 1 = 닫힘(`no`), 그 밖은 못 읽음
+            match o.status {
+                0 => {}
+                1 => blocked.push(port),
+                _ => return None,
+            }
+        }
+        if blocked.is_empty() {
+            return Some(Vec::new());
+        }
+        let on = iface
+            .map(|i| format!(" (interface {i})"))
+            .unwrap_or_default();
+        let adds: Vec<String> = blocked.iter().map(|p| format!("--add-port={p}")).collect();
+        Some(vec![format!(
+            "firewalld zone {zone:?}{on} does not allow OVN port(s) {}; open them with \
+             `firewall-cmd --permanent --zone={zone} {}` and `firewall-cmd --reload`",
+            blocked.join(", "),
+            adds.join(" ")
+        )])
+    }
+
     /// 배포판 NB DB에 논리 스위치가 있으면(또는 클러스터 DB면) 실패한다. 파일이 없으면 통과다.
     pub async fn check_distro_db(&self, node: &str) -> Result<(), OvnError> {
         let path = &self.paths.distro_nb_db;
@@ -497,7 +616,22 @@ impl OvnHost {
     async fn apt_install(&self, packages: &[String]) -> Result<(), OvnError> {
         let missing = self.missing_packages(packages).await?;
         if !missing.is_empty() {
-            let apt = |args: Vec<String>| {
+            let proxy: Vec<String> = self
+                .options
+                .apt_proxy
+                .iter()
+                .flat_map(|p| {
+                    [
+                        "-o".to_string(),
+                        format!("Acquire::http::Proxy={p}"),
+                        "-o".to_string(),
+                        format!("Acquire::https::Proxy={p}"),
+                    ]
+                })
+                .collect();
+            // 프록시 옵션은 하위 명령 바로 뒤(꾸러미 이름 앞)
+            let apt = |mut args: Vec<String>| {
+                args.splice(1..1, proxy.iter().cloned());
                 Cmd::new("apt-get", &args)
                     .env("DEBIAN_FRONTEND", "noninteractive")
                     .timeout(self.options.install_timeout)
@@ -536,9 +670,16 @@ impl OvnHost {
                 Some(v) => Some(*v),
                 None => {
                     let names = self.rpm_available().await?;
-                    let picked =
-                        pick_ovn(&ovn_streams(&names, roles), release.and_then(major_minor))
-                            .map_err(OvnError::Unsupported)?;
+                    let found = ovn_streams(&names, roles);
+                    let want = release.and_then(major_minor);
+                    // 쓸 만한 다른 판은 있는데 SDN의 판이 없으면 판 다름, 아무 판도 없으면 꾸러미 없음
+                    let picked = pick_ovn(&found, want).map_err(|e| {
+                        if want.is_some() && found.iter().any(|v| *v >= MIN_OVN) {
+                            OvnError::ReleaseMismatch(e)
+                        } else {
+                            OvnError::NoPackages(e)
+                        }
+                    })?;
                     available = Some(names);
                     Some(picked)
                 }
@@ -554,7 +695,7 @@ impl OvnHost {
                         None => self.rpm_available().await?,
                     };
                     Some(pick_ovs(&ovs_streams(&names)).ok_or_else(|| {
-                        OvnError::Unsupported(format!(
+                        OvnError::NoPackages(format!(
                             "no Open vSwitch {}.{} or newer (openvswitchX.Y) in the enabled repositories",
                             MIN_OVS.0, MIN_OVS.1
                         ))
@@ -616,7 +757,7 @@ impl OvnHost {
         )
         .await
         .map_err(|e| {
-            OvnError::Unsupported(format!(
+            OvnError::NoPackages(format!(
                 "no OVN packages in the enabled repositories, and the CentOS NFV SIG repository \
                  ({RHEL_NFV_RELEASE}) cannot be added: {e}"
             ))
@@ -2179,6 +2320,26 @@ fn write_file_owned(
         io_at(path, e)
     })?;
     Ok(true)
+}
+
+/// `ip -o addr show`에서 주소 `ip`를 가진 인터페이스
+fn interface_of(lines: &str, ip: IpAddr) -> Option<String> {
+    lines.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (iface, family, cidr) = (fields.get(1)?, fields.get(2)?, fields.get(3)?);
+        if !family.starts_with("inet") {
+            return None;
+        }
+        let addr: IpAddr = cidr.split('/').next()?.parse().ok()?;
+        (addr == ip).then(|| {
+            iface
+                .trim_end_matches(':')
+                .split('@')
+                .next()
+                .unwrap_or(iface)
+                .to_string()
+        })
+    })
 }
 
 #[cfg(test)]

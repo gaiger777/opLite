@@ -45,7 +45,13 @@ async fn set_services(env: &Env, on: bool) {
 
 /// 세워진 SDN(중앙 하나)을 저장소에 바로 둔다.
 async fn ready_sdn(env: &Env, lockdown: bool) {
-    let mut sdn = Resource::new(SDN_NAME, SdnSpec { lockdown });
+    let mut sdn = Resource::new(
+        SDN_NAME,
+        SdnSpec {
+            lockdown,
+            auto: None,
+        },
+    );
     sdn.status = SdnStatus {
         phase: SdnPhase::Ready,
         centrals: vec![SdnCentral {

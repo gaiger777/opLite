@@ -610,13 +610,22 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page).toHaveURL(/\/login\?next=%2Fvms/);
 });
 
-// SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기의 SDN 종류는 막혀 있다.
+// SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기의 SDN 종류는 막혀 있다. 계획 92-4: 모든
+// 노드가 `sdn-builtin`을 알면 빈 상태는 "SDN 켜기"이고, 처음 설정 도우미 맨 앞에 SDN 줄(꺼짐 → SDN 켜기)이 있다.
 test("SDN is not set up: the empty state and the blocked SDN type", async ({ page }) => {
   await signIn(page);
+  // 앞 시험이 단계를 모두 마쳤어도 보이게(팔레트 "처음 설정 도우미 다시 보기"와 같은 주소)
+  await page.goto("/settings?guide=1");
+  const guide = page.getByRole("region", { name: "Setup guide" });
+  await expect(guide.getByText("SDN (virtual networks)")).toBeVisible();
+  await guide.getByRole("link", { name: "Turn on SDN →" }).click();
+  await expect(page).toHaveURL(/\/sdn\?create=1$/);
+  await expect(page.getByRole("dialog", { name: /Turn on SDN/ })).toBeVisible();
+  await page.keyboard.press("Escape");
   await openItem(page, "Networking", "SDN status");
   await expect(page).toHaveURL(/\/sdn$/);
   await expect(page.getByText("SDN is not set up")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start the SDN setup" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Turn on SDN" })).toBeVisible();
   await openItem(page, "Networking");
   // 머리줄의 전역 만들기 메뉴가 아니라 목록의 만들기 단추
   await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();

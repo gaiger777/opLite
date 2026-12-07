@@ -221,10 +221,14 @@ API가 "물리 포트 → 본딩 → VLAN → 브리지 → 네트워크 → VM"
 ## SDN (OVN)
 
 SDN 네트워크는 [OVN](https://www.ovn.org/)의 논리 스위치다(계획 65). 서브넷을 두면 **Orbivisor가 VM NIC의 IP 주소를 정하고
-(IPAM) OVN 내장 DHCP가 그 주소를 준다.** OVN은 orbivisord가 apt로 설치하고 세우며, Orbivisor는 OpenStack Neutron
+(IPAM) OVN 내장 DHCP가 그 주소를 준다.** OVN은 orbivisord가 배포판 저장소(apt·dnf)에서 설치하고 세우며, Orbivisor는 OpenStack Neutron
 ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 맡는다. 지금의 브리지·VLAN·VXLAN 네트워크와 보안 그룹은
-"단순 네트워크"로 그대로 있고, 한 VM에 단순 NIC와 SDN NIC를 섞을 수 있다. 관리자가 `sdn init`을 하기 전에는 아무것도
-설치하지 않고 OVN에 붙지도 않는다.
+"단순 네트워크"로 그대로 있고, 한 VM에 단순 NIC와 SDN NIC를 섞을 수 있다.
+
+**계획 92부터 SDN은 기본으로 켜진다.** `orbivisorctl cluster init`으로 만든 새 클러스터는 첫 노드에 SDN을 켜 두고(`--no-sdn`으로 끔),
+리더의 **자동 관리자**가 OVN을 세우고, 들어오는 노드마다 chassis를 깔고, 중앙을 목표 수(기본 3)까지 홀수로 늘린다 — 손 명령이 없다
+([자동 관리](#자동-관리-계획-92)). SDN을 켜지 않은 클러스터(`--no-sdn`, 켤 수 없는 첫 노드, 이 판으로 올린 옛 클러스터)는 지금처럼
+아무것도 설치하지 않고 OVN에 붙지도 않는다 — 켜는 것은 관리자가 미리 보기를 본 뒤 `sdn enable`·웹 "SDN 켜기"로 한다.
 
 계획 66부터 SDN 네트워크는 밖과 이어진다: 노드의 물리 망에 붙는 **외부(공급자) 네트워크**, SDN 네트워크를 잇는 **분산
 라우터**와 정적 경로, 라우터의 바깥 포트를 노드 사이에서 넘기는 **게이트웨이 HA**, **SNAT**와 **유동 IP**(플로팅 IP),
@@ -278,6 +282,10 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   없음"으로 보인다. 서브넷이 없는 SDN 네트워크는 L2만이라 MAC만으로 켠다.
 
 ### 설정하기
+
+길은 둘이다. **자동 관리**(새 클러스터의 기본, 옛 클러스터는 `sdn enable`)는 Orbivisor가 첫 중앙·chassis·중앙 늘리기·꺼진 중앙 바꾸기를
+한다 — [자동 관리](#자동-관리-계획-92). **손으로 세우기**(`sdn init`·`sdn central add`·`sdn chassis install`, 아래 명령)는 계획 65~67 그대로이고
+나중에 들어오는 노드에 저절로 깔지 않는다. 노드 준비·포트·RHEL 계열·TLS·다시 하기는 두 길이 같다(자동 관리자도 같은 Task를 만든다).
 
 **노드 준비.** 중앙·chassis는 Linux(Ubuntu 24.04·Debian 13, 또는 RHEL 계열 Rocky·Alma·RHEL·CentOS Stream 10 — OVN
 24.03 이상)이고 꾸러미 저장소에 닿아야 한다. OVN 꾸러미(`ovn-central`·`ovn-host`·`openvswitch-switch`, chassis는 뒤의 둘)는
@@ -336,14 +344,19 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
   `ovn-ctl`이 띄우는 중앙 DB와 같은 `unconfined_service_t`로 돈다(northd·ovn-controller도 그렇다). 파일 컨텍스트를 따로 바꾸지
   않는다. 로컬 OVS(`ovsdb-server`·`ovs-vswitchd`)는 배포판 단위대로 `openvswitch_t`다. 막힌 것이 의심되면
   `ausearch -m avc -ts recent`.
-- **firewalld.** Rocky·Alma는 firewalld가 기본으로 켜져 있다. 위 표의 포트를 관리망 영역에 연다(예:
-  `firewall-cmd --permanent --add-port=6641-6645/tcp --add-port=6081/udp && firewall-cmd --reload`). Orbivisor는 firewalld를
-  건드리지 않는다.
+- **firewalld.** Rocky·Alma는 firewalld가 기본으로 켜져 있다. **SDN을 켜기 전에** 위 표의 포트를 모든 노드의 underlay 영역에 연다(예:
+  `firewall-cmd --permanent --add-port=6641-6645/tcp --add-port=6081/udp && firewall-cmd --reload` — 영역이 `public`이 아니면 `--zone=…`).
+  Orbivisor는 firewalld를 바꾸지 않는다. 계획 92부터 SDN Task의 확인 단계가 firewalld가 돌고 underlay 인터페이스의 영역이 포트를 받지 않으면
+  경고 줄을 남긴다(Task 경고·`sdn` CLI의 `warning:` 줄 — `firewalld zone "public" (interface eth0) does not allow OVN port(s) 6081/udp; open them
+  with …`처럼 막힌 포트와 열 명령, 중앙이면 6641~6645/tcp도). 영역이
+  `trusted`·target ACCEPT면 열린 것으로 보고, `--query-port`만 보므로 서비스(`--add-service`)로 연 포트에는 경고가 하나 더 날 수 있다.
+  막힌 채로 두면 chassis가 `configuring`에 머물러 `sdn_chassis_down`이 울린다.
 
-**중앙은 셋을 고른다.** 하나면 그 노드가 죽을 때 OVN 제어 평면이 멈추고(도는 VM의 흐름은 남는다), 셋이면 하나를, 다섯이면
+**손으로 세우기 — 중앙은 셋을 고른다.** 하나면 그 노드가 죽을 때 OVN 제어 평면이 멈추고(도는 VM의 흐름은 남는다), 셋이면 하나를, 다섯이면
 둘을 견딘다. 짝수는 하나 적은 홀수보다 더 견디지 못하므로 경고가 나온다. 장애 영역이 다른 투표 멤버 셋이 좋다.
 
 ```bash
+orbivisorctl cluster init --name prod --no-sdn   # 손으로 세울 클러스터(자동 관리 없이). 이미 있는 클러스터면 그대로
 orbivisorctl sdn init n1                  # n1에 꾸러미 설치, NB·SB Raft 클러스터와 northd, n1을 chassis로
 # sdn: installing-packages on n1  … (단계마다 stderr에 한 줄)
 # sdn: OVN is ready (central and chassis on n1)
@@ -367,8 +380,10 @@ orbivisorctl sdn status
 orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(409 sdn_last_central). 꺼진 노드는 다른 중앙이 내쫓는다
 ```
 
-웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 설정 시작"이 여는 작성기 서랍이다(만들기 개편 CX-11 — [중앙 노드](투표 멤버 셋
-자동)·[첫 노드 주소]·[연결할 노드(chassis)](기본 다른 노드 모두) → "설치"를 누르면 첫 세우기·나머지 중앙 합류·chassis 설치를 차례로, 실패하면 멈추고 "다시"). 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). API는
+웹은 **인프라 › 네트워크 › SDN 상태** 보기의 "SDN 켜기"가 여는 작성기 서랍이다. 모든 노드가 계획 92 판이면 맨 위 [관리 방식]의 기본이
+"Orbivisor가 관리"([자동 관리](#자동-관리-계획-92))이고, 둘째 카드 "직접 고르기"가 손으로 세우기다(만들기 개편 CX-11 — [중앙 노드](투표 멤버 셋
+자동)·[첫 노드 주소]·[연결할 노드(chassis)](기본 다른 노드 모두) → "설치"를 누르면 첫 세우기·나머지 중앙 합류·chassis 설치를 차례로, 실패하면 멈추고 "다시").
+옛 노드가 남은 클러스터는 관리 방식 없이 직접 고르기만 보인다. 자세한 것은 [웹 화면 둘러보기](web-ui.md#sdn-화면). 손으로 세우는 API는
 `GET/POST /api/v1/sdn`(`{"node": "n1", "address": "10.1.0.11"}`), `POST /api/v1/sdn/centrals`(`{"node": "n2"}`),
 `DELETE /api/v1/sdn/centrals/{node}`, `POST /api/v1/sdn/chassis`(`{"nodes": [...]}` 또는 `{"all": true}`, 노드마다 Task 목록)이다.
 모두 루트 `cluster.admin`(읽기는 `cluster.read`)이다.
@@ -394,7 +409,8 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
 - **아무것도 몰래 지우지 않는다.** 다른 OVN·OpenStack이 쓰는 노드(`ovn-remote`가 이미 있고 이 클러스터 표시가 아님),
   Raft가 모르는 클러스터 id의 DB, 논리 스위치가 든 배포판 NB DB가 있으면 거절한다(400, 까닭과 함께). 중앙에서 빠진 노드의
   DB는 `*.left-<시각>`으로 이름만 바꾼다.
-- **새 노드에는 저절로 깔지 않는다.** 나중에 합류한 노드는 `sdn chassis install`로 고른다(꾸러미 설치는 늘 명시적).
+- **새 노드.** 자동 관리면 들어오는 Linux 노드는 손 명령 없이 chassis가 된다([자동 관리](#자동-관리-계획-92)). 손으로 세운 SDN(`auto`
+  없음)은 나중에 합류한 노드를 `sdn chassis install`로 고른다 — 저절로 깔게 하려면 `sdn auto on`.
 - **노드 SDN 에이전트.** 노드마다 orbivisord가 시작할 때, 중앙 목록·underlay가 바뀔 때, 60초마다(`[sdn] refresh_secs`)
   `ovn-remote`·`encap-ip`·OVN TLS를 맞추고, 중앙이면 멈춘 단위를 다시 켜고 OVN 꾸러미를 올린 뒤의 DB 스키마 변환을 한다.
   재부팅 뒤 장치가 없는 이 클러스터의 OVS 포트를 지운다(남의 포트는 둔다). 노드 상태 `status.sdn`(chassis 상태
@@ -405,7 +421,9 @@ orbivisorctl sdn central remove n3        # 마지막 중앙은 뺄 수 없다(4
   중앙이 그 노드의 Raft 주소(`ssl:IP:6643`·`:6644`)를 `cluster/kick`으로 내쫓고 목록에서 뺀다(Task `sdn-central-kick`).
   꺼진 노드의 단위와 DB는 손대지 못하므로 그 노드를 되살리면 "남은 중앙 DB"로 보이고 다시 `sdn central remove`로 치운다.
   내쫓기도 Raft 정족수(중앙 셋이면 둘)가 있어야 한다.
-- **노드 지우기.** 목록의 중앙인 노드는 먼저 `sdn central remove`(409 `sdn_central_on_node` — 꺼졌으면 위처럼 내쫓는다).
+- **노드 지우기.** 목록의 중앙인 노드는 먼저 `sdn central remove`(409 `sdn_central_on_node` — 꺼졌으면 위처럼 내쫓는다. 자동 관리면 409 글에
+  그 안내가 붙고, 웹은 "중앙 역할 넘기고 지우기"로 빼기 Task를 기다린 뒤 지운다. 손으로 뺀 노드는 `no_central`에 들어가 자동 관리자가 다시
+  중앙으로 넣지 않으며, 지우면 그 노드 id는 `no_chassis`·`no_central`·자동 기록에서 빠진다).
   끝나지 않은 중앙 더하기의 DB를 알린 채 꺼진 노드는 막지 않는다: 지운 뒤 `SdnStatus.departed`에 적고 살아 있는 중앙이
   내쫓는 Task를 만든다(응답 경고에 그 Task, 다른 중앙 Task가 돌면 나중에 `sdn central remove 이름`). chassis만인 노드의 SB
   `Chassis` 행은 **SB Raft 리더인 중앙의 에이전트**가 로컬 소켓으로 지운다(계획 67 — 모든 노드가 `sdn-services`를 알기 전에는
@@ -419,6 +437,135 @@ host_packages = ["ovn-host", "openvswitch-switch"]
 install_timeout_secs = 1800   # apt-get update·install(dnf repoquery·install) 하나의 한도
 refresh_secs = 60             # 에이전트가 다시 맞추는 간격
 ```
+
+### 자동 관리 (계획 92)
+
+`SdnSpec.auto`가 있으면 **리더의 SDN 자동 관리자**(`SdnAutoKeeper`)가 손 명령 없이 OVN을 세우고 맞춘다(Proxmox VE가 8.1부터 SDN 꾸러미를
+기본으로 까는 것과 같은 방향 — 다만 OVN 제어 평면까지 Orbivisor가 맡는다). 자동 관리자는 Raft의 `Sdn`·노드·Task가 바뀌면(2초 모아)
+그리고 30초마다 깨어, 순수 판단(`orbivisor_types::sdn::auto::plan`)이 고른 일을 손 명령과 **같은 Task**(`sdn-init`·`sdn-central-add`·
+`sdn-central-remove`·`sdn-chassis-install` — 같은 검사·같은 409)로 만든다. 감사 기록은 `system`의 `sdn.auto` 줄이다.
+
+**새 클러스터는 켜진 채로.** `orbivisorctl cluster init`은 기본으로 SDN을 켠다 — 첫 노드에 `Sdn{lockdown: true, auto: 기본값}`과 OVN 전용 CA를
+같은 init에서 만들고, 자동 관리자가 곧 그 노드에 첫 중앙을 세운다. 출력 끝 줄이 결과를 말한다:
+
+```bash
+orbivisorctl cluster init --name prod
+# …
+# SDN (OVN): setting up in the background on n1; follow it with `orbivisorctl sdn status`
+orbivisorctl cluster init --name lab --no-sdn
+# SDN (OVN): off (--no-sdn); turn it on later with `orbivisorctl sdn enable`
+```
+
+- **인터넷(배포판 저장소)이 필요하다.** 꾸러미는 노드의 apt·dnf 저장소에서 받는다(Rocky·Alma는 NFV SIG release 꾸러미까지). 망이 끊긴
+  사이트는 `--no-sdn`으로 만든다. 켠 채로 받지 못해도 클러스터는 SDN 없이 정상이고, 자동 관리자가 물러서며 다시 하고 경보를 낸다 —
+  `sdn disable`로 끈다(아래). 오프라인 꾸러미 번들(B안)은 후속이다.
+- **켤 수 없는 첫 노드는 끈 채로 만든다**(실패시키지 않음): macOS("this node runs macOS; SDN (OVN) needs Linux nodes"), Debian/Ubuntu·RHEL 계열이
+  아닌 배포판, underlay 주소 없음(`[network] underlay`), `[sdn] central_packages`가 빔. 끝 줄이 "SDN (OVN): off (까닭); turn it on later with
+  `orbivisorctl sdn enable`"이다. 이때 꾸러미는 찾지도 않는다.
+- **소켓 요청에 칸이 없으면 끈다.** 제어 소켓 `/v1/init` 본문의 `sdn`이 없으면(옛 스크립트·시험·devserver) 계획 92 전과 바이트까지 같다.
+  CLI는 늘 `sdn`을 보낸다. 새 CLI와 옛 orbivisord는 같이 쓰지 않는다(같은 꾸러미로 함께 올린다).
+- **합류.** `cluster join` 출력 끝에 "SDN (OVN): this node becomes an OVN chassis automatically; follow it with `orbivisorctl sdn status`"가 붙는다
+  (자동 관리면). 웹 "노드 추가" 대화상자에도 같은 줄이 있다.
+
+**자동 관리자가 하는 일.**
+
+| 일 | 언제 | 어떻게 |
+|---|---|---|
+| 첫 중앙 | SDN이 준비 전(`bootstrapping`) | 정해진 첫 노드(`init_node` — `cluster init`이면 그 노드)에 `sdn-init`. 그 노드가 유지보수면 기다리고, `replace_after_secs`보다 오래 꺼졌거나 지워졌으면 다른 후보(투표 멤버 → 이름)로 옮긴다 |
+| SDN 경보 여덟 | 자동 관리인 SDN이 `ready`일 때 한 번(손으로 세운 SDN에 자동 관리를 켜도) | [권하는 묶음](#sdn-경보)을 대상 없이(화면에만) 깐다. 같은 이름이 있으면 둔다, 지운 규칙은 다시 깔지 않는다(`status.auto.sdn_rules_installed`) |
+| chassis | 준비된 뒤, 아직 chassis가 아닌 노드마다 | 온라인 Linux 노드(위트니스·macOS·underlay 없음·`no_chassis` 빼고)에 `sdn-chassis-install`, 이름 차례로 **동시 4개까지**(저장소 몰림 막기) |
+| 중앙 늘리기 | 정족수가 있고 다른 중앙 일이 없을 때 | 후보 = chassis가 `ready`·온라인·유지보수 아님·`no_central` 밖·판 같음, 투표 멤버 → 다른 영역(`[node] zone`) → 이름. 목표(`centrals`, 1·3·5 — 기본 3)를 넘지 않는 **가장 큰 홀수**까지 **하나씩**(`pending`). 노드 둘이면 중앙 하나 그대로, 목표보다 많으면 **줄이지 않는다** |
+| 꺼진 중앙 바꾸기 | 중앙이 `replace_after_secs`(기본 1800초, 300~86400) 넘게 오프라인 | 정족수와 후보가 있으면 **새 중앙을 먼저 더하고** 다음 틱에 꺼진 것을 내쫓는다(`sdn-central-kick`, 이미 다섯이면 빼고 더함). 유지보수 노드는 바꾸지 않는다. 후보가 없으면 "central c3 offline for 31m; no node can replace it", 정족수가 없으면 "no quorum: …"을 대기 까닭에 적고 기다린다. 리더가 바뀌면 꺼진 시간을 다시 센다 |
+| 남은 중앙 DB 치우기 | 목록 밖인데 중앙 DB를 알리는 온라인 노드(stray — 돌아온 옛 중앙 등) | `sdn-central-remove`로 떠나게 한다(chassis로는 남음) |
+
+**실패와 다시 하기.** 자동 관리자가 만든 Task가 실패하면 노드마다 시도 수·마지막 오류·원인 코드·다음 시각을 `status.auto.nodes`에 적는다.
+
+- **물러서기.** 2분 → 10분 → 30분 → 1시간, 그 뒤 6시간마다. 일시 오류(`package_install_failed` — apt·dnf 실패, 망 끊김)는 이렇게 다시 한다.
+- **영구 오류는 멈춘다**(`blocked`): `sdn_unsupported_host`(지원 안 되는 배포판 등), `sdn_foreign_ovn`(다른 OVN·OpenStack이 쓰는 노드 —
+  `ovn-remote`가 남의 것), `sdn_release_mismatch`(클러스터 OVN 판 — 첫 중앙이 정함 — 이 그 노드 저장소에 없음, 섞인 배포판), `sdn_no_ovn_packages`
+  (OVN·OVS 꾸러미가 아예 없음, NFV 저장소를 켜지 못함). 노드의 모양(판·기능·`status.sdn`·underlay)이 바뀌거나 손으로 다시 할 때까지 그대로다.
+- **"지금 다시".** 그 노드에 손 명령(`sdn init 노드`·`sdn central add 노드`·`sdn chassis install 노드`, 웹 자동 기록의 "지금 다시")을 하면 기록을
+  지우고 곧바로 Task를 만든다. 성공하면 기록이 사라진다.
+- **경보 `sdn_auto_failed`**(대상 노드 — 아래 [SDN 경보](#sdn-경보)): 둘째 실패부터 또는 멈췄을 때. 기본 안전 규칙
+  `default-sdn-auto-failed`(warning, 0초, 화면에만)가 모든 노드가 `sdn-builtin`을 알면 한 번 깔린다 — 알림을 보내려면 `alert rule attach-defaults`.
+  문구는 "SDN (OVN) automatic setup on n2 keeps failing (attempt 2, next try in 10m): …" 또는 "… stopped: …; fix it and run `orbivisorctl sdn chassis
+  install n2`"다.
+- 자동 관리자가 Task를 만들지 못하면(그새 409·400) 시도로 세지 않고 까닭과 2분 뒤 시각만 적는다.
+
+**켜기·끄기·바꾸기 (CLI).** 모두 루트 `cluster.admin`(보기는 `cluster.read`)이고, 켜기·바꾸기는 모든 노드가 기능 `sdn`·`sdn-builtin`을 알아야
+한다(아니면 409 `cluster_upgrading` — 미리 보기도).
+
+```bash
+orbivisorctl sdn enable --dry-run          # SDN이 없는 클러스터: 켜면 할 일(쓰지 않음)
+# first central: n1
+# centrals to add: n2, n3
+# chassis to install: n4
+# skipped: w1 (witness node)
+orbivisorctl sdn enable                    # 켬 — 자동 관리 기본값(중앙 3, 바꾸기 30분)
+orbivisorctl sdn enable --centrals 5 --node n2 --address 10.1.0.12 --replace-after 1h
+orbivisorctl sdn auto on --dry-run         # 손으로 세운 SDN: 자동 관리를 켜면 할 일
+orbivisorctl sdn auto on                   # 손 관리 → 자동 관리
+orbivisorctl sdn auto set --centrals 3 --replace-after 2h
+orbivisorctl sdn auto set --no-chassis store1 store2    # 자동으로 chassis를 깔지 않을 노드(손으로는 깔 수 있음)
+orbivisorctl sdn auto set --allow-chassis store2
+orbivisorctl sdn auto set --no-central n4 --allow-central n5   # 자동으로 중앙에 넣지 않을 노드 / 되돌리기
+orbivisorctl sdn auto off                  # 자동 관리 끔 — SDN은 그대로, 손으로 관리
+orbivisorctl sdn disable                   # 준비 전에만: 세우기를 멈추고 Sdn을 지움(깔린 꾸러미는 남음)
+orbivisorctl sdn status
+# phase: ready
+# …
+# auto: on (centrals 3, replace an offline central after 1800s, turned on with the cluster)
+# no automatic chassis: store1
+# waiting: adding central 3 of 3
+# last action: adding central n3 (attempt 1)
+#
+# NODE  ROLE     ATTEMPTS  NEXT                  ERROR
+# n4    chassis  2         2026-12-15T08:10:00Z  …(apt-get 오류)
+# n5    chassis  1         stopped               …(OVN 판을 저장소에서 찾지 못함)
+```
+
+- **`sdn status`의 AUTO 절**은 자동 관리일 때만: 뜻(목표·바꾸기 시간·켠 곳), 빠진 노드 이름, 대기 까닭(`waiting`), 마지막 일, 노드마다
+  ROLE(`init`·`chassis`·`central`)·ATTEMPTS·NEXT(다음 시각, 도는 Task면 `running`, 멈췄으면 `stopped`)·ERROR. `--json`은 `GET /sdn` 그대로.
+- **`cluster status`**는 SDN이 없고 모든 노드가 `sdn-builtin`이면 "SDN: off — preview turning it on with `orbivisorctl sdn enable --dry-run`" 한 줄을 더한다.
+- **`sdn enable`**은 Sdn이 없을 때 만들고(잠금은 모든 노드가 `sdn-services`면 켬, `--node`·`--address`는 `sdn init`과 같은 검사), 있으면
+  자동 관리 값만 통째로 바꾼다(`--node`·`--address`를 주면 400). **`sdn auto set`**은 지금 값을 읽어 바꾼 것만 고쳐 보낸다(노드는 이름이나 id).
+- **`sdn disable`**은 준비 전(`bootstrapping`)·중앙 없음·`pending` 없음·끝나지 않은 SDN Task 없음일 때만 된다(아니면 409 `sdn_exists` —
+  준비된 SDN, `sdn_busy` — 도는 세우기). 준비된 SDN을 끄고 OVN을 지우는 길은 없다 — 자동 관리만 끈다(`sdn auto off`).
+- **손으로 뺀 중앙**(`sdn central remove n3`)은 자동 관리면 `no_central`에 들어가 다시 넣지 않는다(응답 경고 줄). 되돌리기는
+  `sdn auto set --allow-central n3`. 손 명령과 자동 관리자는 같은 `pending`·같은 검사를 쓰므로 서로 밟지 않는다.
+
+API는 `PUT /api/v1/sdn/auto`(본문 `{centrals?, replace_after_secs?, no_chassis?, no_central?, node?, address?}` — 노드는 이름이나 id, 비운 칸은
+기본값, 200 `SdnView`; `?dry_run=true`면 쓰지 않고 200 `{init_node, centrals_to_add, chassis_to_install, skipped: [{node, reason}]}` — 모든
+단계가 성공한다고 보고 같은 판단을 끝까지 돌린 결과), `DELETE /api/v1/sdn/auto`(손 관리로, 200), `DELETE /api/v1/sdn`(준비 전만, 204), 그리고
+`GET /api/v1/sdn`의 `auto`(뜻, 노드 이름이 붙은 기록, `waiting`, `last_action`, `created_with_cluster`)다. 값 검사는 400 `invalid_sdn_auto`
+(`centrals` 1·3·5, `replace_after_secs` 300~86400, 목록 64개까지).
+
+**웹.** SDN 상태 보기(인프라 › 네트워크 › SDN 상태)에서:
+
+- SDN이 없으면 빈 상태의 **"SDN 켜기"** — 작성기 [관리 방식]의 기본 "Orbivisor가 관리"(권장): [중앙 노드](1·3·5, 기본 3)·[첫 노드](자동 또는 고름)·
+  [첫 노드 주소](고를 때만)·[빠질 노드](chassis·중앙 두 목록)·[할 일](값이 바뀔 때마다 받는 미리 보기). "켜기"를 누르면 서랍이 닫히고 상태
+  보기가 진행을 그린다.
+- 준비 전에는 맨 위 띠 "SDN을 자동으로 세우는 중"(첫 세우기 Task 단계·대기 까닭·마지막 오류)과 **"SDN 끄기"**(확인 — 도는 Task가 있으면 막힘).
+- **"자동 관리" 구획** — 켬·끔, 목표, 바꾸기 시간, 빠진 노드, 대기 까닭, 마지막 일, 첫 세우기·중앙 기록과 "지금 다시". admin에게 "바꾸기"(목표·
+  바꾸기 시간·빠질 노드)와 "끄기"(SDN은 그대로). chassis 표 줄에는 자동 기록(설치 중·실패 n번째·다음 시각·멈춤 까닭)과 실패한 줄의 "지금 다시".
+- 손으로 세운 준비된 SDN에는 **"자동 관리 켜기"** 카드(미리 보기 대화상자 → 켜기).
+- 처음 설정 도우미 맨 앞의 SDN 줄(꺼짐 "SDN 켜기 →"·"나중에", 세우는 중·마지막 오류, 준비됨 ✓)과 네트워크 단계의 종류 기본값 SDN(준비됐을 때),
+  노드 목록 SDN 칸의 자동 설치 칩, 노드 지우기의 "중앙 역할 넘기고 지우기" — [웹 화면 둘러보기](web-ui.md#sdn-화면).
+
+**이미 있는 클러스터(업그레이드).** 판을 올려도 **아무것도 바뀌지 않는다**: SDN이 없던 클러스터는 Sdn이 생기지 않고(꾸러미도 찾지 않음),
+손으로 세운 SDN은 `auto` 없이 그대로 손 관리다. 모든 노드를 올린 뒤(기능 `sdn-builtin`):
+
+1. SDN이 없으면 `orbivisorctl sdn enable --dry-run`(또는 웹 SDN 화면·처음 설정 도우미의 "SDN 켜기")으로 할 일을 보고 켠다.
+2. 손으로 세운 SDN이면 `orbivisorctl sdn auto on --dry-run` → `sdn auto on`(웹 "자동 관리 켜기"). 이미 있는 중앙·chassis는 그대로 쓰고,
+   빠진 chassis와 목표까지의 중앙만 더한다.
+3. 일부 노드만 올린 동안은 켜기·미리 보기가 409 `cluster_upgrading`이고 자동 관리자는 쉰다("waiting for every node to be upgraded").
+
+`auto`를 켠 뒤 앞 판으로 되돌리기는 지원하지 않는다(옛 판은 `SdnSpec`의 모르는 칸을 거절한다 — 기능 상수 규칙). `sdn auto off`로 `auto`를
+지운 바이트는 옛 판도 읽는다.
+
+**한계.** 중앙은 저절로 줄지 않고 투표 멤버를 따라 옮기지 않는다. 준비된 SDN 끄기·OVN 지우기, firewalld 포트 열기, 합류 명령의
+`--no-sdn-chassis`, 기본 SDN 네트워크·라우터 만들기, OVN 판 올리기는 없다(후속). 섞인 배포판에서 클러스터 OVN 판을 받을 수 없는 노드는
+chassis가 되지 않는다(`sdn_release_mismatch`로 멈춤).
 
 ### 네트워크와 서브넷
 
@@ -1135,7 +1282,7 @@ orbivisorctl sdn lockdown off
   나온다). 루프백은 표와 같게 `127.0.0.1`·`::1`만 뺀다(`127.0.0.2` 따위는 밖). 집합 밖 상대가 **하나라도** 있으면 켜기를 막는다(409
   `lockdown_peers_outside`, `--force`로만 — 주소만으로는 NAT 뒤 멤버인지 지운 노드인지 가릴 수 없다). 막지 않는 경고(`warnings` — 중앙
   둘)도 함께 나온다.
-- **새 클러스터는 켜진 채로.** `sdn init`은 모든 노드가 `sdn-services`를 알면 잠금을 켠 채로 세운다(첫 중앙부터 잠근 모양). 계획 65·66으로
+- **새 클러스터는 켜진 채로.** `sdn init`·`sdn enable`과 SDN을 켠 `cluster init`(계획 92)은 모든 노드가 `sdn-services`를 알면 잠금을 켠 채로 세운다(첫 중앙부터 잠근 모양). 계획 65·66으로
   세운 클러스터는 관리자가 켤 때까지 그대로다(업그레이드가 OVN 단위를 바꾸지 않는다). 잠금이 꺼져 있으면 OVN 단위는 계획 66과 바이트까지
   같다. 중앙 더하기는 잠금 상태를 따르고, 더할 노드는 합류 전에 중앙 집합에 든다.
 - **보기.** `GET /api/v1/sdn`의 `lockdown { enabled, applied, pending, error, allowed, nodes[{node, firewall, error}] }`(켠 적이 있을 때만),
@@ -1156,7 +1303,7 @@ orbivisorctl sdn lockdown off
 따로 도는 Task가 이어 쓰는 연결과 2초 시간 제한으로 읽으므로, 꺼진 중앙이 NB 쓰기(새 포트·라이브 마이그레이션 relink)를 늦추지 않는다.
 읽을 때마다 그 중앙이 아직 클러스터에 붙어 있는지(`_Server.Database.connected`) 보고, 떨어졌으면 연결을 버리고 다른 중앙에 붙는다 —
 갈라진 중앙의 얼어붙은 사본을 새 관찰로 적지 않는다(붙을 중앙이 없으면 관찰이 낡아 경보 엔진이 모르는 것으로 본다).
-SDN을 세우기 전에는 모두 거짓이다.
+SDN을 세우기 전에는 모두 거짓이다. 계획 92의 아홉째 `sdn_auto_failed`만 첫 세우기 중에도 본다(자동 관리가 없으면 대상이 없다).
 
 | 조건 | 대상 | 참일 때 |
 |---|---|---|
@@ -1168,6 +1315,7 @@ SDN을 세우기 전에는 모두 거짓이다.
 | `sdn_sync_failed` | SDN | OvnSync 오류, 또는 300초 넘게 동기화 없음, 또는 잠금 표가 맞지 않는 노드 — 문구에 실패한 묶음 |
 | `sdn_physnet_not_ready` | 노드 | 설정한 physnet(옮기기 다리 `mig…` 포함)이 준비 안 됨 — 문구에 까닭 |
 | `sdn_lb_member_down` | LB | 건강 검사 멤버 가운데 `offline`·`error`가 있음(LB마다 하나 — 문구에 멤버 목록) |
+| `sdn_auto_failed` | 노드 | (계획 92) 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 멈춤(영구 오류) — 문구에 시도·다음 시각·까닭과 다시 할 명령. 오프라인 노드는 모르는 것으로 둔다. 만들기는 모든 노드가 `sdn-builtin`을 알아야 함([자동 관리](#자동-관리-계획-92)) |
 
 ```bash
 orbivisorctl alert rule add-sdn-defaults --target ops-mail       # 권하는 여덟 규칙을 한 번에(같은 이름은 그대로 둠)
@@ -1178,7 +1326,11 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
   켜기"): `sdn-quorum-lost` critical 0초, `sdn-central-down`·`sdn-chassis-down` warning 60초, `sdn-gateway-unavailable` critical 30초,
   `sdn-gateway-failover` info(이벤트), `sdn-sync-failed` warning 120초, `sdn-physnet-not-ready` warning 60초, `sdn-lb-member-down` warning
   30초, 반복 4시간, 해제 알림. 만든 뒤는 보통 규칙이고 다시 불러도 안전하다(같은 이름이면 건드리지 않음 — 웹·CLI가 같은 서버 묶음을 부른다).
-- **노드 거르기**(`--node`)는 대상이 노드인 조건(`central_down`·`chassis_down`·`physnet_not_ready`)에만 쓴다(나머지는 400).
+- **자동 관리면 저절로.** 자동 관리인 SDN이 `ready`이면(손으로 세운 SDN에 켰을 때도) 위 여덟을 대상 없이(화면에만) 한 번 깐다(같은 이름은 둠, 지운 것은 다시
+  깔지 않음). `sdn_auto_failed`는 [기본 안전 규칙](cluster.md#기본-안전-규칙) `default-sdn-auto-failed`(warning, 0초)로 깔린다. 알림을 보내려면
+  `alert rule attach-defaults --target …`(기본 안전 규칙)과 `add-sdn-defaults --target …`(같은 이름이면 그대로이므로, 대상은 `alert rule
+  update`나 웹 규칙 화면에서 붙인다).
+- **노드 거르기**(`--node`)는 대상이 노드인 조건(`central_down`·`chassis_down`·`physnet_not_ready`·`auto_failed`)에만 쓴다(나머지는 400).
 - **리더가 바뀌면** 관찰 기반 조건(게이트웨이 넘김·LB 멤버)은 새 리더의 첫 관찰까지 평가하지 않고(거짓으로 풀지 않음), 넘김은 같은 임기의
   관찰끼리만 견준다. 대상이 사라진 firing 경보(라우터·노드를 지움, 중앙이 아니게 됨)는 해제로 알린다. 오프라인 노드의 `chassis_down`·
   `physnet_not_ready`는 모르는 것으로 둔다(`node-offline`이 알림).
@@ -1293,7 +1445,7 @@ API는 Raft만 쓰고 OVN을 부르지 않는다. **리더의 `OvnSync`**가 Raf
 
 모든 SDN 칸(`Sdn` 리소스, 네트워크의 `sdn`·`subnets`, NIC `ips`, 노드 `status.sdn`, Task `sdn-*`)은 기능 `sdn` 뒤에 있다.
 **클러스터의 모든 노드를 이 버전으로 올리기 전에는** `/sdn` 쓰기, SDN 네트워크 만들기, NIC 주소가 409 `cluster_upgrading`이고,
-노드는 `status.sdn`을 쓰지 않는다(옛 노드가 새 칸을 읽지 못하므로). 올린 뒤에도 `sdn init`을 하기 전에는 OvnSync와 에이전트가
+노드는 `status.sdn`을 쓰지 않는다(옛 노드가 새 칸을 읽지 못하므로). 올린 뒤에도 SDN을 켜기 전에는(`sdn init`·`sdn enable`) OvnSync와 에이전트가
 쉬어서 SDN을 쓰지 않는 클러스터는 지금과 바이트까지 같다(꾸러미도 찾지 않는다).
 
 계획 66의 칸(공급자 네트워크, 서브넷 `floating`·`ipv6-mode`, 노드 `spec.sdn`과 `status.sdn.physnets`·`gateway`, 라우터, 유동
@@ -1305,6 +1457,11 @@ NB 행을 쓰고(업그레이드가 NB를 건드리지 않는다) 단순 NIC의 
 **`sdn-services`** 뒤에 있다 — 모든 노드가 알리기 전에는 409 `cluster_upgrading`이고, 노드는 `status.qos`·잠금 상태를 쓰지 않는다.
 LB·QoS·옮기기를 쓰지 않으면 NB 행, QoS 없는 VM의 tap 명령, nftables 글, cloud-init 씨앗이 바이트 그대로이고, 잠금을 켜지 않은 클러스터의
 OVN 단위도 그대로다.
+
+계획 92의 칸(`SdnSpec.auto`·`SdnStatus.auto`, 경보 조건 `sdn_auto_failed`, Task 실패 코드 `sdn_unsupported_host`·`sdn_foreign_ovn`·
+`sdn_release_mismatch`·`sdn_no_ovn_packages`, `PUT/DELETE /sdn/auto`·`DELETE /sdn`)은 기능 **`sdn-builtin`** 뒤에 있다 — 모든 노드가 알리기 전에는
+켜기가 409 `cluster_upgrading`이고 자동 관리자는 쉰다. `auto`가 없는 Sdn은 바이트 그대로이고 자동 관리자는 아무것도 만들지 않는다(손으로 세운 SDN,
+SDN 없는 클러스터). [업그레이드 길](#자동-관리-계획-92)은 미리 보기 뒤 켜기다.
 
 ### 보안
 

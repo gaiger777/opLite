@@ -10,6 +10,30 @@ export type SdnStray = Schemas["SdnStrayView"];
 export type NodeSdn = Schemas["NodeSdn"];
 export type Subnet = Schemas["Subnet"];
 export type NetworkIps = Schemas["NetworkIps"];
+export type SdnAutoView = Schemas["SdnAutoView"];
+export type AutoNodeState = Schemas["AutoNodeState"];
+export type AutoPreview = Schemas["AutoPreview"];
+export type SdnAutoRequest = Schemas["SdnAutoRequest"];
+
+/** 서버 기능 `sdn-builtin`(계획 92): 모든 노드가 알면 SDN 켜기·자동 관리를 보인다(옛 노드가 남았으면 지금 화면 그대로). */
+export const SDN_BUILTIN = "sdn-builtin";
+/** 자동 관리의 기본 중앙 목표 수와 고를 수 있는 값(서버 `SdnAuto`) */
+export const AUTO_CENTRALS = [1, 3, 5] as const;
+export const DEFAULT_AUTO_CENTRALS = 3;
+
+/** 모든 노드가 `sdn-builtin`을 안다(목록을 아직 읽지 못했거나 비었으면 아니다). */
+export function sdnBuiltin(nodes: readonly Node[] | undefined): boolean {
+  return (
+    !!nodes &&
+    nodes.length > 0 &&
+    nodes.every((n) => (n.status.features ?? []).includes(SDN_BUILTIN))
+  );
+}
+
+/** 자동 관리자가 그 노드에 적은 기록(없으면 undefined) */
+export function autoRecord(view: SdnView | undefined, node: string): AutoNodeState | undefined {
+  return view?.auto?.nodes.find((n) => n.node === node)?.state;
+}
 
 /** `GET /sdn`의 캐시 키. `Sdn` 리소스는 watch로 나가지 않아 SDN 화면이 주기적으로 다시 읽는다. */
 export const SDN_KEY = ["sdn"] as const;

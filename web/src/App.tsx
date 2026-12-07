@@ -263,7 +263,17 @@ export const appRoutes: RouteObject[] = [
                 path: "networks",
                 lazy: page(() => import("@/networks/NetworksPage"), "NetworksPage"),
               },
-              { path: "sdn", lazy: page(() => import("@/sdn/SdnPage"), "SdnPage") },
+              // SDN 켜기·자동 관리 문구(계획 92-4)는 화면과 함께 받는다.
+              {
+                path: "sdn",
+                lazy: async () => {
+                  const [m] = await Promise.all([
+                    import("@/sdn/SdnPage"),
+                    import("@/sdn/auto/strings").then((s) => s.loadSdnAutoStrings()),
+                  ]);
+                  return { Component: m.SdnPage };
+                },
+              },
               {
                 path: "routers",
                 lazy: page(() => import("@/routing/RoutersPage"), "RoutersPage"),

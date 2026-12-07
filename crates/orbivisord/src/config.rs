@@ -1455,13 +1455,21 @@ impl SdnSection {
             pki: data_dir.join(orbivisor_peer::pki::PKI_DIR),
             ..base
         };
-        let options = OvnOptions {
+        #[cfg_attr(not(any(test, feature = "sdn-it")), allow(unused_mut))]
+        let mut options = OvnOptions {
             central_packages: self.central_packages.clone(),
             host_packages: self.host_packages.clone(),
             install_timeout: Duration::from_secs(self.install_timeout_secs),
             distro: Distro::detect(),
             ..OvnOptions::default()
         };
+        // 시험 전용(계획 92-5 `sdn-it`): apt를 이 프록시로 보내 꾸러미 실패를 흉내 낸다. 배포 빌드에는 없다.
+        #[cfg(any(test, feature = "sdn-it"))]
+        {
+            options.apt_proxy = std::env::var("ORBIVISOR_TEST_SDN_APT_PROXY")
+                .ok()
+                .filter(|p| !p.is_empty());
+        }
         OvnHost::new(Arc::new(SystemRunner), paths, options, tag.to_string())
     }
 

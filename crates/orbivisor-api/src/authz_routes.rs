@@ -372,6 +372,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // SDN(OVN) 설치·구성(계획 65): 루트 객체
     ("GET", "/sdn", Root(ClusterRead)),
     ("POST", "/sdn", Root(ClusterAdmin)),
+    ("DELETE", "/sdn", Root(ClusterAdmin)),
+    ("PUT", "/sdn/auto", Root(ClusterAdmin)),
+    ("DELETE", "/sdn/auto", Root(ClusterAdmin)),
     ("POST", "/sdn/centrals", Root(ClusterAdmin)),
     ("DELETE", "/sdn/centrals/{node}", Root(ClusterAdmin)),
     ("POST", "/sdn/chassis", Root(ClusterAdmin)),

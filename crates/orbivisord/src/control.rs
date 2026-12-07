@@ -21,9 +21,19 @@ pub type Reply = oneshot::Sender<Result<Value, ControlError>>;
 
 /// 제어 요청. 노드의 상태를 바꾸므로 main 루프가 하나씩 처리한다.
 pub enum Request {
-    Init { cluster_name: String, reply: Reply },
-    Join { url: String, reply: Reply },
-    Leave { reply: Reply },
+    /// `sdn`: SDN을 켜고 만들지(계획 92 §4.2 — 칸이 없으면 끔, 새 `orbivisorctl`은 늘 보낸다)
+    Init {
+        cluster_name: String,
+        sdn: Option<bool>,
+        reply: Reply,
+    },
+    Join {
+        url: String,
+        reply: Reply,
+    },
+    Leave {
+        reply: Reply,
+    },
 }
 
 #[derive(Debug)]
@@ -81,6 +91,8 @@ struct Ctx {
 #[serde(deny_unknown_fields)]
 struct InitBody {
     cluster_name: String,
+    #[serde(default)]
+    sdn: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +136,7 @@ fn router(ctx: Ctx) -> Router {
                 |State(ctx): State<Ctx>, Json(b): Json<InitBody>| async move {
                     ask(&ctx, |reply| Request::Init {
                         cluster_name: b.cluster_name,
+                        sdn: b.sdn,
                         reply,
                     })
                     .await
@@ -204,6 +217,16 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 92 §4.2: `sdn` 칸이 없는 요청(옛 CLI·시험)은 끔(None), 새 CLI는 늘 보낸다.
+    #[test]
+    fn init_body_sdn_is_optional() {
+        let b: InitBody = serde_json::from_str(r#"{"cluster_name":"c"}"#).unwrap();
+        assert_eq!((b.cluster_name.as_str(), b.sdn), ("c", None));
+        let b: InitBody = serde_json::from_str(r#"{"cluster_name":"c","sdn":true}"#).unwrap();
+        assert_eq!(b.sdn, Some(true));
+        assert!(serde_json::from_str::<InitBody>(r#"{"cluster_name":"c","x":1}"#).is_err());
+    }
 
     /// 리뷰 2 N-1: 지금 상태로 거절한 떠나기는 409와 `code`, 그 밖의 실패는 400이다.
     #[test]

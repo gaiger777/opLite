@@ -26,11 +26,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorMessage } from "@/i18n/errors";
+import { AutoBand, AutoChassisLine, AutoSection } from "@/sdn/AutoCard";
 import {
+  autoRecord,
   callWarned,
   MAX_CENTRALS,
   nodeBlocker,
   SDN_KEY,
+  sdnBuiltin,
   type SdnStray,
   type SdnView,
   sdnWarnings,
@@ -41,7 +44,10 @@ import { LockdownCard } from "@/sdn/LockdownCard";
 import { SdnAlertsCard } from "@/sdn/SdnAlertsCard";
 import { trackTask } from "@/tasks/tasks";
 
-/** 설정된 SDN(OVN)의 상태: 경고 띠, 요약·동기화, 중앙 표, chassis 표. `admin`이면 고치는 단추를 보인다. */
+/**
+ * 설정된 SDN(OVN)의 상태: 경고 띠, 요약·동기화, 중앙 표, chassis 표. `admin`이면 고치는 단추를 보인다. 계획 92: 자동 관리면
+ * 준비 전 위 띠와 "자동 관리" 구획, chassis 줄의 자동 기록(멈춘 세우기의 "다시"는 구획의 "지금 다시"가 한다).
+ */
 export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -70,6 +76,7 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
     .filter((n) => n.id !== sdn.init_node && nodeBlocker(n, true) === null)
     .sort((a, b) => a.name.localeCompare(b.name));
   const [moveTo, setMoveTo] = useState("");
+  const builtin = sdnBuiltin(nodes.data);
   const target = moveTo || (targets[0]?.id ?? "");
 
   async function startInit(node: string, name: string | undefined) {
@@ -87,6 +94,7 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
 
   return (
     <div className="flex flex-col gap-6">
+      <AutoBand sdn={sdn} admin={admin} />
       {warnings.length > 0 && (
         <div role="alert" className="rounded-md border border-warning p-3 text-sm">
           <ul className="flex flex-col gap-1">
@@ -194,7 +202,8 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
               )}
             </div>
           ) : (
-            initNode?.status.online && (
+            initNode?.status.online &&
+            !sdn.auto && (
               <div>
                 <Button variant="outline" onClick={() => void startInit(sdn.init_node!, initName)}>
                   {t("sdn.retryOn", { node: initName })}
@@ -204,6 +213,7 @@ export function SdnStatusView({ sdn, admin }: { sdn: SdnView; admin: boolean }) 
           )}
         </div>
       )}
+      <AutoSection sdn={sdn} admin={admin} builtin={builtin} />
       <StraysBand sdn={sdn} admin={admin} />
       <CentralsTable sdn={sdn} admin={admin} />
       <Section
@@ -503,6 +513,10 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
     const n = node(id);
     return n !== undefined && nodeBlocker(n, false) === null;
   };
+  const failedAuto = (id: string) => {
+    const r = autoRecord(sdn, id);
+    return !!r && !r.task && (!!r.blocked || (r.attempts ?? 0) > 0);
+  };
 
   async function install(body: { nodes: string[] } | { all: true }) {
     setBusy(true);
@@ -575,6 +589,9 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
                       <span className="text-xs text-destructive">{c.sdn.error}</span>
                     )}
                     {blocked && <span className="text-xs text-muted-foreground">{t(blocked)}</span>}
+                    {c.sdn?.chassis !== "ready" && (
+                      <AutoChassisLine record={autoRecord(sdn, c.node)} />
+                    )}
                   </span>
                 </TableCell>
                 <TableCell className={cn("font-mono text-xs", PHONE_HIDDEN)}>
@@ -590,17 +607,29 @@ export function ChassisTable({ sdn, admin }: { sdn: SdnView; admin: boolean }) {
                 </TableCell>
                 {write && (
                   <TableCell className="text-right">
-                    {c.sdn?.chassis !== "ready" && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy || !installable(c.node)}
-                        aria-label={t("sdn.chassis.installNamed", { name: c.name })}
-                        onClick={() => void install({ nodes: [c.node] })}
-                      >
-                        {t("sdn.chassis.install")}
-                      </Button>
-                    )}
+                    {c.sdn?.chassis !== "ready" &&
+                      // 자동 설치가 실패했거나 멈춘 노드는 "지금 다시"(같은 요청 — 서버가 자동 기록을 지운다)
+                      (failedAuto(c.node) ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy || !installable(c.node)}
+                          aria-label={t("sdnAuto.retryNamed", { name: c.name })}
+                          onClick={() => void install({ nodes: [c.node] })}
+                        >
+                          {t("sdnAuto.retry")}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy || !installable(c.node)}
+                          aria-label={t("sdn.chassis.installNamed", { name: c.name })}
+                          onClick={() => void install({ nodes: [c.node] })}
+                        >
+                          {t("sdn.chassis.install")}
+                        </Button>
+                      ))}
                   </TableCell>
                 )}
               </TableRow>

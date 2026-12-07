@@ -162,9 +162,12 @@
       "DELETE /routers/{key}": "라우터 {{key}} 지우기",
       "PATCH /routers/{key}": "라우터 {{key}} 바꾸기",
       "POST /sdn": "SDN 켜기",
+      "DELETE /sdn": "준비 전 SDN 끄기",
       "POST /sdn/centrals": "SDN 중앙 노드 더하기",
       "DELETE /sdn/centrals/{node}": "SDN 중앙 노드 {{node}} 빼기",
       "POST /sdn/chassis": "SDN에 노드 붙이기",
+      "PUT /sdn/auto": "SDN 자동 관리 켜기·바꾸기",
+      "DELETE /sdn/auto": "SDN 자동 관리 끄기",
       "POST /sdn/lockdown": "SDN 잠그기",
       "POST /security-groups": "보안 그룹 만들기",
       "DELETE /security-groups/{key}": "보안 그룹 {{key}} 지우기",
@@ -322,6 +325,9 @@
       },
       "settings": {
         "update": "클러스터 설정 바뀜({{key}})"
+      },
+      "sdn": {
+        "auto": "SDN 자동 관리"
       }
     },
     "ui": {

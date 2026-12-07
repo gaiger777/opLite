@@ -95,8 +95,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: CephCmd,
     },
-    /// Orbivisor가 노드에 설치·구성하는 OVN(SDN): 첫 중앙 세우기, 중앙 더하기·빼기, chassis 설치, 상태(admin만
-    /// 바꾼다)
+    /// Orbivisor가 노드에 설치·구성하는 OVN(SDN): 켜기·끄기와 자동 관리, 첫 중앙 세우기, 중앙 더하기·빼기, chassis 설치,
+    /// 상태(admin만 바꾼다)
     Sdn {
         #[command(subcommand)]
         cmd: SdnCmd,
@@ -444,11 +444,15 @@ fn default_socket(new: &Path, old: &Path) -> PathBuf {
 
 #[derive(Subcommand)]
 enum ClusterCmd {
-    /// 이 노드 하나로 새 클러스터를 만든다. 관리자 비밀번호와 다음 노드의 조인 URL을 출력한다.
+    /// 이 노드 하나로 새 클러스터를 만든다. 관리자 비밀번호와 다음 노드의 조인 URL을 출력한다. SDN(OVN)을 켠 채 만들고
+    /// (이 노드가 OVN을 돌릴 수 있을 때 — 꾸러미는 뒤에서 배포판 저장소로 깐다) 들어오는 노드는 저절로 chassis가 된다.
     Init {
         /// 클러스터 이름
         #[arg(long)]
         name: String,
+        /// SDN(OVN)을 켜지 않는다(나중에 `orbivisorctl sdn enable`로 켤 수 있다).
+        #[arg(long)]
+        no_sdn: bool,
         #[command(flatten)]
         local: LocalArgs,
     },
@@ -9533,8 +9537,12 @@ async fn cluster_local(
 ) -> Option<anyhow::Result<()>> {
     let run = async {
         match cmd {
-            ClusterCmd::Init { name, local: l } => {
-                let r = local(&l.socket(), "/init", &json!({ "cluster_name": name })).await?;
+            ClusterCmd::Init {
+                name,
+                no_sdn,
+                local: l,
+            } => {
+                let r = local(&l.socket(), "/init", &init_body(name, *no_sdn)).await?;
                 writeln!(out, "cluster {name} created")?;
                 writeln!(
                     out,
@@ -9554,6 +9562,9 @@ async fn cluster_local(
                     cell(&r["api_address"]),
                     cell(&r["ca_fingerprint"])
                 )?;
+                if let Some(line) = init_sdn_line(&r) {
+                    writeln!(out, "{line}")?;
+                }
             }
             ClusterCmd::Join { url, local: l } => {
                 let r = local(&l.socket(), "/join", &json!({ "url": url })).await?;
@@ -9563,6 +9574,12 @@ async fn cluster_local(
                     cell(&r["node"]),
                     cell(&r["cluster"])
                 )?;
+                if r["sdn_auto"] == true {
+                    writeln!(
+                        out,
+                        "SDN (OVN): this node becomes an OVN chassis automatically; follow it with `orbivisorctl sdn status`"
+                    )?;
+                }
             }
             ClusterCmd::Leave { local: l } => {
                 local(&l.socket(), "/leave", &json!({})).await?;
@@ -9577,6 +9594,44 @@ async fn cluster_local(
         Ok(true) => Some(Ok(())),
         Err(e) => Some(Err(e)),
     }
+}
+
+/// `cluster init`의 제어 소켓 본문(계획 92 §4.2 — 늘 `sdn`을 보낸다: 기본 켬, `--no-sdn`이면 끔)
+fn init_body(name: &str, no_sdn: bool) -> Value {
+    json!({ "cluster_name": name, "sdn": !no_sdn })
+}
+
+/// `cluster init` 출력 끝의 SDN 줄(응답의 `sdn` — 옛 orbivisord는 보내지 않는다)
+fn init_sdn_line(r: &Value) -> Option<String> {
+    let sdn = &r["sdn"];
+    if !sdn.is_object() {
+        return None;
+    }
+    Some(if sdn["on"] == true {
+        format!(
+            "SDN (OVN): setting up in the background on {}; follow it with `orbivisorctl sdn status`",
+            cell(&r["node"])
+        )
+    } else {
+        format!(
+            "SDN (OVN): off ({}); turn it on later with `orbivisorctl sdn enable`",
+            sdn["reason"].as_str().unwrap_or("--no-sdn")
+        )
+    })
+}
+
+/// `cluster status`의 SDN 제안 줄(계획 92 §8): 모든 노드가 `sdn-builtin`을 알고 SDN이 없을 때만. `sdn`은 `GET /sdn`(읽지
+/// 못했으면 null — 그때는 없다)
+fn sdn_off_line(nodes: &[Value], sdn: &Value) -> Option<String> {
+    let all_know = !nodes.is_empty()
+        && nodes.iter().all(|n| {
+            n["status"]["features"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|x| x == "sdn-builtin"))
+        });
+    (all_know && sdn.is_object() && sdn["phase"].is_null()).then(|| {
+        "SDN: off — preview turning it on with `orbivisorctl sdn enable --dry-run`".to_string()
+    })
 }
 
 /// HAProxy가 노드 인증서를 확인할 클러스터 CA 파일(`GET /api/v1/cluster/ca`로 받는다)
@@ -9618,6 +9673,15 @@ async fn cluster(
                 return Ok(());
             }
             print_cluster_status(out, &view)?;
+            // SDN 제안은 읽을 수 있을 때만(옛 서버·권한 없음이면 줄이 없다)
+            let nodes = match client.get("/nodes").await {
+                Ok(list) => items(&list),
+                Err(_) => Vec::new(),
+            };
+            let sdn = client.get("/sdn").await.unwrap_or(Value::Null);
+            if let Some(line) = sdn_off_line(&nodes, &sdn) {
+                writeln!(out, "{line}")?;
+            }
         }
         ClusterCmd::Ca => {
             let pem = client.get("/cluster/ca").await?;
@@ -16336,6 +16400,59 @@ mod tests {
         assert!(out.contains("o     id-o  o:8006   observer  true"), "{out}");
         assert!(out.contains("l     id-l  l:8006   learner   true"), "{out}");
         assert!(out.contains("x     id-x  x:8006   learner   true"), "{out}");
+    }
+
+    /// 계획 92-3: `cluster init`은 늘 `sdn`을 보내고(`--no-sdn`이면 끔) 응답의 SDN 줄을 찍는다. `cluster status`의 SDN
+    /// 제안 줄은 모든 노드가 `sdn-builtin`을 알고 SDN이 없을 때만이다.
+    #[test]
+    fn cluster_init_and_status_sdn_lines() {
+        assert_eq!(
+            init_body("prod", false),
+            json!({ "cluster_name": "prod", "sdn": true })
+        );
+        assert_eq!(
+            init_body("prod", true),
+            json!({ "cluster_name": "prod", "sdn": false })
+        );
+        let parse = |args: &[&str]| match Cli::try_parse_from(args).unwrap().cmd {
+            Cmd::Cluster {
+                cmd: ClusterCmd::Init { no_sdn, .. },
+            } => no_sdn,
+            _ => unreachable!(),
+        };
+        assert!(!parse(&["oplctl", "cluster", "init", "--name", "p"]));
+        assert!(parse(&[
+            "oplctl", "cluster", "init", "--name", "p", "--no-sdn"
+        ]));
+        assert_eq!(
+            init_sdn_line(&json!({ "node": "n1", "sdn": { "on": true } })).unwrap(),
+            "SDN (OVN): setting up in the background on n1; follow it with `orbivisorctl sdn status`"
+        );
+        assert_eq!(
+            init_sdn_line(&json!({ "node": "n1", "sdn": { "on": false, "reason": "this node runs macOS; SDN (OVN) needs Linux nodes" } }))
+                .unwrap(),
+            "SDN (OVN): off (this node runs macOS; SDN (OVN) needs Linux nodes); turn it on later with `orbivisorctl sdn enable`"
+        );
+        assert_eq!(
+            init_sdn_line(&json!({ "sdn": { "on": false } })).unwrap(),
+            "SDN (OVN): off (--no-sdn); turn it on later with `orbivisorctl sdn enable`"
+        );
+        assert_eq!(init_sdn_line(&json!({ "node": "n1" })), None);
+
+        let node = |features: &[&str]| json!({ "status": { "features": features } });
+        let new = [node(&["sdn", "sdn-builtin"]), node(&["sdn-builtin"])];
+        let none = json!({ "centrals": [], "chassis": [], "tasks": [] });
+        assert_eq!(
+            sdn_off_line(&new, &none).unwrap(),
+            "SDN: off — preview turning it on with `orbivisorctl sdn enable --dry-run`"
+        );
+        assert_eq!(sdn_off_line(&new, &json!({ "phase": "ready" })), None);
+        assert_eq!(sdn_off_line(&new, &Value::Null), None);
+        assert_eq!(
+            sdn_off_line(&[node(&["sdn-builtin"]), node(&["sdn"])], &none),
+            None
+        );
+        assert_eq!(sdn_off_line(&[], &none), None);
     }
 
     /// 버전을 아는 멤버의 버전이 둘 이상이면 낮은 것부터 한 번씩 적어 경고한다. 모르는 멤버는 세지 않는다.

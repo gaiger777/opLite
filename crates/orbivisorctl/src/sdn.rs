@@ -16,8 +16,36 @@ use crate::output::{cell, json as print_json, table};
 
 #[derive(Subcommand)]
 pub(crate) enum SdnCmd {
-    /// 노드 NODE에 OVN 꾸러미를 apt로 설치하고 NB·SB ovsdb Raft 클러스터와 northd(첫 중앙)를 세우고 chassis로 구성한다.
-    /// 실패하면 같은 노드로 다시 부르면 이어서 한다.
+    /// SDN(OVN)을 켠다: Orbivisor가 첫 중앙을 세우고, 노드마다 chassis를 깔고, 중앙을 목표 수까지 늘린다(자동 관리). 꾸러미는
+    /// 노드의 배포판 저장소에서 받는다(apt·dnf). SDN이 이미 있으면 자동 관리의 값만 바꾼다.
+    Enable {
+        /// 중앙 목표 수: 1·3·5(기본 3)
+        #[arg(long)]
+        centrals: Option<u8>,
+        /// 첫 중앙을 세울 노드(없으면 Orbivisor가 고른다)
+        #[arg(long)]
+        node: Option<String>,
+        /// 첫 중앙의 NB·SB 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
+        #[arg(long, requires = "node")]
+        address: Option<IpAddr>,
+        /// 꺼진 중앙을 바꾸기까지 기다림(초나 30m·1h, 기본 30m)
+        #[arg(long, value_parser = crate::alerts::parse_secs)]
+        replace_after: Option<u32>,
+        /// 켜지 않고 할 일(첫 중앙·더할 중앙·chassis를 깔 노드·빠지는 노드와 까닭)만 보인다.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 아직 준비되지 않은 SDN을 끈다(첫 중앙을 세우는 중이고 도는 SDN Task가 없을 때만 — 깔린 꾸러미는 그대로). 준비된
+    /// SDN은 끌 수 없다(`sdn auto off`로 자동 관리만 끈다).
+    Disable,
+    /// SDN 자동 관리(새 노드에 chassis 깔기·중앙 맞추기)
+    Auto {
+        #[command(subcommand)]
+        cmd: AutoCmd,
+    },
+    /// 노드 NODE에 OVN 꾸러미를 노드의 꾸러미 관리자(apt·dnf)로 설치하고 NB·SB ovsdb Raft 클러스터와 northd(첫 중앙)를
+    /// 세우고 chassis로 구성한다(손으로 세우기 — 자동 관리 중이면 그 노드에서 지금 다시 한다). 실패하면 같은 노드로 다시
+    /// 부르면 이어서 한다.
     Init {
         node: String,
         /// NB·SB가 들을 주소(노드 인증서의 주소 가운데 하나). 없으면 노드 주소의 IP
@@ -83,7 +111,7 @@ pub(crate) enum CentralCmd {
 #[derive(Subcommand)]
 pub(crate) enum ChassisCmd {
     /// 노드들(`--all`이면 아직 chassis가 아닌 모든 온라인 Linux 노드)에 OVN chassis를 설치한다. 새로 합류한 노드에는
-    /// 저절로 깔지 않는다.
+    /// 자동 관리가 켜졌을 때만 저절로 깐다(손으로 깔면 그 노드의 자동 시도 기록을 지우고 지금 다시 한다).
     Install {
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         nodes: Vec<String>,
@@ -92,6 +120,39 @@ pub(crate) enum ChassisCmd {
         /// Task를 기다리지 않는다.
         #[arg(long)]
         no_wait: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AutoCmd {
+    /// 손으로 세운 SDN에 자동 관리를 켠다(이미 켰으면 그대로).
+    On {
+        /// 켜지 않고 할 일만 보인다.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 자동 관리를 끈다. SDN은 그대로이고 손으로 관리한다.
+    Off,
+    /// 자동 관리의 값을 바꾼다.
+    Set {
+        /// 중앙 목표 수: 1·3·5(줄여도 이미 있는 중앙은 빼지 않는다)
+        #[arg(long)]
+        centrals: Option<u8>,
+        /// 꺼진 중앙을 바꾸기까지 기다림(초나 30m·1h)
+        #[arg(long, value_parser = crate::alerts::parse_secs)]
+        replace_after: Option<u32>,
+        /// 자동으로 chassis를 깔지 않을 노드
+        #[arg(long, num_args = 1..)]
+        no_chassis: Vec<String>,
+        /// `--no-chassis`를 되돌린다.
+        #[arg(long, num_args = 1..)]
+        allow_chassis: Vec<String>,
+        /// 자동으로 중앙에 넣지 않을 노드
+        #[arg(long, num_args = 1..)]
+        no_central: Vec<String>,
+        /// `--no-central`을 되돌린다(손으로 중앙에서 뺀 노드도).
+        #[arg(long, num_args = 1..)]
+        allow_central: Vec<String>,
     },
 }
 
@@ -117,6 +178,93 @@ pub(crate) async fn sdn(
     err: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
     match cmd {
+        SdnCmd::Enable {
+            centrals,
+            node,
+            address,
+            replace_after,
+            dry_run,
+        } => {
+            let mut body = json!({});
+            if let Some(c) = centrals {
+                body["centrals"] = json!(c);
+            }
+            if let Some(r) = replace_after {
+                body["replace_after_secs"] = json!(r);
+            }
+            if let Some(n) = node {
+                body["node"] = json!(n);
+            }
+            if let Some(a) = address {
+                body["address"] = json!(a);
+            }
+            if dry_run {
+                return preview(client, &body, json_out, out).await;
+            }
+            client.put("/sdn/auto", &body).await?;
+            writeln!(
+                out,
+                "sdn: on — Orbivisor sets up OVN in the background; follow it with `orbivisorctl sdn status`"
+            )?;
+        }
+        SdnCmd::Disable => {
+            client.delete("/sdn").await?;
+            writeln!(
+                out,
+                "sdn: off (the OVN setup was stopped; packages already installed on the node stay)"
+            )?;
+        }
+        SdnCmd::Auto {
+            cmd: AutoCmd::On { dry_run },
+        } => {
+            let view = client.get("/sdn").await?;
+            if view["phase"].is_null() {
+                bail!("SDN (OVN) is not set up; turn it on with `orbivisorctl sdn enable`");
+            }
+            let already = view["auto"].is_object();
+            // 이미 켰으면 지금 값 그대로(미리 보기도 지금 값으로)
+            let body = if already {
+                view["auto"]["spec"].clone()
+            } else {
+                json!({})
+            };
+            if dry_run {
+                return preview(client, &body, json_out, out).await;
+            }
+            if already {
+                writeln!(out, "sdn: automatic management is already on")?;
+                return Ok(());
+            }
+            client.put("/sdn/auto", &body).await?;
+            writeln!(
+                out,
+                "sdn: automatic management is on; follow it with `orbivisorctl sdn status`"
+            )?;
+        }
+        SdnCmd::Auto { cmd: AutoCmd::Off } => {
+            client.delete("/sdn/auto").await?;
+            writeln!(
+                out,
+                "sdn: automatic management is off; SDN (OVN) stays as it is and is managed by hand"
+            )?;
+        }
+        SdnCmd::Auto { cmd: set } => {
+            let view = client.get("/sdn").await?;
+            if !view["auto"].is_object() {
+                bail!(
+                    "SDN automatic management is off; turn it on with `orbivisorctl sdn auto on`"
+                );
+            }
+            let nodes = crate::cli::items(&client.get("/nodes").await?);
+            let body = auto_set_body(&view["auto"]["spec"], &nodes, &set);
+            client.put("/sdn/auto", &body).await?;
+            writeln!(
+                out,
+                "sdn: automatic management updated (centrals {}, replace after {}s)",
+                cell(&body["centrals"]),
+                cell(&body["replace_after_secs"])
+            )?;
+        }
         SdnCmd::Init {
             node,
             address,
@@ -235,6 +383,108 @@ pub(crate) async fn sdn(
     Ok(())
 }
 
+/// `sdn enable --dry-run`·`sdn auto on --dry-run`: 켰을 때 할 일
+async fn preview(
+    client: &Client,
+    body: &Value,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let preview = client.put("/sdn/auto?dry_run=true", body).await?;
+    if json_out {
+        return Ok(print_json(out, &preview)?);
+    }
+    let nodes = crate::cli::items(&client.get("/nodes").await?);
+    print_preview(out, &preview, &nodes)
+}
+
+/// 미리 보기의 글(노드 이름으로)
+fn print_preview(
+    out: &mut (dyn Write + Send),
+    preview: &Value,
+    nodes: &[Value],
+) -> anyhow::Result<()> {
+    let names = |v: &Value| {
+        let all: Vec<String> = arr(v)
+            .iter()
+            .map(|id| crate::cli::name_of(nodes, id))
+            .collect();
+        if all.is_empty() {
+            "-".to_string()
+        } else {
+            all.join(", ")
+        }
+    };
+    if !preview["init_node"].is_null() {
+        writeln!(
+            out,
+            "first central: {}",
+            crate::cli::name_of(nodes, &preview["init_node"])
+        )?;
+    }
+    writeln!(
+        out,
+        "centrals to add: {}",
+        names(&preview["centrals_to_add"])
+    )?;
+    writeln!(
+        out,
+        "chassis to install: {}",
+        names(&preview["chassis_to_install"])
+    )?;
+    for s in arr(&preview["skipped"]) {
+        writeln!(
+            out,
+            "skipped: {} ({})",
+            crate::cli::name_of(nodes, &s["node"]),
+            cell(&s["reason"])
+        )?;
+    }
+    Ok(())
+}
+
+/// `sdn auto set`의 `PUT /sdn/auto` 본문: 지금 값(`spec`)에 바꿀 것을 더한다(목록의 노드는 id로 — 이름은 `nodes`로 푼다).
+fn auto_set_body(spec: &Value, nodes: &[Value], set: &AutoCmd) -> Value {
+    let AutoCmd::Set {
+        centrals,
+        replace_after,
+        no_chassis,
+        allow_chassis,
+        no_central,
+        allow_central,
+    } = set
+    else {
+        return spec.clone();
+    };
+    // 이름이나 id → id(모르는 이름은 그대로 — 서버가 400)
+    let id = |key: &String| {
+        nodes
+            .iter()
+            .find(|n| n["name"] == key.as_str() || n["id"] == key.as_str())
+            .and_then(|n| n["id"].as_str())
+            .map_or_else(|| key.clone(), str::to_string)
+    };
+    let list = |field: &str, add: &[String], remove: &[String]| {
+        let mut set: BTreeSet<String> = arr(&spec[field])
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        set.extend(add.iter().map(id));
+        for key in remove {
+            set.remove(&id(key));
+            set.remove(key);
+        }
+        set.into_iter().collect::<Vec<_>>()
+    };
+    json!({
+        "centrals": centrals.map_or_else(|| spec["centrals"].clone(), |c| json!(c)),
+        "replace_after_secs": replace_after
+            .map_or_else(|| spec["replace_after_secs"].clone(), |r| json!(r)),
+        "no_chassis": list("no_chassis", no_chassis, allow_chassis),
+        "no_central": list("no_central", no_central, allow_central),
+    })
+}
+
 /// 요청을 보내고 (본문, 응답 헤더 `orbivisor-warning`)
 async fn post_with_warning(
     client: &Client,
@@ -294,7 +544,7 @@ fn print_status(out: &mut (dyn Write + Send), view: &Value) -> anyhow::Result<()
     let Some(phase) = view["phase"].as_str() else {
         writeln!(
             out,
-            "sdn: not set up (run `orbivisorctl sdn init NODE` to install OVN)"
+            "sdn: not set up (turn it on with `orbivisorctl sdn enable` — preview with --dry-run)"
         )?;
         return Ok(());
     };
@@ -333,7 +583,89 @@ fn print_status(out: &mut (dyn Write + Send), view: &Value) -> anyhow::Result<()
     table(out, CENTRAL_HEADERS, &central_rows(view))?;
     writeln!(out)?;
     table(out, CHASSIS_HEADERS, &chassis_rows(view))?;
+    print_auto(out, view)?;
     Ok(())
+}
+
+/// `sdn status`의 자동 관리 표 열
+const AUTO_HEADERS: &[&str] = &["NODE", "ROLE", "ATTEMPTS", "NEXT", "ERROR"];
+
+/// `sdn status`의 AUTO 절: 뜻(목표·바꾸기·빠진 노드)·대기 까닭·마지막 일과 노드마다의 자동 일 기록. 손으로 관리하면 없다.
+fn print_auto(out: &mut (dyn Write + Send), view: &Value) -> anyhow::Result<()> {
+    let auto = &view["auto"];
+    if !auto.is_object() {
+        return Ok(());
+    }
+    let spec = &auto["spec"];
+    writeln!(out)?;
+    writeln!(
+        out,
+        "auto: on (centrals {}, replace an offline central after {}s{})",
+        cell(&spec["centrals"]),
+        cell(&spec["replace_after_secs"]),
+        if auto["created_with_cluster"] == true {
+            ", turned on with the cluster"
+        } else {
+            ""
+        }
+    )?;
+    for (label, field) in [
+        ("no automatic chassis", "no_chassis"),
+        ("no automatic central", "no_central"),
+    ] {
+        let list = arr(&spec[field]);
+        if !list.is_empty() {
+            // 빠진 노드는 id로 적혀 있다 — chassis 표(위트니스가 아닌 모든 노드)의 이름으로
+            let names: Vec<String> = list
+                .iter()
+                .map(|id| {
+                    arr(&view["chassis"])
+                        .iter()
+                        .find(|c| c["node"] == *id)
+                        .map_or_else(|| cell(id), |c| cell(&c["name"]))
+                })
+                .collect();
+            writeln!(out, "{label}: {}", names.join(", "))?;
+        }
+    }
+    if let Some(w) = auto["waiting"].as_str() {
+        writeln!(out, "waiting: {w}")?;
+    }
+    if let Some(l) = auto["last_action"].as_str() {
+        writeln!(out, "last action: {l}")?;
+    }
+    let rows = auto_rows(auto);
+    if !rows.is_empty() {
+        writeln!(out)?;
+        table(out, AUTO_HEADERS, &rows)?;
+    }
+    Ok(())
+}
+
+fn auto_rows(auto: &Value) -> Vec<Vec<String>> {
+    arr(&auto["nodes"])
+        .iter()
+        .map(|n| {
+            let s = &n["state"];
+            let next = if s["blocked"] == true {
+                "stopped".to_string()
+            } else if !s["task"].is_null() {
+                "running".to_string()
+            } else {
+                match s["next_at"].as_u64() {
+                    Some(at) => crate::alerts::ms_time(&json!(at.saturating_mul(1000))),
+                    None => "-".to_string(),
+                }
+            };
+            vec![
+                cell(&n["name"]),
+                cell(&s["role"]),
+                s["attempts"].as_u64().unwrap_or(0).to_string(),
+                next,
+                cell(&s["last_error"]),
+            ]
+        })
+        .collect()
 }
 
 /// `sdn status`의 잠금 줄: `lockdown: on (3/3 centrals, firewall on 5/5 nodes)`. 보기에 칸이 없으면 None
@@ -823,7 +1155,188 @@ pub(crate) fn ips_by_index(list: &[(Option<usize>, Vec<IpAddr>)]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
     use super::*;
+    use crate::fake_api::fake_api;
+
+    /// 시험용 명령줄(`sdn`만)
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        cmd: Top,
+    }
+
+    #[derive(Subcommand)]
+    enum Top {
+        Sdn {
+            #[command(subcommand)]
+            cmd: SdnCmd,
+        },
+    }
+
+    fn sdn_cmd(args: &[&str]) -> SdnCmd {
+        let mut argv = vec!["t", "sdn"];
+        argv.extend_from_slice(args);
+        match Cli::try_parse_from(argv).unwrap().cmd {
+            Top::Sdn { cmd } => cmd,
+        }
+    }
+
+    /// 계획 92-3: `sdn enable|disable|auto`가 보내는 요청(메서드·경로·본문)과 `--dry-run`
+    #[tokio::test]
+    async fn enable_disable_and_auto_requests() {
+        let n2 = "00000000-0000-0000-0000-000000000002";
+        let n3 = "00000000-0000-0000-0000-000000000003";
+        let (client, seen) = fake_api(move |method, path| match (method, path) {
+            ("GET", "/api/v1/sdn") => (
+                200,
+                json!({ "phase": "ready", "centrals": [], "chassis": [], "tasks": [],
+                        "auto": { "spec": { "centrals": 3, "replace_after_secs": 1800, "no_central": [n3] },
+                                  "nodes": [] } }),
+            ),
+            ("GET", "/api/v1/nodes") => (
+                200,
+                json!({ "items": [{ "id": n2, "name": "n2" }, { "id": n3, "name": "n3" }] }),
+            ),
+            ("PUT", p) if p.contains("dry_run") => (
+                200,
+                json!({ "init_node": n2, "centrals_to_add": [], "chassis_to_install": [n3],
+                        "skipped": [{ "node": n3, "reason": "runs macOS" }] }),
+            ),
+            ("DELETE", "/api/v1/sdn") => (204, Value::Null),
+            _ => (200, json!({})),
+        })
+        .await;
+        let run = |args: &'static [&'static str]| {
+            let client = client.clone();
+            async move {
+                let mut out = Vec::new();
+                sdn(&client, sdn_cmd(args), false, &mut out, &mut Vec::new())
+                    .await
+                    .unwrap();
+                String::from_utf8(out).unwrap()
+            }
+        };
+        let text = run(&[
+            "enable",
+            "--centrals",
+            "5",
+            "--node",
+            "n2",
+            "--address",
+            "10.0.0.2",
+            "--replace-after",
+            "1h",
+            "--dry-run",
+        ])
+        .await;
+        assert_eq!(
+            text,
+            "first central: n2\ncentrals to add: -\nchassis to install: n3\nskipped: n3 (runs macOS)\n"
+        );
+        let text = run(&["enable"]).await;
+        assert!(text.starts_with("sdn: on"), "{text}");
+        run(&["disable"]).await;
+        let text = run(&["auto", "on"]).await;
+        assert_eq!(text, "sdn: automatic management is already on\n");
+        run(&["auto", "off"]).await;
+        run(&[
+            "auto",
+            "set",
+            "--centrals",
+            "5",
+            "--no-chassis",
+            "n2",
+            "--allow-central",
+            "n3",
+        ])
+        .await;
+        let seen = seen.lock().unwrap().clone();
+        let calls: Vec<(String, String)> = seen
+            .iter()
+            .map(|s| (s.method().to_string(), s.path().to_string()))
+            .collect();
+        let call = |m: &str, p: &str| (m.to_string(), p.to_string());
+        assert_eq!(
+            calls,
+            [
+                call("PUT", "/api/v1/sdn/auto?dry_run=true"),
+                call("GET", "/api/v1/nodes"),
+                call("PUT", "/api/v1/sdn/auto"),
+                call("DELETE", "/api/v1/sdn"),
+                call("GET", "/api/v1/sdn"),
+                call("DELETE", "/api/v1/sdn/auto"),
+                call("GET", "/api/v1/sdn"),
+                call("GET", "/api/v1/nodes"),
+                call("PUT", "/api/v1/sdn/auto"),
+            ]
+        );
+        assert_eq!(
+            seen[0].body,
+            json!({ "centrals": 5, "node": "n2", "address": "10.0.0.2", "replace_after_secs": 3600 })
+        );
+        assert_eq!(seen[2].body, json!({}));
+        assert_eq!(
+            seen[8].body,
+            json!({ "centrals": 5, "replace_after_secs": 1800, "no_chassis": [n2], "no_central": [] })
+        );
+        // `--address`는 `--node`와 함께만
+        let mut argv = vec!["t", "sdn", "enable", "--address", "10.0.0.2"];
+        assert!(Cli::try_parse_from(argv.clone()).is_err());
+        argv.extend(["--node", "n2"]);
+        assert!(Cli::try_parse_from(argv).is_ok());
+    }
+
+    /// `sdn status`의 AUTO 절: 뜻·빠진 노드 이름·대기 까닭·마지막 일·노드 표(멈춤·도는 중·다음 시각)
+    #[test]
+    fn status_auto_section() {
+        let n4 = "00000000-0000-0000-0000-000000000004";
+        let view = json!({
+            "phase": "bootstrapping", "centrals": [], "tasks": [],
+            "chassis": [{ "node": n4, "name": "n4" }],
+            "auto": {
+                "spec": { "centrals": 3, "replace_after_secs": 1800, "no_chassis": [n4] },
+                "created_with_cluster": true,
+                "waiting": "setting up OVN on n1 failed (attempt 2)",
+                "last_action": "setting up OVN on n1 (attempt 2)",
+                "nodes": [
+                    { "node": "a", "name": "n1", "state": { "role": "init", "attempts": 2,
+                      "next_at": 1_800_000_000u64, "last_error": "apt failed" } },
+                    { "node": "b", "name": "n2", "state": { "role": "chassis", "attempts": 1,
+                      "blocked": true, "last_error": "no packages" } },
+                    { "node": "c", "name": "n3", "state": { "role": "chassis", "task": "t" } }
+                ]
+            }
+        });
+        let mut out = Vec::new();
+        print_status(&mut out, &view).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        for want in [
+            "auto: on (centrals 3, replace an offline central after 1800s, turned on with the cluster)\n",
+            "no automatic chassis: n4\n",
+            "waiting: setting up OVN on n1 failed (attempt 2)\n",
+            "last action: setting up OVN on n1 (attempt 2)\n",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        assert_eq!(
+            auto_rows(&view["auto"]),
+            [
+                vec!["n1", "init", "2", "2027-01-15T08:00:00Z", "apt failed"],
+                vec!["n2", "chassis", "1", "stopped", "no packages"],
+                vec!["n3", "chassis", "0", "running", "-"],
+            ]
+        );
+        // 손 관리면 AUTO 절이 없다.
+        let mut out = Vec::new();
+        print_status(
+            &mut out,
+            &json!({ "phase": "ready", "centrals": [], "chassis": [], "tasks": [] }),
+        )
+        .unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains("auto:"));
+    }
 
     #[test]
     fn subnets_parse_with_options() {

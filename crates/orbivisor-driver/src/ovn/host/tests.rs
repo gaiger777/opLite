@@ -268,6 +268,26 @@ async fn packages() {
     assert_eq!(env.host.versions().await.unwrap(), None);
 }
 
+/// 시험 전용 apt 프록시(계획 92-5)는 `update`·`install` 둘 다 하위 명령 바로 뒤에 붙는다. 없으면 명령이 그대로다(`packages`).
+#[tokio::test]
+async fn apt_proxy_goes_to_both_apt_commands() {
+    let env = Env::with(|o| o.apt_proxy = Some("http://127.0.0.1:9".into()));
+    env.installed(&["openvswitch-switch"]);
+    env.host
+        .ensure_packages(&strings(HOST_PACKAGES), None)
+        .await
+        .unwrap();
+    let proxy =
+        "-o Acquire::http::Proxy=http://127.0.0.1:9 -o Acquire::https::Proxy=http://127.0.0.1:9";
+    assert_eq!(
+        env.calls_of("apt-get"),
+        [
+            format!("apt-get update {proxy} -q -o DPkg::Lock::Timeout=600"),
+            format!("apt-get install {proxy} -y -q -o DPkg::Lock::Timeout=600 ovn-host"),
+        ]
+    );
+}
+
 /// Rocky 10(CentOS NFV SIG)의 `dnf repoquery --qf '%{name}\n' 'ovn*' 'openvswitch*'` 출력(실험실 svc01, 2026-11)
 const NFV_REPO: &str = include_str!("../fixtures/dnf-repoquery-nfv.txt");
 const RPM_QA: &str = "rpm -qa --qf %{NAME}\n ovn* openvswitch*";
@@ -410,7 +430,7 @@ async fn rhel_packages_fresh_node() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, OvnError::Unsupported(m) if m.contains("runs OVN 24.03")),
+        matches!(&err, OvnError::ReleaseMismatch(m) if m.contains("runs OVN 24.03")),
         "{err}"
     );
     assert!(env.calls_of("dnf -y").is_empty());
@@ -454,7 +474,7 @@ async fn rhel_packages_enable_the_nfv_repository() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, OvnError::Unsupported(m)
+        matches!(&err, OvnError::NoPackages(m)
             if m.contains("CentOS NFV SIG repository") && m.contains("Unable to find a match")),
         "{err}"
     );
@@ -2069,5 +2089,137 @@ async fn acl_log_is_switched_on_and_the_log_file_reopened() {
             "ovn-appctl -t ovn-controller vlog/set acl_log:file:info",
             "ovn-appctl -t ovn-controller vlog/reopen",
         ]
+    );
+}
+
+/// 계획 92: 오류 종류 → Task 실패 코드(영구 오류만 — 나머지는 일시라 자동 관리가 물러서며 다시 한다)
+#[test]
+fn error_kinds_map_to_failure_codes() {
+    use orbivisor_types::task_failure::code;
+    let s = || "x".to_string();
+    let table = [
+        (OvnError::Unsupported(s()), Some(code::SDN_UNSUPPORTED_HOST)),
+        (OvnError::Foreign(s()), Some(code::SDN_FOREIGN_OVN)),
+        (
+            OvnError::ReleaseMismatch(s()),
+            Some(code::SDN_RELEASE_MISMATCH),
+        ),
+        (OvnError::NoPackages(s()), Some(code::SDN_NO_OVN_PACKAGES)),
+        (OvnError::Command(s()), None),
+        (OvnError::Timeout("apt-get"), None),
+        (OvnError::Io(std::io::Error::other("disk")), None),
+    ];
+    for (e, want) in table {
+        assert_eq!(e.failure_code(), want, "{e:?}");
+    }
+}
+
+/// 계획 92: 저장소에 OVN이 하나도 없으면(NFV 저장소를 더한 뒤에도) 꾸러미 없음이다(SDN 판을 알 때도).
+#[tokio::test]
+async fn rhel_without_any_ovn_is_no_packages() {
+    let env = Env::rhel();
+    env.fake()
+        .reply(REPOQUERY, CmdOutput::ok("openvswitch3.5\n"));
+    let err = env
+        .host
+        .ensure_packages(&strings(HOST_PACKAGES), Some("24.03.8"))
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, OvnError::NoPackages(_)), "{err:?}");
+}
+
+/// 계획 92: firewalld가 underlay 인터페이스의 zone에서 OVN 포트를 막으면 경고 한 줄, 아니면(열림·꺼짐·명령 없음·trusted) 없음
+#[tokio::test]
+async fn firewalld_blocking_ovn_ports_is_a_warning() {
+    let underlay: IpAddr = "192.168.0.181".parse().unwrap();
+    let addrs = "1: lo    inet 127.0.0.1/8 scope host lo\n\
+                 2: enp1s0    inet 192.168.0.181/24 brd 192.168.0.255 scope global enp1s0\n";
+    let running = |env: &Env| {
+        env.fake()
+            .reply("firewall-cmd --state", CmdOutput::ok("running\n"));
+        env.fake().reply("ip -o addr show", CmdOutput::ok(addrs));
+        env.fake().reply(
+            "firewall-cmd --get-zone-of-interface=enp1s0",
+            CmdOutput::ok("public\n"),
+        );
+        env.fake().reply(
+            "firewall-cmd --permanent --zone=public --get-target",
+            CmdOutput::ok("default\n"),
+        );
+    };
+    // 막음: chassis는 6081/udp만, 중앙은 6641~6645/tcp도
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    let w = env.host.firewall_warnings(underlay, false).await;
+    assert_eq!(
+        w,
+        [
+            "firewalld zone \"public\" (interface enp1s0) does not allow OVN port(s) 6081/udp; open them with \
+          `firewall-cmd --permanent --zone=public --add-port=6081/udp` and `firewall-cmd --reload`"
+        ]
+    );
+    let w = env.host.firewall_warnings(underlay, true).await;
+    assert!(
+        w[0].contains("6081/udp, 6641/tcp, 6642/tcp, 6643/tcp, 6644/tcp, 6645/tcp"),
+        "{w:?}"
+    );
+    // 열림
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::ok("yes\n"),
+    );
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    // trusted(target ACCEPT)
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --permanent --zone=public --get-target",
+        CmdOutput::ok("ACCEPT\n"),
+    );
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    assert!(env.host.firewall_warnings(underlay, false).await.is_empty());
+    // 꺼짐
+    let env = Env::new();
+    env.fake()
+        .reply("firewall-cmd --state", CmdOutput::fail(252, "not running"));
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    assert!(
+        !env.fake()
+            .calls()
+            .iter()
+            .any(|c| c.contains("--query-port"))
+    );
+    // 명령 없음(가짜 실행기의 기본 답 — 빈 출력)과 셸의 127
+    let env = Env::new();
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    env.fake()
+        .reply("firewall-cmd", CmdOutput::fail(127, "command not found"));
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    // 인터페이스를 모르면 기본 zone
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "ip -o addr show",
+        CmdOutput::ok("1: lo    inet 127.0.0.1/8\n"),
+    );
+    env.fake()
+        .reply("firewall-cmd --get-default-zone", CmdOutput::ok("public\n"));
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    let w = env.host.firewall_warnings(underlay, false).await;
+    assert!(
+        w[0].starts_with("firewalld zone \"public\" does not allow"),
+        "{w:?}"
     );
 }

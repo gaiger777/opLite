@@ -92,6 +92,11 @@ impl Host {
     /// Raft 기다리기 한도를 `wait_limit`으로 둔다. 시간 제한이 없음을 보는 시험은 느린 노드(svc01)에서도
     /// 기다리기가 먼저 끝나지 않게 넉넉히 둔다.
     fn with_wait_limit(wait_limit: Duration) -> Self {
+        Self::with_options(wait_limit, |_| {})
+    }
+
+    /// 옵션을 `tweak`으로 바꾼다(배포판 따위).
+    fn with_options(wait_limit: Duration, tweak: impl FnOnce(&mut OvnOptions)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let paths = OvnPaths {
@@ -106,12 +111,13 @@ impl Host {
             ovs_system_id: root.join("etc/openvswitch/system-id.conf"),
             ovs_sysconfig: root.join("etc/sysconfig/openvswitch"),
         };
-        let options = OvnOptions {
+        let mut options = OvnOptions {
             wait_step: Duration::from_millis(5),
             wait_limit,
             any_os: true,
             ..OvnOptions::default()
         };
+        tweak(&mut options);
         let runner = Arc::new(Runner(FakeRunner::new(), Default::default()));
         let host = Arc::new(OvnHost::new(runner.clone(), paths, options, TAG.into()));
         Self {
@@ -205,12 +211,17 @@ impl Sdn {
 
     /// Task 시간 제한을 `timeout`으로 둔다(SDN Task는 받지 않는다).
     async fn start_with(timeout: Duration) -> Self {
-        let mut env = Env::start().await;
         let host = if timeout < Duration::from_secs(1) {
             Host::with_wait_limit(Duration::from_secs(30))
         } else {
             Host::new()
         };
+        Self::start_on(host, timeout).await
+    }
+
+    /// 가짜 OVN 호스트 `host`로 띄운다.
+    async fn start_on(host: Host, timeout: Duration) -> Self {
+        let mut env = Env::start().await;
         // 노드 TLS(`{pki}`)는 이 클러스터 CA가 서명한 진짜 것이다(OVN 전용 TLS를 거기서 낸다).
         let info = env
             .cluster
@@ -1190,7 +1201,13 @@ async fn a_live_central_kicks_a_dead_one_out() {
 
 /// 잠금을 켠 `Sdn` 리소스
 async fn create_locked(s: &Sdn, status: SdnStatus) -> Uuid {
-    let mut sdn: orbivisor_types::sdn::Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+    let mut sdn: orbivisor_types::sdn::Sdn = Resource::new(
+        SDN_NAME,
+        SdnSpec {
+            lockdown: true,
+            auto: None,
+        },
+    );
     sdn.status = status;
     s.env.cluster.create(&sdn).await.unwrap();
     sdn.id
@@ -1421,7 +1438,15 @@ async fn the_lockdown_task_waits_for_the_agents() {
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let sdn = cluster.get_by_name::<SdnSpec>(SDN_NAME).unwrap().unwrap();
         cluster
-            .update_spec(sdn.id, None, sdn.labels, &SdnSpec { lockdown: false })
+            .update_spec(
+                sdn.id,
+                None,
+                sdn.labels,
+                &SdnSpec {
+                    lockdown: false,
+                    auto: None,
+                },
+            )
             .await
             .unwrap();
     });
@@ -1524,4 +1549,125 @@ async fn a_failed_lockdown_turns_itself_off_again() {
         "{lockdown:?}"
     );
     assert_eq!(sdn.status.pending, None);
+}
+
+/// 계획 92: 자동 관리가 기다리는 Task가 끝까지 돌면 원인 코드가 노드 기록에 적힌다 — apt 실패는 일시
+/// (`package_install_failed`, 물러서기), 남의 `ovn-remote`(`sdn_foreign_ovn`)·RHEL에 OVN 꾸러미 없음(`sdn_no_ovn_packages`)은
+/// 멈춤. 성공하면 기록을 지운다.
+#[tokio::test]
+async fn auto_records_get_the_failure_codes() {
+    use orbivisor_types::sdn::{AutoNodeState, AutoRole, SdnAutoState};
+
+    async fn chassis_with_record(s: &Sdn) -> Value {
+        let task = s.task(TaskOp::SdnChassisInstall, s.env.node);
+        let me = s.env.node;
+        let sdn = s
+            .env
+            .cluster
+            .get_by_name::<SdnSpec>(SDN_NAME)
+            .unwrap()
+            .unwrap();
+        let mut status = sdn.status;
+        let auto = status.auto.get_or_insert_with(SdnAutoState::default);
+        let next = AutoNodeState::started(auto.nodes.get(&me), AutoRole::Chassis, task.id);
+        auto.nodes.insert(me, next);
+        s.env
+            .cluster
+            .update_status::<SdnSpec>(sdn.id, &status)
+            .await
+            .unwrap();
+        s.run(task).await
+    }
+    fn record(s: &Sdn) -> AutoNodeState {
+        s.sdn()
+            .auto
+            .unwrap()
+            .nodes
+            .get(&s.env.node)
+            .unwrap()
+            .clone()
+    }
+
+    // apt 실패: 일시
+    let s = Sdn::start().await;
+    let h = &s.host;
+    h.installed();
+    h.fake().reply(
+        "dpkg-query",
+        CmdOutput::ok("openvswitch-switch install ok installed\n"),
+    );
+    h.fake().reply(
+        "apt-get install",
+        CmdOutput::fail(100, "E: Unable to locate package ovn-host"),
+    );
+    s.create(s.ready()).await;
+    let done = chassis_with_record(&s).await;
+    assert_eq!(state(&done), "failed", "{done}");
+    assert_eq!(
+        done["status"]["failure"]["code"], "package_install_failed",
+        "{done}"
+    );
+    let r = record(&s);
+    assert!(
+        r.attempts == 1 && !r.blocked && r.next_at.is_some() && r.task.is_none(),
+        "{r:?}"
+    );
+    assert_eq!(r.last_code.as_deref(), Some("package_install_failed"));
+    // 성공하면 기록을 지운다.
+    h.fake().reply("apt-get install", CmdOutput::ok(""));
+    h.fake().reply(
+        "dpkg-query",
+        CmdOutput::ok("ovn-host install ok installed\nopenvswitch-switch install ok installed\n"),
+    );
+    let done = chassis_with_record(&s).await;
+    assert_eq!(state(&done), "succeeded", "{done}");
+    assert!(s.sdn().auto.unwrap().nodes.is_empty());
+
+    // 남의 OVN: 멈춤
+    let s = Sdn::start().await;
+    let h = &s.host;
+    h.installed();
+    h.fake().reply(
+        "ovs-vsctl --format=json --columns=external_ids",
+        CmdOutput::ok(
+            r#"{"data":[[["map",[["ovn-remote","tcp:192.0.2.1:6642"],["system-id","x"]]]]],"headings":["external_ids"]}"#,
+        ),
+    );
+    s.create(s.ready()).await;
+    let done = chassis_with_record(&s).await;
+    assert_eq!(
+        done["status"]["failure"]["code"], "sdn_foreign_ovn",
+        "{done}"
+    );
+    let r = record(&s);
+    assert!(
+        r.blocked && r.next_at.is_none() && r.blocked_on.is_some(),
+        "{r:?}"
+    );
+
+    // RHEL에 OVN 꾸러미가 없음(NFV 저장소도 못 더함): 멈춤
+    let host = Host::with_options(Duration::from_millis(300), |o| {
+        o.distro = orbivisor_driver::Distro::Rhel;
+    });
+    let s = Sdn::start_on(host, Duration::from_secs(600)).await;
+    let h = &s.host;
+    h.fake().reply(
+        "ovs-vsctl --format=json --columns=external_ids",
+        CmdOutput::ok(FRESH_IDS),
+    );
+    h.fake().reply(
+        "dnf -y install centos-release-nfv-openvswitch",
+        CmdOutput::fail(
+            1,
+            "Error: Unable to find a match: centos-release-nfv-openvswitch",
+        ),
+    );
+    s.create(s.ready()).await;
+    let done = chassis_with_record(&s).await;
+    assert_eq!(
+        done["status"]["failure"]["code"], "sdn_no_ovn_packages",
+        "{done}"
+    );
+    assert!(error(&done).contains("CentOS NFV SIG repository"), "{done}");
+    assert!(record(&s).blocked);
 }

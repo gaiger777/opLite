@@ -13,6 +13,12 @@ use crate::node::Node;
 use crate::resource::{Kind, Resource, ResourceSpec};
 use crate::vm::MacAddr;
 
+pub mod auto;
+pub use auto::{
+    AutoNodeState, AutoPreview, AutoRole, AutoSkipped, SdnAuto, SdnAutoNodeView, SdnAutoState,
+    SdnAutoView,
+};
+
 pub type Sdn = Resource<SdnSpec, SdnStatus>;
 
 /// `Sdn` 리소스의 이름(클러스터에 하나뿐)
@@ -299,6 +305,10 @@ pub struct SdnSpec {
     /// OVN 접근 잠금(계획 67 §10): SB RBAC 역할 포트·northd 전용 포트·주소 허용 목록. 거짓이면 쓰지 않아 옛 노드도 푼다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lockdown: bool,
+    /// 자동 관리(계획 92 — 리더의 SDN 자동 관리자가 chassis를 깔고 중앙을 맞춘다). 없으면 계획 65~67처럼 손으로 관리하고
+    /// 직렬화하지 않는다(옛 바이트 그대로). 모든 노드가 `sdn-builtin`을 알 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<SdnAuto>,
 }
 
 impl ResourceSpec for SdnSpec {
@@ -346,6 +356,9 @@ pub struct SdnStatus {
     /// OVN 접근 잠금을 맞춘 기록(계획 67, `sdn-lockdown` Task가 쓴다). 잠금을 켠 적이 없으면 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lockdown: Option<LockdownState>,
+    /// 자동 관리자의 기록(계획 92 — 노드마다의 시도·물러서기, 마지막 일, 대기 까닭). 자동 관리를 켠 적이 없으면 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<SdnAutoState>,
 }
 
 /// 중앙의 OVN 접근 잠금 상태(`SdnStatus.lockdown`, 계획 67 §10.4)
@@ -618,6 +631,47 @@ pub struct SdnInitRequest {
     pub address: Option<IpAddr>,
 }
 
+/// `PUT /sdn/auto`(계획 92 §8): 자동 관리를 켜거나 바꾼다(통째로 — 빠진 칸은 기본값). SDN이 없으면 만들고 첫 노드(`node`,
+/// 없으면 자동 관리자가 고름)와 주소(`address`)를 정한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SdnAutoRequest {
+    /// 중앙 목표 수: 1·3·5(기본 3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 1, maximum = 5)
+    )]
+    pub centrals: Option<u8>,
+    /// 꺼진 중앙을 바꾸기까지 기다리는 초(기본 1800, 300~86400)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 300, maximum = 86400)
+    )]
+    pub replace_after_secs: Option<u32>,
+    /// 자동으로 chassis를 깔지 않을 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_chassis: Vec<String>,
+    /// 자동으로 중앙에 넣지 않을 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_central: Vec<String>,
+    /// SDN이 없을 때만: 첫 중앙을 세울 노드(이름이나 id)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node: Option<String>,
+    /// SDN이 없을 때만: 첫 중앙의 NB·SB 주소(`node`와 함께). 없으면 노드 주소의 IP
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(value_type = String, format = "ip", nullable = false, default)
+    )]
+    pub address: Option<IpAddr>,
+}
+
 /// `POST /sdn/lockdown`(계획 67 §10.4)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -867,6 +921,10 @@ pub struct SdnView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub lockdown: Option<LockdownView>,
+    /// 자동 관리(계획 92). 손으로 관리하면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub auto: Option<SdnAutoView>,
 }
 
 /// 중앙 목록 밖의 OVN Raft 멤버(일 수 있는 노드)
@@ -972,6 +1030,7 @@ impl SdnView {
             tasks,
             strays,
             lockdown: sdn.and_then(|s| LockdownView::new(s, nodes)),
+            auto: sdn.and_then(|s| SdnAutoView::new(s, nodes)),
         }
     }
 }
@@ -1071,6 +1130,7 @@ mod tests {
             init_node: Some(n),
             init_address: Some(ip("10.0.0.1")),
             last_error: None,
+            auto: None,
             pending: Some(SdnPending {
                 op: crate::task::TaskOp::SdnCentralAdd,
                 node: n,
@@ -1516,7 +1576,10 @@ mod tests {
         let spec: SdnSpec = serde_json::from_str(old).unwrap();
         assert!(!spec.lockdown);
         assert_eq!(serde_json::to_string(&spec).unwrap(), old);
-        let spec = SdnSpec { lockdown: true };
+        let spec = SdnSpec {
+            lockdown: true,
+            auto: None,
+        };
         assert_eq!(
             serde_json::to_string(&spec).unwrap(),
             r#"{"lockdown":true}"#

@@ -6,7 +6,7 @@
 //! 않았으면 409 `sdn_busy`). chassis 설치는 노드마다 함께 돈다. API는 Raft만 쓰고 OVN을 부르지 않는다(주소 목록의 `live`만
 //! NB·SB를 읽는다).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -16,12 +16,13 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::ipam;
 use orbivisor_types::network::{Network, NetworkSpec, NetworkStatus, Subnet};
-use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_ROUTING, SDN_SERVICES};
+use orbivisor_types::node::{Node, NodeSpec, SDN, SDN_BUILTIN, SDN_ROUTING, SDN_SERVICES};
 use orbivisor_types::resource::{Kind, Resource};
+use orbivisor_types::sdn::auto::{AutoInputs, DEFAULT_CENTRALS, DEFAULT_REPLACE_AFTER_SECS};
 use orbivisor_types::sdn::{
-    LockdownCheck, MAX_CENTRALS, SDN_NAME, Sdn, SdnChassisRequest, SdnDeparted, SdnInitRequest,
-    SdnLockdownRequest, SdnNodeRequest, SdnPending, SdnPhase, SdnSpec, SdnStatus, SdnView,
-    allow_sets, central_address, lockdown_outside, lockdown_warnings,
+    AutoPreview, LockdownCheck, SDN_NAME, Sdn, SdnAuto, SdnAutoRequest, SdnChassisRequest,
+    SdnDeparted, SdnInitRequest, SdnLockdownRequest, SdnNodeRequest, SdnPending, SdnPhase, SdnSpec,
+    SdnStatus, SdnView, allow_sets, central_address, lockdown_outside, lockdown_warnings,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::VmSpec;
@@ -38,17 +39,16 @@ use crate::error::{ApiError, Json, Query};
 use crate::resources::{if_match, lookup};
 use crate::revision::WARNING;
 use crate::state::AppState;
-use crate::tasks::create_task;
 
 /// macOS 노드의 하이퍼바이저(OVN chassis가 될 수 없다)
-const HVF: &str = "qemu-hvf";
+pub(crate) const HVF: &str = "qemu-hvf";
 
 /// `Sdn` 리소스(없으면 None)
-fn find_sdn(cluster: &Cluster) -> Result<Option<Sdn>, ApiError> {
+pub(crate) fn find_sdn(cluster: &Cluster) -> Result<Option<Sdn>, ApiError> {
     Ok(cluster.get_by_name::<SdnSpec>(SDN_NAME)?)
 }
 
-fn not_ready(message: impl Into<String>) -> ApiError {
+pub(crate) fn not_ready(message: impl Into<String>) -> ApiError {
     ApiError::conflict("sdn_not_ready", message)
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn check_node_sdn(
 }
 
 /// 요청 본문의 노드(이름이나 id). 없으면 400이다.
-fn request_node(cluster: &Cluster, key: &str) -> Result<Node, ApiError> {
+pub(crate) fn request_node(cluster: &Cluster, key: &str) -> Result<Node, ApiError> {
     lookup::<NodeSpec>(cluster, key).map_err(|e| {
         if e.status == StatusCode::NOT_FOUND {
             ApiError::bad_request(format!("node {key:?} not found"))
@@ -245,7 +245,7 @@ fn request_node(cluster: &Cluster, key: &str) -> Result<Node, ApiError> {
 
 /// OVN을 돌릴 노드: 위트니스·macOS가 아니고(400), Geneve 주소(`NodeStatus.underlay`)가 있고(400), 온라인이다(409
 /// `node_offline`).
-fn ovn_node(state: &AppState, node: Node) -> Result<Node, ApiError> {
+pub(crate) fn ovn_node(state: &AppState, node: Node) -> Result<Node, ApiError> {
     if node.spec.witness {
         return Err(ApiError::bad_request(format!(
             "node {:?} is a witness and cannot run OVN",
@@ -269,7 +269,7 @@ fn ovn_node(state: &AppState, node: Node) -> Result<Node, ApiError> {
 }
 
 /// 중앙을 돌릴 노드: [`ovn_node`]이고 유지보수 중이 아니다(400).
-fn central_node(state: &AppState, key: &str) -> Result<Node, ApiError> {
+pub(crate) fn central_node(state: &AppState, key: &str) -> Result<Node, ApiError> {
     let node = ovn_node(state, request_node(&state.cluster, key)?)?;
     if node.spec.maintenance {
         return Err(ApiError::bad_request(format!(
@@ -322,7 +322,7 @@ fn node_ips(node: &Node) -> Vec<IpAddr> {
 /// 클러스터 링크의 호스트 — 노드 인증서의 이름 안이라 OvnSync가 그 이름으로 NB·SB 인증서를 확인한다)여야 하고, 지정 안 함
 /// (`0.0.0.0`·`::`)·링크 로컬·멀티캐스트는 늘, 루프백은 노드 자신의 주소가 루프백일 때(한 기계의 클러스터)가 아니면
 /// 거절한다(400) — 다른 중앙과 chassis가 닿을 수 없다. 정할 수 없으면 400.
-fn central_ip(node: &Node, address: Option<IpAddr>) -> Result<IpAddr, ApiError> {
+pub(crate) fn central_ip(node: &Node, address: Option<IpAddr>) -> Result<IpAddr, ApiError> {
     let ip = match address {
         Some(ip) => ip.to_canonical(),
         None => central_address(node).ok_or_else(|| {
@@ -367,7 +367,7 @@ fn central_ip(node: &Node, address: Option<IpAddr>) -> Result<IpAddr, ApiError> 
 }
 
 /// SDN Task(`op`가 sdn-*) 가운데 끝나지 않은 것
-fn unfinished(cluster: &Cluster) -> Result<Vec<Task>, ApiError> {
+pub(crate) fn unfinished(cluster: &Cluster) -> Result<Vec<Task>, ApiError> {
     Ok(cluster
         .list::<TaskSpec>()?
         .1
@@ -377,7 +377,7 @@ fn unfinished(cluster: &Cluster) -> Result<Vec<Task>, ApiError> {
 }
 
 /// 중앙 Task(첫 세우기·중앙 더하기·빼기·잠금 바꾸기)인지
-fn is_central_op(op: &TaskOp) -> bool {
+pub(crate) fn is_central_op(op: &TaskOp) -> bool {
     matches!(
         op,
         TaskOp::SdnInit { .. }
@@ -412,7 +412,11 @@ fn pending_running(cluster: &Cluster, p: &SdnPending) -> Result<bool, ApiError> 
 
 /// 중앙 Task는 한 번에 하나다(409 `sdn_busy`): 잡힌 자리의 Task가 끝나지 않았거나 끝나지 않은 중앙 Task가 있으면
 /// 거절한다. `abandoned`(꺼지거나 지워진 옛 첫 세우기 노드)의 Task는 버려진 것으로 본다.
-fn check_busy(cluster: &Cluster, sdn: &Sdn, abandoned: Option<Uuid>) -> Result<(), ApiError> {
+pub(crate) fn check_busy(
+    cluster: &Cluster,
+    sdn: &Sdn,
+    abandoned: Option<Uuid>,
+) -> Result<(), ApiError> {
     if let Some(p) = &sdn.status.pending
         && Some(p.node) != abandoned
         && pending_running(cluster, p)?
@@ -432,7 +436,7 @@ fn check_busy(cluster: &Cluster, sdn: &Sdn, abandoned: Option<Uuid>) -> Result<(
 /// 한 번에 하나인 중앙 Task(`op`, 노드 `node`)를 만든다: 새로 읽은 리소스로 `check`를 하고, 상태를 `change`로 바꾸며
 /// 자리(`pending`)를 리비전 확인 쓰기로 잡은 뒤 Task를 만든다. 리소스가 없으면(첫 세우기) 자리를 가진 리소스를 만든다.
 /// Task를 만들지 못하면 자리를 놓는다.
-async fn create_exclusive(
+pub(crate) async fn create_exclusive(
     state: &AppState,
     op: TaskOp,
     node: Uuid,
@@ -461,7 +465,13 @@ async fn create_exclusive(
             // 칸을 풀지 못하므로 끈 채로 둔다(관리자가 업그레이드 뒤 `sdn lockdown on`).
             let lockdown = matches!(op, TaskOp::SdnInit { .. })
                 && crate::cluster::missing_feature(&state.cluster, SDN_SERVICES)?.is_empty();
-            let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown });
+            let mut sdn: Sdn = Resource::new(
+                SDN_NAME,
+                SdnSpec {
+                    lockdown,
+                    auto: None,
+                },
+            );
             change(&mut sdn.status);
             sdn.status.pending = Some(pending.clone());
             match state.cluster.create(&sdn).await {
@@ -552,132 +562,247 @@ pub async fn init_sdn(
     Json(req): Json<SdnInitRequest>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
     state.authorize(&principal, Action::Write, Kind::Sdn)?;
-    require_feature(&state.cluster, SDN)?;
-    let node = central_node(&state, &req.node)?;
-    let existing = find_sdn(&state.cluster)?;
-    // 같은 노드에서 끝나지 않은 첫 세우기를 주소 없이 다시 하면 지난번 주소로 이어서 한다(리뷰 1 I-7 — 기본 주소로
-    // 바뀌면 이미 만든 DB의 Raft 주소와 단위가 어긋난다).
-    let given = req.address.or_else(|| {
-        existing
-            .as_ref()
-            .filter(|s| s.status.phase != SdnPhase::Ready && s.status.init_node == Some(node.id))
-            .and_then(|s| s.status.init_address)
-    });
-    let address = central_ip(&node, given)?;
-    let moved = match &existing {
-        Some(sdn) => moved_init(&state, sdn, &node)?,
-        None => None,
-    };
-    let check = |sdn: Option<&Sdn>| -> Result<(), ApiError> {
-        let Some(sdn) = sdn else {
-            return Ok(());
-        };
-        let s = &sdn.status;
-        if s.phase == SdnPhase::Ready {
-            // 준비된 SDN에서는 첫 세우기 노드가 아직 중앙일 때만 다시 한다(멈춘 단위·빠진 chassis 고치기).
-            if s.init_node != Some(node.id) || !s.centrals.iter().any(|c| c.node == node.id) {
-                return Err(ApiError::conflict(
-                    "sdn_exists",
-                    "SDN (OVN) is already set up; add central nodes with `sdn central add`",
-                ));
-            }
-            if let Some(c) = s.centrals.iter().find(|c| c.node == node.id)
-                && req.address.is_some_and(|a| a.to_canonical() != c.address)
-            {
-                return Err(ApiError::conflict(
-                    "sdn_exists",
-                    format!(
-                        "node {:?} is an OVN central on {}; retry without address",
-                        node.name, c.address
-                    ),
-                ));
-            }
-        }
-        let abandoned = moved_init(&state, sdn, &node)?;
-        check_busy(&state.cluster, sdn, abandoned)
-    };
-    let mut detail = format!("sdn init {} (address {address})", node.name);
-    if existing.is_some() {
-        detail.push_str(", retry");
-    }
-    if let Some(old) = moved {
-        let name = crate::backups::node_name(&state, old).unwrap_or_else(|_| old.to_string());
-        detail.push_str(&format!(", moved from {name}"));
-    }
-    audit.detail(detail);
-    let op = TaskOp::SdnInit {
-        address: given.map(|a| a.to_canonical()),
-    };
-    let task = create_exclusive(&state, op, node.id, check, |s| {
-        s.init_node = Some(node.id);
-        if s.phase != SdnPhase::Ready {
-            s.init_address = Some(address);
-        }
-    })
-    .await?;
-    if let Some(old) = moved {
-        abandon_tasks(&state.cluster, old, &node.name).await?;
-    }
+    let task =
+        crate::sdn_ops::init(&state, &req.node, req.address, &mut |d| audit.detail(d)).await?;
+    forget_auto_records(&state.cluster, &[task.spec.node]).await;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 첫 세우기를 다른 노드 `node`에서 다시 하려 하면: 옛 첫 세우기 노드가 지워졌거나 꺼져 있고 아직 중앙이 없으면 그
-/// 노드를 돌려주고 옮기게 한다. 아니면 409 `sdn_exists`(그 노드에서 다시 하라). 같은 노드면 None
-fn moved_init(state: &AppState, sdn: &Sdn, node: &Node) -> Result<Option<Uuid>, ApiError> {
-    let Some(init) = sdn.status.init_node.filter(|init| *init != node.id) else {
-        return Ok(None);
+/// SDN 자동 관리(계획 92)를 켜거나 바꾼다(200 `SdnView`): SDN이 없으면 자동 관리를 켠 채 첫 중앙을 세우는 중인 SDN을
+/// 만들고(잠금은 모든 노드가 `sdn-services`를 알면 켬, `node`·`address`는 첫 중앙 — 없으면 자동 관리자가 고름), 있으면 자동 관리의
+/// 뜻만 통째로 바꾼다(빠진 칸은 기본값). 꾸러미 설치·중앙 일은 리더의 자동 관리자가 Task로 한다. `dry_run`이면 아무것도 쓰지
+/// 않고 켰을 때 할 일(첫 중앙·더할 중앙·chassis를 깔 노드·빠지는 노드와 까닭)을 돌려준다(200 `AutoPreview`). 값이 틀리면 400
+/// `invalid_sdn_auto`, 없는 노드·SDN이 있는데 `node`·`address`·`node` 없는 `address`면 400, 첫 노드 오류는 `POST /sdn`과
+/// 같고, 옛 노드가 남았으면 409 `cluster_upgrading`.
+#[utoipa::path(put, path = "/sdn/auto", tag = "sdn",
+    params(AutoQuery),
+    request_body = SdnAutoRequest,
+    responses((status = 200, body = SdnView),
+        (status = 200, description = "The preview only (dry_run)", body = AutoPreview),
+        (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn set_auto(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Query(query): Query<AutoQuery>,
+    Json(req): Json<SdnAutoRequest>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    require_feature(&state.cluster, SDN)?;
+    require_feature(&state.cluster, SDN_BUILTIN)?;
+    let ids = |keys: &[String]| -> Result<BTreeSet<Uuid>, ApiError> {
+        keys.iter()
+            .map(|k| Ok(request_node(&state.cluster, k)?.id))
+            .collect()
     };
-    if sdn.status.phase == SdnPhase::Ready {
-        // 준비된 SDN의 다시 하기는 위에서 거절한다.
-        return Ok(None);
+    let auto = SdnAuto {
+        centrals: req.centrals.unwrap_or(DEFAULT_CENTRALS),
+        replace_after_secs: req.replace_after_secs.unwrap_or(DEFAULT_REPLACE_AFTER_SECS),
+        no_chassis: ids(&req.no_chassis)?,
+        no_central: ids(&req.no_central)?,
+    };
+    auto.validate()
+        .map_err(|m| ApiError::bad_request(m).with_code("invalid_sdn_auto"))?;
+    if req.address.is_some() && req.node.is_none() {
+        return Err(ApiError::bad_request(
+            "address is the first OVN central's address; give node too",
+        ));
     }
-    let other = state.cluster.get::<NodeSpec>(init)?;
-    if sdn.status.centrals.is_empty() && other.as_ref().is_none_or(|n| !n.status.online) {
-        return Ok(Some(init));
+    let existing = find_sdn(&state.cluster)?;
+    if existing.is_some() && (req.node.is_some() || req.address.is_some()) {
+        return Err(ApiError::bad_request(
+            "SDN (OVN) already exists; node and address only choose where a new SDN is first set up \
+             (set it up on another node with `orbivisorctl sdn init NODE`)",
+        ));
     }
-    let name = other.map_or_else(|| init.to_string(), |n| n.name);
-    Err(ApiError::conflict(
-        "sdn_exists",
-        format!("SDN (OVN) is being set up on node {name:?}; retry there"),
-    ))
+    let first = match &req.node {
+        Some(key) => {
+            let node = central_node(&state, key)?;
+            central_ip(&node, req.address)?;
+            Some(node)
+        }
+        None => None,
+    };
+    let lockdown = crate::cluster::missing_feature(&state.cluster, SDN_SERVICES)?.is_empty();
+    let after = |existing: Option<&Sdn>| match existing {
+        Some(sdn) => {
+            let mut sdn = sdn.clone();
+            sdn.spec.auto = Some(auto.clone());
+            sdn
+        }
+        None => crate::sdn_ops::auto_sdn(
+            lockdown,
+            auto.clone(),
+            first.as_ref().map(|n| n.id),
+            req.address,
+        ),
+    };
+    if query.dry_run {
+        audit.dry_run();
+        let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+        let voters: BTreeSet<Uuid> = state.cluster.members().voters.keys().map(|n| n.0).collect();
+        let preview = orbivisor_types::sdn::auto::preview(&AutoInputs {
+            sdn: &after(existing.as_ref()),
+            nodes: &nodes,
+            unfinished_sdn_tasks: &[],
+            voters: &voters,
+            now: crate::auth::unix_now(),
+            offline_since: &BTreeMap::new(),
+        });
+        return Ok(Json(preview).into_response());
+    }
+    let mut detail = format!(
+        "sdn auto on (centrals {}, replace after {}s",
+        auto.centrals, auto.replace_after_secs
+    );
+    for (what, keys) in [
+        ("no chassis", &req.no_chassis),
+        ("no central", &req.no_central),
+    ] {
+        if !keys.is_empty() {
+            detail.push_str(&format!(", {what} {}", keys.join(",")));
+        }
+    }
+    detail.push(')');
+    if existing.is_none() {
+        detail = format!("sdn enable; {detail}");
+        if let Some(n) = &first {
+            detail.push_str(&format!(", first central {}", n.name));
+        }
+    }
+    audit.detail(detail);
+    let mut existing = existing;
+    loop {
+        let result = match &existing {
+            Some(sdn) if sdn.spec.auto.as_ref() == Some(&auto) => break,
+            Some(sdn) => {
+                let next = after(Some(sdn));
+                state
+                    .cluster
+                    .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &next.spec)
+                    .await
+            }
+            None => state.cluster.create(&after(None)).await,
+        };
+        match result {
+            Ok(_) => break,
+            // 다른 요청이 그새 만들거나 바꿨다: 다시 읽어 그 위에 쓴다.
+            Err(ClusterError::Rejected(
+                Rejection::RevisionMismatch { .. } | Rejection::NameTaken { .. },
+            )) => existing = find_sdn(&state.cluster)?,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(view(&state)?.into_response())
 }
 
-/// 첫 세우기를 노드 `old`에서 `to`로 옮겼으면 `old`의 끝나지 않은 SDN Task를 실패로 끝낸다(리비전 확인 쓰기). 이미 돌고
-/// 있던 Task는 자리를 잃어 스스로 멈춘다.
-async fn abandon_tasks(cluster: &Cluster, old: Uuid, to: &str) -> Result<(), ApiError> {
-    let error = format!("the SDN (OVN) setup was moved to node {to:?}");
+/// SDN 자동 관리를 끈다(200 `SdnView`): SDN은 그대로이고 손으로 관리한다(계획 65~67). 이미 꺼졌으면 그대로 돌려준다. SDN이
+/// 없으면 404.
+#[utoipa::path(delete, path = "/sdn/auto", tag = "sdn",
+    responses((status = 200, body = SdnView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_auto(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+) -> Result<Json<SdnView>, ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    audit.detail("sdn auto off".to_string());
     loop {
-        let tasks: Vec<Task> = unfinished(cluster)?
-            .into_iter()
-            .filter(|t| t.spec.node == old && is_central_op(&t.spec.op))
-            .collect();
-        let Some(t) = tasks.first() else {
-            return Ok(());
+        let sdn = find_sdn(&state.cluster)?
+            .ok_or_else(|| ApiError::not_found("SDN (OVN) is not set up"))?;
+        if sdn.spec.auto.is_none() {
+            break;
+        }
+        let spec = SdnSpec {
+            auto: None,
+            ..sdn.spec.clone()
         };
-        let failed = TaskStatus::finished(
-            orbivisor_types::task::TaskState::Failed,
-            Some(error.clone()),
-            Some(&t.status),
-        );
-        match cluster
-            .update_status_checked::<TaskSpec>(t.id, t.revision, &failed)
+        match state
+            .cluster
+            .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &spec)
             .await
         {
-            Ok(_) | Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => {}
-            Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
+            Ok(_) => break,
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    view(&state)
+}
+
+/// 아직 준비되지 않은 SDN을 끈다(204, 계획 92 §4.3 — `cluster init`이 켰지만 세울 수 없는 곳): 첫 중앙을 세우는 중이고 중앙이
+/// 없으며 도는 SDN Task가 없을 때만 `Sdn`을 지운다. 노드에 반쯤 깔린 꾸러미는 지우지 않는다(다음에 켜면 이어 씀). 준비된
+/// SDN은 끌 수 없다(409 `sdn_exists` — 자동 관리만 `DELETE /sdn/auto`로 끔), SDN Task가 돌면 409 `sdn_busy`, SDN이 없으면
+/// 404, 옛 노드가 남았으면 409 `cluster_upgrading`.
+#[utoipa::path(delete, path = "/sdn", tag = "sdn",
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_sdn(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+) -> Result<StatusCode, ApiError> {
+    state.authorize(&principal, Action::Write, Kind::Sdn)?;
+    require_feature(&state.cluster, SDN_BUILTIN)?;
+    audit.detail("sdn disable".to_string());
+    loop {
+        let sdn = find_sdn(&state.cluster)?
+            .ok_or_else(|| ApiError::not_found("SDN (OVN) is not set up"))?;
+        if sdn.status.phase == SdnPhase::Ready || !sdn.status.centrals.is_empty() {
+            return Err(ApiError::conflict(
+                "sdn_exists",
+                "SDN (OVN) is set up and cannot be turned off; turn automatic management off with \
+                 `orbivisorctl sdn auto off`",
+            ));
+        }
+        if let Some(p) = &sdn.status.pending
+            && pending_running(&state.cluster, p)?
+        {
+            return Err(busy(&state.cluster, p.task, p.node)?);
+        }
+        if let Some(t) = unfinished(&state.cluster)?.first() {
+            return Err(ApiError::conflict(
+                "sdn_busy",
+                format!(
+                    "an SDN task is running (task {}); wait for it to finish, then try again",
+                    t.id
+                ),
+            ));
+        }
+        match state
+            .cluster
+            .delete::<SdnSpec>(sdn.id, Some(sdn.revision))
+            .await
+        {
+            Ok(_) => return Ok(StatusCode::NO_CONTENT),
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {
+                return Ok(StatusCode::NO_CONTENT);
+            }
             Err(e) => return Err(e.into()),
         }
     }
 }
 
-/// 중앙 수가 짝수면 그 경고(장애를 하나 적은 홀수만큼만 견딘다)
-fn even_warning(count: usize) -> Option<String> {
-    count.is_multiple_of(2).then(|| {
-        format!(
-            "SDN (OVN) will have {count} central nodes; an even number tolerates no more failures than one fewer; \
-             use 3 or 5"
-        )
-    })
+/// `GET /sdn`과 같은 보기
+fn view(state: &AppState) -> Result<Json<SdnView>, ApiError> {
+    let sdn = find_sdn(&state.cluster)?;
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let tasks = unfinished(&state.cluster)?
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    Ok(Json(SdnView::new(sdn.as_ref(), &nodes, tasks)))
+}
+
+/// `PUT /sdn/auto`의 질의
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct AutoQuery {
+    /// 참이면 쓰지 않고 할 일만 돌려준다(200 `AutoPreview`).
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 /// 응답 헤더 `orbivisor-warning`(있을 때만)
@@ -705,39 +830,10 @@ pub async fn add_central(
     Json(req): Json<SdnNodeRequest>,
 ) -> Result<(StatusCode, HeaderMap, Json<Task>), ApiError> {
     state.authorize(&principal, Action::Write, Kind::Sdn)?;
-    require_feature(&state.cluster, SDN)?;
-    require_ready(&state.cluster)?;
-    let node = central_node(&state, &req.node)?;
-    central_ip(&node, None)?;
-    let check = |sdn: Option<&Sdn>| -> Result<(), ApiError> {
-        let Some(sdn) = sdn else {
-            return Err(not_ready("SDN (OVN) is not set up"));
-        };
-        if sdn.status.phase != SdnPhase::Ready {
-            return Err(not_ready("SDN (OVN) is still being set up"));
-        }
-        if sdn.status.centrals.iter().any(|c| c.node == node.id) {
-            return Err(ApiError::conflict(
-                "sdn_exists",
-                format!("node {:?} is already an OVN central", node.name),
-            ));
-        }
-        if sdn.status.centrals.len() >= MAX_CENTRALS {
-            return Err(ApiError::conflict(
-                "sdn_limit",
-                format!("SDN (OVN) can have at most {MAX_CENTRALS} central nodes"),
-            ));
-        }
-        check_busy(&state.cluster, sdn, None)
-    };
-    let count = require_ready(&state.cluster)?.status.centrals.len() + 1;
-    audit.detail(format!("sdn central add {}", node.name));
-    let task = create_exclusive(&state, TaskOp::SdnCentralAdd, node.id, check, |_| {}).await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        warning_header(even_warning(count)),
-        Json(task),
-    ))
+    let (task, warning) =
+        crate::sdn_ops::add_central(&state, &req.node, &mut |d| audit.detail(d)).await?;
+    forget_auto_records(&state.cluster, &[task.spec.node]).await;
+    Ok((StatusCode::ACCEPTED, warning_header(warning), Json(task)))
 }
 
 /// 노드 `node`를 OVN 중앙에서 빼는 Task(202). 노드가 온라인이면 그 노드의 `sdn-central-remove`: NB·SB Raft 클러스터를
@@ -760,132 +856,23 @@ pub async fn remove_central(
     Path(key): Path<String>,
 ) -> Result<(StatusCode, HeaderMap, Json<Task>), ApiError> {
     state.authorize(&principal, Action::Write, Kind::Sdn)?;
-    require_feature(&state.cluster, SDN)?;
-    let sdn = require_ready(&state.cluster)?;
-    let target = removal_target(&state.cluster, &sdn, &key)?;
-    let id = target.id;
-    let alive = target.node.as_ref().is_some_and(|n| n.status.online);
-    let check = |sdn: Option<&Sdn>| -> Result<(), ApiError> {
-        let Some(sdn) = sdn.filter(|s| s.status.phase == SdnPhase::Ready) else {
-            return Err(not_ready("SDN (OVN) is not set up"));
-        };
-        let listed = sdn.status.centrals.iter().any(|c| c.node == id);
-        let departed = sdn.status.departed.iter().any(|d| d.node == id);
-        if !listed && !departed && !target.node.as_ref().is_some_and(half_member) {
-            return Err(ApiError::bad_request(format!(
-                "node {:?} is not an OVN central",
-                target.name
-            )));
-        }
-        if listed && sdn.status.centrals.len() <= 1 {
-            return Err(ApiError::conflict(
-                "sdn_last_central",
-                "the last OVN central node cannot be removed",
-            ));
-        }
-        check_busy(&state.cluster, sdn, None)
-    };
-    check(Some(&sdn))?;
-    let centrals = &sdn.status.centrals;
-    let listed = centrals.iter().any(|c| c.node == id);
-    // 목록의 중앙을 뺄 때만 수가 바뀐다(리뷰 2 m-4 — 목록 밖의 멤버를 치울 때는 경고하지 않는다).
-    let warning = listed.then(|| even_warning(centrals.len() - 1)).flatten();
-    let task = if alive {
-        audit.detail(format!("sdn central remove {}", target.name));
-        create_exclusive(&state, TaskOp::SdnCentralRemove, id, check, |_| {}).await?
-    } else {
-        let address = target.address.ok_or_else(|| {
-            ApiError::bad_request(format!(
-                "cannot tell the OVN central address of node {:?}; kick it out by hand on a central with \
-                 `ovs-appctl -t /run/orbivisor/ovn/nb.ctl cluster/kick OVN_Northbound SERVER` (and sb.ctl OVN_Southbound)",
-                target.name
-            ))
-        })?;
-        let by = live_central(&state.cluster, &sdn, id)?.ok_or_else(|| {
-            ApiError::conflict(
-                "node_offline",
-                format!(
-                    "node {:?} is offline and no other OVN central is online to kick it out of the OVN cluster",
-                    target.name
-                ),
-            )
-        })?;
-        audit.detail(format!(
-            "sdn central remove {} (offline; kicked out by {})",
-            target.name, by.name
-        ));
-        create_exclusive(
-            &state,
-            TaskOp::SdnCentralKick { node: id, address },
-            by.id,
-            check,
-            |_| {},
-        )
-        .await?
+    let (task, warning, node) =
+        crate::sdn_ops::remove_central(&state, &key, &mut |d| audit.detail(d)).await?;
+    // 자동 관리면 손으로 뺀 노드를 다시 넣지 않는다(계획 92 §5.4).
+    let excluded = exclude_central(&state.cluster, node).await;
+    let warning = match (warning, excluded) {
+        (Some(w), Some(e)) => Some(format!("{w}; {e}")),
+        (w, e) => w.or(e),
     };
     Ok((StatusCode::ACCEPTED, warning_header(warning), Json(task)))
 }
 
-/// 중앙 빼기의 대상: 노드(있으면)와 그 Raft 주소(목록의 주소, 지운 노드 기록의 주소, 아니면 노드의 기본 중앙 주소)
-struct RemovalTarget {
-    id: Uuid,
-    name: String,
-    node: Option<Node>,
-    address: Option<IpAddr>,
-}
-
-/// `DELETE /sdn/centrals/{key}`의 `key`: 노드 이름·id, 없으면 지운 노드 기록(`departed`)의 이름·id나 목록에 남은 중앙의
-/// id(옛 `cluster leave`가 남긴 것 — 리뷰 2 N-1). 어느 것도 아니면 404.
-fn removal_target(cluster: &Cluster, sdn: &Sdn, key: &str) -> Result<RemovalTarget, ApiError> {
-    let listed = |id: Uuid| {
-        sdn.status
-            .centrals
-            .iter()
-            .find(|c| c.node == id)
-            .map(|c| c.address)
-    };
-    match lookup::<NodeSpec>(cluster, key) {
-        Ok(node) => Ok(RemovalTarget {
-            id: node.id,
-            name: node.name.clone(),
-            address: listed(node.id).or_else(|| central_address(&node)),
-            node: Some(node),
-        }),
-        Err(e) if e.status == StatusCode::NOT_FOUND => {
-            if let Some(d) = sdn
-                .status
-                .departed
-                .iter()
-                .find(|d| d.name == key || d.node.to_string() == key)
-            {
-                return Ok(RemovalTarget {
-                    id: d.node,
-                    name: d.name.clone(),
-                    node: None,
-                    address: Some(d.address),
-                });
-            }
-            match sdn
-                .status
-                .centrals
-                .iter()
-                .find(|c| c.node.to_string() == key)
-            {
-                Some(c) => Ok(RemovalTarget {
-                    id: c.node,
-                    name: c.node.to_string(),
-                    node: None,
-                    address: Some(c.address),
-                }),
-                None => Err(e),
-            }
-        }
-        Err(e) => Err(e),
-    }
-}
-
 /// 노드 `except` 말고 온라인인 중앙(Raft에서 다른 서버를 내쫓을 노드). 없으면 None
-fn live_central(cluster: &Cluster, sdn: &Sdn, except: Uuid) -> Result<Option<Node>, ApiError> {
+pub(crate) fn live_central(
+    cluster: &Cluster,
+    sdn: &Sdn,
+    except: Uuid,
+) -> Result<Option<Node>, ApiError> {
     for c in sdn.status.centrals.iter().filter(|c| c.node != except) {
         if let Some(n) = cluster.get::<NodeSpec>(c.node)?
             && n.status.online
@@ -996,7 +983,8 @@ pub struct LockdownQuery {
 }
 
 /// 노드들(`nodes`, 또는 `all`이면 아직 준비된 chassis가 아닌 모든 온라인 Linux 노드)에 OVN chassis 꾸러미를 깔고 구성하는
-/// `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에 저절로 깔지 않는다. `all`이 건너뛴
+/// `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에는 자동 관리(계획 92)가 켜졌을 때만 저절로 깐다(손으로
+/// 깔면 그 노드의 자동 시도 기록을 지운다). `all`이 건너뛴
 /// 오프라인 노드는 응답 헤더 `orbivisor-warning`으로 알린다. `nodes`와 `all`을 함께·둘 다 안 주면 400, SDN이 준비되지
 /// 않았으면 409 `sdn_not_ready`, 노드 오류는 `POST /sdn`과 같다(유지보수 노드도 된다).
 #[utoipa::path(post, path = "/sdn/chassis", tag = "sdn",
@@ -1012,62 +1000,103 @@ pub async fn install_chassis(
 ) -> Result<(StatusCode, HeaderMap, Json<Vec<Task>>), ApiError> {
     state.authorize(&principal, Action::Write, Kind::Sdn)?;
     req.validate().map_err(ApiError::bad_request)?;
-    require_feature(&state.cluster, SDN)?;
-    require_ready(&state.cluster)?;
-    let mut skipped = Vec::new();
-    let nodes: Vec<Node> = if req.all {
-        let (_, mut all) = state.cluster.list::<NodeSpec>()?;
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut picked = Vec::new();
-        for n in all {
-            let ready = n
-                .status
-                .sdn
-                .as_ref()
-                .is_some_and(|s| s.chassis == orbivisor_types::sdn::ChassisState::Ready);
-            if n.spec.witness || n.status.hypervisor == HVF || ready {
-                continue;
-            }
-            if !n.status.online {
-                skipped.push(n.name.clone());
-                continue;
-            }
-            picked.push(ovn_node(&state, n)?);
-        }
-        if picked.is_empty() {
-            return Err(ApiError::bad_request(
-                "every online Linux node is already a ready SDN (OVN) chassis",
-            ));
-        }
-        picked
-    } else {
-        let mut picked: Vec<Node> = Vec::new();
-        for key in &req.nodes {
-            let n = ovn_node(&state, request_node(&state.cluster, key)?)?;
-            if !picked.iter().any(|p| p.id == n.id) {
-                picked.push(n);
-            }
-        }
-        picked
-    };
-    let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
-    audit.detail(format!("sdn chassis install {}", names.join(",")));
-    let mut tasks = Vec::new();
-    for node in &nodes {
-        tasks.push(create_task(&state.cluster, TaskOp::SdnChassisInstall, node.id, node.id).await?);
-    }
-    let warning = (!skipped.is_empty()).then(|| {
-        format!(
-            "skipped offline nodes: {}; install them when they are back",
-            skipped.join(", ")
-        )
-    });
+    let (tasks, warning) =
+        crate::sdn_ops::install_chassis(&state, &req.nodes, req.all, &mut |d| audit.detail(d))
+            .await?;
+    let nodes: Vec<Uuid> = tasks.iter().map(|t| t.spec.node).collect();
+    forget_auto_records(&state.cluster, &nodes).await;
     Ok((StatusCode::ACCEPTED, warning_header(warning), Json(tasks)))
+}
+
+/// 손 요청(첫 세우기·중앙 더하기·chassis 설치)이 Task를 만들었으면 그 노드의 자동 관리 기록(시도 수·물러서기·멈춤)을
+/// 지운다(계획 92 §5.3 "지금 다시"). 실패는 로그만 남긴다(다음 자동 시도가 조금 늦을 뿐).
+async fn forget_auto_records(cluster: &Cluster, nodes: &[Uuid]) {
+    let result = crate::tasks::sdn::update_sdn(cluster, |s| {
+        let Some(auto) = s.auto.as_mut() else {
+            return false;
+        };
+        let before = auto.nodes.len();
+        auto.nodes.retain(|id, _| !nodes.contains(id));
+        auto.nodes.len() != before
+    })
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(error = %e, "cannot clear the SDN automatic management records");
+    }
+}
+
+/// 자동 관리 중에 손으로 중앙 `node`를 뺐으면 `SdnSpec.auto.no_central`에 더해 다시 넣지 않는다(계획 92 §5.4). 더했으면
+/// 그 경고 줄(되돌리는 명령)
+async fn exclude_central(cluster: &Cluster, node: Uuid) -> Option<String> {
+    loop {
+        let sdn = find_sdn(cluster).ok()??;
+        let auto = sdn.spec.auto.as_ref()?;
+        if auto.no_central.contains(&node) {
+            return None;
+        }
+        let mut spec = sdn.spec.clone();
+        if let Some(a) = spec.auto.as_mut() {
+            a.no_central.insert(node);
+        }
+        match cluster
+            .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &spec)
+            .await
+        {
+            Ok(_) => break,
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot exclude a removed OVN central from automatic management");
+                return None;
+            }
+        }
+    }
+    let name = cluster
+        .get::<NodeSpec>(node)
+        .ok()
+        .flatten()
+        .map_or_else(|| node.to_string(), |n| n.name);
+    Some(format!(
+        "automatic SDN management will not make node {name:?} a central again; undo with \
+         `orbivisorctl sdn auto set --allow-central {name}`"
+    ))
+}
+
+/// 지운 노드 `node`를 자동 관리의 목록(`no_chassis`·`no_central`)과 기록(`auto.nodes`)에서 뺀다(계획 92 §5.4). 실패는
+/// 로그만 남긴다(없는 노드의 기록은 다음 판단이 지운다).
+pub(crate) async fn forget_auto_node(cluster: &Cluster, node: Uuid) {
+    loop {
+        let Ok(Some(sdn)) = find_sdn(cluster) else {
+            return;
+        };
+        let Some(auto) = sdn.spec.auto.as_ref() else {
+            break;
+        };
+        if !auto.no_chassis.contains(&node) && !auto.no_central.contains(&node) {
+            break;
+        }
+        let mut spec = sdn.spec.clone();
+        if let Some(a) = spec.auto.as_mut() {
+            a.no_chassis.remove(&node);
+            a.no_central.remove(&node);
+        }
+        match cluster
+            .update_spec(sdn.id, Some(sdn.revision), sdn.labels.clone(), &spec)
+            .await
+        {
+            Ok(_) => break,
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot forget a removed node in SDN automatic management");
+                return;
+            }
+        }
+    }
+    forget_auto_records(cluster, &[node]).await;
 }
 
 /// 중앙 목록에 없지만 이 SDN의 NB·SB DB를 가진 노드(실패한 `sdn-central-add`가 합류만 하고 남긴 멤버 — 리뷰 1 I-7).
 /// 노드의 `SdnAgent`가 알린다(`NodeSdn.central`, 준비된 SDN에서만).
-fn half_member(node: &Node) -> bool {
+pub(crate) fn half_member(node: &Node) -> bool {
     node.status
         .sdn
         .as_ref()
@@ -1086,14 +1115,20 @@ pub(crate) fn check_node_removal(
         return Ok(None);
     };
     if let Some(c) = sdn.status.centrals.iter().find(|c| c.node == node.id) {
-        return Err(ApiError::conflict(
-            "sdn_central_on_node",
-            format!(
-                "node {:?} is an OVN central ({}); remove it with `orbivisorctl sdn central remove {}` first \
-                 (another central kicks an offline node out of the OVN cluster)",
-                node.name, c.address, node.name
-            ),
-        ));
+        let mut message = format!(
+            "node {:?} is an OVN central ({}); remove it with `orbivisorctl sdn central remove {}` first \
+             (another central kicks an offline node out of the OVN cluster)",
+            node.name, c.address, node.name
+        );
+        // 자동 관리(계획 92)는 오래 꺼진 중앙을 바꾼 뒤 스스로 내쫓는다.
+        if let Some(auto) = &sdn.spec.auto {
+            message.push_str(&format!(
+                "; automatic SDN management replaces a central that has been offline for {} minutes and then \
+                 removes it",
+                auto.replace_after_secs / 60
+            ));
+        }
+        return Err(ApiError::conflict("sdn_central_on_node", message));
     }
     if sdn.status.phase != SdnPhase::Ready || !half_member(node) {
         return Ok(None);
@@ -1911,6 +1946,7 @@ mod tests {
 
     #[test]
     fn even_central_counts_warn() {
+        use crate::sdn_ops::even_warning;
         assert!(even_warning(1).is_none());
         assert!(even_warning(3).is_none());
         assert!(even_warning(2).unwrap().contains("2 central nodes"));

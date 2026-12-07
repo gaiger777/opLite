@@ -149,8 +149,12 @@ fn resign_node_cert(
 pub enum Bootstrap {
     /// 이미 멤버다(다시 시작).
     Restart,
-    /// 이 노드 하나로 새 클러스터를 만든다.
-    Init { name: String, ca: ClusterCa },
+    /// 이 노드 하나로 새 클러스터를 만든다. `sdn`은 제어 소켓 요청의 SDN 칸(계획 92 §4.2 — 없으면 끔)이다.
+    Init {
+        name: String,
+        ca: ClusterCa,
+        sdn: Option<bool>,
+    },
     /// 합류가 받아들여졌다(이 노드는 이미 learner다). 인증서를 저장한 뒤 `via`(받아 준 노드의
     /// 노드 간 주소)로 투표 멤버 승격을 요청한다.
     Join { via: String },
@@ -161,6 +165,8 @@ pub struct Created {
     pub admin_password: String,
     pub join_url: String,
     pub ca_fingerprint: String,
+    /// SDN을 어떻게 했나(요청에 SDN 칸이 없었으면 None)
+    pub sdn: Option<bootstrap::InitSdn>,
 }
 
 /// 위트니스가 `oplctl cluster init`을 받았을 때의 답
@@ -221,6 +227,8 @@ struct Services {
     /// 리더가 ACME 인증서를 주문한다(계획 73).
     acme: orbivisor_api::acme::AcmeRenewer,
     drift: orbivisor_api::DriftChecker,
+    /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
+    sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
     http01: Option<orbivisor_api::acme::http01::Http01Server>,
     /// 리더가 SDN 네트워크를 OVN NB에 맞추고 지운 노드의 SB chassis를 지운다(계획 65).
@@ -311,6 +319,7 @@ impl Services {
         self.dr_scheduler.shutdown().await;
         self.acme.shutdown().await;
         self.drift.shutdown().await;
+        self.sdn_auto.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
         }
@@ -839,11 +848,12 @@ impl Member {
             let mut password = None;
             match bootstrap {
                 Bootstrap::Restart => {}
-                Bootstrap::Init { name, ca } => {
+                Bootstrap::Init { name, ca, sdn } => {
                     let me = OrbNode::new(config.cluster_links());
                     cluster.initialize(BTreeMap::from([(id, me)])).await?;
-                    password =
-                        Some(bootstrap::create_cluster(&cluster, config, &host, &name, &ca).await?);
+                    password = Some(
+                        bootstrap::create_cluster(&cluster, config, &host, &name, &ca, sdn).await?,
+                    );
                 }
                 Bootstrap::Join { via } => {
                     tls.save(&pki_dir(config))?;
@@ -882,7 +892,7 @@ impl Member {
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {
-                Some(admin_password) => {
+                Some((admin_password, sdn)) => {
                     let token = issue_join_token(&state, DEFAULT_JOIN_TTL)
                         .await
                         .map_err(|e| anyhow::anyhow!(e.message))?;
@@ -890,6 +900,7 @@ impl Member {
                         admin_password,
                         join_url: token.url,
                         ca_fingerprint: fingerprint(&tls.ca_pem)?,
+                        sdn,
                     })
                 }
                 None => None,
@@ -1243,6 +1254,10 @@ impl Member {
         let drift = on(&rt.work, || {
             orbivisor_api::DriftChecker::spawn(state.clone(), Default::default())
         });
+        // SDN 자동 관리: 리더가 첫 중앙·chassis·중앙 늘리기·바꾸기 Task를 만든다(계획 92).
+        let sdn_auto = on(&rt.work, || {
+            orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
+        });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {
                 orbivisor_api::acme::http01::Http01Server::spawn(
@@ -1359,6 +1374,7 @@ impl Member {
                 dr_scheduler,
                 acme,
                 drift,
+                sdn_auto,
                 http01,
                 ovn_sync,
                 telemetry,
@@ -2145,6 +2161,7 @@ mod tests {
             let bootstrap = Bootstrap::Init {
                 name: "c".into(),
                 ca,
+                sdn: None,
             };
             let (member, created) =
                 Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
@@ -2190,6 +2207,7 @@ mod tests {
             let bootstrap = Bootstrap::Init {
                 name: "c".into(),
                 ca,
+                sdn: None,
             };
             let (mut member, _) = Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))
                 .await
@@ -2233,6 +2251,7 @@ mod tests {
                     let bootstrap = Bootstrap::Init {
                         name: "c".into(),
                         ca,
+                        sdn: None,
                     };
                     let (member, _) =
                         Box::pin(Member::start(&config, node, tls, bootstrap, &rt, None))

@@ -39,7 +39,7 @@ address = "$ADDR"
 TOML
 nohup orbivisord --config /etc/orbivisor/orbivisord.toml > "$WORK/orbivisord.log" 2>&1 &
 for _ in $(seq 60); do [ -S /run/orbivisor/orbivisord.sock ] && break; sleep 1; done
-orbivisorctl cluster init --name ci > "$WORK/init.txt"
+orbivisorctl cluster init --name ci --no-sdn > "$WORK/init.txt"
 sed -n 's/^admin password (shown only once): //p' "$WORK/init.txt" > "$WORK/admin.password"
 FP=$(sed -n 's/^CA fingerprint: //p' "$WORK/init.txt")
 export ORBIVISOR_CONFIG="$WORK/orbivisorctl.json"
