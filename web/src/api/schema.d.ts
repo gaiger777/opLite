@@ -4857,7 +4857,8 @@ export interface paths {
         put?: never;
         /**
          * 노드들(`nodes`, 또는 `all`이면 아직 준비된 chassis가 아닌 모든 온라인 Linux 노드)에 OVN chassis 꾸러미를 깔고 구성하는
-         *     `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에 저절로 깔지 않는다. `all`이 건너뛴
+         *     `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에는 자동 관리(계획 92)가 켜졌을 때만 저절로 깐다(손으로
+         *     깔면 그 노드의 자동 시도 기록을 지운다). `all`이 건너뛴
          *     오프라인 노드는 응답 헤더 `orbivisor-warning`으로 알린다. `nodes`와 `all`을 함께·둘 다 안 주면 400, SDN이 준비되지
          *     않았으면 409 `sdn_not_ready`, 노드 오류는 `POST /sdn`과 같다(유지보수 노드도 된다).
          */

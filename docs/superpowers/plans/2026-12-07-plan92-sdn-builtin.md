@@ -121,3 +121,38 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   orbivisor-driver lib 574(새 2), orbivisor-cluster 244, orbivisor-api lib 854(3 무시), 통합 alerts 46·sdn 17·sdn_tasks 18·sdn_services 7·
   sdn_routing 9·openapi 1·permissions 21·tasks 8·declarative_kinds_b 3, orbivisord `--bin` 428(1 무시, data_format 포함), orbivisorctl 426. 웹
   `tsc --noEmit` 통과, vitest(tasks/failures·rules·alerts·sdn) 17 파일 148 통과.
+
+### 92-2 (2026-12-07) — sdn_ops 나눔·리더의 SdnAutoKeeper
+- **한 것**: `orbivisor-api/src/sdn_ops.rs`(새) — `init`·`add_central`·`remove_central`·`install_chassis` 몸(`Principal` 없음, 검사·409 글 그대로)과
+  그것만 쓰는 도우미(`moved_init`·`abandon_tasks`·`even_warning`·`removal_target`)를 옮김. `sdn.rs` 처리기는 권한·요청 검사·감사·응답 헤더만
+  (응답·409 글 바뀜 0 — 기존 `sdn`·`sdn_tasks`·`sdn_routing`·`sdn_services` 시험 그대로 통과), 손 요청은 Task를 만든 뒤 그 노드의 자동 기록을 지움,
+  `DELETE /sdn/centrals/{node}`는 `auto`면 `no_central`에 더하고 경고 줄(짝수 경고와 `; `로 이음), 노드 지우기(`cluster.rs`)가 `forget_auto_node`로
+  `no_chassis`·`no_central`·`auto.nodes`를 치움, `check_node_removal` 409 글에 자동 관리 안내(`auto`일 때만). `sdn_auto.rs`(새) `SdnAutoKeeper`
+  (리더만, 2초 revision 모음 + 30초 틱, 새 리더는 read barrier 뒤) + 시험용 `SdnAutoTicker::tick_once(now)`: 끝난 Task 기록 → `auto::plan` →
+  `sdn_ops`로 실행 → `waiting`·`last_action`을 바뀔 때만 쓰기 → 자동으로 처음 준비되면 SDN 경보 여덟 한 번(`sdn_rules_installed`, 같은 이름은 둠).
+  `orbivisord/src/member.rs`에서 `DriftChecker`처럼 띄움. `tasks.rs`가 원인 코드를 `cleanup` → `tasks::sdn::finished`로 넘기고 `finished`가
+  `record_outcome`(성공 지움·실패 시도·물러서기·영구 멈춤과 노드 모양). `check`·`install` 단계가 `OvnError::failure_code()`를 `coded`로(판 다름·꾸러미
+  없음·지원 안 함·남의 OVN), 설치 뒤 판 검사(`check_release`)도 `sdn_release_mismatch`. 드라이버 `OvnHost::firewall_warnings`(firewalld 감지 →
+  `check` 경고 줄, 중앙이면 6641~6645/tcp도).
+- **첫 일**: ① 백업 일정(`backup_jobs.rs`)은 Task를 만들 뿐 감사 기록을 남기지 않는다 — 사람 없이 일하는 반복 작업의 감사 길은 자리 옮기기
+  (`balancer.rs` `system_entry("placement.move", …)`)뿐이라 그 길(`system_entry("sdn.auto", AuditTarget{kind: "sdn", key: "sdn"}, "sdn auto: …")`)을 씀.
+  Task에는 요청자 레이블이 없다(백업 일정과 같음). ② `ensure_ovn_tls`의 30초(2초×15)는 막 합류한 노드에 클러스터 정보가 아직 없을 때만 기다린다.
+  OVN CA가 아직 없으면 기다리지 않고 클러스터 CA로 내고(`ovn_tls_plan`) CA가 생기면 옮긴다 — CA는 리더 청소 틱(10초)이 만든다. 관리자 첫
+  `sdn-init`에 그대로 맞음(고칠 것 없음; 92-3의 `cluster init`은 CA를 같은 묶음에 만든다).
+- **설계와 다른 점**: ① `sdn_ops`는 감사 설명을 돌려주는 대신 받는 곳(`note`)에 넘김 — 처리기는 지금처럼 검사 전에 설명을 적어 두므로(뒤에서
+  409가 나도 감사 항목에 남음) 돌려받으면 실패한 요청의 감사 설명이 사라진다. ② `no_central` 더하기는 "같은 쓰기"가 아니라 Task를 만든 뒤 따로
+  쓰는 리비전 확인 spec 쓰기 — `pending`은 status, `auto`는 spec이라 한 쓰기로 묶을 수 없다(실패해도 중앙 빼기는 됨, 로그만). ③ Task 끝 기록은
+  `finished` 말고 관리자 틱도 한다(같은 `record_outcome`이라 한 번만 적힘) — 노드가 꺼져 청소 작업이 실패로 끝낸 Task·없어진 Task는 `finished`를
+  거치지 않는다. ④ 관리자가 Task를 만들지 못하면(그새 409·400) 시도 수를 세지 않고 까닭과 2분 뒤 시각만 적음. ⑤ firewalld는 `--query-port`만 본다
+  (서비스로 연 포트는 못 봄 — 그때는 경고가 하나 더 날 뿐), zone `trusted`·target ACCEPT는 열린 것으로 봄. ⑥ 띄우는 곳 `orbivisord/src/member.rs`는
+  계획의 파일 목록 밖(다른 리더 작업과 같은 자리), `state.rs`·`janitor.rs`는 바꿀 것이 없었다. ⑦ `sdn_tasks.rs` 시험 틀에 `Host::with_options`·
+  `Sdn::start_on`(RHEL 호스트용)을 더함 — 기존 시험의 뜻은 그대로.
+- **시험**: fmt·clippy(`--workspace --all-targets -D warnings`) 통과. 새 `tests/sdn_auto.rs` 8(첫 중앙 → 경보 여덟 한 번·지운 규칙 다시 안 깖 → chassis
+  셋 → 중앙 둘 하나씩·셋에서 멈춤·쓰기 0, 노드 둘이면 중앙 하나, 물러서기·멈춤·모양 바뀌면 다시·새 관리자가 `next_at` 이음·경보 붙잡음·손 chassis가
+  기록 지움, 손 중앙 빼기 → `no_central`·경고·409 안내, 꺼진 중앙 30분 전 없음·후보 없음 글·더한 뒤 내쫓기·정족수 없음 쉼, 온라인 stray, 노드 지우기
+  정리, `auto` 없음·SDN 없음 쓰기 0·섞인 판 쉼), `sdn_tasks.rs` 19(새 `auto_records_get_the_failure_codes` — 가짜 실행기로 apt 실패
+  `package_install_failed`·남의 `ovn-remote` `sdn_foreign_ovn`·RHEL NFV 실패 `sdn_no_ovn_packages`를 Task 끝까지·성공이면 기록 지움). orbivisor-api lib
+  855(3 무시), 통합 alerts 46·sdn 17·sdn_routing 9·sdn_services 7·openapi 1·permissions 21·tasks 8·declarative_kinds_b 3·ceph 9·cluster 20·
+  node_hardware 8·network_migrate 16·node_fence 6·vms 40, orbivisor-driver lib 575(새 firewalld 고정물 — 막음·열림·trusted·꺼짐·명령 없음·기본 zone),
+  orbivisor-types 1044, orbivisord `--bin` 428(1 무시), orbivisorctl 426. `schema.d.ts`(처리기 설명 한 줄)·웹 `tsc` 통과.
+- **확인하지 못한 것**: 실제 firewalld·실제 OVN 위의 자동 판(92-5 `*-it`), 실제 다중 노드의 리더 바뀜.

@@ -414,6 +414,100 @@ impl OvnHost {
         Ok(self.br_int_warning().await.into_iter().collect())
     }
 
+    /// firewalld가 돌고 underlay 주소 `underlay`의 인터페이스 zone이 OVN 포트(Geneve 6081/udp, 중앙이면 NB·SB·Raft·northd
+    /// 6641~6645/tcp)를 막으면 그 경고 한 줄(계획 92). 아무것도 바꾸지 않는다. firewalld가 없거나 꺼졌거나 무엇이든 읽지
+    /// 못하면 조용히 빈 목록이다(Task를 막지 않는다). zone의 target이 ACCEPT(`trusted` 따위)면 막지 않는 것으로 본다.
+    pub async fn firewall_warnings(&self, underlay: IpAddr, central: bool) -> Vec<String> {
+        self.blocked_ports(underlay, central)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn blocked_ports(&self, underlay: IpAddr, central: bool) -> Option<Vec<String>> {
+        let out = |o: CmdOutput| {
+            o.success()
+                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let state = out(self
+            .exec(&Cmd::new("firewall-cmd", &["--state"]))
+            .await
+            .ok()?)?;
+        if state != "running" {
+            return None;
+        }
+        let addrs = out(self
+            .exec(&Cmd::new("ip", &["-o", "addr", "show"]))
+            .await
+            .ok()?)?;
+        let iface = interface_of(&addrs, underlay);
+        let mut zone = None;
+        if let Some(iface) = &iface {
+            let arg = format!("--get-zone-of-interface={iface}");
+            zone = self
+                .exec(&Cmd::new("firewall-cmd", &[arg.as_str()]))
+                .await
+                .ok()
+                .and_then(out)
+                .filter(|z| !z.is_empty());
+        }
+        let zone = match zone {
+            Some(z) => z,
+            None => out(self
+                .exec(&Cmd::new("firewall-cmd", &["--get-default-zone"]))
+                .await
+                .ok()?)?,
+        };
+        if zone.is_empty() {
+            return None;
+        }
+        let zone_arg = format!("--zone={zone}");
+        let target = self
+            .exec(&Cmd::new(
+                "firewall-cmd",
+                &["--permanent", zone_arg.as_str(), "--get-target"],
+            ))
+            .await
+            .ok()
+            .and_then(out);
+        if zone == "trusted" || target.as_deref() == Some("ACCEPT") {
+            return Some(Vec::new());
+        }
+        let mut ports = vec!["6081/udp".to_string()];
+        if central {
+            ports.extend((6641..=6645).map(|p| format!("{p}/tcp")));
+        }
+        let mut blocked = Vec::new();
+        for port in ports {
+            let query = format!("--query-port={port}");
+            let o = self
+                .exec(&Cmd::new(
+                    "firewall-cmd",
+                    &[zone_arg.as_str(), query.as_str()],
+                ))
+                .await
+                .ok()?;
+            // 0 = 열림, 1 = 닫힘(`no`), 그 밖은 못 읽음
+            match o.status {
+                0 => {}
+                1 => blocked.push(port),
+                _ => return None,
+            }
+        }
+        if blocked.is_empty() {
+            return Some(Vec::new());
+        }
+        let on = iface
+            .map(|i| format!(" (interface {i})"))
+            .unwrap_or_default();
+        let adds: Vec<String> = blocked.iter().map(|p| format!("--add-port={p}")).collect();
+        Some(vec![format!(
+            "firewalld zone {zone:?}{on} does not allow OVN port(s) {}; open them with \
+             `firewall-cmd --permanent --zone={zone} {}` and `firewall-cmd --reload`",
+            blocked.join(", "),
+            adds.join(" ")
+        )])
+    }
+
     /// 배포판 NB DB에 논리 스위치가 있으면(또는 클러스터 DB면) 실패한다. 파일이 없으면 통과다.
     pub async fn check_distro_db(&self, node: &str) -> Result<(), OvnError> {
         let path = &self.paths.distro_nb_db;
@@ -2207,6 +2301,26 @@ fn write_file_owned(
         io_at(path, e)
     })?;
     Ok(true)
+}
+
+/// `ip -o addr show`에서 주소 `ip`를 가진 인터페이스
+fn interface_of(lines: &str, ip: IpAddr) -> Option<String> {
+    lines.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (iface, family, cidr) = (fields.get(1)?, fields.get(2)?, fields.get(3)?);
+        if !family.starts_with("inet") {
+            return None;
+        }
+        let addr: IpAddr = cidr.split('/').next()?.parse().ok()?;
+        (addr == ip).then(|| {
+            iface
+                .trim_end_matches(':')
+                .split('@')
+                .next()
+                .unwrap_or(iface)
+                .to_string()
+        })
+    })
 }
 
 #[cfg(test)]

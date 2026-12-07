@@ -2107,3 +2107,99 @@ async fn rhel_without_any_ovn_is_no_packages() {
         .unwrap_err();
     assert!(matches!(&err, OvnError::NoPackages(_)), "{err:?}");
 }
+
+/// 계획 92: firewalld가 underlay 인터페이스의 zone에서 OVN 포트를 막으면 경고 한 줄, 아니면(열림·꺼짐·명령 없음·trusted) 없음
+#[tokio::test]
+async fn firewalld_blocking_ovn_ports_is_a_warning() {
+    let underlay: IpAddr = "192.168.0.181".parse().unwrap();
+    let addrs = "1: lo    inet 127.0.0.1/8 scope host lo\n\
+                 2: enp1s0    inet 192.168.0.181/24 brd 192.168.0.255 scope global enp1s0\n";
+    let running = |env: &Env| {
+        env.fake()
+            .reply("firewall-cmd --state", CmdOutput::ok("running\n"));
+        env.fake().reply("ip -o addr show", CmdOutput::ok(addrs));
+        env.fake().reply(
+            "firewall-cmd --get-zone-of-interface=enp1s0",
+            CmdOutput::ok("public\n"),
+        );
+        env.fake().reply(
+            "firewall-cmd --permanent --zone=public --get-target",
+            CmdOutput::ok("default\n"),
+        );
+    };
+    // 막음: chassis는 6081/udp만, 중앙은 6641~6645/tcp도
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    let w = env.host.firewall_warnings(underlay, false).await;
+    assert_eq!(
+        w,
+        [
+            "firewalld zone \"public\" (interface enp1s0) does not allow OVN port(s) 6081/udp; open them with \
+          `firewall-cmd --permanent --zone=public --add-port=6081/udp` and `firewall-cmd --reload`"
+        ]
+    );
+    let w = env.host.firewall_warnings(underlay, true).await;
+    assert!(
+        w[0].contains("6081/udp, 6641/tcp, 6642/tcp, 6643/tcp, 6644/tcp, 6645/tcp"),
+        "{w:?}"
+    );
+    // 열림
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::ok("yes\n"),
+    );
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    // trusted(target ACCEPT)
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "firewall-cmd --permanent --zone=public --get-target",
+        CmdOutput::ok("ACCEPT\n"),
+    );
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    assert!(env.host.firewall_warnings(underlay, false).await.is_empty());
+    // 꺼짐
+    let env = Env::new();
+    env.fake()
+        .reply("firewall-cmd --state", CmdOutput::fail(252, "not running"));
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    assert!(
+        !env.fake()
+            .calls()
+            .iter()
+            .any(|c| c.contains("--query-port"))
+    );
+    // 명령 없음(가짜 실행기의 기본 답 — 빈 출력)과 셸의 127
+    let env = Env::new();
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    env.fake()
+        .reply("firewall-cmd", CmdOutput::fail(127, "command not found"));
+    assert!(env.host.firewall_warnings(underlay, true).await.is_empty());
+    // 인터페이스를 모르면 기본 zone
+    let env = Env::new();
+    running(&env);
+    env.fake().reply(
+        "ip -o addr show",
+        CmdOutput::ok("1: lo    inet 127.0.0.1/8\n"),
+    );
+    env.fake()
+        .reply("firewall-cmd --get-default-zone", CmdOutput::ok("public\n"));
+    env.fake().reply(
+        "firewall-cmd --zone=public --query-port=",
+        CmdOutput::fail(1, "no"),
+    );
+    let w = env.host.firewall_warnings(underlay, false).await;
+    assert!(
+        w[0].starts_with("firewalld zone \"public\" does not allow"),
+        "{w:?}"
+    );
+}
