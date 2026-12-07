@@ -459,6 +459,10 @@
     "overcommit_exceeded": {
       "cause": "The VMs set to run on this node take more vCPUs or memory than it may allocate (physical × overcommit ratio) — after the ratio was lowered or an HA failover started VMs beyond the limit. Running VMs stay; only new starts on this node are blocked.",
       "fix": "See the allocation and ratios on the node page. Move or stop VMs, or raise the overcommit ratio (or the node ratio) in Settings › General — the save bar previews what changes before you save."
+    },
+    "node_wake_failed": {
+      "cause": "A node that DPM put in standby did not come back: every wake method failed within 15 minutes, or its BMC reports the power on but the node has not joined the cluster for more than 15 minutes.",
+      "fix": "Check the node's console or BMC and its network. Fix the wake method in the node's power settings and run orbivisorctl node power-test NODE; once the node joins again the alert clears. DPM does not pick this node for 24 hours."
     }
   }
 }

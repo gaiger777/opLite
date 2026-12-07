@@ -53,7 +53,7 @@ use crate::migration::{
     IncomingError, IncomingMigration, MigrateIncomingRequest, MigrateIncomingResponse,
 };
 use crate::pki::NodeTls;
-use crate::placement::PlacementRequest;
+use crate::placement::{PlacementRequest, ShortfallRequest};
 use crate::proto::peer_client::PeerClient;
 use crate::replica::{
     ReplicaAbortRequest, ReplicaError, ReplicaFinishRequest, ReplicaPrepareRequest,
@@ -1076,6 +1076,34 @@ impl Peers {
             .await;
         match reply {
             Ok(reply) => Ok(Some(reply.into_inner())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+}
+
+impl Peers {
+    /// 리더 `leader`(첫 링크 `addr`)에 배치가 자리 없음으로 거절했다고 알린다(계획 93-6 — 전원 관리자가 대기 노드를 깨움).
+    /// 그 노드가 이 RPC를 모르면 None이다. 리더가 아니면 `failed_precondition`이다.
+    pub async fn record_shortfall(
+        &self,
+        leader: NodeId,
+        addr: &str,
+        reason: String,
+        timeout: Duration,
+    ) -> Result<Option<()>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(ShortfallRequest {
+                    reason: reason.clone(),
+                });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(leader));
+                async move { within(timeout, client.record_placement_shortfall(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(_) => Ok(Some(())),
             Err(s) if s.code() == Code::Unimplemented => Ok(None),
             Err(s) => Err(s),
         }

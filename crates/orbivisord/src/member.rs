@@ -229,6 +229,8 @@ struct Services {
     drift: orbivisor_api::DriftChecker,
     /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
     sdn_auto: orbivisor_api::SdnAutoKeeper,
+    /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
+    power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
     http01: Option<orbivisor_api::acme::http01::Http01Server>,
     /// 리더가 SDN 네트워크를 OVN NB에 맞추고 지운 노드의 SB chassis를 지운다(계획 65).
@@ -320,6 +322,7 @@ impl Services {
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
+        self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
         }
@@ -1268,6 +1271,10 @@ impl Member {
         let sdn_auto = on(&rt.work, || {
             orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
         });
+        // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
+        let power = on(&rt.work, || {
+            orbivisor_api::PowerManager::spawn(state.clone(), Default::default())
+        });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {
                 orbivisor_api::acme::http01::Http01Server::spawn(
@@ -1385,6 +1392,7 @@ impl Member {
                 acme,
                 drift,
                 sdn_auto,
+                power,
                 http01,
                 ovn_sync,
                 telemetry,

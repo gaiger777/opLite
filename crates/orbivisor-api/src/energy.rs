@@ -74,9 +74,18 @@ fn carbon_settings(state: &AppState) -> Result<Option<CarbonSettings>, ApiError>
         .and_then(|e| e.carbon))
 }
 
-/// 노드의 대기 구간(유닉스 ms). 93-6 `PowerManager`가 `NodePower.status.cycles`로 잇는다 — 그 전에는 비어 있다.
-fn standby_spans(_power: Option<&NodePower>) -> Vec<(i64, i64)> {
-    Vec::new()
+/// 노드의 대기 구간(유닉스 ms) — `NodePower.status.cycles`(유닉스 초, 아직 대기면 지금까지). 기간으로 자르기는 `integrate`가 한다.
+fn standby_spans(power: Option<&NodePower>) -> Vec<(i64, i64)> {
+    let Some(power) = power else {
+        return Vec::new();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    orbivisor_types::dpm::standby_spans(&power.status, 0, u64::MAX, now)
+        .into_iter()
+        .map(|(a, b)| (a as i64 * 1000, b as i64 * 1000))
+        .collect()
 }
 
 /// 대기 중 전력(설정 `standby_w`, 없으면 0 — 재지 못함)

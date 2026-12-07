@@ -1638,3 +1638,91 @@ fn the_power_test_mark_lasts_until_the_node_is_back() {
             .is_none()
     );
 }
+
+// ---- 93-6: 아낀 Wh·대기 구간·게시판 ----
+
+fn cycle(off_at: u64, on_at: Option<u64>) -> PowerCycle {
+    PowerCycle {
+        off_at,
+        on_at,
+        method: None,
+        saved_wh: None,
+    }
+}
+
+/// 아낀 Wh = 대기 시간 × (유휴 W − 대기 W): 대기 W가 없으면 0, 유휴 W를 모르면 없음, 대기 W가 더 크면 0. 열린 기록은 `now`까지.
+#[test]
+fn saved_wh_counts_idle_minus_standby_watts() {
+    let two_hours = cycle(NOW, Some(NOW + 7200));
+    assert_eq!(saved_wh(&two_hours, Some(150.0), Some(10.0), 0), Some(280));
+    assert_eq!(saved_wh(&two_hours, Some(150.0), None, 0), Some(300));
+    assert_eq!(saved_wh(&two_hours, None, Some(10.0), 0), None);
+    assert_eq!(saved_wh(&two_hours, Some(5.0), Some(10.0), 0), Some(0));
+    assert_eq!(
+        saved_wh(&cycle(NOW, None), Some(100.0), None, NOW + 1800),
+        Some(50)
+    );
+    // 닫힌 기록만 채운다(이미 있는 값은 그대로).
+    let mut status = NodePowerStatus {
+        cycles: vec![
+            PowerCycle {
+                saved_wh: Some(7),
+                ..cycle(NOW - 9000, Some(NOW - 8000))
+            },
+            two_hours.clone(),
+            cycle(NOW + 9000, None),
+        ],
+        ..NodePowerStatus::default()
+    };
+    assert!(fill_saved(&mut status, Some(150.0), Some(10.0)));
+    let saved: Vec<Option<u64>> = status.cycles.iter().map(|c| c.saved_wh).collect();
+    assert_eq!(saved, [Some(7), Some(280), None]);
+    assert!(!fill_saved(&mut status, Some(150.0), Some(10.0)));
+    assert!(!fill_saved(&mut status, None, None));
+}
+
+/// 대기 구간은 `[from, until)`로 잘리고 열린 기록은 `now`까지다.
+#[test]
+fn standby_spans_are_clipped_to_the_range() {
+    let status = NodePowerStatus {
+        cycles: vec![
+            cycle(100, Some(200)),
+            cycle(300, Some(400)),
+            cycle(500, None),
+        ],
+        ..NodePowerStatus::default()
+    };
+    assert_eq!(
+        standby_spans(&status, 0, 1000, 600),
+        [(100, 200), (300, 400), (500, 600)]
+    );
+    assert_eq!(
+        standby_spans(&status, 150, 350, 600),
+        [(150, 200), (300, 350)]
+    );
+    assert_eq!(
+        standby_spans(&status, 200, 300, 600),
+        Vec::<(u64, u64)>::new()
+    );
+}
+
+/// 게시판의 최근 행동은 [`MAX_DPM_ACTIONS`]개까지(오래된 것부터, 넘치면 오래된 것을 버림)
+#[test]
+fn the_board_keeps_the_latest_actions() {
+    let mut board = DpmBoard::default();
+    for i in 0..(MAX_DPM_ACTIONS as u64 + 5) {
+        board.push_action(DpmAction {
+            at: i,
+            node: id(1),
+            name: "n1".into(),
+            action: DpmActionKind::Standby,
+            detail: String::new(),
+        });
+    }
+    assert_eq!(board.actions.len(), MAX_DPM_ACTIONS);
+    assert_eq!(board.actions[0].at, 5);
+    assert_eq!(board.actions.last().unwrap().at, MAX_DPM_ACTIONS as u64 + 4);
+    let v = serde_json::to_value(&board).unwrap();
+    assert_eq!(v["actions"][0]["action"], "standby");
+    assert!(v.get("recommendations").is_none());
+}

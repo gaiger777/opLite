@@ -757,6 +757,7 @@ mod tests {
             nodes: vec![view(1, Some(3)), view(2, None)],
             recommendations: vec![],
             ha_readiness: None,
+            dpm: None,
             hidden_recommendations: 0,
         };
         let loads = Loads::from_status(&status);

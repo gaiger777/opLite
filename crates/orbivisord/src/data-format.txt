@@ -232,3 +232,9 @@
 1 d9e6672fa388ec2428b5e75d625f6f52a12c59039f67afb91b2e92bcfd2385a4
 # 계획 93-2 + 93-3 합침: 위 두 판단(전력 기록·탄소 설정 + 계량 전력 칸)을 함께 담은 모양 → 같은 번호
 1 65d27dec76b1eaacb972cad90d8d2b9f4d1fec056df6642809f164115f231b9e
+# 계획 93-6: 경보 조건 node_wake_failed(기본 안전 규칙 default-node-wake-failed — 기능 dpm이 모든 노드에 있을 때만 깔고 받음), 노드 사이 답
+# PlacementStatus.dpm(DpmBoard — 없으면 빠짐, 옛 노드는 모르는 칸을 무시), 응답·요청 자료형 DpmStatus·DpmNodeView·DpmPreview·DpmPreviewRequest·
+# SettingsPatch.energy(EnergyPatch)를 더함. 저장하는 새 값은 경보 조건 하나뿐이고 기능 뒤라 섞인 판에서 쓰이지 않음 → 같은 번호
+1 16fcad1b8dc927ff7d2fc436eaa83710c9c1164f79f8a8ed588dcdb80f3bfa42
+# 계획 93-2·93-3 + 93-6 합침: 위 판단들을 함께 담은 모양(EnergyPatch에 carbon·dpm 둘) → 같은 번호
+1 6d530f172f180ad2461ff272296e34b6ecae357a7ea3a4fa67c588fda11deffd

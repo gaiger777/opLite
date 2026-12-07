@@ -536,6 +536,10 @@ pub enum AlertCondition {
     /// `lvm-shared-identity`, 리더가 노드 상태 `pools.*.shared_vg`로 평가, 대상 풀). 같은 VG를 보는 호스트의 host_id가
     /// 겹치면 sanlock이 LV 잠금을 지키지 못한다(준비 판정은 sanlock의 거절에 맡긴다).
     PoolLockHostConflict,
+    /// 대기 노드가 깨어나지 않음(계획 93 §8.2 — 기능 `dpm`, 리더가 `NodePower.status`와 전원 관리자의 BMC 읽기로 평가, 대상
+    /// 노드): 단계 `wake_failed`(15분 안에 어느 깨우기 방법으로도 돌아오지 않음 — 손으로 깨우거나 노드가 돌아오면 풀림), 또는
+    /// `standby`인데 BMC가 켜졌다고 15분 넘게 답하면서 노드가 등록하지 않음("powered on but did not join").
+    NodeWakeFailed,
 }
 
 /// `flow_denied`가 세는 판정
@@ -778,6 +782,7 @@ impl AlertCondition {
             Self::TokenExpiring { .. } => "token_expiring",
             Self::FlowDenied { .. } => "flow_denied",
             Self::PoolLockHostConflict => "pool_lock_host_conflict",
+            Self::NodeWakeFailed => "node_wake_failed",
         }
     }
 
@@ -947,6 +952,14 @@ impl AlertCondition {
         matches!(self, Self::PoolLockHostConflict)
     }
 
+    /// 계획 93 조건(기능 `dpm`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_dpm(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self).iter().any(|(_, t)| t.condition.is_dpm());
+        }
+        matches!(self, Self::NodeWakeFailed)
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -973,7 +986,8 @@ impl AlertCondition {
             | Self::NodePowerOff
             | Self::HaCheckObserved
             | Self::TokenExpiring { .. }
-            | Self::PoolLockHostConflict => Evaluator::Leader,
+            | Self::PoolLockHostConflict
+            | Self::NodeWakeFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1017,7 +1031,8 @@ impl AlertCondition {
             | Self::HwSensor { .. }
             | Self::HwEvent { .. }
             | Self::HaCapacityInsufficient { .. }
-            | Self::OvercommitExceeded { .. } => SubjectKind::Node,
+            | Self::OvercommitExceeded { .. }
+            | Self::NodeWakeFailed => SubjectKind::Node,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
@@ -2580,6 +2595,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-pool-lock-host-conflict",
             rule(AlertCondition::PoolLockHostConflict, Severity::Warning, 0),
         ),
+        // 계획 93 §8.2: 깨우지 못한 대기 노드(기능 `dpm` — 모든 노드가 알 때 깐다). 대기 노드가 없으면 늘 거짓이다.
+        (
+            "default-node-wake-failed",
+            rule(AlertCondition::NodeWakeFailed, Severity::Critical, 0),
+        ),
     ]
 }
 
@@ -2613,6 +2633,25 @@ mod tests {
         assert!(spec.validate().is_err());
     }
 
+    /// 계획 93-6: 깨우기 실패 조건은 리더가 노드마다 보고, 기능 `dpm`이며, 기본 규칙은 critical이다.
+    #[test]
+    fn node_wake_failed_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_wake_failed" })).unwrap();
+        assert_eq!(c, AlertCondition::NodeWakeFailed);
+        assert_eq!(c.kind(), "node_wake_failed");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_dpm() && !c.is_event() && !c.is_hardware());
+        assert!(!AlertCondition::NodeOffline.is_dpm());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-node-wake-failed")
+            .unwrap();
+        assert_eq!(spec.severity, Severity::Critical);
+        assert_eq!(spec.for_secs, 0);
+    }
+
     /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`, 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
     #[test]
     fn default_safety_rules_are_named_after_their_conditions() {
@@ -2627,7 +2666,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 22);
+        assert_eq!(rules.len(), 23);
         assert_eq!(
             rules
                 .iter()
@@ -2639,6 +2678,7 @@ mod tests {
             || s.condition.is_overcommit()
             || s.condition.is_sdn_auto()
             || s.condition.is_lvm_shared_identity()
+            || s.condition.is_dpm()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
