@@ -1,0 +1,97 @@
+<!-- 상태: 설계·계획 작성(2026-12-07, 가지 feat/plan92-sdn) — 구현 전. 주인 물음 14개는 권고안으로 진행(설계 §17) -->
+# Orbivisor 계획 92: SDN 내장화(A안) — `cluster init` 기본 켬·들어오는 노드 chassis 자동 설치·중앙 자동 배치 구현 계획
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.
+
+**Goal:** `orbivisorctl cluster init`이 기본으로 SDN(OVN)을 켜고(`--no-sdn`으로 끔, 소켓 요청에 칸이 없으면 끔 — 시험·devserver 그대로, 켤 수 없는 첫 노드는 끈 채 만들고 까닭),
+리더의 SDN 자동 관리자(`SdnSpec.auto`가 있을 때만)가 첫 중앙을 세우고, 들어오는(아직 chassis가 아닌) Linux 노드마다 `sdn-chassis-install`을 만들어 실패하면 물러서며
+(2분·10분·30분·1시간·6시간, 영구 오류는 멈춤) 경보 `sdn_auto_failed`를 내고, 중앙을 홀수로만 목표 수(기본 3)까지 늘리며 30분 넘게 꺼진 중앙은 새 중앙을 먼저 더한 뒤
+내쫓는다. 이미 있는 클러스터는 아무것도 바뀌지 않고 미리 보기와 함께 "SDN 켜기"·"자동 관리 켜기"를 권한다. 웹 `SdnSetup` 작성기는 "SDN 켜기"(자동 관리 기본, 직접 고르기 접힘)가 된다.
+**설계:** `docs/superpowers/specs/2026-12-07-sdn-builtin-design.md`(§4 기본값·끄기, §5 자동 관리자, §6 chassis 자동 설치, §7 중앙 배치, §8 업그레이드, §9 실패 모드, §10 API·CLI, §11 웹,
+§12 권한, §13 판, §14 시험·실험실, §17 주인 물음).
+**선행:** 계획 65(Task·`pending`·거절 검사), 66(`sdn-multinode`), 67(잠금 기본 켬·SDN 경보 묶음), 79(RPM·OVN CA·데이터 형식·기본 안전 규칙), 86(새 클러스터에만 기본값),
+CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 SDN을 전제하지 않으므로 바뀌지 않는다 — SDN이 기본으로 켜진 클러스터에서 SDN NIC가 늘면 OVN ACL 로그 길을 더 쓸 뿐.
+
+## 범위
+| 포함 | 제외 |
+|---|---|
+| `SdnSpec.auto{centrals, replace_after_secs, no_chassis, no_central}`·`SdnStatus.auto`(노드별 시도·`next_at`·`blocked`·대기 까닭·마지막 일), 기능 `sdn-builtin` | 준비된 SDN 끄기·OVN 지우기, 중앙 줄이기 |
+| 순수 `auto::plan`(chassis 대상·물러서기·홀수 늘리기·바꾸기·stray 치우기·미리 보기), 리더 `SdnAutoKeeper`, `sdn_ops`(API와 관리자가 함께 쓰는 몸) | 투표 멤버 따라 중앙 옮기기 |
+| 실패 나눔(`TaskFailure` 새 코드 넷 + `OvnError` 종류), 경보 `sdn_auto_failed`·기본 안전 규칙, SDN 경보 묶음 자동 한 번, firewalld 감지 경고 | firewalld 바꾸기, 저장소 더하기(NFV release 꾸러미 밖) |
+| `cluster init --no-sdn`·소켓 `sdn`·bootstrap이 Sdn + OVN CA, `PUT/DELETE /sdn/auto`(`dry_run` 미리 보기)·`DELETE /sdn`(준비 전), 손 빼기 → `no_central` | 합류 명령 `--no-sdn-chassis`, 기본 SDN 네트워크 |
+| CLI `sdn enable\|disable\|auto on\|off\|set`, `sdn status` AUTO 절, `cluster init\|join\|status` 한 줄 | B안 오프라인 꾸러미 번들(자리만) |
+| 웹(SDN 켜기 작성기·상태 화면 자동 구획·처음 설정 SDN 줄·제안 카드·노드 칩·중앙 넘기고 지우기), `sdn-it`·`sdn-multinode-it` 자동 판, 안내서, 실험실(12/14 뒤) | deb 꾸러미에 OVN 의존 |
+
+## 단계 (단계마다 리뷰 후 main에)
+| 단계 | 내용 | 파일 | 시험 | 완료 기준 | 의존 |
+|---|---|---|---|---|---|
+| 92-1 | **타입·판단(순수)**: `SdnSpec.auto: Option<SdnAuto>`(없으면 직렬화 안 함 — 옛 바이트 그대로, 검사: `centrals` 1·3·5, `replace_after_secs` 300~86400, 목록 노드 64개 이하 → 400 `invalid_sdn_auto`), `SdnStatus.auto: Option<SdnAutoState{created_with_cluster, nodes: BTreeMap<Uuid, AutoNodeState{role, task, attempts, last_error, last_code, next_at, blocked}>, last_action, waiting, sdn_rules_installed}>`, 보기 `SdnAutoView`(노드 이름 붙임)·`SdnView.auto`, `AutoPreview{init_node, centrals_to_add, chassis_to_install, skipped[{node, reason}]}`. 새 모듈 `orbivisor-types/src/sdn/auto.rs`: `plan(&AutoInputs) -> AutoPlan{actions: Vec<AutoAction>, waiting}`(`AutoAction` = `Init{node}`·`InstallChassis{node}`·`AddCentral{node}`·`RemoveCentral{node}`(꺼진 중앙 내쫓기·온라인 stray 치우기)·`Record{node, …}`), 입력 `AutoInputs{sdn, nodes, unfinished_sdn_tasks, voters, now, offline_since}`, 상수 `BACKOFF = [120, 600, 1800, 3600]`·`BACKOFF_TAIL = 21600`·`MAX_PARALLEL_CHASSIS = 4`, 순수 `backoff(attempts)`·`is_permanent(code)`·`central_candidates`(chassis ready·온라인·유지보수 아님·`no_central` 밖·판 같음, 투표 멤버 → 다른 영역 → 이름)·`target_centrals(target, candidates)`(가장 큰 홀수)·`preview(inputs)`(모두 성공한다고 보고 끝까지 돌림). `TaskFailure` 코드 `sdn_unsupported_host`·`sdn_foreign_ovn`·`sdn_release_mismatch`·`sdn_no_ovn_packages`(`task_failure.rs` — 일시는 기존 `package_install_failed`), 드라이버 `OvnError` 종류(`Unsupported`(있음)·`Foreign`·`ReleaseMismatch`·`NoPackages`)와 `OvnError::failure_code()`. 경보 조건 `SdnAutoFailed`(`sdn_auto_failed`, 대상 노드, `alert/sdn.rs` 평가 — `attempts >= 2 \|\| blocked`, `auto` 없으면 대상 없음), `default_safety_rules`에 `default-sdn-auto-failed`(warning, 0초)와 표지 `status.alerts.sdn_auto_defaults_installed`. 기능 `SDN_BUILTIN`(`FEATURES` 끝, `node.rs` 끝 시험 고침). `data-format.txt` 같은 번호 1 + 판단 주석. **첫 일**: 설계 §2 표를 Proxmox·NSX 문서로 다시 확인(고칠 것만) | `orbivisor-types/src/{sdn,node,task_failure,alert,lib}.rs`, `orbivisor-types/src/sdn/auto.rs`(새 — `sdn.rs`가 커서 하위 모듈로), `orbivisor-types/src/alert/sdn.rs`(+`tests.rs`), `orbivisor-driver/src/ovn/{host,mod}.rs`(오류 종류만), `orbivisord/src/data-format.txt` | 단위: `plan` 표(설계 §14 순수 — chassis 거르기 9가지·동시 4·물러서기 표·영구/일시·홀수 늘리기 노드 1~6 × 목표 1·3·5·후보 순서·줄이지 않음·바꾸기 30분 전/뒤·유지보수·정족수 없음·후보 없음 대기 글·더한 뒤 빼기 두 틱·stray·`no_central`·`pending` 있으면 중앙 일 없음), `preview`가 `plan`과 같은 결과, 직렬화(`auto` 없는 `SdnSpec` 바이트 그대로·새 칸 왕복·`deny_unknown_fields`), 검사 표, 경보 평가(`auto` 없음 → 없음·2번째 실패·`blocked`·오프라인 노드 `None`), `OvnError` → 코드 표 | 자동 관리의 모든 판단이 Raft 입력만으로 순수하게 시험됨 | — |
+| 92-2 | **자동 관리자(서버)**: `orbivisor-api/src/sdn.rs`에서 `init_sdn`·`add_central`·`remove_central`·`install_chassis` 몸을 `sdn_ops::{init, add_central, remove_central, install_chassis}`(`Principal` 없음, 감사 설명을 돌려줌)로 나누고 API 처리기는 권한·감사만 더함(응답·409 글 바뀜 0). 새 `orbivisor-api/src/sdn_auto.rs` `SdnAutoKeeper` — 리더에서만(경보 엔진·`VoterKeeper`처럼 띄움), `Sdn`·Node·Task watch 2초 모음 + 30초 틱, `tick_once`(시험용 공개)가 `auto::plan`을 부르고 액션을 `sdn_ops`로 실행·`SdnStatus.auto`를 바뀔 때만(`update_sdn`) 씀, 꺼진 중앙 "꺼진 지 얼마"는 메모리 표. `tasks/sdn.rs` `finished`가 `AutoNodeState.task`와 같으면 시도·코드·`next_at`·`blocked` 기록(성공이면 그 노드 기록 지움), `install`·`check` 단계가 `OvnError` 종류를 코드로(`super::failure::coded`). 손 요청(`POST /sdn`·`/sdn/chassis`·`/sdn/centrals`)은 그 노드 기록을 지움(지금 다시), `DELETE /sdn/centrals/{node}`는 `auto`면 같은 쓰기에서 `no_central`에 더하고 경고 줄, 노드 지우기가 `no_chassis`·`no_central`·`auto.nodes`에서 id를 뺌, `check_node_removal` 409 글에 자동 관리 안내. 자동으로 처음 `ready`가 되면 SDN 경보 묶음(`alert::sdn::default_rules(&[])`)을 한 번(`sdn_rules_installed`), `default-sdn-auto-failed` 설치는 경보 엔진의 기본 규칙 길(`alerts/engine.rs:1216` — 표지로 이미 깔린 클러스터에도 한 번). 드라이버: `check` 단계에 firewalld 감지(`firewall-cmd --state`가 running이면 `--get-zone-of-interface=<underlay 인터페이스>`·`--zone=… --query-port=6081/udp` 따위 — 못 읽으면 조용히 넘어감) → Task 경고 줄. **첫 일**: 백업 일정(`backup_jobs.rs`)이 만든 Task의 감사 기록 방식을 읽고 같은 길을 씀, `ensure_ovn_tls`가 OVN CA 없을 때 기다리는 한도(30초)가 관리자 첫 `sdn-init`에 맞는지 확인 | `orbivisor-api/src/{sdn,sdn_ops,sdn_auto,lib,state,cluster,janitor}.rs`, `orbivisor-api/src/tasks/sdn.rs`, `orbivisor-api/src/alerts/{engine,mod}.rs`, `orbivisor-driver/src/ovn/host.rs`(+`host/tests.rs`), `orbivisor-api/tests/sdn_auto.rs`(새), `orbivisor-api/tests/{sdn,sdn_tasks}.rs` | API(FakeStorage·Mock, `Env` — Task는 돌리지 않고 만든 Task를 손으로 끝냄): Sdn auto bootstrapping → `sdn-init` 하나 → 끝내면 ready·SDN 경보 여덟 한 번, 노드 셋 합류 → chassis 셋(동시 4 넘지 않음) → ready → 중앙 둘 차례로(`pending` 하나씩), 노드 둘이면 중앙 하나 그대로, 실패 코드별 `next_at`·`blocked`·경보 상태, `blocked` 노드의 판이 바뀌면 다시, 손 `POST /sdn/chassis`가 기록 지움·곧바로 Task, 손 중앙 빼기 → `no_central`·다시 넣지 않음, 꺼진 중앙(시험 시계) → 30분 전 아무것도 → 뒤 더하기 → 다음 틱 내쫓기, 후보 없음 대기 글, 정족수 없음 쉼, 온라인 stray 치우기, 노드 지우기가 목록 정리, 리더 바뀜(새 관리자가 `next_at` 이어 감), `auto` 없는 SDN·SDN 없는 클러스터에서 관리자가 Task를 만들지 않음(바이트 그대로), 섞인 판에서 쉼. 기존 `sdn`·`sdn_tasks`·`sdn_routing`·`sdn_services` 시험 바뀜 0. 가짜 실행기로 apt 실패 → `package_install_failed`·`dnf` NFV 실패 → `sdn_no_ovn_packages`·남의 `ovn-remote` → `sdn_foreign_ovn` Task 끝까지. 드라이버: firewalld 출력 고정물(막음·열림·꺼짐·명령 없음) | 손 명령 없이 Raft만으로 SDN이 서고 노드가 chassis가 되며, 실패는 물러서고 경보로 보임 | 92-1 |
+| 92-3 | **켜기·끄기 API·`cluster init`·CLI**: `PUT /sdn/auto`(본문 `SdnAutoRequest{centrals?, replace_after_secs?, no_chassis?, no_central?(이름·id), node?, address?}` — Sdn이 없으면 만들고(잠금은 `sdn-services`를 모두 알면 켬, 첫 세우기 노드 검사는 `central_node`), 있으면 `auto`만 통째로; `?dry_run=true` → 200 `AutoPreview`; 기능 `sdn-builtin`·`sdn` 409 `cluster_upgrading`), `DELETE /sdn/auto`(손 관리로), `DELETE /sdn`(phase bootstrapping·중앙 없음·`pending` 없음·끝나지 않은 SDN Task 없음만 — 아니면 409 `sdn_exists`·`sdn_busy`), `GET /sdn`의 `auto`. 소켓 `/v1/init` 본문 `sdn: Option<bool>`(`control.rs` — 없으면 끔), `bootstrap::create_cluster`가 `Some(true)`면 순수 `sdn_init_blocker(os, distro, underlay, packages)`로 보고(꾸러미 안 깜) 되면 같은 묶음에 `Sdn{lockdown: true, auto: default}` + `status.auto.created_with_cluster` + OVN CA(`ensure_ovn_ca` 몸을 나눈 `make_ovn_ca`), 안 되면 까닭을 응답 `sdn: {on: false, reason}`으로. CLI: `cluster init [--no-sdn]`(출력 끝 SDN 한 줄), `cluster join` 출력 끝 줄(그 클러스터 `GET /sdn`의 `auto`가 있을 때), `cluster status`의 "SDN: off — `sdn enable --dry-run`" 줄(모든 노드가 `sdn-builtin`이고 Sdn 없음), `sdn enable [--centrals N] [--node N] [--address IP] [--replace-after DUR] [--dry-run]`, `sdn auto on\|off`, `sdn auto set --centrals N\|--replace-after DUR\|--no-chassis N…\|--allow-chassis N…\|--no-central N…\|--allow-central N…`(GET → 고쳐 PUT), `sdn disable`, `sdn status` AUTO 절(목표·대기 까닭·마지막 일·노드 표 ROLE·ATTEMPTS·NEXT·ERROR, `--json` 그대로). CLI 도움말 "새로 합류한 노드에는 저절로 깔지 않는다"·"apt로"를 고침. OpenAPI·`pnpm gen:api`(`schema.d.ts`) | `orbivisor-api/src/{sdn,sdn_ops,lib}.rs`, `orbivisor-types/src/sdn.rs`(요청 자료형), `orbivisord/src/{control,bootstrap,main,member}.rs`, `orbivisorctl/src/{cli,sdn,fake_api}.rs`, `web/src/api/schema.d.ts`, `orbivisor-api/tests/sdn_auto.rs`, `orbivisord/src/data-format.txt`(바뀌면) | API: `PUT /sdn/auto` 만들기·바꾸기·`dry_run`(쓰지 않음 — 리비전 그대로)·검사 400·operator 403·viewer 보기·섞인 판 409, `DELETE /sdn` 준비 전만·준비 뒤 409, `DELETE /sdn/auto`. orbivisord 단위: `sdn_init_blocker` 표(Linux·Debian·RHEL·`Other`·macOS·underlay 없음·꾸러미 목록 빔), `create_cluster` — `Some(true)` → Sdn·OVN CA·표지, `Some(false)`·`None` → 지금 기록과 같은 바이트, 기능 목록 시험. CLI: `cluster init` 본문(`sdn: true`·`--no-sdn` → `false`)·출력, `sdn enable\|auto\|disable` 본문·`--dry-run` 표, `sdn status` AUTO 절(가짜 API), `cluster status` 한 줄 | `cluster init` 한 번이면 SDN이 켜지고, 이미 있는 클러스터는 미리 보기 뒤에만 켜짐 | 92-1 (92-2와 나란히 — `sdn_ops` 나누기는 92-2가 먼저 합침, 92-3은 그 위에서 `PUT` 처리기) |
+| 92-4 | **웹**: `web/src/sdn/create/SdnSetup.tsx` → "SDN 켜기" 작성기(기본 패널 "Orbivisor가 관리" — 중앙 목표 1·3·5·첫 노드(자동/고름)·주소·"자동으로 넣지 않을 노드"(접힘), 요약에 `dry_run` 미리 보기, "켜기" → `PUT /sdn/auto`, 진행 카드는 `GET /sdn` watch의 `auto`·Task 단계를 그림(서랍을 닫아도 계속), "직접 고르기"(접힘)는 지금 패널 셋과 지금 차례 실행 그대로), SDN 상태 화면 "자동 관리" 구획(켬·끔·목표·대기 까닭·마지막 일·빠진 노드, 바꾸기 대화상자·끄기 확인), chassis 표 자동 칸(시도·다음 시각·멈춤 까닭·"지금 다시"), 준비 전 위 띠("자동으로 세우는 중 — 마지막 오류 …")와 "SDN 끄기"(`DELETE /sdn` 확인), 손 관리면 "자동 관리 켜기" 카드(미리 보기 대화상자), 빈 상태의 "SDN 켜기" 제안("나중에" — 사용자 설정), 처음 설정 도우미(`SetupGuide.tsx`) 맨 앞 SDN 상태 줄(세우는 중·준비됨·꺼짐 → 작성기)과 네트워크 단계 종류 기본 SDN(준비됐을 때), 노드 목록 chassis 칩, "노드 추가" 안내 줄, 노드 지우기의 "중앙 넘기고 지우기"(빼기 Task 끝 → 지우기), 옛 서버(`sdn-builtin` 없음) 숨김, i18n ko/en, 도움말(`web/src/help`) | `web/src/sdn/{create/SdnSetup,create/load,sdn,SdnPage,SdnStatusView,AutoCard(새)}.ts(x)`, `web/src/settings/SetupGuide.tsx`, `web/src/components/setupMode.tsx`(필요하면), `web/src/networks/create/NetworkCreate.tsx`, `web/src/nodes/*`(목록 칩·추가·지우기), `web/src/i18n/*`, `web/src/help/i18n/*`, `web/e2e/*`(하나) | vitest(msw): 켜기 보내기 꼴·미리 보기 요약·직접 고르기(**기존 SdnSetup 시험 바뀜 0** — 직접 고르기 모드로 옮겨 그대로 통과), 자동 구획·바꾸기·끄기, chassis 자동 칸·지금 다시, 준비 전 띠·SDN 끄기, 제안 카드·나중에, 처음 설정 SDN 줄 세 상태·네트워크 종류 기본, 노드 칩·추가 안내·중앙 넘기고 지우기 차례, 옛 서버 숨김. e2e 하나(처음 설정 → SDN 줄). 스크린샷 1440·390 × ko/en 넘침 0·axe 0, 첫 화면 묶음 크기 잼 | 운영자가 화면에서 SDN을 켜고 자동 관리 상태·실패를 보고 다시 하거나 끔 | 92-3(API 꼴 — 92-1 타입이 정해지면 msw로 일찍) |
+| 92-5 | **실제 시험·CI**: `orbivisord/tests/sdn.rs`(`sdn-it`)에 자동 판 — 새 데이터 디렉터리에서 `cluster init`(CLI 길, 기본 켬) → 손 명령 없이 ready·chassis·SDN 경보 여덟, 실패 흉내(한 호스트라 첫 노드 실패 길 — 시험 전용 환경 변수 `ORBIVISOR_TEST_SDN_APT_PROXY`로 apt를 닿지 않는 프록시에 보냄) → `package_install_failed`·`next_at`·경보 상태 → 변수를 지우고 다시 띄움 → `sdn init`(지금 다시) → ready. `orbivisord/tests/sdn_multinode.rs`(`sdn-multinode-it`)에 자동 판: `cluster init c1` → `join c2,c3` → 손 명령 없이 chassis 셋·중앙 셋(합류에서 준비까지 시간 PROBE 줄), 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`, `docker kill c3` → 후보 없음 대기 글 → c4 컨테이너 합류 → c4 chassis → 중앙 더함 → c3 내쫓김(NB·SB `cluster/status`에 c3 없음), 손 판(지금 시험)은 그대로. `.github/workflows/ci.yml` `ovn`·`sdn-multinode` 작업 시간 한도 확인(넷째 컨테이너). 시험 전용 환경 변수는 `cfg(any(test, feature = "…-it"))` 뒤에만 | `orbivisord/tests/{sdn,sdn_multinode}.rs`, `orbivisord/tests/common/*`, `ci/sdn-node/*`(필요하면), `.github/workflows/ci.yml`, `orbivisor-api/src/sdn_auto.rs`(시험 환경 변수) | GitHub 탐침 `ovn`·`sdn-multinode` 한 번씩 통과(Linux 전용 `*-it` — 이 Mac에서는 컴파일·실행하지 않고 탐침 결과를 실행 기록에) | 실제 OVN에서 기본 켬·자동 chassis·자동 중앙·바꾸기가 됨 | 92-2·92-3 |
+| 92-6 | **마무리**: 문서 — `docs/guide/network.md` "설정하기" 다시 씀(기본 켬·자동 관리·끄기 표·노드 빼기·재시도·경보·firewalld 한 줄·"저절로 깔지 않는다" 지움·`release` 섞임·되돌리기 안 됨·B안 후속), `docs/guide/getting-started.md`(`cluster init` SDN 줄·`--no-sdn`·인터넷 필요), `docs/guide/cluster.md`(합류 → chassis 자동, 노드 지우기 중앙 넘기기), `docs/guide/web-ui.md`(SDN 켜기 작성기·자동 구획·처음 설정 SDN 줄), `docs/architecture.md` §11.4(`SdnSpec.auto`·`SdnStatus.auto`·`SdnAutoKeeper`·기능 `sdn-builtin`), 용어집(자동 관리·대상 중앙 수·물러서기), `docs/index.md` 진행 줄, `docs/superpowers/plans/2026-12-04-remaining-work.md`, `data-format.txt` 판단 주석(계획 92 전체), 계획 실행 기록. 실험실(**2026-12-14 뒤** — 설계 §14.1 여섯 단계: 바뀜 없음 → 자동 관리 켜기 미리 보기·켬 → svc02 다시 합류 자동 chassis → NFV 저장소 끔 실패·물러서기·경보 → 켬·지금 다시 → firewalld 경고 → 자동 관리 끔, 치우기), svc01 일반 시험, GitHub 탐침 `linux-kvm` 한 번, main CI | `docs/guide/{network,getting-started,cluster,web-ui,glossary}.md`, `docs/architecture.md`, `docs/index.md`, `docs/superpowers/plans/2026-12-04-remaining-work.md`, `crates/orbivisord/src/data-format.txt` | 실험실 한 번·svc01 일반 시험·탐침·CI | 아래 완료 기준 모두 | 92-1~92-5 |
+
+## 서버 몫 요약
+- **타입**: `SdnAuto`·`SdnAutoState`·`AutoNodeState`·`AutoPreview`·`SdnAutoView`, 순수 `auto::plan`·`preview`·`backoff`·`is_permanent`·`central_candidates`·`target_centrals`,
+  `TaskFailure` 새 코드 넷, 경보 조건 `sdn_auto_failed`·기본 안전 규칙 하나, 기능 `sdn-builtin`.
+- **API**: `sdn_ops`(API와 관리자가 함께), 리더 `SdnAutoKeeper`, Task 끝 기록, `PUT/DELETE /sdn/auto`·`DELETE /sdn`, 손 빼기 → `no_central`, SDN 경보 묶음 한 번.
+- **노드(orbivisord)**: 소켓 `sdn`, bootstrap이 Sdn·OVN CA(켤 수 있을 때만).
+- **드라이버**: `OvnError` 종류 → 코드, firewalld 감지.
+- **CLI**: `cluster init --no-sdn`, `sdn enable\|disable\|auto`, `sdn status` AUTO, `cluster join|status` 한 줄.
+
+## 첫 화면 묶음 예산
+- 늘지 않는다 — SDN 작성기·상태 화면은 늦은 조각, 처음 설정 도우미의 SDN 줄은 `GET /sdn` 하나와 문구 몇 줄(설정 화면 조각 안). 92-4가 `pnpm -C web build` 뒤 진입 조각 크기를 잰다.
+
+## 완료 기준 (계획 92)
+- [ ] `cluster init --no-sdn`·소켓 칸 없음·SDN 없는 업그레이드 클러스터·손 관리 SDN은 Raft 바이트·OVN 명령·웹 요청이 계획 92 전과 같음(꾸러미도 찾지 않음) — 92-2·92-3 시험
+- [ ] `cluster init`(기본) 한 번으로 첫 노드에 SDN이 ready가 되고, 노드 셋 합류만으로 chassis 셋·중앙 셋이 됨(손 명령 0) — 92-2 API 시험·92-5 `sdn-multinode-it`
+- [ ] 노드 둘이면 중앙 하나로 둠(짝수로 가지 않음), 목표보다 많으면 줄이지 않음 — 92-1·92-2
+- [ ] chassis 설치 실패가 물러서기(2분·10분·30분·1시간·6시간)로 다시 되고 영구 오류는 멈추며, 둘째 실패부터 경보 `sdn_auto_failed`, "지금 다시"가 곧바로 — 92-2·92-5·92-6 실험실
+- [ ] 30분 넘게 꺼진 중앙을 후보가 있으면 더한 뒤 내쫓아 바꾸고, 후보·정족수가 없으면 바꾸지 않고 까닭을 보임 — 92-2·92-5
+- [ ] 망이 없어도 클러스터는 SDN 없이 정상이고 `sdn disable`로 끌 수 있음 — 92-2·92-3·92-5
+- [ ] 업그레이드한 클러스터는 미리 보기 뒤 켤 때만 꾸러미를 깖, 섞인 판은 409 `cluster_upgrading`·관리자 쉼 — 92-3 API 시험·92-6 실험실
+- [ ] 웹 SDN 켜기·자동 구획·처음 설정 SDN 줄·노드 칩 — 폭 1440·390 × ko/en 넘침 0, axe 0, 기존 SdnSetup vitest 바뀜 0 — 92-4
+- [ ] 이 Mac(fmt·clippy·Rust·웹)·svc01 일반 시험·GitHub 탐침 `ovn`·`sdn-multinode`·`linux-kvm`, main CI, 첫 화면 묶음 예산 — 92-5·92-6
+
+## 알고 받아들인 제한 (설계 §15·§16)
+- 꾸러미는 노드의 배포판 저장소에서 받는다 — 망이 끊긴 곳은 SDN이 서지 않는다(클러스터는 정상, 경보와 `sdn disable`). 오프라인 번들은 B안(후속).
+- firewalld는 감지해 알리기만 한다(Rocky·Alma 기본 켬 — 안내서의 한 줄로 연다).
+- 준비된 SDN을 끄고 OVN을 지우는 길은 없다(자동 관리 끄기만). 중앙은 저절로 줄지 않는다.
+- 꺼진 중앙 바꾸기는 30분(바꿀 수 있음) 뒤, 정족수·후보가 있을 때만. 리더가 바뀌면 그 시간을 다시 센다.
+- `auto`를 켠 뒤 앞 판으로 되돌리기는 지원하지 않는다(기능 상수 규칙).
+- 섞인 배포판에서 OVN 주·부 판이 다르면 그 노드는 chassis가 되지 않는다(`blocked`).
+- 실험실은 12/14 뒤, 노드 둘이라 중앙 셋·바꾸기는 CI(`sdn-multinode`, 컨테이너)로만 본다.
+
+## 주인 물음 (설계 §17 — 답이 없으면 권고안으로 진행)
+1. `cluster init` 기본: CLI 켬·`--no-sdn`, 소켓 칸 없으면 끔
+2. 켤 수 없는 첫 노드: SDN 없이 만들고 까닭을 찍음
+3. 중앙 목표 3(1·3·5), 홀수로만 늘림, 줄이지 않음, chassis 준비된 투표 멤버·다른 영역 먼저
+4. 꺼진 중앙: 30분 + 정족수 + 후보면 더한 뒤 내쫓음, 유지보수 제외
+5. chassis 재시도: 2분·10분·30분·1시간·6시간, 영구 오류 멈춤, 경보는 둘째 실패부터
+6. 이미 있는 클러스터: 제안만(미리 보기·나중에), 손 SDN은 그대로
+7. firewalld: 감지·경고만
+8. SDN 경보 묶음: 자동으로 처음 준비될 때 한 번, `sdn_auto_failed`는 기본 안전 규칙
+9. 기본 SDN 네트워크: 만들지 않음, 처음 설정 네트워크 단계가 SDN 종류를 기본
+10. SDN 끄기: 준비 전 끄기·자동 관리 끄기만, OVN 지우기는 후속
+11. 기능 상수 하나 `sdn-builtin`
+12. deb에 OVN 의존 넣지 않음(B안 때 다시)
+13. 손으로 뺀 중앙은 `no_central`에(되돌리기 `--allow-central`)
+14. 실험실: 12/14 뒤 지금 `lab` 클러스터에서 업그레이드 제안·다시 합류·저장소 끊김·firewalld, 새 클러스터 기본 켬은 CI
+
+## 함께 할 수 있는 것
+- **첫**: 92-1(타입·순수 판단 — 다른 계획과 겹치는 곳은 `FEATURES` 끝·`task_failure.rs`·`alert.rs` 기본 규칙 목록·`data-format.txt`·`schema.d.ts`(합친 뒤 다시 만듦)).
+  계획 91(SAN)도 `FEATURES` 끝에 셋을 붙이므로 합치는 차례대로 끝을 맞추고 `orbivisord` bootstrap 시험의 기능 목록을 고친다.
+- **둘째**: 92-2(서버)와 92-3(API·init·CLI)을 나란히 — 92-2가 `sdn_ops` 나누기를 첫 커밋으로 먼저 내고, 92-3은 그 위에서. 닿는 파일: 92-2는 `sdn_auto.rs`·`tasks/sdn.rs`·`alerts/*`·
+  드라이버, 92-3은 `orbivisord/src/{control,bootstrap}.rs`·`orbivisorctl/*`·`PUT/DELETE` 처리기(`sdn.rs`의 다른 함수).
+- **셋째**: 92-4(웹 — 92-1 타입이 정해지면 msw 흉내로 92-2·92-3과 나란히 시작, API 꼴이 바뀌면 맞춤).
+- **넷째**: 92-5(실제 시험 — 92-2·92-3 뒤), 92-6은 마지막(실험실은 12/14 뒤 — 그 전에 다른 단계가 끝나면 문서·탐침만 먼저 하고 실험실 줄을 남김).
+
+```
+92-1 ──▶ 92-2 (sdn_ops 먼저) ──┬─▶ 92-5 ──▶ 92-6 (실험실 12/14 뒤)
+     └─▶ 92-3 ─────────────────┤
+     └─▶ 92-4 (msw로 일찍) ────┘
+```
+
+## 실행 후 기록
+(단계마다 커밋·한 것·설계와 달라진 점·시험 숫자를 여기에 덧붙인다.)
