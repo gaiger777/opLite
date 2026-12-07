@@ -9172,6 +9172,8 @@ export interface components {
             /** @description 온라인 노드의 로컬 풀과 공유 풀의 합 */
             storage: components["schemas"]["StorageTotals"];
         };
+        /** @description 탄소 설정 자리(설계 §7.1). 칸은 93-2가 더한다 — 그 전에는 빈 객체만 받는다. */
+        CarbonSettings: Record<string, never>;
         /** @description `POST /image-catalog/{id}/download` */
         CatalogDownloadRequest: {
             /** @description 받을 항목의 아키텍처. 없으면 풀에서 받는 노드의 아키텍처다. */
@@ -11144,6 +11146,95 @@ export interface components {
             paths: components["schemas"]["EntryPath"][];
             volume: string;
         };
+        /**
+         * @description DPM 모드(최적 배치 `placement.mode`와 같은 이름)
+         * @enum {string}
+         */
+        DpmMode: "off" | "recommend" | "auto";
+        /** @description `SettingsSpec.energy.dpm`(설계 §9.4). 기본값과 같은 칸은 쓰지 않는다. */
+        DpmSettings: {
+            /**
+             * @description `recommend`에서도 HA 대비·노드 장애 깨우기는 스스로 한다.
+             * @default true
+             */
+            auto_wake_for_ha: boolean;
+            /**
+             * Format: int32
+             * @description 어제·지난주 같은 시각부터 내다볼 시간(1~12)
+             * @default 2
+             */
+            lookahead_hours: number;
+            /**
+             * Format: int32
+             * @description 노드마다 24시간 안 끄기 수(1~10)
+             * @default 2
+             */
+            max_cycles_per_day: number;
+            /**
+             * Format: int32
+             * @description 늘 켜 둘 노드 수(2~64, 위트니스 빼고)
+             * @default 3
+             */
+            min_on_hosts: number;
+            /**
+             * Format: int32
+             * @description 깨어난 노드를 다시 끄기까지(분, 10~1440)
+             * @default 60
+             */
+            min_on_mins: number;
+            mode?: components["schemas"]["DpmMode"];
+            /**
+             * Format: int32
+             * @description 끄기와 끄기 사이(분, 5~1440)
+             * @default 30
+             */
+            off_cooldown_mins: number;
+            /**
+             * Format: int32
+             * @description 끄기 창(분, 20~240)
+             * @default 40
+             */
+            off_window_mins: number;
+            /**
+             * Format: int32
+             * @description 켜기 창(분, 2~30)
+             * @default 5
+             */
+            on_window_mins: number;
+            /**
+             * @description 내다볼 기록이 없으면 끄지 않는다(새 클러스터의 첫 1주).
+             * @default true
+             */
+            require_history: boolean;
+            /**
+             * Format: int32
+             * @description 높음 문턱(%, 20~95, 낮음 + 10 이상) — 넘는 노드가 `on_window_mins` 이어지면 깨움
+             * @default 81
+             */
+            target_high_pct: number;
+            /**
+             * Format: int32
+             * @description 낮음 문턱(%, 20~95) — 모든 켜진 노드가 이 아래로 `off_window_mins` 이어지면 끄기를 본다.
+             * @default 45
+             */
+            target_low_pct: number;
+            /** @description 끄기 허용 창(비면 아무 때나 — 내다보기가 막음). 시간대는 탄소 일정과 같다. */
+            windows?: components["schemas"]["DpmWindow"][];
+        };
+        /** @description 끄기 허용 창 하나: `days`에 시작하는 `from`~`until`(`until`이 `from`보다 이르면 자정을 넘김, `24:00` 받음) */
+        DpmWindow: {
+            days: components["schemas"]["Weekday"][];
+            /**
+             * @description `HH:MM`
+             * @example 20:00
+             */
+            from: string;
+            /**
+             * @description `HH:MM` 또는 `24:00`
+             * @example 07:00
+             */
+            until: string;
+        };
         /** @description 시험의 거품 SDN 네트워크(라우터·업링크 없음, `like` 네트워크의 CIDR 그대로) */
         DrBubble: {
             error?: string;
@@ -11529,6 +11620,13 @@ export interface components {
             generate?: boolean;
             /** @description 복구 키(`OPK1-…`) */
             recovery_key?: string;
+        };
+        /** @description `SettingsSpec.energy` */
+        EnergySettings: {
+            /** @description 탄소 강도·일정·PUE(설계 §7.1 — 93-2가 칸 몸을 채운다). 없으면 탄소는 "모름"이다. */
+            carbon?: components["schemas"]["CarbonSettings"];
+            /** @description DPM(설계 §9.4). 없으면 `off`와 기본 문턱이다. */
+            dpm?: components["schemas"]["DpmSettings"];
         };
         /**
          * @description 디렉터리 항목 종류(장치·FIFO·소켓은 `other`)
@@ -14769,7 +14867,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -22677,6 +22775,11 @@ export interface components {
                  * @description DR 실행 하나가 동시에 진행하는 복원·시작 수(계획 76, 1~32). 없으면 4이고 쓰지 않는다(기능 `dr-plans`).
                  */
                 dr_max_parallel?: number;
+                /**
+                 * @description 에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛
+                 *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+                 */
+                energy?: components["schemas"]["EnergySettings"];
                 /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 ha_reserve?: components["schemas"]["HaReserve"];
                 /**
@@ -24310,6 +24413,11 @@ export interface components {
              * @description DR 실행 하나가 동시에 진행하는 복원·시작 수(계획 76, 1~32). 없으면 4이고 쓰지 않는다(기능 `dr-plans`).
              */
             dr_max_parallel?: number;
+            /**
+             * @description 에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛
+             *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+             */
+            energy?: components["schemas"]["EnergySettings"];
             /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             ha_reserve?: components["schemas"]["HaReserve"];
             /**

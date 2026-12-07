@@ -204,3 +204,7 @@
 # → DATA_FORMAT 1 그대로(위 마지막 줄). auto를 켠 뒤 앞 판으로 되돌리기는 지원하지 않는다(sdn auto off로 지운 바이트는 옛 판도 읽음).
 # main(계획 91)과 계획 92를 합침 → 같은 번호
 1 3dc9d8cd72f038fcdc799f4718d1d3d1a935aecc2bfe599de7063f7da1990d65
+# 계획 93-4: 종류 NodePower(node-power — spec 깨우기 방법·dpm·standby_w, status 단계·기록 — 기능 dpm이 모든 노드에 있을 때만 받음, 옛 노드는
+# 모르는 종류를 건너뜀), SettingsSpec.energy(EnergySettings — carbon 자리·dpm, 없으면 빠짐·기본값 칸은 쓰지 않음)를 더함. 쓰는 길(API·관리자)은
+# 93-5·93-6이고 그 전에는 아무도 쓰지 않으므로 옛 바이트 그대로 → 같은 번호
+1 d4aa5c2f3218eb72dbe4d599379c2529c5bb868c4825e32f993b2b18a1e3546f

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::cpu::CpuSettings;
+use crate::energy::EnergySettings;
 use crate::history::HistorySettings;
 use crate::image_catalog::CatalogImage;
 use crate::metering::MeteringSettings;
@@ -117,6 +118,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub overcommit: Option<OvercommitSettings>,
+    /// 에너지(계획 93): 탄소(`carbon`, 기능 `power-metrics`)·DPM(`dpm`, 기능 `dpm`). 없으면 탄소 모름·DPM `off`이고 쓰지 않아 옛
+    /// 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub energy: Option<EnergySettings>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -554,6 +560,7 @@ mod tests {
             dr_max_parallel: None,
             metering: None,
             overcommit: None,
+            energy: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

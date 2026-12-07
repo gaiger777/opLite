@@ -1219,7 +1219,8 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "dpm"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1308,7 +1309,8 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "dpm"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1416,7 +1418,8 @@ pub(crate) mod tests {
                 "iscsi-chap",
                 "lvm-shared-qcow2",
                 "lvm-shared-identity",
-                "sdn-builtin"
+                "sdn-builtin",
+                "dpm"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1704,6 +1707,7 @@ pub(crate) mod tests {
                     "lvm-shared-qcow2",
                     "lvm-shared-identity",
                     "sdn-builtin",
+                    "dpm",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()
