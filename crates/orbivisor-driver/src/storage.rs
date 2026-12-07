@@ -149,6 +149,18 @@ pub trait Storage: Send + Sync {
         format: ImageFormat,
     ) -> Result<(), DriverError>;
 
+    /// `activate_volume`·`share_volume`으로 켠 볼륨을 VM 디스크로 열 위치. 기본은 [`disk_location`]이다(시험의 가짜
+    /// 저장소는 장치 노드 없이 위치를 준다).
+    fn disk_location(
+        &self,
+        pool: &StoragePool,
+        mount_root: &Path,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<DiskLocation, DriverError> {
+        disk_location(pool, mount_root, id, format)
+    }
+
     /// `activate_volume`이 이 노드에서 쓸 수 있게 한 것을 되돌린다(VM이 멈춘 뒤). 이미 되돌렸으면
     /// 아무것도 하지 않는다. 기본은 할 일이 없다(공유 LVM 풀만 LV를 끈다).
     async fn deactivate_volume(

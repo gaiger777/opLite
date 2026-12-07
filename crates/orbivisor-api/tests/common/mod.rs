@@ -30,8 +30,8 @@ use orbivisor_cluster::memnet::MemRouter;
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
 use orbivisor_driver::{
-    Capacity, DirStorage, DriverError, Hypervisor, MockHypervisor, Storage, VolumeInfo,
-    VolumeSource,
+    Capacity, DirStorage, DiskLocation, DriverError, Hypervisor, MockHypervisor, Storage,
+    VolumeInfo, VolumeSource,
 };
 use orbivisor_reconciler::{
     GUEST_PING_INTERVAL, Reconciler, ReconcilerConfig, ReconcilerHandle, RestartBackoff,
@@ -40,7 +40,7 @@ use orbivisor_types::auth::{Role, UserSpec};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::node::{FEATURES, NodeSpec, NodeStatus, PoolState};
 use orbivisor_types::resource::Resource;
-use orbivisor_types::runtime::ImageFormat;
+use orbivisor_types::runtime::{DiskKind, ImageFormat};
 use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, pool_kind_supports_snapshots,
 };
@@ -1135,6 +1135,21 @@ impl Storage for FakeStorage {
             available_bytes: 1 << 40,
         })
     }
+    /// 공유 LVM 풀의 볼륨은 켠 장치 노드가 없어도 `/dev/{vg}/opl-{id}` 장치로 연다(Linux의 실제 위치는 `/dev`에 노드가
+    /// 있어야 한다). 그 밖은 실제 위치다.
+    fn disk_location(
+        &self,
+        pool: &StoragePool,
+        mount_root: &Path,
+        id: Uuid,
+        format: ImageFormat,
+    ) -> Result<DiskLocation, DriverError> {
+        if let PoolBackend::LvmShared { .. } = pool.spec.backend {
+            let device = orbivisor_driver::pool_root(pool, mount_root).join(format!("opl-{id}"));
+            return Ok(DiskLocation::Path(device, DiskKind::Block));
+        }
+        orbivisor_driver::disk_location(pool, mount_root, id, format)
+    }
     /// 볼륨을 `activations`에 적는다.
     async fn activate_volume(
         &self,
@@ -1588,14 +1603,19 @@ pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, f
 }
 
 /// 클러스터 사이 옮기기의 대상 클러스터(계획 90-7): 받는 쪽 API가 이 노드의 마이그레이션 받기(통로 받는 소켓
-/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기와 받기가 같은 `storage`를 쓴다.
+/// `{dir}/run/fleet-in`)를 바로 부르고, Task 실행기·받기·reconciler가 같은 `storage`를 쓴다(옮겨 온 VM을 이어 돌리는
+/// reconciler도 실제 저장소를 건드리지 않는다).
 #[allow(dead_code)]
 pub async fn fleet_target(storage: Arc<FakeStorage>) -> Env {
-    let receiver_storage = storage.clone();
-    let mut env = Env::start_with_state(move |state| {
-        let run = state.upload_dir.with_file_name("run");
-        install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
-    })
+    let (receiver_storage, rc_storage) = (storage.clone(), storage.clone());
+    let mut env = Box::pin(Env::start_full(
+        move |rc| rc.storage = rc_storage as Arc<dyn Storage>,
+        |_| async {},
+        move |state| {
+            let run = state.upload_dir.with_file_name("run");
+            install_fleet_receiver(state, receiver_storage, run.join("fleet-in"));
+        },
+    ))
     .await;
     env.start_runner_with(storage).await;
     env

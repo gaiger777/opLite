@@ -645,7 +645,7 @@ impl<'a> DiskLookup<'a> {
         };
         let located = match activation {
             Ok(()) => {
-                let located = disk_location(&pool, mount_root, volume.id, format);
+                let located = storage.disk_location(&pool, mount_root, volume.id, format);
                 activated.push((pool.clone(), volume.id, format));
                 located
             }
