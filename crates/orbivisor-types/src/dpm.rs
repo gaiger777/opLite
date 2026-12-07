@@ -1806,8 +1806,8 @@ pub fn plan(inputs: &DpmInputs) -> DpmPlan {
 /// 매직 패킷(0xFF × 6 + MAC × 16 = 102바이트)
 pub fn magic_packet(mac: [u8; 6]) -> [u8; 102] {
     let mut p = [0xffu8; 102];
-    for chunk in p[6..].chunks_exact_mut(6) {
-        chunk.copy_from_slice(&mac);
+    for i in 0..16 {
+        p[6 + i * 6..12 + i * 6].copy_from_slice(&mac);
     }
     p
 }
