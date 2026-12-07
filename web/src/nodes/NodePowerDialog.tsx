@@ -11,7 +11,7 @@ import { call, useApi } from "@/api/client";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -198,7 +198,7 @@ export function NodePowerDialog({
 
   const id = (f: string) => `power-${f}`;
   return (
-    <FormDialog
+    <CreateSheet
       size="lg"
       title={t("energy.dialog.title", { name: node.name })}
       description={t("energy.dialog.description")}
@@ -420,7 +420,7 @@ export function NodePowerDialog({
           )}
         </>
       )}
-    </FormDialog>
+    </CreateSheet>
   );
 }
 

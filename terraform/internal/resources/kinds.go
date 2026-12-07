@@ -393,6 +393,7 @@ var Kinds = []*Kind{
 			{Name: "inband_ipmi", Type: Bool, Description: "Read sensors through the host's /dev/ipmi0 when it is there (default true)."},
 			{Name: "smart", Type: Bool, Description: "Read disk SMART with smartctl (default true)."},
 			{Name: "ignore", Type: StringList, Description: "Part ids to ignore (up to 32, e.g. an empty PSU slot `PSU3`): shown as ok, never alert."},
+			{Name: "power", Type: Dynamic, Description: "Power reading: `{ source = \"auto\", idle_w = 120, max_w = 450, rapl_overhead_w = 40 }` — source `auto` (default), `bmc`, `ipmi_inband`, `hwmon`, `rapl`, `model` or `none`; `model` needs `idle_w` and `max_w`. Needs every node to know `power-metrics`."},
 		},
 		Secrets: []Secret{
 			{Attribute: "bmc_password_wo", Path: "bmc.password", Description: "BMC password (write-only: never stored in the state). Sent on create and when `bmc_password_wo_version` changes."},

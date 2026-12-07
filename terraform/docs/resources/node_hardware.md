@@ -48,6 +48,7 @@ resource "orbivisor_node_hardware" "svc01" {
 - `ignore` (List of String) Part ids to ignore (up to 32, e.g. an empty PSU slot `PSU3`): shown as ok, never alert.
 - `inband_ipmi` (Boolean) Read sensors through the host's /dev/ipmi0 when it is there (default true).
 - `labels` (Map of String) Labels. Terraform owns the object's labels: labels set elsewhere are removed on the next apply (server labels `orbivisor.io/…` stay).
+- `power` (Dynamic) Power reading: `{ source = "auto", idle_w = 120, max_w = 450, rapl_overhead_w = 40 }` — source `auto` (default), `bmc`, `ipmi_inband`, `hwmon`, `rapl`, `model` or `none`; `model` needs `idle_w` and `max_w`. Needs every node to know `power-metrics`.
 - `smart` (Boolean) Read disk SMART with smartctl (default true).
 
 ### Read-Only
