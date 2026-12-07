@@ -3,18 +3,6 @@ import { validName } from "@/vms/form";
 
 type Spec = PlacementRule["spec"];
 
-/** 화면에 보이는 순서: VM끼리 규칙, VM과 노드 규칙 */
-export const RULE_KINDS: readonly RuleKind[] = [
-  "affinity",
-  "anti-affinity",
-  "soft-affinity",
-  "soft-anti-affinity",
-  "node-affinity",
-  "node-anti-affinity",
-  "soft-node-affinity",
-  "soft-node-anti-affinity",
-];
-
 /** 서버의 `MAX_WEIGHT`·`DEFAULT_WEIGHT` */
 export const MAX_WEIGHT = 100;
 export const DEFAULT_WEIGHT = 50;
@@ -152,20 +140,4 @@ export function ruleSpecOf(form: RuleForm): Spec {
     ...(isHard(form.kind) && form.haMayViolate && { ha_may_violate: true }),
     enabled: form.enabled,
   };
-}
-
-/** 같은 스펙인지(빠진 값과 기본값은 같게 본다). 바꾼 것이 없으면 저장 버튼을 막는다. */
-export function sameRuleSpec(a: Spec, b: Spec): boolean {
-  const norm = (s: Spec) =>
-    JSON.stringify([
-      s.kind,
-      s.vms ?? [],
-      s.vm_tag ?? null,
-      [...(s.nodes ?? [])].sort(),
-      s.node_tag ?? null,
-      s.weight ?? null,
-      s.ha_may_violate ?? false,
-      s.enabled,
-    ]);
-  return norm(a) === norm(b);
 }

@@ -17,7 +17,6 @@ import {
   type VmBase,
   type VmPanelOptions,
   type VmShape,
-  vmShapeErrors,
   vmShapeProblems,
   vmShapeRequest,
 } from "@/vmBuilder/panelSet";
@@ -120,11 +119,6 @@ export function downloadProblems(v: DownloadValues, w: DownloadWorld): Problem[]
     out.push(...vmShapeProblems(v.vm, imageBase(w.entry), IMAGE_VM, { networks: w.networks }));
   }
   return out;
-}
-
-/** 빠른 카드의 칸 오류(템플릿 VM 꼴 — 칸 이름 그대로) */
-export function templateErrors(v: DownloadValues, w: DownloadWorld) {
-  return vmShapeErrors(v.vm, imageBase(w.entry), IMAGE_VM, w.networks);
 }
 
 /** 템플릿 VM 꼴(옛 서랍의 `draft` 그대로) */

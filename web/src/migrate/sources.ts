@@ -18,10 +18,6 @@ export type SourceId = "vmware" | "proxmox" | "hyperv" | "ova" | "disk" | "esxi"
 /** 카드 묶음(가상화 플랫폼 / 파일 / Orbivisor) */
 export type SourceGroup = "platform" | "file" | "orbivisor";
 
-/** 마법사 단계 이름(`migrations.step.<id>` — 단계 표시 `WizardSteps`의 기본 이름) */
-export type StepId =
-  "source" | "connect" | "upload" | "vms" | "target" | "spec" | "method" | "confirm";
-
 export interface MigrateSource {
   id: SourceId;
   group: SourceGroup;

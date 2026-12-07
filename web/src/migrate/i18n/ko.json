@@ -1,18 +1,12 @@
 {
   "migrations": {
     "wizard": {
-      "title": "새 이전",
-      "steps": "단계"
+      "title": "새 이전"
     },
     "step": {
       "source": "원본",
       "connect": "연결",
-      "upload": "파일 올리기",
-      "vms": "VM 고르기",
-      "target": "대상 맞추기",
-      "spec": "VM 사양",
-      "method": "방식·일정",
-      "confirm": "확인"
+      "vms": "VM 고르기"
     },
     "group": {
       "platform": "가상화 플랫폼",

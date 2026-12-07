@@ -79,11 +79,6 @@ export function initialEsxi(): EsxiValues {
   };
 }
 
-/** 탭 초안에 남길 꼴: 읽은 목록은 다시 연결해 읽는다(비밀번호는 초안 저장이 뺀다) */
-export function esxiForStorage(v: EsxiValues): EsxiValues {
-  return { ...v, rows: [], browsed: false };
-}
-
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof ApiError && error.code === code;
 }

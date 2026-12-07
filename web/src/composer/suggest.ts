@@ -87,15 +87,6 @@ export function nameFrom(
 
 // ---- 고르기 ----
 
-/** 쓸 수 있는 것이 하나뿐이면 그것(들쭉날쭉한 "—" 시작을 없앤다). 없거나 여럿이면 null. */
-export function firstOk<T>(
-  list: readonly T[],
-  ok: (item: T) => boolean = () => true,
-): Auto<T> | null {
-  const usable = list.filter(ok);
-  return usable.length === 1 ? { value: usable[0]!, why: "onlyOne" } : null;
-}
-
 /**
  * 여유가 가장 큰 풀: 쓸 수 있는 풀(`ok` — 권한·용도) 가운데 노드가 알린 남은 공간(`poolCapacity` — 로컬 풀은 노드 가운데 가장 큰 값,
  * `node`를 주면 그 노드에서 쓸 수 있는 풀과 그 노드의 값)이 가장 크고, 같으면 공유 풀 먼저, 그다음 이름 순. 하나뿐이면 그것. 없으면 null.
@@ -371,13 +362,4 @@ export function fromUrl(url: string): UrlGuess {
     guess.version = m?.[1];
   }
   return guess;
-}
-
-// ---- 자리 ----
-
-/** 지금 보던 폴더(`?folder=<id>`, 인벤토리·목록 거르기). 루트·없음은 null. */
-export function folderHere(search: string | URLSearchParams): string | null {
-  const params = typeof search === "string" ? new URLSearchParams(search) : search;
-  const folder = params.get("folder");
-  return folder && folder !== "root" ? folder : null;
 }

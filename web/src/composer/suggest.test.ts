@@ -1,7 +1,5 @@
 import type { Network, Node } from "@/api/types";
 import {
-  firstOk,
-  folderHere,
   fromUrl,
   nameFrom,
   nextFreeCidr,
@@ -205,12 +203,6 @@ describe("quietTime", () => {
   });
 });
 
-it("chooses the only usable item", () => {
-  expect(firstOk(["a"])).toEqual({ value: "a", why: "onlyOne" });
-  expect(firstOk(["a", "b"])).toBeNull();
-  expect(firstOk(["a", "b"], (x) => x === "b")).toEqual({ value: "b", why: "onlyOne" });
-});
-
 it.each([
   [
     "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img",
@@ -259,10 +251,4 @@ it.each([
 it("guesses nothing it cannot see", () => {
   expect(fromUrl("https://example.com/disk.bin")).toEqual({ file: "disk.bin" });
   expect(fromUrl("not a url/thing.qcow2")).toEqual({ file: "thing.qcow2", format: "qcow2" });
-});
-
-it("reads the folder being looked at", () => {
-  expect(folderHere("?folder=abc")).toBe("abc");
-  expect(folderHere("?folder=root")).toBeNull();
-  expect(folderHere(new URLSearchParams())).toBeNull();
 });

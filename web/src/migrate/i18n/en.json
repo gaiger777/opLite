@@ -1,18 +1,12 @@
 {
   "migrations": {
     "wizard": {
-      "title": "New migration",
-      "steps": "Steps"
+      "title": "New migration"
     },
     "step": {
       "source": "Source",
       "connect": "Connection",
-      "upload": "Upload file",
-      "vms": "Choose VMs",
-      "target": "Target mapping",
-      "spec": "VM settings",
-      "method": "Mode & schedule",
-      "confirm": "Confirm"
+      "vms": "Choose VMs"
     },
     "group": {
       "platform": "Virtualization platforms",
