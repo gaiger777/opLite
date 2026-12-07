@@ -2252,6 +2252,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/energy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 클러스터 전력 요약(설계 §13): 지금 W(노드 마지막 표본 합)·오늘/이번 달 kWh·탄소(PUE 곱함, 탄소 설정의 시간대로 가름)·
+         *     노드별 줄(W·원천·단계·합)·대기 노드 수. 전력 기록을 모르는 옛 노드는 `unsupported`, 답하지 않은 노드는 `unreachable`이다.
+         *     노드 읽기 권한이 있으면 된다.
+         */
+        get: operations["get_energy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/energy/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 하나(`node`)나 클러스터 합의 전력 열과 기간 kWh·탄소(설계 §5.2·§13). 열은 층 칸을 `points` 안으로 묶은 평균이고
+         *     (클러스터면 같은 층·칸으로 답한 노드의 합 — 시계가 크게 어긋난 노드는 `skewed`), 합은 묶기 전 칸으로 셈한 뒤 PUE를 곱한다.
+         *     `recompute=current`면 탄소를 지금 설정의 강도로 다시 셈한다(탄소 설정이 없으면 400). 노드를 주면: 위트니스는 409
+         *     `node_unavailable`, 옛 노드는 409 `cluster_upgrading`, 닿지 않으면 503 `node_unreachable`이다.
+         */
+        get: operations["get_energy_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/file-restore/sessions": {
         parameters: {
             query?: never;
@@ -9280,8 +9323,53 @@ export interface components {
             /** @description 온라인 노드의 로컬 풀과 공유 풀의 합 */
             storage: components["schemas"]["StorageTotals"];
         };
-        /** @description 탄소 설정 자리(설계 §7.1). 칸은 93-2가 더한다 — 그 전에는 빈 객체만 받는다. */
-        CarbonSettings: Record<string, never>;
+        /**
+         * @description 주간 일정 한 줄: `days`에 시작하는 `from`~`until`의 강도(`until`이 `from`보다 이르면 자정을 넘겨 다음 날 `until`까지,
+         *     `24:00` 받음 — DPM 허용 창과 같은 꼴)
+         */
+        CarbonSchedule: {
+            days: components["schemas"]["Weekday"][];
+            /**
+             * @description `HH:MM`
+             * @example 09:00
+             */
+            from: string;
+            /**
+             * Format: int32
+             * @description 이 시간의 강도(g CO2e/kWh, 0~2000)
+             * @example 480
+             */
+            intensity_g_per_kwh: number;
+            /**
+             * @description `HH:MM` 또는 `24:00`
+             * @example 18:00
+             */
+            until: string;
+        };
+        /**
+         * @description `SettingsSpec.energy.carbon`(설계 §7.1): 기본 강도·시간대·주간 일정·PUE. 측정기가 표본마다 [`carbon::intensity_at`]으로 그
+         *     순간의 강도를 셈해 기록에 남긴다(§7.2 — 설정을 바꿔도 지난 기록은 그대로).
+         */
+        CarbonSettings: {
+            /**
+             * Format: int32
+             * @description 기본 강도(g CO2e/kWh, 0~2000) — 일정 줄에 들지 않는 시각에 쓴다.
+             * @example 424
+             */
+            intensity_g_per_kwh: number;
+            /**
+             * Format: double
+             * @description PUE(1.0~3.0) — 응답의 kWh·탄소에 곱한다(기록에는 곱하지 않음, §7.3). 없으면 1.0이고 쓰지 않는다.
+             */
+            pue?: number;
+            /** @description 주간 일정(최대 64줄, 겹치면 뒤 줄이 이김). 비면 쓰지 않는다. */
+            schedule?: components["schemas"]["CarbonSchedule"][];
+            /**
+             * @description 일정의 시간대(IANA 이름). 비면 UTC이고 쓰지 않는다.
+             * @example Asia/Seoul
+             */
+            timezone?: string;
+        };
         /** @description `POST /image-catalog/{id}/download` */
         CatalogDownloadRequest: {
             /** @description 받을 항목의 아키텍처. 없으면 풀에서 받는 노드의 아키텍처다. */
@@ -11745,12 +11833,139 @@ export interface components {
             /** @description 복구 키(`OPK1-…`) */
             recovery_key?: string;
         };
+        /** @description `GET /energy/history`(설계 §13): 노드 하나나 클러스터 합의 전력 열과 기간 합 */
+        EnergyHistory: {
+            /** @description 점마다 평균 g CO2e/h(잰 때의 강도, `recompute=current`면 지금 설정의 강도) */
+            co2_rate: (number | null)[];
+            /** @description 노드마다 기간 합(이름 순) */
+            nodes: components["schemas"]["EnergyNodeTotals"][];
+            /** @description 점마다 평균 W(클러스터면 노드 합 — PUE 곱하지 않음) */
+            power_w: (number | null)[];
+            /** Format: double */
+            pue: number;
+            /** @description 지금 설정의 강도로 다시 셈했다(`recompute=current`) */
+            recomputed: boolean;
+            /** @description 시계가 크게 어긋나 다른 층·칸으로 답해 합에서 뺀 노드 */
+            skewed: string[];
+            /**
+             * Format: int64
+             * @description 첫 점의 시각(유닉스 ms)
+             */
+            start: number;
+            /**
+             * Format: int64
+             * @description 점 하나의 길이(층 간격 × 묶은 칸 수)
+             */
+            step_ms: number;
+            tier: components["schemas"]["Tier"];
+            /** @description 기간 합(PUE 곱함) */
+            totals: components["schemas"]["EnergyTotals"];
+            /** @description 답하지 않은 노드 */
+            unreachable: string[];
+            /** @description 전력 기록을 모르는 옛 노드 */
+            unsupported: string[];
+        };
+        /** @description `GET /energy`의 노드 한 줄 */
+        EnergyNodeRow: {
+            /** @description 원천이 추정(RAPL·모델) */
+            estimated: boolean;
+            month?: components["schemas"]["EnergyTotals"] | null;
+            name: string;
+            /** Format: uuid */
+            node: string;
+            phase?: components["schemas"]["PowerPhase"] | null;
+            /**
+             * Format: double
+             * @description 지금 W(마지막 표본, 원천이 없거나 답이 없으면 `null`)
+             */
+            power_w?: number | null;
+            source?: components["schemas"]["PowerSource"] | null;
+            today?: components["schemas"]["EnergyTotals"] | null;
+        };
+        /** @description 노드 하나의 기간 합 */
+        EnergyNodeTotals: {
+            name: string;
+            /** Format: uuid */
+            node: string;
+            totals: components["schemas"]["EnergyTotals"];
+        };
+        /** @description 에너지 설정에서 바꿀 것(계획 93) */
+        EnergyPatch: {
+            carbon?: components["schemas"]["CarbonSettings"] | null;
+        };
         /** @description `SettingsSpec.energy` */
         EnergySettings: {
             /** @description 탄소 강도·일정·PUE(설계 §7.1 — 93-2가 칸 몸을 채운다). 없으면 탄소는 "모름"이다. */
             carbon?: components["schemas"]["CarbonSettings"];
             /** @description DPM(설계 §9.4). 없으면 `off`와 기본 문턱이다. */
             dpm?: components["schemas"]["DpmSettings"];
+        };
+        /** @description `GET /energy`(설계 §13): 클러스터 지금 W·오늘/이번 달 kWh·탄소·노드별 줄 */
+        EnergySummary: {
+            /**
+             * Format: float
+             * @description 지금 탄소 강도(g CO2e/kWh). 설정이 없으면 `null`
+             */
+            intensity_g_per_kwh?: number | null;
+            /** @description 이번 달(1일 자정부터) 합 */
+            month: components["schemas"]["EnergyTotals"];
+            /** @description 노드마다(위트니스 빼고, 이름 순) */
+            nodes: components["schemas"]["EnergyNodeRow"][];
+            /**
+             * Format: double
+             * @description 지금 클러스터 W(답한 노드의 마지막 표본 합 — PUE 곱하지 않음). 아는 노드가 없으면 `null`
+             */
+            power_w?: number | null;
+            /**
+             * Format: double
+             * @description kWh·탄소에 곱한 PUE(설정이 없으면 1.0)
+             */
+            pue: number;
+            /**
+             * Format: int32
+             * @description 대기(`standby`) 중인 노드 수
+             */
+            standby_nodes: number;
+            /** @description 오늘·이번 달을 가른 시간대(탄소 설정의 것, 없으면 `UTC`) */
+            timezone: string;
+            /** @description 오늘(지역 자정부터 지금까지) 합 */
+            today: components["schemas"]["EnergyTotals"];
+            /** @description 답하지 않은 노드 */
+            unreachable: string[];
+            /** @description 전력 기록을 모르는 옛 노드(기능 `power-metrics` 없음) */
+            unsupported: string[];
+        };
+        /** @description 기간 kWh·탄소(설계 §5.2). PUE를 곱한 값이다(기록에는 곱하지 않음 — §7.3). */
+        EnergyTotals: {
+            /** @description 6시간 층을 씀(기간이 1주를 넘거나 오래됨 — 칸 경계에서 잘린 몫과 `recompute`의 강도가 근사) */
+            approx: boolean;
+            /**
+             * Format: double
+             * @description 탄소(g CO2e, PUE 곱함). 탄소율을 아는 칸이 없으면(강도 설정 없음) `null`
+             */
+            co2_g?: number | null;
+            /**
+             * Format: double
+             * @description 값이 있는 칸 시간 ÷ (기간 − 대기 시간), 0~1
+             */
+            coverage: number;
+            /** @description 원천이 추정(RAPL·모델)인 노드가 섞임(칸별 원천은 기록하지 않아 노드의 지금 원천으로 근사) */
+            estimated: boolean;
+            /**
+             * Format: double
+             * @description 값이 있는 칸의 에너지(kWh, PUE 곱함, 대기 몫 빼고)
+             */
+            kwh: number;
+            /**
+             * Format: double
+             * @description 대기 시간 × `standby_w`(kWh, PUE 곱함 — `kwh`에 넣지 않음)
+             */
+            standby_kwh: number;
+            /**
+             * Format: int64
+             * @description 기간 안 대기 시간(초)
+             */
+            standby_s: number;
         };
         /**
          * @description 디렉터리 항목 종류(장치·FIFO·소켓은 `other`)
@@ -18583,7 +18798,7 @@ export interface components {
          * @description 노드 지표 규칙의 값
          * @enum {string}
          */
-        NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx" | "temp_max" | "net_errors";
+        NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx" | "temp_max" | "net_errors" | "power_w";
         /** @description 노드 하나의 용량 */
         NodeCapacity: {
             cpu: components["schemas"]["CpuCapacity"];
@@ -19169,6 +19384,11 @@ export interface components {
         NodeRole: "api";
         /** @description 노드 점 하나 */
         NodeSample: {
+            /**
+             * Format: double
+             * @description 탄소율 g CO2e/h(계획 93-2 — `power_w` × 잰 때의 탄소 강도 ÷ 1000). 전력이나 탄소 설정이 없으면 쓰지 않는다.
+             */
+            co2_rate?: number;
             /**
              * Format: double
              * @description CPU 사용률 %(모든 코어를 합해 100)
@@ -24697,6 +24917,8 @@ export interface components {
              *     알아야 한다.
              */
             dr_max_parallel?: number;
+            /** @description 에너지(계획 93). 준 칸만 바꾼다. 모든 노드가 그 칸의 기능을 알아야 한다(`carbon`은 `power-metrics`). */
+            energy?: components["schemas"]["EnergyPatch"];
             /**
              * @description HA 복구를 위해 비워 둘 용량: `{"nodes": N}`(메모리가 가장 큰 노드 N대, 1~8), `{"percent": P}`(1~90),
              *     `"none"`(예약 없음). HA VM을 켤 때 넘으면 409 `ha_capacity`다.
@@ -33793,6 +34015,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_DrRunSpec_DrRunStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_energy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnergySummary"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_energy_history: {
+        parameters: {
+            query?: {
+                /** @description 지금에서 끝나는 범위: `hour`, `day`, `week`, `month`(30일), `year`(365일) */
+                range?: "hour" | "day" | "week" | "month" | "year";
+                /** @description 범위 시작(유닉스 밀리초) */
+                from?: number;
+                /** @description 범위 끝(유닉스 밀리초, 없으면 지금) */
+                until?: number;
+                /** @description 돌려줄 점 수의 상한(1~1000, 기본 300). 기간 합은 묶기 전 칸으로 셈한다. */
+                points?: number;
+                /** @description 이 노드만(id나 이름). 없으면 클러스터 합 */
+                node?: string;
+                /** @description `current`면 탄소를 지금 설정의 강도로 다시 셈한다(기록은 잰 때의 강도). */
+                recompute?: "current";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnergyHistory"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {

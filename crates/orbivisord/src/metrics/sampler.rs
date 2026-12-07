@@ -11,10 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::future::join_all;
 use orbivisor_cluster::Cluster;
 use orbivisor_driver::{DiskCounters, Hypervisor, RuntimeStatus};
+use orbivisor_types::energy::carbon;
 use orbivisor_types::metrics::{IfaceSample, MAX_IFACE_SAMPLES, NodeSample, VmSample};
 use orbivisor_types::network::{USER_NETWORK, tap_name};
 use orbivisor_types::node::{InterfaceKind, NodeInterface, NodeSpec};
 use orbivisor_types::power::{ShareInputs, VmShareInput, vm_shares};
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -322,6 +324,7 @@ fn node_sample(
         power_source: None,
         power_age_s: None,
         power_estimated: false,
+        co2_rate: None,
     })
 }
 
@@ -377,6 +380,17 @@ fn vm_sample(
 }
 
 /// 지금 벽시계(유닉스 밀리초)
+/// `watts`의 탄소율(g CO2e/h) = W × 그 순간의 탄소 강도 ÷ 1000. 설정 `energy.carbon`이 없거나 읽지 못하면 없다.
+fn co2_rate(cluster: &Cluster, watts: f64, t: i64) -> Option<f64> {
+    let settings = cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+        .ok()
+        .flatten()?;
+    let carbon = settings.spec.energy.as_ref()?.carbon.as_ref();
+    let g = carbon::intensity_at(carbon, u64::try_from(t).ok()?)?;
+    Some(watts * f64::from(g) / 1000.0)
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -533,6 +547,8 @@ impl Sampler {
                 sample.power_source = Some(p.source);
                 sample.power_age_s = Some(p.age_s);
                 sample.power_estimated = p.estimated;
+                // 잰 때의 탄소 강도로 탄소율(g/h, 계획 93-2 — 설정이 없으면 없음)
+                sample.co2_rate = co2_rate(&self.cluster, p.watts, t);
                 let busy = prev
                     .cpu
                     .zip(now.cpu)
@@ -1043,6 +1059,53 @@ mod tests {
             rx_dropped: errors * 3,
             tx_dropped: errors * 4,
         }
+    }
+
+    /// 계획 93-2: 탄소율은 W × 그 순간의 강도 ÷ 1000(g/h), 설정이 없으면 없다.
+    #[tokio::test]
+    async fn co2_rate_uses_the_intensity_at_the_sample_time() {
+        use orbivisor_types::backup_job::Weekday;
+        use orbivisor_types::energy::{CarbonSchedule, CarbonSettings, EnergySettings};
+        use orbivisor_types::resource::Resource;
+        let f = fixture().await;
+        // 2026-12-07(월) 10:00Z
+        let t = 1_796_637_600_000;
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), None);
+        f.cluster
+            .create(&Resource::new(SETTINGS_NAME, SettingsSpec::default()))
+            .await
+            .unwrap();
+        let mut settings = f
+            .cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .unwrap();
+        // 탄소 설정 없는 에너지(DPM만)도 없음
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), None);
+        settings.spec.energy = Some(EnergySettings {
+            carbon: Some(CarbonSettings {
+                intensity_g_per_kwh: 400,
+                schedule: vec![CarbonSchedule {
+                    days: vec![Weekday::Mon],
+                    from: "09:00".into(),
+                    until: "11:00".into(),
+                    intensity_g_per_kwh: 600,
+                }],
+                ..CarbonSettings::default()
+            }),
+            dpm: None,
+        });
+        f.cluster
+            .update_spec(
+                settings.id,
+                Some(settings.revision),
+                settings.labels.clone(),
+                &settings.spec,
+            )
+            .await
+            .unwrap();
+        assert_eq!(co2_rate(&f.cluster, 500.0, t), Some(300.0));
+        assert_eq!(co2_rate(&f.cluster, 500.0, t + 3_600_000), Some(200.0));
     }
 
     fn iface(name: &str, kind: InterfaceKind) -> NodeInterface {

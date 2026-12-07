@@ -219,3 +219,9 @@
 1 5fee56860ef54a1f7b99b9732b83475b0453cbac415ae508a26dc2c2423cb7da
 # 계획 93-1 + 93-4·93-5 합침: 위 두 판단(전력 칸·NodePower·Task)을 함께 담은 모양. 모두 선택 칸·기능 뒤에서만 쓰므로 같은 번호
 1 f072abfbe16f2e134bf750acc70cad63f55ab686e74eb16979a656ab94c9483b
+# 계획 93-2: SettingsSpec.energy.carbon(CarbonSettings{intensity_g_per_kwh, timezone, schedule[], pue} — 없으면 빠짐, timezone·schedule·pue는
+# 비면 빠짐, PATCH는 기능 power-metrics를 모두 알 때만 받음), NodeSample.co2_rate(측정 표본 — 저장 자료형 아님, 없으면 빠짐),
+# 경보 지표 node_metric power_w(새 열거 값 — 규칙 만들기는 power-metrics 뒤), 응답 타입(EnergySummary·EnergyHistory·EnergyTotals).
+# RRD 칸 id 18·19(power_w·co2_rate)는 따로 둔 {data_dir}/metrics/power/node.rrd(SeriesKind 7)에만 들고 앞 판은 power/를 보지 않으며
+# 기존 node.rrd의 칸 목록은 그대로다. 모두 선택 칸·기능 뒤라 옛 바이트 그대로 → 같은 번호
+1 eab67f4be4d7eb698dafe3d9e40a40be66c35ffa9cbd1f8786d645d27202cf42

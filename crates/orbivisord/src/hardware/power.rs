@@ -8,10 +8,10 @@
 //! - 모델: 측정기가 표본의 CPU 사용률로(설정의 유휴·최대 W)
 //!
 //! WoL 포트(`ethtool IF`의 `Supports Wake-on`·`Wake-on`, 물리 이더넷만 — 본딩 포트는 `perm_hwaddr`)는 10분마다 읽는다.
-//! 유휴 W는 설정이 없으면 배운다: 측정 원천 값을 메모리에 1시간 두고 하루 한 번(원천이 바뀌면 다시) 5번째 백분위 —
-//! 93-2가 기록 파일의 Min30(1주)로 바꾼다. 파일 원천은 계획 82처럼 블로킹 스레드에서 시한 안에 읽고, 멈춘 읽기 위에 쌓지 않는다.
+//! 유휴 W는 설정이 없으면 배운다(계획 93-2부터): 지표 기록이 하루 한 번 전력 기록 파일의 Min30 칸(1주)을 넘기면
+//! [`PowerCache::learn_idle`]이 MIN 값의 5번째 백분위로 둔다(지금 원천이 측정 원천일 때만). 파일 원천은 계획 82처럼 블로킹 스레드에서 시한 안에 읽고, 멈춘 읽기 위에 쌓지 않는다.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,10 +39,6 @@ const WOL_EVERY: Duration = Duration::from_secs(600);
 const FILE_TIMEOUT: Duration = Duration::from_secs(4);
 /// `ipmitool`·`ethtool` 한 번의 시한
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
-/// 유휴 배우기에 두는 표본의 기간(93-2 전 잠정 — 메모리)
-const LEARN_WINDOW: Duration = Duration::from_secs(3600);
-/// 유휴를 다시 배우는 간격
-const RELEARN_EVERY: Duration = Duration::from_secs(86_400);
 /// `ethtool`로 읽는 포트 수의 상한
 const MAX_WOL_PORTS: usize = 16;
 
@@ -220,8 +216,6 @@ pub struct PowerCache {
     values: BTreeMap<PowerSource, Measured>,
     /// 수집기 SDR의 W 센서(호스트 안 IPMI — DCMI를 하지 않는 BMC의 대신)
     pub(super) inband_sdr: Option<(f64, Instant)>,
-    /// 유휴 배우기 재료(측정 원천만, 1시간)
-    cells: VecDeque<(Instant, f64, PowerSource)>,
     /// 배운 유휴 W(값·원천·때)
     learned: Option<(u32, PowerSource, Instant)>,
     /// 마지막 표본이 고른 원천
@@ -292,32 +286,27 @@ impl PowerCache {
             self.last = picked.map(|p| p.source);
         }
         let picked = picked?;
-        if !picked.source.estimated() {
-            self.cells.push_back((now, picked.watts, picked.source));
-            while self
-                .cells
-                .front()
-                .is_some_and(|(at, _, _)| now.duration_since(*at) > LEARN_WINDOW)
-            {
-                self.cells.pop_front();
-            }
-            let due = self.learned.is_none_or(|(_, source, at)| {
-                source != picked.source || now.duration_since(at) >= RELEARN_EVERY
-            });
-            if due {
-                let cells: Vec<(f64, PowerSource)> =
-                    self.cells.iter().map(|(_, w, s)| (*w, *s)).collect();
-                if let Some(idle) = learn_idle(&cells, picked.source) {
-                    self.learned = Some((idle, picked.source, now));
-                }
-            }
-        }
         Some(PowerNow {
             watts: picked.watts,
             source: picked.source,
             age_s: picked.age_s,
             estimated: picked.source.estimated(),
         })
+    }
+
+    /// 전력 기록 `Min30` 칸(1주)의 MIN·AVG 값으로 유휴 W를 배운다(계획 93-2, 설계 §6.2). 지금 원천이 없거나 추정(RAPL·모델)이면
+    /// 배우지 않는다(칸에 원천이 없으므로 지금 원천의 값으로 본다). 배웠으면 참.
+    pub fn learn_idle(&mut self, mins: &[f64], avgs: &[f64]) -> bool {
+        let Some(source) = self.last else {
+            return false;
+        };
+        match learn_idle(mins, avgs, source) {
+            Some(idle) => {
+                self.learned = Some((idle, source, Instant::now()));
+                true
+            }
+            None => false,
+        }
     }
 
     /// 유휴 W와 배운 값인지: 설정 `idle_w` → 배운 값(지금 원천의 것) → 없음
@@ -794,21 +783,31 @@ mod tests {
         );
     }
 
-    /// 유휴는 측정 원천 값으로 배우고, 설정이 있으면 설정 값
+    /// 유휴는 전력 기록의 Min30 칸으로 배우고(측정 원천일 때만), 설정이 있으면 설정 값
     #[tokio::test(start_paused = true)]
-    async fn idle_is_learned_from_measured_samples() {
+    async fn idle_is_learned_from_the_power_history() {
         let mut c = PowerCache::default();
-        for i in 0..200 {
-            c.set(PowerSource::HwmonMeter, Some(200.0 + f64::from(i)), None);
-            c.sample(Some(5.0));
-            tokio::time::advance(Duration::from_secs(5)).await;
-        }
-        // 칸이 처음 120개(200~319 W)가 될 때 배우고 하루 동안 그대로 → 5번째 백분위 205.95 → 206
-        assert_eq!(c.idle(), (Some(206), true));
+        let mins: Vec<f64> = (0..200).map(|i| 200.0 + f64::from(i)).collect();
+        let avgs = vec![400.0; 200];
+        // 원천을 아직 고르지 않았으면 배우지 않는다
+        assert!(!c.learn_idle(&mins, &avgs));
+        c.set(PowerSource::HwmonMeter, Some(300.0), None);
+        c.sample(Some(5.0));
+        assert!(c.learn_idle(&mins, &avgs));
+        // 5번째 백분위 209.95 → 210
+        assert_eq!(c.idle(), (Some(210), true));
         let info = c.info();
-        assert_eq!((info.idle_w, info.idle_learned), (Some(206), true));
+        assert_eq!((info.idle_w, info.idle_learned), (Some(210), true));
         c.config.idle_w = Some(150);
         assert_eq!(c.idle(), (Some(150), false));
+        // 추정 원천(RAPL)이면 새로 배우지 않는다
+        let mut r = PowerCache::default();
+        r.set(PowerSource::Rapl, Some(120.0), None);
+        r.sample(None);
+        assert!(!r.learn_idle(&mins, &avgs));
+        assert_eq!(r.idle(), (None, false));
+        // 칸이 하루치보다 적으면 배우지 않는다
+        assert!(!c.learn_idle(&mins[..10], &avgs));
     }
 
     #[test]

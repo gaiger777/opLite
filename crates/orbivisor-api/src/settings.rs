@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_types::energy::CarbonSettings;
 use orbivisor_types::history::HistorySettings;
 use orbivisor_types::metering::MeteringSettings;
 use orbivisor_types::node::{
@@ -140,6 +141,40 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(default)]
     pub acknowledge_memory_risk: bool,
+    /// 에너지(계획 93). 준 칸만 바꾼다. 모든 노드가 그 칸의 기능을 알아야 한다(`carbon`은 `power-metrics`).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub energy: Option<EnergyPatch>,
+}
+
+/// 에너지 설정에서 바꿀 것(계획 93)
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnergyPatch {
+    /// 탄소(계획 93-2) 전체: 기본 강도(g CO2e/kWh, 0~2000)·시간대(IANA)·주간 일정(64줄까지, 겹치면 뒤가 이김)·PUE(1.0~3.0).
+    /// `null`이면 지운다(탄소는 모름). 바꾸면 앞으로의 기록부터 그 강도다(지난 기록은 `GET /energy/history?recompute=current`로
+    /// 다시 본다). 맞지 않으면 400이다.
+    #[serde(default, deserialize_with = "crate::backup_jobs::present")]
+    #[schema(value_type = Option<CarbonSettings>, nullable, default)]
+    pub carbon: Option<Option<CarbonSettings>>,
+}
+
+/// 감사 설명: `settings energy carbon 424 g/kWh tz=Asia/Seoul schedule=2 pue=1.4` 또는 `settings energy carbon off`
+fn carbon_note(c: Option<&CarbonSettings>) -> String {
+    match c {
+        None => "settings energy carbon off".to_string(),
+        Some(c) => format!(
+            "settings energy carbon {} g/kWh tz={} schedule={} pue={}",
+            c.intensity_g_per_kwh,
+            if c.timezone.is_empty() {
+                "UTC"
+            } else {
+                &c.timezone
+            },
+            c.schedule.len(),
+            c.pue()
+        ),
+    }
 }
 
 /// 오버커밋률에서 바꿀 값(계획 86)
@@ -690,10 +725,20 @@ pub async fn patch_settings(
         && req.dr_max_parallel.is_none()
         && req.metering.is_none()
         && req.overcommit.is_none()
+        && req.energy.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering or overcommit",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit or energy",
         ));
+    }
+    // 옛 노드는 설정 `energy.carbon`을 풀지 못한다(계획 93-2, 검증보다 먼저).
+    let carbon = req.energy.as_ref().and_then(|e| e.carbon.clone());
+    if let Some(next) = &carbon {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::POWER_METRICS)?;
+        if let Some(c) = next {
+            c.validate()
+                .map_err(|e| ApiError::bad_request(format!("energy.carbon: {e}")))?;
+        }
     }
     // 옛 노드는 설정 `metering`을 풀지 못한다(계획 87, 검증보다 먼저).
     if let Some(patch) = req.metering {
@@ -946,9 +991,18 @@ pub async fn patch_settings(
             }
             *overcommit_notes.lock().unwrap() = notes;
         }
+        // 탄소를 통째로 바꾼다. 두 칸이 모두 비면 `energy`를 쓰지 않는다.
+        if let Some(next) = &carbon {
+            let mut energy = spec.energy.take().unwrap_or_default();
+            energy.carbon = next.clone();
+            spec.energy = (!energy.is_empty()).then_some(energy);
+        }
         Ok(())
     })
     .await?;
+    if let Some(next) = &carbon {
+        audit.detail(carbon_note(next.as_ref()));
+    }
     let overcommit_notes = overcommit_notes.into_inner().unwrap();
     if !overcommit_notes.is_empty() {
         audit.detail(overcommit_notes.join("; "));

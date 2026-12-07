@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backup_job::Weekday;
 use crate::dpm::{DpmSettings, hhmm};
+use crate::metrics::Tier;
 
 /// `SettingsSpec.energy`
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +193,229 @@ pub mod carbon {
         });
         Some(hit.map_or(base, |row| f32::from(row.intensity_g_per_kwh)))
     }
+}
+
+/// 기간 kWh·탄소(설계 §5.2). PUE를 곱한 값이다(기록에는 곱하지 않음 — §7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnergyTotals {
+    /// 값이 있는 칸의 에너지(kWh, PUE 곱함, 대기 몫 빼고)
+    pub kwh: f64,
+    /// 탄소(g CO2e, PUE 곱함). 탄소율을 아는 칸이 없으면(강도 설정 없음) `null`
+    pub co2_g: Option<f64>,
+    /// 값이 있는 칸 시간 ÷ (기간 − 대기 시간), 0~1
+    pub coverage: f64,
+    /// 기간 안 대기 시간(초)
+    pub standby_s: u64,
+    /// 대기 시간 × `standby_w`(kWh, PUE 곱함 — `kwh`에 넣지 않음)
+    pub standby_kwh: f64,
+    /// 원천이 추정(RAPL·모델)인 노드가 섞임(칸별 원천은 기록하지 않아 노드의 지금 원천으로 근사)
+    pub estimated: bool,
+    /// 6시간 층을 씀(기간이 1주를 넘거나 오래됨 — 칸 경계에서 잘린 몫과 `recompute`의 강도가 근사)
+    pub approx: bool,
+}
+
+/// 한 노드 전력 기록의 층 칸들(`HistoryScope::Power`의 답 — AVG 열)
+#[derive(Debug, Clone, Copy)]
+pub struct PowerCells<'a> {
+    pub tier: Tier,
+    /// 첫 칸의 시작(유닉스 ms)
+    pub start: i64,
+    /// 칸마다 평균 W
+    pub power_w: &'a [Option<f32>],
+    /// 칸마다 평균 g/h(잰 때의 강도)
+    pub co2_rate: &'a [Option<f32>],
+}
+
+/// `[a, b)`와 `[c, d)`가 겹치는 길이(ms)
+fn overlap(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    (b.min(d) - a.max(c)).max(0)
+}
+
+/// 기간 `[from, until)`의 kWh·탄소를 칸의 `AVG × 칸 길이`로 셈한다(설계 §5.2). 기간 끝에서 잘린 칸은 겹친 몫만 센다. 빈 칸은
+/// 더하지 않고 `coverage`로 보인다. `standby`(대기 구간, 유닉스 ms)는 기간과 겹친 만큼 `standby_s`·`standby_kwh`(`standby_w`
+/// × 시간)로 따로 셈한다. `recompute`가 있으면 기록된 탄소율 대신 지금 설정의 강도(칸 가운데 시각)로 다시 셈한다(§7.2).
+/// 결과에 `pue`를 곱한다.
+pub fn integrate(
+    cells: &PowerCells<'_>,
+    (from, until): (i64, i64),
+    standby: &[(i64, i64)],
+    standby_w: f64,
+    pue: f64,
+    recompute: Option<&CarbonSettings>,
+) -> EnergyTotals {
+    let step = cells.tier.step_ms();
+    let (mut wh, mut g, mut known_ms, mut co2_known) = (0f64, 0f64, 0i64, false);
+    for (k, w) in cells.power_w.iter().enumerate() {
+        let s = cells.start + k as i64 * step;
+        let o = overlap(s, s + step, from, until);
+        let Some(w) = w.filter(|w| w.is_finite() && o > 0) else {
+            continue;
+        };
+        let hours = o as f64 / 3_600_000.0;
+        let cell_wh = f64::from(w) * hours;
+        wh += cell_wh;
+        known_ms += o;
+        let rate = match recompute {
+            Some(c) => {
+                let mid = s.max(from) + o / 2;
+                let at = u64::try_from(mid).unwrap_or(0);
+                carbon::intensity_at(Some(c), at).map(|i| cell_wh / 1000.0 * f64::from(i))
+            }
+            None => cells
+                .co2_rate
+                .get(k)
+                .copied()
+                .flatten()
+                .filter(|r| r.is_finite())
+                .map(|r| f64::from(r) * hours),
+        };
+        if let Some(cell_g) = rate {
+            g += cell_g;
+            co2_known = true;
+        }
+    }
+    let standby_ms: i64 = standby
+        .iter()
+        .map(|(a, b)| overlap(*a, *b, from, until))
+        .sum::<i64>()
+        .min((until - from).max(0));
+    let measurable = (until - from - standby_ms).max(0);
+    let coverage = if measurable > 0 {
+        (known_ms as f64 / measurable as f64).min(1.0)
+    } else {
+        0.0
+    };
+    let standby_s = u64::try_from(standby_ms / 1000).unwrap_or(0);
+    EnergyTotals {
+        kwh: wh / 1000.0 * pue,
+        co2_g: co2_known.then_some(g * pue),
+        coverage,
+        standby_s,
+        standby_kwh: standby_s as f64 * standby_w / 3_600_000.0 * pue,
+        estimated: false,
+        approx: cells.tier == Tier::Hour6,
+    }
+}
+
+impl EnergyTotals {
+    /// 노드들의 합(같은 기간): 에너지·탄소·대기는 더하고, `coverage`는 평균, 표시는 하나라도. 탄소는 아는 노드가 있을 때만.
+    pub fn sum<'a>(list: impl IntoIterator<Item = &'a EnergyTotals>) -> EnergyTotals {
+        let mut out = EnergyTotals::default();
+        let mut n = 0usize;
+        for t in list {
+            n += 1;
+            out.kwh += t.kwh;
+            if let Some(g) = t.co2_g {
+                out.co2_g = Some(out.co2_g.unwrap_or(0.0) + g);
+            }
+            out.coverage += t.coverage;
+            out.standby_s += t.standby_s;
+            out.standby_kwh += t.standby_kwh;
+            out.estimated |= t.estimated;
+            out.approx |= t.approx;
+        }
+        if n > 0 {
+            out.coverage /= n as f64;
+        }
+        out
+    }
+}
+
+/// 오늘·이번 달의 시작(유닉스 ms): 시간대 `tz`(빈 값·모르는 이름은 UTC)의 지역 자정과 1일 자정
+pub fn period_starts(tz: &str, now_ms: i64) -> (i64, i64) {
+    let tz = carbon::zone(tz).unwrap_or(jiff::tz::TimeZone::UTC);
+    let Ok(ts) = jiff::Timestamp::from_millisecond(now_ms) else {
+        return (now_ms, now_ms);
+    };
+    let z = ts.to_zoned_datetime(tz);
+    let ms = |z: Result<jiff::ZonedDateTime, jiff::Error>| {
+        z.map_or(now_ms, |z| z.timestamp().as_millisecond())
+    };
+    let day = ms(z.start_of_day());
+    let month = ms(z.first_of_month().and_then(|m| m.start_of_day()));
+    (day, month)
+}
+
+/// `GET /energy`(설계 §13): 클러스터 지금 W·오늘/이번 달 kWh·탄소·노드별 줄
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnergySummary {
+    /// 지금 클러스터 W(답한 노드의 마지막 표본 합 — PUE 곱하지 않음). 아는 노드가 없으면 `null`
+    pub power_w: Option<f64>,
+    /// 지금 탄소 강도(g CO2e/kWh). 설정이 없으면 `null`
+    pub intensity_g_per_kwh: Option<f32>,
+    /// kWh·탄소에 곱한 PUE(설정이 없으면 1.0)
+    pub pue: f64,
+    /// 오늘·이번 달을 가른 시간대(탄소 설정의 것, 없으면 `UTC`)
+    pub timezone: String,
+    /// 오늘(지역 자정부터 지금까지) 합
+    pub today: EnergyTotals,
+    /// 이번 달(1일 자정부터) 합
+    pub month: EnergyTotals,
+    /// 노드마다(위트니스 빼고, 이름 순)
+    pub nodes: Vec<EnergyNodeRow>,
+    /// 대기(`standby`) 중인 노드 수
+    pub standby_nodes: u32,
+    /// 답하지 않은 노드
+    pub unreachable: Vec<String>,
+    /// 전력 기록을 모르는 옛 노드(기능 `power-metrics` 없음)
+    pub unsupported: Vec<String>,
+}
+
+/// `GET /energy`의 노드 한 줄
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnergyNodeRow {
+    pub node: uuid::Uuid,
+    pub name: String,
+    /// 지금 W(마지막 표본, 원천이 없거나 답이 없으면 `null`)
+    pub power_w: Option<f64>,
+    pub source: Option<crate::power::PowerSource>,
+    /// 원천이 추정(RAPL·모델)
+    pub estimated: bool,
+    /// 전원 관리 단계(`NodePower`가 있을 때만)
+    pub phase: Option<crate::dpm::PowerPhase>,
+    /// 오늘·이번 달 합(읽지 못했으면 `null`)
+    pub today: Option<EnergyTotals>,
+    pub month: Option<EnergyTotals>,
+}
+
+/// `GET /energy/history`(설계 §13): 노드 하나나 클러스터 합의 전력 열과 기간 합
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnergyHistory {
+    pub tier: crate::metrics::Tier,
+    /// 점 하나의 길이(층 간격 × 묶은 칸 수)
+    pub step_ms: i64,
+    /// 첫 점의 시각(유닉스 ms)
+    pub start: i64,
+    /// 점마다 평균 W(클러스터면 노드 합 — PUE 곱하지 않음)
+    pub power_w: Vec<Option<f32>>,
+    /// 점마다 평균 g CO2e/h(잰 때의 강도, `recompute=current`면 지금 설정의 강도)
+    pub co2_rate: Vec<Option<f32>>,
+    /// 기간 합(PUE 곱함)
+    pub totals: EnergyTotals,
+    pub pue: f64,
+    /// 지금 설정의 강도로 다시 셈했다(`recompute=current`)
+    pub recomputed: bool,
+    /// 노드마다 기간 합(이름 순)
+    pub nodes: Vec<EnergyNodeTotals>,
+    /// 답하지 않은 노드
+    pub unreachable: Vec<String>,
+    /// 전력 기록을 모르는 옛 노드
+    pub unsupported: Vec<String>,
+    /// 시계가 크게 어긋나 다른 층·칸으로 답해 합에서 뺀 노드
+    pub skewed: Vec<String>,
+}
+
+/// 노드 하나의 기간 합
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnergyNodeTotals {
+    pub node: uuid::Uuid,
+    pub name: String,
+    pub totals: EnergyTotals,
 }
 
 #[cfg(test)]
@@ -443,5 +667,218 @@ mod tests {
             intensity_at(Some(&odd), ms("2026-01-15T08:30:00Z")),
             Some(500.0)
         );
+    }
+
+    const H: i64 = 3_600_000;
+    /// 2026-12-07T00:00Z(월요일)
+    const T0: i64 = 1_796_601_600_000;
+
+    fn cells<'a>(
+        tier: Tier,
+        start: i64,
+        w: &'a [Option<f32>],
+        co2: &'a [Option<f32>],
+    ) -> PowerCells<'a> {
+        PowerCells {
+            tier,
+            start,
+            power_w: w,
+            co2_rate: co2,
+        }
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn t0_is_monday_midnight_utc() {
+        assert_eq!(ms("2026-12-07T00:00:00Z"), T0 as u64);
+    }
+
+    #[test]
+    fn integrate_sums_avg_times_cell_length() {
+        // 1분 칸 60개 × 600 W = 1시간 → 0.6 kWh, 탄소 300 g/h → 300 g
+        let w = vec![Some(600.0); 60];
+        let co2 = vec![Some(300.0); 60];
+        let t = integrate(
+            &cells(Tier::Min1, T0, &w, &co2),
+            (T0, T0 + H),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert!(near(t.kwh, 0.6), "{t:?}");
+        assert!(near(t.co2_g.unwrap(), 300.0));
+        assert!(near(t.coverage, 1.0));
+        assert!(!t.approx && !t.estimated);
+        assert_eq!((t.standby_s, t.standby_kwh), (0, 0.0));
+        // 기간 끝에서 잘린 칸은 겹친 몫만: 30초 시작 → 59.5분
+        let t = integrate(
+            &cells(Tier::Min1, T0, &w, &co2),
+            (T0 + 30_000, T0 + H),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert!(near(t.kwh, 0.6 * 59.5 / 60.0));
+        assert!(near(t.coverage, 1.0));
+    }
+
+    #[test]
+    fn integrate_leaves_unknown_cells_to_coverage() {
+        // 반은 모름, 탄소 설정 없음
+        let mut w = vec![Some(1000.0); 30];
+        w.extend(vec![None; 30]);
+        let co2 = vec![None; 60];
+        let t = integrate(
+            &cells(Tier::Min1, T0, &w, &co2),
+            (T0, T0 + H),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert!(near(t.kwh, 0.5));
+        assert_eq!(t.co2_g, None);
+        assert!(near(t.coverage, 0.5));
+        // 칸이 하나도 없으면 0과 coverage 0
+        let t = integrate(
+            &cells(Tier::Min1, T0, &[], &[]),
+            (T0, T0 + H),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert_eq!((t.kwh, t.co2_g, t.coverage), (0.0, None, 0.0));
+    }
+
+    #[test]
+    fn integrate_counts_standby_apart_and_applies_pue() {
+        // 첫 30분 대기(칸 모름), 뒤 30분 400 W. 대기 전력 10 W, PUE 1.5
+        let mut w = vec![None; 30];
+        w.extend(vec![Some(400.0); 30]);
+        let co2 = w.iter().map(|v| v.map(|w| w * 0.5)).collect::<Vec<_>>();
+        let t = integrate(
+            &cells(Tier::Min1, T0, &w, &co2),
+            (T0, T0 + H),
+            &[(T0 - H, T0 + H / 2)],
+            10.0,
+            1.5,
+            None,
+        );
+        assert_eq!(t.standby_s, 1800);
+        assert!(near(t.standby_kwh, 10.0 * 0.5 / 1000.0 * 1.5));
+        assert!(near(t.kwh, 0.2 * 1.5));
+        assert!(near(t.co2_g.unwrap(), 100.0 * 1.5));
+        // 대기 시간은 coverage의 분모에서 뺀다
+        assert!(near(t.coverage, 1.0));
+    }
+
+    #[test]
+    fn integrate_on_six_hour_cells_is_approximate() {
+        let w = vec![Some(100.0); 4];
+        let t = integrate(
+            &cells(Tier::Hour6, T0, &w, &[]),
+            (T0, T0 + 24 * H),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert!(near(t.kwh, 2.4));
+        assert!(t.approx);
+        let w = vec![Some(100.0); 12];
+        let t = integrate(
+            &cells(Tier::Raw5s, T0, &w, &[]),
+            (T0, T0 + 60_000),
+            &[],
+            0.0,
+            1.0,
+            None,
+        );
+        assert!(near(t.kwh, 100.0 / 60.0 / 1000.0));
+        assert!(!t.approx);
+    }
+
+    #[test]
+    fn integrate_recomputes_with_the_current_schedule() {
+        use Weekday::*;
+        // 기록은 0 g/h(그때 강도 0), 지금 설정은 평일 00:00~01:00 1000, 그 밖 500
+        let now = CarbonSettings {
+            intensity_g_per_kwh: 500,
+            schedule: vec![row(&[Mon], "00:00", "01:00", 1000)],
+            ..CarbonSettings::default()
+        };
+        let w = vec![Some(1000.0); 120];
+        let co2 = vec![Some(0.0); 120];
+        let c = cells(Tier::Min1, T0, &w, &co2);
+        let recorded = integrate(&c, (T0, T0 + 2 * H), &[], 0.0, 1.0, None);
+        assert_eq!(recorded.co2_g, Some(0.0));
+        let t = integrate(&c, (T0, T0 + 2 * H), &[], 0.0, 1.0, Some(&now));
+        // 1 kWh × 1000 + 1 kWh × 500
+        assert!(near(t.co2_g.unwrap(), 1500.0), "{t:?}");
+        assert!(near(t.kwh, 2.0));
+    }
+
+    #[test]
+    fn totals_add_up_over_nodes() {
+        let a = EnergyTotals {
+            kwh: 1.0,
+            co2_g: Some(400.0),
+            coverage: 1.0,
+            standby_s: 10,
+            standby_kwh: 0.1,
+            estimated: false,
+            approx: false,
+        };
+        let b = EnergyTotals {
+            kwh: 2.0,
+            co2_g: None,
+            coverage: 0.5,
+            estimated: true,
+            ..EnergyTotals::default()
+        };
+        let s = EnergyTotals::sum([&a, &b]);
+        assert!(near(s.kwh, 3.0));
+        assert_eq!(s.co2_g, Some(400.0));
+        assert!(near(s.coverage, 0.75));
+        assert_eq!(s.standby_s, 10);
+        assert!(s.estimated && !s.approx);
+        assert_eq!(EnergyTotals::sum([]), EnergyTotals::default());
+        // 응답 꼴: 모든 칸을 쓴다(탄소 모름은 null)
+        assert_eq!(
+            serde_json::to_value(b).unwrap(),
+            json!({ "kwh": 2.0, "co2_g": null, "coverage": 0.5, "standby_s": 0, "standby_kwh": 0.0,
+                    "estimated": true, "approx": false })
+        );
+    }
+
+    #[test]
+    fn periods_follow_the_time_zone() {
+        // 2026-12-07T10:00Z — UTC는 그날 자정·12월 1일, 서울(+9)도 같은 날, 뉴욕(-5)은 전날 6일
+        let now = ms("2026-12-07T10:00:00Z") as i64;
+        assert_eq!(
+            period_starts("", now),
+            (T0, ms("2026-12-01T00:00:00Z") as i64)
+        );
+        assert_eq!(
+            period_starts("Asia/Seoul", now),
+            (
+                ms("2026-12-06T15:00:00Z") as i64,
+                ms("2026-11-30T15:00:00Z") as i64
+            )
+        );
+        assert_eq!(
+            period_starts("America/New_York", ms("2026-12-01T03:00:00Z") as i64),
+            (
+                ms("2026-11-30T05:00:00Z") as i64,
+                ms("2026-11-01T04:00:00Z") as i64 // 11월 1일은 아직 일광 절약(-4)
+            )
+        );
+        assert_eq!(period_starts("Mars/Base", now).0, T0);
     }
 }

@@ -217,6 +217,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/metrics/nodes", Root(ClusterRead)),
     ("GET", "/nodes/{key}/metrics/history", Root(ClusterRead)),
     ("GET", "/metrics/cluster", Root(ClusterRead)),
+    // 에너지(계획 93-2): 노드 읽기와 같다.
+    ("GET", "/energy", Root(ClusterRead)),
+    ("GET", "/energy/history", Root(ClusterRead)),
     ("GET", "/metrics", Root(ClusterRead)),
     ("GET", "/vms/{key}/metrics", Read(Vm)),
     // VM 사용 목록(계획 80): 핸들러가 읽을 수 있는 VM만 돌려준다.

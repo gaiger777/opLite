@@ -199,6 +199,8 @@ pub enum NodeAlertMetric {
     TempMax,
     /// 물리 포트의 받기·보내기 오류 합/초(계획 82 — 기능 `hardware-health`)
     NetErrors,
+    /// 노드 전력 W(계획 93 — 기능 `power-metrics`)
+    PowerW,
 }
 
 impl NodeAlertMetric {
@@ -213,6 +215,7 @@ impl NodeAlertMetric {
             Self::NetTx => "net_tx",
             Self::TempMax => "temp_max",
             Self::NetErrors => "net_errors",
+            Self::PowerW => "power_w",
         }
     }
 
@@ -228,6 +231,7 @@ impl NodeAlertMetric {
             Self::NetTx => s.net_tx_bps,
             Self::TempMax => s.temp_max_c,
             Self::NetErrors => s.net_errors,
+            Self::PowerW => s.power_w,
         };
         v.filter(|v| v.is_finite())
     }
@@ -910,6 +914,22 @@ impl AlertCondition {
     /// 계획 89 조건(기능 `flow-observe`)인지
     pub fn is_flow(&self) -> bool {
         matches!(self, Self::FlowDenied { .. })
+    }
+
+    /// 계획 93 지표(기능 `power-metrics`)를 쓰는지(트리면 잎 가운데 하나라도)
+    pub fn is_power(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_power());
+        }
+        matches!(
+            self,
+            Self::NodeMetric {
+                metric: NodeAlertMetric::PowerW,
+                ..
+            }
+        )
     }
 
     /// 계획 86 조건(기능 `overcommit`)인지
@@ -3325,6 +3345,26 @@ mod tests {
                 .is_hardware()
         );
         assert!(c(json!({"kind": "node_link_down", "speed_drop": true})).is_hardware());
+        // 계획 93-2: 전력 지표는 기능 `power-metrics`(트리 잎도), 하드웨어 조건은 아님
+        let power =
+            c(json!({"kind": "node_metric", "metric": "power_w", "op": "gt", "value": 500}));
+        assert!(power.is_power() && !power.is_hardware());
+        assert_eq!(power.evaluator(), Evaluator::Node);
+        assert!(
+            !c(json!({"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 5})).is_power()
+        );
+        let tree = c(json!({"kind": "any", "of": [
+            {"kind": "node_offline"},
+            {"kind": "node_metric", "metric": "power_w", "op": "gt", "value": 500}
+        ]}));
+        assert!(tree.is_power());
+        let mut s = node_sample();
+        assert_eq!(NodeAlertMetric::PowerW.read(&s), None);
+        s.power_w = Some(512.5);
+        assert_eq!(
+            power.observe_node(&s),
+            Some(Observation::new(true, Some(512.5)))
+        );
         assert!(!c(json!({"kind": "node_link_down"})).is_hardware());
         assert!(c(json!({"kind": "any", "of": [{"kind": "node_offline"}, {"kind": "hw_raid_degraded"}]})).is_hardware());
         // 기본값·범위
@@ -3549,6 +3589,7 @@ mod tests {
             power_source: None,
             power_age_s: None,
             power_estimated: false,
+            co2_rate: None,
         }
     }
 

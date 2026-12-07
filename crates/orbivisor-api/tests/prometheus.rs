@@ -50,6 +50,7 @@ impl MetricsSource for NowMetrics {
                         power_source: None,
                         power_age_s: None,
                         power_estimated: false,
+                        co2_rate: None,
                     }],
                 }),
                 vms: vec![],

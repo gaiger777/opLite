@@ -3,7 +3,8 @@
 //! (`PushMetricsHistory`), 지운 VM·풀의 파일을 지운다.
 //!
 //! 파일은 `{data_dir}/metrics`(`node.rrd`, `vm/{id}.rrd`, `pool/{id}.rrd`)에 있고 핸들은 연 채 둔다. 계획 81의 할당·
-//! 프로비전은 같은 모양으로 `alloc/` 아래 따로 둔다(앞 판이 기존 파일을 그대로 읽게). 파일 IO는 막히는
+//! 프로비전은 같은 모양으로 `alloc/` 아래, 계획 93-2의 노드 전력은 `power/node.rrd`에 따로 둔다(앞 판이 기존 파일을 그대로
+//! 읽게). 파일 IO는 막히는
 //! 호출이므로 비동기 쪽([`HistoryWriter`], 노드 간 서버)은 `spawn_blocking`에서 부른다.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -90,6 +91,8 @@ enum Key {
     NodeAlloc,
     VmAlloc(Uuid),
     PoolProv(Uuid),
+    /// 계획 93-2: 노드 전력·탄소율(`power/node.rrd`)
+    NodePower,
 }
 
 impl Key {
@@ -101,6 +104,7 @@ impl Key {
             Self::NodeAlloc => SeriesKind::NodeAlloc,
             Self::VmAlloc(_) => SeriesKind::VmAlloc,
             Self::PoolProv(_) => SeriesKind::PoolProv,
+            Self::NodePower => SeriesKind::NodePower,
         }
     }
 
@@ -112,6 +116,7 @@ impl Key {
             Self::NodeAlloc => rrd::node_alloc_path(dir),
             Self::VmAlloc(id) => rrd::vm_alloc_path(dir, id),
             Self::PoolProv(id) => rrd::pool_prov_path(dir, id),
+            Self::NodePower => rrd::node_power_path(dir),
         }
     }
 
@@ -201,7 +206,17 @@ pub struct History {
     behind: Mutex<HashSet<Key>>,
     /// 파일 오류 종류마다 마지막으로 경고한 때
     warned: Mutex<HashMap<&'static str, i64>>,
+    /// 유휴 W 배우기(계획 93-2): 전력 기록 `Min30` 칸(1주)의 MIN·AVG를 넘기면 배웠는지 돌려준다. 없으면 배우지 않는다.
+    idle_sink: Mutex<Option<IdleSink>>,
+    /// 다음 유휴 배우기 시각(ms)
+    next_learn: Mutex<i64>,
 }
+
+/// 유휴 W를 배우는 쪽(하드웨어 수집기의 전력 캐시): (MIN 열, AVG 열) → 배웠는지
+pub type IdleSink = Arc<dyn Fn(&[f64], &[f64]) -> bool + Send + Sync>;
+/// 유휴를 배운 뒤 다시 배우기까지(하루 한 번 — 설계 §6.2), 배우지 못했으면 다시 해 보기까지
+const RELEARN_IDLE_MS: i64 = 86_400_000;
+const RETRY_IDLE_MS: i64 = 3_600_000;
 
 /// 기록 때 Raft에서 센 할당·프로비전(계획 81 설계 §3.1). 주인을 모르거나(시험) Raft를 읽지 못하면 비어 그 칸은
 /// NaN이다.
@@ -387,6 +402,8 @@ impl History {
             last_flush: Mutex::default(),
             behind: Mutex::default(),
             warned: Mutex::default(),
+            idle_sink: Mutex::default(),
+            next_learn: Mutex::default(),
         };
         history.restore();
         history
@@ -396,6 +413,11 @@ impl History {
     pub fn with_owner(mut self, node: Uuid, cluster: Arc<Cluster>) -> Self {
         self.owner = Some((node, cluster));
         self
+    }
+
+    /// 유휴 W를 전력 기록으로 배우게 한다(계획 93-2 — 기록할 때 하루 한 번, 배우지 못하면 한 시간마다 다시).
+    pub fn learn_idle_into(&self, sink: IdleSink) {
+        *self.idle_sink.lock().unwrap() = Some(sink);
     }
 
     /// 파일을 쓰는지(`[metrics] history`)
@@ -426,9 +448,28 @@ impl History {
                 }
             };
             restored += points.len();
+            // 노드 점에는 같은 칸의 전력·탄소율을 함께 되살린다(계획 93-2).
+            let power: HashMap<i64, Vec<Option<f32>>> = if key == Key::Node {
+                match self.handle(Key::NodePower, false) {
+                    Ok(Some(h)) => (h.lock().unwrap().read(Tier::Raw5s, from, now).ok())
+                        .map(|read| raw_points(&read).into_iter().collect())
+                        .unwrap_or_default(),
+                    _ => HashMap::new(),
+                }
+            } else {
+                HashMap::new()
+            };
             for (t, values) in points {
                 match key {
-                    Key::Node => self.store.push_node(NodeSample::from_values(t, &values)),
+                    Key::Node => {
+                        let mut sample = NodeSample::from_values(t, &values);
+                        if let Some(p) = power.get(&t) {
+                            let v = |i: usize| p.get(i).copied().flatten().map(f64::from);
+                            sample.power_w = v(0);
+                            sample.co2_rate = v(1);
+                        }
+                        self.store.push_node(sample)
+                    }
                     Key::Vm(id) => self.store.push_vm(id, VmSample::from_values(t, &values)),
                     _ => {}
                 }
@@ -493,7 +534,7 @@ impl History {
         let tick = open.tick;
         if open.files.len() >= self.max_open
             && let Some(oldest) = (open.files.iter())
-                .filter(|(k, _)| !matches!(k, Key::Node | Key::NodeAlloc))
+                .filter(|(k, _)| !matches!(k, Key::Node | Key::NodeAlloc | Key::NodePower))
                 .min_by_key(|(_, e)| e.used)
                 .map(|(k, _)| *k)
         {
@@ -520,7 +561,7 @@ impl History {
             SeriesKind::Pool => "pool".to_string(),
             SeriesKind::VmAlloc => format!("{}/vm", rrd::ALLOC_DIR),
             SeriesKind::PoolProv => format!("{}/pool", rrd::ALLOC_DIR),
-            SeriesKind::Node | SeriesKind::NodeAlloc => return vec![],
+            SeriesKind::Node | SeriesKind::NodeAlloc | SeriesKind::NodePower => return vec![],
         };
         let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
             return vec![];
@@ -566,6 +607,11 @@ impl History {
             &with_alloc(&node, allocs.node),
             &mut failures,
         );
+        // 전력은 따로 둔 파일에, 전력을 아는 점만 쓴다(원천이 없는 노드는 파일을 만들지 않는다 — 계획 93-2).
+        let power: Vec<_> = (pending.node.iter())
+            .filter_map(|s| Some((s.t, s.power_values()?.to_vec())))
+            .collect();
+        self.append(Key::NodePower, &power, &mut failures);
         for (id, samples) in &pending.vms {
             let points: Vec<_> = samples.iter().map(|s| (s.t, s.values().to_vec())).collect();
             self.append(Key::Vm(*id), &points, &mut failures);
@@ -637,7 +683,37 @@ impl History {
             }
         }
         self.report(&failures, now);
+        self.learn_idle(now);
         failures.count()
+    }
+
+    /// 때가 되었으면 전력 기록 `Min30` 칸(지난 1주)의 MIN·AVG로 유휴 W를 배우게 한다(계획 93-2, 설계 §6.2).
+    fn learn_idle(&self, now: i64) {
+        let Some(sink) = self.idle_sink.lock().unwrap().clone() else {
+            return;
+        };
+        if now < *self.next_learn.lock().unwrap() {
+            return;
+        }
+        let week = Tier::Min30.span_ms();
+        let learned = match self.columns(Key::NodePower, Tier::Min30, now - week, now) {
+            Ok((_, columns)) => {
+                let w = &columns[0];
+                let mins: Vec<f64> = w.iter().map(|a| f64::from(a.min)).collect();
+                let avgs: Vec<f64> = w.iter().map(|a| f64::from(a.avg)).collect();
+                sink(&mins, &avgs)
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "cannot read the power history to learn the idle power");
+                false
+            }
+        };
+        *self.next_learn.lock().unwrap() = now
+            + if learned {
+                RELEARN_IDLE_MS
+            } else {
+                RETRY_IDLE_MS
+            };
     }
 
     /// 이 기록의 할당·프로비전을 Raft에서 센다(계획 81). 주인을 모르거나 읽지 못하면 비어 있다.
@@ -750,7 +826,33 @@ impl History {
                 Ok(reply)
             }
             HistoryScope::Demand => self.demand(q, now),
+            HistoryScope::Power => self.power(q, now),
         }
+    }
+
+    /// 노드 전력 기록(계획 93-2): `power_w`·`co2_rate` 열을 칸 그대로(점을 묶지 않음 — 읽는 쪽이 kWh를 셈한다). 지난
+    /// 1시간은 아직 파일에 쓰지 않은 저장소 점으로 메운다. 막히는 호출이다.
+    fn power(&self, q: &HistoryQuery, now: i64) -> Result<HistoryReply, HistoryError> {
+        let tier = choose_tier(q.from, q.until, now);
+        let (first, columns) = self.columns(Key::NodePower, tier, q.from, q.until)?;
+        let step = tier.step_ms();
+        let mut reply = HistoryReply {
+            tier,
+            step_ms: step,
+            start: first * step,
+            columns: BTreeMap::new(),
+            stats: BTreeMap::new(),
+            pct: BTreeMap::new(),
+            covered_from: None,
+            top: vec![],
+            host_mem_mib: None,
+        };
+        for (field, column) in SeriesKind::NodePower.fields().iter().zip(&columns) {
+            reply
+                .columns
+                .insert(field.as_str().to_string(), to_cf(column));
+        }
+        Ok(reply)
     }
 
     /// 용량 예측(계획 81 §3.3)의 VM 수요: 이 노드가 주인인 VM(주인을 모르면 파일이 있는 VM 모두) 기록의 `Hour6` 칸을
@@ -956,6 +1058,13 @@ impl History {
                         fill(s.t, &s.values());
                     }
                 }
+                Key::NodePower => {
+                    for s in self.store.node_window(from, until) {
+                        if let Some(v) = s.power_values() {
+                            fill(s.t, &v);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -1101,6 +1210,7 @@ impl History {
             (alloc.clone(), true),
             (alloc.join("vm"), false),
             (alloc.join("pool"), false),
+            (dir.join(rrd::POWER_DIR), true),
         ];
         let now = std::time::SystemTime::now();
         let mut removed = 0;
@@ -1590,7 +1700,7 @@ impl Scanner {
             Key::Pool(id) | Key::PoolProv(id) => {
                 matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None))
             }
-            Key::Node | Key::NodeAlloc => false,
+            Key::Node | Key::NodeAlloc | Key::NodePower => false,
         };
         if !still_gone {
             return;
@@ -1643,6 +1753,7 @@ mod tests {
             power_source: None,
             power_age_s: None,
             power_estimated: false,
+            co2_rate: None,
         }
     }
 
@@ -1770,6 +1881,124 @@ mod tests {
         // 되살린 점은 다시 쓰지 않는다(시계 뒤로 경고 없음).
         history.flush(&HashMap::new());
         assert!(history.behind.lock().unwrap().is_empty());
+    }
+
+    /// 계획 93-2: 전력을 아는 노드 점만 `power/node.rrd`에 쓰고(원천이 없으면 파일을 만들지 않음), `Power` 조회는 칸
+    /// 그대로(묶지 않음) 전력·탄소율 열을 낸다. 다시 열면 노드 점에 전력이 되살아난다.
+    #[test]
+    fn power_is_written_apart_and_read_whole() {
+        let f = Fx::new();
+        f.push(4, None);
+        f.clock.set(T0 + 21_000);
+        f.history.flush(&HashMap::new());
+        assert!(rrd::node_path(&f.metrics_dir()).exists());
+        assert!(
+            !rrd::node_power_path(&f.metrics_dir()).exists(),
+            "no power reading, no power file"
+        );
+        let q = query(HistoryScope::Power, T0, T0 + 115_000, 10);
+        let r = f.history.read(&q).unwrap();
+        assert!(r.columns["power_w"].avg.iter().all(Option::is_none));
+
+        for k in 4..24 {
+            let mut s = node_at(T0 + k * 5_000, 1.0);
+            s.power_w = Some(200.0 + k as f64);
+            s.co2_rate = (k % 2 == 0).then_some(80.0);
+            f.store.push_node(s);
+        }
+        // 아직 쓰지 않은 점도 5초 층 조회에 든다.
+        let r = f.history.read(&q).unwrap();
+        assert_eq!(r.columns["power_w"].avg[4], Some(204.0));
+        f.clock.set(T0 + 121_000);
+        f.history.flush(&HashMap::new());
+        assert!(rrd::node_power_path(&f.metrics_dir()).exists());
+        // 노드 기록 파일의 칸 목록은 그대로다(전력 열이 없다).
+        let node = f
+            .history
+            .read(&query(HistoryScope::Node, T0, T0 + 115_000, 300))
+            .unwrap();
+        assert!(!node.columns.contains_key("power_w"));
+
+        let (store, history) = f.reopen();
+        let r = history.read(&q).unwrap();
+        assert_eq!((r.tier, r.step_ms, r.start), (Tier::Raw5s, 5_000, T0));
+        // 점 수(10)로 묶지 않는다: 24칸 그대로
+        assert_eq!(r.columns["power_w"].avg.len(), 24);
+        assert_eq!(r.columns["power_w"].avg[..4], [None; 4]);
+        assert_eq!(r.columns["power_w"].avg[5], Some(205.0));
+        assert_eq!(r.columns["co2_rate"].avg[4], Some(80.0));
+        assert_eq!(r.columns["co2_rate"].avg[5], None);
+        assert!(r.stats.is_empty() && r.pct.is_empty());
+        let restored = store.node_window(T0, T0 + 115_000);
+        assert_eq!(restored[0].power_w, None);
+        assert_eq!(restored[6].power_w, Some(206.0));
+        assert_eq!(restored[6].co2_rate, Some(80.0));
+        assert_eq!(restored[7].co2_rate, None);
+        // 하루 범위는 1분 층
+        let day = history
+            .read(&query(
+                HistoryScope::Power,
+                T0 - 86_000_000,
+                T0 + 120_000,
+                300,
+            ))
+            .unwrap();
+        assert_eq!(day.tier, Tier::Min1);
+        // 닫힌 마지막 분(T0+1분~2분, 12~23번째 점)의 평균
+        assert_eq!(
+            day.columns["power_w"].avg.iter().flatten().last(),
+            Some(&217.5)
+        );
+    }
+
+    /// 계획 93-2: 유휴 W는 기록할 때 전력 기록의 Min30 칸으로 배우고, 배우면 하루, 못 배우면 한 시간 뒤에 다시 본다.
+    #[test]
+    fn idle_learning_reads_the_power_history_daily() {
+        let f = Fx::new();
+        let calls = Arc::new(Mutex::new(Vec::<(usize, Option<f64>)>::new()));
+        let answer = Arc::new(Mutex::new(false));
+        {
+            let (calls, answer) = (calls.clone(), answer.clone());
+            f.history
+                .learn_idle_into(Arc::new(move |mins: &[f64], avgs: &[f64]| {
+                    let known = mins
+                        .iter()
+                        .copied()
+                        .filter(|v| !v.is_nan())
+                        .collect::<Vec<_>>();
+                    assert_eq!(mins.len(), avgs.len());
+                    calls
+                        .lock()
+                        .unwrap()
+                        .push((known.len(), known.first().copied()));
+                    *answer.lock().unwrap()
+                }));
+        }
+        let push = |ks: std::ops::Range<i64>| {
+            for k in ks {
+                let mut s = node_at(T0 + k * 5_000, 1.0);
+                s.power_w = Some(if k == 100 { 250.0 } else { 300.0 });
+                f.store.push_node(s);
+            }
+        };
+        push(0..24);
+        f.clock.set(T0 + 121_000);
+        f.history.flush(&HashMap::new());
+        // Min30 칸은 아직 닫히지 않았다 — 값 있는 칸 없음, 한 시간 뒤에 다시
+        assert_eq!(calls.lock().unwrap().as_slice(), &[(0, None)]);
+        push(24..360);
+        f.clock.set(T0 + 1_801_000);
+        f.history.flush(&HashMap::new());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        *answer.lock().unwrap() = true;
+        f.clock.set(T0 + 121_000 + 3_600_000);
+        f.history.flush(&HashMap::new());
+        // 첫 30분 칸이 닫혔다: MIN = 250 W
+        assert_eq!(calls.lock().unwrap()[1], (1, Some(250.0)));
+        // 배웠으면 하루 동안 다시 보지 않는다
+        f.clock.set(T0 + 121_000 + 7_200_000);
+        f.history.flush(&HashMap::new());
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     /// 1시간보다 긴 범위는 1분 층(AVG·MAX·MIN)이고 백분위는 근사다. 앞 칸을 모르면 `covered_from`이 알린다.

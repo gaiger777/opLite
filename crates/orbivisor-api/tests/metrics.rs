@@ -101,6 +101,7 @@ fn node_sample(t: i64) -> NodeSample {
         power_source: None,
         power_age_s: None,
         power_estimated: false,
+        co2_rate: None,
     }
 }
 

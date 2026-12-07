@@ -30,6 +30,7 @@ mod declarative;
 pub mod dr;
 mod drain;
 mod drift;
+mod energy;
 pub mod error;
 mod fan_out;
 mod fence;
@@ -356,6 +357,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(metrics::list_vm_metrics))
         .routes(routes!(metrics_history::get_node_history))
         .routes(routes!(metrics_history::get_cluster_history))
+        .routes(routes!(energy::get_energy))
+        .routes(routes!(energy::get_energy_history))
         .routes(routes!(prometheus::get_prometheus))
         .routes(routes!(r::list_alert_rules, alerts::create_alert_rule))
         .routes(routes!(alerts::preview::preview_alert_rule))

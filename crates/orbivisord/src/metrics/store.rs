@@ -353,6 +353,7 @@ mod tests {
             power_source: None,
             power_age_s: None,
             power_estimated: false,
+            co2_rate: None,
         }
     }
 

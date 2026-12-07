@@ -1082,6 +1082,13 @@ impl Member {
         let lease_stale = ha
             .clone()
             .map(|guard| Arc::new(move || guard.stale()) as crate::hardware::LeaseStale);
+        // 유휴 W는 전력 기록으로 배운다(계획 93-2).
+        if let Some(shared) = &hardware_shared {
+            let shared = shared.clone();
+            history.learn_idle_into(Arc::new(move |mins: &[f64], avgs: &[f64]| {
+                shared.learn_power_idle(mins, avgs)
+            }));
+        }
         let hardware = hardware_config.zip(hardware_shared).map(|(c, shared)| {
             on(&rt.work, || {
                 crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared, lease_stale)

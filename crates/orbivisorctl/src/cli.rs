@@ -271,6 +271,9 @@ enum Cmd {
     /// 사용량(계획 87): VM별 기간 합(vCPU·메모리·디스크 GiB·시간, CPU 초, 받은/보낸 바이트·패킷), `usage vm`·`usage folders`·
     /// `usage volumes --unattached`, `-o csv`는 결정적 내보내기
     Usage(crate::usage::UsageArgs),
+    /// 에너지(계획 93-2): 클러스터 지금 W·오늘/이번 달 kWh·탄소, `energy history [--node N] [--range …] [--recompute]`,
+    /// `energy carbon set --intensity G [--timezone TZ] [--schedule-file F] [--pue X]`
+    Energy(crate::energy::EnergyArgs),
     /// 흐름 관측(계획 89): `flow watch create|list|extend|delete`
     Flow {
         #[command(subcommand)]
@@ -8260,6 +8263,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             };
             Box::pin(crate::usage::usage(&client, args, output, out)).await?
         }
+        Cmd::Energy(args) => Box::pin(crate::energy::energy(&client, args, json_out, out)).await?,
         Cmd::Flow { cmd } => Box::pin(crate::flow::flow(&client, cmd, json_out, out)).await?,
         Cmd::K8s { cmd } => Box::pin(crate::k8s::k8s(&client, cmd, out)).await?,
         Cmd::Restore(args) => {

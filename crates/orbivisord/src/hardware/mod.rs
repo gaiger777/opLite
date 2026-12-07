@@ -126,6 +126,11 @@ impl Shared {
     pub fn power_idle(&self) -> Option<f64> {
         self.power.lock().unwrap().idle().0.map(f64::from)
     }
+
+    /// 전력 기록 `Min30` 칸(1주)의 MIN·AVG로 유휴 W를 배운다(계획 93-2 — 지표 기록이 하루 한 번 부른다). 배웠으면 참.
+    pub fn learn_power_idle(&self, mins: &[f64], avgs: &[f64]) -> bool {
+        self.power.lock().unwrap().learn_idle(mins, avgs)
+    }
 }
 
 /// API와 노드 사이 RPC `ReadHardware`가 읽는 지금 값(캐시 — 새로 읽지 않는다)과 BMC 연결 시험(`TestBmc` — 저장된 설정으로

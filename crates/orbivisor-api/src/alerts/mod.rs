@@ -101,6 +101,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     {
         require_feature(&state.cluster, orbivisor_types::node::RULE_BUILDER)?;
     }
+    // 전력 지표(계획 93-2)도 옛 노드가 풀지 못한다(트리면 잎 가운데 하나라도).
+    if spec.condition.is_power() {
+        require_feature(&state.cluster, orbivisor_types::node::POWER_METRICS)?;
+    }
     // 용량 조건(계획 81 §3.7)도 옛 노드가 풀지 못한다.
     if spec.condition.is_capacity() {
         require_feature(&state.cluster, orbivisor_types::node::CAPACITY_FORECAST)?;

@@ -19,7 +19,8 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use orbivisor_types::metrics::{
-    ALLOC_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, PROV_FIELDS, TIERS, Tier, VM_FIELDS,
+    ALLOC_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, POWER_FIELDS, PROV_FIELDS, TIERS, Tier,
+    VM_FIELDS,
 };
 use orbivisor_types::metrics_math::{Agg, bucket_window, consolidate, consolidate_aggs};
 use sha2::{Digest, Sha256};
@@ -59,6 +60,8 @@ pub enum SeriesKind {
     NodeAlloc,
     VmAlloc,
     PoolProv,
+    /// 계획 93-2: 노드 전력([`POWER_FIELDS`] — 칸 id 18·19). 할당처럼 따로 둔 파일(`power/node.rrd`)에만 든다.
+    NodePower,
 }
 
 impl SeriesKind {
@@ -70,6 +73,7 @@ impl SeriesKind {
             Self::Pool => &POOL_FIELDS,
             Self::NodeAlloc | Self::VmAlloc => &ALLOC_FIELDS,
             Self::PoolProv => &PROV_FIELDS,
+            Self::NodePower => &POWER_FIELDS,
         }
     }
 
@@ -81,6 +85,7 @@ impl SeriesKind {
             Self::NodeAlloc => 4,
             Self::VmAlloc => 5,
             Self::PoolProv => 6,
+            Self::NodePower => 7,
         }
     }
 
@@ -92,6 +97,7 @@ impl SeriesKind {
             4 => Some(Self::NodeAlloc),
             5 => Some(Self::VmAlloc),
             6 => Some(Self::PoolProv),
+            7 => Some(Self::NodePower),
             _ => None,
         }
     }
@@ -117,11 +123,13 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::VcpusAlloc => 15,
         MetricField::MemAlloc => 16,
         MetricField::PoolProv => 17,
+        MetricField::PowerW => 18,
+        MetricField::Co2Rate => 19,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 17] = [
+    const ALL: [MetricField; 19] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -139,6 +147,8 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::VcpusAlloc,
         MetricField::MemAlloc,
         MetricField::PoolProv,
+        MetricField::PowerW,
+        MetricField::Co2Rate,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -183,6 +193,14 @@ pub fn vm_alloc_path(dir: &Path, vm: Uuid) -> PathBuf {
 /// `{dir}/alloc/pool/{pool_id}.rrd`
 pub fn pool_prov_path(dir: &Path, pool: Uuid) -> PathBuf {
     pool_path(&dir.join(ALLOC_DIR), pool)
+}
+
+/// 전력 기록 디렉터리(계획 93-2): `{dir}/power`. 앞 판은 이 디렉터리를 보지 않는다.
+pub const POWER_DIR: &str = "power";
+
+/// `{dir}/power/node.rrd`
+pub fn node_power_path(dir: &Path) -> PathBuf {
+    node_path(&dir.join(POWER_DIR))
 }
 
 /// 받은 기록 파일 바이트의 종류(머리가 깨졌거나 더 새 형식이면 `None`) — 밀어 넘긴 VM 파일이 기록인지 할당인지 가른다.
@@ -1086,6 +1104,8 @@ mod tests {
         // 계획 81: 할당(2칸)·프로비전(1칸)은 따로 둔 파일
         assert_eq!(file_size(ALLOC_FIELDS.len()), 92 * 1024);
         assert_eq!(file_size(PROV_FIELDS.len()), 52 * 1024);
+        // 계획 93-2: 전력(2칸)도 따로 둔 파일 — 약 90 KiB(설계 §5.1)
+        assert_eq!(file_size(POWER_FIELDS.len()), 92 * 1024);
         let dir = tempfile::tempdir().unwrap();
         for (kind, path) in [
             (SeriesKind::Node, node_path(dir.path())),
@@ -1097,6 +1117,7 @@ mod tests {
                 SeriesKind::PoolProv,
                 pool_prov_path(dir.path(), Uuid::nil()),
             ),
+            (SeriesKind::NodePower, node_power_path(dir.path())),
         ] {
             let (mut rrd, opened) = Rrd::open(&path, kind).unwrap();
             assert_eq!(opened, Opened::Created);
@@ -1646,6 +1667,54 @@ mod tests {
             v.merge(&bytes).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    /// 계획 93-2: 전력 칸(id 18·19)은 `power/node.rrd`에만 들고 기존 `node.rrd`의 칸 목록(앞 판이 읽는 것)은 그대로다.
+    /// 전력 파일을 새로 만들고 다시 열면 그대로 이어진다.
+    #[test]
+    fn power_file_is_apart_and_reopens() {
+        assert_eq!(
+            SeriesKind::Node.fields(),
+            &NODE_FIELDS,
+            "node.rrd keeps the plan 60 fields"
+        );
+        assert_eq!(
+            NODE_FIELDS.map(field_id),
+            [1, 2, 3, 4, 5, 6, 7, 8, 9],
+            "node.rrd field ids are what the previous build reads"
+        );
+        assert_eq!(POWER_FIELDS.map(field_id), [18, 19]);
+        assert_eq!(field_from_id(18), Some(MetricField::PowerW));
+        assert_eq!(field_from_id(19), Some(MetricField::Co2Rate));
+        assert_eq!(field_from_id(20), None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = node_power_path(dir.path());
+        assert_eq!(path, dir.path().join("power").join("node.rrd"));
+        let (mut rrd, opened) = Rrd::open(&path, SeriesKind::NodePower).unwrap();
+        assert_eq!(opened, Opened::Created);
+        rrd.append(T0, &[Some(250.0), Some(106.0)]).unwrap();
+        rrd.append(T0 + 5_000, &[Some(260.0), None]).unwrap();
+        rrd.flush().unwrap();
+        drop(rrd);
+        let (rrd, opened) = Rrd::open(&path, SeriesKind::NodePower).unwrap();
+        assert_eq!(opened, Opened::Existing);
+        let r = rrd.read(Tier::Raw5s, T0, T0 + 5_000).unwrap();
+        assert_eq!(
+            r.column(MetricField::PowerW).unwrap(),
+            &[Agg::single(250.0), Agg::single(260.0)]
+        );
+        assert_eq!(
+            r.column(MetricField::Co2Rate).unwrap()[0],
+            Agg::single(106.0)
+        );
+        assert!(r.column(MetricField::Co2Rate).unwrap()[1].is_unknown());
+        assert_eq!(
+            kind_of(&rrd.to_bytes().unwrap()),
+            Some(SeriesKind::NodePower)
+        );
+        // 다른 종류로 열면 깨진 것으로 옆에 옮긴다(전력 파일과 노드 파일이 섞이지 않는다).
+        let (_, opened) = Rrd::open(&path, SeriesKind::Node).unwrap();
+        assert!(matches!(opened, Opened::Corrupt { .. }), "{opened:?}");
     }
 
     /// 모르는 칸 id가 든 머리는 깨진 것으로 본다. 그래서 계획 81의 칸(id 15~17)은 앞 판이 열지 않는 따로 둔 파일에만

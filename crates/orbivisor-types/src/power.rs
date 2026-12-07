@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_WATTS: u32 = 20_000;
 /// 원천 값이 이 배수 × 읽기 간격보다 오래되면 쓰지 않는다(다음 원천으로 내려간다).
 pub const STALE_FACTOR: u64 = 3;
-/// 유휴를 배우려면 이만큼의 표본(같은 원천)이 있어야 한다(5초 표본 10분).
-pub const MIN_IDLE_CELLS: usize = 120;
+/// 유휴를 배우려면 전력 기록의 `Min30` 칸이 이만큼 있어야 한다(하루치 — 설계 §6.2).
+pub const MIN_IDLE_CELLS: usize = 48;
 
 /// 전력 원천. 선언 순서가 차례다(앞이 더 믿을 만하다).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -353,29 +353,35 @@ pub fn vm_shares(i: &ShareInputs) -> (Vec<f64>, f64) {
     (shares, host)
 }
 
-/// 유휴 W를 배운다(설계 §6.2): 측정 원천 `source`의 값만(원천이 바뀌면 섞지 않고, RAPL·모델이면 배우지 않는다),
-/// [`MIN_IDLE_CELLS`]개 이상일 때 5번째 백분위를 0 ~ 중앙값(이상값 막기)·[`MAX_WATTS`]로 자른다.
-pub fn learn_idle(cells: &[(f64, PowerSource)], source: PowerSource) -> Option<u32> {
+/// 유휴 W를 배운다(설계 §6.2, 계획 93-2부터 기록 파일로): 전력 기록 `Min30` 칸(1주)의 MIN 값 `mins`의 5번째 백분위를
+/// 0 ~ AVG 값 `avgs`의 중앙값(이상값 막기)·[`MAX_WATTS`]로 자른다. 값 있는 MIN 칸이 [`MIN_IDLE_CELLS`]개보다 적거나 지금 원천
+/// `source`가 추정(RAPL·모델)이면 배우지 않는다. 칸에 원천은 기록하지 않으므로 지금 원천의 값으로 본다.
+pub fn learn_idle(mins: &[f64], avgs: &[f64], source: PowerSource) -> Option<u32> {
     if source.estimated() {
         return None;
     }
-    let mut v: Vec<f64> = cells
-        .iter()
-        .filter(|(w, s)| *s == source && w.is_finite() && *w > 0.0)
-        .map(|(w, _)| *w)
-        .collect();
-    if v.len() < MIN_IDLE_CELLS {
+    let sorted = |cells: &[f64]| {
+        let mut v: Vec<f64> = cells
+            .iter()
+            .copied()
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let (mins, avgs) = (sorted(mins), sorted(avgs));
+    if mins.len() < MIN_IDLE_CELLS {
         return None;
     }
-    v.sort_by(f64::total_cmp);
     // 백분위는 이웃 두 값 사이를 곧게 잇는다
-    let at = |q: f64| {
+    let at = |v: &[f64], q: f64| {
         let pos = (v.len() - 1) as f64 * q;
         let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
         v[lo] + (v[hi] - v[lo]) * (pos - lo as f64)
     };
-    let (p5, median) = (at(0.05), at(0.5));
-    Some((p5.min(median).round() as u32).min(MAX_WATTS))
+    let p5 = at(&mins, 0.05);
+    let cap = if avgs.is_empty() { p5 } else { at(&avgs, 0.5) };
+    Some((p5.min(cap).round() as u32).min(MAX_WATTS))
 }
 
 fn is_false(b: &bool) -> bool {
@@ -555,29 +561,27 @@ mod tests {
     #[test]
     fn learn_idle_table() {
         use PowerSource::*;
-        // 모자라면 없음
-        let few: Vec<(f64, PowerSource)> =
-            (0..MIN_IDLE_CELLS - 1).map(|_| (100.0, BmcIpmi)).collect();
-        assert_eq!(learn_idle(&few, BmcIpmi), None);
-        // 100~299 W 고르게 200개 → 5번째 백분위 109.95 → 110
-        let cells: Vec<(f64, PowerSource)> =
-            (0..200).map(|i| (100.0 + i as f64, BmcIpmi)).collect();
-        assert_eq!(learn_idle(&cells, BmcIpmi), Some(110));
-        // 다른 원천의 값은 거른다(원천이 바뀌면 섞지 않음)
-        let mut mixed = cells.clone();
-        mixed.extend((0..500).map(|_| (5.0, HwmonMeter)));
-        assert_eq!(learn_idle(&mixed, BmcIpmi), Some(110));
-        assert_eq!(learn_idle(&mixed, BmcRedfish), None);
+        // 모자라면 없음(하루치 48칸)
+        let few = vec![100.0; MIN_IDLE_CELLS - 1];
+        assert_eq!(learn_idle(&few, &few, BmcIpmi), None);
+        // MIN 100~299 W 고르게 200칸 → 5번째 백분위 109.95 → 110, AVG 중앙값이 더 크면 그대로
+        let mins: Vec<f64> = (0..200).map(|i| 100.0 + f64::from(i)).collect();
+        let avgs = vec![250.0; 200];
+        assert_eq!(learn_idle(&mins, &avgs, BmcIpmi), Some(110));
+        // AVG 중앙값이 상한(이상값 막기)
+        assert_eq!(learn_idle(&mins, &[90.0; 10], HwmonMeter), Some(90));
+        // AVG를 모르면 MIN만
+        assert_eq!(learn_idle(&mins, &[], HwmonMeter), Some(110));
         // RAPL·모델은 배우지 않는다
-        let rapl: Vec<(f64, PowerSource)> = (0..200).map(|_| (60.0, Rapl)).collect();
-        assert_eq!(learn_idle(&rapl, Rapl), None);
+        assert_eq!(learn_idle(&mins, &avgs, Rapl), None);
+        assert_eq!(learn_idle(&mins, &avgs, Model), None);
         // 0·NaN은 값이 아님, 상한 20,000
-        let huge: Vec<(f64, PowerSource)> = (0..200).map(|_| (90_000.0, HwmonMeter)).collect();
-        assert_eq!(learn_idle(&huge, HwmonMeter), Some(MAX_WATTS));
-        let zeros: Vec<(f64, PowerSource)> = (0..200)
-            .map(|i| (if i % 2 == 0 { 0.0 } else { f64::NAN }, HwmonMeter))
+        let huge = vec![90_000.0; 200];
+        assert_eq!(learn_idle(&huge, &huge, HwmonMeter), Some(MAX_WATTS));
+        let zeros: Vec<f64> = (0..200)
+            .map(|i| if i % 2 == 0 { 0.0 } else { f64::NAN })
             .collect();
-        assert_eq!(learn_idle(&zeros, HwmonMeter), None);
+        assert_eq!(learn_idle(&zeros, &avgs, HwmonMeter), None);
     }
 
     #[test]

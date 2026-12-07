@@ -13,6 +13,7 @@ mod console;
 mod cpu;
 mod declarative;
 mod dr;
+mod energy;
 #[cfg(test)]
 mod fake_api;
 mod file_restore;
