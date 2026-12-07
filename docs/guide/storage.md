@@ -487,15 +487,15 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   (계획 91 — `cluster_size=128k,extended_l2=on,preallocation=off`, LV 크기 = qcow2를 다 채운 크기 + 여유 max(64 MiB, 0.5 %),
   가상 크기는 LV 태그 `opl-vsize-<바이트>`)나 **raw**다. `orbivisorctl`·웹·API는 형식을 생략하면 모든 노드가 기능
   `lvm-shared-qcow2`를 알 때 qcow2, 아니면 raw로 정한다(섞인 판에서 qcow2를 청하면 **409** `cluster_upgrading`, 배치는
-  qcow2 공유 LVM 디스크를 모르는 노드에 VM을 놓지 않는다). 웹 볼륨 만들기는 공유 LVM 풀이면 qcow2(기본, "스냅샷 됨·0 채우기 없이
-  곧바로")·raw("스냅샷 없음·조금 빠름")를 고른다. 공유 LVM 디스크는 QEMU에 `discard=unmap`으로 붙어 게스트 TRIM이 qcow2를
+  qcow2 공유 LVM 디스크를 모르는 노드에 VM을 놓지 않는다). 웹 빈 볼륨 빠른 카드는 공유 LVM 풀이면 형식 칩에서 qcow2(기본, "스냅샷 됨·0 채우기 없이
+  곧바로")·raw("스냅샷 없음·조금 빠름")를 고르고, VM 빌더의 새 디스크도 같은 기본 형식으로 만든다. 공유 LVM 디스크는 QEMU에 `discard=unmap`으로 붙어 게스트 TRIM이 qcow2를
   거쳐 LV(배열 씬 LUN이면 배열)까지 간다.
 - **스냅샷(qcow2만).** 공유 LVM qcow2 디스크는 파일 풀처럼 qcow2 **내부 스냅샷**이다 — VM 스냅샷(메모리 포함)·예약 스냅샷·
   되돌리기·지우기·볼륨 스냅샷·실행 중 풀 백업이 되고, 디렉터리·NFS qcow2 디스크와 섞어도 된다(블록 풀과는 안 된다). 스냅샷이
   디스크 쓰기를 막지 않게 찍기 전에 LV를 **최악 몫**(스냅샷마다 디스크 한 벌 + 메모리 상태)까지 `lvextend`로 미리 늘리고
   지워도 **줄이지 않는다**(지운 자리는 qcow2 안에서 다시 쓴다). VG의 남은 공간이 모자라면 스냅샷·볼륨 스냅샷·실행 중 풀 백업이
   미리 **507** `insufficient_storage`("snapshot needs N GiB more in volume group V …")다. `POST /vms/{key}/snapshots?dry_run=true`는
-  200 `{memory, reserve_bytes, disks[]}`로 더 잡을 몫을 알리고, 웹 스냅샷 대화상자가 "이 스냅샷은 볼륨 그룹에서 N GiB를 더
+  200 `{memory, reserve_bytes, disks[]}`로 더 잡을 몫을 알리고, 웹 스냅샷 카드("스냅샷 찍기" 단추)가 "이 스냅샷은 볼륨 그룹에서 N GiB를 더
   잡습니다"(모자라면 507 글)를 보인다. **raw 디스크**는 지금처럼 스냅샷이 없어 **409** `snapshot_unsupported`("raw disks in
   storage pool … have no snapshots; copy the volume to a qcow2 …")이고 예약 스냅샷도 실패한다(웹은 스냅샷 버튼 대신 "qcow2로
   복사해 사본을 붙이세요"를 보이고 예약을 켜면 알린다). VM이 쓰는 중 VG가 차서 쓰기가 멈추면(`io-status: nospace`) VM 상태 글이
@@ -504,7 +504,7 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   (같은 풀 전체 복사 — 웹은 볼륨 ⋯ 메뉴의 "qcow2로 복사"가 같은 요청을 보낸다, 켜진 VM의 디스크면 까닭과 함께 막힘) → VM
   디스크 바꿔 끼우기(`vm disk detach|attach`) → 옛 볼륨 지우기.
 - **백업.** 백업 저장소(계획 68)를 권한다 — fleecing이라 두 형식 모두 실행 중에도 백업된다. 백업 풀(디렉터리·NFS)은 qcow2
-  디스크면 실행 중에도(임시 내부 스냅샷), raw면 꺼서만(실행 중이면 409 `vm_running` "… use a backup store"; 웹 백업 대화상자도
+  디스크면 실행 중에도(임시 내부 스냅샷), raw면 꺼서만(실행 중이면 409 `vm_running` "… use a backup store"; 웹 "지금 백업" 카드도
   백업 풀을 고르면 그렇게 알린다).
 - **이름과 접속.** VG 이름은 [LVM-thin 풀](#lvm-thin-풀)과 같은 규칙이다(틀리면 **400** "invalid lvm name …"). 포털은
   `호스트[:포트]`이고 IPv6 주소는 대괄호로 감싼다(`[fd00::5]:3260`, 포트 1–65535). 타깃은 `iqn.`·`eui.`·`naa.`로
@@ -514,7 +514,8 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   비밀 12~255 보이는 ASCII, 상호 비밀은 단방향 비밀과 달라야 함 — 틀리면 400)과 `iscsi.portals`(더 로그인할 포털, 최대 7, 겹침·
   주 포털과 같음 400). 모든 노드가 같은 자격을 쓴다. **비밀은 쓰기만** 한다: 풀 보기·목록·watch·설정 기록(`$secret`)·선언형
   내보내기(`secretRef`)·AI 도구 어디에도 나오지 않고, CLI는 파일·표준 입력으로만 받으며, 웹은 보이지 않는 칸(`type=password`,
-  자동 채우기 끔)에서만 받고 바꿀 때 다시 넣게 한다. 바꾸기는 `PATCH /storage-pools/{key}`의 `iscsi_chap`(통째, `null`이면 끄기)·
+  자동 채우기 끔 — 풀 작성기 연결 창, 모든 노드가 `iscsi-chap`을 알 때만)에서만 받고 요청 보기는 가리며 "비슷하게 만들기"는 사용자만
+  베끼고, 바꿀 때 다시 넣게 한다. 바꾸기는 `PATCH /storage-pools/{key}`의 `iscsi_chap`(통째, `null`이면 끄기)·
   `iscsi_portals`(목록 통째)이고 루트 `cluster.admin`이다(웹: 풀 서랍 설정 탭 "CHAP 인증 — 바꾸기·끄기", "추가 포털 — 고치기").
   **자격을 바꾸거나 끄거나 포털을 빼도 세션은 끊지 않는다** — 노드는 다음 다시 로그인부터 새 자격을 쓴다(타깃이 옛·새 비밀을 함께
   받지 못하면 노드를 하나씩 유지 보수로; 뺀 포털은 손으로 `iscsiadm -m node -T T -p P --logout`). CHAP이나 추가 포털이 있으면
