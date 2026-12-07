@@ -2,9 +2,12 @@
 //! 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `power-metrics`·`dpm`이 모두 있을 때만 받는다). 두 단계가 나란히 가므로
 //! 먼저 끝난 쪽이 이 파일을 두 칸으로 만들고 다른 쪽은 칸 몸만 채운다(계획 93 "함께 할 수 있는 것").
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
-use crate::dpm::DpmSettings;
+use crate::backup_job::Weekday;
+use crate::dpm::{DpmSettings, hhmm};
 
 /// `SettingsSpec.energy`
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,11 +31,168 @@ impl EnergySettings {
     }
 }
 
-/// 탄소 설정 자리(설계 §7.1). 칸은 93-2가 더한다 — 그 전에는 빈 객체만 받는다.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// 탄소 강도 상한(g CO2e/kWh)
+pub const MAX_INTENSITY: u16 = 2000;
+/// 주간 일정 줄 수 상한
+pub const MAX_SCHEDULE: usize = 64;
+/// PUE 범위
+pub const PUE_RANGE: std::ops::RangeInclusive<f64> = 1.0..=3.0;
+
+/// `SettingsSpec.energy.carbon`(설계 §7.1): 기본 강도·시간대·주간 일정·PUE. 측정기가 표본마다 [`carbon::intensity_at`]으로 그
+/// 순간의 강도를 셈해 기록에 남긴다(§7.2 — 설정을 바꿔도 지난 기록은 그대로).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
-pub struct CarbonSettings {}
+pub struct CarbonSettings {
+    /// 기본 강도(g CO2e/kWh, 0~2000) — 일정 줄에 들지 않는 시각에 쓴다.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(minimum = 0, maximum = 2000, example = 424)
+    )]
+    pub intensity_g_per_kwh: u16,
+    /// 일정의 시간대(IANA 이름). 비면 UTC이고 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default, example = "Asia/Seoul"))]
+    pub timezone: String,
+    /// 주간 일정(최대 64줄, 겹치면 뒤 줄이 이김). 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub schedule: Vec<CarbonSchedule>,
+    /// PUE(1.0~3.0) — 응답의 kWh·탄소에 곱한다(기록에는 곱하지 않음, §7.3). 없으면 1.0이고 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(nullable = false, default, minimum = 1.0, maximum = 3.0)
+    )]
+    pub pue: Option<f64>,
+}
+
+/// 값은 늘 유한하다(JSON에는 NaN이 없고 [`CarbonSettings::validate`]가 PUE 범위를 본다). `SettingsSpec`이 `Eq`라 둔다.
+impl Eq for CarbonSettings {}
+
+/// 주간 일정 한 줄: `days`에 시작하는 `from`~`until`의 강도(`until`이 `from`보다 이르면 자정을 넘겨 다음 날 `until`까지,
+/// `24:00` 받음 — DPM 허용 창과 같은 꼴)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CarbonSchedule {
+    pub days: Vec<Weekday>,
+    /// `HH:MM`
+    #[cfg_attr(feature = "openapi", schema(example = "09:00"))]
+    pub from: String,
+    /// `HH:MM` 또는 `24:00`
+    #[cfg_attr(feature = "openapi", schema(example = "18:00"))]
+    pub until: String,
+    /// 이 시간의 강도(g CO2e/kWh, 0~2000)
+    #[cfg_attr(
+        feature = "openapi",
+        schema(minimum = 0, maximum = 2000, example = 480)
+    )]
+    pub intensity_g_per_kwh: u16,
+}
+
+/// `CarbonSettings` 검사 오류
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CarbonSettingsError {
+    #[error("intensity_g_per_kwh must be between 0 and {MAX_INTENSITY}")]
+    Intensity,
+    #[error("unknown timezone {0:?}")]
+    TimeZone(String),
+    #[error("schedule: give at most {MAX_SCHEDULE} rows")]
+    Schedule,
+    #[error("schedule row {0}: days must be 1-7 different days")]
+    Days(usize),
+    #[error("schedule row {0}: from and until must be HH:MM (until may be 24:00) and differ")]
+    Time(usize),
+    #[error("schedule row {0}: intensity_g_per_kwh must be between 0 and {MAX_INTENSITY}")]
+    RowIntensity(usize),
+    #[error("pue must be between 1.0 and 3.0")]
+    Pue,
+}
+
+impl CarbonSettings {
+    pub fn validate(&self) -> Result<(), CarbonSettingsError> {
+        if self.intensity_g_per_kwh > MAX_INTENSITY {
+            return Err(CarbonSettingsError::Intensity);
+        }
+        carbon::zone(&self.timezone)
+            .ok_or_else(|| CarbonSettingsError::TimeZone(self.timezone.clone()))?;
+        if self.schedule.len() > MAX_SCHEDULE {
+            return Err(CarbonSettingsError::Schedule);
+        }
+        for (i, row) in self.schedule.iter().enumerate() {
+            let n = i + 1;
+            let days: BTreeSet<_> = row.days.iter().collect();
+            if row.days.is_empty() || days.len() != row.days.len() {
+                return Err(CarbonSettingsError::Days(n));
+            }
+            match (hhmm(&row.from, false), hhmm(&row.until, true)) {
+                (Some(a), Some(b)) if a != b => {}
+                _ => return Err(CarbonSettingsError::Time(n)),
+            }
+            if row.intensity_g_per_kwh > MAX_INTENSITY {
+                return Err(CarbonSettingsError::RowIntensity(n));
+            }
+        }
+        if let Some(pue) = self.pue
+            && !PUE_RANGE.contains(&pue)
+        {
+            return Err(CarbonSettingsError::Pue);
+        }
+        Ok(())
+    }
+
+    /// 응답에 곱할 PUE(없으면 1.0)
+    pub fn pue(&self) -> f64 {
+        self.pue.unwrap_or(1.0)
+    }
+}
+
+/// 탄소 강도 셈(설계 §7.1)
+pub mod carbon {
+    use super::{CarbonSettings, hhmm};
+    use crate::dpm::weekday_of;
+
+    /// IANA 시간대(빈 값·`UTC`는 UTC — 계량 `metering::zone`과 같은 규칙). 모르는 이름은 `None`.
+    pub(crate) fn zone(tz: &str) -> Option<jiff::tz::TimeZone> {
+        if tz.is_empty() || tz == "UTC" {
+            return Some(jiff::tz::TimeZone::UTC);
+        }
+        jiff::tz::TimeZone::get(tz).ok()
+    }
+
+    /// `unix_ms` 순간의 탄소 강도(g CO2e/kWh). 설정이 없으면 `None`(모름). 일정 줄은 설정 시간대의 지역 시각으로 보고(일광 절약
+    /// 바뀜 포함) 겹치면 뒤 줄이 이기며, 든 줄이 없으면 기본 강도다. 저장된 설정의 시간대를 이 판이 모르면 UTC로 본다.
+    pub fn intensity_at(settings: Option<&CarbonSettings>, unix_ms: u64) -> Option<f32> {
+        let c = settings?;
+        let base = f32::from(c.intensity_g_per_kwh);
+        if c.schedule.is_empty() {
+            return Some(base);
+        }
+        let tz = zone(&c.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+        let Ok(ts) = jiff::Timestamp::from_millisecond(i64::try_from(unix_ms).unwrap_or(i64::MAX))
+        else {
+            return Some(base);
+        };
+        let z = ts.to_zoned_datetime(tz);
+        let minute = u32::from(z.hour().unsigned_abs()) * 60 + u32::from(z.minute().unsigned_abs());
+        let today = weekday_of(z.weekday());
+        let yesterday = weekday_of(z.weekday().wrapping_sub(1));
+        let hit = c.schedule.iter().rev().find(|row| {
+            let (Some(from), Some(until)) = (hhmm(&row.from, false), hhmm(&row.until, true)) else {
+                return false;
+            };
+            if from < until {
+                row.days.contains(&today) && (from..until).contains(&minute)
+            } else {
+                // 자정을 넘김: 시작한 날의 `from`부터 다음 날 `until`까지
+                (row.days.contains(&today) && minute >= from)
+                    || (row.days.contains(&yesterday) && minute < until)
+            }
+        });
+        Some(hit.map_or(base, |row| f32::from(row.intensity_g_per_kwh)))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -58,5 +218,230 @@ mod tests {
             json!({ "dpm": { "mode": "recommend" } })
         );
         assert!(serde_json::from_value::<EnergySettings>(json!({ "other": 1 })).is_err());
+    }
+
+    fn row(days: &[Weekday], from: &str, until: &str, g: u16) -> CarbonSchedule {
+        CarbonSchedule {
+            days: days.to_vec(),
+            from: from.into(),
+            until: until.into(),
+            intensity_g_per_kwh: g,
+        }
+    }
+
+    fn seoul() -> CarbonSettings {
+        use Weekday::*;
+        CarbonSettings {
+            intensity_g_per_kwh: 424,
+            timezone: "Asia/Seoul".into(),
+            schedule: vec![
+                row(&[Mon, Tue, Wed, Thu, Fri], "09:00", "18:00", 480),
+                row(&[Sat, Sun], "00:00", "24:00", 390),
+            ],
+            pue: Some(1.4),
+        }
+    }
+
+    /// RFC 3339 시각을 유닉스 ms로
+    fn ms(text: &str) -> u64 {
+        u64::try_from(text.parse::<jiff::Timestamp>().unwrap().as_millisecond()).unwrap()
+    }
+
+    #[test]
+    fn carbon_round_trip_and_empty_fields() {
+        let c = seoul();
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "intensity_g_per_kwh": 424, "timezone": "Asia/Seoul", "pue": 1.4,
+                "schedule": [
+                    { "days": ["mon","tue","wed","thu","fri"], "from": "09:00", "until": "18:00", "intensity_g_per_kwh": 480 },
+                    { "days": ["sat","sun"], "from": "00:00", "until": "24:00", "intensity_g_per_kwh": 390 }
+                ]
+            })
+        );
+        assert_eq!(serde_json::from_value::<CarbonSettings>(v).unwrap(), c);
+        // 기본 강도만이면 다른 칸은 쓰지 않는다.
+        let bare = CarbonSettings {
+            intensity_g_per_kwh: 0,
+            ..CarbonSettings::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "intensity_g_per_kwh": 0 })
+        );
+        assert_eq!(bare.validate(), Ok(()));
+        assert_eq!(bare.pue(), 1.0);
+        assert!(serde_json::from_value::<CarbonSettings>(json!({})).is_err());
+        assert!(
+            serde_json::from_value::<CarbonSettings>(json!({ "intensity_g_per_kwh": 1, "x": 1 }))
+                .is_err()
+        );
+        // 두 칸이 함께 든 `energy`
+        let e = EnergySettings {
+            carbon: Some(bare),
+            dpm: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            json!({ "carbon": { "intensity_g_per_kwh": 0 } })
+        );
+    }
+
+    #[test]
+    fn carbon_validation() {
+        use CarbonSettingsError as E;
+        use Weekday::*;
+        assert_eq!(seoul().validate(), Ok(()));
+        let with = |f: &dyn Fn(&mut CarbonSettings)| {
+            let mut c = seoul();
+            f(&mut c);
+            c.validate()
+        };
+        assert_eq!(with(&|c| c.intensity_g_per_kwh = 2000), Ok(()));
+        assert_eq!(with(&|c| c.intensity_g_per_kwh = 2001), Err(E::Intensity));
+        assert_eq!(
+            with(&|c| c.timezone = "Mars/Base".into()),
+            Err(E::TimeZone("Mars/Base".into()))
+        );
+        assert_eq!(with(&|c| c.timezone = "UTC".into()), Ok(()));
+        assert_eq!(with(&|c| c.timezone = String::new()), Ok(()));
+        assert_eq!(
+            with(&|c| c.schedule = vec![row(&[Mon], "00:00", "01:00", 1); 64]),
+            Ok(())
+        );
+        assert_eq!(
+            with(&|c| c.schedule = vec![row(&[Mon], "00:00", "01:00", 1); 65]),
+            Err(E::Schedule)
+        );
+        assert_eq!(with(&|c| c.schedule[1].days.clear()), Err(E::Days(2)));
+        assert_eq!(with(&|c| c.schedule[0].days.push(Mon)), Err(E::Days(1)));
+        assert_eq!(
+            with(&|c| c.schedule[0].from = "9:00".into()),
+            Err(E::Time(1))
+        );
+        assert_eq!(
+            with(&|c| c.schedule[0].from = "24:00".into()),
+            Err(E::Time(1))
+        );
+        assert_eq!(
+            with(&|c| c.schedule[0].until = "18:60".into()),
+            Err(E::Time(1))
+        );
+        assert_eq!(
+            with(&|c| c.schedule[0].until = "09:00".into()),
+            Err(E::Time(1))
+        );
+        // 자정을 넘기는 줄은 받는다.
+        assert_eq!(with(&|c| c.schedule[0].until = "06:00".into()), Ok(()));
+        assert_eq!(
+            with(&|c| c.schedule[1].intensity_g_per_kwh = 2001),
+            Err(E::RowIntensity(2))
+        );
+        assert_eq!(with(&|c| c.pue = Some(1.0)), Ok(()));
+        assert_eq!(with(&|c| c.pue = Some(3.0)), Ok(()));
+        assert_eq!(with(&|c| c.pue = Some(0.99)), Err(E::Pue));
+        assert_eq!(with(&|c| c.pue = Some(3.01)), Err(E::Pue));
+    }
+
+    #[test]
+    fn intensity_at_table() {
+        use carbon::intensity_at;
+        let c = seoul();
+        let at = |t: &str| intensity_at(Some(&c), ms(t));
+        // 설정 없음 → 모름
+        assert_eq!(intensity_at(None, ms("2026-12-07T00:00:00Z")), None);
+        // 2026-12-07은 월요일. 서울(+09:00) 09:00~18:00 = 00:00~09:00Z
+        assert_eq!(at("2026-12-07T00:00:00Z"), Some(480.0));
+        assert_eq!(at("2026-12-07T08:59:59Z"), Some(480.0));
+        assert_eq!(at("2026-12-07T09:00:00Z"), Some(424.0)); // 18:00 서울 — 끝은 들지 않음
+        assert_eq!(at("2026-12-06T23:59:59Z"), Some(424.0)); // 월요일 08:59 서울
+        assert_eq!(at("2026-12-06T14:59:00Z"), Some(390.0)); // 일요일 23:59 서울
+        // 금요일 18:00 서울 → 기본, 토요일 00:00 서울(금 15:00Z) → 주말 강도
+        assert_eq!(at("2026-12-11T09:00:00Z"), Some(424.0));
+        assert_eq!(at("2026-12-11T15:00:00Z"), Some(390.0));
+        // UTC 일정: 같은 순간이 시간대에 따라 다른 요일
+        let utc = CarbonSettings {
+            timezone: String::new(),
+            ..seoul()
+        };
+        assert_eq!(
+            intensity_at(Some(&utc), ms("2026-12-11T15:00:00Z")),
+            Some(480.0) // 금요일 15:00 UTC — 평일 낮
+        );
+        // 빈 일정 → 늘 기본 강도
+        let flat = CarbonSettings {
+            schedule: Vec::new(),
+            ..seoul()
+        };
+        assert_eq!(
+            intensity_at(Some(&flat), ms("2026-12-12T03:00:00Z")),
+            Some(424.0)
+        );
+    }
+
+    #[test]
+    fn intensity_at_midnight_overlap_and_dst() {
+        use Weekday::*;
+        use carbon::intensity_at;
+        // 자정 넘김: 월요일 22:00 ~ 화요일 06:00(UTC)
+        let night = CarbonSettings {
+            intensity_g_per_kwh: 400,
+            schedule: vec![row(&[Mon], "22:00", "06:00", 300)],
+            ..CarbonSettings::default()
+        };
+        let at = |t: &str| intensity_at(Some(&night), ms(t));
+        assert_eq!(at("2026-12-07T21:59:00Z"), Some(400.0));
+        assert_eq!(at("2026-12-07T22:00:00Z"), Some(300.0));
+        assert_eq!(at("2026-12-08T05:59:00Z"), Some(300.0)); // 화요일 아침
+        assert_eq!(at("2026-12-08T06:00:00Z"), Some(400.0));
+        assert_eq!(at("2026-12-08T23:00:00Z"), Some(400.0)); // 화요일 밤은 아님
+        // 겹치면 뒤 줄이 이김
+        let both = CarbonSettings {
+            intensity_g_per_kwh: 400,
+            schedule: vec![
+                row(&[Mon], "00:00", "24:00", 100),
+                row(&[Mon], "12:00", "13:00", 200),
+            ],
+            ..CarbonSettings::default()
+        };
+        assert_eq!(
+            intensity_at(Some(&both), ms("2026-12-07T12:30:00Z")),
+            Some(200.0)
+        );
+        assert_eq!(
+            intensity_at(Some(&both), ms("2026-12-07T13:00:00Z")),
+            Some(100.0)
+        );
+        // 일광 절약: 뉴욕 08:00~09:00 지역 시각은 겨울 13:00Z, 여름 12:00Z
+        let ny = CarbonSettings {
+            intensity_g_per_kwh: 400,
+            timezone: "America/New_York".into(),
+            schedule: vec![row(
+                &[Mon, Tue, Wed, Thu, Fri, Sat, Sun],
+                "08:00",
+                "09:00",
+                500,
+            )],
+            ..CarbonSettings::default()
+        };
+        let at = |t: &str| intensity_at(Some(&ny), ms(t));
+        assert_eq!(at("2026-01-15T13:30:00Z"), Some(500.0));
+        assert_eq!(at("2026-01-15T12:30:00Z"), Some(400.0));
+        assert_eq!(at("2026-07-15T12:30:00Z"), Some(500.0));
+        assert_eq!(at("2026-07-15T13:30:00Z"), Some(400.0));
+        // 바뀌는 날(2026-03-08, 02:00 → 03:00): 그 날 08:00 지역 = 12:00Z
+        assert_eq!(at("2026-03-08T12:00:00Z"), Some(500.0));
+        assert_eq!(at("2026-03-07T12:00:00Z"), Some(400.0));
+        // 저장된 시간대를 모르면 UTC로
+        let odd = CarbonSettings {
+            timezone: "Mars/Base".into(),
+            ..ny.clone()
+        };
+        assert_eq!(
+            intensity_at(Some(&odd), ms("2026-01-15T08:30:00Z")),
+            Some(500.0)
+        );
     }
 }
