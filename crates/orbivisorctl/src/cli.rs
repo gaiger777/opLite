@@ -9542,7 +9542,15 @@ async fn cluster_local(
                 no_sdn,
                 local: l,
             } => {
-                let r = local(&l.socket(), "/init", &init_body(name, *no_sdn)).await?;
+                let socket = l.socket();
+                let r = match local(&socket, "/init", &init_body(name, *no_sdn)).await {
+                    // 계획 92 앞 orbivisord는 `sdn`을 모르는 칸으로 거절한다(본문 해석 실패 = 메시지 없는 422) — 그 판에는 SDN이
+                    // 없으니 `sdn` 없이 다시 보낸다(롤링 업그레이드 시험·옛 데몬에 새 oplctl).
+                    Err(e) if e.to_string() == OLD_INIT_REJECTION => {
+                        local(&socket, "/init", &json!({ "cluster_name": name })).await?
+                    }
+                    r => r?,
+                };
                 writeln!(out, "cluster {name} created")?;
                 writeln!(
                     out,
@@ -9595,6 +9603,9 @@ async fn cluster_local(
         Err(e) => Some(Err(e)),
     }
 }
+
+/// 옛 orbivisord가 `sdn` 칸 든 `/init` 본문을 거절할 때 [`local`]이 내는 오류(axum `Json` 거절 — JSON 메시지 없음)
+const OLD_INIT_REJECTION: &str = "request failed: 422 Unprocessable Entity";
 
 /// `cluster init`의 제어 소켓 본문(계획 92 §4.2 — 늘 `sdn`을 보낸다: 기본 켬, `--no-sdn`이면 끔)
 fn init_body(name: &str, no_sdn: bool) -> Value {

@@ -29,7 +29,7 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, HARDWARE_HEALTH,
-    OVN_CA, RULE_BUILDER,
+    OVN_CA, RULE_BUILDER, SDN_BUILTIN,
 };
 use serde_json::Value;
 
@@ -43,6 +43,7 @@ const MIXED_CHECKED: &[&str] = &[
     RULE_BUILDER,
     HARDWARE_HEALTH,
     AI_ASSISTANT,
+    SDN_BUILTIN,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -345,6 +346,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let rule_builder_is_new = new.contains(&RULE_BUILDER);
     let hardware_is_new = new.contains(&HARDWARE_HEALTH);
     let ai_is_new = new.contains(&AI_ASSISTANT);
+    let sdn_builtin_is_new = new.contains(&SDN_BUILTIN);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -461,6 +463,15 @@ async fn rolling_upgrade_from_the_previous_build() {
                 ai_settings_status(&nodes[i], &token).await,
                 reqwest::StatusCode::CONFLICT,
                 "{step}"
+            );
+        }
+        if i + 1 < nodes.len() && sdn_builtin_is_new {
+            // 섞인 판: 옛 노드는 SDN 자동 관리 칸(계획 92)을 풀지 못하므로 새 노드가 SDN 끄기·자동 관리를 409
+            // `cluster_upgrading`으로 거절한다(SDN이 없어도 기능 검사가 먼저).
+            let err = nodes[i].ctl(&["sdn", "disable"]).await.unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
             );
         }
         if i + 1 < nodes.len() && ovn_ca_is_new {

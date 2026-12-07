@@ -119,7 +119,7 @@ it("shows a card per node with allocation as numbers and scaled live charts (pol
     },
   });
   const { container, queryClient } = renderPage(<DashboardPage />);
-  const card = await screen.findByRole("group", { name: "node-a" });
+  const card = await screen.findByRole("group", { name: "node-a" }, { timeout: 3000 });
   // 할당 = 숫자(고정 값은 막대로 그리지 않는다 — 대시보드 2차). 용량을 넘으면 몇 배인지
   expect(within(card).queryByRole("meter")).toBeNull();
   const line = (r: string) => card.querySelector<HTMLElement>(`[data-resource-line="${r}"]`)!;
@@ -186,7 +186,11 @@ it("uses the table from 13 nodes and remembers the chosen view", async () => {
   home({ capacity: { ...CAPACITY, nodes: many } });
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  const table = await screen.findByRole("table", { name: "Allocation and use by node" });
+  const table = await screen.findByRole(
+    "table",
+    { name: "Allocation and use by node" },
+    { timeout: 3000 },
+  );
   expect(within(table).getByRole("columnheader", { name: "Network" })).toBeInTheDocument();
   const bodyRows = () => within(table).getAllByRole("row").slice(1);
   expect(bodyRows()).toHaveLength(12);

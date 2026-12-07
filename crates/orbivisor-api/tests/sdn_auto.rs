@@ -42,6 +42,23 @@ impl Rig {
         rig
     }
 
+    /// 쓴 API 토큰의 마지막 사용 시각(계획 88 — 뒤에서 적힌다)이 모두 적힐 때까지 기다린다. "쓰지 않음"(리비전 그대로)을 보기
+    /// 전에 부른다 — 그러지 않으면 그 뒤늦은 쓰기가 리비전을 올린다. 모든 토큰이 한 번은 쓰였어야 한다.
+    async fn settle_tokens(&self) {
+        for _ in 0..200 {
+            let (_, tokens) = self
+                .env
+                .cluster
+                .list::<orbivisor_types::auth::ApiTokenSpec>()
+                .unwrap();
+            if tokens.iter().all(|t| t.status.last_used_at.is_some()) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("token last use was not recorded");
+    }
+
     async fn tick(&mut self, now: u64) -> bool {
         self.ticker.tick_once(now).await
     }
@@ -725,6 +742,9 @@ async fn enable_api_previews_creates_and_changes() {
     let me = rig.env.node;
     let n2 = rig.add_node("n2", 2).await;
     let admin = rig.env.admin().await;
+    let (_, view) = admin.get("/sdn").await;
+    assert!(view["phase"].is_null(), "{view}");
+    rig.settle_tokens().await;
 
     // 미리 보기: 이 노드(투표 멤버)에 첫 중앙, n2에 chassis — 아무것도 쓰지 않는다.
     let before = rig.env.cluster.revision();
@@ -788,6 +808,7 @@ async fn enable_api_previews_creates_and_changes() {
         })
     );
     // 같은 값은 쓰지 않는다.
+    rig.settle_tokens().await;
     let before = rig.env.cluster.revision();
     let (status, _) = admin.put("/sdn/auto", json!({ "centrals": 5 }), None).await;
     assert_eq!(status, StatusCode::OK);
