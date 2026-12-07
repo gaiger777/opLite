@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, FEATURES, FOLDER_WORKSPACES, HARDWARE_HEALTH,
-    OVN_CA, RULE_BUILDER, SDN_BUILTIN,
+    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DPM, FEATURES, FOLDER_WORKSPACES,
+    HARDWARE_HEALTH, OVN_CA, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -44,6 +44,9 @@ const MIXED_CHECKED: &[&str] = &[
     HARDWARE_HEALTH,
     AI_ASSISTANT,
     SDN_BUILTIN,
+    POWER_METRICS,
+    DPM,
+    USAGE_ENERGY,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -347,6 +350,9 @@ async fn rolling_upgrade_from_the_previous_build() {
     let hardware_is_new = new.contains(&HARDWARE_HEALTH);
     let ai_is_new = new.contains(&AI_ASSISTANT);
     let sdn_builtin_is_new = new.contains(&SDN_BUILTIN);
+    let power_is_new = new.contains(&POWER_METRICS);
+    let dpm_is_new = new.contains(&DPM);
+    let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -472,6 +478,48 @@ async fn rolling_upgrade_from_the_previous_build() {
             assert!(
                 err.to_string().ends_with("(cluster_upgrading)"),
                 "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && power_is_new {
+            // 섞인 판: 옛 노드는 설정 `energy.carbon`을 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로 거절한다(계획 93).
+            let err = nodes[i]
+                .ctl(&["energy", "carbon", "set", "--intensity", "400"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && dpm_is_new {
+            // 섞인 판: 옛 노드는 설정 `energy.dpm`을 풀지 못하므로 새 노드가 DPM 켜기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 93).
+            let err = nodes[i]
+                .ctl(&["dpm", "set", "mode=recommend"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && usage_energy_is_new {
+            // 섞인 판: 계량기는 `usage-energy`가 모든 노드에 있을 때만 장부에 전력 칸을 쓴다(계획 93-3 — 그 판단은
+            // `metering.rs`의 단위 시험). 여기서는 그 조건이 섞인 판에서 서지 않는 것(옛 노드가 기능을 알리지 않음)을 본다.
+            let old_node = &nodes[nodes.len() - 1];
+            assert!(
+                !features_of(&nodes[i], &old_node.name)
+                    .await
+                    .iter()
+                    .any(|f| f == USAGE_ENERGY),
+                "{step}"
+            );
+            assert!(
+                features_of(&nodes[i], &nodes[i].name)
+                    .await
+                    .iter()
+                    .any(|f| f == USAGE_ENERGY),
+                "{step}"
             );
         }
         if i + 1 < nodes.len() && ovn_ca_is_new {
