@@ -4160,7 +4160,8 @@ export interface paths {
          * 노드의 하드웨어 감시 설정을 통째로 둔다. BMC는 `redfish`(URL·계정 — 읽기 전용 계정을 권한다), `ipmi`(IPMI over LAN),
          *     `from_fence`(이 노드 펜싱 설정의 첫 Redfish·IPMI 방법 — 없으면 400)다. 비밀번호를 빼면 같은 종류·주소·사용자의 저장된
          *     값을 두고(바꾸면 다시 줘야 한다 — 400), 빈 글이면 지운다. 위트니스는 400, 모든 노드가 `hardware-health`를 알아야 한다
-         *     (409 `cluster_upgrading`).
+         *     (409 `cluster_upgrading`). `power`(계획 93-1 — 원천 `auto|bmc|ipmi_inband|hwmon|rapl|model|none`, `idle_w`·`max_w`·
+         *     `rapl_overhead_w` 1~20,000 W, 유휴 < 최대)는 모든 노드가 `power-metrics`를 알아야 한다.
          */
         put: operations["put_hardware_settings"];
         post?: never;
@@ -4224,6 +4225,27 @@ export interface paths {
          *     `cluster_upgrading`, 꺼진 것으로 기록됐거나 닿지 않으면 503 `node_unreachable`이다.
          */
         get: operations["get_node_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 전력: 노드 상태의 요약(원천·값 있는 원천·유휴 W·WoL 포트)과 노드에 직접 물은 지금 값(고른 원천의 W와 나이, BMC·
+         *     RAPL 같은 원천마다의 값, 유휴 W, WoL 포트). 원천 차례는 BMC Redfish → BMC IPMI → 호스트 안 IPMI → hwmon 전력계 → RAPL →
+         *     모델이고, RAPL·모델은 `estimated`다. 지금 값을 묻지 못하면(전력을 모르는 옛 노드 포함) `live_missing`이다.
+         */
+        get: operations["get_node_power"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13633,6 +13655,8 @@ export interface components {
             at: number;
             /** @description 하드웨어 이벤트(새것 먼저, 20개까지 — 노드가 다시 시작하면 비어 시작) */
             events?: components["schemas"]["HardwareEvent"][];
+            /** @description 전력의 지금 값(계획 93-1 — 원천마다 값·고른 원천·유휴·WoL). 옛 노드는 없다. */
+            power?: components["schemas"]["PowerLive"];
             /** @description 모든 부품(무시 목록의 것도 — 단계 `ok`, 이유 `ignored`), 종류·id 순 */
             readings: components["schemas"]["Reading"][];
             /** @description 원천마다(종류 순) */
@@ -16197,6 +16221,11 @@ export interface components {
                         [key: string]: components["schemas"]["PoolState"];
                     };
                     /**
+                     * @description 전력 요약(계획 93-1 — 원천·값 있는 원천·유휴 W·WoL 포트, W 값은 없음). 노드가 바뀔 때만, 모든 노드가 `power-metrics`를
+                     *     알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                     */
+                    power?: components["schemas"]["NodePowerInfo"];
+                    /**
                      * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
                      *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                      */
@@ -18591,6 +18620,11 @@ export interface components {
              */
             inband_ipmi: boolean;
             /**
+             * @description 전력 읽기(계획 93-1): 원천 고르기·유휴/최대 W(모델·VM 몫의 유휴 기준)·RAPL 덧셈. 없으면 쓰지 않아 옛 바이트 그대로이고,
+             *     옛 노드는 이 칸을 거절하므로 모든 노드가 `power-metrics`를 알 때만 받는다.
+             */
+            power?: components["schemas"]["PowerMeterConfig"];
+            /**
              * @description `smartctl`로 디스크 SMART를 읽는다.
              * @default true
              */
@@ -18603,6 +18637,8 @@ export interface components {
             inband_ipmi: boolean;
             /** @description 노드 이름 */
             node: string;
+            /** @description 전력 읽기 설정(계획 93-1 — 없으면 기본: 차례대로, 유휴는 배움) */
+            power?: components["schemas"]["PowerMeterConfig"];
             /**
              * Format: int64
              * @description 저장된 설정의 리비전(없으면 둔 적 없음 — 기본값)
@@ -18821,6 +18857,33 @@ export interface components {
              */
             unreachable?: components["schemas"]["Unreachable"][];
         };
+        /** @description 노드 전력 요약(`NodeStatus.power`, 계획 93-1). 노드가 원천·유휴·WoL 포트가 바뀔 때만 쓴다(W 값은 없다). */
+        NodePowerInfo: {
+            /** @description `idle_w`가 배운 값이다(아니면 설정 값). */
+            idle_learned?: boolean;
+            /**
+             * Format: int32
+             * @description 유휴 W(설정 값 또는 배운 값)
+             */
+            idle_w?: number;
+            /** @description 지금 쓰는 원천(없으면 읽을 원천이 없다 — W를 모른다) */
+            source?: components["schemas"]["PowerSource"];
+            /** @description 값이 있는 원천(차례 순) */
+            sources?: components["schemas"]["PowerSource"][];
+            /** @description 물리 이더넷 포트의 WoL(`ethtool`이 없거나 포트가 없으면 비었다) */
+            wol?: components["schemas"]["WolPort"][];
+        };
+        /** @description `GET /nodes/{key}/power`(계획 93-1) */
+        NodePowerView: {
+            /** @description 노드에 직접 물은 지금 W·원천마다 값·유휴·WoL 포트 */
+            live?: components["schemas"]["PowerLive"];
+            /** @description 지금 값이 없는 까닭(전력을 모르는 옛 노드는 `unsupported`) */
+            live_missing?: components["schemas"]["LiveMissing"];
+            /** @description 노드 이름 */
+            node: string;
+            /** @description 노드 상태의 전력 요약(원천·유휴·WoL — 바뀔 때만 쓰인다). 없으면 아직 모른다(옛 노드·원천 없음). */
+            summary?: components["schemas"]["NodePowerInfo"];
+        };
         /** @description 노드를 뺐지만 손으로 할 일이 남았을 때의 `DELETE /nodes/{key}` 응답 */
         NodeRemoved: {
             warnings: string[];
@@ -18873,6 +18936,19 @@ export interface components {
             net_rx_bps?: number | null;
             /** Format: double */
             net_tx_bps?: number | null;
+            /**
+             * Format: int64
+             * @description `power_w` 값의 나이(초)
+             */
+            power_age_s?: number;
+            /** @description 원천이 추정이다(RAPL·모델) */
+            power_estimated?: boolean;
+            power_source?: components["schemas"]["PowerSource"];
+            /**
+             * Format: double
+             * @description 노드 전력 W(계획 93-1 — 고른 원천의 마지막 값, BMC는 60초 값이 그대로 실린다). 없으면(원천 없음·옛 노드) 쓰지 않는다.
+             */
+            power_w?: number;
             /**
              * Format: int64
              * @description 측정 시각(그 노드 벽시계의 유닉스 밀리초)
@@ -19079,6 +19155,11 @@ export interface components {
             pools: {
                 [key: string]: components["schemas"]["PoolState"];
             };
+            /**
+             * @description 전력 요약(계획 93-1 — 원천·값 있는 원천·유휴 W·WoL 포트, W 값은 없음). 노드가 바뀔 때만, 모든 노드가 `power-metrics`를
+             *     알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+             */
+            power?: components["schemas"]["NodePowerInfo"];
             /**
              * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
              *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
@@ -20237,6 +20318,72 @@ export interface components {
          * @enum {string}
          */
         Power: "on" | "off" | "unknown";
+        /** @description 노드 전력의 지금 값(`HardwareLive.power` — 노드에 직접 묻는다, Raft에 두지 않는다) */
+        PowerLive: {
+            /** Format: int64 */
+            age_s?: number;
+            /** @description 원천이 추정이다(RAPL·모델) */
+            estimated?: boolean;
+            idle_learned?: boolean;
+            /** Format: int32 */
+            idle_w?: number;
+            source?: components["schemas"]["PowerSource"];
+            /** @description 원천마다(차례 순 — 이 노드가 시도하는 것만) */
+            sources?: components["schemas"]["PowerSourceLive"][];
+            /**
+             * Format: double
+             * @description 지금 W(고른 원천, 없으면 모름)
+             */
+            watts?: number;
+            wol?: components["schemas"]["WolPort"][];
+        };
+        /** @description 노드 전력 설정(`NodeHardwareSpec.power`, 계획 93-1). 모든 칸이 선택이다. */
+        PowerMeterConfig: {
+            /**
+             * Format: int32
+             * @description 유휴 W(VM 몫의 유휴 기준 — 없으면 배운 값). 모델 원천의 아래 끝.
+             */
+            idle_w?: number;
+            /**
+             * Format: int32
+             * @description CPU가 모두 바쁠 때의 W(모델 원천의 위 끝)
+             */
+            max_w?: number;
+            /**
+             * Format: int32
+             * @description RAPL 값에 더할 나머지(팬·디스크·NIC·PSU 손실, W)
+             */
+            rapl_overhead_w?: number;
+            /** @description 원천 고르기(기본 `auto` — 차례대로 처음 되는 것) */
+            source?: components["schemas"]["PowerSourceSetting"];
+        };
+        /**
+         * @description 전력 원천. 선언 순서가 차례다(앞이 더 믿을 만하다).
+         * @enum {string}
+         */
+        PowerSource: "bmc_redfish" | "bmc_ipmi" | "ipmi_inband" | "hwmon_meter" | "rapl" | "model";
+        /** @description 원천 하나의 지금 값(노드 사이 RPC `ReadHardware` 답의 `power`) */
+        PowerSourceLive: {
+            /**
+             * Format: int64
+             * @description 그 값의 나이(초)
+             */
+            age_s?: number;
+            /** @description 읽지 못한 이유(일반 이유만) */
+            error?: string;
+            source: components["schemas"]["PowerSource"];
+            /**
+             * Format: double
+             * @description 마지막으로 읽은 W(없으면 읽지 못함)
+             */
+            watts?: number;
+        };
+        /**
+         * @description 설정의 원천 고르기(설계 §4.2): `auto`(기본)는 차례대로, `none`은 읽지 않음, 나머지는 그 원천만(`bmc`는 Redfish·IPMI
+         *     가운데 BMC 설정의 것).
+         * @enum {string}
+         */
+        PowerSourceSetting: "auto" | "bmc" | "ipmi_inband" | "hwmon" | "rapl" | "model" | "none";
         /** @enum {string} */
         PowerState: "running" | "stopped";
         /** @description 미리 확인의 답(문제가 있어도 200) */
@@ -22426,6 +22573,11 @@ export interface components {
                 pools: {
                     [key: string]: components["schemas"]["PoolState"];
                 };
+                /**
+                 * @description 전력 요약(계획 93-1 — 원천·값 있는 원천·유휴 W·WoL 포트, W 값은 없음). 노드가 바뀔 때만, 모든 노드가 `power-metrics`를
+                 *     알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                 */
+                power?: components["schemas"]["NodePowerInfo"];
                 /**
                  * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
                  *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
@@ -27854,6 +28006,11 @@ export interface components {
             /** Format: double */
             net_tx_bps?: number | null;
             /**
+             * Format: double
+             * @description 추정 전력 W(계획 93-1 — 노드 W의 몫: 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비). 노드 W를 모르면 쓰지 않는다.
+             */
+            power_w?: number;
+            /**
              * Format: int64
              * @description 측정 시각(그 노드 벽시계의 유닉스 밀리초)
              */
@@ -28774,6 +28931,16 @@ export interface components {
             from: number;
             /** Format: int64 */
             to: number;
+        };
+        /** @description 물리 이더넷 포트 하나의 Wake-on-LAN(`ethtool IF` — `Supports Wake-on`에 `g`, `Wake-on`에 `g`) */
+        WolPort: {
+            /** @description 지금 켜져 있다(`Wake-on: g`). */
+            enabled: boolean;
+            iface: string;
+            /** @description 포트의 고유 MAC(본딩 포트면 `perm_hwaddr`) */
+            mac: string;
+            /** @description 매직 패킷으로 깨우기를 지원한다. */
+            supported: boolean;
         };
     };
     responses: never;
@@ -37710,6 +37877,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_power: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodePowerView"];
                 };
             };
             "4XX": {

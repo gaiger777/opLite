@@ -416,6 +416,10 @@ pub struct HardwareLive {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub events: Vec<HardwareEvent>,
+    /// 전력의 지금 값(계획 93-1 — 원천마다 값·고른 원천·유휴·WoL). 옛 노드는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power: Option<crate::power::PowerLive>,
 }
 
 /// 요약을 만드는 재료

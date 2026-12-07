@@ -57,6 +57,7 @@ pub mod numa;
 pub mod overcommit;
 pub mod physical;
 pub mod placement;
+pub mod power;
 pub mod qos;
 pub mod quota;
 pub mod realm;

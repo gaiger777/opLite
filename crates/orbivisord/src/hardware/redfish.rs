@@ -11,8 +11,8 @@ use orbivisor_types::hardware::{ComponentKind, Health, Reading, Redundancy, Sour
 use serde_json::Value;
 use tokio::time::Instant;
 
-/// 한 시간에 BMC 하나에 보내는 요청의 상한(롤업 60번 + 상세·기록)
-pub const REQUESTS_PER_HOUR: usize = 120;
+/// 한 시간에 BMC 하나에 보내는 요청의 상한(롤업 60번 + 전력 60번(계획 93-1) + 상세·기록)
+pub const REQUESTS_PER_HOUR: usize = 180;
 /// 상세 한 번에 따라가는 멤버(전원 공급 장치·팬·컨트롤러) 요청의 상한
 const MAX_MEMBERS: usize = 8;
 /// 기억하는 이벤트 기록 항목 id의 상한
@@ -139,6 +139,8 @@ pub struct Reader {
     log_services: Option<reqwest::Url>,
     entries: Option<reqwest::Url>,
     schema: Option<Schema>,
+    /// `Chassis/{id}/EnvironmentMetrics`에 `PowerWatts`가 있다(None이면 아직 모름, 계획 93-1)
+    environment: Option<bool>,
     /// 본 기록 항목 id(None이면 아직 읽지 않음 — 처음 읽은 항목은 알리지 않는다)
     seen: Option<Seen>,
     pub budget: Budget,
@@ -235,6 +237,31 @@ pub fn old_power(v: &Value) -> Detail {
             .collect(),
         psu_redundancy: redundancy(&v["Redundancy"]),
     }
+}
+
+/// 새 `EnvironmentMetrics`의 시스템 입력 전력(`PowerWatts.Reading`, 계획 93-1)
+pub fn environment_watts(v: &Value) -> Option<f64> {
+    positive(v["PowerWatts"]["Reading"].as_f64())
+}
+
+/// 옛 `Power`의 시스템 전력(`PowerControl[0].PowerConsumedWatts`), 없으면 PSU 입력의 합(계획 93-1)
+pub fn old_power_watts(v: &Value) -> Option<f64> {
+    positive(v["PowerControl"][0]["PowerConsumedWatts"].as_f64())
+        .or_else(|| psu_watts(&old_power(v).readings))
+}
+
+/// 전원 공급 장치 입력 W의 합(값이 하나도 없으면 None)
+pub fn psu_watts(readings: &[Reading]) -> Option<f64> {
+    let w: Vec<f64> = readings
+        .iter()
+        .filter(|r| r.kind == ComponentKind::Psu && r.unit == Some(Unit::Watts))
+        .filter_map(|r| positive(r.value))
+        .collect();
+    (!w.is_empty()).then(|| w.iter().sum())
+}
+
+fn positive(v: Option<f64>) -> Option<f64> {
+    v.filter(|w| w.is_finite() && *w > 0.0)
 }
 
 /// 팬 하나(옛 `Fans[]`·새 `Fans/{id}`). 빠진 팬은 부품이 아니다.
@@ -345,6 +372,7 @@ impl Reader {
             log_services: None,
             entries: None,
             schema: None,
+            environment: None,
             seen: None,
             budget: Budget::default(),
         })
@@ -438,20 +466,7 @@ impl Reader {
 
     /// 상세: 전원 공급 장치·이중화·팬·온도·저장 장치 컨트롤러. 롤업을 먼저 읽어야 한다(섀시·저장 장치 경로).
     pub async fn detail(&mut self) -> Result<Detail, String> {
-        let chassis = match self.chassis.clone() {
-            Some(c) => c,
-            None => {
-                let list = self.get_path("/redfish/v1/Chassis").await?;
-                let first = members(&list)
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| "the BMC lists no chassis".to_string())?;
-                let url = self.url(&first)?;
-                self.chassis = Some(url.clone());
-                url
-            }
-        };
-        let ch = chassis.path().trim_end_matches('/').to_string();
+        let ch = self.chassis_path().await?;
         let mut left = MAX_MEMBERS;
         let mut detail = Detail::default();
         if self.schema != Some(Schema::New) {
@@ -503,6 +518,55 @@ impl Reader {
             }
         }
         Ok(detail)
+    }
+
+    /// 섀시 경로(롤업이 찾지 못했으면 `Chassis` 목록의 첫 멤버)
+    async fn chassis_path(&mut self) -> Result<String, String> {
+        let chassis = match self.chassis.clone() {
+            Some(c) => c,
+            None => {
+                let list = self.get_path("/redfish/v1/Chassis").await?;
+                let first = members(&list)
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "the BMC lists no chassis".to_string())?;
+                let url = self.url(&first)?;
+                self.chassis = Some(url.clone());
+                url
+            }
+        };
+        Ok(chassis.path().trim_end_matches('/').to_string())
+    }
+
+    /// 노드 전체 전력(계획 93-1, 설계 §4.1): 새 `EnvironmentMetrics.PowerWatts` → 옛 `Power`의 `PowerControl`(없으면 같은
+    /// 문서의 PSU 입력 합) → 새 스키마의 PSU 입력 합(`psus` — 마지막 상세, 요청 없음). 찾은 길을 기억해 보통 요청 하나다.
+    /// 모르면 None.
+    pub async fn power(&mut self, psus: &[Reading]) -> Result<Option<f64>, String> {
+        let ch = self.chassis_path().await?;
+        if self.environment != Some(false) {
+            match self.get_path(&format!("{ch}/EnvironmentMetrics")).await {
+                Ok(v) => match environment_watts(&v) {
+                    Some(w) => {
+                        self.environment = Some(true);
+                        return Ok(Some(w));
+                    }
+                    None => self.environment = Some(false),
+                },
+                Err(e) if e.contains("404") => self.environment = Some(false),
+                Err(e) => return Err(e),
+            }
+        }
+        if self.schema != Some(Schema::New) {
+            match self.get_path(&format!("{ch}/Power")).await {
+                Ok(v) => {
+                    self.schema = Some(Schema::Old);
+                    return Ok(old_power_watts(&v));
+                }
+                Err(e) if e.contains("404") => self.schema = Some(Schema::New),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(psu_watts(psus))
     }
 
     /// 이벤트 기록의 새 항목(`Sel`이 있으면 그것, 없으면 첫 기록). 처음 읽은 항목은 알리지 않는다.
@@ -610,6 +674,43 @@ mod tests {
             status_health(&json!({ "Health": "Bogus" })),
             Some(Health::Unknown)
         );
+    }
+
+    /// 계획 93-1 고정물(DMTF 목업 모양): 새 `EnvironmentMetrics`, 옛 `Power.PowerControl`, 둘 다 없으면 PSU 입력 합
+    #[test]
+    fn system_power_from_new_old_and_psus() {
+        let env = json!({
+            "@odata.id": "/redfish/v1/Chassis/1U/EnvironmentMetrics",
+            "@odata.type": "#EnvironmentMetrics.v1_3_0.EnvironmentMetrics",
+            "Id": "EnvironmentMetrics",
+            "PowerWatts": { "DataSourceUri": "/redfish/v1/Chassis/1U/Sensors/PowerConsumption", "Reading": 374.0 },
+            "EnergykWh": { "Reading": 32019.0 }
+        });
+        assert_eq!(environment_watts(&env), Some(374.0));
+        assert_eq!(environment_watts(&json!({ "PowerWatts": {} })), None);
+        let old = json!({
+            "PowerControl": [{
+                "@odata.id": "/redfish/v1/Chassis/1U/Power#/PowerControl/0",
+                "MemberId": "0",
+                "Name": "System Power Control",
+                "PowerConsumedWatts": 344.0,
+                "PowerCapacityWatts": 800,
+                "PowerMetrics": { "IntervalInMin": 30, "MinConsumedWatts": 271, "MaxConsumedWatts": 489, "AverageConsumedWatts": 319 }
+            }],
+            "PowerSupplies": [
+                { "Name": "PSU1", "Status": { "State": "Enabled", "Health": "OK" }, "PowerInputWatts": 180 },
+                { "Name": "PSU2", "Status": { "State": "Enabled", "Health": "OK" }, "PowerInputWatts": 170 }
+            ]
+        });
+        assert_eq!(old_power_watts(&old), Some(344.0));
+        // PowerControl이 없거나 0이면 같은 문서의 PSU 입력 합
+        let mut no_control = old.clone();
+        no_control["PowerControl"][0]["PowerConsumedWatts"] = json!(0);
+        assert_eq!(old_power_watts(&no_control), Some(350.0));
+        no_control.as_object_mut().unwrap().remove("PowerControl");
+        assert_eq!(old_power_watts(&no_control), Some(350.0));
+        assert_eq!(old_power_watts(&json!({})), None);
+        assert_eq!(psu_watts(&[]), None);
     }
 
     #[test]

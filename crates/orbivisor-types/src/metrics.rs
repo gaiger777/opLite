@@ -41,6 +41,25 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub net_errors: Option<f64>,
+    /// 노드 전력 W(계획 93-1 — 고른 원천의 마지막 값, BMC는 60초 값이 그대로 실린다). 없으면(원천 없음·옛 노드) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_w: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_source: Option<crate::power::PowerSource>,
+    /// `power_w` 값의 나이(초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_age_s: Option<u64>,
+    /// 원천이 추정이다(RAPL·모델)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub power_estimated: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// 표본 하나에 담는 인터페이스 수의 상한
@@ -82,6 +101,10 @@ pub struct VmSample {
     /// 게스트 기준 받기 바이트/초(tap이 없으면 `null`)
     pub net_rx_bps: Option<f64>,
     pub net_tx_bps: Option<f64>,
+    /// 추정 전력 W(계획 93-1 — 노드 W의 몫: 바쁜 몫은 CPU 시간 비, 유휴 몫은 할당 메모리 비). 노드 W를 모르면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_w: Option<f64>,
 }
 
 /// 한 노드에 묻는 지표
@@ -405,6 +428,10 @@ impl NodeSample {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
         }
     }
 }
@@ -442,6 +469,7 @@ impl VmSample {
             disk_write_iops: v(5).map(f64::from),
             net_rx_bps: v(6).map(f64::from),
             net_tx_bps: v(7).map(f64::from),
+            power_w: None,
         }
     }
 }
@@ -874,6 +902,7 @@ mod tests {
                     disk_write_iops: None,
                     net_rx_bps: rx,
                     net_tx_bps: None,
+                    power_w: None,
                 })
                 .collect(),
         }
@@ -925,6 +954,7 @@ mod tests {
                 disk_write_iops: None,
                 net_rx_bps: Some(0.0),
                 net_tx_bps: None,
+                power_w: None,
             }],
         };
         let json = serde_json::to_value(&series).unwrap();
@@ -989,6 +1019,10 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
         };
         assert_eq!(
             n.values(),
@@ -1014,6 +1048,7 @@ mod tests {
             disk_write_iops: Some(6.0),
             net_rx_bps: Some(7.0),
             net_tx_bps: Some(f64::INFINITY),
+            power_w: None,
         };
         assert_eq!(
             v.values(),
@@ -1059,6 +1094,10 @@ mod tests {
             interfaces: Vec::new(),
             temp_max_c: None,
             net_errors: None,
+            power_w: None,
+            power_source: None,
+            power_age_s: None,
+            power_estimated: false,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {
@@ -1071,6 +1110,7 @@ mod tests {
             disk_write_iops: None,
             net_rx_bps: Some(2.0),
             net_tx_bps: Some(4.0),
+            power_w: None,
         };
         assert_eq!(VmSample::from_values(10_000, &v.values()), v);
         // 반올림·음수·NaN·모자란 값

@@ -16,6 +16,7 @@
 mod bmc;
 mod command;
 mod ipmi;
+pub mod power;
 mod redfish;
 mod smart;
 mod sysfs;
@@ -35,8 +36,9 @@ use orbivisor_types::hardware::{
     MAX_REASON, MemoryErrors, Reading, Redundancy, SourceKind, SourceLive, SourceState,
     SourceStatus, Unit, Write, clip, effective, summarize, write_decision,
 };
-use orbivisor_types::node::{HARDWARE_HEALTH, NodeSpec};
+use orbivisor_types::node::{HARDWARE_HEALTH, NodeSpec, POWER_METRICS};
 use orbivisor_types::node_hardware::{Bmc, BmcConfig, NodeHardwareSpec};
+use orbivisor_types::power::PowerSource;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -105,12 +107,24 @@ pub struct Shared {
     temp_max_c: Mutex<Option<f64>>,
     /// 한 BMC에 동시에 요청 하나(읽기 작업과 연결 시험이 함께 잡는다)
     bmc_lock: Arc<tokio::sync::Mutex<()>>,
+    /// 원천마다 전력 값(계획 93-1)
+    power: Mutex<power::PowerCache>,
 }
 
 impl Shared {
     /// CPU·보드 온도의 최댓값(마지막 hwmon 읽기, 읽지 못했으면 None)
     pub fn temp_max_c(&self) -> Option<f64> {
         *self.temp_max_c.lock().unwrap()
+    }
+
+    /// 표본 하나의 노드 전력(계획 93-1 — `cpu`는 그 표본의 CPU 사용률 %, 모델 원천에 쓴다). 원천이 없으면 None.
+    pub fn power_sample(&self, cpu: Option<f64>) -> Option<power::PowerNow> {
+        self.power.lock().unwrap().sample(cpu)
+    }
+
+    /// VM 몫의 유휴 W(설정 또는 배운 값, 모르면 None)
+    pub fn power_idle(&self) -> Option<f64> {
+        self.power.lock().unwrap().idle().0.map(f64::from)
     }
 }
 
@@ -128,6 +142,7 @@ impl orbivisor_peer::HardwareSource for LiveSource {
     async fn live(&self) -> Result<HardwareLive, String> {
         let mut live = self.shared.live.lock().unwrap().clone();
         live.at = unix_now();
+        live.power = Some(self.shared.power.lock().unwrap().live());
         Ok(live)
     }
 
@@ -173,6 +188,8 @@ fn configured_bmc(
 pub struct HardwareWatch {
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    /// 빠른 전력 원천 읽기(계획 93-1 — 5초)
+    power: (oneshot::Sender<()>, JoinHandle<()>),
 }
 
 impl HardwareWatch {
@@ -182,6 +199,27 @@ impl HardwareWatch {
         shared: Arc<Shared>,
         lease_stale: Option<LeaseStale>,
     ) -> Self {
+        let mut reader = power::PowerReader::new(
+            config.root.clone(),
+            config.path.clone(),
+            shared.clone(),
+            cluster.clone(),
+        );
+        let (power_stop, mut power_rx) = oneshot::channel();
+        let power_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(power::FAST_EVERY);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = &mut power_rx => return,
+                    _ = interval.tick() => {}
+                }
+                tokio::select! {
+                    _ = &mut power_rx => return,
+                    () = reader.round() => {}
+                }
+            }
+        });
         let mut collector = Collector::new(cluster, config, shared);
         collector.lease_stale = lease_stale;
         let (shutdown, mut rx) = oneshot::channel();
@@ -199,12 +237,18 @@ impl HardwareWatch {
                 }
             }
         });
-        Self { shutdown, task }
+        Self {
+            shutdown,
+            task,
+            power: (power_stop, power_task),
+        }
     }
 
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(());
+        let _ = self.power.0.send(());
         let _ = self.task.await;
+        let _ = self.power.1.await;
     }
 }
 
@@ -754,6 +798,8 @@ impl Collector {
         match outcome {
             Ok((sensors, entries)) => {
                 self.psu_redundancy = sensors.psu_redundancy;
+                self.shared.power.lock().unwrap().inband_sdr =
+                    ipmi::sdr_watts(&sensors.readings).map(|w| (w, Instant::now()));
                 if let Some(entries) = entries {
                     let (last, fresh) = ipmi::new_entries(&entries, self.sel_last);
                     self.sel_last = last;
@@ -905,6 +951,7 @@ impl Collector {
                 .collect(),
             readings,
             events: self.events.iter().cloned().collect(),
+            power: None,
         };
     }
 
@@ -922,6 +969,16 @@ impl Collector {
         }
         if settings.inband_ipmi != self.settings.inband_ipmi {
             self.due.remove(&SourceKind::Ipmi);
+        }
+        {
+            // 전력(계획 93-1): 설정과 호스트 안 IPMI 허락(BMC가 있으면 BMC가 맡는다), BMC가 없으면 BMC 원천을 지운다.
+            let mut cache = self.shared.power.lock().unwrap();
+            cache.config = settings.power.clone().unwrap_or_default();
+            cache.inband = settings.inband_ipmi && settings.bmc.is_none();
+            if settings.bmc.is_none() {
+                cache.clear(PowerSource::BmcRedfish);
+                cache.clear(PowerSource::BmcIpmi);
+            }
         }
         self.settings = settings;
         let wanted = match bmc {
@@ -1022,6 +1079,19 @@ impl Collector {
             return;
         }
         let events = watch.step().await;
+        {
+            // 노드 전체 전력(계획 93-1) — 회차의 때 그대로(오래되면 다음 원천으로)
+            let source = match watch.kind {
+                orbivisor_types::hardware::BmcKind::Redfish => PowerSource::BmcRedfish,
+                orbivisor_types::hardware::BmcKind::Ipmi => PowerSource::BmcIpmi,
+            };
+            let mut cache = self.shared.power.lock().unwrap();
+            cache.set_at(
+                source,
+                watch.power(),
+                watch.power_error().map(str::to_string),
+            );
+        }
         let partial = watch.partial.clone();
         let state = watch.state();
         let readings = watch.readings.clone();
@@ -1075,14 +1145,15 @@ impl Collector {
         })
     }
 
-    /// 요약이 바뀌었으면 노드 상태에 쓴다(모든 노드가 `hardware-health`를 알 때만).
+    /// 요약이 바뀌었으면 노드 상태에 쓴다(모든 노드가 `hardware-health`를 알 때만). 전력 요약은 `power-metrics`.
     async fn write(&mut self) {
         let me = self.cluster.id().0;
-        let stored = match self.cluster.get::<NodeSpec>(me) {
-            Ok(Some(node)) => node.status.hardware,
+        let (stored, stored_power) = match self.cluster.get::<NodeSpec>(me) {
+            Ok(Some(node)) => (node.status.hardware, node.status.power),
             _ => return,
         };
-        if !ready(&self.cluster, me) {
+        self.write_power(stored_power.as_ref()).await;
+        if !ready(&self.cluster, me, HARDWARE_HEALTH) {
             return;
         }
         let summary = self.summary();
@@ -1110,9 +1181,9 @@ impl Collector {
     }
 }
 
-/// 이 노드 말고 `hardware-health`를 모르는 노드가 없다.
-fn ready(cluster: &Cluster, me: uuid::Uuid) -> bool {
-    match orbivisor_api::cluster::missing_feature(cluster, HARDWARE_HEALTH) {
+/// 이 노드 말고 `feature`를 모르는 노드가 없다.
+fn ready(cluster: &Cluster, me: uuid::Uuid, feature: &str) -> bool {
+    match orbivisor_api::cluster::missing_feature(cluster, feature) {
         Ok(old) => {
             let my_name = cluster
                 .get::<NodeSpec>(me)
@@ -1123,6 +1194,29 @@ fn ready(cluster: &Cluster, me: uuid::Uuid) -> bool {
             old.iter().all(|n| *n == my_name)
         }
         Err(_) => false,
+    }
+}
+
+impl Collector {
+    /// 전력 요약(원천·유휴·WoL)이 바뀌었으면 노드 상태에 쓴다(계획 93-1 — 모든 노드가 `power-metrics`를 알 때만, 유휴는 5 %
+    /// 넘게 바뀔 때만).
+    async fn write_power(&mut self, stored: Option<&orbivisor_types::power::NodePowerInfo>) {
+        let me = self.cluster.id().0;
+        let info = self.shared.power.lock().unwrap().info();
+        if !power::changed(stored, &info) || !ready(&self.cluster, me, POWER_METRICS) {
+            return;
+        }
+        let written = bootstrap::update_node_status(&self.cluster, |status| {
+            if status.power.as_ref() == Some(&info) {
+                return false;
+            }
+            status.power = Some(info.clone());
+            true
+        })
+        .await;
+        if let Err(e) = written {
+            tracing::warn!(error = format!("{e:#}"), "cannot record the power summary");
+        }
     }
 }
 
@@ -1695,6 +1789,8 @@ mod tests {
     struct FakeBmc {
         docs: Arc<Mutex<BTreeMap<String, serde_json::Value>>>,
         requests: Arc<Mutex<usize>>,
+        /// 받은 요청의 경로(차례대로)
+        paths: Arc<Mutex<Vec<String>>>,
     }
 
     impl FakeBmc {
@@ -1735,6 +1831,7 @@ mod tests {
     ) -> axum::response::Response {
         use axum::response::IntoResponse;
         *bmc.requests.lock().unwrap() += 1;
+        bmc.paths.lock().unwrap().push(uri.path().to_string());
         if headers.get("authorization").and_then(|v| v.to_str().ok())
             != Some("Basic bW9uaXRvcjpzM2NyZXQtcHc=")
         {
@@ -1990,7 +2087,127 @@ mod tests {
         assert_eq!(bmc.requests() - paths_before, 10);
     }
 
-    /// 시간당 요청 상한: 아무리 자주 돌아도 BMC 하나에 한 시간 120번을 넘지 않는다.
+    /// 계획 93-1: 노드 전체 전력 — 옛 스키마는 `Power.PowerControl`, 새 `EnvironmentMetrics`가 있으면 그것을 회차마다 읽어
+    /// 측정기 표본(원천 `bmc_redfish`)과 지금 값에 싣고, 모든 노드가 `power-metrics`를 알면 노드 상태에 요약을 쓴다.
+    #[tokio::test]
+    async fn the_bmc_reads_the_system_power() {
+        let mut s = setup(&[HARDWARE_HEALTH, POWER_METRICS]).await;
+        let mut docs = old_schema(serde_json::json!(
+            { "Name": "PSU2", "Status": { "State": "Enabled", "Health": "OK" }, "PowerInputWatts": 170 }
+        ));
+        docs["/redfish/v1/Chassis/1/Power"]["PowerControl"] =
+            serde_json::json!([{ "MemberId": "0", "PowerConsumedWatts": 344.0 }]);
+        let (bmc, url) = FakeBmc::start(docs).await;
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        s.settle().await;
+        let now = s.collector.shared.power_sample(Some(10.0)).unwrap();
+        assert_eq!((now.source, now.watts), (PowerSource::BmcRedfish, 344.0));
+        assert!(!now.estimated);
+        let paths = bmc.paths.lock().unwrap().clone();
+        assert!(paths.contains(&"/redfish/v1/Chassis/1/EnvironmentMetrics".to_string()));
+        // 새 EnvironmentMetrics가 생기면(다른 BMC로 바꿈 — 세션이 새로) 그것
+        bmc.set(serde_json::json!({
+            "/redfish/v1/Chassis/1/EnvironmentMetrics": { "PowerWatts": { "Reading": 374.0 } }
+        }));
+        put_settings(&s, redfish(&format!("{url}/"), "s3cret-pw")).await;
+        s.settle().await;
+        let live = <LiveSource as orbivisor_peer::HardwareSource>::live(&LiveSource {
+            shared: s.collector.shared.clone(),
+            cluster: s.cluster.clone(),
+            path: vec![],
+        })
+        .await
+        .unwrap();
+        let power = live.power.unwrap();
+        assert_eq!(power.watts, Some(374.0));
+        assert_eq!(power.source, Some(PowerSource::BmcRedfish));
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        let info = me.status.power.unwrap();
+        assert_eq!(info.source, Some(PowerSource::BmcRedfish));
+        assert_eq!(info.sources, [PowerSource::BmcRedfish]);
+    }
+
+    /// 전력 원천이 없는 노드는 `power-metrics`를 알아도 노드 상태에 아무것도 쓰지 않는다(옛 바이트 그대로). `power-metrics`를
+    /// 모르는 노드가 있으면 원천이 있어도 쓰지 않는다.
+    #[tokio::test]
+    async fn power_status_is_written_only_with_a_source_and_the_feature() {
+        let mut s = setup(&[HARDWARE_HEALTH, POWER_METRICS]).await;
+        s.settle().await;
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        assert_eq!(me.status.power, None);
+        // 기능을 모르는 옛 노드가 남아 있으면 원천이 있어도 쓰지 않는다
+        let mut old: Node = Resource::new(
+            "old",
+            NodeSpec {
+                sdn: None,
+                host_resources: None,
+                address: "o:8006".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+            },
+        );
+        old.id = uuid::Uuid::now_v7();
+        s.cluster.create(&old).await.unwrap();
+        put_settings(
+            &s,
+            serde_json::json!({ "power": { "source": "model", "idle_w": 80, "max_w": 300 } }),
+        )
+        .await;
+        s.settle().await;
+        let now = s.collector.shared.power_sample(Some(50.0)).unwrap();
+        assert_eq!((now.source, now.watts), (PowerSource::Model, 190.0));
+        assert!(now.estimated);
+        s.settle().await;
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        assert_eq!(me.status.power, None);
+        // 옛 노드도 기능을 알게 되면 쓴다(모델 원천·설정 유휴)
+        let mut old = s.cluster.get::<NodeSpec>(old.id).unwrap().unwrap();
+        old.status.features.push(POWER_METRICS.into());
+        s.cluster
+            .update_status::<NodeSpec>(old.id, &old.status)
+            .await
+            .unwrap();
+        s.settle().await;
+        let me = s.cluster.get::<NodeSpec>(s.node).unwrap().unwrap();
+        let info = me.status.power.unwrap();
+        assert_eq!(info.source, Some(PowerSource::Model));
+        assert_eq!((info.idle_w, info.idle_learned), (Some(80), false));
+    }
+
+    /// 계획 93-1: Redfish 예산 시간당 180(롤업·상세·기록 + 전력), 예산에 닿으면 전력이 먼저 멈추고 상세는 계속 읽힌다.
+    #[tokio::test]
+    async fn power_reads_stay_in_the_budget_and_do_not_starve_the_details() {
+        let mut s = setup(&[HARDWARE_HEALTH]).await;
+        let mut docs = old_schema(serde_json::json!(
+            { "Name": "PSU2", "Status": { "State": "Enabled", "Health": "OK" } }
+        ));
+        docs["/redfish/v1/Chassis/1/EnvironmentMetrics"] =
+            serde_json::json!({ "PowerWatts": { "Reading": 300.0 } });
+        let (bmc, url) = FakeBmc::start(docs).await;
+        put_settings(&s, redfish(&url, "s3cret-pw")).await;
+        for _ in 0..300 {
+            s.collector.bmc.as_mut().map(bmc::BmcWatch::hurry);
+            s.settle().await;
+        }
+        let paths = bmc.paths.lock().unwrap().clone();
+        assert!(paths.len() <= redfish::REQUESTS_PER_HOUR, "{}", paths.len());
+        assert!(paths.len() >= 150, "{}", paths.len());
+        let last = |p: &str| paths.iter().rposition(|x| x == p).unwrap();
+        let power = paths
+            .iter()
+            .filter(|p| p.ends_with("/EnvironmentMetrics"))
+            .count();
+        assert!(power >= 5, "{power}");
+        // 전력이 먼저 멈췄다: 마지막 상세(Thermal)가 마지막 전력 읽기 뒤에 있다
+        assert!(
+            last("/redfish/v1/Chassis/1/Thermal")
+                > last("/redfish/v1/Chassis/1/EnvironmentMetrics"),
+            "{paths:?}"
+        );
+    }
+
+    /// 시간당 요청 상한: 아무리 자주 돌아도 BMC 하나에 한 시간 180번(계획 93-1 — 전력 몫을 더함)을 넘지 않는다.
     #[tokio::test]
     async fn bmc_requests_stay_under_the_hourly_cap() {
         let mut s = setup(&[HARDWARE_HEALTH]).await;
@@ -2008,7 +2225,7 @@ mod tests {
             "{}",
             bmc.requests()
         );
-        assert!(bmc.requests() >= 100, "{}", bmc.requests());
+        assert!(bmc.requests() >= 150, "{}", bmc.requests());
     }
 
     /// `from_fence`: 펜싱 설정의 IPMI 방법을 LAN으로 읽는다. 비밀번호는 인자가 아니라 `IPMI_PASSWORD`로 간다. 펜싱 방법이
