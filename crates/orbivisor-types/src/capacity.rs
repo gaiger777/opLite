@@ -1260,11 +1260,11 @@ mod tests {
         let mut a = node("a", 4, 4096, true);
         let local = pool(
             "local",
-            json!({ "kind": "dir", "path": "/var/lib/opl/pool" }),
+            json!({ "kind": "dir", "path": "/var/lib/orbivisor/pool" }),
         );
         let mut bk = pool(
             "bk",
-            json!({ "kind": "dir", "path": "/var/lib/opl/backup" }),
+            json!({ "kind": "dir", "path": "/var/lib/orbivisor/backup" }),
         );
         bk.spec.backups = true;
         let lk = pool(

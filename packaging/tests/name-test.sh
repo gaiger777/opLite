@@ -251,7 +251,8 @@ OLD_RULES=(
 	'crates/orbivisor-types/src/acme.rs|LEGACY_HOOK_DIR: &str = "/etc/opl/acme-hooks/"|hook_(path_ok|rest)\("/etc/opl/[^"]*"\)'
 	'crates/orbivisor-api/src/acme/dns/hook.rs|/etc/opl/acme-hooks/'
 	'crates/orbivisor-api/src/acme/api.rs|옛 판은 `/etc/opl/acme-hooks/`만'
-	'web/src/certs/dialogs.tsx|/etc/opl/acme-hooks/'
+	'web/src/certs/create/dns.tsx|/etc/opl/acme-hooks/'
+	'web/src/certs/create/requests.test.ts|/etc/opl/acme-hooks/'
 	# 실험실 soak 스크립트: orbivisorctl처럼 이름 바꾸기 앞의 로그인 파일도 읽는다
 	'scripts/soak-lab.sh|\$HOME/\.config/opl/oplctl\.json'
 	# 섞인 클러스터에서 옛 이름으로 적는 경로, 옛 Task가 든 경로

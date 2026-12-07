@@ -423,7 +423,14 @@ async fn usage_is_reported_as_soon_as_it_is_known() {
 async fn oversized_answers_fail_without_a_retry() {
     use orbivisor_api::ai::client::{MAX_BLOCKS, MAX_TOOL_INPUT, response_cap};
     let fake = FakeAnthropic::start().await;
-    let client = client(&fake);
+    // 큰 답을 흘려 보내므로 느린 러너(macOS CI)에서 10초 한도에 먼저 걸리지 않게 한도를 넉넉히 둔다.
+    let client = client_with(
+        &fake,
+        ClientConfig {
+            total: Duration::from_secs(120),
+            ..config()
+        },
+    );
     let refused = |e: &ModelError| {
         assert_eq!(
             (e.kind, e.code(), e.status),

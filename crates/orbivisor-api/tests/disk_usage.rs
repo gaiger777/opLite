@@ -80,8 +80,13 @@ async fn pools_on_one_filesystem_are_counted_once() {
     let svc02 = add_node(&env, "svc02").await;
     let old = add_node(&env, "old").await;
     for (name, path, backups, nodes) in [
-        ("local", "/var/lib/opl/pool", false, json!([])),
-        ("bk", "/var/lib/opl/backup", true, json!([svc01, svc02])),
+        ("local", "/var/lib/orbivisor/pool", false, json!([])),
+        (
+            "bk",
+            "/var/lib/orbivisor/backup",
+            true,
+            json!([svc01, svc02]),
+        ),
         ("lk78", "/var/lib/orbivisor/lk78", false, json!([svc01])),
     ] {
         let (status, body) = admin
