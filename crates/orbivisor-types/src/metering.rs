@@ -526,8 +526,10 @@ impl Quality {
     pub const NO_TAP: u16 = 1 << 5;
     pub const NO_BLOCKSTATS: u16 = 1 << 6;
     pub const BEFORE_START: u16 = 1 << 7;
+    /// 전력 몫의 원천이 추정(RAPL·모델)이다(계획 93-3, 설계 §12.2)
+    pub const POWER_ESTIMATED: u16 = 1 << 8;
 
-    const NAMES: [(u16, &'static str); 8] = [
+    const NAMES: [(u16, &'static str); 9] = [
         (Self::PARTIAL, "partial"),
         (Self::COUNTER_RESET, "counter_reset"),
         (Self::ESTIMATED, "estimated"),
@@ -536,6 +538,7 @@ impl Quality {
         (Self::NO_TAP, "no_tap"),
         (Self::NO_BLOCKSTATS, "no_blockstats"),
         (Self::BEFORE_START, "before_start"),
+        (Self::POWER_ESTIMATED, "power_estimated"),
     ];
 
     pub fn has(self, bit: u16) -> bool {
@@ -581,6 +584,14 @@ pub struct UsageSlot {
     /// 성공한 측정이 덮은 시간(ms)
     pub measured_ms: u64,
     pub quality: Quality,
+    /// VM 전력 몫의 적분(mWh, 계획 93-3 — 기능 `usage-energy`가 모든 노드에 있을 때만 쓴다). 0이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub energy_mwh: u64,
+    /// 그 전력의 탄소(mg — 잰 때의 강도). 0이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub co2_mg: u64,
 }
 
 /// 사용 칸 합(시간 칸 여럿 또는 날 합)
@@ -598,6 +609,17 @@ pub struct UsageTotals {
     pub net_tx_packets: u64,
     pub measured_ms: u64,
     pub quality: Quality,
+    /// 계획 93-3(0이면 쓰지 않는다)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub energy_mwh: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub co2_mg: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl UsageTotals {
@@ -613,6 +635,8 @@ impl UsageTotals {
         self.net_tx_packets = self.net_tx_packets.saturating_add(s.net_tx_packets);
         self.measured_ms = self.measured_ms.saturating_add(s.measured_ms);
         self.quality = Quality(self.quality.0 | s.quality.0);
+        self.energy_mwh = self.energy_mwh.saturating_add(s.energy_mwh);
+        self.co2_mg = self.co2_mg.saturating_add(s.co2_mg);
     }
 
     pub fn add(&mut self, o: &UsageTotals) {
@@ -627,6 +651,8 @@ impl UsageTotals {
         self.net_tx_packets = self.net_tx_packets.saturating_add(o.net_tx_packets);
         self.measured_ms = self.measured_ms.saturating_add(o.measured_ms);
         self.quality = Quality(self.quality.0 | o.quality.0);
+        self.energy_mwh = self.energy_mwh.saturating_add(o.energy_mwh);
+        self.co2_mg = self.co2_mg.saturating_add(o.co2_mg);
     }
 }
 

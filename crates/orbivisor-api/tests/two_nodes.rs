@@ -4952,6 +4952,7 @@ async fn usage_reads_a_complete_ledger_and_gathers_open_hours() {
         net_tx_packets: 0,
         measured_ms: MS_PER_HOUR,
         quality: Quality::default(),
+        ..UsageSlot::default()
     };
     let past = slot(a.id, this_hour - 2 * MS_PER_HOUR, 100);
     a.cluster

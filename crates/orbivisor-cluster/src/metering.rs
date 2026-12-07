@@ -933,10 +933,14 @@ fn get_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     None
 }
 
-/// 날 줄: [판 1][칸 수] 그리고 칸마다 [시간·노드(16)·인스턴스·rev·raft_index·값 열하나·품질]
+/// 날 줄: [판 1][칸 수] 그리고 칸마다 [시간·노드(16)·인스턴스·rev·raft_index·값 열하나·품질]. 전력 칸(계획 93-3)이 하나라도
+/// 있으면 판 2이고 칸마다 품질 뒤에 `energy_mwh`·`co2_mg`가 붙는다(없으면 판 1 바이트 그대로).
 fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
+    let energy = slots
+        .iter()
+        .any(|s| has_energy(s.slot.energy_mwh, s.slot.co2_mg));
     let mut out = Vec::with_capacity(slots.len() * 64);
-    out.push(1);
+    out.push(if energy { 2 } else { 1 });
     put_varint(&mut out, slots.len() as u64);
     for s in slots {
         let u = &s.slot;
@@ -960,6 +964,10 @@ fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
         ] {
             put_varint(&mut out, v);
         }
+        if energy {
+            put_varint(&mut out, u.energy_mwh);
+            put_varint(&mut out, u.co2_mg);
+        }
         // 칸의 VM은 줄 열쇠에 있다 — 받는 쪽이 채운다(아래 decode).
         out.extend_from_slice(u.vm.as_bytes());
     }
@@ -969,9 +977,11 @@ fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
 fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
     let bad = || StoreError::Json(serde::de::Error::custom("metering usage row is damaged"));
     let raw = lz4_flex::decompress_size_prepended(bytes).map_err(|_| bad())?;
-    if raw.first() != Some(&1) {
-        return Err(bad());
-    }
+    let energy = match raw.first() {
+        Some(1) => false,
+        Some(2) => true,
+        _ => return Err(bad()),
+    };
     let mut pos = 1;
     let n = get_varint(&raw, &mut pos).ok_or_else(bad)? as usize;
     let mut out = Vec::with_capacity(n.min(4096));
@@ -986,8 +996,8 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
         let instance = get_varint(&raw, &mut pos).ok_or_else(bad)?;
         let rev = get_varint(&raw, &mut pos).ok_or_else(bad)? as u32;
         let raft_index = get_varint(&raw, &mut pos).ok_or_else(bad)?;
-        let mut v = [0u64; 11];
-        for x in &mut v {
+        let mut v = [0u64; 13];
+        for x in &mut v[..if energy { 13 } else { 11 }] {
             *x = get_varint(&raw, &mut pos).ok_or_else(bad)?;
         }
         let vm = uuid(&raw, &mut pos).ok_or_else(bad)?;
@@ -1009,6 +1019,8 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
                 net_tx_packets: v[8],
                 measured_ms: v[9],
                 quality: Quality(v[10] as u16),
+                energy_mwh: v[11],
+                co2_mg: v[12],
             },
             raft_index,
         });
@@ -1016,9 +1028,10 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
     Ok(out)
 }
 
-/// 날 합: [판 1] 그리고 값 열하나·품질(varint — 보통 40 B 안팎)
+/// 날 합: [판 1] 그리고 값 열하나·품질(varint — 보통 40 B 안팎). 전력 칸이 있으면 판 2이고 `energy_mwh`·`co2_mg`가 붙는다.
 fn encode_totals(t: &UsageTotals) -> Vec<u8> {
-    let mut out = vec![1];
+    let energy = has_energy(t.energy_mwh, t.co2_mg);
+    let mut out = vec![if energy { 2 } else { 1 }];
     for v in [
         t.cpu_ns,
         t.disk_read_bytes,
@@ -1034,17 +1047,27 @@ fn encode_totals(t: &UsageTotals) -> Vec<u8> {
     ] {
         put_varint(&mut out, v);
     }
+    if energy {
+        put_varint(&mut out, t.energy_mwh);
+        put_varint(&mut out, t.co2_mg);
+    }
     out
+}
+
+fn has_energy(energy_mwh: u64, co2_mg: u64) -> bool {
+    energy_mwh != 0 || co2_mg != 0
 }
 
 fn decode_totals(bytes: &[u8]) -> Result<UsageTotals, StoreError> {
     let bad = || StoreError::Json(serde::de::Error::custom("metering daily row is damaged"));
-    if bytes.first() != Some(&1) {
-        return Err(bad());
-    }
+    let n = match bytes.first() {
+        Some(1) => 11,
+        Some(2) => 13,
+        _ => return Err(bad()),
+    };
     let mut pos = 1;
-    let mut v = [0u64; 11];
-    for x in &mut v {
+    let mut v = [0u64; 13];
+    for x in &mut v[..n] {
         *x = get_varint(bytes, &mut pos).ok_or_else(bad)?;
     }
     Ok(UsageTotals {
@@ -1059,6 +1082,8 @@ fn decode_totals(bytes: &[u8]) -> Result<UsageTotals, StoreError> {
         net_tx_packets: v[8],
         measured_ms: v[9],
         quality: Quality(v[10] as u16),
+        energy_mwh: v[11],
+        co2_mg: v[12],
     })
 }
 

@@ -142,6 +142,16 @@ impl Acc {
     pub fn cpu_seconds_milli(&self) -> u128 {
         round_div3(u128::from(self.usage.cpu_ns), 1_000_000_000)
     }
+
+    /// kWh(천분수 — 계획 93-3)
+    pub fn energy_kwh_milli(&self) -> u128 {
+        round_div3(u128::from(self.usage.energy_mwh), 1_000_000)
+    }
+
+    /// 탄소 kg(천분수)
+    pub fn co2_kg_milli(&self) -> u128 {
+        round_div3(u128::from(self.usage.co2_mg), 1_000_000)
+    }
 }
 
 /// VM 하나의 할당 구간 하나(계량이 켜져 있던 동안, 창 안)

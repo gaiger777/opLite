@@ -84,11 +84,11 @@ pub struct UsageQuery {
     pub folder: Option<Uuid>,
     /// 이름에 이 글자가 든 VM만(대소문자 무시)
     pub q: Option<String>,
-    /// 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도)
+    /// 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열)
     pub include: Option<String>,
     /// 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
     /// `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
-    /// `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`
+    /// `disk_write_bytes`·`net_rx_bytes`·`net_tx_bytes`·`net_rx_packets`·`net_tx_packets`·`coverage`·`energy_kwh`·`co2_kg`
     pub sort: Option<String>,
     /// 쪽(1부터)
     pub page: Option<usize>,
@@ -110,6 +110,8 @@ pub struct UsageQuery {
 struct Include {
     deleted: bool,
     templates: bool,
+    /// 내보내기 전력 열(계획 93-3)
+    energy: bool,
 }
 
 fn parse_include(s: Option<&str>) -> Result<Include, ApiError> {
@@ -119,9 +121,10 @@ fn parse_include(s: Option<&str>) -> Result<Include, ApiError> {
             "" => {}
             "deleted" => inc.deleted = true,
             "templates" => inc.templates = true,
+            "energy" => inc.energy = true,
             other => {
                 return Err(ApiError::bad_request(format!(
-                    "unknown include {other:?} (deleted, templates)"
+                    "unknown include {other:?} (deleted, templates, energy)"
                 )));
             }
         }
@@ -279,7 +282,8 @@ pub struct UsageAmounts {
     pub net_tx_packets: u64,
     /// 덮은 비율(0~1, 소수 셋째 자리): 측정이 덮은 시간 ÷ 사용 창 안에서 돌던 시간
     pub coverage: f64,
-    /// 품질 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`)
+    /// 품질 표시(`partial`·`counter_reset`·`estimated`·`late`·`clock_skew`·`no_tap`·`no_blockstats`·`before_start`·
+    /// `power_estimated`)
     pub quality: Vec<String>,
     pub present_ms: u64,
     pub running_ms: u64,
@@ -300,6 +304,18 @@ pub struct UsageAmounts {
     pub disk_byte_ms: u128,
     pub cpu_ns: u64,
     pub measured_ms: u64,
+    /// VM 전력 몫의 kWh(소수 셋째 자리, 계획 93-3 — 0이면 빠짐: 전력을 재지 않았거나 기능이 없는 클러스터)
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    #[schema(default)]
+    pub energy_kwh: f64,
+    /// 그 탄소 kg(잰 때의 강도, 소수 셋째 자리 — 0이면 빠짐)
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    #[schema(default)]
+    pub co2_kg: f64,
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl UsageAmounts {
@@ -338,6 +354,8 @@ impl UsageAmounts {
             disk_byte_ms: a.disk_byte_ms,
             cpu_ns: u.cpu_ns,
             measured_ms: u.measured_ms,
+            energy_kwh: milli(acc.energy_kwh_milli()),
+            co2_kg: milli(acc.co2_kg_milli()),
         }
     }
 }
@@ -878,6 +896,8 @@ fn sort_rows(rows: &mut [(UsageVmRow, Acc)], sort: Option<&str>) -> Result<(), A
         "net_rx_packets" => |a| a.net_rx_packets as f64,
         "net_tx_packets" => |a| a.net_tx_packets as f64,
         "coverage" => |a| a.coverage,
+        "energy_kwh" => |a| a.energy_kwh,
+        "co2_kg" => |a| a.co2_kg,
         other => return Err(ApiError::bad_request(format!("unknown sort {other:?}"))),
     };
     // 큰 것부터, 같으면 기본 차례(안정 정렬)
@@ -1391,22 +1411,23 @@ pub async fn usage_export(
             )));
         }
     };
+    let energy = parse_include(q.include.as_deref())?.energy;
     let kind = q.kind.clone().unwrap_or_else(|| "vms".into());
     let (table, index) = match kind.as_str() {
         "vms" => {
             let (list, rows, index) = list_vms(&state, &principal, &q, now).await?;
-            (export::vms(&list.period, &rows), index)
+            (export::vms(&list.period, &rows, energy), index)
         }
         "vm" => {
             let key =
                 q.vm.clone()
                     .ok_or_else(|| ApiError::bad_request("kind=vm needs vm (an id or a name)"))?;
             let (detail, accs, index) = vm_detail(&state, &principal, &key, &q, now).await?;
-            (export::vm(&detail, &accs), index)
+            (export::vm(&detail, &accs, energy), index)
         }
         "folders" => {
             let (list, accs, index) = list_folders(&state, &principal, &q, now).await?;
-            (export::folders(&list, &accs), index)
+            (export::folders(&list, &accs, energy), index)
         }
         "volumes" => {
             let (list, index) = list_volumes(&state, &principal, &q, now).await?;
