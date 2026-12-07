@@ -231,7 +231,8 @@ function NativeSelect({
             onKeyDown={(e) => {
               onKeyDown?.(e)
               if (e.defaultPrevented) return
-              if (OPEN_KEYS.has(e.key)) {
+              // ⌘/Ctrl+Enter는 폼의 것(만들기 단축키)이라 열지 않는다
+              if (OPEN_KEYS.has(e.key) && !e.metaKey && !e.ctrlKey) {
                 e.preventDefault()
                 show()
               }

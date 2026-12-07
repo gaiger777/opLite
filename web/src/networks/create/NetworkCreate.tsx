@@ -1,6 +1,7 @@
 // 네트워크 만들기 작성기(CX-4, 설계 §11): 서랍 그릇. [종류 카드] → 종류에 따라 [브리지·VLAN]/[VNI(자동)·MTU]/[MTU]/[물리망·VLAN·MTU]
 // → [서브넷(SDN·공급자 — 자동 /24·게이트웨이·DHCP·DNS)] + [이름]·[폴더]. SDN이 준비되지 않았으면 종류 카드에 까닭과 "SDN 설정"
 // 링크. 요청·검사는 옛 서랍 그대로(`network.ts`), 공급자 네트워크의 서버 경고는 토스트로.
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -8,7 +9,7 @@ import { toast } from "sonner";
 import type { TFunction } from "i18next";
 
 import { type ApiClient, useApi } from "@/api/client";
-import { useList } from "@/api/live";
+import { listKey, useList } from "@/api/live";
 import type { Network, Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
@@ -88,6 +89,7 @@ const MTU_DEFAULT: Record<Kind, number> = {
 
 export function networkSpec(
   api: ApiClient,
+  queryClient: QueryClient,
   t: TFunction,
   start: (ctx: Ctx) => NetworkForm,
 ): ComposerSpec<NetworkForm, NetworkRequest, NetworkWorld> {
@@ -256,6 +258,8 @@ export function networkSpec(
     async submit(req) {
       // 공급자 네트워크: physnet이 준비된 노드가 없어도 만들고 `orbivisor-warning`으로 알린다.
       const { warning } = await callWarned(api.POST("/networks", { body: req }));
+      // "열기"의 서랍이 목록에서 찾는다 — watch를 기다리지 않고 다시 읽는다
+      await queryClient.invalidateQueries({ queryKey: listKey("network") });
       toast.success(t("networks.created", { name: req.name }));
       if (warning) {
         toast.warning(serverText(t, warning));
@@ -500,6 +504,7 @@ function SubnetsForm(p: PickerProps<NetworkForm, NetworkWorld>) {
  * 프리셋·비슷하게(원본 키 — id나 이름)·넘겨받은 초안.
  */
 export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; onClose(): void }) {
+  const queryClient = useQueryClient();
   const api = useApi();
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
@@ -524,7 +529,7 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
   const { preset, from, draft } = start;
   const spec = useMemo(
     () => {
-      const s = networkSpec(api, t, (c) => {
+      const s = networkSpec(api, queryClient, t, (c) => {
         const drafted = draft ? takeDraft<Partial<NetworkForm>>("network", draft) : null;
         const source = from
           ? c.world.networks.find((n) => n.id === from || n.name === from)
@@ -543,7 +548,7 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
     },
     // 문구가 바뀌면 다시(값은 작성기가 쥔다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [api, t, i18n.language, bridges],
+    [api, queryClient, t, i18n.language, bridges],
   );
   if (!ready) {
     return null;

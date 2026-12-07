@@ -234,11 +234,17 @@ it("creates a network after checking its fields", async () => {
   server.use(
     http.post(apiUrl("/networks"), async ({ request }) => {
       body = await request.json();
+      // 만든 뒤에는 목록에도 있다(watch가 늦어도 열기가 다시 읽는다)
+      server.use(
+        http.get(apiUrl("/networks"), () =>
+          HttpResponse.json({ revision: 2, items: [network("lan", "vmbr0", 10)] }),
+        ),
+      );
       return HttpResponse.json(network("lan", "vmbr0", 10), { status: 201 });
     }),
   );
   const user = userEvent.setup();
-  renderPage(<NetworksPage />);
+  renderPage(<NetworksPage />, { path: "/networks" });
   const sheet = await openCreate(user);
   // 똑똑한 기본값: 다음 이름, 노드의 하나뿐인 브리지
   expect(screen.getByRole("button", { name: "Name: net-1" })).toBeInTheDocument();
@@ -271,8 +277,10 @@ it("creates a network after checking its fields", async () => {
   await create(user);
   expect(await screen.findByText("Created network lan.")).toBeInTheDocument();
   expect(body).toEqual({ name: "lan", spec: { bridge: "vmbr0", vlan: 10 } });
-  // 만든 뒤 "열기"(기본): 서랍을 닫는다
+  // 만든 뒤 "열기"(기본): 만들기 서랍을 닫고 그 네트워크의 서랍을 연다(목록을 다시 읽은 뒤 — "없음"으로 닫지 않음)
   await waitFor(() => expect(sheet).not.toBeInTheDocument());
+  expect(await screen.findByRole("dialog", { name: /lan/ })).toBeInTheDocument();
+  expect(screen.queryByText("Network lan was not found.")).not.toBeInTheDocument();
 });
 
 it("rejects VLAN tags out of range and sends no tag when empty", async () => {
