@@ -3,13 +3,16 @@
 // {node, address?}` → 끝나면 나머지 중앙을 하나씩 `POST /sdn/centrals {node}`(앞 Task가 끝나야 다음) → `POST /sdn/chassis
 // {all: true}`(일부만 고르면 `{nodes}`). 실패하면 멈추고 "다시"(첫 세우기는 처음 준 주소를 다시), 첫 노드가 꺼지면 상태 화면의
 // 설정 옮기기로 넘긴다.
+// 계획 92-4: 모든 노드가 `sdn-builtin`을 알면 "SDN 켜기"다 — 맨 위 [관리 방식]이 기본 "Orbivisor가 관리"(중앙 목표 수·첫 노드·
+// 주소·빠질 노드, 미리 보기 `PUT /sdn/auto?dry_run=true`, "켜기" → `PUT /sdn/auto` — 진행은 상태 화면이 `GET /sdn`의 `auto`로
+// 그린다)이고 "직접 고르기"를 고르면 위 패널 셋과 차례 실행이 그대로 나온다. 옛 노드가 남았으면 패널 셋만(지금 그대로).
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { api, call } from "@/api/client";
+import { api, type ApiClient, call, useApi } from "@/api/client";
 import { useList } from "@/api/live";
 import type { Node, Task } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
@@ -17,23 +20,30 @@ import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { PickerForm } from "@/composer/Choices";
+import { ChoiceCards, ChoiceList, MultiPick, PickerForm } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
 import type { Problem } from "@/composer/problems";
 import type { ComposerSpec, PickerProps } from "@/composer/types";
+import { type ServerCheck, useServerCheck } from "@/composer/useServerCheck";
 import { errorMessage } from "@/i18n/errors";
 import { ipFamily } from "@/sdn/ips";
 import {
+  AUTO_CENTRALS,
+  type AutoPreview,
   callWarned,
+  DEFAULT_AUTO_CENTRALS,
   INIT_STAGES,
   MAX_CENTRALS,
   nodeBlocker,
   nodeName,
   SDN_KEY,
+  type SdnAutoRequest,
+  sdnBuiltin,
   type SdnView,
   suggestCentrals,
   useVoters,
 } from "@/sdn/sdn";
+import { PreviewList } from "@/sdn/AutoCard";
 import { ChassisTable } from "@/sdn/SdnStatusView";
 import { trackTask } from "@/tasks/tasks";
 
@@ -44,13 +54,29 @@ export interface SdnValues {
   address: string;
   /** 연결 프로그램(chassis)을 설치할 노드(중앙 말고). null이면 모두 */
   chassis: string[] | null;
+  /** 관리 방식(계획 92): 자동 관리(기본) 또는 직접 고르기(위 셋) */
+  mode: "auto" | "manual";
+  /** 자동 관리의 중앙 목표 수(1·3·5) */
+  target: number;
+  /** 자동 관리의 첫 노드(null이면 자동 관리자가 고름) */
+  first: string | null;
+  /** 자동으로 chassis를 깔지 않을 노드·중앙에 넣지 않을 노드 */
+  noChassis: string[];
+  noCentral: string[];
 }
 
 export interface SdnWorld {
   /** 위트니스 뺀 노드(이름 순) */
   nodes: readonly Node[];
   voters: ReadonlySet<string> | undefined;
+  /** 모든 노드가 `sdn-builtin`을 안다(관리 방식 패널) */
+  builtin?: boolean;
+  /** 자동 관리 미리 보기(`PUT /sdn/auto?dry_run=true`) */
+  preview?: ServerCheck<AutoPreview>;
 }
+
+/** 작성기가 보내는 것: 자동 관리 켜기 본문, 또는 직접 고른 차례 실행 */
+export type SdnRequest = { auto: SdnAutoRequest } | { manual: SdnPlan };
 
 /** 세우기 계획(요청 차례): 첫 세우기 노드·주소, 나머지 중앙, chassis 본문(없으면 설치하지 않음) */
 export interface SdnPlan {
@@ -98,6 +124,19 @@ export function sdnPlan(v: SdnValues, w: SdnWorld): SdnPlan {
 }
 
 export function sdnProblems(v: SdnValues, w: SdnWorld): Problem[] {
+  if (v.mode === "auto") {
+    return v.first !== null && v.address.trim() !== "" && ipFamily(v.address.trim()) === undefined
+      ? [
+          {
+            at: "firstAddress",
+            key: "sdn.errors.ip",
+            field: "sdn-address",
+            level: "error",
+            source: "browser",
+          },
+        ]
+      : [];
+  }
   const out: Problem[] = [];
   const centrals = centralsOf(v, w);
   if (centrals.length === 0) {
@@ -185,7 +224,7 @@ function AddressPicker({ v, choose, ctx, tried }: P) {
   const [touched, setTouched] = useState(false);
   const error =
     tried || touched
-      ? sdnProblems({ ...v, address }, ctx.world).find((p) => p.at === "address")?.key
+      ? sdnProblems({ ...v, address }, ctx.world).find((p) => p.field === "sdn-address")?.key
       : undefined;
   return (
     <PickerForm
@@ -256,24 +295,245 @@ function ChassisPicker({ v, ctx, set }: P) {
   );
 }
 
+/** 자동 관리 켜기 본문(`PUT /sdn/auto`): 목표 수, 고른 첫 노드와 주소, 빠질 노드(비면 보내지 않음) */
+export function autoRequest(v: SdnValues): SdnAutoRequest {
+  const address = v.address.trim();
+  return {
+    centrals: v.target,
+    ...(v.first !== null && { node: v.first, ...(address !== "" && { address }) }),
+    ...(v.noChassis.length > 0 && { no_chassis: v.noChassis }),
+    ...(v.noCentral.length > 0 && { no_central: v.noCentral }),
+  };
+}
+
+function ModePicker({ v, choose }: P) {
+  const { t } = useTranslation();
+  return (
+    <ChoiceCards
+      label={t("sdnAuto.mode.title")}
+      choices={(["auto", "manual"] as const).map((mode) => ({
+        id: mode,
+        label: t(`sdnAuto.mode.${mode}`),
+        description: t(`sdnAuto.mode.${mode}Hint`),
+        current: v.mode === mode,
+        onChoose: () => choose({ ...v, mode }),
+      }))}
+    />
+  );
+}
+
+function TargetPicker({ v, choose }: P) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-muted-foreground">{t("sdnAuto.target.hint")}</p>
+      <ChoiceCards
+        label={t("sdnAuto.target.title")}
+        choices={AUTO_CENTRALS.map((n) => ({
+          id: String(n),
+          label: t("sdnAuto.target.count", { count: n }),
+          description: t(`sdnAuto.target.why${n}`),
+          current: v.target === n,
+          onChoose: () => choose({ ...v, target: n }),
+        }))}
+      />
+    </div>
+  );
+}
+
+function FirstPicker({ v, ctx, choose }: P) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-muted-foreground">{t("sdnAuto.first.hint")}</p>
+      <ChoiceList
+        label={t("sdnAuto.first.title")}
+        choices={[
+          {
+            id: "",
+            label: t("sdnAuto.first.auto"),
+            detail: t("sdnAuto.first.autoHint"),
+            current: v.first === null,
+            onChoose: () => choose({ ...v, first: null, address: "" }),
+          },
+          ...ctx.world.nodes.map((n) => {
+            const blocked = nodeBlocker(n, true);
+            return {
+              id: n.id,
+              label: n.name,
+              ...(ctx.world.voters?.has(n.id) && { detail: t("setupCreate.sdn.voter") }),
+              ...(blocked && { reason: t(blocked) }),
+              current: v.first === n.id,
+              onChoose: () => choose({ ...v, first: n.id }),
+            };
+          }),
+        ]}
+      />
+    </div>
+  );
+}
+
+function ExcludePicker({ v, ctx, set }: P) {
+  const { t } = useTranslation();
+  const items = ctx.world.nodes
+    .filter((n) => nodeBlocker(n, false) !== "sdn.blocked.macos")
+    .map((n) => ({ id: n.id, label: n.name }));
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-xs text-muted-foreground">{t("sdnAuto.exclude.hint")}</p>
+      <MultiPick
+        label={t("sdnAuto.exclude.chassis")}
+        items={items}
+        value={v.noChassis}
+        onChange={(noChassis) => set({ ...v, noChassis })}
+      />
+      <MultiPick
+        label={t("sdnAuto.exclude.central")}
+        items={items}
+        value={v.noCentral}
+        onChange={(noCentral) => set({ ...v, noCentral })}
+        focus={false}
+      />
+    </div>
+  );
+}
+
+/** 미리 보기 한 줄 요약(패널 값) */
+function previewSummary(t: TFunction, w: SdnWorld): string {
+  const check = w.preview;
+  if (!check || check.status === "off" || check.status === "checking" || !check.check) {
+    return check?.status === "failed" ||
+      check?.status === "upgrading" ||
+      check?.status === "forbidden"
+      ? t(`sdnAuto.preview.status.${check.status}`)
+      : t("sdnAuto.preview.status.checking");
+  }
+  const p = check.check;
+  return t("sdnAuto.preview.summary", {
+    chassis: p.chassis_to_install.length,
+    centrals: (p.init_node ? 1 : 0) + p.centrals_to_add.length,
+    skipped: p.skipped.length,
+  });
+}
+
+function PreviewPicker({ ctx }: P) {
+  const { t } = useTranslation();
+  const check = ctx.world.preview;
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <p className="text-xs text-muted-foreground">{t("sdnAuto.preview.hint")}</p>
+      {check?.status === "upgrading" || check?.status === "forbidden" ? (
+        <p>{previewSummary(t, ctx.world)}</p>
+      ) : (
+        <PreviewList
+          preview={check?.check ?? undefined}
+          error={check?.status === "failed" ? check.error : null}
+          nodes={ctx.world.nodes}
+        />
+      )}
+    </div>
+  );
+}
+
 // ---- 흐름 ----
 
 export function sdnSpec(
   t: TFunction,
   onRun: (plan: SdnPlan) => void,
-): ComposerSpec<SdnValues, SdnPlan, SdnWorld> {
+  /** 모든 노드가 `sdn-builtin`을 알면 자동 관리 켜기(`api`로 `PUT /sdn/auto`, 끝나면 `onAuto`) */
+  builtin?: { api: ApiClient; onAuto(): void },
+): ComposerSpec<SdnValues, SdnRequest, SdnWorld> {
   const names = (ids: string[], w: SdnWorld) => ids.map((id) => nodeName(w.nodes, id)).join(", ");
+  // 관리 방식 패널이 맨 위 한 줄을 차지하면 아래 패널은 한 줄 내려간다.
+  const row = (n: number) => (builtin ? n + 1 : n);
+  const manual = (v: SdnValues) => v.mode === "manual";
+  const auto = (v: SdnValues) => v.mode === "auto";
   return {
     id: "sdn",
-    title: () => t("setupCreate.sdn.title"),
-    initial: () => ({ centrals: null, address: "", chassis: null }),
+    title: (v) => (auto(v) ? t("sdnAuto.title") : t("setupCreate.sdn.title")),
+    initial: () => ({
+      centrals: null,
+      address: "",
+      chassis: null,
+      mode: builtin ? "auto" : "manual",
+      target: DEFAULT_AUTO_CENTRALS,
+      first: null,
+      noChassis: [],
+      noCentral: [],
+    }),
     cols: 2,
     panels: [
+      ...(builtin
+        ? [
+            {
+              id: "mode",
+              title: t("sdnAuto.mode.title"),
+              at: { col: 1, row: 1, span: 2 },
+              summary: (v: SdnValues) => t(`sdnAuto.mode.${v.mode}`),
+              auto: (v: SdnValues) => (auto(v) ? t("sdnAuto.mode.why") : null),
+              wide: true,
+              picker: (p: P) => <ModePicker {...p} />,
+            },
+            {
+              id: "target",
+              title: t("sdnAuto.target.title"),
+              at: { col: 1, row: 2 },
+              visible: auto,
+              summary: (v: SdnValues) => t("sdnAuto.target.count", { count: v.target }),
+              auto: (v: SdnValues) =>
+                v.target === DEFAULT_AUTO_CENTRALS ? t("sdnAuto.target.why3") : null,
+              wide: true,
+              picker: (p: P) => <TargetPicker {...p} />,
+            },
+            {
+              id: "first",
+              title: t("sdnAuto.first.title"),
+              at: { col: 2, row: 2 },
+              visible: auto,
+              summary: (v: SdnValues, ctx: { world: SdnWorld }) =>
+                v.first === null ? t("sdnAuto.first.auto") : nodeName(ctx.world.nodes, v.first),
+              picker: (p: P) => <FirstPicker {...p} />,
+            },
+            {
+              // 자동 관리에서는 첫 노드를 골랐을 때만(빠질 노드 옆)
+              id: "firstAddress",
+              title: t("setupCreate.sdn.addressShort"),
+              at: { col: 2, row: 3 },
+              visible: (v: SdnValues) => auto(v) && v.first !== null,
+              summary: (v: SdnValues) => v.address.trim() || t("setupCreate.sdn.nodeAddress"),
+              picker: (p: P) => <AddressPicker {...p} />,
+            },
+            {
+              id: "exclude",
+              title: t("sdnAuto.exclude.title"),
+              at: { col: 1, row: 3 },
+              visible: auto,
+              filled: () => true,
+              summary: (v: SdnValues, ctx: { world: SdnWorld }) =>
+                v.noChassis.length + v.noCentral.length === 0
+                  ? t("sdnAuto.exclude.none")
+                  : names([...new Set([...v.noChassis, ...v.noCentral])], ctx.world),
+              wide: true,
+              picker: (p: P) => <ExcludePicker {...p} />,
+            },
+            {
+              id: "preview",
+              title: t("sdnAuto.preview.title"),
+              at: { col: 1, row: 4, span: 2 },
+              visible: auto,
+              filled: () => true,
+              summary: (_v: SdnValues, ctx: { world: SdnWorld }) => previewSummary(t, ctx.world),
+              wide: true,
+              picker: (p: P) => <PreviewPicker {...p} />,
+            },
+          ]
+        : []),
       {
         id: "centrals",
         title: t("setupCreate.sdn.centrals"),
         required: true,
-        at: { col: 1, row: 1 },
+        at: { col: 1, row: row(1) },
+        visible: manual,
         summary: (v, ctx) => names(centralsOf(v, ctx.world), ctx.world),
         auto: (v, ctx) =>
           v.centrals === null && ctx.world.voters ? t("setupCreate.sdn.centralsWhy") : null,
@@ -282,14 +542,16 @@ export function sdnSpec(
       {
         id: "address",
         title: t("setupCreate.sdn.addressShort"),
-        at: { col: 2, row: 1 },
+        at: { col: 2, row: row(1) },
+        visible: manual,
         summary: (v) => v.address.trim() || t("setupCreate.sdn.nodeAddress"),
         picker: (p) => <AddressPicker {...p} />,
       },
       {
         id: "chassis",
         title: t("setupCreate.sdn.chassis"),
-        at: { col: 1, row: 2, span: 2 },
+        at: { col: 1, row: row(2), span: 2 },
+        visible: manual,
         summary: (v, ctx) => {
           const plan = sdnPlan(v, ctx.world);
           return plan.chassis === null
@@ -303,12 +565,22 @@ export function sdnSpec(
       },
     ],
     problems: (v, ctx) => sdnProblems(v, ctx.world),
-    request: (v, ctx) => sdnPlan(v, ctx.world),
-    submit: async (plan) => {
-      onRun(plan);
+    request: (v, ctx) => (auto(v) ? { auto: autoRequest(v) } : { manual: sdnPlan(v, ctx.world) }),
+    submit: async (req) => {
+      if ("auto" in req) {
+        await call(builtin!.api.PUT("/sdn/auto", { body: req.auto }));
+        builtin!.onAuto();
+      } else {
+        onRun(req.manual);
+      }
       return { name: "sdn" };
     },
     sentence: (v, ctx) => {
+      if (auto(v)) {
+        return v.first === null
+          ? t("sdnAuto.sentenceAuto", { count: v.target })
+          : t("sdnAuto.sentence", { count: v.target, node: nodeName(ctx.world.nodes, v.first) });
+      }
       const plan = sdnPlan(v, ctx.world);
       return t("setupCreate.sdn.sentence", {
         count: 1 + plan.rest.length,
@@ -318,31 +590,87 @@ export function sdnSpec(
   };
 }
 
-/** 빈 상태 위에 여는 세우기 서랍 */
-export function SdnCompose({ onRun, onClose }: { onRun(plan: SdnPlan): void; onClose(): void }) {
+/** 빈 상태 위에 여는 세우기 서랍. 자동 관리로 켜면 `onAuto`(진행은 상태 화면이 그린다). */
+export function SdnCompose({
+  onRun,
+  onAuto,
+  onClose,
+}: {
+  onRun(plan: SdnPlan): void;
+  onAuto?(): void;
+  onClose(): void;
+}) {
   const { t, i18n } = useTranslation();
   const perms = usePermissions();
+  const client = useApi();
+  const queryClient = useQueryClient();
   const nodes = useList("node");
   const voters = useVoters();
   const list = [...(nodes.data ?? [])]
     .filter((n) => !n.spec.witness)
     .sort((a, b) => a.name.localeCompare(b.name));
+  // 위트니스도 `sdn-builtin`을 알아야 한다(서버가 모든 노드를 본다).
+  const builtin = sdnBuiltin(nodes.data);
+  const [values, setValues] = useState<SdnValues | null>(null);
+  const mode = values?.mode ?? (builtin ? "auto" : "manual");
+  const preview = useServerCheck<SdnAutoRequest, AutoPreview>({
+    body: builtin && values?.mode !== "manual" ? autoRequest(values ?? defaults) : null,
+    enabled: values === null || sdnProblems(values, { nodes: list, voters }).length === 0,
+    run: async (body, signal) =>
+      // 미리 보기의 응답은 `AutoPreview`다(켜기는 `SdnView`).
+      call(client.PUT("/sdn/auto", { params: { query: { dry_run: true } }, body, signal })),
+  });
   const spec = useMemo(
-    () => sdnSpec(t, onRun),
-    // 문구가 바뀔 때만(onRun은 화면이 쥔 setState)
+    () =>
+      sdnSpec(
+        t,
+        onRun,
+        builtin
+          ? {
+              api: client,
+              onAuto: () => {
+                toast.success(t("sdnAuto.started"));
+                void queryClient.invalidateQueries({ queryKey: SDN_KEY });
+                onAuto?.();
+              },
+            }
+          : undefined,
+      ),
+    // 문구·기능이 바뀔 때만(onRun·onAuto는 화면이 쥔 setState)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, i18n.language],
+    [t, i18n.language, builtin, client],
   );
+  // 처음 값(관리 방식)을 노드 목록으로 정하므로 목록을 읽은 뒤 그린다.
+  if (nodes.data === undefined) {
+    return null;
+  }
   return (
     <Composer
       as="sheet"
       spec={spec}
-      ctx={{ world: { nodes: list, voters }, perms, folder: "", ready: nodes.data !== undefined }}
-      action={t("setupCreate.sdn.run")}
+      ctx={{
+        world: { nodes: list, voters, builtin, preview },
+        perms,
+        folder: "",
+        ready: true,
+      }}
+      action={mode === "auto" ? t("sdnAuto.run") : t("setupCreate.sdn.run")}
+      onChange={setValues}
       onClose={onClose}
     />
   );
 }
+
+const defaults: SdnValues = {
+  centrals: null,
+  address: "",
+  chassis: null,
+  mode: "auto",
+  target: DEFAULT_AUTO_CENTRALS,
+  first: null,
+  noChassis: [],
+  noCentral: [],
+};
 
 // ---- 실행 ----
 

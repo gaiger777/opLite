@@ -93,7 +93,7 @@ address = "10.0.0.11"
 # store_cache_mib = 64      # 클러스터 저장소 페이지 캐시(기본: 물리 메모리의 1/64, 32~256 MiB)
 TOML
 sudo orbivisord --config /etc/orbivisor/orbivisord.toml &
-sudo orbivisorctl cluster init --name prod
+sudo orbivisorctl cluster init --name prod      # SDN(OVN)도 기본으로 켠다 — 망이 끊긴 곳이면 --no-sdn(아래 "설치")
 orbivisorctl login --server https://10.0.0.11:8006 --ca-fingerprint sha256:...
 orbivisorctl network create lan --bridge vmbr0 --vlan 10  # VLAN 10을 태그 없이 주고받는 NIC
 # 풀과 볼륨은 macOS와 같다(/var/lib/orbivisor/pool 등).
@@ -150,7 +150,8 @@ packaging/iso/build-iso.sh --netinst netinst.iso --deb dist/orbivisor_0.1.0_amd6
 
 ```bash
 # 첫 노드(root)
-orbivisorctl cluster init --name prod            # admin 비밀번호(한 번만 나온다), CA 지문, 합류 URL
+orbivisorctl cluster init --name prod            # admin 비밀번호(한 번만 나온다), CA 지문, 합류 URL, 끝 줄에 SDN
+# SDN (OVN): setting up in the background on node1; follow it with `orbivisorctl sdn status`
 orbivisorctl login --server https://10.0.0.11:8006 --ca-fingerprint sha256:...
 orbivisorctl cluster join-token                  # 합류 URL은 한 번 쓰고 1시간 간다. 노드마다 새로 만든다
 # 다른 노드(root)
@@ -158,6 +159,14 @@ orbivisorctl cluster join 'opl-join://…'
 ```
 
 웹 UI는 `https://<노드 주소>:8006/`이다(노드 목록(`/nodes`)의 "노드 추가"가 합류 명령을 만들어 준다).
+
+**SDN(OVN)은 기본으로 켜진다(계획 92).** `cluster init`은 첫 노드에 SDN을 켜 두고, 리더가 뒤에서 그 노드에 OVN을 세운 뒤 합류하는
+노드마다 chassis를 깔고 중앙을 셋까지 늘린다 — `sdn init`·`sdn chassis install`을 따로 할 필요가 없다(`orbivisorctl sdn status`로 본다).
+꾸러미는 노드의 배포판 저장소에서 받으므로 **인터넷(저장소)에 닿아야 한다.** 망이 끊긴 곳이거나 SDN을 쓰지 않으면
+`cluster init --name prod --no-sdn`으로 만든다(나중에 `orbivisorctl sdn enable --dry-run` → `sdn enable`로 켠다). 켠 채 받지 못해도 클러스터는
+정상이고, 물러서며 다시 하다 경보 `sdn_auto_failed`를 낸다 — `orbivisorctl sdn disable`로 끈다. 켤 수 없는 첫 노드(macOS, 지원하지 않는 배포판,
+underlay 주소 없음)는 끈 채로 만들고 끝 줄에 까닭을 찍는다. Rocky·Alma는 firewalld 포트를 먼저 연다. 자세한 것은
+[네트워크 › SDN 자동 관리](network.md#자동-관리-계획-92).
 
 **DHCP 주소.** 설치를 DHCP로 하면 `address`는 설치할 때 받은 주소이고 파일에 그렇다는 주석이 붙는다. 다른 노드와
 클라이언트가 이 주소로 노드에 닿고, 노드가 클러스터에 들어간 뒤에는 주소를 바꿀 수 없다(노드 인증서에 들어 있다).

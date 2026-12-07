@@ -190,3 +190,17 @@
 1 358e4d89584611c2d073b3ab54cdb147e7873300c40d70a1d606c19d6d4cfb0a
 # main(만들기 개편)과 계획 91을 합침 → 같은 번호
 1 632610d5a8e894a8021d79460cd439b21304d4e81dcd7fe30a45cf0f69f92dc2
+# 계획 92-1: SdnSpec.auto(SdnAuto — 없으면 빠짐)·SdnStatus.auto(SdnAutoState — 없으면 빠짐), 경보 조건 sdn_auto_failed, Task 실패 코드 넷
+# (sdn_unsupported_host·sdn_foreign_ovn·sdn_release_mismatch·sdn_no_ovn_packages)을 더함. 새 칸은 기능 sdn-builtin이 모든 노드에 있을 때만
+# 쓰고(옛 판은 SdnSpec의 모르는 칸을 거절하므로 섞인 판에서 쓰지 않음), 없으면 옛 바이트 그대로 → 같은 번호. auto를 켠 뒤 앞 판으로
+# 되돌리기는 지원하지 않는다(계획 62 folders와 같은 규칙).
+1 eaaa9af5591955d8a37dbd31640e93c35dafe183d147ff2dced0b6647dfcca0f
+# 계획 92-3: API 요청 자료형 SdnAutoRequest(PUT /sdn/auto)만 더함 — 저장 자료형은 그대로(SDN을 켠 cluster init이 쓰는 Sdn·
+# ClusterSpec.ovn_ca는 92-1·79의 칸, 소켓 /v1/init 본문의 sdn은 저장하지 않음) → 같은 번호
+1 77bbc27f309902b91c3442f33001e910387bbeb807284db3f06f91d95b2d9ad0
+# 계획 92 전체(92-1~92-6) 판단: 저장 자료형의 바뀜은 92-1의 SdnSpec.auto·SdnStatus.auto(없으면 빠짐)·경보 조건 sdn_auto_failed·Task 실패
+# 코드 넷뿐이고 모두 기능 sdn-builtin 뒤다. auto가 없는 클러스터(cluster init --no-sdn·소켓 칸 없음·업그레이드한 클러스터·손으로 세운 SDN)는
+# 옛 바이트 그대로. 92-2는 이 칸만 쓰고, 92-3은 요청 자료형(SdnAutoRequest)만, 92-4·92-5·92-6은 웹·시험·문서라 저장 자료형을 바꾸지 않는다
+# → DATA_FORMAT 1 그대로(위 마지막 줄). auto를 켠 뒤 앞 판으로 되돌리기는 지원하지 않는다(sdn auto off로 지운 바이트는 옛 판도 읽음).
+# main(계획 91)과 계획 92를 합침 → 같은 번호
+1 3dc9d8cd72f038fcdc799f4718d1d3d1a935aecc2bfe599de7063f7da1990d65

@@ -1,0 +1,120 @@
+{
+  "sdnAuto": {
+    "title": "Turn on SDN (OVN)",
+    "run": "Turn on",
+    "sentence": "Turn on SDN; Orbivisor keeps {{count}} central nodes, starting on {{node}}.",
+    "sentenceAuto": "Turn on SDN; Orbivisor picks the first node and keeps {{count}} central nodes.",
+    "started": "SDN is being set up in the background. Follow it on this page.",
+    "minutes_one": "{{count}} minute",
+    "minutes_other": "{{count}} minutes",
+    "hours_one": "{{count}} hour",
+    "hours_other": "{{count}} hours",
+    "retry": "Retry now",
+    "retryNamed": "Retry {{name}} now",
+    "empty": {
+      "admin": "Turn SDN on and Orbivisor sets it up by itself: the first central node, the connector (chassis) on every node, including nodes that join later, and more central nodes as the cluster grows. Packages come from each node's distribution repositories.",
+      "start": "Turn on SDN"
+    },
+    "mode": {
+      "title": "Management",
+      "auto": "Orbivisor manages it (recommended)",
+      "autoHint": "Sets up the first central node, installs the connector on every node, including nodes that join later, keeps the target number of central nodes and replaces one that stays offline.",
+      "manual": "Choose manually",
+      "manualHint": "Pick the central nodes and connected nodes yourself. Nodes that join later do not get SDN by themselves.",
+      "why": "New nodes get SDN by themselves"
+    },
+    "target": {
+      "title": "Central nodes",
+      "hint": "Orbivisor adds central nodes one at a time up to this number, and only to odd counts. It never removes them by itself.",
+      "count_one": "{{count}} central node",
+      "count_other": "{{count}} central nodes",
+      "why1": "No failure tolerated — for one or two nodes.",
+      "why3": "One can fail and SDN keeps working (recommended).",
+      "why5": "Two can fail — for large clusters."
+    },
+    "first": {
+      "title": "First node",
+      "hint": "The node set up first. It becomes the first central node.",
+      "auto": "Automatic",
+      "autoHint": "A voting member that can run OVN"
+    },
+    "exclude": {
+      "title": "Nodes left out",
+      "hint": "Orbivisor does not do these by itself. You can still install the connector or add a central node by hand.",
+      "chassis": "No automatic connector (chassis)",
+      "central": "Never a central node automatically",
+      "none": "None"
+    },
+    "preview": {
+      "title": "What happens",
+      "hint": "What Orbivisor would do now if every step succeeds.",
+      "summary": "Connector on {{chassis}} · centrals {{centrals}} · left out {{skipped}}",
+      "init": "{{node}}: the first central node and connector",
+      "chassis": "Connector (chassis): {{names}}",
+      "centrals": "Then central nodes, one at a time: {{names}}",
+      "skipped": "Left out: {{node}} — {{reason}}",
+      "nothing": "Nothing to do right now.",
+      "status": {
+        "checking": "Checking…",
+        "failed": "Could not get the preview",
+        "upgrading": "Shown after every node is upgraded",
+        "forbidden": "You may not see the preview"
+      }
+    },
+    "band": {
+      "title": "SDN is being set up automatically",
+      "stage": "Step: {{stage}}",
+      "running": "Working on it…",
+      "waiting": "Waiting for the next try.",
+      "disable": "Turn SDN off",
+      "disableBusy": "Possible once the running setup task ends.",
+      "disableTitle": "Turn SDN off?",
+      "disableDescription": "SDN is not ready yet. This stops setting it up and removes the SDN settings. Packages already installed on the node stay and are reused if you turn SDN on again.",
+      "disableConfirm": "Turn off",
+      "disabled": "SDN is off."
+    },
+    "section": {
+      "title": "Automatic management",
+      "hint": "Orbivisor installs the connector on new nodes and keeps the central nodes.",
+      "hintCreated": "Turned on when the cluster was created. Orbivisor installs the connector on new nodes and keeps the central nodes.",
+      "on": "On",
+      "off": "Off",
+      "target": "Target central nodes",
+      "replaceAfter": "Replace an offline central node after",
+      "noChassis": "No automatic connector",
+      "noCentral": "Never a central node",
+      "none": "None",
+      "waiting": "Waiting",
+      "lastAction": "Last action",
+      "work": "Automatic work",
+      "change": "Change",
+      "turnOff": "Turn off",
+      "turnOffTitle": "Turn off automatic management?",
+      "turnOffDescription": "SDN stays as it is. New nodes no longer get the connector by themselves and offline central nodes are not replaced; you manage them on this page.",
+      "turnOffConfirm": "Turn off"
+    },
+    "role": {
+      "init": "first central node",
+      "chassis": "connector",
+      "central": "central node"
+    },
+    "record": {
+      "running": "Installing automatically",
+      "failed_one": "Automatic install failed (attempt {{count}}); next try {{time}}: {{error}}",
+      "failed_other": "Automatic install failed (attempt {{count}}); next try {{time}}: {{error}}",
+      "stopped": "Automatic install stopped: {{error}}"
+    },
+    "settings": {
+      "title": "Change automatic management",
+      "description": "Applies right away. Central nodes are never removed by this.",
+      "replaceHint": "Only when the remaining central nodes still have a majority and another node can take over. Nodes in maintenance are not replaced."
+    },
+    "offer": {
+      "text": "This SDN is managed by hand. Let Orbivisor install the connector on new nodes and keep the central nodes.",
+      "open": "Turn on automatic management",
+      "title": "Turn on automatic management?",
+      "description": "Orbivisor starts with the following. You can turn it off again on this page.",
+      "confirm": "Turn on"
+    }
+  }
+}

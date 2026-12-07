@@ -1771,7 +1771,13 @@ mod tests {
             .unwrap();
         let a = add_node(&cluster, "a", "10.0.0.2", true, Some(RaftRole::Follower)).await;
         let b = add_node(&cluster, "b", "10.0.0.3", true, Some(RaftRole::Leader)).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![
             central(a, "10.0.0.2"),
@@ -1881,7 +1887,13 @@ mod tests {
         let node = s.agent.node;
         set_underlay(&s.cluster, node, "10.0.0.1").await;
         set_features(&s.cluster, node, &[SDN, SDN_SERVICES]).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![
             central(node, "10.0.0.1"),
@@ -1940,7 +1952,13 @@ mod tests {
         let node = s.agent.node;
         set_underlay(&s.cluster, node, "10.0.0.1").await;
         set_features(&s.cluster, node, &[SDN, SDN_SERVICES]).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![
             central(node, "10.0.0.1"),
@@ -1998,7 +2016,13 @@ mod tests {
         let node = s.agent.node;
         set_underlay(&s.cluster, node, "10.0.0.1").await;
         set_features(&s.cluster, node, &[SDN, SDN_SERVICES]).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![central(node, "10.0.0.1")];
         s.cluster.create(&sdn).await.unwrap();
@@ -2085,7 +2109,13 @@ mod tests {
         let node = s.agent.node;
         set_underlay(&s.cluster, node, "10.0.0.1").await;
         let other = add_node(&s.cluster, "b", "10.0.0.2", true, Some(RaftRole::Candidate)).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![central(node, "10.0.0.1"), central(other, "10.0.0.2")];
         s.cluster.create(&sdn).await.unwrap();
@@ -2136,7 +2166,13 @@ mod tests {
         let node = s.agent.node;
         set_underlay(&s.cluster, node, "10.0.0.1").await;
         let gone = add_node(&s.cluster, "gone", "10.0.0.7", true, None).await;
-        let mut sdn: Sdn = Resource::new(SDN_NAME, SdnSpec { lockdown: true });
+        let mut sdn: Sdn = Resource::new(
+            SDN_NAME,
+            SdnSpec {
+                lockdown: true,
+                auto: None,
+            },
+        );
         sdn.status.phase = SdnPhase::Ready;
         sdn.status.centrals = vec![central(node, "10.0.0.1")];
         sdn.status.lockdown = Some(orbivisor_types::sdn::LockdownState {

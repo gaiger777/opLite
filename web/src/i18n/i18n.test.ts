@@ -72,6 +72,8 @@ import protectCreateEn from "@/backups/create/i18n/en.json";
 import protectCreateKo from "@/backups/create/i18n/ko.json";
 import setupCreateEn from "@/setup/i18n/en.json";
 import setupCreateKo from "@/setup/i18n/ko.json";
+import sdnAutoEn from "@/sdn/auto/i18n/en.json";
+import sdnAutoKo from "@/sdn/auto/i18n/ko.json";
 import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
@@ -154,6 +156,8 @@ it("has the same keys in every language", () => {
     [protectCreateEn, protectCreateKo, "protectCreate"],
     // Ceph·SDN 세우기와 Ceph 빠른 카드(CX-11 — `setup/strings.ts`)
     [setupCreateEn, setupCreateKo, "setupCreate"],
+    // SDN 켜기·자동 관리(계획 92-4 — `sdn/auto/strings.ts`)
+    [sdnAutoEn, sdnAutoKo, "sdnAuto"],
     // VM 곁 만들기 흐름(CX-9 — `templates/create/strings.ts`)
     [vmSideCreateEn, vmSideCreateKo, "vmSideCreate"],
     // 새 이전 작성기(CX-10 — `migrate/create/strings.ts`)

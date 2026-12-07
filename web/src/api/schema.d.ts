@@ -4792,7 +4792,41 @@ export interface paths {
          *     409 `sdn_exists`, 다른 중앙 Task가 끝나지 않았으면 409 `sdn_busy`.
          */
         post: operations["init_sdn"];
-        delete?: never;
+        /**
+         * 아직 준비되지 않은 SDN을 끈다(204, 계획 92 §4.3 — `cluster init`이 켰지만 세울 수 없는 곳): 첫 중앙을 세우는 중이고 중앙이
+         *     없으며 도는 SDN Task가 없을 때만 `Sdn`을 지운다. 노드에 반쯤 깔린 꾸러미는 지우지 않는다(다음에 켜면 이어 씀). 준비된
+         *     SDN은 끌 수 없다(409 `sdn_exists` — 자동 관리만 `DELETE /sdn/auto`로 끔), SDN Task가 돌면 409 `sdn_busy`, SDN이 없으면
+         *     404, 옛 노드가 남았으면 409 `cluster_upgrading`.
+         */
+        delete: operations["delete_sdn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sdn/auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * SDN 자동 관리(계획 92)를 켜거나 바꾼다(200 `SdnView`): SDN이 없으면 자동 관리를 켠 채 첫 중앙을 세우는 중인 SDN을
+         *     만들고(잠금은 모든 노드가 `sdn-services`를 알면 켬, `node`·`address`는 첫 중앙 — 없으면 자동 관리자가 고름), 있으면 자동 관리의
+         *     뜻만 통째로 바꾼다(빠진 칸은 기본값). 꾸러미 설치·중앙 일은 리더의 자동 관리자가 Task로 한다. `dry_run`이면 아무것도 쓰지
+         *     않고 켰을 때 할 일(첫 중앙·더할 중앙·chassis를 깔 노드·빠지는 노드와 까닭)을 돌려준다(200 `AutoPreview`). 값이 틀리면 400
+         *     `invalid_sdn_auto`, 없는 노드·SDN이 있는데 `node`·`address`·`node` 없는 `address`면 400, 첫 노드 오류는 `POST /sdn`과
+         *     같고, 옛 노드가 남았으면 409 `cluster_upgrading`.
+         */
+        put: operations["set_auto"];
+        post?: never;
+        /**
+         * SDN 자동 관리를 끈다(200 `SdnView`): SDN은 그대로이고 손으로 관리한다(계획 65~67). 이미 꺼졌으면 그대로 돌려준다. SDN이
+         *     없으면 404.
+         */
+        delete: operations["delete_auto"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4857,7 +4891,8 @@ export interface paths {
         put?: never;
         /**
          * 노드들(`nodes`, 또는 `all`이면 아직 준비된 chassis가 아닌 모든 온라인 Linux 노드)에 OVN chassis 꾸러미를 깔고 구성하는
-         *     `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에 저절로 깔지 않는다. `all`이 건너뛴
+         *     `sdn-chassis-install` Task(노드마다 하나, 함께 돈다, 202). 새로 합류한 노드에는 자동 관리(계획 92)가 켜졌을 때만 저절로 깐다(손으로
+         *     깔면 그 노드의 자동 시도 기록을 지운다). `all`이 건너뛴
          *     오프라인 노드는 응답 헤더 `orbivisor-warning`으로 알린다. `nodes`와 `all`을 함께·둘 다 안 주면 400, SDN이 준비되지
          *     않았으면 409 `sdn_not_ready`, 노드 오류는 `POST /sdn`과 같다(유지보수 노드도 된다).
          */
@@ -7904,6 +7939,9 @@ export interface components {
             kind: "sdn_lb_member_down";
         } | {
             /** @enum {string} */
+            kind: "sdn_auto_failed";
+        } | {
+            /** @enum {string} */
             kind: "backup_verify_failed";
         } | {
             /** @enum {string} */
@@ -8482,6 +8520,57 @@ export interface components {
         AuthenticatorSelection: {
             residentKey: string;
             userVerification: string;
+        };
+        /** @description 노드 하나의 자동 일 기록(`SdnAutoState.nodes`) */
+        AutoNodeState: {
+            /**
+             * Format: int32
+             * @description 이어 실패한 수
+             */
+            attempts?: number;
+            /** @description 영구 오류로 멈췄다 — 노드 모양(판·기능·underlay·chassis)이 바뀌거나 손으로 다시 할 때까지 */
+            blocked?: boolean;
+            /** @description 멈출 때의 노드 모양([`node_shape`]). 다르면 멈춤을 푼다. */
+            blocked_on?: string;
+            /** @description 마지막 실패의 `TaskFailure` 코드 */
+            last_code?: string;
+            last_error?: string;
+            /**
+             * Format: int64
+             * @description 이 시각(유닉스 초) 전에는 다시 하지 않는다.
+             */
+            next_at?: number;
+            role: components["schemas"]["AutoRole"];
+            /**
+             * Format: uuid
+             * @description 관리자가 만든 끝나지 않은(마지막) Task
+             */
+            task?: string;
+        };
+        /** @description 자동 관리 켜기 미리 보기(`PUT /sdn/auto?dry_run=true`): 모든 일이 성공한다고 보고 [`plan`]을 끝까지 돌린 결과 */
+        AutoPreview: {
+            /** @description 차례로 더할 중앙 */
+            centrals_to_add: string[];
+            /** @description chassis를 깔 노드(이름 순) */
+            chassis_to_install: string[];
+            /**
+             * Format: uuid
+             * @description 첫 중앙을 세울 노드(이미 섰으면 없다)
+             */
+            init_node?: string;
+            /** @description 자동으로 깔지 않는 노드와 까닭(이름 순) */
+            skipped: components["schemas"]["AutoSkipped"][];
+        };
+        /**
+         * @description 자동 관리자가 노드에서 하는 일
+         * @enum {string}
+         */
+        AutoRole: "init" | "chassis" | "central";
+        /** @description 미리 보기에서 빠진 노드 */
+        AutoSkipped: {
+            /** Format: uuid */
+            node: string;
+            reason: string;
         };
         /** @description 백업에 담은 디스크 하나. VM 스펙의 디스크 순서를 따른다. */
         BackupDisk: {
@@ -23794,6 +23883,70 @@ export interface components {
         };
         /** @enum {string} */
         ScheduleEvery: "hourly" | "daily" | "weekly";
+        /** @description 자동 관리의 뜻(`SdnSpec.auto`, 계획 92 §4.1) */
+        SdnAuto: {
+            /**
+             * Format: int32
+             * @description 중앙 목표 수: 1·3·5(기본 3). 홀수로만 늘리고 저절로 줄이지 않는다.
+             * @default 3
+             */
+            centrals: number;
+            /** @description 자동으로 중앙에 넣지 않을 노드(손으로 중앙에서 뺀 노드가 저절로 들어간다) */
+            no_central?: string[];
+            /** @description 자동으로 chassis를 깔지 않을 노드(손으로 `sdn chassis install`은 된다) */
+            no_chassis?: string[];
+            /**
+             * Format: int32
+             * @description 꺼진 중앙을 바꾸기까지 기다리는 초(기본 1800, 300~86400). 유지보수 노드는 바꾸지 않는다.
+             * @default 1800
+             */
+            replace_after_secs: number;
+        };
+        /** @description 노드 하나의 자동 일 기록과 이름 */
+        SdnAutoNodeView: {
+            /** @description 노드 이름(노드가 없어졌으면 id) */
+            name: string;
+            /** Format: uuid */
+            node: string;
+            state: components["schemas"]["AutoNodeState"];
+        };
+        /**
+         * @description `PUT /sdn/auto`(계획 92 §8): 자동 관리를 켜거나 바꾼다(통째로 — 빠진 칸은 기본값). SDN이 없으면 만들고 첫 노드(`node`,
+         *     없으면 자동 관리자가 고름)와 주소(`address`)를 정한다.
+         */
+        SdnAutoRequest: {
+            /**
+             * Format: ip
+             * @description SDN이 없을 때만: 첫 중앙의 NB·SB 주소(`node`와 함께). 없으면 노드 주소의 IP
+             */
+            address?: string;
+            /**
+             * Format: int32
+             * @description 중앙 목표 수: 1·3·5(기본 3)
+             */
+            centrals?: number;
+            /** @description 자동으로 중앙에 넣지 않을 노드(이름이나 id) */
+            no_central?: string[];
+            /** @description 자동으로 chassis를 깔지 않을 노드(이름이나 id) */
+            no_chassis?: string[];
+            /** @description SDN이 없을 때만: 첫 중앙을 세울 노드(이름이나 id) */
+            node?: string;
+            /**
+             * Format: int32
+             * @description 꺼진 중앙을 바꾸기까지 기다리는 초(기본 1800, 300~86400)
+             */
+            replace_after_secs?: number;
+        };
+        /** @description `GET /sdn`의 자동 관리(`SdnView.auto`): 뜻과 기록, 노드 이름 */
+        SdnAutoView: {
+            created_with_cluster?: boolean;
+            last_action?: string;
+            /** @description 노드마다의 자동 일 기록(이름 순) */
+            nodes: components["schemas"]["SdnAutoNodeView"][];
+            sdn_rules_installed?: boolean;
+            spec: components["schemas"]["SdnAuto"];
+            waiting?: string;
+        };
         /** @description 중앙 하나와 그 노드가 알린 Raft 역할 */
         SdnCentralView: {
             /** Format: ip */
@@ -23905,6 +24058,8 @@ export interface components {
         };
         /** @description `GET /sdn` */
         SdnView: {
+            /** @description 자동 관리(계획 92). 손으로 관리하면 없다. */
+            auto?: components["schemas"]["SdnAutoView"];
             centrals: components["schemas"]["SdnCentralView"][];
             /** @description 위트니스가 아닌 노드마다(이름 순)의 chassis 상태 */
             chassis: components["schemas"]["SdnChassisView"][];
@@ -38932,6 +39087,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_sdn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_auto: {
+        parameters: {
+            query?: {
+                /** @description 참이면 쓰지 않고 할 일만 돌려준다(200 `AutoPreview`). */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SdnAutoRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview only (dry_run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoPreview"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_auto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SdnView"];
                 };
             };
             "4XX": {

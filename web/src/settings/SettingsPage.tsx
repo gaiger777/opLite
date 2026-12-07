@@ -16,6 +16,7 @@ import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { SettingsSearch } from "@/settings/SettingsSearch";
 import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
+import { SdnLine } from "@/settings/SetupSdnLine";
 import { TelemetrySection } from "@/settings/TelemetrySection";
 import { UpdatesSection } from "@/settings/UpdatesSection";
 import { VotersSection } from "@/settings/VotersSection";
@@ -113,7 +114,11 @@ export function SettingsPage() {
           }
         />
         {!write && <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>}
-        {guideShown && <SetupGuide steps={steps} onHide={guide.hide} />}
+        {guideShown && (
+          <SetupGuide steps={steps} onHide={guide.hide}>
+            <SdnLine />
+          </SetupGuide>
+        )}
         <TelemetrySection write={write} order={1} />
         <UpdatesSection write={write} order={2} />
         <HaSection write={write} order={3} />

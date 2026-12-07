@@ -1080,7 +1080,7 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
                 ceph::finished(ctx, &task, None).await;
             }
             if task.spec.op.is_sdn() {
-                sdn::finished(ctx, &task, None).await;
+                sdn::finished(ctx, &task, None, None).await;
             }
             set_status(ctx, task.id, TaskState::Succeeded, warning, None).await
         }
@@ -1130,7 +1130,8 @@ async fn fail(
     tracing::warn!(task = %task.id, error = %error, "task failed");
     // 정리가 스냅샷 리소스를 지우므로 먼저 본다.
     let scheduled = snapshot::scheduled_vm(ctx, task);
-    cleanup(ctx, task, &error, unfinished).await;
+    let code = cause.as_ref().map(|c| c.code.as_str());
+    cleanup(ctx, task, &error, unfinished, code).await;
     if let Some(vm) = scheduled {
         snapshot::record_schedule(ctx, vm, Some(task_failed(error.clone()))).await;
     }
@@ -1170,8 +1171,9 @@ async fn unfinished_error(ctx: &Ctx, task: &Task, error: String) -> String {
 /// 블록 디스크의 태그는 뒤에서 다시 지운다([`snapshot::remove_unfinished_tags`]). 실패한 로컬 디스크 복제는 그
 /// 대상의 상태에 `error`를 남기고 원본 QEMU에 남은 플리싱을 치운 뒤 대상 노드에 회차를 버리게 한다. 실패한
 /// Ceph 부트스트랩은 `Ceph` 리소스에 `last_error`를 남기고(다시 하면 이어서 한다), Ceph Task는 잡아 둔 자리
-/// (`pending`)를 놓는다. SDN Task도 같다(첫 세우기의 실패는 `Sdn` 리소스의 `last_error`).
-async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
+/// (`pending`)를 놓는다. SDN Task도 같다(첫 세우기의 실패는 `Sdn` 리소스의 `last_error`, 자동 관리 Task면 원인 코드
+/// `code`로 다음 시도·멈춤 — 계획 92).
+async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Option<&str>) {
     if let TaskOp::SnapshotCreate { snapshot } = task.spec.op {
         if unfinished {
             snapshot::remove_unfinished_tags(ctx, snapshot);
@@ -1233,7 +1235,7 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool) {
         ceph::finished(ctx, task, Some(error)).await;
     }
     if task.spec.op.is_sdn() {
-        sdn::finished(ctx, task, Some(error)).await;
+        sdn::finished(ctx, task, Some(error), code).await;
     }
     if task.spec.op == TaskOp::VolumeSnapshot {
         volume_snapshot::failed(ctx, task.spec.target, error).await;

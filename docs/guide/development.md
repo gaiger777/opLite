@@ -368,6 +368,11 @@ Orbivisor 중앙이 아니라 허용 목록에 막히므로), 새 절 넷을 CLI
 `l2gateway`·`mig…` 매핑·veth가 사라짐), **잠금**(`lockdown_section` — 노드 인증서로 역할 포트에서 남의 `Chassis`·`SB_Global` 쓰기가 RBAC 오류,
 자기 행·6645는 됨, `--wait=hv`, 127.0.0.3 출발은 6641·6642·6645 시간 초과, 끄면 단위 글이 계획 66 그대로). 작업이 `iperf3`도 깐다.
 `linux-kvm`의 `net-it`는 실제 tc로 `tap_rate_limits_use_tc_police`를 본다.
+계획 92의 **자동 판** `cluster_init_sets_up_sdn_automatically`(`#[ignore]` — 손 판이 `/etc/orbivisor/ovn`이 없기를 요구하므로 다른 러너에서)는
+`cluster init`(기본 켬) → 자동 관리자의 `sdn-init`이 시험 전용 `ORBIVISOR_TEST_SDN_APT_PROXY`(닿지 않는 프록시 — `cfg(any(test, feature =
+"sdn-it"))`에서만 읽음)로 apt에서 두 번 실패 → `package_install_failed`·`next_at`·`sdn_auto_failed` firing → 변수를 지우고 다시 띄워 `sdn init`(지금
+다시) → ready·SDN 경보 여덟·경보 풀림을 본다. 손 판의 `cluster init`은 `--no-sdn`이다. CI `ovn` 작업은 `matrix.case: [manual, auto]`이고 `auto`는
+같은 명령에 `--ignored`를 붙인다.
 
 **여러 노드 SDN 시험**(`crates/orbivisord/tests/sdn_multinode.rs`, 기능 `sdn-multinode-it`, 계획 66)은 한 Linux 호스트에 **privileged
 systemd 컨테이너 셋**(`opl-c1`~`c3`)을 Orbivisor 노드로 띄운다. 이미지 `ci/sdn-node/Dockerfile`은 `ubuntu:24.04`에 systemd·
@@ -395,6 +400,10 @@ remove-node` 뒤 c2 인증서가 c1·c3의 6641·6642에 붙지 못하기까지 
 닿는 망. `/dev/kvm`이 있으면 컨테이너의 QEMU가 쓴다(없으면 TCG). CI `sdn-multinode` 작업(Ubuntu 24.04 러너, `timeout-minutes: 60`)은
 `modprobe -a openvswitch geneve`, `docker build -t opl-sdn-node ci/sdn-node`, 위 `cargo test`를 root로(캐시 없이 `$RUNNER_TEMP/target`)
 돌린다. 시험은 계획 66 때 약 170초였고 계획 67의 절로 늘었다(설계 어림 약 6분 더 — `timeout-minutes: 60` 그대로, OVN 24.03).
+계획 92의 자동 판 `joining_nodes_get_sdn_automatically`(`#[ignore]`, CI `sdn-multinode`의 `matrix.case: auto` — `--ignored`)는 `cluster init c1`(기본 켬)
+→ c2·c3 합류만으로 chassis 셋·중앙 셋(PROBE 줄로 시간), 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`(`cfg(any(test, feature =
+"sdn-multinode-it"))` — 판단에 넘기는 값만 바꿈, Raft는 그대로)으로 `docker kill c3` → "no node can replace it" 대기 → 넷째 컨테이너 c4(172.30.66.14)
+합류 → c4 chassis → 중앙 c1·c2·c4·c3 내쫓김(NB·SB `cluster/status`)을 본다. 손 판의 `cluster init`은 `--no-sdn`이다.
 
 **백업 저장소 S3 시험**(`crates/orbivisord/tests/backup_s3.rs`, 기능 `s3-it`, 계획 68)은 실제 QEMU VM을 실제 S3 호환 저장소에 orbivisorctl로
 백업한다: (1) 암호화 S3 저장소에 실행 중 VM 백업 다섯 번과 GC 세 번을 함께 → 모든 백업 검증 통과, 저장소의 모든 객체에 디스크의

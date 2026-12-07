@@ -364,6 +364,7 @@ async fn become_member(
         }
         Request::Init {
             cluster_name,
+            sdn,
             reply,
         } => {
             match check_ports(config).and_then(|()| new_cluster_tls(config, node, &cluster_name)) {
@@ -371,6 +372,7 @@ async fn become_member(
                     Bootstrap::Init {
                         name: cluster_name.clone(),
                         ca,
+                        sdn,
                     },
                     tls,
                     reply,
@@ -419,6 +421,12 @@ async fn become_member(
                 answer["ca_fingerprint"] = json!(c.ca_fingerprint);
                 answer["join_url"] = json!(c.join_url);
                 answer["api_address"] = json!(config.api_address());
+                if let Some(sdn) = c.sdn {
+                    answer["sdn"] = json!(sdn);
+                }
+            } else if sdn_auto(&member) {
+                // 계획 92 §6.2: 자동 관리가 이 노드를 저절로 chassis로 만든다(`cluster join`의 끝 줄).
+                answer["sdn_auto"] = json!(true);
             }
             let _ = reply.send(Ok(answer));
             Some(member)
@@ -437,6 +445,16 @@ async fn become_member(
             None
         }
     }
+}
+
+/// 클러스터의 SDN이 자동 관리 중인지(합류한 노드의 로컬 저장소에서)
+fn sdn_auto(member: &Member) -> bool {
+    member
+        .cluster()
+        .get_by_name::<orbivisor_types::sdn::SdnSpec>(orbivisor_types::sdn::SDN_NAME)
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.spec.auto.is_some())
 }
 
 /// `data_dir`에 기록된 VIP를 뗀다. 떼지 못하면 경고한다(기록은 남아 다음에 다시 뗀다).
@@ -573,6 +591,7 @@ mod tests {
         let (reply, rx) = oneshot::channel();
         let req = Request::Init {
             cluster_name: "c".into(),
+            sdn: None,
             reply,
         };
         let current = tokio::runtime::Handle::current();

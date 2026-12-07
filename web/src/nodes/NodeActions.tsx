@@ -25,8 +25,8 @@ import { NodeFenceDialog } from "@/nodes/NodeFenceDialog";
 import { NodeInterfacesDialog } from "@/nodes/NodeInterfacesDialog";
 import { NodeUpdatesDialog } from "@/nodes/NodeUpdatesDialog";
 import { supportsOvercommit } from "@/overcommit/model";
-import { callWarned } from "@/sdn/sdn";
-import { trackTask } from "@/tasks/tasks";
+import { callWarned, sdnBuiltin } from "@/sdn/sdn";
+import { trackTask, waitForTask } from "@/tasks/tasks";
 
 /** 그 노드에 고정했거나 그 노드에서 마지막으로 돈 VM의 수 */
 export function vmCount(node: Node, vms: Vm[]): number {
@@ -402,34 +402,82 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           onRemoved?.(node);
         }}
       >
-        {removing && central === removing.id && perms.can("write", "sdn") && (
-          <div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={leaving}
-              onClick={() => {
-                const node = removing;
-                setLeaving(true);
-                void callWarned(
-                  api.DELETE("/sdn/centrals/{node}", { params: { path: { node: node.id } } }),
-                )
-                  .then(({ data, warning }) => {
-                    trackTask(data, t("tasks.op.sdn-central-remove", { node: node.name }));
-                    if (warning) {
-                      toast.warning(warning);
+        {removing &&
+          perms.can("write", "sdn") &&
+          // 지우기가 409로 거절된 중앙(이름을 쳐서 확인한 뒤): 계획 92-4 — 모든 노드가 `sdn-builtin`이면 "중앙 넘기고 지우기"(빼기
+          // Task가 끝나면 지우기 — 자동 관리가 다른 중앙을 더한다), 아니면 SDN에서 빼기만(지금 그대로).
+          (central === removing.id && sdnBuiltin(nodes.data) ? (
+            <div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={leaving}
+                onClick={() => {
+                  const node = removing;
+                  setLeaving(true);
+                  void (async () => {
+                    try {
+                      const { data, warning } = await callWarned(
+                        api.DELETE("/sdn/centrals/{node}", {
+                          params: { path: { node: node.id } },
+                        }),
+                      );
+                      trackTask(data, t("tasks.op.sdn-central-remove", { node: node.name }));
+                      if (warning) {
+                        toast.warning(warning);
+                      }
+                      await waitForTask(queryClient, data.id);
+                      const removed = await call(
+                        api.DELETE("/nodes/{key}", { params: { path: { key: node.id } } }),
+                      );
+                      toast.success(t("nodes.removed", { name: node.name }));
+                      for (const w of removed?.warnings ?? []) {
+                        toast.warning(w, { duration: Infinity });
+                      }
+                      setCentral(null);
+                      close();
+                      onRemoved?.(node);
+                    } catch (err) {
+                      toast.error(errorMessage(t, err));
+                    } finally {
+                      setLeaving(false);
                     }
-                    setCentral(null);
-                    close();
-                  })
-                  .catch((err: unknown) => toast.error(errorMessage(t, err)))
-                  .finally(() => setLeaving(false));
-              }}
-            >
-              {t("nodes.sdnCentralRemove")}
-            </Button>
-          </div>
-        )}
+                  })();
+                }}
+              >
+                {t("nodes.sdnHandoff")}
+              </Button>
+            </div>
+          ) : (
+            central === removing.id && (
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={leaving}
+                  onClick={() => {
+                    const node = removing;
+                    setLeaving(true);
+                    void callWarned(
+                      api.DELETE("/sdn/centrals/{node}", { params: { path: { node: node.id } } }),
+                    )
+                      .then(({ data, warning }) => {
+                        trackTask(data, t("tasks.op.sdn-central-remove", { node: node.name }));
+                        if (warning) {
+                          toast.warning(warning);
+                        }
+                        setCentral(null);
+                        close();
+                      })
+                      .catch((err: unknown) => toast.error(errorMessage(t, err)))
+                      .finally(() => setLeaving(false));
+                  }}
+                >
+                  {t("nodes.sdnCentralRemove")}
+                </Button>
+              </div>
+            )
+          ))}
       </ConfirmDialog>
     </>
   );

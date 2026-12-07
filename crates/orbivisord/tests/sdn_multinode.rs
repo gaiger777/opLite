@@ -13,7 +13,10 @@
 //! 통째)의 넘김 시간과 되돌아감, 노드를 잃은 뒤 Orbivisor Raft·OVN 정족수로 새 유동 IP가 닿는지, **죽은 중앙 내쫓기**(`sdn
 //! central remove` → 살아 있는 중앙의 실제 `cluster/kick`, 서버 둘).
 //!
+//! 계획 92-5 자동 판(`joining_nodes_get_sdn_automatically`, 무시 — 같은 컨테이너·망 이름이라 따로): `cluster init`(기본 켬)과 합류만으로
+//! chassis 셋·중앙 셋, 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`으로 `docker kill c3` → 후보 없음 → 넷째 컨테이너 c4가 c3을 바꿈.
 //! `sudo -E env "PATH=$PATH" ORBIVISOR_MULTINODE_IMAGE=opl-sdn-node cargo test -p orbivisord --features sdn-multinode-it --test sdn_multinode -- --nocapture`
+//! (자동 판은 같은 명령 끝에 `--ignored`)
 //! Linux(Ubuntu 24.04)에서 root, docker, 컨테이너 이미지(`docker build -t opl-sdn-node ci/sdn-node`), 커널 모듈 `openvswitch`·
 //! `geneve`(호스트가 `modprobe`), tcpdump, 컨테이너가 apt에 닿는 네트워크가 필요하다. 호스트에 도커 망 `oplmgmt`
 //! (172.30.66.0/24)·브리지 `oplext0`·이름공간 `ext`를 만들고 끝에 지운다(CI `sdn-multinode` 작업).
@@ -37,6 +40,15 @@ const NODES: [(&str, &str); 3] = [
     ("c2", "172.30.66.12"),
     ("c3", "172.30.66.13"),
 ];
+/// 자동 판(계획 92-5)의 노드 넷 — c4는 c3을 잃은 뒤에 합류한다.
+const AUTO_NODES: [(&str, &str); 4] = [
+    ("c1", "172.30.66.11"),
+    ("c2", "172.30.66.12"),
+    ("c3", "172.30.66.13"),
+    ("c4", "172.30.66.14"),
+];
+/// 자동 판: 손 명령 없이 chassis·중앙이 서기를 기다리는 시간(컨테이너마다 apt)
+const AUTO_WAIT: Duration = Duration::from_secs(20 * 60);
 /// 호스트 쪽 물리 망: Linux 브리지와 "물리 라우터" 이름공간
 const EXT_BRIDGE: &str = "oplext0";
 const EXT_NS: &str = "ext";
@@ -183,8 +195,9 @@ impl Node {
     }
 
     /// 설정을 쓰고 orbivisord를 systemd 단위로 띄운다(제어 소켓이 응답할 때까지). 에이전트의 다시 맞추기는 30초마다라
-    /// 게이트웨이 넘김 시험 동안 멈춘 단위를 곧바로 다시 켜지 않는다(넘김은 BFD로 몇 초).
-    async fn start(&self) {
+    /// 게이트웨이 넘김 시험 동안 멈춘 단위를 곧바로 다시 켜지 않는다(넘김은 BFD로 몇 초). `env`는 orbivisord의 환경 변수
+    /// (`이름=값` — 시험 전용 변수, 계획 92-5)다.
+    async fn start(&self, env: &[&str]) {
         std::fs::create_dir_all(&self.dir).unwrap();
         let config = format!(
             "name = \"{name}\"\naddress = \"{ip}\"\nlisten = \"{ip}:8006\"\ncluster_listen = \"{ip}:8007\"\n\
@@ -199,15 +212,14 @@ impl Node {
         );
         std::fs::write(self.path("opld.toml"), config).unwrap();
         let log = self.path("opld.log").display().to_string();
-        self.exec(&[
-            "systemd-run",
-            "--unit=orbivisord",
-            &format!("--property=StandardOutput=append:{log}"),
-            &format!("--property=StandardError=append:{log}"),
-            "/usr/local/bin/orbivisord",
-            "--config",
-            &self.path("opld.toml").display().to_string(),
-        ]);
+        let out = format!("--property=StandardOutput=append:{log}");
+        let err = format!("--property=StandardError=append:{log}");
+        let setenv: Vec<String> = env.iter().map(|e| format!("--setenv={e}")).collect();
+        let config = self.path("opld.toml").display().to_string();
+        let mut args = vec!["systemd-run", "--unit=orbivisord", &out, &err];
+        args.extend(setenv.iter().map(String::as_str));
+        args.extend(["/usr/local/bin/orbivisord", "--config", &config]);
+        self.exec(&args);
         let http = reqwest::Client::builder()
             .unix_socket(self.path("opld.sock"))
             .build()
@@ -270,12 +282,16 @@ impl Node {
         serde_json::from_str(&self.ctl_ok(&argv).await).unwrap()
     }
 
-    /// `cluster init`(제어 소켓)과 출력(비밀번호, CA 지문, 조인 URL)
-    async fn init(&mut self, cluster: &str) {
+    /// `cluster init`(제어 소켓)과 출력(비밀번호, CA 지문, 조인 URL). `sdn`이 거짓이면 `--no-sdn`(손 판), 참이면 기본(SDN
+    /// 켬 — 계획 92 자동 판)이다. 출력을 돌려준다.
+    async fn init(&mut self, cluster: &str, sdn: bool) -> String {
         let socket = self.path("opld.sock").display().to_string();
-        let out = self
-            .ctl_ok(&["cluster", "init", "--name", cluster, "--socket", &socket])
-            .await;
+        let mut args = vec!["cluster", "init", "--name", cluster];
+        if !sdn {
+            args.push("--no-sdn");
+        }
+        args.extend(["--socket", &socket]);
+        let out = self.ctl_ok(&args).await;
         let field = |prefix: &str| {
             out.lines()
                 .find_map(|l| l.trim().strip_prefix(prefix).map(str::to_string))
@@ -285,13 +301,17 @@ impl Node {
         self.ca_fingerprint = Some(field("CA fingerprint: "));
         self.join_url = Some(format!("opl-join://{}", field("opl-join://")));
         self.wait_api().await;
+        out
     }
 
-    async fn join(&self, url: &str) {
+    /// `cluster join`과 출력
+    async fn join(&self, url: &str) -> String {
         let socket = self.path("opld.sock").display().to_string();
-        self.ctl_ok(&["cluster", "join", url, "--socket", &socket])
+        let out = self
+            .ctl_ok(&["cluster", "join", url, "--socket", &socket])
             .await;
         self.wait_api().await;
+        out
     }
 
     async fn login_with(&self, password: &str, ca_fingerprint: &str) {
@@ -353,12 +373,13 @@ struct Fleet {
 }
 
 impl Fleet {
-    /// 지난 시험이 남긴 것을 지우고 도커 망·호스트 브리지·`ext` 이름공간을 만들고 컨테이너 셋을 띄운다.
-    async fn up(image: &str) -> Self {
+    /// 지난 시험이 남긴 것을 지우고 도커 망·호스트 브리지·`ext` 이름공간을 만들고 컨테이너(`nodes`)를 띄운다. `env`는
+    /// 노드마다 orbivisord의 환경 변수다([`Node::start`]).
+    async fn up(image: &str, nodes: &[(&'static str, &'static str)], env: &[&str]) -> Self {
         let root = PathBuf::from("/var/tmp/oplmn");
         let mut fleet = Fleet {
             sysctls: Vec::new(),
-            nodes: NODES
+            nodes: nodes
                 .iter()
                 .map(|(name, ip)| Node {
                     name,
@@ -433,7 +454,7 @@ impl Fleet {
             n.exec(&["ip", "link", "set", "vmbr1", "up"]);
         }
         for n in &fleet.nodes {
-            n.start().await;
+            n.start(env).await;
         }
         fleet
     }
@@ -444,15 +465,16 @@ impl Fleet {
 
     /// 컨테이너·도커 망·호스트 브리지·이름공간·디렉터리를 지운다(없어도 된다).
     fn clean(&self) {
-        for n in &self.nodes {
-            let _ = try_run("docker", &["rm", "-f", &n.container]);
+        // 다른 판(손 셋·자동 넷)이 남긴 컨테이너도 — 망에 붙어 있으면 망을 지우지 못한다.
+        for (name, _) in AUTO_NODES {
+            let _ = try_run("docker", &["rm", "-f", &format!("opl-{name}")]);
         }
         let _ = try_run("docker", &["network", "rm", MGMT_NET]);
         let _ = try_run("ip", &["netns", "del", EXT_NS]);
         // 이름공간이 아직 붙들려 있어도 호스트 쪽 veth는 지운다(다음 `ip link add`가 실패하지 않게 — 리뷰 1 M-10).
         let _ = try_run("ip", &["link", "del", "oplextr"]);
         let _ = try_run("ip", &["link", "del", EXT_BRIDGE]);
-        for i in 1..=NODES.len() {
+        for i in 1..=self.nodes.len().max(AUTO_NODES.len()) {
             let _ = try_run("ip", &["link", "del", &format!("oplv{i}")]);
         }
         let _ = std::fs::remove_dir_all(&self.root);
@@ -814,7 +836,7 @@ async fn three_container_nodes_run_ovn() {
             "kernel module {m} is not loaded (modprobe {m})"
         );
     }
-    let mut fleet = Fleet::up(&image).await;
+    let mut fleet = Fleet::up(&image, &NODES, &[]).await;
     Box::pin(cluster_section(&mut fleet)).await;
     Box::pin(ovn_section(&fleet)).await;
     Box::pin(routing_section(&fleet)).await;
@@ -833,10 +855,244 @@ async fn three_container_nodes_run_ovn() {
     Box::pin(removed_node_section(&fleet)).await;
 }
 
+/// 계획 92-5 자동 판: `cluster init c1`(기본 — SDN 켬) → c2·c3 합류만으로 손 명령 없이 chassis 셋·중앙 셋(합류에서 준비까지
+/// PROBE). 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`으로 `docker kill c3` 뒤 후보 없음 대기 글을 보고, 넷째 컨테이너
+/// c4가 합류하면 c4 chassis → 중앙 c4 더함 → c3 내쫓김(NB·SB `cluster/status`에 c3 없음). 컨테이너 넷과 망 이름이 손 판과 같아
+/// 함께 돌 수 없어 무시해 두고 CI `sdn-multinode` 작업의 `auto` 판이 `--ignored`로 돌린다.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the same containers and networks as the manual test: run alone with --ignored (CI sdn-multinode, case auto)"]
+async fn joining_nodes_get_sdn_automatically() {
+    let image =
+        std::env::var("ORBIVISOR_MULTINODE_IMAGE").unwrap_or_else(|_| "opl-sdn-node".into());
+    for m in ["openvswitch", "geneve"] {
+        assert!(
+            std::path::Path::new(&format!("/sys/module/{m}")).exists(),
+            "kernel module {m} is not loaded (modprobe {m})"
+        );
+    }
+    let mut fleet = Fleet::up(
+        &image,
+        &AUTO_NODES,
+        &["ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30"],
+    )
+    .await;
+
+    // 1. 만들기·합류(손 SDN 명령 없음)
+    let c1 = &mut fleet.nodes[0];
+    let out = c1.init("auto", true).await;
+    eprintln!("cluster init c1:\n{out}");
+    assert!(
+        out.contains("SDN (OVN): setting up in the background on c1"),
+        "{out}"
+    );
+    let (password, fp) = (
+        c1.admin_password.clone().unwrap(),
+        c1.ca_fingerprint.clone().unwrap(),
+    );
+    let url = c1.join_url.clone().unwrap();
+    c1.login_with(&password, &fp).await;
+    let joined = Instant::now();
+    for i in [1, 2] {
+        let url = if i == 1 {
+            url.clone()
+        } else {
+            fleet.nodes[0].ctl_ok(&["cluster", "join-token"]).await
+        };
+        let out = fleet.nodes[i].join(url.trim()).await;
+        eprintln!("cluster join {}:\n{out}", fleet.nodes[i].name);
+    }
+    let c1 = &fleet.nodes[0];
+    wait_for("three online voters", AGENT_WAIT, || async {
+        let view = c1.ctl_json(&["cluster", "status"]).await;
+        let members = view["members"].as_array().cloned().unwrap_or_default();
+        members.len() == 3
+            && members
+                .iter()
+                .all(|m| m["voter"] == true && m["online"] == true)
+    })
+    .await;
+    let ids = node_ids(c1).await;
+    for n in &mut fleet.nodes[..3] {
+        n.id = ids[n.name].clone();
+    }
+    let (c1, c2, c3) = (fleet.node("c1"), fleet.node("c2"), fleet.node("c3"));
+
+    // 2. 손 명령 없이 chassis 셋·중앙 셋
+    let last = std::cell::RefCell::new(String::new());
+    wait_for("three chassis and three centrals", AUTO_WAIT, || {
+        let last = &last;
+        async move {
+            let view = c1.ctl_json(&["sdn", "status"]).await;
+            let line = format!(
+                "{} centrals={} waiting={} last={}",
+                view["phase"],
+                view["centrals"].as_array().map_or(0, Vec::len),
+                view["auto"]["waiting"],
+                view["auto"]["last_action"]
+            );
+            if *last.borrow() != line {
+                eprintln!("sdn auto: {line}");
+                *last.borrow_mut() = line;
+            }
+            if view["phase"] != "ready" || view["centrals"].as_array().map_or(0, Vec::len) != 3 {
+                return false;
+            }
+            for n in [c1, c2, c3] {
+                let me = c1.ctl_json(&["node", "get", n.name]).await;
+                if me["status"]["sdn"]["chassis"] != "ready" {
+                    return false;
+                }
+            }
+            true
+        }
+    })
+    .await;
+    eprintln!(
+        "PROBE sdn auto: join of c2 and c3 to three chassis and three centrals in {:?}",
+        joined.elapsed()
+    );
+    for db in ["nb", "sb"] {
+        let mut status = c1.cluster_status(db);
+        let deadline = Instant::now() + AGENT_WAIT;
+        while status.servers.len() != 3 {
+            assert!(Instant::now() < deadline, "c1 {db}: {status:?}");
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            status = c1.cluster_status(db);
+        }
+        for n in [c1, c2, c3] {
+            assert!(
+                status.servers.iter().any(|s| s.address.contains(n.ip)),
+                "{db}: {status:?}"
+            );
+        }
+    }
+    let mut want: Vec<String> = [c1, c2, c3].iter().map(|n| n.id.clone()).collect();
+    want.sort();
+    wait_for("three chassis in the SB", AGENT_WAIT, || async {
+        let names = c1.ovn_bare("ovn-sbctl", "sb", &["--columns=name", "list", "Chassis"]);
+        let mut got: Vec<String> = names.split_whitespace().map(str::to_string).collect();
+        got.sort();
+        got == want
+    })
+    .await;
+    let view = c1.ctl_json(&["sdn", "status"]).await;
+    eprintln!("sdn status: {view}");
+    assert_eq!(view["auto"]["sdn_rules_installed"], true, "{view}");
+    assert!(view["auto"]["waiting"].is_null(), "{view}");
+
+    // 3. c3을 잃음 → 바꾸기 시간(30초) 뒤 후보 없음 대기 글
+    run("docker", &["kill", &c3.container]);
+    let lost = Instant::now();
+    wait_for(
+        "the no-candidate waiting line",
+        Duration::from_secs(5 * 60),
+        || async {
+            let view = c1.ctl_json(&["sdn", "status"]).await;
+            view["auto"]["waiting"].as_str().is_some_and(|w| {
+                w.contains("central c3 offline") && w.contains("no node can replace it")
+            })
+        },
+    )
+    .await;
+    eprintln!(
+        "PROBE sdn auto: c3 lost to the no-candidate line in {:?}",
+        lost.elapsed()
+    );
+    let view = c1.ctl_json(&["sdn", "status"]).await;
+    assert_eq!(view["centrals"].as_array().unwrap().len(), 3, "{view}");
+
+    // 4. c4 합류 → c4 chassis → 중앙 c4 더함 → c3 내쫓김
+    let url = c1.ctl_ok(&["cluster", "join-token"]).await;
+    let c4 = fleet.node("c4");
+    let joined = Instant::now();
+    let out = c4.join(url.trim()).await;
+    eprintln!("cluster join c4:\n{out}");
+    let c4_id = node_ids(c1).await["c4"].clone();
+    let c3_id = c3.id.clone();
+    let last = std::cell::RefCell::new(String::new());
+    wait_for("c4 replacing c3 as a central", AUTO_WAIT, || {
+        let last = &last;
+        let (c4_id, c3_id) = (&c4_id, &c3_id);
+        async move {
+            let view = c1.ctl_json(&["sdn", "status"]).await;
+            let centrals: Vec<String> = view["centrals"]
+                .as_array()
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|c| c["node"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let line = format!(
+                "centrals={centrals:?} waiting={} last={}",
+                view["auto"]["waiting"], view["auto"]["last_action"]
+            );
+            if *last.borrow() != line {
+                eprintln!("sdn auto: {line}");
+                *last.borrow_mut() = line;
+            }
+            centrals.len() == 3 && centrals.contains(c4_id) && !centrals.contains(c3_id)
+        }
+    })
+    .await;
+    eprintln!(
+        "PROBE sdn auto: c4 join to c3 replaced in {:?}",
+        joined.elapsed()
+    );
+    let me = c1.ctl_json(&["node", "get", "c4"]).await;
+    assert_eq!(me["status"]["sdn"]["chassis"], "ready", "{me}");
+    for n in [c1, c2, c4] {
+        for db in ["nb", "sb"] {
+            let mut status = n.cluster_status(db);
+            let deadline = Instant::now() + AGENT_WAIT;
+            while status.servers.len() != 3 || !status.is_member() {
+                assert!(Instant::now() < deadline, "{} {db}: {status:?}", n.name);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                status = n.cluster_status(db);
+            }
+            assert!(
+                !status.servers.iter().any(|s| s.address.contains(c3.ip)),
+                "{} {db}: {status:?}",
+                n.name
+            );
+            assert!(
+                status.servers.iter().any(|s| s.address.contains(c4.ip)),
+                "{} {db}: {status:?}",
+                n.name
+            );
+        }
+    }
+    let tasks = c1.ctl_json(&["task", "list"]).await;
+    assert!(
+        tasks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["spec"]["op"]["kind"] == "sdn-central-kick"
+                && t["status"]["state"] == "succeeded"),
+        "{tasks}"
+    );
+}
+
+/// 노드 이름 → id
+async fn node_ids(c1: &Node) -> std::collections::BTreeMap<String, String> {
+    let list = c1.ctl_json(&["node", "list"]).await;
+    list.as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| {
+            Some((
+                v["name"].as_str()?.to_string(),
+                v["id"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
 /// 1. Orbivisor 클러스터 셋(투표 멤버 셋)
 async fn cluster_section(fleet: &mut Fleet) {
     let c1 = &mut fleet.nodes[0];
-    c1.init("mn").await;
+    c1.init("mn", false).await;
     let (password, fp) = (
         c1.admin_password.clone().unwrap(),
         c1.ca_fingerprint.clone().unwrap(),

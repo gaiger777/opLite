@@ -67,7 +67,16 @@ export function useSetupSteps(): GuideStep[] | null {
  * 설정 화면 위 처음 설정 도우미 카드: 진행 막대 n/4 + 남은 단계 칩(끝난 단계는 체크 줄 하나). 남은 단계의 "시작 →"은 그 화면의 만들기 대화상자를 마법사
  * 모드로 연다(만들면 여기로 돌아온다). "숨기기"는 이 브라우저의 이 사용자에게 기억한다.
  */
-export function SetupGuide({ steps, onHide }: { steps: GuideStep[]; onHide(): void }) {
+export function SetupGuide({
+  steps,
+  onHide,
+  children,
+}: {
+  steps: GuideStep[];
+  onHide(): void;
+  /** 단계 위 상태 줄(설정 화면의 SDN 줄 — 계획 92-4. 대시보드가 이 모듈을 받으므로 줄은 설정 화면 조각에 둔다) */
+  children?: React.ReactNode;
+}) {
   const { t } = useTranslation();
   const done = steps.filter((s) => s.done).length;
   const total = steps.length;
@@ -90,6 +99,7 @@ export function SetupGuide({ steps, onHide }: { steps: GuideStep[]; onHide(): vo
           {t("settingsUi.guide.hide")}
         </Button>
       </div>
+      {children}
       <div
         role="progressbar"
         aria-label={t("settingsUi.guide.progressLabel", { done, total })}

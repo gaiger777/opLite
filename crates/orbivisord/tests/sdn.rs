@@ -15,7 +15,10 @@
 //! 스테이지 5: 노드 physnet·공급자 네트워크·라우터·유동 IP는 API와 orbivisorctl(`node sdn`·`network create --provider`·
 //! `router`·`fip`)로 만들고, IPv6 이름공간 "VM"은 API VM의 포트(EUI-64·DHCPv6 IPAM)이며, 클라우드 이미지가 있으면 게스트가
 //! cloud-init `ipv6_slaac`로 EUI-64 주소를 쓰는지 본다.
+//! 계획 92-5 자동 판(`cluster_init_sets_up_sdn_automatically`, 무시 — 깨끗한 호스트가 따로 필요): `cluster init`(기본 켬)의 자동
+//! `sdn-init`, 시험 전용 `ORBIVISOR_TEST_SDN_APT_PROXY`로 흉내 낸 꾸러미 실패·물러서기·경보, "지금 다시" 뒤 ready.
 //! `sudo -E env "PATH=$PATH" cargo test -p orbivisord --features sdn-it --test sdn -- --nocapture`
+//! (자동 판은 다른 깨끗한 호스트에서 같은 명령 끝에 `--ignored`)
 //! Linux(Ubuntu 24.04 = OVN 24.03)에서 root와 apt가 닿는 네트워크가 필요하다. OVN이 설치되지 않은 호스트여야 하고 시험은
 //! 호스트에 OVN 꾸러미와 데몬을 남긴다(CI 러너용).
 #![cfg(all(feature = "sdn-it", target_os = "linux"))]
@@ -930,6 +933,170 @@ async fn orbivisord_sets_up_ovn() {
     // 13. OVN 접근 잠금(계획 67 §10): 다시 켜고 SB RBAC(역할 포트에서 남의 행·다른 표 쓰기 거절, 자기 행은 됨, northd는
     // 6645로 일함)·허용 목록 밖 출발 주소의 시간 초과를 본 뒤 끄면 계획 66 글 그대로다.
     Box::pin(lockdown_section(&d, &tag, &node)).await;
+}
+
+/// `GET /sdn`의 자동 관리 기록 가운데 이 노드의 것(없으면 Null)
+fn auto_record(view: &Value, node: &str) -> Value {
+    view["auto"]["nodes"]
+        .as_array()
+        .and_then(|l| l.iter().find(|r| r["node"] == node))
+        .map_or(Value::Null, |r| r["state"].clone())
+}
+
+/// `GET /alerts`에 `sdn_auto_failed`가 `firing`인가
+async fn auto_failed_firing(d: &Daemon) -> bool {
+    let alerts = client(d).get("/alerts").await.unwrap();
+    alerts["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["condition"] == "sdn_auto_failed" && a["state"] == "firing")
+}
+
+/// 계획 92-5 자동 판: `cluster init`(CLI 기본 — SDN 켬)이 손 명령 없이 첫 `sdn-init`을 띄운다. 한 호스트라 첫 노드 실패 길을
+/// 본다 — 시험 전용 `ORBIVISOR_TEST_SDN_APT_PROXY`로 apt를 닿지 않는 프록시에 보내면 `package_install_failed`·`next_at`, 둘째
+/// 실패에 경보 `sdn_auto_failed`. 변수를 지우고 다시 띄워 `sdn init`(지금 다시) → ready·chassis·기록 지움·경보 풀림·SDN 경보 여덟.
+/// 깨끗한 호스트가 하나 더 필요해(위 시험과 같은 호스트에서는 못 돈다) 무시해 두고 CI `ovn` 작업의 `auto` 판이 `--ignored`로 돌린다.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs its own clean host: run alone with --ignored (CI ovn, case auto)"]
+async fn cluster_init_sets_up_sdn_automatically() {
+    assert!(
+        !std::path::Path::new("/etc/orbivisor/ovn").exists(),
+        "this host already has an Orbivisor OVN"
+    );
+    let ovn_installed = || {
+        try_run("dpkg-query", &["-W", "-f", "${Status}", "ovn-central"])
+            .1
+            .contains("install ok installed")
+    };
+    assert!(!ovn_installed(), "ovn-central is already installed");
+    let mut d = Daemon::new("node1", "[sdn]\nrefresh_secs = 5\n");
+    // 닿지 않는 프록시(discard 포트 — 연결 거절)
+    d.env.push((
+        "ORBIVISOR_TEST_SDN_APT_PROXY".into(),
+        "http://127.0.0.1:9".into(),
+    ));
+    d.start().await;
+    let out = d.init_sdn("auto").await;
+    eprintln!("cluster init:\n{out}");
+    assert!(
+        out.contains("SDN (OVN): setting up in the background on node1"),
+        "{out}"
+    );
+    d.login().await;
+    let _diag = Diagnostics {
+        opld_log: d.path("opld.log"),
+    };
+    let me = d.ctl_json(&["node", "get", "node1"]).await;
+    let node = me["id"].as_str().unwrap().to_string();
+    let view = sdn_view(&d).await;
+    assert_eq!(view["phase"], "bootstrapping", "{view}");
+    assert_eq!(view["auto"]["created_with_cluster"], true, "{view}");
+    assert_eq!(view["auto"]["spec"]["centrals"], 3, "{view}");
+
+    // 1. 첫 시도: 관리자가 만든 `sdn-init`이 apt에서 실패 → 물러서기(2분)
+    let started = Instant::now();
+    // 기록은 Task 끝이, 대기 글은 관리자의 다음 틱이 쓴다.
+    wait_for(
+        "the first automatic attempt to fail",
+        INSTALL_WAIT,
+        || async {
+            let view = sdn_view(&d).await;
+            auto_record(&view, &node)["attempts"] == 1
+                && view["auto"]["waiting"]
+                    .as_str()
+                    .is_some_and(|w| w.contains("failed (attempt 1)"))
+        },
+    )
+    .await;
+    eprintln!(
+        "PROBE sdn auto: first attempt failed after {:?}",
+        started.elapsed()
+    );
+    let view = sdn_view(&d).await;
+    eprintln!("sdn view after the first failure: {view}");
+    let r = auto_record(&view, &node);
+    assert_eq!(r["role"], "init", "{view}");
+    assert_eq!(r["last_code"], "package_install_failed", "{view}");
+    assert_eq!(r["blocked"], Value::Null, "{view}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let next_at = r["next_at"].as_u64().unwrap();
+    assert!(next_at > now && next_at <= now + 120, "{next_at} {now}");
+    assert_eq!(view["phase"], "bootstrapping", "{view}");
+    assert!(!ovn_installed());
+    // 경보는 둘째 실패부터
+    assert!(!auto_failed_firing(&d).await);
+
+    // 2. 둘째 시도(2분 뒤)도 실패 → 경보 `sdn_auto_failed`
+    wait_for(
+        "the second automatic attempt to fail",
+        Duration::from_secs(6 * 60),
+        || async { auto_record(&sdn_view(&d).await, &node)["attempts"] == 2 },
+    )
+    .await;
+    let r = auto_record(&sdn_view(&d).await, &node);
+    assert_eq!(r["last_code"], "package_install_failed", "{r}");
+    wait_for(
+        "the sdn_auto_failed alert",
+        Duration::from_secs(3 * 60),
+        || async { auto_failed_firing(&d).await },
+    )
+    .await;
+
+    // 3. 변수를 지우고 다시 띄운 뒤 "지금 다시"(`sdn init`) → ready
+    d.stop();
+    d.env.clear();
+    d.start().await;
+    let started = Instant::now();
+    d.ctl(&["sdn", "init", "node1"]).await.unwrap();
+    eprintln!(
+        "PROBE sdn auto: sdn init (retry now) {:?}",
+        started.elapsed()
+    );
+    let view = sdn_view(&d).await;
+    assert_eq!(view["phase"], "ready", "{view}");
+    assert_eq!(view["centrals"][0]["node"], node.as_str(), "{view}");
+    assert!(ovn_installed());
+    wait_for("node1 chassis ready", AGENT_WAIT, || async {
+        let me = d.ctl_json(&["node", "get", "node1"]).await;
+        me["status"]["sdn"]["chassis"] == "ready"
+    })
+    .await;
+    // 성공은 기록을 지우고, 기다릴 것이 없다(노드 하나 — 중앙 하나 그대로).
+    wait_for("the automatic record to clear", AGENT_WAIT, || async {
+        auto_record(&sdn_view(&d).await, &node).is_null()
+    })
+    .await;
+    let view = sdn_view(&d).await;
+    eprintln!("sdn view when ready: {view}");
+    assert_eq!(view["centrals"].as_array().unwrap().len(), 1, "{view}");
+    assert!(
+        view["auto"]["waiting"]
+            .as_str()
+            .is_none_or(|w| !w.contains("failed")),
+        "{view}"
+    );
+    // 자동 관리로 준비된 SDN에는 SDN 경보 여덟이 한 번 깔린다.
+    wait_for("the SDN alert rules", AGENT_WAIT, || async {
+        sdn_view(&d).await["auto"]["sdn_rules_installed"] == true
+    })
+    .await;
+    let rules = client(&d).get("/alert-rules").await.unwrap().to_string();
+    for name in orbivisor_types::alert::sdn::default_rules(&[])
+        .iter()
+        .map(|(n, _)| *n)
+    {
+        assert!(rules.contains(&format!("\"{name}\"")), "{name}: {rules}");
+    }
+    wait_for(
+        "the sdn_auto_failed alert to clear",
+        Duration::from_secs(3 * 60),
+        || async { !auto_failed_firing(&d).await },
+    )
+    .await;
 }
 
 /// 잠금이 켜졌으면(`on`) SB 설정 파일(0600)·SB와 northd 단위가 잠근 모양이고 6645에 듣고 허용 목록 표가 있다. 꺼졌으면

@@ -477,6 +477,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "sdn_central_down":
     case "sdn_chassis_down":
     case "sdn_physnet_not_ready":
+    case "sdn_auto_failed":
     case "node_link_down":
     case "bond_degraded":
     case "node_joined":

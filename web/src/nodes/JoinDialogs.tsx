@@ -22,6 +22,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formatStamp } from "@/lib/format";
+import { useSdn } from "@/sdn/sdn";
 
 // 노드 추가(조인 토큰 → 새 노드에서 명령 → 합류 기다리기). 예전 클러스터 화면의 "조인 토큰 발급"이 노드 목록의 주 단추가
 // 되었다(계획 85-4).
@@ -153,6 +154,9 @@ function JoinTokenDialog({
   const { t } = useTranslation();
   const command = joinCommand(token.url);
   const nodes = useList("node");
+  // SDN 자동 관리면 새 노드에 chassis가 저절로 깔린다고 한 줄(계획 92-4)
+  const perms = usePermissions();
+  const sdn = useSdn(false, perms.reads("sdn"));
   // 열 때 이미 있던 노드. 목록을 아직 읽지 못했으면 읽은 때의 목록이다.
   const [known, setKnown] = useState<Set<string> | null>(null);
   const [copied, setCopied] = useState(false);
@@ -191,6 +195,9 @@ function JoinTokenDialog({
           <CopyButton text={command} label={t("cluster.copyCommand")} />
         </div>
         <p className="text-xs text-muted-foreground">{t("cluster.commandNote")}</p>
+        {sdn.data?.auto && (
+          <p className="text-xs text-muted-foreground">{t("cluster.joinSdnAuto")}</p>
+        )}
         {/* 합류를 화면 읽기 프로그램에 알린다(머리줄 LiveBadge의 status와 겹치지 않게 role 없이). */}
         <p aria-live="polite" className="text-sm">
           {joined.length > 0 ? (

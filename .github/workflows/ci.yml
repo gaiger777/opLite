@@ -672,9 +672,16 @@ jobs:
   # NIC QoS(OVN QoS 행의 iperf3 속도·DSCP, 단순 NIC tc police)를 실제로 잰다(값은 로그의 "PROBE" 줄). 계획 89: 관측 NIC의 허용·기본 막기·
   # 기록만 연결이 OVN ACL 기록(ovn-controller.log)으로 수집기에 들어와 /flows/live·hits에 보이고, 미터를 넘기면 sampled가 서는지 본다
   # (이 판의 acl_log 줄은 로그의 "PROBE flows: acl_log line" — 파서 고정물 감).
+  # 계획 92-5: 판 `auto`는 다른 깨끗한 러너에서 무시해 둔 자동 판(`--ignored`)만 — `cluster init`(기본 켬)의 자동 `sdn-init`,
+  # 시험 전용 `ORBIVISOR_TEST_SDN_APT_PROXY`로 흉내 낸 꾸러미 실패·물러서기(2분)·경보 `sdn_auto_failed`, "지금 다시" 뒤 ready.
+  # 한 호스트에 OVN 하나라 손 판과 같은 러너에서 돌 수 없다(자동 판은 꾸러미가 없는 호스트에서 실패부터 본다).
   ovn:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [manual, auto]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -688,6 +695,7 @@ jobs:
       # 포트 바인딩 시험(스테이지 5)의 게스트: SDN NIC의 VM이 OVN DHCP로 IPAM 주소를 받는지, SLAAC 서브넷에서 EUI-64를 쓰는지
       # (계획 66) 본다.
       - name: Cloud image
+        if: matrix.case == 'manual'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -O https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img
@@ -696,10 +704,16 @@ jobs:
           ls -l /dev/kvm || true
       # root로 빌드하므로 캐시하지 않고 임시 디렉터리에 빌드한다.
       - name: OVN setup E2E as root
+        if: matrix.case == 'manual'
         run: |
           sudo -E env "PATH=$PATH" CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
             ORBIVISOR_TEST_CLOUD_IMAGE="$RUNNER_TEMP/ubuntu-24.04-server-cloudimg-amd64.img" \
             cargo test --features orbivisord/sdn-it -p orbivisord --test sdn -- --nocapture
+      - name: Automatic SDN E2E as root (plan 92)
+        if: matrix.case == 'auto'
+        run: |
+          sudo -E env "PATH=$PATH" CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
+            cargo test --features orbivisord/sdn-it -p orbivisord --test sdn -- --nocapture --ignored
 
   # 여러 노드 SDN(계획 66 스테이지 6): 러너 하나에 privileged systemd 컨테이너 셋(ci/sdn-node/Dockerfile — OVN·OVS는 넣지 않음)을
   # Orbivisor 노드 셋으로 띄우고, 노드마다 orbivisord가 apt로 OVN을 깔아 실제 NB·SB Raft 셋과 chassis 셋이 된다(커널 모듈만
@@ -709,9 +723,16 @@ jobs:
   # QoS(iperf3), VXLAN 원본의 옮기기 다리(다리 노드 바꾸기), 잠금, 지운 노드 끊기, 호스트 webhook으로 받는 SDN 경보, 계획 89의
   # Geneve 너머 흐름 기록(보낸 chassis의 out·받는 chassis의 in, 수집기는 NFLOG가 있어야 떠서 nfnetlink_log를 올린다). 넘김 시간은
   # 로그의 "PROBE" 줄.
+  # 계획 92-5: 판 `auto`는 무시해 둔 자동 판(`--ignored`, 컨테이너 넷)만 — `cluster init c1`(기본 켬)과 c2·c3 합류만으로 chassis 셋·
+  # 중앙 셋(합류에서 준비까지 PROBE), 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`으로 `docker kill c3` → 후보 없음 대기 글 →
+  # c4 합류 → c4 chassis → 중앙 c4 더함 → c3 내쫓김. 같은 컨테이너·망 이름이라 손 판과 다른 러너에서 돈다.
   sdn-multinode:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [manual, auto]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -729,7 +750,8 @@ jobs:
       - name: Multinode SDN E2E as root
         run: |
           sudo -E env "PATH=$PATH" CARGO_TARGET_DIR="$RUNNER_TEMP/target" ORBIVISOR_MULTINODE_IMAGE=opl-sdn-node \
-            cargo test --features orbivisord/sdn-multinode-it -p orbivisord --test sdn_multinode -- --nocapture
+            cargo test --features orbivisord/sdn-multinode-it -p orbivisord --test sdn_multinode -- --nocapture \
+            ${{ matrix.case == 'auto' && '--ignored' || '' }}
 
   # 설치 매체와 cloud-init(계획 57)의 실제 게스트: 받아 둔 Alpine virt ISO로 BIOS·UEFI VM이 CD에서 부팅하는지, Ubuntu
   # 24.04 클라우드 이미지에 cloud-init이 호스트 이름·사용자·비밀번호 해시·키·고정 IP를 적용하는지 본다. 게스트 OS가 있어야

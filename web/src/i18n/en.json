@@ -204,7 +204,8 @@
     "overcommit_memory": "Not enough allocatable memory (overcommit limit). Pick another node, stop a VM, or raise the memory ratio in Settings.",
     "memory_risk_unacknowledged": "A memory ratio above ×1.0 needs the risk acknowledged (memory cannot be reclaimed, so VMs may be killed).",
     "invalid_overcommit": "The overcommit ratio is out of range (CPU ×1.0–×16.0, memory ×0.5–×1.5).",
-    "overcommit": "No node has room to start this VM within the overcommit limits right now. You can create it, but starting it is blocked."
+    "overcommit": "No node has room to start this VM within the overcommit limits right now. You can create it, but starting it is blocked.",
+    "invalid_sdn_auto": "The SDN automatic management settings are not valid."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -2396,7 +2397,8 @@
       "noAllocation": "No permission to see the allocation (cluster read is needed)."
     },
     "joining_one": "{{count}} member joining (not registered as a node yet): {{names}}",
-    "joining_other": "{{count}} members joining (not registered as nodes yet): {{names}}"
+    "joining_other": "{{count}} members joining (not registered as nodes yet): {{names}}",
+    "sdnHandoff": "Hand off the central role, then remove"
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -2564,7 +2566,8 @@
     },
     "caCheck": "How to check the fingerprint",
     "caCheckNote": "Browsers show the SHA-256 fingerprint in uppercase hex, in pairs separated by colons or spaces. Compare it with the hex after sha256: above (letter case does not matter).",
-    "caFingerprint": "CA fingerprint"
+    "caFingerprint": "CA fingerprint",
+    "joinSdnAuto": "SDN automatic management is on: the new node gets the SDN connector (chassis) by itself."
   },
   "remotes": {
     "needsRead": "{{label}}: choosing a remote cluster needs permission to read the cluster (cluster.read on the root).",
@@ -4774,6 +4777,11 @@
       "create_other": "Create {{count}} rules",
       "created_one": "Created {{count}} SDN alert rule; {{existing}} already existed.",
       "created_other": "Created {{count}} SDN alert rules; {{existing}} already existed."
+    },
+    "autoChip": {
+      "running": "Installing automatically",
+      "failed": "Automatic install failed (attempt {{count}})",
+      "stopped": "Automatic install stopped"
     }
   },
   "router": {
