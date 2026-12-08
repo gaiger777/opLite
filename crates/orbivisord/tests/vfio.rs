@@ -298,14 +298,16 @@ fn build_l1_initramfs() -> L1Image {
         let rel = module.display().to_string();
         libs.extend(l1.binary(&module, rel.trim_start_matches('/')));
     }
-    let data = qemu_data_dir(&qemu);
+    // 우분투는 SeaBIOS(`/usr/share/seabios`)와 `-kernel` 옵션 ROM(`/usr/share/qemu`)을 다른 곳에 둔다 — 파일마다 찾는다.
+    let data = qemu_data_dirs(&qemu);
     for f in FIRMWARE {
-        if let Ok(bytes) = std::fs::read(data.join(f)) {
-            l1.file(
+        match data.iter().find_map(|d| std::fs::read(d.join(f)).ok()) {
+            Some(bytes) => l1.file(
                 &format!("{}/{f}", L1_QEMU_DATA.trim_start_matches('/')),
                 bytes,
                 0o644,
-            );
+            ),
+            None => eprintln!("firmware {f} not found in {data:?}"),
         }
     }
     l1.file(L2_KERNEL.trim_start_matches('/'), kernel_bytes, 0o644);
@@ -430,13 +432,25 @@ fn decompress(ko: &Path) -> Vec<u8> {
     out.stdout
 }
 
-/// QEMU 데이터 디렉터리(`-L help`가 알리는 것 중 SeaBIOS가 있는 첫 곳)
-fn qemu_data_dir(qemu: &Path) -> PathBuf {
-    run(Command::new(qemu).args(["-L", "help"]))
+/// QEMU 데이터 디렉터리(`-L help`가 알리는 곳 모두와 흔한 곳)
+fn qemu_data_dirs(qemu: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = run(Command::new(qemu).args(["-L", "help"]))
         .lines()
         .map(|l| PathBuf::from(l.trim()))
-        .find(|d| d.join("bios-256k.bin").exists())
-        .expect("no QEMU data dir with bios-256k.bin")
+        .collect();
+    for d in [
+        "/usr/share/qemu",
+        "/usr/share/seabios",
+        "/usr/lib/ipxe/qemu",
+    ] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs.retain(|d| d.is_dir());
+    assert!(
+        dirs.iter().any(|d| d.join("bios-256k.bin").exists()),
+        "no QEMU data dir with bios-256k.bin in {dirs:?}"
+    );
+    dirs
 }
 
 /// 모듈로 나뉜 QEMU(데비안·우분투)의 accel 모듈(TCG가 모듈일 수 있다)
