@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { type Choice, ChoiceList } from "@/composer/Choices";
 import { useBuilder } from "@/vmBuilder/context";
+import { CreateHereButton } from "@/vmBuilder/CreateHere";
 import { Settings } from "@/vmBuilder/Inspector";
 import { type T, partInfo, partLabel } from "@/vmBuilder/labels";
 import { accepts } from "@/vmBuilder/model/accepts";
@@ -89,16 +90,19 @@ export function DisksPicker() {
   const b = useBuilder();
   const all = useParts().filter((p) => p.kind === "pool" || p.kind === "volume");
   return (
-    <ChoiceList
-      label={t("vmBuilder.pick.disks")}
-      empty={t("vmBuilder.pick.noDisks")}
-      choices={all.map((p) =>
-        partChoice(t, p, "disks", b.s, b.ctx, {
-          group: t(p.kind === "pool" ? "vmBuilder.pick.newDisk" : "vmBuilder.pick.volumes"),
-          onChoose: () => b.choose(p, "disks"),
-        }),
-      )}
-    />
+    <>
+      <ChoiceList
+        label={t("vmBuilder.pick.disks")}
+        empty={t("vmBuilder.pick.noDisks")}
+        choices={all.map((p) =>
+          partChoice(t, p, "disks", b.s, b.ctx, {
+            group: t(p.kind === "pool" ? "vmBuilder.pick.newDisk" : "vmBuilder.pick.volumes"),
+            onChoose: () => b.choose(p, "disks"),
+          }),
+        )}
+      />
+      {b.s.base.kind !== "template" && <CreateHereButton kind="pool" slot="disks" />}
+    </>
   );
 }
 
@@ -122,6 +126,9 @@ export function DiskPicker({ index }: { index: number }) {
             }),
           )}
         />
+      )}
+      {d?.kind === "new" && b.s.base.kind !== "template" && (
+        <CreateHereButton kind="pool" slot={slot} />
       )}
       <Settings id={slot} />
     </>
@@ -157,6 +164,7 @@ export function CdromPicker({ index }: { index?: number }) {
   return (
     <>
       <ChoiceList label={t("vmBuilder.pick.isos")} choices={choices} />
+      <CreateHereButton kind="iso" slot={slot} />
       {index !== undefined && <Settings id={slot} />}
     </>
   );
@@ -168,12 +176,15 @@ export function NicsPicker() {
   const b = useBuilder();
   const nets = useParts().filter((p) => p.kind === "network");
   return (
-    <ChoiceList
-      label={t("vmBuilder.pick.networks")}
-      choices={nets.map((p) =>
-        partChoice(t, p, "nics", b.s, b.ctx, { onChoose: () => b.choose(p, "nics") }),
-      )}
-    />
+    <>
+      <ChoiceList
+        label={t("vmBuilder.pick.networks")}
+        choices={nets.map((p) =>
+          partChoice(t, p, "nics", b.s, b.ctx, { onChoose: () => b.choose(p, "nics") }),
+        )}
+      />
+      <CreateHereButton kind="network" slot="nics" />
+    </>
   );
 }
 
@@ -243,6 +254,10 @@ export function NicPicker({ index }: { index: number }) {
   return (
     <>
       <ChoiceList label={t("vmBuilder.pick.nicChoices")} choices={choices} />
+      <div className="flex flex-wrap gap-1">
+        <CreateHereButton kind="network" slot={slot} />
+        <CreateHereButton kind="security-group" slot={slot} />
+      </div>
       <Settings id={slot} />
     </>
   );

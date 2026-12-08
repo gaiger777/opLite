@@ -55,6 +55,31 @@ const OBJECT = ["을", "를"];
 const TOWARD = ["으로", "로", "에"];
 const TO = new Set(["to", "->", "→", "onto"]);
 
+/**
+ * 동사 하나만 쳤다(`스냅샷`, `start`, `옮기`): 그 동사(빠른 명령 찾기 — 2차 고도화 2일차, 대상 VM을 고르는 줄을 보인다).
+ * 별칭과 같거나, 두 글자 이상이고 앞부분이 맞는 동사가 하나뿐이면 그것. 아니면 null.
+ */
+export function verbOnly(input: string): Verb | null {
+  let text = input.trim().toLowerCase();
+  for (const [pattern, word] of PHRASES) {
+    text = text.replace(pattern, word);
+  }
+  if (!text || /\s/.test(text)) {
+    return null;
+  }
+  const exact = verbOf(text);
+  if (exact) {
+    return exact;
+  }
+  if (text.length < 2) {
+    return null;
+  }
+  const hits = (Object.entries(VERB_ALIASES) as [Verb, readonly string[]][])
+    .filter(([, aliases]) => aliases.some((a) => a.startsWith(text)))
+    .map(([verb]) => verb);
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /** 동작 명령이면 풀고, 아니면(동사가 앞이나 끝에 없거나 대상이 없으면) null */
 export function parseCommand(input: string): Command | null {
   let text = input.trim().toLowerCase();

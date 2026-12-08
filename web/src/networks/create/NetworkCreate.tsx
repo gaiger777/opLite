@@ -505,7 +505,16 @@ function SubnetsForm(p: PickerProps<NetworkForm, NetworkWorld>) {
  * 네트워크 만들기 서랍(목록 화면이 늦게 받는다). 목록을 다 읽은 뒤 그린다(기본값을 셈하려고). `start`는 무엇에서 시작하나:
  * 프리셋·비슷하게(원본 키 — id나 이름)·넘겨받은 초안.
  */
-export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; onClose(): void }) {
+export function NetworkCreate({
+  start = {},
+  onClose,
+  onCreated,
+}: {
+  start?: CreateParams;
+  onClose(): void;
+  /** 다른 화면 위에서 연 것(VM 만들기): 만든 네트워크 이름을 받고 닫는다 */
+  onCreated?(name: string): void;
+}) {
   const queryClient = useQueryClient();
   const api = useApi();
   const { t, i18n } = useTranslation();
@@ -567,5 +576,14 @@ export function NetworkCreate({ start = {}, onClose }: { start?: CreateParams; o
   if (!ready) {
     return null;
   }
-  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} draft={draft} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      onClose={onClose}
+      draft={draft}
+      onCreated={onCreated && ((made) => onCreated(made.name))}
+    />
+  );
 }

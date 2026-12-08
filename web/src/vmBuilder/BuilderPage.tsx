@@ -28,6 +28,7 @@ import { useNarrow } from "@/composer/useNarrow";
 import { trackTask } from "@/tasks/tasks";
 import { Chassis } from "@/vmBuilder/Chassis";
 import { BuilderContext, type BuilderApi } from "@/vmBuilder/context";
+import { type Creating, CreateHereHost, partIdOf, useCanCreate } from "@/vmBuilder/CreateHere";
 import { Advanced } from "@/vmBuilder/Advanced";
 import { defaultFolder } from "@/vmBuilder/draft";
 import { partLabel, slotLabel } from "@/vmBuilder/labels";
@@ -41,8 +42,10 @@ import {
   type Purpose,
   purposeBlocked,
   PURPOSES,
+  quickState,
   withImage,
 } from "@/vmBuilder/model/purposes";
+import { parts } from "@/vmBuilder/model/parts";
 import { listOf, slotOf } from "@/vmBuilder/model/slots";
 import {
   type BuilderCtx,
@@ -450,6 +453,11 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     }
   }, [wantKey, made, busy, dropRule, leftAlert]);
 
+  // 여기서 만들기(고르기 창의 "+ 새 … 만들기"): 여는 중인 만들기, 만든 뒤 목록에 나타나면 놓을 것
+  const canCreate = useCanCreate();
+  const [creating, setCreating] = useState<Creating | null>(null);
+  const [pending, setPending] = useState<{ id: string; slot: string; name: string } | null>(null);
+
   const builder: BuilderApi = {
     s,
     ctx,
@@ -509,6 +517,11 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       return true;
     },
     flash: setFlashing,
+    canCreate,
+    createHere(c) {
+      select(null);
+      setCreating(c);
+    },
     flashing,
     announce: setSaid,
     edit: (patch) =>
@@ -523,6 +536,13 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       apply(before ?? fresh());
     },
   };
+
+  // 여기서 만든 것이 목록에 나타났으면 그 칸에 놓는다(그리는 중에 — 주소의 용도를 얹는 것과 같은 꼴).
+  const arrived = pending && parts(s, ctx).find((p) => p.id === pending.id);
+  if (pending && arrived) {
+    setPending(null);
+    builder.choose(arrived, pending.slot);
+  }
 
   function back() {
     // 만드는 중에는 되돌리지 않는다(보내는 값이 바뀜).
@@ -545,7 +565,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     void create();
   }
 
-  async function create() {
+  /** 만든다 — `state`는 보낼 틀(바로 만들기는 화면에 얹기 전의 틀을 넘긴다). */
+  async function create(state: BuilderState = s) {
     setBusy(true);
     setFailure(null);
     const controller = new AbortController();
@@ -566,7 +587,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
         }
       }
       // 폼과 같은 차례: 새 볼륨(Task 기다림) → 영역 규칙 → VM(또는 템플릿 배포 Task)
-      for (const r of requests(s, ctx)) {
+      for (const r of requests(state, ctx)) {
         if (signal.aborted) {
           return;
         }
@@ -591,7 +612,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
             // 지난 것과 다르면(지우기가 실패했었음) 먼저 지운다.
             await dropRule(r.body.name);
             const rule = await call(api.POST("/placement-rules", { body: r.body }));
-            madeRules.current.set(r.body.name, { id: rule.id, key, vm: s.values.name });
+            madeRules.current.set(r.body.name, { id: rule.id, key, vm: state.values.name });
             syncMade();
           }
         } else if (r.path === "/vms") {
@@ -621,6 +642,47 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       }
     }
   }
+
+  /**
+   * 바로 만들기(2차 고도화 1일차): 카드의 틀에 OS 템플릿·이름까지 정해(`quickState`) 그림에 얹고 곧장 만든다. 브라우저 검사에
+   * 막는 문제가 있으면 만들지 않고 그림에 문제를 보인다(세부는 거기서 고침). 바로 만들 수 없는 카드면 보통 고르기와 같다.
+   */
+  const quick = (p: Purpose, template?: string) => {
+    const base = fresh();
+    const next = quickState(
+      { ...base, values: { ...base.values, folder: s.values.folder } },
+      p,
+      ctx,
+      template,
+    );
+    if (!next) {
+      choose(p, template);
+      return;
+    }
+    setRefused(null);
+    setApplied(p);
+    setAutoModel(base.values.model);
+    setHist({ past: [], present: next });
+    select(null);
+    const params2 = new URLSearchParams(params);
+    params2.set("purpose", p);
+    params2.delete("disk");
+    params2.delete("iso");
+    if (template) {
+      params2.set("template", template);
+    } else {
+      params2.delete("template");
+    }
+    setParams(params2);
+    setAttempted(true);
+    const first = blocking(browserProblems(next, ctx));
+    if (first) {
+      setSaid(t("vmBuilder.purpose.quickBlocked", { name: next.values.name }));
+      return;
+    }
+    setSaid(t("vmBuilder.purpose.quickStarted", { name: next.values.name }));
+    void create(next);
+  };
 
   // 자동으로 지운 규칙은 "이미 만든 것"에서 빠진다.
   const createdNames = failure?.volumes && [...failure.volumes, ...made.keys()];
@@ -673,7 +735,13 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
                 {refused.why}
               </p>
             )}
-            <Purposes state={fresh()} loading={!loaded} last={applied} onChoose={choose} />
+            <Purposes
+              state={fresh()}
+              loading={!loaded || busy}
+              last={applied}
+              onChoose={choose}
+              onQuick={quick}
+            />
           </>
         ) : (
           <>
@@ -703,6 +771,16 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
           </>
         )}
         {code && <CodeSheet onClose={() => setCode(false)} />}
+        {creating && (
+          <CreateHereHost
+            creating={creating}
+            onClose={() => setCreating(null)}
+            onCreated={(name) => {
+              setPending({ id: partIdOf(creating.kind, name), slot: creating.slot, name });
+              setSaid(t("vmBuilder.here.waiting", { name }));
+            }}
+          />
+        )}
         {advanced && (
           <Advanced
             onClose={() => setAdvanced(false)}

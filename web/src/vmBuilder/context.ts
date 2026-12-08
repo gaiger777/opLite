@@ -1,6 +1,7 @@
 // 만들기 화면 조각들이 함께 보는 것(계획 71 설계 §8, 계획 77-5): 지금 상태·세상·문제, 상태 바꾸기, 열린 고르기 창과 고른 효과.
 import { createContext, useContext } from "react";
 
+import type { Creating, HereKind } from "@/vmBuilder/CreateHere";
 import type { Thing } from "@/vmBuilder/labels";
 import type { Part } from "@/vmBuilder/model/parts";
 import type { Problem } from "@/vmBuilder/model/problems";
@@ -36,6 +37,10 @@ export interface BuilderApi {
   select(id: string | null): void;
   /** 고르기 창에서 부품을 골랐다: 놓고(되돌리기에 쌓음) 창을 닫고 바뀐 칸을 반짝이고 알린다. 놓지 못하면 false */
   choose(part: Part, slot: string, keepOpen?: boolean): boolean;
+  /** 이 자원을 여기서 만들 수 있는지(권한) */
+  canCreate(kind: HereKind): boolean;
+  /** 여기서 만들기를 연다: 고르기 창을 닫고 만들기 서랍을 연다 — 만든 것은 나타나면 `slot`에 놓는다. */
+  createHere(c: Creating): void;
   /** 바뀐 칸을 잠깐 밝힌다(고른 효과). */
   flash(id: string): void;
   /** 지금 밝힌 칸 */

@@ -25,6 +25,8 @@ import {
   PURPOSE_SIZE,
   PURPOSES,
   purposeBlocked,
+  quickOs,
+  quickState,
   templates,
   windowsOnArm,
 } from "@/vmBuilder/model/purposes";
@@ -46,6 +48,7 @@ export function Purposes({
   loading,
   last,
   onChoose,
+  onQuick,
 }: {
   /** 처음 틀(막힌 카드를 셈) */
   state: BuilderState;
@@ -54,6 +57,8 @@ export function Purposes({
   /** 지난번에 고른 카드("바꾸기"로 돌아오면 그 카드에 초점) */
   last: Purpose | null;
   onChoose(p: Purpose, template?: string): void;
+  /** 바로 만들기(그림을 거치지 않고 OS 템플릿·이름까지 정해 만듦) */
+  onQuick(p: Purpose, template?: string): void;
 }) {
   const { t } = useTranslation();
   const b = useBuilder();
@@ -75,6 +80,10 @@ export function Purposes({
   const noDisk = loading ? undefined : noDiskReason(state, b.ctx);
   // Windows 카드는 Arm(virt)이면 Windows 11 ARM64 장치를 알린다.
   const arm = windowsOnArm(state, b.ctx);
+  // 바로 만들기: 카드(리눅스·웹·DB)와 템플릿마다 만들 이름·OS 템플릿(만들 수 없으면 단추 없음)
+  const quickOf = (id: Purpose, template?: string) =>
+    loading || cannot ? undefined : quickState(state, id, b.ctx, template);
+  const quickTemplate = loading ? undefined : quickOs(state, b.ctx);
   return (
     <section
       aria-labelledby="vb-purpose"
@@ -132,8 +141,9 @@ export function Purposes({
           );
           const card =
             "flex h-full w-full items-start gap-3 rounded-xl border bg-card p-3 text-left text-sm hover:border-brand disabled:opacity-60 disabled:hover:border-border";
+          const q = id === "template" ? undefined : quickOf(id);
           return (
-            <li key={id}>
+            <li key={id} className="flex flex-col gap-1">
               {id === "image" ? (
                 <Link to="/images" className={card} data-purpose={id}>
                   {body}
@@ -150,6 +160,12 @@ export function Purposes({
                   {body}
                 </button>
               )}
+              {q && (
+                <QuickButton
+                  label={p("quick", { name: q.values.name, os: quickTemplate?.name ?? "" })}
+                  onClick={() => onQuick(id)}
+                />
+              )}
             </li>
           );
         })}
@@ -160,27 +176,49 @@ export function Purposes({
             {p("pickTemplate")}
           </h3>
           <ul className="flex flex-wrap gap-2">
-            {templates(b.ctx).map((vm) => (
-              <li key={vm.id}>
-                <button
-                  type="button"
-                  className="flex flex-col rounded-lg border bg-card px-3 py-2 text-left text-sm hover:border-brand"
-                  onClick={() => onChoose("template", vm.id)}
-                >
-                  <span className="font-medium">{vm.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {t("vmBuilder.info.template", {
-                      vcpus: (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores,
-                      memory: formatMib(vm.spec.memory_mib),
-                      count: (vm.spec.disks ?? []).length,
-                    })}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {templates(b.ctx).map((vm) => {
+              const q = quickOf("template", vm.id);
+              return (
+                <li key={vm.id} className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    className="flex flex-col rounded-lg border bg-card px-3 py-2 text-left text-sm hover:border-brand"
+                    onClick={() => onChoose("template", vm.id)}
+                  >
+                    <span className="font-medium">{vm.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {t("vmBuilder.info.template", {
+                        vcpus: (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores,
+                        memory: formatMib(vm.spec.memory_mib),
+                        count: (vm.spec.disks ?? []).length,
+                      })}
+                    </span>
+                  </button>
+                  {q && (
+                    <QuickButton
+                      label={p("quickTemplate", { name: q.values.name })}
+                      onClick={() => onQuick("template", vm.id)}
+                    />
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
     </section>
+  );
+}
+
+/** 카드 밑 "바로 만들기" 단추: 고른 값 그대로 만든다(세부는 만든 뒤나 카드를 눌러 그림에서). */
+function QuickButton({ label, onClick }: { label: string; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      className="self-start rounded-md px-2 py-1 text-left text-xs font-medium text-brand hover:bg-brand/10"
+      onClick={onClick}
+    >
+      {label}
+    </button>
   );
 }

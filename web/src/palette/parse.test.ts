@@ -1,4 +1,4 @@
-import { parseCommand } from "@/palette/parse";
+import { parseCommand, verbOnly } from "@/palette/parse";
 
 it.each([
   ["start web", { verb: "start", target: "web" }],
@@ -33,4 +33,22 @@ it.each([
 
 it.each(["", "web", "start", "web server", "10.0.0.1"])("is not a command: %j", (input) => {
   expect(parseCommand(input)).toBeNull();
+});
+
+describe("verbOnly (빠른 명령 찾기)", () => {
+  it("takes one verb in either language, or a unique beginning of one", () => {
+    expect(verbOnly("스냅샷")).toBe("snapshot");
+    expect(verbOnly(" Migrate ")).toBe("migrate");
+    expect(verbOnly("옮기")).toBe("migrate");
+    expect(verbOnly("snap")).toBe("snapshot");
+    expect(verbOnly("force stop")).toBe("force-stop");
+  });
+
+  it("is null for a name, a full command, an unclear beginning or one letter", () => {
+    expect(verbOnly("web")).toBeNull();
+    expect(verbOnly("start web")).toBeNull();
+    expect(verbOnly("st")).toBeNull();
+    expect(verbOnly("s")).toBeNull();
+    expect(verbOnly("")).toBeNull();
+  });
 });

@@ -261,6 +261,26 @@ it("lists the actions of a VM typed by name and shows them after Tab", async () 
   ]);
 });
 
+it("lists the VMs a verb alone can act on (quick command search)", async () => {
+  shell();
+  const { user, box } = await search("스냅샷", /^Take a snapshot of/);
+  const group = screen.getByRole("group", { name: "Actions" });
+  expect(
+    within(group)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Take a snapshot of app…", "Take a snapshot of web…", "Take a snapshot of web-db…"]);
+  // 앞부분만 쳐도(하나로 정해지면)
+  await user.clear(box);
+  await user.type(box, "migr");
+  expect(await screen.findAllByRole("option", { name: /^Migrate / })).toHaveLength(3);
+  // 켜기는 이름이 정확하지 않으므로 바로 켜지 않고 묻는다
+  await user.clear(box);
+  await user.type(box, "start");
+  await user.click(await screen.findByRole("option", { name: /^Start app/ }));
+  expect(actions).toEqual([]);
+});
+
 it("gives viewers no actions", async () => {
   shell("/", VIEWER);
   const { user, box } = await search("web", /^web-db/);
@@ -454,9 +474,9 @@ it.each([
   ["토폴로지 그림", "인프라 › 네트워크 › 네트워크 구성도"],
   ["지도", "개요 › 대시보드"],
   ["지도", "인프라 맵 크게 보기"],
-  ["VMware 이전", "이전 › 이전·가져오기"],
-  ["가져오기(OVA·ESXi)", "이전 › 이전·가져오기"],
-  ["VMware 원본", "이전 › 이전·가져오기 › 원본 연결"],
+  ["VMware 이전", "가상 머신 › 이전·가져오기"],
+  ["가져오기(OVA·ESXi)", "가상 머신 › 이전·가져오기"],
+  ["VMware 원본", "가상 머신 › 이전·가져오기 › 원본 연결"],
   ["작업 기록", "개요 › 작업"],
 ])("finds the new page by the old Korean word %s", async (query, option) => {
   setLanguage("ko");

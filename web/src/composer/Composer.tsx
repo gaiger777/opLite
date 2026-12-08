@@ -59,6 +59,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   onChange,
   action,
   draft,
+  onCreated,
 }: {
   spec: ComposerSpec<V, Req, W, B, R>;
   ctx: CreateCtx<W>;
@@ -79,6 +80,11 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   action?: string;
   /** 넘겨받은 초안 id(`?create=1&draft=`) — 도우미 초안이면(`spec.fromRequest`가 있는 흐름) 작성기가 받아 채운다 */
   draft?: string;
+  /**
+   * 다른 화면 위에서 연 만들기(VM 만들기의 "여기서 만들기"): 만들면 이것을 부르고 닫는다 — "만든 뒤" 고르기가 없고 화면을
+   * 옮기지 않는다.
+   */
+  onCreated?(made: Created): void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -228,7 +234,10 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           pushCreated(me.user, { kind: spec.id, key: made.name, name: made.name });
         }
       }
-      if (edit) {
+      if (!edit && onCreated) {
+        onCreated(made);
+        onClose?.();
+      } else if (edit) {
         onClose?.();
         if (!onClose && listHref) {
           void navigate(listHref);
@@ -408,7 +417,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       label={edit ? t("common.save") : action}
       extra={
         !edit &&
-        !action && (
+        !action &&
+        !onCreated && (
           <label className="flex items-center gap-2 text-sm">
             {t("composer.create.after")}
             <NativeSelect

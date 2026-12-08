@@ -93,11 +93,14 @@ export function PoolCreate({
   from,
   preset,
   onClose,
+  onCreated,
 }: {
   /** 비슷하게 만들기의 원본 */
   from?: StoragePool;
   preset?: string;
   onClose(): void;
+  /** 다른 화면 위에서 연 것(VM 만들기): 만든 풀 이름을 받고 닫는다 */
+  onCreated?(name: string): void;
 }) {
   const api = useApi();
   const { t } = useTranslation();
@@ -114,7 +117,15 @@ export function PoolCreate({
   };
   const ctx: CreateCtx<World> = { world, perms, folder: folder.value, ready: !pools.isPending };
   const spec = useMemo(() => poolSpec(api, t, from, preset), [api, t, from, preset]);
-  return <Composer spec={spec} ctx={ctx} as="sheet" onClose={onClose} />;
+  return (
+    <Composer
+      spec={spec}
+      ctx={ctx}
+      as="sheet"
+      onClose={onClose}
+      onCreated={onCreated && ((made) => onCreated(made.name))}
+    />
+  );
 }
 
 type T = ReturnType<typeof useTranslation>["t"];

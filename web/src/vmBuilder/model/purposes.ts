@@ -2,8 +2,15 @@
 // CD. 카드는 디스크에 OS를 넣지 않는다 — 리눅스·Windows 카드는 고른 직후 "OS 고르기"(템플릿·ISO)를 연다. 값은 빌더의 놓기(`drop`)를 차례로 얹어 만들므로 놓기 규칙·이름 짓기·Windows 장치가 같다. 화면 없이 시험한다.
 import { accepts } from "@/vmBuilder/model/accepts";
 import { drop } from "@/vmBuilder/model/drop";
-import { type Part, parts, USER_NETWORK } from "@/vmBuilder/model/parts";
-import type { BuilderCtx, BuilderState, Missed, Reason } from "@/vmBuilder/model/state";
+import { type Part, type PartOf, parts, USER_NETWORK } from "@/vmBuilder/model/parts";
+import {
+  type BuilderCtx,
+  type BuilderState,
+  type Missed,
+  type Reason,
+  setName,
+} from "@/vmBuilder/model/state";
+import { uniqueName } from "@/composer/suggest";
 import { isTemplate } from "@/templates/templates";
 import { windowsMachine } from "@/vms/form";
 
@@ -266,4 +273,61 @@ export function insertIso(
 /** 템플릿 카드 안의 고를 템플릿(이름순) */
 export function templates(ctx: BuilderCtx) {
   return ctx.vms.filter(isTemplate).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 바로 만들기의 이름 바탕(겹치면 `-2`, `-3`…) */
+const QUICK_NAME: Partial<Record<Purpose, string>> = { linux: "linux", web: "web", database: "db" };
+
+/**
+ * 리눅스·웹·DB 카드를 바로 만들 때 디스크 바탕으로 쓸 템플릿: OS 고르기에 나오는 템플릿 가운데 놓을 수 있고 Windows가 아닌
+ * 가장 새 것(id는 UUIDv7이라 큰 것이 나중). Windows는 `guest_os`나 이름(`win`)으로 가린다. 없으면 undefined(그림에서 고름).
+ */
+export function quickOs(s: BuilderState, ctx: BuilderCtx): PartOf<"template"> | undefined {
+  const windows = new Set(
+    ctx.vms
+      .filter((vm) => vm.spec.guest_os === "windows" || /win/i.test(vm.name))
+      .map((vm) => vm.id),
+  );
+  return parts(s, ctx)
+    .filter((p): p is PartOf<"template"> => p.kind === "template")
+    .filter((p) => !p.blocked && !windows.has(p.vm))
+    .sort((a, b) => b.vm.localeCompare(a.vm))[0];
+}
+
+/**
+ * "바로 만들기"(2차 고도화 1일차): 카드 하나로 그림을 거치지 않고 만들 틀 — 카드를 얹고(`applyPurpose`), 리눅스·웹·DB는
+ * `quickOs` 템플릿을 디스크 바탕으로 놓고(OS 고르기의 템플릿 고르기와 같다 — 카드의 vCPU·메모리는 지킨다), 겹치지 않는
+ * 이름을 짓는다. 템플릿 카드는 고른 템플릿 그대로, 이름은 템플릿 이름에서. 설치가 필요한 카드(Windows·ISO·빈 VM·이미지)나
+ * 쓸 템플릿이 없으면 undefined다.
+ */
+export function quickState(
+  start: BuilderState,
+  p: Purpose,
+  ctx: BuilderCtx,
+  template?: string,
+): BuilderState | undefined {
+  const taken = ctx.vms.map((vm) => vm.name);
+  if (p === "template") {
+    const t = template ? ctx.vms.find((vm) => vm.id === template && isTemplate(vm)) : undefined;
+    const s = t && applyPurpose(start, p, ctx, template);
+    return s && s !== start ? setName(s, uniqueName(t.name, taken)) : undefined;
+  }
+  const base = QUICK_NAME[p];
+  if (!base || purposeBlocked(p, start, ctx)) {
+    return undefined;
+  }
+  const s = applyPurpose(start, p, ctx);
+  const os = s.missed?.includes("os") ? undefined : quickOs(s, ctx);
+  if (!os) {
+    return undefined;
+  }
+  const v = s.values;
+  const next = put(s, ctx, os, "vm");
+  if (next === s) {
+    return undefined;
+  }
+  return setName(
+    { ...next, values: { ...next.values, sockets: v.sockets, cores: v.cores, memory: v.memory } },
+    uniqueName(base, taken),
+  );
 }

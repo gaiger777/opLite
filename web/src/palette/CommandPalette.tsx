@@ -23,7 +23,7 @@ import { useDensity } from "@/lib/density";
 import { alive, type ResourceRef, useRefs } from "@/lib/recent";
 import { keyLabel } from "@/lib/shortcuts";
 import { useTheme } from "@/lib/theme";
-import { parseCommand, type Verb } from "@/palette/parse";
+import { parseCommand, type Verb, verbOnly } from "@/palette/parse";
 import { type Candidate, matchScore, PREFIX, rank } from "@/palette/rank";
 import { availability, isBusy, useVmActions } from "@/vms/actions";
 import { type GuestInfoResponse, guestAddresses } from "@/vms/guest";
@@ -582,9 +582,22 @@ function usePaletteItems(
         .map((vm) => actionItem(vm, command.verb, vm.name.toLowerCase() === target, command.node));
     }
     const exact = all.find((vm) => vm.name.toLowerCase() === text.toLowerCase());
-    return exact
-      ? VM_VERBS.filter((verb) => allowed(exact, verb)).map((verb) => actionItem(exact, verb, true))
-      : [];
+    if (exact) {
+      return VM_VERBS.filter((verb) => allowed(exact, verb)).map((verb) =>
+        actionItem(exact, verb, true),
+      );
+    }
+    // 동사만 쳤으면(`스냅샷`·`옮기`) 그 동작을 할 수 있는 VM들 — 최근에 본 것 먼저, 그다음 이름순
+    const verb = verbOnly(text);
+    if (!verb) {
+      return [];
+    }
+    const order = (vm: Vm) => recentAt.get(`vm:${vm.id}`) ?? Number.MAX_SAFE_INTEGER;
+    return all
+      .filter((vm) => allowed(vm, verb))
+      .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
+      .slice(0, 8)
+      .map((vm) => actionItem(vm, verb, false));
   }
 
   /** 이 VM에 이 동작의 권한이 있다(없는 동작은 항목을 보이지 않는다). 옮기기는 대상 노드를 알아야 한다. */

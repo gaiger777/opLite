@@ -967,6 +967,58 @@ async function user_type_name() {
   await userEvent.setup().type(await screen.findByLabelText("Name"), "web");
 }
 
+describe("create here", () => {
+  it("makes a security group from the NIC picker without leaving and puts it on the NIC", async () => {
+    world();
+    const sent: unknown[] = [];
+    server.use(
+      http.post(apiUrl("/security-groups"), async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    const { queryClient, router } = open();
+    const user = userEvent.setup();
+    await choose(
+      user,
+      await screen.findByRole("button", { name: "Add a NIC" }),
+      "Add a NIC",
+      "lan",
+    );
+    await openPicker(user, block("NIC 1 (lan)"), "NIC 1 (lan)");
+    await user.click(screen.getByRole("button", { name: "New security group" }));
+    const sheet = await screen.findByRole("dialog", { name: "New security group" });
+    await user.click(within(sheet).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(sent).toEqual([expect.objectContaining({ name: "ssh-2" })]));
+    expect(screen.queryByRole("dialog", { name: "New security group" })).toBeNull();
+    expect(router.state.location.pathname).toBe("/vms/-new");
+    // 목록에 나타나면 그 NIC에 걸린다
+    mockLists({
+      node: [NODE_A, NODE_B],
+      "storage-pool": [CEPH, LOCAL],
+      volume: [volume("spare", "ceph"), volume("tmpl-disk0", "ceph", { attached_to: TEMPLATE.id })],
+      network: [network("lan"), network("tenant", true)],
+      "security-group": [securityGroup("web"), securityGroup("ssh"), securityGroup("ssh-2")],
+      "ha-group": [haGroup("pair", 1)],
+      vm: [TEMPLATE],
+    });
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(within(slot("NICs")).getByText("ssh-2")).toBeInTheDocument());
+  });
+
+  it("opens the network composer over the builder from the NIC picker", async () => {
+    world();
+    const { router } = open();
+    const user = userEvent.setup();
+    await openPicker(user, await screen.findByRole("button", { name: "Add a NIC" }), "Add a NIC");
+    await user.click(screen.getByRole("button", { name: "New network" }));
+    const sheet = await screen.findByRole("dialog", { name: /network/i }, { timeout: 4000 });
+    // 만들기 뒤 고르기("만든 뒤")가 없다 — 만들면 닫히고 칸에 들어간다
+    expect(within(sheet).queryByText("After creating")).toBeNull();
+    expect(router.state.location.pathname).toBe("/vms/-new");
+  });
+});
+
 it("deploys from a template with the clone request and keeps its devices fixed", async () => {
   world();
   const sent: unknown[] = [];
@@ -1185,6 +1237,50 @@ describe("after the review of plan 77-5", () => {
       screen.getByText("Starting point: template tmpl (deployed as a copy)"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "vCPUs 4" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("creates a card right away from the newest Linux template under a free name", async () => {
+    world();
+    const sent: unknown[] = [];
+    server.use(
+      http.post(apiUrl(`/vms/${TEMPLATE.id}/clone`), async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(task("t-clone", "vm-clone", "web"), { status: 202 });
+      }),
+    );
+    open("");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Create now: web (tmpl)" }));
+    expect(await screen.findByText("moved")).toBeInTheDocument();
+    expect(sent).toEqual([expect.objectContaining({ name: "web" })]);
+    // 설치가 필요한 카드에는 단추가 없다
+    expect(screen.queryByRole("button", { name: /^Create now: .*windows/i })).toBeNull();
+  });
+
+  it("deploys a template right away from the template list", async () => {
+    world();
+    const sent: unknown[] = [];
+    server.use(
+      http.post(apiUrl(`/vms/${TEMPLATE.id}/clone`), async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(task("t-clone", "vm-clone", "tmpl-2"), { status: 202 });
+      }),
+    );
+    open("");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^From a template/ }));
+    await user.click(screen.getByRole("button", { name: "Create now: tmpl-2" }));
+    expect(await screen.findByText("moved")).toBeInTheDocument();
+    expect(sent).toEqual([{ name: "tmpl-2", start: true }]);
+  });
+
+  it("offers no quick create without a Linux template", async () => {
+    world();
+    mockLists({ vm: [] });
+    open("");
+    await screen.findByRole("button", { name: /^Web server/ });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Web server/ })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /^Create now/ })).toBeNull();
   });
 
   it("sends a Windows card as Windows: TPM, Secure Boot, SATA, e1000e and an installer CD", async () => {

@@ -52,7 +52,7 @@ const groupNames = (nav: HTMLElement) =>
     .map((list) => list.getAttribute("aria-labelledby"))
     .map((id) => document.getElementById(id!)!.textContent);
 
-it("has five task groups in a scrolling menu and administration fixed below it", async () => {
+it("has four task groups in a scrolling menu and administration fixed below it", async () => {
   const wide = wideScreen();
   const { container } = shell();
   const nav = await screen.findByRole("navigation", { name: "Main" });
@@ -63,7 +63,6 @@ it("has five task groups in a scrolling menu and administration fixed below it",
     "Virtual machines",
     "Infrastructure",
     "Protection",
-    "Migration",
     "Administration",
   ]);
   // 위 메뉴만 스크롤 칸이고, 관리는 그 밖(아래 고정)이다.
@@ -109,7 +108,13 @@ it("lists every group's items for admins", async () => {
   const nav = await screen.findByRole("navigation", { name: "Main" });
   const names = (name: string) => links(group(nav, name)).map(([label]) => label);
   // VM 만들기는 메뉴 항목이 아니다(위 "+ 만들기"·VM 목록·⌘K).
-  expect(names("Virtual machines")).toEqual(["Virtual machines", "Templates", "Images & ISOs"]);
+  // 이전·가져오기는 가상 머신 묶음에 있다(2차 고도화 2일차 — 예전 "이전" 묶음은 항목 하나뿐)
+  expect(names("Virtual machines")).toEqual([
+    "Virtual machines",
+    "Templates",
+    "Images & ISOs",
+    "Migrate & import",
+  ]);
   expect(names("Infrastructure")).toEqual([
     "Nodes & cluster",
     "Storage",
@@ -118,9 +123,7 @@ it("lists every group's items for admins", async () => {
     "Availability & placement",
   ]);
   expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
-  // VMware 전용 항목이 없다 — 이전·가져오기 하나(계획 80 §5).
-  // 내보내기는 이전·가져오기의 탭, 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
-  expect(names("Migration")).toEqual(["Migrate & import"]);
+  // 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
   expect(names("Overview")).toEqual(["Dashboard", "Folders", "Alerts", "Tasks", "Change history"]);
   expect(names("Administration")).toEqual([
     "Fleet",
@@ -277,7 +280,7 @@ it("folds the groups on a short window but keeps every group name in view (revie
     "page",
   );
   expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
-  expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
+  expect(header("Virtual machines")).toHaveAttribute("aria-expanded", "false");
   expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
   await user.click(header("Protection"));
   expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
@@ -314,15 +317,15 @@ it("keeps only one folded group open on a short window", async () => {
   await user.click(header("Protection"));
   expect(header("Protection")).toHaveAttribute("aria-expanded", "true");
   expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
-  await user.click(header("Migration"));
-  expect(header("Migration")).toHaveAttribute("aria-expanded", "true");
+  await user.click(header("Virtual machines"));
+  expect(header("Virtual machines")).toHaveAttribute("aria-expanded", "true");
   expect(header("Protection")).toHaveAttribute("aria-expanded", "false");
   expect(within(nav).queryByRole("link", { name: "Backups" })).toBeNull();
   // 지금 화면의 묶음은 그대로 펼침
   expect(within(nav).getByRole("link", { name: "Nodes & cluster" })).toBeInTheDocument();
   // 연 묶음을 다시 누르면 모두 접힌다
-  await user.click(header("Migration"));
-  expect(header("Migration")).toHaveAttribute("aria-expanded", "false");
+  await user.click(header("Virtual machines"));
+  expect(header("Virtual machines")).toHaveAttribute("aria-expanded", "false");
   expect(header("Overview")).toHaveAttribute("aria-expanded", "false");
   short.mockRestore();
 });

@@ -44,13 +44,12 @@ function routeOf(pathname: string) {
 
 const allItems = GROUPS.flatMap((g) => g.items);
 
-it("has five task groups plus administration last, and the account group outside the sidebar", () => {
+it("has four task groups plus administration last, and the account group outside the sidebar", () => {
   expect(GROUPS.map((g) => g.id)).toEqual([
     "overview",
     "vms",
     "infra",
     "protect",
-    "migrate",
     "admin",
     "account",
   ]);
@@ -144,15 +143,15 @@ it.each([
   ["/dr-plans", "protect", "replication"],
   ["/dr-plans/site-b", "protect", "replication"],
   ["/dr-runs/r1", "protect", "replication"],
-  ["/migrations", "migrate", "migrate"],
-  ["/migrations/-new", "migrate", "migrate"],
-  ["/migrations/sources", "migrate", "migrate"],
-  ["/imports", "migrate", "migrate"],
-  ["/imports/esxi-1", "migrate", "migrate"],
-  ["/vmware-migrations", "migrate", "migrate"],
-  ["/vmware-migrations/-new", "migrate", "migrate"],
-  ["/vmware-migrations/wave1", "migrate", "migrate"],
-  ["/vm-exports", "migrate", "migrate"],
+  ["/migrations", "vms", "migrate"],
+  ["/migrations/-new", "vms", "migrate"],
+  ["/migrations/sources", "vms", "migrate"],
+  ["/imports", "vms", "migrate"],
+  ["/imports/esxi-1", "vms", "migrate"],
+  ["/vmware-migrations", "vms", "migrate"],
+  ["/vmware-migrations/-new", "vms", "migrate"],
+  ["/vmware-migrations/wave1", "vms", "migrate"],
+  ["/vm-exports", "vms", "migrate"],
   ["/history", "overview", "history"],
   ["/apply-sets", "overview", "history"],
   ["/apply-sets/web-prod", "overview", "history"],
@@ -346,20 +345,24 @@ it.each([
   [
     "/vmware-migrations/wave1",
     [
-      { label: "Migration" },
+      { label: "Virtual machines" },
       { label: "Migrate & import", to: "/vmware-migrations" },
       { label: "wave1" },
     ],
   ],
-  ["/migrations", [{ label: "Migration" }, { label: "Migrate & import" }]],
+  ["/migrations", [{ label: "Virtual machines" }, { label: "Migrate & import" }]],
   [
     "/migrations/-new",
-    [{ label: "Migration" }, { label: "Migrate & import", to: "/migrations" }, { label: "New" }],
+    [
+      { label: "Virtual machines" },
+      { label: "Migrate & import", to: "/migrations" },
+      { label: "New" },
+    ],
   ],
   [
     "/migrations/sources",
     [
-      { label: "Migration" },
+      { label: "Virtual machines" },
       { label: "Migrate & import", to: "/migrations" },
       { label: "Source connections" },
     ],
