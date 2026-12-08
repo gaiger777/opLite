@@ -283,7 +283,11 @@
       "noPermission": "VM을 만들 권한이 있는 폴더가 없습니다. 둘러볼 수는 있지만 만들기는 거절됩니다 — 관리자에게 vm.create 권한을 받으세요.",
       "started": "{{name}}(으)로 시작합니다.",
       "templateGone": "주소의 템플릿이 없습니다(지웠거나 템플릿이 아님). 용도를 다시 고르세요.",
-      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}"
+      "blocked": "{{name}}(으)로 시작할 수 없습니다: {{reason}}",
+      "quick": "바로 만들기: {{name}} ({{os}})",
+      "quickTemplate": "바로 만들기: {{name}}",
+      "quickStarted": "{{name}}을(를) 바로 만듭니다.",
+      "quickBlocked": "{{name}}을(를) 바로 만들 수 없습니다 — 구성도의 문제를 고친 뒤 만들기를 누르세요."
     },
     "pic": {
       "required": "필수",
@@ -433,6 +437,13 @@
         "network": "네트워크를 고르세요.",
         "size": "이미지 디스크 크기보다 작습니다."
       }
+    },
+    "here": {
+      "network": "새 네트워크 만들기",
+      "pool": "새 스토리지 풀 만들기",
+      "security-group": "새 보안 그룹 만들기",
+      "iso": "ISO 올리기·받기",
+      "waiting": "{{name}}을(를) 만들었습니다 — 목록에 나타나면 이 칸에 넣습니다."
     }
   }
 }

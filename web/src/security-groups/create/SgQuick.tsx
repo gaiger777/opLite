@@ -91,9 +91,12 @@ export function sgError(v: SgForm, remoteGroups: boolean): string | null {
 export function SgQuick({
   open,
   onOpenChange,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
+  /** 다른 화면 위에서 연 것(VM 만들기): 만든 그룹 이름을 받는다 — 그룹 화면으로 옮기지 않는다 */
+  onCreated?(name: string): void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -190,8 +193,10 @@ export function SgQuick({
         await call(api.POST("/security-groups", { body }));
         const text = t("securityGroups.created", { name: v.name });
         toast.success(text);
-        // 빈 그룹은 규칙을 적도록 그 그룹 화면으로(전과 같음)
-        if (body.spec.rules.length === 0) {
+        if (onCreated) {
+          onCreated(v.name);
+        } else if (body.spec.rules.length === 0) {
+          // 빈 그룹은 규칙을 적도록 그 그룹 화면으로(전과 같음)
           void navigate(`/security-groups/${encodeURIComponent(v.name)}`);
         }
         return text;

@@ -82,10 +82,13 @@ export function ImageCard({
   content,
   open,
   onOpenChange,
+  onCreated,
 }: {
   content: Schemas["VolumeContent"];
   open: boolean;
   onOpenChange(open: boolean): void;
+  /** 다른 화면 위에서 연 것(VM 만들기): 올리기·받기를 시작한 볼륨 이름을 받는다(볼륨은 끝나면 생긴다) */
+  onCreated?(name: string): void;
 }) {
   const { t } = useTranslation();
   const pools = useList("storage-pool");
@@ -432,6 +435,7 @@ export function ImageCard({
             // 옛 한 번 올리기(섞인 판): 진행률은 알림에 보인다.
             startUpload(v.file, r.params, t);
           }
+          onCreated?.(r.name);
           return t("storageCreate.image.uploading", { name: r.name });
         }
         const task = await call(
@@ -440,6 +444,7 @@ export function ImageCard({
           }),
         );
         trackTask(task, t("tasks.op.volume-download", { target: r.name }));
+        onCreated?.(r.name);
         return t("storageCreate.image.downloading", { name: r.name });
       }}
     />

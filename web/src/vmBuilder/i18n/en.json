@@ -283,7 +283,11 @@
       "noPermission": "You have no folder where you may create VMs. You can look around, but Create will be refused — ask an administrator for vm.create.",
       "started": "Starting as {{name}}.",
       "templateGone": "The template in the address does not exist (deleted, or not a template). Pick a use again.",
-      "blocked": "Cannot start as {{name}}: {{reason}}"
+      "blocked": "Cannot start as {{name}}: {{reason}}",
+      "quick": "Create now: {{name}} ({{os}})",
+      "quickTemplate": "Create now: {{name}}",
+      "quickStarted": "Creating {{name}} now.",
+      "quickBlocked": "{{name}} can't be created right away — fix the problems in the diagram, then press Create."
     },
     "pic": {
       "required": "Required",
@@ -433,6 +437,13 @@
         "network": "Choose a network.",
         "size": "Smaller than the image's disk size."
       }
+    },
+    "here": {
+      "network": "New network",
+      "pool": "New storage pool",
+      "security-group": "New security group",
+      "iso": "Upload or download an ISO",
+      "waiting": "Made {{name}} — it goes into this slot once it shows up in the list."
     }
   }
 }

@@ -8,6 +8,8 @@ import {
   noDiskReason,
   purposeBlocked,
   PURPOSES,
+  quickOs,
+  quickState,
   webGroup,
   windowsOnArm,
   withImage,
@@ -298,5 +300,42 @@ describe("where the VM goes and the room there", () => {
       },
     };
     expect(nodeRoom(split, ctx, NODE_A).disk).toMatchObject({ pool: CEPH.name, others: 1 });
+  });
+});
+
+describe("quick create (2차 고도화 1일차)", () => {
+  it("puts the newest usable template under a Linux card, keeps the card size and names the VM", () => {
+    const ctx = builderCtx();
+    const s = quickState(start(), "linux", ctx)!;
+    expect(s.base).toMatchObject({ kind: "template", id: TEMPLATE.id });
+    expect(s.values).toMatchObject({ name: "linux", cores: "2", memory: "4096" });
+    const web = quickState(start(), "web", ctx)!;
+    expect(web.values).toMatchObject({ name: "web", cores: "1", memory: "2048" });
+    expect(quickState(start(), "database", ctx)!.values.name).toBe("db");
+  });
+
+  it("picks a free name", () => {
+    const ctx = builderCtx({ vms: [vm("linux", "stopped"), vm("linux-2", "running"), TEMPLATE] });
+    expect(quickState(start(), "linux", ctx)!.values.name).toBe("linux-3");
+  });
+
+  it("deploys a chosen template under a free name taken from it", () => {
+    const s = quickState(start(), "template", builderCtx(), TEMPLATE.id)!;
+    expect(s.base).toMatchObject({ kind: "template", id: TEMPLATE.id });
+    expect(s.values.name).toBe("tmpl-2");
+    expect(quickState(start(), "template", builderCtx(), "gone")).toBeUndefined();
+  });
+
+  it("is not offered for cards that need an installer, or without a Linux template", () => {
+    const ctx = builderCtx();
+    for (const p of ["windows", "iso", "blank", "image"] as const) {
+      expect(quickState(start(), p, ctx)).toBeUndefined();
+    }
+    expect(quickState(start(), "linux", builderCtx({ vms: [] }))).toBeUndefined();
+    // Windows 템플릿은 리눅스 카드의 바탕이 되지 않는다
+    const win = vm("win2022", "stopped", { spec: { ...TEMPLATE.spec } });
+    const winOnly = builderCtx({ vms: [win] });
+    expect(quickOs(start(), winOnly)).toBeUndefined();
+    expect(quickState(start(), "linux", winOnly)).toBeUndefined();
   });
 });
