@@ -105,7 +105,9 @@ async fn health_is_ready_on_a_healthy_api_node() {
         assert_eq!(body["leader"], env.node.to_string());
         assert_eq!(body["quorum"], true);
         // 리더 자신은 지연이 거의 없다 — 느린 CI 러너에서는 1 ms쯤 날 수 있다(0으로 단언하면 흔들림)
-        let lag = body["apply_lag_ms"].as_u64().expect("apply_lag_ms is a number");
+        let lag = body["apply_lag_ms"]
+            .as_u64()
+            .expect("apply_lag_ms is a number");
         assert!(lag < 1_000, "apply_lag_ms {lag}");
         // 펜싱이 꺼진 노드
         assert_eq!(body["lease"], "none");
