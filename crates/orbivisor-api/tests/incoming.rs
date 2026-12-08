@@ -552,6 +552,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
     // `web`은 원본 노드에 배정돼 있다(이 노드에서 보냈고 원본 노드로 확정된 것과 같다).
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: vm.id,
@@ -614,6 +615,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
     };
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),

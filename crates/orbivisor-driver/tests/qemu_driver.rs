@@ -35,6 +35,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn spec() -> VmRuntimeSpec {
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),
@@ -1227,6 +1228,7 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
         .is_ok_and(|o| o.status.success());
     found.then(|| QemuConfig {
         host: HostProfile {
+            vfio: false,
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: "qemu-system-x86_64".into(),

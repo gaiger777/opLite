@@ -60,6 +60,7 @@ fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
 
 fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),

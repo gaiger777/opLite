@@ -882,6 +882,11 @@ impl Worker {
             status.started_at = None;
             // 이 노드의 pCPU·hugepages 예약도 푼다(계획 64).
             self.config.host_alloc.release(self.id);
+            // GPU(계획 94-4): 만든 vGPU를 치우고(mdev `remove`·VF 형식 0) 기록을 지운다. GPU 없는 VM은 건드리지 않는다.
+            if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
+                self.config.gpu_alloc.release(self.id, &status.gpus).await;
+                status.gpus.clear();
+            }
         }
         let now = Instant::now();
         if std::mem::replace(&mut self.was_running, actual.is_some()) && actual.is_none() {
@@ -912,6 +917,13 @@ impl Worker {
                             .or_else(|| self.hv.saved_hardware(self.id))
                             .unwrap_or_else(|| RunningHardware::legacy(&vm.spec)),
                     );
+                }
+                // 켤 때 붙인 GPU(계획 94-4)를 기록에서 옮긴다(다시 붙은 VM).
+                if status.gpus.is_empty()
+                    && let Some(hw) = &status.hardware
+                    && !hw.gpus.is_empty()
+                {
+                    status.gpus = hw.gpus.clone();
                 }
                 // 받은 마이그레이션(계획 64): 기록의 배치가 원본 노드의 것이면 받는 쪽이 고른 배치로 바꾼다.
                 let me = self.config.node;
@@ -1261,6 +1273,11 @@ impl Worker {
                     .started
                     .clone()
                     .map(|hw| self.changed_while_starting(vm, hw));
+                status.gpus = status
+                    .hardware
+                    .as_ref()
+                    .map(|hw| hw.gpus.clone())
+                    .unwrap_or_default();
             }
             // 시작하자마자 꺼졌다. 뒤따르는 이벤트에서 다시 맞춘다.
             None => {
@@ -1436,6 +1453,32 @@ impl Worker {
                 return Ok(Start::NotStarted);
             }
         };
+        // GPU(계획 94-4): 노드 GPU 잠금 안에서 장치를 고르고 vGPU를 만든다(실패하면 만든 것을 되돌림).
+        if !vm.spec.gpus.is_empty() {
+            match self.config.gpu_alloc.claim(&self.cluster, vm).await {
+                Ok(claim) => {
+                    for (path, value) in &claim.writes {
+                        tracing::info!(vm = %self.id, path = %path, value = %value, "gpu sysfs write");
+                    }
+                    hardware.gpus = claim.assignments;
+                    spec.gpus = claim.devices;
+                }
+                Err(CpuRefusal::Waiting(reason)) => {
+                    tracing::warn!(vm = %self.id, reason = %reason, "GPUs not ready; not starting");
+                    self.deactivate_disks(vm).await;
+                    self.config.host_alloc.release(self.id);
+                    self.backoff = Some((Instant::now() + self.config.retry_interval, reason));
+                    return Ok(Start::NotStarted);
+                }
+                Err(CpuRefusal::Cannot(reason)) => {
+                    tracing::warn!(vm = %self.id, reason = %reason, "cannot give the VM its GPUs on this node");
+                    self.deactivate_disks(vm).await;
+                    self.config.host_alloc.release(self.id);
+                    self.power_off = Some(Some(format!("failed to start: {reason}")));
+                    return Ok(Start::NotStarted);
+                }
+            }
+        }
         apply_hardware(&mut spec, &hardware, &vm.spec);
         spec.pinning = pinning;
         // 켜기 규칙으로 얻은 TPM 상태로 켠다(스냅샷 하드웨어에만 TPM이 있으면 이 노드의 상태 그대로).
@@ -1450,6 +1493,9 @@ impl Worker {
         if started.is_err() {
             self.deactivate_disks(vm).await;
             self.config.host_alloc.release(self.id);
+            if !hardware.gpus.is_empty() {
+                self.config.gpu_alloc.release(self.id, &[]).await;
+            }
         }
         match (started, restore) {
             (Ok(()), _) => {

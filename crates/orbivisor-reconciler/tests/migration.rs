@@ -140,6 +140,7 @@ async fn received_vm_is_continued_after_the_commit() {
     mark_migrating(&env, vm.id, env.node).await;
 
     let spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: vm.id,

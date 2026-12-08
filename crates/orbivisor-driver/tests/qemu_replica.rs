@@ -145,6 +145,7 @@ async fn nodes(slot: u16) -> Nodes {
 /// qcow2 디스크 하나를 가진 UEFI VM(OS 없음)
 fn spec(disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: Uuid::now_v7(),

@@ -685,6 +685,7 @@ impl Config {
             state_dir: self.data_dir.join("gpu"),
             nvml: std::sync::Arc::new(orbivisor_driver::gpu::NoNvml),
             runner: std::sync::Arc::new(orbivisor_driver::ceph::SystemRunner),
+            alloc: None,
         })
     }
 

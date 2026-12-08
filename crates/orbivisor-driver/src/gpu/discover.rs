@@ -55,8 +55,17 @@ pub(crate) fn pci_devices(root: &Path) -> PathBuf {
     root.join("sys/bus/pci/devices")
 }
 
+/// 벤더 VFIO PF마다 본 vGPU 형식 표(PF 주소 → 형식 번호 → 이름). VF에 형식을 쓰면 그 VF의 `creatable_vgpu_types`가
+/// 비므로, 모든 VF가 차도 형식 목록·지금 형식을 잃지 않게 노드 루프가 들고 있다가 [`discover_with`]에 넘긴다(94-4).
+pub type VendorTypes = BTreeMap<String, BTreeMap<String, String>>;
+
 /// 노드의 GPU를 찾는다. GPU가 없으면 `devices`가 빈 값이다(노드 루프가 `gpus: None`으로 쓴다).
 pub fn discover(root: &Path, nvml: &dyn Nvml) -> NodeGpus {
+    discover_with(root, nvml, &mut VendorTypes::new())
+}
+
+/// [`discover`]와 같되 벤더 VFIO 형식 표 `known`에 이번에 본 형식을 더하고 그 표로 PF의 형식·지금 형식을 정한다.
+pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> NodeGpus {
     let sys = root.join("sys");
     let devices_dir = pci_devices(root);
     let all = names(&devices_dir);
@@ -152,7 +161,7 @@ pub fn discover(root: &Path, nvml: &dyn Nvml) -> NodeGpus {
             in_use_by: Vec::new(),
         });
     }
-    let vendor_vfio = vendor_vfio_types(root, &mut devices);
+    let vendor_vfio = vendor_vfio_types(root, &mut devices, known);
     let mdev = devices
         .iter()
         .any(|d| d.vf_of.is_none() && !d.vgpu_types.is_empty())
@@ -212,13 +221,15 @@ fn mdev_types(dir: &Path) -> (Vec<VgpuType>, Option<String>) {
     (types, current)
 }
 
-/// 벤더 VFIO: VF마다 `nvidia/creatable_vgpu_types`를 PF의 형식으로 모으고, VF `current_vgpu_type`(0 아님)을 PF의 지금
-/// 형식으로 둔다. 자리 수는 켠 VF 수(장치 메모리를 알면 메모리÷framebuffer와 작은 쪽). 벤더 VFIO VF가 하나라도 있으면 true.
-fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice]) -> bool {
+/// 벤더 VFIO: VF마다 `nvidia/creatable_vgpu_types`를 PF의 형식으로 모으고(`known`에 더해 기억 — VF에 형식을 쓰면 그 VF
+/// 목록이 빔), VF `current_vgpu_type`(0 아님)을 그 표로 PF의 지금 형식으로 둔다. 자리 수는 켠 VF 수(장치 메모리를 알면
+/// 메모리÷framebuffer와 작은 쪽). 벤더 VFIO VF가 하나라도 있으면 true.
+fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice], known: &mut VendorTypes) -> bool {
     let dir = pci_devices(root);
     let mut found = false;
     // PF 주소 → (형식 번호 → 이름), 지금 형식 번호
-    let mut types: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let types = known;
+    let mut seen = BTreeSet::new();
     let mut current: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for d in devices.iter() {
         let Some(pf) = &d.vf_of else { continue };
@@ -227,6 +238,7 @@ fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice]) -> bool {
             continue;
         };
         found = true;
+        seen.insert(pf.clone());
         types
             .entry(pf.clone())
             .or_default()
@@ -237,7 +249,7 @@ fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice]) -> bool {
         }
     }
     for d in devices.iter_mut() {
-        let Some(table) = types.get(&d.address) else {
+        let Some(table) = types.get(&d.address).filter(|_| seen.contains(&d.address)) else {
             continue;
         };
         let enabled = u64::from(d.vfs.map(|v| v.enabled).unwrap_or(0));

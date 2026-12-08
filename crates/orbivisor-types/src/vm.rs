@@ -1282,6 +1282,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub host_placement: Option<HostPlacement>,
+    /// 켤 때 붙인 GPU(계획 94-4 — 켠 노드의 노드 할당기가 고른 장치, mdev UUID·VF). 비면 쓰지 않아 GPU 없는 VM의 기록이
+    /// 그대로다. 작업자가 `VmStatus.gpus`로 옮기고, opld가 다시 떴을 때 실행 디렉터리의 기록에서 되살린다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<crate::gpu::GpuAssignment>,
 }
 
 /// 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나
@@ -1289,7 +1294,7 @@ pub struct RunningHardware {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PendingChange {
     /// `vcpus`, `cpu`, `cpu.max_vcpus`, `memory_mib`, `max_memory_mib`, `firmware`, `machine`, `tpm`,
-    /// `secure_boot`, `guest_agent`, `numa`
+    /// `secure_boot`, `guest_agent`, `numa`, `gpus`
     pub field: String,
     /// 도는 값
     pub running: String,

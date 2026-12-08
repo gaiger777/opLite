@@ -312,6 +312,7 @@ async fn resolve(
         nics.push(runtime_nic(cluster, vm, i)?);
     }
     let mut spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         scsi_controller: vm.spec.scsi_controller,
         guest_os: vm.spec.guest_os,
         id: vm.id,

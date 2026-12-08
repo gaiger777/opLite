@@ -36,7 +36,7 @@ use orbivisor_peer::{
     GrpcNetwork, NodeMonitor, NodeMonitorConfig, PeerService, Peers, VarsTemplates, renew_liveness,
 };
 use orbivisor_reconciler::{
-    FirewallGate, FirmwareFetcher, GuestInfoSink, HaGuard, HostAllocator, Reconciler,
+    FirewallGate, FirmwareFetcher, GpuAllocator, GuestInfoSink, HaGuard, HostAllocator, Reconciler,
     ReconcilerConfig,
 };
 use orbivisor_types::clock::SystemClock;
@@ -629,6 +629,9 @@ impl Member {
             cfg!(target_os = "linux").then(|| PathBuf::from("/sys")),
         ));
         host_alloc.hold_saved(&*hv).await;
+        // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
+        let gpu_alloc = Arc::new(GpuAllocator::new(node, "/"));
+        gpu_alloc.hold_saved(&*hv).await;
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
             cluster.clone(),
@@ -1051,6 +1054,7 @@ impl Member {
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
         reconciler_config.host_alloc = host_alloc.clone();
+        reconciler_config.gpu_alloc = gpu_alloc.clone();
         let reconciler = on(&rt.work, || {
             Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config)
         });
@@ -1108,7 +1112,8 @@ impl Member {
             })
         });
         // 노드 GPU 찾기·묶기·MIG(계획 94-2, Linux만 — GPU가 없으면 노드 상태에 쓰지 않는다)
-        let gpu = config.gpu_config().map(|c| {
+        let gpu = config.gpu_config().map(|mut c| {
+            c.alloc = Some(gpu_alloc.clone());
             on(&rt.work, || {
                 crate::gpu::GpuKeeper::spawn(cluster.clone(), c)
             })

@@ -1445,6 +1445,9 @@ fn warning_header(spec: &VmSpec) -> HeaderMap {
 /// 부팅 순서와 `cloud_init`은 다음 재시작 때 적용). `cloud_init.password`가 `********`이면 저장된 비밀번호를 그대로
 /// 둔다(받은 스펙을 고쳐 다시 보내는 길). 경고는 `POST /vms`처럼 `orbivisor-warning`이다.
 ///
+/// 실행 중 VM의 GPU 청구(`gpus`) 바꿈은 핫플러그하지 않고 다음 켤 때 적용할 보류(`gpus`, 자세한 설명
+/// `gpu_hotplug_unsupported`)가 된다(계획 94-4).
+///
 /// `template`은 바꾸지 않는다(`POST`·`DELETE /vms/{key}/template`). 템플릿은 켤 수 없고(`power: running`은 409
 /// `vm_is_template`) 디스크 목록(볼륨·버스·개수)을 바꿀 수 없으며(409 `vm_is_template`) `ha`·`replication`·
 /// `snapshot_schedule`을 가질 수 없다(400). 연결 복제 디스크가 있는 VM의 복제 대상(`replication`)은 400이다.
@@ -2868,7 +2871,8 @@ pub(crate) enum RuleCheck {
 /// 배치 규칙을 어기면(자리 잡은 hard affinity 상대가 있는 VM 하나만 옮기기 포함) 409 `placement_rule`
 /// (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
 /// ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
-/// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+/// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다. GPU VM은
+/// 409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다).
 ///
 /// `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
 /// 바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
@@ -3116,6 +3120,16 @@ async fn check_migration(
 ) -> Result<MigrationChecked, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
     check_not_template(&vm)?;
+    // GPU VM(계획 94-4)은 vfio 장치 상태를 옮길 수 없어 라이브로 옮기지 않는다.
+    if !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty() {
+        return Err(ApiError::conflict(
+            "gpu_live_migration_unsupported",
+            format!(
+                "VM {:?} has GPUs and cannot be migrated live; stop the VM and start it on another node, or use `vm move --cold`",
+                vm.name
+            ),
+        ));
+    }
     let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
     if let Some(source) = source
         && vm.spec.node != Some(source)

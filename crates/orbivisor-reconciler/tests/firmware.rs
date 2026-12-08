@@ -162,6 +162,7 @@ async fn received_vm_is_not_fetched() {
     });
     env.create(&vm).await;
     let spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: vm.id,

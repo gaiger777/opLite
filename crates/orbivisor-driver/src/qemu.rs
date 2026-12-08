@@ -5259,6 +5259,7 @@ mod tests {
         std::fs::write(&template, b"vars").unwrap();
         QemuConfig {
             host: HostProfile {
+                vfio: false,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -5276,6 +5277,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),

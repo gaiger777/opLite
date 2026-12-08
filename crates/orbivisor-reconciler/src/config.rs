@@ -6,6 +6,7 @@ use orbivisor_driver::{FinalRead, Storage};
 
 use crate::firewall::FirewallGate;
 use crate::firmware::FirmwareFetcher;
+use crate::gpu_alloc::GpuAllocator;
 use crate::guest::GuestInfoSink;
 use crate::ha::HaGuard;
 use crate::host_alloc::HostAllocator;
@@ -58,6 +59,8 @@ pub struct ReconcilerConfig {
     pub replica_dir: PathBuf,
     /// 이 노드의 할당기(계획 64): 켤 때 pCPU·호스트 노드·hugepages를 고른다. 마이그레이션 받는 쪽과 나눈다.
     pub host_alloc: Arc<HostAllocator>,
+    /// 이 노드의 GPU 할당기(계획 94-4): GPU VM을 켤 때 장치를 고르고 vGPU를 만든다. 노드 GPU 루프와 잠금을 나눈다.
+    pub gpu_alloc: Arc<GpuAllocator>,
     /// 이 노드의 계량기(계획 87-3): QEMU를 끄기 직전에 마지막으로 읽는다. 없으면(시험·계량기 없음) 부르지 않는다.
     pub final_read: Option<Arc<dyn FinalRead>>,
 }
@@ -99,6 +102,7 @@ impl ReconcilerConfig {
             ha: None,
             firewall: None,
             host_alloc: Arc::new(HostAllocator::new(node, None)),
+            gpu_alloc: Arc::new(GpuAllocator::new(node, "/")),
             final_read: None,
         }
     }
