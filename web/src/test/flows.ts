@@ -19,7 +19,8 @@ export function watch(name: string, days: number, extra: Partial<FlowWatch["stat
     labels: {},
     spec: {
       scope: { folder: "019a0f3c-0000-7000-8004-000000000001" },
-      until: Math.floor(Date.now() / 1000) + days * 86_400,
+      // 화면의 now는 응답보다 먼저 잡히므로, 1분 앞당겨 "N일 남음" 올림이 초 경계에 흔들리지 않게
+      until: Math.floor(Date.now() / 1000) + days * 86_400 - 60,
       log: { allowed: true, denied: true },
     },
     status: { expired: false, nodes: [], ...extra },
