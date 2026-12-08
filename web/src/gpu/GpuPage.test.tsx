@@ -141,7 +141,7 @@ it("creates a pool from a found model after a preview", async () => {
   await user.type(within(dialog).getByLabelText("Name"), "a100-mig");
   await user.click(within(dialog).getByRole("radio", { name: /^MIG/ }));
   await user.selectOptions(
-    within(dialog).getByLabelText("GPU model"),
+    within(dialog).getByLabelText("GPU or NPU model"),
     "NVIDIA A100 80GB PCIe (10de:20b5) · 2 devices",
   );
   // 찾은 프로필을 누르면 배치에 더한다
@@ -189,7 +189,7 @@ it("says which pool already has the device", async () => {
   await user.click(await screen.findByRole("button", { name: "Edit l40s" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit GPU pool l40s" });
   // 고르던 모델·형식이 채워져 있다
-  expect(within(dialog).getByLabelText("GPU model")).toHaveValue("10de:26b9");
+  expect(within(dialog).getByLabelText("GPU or NPU model")).toHaveValue("10de:26b9");
   expect(within(dialog).getByRole("checkbox", { name: "L40S-4Q" })).toBeChecked();
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   expect(

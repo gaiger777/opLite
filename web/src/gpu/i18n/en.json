@@ -1,6 +1,6 @@
 {
   "gpu": {
-    "pageHint": "GPU pools give VMs whole GPUs (passthrough), MIG slices or vGPU shares by name, so a VM can run on any node that has a device of its pool.",
+    "pageHint": "GPU pools give VMs whole GPUs (passthrough), MIG slices or vGPU shares by name, so a VM can run on any node that has a device of its pool. NPUs (AI accelerators) are given whole through the same pools.",
     "createGroup": "Create GPU node group",
     "empty": "No GPUs found",
     "emptyHint": "Nodes list their GPUs here once discovered. Check IOMMU and vfio on each node; a node group with automatic GPU membership keeps GPU nodes together.",
@@ -67,10 +67,10 @@
       "name": "Name",
       "nameRequired": "Enter a name.",
       "mode": "Mode",
-      "model": "GPU model",
+      "model": "GPU or NPU model",
       "modelHint": "Devices with the same vendor and device ID. A pool should hold one model.",
-      "noModels": "No GPUs were found on the nodes.",
-      "modelRequired": "Pick a GPU model.",
+      "noModels": "No GPUs or NPUs were found on the nodes.",
+      "modelRequired": "Pick a GPU or NPU model.",
       "pickModel": "Pick a model",
       "keepSelector": "Keep the current device condition",
       "modelOption_one": "{{model}} ({{key}}) · {{count}} device",
@@ -116,7 +116,10 @@
       "vgpuManager": "vGPU manager",
       "nvml": "NVML",
       "devices": "Devices",
-      "device": "Device"
+      "device": "Device",
+      "nvswitches": "NVSwitch",
+      "nvswitchCount_one": "{{count}} (HGX)",
+      "nvswitchCount_other": "{{count}} (HGX)"
     },
     "check": {
       "title": "Readiness check",
@@ -204,6 +207,9 @@
         "restart": "Draining the node shuts this VM down and starts it on another GPU node.",
         "stop": "Draining the node stops this VM."
       }
+    },
+    "kind": {
+      "npu": "NPU"
     }
   }
 }

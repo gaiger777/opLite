@@ -288,7 +288,11 @@ export function PoolDialog({
                 )}
                 {models.map((m) => (
                   <NativeSelectOption key={m.key} value={m.key}>
-                    {t("gpu.form.modelOption", { model: m.model, key: m.key, count: m.count })}
+                    {t("gpu.form.modelOption", {
+                      model: m.npu ? `${m.model} · ${t("gpu.kind.npu")}` : m.model,
+                      key: m.key,
+                      count: m.count,
+                    })}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>

@@ -4,6 +4,8 @@
 모으며, VM은 풀 이름과 프로필로 GPU를 청한다. 그래서 GPU VM은 그 풀의 장치가 있는 노드면 어디서든 켜지고, 켜기·HA·비우기·DPM·복원 같은 모든 길이
 GPU 자리가 있는 노드로만 간다. GPU VM은 라이브로 옮기지 못하므로 **이동 정책**(`block|restart|stop`)과 **꺼서 옮기기**(`vm move --cold`)를 쓴다.
 **노드 그룹**은 노드를 이름으로 묶어(손 목록·레이블·GPU 자동) 배치 규칙·HA 그룹·GPU 풀·VM 배치에 쓰고, GPU 노드를 GPU VM 몫으로 아낀다(계획 94).
+NPU(Rebellions·FuriosaAI·Intel Gaudi·Huawei Ascend·Tenstorrent 같은 AI 가속기)도 같은 풀로 통째로(passthrough) 준다 — 모델마다 무엇이 되는지는
+[모델별 호환](#모델별-호환)(계획 95).
 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 배치 규칙·HA 그룹 일반은 [고가용성](ha.md#배치-규칙과-ha-정책), N+1은 [용량 계획](capacity.md#ha-대비n1),
 지표·경보 일반은 [클러스터 운영](cluster.md#지표), 사용량 장부는 [사용량(계량)](usage.md)에 있다. 설계는 [GPU 설계](../superpowers/specs/2026-12-08-gpu-design.md).
 
@@ -19,6 +21,7 @@ GPU 자리가 있는 노드로만 간다. GPU VM은 라이브로 옮기지 못�
 - [할당량·계량](#할당량계량)
 - [권한·감사](#권한감사)
 - [CLI·API 요약](#cliapi-요약)
+- [모델별 호환](#모델별-호환)
 - [한계](#한계)
 
 ```bash
@@ -226,7 +229,7 @@ orbivisorctl vm gpu train                           # 청구, 켠 노드가 준 
   같은 풀의 다른 장치를 쓴다. `display: true`면 그 GPU를 주 화면으로(흉내 화면을 뺌, BIOS q35는 `x-vga=on`) — 둘 다 CLI 옵션은 없고 JSON·선언형·Terraform으로.
 - **메모리는 고정된다.** vfio가 게스트 메모리를 모두 고정하므로 GPU VM은 메모리 핫플러그(`max_memory_mib`)를 받지 않고(400) virtio-mem을 빼며, 배치가 이 VM의
   메모리를 [오버커밋](capacity.md#오버커밋할당-배율) 배율과 관계없이 ×1.0으로 센다(한도가 `Unlimited`일 때만 빼고). 펌웨어는 UEFI를 권한다. 64비트 BAR 합이
-  16 GiB를 넘으면 q35에 `pci-hole64-size`를 늘린다.
+  16 GiB를 넘으면 q35에 `pci-hole64-size`를 늘리고 UEFI면 OVMF 64비트 창, KVM이면 `host-phys-bits=on`도 단다([큰 BAR](#큰-bar8장-vm)).
 - **막는 것.** 메모리 스냅샷과 메모리 스냅샷 되돌리기 **409** `gpu_state_not_savable`(디스크만 스냅샷은 됨), 라이브 마이그레이션 **409**
   `gpu_live_migration_unsupported`("stop the VM and start it on another node, or use `vm move --cold`"), 실행 중 GPU 바꿈은 핫플러그가 아니라 보류("다음 켤 때",
   `gpu_hotplug_unsupported`).
@@ -416,10 +419,79 @@ curl -H "Authorization: Bearer $TOKEN" \
 오류 코드: `insufficient_gpu`·`gpu_feature_missing`(배치 까닭)·`gpu_device_taken`·`gpu_pool_in_use`·`node_group_in_use`·`gpu_state_not_savable`·
 `gpu_live_migration_unsupported`·`gpu_pool_missing`·`quota_exceeded`(`gpus:<풀>`)·`cluster_upgrading`.
 
+## 모델별 호환
+
+계획 95가 모델마다 다른 곳(이름·MIG 프로필·큰 BAR·HGX 패브릭·NPU)을 채웠다. **실기로 확인한 모델은 없다** — 아래 "고정물"은 출처(pci.ids·NVIDIA
+MIG/vGPU/Fabric Manager 안내서·제조사 문서·QEMU/edk2 원본)대로 적은 가짜 sysfs·NVML·QEMU 인자 시험으로 확인했다는 뜻이고, "실기 필요"는 하드웨어에서만
+알 수 있는 것이다. 설계와 출처는 [계획 95 설계](../superpowers/specs/2026-12-09-accel-compat-design.md).
+
+### NVIDIA 데이터센터 GPU
+
+| 모델(PCI id `10de:…`) | passthrough | MIG(GPU당 최대 7) | MIG-backed vGPU 이름 | 고정물로 확인 | 실기 필요 |
+|---|---|---|---|---|---|
+| A100 40GB(`20b0` SXM4, `20b1`·`20f1` PCIe) | 됨 | 1g.5gb·1g.5gb+me·1g.10gb·2g.10gb·3g.20gb·4g.20gb·7g.40gb | `A100-…`, `A100X-…` | 이름·MIG 배치 검사 | 벤더 VFIO 형식 목록 |
+| A100 80GB(`20b2` SXM4, `20b5` PCIe) | 됨 | 1g.10gb·+me·1g.20gb·2g.20gb·3g.40gb·4g.40gb·7g.80gb | `A100D-…`, `A100DX-…` | 이름·MIG·찾기(계획 94 고정물) | |
+| H100 80GB(`2330` SXM5, `2331` PCIe) | 됨 | A100 80GB와 같은 이름 | `H100-…`, `H100XM-…` | 이름·MIG·HGX 8장+NVSwitch 넷 찾기·점검 | Fabric Manager와 함께 |
+| H100 94GB(`2321` H100L/NVL, `2339` SXM5) | 됨 | 1g.12gb·+me·1g.24gb·2g.24gb·3g.47gb·4g.47gb·7g.94gb | `H100L-…`, `H100XL-…` | 이름·MIG | |
+| H200 141GB(`2335` SXM, `233b` NVL) | 됨 | 1g.18gb·+me·1g.35gb·2g.35gb·3g.71gb·4g.71gb·7g.141gb | `H200-…`, `H200X-…` | 이름·MIG·8장 큰 BAR 인자 | |
+| B300(`3182` SXM6) | 됨 | 1g.34gb·+me·1g.67gb·2g.67gb·3g.135gb·4g.135gb·7g.269gb | `B300X-…` | 이름·MIG·HGX(NVSwitch 안 보임) 점검·8장 큰 BAR 인자 | BAR 크기, Fabric Manager+NVLSM |
+| B200(`2901`·`290a`, `2909` HGX) | 됨 | 꼴만 받음(1g.23gb…7g.180gb — 표 없음) | `B200X-…` | 이름·HGX 점검 | MIG 표 대응 |
+| A800·H800·H100 64/96GB·GH200 | 됨 | 꼴만 받음(MIG 안내서에 SKU별 표 없음) | `A800D-…`, `H800…` | 이름 | 모두 |
+
+- **MIG 배치 검사**: MIG 풀의 `mig_layout`이 그 모델 표에 없는 프로필이거나, 프로필마다 최대 수(예: `+me`는 하나)·계산 조각 합 7을 넘으면 준비 점검에
+  `<주소> mig layout` 경고가 뜬다(예: H200에 A100 80GB 배치 `7g.80gb`). 놓을 자리까지는 보지 않는다 — `nvidia-smi`가 거절하면 노드 `gpus.error`에 보인다.
+- **프로필 꼴**: `<n>g.<GB>gb`에 `+me`, RTX PRO Blackwell의 `+me.all`·`-me`·`+gfx`. MIG-backed vGPU 이름 `<보드>-<조각>-<GB>C`, 미디어 엔진은 `…CME`(`+me` 바탕).
+- **Windows 게스트**: NVIDIA는 A30·A100·A800·H100·H200·B200·B300에서 MIG-backed vGPU Windows VM을 지원하지 않는다(vGPU 안내서 제한 절).
+
+### HGX 보드와 NVLink(Fabric Manager)
+
+HGX A100·H100·H200 보드는 NVSwitch가 PCI 장치(`10de:1af1`·`10de:22a3`)로 보인다 — 노드는 이것을 GPU가 아니라 `status.gpus.nvswitches`로 알리고 웹 노드 GPU 탭에
+"NVSwitch 4개(HGX)"로 보인다. HGX B200·B300은 NVSwitch가 PCI에 보이지 않고(CX7 다리 뒤) GPU id로 안다. 준비 점검의 `nvlink fabric` 줄:
+
+| 상황 | 상태 | 할 일(NVIDIA Fabric Manager 안내서) |
+|---|---|---|
+| passthrough 풀이 HGX GPU를 가짐 | warn | **공유 NVSwitch**(권함): 서비스 VM에 NVSwitch(또는 B200/B300의 CX7 다리 PF)와 Fabric Manager(`FABRIC_MODE=1`, Blackwell은 NVLSM도)를 두고 GPU 파티션(1·2·4·8장)을 켠 뒤 손님 VM에 그 GPU만 준다. **전체 passthrough**: GPU와 패브릭 장치를 모두 한 VM에 주고 게스트가 Fabric Manager를 돌린다 |
+| vGPU·MIG 풀만 | ok | 호스트에서 Fabric Manager(Blackwell은 NVLSM도)를 돌린다 |
+
+Orbivisor는 찾기·점검·안내만 한다 — 파티션 켜기, NVSwitch·CX7 다리 passthrough는 하지 않는다. 한두 장 VM에 NVLink가 필요 없으면 PCIe로도 돈다(파티션 밖 NVLink는 꺼 둔다).
+
+### 큰 BAR(8장 VM)
+
+VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 잡는다.
+
+| 8장 VM | BAR1(GPU당) | q35 `pci-hole64-size`·OVMF `X-PciMmio64Mb` | aarch64 `highmem-mmio-size` | NVIDIA 권장 VM MMIO 합 |
+|---|---|---|---|---|
+| A100 80GB·H100 | 128 GiB(제품 설명서) | 4096G | 2048G | 2 TB(256 GB×8) |
+| H200 NVL | 256 GiB(제품 설명서) | 8192G | 4096G | 4 TB(512 GB×8) |
+| B300 | 공개 수치 없음 — 512 GiB로 셈 | 16384G(OVMF 상한 16 TiB) | 8192G | 6 TB(768 GB×8) |
+
+- **q35**: `-global q35-pcihost.pci-hole64-size=<창>`, UEFI면 `-fw_cfg name=opt/ovmf/X-PciMmio64Mb,string=<창 MiB>`(OVMF 기본 창 32 GiB — NVIDIA 알려진 문제
+  200719557의 우회와 같음), KVM이면 `-cpu …,host-phys-bits=on`(이름 있는 CPU 모델은 40비트 = 1 TiB라 QEMU가 "phys-bits too low"로 끝남). 호스트 CPU 주소 폭이
+  46비트(64 TiB) 이상이면 RAM 4 TiB와 함께 든다.
+- **aarch64 `virt`**: 높은 PCIe 창 기본 512 GiB에 들면(H100 두 장까지) 그대로이고, 넘으면 `-machine virt,highmem-mmio-size=<창>,…` — **QEMU 10.0 이상**이어야 한다
+  (낮으면 속성을 모른다며 켜지지 않는다). KVM IPA 폭도 창 끝까지 닿아야 한다.
+
+### NPU·AI 가속기
+
+| 제조사(PCI vendor) | 찾는 장치 이름(device id) | 클래스 | passthrough | 분할 | 지표 |
+|---|---|---|---|---|---|
+| Rebellions(`1eff`) | RBLN-CA2·CA11·CA12·CA21·CA22(ATOM+)·CA25·CR03·CR13(REBEL)·CR23 | 0x1200 | 됨(제조사가 KVM passthrough만 지원, 게스트 64비트 MMIO CR13 512 GB·CA25 128 GB) | 없음(NPU 공유 미지원) | hwmon 있으면 온도·전력 |
+| FuriosaAI(`1ed2`) | Warboy(`0000`)·RNGD(`0001`)·RNGD-P·RNGD-S | 0x1200 | 됨 | RNGD SR-IOV 8 VF — passthrough 풀 `select.vf`로 | hwmon 있으면 |
+| Intel Gaudi(`1da3`) | Gaudi2(`1020`)·Gaudi3(`1060`·`1063`) | 0x1200 | 됨(제조사: passthrough만, SR-IOV·MIG 없음) | 없음 | hwmon 온도·전력 |
+| Tenstorrent(`1e52`) | Grayskull·Wormhole·Blackhole | 0x1200 | 됨 | 없음 | hwmon 온도·전력 |
+| Huawei Ascend(`19e5`) | 이름 없음(pci.ids에 없음 — PCI id로 보임) | 0x1200으로 찾음 | 됨(확인 못함) | 확인 못함 | hwmon 있으면 |
+| AMD Instinct(`1002`) — GPU로 셈 | MI210·MI250(X)·MI300A·MI300X·MI308X·MI325X·MI350X·MI355X | 0x0380(MI2xx)·0x1200(MI3xx) | 됨 | MxGPU SR-IOV(GIM 드라이버) — `select.vf` | sysfs 사용률·VRAM·hwmon |
+
+- NPU는 GPU 표·노드 GPU 탭에 **NPU** 배지와 함께 보이고(`kind: npu`), 풀은 **passthrough만** 된다 — vgpu·mig 풀이 NPU를 가지면 준비 점검이 그 장치 줄을
+  fail로 알린다("only NVIDIA GPUs offer …"). 제조사를 모르는 0x1200 장치도 NPU로 찾는다.
+- 지표는 장치 아래 hwmon의 온도·전력뿐이다. 사용률·메모리는 제조사 CLI(`rbln-smi`·`furiosa-smi`·`hl-smi`·`npu-smi`·`amd-smi`)에만 있어 읽지 않는다 —
+  게스트에서는 VM 안 도구로 본다.
+- 드라이버는 게스트에 깐다(호스트는 vfio-pci로 묶음). 제조사 VM 안내서의 게스트 MMIO 요구는 위 [큰 BAR](#큰-bar8장-vm) 계산으로 덮는다(BAR 합이 16 GiB를 넘을 때).
+
 ## 한계
 
-- **진짜 GPU 하드웨어로 확인하지 않았다.** sysfs·NVML 모양은 NVIDIA·AMD 문서와 가짜 sysfs 트리 일곱(A100 MIG·L40S 벤더 VFIO·T4 mdev·MI210 VF·Flex VF·공유 그룹·IOMMU
-  꺼짐)으로만 시험했다. vfio 길은 흉내 IOMMU 위 QEMU `edu` 장치로 시험한다(`vfio-it`). 실기에서 모양이 다르면 고쳐야 한다 — 문제가 보이면 `node gpu check`와
+- **진짜 GPU·NPU 하드웨어로 확인하지 않았다**([모델별 호환](#모델별-호환)의 "실기 필요"). sysfs·NVML 모양은 NVIDIA·AMD 문서와 가짜 sysfs 트리 일곱(A100 MIG·L40S 벤더 VFIO·T4 mdev·MI210 VF·Flex VF·공유 그룹·IOMMU
+  꺼짐)과 계획 95의 모델별 트리 다섯(HGX H100·HGX B300·H200 NVL·NPU 노드·NPU hwmon)으로만 시험했다. vfio 길은 흉내 IOMMU 위 QEMU `edu` 장치로 시험한다(`vfio-it`). 실기에서 모양이 다르면 고쳐야 한다 — 문제가 보이면 `node gpu check`와
   `GET /nodes/{key}`의 `status.gpus`를 함께 알려 달라.
 - **GPU VM 라이브 마이그레이션이 없다**(vGPU 라이브 마이그레이션도 막음). 비우기·DPM은 정책, 손으로는 `vm move --cold`. 꺼서 옮기기는 공유 풀 디스크만 — 노드 로컬
   디스크 GPU VM은 먼저 디스크를 공유 풀로 옮긴다.
@@ -429,7 +501,8 @@ curl -H "Authorization: Bearer $TOKEN" \
 - **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
 - **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때). 클러스터 기본 이동 정책 설정(`gpu.move_policy`)이 없다 — VM마다 `gpu_policy`, 없으면 `block`.
 - **지표**: passthrough GPU는 게스트 에이전트를 켠 VM만, Intel 사용률(PMU)·VM 전력 몫의 GPU 몫·팬·PCIe·스로틀·MIG 인스턴스별 메모리·GPM 없음. Xid 수는 노드 프로세스를
-  다시 시작하면 0부터. 노드 모델 이름은 NVML 이름뿐(NVML이 없으면 비어 `10de:20b5`로 보임 — pci.ids를 읽지 않음). vGPU 관리자는 형식 목록으로만 판정한다.
+  다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
+  파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
 - **CLI·화면 빈틈**: `gpu pool create`는 셀렉터 풀만(손 장치·`allowed_folders`·`vf`는 `apply`/Terraform), 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸, 폴더 할당량 `gpus`,
   `usage --include gpu`, 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 VM GPU 청구 고치기(만들기·비우기 정책·게스트 지표만), 풀 `allowed_folders`·손

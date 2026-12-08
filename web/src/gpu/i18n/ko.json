@@ -1,6 +1,6 @@
 {
   "gpu": {
-    "pageHint": "GPU 풀은 VM에 GPU를 통째로(passthrough)·MIG 조각으로·vGPU로 이름으로 줍니다. 그래서 VM은 그 풀의 장치가 있는 노드면 어디서든 돕니다.",
+    "pageHint": "GPU 풀은 VM에 GPU를 통째로(passthrough)·MIG 조각으로·vGPU로 이름으로 줍니다. 그래서 VM은 그 풀의 장치가 있는 노드면 어디서든 돕니다. NPU(AI 가속기)도 같은 풀로 통째로 줍니다.",
     "createGroup": "GPU 노드 그룹 만들기",
     "empty": "찾은 GPU가 없습니다",
     "emptyHint": "노드가 GPU를 찾으면 여기에 보입니다. 노드마다 IOMMU와 vfio를 확인하세요. GPU 자동 멤버 노드 그룹을 두면 GPU 노드를 한데 묶습니다.",
@@ -67,10 +67,10 @@
       "name": "이름",
       "nameRequired": "이름을 입력하세요.",
       "mode": "방식",
-      "model": "GPU 모델",
+      "model": "GPU·NPU 모델",
       "modelHint": "벤더·장치 ID가 같은 장치들입니다. 풀 하나에는 한 모델을 두세요.",
-      "noModels": "노드에서 찾은 GPU가 없습니다.",
-      "modelRequired": "GPU 모델을 고르세요.",
+      "noModels": "노드에서 찾은 GPU·NPU가 없습니다.",
+      "modelRequired": "GPU·NPU 모델을 고르세요.",
       "pickModel": "모델 고르기",
       "keepSelector": "지금 장치 조건 그대로",
       "modelOption_one": "{{model}} ({{key}}) · 장치 {{count}}개",
@@ -116,7 +116,10 @@
       "vgpuManager": "vGPU 관리자",
       "nvml": "NVML",
       "devices": "장치",
-      "device": "장치"
+      "device": "장치",
+      "nvswitches": "NVSwitch",
+      "nvswitchCount_one": "{{count}}개(HGX)",
+      "nvswitchCount_other": "{{count}}개(HGX)"
     },
     "check": {
       "title": "준비 점검",
@@ -204,6 +207,9 @@
         "restart": "노드를 비울 때 이 VM을 끄고 다른 GPU 노드에서 켭니다.",
         "stop": "노드를 비울 때 이 VM을 끕니다."
       }
+    },
+    "kind": {
+      "npu": "NPU"
     }
   }
 }

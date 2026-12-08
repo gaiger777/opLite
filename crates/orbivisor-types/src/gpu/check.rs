@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::node::{GpuIsolation, NodeGpuConfig, NodeGpus};
+use super::node::{AccelKind, GpuIsolation, GpuVendor, NodeGpuConfig, NodeGpus};
 use super::pool::{GpuMode, GpuPool, owner};
 
 /// 점검 줄의 상태
@@ -109,9 +109,10 @@ pub fn gpu_check(
             (d, pool)
         })
         .collect();
-    let needs_vgpu = owned
-        .iter()
-        .any(|(_, p)| p.is_some_and(|p| p.spec.mode != GpuMode::Passthrough));
+    // NVIDIA 장치를 가진 vgpu·mig 풀만 NVIDIA 드라이버가 있어야 한다(다른 장치는 장치 줄이 실패 — 계획 95).
+    let needs_vgpu = owned.iter().any(|(d, p)| {
+        d.vendor == GpuVendor::Nvidia && p.is_some_and(|p| p.spec.mode != GpuMode::Passthrough)
+    });
     match &gpus.nvidia {
         None if needs_vgpu => push(
             "nvidia driver",
@@ -149,6 +150,44 @@ pub fn gpu_check(
                     None,
                 );
             }
+        }
+    }
+    // HGX NVLink 패브릭(계획 95): NVSwitch 보드(A100·H100·H200 — NVSwitch가 PCI에 보임)와 HGX B200·B300(CX7 다리 뒤라 GPU
+    // id로 앎). passthrough 풀이 그 GPU를 가지면 Fabric Manager 길을 안내한다(NVIDIA Fabric Manager 안내서).
+    let hgx5 = owned.iter().any(|(d, p)| {
+        p.is_some() && super::known_model(&d.vendor_id, &d.device_id).is_some_and(|m| m.nvlink5_hgx)
+    });
+    let passthrough_nvidia = owned.iter().any(|(d, p)| {
+        d.vendor == GpuVendor::Nvidia && p.is_some_and(|p| p.spec.mode == GpuMode::Passthrough)
+    });
+    if !gpus.nvswitches.is_empty() || hgx5 {
+        let board = if gpus.nvswitches.is_empty() {
+            "HGX B200/B300 board (NVSwitches behind the CX7 bridge)".to_string()
+        } else {
+            format!("{} NVSwitches (HGX board)", gpus.nvswitches.len())
+        };
+        let manager = if hgx5 {
+            "Fabric Manager and NVLSM"
+        } else {
+            "Fabric Manager"
+        };
+        if passthrough_nvidia {
+            push(
+                "nvlink fabric",
+                CheckState::Warn,
+                format!(
+                    "{board}: passthrough GPUs need {manager} to set up NVLink — shared NVSwitch mode \
+                     (in a service VM) or one VM with all GPUs and the fabric devices (full passthrough)"
+                ),
+                None,
+            );
+        } else {
+            push(
+                "nvlink fabric",
+                CheckState::Ok,
+                format!("{board}: vGPU and MIG need {manager} running on the host"),
+                None,
+            );
         }
     }
     let mut devices = owned;
@@ -203,6 +242,15 @@ pub fn gpu_check(
                     }
                 }
             },
+            GpuMode::Vgpu | GpuMode::Mig if d.vendor != GpuVendor::Nvidia => (
+                CheckState::Fail,
+                format!(
+                    "only NVIDIA GPUs offer {}; put this {} in a passthrough pool (SR-IOV VFs with select.vf)",
+                    pool.spec.mode.as_str(),
+                    kind_name(d.kind)
+                ),
+                None,
+            ),
             GpuMode::Vgpu => {
                 let types = d.vgpu_types.iter().filter(|t| !t.mig_backed()).count();
                 if types == 0 {
@@ -246,6 +294,18 @@ pub fn gpu_check(
             },
         };
         push(a, state, detail, fix);
+        // MIG 배치가 이 모델에서 될 수 있는지(계획 95 — MIG 안내서 표가 있는 모델만)
+        if pool.spec.mode == GpuMode::Mig
+            && let Some(problem) = super::known_model(&d.vendor_id, &d.device_id)
+                .and_then(|m| super::mig_layout_problem(m, &pool.spec.mig_layout))
+        {
+            push(
+                &format!("{a} mig layout"),
+                CheckState::Warn,
+                format!("mig gpu pool {name}: {problem}"),
+                None,
+            );
+        }
     }
     for (address, want) in &config.vfs {
         let item = format!("{address} vfs");
@@ -278,6 +338,14 @@ pub fn gpu_check(
         }
     }
     out
+}
+
+/// 점검 글의 장치 이름
+fn kind_name(kind: AccelKind) -> &'static str {
+    match kind {
+        AccelKind::Gpu => "GPU",
+        AccelKind::Npu => "NPU",
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +391,7 @@ mod tests {
         GpuDevice {
             address: address.into(),
             vendor_id: "10de".into(),
+            vendor: GpuVendor::Nvidia,
             device_id: device_id.into(),
             iommu_group: Some(3),
             isolation: GpuIsolation::Isolated,
@@ -398,6 +467,7 @@ mod tests {
                 pending,
                 sriov,
             ],
+            nvswitches: vec![],
             error: Some("nvml timed out".into()),
         };
         let config = NodeGpuConfig {
@@ -487,5 +557,170 @@ mod tests {
             assert_eq!(got, want);
         }
         assert_eq!(lines.len(), want.len(), "{lines:#?}");
+    }
+
+    /// 계획 95: 모델별 점검 — HGX(NVSwitch·Blackwell)의 NVLink 패브릭, MIG 배치 표, NVIDIA 아닌 장치의 vgpu·mig 풀
+    fn ready_node(devices: Vec<GpuDevice>, nvswitches: &[&str]) -> NodeGpus {
+        NodeGpus {
+            iommu: IommuState {
+                enabled: true,
+                interrupt_remapping: true,
+            },
+            vfio: true,
+            devices,
+            nvswitches: nvswitches.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn lines_from(lines: &[CheckLine], item: &str) -> Vec<CheckLine> {
+        lines
+            .iter()
+            .filter(|l| l.item.starts_with(item))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn hgx_fabric_lines() {
+        let none = BTreeSet::new();
+        let cfg = NodeGpuConfig::default();
+        // HGX H100: NVSwitch 넷, passthrough 풀 → 경고
+        let h100 = ready_node(
+            vec![
+                device("0000:18:00.0", "2330"),
+                device("0000:2a:00.0", "2330"),
+            ],
+            &[
+                "0000:05:00.0",
+                "0000:06:00.0",
+                "0000:07:00.0",
+                "0000:08:00.0",
+            ],
+        );
+        let pt = pool("h100", GpuMode::Passthrough, "2330");
+        let lines = gpu_check("n1", &none, &h100, &cfg, &[&pt]);
+        assert_eq!(
+            lines_from(&lines, "nvlink"),
+            [line(
+                "nvlink fabric",
+                CheckState::Warn,
+                "4 NVSwitches (HGX board): passthrough GPUs need Fabric Manager to set up NVLink — shared \
+                 NVSwitch mode (in a service VM) or one VM with all GPUs and the fabric devices (full passthrough)",
+                None
+            )]
+        );
+        // 같은 보드를 MIG 풀로 → 정보(ok)
+        let mut mig = pool("h100", GpuMode::Mig, "2330");
+        mig.spec.mig_layout = vec!["3g.40gb".into(), "3g.40gb".into()];
+        let lines = gpu_check("n1", &none, &h100, &cfg, &[&mig]);
+        assert_eq!(
+            lines_from(&lines, "nvlink"),
+            [line(
+                "nvlink fabric",
+                CheckState::Ok,
+                "4 NVSwitches (HGX board): vGPU and MIG need Fabric Manager running on the host",
+                None
+            )]
+        );
+        // HGX B300: NVSwitch가 PCI에 없음 — GPU id로 안다(풀이 가질 때만).
+        let b300 = ready_node(vec![device("0000:18:00.0", "3182")], &[]);
+        let pt = pool("b300", GpuMode::Passthrough, "3182");
+        let lines = gpu_check("n1", &none, &b300, &cfg, &[&pt]);
+        assert_eq!(
+            lines_from(&lines, "nvlink"),
+            [line(
+                "nvlink fabric",
+                CheckState::Warn,
+                "HGX B200/B300 board (NVSwitches behind the CX7 bridge): passthrough GPUs need Fabric Manager \
+                 and NVLSM to set up NVLink — shared NVSwitch mode (in a service VM) or one VM with all GPUs and \
+                 the fabric devices (full passthrough)",
+                None
+            )]
+        );
+        assert!(lines_from(&gpu_check("n1", &none, &b300, &cfg, &[]), "nvlink").is_empty());
+        // PCIe H100(NVSwitch 없음)은 줄이 없다.
+        let pcie = ready_node(vec![device("0000:18:00.0", "2331")], &[]);
+        let pt = pool("h100", GpuMode::Passthrough, "2331");
+        assert!(lines_from(&gpu_check("n1", &none, &pcie, &cfg, &[&pt]), "nvlink").is_empty());
+    }
+
+    #[test]
+    fn mig_layout_per_model() {
+        let none = BTreeSet::new();
+        let cfg = NodeGpuConfig::default();
+        let mut h200 = device("0000:18:00.0", "2335");
+        h200.mig = Some(MigState {
+            enabled: true,
+            ..Default::default()
+        });
+        let node = ready_node(vec![h200], &[]);
+        let mut p = pool("h200", GpuMode::Mig, "2335");
+        p.spec.mig_layout = vec!["3g.71gb".into(), "3g.71gb".into(), "1g.18gb+me".into()];
+        let lines = gpu_check("n1", &none, &node, &cfg, &[&p]);
+        assert!(
+            lines_from(&lines, "0000:18:00.0 mig").is_empty(),
+            "{lines:#?}"
+        );
+        // A100 80GB 배치를 H200에 → 경고
+        p.spec.mig_layout = vec!["7g.80gb".into()];
+        let lines = gpu_check("n1", &none, &node, &cfg, &[&p]);
+        assert_eq!(
+            lines_from(&lines, "0000:18:00.0 mig"),
+            [line(
+                "0000:18:00.0 mig layout",
+                CheckState::Warn,
+                "mig gpu pool h200: 7g.80gb is not a MIG profile of NVIDIA H200 SXM 141GB (1g.18gb, \
+                 1g.18gb+me, 1g.35gb, 2g.35gb, 3g.71gb, 4g.71gb, 7g.141gb)",
+                None
+            )]
+        );
+    }
+
+    #[test]
+    fn npus_only_pass_through() {
+        let none = BTreeSet::new();
+        let cfg = NodeGpuConfig::default();
+        let mut rngd = device("0000:4e:00.0", "0001");
+        rngd.vendor_id = "1ed2".into();
+        rngd.vendor = GpuVendor::Furiosa;
+        rngd.kind = AccelKind::Npu;
+        let node = ready_node(vec![rngd], &[]);
+        let select = |mode| {
+            let mut p = pool("rngd", mode, "0001");
+            p.spec.select.as_mut().unwrap().vendor_id = "1ed2".into();
+            p
+        };
+        let lines = gpu_check("n1", &none, &node, &cfg, &[&select(GpuMode::Passthrough)]);
+        assert_eq!(
+            lines_from(&lines, "0000:4e"),
+            [line(
+                "0000:4e:00.0",
+                CheckState::Ok,
+                "passthrough gpu pool rngd, vfio-pci, IOMMU group 3",
+                None
+            )]
+        );
+        let lines = gpu_check("n1", &none, &node, &cfg, &[&select(GpuMode::Mig)]);
+        assert_eq!(
+            lines_from(&lines, "0000:4e"),
+            [line(
+                "0000:4e:00.0",
+                CheckState::Fail,
+                "only NVIDIA GPUs offer mig; put this NPU in a passthrough pool (SR-IOV VFs with select.vf)",
+                None
+            )]
+        );
+        // NVIDIA 드라이버가 없어도 NPU 노드는 NVIDIA 줄을 내지 않는다(vgpu 풀이 NPU만 가질 때는 장치 줄만 실패).
+        let lines = gpu_check("n1", &none, &node, &cfg, &[&select(GpuMode::Vgpu)]);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.item == "0000:4e:00.0" && l.state == CheckState::Fail)
+        );
+        assert!(
+            lines.iter().all(|l| !l.item.starts_with("nvidia")),
+            "{lines:#?}"
+        );
     }
 }

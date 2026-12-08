@@ -4,7 +4,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { GPU_NODE, GPU_NODE_B, ROWS } from "@/gpu/testFixtures";
+import { GPU_NODE, GPU_NODE_B, L40S, ROWS } from "@/gpu/testFixtures";
 import { NodeDetailPage } from "@/nodes/NodeDetailPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { history, NODE } from "@/test/fixtures";
@@ -168,4 +168,34 @@ it("excludes a device and sets VFs with the whole node spec", async () => {
     labels: {},
     spec: { ...GPU_NODE_B.spec, gpu: { exclude: ["0000:81:00.0"], vfs: { "0000:81:00.0": 8 } } },
   });
+});
+
+// 계획 95: HGX 노드의 NVSwitch 수, NPU는 종류와 (모르면) 제조사·PCI id 이름
+it("shows NVSwitches and names NPUs", async () => {
+  const rngd = {
+    ...L40S,
+    address: "0000:4e:00.0",
+    vendor: "furiosa" as const,
+    vendor_id: "1ed2",
+    device_id: "0001",
+    kind: "npu" as const,
+    model: "",
+    vgpu_types: [],
+  };
+  const host = GPU_NODE.status.gpus!;
+  mockNode({
+    ...GPU_NODE,
+    status: {
+      ...GPU_NODE.status,
+      gpus: {
+        ...host,
+        devices: [rngd],
+        nvswitches: ["0000:05:00.0", "0000:06:00.0", "0000:07:00.0", "0000:08:00.0"],
+      },
+    },
+  });
+  renderPage(<NodeDetailPage />, { path: "/nodes/:name", url: "/nodes/node-a?tab=gpu" });
+  expect(await screen.findByText("4 (HGX)")).toBeInTheDocument();
+  const npu = await screen.findByRole("region", { name: "FuriosaAI 1ed2:0001 · 0000:4e:00.0" });
+  expect(npu).toHaveTextContent("NPU");
 });

@@ -9,7 +9,7 @@
         "state": "isolated"
       },
       "memory_mib": 65520,
-      "model": "",
+      "model": "AMD Instinct MI210",
       "numa_node": 1,
       "vendor": "amd",
       "vendor_id": "1002",

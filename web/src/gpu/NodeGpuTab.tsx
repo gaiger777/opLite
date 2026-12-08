@@ -34,7 +34,7 @@ import {
 } from "@/gpu/api";
 import { GPU_CHARTS, GpuCharts } from "@/gpu/GpuCharts";
 import { MigLayout } from "@/gpu/MigLayout";
-import { isPhysical } from "@/gpu/model";
+import { deviceName, isNpu, isPhysical } from "@/gpu/model";
 import { formatMib } from "@/lib/format";
 
 const TONE: Record<CheckLine["state"], StatusTone> = {
@@ -107,6 +107,11 @@ export function NodeGpuTab({ node }: { node: Node }) {
                 </Fact>
               </>
             )}
+            {(host.nvswitches?.length ?? 0) > 0 && (
+              <Fact label={t("gpu.node.nvswitches")}>
+                {t("gpu.node.nvswitchCount", { count: host.nvswitches?.length ?? 0 })}
+              </Fact>
+            )}
             {host.error && <p className="break-words text-danger-fg sm:col-span-2">{host.error}</p>}
           </dl>
         ) : (
@@ -133,7 +138,7 @@ export function NodeGpuTab({ node }: { node: Node }) {
               >
                 {devices.map((d) => (
                   <NativeSelectOption key={d.address} value={d.address}>
-                    {`${d.address} · ${d.model}`}
+                    {`${d.address} · ${deviceName(d)}`}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -219,6 +224,7 @@ function DeviceSection({
   const { t } = useTranslation();
   const history = useGpuHistory(node.id, device.address, range);
   const facts = [
+    isNpu(device) && t("gpu.kind.npu"),
     device.driver && t("gpu.device.driver", { driver: device.driver }),
     row?.pool ? t("gpu.device.pool", { pool: row.pool }) : t("gpu.device.noPool"),
     device.memory_mib !== undefined && formatMib(device.memory_mib),
@@ -236,7 +242,7 @@ function DeviceSection({
   return (
     <Section
       level={3}
-      title={`${device.model} · ${device.address}`}
+      title={`${deviceName(device)} · ${device.address}`}
       description={facts.join(" · ")}
     >
       <div className="flex flex-col gap-4">
@@ -250,7 +256,7 @@ function DeviceSection({
             <span className="text-sm font-medium">{t("gpu.mig.title")}</span>
             <MigLayout
               layout={device.mig.instances ?? []}
-              label={`${device.model} ${device.address}`}
+              label={`${deviceName(device)} ${device.address}`}
             />
             {(device.mig.layout_pending || device.mig.reset_required) && (
               <p className="text-xs text-warning-fg">
@@ -377,7 +383,7 @@ function GpuConfigDialog({
                   }
                 />
                 <span className="min-w-0 break-words">
-                  {d.model} <span className="font-mono text-xs">{d.address}</span>
+                  {deviceName(d)} <span className="font-mono text-xs">{d.address}</span>
                   {d.boot_vga && ` · ${t("gpu.device.bootVga")}`}
                 </span>
               </label>
@@ -394,7 +400,7 @@ function GpuConfigDialog({
             .map((d) => (
               <label key={d.address} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="min-w-0 flex-1 break-words">
-                  {d.model} <span className="font-mono text-xs">{d.address}</span>
+                  {deviceName(d)} <span className="font-mono text-xs">{d.address}</span>
                 </span>
                 <Input
                   type="number"

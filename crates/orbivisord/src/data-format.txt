@@ -273,3 +273,5 @@
 1 5378058f9f8b8348bc746b24ecbe63b6b6aa6c70dba7a9c41d2962f68fb6e3a9
 # 계획 94-8b: 시뮬레이션 add_vms에 선택 칸 gpus·placement(비면 쓰지 않음 — 기존 바이트 그대로, 저장되는 계획 결과도 앞 판이 읽는다) → 같은 번호
 1 9d123bad8ccd49b070373601dd38824f76a0baf38d60171b371251dee97ad80a
+# 계획 95: GPU 장치 `kind`(gpu|npu — GPU면 안 씀)·`NodeGpus.nvswitches`(비면 안 씀)·`GpuVendor` 값 다섯(habana·huawei·rebellions·furiosa·tenstorrent — 앞 판은 `#[serde(other)]`로 other) → 앞 판이 풂, 같은 번호
+1 e97ee1770ded1909afcb7b79652572e712d2be268a7a1bd17d74f855c4f0338e

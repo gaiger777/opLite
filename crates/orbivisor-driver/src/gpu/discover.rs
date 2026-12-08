@@ -1,12 +1,14 @@
 //! 노드 GPU 찾기(설계 §4.1): sysfs·procfs 뿌리(`{root}/sys`·`{root}/proc`)를 읽어 [`NodeGpus`]를 만든다. 시험은 가짜 트리를 쓴다.
+//! 계획 95: NPU도 같은 클래스(0x1200)로 찾아 종류(`kind`)를 달고, NVML이 없으면 알려진 PCI id 표의 이름을 쓰며, HGX
+//! NVSwitch를 따로 모은다.
 //! 읽기만 한다 — 묶기·VF·MIG는 [`super::bind`]·[`super::nvidia`]. VM 사용(`in_use_by`)은 부르는 쪽(노드 루프)이 채운다.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use orbivisor_types::gpu::{
-    GpuDevice, GpuIsolation, GpuVendor, IommuState, NodeGpus, NvidiaHost, SriovVfs, VgpuMode,
-    VgpuType, same_slot,
+    AccelKind, GpuDevice, GpuIsolation, GpuVendor, IommuState, NodeGpus, NvidiaHost, SriovVfs,
+    VgpuMode, VgpuType, is_nvswitch, known_model, same_slot,
 };
 
 use super::nvidia::{
@@ -75,14 +77,21 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
     };
     let by_address: BTreeMap<&str, _> = nvml_gpus.iter().map(|g| (g.address.as_str(), g)).collect();
     let mut devices = Vec::new();
+    let mut nvswitches = Vec::new();
     for address in &all {
         let dir = devices_dir.join(address);
         let class = read(&dir.join("class")).unwrap_or_default();
         let class = hex_id(&class);
+        let vendor_id = hex_id(&read(&dir.join("vendor")).unwrap_or_default());
+        let device_id = hex_id(&read(&dir.join("device")).unwrap_or_default());
+        // HGX NVSwitch(계획 95): GPU가 아니고 클래스도 확인하지 못해 device id로 안다.
+        if is_nvswitch(&vendor_id, &device_id) {
+            nvswitches.push(address.clone());
+            continue;
+        }
         if !GPU_CLASSES.iter().any(|c| class.starts_with(c)) {
             continue;
         }
-        let vendor_id = hex_id(&read(&dir.join("vendor")).unwrap_or_default());
         let iommu_group = link_name(&dir.join("iommu_group")).and_then(|g| g.parse().ok());
         let vf_of = link_name(&dir.join("physfn"));
         let isolation = match iommu_group {
@@ -140,12 +149,20 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
             None => None,
         };
         let (vgpu_types, current_vgpu_type) = mdev_types(&dir);
+        let vendor = GpuVendor::from_id(&vendor_id);
+        let model = match nv {
+            Some(g) => g.name.clone(),
+            None => known_model(&vendor_id, &device_id)
+                .map(|m| m.name.to_string())
+                .unwrap_or_default(),
+        };
         devices.push(GpuDevice {
             address: address.clone(),
-            vendor: GpuVendor::from_id(&vendor_id),
+            vendor,
+            kind: AccelKind::of(vendor, &class),
             vendor_id,
-            device_id: hex_id(&read(&dir.join("device")).unwrap_or_default()),
-            model: nv.map(|g| g.name.clone()).unwrap_or_default(),
+            device_id,
+            model,
             numa_node: read(&dir.join("numa_node")).and_then(|n| n.parse().ok()),
             iommu_group,
             isolation,
@@ -193,6 +210,7 @@ pub fn discover_with(root: &Path, nvml: &dyn Nvml, known: &mut VendorTypes) -> N
         vfio: sys.join("bus/pci/drivers/vfio-pci").is_dir(),
         nvidia,
         devices,
+        nvswitches,
         error,
     }
 }

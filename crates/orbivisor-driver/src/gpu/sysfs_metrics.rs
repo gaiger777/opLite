@@ -2,6 +2,8 @@
 //!
 //! - AMD(amdgpu): `gpu_busy_percent`(%), `mem_info_vram_{used,total}`(바이트), hwmon `temp1_input`(m°C)·`power1_average`(µW).
 //! - Intel(i915): hwmon 온도·전력(있으면), `drm/card*/gt_act_freq_mhz`(지금 클럭). 사용률은 PMU라 읽지 않는다(없음).
+//! - NPU(계획 95): 장치 아래 hwmon의 온도·전력만(Gaudi `habanalabs`·Tenstorrent `tt-kmd`는 hwmon을 등록함). 사용률·메모리는
+//!   제조사 CLI(`hl-smi`·`furiosa-smi`·`rbln-smi`·`npu-smi`)에만 있어 읽지 않는다.
 //!
 //! 장치 디렉터리는 `{root}/sys/bus/pci/devices/<주소>`이고 시험은 가짜 트리를 쓴다.
 
