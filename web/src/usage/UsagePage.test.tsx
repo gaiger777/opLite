@@ -265,7 +265,7 @@ it("hides the menu entry while a node does not know metering", () => {
     }).map((i) => i.id);
   expect(ids()).toContain("usage");
   expect(ids((f) => f === "metering")).not.toContain("usage");
-  expect(ids(() => false)).toEqual(["vms", "templates", "usage", "kubernetes", "media"]);
+  expect(ids(() => false)).toEqual(["vms", "templates", "usage", "kubernetes", "media", "migrate"]);
 });
 
 it("keeps the old rows while a new period loads (no flash of an empty table)", async () => {
