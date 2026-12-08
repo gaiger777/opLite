@@ -95,7 +95,7 @@ pub(crate) fn cut<S: Clone>(spans: Vec<Span<S>>, active: &[(u64, u64)]) -> Vec<S
 }
 
 /// 할당 적분 + 사용 합 + 덮음의 분모
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Acc {
     pub alloc: AllocTotals,
     pub usage: UsageTotals,
@@ -271,7 +271,7 @@ impl VmCalc {
         if let Some(i) = seg_of_hour(&self.segs, hour) {
             self.segs[i].acc.usage.add(t);
             if let Some(h) = &mut self.hours {
-                h.push((hour, i, *t));
+                h.push((hour, i, t.clone()));
             }
         }
     }

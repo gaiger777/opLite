@@ -72,6 +72,7 @@ VM만 `state`(`running`·`stopped`)다. 한 파일에 여러 문서(`---`)를 �
 | `Settings` | `220-settings.yaml` | 하나뿐(`metadata.name: cluster`), 지우지 않는다(가지치기도 건너뜀). 구독 키·이미지 카탈로그는 매니페스트 밖 |
 | `AcmeAccount`·`AcmeDns`·`Certificate` | `230`~`250` | 계정 키는 서버가 만든다(매니페스트·diff에 없음), 계정은 `email`·`ca_bundle`만 바뀐다. 계정 만들기는 CA에 곧 등록한다 |
 | `NodeHardware` | `260-node-hardware.yaml` | 노드 하드웨어 감시 설정(계획 82): `metadata.name`은 노드 이름, spec은 `PUT /nodes/{key}/hardware-settings` 본문(`bmc`·`inband_ipmi`·`smart`·`ignore`). `bmc.password`는 비밀 칸 |
+| `NodeGroup`·`GpuPool` | `280-node-groups.yaml`·`290-gpu-pools.yaml` | 노드 그룹·GPU 풀(계획 94 — [GPU](gpu.md#선언형terraform)). 적용 차례 노드 그룹 → GPU 풀 → VM, 풀 `allowed_folders`는 VM 폴더 경로. VM의 `gpus`·`placement.node_group`이 이 둘을 가리킨다 |
 
 사용자·노드·Task·스냅샷·백업·가져오기·이전·내보내기·SDN 설치·Ceph·토큰·2단계 인증은 매니페스트 종류가 아니다.
 

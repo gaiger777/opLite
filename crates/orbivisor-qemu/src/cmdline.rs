@@ -55,6 +55,12 @@ pub enum CmdlineError {
     LiveRestoreDisks { disks: usize, wired: usize },
     #[error("a file restore helper takes at most {MAX_HELPER_DISKS} disks (the backup has {0})")]
     TooManyHelperDisks(usize),
+    #[error(
+        "gpu_vfio_missing: this node has no vfio-pci driver for GPUs; load the vfio-pci module (modprobe vfio-pci) and restart orbivisord"
+    )]
+    GpuVfioMissing,
+    #[error("at most {} GPUs per VM are supported", crate::gpu::MAX_GPUS)]
+    TooManyGpus,
     #[error(transparent)]
     Cpu(#[from] CpuError),
 }
@@ -179,8 +185,9 @@ fn build(
             ),
         ),
     }
-    // virtio-mem: 켤 때 메모리 위로 상한까지의 자리
-    let virtio_mem = layout.filter(|l| l.max_memory_mib > spec.memory_mib);
+    // virtio-mem: 켤 때 메모리 위로 상한까지의 자리. GPU VM(계획 94-4)은 vfio가 게스트 메모리를 모두 고정하므로 두지
+    // 않는다([`check_layout`]).
+    let virtio_mem = layout.filter(|l| l.max_memory_mib > spec.memory_mib && spec.gpus.is_empty());
     match virtio_mem {
         Some(l) => a.opt(
             "-m",
@@ -243,7 +250,10 @@ fn build(
         Arch::Aarch64 if windows_arm => "ramfb,id=video0",
         Arch::Aarch64 => "virtio-gpu-pci,id=video0",
     };
-    a.opt("-device", video.to_string());
+    // 주 화면으로 쓰는 GPU(계획 94-4)가 있으면 흉내 화면을 두지 않는다.
+    if !spec.gpus.iter().any(|g| g.display) {
+        a.opt("-device", video.to_string());
+    }
     a.opt("-device", "qemu-xhci,id=usb".to_string());
     a.opt("-device", "usb-tablet,bus=usb.0".to_string());
     a.opt("-device", "usb-kbd,bus=usb.0".to_string());
@@ -490,6 +500,11 @@ fn build(
         a.opt("-device", dev.to_string());
     }
 
+    // GPU(계획 94-4)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다(전용 루트 포트 slot `0x1c`).
+    for (flag, value) in crate::gpu::gpu_args(&spec.gpus, spec.machine, spec.firmware) {
+        a.opt(flag, value);
+    }
+
     a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
     a.opt(
         "-qmp",
@@ -691,6 +706,12 @@ fn check_compat(spec: &VmRuntimeSpec, host: &HostProfile) -> Result<(), CmdlineE
     if sata_devices > Q35_SATA_PORTS {
         return Err(CmdlineError::TooManySataDevices);
     }
+    if !spec.gpus.is_empty() && !host.vfio {
+        return Err(CmdlineError::GpuVfioMissing);
+    }
+    if spec.gpus.len() > crate::gpu::MAX_GPUS {
+        return Err(CmdlineError::TooManyGpus);
+    }
     if let Some(layout) = &spec.hotplug {
         check_layout(spec, host, layout)?;
     }
@@ -710,6 +731,8 @@ fn check_layout(
     if layout.ports > HOTPLUG_PORTS {
         return Err(CmdlineError::TooManyPorts);
     }
+    // GPU VM(계획 94-4)은 메모리 상한이 있어도 virtio-mem을 달지 않는다: vfio가 게스트 메모리를 모두 고정(pin)하므로
+    // 꽂고 빼는 메모리·balloon이 소용없다(청구 검사가 `max_memory_mib`를 막고, 여기서는 옛 배치로 켤 때도 빠진다).
     let missing = |kind, count: usize, boot: u8, ports: &[u8]| {
         (usize::from(boot)..count)
             .find(|&i| ports.get(i - usize::from(boot)).is_none())
@@ -1087,6 +1110,7 @@ mod tests {
 
     fn x86_host() -> HostProfile {
         HostProfile {
+            vfio: false,
             arch: Arch::X86_64,
             accel: Accel::Kvm,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-x86_64"),
@@ -1106,6 +1130,7 @@ mod tests {
 
     fn x86_spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
             id: Uuid::nil(),
@@ -1557,6 +1582,58 @@ mod tests {
     fn x86_kvm_hotplug_layout() {
         let args = build_cmdline(&hotplug_spec(), &x86_host(), &paths()).unwrap();
         insta::assert_snapshot!(args.join("\n"));
+    }
+
+    /// GPU VM(계획 94-4): GPU 인자를 TPM 뒤·`-vnc` 앞에 더하고(앞 장치 주소 그대로), virtio-mem은 빼며(`-m`에 `maxmem`
+    /// 없음), 주 화면 GPU면 흉내 화면을 뺀다. vfio-pci가 없는 노드는 켜지 않는다(`gpu_vfio_missing`).
+    #[test]
+    fn gpu_vms_get_vfio_devices_without_virtio_mem() {
+        use orbivisor_types::runtime::{GpuSource, RuntimeGpu};
+        let mut host = x86_host();
+        host.vfio = true;
+        let base = hotplug_spec();
+        let before = build_cmdline(&base, &host, &paths()).unwrap();
+        let mut spec = base.clone();
+        spec.gpus = vec![RuntimeGpu {
+            source: GpuSource::Pci("0000:41:00.0".into()),
+            functions: vec!["0000:41:00.1".into()],
+            display: false,
+            bar_bytes: 0,
+        }];
+        let args = build_cmdline(&spec, &host, &paths()).unwrap();
+        // virtio-mem 인자(`maxmem`·`vmem0`)를 빼고 GPU 인자를 `-vnc` 앞에 넣으면 GPU 없는 명령줄과 같다.
+        let mut without_mem: Vec<String> = Vec::new();
+        for a in &before {
+            if a.contains("vmem0") {
+                without_mem.pop();
+            } else {
+                without_mem.push(a.replace(",maxmem=16384M", ""));
+            }
+        }
+        let vnc = without_mem.iter().position(|a| a == "-vnc").unwrap();
+        let mut want = without_mem.clone();
+        want.splice(
+            vnc..vnc,
+            [
+                "-device",
+                "pcie-root-port,id=gpup0,bus=pcie.0,chassis=64,addr=0x1c.0,multifunction=on",
+                "-device",
+                "vfio-pci,host=0000:41:00.0,id=gpu0,bus=gpup0,addr=0x0.0,multifunction=on",
+                "-device",
+                "vfio-pci,host=0000:41:00.1,id=gpu0f1,bus=gpup0,addr=0x0.1",
+            ]
+            .map(String::from),
+        );
+        assert_eq!(args, want);
+        // 주 화면 GPU: 흉내 화면(`VGA`)이 없다.
+        spec.gpus[0].display = true;
+        let args = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(!args.contains(&"VGA,id=video0".to_string()));
+        assert!(before.contains(&"VGA,id=video0".to_string()));
+        assert_eq!(
+            build_cmdline(&spec, &x86_host(), &paths()).unwrap_err(),
+            CmdlineError::GpuVfioMissing
+        );
     }
 
     /// 배치가 없으면 상한이 있어도 옛 명령줄과 바이트까지 같다.

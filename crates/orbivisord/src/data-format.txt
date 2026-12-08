@@ -247,3 +247,29 @@
 # 규칙을 지우고 대기 노드를 깨운다. 계량 장부의 판 2 줄은 지울 수 없어, 전력 칸을 쓴 장부는 앞 판으로 되돌릴 수 없다.
 # 계획 93-7: API 응답형 NodePowerView → NodePowerReading 이름 바꿈(OpenAPI 이름 겹침) — 저장 자료가 아니라 같은 번호.
 1 7dd659861c7efc7369955789ffd40a79e250e92371fb900a06f6f56c27f21a40
+# 계획 94-1(GPU 타입): 새 종류 GpuPool·NodeGroup(Kind 끝에 더함 — 아직 API 스키마 밖이라 지문에는 다음 단계에서 들어감), VmSpec.gpus·gpu_policy·
+# gpu_guest_metrics·placement.node_group·placement.mode, VmStatus.gpus, NodeSpec.gpu, NodeStatus.gpus, PlacementRuleSpec.node_group,
+# HaGroupSpec.node_group(그때 nodes는 비어도 됨 — 읽을 때 nodes 기본 []), FolderQuota.gpus, 권한 gpu.use. 모두 비면 쓰지 않아 GPU를 쓰지
+# 않는 클러스터는 바이트 그대로이고(고정물 시험 gpu::tests::old_resources_keep_their_bytes), 넣기는 기능 gpu가 모든 노드에 있을 때만
+# 받는다(94-3·94-7) — 섞인 판에서는 새 자료가 생기지 않는다 → 같은 번호. GPU 칸을 쓴 뒤 앞 판으로 되돌리기는 지원하지 않는다(계획 93과 같은 규칙).
+1 7c6055c869623074096cc0eb53f02c83f39eb5ececa0db1f48cb1b1e4e6195b8
+# 계획 94-2(노드 GPU 루프): MigState.layout_pending(비면 안 씀 — 풀 MIG 배치가 다르나 VM이 써서 미룸). NodeStatus.gpus 안의 칸이고 노드가
+# 기능 gpu가 모든 노드에 있을 때만 쓴다 → 같은 번호.
+1 b2d04a91ec6f254b1d0ecc7d775227f419452de21602b095f97e1a3185fa3250
+# 계획 94-4(GPU 켜기 생애): RunningHardware.gpus(비면 안 씀 — 켤 때 붙인 GPU 할당). GPU 청구가 있는 VM만 쓰고, 청구는 기능 gpu 뒤에만
+# 받는다 → 같은 번호.
+1 b0b66b282c02aa8f39d4936328348854a715ad86bd67f7c22b964ba77473da58
+# 계획 94-5: VmHaStatus.waiting·TaskOp vm-move-cold·복원/DR/fleet gpu_pools(모두 비면 안 씀, 기능 gpu 뒤) → 같은 번호.
+1 91f25c1f953d5b4a8580bdc865c169f0368dd42a33c2bd6640243a2669a24824
+# 계획 94-6(GPU 모니터링): 경보 조건 gpu_xid·gpu_ecc_uncorrectable·gpu_temperature·gpu_missing·gpu_pool_exhausted와 대상 종류 gpu_pool.
+# 규칙은 기능 gpu가 모든 노드에 있을 때만 받고 깐다 → 같은 번호.
+1 a82045292131f78f7e80449107641b7c4d1b63bfd78d74cf03534f562e8f9a9a
+# 94-5·94-6 합침 → 같은 번호.
+1 c53b90ab3d5e7c332af1a933c9acc39ed60b7dcce71d984ebb43e3a5f4ad75e2
+# 계획 94-7: 사용 칸·날 합의 GPU 초(`UsageSlot.gpu`·`UsageTotals.gpu` — 선택 칸, 계량기가 기능 `gpu`가 모든 노드에 있을 때만 싣고 곁 장부 metering.redb의
+# 시간 줄·날 합은 GPU가 있을 때만 판 3, 없으면 판 1·2 바이트 그대로), 폴더 할당량 `gpus`(기능 상수 gpu 뒤), 매니페스트 종류 GpuPool·NodeGroup, API 보기
+# 타입(GpuCheckReply·GpuPoolPreview·GpuBind), 겹치던 스키마 이름 바꿈(GPU 쪽 PoolCapacity → GpuPoolCapacity·CheckState → GpuCheckState —
+# 저장 JSON 그대로), HaGroupSpec.nodes를 API 문서에서 다시 필수로(저장 그대로). 모두 기능 상수 gpu로 막혀 섞인 판에서 쓰이지 않는다(GPU를 쓴 뒤 앞 판으로 되돌리기는 지원하지 않음) → 같은 번호
+1 5378058f9f8b8348bc746b24ecbe63b6b6aa6c70dba7a9c41d2962f68fb6e3a9
+# 계획 94-8b: 시뮬레이션 add_vms에 선택 칸 gpus·placement(비면 쓰지 않음 — 기존 바이트 그대로, 저장되는 계획 결과도 앞 판이 읽는다) → 같은 번호
+1 9d123bad8ccd49b070373601dd38824f76a0baf38d60171b371251dee97ad80a

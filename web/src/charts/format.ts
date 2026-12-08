@@ -2,8 +2,11 @@ import { formatBytes } from "@/lib/format";
 
 // 차트(`TimeChart`, 따로 내려받음)도 쓰므로 react-query·API 없이 둔다.
 
-/** 값의 단위: CPU %, 메모리·용량 MiB, 디스크·네트워크 바이트/초, IOPS, CPU 수(용량 예측 — 논리 CPU도 vCPU로 센다) */
-export type Unit = "percent" | "mib" | "bytesRate" | "opsRate" | "vcpu";
+/**
+ * 값의 단위: CPU %, 메모리·용량 MiB, 디스크·네트워크 바이트/초, IOPS, CPU 수(용량 예측 — 논리 CPU도 vCPU로 센다),
+ * GPU 온도 ℃·전력 W(계획 94-8)
+ */
+export type Unit = "percent" | "mib" | "bytesRate" | "opsRate" | "vcpu" | "celsius" | "watts";
 
 /** 값을 단위와 함께. 모르는 값(`null`)은 "—" */
 export function formatValue(value: number | null | undefined, unit: Unit): string {
@@ -21,5 +24,9 @@ export function formatValue(value: number | null | undefined, unit: Unit): strin
       return `${+value.toFixed(1)}/s`;
     case "vcpu":
       return `${+value.toFixed(1)} vCPU`;
+    case "celsius":
+      return `${+value.toFixed(1)} °C`;
+    case "watts":
+      return `${+value.toFixed(1)} W`;
   }
 }

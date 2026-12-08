@@ -654,6 +654,7 @@ async fn a_clone_drops_an_ha_group_that_no_longer_exists() {
             }],
             restricted: false,
             nofailback: false,
+            node_group: None,
         },
     );
     env.cluster.create(&group).await.unwrap();

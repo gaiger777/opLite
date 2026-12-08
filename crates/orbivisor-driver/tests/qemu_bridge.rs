@@ -78,6 +78,7 @@ fn config(root: &Path) -> QemuConfig {
 fn spec(bridge: &str) -> VmRuntimeSpec {
     let id = Uuid::now_v7();
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id,

@@ -10,6 +10,7 @@ use orbivisor_types::firmware::{
     TpmSource, firmware_copy_nodes, move_firmware_node, tpm_is_current, tpm_source,
     tpm_unavailable, vars_source,
 };
+use orbivisor_types::gpu::NodeGroupSpec;
 use orbivisor_types::guest::GuestOs;
 use orbivisor_types::hotplug::{self, Step};
 use orbivisor_types::node::{HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
@@ -140,6 +141,10 @@ struct GuestPoll {
     answered: bool,
     /// 다음으로 모을 때
     next: Instant,
+    /// 다음으로 게스트 GPU 지표를 읽을 때(계획 94-6)
+    gpu_next: Instant,
+    /// 에이전트가 알린 OS가 Windows(`nvidia-smi.exe`)
+    windows: bool,
 }
 
 /// 이 노드의 TPM 상태 파일을 마지막으로 본 모습과 그 SHA-256
@@ -882,6 +887,11 @@ impl Worker {
             status.started_at = None;
             // 이 노드의 pCPU·hugepages 예약도 푼다(계획 64).
             self.config.host_alloc.release(self.id);
+            // GPU(계획 94-4): 만든 vGPU를 치우고(mdev `remove`·VF 형식 0) 기록을 지운다. GPU 없는 VM은 건드리지 않는다.
+            if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
+                self.config.gpu_alloc.release(self.id, &status.gpus).await;
+                status.gpus.clear();
+            }
         }
         let now = Instant::now();
         if std::mem::replace(&mut self.was_running, actual.is_some()) && actual.is_none() {
@@ -912,6 +922,13 @@ impl Worker {
                             .or_else(|| self.hv.saved_hardware(self.id))
                             .unwrap_or_else(|| RunningHardware::legacy(&vm.spec)),
                     );
+                }
+                // 켤 때 붙인 GPU(계획 94-4)를 기록에서 옮긴다(다시 붙은 VM).
+                if status.gpus.is_empty()
+                    && let Some(hw) = &status.hardware
+                    && !hw.gpus.is_empty()
+                {
+                    status.gpus = hw.gpus.clone();
                 }
                 // 받은 마이그레이션(계획 64): 기록의 배치가 원본 노드의 것이면 받는 쪽이 고른 배치로 바꾼다.
                 let me = self.config.node;
@@ -1084,10 +1101,11 @@ impl Worker {
                     });
                     return Ok(status);
                 }
-                // 다시 켠다: 지난 옮기기 요청과 HA 오류를 지운다(옮긴 기록은 남긴다).
+                // 다시 켠다: 지난 옮기기 요청과 HA 오류·GPU 기다림(계획 94-5)을 지운다(옮긴 기록은 남긴다).
                 clear_ha(&mut status, |ha| {
                     ha.relocate_from = None;
                     ha.error = None;
+                    ha.waiting = None;
                 });
                 if self.backoff.as_ref().is_some_and(|(at, _)| *at <= now) {
                     self.backoff = None;
@@ -1261,6 +1279,11 @@ impl Worker {
                     .started
                     .clone()
                     .map(|hw| self.changed_while_starting(vm, hw));
+                status.gpus = status
+                    .hardware
+                    .as_ref()
+                    .map(|hw| hw.gpus.clone())
+                    .unwrap_or_default();
             }
             // 시작하자마자 꺼졌다. 뒤따르는 이벤트에서 다시 맞춘다.
             None => {
@@ -1436,6 +1459,32 @@ impl Worker {
                 return Ok(Start::NotStarted);
             }
         };
+        // GPU(계획 94-4): 노드 GPU 잠금 안에서 장치를 고르고 vGPU를 만든다(실패하면 만든 것을 되돌림).
+        if !vm.spec.gpus.is_empty() {
+            match self.config.gpu_alloc.claim(&self.cluster, vm).await {
+                Ok(claim) => {
+                    for (path, value) in &claim.writes {
+                        tracing::info!(vm = %self.id, path = %path, value = %value, "gpu sysfs write");
+                    }
+                    hardware.gpus = claim.assignments;
+                    spec.gpus = claim.devices;
+                }
+                Err(CpuRefusal::Waiting(reason)) => {
+                    tracing::warn!(vm = %self.id, reason = %reason, "GPUs not ready; not starting");
+                    self.deactivate_disks(vm).await;
+                    self.config.host_alloc.release(self.id);
+                    self.backoff = Some((Instant::now() + self.config.retry_interval, reason));
+                    return Ok(Start::NotStarted);
+                }
+                Err(CpuRefusal::Cannot(reason)) => {
+                    tracing::warn!(vm = %self.id, reason = %reason, "cannot give the VM its GPUs on this node");
+                    self.deactivate_disks(vm).await;
+                    self.config.host_alloc.release(self.id);
+                    self.power_off = Some(Some(format!("failed to start: {reason}")));
+                    return Ok(Start::NotStarted);
+                }
+            }
+        }
         apply_hardware(&mut spec, &hardware, &vm.spec);
         spec.pinning = pinning;
         // 켜기 규칙으로 얻은 TPM 상태로 켠다(스냅샷 하드웨어에만 TPM이 있으면 이 노드의 상태 그대로).
@@ -1450,6 +1499,9 @@ impl Worker {
         if started.is_err() {
             self.deactivate_disks(vm).await;
             self.config.host_alloc.release(self.id);
+            if !hardware.gpus.is_empty() {
+                self.config.gpu_alloc.release(self.id, &[]).await;
+            }
         }
         match (started, restore) {
             (Ok(()), _) => {
@@ -1911,7 +1963,21 @@ impl Worker {
             .and_then(|name| self.cluster.get_by_name::<HaGroupSpec>(name).ok().flatten());
         let mut current = vm.clone();
         current.status = status.clone();
-        let targets = firmware_copy_nodes(&current, &nodes, group.as_ref().map(|g| &g.spec));
+        // `node_group`을 쓰는 HA 그룹은 노드 그룹의 상태 멤버를 본다(계획 94).
+        let node_groups = match group.as_ref().and_then(|g| g.spec.node_group.as_ref()) {
+            Some(_) => self
+                .cluster
+                .list::<NodeGroupSpec>()
+                .map(|(_, g)| g)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let targets = firmware_copy_nodes(
+            &current,
+            &nodes,
+            group.as_ref().map(|g| &g.spec),
+            &node_groups,
+        );
         let mut complete = true;
         for to in targets {
             if status.firmware_copies.contains(&to) {
@@ -1997,6 +2063,8 @@ impl Worker {
                     pid: state.pid,
                     answered: false,
                     next: now,
+                    gpu_next: now,
+                    windows: false,
                 }
             }
         };
@@ -2006,6 +2074,8 @@ impl Worker {
                 match self.hv.guest_info(self.id).await {
                     Ok(info) => {
                         poll.answered = true;
+                        poll.windows =
+                            info.os.as_ref().and_then(|o| o.id.as_deref()) == Some("mswindows");
                         // 알린 OS는 status에 남긴다(꺼진 뒤에도 보이게). 바뀔 때만 쓴다.
                         if let Some(os) = info.os.as_ref().and_then(GuestOs::display) {
                             status.guest_os = Some(os);
@@ -2020,8 +2090,44 @@ impl Worker {
                 }
             }
         }
-        self.wake(poll.next);
+        // 통째 넘긴 GPU의 게스트 지표(계획 94-6 §10.1): VM 설정이 켜졌고 GPU가 붙어 있으면 30초마다 `nvidia-smi`
+        let gpus = vm.spec.gpu_guest_metrics && !status.gpus.is_empty();
+        if gpus && now >= poll.gpu_next {
+            poll.gpu_next = now + crate::guest::GPU_GUEST_INTERVAL;
+            if state.status == RuntimeStatus::Running {
+                self.poll_guest_gpus(poll.windows, status).await;
+            }
+        }
+        self.wake(if gpus {
+            poll.next.min(poll.gpu_next)
+        } else {
+            poll.next
+        });
         self.guest = Some(poll);
+    }
+
+    /// 게스트 에이전트로 `nvidia-smi`를 돌려 VM GPU 지표를 캐시에 둔다. 실패(드라이버 없음·막힌 명령)는 debug로만 남긴다.
+    async fn poll_guest_gpus(&self, windows: bool, status: &VmStatus) {
+        use crate::guest::{GPU_GUEST_TIMEOUT, nvidia_smi, nvidia_smi_args, parse_nvidia_smi};
+        let Some(sink) = &self.config.guest_info else {
+            return;
+        };
+        let args = nvidia_smi_args();
+        let run = self
+            .hv
+            .guest_exec(self.id, nvidia_smi(windows), &args, GPU_GUEST_TIMEOUT);
+        match tokio::time::timeout(GPU_GUEST_TIMEOUT * 2, run).await {
+            Ok(Ok(out)) if out.code == 0 => {
+                sink.put_gpus(self.id, parse_nvidia_smi(&out.stdout, &status.gpus))
+            }
+            Ok(Ok(out)) => {
+                tracing::debug!(vm = %self.id, code = out.code, "nvidia-smi failed in the guest")
+            }
+            Ok(Err(e)) => {
+                tracing::debug!(vm = %self.id, error = %e, "cannot run nvidia-smi in the guest")
+            }
+            Err(_) => tracing::debug!(vm = %self.id, "nvidia-smi did not answer in the guest"),
+        }
     }
 
     /// QEMU가 없거나 이 노드를 떠났다: 게스트 정보를 지운다.
@@ -2388,6 +2494,7 @@ impl Worker {
             guest_os: vm.status.guest_os.clone(),
             fleet_move: vm.status.fleet_move.clone(),
             incoming: vm.status.incoming.clone(),
+            gpus: vec![],
         };
         self.write_status(status, vm).await?;
         self.power_off = None;
@@ -2426,6 +2533,9 @@ fn merge_ha(
     }
     if mine.evict != read.evict {
         ha.evict = mine.evict.clone();
+    }
+    if mine.waiting != read.waiting {
+        ha.waiting = mine.waiting.clone();
     }
     (ha != VmHaStatus::default()).then_some(ha)
 }
@@ -2509,6 +2619,7 @@ mod tests {
             relocated_from: None,
             error: None,
             evict: None,
+            waiting: None,
         };
         let mine = VmHaStatus {
             relocate_from: None,
@@ -2520,6 +2631,7 @@ mod tests {
             relocated_from: Some(Uuid::now_v7()),
             error: Some("gave up after 1 relocations".into()),
             evict: None,
+            waiting: None,
         };
         assert_eq!(
             merge_ha(&read, &mine, Some(leader.clone())),

@@ -229,6 +229,8 @@
     "placementRules": "배치 규칙",
     "placement": "최적 배치",
     "capacityPlanning": "용량 계획",
+    "gpu": "GPU",
+    "nodeGroups": "노드 그룹",
     "ceph": "Ceph",
     "isos": "ISO 이미지",
     "templates": "템플릿",
@@ -276,6 +278,8 @@
     "history": "변경 기록",
     "historyKeywords": "변경 기록, 설정 기록, 이력, history, 바뀜, revision, 되돌리기, 드리프트, drift",
     "capacityPlanningKeywords": "용량, 용량 계획, 예측, 언제 가득, 여유, HA 대비, N+1, 장애, 이 노드가 죽으면, 시뮬레이션, what-if, forecast, capacity",
+    "gpuKeywords": "GPU, 그래픽, vGPU, MIG, 패스스루, NVIDIA, CUDA, 가속기, 풀",
+    "nodeGroupsKeywords": "노드 그룹, 집합, GPU 노드, 아끼기, 호스트 그룹, node group",
     "applySets": "코드로 관리(YAML)",
     "applySetsKeywords": "코드로 관리, yaml, 선언 묶음, 적용 묶음, apply set, 선언형, 매니페스트, gitops, terraform, 파일과 달라짐, 드리프트, drift",
     "certificates": "인증서",
@@ -807,6 +811,7 @@
     "impact": "영향"
   },
   "vms": {
+    "gpu": "GPU",
     "vcpus": "vCPU",
     "memory": "메모리",
     "actions": "동작",
@@ -861,6 +866,7 @@
     "backToList": "가상 머신 목록으로",
     "tab": {
       "hardware": "하드웨어",
+      "gpu": "GPU",
       "snapshots": "스냅샷",
       "backups": "백업",
       "guest": "게스트",
@@ -2346,6 +2352,7 @@
       "overview": "개요",
       "monitor": "모니터",
       "hardware": "하드웨어",
+      "gpu": "GPU",
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "네트워크",
@@ -6150,7 +6157,8 @@
       "clusterCharts": "클러스터 부하 차트",
       "favorites": "즐겨찾기",
       "capacity": "용량 여유",
-      "energy": "에너지"
+      "energy": "에너지",
+      "gpu": "GPU"
     },
     "ofHealthy": "/ {{total}} 정상",
     "offlineCount_one": "오프라인 {{count}}",

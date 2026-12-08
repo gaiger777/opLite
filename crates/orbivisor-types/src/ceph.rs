@@ -513,6 +513,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.status = NodeStatus {

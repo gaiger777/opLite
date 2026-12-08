@@ -30,6 +30,7 @@ import {
   rowsOf,
   type WidgetId,
   withEnergy,
+  withGpuCard,
   writeLayout,
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
@@ -37,6 +38,7 @@ import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
 import { WidgetCard } from "@/dashboard/WidgetCard";
 import { hasPower } from "@/energy/gate";
+import { hasGpus } from "@/gpu/use/gate";
 import { uuidTime } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
@@ -72,6 +74,13 @@ const EnergyWidget = lazy(() =>
     ([m]) => ({ default: m.EnergyWidget }),
   ),
 );
+// GPU 카드(계획 94-8b)는 GPU를 알린 노드가 있는 클러스터에서만 그리고, 그릴 때 문구(`gpuUse.*`)도 받는다
+const GpuWidget = lazy(() =>
+  Promise.all([
+    import("@/gpu/use/GpuWidget"),
+    import("@/gpu/use/strings").then((s) => s.loadGpuUseStrings()),
+  ]).then(([m]) => ({ default: m.GpuWidget })),
+);
 // 큰 인프라 맵 서랍(`?map=1`) — 지도 문구와 끌기 틀 문구도 함께 받는다(옛 `/cluster/map` 화면과 같은 조각)
 const MapDrawer = lazy(() =>
   Promise.all([
@@ -94,6 +103,7 @@ const CLUSTER_ONLY: ReadonlySet<WidgetId> = new Set([
   "clusterCharts",
   "capacity",
   "energy",
+  "gpu",
 ]);
 
 /**
@@ -269,7 +279,11 @@ function Dashboard() {
   const cluster = health.cluster;
   const [saved, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
   // 에너지 카드는 전력 원천이 있는 노드가 있을 때만 배치에 든다(없는 클러스터는 계획 93 전과 같은 화면·요청)
-  const layout = withEnergy(saved, clusterRead && hasPower(nodes.data));
+  // GPU 카드도 같다 — GPU를 알린 노드가 있을 때만(없는 클러스터는 계획 94 전과 같은 화면·요청)
+  const layout = withGpuCard(
+    withEnergy(saved, clusterRead && hasPower(nodes.data)),
+    clusterRead && hasGpus(nodes.data),
+  );
   const setLayout = (next: HomeLayout) => {
     setLayoutState(next);
     writeLayout(user, next);
@@ -343,6 +357,8 @@ function Dashboard() {
         return <ForecastWidget />;
       case "energy":
         return <EnergyWidget />;
+      case "gpu":
+        return <GpuWidget />;
     }
   };
   const body = (id: WidgetId) => (

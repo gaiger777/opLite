@@ -380,6 +380,10 @@ fn rule_cases() -> Vec<RuleCase> {
             Box::new(|c| c.node_mut("l4").local_disk_vms = 2),
         ),
         (
+            DpmRefusal::GpuVms,
+            Box::new(|c| c.node_mut("l4").gpu_vms = 1),
+        ),
+        (
             DpmRefusal::ReplicaTarget,
             Box::new(|c| c.node_mut("l4").replica_target = true),
         ),
@@ -873,6 +877,25 @@ fn wake_order_is_verified_then_capacity_then_idle_watts_then_name() {
     case.node_mut("l6").status.phase = PowerPhase::WakeFailed;
     case.node_mut("l5").power = None;
     assert_eq!(case.run().wake[0].node, id(4));
+}
+
+/// 계획 94-5: GPU 자리를 기다리는 HA VM의 풀 장치를 가진 대기 노드를 깨운다(차례가 앞선 다른 노드보다 먼저, `recommend`에서도
+/// 스스로). 그런 노드가 없으면 이 까닭으로 깨우지 않는다.
+#[test]
+fn a_vm_waiting_for_gpus_wakes_the_standby_node_with_that_pool() {
+    let mut case = standby_three();
+    case.node_mut("l6").gpu_wanted = true;
+    let plan = case.run();
+    let woken: Vec<(Uuid, WakeReason, bool)> = plan
+        .wake
+        .iter()
+        .map(|w| (w.node, w.reason, w.auto))
+        .collect();
+    assert_eq!(woken, vec![(id(6), WakeReason::InsufficientGpu, true)]);
+    case.settings.mode = DpmMode::Recommend;
+    assert!(case.run().wake[0].auto);
+    case.node_mut("l6").gpu_wanted = false;
+    assert!(case.run().wake.is_empty());
 }
 
 #[test]

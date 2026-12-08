@@ -882,6 +882,7 @@ async fn received_ha_vm_is_continued_only_with_the_lease() {
         .await
         .unwrap();
     let spec = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id: vm.id,
@@ -1131,6 +1132,7 @@ async fn with_an_old_node_ha_vm_crashes_follow_the_restart_policy() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&old).await.unwrap();
@@ -1183,6 +1185,7 @@ async fn restarting_clears_the_relocation_request_and_the_ha_error() {
             relocated_from: Some(from),
             error: Some("gave up after 1 relocations".into()),
             evict: None,
+            waiting: None,
         }),
         ..Default::default()
     };

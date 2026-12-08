@@ -11,7 +11,7 @@ use orbivisor_cluster::metering::{ActiveRange, MeteringPage, StoredSlot};
 use orbivisor_types::history::ChangeSource;
 use orbivisor_types::metering::{
     BillingShape, ChangedBy, EventKind, MS_PER_DAY, MS_PER_HOUR, MeterEvent, PoolRef, Power,
-    Quality, Shape, UsageSlot, VolumeShape,
+    Quality, Shape, UsageSlot, VolumeShape, add_gpu,
 };
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
@@ -785,6 +785,7 @@ async fn usage_needs_every_node_to_meter() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status.online = true;
@@ -873,4 +874,95 @@ async fn query_budget() {
         year < Duration::from_millis(200 * slack),
         "one VM year took {year:?}"
     );
+}
+
+/// 계획 94-7: 장부 칸의 GPU 시간(풀·프로필마다 초)은 내보내기 `include=gpu`일 때만 끝에 `gpu_hours_<풀>[_<프로필>]` 열로
+/// (풀·프로필 차례, 셋째 자리) — 없으면 같은 장부의 GPU 없는 칸과 바이트까지 같다. 칸을 다시 읽어도(장부 판 3) 그대로다.
+#[tokio::test]
+async fn gpu_hours_export_columns_only_with_include() {
+    let env = env().await;
+    let admin = env.admin().await;
+    let a = vm(1, "alpha");
+    let b = vm(2, "beta");
+    let plain: Vec<UsageSlot> = (0..24).map(|h| slot(a.id, T0 + h * H, 3)).collect();
+    let mut p = with_slots(page(), plain.clone());
+    p.events = vec![
+        ev(&a, 3, T0, EventKind::Created),
+        ev(&b, 4, T0, EventKind::Created),
+    ];
+    env.cluster.metering_import(p).await.unwrap();
+    let w = range(T0, T0 + D);
+    let exports = || async {
+        let mut out = Vec::new();
+        for q in [
+            format!("kind=vms&format=csv&{w}"),
+            format!("kind=vms&format=json&{w}"),
+            format!("kind=folders&{w}"),
+            format!("kind=vm&vm=alpha&step=hour&{w}"),
+        ] {
+            let (status, _, body) = raw(&admin, &format!("/usage/export?{q}")).await;
+            assert_eq!(status, StatusCode::OK, "{q}: {body}");
+            out.push(body);
+        }
+        out
+    };
+    let before = exports().await;
+
+    // 같은 칸을 rev 1로 — 시간마다 a100 한 장치 3600초, MIG 1g.10gb 둘 1800초씩
+    let gpu: Vec<UsageSlot> = plain
+        .into_iter()
+        .map(|s| {
+            let mut s = UsageSlot { rev: 1, ..s };
+            add_gpu(&mut s.gpu, "a100", None, 3600);
+            add_gpu(&mut s.gpu, "mig", Some("1g.10gb"), 1800);
+            add_gpu(&mut s.gpu, "mig", Some("1g.10gb"), 1800);
+            s
+        })
+        .collect();
+    env.cluster
+        .metering_import(with_slots(page(), gpu))
+        .await
+        .unwrap();
+    assert_eq!(
+        exports().await,
+        before,
+        "export without include=gpu changed"
+    );
+
+    let (status, _, csv) = raw(
+        &admin,
+        &format!("/usage/export?kind=vms&format=csv&include=gpu&{w}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{csv}");
+    let mut lines = csv.lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .ends_with(",cpu_ns,measured_ms,gpu_hours_a100,gpu_hours_mig_1g.10gb"),
+        "{csv}"
+    );
+    assert!(lines.next().unwrap().ends_with(",24.000,24.000"), "{csv}");
+    assert!(lines.next().unwrap().ends_with(",0.000,0.000"), "{csv}");
+    // 전력과 함께면 전력 열 뒤
+    let (_, _, csv) = raw(
+        &admin,
+        &format!("/usage/export?kind=folders&include=gpu,energy&{w}"),
+    )
+    .await;
+    assert!(
+        csv.lines()
+            .next()
+            .unwrap()
+            .ends_with(",energy_kwh,co2_kg,gpu_hours_a100,gpu_hours_mig_1g.10gb"),
+        "{csv}"
+    );
+    let (_, _, body) = raw(
+        &admin,
+        &format!("/usage/export?kind=vm&vm=alpha&step=hour&format=json&include=gpu&{w}"),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rows"][0]["gpu_hours_a100"], json!(1.0), "{body}");
 }

@@ -14,13 +14,16 @@
 //! - **전력(계획 93-3, 설계 §12.1)**: 표본기의 VM 전력 몫(`power_mw` — 그 표본 간격의 평균)× 간격을 같은 시간 칸 나눔으로
 //!   `energy_mwh`에 쌓고, 표본 시각의 탄소 강도로 `co2_mg`. 같은 인스턴스의 앞 읽기가 있을 때만(첫 구간·새 인스턴스는 몫 없음).
 //!   1 mWh·1 mg보다 작은 나머지는 기준에 두어 다음 표본으로 넘긴다. 기능 `usage-energy`가 모든 노드에 있을 때만([`Collector::set_energy`]).
+//! - **GPU 시간(계획 94 §11)**: 읽기의 GPU 할당(`gpus` — 할당 하나 = 단위 하나)마다 구간을 같은 시간 칸 나눔으로 `gpu`에
+//!   (풀, 프로필) 초로 쌓는다. 초는 조각의 절대 시각을 초로 내려 뺀 값이라 이어진 조각의 합이 구간 길이 그대로다(나머지가 없다).
+//!   기능 `gpu`가 모든 노드에 있을 때만 낸다([`Collector::set_gpu`] — 아니면 낼 때 뺀다).
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use orbivisor_types::metering::{MAX_METER_SLOTS, MS_PER_HOUR, Quality, UsageSlot};
+use orbivisor_types::metering::{MAX_METER_SLOTS, MS_PER_HOUR, Quality, UsageSlot, add_gpu};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -74,6 +77,8 @@ pub struct Reading {
     pub power_mw: Option<u64>,
     /// 그 노드 전력의 원천이 추정(RAPL·모델)이다
     pub power_estimated: bool,
+    /// 이 VM의 GPU 할당(풀, 프로필) — 할당 하나 = GPU 단위 하나(계획 94 — VM `status.gpus`)
+    pub gpus: Vec<(String, Option<String>)>,
 }
 
 /// 시각(유닉스 ms)의 탄소 강도(g/kWh) — 모르면 없음
@@ -220,6 +225,8 @@ pub struct Collector {
     enabled: AtomicU8,
     /// 전력을 쌓는가(기능 `usage-energy`가 모든 노드에 있음)와 그때의 탄소 강도
     energy: Mutex<Option<Intensity>>,
+    /// GPU 시간을 내는가(기능 `gpu`가 모든 노드에 있음 — 계획 94)
+    gpu: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -265,6 +272,7 @@ impl Collector {
             dir,
             enabled: AtomicU8::new(ENABLED_UNKNOWN),
             energy: Mutex::new(None),
+            gpu: AtomicBool::new(false),
             state: Mutex::new(state),
         }
     }
@@ -294,6 +302,11 @@ impl Collector {
     /// 쌓지 않고, 낼 때 칸의 전력 칸을 뺀다.
     pub fn set_energy(&self, intensity: Option<Intensity>) {
         *self.energy.lock().unwrap() = intensity;
+    }
+
+    /// GPU 시간 내기(계획 94): `false`면(기능 `gpu`가 모두에게 없음) 낼 때 칸의 GPU 줄을 뺀다(옛 노드의 장부가 갈라지지 않게).
+    pub fn set_gpu(&self, on: bool) {
+        self.gpu.store(on, Ordering::Relaxed);
     }
 
     /// 표본기 한 번의 읽기들. `live`는 지금 도는 VM(읽기가 늦은 VM도 포함) — 없는 VM의 기준은 지운다.
@@ -412,9 +425,13 @@ impl Collector {
         };
         let mut sent = 0;
         let energy = self.energy.lock().unwrap().is_some();
+        let gpu = self.gpu.load(Ordering::Relaxed);
         for (name, mut batch) in pending {
             if !energy {
                 batch.slots.iter_mut().for_each(strip_energy);
+            }
+            if !gpu {
+                batch.slots.iter_mut().for_each(|s| s.gpu.clear());
             }
             match sink.send(batch.hour, now_ms, batch.slots).await {
                 Ok(true) => {
@@ -674,7 +691,7 @@ fn observe(st: &mut State, node: Uuid, r: Reading, energy: Option<&Intensity>) {
         },
     );
     spread(
-        st, node, r.vm, instance, from, r.at_ms, usage, measured, quality, power,
+        st, node, r.vm, instance, from, r.at_ms, usage, measured, quality, power, &r.gpus,
     );
 }
 
@@ -691,6 +708,7 @@ fn spread(
     measured: bool,
     quality: Quality,
     power: Option<Power>,
+    gpus: &[(String, Option<String>)],
 ) {
     let from = from.min(to);
     let len = to - from;
@@ -699,7 +717,7 @@ fn spread(
     loop {
         let hour = at / MS_PER_HOUR;
         let end = ((hour + 1) * MS_PER_HOUR).min(to);
-        pieces.push((hour, end - at));
+        pieces.push((hour, end - at, end / 1000 - at / 1000));
         if end >= to {
             break;
         }
@@ -709,7 +727,7 @@ fn spread(
     let total = usage.to_array();
     let mut given = [0u64; Usage::FIELDS];
     let last = pieces.len() - 1;
-    for (i, (hour, ms)) in pieces.into_iter().enumerate() {
+    for (i, (hour, ms, secs)) in pieces.into_iter().enumerate() {
         let mut part = [0u64; Usage::FIELDS];
         for f in 0..Usage::FIELDS {
             part[f] = if i == last {
@@ -740,6 +758,9 @@ fn spread(
             if power_estimated {
                 q = q.with(Quality::POWER_ESTIMATED);
             }
+        }
+        for (pool, profile) in gpus {
+            add_gpu(&mut slot.gpu, pool, profile.as_deref(), secs);
         }
         slot.quality = q;
     }

@@ -32,6 +32,7 @@ async fn add_node(env: &Env, features: &[&str], catalog: Option<&str>) {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.id = env.node;

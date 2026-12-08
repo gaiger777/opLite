@@ -311,6 +311,23 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.CapacityPlanningPage };
                 },
               },
+              // GPU 개요·노드 그룹(계획 94-8a — 노드와 클러스터 항목의 탭): 화면과 문구를 열 때 받는다
+              {
+                path: "gpu",
+                lazy: async () => {
+                  const m = await import("@/gpu/pages");
+                  await Promise.all([m.loadGpuStrings(), m.loadNodeGroupStrings()]);
+                  return { Component: m.GpuPage };
+                },
+              },
+              {
+                path: "node-groups",
+                lazy: async () => {
+                  const m = await import("@/nodeGroups/pages");
+                  await m.loadNodeGroupStrings();
+                  return { Component: m.NodeGroupsPage };
+                },
+              },
               {
                 path: "ha-groups",
                 lazy: page(() => import("@/ha-groups/HaGroupsPage"), "HaGroupsPage"),

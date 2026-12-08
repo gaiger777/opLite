@@ -57,6 +57,7 @@ pub fn config(node: Uuid) -> ReconcilerConfig {
         firewall: None,
         replica_dir: "/nonexistent/opl-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
+        gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
         final_read: None,
     }
 }
@@ -151,6 +152,9 @@ pub fn vm(name: &str, node: Uuid) -> Vm {
             secure_boot: false,
             guest_agent: None,
             folder: None,
+            gpu_guest_metrics: false,
+            gpu_policy: None,
+            gpus: vec![],
         },
     )
 }

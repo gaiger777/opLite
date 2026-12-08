@@ -27,6 +27,7 @@
 - [변경 기록·코드로 관리(YAML)·인증서 화면](#변경-기록코드로-관리yaml인증서-화면)
 - [규칙 빌더·HA 검사 편집기·하드웨어 화면](#규칙-빌더ha-검사-편집기하드웨어-화면)
 - [에너지와 전원 관리 화면](#에너지와-전원-관리-화면)
+- [GPU·노드 그룹 화면](#gpu노드-그룹-화면)
 - [접근성과 모양](#접근성과-모양)
 - [한계](#한계)
 
@@ -41,7 +42,7 @@
 |---|---|
 | 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 폴더 `/inventory`(계획 83 — [폴더와 권한](folders.md#웹-화면)) · 경보 `/alerts`(규칙·보낸 알림은 화면 안 탭) · 작업 `/tasks` |
 | 가상 머신 | 가상 머신 `/vms`(폴더로 보기 → `/inventory?kind=vm`) · 템플릿 `/templates` · 이미지·ISO(`/images` \| `/isos`) |
-| 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
+| 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
 | 이전 | 이전·가져오기 `/migrations`(새 이전 `/migrations/-new`, 원본 연결 `/migrations/sources` — [이전·가져오기 화면](#이전가져오기-화면)) · 내보내기 `/vm-exports` |
 | 기록 | 변경 기록 `/history` · 코드로 관리 `/apply-sets`(루트 `system.read`) |
@@ -1220,6 +1221,17 @@ VMware는 따로 메뉴가 없고 원본 선택지 하나다. 팔레트에서 "v
 - **감사 글.** 전원 경로(전원 관리 설정·대기·깨우기·깨우기 시험·추천 적용·하드웨어 전력 원천)와 시스템 줄 `power.standby`·`power.wake`를 사람 말로.
 - **도움말**(ⓘ): 위젯·전력 원천·탄소·DPM. 찍기 1440·390 × ko·en 넘침 0·axe 0.
 - **알고 있는 것.** 노드 머리에는 대기 노드에도 "오프라인" 칩이 대기 칩과 함께 보인다. 위젯 도움말의 "10초마다"는 실제로는 5초 표본이다.
+
+## GPU·노드 그룹 화면
+
+계획 94. 쓰는 법·셈은 [GPU](gpu.md)에. 모두 늦은 조각이고 첫 화면에는 VM 목록 GPU 열·노드 목록 GPU 칩만 더했다(+1,311 B gzip).
+
+- **인프라 › 노드·클러스터 › GPU**(`/gpu`): 풀 카드·GPU 표·준비 안 된 노드·"GPU 노드 그룹 만들기", 풀 만들기 서랍(미리 보기 `dry_run`) — [GPU 풀 › 웹](gpu.md#웹).
+- **노드 그룹**(`/node-groups`): 멤버·조건·아끼기·VM 수·GPU 합, 만들기·고치기 서랍 — [노드 그룹](gpu.md#노드-그룹과-gpu-노드-아끼기).
+- **노드 상세 GPU 탭**(GPU를 알린 노드만)·**VM 상세 GPU 탭**(GPU를 청한 VM만), **VM 만들기의 GPU 칸**, 홈 **GPU** 카드, 비우기 대화상자의 GPU VM 정책 —
+  [VM에 GPU 주기](gpu.md#vm에-gpu-주기)·[모니터링](gpu.md#모니터링).
+- **알고 있는 것.** GPU·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태). VM GPU 청구 고치기, 풀 `allowed_folders`·손 장치 편집, 역할 편집의 `gpu.use`,
+  fleet 찾기 GPU 열, HA `waiting` 표시는 없다. 경보의 `gpu_pool` 대상 링크는 아직 `/alerts`로 간다.
 
 ## AI 도우미 서랍과 설정
 

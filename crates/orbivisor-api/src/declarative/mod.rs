@@ -698,6 +698,8 @@ impl Modify for ManifestSchemas {
                 ManifestKind::Certificate => "CertificateSpec",
                 ManifestKind::NodeHardware => "NodeHardwareSpec",
                 ManifestKind::NodePower => "NodePowerSpec",
+                ManifestKind::NodeGroup => "NodeGroupSpec",
+                ManifestKind::GpuPool => "GpuPoolSpec",
             };
             let mut object = ObjectBuilder::new()
                 .property(

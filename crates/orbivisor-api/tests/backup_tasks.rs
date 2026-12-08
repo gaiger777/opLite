@@ -323,6 +323,7 @@ async fn other_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = true;

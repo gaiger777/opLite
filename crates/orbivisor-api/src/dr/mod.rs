@@ -674,6 +674,12 @@ fn inventory(c: &Cluster) -> Result<dr::DrInventory, ApiError> {
             .into_iter()
             .map(|n| n.name)
             .collect(),
+        gpu_pools: c
+            .list::<orbivisor_types::gpu::GpuPoolSpec>()?
+            .1
+            .into_iter()
+            .map(|p| p.name)
+            .collect(),
     })
 }
 
@@ -1184,6 +1190,7 @@ async fn planned_preflight(
                         dr::ReadinessKind::SecurityGroup => "security group",
                         dr::ReadinessKind::Pool => "storage pool",
                         dr::ReadinessKind::Node => "node",
+                        dr::ReadinessKind::GpuPool => "gpu pool",
                         dr::ReadinessKind::RecoveryPoint => continue,
                     };
                     out.push(problem(

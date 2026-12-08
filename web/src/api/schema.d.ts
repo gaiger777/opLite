@@ -3149,6 +3149,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/gpu-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_gpu_pools"];
+        put?: never;
+        /**
+         * 같은 방식으로 쓰는 같은 종류 GPU의 모음(설계 §5). 장치는 조건(`select`)이나 목록(`devices`) 둘 중 하나로 고른다. 모든
+         *     노드가 `gpu`를 알아야 하고(409 `cluster_upgrading`), 목록에 적은 장치가 다른 풀의 것이면 409 `gpu_device_taken`이다.
+         *     `?dry_run=true`면 쓰지 않고 이 풀이 가질 장치와 노드가 vfio-pci에 묶을 함수(`bind`)를 200으로 돌려준다.
+         */
+        post: operations["create_gpu_pool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gpu-pools/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_gpu_pool"];
+        /**
+         * 풀을 통째로 바꾼다(이름은 그대로). 이 풀을 청한 VM의 프로필이 새 설정에서 되지 않으면 409 `gpu_pool_in_use`다.
+         *     `?dry_run=true`는 만들기와 같다.
+         */
+        put: operations["update_gpu_pool"];
+        post?: never;
+        /**
+         * 풀을 지운다. 이 풀을 청하거나 쓰는 VM이 있으면 409 `gpu_pool_in_use`(`details.vms`)다. 노드는 묶었던 장치를 원래
+         *     드라이버로 되돌린다(MIG는 끄지 않는다).
+         */
+        delete: operations["delete_gpu_pool"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gpus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 클러스터 GPU 표(노드·주소 차례): 노드가 찾은 장치, 그 장치를 가진 풀, 그 장치에 놓인 VM 할당, 최신 5초 표본(읽은 것만). */
+        get: operations["list_gpus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/grants": {
         parameters: {
             query?: never;
@@ -3712,6 +3774,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics/gpu/{key}/{address}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 GPU 하나의 기록(계획 94-6 `GPU_FIELDS` 열 — 사용률·메모리·온도·전력…). 노드 기록과 같은 질의·답 모양이다. 그 노드가
+         *     그 GPU를 잰 적이 없으면 칸이 비어 있다.
+         */
+        get: operations["get_gpu_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics/nodes": {
         parameters: {
             query?: never;
@@ -3724,6 +3806,23 @@ export interface paths {
          *     `unsupported`에 이름이 들어간다.
          */
         get: operations["list_node_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metrics/vm-gpu/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** VM 하나의 GPU 합 기록(계획 94-6 `VM_GPU_FIELDS` 열). VM 기록처럼 주인 노드에만 묻는다. */
+        get: operations["get_vm_gpu_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4022,6 +4121,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/node-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_node_groups"];
+        put?: never;
+        /**
+         * 노드를 이름 있는 묶음에 담는다(손 목록 `nodes` ∪ 레이블 `selector` ∪ GPU 자동 `auto_gpu`). 배치 규칙·HA 그룹·GPU 풀
+         *     셀렉터·VM `placement`가 그룹을 가리키고, `reserve`는 GPU를 청하지 않는 VM을 그룹 노드에서 밀어낸다. 모든 노드가 `gpu`를
+         *     알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_node_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/node-groups/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_node_group"];
+        /** 그룹을 통째로 바꾼다(이름은 그대로). 이미 놓인 VM은 옮기지 않는다. */
+        put: operations["update_node_group"];
+        post?: never;
+        /**
+         * 그룹을 지운다. VM `placement`·배치 규칙·HA 그룹·GPU 풀 셀렉터가 이 그룹을 가리키면 409 `node_group_in_use`
+         *     (`details.users` — `kind/name`)다.
+         */
+        delete: operations["delete_node_group"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes": {
         parameters: {
             query?: never;
@@ -4054,6 +4195,9 @@ export interface paths {
          *     바꾸려면 모든 노드가 `sdn-routing`을 알고(409 `cluster_upgrading`) SDN이 세워졌어야 하며(409 `sdn_not_ready`, 지우기는
          *     빼고) 위트니스·macOS 노드는 400, 검증은 400 `invalid_node_sdn`, 빠지는 physnet을 쓰는 VM이 이 노드에서 돌면 409
          *     `physnet_in_use`(`details.vms`)다.
+         *
+         *     `gpu`(계획 94 §5.4: SR-IOV VF 수 `vfs`·GPU로 쓰지 않을 장치 `exclude`)도 칸이 없으면 저장된 값을 그대로 두고 `{}`면
+         *     지운다. 바꾸려면 모든 노드가 `gpu`를 알아야 하고(409 `cluster_upgrading`) 주소 꼴이 틀리면 400이다.
          *
          *     `host_resources`(계획 64: 예약·전용 CPU, 실행 중 hugepages 예약)는 칸이 없으면 저장된 값을 그대로 두고(이 칸을
          *     모르는 클라이언트의 PUT이 지우지 않게) `{}`면 지운다. 바꾸려면 모든 노드가 `numa`를 알아야 하고(409
@@ -4222,6 +4366,26 @@ export interface paths {
          *     (409 `cluster_upgrading`). 권한은 노드 바꾸기(`cluster.admin`).
          */
         post: operations["forget_ports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/gpu-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드 GPU 준비 점검(설계 §4.3): IOMMU·인터럽트 재매핑·vfio·NVIDIA·장치마다 격리·드라이버·노드 설정 줄마다 `ok|warn|fail`과
+         *     고칠 명령 한 줄. 노드가 GPU를 알리지 않았으면(장치 없음·Linux 아님·옛 노드) 그 한 줄이다.
+         */
+        get: operations["node_gpu_check"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6047,6 +6211,9 @@ export interface paths {
          *     부팅 순서와 `cloud_init`은 다음 재시작 때 적용). `cloud_init.password`가 `********`이면 저장된 비밀번호를 그대로
          *     둔다(받은 스펙을 고쳐 다시 보내는 길). 경고는 `POST /vms`처럼 `orbivisor-warning`이다.
          *
+         *     실행 중 VM의 GPU 청구(`gpus`) 바꿈은 핫플러그하지 않고 다음 켤 때 적용할 보류(`gpus`, 자세한 설명
+         *     `gpu_hotplug_unsupported`)가 된다(계획 94-4).
+         *
          *     `template`은 바꾸지 않는다(`POST`·`DELETE /vms/{key}/template`). 템플릿은 켤 수 없고(`power: running`은 409
          *     `vm_is_template`) 디스크 목록(볼륨·버스·개수)을 바꿀 수 없으며(409 `vm_is_template`) `ha`·`replication`·
          *     `snapshot_schedule`을 가질 수 없다(400). 연결 복제 디스크가 있는 VM의 복제 대상(`replication`)은 400이다.
@@ -6544,13 +6711,38 @@ export interface paths {
          *     배치 규칙을 어기면(자리 잡은 hard affinity 상대가 있는 VM 하나만 옮기기 포함) 409 `placement_rule`
          *     (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
          *     ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
-         *     이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+         *     이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다. GPU VM은
+         *     409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다).
          * @description `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
          *     바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
          *     아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
          *     `dry_run`이 아닌데 `node`가 없으면 400.
          */
         post: operations["migrate_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * VM을 끄고 노드 `node`로 옮겨 다시 켤 Task(`vm-move-cold`)를 이 노드에 만든다(202, 계획 94-5). GPU VM처럼 라이브로 옮길 수
+         *     없는 VM을 옮기는 길이다. 꺼진 VM은 노드만 바꾼다. `cold`가 아니면 400, 모든 노드가 `gpu`를 알아야 하고(409
+         *     `cluster_upgrading`), 템플릿은 409 `vm_is_template`, 이미 그 노드면 400, 바쁘면 409 `vm_busy`, 노드 로컬 풀 디스크가 있으면
+         *     409 `migration_unsupported`(공유 디스크만 옮긴다), 노드 로컬 풀의 ISO가 CD에 있으면 409 `cdrom_local`, 대상이 켤 수 없으면
+         *     409(GPU 자리 `insufficient_gpu` 같은 까닭 코드, 그 밖은 `no_capacity`), hard 배치 규칙을 어기면 409 `placement_rule`이다.
+         *     Task는 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다.
+         */
+        post: operations["move_vm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6615,7 +6807,8 @@ export interface paths {
          *     스냅샷 방식이 섞였거나 블록 디스크(LVM-thin, ZFS, RBD)의 VM에 메모리 스냅샷을 요청하면
          *     409 `snapshot_unsupported`. 실행 중에 바꾼 하드웨어나 다음 재시작 때 적용할 변경이 있는 VM과, `hotplug`를 모르는
          *     노드가 있는 동안 핫플러그 배치로 도는 VM도 메모리를 담지 않는다(`memory`를 주지 않으면 디스크만, `true`면 409
-         *     `snapshot_unsupported`). 실행 중이 아니거나 디스크가 없는
+         *     `snapshot_unsupported`). GPU VM(계획 94-4)도 메모리를 담지 않는다(`memory: true`면 409 `gpu_state_not_savable`).
+         *     실행 중이 아니거나 디스크가 없는
          *     VM의 메모리 스냅샷은 400.
          */
         post: operations["create_snapshot"];
@@ -6654,7 +6847,8 @@ export interface paths {
         /**
          * 디스크·UEFI 변수·VM 스펙을 스냅샷 것으로 되돌릴 Task를 돌려준다(202). 실행 중이면 강제로 끈다.
          *     스냅샷 스펙의 볼륨이 모두 있고 다 만들어졌으며 다른 VM이 쓰지 않아야 한다. ZFS 디스크는 VM의
-         *     가장 최근 스냅샷으로만 되돌린다(아니면 409 `snapshot_unsupported`).
+         *     가장 최근 스냅샷으로만 되돌린다(아니면 409 `snapshot_unsupported`). 메모리 스냅샷은 스냅샷 때나 지금 VM에 GPU가
+         *     있으면 되돌리지 않는다(409 `gpu_state_not_savable`, 계획 94-4).
          */
         post: operations["revert_snapshot"];
         delete?: never;
@@ -8314,6 +8508,24 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_wake_failed";
+        } | {
+            critical_set?: number[];
+            /** @enum {string} */
+            kind: "gpu_xid";
+        } | {
+            /** @enum {string} */
+            kind: "gpu_ecc_uncorrectable";
+        } | {
+            /** Format: double */
+            celsius?: number;
+            /** @enum {string} */
+            kind: "gpu_temperature";
+        } | {
+            /** @enum {string} */
+            kind: "gpu_missing";
+        } | {
+            /** @enum {string} */
+            kind: "gpu_pool_exhausted";
         };
         /**
          * @description 비교
@@ -9873,6 +10085,15 @@ export interface components {
         };
         /** @enum {string} */
         ChassisState: "missing" | "configuring" | "ready" | "down" | "unknown";
+        /** @description 점검 줄 하나 */
+        CheckLine: {
+            detail: string;
+            /** @description 고칠 명령 한 줄 */
+            fix?: string;
+            /** @description 무엇(`iommu`, `vfio`, `0000:41:00.0 isolation` 따위) */
+            item: string;
+            state: components["schemas"]["GpuCheckState"];
+        };
         /** @description 한 노드에서 검사 하나의 결과. 노드가 리스 갱신에 실어 리더에 보내고(판단용), 노드 상태에도 쓴다(화면용). */
         CheckReport: {
             /** @description 실패·degraded·unknown의 이유(200바이트까지) */
@@ -10735,6 +10956,32 @@ export interface components {
                 vms: components["schemas"]["VmSelector"];
             };
         };
+        CreateRequest_GpuPoolSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description GPU 풀 설정(설계 §5.2) */
+            spec: {
+                /** @description VM GPU 청구를 넣을 수 있는 VM 폴더(`Folder` id). 비면 모두(설계 §11). */
+                allowed_folders?: string[];
+                description?: string;
+                /** @description 장치를 하나하나 적는다. `select`와 둘 중 하나만. */
+                devices?: components["schemas"]["PoolDevice"][];
+                /**
+                 * @description 끄면 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+                 * @default true
+                 */
+                enabled: boolean;
+                /** @description mig: GPU마다 둘 MIG 배치(프로필 목록, 예: `["3g.40gb","2g.20gb","2g.20gb"]`) */
+                mig_layout?: string[];
+                mode: components["schemas"]["GpuMode"];
+                /** @description 장치를 조건으로 고른다. `devices`와 둘 중 하나만. */
+                select?: components["schemas"]["GpuSelector"];
+                /** @description 허용하는 vGPU 형식 이름(vgpu·mig). 비면 노드가 보이는 모든 형식. */
+                vgpu_types?: string[];
+            };
+        };
         CreateRequest_GroupSpec: {
             labels?: {
                 [key: string]: string;
@@ -10793,7 +11040,9 @@ export interface components {
             name: string;
             /** @description HA 그룹: HA VM을 복구할 노드와 그 우선순위. VM은 `ha.group`으로 그룹을 쓴다. */
             spec: {
-                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. */
+                /** @description 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
+                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다. */
                 nodes: components["schemas"]["HaGroupNode"][];
                 /** @description 켜면 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다. */
                 nofailback?: boolean;
@@ -10833,6 +11082,31 @@ export interface components {
                 vxlan?: components["schemas"]["Vxlan"];
             };
         };
+        CreateRequest_NodeGroupSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 노드 그룹 설정(설계 §8.2) */
+            spec: {
+                /** @description GPU가 있는 노드를 자동으로 */
+                auto_gpu?: components["schemas"]["GpuAuto"];
+                description?: string;
+                /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
+                metadata?: {
+                    [key: string]: string;
+                };
+                /** @description 손으로 넣은 노드 이름 */
+                nodes?: string[];
+                /** @description GPU 노드 아끼기 */
+                reserve?: components["schemas"]["Reserve"];
+                /**
+                 * @description 이 레이블(`key=value`, 예: `gpu=a100`)을 가진 노드
+                 * @example gpu=a100
+                 */
+                selector?: string;
+            };
+        };
         CreateRequest_PlacementRuleSpec: {
             labels?: {
                 [key: string]: string;
@@ -10851,6 +11125,8 @@ export interface components {
                 /** @description hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다. */
                 ha_may_violate?: boolean;
                 kind: components["schemas"]["RuleKind"];
+                /** @description 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
                 /**
                  * @description 이 레이블(`key=value`, 예: `zone=rack-a`)을 가진 노드들
                  * @example zone=rack-a
@@ -10881,6 +11157,10 @@ export interface components {
             spec: {
                 /** @description 장애 조치로 만든 VM을 둘 폴더(id나 경로). 없으면 백업한 VM의 폴더(복원 규칙)다. */
                 folder?: string;
+                /** @description 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다. */
+                gpu_pools?: {
+                    [key: string]: string;
+                };
                 /** @description 차례대로 되살리는 그룹(1~32) */
                 groups: components["schemas"]["DrGroup"][];
                 /** @description 원본 네트워크 → DR 네트워크. 없는 이름은 같은 이름이다. */
@@ -10977,6 +11257,15 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
+                gpu_guest_metrics?: boolean;
+                /**
+                 * @description GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+                 *     `block`이고 쓰지 않는다.
+                 */
+                gpu_policy?: components["schemas"]["GpuMovePolicy"];
+                /** @description GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤). */
+                gpus?: components["schemas"]["GpuRequest"][];
                 /**
                  * @description 게스트 에이전트(계획 59): 채널을 달고 게스트 정보·에이전트 종료·fs-freeze에 쓴다. 없으면 쓰지 않아 옛 노드도
                  *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
@@ -11542,7 +11831,7 @@ export interface components {
          * @description 끄기 후보가 아닌 까닭 — 설계 §10 표 그대로(규칙 번호는 [`DpmRefusal::rule`])
          * @enum {string}
          */
-        DpmRefusal: "voter" | "leader" | "witness" | "cluster_degraded" | "standby_learner" | "sdn_central" | "sdn_gateway" | "ceph" | "excluded" | "maintenance" | "busy" | "no_wake" | "wake_unverified" | "bmc_unreachable" | "hardware" | "wake_failed" | "unmovable_vm" | "local_disks" | "replica_target" | "backup" | "ha_readiness" | "ha_reserve" | "overcommit" | "load" | "min_hosts" | "cooldown" | "window";
+        DpmRefusal: "voter" | "leader" | "witness" | "cluster_degraded" | "standby_learner" | "sdn_central" | "sdn_gateway" | "ceph" | "excluded" | "maintenance" | "busy" | "no_wake" | "wake_unverified" | "bmc_unreachable" | "hardware" | "wake_failed" | "unmovable_vm" | "local_disks" | "gpu_vms" | "replica_target" | "backup" | "ha_readiness" | "ha_reserve" | "overcommit" | "load" | "min_hosts" | "cooldown" | "window";
         /** @description `SettingsSpec.energy.dpm`(설계 §9.4). 기본값과 같은 칸은 쓰지 않는다. */
         DpmSettings: {
             /**
@@ -12878,6 +13167,10 @@ export interface components {
             folder?: string;
             /** @description `host`·`max` CPU 막기를 넘긴다(admin) */
             force_cpu?: boolean;
+            /** @description 원본 GPU 풀 이름 → 대상 GPU 풀 이름(없는 이름은 같은 이름 — 계획 94-5) */
+            gpu_pools?: {
+                [key: string]: string;
+            };
             /** @description 대상에서 쓸 이름(없으면 원본 이름) */
             name?: string;
             networks?: {
@@ -13599,6 +13892,13 @@ export interface components {
              */
             floating_ips?: number;
             /**
+             * @description GPU 풀마다 쓰는 GPU 단위의 합(계획 94 §11 — passthrough 장치·vGPU·MIG 인스턴스 하나 = 1, VM 폴더만). 켤 때 센다.
+             *     비면 쓰지 않는다.
+             */
+            gpus?: {
+                [key: string]: number;
+            };
+            /**
              * Format: int64
              * @description 부하 분산기 수(계획 67, 네트워크 폴더만)
              */
@@ -13800,6 +14100,304 @@ export interface components {
             /** Format: uuid */
             task: string;
         };
+        /** @description VM의 GPU 하나에 실제로 준 것(켠 노드가 `running`과 함께 쓰고, 끄면 지움) */
+        GpuAssignment: {
+            /** @description 물리 GPU의 PCI 주소(passthrough VF는 VF 주소) */
+            address: string;
+            mig?: components["schemas"]["MigSlot"];
+            /**
+             * Format: uuid
+             * @description 켠 노드
+             */
+            node: string;
+            pool: string;
+            profile?: string;
+            vgpu?: components["schemas"]["VgpuSlot"];
+        };
+        /** @description GPU 자동 멤버 */
+        GpuAuto: {
+            /** @description 이 풀의 장치가 있는 노드만. 없으면 GPU가 하나라도 있는 노드. */
+            pool?: string;
+        };
+        /** @description 묶을 장치 하나 */
+        GpuBind: {
+            address: string;
+            /** @description 함께 묶는 PCI 함수(장치 자신과 같은 slot의 함수) */
+            functions: string[];
+            /** @description 노드 이름 */
+            node: string;
+        };
+        /** @description `GET /nodes/{key}/gpu-check` */
+        GpuCheckReply: {
+            /** @default [] */
+            items: components["schemas"]["CheckLine"][];
+        };
+        /**
+         * @description 점검 줄의 상태
+         * @enum {string}
+         */
+        GpuCheckState: "ok" | "warn" | "fail";
+        /** @description GPU 하나(설계 §4.2) */
+        GpuDevice: {
+            /**
+             * @description PCI 주소(`0000:41:00.0`)
+             * @default
+             */
+            address: string;
+            /** @description 펌웨어가 화면으로 쓴 장치(`boot_vga=1`) — 호스트 콘솔이라 풀에서 빼기를 권한다. */
+            boot_vga?: boolean;
+            /** @description 지금 이 GPU에 있는 시분할 vGPU 형식 이름(첫 vGPU가 정함). 없으면 빈 GPU다. */
+            current_vgpu_type?: string;
+            /**
+             * @description PCI device id(예: `20b5`)
+             * @default
+             */
+            device_id: string;
+            /** @description 지금 묶인 드라이버(`nvidia`·`vfio-pci`·`amdgpu`). 없으면 묶이지 않았다. */
+            driver?: string;
+            /** @description 같은 slot의 다른 함수(오디오 `.1` 따위) — passthrough에서 함께 묶고 붙인다. */
+            functions?: string[];
+            /** @description 지금 이 장치(또는 그 vGPU·MIG)를 쓰는 VM */
+            in_use_by?: string[];
+            /**
+             * Format: int32
+             * @description IOMMU 그룹 번호. IOMMU가 꺼져 있으면 없다.
+             */
+            iommu_group?: number;
+            /**
+             * @default {
+             *       "state": "no_iommu"
+             *     }
+             */
+            isolation: components["schemas"]["GpuIsolation"];
+            /**
+             * Format: int64
+             * @description 장치 메모리(MiB, NVML·sysfs). 모르면 없다.
+             */
+            memory_mib?: number;
+            /** @description MIG를 할 수 있는 GPU의 MIG 상태 */
+            mig?: components["schemas"]["MigState"];
+            /**
+             * @description 모델 이름(예: `NVIDIA A100 80GB PCIe`). 모르면 빈 글.
+             * @default
+             */
+            model: string;
+            /** Format: int32 */
+            numa_node?: number;
+            /** @default other */
+            vendor: components["schemas"]["GpuVendor"];
+            /**
+             * @description PCI vendor id(16진 소문자 네 자리, 예: `10de`)
+             * @default
+             */
+            vendor_id: string;
+            /** @description SR-IOV VF면 그 PF 주소(`physfn`) */
+            vf_of?: string;
+            /** @description SR-IOV PF면 VF 수 */
+            vfs?: components["schemas"]["SriovVfs"];
+            /** @description 이 GPU가 만들 수 있는 vGPU 형식(시분할과 MIG-backed) */
+            vgpu_types?: components["schemas"]["VgpuType"][];
+        };
+        /** @description IOMMU 그룹 격리(설계 §4.1) */
+        GpuIsolation: {
+            /** @enum {string} */
+            state: "isolated";
+        } | {
+            others: string[];
+            /** @enum {string} */
+            state: "shared";
+        } | {
+            /** @enum {string} */
+            state: "no_iommu";
+        };
+        /** @description `GET /gpus` */
+        GpuList: {
+            /** @default [] */
+            items: components["schemas"]["GpuRow"][];
+        };
+        /**
+         * @description VM GPU 지표를 어디서 읽었나
+         * @enum {string}
+         */
+        GpuMetricSource: "host" | "guest";
+        /**
+         * @description GPU를 VM에 주는 방식
+         * @enum {string}
+         */
+        GpuMode: "passthrough" | "vgpu" | "mig";
+        /**
+         * @description GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 정책(설계 §9). 없으면 설정, 그것도 없으면 `block`.
+         * @enum {string}
+         */
+        GpuMovePolicy: "block" | "restart" | "stop";
+        /** @description 프로필 하나의 자리 */
+        GpuPoolCapacity: {
+            /** @description passthrough는 없다. */
+            profile?: string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            used: number;
+        };
+        /** @description GPU 풀 만들기·바꾸기 미리 보기(`?dry_run=true`): 쓰지 않고, 이 풀이 가질 장치와 노드가 vfio-pci에 묶을 함수 */
+        GpuPoolPreview: {
+            /**
+             * @description 노드가 vfio-pci에 묶을 장치(passthrough만 — 격리됐고 비었고 아직 묶이지 않은 것)
+             * @default []
+             */
+            bind: components["schemas"]["GpuBind"][];
+            /**
+             * @description 이 풀이 가질 장치(노드·주소 차례)
+             * @default []
+             */
+            devices: components["schemas"]["PoolDevice"][];
+        };
+        /** @description GPU 풀 설정(설계 §5.2) */
+        GpuPoolSpec: {
+            /** @description VM GPU 청구를 넣을 수 있는 VM 폴더(`Folder` id). 비면 모두(설계 §11). */
+            allowed_folders?: string[];
+            description?: string;
+            /** @description 장치를 하나하나 적는다. `select`와 둘 중 하나만. */
+            devices?: components["schemas"]["PoolDevice"][];
+            /**
+             * @description 끄면 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+             * @default true
+             */
+            enabled: boolean;
+            /** @description mig: GPU마다 둘 MIG 배치(프로필 목록, 예: `["3g.40gb","2g.20gb","2g.20gb"]`) */
+            mig_layout?: string[];
+            mode: components["schemas"]["GpuMode"];
+            /** @description 장치를 조건으로 고른다. `devices`와 둘 중 하나만. */
+            select?: components["schemas"]["GpuSelector"];
+            /** @description 허용하는 vGPU 형식 이름(vgpu·mig). 비면 노드가 보이는 모든 형식. */
+            vgpu_types?: string[];
+        };
+        /** @description GPU 풀 상태(리더가 씀) */
+        GpuPoolStatus: {
+            /** @description 프로필마다의 자리 */
+            capacity?: components["schemas"]["GpuPoolCapacity"][];
+            /** @description 장치가 있는 노드(이름 순) */
+            nodes?: components["schemas"]["PoolNodeStatus"][];
+            /** @description 경고(`mixed_models`, 다른 풀과 겹친 장치 따위) */
+            warnings?: string[];
+        };
+        /** @description GPU 청구 하나 */
+        GpuRequest: {
+            /**
+             * Format: int32
+             * @description 1~8. 기본 1이면 쓰지 않는다.
+             * @default 1
+             */
+            count: number;
+            /** @description 수동 고정: 이 PCI 주소의 장치(VM의 `node`도 있어야 함) */
+            device?: string;
+            /** @description 이 GPU를 주 화면으로(흉내 화면 끔) */
+            display?: boolean;
+            /** @description 수동 고정의 세기: hard면 그 장치만, soft면 그 장치가 안 되면 같은 풀의 다른 장치. 기본 hard는 쓰지 않는다. */
+            pin?: components["schemas"]["Strictness"];
+            /** @description GPU 풀 이름 */
+            pool: string;
+            /** @description vGPU 형식(vgpu) 또는 MIG 프로필·MIG-backed 형식(mig). passthrough는 없다. */
+            profile?: string;
+        };
+        /** @description 장치 하나(노드·주소 차례) */
+        GpuRow: {
+            /** @description 노드가 찾은 그대로(`NodeStatus.gpus.devices`의 한 줄) */
+            device: components["schemas"]["GpuDevice"];
+            /** Format: uuid */
+            node: string;
+            node_name: string;
+            /** @description 이 장치를 가진 풀(장치가 겹치면 먼저 만든 풀) */
+            pool?: string;
+            /** @description 최신 5초 표본(없으면 안 씀) */
+            sample?: components["schemas"]["GpuSample"];
+            /** @description 이 장치에 놓인 VM 할당 */
+            uses?: components["schemas"]["GpuUse"][];
+        };
+        /** @description 노드 GPU 하나의 표본(계획 94-6). 읽지 못한 값은 없다(쓰지 않음). */
+        GpuSample: {
+            /** @description PCI 주소(`0000:41:00.0`) */
+            address: string;
+            /**
+             * Format: int64
+             * @description ECC 정정·비정정 오류 수(드라이버를 올린 뒤의 누적 — NVML volatile)
+             */
+            ecc_corrected?: number;
+            /** Format: int64 */
+            ecc_uncorrected?: number;
+            /** Format: int64 */
+            fb_total_mib?: number;
+            /**
+             * Format: int64
+             * @description 프레임버퍼(VRAM) 사용·전체 MiB
+             */
+            fb_used_mib?: number;
+            /**
+             * Format: double
+             * @description 최대 동작 온도 °C(NVML `GPU_MAX` 문턱 — 경보 `gpu_temperature` 기본 문턱의 바탕)
+             */
+            max_temp_c?: number;
+            /**
+             * Format: double
+             * @description 메모리 사용률 %(NVML — 메모리를 읽고 쓴 시간의 몫)
+             */
+            mem_util?: number;
+            /**
+             * Format: double
+             * @description 전력 W
+             */
+            power_w?: number;
+            /**
+             * Format: double
+             * @description SM 클럭 MHz(Intel은 `gt_act_freq_mhz`)
+             */
+            sm_clock_mhz?: number;
+            /**
+             * Format: double
+             * @description 온도 °C
+             */
+            temp_c?: number;
+            /**
+             * Format: double
+             * @description 사용률 %(NVML·AMD `gpu_busy_percent`)
+             */
+            util?: number;
+            /** @description opld가 켜진 뒤 본 Xid 사건(Xid 번호 순). 없으면 쓰지 않는다. */
+            xids?: components["schemas"]["XidCount"][];
+        };
+        /** @description 장치 고르는 조건. 모두 맞아야 한다. */
+        GpuSelector: {
+            /** @description PCI device id 목록(예: `["20b5"]`). 비면 그 제조사의 모든 장치. */
+            device_ids?: string[];
+            /** @description 모델 이름에 든 글(대소문자 무시) */
+            model_contains?: string;
+            /** @description 이 노드 그룹의 노드만 */
+            node_group?: string;
+            /** @description 이 노드들만. 비면 모든 노드. */
+            nodes?: string[];
+            /** @description PCI vendor id(예: `10de`) */
+            vendor_id: string;
+            /** @description passthrough에서 PF 대신 SR-IOV VF를 고른다. */
+            vf?: boolean;
+        };
+        /** @description 장치를 쓰는 VM 하나 */
+        GpuUse: {
+            assignment: components["schemas"]["GpuAssignment"];
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+        };
+        /**
+         * @description GPU 제조사
+         * @enum {string}
+         */
+        GpuVendor: "nvidia" | "amd" | "intel" | "other";
         /** @description 권한 하나(`Kind::Grant`): 주체에게 대상에서 역할을 준다. */
         GrantSpec: {
             principal: components["schemas"]["PrincipalRef"];
@@ -14158,7 +14756,9 @@ export interface components {
         };
         /** @description HA 그룹: HA VM을 복구할 노드와 그 우선순위. VM은 `ha.group`으로 그룹을 쓴다. */
         HaGroupSpec: {
-            /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. */
+            /** @description 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다. */
+            node_group?: string;
+            /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다. */
             nodes: components["schemas"]["HaGroupNode"][];
             /** @description 켜면 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다. */
             nofailback?: boolean;
@@ -15147,6 +15747,19 @@ export interface components {
             /** Format: int32 */
             vcpus?: number;
         };
+        /** @description IOMMU 상태 */
+        IommuState: {
+            /**
+             * @description `/sys/class/iommu/*`가 있다.
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * @description 인터럽트 재매핑이 켜져 있다(`/proc/interrupts`의 `IR-`) 또는 `allow_unsafe_interrupts=1`.
+             * @default false
+             */
+            interrupt_remapping: boolean;
+        };
         /** @description NIC(또는 라우터 외부·유동 IP) 하나의 주소 */
         IpAllocation: {
             ips: string[];
@@ -15412,7 +16025,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group";
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -16515,6 +17128,53 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_GpuPoolSpec_GpuPoolStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description GPU 풀 설정(설계 §5.2) */
+                spec: {
+                    /** @description VM GPU 청구를 넣을 수 있는 VM 폴더(`Folder` id). 비면 모두(설계 §11). */
+                    allowed_folders?: string[];
+                    description?: string;
+                    /** @description 장치를 하나하나 적는다. `select`와 둘 중 하나만. */
+                    devices?: components["schemas"]["PoolDevice"][];
+                    /**
+                     * @description 끄면 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+                     * @default true
+                     */
+                    enabled: boolean;
+                    /** @description mig: GPU마다 둘 MIG 배치(프로필 목록, 예: `["3g.40gb","2g.20gb","2g.20gb"]`) */
+                    mig_layout?: string[];
+                    mode: components["schemas"]["GpuMode"];
+                    /** @description 장치를 조건으로 고른다. `devices`와 둘 중 하나만. */
+                    select?: components["schemas"]["GpuSelector"];
+                    /** @description 허용하는 vGPU 형식 이름(vgpu·mig). 비면 노드가 보이는 모든 형식. */
+                    vgpu_types?: string[];
+                };
+                /** @description GPU 풀 상태(리더가 씀) */
+                status: {
+                    /** @description 프로필마다의 자리 */
+                    capacity?: components["schemas"]["GpuPoolCapacity"][];
+                    /** @description 장치가 있는 노드(이름 순) */
+                    nodes?: components["schemas"]["PoolNodeStatus"][];
+                    /** @description 경고(`mixed_models`, 다른 풀과 겹친 장치 따위) */
+                    warnings?: string[];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_GrantSpec_GrantStatus: {
             items: {
                 /** Format: uuid */
@@ -16638,7 +17298,9 @@ export interface components {
                 revision: number;
                 /** @description HA 그룹: HA VM을 복구할 노드와 그 우선순위. VM은 `ha.group`으로 그룹을 쓴다. */
                 spec: {
-                    /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. */
+                    /** @description 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다. */
+                    node_group?: string;
+                    /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다. */
                     nodes: components["schemas"]["HaGroupNode"][];
                     /** @description 켜면 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다. */
                     nofailback?: boolean;
@@ -16696,6 +17358,48 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_NodeGroupSpec_NodeGroupStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 노드 그룹 설정(설계 §8.2) */
+                spec: {
+                    /** @description GPU가 있는 노드를 자동으로 */
+                    auto_gpu?: components["schemas"]["GpuAuto"];
+                    description?: string;
+                    /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
+                    metadata?: {
+                        [key: string]: string;
+                    };
+                    /** @description 손으로 넣은 노드 이름 */
+                    nodes?: string[];
+                    /** @description GPU 노드 아끼기 */
+                    reserve?: components["schemas"]["Reserve"];
+                    /**
+                     * @description 이 레이블(`key=value`, 예: `gpu=a100`)을 가진 노드
+                     * @example gpu=a100
+                     */
+                    selector?: string;
+                };
+                /** @description 노드 그룹 상태(리더가 계산해 바뀔 때만 씀) */
+                status: {
+                    /** @description 멤버 노드 이름(이름 순) */
+                    members?: string[];
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_NodeSpec_NodeStatus: {
             items: {
                 /** Format: uuid */
@@ -16712,6 +17416,8 @@ export interface components {
                 spec: {
                     /** @description API 주소 (`host:port`) */
                     address: string;
+                    /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
+                    gpu?: components["schemas"]["NodeGpuConfig"];
                     /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
                     host_resources?: components["schemas"]["HostResources"];
                     /** @description 유지보수 중인 노드에는 스케줄러가 VM을 새로 배치하지 않는다. */
@@ -16787,6 +17493,11 @@ export interface components {
                      *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
                      */
                     flows?: components["schemas"]["NodeFlows"];
+                    /**
+                     * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
+                     *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
+                     */
+                    gpus?: components["schemas"]["NodeGpus"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
@@ -16909,6 +17620,8 @@ export interface components {
                     /** @description hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다. */
                     ha_may_violate?: boolean;
                     kind: components["schemas"]["RuleKind"];
+                    /** @description 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다. */
+                    node_group?: string;
                     /**
                      * @description 이 레이블(`key=value`, 예: `zone=rack-a`)을 가진 노드들
                      * @example zone=rack-a
@@ -16952,6 +17665,10 @@ export interface components {
                 spec: {
                     /** @description 장애 조치로 만든 VM을 둘 폴더(id나 경로). 없으면 백업한 VM의 폴더(복원 규칙)다. */
                     folder?: string;
+                    /** @description 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다. */
+                    gpu_pools?: {
+                        [key: string]: string;
+                    };
                     /** @description 차례대로 되살리는 그룹(1~32) */
                     groups: components["schemas"]["DrGroup"][];
                     /** @description 원본 네트워크 → DR 네트워크. 없는 이름은 같은 이름이다. */
@@ -17348,6 +18065,15 @@ export interface components {
                      *     트리에 산다.
                      */
                     folder?: string;
+                    /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
+                    gpu_guest_metrics?: boolean;
+                    /**
+                     * @description GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+                     *     `block`이고 쓰지 않는다.
+                     */
+                    gpu_policy?: components["schemas"]["GpuMovePolicy"];
+                    /** @description GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤). */
+                    gpus?: components["schemas"]["GpuRequest"][];
                     /**
                      * @description 게스트 에이전트(계획 59): 채널을 달고 게스트 정보·에이전트 종료·fs-freeze에 쓴다. 없으면 쓰지 않아 옛 노드도
                      *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
@@ -17438,6 +18164,8 @@ export interface components {
                     firmware_node?: string;
                     /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
                     fleet_move?: components["schemas"]["FleetMove"];
+                    /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
+                    gpus?: components["schemas"]["GpuAssignment"][];
                     /**
                      * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
                      *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -18239,6 +18967,14 @@ export interface components {
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["FolderSpec"];
         };
+        ManifestGpuPool: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "GpuPool";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["GpuPoolSpec"];
+        };
         ManifestGrant: {
             /** @enum {string} */
             apiVersion: "orbivisor.io/v1";
@@ -18284,11 +19020,11 @@ export interface components {
             spec: components["schemas"]["HaGroupSpec"];
         };
         /**
-         * @description 매니페스트로 다루는 종류(스물여섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+         * @description 매니페스트로 다루는 종류(스물아홉). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -18337,6 +19073,14 @@ export interface components {
             /** Format: uuid */
             vm: string;
             vm_name: string;
+        };
+        ManifestNodeGroup: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "NodeGroup";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["NodeGroupSpec"];
         };
         ManifestNodeHardware: {
             /** @enum {string} */
@@ -18607,6 +19351,44 @@ export interface components {
             available: boolean;
             /** @default [] */
             standbys: string[];
+        };
+        /** @description MIG GPU 인스턴스 하나 */
+        MigInstance: {
+            /**
+             * Format: int32
+             * @description GPU 인스턴스 번호
+             * @default 0
+             */
+            gi: number;
+            /**
+             * Format: int32
+             * @description 시작 슬롯(0~7)
+             * @default 0
+             */
+            placement: number;
+            /**
+             * @description 프로필(`3g.40gb`)
+             * @default
+             */
+            profile: string;
+        };
+        /** @description MIG 인스턴스(GPU 인스턴스·계산 인스턴스) */
+        MigSlot: {
+            /** Format: int32 */
+            ci?: number;
+            /** Format: int32 */
+            gi: number;
+        };
+        /** @description MIG 상태 */
+        MigState: {
+            /** @default false */
+            enabled: boolean;
+            /** @description GPU 인스턴스(GI 번호 순) */
+            instances?: components["schemas"]["MigInstance"][];
+            /** @description 지금 배치가 풀의 `mig_layout`과 다르나 쓰는 VM이 있어 바꾸지 않았다(설계 §5.3). */
+            layout_pending?: boolean;
+            /** @description MIG 모드를 바꿨으나 GPU 리셋 전이다(`nvidia-smi -mig 1`의 "reset required"). */
+            reset_required?: boolean;
         };
         MigrateRequest: {
             /**
@@ -19210,6 +19992,60 @@ export interface components {
             node: string;
             vcpus_alloc: components["schemas"]["Trend"];
         };
+        /** @description 노드 GPU 설정(`NodeSpec.gpu`, 설계 §5.4) */
+        NodeGpuConfig: {
+            /** @description 이 노드에서 GPU로 쓰지 않을 장치(호스트 콘솔 따위) */
+            exclude?: string[];
+            /** @description SR-IOV VF 수(PF 주소 → 수). 노드가 다시 시작해도 다시 쓴다. */
+            vfs?: {
+                [key: string]: number;
+            };
+        };
+        /** @description 노드의 GPU 찾기 결과 */
+        NodeGpus: {
+            /** @description 찾은 GPU(클래스 0x0300·0x0302·0x0380·0x1200, 주소 순). VF는 `vf_of`가 있는 장치 줄이다. */
+            devices?: components["schemas"]["GpuDevice"][];
+            /** @description 찾기가 일부 실패한 까닭(NVML 시간 넘김 따위). 없으면 쓰지 않는다. */
+            error?: string;
+            /**
+             * @default {
+             *       "enabled": false,
+             *       "interrupt_remapping": false
+             *     }
+             */
+            iommu: components["schemas"]["IommuState"];
+            /** @description NVIDIA 드라이버가 있으면 그 판과 vGPU 관리자. 없으면 쓰지 않는다. */
+            nvidia?: components["schemas"]["NvidiaHost"];
+            /**
+             * @description `vfio-pci` 드라이버가 실려 있다(`/sys/bus/pci/drivers/vfio-pci`).
+             * @default false
+             */
+            vfio: boolean;
+        };
+        /** @description 노드 그룹 설정(설계 §8.2) */
+        NodeGroupSpec: {
+            /** @description GPU가 있는 노드를 자동으로 */
+            auto_gpu?: components["schemas"]["GpuAuto"];
+            description?: string;
+            /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
+            metadata?: {
+                [key: string]: string;
+            };
+            /** @description 손으로 넣은 노드 이름 */
+            nodes?: string[];
+            /** @description GPU 노드 아끼기 */
+            reserve?: components["schemas"]["Reserve"];
+            /**
+             * @description 이 레이블(`key=value`, 예: `gpu=a100`)을 가진 노드
+             * @example gpu=a100
+             */
+            selector?: string;
+        };
+        /** @description 노드 그룹 상태(리더가 계산해 바뀔 때만 씀) */
+        NodeGroupStatus: {
+            /** @description 멤버 노드 이름(이름 순) */
+            members?: string[];
+        };
         /** @description 노드가 등록할 때 쓰는 HA 펜싱 설정 */
         NodeHa: {
             /**
@@ -19623,6 +20459,8 @@ export interface components {
              * @description 데이터 디렉터리가 있는 파일 시스템
              */
             fs_used_mib?: number | null;
+            /** @description 노드 GPU마다의 표본(계획 94-6 — 주소 순). GPU를 읽지 못하는 노드(GPU 없음·옛 노드)는 비어 쓰지 않는다. */
+            gpus?: components["schemas"]["GpuSample"][];
             /**
              * @description 인터페이스별 트래픽·오류(계획 75 — 물리·본딩·VLAN·브리지만, 노드당 [`MAX_IFACE_SAMPLES`]개까지). 실시간 표본에만
              *     있고 기록(RRD)에는 두지 않는다. 비면(옛 노드·macOS) 쓰지 않는다.
@@ -19652,6 +20490,12 @@ export interface components {
             power_age_s?: number;
             /** @description 원천이 추정이다(RAPL·모델) */
             power_estimated?: boolean;
+            /**
+             * Format: double
+             * @description `power_w`에 더한 GPU W(계획 94-6 — 원천이 RAPL·모델일 때 GPU 전력의 합, 원천 글은 `rapl+gpu`처럼 보임). 없으면 쓰지
+             *     않는다.
+             */
+            power_gpu_w?: number;
             power_source?: components["schemas"]["PowerSource"];
             /**
              * Format: double
@@ -19737,6 +20581,8 @@ export interface components {
         NodeSpec: {
             /** @description API 주소 (`host:port`) */
             address: string;
+            /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
+            gpu?: components["schemas"]["NodeGpuConfig"];
             /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
             host_resources?: components["schemas"]["HostResources"];
             /** @description 유지보수 중인 노드에는 스케줄러가 VM을 새로 배치하지 않는다. */
@@ -19812,6 +20658,11 @@ export interface components {
              *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
              */
             flows?: components["schemas"]["NodeFlows"];
+            /**
+             * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
+             *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
+             */
+            gpus?: components["schemas"]["NodeGpus"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
@@ -20183,6 +21034,26 @@ export interface components {
             /** @description `"auto"`, 노드 수(1~8), 또는 노드마다 `{cpus, memory_mib}` 목록 */
             nodes?: components["schemas"]["NumaNodes"];
         };
+        /** @description NVIDIA 호스트 드라이버 */
+        NvidiaHost: {
+            /**
+             * @description 드라이버 판(`/proc/driver/nvidia/version`, 예: `550.90.05`)
+             * @default
+             */
+            driver: string;
+            /** @description vGPU 형식이 드러나는 방식. 관리자가 없으면 없다. */
+            mode?: components["schemas"]["VgpuMode"];
+            /**
+             * @description NVML(`libnvidia-ml.so.1`)을 열었다.
+             * @default false
+             */
+            nvml: boolean;
+            /**
+             * @description vGPU 관리자가 있다(`nvidia-vgpu-mgr`와 형식 목록).
+             * @default false
+             */
+            vgpu_manager: boolean;
+        };
         /**
          * @description 버킷 객체 잠금의 기본 보존 모드(`GET ?object-lock`)
          * @enum {string}
@@ -20511,7 +21382,7 @@ export interface components {
             detail?: string;
             /**
              * @description `vcpus`, `cpu`, `cpu.max_vcpus`, `memory_mib`, `max_memory_mib`, `firmware`, `machine`, `tpm`,
-             *     `secure_boot`, `guest_agent`, `numa`
+             *     `secure_boot`, `guest_agent`, `numa`, `gpus`
              */
             field: string;
             reason: components["schemas"]["PendingReason"];
@@ -20634,6 +21505,8 @@ export interface components {
             /** @description hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다. */
             ha_may_violate?: boolean;
             kind: components["schemas"]["RuleKind"];
+            /** @description 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다. */
+            node_group?: string;
             /**
              * @description 이 레이블(`key=value`, 예: `zone=rack-a`)을 가진 노드들
              * @example zone=rack-a
@@ -20850,6 +21723,13 @@ export interface components {
              */
             volumes_used_bytes?: number;
         };
+        /** @description 손으로 적은 장치 */
+        PoolDevice: {
+            /** @description PCI 주소 */
+            address: string;
+            /** @description 노드 이름 */
+            node: string;
+        };
         /** @description `GET /forecast`의 풀 하나(그 풀이 `ready`인 노드 하나의 기록) */
         PoolForecast: {
             /** Format: uuid */
@@ -20862,6 +21742,19 @@ export interface components {
             shared: boolean;
             /** @description 사용 — 기준은 `pool_total` */
             used: components["schemas"]["Trend"];
+        };
+        /** @description 풀의 노드 하나 */
+        PoolNodeStatus: {
+            /** @default [] */
+            devices: string[];
+            error?: string;
+            /** @default  */
+            node: string;
+            /**
+             * @description 노드가 장치를 풀 방식대로 맞췄다(vfio 묶음·VF·MIG 배치).
+             * @default false
+             */
+            ready: boolean;
         };
         /**
          * @description 풀에서 바꿀 수 있는 값: 디렉터리 풀의 `shared`, dir·NFS 풀의 `backups`, 백업 풀의 잠금 정책 `backup_lock_days`, iSCSI 공유
@@ -21391,7 +22284,7 @@ export interface components {
             name?: string;
         };
         /** @enum {string} */
-        ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node";
+        ReadinessKind: "recovery-point" | "network" | "security-group" | "pool" | "node" | "gpu-pool";
         /**
          * @description N+1 판정
          * @enum {string}
@@ -21624,6 +22517,10 @@ export interface components {
         RecoveryPlanSpec: {
             /** @description 장애 조치로 만든 VM을 둘 폴더(id나 경로). 없으면 백업한 VM의 폴더(복원 규칙)다. */
             folder?: string;
+            /** @description 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다. */
+            gpu_pools?: {
+                [key: string]: string;
+            };
             /** @description 차례대로 되살리는 그룹(1~32) */
             groups: components["schemas"]["DrGroup"][];
             /** @description 원본 네트워크 → DR 네트워크. 없는 이름은 같은 이름이다. */
@@ -21970,6 +22867,22 @@ export interface components {
             timeout: number;
             userVerification: string;
         };
+        /** @description GPU 노드 아끼기(설계 §8.2 — OpenStack 격리 집합) */
+        Reserve: {
+            /** @description 누구를 위해 아끼나 */
+            for: components["schemas"]["ReserveFor"];
+            /**
+             * @description soft(기본)는 벌점, hard는 못 들어감
+             * @default soft
+             */
+            mode: components["schemas"]["Strictness"];
+            /**
+             * Format: int32
+             * @description soft 벌점 1~100(기본 80)
+             * @default 80
+             */
+            weight: number;
+        };
         /** @description 설정 `ha_reserve`가 지금 지켜지는지(HA VM 시작의 409 `ha_capacity`와 같은 메모리 합) */
         ReserveCheck: {
             /**
@@ -21989,6 +22902,10 @@ export interface components {
              * @description 그 노드들에 자리 잡은 켜진 VM과 곧 옮겨 올 HA VM의 메모리 합(MiB)
              */
             used_mib: number;
+        };
+        /** @description 아끼는 대상: GPU를 청하는 VM(`"gpu"`) 또는 이 레이블을 가진 VM(`{"labels": "team=ml"}`) */
+        ReserveFor: "gpu" | {
+            labels: string;
         };
         ResizeRequest: {
             /**
@@ -22926,6 +23843,49 @@ export interface components {
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_GpuPoolSpec_GpuPoolStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description GPU 풀 설정(설계 §5.2) */
+            spec: {
+                /** @description VM GPU 청구를 넣을 수 있는 VM 폴더(`Folder` id). 비면 모두(설계 §11). */
+                allowed_folders?: string[];
+                description?: string;
+                /** @description 장치를 하나하나 적는다. `select`와 둘 중 하나만. */
+                devices?: components["schemas"]["PoolDevice"][];
+                /**
+                 * @description 끄면 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+                 * @default true
+                 */
+                enabled: boolean;
+                /** @description mig: GPU마다 둘 MIG 배치(프로필 목록, 예: `["3g.40gb","2g.20gb","2g.20gb"]`) */
+                mig_layout?: string[];
+                mode: components["schemas"]["GpuMode"];
+                /** @description 장치를 조건으로 고른다. `devices`와 둘 중 하나만. */
+                select?: components["schemas"]["GpuSelector"];
+                /** @description 허용하는 vGPU 형식 이름(vgpu·mig). 비면 노드가 보이는 모든 형식. */
+                vgpu_types?: string[];
+            };
+            /** @description GPU 풀 상태(리더가 씀) */
+            status: {
+                /** @description 프로필마다의 자리 */
+                capacity?: components["schemas"]["GpuPoolCapacity"][];
+                /** @description 장치가 있는 노드(이름 순) */
+                nodes?: components["schemas"]["PoolNodeStatus"][];
+                /** @description 경고(`mixed_models`, 다른 풀과 겹친 장치 따위) */
+                warnings?: string[];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_GrantSpec_GrantStatus: {
             /** Format: uuid */
             id: string;
@@ -23036,7 +23996,9 @@ export interface components {
             revision: number;
             /** @description HA 그룹: HA VM을 복구할 노드와 그 우선순위. VM은 `ha.group`으로 그룹을 쓴다. */
             spec: {
-                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. */
+                /** @description 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
+                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다. */
                 nodes: components["schemas"]["HaGroupNode"][];
                 /** @description 켜면 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다. */
                 nofailback?: boolean;
@@ -23192,6 +24154,44 @@ export interface components {
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_NodeGroupSpec_NodeGroupStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 노드 그룹 설정(설계 §8.2) */
+            spec: {
+                /** @description GPU가 있는 노드를 자동으로 */
+                auto_gpu?: components["schemas"]["GpuAuto"];
+                description?: string;
+                /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
+                metadata?: {
+                    [key: string]: string;
+                };
+                /** @description 손으로 넣은 노드 이름 */
+                nodes?: string[];
+                /** @description GPU 노드 아끼기 */
+                reserve?: components["schemas"]["Reserve"];
+                /**
+                 * @description 이 레이블(`key=value`, 예: `gpu=a100`)을 가진 노드
+                 * @example gpu=a100
+                 */
+                selector?: string;
+            };
+            /** @description 노드 그룹 상태(리더가 계산해 바뀔 때만 씀) */
+            status: {
+                /** @description 멤버 노드 이름(이름 순) */
+                members?: string[];
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_NodeSpec_NodeStatus: {
             /** Format: uuid */
             id: string;
@@ -23207,6 +24207,8 @@ export interface components {
             spec: {
                 /** @description API 주소 (`host:port`) */
                 address: string;
+                /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
+                gpu?: components["schemas"]["NodeGpuConfig"];
                 /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
                 host_resources?: components["schemas"]["HostResources"];
                 /** @description 유지보수 중인 노드에는 스케줄러가 VM을 새로 배치하지 않는다. */
@@ -23282,6 +24284,11 @@ export interface components {
                  *     알릴 때만 쓴다. 없으면(관측 없음·옛 노드·macOS·위트니스) 수집하지 않는다. 옛 노드는 무시한다.
                  */
                 flows?: components["schemas"]["NodeFlows"];
+                /**
+                 * @description 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
+                 *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
+                 */
+                gpus?: components["schemas"]["NodeGpus"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**
@@ -23400,6 +24407,8 @@ export interface components {
                 /** @description hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다. */
                 ha_may_violate?: boolean;
                 kind: components["schemas"]["RuleKind"];
+                /** @description 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
                 /**
                  * @description 이 레이블(`key=value`, 예: `zone=rack-a`)을 가진 노드들
                  * @example zone=rack-a
@@ -23439,6 +24448,10 @@ export interface components {
             spec: {
                 /** @description 장애 조치로 만든 VM을 둘 폴더(id나 경로). 없으면 백업한 VM의 폴더(복원 규칙)다. */
                 folder?: string;
+                /** @description 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다. */
+                gpu_pools?: {
+                    [key: string]: string;
+                };
                 /** @description 차례대로 되살리는 그룹(1~32) */
                 groups: components["schemas"]["DrGroup"][];
                 /** @description 원본 네트워크 → DR 네트워크. 없는 이름은 같은 이름이다. */
@@ -23943,6 +24956,15 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
+                gpu_guest_metrics?: boolean;
+                /**
+                 * @description GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+                 *     `block`이고 쓰지 않는다.
+                 */
+                gpu_policy?: components["schemas"]["GpuMovePolicy"];
+                /** @description GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤). */
+                gpus?: components["schemas"]["GpuRequest"][];
                 /**
                  * @description 게스트 에이전트(계획 59): 채널을 달고 게스트 정보·에이전트 종료·fs-freeze에 쓴다. 없으면 쓰지 않아 옛 노드도
                  *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
@@ -24033,6 +25055,8 @@ export interface components {
                 firmware_node?: string;
                 /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
                 fleet_move?: components["schemas"]["FleetMove"];
+                /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
+                gpus?: components["schemas"]["GpuAssignment"][];
                 /**
                  * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
                  *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -24448,6 +25472,10 @@ export interface components {
             cloud_init_dns?: components["schemas"]["CloudInitDns"];
             /** @description 주면 새 VM의 cloud-init `networks`를 이것으로 바꾼다(cloud-init이 없던 백업이면 새로 붙인다). */
             cloud_init_networks?: components["schemas"]["CloudInitNet"][];
+            /** @description 백업의 GPU 풀 이름 → 새 VM의 GPU 풀 이름(계획 94-5). 맵에 없는 이름은 그대로다. */
+            gpu_pools?: {
+                [key: string]: string;
+            };
             /**
              * @description 새 VM에 처음부터 달 라벨(계획 76 리뷰 2 — DR 엔진의 계획·실행 라벨: VM이 생기는 때부터 라벨이 있어 틈이 없다).
              *     복원 API 요청에는 없다(엔진만 쓴다).
@@ -24459,6 +25487,8 @@ export interface components {
             networks?: {
                 [key: string]: string;
             };
+            /** @description 새 VM에서 GPU 청구를 뺀다(계획 94-5) */
+            no_gpu?: boolean;
             /** @description 백업의 보안 그룹 이름 → 새 VM의 보안 그룹 이름. 맵에 없는 이름은 그대로다. */
             security_groups?: {
                 [key: string]: string;
@@ -24476,6 +25506,13 @@ export interface components {
              * @description 새 VM을 둘 폴더 id(계획 62). 없으면 백업한 VM의 폴더(아직 있으면), 아니면 루트다.
              */
             folder?: string | null;
+            /**
+             * @description 백업의 GPU 풀 이름 → 이 클러스터의 GPU 풀 이름(계획 94-5). 맵에 없는 이름은 같은 이름이어야 한다(아니면 400
+             *     `gpu_pool_missing`). 모든 노드가 `gpu`를 알아야 한다.
+             */
+            gpu_pools?: {
+                [key: string]: string;
+            };
             /** @description 라이브 복원(계획 68 §11): 디스크를 다 받기 전에 새 VM을 켜고 뒤에서 옮긴다. 새 폴더의 `vm.power`도 든다. */
             live?: boolean;
             /** @description 새 VM의 이름 */
@@ -24487,6 +25524,8 @@ export interface components {
             networks?: {
                 [key: string]: string;
             };
+            /** @description 새 VM에서 GPU 청구를 뺀다(계획 94-5) */
+            no_gpu?: boolean;
             /** @description 복원을 실행할 노드(이름이나 id). 없으면 백업 풀과 대상 풀을 함께 쓸 수 있는 노드다. */
             node?: string | null;
             /** @description 새 디스크를 둘 풀 */
@@ -24712,6 +25751,11 @@ export interface components {
             /** @description 지금 QEMU에 붙은 디스크(순번 = QEMU의 `disk{i}`). 실행 중 붙이고 떼기를 스펙과 견준다. */
             disks?: components["schemas"]["DiskSpec"][];
             firmware: components["schemas"]["Firmware"];
+            /**
+             * @description 켤 때 붙인 GPU(계획 94-4 — 켠 노드의 노드 할당기가 고른 장치, mdev UUID·VF). 비면 쓰지 않아 GPU 없는 VM의 기록이
+             *     그대로다. 작업자가 `VmStatus.gpus`로 옮기고, opld가 다시 떴을 때 실행 디렉터리의 기록에서 되살린다.
+             */
+            gpus?: components["schemas"]["GpuAssignment"][];
             /**
              * @description 켤 때 게스트 에이전트 채널을 달았다(계획 59). 거짓이면 쓰지 않는다. 계획 59 전 노드의 기록에는 없으므로
              *     `ha.guest_watch`만 있는 VM은 거짓이어도 채널이 있을 수 있다.
@@ -25403,6 +26447,8 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 디스크(풀의 프로비전에 더한다) */
             disks?: components["schemas"]["SimDisk"][];
+            /** @description GPU 청구(계획 94 — 화면 VM 만들기의 자리 미리 보기). 가짜 VM에는 노드가 없어 수동 장치(`device`)는 받지 않는다. */
+            gpus?: components["schemas"]["GpuRequest"][];
             /** @description HA VM이면 그 정책(`state: started`) */
             ha?: components["schemas"]["SimHa"];
             hugepages?: components["schemas"]["PageSize"];
@@ -25412,6 +26458,8 @@ export interface components {
             };
             /** Format: int32 */
             memory_mib: number;
+            /** @description 노드 그룹 배치(`VmSpec.placement`의 `node_group`·`mode`) */
+            placement?: components["schemas"]["VmPlacement"];
             /**
              * Format: int32
              * @default 1
@@ -26003,6 +27051,21 @@ export interface components {
             /** Format: int32 */
             vcpus: number;
         };
+        /** @description SR-IOV VF 수 */
+        SriovVfs: {
+            /**
+             * Format: int32
+             * @description `sriov_numvfs`
+             * @default 0
+             */
+            enabled: number;
+            /**
+             * Format: int32
+             * @description `sriov_totalvfs`
+             * @default 0
+             */
+            total: number;
+        };
         /** @description 범위 전체의 요약. 아는 칸이 없으면 `null`이다. */
         Stat: {
             /**
@@ -26329,10 +27392,15 @@ export interface components {
             backups?: string[];
         };
         /**
+         * @description 반드시(hard) 또는 되도록(soft). 수동 고정 `pin`, VM `placement.mode`, 노드 그룹 아끼기 `reserve.mode`가 쓴다.
+         * @enum {string}
+         */
+        Strictness: "hard" | "soft";
+        /**
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -27054,6 +28122,11 @@ export interface components {
             /** Format: uuid */
             remote: string;
             request: components["schemas"]["FleetMigrateRequest"];
+        } | {
+            /** @enum {string} */
+            kind: "vm-move-cold";
+            /** Format: uuid */
+            node: string;
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -27669,6 +28742,35 @@ export interface components {
                 vms?: string[];
             };
         };
+        UpdateRequest_GpuPoolSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description GPU 풀 설정(설계 §5.2) */
+            spec: {
+                /** @description VM GPU 청구를 넣을 수 있는 VM 폴더(`Folder` id). 비면 모두(설계 §11). */
+                allowed_folders?: string[];
+                description?: string;
+                /** @description 장치를 하나하나 적는다. `select`와 둘 중 하나만. */
+                devices?: components["schemas"]["PoolDevice"][];
+                /**
+                 * @description 끄면 새 청구에 장치를 주지 않는다(붙은 VM은 그대로).
+                 * @default true
+                 */
+                enabled: boolean;
+                /** @description mig: GPU마다 둘 MIG 배치(프로필 목록, 예: `["3g.40gb","2g.20gb","2g.20gb"]`) */
+                mig_layout?: string[];
+                mode: components["schemas"]["GpuMode"];
+                /** @description 장치를 조건으로 고른다. `devices`와 둘 중 하나만. */
+                select?: components["schemas"]["GpuSelector"];
+                /** @description 허용하는 vGPU 형식 이름(vgpu·mig). 비면 노드가 보이는 모든 형식. */
+                vgpu_types?: string[];
+            };
+        };
         UpdateRequest_GroupSpec: {
             /**
              * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
@@ -27736,12 +28838,42 @@ export interface components {
             };
             /** @description HA 그룹: HA VM을 복구할 노드와 그 우선순위. VM은 `ha.group`으로 그룹을 쓴다. */
             spec: {
-                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. */
+                /** @description 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
+                /** @description 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다. */
                 nodes: components["schemas"]["HaGroupNode"][];
                 /** @description 켜면 우선순위가 더 높은 노드가 돌아와도 되돌아가지 않는다. */
                 nofailback?: boolean;
                 /** @description 켜면 그룹 밖 노드에는 놓지 않는다(놓을 곳이 없으면 켜지 않는다). */
                 restricted?: boolean;
+            };
+        };
+        UpdateRequest_NodeGroupSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 노드 그룹 설정(설계 §8.2) */
+            spec: {
+                /** @description GPU가 있는 노드를 자동으로 */
+                auto_gpu?: components["schemas"]["GpuAuto"];
+                description?: string;
+                /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
+                metadata?: {
+                    [key: string]: string;
+                };
+                /** @description 손으로 넣은 노드 이름 */
+                nodes?: string[];
+                /** @description GPU 노드 아끼기 */
+                reserve?: components["schemas"]["Reserve"];
+                /**
+                 * @description 이 레이블(`key=value`, 예: `gpu=a100`)을 가진 노드
+                 * @example gpu=a100
+                 */
+                selector?: string;
             };
         };
         UpdateRequest_NodeSpec: {
@@ -27755,6 +28887,8 @@ export interface components {
             spec: {
                 /** @description API 주소 (`host:port`) */
                 address: string;
+                /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
+                gpu?: components["schemas"]["NodeGpuConfig"];
                 /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
                 host_resources?: components["schemas"]["HostResources"];
                 /** @description 유지보수 중인 노드에는 스케줄러가 VM을 새로 배치하지 않는다. */
@@ -27791,6 +28925,8 @@ export interface components {
                 /** @description hard 규칙만: HA 복구가 지킬 수 없으면 어기고 켠다. */
                 ha_may_violate?: boolean;
                 kind: components["schemas"]["RuleKind"];
+                /** @description 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다. */
+                node_group?: string;
                 /**
                  * @description 이 레이블(`key=value`, 예: `zone=rack-a`)을 가진 노드들
                  * @example zone=rack-a
@@ -27824,6 +28960,10 @@ export interface components {
             spec: {
                 /** @description 장애 조치로 만든 VM을 둘 폴더(id나 경로). 없으면 백업한 VM의 폴더(복원 규칙)다. */
                 folder?: string;
+                /** @description 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다. */
+                gpu_pools?: {
+                    [key: string]: string;
+                };
                 /** @description 차례대로 되살리는 그룹(1~32) */
                 groups: components["schemas"]["DrGroup"][];
                 /** @description 원본 네트워크 → DR 네트워크. 없는 이름은 같은 이름이다. */
@@ -27880,6 +29020,15 @@ export interface components {
                  *     트리에 산다.
                  */
                 folder?: string;
+                /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
+                gpu_guest_metrics?: boolean;
+                /**
+                 * @description GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+                 *     `block`이고 쓰지 않는다.
+                 */
+                gpu_policy?: components["schemas"]["GpuMovePolicy"];
+                /** @description GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤). */
+                gpus?: components["schemas"]["GpuRequest"][];
                 /**
                  * @description 게스트 에이전트(계획 59): 채널을 달고 게스트 정보·에이전트 종료·fs-freeze에 쓴다. 없으면 쓰지 않아 옛 노드도
                  *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
@@ -28406,6 +29555,49 @@ export interface components {
             /** @description 이 노드의 orbivisord 빌드 버전 */
             version: string;
         };
+        /**
+         * @description vGPU 형식이 드러나는 방식(설계 §2)
+         * @enum {string}
+         */
+        VgpuMode: "mdev" | "vendor_vfio";
+        /** @description vGPU 인스턴스(mdev UUID 또는 벤더 VFIO VF) */
+        VgpuSlot: {
+            /** @description 형식 id(`nvidia-1155`, 벤더 VFIO 번호) */
+            type_id: string;
+            /**
+             * Format: uuid
+             * @description mdev UUID(VM id에서 만든 v5)
+             */
+            uuid?: string;
+            /** @description 벤더 VFIO VF의 PCI 주소 */
+            vf?: string;
+        };
+        /** @description vGPU 형식 하나 */
+        VgpuType: {
+            /**
+             * Format: int64
+             * @default 0
+             */
+            framebuffer_mib: number;
+            /**
+             * @description 형식 id(mdev `nvidia-NNN`, 벤더 VFIO는 번호)
+             * @default
+             */
+            id: string;
+            /**
+             * Format: int32
+             * @description GPU 하나(시분할) 또는 MIG 인스턴스 하나(MIG-backed)에 둘 수 있는 수
+             * @default 0
+             */
+            max_instances: number;
+            /** @description MIG-backed 형식이면 바탕 MIG 프로필(`3g.40gb`). 없으면 시분할이다. */
+            mig_profile?: string;
+            /**
+             * @description 이름(`L40S-4Q`, `A100-3-20C`)
+             * @default
+             */
+            name: string;
+        };
         /** @description `POST /vms/{key}/actions/{action}?dry_run=true`의 답: 동작의 검사를 모두 지났고, 하면 이렇게 된다(계획 84 §6.3). */
         VmActionPreview: {
             /** @description `start`·`stop`·`reboot` */
@@ -28577,6 +29769,29 @@ export interface components {
             /** @description OVF에 넣지 못한 것(vTPM·CD·cloud-init 등) */
             warnings?: string[];
         };
+        /** @description VM GPU 하나의 표본(계획 94-6) */
+        VmGpuSample: {
+            /** @description 장치 PCI 주소(할당의 `address`, 게스트 값은 게스트가 본 순서의 할당) */
+            address: string;
+            /** Format: double */
+            dec_util?: number;
+            /**
+             * Format: double
+             * @description 인코더·디코더 사용률 %(vGPU만)
+             */
+            enc_util?: number;
+            /** Format: int64 */
+            fb_total_mib?: number;
+            /** Format: int64 */
+            fb_used_mib?: number;
+            /** @description vGPU 인스턴스(mdev UUID 또는 VF 주소) */
+            instance?: string;
+            /** Format: double */
+            mem_util?: number;
+            source: components["schemas"]["GpuMetricSource"];
+            /** Format: double */
+            util?: number;
+        };
         /**
          * @description VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
          * @enum {string}
@@ -28633,6 +29848,11 @@ export interface components {
              * @default []
              */
             relocations: number[];
+            /**
+             * @description HA가 이 VM을 놓지 못해 기다리는 까닭 코드(계획 94-5 — `insufficient_gpu`: 살아 있는 노드에 GPU 자리가 없음). 놓으면
+             *     지운다. 옛 노드는 이 칸을 무시한다.
+             */
+            waiting?: string;
         };
         /** @description 리소스만 지운 가져오기 지우기(`force`)의 응답 */
         VmImportForgotten: {
@@ -28715,6 +29935,13 @@ export interface components {
             /** Format: uuid */
             vm: string;
         };
+        /** @description `POST /vms/{key}/move`의 요청(계획 94-5) */
+        VmMoveRequest: {
+            /** @description 끄고 옮겨 켠다. 지금은 `true`만 받는다(라이브는 `POST /vms/{key}/migrate`). */
+            cold?: boolean;
+            /** @description 옮겨 갈 노드(이름이나 id) */
+            node: string;
+        };
         /** @description VM의 NUMA: 스펙, 지금 모양, 기록, 보류, 노드마다 맞는지 */
         VmNumaInfo: {
             /**
@@ -28736,6 +29963,10 @@ export interface components {
         VmPhase: "stopped" | "starting" | "running" | "stopping" | "failed" | "migrating" | "incoming";
         /** @description VM의 최적 배치 옵션 */
         VmPlacement: {
+            /** @description `node_group`의 세기: hard(기본 — 쓰지 않음)는 그룹 밖 노드에 놓지 않고, soft는 벌점이다. */
+            mode?: components["schemas"]["Strictness"];
+            /** @description 이 노드 그룹의 노드에 놓는다(계획 94 §8.3 — 규칙을 따로 만들지 않는 VM 하나의 지름길). 없으면 쓰지 않는다. */
+            node_group?: string;
             /** @description 균형 조정기가 옮기지 않는다(HA 복구·비우기·사용자 마이그레이션은 그대로 옮긴다). */
             pinned?: boolean;
         };
@@ -28805,6 +30036,8 @@ export interface components {
             disk_write_bps?: number | null;
             /** Format: double */
             disk_write_iops?: number | null;
+            /** @description VM의 GPU마다의 표본(계획 94-6 — vGPU는 호스트 NVML, 통째 넘긴 GPU는 게스트 에이전트). 없으면 쓰지 않는다. */
+            gpus?: components["schemas"]["VmGpuSample"][];
             /**
              * Format: int64
              * @description QEMU 프로세스의 RSS
@@ -28852,6 +30085,15 @@ export interface components {
              *     트리에 산다.
              */
             folder?: string;
+            /** @description passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다. */
+            gpu_guest_metrics?: boolean;
+            /**
+             * @description GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+             *     `block`이고 쓰지 않는다.
+             */
+            gpu_policy?: components["schemas"]["GpuMovePolicy"];
+            /** @description GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤). */
+            gpus?: components["schemas"]["GpuRequest"][];
             /**
              * @description 게스트 에이전트(계획 59): 채널을 달고 게스트 정보·에이전트 종료·fs-freeze에 쓴다. 없으면 쓰지 않아 옛 노드도
              *     VM을 푼다(`ha.guest_watch`가 있으면 채널은 그대로 단다).
@@ -28942,6 +30184,8 @@ export interface components {
             firmware_node?: string;
             /** @description 다른 클러스터로 옮기는 중(계획 90 설계 §8.1 2). 원본 노드의 옮기기 Task가 쓰고 지운다. 없으면 쓰지 않는다. */
             fleet_move?: components["schemas"]["FleetMove"];
+            /** @description 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다. */
+            gpus?: components["schemas"]["GpuAssignment"][];
             /**
              * @description 게스트 에이전트가 마지막으로 알린 OS(`Ubuntu 24.04.1 LTS`·`Debian GNU/Linux 13` — `GuestOs::display`). 꺼진 뒤에도
              *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
@@ -29717,7 +30961,7 @@ export interface components {
          * @description 깨우는 까닭(설계 §9.3)
          * @enum {string}
          */
-        WakeReason: "load" | "lookahead" | "ha_readiness" | "node_failure" | "shortfall" | "mode_off" | "excluded";
+        WakeReason: "load" | "lookahead" | "ha_readiness" | "node_failure" | "shortfall" | "insufficient_gpu" | "mode_off" | "excluded";
         /** @description `waking`에서 쓰는 방법 */
         WakeTry: {
             /**
@@ -29828,6 +31072,18 @@ export interface components {
             iface: string;
             /** @description 깨울 노드의 MAC */
             mac: string;
+        };
+        /** @description Xid 하나의 누적(계획 94-6) */
+        XidCount: {
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description 마지막으로 본 때(유닉스 ms)
+             */
+            last_t: number;
+            /** Format: int64 */
+            xid: number;
         };
     };
     responses: never;
@@ -36210,6 +37466,206 @@ export interface operations {
             };
         };
     };
+    list_gpu_pools: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_GpuPoolSpec_GpuPoolStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_gpu_pool: {
+        parameters: {
+            query?: {
+                /** @description 쓰지 않고 이 풀이 가질 장치와 노드가 vfio-pci에 묶을 함수만 돌려준다(200 `GpuPoolPreview`). */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_GpuPoolSpec"];
+            };
+        };
+        responses: {
+            /** @description dry run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuPoolPreview"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_GpuPoolSpec_GpuPoolStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_gpu_pool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_GpuPoolSpec_GpuPoolStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_gpu_pool: {
+        parameters: {
+            query?: {
+                /** @description 쓰지 않고 이 풀이 가질 장치와 노드가 vfio-pci에 묶을 함수만 돌려준다(200 `GpuPoolPreview`). */
+                dry_run?: boolean;
+            };
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_GpuPoolSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_GpuPoolSpec_GpuPoolStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_gpu_pool: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_gpus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_grants: {
         parameters: {
             query?: {
@@ -37641,6 +39097,55 @@ export interface operations {
             };
         };
     };
+    get_gpu_history: {
+        parameters: {
+            query?: {
+                /** @description 지금에서 끝나는 범위: `hour`, `day`, `week`, `month`(30일), `year`(365일). `from`·`until`과 함께 쓰지 않는다. */
+                range?: "hour" | "day" | "week" | "month" | "year";
+                /** @description 범위 시작(유닉스 밀리초) */
+                from?: number;
+                /** @description 범위 끝(유닉스 밀리초, 없으면 지금). `from`과 함께만 쓴다. 범위는 366일까지다. */
+                until?: number;
+                /** @description 돌려줄 점 수의 상한(1~1000). 기본은 300이고 클러스터 모으기는 120이다. */
+                points?: number;
+            };
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+                /** @description PCI address of the GPU (`0000:41:00.0`) */
+                address: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryReply"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_node_metrics: {
         parameters: {
             query?: {
@@ -37659,6 +39164,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NodeMetricsResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_vm_gpu_history: {
+        parameters: {
+            query?: {
+                /** @description 지금에서 끝나는 범위: `hour`, `day`, `week`, `month`(30일), `year`(365일). `from`·`until`과 함께 쓰지 않는다. */
+                range?: "hour" | "day" | "week" | "month" | "year";
+                /** @description 범위 시작(유닉스 밀리초) */
+                from?: number;
+                /** @description 범위 끝(유닉스 밀리초, 없으면 지금). `from`과 함께만 쓴다. 범위는 366일까지다. */
+                until?: number;
+                /** @description 돌려줄 점 수의 상한(1~1000). 기본은 300이고 클러스터 모으기는 120이다. */
+                points?: number;
+            };
+            header?: never;
+            path: {
+                /** @description VM id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryReply"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             "4XX": {
@@ -38266,6 +39818,164 @@ export interface operations {
             };
         };
     };
+    list_node_groups: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_NodeGroupSpec_NodeGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_node_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_NodeGroupSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_NodeGroupSpec_NodeGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_NodeGroupSpec_NodeGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_node_group: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_NodeGroupSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_NodeGroupSpec_NodeGroupStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_node_group: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_nodes: {
         parameters: {
             query?: {
@@ -38682,6 +40392,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_NodeSpec_NodeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    node_gpu_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuCheckReply"];
                 };
             };
             "4XX": {
@@ -41875,7 +43615,10 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
+                /**
+                 * @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+                 *     `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
+                 */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
@@ -41941,7 +43684,10 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
+                /**
+                 * @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+                 *     `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
+                 */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
@@ -42006,7 +43752,10 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
+                /**
+                 * @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+                 *     `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
+                 */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
@@ -42071,7 +43820,10 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
+                /**
+                 * @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+                 *     `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
+                 */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
@@ -42139,7 +43891,10 @@ export interface operations {
                 folder?: string;
                 /** @description 이름에 이 글자가 든 VM만(대소문자 무시) */
                 q?: string;
-                /** @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열) */
+                /**
+                 * @description 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+                 *     `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
+                 */
                 include?: string;
                 /**
                  * @description 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
@@ -43728,6 +45483,40 @@ export interface operations {
         };
         responses: {
             /** @description the task; with dry_run=true the answer is 200 and a VmMigratePreview instead */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    move_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VmMoveRequest"];
+            };
+        };
+        responses: {
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -27,8 +27,8 @@ use uuid::Uuid;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
-    EventKind, FleeceDisk, FleeceExport, FleeceRequest, Hypervisor, HypervisorEvent,
-    LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
+    EventKind, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor,
+    HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
     CatchUp, CatchUpState, IncomingPorts, MigrateOptions, MigrateTarget, MirrorOptions,
@@ -619,6 +619,10 @@ struct MockState {
     password_sets: Vec<(Uuid, String)>,
     /// `set_guest_fs`로 정한 VM별 가짜 게스트 파일시스템(되돌려 쓰기). 다시 켜도 남는다.
     guest_fs: HashMap<Uuid, MockGuestFs>,
+    /// `set_guest_exec`로 정한 VM·프로그램별 표준 출력(계획 94-6). 없으면 에이전트가 거절한다.
+    guest_exec: HashMap<(Uuid, String), String>,
+    /// `guest_exec` 호출의 (VM, "프로그램 인자…")
+    guest_exec_calls: Vec<(Uuid, String)>,
     /// `stop(Acpi|Agent)`가 실제로 보낸 종료 요청(에이전트가 답하지 않으면 `Acpi`)
     stop_requests: Vec<(Uuid, StopMode)>,
     /// 얼리기가 이 이유로 실패하는 VM(`fail_freeze`)
@@ -868,6 +872,22 @@ impl MockHypervisor {
     /// 이후 이 VM의 `guest_file`이 이 가짜 게스트 파일시스템을 쓴다(에이전트가 `Ok`로 답할 때, 다시 켜도 그대로).
     pub fn set_guest_fs(&self, id: Uuid, fs: MockGuestFs) {
         self.state.lock().unwrap().guest_fs.insert(id, fs);
+    }
+
+    /// 이후 이 VM의 `guest_exec`가 프로그램 `path`에 종료 코드 0과 이 표준 출력으로 답한다(계획 94-6).
+    pub fn set_guest_exec(&self, id: Uuid, path: &str, stdout: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.guest_exec
+            .insert((id, path.to_string()), stdout.to_string());
+    }
+
+    /// 이 VM에 부른 `guest_exec`(프로그램과 인자를 띄어 쓴 줄)
+    pub fn guest_exec_calls(&self, id: Uuid) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        (st.guest_exec_calls.iter())
+            .filter(|(vm, _)| *vm == id)
+            .map(|(_, line)| line.clone())
+            .collect()
     }
 
     /// 이 VM의 가짜 게스트 파일시스템(지금 내용)
@@ -2587,6 +2607,33 @@ impl Hypervisor for MockHypervisor {
         Ok(fs.run(op))
     }
 
+    /// `set_guest_exec`로 정한 출력(없으면 에이전트가 거절)
+    async fn guest_exec(
+        &self,
+        id: Uuid,
+        path: &str,
+        args: &[String],
+        _timeout: Duration,
+    ) -> Result<GuestExecOutput, DriverError> {
+        let mut st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Self::agent_session(&st, id)?;
+        let line = std::iter::once(path.to_string())
+            .chain(args.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        st.guest_exec_calls.push((id, line));
+        match st.guest_exec.get(&(id, path.to_string())) {
+            Some(stdout) => Ok(GuestExecOutput {
+                code: 0,
+                stdout: stdout.clone(),
+            }),
+            None => Err(DriverError::GuestAgent(format!(
+                "guest agent error (GenericError): Failed to execute child process {path} (No such file or directory)"
+            ))),
+        }
+    }
+
     async fn start_incoming(
         &self,
         vm: &VmRuntimeSpec,
@@ -3383,6 +3430,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),

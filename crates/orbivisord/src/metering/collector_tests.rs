@@ -70,6 +70,7 @@ fn read(
         untapped: false,
         power_mw: None,
         power_estimated: false,
+        gpus: Vec::new(),
     }
 }
 
@@ -880,4 +881,74 @@ fn the_remainder_survives_a_restart() {
     assert_eq!(one(&c).energy_mwh, 2);
     c.observe_tick(vec![powered(T0 + 25 * SEC, 3, 2)], &live());
     assert_eq!(one(&c).energy_mwh, 5);
+}
+
+/// 계획 94-7: GPU 할당(풀, 프로필)마다 구간의 초를 같은 시간 칸 나눔으로 쌓는다(이어진 조각의 합 = 구간의 초). 기능 `gpu`가
+/// 모두에게 없으면 낼 때 GPU 줄을 뺀다.
+#[tokio::test]
+async fn gpu_seconds_follow_the_hour_split_and_need_the_feature() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = collector(dir.path());
+    let end = T0 + MS_PER_HOUR;
+    let gpus = vec![
+        ("a100".to_string(), None),
+        ("mig".to_string(), Some("1g.10gb".to_string())),
+    ];
+    let at = |ms, cpu| Reading {
+        gpus: gpus.clone(),
+        ..read(Q1, ms, cpu, &[], &[])
+    };
+    c.observe_tick(vec![at(end - 2 * SEC, 10)], &live());
+    c.observe_tick(vec![at(end + 3_500, 11)], &live());
+    let mut s = slots(&c);
+    s.sort_by_key(|s| s.hour);
+    assert_eq!(s.len(), 2);
+    let secs = |s: &UsageSlot| s.gpu.iter().map(|g| g.seconds).collect::<Vec<_>>();
+    // 첫 칸: 켠 뒤(T0+10초)부터 정시까지, 둘째 칸: 정시부터 3.5초 → 3초(남은 0.5초는 다음 조각과 이어 센다)
+    assert_eq!(secs(&s[0]), [3590, 3590]);
+    assert_eq!(secs(&s[1]), [3, 3]);
+    assert_eq!(s[1].gpu[1].profile.as_deref(), Some("1g.10gb"));
+    c.observe_tick(vec![at(end + 5 * SEC, 12)], &live());
+    let mut s = slots(&c);
+    s.sort_by_key(|s| s.hour);
+    assert_eq!(secs(&s[1]), [5, 5]);
+
+    // 기능이 모두에게 없으면 낼 때 뺀다.
+    let close = (H + 2) * MS_PER_HOUR + SEAL_AFTER_MS;
+    c.seal(close).unwrap();
+    let sink = Sink {
+        fail: AtomicUsize::new(0),
+        got: Mutex::default(),
+    };
+    c.flush(&sink, close).await;
+    assert!(
+        sink.got
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, _, s)| s.iter().all(|s| s.gpu.is_empty()))
+    );
+}
+
+/// 기능이 있으면 GPU 줄을 그대로 낸다.
+#[tokio::test]
+async fn gpu_seconds_are_sent_with_the_feature() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = collector(dir.path());
+    c.set_gpu(true);
+    let at = |ms, cpu| Reading {
+        gpus: vec![("a100".to_string(), None)],
+        ..read(Q1, ms, cpu, &[], &[])
+    };
+    c.observe_tick(vec![at(T0 + 15 * SEC, 1)], &live());
+    c.observe_tick(vec![at(T0 + 20 * SEC, 2)], &live());
+    let close = (H + 1) * MS_PER_HOUR + SEAL_AFTER_MS;
+    c.seal(close).unwrap();
+    let sink = Sink {
+        fail: AtomicUsize::new(0),
+        got: Mutex::default(),
+    };
+    assert_eq!(c.flush(&sink, close).await, 1);
+    let got = sink.got.lock().unwrap().clone();
+    assert_eq!(got[0].2[0].gpu[0].seconds, 10);
 }

@@ -1327,6 +1327,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         me.id = node;
@@ -1613,6 +1614,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.status.features = vec![HA_CHECKS.into()];
@@ -1664,6 +1666,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.status.features = vec![HA_CHECKS.into()];
@@ -1710,6 +1713,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.status.features = vec![HA_CHECKS.into(), orbivisor_types::node::SDN.into()];
@@ -1787,6 +1791,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.status.features = vec![HA_CHECKS.into()];
@@ -1831,6 +1836,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.status.features = vec![HA_CHECKS.into()];

@@ -254,7 +254,7 @@ pub fn disk_names(spec: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// 할당량 계산이 보는 폴더 하나
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuotaNode {
     pub parent: Option<Uuid>,
     pub quota: Option<FolderQuota>,
@@ -285,7 +285,7 @@ pub fn ancestors(tree: &QuotaTree, folder: Option<Uuid>) -> Vec<Uuid> {
 pub fn quota_ancestors(tree: &QuotaTree, folder: Option<Uuid>) -> Vec<Uuid> {
     ancestors(tree, folder)
         .into_iter()
-        .filter(|id| tree[id].quota.is_some_and(|q| !q.is_empty()))
+        .filter(|id| tree[id].quota.as_ref().is_some_and(|q| !q.is_empty()))
         .collect()
 }
 
@@ -304,7 +304,7 @@ pub fn subtree_usage(tree: &QuotaTree, direct: &DirectUsage, folder: Uuid) -> Fo
 pub fn quota_usage(tree: &QuotaTree, direct: &DirectUsage) -> BTreeMap<Uuid, FolderUsage> {
     let mut out: BTreeMap<Uuid, FolderUsage> = tree
         .iter()
-        .filter(|(_, n)| n.quota.is_some_and(|q| !q.is_empty()))
+        .filter(|(_, n)| n.quota.as_ref().is_some_and(|q| !q.is_empty()))
         .map(|(id, _)| (*id, FolderUsage::default()))
         .collect();
     for (folder, usage) in direct {
@@ -334,12 +334,12 @@ pub fn quota_exceeded(
 ) -> Option<QuotaExceeded> {
     let was = quota_usage(before.0, before.1);
     for (folder, used) in quota_usage(after.0, after.1) {
-        let Some(quota) = after.0.get(&folder).and_then(|n| n.quota) else {
+        let Some(quota) = after.0.get(&folder).and_then(|n| n.quota.as_ref()) else {
             continue;
         };
         let prev = was.get(&folder).copied().unwrap_or_default();
         for d in QuotaDimension::ALL {
-            if let Some(limit) = d.limit(&quota)
+            if let Some(limit) = d.limit(quota)
                 && d.used(&used) > limit
                 && d.used(&used) > d.used(&prev)
             {

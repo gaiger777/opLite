@@ -132,6 +132,9 @@ privileges! {
     /// VM을 다른 클러스터로 내보내기·다른 클러스터에서 받기(계획 90 §12 — 원본 VM 객체·대상 폴더에 걸림, 폴더 상속). VM 디스크
     /// 전체와 소유가 클러스터 밖으로 나가므로 `vm.export`처럼 operator에 넣지 않는다(내장 admin만, 그 밖에는 grant로).
     VmFleetMove = "vm.fleet_move",
+    /// VM에 GPU 청구 넣기·바꾸기(계획 94 §11 — VM 폴더에 걸림, 폴더 상속). 풀마다 좁히기는 `GpuPoolSpec.allowed_folders`다.
+    /// VM 설정을 바꾸는 역할(operator)에 있고 viewer에는 없다.
+    GpuUse = "gpu.use",
 }
 
 impl Privilege {
@@ -297,6 +300,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     AssistantUse,
                     VmDisk,
                     NetworkFlows,
+                    GpuUse,
                 ]
                 .into_iter()
                 .collect()
@@ -690,7 +694,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 33);
+        assert_eq!(Privilege::ALL.len(), 34);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -708,8 +712,11 @@ mod tests {
         assert_eq!(Privilege::ALL[31], Privilege::NetworkFlows);
         assert_eq!(Privilege::NetworkFlows.as_str(), "network.flows");
         // 계획 90
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::VmFleetMove));
+        assert_eq!(Privilege::ALL[32], Privilege::VmFleetMove);
         assert_eq!(Privilege::VmFleetMove.as_str(), "vm.fleet_move");
+        // 계획 94
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::GpuUse));
+        assert_eq!(Privilege::GpuUse.as_str(), "gpu.use");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -840,6 +847,8 @@ mod tests {
         assert!(op.contains(Privilege::NetworkFlows) && !viewer.contains(Privilege::NetworkFlows));
         // 계획 90: `vm.fleet_move`는 operator에 없다(admin만).
         assert!(!op.contains(Privilege::VmFleetMove) && !viewer.contains(Privilege::VmFleetMove));
+        // 계획 94: `gpu.use`는 operator(`vm.config`가 있는 역할)에 있고 viewer에는 없다.
+        assert!(op.contains(Privilege::GpuUse) && !viewer.contains(Privilege::GpuUse));
     }
 
     /// 지금 `RoleAuthorizer::check`(orbivisor-api, 계획 61 끝)의 규칙을 여기 그대로 옮긴 것. orbivisor-api도 진짜 구현과

@@ -1192,7 +1192,7 @@ impl Collector {
 }
 
 /// 이 노드 말고 `feature`를 모르는 노드가 없다.
-fn ready(cluster: &Cluster, me: uuid::Uuid, feature: &str) -> bool {
+pub(crate) fn ready(cluster: &Cluster, me: uuid::Uuid, feature: &str) -> bool {
     match orbivisor_api::cluster::missing_feature(cluster, feature) {
         Ok(old) => {
             let my_name = cluster
@@ -1284,6 +1284,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         me.id = node;
@@ -1522,6 +1523,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.id = uuid::Uuid::now_v7();
@@ -2155,6 +2157,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.id = uuid::Uuid::now_v7();

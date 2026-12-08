@@ -530,6 +530,7 @@ sequenceDiagram
 | `OvnSync` | Raft의 SDN 네트워크·서브넷·VM NIC·라우터·유동 IP·보안 그룹·부하 분산기·QoS·옮기기 다리를 OVN NB에 맞추기(다른 것만, 펜싱 토큰), 지운 노드의 SB chassis 지우기(모든 노드가 `sdn-services`면 중앙 에이전트가 대신), 10초마다 게이트웨이 주인·LB 멤버 건강 관찰(SDN 경보 입력), `SdnStatus.sync`(§11.4~§11.6). `Sdn`이 `ready`가 아니면 쉼 | 바뀌면 0.5초 모아, 60초마다, 리더 확인 1초 | `ovn_sync/mod.rs:44-48,82-83,136,486` |
 | `SdnAutoKeeper` | SDN 자동 관리(계획 92, §11.4): 끝난 Task 기록 → 순수 `auto::plan` → `sdn_ops`로 `sdn-init`·`sdn-chassis-install`(동시 4)·`sdn-central-add`·`sdn-central-remove` Task 만들기, `SdnStatus.auto`의 `waiting`·`last_action`, 준비된 SDN에 SDN 경보 여덟 한 번. `SdnSpec.auto`가 없거나 모든 노드가 `sdn-builtin`이 아니면 쉼 | 바뀌면 2초 모아, 30초마다 | `sdn_auto.rs:51,133` |
 | `PowerManager` | DPM(계획 93, §5.8): 끝 단계가 아닌 노드마다 단계 옮김(`power_sequence_with` — 비우기 끝 → `node-standby`, 끄는 중·대기 노드의 BMC 전원 읽기 30초·5분, 깨우기 방법마다 5분·모두 15분), 입력 모으기(노드 부하 기록 5분 캐시·내다보기·HA 대비 게시판 값·자리 모자람 신호 5분·Raft joint) → 순수 `dpm::plan` → 되돌리기·깨우기·`auto`면 끄기 하나·`recommend`면 추천, 게시판 `PlacementBoard.dpm`(노드 사이 `ReadPlacement`로 다른 노드도 읽음), `NodePower.status`는 바뀔 때만, 경보 `node_wake_failed`. 진행은 `NodePower.status`(Raft)라 새 리더가 `read_barrier` 뒤 잇거나 되돌린다. 모든 노드가 `dpm`이 아니면 깨우기만 | 바뀌면 2초 모아, 30초마다 | `power_manager.rs:42-50,67-68,94,566`, `node_power.rs:895` |
+| `GpuStatusKeeper` | GPU(계획 94, §9.8): 노드 `status.gpus`·VM 할당·풀·그룹 → 순수 `gpu_status::compute` — 노드 그룹 멤버(`NodeGroupStatus.members`), 풀 `nodes`(장치·`ready`)·`capacity`(빈 노드에 `gpu_fits`로 채운 수와 할당 수)·`warnings`(셀렉터 겹침 — 먼저 만든 풀이 가짐). 바뀔 때만 씀, 그룹도 풀도 없으면 노드·VM을 읽지 않음. 경보 `gpu_missing`·`gpu_pool_exhausted`는 `AlertEngine` 리더 몫 | 바뀌면 2초 모아, 30초마다 | `gpu_status.rs` |
 | `DriftChecker` | 적용 묶음마다 선언(`declared`)과 실제를 계획과 같은 비교 함수(`declarative::plan::compare`)로 견줘 `ApplySet.status.drift`(modified·missing·unmanaged, 칸마다 처음 바꾼 이력 줄 `by`)를 쓰기(결과가 바뀔 때만). 경보 `apply_set_drift`의 입력(계획 73) | 10초(그사이 revision이 바뀌었으면), 아니어도 300초 | `drift.rs:45-46` |
 | `AcmeRenewer` | 인증서마다 할 일(받은 것 없음·이름·키 바뀜·`renew_at` 지남, 물러서는 중 제외)을 순수 함수 `due`·`plan`으로 정해 Task `acme-order` 만들기(노드마다는 그 노드, 공유는 리더 또는 id가 가장 작은 온라인 노드, 클러스터 동시 2), 하루 한 번 ARI 창 다시 묻기, 지난 HTTP-01 답 치우기. 진행은 인증서 status(Raft)에 있어 새 리더가 잇는다(계획 73) | 60초 | `acme/renewer.rs:36` |
 | `VmwareScheduler` | VMware 이전 계획(`running`)의 항목마다 `vmware-sync`(전체·델타)·`vmware-cutover`(예약 전환 `cutover.at`, 항목에 요청 시각을 먼저 적어 한 번만)·`vmware-cleanup`(취소) Task 만들기. 계획의 동시 수·같은 ESXi 호스트·같은 노드 한도(모든 계획의 Task를 셈), 델타·전환이 새 전체 복사보다 먼저. 모든 항목이 끝난 계획을 `finished`로. 진행은 항목(Raft)에 있어 새 리더가 다음 틱에 잇는다(계획 72). 기능 `vmware-migrate`가 모든 노드에 있을 때만 | 15초 | `vmware_scheduler.rs:40-51,383` |
@@ -1174,6 +1175,26 @@ flowchart LR
   `demand > 0`인 VM에만 걸리므로 복제본마다 같은 판정이다. 쓰는 법은 [NUMA·전용 CPU·hugepages](guide/vms.md#numa전용-cpuhugepages)·
   [호스트 준비](guide/cluster.md#호스트-준비-예약전용-cpu와-hugepages).
 
+### 9.8 GPU: 찾기·풀·장치 고르기·QEMU (계획 94)
+
+[설계](superpowers/specs/2026-12-08-gpu-design.md), [안내](guide/gpu.md).
+
+- **찾기.** 노드 루프 `GpuKeeper`(`crates/orbivisord/src/gpu/keeper.rs`, Linux만 — 시작·60초·GpuPool/NodeGroup/Vm/이 노드 watch)가 `orbivisor-driver/src/gpu/discover.rs`
+  `discover(root, &dyn Nvml)`로 sysfs(PCI 클래스 0300·0302·0380·1200, IOMMU 그룹 격리, `/sys/class/iommu`, `IR-`, vfio-pci, NVIDIA 판, mdev·벤더 VFIO 형식, SR-IOV)와
+  NVML(`nvml.rs` — dlopen, `timed.rs`의 스레드 하나·2초 제한)을 읽어 `NodeStatus.gpus`를 쓴다(장치가 있을 때만·바뀔 때만·모든 노드가 `gpu`를 알 때만). 풀 셀렉터로
+  이 노드 장치를 정해 passthrough는 `bind.rs`로 vfio-pci에 묶고(`{data_dir}/gpu/bound`), MIG 풀은 비었을 때 `nvidia-smi mig`로 배치, 노드 설정 `vfs`·`exclude`를
+  적용, 시작 때 한 번 남은 mdev·VF 형식을 치운다. 벤더 VFIO 형식 표는 `{data_dir}/gpu/vgpu-types.json`에 기억한다(VF가 다 차면 sysfs 목록이 비므로).
+- **자리 셈은 한 함수.** 순수 `orbivisor-types/src/gpu/fit.rs` `gpu_fits`를 리더 배치기(`scheduler::fits`의 `gpu_step` — `numa_fits` 뒤·오버커밋 한도 앞, GPU VM
+  메모리 ×1.0 hard, 그룹 hard·아끼기 hard)와 켜는 노드(`orbivisor-reconciler/src/gpu_alloc.rs` `GpuAllocator` — 노드 GPU 잠금 안에서 Raft 노드 상태 + 이 노드 VM
+  `status.gpus` + 켜는 중 예약)가 함께 쓴다. soft 그룹·아끼기는 `placement::soft`의 벌점. 이동 길은 모두 `fits()`를 지나므로 저절로 따르고, 라이브로 옮기는 길
+  (비우기·DPM·failback)만 VM `gpu_policy`와 꺼서 옮기기 Task `vm-move-cold`(`crates/orbivisor-api/src/tasks/move_cold.rs`)를 쓴다.
+- **QEMU.** `orbivisor-qemu/src/gpu.rs` `gpu_args` — GPU마다 전용 `pcie-root-port`(slot `0x1c`), `vfio-pci,host=`(같은 slot 함수는 `multifunction`)·mdev `sysfsdev=`·
+  벤더 VFIO VF `host=`, BAR 합 > 16 GiB면 q35 `pci-hole64-size`, `display`면 흉내 화면을 빼고 BIOS `x-vga=on`. GPU VM은 virtio-mem을 뺀다. mdev UUID는 VM id에서
+  만든 v5(`orbivisor-driver/src/gpu/vgpu.rs`), 끄거나 QEMU가 사라지면 mdev·VF 형식을 치우고 `status.gpus`를 지운다. 기록은 `RunningHardware.gpus`.
+- **지표.** `orbivisord/src/metrics/gpu.rs` `GpuReader`가 5초 표본에 `NodeSample.gpus`·`VmSample.gpus`(vGPU는 mdev UUID·NVML VM id로 VM에 이음, passthrough는 게스트
+  에이전트 `nvidia-smi` 캐시), RRD는 §12.2, Prometheus는 §12.6.
+- **업그레이드.** 기능 `gpu`. 새 칸은 모두 비면 쓰지 않아 GPU를 쓰지 않는 클러스터의 바이트(Raft·노드 상태·QEMU 인자·RRD·Prometheus·내보내기)가 그대로다.
+
 ---
 
 ## 10. 스토리지
@@ -1677,6 +1698,7 @@ graph LR
   cgroup이나 load average는 쓰지 않는다.
 - 틱마다 부하 요약(`LoadSummary`: 1·5분 CPU ‰, 메모리, VM 256개까지)을 리스 갱신에 실어 리더에 보낸다
   (`sampler.rs:248-253`). 리더가 받는 지표는 이것뿐이고 배치·HA·균형에 쓴다.
+- **GPU 값**(계획 94, §9.8): 노드가 알린 GPU만 `spawn_blocking`으로 함께 읽어 `NodeSample.gpus`·`VmSample.gpus`에 싣는다(없으면 칸을 쓰지 않음, NVML 2초 제한).
 - **지표는 Raft에 쓰지 않는다**(`crates/orbivisord/src/member.rs:772`).
 
 ### 12.2 저장: 메모리와 RRD
@@ -1686,6 +1708,8 @@ graph LR
 - **디스크(RRD)**: `{data_dir}/metrics/node.rrd`, `metrics/vm/{id}.rrd`, `metrics/pool/{id}.rrd`. 따로 둔 파일 둘 — 할당·프로비전 `metrics/alloc/`(계획 81)과
   노드 전력 `metrics/power/node.rrd`(계획 93, 칸 `power_w` W·`co2_rate` g/h, id 18·19, 전력이 있는 표본만 쓰므로 원천 없는 노드에는 없음). 기존 파일의 칸 목록에
   새 칸을 넣지 않는 까닭: 앞 판이 모르는 칸 id가 든 파일을 깨진 것으로 본다. 기간 kWh는 이 칸의 AVG를 적분한다(빈 칸은 `coverage` — `energy::integrate`).
+  GPU(계획 94): `metrics/gpu/<PCI 주소>.rrd`(`GPU_FIELDS` 9칸 — 사용률·메모리 사용률·FB 사용/전체·온도·전력·SM 클럭·ECC 둘)와 `metrics/vm-gpu/<id>.rrd`
+  (`VM_GPU_FIELDS` 5칸, VM의 GPU 합 — VM 기록처럼 주인 노드로 밀어 넘김), 칸 id 20~29. GPU를 잰 점만 쓰므로 GPU 없는 노드에는 디렉터리가 없다.
 
 | 단 | 간격 × 칸 | 보존 | 칸 내용 |
 |---|---|---|---|
@@ -1765,7 +1789,8 @@ graph LR
 꺼져 있으면 404, Node 읽기와 루트 VM 읽기 권한이 필요하다(viewer 토큰이면 됨). 5초 캐시, 15초보다 오래된 VM 점은 뺀다
 (`crates/orbivisor-api/src/prometheus.rs:1-456`). 그래서 Prometheus는 모든 노드를 긁어야 한다. 계획 93의 전력 게이지
 `orbivisor_node_power_watts{node,source}`·`orbivisor_node_power_estimated`·`orbivisor_vm_power_watts`는 노드마다, `orbivisor_cluster_power_watts`는 겹쳐 더하지
-않게 **리더 노드만** 낸다(`prometheus.rs:412-429,495`).
+않게 **리더 노드만** 낸다(`prometheus.rs:412-429,495`). 계획 94의 GPU 줄 `orbivisor_gpu_*`·`orbivisor_vm_gpu_*`(ECC·Xid는 counter)는 GPU가 있는 노드만,
+`orbivisor_gpu_pool_{capacity,used}`는 리더만 낸다(DCGM 대응은 [안내](guide/gpu.md#prometheus와-dcgm)).
 
 ### 12.7 운영자 대시보드: 물리 관계·용량·링크 경보 (계획 75)
 
@@ -1921,7 +1946,7 @@ ACME로 자동 갱신할 수 있다(계획 73).
 - 클러스터 하나의 "기능 수준" 번호는 없다. 노드마다 자기 버전이 아는 **기능 문자열** 목록(`FEATURES`:
   `voter-limit`, `observer`, `multi-link`, `lease-liveness`, `shared-sessions`, `hotplug`, `folders`, `two-factor`,
   `metrics-history`, `vip`, `cpu-models`, `numa`, `sdn`, `sdn-routing`, `sdn-services`, `backup-store`, `file-restore`, `vm-check`, …,
-  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`, …, `sdn-builtin`, `power-metrics`, `dpm`, `usage-energy`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
+  `declarative`, `config-history`, `acme`, `operator-dashboard`, `link-alerts`, …, `rule-builder`, `hardware-health`, …, `disk-ids`, `disk-attach`, `volume-snapshots`, `k8s-integration`, `sg-remote-group`, `sg-audit`, `flow-observe`, `flow-suggestions`, …, `sdn-builtin`, `power-metrics`, `dpm`, `usage-energy`, `gpu`)을 `Node` status에 알린다(`crates/orbivisor-types/src/node.rs:444-488`).
 - 새 기능을 쓰는 API는 `require_feature`로 **모든 노드**가 그 기능을 알리는지 보고, 아니면 **409 `cluster_upgrading`**을
   준다. `require_current`는 이 빌드보다 옛 노드가 있는지, `require_upgraded`는 버전이 없는 노드가 있는지 본다
   (`crates/orbivisor-api/src/cluster.rs:434-519`). 호출하는 곳은 약 100곳이다.
@@ -2151,6 +2176,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | 지표(계획 60) | 노드 RRD 약 380 KiB, 풀 약 90 KiB, `fallocate`, 넘친 알림은 하나로 합침 | 376 KiB, 92 KiB, NaN 파일 쓰고 rename, 넘치면 추적 멈추고 `overflow` 표시 |
 | 규칙 빌더·하드웨어(계획 82) | 경보 규칙 전용 쪽(`/alerts/rules/-new`)과 왼쪽 부품 상자, 템플릿 "로컬 풀 > 85 그리고 디스크 쓰기", 하드웨어 화면 "지금 읽기" | 규칙 대화상자 안 빌더(부품 상자 없음 — `[+ 조건]`과 카드 끌기, `-new`는 대화상자를 여는 주소), 템플릿은 노드 파일 시스템 > 85 %(풀은 노드 지표와 섞이지 않음), "지금 읽기" 없음 |
 | 에너지(계획 93) | 규칙 3 대기 learner 2, 모드 off면 모든 대기 노드를 깨움, 비우는 중 리더가 바뀌면 새 리더가 이음, `orbivisor_node_standby` 게이지, `node wake --all`, 자동 행동의 감사 주체 `system:dpm`, 곁 장부는 JSON이라 새 칸이 그냥 지나감 | 남는 비투표 구성원 1(`MIN_SPARE_MEMBERS`), DPM이 넣은 대기만 깨움(손 대기는 그대로), 실제 시험에서는 새 리더가 규칙 2로 되돌림, 게이지·`--all` 없음, 사용자 없는 시스템 줄(`detail`의 `dpm:`), 곁 장부 날 줄 판 2(전력 칸이 있을 때만) |
+| GPU(계획 94) | `NodeGroup`과 별개 `VmPlacement` 칸, `gpu_fits(&NodeGpus, …)`, 클러스터 기본 이동 정책 `SettingsSpec.gpu.move_policy`, 노드 GPU 설정 `node.admin`, 계량 가격표 프로필 줄, NVML 없으면 `nvidia-smi mig -lgi`로 MIG 읽기, 꺼서 옮기기의 로컬 디스크 복사, 용량 화면의 풀 남은 프로필, fleet 찾기 GPU 열 | 기존 `VmPlacement{pinned}`에 `node_group`·`mode`를 더함, `gpu_fits(&GpuHost, …, prefer_numa)`, 정책은 VM마다만(없으면 `block`), `cluster.admin`, 내보내기 열 `gpu_hours_<풀>[_<프로필>]`만, NVML 없으면 MIG 없음, 공유 풀 디스크만(로컬은 409 `migration_unsupported`), GPU 화면 쓰임 막대, 없음 |
 
 ---
 

@@ -574,6 +574,12 @@ pub(crate) struct RestoreMapArgs {
     /// 체계만 바꾸고 나머지는 백업의 cloud-init 그대로다(없던 cloud-init은 새로 붙는다). 게스트에 cloud-init이 있어야 한다.
     #[arg(long = "ip", value_name = "N=dhcp|ADDR/PFX[,gw=GW][,dns=IP]", value_parser = parse_restore_ip)]
     pub ips: Vec<DrIpRule>,
+    /// 백업의 GPU 풀 → 이 클러스터의 GPU 풀(여러 번, 계획 94). 주지 않은 풀은 같은 이름이어야 한다.
+    #[arg(long = "gpu-pool", value_name = "OLD=NEW", value_parser = crate::vmware::parse_pair)]
+    pub gpu_pools: Vec<(String, String)>,
+    /// 새 VM에서 GPU 청구를 뺀다(GPU 풀이 없는 클러스터로 복원할 때).
+    #[arg(long, conflicts_with = "gpu_pools")]
+    pub no_gpu: bool,
 }
 
 impl RestoreMapArgs {
@@ -593,6 +599,12 @@ impl RestoreMapArgs {
         }
         if !self.security_groups.is_empty() {
             body["security_groups"] = Value::Object(map(&self.security_groups));
+        }
+        if !self.gpu_pools.is_empty() {
+            body["gpu_pools"] = Value::Object(map(&self.gpu_pools));
+        }
+        if self.no_gpu {
+            body["no_gpu"] = json!(true);
         }
         if self.ips.is_empty() {
             return Ok(());
@@ -1523,6 +1535,8 @@ mod tests {
             networks: vec![("lan".into(), "dr-lan".into())],
             security_groups: vec![("web".into(), "dr-web".into())],
             ips: vec![parse_restore_ip("0=10.0.0.5/24,gw=10.0.0.1,dns=1.1.1.1").unwrap()],
+            gpu_pools: vec![("a100".into(), "dr-a100".into())],
+            no_gpu: false,
         };
         args.fill(&client, "b1", &mut body).await.unwrap();
         assert_eq!(
@@ -1531,6 +1545,7 @@ mod tests {
                 "name": "web-2",
                 "networks": { "lan": "dr-lan" },
                 "security_groups": { "web": "dr-web" },
+                "gpu_pools": { "a100": "dr-a100" },
                 "cloud_init_networks": [
                     { "ipv4": { "mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1" } },
                     { "ipv4": { "mode": "static", "address": "192.168.1.9/24" } }
@@ -1538,5 +1553,15 @@ mod tests {
                 "cloud_init_dns": { "servers": ["1.1.1.1"], "search": ["corp"] }
             })
         );
+        // `--no-gpu`는 GPU 청구를 빼라는 표시만(계획 94)
+        let mut body = json!({ "name": "web-3" });
+        RestoreMapArgs {
+            no_gpu: true,
+            ..Default::default()
+        }
+        .fill(&client, "b1", &mut body)
+        .await
+        .unwrap();
+        assert_eq!(body, json!({ "name": "web-3", "no_gpu": true }));
     }
 }

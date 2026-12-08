@@ -113,6 +113,7 @@ impl Rig {
                 witness: false,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         node.status = NodeStatus {

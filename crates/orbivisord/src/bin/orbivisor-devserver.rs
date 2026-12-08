@@ -318,6 +318,7 @@ fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         firewall: None,
         replica_dir: "/nonexistent/orbivisor-devserver-replicas".into(),
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
+        gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
         final_read: None,
     }
 }
@@ -340,6 +341,7 @@ fn node_resource(id: Uuid, without: &[String]) -> Resource<NodeSpec, NodeStatus>
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = id;

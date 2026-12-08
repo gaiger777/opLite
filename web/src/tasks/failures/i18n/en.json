@@ -463,6 +463,26 @@
     "node_wake_failed": {
       "cause": "A node that DPM put in standby did not come back: every wake method failed within 15 minutes, or its BMC reports the power on but the node has not joined the cluster for more than 15 minutes.",
       "fix": "Check the node's console or BMC and its network. Fix the wake method in the node's power settings and run orbivisorctl node power-test NODE; once the node joins again the alert clears. DPM does not pick this node for 24 hours."
+    },
+    "gpu_xid": {
+      "cause": "The NVIDIA driver reported a critical Xid error on a GPU (for example a fallen-off bus, a page retirement or a double-bit ECC error).",
+      "fix": "Check the node's kernel log (dmesg) for the Xid line, move the GPU VMs off the node and reset or replace the GPU if the error repeats."
+    },
+    "gpu_ecc_uncorrectable": {
+      "cause": "A GPU counted uncorrectable ECC memory errors since the driver loaded.",
+      "fix": "Move the VMs using that GPU to other nodes and reset the GPU (or reboot the node); replace the GPU if the errors come back."
+    },
+    "gpu_temperature": {
+      "cause": "A GPU stayed above its temperature limit.",
+      "fix": "Check the fans, airflow and room cooling of the node, and lower the GPU load or move GPU VMs if needed."
+    },
+    "gpu_missing": {
+      "cause": "A GPU that a pool names or a VM uses is no longer reported by its node.",
+      "fix": "Run orbivisorctl node gpu check NODE, check the node's PCIe devices and kernel log, and reseat or replace the GPU; fix the pool's device list if the GPU was removed on purpose."
+    },
+    "gpu_pool_exhausted": {
+      "cause": "Every GPU unit of a GPU pool (profile) is in use and VMs that asked for it are waiting.",
+      "fix": "Stop VMs you do not need, add GPU nodes to the pool, or raise the pool's capacity (more vGPU or MIG instances)."
     }
   }
 }

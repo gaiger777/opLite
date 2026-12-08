@@ -48,6 +48,7 @@ async fn other_node(env: &Env, name: &str, online: bool) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&node).await.unwrap();

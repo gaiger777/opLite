@@ -511,6 +511,7 @@ mod tests {
                 roles: None,
                 host_resources: None,
                 sdn: None,
+                gpu: None,
             },
         );
         node.id = Uuid::from_u128(n);

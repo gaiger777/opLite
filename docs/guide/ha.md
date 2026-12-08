@@ -19,6 +19,8 @@ HA VM은 노드가 클러스터 과반수와 끊기면 그 노드가 스스로 �
 채 HA VM이 돌면 쓰다듬기를 멈춰 노드를 재시작시킨다. 리더는 노드가 스스로 펜싱을 마쳤을 시간(`recover_after_secs`)이
 지나도록 리스가 돌아오지 않으면 그 노드의 HA VM을 다른 노드로 옮겨 켠다(**복구**, 아래). 디스크가 노드 로컬 풀에 있는
 HA VM은 복제가 있어야 다른 노드에서 켤 수 있다(아래 "로컬 디스크 복제와 HA").
+GPU VM은 GPU 자리가 있는 노드에서만 다시 켜고, 그런 노드가 없으면 `status.ha.waiting: insufficient_gpu`로 기다린다(HA 옮기기는 GPU VM을 건너뛰고,
+되돌아가기는 이동 정책 `restart`일 때만 꺼서 옮김 — [GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
 
 ```bash
 orbivisorctl vm create web --memory 1024 --disk root --ha --restart on-failure --start
@@ -387,7 +389,8 @@ Node `status.shutdown`과 `POST /api/v1/nodes/{key}/unfreeze`다.
 
 **배치 규칙.** 이름(리소스 이름)과 `kind`, VM(`vms` 이름 목록 또는 `vm_tag`), VM과 노드 규칙이면 노드(`nodes` 또는
 `node_tag`), soft 규칙의 `weight`(1~100, 없으면 50), `enabled`(기본 켬, 끈 규칙은 없는 것으로 봄), hard 규칙의
-`ha_may_violate`다. 모든 VM(HA 아닌 VM 포함)에 적용된다.
+`ha_may_violate`다. 모든 VM(HA 아닌 VM 포함)에 적용된다. 노드 쪽은 `nodes`·`node_tag` 대신 **노드 그룹** `node_group`(계획 94)을 가리킬 수 있고,
+HA 그룹도 `nodes: []`와 `node_group`으로 그룹 멤버(우선순위 모두 0)를 쓴다 — API·선언형·Terraform으로 둔다([노드 그룹](gpu.md#노드-그룹과-gpu-노드-아끼기)).
 
 - **종류.** `affinity`(반드시 같은 노드), `anti-affinity`(반드시 서로 다른 노드), `node-affinity`(반드시 이 노드들 중),
   `node-anti-affinity`(이 노드들은 안 됨), 그리고 각각의 `soft-` 형태(되도록). VM끼리 규칙은 VM이 둘 이상이고 노드를 주지

@@ -678,6 +678,19 @@ impl Config {
         })
     }
 
+    /// 노드 GPU 루프 설정(계획 94-2): Linux 노드만(macOS는 None — 노드 상태에 GPU를 쓰지 않는다). NVML은 열 수 있으면
+    /// 진짜(2초 제한, 계획 94-6), 아니면 없음이다.
+    pub fn gpu_config(&self) -> Option<crate::gpu::GpuConfig> {
+        cfg!(target_os = "linux").then(|| crate::gpu::GpuConfig {
+            root: PathBuf::from("/"),
+            state_dir: self.data_dir.join("gpu"),
+            nvml: orbivisor_driver::gpu::open_nvml(),
+            runner: std::sync::Arc::new(orbivisor_driver::ceph::SystemRunner),
+            alloc: None,
+            audit: None,
+        })
+    }
+
     /// 대기에 들어가는 이 호스트의 전원(계획 93-5): `ethtool -s IF wol g`, `systemctl poweroff`. 시험 빌드(`dpm-it`)는
     /// `[test] host_poweroff = "exit"`면 프로세스만 끝낸다(`ethtool` 대신 `true`).
     pub fn host_power(&self) -> orbivisor_driver::CommandHostPower {

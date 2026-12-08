@@ -1070,6 +1070,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
     let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
     let current = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
     let runtime = VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id,
@@ -1419,6 +1420,7 @@ async fn block_tags_of_pending_backups_are_kept_at_startup() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     n2.status.online = true;
@@ -1571,6 +1573,7 @@ async fn shared_block_pool_tags_are_removed_by_one_usable_node_at_startup() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     low.id = Uuid::nil();

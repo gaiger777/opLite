@@ -36,6 +36,7 @@ pub mod flow_suggestion;
 pub mod flow_watch;
 pub mod folder;
 pub mod forecast;
+pub mod gpu;
 pub mod guest;
 pub mod ha_check;
 pub mod hardware;

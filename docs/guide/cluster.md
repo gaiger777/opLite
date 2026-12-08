@@ -1,6 +1,7 @@
 # 클러스터 운영
 
 제어부 가용성, 앞단 프록시·VIP, API 인증서(ACME), 대규모 클러스터, 다중 링크, 노드 유지보수, 클러스터 CPU 기준, 호스트 준비(예약·전용 CPU와 hugepages), 지표 기록·대시보드, 알림, Prometheus. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+GPU 노드 준비(IOMMU·vfio·NVIDIA vGPU·MIG)·GPU 풀·노드 그룹은 [GPU](gpu.md)에.
 
 - [제어부 가용성](#제어부-가용성)
 - [앞단 프록시와 VIP (API 가용성)](#앞단-프록시와-vip-api-가용성)
@@ -830,6 +831,8 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   깨우는 명령은 없다: `orbivisorctl dpm status`의 `standby:` 줄 노드마다 `node wake`, 또는 `orbivisorctl dpm set mode=off`(DPM이 넣은 대기만 깨움 — 손으로 넣은
   대기는 손으로). 업그레이드 Task가 도는 동안 DPM은 끄기를 멈춘다. 관리자가 유지보수로 둔 노드(`node drain`·`maintenance on`)는 DPM이 끄지 않는다. 자세한 것은
   [에너지와 전원 관리](energy.md#손으로-대기깨우기).
+- **GPU VM(계획 94).** 라이브로 옮기지 못하므로 VM의 이동 정책대로 한다 — `block`(기본)이면 남기고 "N GPU VM(s) block the drain: …"로 실패, `restart`면
+  꺼서 옮겨(`vm-move-cold`) 다른 GPU 노드에서 켬, `stop`이면 끔. 비우기 대화상자에서 그 노드 GPU VM의 정책을 한 번에 바꾼다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
 - **한계.** 로컬 디스크 VM은 같은 이름의 풀로만 옮기고 스냅샷이 있으면 옮기지 못한다. 디스크 복사는 오래 걸릴 수 있다.
   한 번에 하나씩 옮기고, 진행률은 각 `vm-migrate` 작업으로 본다. 유지보수가 끝나도 VM을 원래 노드로 되돌리지 않는다. 옮기지
   못한 VM을 끄는 선택과 롤링 업그레이드 자동화(노드를 차례로 비우고 올리고 재부팅)는 없다. 볼륨 만들기·백업 같은
@@ -1460,6 +1463,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_lb_member_down` | 부하 분산기의 건강 검사 멤버 가운데 죽은 것이 있음(LB마다 하나) | **리더** | 부하 분산기 |
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
+| `--when 'gpu_xid'` 등 GPU 조건 다섯 | `gpu_xid`·`gpu_ecc_uncorrectable`·`gpu_temperature`·`gpu_missing`·`gpu_pool_exhausted`(계획 94, [GPU 경보](gpu.md#경보)) — `--condition`이 아니라 `--when`으로, 조건 트리에는 넣지 못한다. 모든 노드가 `gpu`를 알아야 만든다 | 노드(앞 셋)·**리더**(뒤 둘) | 노드·GPU 풀 |
 | `node.power_w`(`--when`·웹·API) | 노드 전력 W(계획 93 — 단위 없이 수로, 식 `node.power_w > 600 for 5m`). 전력 원천이 없는 노드는 모름. 모든 노드가 `power-metrics`를 알아야 만든다 | 그 노드 | 노드 |
 | `node_link_down`(웹·API) | 노드의 랜 포트 링크가 끊김(계획 75, [링크 경보](#링크-경보)) | **리더** | 노드의 포트 |
 | `bond_degraded`(웹·API) | 본딩이 저하(구성 포트 일부가 끊기거나 사라져 이중화를 잃음 — 통째로 끊기면 `node_link_down`이 새로 내고 이 경보는 그대로) | **리더** | 노드의 본딩 |
@@ -1573,6 +1577,9 @@ Severity: warning
 - 에너지(계획 93 — 기능 `power-metrics`·`dpm`·`usage-energy`): 대기 노드를 먼저 깨우고, 노드 전원 관리 설정(`orbivisorctl node power-settings delete NODE`),
   탄소 설정(`PATCH /settings` `{"energy": {"carbon": null}}`)과 DPM 설정(모든 칸을 기본값으로 — 모두 기본이면 `energy`가 빠진다), `node_wake_failed`·`node.power_w`
   규칙(`default-node-wake-failed` 포함), 전력 원천을 둔 노드 하드웨어 설정(위처럼 하드웨어 설정째 지움). 계량 장부에 전력 칸이 쌓였으면 되돌릴 수 없다([에너지](energy.md#쓸-수-있는-때와-권한)).
+- GPU(계획 94 — 기능 `gpu`): GPU를 쓰기 시작한 뒤 앞 판으로 내리는 것은 지원하지 않는다. 내려야 하면 VM GPU 칸(`gpus`·`gpu_policy`·`gpu_guest_metrics`·
+  `placement.node_group`), GPU 풀, 노드 그룹과 그것을 쓰는 배치 규칙·HA 그룹, 노드 GPU 설정(`node gpu set NODE --no-vfs --no-exclude`), 폴더 할당량 `gpus`,
+  GPU 경보 규칙(`default-gpu-*` 포함)을 먼저 지운다. 계량 장부에 GPU 줄(판 3)이 쌓였으면 되돌릴 수 없다([GPU](gpu.md#쓸-수-있는-때와-권한)).
 
 다만 리더가 모든 노드가 `rule-builder`를 알게 된 뒤 쓰는 기본 규칙 표지(`status.alerts.defaults` — 깐 기본 규칙의 이름 목록)는 지울 수 없어, 그
 뒤의 앞 판 노드는 설정을 풀지 못한다(계획 79 → 78과 같은 모양 — `GET /settings`가 500, [신뢰성](../reliability.md#알려진-한계)). 그러니 업그레이드를
@@ -1580,9 +1587,9 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 23개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92·93).
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 28개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92·93·94).
 클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
-`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`를, `default-node-wake-failed`는 `dpm`을 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`를, `default-node-wake-failed`는 `dpm`을, GPU 규칙 다섯(`default-gpu-*`)은 `gpu`를 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
 새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
@@ -1610,6 +1617,10 @@ Severity: warning
 | `default-sdn-auto-failed` | `sdn_auto_failed`(SDN 자동 관리 실패 — 자동 관리가 없으면 대상이 없어 울리지 않음) | warning | 0 |
 | `default-pool-lock-host-conflict` | `pool_lock_host_conflict`(같은 sanlock VG에 같은 host_id — [저장소](storage.md), 공유 LVM 풀이 없으면 울리지 않음) | warning | 0 |
 | `default-node-wake-failed` | `node_wake_failed`(대기 노드를 15분 안에 깨우지 못함·BMC로 켜졌는데 들어오지 않음 — [에너지](energy.md#경보감사prometheus), 대기 노드가 없으면 울리지 않음) | critical | 0 |
+| `default-gpu-xid` · `default-gpu-ecc-uncorrectable` | `gpu_xid`(치명 Xid, 1시간 안) · `gpu_ecc_uncorrectable` — [GPU](gpu.md#경보), GPU가 없으면 울리지 않음 | critical | 0 |
+| `default-gpu-temperature` | `gpu_temperature`(NVML 최대 동작 온도 − 5 ℃, 모르면 85 ℃) | warning | 300초 |
+| `default-gpu-missing` | `gpu_missing`(풀·VM의 GPU가 노드 목록에서 사라짐) | critical | 0 |
+| `default-gpu-pool-exhausted` | `gpu_pool_exhausted`(풀 프로필 자리 0이고 기다리는 VM이 있음) | warning | 0 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의
@@ -1811,6 +1822,8 @@ orbivisorctl prometheus disable
 - **카디널리티.** 레이블은 `node`·`vm_id`·`pool`·`state`·`phase`·`severity`뿐이다. VM 이름은 `orbivisor_vm_info`에만 있어 이름을
   바꿔도 시리즈가 끊기지 않는다. Task id·사용자·디스크 장치는 레이블로 쓰지 않는다. 위트니스는 클러스터 값과
   `orbivisor_node_is_raft_leader`만 내보낸다.
+- **GPU(계획 94).** GPU가 있는 노드는 `orbivisor_gpu_*`(레이블 `gpu` = PCI 주소)·`orbivisor_vm_gpu_*`를, 리더는 `orbivisor_gpu_pool_*`를 더 낸다.
+  `orbivisor_gpu_ecc_errors_total`·`orbivisor_gpu_xid_errors_total`은 gauge가 아니라 counter다. DCGM 필드 대응표는 [GPU](gpu.md#prometheus와-dcgm).
 
 **Prometheus 설정 예.** viewer 사용자의 토큰과 클러스터 CA를 Prometheus 서버에 둔다(웹 설정의 "Prometheus" 칸에도 이 노드의
 주소로 채운 예와 복사 단추가 있다):

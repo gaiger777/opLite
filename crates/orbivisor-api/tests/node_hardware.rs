@@ -110,6 +110,7 @@ async fn live_values_are_missing_for_offline_witness_and_unsupported_nodes() {
                 maintenance: false,
                 witness,
                 roles: None,
+                gpu: None,
             },
         );
         node.status = NodeStatus {
@@ -152,6 +153,7 @@ async fn add_node(env: &Env, name: &str, witness: bool, features: bool) -> uuid:
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -641,6 +643,7 @@ async fn power_settings_are_checked_and_need_every_node() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status = NodeStatus {

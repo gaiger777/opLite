@@ -81,6 +81,7 @@ fn plan(groups: Vec<DrGroup>) -> RecoveryPlanSpec {
         networks: BTreeMap::new(),
         security_groups: BTreeMap::new(),
         test_networks: BTreeMap::new(),
+        gpu_pools: BTreeMap::new(),
         source_backup_pool: None,
         on_timeout: OnTimeout::Continue,
         groups,
@@ -1814,6 +1815,7 @@ fn failover_readiness_checks_maps_pools_and_nodes() {
         security_groups: BTreeSet::new(),
         pools: ["local".to_string()].into(),
         nodes: BTreeSet::new(),
+        gpu_pools: BTreeSet::new(),
     };
     let r = failover_readiness(&p, &[b], Some(CA), &here);
     assert_eq!(r[0].vm, "web1");
@@ -1827,6 +1829,39 @@ fn failover_readiness_checks_maps_pools_and_nodes() {
     assert!(!r[1].ok);
     let kinds: Vec<ReadinessKind> = r[1].issues.iter().map(|i| i.kind).collect();
     assert_eq!(kinds, [ReadinessKind::Node, ReadinessKind::RecoveryPoint]);
+}
+
+/// 장애 조치 준비(계획 94-5): 복구 지점의 GPU 풀 대상(`gpu_pools` 맵, 없으면 같은 이름)이 없으면 `gpu-pool` 문제
+#[test]
+fn failover_readiness_checks_gpu_pools() {
+    let now = 10_000;
+    let mut p = plan(vec![group("web", &["web1"])]);
+    let mut b = copy("web1-c", "web1", CA, now - 60);
+    b.spec.vm_spec = serde_json::from_value(json!({
+        "cpu": { "cores": 1 }, "memory_mib": 512, "machine": "virt",
+        "gpus": [ { "pool": "a100" } ]
+    }))
+    .unwrap();
+    let mut here = DrInventory {
+        pools: ["local".to_string()].into(),
+        ..Default::default()
+    };
+    let r = failover_readiness(&p, std::slice::from_ref(&b), Some(CA), &here);
+    assert_eq!(
+        r[0].issues,
+        [ReadinessIssue {
+            kind: ReadinessKind::GpuPool,
+            name: "a100".into()
+        }]
+    );
+    assert_eq!(
+        serde_json::to_value(&r[0].issues[0]).unwrap(),
+        json!({ "kind": "gpu-pool", "name": "a100" })
+    );
+    // 맵의 대상 풀이 있으면 된다.
+    p.gpu_pools.insert("a100".into(), "h100".into());
+    here.gpu_pools.insert("h100".into());
+    assert!(failover_readiness(&p, &[b], Some(CA), &here)[0].ok);
 }
 
 /// 가장 새 사본이 검증에 실패하면 보호 상태는 `verify-failed`(복구 지점은 그 앞의 것)

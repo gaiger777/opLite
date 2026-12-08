@@ -50,6 +50,12 @@ mod flow_watches;
 mod flows;
 mod folders;
 mod forecast;
+#[cfg(test)]
+mod gpu_equivalence;
+// GPU 풀·클러스터 GPU 표·준비 점검(계획 94-7)
+mod gpu_api;
+// GPU 풀·노드 그룹 상태(계획 94-3 — 리더 관리자)
+pub mod gpu_status;
 mod guest;
 mod ha;
 mod ha_checks;
@@ -73,6 +79,8 @@ mod migration_disks;
 mod network_migrations;
 mod node_fence;
 mod node_hardware;
+// 노드 그룹(계획 94-7)
+mod node_groups;
 // 노드 전원 관리(계획 93-5 — DPM 대기·깨우기)
 pub mod node_power;
 mod numa;
@@ -169,6 +177,7 @@ pub use firmware::UefiVarsFetcher;
 pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
 pub use fleet_tunnel::{FleetTunnels, Tunnel, TunnelTarget};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
+pub use gpu_status::{GpuStatusKeeper, GpuStatusKeeperConfig, GpuStatusTicker};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
@@ -534,6 +543,23 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             placement_rules::update_placement_rule,
             placement_rules::delete_placement_rule
         ))
+        // GPU 풀·노드 그룹·클러스터 GPU 표(계획 94-7)
+        .routes(routes!(r::list_gpu_pools, gpu_api::create_gpu_pool))
+        .routes(routes!(
+            r::get_gpu_pool,
+            gpu_api::update_gpu_pool,
+            gpu_api::delete_gpu_pool
+        ))
+        .routes(routes!(gpu_api::list_gpus))
+        .routes(routes!(gpu_api::node_gpu_check))
+        .routes(routes!(r::list_node_groups, node_groups::create_node_group))
+        .routes(routes!(
+            r::get_node_group,
+            node_groups::update_node_group,
+            node_groups::delete_node_group
+        ))
+        .routes(routes!(metrics_history::get_gpu_history))
+        .routes(routes!(metrics_history::get_vm_gpu_history))
         .routes(routes!(r::list_tasks))
         .routes(routes!(r::get_task))
         .routes(routes!(r::list_vms, vms::create_vm))
@@ -541,6 +567,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_vm, vms::update_vm, vms::delete_vm))
         .routes(routes!(vms::vm_action))
         .routes(routes!(vms::migrate_vm))
+        .routes(routes!(vms::move_vm))
         .routes(routes!(vms::cdrom_media))
         .routes(routes!(vm_disks::attach_disk))
         .routes(routes!(vm_disks::detach_disk))

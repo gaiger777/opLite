@@ -1594,6 +1594,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.id = Uuid::from_u128(n);

@@ -3,6 +3,7 @@
 pub mod cmdline;
 pub mod cpu;
 pub mod firmware;
+pub mod gpu;
 pub mod host;
 pub mod iso9660;
 pub mod paths;
@@ -17,6 +18,7 @@ pub use cmdline::{
 };
 pub use cpu::{CpuProbe, CpuProbeError, CpuProbeReplies};
 pub use firmware::FirmwarePair;
+pub use gpu::gpu_args;
 pub use host::{Accel, HostProfile, hotplug_caps, kvm_available};
 pub use paths::{PathError, RuntimePaths};
 pub use qmp::{

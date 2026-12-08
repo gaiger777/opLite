@@ -31,6 +31,7 @@ async fn add_node(env: &Env, id: Uuid, features: &[&str], hotplug: Option<NodeHo
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.id = id;

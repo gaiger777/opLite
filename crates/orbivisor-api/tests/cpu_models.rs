@@ -514,6 +514,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -564,6 +565,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id
@@ -631,6 +633,9 @@ fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
         secure_boot: false,
         guest_agent: None,
         folder: None,
+        gpu_guest_metrics: false,
+        gpu_policy: None,
+        gpus: vec![],
     }
 }
 

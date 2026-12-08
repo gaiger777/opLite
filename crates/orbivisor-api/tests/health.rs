@@ -247,6 +247,7 @@ async fn add_node(env: &Env, name: &str, address: &str, witness: bool, features:
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -407,6 +408,7 @@ async fn start_observer(env: &Env) -> Arc<Cluster> {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.id = id.0;

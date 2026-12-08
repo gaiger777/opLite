@@ -57,6 +57,7 @@ async fn node_with(
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -123,6 +124,7 @@ async fn group(env: &Env, name: &str, nodes: &[(&str, u32)], restricted: bool) {
                 .collect(),
             restricted,
             nofailback: false,
+            node_group: None,
         },
     );
     env.cluster.create(&g).await.unwrap();
@@ -141,6 +143,7 @@ async fn rule(env: &Env, name: &str, kind: RuleKind, vms: &[&str], may_violate: 
             weight: None,
             enabled: true,
             ha_may_violate: may_violate,
+            node_group: None,
         },
     )
     .await;
@@ -391,6 +394,7 @@ async fn stacked_steps_are_deterministic() {
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     )
     .await;
@@ -519,6 +523,7 @@ async fn add_vms_refuses_past_the_ha_reserve_and_drain_reports_blocked_vms() {
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     )
     .await;

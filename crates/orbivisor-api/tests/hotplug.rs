@@ -1710,3 +1710,51 @@ async fn a_hot_disk_boot_order_must_not_take_a_running_cdrom_bootindex() {
     );
     assert!(env.hv.devices(id).contains(&"disk1-dev".to_string()));
 }
+
+/// 실행 중 VM의 GPU 청구 바꿈(계획 94-4)은 핫플러그하지 않고 다음 켤 때 적용할 보류 `gpus`가 된다(자세한 설명
+/// `gpu_hotplug_unsupported`). 도는 QEMU는 그대로다.
+#[tokio::test]
+async fn gpu_changes_wait_for_the_next_start() {
+    let (env, _) = setup(ALL).await;
+    let admin = env.admin().await;
+    let id = running_web(&env, &admin).await;
+    // 청한 풀은 있어야 한다(94-7 `validate_vm`).
+    let pool: orbivisor_types::gpu::GpuPool = orbivisor_types::resource::Resource::new(
+        "l40s",
+        serde_json::from_value(serde_json::json!({
+            "mode": "vgpu", "select": { "vendor_id": "10de" }, "vgpu_types": ["L40S-4Q"]
+        }))
+        .unwrap(),
+    );
+    env.cluster.create(&pool).await.unwrap();
+    let task = put_hot(&env, &admin, id, |s| {
+        // GPU VM은 메모리를 모두 고정해 메모리 핫플러그를 쓰지 않는다(94-7 `validate_vm`).
+        s.max_memory_mib = None;
+        s.gpus = vec![orbivisor_types::gpu::GpuRequest {
+            profile: Some("L40S-4Q".into()),
+            count: 2,
+            ..orbivisor_types::gpu::GpuRequest::new("l40s")
+        }];
+    })
+    .await;
+    succeeded(&task);
+    let hw = hardware(&env, id);
+    assert!(hw.gpus.is_empty());
+    let p = hw
+        .pending
+        .iter()
+        .find(|p| p.field == "gpus")
+        .expect("gpus pending");
+    assert_eq!(
+        (p.running.as_str(), p.wanted.as_str()),
+        ("none", "l40s/L40S-4Q×2")
+    );
+    assert_eq!(p.reason, PendingReason::Restart);
+    assert!(
+        p.detail
+            .as_deref()
+            .unwrap()
+            .starts_with("gpu_hotplug_unsupported: "),
+        "{p:?}"
+    );
+}

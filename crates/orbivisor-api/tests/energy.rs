@@ -101,6 +101,7 @@ async fn add_node(env: &Env, name: &str, witness: bool, status: NodeStatus) -> U
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     r.status = status;

@@ -1965,6 +1965,7 @@ mod tests {
                 witness: false,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         node.status.cluster_addresses = vec!["10.1.0.5:8007".into()];

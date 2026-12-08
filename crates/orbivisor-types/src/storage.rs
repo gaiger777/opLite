@@ -1238,6 +1238,7 @@ mod pool_identity_tests {
                     roles: None,
                     sdn: None,
                     host_resources: None,
+                    gpu: None,
                 },
             );
             n.status.pools.insert(
@@ -1392,6 +1393,7 @@ mod tests {
                     roles: None,
                     host_resources: None,
                     sdn: None,
+                    gpu: None,
                 },
             );
             node.id = Uuid::from_u128(n);
@@ -1668,6 +1670,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         let mut pool = StoragePool::new("p", nfs("nas", "/srv/vm", None));
@@ -1843,6 +1846,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         // 디렉터리 풀과 달리 상태를 알리기 전에는 쓸 수 없다.
@@ -1984,6 +1988,7 @@ mod tests {
                 roles: None,
                 sdn: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         assert!(!pool_format_known_on(&shared, Qcow2, &node));
@@ -2084,6 +2089,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         assert!(!pool_usable_on(&pool, &node));
@@ -2239,6 +2245,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         // 디렉터리 풀과 달리 준비됐다는 상태가 있어야 쓸 수 있다.
@@ -2565,6 +2572,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         assert!(!pool_usable_on(&pool, &node));

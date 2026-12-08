@@ -772,6 +772,7 @@ mod tests {
                 roles: None,
                 host_resources: None,
                 sdn: None,
+                gpu: None,
             },
         );
         n.status.online = online;

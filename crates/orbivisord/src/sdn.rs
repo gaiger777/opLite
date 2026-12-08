@@ -1049,6 +1049,7 @@ mod tests {
                 witness: false,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         me.id = node;
@@ -1666,6 +1667,7 @@ mod tests {
                 witness: false,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         n.status.online = online;
@@ -2266,6 +2268,7 @@ mod tests {
                 witness: false,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         other.status.features.clear();

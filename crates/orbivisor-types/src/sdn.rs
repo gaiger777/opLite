@@ -1243,6 +1243,7 @@ mod tests {
                 witness,
                 roles: None,
                 host_resources: None,
+                gpu: None,
             },
         );
         n.status = NodeStatus {

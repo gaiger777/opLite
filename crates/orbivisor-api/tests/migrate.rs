@@ -30,6 +30,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -65,6 +66,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id
@@ -706,6 +708,7 @@ async fn add_rule(env: &Env, name: &str, kind: RuleKind, vms: &[&str], nodes: &[
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     );
     env.cluster.create(&rule).await.unwrap();
@@ -923,4 +926,29 @@ async fn local_disks_with_volume_snapshots_are_not_moved() {
         "{body}"
     );
     assert_conflict((status, body), "migration_unsupported");
+}
+
+/// GPU VM(계획 94-4)은 라이브로 옮기지 않는다: 409 `gpu_live_migration_unsupported`와 끄고 옮기기 안내.
+#[tokio::test]
+async fn gpu_vms_do_not_migrate_live() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    add_node(&env, "node2").await;
+    let (status, body) = admin.post("/vms", vm_request("gpu")).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let mut vm = env.cluster.get_by_name::<VmSpec>("gpu").unwrap().unwrap();
+    vm.spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("l40s")];
+    env.cluster
+        .update_spec(vm.id, None, vm.labels, &vm.spec)
+        .await
+        .unwrap();
+    let (status, body) = migrate(&admin, "gpu", "node2").await;
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("stop the VM and start it on another node, or use `vm move --cold`"),
+        "{body}"
+    );
+    assert_conflict((status, body), "gpu_live_migration_unsupported");
 }

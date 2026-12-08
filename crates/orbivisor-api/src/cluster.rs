@@ -740,6 +740,7 @@ pub async fn join(
         maintenance: false,
         witness: req.witness,
         roles: None,
+        gpu: None,
     };
     // 합류한 시각(계획 79 — 리더가 `node_joined` 경보를 이것으로 울린다). 라벨이라 옛 노드도 그대로 둔다.
     let joined_at = (

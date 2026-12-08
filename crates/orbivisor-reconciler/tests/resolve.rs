@@ -1553,6 +1553,7 @@ async fn refuses_pools_this_node_reports_not_ready() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = node;

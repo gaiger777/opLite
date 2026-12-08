@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+default = ["gpu-nvml"]
+# 진짜 NVML 읽기(계획 94-6). libnvidia-ml.so.1을 실행 때 dlopen해 빌드에 NVIDIA가 필요 없다. 끄면 늘 `NoNvml`이다.
+gpu-nvml = ["dep:nvml-wrapper", "dep:nvml-wrapper-sys"]
 # qemu-img만 있으면 되는 스토리지 통합 테스트 (macOS: brew install qemu, Debian/Ubuntu: apt install qemu-utils)
 storage-it = []
 # 실제 VM을 띄우는 통합 테스트. macOS는 brew install qemu, Linux는 apt install qemu-system ovmf qemu-efi-aarch64 qemu-utils가 필요하다(KVM이 없으면 TCG).
@@ -54,6 +57,12 @@ rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# NVML(계획 94-6, 기능 gpu-nvml)
+nvml-wrapper = { workspace = true, optional = true }
+# vGPU 사용률·GI 번호(래퍼에 없는 NVML 함수를 같은 라이브러리 핸들로 부름)
+nvml-wrapper-sys = { workspace = true, optional = true }
+# mdev vGPU UUID(v5, 계획 94-4)
+sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true

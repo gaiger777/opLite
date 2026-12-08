@@ -736,6 +736,16 @@ async fn restore(
             .collect(),
         cloud_init_networks,
         cloud_init_dns,
+        // GPU 풀 맵(계획 94-5): 이 VM이 쓰는 풀만
+        gpu_pools: run
+            .spec
+            .plan_spec
+            .gpu_pools
+            .iter()
+            .filter(|(k, v)| vm.gpus.iter().any(|g| &g.pool == *k) && k != v)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        no_gpu: false,
         // VM이 생기는 때부터 계획·실행 라벨(리뷰 2 — 라벨 없는 틈이 없다)
         labels: [
             (label.0.clone(), label.1.clone()),

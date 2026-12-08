@@ -11,6 +11,7 @@
 import {
   type Column,
   ENERGY,
+  GPU,
   type HomeLayout,
   PLACE,
   placeOf,
@@ -34,8 +35,8 @@ export function toggle(layout: HomeLayout, id: WidgetId, on: boolean): HomeLayou
 }
 
 const shownOf = (l: HomeLayout) => l.order.filter((w) => !l.hidden.includes(w));
-// 프리셋 알아보기는 에너지 카드(있을 때만 나오는 위젯 — 계획 93-7)를 보지 않는다
-const presetShown = (l: HomeLayout) => shownOf(l).filter((w) => w !== ENERGY);
+// 프리셋 알아보기는 에너지 카드(있을 때만 나오는 위젯 — 계획 93-7)·GPU 카드(계획 94-8b)를 보지 않는다
+const presetShown = (l: HomeLayout) => shownOf(l).filter((w) => w !== ENERGY && w !== GPU);
 
 /** 고른 프리셋과 같으면 그 이름(보이는 위젯·순서가 같고, 보이는 위젯을 다른 열로 옮기지 않았다) */
 export function presetOf(layout: HomeLayout): PresetName | undefined {

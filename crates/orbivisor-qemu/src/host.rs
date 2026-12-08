@@ -43,6 +43,9 @@ pub struct HostProfile {
     pub uefi_vars_template: PathBuf,
     /// Secure Boot 펌웨어(MS 키 등록, 계획 59). firmware descriptor로 찾고 없으면 None이다. 일반 UEFI VM은 쓰지 않는다.
     pub secure_boot: Option<FirmwarePair>,
+    /// `vfio-pci` 드라이버가 있다(계획 94-4, `/sys/bus/pci/drivers/vfio-pci`). 없으면 GPU VM을 켜지 않는다
+    /// (`gpu_vfio_missing`). macOS는 늘 없다.
+    pub vfio: bool,
 }
 
 impl HostProfile {
@@ -55,6 +58,7 @@ impl HostProfile {
             uefi_code: share_dir.join("edk2-aarch64-code.fd"),
             uefi_vars_template: share_dir.join("edk2-arm-vars.fd"),
             secure_boot: None,
+            vfio: false,
         }
     }
 
@@ -68,6 +72,7 @@ impl HostProfile {
                 uefi_code: PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.fd"),
                 uefi_vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.fd"),
                 secure_boot: None,
+                vfio: false,
             },
             Arch::Aarch64 => Self {
                 arch,
@@ -76,6 +81,7 @@ impl HostProfile {
                 uefi_code: PathBuf::from("/usr/share/AAVMF/AAVMF_CODE.fd"),
                 uefi_vars_template: PathBuf::from("/usr/share/AAVMF/AAVMF_VARS.fd"),
                 secure_boot: None,
+                vfio: false,
             },
         }
     }
@@ -99,6 +105,8 @@ impl HostProfile {
             (Self::debian(Arch::native(), accel), dirs)
         };
         profile.secure_boot = firmware::discover(&dirs, profile.arch);
+        profile.vfio =
+            cfg!(target_os = "linux") && Path::new("/sys/bus/pci/drivers/vfio-pci").is_dir();
         profile
     }
 }

@@ -39,8 +39,8 @@ use uuid::Uuid;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, CpuProbe, DiskBitmaps, DiskCounters, EventKind,
-    FleeceExport, FleeceRequest, Hypervisor, HypervisorEvent, LiveRestoreJob, Quiesced,
-    RuntimeStatus, StopMode, VcpuChange,
+    FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor, HypervisorEvent, LiveRestoreJob,
+    Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
     CANNOT_LISTEN_FOR_MIGRATION, CatchUp, CatchUpState, IncomingPorts, MIGRATION_TLS_ID,
@@ -1974,6 +1974,48 @@ impl Hypervisor for QemuHypervisor {
                 return Err(DriverError::GuestAgent(format!(
                     "{path} did not finish in the guest within {} s",
                     GUEST_EXEC_TIMEOUT.as_secs()
+                )));
+            }
+        }
+    }
+
+    async fn guest_exec(
+        &self,
+        id: Uuid,
+        path: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<GuestExecOutput, DriverError> {
+        let handle = self.running_handle(id)?;
+        let sock = agent_socket(&handle, id)?;
+        // 띄울 때와 물을 때만 잠금을 쥔다(`guest_file`의 `Exec`과 같다).
+        let pid = {
+            let (_agent, mut session) = file_session(&handle, id, &sock).await?;
+            qga::exec(&mut session, path, args)
+                .await
+                .map_err(|e| DriverError::GuestAgent(e.to_string()))?
+        };
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut pause = Duration::from_millis(50);
+        loop {
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(500));
+            let status = {
+                let (_agent, mut session) = file_session(&handle, id, &sock).await?;
+                qga::exec_status(&mut session, pid)
+                    .await
+                    .map_err(|e| DriverError::GuestAgent(e.to_string()))?
+            };
+            if status.exited {
+                return Ok(GuestExecOutput {
+                    code: status.code.or(status.signal.map(|s| 128 + s)).unwrap_or(-1),
+                    stdout: String::from_utf8_lossy(&status.stdout).into_owned(),
+                });
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DriverError::GuestAgent(format!(
+                    "{path} did not finish in the guest within {} s",
+                    timeout.as_secs()
                 )));
             }
         }
@@ -5259,6 +5301,7 @@ mod tests {
         std::fs::write(&template, b"vars").unwrap();
         QemuConfig {
             host: HostProfile {
+                vfio: false,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -5276,6 +5319,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),

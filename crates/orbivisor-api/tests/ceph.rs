@@ -267,6 +267,7 @@ async fn add_node(env: &Env, name: &str, address: &str, witness: bool, online: b
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     r.status.online = online;
@@ -458,6 +459,7 @@ async fn init_checks_the_request() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status.online = true;

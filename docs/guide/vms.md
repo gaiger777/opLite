@@ -1156,6 +1156,8 @@ VM 노드를 대상으로 바꾸는 순간 확정된다. 그 뒤에만 대상에
 볼륨으로 복사한다(`qm migrate --online --with-local-disks`·Storage vMotion — 아래 "로컬 디스크 복사").
 대상 노드에 VM의 복제본이 있으면 마지막 복제 뒤 바뀐 것만 보낸다(아래 "로컬 디스크 복제와 HA").
 CD-ROM에 노드 로컬 풀의 ISO가 있으면 옮기지 않는다(409 `cdrom_local` — "설치 매체와 cloud-init").
+GPU를 단 VM은 라이브로 옮기지 못한다(409 `gpu_live_migration_unsupported`) — 꺼서 옮기기 `orbivisorctl vm move VM NODE --cold`와 이동 정책은
+[GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)에. VM에 GPU를 주는 법(`--gpu POOL[:PROFILE][xN][@DEVICE]`)도 거기에 있다.
 
 ```bash
 orbivisorctl vm migrate web node2        # 끝날 때까지 기다린다: "vm web: migrated to node2"

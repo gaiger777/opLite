@@ -19,8 +19,8 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use orbivisor_types::metrics::{
-    ALLOC_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, POWER_FIELDS, PROV_FIELDS, TIERS, Tier,
-    VM_FIELDS,
+    ALLOC_FIELDS, GPU_FIELDS, MetricField, NODE_FIELDS, POOL_FIELDS, POWER_FIELDS, PROV_FIELDS,
+    TIERS, Tier, VM_FIELDS, VM_GPU_FIELDS,
 };
 use orbivisor_types::metrics_math::{Agg, bucket_window, consolidate, consolidate_aggs};
 use sha2::{Digest, Sha256};
@@ -62,6 +62,9 @@ pub enum SeriesKind {
     PoolProv,
     /// 계획 93-2: 노드 전력([`POWER_FIELDS`] — 칸 id 18·19). 할당처럼 따로 둔 파일(`power/node.rrd`)에만 든다.
     NodePower,
+    /// 계획 94-6: GPU 장치([`GPU_FIELDS`])·VM GPU([`VM_GPU_FIELDS`] — 칸 id 20~29). 따로 둔 파일(`gpu/…`, `vm-gpu/…`)에만 든다.
+    Gpu,
+    VmGpu,
 }
 
 impl SeriesKind {
@@ -74,6 +77,8 @@ impl SeriesKind {
             Self::NodeAlloc | Self::VmAlloc => &ALLOC_FIELDS,
             Self::PoolProv => &PROV_FIELDS,
             Self::NodePower => &POWER_FIELDS,
+            Self::Gpu => &GPU_FIELDS,
+            Self::VmGpu => &VM_GPU_FIELDS,
         }
     }
 
@@ -86,6 +91,8 @@ impl SeriesKind {
             Self::VmAlloc => 5,
             Self::PoolProv => 6,
             Self::NodePower => 7,
+            Self::Gpu => 8,
+            Self::VmGpu => 9,
         }
     }
 
@@ -98,6 +105,8 @@ impl SeriesKind {
             5 => Some(Self::VmAlloc),
             6 => Some(Self::PoolProv),
             7 => Some(Self::NodePower),
+            8 => Some(Self::Gpu),
+            9 => Some(Self::VmGpu),
             _ => None,
         }
     }
@@ -125,11 +134,21 @@ fn field_id(f: MetricField) -> u8 {
         MetricField::PoolProv => 17,
         MetricField::PowerW => 18,
         MetricField::Co2Rate => 19,
+        MetricField::Util => 20,
+        MetricField::MemUtil => 21,
+        MetricField::FbUsedMib => 22,
+        MetricField::FbTotalMib => 23,
+        MetricField::TempC => 24,
+        MetricField::SmClockMhz => 25,
+        MetricField::EccCorrected => 26,
+        MetricField::EccUncorrected => 27,
+        MetricField::EncUtil => 28,
+        MetricField::DecUtil => 29,
     }
 }
 
 fn field_from_id(id: u8) -> Option<MetricField> {
-    const ALL: [MetricField; 19] = [
+    const ALL: [MetricField; 29] = [
         MetricField::Cpu,
         MetricField::MemUsed,
         MetricField::MemTotal,
@@ -149,6 +168,16 @@ fn field_from_id(id: u8) -> Option<MetricField> {
         MetricField::PoolProv,
         MetricField::PowerW,
         MetricField::Co2Rate,
+        MetricField::Util,
+        MetricField::MemUtil,
+        MetricField::FbUsedMib,
+        MetricField::FbTotalMib,
+        MetricField::TempC,
+        MetricField::SmClockMhz,
+        MetricField::EccCorrected,
+        MetricField::EccUncorrected,
+        MetricField::EncUtil,
+        MetricField::DecUtil,
     ];
     ALL.into_iter().find(|f| field_id(*f) == id)
 }
@@ -201,6 +230,20 @@ pub const POWER_DIR: &str = "power";
 /// `{dir}/power/node.rrd`
 pub fn node_power_path(dir: &Path) -> PathBuf {
     node_path(&dir.join(POWER_DIR))
+}
+
+/// GPU 기록 디렉터리(계획 94-6): `{dir}/gpu`(장치 주소마다)·`{dir}/vm-gpu`(VM마다). 앞 판은 이 디렉터리를 보지 않는다.
+pub const GPU_DIR: &str = "gpu";
+pub const VM_GPU_DIR: &str = "vm-gpu";
+
+/// `{dir}/gpu/{address}.rrd`(주소는 `0000:41:00.0`)
+pub fn gpu_path(dir: &Path, address: &str) -> PathBuf {
+    dir.join(GPU_DIR).join(format!("{address}.{EXT}"))
+}
+
+/// `{dir}/vm-gpu/{id}.rrd`
+pub fn vm_gpu_path(dir: &Path, vm: Uuid) -> PathBuf {
+    dir.join(VM_GPU_DIR).join(format!("{vm}.{EXT}"))
 }
 
 /// 받은 기록 파일 바이트의 종류(머리가 깨졌거나 더 새 형식이면 `None`) — 밀어 넘긴 VM 파일이 기록인지 할당인지 가른다.
@@ -1118,6 +1161,8 @@ mod tests {
                 pool_prov_path(dir.path(), Uuid::nil()),
             ),
             (SeriesKind::NodePower, node_power_path(dir.path())),
+            (SeriesKind::Gpu, gpu_path(dir.path(), "0000:41:00.0")),
+            (SeriesKind::VmGpu, vm_gpu_path(dir.path(), Uuid::nil())),
         ] {
             let (mut rrd, opened) = Rrd::open(&path, kind).unwrap();
             assert_eq!(opened, Opened::Created);
@@ -1686,7 +1731,10 @@ mod tests {
         assert_eq!(POWER_FIELDS.map(field_id), [18, 19]);
         assert_eq!(field_from_id(18), Some(MetricField::PowerW));
         assert_eq!(field_from_id(19), Some(MetricField::Co2Rate));
-        assert_eq!(field_from_id(20), None);
+        // 계획 94-6: GPU 칸은 20~29
+        assert_eq!(field_from_id(20), Some(MetricField::Util));
+        assert_eq!(field_from_id(29), Some(MetricField::DecUtil));
+        assert_eq!(field_from_id(30), None);
         let dir = tempfile::tempdir().unwrap();
         let path = node_power_path(dir.path());
         assert_eq!(path, dir.path().join("power").join("node.rrd"));

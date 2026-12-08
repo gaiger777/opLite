@@ -4,8 +4,9 @@
 //!
 //! 인증은 지금의 API 토큰이나 세션이고 Node와 Vm 읽기 권한이 있어야 한다(viewer 토큰이면 된다). 설정
 //! `prometheus.enabled`가 꺼져 있으면 404 `not_found`다. 답은 5초 캐시한다(긁는 쪽이 여럿이어도 Raft 목록을 한 번만
-//! 읽는다). 레이블은 `node`·`vm_id`·`pool`·`state`·`phase`뿐이고 VM 이름은 `orbivisor_vm_info`에만 붙인다(이름을
-//! 바꿔도 시리즈가 끊기지 않게). 값을 모르면 그 줄을 뺀다.
+//! 읽는다). 레이블은 `node`·`vm_id`·`pool`·`state`·`phase`(GPU는 `gpu`·`model`·`profile`·`kind`·`xid`도 — 계획 94-6)뿐이고
+//! VM 이름은 `orbivisor_vm_info`에만 붙인다(이름을 바꿔도 시리즈가 끊기지 않게). 값을 모르면 그 줄을 뺀다. GPU가 없는
+//! 노드의 답은 GPU 전과 같다.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -16,7 +17,10 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::clock::{Clock, SystemClock};
-use orbivisor_types::metrics::{MetricsQuery, MetricsScope, NodeSample, VmSample};
+use orbivisor_types::gpu::GpuPoolSpec;
+use orbivisor_types::metrics::{
+    GpuSample, MetricsQuery, MetricsScope, NodeSample, VmGpuSample, VmSample,
+};
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::vm::{VmPhase, VmSpec};
@@ -139,6 +143,14 @@ pub(crate) struct Snapshot {
     pub alerts_firing: Option<[u64; 3]>,
     /// 클러스터 지금 W(계획 93-2 — 리더만, 노드 마지막 표본 합). 모르면 None이다.
     pub cluster_power_w: Option<f64>,
+    /// 이 노드 GPU의 마지막 표본(주소 순)과 모델·풀 이름(계획 94-6 — 풀에 없으면 빈 글)
+    pub gpus: Vec<(GpuSample, String, String)>,
+    /// 이 노드 GPU에 붙은 VM: 주소, VM id
+    pub gpu_assigned: Vec<(String, Uuid)>,
+    /// 이 노드 VM의 GPU: VM id, 풀, 프로필(없으면 빈 글), 표본
+    pub vm_gpus: Vec<(Uuid, String, String, VmGpuSample)>,
+    /// GPU 풀 자리(리더만): 풀, 프로필(없으면 빈 글), 전체, 쓰임
+    pub gpu_pools: Vec<(String, String, u32, u32)>,
 }
 
 /// VM 단계(레이블 `phase`). 없는 단계도 0으로 내보내 시리즈가 사라지지 않게 한다.
@@ -233,6 +245,65 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         }
     }
     let health = state.cluster.health();
+    let is_leader = health.leader == Some(NodeId(state.node));
+    // GPU(계획 94-6): 표본의 GPU에 노드 목록의 모델과 풀 상태의 풀 이름을 붙인다.
+    let gpu_pools = state.cluster.list::<GpuPoolSpec>()?.1;
+    let me_name = me.map(|n| n.name.as_str());
+    let pool_of = |address: &str| {
+        (gpu_pools.iter())
+            .find(|p| {
+                (p.status.nodes.iter()).any(|n| {
+                    Some(n.node.as_str()) == me_name && n.devices.iter().any(|d| d == address)
+                })
+            })
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    };
+    let gpus = (sample.iter())
+        .flat_map(|s| s.gpus.iter())
+        .map(|g| {
+            let model = (me.and_then(|n| n.status.gpus.as_ref()))
+                .and_then(|list| list.devices.iter().find(|d| d.address == g.address))
+                .map(|d| d.model.clone())
+                .unwrap_or_default();
+            (g.clone(), model, pool_of(&g.address))
+        })
+        .collect();
+    let mut gpu_assigned = Vec::new();
+    let mut vm_gpus = Vec::new();
+    for vm in vms.iter().filter(|vm| vm.status.node == Some(state.node)) {
+        for a in vm.status.gpus.iter().filter(|a| a.node == state.node) {
+            gpu_assigned.push((a.address.clone(), vm.id));
+        }
+        let last = mine
+            .iter()
+            .find(|(id, _, _)| *id == vm.id)
+            .and_then(|(_, _, s)| s.as_ref());
+        for g in last.iter().flat_map(|s| s.gpus.iter()) {
+            let a = vm.status.gpus.iter().find(|a| a.address == g.address);
+            vm_gpus.push((
+                vm.id,
+                a.map(|a| a.pool.clone()).unwrap_or_default(),
+                a.and_then(|a| a.profile.clone()).unwrap_or_default(),
+                g.clone(),
+            ));
+        }
+    }
+    gpu_assigned.sort();
+    let gpu_capacity = if is_leader {
+        let mut list: Vec<_> = (gpu_pools.iter())
+            .flat_map(|p| {
+                p.status.capacity.iter().map(|c| {
+                    let profile = c.profile.clone().unwrap_or_default();
+                    (p.name.clone(), profile, c.total, c.used)
+                })
+            })
+            .collect();
+        list.sort();
+        list
+    } else {
+        Vec::new()
+    };
     Ok(Snapshot {
         node: me.map_or_else(|| state.node.to_string(), |n| n.name.clone()),
         sample,
@@ -241,9 +312,13 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         nodes: counts,
         phases,
         leader_present: health.quorum,
-        is_leader: health.leader == Some(NodeId(state.node)),
+        is_leader,
         alerts_firing: crate::alerts::firing_counts(state),
         cluster_power_w: None,
+        gpus,
+        gpu_assigned,
+        vm_gpus,
+        gpu_pools: gpu_capacity,
     })
 }
 
@@ -265,6 +340,8 @@ fn escape(value: &str) -> String {
 struct Family {
     name: &'static str,
     help: &'static str,
+    /// `gauge`, 누적 수는 `counter`(계획 94-6)
+    kind: &'static str,
     lines: Vec<(String, f64)>,
 }
 
@@ -273,7 +350,15 @@ impl Family {
         Self {
             name,
             help,
+            kind: "gauge",
             lines: Vec::new(),
+        }
+    }
+
+    fn counter(name: &'static str, help: &'static str) -> Self {
+        Self {
+            kind: "counter",
+            ..Self::new(name, help)
         }
     }
 
@@ -295,7 +380,7 @@ impl Family {
             return;
         }
         let _ = writeln!(out, "# HELP {} {}", self.name, self.help);
-        let _ = writeln!(out, "# TYPE {} gauge", self.name);
+        let _ = writeln!(out, "# TYPE {} {}", self.name, self.kind);
         for (labels, value) in &self.lines {
             if labels.is_empty() {
                 let _ = writeln!(out, "{} {value}", self.name);
@@ -412,7 +497,12 @@ pub(crate) fn render(s: &Snapshot) -> String {
                 "orbivisor_node_power_watts",
                 "Power drawn by the node in watts, by reading source (BMC, IPMI, hwmon meter, RAPL or model), last 5 s sample.",
             );
-            f.add(&[node[0], ("source", source.as_str())], n.power_w);
+            // GPU W를 더한 추정 원천(계획 94-6)은 `rapl+gpu`처럼 적는다.
+            let source = match n.power_gpu_w {
+                Some(_) => format!("{}+gpu", source.as_str()),
+                None => source.as_str().to_string(),
+            };
+            f.add(&[node[0], ("source", &source)], n.power_w);
             families.push(f);
             let mut f = Family::new(
                 "orbivisor_node_power_estimated",
@@ -425,6 +515,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
             families.push(f);
         }
     }
+    gpu_families(s, &mut families);
     let mut f = Family::new(
         "orbivisor_cluster_power_watts",
         "Power drawn by all nodes in watts (sum of their last samples); only the Raft leader exports it.",
@@ -515,11 +606,141 @@ pub(crate) fn render(s: &Snapshot) -> String {
     }
     families.push(info);
     families.extend(vm_families);
+    vm_gpu_families(s, &mut families);
     let mut out = String::new();
     for f in &families {
         f.write(&mut out);
     }
     out
+}
+
+/// 노드 GPU 지표(계획 94-6, 설계 §10.3 — DCGM의 `DCGM_FI_DEV_GPU_UTIL`·`FB_USED`·`GPU_TEMP`·`POWER_USAGE`·`ECC_*_TOTAL`·
+/// `XID_ERRORS`와 같은 뜻). GPU가 없으면 아무 줄도 없다.
+fn gpu_families(s: &Snapshot, families: &mut Vec<Family>) {
+    type GpuValue = fn(&GpuSample) -> Option<f64>;
+    let rows: [(&'static str, &'static str, GpuValue); 5] = [
+        (
+            "orbivisor_gpu_utilization_ratio",
+            "GPU utilization (0-1), last 5 s sample (DCGM_FI_DEV_GPU_UTIL).",
+            |g| ratio(g.util),
+        ),
+        (
+            "orbivisor_gpu_memory_used_bytes",
+            "GPU framebuffer memory used (DCGM_FI_DEV_FB_USED).",
+            |g| mib(g.fb_used_mib),
+        ),
+        (
+            "orbivisor_gpu_memory_total_bytes",
+            "GPU framebuffer memory size.",
+            |g| mib(g.fb_total_mib),
+        ),
+        (
+            "orbivisor_gpu_temperature_celsius",
+            "GPU temperature in Celsius (DCGM_FI_DEV_GPU_TEMP).",
+            |g| g.temp_c,
+        ),
+        (
+            "orbivisor_gpu_power_watts",
+            "GPU power draw in watts (DCGM_FI_DEV_POWER_USAGE).",
+            |g| g.power_w,
+        ),
+    ];
+    let mut list: Vec<Family> = (rows.iter())
+        .map(|(name, help, _)| Family::new(name, help))
+        .collect();
+    let mut ecc = Family::counter(
+        "orbivisor_gpu_ecc_errors_total",
+        "GPU ECC errors since the driver loaded, by kind (DCGM_FI_DEV_ECC_SBE_VOL_TOTAL / DBE).",
+    );
+    let mut xid = Family::counter(
+        "orbivisor_gpu_xid_errors_total",
+        "GPU Xid errors seen since this node started, by Xid (DCGM_FI_DEV_XID_ERRORS).",
+    );
+    for (g, model, pool) in &s.gpus {
+        let labels = [
+            ("node", s.node.as_str()),
+            ("gpu", g.address.as_str()),
+            ("model", model.as_str()),
+            ("pool", pool.as_str()),
+        ];
+        for ((_, _, value), f) in rows.iter().zip(&mut list) {
+            f.add(&labels, value(g));
+        }
+        let with = |k: &'static str, v: &str| {
+            let mut l: Vec<(&str, String)> =
+                labels.iter().map(|(a, b)| (*a, b.to_string())).collect();
+            l.push((k, v.to_string()));
+            l
+        };
+        for (kind, n) in [
+            ("corrected", g.ecc_corrected),
+            ("uncorrected", g.ecc_uncorrected),
+        ] {
+            let l = with("kind", kind);
+            let l: Vec<(&str, &str)> = l.iter().map(|(a, b)| (*a, b.as_str())).collect();
+            ecc.add(&l, n.map(|n| n as f64));
+        }
+        for x in &g.xids {
+            let l = with("xid", &x.xid.to_string());
+            let l: Vec<(&str, &str)> = l.iter().map(|(a, b)| (*a, b.as_str())).collect();
+            xid.add(&l, Some(x.count as f64));
+        }
+    }
+    let mut assigned = Family::new(
+        "orbivisor_gpu_assigned",
+        "GPUs on this node given to a VM (1), by VM id.",
+    );
+    for (address, vm) in &s.gpu_assigned {
+        let vm = vm.to_string();
+        assigned.add(
+            &[("node", &s.node), ("gpu", address), ("vm_id", &vm)],
+            Some(1.0),
+        );
+    }
+    families.extend(list);
+    families.push(ecc);
+    families.push(xid);
+    families.push(assigned);
+    let mut capacity = Family::new(
+        "orbivisor_gpu_pool_capacity",
+        "GPU units of a pool profile (whole GPUs, vGPU or MIG instances); only the Raft leader exports it.",
+    );
+    let mut used = Family::new(
+        "orbivisor_gpu_pool_used",
+        "GPU units of a pool profile given to VMs; only the Raft leader exports it.",
+    );
+    for (pool, profile, total, u) in &s.gpu_pools {
+        let labels = [("pool", pool.as_str()), ("profile", profile.as_str())];
+        capacity.add(&labels, Some(f64::from(*total)));
+        used.add(&labels, Some(f64::from(*u)));
+    }
+    families.push(capacity);
+    families.push(used);
+}
+
+/// VM GPU 지표(계획 94-6): vGPU·MIG는 호스트 NVML, 통째 넘긴 GPU는 게스트 에이전트의 값
+fn vm_gpu_families(s: &Snapshot, families: &mut Vec<Family>) {
+    let mut util = Family::new(
+        "orbivisor_vm_gpu_utilization_ratio",
+        "GPU utilization of a VM's GPU (0-1), from host NVML (vGPU/MIG) or the guest agent (passthrough).",
+    );
+    let mut mem = Family::new(
+        "orbivisor_vm_gpu_memory_used_bytes",
+        "GPU framebuffer memory used by a VM's GPU.",
+    );
+    for (vm, pool, profile, g) in &s.vm_gpus {
+        let vm = vm.to_string();
+        let labels = [
+            ("vm_id", vm.as_str()),
+            ("gpu", g.address.as_str()),
+            ("pool", pool.as_str()),
+            ("profile", profile.as_str()),
+        ];
+        util.add(&labels, ratio(g.util));
+        mem.add(&labels, mib(g.fb_used_mib));
+    }
+    families.push(util);
+    families.push(mem);
 }
 
 #[cfg(test)]
@@ -546,6 +767,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         }
     }
 
@@ -561,6 +784,7 @@ mod tests {
             net_rx_bps: None,
             net_tx_bps: Some(3.0),
             power_w: None,
+            gpus: Vec::new(),
         }
     }
 
@@ -580,6 +804,7 @@ mod tests {
             is_leader: false,
             alerts_firing: Some([0, 2, 1]),
             cluster_power_w: None,
+            ..Default::default()
         };
         let expected = r#"# HELP orbivisor_cluster_leader_present Whether this node knows a cluster leader that has a quorum (1) or not (0).
 # TYPE orbivisor_cluster_leader_present gauge
@@ -704,6 +929,87 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
             "orbivisor_node_power_estimated{node=\"node1\"} 1",
             "orbivisor_cluster_power_watts 900",
             "orbivisor_vm_power_watts{vm_id=\"00000000-0000-0000-0000-000000000001\"} 41.25",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
+    }
+
+    /// 계획 94-6: GPU 줄(노드 GPU·Xid·ECC 누적·붙은 VM·VM GPU·풀 자리)과 GPU W를 더한 노드 전력 원천(`rapl+gpu`). GPU가 없으면
+    /// `gpu`가 든 줄이 없다(위 고정물이 그대로다).
+    #[test]
+    fn renders_gpu_lines() {
+        use orbivisor_types::metrics::{GpuMetricSource, XidCount};
+        let plain = render(&Snapshot {
+            node: "node1".into(),
+            sample: Some(node_sample()),
+            vms: vec![(Uuid::from_u128(1), "web".into(), Some(vm_sample()))],
+            ..Snapshot::default()
+        });
+        assert!(!plain.contains("gpu"), "{plain}");
+        let vm = Uuid::from_u128(1);
+        let mut sample = node_sample();
+        sample.power_w = Some(562.5);
+        sample.power_gpu_w = Some(250.0);
+        sample.power_source = Some(orbivisor_types::power::PowerSource::Rapl);
+        let gpu = GpuSample {
+            address: "0000:41:00.0".into(),
+            util: Some(80.0),
+            fb_used_mib: Some(1),
+            fb_total_mib: Some(2),
+            temp_c: Some(70.0),
+            power_w: Some(250.0),
+            ecc_corrected: Some(3),
+            ecc_uncorrected: Some(0),
+            xids: vec![XidCount {
+                xid: 79,
+                count: 2,
+                last_t: 1,
+            }],
+            ..Default::default()
+        };
+        let vm_gpu = VmGpuSample {
+            address: "0000:41:00.0".into(),
+            source: GpuMetricSource::Guest,
+            util: Some(50.0),
+            fb_used_mib: Some(1),
+            ..Default::default()
+        };
+        let text = render(&Snapshot {
+            node: "node1".into(),
+            sample: Some(sample),
+            vms: vec![(vm, "web".into(), Some(vm_sample()))],
+            gpus: vec![(gpu, "NVIDIA L40S".into(), "pt".into())],
+            gpu_assigned: vec![("0000:41:00.0".into(), vm)],
+            vm_gpus: vec![(vm, "pt".into(), String::new(), vm_gpu)],
+            gpu_pools: vec![("pt".into(), String::new(), 4, 1)],
+            ..Snapshot::default()
+        });
+        let id = "00000000-0000-0000-0000-000000000001";
+        let gpu = r#"node="node1",gpu="0000:41:00.0",model="NVIDIA L40S",pool="pt""#;
+        for line in [
+            "orbivisor_node_power_watts{node=\"node1\",source=\"rapl+gpu\"} 562.5".to_string(),
+            "# TYPE orbivisor_gpu_utilization_ratio gauge".into(),
+            format!("orbivisor_gpu_utilization_ratio{{{gpu}}} 0.8"),
+            format!("orbivisor_gpu_memory_used_bytes{{{gpu}}} 1048576"),
+            format!("orbivisor_gpu_memory_total_bytes{{{gpu}}} 2097152"),
+            format!("orbivisor_gpu_temperature_celsius{{{gpu}}} 70"),
+            format!("orbivisor_gpu_power_watts{{{gpu}}} 250"),
+            "# TYPE orbivisor_gpu_ecc_errors_total counter".into(),
+            format!("orbivisor_gpu_ecc_errors_total{{{gpu},kind=\"corrected\"}} 3"),
+            format!("orbivisor_gpu_ecc_errors_total{{{gpu},kind=\"uncorrected\"}} 0"),
+            "# TYPE orbivisor_gpu_xid_errors_total counter".into(),
+            format!("orbivisor_gpu_xid_errors_total{{{gpu},xid=\"79\"}} 2"),
+            format!(
+                "orbivisor_gpu_assigned{{node=\"node1\",gpu=\"0000:41:00.0\",vm_id=\"{id}\"}} 1"
+            ),
+            format!(
+                "orbivisor_vm_gpu_utilization_ratio{{vm_id=\"{id}\",gpu=\"0000:41:00.0\",pool=\"pt\",profile=\"\"}} 0.5"
+            ),
+            format!(
+                "orbivisor_vm_gpu_memory_used_bytes{{vm_id=\"{id}\",gpu=\"0000:41:00.0\",pool=\"pt\",profile=\"\"}} 1048576"
+            ),
+            "orbivisor_gpu_pool_capacity{pool=\"pt\",profile=\"\"} 4".into(),
+            "orbivisor_gpu_pool_used{pool=\"pt\",profile=\"\"} 1".into(),
         ] {
             assert!(text.lines().any(|l| l == line), "{line}\n{text}");
         }

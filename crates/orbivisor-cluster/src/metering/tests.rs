@@ -830,6 +830,46 @@ fn energy_rows_use_version_two_only_when_present() {
     assert_eq!(decode_totals(&encode_totals(&t)).unwrap(), t);
 }
 
+/// 계획 94-7: GPU 줄이 하나라도 있으면 판 3(전력 칸 뒤에 GPU 줄 — 프로필 없음·있음)으로 왕복하고, 날 합도 GPU 초를 더해 판 3이다.
+/// 없으면 판 1·2 그대로.
+#[test]
+fn gpu_rows_use_version_three_only_when_present() {
+    let mut rows: Vec<StoredSlot> = (0..3)
+        .map(|h| StoredSlot {
+            slot: slot(9, 1000 + h, 3, 0, 5),
+            raft_index: h,
+        })
+        .collect();
+    rows[0].slot.gpu = vec![
+        GpuUsage {
+            pool: "a100".into(),
+            profile: None,
+            seconds: 3600,
+        },
+        GpuUsage {
+            pool: "mig".into(),
+            profile: Some("1g.10gb".into()),
+            seconds: 7,
+        },
+    ];
+    rows[2].slot.gpu = vec![GpuUsage {
+        pool: "a100".into(),
+        profile: None,
+        seconds: 5,
+    }];
+    let v3 = encode_slots(&rows);
+    assert_eq!(lz4_flex::decompress_size_prepended(&v3).unwrap()[0], 3);
+    assert_eq!(decode_slots(&v3).unwrap(), rows);
+
+    let t = fold_day(rows.iter().map(|s| &s.slot));
+    assert_eq!(
+        t.gpu.iter().map(|g| g.seconds).collect::<Vec<_>>(),
+        [3605, 7]
+    );
+    assert_eq!(encode_totals(&t)[0], 3);
+    assert_eq!(decode_totals(&encode_totals(&t)).unwrap(), t);
+}
+
 /// 질의 읽기(계획 87-4): 날 범위·VM 거르기, 예산으로 끊은 쪽을 이어 읽으면 한 번에 읽은 것과 같고, 사건은 주체마다.
 #[test]
 fn query_reads_page_by_budget_and_filter_by_vm() {

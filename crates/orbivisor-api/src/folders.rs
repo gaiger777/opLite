@@ -193,6 +193,20 @@ fn require_quota_feature(state: &AppState, quota: Option<&FolderQuota>) -> Resul
     if quota.is_some_and(|q| q.backup_bytes.is_some()) {
         require_feature(&state.cluster, orbivisor_types::node::BACKUP_STORE)?;
     }
+    // GPU 풀마다 GPU 단위(계획 94 §11)도 옛 노드가 풀지 못한다. 풀 이름 꼴만 보고(없는 풀도 미리 적을 수 있다) 0은 그 풀을
+    // 막는다.
+    if let Some(q) = quota.filter(|q| !q.gpus.is_empty()) {
+        if let Some(bad) = q
+            .gpus
+            .keys()
+            .find(|p| orbivisor_types::resource::validate_name(p).is_err())
+        {
+            return Err(ApiError::bad_request(format!(
+                "quota gpus: {bad:?} is not a gpu pool name"
+            )));
+        }
+        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    }
     Ok(())
 }
 

@@ -13,6 +13,7 @@ import { DetailTabsList } from "@/components/DetailTabsList";
 import { ListPending } from "@/components/ListPending";
 import { Pager, usePage } from "@/components/Pager";
 import { NodeCpuSection } from "@/cpu/NodeCpuSection";
+import { NodeGpuTab } from "@/gpu/tabs";
 import { useConfigMenu } from "@/declarative/ConfigMenu";
 import { NodeTopologySection } from "@/numa/NodeTopologySection";
 import { TableMessage } from "@/components/TableMessage";
@@ -124,8 +125,13 @@ function NodeTabs({ node }: { node: Node }) {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   // 원격 들어가기(계획 90-4)에서는 중계 허용 목록 밖을 읽는 탭(CPU·NUMA·네트워크)이 없다
-  const tabs =
-    useApiScope() === null ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id));
+  const local = useApiScope() === null;
+  const base = local ? NODE_TABS : NODE_TABS.filter((id) => REMOTE_NODE_TABS.includes(id));
+  // GPU 탭(계획 94-8a)은 노드가 GPU를 알릴 때만 하드웨어 뒤에 있다(원격 들어가기는 중계 허용 목록 밖이라 없다)
+  const tabs: readonly string[] =
+    local && node.status.gpus
+      ? base.flatMap((id) => (id === "hardware" ? [id, "gpu"] : [id]))
+      : base;
   const tab = tabs.find((id) => id === params.get("tab")) ?? "overview";
   const select = (value: string) =>
     setParams(
@@ -155,6 +161,13 @@ function NodeTabs({ node }: { node: Node }) {
           <HardwareTab node={node} />
         </Suspense>
       </TabsContent>
+      {tabs.includes("gpu") && (
+        <TabsContent value="gpu">
+          <Suspense fallback={<ListPending error={null} />}>
+            <NodeGpuTab node={node} />
+          </Suspense>
+        </TabsContent>
+      )}
       <TabsContent value="cpu">
         <NodeCpuSection node={node} />
       </TabsContent>

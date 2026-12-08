@@ -36,7 +36,7 @@ use orbivisor_peer::{
     GrpcNetwork, NodeMonitor, NodeMonitorConfig, PeerService, Peers, VarsTemplates, renew_liveness,
 };
 use orbivisor_reconciler::{
-    FirewallGate, FirmwareFetcher, GuestInfoSink, HaGuard, HostAllocator, Reconciler,
+    FirewallGate, FirmwareFetcher, GpuAllocator, GuestInfoSink, HaGuard, HostAllocator, Reconciler,
     ReconcilerConfig,
 };
 use orbivisor_types::clock::SystemClock;
@@ -229,6 +229,8 @@ struct Services {
     drift: orbivisor_api::DriftChecker,
     /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
     sdn_auto: orbivisor_api::SdnAutoKeeper,
+    /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
+    gpu_status: orbivisor_api::GpuStatusKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
@@ -256,6 +258,8 @@ struct Services {
     metering: crate::metering::MeteringLoop,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
     hardware: Option<crate::hardware::HardwareWatch>,
+    /// 노드 GPU 루프(계획 94-2, Linux만)
+    gpu: Option<crate::gpu::GpuKeeper>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
@@ -322,6 +326,7 @@ impl Services {
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
+        self.gpu_status.shutdown().await;
         self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
@@ -339,6 +344,9 @@ impl Services {
         self.metrics.shutdown().await;
         if let Some(hardware) = self.hardware {
             hardware.shutdown().await;
+        }
+        if let Some(gpu) = self.gpu {
+            gpu.shutdown().await;
         }
         // 측정기가 멈춘 뒤 마지막 점까지 쓴다.
         if let Some(history) = self.history {
@@ -624,6 +632,9 @@ impl Member {
             cfg!(target_os = "linux").then(|| PathBuf::from("/sys")),
         ));
         host_alloc.hold_saved(&*hv).await;
+        // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
+        let gpu_alloc = Arc::new(GpuAllocator::new(node, "/"));
+        gpu_alloc.hold_saved(&*hv).await;
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
             cluster.clone(),
@@ -1050,6 +1061,7 @@ impl Member {
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
         reconciler_config.host_alloc = host_alloc.clone();
+        reconciler_config.gpu_alloc = gpu_alloc.clone();
         let reconciler = on(&rt.work, || {
             Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config)
         });
@@ -1075,6 +1087,16 @@ impl Member {
         let volume_usage = on(&rt.work, || {
             VolumeUsage::spawn(cluster.clone(), storage.clone(), node)
         });
+        // 노드 GPU 루프와 GPU 지표가 같은 NVML(2초 제한 스레드 하나)을 쓴다(계획 94-6).
+        let gpu_config = config.gpu_config();
+        let gpu_reader = gpu_config.as_ref().map(|c| {
+            Arc::new(crate::metrics::gpu::GpuReader::new(
+                c.nvml.clone(),
+                c.root.clone(),
+                cluster.clone(),
+                Some(guest.clone()),
+            ))
+        });
         // 지표는 메모리 1시간과 노드 로컬 기록 파일에 둔다(Raft에 쓰지 않는다).
         let metrics = on(&rt.work, || {
             MetricsSampler::spawn(
@@ -1085,6 +1107,7 @@ impl Member {
                 metrics_store,
                 hardware_shared.clone(),
                 Some(meter_collector.clone()),
+                gpu_reader,
             )
         });
         let metering = on(&rt.work, || {
@@ -1104,6 +1127,14 @@ impl Member {
         let hardware = hardware_config.zip(hardware_shared).map(|(c, shared)| {
             on(&rt.work, || {
                 crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared, lease_stale)
+            })
+        });
+        // 노드 GPU 찾기·묶기·MIG(계획 94-2, Linux만 — GPU가 없으면 노드 상태에 쓰지 않는다)
+        let gpu = gpu_config.map(|mut c| {
+            c.alloc = Some(gpu_alloc.clone());
+            c.audit = Some(state.audit.clone());
+            on(&rt.work, || {
+                crate::gpu::GpuKeeper::spawn(cluster.clone(), c)
             })
         });
         let history = history.enabled().then(|| {
@@ -1280,6 +1311,10 @@ impl Member {
         let sdn_auto = on(&rt.work, || {
             orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
         });
+        // GPU 상태: 리더가 노드 그룹 멤버·GPU 풀 상태를 바뀔 때만 쓴다(계획 94-3).
+        let gpu_status = on(&rt.work, || {
+            orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1401,6 +1436,7 @@ impl Member {
                 acme,
                 drift,
                 sdn_auto,
+                gpu_status,
                 power,
                 http01,
                 ovn_sync,
@@ -1419,6 +1455,7 @@ impl Member {
                 metrics,
                 metering,
                 hardware,
+                gpu,
                 history,
                 overlay,
                 firewall,
@@ -2364,6 +2401,7 @@ mod tests {
                     maintenance: false,
                     witness: false,
                     roles: None,
+                    gpu: None,
                 },
             );
             node.id = id(n).0;
@@ -2415,6 +2453,7 @@ mod tests {
                     maintenance: false,
                     witness,
                     roles: None,
+                    gpu: None,
                 },
             );
             node.id = Uuid::now_v7();
@@ -2456,6 +2495,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         let me = NodeId(node.id);

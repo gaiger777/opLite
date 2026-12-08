@@ -360,6 +360,10 @@ pub fn movable(
     if vm.spec.pinned() {
         return Err("pinned");
     }
+    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다.
+    if crate::scheduler::gpu_vm(vm) {
+        return Err("has GPUs");
+    }
     // 계획 64 §11: 전용 VM은 자기 pCPU에서 돌아 다른 VM과 다투지 않는다 — 옮겨도 얻는 것 없이 다시 고정하는 비용만 든다.
     if dedicated(vm) {
         return Err("dedicated CPUs");
@@ -658,7 +662,8 @@ fn hot_slot(work: &Work, threshold: f64) -> Option<usize> {
 }
 
 /// 규칙 바로잡기: 옮길 수 있는 VM 가운데 살아 있는 노드에서 hard 규칙을 어기는 것을 이름 순으로 가장 나은 후보 노드(HVF
-/// 아님·살아 있음·미할당 메모리 넉넉·HA 검사가 막지 않음)로 옮긴다. soft 위반은 바로잡지 않는다.
+/// 아님·살아 있음·미할당 메모리 넉넉·HA 검사가 막지 않음)로 옮긴다. soft 위반은 바로잡지 않되, 노드 그룹의 soft 아끼기
+/// (`reserve:<그룹>` — GPU 노드를 GPU VM에 남김, 계획 94-5)에 놓인 VM은 아끼기에 들지 않는 노드로 내보낸다.
 fn fix_rules(
     model: &Model,
     settings: &PlacementSettings,
@@ -683,7 +688,12 @@ fn fix_rules(
         if !model.live.contains_key(&from.id) {
             continue;
         }
-        let rules = placement::hard_violations(vm, from, inv, &work.assign);
+        let mut rules = placement::hard_violations(vm, from, inv, &work.assign);
+        // 계획 94-5: hard 위반이 없으면 soft 아끼기 벌점(`reserve:<그룹>`)을 본다.
+        let reserved = rules.is_empty();
+        if reserved {
+            rules = placement::reserve_penalties(vm, from, inv, &work.assign);
+        }
         if rules.is_empty() || from.status.hypervisor == HVF {
             continue;
         }
@@ -708,6 +718,8 @@ fn fix_rules(
                     && model.live.contains_key(&to.id)
                     && free >= i64::from(need)
                     && !model.health.blocks(vm, to, inv)
+                    && (!reserved
+                        || placement::reserve_penalties(vm, to, inv, &work.assign).is_empty())
             });
         let Some(to) = to else {
             continue;
@@ -983,11 +995,11 @@ fn awaits_failback(
     if relocated || group.spec.nofailback || partnered(vm, inv) {
         return false;
     }
-    let here = group.spec.priority(&current.name);
+    let here = group.spec.priority(&current.name, &inv.node_groups);
     let none = Assign::default();
     inv.nodes.iter().any(|n| {
         n.id != current.id
-            && group.spec.priority(&n.name) > here
+            && group.spec.priority(&n.name, &inv.node_groups) > here
             && ready(now, b, leases, n)
             && alive_since
                 .get(&n.id)
@@ -1034,6 +1046,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status = NodeStatus {
@@ -1090,6 +1103,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         );
         v.status.phase = VmPhase::Running;
@@ -1150,6 +1166,7 @@ mod tests {
                 weight: None,
                 enabled: true,
                 ha_may_violate: false,
+                node_group: None,
             },
         )
     }
@@ -1473,7 +1490,10 @@ mod tests {
         assert_eq!(check(&inv, &starting, &[], &none), Err("not running"));
 
         let mut pinned = ok.clone();
-        pinned.spec.placement = Some(VmPlacement { pinned: true });
+        pinned.spec.placement = Some(VmPlacement {
+            pinned: true,
+            ..Default::default()
+        });
         assert_eq!(check(&inv, &pinned, &[], &none), Err("pinned"));
         let mut template = ok.clone();
         template.spec.template = true;
@@ -1755,7 +1775,10 @@ mod tests {
     fn a_pinned_vm_on_the_busy_node_stays() {
         let (mut inv, loads) = crowded();
         for v in &mut inv.vms {
-            v.spec.placement = Some(VmPlacement { pinned: true });
+            v.spec.placement = Some(VmPlacement {
+                pinned: true,
+                ..Default::default()
+            });
         }
         assert!(plan_of(&inv, &loads, &settings(1), 5).moves.is_empty());
     }
@@ -1844,6 +1867,7 @@ mod tests {
                 ],
                 restricted: false,
                 nofailback: false,
+                node_group: None,
             },
         )];
         inv.vms[0].spec.ha = Some(VmHa {
@@ -1925,6 +1949,58 @@ mod tests {
         };
         let p = plan_of(&inv, &loads, &pack, 5);
         assert_eq!(p.moves.iter().map(same).collect::<Vec<_>>(), [fix]);
+    }
+
+    /// 계획 94-5: GPU VM은 옮기지 않는다(라이브 불가). GPU를 아끼는 노드 그룹(soft)의 노드에 놓인 GPU 없는 VM은 문턱과
+    /// 상관없이 규칙 바로잡기가 아끼기 밖 노드로 옮기고 `rules`에 `reserve:<그룹>`이 보인다.
+    #[test]
+    fn gpu_vms_stay_and_soft_gpu_reserves_are_fixed() {
+        use orbivisor_types::gpu::{
+            GpuRequest, NodeGroup, NodeGroupSpec, NodeGroupStatus, Reserve, ReserveFor, Strictness,
+        };
+        let (mut inv, loads) = crowded();
+        let (a, c) = (inv.nodes[0].clone(), inv.nodes[2].clone());
+        let mut group: NodeGroup = Resource::new(
+            "gpus",
+            NodeGroupSpec {
+                nodes: vec!["a".into(), "b".into()],
+                reserve: Some(Reserve {
+                    for_: ReserveFor::Gpu,
+                    mode: Strictness::Soft,
+                    weight: 80,
+                }),
+                ..Default::default()
+            },
+        );
+        group.status = NodeGroupStatus {
+            members: vec!["a".into(), "b".into()],
+        };
+        inv.node_groups = vec![group];
+        let mut gpu = inv.vms[0].clone();
+        gpu.spec.gpus = vec![GpuRequest::new("a100")];
+        assert_eq!(
+            movable(&gpu, &inv, &[], &BTreeMap::new(), unix_now()),
+            Err("has GPUs")
+        );
+        // 문턱이 높아 균형 옮기기는 없고 아끼기 바로잡기만 있다(모두 그룹 밖 c로).
+        let p = plan_of(&inv, &loads, &settings(50), 3);
+        assert_eq!(p.moves.len(), 3, "{p:?}");
+        for m in &p.moves {
+            assert_eq!(
+                (m.from, m.to, m.reason, m.rules.clone()),
+                (
+                    a.id,
+                    c.id,
+                    MoveReason::Rule,
+                    vec!["reserve:gpus".to_string()]
+                )
+            );
+        }
+        // GPU VM이면 아무것도 옮기지 않는다.
+        for v in &mut inv.vms {
+            v.spec.gpus = vec![GpuRequest::new("a100")];
+        }
+        assert!(plan_of(&inv, &loads, &settings(50), 3).moves.is_empty());
     }
 
     #[test]
@@ -2074,6 +2150,7 @@ mod tests {
                 ],
                 restricted: false,
                 nofailback: false,
+                node_group: None,
             },
         )];
         grouped.vms[0].spec.ha = Some(VmHa {

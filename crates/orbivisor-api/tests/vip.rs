@@ -358,6 +358,7 @@ async fn vips_wait_until_every_node_knows_them() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     old.status = NodeStatus {

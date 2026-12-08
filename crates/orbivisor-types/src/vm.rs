@@ -128,6 +128,19 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub guest_os: Option<VmGuestOs>,
+    /// GPU 청구(계획 94 §6.1 — 풀·프로필·개수·수동 장치). 비면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `gpu` 뒤).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<crate::gpu::GpuRequest>,
+    /// GPU VM을 라이브로 옮길 수 없을 때의 정책(계획 94 §9 — `block`·`restart`·`stop`). 없으면 클러스터 설정, 그것도 없으면
+    /// `block`이고 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpu_policy: Option<crate::gpu::GpuMovePolicy>,
+    /// passthrough GPU 지표를 게스트 에이전트(`nvidia-smi`)로 읽기(계획 94 §10.1). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu_guest_metrics: bool,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
@@ -189,7 +202,7 @@ fn yes() -> bool {
 }
 
 /// VM의 최적 배치 옵션
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VmPlacement {
@@ -197,6 +210,14 @@ pub struct VmPlacement {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub pinned: bool,
+    /// 이 노드 그룹의 노드에 놓는다(계획 94 §8.3 — 규칙을 따로 만들지 않는 VM 하나의 지름길). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node_group: Option<String>,
+    /// `node_group`의 세기: hard(기본 — 쓰지 않음)는 그룹 밖 노드에 놓지 않고, soft는 벌점이다.
+    #[serde(default, skip_serializing_if = "crate::gpu::Strictness::is_hard")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub mode: crate::gpu::Strictness,
 }
 
 /// 재시작·옮기기 횟수의 최댓값.
@@ -579,7 +600,7 @@ impl VmSpec {
 
     /// 균형 조정기가 옮기지 않는 VM인지
     pub fn pinned(&self) -> bool {
-        self.placement.is_some_and(|p| p.pinned)
+        self.placement.as_ref().is_some_and(|p| p.pinned)
     }
 
     /// 보안 그룹을 건 **단순 네트워크** NIC가 있는지(`networks`는 클러스터의 네트워크). 이런 VM은 노드의 방화벽
@@ -1176,6 +1197,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub fleet_move: Option<crate::fleet_move::FleetMove>,
+    /// 켠 노드가 준 GPU(계획 94 §6.2). `running`과 함께 쓰고 QEMU가 없어지면 지운다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<crate::gpu::GpuAssignment>,
 }
 
 impl VmStatus {
@@ -1257,6 +1282,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub host_placement: Option<HostPlacement>,
+    /// 켤 때 붙인 GPU(계획 94-4 — 켠 노드의 노드 할당기가 고른 장치, mdev UUID·VF). 비면 쓰지 않아 GPU 없는 VM의 기록이
+    /// 그대로다. 작업자가 `VmStatus.gpus`로 옮기고, opld가 다시 떴을 때 실행 디렉터리의 기록에서 되살린다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<crate::gpu::GpuAssignment>,
 }
 
 /// 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나
@@ -1264,7 +1294,7 @@ pub struct RunningHardware {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PendingChange {
     /// `vcpus`, `cpu`, `cpu.max_vcpus`, `memory_mib`, `max_memory_mib`, `firmware`, `machine`, `tpm`,
-    /// `secure_boot`, `guest_agent`, `numa`
+    /// `secure_boot`, `guest_agent`, `numa`, `gpus`
     pub field: String,
     /// 도는 값
     pub running: String,
@@ -1312,6 +1342,11 @@ pub struct VmHaStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
+    /// HA가 이 VM을 놓지 못해 기다리는 까닭 코드(계획 94-5 — `insufficient_gpu`: 살아 있는 노드에 GPU 자리가 없음). 놓으면
+    /// 지운다. 옛 노드는 이 칸을 무시한다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub waiting: Option<String>,
     /// HA 검사(`restart_elsewhere`)가 실패해 리더가 노드 `from`에 이 VM을 끄라고 한 요청. 그 노드가 QEMU를 강제로
     /// 끈 뒤 지우고 `relocate_from`을 쓴다. 옛 노드는 이 필드를 무시한다.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1983,7 +2018,13 @@ mod tests {
 
         json["placement"] = serde_json::json!({});
         let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(spec.placement, Some(VmPlacement { pinned: false }));
+        assert_eq!(
+            spec.placement,
+            Some(VmPlacement {
+                pinned: false,
+                ..Default::default()
+            })
+        );
         assert!(!spec.pinned());
         json["placement"] = serde_json::json!({ "pinned": true, "weight": 1 });
         assert!(serde_json::from_value::<VmSpec>(json).is_err());
@@ -2481,6 +2522,7 @@ mod tests {
                 relocations: vec![100, 200],
                 relocated_from: Some(node),
                 error: Some("gave up after 1 relocations".into()),
+                waiting: None,
                 evict: None,
             }),
             ..Default::default()

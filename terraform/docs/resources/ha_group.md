@@ -21,11 +21,12 @@ Manifest kind `HaGroup`: the attributes are the manifest spec's fields in the se
 ### Required
 
 - `name` (String) Name (unique per kind; DNS label). Changing it replaces the object.
-- `nodes` (Dynamic) Nodes: list of `{ node = "name", priority = 1 }`.
+- `nodes` (Dynamic) Nodes: list of `{ node = "name", priority = 1 }`; `[]` with `node_group`.
 
 ### Optional
 
 - `labels` (Map of String) Labels. Terraform owns the object's labels: labels set elsewhere are removed on the next apply (server labels `orbivisor.io/…` stay).
+- `node_group` (String) The members of this node group instead of `nodes` (all priority 0).
 - `nofailback` (Boolean)
 - `restricted` (Boolean)
 

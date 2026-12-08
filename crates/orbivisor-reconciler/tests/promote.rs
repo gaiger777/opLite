@@ -237,6 +237,7 @@ async fn setup(promote: bool) -> Setup {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = env.node;

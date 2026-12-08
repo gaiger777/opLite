@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::gpu::{NodeGroup, is_member};
 use crate::resource::{Kind, Resource, ResourceSpec, validate_name};
 use crate::settings::PlacementSettings;
 
@@ -23,8 +24,15 @@ pub const DEFAULT_WEIGHT: u8 = 50;
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct HaGroupSpec {
-    /// 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다.
+    /// 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다.
+    // API 문서는 계획 94 전처럼 필수 칸이다(응답에는 늘 있고, 빠진 요청은 빈 목록으로 받는다 — 94-7).
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(required = true))]
     pub nodes: Vec<HaGroupNode>,
+    /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node_group: Option<String>,
     /// 켜면 그룹 밖 노드에는 놓지 않는다(놓을 곳이 없으면 켜지 않는다).
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -61,6 +69,12 @@ pub struct HaGroupStatus {}
 impl HaGroupSpec {
     /// 노드가 있는지는 저장소를 보는 API가 확인한다.
     pub fn validate(&self) -> Result<(), PlacementError> {
+        if let Some(group) = &self.node_group {
+            if !self.nodes.is_empty() {
+                return Err(PlacementError::NodesAndNodeGroup);
+            }
+            return validate_name(group).map_err(|_| PlacementError::NodeGroupName(group.clone()));
+        }
         if self.nodes.is_empty() {
             return Err(PlacementError::NoGroupNodes);
         }
@@ -79,8 +93,12 @@ impl HaGroupSpec {
         Ok(())
     }
 
-    /// 이 노드의 그룹 우선순위. 그룹 밖이면 None이다.
-    pub fn priority(&self, node: &str) -> Option<u32> {
+    /// 이 노드의 그룹 우선순위. 그룹 밖이면 None이다. `node_group`을 쓰는 그룹은 그 노드 그룹의 상태 멤버(`groups` — 리더가
+    /// 계산)에 모두 0을 준다(계획 94 §8.3).
+    pub fn priority(&self, node: &str, groups: &[NodeGroup]) -> Option<u32> {
+        if let Some(group) = &self.node_group {
+            return is_member(groups, group, node).then_some(0);
+        }
         self.nodes
             .iter()
             .find(|n| n.node == node)
@@ -117,6 +135,10 @@ pub struct PlacementRuleSpec {
         schema(nullable = false, default, example = "zone=rack-a")
     )]
     pub node_tag: Option<String>,
+    /// 이 노드 그룹의 멤버(계획 94 §8.3). VM과 노드 규칙에서 `nodes`·`node_tag`와 셋 중 하나만. 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub node_group: Option<String>,
     /// soft 규칙의 벌점 1~100. 없으면 50.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -229,6 +251,14 @@ impl PlacementRuleSpec {
             if !self.nodes.is_empty() || self.node_tag.is_some() {
                 return Err(PlacementError::NodesOnVmRule(kind));
             }
+            if self.node_group.is_some() {
+                return Err(PlacementError::NodeGroupOnVmRule(kind));
+            }
+        } else if let Some(group) = &self.node_group {
+            if !self.nodes.is_empty() || self.node_tag.is_some() {
+                return Err(PlacementError::NodeGroupSelector(kind));
+            }
+            validate_name(group).map_err(|_| PlacementError::NodeGroupName(group.clone()))?;
         } else {
             match (&self.node_tag, self.nodes.is_empty()) {
                 (Some(_), false) | (None, true) => return Err(PlacementError::NodeSelector(kind)),
@@ -266,8 +296,17 @@ impl PlacementRuleSpec {
         }
     }
 
-    /// 이 이름·레이블의 노드가 규칙의 노드 집합에 드는지(VM과 노드 규칙)
-    pub fn has_node(&self, name: &str, labels: &BTreeMap<String, String>) -> bool {
+    /// 이 이름·레이블의 노드가 규칙의 노드 집합에 드는지(VM과 노드 규칙). `node_group` 규칙은 그 노드 그룹의 상태
+    /// 멤버(`groups` — 리더가 계산, 계획 94-3)를 본다.
+    pub fn has_node(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        groups: &[NodeGroup],
+    ) -> bool {
+        if let Some(group) = &self.node_group {
+            return is_member(groups, group, name);
+        }
         match &self.node_tag {
             Some(tag) => tag_matches(tag, labels),
             None => self.nodes.iter().any(|n| n == name),
@@ -332,6 +371,14 @@ pub enum PlacementError {
     Weight,
     #[error("ha_may_violate is only for hard rules, not {0}")]
     HaMayViolateOnSoft(&'static str),
+    #[error("give exactly one of nodes and node_group")]
+    NodesAndNodeGroup,
+    #[error("node group {0:?} is not a valid name")]
+    NodeGroupName(String),
+    #[error("{0} rules are between VMs; they take no node_group")]
+    NodeGroupOnVmRule(&'static str),
+    #[error("{0} rules need exactly one of nodes, node_tag and node_group")]
+    NodeGroupSelector(&'static str),
 }
 
 /// 리스 갱신 하나에 싣는 VM 부하 수 상한. 넘으면 RSS가 큰 것부터 둔다(노드와 리더가 둘 다 자른다).
@@ -516,6 +563,7 @@ mod tests {
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         }
     }
 
@@ -595,6 +643,7 @@ mod tests {
                 }],
                 restricted: false,
                 nofailback: false,
+                node_group: None,
             }
         );
         assert_eq!(
@@ -624,6 +673,7 @@ mod tests {
                 .collect(),
             restricted: true,
             nofailback: false,
+            node_group: None,
         };
         assert_eq!(group(&[("n1", 0), ("n2", MAX_PRIORITY)]).validate(), Ok(()));
         assert_eq!(group(&[]).validate(), Err(PlacementError::NoGroupNodes));
@@ -640,8 +690,8 @@ mod tests {
             Err(PlacementError::NodeName("N1".into()))
         );
         let g = group(&[("n1", 1), ("n2", 5)]);
-        assert_eq!(g.priority("n2"), Some(5));
-        assert_eq!(g.priority("n3"), None);
+        assert_eq!(g.priority("n2", &[]), Some(5));
+        assert_eq!(g.priority("n3", &[]), None);
     }
 
     #[test]
@@ -755,6 +805,98 @@ mod tests {
         );
     }
 
+    /// 계획 94: VM과 노드 규칙은 nodes·node_tag·node_group 셋 중 하나, VM끼리 규칙은 node_group을 받지 않는다. HA 그룹은
+    /// nodes와 node_group 둘 중 하나다. 칸이 없으면 쓰지 않는다.
+    #[test]
+    fn node_group_rules_and_ha_groups() {
+        use PlacementError as E;
+        let mut r = rule(RuleKind::NodeAffinity);
+        r.node_group = Some("gpu-a100".into());
+        assert_eq!(r.validate(), Ok(()));
+        r.node_group = Some("GPU".into());
+        assert_eq!(r.validate(), Err(E::NodeGroupName("GPU".into())));
+        r.node_group = Some("gpu".into());
+        r.nodes = vec!["n1".into()];
+        assert_eq!(r.validate(), Err(E::NodeGroupSelector("node-affinity")));
+        r.nodes.clear();
+        r.node_tag = Some("zone=a".into());
+        assert_eq!(r.validate(), Err(E::NodeGroupSelector("node-affinity")));
+        let mut vm_rule = rule(RuleKind::Affinity);
+        vm_rule.node_group = Some("gpu".into());
+        assert_eq!(vm_rule.validate(), Err(E::NodeGroupOnVmRule("affinity")));
+        // 규칙의 node_group은 왕복하고, 없으면 쓰지 않는다.
+        let mut r = rule(RuleKind::SoftNodeAntiAffinity);
+        r.node_group = Some("gpu".into());
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["node_group"], "gpu");
+        assert_eq!(
+            serde_json::from_value::<PlacementRuleSpec>(json).unwrap(),
+            r
+        );
+        assert!(
+            serde_json::to_value(rule(RuleKind::Affinity))
+                .unwrap()
+                .get("node_group")
+                .is_none()
+        );
+
+        let group: HaGroupSpec =
+            serde_json::from_value(serde_json::json!({ "node_group": "gpu", "restricted": true }))
+                .unwrap();
+        assert!(group.nodes.is_empty());
+        assert_eq!(group.validate(), Ok(()));
+        assert_eq!(
+            serde_json::to_value(&group).unwrap(),
+            serde_json::json!({ "nodes": [], "node_group": "gpu", "restricted": true, "nofailback": false })
+        );
+        let both = HaGroupSpec {
+            nodes: vec![HaGroupNode {
+                node: "n1".into(),
+                priority: 0,
+            }],
+            ..group.clone()
+        };
+        assert_eq!(both.validate(), Err(E::NodesAndNodeGroup));
+        let bad = HaGroupSpec {
+            node_group: Some("-x".into()),
+            ..group
+        };
+        assert_eq!(bad.validate(), Err(E::NodeGroupName("-x".into())));
+        assert_eq!(
+            serde_json::from_value::<HaGroupSpec>(serde_json::json!({}))
+                .unwrap()
+                .validate(),
+            Err(E::NoGroupNodes)
+        );
+    }
+
+    /// 계획 94-3: `node_group` 규칙과 HA 그룹은 노드 그룹의 상태 멤버를 본다(HA 그룹 우선순위는 모두 0). 그룹이 없거나 멤버가
+    /// 아니면 밖이다. `node_group`이 없으면 그룹 목록을 보지 않는다.
+    #[test]
+    fn node_group_members_decide_rule_nodes_and_ha_priority() {
+        let mut g: crate::gpu::NodeGroup = Resource::new("gpu", Default::default());
+        g.status.members = vec!["n1".into(), "n2".into()];
+        let groups = [g];
+        let mut r = rule(RuleKind::NodeAffinity);
+        r.node_group = Some("gpu".into());
+        assert!(r.has_node("n1", &BTreeMap::new(), &groups));
+        assert!(!r.has_node("n3", &BTreeMap::new(), &groups));
+        assert!(!r.has_node("n1", &BTreeMap::new(), &[]));
+        r.node_group = Some("other".into());
+        assert!(!r.has_node("n1", &BTreeMap::new(), &groups));
+        let mut by_name = rule(RuleKind::NodeAffinity);
+        by_name.nodes = vec!["n3".into()];
+        assert!(by_name.has_node("n3", &BTreeMap::new(), &groups));
+        assert!(!by_name.has_node("n1", &BTreeMap::new(), &groups));
+
+        let ha: HaGroupSpec =
+            serde_json::from_value(serde_json::json!({ "node_group": "gpu", "restricted": true }))
+                .unwrap();
+        assert_eq!(ha.priority("n2", &groups), Some(0));
+        assert_eq!(ha.priority("n3", &groups), None);
+        assert_eq!(ha.priority("n2", &[]), None);
+    }
+
     #[test]
     fn tags_match_labels_by_key_and_value() {
         assert_eq!(parse_tag("zone=rack-a"), Some(("zone", "rack-a")));
@@ -774,8 +916,8 @@ mod tests {
         let db = BTreeMap::from([("app".to_string(), "db".to_string())]);
         assert!(r.has_vm("anything", &db));
         assert!(!r.has_vm("a", &BTreeMap::new()));
-        assert!(r.has_node("n9", &labels));
-        assert!(!r.has_node("n9", &BTreeMap::new()));
+        assert!(r.has_node("n9", &labels, &[]));
+        assert!(!r.has_node("n9", &BTreeMap::new(), &[]));
         let r = rule(RuleKind::Affinity);
         assert!(r.has_vm("a", &BTreeMap::new()));
         assert!(!r.has_vm("c", &db));

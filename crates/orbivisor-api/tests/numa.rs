@@ -360,6 +360,7 @@ async fn add_numa_node(env: &Env, name: &str, dedicated: &str) -> Uuid {
                 dedicated_cpus: dedicated.parse().unwrap(),
                 hugepages: Vec::new(),
             }),
+            gpu: None,
         },
     );
     node.status = NodeStatus {

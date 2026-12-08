@@ -827,6 +827,9 @@ pub(crate) fn import_spec(
         secure_boot: false,
         guest_agent: None,
         folder: run.folder,
+        gpu_guest_metrics: false,
+        gpu_policy: None,
+        gpus: vec![],
     };
     // CPU 정책·vNUMA·hugepages(계획 64)
     run.numa_overrides().apply(&mut spec);

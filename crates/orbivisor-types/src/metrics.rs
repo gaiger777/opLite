@@ -60,6 +60,15 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub co2_rate: Option<f64>,
+    /// `power_w`에 더한 GPU W(계획 94-6 — 원천이 RAPL·모델일 때 GPU 전력의 합, 원천 글은 `rapl+gpu`처럼 보임). 없으면 쓰지
+    /// 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_gpu_w: Option<f64>,
+    /// 노드 GPU마다의 표본(계획 94-6 — 주소 순). GPU를 읽지 못하는 노드(GPU 없음·옛 노드)는 비어 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<GpuSample>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -109,6 +118,114 @@ pub struct VmSample {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub power_w: Option<f64>,
+    /// VM의 GPU마다의 표본(계획 94-6 — vGPU는 호스트 NVML, 통째 넘긴 GPU는 게스트 에이전트). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<VmGpuSample>,
+}
+
+/// 노드 GPU 하나의 표본(계획 94-6). 읽지 못한 값은 없다(쓰지 않음).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GpuSample {
+    /// PCI 주소(`0000:41:00.0`)
+    pub address: String,
+    /// 사용률 %(NVML·AMD `gpu_busy_percent`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub util: Option<f64>,
+    /// 메모리 사용률 %(NVML — 메모리를 읽고 쓴 시간의 몫)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mem_util: Option<f64>,
+    /// 프레임버퍼(VRAM) 사용·전체 MiB
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fb_used_mib: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fb_total_mib: Option<u64>,
+    /// 온도 °C
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub temp_c: Option<f64>,
+    /// 최대 동작 온도 °C(NVML `GPU_MAX` 문턱 — 경보 `gpu_temperature` 기본 문턱의 바탕)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub max_temp_c: Option<f64>,
+    /// 전력 W
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub power_w: Option<f64>,
+    /// SM 클럭 MHz(Intel은 `gt_act_freq_mhz`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub sm_clock_mhz: Option<f64>,
+    /// ECC 정정·비정정 오류 수(드라이버를 올린 뒤의 누적 — NVML volatile)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ecc_corrected: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ecc_uncorrected: Option<u64>,
+    /// opld가 켜진 뒤 본 Xid 사건(Xid 번호 순). 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub xids: Vec<XidCount>,
+}
+
+/// Xid 하나의 누적(계획 94-6)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct XidCount {
+    pub xid: u64,
+    pub count: u64,
+    /// 마지막으로 본 때(유닉스 ms)
+    pub last_t: i64,
+}
+
+/// VM GPU 지표를 어디서 읽었나
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GpuMetricSource {
+    /// 호스트 NVML(vGPU 인스턴스)
+    #[default]
+    Host,
+    /// 게스트 에이전트의 `nvidia-smi`(통째 넘긴 GPU — VM 설정 `gpu_guest_metrics`)
+    Guest,
+}
+
+/// VM GPU 하나의 표본(계획 94-6)
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VmGpuSample {
+    /// 장치 PCI 주소(할당의 `address`, 게스트 값은 게스트가 본 순서의 할당)
+    pub address: String,
+    /// vGPU 인스턴스(mdev UUID 또는 VF 주소)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub instance: Option<String>,
+    pub source: GpuMetricSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub util: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub mem_util: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fb_used_mib: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub fb_total_mib: Option<u64>,
+    /// 인코더·디코더 사용률 %(vGPU만)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub enc_util: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub dec_util: Option<f64>,
 }
 
 /// 한 노드에 묻는 지표
@@ -325,6 +442,23 @@ pub enum MetricField {
     PowerW,
     /// 탄소율 g CO2e/h(잰 때의 강도, 설정이 없으면 모름)
     Co2Rate,
+    /// GPU·VM GPU 사용률 %(계획 94-6 — `gpu/`·`vm-gpu/` 기록에만)
+    Util,
+    /// GPU·VM GPU 메모리 사용률 %
+    MemUtil,
+    /// 프레임버퍼 사용·전체 MiB
+    FbUsedMib,
+    FbTotalMib,
+    /// GPU 온도 °C
+    TempC,
+    /// GPU SM 클럭 MHz
+    SmClockMhz,
+    /// GPU ECC 정정·비정정 오류 누적
+    EccCorrected,
+    EccUncorrected,
+    /// VM GPU 인코더·디코더 사용률 %
+    EncUtil,
+    DecUtil,
 }
 
 impl MetricField {
@@ -349,6 +483,16 @@ impl MetricField {
             Self::PoolProv => "pool_prov",
             Self::PowerW => "power_w",
             Self::Co2Rate => "co2_rate",
+            Self::Util => "util",
+            Self::MemUtil => "mem_util",
+            Self::FbUsedMib => "fb_used_mib",
+            Self::FbTotalMib => "fb_total_mib",
+            Self::TempC => "temp_c",
+            Self::SmClockMhz => "sm_clock_mhz",
+            Self::EccCorrected => "ecc_corrected",
+            Self::EccUncorrected => "ecc_uncorrected",
+            Self::EncUtil => "enc_util",
+            Self::DecUtil => "dec_util",
         }
     }
 }
@@ -396,6 +540,28 @@ pub const PROV_FIELDS: [MetricField; 1] = [MetricField::PoolProv];
 
 /// 노드 전력 기록의 칸(계획 93 — 이 순서가 [`NodeSample::power_values`]의 순서다). 할당처럼 따로 둔 파일(`power/node.rrd`)이다.
 pub const POWER_FIELDS: [MetricField; 2] = [MetricField::PowerW, MetricField::Co2Rate];
+
+/// GPU 기록의 칸(계획 94-6 — 장치마다 `gpu/<주소>.rrd`, 이 순서가 [`GpuSample::values`]의 순서다)
+pub const GPU_FIELDS: [MetricField; 9] = [
+    MetricField::Util,
+    MetricField::MemUtil,
+    MetricField::FbUsedMib,
+    MetricField::FbTotalMib,
+    MetricField::TempC,
+    MetricField::PowerW,
+    MetricField::SmClockMhz,
+    MetricField::EccCorrected,
+    MetricField::EccUncorrected,
+];
+
+/// VM GPU 기록의 칸(계획 94-6 — `vm-gpu/<id>.rrd`, VM의 모든 GPU 합, 이 순서가 [`vm_gpu_values`]의 순서다)
+pub const VM_GPU_FIELDS: [MetricField; 5] = [
+    MetricField::Util,
+    MetricField::MemUtil,
+    MetricField::FbUsedMib,
+    MetricField::EncUtil,
+    MetricField::DecUtil,
+];
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -452,6 +618,8 @@ impl NodeSample {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            power_gpu_w: None,
+            gpus: Vec::new(),
         }
     }
 }
@@ -490,8 +658,46 @@ impl VmSample {
             net_rx_bps: v(6).map(f64::from),
             net_tx_bps: v(7).map(f64::from),
             power_w: None,
+            gpus: Vec::new(),
         }
     }
+}
+
+impl GpuSample {
+    /// [`GPU_FIELDS`] 순서의 값(유한하지 않은 값은 `None`)
+    pub fn values(&self) -> [Option<f32>; 9] {
+        [
+            f(self.util),
+            f(self.mem_util),
+            m(self.fb_used_mib),
+            m(self.fb_total_mib),
+            f(self.temp_c),
+            f(self.power_w),
+            f(self.sm_clock_mhz),
+            m(self.ecc_corrected),
+            m(self.ecc_uncorrected),
+        ]
+    }
+}
+
+/// VM GPU 표본들의 [`VM_GPU_FIELDS`] 순서 합. 표본이 없으면 `None`(기록 파일에 쓰지 않는다). 칸마다 아는 값만 더하고, 아무도
+/// 모르면 그 칸은 `None`이다.
+pub fn vm_gpu_values(gpus: &[VmGpuSample]) -> Option<[Option<f32>; 5]> {
+    if gpus.is_empty() {
+        return None;
+    }
+    let sum = |v: &dyn Fn(&VmGpuSample) -> Option<f64>| {
+        gpus.iter()
+            .filter_map(v)
+            .fold(None, |acc: Option<f64>, x| Some(acc.unwrap_or(0.0) + x))
+    };
+    Some([
+        f(sum(&|g| g.util)),
+        f(sum(&|g| g.mem_util)),
+        f(sum(&|g| g.fb_used_mib.map(|v| v as f64))),
+        f(sum(&|g| g.enc_util)),
+        f(sum(&|g| g.dec_util)),
+    ])
 }
 
 /// 풀의 [`POOL_FIELDS`] 순서 값(MiB): 쓴 양(`total - available`)과 전체
@@ -664,6 +870,10 @@ pub enum HistoryScope {
     /// 용량 예측(계획 81)의 VM 수요: 이 노드가 주인인 VM 기록을 `Hour6` 칸끼리 더한 열(`forecast::DEMAND_*`)과 이
     /// 노드의 호스트 몫(`host_mem_mib`). 기능 `capacity-forecast`를 알리는 노드에만 묻는다.
     Demand,
+    /// 그 노드의 GPU 하나(계획 94-6 — `gpu/<주소>.rrd`). 기능 `gpu`를 알리는 노드에만 묻는다.
+    Gpu { address: String },
+    /// 그 노드가 가진 VM 하나의 GPU 합(계획 94-6 — `vm-gpu/<id>.rrd`)
+    VmGpu { id: Uuid },
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -926,6 +1136,7 @@ mod tests {
                     net_rx_bps: rx,
                     net_tx_bps: None,
                     power_w: None,
+                    gpus: Vec::new(),
                 })
                 .collect(),
         }
@@ -978,6 +1189,7 @@ mod tests {
                 net_rx_bps: Some(0.0),
                 net_tx_bps: None,
                 power_w: None,
+                gpus: Vec::new(),
             }],
         };
         let json = serde_json::to_value(&series).unwrap();
@@ -1069,6 +1281,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         };
         assert_eq!(
             n.values(),
@@ -1095,6 +1309,7 @@ mod tests {
             net_rx_bps: Some(7.0),
             net_tx_bps: Some(f64::INFINITY),
             power_w: None,
+            gpus: Vec::new(),
         };
         assert_eq!(
             v.values(),
@@ -1145,6 +1360,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {
@@ -1158,6 +1375,7 @@ mod tests {
             net_rx_bps: Some(2.0),
             net_tx_bps: Some(4.0),
             power_w: None,
+            gpus: Vec::new(),
         };
         assert_eq!(VmSample::from_values(10_000, &v.values()), v);
         // 반올림·음수·NaN·모자란 값

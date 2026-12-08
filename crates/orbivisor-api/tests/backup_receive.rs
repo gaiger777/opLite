@@ -128,6 +128,7 @@ async fn other_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = true;
@@ -734,6 +735,7 @@ async fn receive_waits_for_every_node_to_run_this_build() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some("0.0.1~old".into());

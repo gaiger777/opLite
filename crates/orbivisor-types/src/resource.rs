@@ -110,11 +110,15 @@ pub enum Kind {
     FlowSuggestion,
     /// 노드 전원 관리 — 깨우기 방법·DPM 단계(계획 93)
     NodePower,
+    /// GPU 풀 — passthrough·vGPU·MIG(계획 94)
+    GpuPool,
+    /// 노드 그룹 — 호스트 집합(계획 94)
+    NodeGroup,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 55] = [
+    pub const ALL: [Kind; 57] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -170,6 +174,8 @@ impl Kind {
         Kind::FlowWatch,
         Kind::FlowSuggestion,
         Kind::NodePower,
+        Kind::GpuPool,
+        Kind::NodeGroup,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -229,6 +235,8 @@ impl Kind {
             Kind::FlowWatch => "flow-watch",
             Kind::FlowSuggestion => "flow-suggestion",
             Kind::NodePower => "node-power",
+            Kind::GpuPool => "gpu-pool",
+            Kind::NodeGroup => "node-group",
         }
     }
 
@@ -251,6 +259,8 @@ impl Kind {
             | Kind::NodeFence
             | Kind::NodeHardware
             | Kind::NodePower
+            | Kind::GpuPool
+            | Kind::NodeGroup
             | Kind::AiAssistant
             | Kind::HaCheck
             | Kind::AlertRule
@@ -441,7 +451,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("node-power"),
+            Some("node-group"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -457,7 +467,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 33, "{tracked:?}");
+        assert_eq!(tracked.len(), 35, "{tracked:?}");
         for k in [
             "task",
             "session",

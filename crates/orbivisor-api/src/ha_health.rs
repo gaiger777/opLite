@@ -1363,7 +1363,7 @@ async fn migrate(
         // 라이브 마이그레이션이므로 복제본이 있는 노드도 받는다. CPU는 켤 때 기록한 것으로 본다.
         let target = match pick_live(vm, inv, &assign, eligible, &scorer) {
             Pick::Node(t) | Pick::Violating(t, _) => t,
-            Pick::NoNode(_) | Pick::Blocked(_) => {
+            Pick::NoNode(_) | Pick::NoGpu(_) | Pick::Blocked(_) => {
                 no_target.push(vm);
                 continue;
             }
@@ -1515,7 +1515,7 @@ async fn restart_elsewhere(
             crate::scheduler::Admission::Normal,
         ) {
             Pick::Node(t) | Pick::Violating(t, _) => t,
-            Pick::NoNode(_) | Pick::Blocked(_) => {
+            Pick::NoNode(_) | Pick::NoGpu(_) | Pick::Blocked(_) => {
                 no_target.push(vm);
                 continue;
             }
@@ -1937,6 +1937,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status = NodeStatus {
@@ -2006,6 +2007,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         )
     }

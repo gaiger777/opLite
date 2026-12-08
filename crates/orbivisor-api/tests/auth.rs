@@ -892,6 +892,7 @@ async fn logging_out_on_another_node_ends_a_node_local_session() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status = NodeStatus {
@@ -960,6 +961,7 @@ async fn sessions_stay_on_the_node_while_a_node_is_not_upgraded() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status = NodeStatus {

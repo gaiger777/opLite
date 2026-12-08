@@ -1819,6 +1819,7 @@ mod tests {
                 roles: None,
                 host_resources: None,
                 sdn: None,
+                gpu: None,
             },
         );
         n.status.online = true;
@@ -1900,6 +1901,9 @@ mod tests {
                 folder: None,
                 numa: None,
                 hugepages: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         );
         v.status.phase = phase;

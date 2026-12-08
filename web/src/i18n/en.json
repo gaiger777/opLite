@@ -229,6 +229,8 @@
     "placementRules": "Placement rules",
     "placement": "Optimal placement",
     "capacityPlanning": "Capacity planning",
+    "gpu": "GPU",
+    "nodeGroups": "Node groups",
     "ceph": "Ceph",
     "isos": "ISO images",
     "templates": "Templates",
@@ -276,6 +278,8 @@
     "history": "Change history",
     "historyKeywords": "history, config history, changes, revision, rollback, restore, drift",
     "capacityPlanningKeywords": "capacity, forecast, runway, full, headroom, HA readiness, N+1, failure, what if, simulation, what-if",
+    "gpuKeywords": "GPU, graphics, vGPU, MIG, passthrough, NVIDIA, CUDA, accelerator, pool",
+    "nodeGroupsKeywords": "node group, aggregate, GPU nodes, reserve, host group",
     "applySets": "Managed as code (YAML)",
     "applySetsKeywords": "managed as code, yaml, apply set, declarative, manifest, gitops, terraform, drift",
     "certificates": "Certificates",
@@ -807,6 +811,7 @@
     "impact": "What this affects"
   },
   "vms": {
+    "gpu": "GPU",
     "vcpus": "vCPUs",
     "memory": "Memory",
     "actions": "Actions",
@@ -861,6 +866,7 @@
     "backToList": "Back to virtual machines",
     "tab": {
       "hardware": "Hardware",
+      "gpu": "GPU",
       "snapshots": "Snapshots",
       "backups": "Backups",
       "guest": "Guest",
@@ -2346,6 +2352,7 @@
       "overview": "Overview",
       "monitor": "Monitor",
       "hardware": "Hardware",
+      "gpu": "GPU",
       "cpu": "CPU",
       "numa": "NUMA",
       "network": "Network",
@@ -6150,7 +6157,8 @@
       "clusterCharts": "Cluster load charts",
       "favorites": "Favorites",
       "capacity": "Capacity runway",
-      "energy": "Energy"
+      "energy": "Energy",
+      "gpu": "GPUs"
     },
     "ofHealthy": "/ {{total}} healthy",
     "offlineCount_one": "{{count}} offline",

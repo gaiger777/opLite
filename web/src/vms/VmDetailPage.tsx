@@ -19,6 +19,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { VmGpuTab } from "@/gpu/tabs";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { HardwareTab } from "@/vms/detail/HardwareTab";
 import { HistoryTab } from "@/vms/detail/HistoryTab";
@@ -26,10 +27,10 @@ import { OverviewTab } from "@/vms/detail/OverviewTab";
 import { Replication } from "@/vms/detail/Replication";
 import {
   BACKUPS_HASH,
+  GPU_TAB,
   legacyTarget,
   RAW_PARAM,
   REMOTE_VM_TABS,
-  tabOf,
   VM_TABS,
 } from "@/vms/detail/tabs";
 import { VmHeader } from "@/vms/detail/VmHeader";
@@ -60,9 +61,14 @@ export function VmDetailPage() {
   const { search } = useLocation();
   const moved = legacyTarget(name, search);
   // 원격 들어가기(계획 90-4)에서는 권한 탭이 없다(원격의 grant — 원격 웹으로)
-  const tabs =
-    useApiScope() === null ? VM_TABS : VM_TABS.filter((id) => REMOTE_VM_TABS.includes(id));
-  const tab = tabs.find((id) => id === tabOf(params)) ?? "overview";
+  const local = useApiScope() === null;
+  const base = local ? VM_TABS : VM_TABS.filter((id) => REMOTE_VM_TABS.includes(id));
+  // GPU 탭(계획 94-8a)은 VM이 GPU를 청하거나 쓸 때만 하드웨어 뒤에 있다(원격 들어가기에는 없다)
+  const gpu = local && !!vm && !!(vm.spec.gpus?.length || vm.status.gpus?.length);
+  const tabs: readonly string[] = gpu
+    ? base.flatMap((id) => (id === "hardware" ? [id, GPU_TAB] : [id]))
+    : base;
+  const tab = tabs.find((id) => id === params.get("tab")) ?? "overview";
   const set = (key: string, value: string | null) =>
     // 다른 쿼리 값은 그대로 둔다.
     setParams(
@@ -116,6 +122,15 @@ export function VmDetailPage() {
         <TabsContent value="hardware">
           <HardwareTab vm={vm} />
         </TabsContent>
+        {gpu && (
+          <TabsContent value={GPU_TAB}>
+            {tab === GPU_TAB && (
+              <Suspense fallback={null}>
+                <VmGpuTab vm={vm} />
+              </Suspense>
+            )}
+          </TabsContent>
+        )}
         <TabsContent value="recovery">
           <RecoveryTab vm={vm} />
         </TabsContent>

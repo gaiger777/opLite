@@ -1,0 +1,78 @@
+{
+  "gpuUse": {
+    "slot": "GPU",
+    "none": "None",
+    "emptyHint": "Press to give the VM a GPU",
+    "autoShort": "The scheduler picks the node and device",
+    "inGroup": "On nodes of group {{group}}",
+    "pinned": "Pinned to {{node}} · {{device}}",
+    "pool": "GPU pool",
+    "noPool": "No GPU",
+    "mode": {
+      "passthrough": "whole GPU",
+      "vgpu": "vGPU",
+      "mig": "MIG"
+    },
+    "profile": "Profile",
+    "profileFree": "{{name}} — {{free}} of {{total}} free",
+    "devicesFree": "{{free}} of {{total}} GPUs free",
+    "count": "How many",
+    "where": "Where",
+    "auto": "Automatic — the scheduler picks a node with room and the node picks the device",
+    "manual": "Pick a device (the VM stays on its node)",
+    "device": "Device",
+    "pickDevice": "Pick a device",
+    "deviceFree": "free",
+    "deviceUsed": "in use by {{vms}}",
+    "noDevices": "This pool has no devices yet.",
+    "group": "Node group",
+    "anyGroup": "Any node",
+    "soft": "Prefer the group — use other nodes when it is full",
+    "policy": "When its node is drained",
+    "policyDefault": "Default (block)",
+    "policyName": {
+      "block": "Block the drain",
+      "restart": "Restart on another GPU node",
+      "stop": "Stop the VM"
+    },
+    "policyHint": {
+      "block": "The drain waits and says which GPU VMs hold it. Move them yourself.",
+      "restart": "The VM shuts down and starts on another node with room for its GPU (some downtime).",
+      "stop": "The VM shuts down and stays off."
+    },
+    "guestMetrics": "Read GPU metrics through the guest agent (a whole GPU is not visible to the host)",
+    "memoryPinned": "A VM with a GPU keeps all its memory pinned: no ballooning, memory hotplug or overcommit.",
+    "done": "Done",
+    "preview": {
+      "checking": "Checking where it fits…",
+      "fits": "Fits: it would start on {{node}}.",
+      "refused": "No room right now: {{reason}}",
+      "unknown": "Couldn't tell where it fits.",
+      "failed": "Couldn't check where it fits: {{error}}"
+    },
+    "widget": {
+      "summary_one": "average use · {{count}} GPU · {{vms}} VMs",
+      "summary_other": "average use · {{count}} GPUs · {{vms}} VMs",
+      "util": "Average GPU use from the latest 5-second samples",
+      "noPools": "No GPU pools yet.",
+      "noRoom": "room not reported yet",
+      "used": "{{used}} of {{total}} used",
+      "alerts_one": "{{count}} GPU alert firing",
+      "alerts_other": "{{count}} GPU alerts firing",
+      "noAlerts": "No GPU alerts",
+      "open": "Open GPUs"
+    },
+    "drain": {
+      "title_one": "{{count}} GPU VM on this node",
+      "title_other": "{{count}} GPU VMs on this node",
+      "intro": "GPU VMs can't move live. Each follows its policy when the node is drained.",
+      "default": "Default (block the drain)",
+      "setAll": "Set the policy of all of them to",
+      "apply_one": "Apply to {{count}} VM",
+      "apply_other": "Apply to {{count}} VMs",
+      "applied_one": "{{count}} VM now uses: {{policy}}",
+      "applied_other": "{{count}} VMs now use: {{policy}}",
+      "failed": "{{name}}: {{error}}"
+    }
+  }
+}

@@ -24,6 +24,7 @@ fn node(n: u128, online: bool, sdn: Option<NodeSdn>) -> Node {
             witness: false,
             roles: None,
             host_resources: None,
+            gpu: None,
         },
     );
     node.id = Uuid::from_u128(n);

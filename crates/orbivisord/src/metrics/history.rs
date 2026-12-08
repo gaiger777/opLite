@@ -3,8 +3,8 @@
 //! (`PushMetricsHistory`), 지운 VM·풀의 파일을 지운다.
 //!
 //! 파일은 `{data_dir}/metrics`(`node.rrd`, `vm/{id}.rrd`, `pool/{id}.rrd`)에 있고 핸들은 연 채 둔다. 계획 81의 할당·
-//! 프로비전은 같은 모양으로 `alloc/` 아래, 계획 93-2의 노드 전력은 `power/node.rrd`에 따로 둔다(앞 판이 기존 파일을 그대로
-//! 읽게). 파일 IO는 막히는
+//! 프로비전은 같은 모양으로 `alloc/` 아래, 계획 93-2의 노드 전력은 `power/node.rrd`, 계획 94-6의 GPU는 `gpu/<주소>.rrd`·
+//! `vm-gpu/<id>.rrd`에 따로 둔다(앞 판이 기존 파일을 그대로 읽게). 파일 IO는 막히는
 //! 호출이므로 비동기 쪽([`HistoryWriter`], 노드 간 서버)은 `spawn_blocking`에서 부른다.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,12 +25,12 @@ use orbivisor_types::clock::Clock;
 use orbivisor_types::hotplug::allocated_memory_mib;
 use orbivisor_types::metrics::{
     Cf, HistoryQuery, HistoryReply, HistoryScope, MetricField, NodeSample, Tier, TopVm, VmSample,
-    alloc_values, pool_values, prov_values,
+    alloc_values, pool_values, prov_values, vm_gpu_values,
 };
 use orbivisor_types::metrics_math::{
     Agg, bucket_window, choose_tier, downsample, group_size, merge_top, percentiles, stats, to_cf,
 };
-use orbivisor_types::node::{CAPACITY_FORECAST, METRICS_HISTORY, NodeSpec};
+use orbivisor_types::node::{CAPACITY_FORECAST, GPU, METRICS_HISTORY, NodeSpec};
 use orbivisor_types::numa::CpuPolicy;
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, Volume, VolumeSpec, is_shared};
@@ -93,6 +93,44 @@ enum Key {
     PoolProv(Uuid),
     /// 계획 93-2: 노드 전력·탄소율(`power/node.rrd`)
     NodePower,
+    /// 계획 94-6: 이 노드의 GPU 하나(`gpu/<주소>.rrd`)와 VM의 GPU 합(`vm-gpu/<id>.rrd`)
+    Gpu(GpuAddr),
+    VmGpu(Uuid),
+}
+
+/// GPU PCI 주소(`0000:41:00.0`)를 [`Key`]가 복사되게 숫자 하나로(도메인 16비트, 버스 8, 장치 5, 함수 3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GpuAddr(u32);
+
+impl GpuAddr {
+    /// 소문자 `dddd:bb:ss.f`만 받는다(다시 글로 바꾸면 같은 글).
+    pub fn parse(s: &str) -> Option<Self> {
+        let (domain, rest) = s.split_once(':')?;
+        let (bus, rest) = rest.split_once(':')?;
+        let (slot, func) = rest.split_once('.')?;
+        let hex = |v: &str, n: usize| {
+            (v.len() == n)
+                .then(|| u32::from_str_radix(v, 16).ok())
+                .flatten()
+        };
+        let (d, b, sl, f) = (hex(domain, 4)?, hex(bus, 2)?, hex(slot, 2)?, hex(func, 1)?);
+        let a = GpuAddr(d << 16 | b << 8 | sl << 3 | f);
+        (sl < 32 && f < 8 && a.to_string() == s).then_some(a)
+    }
+}
+
+impl std::fmt::Display for GpuAddr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let v = self.0;
+        write!(
+            f,
+            "{:04x}:{:02x}:{:02x}.{:x}",
+            v >> 16,
+            (v >> 8) & 0xff,
+            (v >> 3) & 0x1f,
+            v & 7
+        )
+    }
 }
 
 impl Key {
@@ -105,6 +143,8 @@ impl Key {
             Self::VmAlloc(_) => SeriesKind::VmAlloc,
             Self::PoolProv(_) => SeriesKind::PoolProv,
             Self::NodePower => SeriesKind::NodePower,
+            Self::Gpu(_) => SeriesKind::Gpu,
+            Self::VmGpu(_) => SeriesKind::VmGpu,
         }
     }
 
@@ -117,6 +157,8 @@ impl Key {
             Self::VmAlloc(id) => rrd::vm_alloc_path(dir, id),
             Self::PoolProv(id) => rrd::pool_prov_path(dir, id),
             Self::NodePower => rrd::node_power_path(dir),
+            Self::Gpu(a) => rrd::gpu_path(dir, &a.to_string()),
+            Self::VmGpu(id) => rrd::vm_gpu_path(dir, id),
         }
     }
 
@@ -133,7 +175,7 @@ impl Key {
     /// VM 기록이면 그 VM(밀어 넘기기)
     fn vm(self) -> Option<Uuid> {
         match self {
-            Self::Vm(id) | Self::VmAlloc(id) => Some(id),
+            Self::Vm(id) | Self::VmAlloc(id) | Self::VmGpu(id) => Some(id),
             _ => None,
         }
     }
@@ -534,7 +576,9 @@ impl History {
         let tick = open.tick;
         if open.files.len() >= self.max_open
             && let Some(oldest) = (open.files.iter())
-                .filter(|(k, _)| !matches!(k, Key::Node | Key::NodeAlloc | Key::NodePower))
+                .filter(|(k, _)| {
+                    !matches!(k, Key::Node | Key::NodeAlloc | Key::NodePower | Key::Gpu(_))
+                })
                 .min_by_key(|(_, e)| e.used)
                 .map(|(k, _)| *k)
         {
@@ -561,7 +605,10 @@ impl History {
             SeriesKind::Pool => "pool".to_string(),
             SeriesKind::VmAlloc => format!("{}/vm", rrd::ALLOC_DIR),
             SeriesKind::PoolProv => format!("{}/pool", rrd::ALLOC_DIR),
-            SeriesKind::Node | SeriesKind::NodeAlloc | SeriesKind::NodePower => return vec![],
+            SeriesKind::VmGpu => rrd::VM_GPU_DIR.to_string(),
+            SeriesKind::Node | SeriesKind::NodeAlloc | SeriesKind::NodePower | SeriesKind::Gpu => {
+                return vec![];
+            }
         };
         let Ok(entries) = std::fs::read_dir(dir.join(sub)) else {
             return vec![];
@@ -576,6 +623,26 @@ impl History {
             .collect();
         ids.sort();
         ids
+    }
+
+    /// 기록 디렉터리의 GPU 파일들(`gpu/<주소>.rrd`, 계획 94-6)
+    fn gpu_files(&self) -> Vec<GpuAddr> {
+        let Some(dir) = &self.dir else {
+            return vec![];
+        };
+        let Ok(entries) = std::fs::read_dir(dir.join(rrd::GPU_DIR)) else {
+            return vec![];
+        };
+        let mut list: Vec<GpuAddr> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let path = e.path();
+                (path.extension()? == EXT).then_some(())?;
+                GpuAddr::parse(path.file_stem()?.to_str()?)
+            })
+            .collect();
+        list.sort();
+        list
     }
 
     /// 한 번 기록한다: 저장소에서 앞서 가져간 뒤의 점을 노드·VM 파일에, `pools`(풀 id → 전체·남은 바이트)를 지난 기록
@@ -612,9 +679,25 @@ impl History {
             .filter_map(|s| Some((s.t, s.power_values()?.to_vec())))
             .collect();
         self.append(Key::NodePower, &power, &mut failures);
+        // GPU는 장치마다 따로 둔 파일에, 그 GPU를 잰 점만 쓴다(GPU가 없는 노드는 파일을 만들지 않는다 — 계획 94-6).
+        let mut gpus: BTreeMap<GpuAddr, Vec<_>> = BTreeMap::new();
+        for s in &pending.node {
+            for g in &s.gpus {
+                if let Some(a) = GpuAddr::parse(&g.address) {
+                    gpus.entry(a).or_default().push((s.t, g.values().to_vec()));
+                }
+            }
+        }
+        for (a, points) in &gpus {
+            self.append(Key::Gpu(*a), points, &mut failures);
+        }
         for (id, samples) in &pending.vms {
             let points: Vec<_> = samples.iter().map(|s| (s.t, s.values().to_vec())).collect();
             self.append(Key::Vm(*id), &points, &mut failures);
+            let gpu: Vec<_> = (samples.iter())
+                .filter_map(|s| Some((s.t, vm_gpu_values(&s.gpus)?.to_vec())))
+                .collect();
+            self.append(Key::VmGpu(*id), &gpu, &mut failures);
             let alloc = allocs.vms.get(id).copied();
             self.append(
                 Key::VmAlloc(*id),
@@ -816,17 +899,26 @@ impl History {
         q.validate()
             .map_err(|e| HistoryError::Invalid(e.to_string()))?;
         let now = self.clock.now_ms();
-        match q.scope {
+        match &q.scope {
             HistoryScope::Node => self.series(Key::Node, q, now, true),
-            HistoryScope::Vm { id } => self.series(Key::Vm(id), q, now, true),
-            HistoryScope::Pool { id } => self.series(Key::Pool(id), q, now, true),
+            HistoryScope::Vm { id } => self.series(Key::Vm(*id), q, now, true),
+            HistoryScope::Pool { id } => self.series(Key::Pool(*id), q, now, true),
             HistoryScope::Digest { top } => {
                 let mut reply = self.series(Key::Node, q, now, false)?;
-                reply.top = self.top_vms(q, now, usize::from(top))?;
+                reply.top = self.top_vms(q, now, usize::from(*top))?;
                 Ok(reply)
             }
             HistoryScope::Demand => self.demand(q, now),
             HistoryScope::Power => self.power(q, now),
+            HistoryScope::Gpu { address } => {
+                let a = GpuAddr::parse(address).ok_or_else(|| {
+                    HistoryError::Invalid(format!(
+                        "{address} is not a PCI address like 0000:41:00.0"
+                    ))
+                })?;
+                self.series(Key::Gpu(a), q, now, true)
+            }
+            HistoryScope::VmGpu { id } => self.series(Key::VmGpu(*id), q, now, true),
         }
     }
 
@@ -1065,6 +1157,21 @@ impl History {
                         }
                     }
                 }
+                Key::Gpu(a) => {
+                    let address = a.to_string();
+                    for s in self.store.node_window(from, until) {
+                        if let Some(g) = s.gpus.iter().find(|g| g.address == address) {
+                            fill(s.t, &g.values());
+                        }
+                    }
+                }
+                Key::VmGpu(id) => {
+                    for s in self.store.vm_window(id, from, until) {
+                        if let Some(v) = vm_gpu_values(&s.gpus) {
+                            fill(s.t, &v);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -1129,6 +1236,7 @@ impl History {
         let key = match rrd::kind_of(bytes) {
             Some(SeriesKind::VmAlloc) => Key::VmAlloc(vm),
             Some(SeriesKind::Vm) => Key::Vm(vm),
+            Some(SeriesKind::VmGpu) => Key::VmGpu(vm),
             _ => {
                 return Err(HistoryError::Invalid(
                     "not a VM metrics history file".into(),
@@ -1201,27 +1309,26 @@ impl History {
         let Some(dir) = &self.dir else {
             return 0;
         };
-        // (디렉터리, 노드 파일 자리인지): 노드 자리는 `node.rrd`, 나머지는 `{uuid}.rrd` 옆의 것만 본다.
+        // (디렉터리, 파일 이름 줄기 확인): 노드 자리는 `node.rrd`, GPU 자리는 `<주소>.rrd`, 나머지는 `{uuid}.rrd` 옆의 것만
+        // 본다.
         let alloc = dir.join(rrd::ALLOC_DIR);
+        let node: fn(&str) -> bool = |s| s == "node";
+        let uuid: fn(&str) -> bool = |s| s.parse::<Uuid>().is_ok();
+        let gpu: fn(&str) -> bool = |s| GpuAddr::parse(s).is_some();
         let places = [
-            (dir.clone(), true),
-            (dir.join("vm"), false),
-            (dir.join("pool"), false),
-            (alloc.clone(), true),
-            (alloc.join("vm"), false),
-            (alloc.join("pool"), false),
-            (dir.join(rrd::POWER_DIR), true),
+            (dir.clone(), node),
+            (dir.join("vm"), uuid),
+            (dir.join("pool"), uuid),
+            (alloc.clone(), node),
+            (alloc.join("vm"), uuid),
+            (alloc.join("pool"), uuid),
+            (dir.join(rrd::POWER_DIR), node),
+            (dir.join(rrd::GPU_DIR), gpu),
+            (dir.join(rrd::VM_GPU_DIR), uuid),
         ];
         let now = std::time::SystemTime::now();
         let mut removed = 0;
-        for (place, node) in places {
-            let stem_ok = |s: &str| {
-                if node {
-                    s == "node"
-                } else {
-                    s.parse::<Uuid>().is_ok()
-                }
-            };
+        for (place, stem_ok) in places {
             let Ok(entries) = std::fs::read_dir(&place) else {
                 continue;
             };
@@ -1481,6 +1588,13 @@ fn by_owner<T>(pushes: Vec<(Uuid, T)>) -> Vec<(Uuid, T)> {
     out
 }
 
+/// 노드 기록 `node`가 GPU 목록을 알렸고 그 안에 주소 `a`가 없다(계획 94-6 — GPU 파일을 지울 후보)
+fn gpu_gone(node: Option<&orbivisor_types::node::Node>, a: GpuAddr) -> bool {
+    let address = a.to_string();
+    node.and_then(|n| n.status.gpus.as_ref())
+        .is_some_and(|g| !g.devices.iter().any(|d| d.address == address))
+}
+
 /// 앞 정리 차례에 지울 후보였던 파일(두 차례 연속 후보여야 지운다)
 #[derive(Debug, Default)]
 struct Seen {
@@ -1527,6 +1641,7 @@ impl Scanner {
                 [
                     keys(SeriesKind::Vm, Key::Vm),
                     keys(SeriesKind::VmAlloc, Key::VmAlloc),
+                    keys(SeriesKind::VmGpu, Key::VmGpu),
                 ]
                 .concat(),
                 [
@@ -1534,13 +1649,14 @@ impl Scanner {
                     keys(SeriesKind::PoolProv, Key::PoolProv),
                 ]
                 .concat(),
+                history.gpu_files(),
             )
         })
         .await;
-        let Ok((vm_files, pool_files)) = files else {
+        let Ok((vm_files, pool_files, gpu_files)) = files else {
             return;
         };
-        if vm_files.is_empty() && pool_files.is_empty() {
+        if vm_files.is_empty() && pool_files.is_empty() && gpu_files.is_empty() {
             self.seen = Seen::default();
             return;
         }
@@ -1593,6 +1709,7 @@ impl Scanner {
             // 아는 노드에만 보낸다(앞 판은 그 파일을 받을 수 없다 — 계획 81 리뷰 1).
             let feature = match key {
                 Key::VmAlloc(_) => CAPACITY_FORECAST,
+                Key::VmGpu(_) => GPU,
                 _ => METRICS_HISTORY,
             };
             let ready = nodes.iter().any(|n| {
@@ -1611,6 +1728,18 @@ impl Scanner {
             if busy(id) || pools.iter().any(|p| p.id == id) {
                 continue;
             }
+            seen.keys.insert(key);
+            if caught_up && self.seen.keys.contains(&key) {
+                self.remove_gone(key).await;
+            }
+        }
+        // GPU 파일(계획 94-6): 이 노드가 알린 GPU 목록(`status.gpus`)에서 빠진 장치의 것. 목록을 아직 알리지 않았으면 둔다.
+        let mine = nodes.iter().find(|n| n.id == me);
+        for a in gpu_files {
+            if !gpu_gone(mine, a) {
+                continue;
+            }
+            let key = Key::Gpu(a);
             seen.keys.insert(key);
             if caught_up && self.seen.keys.contains(&key) {
                 self.remove_gone(key).await;
@@ -1696,9 +1825,15 @@ impl Scanner {
     /// Raft에 없는 VM·풀의 파일을 지우기 바로 전에 다시 읽어 여전히 없으면 지운다.
     async fn remove_gone(&self, key: Key) {
         let still_gone = match key {
-            Key::Vm(id) | Key::VmAlloc(id) => matches!(self.cluster.get::<VmSpec>(id), Ok(None)),
             Key::Pool(id) | Key::PoolProv(id) => {
                 matches!(self.cluster.get::<StoragePoolSpec>(id), Ok(None))
+            }
+            Key::Gpu(a) => {
+                let me = self.cluster.id().0;
+                matches!(self.cluster.get::<NodeSpec>(me), Ok(n) if gpu_gone(n.as_ref(), a))
+            }
+            Key::Vm(id) | Key::VmAlloc(id) | Key::VmGpu(id) => {
+                matches!(self.cluster.get::<VmSpec>(id), Ok(None))
             }
             Key::Node | Key::NodeAlloc | Key::NodePower => false,
         };
@@ -1754,6 +1889,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         }
     }
 
@@ -1769,6 +1906,7 @@ mod tests {
             net_rx_bps: None,
             net_tx_bps: None,
             power_w: None,
+            gpus: Vec::new(),
         }
     }
 
@@ -2319,6 +2457,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         cluster.create(&node).await.unwrap();
@@ -3120,5 +3259,222 @@ mod tests {
                 (a, vm(12)),
             ]
         );
+    }
+
+    mod gpu_tests {
+        //! 계획 94-6: GPU 기록 파일(`gpu/<주소>.rrd`, `vm-gpu/<id>.rrd`)
+        use orbivisor_types::gpu::{GpuDevice, NodeGpus};
+        use orbivisor_types::metrics::{GpuSample, VmGpuSample};
+
+        use super::*;
+
+        const A: &str = "0000:41:00.0";
+
+        fn gpu(util: f64) -> GpuSample {
+            GpuSample {
+                address: A.into(),
+                util: Some(util),
+                fb_used_mib: Some(1024),
+                temp_c: Some(60.0),
+                ..Default::default()
+            }
+        }
+
+        #[test]
+        fn gpu_addresses_round_trip() {
+            let a = GpuAddr::parse(A).unwrap();
+            assert_eq!(a.to_string(), A);
+            assert_eq!(
+                GpuAddr::parse("ffff:ff:1f.7").unwrap().to_string(),
+                "ffff:ff:1f.7"
+            );
+            for bad in [
+                "0000:41:00",
+                "0000:41:20.0",
+                "0000:41:00.8",
+                "0000:4G:00.0",
+                "00000:41:00.0",
+                "0000:41:00.0 ",
+            ] {
+                assert_eq!(GpuAddr::parse(bad), None, "{bad}");
+            }
+            assert_eq!(GpuAddr::parse("0000:3B:00.0"), None);
+        }
+
+        /// GPU가 있는 점만 GPU·VM GPU 파일에 쓰고 읽는다(아직 쓰지 않은 점은 저장소에서). GPU가 없으면 파일을 만들지 않는다.
+        #[test]
+        fn gpu_points_are_written_apart_and_read() {
+            let f = Fx::new();
+            let vm = Uuid::from_u128(7);
+            for k in 0..24 {
+                let t = T0 + k * 5_000;
+                f.store.push_node(NodeSample {
+                    gpus: vec![gpu(k as f64)],
+                    ..node_at(t, 1.0)
+                });
+                f.store.push_vm(
+                    vm,
+                    VmSample {
+                        gpus: vec![VmGpuSample {
+                            address: A.into(),
+                            util: Some(30.0),
+                            fb_used_mib: Some(512),
+                            ..Default::default()
+                        }],
+                        ..vm_at(t, 1.0)
+                    },
+                );
+            }
+            f.clock.set(T0 + 121_000);
+            assert_eq!(f.history.flush(&HashMap::new()), 0);
+            let dir = f.metrics_dir();
+            assert!(rrd::gpu_path(&dir, A).exists());
+            assert!(rrd::vm_gpu_path(&dir, vm).exists());
+            let q = HistoryQuery {
+                scope: HistoryScope::Gpu { address: A.into() },
+                from: T0,
+                until: T0 + 115_000,
+                points: 300,
+            };
+            let r = f.history.read(&q).unwrap();
+            assert_eq!(r.columns["util"].avg[3], Some(3.0));
+            assert_eq!(r.columns["temp_c"].avg[0], Some(60.0));
+            let q = HistoryQuery {
+                scope: HistoryScope::VmGpu { id: vm },
+                ..q
+            };
+            assert_eq!(
+                f.history.read(&q).unwrap().columns["util"].avg,
+                vec![Some(30.0); 24]
+            );
+            let bad = HistoryQuery {
+                scope: HistoryScope::Gpu {
+                    address: "41:00.0".into(),
+                },
+                ..q
+            };
+            assert!(matches!(
+                f.history.read(&bad),
+                Err(HistoryError::Invalid(_))
+            ));
+            // 저장소의 아직 쓰지 않은 점도 보인다.
+            f.store.push_node(NodeSample {
+                gpus: vec![gpu(99.0)],
+                ..node_at(T0 + 120_000, 1.0)
+            });
+            let q = HistoryQuery {
+                scope: HistoryScope::Gpu { address: A.into() },
+                from: T0 + 120_000,
+                until: T0 + 125_000,
+                points: 10,
+            };
+            assert_eq!(
+                f.history.read(&q).unwrap().columns["util"].avg[0],
+                Some(99.0)
+            );
+            // 밀어 넘긴 VM GPU 파일을 받는다.
+            let (bytes, _) = f.history.file_bytes(Key::VmGpu(vm)).unwrap().unwrap();
+            let g = Fx::new();
+            g.history.receive(vm, &bytes).unwrap();
+            assert!(rrd::vm_gpu_path(&g.metrics_dir(), vm).exists());
+            assert!(!rrd::vm_path(&g.metrics_dir(), vm).exists());
+        }
+
+        /// 완료 기준: GPU가 없는 노드는 GPU 전과 같은 파일만 만든다(같은 바이트).
+        #[test]
+        fn a_node_without_gpus_writes_the_same_files() {
+            let f = Fx::new();
+            let vm = Uuid::from_u128(7);
+            f.push(24, Some((vm, 10.0)));
+            f.clock.set(T0 + 121_000);
+            f.history.flush(&HashMap::new());
+            let dir = f.metrics_dir();
+            assert!(!dir.join(rrd::GPU_DIR).exists());
+            assert!(!dir.join(rrd::VM_GPU_DIR).exists());
+            // 같은 점을 계획 94-6 전 모양(새 칸 없음)으로 쓴 파일과 바이트가 같다: 표본 JSON에 새 칸이 없고 파일 칸 목록도 그대로다.
+            let json = serde_json::to_value(node_at(T0, 1.0)).unwrap();
+            assert!(json.get("gpus").is_none() && json.get("power_gpu_w").is_none());
+            assert!(
+                serde_json::to_value(vm_at(T0, 1.0))
+                    .unwrap()
+                    .get("gpus")
+                    .is_none()
+            );
+            let node = std::fs::read(rrd::node_path(&dir)).unwrap();
+            let g = Fx::new();
+            g.push(24, Some((vm, 10.0)));
+            g.clock.set(T0 + 121_000);
+            g.history.flush(&HashMap::new());
+            assert_eq!(
+                std::fs::read(rrd::node_path(&g.metrics_dir())).unwrap(),
+                node
+            );
+        }
+
+        /// GPU 파일은 이 노드가 알린 GPU 목록에서 빠진 장치의 것을 두 차례 연속 후보일 때 지운다(목록을 알리지 않았으면 둔다).
+        /// VM GPU 파일은 VM 기록처럼 지운 VM의 것을 지우고, 기능 `gpu`를 아는 주인 노드에만 밀어 넘긴다.
+        #[tokio::test]
+        async fn gpu_files_follow_the_node_list_and_the_vm() {
+            let f = Fx::new();
+            let (cluster, NodeId(me)) = single_node(&f.dir.path().join("cluster")).await;
+            let cluster = Arc::new(cluster);
+            let plain = add_node(&cluster, "plain", &[METRICS_HISTORY]).await;
+            let gpu_node = add_node(&cluster, "gpu", &[METRICS_HISTORY, GPU]).await;
+            let to_plain = add_vm(&cluster, "to-plain", Some(plain)).await;
+            let to_gpu = add_vm(&cluster, "to-gpu", Some(gpu_node)).await;
+            let gone = Uuid::now_v7();
+            let (kept, lost) = (
+                GpuAddr::parse(A).unwrap(),
+                GpuAddr::parse("0000:42:00.0").unwrap(),
+            );
+            for key in [
+                Key::Gpu(kept),
+                Key::Gpu(lost),
+                Key::VmGpu(to_plain),
+                Key::VmGpu(to_gpu),
+                Key::VmGpu(gone),
+            ] {
+                f.history.handle(key, true).unwrap().unwrap();
+            }
+            f.clock.set(T0 + 600_000);
+            let pusher = Arc::new(FakePusher::default());
+            let history = Arc::new(f.history);
+            let mut scanner = Scanner::new(history.clone(), cluster.clone(), pusher.clone());
+            let dir = f.dir.path().join(DIR);
+            // 목록을 알리지 않은 노드: GPU 파일을 둔다.
+            scanner.scan().await;
+            scanner.scan().await;
+            assert_eq!(history.gpu_files(), [kept, lost]);
+            assert_eq!(*pusher.pushed.lock().unwrap(), [(gpu_node, to_gpu)]);
+            assert!(!rrd::vm_gpu_path(&dir, gone).exists());
+            assert!(rrd::vm_gpu_path(&dir, to_plain).exists());
+            // 목록에서 빠진 장치의 파일은 두 차례 뒤에 지운다.
+            let mut me_node: orbivisor_types::node::Node = Resource::new(
+                "self",
+                NodeSpec {
+                    sdn: None,
+                    host_resources: None,
+                    address: "self:8006".into(),
+                    maintenance: false,
+                    witness: false,
+                    roles: None,
+                    gpu: None,
+                },
+            );
+            me_node.id = me;
+            me_node.status.gpus = Some(NodeGpus {
+                devices: vec![GpuDevice {
+                    address: A.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            cluster.create(&me_node).await.unwrap();
+            scanner.scan().await;
+            assert_eq!(history.gpu_files(), [kept, lost]);
+            scanner.scan().await;
+            assert_eq!(history.gpu_files(), [kept]);
+            cluster.shutdown().await.unwrap();
+        }
     }
 }

@@ -53,6 +53,7 @@ import {
   type Column,
   DEFAULT_LAYOUT,
   ENERGY,
+  GPU,
   type HomeLayout,
   PLACE,
   placeOf,
@@ -107,7 +108,11 @@ const handleOf = (id: WidgetId) => `[data-edit-handle="${id}"]`;
 function useHidden({ layout, visible, unavailable, phone }: EditProps) {
   const { t } = useTranslation();
   // 에너지 카드(계획 93-7)는 그릴 배치에 있을 때만(전력 원천이 있는 클러스터 — `withEnergy`) 고를 수 있다
-  const all: readonly WidgetId[] = layout.order.includes(ENERGY) ? [...WIDGETS, ENERGY] : WIDGETS;
+  // GPU 카드(계획 94-8b)도 같다(GPU를 알린 노드가 있는 클러스터 — `withGpuCard`)
+  const all: readonly WidgetId[] = [
+    ...WIDGETS,
+    ...([ENERGY, GPU] as const).filter((w) => layout.order.includes(w)),
+  ];
   const items = all.filter((w) => !visible.includes(w));
   const reason = (w: WidgetId) =>
     unavailable.has(w)

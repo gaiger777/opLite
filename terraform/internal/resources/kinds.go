@@ -125,7 +125,7 @@ func grantName(key string) string {
 
 var folderExcluded = map[string]string{"folder": "metadata.folder (a path)"}
 
-// Kinds are the seventeen resources (§10.2; alert rules and HA checks — plan 82).
+// Kinds are the twenty resources (§10.2; alert rules and HA checks — plan 82; node groups and GPU pools — plan 94).
 var Kinds = []*Kind{
 	{
 		TypeName:    "folder",
@@ -241,7 +241,10 @@ var Kinds = []*Kind{
 			{Name: "ha", Type: Dynamic, Description: "HA: `true`/`false` or an object."},
 			{Name: "hugepages", Type: String},
 			{Name: "numa", Type: Dynamic},
-			{Name: "placement", Type: Dynamic},
+			{Name: "placement", Type: Dynamic, Description: "Placement: `{ pinned = true }` keeps the balancer from moving it; `{ node_group = \"gpu-a100\", mode = \"soft\" }` puts it on the nodes of a node group (`mode` `hard` — the default — or `soft`)."},
+			{Name: "gpus", Type: Dynamic, Description: "GPU requests: list of `{ pool = \"a100\", profile = \"A100-3-20C\", count = 2 }` (`profile` for vgpu and mig pools; `device = \"0000:41:00.0\"` pins one device and needs the VM's node; `display = true` makes it the main display). Leave out `count = 1`, `display = false` and `pin = \"hard\"`: they are the defaults and the server does not echo them. A GPU VM pins all its memory and cannot live-migrate."},
+			{Name: "gpu_policy", Type: String, Description: "What a drain or DPM does with this GPU VM, which cannot live-migrate: `block` (default), `restart` (shut down and start on another GPU node) or `stop`."},
+			{Name: "gpu_guest_metrics", Type: Bool, Description: "Read passthrough GPU metrics through the guest agent (`nvidia-smi` in the guest; default false)."},
 			{Name: "replication", Type: Dynamic},
 			{Name: "restart", Type: String, Description: "Restart policy."},
 			{Name: "snapshot_schedule", Type: Dynamic},
@@ -265,9 +268,38 @@ var Kinds = []*Kind{
 			{Name: "vm_tag", Type: String},
 			{Name: "nodes", Type: StringList, Description: "Node names."},
 			{Name: "node_tag", Type: String},
+			{Name: "node_group", Type: String, Description: "The members of this node group (VM and node rules; instead of `nodes` or `node_tag`)."},
 			{Name: "weight", Type: Int},
 			{Name: "enabled", Type: Bool},
 			{Name: "ha_may_violate", Type: Bool},
+		},
+	},
+	{
+		TypeName:    "node_group",
+		Manifest:    "NodeGroup",
+		Description: "A node group (a named set of nodes, like an OpenStack host aggregate): nodes by hand, by label and/or every node with GPUs. Placement rules, HA groups, GPU pools and VMs (`placement.node_group`) refer to it by name; `reserve` keeps its nodes for GPU VMs.",
+		Fields: []Field{
+			{Name: "nodes", Type: StringList, Description: "Node names."},
+			{Name: "selector", Type: String, Description: "Nodes with this label, `key=value` (e.g. `gpu=a100`)."},
+			{Name: "auto_gpu", Type: Dynamic, Description: "Every node with a GPU: `{}`, or only the nodes with a device of one GPU pool: `{ pool = \"a100\" }`."},
+			{Name: "reserve", Type: Dynamic, Description: "Keep the nodes for GPU VMs: `{ \"for\" = \"gpu\", mode = \"soft\", weight = 80 }` (`soft` — the default — is a placement penalty, `hard` keeps other VMs out), or for VMs with a label: `{ \"for\" = { labels = \"team=ml\" } }`."},
+			{Name: "description", Type: String},
+			{Name: "metadata", Type: StringMap, Description: "Free key/value metadata."},
+		},
+	},
+	{
+		TypeName:    "gpu_pool",
+		Manifest:    "GpuPool",
+		Description: "A GPU pool: GPUs of one kind used one way (`passthrough`, `vgpu` or `mig`). VMs ask for GPUs by pool name and profile, so they can run on any node with a device of the pool. Give `select` or `devices`, not both.",
+		Fields: []Field{
+			{Name: "mode", Type: String, Required: true, Description: "`passthrough` (a whole device, no profile), `vgpu` (time-sliced NVIDIA vGPU types) or `mig` (MIG-backed vGPU types)."},
+			{Name: "select", Type: Dynamic, Description: "Devices by condition: `{ vendor_id = \"10de\", device_ids = [\"20b5\"], model_contains = \"A100\", node_group = \"gpu\", nodes = [\"svc01\"], vf = false }` (`vendor_id` required; `vf` picks SR-IOV VFs in a passthrough pool)."},
+			{Name: "devices", Type: Dynamic, Description: "Devices by hand: list of `{ node = \"svc01\", address = \"0000:41:00.0\" }`."},
+			{Name: "vgpu_types", Type: StringList, Description: "Allowed vGPU types (vgpu and mig pools, e.g. `[\"L40S-4Q\"]`); empty allows every type the nodes show."},
+			{Name: "mig_layout", Type: StringList, Description: "MIG layout of each GPU (mig pools, e.g. `[\"3g.40gb\", \"2g.20gb\", \"2g.20gb\"]`); a node applies it only to a GPU with no VM."},
+			{Name: "allowed_folders", Type: StringList, Description: "VM folder paths (e.g. \"/prod\") whose VMs may use the pool (empty: every folder)."},
+			{Name: "description", Type: String},
+			{Name: "enabled", Type: Bool, Description: "Give devices to new requests (default true; VMs that have them keep them)."},
 		},
 	},
 	{
@@ -275,7 +307,8 @@ var Kinds = []*Kind{
 		Manifest:    "HaGroup",
 		Description: "An HA group (node priorities for HA VMs).",
 		Fields: []Field{
-			{Name: "nodes", Type: Dynamic, Required: true, Description: "Nodes: list of `{ node = \"name\", priority = 1 }`."},
+			{Name: "nodes", Type: Dynamic, Required: true, Description: "Nodes: list of `{ node = \"name\", priority = 1 }`; `[]` with `node_group`."},
+			{Name: "node_group", Type: String, Description: "The members of this node group instead of `nodes` (all priority 0)."},
 			{Name: "restricted", Type: Bool},
 			{Name: "nofailback", Type: Bool},
 		},

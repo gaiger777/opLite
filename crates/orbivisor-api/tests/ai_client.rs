@@ -1118,6 +1118,7 @@ async fn the_settings_test_works_while_disabled_and_never_connects_from_a_non_eg
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     other.status = NodeStatus {

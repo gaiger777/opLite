@@ -20,6 +20,7 @@ fn host() -> HostProfile {
 
 fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id,
@@ -285,6 +286,7 @@ fn secure_boot_x86_host() -> Option<HostProfile> {
         return None;
     }
     Some(HostProfile {
+        vfio: false,
         arch: Arch::X86_64,
         accel: orbivisor_qemu::Accel::Tcg,
         qemu_binary: PathBuf::from("qemu-system-x86_64"),

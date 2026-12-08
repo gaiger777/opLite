@@ -48,8 +48,8 @@ use crate::resources::{
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, RoomNeed, ScheduleError, cpu_receives, cpu_starts, disk_moves,
-    ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves, numa_receives,
-    numa_starts, room_receives, room_starts, schedule_with,
+    gpu_starts, ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves,
+    numa_receives, numa_starts, room_receives, room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -198,7 +198,7 @@ fn no_node_error(state: &AppState, vm: &Vm, inv: &Inventory, e: ScheduleError) -
 }
 
 /// 루트 `cluster.read`가 없는 사용자에게는 `no_node`의 노드마다 까닭(노드 이름이 든다)을 보이지 않는다 — `/cpu/models`와
-/// 같은 규칙(리뷰 1 M2).
+/// 같은 규칙(리뷰 1 M2). `insufficient_gpu`는 괄호 속 노드마다 까닭을 뗀다.
 pub(crate) fn hide_node_reasons(
     state: &AppState,
     principal: &Principal,
@@ -208,6 +208,13 @@ pub(crate) fn hide_node_reasons(
     {
         e.message = ScheduleError::NoNode.to_string();
         e.details = None;
+    }
+    // 계획 94: GPU 모자람 글도 노드마다 까닭(노드 이름)을 담는다.
+    if e.code == "insufficient_gpu" && !crate::cpu::sees_node_names(state, principal) {
+        e.message = e
+            .message
+            .split_once(" (")
+            .map_or(e.message.clone(), |(head, _)| head.to_string());
     }
     e
 }
@@ -255,6 +262,7 @@ fn schedule_error(e: ScheduleError) -> ApiError {
     let message = e.to_string();
     match e {
         ScheduleError::NoNode => ApiError::conflict("no_node", message),
+        ScheduleError::InsufficientGpu(_) => ApiError::conflict("insufficient_gpu", message),
         ScheduleError::PlacementRule(rules) => placement_rule(message, rules),
     }
 }
@@ -417,10 +425,42 @@ pub(crate) fn prepare_with(
     if spec.ha.as_ref().is_some_and(VmHa::uses_fast_ha) {
         require_feature(&state.cluster, FAST_HA)?;
     }
-    // 고정하지 않음(`pinned: false`)은 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지 못한다.
-    spec.placement = spec.placement.filter(|p| p.pinned);
+    // 고정하지 않음(`pinned: false`)이고 노드 그룹도 없으면 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지
+    // 못한다. 노드 그룹(계획 94)이 없으면 그 세기(`mode`)도 뜻이 없어 버린다.
+    spec.placement = spec.placement.take().and_then(|mut p| {
+        if p.node_group.is_none() {
+            p.mode = Default::default();
+        }
+        (p.pinned || p.node_group.is_some()).then_some(p)
+    });
     if spec.placement.is_some() {
         require_feature(&state.cluster, PLACEMENT)?;
+    }
+    // GPU 청구·이동 정책·게스트 GPU 지표·노드 그룹 배치(계획 94)는 옛 노드가 풀지 못한다(검증보다 먼저).
+    if !spec.gpus.is_empty()
+        || spec.gpu_policy.is_some()
+        || spec.gpu_guest_metrics
+        || spec
+            .placement
+            .as_ref()
+            .is_some_and(|p| p.node_group.is_some())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    }
+    // GPU 칸 검사(설계 §6.1): 풀이 있는지·프로필 규칙·VM당 vGPU 형식 하나·수동 고정은 노드가 있어야 함·메모리 고정
+    orbivisor_types::gpu::request::validate_vm(spec, |name| {
+        inv.gpu_pools
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.spec)
+    })
+    .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    if let Some(group) = spec.placement.as_ref().and_then(|p| p.node_group.as_ref())
+        && !inv.node_groups.iter().any(|g| &g.name == group)
+    {
+        return Err(ApiError::bad_request(format!(
+            "node group {group:?} not found"
+        )));
     }
     if let Some(group) = spec.ha.as_ref().and_then(|ha| ha.group.as_ref())
         && !inv.groups.iter().any(|g| &g.name == group)
@@ -549,6 +589,10 @@ pub(crate) fn prepare_with(
                     .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
             }
         }
+        // 계획 94: 켜진 채 노드를 준 요청도 GPU 자리·노드 그룹·아끼기를 지켜야 한다.
+        if vm.spec.power == PowerState::Running && !placed {
+            gpu_starts(vm, &inv, node).map_err(|e| ApiError::conflict(e.code(), e.to_string()))?;
+        }
         if vm.spec.power == PowerState::Running && !placed {
             let broken = hard_violations(vm, node, &inv, &Assign::default());
             if !broken.is_empty() {
@@ -591,6 +635,11 @@ pub(crate) fn prepare_with(
     let adds = current.is_none_or(|c| !started(c) || c.spec.memory_mib < vm.spec.memory_mib);
     if started(vm) && adds {
         check_ha_capacity(state, &inv, vm)?;
+    }
+    // GPU 할당량은 켤 때 센다(계획 94 §11): 켜진 채 만들기·켜기로 바꾸기·켜진 VM의 GPU 청구 바꾸기
+    let running = |v: &Vm| v.spec.power == PowerState::Running;
+    if running(vm) && current.is_none_or(|c| !running(c) || c.spec.gpus != vm.spec.gpus) {
+        crate::quota::check_gpu_start(&state.cluster, vm.id, &vm.spec)?;
     }
     Ok(())
 }
@@ -678,6 +727,10 @@ fn check_replication(state: &AppState, vm: &Vm, inv: &Inventory) -> Result<(), A
             }
         }
     }
+    // 계획 94-5: GPU 자리가 없는 대상은 막지 않고 알린다(HA가 그 복제본으로 켤 수 없다).
+    for warning in replica_gpu_warnings(vm, inv) {
+        tracing::warn!(vm = %vm.name, "{warning}");
+    }
     if spec.snapshot_schedule.is_some() || count_snapshots(state, vm.id)? > 0 {
         return Err(ApiError::conflict(
             "replication_unsupported",
@@ -688,6 +741,27 @@ fn check_replication(state: &AppState, vm: &Vm, inv: &Inventory) -> Result<(), A
         ));
     }
     Ok(())
+}
+
+/// 복제 대상 노드(계획 55) 가운데 이 GPU VM을 켤 GPU 자리가 없는 노드마다 경고(계획 94-5 — 막지 않는다: 그 노드가 죽은
+/// 노드의 VM을 복제본으로 켜려 해도 GPU가 없다). GPU 청구가 없으면 비어 있다.
+pub(crate) fn replica_gpu_warnings(vm: &Vm, inv: &Inventory) -> Vec<String> {
+    if vm.spec.gpus.is_empty() {
+        return Vec::new();
+    }
+    vm.spec
+        .replication
+        .iter()
+        .filter_map(|t| {
+            let node = inv.nodes.iter().find(|n| n.id == t.node)?;
+            gpu_starts(vm, inv, node).err().map(|e| {
+                format!(
+                    "replication target node {:?} cannot run the VM's GPUs ({e}); HA cannot start the VM from that replica",
+                    node.name
+                )
+            })
+        })
+        .collect()
 }
 
 /// 스펙의 CD-ROM 드라이브에 넣은 ISO 이름들(빈 드라이브는 빼고, 드라이브 순)
@@ -908,6 +982,75 @@ pub(crate) fn check_attachments(
                     }
                 }
             }
+        }
+    }
+    check_gpu_use(state, principal, spec, current)
+}
+
+/// GPU 청구를 넣거나 바꾸면(계획 94 §11) VM 폴더의 `gpu.use`(403)와 청한 풀마다 `allowed_folders`(비면 모두 — VM 폴더나 그
+/// 조상이 목록에 있어야 함, 403)를 본다. 청구가 그대로이거나 빼기만 하면 보지 않는다. 없는 풀은 검증이 400을 낸다.
+pub(crate) fn check_gpu_use(
+    state: &AppState,
+    principal: &Principal,
+    spec: &VmSpec,
+    current: Option<&VmSpec>,
+) -> Result<(), ApiError> {
+    if spec.gpus.is_empty() || current.is_some_and(|c| c.gpus == spec.gpus) {
+        return Ok(());
+    }
+    let target = AuthzTarget::Object {
+        kind: VmSpec::KIND,
+        id: Uuid::nil(),
+        folder: spec.folder,
+    };
+    if !state.authz.allows(principal, Privilege::GpuUse, target) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "permission denied: giving a VM GPUs needs gpu.use on its folder",
+        ));
+    }
+    let pools = state.cluster.list::<orbivisor_types::gpu::GpuPoolSpec>()?.1;
+    let mut folders: Option<Vec<orbivisor_types::folder::Folder>> = None;
+    for name in spec.gpus.iter().map(|r| &r.pool).collect::<BTreeSet<_>>() {
+        let Some(pool) = pools.iter().find(|p| &p.name == name) else {
+            continue;
+        };
+        if pool.spec.allowed_folders.is_empty() {
+            continue;
+        }
+        let folders = match &folders {
+            Some(f) => f,
+            None => folders.insert(
+                state
+                    .cluster
+                    .list::<orbivisor_types::folder::FolderSpec>()?
+                    .1,
+            ),
+        };
+        // VM 폴더와 그 조상(자기 먼저)
+        let mut at = spec.folder;
+        let mut seen = BTreeSet::new();
+        let mut allowed = false;
+        while let Some(id) = at {
+            if pool.spec.allowed_folders.contains(&id) {
+                allowed = true;
+                break;
+            }
+            if !seen.insert(id) {
+                break;
+            }
+            at = folders
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| f.spec.parent);
+        }
+        if !allowed {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                format!("gpu pool {name:?} is not allowed for VMs in this folder"),
+            ));
         }
     }
     Ok(())
@@ -1339,12 +1482,45 @@ pub async fn create_vm(
         .into_iter()
         .chain(orbivisor_types::numa::audit(&vm.spec, None))
         .chain(qos_notes(&vm.spec, None))
+        .chain(gpu_note(&vm.spec, None))
         .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm create {} {}", vm.name, notes.join(" ")));
     }
     let headers = warning_header(&vm.spec);
     Ok((StatusCode::CREATED, headers, Json(public_vm(vm))))
+}
+
+/// GPU 청구가 바뀌었으면 감사 설명 `vm.gpu pool[:profile]xN,…`(계획 94 §11 — 비면 `vm.gpu none`)
+fn gpu_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    let had = before.map_or(&[][..], |b| &b.gpus[..]);
+    if had == &spec.gpus[..] {
+        return None;
+    }
+    let list: Vec<String> = spec
+        .gpus
+        .iter()
+        .map(|r| {
+            let mut s = r.pool.clone();
+            if let Some(p) = &r.profile {
+                s.push(':');
+                s.push_str(p);
+            }
+            if r.count != 1 {
+                s.push_str(&format!("x{}", r.count));
+            }
+            if let Some(d) = &r.device {
+                s.push('@');
+                s.push_str(d);
+            }
+            s
+        })
+        .collect();
+    Some(if list.is_empty() {
+        "vm.gpu none".into()
+    } else {
+        format!("vm.gpu {}", list.join(","))
+    })
 }
 
 /// 만들기 요청의 spec을 푼다. `machine`이 없으면 [`default_machine`]으로 채운다.
@@ -1445,6 +1621,9 @@ fn warning_header(spec: &VmSpec) -> HeaderMap {
 /// 부팅 순서와 `cloud_init`은 다음 재시작 때 적용). `cloud_init.password`가 `********`이면 저장된 비밀번호를 그대로
 /// 둔다(받은 스펙을 고쳐 다시 보내는 길). 경고는 `POST /vms`처럼 `orbivisor-warning`이다.
 ///
+/// 실행 중 VM의 GPU 청구(`gpus`) 바꿈은 핫플러그하지 않고 다음 켤 때 적용할 보류(`gpus`, 자세한 설명
+/// `gpu_hotplug_unsupported`)가 된다(계획 94-4).
+///
 /// `template`은 바꾸지 않는다(`POST`·`DELETE /vms/{key}/template`). 템플릿은 켤 수 없고(`power: running`은 409
 /// `vm_is_template`) 디스크 목록(볼륨·버스·개수)을 바꿀 수 없으며(409 `vm_is_template`) `ha`·`replication`·
 /// `snapshot_schedule`을 가질 수 없다(400). 연결 복제 디스크가 있는 VM의 복제 대상(`replication`)은 400이다.
@@ -1518,6 +1697,7 @@ pub async fn update_vm(
     .into_iter()
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
+    .chain(gpu_note(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2623,7 +2803,9 @@ fn start_spec(
                 let other = schedule_with(&me, &inv, scorer).map_err(|e| {
                     let rules = match e {
                         ScheduleError::PlacementRule(rules) => rules,
-                        ScheduleError::NoNode => broken.clone(),
+                        ScheduleError::NoNode | ScheduleError::InsufficientGpu(_) => {
+                            broken.clone()
+                        }
                     };
                     placement_rule(
                         format!(
@@ -2638,6 +2820,12 @@ fn start_spec(
                 spec.node = Some(other);
             } else if let Err(why) = starts_on(&me, &inv, &node, full)
                 .map_err(|why| ApiError::conflict("no_capacity", cpu_reason(state, principal, why)))
+                .and_then(|()| {
+                    // 계획 94: GPU 자리·노드 그룹·아끼기
+                    gpu_starts(&me, &inv, &node).map_err(|e| {
+                        ApiError::conflict(e.code(), cpu_reason(state, principal, e.to_string()))
+                    })
+                })
                 .and_then(|()| {
                     // 계획 86: 오버커밋 한도(설정이 있을 때만)
                     room_starts(&me, &inv, &node).map_err(|r| {
@@ -2668,6 +2856,8 @@ fn start_spec(
     if spec.power != PowerState::Running {
         me.spec = spec.clone();
         check_ha_capacity(state, &Inventory::load(&state.cluster)?, &me)?;
+        // GPU 할당량(계획 94 §11)은 켤 때 센다.
+        crate::quota::check_gpu_start(&state.cluster, id, spec)?;
         // 꺼진 TPM VM을 켤 노드가 지금 TPM 상태를 얻을 수 없으면 켜지 않는다(409
         // `tpm_state_unavailable`, 작업자도 켜지 않고 기다린다).
         if let Some(now) = state.cluster.get::<VmSpec>(id)?.filter(is_stopped) {
@@ -2868,7 +3058,8 @@ pub(crate) enum RuleCheck {
 /// 배치 규칙을 어기면(자리 잡은 hard affinity 상대가 있는 VM 하나만 옮기기 포함) 409 `placement_rule`
 /// (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
 /// ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
-/// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다.
+/// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다. GPU VM은
+/// 409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다).
 ///
 /// `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
 /// 바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
@@ -3006,6 +3197,138 @@ async fn pick_migration_target(state: &AppState, vm: &Vm) -> Result<Node, ApiErr
     lookup::<NodeSpec>(&state.cluster, &target.to_string())
 }
 
+/// `POST /vms/{key}/move`의 요청(계획 94-5)
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VmMoveRequest {
+    /// 옮겨 갈 노드(이름이나 id)
+    pub node: String,
+    /// 끄고 옮겨 켠다. 지금은 `true`만 받는다(라이브는 `POST /vms/{key}/migrate`).
+    #[serde(default)]
+    pub cold: bool,
+}
+
+/// VM을 끄고 노드 `node`로 옮겨 다시 켤 Task(`vm-move-cold`)를 이 노드에 만든다(202, 계획 94-5). GPU VM처럼 라이브로 옮길 수
+/// 없는 VM을 옮기는 길이다. 꺼진 VM은 노드만 바꾼다. `cold`가 아니면 400, 모든 노드가 `gpu`를 알아야 하고(409
+/// `cluster_upgrading`), 템플릿은 409 `vm_is_template`, 이미 그 노드면 400, 바쁘면 409 `vm_busy`, 노드 로컬 풀 디스크가 있으면
+/// 409 `migration_unsupported`(공유 디스크만 옮긴다), 노드 로컬 풀의 ISO가 CD에 있으면 409 `cdrom_local`, 대상이 켤 수 없으면
+/// 409(GPU 자리 `insufficient_gpu` 같은 까닭 코드, 그 밖은 `no_capacity`), hard 배치 규칙을 어기면 409 `placement_rule`이다.
+/// Task는 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다.
+#[utoipa::path(post, path = "/vms/{key}/move", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = VmMoveRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn move_vm(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<VmMoveRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    if !req.cold {
+        return Err(ApiError::bad_request(
+            "only cold moves are supported here (cold: true); use POST /vms/{key}/migrate to migrate live",
+        ));
+    }
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    let target = lookup::<NodeSpec>(&state.cluster, &req.node)?;
+    let task = start_cold_move(&state, vm.id, target.id, state.node).await?;
+    audit.detail(format!("cold move to {}", target.name));
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// [`move_vm`]의 확인을 하고 꺼서 옮기기 Task를 노드 `runner`에 만든다(비우기·HA 되돌아가기도 쓴다 — 권한은 보지 않는다).
+pub(crate) async fn start_cold_move(
+    state: &AppState,
+    vm: Uuid,
+    target: Uuid,
+    runner: Uuid,
+) -> Result<Task, ApiError> {
+    let _lock = state.vm_lock.lock().await;
+    require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
+    check_not_template(&vm)?;
+    if vm.status.fleet_held() {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!("VM {:?} is moving to or from another cluster", vm.name),
+        ));
+    }
+    let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
+    if vm.spec.node == Some(target.id) {
+        return Err(ApiError::bad_request(format!(
+            "VM {:?} is already on node {:?}",
+            vm.name, target.name
+        )));
+    }
+    check_not_busy(state, &vm)?;
+    check_no_snapshot_task(state, &vm)?;
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    if tasks.iter().any(|t| {
+        t.spec.target == vm.id
+            && !t.status.state.is_finished()
+            && matches!(t.spec.op, TaskOp::VmMoveCold { .. } | TaskOp::VmHotplug)
+    }) {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "VM {:?} is being moved or changed; try again when the task has finished",
+                vm.name
+            ),
+        ));
+    }
+    let inv = Inventory::load(&state.cluster)?;
+    if !disk_moves(&vm.spec, &inv, None).is_empty() {
+        return Err(ApiError::conflict(
+            "migration_unsupported",
+            format!(
+                "VM {:?} has disks on node-local pools; a cold move moves only VMs on shared storage",
+                vm.name
+            ),
+        ));
+    }
+    if let Some(message) = local_cdrom(&vm, &inv) {
+        return Err(ApiError::conflict("cdrom_local", message));
+    }
+    cold_move_fits(&vm, &inv, target.id)?;
+    create_task(
+        &state.cluster,
+        TaskOp::VmMoveCold { node: target.id },
+        vm.id,
+        runner,
+    )
+    .await
+}
+
+/// 꺼서 옮길 VM을 노드 `target`에서 켤 수 있는지(켤 때와 같은 노드 조건 — GPU 자리·노드 그룹·아끼기 포함 — 과 hard 배치
+/// 규칙). 아니면 409(까닭 코드, 그 밖의 노드 조건은 `no_capacity`, 규칙은 `placement_rule`)다. 꺼서 옮기기 Task도 끈 뒤 다시
+/// 본다.
+pub(crate) fn cold_move_fits(vm: &Vm, inv: &Inventory, target: Uuid) -> Result<(), ApiError> {
+    let Some(node) = inv.nodes.iter().find(|n| n.id == target) else {
+        return Err(ApiError::not_found(format!("node {target} not found")));
+    };
+    crate::scheduler::vm_fits_why(vm, inv, node, &Assign::default()).map_err(|e| {
+        let code = match &e {
+            crate::scheduler::FitError::Other(_) => "no_capacity",
+            e => e.code(),
+        };
+        ApiError::conflict(code, format!("cannot move VM {:?}: {e}", vm.name))
+    })?;
+    let broken = hard_violations(vm, node, inv, &Assign::default());
+    if !broken.is_empty() {
+        return Err(ApiError::conflict(
+            "placement_rule",
+            format!(
+                "cannot move VM {:?} to node {:?}: placement rule {}",
+                vm.name,
+                node.name,
+                broken.join(", ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VmReplicateRequest {
@@ -3116,6 +3439,16 @@ async fn check_migration(
 ) -> Result<MigrationChecked, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
     check_not_template(&vm)?;
+    // GPU VM(계획 94-4)은 vfio 장치 상태를 옮길 수 없어 라이브로 옮기지 않는다.
+    if !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty() {
+        return Err(ApiError::conflict(
+            "gpu_live_migration_unsupported",
+            format!(
+                "VM {:?} has GPUs and cannot be migrated live; stop the VM and start it on another node, or use `vm move --cold`",
+                vm.name
+            ),
+        ));
+    }
     let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
     if let Some(source) = source
         && vm.spec.node != Some(source)

@@ -285,6 +285,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::RecoveryPlan => &[SubjectKind::RecoveryPlan],
             SubjectKind::Cluster => &[SubjectKind::Cluster],
             SubjectKind::ApiToken => &[SubjectKind::ApiToken],
+            SubjectKind::GpuPool => &[SubjectKind::GpuPool],
         },
     }
 }
@@ -413,6 +414,10 @@ fn shape(
         // 흐름 조건(계획 89)은 VM 노드의 수집기 분 칸으로 1분마다 세는 값이라 트리의 잎 세계(`NodeWorld`)에 없다.
         if c.is_flow() {
             return Err(AlertRuleError::TreeFlow(c.kind()).at(path));
+        }
+        // GPU 조건(계획 94-6)은 GPU 주소마다·풀마다 보는 판정이라 트리의 잎 세계에 없다.
+        if c.is_gpu() {
+            return Err(AlertRuleError::TreeGpu(c.kind()).at(path));
         }
         if c.is_event() {
             if t.for_secs != 0 {

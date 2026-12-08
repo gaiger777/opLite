@@ -254,6 +254,17 @@ impl Adapter for VmAdapter {
         if let Some(g) = spec.pointer("/ha/group").and_then(Value::as_str) {
             out.push((ManifestKind::HaGroup, g.to_string()));
         }
+        // GPU 풀(`gpus[].pool`)과 노드 그룹(`placement.node_group`)도 VM보다 먼저(계획 94)
+        out.extend(refs_of(
+            ManifestKind::GpuPool,
+            names_at(spec, "gpus", "pool"),
+        ));
+        if let Some(g) = spec
+            .pointer("/placement/node_group")
+            .and_then(Value::as_str)
+        {
+            out.push((ManifestKind::NodeGroup, g.to_string()));
+        }
         out
     }
 
@@ -307,6 +318,28 @@ impl Adapter for VmAdapter {
                         && let Some(ha) = spec.get_mut("ha").and_then(Value::as_object_mut)
                     {
                         ha.remove("group");
+                    }
+                    // 같은 계획이 먼저 만들 GPU 풀·노드 그룹도 아직 없다(계획 94 — 그 청구는 VM 단계가 본다).
+                    let planned_kind = |kind: ManifestKind, name: Option<&str>| {
+                        name.is_some_and(|n| {
+                            check.planned.docs.contains_key(&(kind, n.to_string()))
+                        })
+                    };
+                    if let Some(gpus) = spec.get_mut("gpus").and_then(Value::as_array_mut) {
+                        gpus.retain(|g| {
+                            !planned_kind(
+                                ManifestKind::GpuPool,
+                                g.get("pool").and_then(Value::as_str),
+                            )
+                        });
+                    }
+                    if planned_kind(
+                        ManifestKind::NodeGroup,
+                        spec.pointer("/placement/node_group")
+                            .and_then(Value::as_str),
+                    ) && let Some(p) = spec.get_mut("placement").and_then(Value::as_object_mut)
+                    {
+                        p.remove("node_group");
                     }
                     let req = VmCheckRequest {
                         name: check.name.to_string(),

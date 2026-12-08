@@ -1,0 +1,52 @@
+{
+  "devices": [
+    {
+      "address": "0000:41:00.0",
+      "device_id": "20b5",
+      "driver": "nvidia",
+      "iommu_group": 40,
+      "isolation": {
+        "state": "isolated"
+      },
+      "memory_mib": 81920,
+      "mig": {
+        "enabled": true,
+        "instances": [
+          {
+            "gi": 1,
+            "placement": 0,
+            "profile": "3g.40gb"
+          },
+          {
+            "gi": 2,
+            "placement": 4,
+            "profile": "2g.20gb"
+          },
+          {
+            "gi": 3,
+            "placement": 6,
+            "profile": "2g.20gb"
+          }
+        ]
+      },
+      "model": "NVIDIA A100 80GB PCIe",
+      "numa_node": 0,
+      "vendor": "nvidia",
+      "vendor_id": "10de",
+      "vfs": {
+        "enabled": 0,
+        "total": 20
+      }
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "nvidia": {
+    "driver": "550.90.05",
+    "nvml": true,
+    "vgpu_manager": false
+  },
+  "vfio": true
+}

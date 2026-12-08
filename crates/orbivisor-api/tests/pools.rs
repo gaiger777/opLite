@@ -371,6 +371,7 @@ async fn volume_tasks_go_to_the_lowest_ready_node(backend: Value) {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     low.id = Uuid::nil();
@@ -434,6 +435,7 @@ async fn volume_tasks_never_go_to_a_witness() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     witness.id = Uuid::nil();
@@ -549,6 +551,7 @@ async fn other_node(env: &Env, name: &str, online: bool, pools: &[&str]) -> Uuid
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = online;

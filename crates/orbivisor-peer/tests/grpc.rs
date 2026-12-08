@@ -361,6 +361,8 @@ impl MetricsSource for FakeMetrics {
                 power_age_s: None,
                 power_estimated: false,
                 co2_rate: None,
+                gpus: Vec::new(),
+                power_gpu_w: None,
             })
             .collect();
         MetricsReply {
@@ -672,6 +674,7 @@ async fn leader_records_when_nodes_go_offline_and_come_back() {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = node.id().0;
@@ -739,6 +742,7 @@ async fn new_leader_does_not_revive_nodes_recorded_offline() {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = node.id().0;
@@ -823,6 +827,7 @@ async fn register_nodes(
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = node.id().0;
@@ -992,6 +997,7 @@ async fn a_leftover_record_of_a_removed_node_does_not_keep_pinging() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     nodes[0].cluster.create(&gone).await.unwrap();
@@ -3665,6 +3671,7 @@ async fn members_serve_their_configuration_history() {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = node.id().0;

@@ -1319,6 +1319,9 @@ mod tests {
             secure_boot: false,
             guest_agent: None,
             folder: None,
+            gpu_guest_metrics: false,
+            gpu_policy: None,
+            gpus: vec![],
         }
     }
 

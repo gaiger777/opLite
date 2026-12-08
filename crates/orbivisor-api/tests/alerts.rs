@@ -540,6 +540,7 @@ async fn add_node(env: &Env, name: &str, status: NodeStatus) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     r.status = status;
@@ -3148,13 +3149,18 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = orbivisor_types::alert::default_safety_rules();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
         names(&rig.env),
         [
             "default-capacity-runway",
+            "default-gpu-ecc-uncorrectable",
+            "default-gpu-missing",
+            "default-gpu-pool-exhausted",
+            "default-gpu-temperature",
+            "default-gpu-xid",
             "default-ha-capacity-insufficient",
             "default-hw-disk-failing",
             "default-hw-memory-errors",
@@ -3173,7 +3179,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 9);
+    assert_eq!(names(&rig.env).len(), 14);
     engine.shutdown().await;
 }
 
@@ -3211,6 +3217,11 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
     assert_eq!(
         names,
         [
+            "default-gpu-ecc-uncorrectable",
+            "default-gpu-missing",
+            "default-gpu-pool-exhausted",
+            "default-gpu-temperature",
+            "default-gpu-xid",
             "default-hw-disk-failing",
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
@@ -3264,8 +3275,8 @@ async fn hardware_defaults_wait_for_every_node() {
             .count()
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
-    // 86·91-4·92·93 규칙 하나씩은 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 19);
+    // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯은 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 24);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3294,10 +3305,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 23
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 28
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 23);
+    assert_eq!(default_rules(&rig.env).len(), 28);
     engine.shutdown().await;
 }
 
@@ -3399,6 +3410,11 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-dr-rpo-exceeded",
             "default-dr-run-failed",
             "default-dr-source-returned",
+            "default-gpu-ecc-uncorrectable",
+            "default-gpu-missing",
+            "default-gpu-pool-exhausted",
+            "default-gpu-temperature",
+            "default-gpu-xid",
             "default-ha-capacity-insufficient",
             "default-hw-disk-failing",
             "default-hw-memory-errors",
@@ -3436,7 +3452,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 21);
+    assert_eq!(default_rules(&rig.env).len(), 26);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4085,7 +4101,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93)
-    assert_eq!(default_rules(&rig.env).len(), 23);
+    assert_eq!(default_rules(&rig.env).len(), 28);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4108,7 +4124,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 22);
+    assert_eq!(default_rules(&rig.env).len(), 27);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -4163,6 +4179,7 @@ async fn ha_capacity_insufficient_fires_after_for_secs_and_resolves() {
             }],
             restricted: true,
             nofailback: false,
+            node_group: None,
         },
     );
     rig.env.cluster.create(&group).await.unwrap();
@@ -4465,5 +4482,117 @@ async fn a_node_that_failed_to_wake_raises_node_wake_failed() {
         assert!(tokio::time::Instant::now() < deadline, "{rule}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    engine.shutdown().await;
+}
+
+/// 계획 94-6: 노드 표본의 GPU에 치명 Xid(79)가 보이면 `gpu_xid`가 그 GPU에 울리고(대상 노드, `component`는 주소), 풀이 이름으로
+/// 넣은 장치가 노드의 GPU 목록에서 빠지면 리더의 `gpu_missing`이 울린다. 목록에 있는 장치는 조용하다.
+#[tokio::test]
+async fn gpu_xid_and_missing_gpus_raise_alerts() {
+    use orbivisor_types::gpu::{GpuDevice, GpuMode, GpuPool, GpuPoolSpec, NodeGpus, PoolDevice};
+    use orbivisor_types::metrics::{GpuSample, XidCount};
+    let (here, gone) = ("0000:41:00.0", "0000:42:00.0");
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let me = rig.env.node;
+    let mut node = rig.env.cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    node.status.gpus = Some(NodeGpus {
+        devices: vec![GpuDevice {
+            address: here.into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(me, &node.status)
+        .await
+        .unwrap();
+    let pool = GpuPool::new(
+        "pt",
+        GpuPoolSpec {
+            mode: GpuMode::Passthrough,
+            select: None,
+            devices: [here, gone]
+                .map(|a| PoolDevice {
+                    node: "node1".into(),
+                    address: a.into(),
+                })
+                .to_vec(),
+            vgpu_types: vec![],
+            mig_layout: vec![],
+            allowed_folders: vec![],
+            description: None,
+            enabled: true,
+        },
+    );
+    rig.env.cluster.create(&pool).await.unwrap();
+    *rig.metrics.node.lock().unwrap() = Some(NodeSample {
+        gpus: vec![GpuSample {
+            address: here.into(),
+            xids: vec![XidCount {
+                xid: 79,
+                count: 1,
+                last_t: T0 - 60_000,
+            }],
+            ..Default::default()
+        }],
+        ..NodeSample::from_values(T0, &[None; 9])
+    });
+    rig.rule(
+        "xid",
+        json!({"condition": {"kind": "gpu_xid"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "missing",
+        json!({"condition": {"kind": "gpu_missing"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    // 트리에는 넣을 수 없다.
+    let (status, body) = rig
+        .env
+        .admin()
+        .await
+        .post(
+            "/alert-rules",
+            json!({"name": "tree", "spec": {"condition": {"kind": "any", "of": [{"kind": "node_offline"}, {"kind": "gpu_missing"}]}}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let engine = rig.engine();
+    let hits = rig.hook.wait(2).await;
+    let mut texts: Vec<String> = hits
+        .iter()
+        .map(|h| h.json()["text"].as_str().unwrap().to_string())
+        .collect();
+    texts.sort();
+    assert!(
+        texts[0].starts_with(&format!(
+            "*[Orbivisor test] FIRING critical: missing on node1/{gone}*"
+        )) && texts[0].contains("GPU pool pt uses it"),
+        "{texts:?}"
+    );
+    assert!(
+        texts[1].starts_with(&format!(
+            "*[Orbivisor test] FIRING critical: xid on node1/{here}*"
+        )) && texts[1].contains("Value: 79"),
+        "{texts:?}"
+    );
+    let a = rig
+        .wait_alerts(|a| state_of(a) == ["firing", "firing"])
+        .await;
+    let xid = a["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["rule_name"] == "xid")
+        .unwrap();
+    assert_eq!(xid["subject"]["component"], here, "{a}");
+    let admin = rig.env.admin().await;
+    let (_, rule) = admin.get("/alert-rules/missing").await;
+    let active = rule["status"]["active"].as_array().unwrap();
+    assert_eq!(active.len(), 1, "{rule}");
+    assert_eq!(active[0]["subject"]["component"], gone);
     engine.shutdown().await;
 }

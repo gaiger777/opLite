@@ -116,6 +116,7 @@ async fn node_with(
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -155,6 +156,7 @@ async fn node_with(
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();
@@ -1060,6 +1062,7 @@ async fn group(env: &Env, name: &str, nodes: &[(&str, u32)], restricted: bool, n
                 .collect(),
             restricted,
             nofailback,
+            node_group: None,
         },
     );
     env.cluster.create(&g).await.unwrap();
@@ -1087,6 +1090,7 @@ async fn rule_with(
         weight: None,
         enabled: true,
         ha_may_violate: false,
+        node_group: None,
     };
     tweak(&mut spec);
     let r: Resource<PlacementRuleSpec, PlacementRuleStatus> = Resource::new(name, spec);
@@ -1622,6 +1626,7 @@ async fn relocates_a_vm_that_failed_too_often_then_gives_up() {
             relocations: ha.relocations.clone(),
             relocated_from: Some(from),
             error: Some("gave up after 1 relocations".into()),
+            waiting: None,
             evict: None,
         }
     );

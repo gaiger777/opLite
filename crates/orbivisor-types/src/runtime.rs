@@ -79,6 +79,34 @@ pub struct VmRuntimeSpec {
     /// 정의와 바이트까지 같다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest_os: Option<VmGuestOs>,
+    /// 붙일 GPU(계획 94-4, 노드 할당기가 고르고 만든 것). 비면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<RuntimeGpu>,
+}
+
+/// QEMU에 붙일 GPU 하나(`vfio-pci`, 계획 94-4)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeGpu {
+    pub source: GpuSource,
+    /// 같은 slot의 다른 함수(오디오 `.1` 따위) — passthrough만, 같은 루트 포트에 함수로 붙인다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<String>,
+    /// 이 GPU가 주 화면이다(흉내 화면을 빼고 BIOS면 `x-vga=on`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub display: bool,
+    /// 장치의 64비트 BAR 합(바이트, sysfs `resource`). q35의 `pci-hole64-size`를 정한다. 모르면 0.
+    #[serde(default)]
+    pub bar_bytes: u64,
+}
+
+/// GPU를 QEMU에 넘기는 길
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GpuSource {
+    /// PCI 장치(`vfio-pci,host=`) — passthrough GPU나 벤더 VFIO vGPU의 VF
+    Pci(String),
+    /// mdev vGPU(`vfio-pci,sysfsdev=/sys/bus/mdev/devices/<uuid>`)
+    Mdev(Uuid),
 }
 
 /// QEMU 스레드를 둘 호스트 CPU(계획 64 §10). 작업자·받는 쪽이 이 노드의 세 집합과 배치로 셈해 드라이버에 준다.

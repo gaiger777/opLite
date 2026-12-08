@@ -3,6 +3,7 @@
 // (배포 대화상자와 같은 `cloneBody`). 서버 미리 확인 본문(`POST /vm-checks`)도 여기서 짠다.
 import type { components } from "@/api/schema";
 import type { VmSpec } from "@/api/types";
+import { withGpu } from "@/gpu/use/model";
 import { sdnNetworkNamed, splitList } from "@/sdn/ips";
 import { poolFormats } from "@/storage/pools";
 import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
@@ -135,7 +136,10 @@ export function requests(s: BuilderState, ctx: BuilderCtx): BuilderRequest[] {
     {
       method: "POST",
       path: "/vms",
-      body: { name: v.name, spec: toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)) },
+      body: {
+        name: v.name,
+        spec: withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
+      },
     },
   ];
 }
@@ -162,7 +166,7 @@ export function checkBody(
   return {
     name: v.name,
     labels: {},
-    spec: toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)),
+    spec: withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
     volumes: volumeRequests(s, ctx),
     rules: rule && !made(rule) ? [rule] : [],
   };
