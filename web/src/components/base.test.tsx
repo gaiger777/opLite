@@ -114,8 +114,8 @@ describe("EmptyState", () => {
 
 describe("icons", () => {
   it("has its own icon for each sidebar group", () => {
-    expect(Object.keys(GROUP_ICONS)).toHaveLength(7);
-    expect(new Set(Object.values(GROUP_ICONS)).size).toBe(7);
+    expect(Object.keys(GROUP_ICONS)).toHaveLength(6);
+    expect(new Set(Object.values(GROUP_ICONS)).size).toBe(6);
   });
 
   it("does not reuse an action icon for another action", () => {

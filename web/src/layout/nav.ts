@@ -162,6 +162,25 @@ export const GROUPS: NavGroup[] = [
           { to: "/isos", key: "nav.item.isos" },
         ],
       },
+      // 이전 묶음이 항목 하나뿐이라 VM을 들이고 내보내는 이 항목을 가상 머신 묶음에 둔다(2차 고도화 2일차 — 주소는 그대로).
+      // VMware는 원본 선택지 하나다(계획 80 §5): 모든 원본의 합친 목록 `/migrations`, 새 이전 마법사 `/migrations/-new`(원본
+      // 카드), 원본 연결 `/migrations/sources`. 원본마다의 상세(`/vmware-migrations/<이름>`, `/imports/<이름>`)도 이 항목이다.
+      // VM 내보내기(OVA로 내보냄)는 이 항목의 탭이다(계획 80 리뷰 1 — 메뉴 높이).
+      {
+        id: "migrate",
+        key: "nav.menu.migrate",
+        pages: [
+          { to: "/migrations", key: "nav.menu.migrate", keywords: "nav.migrationsKeywords" },
+          {
+            to: "/migrations/sources",
+            key: "nav.migrationSources",
+            kind: "vmware-source",
+            keywords: "nav.vmwareSourcesKeywords",
+          },
+          { to: "/vm-exports", key: "nav.vmExports", keywords: "nav.vmExportsKeywords" },
+        ],
+        match: ["/vmware-migrations", "/imports"],
+      },
       // VM 만들기는 메뉴 항목이 아니다(계획 80 — 위 "+ 만들기"·VM 목록 단추·⌘K). 주소의 권한·이동 경로만 이 표가 맡고,
       // 사이드바는 "가상 머신"을 지금 항목으로 보인다. 옛 `/vms/-new/builder`(지금은 넘김)도 이 항목이다(가장 긴 접두사).
       {
@@ -279,30 +298,6 @@ export const GROUPS: NavGroup[] = [
           { to: "/dr-plans", key: "nav.item.dr", kind: "recovery-plan" },
         ],
         match: ["/dr-runs"],
-      },
-    ],
-  },
-  {
-    id: "migrate",
-    key: "nav.group.migrate",
-    items: [
-      // VMware는 원본 선택지 하나다(계획 80 §5): 모든 원본의 합친 목록 `/migrations`, 새 이전 마법사 `/migrations/-new`(원본
-      // 카드), 원본 연결 `/migrations/sources`. 원본마다의 상세(`/vmware-migrations/<이름>`, `/imports/<이름>`)도 이 항목이다.
-      // VM 내보내기(OVA로 내보냄)는 이 항목의 탭이다(계획 80 리뷰 1 — 메뉴 높이).
-      {
-        id: "migrate",
-        key: "nav.menu.migrate",
-        pages: [
-          { to: "/migrations", key: "nav.menu.migrate", keywords: "nav.migrationsKeywords" },
-          {
-            to: "/migrations/sources",
-            key: "nav.migrationSources",
-            kind: "vmware-source",
-            keywords: "nav.vmwareSourcesKeywords",
-          },
-          { to: "/vm-exports", key: "nav.vmExports", keywords: "nav.vmExportsKeywords" },
-        ],
-        match: ["/vmware-migrations", "/imports"],
       },
     ],
   },

@@ -33,7 +33,7 @@
 
 ## 메뉴(사이드바)
 
-**왼쪽 사이드바 하나가 메뉴의 전부다(계획 80).** 위에서부터 머리(로고·**찾기·명령 ⌘K**), 할 일 이름으로 묶은 **작업 메뉴**(묶음 6 —
+**왼쪽 사이드바 하나가 메뉴의 전부다(계획 80).** 위에서부터 머리(로고·**찾기·명령 ⌘K**), 할 일 이름으로 묶은 **작업 메뉴**(묶음 4 — 개요·가상 머신·인프라·보호,
 이 칸만 스크롤), 아래에 늘 보이는 **관리**(4항목 — 스크롤 없음), 맨 아래 **사용자 줄**(이름·역할, 누르면 사용자 메뉴)이다. 묶음 머리는
 접는 단추가 아니라 작은 이름표이고, 항목마다 아이콘이 있다. 한 항목에 화면이 둘 이상이면 그 화면 위에 **화면 안 탭**이다. 지금 화면의
 항목은 작업 메뉴 안에서 보이게 스크롤된다. 창 높이가 640px이어도 관리 4항목과 사용자 줄은 보인다.
@@ -41,10 +41,9 @@
 | 묶음 | 항목 → 주소(화면 안 탭은 \|) |
 |---|---|
 | 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 폴더 `/inventory`(계획 83 — [폴더와 권한](folders.md#웹-화면)) · 경보 `/alerts`(규칙·보낸 알림은 화면 안 탭) · 작업 `/tasks` |
-| 가상 머신 | 가상 머신 `/vms`(폴더로 보기 → `/inventory?kind=vm`) · 템플릿 `/templates` · 이미지·ISO(`/images` \| `/isos`) |
+| 가상 머신 | 가상 머신 `/vms`(폴더로 보기 → `/inventory?kind=vm`) · 템플릿 `/templates` · 이미지·ISO(`/images` \| `/isos`) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
 | 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
-| 이전 | 이전·가져오기 `/migrations`(새 이전 `/migrations/-new`, 원본 연결 `/migrations/sources` — [이전·가져오기 화면](#이전가져오기-화면)) · 내보내기 `/vm-exports` |
 | 기록 | 변경 기록 `/history` · 코드로 관리 `/apply-sets`(루트 `system.read`) |
 | **관리** (아래 고정) | 설정(`/settings` 일반 — 사용 통계·업데이트·고가용성·CPU·모니터링 연동 구획 · `/settings/notifications` · `/settings/security` · `/settings/certificates` — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 감사 로그 `/audit`(admin) · 구독 `/settings/subscription` |
 
@@ -1039,7 +1038,7 @@ VM 만들기(`/vms/-new`)는 **그림 한 화면**이다(계획 77-5 — 계획 
 
 ## 이전·가져오기 화면
 
-계획 80(합친 목록)·계획 72(VMware)·만들기 개편 CX-10(새 이전 작성기). 메뉴는 **이전** 묶음의 **이전·가져오기**(`/migrations`) · **내보내기**(`/vm-exports`)다.
+계획 80(합친 목록)·계획 72(VMware)·만들기 개편 CX-10(새 이전 작성기). 메뉴는 **가상 머신** 묶음의 **이전·가져오기**(`/migrations`, 탭 **내보내기** `/vm-exports`)다.
 VMware는 따로 메뉴가 없고 원본 선택지 하나다. 팔레트에서 "vmware"·"vcenter"·"ova"·"가져오기"·"이전"으로 찾는다. 안내와 손 확인 절차는
 [vCenter 일괄 이전](backup.md#vcenter-일괄-이전과-따뜻한-이전)에.
 
