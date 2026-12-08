@@ -811,6 +811,7 @@
     "impact": "What this affects"
   },
   "vms": {
+    "gpu": "GPU",
     "vcpus": "vCPUs",
     "memory": "Memory",
     "actions": "Actions",
@@ -6156,7 +6157,8 @@
       "clusterCharts": "Cluster load charts",
       "favorites": "Favorites",
       "capacity": "Capacity runway",
-      "energy": "Energy"
+      "energy": "Energy",
+      "gpu": "GPUs"
     },
     "ofHealthy": "/ {{total}} healthy",
     "offlineCount_one": "{{count}} offline",

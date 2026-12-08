@@ -23,7 +23,9 @@ export const WIDGETS = [
  * 남는다(`parseLayout`이 버리지 않는다).
  */
 export const ENERGY = "energy";
-export type WidgetId = (typeof WIDGETS)[number] | typeof ENERGY;
+/** GPU 카드(계획 94-8b): 에너지 카드처럼 GPU를 알린 노드가 있는 클러스터에서만 나온다(`withGpuCard`). */
+export const GPU = "gpu";
+export type WidgetId = (typeof WIDGETS)[number] | typeof ENERGY | typeof GPU;
 
 /**
  * 위젯 자리: `full`은 한 줄 전체, 나머지는 넓은 화면에서 두 열(`main` 왼쪽 넓게, `side` 오른쪽 고정 폭 기둥)로 이어 쌓는다.
@@ -43,6 +45,7 @@ export const PLACE: Record<WidgetId, "full" | Column> = {
   // 용량 여유(계획 81): 오른쪽 기둥의 좁은 카드 — 왼쪽 열 전체 폭의 긴 막대였던 것을 줄였다(클러스터 대시보드)
   capacity: "side",
   energy: "side",
+  gpu: "side",
 };
 
 export const PRESETS = {
@@ -102,7 +105,7 @@ export function presetLayout(name: PresetName): HomeLayout {
 export const DEFAULT_LAYOUT = presetLayout("operator");
 
 const isWidget = (v: unknown): v is WidgetId =>
-  v === ENERGY || (WIDGETS as readonly unknown[]).includes(v);
+  v === ENERGY || v === GPU || (WIDGETS as readonly unknown[]).includes(v);
 
 /**
  * 저장한 글을 읽는다. 모르는 위젯은 버리고(옛 판·손댄 값), 저장 뒤에 생긴 위젯은 끝에 기본 켜짐 여부대로 붙인다. 읽을 수 없으면
@@ -213,5 +216,23 @@ export function withEnergy(layout: HomeLayout, on: boolean): HomeLayout {
   const at = layout.order.indexOf("capacity");
   const order = [...layout.order];
   order.splice(at < 0 ? order.length : at + 1, 0, ENERGY);
+  return { ...layout, order };
+}
+
+/** GPU 카드(계획 94-8b)를 `withEnergy`와 같은 규칙으로: 쓸 수 있으면 배치에 없을 때 용량 여유 뒤(없으면 끝)에 켜진 채, 아니면 뺀다. */
+export function withGpuCard(layout: HomeLayout, on: boolean): HomeLayout {
+  const has = layout.order.includes(GPU);
+  if (!on || has) {
+    return on || !has
+      ? layout
+      : {
+          ...layout,
+          order: layout.order.filter((w) => w !== GPU),
+          hidden: layout.hidden.filter((w) => w !== GPU),
+        };
+  }
+  const at = layout.order.indexOf("capacity");
+  const order = [...layout.order];
+  order.splice(at < 0 ? order.length : at + 1, 0, GPU);
   return { ...layout, order };
 }

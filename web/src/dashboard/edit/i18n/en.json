@@ -53,7 +53,8 @@
       "clusterCharts": "Large CPU, memory, disk and network charts (avg, max, min)",
       "favorites": "Pinned VMs and nodes",
       "capacity": "When CPU, memory and storage fill up, and node failure cover",
-      "energy": "Power now, kWh and carbon today and this month, standby nodes"
+      "energy": "Power now, kWh and carbon today and this month, standby nodes",
+      "gpu": "Average GPU use, room left in each GPU pool and GPU alerts"
     },
     "noAccess": "Needs permission to read the cluster.",
     "phoneOff": "Not shown on a phone.",

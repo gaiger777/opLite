@@ -26447,6 +26447,8 @@ export interface components {
             cpu_policy?: components["schemas"]["CpuPolicy"];
             /** @description 디스크(풀의 프로비전에 더한다) */
             disks?: components["schemas"]["SimDisk"][];
+            /** @description GPU 청구(계획 94 — 화면 VM 만들기의 자리 미리 보기). 가짜 VM에는 노드가 없어 수동 장치(`device`)는 받지 않는다. */
+            gpus?: components["schemas"]["GpuRequest"][];
             /** @description HA VM이면 그 정책(`state: started`) */
             ha?: components["schemas"]["SimHa"];
             hugepages?: components["schemas"]["PageSize"];
@@ -26456,6 +26458,8 @@ export interface components {
             };
             /** Format: int32 */
             memory_mib: number;
+            /** @description 노드 그룹 배치(`VmSpec.placement`의 `node_group`·`mode`) */
+            placement?: components["schemas"]["VmPlacement"];
             /**
              * Format: int32
              * @default 1

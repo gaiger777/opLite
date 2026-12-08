@@ -361,6 +361,21 @@ fn validate(req: &SimulateRequest) -> Result<(), ApiError> {
                 {
                     return Err(ApiError::bad_request("add_vms.ha.priority must be 0-100"));
                 }
+                if a.gpus.len() > orbivisor_types::gpu::MAX_GPU_REQUESTS {
+                    return Err(ApiError::bad_request(format!(
+                        "add_vms takes at most {} GPU requests",
+                        orbivisor_types::gpu::MAX_GPU_REQUESTS
+                    )));
+                }
+                for g in &a.gpus {
+                    g.validate()
+                        .map_err(|e| ApiError::bad_request(format!("add_vms.gpus: {e}")))?;
+                    if g.device.is_some() {
+                        return Err(ApiError::bad_request(
+                            "add_vms.gpus cannot pin a device (a simulated VM has no node)",
+                        ));
+                    }
+                }
                 labels_ok(&a.labels)?;
                 vms = vms.saturating_add(a.count);
             }
@@ -613,6 +628,13 @@ fn add_vms(
     {
         return Err(ApiError::bad_request(format!("unknown HA group {group:?}")));
     }
+    if let Some(group) = a.placement.as_ref().and_then(|p| p.node_group.as_ref())
+        && !inv.node_groups.iter().any(|g| &g.name == group)
+    {
+        return Err(ApiError::bad_request(format!(
+            "unknown node group {group:?}"
+        )));
+    }
     // 머신 타입은 클러스터 노드의 아키텍처(가장 많은 것, 같으면 aarch64)를 따른다.
     let hosts = inv.nodes.iter().filter(|n| !n.spec.witness);
     let x86 = hosts
@@ -649,6 +671,18 @@ fn add_vms(
         }))
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
         spec.hugepages = a.hugepages;
+        spec.gpus = a.gpus.clone();
+        spec.placement = a.placement.clone();
+        // GPU 청구는 VM 만들기와 같은 검사(풀이 있나·프로필 규칙)를 지난다 — 가짜 VM이 모두 같으니 처음 한 번.
+        if n == 0 {
+            orbivisor_types::gpu::request::validate_vm(&spec, |name| {
+                inv.gpu_pools
+                    .iter()
+                    .find(|p| p.name == name)
+                    .map(|p| &p.spec)
+            })
+            .map_err(|e| ApiError::bad_request(format!("add_vms.gpus: {e}")))?;
+        }
         spec.ha = a.ha.as_ref().map(|h| orbivisor_types::vm::VmHa {
             state: orbivisor_types::vm::HaState::Started,
             group: h.group.clone(),
@@ -1071,6 +1105,8 @@ mod tests {
                 labels: BTreeMap::new(),
                 cpu_policy: None,
                 hugepages: None,
+                gpus: vec![],
+                placement: None,
             }),
             SimStep::Drain(SimDrain {
                 node: inv.nodes[3].name.clone(),
@@ -1209,6 +1245,8 @@ mod tests {
             labels: BTreeMap::new(),
             cpu_policy: None,
             hugepages: None,
+            gpus: vec![],
+            placement: None,
         };
         let stop = AtomicBool::new(false);
         let out = add_vms(
@@ -1244,6 +1282,110 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "simulation_timeout");
+    }
+
+    /// 계획 94-8b: 가짜 VM의 GPU 청구는 VM 만들기처럼 GPU 자리가 있는 노드에만 놓이고(자리가 모자라면 스케줄러 글로
+    /// 거절), 없는 풀·노드 그룹·수동 장치는 400이다.
+    #[test]
+    fn add_vms_places_gpu_requests_on_gpu_nodes_only() {
+        use orbivisor_types::gpu::{
+            GpuDevice, GpuIsolation, GpuMode, GpuPoolSpec, GpuRequest, GpuSelector, NodeGpus,
+        };
+        use orbivisor_types::simulate::SimAddVms;
+
+        use crate::simulate::tests::node;
+        let plain = node("plain", 1 << 20);
+        let mut gpu = node("gpu", 1 << 20);
+        gpu.status.features = vec![orbivisor_types::node::GPU.into()];
+        gpu.status.gpus = Some(NodeGpus {
+            devices: vec![GpuDevice {
+                address: "0000:41:00.0".into(),
+                vendor_id: "10de".into(),
+                device_id: "20b5".into(),
+                iommu_group: Some(1),
+                isolation: GpuIsolation::Isolated,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let pool: orbivisor_types::gpu::GpuPool = Resource::new(
+            "a100",
+            GpuPoolSpec {
+                mode: GpuMode::Passthrough,
+                select: Some(GpuSelector {
+                    vendor_id: "10de".into(),
+                    ..Default::default()
+                }),
+                devices: vec![],
+                vgpu_types: vec![],
+                mig_layout: vec![],
+                allowed_folders: vec![],
+                description: None,
+                enabled: true,
+            },
+        );
+        let mut inv = Inventory {
+            nodes: vec![plain, gpu],
+            gpu_pools: vec![pool],
+            ..Default::default()
+        };
+        let add = |gpus: Vec<GpuRequest>| SimAddVms {
+            count: 2,
+            vcpus: 1,
+            memory_mib: 256,
+            disks: vec![],
+            ha: None,
+            labels: BTreeMap::new(),
+            cpu_policy: None,
+            hugepages: None,
+            gpus,
+            placement: None,
+        };
+        let stop = AtomicBool::new(false);
+        let run = |inv: &mut Inventory, a: &SimAddVms| {
+            add_vms(
+                inv,
+                a,
+                &SettingsSpec::default(),
+                &Scorer::default(),
+                1,
+                0,
+                &stop,
+            )
+        };
+        let out = run(&mut inv, &add(vec![GpuRequest::new("a100")])).unwrap();
+        assert_eq!(out.placed.len(), 1, "{:?}", out.refused);
+        assert_eq!(out.placed[0].node_name, "gpu");
+        assert_eq!(out.refused.len(), 1);
+        assert!(
+            out.refused[0].reason.contains("GPU"),
+            "{}",
+            out.refused[0].reason
+        );
+        // 없는 풀
+        let err = run(&mut inv, &add(vec![GpuRequest::new("nope")])).unwrap_err();
+        assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        // 없는 노드 그룹
+        let mut grouped = add(vec![]);
+        grouped.placement = Some(orbivisor_types::vm::VmPlacement {
+            node_group: Some("ml".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            run(&mut inv, &grouped).unwrap_err().status,
+            StatusCode::BAD_REQUEST
+        );
+        // 수동 장치는 몸 검사가 막는다
+        let pinned = GpuRequest {
+            device: Some("0000:41:00.0".into()),
+            ..GpuRequest::new("a100")
+        };
+        let req = SimulateRequest {
+            steps: vec![SimStep::AddVms(add(vec![pinned]))],
+            use_load: false,
+            readiness: false,
+        };
+        assert_eq!(validate(&req).unwrap_err().status, StatusCode::BAD_REQUEST);
     }
 
     /// 리뷰 1: 여러 노드가 함께 죽으면 사본은 죽은 노드를 오프라인으로 둔 뒤 셈한다 — TPM 상태를 가진 노드가 같이 죽었으면

@@ -294,6 +294,14 @@ pub struct SimAddVms {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub hugepages: Option<crate::numa::PageSize>,
+    /// GPU 청구(계획 94 — 화면 VM 만들기의 자리 미리 보기). 가짜 VM에는 노드가 없어 수동 장치(`device`)는 받지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: Vec<crate::gpu::GpuRequest>,
+    /// 노드 그룹 배치(`VmSpec.placement`의 `node_group`·`mode`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub placement: Option<crate::vm::VmPlacement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

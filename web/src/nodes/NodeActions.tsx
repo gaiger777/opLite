@@ -18,6 +18,7 @@ import { ReasonMenuItem } from "@/components/Reason";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { vmHasGpu } from "@/gpu/use/gate";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { undoToast } from "@/lib/undo";
 import { NodeDisksDialog } from "@/nodes/NodeDisksDialog";
@@ -55,6 +56,14 @@ export function labelText(labels: Node["labels"]): string {
     .map(([k, v]) => `${k}=${v}`)
     .join(", ");
 }
+
+/** 비우기 대화상자의 GPU VM 정책(계획 94-8b)은 그 노드에 GPU VM이 있을 때만 받는 조각이다 — 문구(`gpuUse.*`)도 함께. */
+const DrainGpu = lazy(() =>
+  Promise.all([
+    import("@/gpu/use/DrainGpu"),
+    import("@/gpu/use/strings").then((s) => s.loadGpuUseStrings()),
+  ]).then(([m]) => ({ default: m.DrainGpu })),
+);
 
 /** 노드 배율(계획 86-4)은 늦게 읽는 조각이다 — 문구는 설정 화면의 것을 함께 받는다. */
 const NodeOvercommitDialog = lazy(async () => {
@@ -303,6 +312,15 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
           </p>
         )}
         <p className="text-sm text-muted-foreground">{t("nodes.drain.localNote")}</p>
+        {draining &&
+          vms.isSuccess &&
+          vms.data.some(
+            (vm) => (vm.status.node ?? vm.spec.node) === draining.id && vmHasGpu(vm),
+          ) && (
+            <Suspense fallback={null}>
+              <DrainGpu node={draining} vms={vms.data} />
+            </Suspense>
+          )}
         {/* 비우기 미리 보기(계획 81): 비우기 Task와 같은 차례·대상 고르기의 시뮬레이션 한 단계 */}
         {draining && (
           <Suspense fallback={null}>

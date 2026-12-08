@@ -2,6 +2,7 @@
 // (교차 시험이 셸을 거치지 않고 그대로 CLI 파서에 넣는다) 글로 낼 때만 셸 따옴표를 친다. 비밀번호는 `--ci-password-prompt`,
 // user-data는 파일(`cat > … <<'EOF'`). CLI 플래그가 없는 값은 주석 줄로 알리고 JSON을 권한다.
 import { folderPath, folderTree } from "@/folders/folders";
+import { gpuCliArgs } from "@/gpu/use/model";
 import { numaSpec } from "@/numa/numa";
 import { splitList } from "@/sdn/ips";
 import { volumeRequests, sdnOf, zoneRule } from "@/vmBuilder/model/requests";
@@ -258,6 +259,8 @@ function vmCreate(
   if (v.pinned) {
     a.push("--pinned");
   }
+  // GPU 청구·노드 그룹·이동 정책(계획 94-7b 문법)
+  a.push(...gpuCliArgs(s.gpu));
   for (const r of v.replication) {
     a.push(
       "--replicate",
