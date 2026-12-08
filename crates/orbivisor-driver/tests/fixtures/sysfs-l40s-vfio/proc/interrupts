@@ -1,0 +1,3 @@
+           CPU0       CPU1
+  0:         10          0   IO-APIC    2-edge      timer
+ 24:          0          0  IR-PCI-MSI-0000:00:00.0  1-edge      dmar0

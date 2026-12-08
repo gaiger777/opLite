@@ -1,0 +1,43 @@
+{
+  "devices": [
+    {
+      "address": "0000:3b:00.0",
+      "current_vgpu_type": "T4-1B",
+      "device_id": "1eb8",
+      "driver": "nvidia",
+      "iommu_group": 30,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "nvidia",
+      "vendor_id": "10de",
+      "vgpu_types": [
+        {
+          "framebuffer_mib": 1024,
+          "id": "nvidia-222",
+          "max_instances": 16,
+          "name": "T4-1B"
+        },
+        {
+          "framebuffer_mib": 8192,
+          "id": "nvidia-230",
+          "max_instances": 2,
+          "name": "T4-8Q"
+        }
+      ]
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "nvidia": {
+    "driver": "535.183.04",
+    "mode": "mdev",
+    "nvml": false,
+    "vgpu_manager": true
+  },
+  "vfio": true
+}

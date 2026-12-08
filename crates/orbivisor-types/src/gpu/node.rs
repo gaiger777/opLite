@@ -207,6 +207,10 @@ pub struct MigState {
     #[serde(skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub reset_required: bool,
+    /// 지금 배치가 풀의 `mig_layout`과 다르나 쓰는 VM이 있어 바꾸지 않았다(설계 §5.3).
+    #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub layout_pending: bool,
     /// GPU 인스턴스(GI 번호 순)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
@@ -339,6 +343,7 @@ mod tests {
                 mig: Some(MigState {
                     enabled: true,
                     reset_required: false,
+                    layout_pending: false,
                     instances: vec![MigInstance {
                         gi: 1,
                         profile: "3g.40gb".into(),

@@ -256,6 +256,8 @@ struct Services {
     metering: crate::metering::MeteringLoop,
     /// 이 노드의 하드웨어를 읽어 노드 상태에 요약을 쓴다(계획 82, Linux가 아니면 없다).
     hardware: Option<crate::hardware::HardwareWatch>,
+    /// 노드 GPU 루프(계획 94-2, Linux만)
+    gpu: Option<crate::gpu::GpuKeeper>,
     /// 지표를 분마다 기록 파일에 쓰고 VM 기록을 주인 노드에 밀어 넘긴다(`[metrics] history = false`면 없다).
     history: Option<HistoryWriter>,
     /// VXLAN 네트워크의 장치를 맞춘다(호스트 네트워크가 없으면 없다).
@@ -339,6 +341,9 @@ impl Services {
         self.metrics.shutdown().await;
         if let Some(hardware) = self.hardware {
             hardware.shutdown().await;
+        }
+        if let Some(gpu) = self.gpu {
+            gpu.shutdown().await;
         }
         // 측정기가 멈춘 뒤 마지막 점까지 쓴다.
         if let Some(history) = self.history {
@@ -1102,6 +1107,12 @@ impl Member {
                 crate::hardware::HardwareWatch::spawn(cluster.clone(), c, shared, lease_stale)
             })
         });
+        // 노드 GPU 찾기·묶기·MIG(계획 94-2, Linux만 — GPU가 없으면 노드 상태에 쓰지 않는다)
+        let gpu = config.gpu_config().map(|c| {
+            on(&rt.work, || {
+                crate::gpu::GpuKeeper::spawn(cluster.clone(), c)
+            })
+        });
         let history = history.enabled().then(|| {
             let pusher = Arc::new(PeerPusher {
                 cluster: cluster.clone(),
@@ -1415,6 +1426,7 @@ impl Member {
                 metrics,
                 metering,
                 hardware,
+                gpu,
                 history,
                 overlay,
                 firewall,

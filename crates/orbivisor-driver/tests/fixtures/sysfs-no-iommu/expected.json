@@ -1,0 +1,25 @@
+{
+  "devices": [
+    {
+      "address": "0000:03:00.0",
+      "boot_vga": true,
+      "device_id": "73bf",
+      "driver": "amdgpu",
+      "functions": [
+        "0000:03:00.1"
+      ],
+      "isolation": {
+        "state": "no_iommu"
+      },
+      "memory_mib": 16368,
+      "model": "",
+      "vendor": "amd",
+      "vendor_id": "1002"
+    }
+  ],
+  "iommu": {
+    "enabled": false,
+    "interrupt_remapping": false
+  },
+  "vfio": false
+}

@@ -1,0 +1,54 @@
+{
+  "devices": [
+    {
+      "address": "0000:c1:00.0",
+      "device_id": "740f",
+      "driver": "amdgpu",
+      "iommu_group": 60,
+      "isolation": {
+        "state": "isolated"
+      },
+      "memory_mib": 65520,
+      "model": "",
+      "numa_node": 1,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vfs": {
+        "enabled": 2,
+        "total": 8
+      }
+    },
+    {
+      "address": "0000:c1:02.0",
+      "device_id": "7410",
+      "driver": "vfio-pci",
+      "iommu_group": 61,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 1,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:c1:00.0"
+    },
+    {
+      "address": "0000:c1:02.1",
+      "device_id": "7410",
+      "iommu_group": 62,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 1,
+      "vendor": "amd",
+      "vendor_id": "1002",
+      "vf_of": "0000:c1:00.0"
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "vfio": true
+}
