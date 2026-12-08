@@ -456,3 +456,86 @@ async fn concurrent_starts_get_different_devices() {
         other => panic!("{other:?}"),
     }
 }
+
+/// 게스트 GPU 지표를 받는 곳(계획 94-6)
+#[derive(Default)]
+struct GpuSink(std::sync::Mutex<Vec<(Uuid, Vec<orbivisor_types::metrics::VmGpuSample>)>>);
+
+impl orbivisor_reconciler::GuestInfoSink for GpuSink {
+    fn put(&self, _vm: Uuid, _info: orbivisor_types::guest::GuestInfo) {}
+    fn remove(&self, _vm: Uuid) {}
+    fn put_gpus(&self, vm: Uuid, gpus: Vec<orbivisor_types::metrics::VmGpuSample>) {
+        self.0.lock().unwrap().push((vm, gpus));
+    }
+}
+
+/// 계획 94-6: `gpu_guest_metrics`인 passthrough VM은 게스트 에이전트로 `nvidia-smi`를 돌려(가짜 답) 할당 주소에 붙인 지표를
+/// 캐시에 둔다. 설정이 꺼진 VM은 게스트에서 아무것도 돌리지 않는다.
+#[tokio::test]
+async fn guest_gpu_metrics_come_from_nvidia_smi_in_the_guest() {
+    use orbivisor_driver::GuestAnswer;
+    use orbivisor_types::metrics::GpuMetricSource;
+    use orbivisor_types::vm::GuestAgentSpec;
+    let sys = Sys::new();
+    sys.pci("0000:41:00.0", "vfio-pci", 1);
+    sys.pci("0000:42:00.0", "vfio-pci", 1);
+    let sink = Arc::new(GpuSink::default());
+    let s: Arc<dyn orbivisor_reconciler::GuestInfoSink> = sink.clone();
+    let root = sys.root();
+    let env = Env::start_with(|c| {
+        c.gpu_alloc = Arc::new(GpuAllocator::new(c.node, root));
+        c.guest_info = Some(s);
+    })
+    .await;
+    add_node(
+        &env,
+        vec![device("0000:41:00.0"), device("0000:42:00.0")],
+        None,
+        &[(
+            "pt",
+            GpuMode::Passthrough,
+            &["0000:41:00.0", "0000:42:00.0"],
+        )],
+    )
+    .await;
+    let mut on = gpu_vm(&env, "on", vec![request("pt", None)]);
+    on.spec.guest_agent = Some(GuestAgentSpec::default());
+    on.spec.gpu_guest_metrics = true;
+    let mut off = gpu_vm(&env, "off", vec![request("pt", None)]);
+    off.spec.guest_agent = Some(GuestAgentSpec::default());
+    for v in [&on, &off] {
+        env.hv.set_guest_agent(v.id, GuestAnswer::Ok);
+        env.hv
+            .set_guest_exec(v.id, "nvidia-smi", "63, 20, 4096, 46068\n");
+        env.create(v).await;
+    }
+    let got = running(&env, on.id).await;
+    running(&env, off.id).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !sink.0.lock().unwrap().iter().any(|(v, _)| *v == on.id) {
+        assert!(std::time::Instant::now() < deadline, "no guest GPU metrics");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (_, gpus) = sink
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(v, _)| *v == on.id)
+        .cloned()
+        .unwrap();
+    assert_eq!(gpus.len(), 1);
+    assert_eq!(gpus[0].address, got.status.gpus[0].address);
+    assert_eq!(gpus[0].source, GpuMetricSource::Guest);
+    assert_eq!(
+        (gpus[0].util, gpus[0].fb_used_mib),
+        (Some(63.0), Some(4096))
+    );
+    assert_eq!(
+        env.hv.guest_exec_calls(on.id),
+        [
+            "nvidia-smi --query-gpu=utilization.gpu,utilization.memory,memory.used,memory.total --format=csv,noheader,nounits"
+        ]
+    );
+    assert!(env.hv.guest_exec_calls(off.id).is_empty());
+}

@@ -354,6 +354,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         }
     }
 
@@ -369,6 +371,7 @@ mod tests {
             net_rx_bps: None,
             net_tx_bps: None,
             power_w: None,
+            gpus: Vec::new(),
         }
     }
 

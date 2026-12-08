@@ -540,7 +540,39 @@ pub enum AlertCondition {
     /// 노드): 단계 `wake_failed`(15분 안에 어느 깨우기 방법으로도 돌아오지 않음 — 손으로 깨우거나 노드가 돌아오면 풀림), 또는
     /// `standby`인데 BMC가 켜졌다고 15분 넘게 답하면서 노드가 등록하지 않음("powered on but did not join").
     NodeWakeFailed,
+    /// 치명 Xid(계획 94-6 §10.4 — 기능 `gpu`, 그 노드가 5초 표본으로 평가, 대상 노드·부품 GPU 주소): 지난 1시간 안에
+    /// `critical_set`(비면 [`CRITICAL_XIDS`])의 Xid가 났다. 79(GPU fell off the bus)는 노드를 다시 시작해야 한다.
+    GpuXid {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        critical_set: Vec<u64>,
+    },
+    /// 비정정 ECC 오류(계획 94-6 — 기능 `gpu`, 노드): 드라이버를 올린 뒤의 비정정 오류 수가 0보다 크다(GPU 리셋·드라이버를
+    /// 다시 올리면 풀림).
+    GpuEccUncorrectable,
+    /// GPU 온도(계획 94-6 — 기능 `gpu`, 노드): `celsius`를 넘음. 없으면 NVML 최대 동작 온도 − 5 ℃, 그것도 모르면 85 ℃.
+    GpuTemperature {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        celsius: Option<f64>,
+    },
+    /// 풀 장치가 노드 목록에서 사라짐(계획 94-6 — 기능 `gpu`, 리더가 Raft로 평가, 대상 노드·부품 GPU 주소): 풀이 손으로 고른
+    /// 장치나 VM에 할당된 장치가 온라인 노드의 `NodeStatus.gpus`에 없다.
+    GpuMissing,
+    /// GPU 풀 자리가 다 참(계획 94-6 — 기능 `gpu`, 리더, 대상 GPU 풀): 프로필 남은 자리가 0이고 그 풀·프로필을 청구한 VM이
+    /// 켜지기를 기다린다(켜기로 되어 있으나 돌지 않음).
+    GpuPoolExhausted,
 }
+
+/// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
+/// 79 GPU fell off the bus, 92 높은 단일 비트 ECC, 94·95 격리된·격리되지 않은 ECC
+pub const CRITICAL_XIDS: [u64; 8] = [48, 63, 64, 74, 79, 92, 94, 95];
+
+/// `gpu_xid`가 참으로 남는 시간(지난 Xid 뒤 1시간)
+pub const GPU_XID_WINDOW_MS: i64 = 3_600_000;
+
+/// `gpu_temperature` 문턱을 모를 때(NVML 최대 동작 온도도 없음)
+pub const GPU_TEMP_FALLBACK_C: f64 = 85.0;
 
 /// `flow_denied`가 세는 판정
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,6 +815,11 @@ impl AlertCondition {
             Self::FlowDenied { .. } => "flow_denied",
             Self::PoolLockHostConflict => "pool_lock_host_conflict",
             Self::NodeWakeFailed => "node_wake_failed",
+            Self::GpuXid { .. } => "gpu_xid",
+            Self::GpuEccUncorrectable => "gpu_ecc_uncorrectable",
+            Self::GpuTemperature { .. } => "gpu_temperature",
+            Self::GpuMissing => "gpu_missing",
+            Self::GpuPoolExhausted => "gpu_pool_exhausted",
         }
     }
 
@@ -960,6 +997,18 @@ impl AlertCondition {
         matches!(self, Self::NodeWakeFailed)
     }
 
+    /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
+    pub fn is_gpu(&self) -> bool {
+        matches!(
+            self,
+            Self::GpuXid { .. }
+                | Self::GpuEccUncorrectable
+                | Self::GpuTemperature { .. }
+                | Self::GpuMissing
+                | Self::GpuPoolExhausted
+        )
+    }
+
     /// DR 조건의 계획 거르기. 다른 조건은 `None`
     pub fn plans(&self) -> Option<&[String]> {
         match self {
@@ -987,7 +1036,9 @@ impl AlertCondition {
             | Self::HaCheckObserved
             | Self::TokenExpiring { .. }
             | Self::PoolLockHostConflict
-            | Self::NodeWakeFailed => Evaluator::Leader,
+            | Self::NodeWakeFailed
+            | Self::GpuMissing
+            | Self::GpuPoolExhausted => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1032,7 +1083,12 @@ impl AlertCondition {
             | Self::HwEvent { .. }
             | Self::HaCapacityInsufficient { .. }
             | Self::OvercommitExceeded { .. }
-            | Self::NodeWakeFailed => SubjectKind::Node,
+            | Self::NodeWakeFailed
+            | Self::GpuXid { .. }
+            | Self::GpuEccUncorrectable
+            | Self::GpuTemperature { .. }
+            | Self::GpuMissing => SubjectKind::Node,
+            Self::GpuPoolExhausted => SubjectKind::GpuPool,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
@@ -1152,6 +1208,15 @@ impl AlertCondition {
                     AlertRuleError::Range("min", "use 1-1000000")
                 });
             }
+            AlertCondition::GpuTemperature { celsius: Some(c) } if !(1.0..=150.0).contains(c) => {
+                return Err(AlertRuleError::Range("celsius", "use 1-150"));
+            }
+            AlertCondition::GpuXid { critical_set } if critical_set.len() > MAX_RULE_OPS => {
+                return Err(AlertRuleError::Range(
+                    "critical_set",
+                    "give at most 64 Xids",
+                ));
+            }
             AlertCondition::CertificateRenewFailed { failures }
                 if !(1..=100).contains(failures) =>
             {
@@ -1203,6 +1268,36 @@ impl AlertCondition {
         }
         let used = total_bytes.saturating_sub(available_bytes) as f64 * 100.0 / total_bytes as f64;
         Some(Observation::new(used > *percent, Some(used)))
+    }
+
+    /// GPU 표본 하나로 본 결과(계획 94-6 — `gpu_xid`·`gpu_ecc_uncorrectable`·`gpu_temperature`만, 값을 모르면 `None`). Xid는
+    /// `now`까지 [`GPU_XID_WINDOW_MS`] 안에 난 것만 보고 값은 가장 최근 Xid 번호다.
+    pub fn observe_gpu(&self, g: &crate::metrics::GpuSample, now: i64) -> Option<Observation> {
+        match self {
+            Self::GpuXid { critical_set } => {
+                let set: &[u64] = if critical_set.is_empty() {
+                    &CRITICAL_XIDS
+                } else {
+                    critical_set
+                };
+                let last = (g.xids.iter())
+                    .filter(|x| set.contains(&x.xid) && now - x.last_t <= GPU_XID_WINDOW_MS)
+                    .max_by_key(|x| x.last_t);
+                Some(Observation::new(last.is_some(), last.map(|x| x.xid as f64)))
+            }
+            Self::GpuEccUncorrectable => {
+                let n = g.ecc_uncorrected?;
+                Some(Observation::new(n > 0, Some(n as f64)))
+            }
+            Self::GpuTemperature { celsius } => {
+                let t = g.temp_c.filter(|t| t.is_finite())?;
+                let limit = celsius
+                    .or(g.max_temp_c.map(|m| m - 5.0))
+                    .unwrap_or(GPU_TEMP_FALLBACK_C);
+                Some(Observation::new(t > limit, Some(t)))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -1302,6 +1397,8 @@ pub enum AlertRuleError {
         "{0} is counted from the flow collector of the VM's node once a minute; it cannot go in a condition tree, keep it as its own rule"
     )]
     TreeFlow(&'static str),
+    #[error("{0} is a GPU check; it cannot go in a condition tree, keep it as its own rule")]
+    TreeGpu(&'static str),
 }
 
 impl AlertRuleError {
@@ -1422,6 +1519,8 @@ pub enum SubjectKind {
     Cluster,
     /// API 토큰(계획 88 `token_expiring`)
     ApiToken,
+    /// GPU 풀(계획 94-6 `gpu_pool_exhausted`)
+    GpuPool,
 }
 
 impl SubjectKind {
@@ -1442,6 +1541,7 @@ impl SubjectKind {
             Self::RecoveryPlan => "recovery_plan",
             Self::Cluster => "cluster",
             Self::ApiToken => "api_token",
+            Self::GpuPool => "gpu_pool",
         }
     }
 }
@@ -2600,6 +2700,38 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-wake-failed",
             rule(AlertCondition::NodeWakeFailed, Severity::Critical, 0),
         ),
+        // 계획 94-6 §10.4: GPU(기능 `gpu` — 모든 노드가 알 때 깐다). GPU가 없는 클러스터에서는 대상이 없어 울리지 않는다. 온도는
+        // 잠깐 오른 것으로 울리지 않게 5분 내내 넘을 때.
+        (
+            "default-gpu-xid",
+            rule(
+                AlertCondition::GpuXid {
+                    critical_set: Vec::new(),
+                },
+                Severity::Critical,
+                0,
+            ),
+        ),
+        (
+            "default-gpu-ecc-uncorrectable",
+            rule(AlertCondition::GpuEccUncorrectable, Severity::Critical, 0),
+        ),
+        (
+            "default-gpu-temperature",
+            rule(
+                AlertCondition::GpuTemperature { celsius: None },
+                Severity::Warning,
+                300,
+            ),
+        ),
+        (
+            "default-gpu-missing",
+            rule(AlertCondition::GpuMissing, Severity::Critical, 0),
+        ),
+        (
+            "default-gpu-pool-exhausted",
+            rule(AlertCondition::GpuPoolExhausted, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2652,6 +2784,134 @@ mod tests {
         assert_eq!(spec.for_secs, 0);
     }
 
+    /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
+    /// 넣지 못하고, 기본 규칙 다섯이 목록 끝에 있다.
+    #[test]
+    fn gpu_conditions() {
+        use crate::metrics::{GpuSample, XidCount};
+        let parse = |v| serde_json::from_value::<AlertCondition>(v).unwrap();
+        let xid = parse(json!({ "kind": "gpu_xid" }));
+        assert_eq!(
+            xid,
+            AlertCondition::GpuXid {
+                critical_set: vec![]
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&xid).unwrap(),
+            json!({ "kind": "gpu_xid" })
+        );
+        let custom = parse(json!({ "kind": "gpu_xid", "critical_set": [13] }));
+        let temp = parse(json!({ "kind": "gpu_temperature" }));
+        let ecc = parse(json!({ "kind": "gpu_ecc_uncorrectable" }));
+        let missing = parse(json!({ "kind": "gpu_missing" }));
+        let exhausted = parse(json!({ "kind": "gpu_pool_exhausted" }));
+        for c in [&xid, &temp, &ecc, &missing, &exhausted] {
+            assert!(c.is_gpu() && !c.is_event() && !c.is_hardware(), "{c:?}");
+        }
+        assert!(!AlertCondition::NodeOffline.is_gpu());
+        assert_eq!(xid.evaluator(), Evaluator::Node);
+        assert_eq!(temp.evaluator(), Evaluator::Node);
+        assert_eq!(missing.evaluator(), Evaluator::Leader);
+        assert_eq!(missing.subject_kind(), SubjectKind::Node);
+        assert_eq!(exhausted.evaluator(), Evaluator::Leader);
+        assert_eq!(exhausted.subject_kind(), SubjectKind::GpuPool);
+
+        let now = 10_000_000;
+        let mut g = GpuSample {
+            address: "0000:41:00.0".into(),
+            temp_c: Some(80.0),
+            ecc_uncorrected: Some(0),
+            xids: vec![
+                XidCount {
+                    xid: 13,
+                    count: 2,
+                    last_t: now - 1000,
+                },
+                XidCount {
+                    xid: 79,
+                    count: 1,
+                    last_t: now - GPU_XID_WINDOW_MS - 1,
+                },
+            ],
+            ..Default::default()
+        };
+        // 79는 1시간이 지났고 13은 기본 표에 없다.
+        assert_eq!(
+            xid.observe_gpu(&g, now),
+            Some(Observation::new(false, None))
+        );
+        assert_eq!(
+            custom.observe_gpu(&g, now),
+            Some(Observation::new(true, Some(13.0)))
+        );
+        g.xids[1].last_t = now - 5;
+        assert_eq!(
+            xid.observe_gpu(&g, now),
+            Some(Observation::new(true, Some(79.0)))
+        );
+        assert_eq!(
+            ecc.observe_gpu(&g, now),
+            Some(Observation::new(false, Some(0.0)))
+        );
+        g.ecc_uncorrected = Some(3);
+        assert!(ecc.observe_gpu(&g, now).unwrap().holds);
+        // 문턱: 최대 동작 온도 − 5, 없으면 85
+        assert!(!temp.observe_gpu(&g, now).unwrap().holds);
+        g.max_temp_c = Some(83.0);
+        assert!(temp.observe_gpu(&g, now).unwrap().holds);
+        let fixed = AlertCondition::GpuTemperature {
+            celsius: Some(90.0),
+        };
+        assert!(!fixed.observe_gpu(&g, now).unwrap().holds);
+        g.temp_c = None;
+        assert_eq!(temp.observe_gpu(&g, now), None);
+        assert_eq!(missing.observe_gpu(&g, now), None);
+
+        let spec = |condition| AlertRuleSpec {
+            enabled: true,
+            condition,
+            for_secs: 0,
+            severity: Severity::Warning,
+            targets: Vec::new(),
+            repeat_secs: DEFAULT_REPEAT_SECS,
+            send_resolved: true,
+            nodes: Vec::new(),
+            vms: Vec::new(),
+        };
+        assert!(
+            spec(AlertCondition::GpuTemperature {
+                celsius: Some(500.0)
+            })
+            .validate()
+            .is_err()
+        );
+        let tree = parse(json!({ "kind": "any", "of": [
+            { "kind": "node_offline" }, { "kind": "gpu_missing" }] }));
+        let err = spec(tree).validate().unwrap_err().to_string();
+        assert!(err.contains("gpu_missing is a GPU check"), "{err}");
+
+        let rules = default_safety_rules();
+        let names: Vec<_> = rules[rules.len() - 5..].iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names,
+            [
+                "default-gpu-xid",
+                "default-gpu-ecc-uncorrectable",
+                "default-gpu-temperature",
+                "default-gpu-missing",
+                "default-gpu-pool-exhausted"
+            ]
+        );
+        let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.clone();
+        assert_eq!(sev("default-gpu-xid").severity, Severity::Critical);
+        assert_eq!(sev("default-gpu-temperature").for_secs, 300);
+        assert_eq!(
+            sev("default-gpu-pool-exhausted").severity,
+            Severity::Warning
+        );
+    }
+
     /// 기본 안전 규칙(계획 79): 이름은 `default-<조건>`, 대상 없음, 모두 검증을 지나고 이름이 겹치지 않는다.
     #[test]
     fn default_safety_rules_are_named_after_their_conditions() {
@@ -2666,7 +2926,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 23);
+        assert_eq!(rules.len(), 28);
         assert_eq!(
             rules
                 .iter()
@@ -2679,6 +2939,7 @@ mod tests {
             || s.condition.is_sdn_auto()
             || s.condition.is_lvm_shared_identity()
             || s.condition.is_dpm()
+            || s.condition.is_gpu()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
@@ -3630,6 +3891,8 @@ mod tests {
             power_age_s: None,
             power_estimated: false,
             co2_rate: None,
+            gpus: Vec::new(),
+            power_gpu_w: None,
         }
     }
 
@@ -3672,6 +3935,7 @@ mod tests {
             net_rx_bps: None,
             net_tx_bps: None,
             power_w: None,
+            gpus: Vec::new(),
         };
         let rss = AlertCondition::VmMetric {
             metric: VmAlertMetric::MemRss,

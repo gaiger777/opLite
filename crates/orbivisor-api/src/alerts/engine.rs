@@ -702,6 +702,30 @@ impl Engine {
                 }
             }
         }
+        // GPU(계획 94-6): 이 노드가 알린 GPU마다(대상은 노드, `component`는 GPU 주소). 이번 표본에 없는 GPU(통째 넘김·읽기
+        // 실패)는 값을 모른다.
+        let gpu_rules: Vec<&&AlertRule> =
+            rules.iter().filter(|r| r.spec.condition.is_gpu()).collect();
+        if !gpu_rules.is_empty() && !me.spec.maintenance {
+            let sample = self.node_sample();
+            let devices = (me.status.gpus.as_ref()).map_or(&[][..], |g| &g.devices[..]);
+            for d in devices.iter().filter(|d| d.vf_of.is_none()) {
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: me.id,
+                    name: me.name.clone(),
+                    node: Some(me.name.clone()),
+                    port: None,
+                    component: Some(d.address.clone()),
+                };
+                let g =
+                    (sample.as_ref()).and_then(|s| s.gpus.iter().find(|g| g.address == d.address));
+                for r in &gpu_rules {
+                    let seen = g.and_then(|g| r.spec.condition.observe_gpu(g, now));
+                    out.push((r, subject.clone(), seen));
+                }
+            }
+        }
         // 인증서 만료(계획 73 §11.6): 이 노드 공개 리스너가 낼 수 있는 인증서와 내부 노드 인증서 가운데 가장 먼저 끝나는 것.
         // 값은 남은 날이다. 읽을 인증서가 없으면(시험·위트니스) 값을 모른다.
         let left = cert_days(&self.state);
@@ -961,6 +985,21 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
+                AlertCondition::GpuMissing => {
+                    match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The node or GPU pool was removed.")
+                        }
+                        None => continue,
+                    }
+                }
+                AlertCondition::GpuPoolExhausted => {
+                    match gpu_pool_exhausted_findings(self.cluster()) {
+                        Some(f) => self.subject_rule(now, &rule, f, "The GPU pool was deleted."),
+                        None => continue,
+                    }
+                }
                 AlertCondition::BackupJobFailed => self.backup_failed(now, &rule),
                 // 백업 저장소(계획 68 §10.5·§6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::BackupVerifyFailed => match verify_findings(self.cluster()) {
@@ -1216,8 +1255,8 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DPM, HARDWARE_HEALTH, LVM_SHARED_IDENTITY, OVERCOMMIT,
-            RULE_BUILDER, SDN_BUILTIN, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, DPM, GPU, HARDWARE_HEALTH, LVM_SHARED_IDENTITY,
+            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1232,6 +1271,7 @@ impl Engine {
         let sdn_builtin = all_have(nodes, SDN_BUILTIN);
         let lvm_identity = all_have(nodes, LVM_SHARED_IDENTITY);
         let dpm = all_have(nodes, DPM);
+        let gpu = all_have(nodes, GPU);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1239,6 +1279,7 @@ impl Engine {
                 && (sdn_builtin || !spec.condition.is_sdn_auto())
                 && (lvm_identity || !spec.condition.is_lvm_shared_identity())
                 && (dpm || !spec.condition.is_dpm())
+                && (gpu || !spec.condition.is_gpu())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1264,8 +1305,14 @@ impl Engine {
             })
             .filter(|(_, spec)| eligible(spec))
             .collect();
-        let done =
-            listed && capacity && hardware && overcommit && sdn_builtin && lvm_identity && dpm;
+        let done = listed
+            && capacity
+            && hardware
+            && overcommit
+            && sdn_builtin
+            && lvm_identity
+            && dpm
+            && gpu;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2626,6 +2673,112 @@ pub(super) fn wake_failed_findings(
             })
             .collect(),
     )
+}
+
+/// 사라진 GPU(계획 94-6): 온라인·유지 보수 아닌 노드마다, 풀이 이름으로 넣은 장치(`spec.devices`)와 VM에 준 장치
+/// (`status.gpus`) 가운데 노드가 알린 GPU 목록에 없는 것. 대상은 노드, `component`는 주소다. 목록을 읽지 못하면 `None`이다.
+pub(super) fn gpu_missing_findings(
+    c: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::gpu::GpuPoolSpec;
+    let (_, pools) = c.list::<GpuPoolSpec>().ok()?;
+    let (_, vms) = c.list::<VmSpec>().ok()?;
+    let mut out = Vec::new();
+    for n in nodes.iter().filter(|n| {
+        n.status.online && !n.spec.maintenance && !n.spec.witness && spec.applies_to_node(&n.name)
+    }) {
+        // 주소 → 찾는 까닭(풀 이름 또는 VM 이름)
+        let mut wanted: BTreeMap<&str, String> = BTreeMap::new();
+        for p in &pools {
+            for d in p.spec.devices.iter().filter(|d| d.node == n.name) {
+                wanted
+                    .entry(&d.address)
+                    .or_insert_with(|| format!("GPU pool {}", p.name));
+            }
+        }
+        for vm in &vms {
+            for a in vm.status.gpus.iter().filter(|a| a.node == n.id) {
+                wanted
+                    .entry(&a.address)
+                    .or_insert_with(|| format!("VM {}", vm.name));
+            }
+        }
+        let present = |address: &str| {
+            (n.status.gpus.as_ref()).is_some_and(|g| g.devices.iter().any(|d| d.address == address))
+        };
+        for (address, why) in wanted {
+            let gone = !present(address);
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: Some(address.to_string()),
+            };
+            let detail =
+                gone.then(|| format!("GPU {address} on node {} is gone ({why} uses it)", n.name));
+            out.push((subject, gone, detail));
+        }
+    }
+    Some(out)
+}
+
+/// 꽉 찬 GPU 풀(계획 94-6): 풀의 프로필 자리(`status.capacity`)가 다 찼고 그 풀·프로필을 달라는 VM이 켜지지 못하고
+/// 기다린다(켜라고 했으나 도는 중이 아님). 대상은 풀, `component`는 프로필이다. 목록을 읽지 못하면 `None`이다.
+pub(super) fn gpu_pool_exhausted_findings(
+    c: &Cluster,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::gpu::GpuPoolSpec;
+    use orbivisor_types::vm::PowerState;
+    let (_, pools) = c.list::<GpuPoolSpec>().ok()?;
+    let (_, vms) = c.list::<VmSpec>().ok()?;
+    let mut out = Vec::new();
+    for p in &pools {
+        for cap in &p.status.capacity {
+            let full = cap.total > 0 && cap.used >= cap.total;
+            let waiting: Vec<&str> = vms
+                .iter()
+                .filter(|vm| {
+                    vm.spec.power == PowerState::Running
+                        && vm.status.phase != VmPhase::Running
+                        && vm
+                            .spec
+                            .gpus
+                            .iter()
+                            .any(|g| g.pool == p.name && g.profile == cap.profile)
+                })
+                .map(|vm| vm.name.as_str())
+                .collect();
+            let holds = full && !waiting.is_empty();
+            let profile = cap.profile.clone();
+            let detail = holds.then(|| {
+                format!(
+                    "GPU pool {}{} is full ({} of {}); waiting: {}",
+                    p.name,
+                    profile
+                        .as_deref()
+                        .map(|x| format!(" profile {x}"))
+                        .unwrap_or_default(),
+                    cap.used,
+                    cap.total,
+                    waiting.join(", ")
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::GpuPool,
+                id: p.id,
+                name: p.name.clone(),
+                node: None,
+                port: None,
+                component: profile,
+            };
+            out.push((subject, holds, detail));
+        }
+    }
+    Some(out)
 }
 
 /// 노드마다: 합류를 받은 API가 남긴 [`JOINED_AT_LABEL`](유닉스 ms)이 [`NODE_JOINED_WINDOW_MS`] 안이면 참(계획 79). 라벨이

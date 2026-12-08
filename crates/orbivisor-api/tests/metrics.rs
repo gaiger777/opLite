@@ -102,6 +102,8 @@ fn node_sample(t: i64) -> NodeSample {
         power_age_s: None,
         power_estimated: false,
         co2_rate: None,
+        gpus: Vec::new(),
+        power_gpu_w: None,
     }
 }
 
@@ -117,6 +119,7 @@ fn vm_sample(t: i64) -> VmSample {
         net_rx_bps: None,
         net_tx_bps: None,
         power_w: None,
+        gpus: Vec::new(),
     }
 }
 

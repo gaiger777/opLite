@@ -320,3 +320,38 @@ fn vendor_vfio_types_survive_full_vfs() {
     assert!(pf(&forgotten).vgpu_types.is_empty());
     assert_eq!(pf(&forgotten).current_vgpu_type, None);
 }
+
+/// 계획 94-6: AMD·Intel sysfs 지표 고정물(`fixtures/metrics-{amd,intel}/`). AMD는 사용률·VRAM·hwmon 온도·전력, Intel은 온도와
+/// `gt_act_freq_mhz`이고 사용률이 없다. 장치 디렉터리가 없으면 `None`이다.
+#[test]
+fn sysfs_metrics_of_amd_and_intel() {
+    use orbivisor_driver::gpu::{NvmlSample, sysfs_metrics};
+    let dir = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    };
+    assert_eq!(
+        sysfs_metrics::read(&dir("metrics-amd"), "0000:c1:00.0"),
+        Some(NvmlSample {
+            util_percent: Some(37.0),
+            fb_used_mib: Some(16384),
+            fb_total_mib: Some(65520),
+            temp_c: Some(61.0),
+            power_w: Some(212.0),
+            ..Default::default()
+        })
+    );
+    assert_eq!(
+        sysfs_metrics::read(&dir("metrics-intel"), "0000:4d:00.0"),
+        Some(NvmlSample {
+            temp_c: Some(54.0),
+            sm_clock_mhz: Some(1650.0),
+            ..Default::default()
+        })
+    );
+    assert_eq!(
+        sysfs_metrics::read(&dir("metrics-amd"), "0000:99:00.0"),
+        None
+    );
+}

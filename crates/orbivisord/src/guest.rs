@@ -13,6 +13,7 @@ use orbivisor_peer::{GuestAgentError, GuestAgentSource};
 use orbivisor_reconciler::GuestInfoSink;
 use orbivisor_types::file_restore::{GuestFileAnswer, GuestFileOp};
 use orbivisor_types::guest::{GuestInfo, GuestInfoResponse, GuestInfoState};
+use orbivisor_types::metrics::VmGpuSample;
 use orbivisor_types::vm::VmSpec;
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -27,7 +28,12 @@ pub struct GuestInfoStore {
     infos: Mutex<HashMap<Uuid, GuestInfo>>,
     /// VM마다 마지막으로 `refresh`로 물은 때
     refreshed: Mutex<HashMap<Uuid, Instant>>,
+    /// 게스트 GPU 지표(계획 94-6)와 받은 때
+    gpus: Mutex<HashMap<Uuid, (Instant, Vec<VmGpuSample>)>>,
 }
+
+/// 게스트 GPU 지표를 VM 표본에 싣는 나이 한도(30초 주기를 두 번 놓쳐도 싣고, 그보다 오래되면 버린다)
+pub const GUEST_GPU_MAX_AGE: Duration = Duration::from_secs(90);
 
 impl GuestInfoStore {
     pub fn new(cluster: Arc<Cluster>, hv: Arc<dyn Hypervisor>) -> Self {
@@ -36,7 +42,15 @@ impl GuestInfoStore {
             hv,
             infos: Mutex::default(),
             refreshed: Mutex::default(),
+            gpus: Mutex::default(),
         }
+    }
+
+    /// VM의 게스트 GPU 지표([`GUEST_GPU_MAX_AGE`] 안에 받은 것만)
+    pub fn guest_gpus(&self, vm: Uuid) -> Option<Vec<VmGpuSample>> {
+        let gpus = self.gpus.lock().unwrap();
+        let (at, list) = gpus.get(&vm)?;
+        (at.elapsed() < GUEST_GPU_MAX_AGE).then(|| list.clone())
     }
 
     fn cached(&self, vm: Uuid) -> Option<GuestInfo> {
@@ -82,6 +96,11 @@ impl GuestInfoSink for GuestInfoStore {
     fn remove(&self, vm: Uuid) {
         self.infos.lock().unwrap().remove(&vm);
         self.refreshed.lock().unwrap().remove(&vm);
+        self.gpus.lock().unwrap().remove(&vm);
+    }
+
+    fn put_gpus(&self, vm: Uuid, gpus: Vec<VmGpuSample>) {
+        self.gpus.lock().unwrap().insert(vm, (Instant::now(), gpus));
     }
 }
 

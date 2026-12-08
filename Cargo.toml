@@ -42,6 +42,9 @@ axum = { version = "0.8.9", features = ["ws", "macros"] }
 argon2 = "0.6.0"
 sha2 = "0.11.1"
 sha1 = "0.11.0"
+# NVIDIA NVML(계획 94-6 — libnvidia-ml을 실행 때 dlopen, 빌드에 NVIDIA 불필요)
+nvml-wrapper = "0.13.0"
+nvml-wrapper-sys = "0.10.0"
 roxmltree = "0.21.2"
 getrandom = "0.4.3"
 hex = "0.4.3"

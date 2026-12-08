@@ -1083,6 +1083,16 @@ impl Member {
         let volume_usage = on(&rt.work, || {
             VolumeUsage::spawn(cluster.clone(), storage.clone(), node)
         });
+        // 노드 GPU 루프와 GPU 지표가 같은 NVML(2초 제한 스레드 하나)을 쓴다(계획 94-6).
+        let gpu_config = config.gpu_config();
+        let gpu_reader = gpu_config.as_ref().map(|c| {
+            Arc::new(crate::metrics::gpu::GpuReader::new(
+                c.nvml.clone(),
+                c.root.clone(),
+                cluster.clone(),
+                Some(guest.clone()),
+            ))
+        });
         // 지표는 메모리 1시간과 노드 로컬 기록 파일에 둔다(Raft에 쓰지 않는다).
         let metrics = on(&rt.work, || {
             MetricsSampler::spawn(
@@ -1093,6 +1103,7 @@ impl Member {
                 metrics_store,
                 hardware_shared.clone(),
                 Some(meter_collector.clone()),
+                gpu_reader,
             )
         });
         let metering = on(&rt.work, || {
@@ -1115,7 +1126,7 @@ impl Member {
             })
         });
         // 노드 GPU 찾기·묶기·MIG(계획 94-2, Linux만 — GPU가 없으면 노드 상태에 쓰지 않는다)
-        let gpu = config.gpu_config().map(|mut c| {
+        let gpu = gpu_config.map(|mut c| {
             c.alloc = Some(gpu_alloc.clone());
             on(&rt.work, || {
                 crate::gpu::GpuKeeper::spawn(cluster.clone(), c)

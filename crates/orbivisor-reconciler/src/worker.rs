@@ -141,6 +141,10 @@ struct GuestPoll {
     answered: bool,
     /// 다음으로 모을 때
     next: Instant,
+    /// 다음으로 게스트 GPU 지표를 읽을 때(계획 94-6)
+    gpu_next: Instant,
+    /// 에이전트가 알린 OS가 Windows(`nvidia-smi.exe`)
+    windows: bool,
 }
 
 /// 이 노드의 TPM 상태 파일을 마지막으로 본 모습과 그 SHA-256
@@ -2058,6 +2062,8 @@ impl Worker {
                     pid: state.pid,
                     answered: false,
                     next: now,
+                    gpu_next: now,
+                    windows: false,
                 }
             }
         };
@@ -2067,6 +2073,8 @@ impl Worker {
                 match self.hv.guest_info(self.id).await {
                     Ok(info) => {
                         poll.answered = true;
+                        poll.windows =
+                            info.os.as_ref().and_then(|o| o.id.as_deref()) == Some("mswindows");
                         // 알린 OS는 status에 남긴다(꺼진 뒤에도 보이게). 바뀔 때만 쓴다.
                         if let Some(os) = info.os.as_ref().and_then(GuestOs::display) {
                             status.guest_os = Some(os);
@@ -2081,8 +2089,44 @@ impl Worker {
                 }
             }
         }
-        self.wake(poll.next);
+        // 통째 넘긴 GPU의 게스트 지표(계획 94-6 §10.1): VM 설정이 켜졌고 GPU가 붙어 있으면 30초마다 `nvidia-smi`
+        let gpus = vm.spec.gpu_guest_metrics && !status.gpus.is_empty();
+        if gpus && now >= poll.gpu_next {
+            poll.gpu_next = now + crate::guest::GPU_GUEST_INTERVAL;
+            if state.status == RuntimeStatus::Running {
+                self.poll_guest_gpus(poll.windows, status).await;
+            }
+        }
+        self.wake(if gpus {
+            poll.next.min(poll.gpu_next)
+        } else {
+            poll.next
+        });
         self.guest = Some(poll);
+    }
+
+    /// 게스트 에이전트로 `nvidia-smi`를 돌려 VM GPU 지표를 캐시에 둔다. 실패(드라이버 없음·막힌 명령)는 debug로만 남긴다.
+    async fn poll_guest_gpus(&self, windows: bool, status: &VmStatus) {
+        use crate::guest::{GPU_GUEST_TIMEOUT, nvidia_smi, nvidia_smi_args, parse_nvidia_smi};
+        let Some(sink) = &self.config.guest_info else {
+            return;
+        };
+        let args = nvidia_smi_args();
+        let run = self
+            .hv
+            .guest_exec(self.id, nvidia_smi(windows), &args, GPU_GUEST_TIMEOUT);
+        match tokio::time::timeout(GPU_GUEST_TIMEOUT * 2, run).await {
+            Ok(Ok(out)) if out.code == 0 => {
+                sink.put_gpus(self.id, parse_nvidia_smi(&out.stdout, &status.gpus))
+            }
+            Ok(Ok(out)) => {
+                tracing::debug!(vm = %self.id, code = out.code, "nvidia-smi failed in the guest")
+            }
+            Ok(Err(e)) => {
+                tracing::debug!(vm = %self.id, error = %e, "cannot run nvidia-smi in the guest")
+            }
+            Err(_) => tracing::debug!(vm = %self.id, "nvidia-smi did not answer in the guest"),
+        }
     }
 
     /// QEMU가 없거나 이 노드를 떠났다: 게스트 정보를 지운다.
