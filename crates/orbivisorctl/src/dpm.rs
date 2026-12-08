@@ -53,6 +53,34 @@ fn node_name(status: &Value, id: &Value) -> String {
         .map_or_else(|| cell(id), |n| cell(&n["name"]))
 }
 
+/// 이름표(`node_name`의 `status`): `/dpm`의 노드 줄은 전력 설정이 있는 노드뿐이라, 계획이 부르는 노드 가운데 그 줄에 없는 것이
+/// 있으면 `/nodes`의 이름을 더한다(못 읽으면 id 그대로)
+async fn names(client: &Client, status: &Value, plan: &Value) -> Value {
+    let mut ids = vec![&plan["off"]["node"]];
+    for key in ["wake", "skipped"] {
+        ids.extend(
+            plan[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|n| &n["node"]),
+        );
+    }
+    let mut rows = status["nodes"].as_array().cloned().unwrap_or_default();
+    let known = |id: &Value| id.is_null() || rows.iter().any(|n| n["node"] == *id);
+    if ids.into_iter().all(known) {
+        return json!({ "nodes": rows });
+    }
+    if let Ok(list) = client.get("/nodes").await {
+        rows.extend(
+            crate::cli::items(&list)
+                .iter()
+                .map(|n| json!({ "node": n["id"], "name": n["name"] })),
+        );
+    }
+    json!({ "nodes": rows })
+}
+
 fn plan_lines(out: &mut (dyn Write + Send), plan: &Value, names: &Value) -> std::io::Result<()> {
     match plan["off"].get("node") {
         Some(id) => writeln!(
@@ -118,7 +146,8 @@ pub(crate) async fn dpm(
                 if let Some(u) = board["cluster_u"].as_f64() {
                     writeln!(out, "cluster load: {u:.0}%")?;
                 }
-                plan_lines(out, board, &status)?;
+                let names = names(client, &status, board).await;
+                plan_lines(out, board, &names)?;
                 for r in board["recommendations"].as_array().into_iter().flatten() {
                     writeln!(
                         out,
@@ -177,7 +206,8 @@ pub(crate) async fn dpm(
                 print_json(out, &preview)?;
                 return Ok(());
             }
-            let names = client.get("/dpm").await.unwrap_or(Value::Null);
+            let status = client.get("/dpm").await.unwrap_or(Value::Null);
+            let names = names(client, &status, &preview["plan"]).await;
             writeln!(out, "mode: {}", cell(&preview["settings"]["mode"]))?;
             plan_lines(out, &preview["plan"], &names)?;
         }
@@ -302,6 +332,27 @@ mod tests {
         assert_eq!(
             seen[4].line,
             "POST /api/v1/dpm/recommendations/r1/apply HTTP/1.1"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_names_nodes_without_power_settings() {
+        let status = json!({
+            "settings": {}, "standby": 0, "saved_wh": 0, "nodes": [],
+            "board": { "cluster_u": 43.4, "hold": "mode_off",
+                "skipped": [{ "node": "n1", "code": "leader", "detail": "the Raft leader runs the power manager" }] }
+        });
+        let (client, _) = fake_api(move |_, path| match path {
+            "/api/v1/dpm" => (200, status.clone()),
+            _ => (200, json!({ "items": [{ "id": "n1", "name": "svc01" }] })),
+        })
+        .await;
+        let mut out = Vec::new();
+        dpm(&client, DpmCmd::Status, false, &mut out).await.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.ends_with("  svc01: leader — the Raft leader runs the power manager\n"),
+            "{text}"
         );
     }
 }
