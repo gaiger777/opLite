@@ -251,6 +251,33 @@ it.each([
   ).toEqual(tabs);
 });
 
+// GPU 개요·노드 그룹(계획 94-8a)은 인프라 › 노드와 클러스터의 화면 안 탭이다(늦게 받는 화면과 문구).
+it.each([
+  ["/gpu", "GPU"],
+  ["/node-groups", "Node groups"],
+])("opens %s lazily under Nodes & cluster", async (path, title) => {
+  server.use(
+    http.get(apiUrl("/gpus"), () => HttpResponse.json({ items: [] })),
+    ...["/gpu-pools", "/node-groups"].map((p) =>
+      http.get(apiUrl(p), () => HttpResponse.json({ revision: 1, items: [] })),
+    ),
+  );
+  renderApp(path);
+  expect(
+    await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
+  ).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("navigation", { name: "Nodes & cluster pages" }))
+      .getAllByRole("link")
+      .map((l) => [l.textContent, l.getAttribute("href")]),
+  ).toEqual([
+    ["Nodes", "/nodes"],
+    ["Capacity planning", "/capacity-planning"],
+    ["GPU", "/gpu"],
+    ["Node groups", "/node-groups"],
+  ]);
+});
+
 // DR(계획 76)은 보호 › 복제·재해 복구의 화면 안 탭이다(계획 80).
 it("opens /dr-plans under Protection", async () => {
   server.use(http.get(apiUrl("/dr-plans"), () => HttpResponse.json({ revision: 1, items: [] })));

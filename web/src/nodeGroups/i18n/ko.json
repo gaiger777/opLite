@@ -1,0 +1,70 @@
+{
+  "nodeGroups": {
+    "pageHint": "노드 그룹은 노드 묶음에 이름을 붙입니다. 손으로 고르거나, 노드 레이블로, 또는 GPU가 있는 모든 노드로 정합니다. 풀·배치 규칙·HA 그룹·VM이 그룹을 가리킬 수 있고, 그룹은 노드를 GPU VM용으로 아낄 수 있습니다.",
+    "createTitle": "노드 그룹 만들기",
+    "editTitle": "노드 그룹 {{name}} 고치기",
+    "dialogHint": "멤버는 고른 노드 + 레이블이 맞는 노드 + GPU가 있는 노드입니다.",
+    "created": "노드 그룹 {{name}}을(를) 만들었습니다.",
+    "saved": "노드 그룹 {{name}}을(를) 저장했습니다.",
+    "deleted": "노드 그룹 {{name}}을(를) 삭제했습니다.",
+    "deleteTitle": "노드 그룹 {{name}}을(를) 삭제할까요?",
+    "deleteDescription": "노드는 그대로입니다. VM·규칙·HA 그룹·GPU 풀이 이 그룹을 가리키지 않아야 합니다.",
+    "empty": "노드 그룹이 없습니다",
+    "emptyHint": "GPU 노드를 한데 묶거나 VM을 노드 묶음에 놓으려면 그룹을 만드세요.",
+    "members": "멤버",
+    "rule": "멤버 조건",
+    "autoGpu": "GPU가 있는 노드",
+    "autoGpuPool": "풀 {{pool}}의 GPU 노드",
+    "byHand_one": "손으로 고른 노드 {{count}}개",
+    "byHand_other": "손으로 고른 노드 {{count}}개",
+    "reserve": "아끼기",
+    "reserveSoft": "{{target}}(soft, 벌점 {{weight}})",
+    "reserveHard": "{{target}}만",
+    "vms": "VM",
+    "gpus": "GPU",
+    "inUse": "{{users}}이(가) 아직 이 그룹을 씁니다. 먼저 그 참조를 빼세요.",
+    "user": {
+      "vm": "VM {{name}}",
+      "placement_rule": "배치 규칙 {{name}}",
+      "ha_group": "HA 그룹 {{name}}",
+      "gpu_pool": "GPU 풀 {{name}}"
+    },
+    "reserveFor": {
+      "none": "아끼지 않음",
+      "gpu": "GPU VM",
+      "labels": "레이블이 있는 VM"
+    },
+    "mode": {
+      "soft": "느슨하게",
+      "hard": "엄격하게"
+    },
+    "modeHint": {
+      "soft": "다른 노드에 자리가 없으면 다른 VM도 벌점을 받고 들어옵니다.",
+      "hard": "다른 VM은 들어오지 못합니다."
+    },
+    "form": {
+      "name": "이름",
+      "nameRequired": "이름을 입력하세요.",
+      "description": "설명",
+      "members": "멤버",
+      "membersHint": "셋을 섞어 써도 됩니다.",
+      "membersRequired": "노드를 고르거나, 레이블을 적거나, GPU 노드를 켜세요.",
+      "autoGpu": "GPU가 있는 모든 노드",
+      "autoGpuHint": "GPU를 찾거나 잃으면 노드가 저절로 들고 납니다.",
+      "pool": "이 풀의 GPU만",
+      "anyGpu": "모든 GPU",
+      "selector": "노드 레이블",
+      "selectorHint": "key=value, 예: gpu=a100",
+      "tagInvalid": "key=value 꼴로 적으세요.",
+      "nodes": "손으로 고른 노드",
+      "noNodes": "노드가 없습니다.",
+      "reserve": "노드를 아낄 대상",
+      "reserveHint": "그룹 노드를 그것이 필요한 VM에게 비워 둡니다.",
+      "labels": "VM 레이블",
+      "mode": "엄격함",
+      "weight": "벌점",
+      "weightHint": "1–100, 기본 80",
+      "weightInvalid": "1에서 100 사이의 정수를 입력하세요."
+    }
+  }
+}

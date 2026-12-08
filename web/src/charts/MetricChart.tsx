@@ -78,8 +78,10 @@ export function MetricChart({
   height = CHART_HEIGHT,
   title: titleProp,
   extra,
+  fieldLabel,
 }: {
-  spec: ChartSpec;
+  /** GPU 차트(계획 94-8)는 `id`가 넷 밖이라 제목(`title`)을 함께 준다 */
+  spec: Omit<ChartSpec, "id"> & { id: string };
   series: Series | undefined;
   range: Range;
   query: { isError: boolean; error: unknown };
@@ -88,8 +90,11 @@ export function MetricChart({
   title?: string;
   /** 통계 줄 아래 한 줄(VM 네트워크 차트의 "이 기간 받음 … / 보냄 …" — 사용량 장부의 합, 계획 87-6) */
   extra?: React.ReactNode;
+  /** 칸 이름(없으면 `metrics.field.<field>` — GPU 차트(계획 94-8)는 늦게 받는 문구로 준다) */
+  fieldLabel?: (field: string) => string;
 }) {
   const { t, i18n } = useTranslation();
+  const label = (field: string) => fieldLabel?.(field) ?? t(`metrics.field.${field}`);
   const id = useId();
   const [table, setTable] = useState(false);
   // "지금" 값이 낡았는지 보는 시각(30초마다)
@@ -101,13 +106,13 @@ export function MetricChart({
       spec.fields.map((field, i) => {
         const cf = series?.columns[field];
         return {
-          label: t(`metrics.field.${field}`),
+          label: fieldLabel?.(field) ?? t(`metrics.field.${field}`),
           color: i,
           values: cf?.avg ?? [],
           ...(cf?.max?.length && cf.min?.length ? { max: cf.max, min: cf.min } : {}),
         };
       }),
-    [series, spec, t],
+    [series, spec, t, fieldLabel],
   );
 
   let body: React.ReactNode;
@@ -131,7 +136,7 @@ export function MetricChart({
       values: stats
         .map(({ field, stat }) =>
           t("metrics.summaryField", {
-            field: t(`metrics.field.${field}`),
+            field: label(field),
             avg: fmt(stat.avg),
             max: fmt(stat.max),
             min: fmt(stat.min),
@@ -159,7 +164,7 @@ export function MetricChart({
                   className="inline-block size-2 rounded-full"
                   style={{ background: `var(--chart-${(i % 5) + 1})` }}
                 />
-                <span>{t(`metrics.field.${field}`)}</span>
+                <span>{label(field)}</span>
               </>
             )}
             <span>
@@ -232,7 +237,7 @@ export function MetricChart({
                         className="mr-1.5 inline-block size-2 rounded-full"
                         style={{ background: `var(--chart-${(i % 5) + 1})` }}
                       />
-                      {t(`metrics.field.${field}`)}
+                      {label(field)}
                     </TableCell>
                     <TableCell className="tabular-nums">{fmt(stat.avg)}</TableCell>
                     <TableCell className="tabular-nums">{fmt(stat.max)}</TableCell>
@@ -254,7 +259,7 @@ export function MetricChart({
                   <TableRow>
                     <TableHead>{t("metrics.time")}</TableHead>
                     {spec.fields.map((field) => (
-                      <TableHead key={field}>{t(`metrics.field.${field}`)}</TableHead>
+                      <TableHead key={field}>{label(field)}</TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>

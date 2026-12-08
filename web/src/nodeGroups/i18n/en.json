@@ -1,0 +1,70 @@
+{
+  "nodeGroups": {
+    "pageHint": "A node group names a set of nodes: picked by hand, by a node label, or every node with a GPU. Pools, placement rules, HA groups and VMs can point at a group, and a group can keep its nodes for GPU VMs.",
+    "createTitle": "Create node group",
+    "editTitle": "Edit node group {{name}}",
+    "dialogHint": "Members are the nodes you pick, plus nodes with the label, plus nodes with a GPU.",
+    "created": "Created node group {{name}}.",
+    "saved": "Saved node group {{name}}.",
+    "deleted": "Deleted node group {{name}}.",
+    "deleteTitle": "Delete node group {{name}}?",
+    "deleteDescription": "Nodes stay as they are. VMs, rules, HA groups and GPU pools must not point at the group.",
+    "empty": "No node groups",
+    "emptyHint": "Create one to keep GPU nodes together or to place VMs on a set of nodes.",
+    "members": "Members",
+    "rule": "Membership",
+    "autoGpu": "Nodes with a GPU",
+    "autoGpuPool": "GPU nodes of pool {{pool}}",
+    "byHand_one": "{{count}} node by hand",
+    "byHand_other": "{{count}} nodes by hand",
+    "reserve": "Reserved for",
+    "reserveSoft": "{{target}} (soft, penalty {{weight}})",
+    "reserveHard": "{{target}} only",
+    "vms": "VMs",
+    "gpus": "GPUs",
+    "inUse": "The group is still used by {{users}}. Remove those references first.",
+    "user": {
+      "vm": "VM {{name}}",
+      "placement_rule": "placement rule {{name}}",
+      "ha_group": "HA group {{name}}",
+      "gpu_pool": "GPU pool {{name}}"
+    },
+    "reserveFor": {
+      "none": "Nothing",
+      "gpu": "GPU VMs",
+      "labels": "VMs with a label"
+    },
+    "mode": {
+      "soft": "Soft",
+      "hard": "Hard"
+    },
+    "modeHint": {
+      "soft": "Other VMs may land here when no other node has room, with a penalty.",
+      "hard": "Other VMs never land here."
+    },
+    "form": {
+      "name": "Name",
+      "nameRequired": "Enter a name.",
+      "description": "Description",
+      "members": "Members",
+      "membersHint": "Use any mix of the three.",
+      "membersRequired": "Pick nodes, enter a label or turn on GPU nodes.",
+      "autoGpu": "Every node with a GPU",
+      "autoGpuHint": "Nodes join and leave as their GPUs are found.",
+      "pool": "Only GPUs of pool",
+      "anyGpu": "Any GPU",
+      "selector": "Node label",
+      "selectorHint": "key=value, for example gpu=a100.",
+      "tagInvalid": "Write key=value.",
+      "nodes": "Nodes by hand",
+      "noNodes": "No nodes.",
+      "reserve": "Reserve nodes for",
+      "reserveHint": "Keeps the group's nodes free for the VMs that need them.",
+      "labels": "VM label",
+      "mode": "Strictness",
+      "weight": "Penalty",
+      "weightHint": "1–100. Default 80.",
+      "weightInvalid": "Enter a whole number from 1 to 100."
+    }
+  }
+}

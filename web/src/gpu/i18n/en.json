@@ -1,0 +1,209 @@
+{
+  "gpu": {
+    "pageHint": "GPU pools give VMs whole GPUs (passthrough), MIG slices or vGPU shares by name, so a VM can run on any node that has a device of its pool.",
+    "createGroup": "Create GPU node group",
+    "empty": "No GPUs found",
+    "emptyHint": "Nodes list their GPUs here once discovered. Check IOMMU and vfio on each node; a node group with automatic GPU membership keeps GPU nodes together.",
+    "pools": "Pools",
+    "poolsHint": "Usage per profile: whole devices for passthrough, instances for vGPU and MIG.",
+    "devices": "GPUs",
+    "noDevices": "No GPUs",
+    "notReady": "Nodes not ready",
+    "notReadyHint": "These nodes cannot hand out GPUs yet. Open the node's GPU check for the fix.",
+    "openCheck": "Open GPU check",
+    "openCheckOf": "Open GPU check of {{node}}",
+    "on": "On",
+    "off": "Off",
+    "reason": {
+      "iommu": "IOMMU is off",
+      "vfio": "vfio-pci module is not loaded",
+      "error": "GPU discovery failed: {{error}}",
+      "pool": "Pool {{pool}}: {{error}}"
+    },
+    "mode": {
+      "passthrough": "Passthrough",
+      "vgpu": "vGPU",
+      "mig": "MIG"
+    },
+    "modeHint": {
+      "passthrough": "A VM gets a whole GPU (or an SR-IOV VF) bound to vfio-pci.",
+      "vgpu": "VMs share a GPU through NVIDIA vGPU types. Needs the NVIDIA vGPU manager.",
+      "mig": "The GPU is split into MIG instances; VMs get MIG-backed vGPU types."
+    },
+    "table": {
+      "node": "Node",
+      "address": "Address",
+      "model": "Model",
+      "vf": "VF",
+      "driver": "Driver",
+      "pool": "Pool",
+      "vms": "VMs",
+      "util": "Utilization",
+      "memory": "Memory",
+      "temp": "Temperature",
+      "power": "Power"
+    },
+    "pool": {
+      "create": "Create pool",
+      "createTitle": "Create GPU pool",
+      "editTitle": "Edit GPU pool {{name}}",
+      "editNamed": "Edit {{name}}",
+      "dialogHint": "Pick a mode and a GPU model found on the nodes, then preview which devices the pool takes.",
+      "created": "Created GPU pool {{name}}.",
+      "saved": "Saved GPU pool {{name}}.",
+      "deleted": "Deleted GPU pool {{name}}.",
+      "deleteTitle": "Delete GPU pool {{name}}?",
+      "deleteDescription": "Nodes give the pool's devices back to their original driver. MIG mode stays on.",
+      "empty": "No pools yet. Create one to give GPUs to VMs.",
+      "disabled": "Off",
+      "summary_one": "{{models}} · {{count}} device",
+      "summary_other": "{{models}} · {{count}} devices",
+      "usage": "Usage per profile",
+      "wholeDevice": "Whole device",
+      "noCapacity": "No devices ready yet.",
+      "ready": "Ready on {{ready}} of {{total}} nodes"
+    },
+    "form": {
+      "name": "Name",
+      "nameRequired": "Enter a name.",
+      "mode": "Mode",
+      "model": "GPU model",
+      "modelHint": "Devices with the same vendor and device ID. A pool should hold one model.",
+      "noModels": "No GPUs were found on the nodes.",
+      "modelRequired": "Pick a GPU model.",
+      "pickModel": "Pick a model",
+      "keepSelector": "Keep the current device condition",
+      "modelOption_one": "{{model}} ({{key}}) · {{count}} device",
+      "modelOption_other": "{{model}} ({{key}}) · {{count}} devices",
+      "manualDevices_one": "This pool lists {{count}} device by hand. Change the list with orbivisorctl apply.",
+      "manualDevices_other": "This pool lists {{count}} devices by hand. Change the list with orbivisorctl apply.",
+      "nodeGroup": "Node group",
+      "nodeGroupHint": "Only devices on this group's nodes join the pool.",
+      "allNodes": "All nodes",
+      "vgpuTypes": "Allowed vGPU types",
+      "vgpuTypesHint": "None checked allows every type the nodes offer.",
+      "noTypes": "The nodes report no types for this model.",
+      "layout": "MIG layout per GPU",
+      "layoutHint": "MIG profiles separated by commas, for example 3g.40gb, 2g.20gb, 2g.20gb.",
+      "layoutInvalid": "Enter one or more MIG profiles such as 3g.40gb.",
+      "addProfile": "Add",
+      "addProfileNamed": "Add {{profile}} to the layout",
+      "description": "Description",
+      "enabled": "Pool is on"
+    },
+    "preview": {
+      "title": "Preview",
+      "run": "Preview",
+      "hint": "Shows the devices the pool takes and what nodes bind to vfio-pci, without saving.",
+      "devices_one": "{{count}} device on {{nodes}}",
+      "devices_other": "{{count}} devices on {{nodes}}",
+      "bind": "Nodes bind these functions to vfio-pci:",
+      "noBind": "No driver changes."
+    },
+    "errors": {
+      "deviceTaken": "Device {{address}} on node {{node}} is already in GPU pool {{pool}}.",
+      "poolInUse_one": "VM {{vms}} uses this pool. Change or remove its GPU first.",
+      "poolInUse_other": "VMs {{vms}} use this pool. Change or remove their GPUs first."
+    },
+    "node": {
+      "title": "GPU host",
+      "config": "GPU settings",
+      "none": "This node reports no GPU information.",
+      "iommu": "IOMMU",
+      "noRemapping": "no interrupt remapping",
+      "vfio": "vfio-pci",
+      "nvidia": "NVIDIA driver",
+      "vgpuManager": "vGPU manager",
+      "nvml": "NVML",
+      "devices": "Devices",
+      "device": "Device"
+    },
+    "check": {
+      "title": "Readiness check",
+      "hint": "Orbivisor only binds drivers and sets MIG and VF counts. Kernel and module settings are up to you.",
+      "empty": "Nothing to check.",
+      "copyFix": "Copy fix for {{item}}",
+      "state": {
+        "ok": "OK",
+        "warn": "Warning",
+        "fail": "Failed"
+      }
+    },
+    "device": {
+      "driver": "Driver {{driver}}",
+      "pool": "Pool {{pool}}",
+      "noPool": "No pool",
+      "numa": "NUMA {{n}}",
+      "vfs": "VFs {{enabled}}/{{total}}",
+      "bootVga": "Host display"
+    },
+    "isolation": {
+      "isolated": "IOMMU isolated",
+      "shared": "IOMMU group shared",
+      "no_iommu": "No IOMMU",
+      "sharedWith": "Shares its IOMMU group with {{others}} — passthrough is blocked."
+    },
+    "mig": {
+      "title": "MIG layout",
+      "summary": "{{label}}: {{profiles}} — {{used}} of {{slots}} slices",
+      "none": "no instances",
+      "layoutPending": "Layout change waits until no VM uses the GPU.",
+      "resetRequired": "MIG mode needs a GPU reset."
+    },
+    "vgpu": {
+      "title": "vGPU types",
+      "current": "current",
+      "slots": "{{used}}/{{total}} · {{memory}}"
+    },
+    "chart": {
+      "gpuUtil": "Utilization",
+      "gpuMemory": "Memory",
+      "gpuTemp": "Temperature",
+      "gpuPower": "Power",
+      "gpuCodec": "Encoder / decoder"
+    },
+    "field": {
+      "util": "GPU",
+      "mem_util": "Memory bus",
+      "fb_used_mib": "Used",
+      "fb_total_mib": "Total",
+      "temp_c": "Temperature",
+      "power_w": "Power",
+      "enc_util": "Encoder",
+      "dec_util": "Decoder"
+    },
+    "config": {
+      "title": "GPU settings of {{name}}",
+      "hint": "Devices to keep for the host, and SR-IOV VF counts the node restores after a reboot.",
+      "exclude": "Do not use as GPU",
+      "excludeHint": "For example the host display. Excluded devices join no pool.",
+      "vfs": "SR-IOV VFs",
+      "vfsHint": "NVIDIA turns all VFs on for any number above 0.",
+      "vfsOf": "VFs of {{address}} (0–{{total}})",
+      "vfsInvalid": "VFs of {{address}} must be 0–{{total}}.",
+      "saved": "Saved GPU settings of {{name}}."
+    },
+    "vm": {
+      "requests": "Requests",
+      "request": "{{pool}} · {{profile}} × {{count}}",
+      "noRequests": "This VM asks for no GPU.",
+      "device": "Device",
+      "auto": "Automatic",
+      "assignments": "Assigned",
+      "where": "{{node}} · {{address}}",
+      "noAssignments": "GPUs are assigned when the VM starts.",
+      "metrics": "GPU metrics",
+      "noMetrics": "Metrics appear while the VM runs.",
+      "hostBlind": "Not visible from the host — turn on guest metrics",
+      "guestHint": "With guest metrics on, the guest agent runs nvidia-smi in the guest every 30 seconds.",
+      "guestMetrics": "Guest metrics",
+      "guestOn": "Turned on guest GPU metrics for {{name}}.",
+      "guestOff": "Turned off guest GPU metrics for {{name}}.",
+      "policy": {
+        "block": "Draining the node waits for this VM to be moved by hand (GPUs cannot live migrate).",
+        "restart": "Draining the node shuts this VM down and starts it on another GPU node.",
+        "stop": "Draining the node stops this VM."
+      }
+    }
+  }
+}

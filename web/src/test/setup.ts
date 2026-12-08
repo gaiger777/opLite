@@ -86,6 +86,10 @@ import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
 import migrateCreateKo from "@/migrate/create/i18n/ko.json";
+import gpuEn from "@/gpu/i18n/en.json";
+import gpuKo from "@/gpu/i18n/ko.json";
+import nodeGroupsEn from "@/nodeGroups/i18n/en.json";
+import nodeGroupsKo from "@/nodeGroups/i18n/ko.json";
 
 // 늦게 받는 문구(첫 화면 묶음도 언어마다 늦게 받는다 — `i18n/index.ts`, 클러스터 지도 — `clusterMap/strings.ts`, 끌기 틀 — `dnd/strings.ts`, VM 빌더 —
 // `vmBuilder/strings.ts`, VMware 이전 — `vmware/strings.ts`, 이전·가져오기 — `migrate/strings.ts`, VM 내보내기 — `exports/strings.ts`, 설정 기록·선언 묶음·인증서 —
@@ -130,6 +134,8 @@ for (const [en, ko] of [
   [sdnAutoEn, sdnAutoKo],
   [vmSideCreateEn, vmSideCreateKo],
   [migrateCreateEn, migrateCreateKo],
+  [gpuEn, gpuKo],
+  [nodeGroupsEn, nodeGroupsKo],
 ] as const) {
   i18n.addResourceBundle("en", "translation", en, false, false);
   i18n.addResourceBundle("ko", "translation", ko, false, false);
