@@ -37,6 +37,9 @@ pub(crate) struct FleetMoveArgs {
     /// 보안 그룹 맵 `원본=대상`(여럿)
     #[arg(long = "security-group", value_name = "SRC=DST", value_parser = parse_map)]
     security_groups: Vec<(String, String)>,
+    /// GPU 풀 맵 `원본=대상`(여럿, 계획 94 — 없는 이름은 같은 이름, 수동 고정 장치는 뺀다)
+    #[arg(long = "gpu-pool", value_name = "SRC=DST", value_parser = parse_map)]
+    gpu_pools: Vec<(String, String)>,
     /// 통로 대역폭 상한(MiB/s)
     #[arg(long, value_name = "MIB")]
     bandwidth_mib: Option<u64>,
@@ -80,6 +83,7 @@ fn body(a: &FleetMoveArgs) -> Value {
         ("pools", &a.pools),
         ("networks", &a.networks),
         ("security_groups", &a.security_groups),
+        ("gpu_pools", &a.gpu_pools),
     ] {
         if !pairs.is_empty() {
             b[key] = json!(map(pairs));
@@ -233,12 +237,15 @@ mod tests {
             "--start",
             "--bandwidth-mib",
             "100",
+            "--gpu-pool",
+            "a100=b-a100",
         ]);
         assert_eq!(
             body(&a),
             json!({
                 "remote": "b", "name": "web-b", "pools": { "local": "fast" },
-                "networks": { "lan": "vlan10" }, "bandwidth_mib": 100, "new_ips": true, "start": true
+                "networks": { "lan": "vlan10" }, "gpu_pools": { "a100": "b-a100" },
+                "bandwidth_mib": 100, "new_ips": true, "start": true
             })
         );
         assert_eq!(body(&args(&[])), json!({ "remote": "b" }));

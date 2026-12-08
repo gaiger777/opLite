@@ -85,6 +85,17 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NodeCmd,
     },
+    /// 노드 그룹(계획 94): 이름 있는 노드 묶음(손·레이블·GPU 자동). 배치 규칙·HA 그룹·GPU 풀·VM 배치가 가리키고, `--reserve`는
+    /// 그룹 노드를 GPU VM에 아낀다.
+    NodeGroup {
+        #[command(subcommand)]
+        cmd: crate::node_group::NodeGroupCmd,
+    },
+    /// GPU(계획 94): 클러스터 GPU 표, GPU 풀(passthrough·vgpu·mig). VM은 `vm create --gpu POOL[:PROFILE]`로 청한다.
+    Gpu {
+        #[command(subcommand)]
+        cmd: crate::gpu::GpuCmd,
+    },
     Pool {
         #[command(subcommand)]
         cmd: PoolCmd,
@@ -638,6 +649,11 @@ enum NodeCmd {
         #[command(subcommand)]
         cmd: NodeHardwareCmd,
     },
+    /// 노드 GPU(계획 94): 준비 점검(`check`)과 설정(`set` — SR-IOV VF 수·제외 장치)
+    Gpu {
+        #[command(subcommand)]
+        cmd: crate::gpu::NodeGpuCmd,
+    },
     /// 노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트.
     /// 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 둔다.
     Power {
@@ -1021,7 +1037,7 @@ async fn put_node_spec(
 }
 
 /// [`put_node_spec`]처럼 다시 쓰되 본문(라벨과 spec)을 `body`(읽은 노드 → 본문)로 만든다.
-async fn put_node(
+pub(crate) async fn put_node(
     client: &Client,
     node: &str,
     body: impl Fn(&Value) -> Value,
@@ -2541,6 +2557,22 @@ enum VmCmd {
         #[arg(long)]
         force: bool,
     },
+    /// VM을 끄고 다른 노드로 옮겨 다시 켠다(계획 94 — 라이브로 옮길 수 없는 GPU VM의 길, `--cold`만). 꺼진 VM은 노드만
+    /// 바꾼다. 공유 풀 디스크만 옮긴다. 대상에서 켜지 못하면 원래 노드에서 다시 켠다.
+    Move {
+        vm: String,
+        /// 대상 노드 이름이나 id
+        node: String,
+        /// 끄고 옮겨 켠다(지금은 이것만 — 라이브는 `vm migrate`).
+        #[arg(long, required = true)]
+        cold: bool,
+    },
+    /// VM의 GPU: 청구, 켠 노드가 준 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
+    Gpu {
+        vm: String,
+        #[command(flatten)]
+        range: crate::metrics::RangeArgs,
+    },
     /// 실행 중인 VM을 다른 클러스터(원격)로 라이브로 옮긴다 — 같은 id·MAC·IP, 디스크는 복사하거나(같은 저장소면 복사 없음)
     /// 원본 클러스터에서 지운다(계획 90-7). `--wait`이면 단계·바이트를 보이고, 확정을 모르면(`in_doubt`) 끝 코드 3.
     FleetMigrate(crate::fleet::FleetMigrateArgs),
@@ -2679,6 +2711,8 @@ struct VmCreate {
     /// 균형 조정기가 옮기지 않는다(HA 복구·비우기·직접 옮기기는 그대로).
     #[arg(long)]
     pinned: bool,
+    #[command(flatten)]
+    gpu: crate::gpu::VmGpuArgs,
     /// 노드 로컬 풀의 디스크를 이 노드로 주기적으로 복제한다(`*/N`은 N분마다, 기본 `*/15`; `pool=`은 그 노드에서
     /// 복제본을 둘 풀, 기본은 같은 이름). 세 번까지 줄 수 있다. HA는 복제본으로 다른 노드에서 다시 켠다.
     #[arg(long = "replicate", value_name = "NODE[,*/N][,pool=POOL]", value_parser = parse_replica_target)]
@@ -2963,7 +2997,8 @@ fn nic_body(nic: &NicArg) -> Value {
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
     "ci_vendor_data", "no_cloud_init", "ci_no_password", "ci_clear_ssh_keys", "tpm", "secure_boot",
     "guest_agent", "agent_freeze", "agent_shutdown", "cpu_model", "cpu_flags", "no_cpu_flags",
-    "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages"
+    "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages", "gpus",
+    "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics"
 ])))]
 struct VmSet {
     vm: String,
@@ -2985,6 +3020,11 @@ struct VmSet {
     /// 균형 조정기가 다시 옮길 수 있다.
     #[arg(long, conflicts_with = "pinned")]
     no_pinned: bool,
+    #[command(flatten)]
+    gpu: crate::gpu::VmGpuArgs,
+    /// GPU 청구를 모두 뺀다(실행 중이면 다음 켤 때).
+    #[arg(long, conflicts_with = "gpus")]
+    no_gpu: bool,
     /// 소켓 수. 실행 중이면 다음 재시작 때 적용한다.
     #[arg(long)]
     sockets: Option<u16>,
@@ -3088,6 +3128,12 @@ impl VmSet {
             || (self.fw.secure_boot.is_some() && !self.reset_uefi_vars)
             || self.cpu.given()
             || self.numa.given()
+            || self.changes_gpu()
+    }
+
+    /// GPU 청구·노드 그룹·GPU 정책을 바꾸는지
+    fn changes_gpu(&self) -> bool {
+        self.gpu.given() || self.no_gpu
     }
 
     /// CPU·메모리를 바꾸는지
@@ -3110,13 +3156,20 @@ fn vm_set_spec(current: &Value, args: &VmSet) -> Value {
         current["spec"]["ha"].clone()
     };
     let mut body = spec_update(current, "ha", ha);
-    if args.pinned {
-        body["spec"]["placement"] = json!({ "pinned": true });
+    // 고정만 바꾸고 노드 그룹(`placement.node_group`)은 그대로 둔다.
+    if args.pinned || args.no_pinned {
+        let mut placement = body["spec"]["placement"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        placement.insert("pinned".into(), json!(args.pinned));
+        crate::gpu::set_placement(&mut body["spec"], placement);
     }
-    if args.no_pinned
+    args.gpu.apply(&mut body["spec"]);
+    if args.no_gpu
         && let Some(spec) = body["spec"].as_object_mut()
     {
-        spec.remove("placement");
+        spec.remove("gpus");
     }
     let spec = &mut body["spec"];
     if let Some(n) = args.sockets {
@@ -7778,6 +7831,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             NodeCmd::Cpu { node, refresh } => {
                 node_cpu(&client, &node, refresh, json_out, out).await?
             }
+            NodeCmd::Gpu { cmd } => {
+                Box::pin(crate::gpu::node_gpu(&client, cmd, json_out, out)).await?
+            }
             NodeCmd::Topology { node, live } => {
                 Box::pin(node_topology(&client, &node, live, json_out, out)).await?
             }
@@ -8383,6 +8439,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Placement { cmd } => placement(&client, cmd, json_out, out).await?,
         Cmd::Ha { cmd } => crate::simulate::ha(&client, cmd, json_out, out).await?,
         Cmd::Dpm { cmd } => crate::dpm::dpm(&client, cmd, json_out, out).await?,
+        Cmd::Gpu { cmd } => Box::pin(crate::gpu::gpu(&client, cmd, json_out, out)).await?,
+        Cmd::NodeGroup { cmd } => {
+            Box::pin(crate::node_group::node_group(&client, cmd, json_out, out)).await?
+        }
         Cmd::Ask(args) => {
             use std::io::IsTerminal;
             let mut stderr = std::io::stderr();
@@ -10481,6 +10541,7 @@ async fn vm(
             if args.pinned {
                 body["spec"]["placement"] = json!({ "pinned": true });
             }
+            args.gpu.apply(&mut body["spec"]);
             if let Some(f) = &args.folder
                 && let Some(id) = resolve_folder(client, "vm", f).await?
             {
@@ -10629,6 +10690,12 @@ async fn vm(
             }
             if let Some(line) = firmware_done(&args.fw, args.reset_uefi_vars) {
                 done.push(format!("vm {}: {line}", args.vm));
+            }
+            if args.changes_gpu() {
+                done.push(format!(
+                    "vm {}: GPU settings updated (a running VM gets GPU changes at its next start)",
+                    args.vm
+                ));
             }
             if !done.is_empty() {
                 let done = done.join("\n");
@@ -10791,6 +10858,18 @@ async fn vm(
             pool,
             force,
         } => vm_migrate(client, &vm, &node, pool, force, out, &mut std::io::stderr()).await?,
+        VmCmd::Move { vm, node, cold: _ } => crate::gpu::vm_move(client, &vm, &node, out).await?,
+        VmCmd::Gpu { vm, range } => {
+            Box::pin(crate::gpu::vm_gpu(
+                client,
+                &vm,
+                range,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
         VmCmd::FleetMigrate(args) => {
             crate::fleet::fleet_migrate(client, args, json_out, out, &mut std::io::stderr()).await?
         }
@@ -11336,7 +11415,7 @@ async fn act(
     Ok(())
 }
 
-fn print_list(
+pub(crate) fn print_list(
     out: &mut (dyn Write + Send),
     json_out: bool,
     list: &Value,
@@ -23441,5 +23520,174 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         let (result, _, _) = run(404, folder, false, false).await;
         let err = result.unwrap_err().to_string();
         assert!(err.contains("folder not found"), "{err}");
+    }
+
+    /// 계획 94-7 GPU 명령의 파서: `gpu …`·`node gpu …`·`node-group …`·`vm move --cold`·`vm gpu`·VM의 GPU 값과 `vm set`
+    #[test]
+    fn parses_gpu_commands() {
+        let ok = |args: &[&str]| {
+            let argv: Vec<&str> = std::iter::once("oplctl")
+                .chain(args.iter().copied())
+                .collect();
+            Cli::try_parse_from(argv).map(|c| c.cmd)
+        };
+        for good in [
+            &["gpu", "list"][..],
+            &["gpu", "pools"],
+            &[
+                "gpu",
+                "pool",
+                "create",
+                "a100",
+                "--mode",
+                "passthrough",
+                "--vendor",
+                "10de",
+                "--device",
+                "20b5",
+            ],
+            &["gpu", "pool", "get", "a100"],
+            &["gpu", "pool", "set", "a100", "--disable", "--dry-run"],
+            &["gpu", "pool", "delete", "a100"],
+            &["node", "gpu", "check", "svc01"],
+            &[
+                "node",
+                "gpu",
+                "set",
+                "svc01",
+                "--vfs",
+                "0000:41:00.0=8",
+                "--exclude",
+                "0000:03:00.0",
+            ],
+            &[
+                "node-group",
+                "create",
+                "gpu",
+                "--auto-gpu",
+                "--reserve",
+                "gpu",
+                "--mode",
+                "soft",
+            ],
+            &["node-group", "list"],
+            &["node-group", "get", "gpu"],
+            &["node-group", "set", "gpu", "--node", "svc01"],
+            &["node-group", "delete", "gpu"],
+            &["vm", "move", "train", "svc02", "--cold"],
+            &["vm", "gpu", "train"],
+            &["vm", "gpu", "train", "--range", "day"],
+            &["vm", "set", "train", "--no-gpu"],
+            &["vm", "set", "train", "--gpu-policy", "stop"],
+            &[
+                "backup",
+                "restore",
+                "b1",
+                "--name",
+                "n",
+                "--pool",
+                "p",
+                "--gpu-pool",
+                "a100=b100",
+            ],
+            &[
+                "backup", "restore", "b1", "--name", "n", "--pool", "p", "--no-gpu",
+            ],
+        ] {
+            assert!(ok(good).is_ok(), "{good:?}: {:?}", ok(good).err());
+        }
+        for bad in [
+            &["gpu", "pool", "create", "a100", "--mode", "passthrough"][..],
+            &["vm", "move", "train", "svc02"],
+            &["vm", "set", "train", "--gpu", "a100", "--no-gpu"],
+            &["node-group", "create", "gpu"],
+            &[
+                "backup",
+                "restore",
+                "b1",
+                "--name",
+                "n",
+                "--pool",
+                "p",
+                "--no-gpu",
+                "--gpu-pool",
+                "a=b",
+            ],
+        ] {
+            assert!(ok(bad).is_err(), "{bad:?}");
+        }
+        let Cmd::Vm {
+            cmd: VmCmd::Create(c),
+        } = ok(&[
+            "vm",
+            "create",
+            "train",
+            "--gpu",
+            "a100x2",
+            "--node-group",
+            "gpu",
+            "--gpu-policy",
+            "restart",
+            "--gpu-guest-metrics",
+            "on",
+        ])
+        .unwrap()
+        else {
+            panic!("not vm create");
+        };
+        assert_eq!(c.gpu.gpus.len(), 1);
+        assert_eq!(c.gpu.gpus[0].count, 2);
+        assert_eq!(c.gpu.node_group.as_deref(), Some("gpu"));
+    }
+
+    /// `vm set`: `--gpu`는 청구 목록 전체를 바꾸고 `--no-gpu`는 뺀다. 고정(`--pinned`·`--no-pinned`)은 노드 그룹을 그대로 둔다.
+    #[test]
+    fn vm_set_gpu_values_and_pinning_keep_the_node_group() {
+        let set = |args: &[&str]| -> VmSet {
+            let mut argv = vec!["oplctl", "vm", "set", "train"];
+            argv.extend(args);
+            match Cli::try_parse_from(argv).unwrap().cmd {
+                Cmd::Vm { cmd: VmCmd::Set(s) } => s,
+                _ => panic!("not vm set"),
+            }
+        };
+        let vm = json!({
+            "labels": {},
+            "spec": {
+                "memory_mib": 4096, "ha": false,
+                "gpus": [{ "pool": "a100" }],
+                "placement": { "pinned": false, "node_group": "gpu", "mode": "soft" }
+            }
+        });
+        let a = set(&["--gpu", "l40s:L40S-4Qx2", "--pinned"]);
+        assert!(a.changes_spec() && a.changes_gpu());
+        assert_eq!(
+            vm_set_spec(&vm, &a)["spec"],
+            json!({
+                "memory_mib": 4096, "ha": false,
+                "gpus": [{ "pool": "l40s", "profile": "L40S-4Q", "count": 2 }],
+                "placement": { "pinned": true, "node_group": "gpu", "mode": "soft" }
+            })
+        );
+        assert_eq!(
+            vm_set_spec(&vm, &set(&["--no-gpu", "--no-pinned"]))["spec"],
+            json!({
+                "memory_mib": 4096, "ha": false,
+                "placement": { "pinned": false, "node_group": "gpu", "mode": "soft" }
+            })
+        );
+        // 그룹이 없으면 `--no-pinned`는 옛날처럼 `placement`를 뺀다.
+        let plain = json!({ "spec": { "ha": false, "placement": { "pinned": true } } });
+        assert_eq!(
+            vm_set_spec(&plain, &set(&["--no-pinned"]))["spec"],
+            json!({ "ha": false })
+        );
+        assert_eq!(
+            vm_set_spec(
+                &plain,
+                &set(&["--node-group", "gpu", "--node-group-mode", "hard"])
+            )["spec"],
+            json!({ "ha": false, "placement": { "pinned": true, "node_group": "gpu" } })
+        );
     }
 }

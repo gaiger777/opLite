@@ -28,6 +28,7 @@ Manifest kind `PlacementRule`: the attributes are the manifest spec's fields in 
 - `enabled` (Boolean)
 - `ha_may_violate` (Boolean)
 - `labels` (Map of String) Labels. Terraform owns the object's labels: labels set elsewhere are removed on the next apply (server labels `orbivisor.io/…` stay).
+- `node_group` (String) The members of this node group (VM and node rules; instead of `nodes` or `node_tag`).
 - `node_tag` (String)
 - `nodes` (List of String) Node names.
 - `vm_tag` (String)
