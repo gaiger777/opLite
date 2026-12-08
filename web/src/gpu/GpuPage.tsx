@@ -30,7 +30,14 @@ import {
   useGpuPools,
   useGpus,
 } from "@/gpu/api";
-import { nodeNotReady, poolDevices, poolErrorText, poolModels } from "@/gpu/model";
+import {
+  deviceName,
+  isNpu,
+  nodeNotReady,
+  poolDevices,
+  poolErrorText,
+  poolModels,
+} from "@/gpu/model";
 import { PoolDialog } from "@/gpu/PoolDialog";
 
 // 노드 그룹 대화상자(같은 늦은 조각 묶음 — 문구는 GPU 화면과 함께 받는다)
@@ -89,10 +96,11 @@ export function GpuPage() {
     {
       id: "model",
       header: t("gpu.table.model"),
-      value: (row) => row.device.model,
+      value: (row) => deviceName(row.device),
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1">
-          {row.device.model}
+          {deviceName(row.device)}
+          {isNpu(row.device) && <Badge variant="outline">{t("gpu.kind.npu")}</Badge>}
           {row.device.vf_of && <Badge variant="outline">{t("gpu.table.vf")}</Badge>}
         </span>
       ),
@@ -236,7 +244,7 @@ export function GpuPage() {
               rowName={(row) => `${row.node_name} ${row.device.address}`}
               query={gpus}
               search={(row) =>
-                `${row.node_name} ${row.device.address} ${row.device.model} ${row.pool ?? ""}`
+                `${row.node_name} ${row.device.address} ${deviceName(row.device)} ${row.pool ?? ""}`
               }
               empty={t("gpu.noDevices")}
               columnMenu={false}

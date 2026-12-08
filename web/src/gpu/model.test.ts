@@ -2,7 +2,10 @@ import { ApiError } from "@/api/client";
 import i18n from "@/i18n";
 import { specOf } from "@/gpu/PoolDialog";
 import {
+  deviceName,
   instanceText,
+  isMigProfile,
+  isNpu,
   migBlocks,
   migSlices,
   modelsOf,
@@ -30,6 +33,7 @@ it("groups found devices by PCI id with their types and MIG profiles", () => {
       migTypes: ["A100D-3-40C"],
       migProfiles: ["3g.40gb", "2g.20gb"],
       mig: true,
+      npu: false,
     },
     {
       key: "10de:26b9",
@@ -43,6 +47,7 @@ it("groups found devices by PCI id with their types and MIG profiles", () => {
       migTypes: [],
       migProfiles: [],
       mig: false,
+      npu: false,
     },
   ]);
   expect(poolModels(POOLS[0]!, ROWS)).toEqual([A100.model]);
@@ -118,4 +123,59 @@ it("words instances and pool conflicts", () => {
   );
   // details가 없으면 서버 글
   expect(poolErrorText(t, new ApiError(409, "gpu_pool_in_use", "pool busy"))).toBe("pool busy");
+});
+
+// 계획 95: NPU와 이름 없는 장치, 모델별 MIG 프로필 꼴
+it("names NPUs and unnamed devices and groups them as their own model", () => {
+  const rngd = {
+    ...L40S,
+    address: "0000:4e:00.0",
+    vendor: "furiosa" as const,
+    vendor_id: "1ed2",
+    device_id: "0001",
+    kind: "npu" as const,
+    model: "FuriosaAI RNGD",
+    vgpu_types: [],
+  };
+  const ascend = {
+    ...rngd,
+    address: "0000:4f:00.0",
+    vendor: "huawei" as const,
+    vendor_id: "19e5",
+    device_id: "d500",
+    model: "",
+  };
+  expect(isNpu(rngd)).toBe(true);
+  expect(isNpu(A100)).toBe(false);
+  expect(deviceName(A100)).toBe(A100.model);
+  expect(deviceName(ascend)).toBe("Huawei 19e5:d500");
+  expect(deviceName({ ...ascend, vendor: "other", vendor_id: "1234", device_id: "5678" })).toBe(
+    "1234:5678",
+  );
+  const models = modelsOf([
+    { node: "n1", node_name: "node-a", device: rngd },
+    { node: "n1", node_name: "node-a", device: ascend },
+  ]);
+  expect(models.map((m) => [m.key, m.model, m.npu])).toEqual([
+    ["1ed2:0001", "FuriosaAI RNGD", true],
+    ["19e5:d500", "Huawei 19e5:d500", true],
+  ]);
+});
+
+it("accepts the MIG profile shapes of every supported GPU", () => {
+  for (const ok of [
+    "3g.40gb",
+    "1g.10gb+me",
+    "7g.141gb",
+    "3g.135gb",
+    "7g.269gb",
+    "1g.24gb+me.all",
+    "1g.24gb-me",
+    "2g.48gb+gfx",
+  ]) {
+    expect(isMigProfile(ok)).toBe(true);
+  }
+  for (const bad of ["", "3g.40GB", "3g.40gb+mex", "1g.24gb+gfx+me", "1g.24gb-gfx", "g.40gb"]) {
+    expect(isMigProfile(bad)).toBe(false);
+  }
 });

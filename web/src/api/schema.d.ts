@@ -7482,6 +7482,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description 장치 종류(계획 95). 모두 같은 풀·passthrough 길을 쓰고, 화면·점검의 이름과 vGPU·MIG 가능 여부만 다르다.
+         * @enum {string}
+         */
+        AccelKind: "gpu" | "npu";
         /** @description 옮기면 항목 하나에서 권한을 잃는 주체(계획 83 이동 확인) */
         AccessLoss: {
             /** @description 부르는 사람이 그 grant를 볼 수 없는 그런 주체의 수 */
@@ -14170,6 +14175,8 @@ export interface components {
              *     }
              */
             isolation: components["schemas"]["GpuIsolation"];
+            /** @description GPU인지 NPU(AI 가속기)인지(계획 95). GPU면 쓰지 않는다. */
+            kind?: components["schemas"]["AccelKind"];
             /**
              * Format: int64
              * @description 장치 메모리(MiB, NVML·sysfs). 모르면 없다.
@@ -14178,7 +14185,7 @@ export interface components {
             /** @description MIG를 할 수 있는 GPU의 MIG 상태 */
             mig?: components["schemas"]["MigState"];
             /**
-             * @description 모델 이름(예: `NVIDIA A100 80GB PCIe`). 모르면 빈 글.
+             * @description 모델 이름(예: `NVIDIA A100 80GB PCIe`). NVML이 주고, 없으면 알려진 PCI id 표(계획 95)의 이름. 모르면 빈 글.
              * @default
              */
             model: string;
@@ -14394,10 +14401,10 @@ export interface components {
             vm_name: string;
         };
         /**
-         * @description GPU 제조사
+         * @description GPU·NPU 제조사. 계획 95가 NPU 제조사를 더했다(앞 판은 모르는 값을 `other`로 읽는다).
          * @enum {string}
          */
-        GpuVendor: "nvidia" | "amd" | "intel" | "other";
+        GpuVendor: "nvidia" | "amd" | "intel" | "habana" | "huawei" | "rebellions" | "furiosa" | "tenstorrent" | "other";
         /** @description 권한 하나(`Kind::Grant`): 주체에게 대상에서 역할을 준다. */
         GrantSpec: {
             principal: components["schemas"]["PrincipalRef"];
@@ -20016,6 +20023,8 @@ export interface components {
             iommu: components["schemas"]["IommuState"];
             /** @description NVIDIA 드라이버가 있으면 그 판과 vGPU 관리자. 없으면 쓰지 않는다. */
             nvidia?: components["schemas"]["NvidiaHost"];
+            /** @description HGX 보드의 NVIDIA NVSwitch(device id `1af1`·`22a3`, 주소 순, 계획 95). GPU로 쓰지 않고 준비 점검이 Fabric Manager를 안내한다. */
+            nvswitches?: string[];
             /**
              * @description `vfio-pci` 드라이버가 실려 있다(`/sys/bus/pci/drivers/vfio-pci`).
              * @default false

@@ -1,4 +1,4 @@
-// GPU 화면(계획 94-8a)의 순수 셈: 찾은 장치의 모델 묶음, 풀의 모델, MIG 슬롯, 409 오류 글.
+// GPU 화면(계획 94-8a)의 순수 셈: 찾은 장치의 모델 묶음, 풀의 모델, MIG 슬롯, 409 오류 글. 계획 95: 장치 이름·NPU.
 import type { TFunction } from "i18next";
 
 import { ApiError } from "@/api/client";
@@ -25,6 +25,42 @@ export interface GpuModel {
   migProfiles: string[];
   /** MIG를 켤 수 있는 장치가 있다(MIG 상태를 알림) */
   mig: boolean;
+  /** NPU·AI 가속기(계획 95) */
+  npu: boolean;
+}
+
+/** 제조사 이름(고유 이름이라 옮기지 않는다 — 계획 95). 모르는 제조사는 빈 글. */
+const VENDOR_NAMES: Record<GpuDevice["vendor"], string> = {
+  nvidia: "NVIDIA",
+  amd: "AMD",
+  intel: "Intel",
+  habana: "Intel Gaudi",
+  huawei: "Huawei",
+  rebellions: "Rebellions",
+  furiosa: "FuriosaAI",
+  tenstorrent: "Tenstorrent",
+  other: "",
+};
+
+export function vendorName(vendor: GpuDevice["vendor"]): string {
+  return VENDOR_NAMES[vendor] ?? "";
+}
+
+/** NPU·AI 가속기인지(노드가 `kind: npu`로 알림 — GPU면 칸이 없음) */
+export function isNpu(device: Pick<GpuDevice, "kind">): boolean {
+  return device.kind === "npu";
+}
+
+/** 장치 이름: 모델, 모르면 제조사와 PCI id(`Huawei 19e5:d500`) */
+export function deviceName(
+  device: Pick<GpuDevice, "model" | "vendor" | "vendor_id" | "device_id">,
+): string {
+  if (device.model) {
+    return device.model;
+  }
+  const id = `${device.vendor_id}:${device.device_id}`;
+  const vendor = vendorName(device.vendor);
+  return vendor ? `${vendor} ${id}` : id;
 }
 
 const sorted = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b));
@@ -49,13 +85,14 @@ export function modelsOf(rows: readonly GpuRow[]): GpuModel[] {
         key,
         vendorId: d.vendor_id,
         deviceId: d.device_id,
-        model: d.model,
+        model: deviceName(d),
         count: 0,
         nodes: [],
         vgpuTypes: [],
         migTypes: [],
         migProfiles: [],
         mig: false,
+        npu: isNpu(d),
         nodeSet: new Set(),
         v: new Set(),
         m: new Set(),
@@ -96,7 +133,7 @@ export function modelsOf(rows: readonly GpuRow[]): GpuModel[] {
 
 /** 풀이 가진 장치의 모델 이름(GPU 표에서) — 표에 없으면 셀렉터의 PCI id */
 export function poolModels(pool: GpuPool, rows: readonly GpuRow[]): string[] {
-  const names = new Set(rows.filter((r) => r.pool === pool.name).map((r) => r.device.model));
+  const names = new Set(rows.filter((r) => r.pool === pool.name).map((r) => deviceName(r.device)));
   if (names.size > 0) {
     return sorted(names);
   }
@@ -155,9 +192,9 @@ export function parseLayout(text: string): string[] {
     .filter(Boolean);
 }
 
-/** 서버 `is_mig_profile`와 같은 꼴(`3g.40gb`, `1g.10gb+me`) */
+/** 서버 `is_mig_profile`와 같은 꼴(`3g.40gb`, `1g.10gb+me`, RTX PRO Blackwell의 `+me.all`·`-me`·`+gfx` — 계획 95) */
 export function isMigProfile(profile: string): boolean {
-  return /^\d+g\.\d+gb(\+[a-z]+)?$/.test(profile);
+  return /^\d+g\.\d+gb(\+me|\+me\.all|-me|\+gfx)?$/.test(profile);
 }
 
 /** 할당이 passthrough(장치 통째)인지 — vGPU·MIG 자리가 없다 */
