@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { call, useApi } from "@/api/client";
 import type { components } from "@/api/schema";
-import { type Range, refetchMs } from "@/charts/metrics";
+import type { Range } from "@/charts/metrics";
 
 type Schemas = components["schemas"];
 export type GpuPool = Schemas["Resource_GpuPoolSpec_GpuPoolStatus"];
@@ -28,6 +28,12 @@ export const GPUS_KEY = ["gpus"] as const;
 
 /** GPU 표의 표본은 노드가 60초마다 새로 읽으므로 30초마다 다시 읽는다 */
 const GPUS_REFRESH_MS = 30_000;
+
+/** 차트 다시 읽기(`charts/metrics`의 `refetchMs`와 같은 값). 그 값을 가져오면 늦은 조각(대시보드 GPU 카드)이 `charts/metrics`에
+ * 기대어 그 모듈이 첫 화면 묶음에서 따로 조각으로 떨어져 나가므로(첫 화면 +400 B 남짓) 여기 둔다 */
+function refetchMs(range: Range): number {
+  return range === "hour" ? 5_000 : 60_000;
+}
 
 /** GPU 풀 목록 */
 export function useGpuPools(enabled = true) {

@@ -59,7 +59,8 @@
       "used": "{{used}} of {{total}} used",
       "alerts_one": "{{count}} GPU alert firing",
       "alerts_other": "{{count}} GPU alerts firing",
-      "noAlerts": "No GPU alerts"
+      "noAlerts": "No GPU alerts",
+      "open": "Open GPUs"
     },
     "drain": {
       "title_one": "{{count}} GPU VM on this node",

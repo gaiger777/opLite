@@ -59,7 +59,8 @@
       "used": "{{total}} 중 {{used}} 씀",
       "alerts_one": "GPU 경보 {{count}}건",
       "alerts_other": "GPU 경보 {{count}}건",
-      "noAlerts": "GPU 경보 없음"
+      "noAlerts": "GPU 경보 없음",
+      "open": "GPU 열기"
     },
     "drain": {
       "title_one": "이 노드의 GPU VM {{count}}대",

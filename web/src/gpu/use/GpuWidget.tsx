@@ -2,6 +2,7 @@
 // GPU를 알린 노드가 있는 클러스터의 배치에만 들고(`withGpu`), 그릴 때만 이 조각과 `GET /gpus`·`GET /gpu-pools`를 받는다. 경보는
 // 경보 위젯과 같은 질의(`useAlerts`)를 나눠 쓴다.
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import { useAlerts } from "@/alerts/alerts";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -35,7 +36,14 @@ export function GpuWidget() {
   const vms = new Set(rows.data.flatMap((r) => (r.uses ?? []).map((u) => u.vm))).size;
   const firing = (alerts.data?.alerts ?? []).filter((a) => isGpuAlert(a.condition)).length;
   return (
-    <WidgetCard title={title}>
+    <WidgetCard
+      title={title}
+      action={
+        <Link to="/gpu" className="text-sm underline-offset-4 hover:underline">
+          {t("gpuUse.widget.open")}
+        </Link>
+      }
+    >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span data-gpu-util className="text-[22px] leading-7 font-[650] tabular-nums">
           {avg === null ? "—" : `${avg} %`}
