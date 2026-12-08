@@ -135,7 +135,8 @@ impl GpuReader {
             }
         }
         for d in &devices {
-            if matches!(d.vendor, GpuVendor::Amd | GpuVendor::Intel)
+            // NVIDIA 밖(AMD·Intel·NPU — 계획 95)은 sysfs·hwmon
+            if d.vendor != GpuVendor::Nvidia
                 && let Some(s) = sysfs_metrics::read(&self.root, &d.address)
             {
                 out.node.push(gpu_sample(&d.address, s));

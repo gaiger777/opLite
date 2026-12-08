@@ -196,14 +196,19 @@ pub fn parse_creatable(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// MIG-backed 형식 이름의 바탕 프로필(`A100-3-20C` → `3g.20gb`, `A100D-1-10C` → `1g.10gb`). 시분할 형식이면 None.
+/// MIG-backed 형식 이름의 바탕 프로필(`A100-3-20C` → `3g.20gb`, `A100D-1-10C` → `1g.10gb`, 미디어 엔진 `H100-1-10CME` →
+/// `1g.10gb+me`, `B300X-7-269C` → `7g.269gb` — NVIDIA vGPU 안내서의 `<보드>-<조각>-<GB>C[ME]`). 시분할 형식이면 None.
 pub fn mig_profile_of(name: &str) -> Option<String> {
     let mut parts = name.rsplitn(3, '-');
-    let mem = parts.next()?.strip_suffix('C')?;
+    let last = parts.next()?;
+    let (mem, me) = match last.strip_suffix("CME") {
+        Some(mem) => (mem, "+me"),
+        None => (last.strip_suffix('C')?, ""),
+    };
     let slices = parts.next()?;
     parts.next()?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    (digits(mem) && digits(slices)).then(|| format!("{slices}g.{mem}gb"))
+    (digits(mem) && digits(slices)).then(|| format!("{slices}g.{mem}gb{me}"))
 }
 
 /// 시분할 형식 이름의 framebuffer(`L40S-12Q` → 12288 MiB). 끝 글자 앞이 숫자(GB)가 아니면 0.
@@ -323,6 +328,27 @@ mod tests {
         assert_eq!(mig_profile_of("A100D-1-10C").as_deref(), Some("1g.10gb"));
         assert_eq!(mig_profile_of("L40S-4Q"), None);
         assert_eq!(mig_profile_of("A100-40C"), None);
+        // 계획 95: 모델마다의 MIG-backed 형식 이름(NVIDIA AI Enterprise vGPU 안내서의 보드 앞말)
+        for (name, profile) in [
+            ("A100-1-5CME", "1g.5gb+me"),
+            ("A100X-3-20C", "3g.20gb"),
+            ("A100DX-7-80C", "7g.80gb"),
+            ("H100-1-10CME", "1g.10gb+me"),
+            ("H100XM-1-10C", "1g.10gb"),
+            ("H100L-7-94C", "7g.94gb"),
+            ("H100XL-3-47C", "3g.47gb"),
+            ("H200-1-18CME", "1g.18gb+me"),
+            ("H200X-7-141C", "7g.141gb"),
+            ("B200X-1-23C", "1g.23gb"),
+            ("B300X-7-269C", "7g.269gb"),
+            ("B300X-1-34CME", "1g.34gb+me"),
+            ("DC-4-96C", "4g.96gb"),
+        ] {
+            assert_eq!(mig_profile_of(name).as_deref(), Some(profile), "{name}");
+            assert!(orbivisor_types::gpu::is_mig_profile(profile));
+        }
+        assert_eq!(mig_profile_of("H100-80C"), None);
+        assert_eq!(mig_profile_of("A100-1-5CMX"), None);
         assert_eq!(framebuffer_of("L40S-12Q"), 12288);
         assert_eq!(framebuffer_of("T4-1B"), 1024);
     }
