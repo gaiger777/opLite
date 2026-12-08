@@ -6,8 +6,12 @@
 //! - 벤더 VFIO vGPU: VF를 `vfio-pci,host=<VF BDF>`로(형식은 노드가 VF에 먼저 씀).
 //! - mdev vGPU: `vfio-pci,sysfsdev=/sys/bus/mdev/devices/<uuid>`.
 //! - 화면(`display`): 흉내 화면은 부르는 쪽(`cmdline`)이 빼고, BIOS q35의 PCI GPU는 `x-vga=on`(UEFI는 GPU의 GOP).
-//! - 큰 BAR: 64비트 BAR 합이 16 GiB를 넘으면 q35는 `-global q35-pcihost.pci-hole64-size=<2^n ≥ 합 × 2>`. aarch64
-//!   `virt`는 높은 PCI 창(`highmem`)이 기본이라 더할 것이 없다.
+//! - 큰 BAR: 64비트 BAR 합이 16 GiB를 넘으면 창 [`big_bar_window`] = `2^n ≥ 합 × 2`(계획 95에서 A100·H100·H200·B200·B300
+//!   8장까지 시험). q35는 `-global q35-pcihost.pci-hole64-size=<창>`(QEMU 기본 32 GiB), UEFI면 OVMF 64비트 창도
+//!   `-fw_cfg name=opt/ovmf/X-PciMmio64Mb,string=<창 MiB>`(OVMF 기본 32 GiB, 상한 16 TiB — edk2 `MemDetect.c`), 그리고
+//!   부르는 쪽(`cmdline`)이 KVM CPU에 `host-phys-bits=on`을 단다(이름 있는 CPU 모델은 40비트 = 1 TiB라 QEMU가
+//!   "phys-bits too low"로 끝남 — QEMU `hw/i386/pc.c`). aarch64 `virt`는 높은 PCIe 창이 기본 512 GiB라 필요한 창
+//!   [`virt_high_mmio_gib`]이 더 크면 부르는 쪽이 `-machine …,highmem-mmio-size=<창>`(QEMU 10.0부터, 2의 거듭제곱 ≥ 512 GiB)을 단다.
 
 use orbivisor_types::runtime::{GpuSource, RuntimeGpu};
 use orbivisor_types::vm::{Firmware, MachineType};
@@ -20,8 +24,32 @@ pub const GPU_CHASSIS: u16 = 0x40;
 pub const MAX_GPUS: usize = 8;
 /// 이보다 큰 BAR 합이면 q35의 64비트 PCI 창을 늘린다.
 pub const BIG_BAR_BYTES: u64 = 16 << 30;
+/// aarch64 `virt`의 높은 PCIe 창 기본 크기(QEMU `DEFAULT_HIGH_PCIE_MMIO_SIZE_GB`)
+pub const VIRT_HIGH_MMIO_BYTES: u64 = 512 << 30;
+/// OVMF `X-PciMmio64Mb`가 받는 가장 큰 값(MiB, 16 TiB — 넘으면 OVMF가 무시함)
+pub const OVMF_MMIO64_MAX_MIB: u64 = 0x100_0000;
 
 const GIB: u64 = 1 << 30;
+
+/// GPU 64비트 BAR를 담을 창(바이트): BAR 합이 [`BIG_BAR_BYTES`]를 넘으면 `2^n ≥ 합 × 2`(BAR는 제 크기로 줄을 맞추므로 두 배
+/// 여유), 아니면 None(QEMU·펌웨어 기본 창으로 넉넉함).
+pub fn big_bar_window(gpus: &[RuntimeGpu]) -> Option<u64> {
+    let bars: u64 = gpus.iter().map(|g| g.bar_bytes).sum();
+    (bars > BIG_BAR_BYTES).then(|| bars.saturating_mul(2).next_power_of_two())
+}
+
+/// aarch64 `virt`의 `highmem-mmio-size`(GiB): 필요한 창이 기본 512 GiB보다 클 때만(QEMU 10.0 이전은 이 속성이 없다).
+/// `virt`의 창은 제 크기로 줄을 맞추므로(QEMU `virt.c`) GPU마다 BAR 합을 2의 거듭제곱 칸으로 올려 더한 것의 2의
+/// 거듭제곱이면 담긴다(루트 포트 창이 가장 큰 BAR로 줄을 맞춤) — H100 둘(칸 256 GiB씩)은 기본 창에 든다.
+pub fn virt_high_mmio_gib(gpus: &[RuntimeGpu]) -> Option<u64> {
+    let slots: u64 = gpus
+        .iter()
+        .filter(|g| g.bar_bytes > 0)
+        .map(|g| g.bar_bytes.next_power_of_two())
+        .fold(0, u64::saturating_add);
+    let need = slots.next_power_of_two();
+    (need > VIRT_HIGH_MMIO_BYTES).then_some(need / GIB)
+}
 
 /// 인자 하나(`-device`·`-global`과 값)
 pub type Arg = (&'static str, String);
@@ -32,13 +60,18 @@ pub fn gpu_args(gpus: &[RuntimeGpu], machine: MachineType, firmware: Firmware) -
     if gpus.is_empty() {
         return out;
     }
-    let bars: u64 = gpus.iter().map(|g| g.bar_bytes).sum();
-    if machine == MachineType::Q35 && bars > BIG_BAR_BYTES {
-        let size = bars.saturating_mul(2).next_power_of_two();
+    if let Some(size) = big_bar_window(gpus).filter(|_| machine == MachineType::Q35) {
         out.push((
             "-global",
             format!("q35-pcihost.pci-hole64-size={}G", size / GIB),
         ));
+        if firmware == Firmware::Uefi {
+            let mib = (size >> 20).min(OVMF_MMIO64_MAX_MIB);
+            out.push((
+                "-fw_cfg",
+                format!("name=opt/ovmf/X-PciMmio64Mb,string={mib}"),
+            ));
+        }
     }
     for (i, gpu) in gpus.iter().enumerate() {
         let mut port = format!(
@@ -231,5 +264,64 @@ mod tests {
                 "vfio-pci,host=0000:01:00.1,id=gpu0f1,bus=gpup0,addr=0x0.1",
             ]
         );
+    }
+
+    const MIB: u64 = 1 << 20;
+
+    /// GPU 하나의 64비트 BAR 합: BAR1 + BAR3 32 MiB(BAR0 16 MiB는 32비트라 세지 않음 — 제품 설명서)
+    fn bars(bar1_gib: u64) -> RuntimeGpu {
+        RuntimeGpu {
+            bar_bytes: bar1_gib * GIB + 32 * MIB,
+            ..pci("0000:41:00.0", &[], 0)
+        }
+    }
+
+    /// 계획 95: 모델별 8장 VM의 창. BAR1은 NVIDIA 제품 설명서(A100 80GB·H100 PCIe 128 GiB, H200 NVL 256 GiB)이고 B300은
+    /// 공개 수치가 없어 NVIDIA vGPU 안내서의 "VM에 줄 MMIO 768 GB"를 넘는 512 GiB BAR로 셈한다. q35 창은 NVIDIA가 권하는 VM MMIO
+    /// (GPU당 A100 80GB·H100 256 GB, H200 512 GB, B300 768 GB) 합 이상이고, 46비트(64 TiB) 호스트에 RAM 4 TiB와 함께 든다.
+    #[test]
+    fn eight_gpu_windows_per_model() {
+        for (model, bar1, nvidia_mmio_gib, window_gib, ovmf_mib, virt_gib) in [
+            ("A100 80GB", 128, 256, 4096, 4 << 20, Some(2048)),
+            ("H100", 128, 256, 4096, 4 << 20, Some(2048)),
+            ("H200 NVL", 256, 512, 8192, 8 << 20, Some(4096)),
+            ("B300", 512, 768, 16384, OVMF_MMIO64_MAX_MIB, Some(8192)),
+        ] {
+            let gpus = vec![bars(bar1); 8];
+            let window = big_bar_window(&gpus).unwrap();
+            assert_eq!(window / GIB, window_gib, "{model}");
+            assert!(window / GIB >= 8 * nvidia_mmio_gib, "{model}");
+            assert!(window + (4 << 40) <= 1 << 46, "{model}");
+            let args = gpu_args(&gpus, MachineType::Q35, Firmware::Uefi);
+            assert_eq!(
+                args[..2],
+                [
+                    (
+                        "-global",
+                        format!("q35-pcihost.pci-hole64-size={window_gib}G")
+                    ),
+                    (
+                        "-fw_cfg",
+                        format!("name=opt/ovmf/X-PciMmio64Mb,string={ovmf_mib}")
+                    ),
+                ],
+                "{model}"
+            );
+            // BIOS(SeaBIOS)는 OVMF 창이 없다.
+            let bios = gpu_args(&gpus, MachineType::Q35, Firmware::Bios);
+            assert!(bios.iter().all(|(f, _)| *f != "-fw_cfg"));
+            assert_eq!(virt_high_mmio_gib(&gpus), virt_gib, "{model}");
+            // aarch64 virt는 gpu_args에 창 인자가 없다(부르는 쪽이 -machine에 단다).
+            let virt = gpu_args(&gpus, MachineType::Virt, Firmware::Uefi);
+            assert!(virt.iter().all(|(f, _)| *f == "-device"));
+        }
+        // 한두 장은 virt 기본 창(512 GiB)에 든다 — QEMU 10.0 전도 켤 수 있다.
+        assert_eq!(virt_high_mmio_gib(&[bars(128)]), None);
+        assert_eq!(virt_high_mmio_gib(&vec![bars(128); 2]), None);
+        assert_eq!(virt_high_mmio_gib(&[bars(256)]), None);
+        assert_eq!(virt_high_mmio_gib(&vec![bars(256); 2]), Some(1024));
+        // 작은 BAR(L4·T4 따위)는 아무것도 더하지 않는다.
+        assert_eq!(big_bar_window(&[bars(8)]), None);
+        assert_eq!(virt_high_mmio_gib(&[bars(8)]), None);
     }
 }

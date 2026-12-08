@@ -150,9 +150,19 @@ fn build(
     // Secure Boot는 q35에서 SMM이 있어야 펌웨어의 변수 저장소를 게스트 OS가 바꾸지 못한다.
     let smm = spec.secure_boot && spec.machine == MachineType::Q35;
     let smm_opt = if smm { ",smm=on" } else { "" };
+    // 큰 BAR GPU(계획 95): virt의 높은 PCIe 창이 기본 512 GiB보다 작으면 넓힌다.
+    let high_mmio = match spec.machine {
+        MachineType::Virt => crate::gpu::virt_high_mmio_gib(&spec.gpus)
+            .map(|g| format!(",highmem-mmio-size={g}G"))
+            .unwrap_or_default(),
+        MachineType::Q35 => String::new(),
+    };
     a.opt(
         "-machine",
-        format!("{machine}{smm_opt},accel={}", host.accel.as_str()),
+        format!(
+            "{machine}{smm_opt}{high_mmio},accel={}",
+            host.accel.as_str()
+        ),
     );
     // 켤 때 해석한 CPU(계획 63). 없으면(옛 기록) 모델만 이 노드의 가속기로 편다(`host`는 TCG면 `max`).
     let resolved = match &spec.cpu_resolved {
@@ -160,7 +170,16 @@ fn build(
         None => cpu::resolve(&spec.cpu, host.arch, host.accel.into(), None, &[], None)?,
     };
     let cpu = resolved.model.as_str();
-    a.opt("-cpu", cpu_option(&resolved));
+    let mut cpu_opt = cpu_option(&resolved);
+    // 큰 BAR GPU(계획 95): q35 64비트 창이 게스트 물리 주소 폭 안에 들게 호스트 폭을 쓴다(이름 있는 모델은 40비트).
+    if spec.machine == MachineType::Q35
+        && host.accel == crate::host::Accel::Kvm
+        && crate::gpu::big_bar_window(&spec.gpus).is_some()
+        && !cpu_opt.contains("phys-bits")
+    {
+        cpu_opt.push_str(",host-phys-bits=on");
+    }
+    a.opt("-cpu", cpu_opt);
     let layout = spec.hotplug.as_ref();
     let boot_vcpus = spec.cpu.vcpus();
     // vCPU 자리: 상한이 켤 때 수보다 크면 소켓마다 `max / sockets`개 코어 자리를 두고 앞에서부터 켠다.
@@ -1634,6 +1653,69 @@ mod tests {
             build_cmdline(&spec, &x86_host(), &paths()).unwrap_err(),
             CmdlineError::GpuVfioMissing
         );
+    }
+
+    /// 큰 BAR GPU 8장(계획 95 — H200 NVL BAR1 256 GiB): q35 KVM은 CPU에 `host-phys-bits=on`(이름 있는 모델도), TCG는 그대로.
+    /// aarch64 KVM `virt`는 `-machine`에 `highmem-mmio-size`. 작은 BAR GPU는 명령줄이 계획 94와 같다.
+    #[test]
+    fn big_bar_gpus_widen_cpu_and_machine() {
+        use orbivisor_types::runtime::{GpuSource, RuntimeGpu};
+        let h200 = |n: usize, gib: u64| -> Vec<RuntimeGpu> {
+            (0..n)
+                .map(|i| RuntimeGpu {
+                    source: GpuSource::Pci(format!("0000:{:02x}:00.0", 0x18 + i)),
+                    functions: vec![],
+                    display: false,
+                    bar_bytes: (gib << 30) + (32 << 20),
+                })
+                .collect()
+        };
+        let mut host = x86_host();
+        host.vfio = true;
+        let mut spec = x86_spec();
+        spec.gpus = h200(8, 256);
+        let args = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(
+            cpu_arg(&args).ends_with(",host-phys-bits=on"),
+            "{}",
+            cpu_arg(&args)
+        );
+        assert!(args.contains(&"q35-pcihost.pci-hole64-size=8192G".to_string()));
+        assert!(args.contains(&"name=opt/ovmf/X-PciMmio64Mb,string=8388608".to_string()));
+        // 이름 있는 CPU 모델도 같다(40비트 기본을 넘김).
+        spec.cpu.model = CpuModel::Named("EPYC-Genoa".into());
+        let args = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(cpu_arg(&args).starts_with("EPYC-Genoa"));
+        assert!(cpu_arg(&args).ends_with(",host-phys-bits=on"));
+        // 작은 BAR(8 GiB)는 CPU가 그대로다.
+        spec.gpus = h200(1, 8);
+        let small = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(!cpu_arg(&small).contains("phys-bits"));
+        // TCG는 호스트 폭을 쓰지 않는다.
+        spec.gpus = h200(8, 256);
+        host.accel = Accel::Tcg;
+        let tcg = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(!cpu_arg(&tcg).contains("phys-bits"));
+
+        let arm = HostProfile {
+            vfio: true,
+            arch: Arch::Aarch64,
+            accel: Accel::Kvm,
+            qemu_binary: PathBuf::from("/usr/bin/qemu-system-aarch64"),
+            uefi_code: PathBuf::from("/usr/share/AAVMF/AAVMF_CODE.fd"),
+            uefi_vars_template: PathBuf::from("/usr/share/AAVMF/AAVMF_VARS.fd"),
+            secure_boot: None,
+        };
+        let machine = |gpus| {
+            let spec = VmRuntimeSpec { gpus, ..mac_spec() };
+            let args = build_cmdline(&spec, &arm, &paths()).unwrap();
+            let i = args.iter().position(|a| a == "-machine").unwrap();
+            (args[i + 1].clone(), cpu_arg(&args).to_string())
+        };
+        let (m, cpu) = machine(h200(8, 256));
+        assert_eq!(m, "virt,highmem-mmio-size=4096G,accel=kvm");
+        assert!(!cpu.contains("phys-bits"));
+        assert_eq!(machine(h200(2, 128)).0, "virt,accel=kvm");
     }
 
     /// 배치가 없으면 상한이 있어도 옛 명령줄과 바이트까지 같다.
