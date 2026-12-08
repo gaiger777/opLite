@@ -93,7 +93,7 @@ unsteady, days_used, days_missing, days_needed, horizon_days, warn_at, full_at, 
 
 리더는 10초마다 HA 가능 노드마다 "그 노드가 지금 죽으면 그 노드의 HA VM을 어디로" 미리 고른다(빠른 HA — [고가용성](ha.md)). 그 결과를 버리지 않고
 **N+1 판정**으로 남긴다. 셈은 실제 HA 복구가 쓰는 **같은 함수**다(HA 그룹 우선순위·restricted·배치 규칙·`ha_may_violate`·전용 CPU·hugepages·NUMA·
-로컬 디스크 복제본·TPM 사본·`state: stopped`·풀 접근을 모두 본다).
+로컬 디스크 복제본·TPM 사본·`state: stopped`·풀 접근을 모두 본다). GPU VM은 GPU 자리(풀·프로필)까지 세므로 GPU 노드의 N+1도 여기서 본다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
 
 ```bash
 orbivisorctl ha readiness
@@ -150,7 +150,7 @@ orbivisorctl simulate fail svc02 --no-load               # 부하 점수 없이(
 | 단계 | 하는 일 | 결과 |
 |---|---|---|
 | `add_nodes {like, count, labels}` | `like` 노드(CPU·메모리·토폴로지·아키텍처·브리지·SDN·방화벽·펌웨어 능력·CPU 모델·HA 펜싱)를 본뜬 가짜 노드 `sim-<like>-<n>`. 공유 풀만 따라온다. 위트니스는 본뜨지 못한다. | 더한 노드·CPU·메모리, 따라온 공유 풀 |
-| `add_vms {count, vcpus, memory_mib, disks, ha, labels, cpu_policy, hugepages}` | 가짜 VM `sim-vm-<n>`을 하나씩 스케줄러로 놓는다(앞 VM의 자리를 다음 VM이 센다). HA VM은 `ha_reserve`도 본다. 디스크는 풀 프로비저닝에 더한다. | 놓은 노드, 못 놓은 VM과 까닭(`ha_capacity` = HA 예약 때문에 거절), 프로비저닝이 풀 전체를 넘는 풀 |
+| `add_vms {count, vcpus, memory_mib, disks, ha, labels, cpu_policy, hugepages, gpus, placement}` | 가짜 VM `sim-vm-<n>`을 하나씩 스케줄러로 놓는다(앞 VM의 자리를 다음 VM이 센다). `gpus`·`placement`(노드 그룹)는 [GPU](gpu.md#vm에-gpu-주기) 청구와 같은 모양이다(수동 `device`는 400). HA VM은 `ha_reserve`도 본다. 디스크는 풀 프로비저닝에 더한다. | 놓은 노드, 못 놓은 VM과 까닭(`ha_capacity` = HA 예약 때문에 거절), 프로비저닝이 풀 전체를 넘는 풀 |
 | `drain {node}` | 그 노드를 유지보수로 두고 비우기 Task와 같은 차례·대상 고르기로 옮긴다. 다음 단계는 그 노드가 없는 클러스터를 본다. | 옮김, 옮기지 못해 남는 VM과 까닭(비우기 Task가 남길 것과 같다) |
 | `fail {nodes}` 또는 `{node_tag: "k=v"}` | 그 노드(들)가 죽는다 — HA 복구와 같은 함수. 여럿이면 노드 차례로, 앞 노드의 복구 자리를 뒤 노드가 센다. | 옮겨 갈 곳, 못 켜는 VM, 꺼진 채 남는 HA가 아닌 VM, 받는 노드의 뒤 상태 |
 
@@ -199,6 +199,7 @@ DPM(계획 93 — [에너지와 전원 관리](energy.md#dpm-모드와-설정))�
 
 **무엇인가.** 노드 하나가 VM에 내주는 vCPU·메모리의 상한이다. **할당 가능 = 물리 × 배율**이고 켜기로 된 VM(`spec.power: running` — 막 켜는
 중 포함, 마이그레이션 중이면 원본·대상 둘 다)의 몫이 그 안이어야 새 켜기·옮겨 오기가 된다. 사용률(%)은 늘 물리 기준이다.
+GPU VM은 vfio가 메모리를 모두 고정하므로 배율과 관계없이 그 VM의 메모리를 ×1.0(보통 메모리 − 이미 잡힌 몫)으로 센다 — 한도 설정이 없어도 본다([GPU](gpu.md#vm에-gpu-주기)).
 
 | | 물리(분모) | 배율 범위 | 기본(새 클러스터) | VM 하나의 몫 |
 |---|---|---|---|---|
