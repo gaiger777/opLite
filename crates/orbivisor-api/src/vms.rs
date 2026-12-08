@@ -436,6 +436,25 @@ pub(crate) fn prepare_with(
     if spec.placement.is_some() {
         require_feature(&state.cluster, PLACEMENT)?;
     }
+    // GPU 청구·이동 정책·게스트 GPU 지표·노드 그룹 배치(계획 94)는 옛 노드가 풀지 못한다(검증보다 먼저).
+    if !spec.gpus.is_empty()
+        || spec.gpu_policy.is_some()
+        || spec.gpu_guest_metrics
+        || spec
+            .placement
+            .as_ref()
+            .is_some_and(|p| p.node_group.is_some())
+    {
+        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    }
+    // GPU 칸 검사(설계 §6.1): 풀이 있는지·프로필 규칙·VM당 vGPU 형식 하나·수동 고정은 노드가 있어야 함·메모리 고정
+    orbivisor_types::gpu::request::validate_vm(spec, |name| {
+        inv.gpu_pools
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.spec)
+    })
+    .map_err(|e| ApiError::bad_request(e.to_string()))?;
     if let Some(group) = spec.placement.as_ref().and_then(|p| p.node_group.as_ref())
         && !inv.node_groups.iter().any(|g| &g.name == group)
     {
@@ -616,6 +635,11 @@ pub(crate) fn prepare_with(
     let adds = current.is_none_or(|c| !started(c) || c.spec.memory_mib < vm.spec.memory_mib);
     if started(vm) && adds {
         check_ha_capacity(state, &inv, vm)?;
+    }
+    // GPU 할당량은 켤 때 센다(계획 94 §11): 켜진 채 만들기·켜기로 바꾸기·켜진 VM의 GPU 청구 바꾸기
+    let running = |v: &Vm| v.spec.power == PowerState::Running;
+    if running(vm) && current.is_none_or(|c| !running(c) || c.spec.gpus != vm.spec.gpus) {
+        crate::quota::check_gpu_start(&state.cluster, vm.id, &vm.spec)?;
     }
     Ok(())
 }
@@ -958,6 +982,75 @@ pub(crate) fn check_attachments(
                     }
                 }
             }
+        }
+    }
+    check_gpu_use(state, principal, spec, current)
+}
+
+/// GPU 청구를 넣거나 바꾸면(계획 94 §11) VM 폴더의 `gpu.use`(403)와 청한 풀마다 `allowed_folders`(비면 모두 — VM 폴더나 그
+/// 조상이 목록에 있어야 함, 403)를 본다. 청구가 그대로이거나 빼기만 하면 보지 않는다. 없는 풀은 검증이 400을 낸다.
+pub(crate) fn check_gpu_use(
+    state: &AppState,
+    principal: &Principal,
+    spec: &VmSpec,
+    current: Option<&VmSpec>,
+) -> Result<(), ApiError> {
+    if spec.gpus.is_empty() || current.is_some_and(|c| c.gpus == spec.gpus) {
+        return Ok(());
+    }
+    let target = AuthzTarget::Object {
+        kind: VmSpec::KIND,
+        id: Uuid::nil(),
+        folder: spec.folder,
+    };
+    if !state.authz.allows(principal, Privilege::GpuUse, target) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "permission denied: giving a VM GPUs needs gpu.use on its folder",
+        ));
+    }
+    let pools = state.cluster.list::<orbivisor_types::gpu::GpuPoolSpec>()?.1;
+    let mut folders: Option<Vec<orbivisor_types::folder::Folder>> = None;
+    for name in spec.gpus.iter().map(|r| &r.pool).collect::<BTreeSet<_>>() {
+        let Some(pool) = pools.iter().find(|p| &p.name == name) else {
+            continue;
+        };
+        if pool.spec.allowed_folders.is_empty() {
+            continue;
+        }
+        let folders = match &folders {
+            Some(f) => f,
+            None => folders.insert(
+                state
+                    .cluster
+                    .list::<orbivisor_types::folder::FolderSpec>()?
+                    .1,
+            ),
+        };
+        // VM 폴더와 그 조상(자기 먼저)
+        let mut at = spec.folder;
+        let mut seen = BTreeSet::new();
+        let mut allowed = false;
+        while let Some(id) = at {
+            if pool.spec.allowed_folders.contains(&id) {
+                allowed = true;
+                break;
+            }
+            if !seen.insert(id) {
+                break;
+            }
+            at = folders
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| f.spec.parent);
+        }
+        if !allowed {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                format!("gpu pool {name:?} is not allowed for VMs in this folder"),
+            ));
         }
     }
     Ok(())
@@ -1389,12 +1482,45 @@ pub async fn create_vm(
         .into_iter()
         .chain(orbivisor_types::numa::audit(&vm.spec, None))
         .chain(qos_notes(&vm.spec, None))
+        .chain(gpu_note(&vm.spec, None))
         .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm create {} {}", vm.name, notes.join(" ")));
     }
     let headers = warning_header(&vm.spec);
     Ok((StatusCode::CREATED, headers, Json(public_vm(vm))))
+}
+
+/// GPU 청구가 바뀌었으면 감사 설명 `vm.gpu pool[:profile]xN,…`(계획 94 §11 — 비면 `vm.gpu none`)
+fn gpu_note(spec: &VmSpec, before: Option<&VmSpec>) -> Option<String> {
+    let had = before.map_or(&[][..], |b| &b.gpus[..]);
+    if had == &spec.gpus[..] {
+        return None;
+    }
+    let list: Vec<String> = spec
+        .gpus
+        .iter()
+        .map(|r| {
+            let mut s = r.pool.clone();
+            if let Some(p) = &r.profile {
+                s.push(':');
+                s.push_str(p);
+            }
+            if r.count != 1 {
+                s.push_str(&format!("x{}", r.count));
+            }
+            if let Some(d) = &r.device {
+                s.push('@');
+                s.push_str(d);
+            }
+            s
+        })
+        .collect();
+    Some(if list.is_empty() {
+        "vm.gpu none".into()
+    } else {
+        format!("vm.gpu {}", list.join(","))
+    })
 }
 
 /// 만들기 요청의 spec을 푼다. `machine`이 없으면 [`default_machine`]으로 채운다.
@@ -1571,6 +1697,7 @@ pub async fn update_vm(
     .into_iter()
     .chain(orbivisor_types::numa::audit(&vm.spec, before.as_ref()))
     .chain(qos_notes(&vm.spec, before.as_ref()))
+    .chain(gpu_note(&vm.spec, before.as_ref()))
     .collect();
     if !notes.is_empty() {
         audit.detail(format!("vm set {} {}", vm.name, notes.join(" ")));
@@ -2729,6 +2856,8 @@ fn start_spec(
     if spec.power != PowerState::Running {
         me.spec = spec.clone();
         check_ha_capacity(state, &Inventory::load(&state.cluster)?, &me)?;
+        // GPU 할당량(계획 94 §11)은 켤 때 센다.
+        crate::quota::check_gpu_start(&state.cluster, id, spec)?;
         // 꺼진 TPM VM을 켤 노드가 지금 TPM 상태를 얻을 수 없으면 켜지 않는다(409
         // `tpm_state_unavailable`, 작업자도 켜지 않고 기다린다).
         if let Some(now) = state.cluster.get::<VmSpec>(id)?.filter(is_stopped) {

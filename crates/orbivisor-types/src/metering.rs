@@ -592,10 +592,47 @@ pub struct UsageSlot {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub co2_mg: u64,
+    /// GPU 사용 시간(계획 94 §11 — 풀·프로필마다 GPU 단위 × 초, 풀·프로필 차례). 켠 VM에 GPU 할당이 있고 기능 `gpu`가 모든
+    /// 노드에 있을 때만 쓴다. 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu: Vec<GpuUsage>,
+}
+
+/// GPU 사용 시간 한 줄(계획 94 §11)
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GpuUsage {
+    pub pool: String,
+    /// vGPU 형식·MIG 프로필(passthrough는 없다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub profile: Option<String>,
+    /// GPU 단위 × 초
+    pub seconds: u64,
+}
+
+/// `list`(풀·프로필 차례)에 `pool`·`profile`의 `seconds`를 더한다(0이면 그대로).
+pub fn add_gpu(list: &mut Vec<GpuUsage>, pool: &str, profile: Option<&str>, seconds: u64) {
+    if seconds == 0 {
+        return;
+    }
+    let key = (pool, profile);
+    match list.binary_search_by(|g| (g.pool.as_str(), g.profile.as_deref()).cmp(&key)) {
+        Ok(i) => list[i].seconds = list[i].seconds.saturating_add(seconds),
+        Err(i) => list.insert(
+            i,
+            GpuUsage {
+                pool: pool.to_string(),
+                profile: profile.map(str::to_string),
+                seconds,
+            },
+        ),
+    }
 }
 
 /// 사용 칸 합(시간 칸 여럿 또는 날 합)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageTotals {
     pub cpu_ns: u64,
@@ -616,6 +653,10 @@ pub struct UsageTotals {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub co2_mg: u64,
+    /// GPU 사용 시간(계획 94 — 풀·프로필마다 초, 시간 칸을 날 합으로 접어도 남는다). 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu: Vec<GpuUsage>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -637,6 +678,9 @@ impl UsageTotals {
         self.quality = Quality(self.quality.0 | s.quality.0);
         self.energy_mwh = self.energy_mwh.saturating_add(s.energy_mwh);
         self.co2_mg = self.co2_mg.saturating_add(s.co2_mg);
+        for g in &s.gpu {
+            add_gpu(&mut self.gpu, &g.pool, g.profile.as_deref(), g.seconds);
+        }
     }
 
     pub fn add(&mut self, o: &UsageTotals) {
@@ -653,6 +697,9 @@ impl UsageTotals {
         self.quality = Quality(self.quality.0 | o.quality.0);
         self.energy_mwh = self.energy_mwh.saturating_add(o.energy_mwh);
         self.co2_mg = self.co2_mg.saturating_add(o.co2_mg);
+        for g in &o.gpu {
+            add_gpu(&mut self.gpu, &g.pool, g.profile.as_deref(), g.seconds);
+        }
     }
 }
 

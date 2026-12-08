@@ -262,7 +262,7 @@ fn lost_hours_show_as_coverage() {
             },
         );
     }
-    let acc = calc.segs[0].acc;
+    let acc = calc.segs[0].acc.clone();
     assert_eq!(acc.coverage_milli(), 900);
     assert_eq!(acc.quality(false).names(), ["partial", "late"]);
     assert_eq!(
@@ -302,7 +302,9 @@ fn small_table() -> Table {
         tz: "Asia/Seoul".into(),
         usage_from_ms: T0,
         usage_until_ms: T0 + H,
-        columns: vec!["name", "hours", "byte_ms", "folder", "deleted"],
+        columns: ["name", "hours", "byte_ms", "folder", "deleted"]
+            .map(std::borrow::Cow::Borrowed)
+            .to_vec(),
         rows: vec![
             vec![
                 Cell::Text("a,\"b\"".into()),

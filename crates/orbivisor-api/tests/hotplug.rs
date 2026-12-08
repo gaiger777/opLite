@@ -1718,7 +1718,18 @@ async fn gpu_changes_wait_for_the_next_start() {
     let (env, _) = setup(ALL).await;
     let admin = env.admin().await;
     let id = running_web(&env, &admin).await;
+    // 청한 풀은 있어야 한다(94-7 `validate_vm`).
+    let pool: orbivisor_types::gpu::GpuPool = orbivisor_types::resource::Resource::new(
+        "l40s",
+        serde_json::from_value(serde_json::json!({
+            "mode": "vgpu", "select": { "vendor_id": "10de" }, "vgpu_types": ["L40S-4Q"]
+        }))
+        .unwrap(),
+    );
+    env.cluster.create(&pool).await.unwrap();
     let task = put_hot(&env, &admin, id, |s| {
+        // GPU VM은 메모리를 모두 고정해 메모리 핫플러그를 쓰지 않는다(94-7 `validate_vm`).
+        s.max_memory_mib = None;
         s.gpus = vec![orbivisor_types::gpu::GpuRequest {
             profile: Some("L40S-4Q".into()),
             count: 2,

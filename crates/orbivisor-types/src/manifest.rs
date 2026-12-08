@@ -25,7 +25,7 @@ pub const MAX_DOCUMENTS: usize = 1000;
 /// 폴더 경로 한 칸의 최대 깊이(폴더 트리 한도와 같다)
 const MAX_FOLDER_DEPTH: usize = 16;
 
-/// 매니페스트로 다루는 종류(스물여섯). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+/// 매니페스트로 다루는 종류(스물아홉). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
 /// 내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -59,10 +59,14 @@ pub enum ManifestKind {
     NodeHardware,
     /// 노드 전원 관리 설정(계획 93 DPM — 이름은 노드 이름, spec만)
     NodePower,
+    /// GPU 풀(계획 94)
+    GpuPool,
+    /// 노드 그룹(계획 94)
+    NodeGroup,
 }
 
 impl ManifestKind {
-    pub const ALL: [ManifestKind; 27] = [
+    pub const ALL: [ManifestKind; 29] = [
         Self::Vm,
         Self::Volume,
         Self::Network,
@@ -90,6 +94,8 @@ impl ManifestKind {
         Self::AcmeDns,
         Self::NodeHardware,
         Self::NodePower,
+        Self::GpuPool,
+        Self::NodeGroup,
     ];
 
     /// 저장소 종류
@@ -122,6 +128,8 @@ impl ManifestKind {
             Self::AcmeDns => Kind::AcmeDns,
             Self::NodeHardware => Kind::NodeHardware,
             Self::NodePower => Kind::NodePower,
+            Self::GpuPool => Kind::GpuPool,
+            Self::NodeGroup => Kind::NodeGroup,
         }
     }
 
@@ -160,6 +168,8 @@ impl ManifestKind {
             Self::AcmeDns => "AcmeDns",
             Self::NodeHardware => "NodeHardware",
             Self::NodePower => "NodePower",
+            Self::GpuPool => "GpuPool",
+            Self::NodeGroup => "NodeGroup",
         }
     }
 
@@ -412,7 +422,7 @@ mod tests {
             .into_iter()
             .map(ManifestKind::kind)
             .collect();
-        assert_eq!(kinds.len(), 27);
+        assert_eq!(kinds.len(), 29);
         for m in ManifestKind::ALL {
             assert_eq!(ManifestKind::from_kind(m.kind()), Some(m));
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());

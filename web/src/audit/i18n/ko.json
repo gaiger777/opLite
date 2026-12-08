@@ -281,7 +281,14 @@
       "DELETE /nodes/{key}/power-settings": "노드 {{key}} 전원 관리 설정 지우기",
       "POST /nodes/{key}/power-test": "노드 {{key}} 깨우기 시험(비우기·끄기·깨우기)",
       "POST /nodes/{key}/standby": "노드 {{key}} 대기로 돌리기",
-      "POST /nodes/{key}/wake": "노드 {{key}} 깨우기"
+      "POST /nodes/{key}/wake": "노드 {{key}} 깨우기",
+      "POST /gpu-pools": "GPU 풀 만들기",
+      "PUT /gpu-pools/{key}": "GPU 풀 {{key}} 바꾸기",
+      "DELETE /gpu-pools/{key}": "GPU 풀 {{key}} 지우기",
+      "POST /node-groups": "노드 그룹 만들기",
+      "PUT /node-groups/{key}": "노드 그룹 {{key}} 바꾸기",
+      "DELETE /node-groups/{key}": "노드 그룹 {{key}} 지우기",
+      "POST /vms/{key}/move": "VM {{key}} 다른 노드로 옮기기(GPU 정책)"
     },
     "vmAction": {
       "start": "켜기",
@@ -299,7 +306,9 @@
       "node": {
         "bond-degraded": "노드 {{key}}: 본딩 포트 하나 끊김",
         "bond-down": "노드 {{key}}: 본딩 모두 끊김",
-        "bond-recovered": "노드 {{key}}: 본딩 되살아남"
+        "bond-recovered": "노드 {{key}}: 본딩 되살아남",
+        "gpu-bind": "노드 {{key}}: GPU를 풀에 쓰려고 vfio-pci에 묶음",
+        "mig-layout": "노드 {{key}}: GPU의 MIG 배치를 바꿈"
       },
       "audit": {
         "dropped": "감사 항목 버림(쓰기 밀림)",

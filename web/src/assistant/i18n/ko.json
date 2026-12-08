@@ -551,7 +551,8 @@
       "affinity_partner": "함께 옮겨야 하는 VM {{vm}}을(를) 옮기지 못했습니다",
       "affinity_partner_hidden": "함께 옮겨야 하는 VM(볼 수 없음)을 옮기지 못했습니다",
       "local_cdrom": "VM {{vm}}의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
-      "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요"
+      "local_cdrom_hidden": "볼 수 없는 VM의 CD-ROM에 노드 로컬 풀 {{pool}}의 ISO {{iso}}이(가) 들어 있습니다 — 꺼내거나 ISO를 공유 풀에 두세요",
+      "gpu_live_migration_unsupported": "GPU VM은 라이브로 옮기지 않습니다(GPU 이동 정책대로)"
     }
   }
 }

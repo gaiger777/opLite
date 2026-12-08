@@ -687,6 +687,7 @@ impl Config {
             nvml: orbivisor_driver::gpu::open_nvml(),
             runner: std::sync::Arc::new(orbivisor_driver::ceph::SystemRunner),
             alloc: None,
+            audit: None,
         })
     }
 

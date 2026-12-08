@@ -45,3 +45,33 @@ pub struct GpuUse {
     pub vm_name: String,
     pub assignment: GpuAssignment,
 }
+
+/// `GET /nodes/{key}/gpu-check`
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct GpuCheckReply {
+    pub items: Vec<super::check::CheckLine>,
+}
+
+/// GPU 풀 만들기·바꾸기 미리 보기(`?dry_run=true`): 쓰지 않고, 이 풀이 가질 장치와 노드가 vfio-pci에 묶을 함수
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct GpuPoolPreview {
+    /// 노드가 vfio-pci에 묶을 장치(passthrough만 — 격리됐고 비었고 아직 묶이지 않은 것)
+    pub bind: Vec<GpuBind>,
+    /// 이 풀이 가질 장치(노드·주소 차례)
+    pub devices: Vec<super::pool::PoolDevice>,
+}
+
+/// 묶을 장치 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GpuBind {
+    /// 노드 이름
+    pub node: String,
+    pub address: String,
+    /// 함께 묶는 PCI 함수(장치 자신과 같은 slot의 함수)
+    pub functions: Vec<String>,
+}

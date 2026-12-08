@@ -11,6 +11,8 @@ use super::pool::{GpuMode, GpuPool, owner};
 /// 점검 줄의 상태
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+// 스키마 이름은 `GpuCheckState`(같은 이름의 다른 스키마가 있다 — 94-7)
+#[cfg_attr(feature = "openapi", schema(as = GpuCheckState))]
 #[serde(rename_all = "snake_case")]
 pub enum CheckState {
     Ok,

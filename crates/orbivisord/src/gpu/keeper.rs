@@ -51,6 +51,8 @@ pub struct GpuConfig {
     pub runner: Arc<dyn CommandRunner>,
     /// 노드 GPU 할당기(94-4): 회차마다 그 잠금을 잡고 켜는 중인 VM의 예약을 본다. 없으면(시험) 잠그지 않는다.
     pub alloc: Option<Arc<GpuAllocator>>,
+    /// 감사 로그(계획 94-7): vfio 묶기 `node.gpu-bind`·MIG 배치 바꿈 `node.mig-layout`. 없으면(시험) 적지 않는다.
+    pub audit: Option<Arc<orbivisor_api::audit::AuditLog>>,
 }
 
 /// 노드 GPU 루프 작업
@@ -350,7 +352,15 @@ impl Keeper {
                     {
                         continue;
                     }
-                    acted |= self.log("gpu-bind", bind_vfio(&root, &d.address, &d.functions));
+                    let bound = self.log("gpu-bind", bind_vfio(&root, &d.address, &d.functions));
+                    if bound {
+                        self.audit(
+                            "node.gpu-bind",
+                            node,
+                            format!("{} -> vfio-pci (gpu pool {})", d.address, pool.name),
+                        );
+                    }
+                    acted |= bound;
                     if self.bound.insert(d.address.clone()) {
                         self.save_bound();
                     }
@@ -369,8 +379,16 @@ impl Keeper {
                     .await
                     {
                         Ok(outcome) => {
-                            acted |=
+                            let changed =
                                 matches!(outcome, MigOutcome::Applied | MigOutcome::ResetRequired);
+                            if changed {
+                                self.audit(
+                                    "node.mig-layout",
+                                    node,
+                                    format!("{} {:?} (gpu pool {})", d.address, outcome, pool.name),
+                                );
+                            }
+                            acted |= changed;
                             mig.push((d.address.clone(), outcome));
                         }
                         Err(e) => tracing::warn!(
@@ -385,6 +403,17 @@ impl Keeper {
             }
         }
         (acted, mig)
+    }
+
+    /// 노드 GPU 바꿈을 감사 로그에 적는다(대상은 노드).
+    fn audit(&self, action: &str, node: &str, detail: String) {
+        if let Some(audit) = &self.config.audit {
+            let target = orbivisor_types::audit::AuditTarget {
+                kind: "nodes".into(),
+                key: node.into(),
+            };
+            audit.record(orbivisor_api::audit::system_entry(action, target, detail));
+        }
     }
 
     /// sysfs 쓰기 결과를 남긴다. 무언가 썼으면 true.
@@ -534,6 +563,7 @@ mod tests {
                 nvml,
                 runner: runner.clone(),
                 alloc: None,
+                audit: None,
             },
         );
         Setup {

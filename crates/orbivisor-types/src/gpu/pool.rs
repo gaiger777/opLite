@@ -154,6 +154,8 @@ pub struct PoolNodeStatus {
 /// 프로필 하나의 자리
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+// 스키마 이름은 `GpuPoolCapacity`(같은 이름의 다른 스키마가 있다 — 94-7)
+#[cfg_attr(feature = "openapi", schema(as = GpuPoolCapacity))]
 #[serde(default)]
 pub struct PoolCapacity {
     /// passthrough는 없다.

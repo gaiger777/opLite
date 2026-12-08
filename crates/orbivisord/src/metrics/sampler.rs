@@ -180,7 +180,14 @@ async fn read_vm(
 }
 
 /// 계량기에 넘길 읽기
-fn metering_reading(id: Uuid, pid: u32, at_ms: u64, raw: &RawRead, untapped: bool) -> Reading {
+fn metering_reading(
+    id: Uuid,
+    pid: u32,
+    at_ms: u64,
+    raw: &RawRead,
+    untapped: bool,
+    gpus: Vec<(String, Option<String>)>,
+) -> Reading {
     Reading {
         vm: id,
         at_ms,
@@ -208,7 +215,17 @@ fn metering_reading(id: Uuid, pid: u32, at_ms: u64, raw: &RawRead, untapped: boo
         untapped,
         power_mw: None,
         power_estimated: false,
+        gpus,
     }
+}
+
+/// 계량기에 넘길 VM의 GPU 할당(풀, 프로필) — 할당 하나 = GPU 단위 하나(계획 94)
+fn metered_gpus(vm: &orbivisor_types::vm::Vm) -> Vec<(String, Option<String>)> {
+    vm.status
+        .gpus
+        .iter()
+        .map(|a| (a.pool.clone(), a.profile.clone()))
+        .collect()
 }
 
 /// 계량기의 마지막 읽기가 쓰는 읽는 곳(표본기와 같은 읽기)
@@ -225,7 +242,14 @@ impl VmReader for LiveReader {
         let (taps, untapped) = nic_taps(&spec.spec);
         let at_ms = now_ms() as u64;
         let raw = read_vm(&*self.probe, &*self.hv, vm, pid, &taps).await;
-        Some(metering_reading(vm, pid, at_ms, &raw, untapped))
+        Some(metering_reading(
+            vm,
+            pid,
+            at_ms,
+            &raw,
+            untapped,
+            metered_gpus(&spec),
+        ))
     }
 }
 
@@ -662,7 +686,12 @@ impl Sampler {
             .collect();
         // vCPU 수와 tap NIC 번호는 클러스터의 VM 스펙에서 온다(없으면 CPU·네트워크가 `null`). 사용자
         // 모드 NIC(`user`)는 tap이 없어 뺀다(계량기에는 잴 수 없는 NIC로 알린다).
-        let specs: HashMap<Uuid, (u32, Vec<usize>, bool, u64)> = self
+        // 계량기에 넘길 GPU 할당(계획 94)은 다섯째 칸이다.
+        #[allow(clippy::type_complexity)]
+        let specs: HashMap<
+            Uuid,
+            (u32, Vec<usize>, bool, u64, Vec<(String, Option<String>)>),
+        > = self
             .cluster
             .list::<VmSpec>()
             .map(|(_, vms)| {
@@ -672,7 +701,8 @@ impl Sampler {
                         let vcpus = u32::from(cpu.sockets) * u32::from(cpu.cores);
                         let (taps, untapped) = nic_taps(&vm.spec);
                         let mem = u64::from(orbivisor_types::hotplug::allocated_memory_mib(&vm));
-                        (vm.id, (vcpus, taps, untapped, mem))
+                        let gpus = metered_gpus(&vm);
+                        (vm.id, (vcpus, taps, untapped, mem, gpus))
                     })
                     .collect()
             })
@@ -718,6 +748,7 @@ impl Sampler {
                     t as u64,
                     &reading.raw,
                     untapped,
+                    specs.get(&id).map(|s| s.4.clone()).unwrap_or_default(),
                 ));
             }
             let now = reading.counters;

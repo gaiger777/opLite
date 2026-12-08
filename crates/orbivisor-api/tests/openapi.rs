@@ -105,6 +105,15 @@ async fn openapi_document_is_served_without_login() {
         "/ha-groups/{key}",
         "/placement-rules",
         "/placement-rules/{key}",
+        "/gpu-pools",
+        "/gpu-pools/{key}",
+        "/gpus",
+        "/nodes/{key}/gpu-check",
+        "/node-groups",
+        "/node-groups/{key}",
+        "/metrics/gpu/{key}/{address}",
+        "/metrics/vm-gpu/{key}",
+        "/vms/{key}/move",
         "/placement",
         "/topology/physical",
         "/capacity",
@@ -137,6 +146,20 @@ async fn openapi_document_is_served_without_login() {
         doc["paths"]["/vms"]["post"]["responses"]["201"]["content"]["application/json"]["schema"]["$ref"],
         "#/components/schemas/Resource_VmSpec_VmStatus"
     );
+    // 계획 94-7: GPU 풀·노드 그룹·GPU 표·점검·미리 보기 스키마
+    for schema in [
+        "Resource_GpuPoolSpec_GpuPoolStatus",
+        "Resource_NodeGroupSpec_NodeGroupStatus",
+        "GpuList",
+        "GpuCheckReply",
+        "GpuPoolPreview",
+        "GpuBind",
+        // 같은 이름의 저장소·HA 검사 스키마와 겹치지 않게(계획 94-7)
+        "GpuPoolCapacity",
+        "GpuCheckState",
+    ] {
+        assert!(doc["components"]["schemas"][schema].is_object(), "{schema}");
+    }
     assert!(doc["components"]["schemas"]["Resource_TaskSpec_TaskStatus"].is_object());
     assert!(doc["components"]["schemas"]["Resource_SnapshotSpec_SnapshotStatus"].is_object());
     assert!(doc["components"]["schemas"]["Resource_BackupSpec_BackupStatus"].is_object());

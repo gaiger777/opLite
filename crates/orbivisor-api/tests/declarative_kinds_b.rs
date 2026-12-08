@@ -551,3 +551,66 @@ async fn load_balancers_name_their_member_vms_and_keep_server_addresses() {
             .is_none()
     );
 }
+
+/// 계획 94-7: 노드 그룹 → GPU 풀 → VM 차례로 만들고(풀 셀렉터가 그룹을, VM `gpus`가 풀을 가리킨다), 풀의 허락한 폴더는
+/// 매니페스트에서 경로다. 내보내 다시 적용하면 모두 그대로다.
+#[tokio::test]
+async fn gpu_kinds_apply_in_order_and_round_trip() {
+    let (env, admin) = start().await;
+    let (status, folder) = admin
+        .post("/folders", json!({ "name": "team", "kind": "vm" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    let mut vm = vm_request("train");
+    vm["spec"]["gpus"] = json!([{ "pool": "a100", "count": 1 }]);
+    let mut vm_doc = doc("Vm", "train", vm["spec"].clone());
+    vm_doc["state"] = json!("stopped");
+    vm_doc["metadata"]["folder"] = json!("/team");
+    let docs = json!({
+        "documents": [
+            vm_doc,
+            doc(
+                "GpuPool",
+                "a100",
+                json!({
+                    "mode": "passthrough",
+                    "select": { "vendor_id": "10de", "node_group": "gpus" },
+                    "allowed_folders": ["/team"],
+                }),
+            ),
+            doc("NodeGroup", "gpus", json!({ "nodes": ["node1"] })),
+        ],
+        "apply_set": "gpu",
+    });
+    let plan = dry_run(&admin, docs.clone()).await;
+    assert_eq!(summary(&plan), [3, 0, 0, 0, 0], "{plan}");
+    let order = kinds(&plan);
+    let at = |k: &str| order.iter().position(|x| x == k).unwrap();
+    assert!(
+        at("NodeGroup") < at("GpuPool") && at("GpuPool") < at("Vm"),
+        "{order:?}"
+    );
+    apply(&admin, docs).await;
+
+    let pool = env
+        .cluster
+        .get_by_name::<orbivisor_types::gpu::GpuPoolSpec>("a100")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        pool.spec.allowed_folders,
+        [folder["id"]
+            .as_str()
+            .unwrap()
+            .parse::<uuid::Uuid>()
+            .unwrap()]
+    );
+    let vm = env.cluster.get_by_name::<VmSpec>("train").unwrap().unwrap();
+    assert_eq!(vm.spec.gpus[0].pool, "a100");
+
+    let docs = round_trip(&admin, "gpu", "GpuPool,NodeGroup,Vm").await;
+    let pool = docs.iter().find(|d| d["kind"] == "GpuPool").unwrap();
+    assert_eq!(pool["spec"]["allowed_folders"], json!(["/team"]), "{pool}");
+    let vm = docs.iter().find(|d| d["kind"] == "Vm").unwrap();
+    assert_eq!(vm["spec"]["gpus"][0]["pool"], "a100", "{vm}");
+}

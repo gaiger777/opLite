@@ -527,6 +527,8 @@ async fn a_clone_keeps_the_gpu_claim_without_the_device() {
     add_pool(&env, "a100").await;
     let mut req = vm_request("src");
     req["spec"]["gpus"] = json!([{ "pool": "a100", "device": ADDR }]);
+    // 수동 고정 장치는 VM의 노드가 있어야 한다(94-7 `validate_vm`).
+    req["spec"]["node"] = json!(env.node);
     let (status, body) = admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let (status, task) = admin
