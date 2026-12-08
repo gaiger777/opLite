@@ -229,6 +229,8 @@ struct Services {
     drift: orbivisor_api::DriftChecker,
     /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
     sdn_auto: orbivisor_api::SdnAutoKeeper,
+    /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
+    gpu_status: orbivisor_api::GpuStatusKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
@@ -324,6 +326,7 @@ impl Services {
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
+        self.gpu_status.shutdown().await;
         self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
@@ -1287,6 +1290,10 @@ impl Member {
         let sdn_auto = on(&rt.work, || {
             orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
         });
+        // GPU 상태: 리더가 노드 그룹 멤버·GPU 풀 상태를 바뀔 때만 쓴다(계획 94-3).
+        let gpu_status = on(&rt.work, || {
+            orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1408,6 +1415,7 @@ impl Member {
                 acme,
                 drift,
                 sdn_auto,
+                gpu_status,
                 power,
                 http01,
                 ovn_sync,

@@ -10,6 +10,7 @@ use orbivisor_types::firmware::{
     TpmSource, firmware_copy_nodes, move_firmware_node, tpm_is_current, tpm_source,
     tpm_unavailable, vars_source,
 };
+use orbivisor_types::gpu::NodeGroupSpec;
 use orbivisor_types::guest::GuestOs;
 use orbivisor_types::hotplug::{self, Step};
 use orbivisor_types::node::{HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
@@ -1911,7 +1912,21 @@ impl Worker {
             .and_then(|name| self.cluster.get_by_name::<HaGroupSpec>(name).ok().flatten());
         let mut current = vm.clone();
         current.status = status.clone();
-        let targets = firmware_copy_nodes(&current, &nodes, group.as_ref().map(|g| &g.spec));
+        // `node_group`을 쓰는 HA 그룹은 노드 그룹의 상태 멤버를 본다(계획 94).
+        let node_groups = match group.as_ref().and_then(|g| g.spec.node_group.as_ref()) {
+            Some(_) => self
+                .cluster
+                .list::<NodeGroupSpec>()
+                .map(|(_, g)| g)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let targets = firmware_copy_nodes(
+            &current,
+            &nodes,
+            group.as_ref().map(|g| &g.spec),
+            &node_groups,
+        );
         let mut complete = true;
         for to in targets {
             if status.firmware_copies.contains(&to) {

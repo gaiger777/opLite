@@ -212,6 +212,22 @@ pub enum ReserveEffect {
     Forbidden,
 }
 
+/// 노드 `node`가 그룹 `group`(이름)의 상태 멤버(리더가 계산한 `status.members`)인지. 그룹이 없으면 아니다.
+pub fn is_member(groups: &[NodeGroup], group: &str, node: &str) -> bool {
+    groups
+        .iter()
+        .any(|g| g.name == group && g.status.members.iter().any(|m| m == node))
+}
+
+/// 노드 `node`가 든 그룹 이름(상태 멤버 — [`is_member`])
+pub fn groups_of(groups: &[NodeGroup], node: &str) -> BTreeSet<String> {
+    groups
+        .iter()
+        .filter(|g| g.status.members.iter().any(|m| m == node))
+        .map(|g| g.name.clone())
+        .collect()
+}
+
 /// 그룹의 아끼기가 이 VM(GPU를 청하는지, 레이블)에 주는 영향. 노드가 그룹 멤버인지는 부르는 쪽이 본다.
 pub fn reserve_effect(
     spec: &NodeGroupSpec,

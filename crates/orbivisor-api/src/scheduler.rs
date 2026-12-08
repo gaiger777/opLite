@@ -7,9 +7,15 @@ use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_reconciler::cpu::{CpuContext, CpuRefusal};
 use orbivisor_types::cluster::ClusterSpec;
 use orbivisor_types::cpu::{self, Baseline, CpuCatalogSpec};
+use orbivisor_types::gpu::{
+    GpuAssignment, GpuHost, GpuPool, GpuPoolSpec, GpuShortage, NodeGpus, NodeGroup, NodeGroupSpec,
+    ReserveEffect, ReserveFor, Strictness, gpu_fits, groups_of, is_member, reserve_effect,
+};
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
-use orbivisor_types::node::{CPU_MODELS, Node, NodeSpec, ShutdownAction, all_have, ha_capable};
+use orbivisor_types::node::{
+    CPU_MODELS, GPU, Node, NodeSpec, ShutdownAction, all_have, ha_capable,
+};
 use orbivisor_types::numa::{
     self, Demand, HostFree, HostLimits, HostPlacement, HostSets, HostUsage, HostView, NodeTopology,
     NumaRefusal, ResolvedNuma,
@@ -35,9 +41,13 @@ use crate::score::Scorer;
 pub enum ScheduleError {
     /// 노드 조건([`node_fits`])에 맞는 노드가 없다.
     #[error(
-        "no node can run this VM (needs an online node that is not a witness or in maintenance, has the architecture of its machine type, can reach its storage pools, has the bridges of its networks, is an SDN (OVN) chassis for VMs on SDN networks, has the physical networks (physnets) of its provider networks, has a firewall (nftables) for VMs with security groups, can run its CPU model, has room for its dedicated CPUs, hugepages and NUMA layout and, for an HA VM, has HA fencing)"
+        "no node can run this VM (needs an online node that is not a witness or in maintenance, has the architecture of its machine type, can reach its storage pools, has the bridges of its networks, is an SDN (OVN) chassis for VMs on SDN networks, has the physical networks (physnets) of its provider networks, has a firewall (nftables) for VMs with security groups, can run its CPU model, has room for its dedicated CPUs, hugepages and NUMA layout, has free GPUs of its gpu pools (and room for its memory without overcommit) for a GPU VM, is in its node group and not reserved by a node group for other VMs and, for an HA VM, has HA fencing)"
     )]
     NoNode,
+    /// GPU VM: 노드 조건에 맞는 노드가 없고, GPU 자리가 모자란 노드가 있다(409 `insufficient_gpu`, 계획 94-3). 글은
+    /// [`GpuShortage::summary`]다.
+    #[error("{0}")]
+    InsufficientGpu(String),
     /// 노드 조건에 맞는 노드는 있지만 모두 이 hard 규칙(이름 순)을 어긴다.
     #[error("placement rules leave no node for this VM: {}", .0.join(", "))]
     PlacementRule(Vec<String>),
@@ -63,6 +73,10 @@ pub struct Inventory {
     /// 오버커밋 한도(설정 `overcommit`, 계획 86). 없으면 한도 없는 옛 동작이다 — [`Inventory::room`]이 지금 셈 그대로를
     /// 돌려주고 노드 조건이 한도를 보지 않는다.
     pub limits: Option<OvercommitSettings>,
+    /// GPU 풀(계획 94). GPU 청구가 없는 VM은 보지 않는다.
+    pub gpu_pools: Vec<GpuPool>,
+    /// 노드 그룹(계획 94 §8 — 멤버는 리더가 계산한 `status.members`). 비면 그룹이 배치에 주는 영향이 없다.
+    pub node_groups: Vec<NodeGroup>,
 }
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
@@ -157,6 +171,8 @@ impl Inventory {
             networks: cluster.list::<NetworkSpec>()?.1,
             rules: cluster.list::<PlacementRuleSpec>()?.1,
             groups: cluster.list::<HaGroupSpec>()?.1,
+            gpu_pools: cluster.list::<GpuPoolSpec>()?.1,
+            node_groups: cluster.list::<NodeGroupSpec>()?.1,
             ..Self::default()
         };
         let settings = cluster
@@ -584,6 +600,208 @@ impl Inventory {
     }
 }
 
+impl Inventory {
+    /// 노드 `node`가 노드 그룹 `group`의 멤버인지(상태 멤버)
+    pub fn in_node_group(&self, group: &str, node: &Node) -> bool {
+        is_member(&self.node_groups, group, &node.name)
+    }
+
+    /// 노드 조건의 GPU·노드 그룹 단계(계획 94-3, `numa_fits` 뒤·오버커밋 한도 앞): GPU VM이면 ① 노드가 기능 `gpu`를 알리고
+    /// ② 청구가 그 노드의 GPU 자리에 들고([`gpu_fits`] — 노드가 켤 때 쓰는 함수) ③ 메모리가 오버커밋 없이(×1.0) 들어야
+    /// 한다(GPU는 메모리를 고정한다). 모든 VM은 ④ hard `placement.node_group` 밖 노드와 ⑤ hard 아끼기(`reserve`) 그룹
+    /// 노드에 놓이지 않는다(soft는 [`placement`]의 벌점). GPU 청구도 노드 그룹도 없으면 아무것도 보지 않는다 — 계획 94
+    /// 전과 같다.
+    #[allow(clippy::too_many_arguments)]
+    fn gpu_step(
+        &self,
+        spec: &VmSpec,
+        labels: &BTreeMap<String, String>,
+        node: &Node,
+        cpu: VmCpu<'_>,
+        skip: Uuid,
+        assign: &Assign,
+        admission: Admission,
+    ) -> Result<(), FitError> {
+        let name = &node.name;
+        let gpu_vm = !spec.gpus.is_empty();
+        if gpu_vm {
+            if !node.status.features.iter().any(|f| f == GPU) {
+                return Err(FitError::GpuFeatureMissing { node: name.clone() });
+            }
+            self.gpu_picks(spec, node, skip, assign)
+                .map_err(FitError::InsufficientGpu)?;
+            if admission != Admission::Unlimited {
+                let need = RoomNeed::fits(spec, cpu).memory_mib;
+                let total = small_memory_mib(node);
+                let left =
+                    total as i64 - placement::committed(node, self, assign, &[skip]).1 as i64;
+                if need > 0 && left < i64::from(need) {
+                    return Err(FitError::GpuMemory {
+                        node: name.clone(),
+                        left,
+                        total,
+                        need,
+                    });
+                }
+            }
+        }
+        if let Some((group, Strictness::Hard)) = spec
+            .placement
+            .as_ref()
+            .and_then(|p| p.node_group.as_ref().map(|g| (g, p.mode)))
+            && !self.in_node_group(group, node)
+        {
+            return Err(FitError::NodeGroup {
+                node: name.clone(),
+                group: group.clone(),
+            });
+        }
+        for g in self
+            .node_groups
+            .iter()
+            .filter(|g| g.spec.reserve.is_some() && self.in_node_group(&g.name, node))
+        {
+            if reserve_effect(&g.spec, gpu_vm, labels) == ReserveEffect::Forbidden {
+                let tag = match g.spec.reserve.as_ref().map(|r| &r.for_) {
+                    Some(ReserveFor::Labels(tag)) => Some(tag.clone()),
+                    _ => None,
+                };
+                return Err(FitError::GpuReserved {
+                    node: name.clone(),
+                    group: g.name.clone(),
+                    tag,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// GPU VM의 청구를 노드 `node`에서 고른다([`gpu_fits`]). 그 노드에서 이미 쓰는 것(설계 §7.1의 리더 쪽 `running`)은
+    /// 그 노드에 자리 잡은 다른 VM([`placement::occupied`] — `skip` 빼고)의 `status.gpus`(이 노드의 할당)와, 아직 장치가
+    /// 없는 VM(켜는 중·놓였으나 켜지 않음)의 `spec.gpus`를 id 순으로 그 노드에서 골라 본 것이다.
+    pub fn gpu_picks(
+        &self,
+        spec: &VmSpec,
+        node: &Node,
+        skip: Uuid,
+        assign: &Assign,
+    ) -> Result<Vec<orbivisor_types::gpu::Pick>, GpuShortage> {
+        let empty = NodeGpus::default();
+        let groups = groups_of(&self.node_groups, &node.name);
+        let host = GpuHost {
+            name: &node.name,
+            gpus: node.status.gpus.as_ref().unwrap_or(&empty),
+            groups: &groups,
+            exclude: node.spec.gpu.as_ref().map_or(&[][..], |g| &g.exclude[..]),
+        };
+        let pools: Vec<&GpuPool> = self.gpu_pools.iter().collect();
+        let mut running: Vec<GpuAssignment> = Vec::new();
+        let mut pending: Vec<&Vm> = Vec::new();
+        for v in self
+            .vms
+            .iter()
+            .filter(|v| v.id != skip && !(v.spec.gpus.is_empty() && v.status.gpus.is_empty()))
+            .filter(|v| placement::occupied(v, assign).contains(&node.id))
+        {
+            let here: Vec<&GpuAssignment> =
+                v.status.gpus.iter().filter(|a| a.node == node.id).collect();
+            if here.is_empty() {
+                if !v.spec.gpus.is_empty() {
+                    pending.push(v);
+                }
+            } else {
+                running.extend(here.into_iter().cloned());
+            }
+        }
+        pending.sort_by_key(|v| v.id);
+        for v in pending {
+            if let Ok(picks) = gpu_fits(&host, &pools, &running, &v.spec.gpus, None) {
+                running.extend(picks.iter().map(|p| p.assignment(node.id)));
+            }
+        }
+        gpu_fits(&host, &pools, &running, &spec.gpus, None)
+    }
+}
+
+/// 노드 조건의 계획 94 단계가 거절한 까닭(코드는 409·대기 까닭에 쓴다). 다른 조건은 [`FitError::Other`]다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FitError {
+    Other(String),
+    /// GPU VM인데 노드가 기능 `gpu`를 모른다(옛 판).
+    GpuFeatureMissing {
+        node: String,
+    },
+    /// GPU 자리가 모자란다.
+    InsufficientGpu(GpuShortage),
+    /// GPU VM의 메모리가 오버커밋 없이(×1.0) 들지 않는다.
+    GpuMemory {
+        node: String,
+        left: i64,
+        total: u64,
+        need: u32,
+    },
+    /// VM의 hard `placement.node_group` 밖 노드
+    NodeGroup {
+        node: String,
+        group: String,
+    },
+    /// hard 아끼기 그룹의 노드(`tag`는 레이블 아끼기의 레이블, 없으면 GPU 아끼기)
+    GpuReserved {
+        node: String,
+        group: String,
+        tag: Option<String>,
+    },
+}
+
+impl FitError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            FitError::Other(_) => "no_node",
+            FitError::GpuFeatureMissing { .. } => "gpu_feature_missing",
+            FitError::InsufficientGpu(_) => "insufficient_gpu",
+            FitError::GpuMemory { .. } => "overcommit_memory",
+            FitError::NodeGroup { .. } => "node_group",
+            FitError::GpuReserved { .. } => "gpu_reserved",
+        }
+    }
+}
+
+impl std::fmt::Display for FitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FitError::Other(why) => f.write_str(why),
+            FitError::GpuFeatureMissing { node } => write!(
+                f,
+                "node {node:?} does not support GPUs yet (feature gpu); upgrade it to run GPU VMs"
+            ),
+            FitError::InsufficientGpu(s) => write!(f, "node {s}"),
+            FitError::GpuMemory {
+                node,
+                left,
+                total,
+                need,
+            } => write!(
+                f,
+                "node {node:?} has {} of {total} MiB memory left without overcommit; a GPU VM pins its memory and needs {need} MiB",
+                (*left).max(0)
+            ),
+            FitError::NodeGroup { node, group } => {
+                write!(f, "node {node:?} is not in node group {group:?}")
+            }
+            FitError::GpuReserved { node, group, tag } => match tag {
+                Some(tag) => write!(
+                    f,
+                    "node {node:?} is reserved by node group {group:?} for VMs labeled {tag}"
+                ),
+                None => write!(
+                    f,
+                    "node {node:?} is reserved by node group {group:?} for GPU VMs"
+                ),
+            },
+        }
+    }
+}
+
 /// [`Inventory::host_usage`]·[`Inventory::numa_fits`]가 맞추는 VM의 모양
 enum VmShape<'a> {
     /// 도는 VM의 지금 모양(켤 때 기록 + 꽂은 메모리, [`numa::now`])
@@ -960,6 +1178,21 @@ pub fn blocked(vm: &Vm, inv: &Inventory, assign: &Assign) -> ScheduleError {
         .filter(|n| vm_fits(vm, inv, n, assign).is_ok())
         .collect();
     if fits.is_empty() {
+        // 계획 94: GPU 자리가 모자란 노드가 있으면 무엇이 왜 모자란지(409 `insufficient_gpu`, 노드 이름 순)
+        if !vm.spec.gpus.is_empty() {
+            let mut shortages: Vec<GpuShortage> = inv
+                .nodes
+                .iter()
+                .filter_map(|n| match vm_fits_why(vm, inv, n, assign) {
+                    Err(FitError::InsufficientGpu(s)) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            shortages.sort_by(|a, b| a.node.cmp(&b.node));
+            if !shortages.is_empty() {
+                return ScheduleError::InsufficientGpu(GpuShortage::summary(&shortages));
+            }
+        }
         return ScheduleError::NoNode;
     }
     let rules: BTreeSet<String> = fits
@@ -984,6 +1217,7 @@ pub fn node_fits_admit(
 ) -> Result<(), String> {
     fits(
         spec,
+        &BTreeMap::new(),
         inv,
         node,
         &[],
@@ -1000,6 +1234,35 @@ pub fn vm_fits(vm: &Vm, inv: &Inventory, node: &Node, assign: &Assign) -> Result
     vm_fits_admit(vm, inv, node, assign, Admission::Normal)
 }
 
+/// [`vm_fits`]이고 까닭을 [`FitError`]로 준다(계획 94 — GPU·노드 그룹 까닭의 코드).
+pub fn vm_fits_why(vm: &Vm, inv: &Inventory, node: &Node, assign: &Assign) -> Result<(), FitError> {
+    fits_as(
+        &vm.spec,
+        &vm.labels,
+        inv,
+        node,
+        &[],
+        VmCpu::Start,
+        vm.id,
+        assign,
+        Admission::Normal,
+    )
+}
+
+/// 꺼진 VM을 노드에서 새로 켤 때 계획 94 단계(GPU 자리·GPU 메모리·노드 그룹·아끼기)만 본다(고정 노드 켜기 — 다른
+/// 조건은 [`cpu_receives`]·[`numa_receives`]·[`room_starts`]가 본다).
+pub fn gpu_starts(vm: &Vm, inv: &Inventory, node: &Node) -> Result<(), FitError> {
+    inv.gpu_step(
+        &vm.spec,
+        &vm.labels,
+        node,
+        VmCpu::Start,
+        vm.id,
+        &Assign::default(),
+        Admission::Normal,
+    )
+}
+
 /// [`vm_fits`]와 같되 오버커밋 한도를 `admission`의 천장으로 본다(HA 복구는 [`Admission::Failover`]).
 pub fn vm_fits_admit(
     vm: &Vm,
@@ -1010,6 +1273,7 @@ pub fn vm_fits_admit(
 ) -> Result<(), String> {
     fits(
         &vm.spec,
+        &vm.labels,
         inv,
         node,
         &[],
@@ -1173,14 +1437,25 @@ fn replica_fits_as(
     assign: &Assign,
     admission: Admission,
 ) -> Result<(), String> {
-    let plain = fits(&vm.spec, inv, node, &[], cpu, vm.id, assign, admission);
+    let labels = &vm.labels;
+    let plain = fits(
+        &vm.spec,
+        labels,
+        inv,
+        node,
+        &[],
+        cpu,
+        vm.id,
+        assign,
+        admission,
+    );
     if plain.is_ok() {
         return plain;
     }
     match replica_moves(vm, inv, node.id) {
-        Some(moves) if !moves.is_empty() => {
-            fits(&vm.spec, inv, node, &moves, cpu, vm.id, assign, admission)
-        }
+        Some(moves) if !moves.is_empty() => fits(
+            &vm.spec, labels, inv, node, &moves, cpu, vm.id, assign, admission,
+        ),
         _ => plain,
     }
 }
@@ -1195,6 +1470,7 @@ pub fn node_fits_with(
 ) -> Result<(), String> {
     fits(
         spec,
+        &BTreeMap::new(),
         inv,
         node,
         moves,
@@ -1228,6 +1504,7 @@ pub fn migration_fits_with(
 ) -> Result<(), String> {
     fits(
         &vm.spec,
+        &vm.labels,
         inv,
         node,
         moves,
@@ -1338,11 +1615,12 @@ pub fn blocks_every_move(vm: &Vm, inv: &Inventory, from: Uuid) -> Option<String>
     first
 }
 
-/// 노드 조건. `skip`은 자리로 세지 않을 VM(이 VM), `assign`은 전용 CPU·hugepages·NUMA를 셀 때 따를 자리, `admission`은
-/// 오버커밋 한도의 천장이다.
+/// 노드 조건. `labels`는 VM의 레이블(노드 그룹 아끼기), `skip`은 자리로 세지 않을 VM(이 VM), `assign`은 전용 CPU·
+/// hugepages·NUMA·GPU를 셀 때 따를 자리, `admission`은 오버커밋 한도의 천장이다.
 #[allow(clippy::too_many_arguments)]
 fn fits(
     spec: &VmSpec,
+    labels: &BTreeMap<String, String>,
     inv: &Inventory,
     node: &Node,
     moves: &[DiskMove],
@@ -1350,6 +1628,43 @@ fn fits(
     skip: Uuid,
     assign: &Assign,
     admission: Admission,
+) -> Result<(), String> {
+    fits_as(spec, labels, inv, node, moves, cpu, skip, assign, admission).map_err(|e| e.to_string())
+}
+
+/// [`fits`]이고 까닭을 [`FitError`]로 준다(계획 94 단계의 코드).
+#[allow(clippy::too_many_arguments)]
+fn fits_as(
+    spec: &VmSpec,
+    labels: &BTreeMap<String, String>,
+    inv: &Inventory,
+    node: &Node,
+    moves: &[DiskMove],
+    cpu: VmCpu<'_>,
+    skip: Uuid,
+    assign: &Assign,
+    admission: Admission,
+) -> Result<(), FitError> {
+    base_fits(spec, inv, node, moves, cpu, skip, assign).map_err(FitError::Other)?;
+    // 계획 94: GPU·노드 그룹(GPU 청구도 그룹도 없으면 보지 않는다)
+    inv.gpu_step(spec, labels, node, cpu, skip, assign, admission)?;
+    // 계획 86: 오버커밋 한도(설정이 있을 때만 — 없으면 옛 동작). HA 복구는 비상 천장(`Admission::Failover`)이다.
+    if inv.limits.is_some() {
+        inv.room_check_as(node, RoomNeed::fits(spec, cpu), &[skip], assign, admission)
+            .map_err(|e| FitError::Other(e.to_string()))?;
+    }
+    Ok(())
+}
+
+/// [`fits`]의 계획 94 전 조건(오버커밋 한도 빼고 — 템플릿·노드 상태·arch·디스크·네트워크·방화벽·QoS·TPM/SB·CPU·NUMA)
+fn base_fits(
+    spec: &VmSpec,
+    inv: &Inventory,
+    node: &Node,
+    moves: &[DiskMove],
+    cpu: VmCpu<'_>,
+    skip: Uuid,
+    assign: &Assign,
 ) -> Result<(), String> {
     // 템플릿(계획 58)은 켜지 않는다: 어느 노드에도 놓지 않는다(스케줄러·HA·균형 조정기·마이그레이션 대상 모두).
     // API가 켜기를 막지만 방어로.
@@ -1447,11 +1762,6 @@ fn fits(
     inv.cpu_fits(spec, node, cpu)?;
     // 계획 64: 전용 CPU·hugepages·NUMA 모양(노드 할당기와 같은 맞춤)
     inv.numa_fits(skip, spec, node, cpu, assign)?;
-    // 계획 86: 오버커밋 한도(설정이 있을 때만 — 없으면 옛 동작). HA 복구는 비상 천장(`Admission::Failover`)이다.
-    if inv.limits.is_some() {
-        inv.room_check_as(node, RoomNeed::fits(spec, cpu), &[skip], assign, admission)
-            .map_err(|e| e.to_string())?;
-    }
     Ok(())
 }
 
@@ -4137,5 +4447,382 @@ mod tests {
         );
         // 하나만이면 든다 — 한도 까닭이 아니다(그 VM 혼자의 글).
         assert!(room_receives(&bundle[0], &inv, &b).is_ok());
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // 계획 94-3: GPU·노드 그룹 단계
+    // ---------------------------------------------------------------------------------------------------------
+
+    use orbivisor_types::gpu::{
+        GpuDevice, GpuIsolation, GpuMode, GpuRequest, GpuSelector, NodeGroupStatus, Reserve,
+    };
+
+    /// 기능 `gpu`를 알리고 격리된 A100(`20b5`) `count`개를 가진 노드
+    fn gpu_node(name: &str, memory_mib: u64, count: u8) -> Node {
+        let mut n = node(memory_mib);
+        n.name = name.into();
+        n.status.features = vec![GPU.into()];
+        n.status.gpus = Some(NodeGpus {
+            devices: (0..count)
+                .map(|i| GpuDevice {
+                    address: format!("0000:4{i}:00.0"),
+                    vendor_id: "10de".into(),
+                    device_id: "20b5".into(),
+                    iommu_group: Some(u32::from(i)),
+                    isolation: GpuIsolation::Isolated,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        n
+    }
+
+    fn a100_pool() -> GpuPool {
+        Resource::new(
+            "a100",
+            GpuPoolSpec {
+                mode: GpuMode::Passthrough,
+                select: Some(GpuSelector {
+                    vendor_id: "10de".into(),
+                    device_ids: vec!["20b5".into()],
+                    ..Default::default()
+                }),
+                devices: vec![],
+                vgpu_types: vec![],
+                mig_layout: vec![],
+                allowed_folders: vec![],
+                description: None,
+                enabled: true,
+            },
+        )
+    }
+
+    fn gpu_spec(memory_mib: u32, node: Option<Uuid>, power: PowerState) -> VmSpec {
+        VmSpec {
+            gpus: vec![GpuRequest::new("a100")],
+            ..spec(memory_mib, node, power)
+        }
+    }
+
+    fn node_group(name: &str, members: &[&str], reserve: Option<Reserve>) -> NodeGroup {
+        let mut g: NodeGroup = Resource::new(
+            name,
+            NodeGroupSpec {
+                nodes: members.iter().map(|m| m.to_string()).collect(),
+                reserve,
+                ..Default::default()
+            },
+        );
+        g.status = NodeGroupStatus {
+            members: members.iter().map(|m| m.to_string()).collect(),
+        };
+        g
+    }
+
+    fn gpu_reserve(mode: Strictness) -> Option<Reserve> {
+        Some(Reserve {
+            for_: ReserveFor::Gpu,
+            mode,
+            weight: 80,
+        })
+    }
+
+    fn in_group(mut spec: VmSpec, group: &str, mode: Strictness) -> VmSpec {
+        spec.placement = Some(orbivisor_types::vm::VmPlacement {
+            pinned: false,
+            node_group: Some(group.into()),
+            mode,
+        });
+        spec
+    }
+
+    /// 새 VM `me`를 노드 `n`에 켤 수 있는지(까닭 코드)
+    fn fit_code(spec: &VmSpec, inv: &Inventory, n: &Node) -> Result<(), &'static str> {
+        vm_fits_why(
+            &Resource::new("me", spec.clone()),
+            inv,
+            n,
+            &Assign::default(),
+        )
+        .map_err(|e| e.code())
+    }
+
+    /// `fits` 표: GPU 자리 있음/없음(도는 VM의 할당·아직 장치 없는 청구가 자리를 씀), 기능 `gpu` 없는 노드, GPU 없는 노드,
+    /// GPU VM 메모리는 오버커밋 없이(한도가 없어도·×1.5여도), VM 노드 그룹 hard/soft, 아끼기 hard/soft와 GPU VM.
+    #[test]
+    fn gpu_step_table() {
+        let g1 = gpu_node("g1", 8192, 1);
+        let mut old = gpu_node("old", 8192, 1);
+        old.status.features.clear();
+        let mut plain = node(8192);
+        plain.name = "plain".into();
+        plain.status.features = vec![GPU.into()];
+        let base = Inventory {
+            nodes: vec![g1.clone(), old.clone(), plain.clone()],
+            gpu_pools: vec![a100_pool()],
+            ..Default::default()
+        };
+        let want = gpu_spec(1024, None, PowerState::Running);
+        let none = spec(1024, None, PowerState::Running);
+        assert_eq!(fit_code(&want, &base, &g1), Ok(()));
+        assert_eq!(fit_code(&want, &base, &old), Err("gpu_feature_missing"));
+        assert_eq!(fit_code(&want, &base, &plain), Err("insufficient_gpu"));
+        // GPU 청구가 없는 VM은 기능·GPU를 보지 않는다.
+        assert_eq!(fit_code(&none, &base, &old), Ok(()));
+        assert_eq!(fit_code(&none, &base, &plain), Ok(()));
+
+        // 도는 VM의 할당이 자리를 쓴다(꺼지면 놓임).
+        let mut taken = base.clone();
+        let mut user: Vm = Resource::new("user", gpu_spec(1024, Some(g1.id), PowerState::Running));
+        user.status.gpus = vec![GpuAssignment {
+            pool: "a100".into(),
+            profile: None,
+            node: g1.id,
+            address: "0000:40:00.0".into(),
+            vgpu: None,
+            mig: None,
+        }];
+        taken.vms.push(user.clone());
+        let got = vm_fits_why(
+            &Resource::new("me", want.clone()),
+            &taken,
+            &g1,
+            &Assign::default(),
+        );
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "node g1: 0 of 1 GPU free in gpu pool a100 (1 in use)"
+        );
+        // 자기 자신(같은 id)의 할당은 세지 않는다.
+        assert_eq!(vm_fits_why(&user, &taken, &g1, &Assign::default()), Ok(()));
+        taken.vms[0].spec.power = PowerState::Stopped;
+        assert_eq!(fit_code(&want, &taken, &g1), Ok(()));
+        // 아직 장치 없는 청구(놓였으나 켜지 않음)도 자리를 쓴다.
+        let mut pending = base.clone();
+        pending.vms.push(Resource::new(
+            "starting",
+            gpu_spec(1024, Some(g1.id), PowerState::Running),
+        ));
+        assert_eq!(fit_code(&want, &pending, &g1), Err("insufficient_gpu"));
+        // Assign이 그 VM을 다른 곳으로 옮기면 비었다.
+        let mut away = Assign::default();
+        away.place(pending.vms[0].id, plain.id);
+        assert_eq!(
+            vm_fits_why(&Resource::new("me", want.clone()), &pending, &g1, &away)
+                .map_err(|e| e.code()),
+            Ok(())
+        );
+
+        // GPU VM 메모리는 hard: 한도가 없어도 보통 메모리를 넘지 못한다(GPU 없는 VM은 옛 동작 그대로).
+        let mut full = base.clone();
+        full.vms.push(Resource::new(
+            "big",
+            spec(6144, Some(g1.id), PowerState::Running),
+        ));
+        let big = gpu_spec(4096, None, PowerState::Running);
+        let got = vm_fits_why(
+            &Resource::new("me", big.clone()),
+            &full,
+            &g1,
+            &Assign::default(),
+        );
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "node \"g1\" has 2048 of 8192 MiB memory left without overcommit; a GPU VM pins its memory and needs 4096 MiB"
+        );
+        assert_eq!(
+            fit_code(&spec(4096, None, PowerState::Running), &full, &g1),
+            Ok(())
+        );
+        assert_eq!(
+            fit_code(&gpu_spec(2048, None, PowerState::Running), &full, &g1),
+            Ok(())
+        );
+        // 메모리 ×1.5 한도여도 GPU VM은 ×1.0
+        full.limits = limits(400, 150);
+        assert_eq!(fit_code(&big, &full, &g1), Err("overcommit_memory"));
+        assert_eq!(
+            fit_code(&spec(4096, None, PowerState::Running), &full, &g1),
+            Ok(())
+        );
+        // 한도를 보지 않는 셈(`Unlimited`)은 GPU 메모리도 보지 않는다.
+        assert!(
+            vm_fits_admit(
+                &Resource::new("me", big),
+                &full,
+                &g1,
+                &Assign::default(),
+                Admission::Unlimited
+            )
+            .is_ok()
+        );
+
+        // VM의 노드 그룹: hard는 밖 노드를 거르고, soft는 거르지 않는다(벌점은 placement).
+        let mut grouped = base.clone();
+        grouped.node_groups = vec![node_group("gpu", &["g1"], None)];
+        let hard = in_group(none.clone(), "gpu", Strictness::Hard);
+        assert_eq!(fit_code(&hard, &grouped, &g1), Ok(()));
+        assert_eq!(fit_code(&hard, &grouped, &plain), Err("node_group"));
+        let soft = in_group(none.clone(), "gpu", Strictness::Soft);
+        assert_eq!(fit_code(&soft, &grouped, &plain), Ok(()));
+        // 없는 그룹(hard)은 어디에도 놓지 않는다.
+        let missing = in_group(none.clone(), "nope", Strictness::Hard);
+        assert_eq!(fit_code(&missing, &grouped, &g1), Err("node_group"));
+
+        // 아끼기 hard: GPU를 청하지 않는 VM은 그룹 노드에 놓이지 않는다. GPU VM은 된다. soft는 거르지 않는다.
+        let mut reserved = base.clone();
+        reserved.node_groups = vec![node_group("gpu", &["g1"], gpu_reserve(Strictness::Hard))];
+        let got = vm_fits_why(
+            &Resource::new("me", none.clone()),
+            &reserved,
+            &g1,
+            &Assign::default(),
+        );
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "node \"g1\" is reserved by node group \"gpu\" for GPU VMs"
+        );
+        assert_eq!(fit_code(&none, &reserved, &plain), Ok(()));
+        assert_eq!(fit_code(&want, &reserved, &g1), Ok(()));
+        reserved.node_groups = vec![node_group("gpu", &["g1"], gpu_reserve(Strictness::Soft))];
+        assert_eq!(fit_code(&none, &reserved, &g1), Ok(()));
+    }
+
+    /// 배치: GPU VM은 메모리가 더 적어도 GPU 노드로, 자리가 없으면 `InsufficientGpu`(무엇이 왜 모자란지). soft 아끼기는
+    /// GPU 없는 VM을 다른 노드로 밀되(벌점 80 — 메모리보다 앞) 자리가 그 노드뿐이면 들인다. soft 노드 그룹도 같다.
+    #[test]
+    fn gpu_vms_go_to_gpu_nodes_and_reserve_steers_others() {
+        let g1 = gpu_node("g1", 4096, 1);
+        let mut plain = node(16384);
+        plain.name = "plain".into();
+        plain.status.features = vec![GPU.into()];
+        let mut inv = Inventory {
+            nodes: vec![g1.clone(), plain.clone()],
+            gpu_pools: vec![a100_pool()],
+            ..Default::default()
+        };
+        let want = gpu_spec(1024, None, PowerState::Running);
+        assert_eq!(sched(&want, &inv), Ok(g1.id));
+        let mut user: Vm = Resource::new("user", gpu_spec(1024, Some(g1.id), PowerState::Running));
+        user.status.gpus = vec![GpuAssignment {
+            pool: "a100".into(),
+            profile: None,
+            node: g1.id,
+            address: "0000:40:00.0".into(),
+            vgpu: None,
+            mig: None,
+        }];
+        inv.vms.push(user);
+        assert_eq!(
+            sched(&want, &inv),
+            Err(ScheduleError::InsufficientGpu(
+                "no node has 1 free GPU in gpu pool a100 (g1: 1 in use; plain: no device of gpu pool a100 on this node)".into()
+            ))
+        );
+        inv.vms.clear();
+
+        // GPU 없는 VM: 메모리가 많은 plain이 먼저 — 아끼기가 없으면 그대로
+        let none = spec(1024, None, PowerState::Running);
+        let mut small = plain.clone();
+        small.status.memory_mib = 2048;
+        inv.nodes = vec![g1.clone(), small.clone()];
+        assert_eq!(sched(&none, &inv), Ok(g1.id));
+        inv.node_groups = vec![node_group("gpu", &["g1"], gpu_reserve(Strictness::Soft))];
+        assert_eq!(sched(&none, &inv), Ok(small.id));
+        let me: Vm = Resource::new("me", none.clone());
+        assert_eq!(
+            placement::soft_violations(&me, &g1, &inv, &Assign::default()),
+            ["reserve:gpu"]
+        );
+        assert_eq!(
+            placement::soft_penalty(&me, &g1, &inv, &Assign::default()),
+            80
+        );
+        inv.nodes = vec![g1.clone()];
+        assert_eq!(sched(&none, &inv), Ok(g1.id));
+        inv.node_groups = vec![node_group("gpu", &["g1"], gpu_reserve(Strictness::Hard))];
+        assert_eq!(sched(&none, &inv), Err(ScheduleError::NoNode));
+        // GPU VM은 아끼기 그룹에 벌점 없이
+        let gpu_me: Vm = Resource::new("me", want.clone());
+        assert_eq!(
+            placement::soft_penalty(&gpu_me, &g1, &inv, &Assign::default()),
+            0
+        );
+
+        // soft 노드 그룹: 밖 노드는 벌점 50
+        inv.nodes = vec![g1.clone(), small.clone()];
+        inv.node_groups = vec![node_group("cold", &[&small.name], None)];
+        let soft = in_group(none.clone(), "cold", Strictness::Soft);
+        assert_eq!(sched(&soft, &inv), Ok(small.id));
+        let me: Vm = Resource::new("me", soft);
+        assert_eq!(
+            placement::soft_violations(&me, &g1, &inv, &Assign::default()),
+            ["node-group:cold"]
+        );
+    }
+
+    /// 규칙 `node_group`과 HA 그룹 `node_group`은 노드 그룹의 상태 멤버를 본다.
+    #[test]
+    fn rules_and_ha_groups_use_node_group_members() {
+        let (mut a, mut b) = (node(16384), node(4096));
+        a.name = "a".into();
+        b.name = "b".into();
+        let mut inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            node_groups: vec![node_group("small", &["b"], None)],
+            ..Default::default()
+        };
+        let none = spec(1024, None, PowerState::Running);
+        assert_eq!(sched(&none, &inv), Ok(a.id));
+        inv.rules = vec![Resource::new(
+            "to-small",
+            PlacementRuleSpec {
+                kind: RuleKind::NodeAffinity,
+                vms: vec!["me".into()],
+                vm_tag: None,
+                nodes: vec![],
+                node_tag: None,
+                weight: None,
+                enabled: true,
+                ha_may_violate: false,
+                node_group: Some("small".into()),
+            },
+        )];
+        assert_eq!(sched(&none, &inv), Ok(b.id));
+        inv.node_groups[0].status.members.clear();
+        assert_eq!(
+            sched(&none, &inv),
+            Err(ScheduleError::PlacementRule(vec!["to-small".into()]))
+        );
+        inv.rules.clear();
+        inv.node_groups[0].status.members = vec!["b".into()];
+
+        // HA 그룹: 멤버는 우선순위 0, restricted면 밖 노드는 안 됨
+        for n in &mut inv.nodes {
+            n.status.ha = Some(NodeHa {
+                fencing: Fencing::Process,
+                recover_after_secs: 7,
+                fence_after_secs: None,
+            });
+        }
+        inv.groups = vec![Resource::new(
+            "ha",
+            HaGroupSpec {
+                nodes: vec![],
+                node_group: Some("small".into()),
+                restricted: true,
+                nofailback: false,
+            },
+        )];
+        let mut ha = none.clone();
+        ha.ha = Some(VmHa {
+            group: Some("ha".into()),
+            ..Default::default()
+        });
+        let me: Vm = Resource::new("me", ha.clone());
+        assert_eq!(placement::priority(&me, &inv.nodes[1], &inv), Some(0));
+        assert_eq!(placement::priority(&me, &inv.nodes[0], &inv), None);
+        assert_eq!(sched(&ha, &inv), Ok(b.id));
     }
 }

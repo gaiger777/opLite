@@ -8,10 +8,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use orbivisor_types::gpu::{ReserveEffect, Strictness, reserve_effect};
 use orbivisor_types::hotplug;
 use orbivisor_types::node::Node;
 use orbivisor_types::overcommit::vm_shared_vcpus;
-use orbivisor_types::placement::{HaGroup, PlacementRule, RuleKind};
+use orbivisor_types::placement::{DEFAULT_WEIGHT, HaGroup, PlacementRule, RuleKind};
 use orbivisor_types::vm::{PowerState, Vm};
 use uuid::Uuid;
 
@@ -255,7 +256,7 @@ pub fn score_with(
     let after = node_use(node, inv, assign, scorer.loads, Some(vm), None);
     Candidate {
         node: node.id,
-        priority: group(vm, inv).and_then(|g| g.spec.priority(&node.name)),
+        priority: group(vm, inv).and_then(|g| g.spec.priority(&node.name, &inv.node_groups)),
         penalty: soft(vm, node, inv, assign).0,
         score: score::score(after, scorer.policy),
         free_mib: free_mib(vm, node, inv, assign),
@@ -269,8 +270,15 @@ pub fn hard_violations(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -
         let broken = match rule.spec.kind {
             RuleKind::Affinity => others(vm, rule, inv, assign).any(|n| n != node.id),
             RuleKind::AntiAffinity => others(vm, rule, inv, assign).any(|n| n == node.id),
-            RuleKind::NodeAffinity => !rule.spec.has_node(&node.name, &node.labels),
-            RuleKind::NodeAntiAffinity => rule.spec.has_node(&node.name, &node.labels),
+            RuleKind::NodeAffinity => {
+                !rule
+                    .spec
+                    .has_node(&node.name, &node.labels, &inv.node_groups)
+            }
+            RuleKind::NodeAntiAffinity => {
+                rule.spec
+                    .has_node(&node.name, &node.labels, &inv.node_groups)
+            }
             _ => false,
         };
         if broken {
@@ -279,7 +287,7 @@ pub fn hard_violations(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -
     }
     if let Some(g) = group(vm, inv)
         && g.spec.restricted
-        && g.spec.priority(&node.name).is_none()
+        && g.spec.priority(&node.name, &inv.node_groups).is_none()
     {
         names.insert(format!("ha-group:{}", g.name));
     }
@@ -298,7 +306,7 @@ pub fn soft_penalty(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> u
 
 /// HA 그룹에서 이 노드의 우선순위([`Candidate::priority`])
 pub fn priority(vm: &Vm, node: &Node, inv: &Inventory) -> Option<u32> {
-    group(vm, inv).and_then(|g| g.spec.priority(&node.name))
+    group(vm, inv).and_then(|g| g.spec.priority(&node.name, &inv.node_groups))
 }
 
 /// soft 벌점의 합과 벌점이 생긴 규칙 이름
@@ -314,17 +322,42 @@ fn soft(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> (u32, Vec<Str
         let units = match rule.spec.kind {
             RuleKind::SoftAffinity => count(false),
             RuleKind::SoftAntiAffinity => count(true),
-            RuleKind::SoftNodeAffinity => {
-                usize::from(!rule.spec.has_node(&node.name, &node.labels))
-            }
-            RuleKind::SoftNodeAntiAffinity => {
-                usize::from(rule.spec.has_node(&node.name, &node.labels))
-            }
+            RuleKind::SoftNodeAffinity => usize::from(!rule.spec.has_node(
+                &node.name,
+                &node.labels,
+                &inv.node_groups,
+            )),
+            RuleKind::SoftNodeAntiAffinity => usize::from(rule.spec.has_node(
+                &node.name,
+                &node.labels,
+                &inv.node_groups,
+            )),
             _ => 0,
         };
         if units > 0 {
             total += rule.spec.weight() * units as u32;
             names.insert(rule.name.clone());
+        }
+    }
+    // 계획 94: VM의 soft `placement.node_group` 밖 노드(`node-group:<이름>`, 벌점 50)와 soft 아끼기 그룹의 노드
+    // (`reserve:<이름>`, 그룹의 `weight`). hard는 노드 조건([`crate::scheduler`]의 GPU 단계)이 거른다.
+    if let Some(p) = &vm.spec.placement
+        && let Some(g) = &p.node_group
+        && p.mode == Strictness::Soft
+        && !inv.in_node_group(g, node)
+    {
+        total += u32::from(DEFAULT_WEIGHT);
+        names.insert(format!("node-group:{g}"));
+    }
+    let gpu_vm = !vm.spec.gpus.is_empty();
+    for g in inv
+        .node_groups
+        .iter()
+        .filter(|g| g.spec.reserve.is_some() && inv.in_node_group(&g.name, node))
+    {
+        if let ReserveEffect::Penalty(w) = reserve_effect(&g.spec, gpu_vm, &vm.labels) {
+            total += w;
+            names.insert(format!("reserve:{}", g.name));
         }
     }
     (total, names.into_iter().collect())
@@ -550,7 +583,7 @@ pub fn conflicts(rules: &[PlacementRule], inv: &Inventory) -> Result<(), Vec<Str
     let nodes_of = |r: &PlacementRule| -> BTreeSet<&str> {
         inv.nodes
             .iter()
-            .filter(|n| r.spec.has_node(&n.name, &n.labels))
+            .filter(|n| r.spec.has_node(&n.name, &n.labels, &inv.node_groups))
             .map(|n| n.name.as_str())
             .collect()
     };

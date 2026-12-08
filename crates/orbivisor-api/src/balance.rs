@@ -983,11 +983,11 @@ fn awaits_failback(
     if relocated || group.spec.nofailback || partnered(vm, inv) {
         return false;
     }
-    let here = group.spec.priority(&current.name);
+    let here = group.spec.priority(&current.name, &inv.node_groups);
     let none = Assign::default();
     inv.nodes.iter().any(|n| {
         n.id != current.id
-            && group.spec.priority(&n.name) > here
+            && group.spec.priority(&n.name, &inv.node_groups) > here
             && ready(now, b, leases, n)
             && alive_since
                 .get(&n.id)

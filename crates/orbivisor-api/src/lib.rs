@@ -50,6 +50,10 @@ mod flow_watches;
 mod flows;
 mod folders;
 mod forecast;
+#[cfg(test)]
+mod gpu_equivalence;
+// GPU 풀·노드 그룹 상태(계획 94-3 — 리더 관리자)
+pub mod gpu_status;
 mod guest;
 mod ha;
 mod ha_checks;
@@ -169,6 +173,7 @@ pub use firmware::UefiVarsFetcher;
 pub use fleet_collector::{FleetCache, FleetCacheSource, RemotePollerConfig};
 pub use fleet_tunnel::{FleetTunnels, Tunnel, TunnelTarget};
 pub use flow_suggestions::{RecordedFlows, SuggestSource};
+pub use gpu_status::{GpuStatusKeeper, GpuStatusKeeperConfig, GpuStatusTicker};
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};

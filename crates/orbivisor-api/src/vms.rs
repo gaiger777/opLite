@@ -48,8 +48,8 @@ use crate::resources::{
 use crate::revision::{TASK, WARNING};
 use crate::scheduler::{
     HaCapacity, Inventory, RoomNeed, ScheduleError, cpu_receives, cpu_starts, disk_moves,
-    ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves, numa_receives,
-    numa_starts, room_receives, room_starts, schedule_with,
+    gpu_starts, ha_capacity, host_cpu_lacks, host_cpu_warning, migration_fits, migration_moves,
+    numa_receives, numa_starts, room_receives, room_starts, schedule_with,
 };
 use crate::score::{self, Scorer};
 use crate::snapshots::{
@@ -198,7 +198,7 @@ fn no_node_error(state: &AppState, vm: &Vm, inv: &Inventory, e: ScheduleError) -
 }
 
 /// 루트 `cluster.read`가 없는 사용자에게는 `no_node`의 노드마다 까닭(노드 이름이 든다)을 보이지 않는다 — `/cpu/models`와
-/// 같은 규칙(리뷰 1 M2).
+/// 같은 규칙(리뷰 1 M2). `insufficient_gpu`는 괄호 속 노드마다 까닭을 뗀다.
 pub(crate) fn hide_node_reasons(
     state: &AppState,
     principal: &Principal,
@@ -208,6 +208,13 @@ pub(crate) fn hide_node_reasons(
     {
         e.message = ScheduleError::NoNode.to_string();
         e.details = None;
+    }
+    // 계획 94: GPU 모자람 글도 노드마다 까닭(노드 이름)을 담는다.
+    if e.code == "insufficient_gpu" && !crate::cpu::sees_node_names(state, principal) {
+        e.message = e
+            .message
+            .split_once(" (")
+            .map_or(e.message.clone(), |(head, _)| head.to_string());
     }
     e
 }
@@ -255,6 +262,7 @@ fn schedule_error(e: ScheduleError) -> ApiError {
     let message = e.to_string();
     match e {
         ScheduleError::NoNode => ApiError::conflict("no_node", message),
+        ScheduleError::InsufficientGpu(_) => ApiError::conflict("insufficient_gpu", message),
         ScheduleError::PlacementRule(rules) => placement_rule(message, rules),
     }
 }
@@ -417,10 +425,23 @@ pub(crate) fn prepare_with(
     if spec.ha.as_ref().is_some_and(VmHa::uses_fast_ha) {
         require_feature(&state.cluster, FAST_HA)?;
     }
-    // 고정하지 않음(`pinned: false`)은 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지 못한다.
-    spec.placement = spec.placement.take().filter(|p| p.pinned);
+    // 고정하지 않음(`pinned: false`)이고 노드 그룹도 없으면 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지
+    // 못한다. 노드 그룹(계획 94)이 없으면 그 세기(`mode`)도 뜻이 없어 버린다.
+    spec.placement = spec.placement.take().and_then(|mut p| {
+        if p.node_group.is_none() {
+            p.mode = Default::default();
+        }
+        (p.pinned || p.node_group.is_some()).then_some(p)
+    });
     if spec.placement.is_some() {
         require_feature(&state.cluster, PLACEMENT)?;
+    }
+    if let Some(group) = spec.placement.as_ref().and_then(|p| p.node_group.as_ref())
+        && !inv.node_groups.iter().any(|g| &g.name == group)
+    {
+        return Err(ApiError::bad_request(format!(
+            "node group {group:?} not found"
+        )));
     }
     if let Some(group) = spec.ha.as_ref().and_then(|ha| ha.group.as_ref())
         && !inv.groups.iter().any(|g| &g.name == group)
@@ -548,6 +569,10 @@ pub(crate) fn prepare_with(
                 inv.room_check(node, want, &[id], &Assign::default())
                     .map_err(|r| ApiError::conflict(r.code(), r.to_string()))?;
             }
+        }
+        // 계획 94: 켜진 채 노드를 준 요청도 GPU 자리·노드 그룹·아끼기를 지켜야 한다.
+        if vm.spec.power == PowerState::Running && !placed {
+            gpu_starts(vm, &inv, node).map_err(|e| ApiError::conflict(e.code(), e.to_string()))?;
         }
         if vm.spec.power == PowerState::Running && !placed {
             let broken = hard_violations(vm, node, &inv, &Assign::default());
@@ -2623,7 +2648,9 @@ fn start_spec(
                 let other = schedule_with(&me, &inv, scorer).map_err(|e| {
                     let rules = match e {
                         ScheduleError::PlacementRule(rules) => rules,
-                        ScheduleError::NoNode => broken.clone(),
+                        ScheduleError::NoNode | ScheduleError::InsufficientGpu(_) => {
+                            broken.clone()
+                        }
                     };
                     placement_rule(
                         format!(
@@ -2638,6 +2665,12 @@ fn start_spec(
                 spec.node = Some(other);
             } else if let Err(why) = starts_on(&me, &inv, &node, full)
                 .map_err(|why| ApiError::conflict("no_capacity", cpu_reason(state, principal, why)))
+                .and_then(|()| {
+                    // 계획 94: GPU 자리·노드 그룹·아끼기
+                    gpu_starts(&me, &inv, &node).map_err(|e| {
+                        ApiError::conflict(e.code(), cpu_reason(state, principal, e.to_string()))
+                    })
+                })
                 .and_then(|()| {
                     // 계획 86: 오버커밋 한도(설정이 있을 때만)
                     room_starts(&me, &inv, &node).map_err(|r| {

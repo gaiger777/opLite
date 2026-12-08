@@ -18,7 +18,7 @@ pub use check::{CheckLine, CheckState, gpu_check};
 pub use fit::{GpuHost, GpuShortage, Pick, gpu_fits};
 pub use group::{
     GpuAuto, GroupNode, NodeGroup, NodeGroupSpec, NodeGroupStatus, Reserve, ReserveEffect,
-    ReserveFor, members, reserve_effect,
+    ReserveFor, groups_of, is_member, members, reserve_effect,
 };
 pub use node::{
     GpuDevice, GpuIsolation, GpuVendor, IommuState, MigInstance, MigState, NodeGpuConfig, NodeGpus,
