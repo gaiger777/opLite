@@ -60,6 +60,9 @@ variable "web_password" {
 - `disks` (Dynamic) Disks: list of `{ volume = "name", bus = "virtio-blk" }`.
 - `firmware` (String) `bios` or `uefi`.
 - `folder` (String) Folder path (`/prod/web`); empty is the tree's root. Changing it replaces the object (move it with `orbivisorctl folder move` and change the path here instead).
+- `gpu_guest_metrics` (Boolean) Read passthrough GPU metrics through the guest agent (`nvidia-smi` in the guest; default false).
+- `gpu_policy` (String) What a drain or DPM does with this GPU VM, which cannot live-migrate: `block` (default), `restart` (shut down and start on another GPU node) or `stop`.
+- `gpus` (Dynamic) GPU requests: list of `{ pool = "a100", profile = "A100-3-20C", count = 2 }` (`profile` for vgpu and mig pools; `device = "0000:41:00.0"` pins one device and needs the VM's node; `display = true` makes it the main display). Leave out `count = 1`, `display = false` and `pin = "hard"`: they are the defaults and the server does not echo them. A GPU VM pins all its memory and cannot live-migrate.
 - `guest_agent` (Dynamic)
 - `guest_os` (String) Guest OS (`windows`): a Windows on Arm `virt` VM gets devices Windows ARM64 drives without extra drivers.
 - `ha` (Dynamic) HA: `true`/`false` or an object.
@@ -68,7 +71,7 @@ variable "web_password" {
 - `max_memory_mib` (Number) Memory hot-plug ceiling.
 - `nics` (Dynamic) NICs: list of `{ network = "name", model = "virtio", security_groups = [...] }`. The server fills MAC addresses; they are not compared unless declared.
 - `numa` (Dynamic)
-- `placement` (Dynamic)
+- `placement` (Dynamic) Placement: `{ pinned = true }` keeps the balancer from moving it; `{ node_group = "gpu-a100", mode = "soft" }` puts it on the nodes of a node group (`mode` `hard` — the default — or `soft`).
 - `replication` (Dynamic)
 - `restart` (String) Restart policy.
 - `scsi_controller` (Boolean) Keep a virtio-scsi controller without scsi disks, so scsi disks can be attached while running.

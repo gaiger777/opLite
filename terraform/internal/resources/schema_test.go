@@ -170,8 +170,8 @@ func (o openapi) class(s map[string]any) FieldType {
 // The schemas are valid framework schemas and the attributes do not collide.
 func TestSchemasAreValid(t *testing.T) {
 	ctx := context.Background()
-	if len(Kinds) != 18 {
-		t.Fatalf("%d resources, want 18", len(Kinds))
+	if len(Kinds) != 20 {
+		t.Fatalf("%d resources, want 20", len(Kinds))
 	}
 	seen := map[string]bool{}
 	for _, k := range Kinds {
