@@ -1140,7 +1140,14 @@ async fn ovn_section(fleet: &Fleet) {
         eprintln!("sdn central add {name}: {:?}", started.elapsed());
     }
     let started = Instant::now();
-    let said = c1.ctl_ok(&["sdn", "chassis", "install", "--all"]).await;
+    // `central add`가 그 노드를 chassis로도 세우므로, 이때 세 노드가 이미 다 준비됐을 수 있다(그러면 400 — 할 일 없음).
+    let said = match c1.ctl(&["sdn", "chassis", "install", "--all"]).await {
+        Ok(out) => out,
+        Err(e) if format!("{e:#}").contains("is already a ready SDN (OVN) chassis") => {
+            format!("{e:#}")
+        }
+        Err(e) => panic!("orbivisorctl sdn chassis install --all on c1: {e:#}"),
+    };
     eprintln!("sdn chassis install --all: {:?}\n{said}", started.elapsed());
 
     // 실제 OVN Raft 셋: 중앙마다 NB·SB 서버 셋, 클러스터 id 하나, 리더 하나
