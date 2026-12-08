@@ -1167,6 +1167,11 @@ const ZERO_FROM_TAG: &str = "opl-zero-from-";
 /// 이 노드가 LV의 남은 부분을 0으로 채우는 중일 때의 일시 오류(`Timeout`)에 담는 말
 const LV_ZEROING: &str = "the lv to be zeroed";
 
+/// [`open_image`](LvmSharedStorage::open_image)가 이 노드의 다른 LV 일이 끝나기를 기다리는 시간과 다시 보는 간격
+const OPEN_WAIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+const OPEN_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// 다른 노드가 켜 둔 LV를 바꾸거나 켜려 했을 때의 일시 오류(`Timeout`)에 담는 말
 const LV_HELD: &str = "another node to stop using the lv";
 
@@ -1559,7 +1564,17 @@ impl LvmSharedStorage {
     ) -> Result<(&'p str, PathBuf, bool), DriverError> {
         require_snapshots(format)?;
         let vg = Self::target(pool, format)?;
-        let lv = self.activate_ready(vg, id).await?;
+        // 이 노드의 짧은 LV 일(VM을 끈 뒤의 끄기·예약 늘리기)과 겹치면 끝나기를 잠깐 기다린다 — 실험실 91-6: 되돌리기가 VM을
+        // 끈 직후 비트맵을 지우다 끄기의 표시와 겹쳐 "timed out waiting for the lv to be zeroed"로 실패했다.
+        let deadline = tokio::time::Instant::now() + OPEN_WAIT;
+        let lv = loop {
+            match self.activate_ready(vg, id).await {
+                Err(DriverError::Timeout(LV_ZEROING)) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(OPEN_RETRY).await;
+                }
+                r => break r?,
+            }
+        };
         match device_node(&self.dev, vg, &lv.name) {
             Ok(path) => Ok((vg, path, lv.is_active())),
             Err(e) => {
@@ -4557,6 +4572,34 @@ mod tests {
                 .unwrap_err(),
             DriverError::VolumeNotFound(_)
         ));
+    }
+
+    /// 꺼진 qcow2 볼륨 일(되돌리기 전 비트맵 지우기 등)은 같은 노드의 짧은 LV 일(VM을 끈 뒤의 끄기)이 끝나기를 기다린다.
+    #[tokio::test]
+    async fn shared_qcow2_image_work_waits_for_a_brief_lv_hold() {
+        let tools = tempfile::tempdir().unwrap();
+        let (lvm, storage) = setup_shared(logging_qemu_img(tools.path()));
+        let storage = Arc::new(storage);
+        let (p, id) = (shared_pool(), Uuid::now_v7());
+        storage.create_volume(&p, id, 1 << 30, QCOW2).await.unwrap();
+        lvm.taken();
+        let lv = format!("opl-{id}");
+        storage.zeroing.lock().unwrap().insert(format!("vg0/{lv}"));
+        let s = storage.clone();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            s.zeroing.lock().unwrap().remove(&format!("vg0/{lv}"));
+        });
+        storage.drop_backup_bitmaps(&p, id, QCOW2).await.unwrap();
+        release.await.unwrap();
+        // 끝나지 않으면 기다린 뒤 일시 오류다.
+        let lv = format!("opl-{id}");
+        storage.zeroing.lock().unwrap().insert(format!("vg0/{lv}"));
+        let err = storage
+            .drop_backup_bitmaps(&p, id, QCOW2)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DriverError::Timeout(LV_ZEROING)), "{err:?}");
     }
 
     /// 계획 91-3 §7.2: 꺼진 qcow2 볼륨의 스냅샷은 LV를 배타 활성화해 파일 풀과 같은 `qemu-img snapshot`을 장치에(`host_device`)

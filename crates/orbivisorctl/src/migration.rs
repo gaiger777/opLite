@@ -318,7 +318,7 @@ async fn step(
         return Ok(());
     }
     let done = client.wait_task_for(task, MIGRATE_WAIT).await?;
-    if let Some(w) = done["status"]["warning"].as_str() {
+    if let Some(w) = done["status"]["error"].as_str() {
         writeln!(err, "warning: {w}")?;
     }
     let m = client

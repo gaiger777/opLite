@@ -667,7 +667,7 @@ async fn started(
     let id = cell(&task["id"]);
     if wait {
         let done = client.wait_task_for(task, BACKUP_WAIT).await?;
-        match done["status"]["warning"].as_str() {
+        match done["status"]["error"].as_str() {
             Some(w) => writeln!(out, "{what} done: {w}")?,
             None => writeln!(out, "{what} done")?,
         }
@@ -871,7 +871,7 @@ pub(crate) async fn backup_store(
                 writeln!(
                     out,
                     "{}",
-                    done["status"]["warning"]
+                    done["status"]["error"]
                         .as_str()
                         .unwrap_or("backup store recover done")
                 )?;

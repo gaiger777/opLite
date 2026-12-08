@@ -307,6 +307,12 @@ async fn bootstrap_chassis_and_centrals_without_commands() {
     assert_eq!(rig.tasks().len(), 3);
     for t in &tasks {
         rig.finish(t, None).await;
+    }
+    // 성공했어도 노드가 chassis를 알리기 전에는 다시 깔지 않는다(실험실: 합류에서 준비까지 80초 동안 2초마다 깔았다).
+    rig.tick(NOW + 26).await;
+    rig.tick(NOW + 28).await;
+    assert!(rig.tasks().is_empty(), "{:?}", rig.tasks());
+    for t in &tasks {
         rig.report(t.spec.node, false).await;
     }
     // 중앙 둘을 하나씩

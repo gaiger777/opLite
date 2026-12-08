@@ -404,7 +404,7 @@ fn outcomes_back_off_or_block() {
         (r.attempts, r.next_at, r.blocked, r.blocked_on.as_deref()),
         (3, None, true, Some("abc"))
     );
-    // 성공하면 기록을 지운다.
+    // chassis가 성공하면 실패 기록을 지우고 노드가 chassis를 알릴 때까지 첫 물러서기만큼 기다린다.
     let t4 = Uuid::from_u128(104);
     state.nodes.insert(
         id(4),
@@ -412,12 +412,64 @@ fn outcomes_back_off_or_block() {
     );
     assert!(!state.nodes[&id(4)].blocked);
     record_outcome(&mut state, t4, Outcome::Succeeded, NOW);
+    let r = &state.nodes[&id(4)];
+    assert_eq!(
+        (
+            r.attempts,
+            r.next_at,
+            r.blocked,
+            r.task,
+            r.last_error.as_deref()
+        ),
+        (0, Some(NOW + 120), false, None, None)
+    );
+    // 중앙은 성공하면 기록을 지운다.
+    let t5 = Uuid::from_u128(105);
+    state
+        .nodes
+        .insert(id(4), AutoNodeState::started(None, AutoRole::Central, t5));
+    record_outcome(&mut state, t5, Outcome::Succeeded, NOW);
     assert!(state.nodes.is_empty());
     // 역할이 바뀌면 시도 수를 새로 센다.
     let mut r = failed(AutoRole::Chassis, 3, Some(NOW), false);
     r.task = None;
     let s = AutoNodeState::started(Some(&r), AutoRole::Central, t1);
     assert_eq!((s.attempts, s.last_error), (0, None));
+}
+
+/// chassis 설치가 성공해도 노드가 chassis를 알리기까지 걸린다(실험실 80초) — 그동안 다시 깔지 않고, 알리면 기록을 지운다.
+#[test]
+fn a_succeeded_chassis_waits_for_the_node_to_report() {
+    let mut w = World::new(sdn(SdnPhase::Ready, &[1]), vec![central(1), node(2)]);
+    let t = Uuid::from_u128(201);
+    w.record(2, AutoNodeState::started(None, AutoRole::Chassis, t));
+    record_outcome(
+        w.sdn.status.auto.as_mut().unwrap(),
+        t,
+        Outcome::Succeeded,
+        NOW,
+    );
+    // 아직 missing: 다시 깔지 않는다.
+    assert!(chassis_of(&w.plan()).is_empty());
+    w.now = NOW + 119;
+    assert!(chassis_of(&w.plan()).is_empty());
+    // 첫 물러서기가 지나도 알리지 않으면 다시 깐다(확인 단계가 firewalld 따위를 경고한다).
+    w.now = NOW + 120;
+    assert_eq!(chassis_of(&w.plan()), [id(2)]);
+    // 알리면(준비·맞추는 중) 기록을 지운다.
+    w.now = NOW + 30;
+    *w.node(2) = with_chassis(node(2), ChassisState::Configuring);
+    let p = w.plan();
+    assert_eq!(
+        p.actions,
+        [AutoAction::Record {
+            node: id(2),
+            state: None
+        }]
+    );
+    // 실패 기록은 chassis가 알려도 그대로다(시작하지 못한 409 따위 — 까닭을 보인다).
+    w.record(2, failed(AutoRole::Chassis, 0, Some(NOW + 100), false));
+    assert!(w.plan().actions.is_empty());
 }
 
 /// 기록 치우기: 지운 노드, 모양이 바뀐 멈춘 노드(판이 바뀜)

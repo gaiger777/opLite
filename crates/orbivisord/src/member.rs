@@ -1028,6 +1028,10 @@ impl Member {
                 }
                 loop {
                     tokio::time::sleep(BRIDGE_REFRESH).await;
+                    if let Err(e) = bootstrap::register_node_if_lost(&cluster, &config, &host).await
+                    {
+                        tracing::warn!(error = %e, "cannot register this node; will retry");
+                    }
                     if let Err(e) = bootstrap::refresh_bridges(&cluster, &host).await {
                         tracing::warn!(error = %e, "cannot record bridges");
                     }

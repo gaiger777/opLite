@@ -368,7 +368,7 @@ pub enum Outcome<'a> {
     },
 }
 
-/// Task `task`가 끝났다: 그 Task를 기다리는 노드 기록을 고친다(성공이면 지우고, 실패면 시도 수·까닭·다음 시각·멈춤). 그런
+/// Task `task`가 끝났다: 그 Task를 기다리는 노드 기록을 고친다(성공이면 지우고 — chassis는 노드가 알릴 때까지 기다리는 기록, 실패면 시도 수·까닭·다음 시각·멈춤). 그런
 /// 기록이 없으면(손으로 만든 Task, 이미 적음) 아무것도 하지 않는다. 바꿨으면 그 노드
 pub fn record_outcome(
     state: &mut SdnAutoState,
@@ -382,6 +382,21 @@ pub fn record_outcome(
         .find(|(_, s)| s.task == Some(task))
         .map(|(id, _)| *id)?;
     match outcome {
+        // chassis는 노드가 chassis를 알리기까지 걸린다(ovn-controller가 SB에 붙을 때까지) — 그 전에 다시 깔지 않게 첫
+        // 물러서기만큼 기다리는 기록을 남긴다. 노드가 알리면 `plan`이 지운다.
+        Outcome::Succeeded if state.nodes[&node].role == AutoRole::Chassis => {
+            let s = state.nodes.get_mut(&node)?;
+            *s = AutoNodeState {
+                role: AutoRole::Chassis,
+                task: None,
+                attempts: 0,
+                last_error: None,
+                last_code: None,
+                next_at: Some(now + backoff(1)),
+                blocked: false,
+                blocked_on: None,
+            };
+        }
         Outcome::Succeeded => {
             state.nodes.remove(&node);
         }
@@ -522,7 +537,7 @@ pub fn central_candidates<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Vec<&'
         .filter(|n| {
             records
                 .and_then(|r| r.get(&n.id))
-                .is_none_or(|r| due(r, inputs.now))
+                .is_none_or(|r| due(r, inputs.now) || settled_chassis(r))
         })
         .collect();
     list.sort_by_key(|n| {
@@ -538,6 +553,11 @@ pub fn central_candidates<'a>(inputs: &AutoInputs<'a>, auto: &SdnAuto) -> Vec<&'
 /// 기록이 다시 할 때가 됐다(멈추지 않았고 다음 시각이 지났다)
 fn due(r: &AutoNodeState, now: u64) -> bool {
     !r.blocked && r.next_at.is_none_or(|t| t <= now)
+}
+
+/// chassis 설치가 성공하고 노드가 chassis를 알리기를 기다리는 기록([`record_outcome`])
+fn settled_chassis(r: &AutoNodeState) -> bool {
+    r.role == AutoRole::Chassis && r.task.is_none() && r.last_error.is_none()
 }
 
 /// 끝나지 않은 SDN Task를 돌리는 노드
@@ -621,7 +641,7 @@ pub fn plan(inputs: &AutoInputs) -> AutoPlan {
     let now = inputs.now;
     let sdn = inputs.sdn;
     let node = |id: Uuid| inputs.nodes.iter().find(|n| n.id == id);
-    // 기록 치우기: 지운 노드, 모양이 바뀐 멈춘 노드
+    // 기록 치우기: 지운 노드, 모양이 바뀐 멈춘 노드, 성공 뒤 chassis를 알린 노드
     let mut records = sdn
         .status
         .auto
@@ -631,7 +651,14 @@ pub fn plan(inputs: &AutoInputs) -> AutoPlan {
     for (id, r) in records.clone() {
         let clear = match node(id) {
             None => true,
-            Some(n) => r.blocked && r.blocked_on.as_deref() != Some(node_shape(n).as_str()),
+            Some(n) => {
+                (r.blocked && r.blocked_on.as_deref() != Some(node_shape(n).as_str()))
+                    || (settled_chassis(&r)
+                        && n.status
+                            .sdn
+                            .as_ref()
+                            .is_some_and(|s| s.chassis != ChassisState::Missing))
+            }
         };
         if clear {
             out.actions.push(AutoAction::Record {

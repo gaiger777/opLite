@@ -500,6 +500,27 @@ pub async fn register_witness(cluster: &Cluster, config: &Config) -> anyhow::Res
     .await
 }
 
+/// 기록된 이 노드의 status에 등록한 칸이 없으면(`cpus` 0 — 등록은 늘 1 이상을 쓴다) 다시 등록한다. 합류 직후 이 노드의
+/// 복제본이 Node 리소스를 아직(또는 잠깐) 보지 못하면 [`update_node_status`]가 쓰지 않고 끝나 hypervisor·underlay·기능이
+/// 빈 채로 남는다(실험실 92-6: 다시 합류한 노드의 chassis를 자동 관리자가 "no underlay"로 건너뜀). 등록했으면 true
+pub async fn register_node_if_lost(
+    cluster: &Cluster,
+    config: &Config,
+    host: &Host,
+) -> anyhow::Result<bool> {
+    let NodeId(id) = cluster.id();
+    match cluster.get::<NodeSpec>(id)? {
+        Some(node) if node.status.cpus == 0 => {
+            tracing::info!(
+                "this node's registration is missing from its status; registering again"
+            );
+            register_node(cluster, config, host).await?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 /// 브리지가 바뀌었으면(관리자가 만들거나 지움) 기록한다. 바뀌지 않았거나 목록을 얻지 못하면
 /// 쓰지 않는다.
 pub async fn refresh_bridges(cluster: &Cluster, host: &Host) -> anyhow::Result<()> {
@@ -811,6 +832,35 @@ pub(crate) mod tests {
             let node = cluster.get::<NodeSpec>(id.0).unwrap().unwrap();
             assert_eq!(node.status.arch, Some(arch));
         }
+        cluster.shutdown().await.unwrap();
+    }
+
+    /// 등록 칸이 빠진 status(합류 직후 쓰지 못함)는 다시 등록하고, 등록된 status는 건드리지 않는다.
+    #[tokio::test]
+    async fn a_lost_registration_is_registered_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, id) = single_node(dir.path()).await;
+        let config = test_config();
+        let mut host = Host::from_config(&config, "t").unwrap();
+        host.net = None;
+        ensure_node(&cluster, &config).await.unwrap();
+        assert!(
+            register_node_if_lost(&cluster, &config, &host)
+                .await
+                .unwrap()
+        );
+        let node = cluster.get::<NodeSpec>(id.0).unwrap().unwrap();
+        assert!(node.status.cpus > 0);
+        assert!(!node.status.features.is_empty());
+        assert!(
+            !register_node_if_lost(&cluster, &config, &host)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            cluster.get::<NodeSpec>(id.0).unwrap().unwrap().revision,
+            node.revision
+        );
         cluster.shutdown().await.unwrap();
     }
 

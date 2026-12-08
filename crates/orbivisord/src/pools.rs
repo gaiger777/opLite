@@ -46,6 +46,18 @@ const RBD_UNSUPPORTED: &str = "rbd pools are not supported on macOS";
 const LVM_SHARED_UNSUPPORTED: &str = "lvm-shared pools are not supported on macOS";
 /// iSCSI 로그인이나 VG 잠금 시작이 확인 시간 안에 끝나지 않았다(처음 잠금 시작은 오래 걸린다).
 const LVM_SHARED_STARTING: &str = "iscsi login or vg lock start in progress";
+/// lvmlockd가 sanlock 임대 저장소를 잃은 잠금 공간에 대해 알리는 말(`vgchange --lockstart`는 그래도 성공한다 — 실험실 91-6)
+const SANLOCK_LEASES_LOST: &str = "storage errors for sanlock leases";
+
+/// `vgchange --lockstart`의 결과
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockStart {
+    /// 시작했거나 이미 돌고 있다
+    Started,
+    /// lvmlockd에는 잠금 공간이 있지만 sanlock 임대 저장소를 잃었다(iSCSI 세션이 임대 만료보다 오래 끊김). 버리고 다시
+    /// 시작해야 한다.
+    LeasesLost,
+}
 const QEMU_NO_RBD: &str = "qemu has no rbd block driver";
 const LVS_TIMED_OUT: &str = "lvs timed out";
 const ZFS_TIMED_OUT: &str = "zfs timed out";
@@ -431,7 +443,11 @@ pub trait MountOps: Send + Sync + 'static {
     /// VG `vg`의 PV가 모두 다중 경로(dm-multipath, 경로 둘 이상) 장치인지. 읽지 못하면 그 까닭.
     async fn vg_multipath(&self, vg: &str) -> Result<bool, String>;
     /// VG `vg`의 잠금을 시작한다(`vgchange --lockstart`). 실패하면 stderr.
-    async fn lvm_lockstart(&self, vg: &str) -> Result<(), String>;
+    async fn lvm_lockstart(&self, vg: &str) -> Result<LockStart, String>;
+    /// 이 노드에서 켜진 VG `vg`의 LV 수(`lvs --select lv_active=active`). 실패하면 stderr.
+    async fn lvm_active_lvs(&self, vg: &str) -> Result<usize, String>;
+    /// lvmlockd가 잃은 VG `vg`의 잠금 공간을 버린다(`lvmlockctl --drop`). 실패하면 stderr.
+    async fn lvm_drop_lockspace(&self, vg: &str) -> Result<(), String>;
     /// `vgs`로 읽은 VG `vg`(UUID 포함). 실패하면 stderr.
     async fn lvm_vg(&self, vg: &str) -> Result<VgInfo, String>;
     /// 이 노드의 lvmlockd host_id(`lvmconfig --typeconfig current local/host_id`, 계획 91-4 — 같은 VG를 보는 호스트끼리
@@ -596,10 +612,47 @@ impl MountOps for SystemMount {
 
     /// 처음에는 sanlock 임대 때문에 오래 걸릴 수 있다. 이미 시작했으면 곧바로 끝난다. 시간 제한으로
     /// 죽이지 않는다.
-    async fn lvm_lockstart(&self, vg: &str) -> Result<(), String> {
+    async fn lvm_lockstart(&self, vg: &str) -> Result<LockStart, String> {
         let out = run_to_end("vgchange", &["--lockstart", vg]).await?;
         if !out.status.success() {
             return Err(failure("vgchange", &out));
+        }
+        let said = [&out.stdout, &out.stderr]
+            .iter()
+            .any(|b| String::from_utf8_lossy(b).contains(SANLOCK_LEASES_LOST));
+        Ok(if said {
+            LockStart::LeasesLost
+        } else {
+            LockStart::Started
+        })
+    }
+
+    async fn lvm_active_lvs(&self, vg: &str) -> Result<usize, String> {
+        let out = run_to_end(
+            "lvs",
+            &[
+                "--noheadings",
+                "-o",
+                "lv_name",
+                "--select",
+                "lv_active=active",
+                vg,
+            ],
+        )
+        .await?;
+        if !out.status.success() {
+            return Err(failure("lvs", &out));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count())
+    }
+
+    async fn lvm_drop_lockspace(&self, vg: &str) -> Result<(), String> {
+        let out = run_to_end("lvmlockctl", &["--drop", vg]).await?;
+        if !out.status.success() {
+            return Err(failure("lvmlockctl", &out));
         }
         Ok(())
     }
@@ -976,6 +1029,36 @@ enum Step {
     },
     /// iSCSI에 로그인하고(있으면) VG 잠금을 시작한 뒤 공유 VG를 `vgs`로 확인한다.
     LvmShared(String, Option<IscsiTarget>),
+}
+
+/// iSCSI로 로그인했는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
+/// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
+fn devices_file_hint(vg: &str, error: String) -> String {
+    if error.contains(&format!("Volume group \"{vg}\" not found")) {
+        format!(
+            "{error}; if this node uses an LVM devices file (/etc/lvm/devices/system.devices), add the LUN with `vgimportdevices {vg}`"
+        )
+    } else {
+        error
+    }
+}
+
+/// sanlock 임대 저장소를 잃은 VG `vg`의 잠금 공간: 이 노드에 켜진 LV가 없으면 버려 다음 확인이 다시 시작하게 하고, 있으면
+/// 그대로 둔다(켜진 LV를 쓰는 VM을 먼저 꺼야 한다 — lvmlockd(8)). 어느 쪽이든 풀은 이번에 준비되지 않았고, 그 까닭을 돌려준다.
+async fn recover_lost_leases(ops: &dyn MountOps, vg: &str) -> String {
+    let lost = format!(
+        "the sanlock lock space of volume group {vg} lost its lease storage (iscsi session or storage outage)"
+    );
+    match ops.lvm_active_lvs(vg).await {
+        Ok(0) => match ops.lvm_drop_lockspace(vg).await {
+            Ok(()) => format!("{lost}; dropped it, starting it again"),
+            Err(e) => format!("{lost}; cannot drop it: {e}"),
+        },
+        Ok(n) => format!(
+            "{lost} while {n} logical volume(s) are active on this node; stop the VMs using them, then run `lvmlockctl --drop {vg}`"
+        ),
+        Err(e) => format!("{lost}; cannot list active logical volumes: {e}"),
+    }
 }
 
 /// 마운트에 실패한 뒤 다음 시도까지 기다리는 시간: 15초부터 실패할 때마다 두 배, 최대 5분
@@ -1415,7 +1498,10 @@ impl Pools {
                 if let Some(login) = &iscsi {
                     ops.iscsi_login(login).await?;
                 }
-                ops.lvm_lockstart(&vg).await
+                match ops.lvm_lockstart(&vg).await? {
+                    LockStart::Started => Ok(()),
+                    LockStart::LeasesLost => Err(recover_lost_leases(ops.as_ref(), &vg).await),
+                }
             };
             let prepared = prepare.await;
             let state = match &iscsi {
@@ -1427,6 +1513,11 @@ impl Pools {
                 ..s
             };
             if let Err(e) = prepared {
+                let e = if iscsi.is_some() {
+                    devices_file_hint(&vg, e)
+                } else {
+                    e
+                };
                 return with_iscsi(not_ready(id, e));
             }
             let check = async {
@@ -1820,6 +1911,10 @@ mod tests {
         multipath: AtomicBool,
         /// 참이면 잠금 시작이 풀릴 때까지 멈춘다.
         hang_lockstart: AtomicBool,
+        /// 참이면 잠금 공간이 sanlock 임대 저장소를 잃었다(버리면 풀린다).
+        leases_lost: AtomicBool,
+        /// 이 노드에서 켜진 LV 수
+        active_lvs: AtomicU64,
         /// `lvmconfig local/host_id`의 답(없으면 실패)
         host_id: Mutex<Option<u16>>,
     }
@@ -1965,7 +2060,7 @@ mod tests {
             Ok(self.multipath.load(Ordering::SeqCst))
         }
 
-        async fn lvm_lockstart(&self, vg: &str) -> Result<(), String> {
+        async fn lvm_lockstart(&self, vg: &str) -> Result<LockStart, String> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1976,6 +2071,24 @@ mod tests {
             if !self.vgs.lock().unwrap().contains_key(vg) {
                 return Err(format!("Volume group \"{vg}\" not found"));
             }
+            Ok(if self.leases_lost.load(Ordering::SeqCst) {
+                LockStart::LeasesLost
+            } else {
+                LockStart::Started
+            })
+        }
+
+        async fn lvm_active_lvs(&self, vg: &str) -> Result<usize, String> {
+            self.calls.lock().unwrap().push(format!("lvs active {vg}"));
+            Ok(self.active_lvs.load(Ordering::SeqCst) as usize)
+        }
+
+        async fn lvm_drop_lockspace(&self, vg: &str) -> Result<(), String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("lvmlockctl --drop {vg}"));
+            self.leases_lost.store(false, Ordering::SeqCst);
             Ok(())
         }
 
@@ -2822,6 +2935,35 @@ mod tests {
         s.cluster.shutdown().await.unwrap();
     }
 
+    /// 로그인한 뒤에도 VG가 보이지 않으면 LVM 장치 파일에 더하라고 알린다(iSCSI 없는 풀은 그대로).
+    #[tokio::test]
+    async fn a_missing_vg_after_the_iscsi_login_points_at_the_devices_file() {
+        let mut s = setup().await;
+        let san = s
+            .pool("san", lvm_shared("san", Some(("10.0.0.9", IQN))), vec![])
+            .await;
+        let fc = s.pool("fc", lvm_shared("fc", None), vec![]).await;
+        s.pools.tick().await.unwrap();
+        let states = s.states();
+        assert_eq!(
+            states["san"],
+            with_iscsi(
+                not_ready(
+                    san.id,
+                    "Volume group \"san\" not found; if this node uses an LVM devices file \
+                     (/etc/lvm/devices/system.devices), add the LUN with `vgimportdevices san`"
+                        .into()
+                ),
+                0
+            )
+        );
+        assert_eq!(
+            states["fc"],
+            not_ready(fc.id, "Volume group \"fc\" not found".into())
+        );
+        s.cluster.shutdown().await.unwrap();
+    }
+
     /// 계획 91: CHAP·추가 포털이 든 풀은 그 재료와 `{data_dir}/iscsi/{풀 id}.applied`를 넘긴다. 세션이 둘 이상인데 VG가 다중
     /// 경로 장치 위에 있지 않으면 준비되지 않았다.
     #[tokio::test]
@@ -2860,6 +3002,54 @@ mod tests {
         s.fake.multipath.store(true, Ordering::SeqCst);
         s.pools.tick().await.unwrap();
         assert_eq!(s.states()["san"], with_iscsi(ready(&san), 2));
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 실험실 91-6: iSCSI 세션이 sanlock 임대 만료보다 오래 끊긴 노드는 `vgchange --lockstart`가 성공해도 잠금 공간을 잃었다.
+    /// 풀은 준비되지 않았고, 켜진 LV가 있으면 VM을 끄라고 알리며 그대로 두고, 없으면 잠금 공간을 버려 다음 확인이 다시
+    /// 시작한다.
+    #[tokio::test]
+    async fn a_lock_space_that_lost_its_leases_is_dropped_when_no_lv_is_active() {
+        let mut s = setup().await;
+        s.fake
+            .vgs
+            .lock()
+            .unwrap()
+            .insert("san".into(), vg("san", "sanlock", 100 * GIB, 40 * GIB));
+        let san = s.pool("san", lvm_shared("san", None), vec![]).await;
+        s.fake.leases_lost.store(true, Ordering::SeqCst);
+        s.fake.active_lvs.store(2, Ordering::SeqCst);
+        let lost = "the sanlock lock space of volume group san lost its lease storage (iscsi session or storage outage)";
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            not_ready(
+                san.id,
+                format!(
+                    "{lost} while 2 logical volume(s) are active on this node; stop the VMs using them, then run `lvmlockctl --drop san`"
+                )
+            )
+        );
+        assert!(
+            !s.fake
+                .calls()
+                .contains(&"lvmlockctl --drop san".to_string())
+        );
+
+        s.fake.active_lvs.store(0, Ordering::SeqCst);
+        s.pools.tick().await.unwrap();
+        assert_eq!(
+            s.states()["san"],
+            not_ready(san.id, format!("{lost}; dropped it, starting it again"))
+        );
+        assert!(
+            s.fake
+                .calls()
+                .contains(&"lvmlockctl --drop san".to_string())
+        );
+
+        s.pools.tick().await.unwrap();
+        assert_eq!(s.states()["san"], ready(&san));
         s.cluster.shutdown().await.unwrap();
     }
 

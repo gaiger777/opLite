@@ -102,11 +102,13 @@ fn kwh(v: &Value) -> String {
 /// 기간 합 한 줄: `12.345 kWh · 5.200 kg CO2e · coverage 98% · standby 1 h (0.010 kWh) · approx · estimated`
 fn totals_text(t: &Value) -> String {
     let mut parts = vec![format!("{} kWh", kwh(&t["kwh"]))];
+    let coverage = t["coverage"].as_f64().unwrap_or(0.0);
     parts.push(match t["co2_g"].as_f64() {
         Some(g) => format!("{:.3} kg CO2e", g / 1000.0),
+        // 기록이 아직 없으면(한 달은 6시간 칸이 차야 한다) 탄소 설정이 있어도 모른다
+        None if coverage == 0.0 => "carbon unknown (no data yet)".into(),
         None => "carbon unknown (set it with energy carbon set)".into(),
     });
-    let coverage = t["coverage"].as_f64().unwrap_or(0.0);
     parts.push(format!("coverage {:.0}%", coverage * 100.0));
     if let Some(s) = t["standby_s"].as_u64().filter(|s| *s > 0) {
         parts.push(format!(
@@ -309,6 +311,16 @@ mod tests {
     fn totals(kwh: f64, co2: Option<f64>) -> Value {
         json!({ "kwh": kwh, "co2_g": co2, "coverage": 0.98, "standby_s": 0, "standby_kwh": 0.0,
                 "estimated": false, "approx": false })
+    }
+
+    #[test]
+    fn totals_without_data_do_not_ask_for_a_carbon_setting() {
+        let mut t = totals(0.0, None);
+        t["coverage"] = json!(0.0);
+        assert_eq!(
+            totals_text(&t),
+            "0.000 kWh · carbon unknown (no data yet) · coverage 0%"
+        );
     }
 
     #[tokio::test]

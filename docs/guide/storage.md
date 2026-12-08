@@ -460,6 +460,7 @@ VG를 바꾸므로 노드 사이 잠금은 LVM의 **lvmlockd**(sanlock 또는 dl
 #    풀 서랍 개요·`pool get`에 노드마다 보인다), 되도록 CHAP과 상호 CHAP을 켠다(타깃에 같은 자격).
 # 2. 노드마다: 잠금 데몬과 iSCSI 이니시에이터. sanlock은 watchdog이 필요하다(하드웨어가 없으면 softdog).
 sudo apt install lvm2-lockd sanlock open-iscsi
+# RHEL·Rocky: sudo dnf install lvm2-lockd sanlock iscsi-initiator-utils && sudo systemctl start iscsi-init   # 이니시에이터 이름을 만든다
 sudo modprobe softdog                                # 하드웨어 watchdog이 없을 때만(부팅 때 올라오게 둔다)
 sudo sed -i 's/^\s*#\?\s*use_lvmlockd = .*/\tuse_lvmlockd = 1/' /etc/lvm/lvm.conf   # global 절의 use_lvmlockd = 1
 printf 'local {\n\thost_id = 1\n}\n' | sudo tee /etc/lvm/lvmlocal.conf   # host_id는 노드마다 달라야 한다(1–2000)
@@ -469,6 +470,8 @@ sudo iscsiadm -m discovery -t sendtargets -p san.lan
 sudo iscsiadm -m node -T iqn.2003-01.org.example:storage -p san.lan --login
 sudo vgcreate --shared san /dev/disk/by-path/ip-10.0.0.9:3260-iscsi-iqn.2003-01.org.example:storage-lun-0
 # 그다음은 Orbivisor가 한다: 노드마다 로그인하고 잠금을 시작한다(vgchange --lockstart).
+# RHEL·Rocky(LVM 장치 파일 use_devicesfile = 1)는 목록에 없는 LUN의 PV를 보지 않는다 — 다른 노드는 Orbivisor가 로그인한 뒤
+# 한 번 `sudo vgimportdevices san`(풀 상태 글이 "Volume group … not found; … vgimportdevices"이면 이것).
 orbivisorctl pool create san --lvm-shared san --iscsi-portal san.lan:3260 --iscsi-target iqn.2003-01.org.example:storage
 orbivisorctl pool create san2 --lvm-shared san2 --iscsi-portal 10.20.0.5:3260 --iscsi-extra-portal 10.21.0.5:3260 \
   --iscsi-target iqn.2003-01.org.example:array2 \
@@ -543,6 +546,10 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   shared (lvmlockd) VG"`, 그 밖의 실패는 명령의 오류 첫 줄이다(`vgs`가 시간을 넘기면 `"vgs timed out"`). 로그인과
   처음 잠금 시작은 sanlock 임대 때문에 오래 걸릴 수 있으므로 죽이지 않는다: 10초 안에 끝나지 않으면 `"iscsi login or
   vg lock start in progress"`로 알리고 다음 확인에서 결과를 거둔다. 풀을 지워도 로그아웃하거나 잠금을 멈추지 않는다.
+  iSCSI 세션이 sanlock 임대 만료(약 80초)보다 오래 끊긴 노드는 잠금 공간을 잃는다(`vgchange --lockstart`는 그래도 성공하고
+  "storage errors for sanlock leases"라고만 말한다). 그 노드에서 이 VG의 LV가 켜져 있지 않으면 `lvmlockctl --drop`으로 버려
+  다음 확인이 다시 시작하고("… lost its lease storage …; dropped it, starting it again"), 켜져 있으면 준비되지 않은 채 "stop the
+  VMs using them, then run `lvmlockctl --drop san`"으로 알린다.
 - **macOS 미지원.** macOS 노드는 "lvm-shared pools are not supported on macOS"로 알리고, 그 노드에 놓인 공유 LVM
   디스크의 VM은 이유와 함께 꺼진다.
 - **볼륨 만들기.** qcow2 볼륨은 `qemu-img measure`로 LV 크기를 정해 켜지 않고 만든 뒤 배타 활성화해 `qemu-img create`하고 태그를
