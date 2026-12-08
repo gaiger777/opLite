@@ -20,8 +20,9 @@ use uuid::Uuid;
 
 use crate::guest::GuestInfoStore;
 
-/// Xid 이벤트를 기다리는 시간(ms)
-pub const XID_WAIT_MS: u32 = 1_000;
+/// Xid 이벤트를 기다리는 시간(ms). NVML 호출은 스레드 하나에 줄을 서므로 기다리지 않고
+/// 쌓인 사건만 가져온다(이벤트 세트가 표본 사이 사건을 모아 둔다).
+pub const XID_WAIT_MS: u32 = 0;
 
 /// 한 번 읽은 GPU 지표
 #[derive(Debug, Default, PartialEq)]
