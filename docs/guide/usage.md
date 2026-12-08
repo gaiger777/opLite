@@ -161,7 +161,7 @@ orbivisorctl usage --include energy -o csv > energy.csv   # 끝에 energy_kwh·c
 | `GET /api/v1/usage/vms/{id 또는 이름}` | 한 VM(지운 것도): 할당 구간(`segments` — 실효·보류·노드·`changed_by`), 디스크 크기 구간(`disks`), 단계 막대(`step=hour\|day\|week\|month\|year`, 점 ≤ 1000), 합계 |
 | `GET /api/v1/usage/folders` | 폴더(하위 포함)별 — 구간마다 그때 폴더로 나눔 |
 | `GET /api/v1/usage/volumes?attached=false` | 붙지 않은 동안의 볼륨 GiB·시간(`true`면 붙은 동안, 없으면 전부) |
-| `GET /api/v1/usage/export?kind=vms\|vm\|folders\|volumes&format=csv\|json` | 위와 같은 질의를 흘려 냄(감사 `usage.export`), `include=energy`면 끝에 전력 두 열 |
+| `GET /api/v1/usage/export?kind=vms\|vm\|folders\|volumes&format=csv\|json` | 위와 같은 질의를 흘려 냄(감사 `usage.export`), `include=energy`면 끝에 전력 두 열, `include=gpu`면 GPU 시간 열(아래) |
 
 기간은 모두 같은 매개변수다: `period`(`1h`·`1d`·`1w`·`1mo`·`1y`·`today`·`yesterday`·`this_week`·`prev_week`·`this_month`(기본)·`prev_month`·`this_year`·
 `prev_year`·`custom`) 또는 `from`·`until`(유닉스 ms 또는 RFC 3339), `tz`. 모든 답의 머리: `from_ms`·`until_ms`·`tz`·`window`·`hour_aligned`·`open`·
@@ -208,6 +208,9 @@ RFC 4180, UTF-8(BOM 없음), 줄 끝 LF, 열 이름·차례 고정(영어 snake_
 |---|---|---|
 | `energy_kwh` | kWh | 추정 전력량(셋째 자리, PUE 곱하지 않음) |
 | `co2_kg` | kg CO₂e | 잰 때의 강도로 셈한 탄소(셋째 자리) |
+
+`include=gpu`(계획 94)면 그 뒤에 표에 나온 GPU (풀, 프로필)마다 `gpu_hours_<풀>_<프로필>`(passthrough는 `gpu_hours_<풀>`, GPU 시간 — 셋째 자리, 할당 하나 = 1)
+열이 붙는다(`vms`·`vm`·`folders`). GPU를 쓰지 않으면 열이 없다. CLI `usage --include`는 아직 `energy`만 받는다 — API로 받는다([GPU 할당량·계량](gpu.md#할당량계량)).
 
 요금 쪽이 다른 반올림·단위로 다시 셈하려면 원 정수 열을 쓴다(예: vCPU·시간 = `vcpu_ms_running` ÷ 3,600,000).
 

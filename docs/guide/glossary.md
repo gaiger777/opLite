@@ -234,3 +234,24 @@
 | 추천 / 적용 | Recommendations / Apply | 추천 모드에서 리더가 게시한 끄기·깨우기·되돌리기. 적용하면 리더가 다시 확인한 뒤 실행 |
 | 끄기 허용 창 | Power-off windows | DPM이 끌 수 있는 요일·시각(비면 아무 때나) |
 | 내다보기 | Lookahead | 어제·지난주 같은 시각의 부하로 곧 바빠질지 봄 |
+
+## GPU와 노드 그룹
+
+계획 94. GPU 화면·노드/VM GPU 탭·VM 만들기 GPU 칸·노드 그룹 화면의 낱말([GPU](gpu.md)).
+
+| 한국어 | English | 뜻·쓰는 곳 |
+|---|---|---|
+| GPU 풀 | GPU pool | 같은 종류 GPU를 한 방식으로 쓰는 모음(`GpuPool`). VM은 노드 주소가 아니라 풀 이름(과 프로필)으로 청함 |
+| 패스스루 | Passthrough | GPU(또는 SR-IOV VF) 하나를 `vfio-pci`로 VM에 통째로 줌(`passthrough`). 만들기 칸은 "GPU 통째로" |
+| vGPU | vGPU | NVIDIA vGPU 관리자가 GPU를 시분할로 나눠 줌. GPU마다 한 형식 |
+| vGPU 형식 | vGPU type | vGPU의 크기·종류 이름(`L40S-4Q`). vgpu·mig 풀의 프로필 |
+| MIG | MIG | Multi-Instance GPU — GPU를 하드웨어 인스턴스로 쪼갬. 풀은 정적 **MIG 배치**(`mig_layout`, 예 `3g.40gb,2g.20gb,2g.20gb`), VM은 MIG 바탕 vGPU 형식(`A100D-3-40C`)을 받음 |
+| 프로필 | Profile | 청구의 크기: vGPU·MIG 형식 이름. passthrough는 없음(장치 통째) |
+| 청구 / 할당 | Request / Assignment | VM이 청한 GPU(`spec.gpus` — 풀·프로필·개수·장치) / 켠 노드가 준 장치(`status.gpus` — 노드·주소·mdev UUID·VF·MIG 인스턴스) |
+| 준비 점검 | Readiness check | 노드 GPU 점검 — IOMMU·인터럽트 재매핑·vfio·NVIDIA·장치마다 격리·VF, 줄마다 정상·주의·실패와 고칠 명령 |
+| IOMMU 격리 / 그룹 공유 | IOMMU isolated / group shared | 장치의 IOMMU 그룹에 다른 장치가 없음(패스스루 됨) / 있음(패스스루 안 됨) |
+| 노드 그룹 | Node group | 이름 있는 노드 집합(`NodeGroup`) — 손 목록 ∪ 레이블 ∪ GPU 자동. 배치 규칙·HA 그룹·GPU 풀·VM 배치가 가리킴 |
+| 아끼기 | Reserve | 그룹 노드를 GPU VM(또는 레이블 VM) 몫으로 남김 — 느슨하게(soft, 벌점)·엄격하게(hard, 못 들어감) |
+| 이동 정책 | Move policy | 노드를 비울 때 GPU VM에 할 일(`gpu_policy`): 비우기를 멈춤(`block`, 기본)·다른 GPU 노드에서 다시 켬(`restart`)·VM을 끔(`stop`) |
+| 꺼서 옮기기 | Cold move | VM을 끄고 다른 노드로 옮겨 켬(`vm move --cold`, Task `vm-move-cold`) — GPU VM의 옮기는 길 |
+| 게스트 지표 | Guest metrics | 패스스루 GPU의 사용률을 게스트 에이전트(`nvidia-smi`)로 읽음(`gpu_guest_metrics`, 기본 꺼짐) |
