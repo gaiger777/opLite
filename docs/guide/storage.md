@@ -546,6 +546,10 @@ orbivisorctl pool set san --no-chap                  # CHAP 끄기(세션은 끊
   shared (lvmlockd) VG"`, 그 밖의 실패는 명령의 오류 첫 줄이다(`vgs`가 시간을 넘기면 `"vgs timed out"`). 로그인과
   처음 잠금 시작은 sanlock 임대 때문에 오래 걸릴 수 있으므로 죽이지 않는다: 10초 안에 끝나지 않으면 `"iscsi login or
   vg lock start in progress"`로 알리고 다음 확인에서 결과를 거둔다. 풀을 지워도 로그아웃하거나 잠금을 멈추지 않는다.
+  iSCSI 세션이 sanlock 임대 만료(약 80초)보다 오래 끊긴 노드는 잠금 공간을 잃는다(`vgchange --lockstart`는 그래도 성공하고
+  "storage errors for sanlock leases"라고만 말한다). 그 노드에서 이 VG의 LV가 켜져 있지 않으면 `lvmlockctl --drop`으로 버려
+  다음 확인이 다시 시작하고("… lost its lease storage …; dropped it, starting it again"), 켜져 있으면 준비되지 않은 채 "stop the
+  VMs using them, then run `lvmlockctl --drop san`"으로 알린다.
 - **macOS 미지원.** macOS 노드는 "lvm-shared pools are not supported on macOS"로 알리고, 그 노드에 놓인 공유 LVM
   디스크의 VM은 이유와 함께 꺼진다.
 - **볼륨 만들기.** qcow2 볼륨은 `qemu-img measure`로 LV 크기를 정해 켜지 않고 만든 뒤 배타 활성화해 `qemu-img create`하고 태그를
