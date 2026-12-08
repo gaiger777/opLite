@@ -850,6 +850,7 @@ async fn the_agent_writes_client_configs() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     witness.status = NodeStatus {

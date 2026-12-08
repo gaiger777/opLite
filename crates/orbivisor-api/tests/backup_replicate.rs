@@ -743,6 +743,7 @@ async fn replicate_requests_are_checked() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = true;
@@ -1075,6 +1076,7 @@ async fn incremental_backups_need_a_remote_that_knows_them() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some(orbivisor_types::version::BUILD.into());

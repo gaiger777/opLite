@@ -267,7 +267,7 @@ pub(crate) fn precheck(cluster: &Cluster, change: Change) -> Result<(), ApiError
     let before_tree = tree(cluster)?;
     if !before_tree
         .values()
-        .any(|n| n.quota.is_some_and(|q| !q.is_empty()))
+        .any(|n| n.quota.as_ref().is_some_and(|q| !q.is_empty()))
     {
         return Ok(());
     }
@@ -286,7 +286,7 @@ pub(crate) fn precheck(cluster: &Cluster, change: Change) -> Result<(), ApiError
     // 백업 바이트(계획 68)는 그 할당량이 있을 때만 센다.
     let backups = if before_tree
         .values()
-        .any(|n| n.quota.is_some_and(|q| q.backup_bytes.is_some()))
+        .any(|n| n.quota.as_ref().is_some_and(|q| q.backup_bytes.is_some()))
     {
         backup_bytes(cluster, &vms)?
     } else {
@@ -359,7 +359,7 @@ pub(crate) fn check_backup_room(cluster: &Cluster, folder: Option<Uuid>) -> Resu
     let tree = tree(cluster)?;
     let limited: Vec<(Uuid, u64)> = ancestors(&tree, folder)
         .into_iter()
-        .filter_map(|f| Some((f, tree.get(&f)?.quota?.backup_bytes?)))
+        .filter_map(|f| Some((f, tree.get(&f)?.quota.as_ref()?.backup_bytes?)))
         .collect();
     if limited.is_empty() {
         return Ok(());
@@ -419,7 +419,7 @@ pub(crate) fn preview_moves(
     let after = direct_usage_moved(&state.cluster, moved)?;
     let mut limits = Vec::new();
     for f in ancestors(&tree, Some(dest)) {
-        let Some(quota) = tree[&f].quota.filter(|q| !q.is_empty()) else {
+        let Some(quota) = tree[&f].quota.clone().filter(|q| !q.is_empty()) else {
             continue;
         };
         if !state.authz.allows(
@@ -485,7 +485,7 @@ pub async fn folder_usage(
     let mut limits = Vec::new();
     let mut binding: BTreeMap<QuotaDimension, (u64, Uuid)> = BTreeMap::new();
     for f in ancestors(&tree, Some(folder.id)) {
-        let Some(quota) = tree[&f].quota.filter(|q| !q.is_empty()) else {
+        let Some(quota) = tree[&f].quota.clone().filter(|q| !q.is_empty()) else {
             continue;
         };
         // 볼 수 없는 조상의 경로·사용량은 보이지 않는다(리뷰 1). 그 상한에 걸린 쓰기는 409가 알린다.

@@ -2388,6 +2388,7 @@ impl Worker {
             guest_os: vm.status.guest_os.clone(),
             fleet_move: vm.status.fleet_move.clone(),
             incoming: vm.status.incoming.clone(),
+            gpus: vec![],
         };
         self.write_status(status, vm).await?;
         self.power_off = None;

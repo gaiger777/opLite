@@ -349,6 +349,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status.arch = Some(arch);
@@ -523,6 +524,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.status.arch = Some(Arch::X86_64);
@@ -569,6 +571,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             };
             let mut v: Vm = Resource::new("v", spec);
             v.status.phase = phase;

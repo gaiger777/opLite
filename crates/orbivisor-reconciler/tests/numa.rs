@@ -55,6 +55,7 @@ async fn add_node(env: &Env, resources: Option<HostResources>) {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.id = env.node;

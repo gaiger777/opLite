@@ -785,6 +785,7 @@ async fn usage_needs_every_node_to_meter() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status.online = true;

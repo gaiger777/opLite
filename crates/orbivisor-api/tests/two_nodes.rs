@@ -529,6 +529,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     r.id = node.id;
@@ -571,6 +572,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     r
 }
@@ -2346,6 +2348,7 @@ async fn a_partner_whose_migration_fails_stays_behind() {
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     );
     a.cluster.create(&rule).await.unwrap();

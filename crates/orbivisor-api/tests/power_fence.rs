@@ -29,6 +29,7 @@ fn node() -> Node {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     n.id = Uuid::from_u128(0xb);

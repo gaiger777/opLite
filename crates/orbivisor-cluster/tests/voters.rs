@@ -180,6 +180,7 @@ impl Harness {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.id = NodeId::from(i).0;
@@ -572,6 +573,7 @@ async fn a_learner_that_never_registered_does_not_stop_the_keeper() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.id = ghost.0;

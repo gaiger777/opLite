@@ -780,6 +780,7 @@ async fn concurrent_creates_and_starts_on_two_nodes_keep_the_dedicated_cpus() {
                 dedicated_cpus: "0-3".parse().unwrap(),
                 hugepages: Vec::new(),
             }),
+            gpu: None,
         },
     );
     host.status = NodeStatus {

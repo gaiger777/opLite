@@ -198,6 +198,7 @@ async fn settings_wait_until_every_node_is_upgraded() {
                 maintenance: false,
                 witness: true,
                 roles: None,
+                gpu: None,
             },
         );
         env.cluster.create(&old).await.unwrap();
@@ -303,6 +304,7 @@ async fn shutdown_policy_is_written_unless_default_and_waits_for_the_feature() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     old.status.version = Some(orbivisor_types::version::BUILD.into());

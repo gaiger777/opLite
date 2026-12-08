@@ -1009,7 +1009,7 @@ pub async fn revert_snapshot(
     reverted.spec.node = vm.spec.node;
     reverted.spec.power = PowerState::Stopped;
     reverted.spec.ha = vm.spec.ha.clone();
-    reverted.spec.placement = vm.spec.placement;
+    reverted.spec.placement = vm.spec.placement.clone();
     // 꺼진 채 검증하므로 노드를 고르지 않는다(부하를 읽지 않는다).
     prepare(&state, &mut reverted, &Scorer::default())?;
     let op = TaskOp::SnapshotRevert {

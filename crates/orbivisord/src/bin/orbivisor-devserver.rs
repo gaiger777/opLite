@@ -340,6 +340,7 @@ fn node_resource(id: Uuid, without: &[String]) -> Resource<NodeSpec, NodeStatus>
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = id;

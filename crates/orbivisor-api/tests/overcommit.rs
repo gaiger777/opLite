@@ -31,6 +31,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {

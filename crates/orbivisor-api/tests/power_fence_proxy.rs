@@ -46,6 +46,7 @@ async fn redfish_ignores_proxy_environment_variables() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     let fencer = Fencer {

@@ -414,6 +414,7 @@ impl Harness {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.id = NodeId::from(i).0;

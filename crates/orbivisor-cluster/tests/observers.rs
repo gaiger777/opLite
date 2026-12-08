@@ -278,6 +278,7 @@ impl Harness {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         node.id = id(i).0;

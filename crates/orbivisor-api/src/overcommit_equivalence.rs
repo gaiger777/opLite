@@ -72,6 +72,7 @@ fn gen_node(rng: &mut Rng, i: u128) -> Node {
             maintenance: rng.chance(10),
             witness: rng.chance(5),
             roles: None,
+            gpu: None,
         },
     );
     n.id = Uuid::from_u128(0x1000 + i);
@@ -152,6 +153,9 @@ fn gen_vm(rng: &mut Rng, i: u128, nodes: &[Node]) -> Vm {
         secure_boot: false,
         guest_agent: None,
         folder: None,
+        gpu_guest_metrics: false,
+        gpu_policy: None,
+        gpus: vec![],
     };
     if rng.chance(10) {
         spec.cpu.policy = numa::CpuPolicy::Dedicated;
@@ -213,6 +217,7 @@ fn gen_inventory(rng: &mut Rng) -> Inventory {
                 weight: None,
                 enabled: true,
                 ha_may_violate: false,
+                node_group: None,
             },
         );
         r.id = Uuid::from_u128(0x4000);

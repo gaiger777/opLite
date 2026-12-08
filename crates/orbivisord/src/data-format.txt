@@ -247,3 +247,9 @@
 # 규칙을 지우고 대기 노드를 깨운다. 계량 장부의 판 2 줄은 지울 수 없어, 전력 칸을 쓴 장부는 앞 판으로 되돌릴 수 없다.
 # 계획 93-7: API 응답형 NodePowerView → NodePowerReading 이름 바꿈(OpenAPI 이름 겹침) — 저장 자료가 아니라 같은 번호.
 1 7dd659861c7efc7369955789ffd40a79e250e92371fb900a06f6f56c27f21a40
+# 계획 94-1(GPU 타입): 새 종류 GpuPool·NodeGroup(Kind 끝에 더함 — 아직 API 스키마 밖이라 지문에는 다음 단계에서 들어감), VmSpec.gpus·gpu_policy·
+# gpu_guest_metrics·placement.node_group·placement.mode, VmStatus.gpus, NodeSpec.gpu, NodeStatus.gpus, PlacementRuleSpec.node_group,
+# HaGroupSpec.node_group(그때 nodes는 비어도 됨 — 읽을 때 nodes 기본 []), FolderQuota.gpus, 권한 gpu.use. 모두 비면 쓰지 않아 GPU를 쓰지
+# 않는 클러스터는 바이트 그대로이고(고정물 시험 gpu::tests::old_resources_keep_their_bytes), 넣기는 기능 gpu가 모든 노드에 있을 때만
+# 받는다(94-3·94-7) — 섞인 판에서는 새 자료가 생기지 않는다 → 같은 번호. GPU 칸을 쓴 뒤 앞 판으로 되돌리기는 지원하지 않는다(계획 93과 같은 규칙).
+1 7c6055c869623074096cc0eb53f02c83f39eb5ececa0db1f48cb1b1e4e6195b8

@@ -189,6 +189,7 @@ async fn add_node(env: &Env, name: &str, i: usize) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -648,6 +649,7 @@ async fn a_new_leader_continues_or_reverts_an_evacuation() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = id.0;

@@ -73,6 +73,7 @@ async fn offline_node(env: &Env) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {

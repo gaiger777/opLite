@@ -604,6 +604,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.labels = labels
@@ -663,6 +664,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         )
     }
@@ -683,6 +687,7 @@ mod tests {
                 weight: None,
                 enabled: true,
                 ha_may_violate: false,
+                node_group: None,
             },
         )
     }
@@ -700,6 +705,7 @@ mod tests {
                     .collect(),
                 restricted,
                 nofailback: false,
+                node_group: None,
             },
         )
     }

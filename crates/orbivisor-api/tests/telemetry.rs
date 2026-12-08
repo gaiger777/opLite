@@ -65,6 +65,7 @@ async fn add_node(
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = version.map(Into::into);

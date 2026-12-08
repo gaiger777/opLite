@@ -53,6 +53,7 @@ async fn setup() -> Setup {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     source.status.online = true;
@@ -623,6 +624,7 @@ async fn prepare_needs_every_node_and_a_target() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     s.env.cluster.create(&old).await.unwrap();

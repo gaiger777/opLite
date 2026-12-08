@@ -58,6 +58,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -93,6 +94,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id
@@ -511,7 +513,10 @@ async fn applying_a_recommendation_starts_the_migration() {
 
     let id: Uuid = second["vm"].as_str().unwrap().parse().unwrap();
     let mut vm = c.env.cluster.get::<VmSpec>(id).unwrap().unwrap();
-    vm.spec.placement = Some(VmPlacement { pinned: true });
+    vm.spec.placement = Some(VmPlacement {
+        pinned: true,
+        ..Default::default()
+    });
     c.env
         .cluster
         .update_spec(id, None, vm.labels.clone(), &vm.spec)
@@ -608,7 +613,10 @@ async fn a_moved_vm_is_not_moved_again_within_the_hour() {
 async fn pinned_local_and_busy_vms_stay() {
     let c = cluster3(&[]).await;
     let mut pinned = vm_on(&c.env, "pinned", c.a, "nas").await;
-    pinned.spec.placement = Some(VmPlacement { pinned: true });
+    pinned.spec.placement = Some(VmPlacement {
+        pinned: true,
+        ..Default::default()
+    });
     c.env
         .cluster
         .update_spec(pinned.id, None, pinned.labels.clone(), &pinned.spec)

@@ -30,6 +30,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -65,6 +66,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id
@@ -706,6 +708,7 @@ async fn add_rule(env: &Env, name: &str, kind: RuleKind, vms: &[&str], nodes: &[
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     );
     env.cluster.create(&rule).await.unwrap();

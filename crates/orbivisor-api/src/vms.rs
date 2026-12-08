@@ -418,7 +418,7 @@ pub(crate) fn prepare_with(
         require_feature(&state.cluster, FAST_HA)?;
     }
     // 고정하지 않음(`pinned: false`)은 쓰지 않아 옛 VM 모양 그대로 둔다. 고정은 옛 노드가 풀지 못한다.
-    spec.placement = spec.placement.filter(|p| p.pinned);
+    spec.placement = spec.placement.take().filter(|p| p.pinned);
     if spec.placement.is_some() {
         require_feature(&state.cluster, PLACEMENT)?;
     }

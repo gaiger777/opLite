@@ -235,6 +235,7 @@ async fn replicate_is_checked_and_waits_for_every_node_to_run_this_build() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some("0.0.1~old".into());
@@ -315,6 +316,7 @@ async fn full_every_is_checked_and_needs_every_node_to_know_incremental_backups(
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some(orbivisor_types::version::BUILD.into());
@@ -407,6 +409,7 @@ async fn patch_turns_replication_on_and_off() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some("0.0.1~old".into());

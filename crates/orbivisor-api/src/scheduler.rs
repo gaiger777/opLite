@@ -1604,6 +1604,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status = NodeStatus {
@@ -1639,6 +1640,7 @@ mod tests {
             hardware: None,
             flows: None,
             power: None,
+            gpus: None,
         };
         n
     }
@@ -1721,6 +1723,9 @@ mod tests {
             secure_boot: false,
             guest_agent: None,
             folder: None,
+            gpu_guest_metrics: false,
+            gpu_policy: None,
+            gpus: vec![],
         }
     }
 
@@ -1828,6 +1833,7 @@ mod tests {
                 weight: None,
                 enabled: true,
                 ha_may_violate: false,
+                node_group: None,
             },
         )
     }

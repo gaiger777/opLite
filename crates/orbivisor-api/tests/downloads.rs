@@ -486,6 +486,7 @@ async fn download_requests_are_checked() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some("0.0.1~old".into());

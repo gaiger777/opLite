@@ -185,6 +185,7 @@ impl Env {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         me.id = node;
@@ -226,6 +227,7 @@ impl Env {
             flows: None,
             known_ports: Default::default(),
             power: None,
+            gpus: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

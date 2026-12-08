@@ -480,6 +480,7 @@ async fn a_witness_cannot_hold_vms() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     witness.status.online = true;
@@ -537,6 +538,7 @@ async fn create_without_machine_uses_the_cluster_architecture() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     witness.status.arch = Some(Arch::X86_64);
@@ -555,6 +557,7 @@ async fn create_without_machine_uses_the_cluster_architecture() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     x86.status.online = true;
@@ -591,6 +594,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = true;
@@ -878,6 +882,7 @@ async fn add_rule(env: &Env, name: &str, kind: RuleKind, vms: &[&str], nodes: &[
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     );
     env.cluster.create(&rule).await.unwrap();
@@ -1660,6 +1665,7 @@ async fn add_full_node(env: &Env, name: &str, witness: bool) -> Uuid {
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     node.status.online = true;

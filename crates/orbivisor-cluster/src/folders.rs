@@ -422,7 +422,7 @@ pub(crate) fn quota_check(
     let tree = load_quota_tree(objects)?;
     if !tree
         .values()
-        .any(|n| n.quota.is_some_and(|q| !q.is_empty()))
+        .any(|n| n.quota.as_ref().is_some_and(|q| !q.is_empty()))
     {
         return Ok(None);
     }
@@ -512,7 +512,7 @@ pub(crate) fn quota_check(
             .before
             .values()
             .chain(after.values())
-            .any(|n| n.quota.is_some_and(|q| q.backup_bytes.is_some()))
+            .any(|n| n.quota.as_ref().is_some_and(|q| q.backup_bytes.is_some()))
     {
         let backups = load_backups(objects)?;
         let bytes = backups.by_vm.get(&id).copied().unwrap_or(0);

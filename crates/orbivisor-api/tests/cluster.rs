@@ -371,6 +371,7 @@ async fn a_node_older_than_the_cluster_is_refused() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     witness.status.version = Some("1.1.0".into());

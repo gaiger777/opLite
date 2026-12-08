@@ -711,6 +711,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = Uuid::from_u128(n);

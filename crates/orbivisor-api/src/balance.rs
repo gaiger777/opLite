@@ -1034,6 +1034,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status = NodeStatus {
@@ -1090,6 +1091,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         );
         v.status.phase = VmPhase::Running;
@@ -1150,6 +1154,7 @@ mod tests {
                 weight: None,
                 enabled: true,
                 ha_may_violate: false,
+                node_group: None,
             },
         )
     }
@@ -1473,7 +1478,10 @@ mod tests {
         assert_eq!(check(&inv, &starting, &[], &none), Err("not running"));
 
         let mut pinned = ok.clone();
-        pinned.spec.placement = Some(VmPlacement { pinned: true });
+        pinned.spec.placement = Some(VmPlacement {
+            pinned: true,
+            ..Default::default()
+        });
         assert_eq!(check(&inv, &pinned, &[], &none), Err("pinned"));
         let mut template = ok.clone();
         template.spec.template = true;
@@ -1755,7 +1763,10 @@ mod tests {
     fn a_pinned_vm_on_the_busy_node_stays() {
         let (mut inv, loads) = crowded();
         for v in &mut inv.vms {
-            v.spec.placement = Some(VmPlacement { pinned: true });
+            v.spec.placement = Some(VmPlacement {
+                pinned: true,
+                ..Default::default()
+            });
         }
         assert!(plan_of(&inv, &loads, &settings(1), 5).moves.is_empty());
     }
@@ -1844,6 +1855,7 @@ mod tests {
                 ],
                 restricted: false,
                 nofailback: false,
+                node_group: None,
             },
         )];
         inv.vms[0].spec.ha = Some(VmHa {
@@ -2074,6 +2086,7 @@ mod tests {
                 ],
                 restricted: false,
                 nofailback: false,
+                node_group: None,
             },
         )];
         grouped.vms[0].spec.ha = Some(VmHa {

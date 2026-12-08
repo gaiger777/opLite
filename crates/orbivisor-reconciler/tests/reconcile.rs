@@ -66,6 +66,7 @@ async fn starts_assigned_vm_and_records_status() {
             guest_os: None,
             fleet_move: None,
             incoming: None,
+            gpus: vec![],
         }
     );
 }
@@ -1027,6 +1028,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = env.node;
@@ -1103,6 +1105,7 @@ async fn unavailable_pool_is_retried_without_powering_off() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     me.id = env.node;

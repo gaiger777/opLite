@@ -2360,6 +2360,7 @@ mod tests {
                     maintenance: false,
                     witness: false,
                     roles: None,
+                    gpu: None,
                 },
             );
             node.id = id(n).0;
@@ -2411,6 +2412,7 @@ mod tests {
                     maintenance: false,
                     witness,
                     roles: None,
+                    gpu: None,
                 },
             );
             node.id = Uuid::now_v7();
@@ -2452,6 +2454,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         let me = NodeId(node.id);

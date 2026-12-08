@@ -173,6 +173,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status.online = online;
@@ -401,6 +402,7 @@ mod tests {
             ],
             restricted: false,
             nofailback: false,
+            node_group: None,
         };
         assert_eq!(
             firmware_copy_nodes(&v, &nodes, Some(&group)),

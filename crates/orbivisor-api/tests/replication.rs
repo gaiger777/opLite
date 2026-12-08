@@ -341,6 +341,7 @@ async fn setup_full(schedule: &str, a_hotplug: bool, ha: bool) -> Setup {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         r.id = node.id;
@@ -904,6 +905,7 @@ async fn replicate_requests_are_checked() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     c.status.online = true;

@@ -921,6 +921,9 @@ mod tests {
                 secure_boot: false,
                 guest_agent: None,
                 folder: None,
+                gpu_guest_metrics: false,
+                gpu_policy: None,
+                gpus: vec![],
             },
         );
         f.cluster.create(&vm).await.unwrap();
@@ -1331,6 +1334,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         me.id = f.cluster.id().0;

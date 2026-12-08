@@ -51,6 +51,7 @@ async fn setup() -> Setup {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&source).await.unwrap();

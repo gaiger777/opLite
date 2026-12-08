@@ -2319,6 +2319,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         cluster.create(&node).await.unwrap();

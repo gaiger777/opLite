@@ -40,6 +40,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     node.status = NodeStatus {
@@ -75,6 +76,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         known_ports: Default::default(),
         flows: None,
         power: None,
+        gpus: None,
     };
     edit(&mut node);
     env.cluster.create(&node).await.unwrap();
@@ -759,6 +761,7 @@ async fn add_rule(env: &Env, name: &str, kind: RuleKind, vms: &[&str], nodes: &[
             weight: None,
             enabled: true,
             ha_may_violate: false,
+            node_group: None,
         },
     );
     env.cluster.create(&rule).await.unwrap();

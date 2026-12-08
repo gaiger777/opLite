@@ -540,6 +540,7 @@ async fn add_node(env: &Env, name: &str, status: NodeStatus) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     r.status = status;
@@ -4163,6 +4164,7 @@ async fn ha_capacity_insufficient_fires_after_for_secs_and_resolves() {
             }],
             restricted: true,
             nofailback: false,
+            node_group: None,
         },
     );
     rig.env.cluster.create(&group).await.unwrap();

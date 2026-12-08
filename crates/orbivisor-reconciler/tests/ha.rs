@@ -1131,6 +1131,7 @@ async fn with_an_old_node_ha_vm_crashes_follow_the_restart_policy() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&old).await.unwrap();

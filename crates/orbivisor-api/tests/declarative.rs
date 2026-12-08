@@ -631,6 +631,7 @@ async fn a_vm_moved_after_the_plan_stays_on_its_new_node() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     other.status = env

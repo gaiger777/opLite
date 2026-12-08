@@ -225,6 +225,7 @@ async fn refresh_waits_until_every_node_is_upgraded() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&old).await.unwrap();
@@ -739,6 +740,7 @@ async fn upgrade_checks_the_node_the_caller_and_other_upgrades() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&old).await.unwrap();

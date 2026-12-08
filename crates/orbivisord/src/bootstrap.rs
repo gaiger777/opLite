@@ -210,6 +210,7 @@ async fn ensure_node(cluster: &Cluster, config: &Config) -> anyhow::Result<()> {
                     maintenance: false,
                     witness: config.witness,
                     roles: None,
+                    gpu: None,
                 },
             );
             node.id = id;
@@ -377,6 +378,7 @@ async fn record_node(
             flows: status.flows.take(),
             // 전력 요약(계획 93-1)은 하드웨어 수집기가 쓴다. 지우지 않는다.
             power: status.power.take(),
+            gpus: None,
         };
         true
     })

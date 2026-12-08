@@ -164,7 +164,7 @@ impl FolderKind {
 }
 
 /// 폴더 할당량. 하위 트리 전체의 합에 건다. 칸마다 없으면 그 차원은 상한이 없다.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FolderQuota {
@@ -207,6 +207,11 @@ pub struct FolderQuota {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub backup_bytes: Option<u64>,
+    /// GPU 풀마다 쓰는 GPU 단위의 합(계획 94 §11 — passthrough 장치·vGPU·MIG 인스턴스 하나 = 1, VM 폴더만). 켤 때 센다.
+    /// 비면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpus: std::collections::BTreeMap<String, u32>,
 }
 
 impl FolderQuota {
@@ -400,7 +405,7 @@ mod tests {
             ..FolderQuota::default()
         });
         let f = FolderSpec {
-            quota,
+            quota: quota.clone(),
             ..spec("a", FolderKind::Storage)
         };
         assert_eq!(f.validate(id), Err(FolderError::QuotaOnNonVm));
@@ -419,12 +424,12 @@ mod tests {
             ..FolderQuota::default()
         });
         let f = FolderSpec {
-            quota: net_quota,
+            quota: net_quota.clone(),
             ..spec("a", FolderKind::Network)
         };
         assert_eq!(f.validate(id), Ok(()));
         let f = FolderSpec {
-            quota: net_quota,
+            quota: net_quota.clone(),
             ..spec("a", FolderKind::Vm)
         };
         assert_eq!(
@@ -601,7 +606,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<FolderUsage>(&json).unwrap(), u);
         let id = Uuid::from_u128(1);
         let f = FolderSpec {
-            quota: Some(q),
+            quota: Some(q.clone()),
             ..spec("a", FolderKind::Network)
         };
         assert_eq!(f.validate(id), Ok(()));
@@ -652,7 +657,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<FolderUsage>(&json).unwrap(), u);
         let id = Uuid::from_u128(1);
         let f = FolderSpec {
-            quota: Some(q),
+            quota: Some(q.clone()),
             ..spec("a", FolderKind::Vm)
         };
         assert_eq!(f.validate(id), Ok(()));

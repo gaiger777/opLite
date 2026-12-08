@@ -1284,6 +1284,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         me.id = node;
@@ -1522,6 +1523,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.id = uuid::Uuid::now_v7();
@@ -2155,6 +2157,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         old.id = uuid::Uuid::now_v7();

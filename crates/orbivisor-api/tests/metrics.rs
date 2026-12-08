@@ -170,6 +170,7 @@ async fn add_node(env: &Env, name: &str, witness: bool) {
             maintenance: false,
             witness,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&r).await.unwrap();

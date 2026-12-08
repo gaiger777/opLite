@@ -612,6 +612,7 @@ async fn add_dead_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     r.status.version = Some(orbivisor_types::version::BUILD.into());

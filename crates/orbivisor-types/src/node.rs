@@ -39,6 +39,10 @@ pub struct NodeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub sdn: Option<NodeSdnConfig>,
+    /// GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpu: Option<crate::gpu::NodeGpuConfig>,
 }
 
 /// 노드의 역할
@@ -214,6 +218,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub power: Option<crate::power::NodePowerInfo>,
+    /// 찾은 GPU(계획 94 §4.2 — PCI·IOMMU·vfio·NVIDIA·MIG·SR-IOV). 노드가 바뀔 때만, 모든 노드가 `gpu`를 알릴 때만 쓴다.
+    /// GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpus: Option<crate::gpu::NodeGpus>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
@@ -547,6 +556,7 @@ pub const FEATURES: &[&str] = &[
     POWER_METRICS,
     DPM,
     USAGE_ENERGY,
+    GPU,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -697,6 +707,10 @@ pub const DPM: &str = "dpm";
 /// `energy_kwh`·`co2_kg`, 내보내기 `include=energy`. 옛 노드는 장부 줄의 새 판을 풀지 못하고 `Meter`의 모르는 칸을 버려 장부가
 /// 갈라지므로 노드는 모든 노드가 알릴 때만 칸을 채운다.
 pub const USAGE_ENERGY: &str = "usage-energy";
+/// GPU(계획 94 §13): 종류 `GpuPool`·`NodeGroup`, `NodeStatus.gpus`·`NodeSpec.gpu`, VM `gpus`·`gpu_policy`·`placement.node_group`·
+/// `gpu_guest_metrics`·`status.gpus`, 배치 규칙·HA 그룹 `node_group`, 할당량 `gpus`, 권한 `gpu.use`. 옛 노드는 새 종류·칸을 풀지
+/// 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 받고(409 `cluster_upgrading`), 배치기는 이 기능이 없는 노드에 GPU VM을 놓지 않는다.
+pub const GPU: &str = "gpu";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1000,6 +1014,7 @@ mod tests {
                     maintenance: false,
                     witness: false,
                     roles: None,
+                    gpu: None,
                 },
             );
             n.status.features = features.iter().map(|f| f.to_string()).collect();
@@ -1473,7 +1488,8 @@ mod tests {
                 "sdn-builtin",
                 "power-metrics",
                 "dpm",
-                "usage-energy"
+                "usage-energy",
+                "gpu"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1579,6 +1595,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         assert!(!ha_capable(&node));
@@ -1695,7 +1712,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&USAGE_ENERGY));
+        assert_eq!(FEATURES.last(), Some(&GPU));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

@@ -348,6 +348,7 @@ async fn remotes_wait_until_every_node_runs_this_build() {
             maintenance: false,
             witness: true,
             roles: None,
+            gpu: None,
         },
     );
     node.status.version = Some("0.0.1~old".into());

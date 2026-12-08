@@ -27,6 +27,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     r.status = NodeStatus {

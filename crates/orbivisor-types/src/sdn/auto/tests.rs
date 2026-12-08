@@ -27,6 +27,7 @@ fn node(n: u128) -> Node {
             witness: false,
             roles: None,
             host_resources: None,
+            gpu: None,
         },
     );
     node.id = id(n);

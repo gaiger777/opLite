@@ -1194,6 +1194,7 @@ async fn resize_only_grows_and_runs_where_the_volume_is_used() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     env.cluster.create(&node).await.unwrap();

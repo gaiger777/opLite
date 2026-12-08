@@ -167,6 +167,7 @@ async fn nothing_is_sent_while_an_old_node_remains() {
             maintenance: false,
             witness: false,
             roles: None,
+            gpu: None,
         },
     );
     old.status.version = Some("0.0.1".into());

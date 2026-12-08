@@ -96,6 +96,7 @@ mod tests {
                 maintenance: false,
                 witness: false,
                 roles: None,
+                gpu: None,
             },
         );
         n.status.features = features.iter().map(|f| f.to_string()).collect();
