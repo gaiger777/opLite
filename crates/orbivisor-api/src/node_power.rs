@@ -322,6 +322,16 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
         .filter(|t| !t.status.state.is_finished())
         .collect();
     let upgrading = open.iter().any(|t| t.spec.op == TaskOp::NodeUpgrade);
+    // 계획 94-5: HA가 GPU 자리를 기다리는 VM(`ha.waiting: insufficient_gpu`)이 쓰는 GPU 풀
+    let gpu_waiting: BTreeSet<&str> = inv
+        .vms
+        .iter()
+        .filter(|v| {
+            v.status.ha.as_ref().and_then(|h| h.waiting.as_deref())
+                == Some(crate::ha::INSUFFICIENT_GPU)
+        })
+        .flat_map(|v| v.spec.gpus.iter().map(|g| g.pool.as_str()))
+        .collect();
     let nodes = inv
         .nodes
         .iter()
@@ -369,6 +379,18 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
                 hardware_critical: hardware.is_some_and(|h| h.overall == Health::Critical),
                 bmc_reachable: hardware.and_then(|h| h.bmc.as_ref()).map(|b| b.reachable),
                 local_disk_vms: u32::try_from(local_disk_vms).unwrap_or(u32::MAX),
+                gpu_vms: u32::try_from(
+                    inv.vms
+                        .iter()
+                        .filter(here)
+                        .filter(|v| !v.spec.gpus.is_empty() || !v.status.gpus.is_empty())
+                        .count(),
+                )
+                .unwrap_or(u32::MAX),
+                gpu_wanted: !gpu_waiting.is_empty()
+                    && gpu_pools_of(&inv, n)
+                        .iter()
+                        .any(|p| gpu_waiting.contains(p.as_str())),
                 replica_target: inv
                     .vms
                     .iter()
@@ -400,6 +422,15 @@ pub(crate) fn collect(state: &AppState) -> Result<Collected, ApiError> {
         spec,
         minute_secs: state.dpm_minute_secs,
     })
+}
+
+/// 노드 `node`가 장치를 가진 GPU 풀(풀 상태의 노드 목록 — 리더가 셈한다, 계획 94-3)
+fn gpu_pools_of(inv: &Inventory, node: &orbivisor_types::node::Node) -> Vec<String> {
+    inv.gpu_pools
+        .iter()
+        .filter(|p| p.status.nodes.iter().any(|s| s.node == node.name))
+        .map(|p| p.name.clone())
+        .collect()
 }
 
 impl Collected {

@@ -9,17 +9,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{Env, WAIT};
-use orbivisor_api::PowerTicker;
+use orbivisor_api::{GpuStatusTicker, PowerTicker};
 use orbivisor_cluster::types::{NodeId, OrbNode};
 use orbivisor_cluster::{Cluster, ClusterConfig};
 use orbivisor_driver::Hypervisor;
 use orbivisor_types::dpm::{
     NodePower, NodePowerSpec, NodePowerStatus, PowerBy, PowerPhase, WakeKind, WakeVerified,
 };
+use orbivisor_types::gpu::{
+    GpuDevice, GpuIsolation, GpuMode, GpuPool, GpuPoolSpec, GpuRequest, GpuSelector, NodeGpus,
+};
 use orbivisor_types::metrics::{Cf, HistoryQuery, HistoryReply, Tier};
 use orbivisor_types::node::{FEATURES, Node, NodeSpec, NodeStatus};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState, TaskStatus};
+use orbivisor_types::vm::{PowerState, Vm, VmHaStatus, VmPhase, VmSpec};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -403,6 +407,102 @@ async fn a_placement_shortfall_wakes_a_standby_node() {
         rig.board()
     );
     assert_eq!(rig.board()["actions"][0]["detail"], "shortfall");
+}
+
+/// 노드 `node`에서 도는 GPU VM(`a100` 하나, 저장소에 바로). `waiting`이면 HA가 GPU 자리를 기다리는 꺼진 VM이다.
+async fn gpu_vm(env: &Env, name: &str, node: Uuid, waiting: bool) {
+    let mut spec: VmSpec =
+        serde_json::from_value(common::vm_request(name)["spec"].clone()).unwrap();
+    spec.gpus = vec![GpuRequest::new("a100")];
+    spec.node = Some(node);
+    let mut vm: Vm = Resource::new(name, spec);
+    if waiting {
+        vm.status.phase = VmPhase::Failed;
+        vm.status.ha = Some(VmHaStatus {
+            waiting: Some("insufficient_gpu".into()),
+            ..Default::default()
+        });
+    } else {
+        vm.spec.power = PowerState::Running;
+        vm.status.phase = VmPhase::Running;
+        vm.status.node = Some(node);
+    }
+    env.cluster.create(&vm).await.unwrap();
+}
+
+/// 계획 94-5: GPU VM이 도는 노드는 끄지 않는다(`gpu_vms` — 라이브로 옮길 수 없다).
+#[tokio::test]
+async fn a_node_running_gpu_vms_is_not_put_in_standby() {
+    let mut rig = Rig::start(3).await;
+    rig.dpm(json!({ "mode": "auto" })).await;
+    gpu_vm(&rig.env, "train", rig.id("node2"), false).await;
+    rig.tick(now()).await;
+    assert_eq!(rig.skipped("node2"), "gpu_vms", "{}", rig.board());
+    assert_eq!(rig.power("node2").phase, PowerPhase::Active);
+}
+
+/// 계획 94-5: HA가 GPU 자리를 기다리는 VM(`ha.waiting: insufficient_gpu`)이 있으면 그 풀의 장치를 가진 대기 노드를 깨운다
+/// (`insufficient_gpu`). 장치가 없는 대기 노드는 그 까닭으로 깨우지 않는다.
+#[tokio::test]
+async fn a_vm_waiting_for_gpus_wakes_a_standby_gpu_node() {
+    let mut rig = Rig::start(4).await;
+    rig.dpm(json!({ "mode": "auto" })).await;
+    let t = now();
+    rig.asleep("node2", t - 3600).await;
+    rig.asleep("node4", t - 3600).await;
+    let id = rig.id("node4");
+    let node = rig.env.cluster.get::<NodeSpec>(id).unwrap().unwrap();
+    let mut status = node.status.clone();
+    status.gpus = Some(NodeGpus {
+        devices: vec![GpuDevice {
+            address: "0000:40:00.0".into(),
+            vendor_id: "10de".into(),
+            device_id: "20b5".into(),
+            iommu_group: Some(0),
+            isolation: GpuIsolation::Isolated,
+            driver: Some("vfio-pci".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(id, &status)
+        .await
+        .unwrap();
+    let pool: GpuPool = Resource::new(
+        "a100",
+        GpuPoolSpec {
+            mode: GpuMode::Passthrough,
+            select: Some(GpuSelector {
+                vendor_id: "10de".into(),
+                device_ids: vec!["20b5".into()],
+                ..Default::default()
+            }),
+            devices: vec![],
+            vgpu_types: vec![],
+            mig_layout: vec![],
+            allowed_folders: vec![],
+            description: None,
+            enabled: true,
+        },
+    );
+    rig.env.cluster.create(&pool).await.unwrap();
+    GpuStatusTicker::new(rig.env.state.clone())
+        .tick_once()
+        .await;
+    rig.tick(t).await;
+    assert_eq!(rig.power("node4").phase, PowerPhase::Standby);
+    gpu_vm(&rig.env, "train", rig.id("node3"), true).await;
+    rig.tick(t + 5).await;
+    assert_eq!(
+        rig.power("node4").phase,
+        PowerPhase::Waking,
+        "{}",
+        rig.board()
+    );
+    assert_eq!(rig.power("node2").phase, PowerPhase::Standby);
+    assert_eq!(rig.board()["actions"][0]["detail"], "insufficient_gpu");
 }
 
 /// 깨어나지 않으면 15분 뒤 `wake_failed`이고, 아직 필요하면 다음 대기 노드를 깨운다.

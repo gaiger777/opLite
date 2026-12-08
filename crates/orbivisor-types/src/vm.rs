@@ -1342,6 +1342,11 @@ pub struct VmHaStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
+    /// HA가 이 VM을 놓지 못해 기다리는 까닭 코드(계획 94-5 — `insufficient_gpu`: 살아 있는 노드에 GPU 자리가 없음). 놓으면
+    /// 지운다. 옛 노드는 이 칸을 무시한다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub waiting: Option<String>,
     /// HA 검사(`restart_elsewhere`)가 실패해 리더가 노드 `from`에 이 VM을 끄라고 한 요청. 그 노드가 QEMU를 강제로
     /// 끈 뒤 지우고 `relocate_from`을 쓴다. 옛 노드는 이 필드를 무시한다.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2517,6 +2522,7 @@ mod tests {
                 relocations: vec![100, 200],
                 relocated_from: Some(node),
                 error: Some("gave up after 1 relocations".into()),
+                waiting: None,
                 evict: None,
             }),
             ..Default::default()

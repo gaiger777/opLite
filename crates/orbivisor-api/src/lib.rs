@@ -546,6 +546,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_vm, vms::update_vm, vms::delete_vm))
         .routes(routes!(vms::vm_action))
         .routes(routes!(vms::migrate_vm))
+        .routes(routes!(vms::move_vm))
         .routes(routes!(vms::cdrom_media))
         .routes(routes!(vm_disks::attach_disk))
         .routes(routes!(vm_disks::detach_disk))

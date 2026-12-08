@@ -1097,10 +1097,11 @@ impl Worker {
                     });
                     return Ok(status);
                 }
-                // 다시 켠다: 지난 옮기기 요청과 HA 오류를 지운다(옮긴 기록은 남긴다).
+                // 다시 켠다: 지난 옮기기 요청과 HA 오류·GPU 기다림(계획 94-5)을 지운다(옮긴 기록은 남긴다).
                 clear_ha(&mut status, |ha| {
                     ha.relocate_from = None;
                     ha.error = None;
+                    ha.waiting = None;
                 });
                 if self.backoff.as_ref().is_some_and(|(at, _)| *at <= now) {
                     self.backoff = None;
@@ -2489,6 +2490,9 @@ fn merge_ha(
     if mine.evict != read.evict {
         ha.evict = mine.evict.clone();
     }
+    if mine.waiting != read.waiting {
+        ha.waiting = mine.waiting.clone();
+    }
     (ha != VmHaStatus::default()).then_some(ha)
 }
 
@@ -2571,6 +2575,7 @@ mod tests {
             relocated_from: None,
             error: None,
             evict: None,
+            waiting: None,
         };
         let mine = VmHaStatus {
             relocate_from: None,
@@ -2582,6 +2587,7 @@ mod tests {
             relocated_from: Some(Uuid::now_v7()),
             error: Some("gave up after 1 relocations".into()),
             evict: None,
+            waiting: None,
         };
         assert_eq!(
             merge_ha(&read, &mine, Some(leader.clone())),

@@ -1126,6 +1126,53 @@ pub fn failover_shortfall(
     ))
 }
 
+/// GPU VM인지(청구가 있거나 지금 장치를 잡고 있음 — 계획 94-5). 라이브로 옮기지 않는다.
+pub fn gpu_vm(vm: &Vm) -> bool {
+    !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty()
+}
+
+/// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 `block`)
+pub fn gpu_policy(vm: &Vm) -> orbivisor_types::gpu::GpuMovePolicy {
+    vm.spec.gpu_policy.unwrap_or_default()
+}
+
+/// GPU VM을 받을 노드가 없을 때(`eligible` 가운데) GPU 자리가 모자라 받지 못한 노드가 있으면 무엇이 왜 모자란지
+/// ([`GpuShortage::summary`], 노드 이름 순 — 계획 94-5 HA 대기 `insufficient_gpu`). GPU 청구가 없거나 그런 노드가 없으면 None.
+pub fn gpu_shortfall(
+    vm: &Vm,
+    inv: &Inventory,
+    assign: &Assign,
+    eligible: impl Fn(&Node) -> bool,
+    admission: Admission,
+) -> Option<String> {
+    if vm.spec.gpus.is_empty() {
+        return None;
+    }
+    let mut shortages: Vec<GpuShortage> = inv
+        .nodes
+        .iter()
+        .filter(|n| eligible(n))
+        .filter_map(|n| {
+            match fits_as(
+                &vm.spec,
+                &vm.labels,
+                inv,
+                n,
+                &[],
+                VmCpu::Start,
+                vm.id,
+                assign,
+                admission,
+            ) {
+                Err(FitError::InsufficientGpu(s)) => Some(s),
+                _ => None,
+            }
+        })
+        .collect();
+    shortages.sort_by(|a, b| a.node.cmp(&b.node));
+    (!shortages.is_empty()).then(|| GpuShortage::summary(&shortages))
+}
+
 /// VM이 쓰는 보통 메모리: hugepages VM(도는 VM은 기록, 아니면 스펙)은 풀에서 쓰므로 0, 아니면
 /// [`hotplug::allocated_memory_mib`]다.
 pub fn vm_small_mib(vm: &Vm) -> u32 {
@@ -4546,6 +4593,100 @@ mod tests {
             &Assign::default(),
         )
         .map_err(|e| e.code())
+    }
+
+    /// 계획 94-5: GPU VM의 복제 대상 가운데 GPU 자리가 없는 노드마다 경고(막지 않음). GPU 청구가 없으면 없다.
+    #[test]
+    fn replication_targets_without_gpu_room_are_warned() {
+        let g1 = gpu_node("g1", 8192, 1);
+        let g2 = gpu_node("g2", 8192, 1);
+        let mut c1 = node(8192);
+        c1.name = "c1".into();
+        let inv = Inventory {
+            nodes: vec![g1.clone(), g2.clone(), c1.clone()],
+            gpu_pools: vec![a100_pool()],
+            ..Default::default()
+        };
+        let mut vm: Vm = Resource::new("train", gpu_spec(1024, Some(g1.id), PowerState::Running));
+        vm.spec.replication = [g2.id, c1.id]
+            .into_iter()
+            .map(|node| orbivisor_types::replication::ReplicationTarget {
+                node,
+                schedule: "*/15".into(),
+                pool: None,
+            })
+            .collect();
+        let warnings = crate::vms::replica_gpu_warnings(&vm, &inv);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("replication target node \"c1\" cannot run the VM's GPUs"),
+            "{warnings:?}"
+        );
+        vm.spec.gpus.clear();
+        assert!(crate::vms::replica_gpu_warnings(&vm, &inv).is_empty());
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(500))]
+
+        /// 계획 94-5: 아무렇게나 켜고 끄고 꺼서 옮겨도(켤 노드와 옮길 노드는 [`vm_fits_why`]가 허락할 때만 — API와
+        /// `vm-move-cold`의 검사, 못 들면 원래 노드에서 다시 켬) 어느 노드에서도 도는 GPU VM 청구가 장치 수를 넘지 않는다.
+        #[test]
+        fn random_cold_moves_never_overfill_gpu_nodes(
+            ops in proptest::collection::vec((0usize..4, 0usize..4), 1..40)
+        ) {
+            let g1 = gpu_node("g1", 65536, 1);
+            let g2 = gpu_node("g2", 65536, 2);
+            let mut c1 = node(65536);
+            c1.name = "c1".into();
+            c1.status.features = vec![GPU.into()];
+            let nodes = [g1, g2, c1];
+            let mut inv = Inventory {
+                nodes: nodes.to_vec(),
+                gpu_pools: vec![a100_pool()],
+                vms: (0..4)
+                    .map(|i| {
+                        Resource::new(format!("v{i}"), gpu_spec(1024, None, PowerState::Stopped))
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            for (v, act) in ops {
+                let vm = inv.vms[v].clone();
+                if act == 3 {
+                    // 끄기
+                    inv.vms[v].spec.power = PowerState::Stopped;
+                } else {
+                    // 켜기(꺼졌으면) 또는 꺼서 옮기기: 먼저 끄고 대상 조건을 본다.
+                    let source = vm.spec.node.filter(|_| vm.spec.power == PowerState::Running);
+                    inv.vms[v].spec.power = PowerState::Stopped;
+                    let target = &nodes[act];
+                    let stopped = inv.vms[v].clone();
+                    if vm_fits_why(&stopped, &inv, target, &Assign::default()).is_ok() {
+                        inv.vms[v].spec.node = Some(target.id);
+                        inv.vms[v].spec.power = PowerState::Running;
+                    } else if let Some(source) = source {
+                        inv.vms[v].spec.node = Some(source);
+                        inv.vms[v].spec.power = PowerState::Running;
+                    }
+                }
+                for n in &nodes {
+                    let devices = n.status.gpus.as_ref().map_or(0, |g| g.devices.len());
+                    let running = inv
+                        .vms
+                        .iter()
+                        .filter(|v| {
+                            v.spec.power == PowerState::Running && v.spec.node == Some(n.id)
+                        })
+                        .count();
+                    proptest::prop_assert!(
+                        running <= devices,
+                        "{} runs {running} GPU VMs on {devices} devices",
+                        n.name
+                    );
+                }
+            }
+        }
     }
 
     /// `fits` 표: GPU 자리 있음/없음(도는 VM의 할당·아직 장치 없는 청구가 자리를 씀), 기능 `gpu` 없는 노드, GPU 없는 노드,

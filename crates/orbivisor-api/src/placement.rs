@@ -304,6 +304,18 @@ pub fn soft_penalty(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> u
     soft(vm, node, inv, assign).0
 }
 
+/// VM을 이 노드에 둘 때 soft 벌점이 생긴 노드 그룹 아끼기(`reserve:<그룹>`, 계획 94-5 — 균형 조정의 규칙 바로잡기가 본다)
+pub fn reserve_penalties(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> Vec<String> {
+    if inv.node_groups.is_empty() {
+        return Vec::new();
+    }
+    soft(vm, node, inv, assign)
+        .1
+        .into_iter()
+        .filter(|r| r.starts_with("reserve:"))
+        .collect()
+}
+
 /// HA 그룹에서 이 노드의 우선순위([`Candidate::priority`])
 pub fn priority(vm: &Vm, node: &Node, inv: &Inventory) -> Option<u32> {
     group(vm, inv).and_then(|g| g.spec.priority(&node.name, &inv.node_groups))

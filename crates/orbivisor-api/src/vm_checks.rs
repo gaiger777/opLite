@@ -418,6 +418,13 @@ pub(crate) async fn check_planned(
                     _ => Ok(None),
                 }
             };
+            // 계획 94-5: GPU 자리가 없는 복제 대상(막지 않음)
+            if sees && !vm.spec.gpus.is_empty() && !vm.spec.replication.is_empty() {
+                let inv = crate::scheduler::Inventory::load(&state.cluster)?;
+                for warning in crate::vms::replica_gpu_warnings(&vm, &inv) {
+                    found.push("replication", VmCheckLevel::Warn, "replica_no_gpu", warning);
+                }
+            }
             let node = name(vm.spec.node)?;
             let start_node = if off && sees {
                 let (picked, hint) = start_node(state, &vm, &scoring.scorer(), &planned)?;

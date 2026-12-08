@@ -700,6 +700,10 @@ pub struct FleetMigrateRequest {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub security_groups: BTreeMap<String, String>,
+    /// 원본 GPU 풀 이름 → 대상 GPU 풀 이름(없는 이름은 같은 이름 — 계획 94-5)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu_pools: BTreeMap<String, String>,
     /// 통로 대역폭 상한(MiB/s, 0·없음 = 설정값)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]

@@ -464,6 +464,11 @@ pub enum TaskOp {
         remote: Uuid,
         request: crate::fleet_move::FleetMigrateRequest,
     },
+    /// 대상 VM을 끄고 노드 `node`에서 다시 켠다(계획 94-5 — 꺼서 옮기기, GPU VM처럼 라이브로 옮길 수 없는 VM). 공유
+    /// 디스크만 옮긴다(노드만 바꿈). 켜지 못하면 원래 노드에서 다시 켠다. 기능 `gpu`가 모든 노드에 있을 때만 만든다.
+    VmMoveCold {
+        node: Uuid,
+    },
 }
 
 impl TaskOp {
@@ -597,6 +602,11 @@ impl TaskOp {
             self,
             TaskOp::SdnLockdown { .. } | TaskOp::NetworkMigrate { .. }
         )
+    }
+
+    /// GPU 기능(계획 94, `node::GPU`)을 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_gpu(&self) -> bool {
+        matches!(self, TaskOp::VmMoveCold { .. })
     }
 }
 
