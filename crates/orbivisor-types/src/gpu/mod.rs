@@ -7,6 +7,7 @@
 pub mod check;
 pub mod fit;
 pub mod group;
+pub mod list;
 pub mod node;
 pub mod pool;
 pub mod request;
@@ -20,6 +21,7 @@ pub use group::{
     GpuAuto, GroupNode, NodeGroup, NodeGroupSpec, NodeGroupStatus, Reserve, ReserveEffect,
     ReserveFor, groups_of, is_member, members, reserve_effect,
 };
+pub use list::{GpuList, GpuRow, GpuUse};
 pub use node::{
     GpuDevice, GpuIsolation, GpuVendor, IommuState, MigInstance, MigState, NodeGpuConfig, NodeGpus,
     NvidiaHost, SriovVfs, VgpuMode, VgpuType,
