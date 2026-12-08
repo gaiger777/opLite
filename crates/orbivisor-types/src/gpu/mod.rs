@@ -8,6 +8,7 @@ pub mod check;
 pub mod fit;
 pub mod group;
 pub mod list;
+pub mod models;
 pub mod node;
 pub mod pool;
 pub mod request;
@@ -22,9 +23,10 @@ pub use group::{
     ReserveFor, groups_of, is_member, members, reserve_effect,
 };
 pub use list::{GpuBind, GpuCheckReply, GpuList, GpuPoolPreview, GpuRow, GpuUse};
+pub use models::{KnownModel, is_nvswitch, known_model, mig_layout_problem};
 pub use node::{
-    GpuDevice, GpuIsolation, GpuVendor, IommuState, MigInstance, MigState, NodeGpuConfig, NodeGpus,
-    NvidiaHost, SriovVfs, VgpuMode, VgpuType,
+    AccelKind, GpuDevice, GpuIsolation, GpuVendor, IommuState, MigInstance, MigState,
+    NodeGpuConfig, NodeGpus, NvidiaHost, SriovVfs, VgpuMode, VgpuType,
 };
 pub use pool::{
     GpuMode, GpuPool, GpuPoolSpec, GpuPoolStatus, GpuSelector, PoolCapacity, PoolDevice,
@@ -87,12 +89,16 @@ pub fn same_slot(a: &str, b: &str) -> bool {
     is_pci_address(a) && is_pci_address(b) && a[..10] == b[..10]
 }
 
-/// MIG 프로필 꼴 `^\d+g\.\d+gb(\+me)?$`(예: `3g.40gb`, `1g.10gb+me`)
+/// MIG 프로필 꼴 `^\d+g\.\d+gb(\+me|\+me\.all|-me|\+gfx)?$`(예: `3g.40gb`, `1g.10gb+me`, `7g.269gb`). 붙임말은 NVIDIA MIG
+/// 안내서의 것(`+me` 미디어 엔진, RTX PRO Blackwell의 `+me.all`·`-me`·`+gfx` — 계획 95).
 pub fn is_mig_profile(s: &str) -> bool {
     fn digits(s: &str) -> bool {
         !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
     }
-    let s = s.strip_suffix("+me").unwrap_or(s);
+    let s = MIG_SUFFIXES
+        .iter()
+        .find_map(|x| s.strip_suffix(x))
+        .unwrap_or(s);
     let Some((g, rest)) = s.split_once("g.") else {
         return false;
     };
@@ -101,6 +107,9 @@ pub fn is_mig_profile(s: &str) -> bool {
     };
     digits(g) && digits(gb)
 }
+
+/// MIG 프로필 붙임말(긴 것 먼저)
+const MIG_SUFFIXES: [&str; 4] = ["+me.all", "+me", "-me", "+gfx"];
 
 /// PCI vendor·device id 꼴: 16진 소문자 네 자리(예: `10de`, `20b5`)
 pub fn is_pci_id(s: &str) -> bool {
@@ -226,7 +235,16 @@ mod tests {
         }
         assert!(same_slot("0000:41:00.0", "0000:41:00.1"));
         assert!(!same_slot("0000:41:00.0", "0000:41:01.0"));
-        for ok in ["3g.40gb", "1g.10gb+me", "7g.80gb", "10g.141gb"] {
+        for ok in [
+            "3g.40gb",
+            "1g.10gb+me",
+            "7g.80gb",
+            "10g.141gb",
+            "7g.269gb",
+            "1g.24gb+me.all",
+            "1g.24gb-me",
+            "2g.48gb+gfx",
+        ] {
             assert!(is_mig_profile(ok), "{ok}");
         }
         for bad in [
@@ -238,6 +256,9 @@ mod tests {
             "3g.40gb+mex",
             "3g.40gb+me+me",
             "a3g.40gb",
+            "1g.24gb+gfx+me",
+            "1g.24gb+me.al",
+            "1g.24gb-gfx",
         ] {
             assert!(!is_mig_profile(bad), "{bad}");
         }

@@ -24,6 +24,10 @@ pub struct NodeGpus {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub devices: Vec<GpuDevice>,
+    /// HGX 보드의 NVIDIA NVSwitch(device id `1af1`·`22a3`, 주소 순, 계획 95). GPU로 쓰지 않고 준비 점검이 Fabric Manager를 안내한다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub nvswitches: Vec<String>,
     /// 찾기가 일부 실패한 까닭(NVML 시간 넘김 따위). 없으면 쓰지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -76,7 +80,7 @@ pub enum VgpuMode {
     VendorVfio,
 }
 
-/// GPU 제조사
+/// GPU·NPU 제조사. 계획 95가 NPU 제조사를 더했다(앞 판은 모르는 값을 `other`로 읽는다).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +88,16 @@ pub enum GpuVendor {
     Nvidia,
     Amd,
     Intel,
+    /// Intel Gaudi(Habana Labs, vendor `1da3`)
+    Habana,
+    /// Huawei Ascend(`19e5`)
+    Huawei,
+    /// Rebellions ATOM·REBEL(`1eff`)
+    Rebellions,
+    /// FuriosaAI Warboy·RNGD(`1ed2`)
+    Furiosa,
+    /// Tenstorrent(`1e52`)
+    Tenstorrent,
     #[default]
     #[serde(other)]
     Other,
@@ -96,8 +110,58 @@ impl GpuVendor {
             "10de" => GpuVendor::Nvidia,
             "1002" => GpuVendor::Amd,
             "8086" => GpuVendor::Intel,
+            "1da3" => GpuVendor::Habana,
+            "19e5" => GpuVendor::Huawei,
+            "1eff" => GpuVendor::Rebellions,
+            "1ed2" => GpuVendor::Furiosa,
+            "1e52" => GpuVendor::Tenstorrent,
             _ => GpuVendor::Other,
         }
+    }
+
+    /// NPU(AI 가속기)만 만드는 제조사
+    pub fn makes_npus(self) -> bool {
+        matches!(
+            self,
+            GpuVendor::Habana
+                | GpuVendor::Huawei
+                | GpuVendor::Rebellions
+                | GpuVendor::Furiosa
+                | GpuVendor::Tenstorrent
+        )
+    }
+}
+
+/// 장치 종류(계획 95). 모두 같은 풀·passthrough 길을 쓰고, 화면·점검의 이름과 vGPU·MIG 가능 여부만 다르다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AccelKind {
+    #[default]
+    Gpu,
+    /// NPU·AI 가속기(Gaudi·Ascend·ATOM·RNGD·Tenstorrent, 제조사를 모르는 클래스 0x1200 장치)
+    Npu,
+}
+
+impl AccelKind {
+    /// PCI 클래스(16진 소문자, 예: `120000`)와 제조사로. 처리 가속기(0x1200)는 NVIDIA·AMD·Intel 것(Instinct MI300 따위)이
+    /// 아니면 NPU다. NPU 제조사의 화면 장치(0x03xx — Huawei iBMC VGA 따위)는 GPU로 둔다.
+    pub fn of(vendor: GpuVendor, class: &str) -> AccelKind {
+        let gpu_maker = matches!(
+            vendor,
+            GpuVendor::Nvidia | GpuVendor::Amd | GpuVendor::Intel
+        );
+        if (class.starts_with("1200") && !gpu_maker)
+            || (vendor.makes_npus() && !class.starts_with("03"))
+        {
+            AccelKind::Npu
+        } else {
+            AccelKind::Gpu
+        }
+    }
+
+    pub fn is_gpu(&self) -> bool {
+        *self == AccelKind::Gpu
     }
 }
 
@@ -113,7 +177,11 @@ pub struct GpuDevice {
     /// PCI device id(예: `20b5`)
     pub device_id: String,
     pub vendor: GpuVendor,
-    /// 모델 이름(예: `NVIDIA A100 80GB PCIe`). 모르면 빈 글.
+    /// GPU인지 NPU(AI 가속기)인지(계획 95). GPU면 쓰지 않는다.
+    #[serde(skip_serializing_if = "AccelKind::is_gpu")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: AccelKind,
+    /// 모델 이름(예: `NVIDIA A100 80GB PCIe`). NVML이 주고, 없으면 알려진 PCI id 표(계획 95)의 이름. 모르면 빈 글.
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -325,6 +393,7 @@ mod tests {
                 vendor_id: "10de".into(),
                 device_id: "26b9".into(),
                 vendor: GpuVendor::Nvidia,
+                kind: AccelKind::Gpu,
                 model: "NVIDIA L40S".into(),
                 numa_node: Some(1),
                 iommu_group: Some(40),
@@ -360,6 +429,7 @@ mod tests {
                 current_vgpu_type: Some("L40S-4Q".into()),
                 in_use_by: vec![Uuid::from_u128(3)],
             }],
+            nvswitches: vec!["0000:05:00.0".into()],
             error: Some("nvml timed out".into()),
         };
         let json = serde_json::to_value(&full).unwrap();
@@ -368,13 +438,51 @@ mod tests {
             serde_json::json!({"state": "shared", "others": ["0000:40:01.0"]})
         );
         assert_eq!(json["nvidia"]["mode"], "vendor_vfio");
-        assert_eq!(serde_json::from_value::<NodeGpus>(json).unwrap(), full);
+        assert_eq!(
+            serde_json::from_value::<NodeGpus>(json.clone()).unwrap(),
+            full
+        );
         // 모르는 제조사 값은 other로 읽는다.
         assert_eq!(
             serde_json::from_value::<GpuVendor>("matrox".into()).unwrap(),
             GpuVendor::Other
         );
         assert_eq!(GpuVendor::from_id("1002"), GpuVendor::Amd);
+        assert_eq!(json["nvswitches"], serde_json::json!(["0000:05:00.0"]));
+        // GPU는 `kind`를 쓰지 않고(계획 94 전과 같은 바이트), NPU만 쓴다.
+        assert!(json["devices"][0].get("kind").is_none());
+    }
+
+    /// 계획 95: NPU 제조사와 종류
+    #[test]
+    fn npu_vendors_and_kind() {
+        for (id, vendor) in [
+            ("1da3", GpuVendor::Habana),
+            ("19e5", GpuVendor::Huawei),
+            ("1eff", GpuVendor::Rebellions),
+            ("1ed2", GpuVendor::Furiosa),
+            ("1e52", GpuVendor::Tenstorrent),
+        ] {
+            assert_eq!(GpuVendor::from_id(id), vendor);
+            assert!(vendor.makes_npus());
+            assert_eq!(AccelKind::of(vendor, "120000"), AccelKind::Npu);
+        }
+        // NVIDIA·AMD는 클래스 0x1200이어도 GPU, 모르는 제조사의 0x1200은 NPU, 0x0302는 GPU
+        assert_eq!(AccelKind::of(GpuVendor::Amd, "120000"), AccelKind::Gpu);
+        assert_eq!(AccelKind::of(GpuVendor::Nvidia, "030200"), AccelKind::Gpu);
+        assert_eq!(AccelKind::of(GpuVendor::Other, "120000"), AccelKind::Npu);
+        assert_eq!(AccelKind::of(GpuVendor::Other, "030000"), AccelKind::Gpu);
+        // Huawei iBMC VGA(19e5:1711, 0x0300)는 GPU
+        assert_eq!(AccelKind::of(GpuVendor::Huawei, "030000"), AccelKind::Gpu);
+        let npu = GpuDevice {
+            vendor: GpuVendor::Rebellions,
+            kind: AccelKind::Npu,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&npu).unwrap();
+        assert_eq!(json["kind"], "npu");
+        assert_eq!(json["vendor"], "rebellions");
+        assert_eq!(serde_json::from_value::<GpuDevice>(json).unwrap(), npu);
     }
 
     #[test]
