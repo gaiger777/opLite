@@ -114,7 +114,7 @@ HA 시뮬레이션, 계획 62 폴더·권한·할당량, 계획 64 NUMA·CPU 고
 
 ## 4. 노드 GPU 찾기 (결정 1)
 
-### 4.1 무엇을 읽나 (`orbivisord/src/gpu/discover.rs`, sysfs 뿌리를 인자로 받아 시험에서 가짜 트리를 씀)
+### 4.1 무엇을 읽나 (`orbivisor-driver/src/gpu/discover.rs`, sysfs 뿌리를 인자로 받아 시험에서 가짜 트리를 씀)
 - `/sys/bus/pci/devices/*`에서 클래스 `0x0300`(VGA)·`0x0302`(3D)·`0x0380`(표시 기타)와, 클래스 `0x1200`(가속기 — 일부 데이터센터 GPU)을 읽는다.
   읽는 칸은 vendor·device·subsystem·`numa_node`·`iommu_group`·드라이버(`driver` 링크)·`sriov_totalvfs`/`sriov_numvfs`·`physfn`(VF인지)·`boot_vga`다.
 - **IOMMU**: `/sys/kernel/iommu_groups/<n>/devices`. 그룹에 GPU와 그 오디오 함수(같은 slot의 `.1`)만 있으면 `isolated`이고, 다른 장치가 있으면 `shared`다.
@@ -238,7 +238,7 @@ VmSpec.gpu_guest_metrics: bool  // passthrough GPU 지표를 게스트 에이전
   - NUMA: VM이 NUMA를 쓰면(계획 64) GPU의 `numa_node`가 VM의 NUMA 노드에 있는 것을 먼저 고른다(soft). `--numa auto`면 GPU의 NUMA 노드에 vCPU를 놓는다.
 - 결과 `GpuShortage{pool, profile, want, free, why}`를 배치 실패 글로 쓴다. 예: "no node has 1 free L40S-12Q in gpu pool l40s (svc03: GPU types in use: L40S-4Q×3)".
 
-### 7.2 드라이버 묶음 (`orbivisord/src/gpu/bind.rs`)
+### 7.2 드라이버 묶음 (`orbivisor-driver/src/gpu/bind.rs`)
 - passthrough 장치는 **풀에 들 때** `vfio-pci`에 묶어 둔다. `driver_override` + `unbind` + `drivers_probe`를 같은 slot의 모든 함수에 한다.
   VM마다 묶고 풀지 않는다. NVIDIA 드라이버를 풀고 다시 묶는 것은 자주 실패하고, 호스트에서 쓸 GPU라면 풀에 넣지 않으면 된다.
 - 노드가 다시 시작해도 노드가 풀 상태를 보고 다시 묶는다. 묶기 실패는 풀 노드 상태 오류로 보인다.
