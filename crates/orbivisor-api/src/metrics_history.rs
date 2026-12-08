@@ -26,7 +26,7 @@ use orbivisor_types::metrics::{
 use orbivisor_types::metrics_math::{
     bucket_window, choose_tier, cluster_sum, group_size, merge_top, stats,
 };
-use orbivisor_types::node::{METRICS_HISTORY, Node, NodeSpec};
+use orbivisor_types::node::{GPU, METRICS_HISTORY, Node, NodeSpec};
 use orbivisor_types::resource::ResourceSpec;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, is_shared};
 use orbivisor_types::vm::{Vm, VmSpec};
@@ -230,6 +230,84 @@ pub async fn get_vm_history(
             format!("the node of VM {:?} is not in the cluster", vm.name),
         ));
     };
+    read_history(&state, &node, query)
+        .await
+        .map(Json)
+        .map_err(|e| history_error(&node.name, e))
+}
+
+/// GPU 기록은 기능 `gpu`를 아는 노드에만 묻는다(옛 노드는 그 범위를 풀지 못한다 — 409 `cluster_upgrading`).
+fn require_gpu(node: &Node) -> Result<(), ApiError> {
+    if node.status.features.iter().any(|f| f == GPU) {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "cluster_upgrading",
+        format!(
+            "node {:?} does not keep GPU metrics yet; upgrade it first",
+            node.name
+        ),
+    ))
+}
+
+/// 노드 GPU 하나의 기록(계획 94-6 `GPU_FIELDS` 열 — 사용률·메모리·온도·전력…). 노드 기록과 같은 질의·답 모양이다. 그 노드가
+/// 그 GPU를 잰 적이 없으면 칸이 비어 있다.
+#[utoipa::path(get, path = "/metrics/gpu/{key}/{address}", tag = "metrics",
+    params(("key" = String, Path, description = "node id or name"),
+        ("address" = String, Path, description = "PCI address of the GPU (`0000:41:00.0`)"), HistoryParams),
+    responses((status = 200, body = HistoryReply), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn get_gpu_history(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    Path((key, address)): Path<(String, String)>,
+    Query(params): Query<HistoryParams>,
+) -> Result<Json<HistoryReply>, ApiError> {
+    state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
+    if !orbivisor_types::gpu::is_pci_address(&address) {
+        return Err(ApiError::bad_request(format!(
+            "{address:?} is not a PCI address like 0000:41:00.0"
+        )));
+    }
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    require_gpu(&node)?;
+    let query = params.query(
+        HistoryScope::Gpu { address },
+        now_ms(),
+        DEFAULT_HISTORY_POINTS,
+    )?;
+    read_history(&state, &node, query)
+        .await
+        .map(Json)
+        .map_err(|e| history_error(&node.name, e))
+}
+
+/// VM 하나의 GPU 합 기록(계획 94-6 `VM_GPU_FIELDS` 열). VM 기록처럼 주인 노드에만 묻는다.
+#[utoipa::path(get, path = "/metrics/vm-gpu/{key}", tag = "metrics",
+    params(("key" = String, Path, description = "VM id or name"), HistoryParams),
+    responses((status = 200, body = HistoryReply), (status = "4XX", body = crate::error::ErrorBody),
+        (status = 503, body = crate::error::ErrorBody)))]
+pub async fn get_vm_gpu_history(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    Path(key): Path<String>,
+    Query(params): Query<HistoryParams>,
+) -> Result<Json<HistoryReply>, ApiError> {
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    let query = params.query(
+        HistoryScope::VmGpu { id: vm.id },
+        now_ms(),
+        DEFAULT_HISTORY_POINTS,
+    )?;
+    let owner = owner(&vm).unwrap_or(state.node);
+    let Some(node) = state.cluster.get::<NodeSpec>(owner)? else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "node_unreachable",
+            format!("the node of VM {:?} is not in the cluster", vm.name),
+        ));
+    };
+    require_gpu(&node)?;
     read_history(&state, &node, query)
         .await
         .map(Json)

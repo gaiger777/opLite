@@ -233,6 +233,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // VM 사용 목록(계획 80): 핸들러가 읽을 수 있는 VM만 돌려준다.
     ("GET", "/metrics/vms", List),
     ("GET", "/vms/{key}/metrics/history", Read(Vm)),
+    // GPU 지표(계획 94-7): GPU는 노드 읽기, VM GPU는 그 VM
+    ("GET", "/metrics/gpu/{key}/{address}", Root(ClusterRead)),
+    ("GET", "/metrics/vm-gpu/{key}", Read(Vm)),
     (
         "GET",
         "/storage-pools/{key}/metrics/history",
@@ -405,6 +408,20 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/security-groups/-simulate", Handler),
     ("PATCH", "/security-groups/{key}", Root(NetworkConfig)),
     ("DELETE", "/security-groups/{key}", Root(NetworkConfig)),
+    // GPU 풀·노드 그룹·GPU 표·준비 점검(계획 94-7 §11): 쓰기는 `cluster.admin`. 노드 GPU 설정은 `PUT /nodes/{key}`
+    // (노드 쓰기 — `cluster.admin`)이다.
+    ("GET", "/gpu-pools", Root(ClusterRead)),
+    ("POST", "/gpu-pools", Root(ClusterAdmin)),
+    ("GET", "/gpu-pools/{key}", Root(ClusterRead)),
+    ("PUT", "/gpu-pools/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/gpu-pools/{key}", Root(ClusterAdmin)),
+    ("GET", "/node-groups", Root(ClusterRead)),
+    ("POST", "/node-groups", Root(ClusterAdmin)),
+    ("GET", "/node-groups/{key}", Root(ClusterRead)),
+    ("PUT", "/node-groups/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/node-groups/{key}", Root(ClusterAdmin)),
+    ("GET", "/gpus", Root(ClusterRead)),
+    ("GET", "/nodes/{key}/gpu-check", Root(ClusterRead)),
     // HA·배치
     ("GET", "/ha-groups", Root(ClusterRead)),
     ("POST", "/ha-groups", Root(ClusterAdmin)),

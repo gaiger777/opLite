@@ -496,7 +496,13 @@ export function subjectOf(kind: LeafKind): Subject {
     case "ha_capacity_insufficient":
     case "overcommit_exceeded":
     case "node_wake_failed":
+    case "gpu_xid":
+    case "gpu_ecc_uncorrectable":
+    case "gpu_temperature":
+    case "gpu_missing":
       return "node";
+    case "gpu_pool_exhausted":
+      return "gpu_pool";
     case "capacity_runway":
       return "cluster";
     case "sdn_quorum_lost":

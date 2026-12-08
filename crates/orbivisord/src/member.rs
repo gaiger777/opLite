@@ -1128,6 +1128,7 @@ impl Member {
         // 노드 GPU 찾기·묶기·MIG(계획 94-2, Linux만 — GPU가 없으면 노드 상태에 쓰지 않는다)
         let gpu = gpu_config.map(|mut c| {
             c.alloc = Some(gpu_alloc.clone());
+            c.audit = Some(state.audit.clone());
             on(&rt.work, || {
                 crate::gpu::GpuKeeper::spawn(cluster.clone(), c)
             })

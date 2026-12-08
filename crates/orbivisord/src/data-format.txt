@@ -266,3 +266,8 @@
 1 a82045292131f78f7e80449107641b7c4d1b63bfd78d74cf03534f562e8f9a9a
 # 94-5·94-6 합침 → 같은 번호.
 1 c53b90ab3d5e7c332af1a933c9acc39ed60b7dcce71d984ebb43e3a5f4ad75e2
+# 계획 94-7: 사용 칸·날 합의 GPU 초(`UsageSlot.gpu`·`UsageTotals.gpu` — 선택 칸, 계량기가 기능 `gpu`가 모든 노드에 있을 때만 싣고 곁 장부 metering.redb의
+# 시간 줄·날 합은 GPU가 있을 때만 판 3, 없으면 판 1·2 바이트 그대로), 폴더 할당량 `gpus`(기능 상수 gpu 뒤), 매니페스트 종류 GpuPool·NodeGroup, API 보기
+# 타입(GpuCheckReply·GpuPoolPreview·GpuBind), 겹치던 스키마 이름 바꿈(GPU 쪽 PoolCapacity → GpuPoolCapacity·CheckState → GpuCheckState —
+# 저장 JSON 그대로), HaGroupSpec.nodes를 API 문서에서 다시 필수로(저장 그대로). 모두 기능 상수 gpu로 막혀 섞인 판에서 쓰이지 않는다(GPU를 쓴 뒤 앞 판으로 되돌리기는 지원하지 않음) → 같은 번호
+1 5378058f9f8b8348bc746b24ecbe63b6b6aa6c70dba7a9c41d2962f68fb6e3a9

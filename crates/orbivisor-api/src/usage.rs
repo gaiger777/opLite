@@ -84,7 +84,8 @@ pub struct UsageQuery {
     pub folder: Option<Uuid>,
     /// 이름에 이 글자가 든 VM만(대소문자 무시)
     pub q: Option<String>,
-    /// 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열)
+    /// 쉼표로: `deleted`(지운 VM·볼륨도), `templates`(템플릿이던 구간도), `energy`(내보내기 끝에 `energy_kwh`·`co2_kg` 열),
+    /// `gpu`(내보내기 끝에 GPU 풀·프로필마다 `gpu_hours_<풀>[_<프로필>]` 열 — 계획 94)
     pub include: Option<String>,
     /// 정렬: `name`(기본)·`folder`, 또는 값(큰 것부터): `running_hours`·`vcpu_hours_allocated`·`vcpu_hours_running`·
     /// `memory_gib_hours_allocated`·`memory_gib_hours_running`·`disk_gib_hours`·`cpu_seconds`·`disk_read_bytes`·
@@ -112,6 +113,8 @@ struct Include {
     templates: bool,
     /// 내보내기 전력 열(계획 93-3)
     energy: bool,
+    /// 내보내기 GPU 시간 열(계획 94)
+    gpu: bool,
 }
 
 fn parse_include(s: Option<&str>) -> Result<Include, ApiError> {
@@ -122,9 +125,10 @@ fn parse_include(s: Option<&str>) -> Result<Include, ApiError> {
             "deleted" => inc.deleted = true,
             "templates" => inc.templates = true,
             "energy" => inc.energy = true,
+            "gpu" => inc.gpu = true,
             other => {
                 return Err(ApiError::bad_request(format!(
-                    "unknown include {other:?} (deleted, templates, energy)"
+                    "unknown include {other:?} (deleted, templates, energy, gpu)"
                 )));
             }
         }
@@ -1411,23 +1415,28 @@ pub async fn usage_export(
             )));
         }
     };
-    let energy = parse_include(q.include.as_deref())?.energy;
+    let inc = parse_include(q.include.as_deref())?;
+    let extra =
+        |accs: &mut dyn Iterator<Item = &Acc>| export::Extra::with_gpu(inc.energy, inc.gpu, accs);
     let kind = q.kind.clone().unwrap_or_else(|| "vms".into());
     let (table, index) = match kind.as_str() {
         "vms" => {
             let (list, rows, index) = list_vms(&state, &principal, &q, now).await?;
-            (export::vms(&list.period, &rows, energy), index)
+            let extra = extra(&mut rows.iter().map(|(_, a)| a));
+            (export::vms(&list.period, &rows, &extra), index)
         }
         "vm" => {
             let key =
                 q.vm.clone()
                     .ok_or_else(|| ApiError::bad_request("kind=vm needs vm (an id or a name)"))?;
             let (detail, accs, index) = vm_detail(&state, &principal, &key, &q, now).await?;
-            (export::vm(&detail, &accs, energy), index)
+            let extra = extra(&mut accs.iter());
+            (export::vm(&detail, &accs, &extra), index)
         }
         "folders" => {
             let (list, accs, index) = list_folders(&state, &principal, &q, now).await?;
-            (export::folders(&list, &accs, energy), index)
+            let extra = extra(&mut accs.iter());
+            (export::folders(&list, &accs, &extra), index)
         }
         "volumes" => {
             let (list, index) = list_volumes(&state, &principal, &q, now).await?;

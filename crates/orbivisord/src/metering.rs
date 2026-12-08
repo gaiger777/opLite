@@ -11,7 +11,7 @@ use std::time::Duration;
 use orbivisor_cluster::Cluster;
 use orbivisor_types::energy::carbon;
 use orbivisor_types::metering::UsageSlot;
-use orbivisor_types::node::USAGE_ENERGY;
+use orbivisor_types::node::{GPU, USAGE_ENERGY};
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -129,6 +129,10 @@ async fn run(
         }
         if let Some(energy) = energy_in(&cluster) {
             collector.set_energy(energy);
+        }
+        // GPU 시간(계획 94)은 기능 `gpu`가 모든 노드에 있을 때만 낸다.
+        if let Ok(missing) = orbivisor_api::cluster::missing_feature(&cluster, GPU) {
+            collector.set_gpu(missing.is_empty());
         }
         if let Err(e) = collector.seal(now) {
             tracing::warn!(error = %e, "metering: cannot write the outbox");

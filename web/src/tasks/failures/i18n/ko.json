@@ -463,6 +463,26 @@
     "node_wake_failed": {
       "cause": "DPM이 대기에 넣은 노드가 돌아오지 않았습니다: 15분 안에 모든 깨우기 방법이 실패했거나, BMC는 켜졌다고 답하는데 15분 넘게 클러스터에 들어오지 않습니다.",
       "fix": "노드의 콘솔이나 BMC와 네트워크를 확인합니다. 노드 전원 설정의 깨우기 방법을 고치고 orbivisorctl node power-test NODE로 시험합니다. 노드가 다시 들어오면 경보가 풀립니다. DPM은 24시간 동안 이 노드를 고르지 않습니다."
+    },
+    "gpu_xid": {
+      "cause": "NVIDIA 드라이버가 GPU의 치명 Xid 오류를 알렸습니다(예: 버스에서 떨어짐, 페이지 퇴출, 2비트 ECC 오류).",
+      "fix": "노드 커널 로그(dmesg)의 Xid 줄을 확인하고, GPU VM을 다른 노드로 옮긴 뒤 오류가 되풀이되면 GPU를 초기화하거나 바꿉니다."
+    },
+    "gpu_ecc_uncorrectable": {
+      "cause": "GPU가 드라이버를 올린 뒤 고칠 수 없는 ECC 메모리 오류를 셌습니다.",
+      "fix": "그 GPU를 쓰는 VM을 다른 노드로 옮기고 GPU를 초기화(또는 노드를 다시 시작)합니다. 오류가 다시 나면 GPU를 바꿉니다."
+    },
+    "gpu_temperature": {
+      "cause": "GPU 온도가 기준을 넘은 채로 있습니다.",
+      "fix": "노드의 팬·공기 흐름·서버실 냉방을 확인하고, 필요하면 GPU 부하를 줄이거나 GPU VM을 옮깁니다."
+    },
+    "gpu_missing": {
+      "cause": "풀이 가리키거나 VM이 쓰는 GPU를 노드가 더 이상 알리지 않습니다.",
+      "fix": "orbivisorctl node gpu check NODE로 점검하고 노드의 PCIe 장치와 커널 로그를 확인한 뒤 GPU를 다시 꽂거나 바꿉니다. 일부러 뺀 GPU면 풀의 장치 목록을 고칩니다."
+    },
+    "gpu_pool_exhausted": {
+      "cause": "GPU 풀(프로필)의 GPU 단위를 모두 쓰고 있어 그것을 청한 VM이 기다립니다.",
+      "fix": "필요 없는 VM을 끄거나, 풀에 GPU 노드를 더하거나, 풀의 자리(vGPU·MIG 인스턴스)를 늘립니다."
     }
   }
 }

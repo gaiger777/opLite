@@ -11,6 +11,7 @@ use orbivisor_cluster::{Cluster, ClusterError, Typed};
 use orbivisor_types::alert::{AlertRuleSpec, AlertRuleStatus};
 use orbivisor_types::backup_job::{BackupJobSpec, BackupJobStatus};
 use orbivisor_types::dr::{RecoveryPlanSpec, RecoveryPlanStatus};
+use orbivisor_types::gpu::{GpuPoolSpec, GpuPoolStatus, NodeGroupSpec, NodeGroupStatus};
 use orbivisor_types::ha_check::{HaCheckSpec, HaCheckStatus};
 use orbivisor_types::network::{Network, NetworkSpec, NetworkStatus, USER_NETWORK};
 use orbivisor_types::node::{Node, NodeRole, NodeSpec, NodeStatus};
@@ -255,7 +256,9 @@ root_kinds!(
     HaCheckSpec,
     AlertRuleSpec,
     PlacementRuleSpec,
-    RecoveryPlanSpec
+    RecoveryPlanSpec,
+    GpuPoolSpec,
+    NodeGroupSpec
 );
 
 macro_rules! in_folder {
@@ -591,6 +594,25 @@ list_and_get!(
     "/placement-rules",
     "/placement-rules/{key}",
     "ha"
+);
+// GPU 풀·노드 그룹(계획 94-7 — 루트 종류, `cluster.read`)
+list_and_get!(
+    list_gpu_pools,
+    get_gpu_pool,
+    GpuPoolSpec,
+    GpuPoolStatus,
+    "/gpu-pools",
+    "/gpu-pools/{key}",
+    "gpu"
+);
+list_and_get!(
+    list_node_groups,
+    get_node_group,
+    NodeGroupSpec,
+    NodeGroupStatus,
+    "/node-groups",
+    "/node-groups/{key}",
+    "gpu"
 );
 list_and_get!(
     list_tasks,
@@ -1143,6 +1165,9 @@ pub struct UpdateNodeQuery {
 /// 빼고) 위트니스·macOS 노드는 400, 검증은 400 `invalid_node_sdn`, 빠지는 physnet을 쓰는 VM이 이 노드에서 돌면 409
 /// `physnet_in_use`(`details.vms`)다.
 ///
+/// `gpu`(계획 94 §5.4: SR-IOV VF 수 `vfs`·GPU로 쓰지 않을 장치 `exclude`)도 칸이 없으면 저장된 값을 그대로 두고 `{}`면
+/// 지운다. 바꾸려면 모든 노드가 `gpu`를 알아야 하고(409 `cluster_upgrading`) 주소 꼴이 틀리면 400이다.
+///
 /// `host_resources`(계획 64: 예약·전용 CPU, 실행 중 hugepages 예약)는 칸이 없으면 저장된 값을 그대로 두고(이 칸을
 /// 모르는 클라이언트의 PUT이 지우지 않게) `{}`면 지운다. 바꾸려면 모든 노드가 `numa`를 알아야 하고(409
 /// `cluster_upgrading`), 노드가 알린 토폴로지에 맞아야 한다(온라인 CPU, 예약·전용이 겹치지 않음, 공유 CPU가 남음, 있는
@@ -1199,6 +1224,30 @@ pub async fn update_node(
             }
         }
     };
+    // 노드 GPU 설정(계획 94 §5.4 — VF 수·제외 장치): 칸이 없으면 저장된 값 그대로, `{}`면 지움, 바꾸면 검사하고 모든 노드가
+    // `gpu`를 알아야 한다(옛 노드는 이 칸이 든 Node를 풀지 못한다).
+    let gpu_note = match spec.gpu.take() {
+        None => {
+            spec.gpu = node.spec.gpu.clone();
+            None
+        }
+        Some(asked) => {
+            let asked = (!asked.is_empty()).then_some(asked);
+            if asked != node.spec.gpu {
+                if let Some(c) = &asked {
+                    c.validate()
+                        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+                }
+                require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+            }
+            let note = (asked != node.spec.gpu).then(|| {
+                let c = asked.clone().unwrap_or_default();
+                format!("node.gpu vfs={:?} exclude={:?}", c.vfs, c.exclude)
+            });
+            spec.gpu = asked;
+            note
+        }
+    };
     // 호스트 자원 설정(계획 64): 없으면 그대로, `{}`면 지움, 바꾸면 검증과 쓰기 전 확인
     let change =
         crate::numa::host_resources_change(&state, &node, spec.host_resources.take(), query.force)?;
@@ -1207,7 +1256,12 @@ pub async fn update_node(
         .cluster
         .update_spec(node.id, if_match(&headers)?, req.labels, &spec)
         .await?;
-    let notes: Vec<String> = change.audit.into_iter().chain(sdn_note).collect();
+    let notes: Vec<String> = change
+        .audit
+        .into_iter()
+        .chain(sdn_note)
+        .chain(gpu_note)
+        .collect();
     if !notes.is_empty() {
         audit.detail(notes.join(", "));
     }

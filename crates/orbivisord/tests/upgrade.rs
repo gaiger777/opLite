@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DPM, FEATURES, FOLDER_WORKSPACES,
+    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DPM, FEATURES, FOLDER_WORKSPACES, GPU,
     HARDWARE_HEALTH, OVN_CA, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
 };
 use serde_json::Value;
@@ -47,6 +47,7 @@ const MIXED_CHECKED: &[&str] = &[
     POWER_METRICS,
     DPM,
     USAGE_ENERGY,
+    GPU,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -183,6 +184,22 @@ async fn ai_settings_status(d: &Daemon, secret: &str) -> reqwest::StatusCode {
         .await
         .unwrap()
         .status()
+}
+
+/// 토큰 `secret`으로 `d`에 노드 그룹 `probe`를 만든 응답(상태, 본문)
+async fn create_node_group(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/node-groups", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({"name": "probe", "spec": {"nodes": [d.name]}}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
 }
 
 /// 켜진 노드 모두로 읽고 쓰고, 앞 판 자료와 토큰을 본다.
@@ -353,6 +370,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let power_is_new = new.contains(&POWER_METRICS);
     let dpm_is_new = new.contains(&DPM);
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
+    let gpu_is_new = new.contains(&GPU);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -521,6 +539,13 @@ async fn rolling_upgrade_from_the_previous_build() {
                     .any(|f| f == USAGE_ENERGY),
                 "{step}"
             );
+        }
+        if i + 1 < nodes.len() && gpu_is_new {
+            // 섞인 판: 옛 노드는 종류 `NodeGroup`·`GpuPool`과 VM `gpus`를 풀지 못하므로 새 노드가 노드 그룹 만들기를 409
+            // `cluster_upgrading`으로 거절한다(계획 94).
+            let (status, body) = create_node_group(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
         if i + 1 < nodes.len() && ovn_ca_is_new {
             // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).

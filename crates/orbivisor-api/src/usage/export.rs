@@ -2,6 +2,8 @@
 //! 시각은 ISO 8601 UTC + 요청 시간대 열, 고정 소수 셋째 자리, 원 정수 칸. 만든 시각을 본문에 넣지 않아 같은 질의·같은 장부면
 //! 바이트까지 같다. 줄을 쪽으로 나눠 흘려 낸다.
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use bytes::Bytes;
@@ -59,7 +61,7 @@ pub(crate) struct Table {
     pub tz: String,
     pub usage_from_ms: u64,
     pub usage_until_ms: u64,
-    pub columns: Vec<&'static str>,
+    pub columns: Vec<Cow<'static, str>>,
     pub rows: Vec<Vec<Cell>>,
 }
 
@@ -96,9 +98,47 @@ pub(crate) const AMOUNT_COLUMNS: [&str; 26] = [
 /// `include=energy`일 때만 합 열 끝에 붙는 열(계획 93-3 — 없으면 계획 87 바이트 그대로)
 pub(crate) const ENERGY_COLUMNS: [&str; 2] = ["energy_kwh", "co2_kg"];
 
+/// 내보내기에 덧붙이는 열(`include`)
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Extra {
+    /// 전력 열(계획 93-3)
+    pub energy: bool,
+    /// GPU 시간 열(계획 94 §11 — `include=gpu`): 표의 줄에 나온 (풀, 프로필)마다 `gpu_hours_<풀>[_<프로필>]`, 풀·프로필
+    /// 차례. [`Extra::with_gpu`]가 채운다.
+    pub gpu: Vec<(String, Option<String>)>,
+}
+
+impl Extra {
+    /// `gpu`면 `accs`에 나온 (풀, 프로필)을 GPU 열로 둔다(없으면 열도 없다 — GPU를 쓰지 않는 클러스터는 바이트 그대로).
+    pub fn with_gpu<'a>(energy: bool, gpu: bool, accs: impl IntoIterator<Item = &'a Acc>) -> Self {
+        let cols: BTreeSet<(String, Option<String>)> = if gpu {
+            accs.into_iter()
+                .flat_map(|a| &a.usage.gpu)
+                .map(|g| (g.pool.clone(), g.profile.clone()))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        Self {
+            energy,
+            gpu: cols.into_iter().collect(),
+        }
+    }
+
+    fn gpu_columns(&self) -> impl Iterator<Item = Cow<'static, str>> + '_ {
+        self.gpu.iter().map(|(pool, profile)| {
+            Cow::Owned(match profile {
+                Some(p) => format!("gpu_hours_{pool}_{p}"),
+                None => format!("gpu_hours_{pool}"),
+            })
+        })
+    }
+}
+
 /// 합 칸들. 반올림은 원 정수에서 한 번(설계 §5.7) — `UsageAmounts`의 수(f64)가 아니라 같은 정수에서 다시 낸다. `energy`가
 /// 아니면 전력 열도 품질 `power_estimated`도 싣지 않는다(계획 87 바이트 그대로).
-fn amount_cells(acc: &Acc, a: &UsageAmounts, energy: bool) -> Vec<Cell> {
+fn amount_cells(acc: &Acc, a: &UsageAmounts, extra: &Extra) -> Vec<Cell> {
+    let energy = extra.energy;
     let t = &acc.alloc;
     let u = &acc.usage;
     let quality: Vec<&str> = (a.quality.iter())
@@ -139,17 +179,32 @@ fn amount_cells(acc: &Acc, a: &UsageAmounts, energy: bool) -> Vec<Cell> {
             Cell::Milli(acc.co2_kg_milli()),
         ]);
     }
+    for (pool, profile) in &extra.gpu {
+        let seconds = acc
+            .usage
+            .gpu
+            .iter()
+            .find(|g| &g.pool == pool && &g.profile == profile)
+            .map_or(0, |g| g.seconds);
+        cells.push(Cell::Milli(round_div3(u128::from(seconds), 3600)));
+    }
     cells
 }
 
-fn table(period: &UsagePeriod, head: &[&'static str], amounts: bool, energy: bool) -> Table {
-    let mut columns = vec!["period_from", "period_until", "tz"];
-    columns.extend_from_slice(head);
+fn table(period: &UsagePeriod, head: &[&'static str], amounts: bool, extra: &Extra) -> Table {
+    let mut columns: Vec<Cow<'static, str>> = ["period_from", "period_until", "tz"]
+        .into_iter()
+        .chain(head.iter().copied())
+        .map(Cow::Borrowed)
+        .collect();
     if amounts {
-        columns.extend_from_slice(&AMOUNT_COLUMNS);
+        columns.extend(AMOUNT_COLUMNS.map(Cow::Borrowed));
     }
-    if amounts && energy {
-        columns.extend_from_slice(&ENERGY_COLUMNS);
+    if amounts && extra.energy {
+        columns.extend(ENERGY_COLUMNS.map(Cow::Borrowed));
+    }
+    if amounts {
+        columns.extend(extra.gpu_columns());
     }
     Table {
         from_ms: period.from_ms,
@@ -180,12 +235,12 @@ fn period_cells(from_ms: u64, until_ms: u64, tz: &str) -> Vec<Cell> {
 }
 
 /// VM별(줄 차례: 폴더 경로, 이름, id)
-pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)], energy: bool) -> Table {
+pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)], extra: &Extra) -> Table {
     let mut t = table(
         period,
         &["vm", "name", "folder", "folder_path", "deleted", "template"],
         true,
-        energy,
+        extra,
     );
     for (r, acc) in rows {
         let mut row = period_cells(period.from_ms, period.until_ms, &period.tz);
@@ -197,33 +252,28 @@ pub(crate) fn vms(period: &UsagePeriod, rows: &[(UsageVmRow, Acc)], energy: bool
             Cell::Bool(r.deleted),
             Cell::Bool(r.template),
         ]);
-        row.extend(amount_cells(acc, &r.amounts, energy));
+        row.extend(amount_cells(acc, &r.amounts, extra));
         t.rows.push(row);
     }
     t
 }
 
 /// VM 하나의 단계 막대
-pub(crate) fn vm(d: &UsageVmDetail, accs: &[Acc], energy: bool) -> Table {
-    let mut t = table(&d.period, &["label", "vm", "name"], true, energy);
+pub(crate) fn vm(d: &UsageVmDetail, accs: &[Acc], extra: &Extra) -> Table {
+    let mut t = table(&d.period, &["label", "vm", "name"], true, extra);
     for (b, acc) in d.bars.iter().zip(accs) {
         let mut row = period_cells(b.from_ms, b.until_ms, &d.period.tz);
         row.extend([text(&b.label), Cell::Text(d.vm.to_string()), text(&d.name)]);
-        row.extend(amount_cells(acc, &b.amounts, energy));
+        row.extend(amount_cells(acc, &b.amounts, extra));
         t.rows.push(row);
     }
     t
 }
 
 /// 폴더별(하위 포함, 경로 차례)
-pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc], energy: bool) -> Table {
+pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc], extra: &Extra) -> Table {
     let p = &list.period;
-    let mut t = table(
-        p,
-        &["folder", "folder_path", "deleted", "vms"],
-        true,
-        energy,
-    );
+    let mut t = table(p, &["folder", "folder_path", "deleted", "vms"], true, extra);
     for (r, acc) in list.rows.iter().zip(accs) {
         let mut row = period_cells(p.from_ms, p.until_ms, &p.tz);
         row.extend([
@@ -232,7 +282,7 @@ pub(crate) fn folders(list: &UsageFolderList, accs: &[Acc], energy: bool) -> Tab
             Cell::Bool(r.deleted),
             Cell::Int(r.vms as u64),
         ]);
-        row.extend(amount_cells(acc, &r.amounts, energy));
+        row.extend(amount_cells(acc, &r.amounts, extra));
         t.rows.push(row);
     }
     t
@@ -256,7 +306,7 @@ pub(crate) fn volumes(list: &UsageVolumeList) -> Table {
             "byte_ms",
         ],
         false,
-        false,
+        &Extra::default(),
     );
     for r in &list.rows {
         let mut row = period_cells(p.from_ms, p.until_ms, &p.tz);

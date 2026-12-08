@@ -25,8 +25,9 @@ pub const DEFAULT_WEIGHT: u8 = 50;
 #[serde(deny_unknown_fields)]
 pub struct HaGroupSpec {
     /// 그룹 노드. 우선순위가 큰 노드에 먼저 놓는다. `node_group`을 쓰면 비운다.
+    // API 문서는 계획 94 전처럼 필수 칸이다(응답에는 늘 있고, 빠진 요청은 빈 목록으로 받는다 — 94-7).
     #[serde(default)]
-    #[cfg_attr(feature = "openapi", schema(default))]
+    #[cfg_attr(feature = "openapi", schema(required = true))]
     pub nodes: Vec<HaGroupNode>,
     /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94 §8.3, 우선순위는 모두 0). `nodes`와 둘 중 하나만. 없으면 쓰지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]

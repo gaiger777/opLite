@@ -281,7 +281,14 @@
       "DELETE /nodes/{key}/power-settings": "Remove power management settings from node {{key}}",
       "POST /nodes/{key}/power-test": "Test waking node {{key}} (empty, power off, wake)",
       "POST /nodes/{key}/standby": "Put node {{key}} in standby",
-      "POST /nodes/{key}/wake": "Wake node {{key}}"
+      "POST /nodes/{key}/wake": "Wake node {{key}}",
+      "POST /gpu-pools": "Create a GPU pool",
+      "PUT /gpu-pools/{key}": "Change GPU pool {{key}}",
+      "DELETE /gpu-pools/{key}": "Delete GPU pool {{key}}",
+      "POST /node-groups": "Create a node group",
+      "PUT /node-groups/{key}": "Change node group {{key}}",
+      "DELETE /node-groups/{key}": "Delete node group {{key}}",
+      "POST /vms/{key}/move": "Move VM {{key}} to another node"
     },
     "vmAction": {
       "start": "Start",
@@ -299,7 +306,9 @@
       "node": {
         "bond-degraded": "Node {{key}}: a bonded port went down",
         "bond-down": "Node {{key}}: all bonded ports went down",
-        "bond-recovered": "Node {{key}}: bonding recovered"
+        "bond-recovered": "Node {{key}}: bonding recovered",
+        "gpu-bind": "Node {{key}}: a GPU was bound to vfio-pci for its pool",
+        "mig-layout": "Node {{key}}: the MIG layout of a GPU was changed"
       },
       "audit": {
         "dropped": "Audit entries dropped (writer backlog)",

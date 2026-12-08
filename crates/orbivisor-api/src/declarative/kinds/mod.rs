@@ -11,12 +11,14 @@ mod backup_store;
 mod certificate;
 mod floating_ip;
 mod folder;
+mod gpu_pool;
 mod grant;
 mod group;
 mod ha_check;
 mod ha_group;
 mod load_balancer;
 mod network;
+mod node_group;
 mod node_hardware;
 mod node_power;
 mod notification_target;
@@ -65,15 +67,17 @@ use crate::state::AppState;
 
 pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
 
-/// 적용 차례(같은 층 안의 종류 차례 — §8.1 표): 폴더·풀·네트워크·보안 그룹 → 라우터 → HA 묶음 → 볼륨 → VM → 유동
+/// 적용 차례(같은 층 안의 종류 차례 — §8.1 표): 폴더·풀·네트워크·보안 그룹 → 라우터 → 노드 그룹 → GPU 풀 → HA 묶음 → 볼륨 → VM → 유동
 /// IP·부하 분산기·배치 규칙 → HA 검사 → 백업 저장소·원격·백업 작업 → realm·역할·그룹·grant → 알림 대상·경보 규칙 →
 /// 설정 → ACME 계정·DNS 공급자·인증서. 내보내기도 이 차례다(grant 열쇠가 앞 종류의 이름을 쓴다 — 역할·그룹이 grant보다 앞).
-pub(crate) const ORDER: [ManifestKind; 27] = [
+pub(crate) const ORDER: [ManifestKind; 29] = [
     ManifestKind::Folder,
     ManifestKind::StoragePool,
     ManifestKind::Network,
     ManifestKind::SecurityGroup,
     ManifestKind::Router,
+    ManifestKind::NodeGroup,
+    ManifestKind::GpuPool,
     ManifestKind::HaGroup,
     ManifestKind::Volume,
     ManifestKind::Vm,
@@ -133,6 +137,8 @@ pub(crate) fn adapter(kind: ManifestKind) -> Option<&'static dyn Adapter> {
         ManifestKind::Certificate => &certificate::CertificateAdapter,
         ManifestKind::NodeHardware => &node_hardware::NodeHardwareAdapter,
         ManifestKind::NodePower => &node_power::NodePowerAdapter,
+        ManifestKind::NodeGroup => &node_group::NodeGroupAdapter,
+        ManifestKind::GpuPool => &gpu_pool::GpuPoolAdapter,
     })
 }
 

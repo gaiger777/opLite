@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use orbivisor_types::history::ChangeMeta;
 use orbivisor_types::metering::{
-    EventKind, MeterEvent, MeteringSettings, Power, Quality, Shape, SubjectKind, UsageSlot,
-    UsageTotals, VmSpecView, VmStatusView, VmView, VolumeSpecView, VolumeView, diff, fold_day,
-    shape_of, volume_shape,
+    EventKind, GpuUsage, MeterEvent, MeteringSettings, Power, Quality, Shape, SubjectKind,
+    UsageSlot, UsageTotals, VmSpecView, VmStatusView, VmView, VolumeSpecView, VolumeView, diff,
+    fold_day, shape_of, volume_shape,
 };
 use orbivisor_types::resource::Kind;
 use orbivisor_types::settings::SETTINGS_NAME;
@@ -934,13 +934,22 @@ fn get_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
 }
 
 /// 날 줄: [판 1][칸 수] 그리고 칸마다 [시간·노드(16)·인스턴스·rev·raft_index·값 열하나·품질]. 전력 칸(계획 93-3)이 하나라도
-/// 있으면 판 2이고 칸마다 품질 뒤에 `energy_mwh`·`co2_mg`가 붙는다(없으면 판 1 바이트 그대로).
+/// 있으면 판 2이고 칸마다 품질 뒤에 `energy_mwh`·`co2_mg`가 붙는다(없으면 판 1 바이트 그대로). GPU 시간(계획 94)이 하나라도
+/// 있으면 판 3이고 전력 칸 뒤에 GPU 줄([`put_gpu`])이 붙는다(기능 `gpu`가 모든 노드에 있을 때만 쓰이므로 앞 판은 보지 않는다).
 fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
-    let energy = slots
-        .iter()
-        .any(|s| has_energy(s.slot.energy_mwh, s.slot.co2_mg));
+    let gpu = slots.iter().any(|s| !s.slot.gpu.is_empty());
+    let energy = gpu
+        || slots
+            .iter()
+            .any(|s| has_energy(s.slot.energy_mwh, s.slot.co2_mg));
     let mut out = Vec::with_capacity(slots.len() * 64);
-    out.push(if energy { 2 } else { 1 });
+    out.push(if gpu {
+        3
+    } else if energy {
+        2
+    } else {
+        1
+    });
     put_varint(&mut out, slots.len() as u64);
     for s in slots {
         let u = &s.slot;
@@ -968,6 +977,9 @@ fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
             put_varint(&mut out, u.energy_mwh);
             put_varint(&mut out, u.co2_mg);
         }
+        if gpu {
+            put_gpu(&mut out, &u.gpu);
+        }
         // 칸의 VM은 줄 열쇠에 있다 — 받는 쪽이 채운다(아래 decode).
         out.extend_from_slice(u.vm.as_bytes());
     }
@@ -977,9 +989,10 @@ fn encode_slots(slots: &[StoredSlot]) -> Vec<u8> {
 fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
     let bad = || StoreError::Json(serde::de::Error::custom("metering usage row is damaged"));
     let raw = lz4_flex::decompress_size_prepended(bytes).map_err(|_| bad())?;
-    let energy = match raw.first() {
-        Some(1) => false,
-        Some(2) => true,
+    let (energy, gpu) = match raw.first() {
+        Some(1) => (false, false),
+        Some(2) => (true, false),
+        Some(3) => (true, true),
         _ => return Err(bad()),
     };
     let mut pos = 1;
@@ -1000,6 +1013,11 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
         for x in &mut v[..if energy { 13 } else { 11 }] {
             *x = get_varint(&raw, &mut pos).ok_or_else(bad)?;
         }
+        let gpu = if gpu {
+            get_gpu(&raw, &mut pos).ok_or_else(bad)?
+        } else {
+            Vec::new()
+        };
         let vm = uuid(&raw, &mut pos).ok_or_else(bad)?;
         out.push(StoredSlot {
             slot: UsageSlot {
@@ -1021,6 +1039,7 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
                 quality: Quality(v[10] as u16),
                 energy_mwh: v[11],
                 co2_mg: v[12],
+                gpu,
             },
             raft_index,
         });
@@ -1029,9 +1048,17 @@ fn decode_slots(bytes: &[u8]) -> Result<Vec<StoredSlot>, StoreError> {
 }
 
 /// 날 합: [판 1] 그리고 값 열하나·품질(varint — 보통 40 B 안팎). 전력 칸이 있으면 판 2이고 `energy_mwh`·`co2_mg`가 붙는다.
+/// GPU 시간(계획 94)이 있으면 판 3이고 전력 칸 뒤에 GPU 줄([`put_gpu`])이 붙는다.
 fn encode_totals(t: &UsageTotals) -> Vec<u8> {
-    let energy = has_energy(t.energy_mwh, t.co2_mg);
-    let mut out = vec![if energy { 2 } else { 1 }];
+    let gpu = !t.gpu.is_empty();
+    let energy = gpu || has_energy(t.energy_mwh, t.co2_mg);
+    let mut out = vec![if gpu {
+        3
+    } else if energy {
+        2
+    } else {
+        1
+    }];
     for v in [
         t.cpu_ns,
         t.disk_read_bytes,
@@ -1051,7 +1078,54 @@ fn encode_totals(t: &UsageTotals) -> Vec<u8> {
         put_varint(&mut out, t.energy_mwh);
         put_varint(&mut out, t.co2_mg);
     }
+    if gpu {
+        put_gpu(&mut out, &t.gpu);
+    }
     out
+}
+
+/// GPU 줄: [수] 그리고 줄마다 [풀 이름 길이·바이트][프로필 없음 0 | 길이+1·바이트][초]
+fn put_gpu(out: &mut Vec<u8>, gpu: &[GpuUsage]) {
+    put_varint(out, gpu.len() as u64);
+    for g in gpu {
+        put_varint(out, g.pool.len() as u64);
+        out.extend_from_slice(g.pool.as_bytes());
+        match &g.profile {
+            None => put_varint(out, 0),
+            Some(p) => {
+                put_varint(out, p.len() as u64 + 1);
+                out.extend_from_slice(p.as_bytes());
+            }
+        }
+        put_varint(out, g.seconds);
+    }
+}
+
+fn get_gpu(buf: &[u8], pos: &mut usize) -> Option<Vec<GpuUsage>> {
+    let text = |buf: &[u8], pos: &mut usize, len: usize| -> Option<String> {
+        let s = std::str::from_utf8(buf.get(*pos..*pos + len)?)
+            .ok()?
+            .to_string();
+        *pos += len;
+        Some(s)
+    };
+    let n = get_varint(buf, pos)? as usize;
+    let mut out = Vec::with_capacity(n.min(64));
+    for _ in 0..n {
+        let len = get_varint(buf, pos)? as usize;
+        let pool = text(buf, pos, len)?;
+        let profile = match get_varint(buf, pos)? as usize {
+            0 => None,
+            len => Some(text(buf, pos, len - 1)?),
+        };
+        let seconds = get_varint(buf, pos)?;
+        out.push(GpuUsage {
+            pool,
+            profile,
+            seconds,
+        });
+    }
+    Some(out)
 }
 
 fn has_energy(energy_mwh: u64, co2_mg: u64) -> bool {
@@ -1060,9 +1134,10 @@ fn has_energy(energy_mwh: u64, co2_mg: u64) -> bool {
 
 fn decode_totals(bytes: &[u8]) -> Result<UsageTotals, StoreError> {
     let bad = || StoreError::Json(serde::de::Error::custom("metering daily row is damaged"));
-    let n = match bytes.first() {
-        Some(1) => 11,
-        Some(2) => 13,
+    let (n, gpu) = match bytes.first() {
+        Some(1) => (11, false),
+        Some(2) => (13, false),
+        Some(3) => (13, true),
         _ => return Err(bad()),
     };
     let mut pos = 1;
@@ -1070,6 +1145,11 @@ fn decode_totals(bytes: &[u8]) -> Result<UsageTotals, StoreError> {
     for x in &mut v[..n] {
         *x = get_varint(bytes, &mut pos).ok_or_else(bad)?;
     }
+    let gpu = if gpu {
+        get_gpu(bytes, &mut pos).ok_or_else(bad)?
+    } else {
+        Vec::new()
+    };
     Ok(UsageTotals {
         cpu_ns: v[0],
         disk_read_bytes: v[1],
@@ -1084,6 +1164,7 @@ fn decode_totals(bytes: &[u8]) -> Result<UsageTotals, StoreError> {
         quality: Quality(v[10] as u16),
         energy_mwh: v[11],
         co2_mg: v[12],
+        gpu,
     })
 }
 

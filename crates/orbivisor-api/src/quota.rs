@@ -353,6 +353,68 @@ pub(crate) fn precheck(cluster: &Cluster, change: Change) -> Result<(), ApiError
     }
 }
 
+/// VM의 GPU 단위(풀 이름 → 청구 `count` 합 — passthrough 장치·vGPU·MIG 인스턴스 하나 = 1)
+fn gpu_units(spec: &VmSpec) -> BTreeMap<&str, u64> {
+    let mut out = BTreeMap::new();
+    for r in &spec.gpus {
+        *out.entry(r.pool.as_str()).or_insert(0u64) += u64::from(r.count);
+    }
+    out
+}
+
+/// GPU 할당량(`FolderQuota.gpus`, 계획 94 §11)은 켤 때 센다: VM `id`를 스펙 `spec`(켤 것)으로 켜면, VM 폴더와 그 조상 가운데
+/// 그 풀에 상한이 있는 폴더마다 하위 트리에서 켜기로 된 다른 VM(`spec.power` running, 템플릿 빼고)의 그 풀 단위 + 이 VM의
+/// 단위가 상한을 넘으면 409 `quota_exceeded`(`details.dimension` = `gpus:<풀>`)다. 상태 머신은 이 칸을 세지 않는다(API 사전
+/// 확인뿐 — 동시에 켜는 두 요청은 같은 `vm_lock` 아래에서 차례로 본다).
+pub(crate) fn check_gpu_start(cluster: &Cluster, id: Uuid, spec: &VmSpec) -> Result<(), ApiError> {
+    if spec.gpus.is_empty() || spec.template {
+        return Ok(());
+    }
+    let tree = tree(cluster)?;
+    let limited: Vec<Uuid> = ancestors(&tree, spec.folder)
+        .into_iter()
+        .filter(|f| tree[f].quota.as_ref().is_some_and(|q| !q.gpus.is_empty()))
+        .collect();
+    if limited.is_empty() {
+        return Ok(());
+    }
+    let mine = gpu_units(spec);
+    let (_, vms) = cluster.list::<VmSpec>()?;
+    for folder in limited {
+        let quota = &tree[&folder].quota.as_ref().expect("filtered above").gpus;
+        for (pool, want) in &mine {
+            let Some(limit) = quota.get(*pool).map(|l| u64::from(*l)) else {
+                continue;
+            };
+            let used: u64 = vms
+                .iter()
+                .filter(|v| {
+                    v.id != id
+                        && !v.spec.template
+                        && v.spec.power == orbivisor_types::vm::PowerState::Running
+                        && ancestors(&tree, v.spec.folder).contains(&folder)
+                })
+                .map(|v| gpu_units(&v.spec).get(pool).copied().unwrap_or(0))
+                .sum();
+            let after = used + want;
+            if after > limit {
+                let mut e = ApiError::conflict(
+                    "quota_exceeded",
+                    format!(
+                        "folder {} would use {after} of {limit} GPUs of gpu pool {pool:?}",
+                        folder_path(cluster, folder)
+                    ),
+                );
+                e.details = Some(serde_json::json!({
+                    "folder": folder, "dimension": format!("gpus:{pool}"), "limit": limit, "used": after,
+                }));
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 새 백업(계획 68 §13): VM 폴더나 그 조상의 `backup_bytes` 할당량을 **이미** 다 썼으면 409 `quota_exceeded`. 백업 크기는
 /// 미리 알 수 없으므로 진행 중 백업 하나는 넘길 수 있다. 그 할당량이 없으면 바로 끝난다.
 pub(crate) fn check_backup_room(cluster: &Cluster, folder: Option<Uuid>) -> Result<(), ApiError> {

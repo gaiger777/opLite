@@ -88,9 +88,9 @@ function systemActions(): string[] {
       } else if (name.name.endsWith(".rs")) {
         const text = readFileSync(path, "utf8").split("#[cfg(test)]")[0]!;
         if (!text.includes("system_entry(")) continue;
-        // 노드 항목의 동작은 "<무엇>.<일>"(소문자·-) — 파일 이름 같은 다른 글(audit.log)은 뺀다
+        // 노드 항목의 동작은 "<무엇>.<일>"(소문자·-) — 파일 이름 같은 다른 글(audit.log, vgpu-types.json)은 뺀다
         for (const m of text.matchAll(/"([a-z]+(?:-[a-z]+)*\.[a-z]+(?:-[a-z]+)*)"/g)) {
-          if (m[1] !== "audit.log") found.add(m[1]!);
+          if (m[1] !== "audit.log" && !m[1]!.endsWith(".json")) found.add(m[1]!);
         }
         // 선언형 적용 단계(`format!("apply.{}", verb(...))`): verb가 돌려주는 낱말마다
         if (text.includes('format!("apply.{}"')) {
