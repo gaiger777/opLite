@@ -290,7 +290,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config qemu-system-x86 ovmf qemu-utils iproute2 nftables swtpm swtpm-tools iperf3
+          sudo apt-get install -y libssl-dev pkg-config qemu-system-x86 ovmf qemu-utils iproute2 nftables swtpm swtpm-tools iperf3 busybox-static zstd
           ls -l /dev/kvm
           swtpm --version
           ls /usr/share/qemu/firmware
@@ -488,13 +488,33 @@ jobs:
           sudo targetcli "/iscsi/$CHAP_IQN/tpg1" set attribute authentication=1 demo_mode_write_protect=0 generate_node_acls=1 cache_dynamic_acls=1
           sudo targetcli "/iscsi/$CHAP_IQN/tpg1" set auth userid=oplnode password=Opl-Node-Chap-1 mutual_userid=opltarget mutual_password=Opl-Target-Chap-1
           sudo targetcli ls "/iscsi/$CHAP_IQN"
+      # vfio-it(계획 94-9)의 L1·L2 커널: 러너 커널에 vfio_pci·vfio_iommu_type1·intel-iommu·인터럽트 재매핑이 있으면 그것을 쓰고,
+      # 없으면 Ubuntu generic 커널 꾸러미(이미지·모듈, 내려받기만 — 설치·부팅 안 함)를 풀어 ORBIVISOR_VFIO_KERNEL_ROOT로 준다.
+      - name: Kernel for vfio-it
+        run: |
+          KVER=$(uname -r)
+          if sudo modprobe --show-depends vfio_pci >/dev/null 2>&1 \
+            && sudo modprobe --show-depends vfio_iommu_type1 >/dev/null 2>&1 \
+            && sudo grep -q '^CONFIG_INTEL_IOMMU=y' "/boot/config-$KVER" \
+            && sudo grep -q '^CONFIG_IRQ_REMAP=y' "/boot/config-$KVER"; then
+            echo "runner kernel $KVER has vfio and intel-iommu"
+          else
+            GEN=$(apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9].*-generic\)$/\1/p' | head -n1)
+            echo "runner kernel $KVER lacks vfio or intel-iommu; using generic $GEN"
+            DIR="$RUNNER_TEMP/vfio-kernel"
+            mkdir -p "$DIR" && cd "$RUNNER_TEMP"
+            apt-get download "linux-image-$GEN" "linux-modules-$GEN"
+            for deb in linux-image-"$GEN"_*.deb linux-modules-"$GEN"_*.deb; do dpkg-deb -x "$deb" "$DIR"; rm "$deb"; done
+            sudo depmod -b "$DIR" "$GEN"
+            echo "ORBIVISOR_VFIO_KERNEL_ROOT=$DIR" >> "$GITHUB_ENV"
+          fi
       # root로 빌드하므로 캐시하지 않고 임시 디렉터리에 빌드한다.
       - name: QEMU, bridge and E2E tests as root
         run: |
           sudo -E env "PATH=$PATH" ORBIVISOR_TEST_SYSTEMD=1 CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
             cargo test --features "$FEATURES" -p orbivisor-qemu -p orbivisor-driver -p orbivisor-reconciler -p orbivisord
         env:
-          FEATURES: orbivisor-qemu/qemu-it,orbivisor-driver/qemu-it,orbivisor-driver/net-it,orbivisor-reconciler/qemu-it,orbivisord/qemu-it,orbivisord/net-it,orbivisord/web-it,orbivisord/nfs-it,orbivisor-driver/lvm-it,orbivisord/lvm-it,orbivisor-driver/zfs-it,orbivisord/zfs-it,orbivisor-driver/rbd-it,orbivisord/rbd-it,orbivisor-driver/lvm-shared-it,orbivisord/lvm-shared-it,orbivisord/migration-it,orbivisord/ha-it,orbivisor-driver/vtpm-it,orbivisord/vtpm-it,orbivisord/cpu-it,orbivisord/numa-it,orbivisord/backup-it,orbivisord/fake-vsphere,orbivisord/dpm-it
+          FEATURES: orbivisor-qemu/qemu-it,orbivisor-driver/qemu-it,orbivisor-driver/net-it,orbivisor-reconciler/qemu-it,orbivisord/qemu-it,orbivisord/net-it,orbivisord/web-it,orbivisord/nfs-it,orbivisor-driver/lvm-it,orbivisord/lvm-it,orbivisor-driver/zfs-it,orbivisord/zfs-it,orbivisor-driver/rbd-it,orbivisord/rbd-it,orbivisor-driver/lvm-shared-it,orbivisord/lvm-shared-it,orbivisord/migration-it,orbivisord/ha-it,orbivisor-driver/vtpm-it,orbivisord/vtpm-it,orbivisord/cpu-it,orbivisord/numa-it,orbivisord/backup-it,orbivisord/fake-vsphere,orbivisord/dpm-it,orbivisord/vfio-it
           ORBIVISOR_TEST_NFS_EXPORT: /srv/opl-nfs
           ORBIVISOR_TEST_LVM: opltest/tp
           ORBIVISOR_TEST_ZFS: opltestz/opl
