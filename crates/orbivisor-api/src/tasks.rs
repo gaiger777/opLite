@@ -1374,9 +1374,15 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         } => import_volume(ctx, task.id, id, source, *source_format).await,
         TaskOp::VolumeDelete => delete_volume(ctx, id).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
-        TaskOp::SnapshotCreate { snapshot } => return snapshot::create(ctx, id, *snapshot).await,
-        TaskOp::SnapshotRevert { snapshot } => snapshot::revert(ctx, task, *snapshot).await,
-        TaskOp::SnapshotDelete { snapshot, .. } => snapshot::delete(ctx, id, *snapshot).await,
+        TaskOp::SnapshotCreate { snapshot } => {
+            return Box::pin(snapshot::create(ctx, id, *snapshot)).await;
+        }
+        TaskOp::SnapshotRevert { snapshot } => {
+            Box::pin(snapshot::revert(ctx, task, *snapshot)).await
+        }
+        TaskOp::SnapshotDelete { snapshot, .. } => {
+            Box::pin(snapshot::delete(ctx, id, *snapshot)).await
+        }
         TaskOp::VolumeResize { size_bytes } => resize_volume(ctx, id, *size_bytes).await,
         TaskOp::VolumeSnapshot => volume_snapshot::create(ctx, id).await,
         TaskOp::VolumeSnapshotDelete => volume_snapshot::delete(ctx, id).await,
@@ -1391,7 +1397,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             linked,
             overrides,
         } => {
-            return clone::clone(
+            return Box::pin(clone::clone(
                 ctx,
                 task,
                 name,
@@ -1399,11 +1405,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 pool.as_deref(),
                 *linked,
                 overrides.as_deref(),
-            )
+            ))
             .await;
         }
         TaskOp::VmMigrate { node, pool } => {
-            migrate::migrate(ctx, task, *node, pool.as_deref()).await
+            Box::pin(migrate::migrate(ctx, task, *node, pool.as_deref())).await
         }
         // 기록 Task는 끝난 상태로 만들어지므로 실행되지 않는다.
         TaskOp::VmHaRecover { .. } => Err("an HA recovery task is a record and is not run".into()),
@@ -1457,7 +1463,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             }
             None => Err("updates are not enabled on this node".into()),
         },
-        TaskOp::NodeDrain => drain::drain(ctx, id).await,
+        TaskOp::NodeDrain => Box::pin(drain::drain(ctx, id)).await,
         TaskOp::NodeCpuProbe => match &ctx.config.cpu {
             Some(cpu) => cpu.refresh().await,
             None => Err("this node does not read CPU models (a witness)".into()),
@@ -1513,7 +1519,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             uefi_vars,
             tpm,
             secure_boot,
-        } => firmware::reset(ctx, task, (*uefi_vars, *tpm), *secure_boot).await,
+        } => Box::pin(firmware::reset(ctx, task, (*uefi_vars, *tpm), *secure_boot)).await,
         // 백업 저장소 Task(계획 68 §10·§12). 깨진 백업·읽지 못한 스냅샷은 경고로 남긴다.
         TaskOp::BackupStoreInit => return store_tasks::init(ctx, task).await,
         TaskOp::BackupStoreGc => return Box::pin(store_tasks::gc(ctx, task)).await,
@@ -1616,7 +1622,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             return Box::pin(fleet_move::run(ctx, task, *remote, request)).await;
         }
         // 꺼서 옮기기(계획 94-5)
-        TaskOp::VmMoveCold { node } => move_cold::run(ctx, task, *node).await,
+        TaskOp::VmMoveCold { node } => Box::pin(move_cold::run(ctx, task, *node)).await,
     };
     done.map(|()| None)
 }
