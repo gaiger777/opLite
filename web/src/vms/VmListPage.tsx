@@ -30,6 +30,7 @@ import { cpuPending } from "@/cpu/cpu";
 import { FirstSteps } from "@/dashboard/FirstSteps";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
+import { vmGpuText, vmHasGpu } from "@/gpu/use/gate";
 import { MoveButton } from "@/folders/MoveButton";
 import { formatBytes, formatMib, formatStamp } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
@@ -151,6 +152,8 @@ export function VmListPage() {
   // 움직이지 않게)
   const anyAgent = (vms.data ?? []).some((vm) => agentChannel(vm) || !!vm.status.guest_os);
   const anyTags = (vms.data ?? []).some((vm) => tagsOf(vm).length > 0);
+  // GPU 열(계획 94-8b)은 GPU를 청했거나 받은 VM이 하나라도 있을 때만 — 없는 클러스터는 계획 94 전과 같은 표
+  const anyGpu = (vms.data ?? []).some(vmHasGpu);
   // 열의 폭 단계: 사용 열을 켜면 정적인 열이 일찍 접혀 사용 열에 자리를 내준다(1440에서 표 안 가로 스크롤 없이)
   const pri = (off: Priority, on: Priority): Priority => (usageOn ? on : off);
 
@@ -250,6 +253,18 @@ export function VmListPage() {
       group: "alloc",
       numeric: true,
     },
+    ...(anyGpu
+      ? [
+          {
+            id: "gpu",
+            header: t("vms.gpu"),
+            value: vmGpuText,
+            cell: (vm: Vm) => vmGpuText(vm) || <span className="text-muted-foreground">—</span>,
+            priority: pri(3.5, 4),
+            group: "alloc",
+          } satisfies Column<Vm>,
+        ]
+      : []),
     ...(anyAgent
       ? [
           {

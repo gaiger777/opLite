@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   ShieldPlus,
 } from "lucide-react";
-import { type ComponentProps, forwardRef, type ReactNode } from "react";
+import { type ComponentProps, forwardRef, lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ import {
   ValueButton as Value,
 } from "@/composer/Panel";
 import { worst } from "@/composer/problems";
+import { hasGpus } from "@/gpu/use/gate";
 import { formatMib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { bootList } from "@/vms/boot";
@@ -59,6 +60,14 @@ import {
   ProtectionPicker,
 } from "@/vmBuilder/Pickers";
 import { MAX_CDROMS, MAX_NICS } from "@/vms/form";
+
+// GPU 칸(계획 94-8b)은 GPU를 알린 노드가 있는 클러스터에서만 받는 늦은 조각이다 — 문구(`gpuUse.*`)도 함께 받는다.
+const GpuSlot = lazy(() =>
+  Promise.all([
+    import("@/gpu/use/GpuSlot"),
+    import("@/gpu/use/strings").then((s) => s.loadGpuUseStrings()),
+  ]).then(([m]) => ({ default: m.GpuSlot })),
+);
 
 /** 칸의 상태 속성: 문제 수준, 고르기 창이 열림(그 칸이나 그 줄), 방금 바뀜(줄 — 칸은 `Panel`이 그린다) */
 function useMarks(id: string, own: readonly Problem[]) {
@@ -707,6 +716,11 @@ export function Chassis() {
         <FirstBoot />
         <Protection />
         <Firmware />
+        {!template && hasGpus(b.ctx.nodes ?? undefined) && (
+          <Suspense fallback={null}>
+            <GpuSlot />
+          </Suspense>
+        )}
       </div>
     </section>
   );

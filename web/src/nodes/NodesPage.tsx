@@ -20,6 +20,7 @@ import { usePowerPhases } from "@/energy/api";
 import { PhaseChip } from "@/energy/PhaseChip";
 import { openHelp } from "@/help/help";
 import { formatCapacity, formatMib } from "@/lib/format";
+import { nodeGpuChip } from "@/gpu/use/gate";
 import { failingChecks } from "@/ha-checks/checks";
 import { useAddNode } from "@/nodes/JoinDialogs";
 import { nodeNow } from "@/nodes/live";
@@ -365,6 +366,27 @@ export function NodesPage() {
       // VM 목록을 다 읽기 전에는 모른다.
       cell: (node) => (vms.isSuccess ? vmCount(node, vms.data) : "—"),
     },
+    // GPU 칩(계획 94-8b, `2× A100 · MIG`)은 GPU를 알린 노드가 하나라도 있을 때만 열로 — 없는 클러스터는 계획 94 전과 같은 표
+    ...(nodes.data?.some((n) => nodeGpuChip(n) !== "")
+      ? [
+          {
+            id: "gpu",
+            header: t("vms.gpu"),
+            priority: 3.5,
+            value: nodeGpuChip,
+            cell: (node: Node) => {
+              const chip = nodeGpuChip(node);
+              return chip ? (
+                <Badge variant="outline" className="whitespace-nowrap">
+                  {chip}
+                </Badge>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              );
+            },
+          } satisfies Column<Node>,
+        ]
+      : []),
     {
       id: "cluster-address",
       header: t("cluster.clusterAddress"),

@@ -17,6 +17,7 @@ import type { Permissions } from "@/auth/permissions";
 import type { History as Hist } from "@/composer/history";
 import type { CpuModelEntry } from "@/cpu/cpu";
 import type { Reason } from "@/dnd/types";
+import type { GpuDraft } from "@/gpu/use/model";
 import { emptyDisk, emptyForm, type VmFormValues } from "@/vms/form";
 import type { Preset } from "@/vms/form/steps";
 
@@ -43,6 +44,8 @@ export interface BuilderState {
   cleared?: CarriedKey[];
   /** 용도 카드가 약속했지만 얹지 못한 것(OS 프리셋·디스크·NIC — 검사 경고가 알림, 계획 77-5 리뷰) */
   missed?: Missed[];
+  /** GPU 칸의 청구 초안(계획 94-8b — 빈 VM 바탕만, 없으면 GPU 없음) */
+  gpu?: GpuDraft;
 }
 
 /** 용도 카드가 얹지 못한 것: OS 프리셋(놓기 규칙이 거절), 새 디스크(쓸 풀 없음), NIC(쓸 네트워크 없음 — NAT로) */
