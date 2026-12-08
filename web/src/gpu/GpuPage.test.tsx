@@ -1,0 +1,200 @@
+// 계획 94-8a GPU 개요: 풀 카드·GPU 표·준비 안 된 노드, 빈 상태·오류, 권한 없는 쓰기 단추 숨김, 풀 지우기 409, 풀 만들기(모델 →
+// 미리 보기 → 만들기)와 409 `gpu_device_taken`.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import { GpuPage } from "@/gpu/GpuPage";
+import { GPU_NODE, GPU_NODE_B, POOLS, ROWS } from "@/gpu/testFixtures";
+import { expectNoAxeViolations } from "@/test/axe";
+import { ADMIN, mockLists, renderPage } from "@/test/render";
+import { apiUrl, server } from "@/test/server";
+
+const VIEWER = { ...ADMIN, name: "view", role: "viewer" as const };
+
+function mockGpus(rows = ROWS, pools = POOLS) {
+  mockLists({ node: [GPU_NODE, GPU_NODE_B] });
+  server.use(
+    http.get(apiUrl("/gpus"), () => HttpResponse.json({ items: rows })),
+    http.get(apiUrl("/gpu-pools"), () => HttpResponse.json({ revision: 1, items: pools })),
+    http.get(apiUrl("/node-groups"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+}
+
+it("shows pool cards, the GPU table and nodes that are not ready", async () => {
+  mockGpus();
+  const { container } = renderPage(<GpuPage />, { path: "/gpu" });
+  expect(await screen.findByRole("heading", { level: 1, name: "GPU" })).toBeInTheDocument();
+  const a100 = await screen.findByRole("listitem", { name: "a100" });
+  expect(within(a100).getByText("Passthrough")).toBeInTheDocument();
+  expect(within(a100).getByText("NVIDIA A100 80GB PCIe · 1 device")).toBeInTheDocument();
+  expect(within(a100).getByRole("meter", { name: /a100 Whole device/ })).toHaveAttribute(
+    "aria-valuenow",
+    "100",
+  );
+  const l40s = screen.getByRole("listitem", { name: "l40s" });
+  expect(within(l40s).getByText("L40S-4Q")).toBeInTheDocument();
+  expect(within(l40s).getByText("Ready on 0 of 1 nodes")).toBeInTheDocument();
+
+  const table = screen.getByRole("table", { name: "GPUs" });
+  const row = within(table).getByText("0000:41:00.0").closest("tr")!;
+  expect(within(row).getByRole("link", { name: "train" })).toHaveAttribute(
+    "href",
+    "/vms/train?tab=gpu",
+  );
+  expect(row).toHaveTextContent("87 %");
+  expect(row).toHaveTextContent("61 °C");
+  expect(row).toHaveTextContent("250.5 W");
+
+  // IOMMU가 꺼진 노드와 풀이 준비되지 않은 노드는 노드 GPU 탭(점검)으로 잇는다
+  const notReady = screen.getByRole("heading", { name: "Nodes not ready" }).closest("section")!;
+  expect(within(notReady).getByText("IOMMU is off")).toBeInTheDocument();
+  expect(
+    within(notReady).getByText("Pool l40s: nvidia vGPU manager not found"),
+  ).toBeInTheDocument();
+  expect(
+    within(notReady).getAllByRole("link", { name: "Open GPU check of node-b" })[0],
+  ).toHaveAttribute("href", "/nodes/node-b?tab=gpu");
+  expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Create GPU node group" })).toBeInTheDocument();
+  await expectNoAxeViolations(container);
+});
+
+it("shows an empty state when no GPU is found", async () => {
+  mockGpus([], []);
+  renderPage(<GpuPage />, { path: "/gpu" });
+  expect(await screen.findByText("No GPUs found")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Create GPU node group" })).toHaveLength(2);
+});
+
+it("shows the server error when the GPU list cannot be read", async () => {
+  mockGpus();
+  server.use(
+    http.get(apiUrl("/gpus"), () =>
+      HttpResponse.json(
+        { code: "cluster_upgrading", message: 'node "b" lacks gpu' },
+        { status: 409 },
+      ),
+    ),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  expect(await screen.findByText(/node "b" lacks gpu/)).toBeInTheDocument();
+});
+
+it("hides write buttons without cluster.admin", async () => {
+  mockGpus();
+  renderPage(<GpuPage />, { path: "/gpu", as: VIEWER });
+  await screen.findByRole("listitem", { name: "a100" });
+  expect(screen.queryByRole("button", { name: "Create pool" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Create GPU node group" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit a100" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete a100" })).not.toBeInTheDocument();
+});
+
+it("names the VMs that keep a pool from being deleted", async () => {
+  const user = userEvent.setup();
+  mockGpus();
+  server.use(
+    http.delete(apiUrl("/gpu-pools/pool-a100"), () =>
+      HttpResponse.json(
+        { code: "gpu_pool_in_use", message: "x", details: { vms: ["train", "eval"] } },
+        { status: 409 },
+      ),
+    ),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Delete a100" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete GPU pool a100?" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  expect(
+    await within(dialog).findByText(
+      "VMs train, eval use this pool. Change or remove their GPUs first.",
+    ),
+  ).toBeInTheDocument();
+});
+
+it("creates a pool from a found model after a preview", async () => {
+  const user = userEvent.setup();
+  mockGpus();
+  const bodies: { dry: boolean; body: unknown }[] = [];
+  server.use(
+    http.post(apiUrl("/gpu-pools"), async ({ request }) => {
+      const dry = new URL(request.url).searchParams.get("dry_run") === "true";
+      bodies.push({ dry, body: await request.json() });
+      return dry
+        ? HttpResponse.json({
+            bind: [
+              {
+                node: "node-a",
+                address: "0000:42:00.0",
+                functions: ["0000:42:00.0", "0000:42:00.1"],
+              },
+            ],
+            devices: [{ node: "node-a", address: "0000:42:00.0" }],
+          })
+        : HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Create pool" }));
+  const dialog = await screen.findByRole("dialog", { name: "Create GPU pool" });
+  await user.type(within(dialog).getByLabelText("Name"), "a100-mig");
+  await user.click(within(dialog).getByRole("radio", { name: /^MIG/ }));
+  await user.selectOptions(
+    within(dialog).getByLabelText("GPU model"),
+    "NVIDIA A100 80GB PCIe (10de:20b5) · 2 devices",
+  );
+  // 찾은 프로필을 누르면 배치에 더한다
+  await user.click(within(dialog).getByRole("button", { name: "Add 3g.40gb to the layout" }));
+  await user.click(within(dialog).getByRole("button", { name: "Add 2g.20gb to the layout" }));
+  expect(within(dialog).getByLabelText("MIG layout per GPU")).toHaveValue("3g.40gb, 2g.20gb");
+  expect(
+    within(dialog).getByRole("img", { name: /3g\.40gb, 2g\.20gb — 5 of 7 slices/ }),
+  ).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("checkbox", { name: "A100D-3-40C" }));
+  await user.click(within(dialog).getByRole("button", { name: "Preview" }));
+  expect(await within(dialog).findByText("1 device on node-a")).toBeInTheDocument();
+  expect(within(dialog).getByText("node-a 0000:42:00.0 0000:42:00.1")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const spec = {
+    mode: "mig",
+    enabled: true,
+    vgpu_types: ["A100D-3-40C"],
+    mig_layout: ["3g.40gb", "2g.20gb"],
+    select: { vendor_id: "10de", device_ids: ["20b5"] },
+  };
+  expect(bodies).toEqual([
+    { dry: true, body: { name: "a100-mig", spec } },
+    { dry: false, body: { name: "a100-mig", spec } },
+  ]);
+});
+
+it("says which pool already has the device", async () => {
+  const user = userEvent.setup();
+  mockGpus();
+  server.use(
+    http.put(apiUrl("/gpu-pools/pool-l40s"), () =>
+      HttpResponse.json(
+        {
+          code: "gpu_device_taken",
+          message: "x",
+          details: { pool: "other", node: "node-b", address: "0000:81:00.0" },
+        },
+        { status: 409 },
+      ),
+    ),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Edit l40s" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit GPU pool l40s" });
+  // 고르던 모델·형식이 채워져 있다
+  expect(within(dialog).getByLabelText("GPU model")).toHaveValue("10de:26b9");
+  expect(within(dialog).getByRole("checkbox", { name: "L40S-4Q" })).toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(
+    await within(dialog).findByText(
+      "Device 0000:81:00.0 on node node-b is already in GPU pool other.",
+    ),
+  ).toBeInTheDocument();
+});

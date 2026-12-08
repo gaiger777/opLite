@@ -78,6 +78,10 @@ import vmSideCreateEn from "@/templates/create/i18n/en.json";
 import vmSideCreateKo from "@/templates/create/i18n/ko.json";
 import migrateCreateEn from "@/migrate/create/i18n/en.json";
 import migrateCreateKo from "@/migrate/create/i18n/ko.json";
+import gpuEn from "@/gpu/i18n/en.json";
+import gpuKo from "@/gpu/i18n/ko.json";
+import nodeGroupsEn from "@/nodeGroups/i18n/en.json";
+import nodeGroupsKo from "@/nodeGroups/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -162,6 +166,9 @@ it("has the same keys in every language", () => {
     [vmSideCreateEn, vmSideCreateKo, "vmSideCreate"],
     // 새 이전 작성기(CX-10 — `migrate/create/strings.ts`)
     [migrateCreateEn, migrateCreateKo, "migrateCreate"],
+    // GPU 화면·탭과 노드 그룹(계획 94-8a — `gpu/strings.ts`·`nodeGroups/strings.ts`)
+    [gpuEn, gpuKo, "gpu"],
+    [nodeGroupsEn, nodeGroupsKo, "nodeGroups"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -190,6 +190,14 @@ export const GROUPS: NavGroup[] = [
             kind: "node",
             keywords: "nav.capacityPlanningKeywords",
           },
+          // GPU 개요·노드 그룹(계획 94-8a — 설계 §10.5 "인프라 영역 새 탭"): 메뉴 항목을 늘리지 않고 이 항목의 탭
+          { to: "/gpu", key: "nav.gpu", kind: "node", keywords: "nav.gpuKeywords" },
+          {
+            to: "/node-groups",
+            key: "nav.nodeGroups",
+            kind: "node",
+            keywords: "nav.nodeGroupsKeywords",
+          },
         ],
       },
       {

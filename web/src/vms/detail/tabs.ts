@@ -22,6 +22,9 @@ export const REMOTE_VM_TABS: readonly VmTab[] = [
   "history",
 ];
 
+/** VM이 GPU를 청하거나 쓸 때만 있는 탭(계획 94-8a — `VmDetailPage`가 하드웨어 뒤에 둔다). 옛 주소로 보지 않는다. */
+export const GPU_TAB = "gpu";
+
 /** 원본(JSON) 서랍을 여는 쿼리 */
 export const RAW_PARAM = "raw";
 /** "스냅샷·백업" 탭에서 백업 표로 내려가는 해시 */
@@ -49,7 +52,7 @@ const MOVED: Record<string, VmTab> = {
 export function legacyTarget(name: string, search: string): string | null {
   const params = new URLSearchParams(search);
   const tab = params.get("tab");
-  if (tab === null || VM_TABS.some((id) => id === tab && id !== "overview")) {
+  if (tab === null || tab === GPU_TAB || VM_TABS.some((id) => id === tab && id !== "overview")) {
     return null;
   }
   const base = `/vms/${encodeURIComponent(name)}`;
