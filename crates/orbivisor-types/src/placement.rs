@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::gpu::{NodeGroup, is_member};
 use crate::resource::{Kind, Resource, ResourceSpec, validate_name};
 use crate::settings::PlacementSettings;
 
@@ -91,8 +92,12 @@ impl HaGroupSpec {
         Ok(())
     }
 
-    /// 이 노드의 그룹 우선순위. 그룹 밖이면 None이다.
-    pub fn priority(&self, node: &str) -> Option<u32> {
+    /// 이 노드의 그룹 우선순위. 그룹 밖이면 None이다. `node_group`을 쓰는 그룹은 그 노드 그룹의 상태 멤버(`groups` — 리더가
+    /// 계산)에 모두 0을 준다(계획 94 §8.3).
+    pub fn priority(&self, node: &str, groups: &[NodeGroup]) -> Option<u32> {
+        if let Some(group) = &self.node_group {
+            return is_member(groups, group, node).then_some(0);
+        }
         self.nodes
             .iter()
             .find(|n| n.node == node)
@@ -290,9 +295,17 @@ impl PlacementRuleSpec {
         }
     }
 
-    /// 이 이름·레이블의 노드가 규칙의 노드 집합에 드는지(VM과 노드 규칙). `node_group` 규칙의 멤버는 리더가 계산하므로
-    /// 여기서는 보지 않는다(계획 94-3이 그룹 상태 멤버로 넓힌다).
-    pub fn has_node(&self, name: &str, labels: &BTreeMap<String, String>) -> bool {
+    /// 이 이름·레이블의 노드가 규칙의 노드 집합에 드는지(VM과 노드 규칙). `node_group` 규칙은 그 노드 그룹의 상태
+    /// 멤버(`groups` — 리더가 계산, 계획 94-3)를 본다.
+    pub fn has_node(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        groups: &[NodeGroup],
+    ) -> bool {
+        if let Some(group) = &self.node_group {
+            return is_member(groups, group, name);
+        }
         match &self.node_tag {
             Some(tag) => tag_matches(tag, labels),
             None => self.nodes.iter().any(|n| n == name),
@@ -676,8 +689,8 @@ mod tests {
             Err(PlacementError::NodeName("N1".into()))
         );
         let g = group(&[("n1", 1), ("n2", 5)]);
-        assert_eq!(g.priority("n2"), Some(5));
-        assert_eq!(g.priority("n3"), None);
+        assert_eq!(g.priority("n2", &[]), Some(5));
+        assert_eq!(g.priority("n3", &[]), None);
     }
 
     #[test]
@@ -856,6 +869,33 @@ mod tests {
         );
     }
 
+    /// 계획 94-3: `node_group` 규칙과 HA 그룹은 노드 그룹의 상태 멤버를 본다(HA 그룹 우선순위는 모두 0). 그룹이 없거나 멤버가
+    /// 아니면 밖이다. `node_group`이 없으면 그룹 목록을 보지 않는다.
+    #[test]
+    fn node_group_members_decide_rule_nodes_and_ha_priority() {
+        let mut g: crate::gpu::NodeGroup = Resource::new("gpu", Default::default());
+        g.status.members = vec!["n1".into(), "n2".into()];
+        let groups = [g];
+        let mut r = rule(RuleKind::NodeAffinity);
+        r.node_group = Some("gpu".into());
+        assert!(r.has_node("n1", &BTreeMap::new(), &groups));
+        assert!(!r.has_node("n3", &BTreeMap::new(), &groups));
+        assert!(!r.has_node("n1", &BTreeMap::new(), &[]));
+        r.node_group = Some("other".into());
+        assert!(!r.has_node("n1", &BTreeMap::new(), &groups));
+        let mut by_name = rule(RuleKind::NodeAffinity);
+        by_name.nodes = vec!["n3".into()];
+        assert!(by_name.has_node("n3", &BTreeMap::new(), &groups));
+        assert!(!by_name.has_node("n1", &BTreeMap::new(), &groups));
+
+        let ha: HaGroupSpec =
+            serde_json::from_value(serde_json::json!({ "node_group": "gpu", "restricted": true }))
+                .unwrap();
+        assert_eq!(ha.priority("n2", &groups), Some(0));
+        assert_eq!(ha.priority("n3", &groups), None);
+        assert_eq!(ha.priority("n2", &[]), None);
+    }
+
     #[test]
     fn tags_match_labels_by_key_and_value() {
         assert_eq!(parse_tag("zone=rack-a"), Some(("zone", "rack-a")));
@@ -875,8 +915,8 @@ mod tests {
         let db = BTreeMap::from([("app".to_string(), "db".to_string())]);
         assert!(r.has_vm("anything", &db));
         assert!(!r.has_vm("a", &BTreeMap::new()));
-        assert!(r.has_node("n9", &labels));
-        assert!(!r.has_node("n9", &BTreeMap::new()));
+        assert!(r.has_node("n9", &labels, &[]));
+        assert!(!r.has_node("n9", &BTreeMap::new(), &[]));
         let r = rule(RuleKind::Affinity);
         assert!(r.has_vm("a", &BTreeMap::new()));
         assert!(!r.has_vm("c", &db));

@@ -2006,12 +2006,12 @@ impl Failback {
             return None;
         }
         let current = inv.nodes.iter().find(|n| Some(n.id) == vm.spec.node)?;
-        let here = group.spec.priority(&current.name);
+        let here = group.spec.priority(&current.name, &inv.node_groups);
         let assign = Assign::default();
         let mut found: Vec<Candidate> = inv
             .nodes
             .iter()
-            .filter(|n| n.id != current.id && group.spec.priority(&n.name) > here)
+            .filter(|n| n.id != current.id && group.spec.priority(&n.name, &inv.node_groups) > here)
             .filter(|n| {
                 self.alive_since
                     .get(&n.id)

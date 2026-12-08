@@ -3,6 +3,7 @@
 
 use uuid::Uuid;
 
+use crate::gpu::NodeGroup;
 use crate::node::{Node, ha_capable};
 use crate::placement::HaGroupSpec;
 use crate::vm::{Vm, VmStatus};
@@ -116,8 +117,14 @@ pub fn tpm_unavailable(vm: &str, holder: Option<&str>) -> String {
 /// 펌웨어 사본(UEFI 변수 + TPM)을 밀어 둘 노드([`MAX_FIRMWARE_COPIES`]개까지): 로컬 디스크 복제 대상(스펙 순서)이
 /// 먼저이고, 그다음 HA VM이면 HA 가능 노드다(HA 그룹 `group`이 있으면 우선순위가 큰 그룹 노드부터, `restricted`가
 /// 아니면 그 뒤에 그룹 밖 노드, 같으면 이름순). 어느 쪽이든 `firmware_node`·`tpm_node`가 아니고, 온라인이고, 유지 보수 중이
-/// 아니고, TPM 능력(`firmware_caps.tpm`)이 있는 노드만이다. HA도 복제도 아니면 비어 있다.
-pub fn firmware_copy_nodes(vm: &Vm, nodes: &[Node], group: Option<&HaGroupSpec>) -> Vec<Uuid> {
+/// 아니고, TPM 능력(`firmware_caps.tpm`)이 있는 노드만이다. HA도 복제도 아니면 비어 있다. `node_groups`는 `node_group`을
+/// 쓰는 HA 그룹의 멤버를 본다(계획 94).
+pub fn firmware_copy_nodes(
+    vm: &Vm,
+    nodes: &[Node],
+    group: Option<&HaGroupSpec>,
+    node_groups: &[NodeGroup],
+) -> Vec<Uuid> {
     let usable = |n: &&Node| {
         Some(n.id) != vm.status.firmware_node
             && Some(n.id) != vm.status.tpm_node
@@ -139,7 +146,7 @@ pub fn firmware_copy_nodes(vm: &Vm, nodes: &[Node], group: Option<&HaGroupSpec>)
             .iter()
             .filter(usable)
             .filter(|n| ha_capable(n))
-            .map(|n| (n, group.and_then(|g| g.priority(&n.name))))
+            .map(|n| (n, group.and_then(|g| g.priority(&n.name, node_groups))))
             .filter(|(_, p)| p.is_some() || !group.is_some_and(|g| g.restricted))
             .collect();
         // 그룹 노드(우선순위 큰 것부터) → 그룹 밖 노드, 같으면 이름순
@@ -365,7 +372,7 @@ mod tests {
         // HA도 복제도 아니면 사본이 없다.
         let mut v = vm();
         v.status.firmware_node = Some(a.id);
-        assert!(firmware_copy_nodes(&v, &nodes, None).is_empty());
+        assert!(firmware_copy_nodes(&v, &nodes, None, &[]).is_empty());
 
         // 복제 대상: 스펙 순서, 능력 없는 노드는 뺀다.
         v.spec.replication = [not_ha.id, no_tpm.id]
@@ -375,17 +382,17 @@ mod tests {
                 pool: None,
             })
             .to_vec();
-        assert_eq!(firmware_copy_nodes(&v, &nodes, None), vec![not_ha.id]);
+        assert_eq!(firmware_copy_nodes(&v, &nodes, None, &[]), vec![not_ha.id]);
 
         // HA: 그룹이 없으면 이름순, 복제 대상 뒤, 셋까지.
         v.spec.ha = Some(VmHa::default());
         assert_eq!(
-            firmware_copy_nodes(&v, &nodes, None),
+            firmware_copy_nodes(&v, &nodes, None, &[]),
             vec![not_ha.id, b.id, c.id]
         );
         v.spec.replication.clear();
         assert_eq!(
-            firmware_copy_nodes(&v, &nodes, None),
+            firmware_copy_nodes(&v, &nodes, None, &[]),
             vec![b.id, c.id, d.id]
         );
         // 그룹 우선순위가 큰 노드부터, 그다음 그룹 밖 노드
@@ -405,7 +412,7 @@ mod tests {
             node_group: None,
         };
         assert_eq!(
-            firmware_copy_nodes(&v, &nodes, Some(&group)),
+            firmware_copy_nodes(&v, &nodes, Some(&group), &[]),
             vec![d.id, c.id, b.id]
         );
         let restricted = HaGroupSpec {
@@ -413,7 +420,7 @@ mod tests {
             ..group
         };
         assert_eq!(
-            firmware_copy_nodes(&v, &nodes, Some(&restricted)),
+            firmware_copy_nodes(&v, &nodes, Some(&restricted), &[]),
             vec![d.id, c.id]
         );
     }
