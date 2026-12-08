@@ -137,7 +137,7 @@ impl CommandRunner for SystemRunner {
         };
         let out = tokio::time::timeout(cmd.timeout, run)
             .await
-            .map_err(|_| DriverError::Timeout("a Ceph setup command"))??;
+            .map_err(|_| DriverError::Timeout("a host command"))??;
         Ok(CmdOutput {
             status: out.status.code().unwrap_or(-1),
             stdout: out.stdout,

@@ -1,0 +1,40 @@
+{
+  "devices": [
+    {
+      "address": "0000:02:00.0",
+      "boot_vga": true,
+      "device_id": "2000",
+      "driver": "ast",
+      "iommu_group": 12,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "other",
+      "vendor_id": "1a03"
+    },
+    {
+      "address": "0000:4d:00.0",
+      "device_id": "56c0",
+      "driver": "i915",
+      "iommu_group": 50,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "intel",
+      "vendor_id": "8086",
+      "vfs": {
+        "enabled": 0,
+        "total": 31
+      }
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "vfio": true
+}

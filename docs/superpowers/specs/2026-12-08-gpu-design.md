@@ -76,10 +76,23 @@ HA 시뮬레이션, 계획 62 폴더·권한·할당량, 계획 64 NUMA·CPU 고
 - **VMware vSphere**: 하드웨어 가속 그래픽은 공유 vGPU(NVIDIA 프로필, `grid_a100-4c` 등)와 DirectPath I/O다. vGPU VM은 vMotion이 되지만 DirectPath는 안 된다.
   DRS는 vGPU VM의 GPU 자리를 고려하고, 유지보수 때 옮길 수 없는 VM은 사람이 꺼야 한다.
 - **NVIDIA vGPU(KVM)**: 호스트에 vGPU 관리자(유료 NVIDIA AI Enterprise·vGPU 소프트웨어)를 깐다. 형식은 두 방식으로 드러난다.
-  - Ampere 이전과 커널 6.8 이전: mdev(`/sys/bus/pci/devices/<BDF>/mdev_supported_types/nvidia-NNN`).
-  - vGPU 17 이후의 Ada·Hopper·Blackwell: SR-IOV VF마다 `/sys/bus/pci/devices/<VF>/nvidia/current_vgpu_type`에 형식 번호를 쓰는 벤더 VFIO 방식.
+  - Ampere 이전과 커널 6.8 이전: mdev(`/sys/bus/pci/devices/<BDF>/mdev_supported_types/nvidia-NNN` — `/sys/class/mdev_bus/<BDF>`와 같은 곳).
+    형식 디렉터리마다 `name`(`GRID T4-1B`·`NVIDIA L40S-4Q`)·`description`(`num_heads=4, frl_config=60, framebuffer=2048M,
+    max_resolution=4096x2160, max_instance=4`)·`available_instances`·`create`·`device_api`·`devices/`가 있다. 만들기는 `create`에 UUID를
+    쓰고, 지우기는 `/sys/bus/mdev/devices/<UUID>/remove`에 `1`을 쓴다. SR-IOV가 없는(옛) GPU는 늘 mdev다.
+  - vGPU 17 이후의 SR-IOV GPU(Ada·Hopper·Blackwell, Ampere A100·A30·A40 포함)를 RHEL 10·Ubuntu 24.04 이후에서: 벤더 VFIO 방식.
+    VF는 NVIDIA 스크립트 `/usr/lib/nvidia/sriov-manage -e <PF>`로만 켠다(`sriov_numvfs`를 쓰지 않음, 리부트·드라이버 다시 싣기 뒤 꺼짐).
+    VF마다 `/sys/bus/pci/devices/<VF>/nvidia/{creatable_vgpu_types,current_vgpu_type,vgpu_params}`가 있고, `creatable_vgpu_types`는
+    머리 줄 `ID : vGPU Name` 아래 `557 : NVIDIA A40-1Q` 꼴의 표다. `current_vgpu_type`에 번호를 쓰면 만들어지고(그 뒤 그 VF의
+    `creatable_vgpu_types`는 빔), `0`을 쓰면 지워진다.
+  (2026-12-08 NVIDIA vGPU 안내서 "Installing and Configuring NVIDIA Virtual GPU Manager"로 확인.)
   - 시분할 vGPU는 GPU 하나에 **한 가지 형식만** 둔다. 섞인 크기 모드는 일부 GPU·판에만 있다.
   - **MIG-backed vGPU**(A100·A30·H100·H200·B200): 호스트가 MIG를 켜고 GPU 인스턴스를 만들면 그 인스턴스를 바탕으로 한 vGPU 형식(예: `A100-3-20C`)이 생긴다.
+    MIG 명령(MIG 안내서 "Getting Started with MIG", 2026-12-08 확인): 켜기 `nvidia-smi -i <idx> -mig 1`(성공 `Enabled MIG Mode for GPU …`,
+    쓰는 중이거나 리셋이 필요하면 `Warning: MIG mode is in pending enable state for GPU …:In use by another client` — 리부트나
+    `nvidia-smi --gpu-reset`), 만들기 `nvidia-smi mig -i <idx> -cgi 9,3g.20gb -C`(GI와 기본 CI를 함께), 지우기는 CI 먼저 `-dci` 다음 GI `-dgi`,
+    보기 `-lgip`(프로필)·`-lgi`(GI, 열 `Name Profile Instance Placement`). MIG-backed 형식이 어느 GI 위인지는 mdev의
+    `nvidia/gpu_instance_id`로 본다. MIG 인스턴스는 리부트 뒤 사라지므로 노드가 다시 만든다.
   - KVM 위 vGPU 라이브 마이그레이션은 특정 드라이버·QEMU VFIO 마이그레이션 v2에서만 된다.
 - **AMD·Intel**: AMD Instinct MxGPU·Intel Data Center GPU Flex·일부 Arc/iGPU는 SR-IOV VF를 VM에 통째로(VF passthrough) 준다. 모니터링은 sysfs
   (`gpu_busy_percent`·`mem_info_vram_used`·hwmon)이거나 `amd-smi`다.
@@ -126,7 +139,9 @@ HA 시뮬레이션, 계획 62 폴더·권한·할당량, 계획 64 NUMA·CPU 고
   - `/proc/driver/nvidia/version`으로 드라이버 판을 읽는다. vGPU 관리자 여부는 `nvidia-vgpu-mgr`(`systemctl is-active nvidia-vgpu-mgr`)와
     `mdev_supported_types` 또는 `nvidia/creatable_vgpu_types`가 있는지로 본다.
   - 형식 목록은 mdev면 `mdev_supported_types/<t>/{name,description,available_instances}`, 벤더 VFIO면 VF의 `nvidia/creatable_vgpu_types`(번호·이름 표)다.
-    `description`의 `max_instance`·`framebuffer`를 푼다.
+    `description`의 `max_instance`·`framebuffer`를 푼다. 이름의 앞말 `GRID `·`NVIDIA `는 뗀다(`L40S-4Q`). 벤더 VFIO 형식은 PF의 형식으로
+    모으고(VF 하나가 형식을 가지면 그 VF 목록은 비므로 모든 VF의 합), 지금 형식은 VF `current_vgpu_type`(0이 아님)의 이름이다.
+    벤더 VFIO에는 `max_instance`가 없어 `framebuffer`는 이름의 숫자(GB)에서, 자리 수는 켠 VF 수(장치 메모리를 알면 메모리÷framebuffer와 작은 쪽)로 둔다.
   - MIG는 NVML(§8.1)로 읽는다: MIG 모드, GPU 인스턴스·계산 인스턴스, 그 위의 MIG-backed vGPU 형식. NVML이 없으면 `nvidia-smi mig -lgi`·`-lgip`로 대신한다.
 - **AMD·Intel SR-IOV**: VF 수(`sriov_numvfs`), VF가 `vfio-pci`에 묶일 수 있는지.
 
@@ -193,7 +208,8 @@ GpuPoolStatus { nodes: Vec<{node, devices: Vec<address>, ready: bool, error}>, c
 - 풀을 지우거나 장치가 풀에서 빠지면 원래 드라이버로 되돌린다. MIG는 끄지 않는다(사람이 끔). 붙은 VM이 있으면 409 `gpu_pool_in_use`다.
 
 ### 5.4 노드 GPU 설정 (`NodeSpec.gpu: Option<NodeGpuConfig>`)
-- `vfs: {address → count}`: SR-IOV VF 수(AMD·Intel·NVIDIA 벤더 VFIO vGPU). 리부트 뒤에도 노드가 다시 쓴다.
+- `vfs: {address → count}`: SR-IOV VF 수(AMD·Intel·NVIDIA 벤더 VFIO vGPU). 리부트 뒤에도 노드가 다시 쓴다. NVIDIA는 수를 고를 수 없고 `sriov-manage -e`가
+  모든 VF를 켠다(수가 0이 아니면 켬, 0이면 끔 `-d`). AMD·Intel은 `sriov_numvfs`에 쓴다(바꿀 때는 0을 먼저).
 - `exclude: Vec<address>`: 이 노드에서 GPU로 쓰지 않을 장치(예: 호스트 콘솔용 `boot_vga`). 기본으로 `boot_vga=1`은 제외 후보로 보이고, passthrough 풀이 고르면 경고한다.
 
 ---

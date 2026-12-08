@@ -223,6 +223,13 @@ pub fn gpu_check(
                     "MIG mode changed; reset the GPU (or reboot the node) to apply it".to_string(),
                     Some(format!("nvidia-smi -r -i {a}")),
                 ),
+                Some(m) if m.enabled && m.layout_pending => (
+                    CheckState::Warn,
+                    format!(
+                        "MIG layout differs from mig gpu pool {name}; it changes when no VM uses the GPU"
+                    ),
+                    None,
+                ),
                 Some(m) if m.enabled => (
                     CheckState::Ok,
                     format!("mig gpu pool {name}, {} MIG instances", m.instances.len()),
@@ -358,6 +365,12 @@ mod tests {
         let mut mig = device("0000:81:00.0", "20b5");
         mig.driver = Some("nvidia".into());
         mig.mig = Some(MigState::default());
+        let mut pending = device("0000:82:00.0", "20b5");
+        pending.mig = Some(MigState {
+            enabled: true,
+            layout_pending: true,
+            ..Default::default()
+        });
         let mut sriov = device("0000:c1:00.0", "0bad");
         sriov.vfs = Some(SriovVfs {
             total: 16,
@@ -375,7 +388,14 @@ mod tests {
                 mode: None,
                 nvml: false,
             }),
-            devices: vec![console, device("0000:41:00.0", "26b9"), shared, mig, sriov],
+            devices: vec![
+                console,
+                device("0000:41:00.0", "26b9"),
+                shared,
+                mig,
+                pending,
+                sriov,
+            ],
             error: Some("nvml timed out".into()),
         };
         let config = NodeGpuConfig {
@@ -433,6 +453,12 @@ mod tests {
                 "0000:81:00.0",
                 CheckState::Warn,
                 "MIG is off; the node turns it on when the GPU is free (a GPU reset may be needed)",
+                None,
+            ),
+            line(
+                "0000:82:00.0",
+                CheckState::Warn,
+                "MIG layout differs from mig gpu pool mig; it changes when no VM uses the GPU",
                 None,
             ),
             line("0000:c1:00.0", CheckState::Ok, "not in a gpu pool", None),

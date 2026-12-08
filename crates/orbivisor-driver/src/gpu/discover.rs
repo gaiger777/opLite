@@ -1,0 +1,265 @@
+//! 노드 GPU 찾기(설계 §4.1): sysfs·procfs 뿌리(`{root}/sys`·`{root}/proc`)를 읽어 [`NodeGpus`]를 만든다. 시험은 가짜 트리를 쓴다.
+//! 읽기만 한다 — 묶기·VF·MIG는 [`super::bind`]·[`super::nvidia`]. VM 사용(`in_use_by`)은 부르는 쪽(노드 루프)이 채운다.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use orbivisor_types::gpu::{
+    GpuDevice, GpuIsolation, GpuVendor, IommuState, NodeGpus, NvidiaHost, SriovVfs, VgpuMode,
+    VgpuType, same_slot,
+};
+
+use super::nvidia::{
+    Nvml, framebuffer_of, mig_profile_of, parse_creatable, parse_driver_version,
+    parse_mdev_description, type_name,
+};
+
+/// GPU로 보는 PCI 클래스(앞 네 자리): VGA·3D·표시 기타·가속기
+const GPU_CLASSES: [&str; 4] = ["0300", "0302", "0380", "1200"];
+/// PCI-PCI 다리 클래스
+const PCI_BRIDGE: &str = "0604";
+
+/// 파일 내용(앞뒤 공백 없이). 없거나 못 읽으면 None.
+pub(crate) fn read(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// 링크가 가리키는 곳의 마지막 이름(`driver` → `nvidia`, `iommu_group` → `40`)
+pub(crate) fn link_name(path: &Path) -> Option<String> {
+    let target = std::fs::read_link(path).ok()?;
+    target.file_name()?.to_str().map(str::to_string)
+}
+
+/// 디렉터리의 이름들(점으로 시작하는 것 빼고, 이름 순)
+pub(crate) fn names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    out.sort();
+    out
+}
+
+/// `0x10de` → `10de`
+fn hex_id(text: &str) -> String {
+    text.trim_start_matches("0x").to_lowercase()
+}
+
+/// `/sys/bus/pci/devices`
+pub(crate) fn pci_devices(root: &Path) -> PathBuf {
+    root.join("sys/bus/pci/devices")
+}
+
+/// 노드의 GPU를 찾는다. GPU가 없으면 `devices`가 빈 값이다(노드 루프가 `gpus: None`으로 쓴다).
+pub fn discover(root: &Path, nvml: &dyn Nvml) -> NodeGpus {
+    let sys = root.join("sys");
+    let devices_dir = pci_devices(root);
+    let all = names(&devices_dir);
+    let (nvml_gpus, mut error) = match nvml.gpus() {
+        Ok(g) => (g, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let by_address: BTreeMap<&str, _> = nvml_gpus.iter().map(|g| (g.address.as_str(), g)).collect();
+    let mut devices = Vec::new();
+    for address in &all {
+        let dir = devices_dir.join(address);
+        let class = read(&dir.join("class")).unwrap_or_default();
+        let class = hex_id(&class);
+        if !GPU_CLASSES.iter().any(|c| class.starts_with(c)) {
+            continue;
+        }
+        let vendor_id = hex_id(&read(&dir.join("vendor")).unwrap_or_default());
+        let iommu_group = link_name(&dir.join("iommu_group")).and_then(|g| g.parse().ok());
+        let vf_of = link_name(&dir.join("physfn"));
+        let isolation = match iommu_group {
+            None => GpuIsolation::NoIommu,
+            Some(g) => {
+                let others: Vec<String> =
+                    names(&sys.join(format!("kernel/iommu_groups/{g}/devices")))
+                        .into_iter()
+                        .filter(|o| o != address && !same_slot(o, address))
+                        // PCI 다리(`pcieport`)는 vfio가 그룹에 함께 있어도 받아 준다.
+                        .filter(|o| {
+                            !read(&devices_dir.join(o).join("class"))
+                                .is_some_and(|c| hex_id(&c).starts_with(PCI_BRIDGE))
+                        })
+                        .collect();
+                if others.is_empty() {
+                    GpuIsolation::Isolated
+                } else {
+                    GpuIsolation::Shared { others }
+                }
+            }
+        };
+        // 같은 slot의 다른 함수(VF는 빼고)
+        let functions = if vf_of.is_some() {
+            Vec::new()
+        } else {
+            all.iter()
+                .filter(|o| *o != address && same_slot(o, address))
+                .filter(|o| link_name(&devices_dir.join(o).join("physfn")).is_none())
+                .cloned()
+                .collect()
+        };
+        let vfs = read(&dir.join("sriov_totalvfs"))
+            .and_then(|t| t.parse().ok())
+            .map(|total| SriovVfs {
+                total,
+                enabled: read(&dir.join("sriov_numvfs"))
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0),
+            });
+        let nv = by_address.get(address.as_str());
+        let memory_mib = nv.map(|g| g.memory_mib).or_else(|| {
+            read(&dir.join("mem_info_vram_total"))
+                .and_then(|b| b.parse::<u64>().ok())
+                .map(|b| b / (1024 * 1024))
+        });
+        let mig = match nv {
+            Some(g) => match nvml.mig(g.index) {
+                Ok(m) => m,
+                Err(e) => {
+                    error.get_or_insert(e);
+                    None
+                }
+            },
+            None => None,
+        };
+        let (vgpu_types, current_vgpu_type) = mdev_types(&dir);
+        devices.push(GpuDevice {
+            address: address.clone(),
+            vendor: GpuVendor::from_id(&vendor_id),
+            vendor_id,
+            device_id: hex_id(&read(&dir.join("device")).unwrap_or_default()),
+            model: nv.map(|g| g.name.clone()).unwrap_or_default(),
+            numa_node: read(&dir.join("numa_node")).and_then(|n| n.parse().ok()),
+            iommu_group,
+            isolation,
+            driver: link_name(&dir.join("driver")),
+            functions,
+            vf_of,
+            vfs,
+            boot_vga: read(&dir.join("boot_vga")).as_deref() == Some("1"),
+            memory_mib,
+            mig,
+            vgpu_types,
+            current_vgpu_type,
+            in_use_by: Vec::new(),
+        });
+    }
+    let vendor_vfio = vendor_vfio_types(root, &mut devices);
+    let mdev = devices
+        .iter()
+        .any(|d| d.vf_of.is_none() && !d.vgpu_types.is_empty())
+        && !vendor_vfio;
+    let nvidia = read(&root.join("proc/driver/nvidia/version"))
+        .and_then(|t| parse_driver_version(&t))
+        .map(|driver| NvidiaHost {
+            driver,
+            vgpu_manager: mdev || vendor_vfio,
+            mode: if vendor_vfio {
+                Some(VgpuMode::VendorVfio)
+            } else if mdev {
+                Some(VgpuMode::Mdev)
+            } else {
+                None
+            },
+            nvml: nvml.available(),
+        });
+    let unsafe_interrupts = matches!(
+        read(&sys.join("module/vfio_iommu_type1/parameters/allow_unsafe_interrupts")).as_deref(),
+        Some("1" | "Y")
+    );
+    let remapping = read(&root.join("proc/interrupts")).is_some_and(|t| t.contains("IR-"));
+    NodeGpus {
+        iommu: IommuState {
+            enabled: !names(&sys.join("class/iommu")).is_empty(),
+            interrupt_remapping: remapping || unsafe_interrupts,
+        },
+        vfio: sys.join("bus/pci/drivers/vfio-pci").is_dir(),
+        nvidia,
+        devices,
+        error,
+    }
+}
+
+/// mdev 형식(`mdev_supported_types/*/{name,description}`)과 지금 형식(만든 mdev가 있는 형식)
+fn mdev_types(dir: &Path) -> (Vec<VgpuType>, Option<String>) {
+    let types_dir = dir.join("mdev_supported_types");
+    let mut types = Vec::new();
+    let mut current = None;
+    for id in names(&types_dir) {
+        let t = types_dir.join(&id);
+        let name = type_name(&read(&t.join("name")).unwrap_or_default());
+        let (framebuffer_mib, max_instances) =
+            parse_mdev_description(&read(&t.join("description")).unwrap_or_default());
+        if !names(&t.join("devices")).is_empty() {
+            current = Some(name.clone());
+        }
+        types.push(VgpuType {
+            id,
+            mig_profile: mig_profile_of(&name),
+            name,
+            framebuffer_mib,
+            max_instances,
+        });
+    }
+    (types, current)
+}
+
+/// 벤더 VFIO: VF마다 `nvidia/creatable_vgpu_types`를 PF의 형식으로 모으고, VF `current_vgpu_type`(0 아님)을 PF의 지금
+/// 형식으로 둔다. 자리 수는 켠 VF 수(장치 메모리를 알면 메모리÷framebuffer와 작은 쪽). 벤더 VFIO VF가 하나라도 있으면 true.
+fn vendor_vfio_types(root: &Path, devices: &mut [GpuDevice]) -> bool {
+    let dir = pci_devices(root);
+    let mut found = false;
+    // PF 주소 → (형식 번호 → 이름), 지금 형식 번호
+    let mut types: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut current: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for d in devices.iter() {
+        let Some(pf) = &d.vf_of else { continue };
+        let nv = dir.join(&d.address).join("nvidia");
+        let Some(creatable) = read(&nv.join("creatable_vgpu_types")) else {
+            continue;
+        };
+        found = true;
+        types
+            .entry(pf.clone())
+            .or_default()
+            .extend(parse_creatable(&creatable));
+        if let Some(id) = read(&nv.join("current_vgpu_type")).filter(|t| t != "0" && !t.is_empty())
+        {
+            current.entry(pf.clone()).or_default().insert(id);
+        }
+    }
+    for d in devices.iter_mut() {
+        let Some(table) = types.get(&d.address) else {
+            continue;
+        };
+        let enabled = u64::from(d.vfs.map(|v| v.enabled).unwrap_or(0));
+        d.vgpu_types = table
+            .iter()
+            .map(|(id, name)| {
+                let fb = framebuffer_of(name);
+                let by_memory = d.memory_mib.filter(|_| fb > 0).map(|m| m / fb);
+                let max = by_memory.map_or(enabled, |m| m.min(enabled));
+                VgpuType {
+                    id: id.clone(),
+                    name: name.clone(),
+                    framebuffer_mib: fb,
+                    max_instances: u32::try_from(max).unwrap_or(u32::MAX),
+                    mig_profile: mig_profile_of(name),
+                }
+            })
+            .collect();
+        d.current_vgpu_type = current
+            .get(&d.address)
+            .and_then(|ids| ids.iter().find_map(|id| table.get(id)))
+            .cloned();
+    }
+    found
+}

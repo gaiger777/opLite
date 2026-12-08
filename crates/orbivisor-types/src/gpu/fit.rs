@@ -493,6 +493,7 @@ mod tests {
             mig: Some(MigState {
                 enabled: true,
                 reset_required: false,
+                layout_pending: false,
                 instances: vec![
                     MigInstance {
                         gi: 1,

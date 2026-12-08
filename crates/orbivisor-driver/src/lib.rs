@@ -7,6 +7,8 @@ pub mod distro;
 pub mod error;
 pub mod file_restore;
 pub mod firewall;
+// 노드 GPU 찾기·묶기·MIG(계획 94-2)
+pub mod gpu;
 pub mod hostcheck;
 pub mod hypervisor;
 pub mod migration;

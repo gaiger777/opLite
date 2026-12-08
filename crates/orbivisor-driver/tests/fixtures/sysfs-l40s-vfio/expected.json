@@ -1,0 +1,75 @@
+{
+  "devices": [
+    {
+      "address": "0000:41:00.0",
+      "current_vgpu_type": "L40S-4Q",
+      "device_id": "26b9",
+      "driver": "nvidia",
+      "iommu_group": 40,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 1,
+      "vendor": "nvidia",
+      "vendor_id": "10de",
+      "vfs": {
+        "enabled": 2,
+        "total": 32
+      },
+      "vgpu_types": [
+        {
+          "framebuffer_mib": 4096,
+          "id": "1155",
+          "max_instances": 2,
+          "name": "L40S-4Q"
+        },
+        {
+          "framebuffer_mib": 12288,
+          "id": "1157",
+          "max_instances": 2,
+          "name": "L40S-12Q"
+        }
+      ]
+    },
+    {
+      "address": "0000:41:00.4",
+      "device_id": "26b9",
+      "driver": "nvidia",
+      "iommu_group": 41,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 1,
+      "vendor": "nvidia",
+      "vendor_id": "10de",
+      "vf_of": "0000:41:00.0"
+    },
+    {
+      "address": "0000:41:00.5",
+      "device_id": "26b9",
+      "driver": "nvidia",
+      "iommu_group": 42,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 1,
+      "vendor": "nvidia",
+      "vendor_id": "10de",
+      "vf_of": "0000:41:00.0"
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "nvidia": {
+    "driver": "550.90.05",
+    "mode": "vendor_vfio",
+    "nvml": false,
+    "vgpu_manager": true
+  },
+  "vfio": true
+}

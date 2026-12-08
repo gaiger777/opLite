@@ -1,0 +1,49 @@
+{
+  "devices": [
+    {
+      "address": "0000:01:00.0",
+      "device_id": "24b0",
+      "driver": "nvidia",
+      "functions": [
+        "0000:01:00.1"
+      ],
+      "iommu_group": 1,
+      "isolation": {
+        "others": [
+          "0000:00:14.0"
+        ],
+        "state": "shared"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "nvidia",
+      "vendor_id": "10de"
+    },
+    {
+      "address": "0000:02:00.0",
+      "device_id": "24b0",
+      "driver": "vfio-pci",
+      "functions": [
+        "0000:02:00.1"
+      ],
+      "iommu_group": 2,
+      "isolation": {
+        "state": "isolated"
+      },
+      "model": "",
+      "numa_node": 0,
+      "vendor": "nvidia",
+      "vendor_id": "10de"
+    }
+  ],
+  "iommu": {
+    "enabled": true,
+    "interrupt_remapping": true
+  },
+  "nvidia": {
+    "driver": "550.90.05",
+    "nvml": false,
+    "vgpu_manager": false
+  },
+  "vfio": true
+}

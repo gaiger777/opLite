@@ -28,6 +28,7 @@ mod fence_watch;
 mod file_restore;
 mod firewall;
 mod flows;
+mod gpu;
 mod guest;
 mod hardware;
 mod host;
