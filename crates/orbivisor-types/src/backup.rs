@@ -442,6 +442,14 @@ pub struct RestoreRemap {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub labels: BTreeMap<String, String>,
+    /// 백업의 GPU 풀 이름 → 새 VM의 GPU 풀 이름(계획 94-5). 맵에 없는 이름은 그대로다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu_pools: BTreeMap<String, String>,
+    /// 새 VM에서 GPU 청구를 뺀다(계획 94-5)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub no_gpu: bool,
 }
 
 impl RestoreRemap {
@@ -457,6 +465,13 @@ impl RestoreRemap {
             if !spec.nics.iter().any(|n| &n.network == from) {
                 return Err(format!(
                     "networks: the backed-up VM has no NIC on network {from:?}"
+                ));
+            }
+        }
+        for from in self.gpu_pools.keys() {
+            if !spec.gpus.iter().any(|g| &g.pool == from) {
+                return Err(format!(
+                    "gpu_pools: the backed-up VM has no GPU of gpu pool {from:?}"
                 ));
             }
         }
@@ -494,6 +509,15 @@ impl RestoreRemap {
                 }
             }
             nic.security_groups = groups;
+        }
+        // GPU 청구(계획 94-5): 빼거나 풀 이름을 바꾼다.
+        if self.no_gpu {
+            spec.gpus.clear();
+        }
+        for g in &mut spec.gpus {
+            if let Some(to) = self.gpu_pools.get(&g.pool) {
+                g.pool.clone_from(to);
+            }
         }
         if self.cloud_init_networks.is_some() || self.cloud_init_dns.is_some() {
             let ci = spec.cloud_init.get_or_insert_with(Default::default);

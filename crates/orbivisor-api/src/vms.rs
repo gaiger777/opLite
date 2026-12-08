@@ -703,6 +703,10 @@ fn check_replication(state: &AppState, vm: &Vm, inv: &Inventory) -> Result<(), A
             }
         }
     }
+    // 계획 94-5: GPU 자리가 없는 대상은 막지 않고 알린다(HA가 그 복제본으로 켤 수 없다).
+    for warning in replica_gpu_warnings(vm, inv) {
+        tracing::warn!(vm = %vm.name, "{warning}");
+    }
     if spec.snapshot_schedule.is_some() || count_snapshots(state, vm.id)? > 0 {
         return Err(ApiError::conflict(
             "replication_unsupported",
@@ -713,6 +717,27 @@ fn check_replication(state: &AppState, vm: &Vm, inv: &Inventory) -> Result<(), A
         ));
     }
     Ok(())
+}
+
+/// 복제 대상 노드(계획 55) 가운데 이 GPU VM을 켤 GPU 자리가 없는 노드마다 경고(계획 94-5 — 막지 않는다: 그 노드가 죽은
+/// 노드의 VM을 복제본으로 켜려 해도 GPU가 없다). GPU 청구가 없으면 비어 있다.
+pub(crate) fn replica_gpu_warnings(vm: &Vm, inv: &Inventory) -> Vec<String> {
+    if vm.spec.gpus.is_empty() {
+        return Vec::new();
+    }
+    vm.spec
+        .replication
+        .iter()
+        .filter_map(|t| {
+            let node = inv.nodes.iter().find(|n| n.id == t.node)?;
+            gpu_starts(vm, inv, node).err().map(|e| {
+                format!(
+                    "replication target node {:?} cannot run the VM's GPUs ({e}); HA cannot start the VM from that replica",
+                    node.name
+                )
+            })
+        })
+        .collect()
 }
 
 /// 스펙의 CD-ROM 드라이브에 넣은 ISO 이름들(빈 드라이브는 빼고, 드라이브 순)
@@ -3041,6 +3066,138 @@ async fn pick_migration_target(state: &AppState, vm: &Vm) -> Result<Node, ApiErr
     )
     .map_err(|b| no_node(b.message))?;
     lookup::<NodeSpec>(&state.cluster, &target.to_string())
+}
+
+/// `POST /vms/{key}/move`의 요청(계획 94-5)
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VmMoveRequest {
+    /// 옮겨 갈 노드(이름이나 id)
+    pub node: String,
+    /// 끄고 옮겨 켠다. 지금은 `true`만 받는다(라이브는 `POST /vms/{key}/migrate`).
+    #[serde(default)]
+    pub cold: bool,
+}
+
+/// VM을 끄고 노드 `node`로 옮겨 다시 켤 Task(`vm-move-cold`)를 이 노드에 만든다(202, 계획 94-5). GPU VM처럼 라이브로 옮길 수
+/// 없는 VM을 옮기는 길이다. 꺼진 VM은 노드만 바꾼다. `cold`가 아니면 400, 모든 노드가 `gpu`를 알아야 하고(409
+/// `cluster_upgrading`), 템플릿은 409 `vm_is_template`, 이미 그 노드면 400, 바쁘면 409 `vm_busy`, 노드 로컬 풀 디스크가 있으면
+/// 409 `migration_unsupported`(공유 디스크만 옮긴다), 노드 로컬 풀의 ISO가 CD에 있으면 409 `cdrom_local`, 대상이 켤 수 없으면
+/// 409(GPU 자리 `insufficient_gpu` 같은 까닭 코드, 그 밖은 `no_capacity`), hard 배치 규칙을 어기면 409 `placement_rule`이다.
+/// Task는 대상에서 켜지 못하면 원래 노드에서 다시 켜고 실패한다.
+#[utoipa::path(post, path = "/vms/{key}/move", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = VmMoveRequest,
+    responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn move_vm(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<VmMoveRequest>,
+) -> Result<(StatusCode, Json<Task>), ApiError> {
+    if !req.cold {
+        return Err(ApiError::bad_request(
+            "only cold moves are supported here (cold: true); use POST /vms/{key}/migrate to migrate live",
+        ));
+    }
+    let vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    let target = lookup::<NodeSpec>(&state.cluster, &req.node)?;
+    let task = start_cold_move(&state, vm.id, target.id, state.node).await?;
+    audit.detail(format!("cold move to {}", target.name));
+    Ok((StatusCode::ACCEPTED, Json(task)))
+}
+
+/// [`move_vm`]의 확인을 하고 꺼서 옮기기 Task를 노드 `runner`에 만든다(비우기·HA 되돌아가기도 쓴다 — 권한은 보지 않는다).
+pub(crate) async fn start_cold_move(
+    state: &AppState,
+    vm: Uuid,
+    target: Uuid,
+    runner: Uuid,
+) -> Result<Task, ApiError> {
+    let _lock = state.vm_lock.lock().await;
+    require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
+    check_not_template(&vm)?;
+    if vm.status.fleet_held() {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!("VM {:?} is moving to or from another cluster", vm.name),
+        ));
+    }
+    let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
+    if vm.spec.node == Some(target.id) {
+        return Err(ApiError::bad_request(format!(
+            "VM {:?} is already on node {:?}",
+            vm.name, target.name
+        )));
+    }
+    check_not_busy(state, &vm)?;
+    check_no_snapshot_task(state, &vm)?;
+    let (_, tasks) = state.cluster.list::<TaskSpec>()?;
+    if tasks.iter().any(|t| {
+        t.spec.target == vm.id
+            && !t.status.state.is_finished()
+            && matches!(t.spec.op, TaskOp::VmMoveCold { .. } | TaskOp::VmHotplug)
+    }) {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "VM {:?} is being moved or changed; try again when the task has finished",
+                vm.name
+            ),
+        ));
+    }
+    let inv = Inventory::load(&state.cluster)?;
+    if !disk_moves(&vm.spec, &inv, None).is_empty() {
+        return Err(ApiError::conflict(
+            "migration_unsupported",
+            format!(
+                "VM {:?} has disks on node-local pools; a cold move moves only VMs on shared storage",
+                vm.name
+            ),
+        ));
+    }
+    if let Some(message) = local_cdrom(&vm, &inv) {
+        return Err(ApiError::conflict("cdrom_local", message));
+    }
+    cold_move_fits(&vm, &inv, target.id)?;
+    create_task(
+        &state.cluster,
+        TaskOp::VmMoveCold { node: target.id },
+        vm.id,
+        runner,
+    )
+    .await
+}
+
+/// 꺼서 옮길 VM을 노드 `target`에서 켤 수 있는지(켤 때와 같은 노드 조건 — GPU 자리·노드 그룹·아끼기 포함 — 과 hard 배치
+/// 규칙). 아니면 409(까닭 코드, 그 밖의 노드 조건은 `no_capacity`, 규칙은 `placement_rule`)다. 꺼서 옮기기 Task도 끈 뒤 다시
+/// 본다.
+pub(crate) fn cold_move_fits(vm: &Vm, inv: &Inventory, target: Uuid) -> Result<(), ApiError> {
+    let Some(node) = inv.nodes.iter().find(|n| n.id == target) else {
+        return Err(ApiError::not_found(format!("node {target} not found")));
+    };
+    crate::scheduler::vm_fits_why(vm, inv, node, &Assign::default()).map_err(|e| {
+        let code = match &e {
+            crate::scheduler::FitError::Other(_) => "no_capacity",
+            e => e.code(),
+        };
+        ApiError::conflict(code, format!("cannot move VM {:?}: {e}", vm.name))
+    })?;
+    let broken = hard_violations(vm, node, inv, &Assign::default());
+    if !broken.is_empty() {
+        return Err(ApiError::conflict(
+            "placement_rule",
+            format!(
+                "cannot move VM {:?} to node {:?}: placement rule {}",
+                vm.name,
+                node.name,
+                broken.join(", ")
+            ),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]

@@ -1185,6 +1185,7 @@ async fn restarting_clears_the_relocation_request_and_the_ha_error() {
             relocated_from: Some(from),
             error: Some("gave up after 1 relocations".into()),
             evict: None,
+            waiting: None,
         }),
         ..Default::default()
     };

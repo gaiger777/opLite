@@ -2,7 +2,8 @@
 //! 마이그레이션한다. 옮기지 못한 VM은 건너뛰고 끝에 이유와 함께 실패로 알린다. 이 노드로 들어오던
 //! 마이그레이션은 끝나기를 기다려 그 VM도 옮기므로, 성공하면 노드가 비어 있다. hard `affinity`로 묶인 VM은
 //! 묶음 전체를 받을 수 있는 노드로 차례로 옮긴다(첫 VM이 간 뒤 나머지는 규칙 때문에 그 노드로만 간다). 그 노드의
-//! 파일 복원 세션(계획 69)은 먼저 닫는다.
+//! 파일 복원 세션(계획 69)은 먼저 닫는다. GPU VM(계획 94-5)은 라이브로 옮기지 않고 VM의 `gpu_policy`대로 한다: `block`이면
+//! 남기고 끝에 "N GPU VM(s) block the drain: …"으로 실패, `restart`면 꺼서 옮기기(`vm-move-cold`), `stop`이면 끈다.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Duration;
@@ -33,6 +34,8 @@ enum Outcome {
     Gone,
     /// 옮기지 못했다(이유)
     NotMoved(String),
+    /// 정책 `block`인 GPU VM이라 옮기지 않았다(계획 94-5)
+    GpuBlocked,
     /// 묶음의 한 구성원 때문에 묶음 전체를 옮기지 못했다(상대들 id·이름·이유, 이 VM의 이유). 막은 구성원이
     /// 아닌 구성원의 이유는 `affinity partner <막은 구성원>: <이유>`다.
     BundleNotMoved(Vec<(Uuid, String, String)>, String),
@@ -69,6 +72,8 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let mut gone: HashMap<Uuid, u32> = HashMap::new();
     // 옮기지 못한 VM(id → 이름, 이유). 다시 보지 않는다.
     let mut not_moved: HashMap<Uuid, (String, String)> = HashMap::new();
+    // 정책 `block`으로 남긴 GPU VM(계획 94-5 — `not_moved`에도 있다)
+    let mut gpu_blocked: HashSet<Uuid> = HashSet::new();
     loop {
         in_maintenance(ctx, node)?;
         let (_, mut vms) = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?;
@@ -99,7 +104,17 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             let mut scoring = score::scorer(&state, true).await;
             scoring.loads = scoring.loads.without_vms();
             let scorer = scoring.scorer();
-            match move_vm(ctx, &state, node, &vm, &not_moved, &scorer).await? {
+            let outcome = if crate::scheduler::gpu_vm(&vm) {
+                let outcome = move_gpu_vm(ctx, &state, node, &vm, &scorer).await?;
+                if matches!(outcome, Outcome::GpuBlocked) {
+                    gpu_blocked.insert(vm.id);
+                }
+                outcome
+            } else {
+                move_vm(ctx, &state, node, &vm, &not_moved, &scorer).await?
+            };
+            match outcome {
+                Outcome::GpuBlocked => Some(GPU_BLOCK.to_string()),
                 Outcome::Moved => {
                     moved.insert(vm.id);
                     None
@@ -125,17 +140,99 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     if not_moved.is_empty() {
         return Ok(());
     }
-    let mut not_moved: Vec<(String, String)> = not_moved.into_values().collect();
-    not_moved.sort();
-    let list: Vec<String> = not_moved
-        .iter()
-        .map(|(name, reason)| format!("{name} ({reason})"))
-        .collect();
-    Err(format!(
-        "{} VM(s) were not moved: {}",
-        not_moved.len(),
-        list.join(", ")
-    ))
+    // 계획 94-5: 정책 `block`인 GPU VM은 따로 앞에 적는다(지금 옮길 수 없는 VM과 같은 모양).
+    let (blocked, not_moved): (Vec<_>, Vec<_>) = not_moved
+        .into_iter()
+        .partition(|(id, _)| gpu_blocked.contains(id));
+    let mut parts = Vec::new();
+    for (list, what) in [
+        (blocked, "GPU VM(s) block the drain"),
+        (not_moved, "VM(s) were not moved"),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        let mut list: Vec<(String, String)> = list.into_iter().map(|(_, v)| v).collect();
+        list.sort();
+        let names: Vec<String> = list
+            .iter()
+            .map(|(name, reason)| format!("{name} ({reason})"))
+            .collect();
+        parts.push(format!("{} {what}: {}", list.len(), names.join(", ")));
+    }
+    Err(parts.join("; "))
+}
+
+/// 정책 `block`인 GPU VM이 비우기를 막는 까닭
+const GPU_BLOCK: &str =
+    "gpu_policy block: stop it, move it with `vm move --cold` or set gpu_policy restart or stop";
+
+/// GPU VM 하나를 그 정책대로 다룬다(계획 94-5): `block`은 남기고, `restart`는 받을 노드를 켤 때의 조건(GPU 자리)으로 골라 꺼서
+/// 옮기고 그 Task를 기다리며, `stop`은 끄고 꺼지기를 기다린다.
+async fn move_gpu_vm(
+    ctx: &Ctx,
+    state: &AppState,
+    node: Uuid,
+    vm: &Vm,
+    scorer: &Scorer<'_>,
+) -> Result<Outcome, String> {
+    use orbivisor_types::gpu::GpuMovePolicy;
+    match settle(ctx, node, vm.id).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(Outcome::Gone),
+        Err(e) => return Ok(Outcome::NotMoved(e)),
+    }
+    in_maintenance(ctx, node)?;
+    match crate::scheduler::gpu_policy(vm) {
+        GpuMovePolicy::Block => Ok(Outcome::GpuBlocked),
+        GpuMovePolicy::Stop => {
+            if let Err(e) = crate::vms::modify_spec(state, vm.id, |spec| {
+                spec.power = PowerState::Stopped;
+                Ok(())
+            })
+            .await
+            {
+                return Ok(Outcome::NotMoved(e.message));
+            }
+            let deadline = Instant::now() + ctx.config.migration_timeout;
+            loop {
+                let Some(now) = ctx
+                    .cluster
+                    .get::<VmSpec>(vm.id)
+                    .map_err(|e| e.to_string())?
+                else {
+                    return Ok(Outcome::Gone);
+                };
+                if now.spec.power == PowerState::Running {
+                    return Ok(Outcome::NotMoved("started again during the drain".into()));
+                }
+                if matches!(now.status.phase, VmPhase::Stopped | VmPhase::Failed) {
+                    return Ok(Outcome::Moved);
+                }
+                if Instant::now() >= deadline {
+                    return Ok(Outcome::NotMoved("did not stop in time".into()));
+                }
+                tokio::time::sleep(ctx.config.poll_interval).await;
+            }
+        }
+        GpuMovePolicy::Restart => {
+            let inv = match Inventory::load(&ctx.cluster) {
+                Ok(inv) => inv,
+                Err(e) => return Ok(Outcome::NotMoved(e.to_string())),
+            };
+            // 이 노드는 유지보수라 고르지 않는다. 받을 노드가 없으면 그 까닭(GPU 자리면 무엇이 모자란지)이다.
+            let target = match crate::scheduler::schedule_with(vm, &inv, scorer) {
+                Ok(target) => target,
+                Err(e) => return Ok(Outcome::NotMoved(e.to_string())),
+            };
+            match crate::vms::start_cold_move(state, vm.id, target, node).await {
+                Ok(task) => {
+                    Ok(wait_migration(ctx, task.id, migration_wait(&ctx.config, false)).await)
+                }
+                Err(e) => Ok(rejected(e)),
+            }
+        }
+    }
 }
 
 /// 노드를 다시 읽는다. 유지보수가 끝났거나 노드가 지워졌으면 비우기를 멈추는 오류다.
@@ -350,6 +447,13 @@ pub(crate) fn target(
     // HVF는 이 노드의 hypervisor 이름으로만 알 수 있다(macOS 노드).
     if hypervisor == HVF {
         return Err(Blocked::coded("hvf_node", "hvf node"));
+    }
+    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다(비우기는 정책대로 한다).
+    if bundle.iter().any(crate::scheduler::gpu_vm) {
+        return Err(Blocked::coded(
+            "gpu_live_migration_unsupported",
+            "GPU VM (not migrated live)",
+        ));
     }
     match pick_target(bundle, inv, all_moves, scorer) {
         Ok(target) => Ok(target),

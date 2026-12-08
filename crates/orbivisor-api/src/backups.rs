@@ -88,6 +88,13 @@ pub struct RestoreRequest {
     /// cloud-init DNS(계획 76 §3.3 — 복구 계획 IP 규칙의 `dns`). 주면 새 VM의 cloud-init `dns`를 이것으로 바꾼다.
     #[serde(default)]
     pub cloud_init_dns: Option<CloudInitDns>,
+    /// 백업의 GPU 풀 이름 → 이 클러스터의 GPU 풀 이름(계획 94-5). 맵에 없는 이름은 같은 이름이어야 한다(아니면 400
+    /// `gpu_pool_missing`). 모든 노드가 `gpu`를 알아야 한다.
+    #[serde(default)]
+    pub gpu_pools: BTreeMap<String, String>,
+    /// 새 VM에서 GPU 청구를 뺀다(계획 94-5)
+    #[serde(default)]
+    pub no_gpu: bool,
     /// 새 VM에 처음부터 달 라벨(DR 엔진만 — 요청 본문에는 없다, 계획 76 리뷰 2)
     #[serde(skip)]
     pub labels: BTreeMap<String, String>,
@@ -101,6 +108,8 @@ impl RestoreRequest {
             || !self.security_groups.is_empty()
             || self.cloud_init_networks.is_some()
             || self.cloud_init_dns.is_some()
+            || !self.gpu_pools.is_empty()
+            || self.no_gpu
     }
 }
 
@@ -877,6 +886,9 @@ pub(crate) async fn start_restore(
     if req.remaps() {
         require_feature(&state.cluster, RESTORE_REMAP)?;
     }
+    if !req.gpu_pools.is_empty() || req.no_gpu {
+        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    }
     check_name(&req.name)?;
     // 복원 맵(계획 76 §3.3): 원본 이름은 백업에 있어야 한다. 아래 검사(네트워크·보안 그룹이 있는지, 권한)는 맵을 쓴
     // 스펙으로 본다.
@@ -886,6 +898,8 @@ pub(crate) async fn start_restore(
         cloud_init_networks: req.cloud_init_networks.take(),
         cloud_init_dns: req.cloud_init_dns.take(),
         labels: std::mem::take(&mut req.labels),
+        gpu_pools: std::mem::take(&mut req.gpu_pools),
+        no_gpu: req.no_gpu,
     };
     remap
         .check(&backup.spec.vm_spec)
@@ -989,6 +1003,7 @@ pub(crate) async fn start_restore(
     }
     check_nic_qos(&state, spec)?;
     check_security_groups(&state, spec)?;
+    check_gpu_pools(&state, spec)?;
     let target = find_pool(&state, &req.pool)?;
     let node = if let Some(store) = &backup.spec.store {
         restore_store_node(&state, &backup, store, &target, req.node.as_deref())?
@@ -1081,6 +1096,25 @@ pub(crate) async fn start_restore(
         }
     };
     create_task(&state.cluster, op, Uuid::now_v7(), node).await
+}
+
+/// 되살릴 VM의 GPU 풀(계획 94-5 — 복원 맵을 쓴 뒤)이 이 클러스터에 있어야 한다. 없으면 400 `gpu_pool_missing`(`gpu_pools`로
+/// 바꾸거나 `no_gpu`로 뺀다). 복원 일을 하는 노드에는 GPU 조건이 없다(디스크만 쓴다 — 켜기는 켜기 길이 본다).
+fn check_gpu_pools(state: &AppState, spec: &VmSpec) -> Result<(), ApiError> {
+    for g in &spec.gpus {
+        if state
+            .cluster
+            .get_by_name::<orbivisor_types::gpu::GpuPoolSpec>(&g.pool)?
+            .is_none()
+        {
+            return Err(ApiError::bad_request(format!(
+                "gpu pool {:?} not found; map it with gpu_pools or drop the GPUs with no_gpu",
+                g.pool
+            ))
+            .with_code("gpu_pool_missing"));
+        }
+    }
+    Ok(())
 }
 
 /// 저장소 백업(계획 68 §8.6)을 되살릴 노드: `node`(저장소와 대상 풀을 쓸 수 있어야 함, 아니면 409 `store_not_on_node`·

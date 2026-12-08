@@ -123,6 +123,16 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
         ));
     }
     crate::snapshots::check_not_busy(state, vm)?;
+    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다(꺼서 `fleet-move`로 옮긴다).
+    if crate::scheduler::gpu_vm(vm) {
+        return Err(ApiError::conflict(
+            "gpu_live_migration_unsupported",
+            format!(
+                "VM {:?} has GPUs and cannot be migrated live; stop it and move it with fleet-move",
+                vm.name
+            ),
+        ));
+    }
     if vm.spec.power != PowerState::Running || vm.status.phase != VmPhase::Running {
         return Err(ApiError::conflict(
             "vm_not_running",
@@ -303,7 +313,7 @@ pub(crate) fn base_incoming_request(
         vm: FleetIncomingVm {
             id: vm.id,
             name: req.name.clone().unwrap_or_else(|| vm.name.clone()),
-            spec: vm.spec.clone(),
+            spec: gpu_mapped(&vm.spec, &req.gpu_pools),
             labels: vm.labels.clone(),
         },
         node: req.node.clone(),
@@ -599,6 +609,17 @@ pub async fn resolve_fleet_migrate(
     }))
 }
 
+/// 대상에 보낼 스펙(계획 94-5): GPU 청구의 풀 이름을 `gpu_pools`로 바꾸고(없는 이름은 같은 이름) 수동 고정 장치(`device`)는
+/// 뺀다(다른 클러스터의 장치다).
+fn gpu_mapped(spec: &VmSpec, gpu_pools: &BTreeMap<String, String>) -> VmSpec {
+    let mut spec = spec.clone();
+    for g in &mut spec.gpus {
+        g.pool = fm::mapped(gpu_pools, &g.pool).to_string();
+        g.device = None;
+    }
+    spec
+}
+
 /// 원격 기능(설계 §10.1 — 원격의 모든 노드가 `fleet-migrate`를 알아야): 모르면 409 `remote_upgrading{remote, feature}`,
 /// 원격이 막으면 409 `remote_rejected`, 닿지 않으면 502 `remote_unreachable`
 async fn check_remote_feature(
@@ -634,6 +655,10 @@ async fn check_remote_feature(
             LVM_SHARED_IDENTITY,
             "moving disks of shared LVM pools between clusters",
         ));
+    }
+    // 계획 94-5: GPU 청구는 `gpu`를 모르는 대상이 풀지 못한다.
+    if !body.vm.spec.gpus.is_empty() && !knows(orbivisor_types::node::GPU) {
+        return Err(upgrading(orbivisor_types::node::GPU, "VMs with GPUs"));
     }
     Ok(())
 }
@@ -885,4 +910,26 @@ pub async fn fleet_move_vm(
     ));
     audit.folders([vm.spec.folder]);
     Ok((StatusCode::ACCEPTED, Json(task)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use orbivisor_types::gpu::GpuRequest;
+
+    use super::*;
+
+    /// 계획 94-5: 대상에 보낼 GPU 청구는 풀 맵대로(없는 이름은 같은 이름) 바뀌고 수동 고정 장치는 빠진다.
+    #[test]
+    fn gpu_claims_follow_the_pool_map_without_devices() {
+        let spec: VmSpec = serde_json::from_value(json!({
+            "cpu": { "cores": 1 }, "memory_mib": 256, "machine": "virt",
+            "gpus": [ { "pool": "a100", "device": "0000:40:00.0" }, { "pool": "l4" } ]
+        }))
+        .unwrap();
+        let map = BTreeMap::from([("a100".to_string(), "h100".to_string())]);
+        assert_eq!(
+            gpu_mapped(&spec, &map).gpus,
+            vec![GpuRequest::new("h100"), GpuRequest::new("l4")]
+        );
+    }
 }

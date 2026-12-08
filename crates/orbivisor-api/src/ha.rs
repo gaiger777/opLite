@@ -34,6 +34,7 @@ use orbivisor_cluster::types::{Command, LeaderRequest, NodeId, Rejection};
 use orbivisor_cluster::{Cluster, ClusterError, Leases, Typed};
 use orbivisor_types::fence::NodeFenceSpec;
 use orbivisor_types::firmware::tpm_unavailable;
+use orbivisor_types::gpu::GpuMovePolicy;
 use orbivisor_types::node::{FAST_HA, HA_CHECKS, Node, NodeSpec, ha_capable};
 use orbivisor_types::replication::{
     ReplicaRecovery, ReplicaStatus, ReplicationState, ReplicationTarget,
@@ -57,17 +58,20 @@ use crate::placement::{self, Assign, Candidate};
 use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
-    Admission, Inventory, disk_moves, failover_shortfall, node_fits_admit, replica_fits_admit,
-    replica_migration_fits, replica_migration_fits_with, replica_moves, reserve_check,
-    vm_fits_admit,
+    Admission, Inventory, disk_moves, failover_shortfall, gpu_policy, gpu_shortfall, gpu_vm,
+    node_fits_admit, replica_fits_admit, replica_migration_fits, replica_migration_fits_with,
+    replica_moves, reserve_check, vm_fits, vm_fits_admit,
 };
 use crate::score::{Loads, Scorer};
 use crate::simulate::{failure_outcome, readiness};
 use crate::state::AppState;
-use crate::vms::{RuleCheck, start_migration};
+use crate::vms::{RuleCheck, start_cold_move, start_migration};
 
 /// 옮길 노드를 찾지 못한 HA VM의 `last_error`
 const NO_NODE: &str = "HA cannot find a node for this VM";
+
+/// GPU 자리가 없어 기다리는 HA VM의 `ha.waiting`(계획 94-5)
+pub(crate) const INSUFFICIENT_GPU: &str = "insufficient_gpu";
 
 /// 옮긴 기록(`status.ha.relocations`)을 세는 창. reconciler가 재시작을 세는 창(`restart.window`)과 같다.
 pub(crate) const RELOCATE_WINDOW: Duration = Duration::from_secs(600);
@@ -1326,6 +1330,7 @@ async fn recover_vm(
         .map(|ha| VmHaStatus {
             error: None,
             relocate_from: None,
+            waiting: None,
             ..ha
         })
         .filter(|ha| *ha != VmHaStatus::default());
@@ -1461,11 +1466,24 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
             tracing::warn!(vm = %vm.name, rules = ?rules, "HA recovery breaks placement rules that allow it (ha_may_violate)");
             Ok(Some(target))
         }
-        Pick::NoNode(_) => {
+        Pick::NoNode(_) | Pick::NoGpu(_) => {
             let error = pick_error(&pick).unwrap_or_default();
-            if vm.status.last_error.as_ref() != Some(&error) {
+            // 계획 94-5: GPU 자리가 없으면 `ha.waiting: insufficient_gpu`(DPM이 그 풀의 대기 노드를 깨운다)
+            let waiting = matches!(pick, Pick::NoGpu(_)).then(|| INSUFFICIENT_GPU.to_string());
+            let was = vm.status.ha.as_ref().and_then(|ha| ha.waiting.clone());
+            if vm.status.last_error.as_ref() != Some(&error) || was != waiting {
+                let ha = if was == waiting {
+                    vm.status.ha.clone()
+                } else {
+                    Some(VmHaStatus {
+                        waiting,
+                        ..vm.status.ha.clone().unwrap_or_default()
+                    })
+                    .filter(|ha| *ha != VmHaStatus::default())
+                };
                 let status = VmStatus {
                     last_error: Some(error.clone()),
+                    ha,
                     ..vm.status.clone()
                 };
                 update_status_checked::<VmSpec>(ctx, vm.id, vm.revision, &status).await?;
@@ -1498,6 +1516,7 @@ async fn placed(ctx: Ctx<'_>, vm: &Vm, pick: Pick) -> Result<Option<Uuid>, Clust
 pub(crate) fn pick_error(pick: &Pick) -> Option<String> {
     match pick {
         Pick::NoNode(detail) => Some(detail.clone().unwrap_or_else(|| NO_NODE.into())),
+        Pick::NoGpu(why) => Some(format!("{NO_NODE}: {why}")),
         Pick::Blocked(rules) => Some(format!(
             "HA cannot place this VM: placement rule {}",
             rules.join(", ")
@@ -1631,7 +1650,11 @@ async fn relocate_vm(
                 Some(error) if error.starts_with("HA check ") => format!("relocating: {error}"),
                 _ => format!("relocating: the VM failed too often on node {}", from.name),
             }),
-            ha: Some(VmHaStatus { error: None, ..ha }),
+            ha: Some(VmHaStatus {
+                error: None,
+                waiting: None,
+                ..ha
+            }),
             ..vm.status.clone()
         };
         revision = update_status_checked::<VmSpec>(ctx, vm.id, revision, &status).await?;
@@ -1659,6 +1682,8 @@ pub(crate) enum Pick {
     Violating(Uuid, Vec<String>),
     /// 노드 조건부터 맞는 노드가 없다. 노드 로컬 풀 디스크에 쓸 수 있는 복제본이 없어서이면 그 문구다.
     NoNode(Option<String>),
+    /// GPU VM: 노드 조건에 맞는 노드가 없다(GPU 자리가 모자란 노드가 있으면 무엇이 왜 모자란지 — 계획 94-5 `insufficient_gpu`)
+    NoGpu(String),
     /// 노드 조건에 맞는 노드를 모두 막는 hard 규칙(이름 순)
     Blocked(Vec<String>),
 }
@@ -1686,6 +1711,11 @@ pub(crate) fn pick(
         }
     };
     match pick_by(vm, inv, assign, &eligible, scorer, replicas, fits_on) {
+        // 계획 94-5: GPU VM은 GPU 자리를 기다린다(GPU 노드가 모두 꺼졌거나 대기여도 — DPM이 그 풀의 노드를 깨운다).
+        Pick::NoNode(None) if !vm.spec.gpus.is_empty() => Pick::NoGpu(
+            gpu_shortfall(vm, inv, assign, &eligible, admission)
+                .unwrap_or_else(|| "no online node can take its GPUs".into()),
+        ),
         Pick::NoNode(None) if admission == Admission::Failover => Pick::NoNode(
             failover_shortfall(vm, inv, assign, &eligible, replicas)
                 .map(|why| format!("{NO_NODE}: {why}")),
@@ -1704,6 +1734,10 @@ pub(crate) fn pick_live(
     eligible: impl Fn(&Node) -> bool,
     scorer: &Scorer,
 ) -> Pick {
+    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다.
+    if gpu_vm(vm) {
+        return Pick::NoNode(Some(format!("{NO_NODE}: GPU VMs cannot be migrated live")));
+    }
     let fits_on = |n: &Node| replica_migration_fits_with(vm, inv, n, assign).is_ok();
     pick_by(vm, inv, assign, eligible, scorer, true, fits_on)
 }
@@ -2017,7 +2051,14 @@ impl Failback {
                     .get(&n.id)
                     .is_some_and(|since| now.saturating_duration_since(*since) >= after)
             })
-            .filter(|n| replica_migration_fits(vm, inv, n).is_ok())
+            // GPU VM(정책 `restart`)은 꺼서 옮기므로 켤 때의 조건(GPU 자리)을 본다(계획 94-5).
+            .filter(|n| {
+                if gpu_vm(vm) {
+                    vm_fits(vm, inv, n, &assign).is_ok()
+                } else {
+                    replica_migration_fits(vm, inv, n).is_ok()
+                }
+            })
             .filter(|n| placement::hard_violations(vm, n, inv, &assign).is_empty())
             .filter(|n| !health.blocks(vm, n, inv))
             .map(|n| placement::score_with(vm, n, inv, &assign, scorer))
@@ -2071,20 +2112,30 @@ async fn fail_back(
         .collect();
     vms.sort_by(|a, b| a.name.cmp(&b.name));
     for vm in vms {
+        // 계획 94-5: GPU VM은 라이브로 옮기지 않는다. 정책이 `restart`면 꺼서 옮긴다.
+        let gpu = gpu_vm(vm);
+        if gpu && gpu_policy(vm) != GpuMovePolicy::Restart {
+            continue;
+        }
         let Some(target) = failback.target(vm, inv, now, after, health, scorer) else {
             continue;
         };
-        match start_migration(
-            ctx.state,
-            vm.id,
-            target,
-            None,
-            vm.spec.node,
-            RuleCheck::Enforce,
-        )
-        .await
-        {
-            Ok((task, _)) => {
+        let started = if gpu {
+            start_cold_move(ctx.state, vm.id, target, ctx.state.node).await
+        } else {
+            start_migration(
+                ctx.state,
+                vm.id,
+                target,
+                None,
+                vm.spec.node,
+                RuleCheck::Enforce,
+            )
+            .await
+            .map(|(task, _)| task)
+        };
+        match started {
+            Ok(task) => {
                 tracing::info!(vm = %vm.name, node = %target, task = %task.id, "HA failback: migrating the VM to a preferred node of its group");
                 failback.task = Some(task.id);
                 failback.refused.remove(&vm.id);

@@ -635,6 +635,8 @@ pub enum DpmRefusal {
     WakeFailed,
     UnmovableVm,
     LocalDisks,
+    /// GPU VM이 돈다(계획 94-5 — 라이브로 옮길 수 없다)
+    GpuVms,
     ReplicaTarget,
     Backup,
     HaReadiness,
@@ -648,7 +650,7 @@ pub enum DpmRefusal {
 
 impl DpmRefusal {
     /// 모든 코드(규칙 차례)
-    pub const ALL: [DpmRefusal; 27] = [
+    pub const ALL: [DpmRefusal; 28] = [
         Self::Voter,
         Self::Leader,
         Self::Witness,
@@ -667,6 +669,7 @@ impl DpmRefusal {
         Self::WakeFailed,
         Self::UnmovableVm,
         Self::LocalDisks,
+        Self::GpuVms,
         Self::ReplicaTarget,
         Self::Backup,
         Self::HaReadiness,
@@ -690,7 +693,7 @@ impl DpmRefusal {
             NoWake | WakeUnverified | BmcUnreachable => 6,
             Hardware | WakeFailed => 7,
             UnmovableVm => 8,
-            LocalDisks => 9,
+            LocalDisks | GpuVms => 9,
             ReplicaTarget | Backup => 10,
             HaReadiness | HaReserve | Overcommit | Load => 11,
             MinHosts | Cooldown | Window => 12,
@@ -719,6 +722,7 @@ impl DpmRefusal {
             WakeFailed => "wake_failed",
             UnmovableVm => "unmovable_vm",
             LocalDisks => "local_disks",
+            GpuVms => "gpu_vms",
             ReplicaTarget => "replica_target",
             Backup => "backup",
             HaReadiness => "ha_readiness",
@@ -770,6 +774,8 @@ pub enum WakeReason {
     HaReadiness,
     NodeFailure,
     Shortfall,
+    /// HA가 GPU 자리를 기다리는 VM이 있고 이 대기 노드가 그 풀의 장치를 가졌다(계획 94-5)
+    InsufficientGpu,
     /// 모드를 `off`로 바꿈
     ModeOff,
     /// 노드를 `dpm: exclude`로 바꿈
@@ -781,7 +787,11 @@ impl WakeReason {
     pub fn safety(self) -> bool {
         matches!(
             self,
-            Self::HaReadiness | Self::NodeFailure | Self::ModeOff | Self::Excluded
+            Self::HaReadiness
+                | Self::NodeFailure
+                | Self::ModeOff
+                | Self::Excluded
+                | Self::InsufficientGpu
         )
     }
 }
@@ -814,6 +824,11 @@ pub struct DpmNode {
     pub bmc_reachable: Option<bool>,
     /// 이 노드의 노드 로컬 풀 볼륨을 쓰는 VM 수(켜진·꺼진)
     pub local_disk_vms: u32,
+    /// 이 노드에서 도는 GPU VM 수(계획 94-5 — 라이브로 옮길 수 없어 끄지 않는다)
+    pub gpu_vms: u32,
+    /// 이 노드가 장치를 가진 GPU 풀 가운데 HA가 GPU 자리를 기다리는 VM(`ha.waiting: insufficient_gpu`)이 쓰는 풀이 있다
+    /// (깨우기 `insufficient_gpu`)
+    pub gpu_wanted: bool,
     /// 로컬 디스크 복제(계획 55)의 복제 대상
     pub replica_target: bool,
     /// 백업 저장소(노드 로컬)·파일 복원 세션·도는 백업·복제 Task가 있음
@@ -1363,6 +1378,17 @@ fn cheap_rules(
             format!("{} VM(s) use node-local volumes", n.local_disk_vms),
         ));
     }
+    // 9: GPU VM은 라이브로 옮기지 못한다(계획 94-5). 빈 GPU 노드는 끌 수 있다.
+    if n.gpu_vms > 0 {
+        return Err(skip(
+            n,
+            DpmRefusal::GpuVms,
+            format!(
+                "{} GPU VM(s) run here and cannot be migrated live",
+                n.gpu_vms
+            ),
+        ));
+    }
     // 10
     if n.replica_target {
         return Err(skip(
@@ -1703,7 +1729,17 @@ pub fn plan(inputs: &DpmInputs) -> DpmPlan {
                 .into_iter()
                 .flatten()
                 .any(|u| u > high);
-            let reason = if load {
+            // 계획 94-5: GPU 자리를 기다리는 VM이 있으면 그 풀의 장치를 가진 대기 노드를 먼저 깨운다.
+            let gpu = order
+                .iter()
+                .copied()
+                .find(|n| n.gpu_wanted && !wake.iter().any(|(w, _)| w.id == n.id));
+            if let Some(n) = gpu {
+                wake.push((n, WakeReason::InsufficientGpu));
+            }
+            let reason = if !wake.is_empty() {
+                None
+            } else if load {
                 Some(WakeReason::Load)
             } else if ahead {
                 Some(WakeReason::Lookahead)

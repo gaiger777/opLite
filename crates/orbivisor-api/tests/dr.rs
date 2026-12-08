@@ -17,6 +17,7 @@ use orbivisor_types::dr::{
     DR_LABEL, DR_TEST_LABEL, DrPhase, DrRun, DrRunKind, DrRunSpec, DrRunState, DrRunStatus,
     RecoveryPlanSpec,
 };
+use orbivisor_types::gpu::{GpuMode, GpuPool, GpuPoolSpec, GpuRequest, GpuSelector};
 use orbivisor_types::node::{DR_PLANS, NodeSpec};
 use orbivisor_types::remote::RemoteSpec;
 use orbivisor_types::resource::Resource;
@@ -537,6 +538,70 @@ async fn finished_run(
     .unwrap();
     env.cluster.create(&run).await.unwrap();
     run
+}
+
+/// 보고서의 장애 조치 준비에서 `web1`의 GPU 풀 문제
+async fn gpu_issues(env: &Env, plan: &str) -> Vec<Value> {
+    let (status, r) = env
+        .admin()
+        .await
+        .get(&format!("/dr-plans/{plan}/report"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    r["failover_readiness"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["vm"] == "web1")
+        .flat_map(|v| v["issues"].as_array().cloned().unwrap_or_default())
+        .filter(|i| i["kind"] == "gpu-pool")
+        .collect()
+}
+
+/// 계획 94-5: 장애 조치 준비가 백업 VM의 GPU 풀을 본다 — 계획의 `gpu_pools` 맵 뒤의 이름이 이 클러스터에 없으면 `gpu-pool`.
+#[tokio::test]
+async fn failover_readiness_checks_gpu_pools() {
+    let env = dr_env().await;
+    let id = copy(&env, "web1-a", "web1", CA, 60).await;
+    let b = env.cluster.get::<BackupSpec>(id).unwrap().unwrap();
+    let mut spec = b.spec.clone();
+    spec.vm_spec.gpus = vec![GpuRequest::new("a100")];
+    env.cluster
+        .update_spec(id, None, b.labels.clone(), &spec)
+        .await
+        .unwrap();
+    let pool: GpuPool = Resource::new(
+        "h100",
+        GpuPoolSpec {
+            mode: GpuMode::Passthrough,
+            select: Some(GpuSelector {
+                vendor_id: "10de".into(),
+                device_ids: vec!["2330".into()],
+                ..Default::default()
+            }),
+            devices: vec![],
+            vgpu_types: vec![],
+            mig_layout: vec![],
+            allowed_folders: vec![],
+            description: None,
+            enabled: true,
+        },
+    );
+    env.cluster.create(&pool).await.unwrap();
+    create_plan(&env, "web-tier").await;
+    assert_eq!(
+        gpu_issues(&env, "web-tier").await,
+        [json!({ "kind": "gpu-pool", "name": "a100" })]
+    );
+    let mut spec = plan("web-tier")["spec"].clone();
+    spec["gpu_pools"] = json!({ "a100": "h100" });
+    let (status, body) = env
+        .admin()
+        .await
+        .put("/dr-plans/web-tier", json!({ "spec": spec }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(gpu_issues(&env, "web-tier").await.is_empty());
 }
 
 fn step(vm: &str, phase: &str) -> Value {

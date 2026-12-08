@@ -118,6 +118,10 @@ pub struct RecoveryPlanSpec {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub test_networks: BTreeMap<String, String>,
+    /// 원본 GPU 풀 → DR GPU 풀(계획 94-5). 없는 이름은 같은 이름이다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub gpu_pools: BTreeMap<String, String>,
     /// 계획된 이전: 운영 쪽에 그 VM의 지난 백업이 없을 때 마지막 백업을 뜰 운영 쪽 백업 풀(VM마다 덮어씀). 지난 백업이
     /// 있으면 그 백업의 풀·저장소를 쓴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -930,7 +934,14 @@ pub fn failover_readiness_at(
     plan.vms()
         .map(|(_, v)| {
             let point = source_ca.and_then(|ca| best_point(&v.vm, backups, ca, before, &by_id));
-            vm_readiness(plan, v, point.map(|b| b.spec.vm_spec.nics.as_slice()), here)
+            let gpus = point.map_or(&[][..], |b| b.spec.vm_spec.gpus.as_slice());
+            vm_readiness(
+                plan,
+                v,
+                point.map(|b| b.spec.vm_spec.nics.as_slice()),
+                gpus,
+                here,
+            )
         })
         .collect()
 }
@@ -945,7 +956,7 @@ pub fn planned_readiness(
     plan.vms()
         .map(|(_, v)| {
             let nics = nics_of(&v.vm);
-            let mut r = vm_readiness(plan, v, Some(nics.as_deref().unwrap_or(&[])), here);
+            let mut r = vm_readiness(plan, v, Some(nics.as_deref().unwrap_or(&[])), &[], here);
             r.issues.retain(|i| i.kind != ReadinessKind::RecoveryPoint);
             r.ok = r.issues.is_empty();
             r
@@ -953,11 +964,13 @@ pub fn planned_readiness(
         .collect()
 }
 
-/// VM 하나의 장애 조치 준비. `nics`가 없으면 복구 지점이 없다.
+/// VM 하나의 장애 조치 준비. `nics`가 없으면 복구 지점이 없다. `gpus`는 복구 지점의 GPU 청구다(계획 94-5 — 풀 맵
+/// `gpu_pools`, 없으면 같은 이름의 풀이 있어야 한다).
 fn vm_readiness(
     plan: &RecoveryPlanSpec,
     v: &DrVm,
     nics: Option<&[NicSpec]>,
+    gpus: &[crate::gpu::GpuRequest],
     here: &DrInventory,
 ) -> VmReadiness {
     let mut issues = Vec::new();
@@ -978,6 +991,12 @@ fn vm_readiness(
         && !here.nodes.contains(node)
     {
         issue(ReadinessKind::Node, node);
+    }
+    for g in gpus {
+        let to = plan.gpu_pools.get(&g.pool).unwrap_or(&g.pool);
+        if !here.gpu_pools.contains(to) {
+            issue(ReadinessKind::GpuPool, to);
+        }
     }
     match nics {
         None => issue(ReadinessKind::RecoveryPoint, ""),
@@ -1270,6 +1289,8 @@ pub enum ReadinessKind {
     Pool,
     /// 복원 노드가 없음
     Node,
+    /// 복구 지점의 GPU 풀 대상(`gpu_pools` 맵, 없으면 같은 이름)이 없음(계획 94-5 — `gpu_pool_missing`)
+    GpuPool,
 }
 
 /// 이 클러스터에 있는 이름들(장애 조치 준비 검사의 입력)
@@ -1279,6 +1300,8 @@ pub struct DrInventory {
     pub security_groups: BTreeSet<String>,
     pub pools: BTreeSet<String>,
     pub nodes: BTreeSet<String>,
+    /// GPU 풀(계획 94-5)
+    pub gpu_pools: BTreeSet<String>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {

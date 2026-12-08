@@ -20,6 +20,7 @@ mod hotplug;
 mod import;
 pub(crate) mod live_restore;
 mod migrate;
+mod move_cold;
 pub(crate) mod network_migrate;
 // DPM 대기·깨우기(계획 93-5)
 mod power;
@@ -200,6 +201,10 @@ pub(crate) async fn create_task_with_id(
     // 클러스터 사이 옮기기 Task도 옛 노드가 풀지 못한다(계획 90).
     if op.needs_fleet_migrate() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::FLEET_MIGRATE)?;
+    }
+    // 꺼서 옮기기 Task도 옛 노드가 풀지 못한다(계획 94-5).
+    if op.needs_gpu() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
     }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
@@ -905,6 +910,7 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmExport { .. }
                 | TaskOp::VmFleetMigrate { .. }
                 | TaskOp::VmFleetMove { .. }
+                | TaskOp::VmMoveCold { .. }
         );
         let backup_queue = matches!(
             task.spec.op,
@@ -1018,6 +1024,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             | TaskOp::VmFleetMigrate { .. }
             // 꺼진 채 클러스터 사이 옮기기(계획 90-8)도 디스크 크기만큼 보낸다(확정 모호는 `COMMIT_WAIT`).
             | TaskOp::VmFleetMove { .. }
+            // 꺼서 옮기기(계획 94-5)는 끄기·켜기마다 한도가 있고 노드를 바꾼 뒤 버리면 VM이 꺼진 채 남는다.
+            | TaskOp::VmMoveCold { .. }
     ) || task.spec.op.is_ceph()
         || task.spec.op.is_sdn()
         // 저장소 Task(계획 68)는 저장소 크기만큼 읽고 쓴다(S3는 다시 하기 60초를 품는다).
@@ -1607,6 +1615,8 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::VmFleetMove { remote, request } => {
             return Box::pin(fleet_move::run(ctx, task, *remote, request)).await;
         }
+        // 꺼서 옮기기(계획 94-5)
+        TaskOp::VmMoveCold { node } => move_cold::run(ctx, task, *node).await,
     };
     done.map(|()| None)
 }
