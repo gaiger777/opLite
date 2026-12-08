@@ -533,7 +533,8 @@ async fn wait(
             Ok(())
         })
         .await?;
-    if let Some(w) = task["status"]["warning"].as_str() {
+    // 성공한 Task의 경고는 `status.error`에 있다(실패는 `wait_task_watch`가 오류로 돌려준다).
+    if let Some(w) = task["status"]["error"].as_str() {
         let _ = writeln!(err, "warning: {w}");
     }
     Ok(task)
@@ -1181,6 +1182,38 @@ mod tests {
         match Cli::try_parse_from(argv).unwrap().cmd {
             Top::Sdn { cmd } => cmd,
         }
+    }
+
+    /// 성공한 Task의 경고는 `status.error`에 있다(TaskStatus에 `warning` 칸은 없다) — 실험실 92-6 firewalld 경고가 CLI에서 사라졌다.
+    #[tokio::test]
+    async fn chassis_install_prints_the_task_warning() {
+        let n2 = "00000000-0000-0000-0000-000000000002";
+        let (client, _) = fake_api(move |method, path| match (method, path) {
+            ("POST", "/api/v1/sdn/chassis") => (202, json!([{ "id": "t1", "spec": { "node": n2 } }])),
+            ("GET", "/api/v1/nodes") => (200, json!({ "items": [{ "id": n2, "name": "n2" }] })),
+            ("GET", "/api/v1/tasks/t1") => (
+                200,
+                json!({ "id": "t1", "status": { "state": "succeeded",
+                        "error": "firewalld zone \"public\" does not allow OVN port(s) 6081/udp" } }),
+            ),
+            _ => (200, json!({})),
+        })
+        .await;
+        let mut err = Vec::new();
+        sdn(
+            &client,
+            sdn_cmd(&["chassis", "install", "n2"]),
+            false,
+            &mut Vec::new(),
+            &mut err,
+        )
+        .await
+        .unwrap();
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains("warning: firewalld zone \"public\" does not allow OVN port(s) 6081/udp"),
+            "{err}"
+        );
     }
 
     /// 계획 92-3: `sdn enable|disable|auto`가 보내는 요청(메서드·경로·본문)과 `--dry-run`
