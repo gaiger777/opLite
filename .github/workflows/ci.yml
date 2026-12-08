@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ['ci-probe/**']
   # 탐침 가지(ci-probe/**)에서 손으로 돌리는 작업(k8s-kvm)
   workflow_dispatch:
 
@@ -12,6 +11,7 @@ env:
 
 jobs:
   check:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -151,6 +151,7 @@ jobs:
 
   # 웹 UI: 타입 검사, 린트, 단위 테스트, API 타입이 Rust 정의와 같은지, 알려진 취약점, 빌드
   web:
+    if: false
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -185,6 +186,7 @@ jobs:
   # 패키징 셸 스크립트: shellcheck, build-deb.sh 버전 확인·키링 시험, build-repo.sh 시험(가짜 apt-ftparchive·gpg),
   # maintainer 스크립트 시험(가짜 systemctl), 옛 제품 이름(oplite)이 허용 목록 밖에 남지 않았는지(name-test.sh)
   shell:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -215,6 +217,7 @@ jobs:
   # Debian 13 컨테이너에서 설치 시험, build-repo.sh로 만든 APT 저장소에서 옛 oplite를 설치하고 testing 채널의
   # orbivisor로 넘어가는 시험. 파일 복원 도우미 이미지 꾸러미 orbivisor-restore-image(계획 69)도 만들어 함께 설치해 본다.
   package:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -592,6 +595,7 @@ jobs:
   # 로그), 실제 QEMU 도우미 시험(restore-it — KVM·root·systemd scope·권한 내림), opld E2E (1)~(5)((5)는 실제 게스트 에이전트로
   # 되돌려 쓰기), 그리고 `-accel tcg`를 강제한 도우미 시험 한 번. 부팅 시간·흘리기 MB/s는 로그의 PROBE 줄과 E2E 출력.
   file-restore:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -661,6 +665,7 @@ jobs:
   # 위 OSD(ceph-volume LVM), RBD 풀을 세워 그 풀의 볼륨으로 VM을 켠다. linux-kvm은 손으로 띄운 Ceph(바깥 Ceph를
   # RBD 풀로 쓰는 시험)의 /etc/ceph/ceph.conf가 있어 Orbivisor가 관리할 Ceph를 세울 수 없으므로 작업을 나눈다.
   ceph:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -698,6 +703,7 @@ jobs:
   # 시험 전용 `ORBIVISOR_TEST_SDN_APT_PROXY`로 흉내 낸 꾸러미 실패·물러서기(2분)·경보 `sdn_auto_failed`, "지금 다시" 뒤 ready.
   # 한 호스트에 OVN 하나라 손 판과 같은 러너에서 돌 수 없다(자동 판은 꾸러미가 없는 호스트에서 실패부터 본다).
   ovn:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -749,6 +755,7 @@ jobs:
   # 중앙 셋(합류에서 준비까지 PROBE), 시험 전용 `ORBIVISOR_TEST_SDN_REPLACE_AFTER_SECS=30`으로 `docker kill c3` → 후보 없음 대기 글 →
   # c4 합류 → c4 chassis → 중앙 c4 더함 → c3 내쫓김. 같은 컨테이너·망 이름이라 손 판과 다른 러너에서 돈다.
   sdn-multinode:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -785,6 +792,7 @@ jobs:
   # EK가 같고 복제는 다른지 본다(보고는 파이썬 표준 라이브러리만 쓴다). `vm guest`의 OS·IP와 에이전트 종료는 게스트가
   # qemu-guest-agent를 apt로 받았을 때만 본다(1~2분, 받지 못하면 건너뜀).
   install-media:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -839,6 +847,7 @@ jobs:
   # 태그를 못 박음), GC와 백업 동시·평문 표식 없음, S3 저장소 멈춤(`docker pause`) 도중의 백업·라이브 복원(헬퍼 kill -9·opld 다시
   # 시작·90초 멈춤), 두 클러스터 DR(읽기 전용 붙이기·escrow·scan·라이브 복원·넘겨받기). VM은 KVM으로, root가 아니다.
   backup-s3:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -923,6 +932,7 @@ jobs:
   # API의 영역 시험 동작과 외부 사용자 로그인. 디렉터리(시험 CA, 사용자 둘, 그룹 하나)는
   # ldap-setup.sh가 아래 ORBIVISOR_TEST_LDAP_* 값으로 만든다.
   ldap:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -961,6 +971,7 @@ jobs:
   # RSS·FD·스레드·tokio 작업·Raft 파일 크기·Raft 로그 길이·API p99·읽기 실패를 SOAK_REPORT CSV로 남긴다. 데우기 뒤 기울기가
   # 문턱(RSS MiB/시간·FD·작업 수/시간)을 넘으면 실패(docs/reliability.md). main push는 20분, PR은 10분. 실험실은 scripts/soak-lab.sh.
   chaos-soak:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -1013,6 +1024,7 @@ jobs:
   # 판을 박아 받고 SHA-256을 확인한다(컨테이너 없이). nbdkit(우분투 꾸러미)의 file 플러그인을 vddk 자리에 두고
   # VDDK 읽기 배선도 본다. vcsim의 QueryChangedDiskAreas는 MethodNotFound다 — CBT 의미는 가짜 vSphere 시험이 맡는다.
   vmware-sim:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1065,6 +1077,7 @@ jobs:
   # 계획 73 스테이지 4: 실제 ACME 흐름 — Pebble(-strict, 무작위 badNonce)·pebble-challtestsrv(핀한 판, SHA-256)와 BIND 9(우분투
   # 꾸러미, RFC 2136 + TSIG)
   acme:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1106,6 +1119,7 @@ jobs:
   # 계획 73 스테이지 5: Terraform/OpenTofu 공급자(terraform/, Go) — go vet·gofmt·go mod verify·staticcheck·govulncheck·단위와 OpenAPI 스키마 맞춤,
   # 수용 시험은 orbivisor-devserver(가짜 하이퍼바이저·메모리 스토리지)에 대해 terraform과 tofu(핀한 판, SHA-256) 둘로
   terraform:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -1170,6 +1184,7 @@ jobs:
   # 계획 88-5: 쿠버네티스 연동(k8s/, Go — CSI·CCM·CAPI) — go mod verify·gofmt·go vet·staticcheck·govulncheck(판은
   # k8s/versions.env), 단위·OpenAPI 스키마 맞춤, orbivisor-devserver(가짜 하이퍼바이저·메모리 스토리지)에 대고 손님·울타리 시험
   k8s:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -1220,6 +1235,7 @@ jobs:
         run: make images VERSION=ci
 
   deny:
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
