@@ -54,7 +54,7 @@ resource "orbivisor_vm" "render01" {
 
 ### Optional
 
-- `allowed_folders` (List of String) VM folders whose VMs may use the pool (empty: every folder).
+- `allowed_folders` (List of String) VM folder paths (e.g. "/prod") whose VMs may use the pool (empty: every folder).
 - `description` (String)
 - `devices` (Dynamic) Devices by hand: list of `{ node = "svc01", address = "0000:41:00.0" }`.
 - `enabled` (Boolean) Give devices to new requests (default true; VMs that have them keep them).

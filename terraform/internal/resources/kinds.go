@@ -297,7 +297,7 @@ var Kinds = []*Kind{
 			{Name: "devices", Type: Dynamic, Description: "Devices by hand: list of `{ node = \"svc01\", address = \"0000:41:00.0\" }`."},
 			{Name: "vgpu_types", Type: StringList, Description: "Allowed vGPU types (vgpu and mig pools, e.g. `[\"L40S-4Q\"]`); empty allows every type the nodes show."},
 			{Name: "mig_layout", Type: StringList, Description: "MIG layout of each GPU (mig pools, e.g. `[\"3g.40gb\", \"2g.20gb\", \"2g.20gb\"]`); a node applies it only to a GPU with no VM."},
-			{Name: "allowed_folders", Type: StringList, Description: "VM folders whose VMs may use the pool (empty: every folder)."},
+			{Name: "allowed_folders", Type: StringList, Description: "VM folder paths (e.g. \"/prod\") whose VMs may use the pool (empty: every folder)."},
 			{Name: "description", Type: String},
 			{Name: "enabled", Type: Bool, Description: "Give devices to new requests (default true; VMs that have them keep them)."},
 		},
@@ -307,7 +307,7 @@ var Kinds = []*Kind{
 		Manifest:    "HaGroup",
 		Description: "An HA group (node priorities for HA VMs).",
 		Fields: []Field{
-			{Name: "nodes", Type: Dynamic, Description: "Nodes: list of `{ node = \"name\", priority = 1 }` (or `node_group`)."},
+			{Name: "nodes", Type: Dynamic, Required: true, Description: "Nodes: list of `{ node = \"name\", priority = 1 }`; `[]` with `node_group`."},
 			{Name: "node_group", Type: String, Description: "The members of this node group instead of `nodes` (all priority 0)."},
 			{Name: "restricted", Type: Bool},
 			{Name: "nofailback", Type: Bool},
