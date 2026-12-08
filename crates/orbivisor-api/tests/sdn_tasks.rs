@@ -1613,7 +1613,7 @@ async fn auto_records_get_the_failure_codes() {
         "{r:?}"
     );
     assert_eq!(r.last_code.as_deref(), Some("package_install_failed"));
-    // 성공하면 기록을 지운다.
+    // 성공하면 실패 기록을 지우고 노드가 chassis를 알릴 때까지 기다린다(그 전에 다시 깔지 않는다).
     h.fake().reply("apt-get install", CmdOutput::ok(""));
     h.fake().reply(
         "dpkg-query",
@@ -1621,7 +1621,11 @@ async fn auto_records_get_the_failure_codes() {
     );
     let done = chassis_with_record(&s).await;
     assert_eq!(state(&done), "succeeded", "{done}");
-    assert!(s.sdn().auto.unwrap().nodes.is_empty());
+    let r = record(&s);
+    assert!(
+        r.attempts == 0 && r.last_error.is_none() && r.next_at.is_some() && r.task.is_none(),
+        "{r:?}"
+    );
 
     // 남의 OVN: 멈춤
     let s = Sdn::start().await;

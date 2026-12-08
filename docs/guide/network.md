@@ -485,7 +485,8 @@ orbivisorctl cluster init --name lab --no-sdn
   `ovn-remote`가 남의 것), `sdn_release_mismatch`(클러스터 OVN 판 — 첫 중앙이 정함 — 이 그 노드 저장소에 없음, 섞인 배포판), `sdn_no_ovn_packages`
   (OVN·OVS 꾸러미가 아예 없음, NFV 저장소를 켜지 못함). 노드의 모양(판·기능·`status.sdn`·underlay)이 바뀌거나 손으로 다시 할 때까지 그대로다.
 - **"지금 다시".** 그 노드에 손 명령(`sdn init 노드`·`sdn central add 노드`·`sdn chassis install 노드`, 웹 자동 기록의 "지금 다시")을 하면 기록을
-  지우고 곧바로 Task를 만든다. 성공하면 기록이 사라진다.
+  지우고 곧바로 Task를 만든다. 성공하면 기록이 사라진다 — chassis는 노드가 chassis를 알릴 때(보통 1~2분, ovn-controller가 SB에 붙을 때)까지
+  2분 기다리는 기록으로 남고 그 사이 다시 깔지 않는다. 2분이 지나도 알리지 않으면 다시 깔아 확인 단계가 까닭(firewalld 따위)을 경고한다.
 - **경보 `sdn_auto_failed`**(대상 노드 — 아래 [SDN 경보](#sdn-경보)): 둘째 실패부터 또는 멈췄을 때. 기본 안전 규칙
   `default-sdn-auto-failed`(warning, 0초, 화면에만)가 모든 노드가 `sdn-builtin`을 알면 한 번 깔린다 — 알림을 보내려면 `alert rule attach-defaults`.
   문구는 "SDN (OVN) automatic setup on n2 keeps failing (attempt 2, next try in 10m): …" 또는 "… stopped: …; fix it and run `orbivisorctl sdn chassis
