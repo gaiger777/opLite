@@ -43,6 +43,7 @@ fn machines() -> Vec<(&'static str, HostProfile, Firmware)> {
         // Homebrew의 x86_64 펌웨어(변수 원본은 i386과 함께 쓴다)
         let share = native.uefi_code.parent().unwrap_or(Path::new("/"));
         let q35 = HostProfile {
+            vfio: false,
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: PathBuf::from("qemu-system-x86_64"),
@@ -81,6 +82,7 @@ fn spec(
 ) -> VmRuntimeSpec {
     let (disks, cds) = effective_boot(&[None], &[None, None]);
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id,

@@ -40,6 +40,7 @@ fn layout() -> HotplugLayout {
 
 fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
         id,
@@ -176,6 +177,7 @@ fn q35_tcg() -> Option<HostProfile> {
         .output()
         .is_ok_and(|o| o.status.success());
     found.then(|| HostProfile {
+        vfio: false,
         arch: Arch::X86_64,
         accel: Accel::Tcg,
         qemu_binary: PathBuf::from("qemu-system-x86_64"),

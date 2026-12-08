@@ -934,6 +934,7 @@ mod tests {
     async fn start(f: &Fixture, id: Uuid) {
         f.hv.start(
             &VmRuntimeSpec {
+                gpus: Vec::new(),
                 guest_os: None,
                 scsi_controller: false,
                 id,

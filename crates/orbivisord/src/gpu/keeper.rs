@@ -5,6 +5,8 @@
 //! - GPU가 없는 노드는 `gpus: None`이고 쓰지 않는다(상태 바이트·Raft 쓰기 그대로). sysfs 쓰기도 없다.
 //! - sysfs 쓰기는 풀(또는 노드 설정 `vfs`)이 그 장치를 요구할 때만이고, VM이 쓰는 장치(`in_use_by`)는 건드리지 않는다.
 //! - 묶은 장치는 `{state_dir}/bound`에 적어 두고, 풀에서 빠지면 그 장치만 원래 드라이버로 되돌린다(사람이 묶은 것은 그대로).
+//! - 한 회차 내내 노드 GPU 잠금(`GpuAllocator::lock`, 94-4)을 잡아 켜기와 겹치지 않고, 켜는 중인 VM의 예약도 쓰는 것으로 센다.
+//! - 벤더 VFIO PF의 형식 표(`{state_dir}/vgpu-types.json`)를 기억해 VF가 모두 차도 형식 목록·지금 형식을 잃지 않는다(94-4).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,12 +17,13 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::ceph::{Cmd, CommandRunner};
 use orbivisor_driver::gpu::{
-    MigOutcome, Nvml, SysWrite, apply_mig_layout, bind_vfio, discover, restore_driver, set_numvfs,
-    sweep,
+    MigOutcome, Nvml, SysWrite, VendorTypes, apply_mig_layout, bind_vfio, discover_with,
+    restore_driver, set_numvfs, sweep,
 };
+use orbivisor_reconciler::GpuAllocator;
+use orbivisor_reconciler::gpu_alloc::node_groups;
 use orbivisor_types::gpu::{
-    GpuIsolation, GpuMode, GpuPool, GpuPoolSpec, GpuVendor, GroupNode, NodeGpuConfig, NodeGpus,
-    NodeGroupSpec, members, pool::owner,
+    GpuIsolation, GpuMode, GpuPool, GpuPoolSpec, GpuVendor, NodeGpuConfig, NodeGpus, pool::owner,
 };
 use orbivisor_types::node::{GPU, NodeSpec};
 use orbivisor_types::resource::Kind;
@@ -46,6 +49,8 @@ pub struct GpuConfig {
     pub nvml: Arc<dyn Nvml>,
     /// `nvidia-smi`·`sriov-manage`
     pub runner: Arc<dyn CommandRunner>,
+    /// 노드 GPU 할당기(94-4): 회차마다 그 잠금을 잡고 켜는 중인 VM의 예약을 본다. 없으면(시험) 잠그지 않는다.
+    pub alloc: Option<Arc<GpuAllocator>>,
 }
 
 /// 노드 GPU 루프 작업
@@ -123,6 +128,8 @@ struct Keeper {
     swept: bool,
     /// 이 노드가 vfio-pci에 묶은 장치(`{state_dir}/bound`)
     bound: BTreeSet<String>,
+    /// 벤더 VFIO PF의 형식 표(`{state_dir}/vgpu-types.json`)
+    vendor_types: VendorTypes,
 }
 
 impl Keeper {
@@ -130,16 +137,32 @@ impl Keeper {
         let bound = std::fs::read_to_string(bound_file(&config.state_dir))
             .map(|t| t.lines().map(str::to_string).collect())
             .unwrap_or_default();
+        let vendor_types = std::fs::read(types_file(&config.state_dir))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         Self {
             cluster,
             config,
             swept: false,
             bound,
+            vendor_types,
         }
     }
 
     /// 찾기 → 치우기(처음 한 번) → 맞추기 → 바뀌었으면 쓰기
     async fn round(&mut self) {
+        // 노드 GPU 잠금: 켜기가 vGPU를 만드는 사이 치우기·MIG 배치가 끼어들지 않는다.
+        let alloc = self.config.alloc.clone();
+        let guard = match &alloc {
+            Some(a) => Some(a.lock().await),
+            None => None,
+        };
+        let held: Vec<(Uuid, orbivisor_types::gpu::GpuAssignment)> = guard
+            .iter()
+            .flat_map(|g| g.held().iter())
+            .flat_map(|(vm, gpus)| gpus.iter().map(move |a| (*vm, a.clone())))
+            .collect();
         let me = self.cluster.id().0;
         let Ok(Some(node)) = self.cluster.get::<NodeSpec>(me) else {
             return;
@@ -160,22 +183,23 @@ impl Keeper {
         let mut users: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
         let mut keep_mdev = BTreeSet::new();
         let mut keep_vf = BTreeSet::new();
-        for vm in &vms {
-            for a in vm.status.gpus.iter().filter(|a| a.node == me) {
-                users.entry(a.address.clone()).or_default().push(vm.id);
-                if let Some(v) = &a.vgpu {
-                    keep_mdev.extend(v.uuid);
-                    if let Some(vf) = &v.vf {
-                        users.entry(vf.clone()).or_default().push(vm.id);
-                        keep_vf.insert(vf.clone());
-                    }
+        let records = vms
+            .iter()
+            .flat_map(|vm| vm.status.gpus.iter().map(move |a| (vm.id, a.clone())));
+        for (vm, a) in records.chain(held).filter(|(_, a)| a.node == me) {
+            users.entry(a.address.clone()).or_default().push(vm);
+            if let Some(v) = &a.vgpu {
+                keep_mdev.extend(v.uuid);
+                if let Some(vf) = &v.vf {
+                    users.entry(vf.clone()).or_default().push(vm);
+                    keep_vf.insert(vf.clone());
                 }
             }
         }
         let mut gpus = self.discover(&users).await;
         if !gpus.devices.is_empty() {
             let config = node.spec.gpu.clone().unwrap_or_default();
-            let groups = self.groups(&node.name);
+            let groups = node_groups(&self.cluster, &node.name);
             let pools: Vec<&GpuPool> = pools.iter().collect();
             let mut acted = false;
             if !self.swept {
@@ -226,17 +250,28 @@ impl Keeper {
     }
 
     /// sysfs를 읽고(막히는 일이라 따로 둔 스레드에서) VM 사용을 채운다.
-    async fn discover(&self, users: &BTreeMap<String, Vec<Uuid>>) -> NodeGpus {
+    async fn discover(&mut self, users: &BTreeMap<String, Vec<Uuid>>) -> NodeGpus {
         let root = self.config.root.clone();
         let nvml = self.config.nvml.clone();
-        let mut gpus =
-            match tokio::task::spawn_blocking(move || discover(&root, nvml.as_ref())).await {
-                Ok(g) => g,
-                Err(e) => {
-                    tracing::warn!(error = %e, "gpu discovery panicked");
-                    return NodeGpus::default();
+        let mut known = self.vendor_types.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let gpus = discover_with(&root, nvml.as_ref(), &mut known);
+            (gpus, known)
+        })
+        .await;
+        let mut gpus = match found {
+            Ok((g, known)) => {
+                if known != self.vendor_types {
+                    self.vendor_types = known;
+                    self.save_types();
                 }
-            };
+                g
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "gpu discovery panicked");
+                return NodeGpus::default();
+            }
+        };
         for d in &mut gpus.devices {
             if let Some(vms) = users.get(&d.address) {
                 d.in_use_by = vms.clone();
@@ -245,48 +280,6 @@ impl Keeper {
             }
         }
         gpus
-    }
-
-    /// 이 노드가 든 노드 그룹
-    fn groups(&self, me: &str) -> BTreeSet<String> {
-        let Ok((_, groups)) = self.cluster.list::<NodeGroupSpec>() else {
-            return BTreeSet::new();
-        };
-        if groups.is_empty() {
-            return BTreeSet::new();
-        }
-        let nodes = self
-            .cluster
-            .list::<NodeSpec>()
-            .map(|(_, n)| n)
-            .unwrap_or_default();
-        let excludes: Vec<Vec<String>> = nodes
-            .iter()
-            .map(|n| {
-                n.spec
-                    .gpu
-                    .as_ref()
-                    .map(|g| g.exclude.clone())
-                    .unwrap_or_default()
-            })
-            .collect();
-        let group_nodes: Vec<GroupNode<'_>> = nodes
-            .iter()
-            .zip(&excludes)
-            .map(|(n, exclude)| GroupNode {
-                name: &n.name,
-                labels: &n.labels,
-                gpus: n.status.gpus.as_ref(),
-                exclude,
-            })
-            .collect();
-        let (_, pools) = self.cluster.list::<GpuPoolSpec>().unwrap_or_default();
-        let pools: Vec<&GpuPool> = pools.iter().collect();
-        groups
-            .iter()
-            .filter(|g| members(&g.spec, &group_nodes, &pools).contains(me))
-            .map(|g| g.name.clone())
-            .collect()
     }
 
     /// 노드 설정 VF 수, 풀이 요구하는 묶기·MIG 배치, 풀에서 빠진 장치 되돌리기. (sysfs·명령을 바꿨는지, MIG 결과)
@@ -424,6 +417,19 @@ impl Keeper {
         true
     }
 
+    fn save_types(&self) {
+        let path = types_file(&self.config.state_dir);
+        let saved = std::fs::create_dir_all(&self.config.state_dir).and_then(|()| {
+            std::fs::write(
+                &path,
+                serde_json::to_vec(&self.vendor_types).unwrap_or_default(),
+            )
+        });
+        if let Err(e) = saved {
+            tracing::warn!(path = %path.display(), error = %e, "cannot record the vgpu types");
+        }
+    }
+
     fn save_bound(&self) {
         let text: String = self.bound.iter().map(|a| format!("{a}\n")).collect();
         let path = bound_file(&self.config.state_dir);
@@ -437,6 +443,10 @@ impl Keeper {
 
 fn bound_file(state_dir: &Path) -> PathBuf {
     state_dir.join("bound")
+}
+
+fn types_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("vgpu-types.json")
 }
 
 #[cfg(test)]
@@ -523,6 +533,7 @@ mod tests {
                 state_dir: dir.path().join("state"),
                 nvml,
                 runner: runner.clone(),
+                alloc: None,
             },
         );
         Setup {

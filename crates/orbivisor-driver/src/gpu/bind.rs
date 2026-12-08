@@ -12,14 +12,19 @@ use super::discover::{link_name, names, read};
 /// sysfs에 쓴 것 하나(뿌리에서의 상대 경로, 값)
 pub type SysWrite = (String, String);
 
-fn write(root: &Path, rel: String, value: &str, log: &mut Vec<SysWrite>) -> io::Result<()> {
+pub(crate) fn write(
+    root: &Path,
+    rel: String,
+    value: &str,
+    log: &mut Vec<SysWrite>,
+) -> io::Result<()> {
     std::fs::write(root.join(&rel), value)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot write {value:?} to /{rel}: {e}")))?;
     log.push((rel, value.to_string()));
     Ok(())
 }
 
-fn dev(address: &str) -> String {
+pub(crate) fn dev(address: &str) -> String {
     format!("sys/bus/pci/devices/{address}")
 }
 

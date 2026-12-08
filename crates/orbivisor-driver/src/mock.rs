@@ -3383,6 +3383,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
             id: Uuid::now_v7(),

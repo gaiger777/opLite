@@ -54,6 +54,8 @@ rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# mdev vGPU UUID(v5, 계획 94-4)
+sha1.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true

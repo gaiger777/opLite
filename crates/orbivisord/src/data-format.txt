@@ -256,3 +256,6 @@
 # 계획 94-2(노드 GPU 루프): MigState.layout_pending(비면 안 씀 — 풀 MIG 배치가 다르나 VM이 써서 미룸). NodeStatus.gpus 안의 칸이고 노드가
 # 기능 gpu가 모든 노드에 있을 때만 쓴다 → 같은 번호.
 1 b2d04a91ec6f254b1d0ecc7d775227f419452de21602b095f97e1a3185fa3250
+# 계획 94-4(GPU 켜기 생애): RunningHardware.gpus(비면 안 씀 — 켤 때 붙인 GPU 할당). GPU 청구가 있는 VM만 쓰고, 청구는 기능 gpu 뒤에만
+# 받는다 → 같은 번호.
+1 b0b66b282c02aa8f39d4936328348854a715ad86bd67f7c22b964ba77473da58

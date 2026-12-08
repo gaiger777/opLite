@@ -132,6 +132,7 @@ impl RunningHardware {
             secure_boot: spec.secure_boot,
             guest_agent: spec.agent_channel(),
             cpu_resolved: None,
+            gpus: Vec::new(),
         }
     }
 
@@ -580,7 +581,7 @@ pub fn qemu_devices(spec: &VmSpec, hw: Option<&RunningHardware>) -> Vec<String> 
 }
 
 /// 스펙의 하드웨어가 바뀌었는지(CPU·메모리·상한·펌웨어·머신·디스크·보안 그룹을 뺀 NIC(QoS 포함 — 계획 67)·CD-ROM 드라이브와 매체·
-/// cloud-init·TPM·Secure Boot·게스트 에이전트 채널·vNUMA·hugepages). 실행 중이면 핫플러그 Task를 만든다. 에이전트의 `freeze_fs`·
+/// cloud-init·TPM·Secure Boot·게스트 에이전트 채널·vNUMA·hugepages·GPU 청구). 실행 중이면 핫플러그 Task를 만든다. 에이전트의 `freeze_fs`·
 /// `shutdown`은 장치가 아니라서 견주지 않는다.
 pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
     old.cpu != new.cpu
@@ -603,6 +604,7 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.numa != new.numa
         || old.hugepages != new.hugepages
         || old.scsi_controller != new.scsi_controller
+        || old.gpus != new.gpus
 }
 
 /// 같은 NIC 장치인지(보안 그룹은 방화벽 규칙이라 견주지 않는다)
@@ -822,6 +824,55 @@ fn changes(
             None,
         ));
     }
+    // GPU(계획 94-4)는 켤 때만 붙인다(vfio 장치 핫플러그는 하지 않음 — `gpu_hotplug_unsupported`).
+    let (running, wanted) = (gpu_summary_of(&hw.gpus), gpu_summary(spec));
+    if running != wanted {
+        pending.push(change(
+            "gpus",
+            running,
+            wanted,
+            PendingReason::Restart,
+            Some(GPU_HOTPLUG_UNSUPPORTED.into()),
+        ));
+    }
+}
+
+/// 실행 중 VM의 GPU 청구를 바꿨을 때 보류의 자세한 설명(계획 94-4)
+pub const GPU_HOTPLUG_UNSUPPORTED: &str = "gpu_hotplug_unsupported: GPUs are attached only when the VM starts; the change applies at the next start";
+
+/// GPU 청구의 요약(`pool/profile×count`를 이름순, 없으면 `none`). 장치 고정·화면은 견주지 않는다.
+fn gpu_summary(spec: &VmSpec) -> String {
+    let mut want: std::collections::BTreeMap<(String, String), u32> = Default::default();
+    for r in &spec.gpus {
+        *want
+            .entry((r.pool.clone(), r.profile.clone().unwrap_or_default()))
+            .or_default() += u32::from(r.count);
+    }
+    summarize(want)
+}
+
+/// 켤 때 붙인 GPU의 요약([`gpu_summary`]와 같은 꼴)
+fn gpu_summary_of(gpus: &[crate::gpu::GpuAssignment]) -> String {
+    let mut got: std::collections::BTreeMap<(String, String), u32> = Default::default();
+    for a in gpus {
+        *got.entry((a.pool.clone(), a.profile.clone().unwrap_or_default()))
+            .or_default() += 1;
+    }
+    summarize(got)
+}
+
+fn summarize(counts: std::collections::BTreeMap<(String, String), u32>) -> String {
+    if counts.is_empty() {
+        return "none".into();
+    }
+    counts
+        .iter()
+        .map(|((pool, profile), n)| match profile.as_str() {
+            "" => format!("{pool}×{n}"),
+            p => format!("{pool}/{p}×{n}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// 스펙 `spec`의 cloud-init으로 만들 씨앗이 도는 QEMU의 씨앗(기록의 instance-id)과 같은지. 마이그레이션 대상은

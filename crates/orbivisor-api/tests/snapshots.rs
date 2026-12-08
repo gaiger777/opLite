@@ -1349,3 +1349,67 @@ async fn tasks_run_where_the_vm_disks_will_be_used() {
     assert_eq!(status, StatusCode::ACCEPTED, "{task}");
     assert_eq!(task["spec"]["node"], env.node.to_string());
 }
+
+/// GPU VM(계획 94-4)은 메모리 스냅샷을 찍지 않고(디스크만은 됨) 메모리 스냅샷으로 되돌리지 않는다: 409
+/// `gpu_state_not_savable`.
+#[tokio::test]
+async fn gpu_vms_keep_no_memory_state() {
+    let env = env().await;
+    let admin = env.admin().await;
+    pool(&env, vec![]).await;
+    volume(&env, "root", ImageFormat::Qcow2).await;
+    let vm = vm_with_disks(&admin, "web", &["root"]).await;
+    admin
+        .post("/vms/web/snapshots", json!({ "name": "s1" }))
+        .await;
+    let snap = snapshot_of(&env, vm, "s1").await;
+    mark_ready(&env, snap.id).await;
+    finish_tasks(&env).await;
+    let current = env.cluster.get::<VmSpec>(vm).unwrap().unwrap();
+    let mut spec = current.spec.clone();
+    spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("l40s")];
+    env.cluster
+        .update_spec(vm, Some(current.revision), current.labels.clone(), &spec)
+        .await
+        .unwrap();
+    set_vm_status(&env, vm, VmPhase::Running, Some(env.node)).await;
+
+    let (status, body) = admin
+        .post("/vms/web/snapshots", json!({ "name": "m", "memory": true }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "gpu_state_not_savable", "{body}");
+    // 메모리를 말하지 않으면 실행 중이어도 디스크만 담는다.
+    let (status, body) = admin
+        .post("/vms/web/snapshots", json!({ "name": "d" }))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(!snapshot_of(&env, vm, "d").await.spec.memory);
+    finish_tasks(&env).await;
+    set_vm_status(&env, vm, VmPhase::Stopped, Some(env.node)).await;
+
+    // 메모리 스냅샷(GPU를 붙이기 전에 찍음)으로 되돌리기도 막는다. 디스크만 스냅샷은 된다.
+    let snap = snapshot_of(&env, vm, "s1").await;
+    let mut s = snap.spec.clone();
+    s.memory = true;
+    env.cluster
+        .update_spec(snap.id, Some(snap.revision), snap.labels.clone(), &s)
+        .await
+        .unwrap();
+    let (status, body) = admin
+        .post("/vms/web/snapshots/s1/revert", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "gpu_state_not_savable", "{body}");
+    let snap = snapshot_of(&env, vm, "s1").await;
+    let mut s = snap.spec.clone();
+    s.memory = false;
+    env.cluster
+        .update_spec(snap.id, Some(snap.revision), snap.labels.clone(), &s)
+        .await
+        .unwrap();
+    let (status, body) = admin
+        .post("/vms/web/snapshots/s1/revert", Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}

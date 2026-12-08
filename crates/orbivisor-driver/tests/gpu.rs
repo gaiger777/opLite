@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use orbivisor_driver::gpu::{
-    FakeNvml, NoNvml, Nvml, NvmlGpu, bind_vfio, discover, restore_driver, set_numvfs, sweep,
+    FakeNvml, NoNvml, Nvml, NvmlGpu, VendorTypes, bind_vfio, discover, discover_with,
+    restore_driver, set_numvfs, sweep,
 };
 use orbivisor_types::gpu::{MigInstance, MigState};
 use uuid::Uuid;
@@ -276,4 +277,46 @@ fn sweep_removes_leftovers_only() {
             ),
         ]
     );
+}
+
+/// 고정물을 쓰기 가능한 곳에 링크째 옮긴다.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        let kind = e.file_type().unwrap();
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&src).unwrap(), &dst).unwrap();
+        } else if kind.is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+/// 94-4: 벤더 VFIO VF가 모두 차면 VF마다 `creatable_vgpu_types`가 빈다. 노드 루프가 들고 있는 형식 표(`VendorTypes`)로
+/// PF의 형식 목록과 지금 형식을 잃지 않는다(표가 없으면 비게 보인다 — 94-2의 모양).
+#[test]
+fn vendor_vfio_types_survive_full_vfs() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("root");
+    copy_tree(&fixture("l40s-vfio"), &root);
+    let mut known = VendorTypes::new();
+    let first = discover_with(&root, &NoNvml, &mut known);
+    let pf = |g: &orbivisor_types::gpu::NodeGpus| g.device("0000:41:00.0").unwrap().clone();
+    let names = |d: &orbivisor_types::gpu::GpuDevice| -> Vec<String> {
+        d.vgpu_types.iter().map(|t| t.name.clone()).collect()
+    };
+    assert_eq!(names(&pf(&first)), ["L40S-4Q", "L40S-12Q"]);
+    // 남은 VF에도 L40S-4Q를 쓴다 — 이제 어느 VF도 만들 수 있는 형식을 알리지 않는다.
+    let vf = root.join("sys/bus/pci/devices/0000:41:00.4/nvidia");
+    std::fs::write(vf.join("current_vgpu_type"), "1155\n").unwrap();
+    std::fs::write(vf.join("creatable_vgpu_types"), "ID    : vGPU Name\n").unwrap();
+    let full = discover_with(&root, &NoNvml, &mut known);
+    assert_eq!(names(&pf(&full)), ["L40S-4Q", "L40S-12Q"]);
+    assert_eq!(pf(&full).current_vgpu_type.as_deref(), Some("L40S-4Q"));
+    let forgotten = discover(&root, &NoNvml);
+    assert!(pf(&forgotten).vgpu_types.is_empty());
+    assert_eq!(pf(&forgotten).current_vgpu_type, None);
 }
