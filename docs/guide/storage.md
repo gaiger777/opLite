@@ -460,6 +460,7 @@ VG를 바꾸므로 노드 사이 잠금은 LVM의 **lvmlockd**(sanlock 또는 dl
 #    풀 서랍 개요·`pool get`에 노드마다 보인다), 되도록 CHAP과 상호 CHAP을 켠다(타깃에 같은 자격).
 # 2. 노드마다: 잠금 데몬과 iSCSI 이니시에이터. sanlock은 watchdog이 필요하다(하드웨어가 없으면 softdog).
 sudo apt install lvm2-lockd sanlock open-iscsi
+# RHEL·Rocky: sudo dnf install lvm2-lockd sanlock iscsi-initiator-utils && sudo systemctl start iscsi-init   # 이니시에이터 이름을 만든다
 sudo modprobe softdog                                # 하드웨어 watchdog이 없을 때만(부팅 때 올라오게 둔다)
 sudo sed -i 's/^\s*#\?\s*use_lvmlockd = .*/\tuse_lvmlockd = 1/' /etc/lvm/lvm.conf   # global 절의 use_lvmlockd = 1
 printf 'local {\n\thost_id = 1\n}\n' | sudo tee /etc/lvm/lvmlocal.conf   # host_id는 노드마다 달라야 한다(1–2000)
@@ -469,6 +470,8 @@ sudo iscsiadm -m discovery -t sendtargets -p san.lan
 sudo iscsiadm -m node -T iqn.2003-01.org.example:storage -p san.lan --login
 sudo vgcreate --shared san /dev/disk/by-path/ip-10.0.0.9:3260-iscsi-iqn.2003-01.org.example:storage-lun-0
 # 그다음은 Orbivisor가 한다: 노드마다 로그인하고 잠금을 시작한다(vgchange --lockstart).
+# RHEL·Rocky(LVM 장치 파일 use_devicesfile = 1)는 목록에 없는 LUN의 PV를 보지 않는다 — 다른 노드는 Orbivisor가 로그인한 뒤
+# 한 번 `sudo vgimportdevices san`(풀 상태 글이 "Volume group … not found; … vgimportdevices"이면 이것).
 orbivisorctl pool create san --lvm-shared san --iscsi-portal san.lan:3260 --iscsi-target iqn.2003-01.org.example:storage
 orbivisorctl pool create san2 --lvm-shared san2 --iscsi-portal 10.20.0.5:3260 --iscsi-extra-portal 10.21.0.5:3260 \
   --iscsi-target iqn.2003-01.org.example:array2 \

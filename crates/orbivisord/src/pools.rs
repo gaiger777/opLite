@@ -978,6 +978,18 @@ enum Step {
     LvmShared(String, Option<IscsiTarget>),
 }
 
+/// iSCSI로 로그인했는데 VG가 없다는 오류에 LVM 장치 파일(RHEL·Rocky 기본 `use_devicesfile = 1`은 목록에 없는 새 LUN의 PV를
+/// 보지 않는다 — 실험실 91-6)을 고치는 길을 붙인다
+fn devices_file_hint(vg: &str, error: String) -> String {
+    if error.contains(&format!("Volume group \"{vg}\" not found")) {
+        format!(
+            "{error}; if this node uses an LVM devices file (/etc/lvm/devices/system.devices), add the LUN with `vgimportdevices {vg}`"
+        )
+    } else {
+        error
+    }
+}
+
 /// 마운트에 실패한 뒤 다음 시도까지 기다리는 시간: 15초부터 실패할 때마다 두 배, 최대 5분
 fn next_backoff(prev: Option<Duration>) -> Duration {
     prev.map_or(MOUNT_BACKOFF_INITIAL, |d| (d * 2).min(MOUNT_BACKOFF_MAX))
@@ -1427,6 +1439,11 @@ impl Pools {
                 ..s
             };
             if let Err(e) = prepared {
+                let e = if iscsi.is_some() {
+                    devices_file_hint(&vg, e)
+                } else {
+                    e
+                };
                 return with_iscsi(not_ready(id, e));
             }
             let check = async {
@@ -2818,6 +2835,35 @@ mod tests {
         assert_eq!(
             s.states()["san"],
             with_iscsi(not_ready(san.id, error.into()), 0)
+        );
+        s.cluster.shutdown().await.unwrap();
+    }
+
+    /// 로그인한 뒤에도 VG가 보이지 않으면 LVM 장치 파일에 더하라고 알린다(iSCSI 없는 풀은 그대로).
+    #[tokio::test]
+    async fn a_missing_vg_after_the_iscsi_login_points_at_the_devices_file() {
+        let mut s = setup().await;
+        let san = s
+            .pool("san", lvm_shared("san", Some(("10.0.0.9", IQN))), vec![])
+            .await;
+        let fc = s.pool("fc", lvm_shared("fc", None), vec![]).await;
+        s.pools.tick().await.unwrap();
+        let states = s.states();
+        assert_eq!(
+            states["san"],
+            with_iscsi(
+                not_ready(
+                    san.id,
+                    "Volume group \"san\" not found; if this node uses an LVM devices file \
+                     (/etc/lvm/devices/system.devices), add the LUN with `vgimportdevices san`"
+                        .into()
+                ),
+                0
+            )
+        );
+        assert_eq!(
+            states["fc"],
+            not_ready(fc.id, "Volume group \"fc\" not found".into())
         );
         s.cluster.shutdown().await.unwrap();
     }
