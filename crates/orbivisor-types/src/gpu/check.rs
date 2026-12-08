@@ -144,7 +144,7 @@ pub fn gpu_check(
                 push(
                     "nvml",
                     CheckState::Warn,
-                    "NVML is not available; MIG is read with nvidia-smi and there are no GPU metrics"
+                    "NVML is not available; MIG is not read or applied and there are no GPU metrics"
                         .into(),
                     None,
                 );
@@ -430,7 +430,7 @@ mod tests {
             line(
                 "nvml",
                 CheckState::Warn,
-                "NVML is not available; MIG is read with nvidia-smi and there are no GPU metrics",
+                "NVML is not available; MIG is not read or applied and there are no GPU metrics",
                 None,
             ),
             line(

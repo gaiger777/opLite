@@ -31,7 +31,7 @@ export interface GpuDraft {
   /** 노드 그룹(`placement.node_group`) — 빈 글이면 없음 */
   nodeGroup: string;
   groupMode: "hard" | "soft";
-  /** 이동 정책(빈 글이면 클러스터 기본) */
+  /** 이동 정책(빈 글이면 기본 `block`) */
   policy: "" | GpuMovePolicy;
   /** passthrough GPU 지표를 게스트 에이전트로 읽기 */
   guestMetrics: boolean;
@@ -198,7 +198,7 @@ export function gpuCliArgs(d: GpuDraft | undefined): string[] {
   return out;
 }
 
-/** 이동 정책의 지금 값(없으면 null — 클러스터 기본) */
+/** 이동 정책의 지금 값(없으면 null — 기본 `block`) */
 export function policyOf(spec: VmSpec): GpuMovePolicy | null {
   return spec.gpu_policy ?? null;
 }

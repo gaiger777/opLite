@@ -29,7 +29,7 @@
     "anyGroup": "Any node",
     "soft": "Prefer the group — use other nodes when it is full",
     "policy": "When its node is drained",
-    "policyDefault": "Cluster default",
+    "policyDefault": "Default (block)",
     "policyName": {
       "block": "Block the drain",
       "restart": "Restart on another GPU node",
@@ -66,7 +66,7 @@
       "title_one": "{{count}} GPU VM on this node",
       "title_other": "{{count}} GPU VMs on this node",
       "intro": "GPU VMs can't move live. Each follows its policy when the node is drained.",
-      "default": "Cluster default (block unless set)",
+      "default": "Default (block the drain)",
       "setAll": "Set the policy of all of them to",
       "apply_one": "Apply to {{count}} VM",
       "apply_other": "Apply to {{count}} VMs",

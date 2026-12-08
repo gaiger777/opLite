@@ -69,7 +69,7 @@ it("lists the GPU VMs with their policy and sets all of them in one go, without 
   const section = await within(dialog).findByRole("region", { name: "2 GPU VMs on this node" });
   expect(within(section).getByText("train").closest("li")).toHaveTextContent("Block the drain");
   expect(within(section).getByText("infer").closest("li")).toHaveTextContent(
-    "Cluster default (block unless set)",
+    "Default (block the drain)",
   );
   expect(within(section).getByText("infer").closest("li")).toHaveTextContent("L40S-4Q");
   await expectNoAxeViolations(dialog);

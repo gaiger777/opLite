@@ -425,7 +425,7 @@ curl -H "Authorization: Bearer $TOKEN" \
   디스크 GPU VM은 먼저 디스크를 공유 풀로 옮긴다.
 - **MIG는 정적 배치만**(청구마다 인스턴스를 만들고 지우는 동적 MIG 없음). MIG 풀 청구는 MIG 바탕 vGPU 형식이어야 한다 — 맨 MIG 프로필(`3g.40gb`)만 적은 청구는
   만들기는 되지만 켤 때 "needs a MIG-backed vGPU type"로 실패한다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를
-  읽지도 맞추지도 않는다(`nvidia-smi mig -lgi`로 대신 읽기는 없음 — 점검의 NVML 줄 글과 다르다).
+  읽지도 맞추지도 않는다(`nvidia-smi mig -lgi`로 대신 읽기는 없음 — 점검의 NVML 줄도 그렇게 알린다).
 - **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
 - **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때). 클러스터 기본 이동 정책 설정(`gpu.move_policy`)이 없다 — VM마다 `gpu_policy`, 없으면 `block`.
 - **지표**: passthrough GPU는 게스트 에이전트를 켠 VM만, Intel 사용률(PMU)·VM 전력 몫의 GPU 몫·팬·PCIe·스로틀·MIG 인스턴스별 메모리·GPM 없음. Xid 수는 노드 프로세스를

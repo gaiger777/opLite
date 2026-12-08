@@ -1,5 +1,5 @@
 // 비우기 대화상자의 GPU VM 칸(계획 94-8b, 설계 §9): GPU VM은 라이브로 옮기지 않으므로 VM마다 이동 정책(block·restart·stop —
-// 없으면 클러스터 기본)을 따른다. 이 노드의 GPU VM과 지금 정책을 보이고, 한 번에 같은 정책으로 바꾼다(VM마다 `PUT /vms/{key}`의
+// 없으면 기본 `block`)을 따른다. 이 노드의 GPU VM과 지금 정책을 보이고, 한 번에 같은 정책으로 바꾼다(VM마다 `PUT /vms/{key}`의
 // `gpu_policy` — 읽은 revision으로). 이 노드에 GPU VM이 있을 때만 받는 조각이다(`NodeActions`).
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
