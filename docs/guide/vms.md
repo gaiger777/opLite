@@ -398,8 +398,10 @@ orbivisorctl volume download noble --pool nas --source-format qcow2 \
   `GET /uploads/{id}`의 `offset`부터 잇고, 탭을 닫았거나 다른 브라우저여도 열 때 둔 지문(이름·크기·고친 시각·앞 1 MiB의
   SHA-256)이 같은 파일을 고르면 잇는다(`GET /uploads` — 연 사람의 것만, 받는 노드 `node`). 이름·풀·형식을 바꾸면 웹이 전
   업로드를 버리고 새로 연다. `DELETE /uploads/{id}`는 조각을 받는 중이어도 거절하지 않는다 — 이름·공간 예약은 바로 풀리고
-  그 조각이 끝나면 받은 것을 지운다. raw를 raw로 두는 디렉터리·NFS 풀(ISO 포함)은
-  풀 안에 바로 써(`.upload-<노드>.<id>.raw.part`) 끝내면 그 파일이 볼륨이 된다(변환·사본 없음). 그 밖은 업로드 디렉터리에
+  그 조각이 끝나면 받은 것을 지운다. 원본을 같은 형식으로 두는 디렉터리·NFS 풀 업로드(raw → raw — ISO 포함,
+  qcow2 → qcow2 — 2차 고도화 3일차)는 풀 안에 바로 써(`.upload-<노드>.<id>.{raw|qcow2}.part`) 끝내면 그 파일이 볼륨이
+  된다(변환·사본 없음 — qcow2는 Task가 `qemu-img check`로 확인하고, 깨졌으면 `image_unsupported`, 암호화된 qcow2는
+  받지 않는다). 그 밖(vmdk 등, 형식을 바꾸는 것, 블록·RBD 풀)은 업로드 디렉터리에
   받아 Task가 변환하며, 진행은 Task 진행 `checking` → `converting`(qemu-img `-p`) → `finishing`이다. 24시간 조각이 오지
   않은 업로드는 지운다 — 받는 풀이 마운트되지 않았거나 응답하지 않으면(NFS) 지우지 않고 다음에 다시 본다. 풀 경로 호출은
   30초 제한 시간을 두고(멈춘 NFS는 503 `pool_not_responding`), 감사 기록에는 열기·끝내기·버리기만 적는다(조각은 적지 않음).

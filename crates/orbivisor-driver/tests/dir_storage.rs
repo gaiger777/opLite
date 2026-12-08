@@ -1648,3 +1648,61 @@ async fn a_volume_snapshot_copies_into_a_new_volume_of_the_same_pool() {
         .unwrap();
     assert!(same_contents(&src_path, &volume_path(&pool, now, qcow2)));
 }
+
+/// 파일 풀에 바로 받은 qcow2(2차 고도화 3일차): 온전하면 통과, 헤더를 깨뜨린 것은 거절. 암호화한 qcow2는 원본 확인이 거절한다.
+#[tokio::test]
+async fn in_place_qcow2_is_checked_and_encrypted_images_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let storage = DirStorage::new("qemu-img", MNT);
+    let good = tmp.path().join("good.qcow2");
+    qemu_img(&["create", "-q", "-f", "qcow2", good.to_str().unwrap(), "1M"]);
+    storage
+        .check_in_place(&good, ImageFormat::Qcow2)
+        .await
+        .unwrap();
+    // raw는 볼 것이 없다.
+    storage
+        .check_in_place(&good, ImageFormat::Raw)
+        .await
+        .unwrap();
+
+    // L1 표 자리(헤더 40바이트째의 8바이트)를 파일 밖으로 돌리면 손상이다.
+    let bad = tmp.path().join("bad.qcow2");
+    std::fs::copy(&good, &bad).unwrap();
+    let mut bytes = std::fs::read(&bad).unwrap();
+    bytes[40..48].copy_from_slice(&0x7fff_ffff_0000u64.to_be_bytes());
+    std::fs::write(&bad, bytes).unwrap();
+    let err = storage
+        .check_in_place(&bad, ImageFormat::Qcow2)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            DriverError::InvalidSpec(_) | DriverError::ToolFailed { .. }
+        ),
+        "{err:?}"
+    );
+
+    let enc = tmp.path().join("enc.qcow2");
+    qemu_img(&[
+        "create",
+        "-q",
+        "--object",
+        "secret,id=sec0,data=orbivisor",
+        "-f",
+        "qcow2",
+        "-o",
+        "encrypt.format=luks,encrypt.key-secret=sec0",
+        enc.to_str().unwrap(),
+        "1M",
+    ]);
+    let err = storage
+        .check_import_source(&enc, SourceFormat::Qcow2)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, DriverError::InvalidSpec(ref m) if m.contains("encrypted")),
+        "{err:?}"
+    );
+}

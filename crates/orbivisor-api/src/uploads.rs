@@ -5,9 +5,10 @@
 //! 받은 데를 `details.offset`에), `GET /uploads/{id}`가 받은 데를 알린다(끊긴 뒤 이어 올리기). 다 받으면
 //! `POST /uploads/{id}/complete`가 볼륨을 만들고 가져오기 Task(202)를 돌려준다. `DELETE`는 버린다.
 //!
-//! 받는 자리: raw로 두는 파일 풀(디렉터리·NFS)에 raw(ISO 포함)를 올리면 그 풀 안의 임시 이름에 바로 쓰고, 끝내면 볼륨
-//! 파일 이름으로 바꾼다(변환·사본 없음 — 가져오기 Task는 확인만 한다). 그 밖(qcow2·vmdk 원본, qcow2 볼륨, 블록·RBD
-//! 풀)은 업로드 디렉터리에 받고 가져오기 Task가 변환한다(진행은 Task 진행 `converting`). 업로드는 이 노드의 것이다:
+//! 받는 자리: 파일 풀(디렉터리·NFS)에 원본과 볼륨 형식이 같은 raw(ISO 포함)나 qcow2를 올리면 그 풀 안의 임시 이름에 바로
+//! 쓰고, 끝내면 볼륨 파일 이름으로 바꾼다(변환·사본 없음 — 가져오기 Task는 확인만 한다. qcow2는 `qemu-img check` — 2차
+//! 고도화 3일차). 그 밖(vmdk 등 다른 원본, 형식을 바꾸는 것, 블록·RBD 풀)은 업로드 디렉터리에 받고 가져오기 Task가
+//! 변환한다(진행은 Task 진행 `converting`). 업로드는 이 노드의 것이다:
 //! 기록은 업로드 디렉터리 `sessions/`의 JSON(노드를 다시 켜도 잇는다)이고, [`UPLOAD_IDLE`] 동안 조각이 오지 않으면
 //! 버린다([`sweep`]). 연 사람만 보고 쓴다(남의 업로드는 404).
 
@@ -222,24 +223,36 @@ fn record_path(upload_dir: &FsPath, id: Uuid) -> PathBuf {
 
 /// 바로 쓰는 업로드가 받는 풀 안 파일(끝내면 볼륨 파일 이름으로 바꾼다). 공유 풀에서 다른 노드의 업로드와 헷갈리지
 /// 않게 노드 id를 넣는다(정리는 이 노드의 것만 본다).
-fn direct_part(root: &FsPath, node: Uuid, id: Uuid) -> PathBuf {
-    root.join(format!("{}{id}.raw.part", direct_prefix(node)))
+fn direct_part(root: &FsPath, node: Uuid, id: Uuid, format: ImageFormat) -> PathBuf {
+    let ext = match format {
+        ImageFormat::Qcow2 => "qcow2",
+        _ => "raw",
+    };
+    root.join(format!("{}{id}.{ext}.part", direct_prefix(node)))
 }
 
 fn direct_prefix(node: Uuid) -> String {
     format!(".upload-{node}.")
 }
 
-/// raw로 두는 파일 풀에 raw 원본이면 그 풀 루트(이 노드에서 쓸 수 있을 때)
+/// 원본이 볼륨 형식 그대로(raw → raw, qcow2 → qcow2)면 받을 파일 풀의 루트(이 노드에서 쓸 수 있을 때)
 fn direct_root(
     state: &AppState,
     pool: &StoragePool,
     format: ImageFormat,
     source: SourceFormat,
 ) -> Option<PathBuf> {
-    (format == ImageFormat::Raw && source == SourceFormat::Raw)
+    as_is(source, format)
         .then(|| check_pool_root(pool, &state.mount_root).ok())
         .flatten()
+}
+
+/// 원본을 바꾸지 않고 볼륨으로 쓸 수 있다(raw → raw, qcow2 → qcow2). 가져오기 Task도 같은 판단을 한다.
+pub(crate) fn as_is(source: SourceFormat, format: ImageFormat) -> bool {
+    matches!(
+        (source, format),
+        (SourceFormat::Raw, ImageFormat::Raw) | (SourceFormat::Qcow2, ImageFormat::Qcow2)
+    )
 }
 
 fn not_found(id: Uuid) -> ApiError {
@@ -523,7 +536,7 @@ fn grace_passed(m: &std::fs::Metadata, now: u64) -> bool {
 /// - 시간이 지난 업로드: 받은 것과 기록을 함께 지운다. 받는 풀이 안 보이면 건너뛴다(기록을 남겨 다음에 다시).
 /// - 받는 파일이 없는 기록(끝내다 멈춤): 받는 자리가 보이고 파일이 정말 없을 때(`NotFound`)만 지운다 — NFS가 잠깐 안
 ///   보이면 지우지 않는다(리뷰 77-8 I5). 쓰거나 끝내는 중(`busy`)인 것은 두지 않고 본다.
-/// - 기록 없는 받는 파일(업로드 디렉터리의 `{id}.part`, 이 노드가 풀에 바로 쓰던 `.upload-{node}.{id}.raw.part`)과 깨진
+/// - 기록 없는 받는 파일(업로드 디렉터리의 `{id}.part`, 이 노드가 풀에 바로 쓰던 `.upload-{node}.{id}.{raw|qcow2}.part`)과 깨진
 ///   기록·쓰다 만 기록: [`ORPHAN_GRACE`]가 지난 것을 지운다.
 pub(crate) async fn sweep(
     upload_dir: &FsPath,
@@ -605,7 +618,8 @@ pub(crate) async fn sweep(
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let id = name
                     .strip_prefix(&prefix)
-                    .and_then(|n| n.strip_suffix(".raw.part"))
+                    .and_then(|n| n.strip_suffix(".part"))
+                    .and_then(|n| n.strip_suffix(".raw").or_else(|| n.strip_suffix(".qcow2")))
                     .and_then(|n| Uuid::try_parse(n).ok());
                 if id.is_some_and(|id| !known.contains(&id))
                     && entry.metadata().is_ok_and(|m| grace_passed(&m, now))
@@ -673,7 +687,7 @@ pub async fn create_upload(
     let id = Uuid::now_v7();
     let root = direct_root(&state, &pool, format, q.source_format);
     let data = match &root {
-        Some(root) => direct_part(root, state.node, id),
+        Some(root) => direct_part(root, state.node, id, format),
         None => sessions.join(format!("{id}.part")),
     };
     let dir = data.parent().expect("a file in a directory").to_path_buf();
@@ -1232,16 +1246,26 @@ mod tests {
         let [lost, old, orphan] = std::array::from_fn(|_| Uuid::now_v7());
         write(
             &dir,
-            &record(lost, now + 1, direct_part(&root, node, lost), true),
+            &record(
+                lost,
+                now + 1,
+                direct_part(&root, node, lost, ImageFormat::Raw),
+                true,
+            ),
             false,
         );
         write(
             &dir,
-            &record(old, now - 1, direct_part(&root, node, old), true),
+            &record(
+                old,
+                now - 1,
+                direct_part(&root, node, old, ImageFormat::Raw),
+                true,
+            ),
             true,
         );
-        let mine = direct_part(&root, node, orphan);
-        let theirs = direct_part(&root, Uuid::now_v7(), orphan);
+        let mine = direct_part(&root, node, orphan, ImageFormat::Qcow2);
+        let theirs = direct_part(&root, Uuid::now_v7(), orphan, ImageFormat::Raw);
         std::fs::write(&mine, b"x").unwrap();
         std::fs::write(&theirs, b"x").unwrap();
         let unmounted = PoolRoots::from([("local".to_string(), None)]);

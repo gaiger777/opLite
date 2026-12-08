@@ -231,6 +231,11 @@ impl Storage for Storages {
         self.file.check_import_source(src, src_format).await
     }
 
+    /// 파일 풀에 바로 받은 것만 부른다.
+    async fn check_in_place(&self, src: &Path, format: ImageFormat) -> Result<(), DriverError> {
+        self.file.check_in_place(src, format).await
+    }
+
     async fn delete_volume(
         &self,
         pool: &StoragePool,
