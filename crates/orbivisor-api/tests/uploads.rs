@@ -410,7 +410,7 @@ fn script(path: &Path, text: &str) {
     assert!(sh.wait().unwrap().success());
 }
 
-/// qcow2 원본은 업로드 디렉터리에 받은 뒤 변환하고, 변환 진행(`qemu-img -p`)을 Task 진행 `converting`으로 알린다.
+/// 형식을 바꾸는 원본(vmdk → qcow2)은 업로드 디렉터리에 받은 뒤 변환하고, 변환 진행(`qemu-img -p`)을 Task 진행 `converting`으로 알린다.
 #[tokio::test]
 async fn conversion_progress_shows_on_the_task() {
     let mut env = Env::start().await;
@@ -430,11 +430,11 @@ async fn conversion_progress_shows_on_the_task() {
     .await;
     let admin = env.admin().await;
     pool(&env).await;
-    let mut image = b"QFI\xfb".to_vec();
+    let mut image = b"KDMV".to_vec();
     image.resize(100, 0);
     let (_, up) = open(
         &admin,
-        json!({ "name": "disk", "pool": "local", "source_format": "qcow2", "size": 100 }),
+        json!({ "name": "disk", "pool": "local", "source_format": "vmdk", "size": 100 }),
     )
     .await;
     let id = up["id"].as_str().unwrap();
@@ -547,6 +547,71 @@ async fn discarding_while_a_chunk_arrives_removes_it_after_the_chunk() {
     assert_eq!(sessions(&env), [format!("{again}.json")]);
 }
 
+/// qcow2 원본을 qcow2 볼륨으로 파일 풀에 올리면(2차 고도화 3일차) raw처럼 풀 안에 바로 받고, 끝내면 변환 없이
+/// `qemu-img check`만 한다. 손상된 이미지(끝 코드 2)는 `image_unsupported`로 거절하고 볼륨·파일을 지운다.
+#[tokio::test]
+async fn qcow2_uploads_write_straight_into_the_pool_and_are_checked() {
+    let mut env = Env::start().await;
+    let tool = env.dir.path().join("fake-qemu-img");
+    let log = env.dir.path().join("qemu-img.log");
+    // check: 받은 내용에 "broken"이 있으면 손상(끝 코드 2), 없으면 누수만(3)
+    script(
+        &tool,
+        &format!(
+            "#!/bin/sh\necho \"$1\" >> {log}\nfor last; do :; done\n\
+             if [ \"$1\" = info ]; then echo '{{\"virtual-size\": 8, \"actual-size\": 8}}'; exit 0; fi\n\
+             if [ \"$1\" = check ]; then if LC_ALL=C grep -aq broken \"$last\"; then exit 2; fi; exit 3; fi\n\
+             exit 1\n",
+            log = log.display()
+        ),
+    );
+    env.stop_runner().await;
+    env.start_runner_with(Arc::new(orbivisor_driver::DirStorage::new(
+        &tool,
+        "/nonexistent/opl-pools",
+    )))
+    .await;
+    let admin = env.admin().await;
+    let dir = pool(&env).await;
+    let qcow2 = |name: &str| json!({ "name": name, "pool": "local", "format": "qcow2", "source_format": "qcow2", "size": 12 });
+    let (status, up) = open(&admin, qcow2("cloud")).await;
+    assert_eq!(status, StatusCode::CREATED, "{up}");
+    assert_eq!(up["direct"], true);
+    let id = up["id"].as_str().unwrap();
+    assert_eq!(
+        put(&admin, id, 0, b"QFI\xfbimage!!!").await.0,
+        StatusCode::OK
+    );
+    let part = files(&dir);
+    assert!(part[0].ends_with(&format!(".{id}.qcow2.part")), "{part:?}");
+    let (status, task) = admin
+        .post(&format!("/uploads/{id}/complete"), Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (_, volume) = admin.get("/volumes/cloud").await;
+    let file = dir.join(format!("{}.qcow2", volume["id"].as_str().unwrap()));
+    // 받은 바이트가 그대로 볼륨이다(변환 없음 — 누수만 있는 check 3은 괜찮다).
+    assert_eq!(std::fs::read(&file).unwrap(), b"QFI\xfbimage!!!");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("check"), "{calls}");
+    assert!(!calls.contains("convert"), "{calls}");
+
+    // 손상: 거절하고 볼륨·파일을 지운다.
+    let (_, up) = open(&admin, qcow2("rotten")).await;
+    let id = up["id"].as_str().unwrap();
+    put(&admin, id, 0, b"QFI\xfbbroken!!").await;
+    let (_, task) = admin
+        .post(&format!("/uploads/{id}/complete"), Value::Null)
+        .await;
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "failed", "{task}");
+    assert_eq!(task["status"]["failure"]["code"], "image_unsupported");
+    assert_eq!(admin.get("/volumes/rotten").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(files(&dir), [file.file_name().unwrap().to_str().unwrap()]);
+}
+
 /// 같은 풀에 바로 쓰는 업로드는 남은 양을 더해 공간을 본다 — 둘이 각각 통과해 풀을 채우지 않는다. 버리면 예약이 풀린다.
 #[tokio::test]
 async fn open_uploads_reserve_their_space_on_the_pool() {
@@ -576,7 +641,7 @@ async fn open_uploads_reserve_their_space_on_the_pool() {
     // 업로드 디렉터리에 받는 것은 다른 자리라 예약에 들지 않는다.
     let (status, body) = open(
         &admin,
-        json!({ "name": "elsewhere", "pool": "local", "source_format": "qcow2", "size": GIB }),
+        json!({ "name": "elsewhere", "pool": "local", "source_format": "vmdk", "size": GIB }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");

@@ -133,6 +133,12 @@ pub trait Storage: Send + Sync {
         src_format: SourceFormat,
     ) -> Result<(), DriverError>;
 
+    /// 변환 없이 볼륨이 될 파일(조각 업로드가 파일 풀에 바로 받은 것)이 그 형식으로 온전한지 본다 — 변환이 대신 보던 것.
+    /// qcow2는 `qemu-img check`(누수만 있으면 괜찮음, 손상은 거절). raw는 볼 것이 없다. 기본은 할 일이 없다.
+    async fn check_in_place(&self, _src: &Path, _format: ImageFormat) -> Result<(), DriverError> {
+        Ok(())
+    }
+
     async fn delete_volume(
         &self,
         pool: &StoragePool,
@@ -1823,6 +1829,10 @@ async fn check_image(
         tool: "qemu-img",
         stderr: format!("unparseable info output: {e}"),
     })?;
+    // 암호화한 이미지는 열쇠 없이 쓸 수 없다(변환도 실패한다 — 까닭을 먼저 알린다).
+    if json["encrypted"] == Value::Bool(true) {
+        return Err(DriverError::InvalidSpec("image is encrypted".into()));
+    }
     // 이미지 자신과 그 하위 노드(extent 등)가 가리키는 파일이 모두 src여야 한다.
     let mut files = Vec::new();
     referenced_files(&json, &mut files);
@@ -1833,6 +1843,30 @@ async fn check_image(
         ))),
     }
 }
+
+/// `qemu-img check`(qcow2): 끝 코드 0은 온전, 3은 누수만(쓸 수 있음 — 빈 클러스터를 잃을 뿐), 2는 손상(거절), 그 밖은 도구 실패.
+async fn check_qcow2(qemu_img: &Path, src: &Path) -> Result<(), DriverError> {
+    require_absolute(src)?;
+    let check = tokio::process::Command::new(qemu_img)
+        .args(["check", "-q", "-f", "qcow2", path_str(src)?])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(CHECK_TIMEOUT, check)
+        .await
+        .map_err(|_| DriverError::Timeout("qemu-img check"))??;
+    match out.status.code() {
+        Some(0 | 3) => Ok(()),
+        Some(2) => Err(DriverError::InvalidSpec("qcow2 image is corrupt".into())),
+        _ => Err(DriverError::ToolFailed {
+            tool: "qemu-img",
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        }),
+    }
+}
+
+/// `qemu-img check`를 기다리는 시간(큰 이미지는 메타데이터를 다 읽는다)
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// `qemu-img info` 출력에서 이미지가 여는(열 수 있는) 파일 이름을 모두 모은다.
 fn referenced_files(v: &Value, out: &mut Vec<String>) {
@@ -1924,6 +1958,13 @@ impl Storage for DirStorage {
         src_format: SourceFormat,
     ) -> Result<(), DriverError> {
         check_image(&self.qemu_img, src, src_format).await
+    }
+
+    async fn check_in_place(&self, src: &Path, format: ImageFormat) -> Result<(), DriverError> {
+        match format {
+            ImageFormat::Qcow2 => check_qcow2(&self.qemu_img, src).await,
+            _ => Ok(()),
+        }
     }
 
     async fn delete_volume(

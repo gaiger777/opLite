@@ -1918,9 +1918,9 @@ async fn import_volume(
             },
         )
     };
-    // 조각 업로드가 풀에 바로 쓴 raw(계획 77-8): 원본이 곧 볼륨 파일이다 — 확인만 하고 변환하지 않는다.
-    let in_place = source_format == SourceFormat::Raw
-        && volume.spec.format == ImageFormat::Raw
+    // 조각 업로드가 풀에 바로 쓴 raw·qcow2(계획 77-8, 2차 고도화 3일차): 원본이 곧 볼륨 파일이다 — 확인만 하고 변환하지
+    // 않는다.
+    let in_place = crate::uploads::as_is(source_format, volume.spec.format)
         && orbivisor_driver::check_pool_root(&pool, &ctx.config.mount_root).is_ok()
         && source
             == orbivisor_driver::DirStorage::volume_path(
@@ -1944,7 +1944,18 @@ async fn import_volume(
             }
             e => e.to_string(),
         })?;
-    if !in_place {
+    if in_place {
+        // 변환이 대신 보던 것(qcow2 손상)을 본다.
+        ctx.storage
+            .check_in_place(source, volume.spec.format)
+            .await
+            .map_err(|e| match e {
+                DriverError::InvalidSpec(_) => {
+                    coded(TaskFailure::new(code::IMAGE_UNSUPPORTED), e.to_string())
+                }
+                e => e.to_string(),
+            })?;
+    } else {
         stage(IMPORT_CONVERTING, 0).await;
         // `qemu-img convert -p`의 퍼센트(× 100)를 받아 `CONVERT_PROGRESS_EVERY`마다 바뀌었으면 쓴다.
         let percent = Arc::new(std::sync::atomic::AtomicU64::new(0));
