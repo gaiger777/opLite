@@ -54,7 +54,10 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
     cluster·web-ui·access·용어집·아키텍처). 설계와 달라진 것: 규칙 3 남는 비투표 구성원 1, 모드 off는 DPM이 넣은 대기만 깨움, 비우는 중 리더 kill은 새 리더가 되돌림.
   - 2026-12-08: svc01 일반 시험(13/13)·탐침 `linux-kvm` 통과, main 합침 bc9d27eb, 실험실 배포 9e5c3dd6. main CI 고침(전력 설정 서랍, 표 허용 목록, terraform `power`,
     upgrade 섞인 판 단언) c9de9ef8 — CI 전부 통과(macOS check는 GitHub 러너 부족으로 한 번 다시 돌림).
-    남음: 93-9 실험실(**12/14 뒤**). 작은 것: `node wake --all`·대기 노드 업그레이드 안내·
+  - 2026-12-08 실험실(앞당김 — 93-9·92-6·91-6·90-10, 가지 `fix/sdn-auto-settle`): 기록은 각 계획 문서. 실험실에서 찾아 고친 것 여덟 — SDN 자동 chassis 2초마다 다시 설치,
+    CLI가 Task 경고를 안 찍음, 다시 합류한 노드 등록이 사라짐, 탄소 "unknown" 글, DPM 건너뛴 노드가 UUID, 공유 LVM `vgimportdevices` 안내, qcow2 공유 LVM 되돌리기 경합,
+    iSCSI가 오래 끊긴 뒤 sanlock 잠금 공간 잃음. 남음: fleet 안내서 `docs/guide/fleet.md`, 90-10 웹·게스트·장애 주입, 91-6 풀 백업·TRIM·포털 둘.
+    작은 것: `node wake --all`·대기 노드 업그레이드 안내·
     `orbivisor_node_standby` 게이지 없음(설계에만), 위젯 도움말 "10초마다"(실제 5초), 식 `node.power_w`가 단위 종류 Rate라 `MiB/s` 같은 단위도 받음, BMC 깨우기가
     하드웨어 감시의 (읽기 전용일 수 있는) 계정을 먼저 씀.
 - 계획 88 쿠버네티스 연동(CSI 드라이버·CCM·Cluster API 공급자 + 서버의 디스크 serial·virtio-scsi·붙이기 끝점·볼륨 스냅샷·토큰 레이블 울타리, `k8s/` Go 모듈): 설계·계획 작성(2026-12-05, 가지 `feat/plan88-k8s`), 단계 88-1~88-11 구현(2026-12-06) — `2026-12-05-plan88-kubernetes.md`. 주인 물음 9개는 권고안으로 진행. 실험실 e2e 한 번 통과(aarch64 TCG, 작업 클러스터 서기·PVC·스냅샷·블록·다시 붙이기·LB·늘리기/줄이기·울타리·지우기, 32분, 남은 것 0). 남음: 탐침 `k8s-kvm`(x86) 한 번, main 합치기·CI, 실험실에 88-11 CLI 고침 배포.

@@ -47,7 +47,7 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
 - [ ] `cluster init --no-sdn`·소켓 칸 없음·SDN 없는 업그레이드 클러스터·손 관리 SDN은 Raft 바이트·OVN 명령·웹 요청이 계획 92 전과 같음(꾸러미도 찾지 않음) — 92-2·92-3 시험
 - [ ] `cluster init`(기본) 한 번으로 첫 노드에 SDN이 ready가 되고, 노드 셋 합류만으로 chassis 셋·중앙 셋이 됨(손 명령 0) — 92-2 API 시험·92-5 `sdn-multinode-it`
 - [ ] 노드 둘이면 중앙 하나로 둠(짝수로 가지 않음), 목표보다 많으면 줄이지 않음 — 92-1·92-2
-- [ ] chassis 설치 실패가 물러서기(2분·10분·30분·1시간·6시간)로 다시 되고 영구 오류는 멈추며, 둘째 실패부터 경보 `sdn_auto_failed`, "지금 다시"가 곧바로 — 92-2·92-5·92-6 실험실
+- [x] chassis 설치 실패가 물러서기(2분·10분·30분·1시간·6시간)로 다시 되고 영구 오류는 멈추며, 둘째 실패부터 경보 `sdn_auto_failed`, "지금 다시"가 곧바로 — 92-2·92-5·92-6 실험실
 - [ ] 30분 넘게 꺼진 중앙을 후보가 있으면 더한 뒤 내쫓아 바꾸고, 후보·정족수가 없으면 바꾸지 않고 까닭을 보임 — 92-2·92-5
 - [ ] 망이 없어도 클러스터는 SDN 없이 정상이고 `sdn disable`로 끌 수 있음 — 92-2·92-3·92-5
 - [ ] 업그레이드한 클러스터는 미리 보기 뒤 켤 때만 꾸러미를 깖, 섞인 판은 409 `cluster_upgrading`·관리자 쉼 — 92-3 API 시험·92-6 실험실
@@ -296,21 +296,44 @@ CX(`SdnSetup` 작성기·처음 설정 도우미). 계획 89(흐름 관측)는 S
   `#자동-관리-계획-92`가 가리키는 제목이 있는지와 `data-format.txt`의 주석만 더했는지(마지막 지문 줄 그대로)를 손으로 확인했다. cargo는 돌리지 않음.
 - **남은 것 — 실험실(2026-12-14 뒤, 설계 §14.1)**: `lab` 클러스터(svc01·svc02, Rocky 10 aarch64, 손으로 세운 SDN, OVN 26.03.4)를 그대로 쓴다.
   `test-vm`·`sus78`·`s78-*`·`lk78`은 건드리지 않는다. 단계마다 시각·출력을 여기에 적는다.
-  - [ ] 0. 가지 빌드를 svc01·svc02에 배포(RPM), 두 노드 `sdn-builtin` 확인(`node get`의 기능), `systemctl status orbivisord`.
-  - [ ] 1. **바뀜 없음**: `orbivisorctl sdn status --json`에 `auto` 없음, OVN 꾸러미·단위·`/etc/orbivisor/ovn` 그대로(배포 전후 `rpm -qa 'ovn*'`·
+  - [x] 0. 가지 빌드를 svc01·svc02에 배포(RPM), 두 노드 `sdn-builtin` 확인(`node get`의 기능), `systemctl status orbivisord`.
+  - [x] 1. **바뀜 없음**: `orbivisorctl sdn status --json`에 `auto` 없음, OVN 꾸러미·단위·`/etc/orbivisor/ovn` 그대로(배포 전후 `rpm -qa 'ovn*'`·
         `systemctl list-units 'orbivisor-ovn*'` 비교), 자동 관리자가 만든 Task 0(`task list`에 `sdn-*` 새 것 없음), 감사에 `sdn.auto` 없음.
-  - [ ] 2. **미리 보기 → 켬**: `orbivisorctl sdn auto on --dry-run`(기대: 첫 중앙 없음, 더할 중앙 없음 — 노드 둘이라 중앙 하나 그대로, chassis 할 일 없음)
+  - [x] 2. **미리 보기 → 켬**: `orbivisorctl sdn auto on --dry-run`(기대: 첫 중앙 없음, 더할 중앙 없음 — 노드 둘이라 중앙 하나 그대로, chassis 할 일 없음)
         → 웹 SDN 상태의 "자동 관리 켜기" 카드 미리 보기와 같은지 → `sdn auto on` → `sdn status` AUTO 절("auto: on (centrals 3, …)"), 대기 까닭 없음,
         Task 0, SDN 경보 여덟이 대상 없이 한 번 깔림(이미 있는 같은 이름은 그대로 — `/alert-rules`·`status.auto.sdn_rules_installed`).
-  - [ ] 3. **다시 합류 자동 chassis**: svc02의 VM을 svc01로 옮기거나 끔 → svc02 `cluster leave` → 데이터 디렉터리 비우고 다시 `cluster join`(끝 줄
+  - [x] 3. **다시 합류 자동 chassis**: svc02의 VM을 svc01로 옮기거나 끔 → svc02 `cluster leave` → 데이터 디렉터리 비우고 다시 `cluster join`(끝 줄
         "SDN (OVN): this node becomes an OVN chassis automatically" 확인) → 손 명령 없이 `sdn-chassis-install` Task·chassis `ready`(합류에서 준비까지 시간),
         노드 목록 칩·`sdn status` 표.
-  - [ ] 4. **저장소 끊김 실패·물러서기·경보**: svc02에서 `dnf config-manager --disable centos-nfv-openvswitch`, OVN 꾸러미 지움(`dnf remove 'ovn26.03*'`),
+  - [x] 4. **저장소 끊김 실패·물러서기·경보**: svc02에서 `dnf config-manager --disable centos-nfv-openvswitch`, OVN 꾸러미 지움(`dnf remove 'ovn26.03*'`),
         `cluster leave` → 다시 합류 → 첫 실패 코드(`sdn_no_ovn_packages`면 멈춤, `package_install_failed`면 `next_at` +2분) 확인 → 둘째 실패(또는 멈춤)에
         `alert list`의 `sdn_auto_failed` firing·문구 → 저장소 켬(`--enable`) → 웹 chassis 줄 "지금 다시"(또는 `sdn chassis install svc02`) → `ready`·
         기록 지움·경보 풀림.
-  - [ ] 5. **firewalld 경고**: svc02 `firewall-cmd --zone=public --remove-port=6081/udp`(영구 아님) → `sdn chassis install svc02`(이미 ready여도 확인 단계가
+  - [x] 5. **firewalld 경고**: svc02 `firewall-cmd --zone=public --remove-port=6081/udp`(영구 아님) → `sdn chassis install svc02`(이미 ready여도 확인 단계가
         돎) → Task 경고·CLI `warning:` 줄 "firewalld zone \"public\" … does not allow OVN port(s) 6081/udp" → `--add-port=6081/udp`로 되돌림.
-  - [ ] 6. **자동 관리 끔**: `sdn auto off` → `sdn status`에 AUTO 절 없음, `GET /sdn` `auto` 없음, 웹 "자동 관리 켜기" 카드가 다시 보임.
-  - [ ] 치우기: 저장소·firewalld 되돌림 확인, `sdn auto` 상태를 시작 때(끔)로, 실험실 기록 `2026-12-04-remaining-work.md`에 한 줄.
+  - [x] 6. **자동 관리 끔**: `sdn auto off` → `sdn status`에 AUTO 절 없음, `GET /sdn` `auto` 없음, 웹 "자동 관리 켜기" 카드가 다시 보임.
+  - [x] 치우기: 저장소·firewalld 되돌림 확인, `sdn auto` 상태를 시작 때(끔)로, 실험실 기록 `2026-12-04-remaining-work.md`에 한 줄.
   - [ ] svc01 일반 시험(`tests-on-deploy-server` 방식), GitHub 탐침 `linux-kvm` 한 번, 92-5 탐침 `ovn`·`sdn-multinode` 결과를 92-5 기록에, main 합치기·CI.
+
+### 92-6 실험실 (2026-12-08, 앞당김 — 주인: "테스트니까 다 지워도 되고 12/14일까지 기다리지 말고")
+
+`lab`(svc01·svc02, Rocky 10 aarch64 TCG, 손으로 세운 SDN·OVN 26.03.4). 처음엔 main c9de9ef8 판, 버그를 고친 뒤 `fix/sdn-auto-settle` 판을 RPM 대신 바이너리로 올림.
+- **0·1 바뀜 없음**: 배포 뒤 `sdn status -o json`(계획 글의 `--json`은 없음 — `-o json`)에 `auto` 없음, `sdn-*` Task 0, 감사 `sdn.auto` 0.
+- **2 미리 보기 → 켬**: `sdn auto on --dry-run` 할 일 없음 → 켬. `sdn status` "auto: on (centrals 3 …) waiting: 1 central: 1 more ready chassis needed for 3"
+  (노드 둘 — 맞음). SDN 경보 여덟이 한 번 깔림(경보 규칙 24 → 32).
+- **3 다시 합류 자동 chassis**: svc02 `cluster leave` 11:27:05 → `cluster join` 11:27:30 → 손 명령 없이 chassis ready 11:28:49(79초).
+  **버그 1**: 자동 관리자가 chassis 설치를 2초마다 냄 — Task 33개·감사 33줄(설치 Task는 1초에 끝나는데 노드가 chassis를 알리는 건 ~80초 뒤).
+  → **고침**(3ebb8ace): 설치가 성공하면 정착 기록(`next_at` +2분)을 두고 노드가 chassis를 알리면 지움. 고친 판으로 다시 합류 → Task 정확히 1개, ready ~75초.
+  **버그 3**: 두 번째 떠남·다시 합류 뒤 svc02 노드 상태가 cpus 0·hypervisor 빈칸·underlay 없음(등록 쓰기가 사라짐 — 노드가 아직 로컬에 안 보이면
+  `update_node_status`가 조용히 Ok) → SDN 자동 관리가 "no underlay"로 chassis를 건너뛰고 배치도 0 vCPU로 실패. → **고침**(ee7b8214): 상태 보고에서
+  자기 노드가 없으면 다시 등록. 배포 뒤 svc02 상태 정상.
+- **4 저장소 끊김**: svc02 `dnf config-manager --disable centos-nfv-openvswitch`·`dnf remove 'ovn26.03*'`, 떠남·다시 합류 → Task 01a253b7 실패
+  `sdn_no_ovn_packages` "the SDN runs OVN 26.03 but the enabled repositories have no ovn26.03-* packages (found: none)"(영구 — 멈춤), `sdn status` AUTO 표
+  NEXT=stopped, 경보 `default-sdn-auto-failed node/svc02` firing(03:34:38Z) → `--enable` → `sdn chassis install svc02`(12:35:22) → ready, 자동 기록 지움,
+  경보 12:36에 풀림. 물러서기(`package_install_failed` +2분)는 이 실험실에서 나오지 않음(시험이 맡음).
+- **5 firewalld 경고**: `--remove-port=6081/udp` → `sdn chassis install svc02` → Task는 경고와 함께 성공(`status.error`)했으나 **버그 2**: CLI에 `warning:` 줄이 없음
+  → **고침**(62803828): CLI가 끝난 Task의 경고를 찍음. 고친 판에서 `warning: firewalld zone "public" (interface enp0s1) does not allow OVN port(s) 6081/udp; open them with …` 확인,
+  포트 되돌림(public: 6641-6645/tcp 8006/tcp 6081/udp).
+- **6 자동 관리 끔**: `sdn auto off` → "automatic management is off…", `sdn status`에 AUTO 절 없음, `GET /sdn`에 `auto` 없음. 웹 카드는 보지 않음(브라우저 없음 — vitest가 맡음).
+- **치우기**: 저장소 켬, firewalld 그대로, `sdn auto` 끔(시작 때와 같음).
+- **남은 것**: svc01 일반 시험·main CI는 `fix/sdn-auto-settle` 합칠 때. GitHub 탐침 `linux-kvm`은 따로.
