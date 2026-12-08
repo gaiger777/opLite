@@ -538,10 +538,16 @@ async fn connect(
         let tcp = TcpStream::connect((target.host.as_str(), target.port))
             .await
             .map_err(unreachable)?;
-        connector
-            .connect(name, tcp)
-            .await
-            .map_err(|e| RemoteError::Tls(e.to_string()))
+        connector.connect(name, tcp).await.map_err(|e| {
+            // 핸드셰이크 중 원격이 연결을 끊으면(멈추는 중인 서버 등) 인증서 문제가 아니라 닿지 못한 것이다.
+            use std::io::ErrorKind::{
+                BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof,
+            };
+            match e.kind() {
+                ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => unreachable(e),
+                _ => RemoteError::Tls(e.to_string()),
+            }
+        })
     })
     .await;
     match result {

@@ -157,6 +157,26 @@ async fn trusts_the_remote_ca_whatever_the_node_name() {
     assert_eq!(headers[header::ACCEPT], "application/json");
 }
 
+/// 핸드셰이크 중 원격이 연결을 끊으면(멈추는 중인 서버) TLS 실패가 아니라 닿지 못한 것이다.
+#[tokio::test]
+async fn a_reset_during_the_handshake_is_unreachable() {
+    let server = start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let reset = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            drop(stream);
+        }
+    });
+    let err = RemoteClient::new(&url, &server.ca_pem, TOKEN)
+        .unwrap()
+        .get_json::<Value>("/info")
+        .await
+        .unwrap_err();
+    reset.abort();
+    assert!(matches!(err, RemoteError::Unreachable(_)), "{err:?}");
+}
+
 #[tokio::test]
 async fn rejects_a_server_signed_by_another_ca() {
     let server = start().await;
