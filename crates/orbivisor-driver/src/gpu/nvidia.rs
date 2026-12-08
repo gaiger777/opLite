@@ -1,4 +1,4 @@
-//! NVIDIA 쪽: NVML 트레이트([`Nvml`] — 진짜 구현은 94-6, 여기는 [`NoNvml`]·[`FakeNvml`]), 드라이버 판·vGPU 형식 글 풀기,
+//! NVIDIA 쪽: NVML 트레이트([`Nvml`] — 진짜 구현은 [`super::nvml`](기능 `gpu-nvml`), 여기는 [`NoNvml`]·[`FakeNvml`]), 드라이버 판·vGPU 형식 글 풀기,
 //! MIG 배치 맞추기([`apply_mig_layout`], `nvidia-smi`를 [`CommandRunner`]로 돌려 시험은 가짜 실행기를 씀).
 //!
 //! 명령 규칙(NVIDIA MIG 안내서 "Getting Started with MIG", 2026-12-08 확인): 켜기 `nvidia-smi -i N -mig 1`(쓰는 중이거나 리셋이
@@ -23,27 +23,41 @@ pub struct NvmlGpu {
     pub memory_mib: u64,
 }
 
-/// GPU 하나의 표본(94-6이 씀)
+/// GPU 하나의 표본(94-6). 읽지 못한 값(드라이버·GPU가 모르는 것)은 없다.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NvmlSample {
-    pub utilization_percent: f64,
-    pub memory_used_mib: u64,
-    pub temperature_c: f64,
-    pub power_w: f64,
+    pub util_percent: Option<f64>,
+    pub mem_util_percent: Option<f64>,
+    pub fb_used_mib: Option<u64>,
+    pub fb_total_mib: Option<u64>,
+    pub temp_c: Option<f64>,
+    /// 최대 동작 온도(`NVML_TEMPERATURE_THRESHOLD_GPU_MAX`)
+    pub max_temp_c: Option<f64>,
+    pub power_w: Option<f64>,
+    pub sm_clock_mhz: Option<f64>,
+    /// ECC 정정·비정정 오류(volatile — 드라이버를 올린 뒤)
+    pub ecc_corrected: Option<u64>,
+    pub ecc_uncorrected: Option<u64>,
 }
 
-/// vGPU 인스턴스 하나의 표본(94-6이 씀)
+/// vGPU 인스턴스 하나의 표본(94-6)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VgpuSample {
-    /// mdev UUID 또는 VF 주소
+    /// mdev UUID(소문자) 또는 VF 주소(mdev가 아니면 NVML 인스턴스 번호)
     pub instance: String,
-    pub utilization_percent: f64,
-    pub memory_used_mib: u64,
+    /// NVML이 아는 VM id(KVM은 QEMU `-uuid` — 소문자 UUID)
+    pub vm: Option<String>,
+    pub util_percent: Option<f64>,
+    pub mem_util_percent: Option<f64>,
+    pub enc_util_percent: Option<f64>,
+    pub dec_util_percent: Option<f64>,
+    pub fb_used_mib: Option<u64>,
 }
 
-/// Xid 사건 하나(94-6이 씀)
+/// Xid 사건 하나(94-6)
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XidEvent {
+    /// NVML 장치 번호
     pub index: u32,
     pub xid: u64,
 }
@@ -61,7 +75,7 @@ pub trait Nvml: Send + Sync {
     fn xid_events(&self, wait_ms: u32) -> Result<Vec<XidEvent>, String>;
 }
 
-/// NVML이 없음(NVIDIA 드라이버 없는 노드, 94-6 전)
+/// NVML이 없음(NVIDIA 드라이버 없는 노드, 기능 `gpu-nvml`을 끈 빌드)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoNvml;
 
@@ -97,6 +111,8 @@ pub struct FakeNvml {
     pub xids: Vec<XidEvent>,
     /// 있으면 `gpus`가 이 오류를 낸다.
     pub error: Option<String>,
+    /// 있으면 `sample`이 이만큼 막힌다(2초 제한 시험 — 94-6).
+    pub stall: Option<std::time::Duration>,
 }
 
 impl Nvml for FakeNvml {
@@ -113,6 +129,9 @@ impl Nvml for FakeNvml {
         Ok(self.mig.get(&index).cloned())
     }
     fn sample(&self, index: u32) -> Result<NvmlSample, String> {
+        if let Some(d) = self.stall {
+            std::thread::sleep(d);
+        }
         self.samples
             .get(&index)
             .cloned()

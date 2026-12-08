@@ -2573,7 +2573,10 @@ impl MetricsSource for FakeMetrics {
             | HistoryScope::Digest { .. }
             | HistoryScope::Demand
             | HistoryScope::Power => 2.0,
-            HistoryScope::Vm { .. } | HistoryScope::Pool { .. } => 1.0,
+            HistoryScope::Vm { .. }
+            | HistoryScope::Pool { .. }
+            | HistoryScope::Gpu { .. }
+            | HistoryScope::VmGpu { .. } => 1.0,
         };
         let cf = |v: f32| HistoryCf {
             avg: vec![Some(v)],
@@ -2631,6 +2634,8 @@ impl MetricsSource for FakeMetrics {
                             power_age_s: None,
                             power_estimated: false,
                             co2_rate: None,
+                            gpus: Vec::new(),
+                            power_gpu_w: None,
                         })
                         .collect(),
                 }),
@@ -2654,6 +2659,7 @@ impl MetricsSource for FakeMetrics {
                             net_rx_bps: None,
                             net_tx_bps: None,
                             power_w: None,
+                            gpus: Vec::new(),
                         })
                         .collect(),
                 }],
@@ -2682,6 +2688,7 @@ impl MetricsSource for FakeMetrics {
                                     net_rx_bps: None,
                                     net_tx_bps: None,
                                     power_w: None,
+                                    gpus: Vec::new(),
                                 })
                                 .collect(),
                         }

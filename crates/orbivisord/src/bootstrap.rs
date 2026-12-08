@@ -1226,7 +1226,8 @@ pub(crate) mod tests {
                 "sdn-builtin",
                 "power-metrics",
                 "dpm",
-                "usage-energy"
+                "usage-energy",
+                "gpu"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1318,7 +1319,8 @@ pub(crate) mod tests {
                 "sdn-builtin",
                 "power-metrics",
                 "dpm",
-                "usage-energy"
+                "usage-energy",
+                "gpu"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1429,7 +1431,8 @@ pub(crate) mod tests {
                 "sdn-builtin",
                 "power-metrics",
                 "dpm",
-                "usage-energy"
+                "usage-energy",
+                "gpu"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1720,6 +1723,7 @@ pub(crate) mod tests {
                     "power-metrics",
                     "dpm",
                     "usage-energy",
+                    "gpu",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

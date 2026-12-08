@@ -15,7 +15,7 @@ use orbivisor_types::energy::carbon;
 use orbivisor_types::metrics::{IfaceSample, MAX_IFACE_SAMPLES, NodeSample, VmSample};
 use orbivisor_types::network::{USER_NETWORK, tap_name};
 use orbivisor_types::node::{InterfaceKind, NodeInterface, NodeSpec};
-use orbivisor_types::power::{ShareInputs, VmShareInput, vm_shares};
+use orbivisor_types::power::{PowerSource, ShareInputs, VmShareInput, vm_shares};
 use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
 use orbivisor_types::vm::VmSpec;
 use tokio::sync::oneshot;
@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
+use super::gpu::{GpuRead, GpuReader};
 use super::host::{CpuTimes, HostProbe, IfaceCounters, ProcStat, TapCounters};
 use super::store::MetricsStore;
 use crate::metering::collector::DiskCount;
@@ -46,7 +47,8 @@ pub struct MetricsSampler {
 
 impl MetricsSampler {
     /// `data_dir`은 노드 점의 파일 시스템 값을 읽는 데이터 디렉터리다. `hardware`가 있으면 노드 점에 CPU·보드 최고 온도
-    /// (`temp_max_c`, 하드웨어 수집기의 캐시 값)를 단다.
+    /// (`temp_max_c`, 하드웨어 수집기의 캐시 값)를 단다. `gpu`가 있으면 노드·VM 점에 GPU 지표를 단다(계획 94-6).
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         hv: Arc<dyn Hypervisor>,
         probe: Arc<dyn HostProbe>,
@@ -55,10 +57,12 @@ impl MetricsSampler {
         store: Arc<MetricsStore>,
         hardware: Option<Arc<crate::hardware::Shared>>,
         meter: Option<Arc<Collector>>,
+        gpu: Option<Arc<GpuReader>>,
     ) -> Self {
         let mut sampler = Sampler::new(hv, probe, cluster, data_dir, store);
         sampler.hardware = hardware;
         sampler.meter = meter;
+        sampler.gpu = gpu;
         let (shutdown, rx) = oneshot::channel();
         Self {
             shutdown,
@@ -327,6 +331,8 @@ fn node_sample(
         power_age_s: None,
         power_estimated: false,
         co2_rate: None,
+        power_gpu_w: None,
+        gpus: Vec::new(),
     })
 }
 
@@ -378,6 +384,7 @@ fn vm_sample(
         net_rx_bps: tap(|t| t.1)?,
         net_tx_bps: tap(|t| t.0)?,
         power_w: None,
+        gpus: Vec::new(),
     })
 }
 
@@ -426,6 +433,44 @@ struct Sampler {
     meter: Option<Arc<Collector>>,
     /// 마지막 노드 표본의 VM 몫 재료(계획 93-1 — 노드 W를 알 때만)
     share_base: Option<ShareBase>,
+    /// GPU 지표 읽기(계획 94-6). 없으면 표본에 GPU가 없다.
+    gpu: Option<Arc<GpuReader>>,
+}
+
+/// GPU 지표를 표본에 싣는다(계획 94-6). 노드 W의 원천이 추정(RAPL·모델)이면 GPU W를 더하고(`power_gpu_w`, 탄소율도 다시
+/// 셈) — BMC·전력계는 이미 GPU를 잰다. VM 몫(계획 93-1)은 GPU를 넣기 전 W로 나눈다(설계 §18).
+fn attach_gpus(
+    read: GpuRead,
+    node: Option<&mut NodeSample>,
+    vms: &mut [(Uuid, VmSample)],
+    co2: impl Fn(f64) -> Option<f64>,
+) {
+    let GpuRead {
+        node: gpus,
+        vms: mut by_vm,
+    } = read;
+    for (id, sample) in vms.iter_mut() {
+        if let Some(list) = by_vm.remove(id) {
+            sample.gpus = list;
+        }
+    }
+    let Some(sample) = node else {
+        return;
+    };
+    let gpu_w: Vec<f64> = gpus.iter().filter_map(|g| g.power_w).collect();
+    if !gpu_w.is_empty()
+        && matches!(
+            sample.power_source,
+            Some(PowerSource::Rapl | PowerSource::Model)
+        )
+        && let Some(w) = sample.power_w
+    {
+        let gpu_w: f64 = gpu_w.iter().sum();
+        sample.power_gpu_w = Some(gpu_w);
+        sample.power_w = Some(w + gpu_w);
+        sample.co2_rate = co2(w + gpu_w);
+    }
+    sample.gpus = gpus;
 }
 
 /// 노드 표본에서 VM 몫으로 넘기는 것
@@ -495,6 +540,7 @@ impl Sampler {
             hardware: None,
             meter: None,
             share_base: None,
+            gpu: None,
         }
     }
 
@@ -502,8 +548,22 @@ impl Sampler {
     async fn tick(&mut self) {
         let started = Instant::now();
         let t = now_ms();
-        self.sample_node(started, t);
-        self.sample_vms(started).await;
+        // GPU는 막히는 쪽에서 노드·VM 측정과 함께 읽는다(NVML 호출마다 2초 제한, Xid 1초).
+        let gpu = (self.gpu.clone()).map(|g| tokio::task::spawn_blocking(move || g.read(t)));
+        let mut node = self.sample_node(started, t);
+        let mut vms = self.sample_vms(started).await;
+        if let Some(task) = gpu
+            && let Ok(read) = task.await
+        {
+            let cluster = self.cluster.clone();
+            attach_gpus(read, node.as_mut(), &mut vms, |w| co2_rate(&cluster, w, t));
+        }
+        if let Some(sample) = node {
+            self.store.push_node(sample);
+        }
+        for (id, sample) in vms {
+            self.store.push_vm(id, sample);
+        }
         self.store.prune(t);
         // 리스 갱신이 리더에 실어 보낼 부하 요약(설계 §8.3). 위트니스도 보낸다(리더가 대상에서 뺀다). 노드 CPU도 사용
         // 메모리도 없으면(시작 직후·`/proc` 읽기 실패) 보내지 않는다(리더는 요약이 없는 노드로 본다).
@@ -513,7 +573,8 @@ impl Sampler {
         }
     }
 
-    fn sample_node(&mut self, at: Instant, t: i64) {
+    /// 노드 표본(첫 측정·카운터가 줄면 없다)
+    fn sample_node(&mut self, at: Instant, t: i64) -> Option<NodeSample> {
         // 대상 인터페이스는 이 노드의 상태에서 온다(읽지 못하면 이번에는 없다).
         let (targets, ethernet) = match self.cluster.get::<NodeSpec>(self.cluster.id().0) {
             Ok(Some(me)) => (
@@ -543,6 +604,7 @@ impl Sampler {
         };
         self.share_base = None;
         let memory = self.probe.memory();
+        let mut out = None;
         if let Some(prev) = &self.node
             && let Ok(mut sample) = node_sample(
                 prev,
@@ -577,19 +639,21 @@ impl Sampler {
                     });
                 }
             }
-            self.store.push_node(sample);
+            out = Some(sample);
         }
         self.node = Some(now);
+        out
     }
 
-    async fn sample_vms(&mut self, started: Instant) {
+    /// VM 표본들(전력 몫을 단 것)
+    async fn sample_vms(&mut self, started: Instant) -> Vec<(Uuid, VmSample)> {
         let running = match self.hv.list().await {
             Ok(vms) => vms,
             Err(e) => {
                 if warn_due(&mut self.list_warned, started) {
                     tracing::warn!(error = %e, "cannot list VMs for metrics");
                 }
-                return;
+                return Vec::new();
             }
         };
         let running: Vec<_> = running
@@ -677,14 +741,14 @@ impl Sampler {
         let shares: HashMap<Uuid, f64> = (ids.iter().zip(&vms))
             .filter_map(|(id, (sample, _, _))| Some((*id, sample.power_w?)))
             .collect();
-        for (id, (sample, _, _)) in ids.into_iter().zip(vms) {
-            self.store.push_vm(id, sample);
-        }
         if let Some(meter) = metering {
             let estimated = self.share_base.is_some_and(|b| b.estimated);
             meter_power(&mut metered, &shares, estimated);
             meter.observe_tick(metered, &live);
         }
+        (ids.into_iter().zip(vms))
+            .map(|(id, (sample, _, _))| (id, sample))
+            .collect()
     }
 
     /// `at`은 이번 측정의 VM 측정 시작 시각이다. 프로세스·tap은 기다리지 않고 곧바로 읽으므로 그 시각으로
@@ -1167,6 +1231,7 @@ mod tests {
             net_rx_bps: None,
             net_tx_bps: None,
             power_w: None,
+            gpus: Vec::new(),
         };
         let mut vms = vec![
             (blank(), Some(2_000_000_000), 8_192),
@@ -1680,6 +1745,7 @@ mod tests {
             f.cluster.clone(),
             PathBuf::from("/"),
             f.store.clone(),
+            None,
             None,
             None,
         );

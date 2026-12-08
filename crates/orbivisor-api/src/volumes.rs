@@ -1383,7 +1383,9 @@ mod tests {
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
-                if path.is_dir() {
+                // 링크는 따라가지 않는다(GPU sysfs 고정물의 링크가 돌아 끝나지 않음 — 계획 94-2).
+                let real_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+                if real_dir {
                     if path.file_name().is_some_and(|n| n != "target") {
                         stack.push(path);
                     }

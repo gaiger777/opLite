@@ -361,6 +361,8 @@ impl MetricsSource for FakeMetrics {
                 power_age_s: None,
                 power_estimated: false,
                 co2_rate: None,
+                gpus: Vec::new(),
+                power_gpu_w: None,
             })
             .collect();
         MetricsReply {

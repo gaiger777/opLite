@@ -170,6 +170,15 @@ pub struct DiskCounters {
     pub wr_operations: u64,
 }
 
+/// 게스트에서 돌린 프로그램의 결과([`Hypervisor::guest_exec`], 계획 94-6)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuestExecOutput {
+    /// 종료 코드(시그널이면 128+번호)
+    pub code: i64,
+    /// 표준 출력(UTF-8로 읽지 못한 바이트는 바꿈)
+    pub stdout: String,
+}
+
 /// vCPU 바꾸기([`Hypervisor::set_vcpus`])의 결과
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VcpuChange {
@@ -478,6 +487,22 @@ pub trait Hypervisor: Send + Sync {
         id: Uuid,
         op: &orbivisor_types::file_restore::GuestFileOp,
     ) -> Result<orbivisor_types::file_restore::GuestFileAnswer, DriverError>;
+
+    /// 게스트에서 프로그램 하나를 셸 없이 돌려 끝날 때까지(`timeout`) 기다리고 표준 출력을 받는다(`guest-exec`
+    /// capture-output → `guest-exec-status`, 계획 94-6 게스트 GPU 지표). 에이전트가 오류로 답하거나(막힌 명령·없는 프로그램)
+    /// 시간이 지나면 `GuestAgent`, 채널이 없으면 `InvalidSpec`이다. 기본은 하지 않는 드라이버(`InvalidSpec`)다.
+    async fn guest_exec(
+        &self,
+        id: Uuid,
+        path: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<GuestExecOutput, DriverError> {
+        let _ = (id, path, args, timeout);
+        Err(DriverError::InvalidSpec(
+            "this driver cannot run programs in the guest".into(),
+        ))
+    }
 
     /// 라이브 마이그레이션을 받을 QEMU를 `-incoming defer`로 띄우고, 받는 중 표시(마이그레이션 Task
     /// `task`)를 남기고, TLS
