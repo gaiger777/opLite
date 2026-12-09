@@ -275,3 +275,6 @@
 1 9d123bad8ccd49b070373601dd38824f76a0baf38d60171b371251dee97ad80a
 # 계획 95: GPU 장치 `kind`(gpu|npu — GPU면 안 씀)·`NodeGpus.nvswitches`(비면 안 씀)·`GpuVendor` 값 다섯(habana·huawei·rebellions·furiosa·tenstorrent — 앞 판은 `#[serde(other)]`로 other) → 앞 판이 풂, 같은 번호
 1 e97ee1770ded1909afcb7b79652572e712d2be268a7a1bd17d74f855c4f0338e
+# 계획 94 남은 것: 복제 Task 덮어쓰기 CloneOverrides.gpus(없으면 안 씀 — 기능 deploy-gpus가 모든 노드에 있을 때만 받음), 사용량 응답 합의 gpu
+# (응답만, 저장 아님) → 앞 판이 풂, 같은 번호
+1 37dc3cb9bc514a6ef65112dc1d0cf976a0d09376ff8a7e9ac95b3b299a464986

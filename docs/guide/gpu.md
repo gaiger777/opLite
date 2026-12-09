@@ -303,7 +303,8 @@ orbivisorctl vm move train svc04 --cold     # 끔(15분) → 대상 다시 확�
 - **DRS(균형 조정)**는 GPU VM을 옮길 후보에서 뺀다(`has GPUs`). **DPM**은 GPU VM이 도는 노드를 끄지 않고(거절 `gpu_vms`), `insufficient_gpu`로 기다리는 VM의 풀
   장치를 가진 대기 노드를 깨운다(`insufficient_gpu`, 추천 모드에서도) — [에너지와 전원 관리](energy.md#안전-규칙).
 - **복제·템플릿 배포**는 청구를 복사하되 수동 고정 `device`는 뺀다. 배포 때 청구를 바꿀 수 있다: `template deploy --gpu a100x2`(여러 번 — 청구 전체),
-  `--no-gpu`(빼기), API `POST /vms/{key}/clone`의 `gpus`(바꾼 청구는 새 폴더의 `gpu.use`와 풀의 `allowed_folders`를 본다). **로컬 디스크 복제** 대상에 GPU 자리가 없으면 경고(`replica_no_gpu` — HA 때 켤 수 없음).
+  `--no-gpu`(빼기), API `POST /vms/{key}/clone`의 `gpus`(바꾼 청구는 새 폴더의 `gpu.use`와 풀의 `allowed_folders`를 본다 — 모든 노드가 기능
+  `deploy-gpus`를 알 때만, 아니면 409 `cluster_upgrading`). **로컬 디스크 복제** 대상에 GPU 자리가 없으면 경고(`replica_no_gpu` — HA 때 켤 수 없음).
 
 ## 복원·DR·fleet
 

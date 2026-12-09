@@ -1171,7 +1171,7 @@ pub async fn clone_vm(
         require_feature(&state.cluster, K8S_INTEGRATION)?;
     }
     if req.gpus.is_some() {
-        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+        require_feature(&state.cluster, orbivisor_types::node::DEPLOY_GPUS)?;
     }
     check_name(&req.name)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;

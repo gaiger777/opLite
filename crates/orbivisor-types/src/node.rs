@@ -557,6 +557,7 @@ pub const FEATURES: &[&str] = &[
     DPM,
     USAGE_ENERGY,
     GPU,
+    DEPLOY_GPUS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -711,6 +712,9 @@ pub const USAGE_ENERGY: &str = "usage-energy";
 /// `gpu_guest_metrics`·`status.gpus`, 배치 규칙·HA 그룹 `node_group`, 할당량 `gpus`, 권한 `gpu.use`. 옛 노드는 새 종류·칸을 풀지
 /// 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 받고(409 `cluster_upgrading`), 배치기는 이 기능이 없는 노드에 GPU VM을 놓지 않는다.
 pub const GPU: &str = "gpu";
+/// 템플릿 배포의 GPU 청구 바꾸기(계획 94 남은 것): 복제 Task 덮어쓰기 `CloneOverrides.gpus`. 옛 노드는 덮어쓰기의 모르는 칸을
+/// 거절해 그 Task를 풀지 못하므로 모든 노드가 알릴 때만 배포 요청의 `gpus`를 받는다(409 `cluster_upgrading`).
+pub const DEPLOY_GPUS: &str = "deploy-gpus";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
