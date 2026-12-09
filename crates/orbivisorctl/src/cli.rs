@@ -4020,8 +4020,12 @@ enum HaGroupCmd {
     Create {
         name: String,
         /// 그룹 노드와 우선순위(0~1000, 클수록 먼저, 기본 0). 여러 번 준다.
-        #[arg(long = "node", value_name = "NAME[:PRIORITY]", required = true, value_parser = parse_group_node)]
+        #[arg(long = "node", value_name = "NAME[:PRIORITY]", required_unless_present = "node_group",
+              conflicts_with = "node_group", value_parser = parse_group_node)]
         nodes: Vec<Value>,
+        /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94 — 우선순위는 모두 0)
+        #[arg(long, value_name = "GROUP")]
+        node_group: Option<String>,
         /// 그룹 밖 노드에는 놓지 않는다.
         #[arg(long)]
         restricted: bool,
@@ -4038,12 +4042,15 @@ enum HaGroupCmd {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["nodes", "restricted", "nofailback"])))]
+#[command(group(ArgGroup::new("change").required(true).multiple(true).args(["nodes", "node_group", "restricted", "nofailback"])))]
 struct HaGroupSet {
     group: String,
-    /// 그룹 노드와 우선순위(여러 번 준다). 주면 노드 목록 전체를 바꾼다.
-    #[arg(long = "node", value_name = "NAME[:PRIORITY]", value_parser = parse_group_node)]
+    /// 그룹 노드와 우선순위(여러 번 준다). 주면 노드 목록 전체를 바꾼다(노드 그룹 대신).
+    #[arg(long = "node", value_name = "NAME[:PRIORITY]", value_parser = parse_group_node, conflicts_with = "node_group")]
     nodes: Vec<Value>,
+    /// 노드 목록 대신 이 노드 그룹의 멤버(계획 94)
+    #[arg(long, value_name = "GROUP")]
+    node_group: Option<String>,
     #[arg(long, value_name = "true|false")]
     restricted: Option<bool>,
     #[arg(long, value_name = "true|false")]
@@ -4072,6 +4079,13 @@ fn ha_group_set_spec(args: &HaGroupSet, current: &Value) -> Value {
     let mut spec = current["spec"].clone();
     if !args.nodes.is_empty() {
         spec["nodes"] = json!(args.nodes);
+        if let Some(obj) = spec.as_object_mut() {
+            obj.remove("node_group");
+        }
+    }
+    if let Some(group) = &args.node_group {
+        spec["nodes"] = json!([]);
+        spec["node_group"] = json!(group);
     }
     if let Some(restricted) = args.restricted {
         spec["restricted"] = json!(restricted);
@@ -4101,7 +4115,10 @@ fn ha_group_row(g: &Value) -> Vec<String> {
         .collect();
     vec![
         cell(&g["name"]),
-        nodes.join(","),
+        match g["spec"]["node_group"].as_str() {
+            Some(group) => format!("group:{group}"),
+            None => nodes.join(","),
+        },
         cell(&g["spec"]["restricted"]),
         cell(&g["spec"]["nofailback"]),
     ]
@@ -4563,7 +4580,7 @@ impl RuleKindArg {
 
 #[derive(Args)]
 #[command(group(ArgGroup::new("vm_selector").required(true).args(["vms", "vm_tag"])))]
-#[command(group(ArgGroup::new("node_selector").args(["nodes", "node_tag"])))]
+#[command(group(ArgGroup::new("node_selector").args(["nodes", "node_tag", "node_group"])))]
 struct PlacementRuleCreate {
     name: String,
     #[arg(long, value_enum)]
@@ -4580,6 +4597,9 @@ struct PlacementRuleCreate {
     /// 이 레이블을 가진 노드들(예: `zone=rack-a`)
     #[arg(long, value_name = "KEY=VALUE")]
     node_tag: Option<String>,
+    /// 이 노드 그룹의 멤버(계획 94 — 예: GPU 노드 그룹)
+    #[arg(long, value_name = "GROUP")]
+    node_group: Option<String>,
     /// soft 규칙의 벌점(1~100, 기본 50)
     #[arg(long, value_name = "1-100")]
     weight: Option<u8>,
@@ -4593,9 +4613,9 @@ struct PlacementRuleCreate {
 
 #[derive(Args)]
 #[command(group(ArgGroup::new("vm_selector").args(["vms", "vm_tag"])))]
-#[command(group(ArgGroup::new("node_selector").args(["nodes", "node_tag"])))]
+#[command(group(ArgGroup::new("node_selector").args(["nodes", "node_tag", "node_group"])))]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
-    "kind", "vms", "vm_tag", "nodes", "node_tag", "weight", "ha_may_violate",
+    "kind", "vms", "vm_tag", "nodes", "node_tag", "node_group", "weight", "ha_may_violate",
 ])))]
 struct PlacementRuleSet {
     rule: String,
@@ -4611,6 +4631,9 @@ struct PlacementRuleSet {
     nodes: Vec<String>,
     #[arg(long, value_name = "KEY=VALUE")]
     node_tag: Option<String>,
+    /// 노드 그룹으로 바꾼다(목록·태그 대신).
+    #[arg(long, value_name = "GROUP")]
+    node_group: Option<String>,
     #[arg(long, value_name = "1-100")]
     weight: Option<u8>,
     #[arg(long, value_name = "true|false")]
@@ -4627,6 +4650,8 @@ fn placement_rule_create_body(args: &PlacementRuleCreate) -> Value {
     }
     if let Some(tag) = &args.node_tag {
         spec["node_tag"] = json!(tag);
+    } else if let Some(group) = &args.node_group {
+        spec["node_group"] = json!(group);
     } else if !args.nodes.is_empty() {
         spec["nodes"] = json!(args.nodes);
     }
@@ -4651,6 +4676,7 @@ fn placement_rule_set_spec(args: &PlacementRuleSet, current: &Value) -> Value {
         if kind.is_vm_rule() {
             obj.remove("nodes");
             obj.remove("node_tag");
+            obj.remove("node_group");
         }
         if kind.is_hard() {
             obj.remove("weight");
@@ -4668,9 +4694,15 @@ fn placement_rule_set_spec(args: &PlacementRuleSet, current: &Value) -> Value {
     if !args.nodes.is_empty() {
         obj.insert("nodes".into(), json!(args.nodes));
         obj.remove("node_tag");
+        obj.remove("node_group");
     } else if let Some(tag) = &args.node_tag {
         obj.insert("node_tag".into(), json!(tag));
         obj.remove("nodes");
+        obj.remove("node_group");
+    } else if let Some(group) = &args.node_group {
+        obj.insert("node_group".into(), json!(group));
+        obj.remove("nodes");
+        obj.remove("node_tag");
     }
     if let Some(weight) = args.weight {
         obj.insert("weight".into(), json!(weight));
@@ -4712,7 +4744,10 @@ fn placement_rule_row(r: &Value) -> Vec<String> {
         cell(&r["name"]),
         cell(&spec["kind"]),
         names_or_tag(&spec["vms"], &spec["vm_tag"]),
-        names_or_tag(&spec["nodes"], &spec["node_tag"]),
+        match spec["node_group"].as_str() {
+            Some(group) => format!("group:{group}"),
+            None => names_or_tag(&spec["nodes"], &spec["node_tag"]),
+        },
         weight,
         cell(&spec["enabled"]),
     ]
@@ -9117,13 +9152,17 @@ async fn ha_group(
         HaGroupCmd::Create {
             name,
             nodes,
+            node_group,
             restricted,
             nofailback,
         } => {
-            let body = json!({
+            let mut body = json!({
                 "name": name,
                 "spec": { "nodes": nodes, "restricted": restricted, "nofailback": nofailback }
             });
+            if let Some(group) = node_group {
+                body["spec"]["node_group"] = json!(group);
+            }
             client.post("/ha-groups", &body).await?;
             writeln!(out, "HA group {name} created")?;
         }
@@ -22753,6 +22792,51 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             })),
             ["g", "n1:5,n2:0", "true", "false"]
         );
+        // 노드 그룹(계획 94): 목록을 비우고 그룹을 둔다, 목록을 주면 그룹을 뺀다
+        let set = |argv: &[&str], current: Value| {
+            let mut full = vec!["oplctl", "ha-group", "set", "g"];
+            full.extend_from_slice(argv);
+            let Cmd::HaGroup {
+                cmd: HaGroupCmd::Set(args),
+            } = Cli::try_parse_from(full).unwrap().cmd
+            else {
+                unreachable!()
+            };
+            ha_group_set_spec(&args, &current)
+        };
+        assert_eq!(
+            set(&["--node-group", "gpu"], current.clone()),
+            json!({ "nodes": [], "node_group": "gpu", "restricted": true })
+        );
+        assert_eq!(
+            set(
+                &["--node", "n1"],
+                json!({ "spec": { "nodes": [], "node_group": "gpu" } })
+            ),
+            json!({ "nodes": [{ "node": "n1", "priority": 0 }] })
+        );
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "ha-group",
+                "set",
+                "g",
+                "--node",
+                "n1",
+                "--node-group",
+                "x"
+            ])
+            .is_err()
+        );
+        assert!(Cli::try_parse_from(["oplctl", "ha-group", "create", "g"]).is_err());
+        assert!(
+            Cli::try_parse_from(["oplctl", "ha-group", "create", "g", "--node-group", "gpu"])
+                .is_ok()
+        );
+        assert_eq!(
+            ha_group_row(&json!({ "name": "g", "spec": { "nodes": [], "node_group": "gpu" } }))[1],
+            "group:gpu"
+        );
     }
 
     #[test]
@@ -23320,6 +23404,64 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
                 "spec": { "kind": "node-affinity", "vms": ["a", "b"], "nodes": ["n1"], "enabled": false }
             })),
             ["r", "node-affinity", "a,b", "n1", "-", "false"]
+        );
+        // 노드 그룹(계획 94): 목록·태그를 빼고 그룹을 넣는다, 표에는 `group:`
+        assert_eq!(
+            set(
+                &["--node-group", "gpu"],
+                json!({ "kind": "node-affinity", "vms": ["a"], "node_tag": "zone=b", "enabled": true })
+            ),
+            json!({ "kind": "node-affinity", "vms": ["a"], "node_group": "gpu", "enabled": true })
+        );
+        assert_eq!(
+            set(
+                &["--node", "n1"],
+                json!({ "kind": "node-affinity", "vms": ["a"], "node_group": "gpu", "enabled": true })
+            ),
+            json!({ "kind": "node-affinity", "vms": ["a"], "nodes": ["n1"], "enabled": true })
+        );
+        assert!(
+            Cli::try_parse_from([
+                "oplctl",
+                "placement-rule",
+                "set",
+                "r",
+                "--node",
+                "n1",
+                "--node-group",
+                "g"
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            placement_rule_row(&json!({
+                "name": "r",
+                "spec": { "kind": "node-affinity", "vms": ["a"], "nodes": [], "node_group": "gpu", "enabled": true }
+            })),
+            ["r", "node-affinity", "a", "group:gpu", "-", "true"]
+        );
+        let Cmd::PlacementRule {
+            cmd: PlacementRuleCmd::Create(args),
+        } = Cli::try_parse_from([
+            "oplctl",
+            "placement-rule",
+            "create",
+            "r",
+            "--kind",
+            "node-affinity",
+            "--vm",
+            "a",
+            "--node-group",
+            "gpu",
+        ])
+        .unwrap()
+        .cmd
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            placement_rule_create_body(&args)["spec"],
+            json!({ "kind": "node-affinity", "enabled": true, "vms": ["a"], "node_group": "gpu" })
         );
     }
 

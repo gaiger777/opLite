@@ -440,6 +440,7 @@ fn plan_view(out: &mut dyn Write, p: &Value) -> std::io::Result<()> {
     map_line(out, "networks", &spec["networks"])?;
     map_line(out, "security groups", &spec["security_groups"])?;
     map_line(out, "test networks", &spec["test_networks"])?;
+    map_line(out, "gpu pools", &spec["gpu_pools"])?;
     table(out, GROUP_HEADERS, &group_rows(spec))
 }
 
@@ -1257,6 +1258,26 @@ mod tests {
 
     fn not_found(path: &str) -> (u16, Value) {
         (404, json!({ "code": "not_found", "message": path }))
+    }
+
+    /// 계획 보기는 맵 줄마다(비면 없음) — GPU 풀 맵(계획 94)도
+    #[test]
+    fn plan_view_shows_the_maps() {
+        let mut out = Vec::new();
+        plan_view(
+            &mut out,
+            &json!({ "name": "web", "spec": {
+                "source": "prod", "pool": "local", "rpo_target_secs": 0,
+                "networks": { "lan": "dr-lan" }, "gpu_pools": { "a100": "h100" }, "groups": []
+            } }),
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("networks: lan=dr-lan\ngpu pools: a100=h100\n"),
+            "{text}"
+        );
+        assert!(!text.contains("test networks"), "{text}");
     }
 
     #[test]

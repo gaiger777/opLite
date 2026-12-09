@@ -367,6 +367,7 @@ HA 그룹·배치 규칙 만들기·고치기, 종료 정책 바꾸기는 **모�
 # 배치 규칙: hard(affinity, anti-affinity, node-affinity, node-anti-affinity)와 soft-(벌점)
 orbivisorctl placement-rule create spread --kind anti-affinity --vm web1 --vm web2
 orbivisorctl placement-rule create db-rack --kind node-affinity --vm-tag app=db --node-tag zone=rack-a --ha-may-violate
+orbivisorctl placement-rule create ml-gpu --kind node-affinity --vm-tag app=ml --node-group gpu   # 노드 그룹의 멤버(계획 94)
 orbivisorctl placement-rule create near --kind soft-affinity --vm app --vm cache --weight 80
 orbivisorctl placement-rule list | get | set | enable | disable | delete
 orbivisorctl node label node1 zone=rack-a ssd=true [--rm KEY]   # 노드 태그 = 노드 레이블
