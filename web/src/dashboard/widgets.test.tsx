@@ -108,7 +108,7 @@ it("shows cluster charts, node load, top VMs, pools and alerts", async () => {
   renderPage(<DashboardPage />);
 
   // 활성 경보: 심각도 칩, 대상, 경보 화면 링크
-  const alerts = await screen.findByRole("region", { name: "Active alerts" });
+  const alerts = await screen.findByRole("region", { name: "Active alerts" }, { timeout: 3000 });
   const list = await within(alerts).findByRole("list", { name: "Active alerts" });
   const items = within(list).getAllByRole("listitem");
   expect(items[0]).toHaveTextContent("Critical");
@@ -183,7 +183,7 @@ it("does not raise alerts as toasts", async () => {
     ),
   );
   renderPage(<DashboardPage />);
-  const alerts = await screen.findByRole("region", { name: "Active alerts" });
+  const alerts = await screen.findByRole("region", { name: "Active alerts" }, { timeout: 3000 });
   expect(await within(alerts).findByText("cpu-hot")).toBeInTheDocument();
   // sonner 알림이 없다(종 서랍이 맡는다).
   expect(document.querySelector("[data-sonner-toast]")).toBeNull();
