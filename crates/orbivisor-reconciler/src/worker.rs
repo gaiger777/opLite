@@ -262,6 +262,15 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    /// GPU(계획 94-4): 만든 vGPU를 치우고(mdev `remove`·VF 형식 0) 기록을 지운다. GPU 없는 VM은 건드리지 않는다. 멈춘 것을
+    /// 쓰는 기록에서 한다(강제 종료 포함) — 다음 차례를 기다리면 꺼서 옮기기가 그 사이에 노드를 바꿔 이 노드의 기록이 남는다.
+    async fn release_gpus(&self, vm: &Vm, status: &mut VmStatus) {
+        if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
+            self.config.gpu_alloc.release(self.id, &status.gpus).await;
+            status.gpus.clear();
+        }
+    }
+
     /// QEMU를 끄기 직전 계량기의 마지막 읽기(계획 87-3 — 마지막 몇 초의 사용이 사라지지 않게). 계량기가 없으면 하지 않는다.
     async fn final_read(&self) {
         if let Some(meter) = &self.config.final_read {
@@ -887,11 +896,7 @@ impl Worker {
             status.started_at = None;
             // 이 노드의 pCPU·hugepages 예약도 푼다(계획 64).
             self.config.host_alloc.release(self.id);
-            // GPU(계획 94-4): 만든 vGPU를 치우고(mdev `remove`·VF 형식 0) 기록을 지운다. GPU 없는 VM은 건드리지 않는다.
-            if !status.gpus.is_empty() || !vm.spec.gpus.is_empty() {
-                self.config.gpu_alloc.release(self.id, &status.gpus).await;
-                status.gpus.clear();
-            }
+            self.release_gpus(vm, &mut status).await;
         }
         let now = Instant::now();
         if std::mem::replace(&mut self.was_running, actual.is_some()) && actual.is_none() {
@@ -1153,6 +1158,7 @@ impl Worker {
                         status.pid = None;
                         status.hardware = None;
                         status.started_at = None;
+                        self.release_gpus(vm, &mut status).await;
                         return Ok(status);
                     }
                     // QMP를 붙잡는 작업(메모리 스냅샷 등) 중이면 ACPI 요청도 닿지 않는다. 요청을 보내지도
@@ -1185,6 +1191,7 @@ impl Worker {
                         status.pid = None;
                         status.hardware = None;
                         status.started_at = None;
+                        self.release_gpus(vm, &mut status).await;
                         return Ok(status);
                     }
                     Some(at) => self.wake(at + self.config.acpi_timeout),

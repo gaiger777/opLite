@@ -253,6 +253,31 @@ async fn passthrough_is_recorded_and_cleared() {
     assert!(env.config.gpu_alloc.held().await.is_empty());
 }
 
+/// 강제 종료(ACPI를 무시해 `acpi_timeout` 뒤)도 `Stopped`를 쓰는 바로 그 기록에서 GPU를 놓는다. 다음 차례를 기다리면 꺼서
+/// 옮기기가 그 사이에 노드를 바꿔 이 노드의 기록과 할당이 남는다(이 노드의 GPU가 계속 쓰이는 것으로 보임).
+#[tokio::test]
+async fn a_forced_stop_releases_the_gpus_in_the_same_record() {
+    let sys = Sys::new();
+    sys.pci("0000:41:00.0", "vfio-pci", 32);
+    let env = env_with(&sys).await;
+    add_node(
+        &env,
+        vec![device("0000:41:00.0")],
+        None,
+        &[("pt", GpuMode::Passthrough, &["0000:41:00.0"])],
+    )
+    .await;
+    let v = gpu_vm(&env, "g", vec![request("pt", None)]);
+    env.create(&v).await;
+    running(&env, v.id).await;
+    env.set_power(v.id, PowerState::Stopped).await;
+    let got = env
+        .wait(v.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    assert!(got.status.gpus.is_empty(), "{:?}", got.status.gpus);
+    assert!(env.config.gpu_alloc.held().await.is_empty());
+}
+
 /// mdev: 켤 때 VM에서 만든 UUID를 `create`에 쓰고 끌 때 `remove`에 1을 쓴다.
 #[tokio::test]
 async fn mdev_is_created_and_removed() {
