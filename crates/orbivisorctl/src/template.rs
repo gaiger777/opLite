@@ -85,6 +85,12 @@ pub(crate) struct TemplateDeploy {
     disk_sizes: Vec<(Option<usize>, u64)>,
     #[command(flatten)]
     cloud_init: CloudInitArgs,
+    /// GPU 청구 `POOL[:PROFILE][xN]`(여러 번 — 템플릿의 청구 전체를 바꾼다, 예 `a100x2`, `l40s:L40S-4Q`)
+    #[arg(long = "gpu", value_name = "POOL[:PROFILE][xN]", value_parser = crate::gpu::parse_gpu, conflicts_with = "no_gpu")]
+    gpus: Vec<orbivisor_types::gpu::GpuRequest>,
+    /// 템플릿의 GPU 청구를 빼고 만든다.
+    #[arg(long)]
+    no_gpu: bool,
     /// 만든 뒤 켜고 실행될 때까지 기다린다.
     #[arg(long)]
     start: bool,
@@ -219,6 +225,9 @@ impl TemplateDeploy {
         }
         if !cloud_init.is_null() {
             body["cloud_init"] = cloud_init.clone();
+        }
+        if !self.gpus.is_empty() || self.no_gpu {
+            body["gpus"] = json!(self.gpus);
         }
         if self.start {
             body["start"] = json!(true);
@@ -923,6 +932,38 @@ mod tests {
         assert_eq!(parse_disk_size("512M"), Ok((None, 512 << 20)));
         assert!(parse_disk_size("disk0=big").is_err());
         assert!(parse_disk_size("d0=1G").is_err());
+    }
+
+    #[test]
+    fn deploy_body_sets_or_drops_gpus() {
+        let args = deploy_args(&[
+            "tmpl",
+            "--name",
+            "w",
+            "--gpu",
+            "a100x2",
+            "--gpu",
+            "l40s:L40S-4Q",
+        ]);
+        assert_eq!(
+            args.body("w", &Value::Null),
+            json!({
+                "name": "w",
+                "gpus": [
+                    { "pool": "a100", "count": 2 },
+                    { "pool": "l40s", "profile": "L40S-4Q" },
+                ],
+            })
+        );
+        let args = deploy_args(&["tmpl", "--name", "w", "--no-gpu"]);
+        assert_eq!(
+            args.body("w", &Value::Null),
+            json!({ "name": "w", "gpus": [] })
+        );
+        let mut argv = vec![
+            "t", "deploy", "tmpl", "--name", "w", "--no-gpu", "--gpu", "a100",
+        ];
+        assert!(Cli::try_parse_from(argv.drain(..)).is_err());
     }
 
     #[test]
