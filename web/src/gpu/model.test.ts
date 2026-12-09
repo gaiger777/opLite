@@ -87,6 +87,8 @@ it("keeps fields the dialog does not show when editing a pool", () => {
     description: " ",
     enabled: false,
     folders: ["f1"],
+    pick: "model" as const,
+    devices: [],
   };
   expect(specOf(draft, base)).toEqual({
     mode: "vgpu",
@@ -94,17 +96,30 @@ it("keeps fields the dialog does not show when editing a pool", () => {
     allowed_folders: ["f1"],
     select: { vendor_id: "10de", device_ids: ["20b5"], nodes: ["node-a"], node_group: "gpu-nodes" },
   });
-  // 손으로 적은 장치 풀은 셀렉터를 만들지 않는다
+  // 손으로 고른 장치 풀은 셀렉터를 만들지 않고, 모델로 바꾸면 손 목록을 뺀다
   const manual = {
     mode: "passthrough" as const,
     enabled: true,
     devices: [{ node: "node-a", address: A100.address }],
   };
-  expect(
-    JSON.parse(JSON.stringify(specOf({ ...draft, mode: "passthrough", folders: [] }, manual))),
-  ).toEqual({
-    ...manual,
+  const byHand = {
+    ...draft,
+    mode: "passthrough" as const,
+    folders: [],
+    pick: "devices" as const,
+    devices: [`node-a/${A100.address}`, "node-b/0000:81:00.0"],
+  };
+  expect(JSON.parse(JSON.stringify(specOf(byHand, manual)))).toEqual({
+    mode: "passthrough",
     enabled: false,
+    devices: [...manual.devices, { node: "node-b", address: "0000:81:00.0" }],
+  });
+  expect(
+    JSON.parse(JSON.stringify(specOf({ ...byHand, pick: "model", nodeGroup: "" }, manual))),
+  ).toEqual({
+    mode: "passthrough",
+    enabled: false,
+    select: { vendor_id: "10de", device_ids: ["20b5"] },
   });
 });
 

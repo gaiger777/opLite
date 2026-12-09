@@ -75,8 +75,6 @@
       "keepSelector": "지금 장치 조건 그대로",
       "modelOption_one": "{{model}} ({{key}}) · 장치 {{count}}개",
       "modelOption_other": "{{model}} ({{key}}) · 장치 {{count}}개",
-      "manualDevices_one": "이 풀은 장치 {{count}}개를 손으로 적었습니다. 목록은 orbivisorctl apply로 바꾸세요.",
-      "manualDevices_other": "이 풀은 장치 {{count}}개를 손으로 적었습니다. 목록은 orbivisorctl apply로 바꾸세요.",
       "nodeGroup": "노드 그룹",
       "nodeGroupHint": "이 그룹 노드의 장치만 풀에 듭니다.",
       "allNodes": "모든 노드",
@@ -91,7 +89,17 @@
       "description": "설명",
       "enabled": "풀 켜기",
       "folders": "쓸 수 있는 VM 폴더",
-      "foldersHint": "이 폴더(와 하위 폴더)의 VM만 이 풀을 청할 수 있습니다. 하나도 고르지 않으면 모든 폴더입니다."
+      "foldersHint": "이 폴더(와 하위 폴더)의 VM만 이 풀을 청할 수 있습니다. 하나도 고르지 않으면 모든 폴더입니다.",
+      "pickBy": "풀이 장치를 찾는 방법",
+      "pickByChoice": {
+        "model": "모델로 — 맞는 장치 모두(나중에 더한 노드의 것도)",
+        "devices": "장치를 하나하나 고르기"
+      },
+      "devices": "장치",
+      "devicesHint": "이 장치만 풀에 듭니다. 장치 하나는 풀 하나에만 들 수 있습니다.",
+      "devicesRequired": "장치를 하나 이상 고르세요.",
+      "deviceInPool": "{{model}} · 풀 {{pool}}에 있음",
+      "deviceMissing": "지금 노드에서 보이지 않음"
     },
     "preview": {
       "title": "미리 보기",

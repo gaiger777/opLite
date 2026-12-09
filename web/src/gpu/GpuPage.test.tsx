@@ -231,3 +231,29 @@ it("edits the VM folders that may use a pool", async () => {
   await waitFor(() => expect(body).toBeDefined());
   expect(body?.spec.allowed_folders).toEqual([folderId("team-a"), folderId("team-b")]);
 });
+
+it("picks a pool's devices one by one", async () => {
+  const user = userEvent.setup();
+  mockGpus();
+  let body: { spec: Record<string, unknown> } | undefined;
+  server.use(
+    http.put(apiUrl("/gpu-pools/pool-a100"), async ({ request }) => {
+      body = (await request.json()) as typeof body;
+      return HttpResponse.json({});
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Edit a100" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit GPU pool a100" });
+  await user.click(within(dialog).getByRole("radio", { name: "Pick devices one by one" }));
+  const devices = within(dialog).getByRole("group", { name: "Devices" });
+  // 다른 풀의 장치는 어느 풀에 있는지 말한다
+  expect(within(devices).getByText("NVIDIA L40S · in pool l40s")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(await within(dialog).findByText("Pick at least one device.")).toBeInTheDocument();
+  await user.click(within(devices).getByRole("checkbox", { name: /0000:41:00\.0/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body?.spec.select).toBeUndefined();
+  expect(body?.spec.devices).toEqual([{ node: "node-a", address: "0000:41:00.0" }]);
+});

@@ -39,7 +39,13 @@ interface Draft {
   enabled: boolean;
   /** VM GPU 청구를 넣을 수 있는 VM 폴더 id(비면 모두) */
   folders: string[];
+  /** 장치 고르기: 모델 조건(`select`)이나 손 목록(`devices`) */
+  pick: "model" | "devices";
+  /** 손 목록의 장치(`노드 이름/PCI 주소`) */
+  devices: string[];
 }
+
+const deviceKey = (d: { node: string; address: string }) => `${d.node}/${d.address}`;
 
 /** 셀렉터의 모델 키(장치 id가 하나일 때만 — 여럿이면 고르기 없이 그대로 둔다) */
 function modelKey(spec: GpuPoolSpec): string {
@@ -59,6 +65,8 @@ function draftOf(pool: GpuPool | null): Draft {
       description: "",
       enabled: true,
       folders: [],
+      pick: "model",
+      devices: [],
     };
   }
   const spec = pool.spec;
@@ -72,12 +80,14 @@ function draftOf(pool: GpuPool | null): Draft {
     description: spec.description ?? "",
     enabled: spec.enabled,
     folders: spec.allowed_folders ?? [],
+    pick: spec.devices?.length ? "devices" : "model",
+    devices: (spec.devices ?? []).map(deviceKey),
   };
 }
 
 /**
- * 풀이 될 spec: 고치기면 화면에 없는 칸(`model_contains`·`nodes`·손 장치 목록)은 그대로 둔다. 방식이
- * passthrough가 아니면 형식 목록, mig가 아니면 배치를 뺀다(서버 검사와 같다).
+ * 풀이 될 spec: 고치기면 화면에 없는 칸(`model_contains`·`nodes`)은 그대로 둔다. 방식이 passthrough가 아니면 형식 목록,
+ * mig가 아니면 배치를 뺀다(서버 검사와 같다). 손 목록이면 셀렉터를, 모델 조건이면 손 목록을 뺀다(둘 중 하나만).
  */
 export function specOf(draft: Draft, base: GpuPoolSpec | undefined): GpuPoolSpec {
   const spec: GpuPoolSpec = {
@@ -90,7 +100,14 @@ export function specOf(draft: Draft, base: GpuPoolSpec | undefined): GpuPoolSpec
       draft.mode !== "passthrough" && draft.vgpuTypes.length ? draft.vgpuTypes : undefined,
     mig_layout: draft.mode === "mig" ? parseLayout(draft.layout) : undefined,
   };
-  if (!base?.devices?.length) {
+  if (draft.pick === "devices") {
+    delete spec.select;
+    spec.devices = draft.devices.map((k) => {
+      const at = k.indexOf("/");
+      return { node: k.slice(0, at), address: k.slice(at + 1) };
+    });
+  } else {
+    delete spec.devices;
     const [vendor, device] = draft.model.split(":");
     const select = vendor && device ? { vendor_id: vendor, device_ids: [device] } : base?.select;
     if (select) {
@@ -136,7 +153,22 @@ export function PoolDialog({
   const [preview, setPreview] = useState<{ key: string; data: GpuPoolPreview } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
-  const manual = !!pool?.spec.devices?.length;
+  const manual = draft.pick === "devices";
+  // 손으로 고를 장치: 찾은 장치(VF 빼고) + 목록에 있는데 지금 보이지 않는 장치
+  const deviceChoices = useMemo(() => {
+    const found = rows
+      .filter((r) => !r.device.vf_of)
+      .map((r) => ({
+        key: deviceKey({ node: r.node_name, address: r.device.address }),
+        model: r.device.model ?? r.device.device_id,
+        pool: r.pool,
+      }));
+    const missing = (pool?.spec.devices ?? [])
+      .map(deviceKey)
+      .filter((k) => !found.some((f) => f.key === k))
+      .map((key) => ({ key, model: undefined, pool: undefined }));
+    return [...found, ...missing];
+  }, [rows, pool]);
 
   const models = useMemo(() => modelsOf(rows), [rows]);
   const model = models.find((m) => m.key === draft.model);
@@ -162,8 +194,8 @@ export function PoolDialog({
     if (!pool && !draft.name.trim()) {
       found.name = "gpu.form.nameRequired";
     }
-    if (!manual && !spec.select) {
-      found.model = "gpu.form.modelRequired";
+    if (manual ? draft.devices.length === 0 : !spec.select) {
+      found.model = manual ? "gpu.form.devicesRequired" : "gpu.form.modelRequired";
     }
     if (draft.mode === "mig" && (layout.length === 0 || !layout.every(isMigProfile))) {
       found.layout = "gpu.form.layoutInvalid";
@@ -273,10 +305,67 @@ export function PoolDialog({
           </label>
         ))}
       </div>
+      <div role="radiogroup" aria-labelledby={`${id}-pick`} className="flex flex-col gap-2">
+        <span id={`${id}-pick`} className="text-sm font-medium">
+          {t("gpu.form.pickBy")}
+        </span>
+        {(["model", "devices"] as const).map((p) => (
+          <label key={p} className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name={`${id}-pick`}
+              value={p}
+              checked={draft.pick === p}
+              onChange={() => set("pick", p)}
+            />
+            {t(`gpu.form.pickByChoice.${p}`)}
+          </label>
+        ))}
+      </div>
       {manual ? (
-        <p className="text-sm text-muted-foreground">
-          {t("gpu.form.manualDevices", { count: pool?.spec.devices?.length ?? 0 })}
-        </p>
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="text-sm font-medium">{t("gpu.form.devices")}</legend>
+          <p className="text-xs text-muted-foreground">{t("gpu.form.devicesHint")}</p>
+          {errors.model && (
+            <p role="alert" className="text-sm text-destructive">
+              {t(errors.model)}
+            </p>
+          )}
+          {deviceChoices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("gpu.form.noModels")}</p>
+          ) : (
+            <ul className="flex flex-col gap-1.5">
+              {deviceChoices.map((d) => (
+                <li key={d.key}>
+                  <label className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={draft.devices.includes(d.key)}
+                      onCheckedChange={(on) =>
+                        set(
+                          "devices",
+                          on === true
+                            ? [...draft.devices, d.key]
+                            : draft.devices.filter((x) => x !== d.key),
+                        )
+                      }
+                    />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="font-mono text-xs break-all">{d.key.replace("/", " ")}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {d.model === undefined
+                          ? t("gpu.form.deviceMissing")
+                          : d.pool && d.pool !== pool?.name
+                            ? t("gpu.form.deviceInPool", { model: d.model, pool: d.pool })
+                            : d.model}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </fieldset>
       ) : (
         <>
           <Field

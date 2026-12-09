@@ -75,8 +75,6 @@
       "keepSelector": "Keep the current device condition",
       "modelOption_one": "{{model}} ({{key}}) · {{count}} device",
       "modelOption_other": "{{model}} ({{key}}) · {{count}} devices",
-      "manualDevices_one": "This pool lists {{count}} device by hand. Change the list with orbivisorctl apply.",
-      "manualDevices_other": "This pool lists {{count}} devices by hand. Change the list with orbivisorctl apply.",
       "nodeGroup": "Node group",
       "nodeGroupHint": "Only devices on this group's nodes join the pool.",
       "allNodes": "All nodes",
@@ -91,7 +89,17 @@
       "description": "Description",
       "enabled": "Pool is on",
       "folders": "VM folders that may use it",
-      "foldersHint": "VMs in these folders (and their subfolders) may ask for this pool. None checked: every folder."
+      "foldersHint": "VMs in these folders (and their subfolders) may ask for this pool. None checked: every folder.",
+      "pickBy": "How the pool finds devices",
+      "pickByChoice": {
+        "model": "By model — every matching device, also on nodes added later",
+        "devices": "Pick devices one by one"
+      },
+      "devices": "Devices",
+      "devicesHint": "Only these devices join the pool. A device can be in one pool.",
+      "devicesRequired": "Pick at least one device.",
+      "deviceInPool": "{{model}} · in pool {{pool}}",
+      "deviceMissing": "Not found on its node now"
     },
     "preview": {
       "title": "Preview",
