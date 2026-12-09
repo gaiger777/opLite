@@ -42,7 +42,8 @@
         "permission": "Permissions",
         "alert": "Alerts",
         "cluster": "Cluster",
-        "assistant": "Assistant"
+        "assistant": "Assistant",
+        "gpu": "GPUs"
       }
     },
     "folder": {

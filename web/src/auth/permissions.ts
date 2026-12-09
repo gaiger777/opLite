@@ -88,6 +88,8 @@ export const PRIVILEGES = [
   "network.flows",
   // 다른 클러스터로 VM 옮기기·받기(계획 90, VM 객체·대상 폴더). 내장 admin에만 있다(operator에 없다).
   "vm.fleet_move",
+  // VM에 GPU 청구 넣기(계획 94, VM 폴더). 서버 차례대로 마지막이고 내장 operator에 있다(viewer에는 없다).
+  "gpu.use",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -214,6 +216,7 @@ const OPERATOR: readonly Privilege[] = [
   "assistant.use",
   "vm.disk",
   "network.flows",
+  "gpu.use",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */

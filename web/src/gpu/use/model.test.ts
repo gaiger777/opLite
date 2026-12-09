@@ -94,7 +94,9 @@ it("allows a pool by folder (ancestors too), checks gpu.use and lists free devic
   expect(poolAllowed(team, "", up)).toBe(false);
   expect(poolAllowed(gpuPool("a", { enabled: false }), "", up)).toBe(false);
   expect(canUseGpu(Permissions.fromRole("admin"), "")).toBe(true);
-  expect(canUseGpu(Permissions.fromRole("operator"), "")).toBe(false);
+  // 내장 operator에는 gpu.use가 있고 viewer에는 없다(서버 `builtin_privileges`).
+  expect(canUseGpu(Permissions.fromRole("operator"), "")).toBe(true);
+  expect(canUseGpu(Permissions.fromRole("viewer"), "")).toBe(false);
   const mine = new Permissions({
     all: false,
     root: [],

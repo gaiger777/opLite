@@ -11,8 +11,8 @@ export type NodeGroup = Schemas["Resource_NodeGroupSpec_NodeGroupStatus"];
 export type GpuMovePolicy = Schemas["GpuMovePolicy"];
 export type GpuRequest = Schemas["GpuRequest"];
 
-/** VM에 GPU 청구를 넣는 권한(서버 `Privilege::GpuUse`, VM 폴더). 화면 권한 목록(`PRIVILEGES`)에는 아직 없다. */
-export const GPU_USE = "gpu.use" as Privilege;
+/** VM에 GPU 청구를 넣는 권한(서버 `Privilege::GpuUse`, VM 폴더) */
+export const GPU_USE: Privilege = "gpu.use";
 
 /** 이동 정책 차례(설계 §9 — 없으면 클러스터 설정, 그것도 없으면 block) */
 export const POLICIES = ["block", "restart", "stop"] as const satisfies readonly GpuMovePolicy[];

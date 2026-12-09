@@ -42,7 +42,8 @@
         "permission": "권한",
         "alert": "경보",
         "cluster": "클러스터",
-        "assistant": "도우미"
+        "assistant": "도우미",
+        "gpu": "GPU"
       }
     },
     "folder": {

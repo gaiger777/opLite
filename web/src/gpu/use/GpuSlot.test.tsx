@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { Node } from "@/api/types";
+import { builtinPrivileges } from "@/auth/permissions";
 import { gpuNode, gpuPool, gpuRow } from "@/gpu/use/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { CEPH, LOADS, network, NODE_A, NODE_B } from "@/test/builder";
@@ -197,8 +198,20 @@ it("hides the GPU slot without pools, without gpu.use and on clusters without GP
   await waitFor(() => expect(seen.some((r) => r.path === "/gpu-pools")).toBe(true));
   expect(screen.queryByRole("button", { name: /^GPU: / })).toBeNull();
   first.unmount();
-  // gpu.use가 없는 operator: 풀을 묻지도 않는다
+  // gpu.use가 없는 사용자(operator 권한에서 gpu.use만 뺀 역할): 풀을 묻지도 않는다
   const asOperator = world();
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: builtinPrivileges("operator").filter((p) => p !== "gpu.use"),
+        root_contents: [],
+        folders: {},
+        contents: {},
+        objects: [],
+      }),
+    ),
+  );
   const second = open({ ...ADMIN, role: "operator" });
   await screen.findByRole("button", { name: /^Placement: / });
   expect(screen.queryByRole("button", { name: /^GPU: / })).toBeNull();
