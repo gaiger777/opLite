@@ -35,6 +35,10 @@ import { formatBytes, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { trackTask } from "@/tasks/tasks";
 
+/** 휴대폰 폭에서 가로로 넘치는 표의 스크롤 상자를 키보드로 닿게(axe `scrollable-region-focusable`) — 이름은 표 제목 */
+const scrollRegion = (labelledBy: string) =>
+  ({ tabIndex: 0, role: "region", "aria-labelledby": labelledBy }) as const;
+
 const TONE_BADGE = {
   ok: "default",
   warn: "secondary",
@@ -277,7 +281,7 @@ function Report({ report }: { report: Status }) {
           <h2 id="ceph-mons" className="font-medium">
             {t("ceph.monitors", { n: report.mons.length, quorum: report.quorum.length })}
           </h2>
-          <Table aria-labelledby="ceph-mons">
+          <Table aria-labelledby="ceph-mons" containerProps={scrollRegion("ceph-mons")}>
             <TableHeader>
               <TableRow>
                 <TableHead>{t("common.name")}</TableHead>
@@ -349,7 +353,7 @@ function Report({ report }: { report: Status }) {
         <h2 id="ceph-osds" className="font-medium">
           {t("ceph.osds", { up, in: inside, total: report.osds.length, hosts: hosts.length })}
         </h2>
-        <Table aria-labelledby="ceph-osds">
+        <Table aria-labelledby="ceph-osds" containerProps={scrollRegion("ceph-osds")}>
           <TableHeader>
             <TableRow>
               <TableHead>{t("ceph.osdId")}</TableHead>
@@ -405,7 +409,7 @@ function Report({ report }: { report: Status }) {
         <h2 id="ceph-pools" className="font-medium">
           {t("ceph.pools")}
         </h2>
-        <Table aria-labelledby="ceph-pools">
+        <Table aria-labelledby="ceph-pools" containerProps={scrollRegion("ceph-pools")}>
           <TableHeader>
             <TableRow>
               <TableHead>{t("ceph.pool.cephPool")}</TableHead>

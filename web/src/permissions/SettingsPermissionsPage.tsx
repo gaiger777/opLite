@@ -292,7 +292,7 @@ function PrivilegeTree({ privileges }: { privileges: readonly string[] }) {
                     key={p}
                     className={cn(
                       "flex items-center gap-1.5 font-mono text-xs",
-                      !has.has(p) && "text-muted-foreground/60",
+                      !has.has(p) && "text-muted-foreground",
                     )}
                   >
                     {has.has(p) ? (

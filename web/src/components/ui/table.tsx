@@ -3,11 +3,19 @@
 import * as React from "react"
 import { cn } from "cn"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  containerProps,
+  ...props
+}: React.ComponentProps<"table"> & {
+  /** 가로로 넘칠 수 있는 표의 스크롤 상자(키보드로 닿게 `tabIndex`·`role`·이름을 줄 때) */
+  containerProps?: React.ComponentProps<"div">
+}) {
   return (
     <div
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
+      {...containerProps}
     >
       <table
         data-slot="table"
