@@ -8,10 +8,11 @@ use anyhow::{Context, bail};
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use orbivisor_types::gpu::{
     CheckLine, CheckState, GpuAssignment, GpuList, GpuMode, GpuMovePolicy, GpuPoolSpec, GpuRequest,
-    GpuRow, GpuSelector, Strictness,
+    GpuRow, GpuSelector, PoolDevice, Strictness,
 };
 use reqwest::Method;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::cli::{Switch, put_node};
 use crate::client::{Client, MIGRATE_WAIT, seg};
@@ -35,7 +36,7 @@ pub(crate) enum GpuCmd {
 /// `gpu pool`
 #[derive(Subcommand)]
 pub(crate) enum GpuPoolCmd {
-    /// 풀을 만든다. 장치는 조건(`--vendor`·`--device`·`--node-group`)으로 고른다. 노드가 고른 장치를 풀 방식대로 맞춘다
+    /// 풀을 만든다. 장치는 조건(`--vendor`·`--device`·`--node-group`)으로 고르거나 하나하나 적는다(`--pci`). 노드가 고른 장치를 풀 방식대로 맞춘다
     /// (passthrough는 vfio-pci에 묶음, mig는 비었을 때 MIG 배치). `--dry-run`은 만들지 않고 묶을 함수를 보인다.
     Create(Box<PoolCreate>),
     Get {
@@ -113,8 +114,18 @@ pub(crate) struct PoolCreate {
     #[arg(long, value_enum)]
     mode: ModeArg,
     /// PCI vendor id(16진 네 자리, 예: `10de`)
-    #[arg(long, value_name = "ID")]
-    vendor: String,
+    #[arg(long, value_name = "ID", required_unless_present = "pci")]
+    vendor: Option<String>,
+    /// 장치를 하나하나 적는다 `NODE/ADDRESS`(여러 번, 예: `svc01/0000:41:00.0`). 조건(`--vendor` 등)과 함께 쓰지 않는다.
+    #[arg(long, value_name = "NODE/ADDRESS", value_parser = parse_pci,
+          conflicts_with_all = ["vendor", "devices", "node_group", "vf"])]
+    pci: Vec<PoolDevice>,
+    /// passthrough에서 PF 대신 SR-IOV VF를 고른다.
+    #[arg(long)]
+    vf: bool,
+    /// 이 풀을 청할 수 있는 VM 폴더(경로나 id, 여러 번). 없으면 모든 폴더
+    #[arg(long = "allowed-folder", value_name = "FOLDER")]
+    allowed_folders: Vec<String>,
     /// PCI device id(예: `20b5`, 여러 번 또는 쉼표). 없으면 그 제조사의 모든 장치
     #[arg(long = "device", value_name = "ID", value_delimiter = ',')]
     devices: Vec<String>,
@@ -137,10 +148,20 @@ pub(crate) struct PoolCreate {
 #[derive(Args)]
 #[command(group(ArgGroup::new("change").required(true).multiple(true).args([
     "vendor", "devices", "node_group", "vgpu_types", "no_vgpu_types", "mig_layout", "description",
-    "enable", "disable",
+    "enable", "disable", "pci", "allowed_folders", "no_allowed_folders",
 ])))]
 pub(crate) struct PoolSet {
     pool: String,
+    /// 손으로 적은 장치 목록을 통째로 바꾼다 `NODE/ADDRESS`(손 목록 풀만)
+    #[arg(long, value_name = "NODE/ADDRESS", value_parser = parse_pci,
+          conflicts_with_all = ["vendor", "devices", "node_group"])]
+    pci: Vec<PoolDevice>,
+    /// 청할 수 있는 VM 폴더 목록을 통째로 바꾼다(경로나 id).
+    #[arg(long = "allowed-folder", value_name = "FOLDER")]
+    allowed_folders: Vec<String>,
+    /// 폴더 제한을 없앤다(모든 폴더).
+    #[arg(long, conflicts_with = "allowed_folders")]
+    no_allowed_folders: bool,
     #[arg(long, value_name = "ID")]
     vendor: Option<String>,
     /// device id 목록을 통째로 바꾼다.
@@ -171,20 +192,46 @@ pub(crate) struct PoolSet {
     dry_run: bool,
 }
 
-/// `gpu pool create`의 spec(풀을 보지 않는 모양 검사를 먼저 한다)
-fn pool_create_spec(a: &PoolCreate) -> anyhow::Result<GpuPoolSpec> {
+/// `--pci NODE/ADDRESS`
+fn parse_pci(s: &str) -> Result<PoolDevice, String> {
+    match s.split_once('/') {
+        Some((node, address)) if !node.is_empty() && !address.is_empty() => Ok(PoolDevice {
+            node: node.into(),
+            address: address.into(),
+        }),
+        _ => Err(format!("{s:?}: use NODE/ADDRESS, e.g. svc01/0000:41:00.0")),
+    }
+}
+
+/// `--allowed-folder`들을 VM 폴더 id로(루트는 폴더가 아니다)
+async fn folder_ids(client: &Client, folders: &[String]) -> anyhow::Result<Vec<Uuid>> {
+    let mut out = Vec::with_capacity(folders.len());
+    for f in folders {
+        let id = crate::access::resolve_folder(client, "vm", f)
+            .await?
+            .with_context(|| {
+                format!("--allowed-folder {f:?}: the root is every folder; leave the option out")
+            })?;
+        out.push(id.parse().with_context(|| format!("folder id {id:?}"))?);
+    }
+    Ok(out)
+}
+
+/// `gpu pool create`의 spec(풀을 보지 않는 모양 검사를 먼저 한다). `allowed_folders`는 찾은 폴더 id다.
+fn pool_create_spec(a: &PoolCreate, allowed_folders: Vec<Uuid>) -> anyhow::Result<GpuPoolSpec> {
     let spec = GpuPoolSpec {
         mode: a.mode.into(),
-        select: Some(GpuSelector {
-            vendor_id: a.vendor.clone(),
+        select: a.vendor.as_ref().map(|vendor| GpuSelector {
+            vendor_id: vendor.clone(),
             device_ids: a.devices.clone(),
             node_group: a.node_group.clone(),
+            vf: a.vf,
             ..Default::default()
         }),
-        devices: Vec::new(),
+        devices: a.pci.clone(),
         vgpu_types: a.vgpu_types.clone(),
         mig_layout: a.mig_layout.clone(),
-        allowed_folders: Vec::new(),
+        allowed_folders,
         description: a.description.clone(),
         enabled: true,
     };
@@ -193,15 +240,30 @@ fn pool_create_spec(a: &PoolCreate) -> anyhow::Result<GpuPoolSpec> {
     Ok(spec)
 }
 
-/// `gpu pool set`의 새 spec: 읽은 풀의 spec에서 준 값만 바꾼다(모르는 칸은 그대로 둔다).
-fn pool_set_spec(a: &PoolSet, current: &Value) -> anyhow::Result<Value> {
+/// `gpu pool set`의 새 spec: 읽은 풀의 spec에서 준 값만 바꾼다(모르는 칸은 그대로 둔다). `folders`는 `--allowed-folder`의 id다.
+fn pool_set_spec(a: &PoolSet, current: &Value, folders: Vec<Uuid>) -> anyhow::Result<Value> {
     let mut spec = current["spec"].clone();
     let obj = spec.as_object_mut().context("the pool has no spec")?;
+    if !a.pci.is_empty() {
+        if obj.get("select").is_some_and(|s| !s.is_null()) {
+            bail!(
+                "gpu pool {} picks devices by model; use --vendor/--device/--node-group",
+                a.pool
+            );
+        }
+        obj.insert("devices".into(), json!(a.pci));
+    }
+    if !folders.is_empty() {
+        obj.insert("allowed_folders".into(), json!(folders));
+    }
+    if a.no_allowed_folders {
+        obj.remove("allowed_folders");
+    }
     let changes_select = a.vendor.is_some() || !a.devices.is_empty() || a.node_group.is_some();
     if changes_select {
         let Some(select) = obj.get_mut("select").and_then(Value::as_object_mut) else {
             bail!(
-                "gpu pool {} lists its devices by hand; change them with `orbivisorctl apply`",
+                "gpu pool {} lists its devices by hand; change them with --pci",
                 a.pool
             );
         };
@@ -427,7 +489,8 @@ pub(crate) async fn gpu(
         GpuCmd::Pool { cmd } => match cmd {
             GpuPoolCmd::Get { pool } => print_json(out, &client.get(&path(&pool)).await?)?,
             GpuPoolCmd::Create(a) => {
-                let body = json!({ "name": a.name, "spec": pool_create_spec(&a)? });
+                let folders = folder_ids(client, &a.allowed_folders).await?;
+                let body = json!({ "name": a.name, "spec": pool_create_spec(&a, folders)? });
                 if a.dry_run {
                     let reply = client.post("/gpu-pools?dry_run=true", &body).await?;
                     return dry_run_out(out, &reply, json_out);
@@ -438,7 +501,8 @@ pub(crate) async fn gpu(
             GpuPoolCmd::Set(a) => {
                 let p = path(&a.pool);
                 let current = client.get(&p).await?;
-                let spec = pool_set_spec(&a, &current)?;
+                let folders = folder_ids(client, &a.allowed_folders).await?;
+                let spec = pool_set_spec(&a, &current, folders)?;
                 let target = if a.dry_run {
                     format!("{p}?dry_run=true")
                 } else {
@@ -1028,7 +1092,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            json!(pool_create_spec(&a).unwrap()),
+            json!(pool_create_spec(&a, vec![]).unwrap()),
             json!({
                 "mode": "mig",
                 "select": { "vendor_id": "10de", "device_ids": ["20b5", "20f1"], "node_group": "gpu" },
@@ -1075,10 +1139,88 @@ mod tests {
             else {
                 unreachable!()
             };
-            let err = format!("{:#}", pool_create_spec(&a).unwrap_err());
+            let err = format!("{:#}", pool_create_spec(&a, vec![]).unwrap_err());
             assert!(err.contains(why), "{err}");
         }
         assert!(parse(&["pool", "create", "p", "--vendor", "10de"]).is_err());
+        // 손 목록 풀·VF·폴더 제한
+        let GpuCmd::Pool {
+            cmd: GpuPoolCmd::Create(m),
+        } = parse(&[
+            "pool",
+            "create",
+            "p",
+            "--mode",
+            "passthrough",
+            "--pci",
+            "svc01/0000:41:00.0",
+            "--pci",
+            "svc02/0000:81:00.0",
+        ])
+        .unwrap()
+        else {
+            unreachable!()
+        };
+        let team = Uuid::from_u128(7);
+        assert_eq!(
+            json!(pool_create_spec(&m, vec![team]).unwrap()),
+            json!({
+                "mode": "passthrough",
+                "devices": [
+                    { "node": "svc01", "address": "0000:41:00.0" },
+                    { "node": "svc02", "address": "0000:81:00.0" },
+                ],
+                "allowed_folders": [team],
+                "enabled": true
+            })
+        );
+        let GpuCmd::Pool {
+            cmd: GpuPoolCmd::Create(v),
+        } = parse(&[
+            "pool",
+            "create",
+            "p",
+            "--mode",
+            "passthrough",
+            "--vendor",
+            "10de",
+            "--vf",
+        ])
+        .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            json!(pool_create_spec(&v, vec![]).unwrap())["select"],
+            json!({ "vendor_id": "10de", "vf": true })
+        );
+        assert!(parse(&["pool", "create", "p", "--mode", "passthrough"]).is_err());
+        assert!(
+            parse(&[
+                "pool",
+                "create",
+                "p",
+                "--mode",
+                "passthrough",
+                "--pci",
+                "0000:41:00.0"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&[
+                "pool",
+                "create",
+                "p",
+                "--mode",
+                "passthrough",
+                "--vendor",
+                "10de",
+                "--pci",
+                "a/b"
+            ])
+            .is_err()
+        );
         assert!(parse(&["pool", "create", "p", "--mode", "x", "--vendor", "10de"]).is_err());
 
         let (client, seen) = fake_api(|_, _| {
@@ -1151,7 +1293,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            pool_set_spec(&a, &pool).unwrap(),
+            pool_set_spec(&a, &pool, vec![]).unwrap(),
             json!({
                 "mode": "vgpu",
                 "select": { "vendor_id": "10de", "device_ids": ["26b9"] },
@@ -1165,7 +1307,48 @@ mod tests {
         else {
             unreachable!()
         };
-        assert!(format!("{:#}", pool_set_spec(&b, &by_hand).unwrap_err()).contains("by hand"));
+        assert!(
+            format!("{:#}", pool_set_spec(&b, &by_hand, vec![]).unwrap_err()).contains("by hand")
+        );
+        // 손 목록 바꾸기는 손 목록 풀만, 폴더 제한은 넣고 없앤다
+        let GpuCmd::Pool {
+            cmd: GpuPoolCmd::Set(c),
+        } = parse(&[
+            "pool",
+            "set",
+            "p",
+            "--pci",
+            "svc02/0000:81:00.0",
+            "--allowed-folder",
+            "/team",
+        ])
+        .unwrap()
+        else {
+            unreachable!()
+        };
+        let team = Uuid::from_u128(7);
+        assert_eq!(
+            pool_set_spec(&c, &by_hand, vec![team]).unwrap(),
+            json!({
+                "mode": "passthrough",
+                "devices": [{ "node": "svc02", "address": "0000:81:00.0" }],
+                "allowed_folders": [team],
+            })
+        );
+        assert!(
+            format!("{:#}", pool_set_spec(&c, &pool, vec![]).unwrap_err()).contains("by model")
+        );
+        let GpuCmd::Pool {
+            cmd: GpuPoolCmd::Set(d),
+        } = parse(&["pool", "set", "p", "--no-allowed-folders"]).unwrap()
+        else {
+            unreachable!()
+        };
+        let limited = json!({ "spec": { "mode": "passthrough", "allowed_folders": [team] } });
+        assert_eq!(
+            pool_set_spec(&d, &limited, vec![]).unwrap(),
+            json!({ "mode": "passthrough" })
+        );
         assert!(parse(&["pool", "set", "p"]).is_err());
         assert!(parse(&["pool", "set", "p", "--enable", "--disable"]).is_err());
 

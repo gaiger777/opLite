@@ -91,7 +91,7 @@ MIG에는 vGPU 관리자와 NVML이 둘 다 필요하다.
 ### SR-IOV
 
 - **AMD·Intel**(MI210·Flex 등): `orbivisorctl node gpu set svc05 --vfs 0000:c1:00.0=8`이 `sriov_numvfs`에 쓴다(바꿀 때는 0을 먼저). VF를 VM에 통째로 주려면
-  passthrough 풀의 셀렉터에 `vf: true`를 둔다(CLI `gpu pool create`에는 없음 — [선언형·Terraform](#선언형terraform)).
+  passthrough 풀의 셀렉터에 `vf: true`를 둔다(`gpu pool create … --vf`).
 - **NVIDIA**: VF는 벤더 VFIO vGPU용이다(위). 점검의 `<주소> vfs` 줄이 "4 of 8 VFs enabled"처럼 원하는 수와 지금 수를 견준다.
 
 ## 준비 점검 읽기
@@ -172,8 +172,9 @@ orbivisorctl gpu pool delete a100                               # 장치는 원�
   풀에서 빠진 passthrough 장치는 원래 드라이버로 돌아간다(노드가 `{data_dir}/gpu/bound`에 묶은 것을 적어 둔다).
 - **상태**(리더가 2초 모아·30초마다, 바뀔 때만 씀): `nodes[{node, devices, ready, error}]`, `capacity[{profile, total, used}]`(total = 빈 노드에 하나씩
   채운 수, used = 할당 수), `warnings`. `ready`는 passthrough면 장치가 모두 vfio-pci, vgpu면 vGPU 관리자, mig면 MIG가 켜짐(그리고 노드 온라인·찾기 오류 없음)이다.
-- **CLI의 범위.** `gpu pool create`는 셀렉터 풀(`--vendor`·`--device`·`--node-group`)만 만든다. 손 장치 목록·`allowed_folders`·`model_contains`·`nodes`·`vf`는
-  [선언형·Terraform](#선언형terraform)으로, `gpu pool set`의 조건 바꾸기는 셀렉터 풀만이다.
+- **CLI의 범위.** `gpu pool create`는 셀렉터 풀(`--vendor`·`--device`·`--node-group`, VF는 `--vf`)이나 손 장치 목록 풀(`--pci svc01/0000:41:00.0`, 여러 번)을
+  만들고, `--allowed-folder /team-a`(경로나 id, 여러 번)로 청할 수 있는 VM 폴더를 정한다. `gpu pool set`은 셀렉터 풀의 조건, 손 목록 풀의 `--pci`(목록 통째로),
+  `--allowed-folder`·`--no-allowed-folders`를 바꾼다. `model_contains`·`nodes`는 [선언형·Terraform](#선언형terraform)으로.
 
 ### 웹
 
@@ -505,7 +506,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
-- **CLI·화면 빈틈**: `gpu pool create`는 셀렉터 풀만(손 장치·`allowed_folders`·`vf`는 `apply`/Terraform), 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸, 폴더 할당량 `gpus`,
+- **CLI·화면 빈틈**: 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸, 폴더 할당량 `gpus`,
   `usage --include gpu`, 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은
   프로필(GPU 화면의 쓰임 막대로 본다)이 없고, VM GPU 탭의 고치기는 청구가 하나일 때만이다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
 - 노드 그룹 `auto_gpu.pool`이 같은 선언 계획의 새 풀을 가리키면 400(풀을 먼저). 할당량 `gpus`는 API 요청 때만 센다(같은 VM 잠금 아래 차례로).
