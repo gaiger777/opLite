@@ -222,13 +222,14 @@ orbivisorctl vm gpu train                           # 청구, 켠 노드가 준 
 orbivisorctl node gpu history svc03 0000:41:00.0 --range day   # GPU 하나의 지표 기록 요약(기본 지난 1시간, -o json은 답 그대로)
 ```
 
-- **문법** `--gpu POOL[:PROFILE][xN][@DEVICE]`(여러 번, 청구 8개·청구마다 1~8개). vgpu·mig 풀은 프로필이 필요하고 passthrough는 없다(400). 개수는 마지막
+- **문법** `--gpu POOL[:PROFILE][xN][@DEVICE][,soft][,display]`(여러 번, 청구 8개·청구마다 1~8개). vgpu·mig 풀은 프로필이 필요하고 passthrough는 없다(400). 개수는 마지막
   `x숫자`로 읽는다 — `rtx6000`처럼 x와 숫자로 끝나는 풀 이름은 `rtx6000x1`로 쓴다. 같은 풀 vGPU는 VM당 형식 하나다(NVIDIA 규칙).
 - **자동**(장치 없음): 배치기가 GPU 자리가 있는 노드만 고르고, 켜는 노드가 **같은 함수**(`gpu_fits`)로 노드 GPU 잠금 안에서 장치를 고른다(동시 켜기 둘이
   같은 장치를 잡지 않음). 모자라면 **409** `insufficient_gpu`와 무엇이 왜 모자란지: "no node has 1 free L40S-12Q in gpu pool l40s (svc03: GPU types in use:
   L40S-4Q×3)". `cluster.read`가 없는 사용자에게는 괄호 속 노드마다 까닭을 뗀다.
-- **수동**(`@DEVICE`): VM의 `--node`가 있어야 하고(400) 그 노드의 그 장치를 쓴다. 고정 VM은 다른 노드로 가지 않는다. JSON의 `pin: soft`면 그 장치를 못 쓸 때
-  같은 풀의 다른 장치를 쓴다. `display: true`면 그 GPU를 주 화면으로(흉내 화면을 뺌, BIOS q35는 `x-vga=on`) — 둘 다 CLI 옵션은 없고 JSON·선언형·Terraform으로.
+- **수동**(`@DEVICE`): VM의 `--node`가 있어야 하고(400) 그 노드의 그 장치를 쓴다. 고정 VM은 다른 노드로 가지 않는다. `,soft`(JSON `pin: soft`)면 그 장치를 못 쓸 때
+  같은 풀의 다른 장치를 쓴다(장치 없이 쓰면 400). `,display`(JSON `display: true`)면 그 GPU를 주 화면으로(흉내 화면을 뺌, BIOS q35는 `x-vga=on`) —
+  예 `--gpu a100@0000:41:00.0,soft,display`.
 - **메모리는 고정된다.** vfio가 게스트 메모리를 모두 고정하므로 GPU VM은 메모리 핫플러그(`max_memory_mib`)를 받지 않고(400) virtio-mem을 빼며, 배치가 이 VM의
   메모리를 [오버커밋](capacity.md#오버커밋할당-배율) 배율과 관계없이 ×1.0으로 센다(한도가 `Unlimited`일 때만 빼고). 펌웨어는 UEFI를 권한다. 64비트 BAR 합이
   16 GiB를 넘으면 q35에 `pci-hole64-size`를 늘리고 UEFI면 OVMF 64비트 창, KVM이면 `host-phys-bits=on`도 단다([큰 BAR](#큰-bar8장-vm)).
@@ -510,7 +511,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
-- **CLI·화면 빈틈**: `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 용량 계획 화면의 풀 남은
+- **화면 빈틈**: 웹에는 용량 계획 화면의 풀 남은
   프로필(GPU 화면의 쓰임 막대로 본다)이 없고, VM GPU 탭의 고치기는 청구가 하나일 때만이다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
 - 노드 그룹 `auto_gpu.pool`이 같은 선언 계획의 새 풀을 가리키면 400(풀을 먼저). 할당량 `gpus`는 API 요청 때만 센다(같은 VM 잠금 아래 차례로).
 - 웹 e2e 시험이 없다(시험 데몬에 가짜 GPU 노드를 만들 길이 없음 — vitest와 API 시험으로 덮음).

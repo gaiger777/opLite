@@ -712,10 +712,15 @@ pub(crate) async fn node_gpu(
 /// `vm create|set`의 GPU 값. 주지 않은 값은 그대로다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct VmGpuArgs {
-    /// GPU 청구 `POOL[:PROFILE][xN][@DEVICE]`(여러 번, `vm set`은 목록 전체를 바꾼다): 예 `a100x2`, `l40s:L40S-4Q`,
-    /// `a100@0000:41:00.0`(그 장치에 고정 — `--node`가 필요). vgpu·mig 풀은 프로필이 필요하다. x와 숫자로 끝나는 이름은
-    /// 개수를 적어야 한다(`rtx6000x1`). 실행 중인 VM은 다음 켤 때 바뀐다.
-    #[arg(long = "gpu", value_name = "POOL[:PROFILE][xN][@DEVICE]", value_parser = parse_gpu)]
+    /// GPU 청구 `POOL[:PROFILE][xN][@DEVICE][,soft][,display]`(여러 번, `vm set`은 목록 전체를 바꾼다): 예 `a100x2`,
+    /// `l40s:L40S-4Q`, `a100@0000:41:00.0`(그 장치에 고정 — `--node`가 필요, `,soft`면 그 장치가 안 될 때 같은 풀의 다른
+    /// 장치), `a100,display`(이 GPU를 주 화면으로 — 흉내 화면 끔). vgpu·mig 풀은 프로필이 필요하다. x와 숫자로 끝나는
+    /// 이름은 개수를 적어야 한다(`rtx6000x1`). 실행 중인 VM은 다음 켤 때 바뀐다.
+    #[arg(
+        long = "gpu",
+        value_name = "POOL[:PROFILE][xN][@DEVICE][,soft][,display]",
+        value_parser = parse_gpu
+    )]
     pub gpus: Vec<GpuRequest>,
     /// 이 노드 그룹의 노드에 놓는다(`vm set`에서 `""`이면 뺀다).
     #[arg(long, value_name = "GROUP")]
@@ -785,11 +790,34 @@ pub(crate) fn set_placement(spec: &mut Value, mut placement: Map<String, Value>)
     }
 }
 
-/// `--gpu POOL[:PROFILE][xN][@DEVICE]`
+/// `--gpu POOL[:PROFILE][xN][@DEVICE][,soft][,display]`
 pub(crate) fn parse_gpu(s: &str) -> Result<GpuRequest, String> {
-    let (rest, device) = match s.rsplit_once('@') {
+    let mut parts = s.split(',');
+    let main = parts.next().unwrap_or_default();
+    let (mut pin, mut display) = (Strictness::Hard, false);
+    for flag in parts {
+        match flag {
+            "soft" => pin = Strictness::Soft,
+            "display" => display = true,
+            other => {
+                return Err(format!(
+                    "{s:?}: unknown option {other:?} after ',' (soft or display)"
+                ));
+            }
+        }
+    }
+    let mut request = parse_gpu_main(s, main)?;
+    request.pin = pin;
+    request.display = display;
+    request.validate().map_err(|e| format!("{s:?}: {e}"))?;
+    Ok(request)
+}
+
+/// `POOL[:PROFILE][xN][@DEVICE]`(`s`는 오류 글에 쓰는 전체 값)
+fn parse_gpu_main(s: &str, main: &str) -> Result<GpuRequest, String> {
+    let (rest, device) = match main.rsplit_once('@') {
         Some((r, d)) => (r, Some(d.to_string())),
-        None => (s, None),
+        None => (main, None),
     };
     let (rest, count) = match rest.rsplit_once('x') {
         Some((r, n)) if !r.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
@@ -865,6 +893,12 @@ fn request_text(r: &GpuRequest) -> String {
     }
     if let Some(d) = &r.device {
         s = format!("{s}@{d}");
+    }
+    if r.pin == Strictness::Soft {
+        s.push_str(",soft");
+    }
+    if r.display {
+        s.push_str(",display");
     }
     s
 }
@@ -1030,6 +1064,20 @@ mod tests {
             ),
             ("rtx6000x1", req("rtx6000", None, 1, None)),
             ("mig:3g.40gb", req("mig", Some("3g.40gb"), 1, None)),
+            (
+                "a100@0000:41:00.0,soft",
+                GpuRequest {
+                    pin: Strictness::Soft,
+                    ..req("a100", None, 1, Some("0000:41:00.0"))
+                },
+            ),
+            (
+                "a100,display",
+                GpuRequest {
+                    display: true,
+                    ..req("a100", None, 1, None)
+                },
+            ),
         ] {
             assert_eq!(parse_gpu(text).unwrap(), want, "{text}");
         }
@@ -1041,6 +1089,8 @@ mod tests {
             ("a100@41:00.0", "not a PCI address"),
             ("A100", "not a valid name"),
             ("", "not a valid name"),
+            ("a100,soft", "pin"),
+            ("a100,fast", "unknown option \"fast\""),
         ] {
             let err = parse_gpu(bad).unwrap_err();
             assert!(err.contains(why), "{bad}: {err}");
@@ -1050,6 +1100,10 @@ mod tests {
             "mig:A100-3-20Cx3@0000:41:00.0"
         );
         assert_eq!(request_text(&parse_gpu("a100").unwrap()), "a100");
+        assert_eq!(
+            request_text(&parse_gpu("a100@0000:41:00.0,display,soft").unwrap()),
+            "a100@0000:41:00.0,soft,display"
+        );
     }
 
     /// VM의 GPU 값은 준 것만 spec에 들어가고, 노드 그룹은 `placement`의 다른 칸(고정)을 그대로 둔다.
