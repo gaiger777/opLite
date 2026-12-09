@@ -382,7 +382,9 @@ pub(crate) fn node_rows(c: &Value) -> Vec<Vec<String>> {
         .collect()
 }
 
-const SEARCH_HEADERS: &[&str] = &["CLUSTER", "KIND", "NAME", "STATE", "NODE", "IPS", "NOTE"];
+const SEARCH_HEADERS: &[&str] = &[
+    "CLUSTER", "KIND", "NAME", "STATE", "NODE", "IPS", "GPU", "NOTE",
+];
 
 /// `fleet search`의 한 행
 pub(crate) fn hit_row(h: &Value) -> Vec<String> {
@@ -416,6 +418,7 @@ pub(crate) fn hit_row(h: &Value) -> Vec<String> {
         } else {
             ips.join(",")
         },
+        cell(&r["gpu"]),
         note,
     ]
 }
@@ -597,7 +600,8 @@ mod tests {
         let r = json!({
             "items": [
                 { "cluster": { "name": "a-site", "remote": "a", "state": "fresh" },
-                  "row": { "k": "vm", "name": "web", "state": "migrating", "ips": ["10.0.0.5", "10.0.0.6"] },
+                  "row": { "k": "vm", "name": "web", "state": "migrating", "ips": ["10.0.0.5", "10.0.0.6"],
+                           "gpu": "2× L40S-4Q" },
                   "moving_between": { "from": "a-site", "to": "b-site" } },
                 { "cluster": { "name": "hub", "state": "fresh" },
                   "row": { "k": "node", "name": "n1", "state": "online" } }
@@ -615,10 +619,11 @@ mod tests {
                 "migrating",
                 "-",
                 "10.0.0.5,10.0.0.6",
+                "2× L40S-4Q",
                 "moving a-site -> b-site"
             ]
         );
-        assert_eq!(rows[1], ["hub", "node", "n1", "online", "-", "-", ""]);
+        assert_eq!(rows[1], ["hub", "node", "n1", "online", "-", "-", "-", ""]);
         assert_eq!(
             search_notes(&r),
             [

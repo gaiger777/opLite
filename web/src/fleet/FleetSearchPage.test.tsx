@@ -63,9 +63,44 @@ it("searches every cluster and shows a moving VM as one row with the incomplete 
     "/nodes/web-node",
   );
   expect(within(table).getByText("10.0.5.7")).toBeInTheDocument();
+  // GPU가 있는 줄이 없으면 GPU 열도 없다
+  expect(within(table).queryByRole("columnheader", { name: "GPU" })).not.toBeInTheDocument();
   // 휴대폰 카드도 같은 줄
   const cards = screen.getAllByRole("list").at(-1)!;
   expect(within(cards).getByRole("link", { name: "web-1" })).toBeInTheDocument();
+});
+
+it("shows a GPU column when a row has GPUs", async () => {
+  server.use(
+    http.get(apiUrl("/fleet/search"), () =>
+      HttpResponse.json({
+        items: [
+          {
+            cluster: { name: "Site B", remote: "b", state: "fresh" },
+            row: { k: "vm", id: "v1", name: "train", state: "running", gpu: "2× L40S-4Q" },
+          },
+          {
+            cluster: { name: "hub", state: "fresh" },
+            row: { k: "node", id: "n1", name: "gpu-1", state: "online", gpu: "2× A100 80GB · MIG" },
+          },
+          {
+            cluster: { name: "hub", state: "fresh" },
+            row: { k: "vm", id: "v2", name: "web", state: "running" },
+          },
+        ],
+      }),
+    ),
+  );
+  renderPage(<FleetSearchPage />, { path: "/fleet/search", url: "/fleet/search?q=a" });
+  const table = await screen.findByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "GPU" })).toBeInTheDocument();
+  expect(within(table).getByText("2× L40S-4Q")).toBeInTheDocument();
+  expect(within(table).getByText("2× A100 80GB · MIG")).toBeInTheDocument();
+  const web = within(table).getByRole("link", { name: "web" }).closest("tr")!;
+  expect(within(web).getAllByText("—").length).toBeGreaterThan(0);
+  // 휴대폰 카드에도 GPU 글
+  const cards = screen.getAllByRole("list").at(-1)!;
+  expect(within(cards).getByText("running · 2× L40S-4Q")).toBeInTheDocument();
 });
 
 it("filters by kind and cluster through the address", async () => {

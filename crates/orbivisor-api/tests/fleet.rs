@@ -474,6 +474,7 @@ fn moving_row(id: Uuid, dir: MoveDir, peer: &str) -> InventoryRow {
         pool_kind: None,
         network_kind: None,
         template: false,
+        gpu: None,
         moving: Some(FleetMoving {
             dir,
             peer_cluster: peer.into(),

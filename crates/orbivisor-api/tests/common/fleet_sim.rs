@@ -138,6 +138,7 @@ fn build(o: &SimOptions, version: u64) -> Built {
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: None,
             moving: None,
         })
         .collect();
@@ -167,6 +168,7 @@ fn build(o: &SimOptions, version: u64) -> Built {
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: None,
             moving: None,
         }
     }));

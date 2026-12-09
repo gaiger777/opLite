@@ -93,6 +93,7 @@
         "state": "State",
         "node": "Node",
         "ips": "Addresses",
+        "gpu": "GPU",
         "folder": "Folder"
       },
       "duplicate": "Same VM running in two clusters: {{name}} in {{list}}. Turn one copy off."

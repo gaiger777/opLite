@@ -477,6 +477,7 @@ pub(crate) fn limited_summary(
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: None,
             moving: None,
         })
         .collect();
@@ -496,6 +497,7 @@ pub(crate) fn limited_summary(
         pool_kind: None,
         network_kind: None,
         template: v.spec.template,
+        gpu: None,
         moving: None,
     }));
     let summary = FleetSummary {
@@ -1290,6 +1292,7 @@ mod tests {
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: None,
             moving: None,
         }
     }

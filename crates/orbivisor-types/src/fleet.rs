@@ -242,6 +242,11 @@ pub struct InventoryRow {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub template: bool,
+    /// GPU 글(계획 94 — 웹 VM 목록 GPU 열·노드 목록 GPU 칩과 같은 글): VM은 청구마다 `L40S-4Q`·`2× a100`, 노드는
+    /// `2× A100 80GB · MIG`. GPU가 없거나 이 칸을 모르는 판이면 빠진다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpu: Option<String>,
     /// 다른 클러스터와 들고 나는 중인 VM
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
@@ -459,6 +464,7 @@ mod tests {
             pool_kind: None,
             network_kind: Some("bridge".into()),
             template: false,
+            gpu: None,
             moving: None,
         };
         let json = serde_json::to_value(&row).unwrap();

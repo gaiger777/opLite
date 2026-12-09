@@ -184,6 +184,7 @@ fn row_bytes(r: &InventoryRow) -> usize {
         + r.state.len()
         + r.folder_path.as_ref().map_or(0, String::len)
         + r.node.as_ref().map_or(0, String::len)
+        + r.gpu.as_ref().map_or(0, String::len)
         + r.labels
             .iter()
             .map(|(k, v)| k.len() + v.len() + 48)
@@ -329,6 +330,7 @@ mod tests {
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: None,
             moving: None,
         }
     }

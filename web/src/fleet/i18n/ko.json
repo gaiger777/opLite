@@ -93,6 +93,7 @@
         "state": "상태",
         "node": "노드",
         "ips": "주소",
+        "gpu": "GPU",
         "folder": "폴더"
       },
       "duplicate": "같은 VM이 두 클러스터에서 실행 중: {{name}} — {{list}}. 한쪽을 끄세요."

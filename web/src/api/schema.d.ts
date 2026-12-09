@@ -15690,6 +15690,11 @@ export interface components {
         InventoryRow: {
             /** @description 보이는 폴더 경로(`/team-a/prod`). 루트에 있거나 볼 수 없는 폴더에 있으면 빠진다. 노드는 없다. */
             folder_path?: string;
+            /**
+             * @description GPU 글(계획 94 — 웹 VM 목록 GPU 열·노드 목록 GPU 칩과 같은 글): VM은 청구마다 `L40S-4Q`·`2× a100`, 노드는
+             *     `2× A100 80GB · MIG`. GPU가 없거나 이 칸을 모르는 판이면 빠진다.
+             */
+            gpu?: string;
             /** Format: uuid */
             id: string;
             /** @description VM은 NIC 주소(SDN IPAM), 노드는 API 주소의 호스트 */

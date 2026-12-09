@@ -120,6 +120,8 @@ pub(crate) struct FleetBits {
     pub labels: BTreeMap<String, String>,
     pub macs: Vec<MacAddr>,
     pub ips: Vec<IpAddr>,
+    /// VM GPU 청구 글([`vm_gpu_text`])
+    pub gpu: Option<String>,
 }
 
 /// fleet 인벤토리(계획 90-1)의 노드 줄
@@ -134,6 +136,72 @@ pub(crate) struct NodeEntry {
     pub host: Option<String>,
     pub cpus: u32,
     pub memory_mib: u64,
+    /// GPU 글([`node_gpu_text`])
+    pub gpu: Option<String>,
+}
+
+/// VM GPU 청구 글: 청구마다 `2× L40S-4Q`(프로필이 없으면 풀 이름), 쉼표로(웹 `vmGpuText`와 같음). 청구가 없으면 None
+fn vm_gpu_text(gpus: &[orbivisor_types::gpu::GpuRequest]) -> Option<String> {
+    let text = gpus
+        .iter()
+        .map(|g| {
+            let name = g.profile.as_deref().unwrap_or(&g.pool);
+            if g.count > 1 {
+                format!("{}× {name}", g.count)
+            } else {
+                name.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// 노드 GPU 글 `2× A100 80GB · MIG`(웹 `nodeGpuChip`과 같음 — VF는 세지 않고, 모델은 회사 이름을 뗀 앞 두 낱말).
+/// GPU가 없으면 None
+fn node_gpu_text(gpus: Option<&orbivisor_types::gpu::NodeGpus>) -> Option<String> {
+    let gpus = gpus?;
+    let devices: Vec<_> = gpus.devices.iter().filter(|d| d.vf_of.is_none()).collect();
+    if devices.is_empty() {
+        return None;
+    }
+    let mut count: Vec<(String, usize)> = Vec::new();
+    for d in &devices {
+        let mut model = d.model.as_str();
+        for vendor in ["NVIDIA ", "AMD ", "Intel(R) ", "Intel "] {
+            if model.len() >= vendor.len() && model[..vendor.len()].eq_ignore_ascii_case(vendor) {
+                model = model[vendor.len()..].trim_start();
+                break;
+            }
+        }
+        let short = model
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let name = if short.is_empty() {
+            d.device_id.clone()
+        } else {
+            short
+        };
+        match count.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, c)) => *c += 1,
+            None => count.push((name, 1)),
+        }
+    }
+    let mut parts: Vec<String> = count
+        .into_iter()
+        .map(|(n, c)| format!("{c}× {n}"))
+        .collect();
+    if devices
+        .iter()
+        .any(|d| d.mig.as_ref().is_some_and(|m| m.enabled))
+    {
+        parts.push("MIG".into());
+    } else if gpus.nvidia.as_ref().is_some_and(|n| n.vgpu_manager) {
+        parts.push("vGPU".into());
+    }
+    Some(parts.join(" · "))
 }
 
 fn node_of(raw: &RawResource) -> Option<NodeEntry> {
@@ -147,6 +215,7 @@ fn node_of(raw: &RawResource) -> Option<NodeEntry> {
         host: crate::cluster::host_of(&spec.address).map(str::to_string),
         cpus: status.cpus,
         memory_mib: status.memory_mib,
+        gpu: node_gpu_text(status.gpus.as_ref()),
     })
 }
 
@@ -186,6 +255,7 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
                 .iter()
                 .flat_map(|n| n.ips.iter().copied())
                 .collect();
+            fleet.gpu = vm_gpu_text(&spec.gpus);
             let summary = InventorySummary {
                 phase: Some(status.phase),
                 node: status.node.or(spec.node),
@@ -1208,6 +1278,7 @@ pub(crate) fn fleet_rows(snap: &Snapshot, index: &EffectiveIndex) -> Vec<Invento
             pool_kind: None,
             network_kind: None,
             template: false,
+            gpu: n.gpu.clone(),
             moving: None,
         }
     }));
@@ -1249,6 +1320,7 @@ pub(crate) fn fleet_rows(snap: &Snapshot, index: &EffectiveIndex) -> Vec<Invento
             pool_kind: s.kind.clone().filter(|_| k == InventoryKind::Pool),
             network_kind: s.kind.clone().filter(|_| k == InventoryKind::Network),
             template: s.template,
+            gpu: e.fleet.gpu.clone(),
             moving: None,
         });
     }
@@ -1702,10 +1774,57 @@ mod tests {
         assert_eq!(vm.labels["env"], "prod");
         assert_eq!(vm.folder_path, None);
         assert_eq!(vm.moving, None);
+        assert_eq!((node.gpu.as_deref(), vm.gpu.as_deref()), (None, None));
         // 볼 수 없으면 VM·네트워크·풀은 빠지고 노드만 남는다(노드는 경로표의 루트 `cluster.read`로 본다).
         let nobody = EffectiveIndex::build(&AuthzSnapshot::default(), id(10), None, 1);
         let seen: Vec<InventoryKind> = fleet_rows(&snap, &nobody).iter().map(|r| r.k).collect();
         assert_eq!(seen, [InventoryKind::Node]);
+    }
+
+    /// GPU 글(계획 94 — 웹 VM 목록 GPU 열·노드 GPU 칩과 같은 글): VM은 청구마다(개수 1은 숫자 없이, 프로필이 없으면 풀),
+    /// 노드는 모델마다 장치 수(회사 이름을 뗀 앞 두 낱말, VF는 세지 않음)와 MIG.
+    #[test]
+    fn fleet_rows_carry_gpu_text() {
+        let mut snap = fleet_world();
+        let dev = |address: &str, model: &str, extra: serde_json::Value| {
+            let mut d = json!({ "address": address, "vendor_id": "10de", "device_id": "20b5", "vendor": "nvidia",
+                                "model": model, "isolation": { "state": "isolated" } });
+            d.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            d
+        };
+        put(
+            &mut snap,
+            Kind::Node,
+            raw(
+                1,
+                "n1",
+                5,
+                json!({ "address": "10.0.0.1:8006", "maintenance": false, "witness": false }),
+                json!({ "online": true, "cpus": 8, "memory_mib": 16384, "gpus": { "devices": [
+                    dev("0000:41:00.0", "NVIDIA A100 80GB PCIe", json!({ "mig": { "enabled": true } })),
+                    dev("0000:42:00.0", "NVIDIA A100 80GB PCIe", json!({})),
+                    dev("0000:43:00.0", "", json!({})),
+                    dev("0000:42:00.4", "NVIDIA A100 80GB PCIe", json!({ "vf_of": "0000:42:00.0" })),
+                ] } }),
+            ),
+        );
+        put(
+            &mut snap,
+            Kind::Vm,
+            raw(
+                4,
+                "web",
+                6,
+                json!({ "cpu": { "cores": 2 }, "memory_mib": 1024, "machine": "virt", "disks": [], "nics": [],
+                        "gpus": [{ "pool": "a100", "profile": "1g.10gb", "count": 2 }, { "pool": "l40" }] }),
+                json!({ "phase": "stopped" }),
+            ),
+        );
+        let rows = fleet_rows(&snap, &admin_index());
+        assert_eq!(rows[0].gpu.as_deref(), Some("2× A100 80GB · 1× 20b5 · MIG"));
+        assert_eq!(rows[3].gpu.as_deref(), Some("2× 1g.10gb, l40"));
     }
 
     /// 판은 줄에 드는 것이 바뀔 때만 바뀐다: 관계없는 종류(Task)·줄에 들지 않는 칸(VM 오류 글)은 그대로, VM 단계·노드
@@ -1799,6 +1918,7 @@ mod tests {
                     host: Some(format!("10.0.0.{n}")),
                     cpus: 64,
                     memory_mib: 512 * 1024,
+                    gpu: None,
                 }),
             );
         }

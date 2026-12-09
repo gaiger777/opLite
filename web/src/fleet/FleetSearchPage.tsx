@@ -153,7 +153,18 @@ function hitKey(hit: FleetSearchHit) {
 
 function Results({ hits }: { hits: readonly FleetSearchHit[] }) {
   const { t } = useTranslation();
-  const cols = ["name", "kind", "cluster", "state", "node", "ips", "folder"] as const;
+  // GPU 열은 GPU가 있는 줄이 있을 때만(노드 목록 GPU 칩과 같은 규칙)
+  const gpu = hits.some((h) => h.row.gpu);
+  const cols = [
+    "name",
+    "kind",
+    "cluster",
+    "state",
+    "node",
+    "ips",
+    ...(gpu ? (["gpu"] as const) : []),
+    "folder",
+  ] as const;
   return (
     <>
       <div className="overflow-hidden rounded-lg border max-md:hidden">
@@ -180,6 +191,7 @@ function Results({ hits }: { hits: readonly FleetSearchHit[] }) {
                 <td className="px-3 py-2">{hit.row.state}</td>
                 <td className="px-3 py-2">{hit.row.node ?? "—"}</td>
                 <td className="px-3 py-2 font-mono text-xs">{hit.row.ips?.join(", ") || "—"}</td>
+                {gpu && <td className="px-3 py-2">{hit.row.gpu ?? "—"}</td>}
                 <td className="px-3 py-2 text-muted-foreground">{hit.row.folder_path ?? "—"}</td>
               </tr>
             ))}
@@ -197,7 +209,9 @@ function Results({ hits }: { hits: readonly FleetSearchHit[] }) {
             </div>
             <HitCluster hit={hit} />
             <p className="text-xs text-muted-foreground">
-              {[hit.row.state, hit.row.node, hit.row.ips?.join(", ")].filter(Boolean).join(" · ")}
+              {[hit.row.state, hit.row.node, hit.row.ips?.join(", "), hit.row.gpu]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </li>
         ))}
