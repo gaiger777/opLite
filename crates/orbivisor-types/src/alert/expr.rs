@@ -541,7 +541,7 @@ impl Parser {
             "node" | "host" => {
                 let metric: NodeAlertMetric = serde_json::from_value(Value::String(sub.clone()))
                     .map_err(|_| bad(format!(
-                        "unknown node metric {sub:?}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors"
+                        "unknown node metric {sub:?}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max, net_errors or power_w"
                     )))?;
                 let kind = match metric {
                     NodeAlertMetric::Cpu
@@ -549,6 +549,7 @@ impl Parser {
                     | NodeAlertMetric::FsPercent => Unit::Percent,
                     NodeAlertMetric::TempMax => Unit::Celsius,
                     NodeAlertMetric::NetErrors => Unit::Plain,
+                    NodeAlertMetric::PowerW => Unit::Watts,
                     _ => Unit::Rate,
                 };
                 let value = kind
@@ -709,6 +710,8 @@ enum Unit {
     Plain,
     /// °C: 단위 없음 또는 `C`
     Celsius,
+    /// 와트: 단위 없음, `W`·`kW`
+    Watts,
 }
 
 impl Unit {
@@ -726,6 +729,8 @@ impl Unit {
             (Self::Mib, "GiB") => 1024.0,
             (Self::Mib, "TiB") => 1024.0 * 1024.0,
             (Self::Celsius, "C") => 1.0,
+            (Self::Watts, "W") => 1.0,
+            (Self::Watts, "kW") => 1000.0,
             _ => return None,
         };
         Some(v * mult)
@@ -817,6 +822,10 @@ mod tests {
                 "hw.event(level=critical) within 10m",
             ),
             ("node.temp_max > 80C", "node.temp_max > 80"),
+            // 계획 93: 전력은 W·kW만(바이트/초 단위는 거절)
+            ("node.power_w > 600W", "node.power_w > 600"),
+            ("node.power_w > 1.5kW", "node.power_w > 1500"),
+            ("node.power_w > 5MiB/s", ""),
             (
                 "node_link_down(speed_drop=false)",
                 "node_link_down(role=uplink)",
@@ -879,7 +888,7 @@ mod tests {
         );
         assert_eq!(
             e("node.cpux > 90"),
-            "at column 6: unknown node metric \"cpux\": use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors"
+            "at column 6: unknown node metric \"cpux\": use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max, net_errors or power_w"
         );
         assert_eq!(e("hw.psu"), "at column 1: unknown condition \"hw.psu\"");
         assert!(

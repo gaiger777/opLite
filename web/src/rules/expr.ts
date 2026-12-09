@@ -15,6 +15,8 @@ const NODE_METRICS = [
   // 계획 82-6: CPU·보드 최고 온도 °C, 물리 포트 오류/초(단위 없음)
   "temp_max",
   "net_errors",
+  // 계획 93: 노드 전력 W(`W`·`kW`)
+  "power_w",
 ];
 const VM_METRICS = [
   "cpu",
@@ -261,8 +263,8 @@ function lex(src: string): Token[] {
   return out;
 }
 
-/** 단위 종류: `%`, 바이트/초, MiB, 없음, °C(없음 또는 `C`) */
-type Unit = "percent" | "rate" | "mib" | "plain" | "celsius";
+/** 단위 종류: `%`, 바이트/초, MiB, 없음, °C(없음 또는 `C`), 와트(없음, `W`·`kW`) */
+type Unit = "percent" | "rate" | "mib" | "plain" | "celsius" | "watts";
 
 function applyUnit(kind: Unit, unit: string, v: number): number | null {
   if (unit === "") {
@@ -274,6 +276,7 @@ function applyUnit(kind: Unit, unit: string, v: number): number | null {
     mib: { MiB: 1, GiB: 1024, TiB: 1024 ** 2 },
     plain: {},
     celsius: { C: 1 },
+    watts: { W: 1, kW: 1000 },
   };
   const mult = table[kind][unit];
   return mult === undefined ? null : v * mult;
@@ -489,7 +492,7 @@ class Parser {
     if (name === "node" || name === "host") {
       if (!NODE_METRICS.includes(sub)) {
         throw bad(
-          `unknown node metric ${JSON.stringify(sub)}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max or net_errors`,
+          `unknown node metric ${JSON.stringify(sub)}: use cpu, mem_percent, fs_percent, disk_read, disk_write, net_rx, net_tx, temp_max, net_errors or power_w`,
         );
       }
       const unit: Unit = ["cpu", "mem_percent", "fs_percent"].includes(sub)
@@ -498,7 +501,9 @@ class Parser {
           ? "celsius"
           : sub === "net_errors"
             ? "plain"
-            : "rate";
+            : sub === "power_w"
+              ? "watts"
+              : "rate";
       const value = applyUnit(unit, n.unit, v);
       if (value === null) {
         throw unitErr(sub);

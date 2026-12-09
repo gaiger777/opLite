@@ -84,6 +84,10 @@ it("reads hardware conditions in every spelling the server reads (plan 82-6)", (
   );
   expect(print(parse("hw.event within 600s"))).toBe("hw.event(level=critical) within 10m");
   expect(print(parse("node.temp_max > 80C"))).toBe("node.temp_max > 80");
+  // 계획 93: 전력은 W·kW만
+  expect(print(parse("node.power_w > 600W"))).toBe("node.power_w > 600");
+  expect(print(parse("node.power_w > 1.5kW"))).toBe("node.power_w > 1500");
+  expect(() => parse("node.power_w > 5MiB/s")).toThrow(/does not fit power_w/);
   expect(print(parse("node_link_down(speed_drop=false)"))).toBe("node_link_down");
   expect(() => parse("hw.psu")).toThrow('unknown condition "hw.psu"');
   expect(() => parse("node.net_errors > 3%")).toThrow('unit "%" does not fit net_errors');

@@ -1464,7 +1464,7 @@ orbivisorctl alert rule delete cpu-hot           # 그 규칙의 활성 경보�
 | `--condition sdn_auto_failed` | SDN 자동 관리자의 그 노드 일(첫 세우기·chassis·중앙 더하기)이 두 번 이상 잇달아 실패했거나 영구 오류로 멈춤(계획 92, [SDN 자동 관리](network.md#자동-관리-계획-92)). 첫 세우기 중에도 본다. 모든 노드가 `sdn-builtin`을 알아야 만든다 | **리더** | 노드 |
 | `--condition node_wake_failed` | 대기 노드를 15분 안에 깨우지 못함(단계 `wake_failed`), 또는 대기 노드가 BMC로 켜졌는데 15분 넘게 들어오지 않음(계획 93, [에너지와 전원 관리](energy.md#경보감사prometheus)). 모든 노드가 `dpm`을 알아야 만든다 | **리더** | 노드 |
 | `--when 'gpu_xid'` 등 GPU 조건 다섯 | `gpu_xid`·`gpu_ecc_uncorrectable`·`gpu_temperature`·`gpu_missing`·`gpu_pool_exhausted`(계획 94, [GPU 경보](gpu.md#경보)) — `--condition`이 아니라 `--when`으로, 조건 트리에는 넣지 못한다. 모든 노드가 `gpu`를 알아야 만든다 | 노드(앞 셋)·**리더**(뒤 둘) | 노드·GPU 풀 |
-| `node.power_w`(`--when`·웹·API) | 노드 전력 W(계획 93 — 단위 없이 수로, 식 `node.power_w > 600 for 5m`). 전력 원천이 없는 노드는 모름. 모든 노드가 `power-metrics`를 알아야 만든다 | 그 노드 | 노드 |
+| `node.power_w`(`--when`·웹·API) | 노드 전력 W(계획 93 — 단위 없이 W로 또는 `W`·`kW`, 식 `node.power_w > 600 for 5m`·`node.power_w > 1.5kW`). 전력 원천이 없는 노드는 모름. 모든 노드가 `power-metrics`를 알아야 만든다 | 그 노드 | 노드 |
 | `node_link_down`(웹·API) | 노드의 랜 포트 링크가 끊김(계획 75, [링크 경보](#링크-경보)) | **리더** | 노드의 포트 |
 | `bond_degraded`(웹·API) | 본딩이 저하(구성 포트 일부가 끊기거나 사라져 이중화를 잃음 — 통째로 끊기면 `node_link_down`이 새로 내고 이 경보는 그대로) | **리더** | 노드의 본딩 |
 | `dr_rpo_exceeded`(API) | 복구 계획에 복구 지점이 없거나(검증 실패 포함 — RPO 목표가 0이어도) RPO 목표보다 오래된 VM이 있음(계획 76, [DR 계획](backup.md#보호-상태와-rpo-경보) — 계획마다 하나, `plans`로 거름) | **리더** | 복구 계획 |
