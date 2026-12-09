@@ -13,6 +13,7 @@
       "alsoRuns": "also runs: {{names}}",
       "grid": "Weekly schedule ({{zone}})",
       "gridHint": "Click a cell or drag down its column to pick the days at that hour; a cell at another hour moves the time. Arrow keys move, Space toggles. No day picked means every day.",
+      "gridHintPhone": "Tap a cell or drag across its row to pick the days at that hour; a cell at another hour moves the time. Arrow keys move, Space toggles. No day picked means every day.",
       "minute": "Minute",
       "quietHint": "Dots mark hours other schedules already use.",
       "keepChoice": {

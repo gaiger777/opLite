@@ -1,12 +1,15 @@
 // 주간 시각표(만들기 개편 설계 §4.3 꼴 5 — 백업 일정의 "언제"): 요일 줄 × 시 칸. 칠한 칸이 일정이다(한 시각 + 요일들 — 서버 일정
 // 꼴 그대로). 지금 시의 칸을 누르거나 끌면 요일을 칠하고 지우며, 다른 시의 칸을 누르면 일정이 그 시로 옮겨 간다(요일은 그대로).
 // 키보드: 화살표로 칸을 옮기고 Space·Enter로 누름과 같다. 다른 일정이 도는 칸에는 점(이름은 칸 이름에).
+// 휴대폰 폭(640px 밑)에서는 24칸이 너무 좁아(≈12px) 표를 돌려 그린다 — 요일이 열, 시가 줄(구조·이름은 그대로, CSS만 돌림).
+// 화살표는 보이는 방향을 따르고, 세로로 밀면 서랍이 스크롤되며 가로로 끌면 그 시각의 요일을 칠한다.
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Weekday } from "@/api/types";
 import { WEEKDAYS } from "@/backups/jobs";
 import { hourMinute, painted, paintDay, pressCell } from "@/backups/create/job";
+import { usePhone } from "@/composer/useNarrow";
 import { cn } from "@/lib/utils";
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -35,6 +38,7 @@ export function WeekGrid({
   onChange(next: { at: string; days: Weekday[] }): void;
 }) {
   const { t } = useTranslation();
+  const turned = usePhone();
   const hm = hourMinute(at);
   const [focus, setFocus] = useState<[number, number]>(() => [0, hm?.[0] ?? 1]);
   // 끄는 중: 칠할지 지울지(누른 칸이 정함)와 그 시
@@ -66,11 +70,15 @@ export function WeekGrid({
   const cellId = (r: number, c: number) => `${id}-${r}-${c}`;
   function move(e: KeyboardEvent<HTMLElement>) {
     const [r, c] = focus;
+    const prevDay: [number, number] = [Math.max(0, r - 1), c];
+    const nextDay: [number, number] = [Math.min(6, r + 1), c];
+    const prevHour: [number, number] = [r, Math.max(0, c - 1)];
+    const nextHour: [number, number] = [r, Math.min(23, c + 1)];
     const to: Record<string, [number, number]> = {
-      ArrowUp: [Math.max(0, r - 1), c],
-      ArrowDown: [Math.min(6, r + 1), c],
-      ArrowLeft: [r, Math.max(0, c - 1)],
-      ArrowRight: [r, Math.min(23, c + 1)],
+      ArrowUp: turned ? prevHour : prevDay,
+      ArrowDown: turned ? nextHour : nextDay,
+      ArrowLeft: turned ? prevDay : prevHour,
+      ArrowRight: turned ? nextDay : nextHour,
       Home: [r, 0],
       End: [r, 23],
     };
@@ -104,7 +112,7 @@ export function WeekGrid({
       role="grid"
       aria-label={label}
       aria-describedby={`${id}-hint`}
-      className="cx-week select-none"
+      className={cn("cx-week select-none", turned && "cx-week-turned")}
       onKeyDown={move}
       onPointerMove={pointerMove}
       onPointerUp={() => (drag.current = null)}
@@ -176,5 +184,10 @@ export const WEEK_STYLE = `
 .cx-week-cell:hover{background:color-mix(in oklab,var(--brand) 25%,var(--muted))}
 .cx-week-on,.cx-week-on:hover{background:var(--brand)}
 .cx-week-cell:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+.cx-week-turned{display:grid;grid-template-columns:2rem repeat(7,minmax(2rem,1fr));grid-template-rows:auto repeat(24,1.5rem);grid-auto-flow:column;gap:2px;touch-action:pan-y;overflow-x:visible}
+.cx-week-turned .cx-week-row{display:contents}
+.cx-week-turned .cx-week-cell{height:auto}
+.cx-week-turned .cx-week-day{text-align:center}
+.cx-week-turned .cx-week-hour{align-self:center;text-align:right;padding-right:.25rem}
 .cx-week-dot{position:absolute;left:50%;top:50%;width:.375rem;height:.375rem;margin:-.1875rem 0 0 -.1875rem;border-radius:9999px;background:var(--warning)}
 `;

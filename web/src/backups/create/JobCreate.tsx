@@ -54,6 +54,7 @@ import { ChoiceList, MultiPick, PickerForm } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
 import { takeDraft } from "@/composer/draft";
 import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
+import { usePhone } from "@/composer/useNarrow";
 import { formatBytes } from "@/lib/format";
 import type { CreateParams } from "@/lib/createParam";
 import { settled } from "@/networks/create/common";
@@ -277,6 +278,8 @@ function WhenPicker({ v, ctx, set }: P) {
   const hm = hourMinute(v.at);
   const utc = shiftSchedule(v.at, v.days, -w.offset);
   const change = (next: { at: string; days: Weekday[] }) => set({ ...v, ...next, atWhy: null });
+  // 휴대폰 폭에서는 시각표가 돌아간다(요일이 열) — 끄는 방향 글도 따라 바꾼다
+  const phone = usePhone();
   return (
     <div className="flex flex-col gap-3">
       <style>{WEEK_STYLE}</style>
@@ -289,7 +292,7 @@ function WhenPicker({ v, ctx, set }: P) {
         onChange={change}
       />
       <p id="job-when-hint" className="text-xs text-muted-foreground">
-        {t("protectCreate.job.gridHint")}
+        {t(phone ? "protectCreate.job.gridHintPhone" : "protectCreate.job.gridHint")}
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <Field id="job-minute" label={t("protectCreate.job.minute")}>

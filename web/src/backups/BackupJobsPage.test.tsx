@@ -257,6 +257,41 @@ it("paints days on the weekly grid with arrows and Space", async () => {
   });
 });
 
+// 휴대폰 폭(640px 밑): 시각표를 돌려 그린다(요일이 열) — 화살표는 보이는 방향을 따르고 끄는 방향 글도 "가로로"다.
+it("turns the weekly grid on a phone so the arrows follow what is seen", async () => {
+  const phone = vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === "(max-width: 639px)",
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList,
+  );
+  try {
+    mockLists({ "storage-pool": [pool("bk", { backups: true })] });
+    mockRemotes();
+    renderPage(<BackupJobsPage />);
+    await openCreate();
+    const when = await openPanelOf("When");
+    const grid = within(when).getByRole("grid", { name: "Weekly schedule (UTC)" });
+    expect(grid).toHaveClass("cx-week-turned");
+    expect(within(when).getByText(/drag across its row/)).toBeInTheDocument();
+    within(grid).getByRole("gridcell", { name: "Mon 01:00" }).focus();
+    // 아래는 다음 시, 오른쪽은 다음 요일
+    await userEvent.keyboard("{ArrowDown}");
+    expect(within(grid).getByRole("gridcell", { name: "Mon 02:00" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(within(grid).getByRole("gridcell", { name: "Tue 02:00" })).toHaveFocus();
+  } finally {
+    phone.mockRestore();
+  }
+});
+
 let posts = 0;
 it("creates a job that copies its backups to a remote cluster", async () => {
   mockLists({ "storage-pool": [pool("bk", { backups: true })] });
