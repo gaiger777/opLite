@@ -319,7 +319,17 @@ async fn an_unreachable_remote_fails_the_copy() {
     let r = remote().await;
     let (local, admin) = local_with_remote(&r, "operator").await;
     let source = ready_backup(&local, "web-1", None).await;
+    let addr = r.server.url.trim_start_matches("https://").to_string();
     drop(r.server);
+    // `abort`는 서버 작업을 나중에 끝낸다. 리스너가 아직 받으면 연결이 TLS 중에 끊겨 다른 오류가 된다 — 닫힐 때까지 기다린다.
+    let deadline = std::time::Instant::now() + common::WAIT;
+    while tokio::net::TcpStream::connect(&addr).await.is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the remote kept listening"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 
     let task = replicate_done(&admin, "web-1").await;
     assert_eq!(task["status"]["state"], "failed", "{task}");

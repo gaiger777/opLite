@@ -3722,15 +3722,21 @@ async fn members_serve_their_configuration_history() {
 async fn members_serve_ledger_reads() {
     use orbivisor_cluster::metering::{LedgerRead, LedgerReply};
     let (_ca, _root, nodes) = start(2).await;
+    // 시작 직후에도 쓰기가 들어올 수 있다 — 답한 index는 묻기 전과 받은 뒤의 revision 사이다.
+    let before = nodes[0].cluster.revision();
     let reply = nodes[1]
         .peers
         .read_ledger(nodes[0].id(), &nodes[0].addr, LedgerRead::Subjects, WAIT)
         .await
         .unwrap()
         .expect("the RPC is known");
+    let after = nodes[0].cluster.revision();
     match reply {
         LedgerReply::Subjects { index, state, .. } => {
-            assert_eq!(index, nodes[0].cluster.revision());
+            assert!(
+                before <= index && index <= after,
+                "{before} <= {index} <= {after}"
+            );
             assert!(state.gaps.is_empty(), "{state:?}");
         }
         other => panic!("{other:?}"),

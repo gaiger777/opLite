@@ -499,7 +499,9 @@ async fn ha_waits_for_gpu_room_and_recovers_on_another_gpu_node() {
         "{error}"
     );
 
-    // gpu2에 자리가 나면 시뮬레이션도 HA도 그리로 옮긴다.
+    // gpu2에 자리가 나면 시뮬레이션도 HA도 그리로 옮긴다. 시뮬레이션은 train이 아직 gpu9에 있을 때 봐야 하므로 그동안
+    // HA를 멈춘다(돌고 있으면 먼저 옮겨 버려 시뮬레이션에 옮길 것이 없다).
+    manager.shutdown().await;
     rig.set_power("other", PowerState::Stopped).await;
     until("other stopped", || {
         rig.vm("other").status.phase == VmPhase::Stopped
@@ -509,6 +511,13 @@ async fn ha_waits_for_gpu_room_and_recovers_on_another_gpu_node() {
     assert_eq!(
         sim["steps"][0]["fail"]["moves"][0]["to_name"], "gpu2",
         "{sim}"
+    );
+    let manager = HaManager::spawn(
+        env.state.clone(),
+        HaManagerConfig {
+            tick: Duration::from_millis(100),
+            ..Default::default()
+        },
     );
     let train = rig.until_running("train", rig.gpu2).await;
     assert!(
