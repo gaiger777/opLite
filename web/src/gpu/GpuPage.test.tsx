@@ -7,6 +7,7 @@ import { http, HttpResponse } from "msw";
 import { GpuPage } from "@/gpu/GpuPage";
 import { GPU_NODE, GPU_NODE_B, POOLS, ROWS } from "@/gpu/testFixtures";
 import { expectNoAxeViolations } from "@/test/axe";
+import { folder, folderId } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -197,4 +198,36 @@ it("says which pool already has the device", async () => {
       "Device 0000:81:00.0 on node node-b is already in GPU pool other.",
     ),
   ).toBeInTheDocument();
+});
+
+it("edits the VM folders that may use a pool", async () => {
+  const user = userEvent.setup();
+  const [a100, l40s] = POOLS;
+  mockGpus(ROWS, [
+    { ...a100!, spec: { ...a100!.spec, allowed_folders: [folderId("team-a")] } },
+    l40s!,
+  ]);
+  mockLists({
+    node: [GPU_NODE, GPU_NODE_B],
+    folder: [folder("team-a"), folder("team-b"), folder("lan", "network")],
+  });
+  let body: { spec: { allowed_folders?: string[] } } | undefined;
+  server.use(
+    http.put(apiUrl("/gpu-pools/pool-a100"), async ({ request }) => {
+      body = (await request.json()) as typeof body;
+      return HttpResponse.json({});
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Edit a100" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit GPU pool a100" });
+  const team = await within(dialog).findByRole("group", { name: "VM folders that may use it" });
+  expect(within(team).getByRole("checkbox", { name: "/team-a" })).toBeChecked();
+  expect(within(team).getByRole("checkbox", { name: "/team-b" })).not.toBeChecked();
+  // 네트워크 폴더는 고르지 않는다
+  expect(within(team).queryByRole("checkbox", { name: "/lan" })).not.toBeInTheDocument();
+  await user.click(within(team).getByRole("checkbox", { name: "/team-b" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body?.spec.allowed_folders).toEqual([folderId("team-a"), folderId("team-b")]);
 });

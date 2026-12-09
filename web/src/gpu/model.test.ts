@@ -86,6 +86,7 @@ it("keeps fields the dialog does not show when editing a pool", () => {
     layout: "",
     description: " ",
     enabled: false,
+    folders: ["f1"],
   };
   expect(specOf(draft, base)).toEqual({
     mode: "vgpu",
@@ -99,7 +100,9 @@ it("keeps fields the dialog does not show when editing a pool", () => {
     enabled: true,
     devices: [{ node: "node-a", address: A100.address }],
   };
-  expect(JSON.parse(JSON.stringify(specOf({ ...draft, mode: "passthrough" }, manual)))).toEqual({
+  expect(
+    JSON.parse(JSON.stringify(specOf({ ...draft, mode: "passthrough", folders: [] }, manual))),
+  ).toEqual({
     ...manual,
     enabled: false,
   });

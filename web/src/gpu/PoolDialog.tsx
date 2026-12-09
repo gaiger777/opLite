@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
 import { Field } from "@/components/Field";
 import { CreateSheet } from "@/components/CreateSheet";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
   type GpuPoolSpec,
   type GpuRow,
 } from "@/gpu/api";
+import { folderPath, folderTree } from "@/folders/folders";
 import { MigLayout } from "@/gpu/MigLayout";
 import { isMigProfile, modelsOf, parseLayout, poolErrorText } from "@/gpu/model";
 import { useNodeGroups } from "@/nodeGroups/api";
@@ -35,6 +37,8 @@ interface Draft {
   layout: string;
   description: string;
   enabled: boolean;
+  /** VM GPU 청구를 넣을 수 있는 VM 폴더 id(비면 모두) */
+  folders: string[];
 }
 
 /** 셀렉터의 모델 키(장치 id가 하나일 때만 — 여럿이면 고르기 없이 그대로 둔다) */
@@ -54,6 +58,7 @@ function draftOf(pool: GpuPool | null): Draft {
       layout: "",
       description: "",
       enabled: true,
+      folders: [],
     };
   }
   const spec = pool.spec;
@@ -66,11 +71,12 @@ function draftOf(pool: GpuPool | null): Draft {
     layout: (spec.mig_layout ?? []).join(", "),
     description: spec.description ?? "",
     enabled: spec.enabled,
+    folders: spec.allowed_folders ?? [],
   };
 }
 
 /**
- * 풀이 될 spec: 고치기면 화면에 없는 칸(`allowed_folders`·`model_contains`·`nodes`·손 장치 목록)은 그대로 둔다. 방식이
+ * 풀이 될 spec: 고치기면 화면에 없는 칸(`model_contains`·`nodes`·손 장치 목록)은 그대로 둔다. 방식이
  * passthrough가 아니면 형식 목록, mig가 아니면 배치를 뺀다(서버 검사와 같다).
  */
 export function specOf(draft: Draft, base: GpuPoolSpec | undefined): GpuPoolSpec {
@@ -79,6 +85,7 @@ export function specOf(draft: Draft, base: GpuPoolSpec | undefined): GpuPoolSpec
     mode: draft.mode,
     enabled: draft.enabled,
     description: draft.description.trim() || undefined,
+    allowed_folders: draft.folders.length ? draft.folders : undefined,
     vgpu_types:
       draft.mode !== "passthrough" && draft.vgpuTypes.length ? draft.vgpuTypes : undefined,
     mig_layout: draft.mode === "mig" ? parseLayout(draft.layout) : undefined,
@@ -117,6 +124,13 @@ export function PoolDialog({
   const id = useId();
   const queryClient = useQueryClient();
   const groups = useNodeGroups();
+  const folders = useList("folder");
+  const vmFolders = useMemo(() => {
+    const tree = folderTree(folders.data, "vm");
+    return tree.folders
+      .map((f) => ({ id: f.id, path: folderPath(tree, f.id) }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  }, [folders.data]);
   const [draft, setDraft] = useState(() => draftOf(pool));
   const [errors, setErrors] = useState<Partial<Record<"name" | "model" | "layout", string>>>({});
   const [preview, setPreview] = useState<{ key: string; data: GpuPoolPreview } | null>(null);
@@ -323,6 +337,32 @@ export function PoolDialog({
             )}
           </Field>
         </>
+      )}
+      {vmFolders.length > 0 && (
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="text-sm font-medium">{t("gpu.form.folders")}</legend>
+          <p className="text-xs text-muted-foreground">{t("gpu.form.foldersHint")}</p>
+          <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {vmFolders.map((f) => (
+              <li key={f.id}>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={draft.folders.includes(f.id)}
+                    onCheckedChange={(on) =>
+                      set(
+                        "folders",
+                        on === true
+                          ? [...draft.folders, f.id]
+                          : draft.folders.filter((x) => x !== f.id),
+                      )
+                    }
+                  />
+                  <span className="break-all">{f.path}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
       )}
       {draft.mode !== "passthrough" && (
         <fieldset className="flex min-w-0 flex-col gap-2">

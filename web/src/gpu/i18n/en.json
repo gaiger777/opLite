@@ -89,7 +89,9 @@
       "addProfile": "Add",
       "addProfileNamed": "Add {{profile}} to the layout",
       "description": "Description",
-      "enabled": "Pool is on"
+      "enabled": "Pool is on",
+      "folders": "VM folders that may use it",
+      "foldersHint": "VMs in these folders (and their subfolders) may ask for this pool. None checked: every folder."
     },
     "preview": {
       "title": "Preview",
