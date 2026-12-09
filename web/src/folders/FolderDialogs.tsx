@@ -3,11 +3,14 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
 import type { Folder, FolderQuota } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { Input } from "@/components/ui/input";
+import { useGpuPools } from "@/gpu/use/api";
+import { hasGpus } from "@/gpu/use/gate";
 
 /** 폴더 이름 규칙(서버 `validate_folder_name`): 1~64자, `/` 없음, 앞뒤 공백 없음 */
 export function validFolderName(name: string): boolean {
@@ -188,8 +191,9 @@ export function NetworkQuotaDialog({ folder, onClose }: { folder: Folder; onClos
 }
 
 /**
- * 할당량: vCPU·메모리(GiB)·디스크(GiB)·VM 수·전용 vCPU(계획 64)·백업(GiB, 계획 68 — 저장소 백업은 처음 쓴 바이트). 빈 칸은
- * 상한이 없다. 모두 비우면 할당량을 지운다. 공간(계획 83)은 네트워크 차원도 이 한 창에서 정한다.
+ * 할당량: vCPU·메모리(GiB)·디스크(GiB)·VM 수·전용 vCPU(계획 64)·백업(GiB, 계획 68 — 저장소 백업은 처음 쓴 바이트)·GPU 풀마다
+ * GPU 단위(계획 94 — GPU 노드가 있는 클러스터만, 지금 상한이 있는 풀과 GPU 풀). 빈 칸은 상한이 없다. 모두 비우면 할당량을 지운다.
+ * 공간(계획 83)은 네트워크 차원도 이 한 창에서 정한다.
  */
 export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): void }) {
   const { t } = useTranslation();
@@ -211,8 +215,21 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
       >,
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // GPU 할당량은 VM을 담는 폴더만(서버 — VM 폴더 차원)
+  const nodes = useList("node");
+  const gpuOn = (folder.spec.kind === "vm" || workspace) && hasGpus(nodes.data);
+  const gpuPools = useGpuPools(gpuOn);
+  const [gpus, setGpus] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(q.gpus ?? {}).map(([p, n]) => [p, String(n)])),
+  );
+  const gpuNames = gpuOn
+    ? [
+        ...new Set([...Object.keys(q.gpus ?? {}), ...(gpuPools.data ?? []).map((p) => p.name)]),
+      ].sort()
+    : [];
 
   async function submit() {
+    const gpuLimits = Object.entries(gpus).map(([p, v]) => [p, parseLimit(v, 1)] as const);
     const parsed = {
       vcpus: parseLimit(values.vcpus, 1),
       memory_mib: parseLimit(values.memory, 1024),
@@ -228,6 +245,11 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
         if (parsed[d] === undefined) {
           found[d] = "folders.badCount";
         }
+      }
+    }
+    for (const [pool, n] of gpuLimits) {
+      if (n === undefined) {
+        found[`gpu-${pool}`] = "folders.badCount";
       }
     }
     for (const [key, field] of [
@@ -252,6 +274,13 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
     const quota: FolderQuota = Object.fromEntries(
       Object.entries(parsed).filter(([, v]) => v !== null),
     );
+    const gpuQuota = Object.fromEntries(gpuLimits.filter(([, n]) => n != null)) as Record<
+      string,
+      number
+    >;
+    if (Object.keys(gpuQuota).length > 0) {
+      quota.gpus = gpuQuota;
+    }
     await call(
       api.PATCH("/folders/{id}", {
         params: { path: { id: folder.id }, header: { "If-Match": folder.revision } },
@@ -290,6 +319,26 @@ export function QuotaDialog({ folder, onClose }: { folder: Folder; onClose(): vo
       {field("vms", t("folders.dim.vms"))}
       {field("dedicated", t("folders.dim.dedicated_vcpus"))}
       {field("backups", t("folders.backupGib"))}
+      {gpuNames.map((pool) => (
+        <Field
+          key={pool}
+          id={`quota-gpu-${pool}`}
+          label={t("folders.gpuPool", { pool })}
+          error={errors[`gpu-${pool}`]}
+          help={t("folders.gpuHint")}
+        >
+          {(a11y) => (
+            <Input
+              id={`quota-gpu-${pool}`}
+              inputMode="numeric"
+              autoComplete="off"
+              value={gpus[pool] ?? ""}
+              onChange={(e) => setGpus({ ...gpus, [pool]: e.target.value })}
+              {...a11y}
+            />
+          )}
+        </Field>
+      ))}
       {workspace &&
         NETWORK_DIMS.map((id) => (
           <Field

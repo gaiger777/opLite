@@ -4074,7 +4074,9 @@
       "vm": "VM folder",
       "network": "Network folder",
       "storage": "Storage folder"
-    }
+    },
+    "gpuPool": "GPUs in pool {{pool}}",
+    "gpuHint": "GPU units of running VMs (a whole GPU, a vGPU or a MIG instance counts 1). Leave empty for no limit."
   },
   "permissions": {
     "title": "Permissions of {{name}}",

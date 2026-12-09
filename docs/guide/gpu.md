@@ -383,8 +383,8 @@ GPU 조건은 조건 트리(`and`·`or`·`not`)에 넣지 못한다(400). 노드
 - **할당량**(`FolderQuota.gpus`, 풀마다 GPU 단위 — vGPU·MIG 인스턴스 하나 = 1): 켤 때(켜진 채 만들기·GPU 바꾸기 포함) 조상 폴더마다 하위의 켜진 VM GPU 합 + 이
   VM이 상한을 넘으면 **409** `quota_exceeded`("folder /ml would use 5 of 4 GPUs of gpu pool \"a100\"", `details.dimension = "gpus:a100"`). 꺼진 VM은 세지
   않는다. 두는 법은 `orbivisorctl folder quota set /ml --gpu a100=4`(여러 번, `a100=none`은 지우기 — `folder usage`가 풀마다 "GPUs (a100): 3 of 4
-  (bound by /ml)"), `PATCH /api/v1/folders/{id}` `{"quota": {"gpus": {"a100": 4}}}`, 매니페스트 `Folder`의 `quota.gpus`다. 웹 할당량 폼에는 아직 GPU 칸이
-  없다([폴더 할당량](folders.md)).
+  (bound by /ml)"), `PATCH /api/v1/folders/{id}` `{"quota": {"gpus": {"a100": 4}}}`, 매니페스트 `Folder`의 `quota.gpus`, 웹 폴더 할당량 창의 "GPU 풀 a100의 GPU"
+  칸(GPU 노드가 있는 클러스터의 VM 폴더 — [폴더 할당량](folders.md))이다.
 - **계량**(`UsageSlot.gpu: [{pool, profile, seconds}]`): 계량기가 VM `status.gpus`(할당 하나 = 단위 하나)를 초로 쌓는다. 내보내기 `include=gpu`면
   `vms`·`vm`·`folders` 합 열 끝에 표에 나온 (풀, 프로필)마다 **`gpu_hours_<풀>_<프로필>`**(passthrough는 `gpu_hours_<풀>`) 열이 붙는다. GPU를 쓰지 않으면 열도
   없다(바이트 그대로). CLI `usage --include`는 아직 `energy`만 받으므로 API로 받는다:
@@ -507,7 +507,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
-- **CLI·화면 빈틈**: 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸, 웹 폴더 할당량 `gpus`,
+- **CLI·화면 빈틈**: 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸,
   `usage --include gpu`, 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은
   프로필(GPU 화면의 쓰임 막대로 본다)이 없고, VM GPU 탭의 고치기는 청구가 하나일 때만이다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
 - 노드 그룹 `auto_gpu.pool`이 같은 선언 계획의 새 풀을 가리키면 400(풀을 먼저). 할당량 `gpus`는 API 요청 때만 센다(같은 VM 잠금 아래 차례로).

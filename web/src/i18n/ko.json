@@ -4074,7 +4074,9 @@
       "vm": "VM 폴더",
       "network": "네트워크 폴더",
       "storage": "스토리지 폴더"
-    }
+    },
+    "gpuPool": "GPU 풀 {{pool}}의 GPU",
+    "gpuHint": "켠 VM의 GPU 단위(GPU 통째로·vGPU·MIG 인스턴스 하나가 1)입니다. 비우면 상한이 없습니다."
   },
   "permissions": {
     "title": "{{name}}의 권한",
