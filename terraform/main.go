@@ -6,6 +6,8 @@
 //	terraform providers schema -json | sed 's#gaiger777/orbivisor#hashicorp/orbivisor#' > /tmp/schema.json
 //	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate \
 //	  --provider-name orbivisor --rendered-provider-name Orbivisor --providers-schema /tmp/schema.json
+//
+// With OpenTofu (`tofu providers schema -json`) also rewrite registry.opentofu.org to registry.terraform.io.
 package main
 
 import (
