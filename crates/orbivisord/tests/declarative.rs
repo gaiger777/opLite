@@ -258,9 +258,10 @@ async fn manifests_apply_drift_restore_export_and_prune_on_two_nodes() {
     a.ctl(&["vm", "stop", "web01", "--force"]).await.unwrap();
     a.ctl(&["vm", "start", "web01"]).await.unwrap();
     wait_phase(&a, "web01", "running").await;
-    // 끄고 켠 것은 CLI 토큰의 줄(출처 api, `power`)이고, 그 앞이 적용 줄(사유와 함께)이다.
+    // 끄고 켠 것은 CLI의 줄(출처 cli — `orbivisorctl`은 모든 요청에 `Orbivisor-Client`를 보낸다, `power`)이고, 그 앞이 적용
+    // 줄(사유와 함께)이다.
     let rows = history(&a, "vm", "web01").await;
-    assert_eq!(rows[0]["source"], "api", "{rows:?}");
+    assert_eq!(rows[0]["source"], "cli", "{rows:?}");
     assert_eq!(rows[0]["changed"], json!(["power"]), "{rows:?}");
     let row = rows.iter().find(|r| r["source"] == "apply").unwrap();
     assert_eq!(row["changed"], json!(["memory_mib"]), "{rows:?}");
