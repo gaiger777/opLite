@@ -654,6 +654,11 @@ function VmCard({
         <VmPhaseBadge vm={vm} />
         <span>{node}</span>
         <IpText facts={ip} />
+        {vmHasGpu(vm) && (
+          <span>
+            {t("vms.gpu")} {vmGpuText(vm)}
+          </span>
+        )}
       </div>
       <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
         <span>

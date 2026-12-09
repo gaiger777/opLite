@@ -49,6 +49,32 @@ it("adds a GPU column to the VM list only when a VM has GPUs, from the list data
   await expectNoAxeViolations(container, { disable: ["region"] });
 });
 
+it("says the GPUs on the phone VM card", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...original(query),
+    matches: query === "(max-width: 767px)",
+  })) as typeof window.matchMedia;
+  try {
+    cluster();
+    mockLists({
+      node: [NODE],
+      vm: [withGpus(vm("train", "stopped"), [{ pool: "a100", count: 2 }]), vm("web", "stopped")],
+    });
+    renderPage(<VmListPage />);
+    const list = await screen.findByRole("list", { name: "Virtual machines" });
+    await within(list).findByRole("link", { name: "train" });
+    const card = (name: string) =>
+      within(list)
+        .getAllByRole("listitem")
+        .find((c) => within(c).queryByRole("link", { name }))!;
+    expect(card("train")).toHaveTextContent("GPU 2× a100");
+    expect(card("web")).not.toHaveTextContent("GPU");
+  } finally {
+    window.matchMedia = original;
+  }
+});
+
 it("keeps the VM list as before without GPU VMs", async () => {
   cluster();
   mockLists({ node: [NODE], vm: [vm("web", "stopped")] });
