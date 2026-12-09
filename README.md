@@ -53,6 +53,7 @@ cargo run -p orbivisorctl -- login --server https://127.0.0.1:8006 --ca-fingerpr
 | [하드웨어 감시](docs/guide/hardware.md) | PSU·팬·온도·메모리 ECC·디스크 SMART·RAID·BMC(Redfish·IPMI) 읽기, 하드웨어 경보, 꺼진 노드의 전원 확인 |
 | [AI 운영 도우미](docs/guide/assistant.md) | 사람 말로 묻고 근거로 답 받기(`orbivisorctl ask`·웹 서랍), 서버 미리 보기 계획 카드와 사람 승인, 밖으로 나가는 자료·가리기·예산 |
 | [백업·복제·가져오기](docs/guide/backup.md) | 백업과 복원, 백업 저장소(중복 제거·암호화·S3·검증·라이브 복원), 파일 단위 복원, 원격 클러스터, 원격 복제(DR), VMware 가져오기 |
+| [여러 클러스터(fleet)](docs/guide/fleet.md) | 허브 한 화면·신선함, 모든 클러스터 찾기, 원격 화면 들어가기, 클러스터 사이 라이브·꺼서 옮기기, `in_doubt` 풀기, 토큰 구성·앞단 프록시 |
 | [웹 화면 둘러보기](docs/guide/web-ui.md) | 2단 사이드바 메뉴, 명령 팔레트, 목록·일괄 동작, 알림 센터, 단축키, 휴대폰 보기, 클러스터 지도, VM 빌더 |
 | [용어집](docs/guide/glossary.md) | 화면 낱말(다이어그램·구성도·인프라 맵, 할당·사용, 원본·전환 …)의 한국어·영어 |
 | [접근과 보안](docs/guide/access.md) | 웹 UI, 로그인과 세션, LDAP, SSO(OIDC), 감사 로그 |
