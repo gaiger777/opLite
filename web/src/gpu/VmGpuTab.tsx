@@ -9,22 +9,26 @@ import { useVmCan } from "@/auth/usePermissions";
 import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
 import { Section } from "@/components/Section";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useVmGpuHistory } from "@/gpu/api";
 import { GpuCharts, VM_GPU_CHARTS } from "@/gpu/GpuCharts";
+import { GpuRequestDialog } from "@/gpu/GpuRequestDialog";
 import { instanceText, isPassthrough } from "@/gpu/model";
 import { errorMessage } from "@/i18n/errors";
 
 /**
  * VM 상세 "GPU" 탭(설계 §10.5 — VM이 GPU를 청하거나 쓸 때만 탭이 있다): 청구(풀·프로필·개수·고정 장치), 켠 노드의 할당
  * (풀·프로필·노드·장치·인스턴스), 차트(vGPU·MIG는 호스트 NVML). passthrough는 호스트가 보지 못하므로 게스트 지표가 꺼져 있으면
- * "호스트에서 보이지 않음 — 게스트 지표 켜기"와 스위치(VM 설정 권한이 있을 때만)를 보인다.
+ * "호스트에서 보이지 않음 — 게스트 지표 켜기"와 스위치(VM 설정 권한이 있을 때만)를 보인다. 청구가 하나 이하이고 VM 설정·
+ * `gpu.use` 권한이 있으면 청구를 고친다(CLI로 만든 여러 청구는 잃지 않게 고치지 않는다).
  */
 export function VmGpuTab({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const nodes = useList("node");
   const [range, setRange] = useTimeRange();
+  const [editing, setEditing] = useState(false);
   const requests = vm.spec.gpus ?? [];
   const assignments = vm.status.gpus ?? [];
   const passthrough = assignments.length > 0 && assignments.every(isPassthrough);
@@ -40,6 +44,20 @@ export function VmGpuTab({ vm }: { vm: Vm }) {
       <Section
         title={t("gpu.vm.requests")}
         description={t(`gpu.vm.policy.${vm.spec.gpu_policy ?? "block"}`)}
+        actions={
+          requests.length <= 1 &&
+          can("vm.config") &&
+          can("gpu.use") && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={t("gpu.vm.edit.title")}
+              onClick={() => setEditing(true)}
+            >
+              {t("gpu.vm.edit.button")}
+            </Button>
+          )
+        }
       >
         {requests.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("gpu.vm.noRequests")}</p>
@@ -67,6 +85,7 @@ export function VmGpuTab({ vm }: { vm: Vm }) {
             ))}
           </ul>
         )}
+        {editing && <GpuRequestDialog vm={vm} onClose={() => setEditing(false)} />}
       </Section>
       <Section title={t("gpu.vm.assignments")}>
         {assignments.length === 0 ? (

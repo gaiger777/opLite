@@ -1,7 +1,7 @@
 // VM의 GPU 청구 초안(계획 94-8b, 설계 §6.1·§8.3·§9): VM 만들기 GPU 칸이 고치고, 만들기 요청·서버 미리 확인·CLI 미리 보기·
 // 자리 미리 보기(`POST /simulate`)가 같은 초안에서 짠다. 화면 없이 시험하는 순수 모듈이다.
 import type { components } from "@/api/schema";
-import type { VmSpec } from "@/api/types";
+import type { Folder, VmSpec } from "@/api/types";
 import type { Permissions, Privilege } from "@/auth/permissions";
 
 type Schemas = components["schemas"];
@@ -145,6 +145,20 @@ export function profilesOf(pool: GpuPool): { profile: string; used?: number; tot
   return [...(pool.spec.vgpu_types ?? []), ...(pool.spec.mig_layout ?? [])]
     .filter((p, i, all) => all.indexOf(p) === i)
     .map((profile) => ({ profile }));
+}
+
+/** 폴더와 그 조상 id(풀 `allowed_folders`는 조상도 담는다 — 서버 `check_gpu_use`) */
+export function ancestors(folders: readonly Folder[], id: string): string[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const out: string[] = [];
+  for (
+    let at = byId.get(id);
+    at && !out.includes(at.id);
+    at = at.spec.parent ? byId.get(at.spec.parent) : undefined
+  ) {
+    out.push(at.id);
+  }
+  return out;
 }
 
 /** 이 VM 폴더에서 이 풀을 쓸 수 있는지: `gpu.use`가 있고 풀의 `allowed_folders`가 비었거나 폴더(조상 포함)를 담음 */

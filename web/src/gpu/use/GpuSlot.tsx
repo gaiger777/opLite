@@ -8,7 +8,6 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
-import type { Folder } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -16,6 +15,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Panel, ValueButton } from "@/composer/Panel";
 import { useGpuPools, useGpuRows, useNodeGroups } from "@/gpu/use/api";
 import {
+  ancestors,
   canUseGpu,
   type GpuDraft,
   type GpuPool,
@@ -39,20 +39,6 @@ import { Picker } from "@/vmBuilder/Picker";
 const SLOT = "gpu";
 /** 자리 미리 보기를 묻기 전 기다리는 시간(ms) — 고르는 동안 묻지 않게 */
 const PREVIEW_DELAY_MS = 400;
-
-/** 폴더와 그 조상 id(풀 `allowed_folders`는 조상도 담는다 — 서버 `check_gpu_use`) */
-function ancestors(folders: readonly Folder[], id: string): string[] {
-  const byId = new Map(folders.map((f) => [f.id, f]));
-  const out: string[] = [];
-  for (
-    let at = byId.get(id);
-    at && !out.includes(at.id);
-    at = at.spec.parent ? byId.get(at.spec.parent) : undefined
-  ) {
-    out.push(at.id);
-  }
-  return out;
-}
 
 /** 이 VM이 쓸 수 있는 풀(켜졌고 폴더가 허용됨) */
 function usePools() {

@@ -206,6 +206,23 @@
         "block": "노드를 비울 때 이 VM을 손으로 옮길 때까지 기다립니다(GPU는 라이브 마이그레이션이 안 됨).",
         "restart": "노드를 비울 때 이 VM을 끄고 다른 GPU 노드에서 켭니다.",
         "stop": "노드를 비울 때 이 VM을 끕니다."
+      },
+      "edit": {
+        "button": "고치기",
+        "title": "GPU 청구 고치기",
+        "hint": "VM을 켤 때 이 GPU를 받습니다.",
+        "hintRunning": "VM이 켜져 있어 다음에 켤 때 새 GPU를 받습니다(켜진 VM에는 GPU를 더하지 못함).",
+        "pool": "풀",
+        "noGpu": "GPU 없음",
+        "profile": "프로필",
+        "count": "개수",
+        "policy": "노드를 비울 때",
+        "policies": {
+          "block": "손으로 옮길 때까지 기다림",
+          "restart": "다른 GPU 노드에서 다시 켬",
+          "stop": "끔"
+        },
+        "saved": "{{name}}의 GPU 청구를 바꿨습니다."
       }
     },
     "kind": {

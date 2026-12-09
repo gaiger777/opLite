@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { Vm } from "@/api/types";
-import { GPU_NODE } from "@/gpu/testFixtures";
+import { GPU_NODE, POOLS } from "@/gpu/testFixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { history, vm } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -133,4 +133,88 @@ it("shows the chart error", async () => {
   );
   renderPage(<VmDetailPage />, at("render"));
   expect((await screen.findAllByText(/node-a lacks gpu/)).length).toBeGreaterThan(0);
+});
+
+function mockPut(v: Vm) {
+  const sent: { spec: Vm["spec"] }[] = [];
+  server.use(
+    http.get(apiUrl("/gpu-pools"), () => HttpResponse.json({ items: POOLS })),
+    http.put(apiUrl(`/vms/${v.id}`), async ({ request }) => {
+      sent.push((await request.json()) as { spec: Vm["spec"] });
+      return HttpResponse.json(v);
+    }),
+  );
+  return sent;
+}
+
+it("edits the GPU request and sends the whole spec", async () => {
+  const user = userEvent.setup();
+  mockVm(VGPU);
+  const sent = mockPut(VGPU);
+  const { baseElement } = renderPage(<VmDetailPage />, at("render"));
+  await user.click(await screen.findByRole("button", { name: "Edit GPU request" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit GPU request" });
+  // 지금 청구가 채워져 있다
+  expect(await within(dialog).findByRole("combobox", { name: "Pool" })).toHaveValue("l40s");
+  expect(within(dialog).getByRole("combobox", { name: "Profile" })).toHaveValue("L40S-4Q");
+  expect(within(dialog).getByText(/next start/)).toBeInTheDocument();
+  await expectNoAxeViolations(baseElement);
+  // passthrough 풀로 바꾸면 프로필 칸이 없다
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Pool" }), "a100");
+  expect(within(dialog).queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Count" }), "2");
+  await user.selectOptions(
+    within(dialog).getByRole("combobox", { name: "When the node drains" }),
+    "stop",
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]?.spec.gpus).toEqual([{ pool: "a100", count: 2 }]);
+  expect(sent[0]?.spec.gpu_policy).toBe("stop");
+  expect(sent[0]?.spec.memory_mib).toBe(VGPU.spec.memory_mib);
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("keeps a pinned device while the pool stays and can drop the GPU", async () => {
+  const user = userEvent.setup();
+  const pinned = gpuVm("pin", {
+    spec: { gpus: [{ pool: "a100", count: 1, device: "0000:41:00.0" }] },
+  });
+  mockVm(pinned);
+  const sent = mockPut(pinned);
+  renderPage(<VmDetailPage />, at("pin"));
+  await user.click(await screen.findByRole("button", { name: "Edit GPU request" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit GPU request" });
+  await within(dialog).findByRole("option", { name: /a100/ });
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]?.spec.gpus).toEqual([{ pool: "a100", count: 1, device: "0000:41:00.0" }]);
+  await user.click(screen.getByRole("button", { name: "Edit GPU request" }));
+  const again = await screen.findByRole("dialog", { name: "Edit GPU request" });
+  await user.selectOptions(within(again).getByRole("combobox", { name: "Pool" }), "");
+  await user.click(within(again).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]?.spec.gpus).toEqual([]);
+});
+
+it("offers no edit without vm.config", async () => {
+  mockVm(VGPU);
+  renderPage(<VmDetailPage />, { ...at("render"), as: VIEWER });
+  await screen.findByRole("list", { name: "Requests" });
+  expect(screen.queryByRole("button", { name: "Edit GPU request" })).not.toBeInTheDocument();
+});
+
+it("offers no edit for several requests (made with the CLI)", async () => {
+  const two = gpuVm("two", {
+    spec: {
+      gpus: [
+        { pool: "a100", count: 1 },
+        { pool: "l40s", profile: "L40S-4Q", count: 1 },
+      ],
+    },
+  });
+  mockVm(two);
+  renderPage(<VmDetailPage />, at("two"));
+  await screen.findByRole("list", { name: "Requests" });
+  expect(screen.queryByRole("button", { name: "Edit GPU request" })).not.toBeInTheDocument();
 });

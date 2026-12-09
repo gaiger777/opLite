@@ -206,6 +206,23 @@
         "block": "Draining the node waits for this VM to be moved by hand (GPUs cannot live migrate).",
         "restart": "Draining the node shuts this VM down and starts it on another GPU node.",
         "stop": "Draining the node stops this VM."
+      },
+      "edit": {
+        "button": "Edit",
+        "title": "Edit GPU request",
+        "hint": "The VM gets these GPUs when it starts.",
+        "hintRunning": "The VM is on: it gets the new GPUs at its next start (GPUs cannot be added to a running VM).",
+        "pool": "Pool",
+        "noGpu": "No GPU",
+        "profile": "Profile",
+        "count": "Count",
+        "policy": "When the node drains",
+        "policies": {
+          "block": "Wait to be moved by hand",
+          "restart": "Restart on another GPU node",
+          "stop": "Stop"
+        },
+        "saved": "Changed the GPU request of {{name}}."
       }
     },
     "kind": {
