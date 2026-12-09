@@ -344,6 +344,20 @@ it("shows the HA policy, broken placement rules and the HA error", async () => {
   );
 });
 
+it("says HA is waiting for a GPU slot (plan 94-5)", async () => {
+  const gpu = vm("gpu", "stopped", {
+    status: {
+      ...vm("gpu", "stopped").status,
+      ha: { relocations: [], waiting: "insufficient_gpu" },
+    },
+  });
+  mockLists({ vm: [gpu], node: [NODE] });
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/gpu" });
+  expect(await screen.findByRole("heading", { name: "gpu" })).toBeInTheDocument();
+  const notice = screen.getByText(/HA is waiting for a free GPU/).closest("p")!;
+  expect(within(notice).getByRole("link", { name: "See GPUs" })).toHaveAttribute("href", "/gpu");
+});
+
 it("shows the recovery priority and the guest watch", async () => {
   const db = vm("db", "running", {
     spec: {

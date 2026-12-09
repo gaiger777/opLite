@@ -89,12 +89,13 @@ export function OverviewTab({ vm }: { vm: Vm }) {
   );
 }
 
-/** 지금 봐야 할 것: 마지막 오류, HA 오류, 재시작을 기다리는 변경 */
+/** 지금 봐야 할 것: 마지막 오류, HA 오류, HA 대기(GPU 자리 — 계획 94-5), 재시작을 기다리는 변경 */
 function Notices({ vm }: { vm: Vm }) {
   const { t } = useTranslation();
   const error = vm.status.last_error;
   const haError = vm.status.ha?.error;
-  if (!error && !haError && !needsRestart(vm)) {
+  const gpuWaiting = vm.status.ha?.waiting === "insufficient_gpu";
+  if (!error && !haError && !gpuWaiting && !needsRestart(vm)) {
     return null;
   }
   return (
@@ -112,6 +113,14 @@ function Notices({ vm }: { vm: Vm }) {
         <p className="rounded-md bg-danger-soft px-3 py-2 text-[13px] break-words text-danger-fg">
           <span className="font-medium">{t("vms.haError")}: </span>
           {haError}
+        </p>
+      )}
+      {gpuWaiting && (
+        <p className="rounded-md bg-warning-soft px-3 py-2 text-[13px] text-warning-fg">
+          {t("vms.overview.gpuWaiting")}{" "}
+          <Link to="/gpu" className="font-medium underline underline-offset-2">
+            {t("vms.overview.gpuWaitingLink")}
+          </Link>
         </p>
       )}
       {needsRestart(vm) && (

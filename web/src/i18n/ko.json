@@ -1170,6 +1170,8 @@
       "pending_one": "다음 재시작 때 적용할 변경이 {{count}}개 있습니다.",
       "pending_other": "다음 재시작 때 적용할 변경이 {{count}}개 있습니다.",
       "pendingLink": "하드웨어에서 보기",
+      "gpuWaiting": "HA가 빈 GPU 자리를 기다립니다 — GPU 노드에 자리가 나면(전력 관리가 대기 노드를 깨우면) 이 VM을 켭니다.",
+      "gpuWaitingLink": "GPU 보기",
       "toHardware": "고치기",
       "size": "CPU·메모리",
       "sizeValue": "vCPU {{vcpus}} · 메모리 {{memory}}",

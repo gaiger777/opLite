@@ -81,6 +81,8 @@ it("links alert subjects", () => {
   expect(alertHref({ ...s, kind: "recovery_plan" })).toBe("/dr-plans/a%20b");
   // 계획 81: 클러스터 용량 예측은 용량 계획
   expect(alertHref({ ...s, kind: "cluster" })).toBe("/capacity-planning");
+  // 계획 94: GPU 풀 소진은 GPU 화면
+  expect(alertHref({ ...s, kind: "gpu_pool" })).toBe("/gpu");
 });
 
 it("links declarative apply and ACME order tasks (plan 73)", () => {

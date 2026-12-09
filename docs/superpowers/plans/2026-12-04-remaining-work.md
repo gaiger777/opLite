@@ -67,7 +67,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
   - 2026-12-09: 94-1~94-9 모두 main(`6bc09a5b`)에 합침, CI·svc01 일반 시험·탐침 `linux-kvm`(`vfio-it`) 통과, 실험실 배포·GPU 없는 점검 통과(`7014307b`). 남음: 진짜 NVIDIA·AMD·Intel 하드웨어 확인.
     작은 것: 클러스터 기본 이동 정책 설정(`PATCH /settings`), 노드 로컬 디스크 GPU VM의 꺼서 옮기기(오프라인 디스크 복사), NVML 없을 때 `nvidia-smi mig -lgi`로 MIG 읽기·모델 이름, MIG-backed vGPU의 GI 지정·맨 MIG 프로필 청구 거절을 API에서, VM vNUMA와 GPU NUMA 맞추기(`prefer_numa`), 할당량 `gpus`의 상태 머신 세기,
     사용량 목록 JSON·CLI `usage --include gpu`·폴더 할당량 CLI/웹의 GPU 칸, `ha-group`·`placement-rule`·`dr plan` CLI의 `--node-group`·`gpu_pools`, `gpu pool create`의 손 장치·`allowed_folders`·`vf`, 노드 GPU 기록 CLI, Terraform 문서 생성기로 다시 만들기,
-    웹: VM GPU 청구 고치기·풀 `allowed_folders`/손 장치 편집·~~`gpu.use`를 `PRIVILEGES`·역할 편집에~~(2026-12-09)·HA `waiting` 표시·경보 `gpu_pool` 링크 `/gpu`·fleet 찾기 GPU 열(인벤토리 프로토콜)·용량 화면 풀 남은 프로필·템플릿 배포 GPU 칸·휴대폰 VM 카드 GPU 글·e2e(`web-it`에 가짜 GPU 노드 장치), 받는 쪽 `gpu` 없음 409 시험, VM 전력 몫의 GPU 몫·Intel PMU·MIG 인스턴스별 메모리·GPM.
+    웹: VM GPU 청구 고치기·풀 `allowed_folders`/손 장치 편집·~~`gpu.use`를 `PRIVILEGES`·역할 편집에~~(2026-12-09)·~~HA `waiting` 표시·경보 `gpu_pool` 링크 `/gpu`~~(2026-12-09 — VM 개요 경고 띠 + GPU 화면 링크, 경보는 `/gpu`로)·fleet 찾기 GPU 열(인벤토리 프로토콜)·용량 화면 풀 남은 프로필·템플릿 배포 GPU 칸·휴대폰 VM 카드 GPU 글·e2e(`web-it`에 가짜 GPU 노드 장치), 받는 쪽 `gpu` 없음 409 시험, VM 전력 몫의 GPU 몫·Intel PMU·MIG 인스턴스별 메모리·GPM.
 - 계획 95 가속기 호환(A100·H100·H200·B300 모델 표·모델별 MIG 점검·HGX NVLink 패브릭 안내·큰 BAR(q35 pci-hole64·OVMF MMIO·phys-bits, aarch64 highmem 창)·NPU를 GPU 풀의 `kind: npu`로):
   설계 `specs/2026-12-09-accel-compat-design.md`, 계획 `2026-12-09-plan95-accel.md`, 안내서 `docs/guide/gpu.md` "모델별 호환". 2026-12-09 main(`edf4b214`)에 합침·배포. 남음: 실기 확인(가짜 sysfs·NVML·인자 시험뿐),
   확인 못한 장치 id(Huawei Ascend 등 — 클래스 0x1200으로는 찾음), NPU 지표는 hwmon 온도·전력만, aarch64 8장은 QEMU 10.0 이상.

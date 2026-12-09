@@ -305,8 +305,8 @@ export function alertHref(subject: AlertSubject): string {
     // 클러스터 용량 예측(계획 81): 인프라 › 호스트 › 용량 계획
     case "cluster":
       return "/capacity-planning";
-    // GPU 풀(계획 94): GPU 화면은 94-8 — 그때까지 경보 목록 그대로
+    // GPU 풀(계획 94): 인프라 › GPU(풀 표)
     case "gpu_pool":
-      return "/alerts";
+      return "/gpu";
   }
 }

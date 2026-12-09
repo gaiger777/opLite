@@ -1170,6 +1170,8 @@
       "pending_one": "{{count}} change is waiting for the next restart.",
       "pending_other": "{{count}} changes are waiting for the next restart.",
       "pendingLink": "See them under Hardware",
+      "gpuWaiting": "HA is waiting for a free GPU slot — it starts this VM once a GPU node has room (power management may wake a standby node).",
+      "gpuWaitingLink": "See GPUs",
       "toHardware": "Edit",
       "size": "CPU & memory",
       "sizeValue": "{{vcpus}} vCPU · {{memory}} memory",
