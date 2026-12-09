@@ -16,6 +16,8 @@ pub(crate) struct Seen {
     pub if_match: Option<String>,
     /// `last-event-id` 머리(SSE 다시 잇기)
     pub last_event_id: Option<String>,
+    /// `orbivisor-client` 머리(바꾼 것의 출처)
+    pub client: Option<String>,
     /// JSON 본문(없으면 null)
     pub body: Value,
 }
@@ -112,6 +114,7 @@ pub(crate) async fn fake_api_with(
                 line,
                 if_match: header("if-match"),
                 last_event_id: header("last-event-id"),
+                client: header("orbivisor-client"),
                 body: serde_json::from_str(&body).unwrap_or(Value::Null),
             };
             log.lock().unwrap().push(seen.clone());

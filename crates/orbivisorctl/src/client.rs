@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use reqwest::header::HeaderMap;
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::Value;
 
@@ -130,6 +130,9 @@ pub(crate) fn failure(status: StatusCode, headers: &HeaderMap, body: &Value) -> 
     }
 }
 
+/// 쓰기를 한 도구(설정 이력·사용량의 출처 `Orbivisor-Client`)
+const CLIENT: &str = concat!("cli/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone)]
 pub struct Client {
     pub base: String,
@@ -141,7 +144,10 @@ pub struct Client {
 
 impl Client {
     pub fn new(base: &str, token: Option<String>, ca_pem: Option<String>) -> anyhow::Result<Self> {
-        let mut http = reqwest::Client::builder();
+        // 바꾼 것의 출처(설정 이력·사용량의 "무엇으로") — 모든 요청에
+        let mut headers = HeaderMap::new();
+        headers.insert("orbivisor-client", HeaderValue::from_static(CLIENT));
+        let mut http = reqwest::Client::builder().default_headers(headers);
         if let Some(pem) = &ca_pem {
             http = http.tls_certs_only([reqwest::Certificate::from_pem(pem.as_bytes())?]);
         }
@@ -470,6 +476,19 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    /// 모든 요청이 `Orbivisor-Client: cli/<판>`을 보낸다 — 선언형 적용만이 아니라 보통 명령으로 바꾼 것도 설정 이력·사용량의
+    /// "무엇으로"에 CLI로 남는다.
+    #[tokio::test]
+    async fn every_request_says_it_comes_from_the_cli() {
+        let (client, seen) = crate::fake_api::fake_api(|_, _| (200, json!({}))).await;
+        client
+            .send(client.request(Method::POST, "/vms/web/start"))
+            .await
+            .unwrap();
+        let want = concat!("cli/", env!("CARGO_PKG_VERSION"));
+        assert_eq!(seen.lock().unwrap()[0].client.as_deref(), Some(want));
     }
 
     /// 정한 시간이 지나면 기다리기를 그만두고, Task가 아직 돌 수 있다고 Task id와 함께 알린다.

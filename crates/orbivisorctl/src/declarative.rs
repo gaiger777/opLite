@@ -19,8 +19,6 @@ use crate::output::{cell, json as print_json, table};
 const MAX_BYTES: usize = 8 << 20;
 /// 적용 Task를 기다리는 한도
 const APPLY_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
-/// 쓰기를 한 도구(설정 이력의 출처)
-const CLIENT: &str = concat!("cli/", env!("CARGO_PKG_VERSION"));
 
 /// 끝 코드를 정하는 오류(`diff` — 0 같음, 1 다름, 2 오류). `main`이 메시지를 쓰고 그 코드로 끝낸다.
 #[derive(Debug)]
@@ -371,10 +369,7 @@ pub(crate) async fn post(
     body: &Value,
     reason: Option<&str>,
 ) -> anyhow::Result<Value> {
-    let mut r = client
-        .request(Method::POST, path)
-        .header("orbivisor-client", CLIENT)
-        .json(body);
+    let mut r = client.request(Method::POST, path).json(body);
     if let Some(reason) = reason {
         r = r.header("orbivisor-change-reason", reason);
     }

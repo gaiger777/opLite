@@ -415,8 +415,8 @@ resource "orbivisor_vm" "web01" {
 - 관리자 충돌은 객체 통째 단위다(칸 단위 관리자는 없다).
 - 되돌리기는 비밀·이름·전원을 되돌리지 않고, 데이터(디스크 내용·백업)는 되돌리지 않는다(스냅샷·백업이 맡는다). 업그레이드를 마치기
   전과 보존 한도 밖의 바뀜은 기록이 없다. status는 기록하지 않는다.
-- `apply`·`plan`·`diff`·`restore` 밖의 `orbivisorctl` 명령(`vm set`·`vm stop`·`cert` 등)은 아직 `Orbivisor-Client`·`--reason`을
-  보내지 않는다 — `orbivisorctl login`은 API 토큰을 만들므로 그 바뀜은 출처가 `api`(토큰 이름 `oplctl-…`)로 남는다.
+- `orbivisorctl`은 모든 요청에 `Orbivisor-Client: cli/{판}`을 보내 출처가 `cli`다(2026-12-09 — 전에는 `apply`·`plan`·`diff`·`restore`
+  밖의 명령이 `api`로 남았다). `--reason`은 아직 `apply`·`plan`·`diff`·`restore`만 보낸다(`vm set`·`vm stop`·`cert` 등은 사유 없음).
 - `apply --plan FILE`의 `--reason`은 기록되지 않는다: 사유는 계획을 세울 때 담기는데 `plan`에는 `--reason`이 없다.
 - `apply_set_drift`·인증서 경보 조건은 CLI 경보 규칙 명령과 웹 폼에 아직 없다(API·매니페스트로).
 - 웹에는 YAML 편집기(붙여 넣어 적용)와 목록에서 여럿 골라 내보내기가 없다(선언 묶음 상세의 "YAML로 내보내기"가 묶음 전체를 낸다).
