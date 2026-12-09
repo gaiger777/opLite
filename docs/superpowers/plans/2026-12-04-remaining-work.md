@@ -61,7 +61,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
     CLI가 Task 경고를 안 찍음, 다시 합류한 노드 등록이 사라짐, 탄소 "unknown" 글, DPM 건너뛴 노드가 UUID, 공유 LVM `vgimportdevices` 안내, qcow2 공유 LVM 되돌리기 경합,
     iSCSI가 오래 끊긴 뒤 sanlock 잠금 공간 잃음. 남음: fleet 안내서 `docs/guide/fleet.md`, 90-10 웹·게스트·장애 주입, 91-6 풀 백업·TRIM·포털 둘.
     작은 것: ~~`node wake --all`~~(2026-12-09)·대기 노드 업그레이드 안내·
-    `orbivisor_node_standby` 게이지 없음(설계에만), ~~위젯 도움말 "10초마다"(실제 5초)~~(이미 "5초마다"), 식 `node.power_w`가 단위 종류 Rate라 `MiB/s` 같은 단위도 받음, BMC 깨우기가
+    ~~`orbivisor_node_standby` 게이지 없음(설계에만)~~(2026-12-09 — 리더가 냄), ~~위젯 도움말 "10초마다"(실제 5초)~~(이미 "5초마다"), 식 `node.power_w`가 단위 종류 Rate라 `MiB/s` 같은 단위도 받음, BMC 깨우기가
     하드웨어 감시의 (읽기 전용일 수 있는) 계정을 먼저 씀.
 - 계획 94 GPU(passthrough·vGPU·MIG, GPU 풀, 노드 그룹·아끼기, GPU 노드로만 가는 모든 이동 길·이동 정책·`vm move --cold`, NVML·sysfs 지표·Prometheus·경보 다섯, 할당량·계량·`gpu.use`, CLI·선언형·Terraform·웹): 설계·계획 작성(2026-12-08, 가지 `feat/plan94-gpu`) — `2026-12-08-plan94-gpu.md`. 주인 물음 8개는 권고안으로 진행(진짜 GPU 없음, 정책 기본 `block`, 아끼기 soft·80, MIG 정적).
   - 2026-12-09: 94-1~94-9 모두 main(`6bc09a5b`)에 합침, CI·svc01 일반 시험·탐침 `linux-kvm`(`vfio-it`) 통과, 실험실 배포·GPU 없는 점검 통과(`7014307b`). 남음: 진짜 NVIDIA·AMD·Intel 하드웨어 확인.

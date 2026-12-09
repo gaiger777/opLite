@@ -17,6 +17,7 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::clock::{Clock, SystemClock};
+use orbivisor_types::dpm::{NodePowerSpec, PowerPhase};
 use orbivisor_types::gpu::GpuPoolSpec;
 use orbivisor_types::metrics::{
     GpuSample, MetricsQuery, MetricsScope, NodeSample, VmGpuSample, VmSample,
@@ -113,11 +114,26 @@ pub async fn get_prometheus(
             // 클러스터 전력(계획 93-2)은 노드마다 묻는 값이라 리더만 낸다.
             if snap.is_leader {
                 snap.cluster_power_w = crate::energy::cluster_power_now(&state).await;
+                snap.standby = standby_nodes(&state)?;
             }
             Ok::<_, ApiError>(render(&snap).into())
         })
         .await?;
     Ok(([(CONTENT_TYPE, CONTENT_TYPE_TEXT)], text.to_string()).into_response())
+}
+
+/// 전원 관리 설정이 있는 노드와 대기 여부(이름 순)
+fn standby_nodes(state: &AppState) -> Result<Vec<(String, bool)>, ApiError> {
+    let (_, powers) = state.cluster.list::<NodePowerSpec>()?;
+    let mut out: Vec<(String, bool)> = powers
+        .into_iter()
+        .map(|p| {
+            let standby = matches!(p.status.phase, PowerPhase::Standby | PowerPhase::WakeFailed);
+            (p.name, standby)
+        })
+        .collect();
+    out.sort();
+    Ok(out)
 }
 
 /// 한 번 긁을 때 내보내는 값
@@ -143,6 +159,8 @@ pub(crate) struct Snapshot {
     pub alerts_firing: Option<[u64; 3]>,
     /// 클러스터 지금 W(계획 93-2 — 리더만, 노드 마지막 표본 합). 모르면 None이다.
     pub cluster_power_w: Option<f64>,
+    /// 전원 관리 설정이 있는 노드(이름 순)와 대기(`standby`·`wake_failed`) 여부(계획 93 — 리더만: 대기 노드는 꺼져 있다)
+    pub standby: Vec<(String, bool)>,
     /// 이 노드 GPU의 마지막 표본(주소 순)과 모델·풀 이름(계획 94-6 — 풀에 없으면 빈 글)
     pub gpus: Vec<(GpuSample, String, String)>,
     /// 이 노드 GPU에 붙은 VM: 주소, VM id
@@ -315,6 +333,7 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         is_leader,
         alerts_firing: crate::alerts::firing_counts(state),
         cluster_power_w: None,
+        standby: Vec::new(),
         gpus,
         gpu_assigned,
         vm_gpus,
@@ -521,6 +540,14 @@ pub(crate) fn render(s: &Snapshot) -> String {
         "Power drawn by all nodes in watts (sum of their last samples); only the Raft leader exports it.",
     );
     f.add(&[], s.cluster_power_w);
+    families.push(f);
+    let mut f = Family::new(
+        "orbivisor_node_standby",
+        "Whether the node is in standby or failed to wake (1) or not (0), for nodes with power settings; only the Raft leader exports it.",
+    );
+    for (name, standby) in &s.standby {
+        f.add(&[("node", name)], Some(f64::from(u8::from(*standby))));
+    }
     families.push(f);
     let mut used = Family::new(
         "orbivisor_pool_used_bytes",
@@ -804,6 +831,7 @@ mod tests {
             is_leader: false,
             alerts_firing: Some([0, 2, 1]),
             cluster_power_w: None,
+            standby: Vec::new(),
             ..Default::default()
         };
         let expected = r#"# HELP orbivisor_cluster_leader_present Whether this node knows a cluster leader that has a quorum (1) or not (0).
@@ -929,6 +957,29 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
             "orbivisor_node_power_estimated{node=\"node1\"} 1",
             "orbivisor_cluster_power_watts 900",
             "orbivisor_vm_power_watts{vm_id=\"00000000-0000-0000-0000-000000000001\"} 41.25",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+        }
+    }
+
+    /// 계획 93(설계 §13): 전원 관리 설정이 있는 노드의 대기 여부(대기·깨우기 실패면 1) — 꺼진 노드는 스스로 내지 못하므로
+    /// 리더가 낸다. 없으면 줄이 없다.
+    #[test]
+    fn renders_standby_lines() {
+        let plain = render(&Snapshot {
+            node: "node1".into(),
+            ..Snapshot::default()
+        });
+        assert!(!plain.contains("standby"), "{plain}");
+        let text = render(&Snapshot {
+            node: "node1".into(),
+            standby: vec![("node2".into(), true), ("node3".into(), false)],
+            ..Snapshot::default()
+        });
+        for line in [
+            "# TYPE orbivisor_node_standby gauge",
+            "orbivisor_node_standby{node=\"node2\"} 1",
+            "orbivisor_node_standby{node=\"node3\"} 0",
         ] {
             assert!(text.lines().any(|l| l == line), "{line}\n{text}");
         }

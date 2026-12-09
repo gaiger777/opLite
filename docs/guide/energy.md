@@ -352,7 +352,8 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
 - **감사**: 사람의 요청은 보통 줄(`PUT /nodes/{key}/power-settings`·`POST /nodes/{key}/standby` …), 전원 관리자의 일은 시스템 줄(`user` 없음) `power.standby`·`power.wake` —
   `detail`이 `dpm: standby started (evacuating)`·`dpm: in standby`·`manual: active (back)`·`dpm: wake failed (…)`·`dpm: standby cancelled (…)`처럼 누가(`dpm`·`manual`)와 무엇을 적는다.
 - **Prometheus**(`GET /api/v1/metrics`, 노드마다): `orbivisor_node_power_watts{node, source}`, `orbivisor_node_power_estimated{node}`(1 = 추정), `orbivisor_vm_power_watts{vm_id}`,
-  `orbivisor_cluster_power_watts`(리더 노드만 — 겹쳐 더하지 않게). 대기 노드 수 게이지는 없다(`GET /energy`의 `standby_nodes`).
+  `orbivisor_cluster_power_watts`(리더 노드만 — 겹쳐 더하지 않게), `orbivisor_node_standby{node}`(리더 노드만 — 전원 관리 설정이 있는 노드마다 대기·깨우기 실패면 1,
+  아니면 0; 대기 노드 수는 `sum(orbivisor_node_standby)`).
 
 ## CLI·API 요약
 

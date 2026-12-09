@@ -1789,7 +1789,7 @@ graph LR
 꺼져 있으면 404, Node 읽기와 루트 VM 읽기 권한이 필요하다(viewer 토큰이면 됨). 5초 캐시, 15초보다 오래된 VM 점은 뺀다
 (`crates/orbivisor-api/src/prometheus.rs:1-456`). 그래서 Prometheus는 모든 노드를 긁어야 한다. 계획 93의 전력 게이지
 `orbivisor_node_power_watts{node,source}`·`orbivisor_node_power_estimated`·`orbivisor_vm_power_watts`는 노드마다, `orbivisor_cluster_power_watts`는 겹쳐 더하지
-않게 **리더 노드만** 낸다(`prometheus.rs:412-429,495`). 계획 94의 GPU 줄 `orbivisor_gpu_*`·`orbivisor_vm_gpu_*`(ECC·Xid는 counter)는 GPU가 있는 노드만,
+않게, `orbivisor_node_standby{node}`(전원 관리 설정이 있는 노드 — 대기 노드는 꺼져 있다)는 **리더 노드만** 낸다(`prometheus.rs:412-429,495`). 계획 94의 GPU 줄 `orbivisor_gpu_*`·`orbivisor_vm_gpu_*`(ECC·Xid는 counter)는 GPU가 있는 노드만,
 `orbivisor_gpu_pool_{capacity,used}`는 리더만 낸다(DCGM 대응은 [안내](guide/gpu.md#prometheus와-dcgm)).
 
 ### 12.7 운영자 대시보드: 물리 관계·용량·링크 경보 (계획 75)
@@ -2175,7 +2175,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 | 폴더(계획 62) | `AuthzIndex`가 `cluster.follow`, ApiToken도 세대를 올림 | `Authz`가 `cluster.watch`, ApiToken은 안 올림 |
 | 지표(계획 60) | 노드 RRD 약 380 KiB, 풀 약 90 KiB, `fallocate`, 넘친 알림은 하나로 합침 | 376 KiB, 92 KiB, NaN 파일 쓰고 rename, 넘치면 추적 멈추고 `overflow` 표시 |
 | 규칙 빌더·하드웨어(계획 82) | 경보 규칙 전용 쪽(`/alerts/rules/-new`)과 왼쪽 부품 상자, 템플릿 "로컬 풀 > 85 그리고 디스크 쓰기", 하드웨어 화면 "지금 읽기" | 규칙 대화상자 안 빌더(부품 상자 없음 — `[+ 조건]`과 카드 끌기, `-new`는 대화상자를 여는 주소), 템플릿은 노드 파일 시스템 > 85 %(풀은 노드 지표와 섞이지 않음), "지금 읽기" 없음 |
-| 에너지(계획 93) | 규칙 3 대기 learner 2, 모드 off면 모든 대기 노드를 깨움, 비우는 중 리더가 바뀌면 새 리더가 이음, `orbivisor_node_standby` 게이지, `node wake --all`, 자동 행동의 감사 주체 `system:dpm`, 곁 장부는 JSON이라 새 칸이 그냥 지나감 | 남는 비투표 구성원 1(`MIN_SPARE_MEMBERS`), DPM이 넣은 대기만 깨움(손 대기는 그대로), 실제 시험에서는 새 리더가 규칙 2로 되돌림, 게이지·`--all` 없음, 사용자 없는 시스템 줄(`detail`의 `dpm:`), 곁 장부 날 줄 판 2(전력 칸이 있을 때만) |
+| 에너지(계획 93) | 규칙 3 대기 learner 2, 모드 off면 모든 대기 노드를 깨움, 비우는 중 리더가 바뀌면 새 리더가 이음, 자동 행동의 감사 주체 `system:dpm`, 곁 장부는 JSON이라 새 칸이 그냥 지나감 | 남는 비투표 구성원 1(`MIN_SPARE_MEMBERS`), DPM이 넣은 대기만 깨움(손 대기는 그대로), 실제 시험에서는 새 리더가 규칙 2로 되돌림, 사용자 없는 시스템 줄(`detail`의 `dpm:`), 곁 장부 날 줄 판 2(전력 칸이 있을 때만) |
 | GPU(계획 94) | `NodeGroup`과 별개 `VmPlacement` 칸, `gpu_fits(&NodeGpus, …)`, 클러스터 기본 이동 정책 `SettingsSpec.gpu.move_policy`, 노드 GPU 설정 `node.admin`, 계량 가격표 프로필 줄, NVML 없으면 `nvidia-smi mig -lgi`로 MIG 읽기, 꺼서 옮기기의 로컬 디스크 복사, 용량 화면의 풀 남은 프로필, fleet 찾기 GPU 열 | 기존 `VmPlacement{pinned}`에 `node_group`·`mode`를 더함, `gpu_fits(&GpuHost, …, prefer_numa)`, 정책은 VM마다만(없으면 `block`), `cluster.admin`, 내보내기 열 `gpu_hours_<풀>[_<프로필>]`만, NVML 없으면 MIG 없음, 공유 풀 디스크만(로컬은 409 `migration_unsupported`), GPU 화면 쓰임 막대, 없음 |
 
 ---
