@@ -623,19 +623,27 @@ impl ZfsStorage {
 
     /// udev를 기다린 뒤 장치 노드 `path`가 생기기를 기다린다. udev를 기다리지 못했으면 노드가 잠시
     /// 사라졌다 다시 생길 수 있으므로 [`NODE_STABLE`] 떨어진 두 번의 확인에서 모두 보여야 한다.
+    /// 기다린 뒤에야 노드가 생겼으면 그 노드의 이벤트는 기다리기 뒤에 왔으므로 한 번 더 기다리고 다시 본다.
     /// 끝내 없으면 `VolumeNotActive`.
     async fn wait_node(&self, path: PathBuf) -> Result<PathBuf, DriverError> {
-        let settled = self.settle().await;
+        let mut settled = self.settle().await;
         let deadline = tokio::time::Instant::now() + self.node_wait;
         let mut seen = false;
+        let mut late = false;
         loop {
             if path.exists() {
+                if settled && late {
+                    late = false;
+                    settled = self.settle().await;
+                    continue;
+                }
                 if settled || seen {
                     return Ok(path);
                 }
                 seen = true;
             } else {
                 seen = false;
+                late = true;
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(DriverError::VolumeNotActive(path));
@@ -1703,6 +1711,24 @@ mod tests {
         let started = std::time::Instant::now();
         storage.wait_node(node.clone()).await.unwrap();
         assert!(started.elapsed() >= Duration::from_millis(100));
+    }
+
+    /// udev를 기다린 뒤에야 노드가 생겼으면 그 노드의 udev 이벤트(링크 다시 만들기)는 아직 돌 수 있으므로
+    /// 한 번 더 기다린 뒤 노드를 다시 본다(CI에서 `qemu-img`가 막 만든 `/dev/zvol/…`를 열지 못함).
+    #[tokio::test]
+    async fn a_node_that_appears_after_settle_is_settled_again() {
+        let (zfs, storage) = setup("/nonexistent/qemu-img");
+        let node = zfs.dev.path().join("late");
+        let appear = {
+            let node = node.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                std::fs::write(&node, b"").unwrap();
+            })
+        };
+        assert_eq!(storage.wait_node(node.clone()).await.unwrap(), node);
+        appear.await.unwrap();
+        assert_eq!(zfs.taken_all(), ["settle", "settle"]);
     }
 
     /// 장치 노드가 생기지 않으면 만든 zvol을 지운다.

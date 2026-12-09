@@ -2592,6 +2592,12 @@ async fn lb_section(fleet: &Fleet, hook: &Hook) {
         hosting(c1).await == "c2"
     })
     .await;
+    // 노드 상태의 chassis도 돌아와야 한다 — 다음 구획(VXLAN 옮기기 `--bridge-node c2`)은 ready chassis만 받는다
+    wait_for("c2 chassis ready again", AGENT_WAIT, || async {
+        let me = c1.ctl_json(&["node", "get", "c2"]).await;
+        me["status"]["sdn"]["chassis"] == "ready"
+    })
+    .await;
     wait_for(
         "the external VIP after the failback",
         AGENT_WAIT,
