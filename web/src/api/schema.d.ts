@@ -24629,6 +24629,11 @@ export interface components {
                  *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
                  */
                 energy?: components["schemas"]["EnergySettings"];
+                /**
+                 * @description GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(계획 94 남은 것). VM의 `gpu_policy`가
+                 *     먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).
+                 */
+                gpu_policy?: components["schemas"]["GpuMovePolicy"];
                 /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 ha_reserve?: components["schemas"]["HaReserve"];
                 /**
@@ -26210,6 +26215,11 @@ export interface components {
              */
             energy?: components["schemas"]["EnergyPatch"];
             /**
+             * @description GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(`block`·`restart`·`stop`, 계획 94).
+             *     VM의 `gpu_policy`가 먼저다. `block`(기본)은 설정에서 지운다. 모든 노드가 `gpu-default-policy`를 알아야 한다.
+             */
+            gpu_policy?: components["schemas"]["GpuMovePolicy"];
+            /**
              * @description HA 복구를 위해 비워 둘 용량: `{"nodes": N}`(메모리가 가장 큰 노드 N대, 1~8), `{"percent": P}`(1~90),
              *     `"none"`(예약 없음). HA VM을 켤 때 넘으면 409 `ha_capacity`다.
              */
@@ -26303,6 +26313,11 @@ export interface components {
              *     노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
              */
             energy?: components["schemas"]["EnergySettings"];
+            /**
+             * @description GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(계획 94 남은 것). VM의 `gpu_policy`가
+             *     먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).
+             */
+            gpu_policy?: components["schemas"]["GpuMovePolicy"];
             /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             ha_reserve?: components["schemas"]["HaReserve"];
             /**

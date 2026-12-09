@@ -183,7 +183,7 @@ async fn move_gpu_vm(
         Err(e) => return Ok(Outcome::NotMoved(e)),
     }
     in_maintenance(ctx, node)?;
-    match crate::scheduler::gpu_policy(vm) {
+    match crate::scheduler::gpu_policy(vm, crate::scheduler::cluster_gpu_policy(&ctx.cluster)) {
         GpuMovePolicy::Block => Ok(Outcome::GpuBlocked),
         GpuMovePolicy::Stop => {
             if let Err(e) = crate::vms::modify_spec(state, vm.id, |spec| {

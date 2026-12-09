@@ -29,7 +29,8 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_WORKSPACES,
-    GPU, HARDWARE_HEALTH, OVN_CA, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
+    GPU, GPU_DEFAULT_POLICY, HARDWARE_HEALTH, OVN_CA, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN,
+    USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -49,6 +50,7 @@ const MIXED_CHECKED: &[&str] = &[
     USAGE_ENERGY,
     GPU,
     DEPLOY_GPUS,
+    GPU_DEFAULT_POLICY,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -389,6 +391,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let usage_energy_is_new = new.contains(&USAGE_ENERGY);
     let gpu_is_new = new.contains(&GPU);
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
+    let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -571,6 +574,18 @@ async fn rolling_upgrade_from_the_previous_build() {
             let (status, body) = clone_with_gpus(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && gpu_default_policy_is_new {
+            // 섞인 판: 옛 노드는 설정의 `gpu_policy`를 풀지 못하므로 새 노드가 클러스터 기본 GPU 이동 정책을 409
+            // `cluster_upgrading`으로 거절한다(계획 94 남은 것).
+            let err = nodes[i]
+                .ctl(&["gpu", "policy", "restart"])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
         }
         if i + 1 < nodes.len() && ovn_ca_is_new {
             // 섞인 판: 옛 노드는 ClusterSpec의 OVN CA 칸을 풀지 못하므로 리더가 만들지 않는다(청소 틱 10초 뒤에도).

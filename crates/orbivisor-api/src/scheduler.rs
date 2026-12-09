@@ -1131,9 +1131,19 @@ pub fn gpu_vm(vm: &Vm) -> bool {
     !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty()
 }
 
-/// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 `block`)
-pub fn gpu_policy(vm: &Vm) -> orbivisor_types::gpu::GpuMovePolicy {
-    vm.spec.gpu_policy.unwrap_or_default()
+/// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 클러스터 설정 `gpu_policy`, 그것도 없으면 `block`)
+pub fn gpu_policy(
+    vm: &Vm,
+    cluster_default: Option<orbivisor_types::gpu::GpuMovePolicy>,
+) -> orbivisor_types::gpu::GpuMovePolicy {
+    vm.spec.gpu_policy.or(cluster_default).unwrap_or_default()
+}
+
+/// 클러스터 설정의 기본 GPU 이동 정책(읽지 못하면 없음 — `block`)
+pub fn cluster_gpu_policy(cluster: &Cluster) -> Option<orbivisor_types::gpu::GpuMovePolicy> {
+    crate::settings::current(cluster)
+        .ok()
+        .and_then(|s| s.spec.gpu_policy)
 }
 
 /// GPU VM을 받을 노드가 없을 때(`eligible` 가운데) GPU 자리가 모자라 받지 못한 노드가 있으면 무엇이 왜 모자란지
@@ -2084,6 +2094,17 @@ mod tests {
             gpu_policy: None,
             gpus: vec![],
         }
+    }
+
+    /// GPU 이동 정책: VM의 정책이 먼저, 없으면 클러스터 기본, 그것도 없으면 block
+    #[test]
+    fn gpu_policy_prefers_the_vm_then_the_cluster_default() {
+        use orbivisor_types::gpu::GpuMovePolicy::{Block, Restart, Stop};
+        let mut vm = Resource::new("v", spec(1024, None, PowerState::Running));
+        assert_eq!(gpu_policy(&vm, None), Block);
+        assert_eq!(gpu_policy(&vm, Some(Restart)), Restart);
+        vm.spec.gpu_policy = Some(Stop);
+        assert_eq!(gpu_policy(&vm, Some(Restart)), Stop);
     }
 
     #[test]

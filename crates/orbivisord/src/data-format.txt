@@ -278,3 +278,6 @@
 # 계획 94 남은 것: 복제 Task 덮어쓰기 CloneOverrides.gpus(없으면 안 씀 — 기능 deploy-gpus가 모든 노드에 있을 때만 받음), 사용량 응답 합의 gpu
 # (응답만, 저장 아님) → 앞 판이 풂, 같은 번호
 1 37dc3cb9bc514a6ef65112dc1d0cf976a0d09376ff8a7e9ac95b3b299a464986
+# 계획 94 남은 것: 설정 gpu_policy(클러스터 기본 GPU 이동 정책 — 없으면 안 씀, 기능 gpu-default-policy가 모든 노드에 있을 때만 받음)
+# → 앞 판이 풂, 같은 번호
+1 ef42a9ede99b298291669e627cec3f4d088fbd66e5a55dcd64171e02c332e5c3

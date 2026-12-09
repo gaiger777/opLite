@@ -1278,7 +1278,8 @@ pub(crate) mod tests {
                 "dpm",
                 "usage-energy",
                 "gpu",
-                "deploy-gpus"
+                "deploy-gpus",
+                "gpu-default-policy"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1372,7 +1373,8 @@ pub(crate) mod tests {
                 "dpm",
                 "usage-energy",
                 "gpu",
-                "deploy-gpus"
+                "deploy-gpus",
+                "gpu-default-policy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1485,7 +1487,8 @@ pub(crate) mod tests {
                 "dpm",
                 "usage-energy",
                 "gpu",
-                "deploy-gpus"
+                "deploy-gpus",
+                "gpu-default-policy"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1778,6 +1781,7 @@ pub(crate) mod tests {
                     "usage-energy",
                     "gpu",
                     "deploy-gpus",
+                    "gpu-default-policy",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

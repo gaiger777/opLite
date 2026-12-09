@@ -274,7 +274,9 @@ soft 벌점은 배치 규칙의 soft 벌점과 같이 더해지고, [최적 배�
 
 ## 옮기기: 이동 정책과 꺼서 옮기기
 
-GPU VM은 라이브로 옮기지 않는다. 그래서 "라이브로 옮겨 비우는" 길에는 VM마다 **이동 정책**(`gpu_policy`, 없으면 `block`)을 쓴다.
+GPU VM은 라이브로 옮기지 않는다. 그래서 "라이브로 옮겨 비우는" 길에는 VM마다 **이동 정책**(`gpu_policy`)을 쓴다. VM에 없으면 클러스터 기본
+(설정 `gpu_policy` — `orbivisorctl gpu policy restart`, admin, 모든 노드가 `gpu-default-policy`를 알아야 함, 아니면 **409** `cluster_upgrading`),
+그것도 없으면 `block`이다. 선언형 `Settings` 문서의 `gpu_policy`로도 바꾼다.
 
 | 정책 | 비우기·유지보수 | HA 되돌아가기(failback) |
 |---|---|---|
@@ -284,6 +286,8 @@ GPU VM은 라이브로 옮기지 않는다. 그래서 "라이브로 옮겨 비�
 
 ```bash
 orbivisorctl vm set train --gpu-policy restart
+orbivisorctl gpu policy                     # 클러스터 기본(cluster GPU move policy: block)
+orbivisorctl gpu policy restart             # 정책 없는 GPU VM 모두
 orbivisorctl vm move train svc04 --cold     # 끔(15분) → 대상 다시 확인 → 노드 바꾸고 켬 → 5분 안에 못 켜면 원래 노드에서 다시 켬
 ```
 
@@ -506,7 +510,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   만들기는 되지만 켤 때 "needs a MIG-backed vGPU type"로 실패한다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를
   읽지도 맞추지도 않는다(`nvidia-smi mig -lgi`로 대신 읽기는 없음 — 점검의 NVML 줄도 그렇게 알린다).
 - **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
-- **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때). 클러스터 기본 이동 정책 설정(`gpu.move_policy`)이 없다 — VM마다 `gpu_policy`, 없으면 `block`.
+- **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때). 웹에는 클러스터 기본 이동 정책 칸이 없다(CLI·API·선언형).
 - **지표**: passthrough GPU는 게스트 에이전트를 켠 VM만, Intel 사용률(PMU)·VM 전력 몫의 GPU 몫·팬·PCIe·스로틀·MIG 인스턴스별 메모리·GPM 없음. Xid 수는 노드 프로세스를
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.

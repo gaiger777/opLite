@@ -46,6 +46,7 @@ const PATCHABLE: &[&str] = &[
     "dr_max_parallel",
     "metering",
     "overcommit",
+    "gpu_policy",
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -67,6 +68,7 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             "ha_reserve" => spec.ha_reserve.map_or(json!("none"), |r| json!(r)),
             "ha_start_concurrency" => json!(spec.ha_start_concurrency()),
             "dr_max_parallel" => json!(spec.dr_max_parallel()),
+            "gpu_policy" => json!(spec.gpu_policy.unwrap_or_default()),
             "placement" => {
                 let p = spec.placement();
                 json!({ "policy": p.policy, "mode": p.mode, "threshold": p.threshold })
@@ -419,10 +421,16 @@ mod tests {
     fn patch_bodies_spell_out_whole_fields() {
         let spec: SettingsSpec =
             serde_json::from_value(json!({ "placement": { "mode": "auto" } })).unwrap();
-        let fields: Vec<String> = ["placement", "ha_reserve", "history", "telemetry"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let fields: Vec<String> = [
+            "placement",
+            "ha_reserve",
+            "history",
+            "telemetry",
+            "gpu_policy",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let body = patch_body(&spec, &fields);
         assert_eq!(
             body,
@@ -431,6 +439,7 @@ mod tests {
                 "ha_reserve": "none",
                 "history": { "max_per_resource": 100, "max_age_days": 365, "max_total_mib": 64 },
                 "telemetry": { "enabled": false, "endpoint": "" },
+                "gpu_policy": "block",
             })
         );
         let _: SettingsPatch = typed(&body).unwrap();

@@ -31,6 +31,12 @@ pub(crate) enum GpuCmd {
         #[command(subcommand)]
         cmd: GpuPoolCmd,
     },
+    /// 클러스터 기본 GPU 이동 정책: GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기) 할 일. VM의 `--gpu-policy`가
+    /// 먼저다. 값 없이 쓰면 지금 값을 보이고, 값을 주면 바꾼다(admin, 모든 노드가 `gpu-default-policy`를 알아야 함).
+    Policy {
+        #[arg(value_enum)]
+        policy: Option<PolicyArg>,
+    },
 }
 
 /// `gpu pool`
@@ -481,6 +487,25 @@ pub(crate) async fn gpu(
             let list: GpuList = serde_json::from_value(resp).context("unexpected /gpus reply")?;
             let rows: Vec<Vec<String>> = list.items.iter().map(gpu_row).collect();
             table(out, GPU_HEADERS, &rows)?;
+        }
+        GpuCmd::Policy { policy } => {
+            let settings = match policy {
+                Some(p) => {
+                    client
+                        .patch(
+                            "/settings",
+                            &json!({ "gpu_policy": GpuMovePolicy::from(p) }),
+                        )
+                        .await?
+                }
+                None => client.get("/settings").await?,
+            };
+            let current = settings["spec"]["gpu_policy"].as_str().unwrap_or("block");
+            if json_out {
+                print_json(out, &json!({ "gpu_policy": current }))?;
+            } else {
+                writeln!(out, "cluster GPU move policy: {current}")?;
+            }
         }
         GpuCmd::Pools => {
             let list = client.get("/gpu-pools").await?;
@@ -1614,6 +1639,37 @@ mod tests {
         assert!(N::try_parse_from(["node", "set", "svc01"]).is_err());
         assert!(N::try_parse_from(["node", "set", "svc01", "--vfs", "41:00.0=8"]).is_err());
         assert!(N::try_parse_from(["node", "set", "svc01", "--vfs", "0000:41:00.0=x"]).is_err());
+    }
+
+    /// `gpu policy`: 값 없이는 설정을 읽고(없으면 block), 값을 주면 설정 `gpu_policy`를 바꾼다.
+    #[tokio::test]
+    async fn gpu_policy_reads_and_sets_the_cluster_default() {
+        let (client, seen) = fake_api(|method, _| match method {
+            "PATCH" => (200, json!({ "spec": { "gpu_policy": "restart" } })),
+            _ => (200, json!({ "spec": {} })),
+        })
+        .await;
+        let mut out = Vec::new();
+        gpu(&client, parse(&["policy"]).unwrap(), false, &mut out)
+            .await
+            .unwrap();
+        gpu(
+            &client,
+            parse(&["policy", "restart"]).unwrap(),
+            false,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "cluster GPU move policy: block\ncluster GPU move policy: restart\n"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /api/v1/settings HTTP/1.1");
+        assert_eq!(seen[1].line, "PATCH /api/v1/settings HTTP/1.1");
+        assert_eq!(seen[1].body, json!({ "gpu_policy": "restart" }));
+        assert!(parse(&["policy", "later"]).is_err());
     }
 
     /// `vm move --cold`는 `{node, cold: true}`를 보내고 Task를 기다린다.

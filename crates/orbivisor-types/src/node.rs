@@ -558,6 +558,7 @@ pub const FEATURES: &[&str] = &[
     USAGE_ENERGY,
     GPU,
     DEPLOY_GPUS,
+    GPU_DEFAULT_POLICY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -715,6 +716,9 @@ pub const GPU: &str = "gpu";
 /// 템플릿 배포의 GPU 청구 바꾸기(계획 94 남은 것): 복제 Task 덮어쓰기 `CloneOverrides.gpus`. 옛 노드는 덮어쓰기의 모르는 칸을
 /// 거절해 그 Task를 풀지 못하므로 모든 노드가 알릴 때만 배포 요청의 `gpus`를 받는다(409 `cluster_upgrading`).
 pub const DEPLOY_GPUS: &str = "deploy-gpus";
+/// 클러스터 기본 GPU 이동 정책(계획 94 남은 것): 설정 `gpu_policy`. 옛 노드는 설정의 모르는 칸을 거절하므로 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`).
+pub const GPU_DEFAULT_POLICY: &str = "gpu-default-policy";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1494,7 +1498,8 @@ mod tests {
                 "dpm",
                 "usage-energy",
                 "gpu",
-                "deploy-gpus"
+                "deploy-gpus",
+                "gpu-default-policy"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1717,7 +1722,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&DEPLOY_GPUS));
+        assert_eq!(FEATURES.last(), Some(&GPU_DEFAULT_POLICY));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

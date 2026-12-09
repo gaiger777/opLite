@@ -2111,10 +2111,11 @@ async fn fail_back(
         .filter(|vm| vm.status.ha.as_ref().is_none_or(|ha| ha.evict.is_none()))
         .collect();
     vms.sort_by(|a, b| a.name.cmp(&b.name));
+    let gpu_default = crate::scheduler::cluster_gpu_policy(ctx.cluster);
     for vm in vms {
         // 계획 94-5: GPU VM은 라이브로 옮기지 않는다. 정책이 `restart`면 꺼서 옮긴다.
         let gpu = gpu_vm(vm);
-        if gpu && gpu_policy(vm) != GpuMovePolicy::Restart {
+        if gpu && gpu_policy(vm, gpu_default) != GpuMovePolicy::Restart {
             continue;
         }
         let Some(target) = failback.target(vm, inv, now, after, health, scorer) else {

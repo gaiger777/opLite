@@ -123,6 +123,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub energy: Option<EnergySettings>,
+    /// GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(계획 94 남은 것). VM의 `gpu_policy`가
+    /// 먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpu_policy: Option<crate::gpu::GpuMovePolicy>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -561,6 +566,7 @@ mod tests {
             metering: None,
             overcommit: None,
             energy: None,
+            gpu_policy: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

@@ -146,6 +146,11 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub energy: Option<EnergyPatch>,
+    /// GPU VM을 라이브로 옮길 수 없을 때(비우기·DPM·되돌아가기)의 클러스터 기본 정책(`block`·`restart`·`stop`, 계획 94).
+    /// VM의 `gpu_policy`가 먼저다. `block`(기본)은 설정에서 지운다. 모든 노드가 `gpu-default-policy`를 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub gpu_policy: Option<orbivisor_types::gpu::GpuMovePolicy>,
 }
 
 /// 에너지 설정에서 바꿀 것(계획 93)
@@ -732,10 +737,15 @@ pub async fn patch_settings(
         && req.metering.is_none()
         && req.overcommit.is_none()
         && req.energy.is_none()
+        && req.gpu_policy.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit or energy",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy or gpu_policy",
         ));
+    }
+    // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
+    if req.gpu_policy.is_some() {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::GPU_DEFAULT_POLICY)?;
     }
     // 옛 노드는 설정 `energy.carbon`을 풀지 못한다(계획 93-2, 검증보다 먼저).
     let carbon = req.energy.as_ref().and_then(|e| e.carbon.clone());
@@ -952,6 +962,10 @@ pub async fn patch_settings(
         if let Some(patch) = req.history {
             let history = patch.apply(spec.history());
             spec.history = (history != HistorySettings::default()).then_some(history);
+        }
+        // 기본(block)은 쓰지 않는다.
+        if let Some(p) = req.gpu_policy {
+            spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.dr_max_parallel {

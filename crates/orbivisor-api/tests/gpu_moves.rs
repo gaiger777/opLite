@@ -440,6 +440,29 @@ async fn a_drain_follows_the_gpu_policy_of_each_vm() {
     );
 }
 
+/// 클러스터 기본 정책(설정 `gpu_policy`)은 VM에 정책이 없을 때 쓰인다(VM의 정책이 먼저인 것은 `scheduler` 단위 시험).
+/// `block`을 주면 설정에서 빠진다.
+#[tokio::test]
+async fn a_drain_uses_the_cluster_gpu_policy_when_the_vm_has_none() {
+    let rig = Rig::start().await;
+    let env = &rig.env;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .patch("/settings", json!({ "gpu_policy": "restart" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["spec"]["gpu_policy"], "restart");
+    rig.gpu_vm(&admin, "train", env.node, json!({})).await;
+    let task = drain(&admin, "node1").await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    rig.until_running("train", rig.gpu2).await;
+    let (status, body) = admin
+        .patch("/settings", json!({ "gpu_policy": "block" }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"].get("gpu_policy").is_none(), "{body}");
+}
+
 /// HA: GPU VM의 노드가 죽고 다른 GPU 노드가 모두 찼으면 `ha.waiting: insufficient_gpu`와 무엇이 왜 모자란지를 남기고
 /// 기다린다(GPU 없는 cpu1에는 켜지 않는다). 자리가 나면 그 GPU 노드에서 켜고 기다림을 지운다. 시뮬레이션도 GPU 자리를
 /// 센다(N+1).
