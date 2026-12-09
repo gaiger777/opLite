@@ -219,6 +219,7 @@ orbivisorctl vm create pin1 --node svc03 --cores 8 --memory 32768 --disk pin1-ro
 orbivisorctl vm set render --gpu l40s:L40S-12Q      # 목록 전체를 바꿈 — 실행 중이면 "다음 켤 때"
 orbivisorctl vm set render --no-gpu
 orbivisorctl vm gpu train                           # 청구, 켠 노드가 준 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), 지난 1시간 GPU 지표
+orbivisorctl node gpu history svc03 0000:41:00.0 --range day   # GPU 하나의 지표 기록 요약(기본 지난 1시간, -o json은 답 그대로)
 ```
 
 - **문법** `--gpu POOL[:PROFILE][xN][@DEVICE]`(여러 번, 청구 8개·청구마다 1~8개). vgpu·mig 풀은 프로필이 필요하고 passthrough는 없다(400). 개수는 마지막
@@ -509,7 +510,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   다시 시작하면 0부터. 노드 모델 이름은 NVML 이름, 없으면 [알려진 모델 표](#모델별-호환)의 이름(표에 없으면 비어 `10de:20b5`로 보임 — pci.ids
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
-- **CLI·화면 빈틈**: 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은
+- **CLI·화면 빈틈**: `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은
   프로필(GPU 화면의 쓰임 막대로 본다)이 없고, VM GPU 탭의 고치기는 청구가 하나일 때만이다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
 - 노드 그룹 `auto_gpu.pool`이 같은 선언 계획의 새 풀을 가리키면 400(풀을 먼저). 할당량 `gpus`는 API 요청 때만 센다(같은 VM 잠금 아래 차례로).
 - 웹 e2e 시험이 없다(시험 데몬에 가짜 GPU 노드를 만들 길이 없음 — vitest와 API 시험으로 덮음).

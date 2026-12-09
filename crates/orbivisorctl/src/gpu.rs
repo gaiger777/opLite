@@ -557,6 +557,14 @@ pub(crate) enum NodeGpuCmd {
     Check { node: String },
     /// 노드 GPU 설정(admin): SR-IOV VF 수와 GPU로 쓰지 않을 장치. 준 칸만 통째로 바꾼다.
     Set(NodeGpuSet),
+    /// 노드 GPU 하나의 지표 기록 요약(사용률·메모리·온도·전력… — `GET /metrics/gpu/{node}/{address}`, 기본 지난 1시간)
+    History {
+        node: String,
+        /// GPU의 PCI 주소(예: `0000:41:00.0`)
+        address: String,
+        #[command(flatten)]
+        range: RangeArgs,
+    },
 }
 
 #[derive(Args)]
@@ -661,6 +669,37 @@ pub(crate) async fn node_gpu(
             let lines: Vec<CheckLine> = serde_json::from_value(resp["items"].clone())
                 .context("unexpected gpu-check reply")?;
             check_lines(out, &lines)?;
+        }
+        NodeGpuCmd::History {
+            node,
+            address,
+            range,
+        } => {
+            let range = if range.given() {
+                range
+            } else {
+                RangeArgs {
+                    range: Some(RangeArg::Hour),
+                    ..Default::default()
+                }
+            };
+            let q = range.query(crate::metrics::now_ms())?;
+            let reply = client
+                .send(
+                    client
+                        .request(
+                            Method::GET,
+                            &format!("/metrics/gpu/{}/{}", seg(&node), seg(&address)),
+                        )
+                        .query(&q),
+                )
+                .await?;
+            if json_out {
+                print_json(out, &reply)?;
+                return Ok(());
+            }
+            let reply = serde_json::from_value(reply).context("unexpected GPU metrics reply")?;
+            crate::metrics::history_table(out, &reply)?;
         }
         NodeGpuCmd::Set(a) => {
             put_node(client, &a.node, |n| node_gpu_body(n, &a)).await?;
@@ -1547,6 +1586,35 @@ mod tests {
         assert_eq!(seen[0].line, "POST /api/v1/vms/train/move HTTP/1.1");
         assert_eq!(seen[0].body, json!({ "node": "svc02", "cold": true }));
         assert_eq!(seen[1].line, "GET /api/v1/tasks/t1 HTTP/1.1");
+    }
+
+    /// `node gpu history`: GPU 하나의 기록 요약(범위를 그대로 묻는다)
+    #[tokio::test]
+    async fn node_gpu_history_summarises_one_gpu() {
+        let (client, seen) = fake_api(|_, _| {
+            (
+                200,
+                json!({
+                    "tier": "min1", "step_ms": 60_000, "start": 1_762_387_200_000i64,
+                    "columns": { "util": { "avg": [40.0, 60.0], "max": [50.0, 90.0], "min": [30.0, 40.0] } },
+                    "stats": { "util": { "avg": 50.0, "max": 90.0, "min": 30.0 } },
+                    "pct": { "util": { "p50": 50.0, "p95": 88.0, "approx": false } }
+                }),
+            )
+        })
+        .await;
+        let N { cmd } =
+            N::try_parse_from(["n", "history", "svc01", "0000:41:00.0", "--range", "day"]).unwrap();
+        let mut out = Vec::new();
+        node_gpu(&client, cmd, false, &mut out).await.unwrap();
+        assert!(String::from_utf8(out).unwrap().ends_with(
+            "FIELD  AVG   MAX   MIN   P50   P95\n\
+                 util   50.0  90.0  30.0  50.0  88.0\n"
+        ));
+        assert_eq!(
+            seen.lock().unwrap()[0].line,
+            "GET /api/v1/metrics/gpu/svc01/0000%3A41%3A00.0?range=day HTTP/1.1"
+        );
     }
 
     /// `vm gpu`: 청구·할당 표와 VM GPU 지표 요약(지난 1시간). 꺼진 VM은 청구만.
