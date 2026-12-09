@@ -184,6 +184,11 @@ pub struct CloneRequest {
     /// 새 VM에 virtio-scsi 컨트롤러를 둔다(계획 88 — 원본에 없어도)
     #[serde(default)]
     pub scsi_controller: bool,
+    /// 새 VM의 GPU 청구 전체(계획 94 — 기능 `gpu`, `POOL`·`profile`·`count`). `[]`는 GPU를 뺀다. 없으면 원본의 청구다
+    /// (고정 장치는 뺀다). 청구를 바꾸면 새 폴더의 `gpu.use`와 풀의 `allowed_folders`를 본다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub gpus: Option<Vec<orbivisor_types::gpu::GpuRequest>>,
 }
 
 /// 복제 설명의 최대 길이(문자)
@@ -216,6 +221,7 @@ impl CloneRequest {
             || self.no_numa
             || self.hugepages.is_some()
             || self.no_hugepages
+            || self.gpus.is_some()
             || self.k8s_fields()
     }
 }
@@ -1164,6 +1170,9 @@ pub async fn clone_vm(
     if req.k8s_fields() {
         require_feature(&state.cluster, K8S_INTEGRATION)?;
     }
+    if req.gpus.is_some() {
+        require_feature(&state.cluster, orbivisor_types::node::GPU)?;
+    }
     check_name(&req.name)?;
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     // 이름이 그새 쓰이면 Task가 VM을 만들 때 실패한다.
@@ -1270,6 +1279,15 @@ pub async fn clone_vm(
     state
         .authz
         .require_new(&principal, Privilege::VmCreate, Kind::Vm, spec.folder)?;
+    // 배포가 준 GPU 청구: 풀·프로필 규칙(VM 만들기와 같은 검사), 바꾼 청구만 `gpu.use`·`allowed_folders`(물려받으면 보지 않는다)
+    if req.gpus.is_some() {
+        let pools = state.cluster.list::<orbivisor_types::gpu::GpuPoolSpec>()?.1;
+        orbivisor_types::gpu::request::validate_vm(&spec, |name| {
+            pools.iter().find(|p| p.name == name).map(|p| &p.spec)
+        })
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    }
+    crate::vms::check_gpu_use(&state, &principal, &spec, Some(&source))?;
     // 전용 CPU·hugepages VM을 만들면 새 폴더의 `vm.dedicated`(원본에서 물려받아도, 계획 64)
     crate::numa::require_privilege(
         &state,
@@ -1410,6 +1428,7 @@ fn overrides(
         no_numa: req.no_numa,
         hugepages: req.hugepages,
         no_hugepages: req.no_hugepages,
+        gpus: req.gpus.clone(),
         // 계획 88의 레이블·scsi 컨트롤러는 울타리와 함께 `with_k8s_fields`가 넣는다.
         ..CloneOverrides::default()
     };

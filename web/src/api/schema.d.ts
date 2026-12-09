@@ -10171,6 +10171,8 @@ export interface components {
              * @description 새 VM을 둘 폴더(계획 62). 없으면 원본의 폴더다.
              */
             folder?: string;
+            /** @description 새 VM의 GPU 청구 전체(계획 94 — 기능 `gpu`). `[]`는 GPU를 뺀다. 고정 장치(`device`)는 복제가 늘 뺀다. */
+            gpus?: components["schemas"]["GpuRequest"][];
             /** @description 새 VM의 hugepages(계획 64) */
             hugepages?: components["schemas"]["PageSize"];
             /** @description NIC 순번별 SDN 주소(계획 65, 주소 체계마다 하나까지). 빈 목록은 서브넷에서 새로 받는다. */
@@ -10229,6 +10231,11 @@ export interface components {
              * @description 새 VM을 둘 폴더 id(계획 62). 없으면 원본의 폴더다. 대상 폴더의 `vm.create`가 있어야 한다.
              */
             folder?: string;
+            /**
+             * @description 새 VM의 GPU 청구 전체(계획 94 — 기능 `gpu`, `POOL`·`profile`·`count`). `[]`는 GPU를 뺀다. 없으면 원본의 청구다
+             *     (고정 장치는 뺀다). 청구를 바꾸면 새 폴더의 `gpu.use`와 풀의 `allowed_folders`를 본다.
+             */
+            gpus?: components["schemas"]["GpuRequest"][];
             /** @description 새 VM의 hugepages(계획 64) */
             hugepages?: components["schemas"]["PageSize"];
             /**

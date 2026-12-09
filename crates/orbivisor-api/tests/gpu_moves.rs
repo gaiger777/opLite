@@ -550,6 +550,72 @@ async fn a_clone_keeps_the_gpu_claim_without_the_device() {
     assert_eq!(copy.spec.gpus, vec![GpuRequest::new("a100")]);
 }
 
+/// 배포 요청 `gpus`: 원본 청구를 바꾸고(`[]`는 뺀다), 없는 풀은 400, 풀이 허락하지 않은 폴더면 403이다.
+#[tokio::test]
+async fn a_deploy_sets_or_drops_the_gpu_claim() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    add_pool(&env, "a100").await;
+    let mut req = vm_request("src");
+    req["spec"]["gpus"] = json!([{ "pool": "a100" }]);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let deploy = |name: &str, gpus: Value| json!({ "name": name, "gpus": gpus });
+    let (status, task) = admin
+        .post(
+            "/vms/src/clone",
+            deploy("two", json!([{ "pool": "a100", "count": 2 }])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(admin.wait_task(&task).await["status"]["state"], "succeeded");
+    let two = env.cluster.get_by_name::<VmSpec>("two").unwrap().unwrap();
+    assert_eq!(
+        two.spec.gpus,
+        vec![GpuRequest {
+            count: 2,
+            ..GpuRequest::new("a100")
+        }]
+    );
+
+    let (status, task) = admin
+        .post("/vms/src/clone", deploy("none", json!([])))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(admin.wait_task(&task).await["status"]["state"], "succeeded");
+    let none = env.cluster.get_by_name::<VmSpec>("none").unwrap().unwrap();
+    assert!(none.spec.gpus.is_empty());
+
+    let (status, body) = admin
+        .post("/vms/src/clone", deploy("bad", json!([{ "pool": "nope" }])))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["message"], "gpu pool \"nope\" not found");
+
+    let (status, folder) = admin
+        .post("/folders", json!({ "name": "team", "kind": "vm" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{folder}");
+    let mut pool = env
+        .cluster
+        .get_by_name::<GpuPoolSpec>("a100")
+        .unwrap()
+        .unwrap();
+    pool.spec.allowed_folders = vec![folder["id"].as_str().unwrap().parse().unwrap()];
+    env.cluster
+        .update_spec(pool.id, None, pool.labels.clone(), &pool.spec)
+        .await
+        .unwrap();
+    let (status, body) = admin
+        .post(
+            "/vms/src/clone",
+            deploy("elsewhere", json!([{ "pool": "a100", "count": 2 }])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
 /// 클러스터 사이 라이브 옮기기도 GPU VM은 409 `gpu_live_migration_unsupported`(원격에 닿기 전에)
 #[tokio::test]
 async fn fleet_migrate_refuses_gpu_vms() {

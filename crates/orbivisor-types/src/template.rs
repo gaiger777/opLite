@@ -109,6 +109,10 @@ pub struct CloneOverrides {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub scsi_controller: bool,
+    /// 새 VM의 GPU 청구 전체(계획 94 — 기능 `gpu`). `[]`는 GPU를 뺀다. 고정 장치(`device`)는 복제가 늘 뺀다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub gpus: Option<Vec<crate::gpu::GpuRequest>>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -217,6 +221,9 @@ pub fn apply_overrides(spec: &VmSpec, ov: &CloneOverrides) -> Result<VmSpec, Tem
     }
     if ov.scsi_controller {
         new.scsi_controller = true;
+    }
+    if let Some(gpus) = &ov.gpus {
+        new.gpus.clone_from(gpus);
     }
     new.validate()?;
     Ok(new)
