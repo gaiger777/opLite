@@ -104,10 +104,15 @@ export function Picker({
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+      {/* 아주 넓은 창(`wide="xl"` — VM·노드 표)은 화면 맨 위 가운데에 붙인다. 패널 단추에 붙이면 단추가 화면 가운데쯤일 때
+          위아래 어느 쪽도 낮아(1280×720에서 표 두 줄) 창 높이를 화면만큼 쓰게 위에서 연다. */}
+      {wide === "xl" && (
+        <Popover.Anchor aria-hidden className="pointer-events-none fixed top-0 left-1/2 size-0" />
+      )}
       <Popover.Portal container={container ?? undefined}>
         <Popover.Content
-          align="start"
-          sideOffset={6}
+          align={wide === "xl" ? "center" : "start"}
+          sideOffset={wide === "xl" ? 12 : 6}
           collisionPadding={12}
           aria-labelledby={heading}
           className={cn("cx-pop", wide === "xl" ? "cx-pop-xl" : wide && "cx-pop-wide")}
