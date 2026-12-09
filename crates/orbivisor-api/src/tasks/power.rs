@@ -3,7 +3,7 @@
 //! 서브넷의 켜진 노드에서 돌며 매직 패킷을 보낸다. BMC·명령 깨우기는 리더가 하고 끝난 기록 Task로 남긴다(실행하지 않는다).
 
 use orbivisor_types::dpm::{
-    NodePowerSpec, StandbyFacts, WakeMethod, parse_mac, standby_check, wol_port,
+    NodePowerSpec, PowerPhase, StandbyFacts, WakeMethod, parse_mac, standby_check, wol_port,
 };
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskState};
@@ -56,6 +56,21 @@ fn facts(ctx: &Ctx, task: &Task) -> Result<StandbyFacts, String> {
     })
 }
 
+/// 리더가 `evacuating → powering_off`를 쓰는 쪽(`node_power::step`)은 대기 Task를 먼저 만들고 단계를 바로 뒤에 쓴다. 이 노드가
+/// 그 사이에 Task를 보면 단계가 아직 `evacuating`이다 — Raft 차례상 다음 쓰기가 곧 오므로 그동안 기다린다(넘으면 그대로 판정).
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn settled_facts(ctx: &Ctx, task: &Task) -> Result<StandbyFacts, String> {
+    let deadline = std::time::Instant::now() + SETTLE;
+    loop {
+        let f = facts(ctx, task)?;
+        if f.phase != Some(PowerPhase::Evacuating) || std::time::Instant::now() >= deadline {
+            return Ok(f);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// `node-standby`: 확인 → WoL 켜기(WoL 방법마다, 하나라도 실패하면 끄지 않음) → 성공 기록 → OS 정상 종료
 pub(super) async fn standby(ctx: &Ctx, task: &Task) -> Result<Option<String>, String> {
     let host = ctx
@@ -63,7 +78,7 @@ pub(super) async fn standby(ctx: &Ctx, task: &Task) -> Result<Option<String>, St
         .host_power
         .clone()
         .ok_or("this node cannot power itself off (no host power control)")?;
-    standby_check(&facts(ctx, task)?)?;
+    standby_check(&settled_facts(ctx, task).await?)?;
     let me = ctx.config.node;
     let spec = ctx
         .cluster

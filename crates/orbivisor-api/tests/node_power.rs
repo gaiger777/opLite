@@ -601,6 +601,57 @@ async fn the_standby_task_checks_enables_wol_and_powers_off() {
     assert_eq!(host.calls(), ["wol eno1", "poweroff"]);
 }
 
+/// 리더는 대기 Task를 만든 뒤에 단계를 `powering_off`로 쓴다(`step`). 끌 노드가 그 사이에 Task를 보면 아직 `evacuating`이므로
+/// 거절하지 않고 리더의 다음 쓰기를 잠깐 기다린다(CI dpm-it에서 dpm5가 "evacuating, not powering_off"로 대기에 실패하던 것).
+#[tokio::test]
+async fn the_standby_task_waits_for_powering_off_after_evacuating() {
+    let mut env = env().await;
+    let host = Arc::new(MemoryHostPower::default());
+    let h = host.clone();
+    env.stop_runner().await;
+    env.start_runner_config(Arc::new(FakeStorage::default()), move |c| {
+        c.host_power = Some(h);
+    })
+    .await;
+    let me = env.node;
+    let mut p: NodePower = Resource::new(
+        "node1",
+        serde_json::from_value(json!({ "wake": [{ "kind": "bmc" }] })).unwrap(),
+    );
+    p.id = me;
+    env.cluster.create(&p).await.unwrap();
+    let node = env.cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    env.cluster
+        .update_spec(
+            me,
+            None,
+            node.labels.clone(),
+            &NodeSpec {
+                maintenance: true,
+                ..node.spec
+            },
+        )
+        .await
+        .unwrap();
+    let mut status = power(&env, me);
+    status.phase = PowerPhase::Evacuating;
+    env.cluster
+        .update_status::<NodePowerSpec>(me, &status)
+        .await
+        .unwrap();
+    let admin = env.admin().await;
+    let t = new_task(&env, TaskOp::NodeStandby, me, me).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    status.phase = PowerPhase::PoweringOff;
+    env.cluster
+        .update_status::<NodePowerSpec>(me, &status)
+        .await
+        .unwrap();
+    let done = admin.wait_task(&json!({ "id": t })).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(host.calls(), ["poweroff"]);
+}
+
 /// 이 노드의 `node-wake`: 받은 길로 매직 패킷을 보낸다.
 #[tokio::test]
 async fn the_wake_task_sends_the_magic_packet() {
