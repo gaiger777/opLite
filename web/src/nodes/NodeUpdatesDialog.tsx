@@ -24,6 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useDpm } from "@/energy/api";
 import { codeMessage, errorMessage } from "@/i18n/errors";
 import { formatTime } from "@/lib/format";
 import { trackTask } from "@/tasks/tasks";
@@ -61,6 +62,11 @@ export function NodeUpdatesDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
+  // 대기 노드(계획 93)는 꺼져 있어 올라가지 않는다 — 업그레이드를 확인할 때만 묻는다
+  const dpm = useDpm(upgrading);
+  const standby = (dpm.data?.nodes ?? [])
+    .filter((n) => n.phase === "standby" || n.phase === "wake_failed")
+    .map((n) => n.name);
   const upgradeButton = useRef<HTMLButtonElement>(null);
   const updates = node.status.updates;
 
@@ -172,7 +178,11 @@ export function NodeUpdatesDialog({
         open={upgrading}
         onOpenChange={setUpgrading}
         title={t("nodes.updates.upgradeTitle", { name: node.name })}
-        description={t("nodes.updates.upgradeDescription")}
+        description={
+          standby.length > 0
+            ? `${t("nodes.updates.upgradeDescription")} ${t("nodes.updates.standby", { nodes: standby.join(", ") })}`
+            : t("nodes.updates.upgradeDescription")
+        }
         confirmLabel={t("nodes.updates.upgrade")}
         returnFocus={upgradeButton}
         onConfirm={async () => {

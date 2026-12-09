@@ -2192,6 +2192,7 @@
       "upgrading": "업그레이드 중…",
       "upgradeTitle": "{{name}}을(를) 업그레이드할까요?",
       "upgradeDescription": "VM은 계속 돌지만 orbivisord가 잠깐 다시 시작합니다. 다른 노드는 이 업그레이드가 끝난 뒤에 하세요.",
+      "standby": "대기 노드는 꺼져 있어 업그레이드되지 않습니다: {{nodes}}. 먼저 깨우세요(orbivisorctl node wake --all).",
       "errors": {
         "node_offline": "노드가 오프라인입니다."
       }

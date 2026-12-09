@@ -626,6 +626,50 @@ it("checks again and upgrades from the row menu", async () => {
   expect(posted).toEqual(["refresh", "upgrade"]);
 });
 
+it("warns before an upgrade that standby nodes stay on the old version (plan 93)", async () => {
+  cluster();
+  mockLists({ node: [updatable()] });
+  server.use(
+    http.get(apiUrl("/dpm"), () =>
+      HttpResponse.json({
+        settings: {},
+        standby: 1,
+        saved_wh: 0,
+        nodes: [
+          {
+            node: "n3",
+            name: "svc03",
+            phase: "standby",
+            since: 0,
+            dpm: "auto",
+            wake: [],
+            cycles: 0,
+            saved_wh: 0,
+          },
+          {
+            node: "n1",
+            name: "node-a",
+            phase: "active",
+            since: 0,
+            dpm: "auto",
+            wake: [],
+            cycles: 0,
+            saved_wh: 0,
+          },
+        ],
+      }),
+    ),
+  );
+  renderPage(<NodesPage />);
+  await userEvent.click(await screen.findByRole("button", { name: /^Updates for node-a:/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Updates for node-a" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Upgrade" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Upgrade node-a?" });
+  expect(
+    await within(confirm).findByText(/Nodes in standby are off and are not upgraded: svc03/),
+  ).toBeInTheDocument();
+});
+
 it("says why the upgrade did not start", async () => {
   cluster();
   mockLists({ node: [updatable()] });

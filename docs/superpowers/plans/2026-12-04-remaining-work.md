@@ -60,7 +60,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
   - 2026-12-08 실험실(앞당김 — 93-9·92-6·91-6·90-10, 가지 `fix/sdn-auto-settle`): 기록은 각 계획 문서. 실험실에서 찾아 고친 것 여덟 — SDN 자동 chassis 2초마다 다시 설치,
     CLI가 Task 경고를 안 찍음, 다시 합류한 노드 등록이 사라짐, 탄소 "unknown" 글, DPM 건너뛴 노드가 UUID, 공유 LVM `vgimportdevices` 안내, qcow2 공유 LVM 되돌리기 경합,
     iSCSI가 오래 끊긴 뒤 sanlock 잠금 공간 잃음. 남음: fleet 안내서 `docs/guide/fleet.md`, 90-10 웹·게스트·장애 주입, 91-6 풀 백업·TRIM·포털 둘.
-    작은 것: ~~`node wake --all`~~(2026-12-09)·대기 노드 업그레이드 안내·
+    작은 것: ~~`node wake --all`~~(2026-12-09)·~~대기 노드 업그레이드 안내~~(2026-12-09 — 노드 업그레이드 확인 창)·
     ~~`orbivisor_node_standby` 게이지 없음(설계에만)~~(2026-12-09 — 리더가 냄), ~~위젯 도움말 "10초마다"(실제 5초)~~(이미 "5초마다"), ~~식 `node.power_w`가 단위 종류 Rate라 `MiB/s` 같은 단위도 받음~~(2026-12-09 — `W`·`kW`만, 웹 식 해석기는 `power_w`를 아예 몰랐음 — 같이 고침), BMC 깨우기가
     하드웨어 감시의 (읽기 전용일 수 있는) 계정을 먼저 씀.
 - 계획 94 GPU(passthrough·vGPU·MIG, GPU 풀, 노드 그룹·아끼기, GPU 노드로만 가는 모든 이동 길·이동 정책·`vm move --cold`, NVML·sysfs 지표·Prometheus·경보 다섯, 할당량·계량·`gpu.use`, CLI·선언형·Terraform·웹): 설계·계획 작성(2026-12-08, 가지 `feat/plan94-gpu`) — `2026-12-08-plan94-gpu.md`. 주인 물음 8개는 권고안으로 진행(진짜 GPU 없음, 정책 기본 `block`, 아끼기 soft·80, MIG 정적).

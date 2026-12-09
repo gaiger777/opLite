@@ -2192,6 +2192,7 @@
       "upgrading": "Upgrading…",
       "upgradeTitle": "Upgrade {{name}}?",
       "upgradeDescription": "VMs keep running, but orbivisord restarts briefly. Upgrade other nodes after this upgrade finishes.",
+      "standby": "Nodes in standby are off and are not upgraded: {{nodes}}. Wake them first (orbivisorctl node wake --all).",
       "errors": {
         "node_offline": "The node is offline."
       }
