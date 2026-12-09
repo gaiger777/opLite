@@ -499,9 +499,16 @@ pub(super) async fn remove_deleted_state_dir(ctx: &Ctx, id: Uuid) {
     {
         return;
     }
-    if let Err(e) = ctx.cluster.read_index(SWEEP_READ_TIMEOUT).await {
-        tracing::debug!(vm = %id, error = %e, "cannot confirm the cluster state with the leader; leaving the VM state to the sweep");
-        return;
+    // 리더 확인은 부하·짧은 망 끊김에 한 번씩 실패한다. 바로 주기 정리(1시간 뒤)에 넘기면 지운 VM의 UEFI 변수·TPM 상태가
+    // 그만큼 남으므로 몇 번 다시 해 본다.
+    let mut attempt = 0;
+    while let Err(e) = ctx.cluster.read_index(SWEEP_READ_TIMEOUT).await {
+        attempt += 1;
+        if attempt == DELETED_READ_ATTEMPTS {
+            tracing::info!(vm = %id, error = %e, "cannot confirm the cluster state with the leader; leaving the VM state to the sweep");
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
     }
     if !matches!(ctx.hv.inspect(id).await, Ok(None)) {
         return;
@@ -528,6 +535,9 @@ pub(super) async fn remove_deleted_state_dir(ctx: &Ctx, id: Uuid) {
 
 /// 정리의 리더 확인 읽기를 기다리는 시간
 const SWEEP_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 지운 VM의 상태 디렉터리를 지우기 전 리더 확인을 해 보는 횟수(사이 4·8·16초)
+const DELETED_READ_ATTEMPTS: u32 = 4;
 
 /// 앞 정리 차례에 본 후보([`sweep_state_dirs`])
 #[derive(Debug, Default)]
