@@ -6,7 +6,7 @@
 //! 폴더다(서버의 목록과 같다). 계획 83: 공간(`workspace:/team-a`)은 모든 트리의 리소스를 담으므로 종류 트리의 경로가
 //! 공간을 지날 수 있다(`vm:/team-a/legacy`, 공간에 든 VM의 `--folder /team-a`). 같은 이름이면 종류 폴더가 먼저다.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 
 use anyhow::{Context, bail};
@@ -296,6 +296,23 @@ pub(crate) struct QuotaArgs {
     /// 백업이 차지하는 바이트 상한(VM 폴더 — 저장소 백업은 처음 쓴 바이트, `2T`, `none`은 지우기)
     #[arg(long, value_name = "SIZE|none")]
     backup_bytes: Option<String>,
+    /// GPU 풀마다 GPU 단위 수 상한(VM 폴더 — 켠 VM의 passthrough 장치·vGPU·MIG 인스턴스 하나 = 1, 여러 번, `POOL=none`은 지우기)
+    #[arg(long = "gpu", value_name = "POOL=N|POOL=none", value_parser = parse_gpu_quota)]
+    gpus: Vec<(String, Option<u32>)>,
+}
+
+/// `--gpu a100=2`, `--gpu a100=none`
+fn parse_gpu_quota(s: &str) -> Result<(String, Option<u32>), String> {
+    let bad = || format!("{s:?}: use POOL=N or POOL=none");
+    let (pool, n) = s.split_once('=').ok_or_else(bad)?;
+    if pool.is_empty() {
+        return Err(bad());
+    }
+    let n = match n {
+        "none" => None,
+        n => Some(n.parse::<u32>().map_err(|_| bad())?),
+    };
+    Ok((pool.into(), n))
 }
 
 impl QuotaArgs {
@@ -310,6 +327,7 @@ impl QuotaArgs {
             && self.networks.is_none()
             && self.load_balancers.is_none()
             && self.backup_bytes.is_none()
+            && self.gpus.is_empty()
     }
 
     /// 지금 할당량(`null`이면 없음)에 준 차원을 덮은 새 할당량
@@ -336,6 +354,24 @@ impl QuotaArgs {
                 Some(v) => {
                     q.insert(key.into(), json!(parse(v).map_err(anyhow::Error::msg)?));
                 }
+            }
+        }
+        if !self.gpus.is_empty() {
+            let mut gpus = q
+                .get("gpus")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            for (pool, n) in &self.gpus {
+                match n {
+                    Some(n) => gpus.insert(pool.clone(), json!(n)),
+                    None => gpus.remove(pool),
+                };
+            }
+            if gpus.is_empty() {
+                q.remove("gpus");
+            } else {
+                q.insert("gpus".into(), Value::Object(gpus));
             }
         }
         Ok(Value::Object(q))
@@ -396,6 +432,9 @@ fn quota_text(q: &Value) -> String {
     }
     if q["backup_bytes"].is_u64() {
         parts.push(format!("{} backups", bytes(&q["backup_bytes"])));
+    }
+    for (pool, n) in q["gpus"].as_object().into_iter().flatten() {
+        parts.push(format!("{} {pool} GPUs", cell(n)));
     }
     if parts.is_empty() {
         "-".into()
@@ -634,6 +673,39 @@ fn usage_lines(view: &Value) -> Vec<String> {
                 .get(binding)
                 .cloned()
                 .unwrap_or_else(|| binding.into());
+            line.push_str(&format!(" of {limit} (bound by {at})"));
+        }
+        lines.push(line);
+    }
+    // GPU(계획 94): 풀마다 쓰는 단위, 상한이 있으면 남은 몫이 가장 적은 폴더
+    let limits = view["limits"].as_array().cloned().unwrap_or_default();
+    let mut pools: BTreeSet<String> = usage["gpus"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(p, _)| p.clone())
+        .collect();
+    for l in &limits {
+        pools.extend(
+            l["quota"]["gpus"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(p, _)| p.clone()),
+        );
+    }
+    for pool in pools {
+        let used = usage["gpus"][&pool].as_u64().unwrap_or(0);
+        let mut line = format!("GPUs ({pool}): {used}");
+        let bound = limits
+            .iter()
+            .filter_map(|l| {
+                let limit = l["quota"]["gpus"][&pool].as_u64()?;
+                let left = limit.saturating_sub(l["usage"]["gpus"][&pool].as_u64().unwrap_or(0));
+                Some((left, limit, cell(&l["path"])))
+            })
+            .min_by_key(|(left, _, _)| *left);
+        if let Some((_, limit, at)) = bound {
             line.push_str(&format!(" of {limit} (bound by {at})"));
         }
         lines.push(line);
@@ -1941,6 +2013,7 @@ mod tests {
             networks: None,
             load_balancers: None,
             backup_bytes: None,
+            gpus: vec![],
         };
         let merged = q.apply(&json!({ "vcpus": 32, "vms": 2 })).unwrap();
         assert_eq!(
@@ -1952,6 +2025,26 @@ mod tests {
             "128.0GiB memory, 2.0TiB disk, 2 VMs, 8 dedicated vCPUs"
         );
         assert_eq!(quota_text(&Value::Null), "-");
+        // GPU 풀마다: 넣고 바꾸고 지우고, 다 지우면 칸을 뺀다
+        let g = QuotaArgs {
+            gpus: vec![("a100".into(), Some(2)), ("l40s".into(), None)],
+            ..Default::default()
+        };
+        let merged = g
+            .apply(&json!({ "vms": 2, "gpus": { "l40s": 4 } }))
+            .unwrap();
+        assert_eq!(merged, json!({ "vms": 2, "gpus": { "a100": 2 } }));
+        assert_eq!(quota_text(&merged), "2 VMs, 2 a100 GPUs");
+        let clear = QuotaArgs {
+            gpus: vec![("a100".into(), None)],
+            ..Default::default()
+        };
+        assert_eq!(clear.apply(&merged).unwrap(), json!({ "vms": 2 }));
+        assert_eq!(parse_gpu_quota("a100=3"), Ok(("a100".into(), Some(3))));
+        assert_eq!(parse_gpu_quota("a100=none"), Ok(("a100".into(), None)));
+        assert!(parse_gpu_quota("a100").is_err());
+        assert!(parse_gpu_quota("=2").is_err());
+        assert!(parse_gpu_quota("a100=-1").is_err());
         assert_eq!(parse_mib("512"), Ok(512));
         assert!(parse_mib("1000K").is_err());
         let bad = QuotaArgs {
@@ -1999,6 +2092,26 @@ mod tests {
         );
         assert!(
             !lines.iter().any(|l| l.starts_with("floating IPs")),
+            "{lines:?}"
+        );
+        // GPU: 풀마다, 남은 몫이 가장 적은 폴더가 묶는다(조상 /org는 a100 1개 남음, /org/team은 0개)
+        let lines = usage_lines(&json!({
+            "path": "/org/team",
+            "usage": { "vcpus": 0, "memory_mib": 0, "disk_bytes": 0, "vms": 1, "gpus": { "a100": 2 } },
+            "binding": {},
+            "limits": [
+                { "folder": "f2", "path": "/org/team", "quota": { "gpus": { "a100": 2 } },
+                  "usage": { "gpus": { "a100": 2 } } },
+                { "folder": "f1", "path": "/org", "quota": { "gpus": { "a100": 4, "l40s": 8 } },
+                  "usage": { "gpus": { "a100": 3 } } }
+            ]
+        }));
+        assert_eq!(
+            lines[lines.len() - 2..],
+            [
+                "GPUs (a100): 2 of 2 (bound by /org/team)".to_string(),
+                "GPUs (l40s): 0 of 8 (bound by /org)".to_string(),
+            ],
             "{lines:?}"
         );
         assert!(member_item("vm/").is_err());

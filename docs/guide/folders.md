@@ -348,6 +348,7 @@ orbivisorctl token list                        # SCOPE 열
 orbivisorctl folder quota set /teamA --vcpus 32 --memory 128G --disk 2T --vms 20
 orbivisorctl folder quota set /teamA --disk none     # 준 차원만 바꾼다. none은 그 차원을 지운다
 orbivisorctl folder quota set /db --dedicated-vcpus 16   # 전용 vCPU 상한(권한 vm.dedicated와 따로)
+orbivisorctl folder quota set /ml --gpu a100=4 --gpu l40s=8   # GPU 풀마다 GPU 단위 상한(켠 VM만 센다, a100=none은 지우기)
 orbivisorctl folder quota clear /teamA
 orbivisorctl folder usage /teamA
 # folder /teamA
