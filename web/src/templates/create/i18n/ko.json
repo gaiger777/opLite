@@ -71,7 +71,8 @@
       "panel": {
         "name": "이름·개수",
         "place": "풀·노드",
-        "start": "배포 뒤"
+        "start": "배포 뒤",
+        "gpu": "GPU"
       },
       "stay": "꺼 둔 채로",
       "sentence_one": "{{template}}에서 {{names}}을(를) 배포합니다({{mode}}).",
@@ -79,7 +80,17 @@
       "why": {
         "name": "템플릿 이름과 번호",
         "mode": "풀이 되면 빠른 연결 복제",
-        "pool": "템플릿의 풀 — 연결 복제가 됨"
+        "pool": "템플릿의 풀 — 연결 복제가 됨",
+        "gpu": "템플릿의 GPU"
+      },
+      "gpu": {
+        "pool": "GPU 풀",
+        "keep": "템플릿과 같게",
+        "none": "GPU 없음",
+        "profile": "프로필",
+        "count": "개수",
+        "hint": "새 VM은 템플릿 대신 이 GPU를 청합니다. 고정 장치는 복사하지 않습니다.",
+        "same": "템플릿과 같게 — {{gpus}}"
       }
     },
     "help": {

@@ -506,8 +506,7 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   파일을 읽지는 않음). vGPU 관리자는 형식 목록으로만 판정한다.
   라이선스(NLS) 상태는 보지 않는다.
 - **CLI·화면 빈틈**: `gpu pool create`는 셀렉터 풀만(손 장치·`allowed_folders`·`vf`는 `apply`/Terraform), 배치 규칙·HA 그룹·DR 계획의 GPU·그룹 칸, 폴더 할당량 `gpus`,
-  `usage --include gpu`, 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 VM GPU 청구 고치기(만들기·비우기 정책·게스트 지표만), 풀 `allowed_folders`·손
-  장치 편집, 역할 편집의 `gpu.use`, HA `waiting` 표시, fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은 프로필(GPU 화면의 쓰임 막대로 본다), 템플릿 배포 때 GPU 칸이
-  없다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
+  `usage --include gpu`, 노드 GPU 기록, `pin: soft`·`display`는 CLI 옵션이 없다. 웹에는 풀의 손 장치 편집, fleet 찾기 GPU 열, 용량 계획 화면의 풀 남은
+  프로필(GPU 화면의 쓰임 막대로 본다)이 없고, VM GPU 탭의 고치기는 청구가 하나일 때만이다. GPU 탭·노드 그룹 탭은 GPU가 없는 클러스터에도 보인다(열면 빈 상태).
 - 노드 그룹 `auto_gpu.pool`이 같은 선언 계획의 새 풀을 가리키면 400(풀을 먼저). 할당량 `gpus`는 API 요청 때만 센다(같은 VM 잠금 아래 차례로).
 - 웹 e2e 시험이 없다(시험 데몬에 가짜 GPU 노드를 만들 길이 없음 — vitest와 API 시험으로 덮음).

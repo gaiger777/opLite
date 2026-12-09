@@ -38,6 +38,15 @@ export interface DeployValues {
   node: string;
   start: boolean;
   vm: VmShape;
+  /** GPU 청구(계획 94): null은 템플릿 것 그대로, 풀이 빈 글이면 GPU 빼기 */
+  gpu: DeployGpu | null;
+}
+
+/** 배포가 주는 GPU 청구 하나(프로필은 passthrough면 빈 글) */
+export interface DeployGpu {
+  pool: string;
+  profile: string;
+  count: number;
 }
 
 /** 배포가 읽는 것 */
@@ -73,6 +82,7 @@ export function initialDeploy(w: DeployWorld): DeployValues {
     node: "",
     start: false,
     vm: emptyShape(deployBase(w)),
+    gpu: null,
   };
 }
 
@@ -147,7 +157,15 @@ export function deployOverrides(v: DeployValues, w: DeployWorld): DeployOverride
     start: v.start,
     cpu: r.cpu,
     numa: r.numa,
+    ...(v.gpu && { gpus: gpusOf(v.gpu) }),
   };
+}
+
+/** 배포 GPU 값의 청구 목록(풀이 빈 글이면 빈 목록 — GPU 빼기) */
+export function gpusOf(g: DeployGpu): NonNullable<CloneRequest["gpus"]> {
+  return g.pool === ""
+    ? []
+    : [{ pool: g.pool, ...(g.profile !== "" && { profile: g.profile }), count: g.count }];
 }
 
 /** VM마다의 `POST /vms/{key}/clone` 본문(차례대로 보낸다) */

@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 
 import type { Network, Principal, Vm, Volume } from "@/api/types";
+import { gpuNode, gpuPool } from "@/gpu/use/fixtures";
 import { resetTasks } from "@/tasks/tasks";
 import { deployRequests, initialDeploy } from "@/templates/create/deploy";
 import { TemplatesPage } from "@/templates/TemplatesPage";
@@ -320,6 +321,51 @@ it("builds the default deploy request like the old drawer", () => {
   expect(JSON.stringify(deployRequests({ ...v, mode: "linked", pool: "local" }, w))).toBe(
     '[{"name":"tmpl-1","linked":true,"pool":"local"},{"name":"tmpl-2","linked":true,"pool":"local"}]',
   );
+});
+
+it("deploys with another GPU claim or none", async () => {
+  const gpuTmpl: Vm = { ...tmpl, spec: { ...tmpl.spec, gpus: [{ pool: "a100", count: 1 }] } };
+  mockLists({
+    vm: [gpuTmpl],
+    volume: [root],
+    node: [gpuNode(NODE.id, NODE.name, 2)],
+    network: [lan],
+    "storage-pool": [pool("local")],
+  });
+  server.use(
+    http.get(apiUrl("/gpu-pools"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [gpuPool("a100"), gpuPool("l40s", { mode: "vgpu" })],
+      }),
+    ),
+  );
+  const bodies = captureDeploy();
+  renderPage(<TemplatesPage />);
+  const { user, dialog } = await openDeploy();
+  expect(within(dialog).getByText("Same as the template — a100")).toBeInTheDocument();
+  const picker = await openPanel(user, "GPU");
+  await user.selectOptions(within(picker).getByLabelText("GPU pool"), "l40s");
+  expect(within(picker).getByLabelText("Profile")).toHaveValue("L40S-4Q");
+  await user.selectOptions(within(picker).getByLabelText("Count"), "2");
+  await apply(user, picker);
+  await deploy(user);
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(JSON.stringify(bodies[0])).toBe(
+    '{"name":"tmpl-1","gpus":[{"pool":"l40s","profile":"L40S-4Q","count":2}]}',
+  );
+
+  // GPU 빼기는 빈 목록
+  const w = {
+    template: gpuTmpl,
+    vms: [gpuTmpl],
+    volumes: [root],
+    pools: [pool("local")],
+    nodes: [NODE],
+    networks: [lan],
+  };
+  const v = { ...initialDeploy(w), gpu: { pool: "", profile: "", count: 1 } };
+  expect(JSON.stringify(deployRequests(v, w))).toBe('[{"name":"tmpl-1","gpus":[]}]');
 });
 
 it("shows templates in the VM list and blocks starting them", async () => {

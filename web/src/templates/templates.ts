@@ -30,6 +30,8 @@ export interface DeployOverrides {
   folder?: string;
   cpu: { cpu_model?: string; cpu_flags?: string[] };
   numa: NumaOverride;
+  /** 새 VM의 GPU 청구 전체(없으면 템플릿 것, 빈 목록은 GPU 빼기 — 계획 94) */
+  gpus?: CloneRequest["gpus"];
 }
 
 /**
@@ -51,6 +53,7 @@ export function cloneBody(name: string, o: DeployOverrides): CloneRequest {
     ...(o.start && { start: true }),
     ...o.cpu,
     ...o.numa,
+    ...(o.gpus && { gpus: o.gpus }),
   };
 }
 

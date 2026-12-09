@@ -19,6 +19,16 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ChoiceList, PickerForm } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
 import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
+import { hasGpus, vmGpuText } from "@/gpu/use/gate";
+import { useGpuPools } from "@/gpu/use/api";
+import {
+  ancestors,
+  canUseGpu,
+  type GpuPool,
+  MAX_COUNT,
+  poolAllowed,
+  profilesOf,
+} from "@/gpu/use/model";
 import { errorMessage } from "@/i18n/errors";
 import { formatBytes } from "@/lib/format";
 import { settled } from "@/networks/create/common";
@@ -26,6 +36,7 @@ import { choosablePoolsOn } from "@/storage/pools";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { trackTask } from "@/tasks/tasks";
 import {
+  type DeployGpu,
   DEPLOY_VM,
   deployBase,
   deployProblems,
@@ -42,9 +53,11 @@ import { vmPanels } from "@/vmBuilder/panelSet";
 
 type CloneRequest = components["schemas"]["CloneRequest"];
 
-/** 배포 작성기가 읽는 것: 배포 세상 + 배포 노드에서 고를 수 있는 풀 */
+/** 배포 작성기가 읽는 것: 배포 세상 + 배포 노드에서 고를 수 있는 풀 + GPU 칸(GPU 노드가 있고 `gpu.use`면)과 쓸 수 있는 GPU 풀 */
 interface World extends DeployWorld {
   usablePools: readonly { id: string; name: string }[];
+  gpuOn: boolean;
+  gpuPools: readonly GpuPool[];
 }
 type Ctx = CreateCtx<World>;
 type P = PickerProps<DeployValues, World>;
@@ -258,6 +271,112 @@ function PlacePicker(p: P) {
   );
 }
 
+/** GPU 값의 짧은 글(`2× a100`·`L40S-4Q`·GPU 없음) */
+function gpuText(t: TFunction, g: DeployGpu) {
+  if (g.pool === "") {
+    return t("vmSideCreate.deploy.gpu.none");
+  }
+  return `${g.count > 1 ? `${g.count}× ` : ""}${g.profile || g.pool}`;
+}
+
+/** GPU 풀(템플릿과 같게·없음·풀)·프로필(vgpu·mig)·개수 */
+function GpuPicker(p: P) {
+  const { t } = useTranslation();
+  const pools = p.ctx.world.gpuPools;
+  return (
+    <Draft p={p}>
+      {(d, set) => {
+        const chosen = d.gpu ? pools.find((x) => x.name === d.gpu?.pool) : undefined;
+        const profiles = chosen && chosen.spec.mode !== "passthrough" ? profilesOf(chosen) : [];
+        const pick = (pool: string) => {
+          if (pool === "keep") {
+            set({ gpu: null });
+            return;
+          }
+          const x = pools.find((q) => q.name === pool);
+          const profile = x ? (profilesOf(x).find((r) => r.profile !== "")?.profile ?? "") : "";
+          set({ gpu: { pool, profile, count: d.gpu?.count ?? 1 } });
+        };
+        return (
+          <>
+            <Field
+              id="deploy-gpu-pool"
+              label={t("vmSideCreate.deploy.gpu.pool")}
+              help={t("vmSideCreate.deploy.gpu.hint")}
+            >
+              {(a11y) => (
+                <NativeSelect
+                  {...a11y}
+                  id="deploy-gpu-pool"
+                  className="w-full"
+                  value={d.gpu === null ? "keep" : d.gpu.pool}
+                  onChange={(e) => pick(e.target.value)}
+                >
+                  <NativeSelectOption value="keep">
+                    {t("vmSideCreate.deploy.gpu.keep")}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="">
+                    {t("vmSideCreate.deploy.gpu.none")}
+                  </NativeSelectOption>
+                  {pools.map((x) => (
+                    <NativeSelectOption key={x.id} value={x.name}>
+                      {x.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+            {d.gpu && d.gpu.pool !== "" && (
+              <div className="grid items-start gap-3 sm:grid-cols-2">
+                {profiles.length > 0 && (
+                  <Field id="deploy-gpu-profile" label={t("vmSideCreate.deploy.gpu.profile")}>
+                    {(a11y) => (
+                      <NativeSelect
+                        {...a11y}
+                        id="deploy-gpu-profile"
+                        className="w-full"
+                        value={d.gpu?.profile ?? ""}
+                        onChange={(e) =>
+                          d.gpu && set({ gpu: { ...d.gpu, profile: e.target.value } })
+                        }
+                      >
+                        {profiles.map((x) => (
+                          <NativeSelectOption key={x.profile} value={x.profile}>
+                            {x.profile}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    )}
+                  </Field>
+                )}
+                <Field id="deploy-gpu-count" label={t("vmSideCreate.deploy.gpu.count")}>
+                  {(a11y) => (
+                    <NativeSelect
+                      {...a11y}
+                      id="deploy-gpu-count"
+                      className="w-full"
+                      value={String(d.gpu?.count ?? 1)}
+                      onChange={(e) =>
+                        d.gpu && set({ gpu: { ...d.gpu, count: Number(e.target.value) } })
+                      }
+                    >
+                      {Array.from({ length: MAX_COUNT }, (_, i) => i + 1).map((n) => (
+                        <NativeSelectOption key={n} value={String(n)}>
+                          {n}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                </Field>
+              </div>
+            )}
+          </>
+        );
+      }}
+    </Draft>
+  );
+}
+
 function StartPicker({ v, choose }: P) {
   const { t } = useTranslation();
   return (
@@ -335,6 +454,21 @@ export function deploySpec(
         cloudInitNote: t("vmSideCreate.deploy.ciNote"),
       }),
       {
+        id: "gpu",
+        title: t("vmSideCreate.deploy.panel.gpu"),
+        at: { col: 1, row: 5 },
+        visible: (_v, ctx) => ctx.world.gpuOn,
+        summary: (v, ctx) =>
+          v.gpu
+            ? gpuText(t, v.gpu)
+            : vmGpuText(ctx.world.template)
+              ? t("vmSideCreate.deploy.gpu.same", { gpus: vmGpuText(ctx.world.template) })
+              : t("vmSideCreate.deploy.gpu.none"),
+        filled: () => true,
+        auto: (v) => (v.gpu === null ? t("vmSideCreate.deploy.why.gpu") : null),
+        picker: (p) => <GpuPicker {...p} />,
+      },
+      {
         id: "start",
         title: t("vmSideCreate.deploy.panel.start"),
         at: { col: 2, row: 4 },
@@ -397,6 +531,11 @@ export function DeployCreate({ template, onClose }: { template: Vm; onClose(): v
   const nodes = useList("node");
   const networks = useList("network");
   const poolNodes = usePoolNodes();
+  const folders = useList("folder");
+  // GPU 칸(계획 94): GPU를 알린 노드가 있고 템플릿 폴더에 `gpu.use`가 있을 때만 — 없으면 GPU 풀을 묻지 않는다.
+  const folder = template.spec.folder ?? "";
+  const gpuOn = hasGpus(nodes.data) && canUseGpu(perms, folder);
+  const gpuPools = useGpuPools(gpuOn);
   const serving = useOptionalPrincipal()?.node?.id;
   // 볼륨 목록을 읽어야 디스크와 연결 가능 여부를 안다.
   const ready =
@@ -414,6 +553,10 @@ export function DeployCreate({ template, onClose }: { template: Vm; onClose(): v
   const world: World = {
     ...base,
     usablePools: choosablePoolsOn(pools.data ?? [], poolNodes, taskNode(base, serving)),
+    gpuOn,
+    gpuPools: (gpuPools.data ?? []).filter((p) =>
+      poolAllowed(p, folder, (f) => ancestors(folders.data ?? [], f)),
+    ),
   };
   const ctx: Ctx = { world, perms, folder: "", ready };
   const spec = useMemo(

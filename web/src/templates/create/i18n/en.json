@@ -71,7 +71,8 @@
       "panel": {
         "name": "Name and count",
         "place": "Pool and node",
-        "start": "After deploying"
+        "start": "After deploying",
+        "gpu": "GPU"
       },
       "stay": "Leave it stopped",
       "sentence_one": "Deploy {{names}} from {{template}} ({{mode}}).",
@@ -79,7 +80,17 @@
       "why": {
         "name": "The template name and a number",
         "mode": "Fast linked clones where the pool can",
-        "pool": "The template's pool — linked clones work"
+        "pool": "The template's pool — linked clones work",
+        "gpu": "The template's GPUs"
+      },
+      "gpu": {
+        "pool": "GPU pool",
+        "keep": "Same as the template",
+        "none": "No GPU",
+        "profile": "Profile",
+        "count": "Count",
+        "hint": "The new VMs claim these GPUs instead of the template's. Pinned devices are never copied.",
+        "same": "Same as the template — {{gpus}}"
       }
     },
     "help": {
