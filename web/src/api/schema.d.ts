@@ -29268,6 +29268,11 @@ export interface components {
              * @description VM 전력 몫의 kWh(소수 셋째 자리, 계획 93-3 — 0이면 빠짐: 전력을 재지 않았거나 기능이 없는 클러스터)
              */
             energy_kwh?: number;
+            /**
+             * @description GPU 풀·프로필마다 GPU 단위·시간(계획 94 — 내보내기 `include=gpu`의 `gpu_hours_*` 열과 같은 값, 풀·프로필 차례). GPU를 쓰지
+             *     않았으면 빠짐.
+             */
+            gpu?: components["schemas"]["UsageGpuHours"][];
             /** Format: int64 */
             measured_ms: number;
             /**
@@ -29360,6 +29365,17 @@ export interface components {
             path: string;
             /** @description 이 폴더와 그 아래에 있던 VM 수 */
             vms: number;
+        };
+        /** @description GPU 풀·프로필 하나의 GPU 단위·시간 */
+        UsageGpuHours: {
+            /**
+             * Format: double
+             * @description GPU 단위·시간(소수 셋째 자리)
+             */
+            hours: number;
+            pool: string;
+            /** @description vGPU 형식·MIG 프로필(passthrough는 없다) */
+            profile?: string;
         };
         /** @description 모든 사용량 답의 머리 */
         UsagePeriod: {

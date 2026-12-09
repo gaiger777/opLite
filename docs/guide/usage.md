@@ -151,6 +151,7 @@ orbivisorctl usage vm web-01 --period 1w             # 할당 구간 표 + 단�
 orbivisorctl usage folders --period this-month
 orbivisorctl usage volumes --unattached
 orbivisorctl usage --include energy -o csv > energy.csv   # 끝에 energy_kwh·co2_kg(계획 93)
+orbivisorctl usage --include energy,gpu -o csv > all.csv  # 그 뒤에 gpu_hours_*(계획 94)
 ```
 
 표의 시각은 연도 포함 절대 시각이다. `-o csv`는 서버 내보내기를 그대로 받는다(아래 열). `-o json`은 API 답 그대로.
@@ -210,7 +211,8 @@ RFC 4180, UTF-8(BOM 없음), 줄 끝 LF, 열 이름·차례 고정(영어 snake_
 | `co2_kg` | kg CO₂e | 잰 때의 강도로 셈한 탄소(셋째 자리) |
 
 `include=gpu`(계획 94)면 그 뒤에 표에 나온 GPU (풀, 프로필)마다 `gpu_hours_<풀>_<프로필>`(passthrough는 `gpu_hours_<풀>`, GPU 시간 — 셋째 자리, 할당 하나 = 1)
-열이 붙는다(`vms`·`vm`·`folders`). GPU를 쓰지 않으면 열이 없다. CLI `usage --include`는 아직 `energy`만 받는다 — API로 받는다([GPU 할당량·계량](gpu.md#할당량계량)).
+열이 붙는다(`vms`·`vm`·`folders`). GPU를 쓰지 않으면 열이 없다. CLI는 `usage --include gpu`(`energy,gpu`로 함께 — 표에는 GPU 단위·시간 합 `GPU_H`), 질의 답의
+합에는 `gpu: [{pool, profile?, hours}]`가 든다([GPU 할당량·계량](gpu.md#할당량계량)).
 
 요금 쪽이 다른 반올림·단위로 다시 셈하려면 원 정수 열을 쓴다(예: vCPU·시간 = `vcpu_ms_running` ÷ 3,600,000).
 

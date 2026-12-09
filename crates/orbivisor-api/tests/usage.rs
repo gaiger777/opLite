@@ -965,4 +965,23 @@ async fn gpu_hours_export_columns_only_with_include() {
     .await;
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["rows"][0]["gpu_hours_a100"], json!(1.0), "{body}");
+    // 질의 답(`/usage/vms`)의 합에도 풀·프로필마다 GPU 시간(쓰지 않은 VM은 칸이 없다)
+    let (status, list) = admin.get(&format!("/usage/vms?{w}")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let gpu = json!([
+        { "pool": "a100", "hours": 24.0 },
+        { "pool": "mig", "profile": "1g.10gb", "hours": 24.0 },
+    ]);
+    let row = |name: &str| {
+        list["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(row("alpha")["gpu"], gpu, "{list}");
+    assert!(row("beta").get("gpu").is_none(), "{list}");
+    assert_eq!(list["totals"]["gpu"], gpu, "{list}");
 }

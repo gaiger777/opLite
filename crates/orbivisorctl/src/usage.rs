@@ -2,6 +2,7 @@
 //! 합(`usage folders`), 볼륨 GiB·시간(`usage volumes --unattached`). `-o csv`는 서버의 내보내기(`/usage/export` — 열·차례
 //! 고정, 바이트까지 결정적)를 그대로, `-o json`은 질의 답을 그대로 낸다. 표의 시각은 연도를 넣은 절대 시각(시간대 — 기본은 이
 //! 컴퓨터의 시간대)이다. `--include energy`(계획 93-3)면 표에 VM 전력 kWh·탄소 kg 열을, CSV에 내보내기 끝 두 열을 더한다.
+//! `--include gpu`(계획 94)면 표에 GPU 단위·시간 합 열을, CSV에 풀·프로필마다 `gpu_hours_*` 열을 더한다(함께 쓰면 `energy,gpu`).
 
 use std::io::Write;
 
@@ -58,9 +59,9 @@ pub(crate) struct UsageArgs {
     /// 템플릿이던 구간도
     #[arg(long)]
     templates: bool,
-    /// 더 볼 것: `energy`(VM 전력 kWh·탄소 kg 열)
-    #[arg(long, value_name = "WHAT", value_parser = ["energy"])]
-    include: Option<String>,
+    /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+    #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
+    include: Vec<String>,
     /// 정렬(`name`·`folder`·`vcpu_hours_running`·`net_rx_packets`·`energy_kwh` …)
     #[arg(long)]
     sort: Option<String>,
@@ -77,9 +78,9 @@ pub(crate) enum UsageCmd {
         /// 단계: `hour`·`day`·`week`·`month`·`year`(기본은 기간 길이로)
         #[arg(long)]
         step: Option<String>,
-        /// 더 볼 것: `energy`(VM 전력 kWh·탄소 kg 열)
-        #[arg(long, value_name = "WHAT", value_parser = ["energy"])]
-        include: Option<String>,
+        /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+        #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
+        include: Vec<String>,
     },
     /// 폴더별 합(그 아래 폴더 포함 — 구간마다 그때 폴더로 나눔)
     Folders {
@@ -91,9 +92,9 @@ pub(crate) enum UsageCmd {
         /// 지운 VM도
         #[arg(long)]
         deleted: bool,
-        /// 더 볼 것: `energy`(VM 전력 kWh·탄소 kg 열)
-        #[arg(long, value_name = "WHAT", value_parser = ["energy"])]
-        include: Option<String>,
+        /// 더 볼 것(쉼표로): `energy`(VM 전력 kWh·탄소 kg 열), `gpu`(GPU 단위·시간 열)
+        #[arg(long, value_name = "WHAT", value_parser = ["energy", "gpu"], value_delimiter = ',')]
+        include: Vec<String>,
     },
     /// 볼륨 GiB·시간
     Volumes {
@@ -203,13 +204,50 @@ const AMOUNT_HEADERS: [&str; 11] = [
     "QUALITY",
 ];
 
-/// 합 칸 머리(`energy`면 TX_PKT 뒤에 KWH·CO2_KG)
-fn amount_headers(energy: bool) -> Vec<&'static str> {
+/// `--include`가 더하는 열
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Extra {
+    energy: bool,
+    gpu: bool,
+}
+
+impl Extra {
+    fn of(include: &[String]) -> Self {
+        let has = |w: &str| include.iter().any(|i| i == w);
+        Extra {
+            energy: has("energy"),
+            gpu: has("gpu"),
+        }
+    }
+}
+
+/// 합 칸 머리(`energy`면 TX_PKT 뒤에 KWH·CO2_KG, `gpu`면 그 뒤에 GPU_H)
+fn amount_headers(x: Extra) -> Vec<&'static str> {
     let mut h = AMOUNT_HEADERS.to_vec();
-    if energy {
-        h.splice(9..9, ["KWH", "CO2_KG"]);
+    let mut at = 9;
+    if x.energy {
+        h.splice(at..at, ["KWH", "CO2_KG"]);
+        at += 2;
+    }
+    if x.gpu {
+        h.insert(at, "GPU_H");
     }
     h
+}
+
+/// GPU 단위·시간 합(풀·프로필마다 칸의 합 — 쓰지 않았으면 `-`)
+fn gpu_cell(v: &Value) -> String {
+    let hours: Vec<f64> = v["gpu"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g["hours"].as_f64())
+        .collect();
+    if hours.is_empty() {
+        "-".into()
+    } else {
+        format!("{:.3}", hours.iter().sum::<f64>())
+    }
 }
 
 /// 전력 칸(0이면 서버가 싣지 않는다 — `-`)
@@ -217,7 +255,7 @@ fn energy_cell(v: &Value) -> String {
     if v.is_null() { "-".into() } else { dec(v) }
 }
 
-fn amounts(v: &Value, energy: bool) -> Vec<String> {
+fn amounts(v: &Value, x: Extra) -> Vec<String> {
     let mut row = vec![
         dec(&v["running_hours"]),
         dec(&v["vcpu_hours_running"]),
@@ -233,11 +271,16 @@ fn amounts(v: &Value, energy: bool) -> Vec<String> {
             .map_or_else(|| "-".into(), |c| format!("{:.1}%", c * 100.0)),
         quality(v),
     ];
-    if energy {
+    let mut at = 9;
+    if x.energy {
         row.splice(
-            9..9,
+            at..at,
             [energy_cell(&v["energy_kwh"]), energy_cell(&v["co2_kg"])],
         );
+        at += 2;
+    }
+    if x.gpu {
+        row.insert(at, gpu_cell(v));
     }
     row
 }
@@ -282,7 +325,7 @@ async fn folder_id(client: &Client, folder: Option<&str>) -> anyhow::Result<Opti
     }
 }
 
-fn include(deleted: bool, templates: bool, energy: bool, q: &mut Vec<(String, String)>) {
+fn include(deleted: bool, templates: bool, x: Extra, q: &mut Vec<(String, String)>) {
     let mut inc = Vec::new();
     if deleted {
         inc.push("deleted");
@@ -290,8 +333,11 @@ fn include(deleted: bool, templates: bool, energy: bool, q: &mut Vec<(String, St
     if templates {
         inc.push("templates");
     }
-    if energy {
+    if x.energy {
         inc.push("energy");
+    }
+    if x.gpu {
+        inc.push("gpu");
     }
     if !inc.is_empty() {
         q.push(("include".into(), inc.join(",")));
@@ -317,8 +363,8 @@ pub(crate) async fn usage(
             if let Some(s) = &args.sort {
                 q.push(("sort".into(), s.clone()));
             }
-            let energy = args.include.is_some();
-            include(args.deleted, args.templates, energy, &mut q);
+            let extra = Extra::of(&args.include);
+            include(args.deleted, args.templates, extra, &mut q);
             if output == UsageOut::Csv {
                 return export_csv(client, "vms", q, out).await;
             }
@@ -345,7 +391,7 @@ pub(crate) async fn usage(
             }
             writeln!(out, "{}", period_line(&list, &tz))?;
             let mut headers = vec!["NAME", "FOLDER"];
-            headers.extend(amount_headers(energy));
+            headers.extend(amount_headers(extra));
             let mut rows: Vec<Vec<String>> = list["rows"]
                 .as_array()
                 .into_iter()
@@ -356,12 +402,12 @@ pub(crate) async fn usage(
                         name.push_str(" (deleted)");
                     }
                     let mut row = vec![name, cell(&r["folder_path"])];
-                    row.extend(amounts(r, energy));
+                    row.extend(amounts(r, extra));
                     row
                 })
                 .collect();
             let mut total_row = vec!["TOTAL".to_string(), String::new()];
-            total_row.extend(amounts(&list["totals"], energy));
+            total_row.extend(amounts(&list["totals"], extra));
             rows.push(total_row);
             table(out, &headers, &rows)?;
         }
@@ -376,8 +422,8 @@ pub(crate) async fn usage(
             if let Some(s) = &step {
                 q.push(("step".into(), s.clone()));
             }
-            let energy = inc.is_some();
-            include(false, false, energy, &mut q);
+            let extra = Extra::of(&inc);
+            include(false, false, extra, &mut q);
             if output == UsageOut::Csv {
                 q.push(("vm".into(), vm.clone()));
                 return export_csv(client, "vm", q, out).await;
@@ -446,19 +492,19 @@ pub(crate) async fn usage(
             )?;
             writeln!(out)?;
             let mut headers = vec!["PERIOD"];
-            headers.extend(amount_headers(energy));
+            headers.extend(amount_headers(extra));
             let mut bars: Vec<Vec<String>> = v["bars"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|b| {
                     let mut row = vec![cell(&b["label"])];
-                    row.extend(amounts(b, energy));
+                    row.extend(amounts(b, extra));
                     row
                 })
                 .collect();
             let mut total_row = vec!["TOTAL".to_string()];
-            total_row.extend(amounts(&v["totals"], energy));
+            total_row.extend(amounts(&v["totals"], extra));
             bars.push(total_row);
             table(out, &headers, &bars)?;
         }
@@ -473,8 +519,8 @@ pub(crate) async fn usage(
             if let Some(f) = folder_id(client, folder.as_deref()).await? {
                 q.push(("folder".into(), f));
             }
-            let energy = inc.is_some();
-            include(deleted, false, energy, &mut q);
+            let extra = Extra::of(&inc);
+            include(deleted, false, extra, &mut q);
             if output == UsageOut::Csv {
                 return export_csv(client, "folders", q, out).await;
             }
@@ -484,7 +530,7 @@ pub(crate) async fn usage(
             }
             writeln!(out, "{}", period_line(&v, &tz))?;
             let mut headers = vec!["PATH", "VMS"];
-            headers.extend(amount_headers(energy));
+            headers.extend(amount_headers(extra));
             let rows: Vec<Vec<String>> = v["rows"]
                 .as_array()
                 .into_iter()
@@ -495,7 +541,7 @@ pub(crate) async fn usage(
                         path.push_str(" (deleted)");
                     }
                     let mut row = vec![path, cell(&r["vms"])];
-                    row.extend(amounts(r, energy));
+                    row.extend(amounts(r, extra));
                     row
                 })
                 .collect();
@@ -511,7 +557,7 @@ pub(crate) async fn usage(
             if unattached {
                 q.push(("attached".into(), "false".into()));
             }
-            include(deleted, false, false, &mut q);
+            include(deleted, false, Extra::default(), &mut q);
             if output == UsageOut::Csv {
                 return export_csv(client, "volumes", q, out).await;
             }
@@ -597,7 +643,7 @@ mod tests {
             search: None,
             deleted: true,
             templates: false,
-            include: None,
+            include: vec![],
             sort: None,
         };
         usage(&client, args, UsageOut::Table, &mut out)
@@ -641,7 +687,7 @@ mod tests {
             search: None,
             deleted: false,
             templates: false,
-            include: None,
+            include: vec![],
             sort: None,
         };
         usage(&client, args, UsageOut::Csv, &mut out).await.unwrap();
@@ -682,14 +728,14 @@ mod tests {
                     ..UsageRange::default()
                 },
                 step: None,
-                include: None,
+                include: vec![],
             }),
             range: UsageRange::default(),
             folder: None,
             search: None,
             deleted: false,
             templates: false,
-            include: None,
+            include: vec![],
             sort: None,
         };
         usage(&client, args, UsageOut::Table, &mut out)
@@ -731,7 +777,7 @@ mod tests {
             search: None,
             deleted: false,
             templates: false,
-            include: Some("energy".into()),
+            include: vec!["energy".into()],
             sort: Some("energy_kwh".into()),
         };
         usage(&client, args, UsageOut::Table, &mut out)
@@ -763,14 +809,14 @@ mod tests {
                 },
                 folder: None,
                 deleted: false,
-                include: Some("energy".into()),
+                include: vec!["energy".into()],
             }),
             range: UsageRange::default(),
             folder: None,
             search: None,
             deleted: false,
             templates: false,
-            include: None,
+            include: vec![],
             sort: None,
         };
         let mut out = Vec::new();
@@ -779,6 +825,43 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap()[0].path(),
             "/api/v1/usage/export?tz=UTC&include=energy&kind=folders&format=csv"
+        );
+    }
+
+    /// 계획 94: `--include energy,gpu`면 `include=energy,gpu`를 보내고 CO2_KG 뒤에 GPU_H(풀·프로필 합, 없으면 `-`)
+    #[tokio::test]
+    async fn include_gpu_adds_gpu_hours_column() {
+        let mut v = list();
+        v["rows"][0]["gpu"] = json!([{ "pool": "a100", "hours": 2.5 }, { "pool": "mig", "profile": "1g.10gb", "hours": 1.0 }]);
+        v["totals"]["gpu"] = v["rows"][0]["gpu"].clone();
+        let (client, seen) = fake_api_with(move |_| Reply::Json(200, v.clone())).await;
+        let mut out = Vec::new();
+        #[derive(clap::Parser)]
+        struct T {
+            #[command(flatten)]
+            args: UsageArgs,
+        }
+        let t = <T as clap::Parser>::try_parse_from([
+            "usage",
+            "--period",
+            "today",
+            "--tz",
+            "UTC",
+            "--include",
+            "energy,gpu",
+        ])
+        .unwrap();
+        usage(&client, t.args, UsageOut::Table, &mut out)
+            .await
+            .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[1].contains("KWH  CO2_KG  GPU_H  COVER"), "{text}");
+        assert!(lines[2].contains("  -    -       3.500  100.0%"), "{text}");
+        assert!(lines[3].contains("  -    -       -      50.0%"), "{text}");
+        assert_eq!(
+            seen.lock().unwrap()[0].path(),
+            "/api/v1/usage/vms?period=today&tz=UTC&include=energy%2Cgpu&per_page=1000"
         );
     }
 }

@@ -316,6 +316,23 @@ pub struct UsageAmounts {
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     #[schema(default)]
     pub co2_kg: f64,
+    /// GPU 풀·프로필마다 GPU 단위·시간(계획 94 — 내보내기 `include=gpu`의 `gpu_hours_*` 열과 같은 값, 풀·프로필 차례). GPU를 쓰지
+    /// 않았으면 빠짐.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(default)]
+    pub gpu: Vec<UsageGpuHours>,
+}
+
+/// GPU 풀·프로필 하나의 GPU 단위·시간
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct UsageGpuHours {
+    pub pool: String,
+    /// vGPU 형식·MIG 프로필(passthrough는 없다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub profile: Option<String>,
+    /// GPU 단위·시간(소수 셋째 자리)
+    pub hours: f64,
 }
 
 fn is_zero_f64(v: &f64) -> bool {
@@ -360,6 +377,23 @@ impl UsageAmounts {
             measured_ms: u.measured_ms,
             energy_kwh: milli(acc.energy_kwh_milli()),
             co2_kg: milli(acc.co2_kg_milli()),
+            gpu: {
+                let mut gpu: Vec<UsageGpuHours> = u
+                    .gpu
+                    .iter()
+                    .filter(|g| g.seconds > 0)
+                    .map(|g| UsageGpuHours {
+                        pool: g.pool.clone(),
+                        profile: g.profile.clone(),
+                        hours: milli(orbivisor_types::metering::round_div3(
+                            u128::from(g.seconds),
+                            3600,
+                        )),
+                    })
+                    .collect();
+                gpu.sort_by(|a, b| (&a.pool, &a.profile).cmp(&(&b.pool, &b.profile)));
+                gpu
+            },
         }
     }
 }
