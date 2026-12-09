@@ -1,5 +1,5 @@
 //! 노드 전원 관리(계획 93-5): `node power-settings get|set|delete`(깨우기 방법·DPM 넣기/빼기·대기 전력), `node standby`(판정·
-//! `--dry-run` 미리 보기), `node wake`, `node power-test`. 93-1의 `node power`(전력 값)와 겹치지 않게 설정은 `power-settings`다.
+//! `--dry-run` 미리 보기), `node wake`(`--all`), `node power-test`. 93-1의 `node power`(전력 값)와 겹치지 않게 설정은 `power-settings`다.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -195,6 +195,45 @@ pub(crate) async fn wake(
     Ok(())
 }
 
+/// `node wake --all`: 대기(`standby`)·깨우기 실패(`wake_failed`) 노드(`GET /dpm`, 이름 순)를 모두 깨운다
+pub(crate) async fn wake_all(
+    client: &Client,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let status = client.get("/dpm").await?;
+    let names: Vec<&str> = status["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| matches!(n["phase"].as_str(), Some("standby" | "wake_failed")))
+        .filter_map(|n| n["name"].as_str())
+        .collect();
+    if json_out {
+        let mut tasks = Vec::new();
+        for name in names {
+            let path = format!("/nodes/{}/wake", seg(name));
+            tasks.push(
+                client
+                    .post(&path, &json!({}))
+                    .await
+                    .with_context(|| format!("node {name}"))?,
+            );
+        }
+        print_json(out, &Value::Array(tasks))?;
+        return Ok(());
+    }
+    if names.is_empty() {
+        writeln!(out, "no node is in standby")?;
+    }
+    for name in names {
+        wake(client, name, None, false, false, out)
+            .await
+            .with_context(|| format!("node {name}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +285,57 @@ mod tests {
         );
         assert_eq!(seen[1].body, view["spec"]);
         assert_eq!(seen[1].if_match.as_deref(), Some("4"));
+    }
+
+    /// `node wake --all`: `GET /dpm`의 대기·깨우기 실패 노드마다 깨우기(다른 단계는 건드리지 않음)
+    #[tokio::test]
+    async fn wake_all_wakes_every_standby_node() {
+        let (client, seen) = fake_api(|method, _| {
+            if method == "GET" {
+                (
+                    200,
+                    json!({ "settings": {}, "standby": 2, "saved_wh": 0, "nodes": [
+                    { "node": "n2", "name": "svc02", "phase": "standby" },
+                    { "node": "n3", "name": "svc03", "phase": "active" },
+                    { "node": "n4", "name": "svc04", "phase": "wake_failed" },
+                ] }),
+                )
+            } else {
+                (202, json!({ "id": "t1", "status": { "state": "pending" } }))
+            }
+        })
+        .await;
+        let mut out = Vec::new();
+        wake_all(&client, false, &mut out).await.unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "node svc02: waking (task t1)\nnode svc04: waking (task t1)\n"
+        );
+        let paths: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.path().to_string())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/api/v1/dpm",
+                "/api/v1/nodes/svc02/wake",
+                "/api/v1/nodes/svc04/wake"
+            ]
+        );
+
+        let (client, _) = fake_api(|_, _| {
+            (
+                200,
+                json!({ "settings": {}, "standby": 0, "saved_wh": 0, "nodes": [] }),
+            )
+        })
+        .await;
+        let mut out = Vec::new();
+        wake_all(&client, false, &mut out).await.unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "no node is in standby\n");
     }
 
     #[tokio::test]

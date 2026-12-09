@@ -300,6 +300,7 @@ orbivisorctl node standby svc04 --dry-run     # 판정과 미리 보기(옮길 V
 orbivisorctl node standby svc04               # 유지보수 → 비우기 → node-standby(OS 종료)
 orbivisorctl node standby svc04 --ignore-limits   # 규칙 12(최소 노드·조절·허용 창)를 넘음
 orbivisorctl node wake svc04                  # 대기·깨우기 실패 노드를 첫 방법부터
+orbivisorctl node wake --all                  # 그런 노드 모두(업그레이드 전)
 ```
 
 - `POST /api/v1/nodes/{key}/standby?dry_run&ignore_limits` — 거절은 **409** `dpm_refused`(`details`에 `code`·`detail`), 미리 보기 200 `{node, plan}`, 아니면 202와 비우기 Task.
@@ -338,7 +339,7 @@ active ─▶ evacuating ─(비우기 끝, VM 0)─▶ powering_off ─(리스 
 
 - 끝나지 않은 `node-upgrade` Task가 있으면 **끄기만 멈춘다**(`hold: upgrading`) — 깨우지는 않는다.
 - 대기 노드는 꺼져 있어 업그레이드되지 않는다. 깨어나면 업데이트 확인이 뒤처진 판으로 보이고 관리자가 올린다. 롤링 업그레이드 **전에** 대기 노드를 깨운다 —
-  `orbivisorctl dpm status`의 `standby:` 줄의 노드마다 `orbivisorctl node wake NODE`(한 번에 모두 깨우는 명령은 없다), 또는 `dpm set mode=off`(DPM이 넣은 대기는 모두 깨움).
+  `orbivisorctl node wake --all`(대기·깨우기 실패 노드 모두), 또는 `dpm set mode=off`(DPM이 넣은 대기는 모두 깨움).
 - 기능 판정(`require_feature`)은 대기 노드도 센다(마지막으로 알린 기능) — 옛 판 대기 노드가 남으면 새 기능이 켜지지 않는다. 섞인 판에서 관리자는 쉬고
   (`hold: mixed_versions`) 깨우기만 한다.
 

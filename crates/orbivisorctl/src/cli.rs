@@ -673,9 +673,12 @@ enum NodeCmd {
         #[arg(long)]
         ignore_limits: bool,
     },
-    /// 대기·깨우기 실패 노드를 첫 깨우기 방법부터 깨운다(admin).
+    /// 대기·깨우기 실패 노드를 첫 깨우기 방법부터 깨운다(admin). `--all`이면 그런 노드 모두.
     Wake {
-        node: String,
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        node: Option<String>,
+        #[arg(long)]
+        all: bool,
     },
     /// 깨우기 시험(admin): 대기에 넣고 `--wake-after`초(기본 60) 뒤 깨워 `wake_verified`를 남긴다.
     PowerTest {
@@ -7949,9 +7952,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             } => {
                 crate::power::standby(&client, &node, dry_run, ignore_limits, json_out, out).await?
             }
-            NodeCmd::Wake { node } => {
-                crate::power::wake(&client, &node, None, false, json_out, out).await?
+            NodeCmd::Wake { node: None, .. } => {
+                crate::power::wake_all(&client, json_out, out).await?
             }
+            NodeCmd::Wake {
+                node: Some(node), ..
+            } => crate::power::wake(&client, &node, None, false, json_out, out).await?,
             NodeCmd::PowerTest {
                 node,
                 wake_after,

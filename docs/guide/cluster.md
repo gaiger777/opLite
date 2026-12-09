@@ -828,8 +828,8 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   Raft 멤버십에 남는다. 노드 목록·인프라 맵에 "대기" 칩·달 표시, 노드 상세에 대기 띠와 **깨우기** 단추가 보인다. 깨우기는
   `orbivisorctl node wake <노드>`(WoL·BMC·명령 차례로, 방법마다 5분·모두 15분 — 넘으면 `wake_failed`와 경보 `node_wake_failed`). 깨어나면 전원 관리가 켠 유지보수를
   저절로 푼다. **롤링 업그레이드 전에 대기 노드를 모두 깨운다** — 꺼진 노드는 올라가지 않고, 옛 판 대기 노드가 남으면 새 기능이 켜지지 않는다. 한 번에 모두
-  깨우는 명령은 없다: `orbivisorctl dpm status`의 `standby:` 줄 노드마다 `node wake`, 또는 `orbivisorctl dpm set mode=off`(DPM이 넣은 대기만 깨움 — 손으로 넣은
-  대기는 손으로). 업그레이드 Task가 도는 동안 DPM은 끄기를 멈춘다. 관리자가 유지보수로 둔 노드(`node drain`·`maintenance on`)는 DPM이 끄지 않는다. 자세한 것은
+  깨우려면 `orbivisorctl node wake --all`(대기·깨우기 실패 노드 모두 — 손으로 넣은 대기도), DPM이 다시 끄지 않게 하려면 `orbivisorctl dpm set mode=off`(DPM이
+  넣은 대기만 깨움). 업그레이드 Task가 도는 동안 DPM은 끄기를 멈춘다. 관리자가 유지보수로 둔 노드(`node drain`·`maintenance on`)는 DPM이 끄지 않는다. 자세한 것은
   [에너지와 전원 관리](energy.md#손으로-대기깨우기).
 - **GPU VM(계획 94).** 라이브로 옮기지 못하므로 VM의 이동 정책대로 한다 — `block`(기본)이면 남기고 "N GPU VM(s) block the drain: …"로 실패, `restart`면
   꺼서 옮겨(`vm-move-cold`) 다른 GPU 노드에서 켬, `stop`이면 끔. 비우기 대화상자에서 그 노드 GPU VM의 정책을 한 번에 바꾼다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
