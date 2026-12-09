@@ -1,5 +1,5 @@
 import { Bell, House, ListChecks, Menu, Monitor, ShieldOff, WifiOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -41,8 +41,12 @@ import { NavTree, Sidebar, useRail } from "@/layout/Sidebar";
 import { UserMenu } from "@/layout/UserMenu";
 import { readPref, removePref } from "@/lib/prefs";
 import { type ShortcutId, useShortcuts } from "@/lib/shortcuts";
-import { CommandPalette } from "@/palette/CommandPalette";
 import { setCenterOpen } from "@/tasks/center";
+
+/** 명령 팔레트(⌘K)는 처음 열 때 받고 그 뒤로는 붙여 둔다(단축키는 이 틀이 듣는다 — 첫 화면 묶음 밖) */
+const CommandPalette = lazy(() =>
+  import("@/palette/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
 
 /** `g` 다음 키가 가는 사이드바 항목(계획 80 — 묶음이 할 일 이름으로 바뀌어 키는 그대로 두고 항목으로 간다) */
 const GO_TARGETS: Partial<Record<ShortcutId, string>> = {
@@ -69,6 +73,26 @@ function useMatches(query: string) {
     return () => media.removeEventListener?.("change", change);
   }, [query]);
   return matches;
+}
+
+/**
+ * 첫 화면 묶음에서 뺀 자주 가는 화면(VM 목록·작업)과 ⌘K 팔레트를 첫 그림 뒤 쉬는 틈에 미리 받는다 — 옮길 때 기다리지
+ * 않는다(첫 그림은 기다리지 않는다).
+ */
+function usePrefetchCommonScreens() {
+  useEffect(() => {
+    const load = () => {
+      void import("@/vms/VmListPage");
+      void import("@/tasks/TasksPage");
+      void import("@/palette/CommandPalette");
+    };
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(load, { timeout: 5000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = setTimeout(load, 2000);
+    return () => clearTimeout(id);
+  }, []);
 }
 
 /**
@@ -109,7 +133,13 @@ export function AppLayout() {
   const hit = navOf(pathname);
   const denied = ready && hit !== null && !isLegacyPath(pathname) && !hitVisible(hit, me.gate);
   const { rail, toggle: toggleRail } = useRail();
+  usePrefetchCommonScreens();
   const [palette, setPalette] = useState(false);
+  // 한 번이라도 열었는지(그 뒤로는 닫아도 붙여 두어 닫히는 움직임과 다시 열기가 그대로다)
+  const [paletteUsed, setPaletteUsed] = useState(false);
+  if (palette && !paletteUsed) {
+    setPaletteUsed(true);
+  }
   const [help, setHelp] = useState(false);
   const [creating, setCreating] = useState(false);
   // 팔레트를 연 곳(닫으면 돌아간다)
@@ -240,12 +270,16 @@ export function AppLayout() {
         <div aria-live="polite" className="sr-only">
           {announce}
         </div>
-        <CommandPalette
-          open={palette}
-          onOpenChange={setPalette}
-          returnFocus={opener}
-          onHelp={() => setHelp(true)}
-        />
+        {paletteUsed && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={palette}
+              onOpenChange={setPalette}
+              returnFocus={opener}
+              onHelp={() => setHelp(true)}
+            />
+          </Suspense>
+        )}
         <ShortcutsHelp open={help} onOpenChange={setHelp} />
         <TaskDrawer />
         <HelpPanel />

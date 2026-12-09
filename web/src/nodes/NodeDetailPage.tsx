@@ -31,8 +31,8 @@ import { formatMib } from "@/lib/format";
 import { NodeHeader } from "@/nodes/NodeHeader";
 import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
-import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TasksPage";
-import { vcpus } from "@/vms/VmListPage";
+import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
+import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /**

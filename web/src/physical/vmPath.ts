@@ -4,7 +4,7 @@ import type { Volume, Vm } from "@/api/types";
 import type { NetRail, NodeCapacity, NodePhysical } from "@/physical/api";
 import { buildChain, carrierOf, type ChainItem, lowerPorts } from "@/physical/chain";
 import type { NodeTopologyInfo } from "@/numa/numa";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 
 export interface VmPath {
   vcpus: number;

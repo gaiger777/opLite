@@ -7,7 +7,7 @@ import { WidgetCard } from "@/dashboard/WidgetCard";
 import { errorMessage } from "@/i18n/errors";
 import { formatCapacity } from "@/lib/format";
 import { LEGACY_CPU_WARN_RATIO } from "@/physical/capacity";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 
 /** QEMU가 떠 있는 단계. 실패한 VM도 `status.node`가 남으므로 단계로 거른다. */
 const ACTIVE: Vm["status"]["phase"][] = ["starting", "running", "stopping", "migrating"];

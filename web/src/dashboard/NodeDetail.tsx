@@ -29,7 +29,7 @@ import { buildChain } from "@/physical/chain";
 import { knownSpeeds } from "@/physical/portHealth";
 import { THREAD_TOKEN, tokenColor } from "@/physical/colors";
 import { type ThreadCell, threadGroups, threadsOf } from "@/physical/threads";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 
 /** QEMU가 떠 있는 단계(용량의 `vcpus_allocated`와 같은 규칙) */
 const PLACED: Vm["status"]["phase"][] = ["starting", "running", "stopping", "migrating"];

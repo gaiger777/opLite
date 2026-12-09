@@ -1,9 +1,8 @@
 import { KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun, User } from "lucide-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
-import { ChangePasswordDialog } from "@/accounts/ChangePasswordDialog";
 import { useAuth, usePrincipal } from "@/auth/AuthProvider";
 import { ACTION_ICONS } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -23,6 +22,11 @@ import {
 import { type Language, setLanguage } from "@/i18n";
 import { type Density, useDensity } from "@/lib/density";
 import { type Theme, useTheme } from "@/lib/theme";
+
+/** 비밀번호 바꾸기는 열 때 받는다(사용자 메뉴는 첫 화면 묶음에 있다) */
+const ChangePasswordDialog = lazy(() =>
+  import("@/accounts/ChangePasswordDialog").then((m) => ({ default: m.ChangePasswordDialog })),
+);
 
 /** 이름 앞 두 글자(아바타) */
 function initials(name: string) {
@@ -142,7 +146,9 @@ export function UserMenu({
         </DropdownMenuContent>
       </DropdownMenu>
       {changing && (
-        <ChangePasswordDialog returnFocus={trigger} onClose={() => setChanging(false)} />
+        <Suspense fallback={null}>
+          <ChangePasswordDialog returnFocus={trigger} onClose={() => setChanging(false)} />
+        </Suspense>
       )}
     </>
   );

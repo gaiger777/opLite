@@ -57,6 +57,7 @@ import { UsageCell } from "@/vms/UsageCell";
 import { VmBulkDialog } from "@/vms/VmBulkDialog";
 import { VmMenu } from "@/vms/VmMenu";
 import { VmPeek } from "@/vms/VmPeek";
+import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 import { VmPowerButton } from "@/vms/VmPowerButton";
 
@@ -69,10 +70,6 @@ const MoveDialog = lazy(async () => {
   await strings.loadInventoryStrings();
   return { default: m.MoveDialog };
 });
-
-export function vcpus(vm: Vm): number {
-  return (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;
-}
 
 const PHASES = ["running", "stopped", "failed", "starting", "stopping", "migrating"] as const;
 /** 한 쪽에 보일 VM 수(계획 77-6 — 131행을 한 쪽 5600px로 그리던 것) */

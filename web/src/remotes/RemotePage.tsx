@@ -25,7 +25,7 @@ import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
 import { REMOTE_ACTIONS, remoteVmAction, remoteVms, type RemoteVmAction } from "@/remotes/remotes";
 import { availability } from "@/vms/actions";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 /** 원격 상태와 VM 목록을 다시 읽는 간격 */

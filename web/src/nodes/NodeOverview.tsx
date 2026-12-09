@@ -36,10 +36,10 @@ import { useCapacity } from "@/physical/api";
 import { diskTotalText, nodeDisks } from "@/physical/disks";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
-import { newestFirst, TASK_TONE, useTaskTarget } from "@/tasks/TasksPage";
+import { newestFirst, TASK_TONE, useTaskTarget } from "@/tasks/TaskTable";
 import { Tile } from "@/vms/detail/OverviewTab";
 import { useListUsage } from "@/vms/listUsage";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 
 // 전력 구획(계획 93-7)은 전력 원천이 있는 노드에서만 받는 조각이다(문구와 함께)
 const NodePowerSection = lazy(() =>

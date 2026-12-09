@@ -18,12 +18,9 @@ import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
 import { REMOTE_ROUTES } from "@/fleet/remoteRoutes";
 import { DashboardPage } from "@/pages/DashboardPage";
-import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
-import { TasksPage } from "@/tasks/TasksPage";
 import { TaskToasts } from "@/tasks/TaskToasts";
 import { VmActionHost } from "@/vms/VmActionHost";
-import { VmListPage } from "@/vms/VmListPage";
 
 /**
  * 드물게 여는 화면은 열 때 내려받는다(설계 §9 묶음 크기). 모듈의 이름 붙은 내보내기를 경로의 `Component`로 준다.
@@ -126,7 +123,7 @@ function withRemoteScope(pages: RouteObject[]): RouteObject[] {
 
 /** 앱의 경로 표. 넘기기 시험(`routes.test.tsx`)이 같은 표로 메모리 라우터를 만든다. */
 export const appRoutes: RouteObject[] = [
-  { path: "/login", element: <LoginPage /> },
+  { path: "/login", lazy: page(() => import("@/pages/LoginPage"), "LoginPage") },
   {
     element: <RequireAuth />,
     // 바로 연 주소가 늦게 받는 화면이면 받을 때까지 아무것도 그리지 않는다.
@@ -151,7 +148,7 @@ export const appRoutes: RouteObject[] = [
             errorElement: <RouteError />,
             children: withRemoteScope([
               { index: true, element: <DashboardPage /> },
-              { path: "vms", element: <VmListPage /> },
+              { path: "vms", lazy: page(() => import("@/vms/VmListPage"), "VmListPage") },
               // 통합 폴더 화면(계획 83). 옛 폴더 보기 `/{vm,network,storage}-folders`는 넘기기(`LEGACY_REDIRECTS`), 옛 폴더
               // 상세 `/{…}-folders/:id`는 `FolderRedirect`다.
               {
@@ -356,7 +353,7 @@ export const appRoutes: RouteObject[] = [
                 path: "placement",
                 lazy: page(() => import("@/placement/PlacementPage"), "PlacementPage"),
               },
-              { path: "tasks", element: <TasksPage /> },
+              { path: "tasks", lazy: page(() => import("@/tasks/TasksPage"), "TasksPage") },
               { path: "alerts", lazy: page(() => import("@/alerts/AlertsPage"), "AlertsPage") },
               // 미리 채운 새 경보 규칙(계획 82-6 — 하드웨어 탭 "이 부품 경보 만들기")
               {

@@ -28,11 +28,19 @@ import {
   type VmAction,
   type VmOperation,
 } from "@/vms/actions";
-import { VmCloneDialog } from "@/vms/VmCloneDialog";
-import { VmDeleteDialog } from "@/vms/VmDeleteDialog";
 import { useVmActionHost } from "@/vms/actionHost";
-import { VmSnapshotDialog } from "@/vms/VmSnapshots";
 
+// 스냅샷·지우기·복제 대화상자도 열 때 받는다(VM ⋯ 메뉴는 앱 전체의 VM 동작 자리라 첫 화면 묶음에 있다 — 그 안의 VM 폼 검사까지
+// 끌고 오지 않게)
+const VmSnapshotDialog = lazy(() =>
+  import("@/vms/VmSnapshots").then((m) => ({ default: m.VmSnapshotDialog })),
+);
+const VmDeleteDialog = lazy(() =>
+  import("@/vms/VmDeleteDialog").then((m) => ({ default: m.VmDeleteDialog })),
+);
+const VmCloneDialog = lazy(() =>
+  import("@/vms/VmCloneDialog").then((m) => ({ default: m.VmCloneDialog })),
+);
 // 템플릿 배포 서랍은 열 때 받는다(VM 목록이 첫 화면 — `CreateSheet`는 늦게 받는 조각, 계획 85-8)
 const DeployDialog = lazy(() =>
   import("@/templates/DeployDialog").then((m) => ({ default: m.DeployDialog })),
@@ -218,18 +226,26 @@ export function VmConfirm({
         );
       })}
       {which === "snapshot" && (
-        <VmSnapshotDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />
+        <Suspense fallback={null}>
+          <VmSnapshotDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
       )}
       {which === "delete" && (
-        <VmDeleteDialog
-          vm={vm}
-          onClose={onClose}
-          onRemove={onRemove}
-          afterRemove={afterRemove}
-          returnFocus={returnFocus}
-        />
+        <Suspense fallback={null}>
+          <VmDeleteDialog
+            vm={vm}
+            onClose={onClose}
+            onRemove={onRemove}
+            afterRemove={afterRemove}
+            returnFocus={returnFocus}
+          />
+        </Suspense>
       )}
-      {which === "clone" && <VmCloneDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />}
+      {which === "clone" && (
+        <Suspense fallback={null}>
+          <VmCloneDialog vm={vm} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
+      )}
       {which === "migrate" && (
         <Suspense fallback={null}>
           <VmMigrateDialog vm={vm} initialNode={node} onClose={onClose} returnFocus={returnFocus} />

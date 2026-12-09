@@ -35,7 +35,7 @@ import {
 import { UpgradeNotice } from "@/dr/PlansPage";
 import { cancelText, PhaseChip, PhaseDots, ReadinessCell, RunStateChip, useNow } from "@/dr/parts";
 import { formatTime } from "@/lib/format";
-import { TaskStateBadge } from "@/tasks/TasksPage";
+import { TaskStateBadge } from "@/tasks/TaskTable";
 
 /** 복원이 끝난 단계 */
 const AFTER_RESTORE: ReadonlySet<DrPhase> = new Set(["starting", "waiting", "ready", "timed_out"]);

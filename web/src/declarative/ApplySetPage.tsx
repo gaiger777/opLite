@@ -40,7 +40,7 @@ import { FieldCell } from "@/history/ChangeTable";
 import { kindName, valueText } from "@/history/describe";
 import { formatTime } from "@/lib/format";
 import { kindHref } from "@/tasks/target";
-import { newestFirst, TaskTable } from "@/tasks/TasksPage";
+import { newestFirst, TaskTable } from "@/tasks/TaskTable";
 
 /** 줄 상태: 서버 드리프트가 알린 것, 견준 뒤 알리지 않은 것은 같음, 아직 견주지 않은 묶음은 모두 "아직 비교 전" */
 type RowState = DriftItem["state"] | "same" | "unchecked";

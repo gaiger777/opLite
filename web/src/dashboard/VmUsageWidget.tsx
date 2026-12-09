@@ -72,7 +72,7 @@ import {
 } from "@/physical/disks";
 import { ipFacts, osOf, startedOf, useGuestInfos } from "@/vms/facts";
 import { IpText } from "@/vms/IpText";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 import { PHASE_TONE } from "@/vms/VmPhaseBadge";
 
 /** 이름 앞 상태 점(글은 화면 읽기 — 돌지 않으면 사용 칸에 칩) */

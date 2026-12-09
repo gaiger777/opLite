@@ -59,7 +59,7 @@ import { useCapacity } from "@/physical/api";
 import { LEGACY_CPU_WARN_RATIO } from "@/physical/capacity";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { clusterDisks, diskTotalText, otherUsed } from "@/physical/disks";
-import { vcpus } from "@/vms/VmListPage";
+import { vcpus } from "@/vms/vcpus";
 
 /** CPU 할당 옆 ⓘ: 노드 용량도 vCPU로 말한다 — 논리 CPU(스레드) 수 = 1:1 기준 vCPU 용량(사용자 피드백) */
 export function VcpuHelp({ className }: { className?: string }) {

@@ -33,7 +33,7 @@ import { formatBytes, formatMib, formatTime, uuidTime } from "@/lib/format";
 import { formatIps } from "@/sdn/ips";
 import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
-import { newestFirst, TASK_TONE } from "@/tasks/TasksPage";
+import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
 import { isBusy } from "@/vms/actions";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";

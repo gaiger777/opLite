@@ -23,6 +23,10 @@ import {
 } from "@/vms/ha";
 import { MAX_REPLICATION_MINUTES, MAX_REPLICATION_TARGETS } from "@/vms/replication";
 
+import { validName } from "@/lib/validName";
+
+export { validName };
+
 type Schemas = components["schemas"];
 
 /** 서버의 `MIN_MEMORY_MIB` */
@@ -43,9 +47,6 @@ export const Q35_SATA_PORTS = 6;
 const MAX_CORES = 65535;
 /** 서버의 `MAX_SCHEDULE_KEEP` */
 const MAX_SCHEDULE_KEEP = 100;
-/** 서버의 리소스 이름 규칙: 소문자·숫자·`-`, 63자까지, `-`로 시작하거나 끝나지 않는다. */
-const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 /** `/volumes/import`·`/volumes/download` 경로와 겹쳐 서버가 볼륨 이름으로 받지 않는다. */
 export const RESERVED_VOLUMES: readonly string[] = ["import", "download"];
@@ -464,11 +465,6 @@ function haFields(
 /** 폼이 HA를 활성으로 두는지(서버의 `ha_active`: 정책이 있고 `ignored`가 아님) */
 export function haActive(v: Pick<VmFormValues, "ha" | "haState">): boolean {
   return v.ha && v.haState !== "ignored";
-}
-
-/** 서버의 리소스 이름 규칙에 맞는지. id(UUID)처럼 보이는 이름은 id와 헷갈리므로 받지 않는다. */
-export function validName(name: string): boolean {
-  return NAME.test(name) && !UUID.test(name);
 }
 
 /** GiB 입력을 바이트로. 숫자가 아니거나 양의 안전한 정수가 되지 않으면 undefined */

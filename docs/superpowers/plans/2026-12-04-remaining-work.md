@@ -12,7 +12,10 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 - GitHub 탐침(linux-kvm·ldap·package)과 main CI 결과 확인.
 - ~~CLI로 바꾼 것이 사용량 "무엇으로"에 "API"로 적힘~~ — 2026-12-09 고침(`orbivisorctl` 모든 요청에 `Orbivisor-Client: cli/{판}`). `--reason`은 아직 선언형 명령만.
 - 하루 두 번 켜고 끄는 VM 1,000대면 5년 사건 ≈ 0.8 GiB(예산 0.5 GiB) — 긴 soak 뒤 이진 부호화 판단.
-- 첫 화면 묶음 ko 506 KB(예산 479 KB, main도 이미 넘음 — 잼 방법이 계획 77과 같은지부터 확인).
+- ~~첫 화면 묶음 ko 506 KB(예산 479 KB)~~ — 2026-12-09: 잼 방법은 계획 77과 같음(index.html 모듈 + modulepreload + 가장 큰 ko 조각, gzip -9).
+  519,172 B(진입 421,617 + ko 97,555) → **475,159 B**(진입 377,564 + ko 97,595). VM 목록·작업 화면을 경로 조각으로(공용 `vcpus`·`tasks/TaskTable`을 떼어 냄),
+  VM ⋯ 메뉴의 스냅샷·지우기·복제·비밀번호 바꾸기·⌘K 팔레트를 열 때 받음, 로그인 화면 경로 조각, `validName`을 `lib/validName`으로(스냅샷 검사가 VM 폼·NUMA·cloud-init을 끌고 옴).
+  뺀 화면·팔레트는 첫 그림 뒤 쉬는 틈에 미리 받는다(`usePrefetchCommonScreens`). 남은 큰 것: ko 문구 97.6 KB, `DataTable` 5 KB, 홈 위젯.
 - ~~인프라 지도 묶음 gzip 26.1 kB(예산 24 KiB)~~ — 2026-12-07 `fix/map-chunk`로 25.43 kB, 예산을 26 KiB로 올림(남은 것은 첫 화면 도구 띠·그림).
 - 계획 85: S3 백업 저장소 폼 1440에서 17~33 px 안쪽 스크롤(알고 둠), svc01 전체 시험·실험실 배포 확인 안 함.
 

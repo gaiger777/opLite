@@ -1,7 +1,8 @@
 import type { components } from "@/api/schema";
 import type { Snapshot, StoragePool, Volume } from "@/api/types";
 import { blockSnapshotKind, poolFormats } from "@/storage/pools";
-import { validName, type VmFormValues } from "@/vms/form";
+import { validName } from "@/lib/validName";
+import type { VmFormValues } from "@/vms/form";
 
 /** 서버의 `MAX_DESCRIPTION_CHARS`(문자 수) */
 const MAX_DESCRIPTION_CHARS = 1024;

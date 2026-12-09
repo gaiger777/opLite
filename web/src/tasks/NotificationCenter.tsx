@@ -32,7 +32,7 @@ import { AUTOMATIC, requesterKey, TASK_PERIODS, type TaskRow, useTaskRows } from
 import { useTaskHref } from "@/tasks/taskLink";
 import { alertHref } from "@/tasks/target";
 import { describeProgress, describeTask, trackTask } from "@/tasks/tasks";
-import { newestFirst, TaskStateSlot, useTaskTarget } from "@/tasks/TasksPage";
+import { newestFirst, TaskStateSlot, useTaskTarget } from "@/tasks/TaskTable";
 import { type Notice, useNotices } from "@/tasks/unread";
 import { retryLabel } from "@/tasks/retry";
 import { useRetry } from "@/tasks/useRetry";

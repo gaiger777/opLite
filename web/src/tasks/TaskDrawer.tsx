@@ -19,7 +19,7 @@ import { formatElapsed } from "@/tasks/group";
 import { requesterName } from "@/tasks/taskLink";
 import { relatedLinks, taskTarget, TASK_LABELS } from "@/tasks/target";
 import { bytePercent, describeDetail, describeProgress, describeTask } from "@/tasks/tasks";
-import { TaskStateBadge, useTargetLookup } from "@/tasks/TasksPage";
+import { TaskStateBadge, useTargetLookup } from "@/tasks/TaskTable";
 
 /**
  * 서버가 이름 레이블을 달기 전(옛 Task)의 대상·요청자 이름을 찾으려고, 서랍을 열 때만 그 목록을 읽는다(읽을 수 있을 때).

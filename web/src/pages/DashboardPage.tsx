@@ -44,7 +44,7 @@ import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
 import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
 import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
-import { newestFirst, TaskTable } from "@/tasks/TasksPage";
+import { newestFirst, TaskTable } from "@/tasks/TaskTable";
 import { RUNNING_SHOW_MS } from "@/tasks/unread";
 
 // 노드별 현황·VM별 사용량은 늦게 읽는 조각이다(첫 화면 묶음 예산). 운영자 대시보드 문구도 함께 받는다.
