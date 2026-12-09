@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router";
 
+import { usePermissionsReady } from "@/auth/usePermissions";
+
 /** `?create=1`과 함께 오는 쿼리(만들기 개편 설계 §4.7) — 흐름이 쓰는 것만 읽는다 */
 export interface CreateParams {
   /** 내장 프리셋 id */
@@ -17,7 +19,8 @@ const EXTRA = ["preset", "from", "draft", "panel"] as const;
 
 /**
  * `?create=1`로 들어오면 그 화면의 만들기 대화상자를 연다(설계 §5.1 "+ 만들기"·첫 걸음). 함께 온 `preset`·`from`·`draft`·`panel`은
- * `open`에 건넨다. 쿼리는 모두 지워서 뒤로 가기나 새로 고침이 다시 열지 않게 한다. 권한이 없으면 열지 않는다. `ready`가 거짓이면
+ * `open`에 건넨다. 쿼리는 모두 지워서 뒤로 가기나 새로 고침이 다시 열지 않게 한다. 권한이 없으면 열지 않는다 — 내 권한
+ * (`/permissions/mine`)을 읽는 동안은 정하지 않고 기다린다(그 전 `allowed`는 전역 역할로 본 값이다). `ready`가 거짓이면
  * (대화상자에 필요한 목록을 읽는 중) 기다린다.
  */
 export function useCreateParam(
@@ -27,12 +30,13 @@ export function useCreateParam(
 ) {
   const [params, setParams] = useSearchParams();
   const wanted = params.get("create") === "1";
+  const permissions = usePermissionsReady();
   const latest = useRef(open);
   useEffect(() => {
     latest.current = open;
   });
   useEffect(() => {
-    if (!wanted || !ready) {
+    if (!wanted || !ready || !permissions) {
       return;
     }
     const extra: CreateParams = {};
@@ -54,7 +58,7 @@ export function useCreateParam(
     if (allowed) {
       latest.current(extra);
     }
-  }, [wanted, allowed, ready, params, setParams]);
+  }, [wanted, allowed, ready, permissions, params, setParams]);
 }
 
 /**

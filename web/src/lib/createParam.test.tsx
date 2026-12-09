@@ -1,4 +1,5 @@
 import { screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 
 import type { Principal } from "@/api/types";
 import { BackupJobsPage } from "@/backups/BackupJobsPage";
@@ -8,6 +9,7 @@ import { NetworksPage } from "@/networks/NetworksPage";
 import { PoolsPage } from "@/storage/PoolsPage";
 import { pool } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
+import { apiUrl, server } from "@/test/server";
 
 const VIEWER: Principal = {
   user: "00000000-0000-0000-0000-000000000003",
@@ -45,6 +47,40 @@ it("does not open it for a role that cannot create", async () => {
   });
   await waitFor(() => expect(router.state.location.search).toBe(""));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+// 권한(`/permissions/mine`)을 읽기 전에는 전역 역할로 보므로, 역할로는 못 해도 grant로 할 수 있는 사람의 `?create=1`을 버리지
+// 않고 권한을 다 읽을 때까지 기다린다.
+it("waits for the user's permissions before it decides", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(apiUrl("/permissions/mine"), async () => {
+      await gate;
+      return HttpResponse.json({
+        all: false,
+        root: ["system.read", "cluster.read", "cluster.admin"],
+        root_contents: [],
+        folders: {},
+        contents: {},
+        objects: [],
+      });
+    }),
+  );
+  const { router } = renderPage(<PoolsPage />, {
+    path: "/storage-pools",
+    url: "/storage-pools?create=1",
+    as: VIEWER,
+  });
+  // 목록은 이미 읽었다(화면이 열 준비가 됨) — 권한만 아직이다.
+  expect(await screen.findByText("backup")).toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(router.state.location.search).toBe("?create=1");
+  release();
+  expect(await screen.findByRole("dialog", { name: "Create a storage pool" })).toBeInTheDocument();
+  expect(router.state.location.search).toBe("");
 });
 
 describe("the extra create queries", () => {
