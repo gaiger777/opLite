@@ -33,6 +33,8 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 ## 기술 부채
 - CI 가짜 soak의 설명 안 된 RSS ~2 MiB/분, 스냅숏 안의 기록, Raft joint membership 멈춤, 마이그레이션 TLS 권한, steal·디스크 지연 지표, 경보 묵음, 메모리 회수·동적 배율, `tasks.test.tsx` sonner 타이머 오류, IP 일괄 조회, 12시간 soak 다시.
 - macOS `ha.rs a_tree_check_fences_only_when_every_condition_of_a_branch_fails` 가끔 실패.
+- linux-kvm `orbivisord/tests/ha.rs the_leader_restarts_an_ha_vm_of_a_dead_node_on_another_node` 한 번 실패(2026-12-09 CI 48270750972): A를 다시 켠 뒤
+  B가 HA 리스를 잃어(시험의 2초 펜싱) 되살린 VM을 스스로 끔 — 부하 탓으로 보이나 원인은 못 찾음.
 - svc01 `overcommit.rs growing_a_running_vm_for_the_next_restart_stays_within_the_limits` 가끔 409 `revision_mismatch`(84-9에서 봄, 세 번에 한 번).
 
 ## 실험실·후속
@@ -65,7 +67,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
     하드웨어 감시의 (읽기 전용일 수 있는) 계정을 먼저 씀.
 - 계획 94 GPU(passthrough·vGPU·MIG, GPU 풀, 노드 그룹·아끼기, GPU 노드로만 가는 모든 이동 길·이동 정책·`vm move --cold`, NVML·sysfs 지표·Prometheus·경보 다섯, 할당량·계량·`gpu.use`, CLI·선언형·Terraform·웹): 설계·계획 작성(2026-12-08, 가지 `feat/plan94-gpu`) — `2026-12-08-plan94-gpu.md`. 주인 물음 8개는 권고안으로 진행(진짜 GPU 없음, 정책 기본 `block`, 아끼기 soft·80, MIG 정적).
   - 2026-12-09: 94-1~94-9 모두 main(`6bc09a5b`)에 합침, CI·svc01 일반 시험·탐침 `linux-kvm`(`vfio-it`) 통과, 실험실 배포·GPU 없는 점검 통과(`7014307b`). 남음: 진짜 NVIDIA·AMD·Intel 하드웨어 확인.
-    작은 것: ~~클러스터 기본 이동 정책 설정(`PATCH /settings`)~~(2026-12-09 — 설정 `gpu_policy`·기능 `gpu-default-policy`·CLI `gpu policy`·선언형, 웹 칸은 없음), 노드 로컬 디스크 GPU VM의 꺼서 옮기기(오프라인 디스크 복사), NVML 없을 때 `nvidia-smi mig -lgi`로 MIG 읽기·모델 이름, MIG-backed vGPU의 GI 지정·맨 MIG 프로필 청구 거절을 API에서, VM vNUMA와 GPU NUMA 맞추기(`prefer_numa`), 할당량 `gpus`의 상태 머신 세기,
+    작은 것: ~~클러스터 기본 이동 정책 설정(`PATCH /settings`)~~(2026-12-09 — 설정 `gpu_policy`·기능 `gpu-default-policy`·CLI `gpu policy`·선언형·웹 GPU 화면 이동 정책 칸), 노드 로컬 디스크 GPU VM의 꺼서 옮기기(오프라인 디스크 복사), NVML 없을 때 `nvidia-smi mig -lgi`로 MIG 읽기·모델 이름, MIG-backed vGPU의 GI 지정·맨 MIG 프로필 청구 거절을 API에서, VM vNUMA와 GPU NUMA 맞추기(`prefer_numa`), 할당량 `gpus`의 상태 머신 세기,
     ~~사용량 목록 JSON·CLI `usage --include gpu`~~(2026-12-09 — 합의 `gpu: [{pool, profile, hours}]`, 표 `GPU_H`)·폴더 할당량 ~~CLI~~(2026-12-09 — `folder quota set --gpu POOL=N`·`folder usage`의 풀마다 줄)/~~웹~~(2026-12-09 — 할당량 창의 풀마다 칸)의 GPU 칸, ~~`ha-group`·`placement-rule`·`dr plan` CLI의 `--node-group`·`gpu_pools`~~(2026-12-09 — `--node-group`, `dr plan get`의 `gpu pools` 줄; DR 맵은 계획 파일로), ~~`gpu pool create`의 손 장치·`allowed_folders`·`vf`~~(2026-12-09 — `--pci`·`--allowed-folder`·`--vf`, `set`의 `--pci`·`--allowed-folder`·`--no-allowed-folders`), ~~노드 GPU 기록 CLI~~(2026-12-09 — `node gpu history NODE ADDRESS`), Terraform 문서 생성기로 다시 만들기,
     웹: ~~VM GPU 청구 고치기~~(2026-12-09 — VM GPU 탭 "고치기": 풀·프로필·개수·이동 정책·GPU 빼기, 같은 풀이면 고정 장치 그대로, 청구 둘 이상은 고치지 않음)·~~풀 `allowed_folders`~~(2026-12-09 — 풀 대화상자의 VM 폴더 고르기)/~~손 장치 편집~~(2026-12-09 — 모델로·장치 하나하나 고르기)·~~`gpu.use`를 `PRIVILEGES`·역할 편집에~~(2026-12-09)·~~HA `waiting` 표시·경보 `gpu_pool` 링크 `/gpu`~~(2026-12-09 — VM 개요 경고 띠 + GPU 화면 링크, 경보는 `/gpu`로)·~~fleet 찾기 GPU 열(인벤토리 프로토콜)~~(2026-12-09 — 인벤토리 줄 `gpu` 글, CLI `GPU` 열, 웹 찾기 GPU 열)·용량 화면 풀 남은 프로필·~~템플릿 배포 GPU 칸~~(2026-12-09 — API `clone`의 `gpus`·CLI `template deploy --gpu/--no-gpu`·배포 작성기 GPU 패널)·~~휴대폰 VM 카드 GPU 글~~(2026-12-09)·e2e(`web-it`에 가짜 GPU 노드 장치), 받는 쪽 `gpu` 없음 409 시험, VM 전력 몫의 GPU 몫·Intel PMU·MIG 인스턴스별 메모리·GPM.
 - 계획 95 가속기 호환(A100·H100·H200·B300 모델 표·모델별 MIG 점검·HGX NVLink 패브릭 안내·큰 BAR(q35 pci-hole64·OVMF MMIO·phys-bits, aarch64 highmem 창)·NPU를 GPU 풀의 `kind: npu`로):

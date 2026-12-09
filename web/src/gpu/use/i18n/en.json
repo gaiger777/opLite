@@ -29,7 +29,7 @@
     "anyGroup": "Any node",
     "soft": "Prefer the group — use other nodes when it is full",
     "policy": "When its node is drained",
-    "policyDefault": "Default (block)",
+    "policyDefault": "Cluster default",
     "policyName": {
       "block": "Block the drain",
       "restart": "Restart on another GPU node",

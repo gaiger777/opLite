@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import { useList } from "@/api/live";
+import { useList, useSettings } from "@/api/live";
 import type { Node } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { formatValue } from "@/charts/format";
@@ -21,6 +21,7 @@ import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { UsageBar } from "@/components/UsageBar";
 import {
   GPU_POOLS_KEY,
@@ -39,6 +40,7 @@ import {
   poolModels,
 } from "@/gpu/model";
 import { PoolDialog } from "@/gpu/PoolDialog";
+import { patchSettings, settingsError } from "@/settings/save";
 
 // 노드 그룹 대화상자(같은 늦은 조각 묶음 — 문구는 GPU 화면과 함께 받는다)
 const NodeGroupDialog = lazy(() =>
@@ -234,6 +236,7 @@ export function GpuPage() {
               </ul>
             )}
           </Section>
+          <MovePolicySection admin={admin} />
           <Section title={t("gpu.devices")}>
             <DataTable
               id="gpus"
@@ -444,5 +447,59 @@ function PoolCard({
         </p>
       ))}
     </li>
+  );
+}
+
+const POLICIES = ["block", "restart", "stop"] as const;
+type Policy = (typeof POLICIES)[number];
+
+/**
+ * 클러스터 기본 GPU 이동 정책(설정 `gpu_policy`): 정책이 없는 GPU VM을 비우기·DPM·HA 되돌아가기가 어떻게 다루나. VM의 정책이
+ * 먼저다. admin만 바꾸고, 설정을 읽을 수 없으면 보이지 않는다.
+ */
+function MovePolicySection({ admin }: { admin: boolean }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const settings = useSettings();
+  const [saving, setSaving] = useState(false);
+  if (!settings.data) {
+    return null;
+  }
+  const current: Policy = settings.data.spec.gpu_policy ?? "block";
+  const change = async (next: Policy) => {
+    setSaving(true);
+    try {
+      await patchSettings(queryClient, settings.data.revision, { gpu_policy: next });
+      toast.success(t("gpu.policy.saved", { name: t(`gpu.policy.name.${next}`) }));
+    } catch (err) {
+      toast.error(settingsError(t, err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Section title={t("gpu.policy.title")} description={t("gpu.policy.hint")}>
+      <div className="flex max-w-md flex-col gap-1.5">
+        <label htmlFor="gpu-default-policy" className="text-sm font-medium">
+          {t("gpu.policy.label")}
+        </label>
+        <NativeSelect
+          id="gpu-default-policy"
+          value={current}
+          disabled={!admin || saving}
+          aria-describedby="gpu-default-policy-hint"
+          onChange={(e) => void change(e.target.value as Policy)}
+        >
+          {POLICIES.map((p) => (
+            <NativeSelectOption key={p} value={p}>
+              {t(`gpu.policy.name.${p}`)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <p id="gpu-default-policy-hint" className="text-xs text-muted-foreground">
+          {t(`gpu.policy.desc.${current}`)}
+        </p>
+      </div>
+    </Section>
   );
 }

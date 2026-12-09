@@ -237,6 +237,22 @@
     },
     "kind": {
       "npu": "NPU"
+    },
+    "policy": {
+      "title": "Move policy",
+      "hint": "GPU VMs cannot live-migrate. This decides what node drain, power management and HA failback do with GPU VMs that have no policy of their own. A VM's own policy comes first.",
+      "label": "Cluster default",
+      "saved": "Cluster default move policy: {{name}}",
+      "name": {
+        "block": "Block the drain",
+        "restart": "Restart on another GPU node",
+        "stop": "Stop the VM"
+      },
+      "desc": {
+        "block": "The drain waits and says which GPU VMs hold it. Move them yourself.",
+        "restart": "The VM shuts down and starts on another node with room for its GPU (some downtime).",
+        "stop": "The VM shuts down and stays off."
+      }
     }
   }
 }

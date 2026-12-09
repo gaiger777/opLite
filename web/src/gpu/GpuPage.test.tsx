@@ -257,3 +257,55 @@ it("picks a pool's devices one by one", async () => {
   expect(body?.spec.select).toBeUndefined();
   expect(body?.spec.devices).toEqual([{ node: "node-a", address: "0000:41:00.0" }]);
 });
+
+it("shows the cluster default move policy and lets an admin change it", async () => {
+  mockGpus();
+  const patches: unknown[] = [];
+  const settings = {
+    id: "00000000-0000-0000-0000-000000000000",
+    name: "cluster",
+    revision: 3,
+    labels: {},
+    spec: { updates: { channel: "stable" } },
+    status: {},
+  };
+  server.use(
+    http.get(apiUrl("/settings"), () => HttpResponse.json(settings)),
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      const body = (await request.json()) as { gpu_policy: string };
+      patches.push(body);
+      return HttpResponse.json({
+        ...settings,
+        revision: 4,
+        spec: { ...settings.spec, gpu_policy: body.gpu_policy },
+      });
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  const select = await screen.findByRole("combobox", { name: "Cluster default" });
+  expect(select).toHaveValue("block");
+  await userEvent.selectOptions(select, "restart");
+  await waitFor(() => expect(patches).toEqual([{ gpu_policy: "restart" }]));
+  await waitFor(() => expect(select).toHaveValue("restart"));
+  expect(screen.getByText(/starts on another node with room for its GPU/)).toBeInTheDocument();
+});
+
+it("shows the cluster default move policy read-only to a viewer", async () => {
+  mockGpus();
+  server.use(
+    http.get(apiUrl("/settings"), () =>
+      HttpResponse.json({
+        id: "00000000-0000-0000-0000-000000000000",
+        name: "cluster",
+        revision: 3,
+        labels: {},
+        spec: { gpu_policy: "stop" },
+        status: {},
+      }),
+    ),
+  );
+  renderPage(<GpuPage />, { path: "/gpu", as: VIEWER });
+  const select = await screen.findByRole("combobox", { name: "Cluster default" });
+  expect(select).toHaveValue("stop");
+  expect(select).toBeDisabled();
+});

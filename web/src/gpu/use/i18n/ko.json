@@ -29,7 +29,7 @@
     "anyGroup": "아무 노드",
     "soft": "그룹을 먼저 — 차면 다른 노드도 씀",
     "policy": "노드를 비울 때",
-    "policyDefault": "기본(비우기를 멈춤)",
+    "policyDefault": "클러스터 기본",
     "policyName": {
       "block": "비우기를 멈춤",
       "restart": "다른 GPU 노드에서 다시 켬",
