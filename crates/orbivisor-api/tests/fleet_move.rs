@@ -784,3 +784,34 @@ async fn a_stopped_vm_moves_on_the_same_shared_vg_without_handing_over_activatio
         );
     }
 }
+
+/// 계획 94-5: GPU 청구가 있는 VM의 꺼서 옮기기는 대상이 `gpu`를 모르면 409 `remote_upgrading`(옛 대상은 `gpus` 칸을 풀지
+/// 못한다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gpu_vm_waits_for_a_receiver_that_knows_gpus() {
+    use orbivisor_types::gpu::GpuRequest;
+    use orbivisor_types::node::GPU;
+    let p = pair(false, |app| app).await;
+    let mut vm = src_vm(&p).unwrap();
+    vm.spec.gpus = vec![GpuRequest::new("a100")];
+    p.src
+        .cluster
+        .update_spec(vm.id, None, vm.labels.clone(), &vm.spec)
+        .await
+        .unwrap();
+    let mut n = p.dst.cluster.get::<NodeSpec>(p.dst.node).unwrap().unwrap();
+    n.status.features.retain(|f| f != GPU);
+    p.dst
+        .cluster
+        .update_status::<NodeSpec>(p.dst.node, &n.status)
+        .await
+        .unwrap();
+
+    let (status, body) = p
+        .admin
+        .post("/vms/web/fleet-move?dry_run=true", json!({ "remote": "b" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "remote_upgrading", "{body}");
+    assert_eq!(body["details"]["feature"], GPU, "{body}");
+}
