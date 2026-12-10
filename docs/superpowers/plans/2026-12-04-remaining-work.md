@@ -81,3 +81,15 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
   설계 `../specs/2026-12-10-guest-tools-design.md`, 계획 `2026-12-10-plan96-guest-tools.md`(96-1~96-10). 주인 물음 9개는 권고안으로 진행.
 - 계획 88 쿠버네티스 연동(CSI 드라이버·CCM·Cluster API 공급자 + 서버의 디스크 serial·virtio-scsi·붙이기 끝점·볼륨 스냅샷·토큰 레이블 울타리, `k8s/` Go 모듈): 설계·계획 작성(2026-12-05, 가지 `feat/plan88-k8s`), 단계 88-1~88-11 구현(2026-12-06) — `2026-12-05-plan88-kubernetes.md`. 주인 물음 9개는 권고안으로 진행. 실험실 e2e 한 번 통과(aarch64 TCG, 작업 클러스터 서기·PVC·스냅샷·블록·다시 붙이기·LB·늘리기/줄이기·울타리·지우기, 32분, 남은 것 0). 남음: 탐침 `k8s-kvm`(x86) 한 번, main 합치기·CI, 실험실에 88-11 CLI 고침 배포.
 - 계획 89 흐름 관측 → 보안 그룹 제안(집행 평면의 새 연결 기록 — nftables NFLOG·OVN ACL 로그, 노드 로컬 `flows.redb` 30일, 원격 그룹 `Rule.remote_group`·기록만 모드 `mode: audit`, 제안 `FlowSuggestion`·돌려 보기·승인 적용·집행, 권한 `network.flows`, 웹 방화벽 탭): 설계·계획 작성(2026-12-06, 가지 `feat/plan89-flow-sg`), 단계 89-1~89-9 구현(2026-12-06) — `2026-12-06-plan89-flow-sg.md`. 주인 물음 9개는 권고안으로 진행. 실험실 확인 통과(svc01·svc02, VXLAN + SDN, VM 다섯, 옮기기 중 관측, 제안 → 돌려 보기 → 기록만 → 막힐 뻔함·경보 → 집행 → 막힘·경보, 몰림의 `sampled`) — 실험실에서 찾은 OVN 로그 다시 열기·다이어그램 선 가림 고침. 실험실 OVN은 26.03.4(설계의 24.03.8이 아님). 남음: 탐침 `ovn`·`sdn-multinode`·`linux-kvm` 한 번(24.03 acl_log 고정물은 탐침 PROBE 줄에서), main 합치기·CI, 적용 중 실패 되돌림의 실험실 확인(경합을 못 만듦 — 단위·API 시험만).
+- **보안 로드맵 — VMware 수준 보안 강화**(2026-12-10 주인 요청 "로드맵에 올리고 순서대로 계속 진행"; QEMU는 그대로, VMM을 바꾸지 않음):
+  1. 계획 98 QEMU 격리 — 98-1 seccomp(`-daemonize` 대신 새 세션) → 98-2~98-5 root 내리기·fd 넘기기(디스크·ISO·tap·RBD secret·vfio)·상태·웹 →
+     98-6 SELinux MCS, 보강: VM마다 다른 uid(SELinux 없는 노드도 VM끼리 갈림). 설계 `../specs/2026-12-10-qemu-hardening-design.md`.
+  2. 부채널 — Linux core scheduling(VM마다 쿠키, VM·클러스터 단위 선택), VM 사이 KSM 기본 끔(계획 99 메모리 줄이기와 함께 정함).
+  3. VM 디스크 암호화 — qcow2/LUKS, 키는 노드 메모리에만, 외부 KMS(KMIP)·클러스터 내장 키 공급자, 암호화 VM의 이주·복제·스냅샷·백업.
+  4. 잠금 모드(SSH·셸 끄기, API·웹·비상 콘솔만)·보안 기준 점검 화면(노드·VM 설정 점수와 고칠 것)·"강화 VM" 하드웨어 프로필.
+  5. 호스트 신뢰 — 설치 ISO Secure Boot 서명 체인·서명 패키지, IMA(서명된 것만 실행), TPM 측정 부팅·원격 증명(Keylime)으로 합류·VM 받기 조건, 장기: 불변 OS 이미지.
+  6. 기밀 VM — AMD SEV-SNP·Intel TDX(실험실에 CPU 없음 — CI·실기).
+  - 메모리 오버헤드 줄이기(계획 99: TCG `tb-size`·free page reporting·KSM 선택·qcow2 L2 캐시)는 2번과 함께.
+  - 2026-12-10: 98-1 구현(가지 `feat/plan98-qemu-harden`) — 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`가 `-daemonize`를 막는 것을 확인하고 새 세션으로 띄우게 바꿈.
+- 간헐 실패(2026-12-10): linux-kvm `web.rs browser_creates_from_the_launcher_in_few_clicks`(create.spec 3번째, `/`에서 `/login`으로 안 감) 두 번째 —
+  결과물에 화면이 안 남던 것(spec마다 출력 폴더) 고침, 다음에 나면 trace로 원인. 실험실(aarch64 TCG) `qemu_driver` 넷(디스크 떼기 5초·펌웨어 60초)이 main에서도 늘 실패 — 시간 한도.
