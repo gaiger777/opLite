@@ -260,6 +260,15 @@
       "own": "설정값",
       "pick": "vCPU 비율"
     },
-    "filters": "예측 거르기"
+    "filters": "예측 거르기",
+    "gpu": {
+      "title": "GPU 남은 자리",
+      "pool": "풀",
+      "profile": "프로필",
+      "free": "남음",
+      "freeOf": "{{total}}개 중 {{free}}개",
+      "whole": "GPU 통째",
+      "method": "남음 = 지금 더 켤 수 있는 수: 노드마다 그 프로필로만 채워 센 자리에서 켠 VM이 가진 것을 뺍니다."
+    }
   }
 }

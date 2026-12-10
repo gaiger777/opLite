@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 
 import type { SimFailure } from "@/capacity/api";
 import { CapacityPlanningPage } from "@/capacity/CapacityPlanningPage";
+import { gpuNode, gpuPool } from "@/gpu/use/fixtures";
 import { expectNoAxeViolations } from "@/test/axe";
 import { FAIL_B, forecast, REPORT } from "@/test/capacity";
 import { NODE } from "@/test/fixtures";
@@ -374,4 +375,34 @@ it("shows the limits after a failure and the failover ceiling reason", async () 
     "Limit (set ratio): vCPU 40 / 32 · memory 4 GiB / 16 GiBover the limit after the failover",
   );
   await expectNoAxeViolations(container);
+});
+
+it("lists the free GPU room per pool and profile on a cluster with GPUs", async () => {
+  mockLists({ node: [gpuNode("n1", "gpu-1", 2)] });
+  server.use(
+    http.get(apiUrl("/forecast"), () => HttpResponse.json(forecast())),
+    http.get(apiUrl("/gpu-pools"), () =>
+      HttpResponse.json({ items: [gpuPool("a100"), gpuPool("l40s", { mode: "vgpu" })] }),
+    ),
+  );
+  renderPage(<CapacityPlanningPage />, { path: "/capacity-planning" });
+  const table = await screen.findByRole("table", { name: "GPU room" });
+  expect(within(table).getByRole("row", { name: /a100/ })).toHaveTextContent("a100Whole GPU1 of 2");
+  expect(within(table).getByRole("row", { name: /l40s/ })).toHaveTextContent("l40sL40S-4Q5 of 8");
+});
+
+it("asks for no GPU pools on a cluster without GPUs", async () => {
+  const asked: string[] = [];
+  mockLists({ node: [NODE] });
+  server.use(
+    http.get(apiUrl("/forecast"), () => HttpResponse.json(forecast())),
+    http.get(apiUrl("/gpu-pools"), () => {
+      asked.push("gpu-pools");
+      return HttpResponse.json({ items: [] });
+    }),
+  );
+  renderPage(<CapacityPlanningPage />, { path: "/capacity-planning" });
+  expect(await screen.findByRole("table", { name: "Forecast by resource" })).toBeVisible();
+  expect(screen.queryByRole("table", { name: "GPU room" })).not.toBeInTheDocument();
+  expect(asked).toEqual([]);
 });

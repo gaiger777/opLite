@@ -260,6 +260,15 @@
       "own": "Setting",
       "pick": "vCPU ratio"
     },
-    "filters": "Forecast filters"
+    "filters": "Forecast filters",
+    "gpu": {
+      "title": "GPU room",
+      "pool": "Pool",
+      "profile": "Profile",
+      "free": "Free",
+      "freeOf": "{{free}} of {{total}}",
+      "whole": "Whole GPU",
+      "method": "Free = how many more can start now: each node is filled with that profile alone, minus what running VMs hold."
+    }
   }
 }

@@ -28,6 +28,7 @@ import {
   trendsOf,
   unitOf,
 } from "@/capacity/model";
+import { GpuRoom } from "@/capacity/GpuRoom";
 import { Pending } from "@/capacity/parts";
 import { InlineField } from "@/components/InlineField";
 import type { ChartLine } from "@/charts/TimeChart";
@@ -414,6 +415,7 @@ export function ForecastTab() {
         <TrendTable rows={named} generatedAt={f.generated_at} labelledBy={tableId} />
         <p className="text-xs text-muted-foreground">{t("capacityPlan.method")}</p>
       </section>
+      {scope.kind === "cluster" && <GpuRoom />}
     </div>
   );
 }
