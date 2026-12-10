@@ -1431,8 +1431,17 @@ pub async fn change_medium(
     index: usize,
     medium: Option<&Path>,
 ) -> Result<(), QmpError> {
-    let dev = format!("cd{index}-dev");
-    let base = format!("cd{index}");
+    change_drive_medium(qmp, &format!("cd{index}"), medium).await
+}
+
+/// [`change_medium`]을 드라이브 이름 `base`(장치 `{base}-dev`)로: CD-ROM `cd{i}`, 게스트 도구 CD `tools`(계획 96).
+pub async fn change_drive_medium(
+    qmp: &QmpClient,
+    base: &str,
+    medium: Option<&Path>,
+) -> Result<(), QmpError> {
+    let dev = format!("{base}-dev");
+    let base = base.to_string();
     // 이 드라이브의 매체 노드(raw `cd{i}`·`cd{i}-{n}`과 그 `-file`)
     let ours = |n: &str| {
         let raw = n.strip_suffix("-file").unwrap_or(n);

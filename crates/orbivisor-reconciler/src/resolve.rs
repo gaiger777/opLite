@@ -326,6 +326,8 @@ async fn resolve(
         // `guest_agent`나 `ha.guest_watch`가 있는 VM만 게스트 에이전트 채널을 단다.
         guest_agent: vm.spec.agent_channel(),
         agent_port: vm.spec.agent_port(),
+        tools_cd: false,
+        tools_iso: None,
         hotplug: None,
         cdroms,
         // 씨앗은 지금 스펙의 cloud-init으로 만든다. NIC 입력(MAC)은 새로 켜면 스펙의 NIC, 다시 붙거나 받을 때는 기록의
@@ -418,6 +420,7 @@ pub fn apply_hardware(spec: &mut VmRuntimeSpec, hw: &RunningHardware, vm: &VmSpe
         hw.guest_agent
     };
     spec.agent_port = hw.agent_port;
+    spec.tools_cd = hw.tools_cd;
     if !hw.cdroms.is_empty()
         && hw.cdroms.len() == spec.cdroms.len()
         && hw.disks.len() == spec.disks.len()

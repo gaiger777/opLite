@@ -578,6 +578,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(numa::get_vm_numa))
         .routes(routes!(guest::get_guest))
         .routes(routes!(guest::set_guest_password))
+        .routes(routes!(guest::reinstall_guest_tools))
+        .routes(routes!(guest::list_guest_tools))
         .routes(routes!(guest::restore_caps))
         .routes(routes!(metrics::get_vm_metrics))
         .routes(routes!(metrics_history::get_vm_history))

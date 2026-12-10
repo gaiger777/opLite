@@ -18,8 +18,8 @@ pub mod resolve;
 mod worker;
 
 pub use config::{
-    FIRMWARE_SYNC_INTERVAL, GUEST_INFO_INTERVAL, GUEST_PING_INTERVAL, ReconcilerConfig,
-    RestartBackoff,
+    FIRMWARE_SYNC_INTERVAL, GUEST_INFO_INTERVAL, GUEST_PING_INTERVAL, GuestToolsIso,
+    ReconcilerConfig, RestartBackoff,
 };
 pub use firewall::FirewallGate;
 pub use firmware::{FirmwareCopy, FirmwareError, FirmwareFetcher, FirmwarePurge};

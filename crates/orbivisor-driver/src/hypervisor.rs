@@ -695,6 +695,14 @@ pub trait Hypervisor: Send + Sync {
         medium: Option<&RuntimeMedium>,
     ) -> Result<(), DriverError>;
 
+    /// 실행 중인 VM의 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)에 `iso`를 넣고, None이면 뺀다. 규칙은
+    /// [`change_medium`](Self::change_medium)과 같다(같은 매체면 아무것도 하지 않음, 드라이브가 없으면 `InvalidSpec`).
+    async fn set_tools_medium(
+        &self,
+        id: Uuid,
+        iso: Option<&std::path::Path>,
+    ) -> Result<(), DriverError>;
+
     /// 실행 중인 VM의 `index`번째 NIC 속도 제한을 런타임 정의 `nic`의 것으로 맞춘다(계획 67 §8.2): Linux 브리지 tap이면
     /// tc를 바꾸고(QEMU는 그대로), SDN tap(OVN `QoS` 행이 함)과 user NIC는 할 일이 없다. tap 이름은 이 VM의 것이어야 한다.
     async fn set_nic_qos(

@@ -2929,6 +2929,25 @@ impl Hypervisor for QemuHypervisor {
         )
     }
 
+    async fn set_tools_medium(&self, id: Uuid, iso: Option<&Path>) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        let media = qmp_call(qmp.query_block_media(), "QMP query-block").await?;
+        let Some((_, now)) = media.iter().find(|(d, _)| d == "tools-dev") else {
+            return Err(DriverError::InvalidSpec(
+                "the VM has no guest tools drive".into(),
+            ));
+        };
+        if now.as_deref() == iso {
+            return Ok(());
+        }
+        let change = orbivisor_qemu::change_drive_medium(qmp, "tools", iso);
+        flatten(
+            tokio::time::timeout(MEDIUM_TIMEOUT, change).await,
+            "QMP guest tools medium change",
+        )
+    }
+
     async fn set_nic_qos(
         &self,
         id: Uuid,
@@ -5089,7 +5108,7 @@ async fn check_devices(qmp: &QmpClient, expected: &[String]) -> Result<(), Drive
 }
 
 /// 마이그레이션 전에 견주는 장치 id인지: `disk{i}-dev`, `nic{i}`, `cpu{i}`, `vmem{i}-dev`, CD-ROM `cd{i}-dev`, cloud-init
-/// 씨앗 `cidata-dev`(CD 컨트롤러 `scsi0`는 견주지 않는다)
+/// 씨앗 `cidata-dev`, 게스트 도구 CD `tools-dev`(계획 96, CD 컨트롤러 `scsi0`는 견주지 않는다)
 fn tracked_device(id: &str) -> bool {
     let number = |rest: &str| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
     // vNUMA VM(계획 64)은 게스트 노드마다 `vmem<i>-dev`다.
@@ -5097,6 +5116,7 @@ fn tracked_device(id: &str) -> bool {
         .and_then(|r| r.strip_suffix("-dev"))
         .is_some_and(number)
         || id == "cidata-dev"
+        || id == "tools-dev"
         || ["disk", "cd"].iter().any(|p| {
             id.strip_prefix(p)
                 .and_then(|r| r.strip_suffix("-dev"))
@@ -5341,6 +5361,8 @@ mod tests {
             nics: vec![],
             guest_agent: false,
             agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,

@@ -77,6 +77,8 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         }],
         guest_agent: false,
         agent_port: false,
+        tools_cd: false,
+        tools_iso: None,
         hotplug: Some(layout),
         cdroms: vec![],
         cloud_init: None,

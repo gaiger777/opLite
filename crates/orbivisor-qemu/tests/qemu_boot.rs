@@ -57,6 +57,8 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         }],
         guest_agent: false,
         agent_port: false,
+        tools_cd: false,
+        tools_iso: None,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,

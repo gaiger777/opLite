@@ -73,8 +73,7 @@ VmStatus.guest_tools: Option<GuestToolsStatus> {
 ### 3.3 기능·섞인 판
 - 새 노드 기능 `guest-tools`. 모든 노드에 있어야 `install: true`·`kind != auto`인 VM 스펙 쓰기·받기·복원(아니면 409 `cluster_upgrading`).
   FEATURES 목록 점검표(node.rs 시험 목록·FEATURES.last, bootstrap 4 목록, upgrade `MIXED_CHECKED`, `data-format.txt`)를 따른다.
-- 마이그레이션: 받는 노드는 같은 장치를 단다. 도구 CD가 붙은 VM은 받는 노드에 같은 판의 도구 ISO가 있어야 한다(§4.3) — 없으면 409
-  `guest_tools_missing`(문구에 노드·판). 
+- 마이그레이션: 받는 노드는 같은 장치(Orbivisor 포트·빈 도구 드라이브)를 단다. 설치 중에는 막는다(§4.3).
 
 ## 4. A — 자동 설치
 
@@ -95,14 +94,16 @@ VmStatus.guest_tools: Option<GuestToolsStatus> {
 - 만들기: `packaging/guest-tools/build.sh`(xorriso, 재현 가능 — 고정 시각·정렬). CI가 만들고 `package` 잡이 꾸러미를 설치해 본다.
 
 ### 4.2 Linux·BSD — cloud-init 길
-- `install: true`이고 `cloud_init`이 있으면 `render()`가 **vendor-data를 MIME multipart로 합친다**: 사용자의 `vendor_data`(있으면 그대로 한 부분) +
-  Orbivisor 부분(`#cloud-config` `runcmd`). 사용자 `user_data`는 건드리지 않는다(vendor-data는 따로 돈다).
+- `install: true`이고 `cloud_init`이 있으면 씨앗을 만든 뒤 `add_guest_tools()`가 **vendor-data를 MIME multipart로 합친다**: 사용자의
+  `vendor_data`(있으면 그대로 한 부분) + Orbivisor **셸 스크립트 부분**(`text/x-shellscript` — cloud-init `scripts_vendor`). cloud-config
+  `runcmd`는 쓰지 않는다: vendor-data cloud-config는 사용자 user-data의 같은 키에 덮인다(96-4에서 바꿈). instance-id는 바꾸지 않는다.
   - 사용자가 user-data에서 `vendor_data: {enabled: false}`로 끄면 설치가 돌지 않는다 → 시간 초과 뒤 `failed`(§4.5)와 까닭 안내.
 - Orbivisor 부분: `OBVTOOLS` CD를 찾아 마운트(`blkid -L OBVTOOLS` → `/run/orbivisor-tools`)하고 `install.sh --kind <kind>`를 돈다.
 - `install.sh`:
   1. 배포판 알기(`/etc/os-release` `ID`·`ID_LIKE`, FreeBSD는 `uname`).
-  2. `kind`가 `qemu_ga`·`auto`면 꾸러미 관리자로 `qemu-guest-agent`를 깐다(apt·dnf·yum·zypper·apk·pacman, 명령마다 300초 제한). RHEL 계열은
-     `/etc/sysconfig/qemu-ga`의 `--allow-rpcs`/`BLACKLIST_RPC`를 파일 복원이 쓰는 명령만 풀도록 고친다(지금 안내서가 손으로 하라고 하는 것).
+  2. `kind`가 `qemu_ga`·`auto`면 꾸러미 관리자로 `qemu-guest-agent`를 깐다(apt·dnf·yum·zypper·apk·pacman, 명령마다 300초 제한). RHEL 계열의
+     `/etc/sysconfig/qemu-ga`(`guest-exec`·`guest-file-*` 막음)는 **고치지 않는다** — 게스트 보안 정책을 도구가 몰래 넓히지 않는다(96-3에서
+     바꿈. 파일 복원 쓰기가 막힌 VM은 지금처럼 웹이 까닭을 보이고, Orbivisor 에이전트는 §5.4 정책 파일로 정함).
   3. 실패하면 `auto`는 `orbivisor-agent`로 넘어간다: 바이너리 복사(`/usr/local/sbin`), 서비스 파일(systemd → OpenRC → SysV 차례), 켜기.
   4. 결과를 `/var/log/orbivisor-tools.log`에 남기고 종료 코드로 알린다. 확인은 호스트가 한다(§4.5) — 스크립트 결과를 믿지 않는다.
 - 이미 에이전트가 돌면(`systemctl is-active qemu-guest-agent` 등) 깔지 않고 끝낸다.
@@ -111,7 +112,8 @@ VmStatus.guest_tools: Option<GuestToolsStatus> {
 - 켤 때 `install: true`이고 `guest_tools.state != done`이면 노드가 자기 `/usr/share/orbivisor/guest-tools/<판>.iso`를 **읽기 전용 CD**로 단다
   (씨앗 `cidata` 다음 자리, 사용자의 CD 순서·부팅 순서는 바꾸지 않음). 스펙의 `cdroms`에 넣지 않는다(실행 시 장치 — 런타임 스펙만).
 - 에이전트가 처음 답하면(§4.5 `done`) QMP로 매체를 뺀다(`blockdev-remove-medium` — 장치는 남고 빈 CD). 다음 시작부터는 달지 않는다.
-- 판이 다른 노드로 옮길 때: 같은 판 ISO가 없으면 막는다(§3.3). 꺼서 옮기기·HA 다시 켜기는 새 노드의 판으로 단다(설치 전이라 상관없음).
+- 라이브 마이그레이션: **설치 중(`installing`)에는 409 `vm_busy`로 막는다**(96-4에서 바꿈 — 받는 쪽은 도구 드라이브를 빈 채로 단다. 설치가 끝나면
+  매체를 빼므로 양쪽이 같다). 꺼서 옮기기·HA 다시 켜기는 새 노드의 ISO로 단다.
 
 ### 4.4 cloud-init 없는 Linux 이미지 — 템플릿 만들 때 넣기
 - 이미지 라이브러리 "받기 → 템플릿"과 `template convert`에 `--guest-tools`(기본 꺼짐)를 더한다. 켜면 템플릿 디스크에 `orbivisor-agent`를
@@ -129,9 +131,11 @@ VmStatus.guest_tools: Option<GuestToolsStatus> {
 - 경보 규칙 조건 종류 `guest_tools_failed`(기본 규칙 없음 — 사용자가 켬).
 
 ### 4.6 Windows
-- **cloudbase-init 이미지**: NoCloud 씨앗의 user-data는 사용자 것이므로, Orbivisor 부분을 **vendor-data**에 넣는다. cloudbase-init의 NoCloud
-  vendor-data 지원은 96-1에서 판(1.1.x 이상 여부)을 확인한다 — 지원하지 않으면 사용자 `user_data`가 없을 때만 user-data를 multipart로 만들어
-  `#ps1_sysnative` 부분을 넣고, 있으면 `failed`와 안내.
+- **cloudbase-init 이미지**: 96-1 조사(2026-12-10, cloudbase-init master `nocloudservice.py`·`base.py`·`plugins/common/userdata.py`):
+  NoCloud **vendor-data를 읽지 않는다**(`userdata_file`·`metadata_file`뿐). multipart user-data의 부분은 `Content-Type`으로 고르고
+  (`text/x-shellscript` → `ShellScriptPlugin`, 파일 이름이 없으면 건너뜀), 첫 줄 `#ps1_sysnative`가 PowerShell이다. 그래서 Windows는
+  **user-data를 multipart로 감싸** 사용자(또는 만든) user-data를 한 부분, `text/x-shellscript`·`filename="orbivisor-guest-tools.ps1"`·
+  `#ps1_sysnative` 부분을 더한다(instance-id는 그대로).
 - `install.ps1`: `OBVTOOLS` 드라이브를 찾아 vioserial 드라이버(`vioser`)가 있는지 보고 — 없으면 virtio-win ISO가 붙어 있으면 거기서 `pnputil`로 깔고,
   아니면 실패로 알린다(드라이버가 없으면 어떤 에이전트도 못 씀). 그다음 `kind`대로 qemu-ga MSI(virtio-win ISO의 것) 또는 `orbivisor-agent` MSI를
   `msiexec /qn`으로.

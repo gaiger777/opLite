@@ -3293,6 +3293,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guest-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드마다 가진 게스트 도구 ISO(계획 96 §7): 판과 SHA-256, 없으면 `null`. */
+        get: operations["list_guest_tools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ha-checks": {
         parameters: {
             query?: never;
@@ -6617,6 +6634,27 @@ export interface paths {
         get: operations["restore_caps"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/guest/tools/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 게스트 에이전트를 다시 깐다(계획 96 §7): 자동 설치 상태를 `pending`으로 되돌려 다음 시작 때 도구 CD와 설치 부분을 단다
+         *     (실행 중이면 다시 켜야 한다). `guest_agent.install`이 아닌 VM은 400, 모든 노드가 `guest-tools`를 알아야 한다(409
+         *     `cluster_upgrading`).
+         */
+        post: operations["reinstall_guest_tools"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20112,6 +20150,11 @@ export interface components {
             /** @description ISO의 판(= 그 노드의 Orbivisor 판이 낸 것) */
             version: string;
         };
+        /** @description [`list_guest_tools`]의 줄 */
+        NodeGuestToolsRow: {
+            node: string;
+            tools?: components["schemas"]["NodeGuestTools"] | null;
+        };
         /** @description 노드가 등록할 때 쓰는 HA 펜싱 설정 */
         NodeHa: {
             /**
@@ -25861,6 +25904,11 @@ export interface components {
             pending?: components["schemas"]["PendingChange"][];
             /** @description 켤 때 Secure Boot 펌웨어로 켰다(계획 59). 거짓이면 쓰지 않는다. */
             secure_boot?: boolean;
+            /**
+             * @description 켤 때 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 달았다. 매체를 뺀 뒤에도 드라이브는 이 QEMU에 남는다.
+             *     거짓이면 쓰지 않는다.
+             */
+            tools_cd?: boolean;
             /** @description 켤 때 TPM을 달았다(계획 59). 거짓이면 쓰지 않아 옛 노드의 기록 그대로다. */
             tpm?: boolean;
             /**
@@ -38062,6 +38110,33 @@ export interface operations {
             };
         };
     };
+    list_guest_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeGuestToolsRow"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_ha_checks: {
         parameters: {
             query?: {
@@ -45444,6 +45519,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reinstall_guest_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestToolsStatus"];
                 };
             };
             "4XX": {

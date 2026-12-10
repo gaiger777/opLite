@@ -132,6 +132,7 @@ impl RunningHardware {
             secure_boot: spec.secure_boot,
             guest_agent: spec.agent_channel(),
             agent_port: spec.agent_port(),
+            tools_cd: false,
             cpu_resolved: None,
             gpus: Vec::new(),
         }
@@ -561,12 +562,14 @@ fn agent_channel_differs(spec: &VmSpec, hw: &RunningHardware) -> bool {
 pub fn qemu_devices(spec: &VmSpec, hw: Option<&RunningHardware>) -> Vec<String> {
     let cdroms = hw.map_or(spec.cdroms.len(), |hw| hw.cdroms.len());
     let seed = hw.map_or(spec.cloud_init.is_some(), |hw| hw.cloud_init.is_some());
+    let tools = hw.is_some_and(|hw| hw.tools_cd);
     let disk = |i: usize| hw.map_or_else(|| format!("disk{i}-dev"), |hw| hw.disk_device(i));
     let mut ids: Vec<String> = (0..spec.disks.len())
         .map(disk)
         .chain((0..spec.nics.len()).map(|i| format!("nic{i}")))
         .chain((0..cdroms).map(|i| format!("cd{i}-dev")))
         .chain(seed.then(|| "cidata-dev".to_string()))
+        .chain(tools.then(|| "tools-dev".to_string()))
         .collect();
     if let Some(hw) = hw
         && let Some(layout) = &hw.layout

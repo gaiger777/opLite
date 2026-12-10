@@ -3516,6 +3516,23 @@ async fn check_migration(
             ),
         ));
     }
+    // 게스트 도구 CD(계획 96 §4.3)는 설치하는 동안 이 노드의 ISO가 들어 있고 대상에서는 빈 드라이브가 된다: 설치가 끝나거나
+    // 실패할 때까지(길어야 20분) 옮기지 않는다.
+    if vm.status.hardware.as_ref().is_some_and(|hw| hw.tools_cd)
+        && vm
+            .status
+            .guest_tools
+            .as_ref()
+            .is_some_and(|t| t.state == orbivisor_types::guest_tools::GuestToolsState::Installing)
+    {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "cannot migrate VM {:?}: the guest agent is being installed from the guest tools CD; try again when it has finished",
+                vm.name
+            ),
+        ));
+    }
     let inv = Inventory::load(&state.cluster)?;
     // CD의 매체는 옮겨 주지 않는다: 노드 로컬 풀의 ISO는 대상 노드에 없다.
     if let Some(message) = local_cdrom(&vm, &inv) {

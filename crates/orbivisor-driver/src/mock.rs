@@ -196,6 +196,8 @@ struct HotState {
     media: Vec<Option<PathBuf>>,
     /// 켤 때 넣은 cloud-init 씨앗
     seed: Option<CloudInitSeed>,
+    /// 게스트 도구 CD 드라이브(계획 96)의 매체. 드라이브가 없으면 None, 빈 드라이브는 Some(None).
+    tools: Option<Option<PathBuf>>,
     /// virtio-scsi 디스크 컨트롤러가 있다(계획 88). scsi 디스크는 루트 포트 대신 [`NO_PORT`]로 적는다(언제든 뗀다).
     scsi: bool,
 }
@@ -1484,6 +1486,12 @@ impl MockHypervisor {
         st.hot.get(&id).map(|h| h.media.clone()).unwrap_or_default()
     }
 
+    /// 실행 중인 VM의 게스트 도구 CD 드라이브 매체(계획 96). 드라이브가 없거나 꺼져 있으면 None, 빈 드라이브는 Some(None).
+    pub fn tools_medium(&self, id: Uuid) -> Option<Option<PathBuf>> {
+        let st = self.state.lock().unwrap();
+        st.hot.get(&id).and_then(|h| h.tools.clone())
+    }
+
     /// 실행 중인 VM에 켤 때 넣은 cloud-init 씨앗(없거나 꺼져 있으면 None)
     pub fn seed(&self, id: Uuid) -> Option<CloudInitSeed> {
         let st = self.state.lock().unwrap();
@@ -1621,6 +1629,9 @@ impl MockHypervisor {
         if vm.cloud_init.is_some() {
             devices.insert("cidata-dev".into(), None);
         }
+        if vm.tools_cd {
+            devices.insert("tools-dev".into(), None);
+        }
         let boot_vcpus = u16::try_from(vm.cpu.vcpus()).unwrap_or(u16::MAX);
         st.hot.insert(
             vm.id,
@@ -1636,6 +1647,7 @@ impl MockHypervisor {
                     .map(|c| c.medium.as_ref().map(|m| m.path.clone()))
                     .collect(),
                 seed: vm.cloud_init.clone(),
+                tools: vm.tools_cd.then(|| vm.tools_iso.clone()),
                 scsi: vm.scsi_controller || vm.disks.iter().any(|d| d.bus == DiskBus::Scsi),
             },
         );
@@ -2979,6 +2991,7 @@ impl Hypervisor for MockHypervisor {
         let tracked = |d: &&String| {
             d.starts_with("nic")
                 || *d == "cidata-dev"
+                || *d == "tools-dev"
                 || d.ends_with("-dev") && (d.starts_with("disk") || d.starts_with("cd"))
         };
         let want: BTreeSet<&String> = expected.iter().filter(tracked).collect();
@@ -3224,6 +3237,21 @@ impl Hypervisor for MockHypervisor {
         Ok(())
     }
 
+    async fn set_tools_medium(
+        &self,
+        id: Uuid,
+        iso: Option<&std::path::Path>,
+    ) -> Result<(), DriverError> {
+        let mut st = self.state.lock().unwrap();
+        let drive = st
+            .hot
+            .get_mut(&id)
+            .and_then(|h| h.tools.as_mut())
+            .ok_or_else(|| DriverError::InvalidSpec("the VM has no guest tools drive".into()))?;
+        *drive = iso.map(std::path::Path::to_path_buf);
+        Ok(())
+    }
+
     async fn set_nic_qos(
         &self,
         id: Uuid,
@@ -3452,6 +3480,8 @@ mod tests {
             nics: vec![],
             guest_agent: false,
             agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,
@@ -3475,6 +3505,8 @@ mod tests {
         let watched = VmRuntimeSpec {
             guest_agent: true,
             agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             ..spec()
         };
         assert!(hv.guest_ping(watched.id).await.is_err());
@@ -3499,6 +3531,8 @@ mod tests {
         let watched = VmRuntimeSpec {
             guest_agent: true,
             agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             ..spec()
         };
         hv.start(&watched, None).await.unwrap();

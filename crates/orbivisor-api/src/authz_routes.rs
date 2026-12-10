@@ -421,6 +421,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("PUT", "/node-groups/{key}", Root(ClusterAdmin)),
     ("DELETE", "/node-groups/{key}", Root(ClusterAdmin)),
     ("GET", "/gpus", Root(ClusterRead)),
+    // 노드마다 게스트 도구 ISO(계획 96)
+    ("GET", "/guest-tools", Root(ClusterRead)),
     ("GET", "/nodes/{key}/gpu-check", Root(ClusterRead)),
     // HA·배치
     ("GET", "/ha-groups", Root(ClusterRead)),
@@ -475,6 +477,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // VM 읽기. 루트 `cluster.read`가 없으면 핸들러가 노드 이름·pCPU를 뺀다(계획 64).
     ("GET", "/vms/{key}/numa", Read(Vm)),
     ("POST", "/vms/{key}/guest/password", Object(Vm, VmConfig)),
+    // 게스트 에이전트 다시 깔기(계획 96): VM 설정 쓰기
+    (
+        "POST",
+        "/vms/{key}/guest/tools/reinstall",
+        Object(Vm, VmConfig),
+    ),
     // 되돌려 쓰기 능력(계획 69 §13): VM 읽기(`system.read`)
     ("GET", "/vms/{key}/guest/restore-caps", Read(Vm)),
     ("GET", "/vms/{key}/console", Object(Vm, VmConsole)),

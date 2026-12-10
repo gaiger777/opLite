@@ -320,6 +320,7 @@ fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
         final_read: None,
+        guest_tools: None,
     }
 }
 

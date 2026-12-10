@@ -281,6 +281,6 @@
 # 계획 94 남은 것: 설정 gpu_policy(클러스터 기본 GPU 이동 정책 — 없으면 안 씀, 기능 gpu-default-policy가 모든 노드에 있을 때만 받음)
 # → 앞 판이 풂, 같은 번호
 1 ef42a9ede99b298291669e627cec3f4d088fbd66e5a55dcd64171e02c332e5c3
-# 계획 96: VM 스펙 guest_agent.kind·install(기본값이면 안 씀), VmStatus.guest_tools·NodeStatus.guest_tools(없으면 안 씀 — 기능
+# 계획 96: VM 스펙 guest_agent.kind·install(기본값이면 안 씀), VmStatus.guest_tools·NodeStatus.guest_tools·RunningHardware.agent_port·tools_cd(없으면 안 씀 — 기능
 # guest-tools가 모든 노드에 있을 때만 받음) → 앞 판이 풂, 같은 번호
-1 a18ecc58f4954712f2e200f995efa93142e2956418978740cba89088d8a0422f
+1 febce0821cb6eddea51ba11996d0add86fcc89b1547bd2a2467cb26eb01318f9

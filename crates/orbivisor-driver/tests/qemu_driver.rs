@@ -57,6 +57,8 @@ fn spec() -> VmRuntimeSpec {
         nics: vec![],
         guest_agent: false,
         agent_port: false,
+        tools_cd: false,
+        tools_iso: None,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,
@@ -137,6 +139,8 @@ async fn guest_agent_channel_without_a_guest_does_not_answer() {
     let watched = VmRuntimeSpec {
         guest_agent: true,
         agent_port: false,
+        tools_cd: false,
+        tools_iso: None,
         ..spec()
     };
     hv.start(&plain, None).await.unwrap();
@@ -169,6 +173,8 @@ async fn agent_calls_without_a_guest_fall_back() {
         VmRuntimeSpec {
             guest_agent: true,
             agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             ..spec()
         },
         &disk,

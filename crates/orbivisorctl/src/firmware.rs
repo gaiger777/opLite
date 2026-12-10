@@ -365,6 +365,8 @@ pub(crate) enum GuestCmd {
         #[arg(long)]
         user: String,
     },
+    /// 게스트 에이전트를 다시 깐다(계획 96): 다음 시작 때 도구 CD와 설치 부분을 단다. `guest_agent.install`인 VM만.
+    Reinstall { vm: String },
 }
 
 /// `state`가 `answered`가 아닐 때의 줄
@@ -488,9 +490,25 @@ pub(crate) async fn guest(
     json_out: bool,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
-    if let Some(GuestCmd::Password { vm, user }) = args.cmd {
-        let password = read_guest_password(&user)?;
-        return guest_password(client, &vm, &user, password, out).await;
+    match args.cmd {
+        Some(GuestCmd::Password { vm, user }) => {
+            let password = read_guest_password(&user)?;
+            return guest_password(client, &vm, &user, password, out).await;
+        }
+        Some(GuestCmd::Reinstall { vm }) => {
+            client
+                .post(
+                    &format!("/vms/{}/guest/tools/reinstall", seg(&vm)),
+                    &json!({}),
+                )
+                .await?;
+            writeln!(
+                out,
+                "vm {vm}: the guest agent will be installed again at the next start"
+            )?;
+            return Ok(());
+        }
+        None => {}
     }
     let vm = args.vm.context("give a VM")?;
     let path = if args.refresh {
@@ -583,7 +601,35 @@ pub(crate) fn firmware_lines(vm: &Value, nodes: &[Value]) -> Vec<String> {
             "freeze fs"
         };
         let shutdown = agent["shutdown"].as_str().unwrap_or("agent");
-        lines.push(format!("guest agent: on ({freeze}, shutdown {shutdown})"));
+        // 계획 96 칸은 기본값이 아닐 때만 붙인다(`…, kind orbivisor, install`).
+        let mut extra = String::new();
+        if let Some(kind) = agent["kind"].as_str().filter(|k| *k != "auto") {
+            extra.push_str(&format!(", kind {kind}"));
+        }
+        if agent["install"] == true {
+            extra.push_str(", install");
+        }
+        lines.push(format!(
+            "guest agent: on ({freeze}, shutdown {shutdown}{extra})"
+        ));
+    }
+    // 자동 설치 상태(계획 96): `guest tools: done (qemu_ga 9.2.0)`·`guest tools: failed (…)`
+    let tools = &status["guest_tools"];
+    if let Some(state) = tools["state"].as_str() {
+        let detail = match state {
+            "done" => [tools["agent"].as_str(), tools["version"].as_str()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "failed" => tools["error"].as_str().unwrap_or("").to_string(),
+            _ => String::new(),
+        };
+        lines.push(if detail.is_empty() {
+            format!("guest tools: {state}")
+        } else {
+            format!("guest tools: {state} ({detail})")
+        });
     }
     lines
 }
@@ -854,6 +900,23 @@ mod tests {
             ["tpm: off (state kept on node a)"]
         );
         assert!(firmware_lines(&json!({ "spec": {}, "status": {} }), &[]).is_empty());
+        // 계획 96: 종류·자동 설치와 설치 상태
+        let vm = json!({
+            "spec": { "guest_agent": { "kind": "orbivisor", "install": true } },
+            "status": { "guest_tools": { "state": "done", "agent": "orbivisor", "version": "1.2.0", "since": 1 } },
+        });
+        assert_eq!(
+            firmware_lines(&vm, &[]),
+            [
+                "guest agent: on (freeze fs, shutdown agent, kind orbivisor, install)",
+                "guest tools: done (orbivisor 1.2.0)",
+            ]
+        );
+        let vm = json!({
+            "spec": { "guest_agent": { "install": true } },
+            "status": { "guest_tools": { "state": "failed", "since": 1, "error": "no ISO" } },
+        });
+        assert_eq!(firmware_lines(&vm, &[])[1], "guest tools: failed (no ISO)");
     }
 
     #[test]

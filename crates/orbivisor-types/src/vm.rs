@@ -494,14 +494,17 @@ impl VmSpec {
         // CD-ROM이나 cloud-init이 없는 VM은 지금처럼 명령줄 검사(`check_compat`)가 SATA 디스크 수를 본다.
         let sata = self.disks.iter().filter(|d| d.bus == DiskBus::Sata).count();
         let cloud_init = usize::from(self.cloud_init.is_some());
+        // 자동 설치(계획 96)는 켤 때 도구 CD 드라이브 하나를 더 단다.
+        let tools = usize::from(self.guest_agent.is_some_and(|g| g.install));
         if self.machine == MachineType::Q35
-            && (!self.cdroms.is_empty() || cloud_init > 0)
-            && sata + self.cdroms.len() + cloud_init > Q35_SATA_PORTS
+            && (!self.cdroms.is_empty() || cloud_init + tools > 0)
+            && sata + self.cdroms.len() + cloud_init + tools > Q35_SATA_PORTS
         {
             return Err(ValidationError::TooManySataDevices {
                 disks: sata,
                 cdroms: self.cdroms.len(),
                 cloud_init: cloud_init > 0,
+                guest_tools: tools > 0,
             });
         }
         let mut seen = BTreeSet::new();
@@ -742,13 +745,16 @@ pub enum ValidationError {
     #[error("a VM can have at most {MAX_CDROMS} CD-ROM drives")]
     TooManyCdroms,
     #[error(
-        "q35 has {Q35_SATA_PORTS} SATA ports: {disks} SATA disks, {cdroms} CD-ROM drives{} do not fit",
-        if *cloud_init { " and the cloud-init drive" } else { "" }
+        "q35 has {Q35_SATA_PORTS} SATA ports: {disks} SATA disks, {cdroms} CD-ROM drives{}{} do not fit",
+        if *cloud_init { " and the cloud-init drive" } else { "" },
+        if *guest_tools { " and the guest tools drive" } else { "" }
     )]
     TooManySataDevices {
         disks: usize,
         cdroms: usize,
         cloud_init: bool,
+        /// 자동 설치의 도구 CD 드라이브(계획 96)
+        guest_tools: bool,
     },
     #[error("boot_order leaves no room for the CD-ROM drives after it")]
     BootOrderOverflow,
@@ -1332,6 +1338,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub agent_port: bool,
+    /// 켤 때 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 달았다. 매체를 뺀 뒤에도 드라이브는 이 QEMU에 남는다.
+    /// 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub tools_cd: bool,
     /// 켤 때 실제로 쓴 CPU(계획 63: 해석된 모델·플래그). 없으면 계획 63 전 기록 = `cpu.model`대로 `host`·`max`로
     /// 켰다. 받는 쪽 마이그레이션은 이것을 그대로 쓴다. 옛 노드는 이 필드를 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2828,13 +2839,24 @@ mod tests {
                 disks: 4,
                 cdroms: 2,
                 cloud_init: true,
+                guest_tools: false,
             }
         );
         assert_eq!(
             err.to_string(),
             "q35 has 6 SATA ports: 4 SATA disks, 2 CD-ROM drives and the cloud-init drive do not fit"
         );
+        // 자동 설치의 도구 CD도 한 자리(계획 96).
         s.cloud_init = None;
+        s.guest_agent = Some(GuestAgentSpec {
+            install: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            s.validate().unwrap_err().to_string(),
+            "q35 has 6 SATA ports: 4 SATA disks, 2 CD-ROM drives and the guest tools drive do not fit"
+        );
+        s.guest_agent = None;
         s.cdroms.push(CdromSpec::default());
         assert_eq!(
             s.validate().unwrap_err().to_string(),
