@@ -1468,8 +1468,9 @@ async fn cdrom_media_change_and_the_cloud_init_seed() {
     let alpha = RuntimeMedium { path: a.clone() };
     hv.change_medium(vm.id, 0, Some(&alpha)).await.unwrap();
     if cfg!(target_os = "linux") {
+        // 매체 fdset이 쥔 원본 하나와 QEMU가 /dev/fdset으로 연 사본 하나(계획 98-3); 먼저 꺼낸 매체는 남지 않는다.
         let held = open_files(pid);
-        assert_eq!(held.iter().filter(|f| **f == a).count(), 1, "{held:?}");
+        assert_eq!(held.iter().filter(|f| **f == a).count(), 2, "{held:?}");
     }
     assert!(hv.change_medium(vm.id, 2, None).await.is_err());
 

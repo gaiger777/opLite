@@ -711,6 +711,8 @@ impl QemuHypervisor {
             let _ = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.quit()).await;
             return Err(e);
         }
+        // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
+        drop_fdsets(&handle.qmp, vm.id).await;
         Ok(())
     }
 
@@ -868,6 +870,10 @@ impl QemuHypervisor {
             tracing::info!(%id, ?state, "continuing VM left stopped");
             let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
             flatten(cont, "QMP cont")?;
+            if state == RunState::Prelaunch {
+                // 켜던 중 남은 원본 fd를 닫게 한다(계획 98-2).
+                drop_fdsets(&handle.qmp, id).await;
+            }
         }
         if ours {
             remove_if_exists(&mark)?;
@@ -2247,6 +2253,8 @@ impl Hypervisor for QemuHypervisor {
                 tracing::info!(%id, "continuing received VM");
                 let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
                 flatten(cont, "QMP cont")?;
+                // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
+                drop_fdsets(&handle.qmp, id).await;
             }
             RunState::Running => {}
             state => {
