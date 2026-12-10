@@ -558,6 +558,7 @@ impl Member {
         host.firmware_caps = hv.firmware_caps().await;
         let firmware_caps = host.firmware_caps;
         let host_qos = host.qos;
+        let host_isolation = host.qemu_isolation();
         // CPU 모델·플래그(계획 63)도 등록 전에 한 번 읽는다. 그 뒤로는 검사 루프가 QEMU 바뀜을 보고 다시 읽는다.
         let mut cpu_watch = CpuWatch::new(
             hv.clone(),
@@ -1269,6 +1270,7 @@ impl Member {
                     hotplug: Some(hotplug),
                     firmware_caps: Some(firmware_caps),
                     qos: Some(host_qos),
+                    qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
                 },
                 state.audit.clone(),

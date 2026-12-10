@@ -2374,6 +2374,8 @@
     "firmware": "Firmware",
     "firmwareCaps": "TPM {{tpm}}, Secure Boot {{secureBoot}}",
     "firmwareUnknown": "unknown",
+    "qemuIsolation": "QEMU isolation: seccomp {{seccomp}} · user {{user}}",
+    "qemuIsolationError": "VMs cannot start: {{error}}",
     "notFound": "Node {{name}} not found",
     "backToList": "Back to nodes",
     "noVms": "No VMs on this node.",

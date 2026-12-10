@@ -290,3 +290,5 @@
 1 3000aac9a3462af8eb551c4575a24935fadcf6cd44bcf032b469400f90cb741c
 # 계획 97-3: TaskOp VolumeImportPoolFile·가져오기 폴더 API 자료형(기능 pool-import-files로 막힘) → 앞 판이 풂, 같은 번호
 1 112b88c87651f3d5f9cf6f9859f70651e06b7d3d050efbc73be9c807a67054e5
+# 계획 98-5: NodeStatus.qemu_isolation(QemuIsolation — 없으면 안 씀, 옛 노드는 무시) → 앞 판이 풂, 같은 번호
+1 975aa0c6bef454ab20b628cd478e3810b48084a2d1299617a7d3fafca76d3f0e

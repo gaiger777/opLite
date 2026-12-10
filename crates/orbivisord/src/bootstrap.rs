@@ -382,6 +382,7 @@ async fn record_node(
             power: status.power.take(),
             gpus: None,
             guest_tools: guest_tools.clone(),
+            qemu_isolation: host.qemu_isolation(),
         };
         true
     })

@@ -489,17 +489,35 @@ export function NodesPage() {
       id: "firmware",
       header: t("nodes.firmware"),
       priority: 4,
-      // TPM·Secure Boot 능력. 옛 노드는 알리지 않고(모름), 위트니스는 VM을 돌리지 않는다.
+      // TPM·Secure Boot 능력. 옛 노드는 알리지 않고(모름), 위트니스는 VM을 돌리지 않는다. 아래 줄은 VM QEMU의 격리(계획 98).
       cell: (node) =>
         node.spec.witness ? (
           "—"
-        ) : node.status.firmware_caps ? (
-          t("nodes.firmwareCaps", {
-            tpm: t(node.status.firmware_caps.tpm ? "nodes.yes" : "nodes.no"),
-            secureBoot: t(node.status.firmware_caps.secure_boot ? "nodes.yes" : "nodes.no"),
-          })
         ) : (
-          <span className="text-muted-foreground">{t("nodes.firmwareUnknown")}</span>
+          <>
+            {node.status.firmware_caps ? (
+              t("nodes.firmwareCaps", {
+                tpm: t(node.status.firmware_caps.tpm ? "nodes.yes" : "nodes.no"),
+                secureBoot: t(node.status.firmware_caps.secure_boot ? "nodes.yes" : "nodes.no"),
+              })
+            ) : (
+              <span className="text-muted-foreground">{t("nodes.firmwareUnknown")}</span>
+            )}
+            {node.status.qemu_isolation?.error ? (
+              <span className="block text-xs text-destructive">
+                {t("nodes.qemuIsolationError", { error: node.status.qemu_isolation.error })}
+              </span>
+            ) : (
+              node.status.qemu_isolation && (
+                <span className="block text-xs text-muted-foreground">
+                  {t("nodes.qemuIsolation", {
+                    seccomp: t(node.status.qemu_isolation.seccomp ? "nodes.yes" : "nodes.no"),
+                    user: node.status.qemu_isolation.user ?? "root",
+                  })}
+                </span>
+              )
+            )}
+          </>
         ),
     },
     {

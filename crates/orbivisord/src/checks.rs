@@ -80,6 +80,9 @@ pub struct CheckerConfig {
     /// tap에 tc 속도 제한을 걸 수 있는지(계획 67 §8.2). 모든 노드가 `sdn-services`를 알 때만 `NodeStatus.qos`에 쓴다
     /// (다르면 다시 쓴다). None이면 건드리지 않는다.
     pub qos: Option<bool>,
+    /// VM QEMU의 격리(계획 98). 다르면(옛 리더가 모르는 필드를 버리고 다시 씀) `NodeStatus.qemu_isolation`에 다시 쓴다.
+    /// None이면 건드리지 않는다.
+    pub qemu_isolation: Option<orbivisor_types::node::QemuIsolation>,
     /// 노드 SDN 에이전트가 읽은 상태(계획 65). 없거나 아직 읽지 않았으면 `NodeStatus.sdn`을 건드리지 않는다.
     pub sdn: Option<SdnReport>,
 }
@@ -790,6 +793,12 @@ impl State {
                 status.firmware_caps = Some(caps);
                 changed = true;
             }
+            if let Some(iso) = &self.config.qemu_isolation
+                && status.qemu_isolation.as_ref() != Some(iso)
+            {
+                status.qemu_isolation = Some(iso.clone());
+                changed = true;
+            }
             if let Some(probed) = probed {
                 let cpu = probed.node_cpu(status.cpu.as_ref());
                 if status.cpu.as_ref() != Some(&cpu) {
@@ -1368,6 +1377,7 @@ mod tests {
                     hotplug: None,
                     firmware_caps: None,
                     qos: None,
+                    qemu_isolation: None,
                     sdn: None,
                 },
                 self.audit.clone(),

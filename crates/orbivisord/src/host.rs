@@ -117,6 +117,24 @@ impl Host {
         }
     }
 
+    /// `NodeStatus.qemu_isolation`(계획 98). Linux가 아니면 없다.
+    pub fn qemu_isolation(&self) -> Option<orbivisor_types::node::QemuIsolation> {
+        use orbivisor_driver::QemuUser;
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let (user, error) = match &self.qemu_user {
+            QemuUser::Root => (None, None),
+            QemuUser::Drop { name, .. } => (Some(name.clone()), None),
+            QemuUser::Unavailable(why) => (None, Some(why.clone())),
+        };
+        Some(orbivisor_types::node::QemuIsolation {
+            seccomp: self.sandbox,
+            user,
+            error,
+        })
+    }
+
     pub fn qemu_config(&self, config: &Config) -> QemuConfig {
         QemuConfig {
             host: self.profile.clone(),

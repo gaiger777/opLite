@@ -7933,6 +7933,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 if !json_out && let Some(line) = node_firmware_line(&node) {
                     eprintln!("{line}");
                 }
+                if !json_out && let Some(line) = crate::firmware::node_qemu_line(&node) {
+                    eprintln!("{line}");
+                }
                 if !json_out && let Some(line) = crate::routing::node_sdn_line(&node) {
                     eprintln!("{line}");
                 }
