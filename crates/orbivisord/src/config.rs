@@ -678,11 +678,24 @@ impl Config {
         })
     }
 
+    /// GPU sysfs·procfs 뿌리: 실제 노드는 `/`, 시험 빌드(`web-it`)는 `[test] gpu_root`
+    pub fn gpu_root(&self) -> PathBuf {
+        #[cfg(feature = "web-it")]
+        if let Some(root) = &self.test.gpu_root {
+            return root.clone();
+        }
+        PathBuf::from("/")
+    }
+
     /// 노드 GPU 루프 설정(계획 94-2): Linux 노드만(macOS는 None — 노드 상태에 GPU를 쓰지 않는다). NVML은 열 수 있으면
     /// 진짜(2초 제한, 계획 94-6), 아니면 없음이다.
     pub fn gpu_config(&self) -> Option<crate::gpu::GpuConfig> {
-        cfg!(target_os = "linux").then(|| crate::gpu::GpuConfig {
-            root: PathBuf::from("/"),
+        #[cfg(feature = "web-it")]
+        let fake = self.test.gpu_root.is_some();
+        #[cfg(not(feature = "web-it"))]
+        let fake = false;
+        (cfg!(target_os = "linux") || fake).then(|| crate::gpu::GpuConfig {
+            root: self.gpu_root(),
             state_dir: self.data_dir.join("gpu"),
             nvml: orbivisor_driver::gpu::open_nvml(),
             runner: std::sync::Arc::new(orbivisor_driver::ceph::SystemRunner),
@@ -1671,6 +1684,11 @@ pub struct TestSection {
     #[cfg(feature = "metrics-it")]
     #[serde(default)]
     pub hardware_path: Option<PathBuf>,
+    /// 노드 GPU 루프·GPU 할당기(계획 94)가 `/` 대신 보는 sysfs·procfs 뿌리(가짜 GPU — 드라이버 고정물 `sysfs-*`). 있으면
+    /// Linux가 아니어도 GPU 루프를 띄운다(브라우저 GPU 화면 E2E).
+    #[cfg(feature = "web-it")]
+    #[serde(default)]
+    pub gpu_root: Option<PathBuf>,
     /// VMware 이전 스케줄러의 틱(밀리초, 기본 15000, 계획 72). 실제 시험이 복사·회차를 빨리 본다.
     #[cfg(feature = "qemu-it")]
     #[serde(default)]

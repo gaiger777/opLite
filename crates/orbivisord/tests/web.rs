@@ -29,6 +29,8 @@
 //! 계획 87-7: 두 노드에서 1 vCPU VM을 켜고 vCPU·메모리를 바꾸고(늘림·줄임) 볼륨을 늘리고 새 볼륨으로 바꾼 뒤 다른 노드로 옮기고
 //! 지운다 — 사용량 API의 구간·디스크·내보내기(같은 질의 같은 바이트)와 화면(VM 모니터 › 사용량의 계단·바뀐 곳 판, `/usage`의 지운 VM
 //! 줄·합계 줄·내보내기·서랍·붙지 않은 볼륨)을 본다(`usage.spec.ts`, QEMU TCG로 `meter`를 켠다).
+//! 계획 94: 가짜 GPU 노드(`[test] gpu_root` — 드라이버 고정물 `sysfs-t4-mdev`)에서 GPU 화면·vGPU 풀 만들기·클러스터 기본 이동
+//! 정책·VM 빌더 GPU 칸으로 GPU VM 만들기(`gpu.spec.ts`, QEMU를 켜지 않음).
 //! `pnpm -C web build && cargo test -p orbivisord --features web-it --test web`
 //! QEMU(`qemu-it`와 같다), pnpm, `pnpm -C web exec playwright install chromium`이 필요하다.
 #![cfg(feature = "web-it")]
@@ -1575,4 +1577,72 @@ async fn run(d: &Daemon, args: &[&str]) -> String {
     d.ctl(args)
         .await
         .unwrap_or_else(|e| panic!("oplctl {args:?}: {e}"))
+}
+
+/// 계획 94: 가짜 GPU 노드(드라이버 고정물 `sysfs-t4-mdev` — T4 하나, vGPU 형식 `T4-1B`·`T4-8Q`, `[test] gpu_root`)에서 GPU 화면이
+/// 노드 장치를 보이고, 브라우저로 vGPU 풀 `t4`를 만들고 클러스터 기본 이동 정책을 `restart`로 고른 뒤, VM 빌더의 GPU 칸(GPU를
+/// 알린 노드가 있을 때만 보임)으로 GPU VM `ml`을 만들어 VM GPU 탭에서 청구를 본다(`gpu.spec.ts`, QEMU를 켜지 않음 — 가짜 장치는
+/// 켤 수 없다). 볼륨 풀 `local`은 CLI로 미리 만든다.
+#[tokio::test]
+async fn browser_makes_a_gpu_pool_and_a_gpu_vm_on_a_fake_gpu_node() {
+    let _one = BROWSER.lock().await;
+    web_dir();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../orbivisor-driver/tests/fixtures/sysfs-t4-mdev");
+    let gpu = tempfile::tempdir().unwrap();
+    let root = gpu.path().join("root");
+    // 고정물의 `driver`·`iommu_group`은 심볼릭 링크다 — 링크째 복사한다.
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(&fixtures)
+        .arg(&root)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let mut d = Daemon::new(
+        "node1",
+        &format!("[test]\ngpu_root = \"{}\"\n", root.display()),
+    );
+    d.start().await;
+    d.init("web-gpu").await;
+    d.login().await;
+    let dir = d.path("local");
+    std::fs::create_dir(&dir).unwrap();
+    d.ctl(&["pool", "create", "local", "--path", dir.to_str().unwrap()])
+        .await
+        .unwrap();
+    d.wait_pool_ready("local").await;
+
+    let out = playwright(
+        "e2e/gpu.spec.ts",
+        vec![
+            ("ORBIVISOR_URL", d.server()),
+            ("ORBIVISOR_USER", "admin".into()),
+            ("ORBIVISOR_PASSWORD", d.admin_password.clone().unwrap()),
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "playwright failed:\n{}\n{}\nopld log:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        d.log()
+    );
+    let pool = d.ctl_json(&["gpu", "pool", "get", "t4"]).await;
+    assert_eq!(pool["spec"]["mode"], "vgpu", "{pool}");
+    assert_eq!(
+        pool["spec"]["vgpu_types"],
+        serde_json::json!(["T4-1B"]),
+        "{pool}"
+    );
+    let settings: Value = client(&d).get("/settings").await.unwrap();
+    assert_eq!(settings["spec"]["gpu_policy"], "restart", "{settings}");
+    let vm = d.ctl_json(&["vm", "get", "ml"]).await;
+    assert_eq!(
+        vm["spec"]["gpus"],
+        serde_json::json!([{ "pool": "t4", "profile": "T4-1B" }]),
+        "{vm}"
+    );
+    d.stop();
 }

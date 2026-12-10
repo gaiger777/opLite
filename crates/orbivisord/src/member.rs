@@ -633,7 +633,7 @@ impl Member {
         ));
         host_alloc.hold_saved(&*hv).await;
         // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
-        let gpu_alloc = Arc::new(GpuAllocator::new(node, "/"));
+        let gpu_alloc = Arc::new(GpuAllocator::new(node, config.gpu_root()));
         gpu_alloc.hold_saved(&*hv).await;
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
