@@ -12,7 +12,7 @@ const ALLOWED: Record<string, number> = {
   // 상세 화면·탭 안의 표(T2 — 한 대상의 부분: 디스크·NIC·규칙·스냅샷 …)
   "/src/vms/detail/HardwareTab.tsx": 3, // VM 하드웨어: 디스크·NIC·CD
   "/src/vms/VmSnapshots.tsx": 1, // VM 스냅샷 탭
-  "/src/vms/VmGuest.tsx": 2, // VM 게스트 탭: NIC·파일 시스템
+  "/src/vms/VmGuest.tsx": 3, // VM 게스트 탭: NIC·파일 시스템·게스트 안 상위 프로세스(계획 96)
   "/src/numa/VmPlacement.tsx": 1, // VM NUMA 고정
   "/src/numa/NodeTopologySection.tsx": 3, // 노드 NUMA: 호스트 노드·VM·거리
   "/src/nodes/NodeDetailPage.tsx": 1, // 노드 VM 탭
@@ -33,6 +33,7 @@ const ALLOWED: Record<string, number> = {
   "/src/capacity/SimulateTab.tsx": 1, // 용량 계획(T4) 비우기 결과
   "/src/capacity/parts.tsx": 1, // 용량 계획(T4) 노드가 죽으면 옮길 VM
   "/src/capacity/PowerTab.tsx": 1, // 용량 계획(T4) 전원 탭: 노드별 대기·깨우기(계획 93-7)
+  "/src/capacity/GpuRoom.tsx": 1, // 용량 계획(T4) 예측 탭의 GPU 남은 자리(계획 94)
   "/src/energy/PlanView.tsx": 1, // DPM 판단 보기(설정 › 에너지 미리 보기·전원 탭): 노드마다 후보가 아닌 까닭
   // 서랍 안의 표
   "/src/backupStores/StoreSheet.tsx": 1, // 백업 저장소 서랍: 노드별 닿음
