@@ -23,3 +23,14 @@
 - [ ] fmt·clippy·전체 Rust·웹 tsc·lint·vitest·svc01 일반 시험·탐침 `linux-kvm`·main CI
 
 ## 실행 후 기록
+### 97-1~97-6 (2026-12-10, 가지 `feat/plan97-pool-import`)
+- **한 것**: 기능 `pool-import-files`(점검표·섞인 판 단언 `volume import --pool-file`), `PoolState.import_files`·`PoolImportFile`·
+  `ImportFileFormat`, 드라이버 `import_dir`(폴더 만들기·일반 파일만·형식 알아보기·캐시·`open_regular` O_NOFOLLOW), 노드 풀 확인이
+  읽음(같은 blocking 작업·시간 제한), Task `volume-import-pool-file`(`tasks/pool_file.rs` — 같은 풀·같은 형식은 rename 뒤 제자리
+  확인, 아니면 변환 후 원본 지움, 실패하면 `give_back`), API `GET /storage-pools/{key}/import-files`·`POST /volumes/import/pool-file`
+  (`check_import_target_on` — Task 노드 기준), CLI `pool import-files`·`volume import --pool-file`, 웹 이미지 카드 셋째 원본·볼륨 카드
+  원본 칩·풀 서랍 폴더 줄, 안내서 `storage.md#가져오기-폴더`.
+- **설계와 다른 점**: ① 원본 경로는 API가 아니라 Task 노드가 원본 풀 루트로 푼다(NFS 마운트 지점은 노드마다 다를 수 있음) — 그래서
+  새 Task 종류. ② 폴더 읽기는 디렉터리 mtime 30초 대신 풀 확인(15초)마다, 머리는 캐시. ③ 웹 목록은 API를 묻지 않고 노드 실시간
+  상태에서 셈(서버와 같은 규칙). ④ NFS 마운트 지점에 남은 빈 `import/`는 언마운트 정리가 지운다(시험의 가짜 마운트에서 드러남).
+  ⑤ 공간은 미리 보지 않음(원격 노드의 풀 — Task가 `pool_out_of_space`).
