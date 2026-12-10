@@ -1075,6 +1075,31 @@
         "user": "Use 1–64 bytes without control characters.",
         "password": "Use 1–256 bytes.",
         "again": "The passwords do not match."
+      },
+      "tools": {
+        "title": "Agent install",
+        "reinstall": "Install again",
+        "reinstalled": "The guest agent will be installed again at the next start.",
+        "state": {
+          "pending": "at the next start",
+          "installing": "installing",
+          "done": "done",
+          "failed": "failed"
+        }
+      },
+      "kind": {
+        "qemu_ga": "QEMU guest agent",
+        "orbivisor": "Orbivisor agent"
+      },
+      "metrics": {
+        "title": "Inside the guest",
+        "cpu": "CPU",
+        "memory": "Memory",
+        "memoryValue": "{{available}} available of {{total}}",
+        "cache": "Cache",
+        "load": "Load (1, 5, 15 min)",
+        "process": "Process",
+        "rss": "Memory"
       }
     },
     "startTitle": "Start {{name}}?",
@@ -2840,6 +2865,13 @@
     "agentShutdown": "Shutdown",
     "agentShutdownAgent": "Through the guest agent, then ACPI",
     "agentShutdownAcpi": "ACPI only",
+    "agentInstall": "Install the guest agent",
+    "agentInstallHint": "On first start Orbivisor attaches the guest tools CD and installs an agent with cloud-init (cloudbase-init on Windows). Without network access the Orbivisor agent on the CD is installed. The CD is ejected when the agent answers.",
+    "agentKind": "Agent",
+    "agentKindHint": "Automatic tries the distribution's qemu-guest-agent first and falls back to the Orbivisor agent.",
+    "agentKindAuto": "Automatic (recommended)",
+    "agentKindQemuGa": "Distribution qemu-guest-agent only",
+    "agentKindOrbivisor": "Orbivisor agent (metrics, app hooks)",
     "steps": "Sections",
     "step": {
       "general": "General",

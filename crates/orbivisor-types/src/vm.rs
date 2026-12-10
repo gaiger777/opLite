@@ -164,6 +164,14 @@ pub struct GuestAgentSpec {
     #[serde(skip_serializing_if = "AgentShutdown::is_agent")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub shutdown: AgentShutdown,
+    /// 깔고 먼저 쓸 에이전트(계획 96). 기본 `auto`면 쓰지 않는다.
+    #[serde(skip_serializing_if = "AgentKind::is_auto")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: AgentKind,
+    /// 만들 때(와 설치가 끝나기 전 켤 때) 게스트 안에 에이전트를 깐다(계획 96 §4). 기본 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub install: bool,
 }
 
 impl Default for GuestAgentSpec {
@@ -171,6 +179,49 @@ impl Default for GuestAgentSpec {
         GuestAgentSpec {
             freeze_fs: true,
             shutdown: AgentShutdown::Agent,
+            kind: AgentKind::Auto,
+            install: false,
+        }
+    }
+}
+
+impl GuestAgentSpec {
+    /// 계획 96의 칸(자동 설치·에이전트 종류)을 쓰는지. 쓰면 모든 노드가 `guest-tools`를 알아야 한다.
+    pub fn uses_guest_tools(&self) -> bool {
+        self.install || !self.kind.is_auto()
+    }
+
+    /// Orbivisor 에이전트 포트(`io.orbivisor.agent.0`)를 다는지: 자동 설치하거나 `qemu_ga`가 아닌 종류를 고른 VM
+    pub fn orbivisor_port(&self) -> bool {
+        self.install || self.kind == AgentKind::Orbivisor
+    }
+}
+
+/// 게스트 에이전트의 종류(계획 96 §3.1)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// 배포판 qemu-guest-agent를 먼저 깔아 보고, 안 되면 Orbivisor 에이전트. 둘 다 있으면 Orbivisor를 먼저 쓴다.
+    #[default]
+    Auto,
+    /// 배포판 qemu-guest-agent(Windows는 virtio-win의 MSI)만
+    QemuGa,
+    /// 도구 CD의 Orbivisor 에이전트(망 필요 없음)
+    Orbivisor,
+}
+
+impl AgentKind {
+    fn is_auto(&self) -> bool {
+        *self == AgentKind::Auto
+    }
+
+    /// 설치 스크립트에 넘기는 이름
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AgentKind::Auto => "auto",
+            AgentKind::QemuGa => "qemu_ga",
+            AgentKind::Orbivisor => "orbivisor",
         }
     }
 }
@@ -443,14 +494,17 @@ impl VmSpec {
         // CD-ROM이나 cloud-init이 없는 VM은 지금처럼 명령줄 검사(`check_compat`)가 SATA 디스크 수를 본다.
         let sata = self.disks.iter().filter(|d| d.bus == DiskBus::Sata).count();
         let cloud_init = usize::from(self.cloud_init.is_some());
+        // 자동 설치(계획 96)는 켤 때 도구 CD 드라이브 하나를 더 단다.
+        let tools = usize::from(self.guest_agent.is_some_and(|g| g.install));
         if self.machine == MachineType::Q35
-            && (!self.cdroms.is_empty() || cloud_init > 0)
-            && sata + self.cdroms.len() + cloud_init > Q35_SATA_PORTS
+            && (!self.cdroms.is_empty() || cloud_init + tools > 0)
+            && sata + self.cdroms.len() + cloud_init + tools > Q35_SATA_PORTS
         {
             return Err(ValidationError::TooManySataDevices {
                 disks: sata,
                 cdroms: self.cdroms.len(),
                 cloud_init: cloud_init > 0,
+                guest_tools: tools > 0,
             });
         }
         let mut seen = BTreeSet::new();
@@ -578,6 +632,11 @@ impl VmSpec {
         self.guest_agent.is_some() || self.ha.as_ref().is_some_and(|ha| ha.guest_watch.is_some())
     }
 
+    /// Orbivisor 게스트 에이전트 포트를 다는지(계획 96, [`GuestAgentSpec::orbivisor_port`])
+    pub fn agent_port(&self) -> bool {
+        self.guest_agent.is_some_and(|g| g.orbivisor_port())
+    }
+
     /// 디스크마다 스펙의 `boot_order`
     pub fn disk_boot_orders(&self) -> Vec<Option<u8>> {
         self.disks.iter().map(|d| d.boot_order).collect()
@@ -686,13 +745,16 @@ pub enum ValidationError {
     #[error("a VM can have at most {MAX_CDROMS} CD-ROM drives")]
     TooManyCdroms,
     #[error(
-        "q35 has {Q35_SATA_PORTS} SATA ports: {disks} SATA disks, {cdroms} CD-ROM drives{} do not fit",
-        if *cloud_init { " and the cloud-init drive" } else { "" }
+        "q35 has {Q35_SATA_PORTS} SATA ports: {disks} SATA disks, {cdroms} CD-ROM drives{}{} do not fit",
+        if *cloud_init { " and the cloud-init drive" } else { "" },
+        if *guest_tools { " and the guest tools drive" } else { "" }
     )]
     TooManySataDevices {
         disks: usize,
         cdroms: usize,
         cloud_init: bool,
+        /// 자동 설치의 도구 CD 드라이브(계획 96)
+        guest_tools: bool,
     },
     #[error("boot_order leaves no room for the CD-ROM drives after it")]
     BootOrderOverflow,
@@ -1201,6 +1263,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<crate::gpu::GpuAssignment>,
+    /// 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub guest_tools: Option<crate::guest_tools::GuestToolsStatus>,
 }
 
 impl VmStatus {
@@ -1268,6 +1334,15 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub guest_agent: bool,
+    /// 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub agent_port: bool,
+    /// 켤 때 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 달았다. 매체를 뺀 뒤에도 드라이브는 이 QEMU에 남는다.
+    /// 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub tools_cd: bool,
     /// 켤 때 실제로 쓴 CPU(계획 63: 해석된 모델·플래그). 없으면 계획 63 전 기록 = `cpu.model`대로 `host`·`max`로
     /// 켰다. 받는 쪽 마이그레이션은 이것을 그대로 쓴다. 옛 노드는 이 필드를 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2764,13 +2839,24 @@ mod tests {
                 disks: 4,
                 cdroms: 2,
                 cloud_init: true,
+                guest_tools: false,
             }
         );
         assert_eq!(
             err.to_string(),
             "q35 has 6 SATA ports: 4 SATA disks, 2 CD-ROM drives and the cloud-init drive do not fit"
         );
+        // 자동 설치의 도구 CD도 한 자리(계획 96).
         s.cloud_init = None;
+        s.guest_agent = Some(GuestAgentSpec {
+            install: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            s.validate().unwrap_err().to_string(),
+            "q35 has 6 SATA ports: 4 SATA disks, 2 CD-ROM drives and the guest tools drive do not fit"
+        );
+        s.guest_agent = None;
         s.cdroms.push(CdromSpec::default());
         assert_eq!(
             s.validate().unwrap_err().to_string(),
@@ -2924,7 +3010,8 @@ mod tests {
             spec.guest_agent,
             Some(GuestAgentSpec {
                 freeze_fs: true,
-                shutdown: AgentShutdown::Agent
+                shutdown: AgentShutdown::Agent,
+                ..Default::default()
             })
         );
         let out = serde_json::to_value(&spec).unwrap();
@@ -2941,13 +3028,29 @@ mod tests {
             spec.guest_agent,
             Some(GuestAgentSpec {
                 freeze_fs: false,
-                shutdown: AgentShutdown::Acpi
+                shutdown: AgentShutdown::Acpi,
+                ..Default::default()
             })
         );
         assert_eq!(
             serde_json::to_value(&spec).unwrap()["guest_agent"],
             serde_json::json!({ "freeze_fs": false, "shutdown": "acpi" })
         );
+        // 계획 96: 자동 설치·에이전트 종류는 기본값이 아니면만 쓴다.
+        json["guest_agent"] = serde_json::json!({ "install": true, "kind": "orbivisor" });
+        let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        let agent = spec.guest_agent.unwrap();
+        assert!(agent.install && agent.kind == AgentKind::Orbivisor);
+        assert!(agent.uses_guest_tools() && spec.agent_port());
+        assert_eq!(
+            serde_json::to_value(&spec).unwrap()["guest_agent"],
+            serde_json::json!({ "install": true, "kind": "orbivisor" })
+        );
+        json["guest_agent"] = serde_json::json!({ "kind": "qemu_ga" });
+        let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        assert!(spec.guest_agent.unwrap().uses_guest_tools() && !spec.agent_port());
+        json["guest_agent"] = serde_json::json!({ "kind": "vmware" });
+        assert!(serde_json::from_value::<VmSpec>(json.clone()).is_err());
         json["guest_agent"] = serde_json::json!({ "exec": true });
         assert!(serde_json::from_value::<VmSpec>(json).is_err());
     }

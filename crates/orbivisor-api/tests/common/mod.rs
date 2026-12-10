@@ -99,6 +99,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         host_alloc: Arc::new(orbivisor_reconciler::HostAllocator::new(node, None)),
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
         final_read: None,
+        guest_tools: None,
     }
 }
 
@@ -229,6 +230,7 @@ impl Env {
             known_ports: Default::default(),
             power: None,
             gpus: None,
+            guest_tools: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

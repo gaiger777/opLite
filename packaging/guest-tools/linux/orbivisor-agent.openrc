@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+# Orbivisor 게스트 에이전트(계획 96)
+name="orbivisor-agent"
+command="/usr/local/sbin/orbivisor-agent"
+command_background=true
+pidfile="/run/orbivisor-agent.pid"
+supervisor=supervise-daemon
+respawn_delay=2

@@ -313,6 +313,80 @@ pub async fn set_guest_password(
     Ok(Json(GuestPasswordResponse { user }))
 }
 
+/// 게스트 에이전트를 다시 깐다(계획 96 §7): 자동 설치 상태를 `pending`으로 되돌려 다음 시작 때 도구 CD와 설치 부분을 단다
+/// (실행 중이면 다시 켜야 한다). `guest_agent.install`이 아닌 VM은 400, 모든 노드가 `guest-tools`를 알아야 한다(409
+/// `cluster_upgrading`).
+#[utoipa::path(post, path = "/vms/{key}/guest/tools/reinstall", tag = "vms",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = orbivisor_types::guest_tools::GuestToolsStatus),
+        (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn reinstall_guest_tools(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<orbivisor_types::guest_tools::GuestToolsStatus>, ApiError> {
+    use orbivisor_types::guest_tools::{GuestToolsState, GuestToolsStatus};
+    require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS)?;
+    let mut vm = lookup::<VmSpec>(&state.cluster, &key)?;
+    audit.detail(format!("vm guest tools reinstall {}", vm.name));
+    if !vm.spec.guest_agent.is_some_and(|g| g.install) {
+        return Err(ApiError::bad_request(format!(
+            "VM {:?} does not install its guest agent; turn on guest_agent.install first",
+            vm.name
+        )));
+    }
+    let pending = GuestToolsStatus {
+        state: GuestToolsState::Pending,
+        since: crate::backups::now(),
+        ..Default::default()
+    };
+    loop {
+        let mut status = vm.status.clone();
+        status.guest_tools = Some(pending.clone());
+        match state
+            .cluster
+            .update_status_checked::<VmSpec>(vm.id, vm.revision, &status)
+            .await
+        {
+            Ok(_) => return Ok(Json(pending)),
+            Err(orbivisor_cluster::ClusterError::Rejected(
+                orbivisor_cluster::types::Rejection::RevisionMismatch { .. },
+            )) => {
+                vm = lookup::<VmSpec>(&state.cluster, &vm.id.to_string())?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// 노드마다 가진 게스트 도구 ISO(계획 96 §7): 판과 SHA-256, 없으면 `null`.
+#[utoipa::path(get, path = "/guest-tools", tag = "nodes",
+    responses((status = 200, body = Vec<NodeGuestToolsRow>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn list_guest_tools(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+) -> Result<Json<Vec<NodeGuestToolsRow>>, ApiError> {
+    let (_, nodes) = state.cluster.list::<NodeSpec>()?;
+    let mut rows: Vec<NodeGuestToolsRow> = nodes
+        .into_iter()
+        .filter(|n| !n.spec.witness)
+        .map(|n| NodeGuestToolsRow {
+            node: n.name,
+            tools: n.status.guest_tools,
+        })
+        .collect();
+    rows.sort_by(|a, b| a.node.cmp(&b.node));
+    Ok(Json(rows))
+}
+
+/// [`list_guest_tools`]의 줄
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NodeGuestToolsRow {
+    pub node: String,
+    pub tools: Option<orbivisor_types::guest_tools::NodeGuestTools>,
+}
+
 /// 실행 중인 VM의 게스트 에이전트가 되돌려 쓰기에 허락하는 것과 VM이 도는 노드. VM이 돌지 않으면 409 `vm_not_running`,
 /// 채널이 없거나 에이전트가 답하지 않으면 409 `guest_agent_unavailable`, 그 노드가 답하지 않으면 503 `node_unreachable`.
 pub(crate) async fn vm_restore_caps(

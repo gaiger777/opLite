@@ -295,7 +295,21 @@ struct VmHandle {
     monitor: JoinHandle<()>,
     /// 게스트 에이전트 채널은 한 번에 한 연결뿐이라 ping·정보·종료·얼리기·비밀번호가 모두 이것을 거친다(계획 59).
     agent: Arc<tokio::sync::Mutex<()>>,
+    /// Orbivisor 에이전트 포트(계획 96)를 쓰는지: ping·정보 수집이 그 포트에 묻고 정한다([`pick_agent`]).
+    agent_pick: std::sync::Mutex<AgentPick>,
 }
+
+/// [`VmHandle::agent_pick`]
+#[derive(Debug, Default)]
+struct AgentPick {
+    /// Orbivisor 에이전트 포트의 에이전트가 답했다(모든 에이전트 호출이 그 포트로 간다).
+    port: bool,
+    /// 마지막으로 그 포트에 물은 때(답이 없으면 [`AGENT_RECHECK`] 뒤 다시 묻는다)
+    checked: Option<std::time::Instant>,
+}
+
+/// Orbivisor 에이전트 포트에 답이 없을 때 다시 묻는 간격(그동안은 qemu-ga 포트를 쓴다 — 묻기마다 동기화 2초가 걸린다)
+const AGENT_RECHECK: Duration = Duration::from_secs(300);
 
 impl Drop for VmHandle {
     fn drop(&mut self) {
@@ -430,6 +444,7 @@ impl QemuHypervisor {
                 paths,
                 monitor,
                 agent: Arc::new(tokio::sync::Mutex::new(())),
+                agent_pick: std::sync::Mutex::default(),
             }),
         );
         if launched {
@@ -1312,7 +1327,8 @@ impl Hypervisor for QemuHypervisor {
             job(save, "QMP snapshot-save").await?;
             Ok(Quiesced::No)
         } else {
-            let mut freezer = Freezer::new(quiesce, &handle.paths, &handle.agent);
+            let mut freezer =
+                Freezer::new(quiesce, &handle.paths, &handle.agent, agent_path(&handle));
             freezer.freeze(id).await;
             let r =
                 tokio::time::timeout(SNAPSHOT_TIMEOUT, handle.qmp.snapshot_disks(tag, &devices))
@@ -1344,7 +1360,7 @@ impl Hypervisor for QemuHypervisor {
                 ]
             })
             .collect();
-        let mut freezer = Freezer::new(quiesce, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(quiesce, &handle.paths, &handle.agent, agent_path(&handle));
         freezer.freeze(id).await;
         let r = tokio::time::timeout(SNAPSHOT_TIMEOUT, handle.qmp.transaction(&actions)).await;
         freezer.thaw(id).await;
@@ -1412,7 +1428,7 @@ impl Hypervisor for QemuHypervisor {
             )));
         }
         let mut opened = Vec::new();
-        let mut freezer = Freezer::new(quiesce, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(quiesce, &handle.paths, &handle.agent, agent_path(&handle));
         let mut result = backup_into(
             qmp,
             &disks,
@@ -1492,7 +1508,12 @@ impl Hypervisor for QemuHypervisor {
         let mut opened = Vec::new();
         let mut fleeces = Vec::new();
         let halt = self.fleece_halt(id, &handle);
-        let mut freezer = Freezer::new(req.quiesce, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(
+            req.quiesce,
+            &handle.paths,
+            &handle.agent,
+            agent_path(&handle),
+        );
         let mut result = send_replicas(
             qmp,
             &disks,
@@ -1887,27 +1908,60 @@ impl Hypervisor for QemuHypervisor {
 
     async fn guest_ping(&self, id: Uuid) -> Result<bool, DriverError> {
         let handle = self.running_handle(id)?;
-        let sock = agent_socket(&handle, id)?;
+        agent_socket(&handle, id)?;
         // 얼리는 중이면 답하지 않은 것으로 본다(게스트 감시는 한도 동안 이어진 무응답만 센다).
         let Some(_agent) = agent_lock(&handle).await else {
             return Ok(false);
         };
         agent::thaw_left(id, &handle.paths).await;
-        Ok(orbivisor_qemu::qga::ping(&sock, GUEST_PING_TIMEOUT).await?)
+        pick_agent(&handle).await;
+        let sock = agent_socket(&handle, id)?;
+        let answered = orbivisor_qemu::qga::ping(&sock, GUEST_PING_TIMEOUT).await?;
+        if !answered && sock == handle.paths.agent_socket {
+            agent_port_failed(&handle);
+        }
+        Ok(answered)
     }
 
     async fn guest_info(&self, id: Uuid) -> Result<GuestInfo, DriverError> {
         let handle = self.running_handle(id)?;
-        let sock = agent_socket(&handle, id)?;
+        agent_socket(&handle, id)?;
         let _agent = agent_lock(&handle).await.ok_or_else(agent_busy)?;
         agent::thaw_left(id, &handle.paths).await;
-        let mut session = Session::connect(&sock, qga::SYNC_TIMEOUT)
-            .await
-            .map_err(|e| DriverError::GuestAgent(e.to_string()))?;
+        pick_agent(&handle).await;
+        let sock = agent_socket(&handle, id)?;
+        let mut session = match Session::connect(&sock, qga::SYNC_TIMEOUT).await {
+            Ok(s) => s,
+            Err(e) => {
+                if sock == handle.paths.agent_socket {
+                    agent_port_failed(&handle);
+                }
+                return Err(DriverError::GuestAgent(e.to_string()));
+            }
+        };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        Ok(qga::guest_info(&mut session, now).await)
+        let mut info = qga::guest_info(&mut session, now).await;
+        // 계획 96 §6: Orbivisor 에이전트면 종류와 게스트 지표를 더한다(qemu-ga는 그 명령을 모른다).
+        info.agent_kind = Some(
+            match session
+                .execute("orbivisor-hello", None, qga::AGENT_TIMEOUT)
+                .await
+            {
+                Ok(_) => {
+                    if let Ok(m) = session
+                        .execute("orbivisor-metrics", None, qga::AGENT_TIMEOUT)
+                        .await
+                    {
+                        info.metrics = Some(orbivisor_types::guest::GuestMetrics::from_agent(&m));
+                    }
+                    orbivisor_types::guest_tools::InstalledAgent::Orbivisor
+                }
+                Err(_) => orbivisor_types::guest_tools::InstalledAgent::QemuGa,
+            },
+        );
+        Ok(info)
     }
 
     async fn set_user_password(
@@ -2929,6 +2983,25 @@ impl Hypervisor for QemuHypervisor {
         )
     }
 
+    async fn set_tools_medium(&self, id: Uuid, iso: Option<&Path>) -> Result<(), DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        let media = qmp_call(qmp.query_block_media(), "QMP query-block").await?;
+        let Some((_, now)) = media.iter().find(|(d, _)| d == "tools-dev") else {
+            return Err(DriverError::InvalidSpec(
+                "the VM has no guest tools drive".into(),
+            ));
+        };
+        if now.as_deref() == iso {
+            return Ok(());
+        }
+        let change = orbivisor_qemu::change_drive_medium(qmp, "tools", iso);
+        flatten(
+            tokio::time::timeout(MEDIUM_TIMEOUT, change).await,
+            "QMP guest tools medium change",
+        )
+    }
+
     async fn set_nic_qos(
         &self,
         id: Uuid,
@@ -3101,15 +3174,72 @@ impl Hypervisor for QemuHypervisor {
 /// QEMU 시작 stderr가 다른 프로세스가 쥔 이미지 잠금 때문인지. QEMU(file-posix, 8.2와 11 같음)는
 /// `Failed to get "write" lock`이나 `Failed to get shared "write" lock` 뒤에
 /// `Is another process using the image [경로]?`를 붙인다.
-/// VM의 게스트 에이전트 채널 소켓. 채널 없이 띄운 VM이면 `InvalidSpec`이다.
+/// VM의 게스트 에이전트 채널 소켓([`agent_path`]). 채널 없이 띄운 VM이면 `InvalidSpec`이다.
 fn agent_socket(handle: &VmHandle, id: Uuid) -> Result<PathBuf, DriverError> {
-    let sock = handle.paths.qga_socket.clone();
+    let sock = agent_path(handle);
     if !sock.exists() {
         return Err(DriverError::InvalidSpec(format!(
             "VM {id} has no guest agent channel"
         )));
     }
     Ok(sock)
+}
+
+/// 쓸 에이전트 포트: Orbivisor 에이전트 포트가 답했으면 그것, 아니면 qemu-ga 포트(계획 96 §6)
+fn agent_path(handle: &VmHandle) -> PathBuf {
+    let port = handle
+        .agent_pick
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .port;
+    if port && handle.paths.agent_socket.exists() {
+        handle.paths.agent_socket.clone()
+    } else {
+        handle.paths.qga_socket.clone()
+    }
+}
+
+/// Orbivisor 에이전트 포트(있으면)에 물어 쓸 포트를 정한다(계획 96 §6). 이미 그 포트를 쓰거나 최근에 물었으면 묻지 않는다.
+/// 부르는 쪽이 에이전트 잠금을 쥔다.
+async fn pick_agent(handle: &VmHandle) {
+    let port = &handle.paths.agent_socket;
+    if !port.exists() {
+        return;
+    }
+    {
+        let pick = handle
+            .agent_pick
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pick.port || pick.checked.is_some_and(|t| t.elapsed() < AGENT_RECHECK) {
+            return;
+        }
+    }
+    let answered = match Session::connect(port, qga::SYNC_TIMEOUT).await {
+        Ok(mut s) => s
+            .execute("guest-ping", None, qga::AGENT_TIMEOUT)
+            .await
+            .is_ok(),
+        Err(_) => false,
+    };
+    let mut pick = handle
+        .agent_pick
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pick.port = answered;
+    pick.checked = Some(std::time::Instant::now());
+}
+
+/// 쓰던 Orbivisor 에이전트 포트가 답하지 않으면 qemu-ga 포트로 돌아간다(다음 묻기는 [`AGENT_RECHECK`] 뒤).
+fn agent_port_failed(handle: &VmHandle) {
+    let mut pick = handle
+        .agent_pick
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if pick.port {
+        pick.port = false;
+        pick.checked = Some(std::time::Instant::now());
+    }
 }
 
 /// VM의 에이전트 잠금을 [`AGENT_LOCK_WAIT`]까지 기다려 쥔다. 얼리기 창(그 사이 녹이기 포함)만 잠금을 오래
@@ -5089,7 +5219,7 @@ async fn check_devices(qmp: &QmpClient, expected: &[String]) -> Result<(), Drive
 }
 
 /// 마이그레이션 전에 견주는 장치 id인지: `disk{i}-dev`, `nic{i}`, `cpu{i}`, `vmem{i}-dev`, CD-ROM `cd{i}-dev`, cloud-init
-/// 씨앗 `cidata-dev`(CD 컨트롤러 `scsi0`는 견주지 않는다)
+/// 씨앗 `cidata-dev`, 게스트 도구 CD `tools-dev`(계획 96, CD 컨트롤러 `scsi0`는 견주지 않는다)
 fn tracked_device(id: &str) -> bool {
     let number = |rest: &str| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
     // vNUMA VM(계획 64)은 게스트 노드마다 `vmem<i>-dev`다.
@@ -5097,6 +5227,7 @@ fn tracked_device(id: &str) -> bool {
         .and_then(|r| r.strip_suffix("-dev"))
         .is_some_and(number)
         || id == "cidata-dev"
+        || id == "tools-dev"
         || ["disk", "cd"].iter().any(|p| {
             id.strip_prefix(p)
                 .and_then(|r| r.strip_suffix("-dev"))
@@ -5340,6 +5471,9 @@ mod tests {
             disks: vec![],
             nics: vec![],
             guest_agent: false,
+            agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,
@@ -10882,7 +11016,7 @@ time.sleep(60)
         let paths = hv.paths(id).unwrap();
         let seen = fake_agent(&paths.qga_socket, |_| Some(json!({ "return": 0 })));
         let handle = hv.handle(id).unwrap();
-        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent, agent_path(&handle));
         freezer.freeze(id).await;
         let start = std::time::Instant::now();
         assert!(!hv.guest_ping(id).await.unwrap());
@@ -10916,7 +11050,7 @@ time.sleep(60)
 
         seen.lock().unwrap().clear();
         let handle = hv.handle(id).unwrap();
-        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent, agent_path(&handle));
         freezer.freeze(id).await;
         assert!(mark.exists());
         drop(freezer);
@@ -10949,7 +11083,7 @@ time.sleep(60)
             Some(json!({ "return": 0 }))
         });
         let handle = hv.handle(id).unwrap();
-        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(true, &handle.paths, &handle.agent, agent_path(&handle));
         freezer.freeze(id).await;
         drop(freezer);
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -11076,14 +11210,71 @@ time.sleep(60)
         assert_eq!(info.hostname.as_deref(), Some("web-1"));
         assert!(info.os.is_none());
         assert!(info.collected_at > 0);
+        // `orbivisor-hello`를 모르면 qemu-ga다(계획 96).
+        assert_eq!(
+            info.agent_kind,
+            Some(orbivisor_types::guest_tools::InstalledAgent::QemuGa)
+        );
+        assert_eq!(info.metrics, None);
         hv.set_user_password(id, "root", "pw").await.unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 6);
+        assert_eq!(seen.lock().unwrap().len(), 7);
 
         // 동기화에 답하지 않는 채널(에이전트 없음)
         let _ = std::fs::remove_file(&sock);
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let err = hv.guest_info(id).await.unwrap_err();
         assert!(matches!(err, DriverError::GuestAgent(_)), "{err}");
+        drop(listener);
+    }
+
+    /// 계획 96 §6: Orbivisor 에이전트 포트에 에이전트가 답하면 모든 에이전트 호출이 그 포트로 가고, 정보에 종류와 게스트
+    /// 지표가 실린다. 그 포트가 끊기면 qemu-ga 포트로 돌아간다.
+    #[tokio::test]
+    async fn the_orbivisor_agent_port_is_used_when_it_answers() {
+        let tmp = short_tempdir();
+        let (hv, id, _fake, _qemu) = running_vm(tmp.path()).await;
+        let paths = hv.paths(id).unwrap();
+        let qga = fake_agent(&paths.qga_socket, |cmd| match cmd {
+            "guest-get-host-name" => Some(json!({ "return": { "host-name": "from-qga" } })),
+            "guest-ping" => Some(json!({ "return": {} })),
+            _ => Some(json!({ "error": { "class": "CommandNotFound", "desc": "no" } })),
+        });
+        let oga = fake_agent(&paths.agent_socket, |cmd| match cmd {
+            "guest-ping" | "orbivisor-hello" => Some(json!({ "return": {} })),
+            "guest-get-host-name" => Some(json!({ "return": { "host-name": "from-oga" } })),
+            "orbivisor-metrics" => Some(json!({ "return": {
+                "cpu_percent": 12.6, "cpus": 2,
+                "mem": { "total": 4096, "available": 1024, "cached": 512, "swap_total": 0, "swap_free": 0 },
+                "load": [0.5, 0.25, 1.0],
+                "top": [{ "name": "postgres", "pid": 42, "cpu_percent": 7.4, "rss": 100 }],
+            } })),
+            _ => Some(json!({ "error": { "class": "CommandNotFound", "desc": "no" } })),
+        });
+        let info = hv.guest_info(id).await.unwrap();
+        assert_eq!(info.hostname.as_deref(), Some("from-oga"));
+        assert_eq!(
+            info.agent_kind,
+            Some(orbivisor_types::guest_tools::InstalledAgent::Orbivisor)
+        );
+        let m = info.metrics.unwrap();
+        assert_eq!(m.cpu_percent, Some(13));
+        assert_eq!((m.cpus, m.mem_available), (2, 1024));
+        assert_eq!(m.load_x100, [50, 25, 100]);
+        assert_eq!(m.top[0].name, "postgres");
+        assert!(qga.lock().unwrap().is_empty(), "{:?}", qga.lock().unwrap());
+        assert!(hv.guest_ping(id).await.unwrap());
+        assert!(
+            oga.lock()
+                .unwrap()
+                .contains(&"orbivisor-metrics".to_string())
+        );
+
+        // Orbivisor 포트가 끊기면(동기화에 답 없음) qemu-ga 포트로 돌아간다.
+        let _ = std::fs::remove_file(&paths.agent_socket);
+        let listener = std::os::unix::net::UnixListener::bind(&paths.agent_socket).unwrap();
+        assert!(!hv.guest_ping(id).await.unwrap());
+        let info = hv.guest_info(id).await.unwrap();
+        assert_eq!(info.hostname.as_deref(), Some("from-qga"));
         drop(listener);
     }
 }

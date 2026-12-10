@@ -365,6 +365,10 @@ pub(crate) fn prepare_with(
     if spec.guest_agent.is_some() {
         require_feature(&state.cluster, GUEST_AGENT)?;
     }
+    // 자동 설치·에이전트 종류(계획 96)는 옛 노드가 풀지 못한다.
+    if spec.guest_agent.is_some_and(|g| g.uses_guest_tools()) {
+        require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS)?;
+    }
     // 디스크 serial·WWN·scsi 버스·디스크 컨트롤러는 옛 노드가 풀지 못한다(계획 88).
     if spec.uses_disk_ids() {
         require_feature(&state.cluster, DISK_IDS)?;
@@ -3508,6 +3512,23 @@ async fn check_migration(
             "restart_required",
             format!(
                 "cannot migrate VM {:?}: cloud-init changed while running; restart the VM before migrating it",
+                vm.name
+            ),
+        ));
+    }
+    // 게스트 도구 CD(계획 96 §4.3)는 설치하는 동안 이 노드의 ISO가 들어 있고 대상에서는 빈 드라이브가 된다: 설치가 끝나거나
+    // 실패할 때까지(길어야 20분) 옮기지 않는다.
+    if vm.status.hardware.as_ref().is_some_and(|hw| hw.tools_cd)
+        && vm
+            .status
+            .guest_tools
+            .as_ref()
+            .is_some_and(|t| t.state == orbivisor_types::guest_tools::GuestToolsState::Installing)
+    {
+        return Err(ApiError::conflict(
+            "vm_busy",
+            format!(
+                "cannot migrate VM {:?}: the guest agent is being installed from the guest tools CD; try again when it has finished",
                 vm.name
             ),
         ));

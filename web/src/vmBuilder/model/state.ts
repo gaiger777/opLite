@@ -165,6 +165,8 @@ export const CARRIED_KEYS = [
   "replication",
   "agentFreeze",
   "agentShutdown",
+  "agentInstall",
+  "agentKind",
 ] as const satisfies readonly (keyof VmFormValues)[];
 
 export type CarriedKey = (typeof CARRIED_KEYS)[number];

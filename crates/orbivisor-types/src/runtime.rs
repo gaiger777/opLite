@@ -26,6 +26,16 @@ pub struct VmRuntimeSpec {
     /// [`VmSpec::agent_channel`]: crate::vm::VmSpec::agent_channel
     #[serde(default)]
     pub guest_agent: bool,
+    /// 게스트 에이전트 채널에 Orbivisor 에이전트 포트(`io.orbivisor.agent.0`, 계획 96)도 단다. 장치가 바뀌므로 받는 쪽도
+    /// 같은 값이어야 마이그레이션된다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_port: bool,
+    /// 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 단다. 받는 쪽도 같은 값이어야 마이그레이션된다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools_cd: bool,
+    /// 도구 CD의 매체(노드의 `orbivisor-guest-tools-<판>.iso`). 없으면 빈 드라이브다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_iso: Option<std::path::PathBuf>,
     /// 핫플러그 배치(계획 54). 없으면 옛 명령줄 그대로(vCPU 자리·virtio-mem·루트 포트 없음). 받는 쪽도 같은 값이어야
     /// 마이그레이션된다.
     #[serde(default)]

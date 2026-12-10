@@ -573,6 +573,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         flows: None,
         power: None,
         gpus: None,
+        guest_tools: None,
     };
     r
 }

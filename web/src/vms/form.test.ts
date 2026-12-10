@@ -453,6 +453,15 @@ it("round-trips TPM, Secure Boot and the guest agent and leaves them out when of
   expect(toSpec({ ...form, guestAgent: false }, "stopped")).not.toHaveProperty("guest_agent");
 });
 
+it("sends the guest agent install and kind only when set (plan 96)", () => {
+  const base = { ...emptyForm("q35"), guestAgent: true };
+  expect(toSpec(base, "stopped").guest_agent).toEqual({ freeze_fs: true });
+  const spec = toSpec({ ...base, agentInstall: true, agentKind: "orbivisor" }, "stopped");
+  expect(spec.guest_agent).toEqual({ freeze_fs: true, install: true, kind: "orbivisor" });
+  const back = fromVm(vm("x", "stopped", { spec: { ...vm("x", "stopped").spec, ...spec } }));
+  expect(back).toMatchObject({ agentInstall: true, agentKind: "orbivisor" });
+});
+
 it("needs UEFI for TPM and Secure Boot", () => {
   const v = { ...emptyForm("q35"), name: "web", firmware: "bios" as const };
   expect(validate({ ...v, tpm: true, secureBoot: true }, true)).toEqual({

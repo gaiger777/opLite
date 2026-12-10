@@ -113,6 +113,8 @@ pub struct Config {
     #[serde(default)]
     pub file_restore: FileRestoreSection,
     #[serde(default)]
+    pub guest_tools: GuestToolsSection,
+    #[serde(default)]
     pub vmware: VmwareSection,
     #[serde(default)]
     pub acme: AcmeSection,
@@ -1142,6 +1144,15 @@ pub struct DownloadSection {
     pub allow_private: bool,
 }
 
+/// 게스트 도구(계획 96 §4.1): 자동 설치 VM에 다는 도구 ISO(`orbivisor-guest-tools-<판>.iso`)가 있는 디렉터리.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestToolsSection {
+    /// 없으면 Linux `/usr/share/orbivisor/guest-tools`(꾸러미 `orbivisor-guest-tools`), macOS `{data_dir}/guest-tools`
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+}
+
 /// 파일 단위 복원(계획 69 §6·§10.3). 도우미 이미지가 `image_dir`에 있고 검사를 지나야 이 노드가 세션을 받는다
 /// (`NodeStatus.file_restore`). 위트니스는 쓰지 않는다.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1995,6 +2006,15 @@ fn default_qemu_img() -> PathBuf {
 }
 
 impl Config {
+    /// 게스트 도구 ISO 디렉터리(`[guest_tools] dir`, 계획 96)
+    pub fn guest_tools_dir(&self) -> PathBuf {
+        match &self.guest_tools.dir {
+            Some(dir) => dir.clone(),
+            None if cfg!(target_os = "macos") => self.data_dir.join("guest-tools"),
+            None => "/usr/share/orbivisor/guest-tools".into(),
+        }
+    }
+
     /// 도우미 이미지 디렉터리(`[file_restore] image_dir`, 없으면 Linux `/usr/share/orbivisor/restore`, macOS
     /// `{data_dir}/restore-image`)
     pub fn file_restore_image_dir(&self) -> PathBuf {

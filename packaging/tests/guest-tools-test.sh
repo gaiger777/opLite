@@ -1,0 +1,148 @@
+#!/bin/bash
+# 게스트 도구(계획 96): linux/install.sh가 종류·망·init마다 무엇을 하는지(가짜 apt-get·systemctl·rc-service를 PATH 앞에,
+# ORBIVISOR_TOOLS_ROOT 밑에 씀), build.sh가 같은 입력에 같은 ISO를 만드는지(xorriso가 있을 때).
+# 쓰는 법: bash packaging/tests/guest-tools-test.sh   (ORBIVISOR_SH="busybox sh"면 그 셸로 install.sh를 돈다)
+set -eu
+
+GT="$(cd "$(dirname "$0")/../guest-tools" && pwd)"
+SH=${ORBIVISOR_SH:-sh}
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK:?}"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+# 도구 CD 모양(에이전트는 가짜 바이너리)
+TOOLS="$WORK/tools"
+mkdir -p "$TOOLS/linux"
+cp "$GT"/linux/* "$TOOLS/linux/"
+printf '#!/bin/sh\necho fake agent\n' >"$TOOLS/linux/orbivisor-agent.x86_64"
+printf '#!/bin/sh\necho fake arm agent\n' >"$TOOLS/linux/orbivisor-agent.aarch64"
+echo "9.9.9" >"$TOOLS/VERSION"
+(cd "$TOOLS" && sha linux/orbivisor-agent.x86_64 linux/orbivisor-agent.aarch64) >"$TOOLS/SHA256SUMS"
+
+# 가짜 명령: 부른 인자를 $FAKE_LOG에 한 줄씩. apt-get은 FAKE_APT=ok|fail, systemctl is-active는 FAKE_QGA=active|inactive,
+# uname -m은 FAKE_ARCH(기본 x86_64).
+BIN="$WORK/bin"
+mkdir -p "$BIN"
+for cmd in apt-get systemctl rc-service rc-update; do
+	cat >"$BIN/$cmd" <<EOF
+#!/bin/sh
+echo "$cmd \$*" >>"\$FAKE_LOG"
+case "$cmd \$1" in
+"apt-get install" | "apt-get -y") [ "\${FAKE_APT:-ok}" = ok ] ;;
+"apt-get -q") [ "\${FAKE_APT:-ok}" = ok ] ;;
+"systemctl is-active") [ "\${FAKE_QGA:-inactive}" = active ] ;;
+"rc-service qemu-guest-agent") [ "\$2" != status ] || [ "\${FAKE_QGA:-inactive}" = active ] ;;
+*) true ;;
+esac
+EOF
+	chmod 0755 "$BIN/$cmd"
+done
+cat >"$BIN/uname" <<'EOF'
+#!/bin/sh
+[ "$1" = -m ] && { echo "${FAKE_ARCH:-x86_64}"; exit 0; }
+exec /usr/bin/uname "$@"
+EOF
+chmod 0755 "$BIN/uname"
+
+# 한 경우를 돈다: run <이름> <init: systemd|openrc> <install.sh 인자…>. 결과: $ROOT, $FAKE_LOG, $RC
+run() {
+	name=$1 init=$2
+	shift 2
+	ROOT="$WORK/root-$name"
+	FAKE_LOG="$WORK/log-$name"
+	mkdir -p "$ROOT/var/log"
+	: >"$FAKE_LOG"
+	[ "$init" = systemd ] && mkdir -p "$ROOT/run/systemd/system"
+	# openrc 경우에만 rc-service가 PATH에 보이게(systemd 경우는 지운 PATH 복사본)
+	path="$BIN"
+	if [ "$init" = systemd ]; then
+		path="$WORK/bin-$name"
+		mkdir -p "$path"
+		for c in apt-get systemctl uname; do ln -sf "$BIN/$c" "$path/$c"; done
+	fi
+	export FAKE_LOG
+	set +e
+	PATH="$path:$PATH" ORBIVISOR_TOOLS_ROOT="$ROOT" $SH "$TOOLS/linux/install.sh" --tools "$TOOLS" "$@" >"$WORK/out-$name" 2>&1
+	RC=$?
+	set -e
+}
+has() { grep -qx -- "$2" "$1" || fail "$1 has no line '$2':
+$(cat "$1")"; }
+lacks() { ! grep -q -- "$2" "$1" || fail "$1 has '$2':
+$(cat "$1")"; }
+
+# 1. auto + 저장소에 닿음 → 배포판 qemu-guest-agent
+FAKE_APT=ok run auto-online systemd --kind auto
+[ $RC = 0 ] || fail "auto-online rc=$RC $(cat "$WORK/out-auto-online")"
+has "$FAKE_LOG" "apt-get -y -q install qemu-guest-agent"
+has "$FAKE_LOG" "systemctl restart qemu-guest-agent"
+[ ! -e "$ROOT/usr/local/sbin/orbivisor-agent" ] || fail "auto-online installed the orbivisor agent"
+grep -q "installed qemu-guest-agent" "$ROOT/var/log/orbivisor-tools.log" || fail "auto-online log"
+
+# 2. auto + 망 끊김 → Orbivisor 에이전트(바이너리·정책·단위·켜기)
+FAKE_APT=fail run auto-offline systemd --kind auto
+[ $RC = 0 ] || fail "auto-offline rc=$RC $(cat "$WORK/out-auto-offline")"
+cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.x86_64" || fail "auto-offline agent binary"
+[ -x "$ROOT/usr/local/sbin/orbivisor-agent" ] || fail "auto-offline agent not executable"
+[ -f "$ROOT/etc/orbivisor-agent/policy.toml" ] || fail "auto-offline policy"
+[ -d "$ROOT/etc/orbivisor-agent/hooks.d/pre-freeze" ] || fail "auto-offline hooks dir"
+[ -f "$ROOT/etc/systemd/system/orbivisor-agent.service" ] || fail "auto-offline unit"
+has "$FAKE_LOG" "systemctl enable --now orbivisor-agent"
+
+# 3. qemu_ga + 망 끊김 → 실패, 에이전트 없음
+FAKE_APT=fail run qga-offline systemd --kind qemu_ga
+[ $RC = 1 ] || fail "qga-offline rc=$RC"
+[ ! -e "$ROOT/usr/local/sbin/orbivisor-agent" ] || fail "qga-offline installed the orbivisor agent"
+
+# 4. orbivisor → 꾸러미 관리자를 부르지 않음, aarch64 바이너리
+FAKE_APT=ok FAKE_ARCH=aarch64 run oga systemd --kind orbivisor
+[ $RC = 0 ] || fail "oga rc=$RC $(cat "$WORK/out-oga")"
+lacks "$FAKE_LOG" "apt-get"
+cmp -s "$ROOT/usr/local/sbin/orbivisor-agent" "$TOOLS/linux/orbivisor-agent.aarch64" || fail "oga aarch64 binary"
+
+# 5. 이미 qemu-ga가 돎 → 아무것도 하지 않음
+FAKE_QGA=active run running systemd --kind auto
+[ $RC = 0 ] || fail "running rc=$RC"
+lacks "$FAKE_LOG" "apt-get"
+grep -q "already running" "$ROOT/var/log/orbivisor-tools.log" || fail "running log"
+
+# 6. 체크섬이 다른 바이너리 → 실패
+cp "$TOOLS/SHA256SUMS" "$WORK/sums"
+sed 's/^[0-9a-f]\{8\}/00000000/' "$WORK/sums" >"$TOOLS/SHA256SUMS"
+FAKE_APT=fail run badsum systemd --kind auto
+cp "$WORK/sums" "$TOOLS/SHA256SUMS"
+[ $RC = 1 ] || fail "badsum rc=$RC"
+[ ! -e "$ROOT/usr/local/sbin/orbivisor-agent" ] || fail "badsum installed the agent"
+grep -q "checksum mismatch" "$ROOT/var/log/orbivisor-tools.log" || fail "badsum log"
+
+# 7. OpenRC(Alpine 모양) + 망 끊김 → init 스크립트·rc-update
+FAKE_APT=fail run openrc openrc --kind auto
+[ $RC = 0 ] || fail "openrc rc=$RC $(cat "$WORK/out-openrc")"
+[ -x "$ROOT/etc/init.d/orbivisor-agent" ] || fail "openrc init script"
+has "$FAKE_LOG" "rc-update add orbivisor-agent default"
+has "$FAKE_LOG" "rc-service orbivisor-agent restart"
+
+# 8. 잘못된 종류
+run badkind systemd --kind vmware
+[ $RC = 2 ] || fail "badkind rc=$RC"
+
+# 9. build.sh: 같은 입력이면 같은 ISO, 이름표 OBVTOOLS, 체크섬 목록에 모든 파일
+if command -v xorriso >/dev/null; then
+	agents="$WORK/agents"
+	mkdir -p "$agents"
+	for f in orbivisor-agent.x86_64 orbivisor-agent.aarch64 orbivisor-agent.amd64 orbivisor-agent-x64.msi orbivisor-agent-arm64.msi; do
+		echo "$f" >"$agents/$f"
+	done
+	SOURCE_DATE_EPOCH=1700000000 bash "$GT/build.sh" --out "$WORK/iso1" --agents "$agents" --version 9.9.9 >/dev/null
+	SOURCE_DATE_EPOCH=1700000000 bash "$GT/build.sh" --out "$WORK/iso2" --agents "$agents" --version 9.9.9 >/dev/null
+	cmp "$WORK/iso1/orbivisor-guest-tools-9.9.9.iso" "$WORK/iso2/orbivisor-guest-tools-9.9.9.iso" || fail "ISO not reproducible"
+	xorriso -indev "$WORK/iso1/orbivisor-guest-tools-9.9.9.iso" -pvd_info 2>/dev/null | grep -q "Volume Id *: OBVTOOLS" || fail "volume label"
+	xorriso -osirrox on -indev "$WORK/iso1/orbivisor-guest-tools-9.9.9.iso" -extract / "$WORK/x" >/dev/null 2>&1
+	(cd "$WORK/x" && sha -c SHA256SUMS >/dev/null) || fail "SHA256SUMS does not match"
+	grep -q " windows/orbivisor-agent-arm64.msi$" "$WORK/x/SHA256SUMS" || fail "SHA256SUMS misses the MSI"
+	if bash "$GT/build.sh" --out "$WORK/iso3" --version 9.9.9 >/dev/null 2>&1; then fail "build.sh without agents succeeded"; fi
+else
+	echo "skip: xorriso not found (build.sh not tested)"
+fi
+echo "guest-tools-test: ok"

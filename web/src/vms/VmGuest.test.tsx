@@ -210,3 +210,56 @@ it("lets only writers set a guest password, and only on a running VM", async () 
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Set guest password" })).not.toBeInTheDocument();
 });
+
+it("shows the install state, the Orbivisor agent's metrics and installs again", async () => {
+  const installing = vm("web", "running", {
+    spec: {
+      ...vm("web", "running").spec,
+      guest_agent: { freeze_fs: true, install: true, kind: "orbivisor" },
+    },
+    status: {
+      ...vm("web", "running").status,
+      guest_tools: { state: "failed", since: 1, error: "no answer in 20 minutes" },
+    },
+  });
+  mockLists({ vm: [installing], node: [NODE] });
+  guest({
+    state: "answered",
+    info: {
+      ...ANSWER.info!,
+      agent_kind: "orbivisor",
+      agent_version: "1.2.0",
+      metrics: {
+        cpu_percent: 13,
+        cpus: 2,
+        mem_total: 4 * 1024 ** 3,
+        mem_available: 1024 ** 3,
+        mem_cached: 512 * 1024 ** 2,
+        swap_total: 0,
+        swap_free: 0,
+        load_x100: [50, 25, 100],
+        top: [{ name: "postgres", pid: 42, cpu_percent: 7, rss: 100 * 1024 ** 2 }],
+      },
+    },
+  });
+  let reinstalled = 0;
+  server.use(
+    http.post(apiUrl(`/vms/${installing.id}/guest/tools/reinstall`), () => {
+      reinstalled += 1;
+      return HttpResponse.json({ state: "pending", since: 2 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<VmDetailPage />, { path: "/vms/:name", url: "/vms/web?tab=guest", as: ADMIN });
+  const status = await screen.findByText("Agent install");
+  expect(status.parentElement).toHaveTextContent("failed");
+  expect(status.parentElement).toHaveTextContent("no answer in 20 minutes");
+  expect(await screen.findByText("Orbivisor agent 1.2.0")).toBeVisible();
+  const metrics = screen.getByRole("heading", { name: "Inside the guest" }).closest("section")!;
+  expect(metrics).toHaveTextContent("13 % · 2 CPU");
+  expect(metrics).toHaveTextContent("1 GiB available of 4 GiB");
+  expect(metrics).toHaveTextContent("0.50 0.25 1.00");
+  expect(within(metrics).getByRole("row", { name: /postgres/ })).toHaveTextContent("42");
+  await user.click(screen.getByRole("button", { name: "Install again" }));
+  await waitFor(() => expect(reinstalled).toBe(1));
+});

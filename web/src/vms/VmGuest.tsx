@@ -217,6 +217,7 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
           {refreshError ?? errorMessage(t, guest.error)}
         </p>
       )}
+      <ToolsStatus vm={vm} write={write} />
       {data && data.state !== "answered" && <StateMessage state={data.state} />}
       {info && <GuestDetails info={info} />}
       {password && <GuestPasswordDialog vm={vm} info={info} onClose={() => setPassword(false)} />}
@@ -224,18 +225,123 @@ export function VmGuestTab({ vm }: { vm: Vm }) {
   );
 }
 
+/**
+ * 자동 설치 상태(계획 96): 설치 중·끝남(에이전트 종류·판)·실패(까닭). 쓰기 권한이 있으면 "다시 깔기"(다음 시작 때 도구 CD).
+ */
+function ToolsStatus({ vm, write }: { vm: Vm; write: boolean }) {
+  const { t } = useTranslation();
+  const client = useApi();
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const tools = vm.status.guest_tools;
+  if (!tools) {
+    return null;
+  }
+  async function reinstall() {
+    setBusy(true);
+    try {
+      await call(
+        client.POST("/vms/{key}/guest/tools/reinstall", { params: { path: { key: vm.id } } }),
+      );
+      toast.success(t("vms.guest.tools.reinstalled"));
+      await queryClient.invalidateQueries();
+    } catch (err) {
+      toast.error(errorMessage(t, err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const detail =
+    tools.state === "done"
+      ? [tools.agent && t(`vms.guest.kind.${tools.agent}`), tools.version].filter(Boolean).join(" ")
+      : (tools.error ?? "");
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
+    >
+      <span className="font-medium">{t("vms.guest.tools.title")}</span>
+      <span>{t(`vms.guest.tools.state.${tools.state}`)}</span>
+      {detail && <span className="text-muted-foreground">{detail}</span>}
+      {write && tools.state !== "pending" && vm.spec.guest_agent?.install && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          disabled={busy}
+          onClick={() => void reinstall()}
+        >
+          {t("vms.guest.tools.reinstall")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function GuestDetails({ info }: { info: GuestInfo }) {
   const { t } = useTranslation();
   const nics = info.interfaces ?? [];
   const filesystems = info.filesystems ?? [];
+  const m = info.metrics;
   return (
     <>
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field label={t("vms.guest.os")}>{guestOs(info) ?? "—"}</Field>
         <Field label={t("vms.guest.kernel")}>{info.os?.kernel ?? "—"}</Field>
         <Field label={t("vms.guest.hostname")}>{info.hostname ?? "—"}</Field>
-        <Field label={t("vms.guest.agentVersion")}>{info.agent_version ?? "—"}</Field>
+        <Field label={t("vms.guest.agentVersion")}>
+          {[info.agent_kind && t(`vms.guest.kind.${info.agent_kind}`), info.agent_version]
+            .filter(Boolean)
+            .join(" ") || "—"}
+        </Field>
       </dl>
+      {m && (
+        <section className="flex flex-col gap-2">
+          <h3 id="vm-guest-metrics" className="font-medium">
+            {t("vms.guest.metrics.title")}
+          </h3>
+          <dl
+            aria-labelledby="vm-guest-metrics"
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            <Field label={t("vms.guest.metrics.cpu")}>
+              {m.cpu_percent != null ? `${m.cpu_percent} % · ${m.cpus} CPU` : `${m.cpus} CPU`}
+            </Field>
+            <Field label={t("vms.guest.metrics.memory")}>
+              {t("vms.guest.metrics.memoryValue", {
+                available: formatBytes(m.mem_available),
+                total: formatBytes(m.mem_total),
+              })}
+            </Field>
+            <Field label={t("vms.guest.metrics.cache")}>{formatBytes(m.mem_cached)}</Field>
+            <Field label={t("vms.guest.metrics.load")}>
+              {(m.load_x100 ?? [0, 0, 0]).map((x) => (x / 100).toFixed(2)).join(" ")}
+            </Field>
+          </dl>
+          {(m.top ?? []).length > 0 && (
+            <Table aria-labelledby="vm-guest-metrics">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("vms.guest.metrics.process")}</TableHead>
+                  <TableHead>PID</TableHead>
+                  <TableHead>CPU</TableHead>
+                  <TableHead>{t("vms.guest.metrics.rss")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(m.top ?? []).map((p) => (
+                  <TableRow key={p.pid}>
+                    <TableCell>{p.name}</TableCell>
+                    <TableCell className="tabular-nums">{p.pid}</TableCell>
+                    <TableCell className="tabular-nums">{p.cpu_percent} %</TableCell>
+                    <TableCell className="tabular-nums">{formatBytes(p.rss)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </section>
+      )}
       <section className="flex flex-col gap-2">
         <h3 id="vm-guest-nics" className="font-medium">
           {t("vms.nics")}

@@ -3293,6 +3293,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guest-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 노드마다 가진 게스트 도구 ISO(계획 96 §7): 판과 SHA-256, 없으면 `null`. */
+        get: operations["list_guest_tools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ha-checks": {
         parameters: {
             query?: never;
@@ -6623,6 +6640,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/guest/tools/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 게스트 에이전트를 다시 깐다(계획 96 §7): 자동 설치 상태를 `pending`으로 되돌려 다음 시작 때 도구 CD와 설치 부분을 단다
+         *     (실행 중이면 다시 켜야 한다). `guest_agent.install`이 아닌 VM은 400, 모든 노드가 `guest-tools`를 알아야 한다(409
+         *     `cluster_upgrading`).
+         */
+        post: operations["reinstall_guest_tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/live-restore/cancel": {
         parameters: {
             query?: never;
@@ -7661,6 +7699,11 @@ export interface components {
              */
             objects?: string[];
         };
+        /**
+         * @description 게스트 에이전트의 종류(계획 96 §3.1)
+         * @enum {string}
+         */
+        AgentKind: "auto" | "qemu_ga" | "orbivisor";
         /**
          * @description 게스트 에이전트가 있는 VM을 끄는 방법
          * @enum {string}
@@ -14481,6 +14524,10 @@ export interface components {
              * @default true
              */
             freeze_fs: boolean;
+            /** @description 만들 때(와 설치가 끝나기 전 켤 때) 게스트 안에 에이전트를 깐다(계획 96 §4). 기본 거짓이면 쓰지 않는다. */
+            install?: boolean;
+            /** @description 깔고 먼저 쓸 에이전트(계획 96). 기본 `auto`면 쓰지 않는다. */
+            kind?: components["schemas"]["AgentKind"];
             /** @description VM을 끌 때 쓰는 방법 */
             shutdown?: components["schemas"]["AgentShutdown"];
         };
@@ -14500,6 +14547,8 @@ export interface components {
         };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
+            /** @description 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga` */
+            agent_kind?: components["schemas"]["InstalledAgent"];
             /** @description 에이전트 버전(`guest-info`) */
             agent_version?: string;
             /**
@@ -14513,6 +14562,8 @@ export interface components {
             hostname?: string;
             /** @description NIC와 주소(`guest-network-get-interfaces`) */
             interfaces?: components["schemas"]["GuestNic"][];
+            /** @description Orbivisor 에이전트의 게스트 지표(`orbivisor-metrics`, 계획 96 §5.3). qemu-ga면 없다. */
+            metrics?: components["schemas"]["GuestMetrics"];
             /** @description 게스트 OS(`guest-get-osinfo`) */
             os?: components["schemas"]["GuestOs"];
         };
@@ -14526,6 +14577,33 @@ export interface components {
          * @enum {string}
          */
         GuestInfoState: "answered" | "no_agent" | "not_running" | "unreachable" | "unsupported";
+        /** @description 게스트 안에서 본 지표(Orbivisor 에이전트 `orbivisor-metrics`). 퍼센트는 반올림한 정수, 부하는 ×100이다. */
+        GuestMetrics: {
+            /**
+             * Format: int32
+             * @description 앞 표본 뒤 CPU 사용률(%, 모든 CPU 평균). 첫 표본은 없다.
+             */
+            cpu_percent?: number;
+            /** Format: int32 */
+            cpus: number;
+            /** @description 1·5·15분 부하 평균 ×100 */
+            load_x100?: number[];
+            /** Format: int64 */
+            mem_available: number;
+            /** Format: int64 */
+            mem_cached: number;
+            /**
+             * Format: int64
+             * @description 메모리(바이트): 전체·쓸 수 있음(`MemAvailable`)·캐시·스왑 전체·스왑 남음
+             */
+            mem_total: number;
+            /** Format: int64 */
+            swap_free: number;
+            /** Format: int64 */
+            swap_total: number;
+            /** @description CPU를 많이 쓰는 프로세스(최대 [`MAX_GUEST_PROCESSES`]) */
+            top?: components["schemas"]["GuestProcess"][];
+        };
         /** @description 게스트의 NIC 하나 */
         GuestNic: {
             addresses?: components["schemas"]["GuestAddr"][];
@@ -14568,6 +14646,22 @@ export interface components {
         GuestPasswordResponse: {
             user: string;
         };
+        /** @description [`GuestMetrics::top`]의 프로세스 */
+        GuestProcess: {
+            /**
+             * Format: int32
+             * @description CPU 사용률(%, 반올림)
+             */
+            cpu_percent: number;
+            name: string;
+            /** Format: int32 */
+            pid: number;
+            /**
+             * Format: int64
+             * @description 상주 메모리(바이트)
+             */
+            rss: number;
+        };
         /** @description 대상 VM의 게스트 에이전트가 허락하는 것(`guest-info.supported_commands`) */
         GuestRestoreCaps: {
             /** @description `guest-exec`·`guest-exec-status`(디렉터리 만들기·덮어쓰기) */
@@ -14577,6 +14671,26 @@ export interface components {
             os: components["schemas"]["GuestOsKind"];
             /** @description 못 하는 까닭(예: RHEL 에이전트의 기본 막힘) */
             reason?: string;
+        };
+        /**
+         * @description 자동 설치의 단계
+         * @enum {string}
+         */
+        GuestToolsState: "pending" | "installing" | "done" | "failed";
+        /** @description VM의 자동 설치 상태(`VmStatus.guest_tools`). VM을 돌리는 노드의 작업자가 쓴다. */
+        GuestToolsStatus: {
+            /** @description 답한 에이전트(`done`) */
+            agent?: components["schemas"]["InstalledAgent"];
+            /** @description `failed`의 까닭 */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 이 단계가 된 때(유닉스 초)
+             */
+            since?: number;
+            state: components["schemas"]["GuestToolsState"];
+            /** @description 에이전트가 알린 판(게스트 값 — [`MAX_VERSION_BYTES`]로 자름) */
+            version?: string;
         };
         /** @description 게스트 에이전트(QGA) 감시: 한 번 답한 에이전트가 `timeout_secs` 동안 답하지 않으면 VM을 강제로 다시 켠다. */
         GuestWatch: {
@@ -15467,6 +15581,11 @@ export interface components {
              */
             volume: string;
         };
+        /**
+         * @description 답한 에이전트의 종류
+         * @enum {string}
+         */
+        InstalledAgent: "qemu_ga" | "orbivisor";
         /**
          * @description [`CloudInit::instance_id`]의 꼴
          * @enum {string}
@@ -17517,6 +17636,8 @@ export interface components {
                      *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
                      */
                     gpus?: components["schemas"]["NodeGpus"];
+                    /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+                    guest_tools?: components["schemas"]["NodeGuestTools"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
@@ -18190,6 +18311,8 @@ export interface components {
                      *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
                      */
                     guest_os?: string;
+                    /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+                    guest_tools?: components["schemas"]["GuestToolsStatus"];
                     /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                     ha?: components["schemas"]["VmHaStatus"];
                     /**
@@ -20067,6 +20190,18 @@ export interface components {
             /** @description 멤버 노드 이름(이름 순) */
             members?: string[];
         };
+        /** @description 노드가 가진 도구 ISO(`/usr/share/orbivisor/guest-tools/`). 없으면 그 노드에서는 도구 CD를 달 수 없다. */
+        NodeGuestTools: {
+            /** @description ISO 파일의 SHA-256(16진 소문자). 마이그레이션 받는 쪽이 같은 ISO를 가졌는지 본다. */
+            sha256: string;
+            /** @description ISO의 판(= 그 노드의 Orbivisor 판이 낸 것) */
+            version: string;
+        };
+        /** @description [`list_guest_tools`]의 줄 */
+        NodeGuestToolsRow: {
+            node: string;
+            tools?: components["schemas"]["NodeGuestTools"] | null;
+        };
         /** @description 노드가 등록할 때 쓰는 HA 펜싱 설정 */
         NodeHa: {
             /**
@@ -20684,6 +20819,8 @@ export interface components {
              *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
              */
             gpus?: components["schemas"]["NodeGpus"];
+            /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+            guest_tools?: components["schemas"]["NodeGuestTools"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
@@ -24310,6 +24447,8 @@ export interface components {
                  *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
                  */
                 gpus?: components["schemas"]["NodeGpus"];
+                /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+                guest_tools?: components["schemas"]["NodeGuestTools"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**
@@ -25088,6 +25227,8 @@ export interface components {
                  *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
                  */
                 guest_os?: string;
+                /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+                guest_tools?: components["schemas"]["GuestToolsStatus"];
                 /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                 ha?: components["schemas"]["VmHaStatus"];
                 /**
@@ -25760,6 +25901,8 @@ export interface components {
         RuleKind: "affinity" | "anti-affinity" | "soft-affinity" | "soft-anti-affinity" | "node-affinity" | "node-anti-affinity" | "soft-node-affinity" | "soft-node-anti-affinity";
         /** @description 도는 QEMU의 하드웨어. CPU 토폴로지·메모리·펌웨어·머신은 켤 때 값이고, 핫플러그로 바뀐 것은 `layout`에 있다. */
         RunningHardware: {
+            /** @description 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다. */
+            agent_port?: boolean;
             /**
              * @description 지금 QEMU의 CD-ROM 드라이브와 매체(계획 57, 순번 = QEMU의 `cd{i}-dev`). 켤 때 스펙 그대로이고 매체를 바꾸면
              *     핫플러그 Task가 고친다. 옛 노드는 이 필드를 무시한다.
@@ -25808,6 +25951,11 @@ export interface components {
             pending?: components["schemas"]["PendingChange"][];
             /** @description 켤 때 Secure Boot 펌웨어로 켰다(계획 59). 거짓이면 쓰지 않는다. */
             secure_boot?: boolean;
+            /**
+             * @description 켤 때 게스트 도구 CD 드라이브(`tools-dev`, 계획 96 §4.3)를 달았다. 매체를 뺀 뒤에도 드라이브는 이 QEMU에 남는다.
+             *     거짓이면 쓰지 않는다.
+             */
+            tools_cd?: boolean;
             /** @description 켤 때 TPM을 달았다(계획 59). 거짓이면 쓰지 않아 옛 노드의 기록 그대로다. */
             tpm?: boolean;
             /**
@@ -30243,6 +30391,8 @@ export interface components {
              *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
              */
             guest_os?: string;
+            /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+            guest_tools?: components["schemas"]["GuestToolsStatus"];
             /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
             ha?: components["schemas"]["VmHaStatus"];
             /**
@@ -38007,6 +38157,33 @@ export interface operations {
             };
         };
     };
+    list_guest_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeGuestToolsRow"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_ha_checks: {
         parameters: {
             query?: {
@@ -45389,6 +45566,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reinstall_guest_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestToolsStatus"];
                 };
             };
             "4XX": {

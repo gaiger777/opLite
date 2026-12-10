@@ -63,6 +63,15 @@ pub struct ReconcilerConfig {
     pub gpu_alloc: Arc<GpuAllocator>,
     /// 이 노드의 계량기(계획 87-3): QEMU를 끄기 직전에 마지막으로 읽는다. 없으면(시험·계량기 없음) 부르지 않는다.
     pub final_read: Option<Arc<dyn FinalRead>>,
+    /// 이 노드의 게스트 도구 ISO(계획 96 §4.1). 없으면 자동 설치 VM에 도구 CD를 달지 못한다(`failed`로 알림).
+    pub guest_tools: Option<GuestToolsIso>,
+}
+
+/// 노드가 가진 게스트 도구 ISO의 자리와 판
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestToolsIso {
+    pub path: PathBuf,
+    pub info: orbivisor_types::guest_tools::NodeGuestTools,
 }
 
 /// 크래시나 일시적 기동 실패 뒤 다시 시작하는 규칙.
@@ -104,6 +113,7 @@ impl ReconcilerConfig {
             host_alloc: Arc::new(HostAllocator::new(node, None)),
             gpu_alloc: Arc::new(GpuAllocator::new(node, "/")),
             final_read: None,
+            guest_tools: None,
         }
     }
 }

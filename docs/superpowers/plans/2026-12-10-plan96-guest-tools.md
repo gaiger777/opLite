@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획(가지 feat/plan96-guest-tools) -->
+<!-- 상태: 구현·main 합침(96-8 남음) -->
 # Orbivisor 계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 구현 계획
 
 **Goal:** VM을 만들 때 게스트 에이전트를 운영체제별로 자동으로 깔고(A — 배포판 qemu-guest-agent 또는 도구 CD의 에이전트, 망이 끊겨도),
@@ -43,3 +43,39 @@ qemu-ga 규약을 그대로 말하면서 지표·앱 일관 훅·앱 건강을 �
 ## 주인 물음 (설계 §10 — 권고안으로 진행)
 1. 기본 종류 `auto` 2. 자동 설치 기본: 작성기 켬·API 끔 3. virtio-win 넣지 않음(카탈로그로 받기) 4. Windows·FreeBSD e2e는 실험실 손 확인
 5. 시간 초과 20분 상수 6. 오프라인 넣기는 계획 69 도우미 VM 7. 릴리스 서명 키는 Actions 비밀 8. Windows 서명은 인증서 생길 때 9. 둘 다 깔리면 orbivisor 먼저
+
+## 실행 후 기록
+### 96-1~96-6·96-9(일부)·96-10(안내서) (2026-12-10, 가지 `feat/plan96-guest-tools`)
+- **한 것**: 96-2 타입·기능 `guest-tools`(섞인 판 409)·포트 `io.orbivisor.agent.0`(하드웨어 기록 `agent_port`·보류·명령줄, 소켓 `oga.sock`)·CLI
+  `--guest-agent-install/--guest-agent-kind`. 96-3 도구 ISO(`packaging/guest-tools` — Linux·FreeBSD·Windows 설치 스크립트, 재현 빌드, 가짜 apt·systemctl
+  시험, CI `shell`), 꾸러미 `orbivisor-guest-tools`·`build-agents.sh`·CI `package`. 96-4 켤 때 도구 CD `tools-dev`(하드웨어 `tools_cd`, q35 SATA 자리 검사)·씨앗
+  설치 부분·상태 `installing→done/failed`(20분, ISO 없음)·매체 빼기·노드 ISO 찾기(`[guest_tools] dir`, `NodeStatus.guest_tools`)·설치 중 마이그레이션 409·
+  API 다시 깔기·`GET /guest-tools`·CLI `vm guest reinstall`·`vm get` 줄. 96-5 에이전트 크레이트(하위 작업 — qemu-ga 규약·확장 명령·정책·musl). 96-6 드라이버의
+  포트 고르기(Orbivisor 포트에 먼저 묻고 5분마다 다시)·`GuestInfo.agent_kind`·`metrics`. 96-9 웹 VM 폼 자동 설치·종류, 게스트 탭 설치 상태·다시 깔기·
+  지표, Prometheus `orbivisor_vm_guest_*`. 96-10 안내서 `docs/guide/guest-tools.md`.
+- **설계와 다른 점**: ① 96-1 조사 — cloudbase-init은 NoCloud vendor-data를 읽지 않음 → Windows는 user-data를 multipart로 감쌈(`#ps1_sysnative`,
+  `text/x-shellscript`, 파일 이름 `.ps1`). ② Linux는 vendor-data cloud-config `runcmd` 대신 **셸 스크립트 부분**(사용자 user-data의 `runcmd`가 vendor의
+  같은 키를 덮으므로). ③ RHEL `/etc/sysconfig/qemu-ga`는 고치지 않음(게스트 정책을 몰래 넓히지 않음). ④ 마이그레이션은 받는 쪽 ISO 판 확인 대신 **설치 중
+  409 `vm_busy`**(받는 쪽은 빈 도구 드라이브). ⑤ 에이전트 요청 줄 상한 2 MiB(파일 복원 1 MiB 조각의 base64), 서명 공개 키는 빌드 때 `ORBIVISOR_TOOLS_PUBKEY`.
+  ⑥ 게스트 지표는 `GuestInfo`가 `Eq`라 정수(반올림 %·부하×100). ⑦ 작성기의 "cloud-init 이미지면 자동 설치 기본 켬"은 아직(폼 기본 끔).
+- **남은 것**: 96-8 cloud-init 없는 템플릿에 넣기, 탐침 `linux-kvm` e2e(실제 qemu-ga·에이전트·FIFREEZE),
+  HA `guest_watch` 모드 `app`(설계 §5.3), 작성기 기본값, svc01 일반 시험·main 합치기.
+
+### 96-7 (2026-12-10, 가지 `feat/plan96-win` → 합침 93942180)
+- **한 것**: 에이전트 Windows 포트(서비스 `OrbivisorAgent`, `\\.\Global\io.orbivisor.agent.0` → qemu-ga 포트, 정보·종료·비밀번호·지표·훅 `.ps1`,
+  `%ProgramData%\Orbivisor`), FreeBSD 포트(`/dev/vtcon`, `getmntinfo`·`sysctl`, `pw usermod`), 공통 Unix 코드 `sys/unix.rs`. WiX 5 MSI
+  (`packaging/guest-tools/wix/orbivisor-agent.wxs` — 자동 시작·실패 시 5초 뒤 재시작, 정책 파일은 없을 때만, 폴더 권한 SYSTEM·Administrators).
+  CI `guest-agent-windows`(clippy·테스트·x64/arm64 릴리스·MSI 둘·x64 설치/제거 시험), `check`에 FreeBSD clippy·C 의존 검사.
+- **설계와 다른 점**: ⑧ Windows **VSS 얼리기 안 함** — 요청자만으로는 쓰기를 붙잡을 수 없다(qemu-ga는 자체 VSS 공급자 DLL). 얼리기는 앞 훅·볼륨
+  `FlushFileBuffers` 뒤 오류로 답하고 호스트는 충돌 일관 스냅숏으로 이어간다. 앱 일관이 필요하면 virtio-win qemu-ga. ⑨ FreeBSD 얼리기는 지원 안 함.
+- **남은 것(96-7)**: MSI를 도구 ISO에 넣기(꾸러미 잡), FreeBSD 바이너리(시스루트 필요 — 지금은 check만), Authenticode 서명, Windows 서비스 로그 파일,
+  실기(Windows vioser·FreeBSD vtcon) 실험실 시험, 호스트 파일 복원이 FreeBSD에 `mv -T`를 보냄(FreeBSD `mv`에 없음).
+
+### 확인과 합치기 (2026-12-10)
+- svc01 일반 시험(c4836d13): 3820 통과, 실패 = 데이터 형식 지문(c9f22724에서 적음 — GuestInfo.agent_kind·metrics, 같은 번호).
+  `orbivisor-api` 시험은 svc01 메모리(7 GB)에서 컴파일이 죽어 `-j 1`로 다시(ed38356f 전): 실패 1 = 감사 줄 경합
+  `config_history`(계획 96과 무관, ed38356f에서 고침).
+- 탐침: upgrade·shell(설치 스크립트 shellcheck 고침 67d90361)·package·file-restore 통과, `guest-agent-windows`(Windows 체크아웃이
+  `:` 든 드라이버 고정물에서 실패 → `core.protectNTFS` 끄고 그 폴더를 빼고 받음 eb9d742f, 시험의 Windows 경로 JSON 9af51e6a)
+  통과 — clippy·시험·x64/arm64 릴리스·MSI 둘·x64 설치/제거, `linux-kvm`·`web`(빌더 칸·감사 경로 이름 c8c49242) 통과.
+

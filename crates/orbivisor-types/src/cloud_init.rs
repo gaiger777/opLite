@@ -720,6 +720,107 @@ fn pretty(v: &impl Serialize) -> String {
     serde_json::to_string_pretty(v).expect("cloud-init files serialize")
 }
 
+/// 도구 CD를 찾아 설치 스크립트를 도는 셸 스크립트의 몸통(Linux·FreeBSD). 맨 윗줄(`#!/bin/sh`)은 [`add_guest_tools`]가 다시 쓴다.
+const TOOLS_BOOTSTRAP: &str = include_str!("../../../packaging/guest-tools/linux/bootstrap.sh");
+/// vendor-data multipart의 경계(사용자 내용에 있으면 뒤에 수를 붙인다)
+const TOOLS_BOUNDARY: &str = "==orbivisor-guest-tools==";
+
+/// 게스트 에이전트 자동 설치(계획 96 §4.2·§4.6): 씨앗에 도구 CD의 설치 스크립트를 도는 부분을 더한다. instance-id
+/// (`seed.instance_id`·meta-data)는 바꾸지 않는다 — 설치가 끝나 이 부분을 빼도 cloud-init이 인스턴스 일(SSH 호스트 키 등)을
+/// 다시 하지 않는다.
+/// - Linux·FreeBSD(cloud-init): vendor-data를 MIME multipart로 바꿔 사용자 vendor-data(있으면 그대로 한 부분)에 셸 스크립트
+///   부분을 더한다. cloud-config의 `runcmd`는 사용자 user-data의 같은 키가 덮으므로 쓰지 않고 셸 스크립트 부분(cloud-init
+///   `scripts_vendor`, 인스턴스마다 한 번)으로 넣는다. 사용자가 user-data에서 vendor-data를 끄면 돌지 않는다.
+/// - Windows(cloudbase-init): vendor-data를 읽지 않으므로 user-data를 multipart로 감싸 `#ps1_sysnative` 부분
+///   (`text/x-shellscript`, 파일 이름 `.ps1` — 이름이 없으면 cloudbase-init이 건너뜀)을 더한다.
+pub fn add_guest_tools(seed: &mut CloudInitSeed, kind: crate::vm::AgentKind, windows: bool) {
+    if windows {
+        let script = format!(
+            "#ps1_sysnative\r\n$d = (Get-Volume | Where-Object FileSystemLabel -eq '{label}' | Select-Object -First 1).DriveLetter\r\n\
+             if ($d) {{ & powershell -ExecutionPolicy Bypass -File \"${{d}}:\\windows\\install.ps1\" -Kind {kind} }}\r\n",
+            label = crate::guest_tools::ISO_LABEL,
+            kind = kind.as_str(),
+        );
+        seed.user_data = multipart(Some(&seed.user_data), "orbivisor-guest-tools.ps1", &script);
+    } else {
+        let body = TOOLS_BOOTSTRAP
+            .split_once('\n')
+            .map_or(TOOLS_BOOTSTRAP, |(_, rest)| rest);
+        let script = format!("#!/bin/sh\nset -- {}\n{body}", kind.as_str());
+        let user = seed.vendor_data.take();
+        seed.vendor_data = Some(multipart(
+            user.as_deref(),
+            "orbivisor-guest-tools.sh",
+            &script,
+        ));
+    }
+}
+
+/// `user`(있고 비지 않으면 그대로 한 부분 — 형식은 첫 줄로, 이미 MIME면 머리째)와 셸 스크립트 `script`(파일 이름
+/// `filename`)를 담은 MIME multipart. 경계가 내용에 있으면 뒤에 수를 붙인다.
+fn multipart(user: Option<&str>, filename: &str, script: &str) -> String {
+    let user = user.filter(|u| !u.trim().is_empty());
+    let mut boundary = TOOLS_BOUNDARY.to_string();
+    let mut n = 0;
+    while user.is_some_and(|u| u.contains(&boundary)) || script.contains(&boundary) {
+        n += 1;
+        boundary = format!("{TOOLS_BOUNDARY}{n}");
+    }
+    let mut out =
+        format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"\nMIME-Version: 1.0\n\n");
+    if let Some(user) = user {
+        out.push_str(&format!("--{boundary}\n"));
+        if is_mime(user) {
+            // 이미 MIME 문서면 머리째 한 부분으로 넣는다(cloud-init은 안쪽 multipart도 걷는다).
+            out.push_str(user);
+        } else {
+            out.push_str(&format!(
+                "Content-Type: {}; charset=\"utf-8\"\nMIME-Version: 1.0\n\n{user}",
+                part_type(user)
+            ));
+        }
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out.push_str(&format!(
+        "--{boundary}\nContent-Type: text/x-shellscript; charset=\"utf-8\"\nMIME-Version: 1.0\n\
+         Content-Disposition: attachment; filename=\"{filename}\"\n\n{script}"
+    ));
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!("--{boundary}--\n"));
+    out
+}
+
+/// 사용자 데이터가 이미 MIME 문서인지(머리 줄로 시작)
+fn is_mime(s: &str) -> bool {
+    let head = s.trim_start().to_ascii_lowercase();
+    head.starts_with("content-type:") || head.starts_with("mime-version:")
+}
+
+/// 사용자 데이터의 첫 줄로 cloud-init 부분 형식을 정한다(cloud-init `INCLUSION_TYPES_MAP`과 같은 머리).
+fn part_type(s: &str) -> &'static str {
+    let head = s.trim_start();
+    for (prefix, kind) in [
+        ("#cloud-config-archive", "text/cloud-config-archive"),
+        ("#cloud-config", "text/cloud-config"),
+        ("#cloud-boothook", "text/cloud-boothook"),
+        ("#include-once", "text/x-include-once-url"),
+        ("#include", "text/x-include-url"),
+        ("#part-handler", "text/part-handler"),
+        ("## template: jinja", "text/jinja2"),
+        ("#!", "text/x-shellscript"),
+        ("#ps1", "text/x-shellscript"),
+    ] {
+        if head.starts_with(prefix) {
+            return kind;
+        }
+    }
+    "text/plain"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1558,5 +1659,98 @@ mod tests {
             instance_id(Uuid::nil(), "a", "b", Some(""), None),
             instance_id(Uuid::nil(), "a", "b", None, Some(""))
         );
+    }
+}
+
+#[cfg(test)]
+mod guest_tools_tests {
+    use super::*;
+    use crate::vm::AgentKind;
+
+    fn seed(vendor: Option<&str>) -> CloudInitSeed {
+        CloudInitSeed {
+            instance_id: "iid-0123456789abcdef".into(),
+            meta_data: "{}".into(),
+            user_data: "#cloud-config\n".into(),
+            vendor_data: vendor.map(str::to_string),
+            network_config: None,
+        }
+    }
+
+    /// 계획 96: 사용자 vendor-data가 없으면 셸 스크립트 부분 하나, 종류가 `set --`로 들어가고 instance-id는 그대로다.
+    #[test]
+    fn adds_a_shell_script_part_without_changing_the_instance() {
+        let mut s = seed(None);
+        add_guest_tools(&mut s, AgentKind::Auto, false);
+        assert_eq!(s.instance_id, "iid-0123456789abcdef");
+        let v = s.vendor_data.unwrap();
+        assert!(v.starts_with("Content-Type: multipart/mixed; boundary=\"==orbivisor-guest-tools==\"\nMIME-Version: 1.0\n\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript;"), "{v}");
+        assert!(v.contains("\nkind=${1:-auto}\n"), "{v}");
+        assert!(
+            v.contains("\n\n#!/bin/sh\nset -- auto\n# cloud-init vendor-data"),
+            "{v}"
+        );
+        assert!(v.contains("blkid -L OBVTOOLS"), "{v}");
+        assert!(v.ends_with("\n--==orbivisor-guest-tools==--\n"), "{v}");
+        assert_eq!(v.matches("--==orbivisor-guest-tools==\n").count(), 1);
+    }
+
+    /// 사용자 vendor-data는 앞 부분으로 그대로 남고 형식은 첫 줄로 정한다. 이미 MIME면 머리째 넣는다.
+    #[test]
+    fn keeps_the_users_vendor_data_as_a_part() {
+        let mut s = seed(Some("#cloud-config\npackages: [htop]\n"));
+        add_guest_tools(&mut s, AgentKind::Orbivisor, false);
+        let v = s.vendor_data.unwrap();
+        assert!(v.contains("--==orbivisor-guest-tools==\nContent-Type: text/cloud-config; charset=\"utf-8\"\nMIME-Version: 1.0\n\n#cloud-config\npackages: [htop]\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript"), "{v}");
+        assert!(v.contains("set -- orbivisor\n"));
+        assert_eq!(v.matches("--==orbivisor-guest-tools==\n").count(), 2);
+
+        let mime = "Content-Type: multipart/mixed; boundary=\"x\"\nMIME-Version: 1.0\n\n--x\nContent-Type: text/x-shellscript\n\n#!/bin/sh\necho hi\n--x--\n";
+        let mut s = seed(Some(mime));
+        add_guest_tools(&mut s, AgentKind::QemuGa, false);
+        let v = s.vendor_data.unwrap();
+        assert!(
+            v.contains(&format!(
+                "--==orbivisor-guest-tools==\n{mime}--==orbivisor-guest-tools==\n"
+            )),
+            "{v}"
+        );
+        assert_eq!(part_type("#!/bin/bash\n"), "text/x-shellscript");
+        assert_eq!(
+            part_type("#cloud-config-archive\n"),
+            "text/cloud-config-archive"
+        );
+        assert_eq!(part_type("hello"), "text/plain");
+    }
+
+    /// 경계가 사용자 내용에 있으면 다른 경계를 쓴다.
+    #[test]
+    fn picks_a_free_boundary() {
+        let mut s = seed(Some("#!/bin/sh\necho ==orbivisor-guest-tools==\n"));
+        add_guest_tools(&mut s, AgentKind::Auto, false);
+        let v = s.vendor_data.unwrap();
+        assert!(
+            v.starts_with("Content-Type: multipart/mixed; boundary=\"==orbivisor-guest-tools==1\""),
+            "{v}"
+        );
+        assert!(v.ends_with("\n--==orbivisor-guest-tools==1--\n"), "{v}");
+    }
+
+    /// Windows(cloudbase-init은 vendor-data를 읽지 않음): user-data를 감싸 `.ps1` 이름의 `#ps1_sysnative` 부분을 더하고
+    /// vendor-data는 그대로 둔다.
+    #[test]
+    fn windows_wraps_the_user_data() {
+        let mut s = seed(Some("#cloud-config\n"));
+        add_guest_tools(&mut s, AgentKind::Auto, true);
+        assert_eq!(s.vendor_data.as_deref(), Some("#cloud-config\n"));
+        assert_eq!(s.instance_id, "iid-0123456789abcdef");
+        let u = s.user_data;
+        assert!(u.contains("--==orbivisor-guest-tools==\nContent-Type: text/cloud-config; charset=\"utf-8\"\nMIME-Version: 1.0\n\n#cloud-config\n--==orbivisor-guest-tools==\nContent-Type: text/x-shellscript"), "{u}");
+        assert!(
+            u.contains("filename=\"orbivisor-guest-tools.ps1\"\n\n#ps1_sysnative\r\n"),
+            "{u}"
+        );
+        assert!(u.contains("install.ps1\" -Kind auto"), "{u}");
+        assert!(!u.contains("blkid"));
     }
 }

@@ -12,6 +12,9 @@ use orbivisor_types::firmware::{
 };
 use orbivisor_types::gpu::NodeGroupSpec;
 use orbivisor_types::guest::GuestOs;
+use orbivisor_types::guest_tools::{
+    GuestToolsState, GuestToolsStatus, INSTALL_TIMEOUT_SECS, InstalledAgent, clip,
+};
 use orbivisor_types::hotplug::{self, Step};
 use orbivisor_types::node::{HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
 use orbivisor_types::numa::ResolvedNuma;
@@ -1291,6 +1294,27 @@ impl Worker {
                     .as_ref()
                     .map(|hw| hw.gpus.clone())
                     .unwrap_or_default();
+                // 자동 설치(계획 96 §4.5): 도구 CD를 달았으면 첫 답을 기다리고, 달지 못했으면(노드에 도구 ISO 없음) 알린다.
+                if guest_tools_to_install(vm).is_some() {
+                    let tools_cd = status.hardware.as_ref().is_some_and(|hw| hw.tools_cd);
+                    status.guest_tools = Some(if tools_cd {
+                        GuestToolsStatus {
+                            state: GuestToolsState::Installing,
+                            since: unix_ms() / 1000,
+                            ..Default::default()
+                        }
+                    } else {
+                        GuestToolsStatus {
+                            state: GuestToolsState::Failed,
+                            since: unix_ms() / 1000,
+                            error: Some(
+                                "this node has no guest tools ISO (install the orbivisor-guest-tools package)"
+                                    .into(),
+                            ),
+                            ..Default::default()
+                        }
+                    });
+                }
             }
             // 시작하자마자 꺼졌다. 뒤따르는 이벤트에서 다시 맞춘다.
             None => {
@@ -1503,7 +1527,24 @@ impl Worker {
                 }
             }
         }
+        // 게스트 도구 자동 설치(계획 96 §4.3): 설치가 끝나지 않은 VM에 도구 CD를 달고 cloud-init 씨앗에 설치 부분을 넣는다
+        // (스냅샷 메모리로 되살리는 VM은 켤 때의 장치 그대로라 하지 않는다).
+        let tools = restore
+            .is_none()
+            .then(|| guest_tools_to_install(vm))
+            .flatten()
+            .and_then(|kind| self.config.guest_tools.as_ref().map(|iso| (kind, iso)));
+        if tools.is_some() {
+            hardware.tools_cd = true;
+        }
         apply_hardware(&mut spec, &hardware, &vm.spec);
+        if let Some((kind, iso)) = tools {
+            spec.tools_iso = Some(iso.path.clone());
+            if let Some(seed) = spec.cloud_init.as_mut() {
+                let windows = vm.spec.guest_os == Some(orbivisor_types::vm::VmGuestOs::Windows);
+                orbivisor_types::cloud_init::add_guest_tools(seed, kind, windows);
+            }
+        }
         spec.pinning = pinning;
         // 켜기 규칙으로 얻은 TPM 상태로 켠다(스냅샷 하드웨어에만 TPM이 있으면 이 노드의 상태 그대로).
         if spec.tpm.is_some() {
@@ -2092,6 +2133,7 @@ impl Worker {
                 match self.hv.guest_info(self.id).await {
                     Ok(info) => {
                         poll.answered = true;
+                        self.guest_tools_answered(vm, &info, status).await;
                         poll.windows =
                             info.os.as_ref().and_then(|o| o.id.as_deref()) == Some("mswindows");
                         // 알린 OS는 status에 남긴다(꺼진 뒤에도 보이게). 바뀔 때만 쓴다.
@@ -2108,6 +2150,7 @@ impl Worker {
                 }
             }
         }
+        self.guest_tools_timeout(vm, status);
         // 통째 넘긴 GPU의 게스트 지표(계획 94-6 §10.1): VM 설정이 켜졌고 GPU가 붙어 있으면 30초마다 `nvidia-smi`
         let gpus = vm.spec.gpu_guest_metrics && !status.gpus.is_empty();
         if gpus && now >= poll.gpu_next {
@@ -2122,6 +2165,66 @@ impl Worker {
             poll.next
         });
         self.guest = Some(poll);
+    }
+
+    /// 자동 설치(계획 96 §4.5): 에이전트가 답하면 `done`(종류·판)으로 쓰고 도구 CD 매체를 뺀다. 이미 `done`이면 아무것도
+    /// 하지 않는다.
+    async fn guest_tools_answered(
+        &self,
+        vm: &Vm,
+        info: &orbivisor_types::guest::GuestInfo,
+        status: &mut VmStatus,
+    ) {
+        if guest_tools_to_install(vm).is_none()
+            || status
+                .guest_tools
+                .as_ref()
+                .is_some_and(|t| t.state == GuestToolsState::Done)
+        {
+            return;
+        }
+        status.guest_tools = Some(GuestToolsStatus {
+            state: GuestToolsState::Done,
+            // 드라이버가 `orbivisor-hello`로 가린 종류(모르면 qemu-ga 규약으로 답한 것으로 본다)
+            agent: Some(info.agent_kind.unwrap_or(InstalledAgent::QemuGa)),
+            version: info
+                .agent_version
+                .as_deref()
+                .map(|v| clip(v, orbivisor_types::guest_tools::MAX_VERSION_BYTES)),
+            since: unix_ms() / 1000,
+            error: None,
+        });
+        if status.hardware.as_ref().is_some_and(|hw| hw.tools_cd)
+            && let Err(e) = self.hv.set_tools_medium(self.id, None).await
+        {
+            tracing::warn!(vm = %self.id, error = %e, "cannot eject the guest tools CD");
+        }
+    }
+
+    /// 자동 설치가 [`INSTALL_TIMEOUT_SECS`] 안에 답을 받지 못하면 `failed`로 쓴다(VM은 그대로 돈다, 도구 CD는 남겨 손으로
+    /// 깔 수 있게 한다).
+    fn guest_tools_timeout(&self, vm: &Vm, status: &mut VmStatus) {
+        let Some(tools) = status.guest_tools.as_mut() else {
+            return;
+        };
+        let now = unix_ms() / 1000;
+        if tools.state != GuestToolsState::Installing
+            || now.saturating_sub(tools.since) < INSTALL_TIMEOUT_SECS
+        {
+            return;
+        }
+        tools.state = GuestToolsState::Failed;
+        tools.since = now;
+        tools.error = Some(if vm.spec.cloud_init.is_none() {
+            "the VM has no cloud-init; install the agent by hand from the OBVTOOLS CD (linux/install.sh, windows\\install.ps1)"
+                .into()
+        } else {
+            format!(
+                "the guest agent did not answer within {} minutes; see /var/log/orbivisor-tools.log (Windows: %ProgramData%\\Orbivisor\\tools.log) in the guest",
+                INSTALL_TIMEOUT_SECS / 60
+            )
+        });
+        tracing::warn!(vm = %self.id, "guest tools did not answer in time");
     }
 
     /// 게스트 에이전트로 `nvidia-smi`를 돌려 VM GPU 지표를 캐시에 둔다. 실패(드라이버 없음·막힌 명령)는 debug로만 남긴다.
@@ -2415,6 +2518,8 @@ impl Worker {
         let keep_replication = status.replication == vm.status.replication;
         let keep_started = status.started_at == vm.status.started_at;
         let keep_guest_os = status.guest_os == vm.status.guest_os;
+        // 자동 설치 상태(계획 96)는 API의 다시 깔기도 쓴다: 이 작업자가 바꾸지 않았으면 저장소의 것을 지킨다.
+        let keep_guest_tools = status.guest_tools == vm.status.guest_tools;
         let read_ha = vm.status.ha.clone().unwrap_or_default();
         let mine = status.ha.clone().unwrap_or_default();
         loop {
@@ -2442,6 +2547,9 @@ impl Worker {
             }
             if keep_guest_os {
                 status.guest_os = vm.status.guest_os.clone();
+            }
+            if keep_guest_tools {
+                status.guest_tools = vm.status.guest_tools.clone();
             }
             status.rule_violations = vm.status.rule_violations.clone();
             status.last_recovery = vm.status.last_recovery;
@@ -2513,6 +2621,7 @@ impl Worker {
             fleet_move: vm.status.fleet_move.clone(),
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
+            guest_tools: vm.status.guest_tools.clone(),
         };
         self.write_status(status, vm).await?;
         self.power_off = None;
@@ -2575,6 +2684,17 @@ fn drop_stale_evict(status: &mut VmStatus, node: Uuid, spec: &VmSpec) {
 
 /// `started` HA VM의 게스트 감시 시간(`ha.guest_watch`). 없으면 감시하지 않는다.
 /// 지금(유닉스 ms)
+/// 자동 설치(계획 96)로 깔 에이전트 종류: `guest_agent.install`이고 설치가 끝나지 않았으면 Some.
+fn guest_tools_to_install(vm: &Vm) -> Option<orbivisor_types::vm::AgentKind> {
+    let agent = vm.spec.guest_agent.filter(|g| g.install)?;
+    let done = vm
+        .status
+        .guest_tools
+        .as_ref()
+        .is_some_and(|t| t.state == GuestToolsState::Done);
+    (!done).then_some(agent.kind)
+}
+
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

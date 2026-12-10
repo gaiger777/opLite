@@ -30,6 +30,7 @@ mod firewall;
 mod flows;
 mod gpu;
 mod guest;
+mod guest_tools;
 mod hardware;
 mod host;
 mod join;

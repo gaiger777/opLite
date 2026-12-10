@@ -111,6 +111,14 @@ pub async fn get_prometheus(
         .prometheus_cache
         .get_or_render(Instant::now(), || async {
             let mut snap = snapshot(&state)?;
+            // 게스트 안 지표(계획 96 §6): 이 노드가 모아 둔 게스트 정보(새로 묻지 않음)에서
+            if let Some(guest) = &state.guest {
+                for (id, _, _) in &snap.vms {
+                    if let Some(m) = guest.info(*id, false).await.info.and_then(|i| i.metrics) {
+                        snap.guest_metrics.push((*id, m));
+                    }
+                }
+            }
             // 클러스터 전력(계획 93-2)은 노드마다 묻는 값이라 리더만 낸다.
             if snap.is_leader {
                 snap.cluster_power_w = crate::energy::cluster_power_now(&state).await;
@@ -169,6 +177,8 @@ pub(crate) struct Snapshot {
     pub vm_gpus: Vec<(Uuid, String, String, VmGpuSample)>,
     /// GPU 풀 자리(리더만): 풀, 프로필(없으면 빈 글), 전체, 쓰임
     pub gpu_pools: Vec<(String, String, u32, u32)>,
+    /// 이 노드 VM의 게스트 안 지표(계획 96 — Orbivisor 에이전트가 답한 VM만, id 순)
+    pub guest_metrics: Vec<(Uuid, orbivisor_types::guest::GuestMetrics)>,
 }
 
 /// VM 단계(레이블 `phase`). 없는 단계도 0으로 내보내 시리즈가 사라지지 않게 한다.
@@ -338,6 +348,7 @@ fn snapshot(state: &AppState) -> Result<Snapshot, ApiError> {
         gpu_assigned,
         vm_gpus,
         gpu_pools: gpu_capacity,
+        guest_metrics: Vec::new(),
     })
 }
 
@@ -634,6 +645,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
     families.push(info);
     families.extend(vm_families);
     vm_gpu_families(s, &mut families);
+    guest_families(s, &mut families);
     let mut out = String::new();
     for f in &families {
         f.write(&mut out);
@@ -743,6 +755,32 @@ fn gpu_families(s: &Snapshot, families: &mut Vec<Family>) {
     }
     families.push(capacity);
     families.push(used);
+}
+
+/// 게스트 안 지표(계획 96 §6): Orbivisor 에이전트가 알린 메모리·CPU. 그 에이전트가 없는 VM은 시리즈가 없다.
+fn guest_families(s: &Snapshot, families: &mut Vec<Family>) {
+    let mut available = Family::new(
+        "orbivisor_vm_guest_memory_available_bytes",
+        "Memory available inside the guest (MemAvailable), from the Orbivisor guest agent.",
+    );
+    let mut total = Family::new(
+        "orbivisor_vm_guest_memory_total_bytes",
+        "Memory the guest operating system sees, from the Orbivisor guest agent.",
+    );
+    let mut cpu = Family::new(
+        "orbivisor_vm_guest_cpu_ratio",
+        "CPU use inside the guest (0-1, all CPUs), from the Orbivisor guest agent.",
+    );
+    for (vm, m) in &s.guest_metrics {
+        let vm = vm.to_string();
+        let labels = [("vm_id", vm.as_str())];
+        available.add(&labels, Some(m.mem_available as f64));
+        total.add(&labels, Some(m.mem_total as f64));
+        cpu.add(&labels, m.cpu_percent.map(|p| f64::from(p) / 100.0));
+    }
+    families.push(available);
+    families.push(total);
+    families.push(cpu);
 }
 
 /// VM GPU 지표(계획 94-6): vGPU·MIG는 호스트 NVML, 통째 넘긴 GPU는 게스트 에이전트의 값
@@ -983,6 +1021,43 @@ orbivisor_vm_network_transmit_bytes_per_second{vm_id="00000000-0000-0000-0000-00
         ] {
             assert!(text.lines().any(|l| l == line), "{line}\n{text}");
         }
+    }
+
+    /// 계획 96: Orbivisor 에이전트가 알린 게스트 지표만 줄이 생긴다(없으면 출력 그대로).
+    #[test]
+    fn renders_guest_lines() {
+        let plain = render(&Snapshot {
+            node: "node1".into(),
+            ..Snapshot::default()
+        });
+        assert!(!plain.contains("guest"), "{plain}");
+        let vm = Uuid::from_u128(1);
+        let out = render(&Snapshot {
+            node: "node1".into(),
+            guest_metrics: vec![(
+                vm,
+                orbivisor_types::guest::GuestMetrics {
+                    cpu_percent: Some(25),
+                    cpus: 2,
+                    mem_total: 4096,
+                    mem_available: 1024,
+                    ..Default::default()
+                },
+            )],
+            ..Snapshot::default()
+        });
+        assert!(
+            out.contains(&format!(
+                "orbivisor_vm_guest_memory_available_bytes{{vm_id=\"{vm}\"}} 1024\n"
+            )),
+            "{out}"
+        );
+        assert!(out.contains(&format!(
+            "orbivisor_vm_guest_memory_total_bytes{{vm_id=\"{vm}\"}} 4096\n"
+        )));
+        assert!(out.contains(&format!(
+            "orbivisor_vm_guest_cpu_ratio{{vm_id=\"{vm}\"}} 0.25\n"
+        )));
     }
 
     /// 계획 94-6: GPU 줄(노드 GPU·Xid·ECC 누적·붙은 VM·VM GPU·풀 자리)과 GPU W를 더한 노드 전력 원천(`rapl+gpu`). GPU가 없으면

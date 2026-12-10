@@ -316,6 +316,8 @@ async fn record_node(
     let qos_ready = crate::sdn::services_ready(cluster, &config.name);
     let file_restore =
         crate::file_restore::node_value(cluster, &config.name, host.file_restore.as_deref());
+    // 게스트 도구 ISO(계획 96 §4.1): 판·SHA-256을 알린다(마이그레이션 받는 쪽 확인·웹).
+    let guest_tools = crate::guest_tools::find(&config.guest_tools_dir()).map(|t| t.info);
     update_node_status(cluster, |status| {
         let previous = status.cpu.take();
         let stored = status.topology.take();
@@ -379,6 +381,7 @@ async fn record_node(
             // 전력 요약(계획 93-1)은 하드웨어 수집기가 쓴다. 지우지 않는다.
             power: status.power.take(),
             gpus: None,
+            guest_tools: guest_tools.clone(),
         };
         true
     })
@@ -1279,7 +1282,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1374,7 +1378,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1488,7 +1493,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1782,6 +1788,7 @@ pub(crate) mod tests {
                     "gpu",
                     "deploy-gpus",
                     "gpu-default-policy",
+                    "guest-tools",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

@@ -46,6 +46,94 @@ pub struct GuestInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub filesystems: Vec<GuestFs>,
+    /// 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub agent_kind: Option<crate::guest_tools::InstalledAgent>,
+    /// Orbivisor 에이전트의 게스트 지표(`orbivisor-metrics`, 계획 96 §5.3). qemu-ga면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub metrics: Option<GuestMetrics>,
+}
+
+/// 게스트 안에서 본 지표(Orbivisor 에이전트 `orbivisor-metrics`). 퍼센트는 반올림한 정수, 부하는 ×100이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuestMetrics {
+    /// 앞 표본 뒤 CPU 사용률(%, 모든 CPU 평균). 첫 표본은 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cpu_percent: Option<u32>,
+    pub cpus: u32,
+    /// 메모리(바이트): 전체·쓸 수 있음(`MemAvailable`)·캐시·스왑 전체·스왑 남음
+    pub mem_total: u64,
+    pub mem_available: u64,
+    pub mem_cached: u64,
+    pub swap_total: u64,
+    pub swap_free: u64,
+    /// 1·5·15분 부하 평균 ×100
+    #[serde(default)]
+    pub load_x100: [u32; 3],
+    /// CPU를 많이 쓰는 프로세스(최대 [`MAX_GUEST_PROCESSES`])
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub top: Vec<GuestProcess>,
+}
+
+/// [`GuestMetrics::top`]의 프로세스
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuestProcess {
+    pub name: String,
+    pub pid: u32,
+    /// CPU 사용률(%, 반올림)
+    pub cpu_percent: u32,
+    /// 상주 메모리(바이트)
+    pub rss: u64,
+}
+
+/// 게스트 지표의 프로세스 수 상한
+pub const MAX_GUEST_PROCESSES: usize = 10;
+
+impl GuestMetrics {
+    /// `orbivisor-metrics`의 답을 푼다(모르는 칸·빠진 칸은 0 — 게스트 값은 믿지 않는다).
+    pub fn from_agent(v: &serde_json::Value) -> GuestMetrics {
+        let u = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+        let pct = |v: &serde_json::Value| v.as_f64().map(|p| p.clamp(0.0, 1e6).round() as u32);
+        let mem = &v["mem"];
+        let load = v["load"].as_array();
+        let load_at = |i: usize| {
+            load.and_then(|l| l.get(i))
+                .and_then(serde_json::Value::as_f64)
+                .map_or(0, |x| (x.clamp(0.0, 1e6) * 100.0).round() as u32)
+        };
+        let mut top: Vec<GuestProcess> = v["top"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| GuestProcess {
+                name: p["name"].as_str().unwrap_or_default().to_string(),
+                pid: u32::try_from(u(&p["pid"])).unwrap_or(0),
+                cpu_percent: pct(&p["cpu_percent"]).unwrap_or(0),
+                rss: u(&p["rss"]),
+            })
+            .collect();
+        top.truncate(MAX_GUEST_PROCESSES);
+        for p in &mut top {
+            truncate_str(&mut p.name);
+        }
+        GuestMetrics {
+            cpu_percent: pct(&v["cpu_percent"]),
+            cpus: u32::try_from(u(&v["cpus"])).unwrap_or(0),
+            mem_total: u(&mem["total"]),
+            mem_available: u(&mem["available"]),
+            mem_cached: u(&mem["cached"]),
+            swap_total: u(&mem["swap_total"]),
+            swap_free: u(&mem["swap_free"]),
+            load_x100: [load_at(0), load_at(1), load_at(2)],
+            top,
+        }
+    }
 }
 
 /// 게스트 OS(`guest-get-osinfo`의 `id`·`pretty-name`·`version`·`kernel-release`)
@@ -253,6 +341,8 @@ mod tests {
                 used_bytes: Some(1 << 30),
                 total_bytes: Some(10 << 30),
             }],
+            agent_kind: None,
+            metrics: None,
         };
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["interfaces"][0]["addresses"][1]["ip"], "fe80::1");
@@ -298,6 +388,8 @@ mod tests {
                     ..Default::default()
                 })
                 .collect(),
+            agent_kind: None,
+            metrics: None,
         };
         info.truncate();
         assert_eq!(info.agent_version.as_ref().unwrap().len(), MAX_GUEST_STRING);
@@ -343,5 +435,28 @@ mod tests {
         let err = validate_guest_password("root", &long).unwrap_err();
         assert!(!err.to_string().contains(&long));
         assert_eq!(validate_guest_password("root", &"p".repeat(256)), Ok(()));
+    }
+
+    /// 계획 96: `orbivisor-metrics` 답을 정수로 풀고(반올림 %·부하×100), 게스트 값은 상한으로 자른다.
+    #[test]
+    fn guest_metrics_are_parsed_and_clipped() {
+        let v = serde_json::json!({
+            "cpu_percent": 12.5, "cpus": 4,
+            "mem": { "total": 8, "available": 3, "cached": 2, "swap_total": 1, "swap_free": 1 },
+            "load": [0.125, 2.0, -1.0],
+            "top": (0..20).map(|i| serde_json::json!({
+                "name": "x".repeat(300), "pid": i, "cpu_percent": 1.6, "rss": 7
+            })).collect::<Vec<_>>(),
+        });
+        let m = GuestMetrics::from_agent(&v);
+        assert_eq!(m.cpu_percent, Some(13));
+        assert_eq!((m.cpus, m.mem_total, m.mem_available), (4, 8, 3));
+        assert_eq!(m.load_x100, [13, 200, 0]);
+        assert_eq!(m.top.len(), MAX_GUEST_PROCESSES);
+        assert_eq!(m.top[0].name.len(), MAX_GUEST_STRING);
+        assert_eq!(m.top[0].cpu_percent, 2);
+        // 칸이 없거나 이상하면 0·없음
+        let empty = GuestMetrics::from_agent(&serde_json::json!({ "cpus": "two" }));
+        assert_eq!(empty, GuestMetrics::default());
     }
 }

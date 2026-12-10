@@ -2999,7 +2999,8 @@ fn nic_body(nic: &NicArg) -> Value {
     "cloud_init", "ci_hostname", "ci_user", "ci_password_file", "ci_password_prompt",
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
     "ci_vendor_data", "no_cloud_init", "ci_no_password", "ci_clear_ssh_keys", "tpm", "secure_boot",
-    "guest_agent", "agent_freeze", "agent_shutdown", "cpu_model", "cpu_flags", "no_cpu_flags",
+    "guest_agent", "agent_freeze", "agent_shutdown", "guest_agent_install", "guest_agent_kind",
+    "cpu_model", "cpu_flags", "no_cpu_flags",
     "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages", "gpus",
     "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics"
 ])))]

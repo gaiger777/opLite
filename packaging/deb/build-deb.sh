@@ -16,6 +16,8 @@
 # orbivisor-restore-image_<version>_amd64.deb(/usr/share/orbivisor/restore/x86_64)도 만든다. 그 디렉터리는
 # packaging/restore-image/build.sh --arch x86_64 --version <version> --out <dir>의 결과여야 한다 — manifest.json의
 # 이미지 판이 이 버전과 저장소의 packaging/restore-image/debian.lock으로 만든 것인지 본다.
+# 게스트 도구(계획 96): ORBIVISOR_GUEST_TOOLS_ISO(packaging/guest-tools/build.sh --version <version>의 ISO)가 있으면
+# orbivisor-guest-tools_<version>_all.deb(/usr/share/orbivisor/guest-tools/)도 만든다.
 set -eu
 # 만드는 파일·디렉터리 권한이 호출한 셸의 umask에 휘둘리지 않게 한다.
 umask 022
@@ -102,6 +104,12 @@ sha256() {
 	fi
 }
 
+TOOLS_ISO=${ORBIVISOR_GUEST_TOOLS_ISO:-}
+if [ -n "$TOOLS_ISO" ] && [ "$(basename "$TOOLS_ISO")" != "orbivisor-guest-tools-$VERSION.iso" ]; then
+	echo "build-deb: ORBIVISOR_GUEST_TOOLS_ISO must be orbivisor-guest-tools-$VERSION.iso (packaging/guest-tools/build.sh --version $VERSION)" >&2
+	exit 1
+fi
+
 IMAGE_SRC=${ORBIVISOR_RESTORE_IMAGE_DIR:-}
 IMAGE_LOCK="$ROOT/packaging/restore-image/debian.lock"
 if [ -n "$IMAGE_SRC" ]; then
@@ -134,9 +142,10 @@ fi
 STAGE=$(mktemp -d)
 TRANS=$(mktemp -d)
 IMAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE" "$TRANS" "$IMAGE"' EXIT
+TOOLS=$(mktemp -d)
+trap 'rm -rf "$STAGE" "$TRANS" "$IMAGE" "$TOOLS"' EXIT
 # mktemp -d는 0700이다. 패키지 루트(/)의 권한이 되므로 0755로 한다.
-chmod 0755 "$STAGE" "$TRANS" "$IMAGE"
+chmod 0755 "$STAGE" "$TRANS" "$IMAGE" "$TOOLS"
 
 # 파일 트리. 옛 이름(opld, oplctl, 유닛 opld.service)은 상대 심볼릭 링크다.
 mkdir -p "$STAGE/usr/bin" "$STAGE/usr/lib/systemd/system" \
@@ -191,6 +200,14 @@ if [ -n "$IMAGE_SRC" ]; then
 	debian_dir "$IMAGE" "$DEB_DIR/restore-image.control.in"
 fi
 
+# 게스트 도구 패키지(계획 96): 도구 ISO와 copyright
+if [ -n "$TOOLS_ISO" ]; then
+	mkdir -p "$TOOLS/usr/share/orbivisor/guest-tools" "$TOOLS/usr/share/doc/orbivisor-guest-tools"
+	install -m 0644 "$TOOLS_ISO" "$TOOLS/usr/share/orbivisor/guest-tools/"
+	install -m 0644 "$DEB_DIR/copyright" "$TOOLS/usr/share/doc/orbivisor-guest-tools/copyright"
+	debian_dir "$TOOLS" "$DEB_DIR/guest-tools.control.in"
+fi
+
 mkdir -p "$OUT_DIR"
 DEB="$OUT_DIR/orbivisor_${VERSION}_amd64.deb"
 TRANS_DEB="$OUT_DIR/oplite_${VERSION}_amd64.deb"
@@ -202,4 +219,9 @@ if [ -n "$IMAGE_SRC" ]; then
 	IMAGE_DEB="$OUT_DIR/orbivisor-restore-image_${VERSION}_amd64.deb"
 	dpkg-deb --build --root-owner-group -Zxz "$IMAGE" "$IMAGE_DEB"
 	echo "$IMAGE_DEB"
+fi
+if [ -n "$TOOLS_ISO" ]; then
+	TOOLS_DEB="$OUT_DIR/orbivisor-guest-tools_${VERSION}_all.deb"
+	dpkg-deb --build --root-owner-group -Zxz "$TOOLS" "$TOOLS_DEB"
+	echo "$TOOLS_DEB"
 fi

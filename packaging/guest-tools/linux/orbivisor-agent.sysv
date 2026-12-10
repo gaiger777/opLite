@@ -1,0 +1,24 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          orbivisor-agent
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Orbivisor guest agent
+### END INIT INFO
+# Orbivisor 게스트 에이전트(계획 96) — systemd·OpenRC가 없는 게스트
+BIN=/usr/local/sbin/orbivisor-agent
+PID=/var/run/orbivisor-agent.pid
+case "$1" in
+start)
+	[ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null && exit 0
+	nohup "$BIN" >/dev/null 2>&1 &
+	echo $! >"$PID" ;;
+stop)
+	[ -f "$PID" ] && kill "$(cat "$PID")" 2>/dev/null
+	rm -f "$PID" ;;
+restart) "$0" stop; "$0" start ;;
+status) [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null ;;
+*) echo "usage: $0 start|stop|restart|status" >&2; exit 2 ;;
+esac

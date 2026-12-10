@@ -125,6 +125,25 @@ async fn audit_entries(env: &Env, found: impl Fn(&[AuditEntry]) -> bool) -> Vec<
     }
 }
 
+/// 계획 96: 자동 설치·에이전트 종류는 모든 노드가 `guest-tools`를 알 때만 받는다. 기본값 `{}`은 그대로 받는다.
+#[tokio::test]
+async fn old_nodes_refuse_guest_tools_fields() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    drop_feature(&env, orbivisor_types::node::GUEST_TOOLS).await;
+    for agent in [json!({ "install": true }), json!({ "kind": "orbivisor" })] {
+        let mut req = vm_request("new");
+        req["spec"]["guest_agent"] = agent.clone();
+        let (status, body) = admin.post("/vms", req).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{agent}: {body}");
+        assert_eq!(body["code"], "cluster_upgrading", "{body}");
+    }
+    let mut req = vm_request("plain");
+    req["spec"]["guest_agent"] = json!({});
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 #[tokio::test]
 async fn old_nodes_refuse_tpm_secure_boot_and_the_guest_agent() {
     let env = Env::start().await;

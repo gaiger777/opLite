@@ -405,6 +405,23 @@ fn build(
             "-device",
             "virtserialport,bus=qgaser.0,chardev=qga0,name=org.qemu.guest_agent.0".to_string(),
         );
+        // Orbivisor 게스트 에이전트 포트(계획 96)는 같은 virtio-serial의 둘째 포트다(PCI 장치는 늘지 않는다).
+        if spec.agent_port {
+            a.opt(
+                "-chardev",
+                format!(
+                    "socket,id=oga0,path={},server=on,wait=off",
+                    esc_path(&paths.agent_socket)
+                ),
+            );
+            a.opt(
+                "-device",
+                format!(
+                    "virtserialport,bus=qgaser.0,chardev=oga0,name={}",
+                    orbivisor_types::guest_tools::AGENT_PORT
+                ),
+            );
+        }
     }
 
     // virtio-mem도 앞 장치들의 PCI 주소가 그대로이게 뒤에 단다. NUMA 노드는 `maxmem`이 있으면 QEMU가 만든다. vNUMA
@@ -456,7 +473,7 @@ fn build(
     // CD-ROM 드라이브와 cloud-init 씨앗도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다. q35는 내장 AHCI의 SATA
     // 디스크 다음 포트, virt는 새 virtio-scsi 컨트롤러다. 매체는 늘 읽기 전용이고 씨앗은 부팅 장치가 아니다.
     let seed = spec.cloud_init.as_ref().map(|_| paths.cidata.as_path());
-    if !spec.cdroms.is_empty() || seed.is_some() {
+    if !spec.cdroms.is_empty() || seed.is_some() || spec.tools_cd {
         // Windows on Arm은 드라이브마다 USB 저장 장치(`usb-bot`)다 — 설치 프로그램이 virtio-scsi CD를 읽지 못한다.
         if spec.machine == MachineType::Virt && !windows_arm {
             a.opt("-device", "virtio-scsi-pci,id=scsi0".to_string());
@@ -469,7 +486,12 @@ fn build(
                 let medium = cd.medium.as_ref().map(|m| m.path.as_path());
                 (format!("cd{i}"), medium, cd.boot_order)
             })
-            .chain(seed.map(|p| ("cidata".to_string(), Some(p), None)));
+            .chain(seed.map(|p| ("cidata".to_string(), Some(p), None)))
+            // 게스트 도구 CD(계획 96 §4.3)는 씨앗 다음 자리다. 매체를 뺀 뒤 받는 쪽은 빈 드라이브로 단다.
+            .chain(
+                spec.tools_cd
+                    .then(|| ("tools".to_string(), spec.tools_iso.as_deref(), None)),
+            );
         for (name, medium, boot_order) in drives {
             let mut dev = match spec.machine {
                 MachineType::Q35 => {
@@ -717,7 +739,8 @@ fn check_compat(spec: &VmRuntimeSpec, host: &HostProfile) -> Result<(), CmdlineE
         return Err(CmdlineError::TooManyCdroms);
     }
     // q35는 SATA 디스크·CD-ROM·씨앗이 내장 AHCI 포트를 나눠 쓴다. virt의 CD는 virtio-scsi에 단다.
-    let drives = spec.cdroms.len() + usize::from(spec.cloud_init.is_some());
+    let drives =
+        spec.cdroms.len() + usize::from(spec.cloud_init.is_some()) + usize::from(spec.tools_cd);
     let sata_devices = match spec.machine {
         MachineType::Q35 => sata + drives,
         MachineType::Virt => sata,
@@ -1213,6 +1236,9 @@ mod tests {
                 },
             ],
             guest_agent: false,
+            agent_port: false,
+            tools_cd: false,
+            tools_iso: None,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,
@@ -1347,6 +1373,9 @@ mod tests {
             assert!(!without.iter().any(|a| a.contains("qga")), "{without:?}");
             let watched = VmRuntimeSpec {
                 guest_agent: true,
+                agent_port: false,
+                tools_cd: false,
+                tools_iso: None,
                 ..spec
             };
             let with = build_cmdline(&watched, &host, &paths()).unwrap();
@@ -1358,6 +1387,39 @@ mod tests {
             let incoming = build_incoming_cmdline(&watched, &host, &paths()).unwrap();
             assert_eq!(incoming[..with.len()], with[..]);
         }
+    }
+
+    /// 계획 96: Orbivisor 에이전트 포트는 같은 virtio-serial의 둘째 포트다(QGA 채널 바로 뒤, PCI 장치는 그대로).
+    #[test]
+    fn agent_port_adds_a_second_serial_port() {
+        let oga = [
+            "-chardev",
+            "socket,id=oga0,path=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/oga.sock,server=on,wait=off",
+            "-device",
+            "virtserialport,bus=qgaser.0,chardev=oga0,name=io.orbivisor.agent.0",
+        ];
+        let qga = VmRuntimeSpec {
+            guest_agent: true,
+            ..x86_spec()
+        };
+        let both = VmRuntimeSpec {
+            agent_port: true,
+            ..qga.clone()
+        };
+        let one = build_cmdline(&qga, &x86_host(), &paths()).unwrap();
+        let two = build_cmdline(&both, &x86_host(), &paths()).unwrap();
+        let at = one
+            .iter()
+            .position(|a| a.contains("name=org.qemu.guest_agent.0"))
+            .unwrap()
+            + 1;
+        assert_eq!(two[at..at + oga.len()], oga);
+        assert_eq!(two[..at], one[..at]);
+        assert_eq!(two[at + oga.len()..], one[at..]);
+        assert_eq!(
+            two.iter().filter(|a| a.contains("-pci")).count(),
+            one.iter().filter(|a| a.contains("-pci")).count()
+        );
     }
 
     #[test]

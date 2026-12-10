@@ -2008,6 +2008,7 @@ mod tests {
             flows: None,
             power: None,
             gpus: None,
+            guest_tools: None,
         };
         n
     }

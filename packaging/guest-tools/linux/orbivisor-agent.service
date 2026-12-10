@@ -1,0 +1,13 @@
+[Unit]
+Description=Orbivisor guest agent
+Documentation=https://github.com/gaiger777/opLite/blob/main/docs/guide/guest-tools.md
+ConditionPathExists=|/dev/virtio-ports/io.orbivisor.agent.0
+ConditionPathExists=|/dev/virtio-ports/org.qemu.guest_agent.0
+
+[Service]
+ExecStart=/usr/local/sbin/orbivisor-agent
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

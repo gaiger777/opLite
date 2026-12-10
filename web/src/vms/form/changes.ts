@@ -112,8 +112,11 @@ function applies(vm: Vm, field: string, before: VmSpec, after: VmSpec): Apply {
       // 매체 바꾸기는 켠 채로, 드라이브를 더하거나 빼면 재시작
       return (before.cdroms ?? []).length === (after.cdroms ?? []).length ? "now" : "restart";
     case "guest_agent":
-      // 채널을 붙이거나 떼는 것만 재시작
-      return (before.guest_agent == null) === (after.guest_agent == null) ? "now" : "restart";
+      // 채널이나 Orbivisor 에이전트 포트(자동 설치·`orbivisor` 종류 — 계획 96)를 붙이거나 떼는 것만 재시작
+      return (before.guest_agent == null) === (after.guest_agent == null) &&
+        agentPort(before.guest_agent) === agentPort(after.guest_agent)
+        ? "now"
+        : "restart";
     default:
       return "restart";
   }
@@ -141,4 +144,9 @@ export function formChanges(
     step: STEP_OF[field]!,
     apply: applies(vm, field, before, after),
   }));
+}
+
+/** Orbivisor 에이전트 포트를 다는 에이전트 설정인지(서버 `GuestAgentSpec::orbivisor_port`) */
+function agentPort(agent: VmSpec["guest_agent"]): boolean {
+  return agent != null && (agent.install === true || agent.kind === "orbivisor");
 }

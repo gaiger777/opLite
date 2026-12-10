@@ -1,0 +1,15 @@
+Package: orbivisor-guest-tools
+Version: @VERSION@
+Architecture: all
+Maintainer: Orbivisor developers <gaiger777@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Enhances: orbivisor
+Section: admin
+Priority: optional
+Homepage: https://github.com/gaiger777/opLite
+Description: Orbivisor guest tools ISO
+ The CD image (volume label OBVTOOLS) that Orbivisor attaches to VMs created
+ with "install guest agent". It holds the installers for Linux, FreeBSD and
+ Windows guests and the Orbivisor guest agent, a qemu-guest-agent compatible
+ agent used when the guest cannot install the distribution's
+ qemu-guest-agent (for example without network access).

@@ -223,6 +223,10 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub gpus: Option<crate::gpu::NodeGpus>,
+    /// 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub guest_tools: Option<crate::guest_tools::NodeGuestTools>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
@@ -559,6 +563,7 @@ pub const FEATURES: &[&str] = &[
     GPU,
     DEPLOY_GPUS,
     GPU_DEFAULT_POLICY,
+    GUEST_TOOLS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -719,6 +724,9 @@ pub const DEPLOY_GPUS: &str = "deploy-gpus";
 /// 클러스터 기본 GPU 이동 정책(계획 94 남은 것): 설정 `gpu_policy`. 옛 노드는 설정의 모르는 칸을 거절하므로 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`).
 pub const GPU_DEFAULT_POLICY: &str = "gpu-default-policy";
+/// 게스트 도구(계획 96): VM 스펙 `guest_agent.install`·`guest_agent.kind`와 `VmStatus.guest_tools`. 옛 노드는 게스트 에이전트
+/// 설정의 모르는 칸을 거절해 그 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const GUEST_TOOLS: &str = "guest-tools";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -1499,7 +1507,8 @@ mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1722,7 +1731,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&GPU_DEFAULT_POLICY));
+        assert_eq!(FEATURES.last(), Some(&GUEST_TOOLS));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).
