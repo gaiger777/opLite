@@ -3,6 +3,8 @@
 pub mod affinity;
 pub mod backup_serve;
 pub mod ceph;
+// 켤 때 디스크를 fd로 넘기기(계획 98-2)
+mod disk_fds;
 pub mod distro;
 pub mod error;
 pub mod file_restore;

@@ -76,7 +76,47 @@ pub fn build_cmdline(
     host: &HostProfile,
     paths: &RuntimePaths,
 ) -> Result<Vec<String>, CmdlineError> {
-    build(spec, host, paths, &[])
+    build(spec, host, paths, &[], &[])
+}
+
+/// 켤 때 opld가 열어 QEMU에 물려주는 디스크(계획 98-2): 열린 fd 번호(자식에서도 같은 번호 — `FD_CLOEXEC`를 푼다)와
+/// qcow2 backing 체인(위에서부터, 모두 읽기 전용). QEMU는 `-add-fd`의 fdset(`/dev/fdset/N`)으로 열어 경로를 보지 않는다.
+/// 헤더의 backing 이름은 fdset에서 풀리지 않으므로(`/dev/fdset/base.qcow2`) 체인을 노드로 명시한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassedDisk {
+    pub fd: i32,
+    pub backing: Vec<PassedImage>,
+}
+
+/// [`PassedDisk`]의 backing 이미지 하나
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassedImage {
+    pub fd: i32,
+    pub format: ImageFormat,
+}
+
+/// VM QEMU의 인자(드라이버가 쓰는 입구): [`build_cmdline`]·[`build_live_restore_cmdline`](`live`가 비지 않으면)·
+/// [`build_incoming_cmdline`](`incoming`)과 같되, `passed`에 있는 디스크(디스크 순서, 파일·블록만)는 넘긴 fd로 연다.
+pub fn build_vm_cmdline(
+    spec: &VmRuntimeSpec,
+    host: &HostProfile,
+    paths: &RuntimePaths,
+    live: &[LiveRestoreDisk],
+    passed: &[Option<PassedDisk>],
+    incoming: bool,
+) -> Result<Vec<String>, CmdlineError> {
+    if !live.is_empty() && live.len() != spec.disks.len() {
+        return Err(CmdlineError::LiveRestoreDisks {
+            disks: spec.disks.len(),
+            wired: live.len(),
+        });
+    }
+    let mut args = build(spec, host, paths, live, passed)?;
+    if incoming {
+        args.push("-incoming".into());
+        args.push("defer".into());
+    }
+    Ok(args)
 }
 
 /// 라이브 복원(계획 68 §11.2) 중인 VM의 인자. [`build_cmdline`]의 디스크마다 백업(`disk{i}-lrsrc` — NBD는
@@ -96,7 +136,14 @@ pub fn build_live_restore_cmdline(
             wired: disks.len(),
         });
     }
-    build(spec, host, paths, disks)
+    build(spec, host, paths, disks, &[])
+}
+
+fn format_name(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Qcow2 => "qcow2",
+        ImageFormat::Raw => "raw",
+    }
 }
 
 /// 라이브 복원 백업 노드(`disk{i}-lrsrc`)의 `-blockdev` 값
@@ -125,12 +172,14 @@ fn live_restore_source(i: usize, source: &LiveRestoreSource) -> String {
     }
 }
 
-/// [`build_cmdline`]·[`build_live_restore_cmdline`]의 몸통. `live`가 비면 라이브 복원이 아니다.
+/// [`build_cmdline`]·[`build_live_restore_cmdline`]의 몸통. `live`가 비면 라이브 복원이 아니다. `passed`는
+/// [`build_vm_cmdline`]을 본다.
 fn build(
     spec: &VmRuntimeSpec,
     host: &HostProfile,
     paths: &RuntimePaths,
     live: &[LiveRestoreDisk],
+    passed: &[Option<PassedDisk>],
 ) -> Result<Vec<String>, CmdlineError> {
     check_compat(spec, host)?;
 
@@ -301,13 +350,55 @@ fn build(
     for (i, disk) in spec.disks.iter().enumerate() {
         // QEMU 번호: 실행 중 가운데 디스크를 뗀 VM을 받는 마이그레이션 대상은 원본과 같은 번호(배치의 `disk_slots`, 계획 88)
         let n = layout.map_or(i, |l| l.disk_slot(i));
-        let fmt = match disk.format {
-            ImageFormat::Qcow2 => "qcow2",
-            ImageFormat::Raw => "raw",
-        };
+        let fmt = format_name(disk.format);
+        let pass = passed.get(i).and_then(Option::as_ref);
+        let mut backing = String::new();
         let source = match disk.kind {
-            DiskKind::File => format!("driver=file,filename={}", esc_path(&disk.path)),
-            DiskKind::Block => format!("driver=host_device,filename={}", esc_path(&disk.path)),
+            DiskKind::File | DiskKind::Block => {
+                let driver = match disk.kind {
+                    DiskKind::Block => "host_device",
+                    _ => "file",
+                };
+                match pass {
+                    Some(p) => {
+                        // fdset 번호는 디스크 노드 번호에서 정한다(체인은 그 뒤 번호 — 한 디스크에 100개까지).
+                        let set = |k: usize| (n + 1) * 100 + k;
+                        a.opt(
+                            "-add-fd",
+                            format!("fd={},set={},opaque=disk{n}", p.fd, set(0)),
+                        );
+                        // 아래(끝)부터 만들어 위 노드가 backing으로 가리킬 수 있게 한다.
+                        for (k, img) in p.backing.iter().enumerate().rev() {
+                            let node = format!("disk{n}-b{k}");
+                            a.opt(
+                                "-add-fd",
+                                format!("fd={},set={},opaque={node}", img.fd, set(k + 1)),
+                            );
+                            a.opt(
+                                "-blockdev",
+                                format!("driver=file,filename=/dev/fdset/{},node-name={node}-file,read-only=on", set(k + 1)),
+                            );
+                            // 끝 이미지는 헤더에 backing이 없다(드라이버가 확인했다).
+                            let below = match p.backing.get(k + 1) {
+                                Some(_) => format!(",backing=disk{n}-b{}", k + 1),
+                                None => String::new(),
+                            };
+                            a.opt(
+                                "-blockdev",
+                                format!(
+                                    "driver={},file={node}-file,node-name={node},read-only=on{below}",
+                                    format_name(img.format)
+                                ),
+                            );
+                        }
+                        if !p.backing.is_empty() {
+                            backing = format!(",backing=disk{n}-b0");
+                        }
+                        format!("driver={driver},filename=/dev/fdset/{}", set(0))
+                    }
+                    None => format!("driver={driver},filename={}", esc_path(&disk.path)),
+                }
+            }
             DiskKind::Rbd => {
                 let rbd = disk.rbd.as_ref().ok_or(CmdlineError::MissingRbdImage(i))?;
                 rbd_source(rbd)
@@ -337,7 +428,7 @@ fn build(
         );
         a.opt(
             "-blockdev",
-            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{ro}{trim}"),
+            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{backing}{ro}{trim}"),
         );
         let mut dev = match disk.bus {
             DiskBus::VirtioBlk => format!(
@@ -1309,6 +1400,72 @@ mod tests {
                 machine: MachineType::Q35,
                 arch: Arch::Aarch64
             }
+        );
+    }
+
+    /// 넘긴 디스크(계획 98-2)는 fdset으로 열고 backing 체인을 노드로 명시한다(아래부터). 넘기지 않은 디스크는 경로 그대로다.
+    #[test]
+    fn passed_disks_open_their_fdsets_with_an_explicit_chain() {
+        let spec = x86_spec();
+        let passed = [
+            Some(PassedDisk {
+                fd: 30,
+                backing: vec![
+                    PassedImage {
+                        fd: 31,
+                        format: ImageFormat::Qcow2,
+                    },
+                    PassedImage {
+                        fd: 32,
+                        format: ImageFormat::Raw,
+                    },
+                ],
+            }),
+            None,
+        ];
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &passed, false).unwrap();
+        let opts = |flag: &str| -> Vec<String> {
+            args.windows(2)
+                .filter(|w| w[0] == flag)
+                .map(|w| w[1].clone())
+                .collect()
+        };
+        assert_eq!(
+            opts("-add-fd"),
+            [
+                "fd=30,set=100,opaque=disk0",
+                "fd=32,set=102,opaque=disk0-b1",
+                "fd=31,set=101,opaque=disk0-b0",
+            ]
+        );
+        let blockdevs = opts("-blockdev");
+        assert_eq!(
+            &blockdevs[..6],
+            [
+                "driver=file,filename=/dev/fdset/102,node-name=disk0-b1-file,read-only=on",
+                "driver=raw,file=disk0-b1-file,node-name=disk0-b1,read-only=on",
+                "driver=file,filename=/dev/fdset/101,node-name=disk0-b0-file,read-only=on",
+                "driver=qcow2,file=disk0-b0-file,node-name=disk0-b0,read-only=on,backing=disk0-b1",
+                "driver=file,filename=/dev/fdset/100,node-name=disk0-file",
+                "driver=qcow2,file=disk0-file,node-name=disk0,backing=disk0-b0",
+            ]
+        );
+        assert_eq!(
+            blockdevs[6],
+            "driver=file,filename=/var/lib/orbivisor/pools/local/web-01-data.raw,node-name=disk1-file"
+        );
+        // backing 없는 qcow2(헤더에도 없다)는 backing을 적지 않고, 받는 쪽도 같은 디스크 인자다.
+        let alone = [Some(PassedDisk {
+            fd: 30,
+            backing: Vec::new(),
+        })];
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &alone, true).unwrap();
+        assert!(args.contains(&"driver=qcow2,file=disk0-file,node-name=disk0".into()));
+        assert_eq!(args[args.len() - 2..], ["-incoming", "defer"]);
+        // 넘기지 않으면 지금 명령줄과 같다.
+        assert_eq!(
+            build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &[], false).unwrap(),
+            build_cmdline(&spec, &x86_host(), &paths()).unwrap()
         );
     }
 

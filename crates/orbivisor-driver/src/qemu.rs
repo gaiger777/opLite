@@ -12,8 +12,7 @@ use orbivisor_qemu::qga::{self, Session};
 use orbivisor_qemu::{
     BackupSync, BlockNode, HostProfile, JobInfo, MigrationInfo, MigrationParameters,
     MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent, RunState, RuntimePaths,
-    TlsEndpoint, TransactionAction, build_cmdline, build_incoming_cmdline,
-    build_live_restore_cmdline, build_replica_receiver_cmdline,
+    TlsEndpoint, TransactionAction, build_replica_receiver_cmdline, build_vm_cmdline,
 };
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
 use orbivisor_types::file_restore::{
@@ -584,7 +583,7 @@ impl QemuHypervisor {
         }
         remove_if_exists(&paths.dir.join(agent::FSFROZEN_MARK))?;
 
-        let args = match how {
+        let live = match how {
             // 라이브 복원 배선(계획 68 §11.2)이 있으면 그것으로 켠다. 메모리 스냅샷은 불러오지 않는다.
             Launch::Start { restore } => match live_restore::read_wiring(&self.state_dir(vm.id))? {
                 Some(_) if restore.is_some() => {
@@ -592,12 +591,22 @@ impl QemuHypervisor {
                         "a VM in a live restore cannot load a snapshot".into(),
                     ));
                 }
-                Some(disks) => build_live_restore_cmdline(vm, &self.config.host, paths, &disks),
-                None => build_cmdline(vm, &self.config.host, paths),
+                Some(disks) => disks,
+                None => Vec::new(),
             },
-            Launch::Incoming { .. } => build_incoming_cmdline(vm, &self.config.host, paths),
+            Launch::Incoming { .. } => Vec::new(),
         };
-        let mut args = args.map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
+        // 디스크는 opld가 열어 넘긴다(계획 98-2). 자식을 띄울 때까지 쥔다.
+        let opened = crate::disk_fds::open_disks(&vm.disks)?;
+        let mut args = build_vm_cmdline(
+            vm,
+            &self.config.host,
+            paths,
+            &live,
+            &opened.passed,
+            incoming,
+        )
+        .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
         if self.config.sandbox {
             args.extend(["-sandbox".into(), orbivisor_qemu::VM_SANDBOX.into()]);
         }
@@ -641,7 +650,9 @@ impl QemuHypervisor {
         if let Some(cpus) = &child_cpus {
             pin_child(&mut cmd, cpus);
         }
+        opened.inherit(&mut cmd);
         self.spawn_detached(cmd, vm, paths).await?;
+        drop(opened);
         let Some(handle) = self.handle(vm.id) else {
             // 그새 끝났다. 모니터가 종료 이벤트를 보냈다.
             return Ok(());
