@@ -10,13 +10,18 @@
   사용자 + fd 넘기기), ③ 다른 VM의 프로세스·파일에 닿지 않음(SELinux MCS). 게스트가 보는 장치·성능·이주는 그대로.
 
 ## 2. 1단계 — seccomp (98-1)
-- 모든 VM QEMU에 `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny`.
-  - 미리 잡는 메모리(`prealloc=on`, hugepages — 계획 64)가 있는 VM은 `resourcecontrol`을 뺀다(QEMU가 미리 잡는 스레드의
-    친화·우선순위를 바꿀 수 있음). vCPU 고정은 opld가 바깥에서 하므로 상관없다.
-  - 2단계에서 사용자를 내리면 `elevateprivileges=deny`는 뺀다(도우미와 같은 까닭 — QEMU 자신의 setuid가 SIGSYS).
-- 지원 확인: 노드가 시작할 때 `qemu -sandbox on -machine none -S -display none` 류로 한 번 묻는다(파일 복원의
-  `qemu_accepts`를 공용으로). `HostProfile.sandbox: bool`. Linux가 아니면 false.
-- 설정 `[qemu] sandbox = true`(기본). 켰는데 QEMU가 못 하면 경고 한 번 + 노드 상태 `qemu_isolation.seccomp = false`.
+- 모든 VM QEMU에 `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny`(도우미와 같은 값,
+  `VM_SANDBOX`).
+- **`-daemonize`를 뺀다.** 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`는 `-daemonize`의 fork·setsid를 막아
+  QEMU가 뜨지 못한다(조용히 종료 코드 1). 대신 opld가 QEMU를 새 세션(`setsid`)으로 띄우고, QMP 인사(초기화가 끝난 뒤에야
+  옴)를 받으면 뜬 것으로 본다. 그 전에 끝나면 `<실행 디렉터리>/qemu.log`(QEMU 오류 출력)가 까닭(이미지 잠김 구분 그대로).
+  opld가 다시 시작해도 QEMU는 남는다(`kill_on_drop` 없음). 복제 받는 QEMU(`launch_receiver`)는 이번 범위 밖(그대로 daemonize).
+- 미리 잡는 메모리(`prealloc=on,prealloc-threads`, 계획 64)는 `resourcecontrol=deny`와 함께 된다(QEMU 10.1, 256 MiB로 확인)
+  → 예외 없음. vCPU 고정은 opld가 바깥에서 하므로 상관없다.
+- 2단계에서 사용자를 내리면 `elevateprivileges=deny`는 뺀다(도우미와 같은 까닭 — QEMU 자신의 setuid가 SIGSYS).
+- 지원 확인: 노드가 시작할 때 `qemu -sandbox <VM_SANDBOX> -version`으로 한 번 묻는다(파일 복원의 `qemu_accepts` 공용,
+  `orbivisor_driver::sandbox_supported`). Linux가 아니면 쓰지 않는다.
+- 설정 `[hypervisor] sandbox = true`(기본). 켰는데 QEMU가 못 하면 경고하고 없이 띄운다(상태 표시는 98-5).
 - 마이그레이션: 명령줄만 바뀌고 장치 상태는 같다 → 섞인 판도 문제없음(기능 게이트 불필요).
 
 ## 3. 2단계 — root에서 내리기 (98-2~98-5)
