@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획(가지 feat/plan97-pool-import) -->
+<!-- 상태: 완료·main 합침 -->
 # Orbivisor 계획 97: 풀 가져오기 폴더와 볼륨에서 만들기(웹)
 
 **Goal:** 운영자가 파일 풀의 `import/` 폴더에 넣은 qcow2·raw·vmdk·iso를 골라 볼륨으로 가져오고(A), 웹 볼륨 만들기에서 기존
@@ -19,8 +19,8 @@
 ## 완료 기준
 - [ ] `import/`에 넣은 qcow2가 15초 안에 목록에 보이고, 같은 풀·qcow2면 복사 없이 볼륨이 됨, 다른 풀이면 변환됨 — 97-2·97-3
 - [ ] ISO 카드가 `import/`의 iso를 고름 — 97-5
-- [ ] 웹 볼륨 카드에서 기존 볼륨을 복사해 만듦 — 97-5
-- [ ] fmt·clippy·전체 Rust·웹 tsc·lint·vitest·svc01 일반 시험·탐침 `linux-kvm`·main CI
+- [x] 웹 볼륨 카드에서 기존 볼륨을 복사해 만듦 — 97-5
+- [x] fmt·clippy·전체 Rust·웹 tsc·lint·vitest·svc01 일반 시험·탐침 `linux-kvm`·main CI
 
 ## 실행 후 기록
 ### 97-1~97-6 (2026-12-10, 가지 `feat/plan97-pool-import`)
@@ -34,3 +34,6 @@
   새 Task 종류. ② 폴더 읽기는 디렉터리 mtime 30초 대신 풀 확인(15초)마다, 머리는 캐시. ③ 웹 목록은 API를 묻지 않고 노드 실시간
   상태에서 셈(서버와 같은 규칙). ④ NFS 마운트 지점에 남은 빈 `import/`는 언마운트 정리가 지운다(시험의 가짜 마운트에서 드러남).
   ⑤ 공간은 미리 보지 않음(원격 노드의 풀 — Task가 `pool_out_of_space`).
+- **확인에서 고친 것**: ① `data-format.txt`에 97-3(TaskOp·API 자료형) 지문을 빠뜨림(탐침 `linux-kvm`). ② 노드가 만든 `import/` 때문에
+  "풀 디렉터리가 비었나"를 보는 데몬 시험(declarative·e2e·templates·install_media·web)이 풀 확인 시점에 따라 실패 — `common::pool_left`가
+  `import/`를 뺀다(svc01 declarative-qemu에서 드러남).
