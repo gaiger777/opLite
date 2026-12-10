@@ -136,6 +136,9 @@ yet)` 한 줄뿐이다 — IOMMU·vfio 줄은 GPU 장치를 찾은 노드에만 
 장치는 **셀렉터**(`vendor_id`·`device_ids`·`model_contains`·`node_group`·`nodes`·`vf`)나 **손 목록**(`devices: [{node, address}]`) 둘 중 하나로 고른다.
 같은 모델끼리 묶는 것을 권한다.
 
+노드는 켤 때 풀의 장치 가운데 하나를 고른다. VM이 호스트 NUMA 노드에 묶이면(전용 CPU·hugepages·`numa.memory`, [하드웨어](hardware.md))
+그 노드(첫 게스트 노드의 호스트 노드)에 붙은 GPU를 먼저 고른다 — 없으면 다른 NUMA 노드의 GPU를 준다(soft).
+
 | 방식(`mode`) | VM의 프로필 | 노드가 하는 일 | 자리 |
 |---|---|---|---|
 | `passthrough` | 없음(장치 하나 = 1) | 격리됐고 비었고 호스트 콘솔이 아닌 장치(와 같은 슬롯 함수)를 `vfio-pci`에 묶어 둔다 — VM마다 풀고 묶지 않는다 | 장치 수 |

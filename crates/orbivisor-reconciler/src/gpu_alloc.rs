@@ -72,8 +72,14 @@ impl GpuAllocator {
     }
 
     /// VM `vm`(GPU 청구가 있음)을 이 노드에서 켤 GPU를 고르고 만든다. 켜는 중인 다른 VM의 예약 때문이거나 장치가 아직
-    /// `vfio-pci`에 묶이지 않았으면 `Waiting`, 아니면 `Cannot`(노드 이름·까닭)이다.
-    pub async fn claim(&self, cluster: &Cluster, vm: &Vm) -> Result<GpuClaim, CpuRefusal> {
+    /// `vfio-pci`에 묶이지 않았으면 `Waiting`, 아니면 `Cannot`(노드 이름·까닭)이다. `prefer_numa`는 VM이 묶인 호스트
+    /// NUMA 노드(있으면 그 노드의 GPU를 먼저 고름).
+    pub async fn claim(
+        &self,
+        cluster: &Cluster,
+        vm: &Vm,
+        prefer_numa: Option<u32>,
+    ) -> Result<GpuClaim, CpuRefusal> {
         let mut held = self.held.lock().await;
         let me = cluster
             .get::<NodeSpec>(self.node)
@@ -123,12 +129,13 @@ impl GpuAllocator {
             text.strip_prefix(&format!("{}: ", short.node))
                 .map_or_else(|| text.clone(), str::to_string)
         };
-        let picks = match gpu_fits(&host, &pool_refs, &all, &vm.spec.gpus, None) {
+        let picks = match gpu_fits(&host, &pool_refs, &all, &vm.spec.gpus, prefer_numa) {
             Ok(picks) => picks,
             // 켜는 중인 다른 VM의 예약이 없으면 들어간다: 그것이 켜지거나 실패하기를 기다린다.
             Err(short)
                 if !starting.is_empty()
-                    && gpu_fits(&host, &pool_refs, &records, &vm.spec.gpus, None).is_ok() =>
+                    && gpu_fits(&host, &pool_refs, &records, &vm.spec.gpus, prefer_numa)
+                        .is_ok() =>
             {
                 return Err(CpuRefusal::Waiting(format!(
                     "waiting for other VMs starting on this node (this node has only {})",

@@ -1468,7 +1468,18 @@ impl Worker {
         };
         // GPU(계획 94-4): 노드 GPU 잠금 안에서 장치를 고르고 vGPU를 만든다(실패하면 만든 것을 되돌림).
         if !vm.spec.gpus.is_empty() {
-            match self.config.gpu_alloc.claim(&self.cluster, vm).await {
+            // NUMA에 묶은 VM은 첫 게스트 노드의 호스트 노드에 있는 GPU를 먼저 받는다(설계 §7.1, soft).
+            let prefer_numa = hardware
+                .host_placement
+                .as_ref()
+                .and_then(|p| p.host_nodes.first())
+                .map(|&n| u32::from(n));
+            match self
+                .config
+                .gpu_alloc
+                .claim(&self.cluster, vm, prefer_numa)
+                .await
+            {
                 Ok(claim) => {
                     for (path, value) in &claim.writes {
                         tracing::info!(vm = %self.id, path = %path, value = %value, "gpu sysfs write");

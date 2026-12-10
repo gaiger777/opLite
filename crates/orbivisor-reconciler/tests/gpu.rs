@@ -123,6 +123,17 @@ async fn add_node(
     mode: Option<VgpuMode>,
     pools: &[(&str, GpuMode, &[&str])],
 ) {
+    add_node_with(env, devices, mode, pools, |_| {}).await;
+}
+
+/// [`add_node`]에 노드 기록을 만들기 전에 고치는 `edit`
+async fn add_node_with(
+    env: &Env,
+    devices: Vec<GpuDevice>,
+    mode: Option<VgpuMode>,
+    pools: &[(&str, GpuMode, &[&str])],
+    edit: impl FnOnce(&mut Node),
+) {
     let mut node: Node = Resource::new(
         "n1",
         NodeSpec {
@@ -147,6 +158,7 @@ async fn add_node(
         devices,
         ..Default::default()
     });
+    edit(&mut node);
     env.cluster.create(&node).await.unwrap();
     for (name, mode, addresses) in pools {
         let pool = GpuPool::new(
@@ -417,7 +429,7 @@ async fn failures_undo_what_was_made() {
         "two",
         vec![request("a", Some("L40S-4Q")), request("b", Some("L40S-4Q"))],
     );
-    match env.config.gpu_alloc.claim(&env.cluster, &two).await {
+    match env.config.gpu_alloc.claim(&env.cluster, &two, None).await {
         Err(CpuRefusal::Cannot(m)) => assert_eq!(
             m,
             "GPU 0000:62:00.0 has no free VF that can create vGPU type 1155"
@@ -456,11 +468,14 @@ async fn concurrent_starts_get_different_devices() {
     env.create(&a).await;
     env.create(&b).await;
     let alloc = env.config.gpu_alloc.clone();
-    let (x, y) = tokio::join!(alloc.claim(&env.cluster, &a), alloc.claim(&env.cluster, &b));
+    let (x, y) = tokio::join!(
+        alloc.claim(&env.cluster, &a, None),
+        alloc.claim(&env.cluster, &b, None)
+    );
     let (x, y) = (x.unwrap(), y.unwrap());
     assert_ne!(x.assignments[0].address, y.assignments[0].address);
     let c = gpu_vm(&env, "c", vec![request("pt", None)]);
-    match alloc.claim(&env.cluster, &c).await {
+    match alloc.claim(&env.cluster, &c, None).await {
         Err(CpuRefusal::Waiting(m)) => assert!(m.contains("waiting for other VMs starting"), "{m}"),
         other => panic!("{other:?}"),
     }
@@ -473,7 +488,7 @@ async fn concurrent_starts_get_different_devices() {
     env.set_power(b.id, PowerState::Running).await;
     let (ga, gb) = (running(&env, a.id).await, running(&env, b.id).await);
     assert_ne!(ga.status.gpus[0].address, gb.status.gpus[0].address);
-    match alloc.claim(&env.cluster, &c).await {
+    match alloc.claim(&env.cluster, &c, None).await {
         Err(CpuRefusal::Cannot(m)) => assert_eq!(
             m,
             "this node has only 0 of 1 GPU free in gpu pool pt (2 in use)"
@@ -563,4 +578,71 @@ async fn guest_gpu_metrics_come_from_nvidia_smi_in_the_guest() {
         ]
     );
     assert!(env.hv.guest_exec_calls(off.id).is_empty());
+}
+
+/// NUMA에 묶는 VM은 호스트 NUMA 노드가 같은 GPU를 먼저 받는다(설계 §7.1 NUMA, soft). 전용 CPU가 호스트 노드 1에만 있어
+/// VM이 노드 1에 묶이고, 주소 순으로 앞인 노드 0의 GPU 대신 노드 1의 GPU를 고른다.
+#[tokio::test]
+async fn a_numa_bound_vm_gets_the_gpu_of_its_host_node() {
+    use orbivisor_types::node::PLACEMENT;
+    use orbivisor_types::numa::{CpuPolicy, HostNode, HostResources, NodeTopology};
+
+    let sys = Sys::new();
+    sys.pci("0000:41:00.0", "vfio-pci", 1);
+    sys.pci("0000:c1:00.0", "vfio-pci", 1);
+    let env = env_with(&sys).await;
+    let mut far = device("0000:c1:00.0");
+    far.numa_node = Some(1);
+    let mut near = device("0000:41:00.0");
+    near.numa_node = Some(0);
+    add_node_with(
+        &env,
+        vec![near, far],
+        None,
+        &[(
+            "pt",
+            GpuMode::Passthrough,
+            &["0000:41:00.0", "0000:c1:00.0"],
+        )],
+        |node| {
+            node.spec.host_resources = Some(HostResources {
+                reserved_cpus: "0".parse().unwrap(),
+                dedicated_cpus: "2-3".parse().unwrap(),
+                hugepages: Vec::new(),
+            });
+            node.status.features = vec![PLACEMENT.to_string()];
+            node.status.topology = Some(NodeTopology {
+                sockets: 2,
+                threads_per_core: 1,
+                cpus: "0-3".parse().unwrap(),
+                nodes: vec![
+                    HostNode {
+                        id: 0,
+                        cpus: "0-1".parse().unwrap(),
+                        memory_mib: 16384,
+                        hugepages: vec![],
+                    },
+                    HostNode {
+                        id: 1,
+                        cpus: "2-3".parse().unwrap(),
+                        memory_mib: 16384,
+                        hugepages: vec![],
+                    },
+                ],
+                pinning: true,
+                cpuset: true,
+                ..NodeTopology::default()
+            });
+        },
+    )
+    .await;
+
+    let mut v = gpu_vm(&env, "g", vec![request("pt", None)]);
+    v.spec.cpu.cores = 2;
+    v.spec.cpu.policy = CpuPolicy::Dedicated;
+    env.create(&v).await;
+    let got = running(&env, v.id).await;
+    let hw = got.status.hardware.unwrap();
+    assert_eq!(hw.host_placement.unwrap().host_nodes, [1]);
+    assert_eq!(got.status.gpus[0].address, "0000:c1:00.0");
 }
