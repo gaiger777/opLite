@@ -596,14 +596,14 @@ impl QemuHypervisor {
             },
             Launch::Incoming { .. } => Vec::new(),
         };
-        // 디스크는 opld가 열어 넘긴다(계획 98-2). 자식을 띄울 때까지 쥔다.
-        let opened = crate::disk_fds::open_disks(&vm.disks)?;
+        // 디스크·매체는 opld가 열어 넘긴다(계획 98-2·98-3). 자식을 띄울 때까지 쥔다.
+        let opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         let mut args = build_vm_cmdline(
             vm,
             &self.config.host,
             paths,
             &live,
-            &opened.passed,
+            &opened.passed_fds(),
             incoming,
         )
         .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;

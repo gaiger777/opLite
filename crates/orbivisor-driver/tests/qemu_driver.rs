@@ -1437,10 +1437,19 @@ async fn cdrom_media_change_and_the_cloud_init_seed() {
         assert!(has_device(&hv, vm.id, dev).await, "{dev}");
     }
     let block = || hv.human_monitor_command(vm.id, "info block");
+    // 켤 때 넣은 매체·씨앗도 opld가 열어 넘긴다(계획 98-3): QEMU는 경로를 보지 않고 파일을 쥔다.
     let info = block().await.unwrap();
-    assert!(info.contains(&a.display().to_string()), "{info}");
-    assert!(info.contains(&file.display().to_string()), "{info}");
-    assert!(!info.contains(&b.display().to_string()), "{info}");
+    assert!(
+        info.contains("/dev/fdset/100000") && info.contains("/dev/fdset/100001"),
+        "{info}"
+    );
+    assert!(!info.contains(&a.display().to_string()), "{info}");
+    assert!(!info.contains(&file.display().to_string()), "{info}");
+    if cfg!(target_os = "linux") {
+        let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+        let held = open_files(pid);
+        assert!(held.contains(&a) && held.contains(&file), "{held:?}");
+    }
 
     let bravo = RuntimeMedium { path: b.clone() };
     hv.change_medium(vm.id, 1, Some(&bravo)).await.unwrap();

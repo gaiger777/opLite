@@ -6,8 +6,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
-use orbivisor_qemu::{PassedDisk, PassedImage};
-use orbivisor_types::runtime::{DiskKind, ImageFormat, RuntimeDisk};
+use orbivisor_qemu::{PassedDisk, PassedFds, PassedImage, RuntimePaths};
+use orbivisor_types::runtime::{
+    DiskKind, ImageFormat, LiveRestoreDisk, LiveRestoreSource, RuntimeDisk, VmRuntimeSpec,
+};
 
 use crate::DriverError;
 
@@ -20,10 +22,23 @@ const EXT_BACKING_FORMAT: u32 = 0xE279_2ACA;
 #[derive(Debug, Default)]
 pub(crate) struct OpenedDisks {
     pub passed: Vec<Option<PassedDisk>>,
+    /// CD 드라이브(`cd{i}`·`cidata`·`tools`)마다 매체 fd(계획 98-3)
+    pub media: Vec<(String, RawFd)>,
+    /// 라이브 복원 원본이 옛 qcow2 백업 체인인 디스크마다 그 파일들의 fd(계획 98-3)
+    pub live_chains: Vec<Option<Vec<RawFd>>>,
     fds: Vec<OwnedFd>,
 }
 
 impl OpenedDisks {
+    /// 명령줄에 넘길 모양
+    pub fn passed_fds(&self) -> PassedFds<'_> {
+        PassedFds {
+            disks: &self.passed,
+            media: &self.media,
+            live_chains: &self.live_chains,
+        }
+    }
+
     /// 자식에서 `FD_CLOEXEC`를 풀 fd들
     pub fn raw(&self) -> Vec<RawFd> {
         self.fds.iter().map(AsRawFd::as_raw_fd).collect()
@@ -48,6 +63,51 @@ impl OpenedDisks {
             });
         }
     }
+}
+
+/// 켤 VM `vm`이 경로로 열던 것을 모두 연다: 디스크([`open_disks`]), 매체를 넣은 CD 드라이브(cmdline과 같은 차례 —
+/// 씨앗 `cidata`는 cloud-init이 있을 때, 도구 CD는 `tools_cd`일 때), 라이브 복원(`live`)의 옛 qcow2 백업 체인.
+pub(crate) fn open_launch(
+    vm: &VmRuntimeSpec,
+    paths: &RuntimePaths,
+    live: &[LiveRestoreDisk],
+) -> Result<OpenedDisks, DriverError> {
+    let mut out = open_disks(&vm.disks)?;
+    let cds = vm
+        .cdroms
+        .iter()
+        .enumerate()
+        .filter_map(|(i, cd)| Some((format!("cd{i}"), cd.medium.as_ref()?.path.as_path())));
+    let seed = vm
+        .cloud_init
+        .as_ref()
+        .map(|_| ("cidata".to_string(), paths.cidata.as_path()));
+    let tools = vm
+        .tools_iso
+        .as_deref()
+        .filter(|_| vm.tools_cd)
+        .map(|p| ("tools".to_string(), p));
+    for (name, path) in cds.chain(seed).chain(tools) {
+        let file = File::open(path).map_err(|e| cannot_open(path, e))?;
+        let fd = keep(&mut out.fds, file.into());
+        out.media.push((name, fd));
+    }
+    for lr in live {
+        let chain = match &lr.source {
+            LiveRestoreSource::Qcow2 { chain } if !lr.pivoted => chain,
+            _ => {
+                out.live_chains.push(None);
+                continue;
+            }
+        };
+        let mut fds = Vec::with_capacity(chain.len());
+        for path in chain {
+            let file = File::open(path).map_err(|e| cannot_open(path, e))?;
+            fds.push(keep(&mut out.fds, file.into()));
+        }
+        out.live_chains.push(Some(fds));
+    }
+    Ok(out)
 }
 
 /// 파일·블록 디스크를 모두 연다([`open_disk`]). RBD는 넘기지 않는다. 체인을 fd로 나타낼 수 없는 qcow2(json·프로토콜
