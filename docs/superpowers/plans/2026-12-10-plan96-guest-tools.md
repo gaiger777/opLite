@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획(가지 feat/plan96-guest-tools) -->
+<!-- 상태: 구현·main 합침(96-8 남음) -->
 # Orbivisor 계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 구현 계획
 
 **Goal:** VM을 만들 때 게스트 에이전트를 운영체제별로 자동으로 깔고(A — 배포판 qemu-guest-agent 또는 도구 CD의 에이전트, 망이 끊겨도),
@@ -70,3 +70,12 @@ qemu-ga 규약을 그대로 말하면서 지표·앱 일관 훅·앱 건강을 �
   `FlushFileBuffers` 뒤 오류로 답하고 호스트는 충돌 일관 스냅숏으로 이어간다. 앱 일관이 필요하면 virtio-win qemu-ga. ⑨ FreeBSD 얼리기는 지원 안 함.
 - **남은 것(96-7)**: MSI를 도구 ISO에 넣기(꾸러미 잡), FreeBSD 바이너리(시스루트 필요 — 지금은 check만), Authenticode 서명, Windows 서비스 로그 파일,
   실기(Windows vioser·FreeBSD vtcon) 실험실 시험, 호스트 파일 복원이 FreeBSD에 `mv -T`를 보냄(FreeBSD `mv`에 없음).
+
+### 확인과 합치기 (2026-12-10)
+- svc01 일반 시험(c4836d13): 3820 통과, 실패 = 데이터 형식 지문(c9f22724에서 적음 — GuestInfo.agent_kind·metrics, 같은 번호).
+  `orbivisor-api` 시험은 svc01 메모리(7 GB)에서 컴파일이 죽어 `-j 1`로 다시(ed38356f 전): 실패 1 = 감사 줄 경합
+  `config_history`(계획 96과 무관, ed38356f에서 고침).
+- 탐침: upgrade·shell(설치 스크립트 shellcheck 고침 67d90361)·package·file-restore 통과, `guest-agent-windows`(Windows 체크아웃이
+  `:` 든 드라이버 고정물에서 실패 → `core.protectNTFS` 끄고 그 폴더를 빼고 받음 eb9d742f, 시험의 Windows 경로 JSON 9af51e6a)
+  통과 — clippy·시험·x64/arm64 릴리스·MSI 둘·x64 설치/제거, `linux-kvm`·`web`(빌더 칸·감사 경로 이름 c8c49242) 통과.
+
