@@ -72,14 +72,17 @@ jobs:
           cargo test -p orbivisor-api --features fake-vsphere,storage-it --test vmware_sync qemu_nbd
           # 파일 복원 zip·tar.gz를 unzip·bsdtar·GNU tar·Python zipfile로 읽어 봄(계획 69)
           cargo test -p orbivisor-restore --features storage-it --test archive_tools
-      # 도우미 VM 에이전트는 정적 musl로 C 툴체인 없이 빌드한다 — C를 쓰는 의존성(cc 빌드 스크립트·ring)이 들어오면 실패(계획 69 §8.2)
+      # 도우미 VM 에이전트·게스트 에이전트는 정적 musl로 C 툴체인 없이 빌드한다 — C를 쓰는 의존성(cc 빌드 스크립트·ring)이
+      # 들어오면 실패(계획 69 §8.2, 계획 96 §5.1)
       - name: Restore agent has no C dependencies
         if: runner.os == 'Linux'
         run: |
-          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            if cargo tree -p orbivisor-restore --target "$t" -e normal,build --prefix none | grep -E '^(cc|ring|openssl-sys) '; then
-              echo "orbivisor-restore pulls in a C dependency for $t"; exit 1
-            fi
+          for p in orbivisor-restore orbivisor-agent; do
+            for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+              if cargo tree -p "$p" --target "$t" -e normal,build --prefix none | grep -E '^(cc|ring|openssl-sys) '; then
+                echo "$p pulls in a C dependency for $t"; exit 1
+              fi
+            done
           done
 
   # 롤링 업그레이드(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord로 노드 셋을 띄워 자료를 만들고 한 노드씩 이 커밋의 판으로
