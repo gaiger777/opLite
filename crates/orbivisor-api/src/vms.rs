@@ -365,6 +365,10 @@ pub(crate) fn prepare_with(
     if spec.guest_agent.is_some() {
         require_feature(&state.cluster, GUEST_AGENT)?;
     }
+    // 자동 설치·에이전트 종류(계획 96)는 옛 노드가 풀지 못한다.
+    if spec.guest_agent.is_some_and(|g| g.uses_guest_tools()) {
+        require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS)?;
+    }
     // 디스크 serial·WWN·scsi 버스·디스크 컨트롤러는 옛 노드가 풀지 못한다(계획 88).
     if spec.uses_disk_ids() {
         require_feature(&state.cluster, DISK_IDS)?;

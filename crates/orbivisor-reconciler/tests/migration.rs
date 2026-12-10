@@ -152,6 +152,7 @@ async fn received_vm_is_continued_after_the_commit() {
         disks: vec![],
         nics: vec![],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,

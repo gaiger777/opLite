@@ -26,6 +26,10 @@ pub struct VmRuntimeSpec {
     /// [`VmSpec::agent_channel`]: crate::vm::VmSpec::agent_channel
     #[serde(default)]
     pub guest_agent: bool,
+    /// 게스트 에이전트 채널에 Orbivisor 에이전트 포트(`io.orbivisor.agent.0`, 계획 96)도 단다. 장치가 바뀌므로 받는 쪽도
+    /// 같은 값이어야 마이그레이션된다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_port: bool,
     /// 핫플러그 배치(계획 54). 없으면 옛 명령줄 그대로(vCPU 자리·virtio-mem·루트 포트 없음). 받는 쪽도 같은 값이어야
     /// 마이그레이션된다.
     #[serde(default)]

@@ -989,6 +989,10 @@ pub(crate) async fn start_restore(
     if spec.guest_agent.is_some() {
         require_feature(&state.cluster, GUEST_AGENT)?;
     }
+    // 자동 설치·에이전트 종류(계획 96)는 옛 노드가 풀지 못한다.
+    if spec.guest_agent.is_some_and(|g| g.uses_guest_tools()) {
+        require_feature(&state.cluster, orbivisor_types::node::GUEST_TOOLS)?;
+    }
     for nic in spec.nics.iter().filter(|n| n.network != USER_NETWORK) {
         if state
             .cluster

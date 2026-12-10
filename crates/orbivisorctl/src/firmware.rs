@@ -20,6 +20,17 @@ pub(crate) enum AgentShutdownArg {
     Acpi,
 }
 
+/// 깔고 먼저 쓸 게스트 에이전트(`guest_agent.kind`, 계획 96)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum AgentKindArg {
+    /// 배포판 qemu-guest-agent를 먼저, 안 되면 Orbivisor 에이전트
+    Auto,
+    /// 배포판 qemu-guest-agent만
+    QemuGa,
+    /// 도구 CD의 Orbivisor 에이전트(망 필요 없음)
+    Orbivisor,
+}
+
 /// `vm create|set`의 펌웨어·게스트 에이전트 값. 주지 않은 값은 지금 값(새 VM은 끔)이다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct FirmwareArgs {
@@ -40,6 +51,13 @@ pub(crate) struct FirmwareArgs {
     /// VM을 끌 때 쓰는 길(기본 agent: 에이전트가 답하지 않으면 ACPI).
     #[arg(long, value_enum)]
     pub(crate) agent_shutdown: Option<AgentShutdownArg>,
+    /// 게스트 안에 에이전트를 자동으로 깐다(계획 96 — cloud-init vendor-data·도구 CD). 값 없이 주면 on. 게스트 에이전트를
+    /// 함께 켠다.
+    #[arg(long, value_enum, value_name = "on|off", num_args = 0..=1, default_missing_value = "on")]
+    pub(crate) guest_agent_install: Option<Switch>,
+    /// 깔고 먼저 쓸 에이전트(기본 auto). 게스트 에이전트를 함께 켠다.
+    #[arg(long, value_enum)]
+    pub(crate) guest_agent_kind: Option<AgentKindArg>,
 }
 
 impl FirmwareArgs {
@@ -49,6 +67,8 @@ impl FirmwareArgs {
             || self.guest_agent.is_some()
             || self.agent_freeze.is_some()
             || self.agent_shutdown.is_some()
+            || self.guest_agent_install.is_some()
+            || self.guest_agent_kind.is_some()
     }
 }
 
@@ -123,9 +143,14 @@ pub(crate) fn firmware_update(
     }
     match args.guest_agent {
         Some(Switch::Off) => {
-            if args.agent_freeze.is_some() || args.agent_shutdown.is_some() {
+            if args.agent_freeze.is_some()
+                || args.agent_shutdown.is_some()
+                || args.guest_agent_install.is_some()
+                || args.guest_agent_kind.is_some()
+            {
                 bail!(
-                    "--agent-freeze and --agent-shutdown need the guest agent; drop --guest-agent off"
+                    "--agent-freeze, --agent-shutdown, --guest-agent-install and --guest-agent-kind need \
+                     the guest agent; drop --guest-agent off"
                 );
             }
             if let Some(spec) = spec.as_object_mut() {
@@ -134,6 +159,35 @@ pub(crate) fn firmware_update(
         }
         Some(Switch::On) if !spec["guest_agent"].is_object() => spec["guest_agent"] = json!({}),
         _ => {}
+    }
+    // 자동 설치·종류(계획 96)는 게스트 에이전트를 함께 켠다. 기본값(off·auto)은 칸을 뺀다.
+    if (args.guest_agent_install == Some(Switch::On) || args.guest_agent_kind.is_some())
+        && !spec["guest_agent"].is_object()
+    {
+        spec["guest_agent"] = json!({});
+    }
+    if let Some(agent) = spec.get_mut("guest_agent").and_then(Value::as_object_mut) {
+        match args.guest_agent_install {
+            Some(Switch::On) => {
+                agent.insert("install".into(), json!(true));
+            }
+            Some(Switch::Off) => {
+                agent.remove("install");
+            }
+            None => {}
+        }
+        match args.guest_agent_kind {
+            Some(AgentKindArg::Auto) => {
+                agent.remove("kind");
+            }
+            Some(AgentKindArg::QemuGa) => {
+                agent.insert("kind".into(), json!("qemu_ga"));
+            }
+            Some(AgentKindArg::Orbivisor) => {
+                agent.insert("kind".into(), json!("orbivisor"));
+            }
+            None => {}
+        }
     }
     if args.agent_freeze.is_some() || args.agent_shutdown.is_some() {
         let agent = &mut spec["guest_agent"];
@@ -167,7 +221,11 @@ pub(crate) fn firmware_done(args: &FirmwareArgs, skip_secure_boot: bool) -> Opti
     }
     match args.guest_agent {
         Some(on) => parts.push(format!("guest agent {}", word(on))),
-        None if args.agent_freeze.is_some() || args.agent_shutdown.is_some() => {
+        None if args.agent_freeze.is_some()
+            || args.agent_shutdown.is_some()
+            || args.guest_agent_install.is_some()
+            || args.guest_agent_kind.is_some() =>
+        {
             parts.push("guest agent updated".into())
         }
         None => {}
@@ -635,6 +693,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(spec, json!({ "memory_mib": 256, "secure_boot": true }));
+    }
+
+    /// 계획 96: 자동 설치·종류는 게스트 에이전트를 켜고, 기본값(off·auto)은 칸을 뺀다.
+    #[test]
+    fn guest_tools_options_turn_on_the_agent() {
+        let mut spec = json!({ "memory_mib": 256 });
+        firmware_update(
+            &mut spec,
+            &args(|a| {
+                a.guest_agent_install = Some(Switch::On);
+                a.guest_agent_kind = Some(AgentKindArg::Orbivisor);
+            }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            spec["guest_agent"],
+            json!({ "install": true, "kind": "orbivisor" })
+        );
+        firmware_update(
+            &mut spec,
+            &args(|a| {
+                a.guest_agent_install = Some(Switch::Off);
+                a.guest_agent_kind = Some(AgentKindArg::Auto);
+            }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(spec["guest_agent"], json!({}));
+        let e = firmware_update(
+            &mut spec,
+            &args(|a| {
+                a.guest_agent = Some(Switch::Off);
+                a.guest_agent_install = Some(Switch::On);
+            }),
+            false,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("--guest-agent-install"), "{e}");
     }
 
     #[test]

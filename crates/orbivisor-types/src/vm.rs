@@ -164,6 +164,14 @@ pub struct GuestAgentSpec {
     #[serde(skip_serializing_if = "AgentShutdown::is_agent")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub shutdown: AgentShutdown,
+    /// 깔고 먼저 쓸 에이전트(계획 96). 기본 `auto`면 쓰지 않는다.
+    #[serde(skip_serializing_if = "AgentKind::is_auto")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub kind: AgentKind,
+    /// 만들 때(와 설치가 끝나기 전 켤 때) 게스트 안에 에이전트를 깐다(계획 96 §4). 기본 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub install: bool,
 }
 
 impl Default for GuestAgentSpec {
@@ -171,6 +179,49 @@ impl Default for GuestAgentSpec {
         GuestAgentSpec {
             freeze_fs: true,
             shutdown: AgentShutdown::Agent,
+            kind: AgentKind::Auto,
+            install: false,
+        }
+    }
+}
+
+impl GuestAgentSpec {
+    /// 계획 96의 칸(자동 설치·에이전트 종류)을 쓰는지. 쓰면 모든 노드가 `guest-tools`를 알아야 한다.
+    pub fn uses_guest_tools(&self) -> bool {
+        self.install || !self.kind.is_auto()
+    }
+
+    /// Orbivisor 에이전트 포트(`io.orbivisor.agent.0`)를 다는지: 자동 설치하거나 `qemu_ga`가 아닌 종류를 고른 VM
+    pub fn orbivisor_port(&self) -> bool {
+        self.install || self.kind == AgentKind::Orbivisor
+    }
+}
+
+/// 게스트 에이전트의 종류(계획 96 §3.1)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// 배포판 qemu-guest-agent를 먼저 깔아 보고, 안 되면 Orbivisor 에이전트. 둘 다 있으면 Orbivisor를 먼저 쓴다.
+    #[default]
+    Auto,
+    /// 배포판 qemu-guest-agent(Windows는 virtio-win의 MSI)만
+    QemuGa,
+    /// 도구 CD의 Orbivisor 에이전트(망 필요 없음)
+    Orbivisor,
+}
+
+impl AgentKind {
+    fn is_auto(&self) -> bool {
+        *self == AgentKind::Auto
+    }
+
+    /// 설치 스크립트에 넘기는 이름
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AgentKind::Auto => "auto",
+            AgentKind::QemuGa => "qemu_ga",
+            AgentKind::Orbivisor => "orbivisor",
         }
     }
 }
@@ -576,6 +627,11 @@ impl VmSpec {
     /// 게스트 에이전트 채널을 다는지(계획 59): `guest_agent`가 있거나 HA 게스트 감시(`ha.guest_watch`)가 있다.
     pub fn agent_channel(&self) -> bool {
         self.guest_agent.is_some() || self.ha.as_ref().is_some_and(|ha| ha.guest_watch.is_some())
+    }
+
+    /// Orbivisor 게스트 에이전트 포트를 다는지(계획 96, [`GuestAgentSpec::orbivisor_port`])
+    pub fn agent_port(&self) -> bool {
+        self.guest_agent.is_some_and(|g| g.orbivisor_port())
     }
 
     /// 디스크마다 스펙의 `boot_order`
@@ -1201,6 +1257,10 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<crate::gpu::GpuAssignment>,
+    /// 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub guest_tools: Option<crate::guest_tools::GuestToolsStatus>,
 }
 
 impl VmStatus {
@@ -1268,6 +1328,10 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub guest_agent: bool,
+    /// 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub agent_port: bool,
     /// 켤 때 실제로 쓴 CPU(계획 63: 해석된 모델·플래그). 없으면 계획 63 전 기록 = `cpu.model`대로 `host`·`max`로
     /// 켰다. 받는 쪽 마이그레이션은 이것을 그대로 쓴다. 옛 노드는 이 필드를 무시한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2924,7 +2988,8 @@ mod tests {
             spec.guest_agent,
             Some(GuestAgentSpec {
                 freeze_fs: true,
-                shutdown: AgentShutdown::Agent
+                shutdown: AgentShutdown::Agent,
+                ..Default::default()
             })
         );
         let out = serde_json::to_value(&spec).unwrap();
@@ -2941,13 +3006,29 @@ mod tests {
             spec.guest_agent,
             Some(GuestAgentSpec {
                 freeze_fs: false,
-                shutdown: AgentShutdown::Acpi
+                shutdown: AgentShutdown::Acpi,
+                ..Default::default()
             })
         );
         assert_eq!(
             serde_json::to_value(&spec).unwrap()["guest_agent"],
             serde_json::json!({ "freeze_fs": false, "shutdown": "acpi" })
         );
+        // 계획 96: 자동 설치·에이전트 종류는 기본값이 아니면만 쓴다.
+        json["guest_agent"] = serde_json::json!({ "install": true, "kind": "orbivisor" });
+        let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        let agent = spec.guest_agent.unwrap();
+        assert!(agent.install && agent.kind == AgentKind::Orbivisor);
+        assert!(agent.uses_guest_tools() && spec.agent_port());
+        assert_eq!(
+            serde_json::to_value(&spec).unwrap()["guest_agent"],
+            serde_json::json!({ "install": true, "kind": "orbivisor" })
+        );
+        json["guest_agent"] = serde_json::json!({ "kind": "qemu_ga" });
+        let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        assert!(spec.guest_agent.unwrap().uses_guest_tools() && !spec.agent_port());
+        json["guest_agent"] = serde_json::json!({ "kind": "vmware" });
+        assert!(serde_json::from_value::<VmSpec>(json.clone()).is_err());
         json["guest_agent"] = serde_json::json!({ "exec": true });
         assert!(serde_json::from_value::<VmSpec>(json).is_err());
     }

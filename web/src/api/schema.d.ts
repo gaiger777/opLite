@@ -7662,6 +7662,11 @@ export interface components {
             objects?: string[];
         };
         /**
+         * @description 게스트 에이전트의 종류(계획 96 §3.1)
+         * @enum {string}
+         */
+        AgentKind: "auto" | "qemu_ga" | "orbivisor";
+        /**
          * @description 게스트 에이전트가 있는 VM을 끄는 방법
          * @enum {string}
          */
@@ -14481,6 +14486,10 @@ export interface components {
              * @default true
              */
             freeze_fs: boolean;
+            /** @description 만들 때(와 설치가 끝나기 전 켤 때) 게스트 안에 에이전트를 깐다(계획 96 §4). 기본 거짓이면 쓰지 않는다. */
+            install?: boolean;
+            /** @description 깔고 먼저 쓸 에이전트(계획 96). 기본 `auto`면 쓰지 않는다. */
+            kind?: components["schemas"]["AgentKind"];
             /** @description VM을 끌 때 쓰는 방법 */
             shutdown?: components["schemas"]["AgentShutdown"];
         };
@@ -14577,6 +14586,26 @@ export interface components {
             os: components["schemas"]["GuestOsKind"];
             /** @description 못 하는 까닭(예: RHEL 에이전트의 기본 막힘) */
             reason?: string;
+        };
+        /**
+         * @description 자동 설치의 단계
+         * @enum {string}
+         */
+        GuestToolsState: "pending" | "installing" | "done" | "failed";
+        /** @description VM의 자동 설치 상태(`VmStatus.guest_tools`). VM을 돌리는 노드의 작업자가 쓴다. */
+        GuestToolsStatus: {
+            /** @description 답한 에이전트(`done`) */
+            agent?: components["schemas"]["InstalledAgent"];
+            /** @description `failed`의 까닭 */
+            error?: string;
+            /**
+             * Format: int64
+             * @description 이 단계가 된 때(유닉스 초)
+             */
+            since?: number;
+            state: components["schemas"]["GuestToolsState"];
+            /** @description 에이전트가 알린 판(게스트 값 — [`MAX_VERSION_BYTES`]로 자름) */
+            version?: string;
         };
         /** @description 게스트 에이전트(QGA) 감시: 한 번 답한 에이전트가 `timeout_secs` 동안 답하지 않으면 VM을 강제로 다시 켠다. */
         GuestWatch: {
@@ -15467,6 +15496,11 @@ export interface components {
              */
             volume: string;
         };
+        /**
+         * @description 답한 에이전트의 종류
+         * @enum {string}
+         */
+        InstalledAgent: "qemu_ga" | "orbivisor";
         /**
          * @description [`CloudInit::instance_id`]의 꼴
          * @enum {string}
@@ -17517,6 +17551,8 @@ export interface components {
                      *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
                      */
                     gpus?: components["schemas"]["NodeGpus"];
+                    /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+                    guest_tools?: components["schemas"]["NodeGuestTools"];
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
@@ -18190,6 +18226,8 @@ export interface components {
                      *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
                      */
                     guest_os?: string;
+                    /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+                    guest_tools?: components["schemas"]["GuestToolsStatus"];
                     /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                     ha?: components["schemas"]["VmHaStatus"];
                     /**
@@ -20067,6 +20105,13 @@ export interface components {
             /** @description 멤버 노드 이름(이름 순) */
             members?: string[];
         };
+        /** @description 노드가 가진 도구 ISO(`/usr/share/orbivisor/guest-tools/`). 없으면 그 노드에서는 도구 CD를 달 수 없다. */
+        NodeGuestTools: {
+            /** @description ISO 파일의 SHA-256(16진 소문자). 마이그레이션 받는 쪽이 같은 ISO를 가졌는지 본다. */
+            sha256: string;
+            /** @description ISO의 판(= 그 노드의 Orbivisor 판이 낸 것) */
+            version: string;
+        };
         /** @description 노드가 등록할 때 쓰는 HA 펜싱 설정 */
         NodeHa: {
             /**
@@ -20684,6 +20729,8 @@ export interface components {
              *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
              */
             gpus?: components["schemas"]["NodeGpus"];
+            /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+            guest_tools?: components["schemas"]["NodeGuestTools"];
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
@@ -24310,6 +24357,8 @@ export interface components {
                  *     GPU가 없으면(옛 노드·macOS·위트니스·GPU 없음) None이고 빈 목록이 아니다. 옛 노드는 무시한다.
                  */
                 gpus?: components["schemas"]["NodeGpus"];
+                /** @description 이 노드가 가진 게스트 도구 ISO(계획 96 §4.1). 없으면 쓰지 않는다. 옛 노드는 무시한다. */
+                guest_tools?: components["schemas"]["NodeGuestTools"];
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**
@@ -25088,6 +25137,8 @@ export interface components {
                  *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
                  */
                 guest_os?: string;
+                /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+                guest_tools?: components["schemas"]["GuestToolsStatus"];
                 /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
                 ha?: components["schemas"]["VmHaStatus"];
                 /**
@@ -25760,6 +25811,8 @@ export interface components {
         RuleKind: "affinity" | "anti-affinity" | "soft-affinity" | "soft-anti-affinity" | "node-affinity" | "node-anti-affinity" | "soft-node-affinity" | "soft-node-anti-affinity";
         /** @description 도는 QEMU의 하드웨어. CPU 토폴로지·메모리·펌웨어·머신은 켤 때 값이고, 핫플러그로 바뀐 것은 `layout`에 있다. */
         RunningHardware: {
+            /** @description 켤 때 Orbivisor 게스트 에이전트 포트를 달았다(계획 96). 거짓이면 쓰지 않는다. */
+            agent_port?: boolean;
             /**
              * @description 지금 QEMU의 CD-ROM 드라이브와 매체(계획 57, 순번 = QEMU의 `cd{i}-dev`). 켤 때 스펙 그대로이고 매체를 바꾸면
              *     핫플러그 Task가 고친다. 옛 노드는 이 필드를 무시한다.
@@ -30243,6 +30296,8 @@ export interface components {
              *     남는다. VM을 돌리는 노드가 값이 바뀔 때만 쓴다. 옛 노드는 이 필드를 무시한다.
              */
             guest_os?: string;
+            /** @description 게스트 에이전트 자동 설치 상태(계획 96 §3.2). `guest_agent.install`인 VM만, 없으면 쓰지 않는다. */
+            guest_tools?: components["schemas"]["GuestToolsStatus"];
             /** @description HA 재시작·옮기기 기록. 기록이 없으면 빼고 쓴다. */
             ha?: components["schemas"]["VmHaStatus"];
             /**

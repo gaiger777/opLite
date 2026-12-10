@@ -131,6 +131,7 @@ impl RunningHardware {
             tpm: spec.tpm,
             secure_boot: spec.secure_boot,
             guest_agent: spec.agent_channel(),
+            agent_port: spec.agent_port(),
             cpu_resolved: None,
             gpus: Vec::new(),
         }
@@ -544,6 +545,7 @@ pub fn devices_match(spec: &VmSpec, hw: &RunningHardware) -> bool {
         && spec.tpm == hw.tpm
         && spec.secure_boot == hw.secure_boot
         && !agent_channel_differs(spec, hw)
+        && spec.agent_port() == hw.agent_port
 }
 
 /// 스펙의 게스트 에이전트 채널이 도는 QEMU와 다른지. 계획 59 전 노드의 기록에는 `guest_agent`가 없으므로, 스펙에
@@ -601,6 +603,7 @@ pub fn hardware_changed(old: &VmSpec, new: &VmSpec) -> bool {
         || old.tpm != new.tpm
         || old.secure_boot != new.secure_boot
         || old.agent_channel() != new.agent_channel()
+        || old.agent_port() != new.agent_port()
         || old.numa != new.numa
         || old.hugepages != new.hugepages
         || old.scsi_controller != new.scsi_controller
@@ -820,6 +823,15 @@ fn changes(
             "guest_agent",
             on(hw.guest_agent),
             on(spec.agent_channel()),
+            PendingReason::Restart,
+            None,
+        ));
+    }
+    if spec.agent_port() != hw.agent_port {
+        pending.push(change(
+            "agent_port",
+            on(hw.agent_port),
+            on(spec.agent_port()),
             PendingReason::Restart,
             None,
         ));
@@ -2745,9 +2757,34 @@ mod tests {
         acpi.guest_agent = Some(crate::vm::GuestAgentSpec {
             freeze_fs: false,
             shutdown: crate::vm::AgentShutdown::Acpi,
+            ..Default::default()
         });
         assert!(!hardware_changed(&s, &acpi));
         assert!(devices_match(&acpi, &hw));
+        // 자동 설치(계획 96)는 Orbivisor 에이전트 포트를 단다 — 장치라 다시 켜야 한다.
+        let mut install = s.clone();
+        install.guest_agent = Some(crate::vm::GuestAgentSpec {
+            install: true,
+            ..Default::default()
+        });
+        assert!(hardware_changed(&s, &install));
+        assert!(!devices_match(&install, &hw));
+        let pending = only_pending(plan(VM, "web", &install, &hw, ALL).unwrap());
+        assert!(
+            pending
+                .iter()
+                .any(|p| p.field == "agent_port" && p.reason == PendingReason::Restart),
+            "{pending:?}"
+        );
+        let hw2 = started(&install, ALL);
+        assert!(hw2.agent_port);
+        assert!(devices_match(&install, &hw2));
+        // qemu_ga만 고르면 포트가 없다.
+        let qga = crate::vm::GuestAgentSpec {
+            kind: crate::vm::AgentKind::QemuGa,
+            ..Default::default()
+        };
+        assert!(!qga.orbivisor_port());
     }
 
     /// 계획 59 전 노드가 켠 게스트 감시 VM의 기록에는 `guest_agent`가 없다: 채널이 바뀐 것으로 보지 않는다.

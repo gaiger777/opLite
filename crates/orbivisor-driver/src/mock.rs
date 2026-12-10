@@ -3451,6 +3451,7 @@ mod tests {
             disks: vec![],
             nics: vec![],
             guest_agent: false,
+            agent_port: false,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,
@@ -3473,6 +3474,7 @@ mod tests {
         let plain = spec();
         let watched = VmRuntimeSpec {
             guest_agent: true,
+            agent_port: false,
             ..spec()
         };
         assert!(hv.guest_ping(watched.id).await.is_err());
@@ -3496,6 +3498,7 @@ mod tests {
         let hv = MockHypervisor::default();
         let watched = VmRuntimeSpec {
             guest_agent: true,
+            agent_port: false,
             ..spec()
         };
         hv.start(&watched, None).await.unwrap();

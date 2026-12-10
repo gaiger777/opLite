@@ -157,6 +157,7 @@ async fn node_with(
         flows: None,
         power: None,
         gpus: None,
+        guest_tools: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();

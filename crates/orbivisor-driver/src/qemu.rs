@@ -5340,6 +5340,7 @@ mod tests {
             disks: vec![],
             nics: vec![],
             guest_agent: false,
+            agent_port: false,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,

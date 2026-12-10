@@ -2513,6 +2513,7 @@ impl Worker {
             fleet_move: vm.status.fleet_move.clone(),
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
+            guest_tools: vm.status.guest_tools.clone(),
         };
         self.write_status(status, vm).await?;
         self.power_off = None;

@@ -1,0 +1,11 @@
+# Orbivisor 게스트 에이전트 정책(계획 96 설계 §5.4). 게스트 주인이 고친다 — 도구를 다시 깔아도 덮지 않는다.
+# deny에 든 명령은 거절한다. guest-exec·guest-file-*은 파일 복원이 쓰는 것만 열려 있다(allow_exec·allow_file_paths).
+
+# 거절할 명령(예: "guest-set-user-password")
+deny = []
+
+# guest-exec로 돌려도 되는 프로그램(파일 복원 — 디렉터리 만들기·덮어쓰기)
+allow_exec = ["/bin/mkdir", "/bin/mv", "/bin/rm", "/usr/bin/mkdir", "/usr/bin/mv", "/usr/bin/rm"]
+
+# guest-file-open으로 쓸 수 있는 경로 앞부분(빈 목록이면 모두). 파일 복원은 사용자가 고른 폴더에 쓴다.
+allow_file_paths = []

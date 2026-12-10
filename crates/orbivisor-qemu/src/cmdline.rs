@@ -405,6 +405,23 @@ fn build(
             "-device",
             "virtserialport,bus=qgaser.0,chardev=qga0,name=org.qemu.guest_agent.0".to_string(),
         );
+        // Orbivisor 게스트 에이전트 포트(계획 96)는 같은 virtio-serial의 둘째 포트다(PCI 장치는 늘지 않는다).
+        if spec.agent_port {
+            a.opt(
+                "-chardev",
+                format!(
+                    "socket,id=oga0,path={},server=on,wait=off",
+                    esc_path(&paths.agent_socket)
+                ),
+            );
+            a.opt(
+                "-device",
+                format!(
+                    "virtserialport,bus=qgaser.0,chardev=oga0,name={}",
+                    orbivisor_types::guest_tools::AGENT_PORT
+                ),
+            );
+        }
     }
 
     // virtio-mem도 앞 장치들의 PCI 주소가 그대로이게 뒤에 단다. NUMA 노드는 `maxmem`이 있으면 QEMU가 만든다. vNUMA
@@ -1213,6 +1230,7 @@ mod tests {
                 },
             ],
             guest_agent: false,
+            agent_port: false,
             hotplug: None,
             cdroms: vec![],
             cloud_init: None,
@@ -1347,6 +1365,7 @@ mod tests {
             assert!(!without.iter().any(|a| a.contains("qga")), "{without:?}");
             let watched = VmRuntimeSpec {
                 guest_agent: true,
+                agent_port: false,
                 ..spec
             };
             let with = build_cmdline(&watched, &host, &paths()).unwrap();
@@ -1358,6 +1377,39 @@ mod tests {
             let incoming = build_incoming_cmdline(&watched, &host, &paths()).unwrap();
             assert_eq!(incoming[..with.len()], with[..]);
         }
+    }
+
+    /// 계획 96: Orbivisor 에이전트 포트는 같은 virtio-serial의 둘째 포트다(QGA 채널 바로 뒤, PCI 장치는 그대로).
+    #[test]
+    fn agent_port_adds_a_second_serial_port() {
+        let oga = [
+            "-chardev",
+            "socket,id=oga0,path=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/oga.sock,server=on,wait=off",
+            "-device",
+            "virtserialport,bus=qgaser.0,chardev=oga0,name=io.orbivisor.agent.0",
+        ];
+        let qga = VmRuntimeSpec {
+            guest_agent: true,
+            ..x86_spec()
+        };
+        let both = VmRuntimeSpec {
+            agent_port: true,
+            ..qga.clone()
+        };
+        let one = build_cmdline(&qga, &x86_host(), &paths()).unwrap();
+        let two = build_cmdline(&both, &x86_host(), &paths()).unwrap();
+        let at = one
+            .iter()
+            .position(|a| a.contains("name=org.qemu.guest_agent.0"))
+            .unwrap()
+            + 1;
+        assert_eq!(two[at..at + oga.len()], oga);
+        assert_eq!(two[..at], one[..at]);
+        assert_eq!(two[at + oga.len()..], one[at..]);
+        assert_eq!(
+            two.iter().filter(|a| a.contains("-pci")).count(),
+            one.iter().filter(|a| a.contains("-pci")).count()
+        );
     }
 
     #[test]

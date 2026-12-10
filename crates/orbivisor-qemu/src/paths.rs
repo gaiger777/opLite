@@ -14,6 +14,8 @@ pub struct RuntimePaths {
     pub vnc_socket: PathBuf,
     /// 게스트 에이전트(QGA) 채널. `guest_agent`인 VM만 QEMU가 만든다.
     pub qga_socket: PathBuf,
+    /// Orbivisor 게스트 에이전트 채널(계획 96, `io.orbivisor.agent.0`). 그 포트를 단 VM만 QEMU가 만든다.
+    pub agent_socket: PathBuf,
     /// swtpm 제어 채널(계획 59). `tpm`인 VM만 swtpm이 만든다.
     pub tpm_socket: PathBuf,
     /// swtpm의 pid 파일
@@ -38,6 +40,7 @@ impl RuntimePaths {
             qmp_socket: dir.join("qmp.sock"),
             vnc_socket: dir.join("vnc.sock"),
             qga_socket: dir.join("qga.sock"),
+            agent_socket: dir.join("oga.sock"),
             tpm_socket: dir.join("tpm.sock"),
             tpm_pidfile: dir.join("swtpm.pid"),
             pidfile: dir.join("qemu.pid"),
@@ -49,6 +52,7 @@ impl RuntimePaths {
             &paths.qmp_socket,
             &paths.vnc_socket,
             &paths.qga_socket,
+            &paths.agent_socket,
             &paths.tpm_socket,
         ] {
             let len = sock.as_os_str().len();
@@ -76,6 +80,7 @@ mod tests {
         assert_eq!(p.qmp_socket, Path::new(dir).join("qmp.sock"));
         assert_eq!(p.vnc_socket, Path::new(dir).join("vnc.sock"));
         assert_eq!(p.qga_socket, Path::new(dir).join("qga.sock"));
+        assert_eq!(p.agent_socket, Path::new(dir).join("oga.sock"));
         assert_eq!(p.tpm_socket, Path::new(dir).join("tpm.sock"));
         assert_eq!(p.tpm_pidfile, Path::new(dir).join("swtpm.pid"));
         assert_eq!(p.pidfile, Path::new(dir).join("qemu.pid"));

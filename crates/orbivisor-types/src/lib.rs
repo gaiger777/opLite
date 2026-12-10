@@ -38,6 +38,7 @@ pub mod folder;
 pub mod forecast;
 pub mod gpu;
 pub mod guest;
+pub mod guest_tools;
 pub mod ha_check;
 pub mod hardware;
 pub mod history;

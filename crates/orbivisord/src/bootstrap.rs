@@ -379,6 +379,7 @@ async fn record_node(
             // 전력 요약(계획 93-1)은 하드웨어 수집기가 쓴다. 지우지 않는다.
             power: status.power.take(),
             gpus: None,
+            guest_tools: None,
         };
         true
     })
@@ -1279,7 +1280,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1374,7 +1376,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1488,7 +1491,8 @@ pub(crate) mod tests {
                 "usage-energy",
                 "gpu",
                 "deploy-gpus",
-                "gpu-default-policy"
+                "gpu-default-policy",
+                "guest-tools"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1782,6 +1786,7 @@ pub(crate) mod tests {
                     "gpu",
                     "deploy-gpus",
                     "gpu-default-policy",
+                    "guest-tools",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

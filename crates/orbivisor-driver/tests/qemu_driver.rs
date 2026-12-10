@@ -56,6 +56,7 @@ fn spec() -> VmRuntimeSpec {
         disks: vec![],
         nics: vec![],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,
@@ -135,6 +136,7 @@ async fn guest_agent_channel_without_a_guest_does_not_answer() {
     let plain = spec();
     let watched = VmRuntimeSpec {
         guest_agent: true,
+        agent_port: false,
         ..spec()
     };
     hv.start(&plain, None).await.unwrap();
@@ -166,6 +168,7 @@ async fn agent_calls_without_a_guest_fall_back() {
     let vm = with_qcow2_disk(
         VmRuntimeSpec {
             guest_agent: true,
+            agent_port: false,
             ..spec()
         },
         &disk,

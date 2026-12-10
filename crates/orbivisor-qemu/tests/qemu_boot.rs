@@ -56,6 +56,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
             backend: NicBackend::User,
         }],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,

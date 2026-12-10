@@ -110,6 +110,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
             },
         }],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,

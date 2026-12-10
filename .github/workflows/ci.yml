@@ -205,6 +205,12 @@ jobs:
           sudo apt-get install -y busybox
           ORBIVISOR_SH="busybox sh" ORBIVISOR_AWK="busybox awk" bash packaging/tests/setup-test.sh
       - run: bash packaging/tests/iso-test.sh
+      # 게스트 도구(계획 96): install.sh가 종류·망·init마다 하는 일(가짜 apt·systemctl·rc-service), build.sh 재현 ISO
+      - name: guest-tools-test
+        run: |
+          sudo apt-get install -y xorriso
+          bash packaging/tests/guest-tools-test.sh
+          ORBIVISOR_SH="busybox sh" bash packaging/tests/guest-tools-test.sh
       # 파일 복원 도우미 이미지 빌더(계획 69): 가짜 deb으로 잠금 파일·해시·라이브러리·모듈 차례·initramfs·재현
       - name: restore-image-test
         run: |

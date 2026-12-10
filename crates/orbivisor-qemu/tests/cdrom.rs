@@ -118,6 +118,7 @@ fn spec(
             backend: NicBackend::User,
         }],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![
             RuntimeCdrom {

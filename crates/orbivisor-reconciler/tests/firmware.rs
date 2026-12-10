@@ -174,6 +174,7 @@ async fn received_vm_is_not_fetched() {
         disks: vec![],
         nics: vec![],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,

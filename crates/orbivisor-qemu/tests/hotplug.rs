@@ -76,6 +76,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
             backend: NicBackend::User,
         }],
         guest_agent: false,
+        agent_port: false,
         hotplug: Some(layout),
         cdroms: vec![],
         cloud_init: None,

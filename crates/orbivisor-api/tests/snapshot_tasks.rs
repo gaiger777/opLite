@@ -1082,6 +1082,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
         disks: vec![],
         nics: vec![],
         guest_agent: false,
+        agent_port: false,
         hotplug: None,
         cdroms: vec![],
         cloud_init: None,
