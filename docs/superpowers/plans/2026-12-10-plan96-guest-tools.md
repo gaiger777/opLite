@@ -58,5 +58,15 @@ qemu-ga 규약을 그대로 말하면서 지표·앱 일관 훅·앱 건강을 �
   같은 키를 덮으므로). ③ RHEL `/etc/sysconfig/qemu-ga`는 고치지 않음(게스트 정책을 몰래 넓히지 않음). ④ 마이그레이션은 받는 쪽 ISO 판 확인 대신 **설치 중
   409 `vm_busy`**(받는 쪽은 빈 도구 드라이브). ⑤ 에이전트 요청 줄 상한 2 MiB(파일 복원 1 MiB 조각의 base64), 서명 공개 키는 빌드 때 `ORBIVISOR_TOOLS_PUBKEY`.
   ⑥ 게스트 지표는 `GuestInfo`가 `Eq`라 정수(반올림 %·부하×100). ⑦ 작성기의 "cloud-init 이미지면 자동 설치 기본 켬"은 아직(폼 기본 끔).
-- **남은 것**: 96-7 Windows·FreeBSD 에이전트(하위 작업 중), 96-8 cloud-init 없는 템플릿에 넣기, 탐침 `linux-kvm` e2e(실제 qemu-ga·에이전트·FIFREEZE),
+- **남은 것**: 96-8 cloud-init 없는 템플릿에 넣기, 탐침 `linux-kvm` e2e(실제 qemu-ga·에이전트·FIFREEZE),
   HA `guest_watch` 모드 `app`(설계 §5.3), 작성기 기본값, svc01 일반 시험·main 합치기.
+
+### 96-7 (2026-12-10, 가지 `feat/plan96-win` → 합침 93942180)
+- **한 것**: 에이전트 Windows 포트(서비스 `OrbivisorAgent`, `\\.\Global\io.orbivisor.agent.0` → qemu-ga 포트, 정보·종료·비밀번호·지표·훅 `.ps1`,
+  `%ProgramData%\Orbivisor`), FreeBSD 포트(`/dev/vtcon`, `getmntinfo`·`sysctl`, `pw usermod`), 공통 Unix 코드 `sys/unix.rs`. WiX 5 MSI
+  (`packaging/guest-tools/wix/orbivisor-agent.wxs` — 자동 시작·실패 시 5초 뒤 재시작, 정책 파일은 없을 때만, 폴더 권한 SYSTEM·Administrators).
+  CI `guest-agent-windows`(clippy·테스트·x64/arm64 릴리스·MSI 둘·x64 설치/제거 시험), `check`에 FreeBSD clippy·C 의존 검사.
+- **설계와 다른 점**: ⑧ Windows **VSS 얼리기 안 함** — 요청자만으로는 쓰기를 붙잡을 수 없다(qemu-ga는 자체 VSS 공급자 DLL). 얼리기는 앞 훅·볼륨
+  `FlushFileBuffers` 뒤 오류로 답하고 호스트는 충돌 일관 스냅숏으로 이어간다. 앱 일관이 필요하면 virtio-win qemu-ga. ⑨ FreeBSD 얼리기는 지원 안 함.
+- **남은 것(96-7)**: MSI를 도구 ISO에 넣기(꾸러미 잡), FreeBSD 바이너리(시스루트 필요 — 지금은 check만), Authenticode 서명, Windows 서비스 로그 파일,
+  실기(Windows vioser·FreeBSD vtcon) 실험실 시험, 호스트 파일 복원이 FreeBSD에 `mv -T`를 보냄(FreeBSD `mv`에 없음).

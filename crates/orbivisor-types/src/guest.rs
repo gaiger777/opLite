@@ -436,4 +436,27 @@ mod tests {
         assert!(!err.to_string().contains(&long));
         assert_eq!(validate_guest_password("root", &"p".repeat(256)), Ok(()));
     }
+
+    /// 계획 96: `orbivisor-metrics` 답을 정수로 풀고(반올림 %·부하×100), 게스트 값은 상한으로 자른다.
+    #[test]
+    fn guest_metrics_are_parsed_and_clipped() {
+        let v = serde_json::json!({
+            "cpu_percent": 12.5, "cpus": 4,
+            "mem": { "total": 8, "available": 3, "cached": 2, "swap_total": 1, "swap_free": 1 },
+            "load": [0.125, 2.0, -1.0],
+            "top": (0..20).map(|i| serde_json::json!({
+                "name": "x".repeat(300), "pid": i, "cpu_percent": 1.6, "rss": 7
+            })).collect::<Vec<_>>(),
+        });
+        let m = GuestMetrics::from_agent(&v);
+        assert_eq!(m.cpu_percent, Some(13));
+        assert_eq!((m.cpus, m.mem_total, m.mem_available), (4, 8, 3));
+        assert_eq!(m.load_x100, [13, 200, 0]);
+        assert_eq!(m.top.len(), MAX_GUEST_PROCESSES);
+        assert_eq!(m.top[0].name.len(), MAX_GUEST_STRING);
+        assert_eq!(m.top[0].cpu_percent, 2);
+        // 칸이 없거나 이상하면 0·없음
+        let empty = GuestMetrics::from_agent(&serde_json::json!({ "cpus": "two" }));
+        assert_eq!(empty, GuestMetrics::default());
+    }
 }
