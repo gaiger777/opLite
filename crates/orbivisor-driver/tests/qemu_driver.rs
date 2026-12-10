@@ -192,6 +192,10 @@ async fn vm_qemu_drops_to_an_unprivileged_user() {
     assert!(has_device(&hv, vm.id, "disk1-dev").await);
     let secret = tmp.path().join("secret.raw");
     std::fs::write(&secret, b"root only").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let out = hv
         .human_monitor_command(
             vm.id,

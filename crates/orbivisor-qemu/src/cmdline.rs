@@ -336,10 +336,12 @@ fn build(
                 esc_path(code)
             ),
         );
+        // `-drive`의 기본 auto-read-only=on이면 이주를 마칠 때(노드 비활성화) QEMU가 변수 파일을 경로로 읽기 전용으로 다시
+        // 연다 — 사용자를 내린 QEMU(계획 98-5)는 데이터 디렉터리에 닿지 못해 이주가 끝나지 않는다. 끄면 연 fd를 그대로 쓴다.
         a.opt(
             "-drive",
             format!(
-                "if=pflash,unit=1,format=raw,file={}",
+                "if=pflash,unit=1,format=raw,auto-read-only=off,file={}",
                 esc_path(&paths.uefi_vars)
             ),
         );
@@ -2780,7 +2782,7 @@ mod tests {
             "if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
         );
         assert!(args.contains(
-            &"if=pflash,unit=1,format=raw,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd"
+            &"if=pflash,unit=1,format=raw,auto-read-only=off,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd"
                 .to_string()
         ));
         // 끄면 Secure Boot 펌웨어가 있어도 계획 58과 같다.

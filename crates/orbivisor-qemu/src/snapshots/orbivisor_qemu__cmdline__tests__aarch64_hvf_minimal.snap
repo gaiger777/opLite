@@ -20,7 +20,7 @@ sockets=1,cores=4,threads=1
 -drive
 if=pflash,unit=0,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-aarch64-code.fd
 -drive
-if=pflash,unit=1,format=raw,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd
+if=pflash,unit=1,format=raw,auto-read-only=off,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd
 -device
 virtio-gpu-pci,id=video0
 -device
