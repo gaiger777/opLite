@@ -326,6 +326,7 @@ impl Owners {
             | TaskOp::VmExport { .. } => Some(self.vm(t)),
             TaskOp::VolumeCreate
             | TaskOp::VolumeImport { .. }
+            | TaskOp::VolumeImportPoolFile { .. }
             | TaskOp::VolumeDownload { .. }
             | TaskOp::VolumeDelete
             | TaskOp::VolumeFlatten

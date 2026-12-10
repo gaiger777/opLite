@@ -778,6 +778,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/volumes", Handler),
     ("POST", "/volumes/import", Handler),
     ("POST", "/volumes/import/check", Handler),
+    // 풀 가져오기 폴더(계획 97): 원본·대상 풀의 `storage.allocate`(핸들러)
+    ("POST", "/volumes/import/pool-file", Handler),
+    ("GET", "/storage-pools/{key}/import-files", Handler),
     ("POST", "/volumes/download", Handler),
     // 조각 업로드(계획 77-8): 여는 것은 풀 `storage.allocate`(핸들러 — 옛 업로드와 같음), 그 뒤는 연 사람만(핸들러).
     ("GET", "/uploads", List),

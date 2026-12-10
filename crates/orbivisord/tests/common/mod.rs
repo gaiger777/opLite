@@ -9,6 +9,15 @@ use tempfile::TempDir;
 
 pub const WAIT: Duration = Duration::from_secs(30);
 
+/// 파일 풀 디렉터리에 남은 것들의 이름. 노드가 풀 확인 때 만드는 가져오기 폴더(`import/`, 계획 97)는 뺀다.
+pub fn pool_left(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != orbivisor_types::node::IMPORT_DIR)
+        .collect()
+}
+
 pub struct Daemon {
     pub name: String,
     pub dir: TempDir,

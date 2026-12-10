@@ -31,6 +31,15 @@ import {
   useUploads,
 } from "@/storage/chunked";
 import { choosablePools, choosablePoolsOn, poolFormats } from "@/storage/pools";
+import {
+  type ImportFile,
+  importFiles,
+  importKey,
+  POOL_IMPORT_FILES,
+  poolFileBody,
+  sourceFormatOfImport,
+} from "@/storage/importFolder";
+import { clusterHas } from "@/storage/san";
 import { nameFromFile, sourceFormatOf, startUpload } from "@/storage/upload";
 import { UploadProgress } from "@/storage/UploadProgress";
 import { usePoolNodes } from "@/storage/usePoolNodes";
@@ -50,11 +59,14 @@ interface Values {
   sourceFormat: Schemas["SourceFormat"] | null;
   format: Schemas["ImageFormat"] | null;
   sha256: string;
+  /** 풀 가져오기 폴더의 파일(`풀/파일`, 계획 97) */
+  poolFile: string | null;
 }
 
 const EMPTY: Values = {
   file: null,
   url: "",
+  poolFile: null,
   name: null,
   pool: null,
   sourceFormat: null,
@@ -113,21 +125,36 @@ export function ImageCard({
       void loadServerUploads();
     }
   }, [chunked]);
+  // 풀 가져오기 폴더(계획 97): 모든 노드가 알면 노드 상태의 목록을 고른다
+  const folder: ImportFile[] =
+    nodes && clusterHas(nodes, POOL_IMPORT_FILES) ? importFiles(pools.data ?? [], nodes, iso) : [];
+  const folderFile = (v: Values) => folder.find((f) => importKey(f) === v.poolFile);
   const onTask = (task: Parameters<typeof trackTask>[0], up: UploadItem) =>
     trackTask(task, t("tasks.op.volume-import", { target: up.name }));
 
   /** 칸의 실제 값(자동 칸은 지금 목록에서 셈) */
   const resolved = (v: Values) => {
     const uploading = v.file !== null;
+    const picked = folderFile(v);
     const usable = uploading ? forUpload : forDownload;
     const best = roomiestPool(usable, nodes ?? []);
-    const pool = v.pool ?? best?.value.name ?? "";
+    // 폴더 파일은 그 풀에 두면 복사 없이 옮긴다 — 자동이면 그 풀
+    const home = picked && usable.some((p) => p.name === picked.pool) ? picked.pool : undefined;
+    const pool = v.pool ?? home ?? best?.value.name ?? "";
     const formats = poolFormats(usable.find((p) => p.name === pool));
     const name =
       v.name ??
-      (v.file ? nameFromFile(v.file.name) : v.url.trim() ? nameFromUrl(v.url.trim()) : "");
+      (v.file
+        ? nameFromFile(v.file.name)
+        : picked
+          ? nameFromFile(picked.name)
+          : v.url.trim()
+            ? nameFromUrl(v.url.trim())
+            : "");
+    // 폴더 파일의 형식을 노드가 알아보지 못했으면 사람이 고른다(그때까지 null)
+    const detected = picked ? sourceFormatOfImport(picked.format) : undefined;
     const sourceFormat: Schemas["SourceFormat"] =
-      v.sourceFormat ?? (v.file ? sourceFormatOf(v.file.name) : "qcow2");
+      v.sourceFormat ?? detected ?? (v.file ? sourceFormatOf(v.file.name) : "qcow2");
     const format = v.format && formats.includes(v.format) ? v.format : formats[0];
     const fp = v.file && fingerprint?.file === v.file ? fingerprint.value : null;
     const params = iso
@@ -137,6 +164,9 @@ export function ImageCard({
     const resuming = resumable !== undefined && sameTarget(resumable, params);
     return {
       uploading,
+      picked,
+      home,
+      unknownFormat: picked !== undefined && detected === null && v.sourceFormat === null,
       usable,
       best,
       pool,
@@ -202,7 +232,7 @@ export function ImageCard({
       fields={(v, set) => {
         const r = resolved(v);
         const choose = (file: File | null) => {
-          set({ file, url: "", name: null, sourceFormat: null });
+          set({ file, url: "", name: null, sourceFormat: null, poolFile: null });
           if (!chunked || !file) {
             return;
           }
@@ -257,12 +287,49 @@ export function ImageCard({
                     type="url"
                     placeholder="https://"
                     value={v.url}
-                    disabled={v.file !== null}
+                    disabled={v.file !== null || r.picked !== undefined}
                     onChange={(e) => set({ url: e.target.value })}
                     {...a11y}
                   />
                 )}
               </Field>
+              {folder.length > 0 || (nodes && clusterHas(nodes, POOL_IMPORT_FILES)) ? (
+                <Field
+                  id="image-pool-file"
+                  label={t("storageCreate.image.folder")}
+                  help={t(
+                    folder.length > 0
+                      ? "storageCreate.image.folderHint"
+                      : "storageCreate.image.folderEmpty",
+                  )}
+                >
+                  {(a11y) => (
+                    <NativeSelect
+                      id="image-pool-file"
+                      className="w-full"
+                      value={v.poolFile ?? ""}
+                      disabled={v.file !== null || folder.length === 0}
+                      onChange={(e) =>
+                        set({
+                          poolFile: e.target.value || null,
+                          url: "",
+                          name: null,
+                          pool: null,
+                          sourceFormat: null,
+                        })
+                      }
+                      {...a11y}
+                    >
+                      <NativeSelectOption value="">—</NativeSelectOption>
+                      {folder.map((f) => (
+                        <NativeSelectOption key={importKey(f)} value={importKey(f)}>
+                          {`${importKey(f)} · ${formatBytes(f.size)}`}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                </Field>
+              ) : null}
               <Field id="image-name" label={t("common.name")} help={t("help.uploads.name")}>
                 {(a11y) => (
                   <Input
@@ -284,7 +351,12 @@ export function ImageCard({
             id: "pool",
             label: t("volumes.pool"),
             value: r.pool || "—",
-            why: v.pool === null && r.best ? t(`composer.why.${r.best.why}`) : undefined,
+            why:
+              v.pool === null && r.home
+                ? t("storageCreate.image.why.home")
+                : v.pool === null && r.best
+                  ? t(`composer.why.${r.best.why}`)
+                  : undefined,
             field: (
               <Field
                 id="image-pool"
@@ -320,8 +392,15 @@ export function ImageCard({
             {
               id: "source",
               label: t("uploads.sourceFormat"),
-              value: r.sourceFormat,
-              why: v.sourceFormat === null ? t("storageCreate.image.why.source") : undefined,
+              value: r.unknownFormat ? "—" : r.sourceFormat,
+              why:
+                v.sourceFormat === null && !r.unknownFormat
+                  ? t(
+                      r.picked
+                        ? "storageCreate.image.why.detected"
+                        : "storageCreate.image.why.source",
+                    )
+                  : undefined,
               field: (
                 <Field
                   id="image-source"
@@ -380,7 +459,7 @@ export function ImageCard({
             },
           );
         }
-        if (!r.uploading) {
+        if (!r.uploading && !r.picked) {
           chips.push({
             id: "sha256",
             label: t("storageCreate.downloads.sha256"),
@@ -408,8 +487,11 @@ export function ImageCard({
       }}
       problem={(v) => {
         const r = resolved(v);
-        if (!v.file && v.url.trim() === "") {
+        if (!v.file && !r.picked && v.url.trim() === "") {
           return t("storageCreate.image.source");
+        }
+        if (r.unknownFormat) {
+          return t("storageCreate.image.folderFormat");
         }
         if (r.uploading && !serving) {
           return t("uploads.unknownNode");
@@ -418,10 +500,10 @@ export function ImageCard({
           return null;
         }
         const problem =
-          (!r.uploading && urlError(v.url.trim())) ||
+          (!r.uploading && !r.picked && urlError(v.url.trim())) ||
           volumeNameError(r.name, taken) ||
           (r.pool === "" && "vmForm.errors.pool") ||
-          (!r.uploading && sha256Error(v.sha256.trim()));
+          (!r.uploading && !r.picked && sha256Error(v.sha256.trim()));
         return problem ? t(problem) : null;
       }}
       onCreate={async (v) => {
@@ -437,6 +519,21 @@ export function ImageCard({
           }
           onCreated?.(r.name);
           return t("storageCreate.image.uploading", { name: r.name });
+        }
+        if (r.picked) {
+          const task = await call(
+            api.POST("/volumes/import/pool-file", {
+              body: poolFileBody(
+                { name: r.name, pool: r.pool, file: r.picked },
+                iso,
+                r.sourceFormat,
+                r.format,
+              ),
+            }),
+          );
+          trackTask(task, t("tasks.op.volume-import-pool-file", { target: r.name }));
+          onCreated?.(r.name);
+          return t("storageCreate.image.importing", { name: r.name });
         }
         const task = await call(
           api.POST("/volumes/download", {

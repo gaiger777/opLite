@@ -11,6 +11,7 @@ pub mod firewall;
 pub mod gpu;
 pub mod hostcheck;
 pub mod hypervisor;
+pub mod import_dir;
 pub mod migration;
 pub mod mock;
 pub mod mounts;

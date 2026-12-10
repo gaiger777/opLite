@@ -497,3 +497,65 @@ async fn isos_in_cdrom_drives_or_snapshots_cannot_be_deleted() {
     let task = admin.wait_task(&task).await;
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
 }
+
+/// 계획 97: 가져오기 폴더의 진짜 qcow2 — 같은 풀·같은 형식은 옮기기만(`qemu-img check`), 다른 형식은 변환하고 폴더에서 지운다.
+/// 목록은 노드가 읽는 함수(`import_dir::scan`)로 만들어 노드 상태에 싣는다.
+#[tokio::test]
+async fn pool_import_folder_files_become_volumes() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let pool = env.dir.path().join("pool");
+    std::fs::create_dir(&pool).unwrap();
+    create_pool(&env, &admin, &pool).await;
+    let scan = || orbivisor_driver::import_dir::scan(&pool, &[]);
+    assert!(scan().is_empty());
+    let a = pool.join("import/a.qcow2");
+    let b = pool.join("import/b.qcow2");
+    qemu_img(&["create", "-q", "-f", "qcow2", a.to_str().unwrap(), "8M"]);
+    qemu_img(&["create", "-q", "-f", "qcow2", b.to_str().unwrap(), "8M"]);
+    let files = scan();
+    assert_eq!(files.len(), 2);
+    common::set_pool_state(
+        &env.cluster,
+        env.node,
+        "local",
+        orbivisor_types::node::PoolState {
+            ready: true,
+            import_files: files,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let (status, task) = admin
+        .post(
+            "/volumes/import/pool-file",
+            json!({ "name": "a", "pool": "local", "source_pool": "local", "file": "a.qcow2" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (_, volume) = admin.get("/volumes/a").await;
+    assert_eq!(volume["spec"]["size_bytes"], 8 * MIB);
+    assert!(
+        pool.join(format!("{}.qcow2", volume["id"].as_str().unwrap()))
+            .exists()
+    );
+    assert!(!a.exists());
+
+    let (status, task) = admin
+        .post(
+            "/volumes/import/pool-file",
+            json!({ "name": "b", "pool": "local", "source_pool": "local", "file": "b.qcow2",
+                    "format": "raw" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let task = admin.wait_task(&task).await;
+    assert_eq!(task["status"]["state"], "succeeded", "{task}");
+    let (_, volume) = admin.get("/volumes/b").await;
+    let raw = pool.join(format!("{}.raw", volume["id"].as_str().unwrap()));
+    assert_eq!(std::fs::metadata(&raw).unwrap().len(), 8 * MIB);
+    assert!(!b.exists());
+}

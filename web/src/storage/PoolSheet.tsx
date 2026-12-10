@@ -32,7 +32,9 @@ import { formatBytes } from "@/lib/format";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { pairText } from "@/physical/disks";
+import { hasImportFolder, importFiles, POOL_IMPORT_FILES } from "@/storage/importFolder";
 import { isShared, poolCapacity, poolHealth, poolLocation, poolNodes } from "@/storage/pools";
+import { clusterHas } from "@/storage/san";
 import { PoolStatus } from "@/storage/PoolStatus";
 import { PoolHealthChip } from "@/storage/PoolHealthChip";
 import { LockHostClash, SanNodeFacts, SanSettings } from "@/storage/SanParts";
@@ -168,6 +170,11 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
   // 공유 LVM: 노드마다 이니시에이터·세션·VG UUID·잠금·host_id와 host_id 겹침 띠(계획 91 — 문구는 늦게 받는 `san` 묶음)
   const san = useSanStrings() && pool.spec.backend.kind === "lvm-shared";
   const list = poolNodes(pool, nodeList);
+  // 가져오기 폴더(계획 97): 파일 풀이고 모든 노드가 알면 그 폴더와 파일 수
+  const folder =
+    hasImportFolder(pool) && clusterHas(nodeList, POOL_IMPORT_FILES)
+      ? [...importFiles([pool], nodeList, false), ...importFiles([pool], nodeList, true)].length
+      : undefined;
   return (
     <div className="flex flex-col gap-5 pt-2">
       <Section
@@ -247,6 +254,20 @@ function PoolOverview({ pool }: { pool: StoragePool }) {
                   ? t("pools.lockDays", { count: pool.spec.backup_lock_days })
                   : t("pools.lockOff")
                 : null,
+            },
+            {
+              label: t("pools.importFolder"),
+              showLabel: true,
+              value:
+                folder === undefined
+                  ? null
+                  : t("pools.importFolderValue", {
+                      count: folder,
+                      path:
+                        pool.spec.backend.kind === "dir"
+                          ? `${pool.spec.backend.path.replace(/\/$/, "")}/import`
+                          : "import/",
+                    }),
             },
           ]}
         />

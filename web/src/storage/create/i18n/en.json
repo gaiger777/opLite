@@ -53,8 +53,14 @@
       "created": "Creating volume {{name}}.",
       "noPool": "No storage pool can hold volumes on a node that is online.",
       "why": {
-        "format": "The pool's default format"
-      }
+        "format": "The pool's default format",
+        "sourcePool": "The source's pool (copies stay in the same pool)",
+        "sourceFormat": "The source's format"
+      },
+      "source": "Source",
+      "empty": "Empty volume",
+      "sourceHint": "Copy an existing disk volume (an uploaded image too). The copy stays in the same pool and must be at least as large as the source.",
+      "tooSmall": "It cannot be smaller than the source ({{size}})."
     },
     "image": {
       "isoTitle": "Add an ISO image",
@@ -65,8 +71,15 @@
       "uploading": "Uploading {{name}}.",
       "downloading": "Downloading {{name}}.",
       "why": {
-        "source": "From the file name"
-      }
+        "source": "From the file name",
+        "home": "the file's pool (moved only)",
+        "detected": "from the file header"
+      },
+      "folder": "Or from a pool import folder",
+      "folderHint": "Files put in the import/ folder of a directory or NFS pool. Kept in the same pool, the file is moved without a copy; another pool converts it and removes it from the folder.",
+      "folderEmpty": "Put files in the import/ folder of a directory or NFS pool and they show here within 15 seconds (copy under a name ending in .part first).",
+      "folderFormat": "The format of this file is unknown. Choose its source format.",
+      "importing": "Importing {{name}}."
     },
     "backupStores": {
       "accessKeyId": "Access key ID",

@@ -178,10 +178,7 @@ async fn browser_uploads_image_runs_vm_and_cleans_up() {
         "snapshots: {snapshots}"
     );
     // 볼륨 파일도 지웠다. dir 풀의 디렉터리에는 볼륨 파일과 만드는 동안의 임시 파일만 생긴다.
-    let left: Vec<_> = std::fs::read_dir(&pool)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
+    let left = common::pool_left(&pool);
     assert!(
         left.is_empty(),
         "pool directory {}: {left:?}",

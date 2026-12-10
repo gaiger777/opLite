@@ -1538,6 +1538,11 @@ enum PoolCmd {
     Get {
         pool: String,
     },
+    /// 파일 풀의 가져오기 폴더(`<루트>/import/`)에 놓인 파일(계획 97). `volume import NAME --pool P --pool-file POOL/FILE`로
+    /// 가져온다.
+    ImportFiles {
+        pool: String,
+    },
     /// 로컬 디렉터리 풀, NFS 풀, LVM-thin 풀, ZFS 풀, Ceph RBD 풀, 공유 LVM 풀을 만든다.
     Create(Box<PoolCreate>),
     /// 디렉터리 풀을 공유 스토리지로 표시하거나 노드 로컬로 되돌린다. 백업을 담는 풀로 표시하거나 끈다.
@@ -2289,15 +2294,30 @@ enum VolumeCmd {
         #[command(subcommand)]
         cmd: crate::volume::VolumeSnapshotCmd,
     },
-    /// 이미지 파일(VMDK 등)을 올려 새 볼륨으로 가져온다.
+    /// 이미지 파일(VMDK 등)을 올려 새 볼륨으로 가져온다. `--pool-file`이면 올리지 않고 파일 풀의 가져오기 폴더(`<루트>/import/`)에
+    /// 놓인 파일을 가져온다(계획 97 — 같은 풀·같은 형식이면 옮기기만, 아니면 변환한 뒤 폴더에서 지운다).
     Import {
         name: String,
         #[arg(long)]
         pool: String,
-        #[arg(long)]
-        file: PathBuf,
-        #[arg(long, value_enum, default_value = "vmdk")]
-        source_format: SourceFormat,
+        #[arg(
+            long,
+            required_unless_present = "pool_file",
+            conflicts_with = "pool_file"
+        )]
+        file: Option<PathBuf>,
+        /// 가져오기 폴더의 파일 `POOL/FILE`(`pool import-files POOL`이 보이는 이름)
+        #[arg(long, value_name = "POOL/FILE")]
+        pool_file: Option<String>,
+        /// 가져오기를 돌릴 노드(`--pool-file`만 — 생략하면 파일을 보는 노드)
+        #[arg(long, conflicts_with = "file")]
+        node: Option<String>,
+        /// ISO(설치 매체)로 가져온다(`--pool-file`만 — 업로드 ISO는 `iso upload`)
+        #[arg(long, conflicts_with = "file")]
+        iso: bool,
+        /// 원본 형식. 올리기는 기본 vmdk, `--pool-file`은 노드가 알아본 형식
+        #[arg(long, value_enum)]
+        source_format: Option<SourceFormat>,
         /// 생략하면 풀 종류로 정한다(LVM-thin, ZFS, RBD, 공유 LVM은 raw, 그 밖은 qcow2).
         #[arg(long, value_enum)]
         format: Option<Format>,
@@ -7700,6 +7720,66 @@ fn pool_volume_format(pool: &Value, lvm_shared_qcow2: bool) -> Format {
     }
 }
 
+/// `volume import --pool-file POOL/FILE`의 본문(계획 97)
+fn pool_file_body(
+    name: &str,
+    pool: &str,
+    pool_file: &str,
+    node: Option<String>,
+    iso: bool,
+    source_format: Option<SourceFormat>,
+    format: Option<Format>,
+) -> anyhow::Result<Value> {
+    let Some((source_pool, file)) = pool_file
+        .split_once('/')
+        .filter(|(p, f)| !p.is_empty() && !f.is_empty())
+    else {
+        anyhow::bail!("--pool-file must be POOL/FILE, not {pool_file:?}");
+    };
+    let mut body = json!({ "name": name, "pool": pool, "source_pool": source_pool, "file": file });
+    if let Some(node) = node {
+        body["node"] = json!(node);
+    }
+    if iso {
+        body["content"] = json!("iso");
+    }
+    if let Some(f) = source_format {
+        body["source_format"] = json!(value_name(f));
+    }
+    if let Some(f) = format {
+        body["format"] = json!(value_name(f));
+    }
+    Ok(body)
+}
+
+const IMPORT_FILE_HEADERS: &[&str] = &["NAME", "SIZE", "FORMAT", "MODIFIED", "NODES"];
+
+fn import_file_rows(files: &Value) -> Vec<Vec<String>> {
+    files
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| {
+            let nodes: Vec<&str> = f["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            vec![
+                f["name"].as_str().unwrap_or("").to_string(),
+                bytes(&f["size_bytes"]),
+                f["format"].as_str().unwrap_or("").to_string(),
+                f["modified_ms"]
+                    .as_u64()
+                    .map(unix_ms_time)
+                    .unwrap_or_default(),
+                nodes.join(","),
+            ]
+        })
+        .collect()
+}
+
 /// 이미지 파일을 `POST /volumes/import`(쿼리 `query`)로 올리고 가져오기 Task를 기다린다. 파일을 보내기 전에 서버가
 /// 받을 수 있는지(`/volumes/import/check`) 확인한다.
 pub(crate) async fn upload_volume(
@@ -8039,6 +8119,16 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                     write_shared_vg(out, &pool, &nodes)?;
                 }
             }
+            PoolCmd::ImportFiles { pool } => {
+                let files = client
+                    .get(&format!("/storage-pools/{}/import-files", seg(&pool)))
+                    .await?;
+                if json_out {
+                    print_json(out, &files)?;
+                } else {
+                    table(out, IMPORT_FILE_HEADERS, &import_file_rows(&files))?;
+                }
+            }
             PoolCmd::Create(args) => {
                 let name = args.name.clone();
                 let folder = match &args.folder {
@@ -8235,10 +8325,29 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             VolumeCmd::Import {
                 name,
                 pool,
-                file,
+                file: None,
+                pool_file: Some(pool_file),
+                node,
+                iso,
                 source_format,
                 format,
             } => {
+                let body =
+                    pool_file_body(&name, &pool, &pool_file, node, iso, source_format, format)?;
+                let task = client.post("/volumes/import/pool-file", &body).await?;
+                client.wait_task(&task).await?;
+                writeln!(out, "volume {name} imported from {pool_file}")?;
+            }
+            VolumeCmd::Import {
+                name,
+                pool,
+                file,
+                source_format,
+                format,
+                ..
+            } => {
+                let file = file.expect("clap requires --file without --pool-file");
+                let source_format = source_format.unwrap_or(SourceFormat::Vmdk);
                 let format = volume_format(&client, &pool, format).await?;
                 let (src, fmt) = (value_name(source_format), value_name(format));
                 let query = [
@@ -15851,6 +15960,76 @@ mod tests {
                 }
             }
         ));
+    }
+
+    /// 계획 97: `--pool-file`은 `--file`과 함께 쓰지 않고, 본문에 풀·파일·노드·ISO·형식을 싣는다. 목록은 표 한 줄씩.
+    #[test]
+    fn volume_import_from_a_pool_file() {
+        let ok = |args: &[&str]| Cli::try_parse_from(args).is_ok();
+        assert!(ok(&[
+            "oplctl",
+            "volume",
+            "import",
+            "a",
+            "--pool",
+            "p",
+            "--pool-file",
+            "p/a.qcow2"
+        ]));
+        assert!(!ok(&[
+            "oplctl",
+            "volume",
+            "import",
+            "a",
+            "--pool",
+            "p",
+            "--pool-file",
+            "p/a",
+            "--file",
+            "x"
+        ]));
+        assert!(!ok(&["oplctl", "volume", "import", "a", "--pool", "p"]));
+        assert!(!ok(&[
+            "oplctl", "volume", "import", "a", "--pool", "p", "--file", "x", "--iso"
+        ]));
+        assert!(ok(&["oplctl", "pool", "import-files", "local"]));
+        let body = pool_file_body(
+            "media",
+            "local",
+            "nas/ubuntu.iso",
+            Some("node2".into()),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({ "name": "media", "pool": "local", "source_pool": "nas", "file": "ubuntu.iso",
+                    "node": "node2", "content": "iso" })
+        );
+        let body = pool_file_body(
+            "d",
+            "p",
+            "p/d.bin",
+            None,
+            false,
+            Some(SourceFormat::Raw),
+            Some(Format::Raw),
+        )
+        .unwrap();
+        assert_eq!(body["source_format"], "raw");
+        assert_eq!(body["format"], "raw");
+        assert!(pool_file_body("d", "p", "d.bin", None, false, None, None).is_err());
+        assert!(pool_file_body("d", "p", "p/", None, false, None, None).is_err());
+        let rows = import_file_rows(&json!([
+            { "name": "a.qcow2", "size_bytes": 1073741824u64, "modified_ms": 0, "format": "qcow2",
+              "nodes": ["n1", "n2"] }
+        ]));
+        assert_eq!(rows[0][0], "a.qcow2");
+        assert_eq!(rows[0][2], "qcow2");
+        assert_eq!(rows[0][3], "1970-01-01T00:00:00Z");
+        assert_eq!(rows[0][4], "n1,n2");
     }
 
     #[test]

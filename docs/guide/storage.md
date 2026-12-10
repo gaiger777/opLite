@@ -114,6 +114,37 @@ orbivisorctl volume snapshot delete snap-1
 - 모든 노드가 기능 `volume-snapshots`를 알아야 한다(섞인 판은 409 `cluster_upgrading`). 선언형(YAML)·Terraform은 볼륨
   스냅샷을 다루지 않는다(쿠버네티스 VolumeSnapshot의 몫).
 
+## 가져오기 폴더
+
+계획 97. 디렉터리·NFS 풀은 루트 아래에 **가져오기 폴더** `import/`를 둔다(노드가 풀을 확인할 때 만든다 — 0750). 큰 이미지를
+브라우저로 올리는 대신 노드에 직접(scp·rsync, NFS 서버에서 바로) 넣고 골라 볼륨으로 만든다.
+
+```bash
+# 노드에서(디렉터리 풀 /srv/vm): 복사 중에는 .part로 끝나는 이름으로 두었다가 바꾼다
+scp noble.qcow2 node1:/srv/vm/import/noble.qcow2.part && ssh node1 mv /srv/vm/import/noble.qcow2.part /srv/vm/import/noble.qcow2
+
+orbivisorctl pool import-files local                                   # 이름·크기·형식·고친 때·노드
+orbivisorctl volume import noble --pool local --pool-file local/noble.qcow2      # 같은 풀·같은 형식: 옮기기만
+orbivisorctl volume import win --pool fast --pool-file local/win.vmdk            # 다른 풀: 변환하고 폴더에서 지움
+orbivisorctl volume import alpine --pool local --pool-file local/alpine.iso --iso # ISO
+```
+
+- **목록.** 노드가 풀 확인(`[pools] refresh_secs`, 기본 15초)마다 폴더의 **일반 파일**을 읽어 노드 상태에 싣는다(이름 순 200개까지).
+  심볼릭 링크·하위 폴더·`.`으로 시작하는 이름·`.part`로 끝나는 이름은 뺀다. 형식은 머리로 알아본다(qcow2·VMDK·ISO 9660/UDF,
+  그 밖은 `.raw`·`.img`면 raw, 아니면 `unknown` — 가져올 때 `--source-format`을 준다). 공유 풀은 모든 노드가 같은 파일을 본다.
+  API는 `GET /api/v1/storage-pools/{풀}/import-files`(권한: 그 풀의 `storage.allocate`).
+- **가져오기.** `POST /api/v1/volumes/import/pool-file {name, pool, source_pool, file, node?, source_format?, format?, content?}` →
+  202 Task `volume-import-pool-file`(그 파일을 보는 노드에서 돈다 — `node`를 생략하면 대상 풀을 쓸 수 있는 첫 노드). 대상이
+  원본과 같은 파일 풀이고 형식을 바꾸지 않으면(qcow2 → qcow2, raw → raw, ISO) 파일을 볼륨 자리로 **옮기기만** 하고(복사 없음 —
+  qcow2는 `qemu-img check`), 아니면 업로드처럼 변환한 뒤 폴더에서 지운다. Task가 실패하면 옮긴 파일은 폴더의 원래 이름으로
+  돌아온다. 권한은 원본 풀과 대상 풀의 `storage.allocate`. 공간은 미리 보지 않는다(모자라면 `pool_out_of_space`). 모든 노드가
+  기능 `pool-import-files`를 알려야 한다(아니면 409 `cluster_upgrading`).
+- **웹.** "디스크 이미지 더하기"·"ISO 이미지 더하기" 카드의 **"또는 풀 가져오기 폴더에서"**(디스크 카드는 ISO가 아닌 파일, ISO
+  카드는 ISO만). 고르면 이름은 파일 이름에서, 풀은 파일이 있는 풀(옮기기만), 원본 형식은 파일 머리에서 채운다. 풀 서랍 개요에
+  폴더 경로와 파일 수가 보인다.
+- **기존 볼륨을 복사해 만들기.** 볼륨 만들기 카드의 **"원본"** 칩으로 준비된 디스크 볼륨(올린 이미지 포함)을 고르면 그 볼륨을 복사해
+  만든다([출처 볼륨](#볼륨-스냅샷과-출처-볼륨) — 같은 풀, 크기는 원본 이상, 기본은 원본의 크기·형식).
+
 ## LVM-thin 풀
 
 **LVM-thin 풀**(`--lvm-thin VG/THINPOOL`)은 노드의 LVM thin pool이다. 볼륨마다 thin LV `opl-{볼륨 id}`를 만들고

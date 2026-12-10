@@ -133,6 +133,6 @@ async fn cli_creates_vm_opens_console_and_survives_kill_9() {
     d.ctl(&["vm", "delete", "web"]).await.unwrap();
     d.ctl(&["volume", "delete", "root"]).await.unwrap();
     d.ctl(&["volume", "delete", "data"]).await.unwrap();
-    assert_eq!(std::fs::read_dir(&pool).unwrap().count(), 0);
+    assert_eq!(common::pool_left(&pool), Vec::<std::ffi::OsString>::new());
     d.stop();
 }

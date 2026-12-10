@@ -1,11 +1,12 @@
 // 빈 볼륨 빠른 카드(만들기 개편 설계 §10 #6 — Q): 이름 `data-N`·크기 두 칸, 풀(여유 가장 큰 풀 — 여유 막대)·형식(풀의 기본)은 "자동"
-// 칩. 이름 칸에 초점, Enter 한 번이면 만든다(`POST /volumes` 본문은 옛 대화상자 그대로).
+// 칩. 이름 칸에 초점, Enter 한 번이면 만든다(`POST /volumes` 본문은 옛 대화상자 그대로). 계획 97: "원본" 칩으로 기존 디스크 볼륨을
+// 복사해 만든다(계획 88 `source.volume` — 같은 풀, 크기는 원본 이상, 기능 `volume-snapshots`).
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
 import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
-import type { StoragePool } from "@/api/types";
+import type { StoragePool, Volume } from "@/api/types";
 import { Field } from "@/components/Field";
 import { ListPending } from "@/components/ListPending";
 import { UsageBar } from "@/components/UsageBar";
@@ -17,6 +18,9 @@ import { formatBytes } from "@/lib/format";
 import { pairText } from "@/physical/disks";
 import { choosablePools, fullestCapacity, poolCapacity, poolFormats } from "@/storage/pools";
 import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
+
+/** 볼륨 원본(계획 88)을 아는 노드의 기능 */
+const VOLUME_SNAPSHOTS = "volume-snapshots";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { volumeNameError } from "@/storage/volumes";
 import { trackTask } from "@/tasks/tasks";
@@ -32,11 +36,35 @@ interface Values {
   pool: string | null;
   /** 비면 풀의 기본 형식 */
   format: Format | null;
+  /** 복사할 볼륨 id(비면 빈 볼륨) */
+  source: string | null;
+}
+
+/** 복사 원본이 될 수 있는 볼륨: 준비된 디스크 볼륨(ISO 아님) */
+export function copySources(volumes: readonly Volume[]): Volume[] {
+  return volumes
+    .filter((v) => v.status.phase === "ready" && (v.spec.content ?? "disk") === "disk")
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** 원본 크기를 GiB로 올림한 칸 값 */
+export function sourceGib(bytes: number): string {
+  return String(Math.max(1, Math.ceil(bytes / 1024 ** 3)));
 }
 
 /** 옛 대화상자의 본문 그대로 */
-export function volumeBody(name: string, pool: string, size: number, format: Format) {
-  return { name, spec: { pool, size_bytes: size, format } };
+export function volumeBody(
+  name: string,
+  pool: string,
+  size: number,
+  format: Format,
+  source?: string,
+) {
+  return {
+    name,
+    spec: { pool, size_bytes: size, format },
+    ...(source !== undefined && { source: { volume: source } }),
+  };
 }
 
 export function VolumeCard({
@@ -56,14 +84,27 @@ export function VolumeCard({
   const best = roomiestPool(usable, nodes ?? []);
   // 공유 LVM은 모든 노드가 LV 위 qcow2를 알면 qcow2(기본)·raw를 고르고 형식마다 한 줄 설명(계획 91)
   const sharedQcow2 = clusterHas(nodes, LVM_SHARED_QCOW2);
+  // 복사 원본(계획 97 B): 모든 노드가 볼륨 원본을 알 때만
+  const sources = clusterHas(nodes, VOLUME_SNAPSHOTS) ? copySources(volumes.data ?? []) : [];
 
   const resolved = (v: Values) => {
-    const pool = v.pool ?? best?.value.name ?? "";
+    const source = sources.find((x) => x.id === v.source);
+    // 복사는 같은 풀 안에서만 — 풀은 원본의 풀
+    const pool = source?.spec.pool ?? v.pool ?? best?.value.name ?? "";
     const chosen = usable.find((p) => p.name === pool);
     const formats = poolFormats(chosen, sharedQcow2);
-    const format = v.format && formats.includes(v.format) ? v.format : formats[0];
+    const preferred = v.format ?? source?.spec.format ?? null;
+    const format = preferred && formats.includes(preferred) ? preferred : formats[0];
     const shared = chosen?.spec.backend.kind === "lvm-shared" && formats.length > 1;
-    return { name: v.name ?? nameFrom("volume", { taken }), pool, format, formats, shared };
+    return {
+      name: v.name ?? nameFrom("volume", { taken }),
+      pool,
+      format,
+      formats,
+      shared,
+      source,
+      size: v.size,
+    };
   };
   const free = (p: StoragePool | undefined) => {
     const c = p && fullestCapacity(poolCapacity(p, nodes ?? []));
@@ -79,7 +120,7 @@ export function VolumeCard({
       openLabel={t("volumes.createTitle")}
       open={open}
       onOpenChange={onOpenChange}
-      initial={() => ({ name: null, size: "16", pool: null, format: null })}
+      initial={() => ({ name: null, size: "16", pool: null, format: null, source: null })}
       fields={(v, set) => (
         <>
           <Field
@@ -106,7 +147,7 @@ export function VolumeCard({
               <Input
                 id="volume-size"
                 inputMode="decimal"
-                value={v.size}
+                value={resolved(v).size}
                 onChange={(e) => set({ size: e.target.value })}
                 {...a11y}
               />
@@ -118,12 +159,57 @@ export function VolumeCard({
         const r = resolved(v);
         const chosen = usable.find((p) => p.name === r.pool);
         const room = free(chosen);
+        const sourceChip = {
+          id: "source",
+          label: t("storageCreate.volume.source"),
+          value: r.source ? r.source.name : t("storageCreate.volume.empty"),
+          field: (
+            <Field
+              id="volume-source"
+              label={t("storageCreate.volume.source")}
+              help={t("storageCreate.volume.sourceHint")}
+            >
+              {(a11y) => (
+                <NativeSelect
+                  id="volume-source"
+                  className="w-full"
+                  value={v.source ?? ""}
+                  onChange={(e) => {
+                    const id = e.target.value || null;
+                    const picked = sources.find((x) => x.id === id);
+                    // 원본을 바꾸면 크기는 그 원본의 크기(GiB 올림), 형식은 원본의 것(자동)
+                    set({
+                      source: id,
+                      size: picked ? sourceGib(picked.spec.size_bytes) : "16",
+                      format: null,
+                    });
+                  }}
+                  {...a11y}
+                >
+                  <NativeSelectOption value="">
+                    {t("storageCreate.volume.empty")}
+                  </NativeSelectOption>
+                  {sources.map((x) => (
+                    <NativeSelectOption key={x.id} value={x.id}>
+                      {`${x.name} · ${x.spec.pool} · ${formatBytes(x.spec.size_bytes)}`}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+          ),
+        };
         return [
+          ...(sources.length > 0 ? [sourceChip] : []),
           {
             id: "pool",
             label: t("volumes.pool"),
             value: r.pool || "—",
-            why: v.pool === null && best ? t(`composer.why.${best.why}`) : undefined,
+            why: r.source
+              ? t("storageCreate.volume.why.sourcePool")
+              : v.pool === null && best
+                ? t(`composer.why.${best.why}`)
+                : undefined,
             field: (
               <Field
                 id="volume-pool"
@@ -136,6 +222,7 @@ export function VolumeCard({
                       id="volume-pool"
                       className="w-full"
                       value={r.pool}
+                      disabled={r.source !== undefined}
                       onChange={(e) => set({ pool: e.target.value })}
                       {...a11y}
                     >
@@ -168,7 +255,14 @@ export function VolumeCard({
             id: "format",
             label: t("volumes.format"),
             value: r.format,
-            why: v.format === null ? t("storageCreate.volume.why.format") : undefined,
+            why:
+              v.format === null
+                ? t(
+                    r.source
+                      ? "storageCreate.volume.why.sourceFormat"
+                      : "storageCreate.volume.why.format",
+                  )
+                : undefined,
             field: (
               <Field
                 id="volume-format"
@@ -203,22 +297,27 @@ export function VolumeCard({
       problem={(v) => {
         const r = resolved(v);
         const nameError = volumeNameError(r.name, taken);
+        const bytes = gibToBytes(r.size);
         return nameError
           ? t(nameError)
-          : gibToBytes(v.size) === undefined
+          : bytes === undefined
             ? t("vmForm.errors.size")
-            : r.pool === ""
-              ? t(
-                  pools.isSuccess && usable.length === 0
-                    ? "storageCreate.volume.noPool"
-                    : "vmForm.errors.pool",
-                )
-              : null;
+            : r.source && bytes < r.source.spec.size_bytes
+              ? t("storageCreate.volume.tooSmall", { size: formatBytes(r.source.spec.size_bytes) })
+              : r.pool === ""
+                ? t(
+                    pools.isSuccess && usable.length === 0
+                      ? "storageCreate.volume.noPool"
+                      : "vmForm.errors.pool",
+                  )
+                : null;
       }}
       onCreate={async (v) => {
         const r = resolved(v);
         const task = await call(
-          api.POST("/volumes", { body: volumeBody(r.name, r.pool, gibToBytes(v.size)!, r.format) }),
+          api.POST("/volumes", {
+            body: volumeBody(r.name, r.pool, gibToBytes(r.size)!, r.format, r.source?.id),
+          }),
         );
         trackTask(task, t("tasks.op.volume-create", { target: r.name }));
         return t("storageCreate.volume.created", { name: r.name });

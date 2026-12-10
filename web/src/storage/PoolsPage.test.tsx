@@ -209,6 +209,29 @@ it("opens the drawer from the address, closes it with Back and keeps the list", 
   expect(screen.getByRole("table", { name: "Storage pools" })).toBeInTheDocument();
 });
 
+it("shows the import folder and its files in the drawer overview", async () => {
+  // 계획 97: 파일 풀의 import/ — 경로와 노드가 알린 파일 수(디스크·ISO 함께)
+  const node = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features: [...(NODE.status.features ?? []), "pool-import-files"],
+      pools: {
+        local: poolState("local", {
+          import_files: [
+            { name: "a.qcow2", size_bytes: 1, modified_ms: 1, format: "qcow2" as const },
+            { name: "b.iso", size_bytes: 1, modified_ms: 1, format: "iso" as const },
+          ],
+        }),
+      },
+    },
+  };
+  mockLists({ "storage-pool": [pool("local")], node: [node] });
+  renderPage(<PoolsPage />, { path: "/storage-pools", url: "/storage-pools?pool=local" });
+  const sheet = await screen.findByRole("dialog", { name: "local" });
+  expect(await within(sheet).findByText(/\/import · 2 files$/)).toBeInTheDocument();
+});
+
 it("lists the pool's disks in the drawer", async () => {
   mockLists({
     "storage-pool": [pool("local"), pool("other")],

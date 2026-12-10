@@ -29,8 +29,8 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_WORKSPACES,
-    GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA, POWER_METRICS, RULE_BUILDER,
-    SDN_BUILTIN, USAGE_ENERGY,
+    GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA, POOL_IMPORT_FILES,
+    POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -52,6 +52,7 @@ const MIXED_CHECKED: &[&str] = &[
     DEPLOY_GPUS,
     GPU_DEFAULT_POLICY,
     GUEST_TOOLS,
+    POOL_IMPORT_FILES,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -394,6 +395,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let deploy_gpus_is_new = new.contains(&DEPLOY_GPUS);
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
+    let pool_import_is_new = new.contains(&POOL_IMPORT_FILES);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -600,6 +602,26 @@ async fn rolling_upgrade_from_the_previous_build() {
                     "--memory",
                     "128",
                     "--guest-agent-install",
+                ])
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && pool_import_is_new {
+            // 섞인 판: 옛 노드는 가져오기 폴더를 읽지 않으므로 새 노드가 풀 파일 가져오기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 97).
+            let err = nodes[i]
+                .ctl(&[
+                    "volume",
+                    "import",
+                    "pi-mixed",
+                    "--pool",
+                    "none",
+                    "--pool-file",
+                    "none/disk.qcow2",
                 ])
                 .await
                 .unwrap_err();
