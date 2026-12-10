@@ -221,6 +221,7 @@
       "POST /vms/{key}/export": "VM {{key}} 내보내기",
       "POST /vms/{key}/firmware/reset": "VM {{key}} 펌웨어 설정 초기화",
       "POST /vms/{key}/guest/password": "VM {{key}} 게스트 비밀번호 바꾸기",
+      "POST /vms/{key}/guest/tools/reinstall": "VM {{key}} 게스트 에이전트 다시 깔기",
       "POST /vms/{key}/live-restore/cancel": "VM {{key}} 라이브 복원 취소",
       "POST /vms/{key}/fleet-migrate": "VM {{key}} 다른 클러스터로 옮기기",
       "POST /vms/{key}/fleet-migrate/resolve": "VM {{key}}의 클러스터 사이 옮기기 풀기",
