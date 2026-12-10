@@ -2046,6 +2046,7 @@ dependencies = [
  "base64 0.22.1",
  "insta",
  "orbivisor-types",
+ "rustix",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",

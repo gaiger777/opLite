@@ -460,13 +460,19 @@ type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Reply>>>>>;
 
 /// QMP 유닉스 소켓 클라이언트. 명령은 동시에 여러 개 보낼 수 있고, 응답은 `id`로 짝을 맞춘다.
 pub struct QmpClient {
-    writer: mpsc::UnboundedSender<Vec<u8>>,
+    writer: mpsc::UnboundedSender<Outgoing>,
     pending: Pending,
     next_id: AtomicU64,
     /// 강한 Sender는 리더 태스크만 가진다. 연결이 끊기면 구독자가 `Closed`를 받게 하기 위해서다.
     events: broadcast::WeakSender<QmpEvent>,
     reader: JoinHandle<()>,
     writer_task: JoinHandle<()>,
+}
+
+/// writer 태스크가 쓸 한 줄. `fd`가 있으면 그 줄과 함께 SCM_RIGHTS로 보낸다(QMP `add-fd`·`getfd`, 계획 98-2).
+struct Outgoing {
+    line: Vec<u8>,
+    fd: Option<std::os::fd::OwnedFd>,
 }
 
 /// QEMU의 QMP 소켓은 대기열(backlog)이 1이다. Linux에서는 대기열이 차 있으면(앞선 클라이언트가
@@ -528,6 +534,46 @@ impl QmpClient {
         command: &str,
         arguments: Option<Value>,
     ) -> Result<Value, QmpError> {
+        self.send(command, arguments, None).await
+    }
+
+    /// [`QmpClient::execute`]처럼 보내되 `fd`를 명령과 함께 넘긴다(SCM_RIGHTS). QEMU는 `add-fd`·`getfd`가 그 fd를 받는다.
+    pub async fn execute_with_fd(
+        &self,
+        command: &str,
+        arguments: Option<Value>,
+        fd: std::os::fd::OwnedFd,
+    ) -> Result<Value, QmpError> {
+        self.send(command, arguments, Some(fd)).await
+    }
+
+    /// 열린 파일 `fd`를 QEMU의 fd 묶음 `fdset`에 더한다(`add-fd`). 블록 장치는 그 뒤 `/dev/fdset/<fdset>`으로 연다.
+    pub async fn add_fd(&self, fdset: u64, fd: std::os::fd::OwnedFd) -> Result<(), QmpError> {
+        self.execute_with_fd("add-fd", Some(json!({ "fdset-id": fdset })), fd)
+            .await
+            .map(|_| ())
+    }
+
+    /// fd 묶음 `fdset`을 지운다(`remove-fd`). 아무 장치도 쓰지 않으면 QEMU가 fd를 닫는다. 없으면 오류다.
+    pub async fn remove_fdset(&self, fdset: u64) -> Result<(), QmpError> {
+        self.execute("remove-fd", Some(json!({ "fdset-id": fdset })))
+            .await
+            .map(|_| ())
+    }
+
+    /// `fd`에 이름 `name`을 붙여 넘긴다(`getfd`). tap(`netdev_add fd=<name>`) 같은 이름으로 받는 것에 쓴다.
+    pub async fn getfd(&self, name: &str, fd: std::os::fd::OwnedFd) -> Result<(), QmpError> {
+        self.execute_with_fd("getfd", Some(json!({ "fdname": name })), fd)
+            .await
+            .map(|_| ())
+    }
+
+    async fn send(
+        &self,
+        command: &str,
+        arguments: Option<Value>,
+        fd: Option<std::os::fd::OwnedFd>,
+    ) -> Result<Value, QmpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         match self.pending.lock().unwrap().as_mut() {
@@ -549,7 +595,9 @@ impl QmpClient {
         let mut line = serde_json::to_vec(&msg).expect("json! value always serializes");
         line.push(b'\n');
         // 줄 전체를 writer 태스크가 끝까지 쓰므로, 호출자가 취소해도 반쪽 JSON이 남지 않는다.
-        self.writer.send(line).map_err(|_| QmpError::Disconnected)?;
+        self.writer
+            .send(Outgoing { line, fd })
+            .map_err(|_| QmpError::Disconnected)?;
         rx.await.unwrap_or(Err(QmpError::Disconnected))
     }
 
@@ -1541,15 +1589,56 @@ fn fail_all(pending: &Pending) {
 
 async fn write_loop(
     mut write: OwnedWriteHalf,
-    mut lines: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut lines: mpsc::UnboundedReceiver<Outgoing>,
     pending: Pending,
 ) {
-    while let Some(line) = lines.recv().await {
-        if write.write_all(&line).await.is_err() {
+    while let Some(Outgoing { line, fd }) = lines.recv().await {
+        let sent = match fd {
+            None => write.write_all(&line).await,
+            Some(fd) => write_with_fd(&mut write, &line, &fd).await,
+        };
+        if sent.is_err() {
             fail_all(&pending);
             return;
         }
     }
+}
+
+/// `line`의 앞부분을 `fd`와 함께 sendmsg(SCM_RIGHTS)로 보내고 남은 바이트를 마저 쓴다. QEMU는 메시지와 함께 온 fd를 그
+/// 명령에 쓴다.
+async fn write_with_fd(
+    write: &mut OwnedWriteHalf,
+    line: &[u8],
+    fd: &std::os::fd::OwnedFd,
+) -> std::io::Result<()> {
+    use std::os::fd::AsFd;
+
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+
+    let stream: &UnixStream = write.as_ref();
+    let sent = loop {
+        stream.writable().await?;
+        let r = stream.try_io(tokio::io::Interest::WRITABLE, || {
+            let fds = [fd.as_fd()];
+            let mut space =
+                [std::mem::MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut ancillary = SendAncillaryBuffer::new(&mut space);
+            ancillary.push(SendAncillaryMessage::ScmRights(&fds));
+            rustix::net::sendmsg(
+                stream,
+                &[std::io::IoSlice::new(line)],
+                &mut ancillary,
+                SendFlags::empty(),
+            )
+            .map_err(std::io::Error::from)
+        });
+        match r {
+            Ok(n) => break n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    write.write_all(&line[sent..]).await
 }
 
 async fn read_loop(
@@ -1705,6 +1794,101 @@ mod tests {
         });
         let client = QmpClient::connect(&path).await.unwrap();
         (client, server.await.unwrap(), dir)
+    }
+
+    /// fd를 받는 가짜 QEMU(계획 98-2): 한 줄을 recvmsg로 읽고 함께 온 fd를 모은다.
+    fn recv_line_with_fds(
+        stream: &std::os::unix::net::UnixStream,
+    ) -> (Value, Vec<std::os::fd::OwnedFd>) {
+        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+
+        let (mut line, mut fds) = (Vec::new(), Vec::new());
+        while !line.ends_with(b"\n") {
+            let mut byte = [0u8; 1];
+            let mut space =
+                [std::mem::MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(4))];
+            let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+            let got = rustix::net::recvmsg(
+                stream,
+                &mut [std::io::IoSliceMut::new(&mut byte)],
+                &mut ancillary,
+                RecvFlags::empty(),
+            )
+            .unwrap();
+            assert_eq!(got.bytes, 1, "the client hung up");
+            line.push(byte[0]);
+            for msg in ancillary.drain() {
+                if let RecvAncillaryMessage::ScmRights(rights) = msg {
+                    fds.extend(rights);
+                }
+            }
+        }
+        (serde_json::from_slice(&line).unwrap(), fds)
+    }
+
+    #[tokio::test]
+    async fn add_fd_and_getfd_pass_the_file_with_the_command() {
+        use std::io::{Read, Write};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qmp.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let disk = dir.path().join("disk.img");
+        std::fs::write(&disk, b"disk bytes").unwrap();
+        let server = tokio::task::spawn_blocking(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .write_all(format!("{GREETING}\n").as_bytes())
+                .unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let (cmd, fds) = recv_line_with_fds(&stream);
+                let contents: Vec<String> = fds
+                    .into_iter()
+                    .map(|fd| {
+                        let mut s = String::new();
+                        std::fs::File::from(fd).read_to_string(&mut s).unwrap();
+                        s
+                    })
+                    .collect();
+                let reply = json!({ "return": {}, "id": cmd["id"] });
+                stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
+                seen.push((cmd["execute"].clone(), cmd["arguments"].clone(), contents));
+            }
+            seen
+        });
+        let client = QmpClient::connect(&path).await.unwrap();
+        client
+            .add_fd(7, std::fs::File::open(&disk).unwrap().into())
+            .await
+            .unwrap();
+        client
+            .getfd("tap0", std::fs::File::open(&disk).unwrap().into())
+            .await
+            .unwrap();
+        client.remove_fdset(7).await.unwrap();
+        let seen = server.await.unwrap();
+        assert_eq!(seen[0], (json!("qmp_capabilities"), Value::Null, vec![]));
+        assert_eq!(
+            seen[1],
+            (
+                json!("add-fd"),
+                json!({ "fdset-id": 7 }),
+                vec!["disk bytes".to_string()]
+            )
+        );
+        assert_eq!(
+            seen[2],
+            (
+                json!("getfd"),
+                json!({ "fdname": "tap0" }),
+                vec!["disk bytes".to_string()]
+            )
+        );
+        assert_eq!(
+            seen[3],
+            (json!("remove-fd"), json!({ "fdset-id": 7 }), vec![])
+        );
     }
 
     #[tokio::test]
