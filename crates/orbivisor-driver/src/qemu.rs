@@ -512,8 +512,21 @@ impl QemuHypervisor {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        // 소켓 파일은 QEMU가 bind한 때 생기고 listen은 그 뒤다: 그 사이에 붙으면 거절되므로 다시 해 본다.
+        let attach = async {
+            loop {
+                match self.attach(vm.id, paths.clone(), true).await {
+                    Err(DriverError::Qmp(orbivisor_qemu::QmpError::Io(e)))
+                        if e.kind() == std::io::ErrorKind::ConnectionRefused =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    r => return r,
+                }
+            }
+        };
         let attached = tokio::select! {
-            r = tokio::time::timeout_at(deadline, self.attach(vm.id, paths.clone(), true)) => r,
+            r = tokio::time::timeout_at(deadline, attach) => r,
             _ = child.wait() => return Err(failed(&log)),
         };
         match attached {
