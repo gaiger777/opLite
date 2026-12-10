@@ -21,8 +21,8 @@
 
 ## 완료 기준
 - [x] VM QEMU가 seccomp로 돈다(`Seccomp: 2`) — 98-1
-- [ ] QEMU가 디스크·tap·ISO를 경로로 열지 않는다 — 98-2~98-4
-- [ ] QEMU가 root가 아니고, 넘기지 않은 파일을 못 연다 — 98-5
+- [x] QEMU가 디스크·tap·ISO를 경로로 열지 않는다 — 98-2~98-4
+- [x] QEMU가 root가 아니고, 넘기지 않은 파일을 못 연다 — 98-5
 - [ ] SELinux 노드에서 VM끼리 라벨이 다르다 — 98-6
 - [ ] fmt·clippy·전체 Rust·웹·svc01 일반 시험·탐침 `linux-kvm`·main CI·실험실 배포
 
@@ -63,3 +63,22 @@
 - RBD 키·vfio 장치는 파일 권한 문제라 사용자를 내리는 98-5에서 함께 한다: RBD는 VM 실행 디렉터리의 secret 파일
   (`-object secret,file=` + `key-secret`, QEMU의 secret 암호화는 aes-256-cbc뿐이라 ring으로는 못 감쌈) 또는 QEMU 그룹이
   읽는 키링, vfio는 그룹 장치 소유권·`LimitMEMLOCK`.
+
+### 98-5 (2026-12-10)
+- `[hypervisor] qemu_user`(기본 `orbivisor-qemu`, postinst가 `useradd --system`). opld가 root인 Linux에서만 내리고
+  (`-run-with user=`, 옛 QEMU `-runas`), seccomp는 `elevateprivileges=deny`를 뺀다. 사용자가 없거나 QEMU가 못 내리면 VM을 켜지
+  않는다(`qemu_user_unavailable`, 노드 상태 `qemu_isolation.error`).
+- 내린 뒤 QEMU가 경로로 여는 것: 이주·NBD TLS → 실행 디렉터리 `qemu-tls`에 그룹 복사(데이터 디렉터리 0700은 그대로), 받는 소켓
+  디렉터리(통로 90-7)·보내는 통로 소켓 → 그룹에 열고 조상은 g+x, 저장소 백업 NBD 서버 → opld가 만든 듣는 소켓을 `getfd`로
+  (`nbd-server-start addr.type=fd`), 실행 중 RBD → `secret` 객체 + `key-secret`(키는 `ceph-conf --lookup keyring`의 키링),
+  GPU VM → `RLIMIT_MEMLOCK` 없앰(vfio).
+- 실험실 QEMU 10.1(`nobody`): **이주를 마칠 때 노드 비활성화가 `-drive`(기본 auto-read-only=on) pflash 변수를 경로로 읽기 전용
+  다시 연다** → 데이터 디렉터리에 닿지 못해 `bdrv_inactivate_all() failed`. `-blockdev` 디스크(auto-read-only 꺼짐)는 다시 열지
+  않는다. → 변수 pflash에 `auto-read-only=off`.
+- 98-1부터의 경쟁: QMP 소켓 파일은 bind 때 생기고 listen은 그 뒤 → 그 사이에 붙으면 거절(CI `qemu_migration` 한 번) → 기한
+  안에서 다시 붙는다.
+- 기능 상수는 두지 않았다: 받는 노드가 자기 설정대로 띄우므로 섞인 판 이주에 차이가 없다(설계 §3.3의 "알리기만"은 상태
+  `qemu_isolation`이 한다). VM별 상태·VM마다 uid는 98-6(SELinux MCS)과 함께 본다.
+- 복제 받는 QEMU(`launch_receiver`)는 root 그대로(따로 띄우는 `-machine none` NBD 서버).
+- 실험실 root(내림 `nobody`) 시험: e2e·백업·설치 매체·이주 11개 중 10 통과. 남은 것(핫플러그 NIC 5초, 이주 뒤 디스크 떼기
+  60초)은 내리지 않고도 같은 비율로 실패한다(같은 시험 내림 2/2 통과, 안 내림 1/2 실패) — aarch64 TCG 떼기 시간, 98-5와 무관.

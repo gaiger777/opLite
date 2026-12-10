@@ -1373,3 +1373,25 @@ govc import.ova -name web web.ova                              # vSphere 쪽(또
   `vm-export`가 없는 노드가 있으면 409 `cluster_upgrading`.
 - **확인한 것.** 내보낸 OVA를 계획 29 OVA 가져오기로 다시 들이면 디스크 바이트가 같다(시험), GitHub `vmware-sim`에서 govmomi vcsim이
   `govc import.ova`로 받는다. 실제 vSphere·ovftool·VirtualBox에서의 받기와 게스트 부팅은 손 확인이다.
+
+## QEMU 격리
+
+VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫어도 노드와 다른 VM에 닿지 않도록 세 겹으로 막는다(계획 98).
+
+| 겹 | 하는 일 | 설정 |
+|---|---|---|
+| seccomp | 옛 시스템 호출, 새 프로그램 띄우기, 권한 올리기, 자원 한도 바꾸기를 막는다(`-sandbox`) | `[hypervisor] sandbox = true`(기본). seccomp 없이 빌드한 QEMU면 경고하고 없이 띄운다 |
+| fd 넘기기 | 디스크(백업 체인 포함), CD·cloud-init 씨앗, tap은 orbivisord가 열어 파일 설명자로 넘긴다. QEMU는 경로를 보지 않는다 | 없음(늘 켬) |
+| 권한 없는 사용자 | QEMU는 root로 떠서 받은 것을 다 연 뒤 `orbivisor-qemu`로 내린다(`-run-with user=`, 옛 QEMU는 `-runas`). 넘겨받지 않은 파일은 열 수 없다 | `[hypervisor] qemu_user = "orbivisor-qemu"`(기본, 꾸러미가 사용자를 만든다). `""`이면 root 그대로 |
+
+- 노드 화면(펌웨어 칸)과 `orbivisorctl node get`이 `QEMU 격리: seccomp 예 · 사용자 orbivisor-qemu`처럼 보인다.
+- 설정한 사용자가 노드에 없거나 그 QEMU가 사용자를 내릴 수 없으면 **그 노드에서 VM을 켜지 않는다**(몰래 root로 돌리지 않는다).
+  노드 화면에 까닭이 빨갛게 보이고 켜기는 `qemu_user_unavailable`로 실패한다. 꾸러미로 설치하지 않은 노드는
+  `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin orbivisor-qemu`로 만든다.
+- 이미 돌던 VM은 업그레이드 뒤에도 root로 남고, 다시 켜거나 다른 노드로 옮길 때 바뀐다. 섞인 판 클러스터에서도 이주는
+  그대로 된다(받는 노드가 자기 설정대로 띄운다).
+- 내린 QEMU가 켠 뒤에 경로로 읽는 것만 그 그룹에 연다: 이주·NBD TLS 자격 증명은 실행 디렉터리의 `qemu-tls`(0750)에 복사하고,
+  클러스터 사이 통로 소켓과 받는 소켓 디렉터리는 그룹에 연다. 데이터 디렉터리(CA 개인 키)는 그대로 root만 연다.
+- 실행 중 붙이는 Ceph RBD 디스크는 orbivisord가 키링에서 키를 읽어 QEMU `secret` 객체로 준다(`ceph-conf`가 있어야 한다).
+  GPU VM은 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤 채 띄운다.
+- macOS(개발용)는 seccomp·사용자 내리기가 없다.
