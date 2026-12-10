@@ -263,6 +263,7 @@
       "POST /volumes/download": "URL에서 볼륨 내려받기",
       "POST /volumes/import": "볼륨 올리기",
       "POST /volumes/import/check": "올릴 볼륨 확인",
+      "POST /volumes/import/pool-file": "가져오기 폴더의 파일로 볼륨 만들기",
       "DELETE /volumes/{key}": "볼륨 {{key}} 지우기",
       "POST /volumes/{key}/flatten": "볼륨 {{key}} 원본에서 떼기(flatten)",
       "POST /volumes/{key}/resize": "볼륨 {{key}} 크기 늘리기",

@@ -434,6 +434,103 @@ it("downloads a disk image from a URL", async () => {
   });
 });
 
+it("imports a file from a pool import folder, keeping it in its pool by default", async () => {
+  // 계획 97: 노드가 알린 local의 import/ 파일 — 같은 풀이 자동, 형식은 파일 머리에서, 모르는 형식은 고르게 한다
+  const here = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features: [...(NODE.status.features ?? []), "pool-import-files"],
+      pools: {
+        local: poolState("local", {
+          import_files: [
+            { name: "Noble Server.qcow2", size_bytes: 1024 ** 3, modified_ms: 1, format: "qcow2" },
+            { name: "mystery.bin", size_bytes: 10, modified_ms: 1, format: "unknown" },
+            { name: "alpine.iso", size_bytes: 10, modified_ms: 1, format: "iso" },
+          ],
+        }),
+        fast: poolState("fast"),
+      },
+    },
+  };
+  mockLists({ "storage-pool": [pool("local"), pool("fast")], volume: [], node: [here] });
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/volumes/import/pool-file"), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(task("t1", "volume-import-pool-file", "v9"), { status: 202 });
+    }),
+  );
+  renderPage(<VolumesPage />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  const folder = within(card).getByLabelText("Or from a pool import folder");
+  // 디스크 카드에는 ISO가 없다
+  expect(
+    within(folder)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["—", "local/Noble Server.qcow2 · 1 GiB", "local/mystery.bin · 10 B"]);
+  await user.selectOptions(folder, "local/Noble Server.qcow2");
+  expect(within(card).getByLabelText("Name")).toHaveValue("noble-server");
+  expect(within(card).getByRole("button", { name: /^Storage pool/ })).toHaveAccessibleName(
+    "Storage pool: local (auto: the file's pool (moved only))",
+  );
+  expect(within(card).getByRole("button", { name: /^File format/ })).toHaveAccessibleName(
+    "File format: qcow2 (auto: from the file header)",
+  );
+  expect(within(card).getByLabelText("Or download from URL")).toBeDisabled();
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(
+    await screen.findByText("Import volume noble-server from the import folder"),
+  ).toBeInTheDocument();
+  expect(bodies[0]).toEqual({
+    name: "noble-server",
+    pool: "local",
+    source_pool: "local",
+    file: "Noble Server.qcow2",
+    source_format: "qcow2",
+    format: "qcow2",
+  });
+});
+
+it("asks for the format of an unrecognised import folder file", async () => {
+  const here = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features: [...(NODE.status.features ?? []), "pool-import-files"],
+      pools: {
+        local: poolState("local", {
+          import_files: [
+            { name: "mystery.bin", size_bytes: 10, modified_ms: 1, format: "unknown" },
+          ],
+        }),
+      },
+    },
+  };
+  mockLists({ "storage-pool": [pool("local")], volume: [], node: [here] });
+  renderPage(<VolumesPage />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
+  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.selectOptions(
+    within(card).getByLabelText("Or from a pool import folder"),
+    "local/mystery.bin",
+  );
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(
+    await within(card).findByText("The format of this file is unknown. Choose its source format."),
+  ).toBeInTheDocument();
+});
+
 it("uploads a disk image from the same card into a pool on the connected node", async () => {
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
   // 접속한 노드(n1)에서 쓸 수 없는 풀(다른 노드의 풀, 준비되지 않은 NFS 풀)은 고를 수 없다.

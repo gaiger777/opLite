@@ -5512,6 +5512,26 @@ export interface paths {
         patch: operations["patch_pool"];
         trace?: never;
     };
+    "/storage-pools/{key}/import-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 파일 풀의 가져오기 폴더 `<풀 루트>/import/`에 운영자가 넣은 파일(계획 97). 노드가 풀을 확인할 때(15초마다) 읽어 알린다.
+         *     파일 풀이 아니면 빈 목록. 권한은 그 풀의 `storage.allocate`(가져오기와 같음).
+         */
+        get: operations["list_import_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/storage-pools/{key}/metrics/history": {
         parameters: {
             query?: never;
@@ -7415,6 +7435,27 @@ export interface paths {
         put?: never;
         /** 업로드 전에 받을 수 있는지 확인한다(204). 거절 이유는 업로드와 같다. 본문은 받지 않는다. */
         post: operations["check_import_volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volumes/import/pool-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 가져오기 폴더의 파일로 볼륨을 만든다(202 Task `volume-import-pool-file`, 계획 97). 대상이 원본과 같은 파일 풀이고 형식을
+         *     바꾸지 않으면(qcow2 → qcow2, raw → raw — ISO 포함) 파일을 볼륨으로 옮기기만 하고, 아니면 변환한 뒤 폴더에서 지운다.
+         *     권한은 대상 풀과 원본 풀의 `storage.allocate`. 공간은 미리 보지 않는다(부족하면 Task가 `pool_out_of_space`로 실패).
+         */
+        post: operations["import_pool_file"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15500,6 +15541,25 @@ export interface components {
              */
             vms: number;
         };
+        /**
+         * @description 가져오기 폴더 파일의 알아본 형식. `unknown`은 가져올 때 원본 형식을 주어야 한다.
+         * @enum {string}
+         */
+        ImportFileFormat: "qcow2" | "vmdk" | "raw" | "iso" | "unknown";
+        /** @description 가져오기 폴더의 파일 하나(노드들이 알린 것을 이름으로 합침) */
+        ImportFileView: {
+            format: components["schemas"]["ImportFileFormat"];
+            /**
+             * Format: int64
+             * @description 고친 시각(유닉스 밀리초)
+             */
+            modified_ms: number;
+            name: string;
+            /** @description 이 파일을 보는 온라인 노드 이름(공유 풀이면 여럿) */
+            nodes: string[];
+            /** Format: int64 */
+            size_bytes: number;
+        };
         /** @enum {string} */
         ImportPhase: "ready" | "importing" | "done" | "failed";
         /** @description Orbivisor VM 설정 제안. 실행할 때 [`ImportRun`]에 없는 값의 기본값이다. */
@@ -21888,6 +21948,25 @@ export interface components {
             /** @description 노드 이름 */
             node: string;
         };
+        /** @description `POST /volumes/import/pool-file` */
+        PoolFileImportRequest: {
+            /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
+            content?: components["schemas"]["VolumeContent"];
+            /** @description 그 풀의 `import/` 안 파일 이름 */
+            file: string;
+            /** @description 만들 볼륨의 형식(생략하면 풀 종류로). ISO는 늘 raw. */
+            format?: components["schemas"]["ImageFormat"];
+            /** @description 만들 볼륨 이름 */
+            name: string;
+            /** @description 가져오기를 돌릴 노드(이름 또는 id). 생략하면 파일을 보고 대상 풀을 쓸 수 있는 첫 온라인 노드(이름 순). */
+            node?: string;
+            /** @description 만들 볼륨의 풀(원본 풀과 같으면 형식을 바꾸지 않을 때 복사 없이 옮긴다) */
+            pool: string;
+            /** @description 원본 형식. 생략하면 노드가 알아본 형식(`unknown`이면 400 — 적어 주어야 한다, ISO는 raw) */
+            source_format?: components["schemas"]["SourceFormat"];
+            /** @description 파일이 있는 파일 풀(디렉터리·NFS) */
+            source_pool: string;
+        };
         /** @description `GET /forecast`의 풀 하나(그 풀이 `ready`인 노드 하나의 기록) */
         PoolForecast: {
             /** Format: uuid */
@@ -21900,6 +21979,20 @@ export interface components {
             shared: boolean;
             /** @description 사용 — 기준은 `pool_total` */
             used: components["schemas"]["Trend"];
+        };
+        /** @description 가져오기 폴더의 파일 하나(계획 97) */
+        PoolImportFile: {
+            /** @description 머리로 알아본 형식 */
+            format: components["schemas"]["ImportFileFormat"];
+            /**
+             * Format: int64
+             * @description 고친 시각(유닉스 밀리초)
+             */
+            modified_ms: number;
+            /** @description 폴더 안 파일 이름(`/` 없음) */
+            name: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         /** @description 풀의 노드 하나 */
         PoolNodeStatus: {
@@ -22005,6 +22098,11 @@ export interface components {
              * @default null
              */
             error: string | null;
+            /**
+             * @description 파일 풀의 가져오기 폴더 `<풀 루트>/import/`에 운영자가 넣은 파일(계획 97 — 이름 순, 최대 [`MAX_IMPORT_FILES`]). 비었거나
+             *     파일 풀이 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
+             */
+            import_files?: components["schemas"]["PoolImportFile"][];
             /**
              * @description iSCSI 공유 LVM 풀의 이 노드 쪽(계획 91 §4.2): 이니시에이터 이름과 그 타깃의 세션 수. iSCSI가 아니면 없고 쓰지 않는다
              *     (옛 노드는 이 칸을 버린다).
@@ -27944,6 +28042,13 @@ export interface components {
             kind: "volume-import";
             source: string;
             source_format: components["schemas"]["SourceFormat"];
+        } | {
+            file: string;
+            /** @enum {string} */
+            kind: "volume-import-pool-file";
+            source_format: components["schemas"]["SourceFormat"];
+            /** Format: uuid */
+            source_pool: string;
         } | {
             /** @description 체크섬 파일 URL(계획 58). 받기 전에 이 파일에서 이미지 파일 이름의 해시를 찾아 확인한다. */
             checksum_url?: string;
@@ -43256,6 +43361,36 @@ export interface operations {
             };
         };
     };
+    list_import_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description pool id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportFileView"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_pool_history: {
         parameters: {
             query?: {
@@ -47199,6 +47334,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_pool_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoolFileImportRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
             };
             "4XX": {
                 headers: {

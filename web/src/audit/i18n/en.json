@@ -263,6 +263,7 @@
       "POST /volumes/download": "Download a volume from a URL",
       "POST /volumes/import": "Upload a volume",
       "POST /volumes/import/check": "Check a volume upload",
+      "POST /volumes/import/pool-file": "Import a volume from a pool import folder",
       "DELETE /volumes/{key}": "Delete volume {{key}}",
       "POST /volumes/{key}/flatten": "Flatten volume {{key}}",
       "POST /volumes/{key}/resize": "Resize volume {{key}}",
