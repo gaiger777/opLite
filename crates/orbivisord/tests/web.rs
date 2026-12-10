@@ -72,13 +72,19 @@ fn web_dir() -> PathBuf {
     web
 }
 
-/// `spec` 하나만 Playwright로 돌린다(다른 spec은 다른 준비가 필요하다).
+/// `spec` 하나만 Playwright로 돌린다(다른 spec은 다른 준비가 필요하다). 결과(실패 화면·trace)는 spec마다
+/// `test-results/<spec 이름>/`에 둔다 — Playwright는 돌 때마다 출력 폴더를 비우므로, 한 폴더면 뒤의 spec이 앞 실패의 증거를
+/// 지운다(CI는 `web/test-results`를 올린다).
 async fn playwright(spec: &str, env: Vec<(&'static str, String)>) -> Output {
     let web = web_dir();
+    let name = Path::new(spec)
+        .file_stem()
+        .map_or_else(|| "spec".into(), |s| s.to_string_lossy().into_owned());
+    let output = format!("test-results/{name}");
     let spec = spec.to_string();
     tokio::task::spawn_blocking(move || {
         Command::new("pnpm")
-            .args(["exec", "playwright", "test", &spec])
+            .args(["exec", "playwright", "test", &spec, "--output", &output])
             .current_dir(&web)
             .envs(env)
             .output()
