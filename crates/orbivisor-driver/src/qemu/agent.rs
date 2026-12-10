@@ -53,11 +53,17 @@ impl Freezer {
 }
 
 impl Freezer {
-    /// `want`면 이 VM의 게스트 에이전트 채널로 얼린다. `lock`은 VM의 에이전트 잠금이다.
-    pub(super) fn new(want: bool, paths: &RuntimePaths, lock: &Arc<Mutex<()>>) -> Self {
+    /// `want`면 이 VM의 게스트 에이전트 채널 `sock`(qemu-ga 포트나 Orbivisor 에이전트 포트 — 계획 96)으로 얼린다.
+    /// `lock`은 VM의 에이전트 잠금이다.
+    pub(super) fn new(
+        want: bool,
+        paths: &RuntimePaths,
+        lock: &Arc<Mutex<()>>,
+        sock: PathBuf,
+    ) -> Self {
         Self {
             want,
-            sock: paths.qga_socket.clone(),
+            sock,
             mark: paths.dir.join(FSFROZEN_MARK),
             lock: Some(lock.clone()),
             guard: None,
@@ -170,11 +176,14 @@ pub(super) async fn thaw_left(id: Uuid, paths: &RuntimePaths) {
         return;
     }
     tracing::warn!(%id, "guest file systems were left frozen; thawing");
-    if thaw_tries(&paths.qga_socket, None).await {
-        remove_mark(&mark);
-    } else {
-        tracing::error!(%id, "cannot thaw guest file systems left frozen; will try again");
+    // 어느 포트의 에이전트로 얼렸는지 모른다(다시 붙음): 있는 포트를 차례로(qemu-ga, Orbivisor 에이전트 — 계획 96).
+    for sock in [&paths.qga_socket, &paths.agent_socket] {
+        if sock.exists() && thaw_tries(sock, None).await {
+            remove_mark(&mark);
+            return;
+        }
     }
+    tracing::error!(%id, "cannot thaw guest file systems left frozen; will try again");
 }
 
 /// `session`(없으면 새 세션)으로 녹이고, 안 되면 새 세션으로 다시 해 본다. 적어도 [`THAW_TRIES`]번, [`THAW_WINDOW`]가

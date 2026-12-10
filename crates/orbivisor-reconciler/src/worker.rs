@@ -2185,8 +2185,8 @@ impl Worker {
         }
         status.guest_tools = Some(GuestToolsStatus {
             state: GuestToolsState::Done,
-            // 어느 에이전트가 답했는지는 96-6(`orbivisor-hello`)에서 가린다. 그때까지는 qemu-ga 규약으로 답한 것으로 본다.
-            agent: Some(InstalledAgent::QemuGa),
+            // 드라이버가 `orbivisor-hello`로 가린 종류(모르면 qemu-ga 규약으로 답한 것으로 본다)
+            agent: Some(info.agent_kind.unwrap_or(InstalledAgent::QemuGa)),
             version: info
                 .agent_version
                 .as_deref()

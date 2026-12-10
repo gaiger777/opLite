@@ -246,7 +246,12 @@ impl QemuHypervisor {
         std::fs::create_dir_all(&dir)?;
         check_reserve(&dir, req.reserve_min)?;
         let halt = self.fleece_halt(id, &handle);
-        let mut freezer = Freezer::new(req.quiesce, &handle.paths, &handle.agent);
+        let mut freezer = Freezer::new(
+            req.quiesce,
+            &handle.paths,
+            &handle.agent,
+            agent_path(&handle),
+        );
         let mut fleeces = Vec::new();
         let opened =
             open_exports(qmp, &disks, req, (&dir, &halt, &mut freezer), &mut fleeces).await;

@@ -14547,6 +14547,8 @@ export interface components {
         };
         /** @description 게스트 에이전트에서 모은 게스트 정보. 실패한 명령(옛 에이전트, freeze 중)의 칸은 비어 있다. */
         GuestInfo: {
+            /** @description 답한 에이전트의 종류(계획 96 §6): `orbivisor-hello`에 답하면 `orbivisor`, 아니면 `qemu_ga` */
+            agent_kind?: components["schemas"]["InstalledAgent"];
             /** @description 에이전트 버전(`guest-info`) */
             agent_version?: string;
             /**
@@ -14560,6 +14562,8 @@ export interface components {
             hostname?: string;
             /** @description NIC와 주소(`guest-network-get-interfaces`) */
             interfaces?: components["schemas"]["GuestNic"][];
+            /** @description Orbivisor 에이전트의 게스트 지표(`orbivisor-metrics`, 계획 96 §5.3). qemu-ga면 없다. */
+            metrics?: components["schemas"]["GuestMetrics"];
             /** @description 게스트 OS(`guest-get-osinfo`) */
             os?: components["schemas"]["GuestOs"];
         };
@@ -14573,6 +14577,33 @@ export interface components {
          * @enum {string}
          */
         GuestInfoState: "answered" | "no_agent" | "not_running" | "unreachable" | "unsupported";
+        /** @description 게스트 안에서 본 지표(Orbivisor 에이전트 `orbivisor-metrics`). 퍼센트는 반올림한 정수, 부하는 ×100이다. */
+        GuestMetrics: {
+            /**
+             * Format: int32
+             * @description 앞 표본 뒤 CPU 사용률(%, 모든 CPU 평균). 첫 표본은 없다.
+             */
+            cpu_percent?: number;
+            /** Format: int32 */
+            cpus: number;
+            /** @description 1·5·15분 부하 평균 ×100 */
+            load_x100?: number[];
+            /** Format: int64 */
+            mem_available: number;
+            /** Format: int64 */
+            mem_cached: number;
+            /**
+             * Format: int64
+             * @description 메모리(바이트): 전체·쓸 수 있음(`MemAvailable`)·캐시·스왑 전체·스왑 남음
+             */
+            mem_total: number;
+            /** Format: int64 */
+            swap_free: number;
+            /** Format: int64 */
+            swap_total: number;
+            /** @description CPU를 많이 쓰는 프로세스(최대 [`MAX_GUEST_PROCESSES`]) */
+            top?: components["schemas"]["GuestProcess"][];
+        };
         /** @description 게스트의 NIC 하나 */
         GuestNic: {
             addresses?: components["schemas"]["GuestAddr"][];
@@ -14614,6 +14645,22 @@ export interface components {
         /** @description 비밀번호를 설정한 사용자 */
         GuestPasswordResponse: {
             user: string;
+        };
+        /** @description [`GuestMetrics::top`]의 프로세스 */
+        GuestProcess: {
+            /**
+             * Format: int32
+             * @description CPU 사용률(%, 반올림)
+             */
+            cpu_percent: number;
+            name: string;
+            /** Format: int32 */
+            pid: number;
+            /**
+             * Format: int64
+             * @description 상주 메모리(바이트)
+             */
+            rss: number;
         };
         /** @description 대상 VM의 게스트 에이전트가 허락하는 것(`guest-info.supported_commands`) */
         GuestRestoreCaps: {

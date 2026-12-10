@@ -26,9 +26,14 @@ async fn reinstall_resets_the_install_state() {
         since: 1,
         ..Default::default()
     });
-    env.cluster.update_status::<VmSpec>(vm.id, &st).await.unwrap();
+    env.cluster
+        .update_status::<VmSpec>(vm.id, &st)
+        .await
+        .unwrap();
 
-    let (status, body) = admin.post("/vms/web/guest/tools/reinstall", json!({})).await;
+    let (status, body) = admin
+        .post("/vms/web/guest/tools/reinstall", json!({}))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "pending");
     let vm = env.cluster.get::<VmSpec>(vm.id).unwrap().unwrap();

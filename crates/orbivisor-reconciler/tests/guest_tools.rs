@@ -73,6 +73,7 @@ async fn the_tools_cd_is_attached_until_the_agent_answers() {
         v.id,
         GuestInfo {
             agent_version: Some("9.2.0".into()),
+            agent_kind: Some(InstalledAgent::Orbivisor),
             ..Default::default()
         },
     );
@@ -81,7 +82,7 @@ async fn the_tools_cd_is_attached_until_the_agent_answers() {
         .wait(v.id, "done", |v| state(v) == Some(GuestToolsState::Done))
         .await;
     let tools = got.status.guest_tools.unwrap();
-    assert_eq!(tools.agent, Some(InstalledAgent::QemuGa));
+    assert_eq!(tools.agent, Some(InstalledAgent::Orbivisor));
     assert_eq!(tools.version.as_deref(), Some("9.2.0"));
     assert_eq!(env.hv.tools_medium(v.id), Some(None));
 
