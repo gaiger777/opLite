@@ -564,6 +564,7 @@ pub const FEATURES: &[&str] = &[
     DEPLOY_GPUS,
     GPU_DEFAULT_POLICY,
     GUEST_TOOLS,
+    POOL_IMPORT_FILES,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -727,6 +728,9 @@ pub const GPU_DEFAULT_POLICY: &str = "gpu-default-policy";
 /// 게스트 도구(계획 96): VM 스펙 `guest_agent.install`·`guest_agent.kind`와 `VmStatus.guest_tools`. 옛 노드는 게스트 에이전트
 /// 설정의 모르는 칸을 거절해 그 VM을 풀지 못하므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
 pub const GUEST_TOOLS: &str = "guest-tools";
+/// 풀 가져오기 폴더(계획 97): `PoolState.import_files`와 `POST /volumes/import/pool-file`. 옛 노드는 가져오기 폴더를 읽지 않고
+/// 그 Task 길(이름 바꾸기·되돌림)을 모르므로 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const POOL_IMPORT_FILES: &str = "pool-import-files";
 
 /// OVN 전용 CA(계획 79 리뷰 2): `ClusterSpec.ovn_ca`와 `NodeSdn.ovn_tls`. 옛 노드는 `ClusterSpec`의 새 칸을 풀지 못하므로(모르는
 /// 칸 거절) 모든 노드가 알릴 때만 리더가 OVN CA를 만든다.
@@ -976,6 +980,41 @@ pub struct PoolState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub shared_vg: Option<SharedVgState>,
+    /// 파일 풀의 가져오기 폴더 `<풀 루트>/import/`에 운영자가 넣은 파일(계획 97 — 이름 순, 최대 [`MAX_IMPORT_FILES`]). 비었거나
+    /// 파일 풀이 아니면 쓰지 않는다(옛 노드는 이 칸을 버린다).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub import_files: Vec<PoolImportFile>,
+}
+
+/// 파일 풀의 가져오기 폴더 이름(풀 루트 아래)
+pub const IMPORT_DIR: &str = "import";
+/// 풀 하나의 가져오기 폴더에서 알리는 파일 수 상한
+pub const MAX_IMPORT_FILES: usize = 200;
+
+/// 가져오기 폴더의 파일 하나(계획 97)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PoolImportFile {
+    /// 폴더 안 파일 이름(`/` 없음)
+    pub name: String,
+    pub size_bytes: u64,
+    /// 고친 시각(유닉스 밀리초)
+    pub modified_ms: u64,
+    /// 머리로 알아본 형식
+    pub format: ImportFileFormat,
+}
+
+/// 가져오기 폴더 파일의 알아본 형식. `unknown`은 가져올 때 원본 형식을 주어야 한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ImportFileFormat {
+    Qcow2,
+    Vmdk,
+    Raw,
+    Iso,
+    Unknown,
 }
 
 /// 노드의 iSCSI 로그인 상태(계획 91)
@@ -1508,7 +1547,8 @@ mod tests {
                 "gpu",
                 "deploy-gpus",
                 "gpu-default-policy",
-                "guest-tools"
+                "guest-tools",
+                "pool-import-files"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1731,7 +1771,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&GUEST_TOOLS));
+        assert_eq!(FEATURES.last(), Some(&POOL_IMPORT_FILES));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

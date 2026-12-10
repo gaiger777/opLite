@@ -21,7 +21,9 @@ use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{Capacity, LvInfo, RbdSpace, VgInfo, ZfsDataset};
-use orbivisor_types::node::{IscsiState, NodeSpec, NodeStatus, PoolState, SharedVgState};
+use orbivisor_types::node::{
+    IscsiState, NodeSpec, NodeStatus, PoolImportFile, PoolState, SharedVgState,
+};
 use orbivisor_types::resource::Kind;
 use orbivisor_types::storage::{
     IscsiChap, IscsiTarget, PoolBackend, StoragePool, StoragePoolSpec, USAGE_MIN_CHANGE,
@@ -82,6 +84,9 @@ const MOUNT_BACKOFF_MAX: Duration = Duration::from_secs(300);
 const GIB: u64 = 1 << 30;
 /// dir 풀 디렉터리 아래 자료 크기를 다시 재는 간격(디렉터리를 다 도는 일이라 풀 확인보다 드물게)
 pub const DATA_EVERY: Duration = Duration::from_secs(300);
+
+/// 파일 풀 확인의 결과: 공간과 가져오기 폴더의 파일(계획 97)
+type DirCheck = (DirSpace, Vec<PoolImportFile>);
 
 /// 풀 디렉터리 확인의 결과: 그 파일시스템의 용량과 장치
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -966,7 +971,7 @@ struct Pools {
     mount_timeout: Duration,
     check_timeout: Duration,
     /// 시간 안에 끝나지 않은 확인 작업(풀 id별). 끝날 때까지 그 풀은 건너뛴다.
-    stuck: HashMap<Uuid, JoinHandle<std::io::Result<DirSpace>>>,
+    stuck: HashMap<Uuid, JoinHandle<std::io::Result<DirCheck>>>,
     /// dir 풀의 자료 크기 재기(풀 id별)
     data: HashMap<Uuid, DataUsage>,
     /// 자료 크기를 다시 재는 간격([`DATA_EVERY`])
@@ -1135,7 +1140,17 @@ impl Pools {
                 Step::State(state) => {
                     states.insert(pool.name.clone(), state);
                 }
-                Step::Check(dir, not_responding) => checks.push((*pool, dir, not_responding)),
+                Step::Check(dir, not_responding) => {
+                    // 가져오기 폴더(계획 97)의 지난 목록 — 같은 파일은 머리를 다시 읽지 않는다
+                    let known = me
+                        .status
+                        .pools
+                        .get(&pool.name)
+                        .filter(|s| s.pool_id == pool.id)
+                        .map(|s| s.import_files.clone())
+                        .unwrap_or_default();
+                    checks.push((*pool, dir, not_responding, known));
+                }
                 Step::Lvm(vg, thinpool) => {
                     block_checks.push((*pool, self.spawn_lvm_check(pool.id, vg, thinpool)));
                 }
@@ -1399,6 +1414,7 @@ impl Pools {
                     ceph_fsid: None,
                     iscsi: None,
                     shared_vg: None,
+                    import_files: Vec::new(),
                 },
                 Ok(Ok(_)) => not_ready(id, format!("{vg}/{thinpool} is not a thin pool")),
                 Ok(Err(e)) => not_ready(id, e),
@@ -1424,6 +1440,7 @@ impl Pools {
                     ceph_fsid: None,
                     iscsi: None,
                     shared_vg: None,
+                    import_files: Vec::new(),
                 },
                 Ok(Ok(_)) => not_ready(
                     id,
@@ -1609,12 +1626,12 @@ impl Pools {
     /// 안에서 기다린다. 앞 확인이 아직 멈춰 있어 건너뛴 풀은 `None`.
     async fn check_all<'a>(
         &mut self,
-        checks: Vec<(&'a StoragePool, PathBuf, &'static str)>,
+        checks: Vec<(&'a StoragePool, PathBuf, &'static str, Vec<PoolImportFile>)>,
     ) -> Vec<(&'a StoragePool, Option<PoolState>)> {
         let deadline = Instant::now() + self.check_timeout;
         let mut out = Vec::new();
         let mut running = Vec::new();
-        for (pool, dir, not_responding) in checks {
+        for (pool, dir, not_responding, known) in checks {
             if let Some(task) = self.stuck.get(&pool.id) {
                 if !task.is_finished() {
                     out.push((pool, None));
@@ -1625,12 +1642,17 @@ impl Pools {
             let ops = self.ops.clone();
             let probe = format!(".opl-check-{}", self.node);
             let checked = dir.clone();
-            let task = tokio::task::spawn_blocking(move || ops.check(&checked, &probe));
+            let task = tokio::task::spawn_blocking(move || {
+                let space = ops.check(&checked, &probe)?;
+                // 확인이 된 풀만 가져오기 폴더를 읽는다(같은 시간 제한 안 — 멈춘 NFS는 위에서 걸린다)
+                let files = orbivisor_driver::import_dir::scan(&checked, &known);
+                Ok::<_, std::io::Error>((space, files))
+            });
             running.push((pool, dir, not_responding, task));
         }
         for (pool, dir, not_responding, mut task) in running {
             let state = match tokio::time::timeout_at(deadline, &mut task).await {
-                Ok(Ok(Ok(space))) => PoolState {
+                Ok(Ok(Ok((space, import_files)))) => PoolState {
                     pool_id: pool.id,
                     ready: true,
                     error: None,
@@ -1641,6 +1663,7 @@ impl Pools {
                     ceph_fsid: None,
                     iscsi: None,
                     shared_vg: None,
+                    import_files,
                 },
                 Ok(Ok(Err(e))) => not_ready(pool.id, format!("{}: {e}", dir.display())),
                 Ok(Err(e)) => not_ready(pool.id, format!("{}: {e}", dir.display())),
@@ -1696,6 +1719,8 @@ impl Pools {
                         .await
                         .unwrap_or_else(|_| Err("umount timed out".into()));
                     if result.is_ok() {
+                        // 마운트 위에서 만든 가져오기 폴더(계획 97)가 언마운트와 겨뤄 마운트 지점에 남았으면 비었을 때 지운다
+                        let _ = std::fs::remove_dir(orbivisor_driver::import_dir::dir_of(&dir));
                         let _ = std::fs::remove_dir(&dir);
                     }
                     finished
@@ -1710,6 +1735,7 @@ impl Pools {
         for entry in std::fs::read_dir(&self.mount_root)?.flatten() {
             let path = entry.path();
             if pool_dir(&path) && !keep.contains(&path) && !mounted.contains(&path) {
+                let _ = std::fs::remove_dir(orbivisor_driver::import_dir::dir_of(&path));
                 let _ = std::fs::remove_dir(&path);
             }
         }
@@ -2245,6 +2271,36 @@ mod tests {
             available_bytes: 40 * GIB,
             ..Default::default()
         }
+    }
+
+    /// 계획 97: 파일 풀 확인이 가져오기 폴더를 만들고 그 파일을 상태에 싣는다(넣고 빼면 다음 확인에 바뀐다).
+    #[tokio::test]
+    async fn dir_pools_list_their_import_folder() {
+        let mut s = setup().await;
+        s.pool(
+            "local",
+            PoolBackend::Dir {
+                path: s.local.clone(),
+            },
+            vec![],
+        )
+        .await;
+        s.pools.tick().await.unwrap();
+        assert!(s.states()["local"].import_files.is_empty());
+        let dir = s.local.join("import");
+        assert!(dir.is_dir());
+        std::fs::write(dir.join("cloud.qcow2"), b"QFI\xfb....").unwrap();
+        s.pools.tick().await.unwrap();
+        let files = s.states()["local"].import_files.clone();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "cloud.qcow2");
+        assert_eq!(
+            files[0].format,
+            orbivisor_types::node::ImportFileFormat::Qcow2
+        );
+        std::fs::remove_file(dir.join("cloud.qcow2")).unwrap();
+        s.pools.tick().await.unwrap();
+        assert!(s.states()["local"].import_files.is_empty());
     }
 
     /// dir 풀은 그 경로의 장치를 적고, 자료 크기는 따로 잰 뒤(재기가 끝나면 알림) 적는다. 다른 dir 풀 경로는 건너뛰라고

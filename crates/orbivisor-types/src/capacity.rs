@@ -1245,6 +1245,7 @@ mod tests {
             ceph_fsid: None,
             iscsi: None,
             shared_vg: None,
+            import_files: Vec::new(),
         }
     }
 

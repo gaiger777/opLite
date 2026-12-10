@@ -286,3 +286,5 @@
 1 febce0821cb6eddea51ba11996d0add86fcc89b1547bd2a2467cb26eb01318f9
 # 계획 96-6: GuestInfo.agent_kind·metrics(없으면 안 씀, GuestMetrics·GuestProcess) → 앞 판이 풂, 같은 번호
 1 12c949a0d2ed61608480c48f68fcb0ba06aad8736dcdbb4b6bf0dea3c495b5ee
+# 계획 97: PoolState.import_files(PoolImportFile — 비면 안 씀) → 앞 판이 풂, 같은 번호
+1 3000aac9a3462af8eb551c4575a24935fadcf6cd44bcf032b469400f90cb741c
