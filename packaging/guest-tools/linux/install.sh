@@ -109,7 +109,10 @@ install_oga() {
 	[ -f "$src" ] || { log "missing $src"; return 1; }
 	want=$(grep " linux/orbivisor-agent.$a\$" "$TOOLS/SHA256SUMS" | cut -d' ' -f1)
 	got=$(sha256_of "$src")
-	[ -n "$want" ] && [ "$want" = "$got" ] || { log "checksum mismatch for $src"; return 1; }
+	if [ -z "$want" ] || [ "$want" != "$got" ]; then
+		log "checksum mismatch for $src"
+		return 1
+	fi
 	mkdir -p "$R/usr/local/sbin" "$R/etc/orbivisor-agent/hooks.d/pre-freeze" "$R/etc/orbivisor-agent/hooks.d/post-thaw" \
 		"$R/etc/orbivisor-agent/health.d" || return 1
 	cp "$src" "$R/usr/local/sbin/orbivisor-agent.new" && chmod 0755 "$R/usr/local/sbin/orbivisor-agent.new" &&
@@ -133,7 +136,7 @@ install_oga() {
 	esac
 }
 
-log "start: kind=$KIND tools=$TOOLS version=$(cat "$TOOLS/VERSION" 2>/dev/null | head -n1)"
+log "start: kind=$KIND tools=$TOOLS version=$(head -n1 "$TOOLS/VERSION" 2>/dev/null)"
 if [ "$KIND" != orbivisor ] && qga_running; then
 	log "qemu-guest-agent is already running"
 	exit 0

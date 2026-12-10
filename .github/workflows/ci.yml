@@ -305,7 +305,13 @@ jobs:
   guest-agent-windows:
     runs-on: windows-latest
     steps:
+      # 드라이버 sysfs 고정물 경로에 `:`(PCI 주소)가 있어 Windows에 풀 수 없다 — 그 폴더만 빼고 받는다
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/crates/orbivisor-driver/tests/fixtures/
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc

@@ -33,7 +33,10 @@ if [ "$KIND" != orbivisor ]; then
 fi
 src="$TOOLS/freebsd/orbivisor-agent.amd64"
 want=$(grep " freebsd/orbivisor-agent.amd64\$" "$TOOLS/SHA256SUMS" | cut -d' ' -f1)
-[ -n "$want" ] && [ "$(sha256 -q "$src")" = "$want" ] || { log "checksum mismatch for $src"; exit 1; }
+if [ -z "$want" ] || [ "$(sha256 -q "$src")" != "$want" ]; then
+	log "checksum mismatch for $src"
+	exit 1
+fi
 install -m 0755 "$src" /usr/local/sbin/orbivisor-agent
 install -m 0555 "$TOOLS/freebsd/orbivisor_agent.rc" /usr/local/etc/rc.d/orbivisor_agent
 mkdir -p /usr/local/etc/orbivisor-agent
