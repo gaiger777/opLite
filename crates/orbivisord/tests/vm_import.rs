@@ -356,7 +356,7 @@ async fn checksum_mismatch_fails_the_run_and_leaves_no_volume() {
     assert!(import["status"]["vm"].is_null(), "{import}");
     assert_eq!(d.ctl_json(&["vm", "list"]).await, json!([]));
     assert_eq!(d.ctl_json(&["volume", "list"]).await, json!([]));
-    let left: Vec<_> = std::fs::read_dir(d.path("local")).unwrap().collect();
+    let left = common::pool_left(&d.path("local"));
     assert!(left.is_empty(), "{left:?}");
     let files: Vec<_> = std::fs::read_dir(import_dir(&d, &import))
         .unwrap()
