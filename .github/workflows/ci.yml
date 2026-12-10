@@ -241,13 +241,28 @@ jobs:
           packaging/restore-image/build.sh --arch x86_64 --version "$ORBIVISOR_VERSION" --out dist/restore-image/x86_64
           ORBIVISOR_RESTORE_IMAGE_DIR=dist/restore-image/x86_64 packaging/deb/build-deb.sh "$ORBIVISOR_VERSION" dist
           echo "deb=dist/orbivisor-restore-image_${ORBIVISOR_VERSION}_amd64.deb" >> "$GITHUB_OUTPUT"
+      # 게스트 도구(계획 96): 에이전트를 정적 musl(x86_64·aarch64)로 빌드해 도구 ISO를 만들고 넷째 꾸러미 orbivisor-guest-tools를
+      # 만든다. Windows MSI·FreeBSD 에이전트는 아직 없다(96-7 — --allow-missing).
+      - name: Guest tools ISO
+        id: tools
+        env:
+          ORBIVISOR_DEV_LICENSE: "1"
+        run: |
+          sudo apt-get install -y xorriso
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          packaging/guest-tools/build-agents.sh --out dist/guest-agents
+          packaging/guest-tools/build.sh --out dist/guest-tools --version "$ORBIVISOR_VERSION" --agents dist/guest-agents --allow-missing
+          ORBIVISOR_GUEST_TOOLS_ISO="dist/guest-tools/orbivisor-guest-tools-$ORBIVISOR_VERSION.iso" \
+            ORBIVISOR_RESTORE_IMAGE_DIR=dist/restore-image/x86_64 packaging/deb/build-deb.sh "$ORBIVISOR_VERSION" dist
+          echo "deb=dist/orbivisor-guest-tools_${ORBIVISOR_VERSION}_all.deb" >> "$GITHUB_OUTPUT"
       - name: Package info and contents
         env:
           DEB: ${{ steps.build.outputs.deb }}
           TRANS_DEB: ${{ steps.build.outputs.transitional }}
           IMAGE_DEB: ${{ steps.image.outputs.deb }}
+          TOOLS_DEB: ${{ steps.tools.outputs.deb }}
         run: |
-          for deb in "$DEB" "$TRANS_DEB" "$IMAGE_DEB"; do
+          for deb in "$DEB" "$TRANS_DEB" "$IMAGE_DEB" "$TOOLS_DEB"; do
             dpkg-deb --info "$deb"
             dpkg-deb --contents "$deb"
           done
