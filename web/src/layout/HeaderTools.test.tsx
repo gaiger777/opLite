@@ -66,7 +66,7 @@ describe("create launcher", () => {
       "Alerts & flows",
       "Access & connections",
     ]);
-    expect(options(panel)).toHaveLength(28);
+    expect(options(panel)).toHaveLength(30);
     await user.click(within(panel).getByRole("option", { name: "Storage pool" }));
     await waitFor(() => expect(where(router)).toBe("/storage-pools?create=1"));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

@@ -65,6 +65,14 @@ export const CATALOG: readonly CatalogEntry[] = [
     terms: "storage pool nfs lvm zfs ceph rbd iscsi",
     similar: true,
   },
+  // Ceph·SDN은 하나뿐인 설정이다: 세우기 작성기·서랍(`?create=1`)을 연다. 이미 세웠으면 그 화면이 상태를 보인다.
+  {
+    id: "ceph",
+    group: "storage",
+    to: "/ceph?create=1",
+    gate: { write: "ceph" },
+    terms: "ceph rbd cluster osd monitor setup",
+  },
   {
     id: "volume",
     group: "storage",
@@ -94,6 +102,13 @@ export const CATALOG: readonly CatalogEntry[] = [
     similar: true,
     gate: { privilege: "network.config" },
     terms: "network sdn vxlan vlan bridge subnet",
+  },
+  {
+    id: "sdn",
+    group: "network",
+    to: "/sdn?create=1",
+    gate: { write: "sdn" },
+    terms: "sdn ovn virtual network overlay setup",
   },
   {
     id: "router",

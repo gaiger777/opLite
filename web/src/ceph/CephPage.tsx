@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
 import { useCeph } from "@/ceph/ceph";
@@ -13,15 +14,17 @@ const CephSetup = lazy(() => import("@/ceph/create/load").then((m) => m.loadCeph
 
 /**
  * Orbivisor가 관리하는 Ceph. 없으면 admin에게 세우기 작성기(만들기 개편 CX-11 — 노드 지도에 역할을 칠하고 지금 차례로 실행)를,
- * 있으면 상태를 보인다. 세우기를 시작하면 끝내기 전까지 진행 지도를 그대로 둔다(만든 뒤에도 모니터·OSD·풀 단계가 이어진다).
+ * 있으면 상태를 보인다. `?create=1`(만들기 판의 "Ceph" 줄)이면 세우기를 열고 연다. 세우기를 시작하면 끝내기 전까지 진행
+ * 지도를 그대로 둔다(만든 뒤에도 모니터·OSD·풀 단계가 이어진다).
  */
 export function CephPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
   const ceph = useCeph(true);
   const [inWizard, setInWizard] = useState(false);
-  // 빈 상태의 주 단추를 눌러 세우기를 열었다.
-  const [opened, setOpened] = useState(false);
+  // 빈 상태의 주 단추를 눌러(또는 만들기 판의 `?create=1`로) 세우기를 열었다.
+  const [params, setParams] = useSearchParams();
+  const [opened, setOpened] = useState(params.get("create") === "1");
   const admin = perms.can("write", "ceph");
 
   return (
@@ -37,6 +40,15 @@ export function CephPage() {
             onDone={() => {
               setInWizard(false);
               setOpened(false);
+              if (params.has("create")) {
+                setParams(
+                  (p) => {
+                    p.delete("create");
+                    return p;
+                  },
+                  { replace: true },
+                );
+              }
             }}
           />
         </Suspense>

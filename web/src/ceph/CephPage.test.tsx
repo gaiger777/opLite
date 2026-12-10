@@ -210,6 +210,14 @@ it("follows the bootstrap stages before the monitors", async () => {
   expect(screen.queryByRole("button", { name: "Finish" })).not.toBeInTheDocument();
 });
 
+it("opens the setup straight away from the create board (?create=1)", async () => {
+  mockLists({ node: [NET_NODE, NODE_C] });
+  acceptSetup();
+  renderPage(<CephPage />, { url: "/?create=1" });
+  expect(await screen.findByRole("button", { name: /^First node: node-a/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Start the Ceph setup" })).not.toBeInTheDocument();
+});
+
 it("sends the networks the admin typed and makes a pool only with Ceph disks", async () => {
   mockLists({ node: [NODE], task: tasksDone(["t-ceph-n1"]) });
   const log = acceptSetup();
