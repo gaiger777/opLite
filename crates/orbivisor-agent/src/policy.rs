@@ -1,4 +1,4 @@
-//! 정책 파일(설계 §5.4, `/etc/orbivisor-agent/policy.toml`). 게스트 주인이 정한다. 파일이 없으면 도구 ISO에 든 기본 정책과
+//! 정책 파일(설계 §5.4, `/etc/orbivisor-agent/policy.toml`, Windows `%ProgramData%\Orbivisor\policy.toml`). 게스트 주인이 정한다. 파일이 없으면 도구 ISO에 든 기본 정책과
 //! 같은 값을 쓴다. 읽을 수 없는 정책이면 에이전트가 뜨지 않는다(오타 하나로 막아 둔 명령이 풀리지 않게).
 
 use std::path::{Component, Path};
@@ -6,8 +6,12 @@ use std::path::{Component, Path};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// 기본 정책(도구 ISO의 `linux/policy.toml`과 같은 파일)
+/// 기본 정책(도구 ISO의 `linux/policy.toml`과 같은 파일 — FreeBSD도 이것을 깐다)
+#[cfg(unix)]
 pub const DEFAULT_POLICY: &str = include_str!("../../../packaging/guest-tools/linux/policy.toml");
+/// Windows 기본 정책(MSI가 없을 때만 까는 `windows/policy.toml`)
+#[cfg(windows)]
+pub const DEFAULT_POLICY: &str = include_str!("../../../packaging/guest-tools/windows/policy.toml");
 
 /// 정책이 막지 않는 규약 명령(막으면 호스트가 에이전트를 찾지도 못한다)
 const ALWAYS_ALLOWED: &[&str] = &[
@@ -78,6 +82,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn the_default_policy_opens_only_what_file_restore_uses() {
         let p = Policy::parse(DEFAULT_POLICY).unwrap();
@@ -88,6 +93,21 @@ mod tests {
         assert!(!p.allows_file("relative/x") && !p.allows_file("/tmp/../etc/shadow"));
     }
 
+    /// 호스트의 Windows 파일 복원은 `powershell.exe -EncodedCommand`를 보낸다(orbivisor-types `guest_mkdir_command`).
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_default_policy_opens_powershell_for_file_restore() {
+        let p = Policy::parse(DEFAULT_POLICY).unwrap();
+        assert!(p.deny.is_empty());
+        assert!(p.allows_exec("powershell.exe"));
+        assert!(!p.allows_exec("cmd.exe"));
+        assert!(p.allows_file(r"C:\Users\u\restored.txt"));
+        assert!(!p.allows_file(r"relative\x") && !p.allows_file(r"C:\tmp\..\Windows\x"));
+        let p = Policy::parse("allow_file_paths = ['D:\\restore']").unwrap();
+        assert!(p.allows_file(r"D:\restore\a\b") && !p.allows_file(r"D:\restore2\x"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn deny_and_path_prefixes() {
         let p = Policy::parse(

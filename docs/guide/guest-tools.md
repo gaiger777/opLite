@@ -128,7 +128,15 @@ CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<�
 
 ## 한계
 
-- Windows MSI와 FreeBSD 에이전트는 아직 ISO에 없다(계획 96-7). 그때까지 Windows·FreeBSD의 `auto`는 qemu-ga 길만 된다.
+- Windows 에이전트(서비스 `OrbivisorAgent`, `%ProgramFiles%\Orbivisor\orbivisor-agent.exe`, 정책·훅·건강 검사는 `%ProgramData%\Orbivisor`
+  아래 `policy.toml`·`hooks\{pre-freeze,post-thaw}\*.ps1`·`health\*.ps1`)의 MSI는 CI가 만들지만(`orbivisor-agent-{x64,arm64}.msi`, 서명
+  없음) 아직 도구 ISO에 넣지 않는다. FreeBSD 에이전트(`/usr/local/etc/orbivisor-agent`)는 링크할 FreeBSD sysroot가 없어 빌드 확인만
+  한다. 그때까지 Windows·FreeBSD의 `auto`는 qemu-ga 길만 된다.
+- **Windows에서 Orbivisor 에이전트는 파일 시스템을 얼리지 못한다.** qemu-ga는 자체 VSS 공급자로 스냅샷 동안 쓰기를 붙잡지만, 이 에이전트는
+  공급자 없이 볼륨 캐시만 비우고(`FlushFileBuffers`) "얼리지 못함"으로 답한다 — 훅은 돌지만 스냅샷·백업은 crash-consistent 경고가 붙는다.
+  앱 일관 스냅샷이 필요한 Windows VM은 virtio-win의 qemu-ga를 쓴다(`kind: qemu_ga`). FreeBSD는 커널에 fsfreeze가 없어 늘 crash-consistent다.
+- Windows 기본 정책은 파일 복원이 보내는 `powershell.exe`를 `allow_exec`로 연다(사실상 모든 PowerShell 명령). 막으려면 빈 목록으로
+  고친다(그러면 파일 복원의 새 폴더 만들기·덮어쓰기가 실패한다). `orbivisor-update`는 Windows·FreeBSD에 없다(MSI·CD로 다시 깐다).
 - cloud-init 없는 Linux 템플릿에 에이전트를 미리 넣는 일(계획 96-8)은 아직 없다.
 - Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.
 - 게스트 지표는 기록(RRD)·차트가 없다 — 지금 값만(게스트 정보 60초마다).

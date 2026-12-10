@@ -1,7 +1,11 @@
-//! 자식 프로세스: `guest-exec`로 띄운 프로그램(출력을 스레드가 모음)과 훅·건강 검사 스크립트(시간 제한).
+//! 자식 프로세스: `guest-exec`로 띄운 프로그램(출력을 스레드가 모음)과 훅·건강 검사 스크립트(시간 제한). 스크립트는 유닉스면
+//! 실행 가능한 파일, Windows면 `*.ps1`(PowerShell로 돎)이다.
 
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
@@ -109,7 +113,10 @@ impl Job {
         let (err, err_truncated) = take(self.err.take());
         Ok(Some(Finished {
             code: status.code(),
+            #[cfg(unix)]
             signal: status.signal(),
+            #[cfg(windows)]
+            signal: None,
             out,
             err,
             out_truncated,
@@ -129,7 +136,8 @@ pub struct ScriptResult {
     pub timed_out: bool,
 }
 
-/// 디렉터리의 실행 가능한 일반 파일을 이름 차례로(`.`로 시작하거나 `~`로 끝나는 것은 뺌). 디렉터리가 없으면 빈 목록.
+/// 디렉터리의 스크립트(유닉스 실행 가능한 일반 파일, Windows `*.ps1`)를 이름 차례로(`.`로 시작하거나 `~`로 끝나는 것은 뺌).
+/// 디렉터리가 없으면 빈 목록.
 pub fn scripts_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -141,16 +149,52 @@ pub fn scripts_in(dir: &Path) -> Vec<PathBuf> {
             !name.starts_with('.') && !name.ends_with('~')
         })
         .map(|e| e.path())
-        .filter(|p| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        .filter(|p| is_script(p))
         .collect();
     out.sort();
     out
 }
 
-/// 스크립트를 `timeout` 안에 돌린다. 넘으면 그 프로세스 그룹을 죽인다(스크립트가 띄운 자식까지).
+#[cfg(unix)]
+fn is_script(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+fn is_script(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ps1"))
+        && std::fs::metadata(p).is_ok_and(|m| m.is_file())
+}
+
+/// 스크립트를 돌릴 명령: 유닉스는 그대로(새 프로세스 그룹 — 시간이 넘으면 그룹째 죽임)
+#[cfg(unix)]
+fn script_command(path: &Path) -> Command {
+    let mut cmd = Command::new(path);
+    cmd.process_group(0);
+    cmd
+}
+
+/// Windows는 `powershell -File`(실행 정책을 이 실행만 Bypass, 창 없음)
+#[cfg(windows)]
+fn script_command(path: &Path) -> Command {
+    /// CREATE_NO_WINDOW
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(path)
+    .creation_flags(NO_WINDOW);
+    cmd
+}
+
+/// 스크립트를 `timeout` 안에 돌린다. 넘으면 그 프로세스 무리(유닉스 프로세스 그룹, Windows 프로세스 나무)를 죽인다(스크립트가
+/// 띄운 자식까지).
 pub fn run_script(path: &Path, args: &[&str], timeout: Duration) -> ScriptResult {
     let name = path
         .file_name()
@@ -162,12 +206,11 @@ pub fn run_script(path: &Path, args: &[&str], timeout: Duration) -> ScriptResult
         output,
         timed_out: false,
     };
-    let mut child = match Command::new(path)
+    let mut child = match script_command(path)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()
     {
         Ok(c) => c,
@@ -205,6 +248,7 @@ pub fn run_script(path: &Path, args: &[&str], timeout: Duration) -> ScriptResult
     }
 }
 
+#[cfg(unix)]
 fn kill_group(child: &Child) {
     if let Ok(pid) = i32::try_from(child.id()) {
         // SAFETY: kill은 메모리를 건드리지 않는다. 음수 pid = 그 프로세스 그룹(process_group(0)으로 스크립트가 만든 그룹).
@@ -214,7 +258,59 @@ fn kill_group(child: &Child) {
     }
 }
 
-#[cfg(test)]
+/// `taskkill /T /F`로 프로세스 나무째 죽인다.
+#[cfg(windows)]
+fn kill_group(child: &Child) {
+    let _ = Command::new("taskkill.exe")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn powershell_scripts_are_listed_and_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("20-bad.ps1"), "Write-Output bad; exit 3").unwrap();
+        std::fs::write(
+            dir.path().join("10-good.PS1"),
+            "Write-Output \"good $($args[0])\"",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("30-not-ps.cmd"), "exit 0").unwrap();
+        std::fs::write(dir.path().join(".hidden.ps1"), "exit 0").unwrap();
+        let list = scripts_in(dir.path());
+        let names: Vec<_> = list
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, ["10-good.PS1", "20-bad.ps1"]);
+        let good = run_script(&list[0], &["freeze"], Duration::from_secs(60));
+        assert!(good.ok && !good.timed_out, "{good:?}");
+        assert_eq!(good.output.trim_end(), "good freeze");
+        let bad = run_script(&list[1], &[], Duration::from_secs(60));
+        assert!(!bad.ok);
+        assert_eq!(bad.output.trim_end(), "bad");
+    }
+
+    #[test]
+    fn a_slow_script_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("slow.ps1");
+        std::fs::write(&p, "Write-Output start; Start-Sleep -Seconds 60").unwrap();
+        let t = Instant::now();
+        let r = run_script(&p, &[], Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(30));
+        assert!(r.timed_out && !r.ok, "{r:?}");
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 

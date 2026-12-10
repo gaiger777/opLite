@@ -1,5 +1,6 @@
 //! 게스트 파일 내용 읽기(`/etc/os-release`, `/proc/self/mountinfo`, `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`,
-//! `/proc/<pid>/stat`). 모두 문자열을 받는 순수 함수라 어느 운영체제에서나 시험한다.
+//! `/proc/<pid>/stat`)와 FreeBSD·Windows 값 꾸미기(os-release 꼴 만들기, 상위 프로세스). 모두 순수 함수라 어느 운영체제에서나
+//! 시험한다.
 
 use std::collections::BTreeMap;
 
@@ -242,6 +243,137 @@ pub fn pid_stat(text: &str) -> Option<ProcStat> {
     })
 }
 
+/// `freebsd-version` 출력(예: `14.1-RELEASE-p5`) → os-release 꼴(`/etc/os-release`가 없는 옛 FreeBSD)
+#[cfg(any(target_os = "freebsd", test))]
+pub fn freebsd_os_release(version: &str) -> String {
+    let version = version.trim();
+    let id = version.split('-').next().unwrap_or(version);
+    format!(
+        "NAME=FreeBSD\nID=freebsd\nVERSION={}\nVERSION_ID={}\nPRETTY_NAME={}\n",
+        quote(version),
+        quote(id),
+        quote(&format!("FreeBSD {version}"))
+    )
+}
+
+/// Windows 판 정보(`RtlGetVersion`과 레지스트리 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`)
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Default)]
+pub struct WinVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub build: u32,
+    /// `ProductName`(예: `Windows 10 Pro` — Windows 11도 10이라 적혀 있다)
+    pub product: String,
+    /// `DisplayVersion`(예: `24H2`), 옛 판은 없음
+    pub display_version: String,
+    /// `InstallationType`(`Client`·`Server`·`Server Core`)
+    pub installation_type: String,
+}
+
+/// Windows 판 → os-release 꼴. qemu-ga Windows `guest-get-osinfo`와 같은 값: `id` `mswindows`(호스트가 이것으로 Windows를
+/// 안다), `version`·`version-id`(`Microsoft Windows 11`·`11`, 서버는 `Microsoft Windows Server 2022`·`2022`),
+/// `variant`·`variant-id`(`client`·`server`). 빌드 22000 이상인데 이름이 `Windows 10`이면 `Windows 11`로 고친다.
+#[cfg(any(windows, test))]
+pub fn windows_os_release(v: &WinVersion) -> String {
+    let server = v.installation_type.contains("Server") || v.product.contains("Server");
+    let mut product = v.product.trim().to_string();
+    if !server && v.build >= 22000 && product.starts_with("Windows 10") {
+        product.replace_range(..10, "Windows 11");
+    }
+    if product.is_empty() {
+        product = "Windows".into();
+    }
+    let version_id = if server {
+        product
+            .split_ascii_whitespace()
+            .find(|w| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()))
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{}.{}", v.major, v.minor))
+    } else if v.build >= 22000 {
+        "11".into()
+    } else {
+        v.major.to_string()
+    };
+    let (variant, name) = if server {
+        ("server", format!("Microsoft Windows Server {version_id}"))
+    } else {
+        ("client", format!("Microsoft Windows {version_id}"))
+    };
+    let pretty = match v.display_version.trim() {
+        "" => product,
+        d => format!("{product} {d}"),
+    };
+    format!(
+        "NAME=\"Microsoft Windows\"\nID=mswindows\nVERSION={}\nVERSION_ID={}\nPRETTY_NAME={}\nVARIANT={variant}\nVARIANT_ID={variant}\n",
+        quote(&name),
+        quote(&version_id),
+        quote(&pretty)
+    )
+}
+
+/// os-release 값 따옴표(`"`·`\` 풀기는 [`os_release`]가 한다)
+#[cfg(any(windows, target_os = "freebsd", test))]
+fn quote(v: &str) -> String {
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('"');
+    for c in v.chars().filter(|c| *c != '\n') {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// 프로세스 표본 하나(누적 CPU 시간의 단위는 운영체제마다 — FreeBSD 마이크로초, Windows 100ns)
+#[cfg(any(windows, target_os = "freebsd", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcSample {
+    pub pid: u32,
+    pub name: String,
+    pub cpu: u64,
+    /// 상주 메모리(바이트)
+    pub rss: u64,
+}
+
+/// 상위 프로세스 `max`개(`{name, pid, cpu_percent, rss}` — CPU 차례, 같으면 RSS 차례). `prev`는 앞 표본의 pid → 누적 CPU,
+/// `elapsed`는 두 표본 사이 벽시계 시간(같은 단위). 사용률은 코어 하나 기준(top과 같음)이고 앞 표본이 없으면 0이다.
+#[cfg(any(windows, target_os = "freebsd", test))]
+pub fn top_processes(
+    prev: Option<&std::collections::HashMap<u32, u64>>,
+    now: &[ProcSample],
+    elapsed: u64,
+    max: usize,
+) -> Vec<serde_json::Value> {
+    let mut top: Vec<(f64, &ProcSample)> = now
+        .iter()
+        .map(|p| {
+            let pct = match prev {
+                Some(prev) if elapsed > 0 => {
+                    let before = prev.get(&p.pid).copied().unwrap_or(0);
+                    round2(100.0 * p.cpu.saturating_sub(before) as f64 / elapsed as f64)
+                }
+                _ => 0.0,
+            };
+            (pct, p)
+        })
+        .collect();
+    top.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.rss.cmp(&a.1.rss)));
+    top.iter()
+        .take(max)
+        .map(|(pct, p)| {
+            serde_json::json!({
+                "name": crate::proto::cap(p.name.clone()),
+                "pid": p.pid,
+                "cpu_percent": pct,
+                "rss": p.rss,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,5 +502,80 @@ garbage line
         assert_eq!(p.ticks, 40);
         assert_eq!(p.rss_pages, 300);
         assert!(pid_stat("1 (x) S 1").is_none());
+    }
+
+    #[test]
+    fn freebsd_version_becomes_os_release() {
+        let m = os_release(&freebsd_os_release("14.1-RELEASE-p5\n"));
+        assert_eq!(m["ID"], "freebsd");
+        assert_eq!(m["VERSION_ID"], "14.1");
+        assert_eq!(m["VERSION"], "14.1-RELEASE-p5");
+        assert_eq!(m["PRETTY_NAME"], "FreeBSD 14.1-RELEASE-p5");
+    }
+
+    #[test]
+    fn windows_versions_look_like_qemu_ga() {
+        let win11 = WinVersion {
+            major: 10,
+            minor: 0,
+            build: 26100,
+            product: "Windows 10 Pro".into(),
+            display_version: "24H2".into(),
+            installation_type: "Client".into(),
+        };
+        let m = os_release(&windows_os_release(&win11));
+        assert_eq!(m["ID"], "mswindows");
+        assert_eq!(m["NAME"], "Microsoft Windows");
+        assert_eq!(m["PRETTY_NAME"], "Windows 11 Pro 24H2");
+        assert_eq!(m["VERSION"], "Microsoft Windows 11");
+        assert_eq!(m["VERSION_ID"], "11");
+        assert_eq!(m["VARIANT_ID"], "client");
+
+        let win10 = WinVersion {
+            build: 19045,
+            display_version: "22H2".into(),
+            ..win11.clone()
+        };
+        let m = os_release(&windows_os_release(&win10));
+        assert_eq!(m["PRETTY_NAME"], "Windows 10 Pro 22H2");
+        assert_eq!(m["VERSION_ID"], "10");
+
+        let server = WinVersion {
+            build: 20348,
+            product: "Windows Server 2022 \"Datacenter\"".into(),
+            display_version: String::new(),
+            installation_type: "Server".into(),
+            ..win11
+        };
+        let m = os_release(&windows_os_release(&server));
+        assert_eq!(m["VERSION"], "Microsoft Windows Server 2022");
+        assert_eq!(m["VERSION_ID"], "2022");
+        assert_eq!(m["VARIANT"], "server");
+        assert_eq!(m["PRETTY_NAME"], "Windows Server 2022 \"Datacenter\"");
+    }
+
+    #[test]
+    fn top_processes_are_ordered_by_cpu_then_memory() {
+        let p = |pid, cpu, rss| ProcSample {
+            pid,
+            name: format!("p{pid}"),
+            cpu,
+            rss,
+        };
+        let now = [p(1, 150, 10), p(2, 100, 99), p(3, 500, 5), p(4, 0, 50)];
+        // 앞 표본이 없으면 사용률 0, RSS 차례
+        let first = top_processes(None, &now, 1000, 2);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0]["pid"], 2);
+        assert_eq!(first[0]["cpu_percent"], 0.0);
+        assert_eq!(first[1]["pid"], 4);
+        let prev = std::collections::HashMap::from([(1, 100), (2, 100), (3, 0)]);
+        let top = top_processes(Some(&prev), &now, 1000, 10);
+        let order: Vec<u64> = top.iter().map(|v| v["pid"].as_u64().unwrap()).collect();
+        assert_eq!(order, [3, 1, 2, 4]);
+        assert_eq!(top[0]["cpu_percent"], 50.0);
+        assert_eq!(top[1]["cpu_percent"], 5.0);
+        assert_eq!(top[0]["name"], "p3");
+        assert_eq!(top[0]["rss"], 5);
     }
 }
