@@ -35,6 +35,28 @@ pub enum QmpError {
     },
 }
 
+/// QEMU의 fd 묶음(`query-fdsets`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdSet {
+    pub id: u64,
+    /// 넘길 때 붙인 이름표(첫 fd의 것)
+    pub opaque: Option<String>,
+}
+
+/// CD 매체 fd 묶음의 이름표 머리(계획 98-3): `medium:<드라이브>:<경로>`. 매체 묶음은 꺼낼 때까지 남겨 두고(읽기 전용이라
+/// 공유 읽기 잠금뿐이다) [`QmpClient::query_block_media`]가 이 이름표로 `/dev/fdset/N`의 매체 경로를 되찾는다.
+pub const MEDIUM_OPAQUE: &str = "medium:";
+
+/// 드라이브 `base`의 매체 `path`를 넘기는 fd 묶음의 이름표
+pub fn medium_opaque(base: &str, path: &Path) -> String {
+    format!("{MEDIUM_OPAQUE}{base}:{}", path.display())
+}
+
+/// [`medium_opaque`]의 (드라이브, 경로)
+fn parse_medium_opaque(opaque: &str) -> Option<(&str, &str)> {
+    opaque.strip_prefix(MEDIUM_OPAQUE)?.split_once(':')
+}
+
 /// QEMU가 보낸 비동기 이벤트 (SHUTDOWN, STOP, RESUME 등)
 #[derive(Debug, Clone, PartialEq)]
 pub struct QmpEvent {
@@ -558,13 +580,21 @@ impl QmpClient {
             .ok_or_else(|| QmpError::Protocol(format!("add-fd: {ret}")))
     }
 
-    /// 있는 fd 묶음의 번호들(`query-fdsets`)
-    pub async fn query_fdsets(&self) -> Result<Vec<u64>, QmpError> {
+    /// 있는 fd 묶음들(`query-fdsets`): 번호와 첫 fd의 이름표
+    pub async fn query_fdsets(&self) -> Result<Vec<FdSet>, QmpError> {
         let ret = self.execute("query-fdsets", None).await?;
         let sets = ret
             .as_array()
             .ok_or_else(|| QmpError::Protocol(format!("query-fdsets: {ret}")))?;
-        Ok(sets.iter().filter_map(|s| s["fdset-id"].as_u64()).collect())
+        Ok(sets
+            .iter()
+            .filter_map(|s| {
+                Some(FdSet {
+                    id: s["fdset-id"].as_u64()?,
+                    opaque: s["fds"][0]["opaque"].as_str().map(str::to_string),
+                })
+            })
+            .collect())
     }
 
     /// fd 묶음 `fdset`을 지운다(`remove-fd`): QEMU가 넘겨받은 원본을 닫는다. 그 fd로 연 블록 노드는 복제한 fd를 쥐고
@@ -1156,7 +1186,7 @@ impl QmpClient {
         let blocks = ret
             .as_array()
             .ok_or_else(|| QmpError::Protocol(format!("query-block: {ret}")))?;
-        Ok(blocks
+        let mut media: Vec<(String, Option<PathBuf>)> = blocks
             .iter()
             .filter_map(|b| {
                 let qdev = b["qdev"].as_str()?;
@@ -1167,7 +1197,31 @@ impl QmpClient {
                 let file = b["inserted"]["file"].as_str().map(PathBuf::from);
                 Some((id.to_string(), file))
             })
-            .collect())
+            .collect();
+        // fd로 넘긴 매체(계획 98-3)는 그 묶음의 이름표가 경로다.
+        if media
+            .iter()
+            .any(|(_, f)| f.as_ref().is_some_and(|f| f.starts_with("/dev/fdset/")))
+        {
+            let sets = self.query_fdsets().await?;
+            for (_, file) in media.iter_mut() {
+                let Some(set) = file
+                    .as_ref()
+                    .and_then(|f| f.to_str()?.strip_prefix("/dev/fdset/")?.parse::<u64>().ok())
+                else {
+                    continue;
+                };
+                let path = sets
+                    .iter()
+                    .find(|s| s.id == set)
+                    .and_then(|s| parse_medium_opaque(s.opaque.as_deref()?))
+                    .map(|(_, p)| PathBuf::from(p));
+                if let Some(path) = path {
+                    *file = Some(path);
+                }
+            }
+        }
+        Ok(media)
     }
 
     /// 장치(BlockBackend)마다 붙은 맨 위 노드 이름(`query-block`의 `inserted.node-name`, 암묵 필터는 QEMU가 건너뛴다). 라이브
@@ -1527,9 +1581,16 @@ pub async fn change_drive_medium(
             .find(|n| !old.contains(n) && !old.contains(&format!("{n}-file")))
             .expect("a free node name");
         let file = format!("{node}-file");
+        // opld가 열어 넘긴다(계획 98-3). 묶음은 이 매체를 꺼낼 때 지운다.
+        let set = qmp
+            .add_fd(
+                &medium_opaque(&base, path),
+                std::fs::File::open(path)?.into(),
+            )
+            .await?;
         let open = async {
             qmp.blockdev_add(json!({
-                "driver": "file", "filename": path.display().to_string(),
+                "driver": "file", "filename": format!("/dev/fdset/{set}"),
                 "node-name": file, "read-only": true,
             }))
             .await?;
@@ -1542,22 +1603,24 @@ pub async fn change_drive_medium(
             // 정리 실패는 처음 오류를 가리지 않는다(없는 노드를 닫는 오류 등). 넣은 매체는 그대로다.
             let _ = qmp.blockdev_del(&node).await;
             let _ = qmp.blockdev_del(&file).await;
+            let _ = qmp.remove_fdset(set).await;
             return Err(e);
         }
-        opened = Some((node, file));
+        opened = Some((node, file, set));
     }
     let swap = async {
         qmp.blockdev_open_tray(&dev, true).await?;
         qmp.blockdev_remove_medium(&dev).await?;
-        if let Some((node, _)) = &opened {
+        if let Some((node, _, _)) = &opened {
             qmp.blockdev_insert_medium(&dev, node).await?;
         }
         Ok(())
     };
     if let Err(e) = swap.await {
-        if let Some((node, file)) = &opened {
+        if let Some((node, file, set)) = &opened {
             let _ = qmp.blockdev_del(node).await;
             let _ = qmp.blockdev_del(file).await;
+            let _ = qmp.remove_fdset(*set).await;
         }
         let _ = qmp.blockdev_close_tray(&dev).await;
         return Err(e);
@@ -1567,6 +1630,14 @@ pub async fn change_drive_medium(
         old.iter().partition(|n| !n.ends_with("-file"));
     for n in raws.into_iter().chain(files) {
         let _ = qmp.blockdev_del(n).await;
+    }
+    // 꺼낸 매체의 묶음(넣은 것 말고 이 드라이브의 것)
+    let kept = opened.as_ref().map(|(_, _, set)| *set);
+    for set in qmp.query_fdsets().await.unwrap_or_default() {
+        let drive = set.opaque.as_deref().and_then(parse_medium_opaque);
+        if drive.is_some_and(|(d, _)| d == base) && Some(set.id) != kept {
+            let _ = qmp.remove_fdset(set.id).await;
+        }
     }
     qmp.blockdev_close_tray(&dev).await
 }
@@ -1888,7 +1959,8 @@ mod tests {
             .getfd("tap0", std::fs::File::open(&disk).unwrap().into())
             .await
             .unwrap();
-        assert_eq!(client.query_fdsets().await.unwrap(), [3, 100]);
+        let sets = client.query_fdsets().await.unwrap();
+        assert_eq!(sets.iter().map(|s| s.id).collect::<Vec<_>>(), [3, 100]);
         client.remove_fdset(3).await.unwrap();
         let seen = server.await.unwrap();
         assert_eq!(seen[0], (json!("qmp_capabilities"), Value::Null, vec![]));
@@ -3398,13 +3470,51 @@ mod tests {
         ("blockdev-del", json!({ "node-name": node }), json!({}))
     }
 
-    /// 빈 드라이브에 넣기: 노드를 연 뒤 트레이를 강제로 열고, 빈 매체를 빼고, 넣고, 닫는다.
+    /// 매체 파일 둘(a, b)을 `dir`에 만든다.
+    fn media(dir: &Path) -> (PathBuf, PathBuf) {
+        let (a, b) = (dir.join("a.raw"), dir.join("b.raw"));
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        (a, b)
+    }
+
+    /// opld가 연 매체를 넘긴다(계획 98-3): 이름표는 드라이브와 경로, QEMU가 고른 묶음 번호 `set`
+    fn pass(path: &Path, set: u64) -> (&'static str, Value, Value) {
+        (
+            "add-fd",
+            json!({ "opaque": medium_opaque("cd1", path) }),
+            json!({ "fdset-id": set, "fd": 30 }),
+        )
+    }
+
+    fn fdset(set: u64) -> String {
+        format!("/dev/fdset/{set}")
+    }
+
+    fn fdsets(sets: &[(u64, Option<String>)]) -> (&'static str, Value, Value) {
+        let ret = sets
+            .iter()
+            .map(|(id, opaque)| match opaque {
+                Some(o) => json!({ "fdset-id": id, "fds": [{ "fd": 30, "opaque": o }] }),
+                None => json!({ "fdset-id": id, "fds": [] }),
+            })
+            .collect();
+        ("query-fdsets", Value::Null, ret)
+    }
+
+    fn remove(set: u64) -> (&'static str, Value, Value) {
+        ("remove-fd", json!({ "fdset-id": set }), json!({}))
+    }
+
+    /// 빈 드라이브에 넣기: 매체를 넘겨 노드를 연 뒤 트레이를 강제로 열고, 빈 매체를 빼고, 넣고, 닫는다. 넣은 매체의
+    /// 묶음은 남긴다.
     #[tokio::test]
     async fn change_medium_inserts_into_an_empty_drive() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3413,11 +3523,13 @@ mod tests {
                         flat,
                         nodes(&["disk0", "disk0-file", "cd10", "cd10-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    pass(&a, 5),
+                    open_file(&fdset(5), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1"),
+                    fdsets(&[(5, Some(medium_opaque("cd1", &a)))]),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3426,13 +3538,14 @@ mod tests {
     }
 
     /// 매체 바꾸기: 새 매체를 쓰지 않은 이름(`cd1-1`, 그다음 `cd1`)의 노드로 먼저 열고, 트레이를 열어 바꿔 넣은 뒤
-    /// 옛 노드를 닫는다(트레이는 한 번만 연다).
+    /// 옛 노드를 닫고 이 드라이브의 옛 묶음만 지운다(다른 드라이브·디스크 묶음은 그대로, 트레이는 한 번만 연다).
     #[tokio::test]
     async fn change_medium_replaces_the_medium() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, b) = media(dir.path());
         let flat = json!({ "flat": true });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/b.raw"))),
+            change_medium(&client, 1, Some(&b)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3441,20 +3554,28 @@ mod tests {
                         flat.clone(),
                         nodes(&["disk0", "cd1", "cd1-file"])
                     ),
-                    open_file("/pools/iso/b.raw", "cd1-1"),
+                    pass(&b, 6),
+                    open_file(&fdset(6), "cd1-1"),
                     open_raw("cd1-1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1-1"),
                     del("cd1"),
                     del("cd1-file"),
+                    fdsets(&[
+                        (5, Some(medium_opaque("cd1", &a))),
+                        (6, Some(medium_opaque("cd1", &b))),
+                        (7, Some(medium_opaque("cd0", &a))),
+                        (100, None),
+                    ]),
+                    remove(5),
                     tray("blockdev-close-tray"),
                 ],
             )
         );
         r.unwrap();
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3463,13 +3584,19 @@ mod tests {
                         flat,
                         nodes(&["disk0", "cd1-1", "cd1-1-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    pass(&a, 8),
+                    open_file(&fdset(8), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1"),
                     del("cd1-1"),
                     del("cd1-1-file"),
+                    fdsets(&[
+                        (6, Some(medium_opaque("cd1", &b))),
+                        (8, Some(medium_opaque("cd1", &a))),
+                    ]),
+                    remove(6),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3477,11 +3604,12 @@ mod tests {
         r.unwrap();
     }
 
-    /// 빼기: 매체를 빼고 노드를 닫고 트레이를 닫아 빈 드라이브로 둔다. 앞서 실패하고 남은 file 노드만 있어도 닫고,
-    /// 노드를 닫지 못해도 트레이는 닫는다.
+    /// 빼기: 매체를 빼고 노드를 닫고 그 묶음을 지우고 트레이를 닫아 빈 드라이브로 둔다. 앞서 실패하고 남은 file 노드만
+    /// 있어도 닫고, 노드를 닫지 못해도 트레이는 닫는다.
     #[tokio::test]
     async fn change_medium_ejects_and_closes_leftover_nodes() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let busy = json!({ "error": { "class": "GenericError", "desc": "Node cd1 is in use" } });
         let (r, ()) = tokio::join!(
@@ -3498,6 +3626,8 @@ mod tests {
                     tray("blockdev-remove-medium"),
                     ("blockdev-del", json!({ "node-name": "cd1" }), busy),
                     del("cd1-file"),
+                    fdsets(&[(5, Some(medium_opaque("cd1", &a)))]),
+                    remove(5),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3512,6 +3642,7 @@ mod tests {
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     del("cd1-2-file"),
+                    fdsets(&[]),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3519,16 +3650,18 @@ mod tests {
         r.unwrap();
     }
 
-    /// 새 매체를 열지 못하면 연 노드만 닫고 트레이는 건드리지 않는다(넣은 매체 그대로). 넣기가 실패하면 연 노드를
-    /// 닫고 트레이를 닫은 뒤 처음 오류를 돌려준다(정리 오류는 가리지 않는다).
+    /// 새 매체를 열지 못하면 연 노드와 넘긴 묶음만 지우고 트레이는 건드리지 않는다(넣은 매체 그대로). 넣기가 실패하면
+    /// 연 노드·묶음을 지우고 트레이를 닫은 뒤 처음 오류를 돌려준다(정리 오류는 가리지 않는다). 없는 매체 파일은 opld가
+    /// 열다 실패한다.
     #[tokio::test]
     async fn change_medium_cleans_up_after_a_failure() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let failed = json!({ "error": { "class": "GenericError", "desc": "Could not open" } });
         let gone = json!({ "error": { "class": "GenericError", "desc": "Failed to find node" } });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3537,10 +3670,12 @@ mod tests {
                         flat.clone(),
                         nodes(&["cd1", "cd1-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1-1"),
+                    pass(&a, 5),
+                    open_file(&fdset(5), "cd1-1"),
                     ("blockdev-add", open_raw("cd1-1").1, failed.clone()),
                     ("blockdev-del", json!({ "node-name": "cd1-1" }), gone),
                     del("cd1-1-file"),
+                    remove(5),
                 ],
             )
         );
@@ -3549,18 +3684,20 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
-                    ("query-named-block-nodes", flat, nodes(&[])),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    ("query-named-block-nodes", flat.clone(), nodes(&[])),
+                    pass(&a, 6),
+                    open_file(&fdset(6), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     ("blockdev-insert-medium", insert("cd1").1, failed),
                     del("cd1"),
                     del("cd1-file"),
+                    remove(6),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3569,6 +3706,15 @@ mod tests {
             QmpError::Command { desc, .. } => assert_eq!(desc, "Could not open"),
             other => panic!("unexpected error: {other:?}"),
         }
+        let gone = dir.path().join("gone.raw");
+        let (r, ()) = tokio::join!(
+            change_medium(&client, 1, Some(&gone)),
+            expect_commands(
+                &mut fake,
+                vec![("query-named-block-nodes", flat, nodes(&[]))]
+            )
+        );
+        assert!(matches!(r.unwrap_err(), QmpError::Io(_)));
     }
 
     /// 트레이가 열린 장치인지(`query-block`의 `tray_open`)
@@ -3625,10 +3771,19 @@ mod tests {
             { "device": "", "qdev": "cd0-dev", "removable": true, "tray_open": false,
               "inserted": { "file": "/pools/iso/u.raw", "node-name": "cd0", "ro": true } },
             { "device": "", "qdev": "/machine/peripheral/cd1-dev", "removable": true, "tray_open": false },
+            { "device": "", "qdev": "cd2-dev", "removable": true, "tray_open": false,
+              "inserted": { "file": "/dev/fdset/5", "node-name": "cd2", "ro": true } },
             { "device": "", "removable": false }
         ]);
-        let (r, cmd) = tokio::join!(client.query_block_media(), reply(&mut fake, ret));
-        assert_eq!(cmd["execute"], "query-block");
+        // fd로 넘긴 매체(계획 98-3)는 묶음의 이름표에서 경로를 읽는다.
+        let sets = json!([
+            { "fdset-id": 5, "fds": [{ "fd": 30, "opaque": "medium:cd2:/pools/iso/a,b.raw" }] },
+            { "fdset-id": 100, "fds": [] }
+        ]);
+        let (r, ()) = tokio::join!(client.query_block_media(), async {
+            fake.answer("query-block", json!({ "return": ret })).await;
+            fake.answer("query-fdsets", json!({ "return": sets })).await;
+        });
         assert_eq!(
             r.unwrap(),
             [
@@ -3641,6 +3796,10 @@ mod tests {
                     Some(PathBuf::from("/pools/iso/u.raw"))
                 ),
                 ("cd1-dev".to_string(), None),
+                (
+                    "cd2-dev".to_string(),
+                    Some(PathBuf::from("/pools/iso/a,b.raw"))
+                ),
             ]
         );
     }

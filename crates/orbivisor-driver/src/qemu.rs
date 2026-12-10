@@ -2782,6 +2782,8 @@ impl Hypervisor for QemuHypervisor {
                 "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
+        // 파일·블록 디스크는 opld가 열어 넘긴다(계획 98-3). 묶음은 노드를 연 뒤 지운다.
+        let opened = crate::disk_fds::open_disk(disk)?;
         let mut source = match disk.kind {
             DiskKind::File => json!({ "driver": "file", "filename": disk.path }),
             DiskKind::Block => json!({ "driver": "host_device", "filename": disk.path }),
@@ -2827,7 +2829,24 @@ impl Hypervisor for QemuHypervisor {
         if disk.discard {
             source["discard"] = json!("unmap");
         }
-        qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await?;
+        let mut sets = Vec::new();
+        let mut backing = None;
+        if let Some(opened) = opened {
+            match pass_disk(qmp, &node, opened, &mut sets).await {
+                Ok((filename, chain)) => {
+                    source["filename"] = json!(filename);
+                    backing = chain;
+                }
+                Err(e) => {
+                    release_fdsets(qmp, id, &sets).await;
+                    return Err(e);
+                }
+            }
+        }
+        if let Err(e) = qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await {
+            release_fdsets(qmp, id, &sets).await;
+            return Err(e);
+        }
         let format = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
             ImageFormat::Raw => "raw",
@@ -2855,6 +2874,9 @@ impl Hypervisor for QemuHypervisor {
         }
         let added = async {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            if let Some(chain) = backing {
+                layer["backing"] = chain;
+            }
             if disk.read_only {
                 layer["read-only"] = json!(true);
             }
@@ -2866,6 +2888,8 @@ impl Hypervisor for QemuHypervisor {
             qmp_call(qmp.device_add(dev), "QMP device_add").await
         }
         .await;
+        // 노드가 넘긴 fd를 복제해 쥐었다(실패했으면 아무도 쓰지 않는다).
+        release_fdsets(qmp, id, &sets).await;
         if let Err(e) = added {
             // 연 노드를 거꾸로 닫는다(형식 노드가 파일 노드를 쥔다).
             for node in opened.iter().rev() {
@@ -3782,7 +3806,54 @@ fn volatile_bitmaps(disks: &[BlockNode]) -> bool {
         .any(|b| b.name.starts_with(BITMAP_PREFIX) && !b.persistent)
 }
 
-/// 켤 때 넘긴 fd 묶음(`-add-fd`)을 모두 지운다(계획 98-2). 갓 뜬 QEMU의 묶음은 모두 그것이다. 실패는 경고만 남긴다.
+/// 연 디스크를 QEMU에 넘긴다(계획 98-3, 이름표 `node`): 디스크 파일 노드의 `filename`(`/dev/fdset/N`)과 형식 노드의
+/// `backing`(체인을 명시한 json, 끝 이미지는 헤더에 backing이 없다)을 돌려준다. 넘긴 묶음은 `sets`에 적는다 — 노드를 연
+/// 뒤(실패해도) 호출자가 [`release_fdsets`]로 지운다.
+async fn pass_disk(
+    qmp: &QmpClient,
+    node: &str,
+    opened: crate::disk_fds::OpenedDisk,
+    sets: &mut Vec<u64>,
+) -> Result<(String, Option<serde_json::Value>), DriverError> {
+    let set = qmp_call(qmp.add_fd(node, opened.file), "QMP add-fd").await?;
+    sets.push(set);
+    let mut images = Vec::new();
+    for (k, (file, format)) in opened.backing.into_iter().enumerate() {
+        let set = qmp_call(qmp.add_fd(&format!("{node}-b{k}"), file), "QMP add-fd").await?;
+        sets.push(set);
+        images.push((set, format));
+    }
+    let mut chain = None;
+    for (set, format) in images.into_iter().rev() {
+        let driver = match format {
+            ImageFormat::Qcow2 => "qcow2",
+            ImageFormat::Raw => "raw",
+        };
+        let mut image = json!({
+            "driver": driver,
+            "read-only": true,
+            "file": { "driver": "file", "filename": format!("/dev/fdset/{set}"), "read-only": true },
+        });
+        if let Some(below) = chain {
+            image["backing"] = below;
+        }
+        chain = Some(image);
+    }
+    Ok((format!("/dev/fdset/{}", sets[0]), chain))
+}
+
+/// 넘긴 fd 묶음 `sets`를 지운다: QEMU가 원본을 닫는다(노드는 복제한 fd를 쥔다). 실패는 경고만 남긴다(남아도 QEMU가 끝나면
+/// 닫힌다).
+async fn release_fdsets(qmp: &QmpClient, id: Uuid, sets: &[u64]) {
+    for set in sets {
+        if let Err(e) = qmp_call(qmp.remove_fdset(*set), "QMP remove-fd").await {
+            tracing::warn!(%id, fdset = set, error = %e, "cannot release a passed descriptor");
+        }
+    }
+}
+
+/// 켤 때 넘긴 디스크 fd 묶음(`-add-fd`)을 지운다(계획 98-2). 갓 뜬 QEMU의 묶음은 모두 켤 때 넘긴 것이다. 실패는 경고만
+/// 남긴다.
 async fn drop_fdsets(qmp: &QmpClient, id: Uuid) {
     let sets = match qmp_call(qmp.query_fdsets(), "QMP query-fdsets").await {
         Ok(sets) => sets,
@@ -3791,9 +3862,15 @@ async fn drop_fdsets(qmp: &QmpClient, id: Uuid) {
             return;
         }
     };
-    for set in sets {
-        if let Err(e) = qmp_call(qmp.remove_fdset(set), "QMP remove-fd").await {
-            tracing::warn!(%id, fdset = set, error = %e, "cannot release a passed descriptor");
+    // CD 매체 묶음은 꺼낼 때까지 남긴다(`query_block_media`가 이름표로 경로를 되찾는다 — 계획 98-3).
+    let medium = |s: &orbivisor_qemu::FdSet| {
+        s.opaque
+            .as_deref()
+            .is_some_and(|o| o.starts_with(orbivisor_qemu::MEDIUM_OPAQUE))
+    };
+    for set in sets.into_iter().filter(|s| !medium(s)) {
+        if let Err(e) = qmp_call(qmp.remove_fdset(set.id), "QMP remove-fd").await {
+            tracing::warn!(%id, fdset = set.id, error = %e, "cannot release a passed descriptor");
         }
     }
 }
@@ -5860,6 +5937,9 @@ time.sleep(60)
         let tray = cd_tray.clone();
         // `blockdev-add`로 연 CD 노드마다 그 파일(raw 노드는 아래 file 노드의 파일)
         let mut cd_files: HashMap<String, String> = HashMap::new();
+        // `add-fd`로 받은 fd 묶음(번호, 이름표 — 계획 98-3). 번호는 0부터 차례로 준다.
+        let mut fdsets: Vec<(u64, String)> = Vec::new();
+        let mut next_fdset = 0u64;
         // id 있는 장치: 디스크 두 개와 NIC 하나를 가진 VM. `device_add`가 더하고 `device_del`(내려 줌)이 뺀다.
         let mut devices: Vec<String> = ["disk0-dev", "disk1-dev", "nic0"]
             .map(String::from)
@@ -5941,6 +6021,24 @@ time.sleep(60)
                             cd_files.insert(node.to_string(), file);
                         }
                         hot.lock().unwrap().push(node.to_string());
+                        serde_json::json!({})
+                    }
+                    "add-fd" => {
+                        let set = next_fdset;
+                        next_fdset += 1;
+                        let opaque = cmd["arguments"]["opaque"].as_str().unwrap_or_default();
+                        fdsets.push((set, opaque.to_string()));
+                        serde_json::json!({ "fdset-id": set, "fd": 30 })
+                    }
+                    "query-fdsets" => fdsets
+                        .iter()
+                        .map(|(set, opaque)| {
+                            serde_json::json!({ "fdset-id": set, "fds": [{ "fd": 30, "opaque": opaque }] })
+                        })
+                        .collect(),
+                    "remove-fd" => {
+                        let set = cmd["arguments"]["fdset-id"].as_u64();
+                        fdsets.retain(|(s, _)| Some(*s) != set);
                         serde_json::json!({})
                     }
                     "blockdev-insert-medium" if !fail.lock().unwrap().contains(&name.as_str()) => {
@@ -9919,12 +10017,27 @@ time.sleep(60)
         assert!(gets.len() >= 5, "{gets:?}");
     }
 
+    /// 실행 중 붙이는 디스크 파일(opld가 열어 넘긴다 — 계획 98-3): backing 없는 qcow2 v3 헤더
+    fn hot_file() -> PathBuf {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut header = vec![0u8; 104];
+            header[..4].copy_from_slice(b"QFI\xfb");
+            header[4..8].copy_from_slice(&3u32.to_be_bytes());
+            header[100..].copy_from_slice(&104u32.to_be_bytes());
+            std::fs::write(dir.path().join("hot.qcow2"), header).unwrap();
+            dir
+        });
+        dir.path().join("hot.qcow2")
+    }
+
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
             read_only: false,
             serial: None,
             wwn: None,
-            path: "/pools/a/hot.qcow2".into(),
+            path: hot_file(),
             kind,
             rbd: None,
             format: ImageFormat::Qcow2,
@@ -9968,7 +10081,7 @@ time.sleep(60)
             (
                 "blockdev-add".to_string(),
                 serde_json::json!({
-                "driver": "file", "filename": "/pools/a/hot.qcow2", "node-name": "disk3-file" }),
+                "driver": "file", "filename": "/dev/fdset/0", "node-name": "disk3-file" }),
             ),
             (
                 "blockdev-add".to_string(),
@@ -10054,7 +10167,7 @@ time.sleep(60)
         assert_eq!(
             adds[2..],
             [
-                serde_json::json!({ "driver": "host_device", "filename": "/pools/a/hot.qcow2",
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/fdset/1",
                     "node-name": "disk4-file" }),
                 serde_json::json!({ "driver": "qcow2", "file": "disk4-file", "node-name": "disk4" }),
                 serde_json::json!({ "driver": "rbd", "pool": "rbd", "namespace": "opl",
@@ -10080,7 +10193,6 @@ time.sleep(60)
         let tmp = short_tempdir();
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
         let disk = RuntimeDisk {
-            path: "/dev/san/opl-a".into(),
             discard: true,
             ..hot_disk(DiskKind::Block)
         };
@@ -10092,7 +10204,7 @@ time.sleep(60)
         assert_eq!(
             adds,
             [
-                serde_json::json!({ "driver": "host_device", "filename": "/dev/san/opl-a",
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/fdset/0",
                     "node-name": "disk2-file", "discard": "unmap" }),
                 serde_json::json!({ "driver": "qcow2", "file": "disk2-file", "node-name": "disk2",
                     "discard": "unmap" }),
@@ -10584,11 +10696,24 @@ time.sleep(60)
         }
     }
 
-    fn iso(path: &str) -> RuntimeMedium {
-        RuntimeMedium { path: path.into() }
+    /// 매체 파일(opld가 열어 넘긴다 — 계획 98-3): 이름 `name`의 파일을 한 디렉터리에 만들어 둔다.
+    fn iso(name: &str) -> RuntimeMedium {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            for n in ["a.raw", "b.raw"] {
+                std::fs::write(dir.path().join(n), n).unwrap();
+            }
+            dir
+        });
+        RuntimeMedium {
+            path: dir.path().join(name),
+        }
     }
 
     const MEDIUM_COMMANDS: &[&str] = &[
+        "add-fd",
+        "remove-fd",
         "blockdev-add",
         "blockdev-del",
         "blockdev-open-tray",
@@ -10604,6 +10729,8 @@ time.sleep(60)
             .map(|(name, args)| match name.as_str() {
                 "blockdev-del" => format!("del {}", args["node-name"].as_str().unwrap()),
                 "blockdev-add" => format!("add {}", args["node-name"].as_str().unwrap()),
+                "add-fd" => "pass".to_string(),
+                "remove-fd" => format!("release {}", args["fdset-id"]),
                 _ => name,
             })
             .collect();
@@ -10619,12 +10746,11 @@ time.sleep(60)
     async fn change_medium_inserts_replaces_and_ejects() {
         let tmp = short_tempdir();
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(
             take_medium_commands(&fake),
             [
+                "pass",
                 "add cd0-file",
                 "add cd0",
                 "blockdev-open-tray",
@@ -10633,29 +10759,25 @@ time.sleep(60)
                 "blockdev-close-tray",
             ]
         );
+        // QEMU는 넘긴 fd로 연다. 같은 매체인지는 그 묶음의 이름표로 안다.
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/a.raw")
+            Some("/dev/fdset/0")
         );
         // 같은 매체
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert!(take_medium_commands(&fake).is_empty());
         // 같은 매체인데 트레이가 열려 있으면 닫는다.
         *fake.cd_tray.lock().unwrap() = true;
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(take_medium_commands(&fake), ["blockdev-close-tray"]);
         assert!(!*fake.cd_tray.lock().unwrap());
 
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/b.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("b.raw"))).await.unwrap();
         assert_eq!(
             take_medium_commands(&fake),
             [
+                "pass",
                 "add cd0-1-file",
                 "add cd0-1",
                 "blockdev-open-tray",
@@ -10663,12 +10785,13 @@ time.sleep(60)
                 "blockdev-insert-medium",
                 "del cd0",
                 "del cd0-file",
+                "release 0",
                 "blockdev-close-tray",
             ]
         );
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/b.raw")
+            Some("/dev/fdset/1")
         );
 
         hv.change_medium(id, 0, None).await.unwrap();
@@ -10679,6 +10802,7 @@ time.sleep(60)
                 "blockdev-remove-medium",
                 "del cd0-1",
                 "del cd0-1-file",
+                "release 1",
                 "blockdev-close-tray",
             ]
         );
@@ -10696,30 +10820,33 @@ time.sleep(60)
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
         fake.failing.lock().unwrap().push("blockdev-insert-medium");
         let err = hv
-            .change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
+            .change_medium(id, 0, Some(&iso("a.raw")))
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::Qmp(_)), "{err:?}");
         let sent = take_medium_commands(&fake);
         assert_eq!(
-            sent[sent.len() - 3..],
-            ["del cd0", "del cd0-file", "blockdev-close-tray"]
+            sent[sent.len() - 4..],
+            [
+                "del cd0",
+                "del cd0-file",
+                "release 0",
+                "blockdev-close-tray"
+            ]
         );
         assert!(fake.hot_nodes.lock().unwrap().is_empty());
         assert_eq!(*fake.cd_medium.lock().unwrap(), None);
 
         fake.failing.lock().unwrap().clear();
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/a.raw")
+            Some("/dev/fdset/1")
         );
         take_medium_commands(&fake);
 
         let err = hv
-            .change_medium(id, 1, Some(&iso("/pools/iso/a.raw")))
+            .change_medium(id, 1, Some(&iso("a.raw")))
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");

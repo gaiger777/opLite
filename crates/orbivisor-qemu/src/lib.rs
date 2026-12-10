@@ -23,7 +23,7 @@ pub use gpu::gpu_args;
 pub use host::{Accel, HostProfile, hotplug_caps, kvm_available};
 pub use paths::{PathError, RuntimePaths};
 pub use qmp::{
-    BackupSync, BitmapInfo, BlockNode, BlockStats, HotpluggableCpu, JobInfo, MigrationInfo,
-    MigrationParameters, MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent, RunState,
-    TlsEndpoint, TransactionAction, change_drive_medium, change_medium,
+    BackupSync, BitmapInfo, BlockNode, BlockStats, FdSet, HotpluggableCpu, JobInfo, MEDIUM_OPAQUE,
+    MigrationInfo, MigrationParameters, MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent,
+    RunState, TlsEndpoint, TransactionAction, change_drive_medium, change_medium, medium_opaque,
 };

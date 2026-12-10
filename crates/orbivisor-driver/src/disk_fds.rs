@@ -50,25 +50,39 @@ impl OpenedDisks {
     }
 }
 
-/// 파일·블록 디스크를 연다(읽기 전용 디스크는 읽기만). RBD는 넘기지 않는다. 체인을 fd로 나타낼 수 없는 qcow2(json·
-/// 프로토콜 backing, 외부 데이터 파일)는 넘기지 않고 경로로 둔다(경고).
+/// 파일·블록 디스크를 모두 연다([`open_disk`]). RBD는 넘기지 않는다. 체인을 fd로 나타낼 수 없는 qcow2(json·프로토콜
+/// backing, 외부 데이터 파일)는 넘기지 않고 경로로 둔다(경고).
 pub(crate) fn open_disks(disks: &[RuntimeDisk]) -> Result<OpenedDisks, DriverError> {
     let mut out = OpenedDisks::default();
     for disk in disks {
-        let pass = match disk.kind {
-            DiskKind::File | DiskKind::Block => open_disk(disk, &mut out.fds)?,
-            DiskKind::Rbd => None,
-        };
+        let pass = open_disk(disk)?.map(|opened| {
+            let fd = keep(&mut out.fds, opened.file);
+            let backing = opened
+                .backing
+                .into_iter()
+                .map(|(file, format)| PassedImage {
+                    fd: keep(&mut out.fds, file),
+                    format,
+                })
+                .collect();
+            PassedDisk { fd, backing }
+        });
         out.passed.push(pass);
     }
     Ok(out)
 }
 
-fn open_disk(
-    disk: &RuntimeDisk,
-    fds: &mut Vec<OwnedFd>,
-) -> Result<Option<PassedDisk>, DriverError> {
+/// 연 디스크 하나와 그 qcow2 backing 체인(위에서부터, 읽기 전용)
+#[derive(Debug)]
+pub(crate) struct OpenedDisk {
+    pub file: OwnedFd,
+    pub backing: Vec<(OwnedFd, ImageFormat)>,
+}
+
+/// 파일·블록 디스크 하나를 연다(읽기 전용 디스크는 읽기만). RBD이거나 체인을 fd로 나타낼 수 없으면 None(경로로 둔다).
+pub(crate) fn open_disk(disk: &RuntimeDisk) -> Result<Option<OpenedDisk>, DriverError> {
     let chain = match (disk.kind, disk.format) {
+        (DiskKind::Rbd, _) => return Ok(None),
         (DiskKind::File, ImageFormat::Qcow2) => match backing_chain(&disk.path) {
             Ok(Some(chain)) => chain,
             Ok(None) => return Ok(None),
@@ -81,16 +95,15 @@ fn open_disk(
         .write(!disk.read_only)
         .open(&disk.path)
         .map_err(|e| cannot_open(&disk.path, e))?;
-    let fd = keep(fds, file.into());
     let mut backing = Vec::with_capacity(chain.len());
     for (path, format) in chain {
         let file = File::open(&path).map_err(|e| cannot_open(&path, e))?;
-        backing.push(PassedImage {
-            fd: keep(fds, file.into()),
-            format,
-        });
+        backing.push((file.into(), format));
     }
-    Ok(Some(PassedDisk { fd, backing }))
+    Ok(Some(OpenedDisk {
+        file: file.into(),
+        backing,
+    }))
 }
 
 fn keep(fds: &mut Vec<OwnedFd>, fd: OwnedFd) -> RawFd {

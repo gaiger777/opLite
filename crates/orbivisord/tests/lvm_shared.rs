@@ -176,6 +176,15 @@ fn cmdline(pid: u64) -> String {
         .join(" ")
 }
 
+/// QEMU(`pid`)가 장치 `dev`를 열어 쥐고 있는지(`/proc/<pid>/fd` — 계획 98-2: opld가 열어 fdset으로 넘긴다)
+fn holds(pid: u64, dev: &std::path::Path) -> bool {
+    let dev = std::fs::canonicalize(dev).unwrap();
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .any(|f| f == dev)
+}
+
 /// 볼륨 `name`의 LV 이름(`opl-{id}`)
 async fn volume_lv(c: &Client, name: &str) -> String {
     let volume = c.get(&format!("/volumes/{name}")).await.unwrap();
@@ -264,9 +273,10 @@ async fn lvm_shared_pool_runs_and_clones_a_vm_and_deactivates_its_disk() {
     let pid = web["status"]["pid"].as_u64().unwrap();
     let args = cmdline(pid);
     assert!(
-        args.contains(&format!("driver=host_device,filename={}", dev.display())),
+        args.contains("driver=host_device,filename=/dev/fdset/100,node-name=disk0-file"),
         "{args}"
     );
+    assert!(holds(pid, &dev), "{}", dev.display());
     assert!(is_active(&lv), "{}", diagnostics(&d));
 
     // 공유 LVM 디스크는 스냅샷이 없다.
@@ -356,14 +366,15 @@ async fn lvm_shared_pool_runs_and_clones_a_vm_and_deactivates_its_disk() {
     .unwrap();
     let qv = c.get("/vms/qv").await.unwrap();
     assert_eq!(qv["status"]["phase"], "running", "{qv}");
-    let args = cmdline(qv["status"]["pid"].as_u64().unwrap());
+    let qv_pid = qv["status"]["pid"].as_u64().unwrap();
+    let args = cmdline(qv_pid);
     assert!(
-        args.contains(&format!(
-            "driver=host_device,filename={},node-name=disk0-file,discard=unmap",
-            q_dev.display()
-        )),
+        args.contains(
+            "driver=host_device,filename=/dev/fdset/100,node-name=disk0-file,discard=unmap"
+        ),
         "{args}"
     );
+    assert!(holds(qv_pid, &q_dev), "{}", q_dev.display());
     assert!(
         args.contains("driver=qcow2,file=disk0-file,node-name=disk0,discard=unmap"),
         "{args}"

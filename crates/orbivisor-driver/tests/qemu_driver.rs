@@ -1446,13 +1446,22 @@ async fn cdrom_media_change_and_the_cloud_init_seed() {
     hv.change_medium(vm.id, 1, Some(&bravo)).await.unwrap();
     hv.change_medium(vm.id, 1, Some(&bravo)).await.unwrap();
     hv.change_medium(vm.id, 0, None).await.unwrap();
+    // 실행 중 넣은 매체는 opld가 열어 넘긴다(계획 98-3): QEMU는 fdset으로 열고, 꺼낸 매체는 놓는다.
     let info = block().await.unwrap();
     assert!(!info.contains(&a.display().to_string()), "{info}");
-    assert!(info.contains(&b.display().to_string()), "{info}");
+    assert!(info.contains("/dev/fdset/"), "{info}");
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    if cfg!(target_os = "linux") {
+        let held = open_files(pid);
+        assert!(held.contains(&b) && !held.contains(&a), "{held:?}");
+    }
     // 뺀 드라이브에 다시 넣는다(닫은 노드 이름으로 다시 연다).
     let alpha = RuntimeMedium { path: a.clone() };
     hv.change_medium(vm.id, 0, Some(&alpha)).await.unwrap();
-    assert!(block().await.unwrap().contains(&a.display().to_string()));
+    if cfg!(target_os = "linux") {
+        let held = open_files(pid);
+        assert_eq!(held.iter().filter(|f| **f == a).count(), 1, "{held:?}");
+    }
     assert!(hv.change_medium(vm.id, 2, None).await.is_err());
 
     let mut rx = hv.subscribe();
