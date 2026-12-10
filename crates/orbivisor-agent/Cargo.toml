@@ -18,11 +18,13 @@ path = "src/main.rs"
 base64.workspace = true
 # 도구 CD의 SHA256SUMS 서명 확인(orbivisor-update). 순수 Rust.
 ed25519-dalek = "3.0.0"
-libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 # Windows: SCM 서비스(windows-service)와 Win32 호출(windows-sys) — 둘 다 C 빌드 스크립트 없음(링크는 windows-link).
 [target.'cfg(windows)'.dependencies]

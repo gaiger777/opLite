@@ -762,10 +762,10 @@ mod tests {
         let mut a = agent("", dir.path());
         let path = dir.path().join("f.txt");
         std::fs::write(&path, b"hello world").unwrap();
-        let open = format!(
-            r#"{{"execute":"guest-file-open","arguments":{{"path":"{}","mode":"rb"}}}}"#,
-            path.display()
-        );
+        // Windows 경로의 `\`도 JSON으로 바르게 감싼다
+        let open =
+            json!({ "execute": "guest-file-open", "arguments": { "path": path, "mode": "rb" } })
+                .to_string();
         let h = call(&mut a, &open)["return"].as_i64().unwrap();
         let r = call(
             &mut a,
