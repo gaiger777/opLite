@@ -631,7 +631,8 @@ VM 안의 **QEMU 게스트 에이전트**(`qemu-guest-agent`)와 이야기해 �
 에이전트로 끄고, 스냅샷·백업·복제 때 파일 시스템을 얼리고(fs-freeze), 게스트 사용자 비밀번호를 바꾼다(Proxmox VE의 QEMU
 Guest Agent, VMware Tools와 같은 자리). 모든 노드가 이 버전이어야 한다(기능 `guest-agent` — 아니면 `guest_agent`가 든 VM
 스펙 쓰기와 받기·복원, 비밀번호는 **409** `cluster_upgrading`). 게스트 안에 `qemu-guest-agent`가 돌아야 한다(cloud-init이면
-`vendor_data`의 `packages: [qemu-guest-agent]`, Windows는 VirtIO 드라이버 ISO의 guest agent).
+`vendor_data`의 `packages: [qemu-guest-agent]`, Windows는 VirtIO 드라이버 ISO의 guest agent). VM을 만들 때 Orbivisor가 깔게 하려면
+`--guest-agent-install`([게스트 도구](guest-tools.md) — 운영체제별 자동 설치, 망이 끊겨도 되는 Orbivisor 에이전트, 계획 96).
 
 ```bash
 orbivisorctl vm set web --guest-agent on                  # 채널(virtio-serial org.qemu.guest_agent.0)은 다음 재시작 때 붙는다

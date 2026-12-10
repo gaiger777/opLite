@@ -1,0 +1,134 @@
+# 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트
+
+게스트 에이전트가 있으면 Orbivisor가 게스트의 OS·주소·파일 시스템을 보이고, 에이전트로 깔끔하게 끄고, 스냅샷·백업 때 파일 시스템을
+얼리고, 비밀번호를 바꾸고, 백업 파일을 게스트 안으로 되돌려 쓴다([VM › 게스트 에이전트](vms.md#게스트-에이전트)). 계획 96은 두 가지를 더한다.
+
+- **자동 설치**: VM을 만들 때 "게스트 에이전트 자동 설치"(`guest_agent.install`)를 켜면 처음 켤 때 **게스트 도구 CD**(`OBVTOOLS`)를 달고
+  cloud-init(Windows는 cloudbase-init)으로 에이전트를 깐다. 망이 끊겨도 CD의 Orbivisor 에이전트가 깔린다. 에이전트가 처음 답하면 CD를 뺀다.
+- **Orbivisor 게스트 에이전트**(`orbivisor-agent`): qemu-guest-agent와 같은 규약을 말하는 Rust 에이전트다. 지금 기능이 그대로 돌고, 게스트 안
+  지표(메모리·CPU·부하·상위 프로세스), 얼리기 앞뒤 훅(앱 일관 백업), 앱 건강 검사, 서명을 확인하는 업데이트를 더한다.
+
+설계는 [게스트 도구 설계](../superpowers/specs/2026-12-10-guest-tools-design.md), 계획은 [계획 96](../superpowers/plans/2026-12-10-plan96-guest-tools.md).
+
+- [쓸 수 있는 때](#쓸-수-있는-때)
+- [자동 설치 켜기](#자동-설치-켜기)
+- [운영체제별로 무엇을 하나](#운영체제별로-무엇을-하나)
+- [설치 상태와 문제 풀기](#설치-상태와-문제-풀기)
+- [손으로 깔기](#손으로-깔기)
+- [Orbivisor 게스트 에이전트](#orbivisor-게스트-에이전트)
+- [노드의 도구 ISO](#노드의-도구-iso)
+- [한계](#한계)
+
+## 쓸 수 있는 때
+
+- 모든 노드가 기능 `guest-tools`를 알려야 `guest_agent.install`·`guest_agent.kind`가 든 VM 스펙을 받는다(아니면 **409** `cluster_upgrading`).
+  기본값(`install` 끔, `kind: auto`)은 스펙에 쓰지 않으므로 옛 VM과 옛 노드는 그대로다.
+- 노드에 꾸러미 `orbivisor-guest-tools`(도구 ISO)가 깔려 있어야 그 노드에서 도구 CD를 단다. 없으면 설치 상태가 `failed`(`this node has no guest
+  tools ISO …`)이고 VM은 그대로 켜진다.
+- q35 VM은 도구 CD가 SATA 자리 하나를 쓴다(디스크·CD·씨앗과 합쳐 6개 — 넘으면 **400** `… and the guest tools drive do not fit`).
+
+## 자동 설치 켜기
+
+```bash
+orbivisorctl vm create web --memory 2048 --disk root --ci-user ops --ci-ssh-key @~/.ssh/id_ed25519.pub \
+  --guest-agent-install                      # 종류는 기본 auto
+orbivisorctl vm create db ... --guest-agent-install --guest-agent-kind orbivisor
+orbivisorctl vm set web --guest-agent-install off
+orbivisorctl vm get web                      # guest agent: on (freeze fs, shutdown agent, install)
+                                             # guest tools: done (qemu_ga 9.2.0)
+```
+
+- API: `guest_agent: { install: true, kind: "auto" | "qemu_ga" | "orbivisor" }`. 선언형 `VirtualMachine.spec.guest_agent`, Terraform
+  `orbivisor_vm.guest_agent`도 같은 칸이다.
+- 웹: VM 만들기·고치기의 **보안 › 게스트 에이전트**에서 "게스트 에이전트 자동 설치"와 "에이전트 종류".
+- 종류:
+
+  | `kind` | 깔기 | 쓰기 |
+  |---|---|---|
+  | `auto`(기본) | 배포판 `qemu-guest-agent`를 깔아 보고, 저장소에 못 닿거나 꾸러미가 없으면 CD의 Orbivisor 에이전트 | 둘 다 있으면 Orbivisor 에이전트 |
+  | `qemu_ga` | 배포판 `qemu-guest-agent`만(Windows는 virtio-win CD의 MSI) — 못 깔면 실패 | qemu-ga |
+  | `orbivisor` | CD의 Orbivisor 에이전트(망 필요 없음) | Orbivisor 에이전트 |
+
+- 자동 설치나 `orbivisor` 종류는 QEMU에 둘째 virtio-serial 포트 `io.orbivisor.agent.0`을 단다(같은 컨트롤러 — PCI 장치는 늘지 않음). 장치라
+  실행 중에 켜거나 끄면 다음 재시작 때 적용된다(보류 `agent_port`).
+
+## 운영체제별로 무엇을 하나
+
+| 게스트 | 길 |
+|---|---|
+| Linux(cloud-init) | 씨앗의 **vendor-data**를 MIME multipart로 바꿔 사용자 vendor-data(있으면 그대로) 옆에 셸 스크립트 부분을 더한다. cloud-init의 `scripts_vendor`가 첫 부팅에 한 번 돌려 `OBVTOOLS` CD를 붙이고 `linux/install.sh`를 돈다(apt·dnf·yum·zypper·apk·pacman, systemd·OpenRC·SysV). 사용자 user-data는 건드리지 않는다 |
+| FreeBSD(cloud-init) | 같은 스크립트가 `/dev/iso9660/OBVTOOLS`를 붙이고 `freebsd/install.sh`(`pkg install qemu-guest-agent`, 안 되면 CD의 에이전트) |
+| Windows(cloudbase-init) | cloudbase-init은 vendor-data를 읽지 않으므로 **user-data를 multipart로 감싸** `#ps1_sysnative` 부분(`orbivisor-guest-tools.ps1`)을 더한다. `windows\install.ps1`이 VirtIO Serial 드라이버를 확인하고(없으면 virtio-win CD가 붙어 있을 때 거기서 깖) MSI를 조용히 깐다. VM 스펙 `guest_os: windows`여야 이 길을 쓴다 |
+| cloud-init 없는 VM | 도구 CD만 단다 — [손으로 깔기](#손으로-깔기) |
+
+- instance-id는 바꾸지 않는다: 설치가 끝나 이 부분을 빼도 cloud-init이 인스턴스 일(SSH 호스트 키 등)을 다시 하지 않는다.
+- 사용자가 user-data에서 `vendor_data: {enabled: false}`로 vendor-data를 끄면 설치가 돌지 않는다(→ `failed`).
+- RHEL 계열 qemu-ga의 기본 정책(`/etc/sysconfig/qemu-ga` — `guest-exec`·`guest-file-*` 막음)은 고치지 않는다. 파일 복원 쓰기가 막힌 까닭은 웹이
+  지금처럼 보인다.
+
+## 설치 상태와 문제 풀기
+
+VM 상태 `guest_tools`: `pending`(다음 시작 때 깖) → `installing`(CD를 달고 켬) → `done`(에이전트 종류·판) 또는 `failed`(까닭). VM 상세의
+**게스트** 탭 위 띠와 `vm get`의 `guest tools:` 줄에 보인다.
+
+- 에이전트가 처음 답하면 `done`이고 CD 매체를 뺀다(드라이브는 그 QEMU가 꺼질 때까지 빈 채 남음). 다음 시작부터는 CD도 설치 부분도 없다.
+- 켠 뒤 **20분** 안에 답이 없으면 `failed`다(VM은 그대로 돌고 CD는 남겨 손으로 깔 수 있음). 게스트 안 기록은 `/var/log/orbivisor-tools.log`
+  (Windows `%ProgramData%\Orbivisor\tools.log`).
+- **다시 깔기**: 웹 게스트 탭의 "다시 깔기", `orbivisorctl vm guest reinstall web`, `POST /vms/{key}/guest/tools/reinstall` — 상태를 `pending`으로
+  되돌리고 다음 시작 때 다시 단다(cloud-init은 같은 인스턴스에서 vendor 스크립트를 다시 돌리지 않으므로 그때는 [손으로 깔기](#손으로-깔기)).
+- 설치 중(`installing`)에는 라이브 마이그레이션이 **409** `vm_busy`다(받는 쪽은 도구 드라이브를 빈 채로 단다). 끝나거나 실패하면 옮길 수 있다.
+
+## 손으로 깔기
+
+도구 CD가 붙어 있으면(자동 설치가 `failed`였거나 cloud-init이 없는 VM):
+
+```bash
+# Linux
+sudo mount /dev/disk/by-label/OBVTOOLS /mnt && sudo sh /mnt/linux/install.sh --kind auto
+# FreeBSD
+mount_cd9660 /dev/iso9660/OBVTOOLS /mnt && sh /mnt/freebsd/install.sh
+# Windows(관리자 PowerShell)
+powershell -ExecutionPolicy Bypass -File D:\windows\install.ps1 -Kind auto
+```
+
+CD가 없으면 VM에 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<판>.iso`를 CD로 넣어도 된다(그 경로를 가진 ISO 풀이 있을 때).
+
+## Orbivisor 게스트 에이전트
+
+- 바이너리 하나(`/usr/local/sbin/orbivisor-agent`, 정적 — glibc 판과 상관없음). 포트 `io.orbivisor.agent.0`이 있으면 그것을, 없으면
+  `org.qemu.guest_agent.0`을 연다. 끊기면 다시 연다.
+- 호스트는 VM마다 Orbivisor 포트에 먼저 묻고, 답하면 모든 에이전트 호출(정보·얼리기·끄기·비밀번호·파일)을 그 포트로 보낸다. 답이 없으면 qemu-ga
+  포트를 쓰고 5분 뒤 다시 묻는다. 게스트 정보의 `agent_kind`가 어느 쪽인지 알린다.
+- **게스트 안 지표**(`orbivisor-metrics`): CPU 사용률·CPU 수, 메모리(전체·쓸 수 있음·캐시·스왑), 부하 평균, CPU를 많이 쓰는 프로세스 10개.
+  웹 게스트 탭 "게스트 안 지표", `GET /vms/{key}/guest`의 `info.metrics`, Prometheus `orbivisor_vm_guest_memory_available_bytes`·
+  `orbivisor_vm_guest_memory_total_bytes`·`orbivisor_vm_guest_cpu_ratio`(레이블 `vm_id`, 그 VM이 도는 노드가 냄).
+- **얼리기 훅**: `/etc/orbivisor-agent/hooks.d/pre-freeze/*`(얼리기 전)와 `post-thaw/*`(녹인 뒤)를 이름 순으로 돈다(훅마다 60초). pre-freeze가
+  실패하면 얼리지 않고(그 스냅샷·백업은 crash-consistent 경고) post-thaw를 돈다. 데이터베이스를 일관되게 비우는 자리다.
+- **건강 검사**: `/etc/orbivisor-agent/health.d/*`(종료 0 = 건강, 30초) — `orbivisor-health`.
+- **정책 파일** `/etc/orbivisor-agent/policy.toml`(게스트 주인이 고침, 도구를 다시 깔아도 덮지 않음):
+
+  ```toml
+  deny = ["guest-set-user-password"]          # 거절할 명령
+  allow_exec = ["/bin/mkdir", "/bin/mv", "/bin/rm", "/usr/bin/mkdir", "/usr/bin/mv", "/usr/bin/rm"]
+  allow_file_paths = []                       # guest-file-open 경로 앞부분(비면 모두)
+  ```
+
+  기본은 `guest-exec`를 파일 복원이 쓰는 프로그램만 연다. `guest-sync*`·`guest-ping`·`guest-info`·`orbivisor-hello`는 막을 수 없다(호스트가
+  에이전트를 찾는 명령). 정책 파일을 읽지 못하면 에이전트가 켜지지 않는다(오타로 막은 명령이 열리지 않게).
+- **업데이트**(`orbivisor-update`): 붙은 도구 CD의 `SHA256SUMS`를 박힌 Ed25519 공개 키로 확인하고 바이너리를 바꿔 다시 시작한다. 자동으로 하지는
+  않는다.
+
+## 노드의 도구 ISO
+
+- 꾸러미 `orbivisor-guest-tools`가 `/usr/share/orbivisor/guest-tools/orbivisor-guest-tools-<판>.iso`를 둔다(설정 `[guest_tools] dir`로 바꿈,
+  macOS 개발은 `{data_dir}/guest-tools`). 이 빌드의 판과 같은 ISO, 없으면 이름 순 마지막을 쓴다.
+- 노드는 판과 SHA-256을 `NodeStatus.guest_tools`로 알린다 — `GET /guest-tools`(`cluster.read`)가 노드마다 보인다.
+- ISO 만들기: `packaging/guest-tools/build-agents.sh --out dist/agents` 뒤 `packaging/guest-tools/build.sh --out dist --version <판> --agents
+  dist/agents`(xorriso, 같은 입력이면 같은 바이트, `ORBIVISOR_TOOLS_KEY`가 있으면 `SHA256SUMS.sig`).
+
+## 한계
+
+- Windows MSI와 FreeBSD 에이전트는 아직 ISO에 없다(계획 96-7). 그때까지 Windows·FreeBSD의 `auto`는 qemu-ga 길만 된다.
+- cloud-init 없는 Linux 템플릿에 에이전트를 미리 넣는 일(계획 96-8)은 아직 없다.
+- Windows·FreeBSD 게스트의 실제 설치는 CI가 아니라 실험실에서 확인한다.
+- 게스트 지표는 기록(RRD)·차트가 없다 — 지금 값만(게스트 정보 60초마다).
