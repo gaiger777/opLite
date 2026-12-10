@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import { SetupModeProvider } from "@/components/setupMode";
 import { ChoiceCards, ChoiceList, MultiPick, PickerForm } from "@/composer/Choices";
 import { Composer } from "@/composer/Composer";
 import { readCreated } from "@/composer/recent";
@@ -665,5 +666,48 @@ describe("action", () => {
     renderPage(<Composer spec={s.spec} ctx={ctx} action="Set up" />, { path: "/pools/-new" });
     expect(await screen.findByRole("button", { name: "Set up" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /After creating/ })).toBeNull();
+  });
+});
+
+describe("setup guide", () => {
+  /** 처음 설정 도우미가 연 만들기 서랍처럼(`?create=1&setup=pool`) — 앱 틀의 `SetupModeProvider` 안 */
+  function guided(onClose: () => void) {
+    const s = spec();
+    const view = renderPage(
+      <SetupModeProvider>
+        <Composer spec={s.spec} ctx={ctx} as="sheet" onClose={onClose} />
+      </SetupModeProvider>,
+      { path: "/pools", url: "/pools?create=1&setup=pool" },
+    );
+    return { ...view, submit: s.submit };
+  }
+
+  it("shows the guide step and goes back to the guide after creating", async () => {
+    const u = user();
+    const onClose = vi.fn();
+    const { submit } = guided(onClose);
+    const sheet = await screen.findByRole("dialog", { name: "New pool" });
+    expect(sheet).toHaveTextContent("Setup guide · step 1 of 4 — Storage pool");
+    // 만든 뒤 고르기는 없다(도우미로 돌아간다)
+    expect(within(sheet).queryByRole("combobox", { name: /After creating/ })).toBeNull();
+    await choose(u, await openPanel(u, "Kind"), "ZFS");
+    await fillIn(u, "Pool name", "tank", await openPanel(u, "Name"));
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Name" })).toBeNull());
+    await create(u);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("moved")).toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the guide step when closed without creating", async () => {
+    const u = user();
+    const onClose = vi.fn();
+    const { router } = guided(onClose);
+    await screen.findByRole("dialog", { name: "New pool" });
+    await u.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(router.state.location.search).not.toContain("setup="));
+    expect(screen.queryByText("moved")).toBeNull();
   });
 });

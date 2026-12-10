@@ -650,7 +650,8 @@ async fn browser_creates_from_the_launcher_in_few_clicks() {
         String::from_utf8_lossy(&out.stderr),
         d.log()
     );
-    // 자동 값 그대로 만들어졌다: VXLAN 네트워크 하나, `local`의 `data-…` 볼륨 하나
+    // 자동 값 그대로 만들어졌다: VXLAN 네트워크 둘(판에서 하나, 처음 설정 도우미의 네트워크 단계에서 하나), `local`의
+    // `data-…` 볼륨 하나
     let networks = d.ctl_json(&["network", "list"]).await;
     let vxlan: Vec<_> = networks
         .as_array()
@@ -658,7 +659,7 @@ async fn browser_creates_from_the_launcher_in_few_clicks() {
         .iter()
         .filter(|n| n["spec"]["vxlan"]["vni"].as_u64().is_some())
         .collect();
-    assert_eq!(vxlan.len(), 1, "{networks:?}");
+    assert_eq!(vxlan.len(), 2, "{networks:?}");
     let volumes = d.ctl_json(&["volume", "list"]).await;
     let volumes = volumes.as_array().unwrap();
     assert_eq!(volumes.len(), 1, "{volumes:?}");

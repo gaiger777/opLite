@@ -2,7 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 
 // 만들기 개편 CX-13: 누르는 횟수. 홈에서 머리 "+"(만들기 판) → "net" Enter로 네트워크 작성기를 열고 종류만 VXLAN으로 바꿔
 // 만든다(이름·VNI는 자동), 같은 판에서 "vol" Enter로 볼륨 빠른 카드를 열고 Enter 한 번으로 만든다(이름·크기·풀은 자동). Rust
-// 테스트가 풀 `local`을 미리 만들고, 끝난 뒤 네트워크 하나와 볼륨 하나가 생겼는지 본다.
+// 테스트가 풀 `local`을 미리 만들고, 끝난 뒤 네트워크 하나와 볼륨 하나가 생겼는지 본다. 처음 설정 도우미의 네트워크 단계
+// (`?create=1&setup=network`)는 작성기 서랍에 단계 띠를 보이고, 만들면 도우미(설정 화면)로 돌아간다 — 네트워크가 하나 더 생긴다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
 const password = process.env.ORBIVISOR_PASSWORD ?? "";
 if (!password) {
@@ -79,4 +80,27 @@ test("creates a volume with one Enter on the quick card the launcher opens", asy
   await page.keyboard.press("Enter");
   await expect(page.getByRole("row").filter({ hasText: /data-\d+/ })).toHaveCount(1);
   expect(c.count).toBe(1);
+});
+
+test("opens a network sheet from the setup guide with the step shown and goes back", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings");
+  const guide = page.getByRole("region", { name: "Setup guide" });
+  // 풀 `local`은 Rust 테스트가 만들어 두었다 — 앞 시험의 네트워크까지 2단계
+  await expect(guide.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "2");
+  await page.goto("/networks?create=1&setup=network");
+  const sheet = page.getByRole("dialog", { name: "Create a network" });
+  await expect(sheet).toContainText("Setup guide · step 2 of 4 — VM network");
+  // 만든 뒤 고르기 없이 도우미로 돌아간다
+  await expect(sheet.getByText("After creating")).toBeHidden();
+  await sheet.getByRole("button", { name: /^Type/ }).click();
+  const types = page.getByRole("dialog", { name: /^Type/ });
+  await types.getByRole("option", { name: /^VXLAN/ }).click();
+  await expect(types).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("region", { name: "Setup guide" })).toBeVisible();
 });

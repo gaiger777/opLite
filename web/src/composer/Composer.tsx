@@ -10,6 +10,8 @@ import { useNavigate } from "react-router";
 
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SetupBanner } from "@/components/FormDialog";
+import { useSetupMode } from "@/components/setupMode";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -124,6 +126,13 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const [failure, setFailure] = useState<string | null>(null);
   const [code, setCode] = useState(false);
   const [after, setAfter] = useState<After>(spec.opens ? "open" : "list");
+  // 처음 설정 도우미가 연 만들기(`?setup=`, 계획 80-8): 단계 띠를 보이고, 만들면 도우미로 돌아간다(`FormDialog`와 같다)
+  const guide = useSetupMode();
+  const setup = edit ? null : guide;
+  const close = () => {
+    onClose?.();
+    setup?.finish(false);
+  };
   const [list, toggleList] = useListView();
   // 바뀐 만들기 서랍을 닫을 때 버릴지 묻기(`CreateSheet`와 같은 규칙)
   const [asking, setAsking] = useState(false);
@@ -234,7 +243,11 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           pushCreated(me.user, { kind: spec.id, key: made.name, name: made.name });
         }
       }
-      if (!edit && onCreated) {
+      if (setup) {
+        onCreated?.(made);
+        onClose?.();
+        setup.finish(true);
+      } else if (!edit && onCreated) {
         onCreated(made);
         onClose?.();
       } else if (edit) {
@@ -418,7 +431,8 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
       extra={
         !edit &&
         !action &&
-        !onCreated && (
+        !onCreated &&
+        !setup && (
           <label className="flex items-center gap-2 text-sm">
             {t("composer.create.after")}
             <NativeSelect
@@ -513,6 +527,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           as === "page" ? "cx-page flex flex-col gap-3" : "cx-in-sheet flex flex-col gap-3"
         }
       >
+        {setup && <SetupBanner setup={setup} />}
         {head(heading)}
         <Announcer text={said} />
         <div className="cx-body">
@@ -554,7 +569,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
           if (!edit && hist.past.length > 0) {
             setAsking(true);
           } else {
-            onClose?.();
+            close();
           }
         }}
       >
@@ -569,7 +584,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
             title={t("forms.discardTitle")}
             description={t("forms.discardDescription")}
             confirmLabel={t("forms.discard")}
-            onConfirm={async () => onClose?.()}
+            onConfirm={async () => close()}
           />
         </SheetContent>
       </Sheet>
