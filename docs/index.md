@@ -72,6 +72,7 @@
 - [데이터센터 GPU(A100·H100·H200·B300)와 NPU 모델별 호환 설계 (계획 95)](superpowers/specs/2026-12-09-accel-compat-design.md)
 - [게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 설계 (계획 96)](superpowers/specs/2026-12-10-guest-tools-design.md)
 - [풀 가져오기 폴더와 볼륨에서 만들기 설계 (계획 97)](superpowers/specs/2026-12-10-pool-import-design.md)
+- [QEMU 보안 강화 설계 (계획 98)](superpowers/specs/2026-12-10-qemu-hardening-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -168,4 +169,5 @@
 - [계획 95: 데이터센터 GPU·NPU 모델별 호환](superpowers/plans/2026-12-09-plan95-accel.md)
 - [계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트](superpowers/plans/2026-12-10-plan96-guest-tools.md)
 - [계획 97: 풀 가져오기 폴더와 볼륨에서 만들기(웹)](superpowers/plans/2026-12-10-plan97-pool-import.md)
+- [계획 98: QEMU 보안 강화(seccomp·root 내리기·VM끼리 가르기)](superpowers/plans/2026-12-10-plan98-qemu-harden.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
