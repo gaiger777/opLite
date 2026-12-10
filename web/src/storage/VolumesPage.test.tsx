@@ -125,6 +125,68 @@ it("creates an empty volume and follows its task", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Creating volume data.");
 });
 
+it("copies an existing volume from the source chip into the same pool", async () => {
+  // 계획 97 B: 원본을 고르면 풀은 원본의 풀(바꿀 수 없음), 크기·형식은 원본의 것, 더 작으면 막는다
+  const node = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features: [...(NODE.status.features ?? []), "volume-snapshots"],
+      pools: { local: poolState("local"), big: poolState("big") },
+    },
+  };
+  const image = {
+    ...volume("noble", "big"),
+    spec: { pool: "big", size_bytes: 3.5 * 1024 ** 3, format: "raw" as const },
+  };
+  mockLists({
+    "storage-pool": [pool("local"), pool("big")],
+    volume: [image, isoVolume("alpine", "local"), volume("half", "local", { phase: "pending" })],
+    node: [node],
+  });
+  let body: unknown;
+  server.use(
+    http.post(apiUrl("/volumes"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<VolumesPage />);
+  await user.click(await screen.findByRole("button", { name: "Create an empty volume" }));
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  await user.click(within(card).getByRole("button", { name: /^Source/ }));
+  const source = within(card).getByLabelText("Source");
+  // 준비된 디스크 볼륨만(ISO·만드는 중 빼고)
+  expect(
+    within(source)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Empty volume", "noble · big · 3.5 GiB"]);
+  await user.selectOptions(source, "noble · big · 3.5 GiB");
+  expect(within(card).getByLabelText("Size (GiB)")).toHaveValue("4");
+  expect(within(card).getByRole("button", { name: /^Storage pool/ })).toHaveAccessibleName(
+    "Storage pool: big (auto: The source's pool (copies stay in the same pool))",
+  );
+  await user.clear(within(card).getByLabelText("Size (GiB)"));
+  await user.type(within(card).getByLabelText("Size (GiB)"), "2");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  expect(body).toBeUndefined();
+  expect(await within(card).findByRole("alert")).toHaveTextContent(
+    "It cannot be smaller than the source (3.5 GiB).",
+  );
+  await user.clear(within(card).getByLabelText("Size (GiB)"));
+  await user.type(within(card).getByLabelText("Size (GiB)"), "8");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  await waitFor(() =>
+    expect(body).toEqual({
+      name: "data-1",
+      spec: { pool: "big", size_bytes: 8 * 1024 ** 3, format: "raw" },
+      source: { volume: image.id },
+    }),
+  );
+});
+
 it("creates with one Enter in the roomiest pool and opens from ?create=1", async () => {
   const big = poolState("big", { available_bytes: 900 * 1024 ** 3, total_bytes: 1000 * 1024 ** 3 });
   mockLists({

@@ -53,8 +53,14 @@
       "created": "Creating volume {{name}}.",
       "noPool": "No storage pool can hold volumes on a node that is online.",
       "why": {
-        "format": "The pool's default format"
-      }
+        "format": "The pool's default format",
+        "sourcePool": "The source's pool (copies stay in the same pool)",
+        "sourceFormat": "The source's format"
+      },
+      "source": "Source",
+      "empty": "Empty volume",
+      "sourceHint": "Copy an existing disk volume (an uploaded image too). The copy stays in the same pool and must be at least as large as the source.",
+      "tooSmall": "It cannot be smaller than the source ({{size}})."
     },
     "image": {
       "isoTitle": "Add an ISO image",
