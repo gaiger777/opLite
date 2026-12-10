@@ -148,6 +148,10 @@ pub struct HypervisorSection {
     /// QEMU를 `systemd-run --scope`로 감싼다(VM마다 cgroup). Linux에서 기본으로 켠다.
     #[serde(default = "default_systemd_scope")]
     pub systemd_scope: bool,
+    /// VM QEMU에 seccomp(`-sandbox`)를 건다(계획 98-1): 옛 시스템 호출·권한 올리기·새 프로세스·자원 바꾸기를 막는다.
+    /// 기본은 켬. QEMU가 못 하면(seccomp 없이 빌드) 경고하고 없이 띄운다. Linux가 아니면 쓰지 않는다.
+    #[serde(default = "default_sandbox")]
+    pub sandbox: bool,
     /// swtpm 실행 파일(계획 59, VM의 TPM). 기본은 `PATH`의 `swtpm`이다.
     pub swtpm: Option<PathBuf>,
     /// swtpm_setup 실행 파일(새 TPM의 EK·인증서). 기본은 `PATH`의 `swtpm_setup`이다.
@@ -166,6 +170,7 @@ impl Default for HypervisorSection {
             uefi_code: None,
             uefi_vars: None,
             systemd_scope: default_systemd_scope(),
+            sandbox: default_sandbox(),
             swtpm: None,
             swtpm_setup: None,
             secure_boot_code: None,
@@ -1998,6 +2003,10 @@ fn default_run_dir() -> PathBuf {
 fn default_qemu_share_dir() -> PathBuf {
     "/opt/homebrew/share/qemu".into()
 }
+fn default_sandbox() -> bool {
+    true
+}
+
 fn default_systemd_scope() -> bool {
     cfg!(target_os = "linux")
 }

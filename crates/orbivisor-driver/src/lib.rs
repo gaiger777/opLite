@@ -59,7 +59,7 @@ pub use mock::{
 pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap};
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 pub use orbivisor_types::storage::SourceFormat;
-pub use qemu::{QemuConfig, QemuHypervisor, uefi_vars_path, vm_state_dir};
+pub use qemu::{QemuConfig, QemuHypervisor, sandbox_supported, uefi_vars_path, vm_state_dir};
 pub use replication::{REPLICA_TLS_ID, ReceiverExport, ReplicaDiskTarget, ReplicateRequest};
 pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,

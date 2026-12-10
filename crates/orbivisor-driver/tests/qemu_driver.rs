@@ -29,6 +29,7 @@ fn config(root: &Path) -> QemuConfig {
         net: None,
         // systemd가 있는 Linux(CI)에서 `ORBIVISOR_TEST_SYSTEMD=1`로 스코프 실행까지 확인한다.
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
+        sandbox: false,
         swtpm: Default::default(),
     }
 }
@@ -127,6 +128,37 @@ async fn start_inspect_and_force_stop() {
             .join("uefi-vars.fd")
             .exists()
     );
+}
+
+/// 계획 98-1: Linux에서 QEMU가 seccomp를 받으면 VM QEMU는 필터 모드(`Seccomp: 2`)로, 시험(= opld)과 다른 세션에서 돈다
+/// (`-daemonize` 없이 띄운다). seccomp 없이 빌드한 QEMU면 건너뛴다.
+#[tokio::test]
+async fn vm_qemu_runs_under_seccomp_in_its_own_session() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    if !orbivisor_driver::sandbox_supported(&cfg.host.qemu_binary).await {
+        eprintln!("this QEMU has no seccomp; skipping");
+        return;
+    }
+    cfg.sandbox = true;
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let vm = spec();
+    hv.start(&vm, None).await.unwrap();
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    assert!(status.lines().any(|l| l == "Seccomp:\t2"), "{status}");
+    // `/proc/<pid>/stat`의 ")" 뒤: 상태 부모 그룹 세션
+    let session = |pid: &str| -> String {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let rest = &stat[stat.rfind(')').unwrap() + 2..];
+        rest.split_whitespace().nth(3).unwrap().to_string()
+    };
+    assert_ne!(session(&pid.to_string()), session("self"));
+    assert_eq!(session(&pid.to_string()), pid.to_string());
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
 
 /// 게스트 감시를 켠 VM은 게스트 에이전트(QGA) 채널을 달고 뜬다(QEMU가 장치 인자를 받는다). 게스트 OS가 없어

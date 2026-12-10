@@ -21,6 +21,8 @@ pub struct Host {
     /// 참이다([`Host::detect_qos`]).
     pub qos: bool,
     pub systemd_scope: bool,
+    /// VM QEMU에 seccomp를 건다(계획 98-1). 설정을 켰고 QEMU가 할 수 있을 때만 참이다([`Host::detect_sandbox`]).
+    pub sandbox: bool,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -63,6 +65,7 @@ impl Host {
             firewall: None,
             qos: false,
             systemd_scope: config.hypervisor.systemd_scope,
+            sandbox: false,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -70,6 +73,21 @@ impl Host {
             swtpm: config.swtpm(),
             file_restore: None,
         })
+    }
+
+    /// `[hypervisor] sandbox`를 켰고 Linux이면 QEMU가 seccomp를 할 수 있는지 한 번 물어 [`Host::sandbox`]를 둔다. 못 하면
+    /// 경고하고 없이 띄운다(seccomp 없이 빌드한 QEMU).
+    pub async fn detect_sandbox(&mut self, config: &Config) {
+        if !config.hypervisor.sandbox || !cfg!(target_os = "linux") {
+            return;
+        }
+        self.sandbox = orbivisor_driver::sandbox_supported(&self.profile.qemu_binary).await;
+        if !self.sandbox {
+            tracing::warn!(
+                qemu = %self.profile.qemu_binary.display(),
+                "this QEMU cannot apply seccomp (-sandbox); VMs run without it"
+            );
+        }
     }
 
     /// Linux에서 클러스터 태그 `tag`의 테이블에 실제로 규칙을 넣을 수 있으면 VM 방화벽을 켠다. 안
@@ -96,6 +114,7 @@ impl Host {
             state_dir: config.data_dir.clone(),
             net: self.net.clone(),
             systemd_scope: self.systemd_scope,
+            sandbox: self.sandbox,
             swtpm: self.swtpm.clone(),
         }
     }

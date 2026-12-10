@@ -945,6 +945,9 @@ pub fn build_restore_helper_cmdline(
 /// 도우미 VM의 seccomp 설정(§7.2): 옛 시스템 호출·권한 올리기·새 프로세스·자원 바꾸기를 막는다.
 pub const HELPER_SANDBOX: &str =
     "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny";
+/// 일반 VM QEMU의 seccomp 설정(계획 98-1): 도우미와 같다. `spawn`·`elevateprivileges`를 막으므로 `-daemonize`(fork·setsid)와
+/// 함께 쓰지 못한다 — 드라이버가 새 세션으로 띄운다. 미리 잡는 메모리(`prealloc-threads`)와는 함께 된다(QEMU 10.1에서 확인).
+pub const VM_SANDBOX: &str = HELPER_SANDBOX;
 /// 사용자를 내리는 도우미의 seccomp 설정([`HELPER_SANDBOX`]에서 `elevateprivileges=deny`를 뺌)
 pub const HELPER_SANDBOX_DROPPED: &str = "on,obsolete=deny,spawn=deny,resourcecontrol=deny";
 

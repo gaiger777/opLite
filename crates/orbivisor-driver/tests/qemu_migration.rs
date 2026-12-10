@@ -51,6 +51,7 @@ fn config(root: &Path) -> QemuConfig {
         // systemd 스코프 이름은 VM id로 정해져(`opl-vm-{id}.scope`) 한 호스트의 두 QEMU가 겹친다.
         // 받는 쪽을 띄울 때 남은 스코프로 보고 원본 스코프를 멈추므로 쓰지 않는다.
         systemd_scope: false,
+        sandbox: false,
         swtpm: Default::default(),
     }
 }

@@ -1367,7 +1367,7 @@ struct QemuCaps {
 static CAPS: Mutex<Option<HashMap<(PathBuf, String), QemuCaps>>> = Mutex::new(None);
 
 /// `qemu <args> -version`이 성공하는지(옵션을 받는지 — `-version`은 옵션을 읽은 뒤 곧바로 끝낸다)
-async fn qemu_accepts(binary: &Path, args: &[&str]) -> bool {
+pub(crate) async fn qemu_accepts(binary: &Path, args: &[&str]) -> bool {
     let out = tokio::process::Command::new(binary)
         .args(args)
         .arg("-version")

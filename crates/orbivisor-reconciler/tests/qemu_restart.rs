@@ -26,6 +26,7 @@ fn qemu_config(root: &Path) -> QemuConfig {
         net: None,
         // systemd가 있는 Linux(CI)에서 `ORBIVISOR_TEST_SYSTEMD=1`로 스코프 실행까지 확인한다.
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
+        sandbox: false,
         swtpm: Default::default(),
     }
 }
@@ -56,7 +57,7 @@ async fn vm_survives_opld_restart_and_is_controlled_again() {
     let pid = running.status.pid.expect("pid recorded");
 
     // opld가 죽은 것처럼 reconciler, 드라이버, 클러스터를 모두 내린다.
-    // QEMU는 -daemonize로 떠 있어 opld와 함께 죽지 않는다.
+    // QEMU는 opld와 다른 세션으로 떠 있어 opld와 함께 죽지 않는다.
     reconciler.shutdown().await;
     drop(hv);
     router.unregister(node);

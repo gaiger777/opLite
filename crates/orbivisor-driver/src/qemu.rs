@@ -61,6 +61,8 @@ use agent::Freezer;
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
+/// VM 실행 디렉터리에서 QEMU의 오류 출력(계획 98-1 — `-daemonize`가 없어 opld가 파일로 받는다)
+const QEMU_LOG: &str = "qemu.log";
 /// QMP 명령 하나의 응답을 기다리는 한도. 멈춘(SIGSTOP 등) QEMU에서 호출자가 묶이지 않게 한다.
 const QMP_TIMEOUT: Duration = Duration::from_secs(5);
 /// CD-ROM 매체 바꾸기(QMP 명령 여럿 — 남은 노드 닫기, 노드 열기, 트레이 열기·빼기·넣기·닫기) 전체의 한도. 넘기면
@@ -176,6 +178,11 @@ pub fn vm_state_dir(state_dir: &Path, id: Uuid) -> PathBuf {
 }
 
 /// VM의 UEFI 변수 파일. UEFI VM을 처음 띄울 때 템플릿을 복사해 만든다(BIOS VM에는 없다).
+/// 이 QEMU가 VM seccomp([`orbivisor_qemu::VM_SANDBOX`])를 받는지(계획 98-1). seccomp 없이 빌드한 QEMU는 거절한다.
+pub async fn sandbox_supported(qemu: &Path) -> bool {
+    crate::file_restore::qemu_accepts(qemu, &["-sandbox", orbivisor_qemu::VM_SANDBOX]).await
+}
+
 pub fn uefi_vars_path(state_dir: &Path, id: Uuid) -> PathBuf {
     vm_state_dir(state_dir, id).join("uefi-vars.fd")
 }
@@ -192,11 +199,14 @@ pub struct QemuConfig {
     /// QEMU를 `systemd-run --scope`로 감싸 VM마다 cgroup(`opl-vm-<id>.scope`)으로 분리한다.
     /// systemd가 있는 Linux에서만 켠다. swtpm도 `opl-tpm-<id>.scope`로 감싼다.
     pub systemd_scope: bool,
+    /// VM QEMU에 seccomp([`orbivisor_qemu::VM_SANDBOX`], 계획 98-1)를 건다. 이 QEMU가 할 수 있는지는 호출자가 미리 본다
+    /// ([`sandbox_supported`]).
+    pub sandbox: bool,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
 }
 
-/// QEMU 프로세스를 `-daemonize`로 띄워 opld와 분리한다. opld가 재시작해도 VM은 계속 돈다.
+/// QEMU 프로세스를 다른 세션으로 띄워 opld와 분리한다. opld가 재시작해도 VM은 계속 돈다.
 ///
 /// QEMU의 생존 여부는 QMP 응답이 아니라 pidfile의 fcntl 잠금으로 판정한다([`liveness`]).
 /// 잠금이 걸렸거나 판정할 수 없는 런타임 디렉터리는 절대 지우지 않고, 잠금 소유자로 확인한
@@ -456,6 +466,79 @@ impl QemuHypervisor {
         Ok(())
     }
 
+    /// QEMU를 opld와 다른 세션으로 띄우고(`setsid`) QMP에 붙는다(계획 98-1). `-daemonize`를 쓰지 않는다: seccomp의
+    /// `spawn=deny`·`elevateprivileges=deny`가 그 fork·setsid를 막는다. QEMU는 초기화(미리 잡는 메모리 포함 — 계획 64)를
+    /// 마친 뒤에야 QMP 인사를 보내므로 붙으면 뜬 것이다. 그 전에 끝나면 오류 출력(`qemu.log`)이 실패 까닭이다. opld가 다시
+    /// 시작해도 QEMU는 남는다(`kill_on_drop` 없음, 끝난 자식은 거두는 작업이 기다린다).
+    async fn spawn_detached(
+        &self,
+        mut cmd: tokio::process::Command,
+        vm: &VmRuntimeSpec,
+        paths: &RuntimePaths,
+    ) -> Result<(), DriverError> {
+        let log = paths.dir.join(QEMU_LOG);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log)?);
+        // SAFETY: setsid는 fork 뒤에 불러도 되는 시스템 호출 하나다.
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::process::setsid()?;
+                Ok(())
+            });
+        }
+        let failed = |log: &Path| {
+            let stderr = std::fs::read_to_string(log)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if image_locked(&stderr) {
+                DriverError::ImageLocked(stderr)
+            } else {
+                DriverError::StartFailed(stderr)
+            }
+        };
+        let mut child = cmd.spawn()?;
+        let deadline = tokio::time::Instant::now() + start_timeout(vm);
+        // QMP 소켓이 생길 때까지(또는 QEMU가 끝날 때까지)
+        while !paths.qmp_socket.exists() {
+            if child.try_wait()?.is_some() {
+                return Err(failed(&log));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = child.start_kill();
+                return Err(DriverError::Timeout("QEMU to start"));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let attached = tokio::select! {
+            r = tokio::time::timeout_at(deadline, self.attach(vm.id, paths.clone(), true)) => r,
+            _ = child.wait() => return Err(failed(&log)),
+        };
+        match attached {
+            Ok(Ok(())) => {
+                tokio::spawn(async move {
+                    let _ = child.wait().await;
+                });
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                // 초기화 중에 끝났으면(이미지 잠김 등) QEMU의 말이 까닭이다.
+                match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                    Ok(_) => Err(failed(&log)),
+                    Err(_) => {
+                        let _ = child.start_kill();
+                        Err(e)
+                    }
+                }
+            }
+            Err(_) => {
+                let _ = child.start_kill();
+                Err(DriverError::Timeout("QEMU to start"))
+            }
+        }
+    }
+
     async fn launch(
         &self,
         vm: &VmRuntimeSpec,
@@ -515,7 +598,9 @@ impl QemuHypervisor {
             Launch::Incoming { .. } => build_incoming_cmdline(vm, &self.config.host, paths),
         };
         let mut args = args.map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
-        args.push("-daemonize".into());
+        if self.config.sandbox {
+            args.extend(["-sandbox".into(), orbivisor_qemu::VM_SANDBOX.into()]);
+        }
         if let Launch::Incoming { task } = how {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
             std::fs::write(paths.dir.join(INCOMING_MARK), task.to_string())?;
@@ -552,35 +637,11 @@ impl QemuHypervisor {
         } else {
             tokio::process::Command::new(&self.config.host.qemu_binary)
         };
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            // 타임아웃으로 기다림을 그만두면 부모 프로세스도 끝낸다. 이미 분리된 자식은
-            // 실패 정리(kill_and_cleanup)가 pidfile 잠금으로 찾아 끝낸다.
-            .kill_on_drop(true);
+        cmd.args(&args);
         if let Some(cpus) = &child_cpus {
             pin_child(&mut cmd, cpus);
         }
-        if cfg!(target_os = "macos") {
-            // macOS에서는 -daemonize의 fork 뒤 자식이 Objective-C 런타임을 초기화하다
-            // "fork() was called ... Crashing instead"로 죽는다. 디스플레이/VNC 장치가 있으면
-            // 우연히 피하지만, 이 변수를 켜야 장치 구성과 무관하게 안정적으로 뜬다.
-            cmd.env("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES");
-        }
-        // -daemonize: 초기화가 끝나면 부모 프로세스가 종료 코드로 성공 여부를 알려 주고, 자식은 세션에서 분리된다.
-        // 미리 잡는 메모리(계획 64)는 `-daemonize`의 부모가 끝나기 전에 잡는다.
-        let output = tokio::time::timeout(start_timeout(vm), cmd.output())
-            .await
-            .map_err(|_| DriverError::Timeout("QEMU to start"))??;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if image_locked(&stderr) {
-                return Err(DriverError::ImageLocked(stderr));
-            }
-            return Err(DriverError::StartFailed(stderr));
-        }
-        tokio::time::timeout(ATTACH_TIMEOUT, self.attach(vm.id, paths.clone(), true))
-            .await
-            .map_err(|_| DriverError::Timeout("QMP of new QEMU"))??;
+        self.spawn_detached(cmd, vm, paths).await?;
         let Some(handle) = self.handle(vm.id) else {
             // 그새 끝났다. 모니터가 종료 이벤트를 보냈다.
             return Ok(());
@@ -776,7 +837,7 @@ impl QemuHypervisor {
         clear_fleecing(qmp, &self.state_dir(id)).await
     }
 
-    /// opld가 `-daemonize`와 `cont` 사이에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
+    /// opld가 QEMU를 띄운 뒤 `cont` 전에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
     /// 멈춘 채([`PAUSED_MARK`]) opld가 죽었거나 이어서 실행하지 못한 VM도 멈춘 채 남는다. 둘 다 이어서
     /// 실행한다. 지금 `pause`로 멈춰 둔 VM과 QEMU가 스스로 멈춘 VM(표시 없음)은 그대로 둔다.
     async fn continue_if_left_stopped(&self, id: Uuid) -> Result<(), DriverError> {
@@ -5444,6 +5505,7 @@ mod tests {
             state_dir: root.join("state"),
             net: None,
             systemd_scope: false,
+            sandbox: false,
             swtpm: Default::default(),
         }
     }
@@ -6163,7 +6225,7 @@ time.sleep(60)
         let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
         let vm = spec();
         let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
-        // opld가 -daemonize와 cont 사이에 죽어 -S 상태로 남은 VM
+        // opld가 띄운 뒤 cont 전에 죽어 -S 상태로 남은 VM
         let _qemu = hold_pidfile(&dir).await;
         let fake = fake_qmp(&dir, "prelaunch").await;
         let hv = QemuHypervisor::new(cfg).await.unwrap();

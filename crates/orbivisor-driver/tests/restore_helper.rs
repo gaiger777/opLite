@@ -82,6 +82,7 @@ async fn env() -> Option<Env> {
         net: None,
         // `ORBIVISOR_RESTORE_SCOPE=1`(Linux root·systemd): `orbivisor-fr-<id>.scope`로 감싼다
         systemd_scope: std::env::var_os("ORBIVISOR_RESTORE_SCOPE").is_some(),
+        sandbox: false,
         swtpm: Default::default(),
     };
     let hv = QemuHypervisor::new(config.clone()).await.unwrap();

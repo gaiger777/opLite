@@ -39,6 +39,7 @@ fn config(root: &Path) -> QemuConfig {
         state_dir: root.join("state"),
         net: None,
         systemd_scope: false,
+        sandbox: false,
         swtpm: Default::default(),
     }
 }
