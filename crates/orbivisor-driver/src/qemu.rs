@@ -657,6 +657,9 @@ impl QemuHypervisor {
             // 그새 끝났다. 모니터가 종료 이벤트를 보냈다.
             return Ok(());
         };
+        // 넘긴 원본 fd를 닫게 한다(계획 98-2): 노드는 복제한 fd로 돌고, 원본이 남으면 디스크를 뗀 뒤에도 잠금이 남는다.
+        // 남아도 QEMU가 끝나면 닫히므로 실패는 경고만 남긴다.
+        drop_fdsets(&handle.qmp, vm.id).await;
         // vCPU 스레드는 `-S`로 멈춘 동안에도 있다: `cont`(받는 쪽은 마이그레이션) 전에 고정하고 확인한다.
         if let Some(pin) = &vm.pinning {
             let pinned = match pin_threads(&handle, pin).await {
@@ -3777,6 +3780,22 @@ fn volatile_bitmaps(disks: &[BlockNode]) -> bool {
         .iter()
         .flat_map(|d| &d.bitmaps)
         .any(|b| b.name.starts_with(BITMAP_PREFIX) && !b.persistent)
+}
+
+/// 켤 때 넘긴 fd 묶음(`-add-fd`)을 모두 지운다(계획 98-2). 갓 뜬 QEMU의 묶음은 모두 그것이다. 실패는 경고만 남긴다.
+async fn drop_fdsets(qmp: &QmpClient, id: Uuid) {
+    let sets = match qmp_call(qmp.query_fdsets(), "QMP query-fdsets").await {
+        Ok(sets) => sets,
+        Err(e) => {
+            tracing::warn!(%id, error = %e, "cannot list passed descriptors");
+            return;
+        }
+    };
+    for set in sets {
+        if let Err(e) = qmp_call(qmp.remove_fdset(set), "QMP remove-fd").await {
+            tracing::warn!(%id, fdset = set, error = %e, "cannot release a passed descriptor");
+        }
+    }
 }
 
 /// inconsistent인 `opl-` 비트맵(QEMU가 비정상으로 끝나 이미지에 in-use로 남은 것, 복제 비트맵도 덮는다)을 지운다. 그런

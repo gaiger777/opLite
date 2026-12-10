@@ -547,14 +547,28 @@ impl QmpClient {
         self.send(command, arguments, Some(fd)).await
     }
 
-    /// 열린 파일 `fd`를 QEMU의 fd 묶음 `fdset`에 더한다(`add-fd`). 블록 장치는 그 뒤 `/dev/fdset/<fdset>`으로 연다.
-    pub async fn add_fd(&self, fdset: u64, fd: std::os::fd::OwnedFd) -> Result<(), QmpError> {
-        self.execute_with_fd("add-fd", Some(json!({ "fdset-id": fdset })), fd)
-            .await
-            .map(|_| ())
+    /// 열린 파일 `fd`를 QEMU의 새 fd 묶음에 더하고(`add-fd`, 이름표 `opaque`) 그 번호를 돌려준다. 블록 노드는 그 뒤
+    /// `/dev/fdset/<번호>`로 연다.
+    pub async fn add_fd(&self, opaque: &str, fd: std::os::fd::OwnedFd) -> Result<u64, QmpError> {
+        let ret = self
+            .execute_with_fd("add-fd", Some(json!({ "opaque": opaque })), fd)
+            .await?;
+        ret["fdset-id"]
+            .as_u64()
+            .ok_or_else(|| QmpError::Protocol(format!("add-fd: {ret}")))
     }
 
-    /// fd 묶음 `fdset`을 지운다(`remove-fd`). 아무 장치도 쓰지 않으면 QEMU가 fd를 닫는다. 없으면 오류다.
+    /// 있는 fd 묶음의 번호들(`query-fdsets`)
+    pub async fn query_fdsets(&self) -> Result<Vec<u64>, QmpError> {
+        let ret = self.execute("query-fdsets", None).await?;
+        let sets = ret
+            .as_array()
+            .ok_or_else(|| QmpError::Protocol(format!("query-fdsets: {ret}")))?;
+        Ok(sets.iter().filter_map(|s| s["fdset-id"].as_u64()).collect())
+    }
+
+    /// fd 묶음 `fdset`을 지운다(`remove-fd`): QEMU가 넘겨받은 원본을 닫는다. 그 fd로 연 블록 노드는 복제한 fd를 쥐고
+    /// 그대로 돌고, 노드를 닫으면 파일(잠금 포함)이 풀린다(원본이 남으면 잠금도 남는다 — 실험실 QEMU 10.1). 없으면 오류다.
     pub async fn remove_fdset(&self, fdset: u64) -> Result<(), QmpError> {
         self.execute("remove-fd", Some(json!({ "fdset-id": fdset })))
             .await
@@ -1841,7 +1855,7 @@ mod tests {
                 .write_all(format!("{GREETING}\n").as_bytes())
                 .unwrap();
             let mut seen = Vec::new();
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let (cmd, fds) = recv_line_with_fds(&stream);
                 let contents: Vec<String> = fds
                     .into_iter()
@@ -1851,29 +1865,38 @@ mod tests {
                         s
                     })
                     .collect();
-                let reply = json!({ "return": {}, "id": cmd["id"] });
+                let ret = match cmd["execute"].as_str() {
+                    Some("add-fd") => json!({ "fdset-id": 3, "fd": 9 }),
+                    Some("query-fdsets") => {
+                        json!([{ "fdset-id": 3, "fds": [] }, { "fdset-id": 100, "fds": [] }])
+                    }
+                    _ => json!({}),
+                };
+                let reply = json!({ "return": ret, "id": cmd["id"] });
                 stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
                 seen.push((cmd["execute"].clone(), cmd["arguments"].clone(), contents));
             }
             seen
         });
         let client = QmpClient::connect(&path).await.unwrap();
-        client
-            .add_fd(7, std::fs::File::open(&disk).unwrap().into())
+        let set = client
+            .add_fd("disk1", std::fs::File::open(&disk).unwrap().into())
             .await
             .unwrap();
+        assert_eq!(set, 3);
         client
             .getfd("tap0", std::fs::File::open(&disk).unwrap().into())
             .await
             .unwrap();
-        client.remove_fdset(7).await.unwrap();
+        assert_eq!(client.query_fdsets().await.unwrap(), [3, 100]);
+        client.remove_fdset(3).await.unwrap();
         let seen = server.await.unwrap();
         assert_eq!(seen[0], (json!("qmp_capabilities"), Value::Null, vec![]));
         assert_eq!(
             seen[1],
             (
                 json!("add-fd"),
-                json!({ "fdset-id": 7 }),
+                json!({ "opaque": "disk1" }),
                 vec!["disk bytes".to_string()]
             )
         );
@@ -1885,9 +1908,10 @@ mod tests {
                 vec!["disk bytes".to_string()]
             )
         );
+        assert_eq!(seen[3], (json!("query-fdsets"), Value::Null, vec![]));
         assert_eq!(
-            seen[3],
-            (json!("remove-fd"), json!({ "fdset-id": 7 }), vec![])
+            seen[4],
+            (json!("remove-fd"), json!({ "fdset-id": 3 }), vec![])
         );
     }
 

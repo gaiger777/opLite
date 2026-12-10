@@ -169,7 +169,7 @@ fn open_files(pid: u32) -> Vec<PathBuf> {
         .collect()
 }
 
-/// 디스크는 opld가 열어 넘긴다(계획 98-2): QEMU의 블록 노드는 `/dev/fdset/N`이고 디스크 파일을 쥐고 있다.
+/// 디스크는 opld가 열어 넘긴다(계획 98-2): QEMU의 블록 노드는 `/dev/fdset/N`이고 디스크 파일을 하나만 쥐고 있다.
 #[tokio::test]
 async fn disks_are_passed_as_descriptors() {
     let tmp = short_tempdir();
@@ -203,7 +203,9 @@ async fn disks_are_passed_as_descriptors() {
     );
     if cfg!(target_os = "linux") {
         let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
-        assert!(open_files(pid).contains(&disk));
+        // 넘긴 원본은 켠 뒤 닫았다: 노드가 쥔 복제 하나만 남는다(원본이 남으면 디스크를 떼도 잠금이 남는다).
+        let held = open_files(pid);
+        assert_eq!(held.iter().filter(|f| **f == disk).count(), 1, "{held:?}");
     }
     hv.stop(vm.id, StopMode::Force).await.unwrap();
 }

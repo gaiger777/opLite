@@ -41,3 +41,6 @@
 - `blockdev-snapshot-sync`는 겹층 헤더에 `/dev/fdset` json을 backing 이름으로 적는다 → 실행 중 겹층(98-3)은 opld가 만들고
   `blockdev-add`로 잇는다(헤더에 그런 이름을 남기지 않는다).
 - fdset 번호: 디스크 노드 n이면 `(n+1)*100 + k`(k=0 디스크, 1.. 체인). 실행 중 붙이기(98-3)는 다른 범위를 쓴다.
+- 넘긴 원본 fd가 fdset에 남으면 그 파일 설명(OFD 잠금)도 남아 **노드를 닫아도 잠금이 풀리지 않는다**. `remove-fd`는 멈춘 VM에서도
+  원본을 바로 닫고, 노드는 복제한 fd로 그대로 돈다(내부 스냅샷·`blockdev-reopen`으로 크기 다시 읽기 됨). → 켠 뒤 QMP에 붙으면
+  시작 때 fdset을 모두 지운다. 실행 중 붙이기(98-3)도 `add-fd`(번호는 QEMU가 정함) → `blockdev-add` → `remove-fd`.
