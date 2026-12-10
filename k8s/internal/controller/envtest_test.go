@@ -533,9 +533,10 @@ func TestClusterAndMachineLife(t *testing.T) {
 	// Delete the machine.
 	must(t, kube.Delete(ctx, om))
 	eventually(t, 60*time.Second, func() string {
-		err := kube.Get(ctx, client.ObjectKeyFromObject(om), &infrav1.OrbivisorMachine{})
+		got := &infrav1.OrbivisorMachine{}
+		err := kube.Get(ctx, client.ObjectKeyFromObject(om), got)
 		if err == nil {
-			return fmt.Sprintf("still there: %+v", f.get(t, om).Status.Conditions)
+			return fmt.Sprintf("still there: %+v", got.Status.Conditions)
 		}
 		return ""
 	})
