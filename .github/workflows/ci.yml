@@ -73,17 +73,25 @@ jobs:
           # 파일 복원 zip·tar.gz를 unzip·bsdtar·GNU tar·Python zipfile로 읽어 봄(계획 69)
           cargo test -p orbivisor-restore --features storage-it --test archive_tools
       # 도우미 VM 에이전트·게스트 에이전트는 정적 musl로 C 툴체인 없이 빌드한다 — C를 쓰는 의존성(cc 빌드 스크립트·ring)이
-      # 들어오면 실패(계획 69 §8.2, 계획 96 §5.1)
+      # 들어오면 실패(계획 69 §8.2, 계획 96 §5.1). 게스트 에이전트는 Windows·FreeBSD 대상도 본다(계획 96-7).
       - name: Restore agent has no C dependencies
         if: runner.os == 'Linux'
         run: |
           for p in orbivisor-restore orbivisor-agent; do
-            for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            targets="x86_64-unknown-linux-musl aarch64-unknown-linux-musl"
+            [ "$p" = orbivisor-agent ] && targets="$targets x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-unknown-freebsd"
+            for t in $targets; do
               if cargo tree -p "$p" --target "$t" -e normal,build --prefix none | grep -E '^(cc|ring|openssl-sys) '; then
                 echo "$p pulls in a C dependency for $t"; exit 1
               fi
             done
           done
+      # FreeBSD 게스트 에이전트(계획 96-7): 링크에는 FreeBSD sysroot가 있어야 해 확인·clippy만 한다(바이너리는 아직 ISO에 없음).
+      - name: Guest agent for FreeBSD (check)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-unknown-freebsd
+          cargo clippy -p orbivisor-agent --target x86_64-unknown-freebsd -- -D warnings
 
   # 롤링 업그레이드(계획 79 §2, `tests/upgrade.rs`): 앞 판 orbivisord로 노드 셋을 띄워 자료를 만들고 한 노드씩 이 커밋의 판으로
   # 바꾼다. 앞 판은 늘 직전 main이다: PR이면 기준 가지의 끝, main에 push면 push 전 main 끝(`github.event.before`). 시험은 새
@@ -242,7 +250,8 @@ jobs:
           ORBIVISOR_RESTORE_IMAGE_DIR=dist/restore-image/x86_64 packaging/deb/build-deb.sh "$ORBIVISOR_VERSION" dist
           echo "deb=dist/orbivisor-restore-image_${ORBIVISOR_VERSION}_amd64.deb" >> "$GITHUB_OUTPUT"
       # 게스트 도구(계획 96): 에이전트를 정적 musl(x86_64·aarch64)로 빌드해 도구 ISO를 만들고 넷째 꾸러미 orbivisor-guest-tools를
-      # 만든다. Windows MSI·FreeBSD 에이전트는 아직 없다(96-7 — --allow-missing).
+      # 만든다. Windows MSI는 guest-agent-windows 작업이 따로 만들어 올리지만 아직 이 ISO에 넣지 않고, FreeBSD 바이너리는 링크할
+      # sysroot가 없다(--allow-missing, 계획 96-7).
       - name: Guest tools ISO
         id: tools
         env:
@@ -289,6 +298,59 @@ jobs:
         with:
           name: orbivisor-deb
           path: dist/*_amd64.deb
+
+  # 게스트 에이전트 Windows(계획 96-7): windows-latest에서 단위 시험(PowerShell 훅·osinfo·지표 포함)과 x64·arm64 릴리스 빌드,
+  # WiX 5로 MSI 둘(orbivisor-agent-{x64,arm64}.msi — 도구 ISO의 windows/에 들 이름)을 만들고, x64 MSI를 러너에 깔아 서비스가
+  # 돌고 정책 파일이 깔리는지·지운 뒤 서비스가 사라지고 정책이 남는지 본다. 실제 게스트(vioser 포트)는 실험실에서 본다.
+  guest-agent-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p orbivisor-agent --all-targets -- -D warnings
+      - run: cargo test -p orbivisor-agent
+      - run: cargo build --release --locked -p orbivisor-agent
+      - run: cargo build --release --locked -p orbivisor-agent --target aarch64-pc-windows-msvc
+      - name: MSI (WiX 5)
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $builds = @{ 'x64' = 'target\release\orbivisor-agent.exe'; 'arm64' = 'target\aarch64-pc-windows-msvc\release\orbivisor-agent.exe' }
+          foreach ($arch in $builds.Keys) {
+            wix build -arch $arch -ext WixToolset.Util.wixext -d "Version=$version" -d "AgentExe=$($builds[$arch])" `
+              -d 'PolicyFile=packaging\guest-tools\windows\policy.toml' -o "dist\orbivisor-agent-$arch.msi" packaging\guest-tools\wix\orbivisor-agent.wxs
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Get-ChildItem dist
+      - name: MSI install test (x64)
+        shell: pwsh
+        run: |
+          $p = Start-Process msiexec.exe -ArgumentList '/i dist\orbivisor-agent-x64.msi /qn /norestart /l*v msi-install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 80; exit 1 }
+          Start-Sleep -Seconds 3
+          $svc = Get-Service OrbivisorAgent
+          if ($svc.Status -ne 'Running') { "service is $($svc.Status)"; exit 1 }
+          & "$env:ProgramFiles\Orbivisor\orbivisor-agent.exe" --version
+          if (-not (Test-Path "$env:ProgramData\Orbivisor\policy.toml")) { 'no policy.toml'; exit 1 }
+          # 훅·정책 폴더는 SYSTEM·Administrators만 쓴다(상속 끊음, Users 읽기만)
+          $acl = (Get-Acl "$env:ProgramData\Orbivisor").Access
+          $acl | Format-Table IdentityReference, FileSystemRights, IsInherited
+          if ($acl | Where-Object { $_.IsInherited -or ($_.IdentityReference -match 'Users' -and $_.FileSystemRights -match 'Write|Modify|FullControl|CreateFiles|AppendData') }) { 'the data folder ACL is too open'; exit 1 }
+          $p = Start-Process msiexec.exe -ArgumentList '/x dist\orbivisor-agent-x64.msi /qn /norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { "uninstall failed: $($p.ExitCode)"; exit 1 }
+          if (Get-Service OrbivisorAgent -ErrorAction SilentlyContinue) { 'the service is still there'; exit 1 }
+          if (-not (Test-Path "$env:ProgramData\Orbivisor\policy.toml")) { 'uninstall removed policy.toml'; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbivisor-agent-windows
+          path: dist/*.msi
 
   # M7: 실제 KVM으로 VM을 띄우고 NIC를 브리지에 잇는다. tap과 브리지를 만들려면 root가 필요하고,
   # QEMU는 systemd 스코프로 감싼다(ORBIVISOR_TEST_SYSTEMD). 웹 UI E2E는 브라우저로 같은 opld를 다룬다.

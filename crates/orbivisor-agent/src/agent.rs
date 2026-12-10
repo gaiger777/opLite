@@ -56,6 +56,17 @@ const FROZEN_ALLOWED: &[&str] = &[
     "orbivisor-hooks",
 ];
 
+/// 훅·건강 검사 디렉터리(설정 디렉터리 아래, 설계 §5.3): 유닉스 `hooks.d/{pre-freeze,post-thaw}`·`health.d`, Windows
+/// `hooks\{pre-freeze,post-thaw}`·`health`(`%ProgramData%\Orbivisor` 아래, `*.ps1`)
+#[cfg(unix)]
+const HOOKS_DIR: &str = "hooks.d";
+#[cfg(unix)]
+const HEALTH_DIR: &str = "health.d";
+#[cfg(windows)]
+const HOOKS_DIR: &str = "hooks";
+#[cfg(windows)]
+const HEALTH_DIR: &str = "health";
+
 /// 훅 하나의 시간 제한(설계 §5.3)
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(60);
 /// 건강 검사 하나의 시간 제한
@@ -74,7 +85,8 @@ pub struct Config {
     pub policy: Policy,
     /// 정책 파일 내용의 SHA-256(`orbivisor-hello`)
     pub policy_sha256: String,
-    /// `hooks.d/{pre-freeze,post-thaw}`·`health.d`가 든 디렉터리(`/etc/orbivisor-agent`)
+    /// 정책·훅·건강 검사가 든 디렉터리(`/etc/orbivisor-agent`, FreeBSD `/usr/local/etc/orbivisor-agent`, Windows
+    /// `%ProgramData%\Orbivisor`)
     pub config_dir: PathBuf,
     /// 도구 CD 서명 확인 키(없으면 `orbivisor-update` 거절)
     pub update_key: Option<[u8; 32]>,
@@ -280,7 +292,7 @@ impl Agent {
     }
 
     fn run_hooks(&mut self, phase: &str, arg: &str) -> Vec<ScriptResult> {
-        let dir = self.cfg.config_dir.join("hooks.d").join(phase);
+        let dir = self.cfg.config_dir.join(HOOKS_DIR).join(phase);
         let results: Vec<ScriptResult> = exec::scripts_in(&dir)
             .iter()
             .map(|s| exec::run_script(s, &[arg], self.cfg.hook_timeout))
@@ -328,7 +340,7 @@ impl Agent {
     }
 
     fn health(&self) -> Value {
-        let dir = self.cfg.config_dir.join("health.d");
+        let dir = self.cfg.config_dir.join(HEALTH_DIR);
         let results: Vec<Value> = exec::scripts_in(&dir)
             .iter()
             .map(|s| script_json(&exec::run_script(s, &[], self.cfg.health_timeout)))
@@ -491,6 +503,7 @@ impl Agent {
     }
 
     /// 도구 CD의 새 판을 확인해 바이너리를 바꾸고, 답한 뒤 다시 시작한다.
+    #[cfg(unix)]
     fn update(&mut self, a: &Value, after: &mut After) -> Result<Value, CmdError> {
         if !cfg!(target_os = "linux") {
             return Err(CmdError::unsupported("orbivisor-update"));
@@ -511,6 +524,12 @@ impl Agent {
             .map_err(|e| CmdError::generic(format!("cannot replace {}: {e}", exe.display())))?;
         *after = After::Restart(exe);
         Ok(json!({ "version": update.version }))
+    }
+
+    /// Windows 에이전트는 MSI로 바꾼다(도구 CD의 `windows\install.ps1`).
+    #[cfg(windows)]
+    fn update(&mut self, _a: &Value, _after: &mut After) -> Result<Value, CmdError> {
+        Err(CmdError::unsupported("orbivisor-update"))
     }
 }
 
@@ -603,6 +622,7 @@ fn set_password(a: &Value) -> Result<(), CmdError> {
 }
 
 /// 같은 디렉터리의 `.new`에 쓰고 fsync한 뒤 이름을 바꾼다(도는 바이너리를 덮지 않는다).
+#[cfg(unix)]
 fn replace_binary(exe: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let tmp = exe.with_extension("new");
@@ -619,6 +639,7 @@ fn replace_binary(exe: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// 같은 인자로 새 바이너리를 띄운다(돌아오면 실패).
+#[cfg(unix)]
 fn restart(exe: &Path) {
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new(exe)
@@ -626,6 +647,10 @@ fn restart(exe: &Path) {
         .exec();
     eprintln!("orbivisor-agent: cannot restart {}: {err}", exe.display());
 }
+
+/// Windows에는 `orbivisor-update`가 없어 이 길로 오지 않는다.
+#[cfg(windows)]
+fn restart(_exe: &Path) {}
 
 #[cfg(test)]
 mod tests {
@@ -826,6 +851,7 @@ mod tests {
         assert_eq!(e["error"]["desc"], "Invalid parameter 'mode'");
     }
 
+    #[cfg(unix)]
     #[test]
     fn hooks_run_around_a_freeze_and_a_failing_pre_freeze_hook_aborts_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -869,6 +895,7 @@ mod tests {
         assert_eq!(r[2]["output"], "post thaw\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hook_over_its_time_limit_fails() {
         use std::os::unix::fs::PermissionsExt;
@@ -900,6 +927,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn replace_binary_swaps_the_file() {
         use std::os::unix::fs::PermissionsExt;
@@ -913,5 +941,78 @@ mod tests {
             0o755
         );
         assert!(!dir.path().join("orbivisor-agent.new").exists());
+    }
+
+    /// Windows: `hooks\pre-freeze\*.ps1`이 실패하면 얼리지 않고, 훅이 지나도 얼리기는 crash-consistent 오류다(VSS 창 없음).
+    #[cfg(windows)]
+    #[test]
+    fn windows_hooks_run_and_freeze_reports_that_it_cannot_hold_vss() {
+        let dir = tempfile::tempdir().unwrap();
+        let pre = dir.path().join("hooks").join("pre-freeze");
+        let post = dir.path().join("hooks").join("post-thaw");
+        std::fs::create_dir_all(&pre).unwrap();
+        std::fs::create_dir_all(&post).unwrap();
+        std::fs::write(
+            post.join("10-undo.ps1"),
+            "Write-Output \"post $($args[0])\"",
+        )
+        .unwrap();
+        std::fs::write(pre.join("20-fail.ps1"), "exit 1").unwrap();
+        let mut a = agent("", dir.path());
+        let e = call(&mut a, r#"{"execute":"guest-fsfreeze-freeze"}"#);
+        assert_eq!(e["error"]["desc"], "pre-freeze hook failed: 20-fail.ps1");
+        std::fs::remove_file(pre.join("20-fail.ps1")).unwrap();
+        let e = call(&mut a, r#"{"execute":"guest-fsfreeze-freeze"}"#);
+        assert!(
+            e["error"]["desc"]
+                .as_str()
+                .unwrap()
+                .contains("cannot hold a VSS freeze"),
+            "{e}"
+        );
+        assert!(!a.frozen);
+        assert_eq!(
+            a.last_hooks.last().unwrap().1.output.trim_end(),
+            "post thaw"
+        );
+        assert_eq!(
+            call(&mut a, r#"{"execute":"guest-fsfreeze-status"}"#)["return"],
+            "thawed"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_osinfo_and_crypted_passwords() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = agent("", dir.path());
+        let os = call(&mut a, r#"{"execute":"guest-get-osinfo"}"#)["return"].clone();
+        assert_eq!(os["id"], "mswindows");
+        assert!(
+            os["kernel-release"]
+                .as_str()
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+                > 0
+        );
+        let hello = call(&mut a, r#"{"execute":"orbivisor-hello"}"#)["return"].clone();
+        assert_eq!(hello["os"]["id"], "mswindows");
+        let line = json!({ "execute": "guest-set-user-password", "arguments": {
+            "username": "nobody", "password": B64.encode("$6$x"), "crypted": true } })
+        .to_string();
+        let e = call(&mut a, &line);
+        assert!(
+            e["error"]["desc"]
+                .as_str()
+                .unwrap()
+                .contains("not supported on Windows")
+        );
+        assert!(call(&mut a, r#"{"execute":"guest-get-fsinfo"}"#)["return"].is_array());
+        let m = call(&mut a, r#"{"execute":"orbivisor-metrics"}"#)["return"].clone();
+        assert!(m["mem"]["total"].as_u64().unwrap() > 0);
+        assert!(m["top"].as_array().unwrap().len() <= proto::MAX_PROCESSES);
+        let nics = call(&mut a, r#"{"execute":"guest-network-get-interfaces"}"#)["return"].clone();
+        assert!(nics.is_array());
     }
 }

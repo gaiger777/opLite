@@ -1,5 +1,6 @@
 //! 호환 시험: 에이전트 루프를 유닉스 소켓에 붙이고 호스트 드라이버의 QGA 클라이언트(`orbivisor_qemu::qga`)로 몬다. 호스트가
-//! qemu-ga에 쓰는 함수가 그대로 이 에이전트와 돌아야 한다(설계 §5.2).
+//! qemu-ga에 쓰는 함수가 그대로 이 에이전트와 돌아야 한다(설계 §5.2). 유닉스 소켓을 쓰므로 유닉스에서만.
+#![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;

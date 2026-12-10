@@ -1,4 +1,4 @@
-//! Linux가 아닌 곳(개발 중인 macOS): 파일 시스템 목록·얼리기·지표·끄기·비밀번호는 "unsupported"다(Windows·FreeBSD는 96-7).
+//! 그 밖의 유닉스(개발 중인 macOS): 파일 시스템 목록·얼리기·지표·끄기·비밀번호는 "unsupported"다.
 
 use serde_json::Value;
 

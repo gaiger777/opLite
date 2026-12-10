@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 # 게스트 안에서 root로 도는 에이전트다(계획 96 설계 §5). 도구 ISO에 정적 musl 바이너리로 들어간다
-# (`--target <arch>-unknown-linux-musl`, 링커 rust-lld). orbivisor-restore처럼 C를 쓰는 의존성(ring·cc 빌드 스크립트·openssl)을
+# (`--target <arch>-unknown-linux-musl`, 링커 rust-lld). Windows는 MSVC 대상 서비스(MSI), FreeBSD는 rc.d(계획 96-7). orbivisor-restore처럼 C를 쓰는 의존성(ring·cc 빌드 스크립트·openssl)을
 # 들이지 않는다 — CI가 cargo tree로 확인한다. tokio 없이 동기 루프 하나(한 번에 명령 하나, qemu-ga와 같음).
 [[bin]]
 name = "orbivisor-agent"
@@ -24,8 +24,31 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 
+# Windows: SCM 서비스(windows-service)와 Win32 호출(windows-sys) — 둘 다 C 빌드 스크립트 없음(링크는 windows-link).
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8.1"
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }
+
 [dev-dependencies]
-# 호환 시험만 — 호스트 쪽 QGA 클라이언트로 에이전트를 몬다(일반 의존성이 아니므로 게스트 바이너리에 들지 않는다).
-orbivisor-qemu.workspace = true
 tempfile.workspace = true
+
+# 호환 시험만(유닉스 소켓) — 호스트 쪽 QGA 클라이언트로 에이전트를 몬다(일반 의존성이 아니므로 게스트 바이너리에 들지 않는다).
+[target.'cfg(unix)'.dev-dependencies]
+orbivisor-qemu.workspace = true
 tokio.workspace = true

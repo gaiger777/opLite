@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Orbivisor 게스트 에이전트 MSI(계획 96-7, WiX 5 — CI windows-latest가 만든다):
+
+    wix build -arch x64|arm64 -ext WixToolset.Util.wixext -d Version=<x.y.z> -d AgentExe=<orbivisor-agent.exe>
+      -d PolicyFile=packaging\guest-tools\windows\policy.toml -o orbivisor-agent-<x64|arm64>.msi orbivisor-agent.wxs
+
+  - 바이너리: %ProgramFiles%\Orbivisor\orbivisor-agent.exe
+  - 서비스 OrbivisorAgent: LocalSystem, 자동 시작, 실패하면 5초 뒤 다시 시작(세 번 모두, 하루 지나면 셈을 지움)
+  - %ProgramData%\Orbivisor: 정책(policy.toml)·훅(hooks\{pre-freeze,post-thaw}\*.ps1)·건강 검사(health\*.ps1)가 든다.
+    에이전트가 이 안의 스크립트를 SYSTEM으로 돌리므로 상속을 끊고 SYSTEM·Administrators만 쓰고 Users는 읽기만 한다
+    (ProgramData의 기본 ACL은 Users가 하위 폴더에 파일을 만들 수 있다).
+  - policy.toml은 없을 때만 깔고(NeverOverwrite), 지우거나 올려도 그대로 둔다(Permanent) — 게스트 주인이 고친 정책을 지키려고.
+  - 서명: Authenticode 인증서가 생기면 CI에서 signtool로 서명한다(설계 §9.2·§10 물음 8, 지금은 서명 없음).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Orbivisor Guest Agent"
+           Manufacturer="Orbivisor"
+           Version="$(var.Version)"
+           UpgradeCode="E3A37EBF-DA63-41D1-8F14-C83896806782"
+           Scope="perMachine"
+           Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer Orbivisor Guest Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Orbivisor" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATAFOLDER" Name="Orbivisor" />
+    </StandardDirectory>
+
+    <Feature Id="Agent" Title="Orbivisor Guest Agent">
+      <Component Id="AgentService" Directory="INSTALLFOLDER">
+        <File Id="AgentExe" Source="$(var.AgentExe)" Name="orbivisor-agent.exe" KeyPath="yes" />
+        <ServiceInstall Id="AgentServiceInstall"
+                        Name="OrbivisorAgent"
+                        DisplayName="Orbivisor Guest Agent"
+                        Description="Answers the Orbivisor host over the virtio-serial agent port (qemu-guest-agent compatible)."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="LocalSystem"
+                        Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart"
+                              SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="5"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="AgentServiceControl" Name="OrbivisorAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+
+      <Component Id="DataFolder" Directory="DATAFOLDER" Guid="86AA8587-4B8F-4A82-9E44-1C78E221AA0F" Permanent="yes">
+        <CreateFolder>
+          <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)" />
+        </CreateFolder>
+      </Component>
+
+      <Component Id="DefaultPolicy" Directory="DATAFOLDER" Permanent="yes" NeverOverwrite="yes">
+        <File Id="PolicyToml" Source="$(var.PolicyFile)" Name="policy.toml" KeyPath="yes" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>
