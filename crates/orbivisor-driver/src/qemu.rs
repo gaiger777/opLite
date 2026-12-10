@@ -596,8 +596,12 @@ impl QemuHypervisor {
             },
             Launch::Incoming { .. } => Vec::new(),
         };
-        // 디스크·매체는 opld가 열어 넘긴다(계획 98-2·98-3). 자식을 띄울 때까지 쥔다.
-        let opened = crate::disk_fds::open_launch(vm, paths, &live)?;
+        // tap은 opld가 만들고 열어 넘긴다(계획 98-4). 실패하면 호출자가 남은 것(tap 포함)을 치운다.
+        let taps = self.create_taps(vm).await?;
+        self.wait_ovn_ports(vm.id, &taps, incoming).await?;
+        // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
+        let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
+        opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
         let mut args = build_vm_cmdline(
             vm,
             &self.config.host,
@@ -614,8 +618,6 @@ impl QemuHypervisor {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
             std::fs::write(paths.dir.join(INCOMING_MARK), task.to_string())?;
         }
-        let taps = self.create_taps(vm).await?;
-        self.wait_ovn_ports(vm.id, &taps, incoming).await?;
         // 계획 64: QEMU·swtpm의 모든 스레드(나중 일꾼·vhost 포함)가 물려받을 친화. 고정이 있으면 에뮬레이터 집합이고, 없어도
         // opld가 예약 CPU에 묶여 있으면 온라인 CPU 전체로 다시 건다(설정을 지운 직후 등 — 리뷰 1).
         let child_cpus = vm
@@ -2968,8 +2970,29 @@ impl Hypervisor for QemuHypervisor {
             }
             None => None,
         };
+        // tap은 opld가 열어 이름 붙여 넘긴다(계획 98-4 — `netdev_add`가 그 fd를 가져간다).
+        let fdname = format!("{netdev}-tap");
+        let mut passed = false;
+        if let Some((net, ifname)) = &tap {
+            let given = async {
+                if let Some(fd) = net.open_tap(ifname)? {
+                    qmp_call(qmp.getfd(&fdname, fd), "QMP getfd").await?;
+                    passed = true;
+                }
+                Ok::<_, DriverError>(())
+            };
+            if let Err(e) = given.await {
+                if let Err(del) = net.delete_tap(ifname).await {
+                    tracing::warn!(%id, %ifname, error = %del, "cannot delete the tap of a NIC not added");
+                }
+                return Err(e);
+            }
+        }
         let backend = match &nic.backend {
             NicBackend::User => json!({ "type": "user", "id": netdev }),
+            NicBackend::Tap { .. } if passed => {
+                json!({ "type": "tap", "id": netdev, "fd": fdname })
+            }
             NicBackend::Tap { ifname, .. } => json!({
                 "type": "tap", "id": netdev, "ifname": ifname, "script": "no", "downscript": "no",
             }),
@@ -3010,6 +3033,10 @@ impl Hypervisor for QemuHypervisor {
                 && let Err(del) = qmp_call(qmp.netdev_del(&netdev), "QMP netdev_del").await
             {
                 tracing::warn!(%id, %netdev, error = %del, "cannot remove the backend of a NIC not added");
+            }
+            // 백엔드가 가져가지 않은 tap fd
+            if passed && !backend_added {
+                let _ = qmp.closefd(&fdname).await;
             }
             if let Some((net, ifname)) = tap
                 && let Err(del) = net.delete_tap(&ifname).await
@@ -9752,12 +9779,21 @@ time.sleep(60)
         fail_delete: Mutex<bool>,
         /// 참이면 OVN 포트가 켜지지 않는다(`wait_ovn_installed`가 시간을 넘긴다).
         ovn_down: Mutex<bool>,
+        /// 참이면 tap을 연다(`/dev/null`을 tap 대신 — 계획 98-4). 거짓이면 QEMU가 이름으로 연다.
+        open_taps: Mutex<bool>,
     }
 
     #[async_trait]
     impl HostNet for RecordingNet {
         async fn bridges(&self) -> Result<Vec<orbivisor_types::node::BridgeInfo>, DriverError> {
             Ok(vec![])
+        }
+        fn open_tap(&self, ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+            if !*self.open_taps.lock().unwrap() {
+                return Ok(None);
+            }
+            self.calls.lock().unwrap().push(format!("open {ifname}"));
+            Ok(Some(std::fs::File::open("/dev/null")?.into()))
         }
         async fn create_tap(&self, tap: &Tap) -> Result<(), DriverError> {
             let mut call = format!("create {} {} {:?}", tap.ifname, tap.bridge, tap.vlan);
@@ -10499,6 +10535,60 @@ time.sleep(60)
                 format!("create {tap2} br0 Some(10)"),
                 format!("delete {tap2}"),
                 format!("delete {tap1}"),
+            ]
+        );
+    }
+
+    /// tap을 여는 호스트 네트워크(계획 98-4)면 연 tap을 이름 붙여 넘기고(`getfd`) 백엔드가 그 이름을 쓴다. 백엔드를 만들지
+    /// 못하면 넘긴 fd를 닫고 tap을 지운다. 백엔드를 만든 뒤 실패하면 백엔드가 fd를 가져갔으므로 백엔드만 지운다.
+    #[tokio::test]
+    async fn opened_taps_are_passed_by_name() {
+        let tmp = short_tempdir();
+        let net = Arc::new(RecordingNet::default());
+        *net.open_taps.lock().unwrap() = true;
+        let (hv, id, fake, _qemu) = running_vm_with_net(tmp.path(), net.clone()).await;
+        let (tap1, tap2) = (tap_name(id, 1), tap_name(id, 2));
+
+        hv.add_nic(id, 1, &tap_nic(id, 1), 1).await.unwrap();
+        assert_eq!(
+            sent(&fake, &["getfd", "netdev_add"]),
+            [
+                (
+                    "getfd".to_string(),
+                    serde_json::json!({ "fdname": "net1-tap" })
+                ),
+                (
+                    "netdev_add".to_string(),
+                    serde_json::json!({ "type": "tap", "id": "net1", "fd": "net1-tap" })
+                ),
+            ]
+        );
+
+        fake.failing.lock().unwrap().push("netdev_add");
+        assert!(hv.add_nic(id, 2, &tap_nic(id, 2), 2).await.is_err());
+        assert_eq!(
+            sent(&fake, &["closefd"]),
+            [(
+                "closefd".to_string(),
+                serde_json::json!({ "fdname": "net2-tap" })
+            )]
+        );
+        fake.failing.lock().unwrap().clear();
+        fake.failing.lock().unwrap().push("device_add");
+        assert!(hv.add_nic(id, 2, &tap_nic(id, 2), 2).await.is_err());
+        assert_eq!(sent(&fake, &["closefd"]).len(), 1);
+        assert_eq!(sent(&fake, &["netdev_del"]).len(), 1);
+        assert_eq!(
+            *net.calls.lock().unwrap(),
+            [
+                format!("create {tap1} br0 Some(10)"),
+                format!("open {tap1}"),
+                format!("create {tap2} br0 Some(10)"),
+                format!("open {tap2}"),
+                format!("delete {tap2}"),
+                format!("create {tap2} br0 Some(10)"),
+                format!("open {tap2}"),
+                format!("delete {tap2}"),
             ]
         );
     }

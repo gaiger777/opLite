@@ -612,6 +612,13 @@ impl QmpClient {
             .map(|_| ())
     }
 
+    /// `getfd`로 넘긴 이름 `name`의 fd를 닫는다(`closefd`, 쓰지 않고 남은 것). 없으면 오류다.
+    pub async fn closefd(&self, name: &str) -> Result<(), QmpError> {
+        self.execute("closefd", Some(json!({ "fdname": name })))
+            .await
+            .map(|_| ())
+    }
+
     async fn send(
         &self,
         command: &str,

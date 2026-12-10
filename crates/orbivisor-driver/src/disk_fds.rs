@@ -26,6 +26,8 @@ pub(crate) struct OpenedDisks {
     pub media: Vec<(String, RawFd)>,
     /// 라이브 복원 원본이 옛 qcow2 백업 체인인 디스크마다 그 파일들의 fd(계획 98-3)
     pub live_chains: Vec<Option<Vec<RawFd>>>,
+    /// tap NIC마다 opld가 연 tap 큐의 fd(계획 98-4)
+    pub taps: Vec<Option<RawFd>>,
     fds: Vec<OwnedFd>,
 }
 
@@ -36,7 +38,27 @@ impl OpenedDisks {
             disks: &self.passed,
             media: &self.media,
             live_chains: &self.live_chains,
+            taps: &self.taps,
         }
+    }
+
+    /// NIC `nics`의 tap을 연다(`net`이 tap을 만든 뒤 — 계획 98-4). 사용자 NIC와 여는 법이 없는 `net`(시험의 가짜)은
+    /// None이다.
+    pub fn open_taps(
+        &mut self,
+        net: Option<&dyn crate::HostNet>,
+        nics: &[orbivisor_types::runtime::RuntimeNic],
+    ) -> Result<(), DriverError> {
+        for nic in nics {
+            let fd = match (&nic.backend, net) {
+                (orbivisor_types::runtime::NicBackend::Tap { ifname, .. }, Some(net)) => {
+                    net.open_tap(ifname)?.map(|fd| keep(&mut self.fds, fd))
+                }
+                _ => None,
+            };
+            self.taps.push(fd);
+        }
+        Ok(())
     }
 
     /// 자식에서 `FD_CLOEXEC`를 풀 fd들

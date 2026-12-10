@@ -108,6 +108,8 @@ pub struct PassedFds<'a> {
     pub media: &'a [(String, i32)],
     /// 라이브 복원 원본이 옛 qcow2 백업 체인인 디스크마다 그 파일들의 fd(체인 순서 — 자식부터)
     pub live_chains: &'a [Option<Vec<i32>>],
+    /// tap NIC마다(NIC 순서) opld가 연 tap 큐의 fd(계획 98-4). 없으면 QEMU가 이름으로 연다.
+    pub taps: &'a [Option<i32>],
 }
 
 /// VM QEMU의 인자(드라이버가 쓰는 입구): [`build_cmdline`]·[`build_live_restore_cmdline`](`live`가 비지 않으면)·
@@ -493,10 +495,14 @@ fn build(
     for (i, nic) in spec.nics.iter().enumerate() {
         let netdev = match &nic.backend {
             NicBackend::User => format!("user,id=net{i}"),
-            NicBackend::Tap { ifname, .. } => format!(
-                "tap,id=net{i},ifname={},script=no,downscript=no",
-                esc(ifname)
-            ),
+            // `fd=`에는 ifname·script를 함께 줄 수 없다(QEMU).
+            NicBackend::Tap { ifname, .. } => match passed.taps.get(i).copied().flatten() {
+                Some(fd) => format!("tap,id=net{i},fd={fd}"),
+                None => format!(
+                    "tap,id=net{i},ifname={},script=no,downscript=no",
+                    esc(ifname)
+                ),
+            },
         };
         a.opt("-netdev", netdev);
         let model = match nic.model {
@@ -1625,6 +1631,41 @@ mod tests {
         assert_eq!(chain["file"]["filename"], "/dev/fdset/150");
         assert_eq!(chain["backing"]["file"]["filename"], "/dev/fdset/151");
         assert_eq!(chain["backing"]["backing"], serde_json::Value::Null);
+    }
+
+    /// 넘긴 tap(계획 98-4)은 `fd=`로만 연다(QEMU는 fd와 ifname·script를 함께 받지 않는다). 넘기지 않은 tap은 이름이다.
+    #[test]
+    fn passed_taps_open_by_descriptor() {
+        let mut spec = x86_spec();
+        let mut second = spec.nics[0].clone();
+        second.backend = NicBackend::Tap {
+            ifname: "tap0i1".into(),
+            bridge: "vmbr0".into(),
+            vlan: None,
+            mtu: None,
+            ovn_port: None,
+            qos: None,
+        };
+        spec.nics.push(second);
+        let taps = [Some(60), None, None];
+        let fds = PassedFds {
+            taps: &taps,
+            ..Default::default()
+        };
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
+        let netdevs: Vec<&String> = args
+            .windows(2)
+            .filter(|w| w[0] == "-netdev")
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(
+            netdevs,
+            [
+                "tap,id=net0,fd=60",
+                "user,id=net1",
+                "tap,id=net2,ifname=tap0i1,script=no,downscript=no"
+            ]
+        );
     }
 
     /// VXLAN 네트워크의 MTU는 virtio NIC에만 `host_mtu`로 알린다.
