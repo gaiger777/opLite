@@ -56,8 +56,22 @@ async fn api_writes_carry_actor_client_reason_and_audit_id() {
     assert!(row.at_ms > 0);
     // 감사 줄과 같은 id다.
     let request = row.request.expect("audit id");
-    let (status, audit) = admin.get("/audit?limit=50").await;
-    assert_eq!(status, StatusCode::OK, "{audit}");
+    // 감사 줄은 응답 뒤에 쓰일 수 있다 — 보일 때까지 기다린다
+    let mut audit = json!(null);
+    for _ in 0..100 {
+        let (status, a) = admin.get("/audit?limit=50").await;
+        assert_eq!(status, StatusCode::OK, "{a}");
+        audit = a;
+        if audit["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == request.to_string())
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     let entry = audit["entries"]
         .as_array()
         .unwrap()
