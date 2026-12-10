@@ -270,7 +270,7 @@ async fn cdroms_and_cloud_init_through_the_cli() {
         assert_eq!(out, format!("iso {name} deleted\n"));
     }
     d.ctl(&["volume", "delete", "root"]).await.unwrap();
-    assert_eq!(std::fs::read_dir(&pool).unwrap().count(), 0);
+    assert_eq!(common::pool_left(&pool), Vec::<std::ffi::OsString>::new());
     d.stop();
 }
 

@@ -436,7 +436,7 @@ async fn manifests_apply_drift_restore_export_and_prune_on_two_nodes() {
         );
     }
     common::eventually("pool directory empty", || async {
-        std::fs::read_dir(shared.path()).unwrap().count() == 0
+        common::pool_left(shared.path()).is_empty()
     })
     .await;
     // 지운 것도 이력에 남는다.

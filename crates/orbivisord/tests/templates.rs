@@ -152,7 +152,7 @@ fn file_hash(path: &Path) -> String {
 async fn templates_and_linked_clones_on_a_directory_pool() {
     let (mut d, pool) = daemon("templates").await;
     common::linked_clone_flow(&d, "local", true).await;
-    assert_eq!(std::fs::read_dir(&pool).unwrap().count(), 0);
+    assert_eq!(common::pool_left(&pool), Vec::<std::ffi::OsString>::new());
 
     // 기반 디스크에 무늬를 쓰고 템플릿을 만든다.
     d.ctl(&[
@@ -291,7 +291,7 @@ async fn templates_and_linked_clones_on_a_directory_pool() {
     assert_eq!(file_hash(&base), base_hash);
     d.ctl(&["vm", "delete", "tmpl"]).await.unwrap();
     d.ctl(&["volume", "delete", "root"]).await.unwrap();
-    assert_eq!(std::fs::read_dir(&pool).unwrap().count(), 0);
+    assert_eq!(common::pool_left(&pool), Vec::<std::ffi::OsString>::new());
     d.stop();
 }
 
@@ -492,7 +492,7 @@ async fn image_catalog_downloads_a_template() {
         .await
         .unwrap();
     assert_eq!(out, "image tiny removed from the catalog\n");
-    assert_eq!(std::fs::read_dir(&pool).unwrap().count(), 0);
+    assert_eq!(common::pool_left(&pool), Vec::<std::ffi::OsString>::new());
     d.stop();
 }
 
