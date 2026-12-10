@@ -284,3 +284,5 @@
 # 계획 96: VM 스펙 guest_agent.kind·install(기본값이면 안 씀), VmStatus.guest_tools·NodeStatus.guest_tools·RunningHardware.agent_port·tools_cd(없으면 안 씀 — 기능
 # guest-tools가 모든 노드에 있을 때만 받음) → 앞 판이 풂, 같은 번호
 1 febce0821cb6eddea51ba11996d0add86fcc89b1547bd2a2467cb26eb01318f9
+# 계획 96-6: GuestInfo.agent_kind·metrics(없으면 안 씀, GuestMetrics·GuestProcess) → 앞 판이 풂, 같은 번호
+1 12c949a0d2ed61608480c48f68fcb0ba06aad8736dcdbb4b6bf0dea3c495b5ee
