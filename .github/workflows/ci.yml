@@ -602,10 +602,11 @@ jobs:
             sudo depmod -b "$DIR" "$GEN"
             echo "ORBIVISOR_VFIO_KERNEL_ROOT=$DIR" >> "$GITHUB_ENV"
           fi
-      # root로 빌드하므로 캐시하지 않고 임시 디렉터리에 빌드한다.
+      # root로 빌드하므로 캐시하지 않고 임시 디렉터리에 빌드한다. VM QEMU는 꾸러미가 만드는 사용자로 내린다(계획 98-5).
       - name: QEMU, bridge and E2E tests as root
         run: |
-          sudo -E env "PATH=$PATH" ORBIVISOR_TEST_SYSTEMD=1 CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
+          sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin orbivisor-qemu
+          sudo -E env "PATH=$PATH" ORBIVISOR_TEST_SYSTEMD=1 ORBIVISOR_TEST_QEMU_USER=orbivisor-qemu CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
             cargo test --features "$FEATURES" -p orbivisor-qemu -p orbivisor-driver -p orbivisor-reconciler -p orbivisord
         env:
           FEATURES: orbivisor-qemu/qemu-it,orbivisor-driver/qemu-it,orbivisor-driver/net-it,orbivisor-reconciler/qemu-it,orbivisord/qemu-it,orbivisord/net-it,orbivisord/web-it,orbivisord/nfs-it,orbivisor-driver/lvm-it,orbivisord/lvm-it,orbivisor-driver/zfs-it,orbivisord/zfs-it,orbivisor-driver/rbd-it,orbivisord/rbd-it,orbivisor-driver/lvm-shared-it,orbivisord/lvm-shared-it,orbivisord/migration-it,orbivisord/ha-it,orbivisor-driver/vtpm-it,orbivisord/vtpm-it,orbivisord/cpu-it,orbivisord/numa-it,orbivisord/backup-it,orbivisord/fake-vsphere,orbivisord/dpm-it,orbivisord/vfio-it

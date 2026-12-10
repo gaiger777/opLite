@@ -21,6 +21,7 @@ pub mod net;
 pub mod nflog;
 pub mod ovn;
 pub mod qemu;
+pub mod qemu_user;
 pub mod replication;
 pub mod storage;
 pub mod tpm;
@@ -62,6 +63,7 @@ pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap};
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 pub use orbivisor_types::storage::SourceFormat;
 pub use qemu::{QemuConfig, QemuHypervisor, sandbox_supported, uefi_vars_path, vm_state_dir};
+pub use qemu_user::QemuUser;
 pub use replication::{REPLICA_TLS_ID, ReceiverExport, ReplicaDiskTarget, ReplicateRequest};
 pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,

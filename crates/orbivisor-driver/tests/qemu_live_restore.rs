@@ -40,6 +40,7 @@ fn config(root: &Path) -> QemuConfig {
         net: None,
         systemd_scope: false,
         sandbox: false,
+        user: Default::default(),
         swtpm: Default::default(),
     }
 }

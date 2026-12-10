@@ -27,6 +27,7 @@ fn qemu_config(root: &Path) -> QemuConfig {
         // systemd가 있는 Linux(CI)에서 `ORBIVISOR_TEST_SYSTEMD=1`로 스코프 실행까지 확인한다.
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
         sandbox: false,
+        user: Default::default(),
         swtpm: Default::default(),
     }
 }

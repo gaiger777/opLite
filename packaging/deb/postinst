@@ -47,6 +47,15 @@ swtpm_apparmor() {
 	fi
 }
 
+# VM QEMU가 디스크·tap·소켓을 연 뒤 내릴 시스템 사용자(계획 98-5, `[hypervisor] qemu_user`의 기본값). 로그인·홈 없음.
+qemu_user() {
+	if ! getent passwd orbivisor-qemu >/dev/null; then
+		useradd --system --user-group --no-create-home --home-dir /nonexistent \
+			--shell /usr/sbin/nologin --comment "Orbivisor VM QEMU" orbivisor-qemu ||
+			echo "orbivisor: cannot create the user orbivisor-qemu; VMs will not start until it exists (or set [hypervisor] qemu_user = \"\")" >&2
+	fi
+}
+
 # 옛 이름의 유닛 파일·enable 링크·덮어쓰기를 새 이름으로 옮긴다. 0: 옮긴 것이 있음, 1: 없음, 2: 실패(어디서 멈췄는지 알림).
 # `if`·`||` 안에서 부르므로 set -e가 꺼진다 — 명령마다 실패를 돌려준다(리뷰 1 M3).
 # /etc의 opld.service(리뷰 1 I2): `systemctl edit --full opld`로 만든 진짜 파일이면 /usr/lib의 별칭을 가려 두 이름이 다른
@@ -101,6 +110,8 @@ move_units() {
 case "$1" in
 configure | abort-remove | abort-deconfigure)
 	swtpm_apparmor
+	# 데몬을 (다시) 시작하기 전에: 새 데몬이 켜는 VM은 이 사용자로 내린다.
+	qemu_user
 	# configure의 $2: 이전에 설정한 버전. 비었으면 처음 설치다.
 	first=no
 	if [ "$1" = configure ] && [ -z "${2:-}" ]; then

@@ -52,6 +52,7 @@ fn config(root: &Path) -> QemuConfig {
         // 받는 쪽을 띄울 때 남은 스코프로 보고 원본 스코프를 멈추므로 쓰지 않는다.
         systemd_scope: false,
         sandbox: false,
+        user: Default::default(),
         swtpm: Default::default(),
     }
 }

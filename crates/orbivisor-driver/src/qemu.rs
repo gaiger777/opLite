@@ -201,6 +201,8 @@ pub struct QemuConfig {
     /// VM QEMU에 seccomp([`orbivisor_qemu::VM_SANDBOX`], 계획 98-1)를 건다. 이 QEMU가 할 수 있는지는 호출자가 미리 본다
     /// ([`sandbox_supported`]).
     pub sandbox: bool,
+    /// VM QEMU가 켠 뒤 내릴 사용자(계획 98-5, [`crate::qemu_user::resolve`])
+    pub user: crate::QemuUser,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
 }
@@ -544,6 +546,11 @@ impl QemuHypervisor {
         paths: &RuntimePaths,
         how: Launch<'_>,
     ) -> Result<(), DriverError> {
+        if let crate::QemuUser::Unavailable(why) = &self.config.user {
+            return Err(DriverError::StartFailed(format!(
+                "qemu_user_unavailable: {why}"
+            )));
+        }
         std::fs::create_dir_all(&paths.dir)?;
         std::fs::create_dir_all(self.state_dir(vm.id))?;
         // 앞선 QEMU의 복제 회차가 남긴 플리싱 이미지(그 QEMU와 함께 쓸모가 없어졌다)
@@ -611,8 +618,14 @@ impl QemuHypervisor {
             incoming,
         )
         .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
+        args.extend(self.config.user.args());
         if self.config.sandbox {
-            args.extend(["-sandbox".into(), orbivisor_qemu::VM_SANDBOX.into()]);
+            // 사용자를 내리면 QEMU 자신의 setuid가 `elevateprivileges=deny`에 걸리므로 그것만 뺀다(도우미와 같다).
+            let sandbox = match self.config.user {
+                crate::QemuUser::Drop { .. } => orbivisor_qemu::HELPER_SANDBOX_DROPPED,
+                _ => orbivisor_qemu::VM_SANDBOX,
+            };
+            args.extend(["-sandbox".into(), sandbox.into()]);
         }
         if let Launch::Incoming { task } = how {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
@@ -651,6 +664,10 @@ impl QemuHypervisor {
         cmd.args(&args);
         if let Some(cpus) = &child_cpus {
             pin_child(&mut cmd, cpus);
+        }
+        if !vm.gpus.is_empty() && self.config.user.gid().is_some() {
+            // 내린 QEMU(계획 98-5)는 CAP_IPC_LOCK이 없어 vfio가 나중에 잇는 메모리(장치 BAR 등)가 잠금 한도에 걸린다.
+            unlimited_memlock(&mut cmd);
         }
         opened.inherit(&mut cmd);
         self.spawn_detached(cmd, vm, paths).await?;
@@ -881,6 +898,34 @@ impl QemuHypervisor {
         Ok(())
     }
 
+    /// 이주·NBD TLS 자격 증명 디렉터리. 사용자를 내린 QEMU(계획 98-5)는 `object-add`로 그 파일을 읽지만 데이터 디렉터리
+    /// (0700, CA 개인 키)에 닿지 못하므로, 실행 디렉터리의 `qemu-tls`(그 그룹만 읽음)에 복사해 그것을 준다. 원본이
+    /// 없으면 그대로 둔다(`object-add`가 알린다).
+    fn tls_dir(&self) -> Result<PathBuf, DriverError> {
+        let dir = migration_tls_dir(&self.config.state_dir);
+        match self.config.user.gid() {
+            Some(gid) if dir.is_dir() => {
+                let copy = self.config.run_dir.join("qemu-tls");
+                crate::qemu_user::copy_tls(&dir, &copy, gid)?;
+                Ok(copy)
+            }
+            _ => Ok(dir),
+        }
+    }
+
+    /// 사용자를 내린 QEMU(계획 98-5)가 통로 소켓(계획 90-7) `path`에 붙을 수 있게 소켓을 그 그룹에 열고(0660) 디렉터리는
+    /// 지나가게만 한다(0710).
+    fn grant_socket(&self, path: &Path) -> Result<(), DriverError> {
+        let Some(gid) = self.config.user.gid() else {
+            return Ok(());
+        };
+        if let Some(dir) = path.parent() {
+            crate::qemu_user::grant(dir, gid, 0o710)?;
+        }
+        crate::qemu_user::grant(path, gid, 0o660)?;
+        Ok(())
+    }
+
     /// 마이그레이션 TLS 자격 증명(`{state_dir}/migration-tls`)과 능력·매개변수를 정한다. 자격 증명
     /// 객체는 파일을 만들 때 읽으므로, 인증서가 바뀌었을 수 있어 매번 지우고 다시 만든다.
     /// `dirty_bitmaps`면 dirty bitmap도 넘긴다. `pause_before_switchover`면 스위치오버 직전에
@@ -898,7 +943,7 @@ impl QemuHypervisor {
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(MIGRATION_TLS_ID)).await;
         // 유닉스 소켓(계획 90-7 통로)이면 TLS를 끈다(빈 `tls-creds`).
         if let Some(endpoint) = endpoint {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(MIGRATION_TLS_ID, &dir, endpoint);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
@@ -963,7 +1008,7 @@ impl QemuHypervisor {
         let _ports = self.incoming_ports.lock().await;
         let mut nbd = None;
         if !exports.is_empty() {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Server);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
@@ -1582,7 +1627,7 @@ impl Hypervisor for QemuHypervisor {
             )));
         }
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(REPLICA_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
+        let dir = self.tls_dir()?;
         qmp_call(
             qmp.add_tls_creds(REPLICA_TLS_ID, &dir, TlsEndpoint::Client),
             "QMP object-add",
@@ -2336,6 +2381,9 @@ impl Hypervisor for QemuHypervisor {
             pause,
         )
         .await?;
+        if let Some(path) = unix {
+            self.grant_socket(path)?;
+        }
         let uri = match unix {
             Some(path) => format!("unix:{}", path.display()),
             None => tcp_uri(&target.host, target.port),
@@ -2423,12 +2471,17 @@ impl Hypervisor for QemuHypervisor {
             .iter()
             .any(|t| crate::migration::unix_socket(&t.host).is_none())
         {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
                 "QMP object-add",
             )?;
+        }
+        for t in targets {
+            if let Some(path) = crate::migration::unix_socket(&t.host) {
+                self.grant_socket(path)?;
+            }
         }
         let result = start_mirrors(qmp, targets, opts.speed).await;
         let result = match result {
@@ -2465,7 +2518,12 @@ impl Hypervisor for QemuHypervisor {
             )));
         }
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(NBD_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
+        let dir = self.tls_dir()?;
+        for t in &req.targets {
+            if let Some(path) = crate::migration::unix_socket(&t.host) {
+                self.grant_socket(path)?;
+            }
+        }
         qmp_call(
             qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client),
             "QMP object-add",
@@ -2852,6 +2910,22 @@ impl Hypervisor for QemuHypervisor {
                     return Err(e);
                 }
             }
+        }
+        if let (Some(rbd), Some(_)) = (&disk.rbd, self.config.user.gid())
+            && matches!(disk.kind, DiskKind::Rbd)
+        {
+            // 내린 QEMU(계획 98-5)는 root만 읽는 키링을 못 읽는다: opld가 키를 읽어 secret 객체로 준다.
+            let secret = format!("{node}-rbd-key");
+            let key = crate::qemu_user::rbd_key(&rbd.user, rbd.conf.as_deref()).await?;
+            let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(&secret)).await;
+            let add = qmp.execute(
+                "object-add",
+                Some(
+                    json!({ "qom-type": "secret", "id": secret, "data": key, "format": "base64" }),
+                ),
+            );
+            qmp_call(add, "QMP object-add").await?;
+            source["key-secret"] = json!(secret);
         }
         if let Err(e) = qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await {
             release_fdsets(qmp, id, &sets).await;
@@ -3605,7 +3679,11 @@ async fn listen_incoming_unix(
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    match hv.config.user.gid() {
+        // 내린 QEMU(계획 98-5)가 받는 소켓을 만든다.
+        Some(gid) => crate::qemu_user::grant(dir, gid, 0o770)?,
+        None => std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?,
+    }
     let migration = dir.join(crate::migration::FLEET_MIGRATION_SOCKET);
     let nbd_path = dir.join(crate::migration::FLEET_NBD_SOCKET);
     remove_if_exists(&migration)?;
@@ -5176,6 +5254,29 @@ pub(crate) fn pin_child(cmd: &mut tokio::process::Command, cpus: &CpuSet) {
     let _ = (cmd, cpus);
 }
 
+/// 자식의 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤다. opld가 root라 올릴 수 있고, 사용자를 내려도 그대로 물려받는다.
+fn unlimited_memlock(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: 닫는 함수는 시스템 호출 하나(setrlimit)만 부른다 — fork 뒤에 불러도 되는 것이다.
+        unsafe {
+            cmd.pre_exec(|| {
+                let unlimited = libc::rlimit {
+                    rlim_cur: libc::RLIM_INFINITY,
+                    rlim_max: libc::RLIM_INFINITY,
+                };
+                if libc::setrlimit(libc::RLIMIT_MEMLOCK, &unlimited) == 0 {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
 /// 실행 중 VM의 스레드를 고정한다: vCPU 스레드(QMP `query-cpus-fast`)는 자리의 CPU, 나머지는 에뮬레이터 집합(자식
 /// 친화로 이미 물려받았지만 스코프 cpuset에 들어갈 때 커널이 넓혔을 수 있다). 커널 일꾼 스레드(`PF_USER_WORKER` 등 —
 /// `kvm-nx-lpage-recovery`·`vhost-*`)는 건너뛴다(스코프 `AllowedCPUs`가 상한). 친화가 이미 같은 스레드는 건드리지 않고,
@@ -5655,6 +5756,7 @@ mod tests {
             net: None,
             systemd_scope: false,
             sandbox: false,
+            user: Default::default(),
             swtpm: Default::default(),
         }
     }

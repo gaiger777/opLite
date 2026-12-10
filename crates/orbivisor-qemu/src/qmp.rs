@@ -909,12 +909,19 @@ impl QmpClient {
     }
 
     /// 유닉스 소켓 `path`에서 TLS 없이 받는 NBD 서버를 띄운다(저장소 백업의 fleecing 읽기 — 계획 68, 소켓은 VM 상태
-    /// 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께 쓰지 않는다.
+    /// 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께 쓰지 않는다. 소켓은 opld가
+    /// 만들어 듣는 fd로 넘긴다(계획 98-5 — 사용자를 내린 QEMU는 그 디렉터리에 소켓을 만들 수 없다). 남은 소켓 파일은
+    /// 부른 쪽이 지운다.
     pub async fn nbd_server_start_unix(&self, path: &Path) -> Result<(), QmpError> {
-        let args = json!({
-            "addr": { "type": "unix", "data": { "path": path.display().to_string() } },
-        });
-        self.execute("nbd-server-start", Some(args)).await.map(drop)
+        const NAME: &str = "opl-nbd-listen";
+        let listener = std::os::unix::net::UnixListener::bind(path)?;
+        self.getfd(NAME, listener.into()).await?;
+        let args = json!({ "addr": { "type": "fd", "data": { "str": NAME } } });
+        let started = self.execute("nbd-server-start", Some(args)).await;
+        if started.is_err() {
+            let _ = self.closefd(NAME).await;
+        }
+        started.map(drop)
     }
 
     /// 블록 노드 `node`를 NBD 서버에 이름 `name`으로 읽기 전용으로 내보낸다(내보내기 id `id`). `bitmaps`(`(노드,
@@ -2710,7 +2717,7 @@ mod tests {
     /// 읽기 전용 내보내기, 비트맵 합치기.
     #[tokio::test]
     async fn store_backup_commands_send_their_arguments() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
         let actions = [
             TransactionAction::BitmapAddDisabled {
                 node: "disk0".into(),
@@ -2734,15 +2741,20 @@ mod tests {
                     "bitmaps": [{ "node": "disk0", "name": "opl-base" }] } }
             ])
         );
-        let (r, cmd) = tokio::join!(
-            client.nbd_server_start_unix(Path::new("/run/orbivisor/vms/x/backup.sock")),
-            reply(&mut fake, json!({}))
-        );
+        let socket = dir.path().join("backup.sock");
+        let (r, (getfd, cmd)) = tokio::join!(client.nbd_server_start_unix(&socket), async {
+            let getfd = reply(&mut fake, json!({})).await;
+            (getfd, reply(&mut fake, json!({})).await)
+        });
         r.unwrap();
+        // 소켓은 opld가 만들어 듣는 fd로 넘긴다(계획 98-5).
+        assert!(socket.exists());
+        assert_eq!(getfd["execute"], "getfd");
+        assert_eq!(getfd["arguments"], json!({ "fdname": "opl-nbd-listen" }));
         assert_eq!(cmd["execute"], "nbd-server-start");
         assert_eq!(
             cmd["arguments"],
-            json!({ "addr": { "type": "unix", "data": { "path": "/run/orbivisor/vms/x/backup.sock" } } })
+            json!({ "addr": { "type": "fd", "data": { "str": "opl-nbd-listen" } } })
         );
         let bitmaps = [("disk0".to_string(), "opl-fl-point".to_string())];
         let (r, cmd) = tokio::join!(

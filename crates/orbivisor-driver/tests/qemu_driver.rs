@@ -30,6 +30,7 @@ fn config(root: &Path) -> QemuConfig {
         // systemd가 있는 Linux(CI)에서 `ORBIVISOR_TEST_SYSTEMD=1`로 스코프 실행까지 확인한다.
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
         sandbox: false,
+        user: Default::default(),
         swtpm: Default::default(),
     }
 }
@@ -158,6 +159,50 @@ async fn vm_qemu_runs_under_seccomp_in_its_own_session() {
     };
     assert_ne!(session(&pid.to_string()), session("self"));
     assert_eq!(session(&pid.to_string()), pid.to_string());
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 98-5: root인 opld가 사용자를 내리게 하면(`nobody`) VM QEMU는 그 사용자로 돌고, 넘겨받은 디스크로는 그대로 돌며
+/// 실행 중에도 디스크를 붙이지만, 넘기지 않은 root 파일은 열지 못한다. root가 아니거나 Linux가 아니면 건너뛴다.
+#[tokio::test]
+async fn vm_qemu_drops_to_an_unprivileged_user() {
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    cfg.user = orbivisor_driver::qemu_user::resolve(&cfg.host.qemu_binary, "nobody").await;
+    let orbivisor_driver::QemuUser::Drop { uid, .. } = cfg.user else {
+        eprintln!("cannot drop to nobody here ({:?}); skipping", cfg.user);
+        return;
+    };
+    cfg.sandbox = orbivisor_driver::sandbox_supported(&cfg.host.qemu_binary).await;
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let mut vm = with_qcow2_disk(spec(), &tmp.path().join("disk0.qcow2"));
+    vm.hotplug = Some(hot_layout());
+    hv.start(&vm, None).await.unwrap();
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    assert!(
+        status
+            .lines()
+            .any(|l| l == format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}")),
+        "{status}"
+    );
+
+    let hot = with_qcow2_disk(spec(), &tmp.path().join("disk1.qcow2")).disks[0].clone();
+    hv.add_disk(vm.id, 1, &hot, 0).await.unwrap();
+    assert!(has_device(&hv, vm.id, "disk1-dev").await);
+    let secret = tmp.path().join("secret.raw");
+    std::fs::write(&secret, b"root only").unwrap();
+    let out = hv
+        .human_monitor_command(
+            vm.id,
+            &format!(
+                "drive_add 0 if=none,id=stolen,format=raw,file={}",
+                secret.display()
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("Permission denied"), "{out}");
     hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
 

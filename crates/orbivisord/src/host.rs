@@ -23,6 +23,8 @@ pub struct Host {
     pub systemd_scope: bool,
     /// VM QEMU에 seccomp를 건다(계획 98-1). 설정을 켰고 QEMU가 할 수 있을 때만 참이다([`Host::detect_sandbox`]).
     pub sandbox: bool,
+    /// VM QEMU가 내릴 사용자(계획 98-5, [`Host::detect_sandbox`])
+    pub qemu_user: orbivisor_driver::QemuUser,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -66,6 +68,7 @@ impl Host {
             qos: false,
             systemd_scope: config.hypervisor.systemd_scope,
             sandbox: false,
+            qemu_user: orbivisor_driver::QemuUser::Root,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -76,8 +79,15 @@ impl Host {
     }
 
     /// `[hypervisor] sandbox`를 켰고 Linux이면 QEMU가 seccomp를 할 수 있는지 한 번 물어 [`Host::sandbox`]를 둔다. 못 하면
-    /// 경고하고 없이 띄운다(seccomp 없이 빌드한 QEMU).
+    /// 경고하고 없이 띄운다(seccomp 없이 빌드한 QEMU). `[hypervisor] qemu_user`로 내릴 수 있는지도 본다(계획 98-5 —
+    /// 못 내리면 VM을 켜지 않으므로 오류로 알린다).
     pub async fn detect_sandbox(&mut self, config: &Config) {
+        let user = &config.hypervisor.qemu_user;
+        self.qemu_user =
+            orbivisor_driver::qemu_user::resolve(&self.profile.qemu_binary, user).await;
+        if let orbivisor_driver::QemuUser::Unavailable(why) = &self.qemu_user {
+            tracing::error!("VMs cannot start on this node: {why}");
+        }
         if !config.hypervisor.sandbox || !cfg!(target_os = "linux") {
             return;
         }
@@ -115,6 +125,7 @@ impl Host {
             net: self.net.clone(),
             systemd_scope: self.systemd_scope,
             sandbox: self.sandbox,
+            user: self.qemu_user.clone(),
             swtpm: self.swtpm.clone(),
         }
     }

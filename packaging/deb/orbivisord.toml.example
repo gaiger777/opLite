@@ -4,6 +4,7 @@ address = "10.0.0.11"
 # [hypervisor]
 # accel = "auto"          # auto | kvm | tcg
 # systemd_scope = true
+# qemu_user = "orbivisor-qemu"  # VM QEMU가 디스크·tap을 연 뒤 내릴 사용자(꾸러미가 만든다). ""이면 root 그대로
 # [janitor]
 # task_max_age_days = 7     # 끝난 작업(Task)을 남기는 날수(만든 때부터)
 # task_max_finished = 1000  # 끝난 작업을 이보다 많이 남기지 않는다(오래된 것부터 지운다)
