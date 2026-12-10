@@ -70,6 +70,7 @@
 - [에너지 설계 — 노드 전력(BMC·IPMI·hwmon·RAPL·모델)·kWh·VM 몫·탄소·DPM(한가할 때 비워 끄고 WoL·BMC로 깨우기)·계량 걸기 (계획 93)](superpowers/specs/2026-12-07-energy-design.md)
 - [GPU 설계 — passthrough·vGPU·MIG, GPU 풀, 노드 그룹(호스트 집합)·아끼기, GPU 노드로만 가는 모든 이동 길, GPU 모니터링·할당량·계량 (계획 94)](superpowers/specs/2026-12-08-gpu-design.md)
 - [데이터센터 GPU(A100·H100·H200·B300)와 NPU 모델별 호환 설계 (계획 95)](superpowers/specs/2026-12-09-accel-compat-design.md)
+- [게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 설계 (계획 96)](superpowers/specs/2026-12-10-guest-tools-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
 - [계획 2: 하이퍼바이저·스토리지 드라이버](superpowers/plans/2026-10-20-plan2-opl-driver.md)
 - [계획 3: 클러스터 저장소](superpowers/plans/2026-10-21-plan3-opl-cluster.md)
@@ -164,4 +165,5 @@
 - [계획 93: 에너지 — 전력 지표·kWh·탄소·DPM](superpowers/plans/2026-12-07-plan93-energy.md)
 - [계획 94: GPU — passthrough·vGPU·MIG·GPU 풀·노드 그룹·이동 길·모니터링](superpowers/plans/2026-12-08-plan94-gpu.md)
 - [계획 95: 데이터센터 GPU·NPU 모델별 호환](superpowers/plans/2026-12-09-plan95-accel.md)
+- [계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트](superpowers/plans/2026-12-10-plan96-guest-tools.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
