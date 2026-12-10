@@ -203,6 +203,42 @@ export function GuestAgentSection({
                 </NativeSelect>
               )}
             </Field>
+            <div className="sm:col-span-2">
+              <Toggle
+                id="vm-agent-install"
+                label={t("vmForm.agentInstall")}
+                help={t("vmForm.agentInstallHint")}
+                checked={values.agentInstall}
+                disabled={false}
+                reason={null}
+                onChange={(agentInstall) => onChange({ agentInstall })}
+              />
+            </div>
+            <Field
+              id="vm-agent-kind"
+              label={t("vmForm.agentKind")}
+              help={t("vmForm.agentKindHint")}
+            >
+              {(a11y) => (
+                <NativeSelect
+                  {...a11y}
+                  id="vm-agent-kind"
+                  className="w-full"
+                  value={values.agentKind}
+                  onChange={(e) =>
+                    onChange({ agentKind: e.target.value as VmFormValues["agentKind"] })
+                  }
+                >
+                  <NativeSelectOption value="auto">{t("vmForm.agentKindAuto")}</NativeSelectOption>
+                  <NativeSelectOption value="qemu_ga">
+                    {t("vmForm.agentKindQemuGa")}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="orbivisor">
+                    {t("vmForm.agentKindOrbivisor")}
+                  </NativeSelectOption>
+                </NativeSelect>
+              )}
+            </Field>
           </>
         )}
       </CardContent>

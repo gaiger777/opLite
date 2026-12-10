@@ -1075,6 +1075,31 @@
         "user": "제어 문자 없이 1~64바이트로 쓰세요.",
         "password": "1~256바이트로 쓰세요.",
         "again": "두 비밀번호가 다릅니다."
+      },
+      "tools": {
+        "title": "에이전트 자동 설치",
+        "reinstall": "다시 깔기",
+        "reinstalled": "다음 시작 때 게스트 에이전트를 다시 깝니다.",
+        "state": {
+          "pending": "다음 시작 때 깜",
+          "installing": "설치 중",
+          "done": "끝남",
+          "failed": "실패"
+        }
+      },
+      "kind": {
+        "qemu_ga": "QEMU 게스트 에이전트",
+        "orbivisor": "Orbivisor 에이전트"
+      },
+      "metrics": {
+        "title": "게스트 안 지표",
+        "cpu": "CPU",
+        "memory": "메모리",
+        "memoryValue": "{{total}} 중 {{available}} 쓸 수 있음",
+        "cache": "캐시",
+        "load": "부하(1·5·15분)",
+        "process": "프로세스",
+        "rss": "메모리"
       }
     },
     "startTitle": "{{name}}을(를) 시작할까요?",
@@ -2840,6 +2865,13 @@
     "agentShutdown": "끄는 방법",
     "agentShutdownAgent": "게스트 에이전트로, 안 되면 ACPI",
     "agentShutdownAcpi": "ACPI만",
+    "agentInstall": "게스트 에이전트 자동 설치",
+    "agentInstallHint": "처음 켤 때 게스트 도구 CD를 달고 cloud-init(Windows는 cloudbase-init)으로 에이전트를 깝니다. 망이 끊겨도 CD의 Orbivisor 에이전트가 깔립니다. 설치가 끝나면 CD를 뺍니다.",
+    "agentKind": "에이전트 종류",
+    "agentKindHint": "자동은 배포판 qemu-guest-agent를 먼저 깔아 보고, 안 되면 Orbivisor 에이전트를 깝니다.",
+    "agentKindAuto": "자동(권장)",
+    "agentKindQemuGa": "배포판 qemu-guest-agent만",
+    "agentKindOrbivisor": "Orbivisor 에이전트(지표·앱 훅)",
     "steps": "구획",
     "step": {
       "general": "일반",

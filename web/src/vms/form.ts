@@ -233,6 +233,10 @@ export interface VmFormValues {
   agentFreeze: boolean;
   /** 끌 때 에이전트(`guest-shutdown`)를 먼저 쓰거나 ACPI만 쓴다. */
   agentShutdown: Schemas["AgentShutdown"];
+  /** 게스트 안에 에이전트를 자동으로 깐다(`guest_agent.install`, 계획 96). */
+  agentInstall: boolean;
+  /** 깔고 먼저 쓸 에이전트(`guest_agent.kind`, 기본 `auto`) */
+  agentKind: Schemas["AgentKind"];
   /** 균형 조정기가 옮기지 않는다(`placement.pinned`). 끄면 `placement`를 보내지 않는다. */
   pinned: boolean;
   /** 만든 뒤 곧바로 시작한다(만들 때만). */
@@ -366,11 +370,16 @@ export function fromVm(vm: Vm): VmFormValues {
 /** 게스트 에이전트 설정(없으면 undefined)의 폼 값. 없으면 서버의 기본값(얼리기, 에이전트로 끄기)을 채워 둔다. */
 function agentFields(
   agent: Schemas["GuestAgentSpec"] | undefined,
-): Pick<VmFormValues, "guestAgent" | "agentFreeze" | "agentShutdown"> {
+): Pick<
+  VmFormValues,
+  "guestAgent" | "agentFreeze" | "agentShutdown" | "agentInstall" | "agentKind"
+> {
   return {
     guestAgent: agent != null,
     agentFreeze: agent?.freeze_fs ?? true,
     agentShutdown: agent?.shutdown ?? "agent",
+    agentInstall: agent?.install ?? false,
+    agentKind: agent?.kind ?? "auto",
   };
 }
 
@@ -823,6 +832,9 @@ export function toSpec(
       guest_agent: {
         freeze_fs: v.agentFreeze,
         ...(v.agentShutdown !== "agent" && { shutdown: v.agentShutdown }),
+        // 자동 설치·종류(계획 96)는 기본값이 아닐 때만 보낸다(옛 클러스터는 이 칸을 모른다).
+        ...(v.agentInstall && { install: true }),
+        ...(v.agentKind !== "auto" && { kind: v.agentKind }),
       },
     }),
     // 고정하지 않으면 보내지 않는다(서버도 `pinned: false`를 저장하지 않고, 옛 클러스터는 이 필드를 모른다).
