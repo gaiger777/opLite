@@ -54,3 +54,12 @@
 - 켤 때: CD·씨앗(`cidata`)·도구 CD, 라이브 복원의 옛 qcow2 백업 체인을 넘긴다. 남은 경로: UEFI pflash(코드는
   누구나 읽는 펌웨어, 변수는 VM 상태 디렉터리)·라이브 복원 겹층(VM 상태 디렉터리) — 98-5에서 VM 디렉터리 소유권으로
   다룬다. 복제 받는 QEMU(`-machine none`, 따로 띄움)는 98-5에서 함께 본다.
+
+### 98-4 (2026-12-10)
+- tap: opld가 영속 tap을 만든 뒤 `/dev/net/tun`을 열어 `TUNSETIFF`(`IFF_TAP|IFF_NO_PI`, 되면 `IFF_VNET_HDR` — QEMU가 이름으로
+  열 때와 같은 깃발)로 붙여 넘긴다. 켤 때 `-netdev tap,id=net{i},fd=N`(fd엔 ifname·script를 못 준다), 실행 중
+  `getfd net{i}-tap` → `netdev_add {fd: net{i}-tap}`(백엔드가 fd를 가져간다 — 못 만들면 `closefd`). 실험실 QEMU 10.1에서
+  켜기·핫플러그·vnet_hdr on 확인. 켤 때 tap을 명령줄보다 먼저 만든다(실패하면 `kill_and_cleanup`이 지운다).
+- RBD 키·vfio 장치는 파일 권한 문제라 사용자를 내리는 98-5에서 함께 한다: RBD는 VM 실행 디렉터리의 secret 파일
+  (`-object secret,file=` + `key-secret`, QEMU의 secret 암호화는 aes-256-cbc뿐이라 ring으로는 못 감쌈) 또는 QEMU 그룹이
+  읽는 키링, vfio는 그룹 장치 소유권·`LimitMEMLOCK`.
