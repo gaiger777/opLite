@@ -86,23 +86,27 @@ fn not_set(node: &Node) -> ApiError {
     ApiError::not_found(format!("node {:?} has no power settings", node.name))
 }
 
-/// 노드 `node`의 BMC 켜기 방법: `NodeHardware.bmc`(`from_fence`면 펜싱의 첫 Redfish·IPMI), 없으면 펜싱의 첫 Redfish·IPMI 방법
+/// 노드 `node`의 BMC 켜기 방법: 펜싱의 첫 Redfish·IPMI 방법(펜싱 계정은 전원 권한이 있음), 없으면 `NodeHardware.bmc`(하드웨어
+/// 감시가 권하는 읽기 전용 계정이면 켜지 못함)
 pub(crate) fn bmc_method(state: &AppState, node: Uuid) -> Result<Option<FenceMethod>, ApiError> {
     let fence = state.cluster.get::<NodeFenceSpec>(node)?.map(|f| f.spec);
+    let from_fence = fence.as_ref().and_then(|f| {
+        f.methods
+            .iter()
+            .find(|m| matches!(m, FenceMethod::Redfish(_) | FenceMethod::Ipmi(_)))
+            .cloned()
+    });
+    if from_fence.is_some() {
+        return Ok(from_fence);
+    }
     let hardware = state.cluster.get::<NodeHardwareSpec>(node)?;
-    let from_hardware = hardware
+    Ok(hardware
         .and_then(|h| h.spec.bmc)
         .and_then(|b| b.resolve(fence.as_ref()))
         .map(|b| match b {
             Bmc::Redfish(r) => FenceMethod::Redfish(r),
             Bmc::Ipmi(i) => FenceMethod::Ipmi(i),
-        });
-    Ok(from_hardware.or_else(|| {
-        fence?
-            .methods
-            .into_iter()
-            .find(|m| matches!(m, FenceMethod::Redfish(_) | FenceMethod::Ipmi(_)))
-    }))
+        }))
 }
 
 /// 노드의 전원 관리 설정과 단계. 없으면 404.

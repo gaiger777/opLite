@@ -274,8 +274,8 @@ orbivisorctl node power-settings delete svc04                    # 끄는·대�
   (IPv4 먼저, IPv6는 `ff02::1`, 링크 로컬은 쓰지 않음). 같은 서브넷 노드가 없으면 이 방법은 실패한다("no awake node shares a subnet …"). 태그 VLAN이면
   보내는 노드도 그 VLAN에 주소가 있어야 한다. WoL은 닿았는지 알 수 없어 방법마다 5분 기다린다.
 - **BMC 계정.** `bmc` 방법은 리더가 BMC에 켜기를 보낸다(Redfish `ComputerSystem.Reset` `On`, BMC가 `On`을 모르면 `PushPowerButton`, IPMI `chassis power on`).
-  **하드웨어 감시의 BMC 설정이 있으면 그 계정을 먼저 쓴다** — [하드웨어 감시](hardware.md#bmc-연결)가 권하는 읽기 전용 계정(Redfish `ReadOnly`, IPMI `USER`)은
-  전원을 켤 수 없다. BMC로 깨우려면 하드웨어 감시를 `--from-fence`로 두거나(펜싱 계정 — 전원 권한) 전원 권한이 있는 계정으로 두고, 깨우기 시험으로 확인한다.
+  **펜싱의 첫 Redfish·IPMI 방법(전원 권한이 있는 계정)을 먼저 쓰고**, 펜싱이 없을 때만 하드웨어 감시의 BMC 설정을 쓴다 — [하드웨어 감시](hardware.md#bmc-연결)가
+  권하는 읽기 전용 계정(Redfish `ReadOnly`, IPMI `USER`)은 전원을 켤 수 없으니, 펜싱이 없으면 전원 권한이 있는 계정으로 두고 깨우기 시험으로 확인한다.
   리더가 BMC 관리망에 닿아야 한다.
 - **명령.** `command{on, status}`는 리더 노드에서 돈다(PDU·스마트 콘센트 스크립트 등). 0이 아닌 종료는 실패다.
 - WoL 매직 패킷에는 인증이 없다 — 같은 L2의 누구나 대기 노드를 켤 수 있다. 켜진 노드는 유지보수 그대로 들어오고 리더가 받아 `active`로 돌린다(해는 전력뿐).

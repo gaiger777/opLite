@@ -305,6 +305,16 @@ async fn a_node_goes_to_standby_and_wakes_by_bmc() {
     let (bmc, url) = Bmc::start(1).await;
     fence_with_bmc(&env, n2, &url).await;
     let admin = env.admin().await;
+    // 하드웨어 감시는 (전원 권한 없는) 읽기 전용 계정의 다른 BMC 주소: 깨우기는 펜싱 계정을 쓴다.
+    let (monitor, monitor_url) = Bmc::start(1).await;
+    let (status, body) = admin
+        .put(
+            "/nodes/node2/hardware-settings",
+            json!({ "bmc": { "kind": "redfish", "url": monitor_url, "user": "monitor", "insecure": true } }),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = admin
         .put(
             "/nodes/node2/power-settings",
@@ -358,6 +368,7 @@ async fn a_node_goes_to_standby_and_wakes_by_bmc() {
     assert_eq!(wake["spec"]["op"]["method"], "bmc");
     assert_eq!(wake["status"]["state"], "succeeded", "{wake}");
     assert_eq!(bmc.reset_types(), ["On"]);
+    assert!(monitor.reset_types().is_empty());
     assert!(!bmc.off.load(Ordering::SeqCst));
     assert_eq!(power(&env, n2).phase, PowerPhase::Waking);
     // 아직 꺼짐 — 기다림
