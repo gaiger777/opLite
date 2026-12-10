@@ -51,6 +51,14 @@ pub enum TaskOp {
         source: PathBuf,
         source_format: SourceFormat,
     },
+    /// 풀 `source_pool`의 가져오기 폴더 파일 `file`(작업 노드가 그 풀 루트의 `import/` 아래로 푼다)로 볼륨을 채운다(계획 97).
+    /// 대상이 같은 파일 풀이고 형식을 바꾸지 않으면 파일을 볼륨 자리로 옮기기만 하고(실패하면 되돌림), 아니면 변환한 뒤
+    /// 원본을 지운다. 기능 `pool-import-files`가 모든 노드에 있을 때만 만든다.
+    VolumeImportPoolFile {
+        source_pool: Uuid,
+        file: String,
+        source_format: SourceFormat,
+    },
     /// `url`에서 받아(`sha256`이 있으면 확인) 볼륨을 채운다(계획 57). 받은 파일은 작업 노드의 업로드 디렉터리에
     /// 두었다가 가져오기처럼 변환하고 지운다.
     VolumeDownload {

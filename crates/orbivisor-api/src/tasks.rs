@@ -22,6 +22,7 @@ pub(crate) mod live_restore;
 mod migrate;
 mod move_cold;
 pub(crate) mod network_migrate;
+mod pool_file;
 // DPM 대기·깨우기(계획 93-5)
 mod power;
 mod replicate;
@@ -811,6 +812,7 @@ fn is_volume_op(op: &TaskOp) -> bool {
         op,
         TaskOp::VolumeCreate
             | TaskOp::VolumeImport { .. }
+            | TaskOp::VolumeImportPoolFile { .. }
             | TaskOp::VolumeDownload { .. }
             | TaskOp::VolumeDelete
     )
@@ -1201,6 +1203,12 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     if let TaskOp::VolumeImport { source, .. } = &task.spec.op {
         let _ = tokio::fs::remove_file(source).await;
     }
+    if let TaskOp::VolumeImportPoolFile {
+        source_pool, file, ..
+    } = &task.spec.op
+    {
+        pool_file::give_back(ctx, task.spec.target, *source_pool, file).await;
+    }
     if let (TaskOp::VolumeDownload { .. }, Some(dir)) = (&task.spec.op, &ctx.config.upload_dir) {
         let _ = tokio::fs::remove_file(download::path(dir, task.spec.target)).await;
     }
@@ -1266,6 +1274,7 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
         task.spec.op,
         TaskOp::VolumeCreate
             | TaskOp::VolumeImport { .. }
+            | TaskOp::VolumeImportPoolFile { .. }
             | TaskOp::VolumeDownload { .. }
             | TaskOp::VolumeCopy { .. }
     ) && !keeps_downloaded(ctx, task)
@@ -1372,6 +1381,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             source,
             source_format,
         } => import_volume(ctx, task.id, id, source, *source_format).await,
+        TaskOp::VolumeImportPoolFile {
+            source_pool,
+            file,
+            source_format,
+        } => pool_file::import(ctx, task.id, id, *source_pool, file, *source_format).await,
         TaskOp::VolumeDelete => delete_volume(ctx, id).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {

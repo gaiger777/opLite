@@ -495,6 +495,23 @@ pub(crate) fn check_import_target(
     principal: &Principal,
     q: &ImportQuery,
 ) -> Result<(StoragePool, ImageFormat), ApiError> {
+    check_import_target_on(state, principal, q, state.node, || {
+        format!(
+            "storage pool {:?} is not available on this node; upload to one of its nodes",
+            q.pool
+        )
+    })
+}
+
+/// [`check_import_target`]를 Task가 돌 노드 `node`에 대해 본다(풀 가져오기 폴더 — 계획 97). `not_on_node`는 풀이 그 노드에
+/// 없을 때의 문구다.
+pub(crate) fn check_import_target_on(
+    state: &AppState,
+    principal: &Principal,
+    q: &ImportQuery,
+    node: Uuid,
+    not_on_node: impl FnOnce() -> String,
+) -> Result<(StoragePool, ImageFormat), ApiError> {
     let iso = !q.content.is_disk();
     if iso {
         require_feature(&state.cluster, INSTALL_MEDIA)?;
@@ -509,12 +526,7 @@ pub(crate) fn check_import_target(
     } else {
         new_volume_format(&state.cluster, &pool, q.format)?
     };
-    check_pool_on(state, &pool, state.node, || {
-        format!(
-            "storage pool {:?} is not available on this node; upload to one of its nodes",
-            pool.name
-        )
-    })?;
+    check_pool_on(state, &pool, node, not_on_node)?;
     if state.cluster.get_by_name::<VolumeSpec>(&q.name)?.is_some() {
         return Err(ApiError::conflict(
             "name_taken",

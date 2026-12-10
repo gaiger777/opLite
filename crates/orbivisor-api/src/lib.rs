@@ -95,6 +95,7 @@ pub mod placement;
 mod placement_api;
 pub mod placement_board;
 mod placement_rules;
+mod pool_import;
 mod pools;
 pub mod power_fence;
 pub mod power_manager;
@@ -726,6 +727,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::list_volumes, volumes::create_volume))
         .routes(routes!(volumes::import_volume))
         .routes(routes!(volumes::check_import_volume))
+        .routes(routes!(pool_import::import_pool_file))
+        .routes(routes!(pool_import::list_import_files))
         .routes(routes!(volumes::download_volume))
         .routes(routes!(uploads::list_uploads, uploads::create_upload))
         .routes(routes!(
