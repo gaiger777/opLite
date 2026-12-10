@@ -31,3 +31,13 @@
 - 실험실 QEMU 10.1: `-sandbox on`만은 `-daemonize`와 됨, `spawn=deny`·`elevateprivileges=deny`를 더하면 조용히 종료 코드 1
   (daemonize의 fork·setsid). → 드라이버가 새 세션으로 띄움. `prealloc-threads`는 `resourcecontrol=deny`와 됨(예외 없음).
 - 실험실 `qemu_driver` 넷(디스크 떼기 5초·펌웨어 60초)은 main에서도 똑같이 실패 — aarch64 TCG 시간 한도, 98-1과 무관.
+
+### 98-2 (2026-12-10)
+- 실험실 QEMU 10.1: `-add-fd` + `filename=/dev/fdset/N`은 seccomp(`VM_SANDBOX`) 아래에서도, `systemd-run --scope`을 거쳐도
+  된다(fd를 물려준다). sudo는 fd를 닫으므로 시험은 root 셸에서.
+- qcow2 헤더의 **상대 backing 이름은 fdset에서 풀리지 않는다**(`Could not parse fdset /dev/fdset/base.qcow2`) → 연결 복제는
+  98-2에서 바로 opld가 헤더를 읽어 체인을 열고 노드(`disk{n}-b{k}`)로 명시한다. 끝 노드엔 `backing`을 적지 않는다
+  (명령줄 keyval의 `backing=null`은 노드 이름으로 읽힌다). json·프로토콜 backing·외부 데이터 파일은 경로로 둔다(경고).
+- `blockdev-snapshot-sync`는 겹층 헤더에 `/dev/fdset` json을 backing 이름으로 적는다 → 실행 중 겹층(98-3)은 opld가 만들고
+  `blockdev-add`로 잇는다(헤더에 그런 이름을 남기지 않는다).
+- fdset 번호: 디스크 노드 n이면 `(n+1)*100 + k`(k=0 디스크, 1.. 체인). 실행 중 붙이기(98-3)는 다른 범위를 쓴다.
