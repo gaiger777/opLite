@@ -183,6 +183,7 @@ pub fn gpu_fits(
             pool: &r.pool,
             mode: pool.spec.mode,
             profile: r.profile.as_deref(),
+            types: &pool.spec.vgpu_types,
             prefer_numa,
         };
         for n in 0..u32::from(r.count) {
@@ -276,6 +277,8 @@ struct Slot<'a> {
     pool: &'a str,
     mode: GpuMode,
     profile: Option<&'a str>,
+    /// 풀이 허용한 vGPU 형식(비면 모두)
+    types: &'a [String],
     prefer_numa: Option<u32>,
 }
 
@@ -402,9 +405,23 @@ impl Slot<'_> {
                 why.push(format!("MIG is off on {}", d.address));
                 continue;
             };
-            // 프로필이 MIG 인스턴스 프로필이 아니면 MIG-backed 형식 이름이다.
+            // 프로필이 MIG 인스턴스 프로필이면 그 위의 MIG-backed 형식(풀이 허용한 것, 이름 순 첫째)을 고르고,
+            // 아니면 MIG-backed 형식 이름이다.
             let (instance_profile, type_id) = if super::is_mig_profile(profile) {
-                (profile.to_string(), None)
+                let typed = d
+                    .vgpu_types
+                    .iter()
+                    .filter(|t| t.mig_profile.as_deref() == Some(profile))
+                    .filter(|t| self.types.is_empty() || self.types.contains(&t.name))
+                    .min_by(|a, b| a.name.cmp(&b.name));
+                let Some(t) = typed else {
+                    why.push(format!(
+                        "{} offers no MIG-backed vGPU type on {profile}",
+                        d.address
+                    ));
+                    continue;
+                };
+                (profile.to_string(), Some(t.id.clone()))
             } else if let Some(t) = d.vgpu_type(profile).filter(|t| t.mig_backed()) {
                 (
                     t.mig_profile.clone().unwrap_or_default(),
@@ -772,7 +789,8 @@ mod tests {
             .fit(&[mig_used(5)], &[req("mig", Some("2g.20gb"), 1)], None)
             .unwrap();
         assert_eq!(picks[0].mig, Some(MigSlot { gi: 6, ci: None }));
-        assert_eq!(picks[0].vgpu_type, None);
+        // 맨 프로필이면 그 프로필 위의 MIG-backed 형식을 고른다(VM에 닿으려면 형식이 있어야 함).
+        assert_eq!(picks[0].vgpu_type.as_deref(), Some("nvidia-700"));
         // MIG-backed 형식 이름으로도 청한다.
         let picks = rig
             .fit(&[mig_used(5)], &[req("mig", Some("A100-2-20C"), 1)], None)
@@ -785,6 +803,22 @@ mod tests {
             .unwrap_err();
         assert_eq!((short.want, short.free), (2, 1));
         assert_eq!(short.why, "2g.20gb instances in use: 2 of 2");
+        // 그 프로필 위의 형식이 없으면 인스턴스가 있어도 못 준다.
+        assert_eq!(
+            rig.fit(&[], &[req("mig", Some("3g.40gb"), 1)], None)
+                .unwrap_err()
+                .why,
+            "0000:41:00.0 offers no MIG-backed vGPU type on 3g.40gb"
+        );
+        // 풀이 허용한 형식만 고른다.
+        let mut only = Rig::new(vec![a100(A)]);
+        only.pools[2].spec.vgpu_types = vec!["A100-2-10C".into()];
+        assert_eq!(
+            only.fit(&[], &[req("mig", Some("2g.20gb"), 1)], None)
+                .unwrap_err()
+                .why,
+            "0000:41:00.0 offers no MIG-backed vGPU type on 2g.20gb"
+        );
         // MIG가 꺼진 GPU
         let mut off = Rig::new(vec![a100(A)]);
         off.gpus.devices[0].mig = None;
@@ -842,7 +876,7 @@ mod tests {
                     req("pt", None, 1),
                     req("vg", Some("L40S-4Q"), 2),
                     req("pt", None, 1),
-                    req("mig", Some("3g.40gb"), 1),
+                    req("mig", Some("2g.20gb"), 1),
                 ],
                 None,
             )

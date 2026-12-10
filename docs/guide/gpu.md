@@ -140,7 +140,7 @@ yet)` 한 줄뿐이다 — IOMMU·vfio 줄은 GPU 장치를 찾은 노드에만 
 |---|---|---|---|
 | `passthrough` | 없음(장치 하나 = 1) | 격리됐고 비었고 호스트 콘솔이 아닌 장치(와 같은 슬롯 함수)를 `vfio-pci`에 묶어 둔다 — VM마다 풀고 묶지 않는다 | 장치 수 |
 | `vgpu` | vGPU 형식 이름(`L40S-4Q`), `vgpu_types`가 비면 노드가 보이는 모든 형식 | 장치는 nvidia 드라이버에. 켤 때 mdev를 만들거나(VM id에서 만든 UUID v5) 빈 VF에 형식 번호를 씀, 끄면 치움 | GPU마다 첫 vGPU가 형식을 정하고 `max_instances`까지 — 같은 형식이 있는 GPU를 먼저 채워 빈 GPU를 아낌 |
-| `mig` | **MIG 바탕 vGPU 형식 이름**(`A100D-3-40C`) | 비었을 때 MIG를 켜고 `mig_layout`대로 인스턴스를 만듦 | 그 프로필의 인스턴스 수 |
+| `mig` | **MIG 바탕 vGPU 형식 이름**(`A100D-3-40C`) 또는 MIG 프로필(`3g.40gb` — 그 인스턴스 위의 형식을 고름) | 비었을 때 MIG를 켜고 `mig_layout`대로 인스턴스를 만듦 | 그 프로필의 인스턴스 수 |
 
 ```bash
 # passthrough: A100 80GB(10de:20b5)를 통째로
@@ -507,8 +507,8 @@ VM의 GPU 64비트 BAR 합이 16 GiB를 넘으면 창 = `2^n ≥ 합 × 2`를 �
   `GET /nodes/{key}`의 `status.gpus`를 함께 알려 달라.
 - **GPU VM 라이브 마이그레이션이 없다**(vGPU 라이브 마이그레이션도 막음). 비우기·DPM은 정책, 손으로는 `vm move --cold`. 꺼서 옮기기는 공유 풀 디스크만 — 노드 로컬
   디스크 GPU VM은 먼저 디스크를 공유 풀로 옮긴다.
-- **MIG는 정적 배치만**(청구마다 인스턴스를 만들고 지우는 동적 MIG 없음). MIG 풀 청구는 MIG 바탕 vGPU 형식이어야 한다 — 맨 MIG 프로필(`3g.40gb`)만 적은 청구는
-  만들기는 되지만 켤 때 "needs a MIG-backed vGPU type"로 실패한다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를
+- **MIG는 정적 배치만**(청구마다 인스턴스를 만들고 지우는 동적 MIG 없음). MIG 풀 청구가 맨 MIG 프로필(`3g.40gb`)이면 그 프로필 위의
+  MIG 바탕 vGPU 형식(풀 `vgpu_types` 안, 이름 순 첫째)을 노드가 고른다 — 노드가 그런 형식을 알리지 않으면 그 GPU에는 자리가 없다. MIG-backed vGPU를 어느 GPU 인스턴스에 둘지는 드라이버에 맡긴다. NVML이 없으면 MIG를
   읽지도 맞추지도 않는다(`nvidia-smi mig -lgi`로 대신 읽기는 없음 — 점검의 NVML 줄도 그렇게 알린다).
 - **섞인 크기 vGPU가 없다** — GPU 하나에는 한 형식만(NVIDIA 시분할 규칙), 형식이 정해진 GPU에 다른 형식은 빈 GPU로 간다. VM당 여러 vGPU의 `multi-vGPU` 판정도 없다.
 - **GPU 핫플러그 없음**(실행 중 바꿈은 다음 켤 때).
