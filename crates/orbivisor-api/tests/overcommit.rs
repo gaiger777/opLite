@@ -191,9 +191,16 @@ async fn memory_overcommit_needs_an_acknowledgement_that_is_recorded() {
         json!({ "cpu_pct": 400, "memory_pct": 100 })
     );
 
-    // 감사: 바꾼 값과 확인한 사람
-    let (_, audit) = admin.get("/audit?limit=100").await;
-    let text = audit.to_string();
+    // 감사: 바꾼 값과 확인한 사람(감사 줄은 응답 뒤에 쓰일 수 있다 — 마지막 줄이 보일 때까지 기다린다)
+    let mut text = String::new();
+    for _ in 0..100 {
+        let (_, audit) = admin.get("/audit?limit=100").await;
+        text = audit.to_string();
+        if text.contains("settings overcommit cpu ×4.0 memory ×1.0 nodes=0") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert!(
         text.contains("memory overcommit ×1.5 acknowledged by admin"),
         "{text}"
