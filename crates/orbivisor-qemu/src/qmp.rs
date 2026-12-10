@@ -804,15 +804,38 @@ impl QmpClient {
             .map(drop)
     }
 
-    /// qcow2 파일 `path`를 backing 없이 블록 노드 `node_name`으로 연다(백업 대상).
+    /// qcow2 파일 `path`를 backing 없이 블록 노드 `node_name`으로 연다(백업 대상). 파일은 opld가 열어 넘긴다(계획 98-3).
     pub async fn blockdev_add_qcow2(&self, node_name: &str, path: &Path) -> Result<(), QmpError> {
-        let args = json!({
-            "driver": "qcow2",
-            "node-name": node_name,
-            "file": { "driver": "file", "filename": path.display().to_string() },
-            "backing": null,
-        });
-        self.execute("blockdev-add", Some(args)).await.map(drop)
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        self.blockdev_add_with_fd(node_name, file.into(), |filename| {
+            json!({
+                "driver": "qcow2",
+                "node-name": node_name,
+                "file": { "driver": "file", "filename": filename },
+                "backing": null,
+            })
+        })
+        .await
+    }
+
+    /// 열린 파일 `file`을 넘겨(이름표 `opaque`, 계획 98-3) `args(filename)`(`/dev/fdset/N`)의 블록 노드를 열고, 넘긴
+    /// 원본을 닫게 한다(노드는 복제한 fd를 쥔다 — 원본이 남으면 노드를 닫아도 잠금이 남는다). 원본 닫기 실패는 무시한다
+    /// (QEMU가 끝나면 닫힌다).
+    pub async fn blockdev_add_with_fd(
+        &self,
+        opaque: &str,
+        file: std::os::fd::OwnedFd,
+        args: impl FnOnce(String) -> Value,
+    ) -> Result<(), QmpError> {
+        let set = self.add_fd(opaque, file).await?;
+        let added = self
+            .execute("blockdev-add", Some(args(format!("/dev/fdset/{set}"))))
+            .await;
+        let _ = self.remove_fdset(set).await;
+        added.map(drop)
     }
 
     /// NBD 서버의 내보내기에 TLS로 붙는 블록 노드를 연다(미러 대상). `host`가 절대 경로면 그 유닉스 소켓에 TLS 없이 붙는다
@@ -2762,7 +2785,7 @@ mod tests {
 
     #[tokio::test]
     async fn bitmap_blockdev_and_job_commands_send_their_arguments() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
         let (r, cmd) = tokio::join!(
             client.block_dirty_bitmap_add("disk1", "opl-a", false),
             reply(&mut fake, json!({}))
@@ -2784,21 +2807,29 @@ mod tests {
             json!({ "node": "disk1", "name": "opl-a" })
         );
 
-        let path = Path::new("/pools/b/backups/x/disk0.qcow2.part");
-        let (r, cmd) = tokio::join!(
-            client.blockdev_add_qcow2("opl-backup-0", path),
-            reply(&mut fake, json!({}))
-        );
+        // 백업 대상은 opld가 열어 넘기고, 노드를 연 뒤 원본을 닫게 한다(계획 98-3).
+        let path = dir.path().join("disk0.qcow2.part");
+        std::fs::write(&path, b"").unwrap();
+        let (r, cmds) = tokio::join!(client.blockdev_add_qcow2("opl-backup-0", &path), async {
+            let mut cmds = Vec::new();
+            for ret in [json!({ "fdset-id": 4, "fd": 30 }), json!({}), json!({})] {
+                cmds.push(reply(&mut fake, ret).await);
+            }
+            cmds
+        });
         r.unwrap();
-        assert_eq!(cmd["execute"], "blockdev-add");
+        let names: Vec<_> = cmds.iter().map(|c| c["execute"].clone()).collect();
+        assert_eq!(names, ["add-fd", "blockdev-add", "remove-fd"]);
+        assert_eq!(cmds[0]["arguments"], json!({ "opaque": "opl-backup-0" }));
         assert_eq!(
-            cmd["arguments"],
+            cmds[1]["arguments"],
             json!({
                 "driver": "qcow2", "node-name": "opl-backup-0",
-                "file": { "driver": "file", "filename": "/pools/b/backups/x/disk0.qcow2.part" },
+                "file": { "driver": "file", "filename": "/dev/fdset/4" },
                 "backing": null
             })
         );
+        assert_eq!(cmds[2]["arguments"], json!({ "fdset-id": 4 }));
         let (r, cmd) = tokio::join!(
             client.blockdev_del("opl-backup-0"),
             reply(&mut fake, json!({}))

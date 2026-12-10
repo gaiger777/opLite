@@ -4155,9 +4155,16 @@ async fn start_fleecing(
             access: false,
         });
         let (tmp, _, _) = fleece_nodes(disk);
-        let add = qmp.blockdev_add(json!({
-            "driver": "file", "node-name": tmp, "filename": path.display().to_string(),
-        }));
+        // 플리싱 이미지도 opld가 열어 넘긴다(계획 98-3).
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        let add = qmp.blockdev_add_with_fd(
+            &tmp,
+            file.into(),
+            |filename| json!({ "driver": "file", "node-name": tmp, "filename": filename }),
+        );
         qmp_call(add, "QMP blockdev-add").await?;
         if let Some(f) = fleeces.last_mut() {
             f.tmp = true;
@@ -8216,11 +8223,20 @@ time.sleep(60)
         job
     }
 
+    /// 디스크 둘의 백업 대상(storage가 먼저 만든 빈 파일 — opld가 열어 넘긴다, 계획 98-3)
     fn backup_targets() -> Vec<BackupTarget> {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            for i in 0..2 {
+                std::fs::write(dir.path().join(format!("disk{i}.qcow2.part")), b"").unwrap();
+            }
+            dir
+        });
         (0..2)
             .map(|i| BackupTarget {
                 node: format!("disk{i}"),
-                path: PathBuf::from(format!("/b/x/disk{i}.qcow2.part")),
+                path: dir.path().join(format!("disk{i}.qcow2.part")),
                 size: 1 << 30,
             })
             .collect()
@@ -8272,7 +8288,7 @@ time.sleep(60)
             sent[1].1,
             serde_json::json!({
                 "driver": "qcow2", "node-name": "opl-backup-1",
-                "file": { "driver": "file", "filename": "/b/x/disk1.qcow2.part" },
+                "file": { "driver": "file", "filename": "/dev/fdset/1" },
                 "backing": null
             })
         );
@@ -8615,8 +8631,7 @@ time.sleep(60)
         assert_eq!(
             sent[5].1,
             serde_json::json!({
-                "driver": "file", "node-name": "opl-fl-tmp-0",
-                "filename": fleece.join("fleece-0.img").display().to_string()
+                "driver": "file", "node-name": "opl-fl-tmp-0", "filename": "/dev/fdset/0"
             })
         );
         assert_eq!(
