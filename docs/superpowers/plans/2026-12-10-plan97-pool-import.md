@@ -17,8 +17,8 @@
 | 97-6 | 안내서(storage.md·vms.md), 탐침 `linux-kvm` 한 단계, 색인 | 탐침 |
 
 ## 완료 기준
-- [ ] `import/`에 넣은 qcow2가 15초 안에 목록에 보이고, 같은 풀·qcow2면 복사 없이 볼륨이 됨, 다른 풀이면 변환됨 — 97-2·97-3
-- [ ] ISO 카드가 `import/`의 iso를 고름 — 97-5
+- [x] `import/`에 넣은 qcow2가 15초 안에 목록에 보이고, 같은 풀·qcow2면 복사 없이 볼륨이 됨, 다른 풀이면 변환됨 — 97-2·97-3
+- [x] ISO 카드가 `import/`의 iso를 고름 — 97-5
 - [x] 웹 볼륨 카드에서 기존 볼륨을 복사해 만듦 — 97-5
 - [x] fmt·clippy·전체 Rust·웹 tsc·lint·vitest·svc01 일반 시험·탐침 `linux-kvm`·main CI
 
