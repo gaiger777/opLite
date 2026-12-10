@@ -305,7 +305,9 @@ jobs:
   guest-agent-windows:
     runs-on: windows-latest
     steps:
-      # 드라이버 sysfs 고정물 경로에 `:`(PCI 주소)가 있어 Windows에 풀 수 없다 — 그 폴더만 빼고 받는다
+      # 드라이버 sysfs 고정물 경로에 `:`(PCI 주소)가 있어 Windows git이 트리를 거절한다 — 경로 검사를 끄고(checkout은 HOME을
+      # 바꾸므로 system 설정) 그 폴더는 받지 않는다
+      - run: git config --system core.protectNTFS false
       - uses: actions/checkout@v4
         with:
           sparse-checkout-cone-mode: false
