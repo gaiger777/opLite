@@ -1,9 +1,8 @@
 {
   "gpu": {
     "pageHint": "GPU pools give VMs whole GPUs (passthrough), MIG slices or vGPU shares by name, so a VM can run on any node that has a device of its pool. NPUs (AI accelerators) are given whole through the same pools.",
-    "createGroup": "Create GPU node group",
     "empty": "No GPUs found",
-    "emptyHint": "Nodes list their GPUs here once discovered. Check IOMMU and vfio on each node; a node group with automatic GPU membership keeps GPU nodes together.",
+    "emptyHint": "Nodes list their GPUs here once discovered. Check IOMMU and vfio on each node.",
     "pools": "Pools",
     "poolsHint": "Usage per profile: whole devices for passthrough, instances for vGPU and MIG.",
     "devices": "GPUs",
@@ -77,6 +76,7 @@
       "modelOption_other": "{{model}} ({{key}}) · {{count}} devices",
       "nodeGroup": "Node group",
       "nodeGroupHint": "Only devices on this group's nodes join the pool.",
+      "newGroup": "New node group (automatic GPU)",
       "allNodes": "All nodes",
       "vgpuTypes": "Allowed vGPU types",
       "vgpuTypesHint": "None checked allows every type the nodes offer.",

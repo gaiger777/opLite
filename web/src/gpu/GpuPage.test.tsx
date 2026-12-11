@@ -57,7 +57,8 @@ it("shows pool cards, the GPU table and nodes that are not ready", async () => {
     within(notReady).getAllByRole("link", { name: "Open GPU check of node-b" })[0],
   ).toHaveAttribute("href", "/nodes/node-b?tab=gpu");
   expect(screen.getByRole("button", { name: "Create pool" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Create GPU node group" })).toBeInTheDocument();
+  // 노드 그룹은 풀 만들기 서랍의 노드 그룹 칸에서 만든다(머리에 따로 두지 않음)
+  expect(screen.queryByRole("button", { name: /node group/i })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
 });
 
@@ -65,7 +66,7 @@ it("shows an empty state when no GPU is found", async () => {
   mockGpus([], []);
   renderPage(<GpuPage />, { path: "/gpu" });
   expect(await screen.findByText("No GPUs found")).toBeInTheDocument();
-  expect(screen.getAllByRole("button", { name: "Create GPU node group" })).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /node group/i })).not.toBeInTheDocument();
 });
 
 it("shows the server error when the GPU list cannot be read", async () => {
@@ -169,6 +170,33 @@ it("creates a pool from a found model after a preview", async () => {
     { dry: true, body: { name: "a100-mig", spec } },
     { dry: false, body: { name: "a100-mig", spec } },
   ]);
+});
+
+it("creates a GPU node group from the pool form and picks it", async () => {
+  const user = userEvent.setup();
+  mockGpus();
+  const created: unknown[] = [];
+  server.use(
+    http.post(apiUrl("/node-groups"), async ({ request }) => {
+      created.push(await request.json());
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  renderPage(<GpuPage />, { path: "/gpu" });
+  await user.click(await screen.findByRole("button", { name: "Create pool" }));
+  const pool = await screen.findByRole("dialog", { name: "Create GPU pool" });
+  await user.click(within(pool).getByRole("button", { name: "New node group (automatic GPU)" }));
+  const group = await screen.findByRole("dialog", { name: "Create node group" });
+  // GPU 자동과 이름 gpu-nodes가 채워져 있다
+  expect(within(group).getByLabelText("Name")).toHaveValue("gpu-nodes");
+  await user.click(within(group).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Create node group" })).not.toBeInTheDocument(),
+  );
+  expect(created).toEqual([
+    expect.objectContaining({ name: "gpu-nodes", spec: expect.objectContaining({ auto_gpu: {} }) }),
+  ]);
+  expect(within(pool).getByLabelText("Node group")).toHaveValue("gpu-nodes");
 });
 
 it("says which pool already has the device", async () => {

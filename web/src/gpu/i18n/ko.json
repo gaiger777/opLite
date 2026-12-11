@@ -1,9 +1,8 @@
 {
   "gpu": {
     "pageHint": "GPU 풀은 VM에 GPU를 통째로(passthrough)·MIG 조각으로·vGPU로 이름으로 줍니다. 그래서 VM은 그 풀의 장치가 있는 노드면 어디서든 돕니다. NPU(AI 가속기)도 같은 풀로 통째로 줍니다.",
-    "createGroup": "GPU 노드 그룹 만들기",
     "empty": "찾은 GPU가 없습니다",
-    "emptyHint": "노드가 GPU를 찾으면 여기에 보입니다. 노드마다 IOMMU와 vfio를 확인하세요. GPU 자동 멤버 노드 그룹을 두면 GPU 노드를 한데 묶습니다.",
+    "emptyHint": "노드가 GPU를 찾으면 여기에 보입니다. 노드마다 IOMMU와 vfio를 확인하세요.",
     "pools": "풀",
     "poolsHint": "프로필별 쓰임: passthrough는 장치 수, vGPU·MIG는 인스턴스 수입니다.",
     "devices": "GPU",
@@ -77,6 +76,7 @@
       "modelOption_other": "{{model}} ({{key}}) · 장치 {{count}}개",
       "nodeGroup": "노드 그룹",
       "nodeGroupHint": "이 그룹 노드의 장치만 풀에 듭니다.",
+      "newGroup": "새 노드 그룹 만들기(GPU 자동)",
       "allNodes": "모든 노드",
       "vgpuTypes": "허용할 vGPU 형식",
       "vgpuTypesHint": "하나도 고르지 않으면 노드가 보이는 모든 형식을 허용합니다.",
