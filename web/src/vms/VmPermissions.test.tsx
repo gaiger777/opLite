@@ -86,16 +86,13 @@ it("counts the bulk bar per VM and hides what the user cannot do", async () => {
   expect(screen.getByRole("columnheader", { name: "Folder" })).toBeInTheDocument();
 });
 
-it("creates a VM in the user's folder without reading nodes or picking a machine", async () => {
+it("creates a VM in the user's folder without a node field or picking a machine", async () => {
   mine(["system.read", "vm.create", "vm.power"]);
   mockLists({ folder: [folder("teamA")] });
-  let nodesRead = false;
   const bodies: unknown[] = [];
   server.use(
-    http.get(apiUrl("/nodes"), () => {
-      nodesRead = true;
-      return HttpResponse.json({ code: "forbidden", message: "no" }, { status: 403 });
-    }),
+    // 노드 목록은 볼 수 있는 것만 온다(계획 101 — 호스트 폴더를 위임받지 않았으면 빈 목록)
+    http.get(apiUrl("/nodes"), () => HttpResponse.json({ revision: 1, items: [] })),
     http.post(apiUrl("/vms"), async ({ request }) => {
       bodies.push(await request.json());
       return HttpResponse.json(vm("app", "stopped"), { status: 201 });
@@ -126,7 +123,6 @@ it("creates a VM in the user's folder without reading nodes or picking a machine
   const spec = (bodies[0] as { spec: Record<string, unknown> }).spec;
   expect(spec.folder).toBe(A);
   expect(spec).not.toHaveProperty("machine");
-  expect(nodesRead).toBe(false);
 });
 
 it("waits for the user's permissions before picking the new VM's folder", async () => {

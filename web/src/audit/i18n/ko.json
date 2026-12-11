@@ -139,6 +139,7 @@
       "POST /nodes/{key}/hardware-settings/test": "노드 {{key}} BMC 연결 시험",
       "POST /nodes/{key}/forget-ports": "노드 {{key}} 사라진 포트 잊기",
       "POST /nodes/{key}/unfreeze": "노드 {{key}} 멈춤 풀기",
+      "POST /nodes/{key}/maintenance": "노드 {{key}} 유지보수 바꾸기",
       "POST /nodes/{key}/updates/refresh": "노드 {{key}} 업데이트 확인",
       "POST /nodes/{key}/upgrade": "노드 {{key}} 업그레이드",
       "POST /notification-targets": "알림 받을 곳 만들기",

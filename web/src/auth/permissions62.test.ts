@@ -24,19 +24,24 @@ it("mirrors the server's builtin roles and kind privileges", () => {
   // VMware 이전·VM 내보내기(계획 72): vm.export는 operator에 없다.
   expect(builtinPrivileges("operator")).not.toContain("vm.export");
   // 백업 잠금(계획 78): backup.lock은 내장 admin에만 있다.
-  expect(PRIVILEGES.at(-6)).toBe("backup.lock");
-  expect(PRIVILEGES.at(-7)).toBe("vm.export");
+  expect(PRIVILEGES.at(-9)).toBe("backup.lock");
+  expect(PRIVILEGES.at(-10)).toBe("vm.export");
   expect(builtinPrivileges("operator")).not.toContain("backup.lock");
   // AI 도우미(계획 84): assistant.use는 admin·operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-5)).toBe("assistant.use");
+  expect(PRIVILEGES.at(-8)).toBe("assistant.use");
   // 볼륨 붙이기·떼기(계획 88): vm.disk는 operator에 있다.
-  expect(PRIVILEGES.at(-4)).toBe("vm.disk");
+  expect(PRIVILEGES.at(-7)).toBe("vm.disk");
   // 흐름(계획 89): network.flows는 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-3)).toBe("network.flows");
+  expect(PRIVILEGES.at(-6)).toBe("network.flows");
   // 클러스터 사이 옮기기(계획 90): vm.fleet_move는 operator·viewer에 없다.
-  expect(PRIVILEGES.at(-2)).toBe("vm.fleet_move");
-  // GPU 쓰기(계획 94): gpu.use는 서버 차례대로 마지막이고 operator에 있고 viewer에는 없다.
-  expect(PRIVILEGES.at(-1)).toBe("gpu.use");
+  expect(PRIVILEGES.at(-5)).toBe("vm.fleet_move");
+  // GPU 쓰기(계획 94): gpu.use는 operator에 있고 viewer에는 없다.
+  expect(PRIVILEGES.at(-4)).toBe("gpu.use");
+  // 호스트 폴더(계획 101): 서버 차례대로 마지막 셋. node_group.assign만 operator에 있다.
+  expect(PRIVILEGES.slice(-3)).toEqual(["node_group.assign", "node.maintain", "node.power"]);
+  expect(builtinPrivileges("operator")).toContain("node_group.assign");
+  expect(builtinPrivileges("operator")).not.toContain("node.maintain");
+  expect(builtinPrivileges("operator")).not.toContain("node.power");
   expect(builtinPrivileges("operator")).toContain("gpu.use");
   expect(builtinPrivileges("viewer")).not.toContain("gpu.use");
   expect(builtinPrivileges("operator")).not.toContain("vm.fleet_move");
@@ -94,4 +99,31 @@ it("gives everything to a global admin and the role's privileges everywhere othe
   expect(operator.can("write", "network")).toBe(false);
   expect(operator.can("write", "vm")).toBe(true);
   expect(Permissions.fromRole("none").anywhere("system.read")).toBe(false);
+});
+
+// 계획 101: 노드 목록은 루트 `cluster.read`가 없어도 위임받은 것이 있을 수 있으면 묻는다(서버가 거른다).
+it("lists nodes for people with delegated folders or node grants", () => {
+  const HOSTS = "019a0f3c-0000-7000-8009-0000000000c1";
+  const NODE = "019a0f3c-0000-7000-8000-0000000000d1";
+  const empty = { all: false, root: [], root_contents: [], folders: {}, contents: {}, objects: [] };
+  expect(Permissions.fromRole("viewer").lists("node")).toBe(true);
+  expect(new Permissions(empty).lists("node")).toBe(false);
+  // 다른 종류는 `reads` 그대로
+  expect(new Permissions(empty).lists("settings")).toBe(false);
+  const delegated = new Permissions({
+    ...empty,
+    contents: { [HOSTS]: ["system.read", "node.maintain"] },
+  });
+  expect(delegated.lists("node")).toBe(true);
+  expect(delegated.reads("node")).toBe(false);
+  expect(
+    delegated.has("node.maintain", { type: "object", kind: "node", id: NODE, folder: HOSTS }),
+  ).toBe(true);
+  expect(delegated.has("node.maintain", { type: "object", kind: "node", id: NODE })).toBe(false);
+  const direct = new Permissions({
+    ...empty,
+    objects: [{ kind: "node", id: NODE, privileges: ["system.read", "node.power"] }],
+  });
+  expect(direct.lists("node")).toBe(true);
+  expect(direct.has("node.power", { type: "object", kind: "node", id: NODE })).toBe(true);
 });

@@ -9,7 +9,15 @@ type Grant = S["Resource_GrantSpec_GrantStatus"];
 type Counts = S["InventoryCounts"];
 
 export interface FakeItem {
-  kind: "vm" | "network" | "router" | "floating-ip" | "load-balancer" | "storage-pool";
+  kind:
+    | "vm"
+    | "network"
+    | "router"
+    | "floating-ip"
+    | "load-balancer"
+    | "storage-pool"
+    | "node"
+    | "node-group";
   id: string;
   name: string;
   folder?: string;
@@ -51,7 +59,13 @@ const COUNT_KEY: Record<string, keyof Counts> = {
 };
 
 function treeOf(kind: string) {
-  return kind === "vm" ? "vm" : kind === "storage-pool" ? "storage" : "network";
+  return kind === "vm"
+    ? "vm"
+    : kind === "storage-pool"
+      ? "storage"
+      : kind === "node" || kind === "node-group"
+        ? "host"
+        : "network";
 }
 
 function itemKind(item: FakeItem) {
@@ -152,13 +166,17 @@ export function fakeInventory(world: FakeWorld) {
     const items: Record<string, S["FolderCounts"]> = {};
     const ids = [
       ...world.folders.map((f) => f.id),
-      ...["vm", "network", "storage", "workspace"].map(rootOf),
+      ...["vm", "network", "storage", "host", "workspace"].map(rootOf),
     ];
     for (const id of ids) {
       const direct: Counts = {};
       const subtree: Counts = {};
       for (const item of world.items) {
-        const key = COUNT_KEY[itemKind(item)]!;
+        // 노드·노드 그룹(계획 101)은 서버 개수가 아직 세지 않는다
+        const key = COUNT_KEY[itemKind(item)];
+        if (!key) {
+          continue;
+        }
         if (inside(id, false)(item)) {
           add(direct, key);
         }

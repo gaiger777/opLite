@@ -1295,3 +1295,41 @@ it("shows the Ceph daemons of each node and opens its disks", async () => {
   // 읽기만 하는 표라 고르는 단추가 없다.
   expect(within(disks).queryByRole("radio")).not.toBeInTheDocument();
 });
+
+// 계획 101: 호스트 폴더로 유지보수를 위임받은 사람(루트 `cluster.read`·`cluster.admin` 없음)은 위임받은 노드만 받고, 그 노드의
+// 유지보수를 `POST /nodes/{key}/maintenance`로 바꾼다. 다른 노드 동작(펜스·지우기·업데이트)은 보이지 않는다.
+it("lets a delegated maintainer toggle maintenance of their nodes only", async () => {
+  const HOSTS = "019a0f3c-0000-7000-8009-0000000000a1";
+  const mine = { ...DOWN, spec: { ...DOWN.spec, folder: HOSTS } };
+  const sent: unknown[] = [];
+  server.use(
+    http.get(apiUrl("/permissions/mine"), () =>
+      HttpResponse.json({
+        all: false,
+        root: [],
+        root_contents: [],
+        folders: { [HOSTS]: ["system.read"] },
+        contents: { [HOSTS]: ["system.read", "node.maintain"] },
+        objects: [],
+      }),
+    ),
+    http.post(apiUrl("/nodes/n2/maintenance"), async ({ request }) => {
+      const body = (await request.json()) as { enabled: boolean };
+      sent.push(body);
+      return HttpResponse.json({ ...mine, spec: { ...mine.spec, maintenance: body.enabled } });
+    }),
+  );
+  mockLists({ node: [mine, NODE], vm: [] });
+  renderPage(<NodesPage />, { as: { ...ADMIN, role: "none" } });
+  await userEvent.click(await screen.findByRole("button", { name: "Maintenance node-b" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Put node-b into maintenance?" });
+  await userEvent.click(within(confirm).getByRole("button", { name: "Enter maintenance" }));
+  expect((await screen.findAllByText("node-b is in maintenance.")).length).toBeGreaterThan(0);
+  expect(sent).toEqual([{ enabled: true }]);
+  // 위임받지 않은 노드(루트에 든 node-a)에는 동작이 없다.
+  expect(screen.queryByRole("button", { name: "Maintenance node-a" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for node-b" }));
+  expect(await screen.findByRole("menuitem", { name: /Drain node/ })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Remove from cluster" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: /Fencing/ })).not.toBeInTheDocument();
+});

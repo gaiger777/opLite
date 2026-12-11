@@ -422,3 +422,44 @@ it.each([
   expect(router.state.location.pathname).toBe("/inventory");
   expect(router.state.location.search).toBe(search);
 });
+
+// 계획 101: 호스트 폴더 — 트리의 "호스트" 묶음, 노드(상태·CPU·메모리)와 노드 그룹(멤버 수) 줄
+it("shows host folders with their nodes and node groups", async () => {
+  const world = teamWorld();
+  world.folders.push(folder("rack-a", "host"));
+  const RACK = world.folders.at(-1)!.id;
+  world.items.push(
+    {
+      kind: "node",
+      id: "019a0f3c-0000-7000-800c-0000000000e1",
+      name: "svc01",
+      folder: RACK,
+      summary: { state: "maintenance", vcpus: 4, memory_mib: 8192 },
+    },
+    {
+      kind: "node-group",
+      id: "019a0f3c-0000-7000-800c-0000000000e2",
+      name: "gpu-nodes",
+      folder: RACK,
+      summary: { members: 2 },
+    },
+  );
+  useFakeInventory(world);
+  open(`/inventory?folder=${RACK}`);
+  const t = await tree();
+  await waitFor(() => expect(names(t)).toContain("Hosts"));
+  expect(names(t)).toContain("rack-a");
+  expect(await screen.findByRole("heading", { name: "rack-a" })).toBeInTheDocument();
+  expect(screen.getByText("Host folder")).toBeInTheDocument();
+  const table = await screen.findByRole("table", { name: "rack-a" });
+  const node = (await within(table).findByRole("link", { name: "svc01" })).closest("tr")!;
+  expect(within(table).getByRole("link", { name: "svc01" })).toHaveAttribute(
+    "href",
+    "/nodes/svc01",
+  );
+  expect(node).toHaveTextContent("Maintenance");
+  expect(node).toHaveTextContent("4 CPUs · 8 GiB");
+  const group = within(table).getByText("gpu-nodes").closest("tr")!;
+  expect(group).toHaveTextContent("Node group");
+  expect(group).toHaveTextContent("2 members");
+});

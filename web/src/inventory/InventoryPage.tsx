@@ -45,7 +45,7 @@ import {
   TREE_KINDS,
   visibleFolder,
 } from "@/inventory/model";
-import { type SideTab, SidePanel } from "@/inventory/SidePanel";
+import { hasQuota, type SideTab, SidePanel } from "@/inventory/SidePanel";
 import { useAccessRoles } from "@/permissions/grants";
 import { createRecommended, missingRecommended, recommendedError } from "@/permissions/human";
 
@@ -271,7 +271,7 @@ export function InventoryPage() {
   const subKinds: FolderKind[] =
     kind === "workspace"
       ? folder
-        ? ["workspace", "vm", "network", "storage"]
+        ? ["workspace", "vm", "network", "storage", "host"]
         : ["workspace"]
       : kind
         ? [kind]
@@ -283,7 +283,7 @@ export function InventoryPage() {
     (folder.spec.kind === "workspace" || parentKind === undefined || parentKind === "workspace");
   const canQuota =
     folder !== undefined &&
-    folder.spec.kind !== "storage" &&
+    hasQuota(folder.spec.kind) &&
     perms.has("inventory.quota", parentTarget);
 
   // 처음 공간을 만든 admin에게 추천 역할을 한 번 제안한다(설계 §6.2).

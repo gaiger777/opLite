@@ -129,7 +129,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
                 ),
             )
           : Permissions.fromRole(role);
-        kinds = KINDS.filter((kind) => perms.reads(kind));
+        kinds = KINDS.filter((kind) => perms.lists(kind));
         views = remote === null ? VIEW_KINDS.filter((kind) => perms.reads(kind)) : [];
         settings = perms.reads("settings");
         // 더는 읽을 수 없는 종류(권한을 잃었다)의 옛 목록은 버린다. 남겨 두면 다시 바뀌지 않는 목록이 보인다.

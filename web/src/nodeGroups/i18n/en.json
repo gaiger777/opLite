@@ -64,7 +64,29 @@
       "mode": "Strictness",
       "weight": "Penalty",
       "weightHint": "1–100. Default 80.",
-      "weightInvalid": "Enter a whole number from 1 to 100."
+      "weightInvalid": "Enter a whole number from 1 to 100.",
+      "dedicated": "Dedicated to this folder (keep other VMs out)",
+      "dedicatedHint": "Only VMs in the group's folder (workspace) and below run on these nodes.",
+      "dedicatedNoFolder": "Put the group in a host folder or workspace first.",
+      "ha": "N+1 reserve",
+      "haHint": "When starting HA VMs placed strictly in this group, keep this much recovery room within the group's members.",
+      "haValue": {
+        "nodes": "Nodes (1–8)",
+        "percent": "Memory % (1–90)"
+      },
+      "haInvalid": {
+        "nodes": "Enter a whole number from 1 to 8.",
+        "percent": "Enter a whole number from 1 to 90."
+      }
+    },
+    "dedicated": "Dedicated to its folder",
+    "dedicatedTo": "Dedicated to {{path}}",
+    "overlaps": "Members overlap with groups dedicated to another folder: {{groups}}. Overlapping nodes can't be used by either.",
+    "overlapError": "Node {{node}} is already dedicated to another folder by node group {{group}}. Remove the node or keep both groups in the same workspace.",
+    "haKind": {
+      "none": "No reserve",
+      "nodes": "N nodes",
+      "percent": "Memory %"
     }
   }
 }

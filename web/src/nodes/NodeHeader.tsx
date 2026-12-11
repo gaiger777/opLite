@@ -46,9 +46,15 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
   const power = usePowerPhases(useList("node").data).get(node.id);
   useVisit({ kind: "node", id: node.id, name: node.name });
   const witness = node.spec.witness;
-  const drain = actions.write && !witness ? actions.drainReason(node) : null;
+  // 유지보수·비우기는 그 노드의 `node.maintain`(계획 101 — 루트 admin이거나 호스트 폴더로 위임받은 사람)
+  const maintains = actions.maintains(node);
+  const drain = maintains && !witness ? actions.drainReason(node) : null;
   const askAi = useAssistantAllowed();
-  const menu = actions.write || node.status.updates || !witness || askAi;
+  const menu =
+    actions.write ||
+    maintains ||
+    (actions.readsCluster && (node.status.updates || !witness)) ||
+    askAi;
   return (
     <>
       <ResourceHeader
@@ -69,7 +75,7 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
           </>
         }
         actions={
-          actions.write && (
+          maintains && (
             <>
               <Button
                 variant="outline"

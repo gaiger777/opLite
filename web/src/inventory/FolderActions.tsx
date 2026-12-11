@@ -62,7 +62,7 @@ export function ConvertFolderDialog({
               onChange={(e) => setKind(e.target.value as FolderKind)}
               {...a11y}
             >
-              {(["vm", "network", "storage"] as const).map((k) => (
+              {(["vm", "network", "storage", "host"] as const).map((k) => (
                 <NativeSelectOption key={k} value={k}>
                   {t(`inventory.folderKind.${k}`)}
                 </NativeSelectOption>

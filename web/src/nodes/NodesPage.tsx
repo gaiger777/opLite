@@ -680,29 +680,33 @@ export function NodesPage() {
       cell: (node) => cephRoles(ceph.data, node.id).join(", ") || "—",
     },
   ];
-  if (actions.write) {
+  // 루트 admin이나 유지보수를 위임받은 사람(계획 101 — 그 노드의 `node.maintain`). 줄마다 권한대로 보인다.
+  if (actions.write || perms.anywhere("node.maintain")) {
     columns.push({
       id: "menu",
       header: t("vms.actions"),
       actions: true,
       // 주 동작 "유지보수"(유지보수 중이면 "유지보수 끝") + ⋯(비우기·업데이트·인터페이스·디스크·레이블·펜스·얼림 풀기·제거).
       // 메뉴에서 연 대화상자가 닫히면 그 줄의 단추로 포커스를 돌린다(`actions.trigger`).
-      cell: (node) => (
-        <span onPointerDownCapture={rememberButton} onKeyDownCapture={rememberButton}>
-          <RowActions
-            name={node.name}
-            primary={{
-              id: "maintenance",
-              label: t(node.spec.maintenance ? "nodes.maintenance.end" : "nodes.maintenance.short"),
-              onSelect: (el) => {
-                actions.remember(el);
-                actions.toggleMaintenance(node);
-              },
-            }}
-            menu={actions.items(node, { maintenance: false })}
-          />
-        </span>
-      ),
+      cell: (node) =>
+        (actions.write || actions.maintains(node)) && (
+          <span onPointerDownCapture={rememberButton} onKeyDownCapture={rememberButton}>
+            <RowActions
+              name={node.name}
+              primary={{
+                id: "maintenance",
+                label: t(
+                  node.spec.maintenance ? "nodes.maintenance.end" : "nodes.maintenance.short",
+                ),
+                onSelect: (el) => {
+                  actions.remember(el);
+                  actions.toggleMaintenance(node);
+                },
+              }}
+              menu={actions.items(node, { maintenance: false })}
+            />
+          </span>
+        ),
     });
   }
   const voters = (cluster.data?.members ?? []).filter((m) => m.voter);

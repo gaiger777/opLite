@@ -1,10 +1,15 @@
 import i18n from "@/i18n";
 import {
+  accepts,
   alreadyThere,
   buildInventory,
+  chipsOf,
   CLUSTER,
   dropRefusal,
+  filterKinds,
   kindRoot,
+  nodeAccepts,
+  treeOf,
   visibleFolder,
 } from "@/inventory/model";
 import { folder, folderId } from "@/test/fixtures";
@@ -58,4 +63,23 @@ it("shows a resource in a folder you cannot see at the top of its kind", () => {
   expect(visibleFolder(inv, folderId("hidden"), "vm")).toBe("root-vm");
   expect(visibleFolder(inv, folderId("hidden"), "network")).toBe("root-network");
   expect(visibleFolder(inv, null, "storage-pool")).toBe("root-storage");
+});
+
+// 계획 101: 호스트 폴더는 노드·노드 그룹을 담고, 공간도 받는다.
+it("puts nodes and node groups in host folders and workspaces", () => {
+  const hosts = buildInventory([folder("rack-a", "host"), folder("team-a", "workspace")]);
+  const RACK = folderId("rack-a");
+  expect(treeOf("node")).toBe("host");
+  expect(treeOf("node-group")).toBe("host");
+  expect(accepts("host", "node")).toBe(true);
+  expect(accepts("workspace", "node-group")).toBe(true);
+  expect(accepts("vm", "node")).toBe(false);
+  expect(accepts("host", "vm")).toBe(false);
+  expect(nodeAccepts(hosts, RACK, "node")).toBe(true);
+  expect(nodeAccepts(hosts, kindRoot("host"), "node-group")).toBe(true);
+  expect(chipsOf("host")).toEqual(["node", "node-group"]);
+  expect(chipsOf("workspace")).toContain("node");
+  expect(filterKinds("host")).toEqual(["node", "node-group"]);
+  expect(dropRefusal(t, hosts, RACK, [{ kind: "vm" }])).toBe("A VM cannot go in a Host folder");
+  expect(visibleFolder(hosts, null, "node")).toBe("root-host");
 });

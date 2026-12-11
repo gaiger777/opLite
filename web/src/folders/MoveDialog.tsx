@@ -26,6 +26,7 @@ import {
   TREE_KINDS,
 } from "@/inventory/model";
 import { refreshLbs } from "@/lb/lb";
+import { NODE_GROUPS_KEY } from "@/nodeGroups/api";
 import { refreshRouting } from "@/routing/routing";
 import { humanPrivileges } from "@/permissions/human";
 
@@ -180,13 +181,22 @@ export function MovePreviewBox({
   );
 }
 
-/** 옮긴 뒤 다시 읽기(라우터·유동 IP·부하 분산기는 보기 목록이라 따로) */
+/** 옮긴 뒤 다시 읽기(라우터·유동 IP·부하 분산기는 보기 목록이라 따로, 노드 그룹은 watch가 없어 따로 — 계획 101) */
 export async function afterMove(
   queryClient: ReturnType<typeof useQueryClient>,
   items: readonly MoveRef[],
 ) {
-  if (items.some((i) => i.kind !== "vm" && i.kind !== "storage-pool" && i.kind !== "network")) {
+  const routing: readonly MemberKind[] = [
+    "router",
+    "floating-ip",
+    "load-balancer",
+    "network-migration",
+  ];
+  if (items.some((i) => routing.includes(i.kind))) {
     await Promise.all([refreshRouting(queryClient), refreshLbs(queryClient)]);
+  }
+  if (items.some((i) => i.kind === "node-group")) {
+    await queryClient.invalidateQueries({ queryKey: NODE_GROUPS_KEY });
   }
   await queryClient.invalidateQueries({ queryKey: [INVENTORY_KEY] });
 }
