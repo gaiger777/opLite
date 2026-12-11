@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import type { LiveStatus } from "@/api/LiveProvider";
@@ -22,10 +23,20 @@ const BANNER = "The live connection was lost – reconnecting. What you see may 
 it("shows a banner above the page while the live connection is down", async () => {
   status = "offline";
   renderPage(<AppLayout />, { path: "*", url: "/vms" });
-  const banner = await screen.findByText(BANNER);
-  expect(banner).toHaveAttribute("data-offline-banner");
+  const banner = (await screen.findByText(BANNER)).closest("[data-offline-banner]");
+  expect(banner).not.toBeNull();
   // 머리줄의 상태(role=status)가 읽어 주므로 띠는 역할이 없다.
   expect(banner).not.toHaveAttribute("role");
+});
+
+it("reloads the page from the banner", async () => {
+  status = "offline";
+  const reload = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload });
+  renderPage(<AppLayout />, { path: "*", url: "/vms" });
+  await userEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+  expect(reload).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
 });
 
 it("has no banner while live", async () => {
