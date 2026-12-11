@@ -587,12 +587,12 @@ fn a_new_ledger_file_is_one_big_gap_and_an_unknown_version_is_moved_aside() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(METERING_FILE);
     {
-        let l = Ledger::open(&path).unwrap();
+        let l = Ledger::open(&path, 8 << 20).unwrap();
         let txn = l.db.begin_write().unwrap();
         put_json(&mut txn.open_table(META).unwrap(), KEY_VERSION, &99u32).unwrap();
         txn.commit().unwrap();
     }
-    let l = Ledger::open(&path).unwrap();
+    let l = Ledger::open(&path, 8 << 20).unwrap();
     assert!(l.state().unwrap().gaps.is_empty());
     let aside: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -1094,7 +1094,7 @@ fn retention_is_not_stuck_behind_many_kept_events() {
 fn the_ledger_file_stays_bounded_under_insert_and_prune() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(METERING_FILE);
-    let l = Ledger::open(&path).unwrap();
+    let l = Ledger::open(&path, 8 << 20).unwrap();
     // 보존을 줄여(시간 칸 31일, 날 합 1년) 10바퀴 안에 정상 상태에 닿게 한다.
     let settings = MeteringSettings {
         enabled: true,
@@ -1345,7 +1345,7 @@ fn baseline_covers_every_vm_and_volume_in_one_entry() {
 fn full_scale_ledger_size() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(METERING_FILE);
-    let l = Ledger::open(&path).unwrap();
+    let l = Ledger::open(&path, 8 << 20).unwrap();
     const VMS: u128 = 1000;
     let day0 = T0 / MS_PER_DAY;
     let mut index = 0;
@@ -1437,4 +1437,12 @@ fn full_scale_ledger_size() {
         mib(with_daily),
         mib(all)
     );
+}
+
+/// 장부 페이지 캐시: 저장소 캐시의 1/4(8 MiB 이상), 정하지 않으면 64 MiB(redb 기본 1 GiB가 아님)
+#[test]
+fn ledger_cache_follows_the_store_cache() {
+    assert_eq!(super::ledger_cache_bytes(None), 64 << 20);
+    assert_eq!(super::ledger_cache_bytes(Some(256 << 20)), 64 << 20);
+    assert_eq!(super::ledger_cache_bytes(Some(16 << 20)), 8 << 20);
 }

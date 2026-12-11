@@ -1806,7 +1806,7 @@ fn open_store(config: &ClusterConfig) -> Result<Store, ClusterError> {
         tracing::warn!(
             "the cluster store is in memory (test only): the Raft log and votes are lost on restart"
         );
-        Ok(Store::open_in_memory()?.with_ledger(crate::metering::open_ledger(None)?))
+        Ok(Store::open_in_memory()?.with_ledger(crate::metering::open_ledger(None, 0)?))
     } else {
         std::fs::create_dir_all(&config.data_dir)?;
         let path = config.data_dir.join(DB_FILE);
@@ -1815,7 +1815,11 @@ fn open_store(config: &ClusterConfig) -> Result<Store, ClusterError> {
             None => Store::open(&path)?,
         };
         // 계량 곁 장부(계획 87-2): `cluster.redb` 옆의 따로 된 파일 — Raft 스냅샷에 실리지 않는다.
-        Ok(store.with_ledger(crate::metering::open_ledger(Some(&config.data_dir))?))
+        let ledger_cache = crate::metering::ledger_cache_bytes(config.store_cache_bytes);
+        Ok(store.with_ledger(crate::metering::open_ledger(
+            Some(&config.data_dir),
+            ledger_cache,
+        )?))
     }
 }
 

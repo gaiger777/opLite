@@ -217,13 +217,15 @@ pub struct Ledger {
 impl Ledger {
     /// 파일을 연다(없으면 만든다). 모르는 판이면 옆으로 치우고(`metering.redb.v{판}-{ms}`) 새로 만든다 — 장부는 이웃에서
     /// 다시 받을 수 있고 클러스터를 멈출 까닭이 아니다.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
-        match Self::init(Database::create(path)?) {
+    /// redb 페이지 캐시는 `cache_bytes`다(redb 기본 1 GiB는 파일이 자라는 만큼 RSS를 쥔다 — 2026-12-12 soak 힙 프로파일).
+    pub fn open(path: &Path, cache_bytes: usize) -> Result<Self, StoreError> {
+        let create = || Database::builder().set_cache_size(cache_bytes).create(path);
+        match Self::init(create()?) {
             Err(StoreError::UnsupportedSchema { found }) => {
                 let aside = PathBuf::from(format!("{}.v{found}-{}", path.display(), now_ms()));
                 tracing::warn!(found, aside = %aside.display(), "the metering ledger has an unknown format; moving it aside and starting a new one (it is filled again from another member)");
                 std::fs::rename(path, &aside).map_err(|e| StoreError::Db(e.into()))?;
-                Self::init(Database::create(path)?)
+                Self::init(create()?)
             }
             other => other,
         }
@@ -1776,10 +1778,19 @@ pub(crate) fn settings_in(db: &Database) -> Result<Option<MeteringSettings>, Sto
     )
 }
 
+/// 장부의 redb 페이지 캐시: 클러스터 저장소 캐시의 1/4(8 MiB 이상), 저장소 캐시를 정하지 않았으면 64 MiB. 장부는 몇 분마다
+/// 덧붙이고 보고서가 가끔 훑는 파일이라 작아도 된다.
+pub(crate) fn ledger_cache_bytes(store_cache_bytes: Option<usize>) -> usize {
+    store_cache_bytes.map_or(64 << 20, |b| (b / 4).max(8 << 20))
+}
+
 /// 장부를 데이터 디렉터리에서 연다(메모리 저장소면 메모리 장부).
-pub(crate) fn open_ledger(dir: Option<&Path>) -> Result<Arc<Ledger>, StoreError> {
+pub(crate) fn open_ledger(
+    dir: Option<&Path>,
+    cache_bytes: usize,
+) -> Result<Arc<Ledger>, StoreError> {
     Ok(Arc::new(match dir {
-        Some(dir) => Ledger::open(&dir.join(METERING_FILE))?,
+        Some(dir) => Ledger::open(&dir.join(METERING_FILE), cache_bytes)?,
         None => Ledger::open_in_memory()?,
     }))
 }

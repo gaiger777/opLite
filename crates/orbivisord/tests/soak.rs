@@ -26,7 +26,9 @@ use serde_json::Value;
 /// 노드 설정. 끝난 Task는 보통 1000개를 넘으면 지우되 끝난 뒤 10분은 남긴다 — 한 바퀴에 Task 여덟, 분에 바퀴 서른이면 Task가
 /// 10분 넘게 자라 그동안 Raft 파일·메모리가 따라 자란다(정해진 상한까지 차는 것이지 새는 것이 아니다). 상한 200·유예 30초로
 /// 줄여 처음 몇 분 안에 고르게 한다.
-const CONFIG: &str = "[janitor]\ntask_max_finished = 200\n[test]\nfake_hypervisor = true\ntask_finished_grace_secs = 30\n";
+/// 저장소 페이지 캐시도 작게(16 MiB — 계량 장부는 그 1/4, 최소 8 MiB) 둬 데우기 안에 차게 한다: 기본(32~256 MiB, 장부 64 MiB)이면
+/// 20분 동안 캐시가 차는 것이 기울기에 실려 새는 것과 가리지 못한다(2026-12-12 jemalloc 힙 프로파일 — 자람의 87%가 redb 캐시).
+const CONFIG: &str = "[janitor]\ntask_max_finished = 200\n[runtime]\nstore_cache_mib = 16\n[test]\nfake_hypervisor = true\ntask_finished_grace_secs = 30\n";
 
 /// 데우기: 처음 이만큼(분)은 기울기에서 뺀다 — 할당자 풀·연결 풀·끝난 Task 상한(위 `CONFIG`)처럼 처음 몇 분 동안 한 번 자라고
 /// 멈추는 것이 새는 것으로 보이지 않게. 짧은 실행(10분)에서도 판정할 표본이 6개 넘게 남도록 전체의 1/5(2분 이상).
