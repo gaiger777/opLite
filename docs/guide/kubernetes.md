@@ -259,7 +259,7 @@ virtio-scsi 컨트롤러는 공급자가 복제할 때 단다(`scsiController`).
 
 | 무엇 | 판 |
 |---|---|
-| Go | 1.26.11 (`terraform/`과 같음) |
+| Go | 1.26.12 (`terraform/`과 같음) |
 | 쿠버네티스 라이브러리 | k8s.io/* v0.36.3, controller-runtime v0.24.1 |
 | Cluster API | v1.14.4 (계약 v1beta2) |
 | CSI 스펙·csi-sanity·gRPC | v1.13.0 · v5.6.0 · v1.83.2 |

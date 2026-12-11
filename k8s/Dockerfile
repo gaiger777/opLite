@@ -2,7 +2,7 @@
 # orbivisor-capi). Static Go binary on distroless (non-root); the CSI node plugin's image is the
 # csi-node stage below. Multi-arch: docker buildx --platform linux/amd64,linux/arm64.
 # Base images are pinned in versions.env (make images passes them).
-ARG GO_IMAGE=golang:1.26.11-bookworm
+ARG GO_IMAGE=golang:1.26.12-bookworm
 ARG DISTROLESS_IMAGE=gcr.io/distroless/static-debian12:nonroot
 ARG NODE_BASE_IMAGE=debian:bookworm-slim
 
