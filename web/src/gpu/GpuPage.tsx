@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -43,9 +43,6 @@ import { PoolDialog } from "@/gpu/PoolDialog";
 import { patchSettings, settingsError } from "@/settings/save";
 
 // 노드 그룹 대화상자(같은 늦은 조각 묶음 — 문구는 GPU 화면과 함께 받는다)
-const NodeGroupDialog = lazy(() =>
-  import("@/nodeGroups/NodeGroupDialog").then((m) => ({ default: m.NodeGroupDialog })),
-);
 
 /** GPU 표의 줄 id */
 const rowId = (row: GpuRow) => `${row.node}/${row.device.address}`;
@@ -66,7 +63,6 @@ export function GpuPage() {
   const [editing, setEditing] = useState<{ pool: GpuPool | null }>();
   const [deleting, setDeleting] = useState<GpuPool | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [grouping, setGrouping] = useState(false);
 
   const rows = gpus.data ?? [];
   const poolList = [...(pools.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
@@ -75,7 +71,6 @@ export function GpuPage() {
   const notReady = notReadyNodes(t, nodes.data ?? [], poolList);
 
   const createPool = (el: HTMLElement) => opener.from(el, () => setEditing({ pool: null }));
-  const createGroup = (el: HTMLElement) => opener.from(el, () => setGrouping(true));
 
   const columns: Column<GpuRow>[] = [
     {
@@ -185,9 +180,6 @@ export function GpuPage() {
         actions={
           admin && (
             <>
-              <Button variant="outline" onClick={(e) => createGroup(e.currentTarget)}>
-                {t("gpu.createGroup")}
-              </Button>
               <Button disabled={!loaded} onClick={(e) => createPool(e.currentTarget)}>
                 <Plus />
                 {t("gpu.pool.create")}
@@ -199,18 +191,7 @@ export function GpuPage() {
       {!loaded && (gpus.isError || pools.isError || gpus.isPending || pools.isPending) ? (
         <ListPending error={gpus.error ?? pools.error} />
       ) : nothing ? (
-        <EmptyState
-          icon={Cpu}
-          title={t("gpu.empty")}
-          description={t("gpu.emptyHint")}
-          action={
-            admin && (
-              <Button variant="outline" onClick={(e) => createGroup(e.currentTarget)}>
-                {t("gpu.createGroup")}
-              </Button>
-            )
-          }
-        />
+        <EmptyState icon={Cpu} title={t("gpu.empty")} description={t("gpu.emptyHint")} />
       ) : (
         <>
           <Section title={t("gpu.pools")} description={t("gpu.poolsHint")}>
@@ -286,16 +267,6 @@ export function GpuPage() {
           returnFocus={opener.ref}
           onClose={() => setEditing(undefined)}
         />
-      )}
-      {grouping && (
-        <Suspense fallback={null}>
-          <NodeGroupDialog
-            group={null}
-            gpuPreset
-            returnFocus={opener.ref}
-            onClose={() => setGrouping(false)}
-          />
-        </Suspense>
       )}
       <ConfirmDialog
         open={deleteOpen}

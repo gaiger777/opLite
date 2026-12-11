@@ -79,18 +79,21 @@ export function specOf(draft: Draft, base: NodeGroupSpec | undefined): NodeGroup
 
 /**
  * 노드 그룹 만들기·고치기(설계 §8.2): 손으로 고른 노드 ∪ 레이블 셀렉터 ∪ GPU 자동, 그리고 GPU 노드 아끼기. GPU 화면의
- * "GPU 노드 그룹 만들기"는 `gpuPreset`(이름 `gpu-nodes`, GPU 자동 켬)으로 연다.
+ * 풀 만들기 서랍의 "새 노드 그룹"은 `gpuPreset`(이름 `gpu-nodes`, GPU 자동 켬)으로 열고 `onCreated`로 만든 이름을 받는다.
  */
 export function NodeGroupDialog({
   group,
   gpuPreset = false,
   returnFocus,
   onClose,
+  onCreated,
 }: {
   group: NodeGroup | null;
   gpuPreset?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
+  /** 새로 만든 그룹의 이름(고치기에는 부르지 않는다) */
+  onCreated?(name: string): void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -147,6 +150,7 @@ export function NodeGroupDialog({
       );
     } else {
       await call(api.POST("/node-groups", { body: { name: draft.name.trim(), spec } }));
+      onCreated?.(draft.name.trim());
     }
     await queryClient.invalidateQueries({ queryKey: NODE_GROUPS_KEY });
     toast.success(

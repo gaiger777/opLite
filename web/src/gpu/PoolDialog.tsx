@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useId, useMemo, useState } from "react";
+import { Plus } from "lucide-react";
+import { lazy, type RefObject, Suspense, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -26,6 +27,10 @@ import { folderPath, folderTree } from "@/folders/folders";
 import { MigLayout } from "@/gpu/MigLayout";
 import { isMigProfile, modelsOf, parseLayout, poolErrorText } from "@/gpu/model";
 import { useNodeGroups } from "@/nodeGroups/api";
+
+const NodeGroupDialog = lazy(() =>
+  import("@/nodeGroups/NodeGroupDialog").then((m) => ({ default: m.NodeGroupDialog })),
+);
 
 interface Draft {
   name: string;
@@ -141,6 +146,9 @@ export function PoolDialog({
   const id = useId();
   const queryClient = useQueryClient();
   const groups = useNodeGroups();
+  // 풀에 쓸 노드 그룹이 없으면 이 자리에서 만든다(GPU 자동) — 만든 이름을 노드 그룹 칸에 놓는다
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const newGroupButton = useRef<HTMLButtonElement>(null);
   const folders = useList("folder");
   const vmFolders = useMemo(() => {
     const tree = folderTree(folders.data, "vm");
@@ -425,6 +433,26 @@ export function PoolDialog({
               </NativeSelect>
             )}
           </Field>
+          <button
+            ref={newGroupButton}
+            type="button"
+            className="-mt-2 flex items-center gap-1.5 self-start rounded-md px-2 py-1 text-sm font-medium text-brand hover:bg-brand/10"
+            onClick={() => setCreatingGroup(true)}
+          >
+            <Plus className="size-4" aria-hidden />
+            {t("gpu.form.newGroup")}
+          </button>
+          {creatingGroup && (
+            <Suspense fallback={null}>
+              <NodeGroupDialog
+                group={null}
+                gpuPreset
+                returnFocus={newGroupButton}
+                onClose={() => setCreatingGroup(false)}
+                onCreated={(name) => set("nodeGroup", name)}
+              />
+            </Suspense>
+          )}
         </>
       )}
       {vmFolders.length > 0 && (
