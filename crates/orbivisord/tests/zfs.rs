@@ -75,6 +75,15 @@ fn cmdline(pid: u64) -> String {
         .join(" ")
 }
 
+/// QEMU(`pid`)가 장치 `dev`를 열어 쥐고 있는지(`/proc/<pid>/fd` — 계획 98-2: opld가 열어 fdset으로 넘긴다)
+fn holds(pid: u64, dev: &std::path::Path) -> bool {
+    let dev = std::fs::canonicalize(dev).unwrap();
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .any(|f| f == dev)
+}
+
 #[tokio::test]
 async fn zfs_pool_runs_snapshots_reverts_and_clones_a_vm() {
     let dataset =
@@ -124,9 +133,10 @@ async fn zfs_pool_runs_snapshots_reverts_and_clones_a_vm() {
     let pid = web["status"]["pid"].as_u64().unwrap();
     let args = cmdline(pid);
     assert!(
-        args.contains(&format!("driver=host_device,filename={}", dev.display())),
+        args.contains("driver=host_device,filename=/dev/fdset/100,node-name=disk0-file"),
         "{args}"
     );
+    assert!(holds(pid, &dev), "{}", dev.display());
 
     // ZFS 디스크는 메모리를 담을 수 없다.
     let resp = c

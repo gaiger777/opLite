@@ -24,7 +24,7 @@ host-x86_64-cpu,id=cpu3,socket-id=0,core-id=3,thread-id=0
 -drive
 if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd
 -drive
-if=pflash,unit=1,format=raw,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd
+if=pflash,unit=1,format=raw,auto-read-only=off,file=/run/orbivisor/vm/00000000-0000-0000-0000-000000000000/uefi-vars.fd
 -device
 VGA,id=video0
 -device

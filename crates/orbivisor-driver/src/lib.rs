@@ -3,6 +3,8 @@
 pub mod affinity;
 pub mod backup_serve;
 pub mod ceph;
+// 켤 때 디스크를 fd로 넘기기(계획 98-2)
+mod disk_fds;
 pub mod distro;
 pub mod error;
 pub mod file_restore;
@@ -19,6 +21,7 @@ pub mod net;
 pub mod nflog;
 pub mod ovn;
 pub mod qemu;
+pub mod qemu_user;
 pub mod replication;
 pub mod storage;
 pub mod tpm;
@@ -59,7 +62,8 @@ pub use mock::{
 pub use net::{HostNet, IpRoute, Overlay, OverlayChanges, Tap};
 pub use orbivisor_types::runtime::{LiveRestoreDisk, LiveRestoreSource};
 pub use orbivisor_types::storage::SourceFormat;
-pub use qemu::{QemuConfig, QemuHypervisor, uefi_vars_path, vm_state_dir};
+pub use qemu::{QemuConfig, QemuHypervisor, sandbox_supported, uefi_vars_path, vm_state_dir};
+pub use qemu_user::QemuUser;
 pub use replication::{REPLICA_TLS_ID, ReceiverExport, ReplicaDiskTarget, ReplicateRequest};
 pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,

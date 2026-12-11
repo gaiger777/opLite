@@ -2,7 +2,7 @@
 //! macOS(Apple Silicon)는 `brew install qemu`, Linux는 `apt install qemu-system ovmf qemu-efi-aarch64 qemu-utils`가 필요하다.
 #![cfg(feature = "qemu-it")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orbivisor_driver::{
@@ -29,6 +29,8 @@ fn config(root: &Path) -> QemuConfig {
         net: None,
         // systemd가 있는 Linux(CI)에서 `ORBIVISOR_TEST_SYSTEMD=1`로 스코프 실행까지 확인한다.
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
+        sandbox: false,
+        user: Default::default(),
         swtpm: Default::default(),
     }
 }
@@ -127,6 +129,134 @@ async fn start_inspect_and_force_stop() {
             .join("uefi-vars.fd")
             .exists()
     );
+}
+
+/// 계획 98-1: Linux에서 QEMU가 seccomp를 받으면 VM QEMU는 필터 모드(`Seccomp: 2`)로, 시험(= opld)과 다른 세션에서 돈다
+/// (`-daemonize` 없이 띄운다). seccomp 없이 빌드한 QEMU면 건너뛴다.
+#[tokio::test]
+async fn vm_qemu_runs_under_seccomp_in_its_own_session() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    if !orbivisor_driver::sandbox_supported(&cfg.host.qemu_binary).await {
+        eprintln!("this QEMU has no seccomp; skipping");
+        return;
+    }
+    cfg.sandbox = true;
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let vm = spec();
+    hv.start(&vm, None).await.unwrap();
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    assert!(status.lines().any(|l| l == "Seccomp:\t2"), "{status}");
+    // `/proc/<pid>/stat`의 ")" 뒤: 상태 부모 그룹 세션
+    let session = |pid: &str| -> String {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let rest = &stat[stat.rfind(')').unwrap() + 2..];
+        rest.split_whitespace().nth(3).unwrap().to_string()
+    };
+    assert_ne!(session(&pid.to_string()), session("self"));
+    assert_eq!(session(&pid.to_string()), pid.to_string());
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 98-5: root인 opld가 사용자를 내리게 하면(`nobody`) VM QEMU는 그 사용자로 돌고, 넘겨받은 디스크로는 그대로 돌며
+/// 실행 중에도 디스크를 붙이지만, 넘기지 않은 root 파일은 열지 못한다. root가 아니거나 Linux가 아니면 건너뛴다.
+#[tokio::test]
+async fn vm_qemu_drops_to_an_unprivileged_user() {
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    cfg.user = orbivisor_driver::qemu_user::resolve(&cfg.host.qemu_binary, "nobody").await;
+    let orbivisor_driver::QemuUser::Drop { uid, .. } = cfg.user else {
+        eprintln!("cannot drop to nobody here ({:?}); skipping", cfg.user);
+        return;
+    };
+    cfg.sandbox = orbivisor_driver::sandbox_supported(&cfg.host.qemu_binary).await;
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let mut vm = with_qcow2_disk(spec(), &tmp.path().join("disk0.qcow2"));
+    vm.hotplug = Some(hot_layout());
+    hv.start(&vm, None).await.unwrap();
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    assert!(
+        status
+            .lines()
+            .any(|l| l == format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}")),
+        "{status}"
+    );
+
+    let hot = with_qcow2_disk(spec(), &tmp.path().join("disk1.qcow2")).disks[0].clone();
+    hv.add_disk(vm.id, 1, &hot, 0).await.unwrap();
+    assert!(has_device(&hv, vm.id, "disk1-dev").await);
+    let secret = tmp.path().join("secret.raw");
+    std::fs::write(&secret, b"root only").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let out = hv
+        .human_monitor_command(
+            vm.id,
+            &format!(
+                "drive_add 0 if=none,id=stolen,format=raw,file={}",
+                secret.display()
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(out.contains("Permission denied"), "{out}");
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// QEMU가 연 파일들(`/proc/<pid>/fd`의 링크)
+fn open_files(pid: u32) -> Vec<PathBuf> {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .filter_map(|e| std::fs::read_link(e.ok()?.path()).ok())
+        .collect()
+}
+
+/// 디스크는 opld가 열어 넘긴다(계획 98-2): QEMU의 블록 노드는 `/dev/fdset/N`이고 디스크 파일을 하나만 쥐고 있다.
+#[tokio::test]
+async fn disks_are_passed_as_descriptors() {
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let disk = tmp.path().join("d.qcow2");
+    let made = std::process::Command::new("qemu-img")
+        .args(["create", "-q", "-f", "qcow2"])
+        .arg(&disk)
+        .arg("16M")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut vm = spec();
+    vm.disks.push(RuntimeDisk {
+        read_only: false,
+        serial: None,
+        wwn: None,
+        path: disk.clone(),
+        kind: DiskKind::File,
+        rbd: None,
+        format: ImageFormat::Qcow2,
+        bus: DiskBus::VirtioBlk,
+        boot_order: None,
+        discard: false,
+    });
+    hv.start(&vm, None).await.unwrap();
+    let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
+    assert!(
+        block.contains("/dev/fdset/100") && !block.contains("d.qcow2"),
+        "{block}"
+    );
+    if cfg!(target_os = "linux") {
+        let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+        // 넘긴 원본은 켠 뒤 닫았다: 노드가 쥔 복제 하나만 남는다(원본이 남으면 디스크를 떼도 잠금이 남는다).
+        let held = open_files(pid);
+        assert_eq!(held.iter().filter(|f| **f == disk).count(), 1, "{held:?}");
+    }
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
 
 /// 게스트 감시를 켠 VM은 게스트 에이전트(QGA) 채널을 달고 뜬다(QEMU가 장치 인자를 받는다). 게스트 OS가 없어
@@ -1356,22 +1486,41 @@ async fn cdrom_media_change_and_the_cloud_init_seed() {
         assert!(has_device(&hv, vm.id, dev).await, "{dev}");
     }
     let block = || hv.human_monitor_command(vm.id, "info block");
+    // 켤 때 넣은 매체·씨앗도 opld가 열어 넘긴다(계획 98-3): QEMU는 경로를 보지 않고 파일을 쥔다.
     let info = block().await.unwrap();
-    assert!(info.contains(&a.display().to_string()), "{info}");
-    assert!(info.contains(&file.display().to_string()), "{info}");
-    assert!(!info.contains(&b.display().to_string()), "{info}");
+    assert!(
+        info.contains("/dev/fdset/100000") && info.contains("/dev/fdset/100001"),
+        "{info}"
+    );
+    assert!(!info.contains(&a.display().to_string()), "{info}");
+    assert!(!info.contains(&file.display().to_string()), "{info}");
+    if cfg!(target_os = "linux") {
+        let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+        let held = open_files(pid);
+        assert!(held.contains(&a) && held.contains(&file), "{held:?}");
+    }
 
     let bravo = RuntimeMedium { path: b.clone() };
     hv.change_medium(vm.id, 1, Some(&bravo)).await.unwrap();
     hv.change_medium(vm.id, 1, Some(&bravo)).await.unwrap();
     hv.change_medium(vm.id, 0, None).await.unwrap();
+    // 실행 중 넣은 매체는 opld가 열어 넘긴다(계획 98-3): QEMU는 fdset으로 열고, 꺼낸 매체는 놓는다.
     let info = block().await.unwrap();
     assert!(!info.contains(&a.display().to_string()), "{info}");
-    assert!(info.contains(&b.display().to_string()), "{info}");
+    assert!(info.contains("/dev/fdset/"), "{info}");
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    if cfg!(target_os = "linux") {
+        let held = open_files(pid);
+        assert!(held.contains(&b) && !held.contains(&a), "{held:?}");
+    }
     // 뺀 드라이브에 다시 넣는다(닫은 노드 이름으로 다시 연다).
     let alpha = RuntimeMedium { path: a.clone() };
     hv.change_medium(vm.id, 0, Some(&alpha)).await.unwrap();
-    assert!(block().await.unwrap().contains(&a.display().to_string()));
+    if cfg!(target_os = "linux") {
+        // 매체 fdset이 쥔 원본 하나와 QEMU가 /dev/fdset으로 연 사본 하나(계획 98-3); 먼저 꺼낸 매체는 남지 않는다.
+        let held = open_files(pid);
+        assert_eq!(held.iter().filter(|f| **f == a).count(), 2, "{held:?}");
+    }
     assert!(hv.change_medium(vm.id, 2, None).await.is_err());
 
     let mut rx = hv.subscribe();
@@ -1383,8 +1532,8 @@ async fn cdrom_media_change_and_the_cloud_init_seed() {
     assert!(!file.exists());
 }
 
-/// 연결 복제 디스크(기반 raw를 상대 경로 backing으로 둔 qcow2 겹층)로 켠다: QEMU가 헤더의 backing을 열고(HMP `info
-/// block`의 `Backing file`, 기반 파일에 쓰기 잠금을 못 잡음) 펌웨어가 디스크를 읽는다(`rd_bytes > 0`). 끈 뒤 기반
+/// 연결 복제 디스크(기반 raw를 상대 경로 backing으로 둔 qcow2 겹층)로 켠다: opld가 헤더의 backing을 찾아 열어 넘기고(HMP
+/// `info block`의 `Backing file`이 fdset, QEMU가 기반 파일을 쥠, 기반 파일에 쓰기 잠금을 못 잡음) 펌웨어가 디스크를 읽는다(`rd_bytes > 0`). 끈 뒤 기반
 /// 파일은 바이트까지 그대로다.
 #[tokio::test]
 async fn a_linked_clone_disk_opens_its_backing_file() {
@@ -1436,11 +1585,17 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
         discard: false,
     });
     hv.start(&vm, None).await.unwrap();
+    // 계획 98-2: opld가 겹층과 기반을 열어 fdset으로 넘긴다(QEMU는 경로를 보지 않는다).
     let block = hv.human_monitor_command(vm.id, "info block").await.unwrap();
     assert!(
-        block.contains("Backing file") && block.contains(&format!("{base}.raw")),
+        block.contains("Backing file") && block.contains("/dev/fdset/"),
         "{block}"
     );
+    if cfg!(target_os = "linux") {
+        let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+        let held = open_files(pid);
+        assert!(held.contains(&base_path), "{held:?}");
+    }
     // QEMU가 기반을 읽기 전용으로 열어 쥐고 있으므로 다른 프로그램이 쓸 수 없다.
     let locked = std::process::Command::new("qemu-io")
         .args(["-f", "raw", "-c", "write -P 0 0 512"])

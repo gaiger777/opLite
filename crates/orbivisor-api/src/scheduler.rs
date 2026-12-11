@@ -2009,6 +2009,7 @@ mod tests {
             power: None,
             gpus: None,
             guest_tools: None,
+            qemu_isolation: None,
         };
         n
     }

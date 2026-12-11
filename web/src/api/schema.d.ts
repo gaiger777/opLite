@@ -17756,6 +17756,11 @@ export interface components {
                      */
                     power?: components["schemas"]["NodePowerInfo"];
                     /**
+                     * @description 이 노드가 켜는 VM QEMU의 격리(계획 98): seccomp, 내리는 사용자. 없으면 쓰지 않는다(옛 노드·macOS·위트니스).
+                     *     옛 노드는 무시한다.
+                     */
+                    qemu_isolation?: components["schemas"]["QemuIsolation"];
+                    /**
                      * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
                      *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
                      */
@@ -20939,6 +20944,11 @@ export interface components {
              */
             power?: components["schemas"]["NodePowerInfo"];
             /**
+             * @description 이 노드가 켜는 VM QEMU의 격리(계획 98): seccomp, 내리는 사용자. 없으면 쓰지 않는다(옛 노드·macOS·위트니스).
+             *     옛 노드는 무시한다.
+             */
+            qemu_isolation?: components["schemas"]["QemuIsolation"];
+            /**
              * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
              *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.
              */
@@ -22486,6 +22496,15 @@ export interface components {
              * @description VLAN 태그(1~4094). 없으면 flat(태그 없는 프레임)이다.
              */
             vlan?: number;
+        };
+        /** @description VM QEMU의 격리(계획 98). 노드가 시작할 때 정하고 그 뒤에 켜는 VM에 건다(이미 돌던 VM은 다시 켤 때 바뀐다). */
+        QemuIsolation: {
+            /** @description 설정한 사용자로 내릴 수 없어 이 노드에서 VM을 켜지 않는 까닭(`qemu_user_unavailable`) */
+            error?: string;
+            /** @description seccomp(`-sandbox`, 계획 98-1) */
+            seccomp?: boolean;
+            /** @description QEMU가 디스크·tap을 연 뒤 내리는 사용자(계획 98-5). 없으면 root로 돈다. */
+            user?: string;
         };
         /** @description 할당량 있는 폴더 하나의 상한과 하위 트리 사용량 */
         QuotaLimit: {
@@ -24604,6 +24623,11 @@ export interface components {
                  *     알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
                  */
                 power?: components["schemas"]["NodePowerInfo"];
+                /**
+                 * @description 이 노드가 켜는 VM QEMU의 격리(계획 98): seccomp, 내리는 사용자. 없으면 쓰지 않는다(옛 노드·macOS·위트니스).
+                 *     옛 노드는 무시한다.
+                 */
+                qemu_isolation?: components["schemas"]["QemuIsolation"];
                 /**
                  * @description 이 노드가 단순 NIC의 tap에 tc 속도 제한(`clsact`·police, 계획 67 §8.2)을 걸 수 있다. 검사 루프가 쓴다. 거짓이면
                  *     쓰지 않는다(옛 노드·macOS·위트니스). 옛 노드는 무시한다.

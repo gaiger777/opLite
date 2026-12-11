@@ -231,6 +231,7 @@ impl Env {
             power: None,
             gpus: None,
             guest_tools: None,
+            qemu_isolation: None,
         };
         // 이 노드는 지금 빌드를 돌린다.
         me.status.version = Some(BUILD.into());

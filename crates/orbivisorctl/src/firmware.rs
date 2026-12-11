@@ -653,6 +653,22 @@ pub(crate) fn node_firmware_line(node: &Value) -> Option<String> {
     ))
 }
 
+/// `node get`의 줄(stderr, 계획 98): `qemu isolation: seccomp yes, user orbivisor-qemu`. 사용자를 내리지 않으면 `user
+/// root`, 내릴 수 없어 VM을 켜지 않으면 그 까닭. 옛 노드·macOS·위트니스는 없다.
+pub(crate) fn node_qemu_line(node: &Value) -> Option<String> {
+    let iso = &node["status"]["qemu_isolation"];
+    if !iso.is_object() {
+        return None;
+    }
+    let seccomp = if iso["seccomp"] == true { "yes" } else { "no" };
+    let user = match (iso["user"].as_str(), iso["error"].as_str()) {
+        (_, Some(error)) => format!("VMs cannot start: {error}"),
+        (Some(user), None) => format!("user {user}"),
+        (None, None) => "user root".into(),
+    };
+    Some(format!("qemu isolation: seccomp {seccomp}, {user}"))
+}
+
 /// `node list`의 TPM·SB 열(능력을 알리지 않은 노드는 `-`)
 pub(crate) fn caps_cell(node: &Value, cap: &str) -> String {
     cell(&node["status"]["firmware_caps"][cap])
@@ -931,6 +947,22 @@ mod tests {
         let old = json!({ "status": {} });
         assert_eq!(node_firmware_line(&old), None);
         assert_eq!(caps_cell(&old, "tpm"), "-");
+    }
+
+    #[test]
+    fn node_qemu_isolation() {
+        let n = |iso: Value| json!({ "status": { "qemu_isolation": iso } });
+        let line = |iso| node_qemu_line(&n(iso)).unwrap();
+        assert_eq!(
+            line(json!({ "seccomp": true, "user": "orbivisor-qemu" })),
+            "qemu isolation: seccomp yes, user orbivisor-qemu"
+        );
+        assert_eq!(line(json!({})), "qemu isolation: seccomp no, user root");
+        assert_eq!(
+            line(json!({ "seccomp": true, "error": "no user" })),
+            "qemu isolation: seccomp yes, VMs cannot start: no user"
+        );
+        assert_eq!(node_qemu_line(&json!({ "status": {} })), None);
     }
 
     #[test]

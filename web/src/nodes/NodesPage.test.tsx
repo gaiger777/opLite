@@ -173,6 +173,33 @@ it("shows which nodes can run a TPM and Secure Boot", async () => {
   expect(cell("node-w")).toHaveTextContent("—");
 });
 
+it("shows how each node isolates the QEMU of its VMs", async () => {
+  cluster();
+  const dropped = {
+    ...NODE,
+    status: { ...NODE.status, qemu_isolation: { seccomp: true, user: "orbivisor-qemu" } },
+  };
+  const root = { ...DOWN, status: { ...DOWN.status, qemu_isolation: {} } };
+  const broken = {
+    ...NODE,
+    id: "n3",
+    name: "node-c",
+    status: { ...NODE.status, qemu_isolation: { seccomp: true, error: "no such user" } },
+  };
+  mockLists({ node: [dropped, root, broken] });
+  renderPage(<NodesPage />);
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  const column = within(table)
+    .getAllByRole("columnheader")
+    .findIndex((h) => h.textContent === "Firmware");
+  const cell = (name: string) =>
+    within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[column];
+  expect(await within(table).findByText("node-a")).toBeInTheDocument();
+  expect(cell("node-a")).toHaveTextContent("QEMU isolation: seccomp yes · user orbivisor-qemu");
+  expect(cell("node-b")).toHaveTextContent("QEMU isolation: seccomp no · user root");
+  expect(cell("node-c")).toHaveTextContent("VMs cannot start: no such user");
+});
+
 it("counts the replicas each node holds and lists them", async () => {
   cluster();
   const web = replicatedVm("running");

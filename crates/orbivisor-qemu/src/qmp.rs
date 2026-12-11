@@ -35,6 +35,28 @@ pub enum QmpError {
     },
 }
 
+/// QEMU의 fd 묶음(`query-fdsets`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdSet {
+    pub id: u64,
+    /// 넘길 때 붙인 이름표(첫 fd의 것)
+    pub opaque: Option<String>,
+}
+
+/// CD 매체 fd 묶음의 이름표 머리(계획 98-3): `medium:<드라이브>:<경로>`. 매체 묶음은 꺼낼 때까지 남겨 두고(읽기 전용이라
+/// 공유 읽기 잠금뿐이다) [`QmpClient::query_block_media`]가 이 이름표로 `/dev/fdset/N`의 매체 경로를 되찾는다.
+pub const MEDIUM_OPAQUE: &str = "medium:";
+
+/// 드라이브 `base`의 매체 `path`를 넘기는 fd 묶음의 이름표
+pub fn medium_opaque(base: &str, path: &Path) -> String {
+    format!("{MEDIUM_OPAQUE}{base}:{}", path.display())
+}
+
+/// [`medium_opaque`]의 (드라이브, 경로)
+fn parse_medium_opaque(opaque: &str) -> Option<(&str, &str)> {
+    opaque.strip_prefix(MEDIUM_OPAQUE)?.split_once(':')
+}
+
 /// QEMU가 보낸 비동기 이벤트 (SHUTDOWN, STOP, RESUME 등)
 #[derive(Debug, Clone, PartialEq)]
 pub struct QmpEvent {
@@ -460,13 +482,19 @@ type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Reply>>>>>;
 
 /// QMP 유닉스 소켓 클라이언트. 명령은 동시에 여러 개 보낼 수 있고, 응답은 `id`로 짝을 맞춘다.
 pub struct QmpClient {
-    writer: mpsc::UnboundedSender<Vec<u8>>,
+    writer: mpsc::UnboundedSender<Outgoing>,
     pending: Pending,
     next_id: AtomicU64,
     /// 강한 Sender는 리더 태스크만 가진다. 연결이 끊기면 구독자가 `Closed`를 받게 하기 위해서다.
     events: broadcast::WeakSender<QmpEvent>,
     reader: JoinHandle<()>,
     writer_task: JoinHandle<()>,
+}
+
+/// writer 태스크가 쓸 한 줄. `fd`가 있으면 그 줄과 함께 SCM_RIGHTS로 보낸다(QMP `add-fd`·`getfd`, 계획 98-2).
+struct Outgoing {
+    line: Vec<u8>,
+    fd: Option<std::os::fd::OwnedFd>,
 }
 
 /// QEMU의 QMP 소켓은 대기열(backlog)이 1이다. Linux에서는 대기열이 차 있으면(앞선 클라이언트가
@@ -528,6 +556,75 @@ impl QmpClient {
         command: &str,
         arguments: Option<Value>,
     ) -> Result<Value, QmpError> {
+        self.send(command, arguments, None).await
+    }
+
+    /// [`QmpClient::execute`]처럼 보내되 `fd`를 명령과 함께 넘긴다(SCM_RIGHTS). QEMU는 `add-fd`·`getfd`가 그 fd를 받는다.
+    pub async fn execute_with_fd(
+        &self,
+        command: &str,
+        arguments: Option<Value>,
+        fd: std::os::fd::OwnedFd,
+    ) -> Result<Value, QmpError> {
+        self.send(command, arguments, Some(fd)).await
+    }
+
+    /// 열린 파일 `fd`를 QEMU의 새 fd 묶음에 더하고(`add-fd`, 이름표 `opaque`) 그 번호를 돌려준다. 블록 노드는 그 뒤
+    /// `/dev/fdset/<번호>`로 연다.
+    pub async fn add_fd(&self, opaque: &str, fd: std::os::fd::OwnedFd) -> Result<u64, QmpError> {
+        let ret = self
+            .execute_with_fd("add-fd", Some(json!({ "opaque": opaque })), fd)
+            .await?;
+        ret["fdset-id"]
+            .as_u64()
+            .ok_or_else(|| QmpError::Protocol(format!("add-fd: {ret}")))
+    }
+
+    /// 있는 fd 묶음들(`query-fdsets`): 번호와 첫 fd의 이름표
+    pub async fn query_fdsets(&self) -> Result<Vec<FdSet>, QmpError> {
+        let ret = self.execute("query-fdsets", None).await?;
+        let sets = ret
+            .as_array()
+            .ok_or_else(|| QmpError::Protocol(format!("query-fdsets: {ret}")))?;
+        Ok(sets
+            .iter()
+            .filter_map(|s| {
+                Some(FdSet {
+                    id: s["fdset-id"].as_u64()?,
+                    opaque: s["fds"][0]["opaque"].as_str().map(str::to_string),
+                })
+            })
+            .collect())
+    }
+
+    /// fd 묶음 `fdset`을 지운다(`remove-fd`): QEMU가 넘겨받은 원본을 닫는다. 그 fd로 연 블록 노드는 복제한 fd를 쥐고
+    /// 그대로 돌고, 노드를 닫으면 파일(잠금 포함)이 풀린다(원본이 남으면 잠금도 남는다 — 실험실 QEMU 10.1). 없으면 오류다.
+    pub async fn remove_fdset(&self, fdset: u64) -> Result<(), QmpError> {
+        self.execute("remove-fd", Some(json!({ "fdset-id": fdset })))
+            .await
+            .map(|_| ())
+    }
+
+    /// `fd`에 이름 `name`을 붙여 넘긴다(`getfd`). tap(`netdev_add fd=<name>`) 같은 이름으로 받는 것에 쓴다.
+    pub async fn getfd(&self, name: &str, fd: std::os::fd::OwnedFd) -> Result<(), QmpError> {
+        self.execute_with_fd("getfd", Some(json!({ "fdname": name })), fd)
+            .await
+            .map(|_| ())
+    }
+
+    /// `getfd`로 넘긴 이름 `name`의 fd를 닫는다(`closefd`, 쓰지 않고 남은 것). 없으면 오류다.
+    pub async fn closefd(&self, name: &str) -> Result<(), QmpError> {
+        self.execute("closefd", Some(json!({ "fdname": name })))
+            .await
+            .map(|_| ())
+    }
+
+    async fn send(
+        &self,
+        command: &str,
+        arguments: Option<Value>,
+        fd: Option<std::os::fd::OwnedFd>,
+    ) -> Result<Value, QmpError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         match self.pending.lock().unwrap().as_mut() {
@@ -549,7 +646,9 @@ impl QmpClient {
         let mut line = serde_json::to_vec(&msg).expect("json! value always serializes");
         line.push(b'\n');
         // 줄 전체를 writer 태스크가 끝까지 쓰므로, 호출자가 취소해도 반쪽 JSON이 남지 않는다.
-        self.writer.send(line).map_err(|_| QmpError::Disconnected)?;
+        self.writer
+            .send(Outgoing { line, fd })
+            .map_err(|_| QmpError::Disconnected)?;
         rx.await.unwrap_or(Err(QmpError::Disconnected))
     }
 
@@ -712,15 +811,38 @@ impl QmpClient {
             .map(drop)
     }
 
-    /// qcow2 파일 `path`를 backing 없이 블록 노드 `node_name`으로 연다(백업 대상).
+    /// qcow2 파일 `path`를 backing 없이 블록 노드 `node_name`으로 연다(백업 대상). 파일은 opld가 열어 넘긴다(계획 98-3).
     pub async fn blockdev_add_qcow2(&self, node_name: &str, path: &Path) -> Result<(), QmpError> {
-        let args = json!({
-            "driver": "qcow2",
-            "node-name": node_name,
-            "file": { "driver": "file", "filename": path.display().to_string() },
-            "backing": null,
-        });
-        self.execute("blockdev-add", Some(args)).await.map(drop)
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        self.blockdev_add_with_fd(node_name, file.into(), |filename| {
+            json!({
+                "driver": "qcow2",
+                "node-name": node_name,
+                "file": { "driver": "file", "filename": filename },
+                "backing": null,
+            })
+        })
+        .await
+    }
+
+    /// 열린 파일 `file`을 넘겨(이름표 `opaque`, 계획 98-3) `args(filename)`(`/dev/fdset/N`)의 블록 노드를 열고, 넘긴
+    /// 원본을 닫게 한다(노드는 복제한 fd를 쥔다 — 원본이 남으면 노드를 닫아도 잠금이 남는다). 원본 닫기 실패는 무시한다
+    /// (QEMU가 끝나면 닫힌다).
+    pub async fn blockdev_add_with_fd(
+        &self,
+        opaque: &str,
+        file: std::os::fd::OwnedFd,
+        args: impl FnOnce(String) -> Value,
+    ) -> Result<(), QmpError> {
+        let set = self.add_fd(opaque, file).await?;
+        let added = self
+            .execute("blockdev-add", Some(args(format!("/dev/fdset/{set}"))))
+            .await;
+        let _ = self.remove_fdset(set).await;
+        added.map(drop)
     }
 
     /// NBD 서버의 내보내기에 TLS로 붙는 블록 노드를 연다(미러 대상). `host`가 절대 경로면 그 유닉스 소켓에 TLS 없이 붙는다
@@ -787,12 +909,19 @@ impl QmpClient {
     }
 
     /// 유닉스 소켓 `path`에서 TLS 없이 받는 NBD 서버를 띄운다(저장소 백업의 fleecing 읽기 — 계획 68, 소켓은 VM 상태
-    /// 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께 쓰지 않는다.
+    /// 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께 쓰지 않는다. 소켓은 opld가
+    /// 만들어 듣는 fd로 넘긴다(계획 98-5 — 사용자를 내린 QEMU는 그 디렉터리에 소켓을 만들 수 없다). 남은 소켓 파일은
+    /// 부른 쪽이 지운다.
     pub async fn nbd_server_start_unix(&self, path: &Path) -> Result<(), QmpError> {
-        let args = json!({
-            "addr": { "type": "unix", "data": { "path": path.display().to_string() } },
-        });
-        self.execute("nbd-server-start", Some(args)).await.map(drop)
+        const NAME: &str = "opl-nbd-listen";
+        let listener = std::os::unix::net::UnixListener::bind(path)?;
+        self.getfd(NAME, listener.into()).await?;
+        let args = json!({ "addr": { "type": "fd", "data": { "str": NAME } } });
+        let started = self.execute("nbd-server-start", Some(args)).await;
+        if started.is_err() {
+            let _ = self.closefd(NAME).await;
+        }
+        started.map(drop)
     }
 
     /// 블록 노드 `node`를 NBD 서버에 이름 `name`으로 읽기 전용으로 내보낸다(내보내기 id `id`). `bitmaps`(`(노드,
@@ -1094,7 +1223,7 @@ impl QmpClient {
         let blocks = ret
             .as_array()
             .ok_or_else(|| QmpError::Protocol(format!("query-block: {ret}")))?;
-        Ok(blocks
+        let mut media: Vec<(String, Option<PathBuf>)> = blocks
             .iter()
             .filter_map(|b| {
                 let qdev = b["qdev"].as_str()?;
@@ -1105,7 +1234,31 @@ impl QmpClient {
                 let file = b["inserted"]["file"].as_str().map(PathBuf::from);
                 Some((id.to_string(), file))
             })
-            .collect())
+            .collect();
+        // fd로 넘긴 매체(계획 98-3)는 그 묶음의 이름표가 경로다.
+        if media
+            .iter()
+            .any(|(_, f)| f.as_ref().is_some_and(|f| f.starts_with("/dev/fdset/")))
+        {
+            let sets = self.query_fdsets().await?;
+            for (_, file) in media.iter_mut() {
+                let Some(set) = file
+                    .as_ref()
+                    .and_then(|f| f.to_str()?.strip_prefix("/dev/fdset/")?.parse::<u64>().ok())
+                else {
+                    continue;
+                };
+                let path = sets
+                    .iter()
+                    .find(|s| s.id == set)
+                    .and_then(|s| parse_medium_opaque(s.opaque.as_deref()?))
+                    .map(|(_, p)| PathBuf::from(p));
+                if let Some(path) = path {
+                    *file = Some(path);
+                }
+            }
+        }
+        Ok(media)
     }
 
     /// 장치(BlockBackend)마다 붙은 맨 위 노드 이름(`query-block`의 `inserted.node-name`, 암묵 필터는 QEMU가 건너뛴다). 라이브
@@ -1465,9 +1618,16 @@ pub async fn change_drive_medium(
             .find(|n| !old.contains(n) && !old.contains(&format!("{n}-file")))
             .expect("a free node name");
         let file = format!("{node}-file");
+        // opld가 열어 넘긴다(계획 98-3). 묶음은 이 매체를 꺼낼 때 지운다.
+        let set = qmp
+            .add_fd(
+                &medium_opaque(&base, path),
+                std::fs::File::open(path)?.into(),
+            )
+            .await?;
         let open = async {
             qmp.blockdev_add(json!({
-                "driver": "file", "filename": path.display().to_string(),
+                "driver": "file", "filename": format!("/dev/fdset/{set}"),
                 "node-name": file, "read-only": true,
             }))
             .await?;
@@ -1480,22 +1640,24 @@ pub async fn change_drive_medium(
             // 정리 실패는 처음 오류를 가리지 않는다(없는 노드를 닫는 오류 등). 넣은 매체는 그대로다.
             let _ = qmp.blockdev_del(&node).await;
             let _ = qmp.blockdev_del(&file).await;
+            let _ = qmp.remove_fdset(set).await;
             return Err(e);
         }
-        opened = Some((node, file));
+        opened = Some((node, file, set));
     }
     let swap = async {
         qmp.blockdev_open_tray(&dev, true).await?;
         qmp.blockdev_remove_medium(&dev).await?;
-        if let Some((node, _)) = &opened {
+        if let Some((node, _, _)) = &opened {
             qmp.blockdev_insert_medium(&dev, node).await?;
         }
         Ok(())
     };
     if let Err(e) = swap.await {
-        if let Some((node, file)) = &opened {
+        if let Some((node, file, set)) = &opened {
             let _ = qmp.blockdev_del(node).await;
             let _ = qmp.blockdev_del(file).await;
+            let _ = qmp.remove_fdset(*set).await;
         }
         let _ = qmp.blockdev_close_tray(&dev).await;
         return Err(e);
@@ -1505,6 +1667,14 @@ pub async fn change_drive_medium(
         old.iter().partition(|n| !n.ends_with("-file"));
     for n in raws.into_iter().chain(files) {
         let _ = qmp.blockdev_del(n).await;
+    }
+    // 꺼낸 매체의 묶음(넣은 것 말고 이 드라이브의 것)
+    let kept = opened.as_ref().map(|(_, _, set)| *set);
+    for set in qmp.query_fdsets().await.unwrap_or_default() {
+        let drive = set.opaque.as_deref().and_then(parse_medium_opaque);
+        if drive.is_some_and(|(d, _)| d == base) && Some(set.id) != kept {
+            let _ = qmp.remove_fdset(set.id).await;
+        }
     }
     qmp.blockdev_close_tray(&dev).await
 }
@@ -1541,15 +1711,56 @@ fn fail_all(pending: &Pending) {
 
 async fn write_loop(
     mut write: OwnedWriteHalf,
-    mut lines: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut lines: mpsc::UnboundedReceiver<Outgoing>,
     pending: Pending,
 ) {
-    while let Some(line) = lines.recv().await {
-        if write.write_all(&line).await.is_err() {
+    while let Some(Outgoing { line, fd }) = lines.recv().await {
+        let sent = match fd {
+            None => write.write_all(&line).await,
+            Some(fd) => write_with_fd(&mut write, &line, &fd).await,
+        };
+        if sent.is_err() {
             fail_all(&pending);
             return;
         }
     }
+}
+
+/// `line`의 앞부분을 `fd`와 함께 sendmsg(SCM_RIGHTS)로 보내고 남은 바이트를 마저 쓴다. QEMU는 메시지와 함께 온 fd를 그
+/// 명령에 쓴다.
+async fn write_with_fd(
+    write: &mut OwnedWriteHalf,
+    line: &[u8],
+    fd: &std::os::fd::OwnedFd,
+) -> std::io::Result<()> {
+    use std::os::fd::AsFd;
+
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+
+    let stream: &UnixStream = write.as_ref();
+    let sent = loop {
+        stream.writable().await?;
+        let r = stream.try_io(tokio::io::Interest::WRITABLE, || {
+            let fds = [fd.as_fd()];
+            let mut space =
+                [std::mem::MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(1))];
+            let mut ancillary = SendAncillaryBuffer::new(&mut space);
+            ancillary.push(SendAncillaryMessage::ScmRights(&fds));
+            rustix::net::sendmsg(
+                stream,
+                &[std::io::IoSlice::new(line)],
+                &mut ancillary,
+                SendFlags::empty(),
+            )
+            .map_err(std::io::Error::from)
+        });
+        match r {
+            Ok(n) => break n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    write.write_all(&line[sent..]).await
 }
 
 async fn read_loop(
@@ -1705,6 +1916,112 @@ mod tests {
         });
         let client = QmpClient::connect(&path).await.unwrap();
         (client, server.await.unwrap(), dir)
+    }
+
+    /// fd를 받는 가짜 QEMU(계획 98-2): 한 줄을 recvmsg로 읽고 함께 온 fd를 모은다.
+    fn recv_line_with_fds(
+        stream: &std::os::unix::net::UnixStream,
+    ) -> (Value, Vec<std::os::fd::OwnedFd>) {
+        use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+
+        let (mut line, mut fds) = (Vec::new(), Vec::new());
+        while !line.ends_with(b"\n") {
+            let mut byte = [0u8; 1];
+            let mut space =
+                [std::mem::MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(4))];
+            let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+            let got = rustix::net::recvmsg(
+                stream,
+                &mut [std::io::IoSliceMut::new(&mut byte)],
+                &mut ancillary,
+                RecvFlags::empty(),
+            )
+            .unwrap();
+            assert_eq!(got.bytes, 1, "the client hung up");
+            line.push(byte[0]);
+            for msg in ancillary.drain() {
+                if let RecvAncillaryMessage::ScmRights(rights) = msg {
+                    fds.extend(rights);
+                }
+            }
+        }
+        (serde_json::from_slice(&line).unwrap(), fds)
+    }
+
+    #[tokio::test]
+    async fn add_fd_and_getfd_pass_the_file_with_the_command() {
+        use std::io::{Read, Write};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qmp.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let disk = dir.path().join("disk.img");
+        std::fs::write(&disk, b"disk bytes").unwrap();
+        let server = tokio::task::spawn_blocking(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .write_all(format!("{GREETING}\n").as_bytes())
+                .unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                let (cmd, fds) = recv_line_with_fds(&stream);
+                let contents: Vec<String> = fds
+                    .into_iter()
+                    .map(|fd| {
+                        let mut s = String::new();
+                        std::fs::File::from(fd).read_to_string(&mut s).unwrap();
+                        s
+                    })
+                    .collect();
+                let ret = match cmd["execute"].as_str() {
+                    Some("add-fd") => json!({ "fdset-id": 3, "fd": 9 }),
+                    Some("query-fdsets") => {
+                        json!([{ "fdset-id": 3, "fds": [] }, { "fdset-id": 100, "fds": [] }])
+                    }
+                    _ => json!({}),
+                };
+                let reply = json!({ "return": ret, "id": cmd["id"] });
+                stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
+                seen.push((cmd["execute"].clone(), cmd["arguments"].clone(), contents));
+            }
+            seen
+        });
+        let client = QmpClient::connect(&path).await.unwrap();
+        let set = client
+            .add_fd("disk1", std::fs::File::open(&disk).unwrap().into())
+            .await
+            .unwrap();
+        assert_eq!(set, 3);
+        client
+            .getfd("tap0", std::fs::File::open(&disk).unwrap().into())
+            .await
+            .unwrap();
+        let sets = client.query_fdsets().await.unwrap();
+        assert_eq!(sets.iter().map(|s| s.id).collect::<Vec<_>>(), [3, 100]);
+        client.remove_fdset(3).await.unwrap();
+        let seen = server.await.unwrap();
+        assert_eq!(seen[0], (json!("qmp_capabilities"), Value::Null, vec![]));
+        assert_eq!(
+            seen[1],
+            (
+                json!("add-fd"),
+                json!({ "opaque": "disk1" }),
+                vec!["disk bytes".to_string()]
+            )
+        );
+        assert_eq!(
+            seen[2],
+            (
+                json!("getfd"),
+                json!({ "fdname": "tap0" }),
+                vec!["disk bytes".to_string()]
+            )
+        );
+        assert_eq!(seen[3], (json!("query-fdsets"), Value::Null, vec![]));
+        assert_eq!(
+            seen[4],
+            (json!("remove-fd"), json!({ "fdset-id": 3 }), vec![])
+        );
     }
 
     #[tokio::test]
@@ -2400,7 +2717,7 @@ mod tests {
     /// 읽기 전용 내보내기, 비트맵 합치기.
     #[tokio::test]
     async fn store_backup_commands_send_their_arguments() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
         let actions = [
             TransactionAction::BitmapAddDisabled {
                 node: "disk0".into(),
@@ -2424,15 +2741,20 @@ mod tests {
                     "bitmaps": [{ "node": "disk0", "name": "opl-base" }] } }
             ])
         );
-        let (r, cmd) = tokio::join!(
-            client.nbd_server_start_unix(Path::new("/run/orbivisor/vms/x/backup.sock")),
-            reply(&mut fake, json!({}))
-        );
+        let socket = dir.path().join("backup.sock");
+        let (r, (getfd, cmd)) = tokio::join!(client.nbd_server_start_unix(&socket), async {
+            let getfd = reply(&mut fake, json!({})).await;
+            (getfd, reply(&mut fake, json!({})).await)
+        });
         r.unwrap();
+        // 소켓은 opld가 만들어 듣는 fd로 넘긴다(계획 98-5).
+        assert!(socket.exists());
+        assert_eq!(getfd["execute"], "getfd");
+        assert_eq!(getfd["arguments"], json!({ "fdname": "opl-nbd-listen" }));
         assert_eq!(cmd["execute"], "nbd-server-start");
         assert_eq!(
             cmd["arguments"],
-            json!({ "addr": { "type": "unix", "data": { "path": "/run/orbivisor/vms/x/backup.sock" } } })
+            json!({ "addr": { "type": "fd", "data": { "str": "opl-nbd-listen" } } })
         );
         let bitmaps = [("disk0".to_string(), "opl-fl-point".to_string())];
         let (r, cmd) = tokio::join!(
@@ -2482,7 +2804,7 @@ mod tests {
 
     #[tokio::test]
     async fn bitmap_blockdev_and_job_commands_send_their_arguments() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
         let (r, cmd) = tokio::join!(
             client.block_dirty_bitmap_add("disk1", "opl-a", false),
             reply(&mut fake, json!({}))
@@ -2504,21 +2826,29 @@ mod tests {
             json!({ "node": "disk1", "name": "opl-a" })
         );
 
-        let path = Path::new("/pools/b/backups/x/disk0.qcow2.part");
-        let (r, cmd) = tokio::join!(
-            client.blockdev_add_qcow2("opl-backup-0", path),
-            reply(&mut fake, json!({}))
-        );
+        // 백업 대상은 opld가 열어 넘기고, 노드를 연 뒤 원본을 닫게 한다(계획 98-3).
+        let path = dir.path().join("disk0.qcow2.part");
+        std::fs::write(&path, b"").unwrap();
+        let (r, cmds) = tokio::join!(client.blockdev_add_qcow2("opl-backup-0", &path), async {
+            let mut cmds = Vec::new();
+            for ret in [json!({ "fdset-id": 4, "fd": 30 }), json!({}), json!({})] {
+                cmds.push(reply(&mut fake, ret).await);
+            }
+            cmds
+        });
         r.unwrap();
-        assert_eq!(cmd["execute"], "blockdev-add");
+        let names: Vec<_> = cmds.iter().map(|c| c["execute"].clone()).collect();
+        assert_eq!(names, ["add-fd", "blockdev-add", "remove-fd"]);
+        assert_eq!(cmds[0]["arguments"], json!({ "opaque": "opl-backup-0" }));
         assert_eq!(
-            cmd["arguments"],
+            cmds[1]["arguments"],
             json!({
                 "driver": "qcow2", "node-name": "opl-backup-0",
-                "file": { "driver": "file", "filename": "/pools/b/backups/x/disk0.qcow2.part" },
+                "file": { "driver": "file", "filename": "/dev/fdset/4" },
                 "backing": null
             })
         );
+        assert_eq!(cmds[2]["arguments"], json!({ "fdset-id": 4 }));
         let (r, cmd) = tokio::join!(
             client.blockdev_del("opl-backup-0"),
             reply(&mut fake, json!({}))
@@ -3190,13 +3520,51 @@ mod tests {
         ("blockdev-del", json!({ "node-name": node }), json!({}))
     }
 
-    /// 빈 드라이브에 넣기: 노드를 연 뒤 트레이를 강제로 열고, 빈 매체를 빼고, 넣고, 닫는다.
+    /// 매체 파일 둘(a, b)을 `dir`에 만든다.
+    fn media(dir: &Path) -> (PathBuf, PathBuf) {
+        let (a, b) = (dir.join("a.raw"), dir.join("b.raw"));
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        (a, b)
+    }
+
+    /// opld가 연 매체를 넘긴다(계획 98-3): 이름표는 드라이브와 경로, QEMU가 고른 묶음 번호 `set`
+    fn pass(path: &Path, set: u64) -> (&'static str, Value, Value) {
+        (
+            "add-fd",
+            json!({ "opaque": medium_opaque("cd1", path) }),
+            json!({ "fdset-id": set, "fd": 30 }),
+        )
+    }
+
+    fn fdset(set: u64) -> String {
+        format!("/dev/fdset/{set}")
+    }
+
+    fn fdsets(sets: &[(u64, Option<String>)]) -> (&'static str, Value, Value) {
+        let ret = sets
+            .iter()
+            .map(|(id, opaque)| match opaque {
+                Some(o) => json!({ "fdset-id": id, "fds": [{ "fd": 30, "opaque": o }] }),
+                None => json!({ "fdset-id": id, "fds": [] }),
+            })
+            .collect();
+        ("query-fdsets", Value::Null, ret)
+    }
+
+    fn remove(set: u64) -> (&'static str, Value, Value) {
+        ("remove-fd", json!({ "fdset-id": set }), json!({}))
+    }
+
+    /// 빈 드라이브에 넣기: 매체를 넘겨 노드를 연 뒤 트레이를 강제로 열고, 빈 매체를 빼고, 넣고, 닫는다. 넣은 매체의
+    /// 묶음은 남긴다.
     #[tokio::test]
     async fn change_medium_inserts_into_an_empty_drive() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3205,11 +3573,13 @@ mod tests {
                         flat,
                         nodes(&["disk0", "disk0-file", "cd10", "cd10-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    pass(&a, 5),
+                    open_file(&fdset(5), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1"),
+                    fdsets(&[(5, Some(medium_opaque("cd1", &a)))]),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3218,13 +3588,14 @@ mod tests {
     }
 
     /// 매체 바꾸기: 새 매체를 쓰지 않은 이름(`cd1-1`, 그다음 `cd1`)의 노드로 먼저 열고, 트레이를 열어 바꿔 넣은 뒤
-    /// 옛 노드를 닫는다(트레이는 한 번만 연다).
+    /// 옛 노드를 닫고 이 드라이브의 옛 묶음만 지운다(다른 드라이브·디스크 묶음은 그대로, 트레이는 한 번만 연다).
     #[tokio::test]
     async fn change_medium_replaces_the_medium() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, b) = media(dir.path());
         let flat = json!({ "flat": true });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/b.raw"))),
+            change_medium(&client, 1, Some(&b)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3233,20 +3604,28 @@ mod tests {
                         flat.clone(),
                         nodes(&["disk0", "cd1", "cd1-file"])
                     ),
-                    open_file("/pools/iso/b.raw", "cd1-1"),
+                    pass(&b, 6),
+                    open_file(&fdset(6), "cd1-1"),
                     open_raw("cd1-1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1-1"),
                     del("cd1"),
                     del("cd1-file"),
+                    fdsets(&[
+                        (5, Some(medium_opaque("cd1", &a))),
+                        (6, Some(medium_opaque("cd1", &b))),
+                        (7, Some(medium_opaque("cd0", &a))),
+                        (100, None),
+                    ]),
+                    remove(5),
                     tray("blockdev-close-tray"),
                 ],
             )
         );
         r.unwrap();
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3255,13 +3634,19 @@ mod tests {
                         flat,
                         nodes(&["disk0", "cd1-1", "cd1-1-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    pass(&a, 8),
+                    open_file(&fdset(8), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     insert("cd1"),
                     del("cd1-1"),
                     del("cd1-1-file"),
+                    fdsets(&[
+                        (6, Some(medium_opaque("cd1", &b))),
+                        (8, Some(medium_opaque("cd1", &a))),
+                    ]),
+                    remove(6),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3269,11 +3654,12 @@ mod tests {
         r.unwrap();
     }
 
-    /// 빼기: 매체를 빼고 노드를 닫고 트레이를 닫아 빈 드라이브로 둔다. 앞서 실패하고 남은 file 노드만 있어도 닫고,
-    /// 노드를 닫지 못해도 트레이는 닫는다.
+    /// 빼기: 매체를 빼고 노드를 닫고 그 묶음을 지우고 트레이를 닫아 빈 드라이브로 둔다. 앞서 실패하고 남은 file 노드만
+    /// 있어도 닫고, 노드를 닫지 못해도 트레이는 닫는다.
     #[tokio::test]
     async fn change_medium_ejects_and_closes_leftover_nodes() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let busy = json!({ "error": { "class": "GenericError", "desc": "Node cd1 is in use" } });
         let (r, ()) = tokio::join!(
@@ -3290,6 +3676,8 @@ mod tests {
                     tray("blockdev-remove-medium"),
                     ("blockdev-del", json!({ "node-name": "cd1" }), busy),
                     del("cd1-file"),
+                    fdsets(&[(5, Some(medium_opaque("cd1", &a)))]),
+                    remove(5),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3304,6 +3692,7 @@ mod tests {
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     del("cd1-2-file"),
+                    fdsets(&[]),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3311,16 +3700,18 @@ mod tests {
         r.unwrap();
     }
 
-    /// 새 매체를 열지 못하면 연 노드만 닫고 트레이는 건드리지 않는다(넣은 매체 그대로). 넣기가 실패하면 연 노드를
-    /// 닫고 트레이를 닫은 뒤 처음 오류를 돌려준다(정리 오류는 가리지 않는다).
+    /// 새 매체를 열지 못하면 연 노드와 넘긴 묶음만 지우고 트레이는 건드리지 않는다(넣은 매체 그대로). 넣기가 실패하면
+    /// 연 노드·묶음을 지우고 트레이를 닫은 뒤 처음 오류를 돌려준다(정리 오류는 가리지 않는다). 없는 매체 파일은 opld가
+    /// 열다 실패한다.
     #[tokio::test]
     async fn change_medium_cleans_up_after_a_failure() {
-        let (client, mut fake, _dir) = setup().await;
+        let (client, mut fake, dir) = setup().await;
+        let (a, _) = media(dir.path());
         let flat = json!({ "flat": true });
         let failed = json!({ "error": { "class": "GenericError", "desc": "Could not open" } });
         let gone = json!({ "error": { "class": "GenericError", "desc": "Failed to find node" } });
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
@@ -3329,10 +3720,12 @@ mod tests {
                         flat.clone(),
                         nodes(&["cd1", "cd1-file"])
                     ),
-                    open_file("/pools/iso/a.raw", "cd1-1"),
+                    pass(&a, 5),
+                    open_file(&fdset(5), "cd1-1"),
                     ("blockdev-add", open_raw("cd1-1").1, failed.clone()),
                     ("blockdev-del", json!({ "node-name": "cd1-1" }), gone),
                     del("cd1-1-file"),
+                    remove(5),
                 ],
             )
         );
@@ -3341,18 +3734,20 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
         let (r, ()) = tokio::join!(
-            change_medium(&client, 1, Some(Path::new("/pools/iso/a.raw"))),
+            change_medium(&client, 1, Some(&a)),
             expect_commands(
                 &mut fake,
                 vec![
-                    ("query-named-block-nodes", flat, nodes(&[])),
-                    open_file("/pools/iso/a.raw", "cd1"),
+                    ("query-named-block-nodes", flat.clone(), nodes(&[])),
+                    pass(&a, 6),
+                    open_file(&fdset(6), "cd1"),
                     open_raw("cd1"),
                     tray("blockdev-open-tray"),
                     tray("blockdev-remove-medium"),
                     ("blockdev-insert-medium", insert("cd1").1, failed),
                     del("cd1"),
                     del("cd1-file"),
+                    remove(6),
                     tray("blockdev-close-tray"),
                 ],
             )
@@ -3361,6 +3756,15 @@ mod tests {
             QmpError::Command { desc, .. } => assert_eq!(desc, "Could not open"),
             other => panic!("unexpected error: {other:?}"),
         }
+        let gone = dir.path().join("gone.raw");
+        let (r, ()) = tokio::join!(
+            change_medium(&client, 1, Some(&gone)),
+            expect_commands(
+                &mut fake,
+                vec![("query-named-block-nodes", flat, nodes(&[]))]
+            )
+        );
+        assert!(matches!(r.unwrap_err(), QmpError::Io(_)));
     }
 
     /// 트레이가 열린 장치인지(`query-block`의 `tray_open`)
@@ -3417,10 +3821,19 @@ mod tests {
             { "device": "", "qdev": "cd0-dev", "removable": true, "tray_open": false,
               "inserted": { "file": "/pools/iso/u.raw", "node-name": "cd0", "ro": true } },
             { "device": "", "qdev": "/machine/peripheral/cd1-dev", "removable": true, "tray_open": false },
+            { "device": "", "qdev": "cd2-dev", "removable": true, "tray_open": false,
+              "inserted": { "file": "/dev/fdset/5", "node-name": "cd2", "ro": true } },
             { "device": "", "removable": false }
         ]);
-        let (r, cmd) = tokio::join!(client.query_block_media(), reply(&mut fake, ret));
-        assert_eq!(cmd["execute"], "query-block");
+        // fd로 넘긴 매체(계획 98-3)는 묶음의 이름표에서 경로를 읽는다.
+        let sets = json!([
+            { "fdset-id": 5, "fds": [{ "fd": 30, "opaque": "medium:cd2:/pools/iso/a,b.raw" }] },
+            { "fdset-id": 100, "fds": [] }
+        ]);
+        let (r, ()) = tokio::join!(client.query_block_media(), async {
+            fake.answer("query-block", json!({ "return": ret })).await;
+            fake.answer("query-fdsets", json!({ "return": sets })).await;
+        });
         assert_eq!(
             r.unwrap(),
             [
@@ -3433,6 +3846,10 @@ mod tests {
                     Some(PathBuf::from("/pools/iso/u.raw"))
                 ),
                 ("cd1-dev".to_string(), None),
+                (
+                    "cd2-dev".to_string(),
+                    Some(PathBuf::from("/pools/iso/a,b.raw"))
+                ),
             ]
         );
     }

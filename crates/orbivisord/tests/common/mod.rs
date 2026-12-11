@@ -76,11 +76,13 @@ impl Daemon {
         let cluster_port = free_port();
         let share = orbivisor_types::legacy::env("QEMU_SHARE")
             .unwrap_or_else(|| "/opt/homebrew/share/qemu".into());
+        // VM QEMU가 내릴 사용자(계획 98-5): 그 사용자를 만든 CI(`linux-kvm`, root)만 `ORBIVISOR_TEST_QEMU_USER`로 준다.
+        let qemu_user = std::env::var("ORBIVISOR_TEST_QEMU_USER").unwrap_or_default();
         let config = format!(
             "name = \"{name}\"\naddress = \"127.0.0.1\"\nlisten = \"127.0.0.1:{port}\"\n\
              cluster_listen = \"127.0.0.1:{cluster_port}\"\ncontrol_socket = \"{sock}\"\n\
              data_dir = \"{data}\"\nrun_dir = \"{run}\"\nqemu_share_dir = \"{share}\"\n{extra_config}\n\
-             [hypervisor]\n{hypervisor}\n[updates]\nenabled = false\n",
+             [hypervisor]\nqemu_user = \"{qemu_user}\"\n{hypervisor}\n[updates]\nenabled = false\n",
             sock = dir.path().join("opld.sock").display(),
             data = dir.path().join("data").display(),
             run = dir.path().join("run").display(),

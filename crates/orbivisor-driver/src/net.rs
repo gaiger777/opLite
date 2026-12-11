@@ -99,6 +99,42 @@ pub struct OverlayChanges {
     pub devices_changed: bool,
 }
 
+/// 있는 tap `ifname`에 붙은 큐 하나를 연다(QEMU가 이름으로 열 때와 같은 깃발: `IFF_TAP|IFF_NO_PI`, 커널이 되면
+/// `IFF_VNET_HDR` — 계획 98-4, 실험실에서 `-netdev tap,fd=`·`getfd`로 확인). `O_CLOEXEC`로 연다.
+#[cfg(target_os = "linux")]
+pub fn open_tap_device(ifname: &str) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::AsRawFd;
+
+    let name = ifname.as_bytes();
+    if name.is_empty() || name.len() >= libc::IFNAMSIZ {
+        return Err(std::io::Error::other(format!("bad tap name {ifname:?}")));
+    }
+    let tun = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/net/tun")?;
+    let fd = tun.as_raw_fd();
+    let mut features: libc::c_uint = 0;
+    // SAFETY: TUNGETFEATURES는 unsigned int 하나를 쓴다.
+    if unsafe { libc::ioctl(fd, libc::TUNGETFEATURES, &mut features) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut flags = libc::IFF_TAP | libc::IFF_NO_PI;
+    if features & libc::IFF_VNET_HDR as libc::c_uint != 0 {
+        flags |= libc::IFF_VNET_HDR;
+    }
+    // struct ifreq: 이름(IFNAMSIZ) 뒤 short 깃발(나머지는 0)
+    let mut ifr = [0u8; 40];
+    ifr[..name.len()].copy_from_slice(name);
+    ifr[libc::IFNAMSIZ..libc::IFNAMSIZ + 2]
+        .copy_from_slice(&(flags as libc::c_short).to_ne_bytes());
+    // SAFETY: TUNSETIFF는 struct ifreq(40바이트)를 읽고 쓴다.
+    if unsafe { libc::ioctl(fd, libc::TUNSETIFF, ifr.as_mut_ptr()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(tun.into())
+}
+
 /// 호스트 네트워크 조작. 테스트에서 바꿔 끼울 수 있게 트레이트로 둔다.
 #[async_trait]
 pub trait HostNet: Send + Sync + std::fmt::Debug {
@@ -106,6 +142,11 @@ pub trait HostNet: Send + Sync + std::fmt::Debug {
     async fn bridges(&self) -> Result<Vec<BridgeInfo>, DriverError>;
     /// tap을 만들어 브리지에 붙이고 올린다. 같은 이름이 남아 있으면 지우고 다시 만든다.
     async fn create_tap(&self, tap: &Tap) -> Result<(), DriverError>;
+    /// 만든 tap `ifname`을 열어(`/dev/net/tun`의 `TUNSETIFF`) QEMU에 넘길 fd를 돌려준다(계획 98-4 — QEMU가 이름으로
+    /// 열려면 `CAP_NET_ADMIN`이 든다). 기본(시험의 가짜)은 None: QEMU가 이름으로 연다.
+    fn open_tap(&self, _ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+        Ok(None)
+    }
     /// VM의 tap을 모두 지운다. 없으면 아무것도 하지 않는다.
     async fn delete_vm_taps(&self, vm: Uuid) -> Result<(), DriverError>;
     /// tap 하나를 지운다(실행 중 뗀 NIC). 없으면 아무것도 하지 않는다.
@@ -325,6 +366,13 @@ impl IpRoute {
 
 #[async_trait]
 impl HostNet for IpRoute {
+    #[cfg(target_os = "linux")]
+    fn open_tap(&self, ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+        open_tap_device(ifname)
+            .map(Some)
+            .map_err(|e| DriverError::StartFailed(format!("could not open tap {ifname}: {e}")))
+    }
+
     async fn bridges(&self) -> Result<Vec<BridgeInfo>, DriverError> {
         let out = self
             .run("ip", &["-j", "-d", "link", "show", "type", "bridge"])

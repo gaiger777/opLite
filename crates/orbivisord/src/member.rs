@@ -527,6 +527,7 @@ impl Member {
         };
         // 등록 때 방화벽 여부를 기록하므로 등록 전에 찾는다.
         host.detect_firewall(&tag).await;
+        host.detect_sandbox(config).await;
         host.detect_qos().await;
         // 워커와 마이그레이션 받기가 VM을 켜기 직전에 규칙을 넣는다. 에이전트는 아래에서 띄운다.
         let firewall = FirewallRules::new(cluster.clone(), config, &host, tag.clone());
@@ -557,6 +558,7 @@ impl Member {
         host.firmware_caps = hv.firmware_caps().await;
         let firmware_caps = host.firmware_caps;
         let host_qos = host.qos;
+        let host_isolation = host.qemu_isolation();
         // CPU 모델·플래그(계획 63)도 등록 전에 한 번 읽는다. 그 뒤로는 검사 루프가 QEMU 바뀜을 보고 다시 읽는다.
         let mut cpu_watch = CpuWatch::new(
             hv.clone(),
@@ -1268,6 +1270,7 @@ impl Member {
                     hotplug: Some(hotplug),
                     firmware_caps: Some(firmware_caps),
                     qos: Some(host_qos),
+                    qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
                 },
                 state.audit.clone(),

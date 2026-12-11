@@ -12,8 +12,7 @@ use orbivisor_qemu::qga::{self, Session};
 use orbivisor_qemu::{
     BackupSync, BlockNode, HostProfile, JobInfo, MigrationInfo, MigrationParameters,
     MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent, RunState, RuntimePaths,
-    TlsEndpoint, TransactionAction, build_cmdline, build_incoming_cmdline,
-    build_live_restore_cmdline, build_replica_receiver_cmdline,
+    TlsEndpoint, TransactionAction, build_replica_receiver_cmdline, build_vm_cmdline,
 };
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
 use orbivisor_types::file_restore::{
@@ -61,6 +60,8 @@ use agent::Freezer;
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
+/// VM 실행 디렉터리에서 QEMU의 오류 출력(계획 98-1 — `-daemonize`가 없어 opld가 파일로 받는다)
+const QEMU_LOG: &str = "qemu.log";
 /// QMP 명령 하나의 응답을 기다리는 한도. 멈춘(SIGSTOP 등) QEMU에서 호출자가 묶이지 않게 한다.
 const QMP_TIMEOUT: Duration = Duration::from_secs(5);
 /// CD-ROM 매체 바꾸기(QMP 명령 여럿 — 남은 노드 닫기, 노드 열기, 트레이 열기·빼기·넣기·닫기) 전체의 한도. 넘기면
@@ -176,6 +177,11 @@ pub fn vm_state_dir(state_dir: &Path, id: Uuid) -> PathBuf {
 }
 
 /// VM의 UEFI 변수 파일. UEFI VM을 처음 띄울 때 템플릿을 복사해 만든다(BIOS VM에는 없다).
+/// 이 QEMU가 VM seccomp([`orbivisor_qemu::VM_SANDBOX`])를 받는지(계획 98-1). seccomp 없이 빌드한 QEMU는 거절한다.
+pub async fn sandbox_supported(qemu: &Path) -> bool {
+    crate::file_restore::qemu_accepts(qemu, &["-sandbox", orbivisor_qemu::VM_SANDBOX]).await
+}
+
 pub fn uefi_vars_path(state_dir: &Path, id: Uuid) -> PathBuf {
     vm_state_dir(state_dir, id).join("uefi-vars.fd")
 }
@@ -192,11 +198,16 @@ pub struct QemuConfig {
     /// QEMU를 `systemd-run --scope`로 감싸 VM마다 cgroup(`opl-vm-<id>.scope`)으로 분리한다.
     /// systemd가 있는 Linux에서만 켠다. swtpm도 `opl-tpm-<id>.scope`로 감싼다.
     pub systemd_scope: bool,
+    /// VM QEMU에 seccomp([`orbivisor_qemu::VM_SANDBOX`], 계획 98-1)를 건다. 이 QEMU가 할 수 있는지는 호출자가 미리 본다
+    /// ([`sandbox_supported`]).
+    pub sandbox: bool,
+    /// VM QEMU가 켠 뒤 내릴 사용자(계획 98-5, [`crate::qemu_user::resolve`])
+    pub user: crate::QemuUser,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
 }
 
-/// QEMU 프로세스를 `-daemonize`로 띄워 opld와 분리한다. opld가 재시작해도 VM은 계속 돈다.
+/// QEMU 프로세스를 다른 세션으로 띄워 opld와 분리한다. opld가 재시작해도 VM은 계속 돈다.
 ///
 /// QEMU의 생존 여부는 QMP 응답이 아니라 pidfile의 fcntl 잠금으로 판정한다([`liveness`]).
 /// 잠금이 걸렸거나 판정할 수 없는 런타임 디렉터리는 절대 지우지 않고, 잠금 소유자로 확인한
@@ -456,12 +467,103 @@ impl QemuHypervisor {
         Ok(())
     }
 
+    /// QEMU를 opld와 다른 세션으로 띄우고(`setsid`) QMP에 붙는다(계획 98-1). `-daemonize`를 쓰지 않는다: seccomp의
+    /// `spawn=deny`·`elevateprivileges=deny`가 그 fork·setsid를 막는다. QEMU는 초기화(미리 잡는 메모리 포함 — 계획 64)를
+    /// 마친 뒤에야 QMP 인사를 보내므로 붙으면 뜬 것이다. 그 전에 끝나면 오류 출력(`qemu.log`)이 실패 까닭이다. opld가 다시
+    /// 시작해도 QEMU는 남는다(`kill_on_drop` 없음, 끝난 자식은 거두는 작업이 기다린다).
+    async fn spawn_detached(
+        &self,
+        mut cmd: tokio::process::Command,
+        vm: &VmRuntimeSpec,
+        paths: &RuntimePaths,
+    ) -> Result<(), DriverError> {
+        let log = paths.dir.join(QEMU_LOG);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log)?);
+        // SAFETY: setsid는 fork 뒤에 불러도 되는 시스템 호출 하나다.
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::process::setsid()?;
+                Ok(())
+            });
+        }
+        let failed = |log: &Path| {
+            let stderr = std::fs::read_to_string(log)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if image_locked(&stderr) {
+                DriverError::ImageLocked(stderr)
+            } else {
+                DriverError::StartFailed(stderr)
+            }
+        };
+        let mut child = cmd.spawn()?;
+        let deadline = tokio::time::Instant::now() + start_timeout(vm);
+        // QMP 소켓이 생길 때까지(또는 QEMU가 끝날 때까지)
+        while !paths.qmp_socket.exists() {
+            if child.try_wait()?.is_some() {
+                return Err(failed(&log));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = child.start_kill();
+                return Err(DriverError::Timeout("QEMU to start"));
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // 소켓 파일은 QEMU가 bind한 때 생기고 listen은 그 뒤다: 그 사이에 붙으면 거절되므로 다시 해 본다.
+        let attach = async {
+            loop {
+                match self.attach(vm.id, paths.clone(), true).await {
+                    Err(DriverError::Qmp(orbivisor_qemu::QmpError::Io(e)))
+                        if e.kind() == std::io::ErrorKind::ConnectionRefused =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    r => return r,
+                }
+            }
+        };
+        let attached = tokio::select! {
+            r = tokio::time::timeout_at(deadline, attach) => r,
+            _ = child.wait() => return Err(failed(&log)),
+        };
+        match attached {
+            Ok(Ok(())) => {
+                tokio::spawn(async move {
+                    let _ = child.wait().await;
+                });
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                // 초기화 중에 끝났으면(이미지 잠김 등) QEMU의 말이 까닭이다.
+                match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+                    Ok(_) => Err(failed(&log)),
+                    Err(_) => {
+                        let _ = child.start_kill();
+                        Err(e)
+                    }
+                }
+            }
+            Err(_) => {
+                let _ = child.start_kill();
+                Err(DriverError::Timeout("QEMU to start"))
+            }
+        }
+    }
+
     async fn launch(
         &self,
         vm: &VmRuntimeSpec,
         paths: &RuntimePaths,
         how: Launch<'_>,
     ) -> Result<(), DriverError> {
+        if let crate::QemuUser::Unavailable(why) = &self.config.user {
+            return Err(DriverError::StartFailed(format!(
+                "qemu_user_unavailable: {why}"
+            )));
+        }
         std::fs::create_dir_all(&paths.dir)?;
         std::fs::create_dir_all(self.state_dir(vm.id))?;
         // 앞선 QEMU의 복제 회차가 남긴 플리싱 이미지(그 QEMU와 함께 쓸모가 없어졌다)
@@ -501,7 +603,7 @@ impl QemuHypervisor {
         }
         remove_if_exists(&paths.dir.join(agent::FSFROZEN_MARK))?;
 
-        let args = match how {
+        let live = match how {
             // 라이브 복원 배선(계획 68 §11.2)이 있으면 그것으로 켠다. 메모리 스냅샷은 불러오지 않는다.
             Launch::Start { restore } => match live_restore::read_wiring(&self.state_dir(vm.id))? {
                 Some(_) if restore.is_some() => {
@@ -509,19 +611,39 @@ impl QemuHypervisor {
                         "a VM in a live restore cannot load a snapshot".into(),
                     ));
                 }
-                Some(disks) => build_live_restore_cmdline(vm, &self.config.host, paths, &disks),
-                None => build_cmdline(vm, &self.config.host, paths),
+                Some(disks) => disks,
+                None => Vec::new(),
             },
-            Launch::Incoming { .. } => build_incoming_cmdline(vm, &self.config.host, paths),
+            Launch::Incoming { .. } => Vec::new(),
         };
-        let mut args = args.map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
-        args.push("-daemonize".into());
+        // tap은 opld가 만들고 열어 넘긴다(계획 98-4). 실패하면 호출자가 남은 것(tap 포함)을 치운다.
+        let taps = self.create_taps(vm).await?;
+        self.wait_ovn_ports(vm.id, &taps, incoming).await?;
+        // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
+        let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
+        opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
+        let mut args = build_vm_cmdline(
+            vm,
+            &self.config.host,
+            paths,
+            &live,
+            &opened.passed_fds(),
+            incoming,
+        )
+        .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
+        args.extend(self.config.user.args());
+        if self.config.sandbox {
+            // 사용자를 내리면 QEMU 자신의 setuid가 `elevateprivileges=deny`에 걸리므로 그것만 뺀다(도우미와 같다).
+            let sandbox = match self.config.user {
+                crate::QemuUser::Drop { .. } => orbivisor_qemu::HELPER_SANDBOX_DROPPED,
+                _ => orbivisor_qemu::VM_SANDBOX,
+            };
+            args.extend(["-sandbox".into(), sandbox.into()]);
+        }
         if let Launch::Incoming { task } = how {
             // 띄우는 도중에 opld가 죽어도 남은 QEMU가 받는 쪽임을 알 수 있게 먼저 쓴다.
             std::fs::write(paths.dir.join(INCOMING_MARK), task.to_string())?;
         }
-        let taps = self.create_taps(vm).await?;
-        self.wait_ovn_ports(vm.id, &taps, incoming).await?;
         // 계획 64: QEMU·swtpm의 모든 스레드(나중 일꾼·vhost 포함)가 물려받을 친화. 고정이 있으면 에뮬레이터 집합이고, 없어도
         // opld가 예약 CPU에 묶여 있으면 온라인 CPU 전체로 다시 건다(설정을 지운 직후 등 — 리뷰 1).
         let child_cpus = vm
@@ -552,39 +674,24 @@ impl QemuHypervisor {
         } else {
             tokio::process::Command::new(&self.config.host.qemu_binary)
         };
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            // 타임아웃으로 기다림을 그만두면 부모 프로세스도 끝낸다. 이미 분리된 자식은
-            // 실패 정리(kill_and_cleanup)가 pidfile 잠금으로 찾아 끝낸다.
-            .kill_on_drop(true);
+        cmd.args(&args);
         if let Some(cpus) = &child_cpus {
             pin_child(&mut cmd, cpus);
         }
-        if cfg!(target_os = "macos") {
-            // macOS에서는 -daemonize의 fork 뒤 자식이 Objective-C 런타임을 초기화하다
-            // "fork() was called ... Crashing instead"로 죽는다. 디스플레이/VNC 장치가 있으면
-            // 우연히 피하지만, 이 변수를 켜야 장치 구성과 무관하게 안정적으로 뜬다.
-            cmd.env("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES");
+        if !vm.gpus.is_empty() && self.config.user.gid().is_some() {
+            // 내린 QEMU(계획 98-5)는 CAP_IPC_LOCK이 없어 vfio가 나중에 잇는 메모리(장치 BAR 등)가 잠금 한도에 걸린다.
+            unlimited_memlock(&mut cmd);
         }
-        // -daemonize: 초기화가 끝나면 부모 프로세스가 종료 코드로 성공 여부를 알려 주고, 자식은 세션에서 분리된다.
-        // 미리 잡는 메모리(계획 64)는 `-daemonize`의 부모가 끝나기 전에 잡는다.
-        let output = tokio::time::timeout(start_timeout(vm), cmd.output())
-            .await
-            .map_err(|_| DriverError::Timeout("QEMU to start"))??;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if image_locked(&stderr) {
-                return Err(DriverError::ImageLocked(stderr));
-            }
-            return Err(DriverError::StartFailed(stderr));
-        }
-        tokio::time::timeout(ATTACH_TIMEOUT, self.attach(vm.id, paths.clone(), true))
-            .await
-            .map_err(|_| DriverError::Timeout("QMP of new QEMU"))??;
+        opened.inherit(&mut cmd);
+        self.spawn_detached(cmd, vm, paths).await?;
+        drop(opened);
         let Some(handle) = self.handle(vm.id) else {
             // 그새 끝났다. 모니터가 종료 이벤트를 보냈다.
             return Ok(());
         };
+        // 넘긴 원본 fd를 닫게 한다(계획 98-2): 노드는 복제한 fd로 돌고, 원본이 남으면 디스크를 뗀 뒤에도 잠금이 남는다.
+        // 남아도 QEMU가 끝나면 닫히므로 실패는 경고만 남긴다.
+        drop_fdsets(&handle.qmp, vm.id).await;
         // vCPU 스레드는 `-S`로 멈춘 동안에도 있다: `cont`(받는 쪽은 마이그레이션) 전에 고정하고 확인한다.
         if let Some(pin) = &vm.pinning {
             let pinned = match pin_threads(&handle, pin).await {
@@ -634,6 +741,8 @@ impl QemuHypervisor {
             let _ = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.quit()).await;
             return Err(e);
         }
+        // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
+        drop_fdsets(&handle.qmp, vm.id).await;
         Ok(())
     }
 
@@ -776,7 +885,7 @@ impl QemuHypervisor {
         clear_fleecing(qmp, &self.state_dir(id)).await
     }
 
-    /// opld가 `-daemonize`와 `cont` 사이에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
+    /// opld가 QEMU를 띄운 뒤 `cont` 전에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
     /// 멈춘 채([`PAUSED_MARK`]) opld가 죽었거나 이어서 실행하지 못한 VM도 멈춘 채 남는다. 둘 다 이어서
     /// 실행한다. 지금 `pause`로 멈춰 둔 VM과 QEMU가 스스로 멈춘 VM(표시 없음)은 그대로 둔다.
     async fn continue_if_left_stopped(&self, id: Uuid) -> Result<(), DriverError> {
@@ -791,10 +900,42 @@ impl QemuHypervisor {
             tracing::info!(%id, ?state, "continuing VM left stopped");
             let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
             flatten(cont, "QMP cont")?;
+            if state == RunState::Prelaunch {
+                // 켜던 중 남은 원본 fd를 닫게 한다(계획 98-2).
+                drop_fdsets(&handle.qmp, id).await;
+            }
         }
         if ours {
             remove_if_exists(&mark)?;
         }
+        Ok(())
+    }
+
+    /// 이주·NBD TLS 자격 증명 디렉터리. 사용자를 내린 QEMU(계획 98-5)는 `object-add`로 그 파일을 읽지만 데이터 디렉터리
+    /// (0700, CA 개인 키)에 닿지 못하므로, 실행 디렉터리의 `qemu-tls`(그 그룹만 읽음)에 복사해 그것을 준다. 원본이
+    /// 없으면 그대로 둔다(`object-add`가 알린다).
+    fn tls_dir(&self) -> Result<PathBuf, DriverError> {
+        let dir = migration_tls_dir(&self.config.state_dir);
+        match self.config.user.gid() {
+            Some(gid) if dir.is_dir() => {
+                let copy = self.config.run_dir.join("qemu-tls");
+                crate::qemu_user::copy_tls(&dir, &copy, gid)?;
+                Ok(copy)
+            }
+            _ => Ok(dir),
+        }
+    }
+
+    /// 사용자를 내린 QEMU(계획 98-5)가 통로 소켓(계획 90-7) `path`에 붙을 수 있게 소켓을 그 그룹에 열고(0660) 디렉터리는
+    /// 지나가게만 한다(0710).
+    fn grant_socket(&self, path: &Path) -> Result<(), DriverError> {
+        let Some(gid) = self.config.user.gid() else {
+            return Ok(());
+        };
+        if let Some(dir) = path.parent() {
+            crate::qemu_user::grant(dir, gid, 0o710)?;
+        }
+        crate::qemu_user::grant(path, gid, 0o660)?;
         Ok(())
     }
 
@@ -815,7 +956,7 @@ impl QemuHypervisor {
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(MIGRATION_TLS_ID)).await;
         // 유닉스 소켓(계획 90-7 통로)이면 TLS를 끈다(빈 `tls-creds`).
         if let Some(endpoint) = endpoint {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(MIGRATION_TLS_ID, &dir, endpoint);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
@@ -880,7 +1021,7 @@ impl QemuHypervisor {
         let _ports = self.incoming_ports.lock().await;
         let mut nbd = None;
         if !exports.is_empty() {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Server);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
@@ -1499,7 +1640,7 @@ impl Hypervisor for QemuHypervisor {
             )));
         }
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(REPLICA_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
+        let dir = self.tls_dir()?;
         qmp_call(
             qmp.add_tls_creds(REPLICA_TLS_ID, &dir, TlsEndpoint::Client),
             "QMP object-add",
@@ -2170,6 +2311,8 @@ impl Hypervisor for QemuHypervisor {
                 tracing::info!(%id, "continuing received VM");
                 let cont = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.cont()).await;
                 flatten(cont, "QMP cont")?;
+                // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
+                drop_fdsets(&handle.qmp, id).await;
             }
             RunState::Running => {}
             state => {
@@ -2251,6 +2394,9 @@ impl Hypervisor for QemuHypervisor {
             pause,
         )
         .await?;
+        if let Some(path) = unix {
+            self.grant_socket(path)?;
+        }
         let uri = match unix {
             Some(path) => format!("unix:{}", path.display()),
             None => tcp_uri(&target.host, target.port),
@@ -2338,12 +2484,17 @@ impl Hypervisor for QemuHypervisor {
             .iter()
             .any(|t| crate::migration::unix_socket(&t.host).is_none())
         {
-            let dir = migration_tls_dir(&self.config.state_dir);
+            let dir = self.tls_dir()?;
             let add = qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client);
             flatten(
                 tokio::time::timeout(QMP_TIMEOUT, add).await,
                 "QMP object-add",
             )?;
+        }
+        for t in targets {
+            if let Some(path) = crate::migration::unix_socket(&t.host) {
+                self.grant_socket(path)?;
+            }
         }
         let result = start_mirrors(qmp, targets, opts.speed).await;
         let result = match result {
@@ -2380,7 +2531,12 @@ impl Hypervisor for QemuHypervisor {
             )));
         }
         let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(NBD_TLS_ID)).await;
-        let dir = migration_tls_dir(&self.config.state_dir);
+        let dir = self.tls_dir()?;
+        for t in &req.targets {
+            if let Some(path) = crate::migration::unix_socket(&t.host) {
+                self.grant_socket(path)?;
+            }
+        }
         qmp_call(
             qmp.add_tls_creds(NBD_TLS_ID, &dir, TlsEndpoint::Client),
             "QMP object-add",
@@ -2707,6 +2863,8 @@ impl Hypervisor for QemuHypervisor {
                 "only virtio-blk and SCSI disks can be added while the VM is running".into(),
             ));
         }
+        // 파일·블록 디스크는 opld가 열어 넘긴다(계획 98-3). 묶음은 노드를 연 뒤 지운다.
+        let opened = crate::disk_fds::open_disk(disk)?;
         let mut source = match disk.kind {
             DiskKind::File => json!({ "driver": "file", "filename": disk.path }),
             DiskKind::Block => json!({ "driver": "host_device", "filename": disk.path }),
@@ -2752,7 +2910,40 @@ impl Hypervisor for QemuHypervisor {
         if disk.discard {
             source["discard"] = json!("unmap");
         }
-        qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await?;
+        let mut sets = Vec::new();
+        let mut backing = None;
+        if let Some(opened) = opened {
+            match pass_disk(qmp, &node, opened, &mut sets).await {
+                Ok((filename, chain)) => {
+                    source["filename"] = json!(filename);
+                    backing = chain;
+                }
+                Err(e) => {
+                    release_fdsets(qmp, id, &sets).await;
+                    return Err(e);
+                }
+            }
+        }
+        if let (Some(rbd), Some(_)) = (&disk.rbd, self.config.user.gid())
+            && matches!(disk.kind, DiskKind::Rbd)
+        {
+            // 내린 QEMU(계획 98-5)는 root만 읽는 키링을 못 읽는다: opld가 키를 읽어 secret 객체로 준다.
+            let secret = format!("{node}-rbd-key");
+            let key = crate::qemu_user::rbd_key(&rbd.user, rbd.conf.as_deref()).await?;
+            let _ = tokio::time::timeout(QMP_TIMEOUT, qmp.object_del(&secret)).await;
+            let add = qmp.execute(
+                "object-add",
+                Some(
+                    json!({ "qom-type": "secret", "id": secret, "data": key, "format": "base64" }),
+                ),
+            );
+            qmp_call(add, "QMP object-add").await?;
+            source["key-secret"] = json!(secret);
+        }
+        if let Err(e) = qmp_call(qmp.blockdev_add(source), "QMP blockdev-add").await {
+            release_fdsets(qmp, id, &sets).await;
+            return Err(e);
+        }
         let format = match disk.format {
             ImageFormat::Qcow2 => "qcow2",
             ImageFormat::Raw => "raw",
@@ -2780,6 +2971,9 @@ impl Hypervisor for QemuHypervisor {
         }
         let added = async {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            if let Some(chain) = backing {
+                layer["backing"] = chain;
+            }
             if disk.read_only {
                 layer["read-only"] = json!(true);
             }
@@ -2791,6 +2985,8 @@ impl Hypervisor for QemuHypervisor {
             qmp_call(qmp.device_add(dev), "QMP device_add").await
         }
         .await;
+        // 노드가 넘긴 fd를 복제해 쥐었다(실패했으면 아무도 쓰지 않는다).
+        release_fdsets(qmp, id, &sets).await;
         if let Err(e) = added {
             // 연 노드를 거꾸로 닫는다(형식 노드가 파일 노드를 쥔다).
             for node in opened.iter().rev() {
@@ -2869,8 +3065,29 @@ impl Hypervisor for QemuHypervisor {
             }
             None => None,
         };
+        // tap은 opld가 열어 이름 붙여 넘긴다(계획 98-4 — `netdev_add`가 그 fd를 가져간다).
+        let fdname = format!("{netdev}-tap");
+        let mut passed = false;
+        if let Some((net, ifname)) = &tap {
+            let given = async {
+                if let Some(fd) = net.open_tap(ifname)? {
+                    qmp_call(qmp.getfd(&fdname, fd), "QMP getfd").await?;
+                    passed = true;
+                }
+                Ok::<_, DriverError>(())
+            };
+            if let Err(e) = given.await {
+                if let Err(del) = net.delete_tap(ifname).await {
+                    tracing::warn!(%id, %ifname, error = %del, "cannot delete the tap of a NIC not added");
+                }
+                return Err(e);
+            }
+        }
         let backend = match &nic.backend {
             NicBackend::User => json!({ "type": "user", "id": netdev }),
+            NicBackend::Tap { .. } if passed => {
+                json!({ "type": "tap", "id": netdev, "fd": fdname })
+            }
             NicBackend::Tap { ifname, .. } => json!({
                 "type": "tap", "id": netdev, "ifname": ifname, "script": "no", "downscript": "no",
             }),
@@ -2911,6 +3128,10 @@ impl Hypervisor for QemuHypervisor {
                 && let Err(del) = qmp_call(qmp.netdev_del(&netdev), "QMP netdev_del").await
             {
                 tracing::warn!(%id, %netdev, error = %del, "cannot remove the backend of a NIC not added");
+            }
+            // 백엔드가 가져가지 않은 tap fd
+            if passed && !backend_added {
+                let _ = qmp.closefd(&fdname).await;
             }
             if let Some((net, ifname)) = tap
                 && let Err(del) = net.delete_tap(&ifname).await
@@ -3471,7 +3692,11 @@ async fn listen_incoming_unix(
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    match hv.config.user.gid() {
+        // 내린 QEMU(계획 98-5)가 받는 소켓을 만든다.
+        Some(gid) => crate::qemu_user::grant(dir, gid, 0o770)?,
+        None => std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?,
+    }
     let migration = dir.join(crate::migration::FLEET_MIGRATION_SOCKET);
     let nbd_path = dir.join(crate::migration::FLEET_NBD_SOCKET);
     remove_if_exists(&migration)?;
@@ -3705,6 +3930,75 @@ fn volatile_bitmaps(disks: &[BlockNode]) -> bool {
         .iter()
         .flat_map(|d| &d.bitmaps)
         .any(|b| b.name.starts_with(BITMAP_PREFIX) && !b.persistent)
+}
+
+/// 연 디스크를 QEMU에 넘긴다(계획 98-3, 이름표 `node`): 디스크 파일 노드의 `filename`(`/dev/fdset/N`)과 형식 노드의
+/// `backing`(체인을 명시한 json, 끝 이미지는 헤더에 backing이 없다)을 돌려준다. 넘긴 묶음은 `sets`에 적는다 — 노드를 연
+/// 뒤(실패해도) 호출자가 [`release_fdsets`]로 지운다.
+async fn pass_disk(
+    qmp: &QmpClient,
+    node: &str,
+    opened: crate::disk_fds::OpenedDisk,
+    sets: &mut Vec<u64>,
+) -> Result<(String, Option<serde_json::Value>), DriverError> {
+    let set = qmp_call(qmp.add_fd(node, opened.file), "QMP add-fd").await?;
+    sets.push(set);
+    let mut images = Vec::new();
+    for (k, (file, format)) in opened.backing.into_iter().enumerate() {
+        let set = qmp_call(qmp.add_fd(&format!("{node}-b{k}"), file), "QMP add-fd").await?;
+        sets.push(set);
+        images.push((set, format));
+    }
+    let mut chain = None;
+    for (set, format) in images.into_iter().rev() {
+        let driver = match format {
+            ImageFormat::Qcow2 => "qcow2",
+            ImageFormat::Raw => "raw",
+        };
+        let mut image = json!({
+            "driver": driver,
+            "read-only": true,
+            "file": { "driver": "file", "filename": format!("/dev/fdset/{set}"), "read-only": true },
+        });
+        if let Some(below) = chain {
+            image["backing"] = below;
+        }
+        chain = Some(image);
+    }
+    Ok((format!("/dev/fdset/{}", sets[0]), chain))
+}
+
+/// 넘긴 fd 묶음 `sets`를 지운다: QEMU가 원본을 닫는다(노드는 복제한 fd를 쥔다). 실패는 경고만 남긴다(남아도 QEMU가 끝나면
+/// 닫힌다).
+async fn release_fdsets(qmp: &QmpClient, id: Uuid, sets: &[u64]) {
+    for set in sets {
+        if let Err(e) = qmp_call(qmp.remove_fdset(*set), "QMP remove-fd").await {
+            tracing::warn!(%id, fdset = set, error = %e, "cannot release a passed descriptor");
+        }
+    }
+}
+
+/// 켤 때 넘긴 디스크 fd 묶음(`-add-fd`)을 지운다(계획 98-2). 갓 뜬 QEMU의 묶음은 모두 켤 때 넘긴 것이다. 실패는 경고만
+/// 남긴다.
+async fn drop_fdsets(qmp: &QmpClient, id: Uuid) {
+    let sets = match qmp_call(qmp.query_fdsets(), "QMP query-fdsets").await {
+        Ok(sets) => sets,
+        Err(e) => {
+            tracing::warn!(%id, error = %e, "cannot list passed descriptors");
+            return;
+        }
+    };
+    // CD 매체 묶음은 꺼낼 때까지 남긴다(`query_block_media`가 이름표로 경로를 되찾는다 — 계획 98-3).
+    let medium = |s: &orbivisor_qemu::FdSet| {
+        s.opaque
+            .as_deref()
+            .is_some_and(|o| o.starts_with(orbivisor_qemu::MEDIUM_OPAQUE))
+    };
+    for set in sets.into_iter().filter(|s| !medium(s)) {
+        if let Err(e) = qmp_call(qmp.remove_fdset(set.id), "QMP remove-fd").await {
+            tracing::warn!(%id, fdset = set.id, error = %e, "cannot release a passed descriptor");
+        }
+    }
 }
 
 /// inconsistent인 `opl-` 비트맵(QEMU가 비정상으로 끝나 이미지에 in-use로 남은 것, 복제 비트맵도 덮는다)을 지운다. 그런
@@ -3987,9 +4281,16 @@ async fn start_fleecing(
             access: false,
         });
         let (tmp, _, _) = fleece_nodes(disk);
-        let add = qmp.blockdev_add(json!({
-            "driver": "file", "node-name": tmp, "filename": path.display().to_string(),
-        }));
+        // 플리싱 이미지도 opld가 열어 넘긴다(계획 98-3).
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        let add = qmp.blockdev_add_with_fd(
+            &tmp,
+            file.into(),
+            |filename| json!({ "driver": "file", "node-name": tmp, "filename": filename }),
+        );
         qmp_call(add, "QMP blockdev-add").await?;
         if let Some(f) = fleeces.last_mut() {
             f.tmp = true;
@@ -4966,6 +5267,29 @@ pub(crate) fn pin_child(cmd: &mut tokio::process::Command, cpus: &CpuSet) {
     let _ = (cmd, cpus);
 }
 
+/// 자식의 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤다. opld가 root라 올릴 수 있고, 사용자를 내려도 그대로 물려받는다.
+fn unlimited_memlock(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: 닫는 함수는 시스템 호출 하나(setrlimit)만 부른다 — fork 뒤에 불러도 되는 것이다.
+        unsafe {
+            cmd.pre_exec(|| {
+                let unlimited = libc::rlimit {
+                    rlim_cur: libc::RLIM_INFINITY,
+                    rlim_max: libc::RLIM_INFINITY,
+                };
+                if libc::setrlimit(libc::RLIMIT_MEMLOCK, &unlimited) == 0 {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
 /// 실행 중 VM의 스레드를 고정한다: vCPU 스레드(QMP `query-cpus-fast`)는 자리의 CPU, 나머지는 에뮬레이터 집합(자식
 /// 친화로 이미 물려받았지만 스코프 cpuset에 들어갈 때 커널이 넓혔을 수 있다). 커널 일꾼 스레드(`PF_USER_WORKER` 등 —
 /// `kvm-nx-lpage-recovery`·`vhost-*`)는 건너뛴다(스코프 `AllowedCPUs`가 상한). 친화가 이미 같은 스레드는 건드리지 않고,
@@ -5444,6 +5768,8 @@ mod tests {
             state_dir: root.join("state"),
             net: None,
             systemd_scope: false,
+            sandbox: false,
+            user: Default::default(),
             swtpm: Default::default(),
         }
     }
@@ -5768,6 +6094,9 @@ time.sleep(60)
         let tray = cd_tray.clone();
         // `blockdev-add`로 연 CD 노드마다 그 파일(raw 노드는 아래 file 노드의 파일)
         let mut cd_files: HashMap<String, String> = HashMap::new();
+        // `add-fd`로 받은 fd 묶음(번호, 이름표 — 계획 98-3). 번호는 0부터 차례로 준다.
+        let mut fdsets: Vec<(u64, String)> = Vec::new();
+        let mut next_fdset = 0u64;
         // id 있는 장치: 디스크 두 개와 NIC 하나를 가진 VM. `device_add`가 더하고 `device_del`(내려 줌)이 뺀다.
         let mut devices: Vec<String> = ["disk0-dev", "disk1-dev", "nic0"]
             .map(String::from)
@@ -5849,6 +6178,24 @@ time.sleep(60)
                             cd_files.insert(node.to_string(), file);
                         }
                         hot.lock().unwrap().push(node.to_string());
+                        serde_json::json!({})
+                    }
+                    "add-fd" => {
+                        let set = next_fdset;
+                        next_fdset += 1;
+                        let opaque = cmd["arguments"]["opaque"].as_str().unwrap_or_default();
+                        fdsets.push((set, opaque.to_string()));
+                        serde_json::json!({ "fdset-id": set, "fd": 30 })
+                    }
+                    "query-fdsets" => fdsets
+                        .iter()
+                        .map(|(set, opaque)| {
+                            serde_json::json!({ "fdset-id": set, "fds": [{ "fd": 30, "opaque": opaque }] })
+                        })
+                        .collect(),
+                    "remove-fd" => {
+                        let set = cmd["arguments"]["fdset-id"].as_u64();
+                        fdsets.retain(|(s, _)| Some(*s) != set);
                         serde_json::json!({})
                     }
                     "blockdev-insert-medium" if !fail.lock().unwrap().contains(&name.as_str()) => {
@@ -6163,7 +6510,7 @@ time.sleep(60)
         let cfg = config(tmp.path(), PathBuf::from("/nonexistent/qemu"));
         let vm = spec();
         let dir = cfg.run_dir.join("vm").join(vm.id.to_string());
-        // opld가 -daemonize와 cont 사이에 죽어 -S 상태로 남은 VM
+        // opld가 띄운 뒤 cont 전에 죽어 -S 상태로 남은 VM
         let _qemu = hold_pidfile(&dir).await;
         let fake = fake_qmp(&dir, "prelaunch").await;
         let hv = QemuHypervisor::new(cfg).await.unwrap();
@@ -8026,11 +8373,20 @@ time.sleep(60)
         job
     }
 
+    /// 디스크 둘의 백업 대상(storage가 먼저 만든 빈 파일 — opld가 열어 넘긴다, 계획 98-3)
     fn backup_targets() -> Vec<BackupTarget> {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            for i in 0..2 {
+                std::fs::write(dir.path().join(format!("disk{i}.qcow2.part")), b"").unwrap();
+            }
+            dir
+        });
         (0..2)
             .map(|i| BackupTarget {
                 node: format!("disk{i}"),
-                path: PathBuf::from(format!("/b/x/disk{i}.qcow2.part")),
+                path: dir.path().join(format!("disk{i}.qcow2.part")),
                 size: 1 << 30,
             })
             .collect()
@@ -8082,7 +8438,7 @@ time.sleep(60)
             sent[1].1,
             serde_json::json!({
                 "driver": "qcow2", "node-name": "opl-backup-1",
-                "file": { "driver": "file", "filename": "/b/x/disk1.qcow2.part" },
+                "file": { "driver": "file", "filename": "/dev/fdset/1" },
                 "backing": null
             })
         );
@@ -8425,8 +8781,7 @@ time.sleep(60)
         assert_eq!(
             sent[5].1,
             serde_json::json!({
-                "driver": "file", "node-name": "opl-fl-tmp-0",
-                "filename": fleece.join("fleece-0.img").display().to_string()
+                "driver": "file", "node-name": "opl-fl-tmp-0", "filename": "/dev/fdset/0"
             })
         );
         assert_eq!(
@@ -9547,12 +9902,21 @@ time.sleep(60)
         fail_delete: Mutex<bool>,
         /// 참이면 OVN 포트가 켜지지 않는다(`wait_ovn_installed`가 시간을 넘긴다).
         ovn_down: Mutex<bool>,
+        /// 참이면 tap을 연다(`/dev/null`을 tap 대신 — 계획 98-4). 거짓이면 QEMU가 이름으로 연다.
+        open_taps: Mutex<bool>,
     }
 
     #[async_trait]
     impl HostNet for RecordingNet {
         async fn bridges(&self) -> Result<Vec<orbivisor_types::node::BridgeInfo>, DriverError> {
             Ok(vec![])
+        }
+        fn open_tap(&self, ifname: &str) -> Result<Option<std::os::fd::OwnedFd>, DriverError> {
+            if !*self.open_taps.lock().unwrap() {
+                return Ok(None);
+            }
+            self.calls.lock().unwrap().push(format!("open {ifname}"));
+            Ok(Some(std::fs::File::open("/dev/null")?.into()))
         }
         async fn create_tap(&self, tap: &Tap) -> Result<(), DriverError> {
             let mut call = format!("create {} {} {:?}", tap.ifname, tap.bridge, tap.vlan);
@@ -9827,12 +10191,27 @@ time.sleep(60)
         assert!(gets.len() >= 5, "{gets:?}");
     }
 
+    /// 실행 중 붙이는 디스크 파일(opld가 열어 넘긴다 — 계획 98-3): backing 없는 qcow2 v3 헤더
+    fn hot_file() -> PathBuf {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let mut header = vec![0u8; 104];
+            header[..4].copy_from_slice(b"QFI\xfb");
+            header[4..8].copy_from_slice(&3u32.to_be_bytes());
+            header[100..].copy_from_slice(&104u32.to_be_bytes());
+            std::fs::write(dir.path().join("hot.qcow2"), header).unwrap();
+            dir
+        });
+        dir.path().join("hot.qcow2")
+    }
+
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
             read_only: false,
             serial: None,
             wwn: None,
-            path: "/pools/a/hot.qcow2".into(),
+            path: hot_file(),
             kind,
             rbd: None,
             format: ImageFormat::Qcow2,
@@ -9876,7 +10255,7 @@ time.sleep(60)
             (
                 "blockdev-add".to_string(),
                 serde_json::json!({
-                "driver": "file", "filename": "/pools/a/hot.qcow2", "node-name": "disk3-file" }),
+                "driver": "file", "filename": "/dev/fdset/0", "node-name": "disk3-file" }),
             ),
             (
                 "blockdev-add".to_string(),
@@ -9962,7 +10341,7 @@ time.sleep(60)
         assert_eq!(
             adds[2..],
             [
-                serde_json::json!({ "driver": "host_device", "filename": "/pools/a/hot.qcow2",
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/fdset/1",
                     "node-name": "disk4-file" }),
                 serde_json::json!({ "driver": "qcow2", "file": "disk4-file", "node-name": "disk4" }),
                 serde_json::json!({ "driver": "rbd", "pool": "rbd", "namespace": "opl",
@@ -9988,7 +10367,6 @@ time.sleep(60)
         let tmp = short_tempdir();
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
         let disk = RuntimeDisk {
-            path: "/dev/san/opl-a".into(),
             discard: true,
             ..hot_disk(DiskKind::Block)
         };
@@ -10000,7 +10378,7 @@ time.sleep(60)
         assert_eq!(
             adds,
             [
-                serde_json::json!({ "driver": "host_device", "filename": "/dev/san/opl-a",
+                serde_json::json!({ "driver": "host_device", "filename": "/dev/fdset/0",
                     "node-name": "disk2-file", "discard": "unmap" }),
                 serde_json::json!({ "driver": "qcow2", "file": "disk2-file", "node-name": "disk2",
                     "discard": "unmap" }),
@@ -10284,6 +10662,60 @@ time.sleep(60)
         );
     }
 
+    /// tap을 여는 호스트 네트워크(계획 98-4)면 연 tap을 이름 붙여 넘기고(`getfd`) 백엔드가 그 이름을 쓴다. 백엔드를 만들지
+    /// 못하면 넘긴 fd를 닫고 tap을 지운다. 백엔드를 만든 뒤 실패하면 백엔드가 fd를 가져갔으므로 백엔드만 지운다.
+    #[tokio::test]
+    async fn opened_taps_are_passed_by_name() {
+        let tmp = short_tempdir();
+        let net = Arc::new(RecordingNet::default());
+        *net.open_taps.lock().unwrap() = true;
+        let (hv, id, fake, _qemu) = running_vm_with_net(tmp.path(), net.clone()).await;
+        let (tap1, tap2) = (tap_name(id, 1), tap_name(id, 2));
+
+        hv.add_nic(id, 1, &tap_nic(id, 1), 1).await.unwrap();
+        assert_eq!(
+            sent(&fake, &["getfd", "netdev_add"]),
+            [
+                (
+                    "getfd".to_string(),
+                    serde_json::json!({ "fdname": "net1-tap" })
+                ),
+                (
+                    "netdev_add".to_string(),
+                    serde_json::json!({ "type": "tap", "id": "net1", "fd": "net1-tap" })
+                ),
+            ]
+        );
+
+        fake.failing.lock().unwrap().push("netdev_add");
+        assert!(hv.add_nic(id, 2, &tap_nic(id, 2), 2).await.is_err());
+        assert_eq!(
+            sent(&fake, &["closefd"]),
+            [(
+                "closefd".to_string(),
+                serde_json::json!({ "fdname": "net2-tap" })
+            )]
+        );
+        fake.failing.lock().unwrap().clear();
+        fake.failing.lock().unwrap().push("device_add");
+        assert!(hv.add_nic(id, 2, &tap_nic(id, 2), 2).await.is_err());
+        assert_eq!(sent(&fake, &["closefd"]).len(), 1);
+        assert_eq!(sent(&fake, &["netdev_del"]).len(), 1);
+        assert_eq!(
+            *net.calls.lock().unwrap(),
+            [
+                format!("create {tap1} br0 Some(10)"),
+                format!("open {tap1}"),
+                format!("create {tap2} br0 Some(10)"),
+                format!("open {tap2}"),
+                format!("delete {tap2}"),
+                format!("create {tap2} br0 Some(10)"),
+                format!("open {tap2}"),
+                format!("delete {tap2}"),
+            ]
+        );
+    }
+
     /// user NIC는 tap 없이 붙고(e1000e는 `host_mtu`가 없다), 다른 VM 이름의 tap과 호스트 네트워크가 없는 노드의
     /// 브리지 NIC는 거절한다. 게스트가 내려 주지 않으면 백엔드를 지우지 않는다.
     #[tokio::test]
@@ -10492,11 +10924,24 @@ time.sleep(60)
         }
     }
 
-    fn iso(path: &str) -> RuntimeMedium {
-        RuntimeMedium { path: path.into() }
+    /// 매체 파일(opld가 열어 넘긴다 — 계획 98-3): 이름 `name`의 파일을 한 디렉터리에 만들어 둔다.
+    fn iso(name: &str) -> RuntimeMedium {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            for n in ["a.raw", "b.raw"] {
+                std::fs::write(dir.path().join(n), n).unwrap();
+            }
+            dir
+        });
+        RuntimeMedium {
+            path: dir.path().join(name),
+        }
     }
 
     const MEDIUM_COMMANDS: &[&str] = &[
+        "add-fd",
+        "remove-fd",
         "blockdev-add",
         "blockdev-del",
         "blockdev-open-tray",
@@ -10512,6 +10957,8 @@ time.sleep(60)
             .map(|(name, args)| match name.as_str() {
                 "blockdev-del" => format!("del {}", args["node-name"].as_str().unwrap()),
                 "blockdev-add" => format!("add {}", args["node-name"].as_str().unwrap()),
+                "add-fd" => "pass".to_string(),
+                "remove-fd" => format!("release {}", args["fdset-id"]),
                 _ => name,
             })
             .collect();
@@ -10527,12 +10974,11 @@ time.sleep(60)
     async fn change_medium_inserts_replaces_and_ejects() {
         let tmp = short_tempdir();
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(
             take_medium_commands(&fake),
             [
+                "pass",
                 "add cd0-file",
                 "add cd0",
                 "blockdev-open-tray",
@@ -10541,29 +10987,25 @@ time.sleep(60)
                 "blockdev-close-tray",
             ]
         );
+        // QEMU는 넘긴 fd로 연다. 같은 매체인지는 그 묶음의 이름표로 안다.
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/a.raw")
+            Some("/dev/fdset/0")
         );
         // 같은 매체
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert!(take_medium_commands(&fake).is_empty());
         // 같은 매체인데 트레이가 열려 있으면 닫는다.
         *fake.cd_tray.lock().unwrap() = true;
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(take_medium_commands(&fake), ["blockdev-close-tray"]);
         assert!(!*fake.cd_tray.lock().unwrap());
 
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/b.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("b.raw"))).await.unwrap();
         assert_eq!(
             take_medium_commands(&fake),
             [
+                "pass",
                 "add cd0-1-file",
                 "add cd0-1",
                 "blockdev-open-tray",
@@ -10571,12 +11013,13 @@ time.sleep(60)
                 "blockdev-insert-medium",
                 "del cd0",
                 "del cd0-file",
+                "release 0",
                 "blockdev-close-tray",
             ]
         );
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/b.raw")
+            Some("/dev/fdset/1")
         );
 
         hv.change_medium(id, 0, None).await.unwrap();
@@ -10587,6 +11030,7 @@ time.sleep(60)
                 "blockdev-remove-medium",
                 "del cd0-1",
                 "del cd0-1-file",
+                "release 1",
                 "blockdev-close-tray",
             ]
         );
@@ -10604,30 +11048,33 @@ time.sleep(60)
         let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
         fake.failing.lock().unwrap().push("blockdev-insert-medium");
         let err = hv
-            .change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
+            .change_medium(id, 0, Some(&iso("a.raw")))
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::Qmp(_)), "{err:?}");
         let sent = take_medium_commands(&fake);
         assert_eq!(
-            sent[sent.len() - 3..],
-            ["del cd0", "del cd0-file", "blockdev-close-tray"]
+            sent[sent.len() - 4..],
+            [
+                "del cd0",
+                "del cd0-file",
+                "release 0",
+                "blockdev-close-tray"
+            ]
         );
         assert!(fake.hot_nodes.lock().unwrap().is_empty());
         assert_eq!(*fake.cd_medium.lock().unwrap(), None);
 
         fake.failing.lock().unwrap().clear();
-        hv.change_medium(id, 0, Some(&iso("/pools/iso/a.raw")))
-            .await
-            .unwrap();
+        hv.change_medium(id, 0, Some(&iso("a.raw"))).await.unwrap();
         assert_eq!(
             fake.cd_medium.lock().unwrap().as_deref(),
-            Some("/pools/iso/a.raw")
+            Some("/dev/fdset/1")
         );
         take_medium_commands(&fake);
 
         let err = hv
-            .change_medium(id, 1, Some(&iso("/pools/iso/a.raw")))
+            .change_medium(id, 1, Some(&iso("a.raw")))
             .await
             .unwrap_err();
         assert!(matches!(err, DriverError::InvalidSpec(_)), "{err:?}");

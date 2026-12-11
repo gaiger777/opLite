@@ -148,6 +148,14 @@ pub struct HypervisorSection {
     /// QEMU를 `systemd-run --scope`로 감싼다(VM마다 cgroup). Linux에서 기본으로 켠다.
     #[serde(default = "default_systemd_scope")]
     pub systemd_scope: bool,
+    /// VM QEMU에 seccomp(`-sandbox`)를 건다(계획 98-1): 옛 시스템 호출·권한 올리기·새 프로세스·자원 바꾸기를 막는다.
+    /// 기본은 켬. QEMU가 못 하면(seccomp 없이 빌드) 경고하고 없이 띄운다. Linux가 아니면 쓰지 않는다.
+    #[serde(default = "default_sandbox")]
+    pub sandbox: bool,
+    /// VM QEMU가 디스크·tap·소켓을 연 뒤 내릴 사용자(계획 98-5). 기본 `orbivisor-qemu`(꾸러미가 만든다), 빈 문자열이면
+    /// root 그대로. opld가 root인 Linux에서만 내리고, 사용자가 없거나 QEMU가 못 내리면 VM을 켜지 않는다.
+    #[serde(default = "default_qemu_user")]
+    pub qemu_user: String,
     /// swtpm 실행 파일(계획 59, VM의 TPM). 기본은 `PATH`의 `swtpm`이다.
     pub swtpm: Option<PathBuf>,
     /// swtpm_setup 실행 파일(새 TPM의 EK·인증서). 기본은 `PATH`의 `swtpm_setup`이다.
@@ -166,6 +174,8 @@ impl Default for HypervisorSection {
             uefi_code: None,
             uefi_vars: None,
             systemd_scope: default_systemd_scope(),
+            sandbox: default_sandbox(),
+            qemu_user: default_qemu_user(),
             swtpm: None,
             swtpm_setup: None,
             secure_boot_code: None,
@@ -1245,14 +1255,7 @@ impl FileRestoreSection {
                 "file_restore.guest_max_bytes, guest_max_files and download_max_entries must be at least 1"
             ));
         }
-        let user_ok = self.run_as.is_empty()
-            || (self.run_as.len() <= 32
-                && !self.run_as.starts_with('-')
-                && self
-                    .run_as
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')));
-        if !user_ok {
+        if !user_name_ok(&self.run_as) {
             return Err(bad("run_as", "a user name or empty"));
         }
         Ok(())
@@ -1998,6 +2001,23 @@ fn default_run_dir() -> PathBuf {
 fn default_qemu_share_dir() -> PathBuf {
     "/opt/homebrew/share/qemu".into()
 }
+fn default_sandbox() -> bool {
+    true
+}
+fn default_qemu_user() -> String {
+    "orbivisor-qemu".into()
+}
+
+/// 시스템 사용자 이름이거나 빈 문자열(`[hypervisor] qemu_user`·`[file_restore] run_as`)
+fn user_name_ok(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= 32
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')))
+}
+
 fn default_systemd_scope() -> bool {
     cfg!(target_os = "linux")
 }
@@ -2196,6 +2216,12 @@ impl Config {
     fn validate(&self) -> anyhow::Result<()> {
         orbivisor_types::resource::validate_name(&self.name)?;
         check_host("address", &self.address)?;
+        if !user_name_ok(&self.hypervisor.qemu_user) {
+            anyhow::bail!(
+                "hypervisor.qemu_user must be a user name or empty (got {:?})",
+                self.hypervisor.qemu_user
+            );
+        }
         for (i, host) in self.cluster_addresses.iter().enumerate() {
             check_host("cluster_addresses", host)?;
             if self.cluster_addresses[..i]
@@ -3542,6 +3568,18 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// 계획 98-5: QEMU 사용자는 기본 `orbivisor-qemu`, 빈 문자열은 root 그대로, 사용자 이름이 아니면 거부한다.
+    #[test]
+    fn qemu_user_defaults_to_the_package_user() {
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(c.hypervisor.qemu_user, "orbivisor-qemu");
+        let c = parse("name = \"n\"\naddress = \"h\"\n[hypervisor]\nqemu_user = \"\"");
+        assert!(c.validate().is_ok());
+        assert_eq!(c.hypervisor.qemu_user, "");
+        let c = parse("name = \"n\"\naddress = \"h\"\n[hypervisor]\nqemu_user = \"a,b\"");
+        assert!(c.validate().is_err());
     }
 
     #[test]
