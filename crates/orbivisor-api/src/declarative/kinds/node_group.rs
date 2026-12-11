@@ -91,7 +91,12 @@ impl Adapter for NodeGroupAdapter {
                 spec.validate()
                     .map_err(|e| ApiError::bad_request(e.to_string()))
             } else {
-                crate::node_groups::check(check.state, &spec)
+                let id = check
+                    .state
+                    .cluster
+                    .get_by_name::<NodeGroupSpec>(check.name)?
+                    .map(|g| g.id);
+                crate::node_groups::check(check.state, &spec, id)
             };
             Ok(match result {
                 Err(e) => vec![problem(None, e)],

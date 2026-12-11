@@ -90,6 +90,7 @@ mod tests {
         let mut n: Node = Resource::new(
             "n",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),

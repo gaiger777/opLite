@@ -1040,6 +1040,7 @@ mod tests {
         let mut n = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -1973,6 +1974,7 @@ mod tests {
             },
         );
         group.status = NodeGroupStatus {
+            overlaps: vec![],
             members: vec!["a".into(), "b".into()],
         };
         inv.node_groups = vec![group];

@@ -18,6 +18,7 @@ fn node(n: u128, online: bool, sdn: Option<NodeSdn>) -> Node {
     let mut node = Resource::new(
         format!("n{n}"),
         NodeSpec {
+            folder: None,
             sdn: None,
             address: format!("10.0.0.{n}:8006"),
             maintenance: false,

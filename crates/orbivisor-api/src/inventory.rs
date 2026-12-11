@@ -24,6 +24,7 @@ use orbivisor_types::fleet::{
 };
 use orbivisor_types::floating_ip::FloatingIpSpec;
 use orbivisor_types::folder::{Folder, FolderKind, FolderSpec, FolderStatus, MAX_FOLDER_DEPTH};
+use orbivisor_types::gpu::{NodeGroupSpec, NodeGroupStatus};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{NodeSpec, NodeStatus};
@@ -41,13 +42,15 @@ use crate::error::{ApiError, Json, Query};
 use crate::state::AppState;
 
 /// 인벤토리에 드는 종류(폴더에 들고 화면이 옮기는 것)
-pub(crate) const MEMBER_KINDS: [Kind; 6] = [
+pub(crate) const MEMBER_KINDS: [Kind; 8] = [
     Kind::Vm,
     Kind::Network,
     Kind::Router,
     Kind::FloatingIp,
     Kind::LoadBalancer,
     Kind::StoragePool,
+    Kind::Node,
+    Kind::NodeGroup,
 ];
 
 /// 개수 캐시의 수명(설계 §8): 같은 리비전에서 위임 색인 세대만 바뀌었을 때 앞 답을 주는 시간
@@ -100,6 +103,14 @@ pub struct InventorySummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub address: Option<String>,
+    /// 노드 상태(`online`·`offline`·`maintenance`·`witness`, 계획 101)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub state: Option<String>,
+    /// 노드 그룹 멤버 수(계획 101)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub members: Option<u32>,
 }
 
 /// 인벤토리 표의 한 줄(이 노드의 지금 상태)
@@ -321,6 +332,33 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
             let summary = InventorySummary {
                 network: Some(spec.network),
                 address: spec.vip.map(|a| a.to_string()),
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
+        Kind::Node => {
+            let (spec, status): (NodeSpec, NodeStatus) = typed(raw)?;
+            let state = if spec.witness {
+                "witness"
+            } else if !status.online {
+                "offline"
+            } else if spec.maintenance {
+                "maintenance"
+            } else {
+                "online"
+            };
+            let summary = InventorySummary {
+                state: Some(state.into()),
+                vcpus: Some(status.cpus),
+                memory_mib: u32::try_from(status.memory_mib).ok(),
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
+        Kind::NodeGroup => {
+            let (spec, status): (NodeGroupSpec, NodeGroupStatus) = typed(raw)?;
+            let summary = InventorySummary {
+                members: u32::try_from(status.members.len()).ok(),
                 ..InventorySummary::default()
             };
             (spec.folder, summary)
@@ -827,7 +865,7 @@ impl KindSel {
                     .map(KindSel::Of)
                     .ok_or_else(|| {
                         ApiError::bad_request(format!(
-                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer or storage-pool"
+                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer, storage-pool, node or node-group"
                         ))
                     }),
             })

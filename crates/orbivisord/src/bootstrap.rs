@@ -204,6 +204,7 @@ async fn ensure_node(cluster: &Cluster, config: &Config) -> anyhow::Result<()> {
             let mut node = Resource::new(
                 config.name.clone(),
                 NodeSpec {
+                    folder: None,
                     sdn: None,
                     host_resources: None,
                     address,

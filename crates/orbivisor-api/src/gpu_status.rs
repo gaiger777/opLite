@@ -130,7 +130,45 @@ impl GpuStatusTicker {
         else {
             return false;
         };
-        let (group_status, pool_status) = compute(&nodes, &pools, &groups, &vms);
+        let (mut group_status, pool_status) = compute(&nodes, &pools, &groups, &vms);
+        // 계획 101 §3.3: 셀렉터·GPU 자동 멤버가 나중에 겹치게 된 공간 전용 그룹
+        let dedicated: Vec<(&str, Uuid, Uuid)> = groups
+            .iter()
+            .filter_map(|g| {
+                orbivisor_types::gpu::group::dedicated_folder(&g.spec)
+                    .map(|f| (g.name.as_str(), g.id, f))
+            })
+            .collect();
+        if dedicated.len() > 1
+            && let Ok((_, folders)) = cluster.list::<orbivisor_types::folder::FolderSpec>()
+        {
+            let parents: BTreeMap<Uuid, Option<Uuid>> =
+                folders.iter().map(|f| (f.id, f.spec.parent)).collect();
+            let empty = BTreeSet::new();
+            let member_sets: Vec<BTreeSet<String>> = dedicated
+                .iter()
+                .map(|(_, id, _)| {
+                    group_status
+                        .get(id)
+                        .map(|s| s.members.iter().cloned().collect())
+                        .unwrap_or_else(|| empty.clone())
+                })
+                .collect();
+            let input: Vec<(&str, Uuid, &BTreeSet<String>)> = dedicated
+                .iter()
+                .zip(&member_sets)
+                .map(|((name, _, f), m)| (*name, *f, m))
+                .collect();
+            let within = |a: Uuid, b: Uuid| orbivisor_types::folder::within(&parents, Some(a), b);
+            let overlaps = orbivisor_types::gpu::group::dedicated_overlaps(&input, |a, b| {
+                within(a, b) || within(b, a)
+            });
+            for (name, id, _) in &dedicated {
+                if let (Some(st), Some(o)) = (group_status.get_mut(id), overlaps.get(name)) {
+                    st.overlaps = o.iter().map(|s| s.to_string()).collect();
+                }
+            }
+        }
         let mut wrote = false;
         for g in &groups {
             if let Some(next) = group_status.get(&g.id)
@@ -201,6 +239,7 @@ pub fn compute(
         group_status.insert(
             g.id,
             NodeGroupStatus {
+                overlaps: vec![],
                 members: found.into_iter().collect(),
             },
         );
@@ -337,6 +376,7 @@ mod tests {
         let mut n: Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),

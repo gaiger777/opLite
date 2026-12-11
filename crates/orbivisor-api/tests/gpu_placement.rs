@@ -24,6 +24,7 @@ async fn add_node(env: &Env, name: &str, gpus: u8, labels: &[(&str, &str)]) -> U
     let mut node: Node = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.2:0".into(),

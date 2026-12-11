@@ -9,10 +9,10 @@ use axum::http::StatusCode;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
 use orbivisor_types::node::{Node, NodeSpec};
-use orbivisor_types::resource::{Resource, ResourceSpec};
+use orbivisor_types::resource::Resource;
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 
-use crate::auth::{Action, Principal};
+use crate::auth::Principal;
 use crate::error::{ApiError, Json};
 use crate::resources::lookup;
 use crate::state::AppState;
@@ -27,10 +27,10 @@ use crate::tasks::create_task;
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn drain_node(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    state.authorize(&principal, Action::Write, NodeSpec::KIND)?;
+    // 경로표가 이 노드의 `node.maintain`을 봤다(계획 101).
     let task = start_drain(&state, &key).await?;
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
@@ -81,10 +81,10 @@ pub async fn start_drain(state: &AppState, key: &str) -> Result<Task, ApiError> 
     responses((status = 200, body = Resource<NodeSpec, orbivisor_types::node::NodeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn unfreeze_node(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
 ) -> Result<Json<Node>, ApiError> {
-    state.authorize(&principal, Action::Write, NodeSpec::KIND)?;
+    // 경로표가 이 노드의 `node.maintain`을 봤다(계획 101).
     for _ in 0..10 {
         let node = lookup::<NodeSpec>(&state.cluster, &key)?;
         if node.status.online {
@@ -118,6 +118,50 @@ pub async fn unfreeze_node(
         "busy",
         "the node kept changing while being updated; try again",
     ))
+}
+
+/// `POST /nodes/{key}/maintenance`의 본문
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceRequest {
+    /// 참이면 유지보수에 들어가고(VM을 옮기지 않는다 — 비우기는 `drain`), 거짓이면 나온다.
+    pub enabled: bool,
+}
+
+/// 노드 유지보수 들어가기·나오기(계획 101 — 노드의 `node.maintain`, 호스트 폴더로 위임). 들어가기는 표시만 하고 VM을
+/// 옮기지 않는다(`POST /nodes/{key}/drain`이 옮긴다). 이미 그 값이면 그대로 200이다.
+#[utoipa::path(post, path = "/nodes/{key}/maintenance", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    request_body = MaintenanceRequest,
+    responses((status = 200, body = Resource<NodeSpec, orbivisor_types::node::NodeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn set_node_maintenance(
+    State(state): State<Arc<AppState>>,
+    _principal: Principal,
+    audit: crate::audit::AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<MaintenanceRequest>,
+) -> Result<Json<Node>, ApiError> {
+    // 경로표가 이 노드의 `node.maintain`을 봤다.
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    if node.spec.witness {
+        return Err(ApiError::conflict(
+            "node_unavailable",
+            format!(
+                "node {:?} is a witness node and runs no workloads",
+                node.name
+            ),
+        ));
+    }
+    set_maintenance_to(&state, node.id, req.enabled).await?;
+    audit.detail(format!(
+        "node.maintenance {} {}",
+        node.name,
+        if req.enabled { "on" } else { "off" }
+    ));
+    Ok(Json(lookup::<NodeSpec>(
+        &state.cluster,
+        &node.id.to_string(),
+    )?))
 }
 
 /// 노드의 `maintenance`를 참으로 쓴다(revision 확인). 다른 쓰기와 부딪치면 다시 읽어 쓴다.

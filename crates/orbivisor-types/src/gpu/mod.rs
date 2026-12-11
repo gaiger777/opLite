@@ -186,6 +186,10 @@ pub enum GpuError {
     EmptyGroup,
     #[error("weight must be between 1 and 100")]
     Weight,
+    #[error("reserve for folder needs the group in a folder")]
+    ReserveNeedsFolder,
+    #[error("ha_reserve must be 1-8 nodes or 1-90 percent")]
+    HaReserve,
     #[error("metadata key {0:?} must be 1-64 characters and values at most 256")]
     Metadata(String),
 }

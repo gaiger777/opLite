@@ -244,6 +244,7 @@ mod tests {
         let mut me: orbivisor_types::node::Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h:8006".into(),

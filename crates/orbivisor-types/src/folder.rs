@@ -61,6 +61,8 @@ pub enum FolderKind {
     /// 공간(계획 83): 세 트리의 리소스를 함께 담는다. 옛 노드는 이 값을 풀지 못하므로 모든 노드가
     /// `folder-workspaces`를 알 때만 쓴다.
     Workspace,
+    /// 호스트(계획 101): 노드와 노드 그룹. 모든 노드가 `folder-hosts`를 알 때만 쓴다.
+    Host,
 }
 
 /// 공간에 걸 수 있는 할당량 차원(VM 폴더 ∪ 네트워크 폴더)
@@ -78,11 +80,12 @@ const WORKSPACE_QUOTA: [QuotaDimension; 10] = [
 ];
 
 impl FolderKind {
-    pub const ALL: [FolderKind; 4] = [
+    pub const ALL: [FolderKind; 5] = [
         FolderKind::Vm,
         FolderKind::Network,
         FolderKind::Storage,
         FolderKind::Workspace,
+        FolderKind::Host,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -91,6 +94,7 @@ impl FolderKind {
             FolderKind::Network => "network",
             FolderKind::Storage => "storage",
             FolderKind::Workspace => "workspace",
+            FolderKind::Host => "host",
         }
     }
 
@@ -111,6 +115,7 @@ impl FolderKind {
             | Kind::LoadBalancer
             | Kind::NetworkMigration => Some(FolderKind::Network),
             Kind::StoragePool => Some(FolderKind::Storage),
+            Kind::Node | Kind::NodeGroup => Some(FolderKind::Host),
             _ => None,
         }
     }
@@ -128,6 +133,7 @@ impl FolderKind {
                 Kind::NetworkMigration,
             ],
             FolderKind::Storage => &[Kind::StoragePool],
+            FolderKind::Host => &[Kind::Node, Kind::NodeGroup],
             FolderKind::Workspace => &[
                 Kind::Vm,
                 Kind::Network,
@@ -136,6 +142,8 @@ impl FolderKind {
                 Kind::LoadBalancer,
                 Kind::NetworkMigration,
                 Kind::StoragePool,
+                Kind::Node,
+                Kind::NodeGroup,
             ],
         }
     }
@@ -157,10 +165,28 @@ impl FolderKind {
                 QuotaDimension::Networks,
                 QuotaDimension::LoadBalancers,
             ],
-            FolderKind::Storage => &[],
+            FolderKind::Storage | FolderKind::Host => &[],
             FolderKind::Workspace => &WORKSPACE_QUOTA,
         }
     }
+}
+
+/// 폴더 `folder`가 `ancestor`이거나 그 하위 트리에 드는지(계획 101). `parents`는 폴더 id → 부모다. 고리나 모르는 폴더는
+/// 거기서 멈춘다.
+pub fn within(
+    parents: &std::collections::BTreeMap<Uuid, Option<Uuid>>,
+    folder: Option<Uuid>,
+    ancestor: Uuid,
+) -> bool {
+    let mut at = folder;
+    for _ in 0..=MAX_FOLDER_DEPTH {
+        match at {
+            Some(id) if id == ancestor => return true,
+            Some(id) => at = parents.get(&id).copied().flatten(),
+            None => return false,
+        }
+    }
+    false
 }
 
 /// 폴더 할당량. 하위 트리 전체의 합에 건다. 칸마다 없으면 그 차원은 상한이 없다.
@@ -507,11 +533,16 @@ mod tests {
             (Workspace, Network, true),
             (Workspace, Storage, true),
             (Workspace, Workspace, true),
+            (Workspace, Host, true),
+            (Host, Host, true),
+            (Host, Vm, false),
+            (Host, Workspace, false),
+            (Vm, Host, false),
         ];
         for (holder, held, ok) in table {
             assert_eq!(holder.accepts(held), ok, "{holder:?} holds {held:?}");
         }
-        let mut union: Vec<Kind> = [Vm, Network, Storage]
+        let mut union: Vec<Kind> = [Vm, Network, Storage, Host]
             .iter()
             .flat_map(|k| k.member_kinds())
             .copied()

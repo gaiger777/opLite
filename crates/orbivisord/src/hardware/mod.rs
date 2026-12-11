@@ -1278,6 +1278,7 @@ mod tests {
         let mut me: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h:8006".into(),
@@ -1517,6 +1518,7 @@ mod tests {
         let mut old: Node = Resource::new(
             "old",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "o:8006".into(),
@@ -2151,6 +2153,7 @@ mod tests {
         let mut old: Node = Resource::new(
             "old",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "o:8006".into(),

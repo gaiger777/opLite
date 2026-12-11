@@ -135,6 +135,13 @@ privileges! {
     /// VM에 GPU 청구 넣기·바꾸기(계획 94 §11 — VM 폴더에 걸림, 폴더 상속). 풀마다 좁히기는 `GpuPoolSpec.allowed_folders`다.
     /// VM 설정을 바꾸는 역할(operator)에 있고 viewer에는 없다.
     GpuUse = "gpu.use",
+    /// VM `placement.node_group`을 이 노드 그룹으로 넣기·바꾸기(계획 101 §3.2 — 그룹 객체에 걸림, 폴더 상속). 바꾼 때만
+    /// 본다. 계획 101 전에 operator가 하던 일이라 operator에 있다.
+    NodeGroupAssign = "node_group.assign",
+    /// 노드 유지보수 들어가기·나오기, 비우기(`drain`), 얼림 풀기(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.
+    NodeMaintain = "node.maintain",
+    /// 노드 대기·깨우기·전원 시험(계획 101 — 노드 객체에 걸림, 폴더 상속). admin만.
+    NodePower = "node.power",
 }
 
 impl Privilege {
@@ -298,6 +305,7 @@ pub fn builtin_privileges(role: Role) -> PrivSet {
                     StorageAllocate,
                     NetworkAssign,
                     AssistantUse,
+                    NodeGroupAssign,
                     VmDisk,
                     NetworkFlows,
                     GpuUse,
@@ -694,7 +702,7 @@ mod tests {
 
     #[test]
     fn privilege_names_round_trip() {
-        assert_eq!(Privilege::ALL.len(), 34);
+        assert_eq!(Privilege::ALL.len(), 37);
         // 계획 69·72·78: 새 권한은 목록 끝(비트 순서 유지)
         assert_eq!(Privilege::ALL[26], Privilege::BackupFileRestore);
         assert_eq!(Privilege::BackupFileRestore.as_str(), "backup.file_restore");
@@ -715,8 +723,13 @@ mod tests {
         assert_eq!(Privilege::ALL[32], Privilege::VmFleetMove);
         assert_eq!(Privilege::VmFleetMove.as_str(), "vm.fleet_move");
         // 계획 94
-        assert_eq!(Privilege::ALL.last(), Some(&Privilege::GpuUse));
+        assert_eq!(Privilege::ALL[33], Privilege::GpuUse);
         assert_eq!(Privilege::GpuUse.as_str(), "gpu.use");
+        // 계획 101
+        assert_eq!(Privilege::ALL[34], Privilege::NodeGroupAssign);
+        assert_eq!(Privilege::NodeGroupAssign.as_str(), "node_group.assign");
+        assert_eq!(Privilege::ALL.last(), Some(&Privilege::NodePower));
+        assert_eq!(Privilege::NodeMaintain.as_str(), "node.maintain");
         assert!(Privilege::ALL.len() <= 64);
         for (i, p) in Privilege::ALL.iter().enumerate() {
             assert_eq!(*p as usize, i);
@@ -1026,6 +1039,8 @@ mod tests {
             Kind::StoragePool,
             Kind::Router,
             Kind::FloatingIp,
+            Kind::Node,
+            Kind::NodeGroup,
         ] {
             g.target = GrantTarget::Object {
                 kind,
@@ -1033,7 +1048,7 @@ mod tests {
             };
             assert_eq!(g.validate(), Ok(()));
         }
-        for kind in [Kind::Volume, Kind::Folder, Kind::Node, Kind::Backup] {
+        for kind in [Kind::Volume, Kind::Folder, Kind::Backup] {
             g.target = GrantTarget::Object {
                 kind,
                 id: Uuid::from_u128(2),

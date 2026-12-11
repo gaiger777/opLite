@@ -109,6 +109,8 @@ fn reserve_for(s: &str) -> ReserveFor {
 /// `node-group create`의 spec(모양 검사를 먼저 한다)
 fn create_spec(a: &GroupCreate) -> anyhow::Result<NodeGroupSpec> {
     let spec = NodeGroupSpec {
+        folder: None,
+        ha_reserve: None,
         nodes: a.nodes.clone(),
         selector: a.selector.clone(),
         auto_gpu: a.auto_gpu.then(|| GpuAuto {

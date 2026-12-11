@@ -505,6 +505,7 @@ mod tests {
         let mut node = Resource::new(
             format!("n{n}"),
             NodeSpec {
+                folder: None,
                 address: format!("10.0.0.{n}:8007"),
                 maintenance: false,
                 witness: false,

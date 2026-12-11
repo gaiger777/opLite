@@ -519,11 +519,11 @@ pub(crate) fn refused(node: &Node, skip: &orbivisor_types::dpm::Skip) -> ApiErro
         (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn standby_node(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
     Query(q): Query<StandbyQuery>,
 ) -> Result<Response, ApiError> {
-    state.authorize(&principal, Action::Operate, NodePowerSpec::KIND)?;
+    // 경로표가 이 노드의 `node.power`를 봤다(계획 101).
     require_feature(&state.cluster, DPM)?;
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     let plan = judge(&state, &node, q.ignore_limits).await?;
@@ -574,11 +574,11 @@ pub struct PowerTestQuery {
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn power_test_node(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
     Query(q): Query<PowerTestQuery>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    state.authorize(&principal, Action::Operate, NodePowerSpec::KIND)?;
+    // 경로표가 이 노드의 `node.power`를 봤다(계획 101).
     let secs = q.wake_after_secs.unwrap_or(DEFAULT_TEST_WAKE_AFTER_SECS);
     if !(1..=MAX_TEST_WAKE_AFTER_SECS).contains(&secs) {
         return Err(ApiError::bad_request(format!(
@@ -679,10 +679,10 @@ fn target(node: &Node) -> orbivisor_types::audit::AuditTarget {
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn wake_node(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
 ) -> Result<(StatusCode, Json<Task>), ApiError> {
-    state.authorize(&principal, Action::Operate, NodePowerSpec::KIND)?;
+    // 경로표가 이 노드의 `node.power`를 봤다(계획 101).
     require_feature(&state.cluster, DPM)?;
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     let power = stored(&state, node.id)?.ok_or_else(|| not_set(&node))?;

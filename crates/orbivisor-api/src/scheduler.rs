@@ -77,6 +77,8 @@ pub struct Inventory {
     pub gpu_pools: Vec<GpuPool>,
     /// 노드 그룹(계획 94 §8 — 멤버는 리더가 계산한 `status.members`). 비면 그룹이 배치에 주는 영향이 없다.
     pub node_groups: Vec<NodeGroup>,
+    /// 폴더 id → 부모(계획 101 — 예약 `for: folder`의 하위 트리 판정). 그런 예약이 있는 그룹이 없으면 읽지 않아 비어 있다.
+    pub folder_parents: BTreeMap<Uuid, Option<Uuid>>,
 }
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
@@ -175,6 +177,19 @@ impl Inventory {
             node_groups: cluster.list::<NodeGroupSpec>()?.1,
             ..Self::default()
         };
+        if inv.node_groups.iter().any(|g| {
+            g.spec
+                .reserve
+                .as_ref()
+                .is_some_and(|r| r.for_ == ReserveFor::Folder)
+        }) {
+            inv.folder_parents = cluster
+                .list::<orbivisor_types::folder::FolderSpec>()?
+                .1
+                .into_iter()
+                .map(|f| (f.id, f.spec.parent))
+                .collect();
+        }
         let settings = cluster
             .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
             .map(|s| s.spec);
@@ -601,6 +616,11 @@ impl Inventory {
 }
 
 impl Inventory {
+    /// 폴더 `folder`(VM 폴더)가 `ancestor`이거나 그 하위 트리에 드는지(계획 101). 어느 쪽이든 없으면 거짓이다.
+    pub fn within_folder(&self, folder: Option<Uuid>, ancestor: Option<Uuid>) -> bool {
+        ancestor.is_some_and(|a| orbivisor_types::folder::within(&self.folder_parents, folder, a))
+    }
+
     /// 노드 `node`가 노드 그룹 `group`의 멤버인지(상태 멤버)
     pub fn in_node_group(&self, group: &str, node: &Node) -> bool {
         is_member(&self.node_groups, group, &node.name)
@@ -661,9 +681,16 @@ impl Inventory {
             .iter()
             .filter(|g| g.spec.reserve.is_some() && self.in_node_group(&g.name, node))
         {
-            if reserve_effect(&g.spec, gpu_vm, labels) == ReserveEffect::Forbidden {
+            let in_folder = self.within_folder(spec.folder, g.spec.folder);
+            if reserve_effect(&g.spec, gpu_vm, labels, in_folder) == ReserveEffect::Forbidden {
                 let tag = match g.spec.reserve.as_ref().map(|r| &r.for_) {
                     Some(ReserveFor::Labels(tag)) => Some(tag.clone()),
+                    Some(ReserveFor::Folder) => {
+                        return Err(FitError::FolderReserved {
+                            node: name.clone(),
+                            group: g.name.clone(),
+                        });
+                    }
                     _ => None,
                 };
                 return Err(FitError::GpuReserved {
@@ -751,6 +778,11 @@ pub enum FitError {
         group: String,
         tag: Option<String>,
     },
+    /// 다른 폴더(공간) 전용 그룹의 노드(계획 101 — 예약 `for: folder` hard)
+    FolderReserved {
+        node: String,
+        group: String,
+    },
 }
 
 impl FitError {
@@ -762,6 +794,7 @@ impl FitError {
             FitError::GpuMemory { .. } => "overcommit_memory",
             FitError::NodeGroup { .. } => "node_group",
             FitError::GpuReserved { .. } => "gpu_reserved",
+            FitError::FolderReserved { .. } => "folder_reserved",
         }
     }
 }
@@ -798,6 +831,10 @@ impl std::fmt::Display for FitError {
                     "node {node:?} is reserved by node group {group:?} for GPU VMs"
                 ),
             },
+            FitError::FolderReserved { node, group } => write!(
+                f,
+                "node {node:?} is dedicated by node group {group:?} to VMs in its folder"
+            ),
         }
     }
 }
@@ -1834,6 +1871,8 @@ pub struct HaCapacity {
     pub used_mib: u64,
     /// 이 VM의 메모리
     pub need_mib: u64,
+    /// 모자란 것이 노드 그룹의 N+1(계획 101 §3.4)이면 그 그룹 이름. 없으면 클러스터 설정 `ha_reserve`다.
+    pub group: Option<String>,
 }
 
 /// HA를 켠(`started`) VM을 켜도 HA 용량 예약(설정 `ha_reserve`)이 남는지 메모리 합으로 본다(조합은 보지
@@ -1841,9 +1880,6 @@ pub struct HaCapacity {
 /// 표시 없는 노드이고, `used`는 그 노드들에 놓인 켜진 VM(이 VM 빼고, 마이그레이션 중이면 원본에 한 번)과
 /// 유지보수(비우기)·종료 중인(얼리기 빼고) HA 가능 노드에 놓인 켜진 `started` HA VM(곧 대상 노드로 온다)이다.
 pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<(), HaCapacity> {
-    let Some(reserve) = settings.ha_reserve else {
-        return Ok(());
-    };
     if !vm
         .spec
         .ha
@@ -1852,26 +1888,42 @@ pub fn ha_capacity(inv: &Inventory, settings: &SettingsSpec, vm: &Vm) -> Result<
     {
         return Ok(());
     }
-    let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, vm.id);
     // 오버커밋 한도가 있으면 보통 메모리끼리 견준다(hugepages VM은 풀에서 쓴다 — 계획 86).
     let need_mib = match inv.limits {
         Some(_) => u64::from(vm_small_mib(vm)),
         None => u64::from(vm.spec.memory_mib),
     };
-    if used_mib + need_mib <= capacity_mib.saturating_sub(reserve_mib) {
-        return Ok(());
+    let fits = |reserve: HaReserve, members: Option<&[String]>, group: Option<&String>| {
+        let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, vm.id, members);
+        if used_mib + need_mib <= capacity_mib.saturating_sub(reserve_mib) {
+            return Ok(());
+        }
+        Err(HaCapacity {
+            capacity_mib,
+            reserve_mib,
+            used_mib,
+            need_mib,
+            group: group.cloned(),
+        })
+    };
+    if let Some(reserve) = settings.ha_reserve {
+        fits(reserve, None, None)?;
     }
-    Err(HaCapacity {
-        capacity_mib,
-        reserve_mib,
-        used_mib,
-        need_mib,
-    })
+    // 계획 101 §3.4: hard로 놓이는 그룹에 N+1이 있으면 그 그룹 멤버만으로 같은 셈
+    if let Some(p) = &vm.spec.placement
+        && p.mode == Strictness::Hard
+        && let Some(name) = &p.node_group
+        && let Some(g) = inv.node_groups.iter().find(|g| &g.name == name)
+        && let Some(reserve) = g.spec.ha_reserve
+    {
+        fits(reserve, Some(&g.status.members), Some(name))?;
+    }
+    Ok(())
 }
 
 /// HA 용량 예약이 지금 지켜지는지(N+1 판정의 `reserve`, 계획 81): [`ha_capacity`]와 같은 메모리 합으로 켜진 VM 모두를 센다.
 pub fn reserve_check(inv: &Inventory, reserve: HaReserve) -> ReserveCheck {
-    let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, Uuid::nil());
+    let (capacity_mib, reserve_mib, used_mib) = ha_room(inv, reserve, Uuid::nil(), None);
     ReserveCheck {
         capacity_mib,
         reserve_mib,
@@ -1882,8 +1934,15 @@ pub fn reserve_check(inv: &Inventory, reserve: HaReserve) -> ReserveCheck {
 
 /// [`ha_capacity`]의 셈: 대상 노드의 메모리 합, 예약 몫, `skip` 말고 쓰는 메모리(MiB). 오버커밋 한도가 있으면(계획 86)
 /// 노드 메모리 대신 할당 가능 메모리(보통 메모리 × 비율)를, 할당 대신 보통 메모리 몫([`vm_small_mib`])을 센다 — 두
-/// 분모(hugepages 포함·보통 메모리)가 섞이지 않게. 없으면 지금 셈 그대로다.
-fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
+/// 분모(hugepages 포함·보통 메모리)가 섞이지 않게. 없으면 지금 셈 그대로다. `members`가 있으면 그 이름의 노드만
+/// 본다(계획 101 그룹 N+1).
+fn ha_room(
+    inv: &Inventory,
+    reserve: HaReserve,
+    skip: Uuid,
+    members: Option<&[String]>,
+) -> (u64, u64, u64) {
+    let member = |n: &Node| members.is_none_or(|m| m.contains(&n.name));
     let memory = |n: &Node| match &inv.limits {
         Some(l) => overcommit::allocatable(n, l).memory_mib,
         None => n.status.memory_mib,
@@ -1892,7 +1951,11 @@ fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
         .nodes
         .iter()
         .filter(|n| {
-            ha_capable(n) && n.status.online && !n.spec.maintenance && n.status.shutdown.is_none()
+            member(n)
+                && ha_capable(n)
+                && n.status.online
+                && !n.spec.maintenance
+                && n.status.shutdown.is_none()
         })
         .collect();
     let capacity_mib: u64 = targets.iter().map(|n| memory(n)).sum();
@@ -1907,6 +1970,7 @@ fn ha_room(inv: &Inventory, reserve: HaReserve, skip: Uuid) -> (u64, u64, u64) {
     let leaving = |id: Uuid| {
         inv.nodes.iter().any(|n| {
             n.id == id
+                && member(n)
                 && ha_capable(n)
                 && (n.spec.maintenance
                     || n.status
@@ -1965,6 +2029,7 @@ mod tests {
         let mut n = Resource::new(
             "n",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -2485,6 +2550,7 @@ mod tests {
         assert_eq!(
             ha_capacity(&inv, &one, &me),
             Err(HaCapacity {
+                group: None,
                 capacity_mib: 8000,
                 reserve_mib: 4000,
                 used_mib: 2000,
@@ -2557,6 +2623,7 @@ mod tests {
         assert_eq!(
             ha_capacity(&inv, &half, &me),
             Err(HaCapacity {
+                group: None,
                 capacity_mib: 4000,
                 reserve_mib: 2000,
                 used_mib: 1000,
@@ -2624,6 +2691,7 @@ mod tests {
         assert_eq!(
             ha_capacity(&inv, &quarter, &me),
             Err(HaCapacity {
+                group: None,
                 capacity_mib: 8000,
                 reserve_mib: 2000,
                 used_mib: 3000,
@@ -4585,6 +4653,7 @@ mod tests {
             },
         );
         g.status = NodeGroupStatus {
+            overlaps: vec![],
             members: members.iter().map(|m| m.to_string()).collect(),
         };
         g

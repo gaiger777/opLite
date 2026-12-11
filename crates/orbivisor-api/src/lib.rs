@@ -317,6 +317,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(updates::upgrade_node))
         .routes(routes!(drain::drain_node))
         .routes(routes!(drain::unfreeze_node))
+        .routes(routes!(drain::set_node_maintenance))
         .routes(routes!(
             node_fence::get_node_fence,
             node_fence::put_node_fence,

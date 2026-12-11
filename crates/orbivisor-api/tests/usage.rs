@@ -779,6 +779,7 @@ async fn usage_needs_every_node_to_meter() {
     let mut old: Resource<NodeSpec, NodeStatus> = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),

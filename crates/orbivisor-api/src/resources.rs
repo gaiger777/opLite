@@ -249,7 +249,6 @@ macro_rules! root_kinds {
 
 root_kinds!(
     VmwareMigrationSpec,
-    NodeSpec,
     SecurityGroupSpec,
     BackupJobSpec,
     HaGroupSpec,
@@ -257,8 +256,7 @@ root_kinds!(
     AlertRuleSpec,
     PlacementRuleSpec,
     RecoveryPlanSpec,
-    GpuPoolSpec,
-    NodeGroupSpec
+    GpuPoolSpec
 );
 
 macro_rules! in_folder {
@@ -273,7 +271,13 @@ macro_rules! in_folder {
     )*};
 }
 
-in_folder!(VmSpec, NetworkSpec, StoragePoolSpec);
+in_folder!(
+    VmSpec,
+    NetworkSpec,
+    StoragePoolSpec,
+    NodeSpec,
+    NodeGroupSpec
+);
 
 impl Visible for VolumeSpec {
     const SCOPED: bool = true;
@@ -1195,6 +1199,16 @@ pub async fn update_node(
         witness: node.spec.witness,
         ..req.spec
     };
+    // 폴더(계획 101)는 `POST /folders/{id}/members`로만 바꾼다. 칸이 없으면 그대로다.
+    match spec.folder {
+        None => spec.folder = node.spec.folder,
+        Some(f) if Some(f) != node.spec.folder => {
+            return Err(ApiError::bad_request(
+                "move a node between folders with POST /folders/{id}/members",
+            ));
+        }
+        Some(_) => {}
+    }
     if let Some(roles) = &mut spec.roles {
         roles.sort();
         roles.dedup();

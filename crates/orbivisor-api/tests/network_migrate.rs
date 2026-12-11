@@ -606,6 +606,7 @@ async fn add_dead_node(env: &Env, name: &str) -> Uuid {
     let mut r: Resource<NodeSpec, orbivisor_types::node::NodeStatus> = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.9:1".into(),

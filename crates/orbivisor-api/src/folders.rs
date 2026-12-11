@@ -15,7 +15,7 @@ use orbivisor_types::folder::{
     Folder, FolderKind, FolderQuota, FolderSpec, FolderStatus, MAX_FOLDERS,
 };
 use orbivisor_types::network::NetworkSpec;
-use orbivisor_types::node::{FOLDER_WORKSPACES, FOLDERS, NUMA};
+use orbivisor_types::node::{FOLDER_HOSTS, FOLDER_WORKSPACES, FOLDERS, NUMA};
 use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::storage::StoragePoolSpec;
 use orbivisor_types::vm::VmSpec;
@@ -258,6 +258,9 @@ pub async fn create_folder(
     if req.kind == FolderKind::Workspace {
         require_feature(&state.cluster, FOLDER_WORKSPACES)?;
     }
+    if req.kind == FolderKind::Host {
+        require_feature(&state.cluster, FOLDER_HOSTS)?;
+    }
     let id = Uuid::now_v7();
     let spec = FolderSpec {
         name: req.name,
@@ -380,6 +383,9 @@ pub async fn patch_folder(
     let mut converted = false;
     if let Some(kind) = req.kind.filter(|k| *k != folder.spec.kind) {
         require_feature(&state.cluster, FOLDER_WORKSPACES)?;
+        if kind == FolderKind::Host || folder.spec.kind == FolderKind::Host {
+            require_feature(&state.cluster, FOLDER_HOSTS)?;
+        }
         if kind != FolderKind::Workspace && folder.spec.kind != FolderKind::Workspace {
             return Err(ApiError::bad_request(format!(
                 "a {} folder can only be converted to a workspace",
@@ -510,7 +516,7 @@ pub async fn delete_folder(
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemberRef {
-    /// `vm`(템플릿 포함), `network`, `storage-pool`
+    /// `vm`(템플릿 포함), `network`, `storage-pool`, `node`·`node-group`(계획 101)
     #[schema(value_type = String)]
     pub kind: Kind,
     /// 이름이나 id
@@ -713,6 +719,27 @@ async fn move_one(
             move_resource!(
                 orbivisor_types::network_migration::NetworkMigrationSpec,
                 |_: &_, _: &_| Ok::<_, ApiError>(())
+            )
+        }
+        // 계획 101: 호스트 폴더. 옛 노드는 노드·그룹의 `folder` 칸을 풀지 못한다. 공간 전용 그룹을 옮기면 새 폴더에서
+        // 다른 전용 그룹과 겹치는지 다시 본다.
+        Kind::Node => {
+            require_feature(&state.cluster, FOLDER_HOSTS)?;
+            move_resource!(orbivisor_types::node::NodeSpec, |_: &_, _: &_| Ok::<
+                _,
+                ApiError,
+            >(
+                ()
+            ))
+        }
+        Kind::NodeGroup => {
+            require_feature(&state.cluster, FOLDER_HOSTS)?;
+            move_resource!(
+                orbivisor_types::gpu::NodeGroupSpec,
+                |r: &orbivisor_types::gpu::NodeGroup,
+                 spec: &orbivisor_types::gpu::NodeGroupSpec| {
+                    crate::node_groups::check(state, spec, Some(r.id))
+                }
             )
         }
         _ => unreachable!("FolderKind::of"),

@@ -270,10 +270,15 @@ fn schedule_error(e: ScheduleError) -> ApiError {
 /// HA 용량 예약을 넘으면 409 `ha_capacity`(`details`에 MiB 단위 셈)
 pub(crate) fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
     let free = c.capacity_mib.saturating_sub(c.reserve_mib + c.used_mib);
+    let scope = c
+        .group
+        .as_ref()
+        .map(|g| format!(" in node group {g:?}"))
+        .unwrap_or_default();
     let mut e = ApiError::conflict(
         "ha_capacity",
         format!(
-            "starting HA VM {:?} ({} MiB) would use capacity reserved for HA recovery: {free} MiB left of {} MiB ({} MiB reserved, {} MiB used)",
+            "starting HA VM {:?} ({} MiB) would use capacity reserved for HA recovery{scope}: {free} MiB left of {} MiB ({} MiB reserved, {} MiB used)",
             vm.name, c.need_mib, c.capacity_mib, c.reserve_mib, c.used_mib
         ),
     );
@@ -282,6 +287,7 @@ pub(crate) fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
         "reserve_mib": c.reserve_mib,
         "used_mib": c.used_mib,
         "need_mib": c.need_mib,
+        "group": c.group,
     }));
     e
 }
@@ -988,7 +994,45 @@ pub(crate) fn check_attachments(
             }
         }
     }
-    check_gpu_use(state, principal, spec, current)
+    check_gpu_use(state, principal, spec, current)?;
+    check_node_group_use(state, principal, spec, current)
+}
+
+/// 노드 그룹 배치를 넣거나 바꾸면(계획 101 §3.2) 그 그룹의 `node_group.assign`(403)을 본다. 그대로이거나 빼기만 하면 보지
+/// 않는다. 없는 그룹은 검증이 400을 낸다.
+pub(crate) fn check_node_group_use(
+    state: &AppState,
+    principal: &Principal,
+    spec: &VmSpec,
+    current: Option<&VmSpec>,
+) -> Result<(), ApiError> {
+    let group_of = |s: &VmSpec| s.placement.as_ref().and_then(|p| p.node_group.clone());
+    let Some(name) = group_of(spec) else {
+        return Ok(());
+    };
+    if current.is_some_and(|c| group_of(c).as_ref() == Some(&name)) {
+        return Ok(());
+    }
+    let Some(group) = state
+        .cluster
+        .get_by_name::<orbivisor_types::gpu::NodeGroupSpec>(&name)?
+    else {
+        return Ok(());
+    };
+    if !state.authz.allows(
+        principal,
+        Privilege::NodeGroupAssign,
+        crate::authz::AuthzObject::authz_target(&group),
+    ) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            format!(
+                "permission denied: placing a VM in node group {name:?} needs node_group.assign on it"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// GPU 청구를 넣거나 바꾸면(계획 94 §11) VM 폴더의 `gpu.use`(403)와 청한 풀마다 `allowed_folders`(비면 모두 — VM 폴더나 그

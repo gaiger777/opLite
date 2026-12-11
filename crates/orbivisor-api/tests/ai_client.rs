@@ -1112,6 +1112,7 @@ async fn the_settings_test_works_while_disabled_and_never_connects_from_a_non_eg
     let mut other: Node = Resource::new(
         "node2",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.7:8006".into(),

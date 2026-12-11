@@ -53,6 +53,9 @@ pub(crate) enum Obj {
     Export,
     /// 볼륨 스냅샷(계획 88) — 그 볼륨의 풀이 주인
     VolumeSnapshot,
+    /// 노드·노드 그룹(계획 101 — 호스트 폴더)
+    Node,
+    NodeGroup,
 }
 
 /// 경로가 요구하는 것
@@ -138,8 +141,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         Object(Vm, VmFleetMove),
     ),
     // 노드
-    ("GET", "/nodes", Root(ClusterRead)),
-    ("GET", "/nodes/{key}", Root(ClusterRead)),
+    // 계획 101: 노드 목록·조회는 호스트 폴더를 따른다(목록은 볼 수 있는 것만, 루트 `cluster.read`면 모두).
+    ("GET", "/nodes", List),
+    ("GET", "/nodes/{key}", Read(Node)),
     ("PUT", "/nodes/{key}", Root(ClusterAdmin)),
     ("DELETE", "/nodes/{key}", Root(ClusterAdmin)),
     ("GET", "/nodes/{key}/disks", Root(ClusterRead)),
@@ -157,16 +161,22 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 용량 예측(계획 81): 모든 노드의 용량·기록을 보이므로 루트 `cluster.read`
     ("GET", "/forecast", Root(ClusterRead)),
     ("POST", "/nodes/{key}/upgrade", Root(ClusterAdmin)),
-    ("POST", "/nodes/{key}/drain", Root(ClusterAdmin)),
-    ("POST", "/nodes/{key}/unfreeze", Root(ClusterAdmin)),
+    // 계획 101: 유지보수·비우기·얼림 풀기는 노드의 `node.maintain`(호스트 폴더로 위임)
+    ("POST", "/nodes/{key}/drain", Object(Node, NodeMaintain)),
+    ("POST", "/nodes/{key}/unfreeze", Object(Node, NodeMaintain)),
+    (
+        "POST",
+        "/nodes/{key}/maintenance",
+        Object(Node, NodeMaintain),
+    ),
     ("POST", "/nodes/{key}/forget-ports", Root(ClusterAdmin)),
     ("GET", "/nodes/{key}/fence", Root(ClusterAdmin)),
     ("PUT", "/nodes/{key}/fence", Root(ClusterAdmin)),
     ("DELETE", "/nodes/{key}/fence", Root(ClusterAdmin)),
     ("POST", "/nodes/{key}/fence-test", Root(ClusterAdmin)),
     // 노드 하드웨어(계획 82): 부품 건강·센서 값은 루트 `cluster.read`
-    ("GET", "/nodes/{key}/hardware", Root(ClusterRead)),
-    ("GET", "/nodes/{key}/power", Root(ClusterRead)),
+    ("GET", "/nodes/{key}/hardware", Read(Node)),
+    ("GET", "/nodes/{key}/power", Read(Node)),
     // 하드웨어 감시 설정(BMC 비밀번호 — 펜싱과 같이 admin)
     ("GET", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
     ("PUT", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
@@ -184,9 +194,10 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/nodes/{key}/power-settings", Root(ClusterRead)),
     ("PUT", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
     ("DELETE", "/nodes/{key}/power-settings", Root(ClusterAdmin)),
-    ("POST", "/nodes/{key}/standby", Root(ClusterAdmin)),
-    ("POST", "/nodes/{key}/wake", Root(ClusterAdmin)),
-    ("POST", "/nodes/{key}/power-test", Root(ClusterAdmin)),
+    // 계획 101: 대기·깨우기·전원 시험은 노드의 `node.power`(호스트 폴더로 위임)
+    ("POST", "/nodes/{key}/standby", Object(Node, NodePower)),
+    ("POST", "/nodes/{key}/wake", Object(Node, NodePower)),
+    ("POST", "/nodes/{key}/power-test", Object(Node, NodePower)),
     // DPM(계획 93-6): 상태·미리 보기는 루트 `cluster.read`, 추천 적용은 노드를 끄는 일이라 admin
     ("GET", "/dpm", Root(ClusterRead)),
     ("POST", "/dpm/preview", Root(ClusterRead)),
@@ -221,9 +232,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/ai/proposals/{id}/reject", Root(AssistantUse)),
     ("GET", "/ai/usage", Root(AssistantUse)),
     // 지표: 노드·클러스터는 루트 읽기, VM·풀은 그 객체
-    ("GET", "/nodes/{key}/metrics", Root(ClusterRead)),
+    ("GET", "/nodes/{key}/metrics", Read(Node)),
     ("GET", "/metrics/nodes", Root(ClusterRead)),
-    ("GET", "/nodes/{key}/metrics/history", Root(ClusterRead)),
+    ("GET", "/nodes/{key}/metrics/history", Read(Node)),
     ("GET", "/metrics/cluster", Root(ClusterRead)),
     // 에너지(계획 93-2): 노드 읽기와 같다.
     ("GET", "/energy", Root(ClusterRead)),
@@ -415,9 +426,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/gpu-pools/{key}", Root(ClusterRead)),
     ("PUT", "/gpu-pools/{key}", Root(ClusterAdmin)),
     ("DELETE", "/gpu-pools/{key}", Root(ClusterAdmin)),
-    ("GET", "/node-groups", Root(ClusterRead)),
+    ("GET", "/node-groups", List),
     ("POST", "/node-groups", Root(ClusterAdmin)),
-    ("GET", "/node-groups/{key}", Root(ClusterRead)),
+    ("GET", "/node-groups/{key}", Read(NodeGroup)),
     ("PUT", "/node-groups/{key}", Root(ClusterAdmin)),
     ("DELETE", "/node-groups/{key}", Root(ClusterAdmin)),
     ("GET", "/gpus", Root(ClusterRead)),
@@ -975,6 +986,14 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
         StoragePool => get::<StoragePoolSpec>(cluster, key)?.map(|p| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&p)),
             missing: missing::<StoragePoolSpec>(key),
+        }),
+        Node => get::<orbivisor_types::node::NodeSpec>(cluster, key)?.map(|n| Found {
+            owned: object(crate::authz::AuthzObject::authz_target(&n)),
+            missing: missing::<orbivisor_types::node::NodeSpec>(key),
+        }),
+        NodeGroup => get::<orbivisor_types::gpu::NodeGroupSpec>(cluster, key)?.map(|g| Found {
+            owned: object(crate::authz::AuthzObject::authz_target(&g)),
+            missing: missing::<orbivisor_types::gpu::NodeGroupSpec>(key),
         }),
         Folder => get::<FolderSpec>(cluster, key)?.map(|f| Found {
             owned: object(AuthzTarget::Folder(f.id)),

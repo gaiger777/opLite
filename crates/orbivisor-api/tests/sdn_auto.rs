@@ -107,6 +107,7 @@ impl Rig {
         let mut node: Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: format!("10.0.0.{n}:8006"),
                 maintenance: false,

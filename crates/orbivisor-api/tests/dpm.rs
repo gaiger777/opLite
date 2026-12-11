@@ -187,6 +187,7 @@ async fn add_node(env: &Env, name: &str, i: usize) -> Uuid {
     let mut node: Node = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.2:0".into(),
@@ -743,6 +744,7 @@ async fn a_new_leader_continues_or_reverts_an_evacuation() {
     let mut me: Node = Resource::new(
         "second",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.3:0".into(),

@@ -342,6 +342,7 @@ async fn remotes_wait_until_every_node_runs_this_build() {
     let mut node: Resource<NodeSpec, NodeStatus> = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.9:8006".into(),

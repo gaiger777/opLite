@@ -1232,6 +1232,7 @@ mod pool_identity_tests {
             let mut n: Node = Resource::new(
                 name,
                 NodeSpec {
+                    folder: None,
                     address: "a".into(),
                     maintenance: false,
                     witness: false,
@@ -1387,6 +1388,7 @@ mod tests {
             let mut node: Node = Resource::new(
                 format!("n{n}"),
                 NodeSpec {
+                    folder: None,
                     address: "a".into(),
                     maintenance: false,
                     witness: false,
@@ -1664,6 +1666,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -1840,6 +1843,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -1982,6 +1986,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             crate::node::NodeSpec {
+                folder: None,
                 address: "10.0.0.1:8007".into(),
                 maintenance: false,
                 witness: false,
@@ -2083,6 +2088,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -2239,6 +2245,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             crate::node::NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -2566,6 +2573,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             crate::node::NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),

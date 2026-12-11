@@ -747,6 +747,7 @@ async fn replicate_requests_are_checked() {
     let mut node: Resource<NodeSpec, NodeStatus> = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.9:8006".into(),
@@ -1080,6 +1081,7 @@ async fn incremental_backups_need_a_remote_that_knows_them() {
     let mut node: Resource<NodeSpec, NodeStatus> = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.9:8006".into(),

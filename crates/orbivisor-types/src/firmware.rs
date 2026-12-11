@@ -174,6 +174,7 @@ mod tests {
         let mut n: Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: format!("{name}:8007"),

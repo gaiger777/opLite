@@ -625,6 +625,7 @@ async fn a_vm_moved_after_the_plan_stays_on_its_new_node() {
     let mut other: Resource<NodeSpec, _> = Resource::new(
         "node2",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),

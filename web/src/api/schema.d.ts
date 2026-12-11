@@ -4479,6 +4479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/nodes/{key}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드 유지보수 들어가기·나오기(계획 101 — 노드의 `node.maintain`, 호스트 폴더로 위임). 들어가기는 표시만 하고 VM을
+         *     옮기지 않는다(`POST /nodes/{key}/drain`이 옮긴다). 이미 그 값이면 그대로 200이다.
+         */
+        post: operations["set_node_maintenance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes/{key}/metrics": {
         parameters: {
             query?: never;
@@ -11188,6 +11208,14 @@ export interface components {
                 /** @description GPU가 있는 노드를 자동으로 */
                 auto_gpu?: components["schemas"]["GpuAuto"];
                 description?: string;
+                /**
+                 * Format: uuid
+                 * @description 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+                 *     폴더 하위 트리의 VM만 반긴다.
+                 */
+                folder?: string;
+                /** @description 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리 */
+                ha_reserve?: components["schemas"]["HaReserve"];
                 /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
                 metadata?: {
                     [key: string]: string;
@@ -13947,7 +13975,7 @@ export interface components {
          * @description 폴더 트리의 종류
          * @enum {string}
          */
-        FolderKind: "vm" | "network" | "storage" | "workspace";
+        FolderKind: "vm" | "network" | "storage" | "workspace" | "host";
         FolderPatch: {
             /**
              * @description 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
@@ -15922,6 +15950,11 @@ export interface components {
             capacity_bytes?: number;
             /** @description 네트워크의 첫 서브넷 */
             cidr?: string;
+            /**
+             * Format: int32
+             * @description 노드 그룹 멤버 수(계획 101)
+             */
+            members?: number;
             /** Format: int32 */
             memory_mib?: number;
             /** @description 라우터의 바깥 네트워크, 유동 IP·부하 분산기의 네트워크 */
@@ -15933,6 +15966,8 @@ export interface components {
             node?: string;
             /** @description VM 상태 */
             phase?: components["schemas"]["VmPhase"];
+            /** @description 노드 상태(`online`·`offline`·`maintenance`·`witness`, 계획 101) */
+            state?: string;
             /** @description 템플릿 VM */
             template?: boolean;
             /** @description 네트워크 종류(`bridge`·`vlan`·`vxlan`·`sdn`·`provider`)나 풀 백엔드(`dir`·`nfs`·…) */
@@ -17574,6 +17609,14 @@ export interface components {
                     /** @description GPU가 있는 노드를 자동으로 */
                     auto_gpu?: components["schemas"]["GpuAuto"];
                     description?: string;
+                    /**
+                     * Format: uuid
+                     * @description 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+                     *     폴더 하위 트리의 VM만 반긴다.
+                     */
+                    folder?: string;
+                    /** @description 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리 */
+                    ha_reserve?: components["schemas"]["HaReserve"];
                     /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
                     metadata?: {
                         [key: string]: string;
@@ -17592,6 +17635,8 @@ export interface components {
                 status: {
                     /** @description 멤버 노드 이름(이름 순) */
                     members?: string[];
+                    /** @description 멤버가 겹치는 다른 공간 전용 그룹(계획 101 §3.3 — 셀렉터·GPU 자동 멤버가 나중에 겹친 때). 비면 없다. */
+                    overlaps?: string[];
                 };
             }[];
             /** Format: int64 */
@@ -17614,6 +17659,11 @@ export interface components {
                 spec: {
                     /** @description API 주소 (`host:port`) */
                     address: string;
+                    /**
+                     * Format: uuid
+                     * @description 호스트 폴더나 공간(계획 101). 없으면 루트이고 쓰지 않아 옛 노드도 푼다. 바꾸기는 `POST /folders/{id}/members`로만.
+                     */
+                    folder?: string;
                     /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
                     gpu?: components["schemas"]["NodeGpuConfig"];
                     /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
@@ -19081,6 +19131,11 @@ export interface components {
         MacAddr: string;
         /** @enum {string} */
         MachineType: "q35" | "virt";
+        /** @description `POST /nodes/{key}/maintenance`의 본문 */
+        MaintenanceRequest: {
+            /** @description 참이면 유지보수에 들어가고(VM을 옮기지 않는다 — 비우기는 `drain`), 거짓이면 나온다. */
+            enabled: boolean;
+        };
         /**
          * @description 객체를 관리하는 도구(`orbivisor.io/managed-by` 레이블과 설정 이력의 출처)
          * @enum {string}
@@ -19409,7 +19464,7 @@ export interface components {
         MemberRef: {
             /** @description 이름이나 id */
             key: string;
-            /** @description `vm`(템플릿 포함), `network`, `storage-pool` */
+            /** @description `vm`(템플릿 포함), `network`, `storage-pool`, `node`·`node-group`(계획 101) */
             kind: string;
         };
         /**
@@ -20236,6 +20291,14 @@ export interface components {
             /** @description GPU가 있는 노드를 자동으로 */
             auto_gpu?: components["schemas"]["GpuAuto"];
             description?: string;
+            /**
+             * Format: uuid
+             * @description 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+             *     폴더 하위 트리의 VM만 반긴다.
+             */
+            folder?: string;
+            /** @description 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리 */
+            ha_reserve?: components["schemas"]["HaReserve"];
             /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
             metadata?: {
                 [key: string]: string;
@@ -20254,6 +20317,8 @@ export interface components {
         NodeGroupStatus: {
             /** @description 멤버 노드 이름(이름 순) */
             members?: string[];
+            /** @description 멤버가 겹치는 다른 공간 전용 그룹(계획 101 §3.3 — 셀렉터·GPU 자동 멤버가 나중에 겹친 때). 비면 없다. */
+            overlaps?: string[];
         };
         /** @description 노드가 가진 도구 ISO(`/usr/share/orbivisor/guest-tools/`). 없으면 그 노드에서는 도구 CD를 달 수 없다. */
         NodeGuestTools: {
@@ -20802,6 +20867,11 @@ export interface components {
         NodeSpec: {
             /** @description API 주소 (`host:port`) */
             address: string;
+            /**
+             * Format: uuid
+             * @description 호스트 폴더나 공간(계획 101). 없으면 루트이고 쓰지 않아 옛 노드도 푼다. 바꾸기는 `POST /folders/{id}/members`로만.
+             */
+            folder?: string;
             /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
             gpu?: components["schemas"]["NodeGpuConfig"];
             /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
@@ -23181,7 +23251,7 @@ export interface components {
         /** @description 아끼는 대상: GPU를 청하는 VM(`"gpu"`) 또는 이 레이블을 가진 VM(`{"labels": "team=ml"}`) */
         ReserveFor: "gpu" | {
             labels: string;
-        };
+        } | "folder";
         ResizeRequest: {
             /**
              * Format: int64
@@ -24446,6 +24516,14 @@ export interface components {
                 /** @description GPU가 있는 노드를 자동으로 */
                 auto_gpu?: components["schemas"]["GpuAuto"];
                 description?: string;
+                /**
+                 * Format: uuid
+                 * @description 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+                 *     폴더 하위 트리의 VM만 반긴다.
+                 */
+                folder?: string;
+                /** @description 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리 */
+                ha_reserve?: components["schemas"]["HaReserve"];
                 /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
                 metadata?: {
                     [key: string]: string;
@@ -24464,6 +24542,8 @@ export interface components {
             status: {
                 /** @description 멤버 노드 이름(이름 순) */
                 members?: string[];
+                /** @description 멤버가 겹치는 다른 공간 전용 그룹(계획 101 §3.3 — 셀렉터·GPU 자동 멤버가 나중에 겹친 때). 비면 없다. */
+                overlaps?: string[];
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -24482,6 +24562,11 @@ export interface components {
             spec: {
                 /** @description API 주소 (`host:port`) */
                 address: string;
+                /**
+                 * Format: uuid
+                 * @description 호스트 폴더나 공간(계획 101). 없으면 루트이고 쓰지 않아 옛 노드도 푼다. 바꾸기는 `POST /folders/{id}/members`로만.
+                 */
+                folder?: string;
                 /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
                 gpu?: components["schemas"]["NodeGpuConfig"];
                 /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
@@ -29174,6 +29259,14 @@ export interface components {
                 /** @description GPU가 있는 노드를 자동으로 */
                 auto_gpu?: components["schemas"]["GpuAuto"];
                 description?: string;
+                /**
+                 * Format: uuid
+                 * @description 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+                 *     폴더 하위 트리의 VM만 반긴다.
+                 */
+                folder?: string;
+                /** @description 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리 */
+                ha_reserve?: components["schemas"]["HaReserve"];
                 /** @description 자유 메타데이터(OpenStack 집합 메타데이터 자리) */
                 metadata?: {
                     [key: string]: string;
@@ -29200,6 +29293,11 @@ export interface components {
             spec: {
                 /** @description API 주소 (`host:port`) */
                 address: string;
+                /**
+                 * Format: uuid
+                 * @description 호스트 폴더나 공간(계획 101). 없으면 루트이고 쓰지 않아 옛 노드도 푼다. 바꾸기는 `POST /folders/{id}/members`로만.
+                 */
+                folder?: string;
                 /** @description GPU 설정 — SR-IOV VF 수·제외 장치(계획 94 §5.4). 없으면 쓰지 않아 옛 노드도 푼다(넣기는 기능 `gpu` 뒤). */
                 gpu?: components["schemas"]["NodeGpuConfig"];
                 /** @description 예약·전용 CPU와 hugepages 예약(계획 64 §7). 없으면 공유 = 모든 CPU — 지금과 같고 쓰지 않아 옛 노드도 푼다. */
@@ -37471,7 +37569,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`) */
-                kind?: "vm" | "network" | "storage" | "workspace";
+                kind?: "vm" | "network" | "storage" | "workspace" | "host";
             };
             header?: never;
             path?: never;
@@ -40937,6 +41035,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BmcTestResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_node_maintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_NodeSpec_NodeStatus"];
                 };
             };
             "4XX": {

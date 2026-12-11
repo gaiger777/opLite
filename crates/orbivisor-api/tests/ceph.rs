@@ -261,6 +261,7 @@ async fn add_node(env: &Env, name: &str, address: &str, witness: bool, online: b
     let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: address.into(),
@@ -453,6 +454,7 @@ async fn init_checks_the_request() {
     let mut old: Resource<NodeSpec, NodeStatus> = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.5:1".into(),
