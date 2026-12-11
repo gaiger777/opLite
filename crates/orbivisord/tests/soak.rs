@@ -26,7 +26,9 @@ use serde_json::Value;
 /// 노드 설정. 끝난 Task는 보통 1000개를 넘으면 지우되 끝난 뒤 10분은 남긴다 — 한 바퀴에 Task 여덟, 분에 바퀴 서른이면 Task가
 /// 10분 넘게 자라 그동안 Raft 파일·메모리가 따라 자란다(정해진 상한까지 차는 것이지 새는 것이 아니다). 상한 200·유예 30초로
 /// 줄여 처음 몇 분 안에 고르게 한다.
-const CONFIG: &str = "[janitor]\ntask_max_finished = 200\n[test]\nfake_hypervisor = true\ntask_finished_grace_secs = 30\n";
+/// 저장소 페이지 캐시도 작게(16 MiB — 계량 장부는 그 1/4, 최소 8 MiB) 둬 데우기 안에 차게 한다: 기본(32~256 MiB, 장부 64 MiB)이면
+/// 20분 동안 캐시가 차는 것이 기울기에 실려 새는 것과 가리지 못한다(2026-12-12 jemalloc 힙 프로파일 — 자람의 87%가 redb 캐시).
+const CONFIG: &str = "[janitor]\ntask_max_finished = 200\n[runtime]\nstore_cache_mib = 16\n[test]\nfake_hypervisor = true\ntask_finished_grace_secs = 30\n";
 
 /// 데우기: 처음 이만큼(분)은 기울기에서 뺀다 — 할당자 풀·연결 풀·끝난 Task 상한(위 `CONFIG`)처럼 처음 몇 분 동안 한 번 자라고
 /// 멈추는 것이 새는 것으로 보이지 않게. 짧은 실행(10분)에서도 판정할 표본이 6개 넘게 남도록 전체의 1/5(2분 이상).
@@ -40,10 +42,11 @@ fn warmup_minutes(minutes: u64) -> u64 {
 /// 노드 자신만 쓰는 것(일꾼 하나, 노드마다 시간당 약 600바퀴)이면 한 바퀴에 약 200 KiB, 모든 노드가 적용하는 복제 상태(Raft에
 /// 적히는 것 — 세 일꾼의 바퀴 합, 시간당 약 1800)면 한 바퀴에 약 73 KiB 넘게 새면 넘는다(`docs/reliability.md`) — 이 셈은 문턱이
 /// 128이던 때의 것이다. 128은 macOS에서만 맞춘 값이었고 Linux(glibc, svc02 디버그 빌드, 스냅샷 뒤 `malloc_trim` 고침 뒤)에서는
-/// 20분 실행이 +138·+100·+90 MiB/시간이었다(10분: +128·+56·+47). 가장 큰 값의 두 배로 둔다 — 그 자람(분에 약 2 MiB, 저장소는
-/// 16 MiB)이 무엇인지는 아직 모른다(상한까지 차는 것인지 수 시간 실행으로 가린다). 한 바퀴에 약 64 KiB(노드 자신만 쓰는 것,
-/// 시간당 약 1460바퀴) 넘게 새면 넘는다.
-const RSS_MIB_PER_HOUR: f64 = 280.0;
+/// 20분 실행이 +138·+100·+90 MiB/시간이었다(10분: +128·+56·+47). 그 자람은 glibc malloc arena였다(svc01 jemalloc 힙
+/// 프로파일: 산 힙 자람의 87 %가 redb 페이지 캐시인데, 캐시 상한만으로는 RSS가 그대로였고 arena를 2개로 줄이자 +160~264가
+/// +38·+101·+113으로 줄었다). 그래서 데몬은 arena를 2개로 두고(`limit_malloc_arenas`) 계량 장부 캐시에도 상한을 둔다.
+/// 문턱은 그 가장 큰 값의 두 배쯤이다. 한 바퀴에 약 55 KiB(노드 자신만 쓰는 것, 시간당 약 1460바퀴) 넘게 새면 넘는다.
+const RSS_MIB_PER_HOUR: f64 = 230.0;
 /// 이보다 짧은 실행은 RSS 기울기를 적기만 한다(천장·FD·작업 수가 판정한다): 10분 실행은 데우기 뒤 표본이 여덟이라 마지막 1분의
 /// 표본 하나(svc02: +9 MiB)가 기울기를 문턱까지 올린다.
 const RSS_SLOPE_MIN_MINUTES: u64 = 20;
