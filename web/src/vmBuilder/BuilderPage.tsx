@@ -698,7 +698,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       <ComposerStyle />
       <style>{STYLE}</style>
       <div className="vb vb-page flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-h-(--control-h) flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold">{t("vmForm.createTitle")}</h1>
           {purpose && (
             <p className="flex items-center gap-1 text-sm text-muted-foreground">

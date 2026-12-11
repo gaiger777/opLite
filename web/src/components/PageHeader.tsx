@@ -94,7 +94,8 @@ export function PageHeader({
   const band = intro && !closed && !description;
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 줄 높이는 단추 높이 이상 — 오른쪽 동작이 있든 없든 제목 줄과 그 아래 탭의 자리가 화면마다 같다 */}
+      <div className="flex min-h-(--control-h) flex-wrap items-center justify-between gap-2">
         <div
           className={cn(
             "flex min-w-0 items-center gap-1.5",

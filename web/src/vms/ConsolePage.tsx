@@ -42,7 +42,7 @@ export function ConsolePage() {
   }
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
+      <div className="flex min-h-(--control-h) items-center gap-3">
         <h1 className="text-xl font-semibold">
           <Link to={`/vms/${encodeURIComponent(vm.name)}`} className="hover:underline">
             {vm.name}

@@ -161,7 +161,7 @@ function VmForm({ vm }: { vm: Vm }) {
   const counts = errorCounts(form.errors);
   return (
     <form onSubmit={submit} className="flex w-full max-w-5xl flex-col gap-4" noValidate>
-      <h1 className="text-[22px] leading-tight font-[650] tracking-[-0.015em]">
+      <h1 className="flex min-h-(--control-h) items-center text-[22px] leading-tight font-[650] tracking-[-0.015em]">
         {t("vmForm.editTitle", { name: vm.name })}
       </h1>
       <RunningNotes mode={form.mode} />
