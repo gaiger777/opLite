@@ -317,6 +317,7 @@ async fn other_node(env: &Env, name: &str) -> Uuid {
     let mut node: orbivisor_types::node::Node = Resource::new(
         name,
         orbivisor_types::node::NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),

@@ -336,6 +336,7 @@ fn node_resource(id: Uuid, without: &[String]) -> Resource<NodeSpec, NodeStatus>
     let mut me = Resource::new(
         "dev1",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:0".into(),
