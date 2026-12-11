@@ -9,8 +9,8 @@ import { objectTarget, Permissions, type Privilege } from "@/auth/permissions";
 /** 내 권한의 캐시 키. 실시간 연결이 열 때마다 다시 읽는다(`LiveProvider`). */
 export const PERMISSIONS_KEY = ["permissions", "mine"] as const;
 
-export function fetchPermissions(client: ApiClient = api) {
-  return call(client.GET("/permissions/mine"));
+export function fetchPermissions(client: ApiClient = api, signal?: AbortSignal) {
+  return call(client.GET("/permissions/mine", { signal }));
 }
 
 /**

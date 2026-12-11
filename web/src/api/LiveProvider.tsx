@@ -30,6 +30,11 @@ const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
 /** 이만큼 이어져 있다 끊기면 다시 1초부터 기다린다. 곧바로 끊기면(lagged 등) 계속 늘린다. */
 const STABLE_MS = 30_000;
+/**
+ * 한 번의 연결(권한·목록 읽기부터 watch가 열리기까지)을 기다리는 한도. 연결은 받고 답하지 않는 서버(시작 중이거나 메모리가
+ * 모자라 멈춘 데몬, 끊긴 터널)에서 영영 기다리지 않고 버린 뒤 다시 시도한다.
+ */
+const CONNECT_TIMEOUT_MS = 30_000;
 
 /**
  * 로그인한 동안 목록을 모두 읽고, 그중 가장 작은 revision부터 watch를 하나 열어 변경을 캐시에 반영한다.
@@ -51,6 +56,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     let delay = FIRST_RETRY_MS;
     let stopped = false;
     // 보기 목록(계획 67)의 다시 읽기를 1초 모은다.
@@ -82,23 +88,46 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     };
 
     async function connect() {
+      // 기한이 지나면 아직 읽는 요청을 끊고(같은 키로 다음 시도가 멈춘 요청에 붙지 않게) 이 시도를 버린다.
+      const attempt = new AbortController();
+      const timedOut = new Promise<never>((_, reject) => {
+        attempt.signal.addEventListener("abort", () => reject(new Error("connect timeout")));
+      });
+      timedOut.catch(() => {});
+      const within = <T,>(promise: Promise<T>) => Promise.race([promise, timedOut]);
+      clearTimeout(deadline);
+      deadline = setTimeout(() => {
+        if (socket === null) {
+          attempt.abort();
+          for (const queryKey of [PERMISSIONS_KEY, SETTINGS_KEY, SUBSCRIPTION_KEY]) {
+            void queryClient.cancelQueries({ queryKey });
+          }
+          for (const kind of KINDS) {
+            void queryClient.cancelQueries({ queryKey: listKey(kind) });
+          }
+        } else if (socket.readyState === WebSocket.CONNECTING) {
+          socket.close();
+        }
+      }, CONNECT_TIMEOUT_MS);
       let since: number;
       let kinds: WatchKind[];
       let views: ViewKind[];
       let settings: boolean;
       try {
         const perms = askPermissions
-          ? await queryClient
-              .fetchQuery({
-                queryKey: PERMISSIONS_KEY,
-                queryFn: () => fetchPermissions(client),
-                retry: false,
-              })
-              .then(
-                (mine) => new Permissions(mine),
-                // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
-                () => Permissions.fromRole(role),
-              )
+          ? await within(
+              queryClient
+                .fetchQuery({
+                  queryKey: PERMISSIONS_KEY,
+                  queryFn: ({ signal }) => fetchPermissions(client, signal),
+                  retry: false,
+                })
+                .then(
+                  (mine) => new Permissions(mine),
+                  // 받지 못하면 전역 역할로 본다(서버가 막는 것은 그대로다).
+                  () => Permissions.fromRole(role),
+                ),
+            )
           : Permissions.fromRole(role);
         kinds = KINDS.filter((kind) => perms.reads(kind));
         views = remote === null ? VIEW_KINDS.filter((kind) => perms.reads(kind)) : [];
@@ -113,29 +142,33 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           queryClient.removeQueries({ queryKey: SETTINGS_KEY });
           queryClient.removeQueries({ queryKey: SUBSCRIPTION_KEY });
         }
-        const lists = await Promise.all(
-          kinds.map((kind) =>
-            // 다시 시도는 여기의 backoff만 한다.
-            queryClient.fetchQuery({
-              queryKey: listKey(kind),
-              queryFn: () => fetchList(kind, client),
-              retry: false,
-            }),
+        const lists = await within(
+          Promise.all(
+            kinds.map((kind) =>
+              // 다시 시도는 여기의 backoff만 한다.
+              queryClient.fetchQuery({
+                queryKey: listKey(kind),
+                queryFn: ({ signal }) => fetchList(kind, client, signal),
+                retry: false,
+              }),
+            ),
           ),
         );
         since = Math.min(...lists.map((list) => list.revision));
         // 설정과 구독 상태는 목록이 없으므로 watch를 열기 전에 다시 읽는다(보는 화면이 있을 때만). 보기 목록도 끊긴 사이의
         // 사건을 놓쳤을 수 있다.
-        await queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
-        await queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_KEY });
+        await within(queryClient.invalidateQueries({ queryKey: SETTINGS_KEY }));
+        await within(queryClient.invalidateQueries({ queryKey: SUBSCRIPTION_KEY }));
         for (const kind of views) {
           refresh(REFRESH_ON[kind]);
         }
       } catch {
+        clearTimeout(deadline);
         retry();
         return;
       }
       if (stopped) {
+        clearTimeout(deadline);
         return;
       }
       const ws = new WebSocket(
@@ -147,6 +180,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       socket = ws;
       let openedAt: number | undefined;
       ws.onopen = () => {
+        clearTimeout(deadline);
         openedAt = Date.now();
         setStatus("live");
       };
@@ -212,6 +246,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       };
       ws.onclose = () => {
         if (socket === ws) {
+          clearTimeout(deadline);
           socket = null;
           if (openedAt !== undefined && Date.now() - openedAt > STABLE_MS) {
             delay = FIRST_RETRY_MS;
@@ -225,6 +260,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(deadline);
       clearTimeout(batch);
       socket?.close();
       socket = null;

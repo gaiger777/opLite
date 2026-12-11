@@ -283,6 +283,73 @@ it("keeps backing off while the watch fails right away", async () => {
   await vi.waitFor(() => expect(connections).toBe(4));
 });
 
+it("gives up on a connection attempt whose lists never answer", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let reads = 0;
+  server.use(
+    http.get(apiUrl("/vms"), async () => {
+      reads += 1;
+      if (reads === 1) {
+        // 연결은 받았지만 답하지 않는 서버(시작 중이거나 끊긴 터널)
+        await new Promise(() => {});
+      }
+      return HttpResponse.json({ revision: 7, items: [vm("web", 3, "running")] });
+    }),
+    ...lists([], 7).slice(1),
+    watch.addEventListener("connection", () => {}),
+  );
+  renderLive();
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(screen.getByText(/^connecting/)).toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await screen.findByText(/^offline/)).toBeInTheDocument();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await screen.findByText("live: web=running")).toBeInTheDocument();
+  expect(reads).toBe(2);
+});
+
+it("gives up on a watch that never opens", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const Real = globalThis.WebSocket;
+  let sockets = 0;
+  // 첫 watch는 열리지도 닫히지도 않는다(답하지 않는 터널). 닫으면 브라우저처럼 close를 알린다.
+  class Stalled extends EventTarget {
+    readyState: number = Real.CONNECTING;
+    onopen: (() => void) | null = null;
+    onmessage: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    close() {
+      this.readyState = Real.CLOSED;
+      this.onclose?.();
+    }
+  }
+  vi.stubGlobal(
+    "WebSocket",
+    Object.assign(
+      function (url: string) {
+        sockets += 1;
+        return sockets === 1 ? new Stalled() : new Real(url);
+      },
+      { CONNECTING: Real.CONNECTING, OPEN: Real.OPEN, CLOSING: Real.CLOSING, CLOSED: Real.CLOSED },
+    ),
+  );
+  try {
+    server.use(
+      ...lists([], 7),
+      watch.addEventListener("connection", () => {}),
+    );
+    renderLive();
+    await vi.waitFor(() => expect(sockets).toBe(1));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await screen.findByText(/^offline/)).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await screen.findByText(/^live/)).toBeInTheDocument();
+    expect(sockets).toBe(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps lists cached when no screen shows them", async () => {
   vi.useFakeTimers();
   const queryClient = createQueryClient();
