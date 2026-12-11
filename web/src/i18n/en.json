@@ -435,7 +435,8 @@
     "live": "Live",
     "connecting": "Connecting…",
     "offline": "Disconnected · reconnecting",
-    "banner": "The live connection was lost – reconnecting. What you see may be out of date."
+    "banner": "The live connection was lost – reconnecting. What you see may be out of date.",
+    "reload": "Refresh"
   },
   "tasks": {
     "time": "Time",

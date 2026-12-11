@@ -1,4 +1,13 @@
-import { Bell, House, ListChecks, Menu, Monitor, ShieldOff, WifiOff } from "lucide-react";
+import {
+  Bell,
+  House,
+  ListChecks,
+  Menu,
+  Monitor,
+  RefreshCw,
+  ShieldOff,
+  WifiOff,
+} from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
@@ -352,7 +361,7 @@ function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }
 
 /**
  * 실시간 연결이 끊긴 동안 본문 위의 띠(설계 §5.5). 화면 읽기 프로그램에는 머리줄 `LiveBadge`(role=status)가
- * 이미 알리므로 여기는 역할을 두지 않는다.
+ * 이미 알리므로 여기는 역할을 두지 않는다. 저절로 다시 붙기를 기다리지 않고 바로 새로 읽을 수 있게 새로고침 단추를 둔다.
  */
 function OfflineBanner() {
   const { t } = useTranslation();
@@ -365,7 +374,15 @@ function OfflineBanner() {
       className="flex items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
     >
       <WifiOff aria-hidden className="size-4 shrink-0" />
-      {t("live.banner")}
+      <span className="min-w-0 flex-1">{t("live.banner")}</span>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="flex shrink-0 items-center gap-1 rounded px-2 py-1 font-medium hover:bg-warning-fg/10"
+      >
+        <RefreshCw aria-hidden className="size-4" />
+        {t("live.reload")}
+      </button>
     </div>
   );
 }
