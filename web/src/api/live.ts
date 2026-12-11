@@ -132,37 +132,39 @@ export function listKey(kind: WatchKind) {
 export async function fetchList<K extends WatchKind>(
   kind: K,
   client: ApiClient = api,
+  signal?: AbortSignal,
 ): Promise<List<Resources[K]>> {
+  const init = { signal };
   const list = await (() => {
     switch (kind) {
       case "vm":
-        return call(client.GET("/vms"));
+        return call(client.GET("/vms", init));
       case "volume":
-        return call(client.GET("/volumes"));
+        return call(client.GET("/volumes", init));
       case "storage-pool":
-        return call(client.GET("/storage-pools"));
+        return call(client.GET("/storage-pools", init));
       case "node":
-        return call(client.GET("/nodes"));
+        return call(client.GET("/nodes", init));
       case "task":
-        return call(client.GET("/tasks"));
+        return call(client.GET("/tasks", init));
       case "network":
-        return call(client.GET("/networks"));
+        return call(client.GET("/networks", init));
       case "snapshot":
-        return call(client.GET("/snapshots"));
+        return call(client.GET("/snapshots", init));
       case "security-group":
-        return call(client.GET("/security-groups"));
+        return call(client.GET("/security-groups", init));
       case "backup":
-        return call(client.GET("/backups"));
+        return call(client.GET("/backups", init));
       case "backup-job":
-        return call(client.GET("/backup-jobs"));
+        return call(client.GET("/backup-jobs", init));
       case "vm-import":
-        return call(client.GET("/vm-imports"));
+        return call(client.GET("/vm-imports", init));
       case "ha-group":
-        return call(client.GET("/ha-groups"));
+        return call(client.GET("/ha-groups", init));
       case "placement-rule":
-        return call(client.GET("/placement-rules"));
+        return call(client.GET("/placement-rules", init));
       case "folder":
-        return call(client.GET("/folders"));
+        return call(client.GET("/folders", init));
     }
   })();
   return list as List<Resources[K]>;
