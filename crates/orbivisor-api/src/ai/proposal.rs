@@ -25,8 +25,6 @@ use orbivisor_types::ai::{
     AiProposalKind, AiProposalRequest, AiProposalState, AiProposalView, AiWarning,
 };
 use orbivisor_types::manifest::ManifestKind;
-use orbivisor_types::node::NodeSpec;
-use orbivisor_types::resource::ResourceSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,7 +35,7 @@ use super::evidence::encode;
 use super::redact::truncate_chars;
 use super::tools::dispatch::{AiCallTag, Api, Failure, Reply};
 use super::tools::{CreateResource, ProposalKindInput, ProposeChangeInput, VmActionInput};
-use crate::auth::{Action, Principal};
+use crate::auth::Principal;
 use crate::authz_routes;
 use crate::error::ApiError;
 use crate::limit::ClientIp;
@@ -453,16 +451,13 @@ fn route_of(input: &ProposeChangeInput) -> Result<Route, Failure> {
 }
 
 /// 권한 먼저(§6.2 1): 승인 때 부를 (POST, 경로)의 경로표 규칙을 이 주체로 본다. 처리기가 권한을 보는 길(`/apply`·되돌리기 —
-/// 단계마다)은 미리 보기가 같은 처리기를 지나며 보고, 노드 비우기는 처리기와 같은 루트 권한을 여기서 본다.
+/// 단계마다)은 미리 보기가 같은 처리기를 지나며 보고, 노드 비우기는 경로표가 그 노드의 `node.maintain`을 본다(계획 101 — 볼
+/// 수 없는 노드는 404).
 fn check_route(state: &AppState, principal: &Principal, route: &Route) -> Result<(), ApiError> {
     let rule = authz_routes::rule(&Method::POST, route.template)
         .ok_or_else(|| ApiError::internal("proposal route without an authorization rule"))?;
     let key = (!route.key.is_empty()).then_some(route.key.as_str());
-    authz_routes::check(state, principal, rule, key)?;
-    if route.template == NODE_DRAIN {
-        state.authorize(principal, Action::Write, NodeSpec::KIND)?;
-    }
-    Ok(())
+    authz_routes::check(state, principal, rule, key)
 }
 
 fn allowed_kind(kind: ManifestKind) -> Result<(), Failure> {

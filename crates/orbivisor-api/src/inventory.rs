@@ -398,24 +398,28 @@ impl Snapshot {
                     } else {
                         self.folders.remove(&resource.id);
                     }
-                } else if kind == Kind::Node {
-                    match node_of(&resource) {
-                        Some(n) => self.nodes.insert(resource.id, Arc::new(n)),
-                        None => self.nodes.remove(&resource.id),
-                    };
-                } else if MEMBER_KINDS.contains(&kind) {
-                    match entry_of(kind, &resource) {
-                        Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
-                        None => self.items.remove(&(kind, resource.id)),
-                    };
+                } else {
+                    if kind == Kind::Node {
+                        match node_of(&resource) {
+                            Some(n) => self.nodes.insert(resource.id, Arc::new(n)),
+                            None => self.nodes.remove(&resource.id),
+                        };
+                    }
+                    if MEMBER_KINDS.contains(&kind) {
+                        match entry_of(kind, &resource) {
+                            Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
+                            None => self.items.remove(&(kind, resource.id)),
+                        };
+                    }
                 }
             }
             WatchEvent::Deleted { kind, resource, .. } => {
                 if kind == Kind::Folder {
                     self.folders.remove(&resource.id);
-                } else if kind == Kind::Node {
-                    self.nodes.remove(&resource.id);
                 } else {
+                    if kind == Kind::Node {
+                        self.nodes.remove(&resource.id);
+                    }
                     self.items.remove(&(kind, resource.id));
                 }
             }
@@ -669,6 +673,12 @@ pub struct InventoryCounts {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
     pub storage_pool: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub node: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub node_group: u64,
     /// 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
@@ -688,6 +698,8 @@ impl InventoryCounts {
             Kind::Router => &mut self.router,
             Kind::FloatingIp => &mut self.floating_ip,
             Kind::LoadBalancer => &mut self.load_balancer,
+            Kind::Node => &mut self.node,
+            Kind::NodeGroup => &mut self.node_group,
             _ => &mut self.storage_pool,
         };
         *slot += 1;
@@ -701,6 +713,8 @@ impl InventoryCounts {
         self.floating_ip += o.floating_ip;
         self.load_balancer += o.load_balancer;
         self.storage_pool += o.storage_pool;
+        self.node += o.node;
+        self.node_group += o.node_group;
         self.folder += o.folder;
     }
 

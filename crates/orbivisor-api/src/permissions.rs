@@ -1203,6 +1203,8 @@ fn object_target(
         "floating-ip" => crate::authz_routes::Obj::FloatingIp,
         "load-balancer" => crate::authz_routes::Obj::LoadBalancer,
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
+        "node" => crate::authz_routes::Obj::Node,
+        "node-group" => crate::authz_routes::Obj::NodeGroup,
         _ => return Err(ApiError::bad_request(format!("bad object {object:?}"))),
     };
     let found = crate::authz_routes::resolve(&state.cluster, obj, key)?

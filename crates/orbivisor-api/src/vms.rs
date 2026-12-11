@@ -282,13 +282,17 @@ pub(crate) fn ha_capacity_error(vm: &Vm, c: HaCapacity) -> ApiError {
             vm.name, c.need_mib, c.capacity_mib, c.reserve_mib, c.used_mib
         ),
     );
-    e.details = Some(serde_json::json!({
+    let mut details = serde_json::json!({
         "capacity_mib": c.capacity_mib,
         "reserve_mib": c.reserve_mib,
         "used_mib": c.used_mib,
         "need_mib": c.need_mib,
-        "group": c.group,
-    }));
+    });
+    // 클러스터 예약이면 칸을 두지 않는다(전과 같은 모양).
+    if let Some(group) = c.group {
+        details["group"] = group.into();
+    }
+    e.details = Some(details);
     e
 }
 

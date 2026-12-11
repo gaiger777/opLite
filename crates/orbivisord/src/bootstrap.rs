@@ -1286,7 +1286,8 @@ pub(crate) mod tests {
                 "deploy-gpus",
                 "gpu-default-policy",
                 "guest-tools",
-                "pool-import-files"
+                "pool-import-files",
+                "folder-hosts"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1383,7 +1384,8 @@ pub(crate) mod tests {
                 "deploy-gpus",
                 "gpu-default-policy",
                 "guest-tools",
-                "pool-import-files"
+                "pool-import-files",
+                "folder-hosts"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1499,7 +1501,8 @@ pub(crate) mod tests {
                 "deploy-gpus",
                 "gpu-default-policy",
                 "guest-tools",
-                "pool-import-files"
+                "pool-import-files",
+                "folder-hosts"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1795,6 +1798,7 @@ pub(crate) mod tests {
                     "gpu-default-policy",
                     "guest-tools",
                     "pool-import-files",
+                    "folder-hosts",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

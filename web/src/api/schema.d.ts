@@ -15863,6 +15863,10 @@ export interface components {
             /** Format: int64 */
             network?: number;
             /** Format: int64 */
+            node?: number;
+            /** Format: int64 */
+            node_group?: number;
+            /** Format: int64 */
             router?: number;
             /** Format: int64 */
             storage_pool?: number;

@@ -71,8 +71,7 @@
 - `NodeGroupSpec.ha_reserve: Option<HaReserve>`(N대·%, 클러스터 설정과 같은 모양).
 - 켤 때(`check_ha_capacity`): VM의 `placement`가 **hard로 그 그룹**이면 클러스터 검사에 더해 그룹 멤버만으로 같은 셈(`ha_room`의 대상
   노드 = 그룹 멤버, 쓰는 메모리 = 그 노드들의 켜진 VM) — 모자라면 409 `ha_capacity`(`details.group`).
-- 그룹 상세의 "N+1" 줄: `GET /node-groups/{key}` 응답 `status.ha`(`capacity_mib`·`reserve_mib`·`used_mib`·`ok`) — 리더가 멤버를
-  셈할 때 같이 쓴다(바뀔 때만 씀).
+- 그룹 상세의 지금 N+1 상태(`status.ha`)는 이번에 넣지 않는다(켤 때 검사만) — 다음에.
 
 ## 4. API
 
@@ -119,3 +118,6 @@
 
 - 노드 `spec`을 노드 자신이 다시 쓰는 길이 `folder`를 지우면 안 된다 → 노드가 쓰는 곳은 `update_spec`에 기존 스펙을 읽어 고치는지 확인(시험).
 - 목록 거르기가 노드 이름을 다른 응답(VM `status.node`, 경보)으로 새는 것은 막지 않는다 — 이름은 비밀이 아니고, 계획 62의 VM 노드 표시와 같다.
+- 노드 보기가 `system.read`라서 루트에 어떤 권한이든(예: 백업만 주는 사용자 정의 역할) 받은 사람은 노드 목록도 본다 — VM·풀과 같은
+  규칙(어떤 권한이든 보기를 품는다)이고, 전에는 `cluster.read`가 필요했다.
+- AI 도우미의 노드 비우기 제안도 경로표를 따른다: 볼 수 없는 노드는 없는 노드와 같은 404다.

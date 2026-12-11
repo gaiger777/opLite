@@ -153,7 +153,9 @@ async fn a_host_folder_grant_delegates_maintenance_only() {
     // 노드 설정·전원·그룹 쓰기는 위임하지 않았다.
     let (_, node) = admin.get("/nodes/n2").await;
     assert_eq!(
-        ops.put("/nodes/n2", json!({ "spec": node["spec"] }), None).await.0,
+        ops.put("/nodes/n2", json!({ "spec": node["spec"] }), None)
+            .await
+            .0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
@@ -161,9 +163,12 @@ async fn a_host_folder_grant_delegates_maintenance_only() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        ops.post("/node-groups", json!({ "name": "g", "spec": { "nodes": ["n2"] } }))
-            .await
-            .0,
+        ops.post(
+            "/node-groups",
+            json!({ "name": "g", "spec": { "nodes": ["n2"] } })
+        )
+        .await
+        .0,
         StatusCode::FORBIDDEN
     );
 
@@ -187,7 +192,10 @@ async fn a_host_folder_grant_delegates_maintenance_only() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["items"][0]["error"]["code"], "invalid_request", "{body}");
+    assert_eq!(
+        body["items"][0]["error"]["code"], "invalid_request",
+        "{body}"
+    );
 }
 
 /// VM을 노드 그룹에 놓으려면 그 그룹의 `node_group.assign`(operator에 있음, 폴더 상속)이 있어야 하고, 공간 전용 그룹
@@ -230,7 +238,10 @@ async fn workspace_node_groups_need_assign_and_keep_other_vms_out() {
 
     // team-b 운영자는 a-hosts를 볼 수도 쓸 수도 없다.
     let bob = user_with(&env, &admin, "bob", json!("operator"), &team_b).await;
-    assert_eq!(bob.get("/node-groups/a-hosts").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        bob.get("/node-groups/a-hosts").await.0,
+        StatusCode::NOT_FOUND
+    );
     let mut req = vm_request("b-web");
     req["spec"]["folder"] = team_b.as_str().into();
     req["spec"]["placement"] = json!({ "node_group": "a-hosts" });
@@ -296,4 +307,39 @@ async fn group_ha_reserve_counts_only_group_members() {
     req["spec"]["ha"] = json!({ "state": "started" });
     let (status, body) = admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+/// 인벤토리 개수는 노드·노드 그룹을 제 칸에 세고, 표를 뜬 뒤 옮긴 노드도 따라간다(변경 구독). 노드의 유효 권한도 물을 수 있다.
+#[tokio::test]
+async fn inventory_counts_and_permissions_cover_nodes() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    add_node(&env, "n2").await;
+    let rack = folder(&admin, "rack-a", "host").await;
+    // 표를 먼저 뜬다: 뒤의 옮기기는 구독으로만 들어온다.
+    let (status, body) = admin.get("/folders/counts").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    move_item(&admin, &rack, "node", "n2").await;
+    let (status, body) = admin
+        .post(
+            "/node-groups",
+            json!({ "name": "g", "spec": { "nodes": ["n2"], "folder": rack } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    let (status, body) = admin.get("/folders/counts").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["items"][&rack]["direct"],
+        json!({ "node": 1, "node_group": 1 }),
+        "{body}"
+    );
+
+    for object in ["node/n2", "node-group/g"] {
+        let (status, body) = admin
+            .get(&format!("/permissions/effective?object={object}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{object}: {body}");
+    }
 }

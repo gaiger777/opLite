@@ -19,8 +19,8 @@ use crate::output::{bytes, cell, json as print_json, table};
 
 // ---- 폴더 찾기 ----
 
-/// 폴더 종류 넷(트리 셋과 공간)의 API 이름
-const TREES: [&str; 4] = ["vm", "network", "storage", "workspace"];
+/// 폴더 종류 다섯(트리 넷과 공간)의 API 이름
+const TREES: [&str; 5] = ["vm", "network", "storage", "workspace", "host"];
 
 /// 공간의 API 이름
 const WORKSPACE: &str = "workspace";
@@ -35,6 +35,8 @@ pub(crate) enum Tree {
     Storage,
     /// 공간(계획 83): VM·네트워크·스토리지 리소스를 함께 담는다.
     Workspace,
+    /// 호스트(계획 101): 노드와 노드 그룹
+    Host,
 }
 
 impl Tree {
@@ -44,6 +46,7 @@ impl Tree {
             Tree::Network => "network",
             Tree::Storage => "storage",
             Tree::Workspace => WORKSPACE,
+            Tree::Host => "host",
         }
     }
 }
@@ -515,7 +518,7 @@ pub(crate) enum FolderCmd {
         /// 하위 폴더에 든 것도
         #[arg(long)]
         deep: bool,
-        /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool)
+        /// 이 종류만(쉼표로: vm, template, network, router, floating-ip, load-balancer, storage-pool, node, node-group)
         #[arg(long)]
         kinds: Option<String>,
         /// 이름에 이 글자가 든 것만
@@ -527,8 +530,9 @@ pub(crate) enum FolderCmd {
 #[derive(Subcommand)]
 pub(crate) enum MembersCmd {
     /// 리소스를 폴더 `DEST`로 옮긴다(`/`는 트리의 맨 위). 항목은 `vm/NAME`·`network/NAME`·`router/NAME`·
-    /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)이고 모두 같은 트리여야 한다(네트워크·라우터·유동
-    /// IP는 네트워크 트리). 공간(`workspace:/team-a`)에는 여러 트리의 항목을 함께 옮길 수 있다. 항목마다 결과를 보인다.
+    /// `floating-ip/NAME`(`fip/NAME`)·`storage-pool/NAME`(`pool/NAME`)·`node/NAME`·`node-group/NAME`이고 모두 같은
+    /// 트리여야 한다(네트워크·라우터·유동 IP는 네트워크 트리, 노드·노드 그룹은 호스트 트리). 공간(`workspace:/team-a`)에는
+    /// 여러 트리의 항목을 함께 옮길 수 있다. 항목마다 결과를 보인다.
     Move {
         dest: String,
         #[arg(required = true, value_name = "KIND/NAME")]
@@ -561,9 +565,11 @@ fn member_item(s: &str) -> anyhow::Result<(&'static str, &'static str, &str)> {
         "load-balancer" | "lb" => ("load-balancer", "network"),
         "network-migration" => ("network-migration", "network"),
         "storage-pool" | "pool" => ("storage-pool", "storage"),
+        "node" => ("node", "host"),
+        "node-group" => ("node-group", "host"),
         _ => bail!(
             "unknown kind {kind:?} in {s:?}; use vm, network, router, floating-ip, load-balancer, \
-             network-migration or storage-pool"
+             network-migration, storage-pool, node or node-group"
         ),
     };
     if key.is_empty() {
@@ -1071,6 +1077,8 @@ pub(crate) async fn grant_target(client: &Client, s: &str) -> anyhow::Result<Val
         "router" => "routers",
         "floating-ip" => "floating-ips",
         "load-balancer" => "load-balancers",
+        "node" => "nodes",
+        "node-group" => "node-groups",
         _ => "storage-pools",
     };
     let obj = client.get(&format!("/{path}/{}", seg(key))).await?;
@@ -1098,9 +1106,11 @@ fn object_arg(s: &str) -> anyhow::Result<(&'static str, &str)> {
         "floating-ip" | "fip" => "floating-ip",
         "load-balancer" | "lb" => "load-balancer",
         "storage-pool" | "pool" => "storage-pool",
+        "node" => "node",
+        "node-group" => "node-group",
         _ => bail!(
-            "unknown kind {kind:?} in {s:?}; use folder, vm, network, router, floating-ip, load-balancer \
-             or storage-pool"
+            "unknown kind {kind:?} in {s:?}; use folder, vm, network, router, floating-ip, load-balancer, \
+             storage-pool, node or node-group"
         ),
     };
     if key.is_empty() {
@@ -2123,7 +2133,8 @@ mod tests {
             object_arg("storage-pool/fast").unwrap(),
             ("storage-pool", "fast")
         );
-        assert!(object_arg("node/n1").is_err());
+        assert_eq!(object_arg("node/n1").unwrap(), ("node", "n1"));
+        assert!(object_arg("host/n1").is_err());
         assert_eq!(
             parse_external("corp:cn=ops,dc=example").unwrap(),
             json!({ "realm": "corp", "group": "cn=ops,dc=example" })
@@ -2268,7 +2279,7 @@ mod tests {
         let out = run(&client, &["folder", "tree"]).await.unwrap();
         assert_eq!(
             out,
-            "vm:/\n  orphan\n  teamA (quota: 32 vCPUs, 2 VMs)\n    prod\nnetwork:/\n  TeamA\nstorage:/\nworkspace:/\n"
+            "vm:/\n  orphan\n  teamA (quota: 32 vCPUs, 2 VMs)\n    prod\nnetwork:/\n  TeamA\nstorage:/\nworkspace:/\nhost:/\n"
         );
         let out = run(&client, &["folder", "list", "--kind", "vm"])
             .await

@@ -131,6 +131,50 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
   `inventory.move`·`permission.modify`·`network.config`·`backup.delete`(할당량 `inventory.quota`는 없다 — 자기 상한을 올리지
   못하게).
 
+## 호스트 폴더와 공간 전용 노드 그룹
+
+계획 101. vCenter의 "호스트 및 클러스터" 폴더처럼 **노드**와 **노드 그룹**을 폴더에 담아 노드 운영을 맡기고, 팀(공간)에 전용
+노드를 준다. 모든 노드가 기능 `folder-hosts`를 알 때만 쓴다(아니면 **409** `cluster_upgrading`).
+
+- **호스트 폴더**(`kind: host`, 웹 "호스트"): 노드와 노드 그룹을 담는다. 공간도 둘을 받는다. 할당량은 없다.
+  옮기기는 다른 자원과 같다(`POST /folders/{id}/members {items:[{kind:"node"|"node-group", key}]}` — 원본·대상의
+  `inventory.move`). `PUT /nodes/{key}`·`PUT /node-groups/{key}`로 폴더를 바꾸면 **400**이고, `folder` 칸이 없으면 그대로 둔다.
+- **노드와 그룹은 따로 든다.** 그룹을 폴더에 넣어도 멤버 노드의 권한은 바뀌지 않는다(멤버는 레이블·GPU로 저절로 바뀌므로).
+- **보기.** 노드·그룹 목록·상세·지표·하드웨어 건강은 그 폴더의 `system.read`(어떤 권한이든 품는다)로 보인다. 루트
+  `cluster.read`면 모두 보인다. 볼 수 없는 노드는 **404**다. 클러스터 합계·용량·예측·물리 토폴로지·디스크·CPU·NUMA는 루트 그대로다.
+- **맡기는 것**(노드 객체의 권한, 폴더 상속):
+
+| 권한 | 하는 일 | 내장 역할 |
+|---|---|---|
+| `node.maintain` | 유지보수 들어가기·나오기(`POST /nodes/{key}/maintenance {"enabled":true}` — VM을 옮기지 않음), 비우기(`drain`), 얼림 풀기 | admin |
+| `node.power` | 대기(`standby`)·깨우기(`wake`)·전원 시험 | admin |
+| `node_group.assign` | VM `placement.node_group`을 이 그룹으로 넣기·바꾸기(바꾼 때만 본다) | operator·admin |
+
+- **루트에만 남는 것.** 노드 넣기·빼기, 투표자, 펜싱·하드웨어 설정, 노드 설정(`PUT /nodes` — 역할·CPU 예약·SDN·GPU), 업그레이드,
+  전원 설정·DPM, 노드 그룹 만들기·바꾸기·지우기(멤버 편집).
+- **공간 전용 그룹.** 그룹을 공간(이나 호스트 폴더)에 넣고 `reserve {for: folder, mode: hard}`(웹 "이 공간 전용")로 두면 그 폴더
+  하위 트리의 VM만 그 노드에 놓인다. 다른 VM은 **409**(`node … is dedicated by node group … to VMs in its folder`)이고 soft면
+  벌점이다. 폴더가 없는 그룹에 걸면 **400**. 서로 조상·자손이 아닌 폴더의 전용 그룹끼리 지금 멤버가 겹치면 **409**
+  `node_group_overlap`(`details.node`·`details.group`). 셀렉터·GPU 자동 멤버가 나중에 겹치게 되면 리더가 `status.overlaps`에
+  적고 웹이 경고한다. 팀 VM을 그룹 안에 가두지는 않는다 — 가두기는 배치 규칙이나 VM `placement`(hard)로 한다.
+- **그룹 N+1.** `ha_reserve {nodes: N}` 또는 `{percent: P}`를 그룹에 두면, 그 그룹에 hard로 놓이는 HA VM을 켤 때 클러스터 예약에
+  더해 그룹 멤버만으로 같은 셈을 한다(모자라면 **409** `ha_capacity`, `details.group`).
+
+예: 팀 A에 전용 노드 두 대
+
+```sh
+orbivisorctl folder create team-a --kind workspace
+orbivisorctl node-group create a-hosts --node svc03 --node svc04
+orbivisorctl folder members move workspace:/team-a node-group/a-hosts
+orbivisorctl node-group set a-hosts --reserve folder --mode hard   # 폴더에 든 뒤에 건다(폴더 없으면 400)
+# team-a 운영자(operator)는 VM을 a-hosts에 놓을 수 있고, 다른 공간 VM은 svc03·svc04에 놓이지 않는다.
+
+orbivisorctl folder create rack-a --kind host
+orbivisorctl folder members move host:/rack-a node/svc05 node/svc06
+orbivisorctl role create host-ops --privileges node.maintain
+orbivisorctl grant add --group dc-ops --role host-ops --on host:/rack-a   # dc-ops는 svc05·svc06만 보고 유지보수에 넣고 뺀다
+```
+
 ## 권한
 
 ### grant와 평가
@@ -164,6 +208,7 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
 | `inventory.folder` · `inventory.move` · `inventory.quota` | 하위 폴더 만들기·이름 바꾸기·지우기 · 옮기기(원본·대상 둘 다) · 자식 폴더의 할당량 |
 | `permission.modify` | 이 대상 아래 grant 주기·빼기(자기 권한 안에서), 누가 접근하는지 보기 |
 | `alert.read` · `alert.manage` | 경보 보기 · 경보 규칙 쓰기(루트) |
+| `node.maintain` · `node.power` · `node_group.assign` | 노드 유지보수·비우기·얼림 풀기 · 노드 대기·깨우기·전원 시험 · VM을 그 노드 그룹에 놓기(계획 101 — [호스트 폴더](#호스트-폴더와-공간-전용-노드-그룹)) |
 | `cluster.read` | 노드·클러스터·설정·HA·배치·Ceph·원격 읽기, 노드·클러스터 지표, Prometheus |
 | `cluster.admin` | 계정·영역·남의 토큰·알림 대상·감사 로그·설정·노드·HA·배치·Ceph·원격 쓰기, 사용자 정의 역할·그룹·루트 grant |
 | `assistant.use` | [AI 운영 도우미](assistant.md)에 묻기·대화·제안 승인·사용량 보기(루트 — 계획 84, 내장 `viewer`에 없음). 도우미가 읽는 범위는 그 사람의 읽기 권한 그대로이고, 제안의 적용은 승인한 사람의 권한으로 보통 API를 탄다. 도우미 설정은 `cluster.admin` |
