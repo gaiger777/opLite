@@ -99,7 +99,9 @@ export function ImportTarget({
     <div className="flex min-w-0 flex-col gap-4">
       {!ready && (
         <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold">{t("migrations.target.title")}</h1>
+          <h1 className="flex min-h-(--control-h) items-center text-xl font-semibold">
+            {t("migrations.target.title")}
+          </h1>
           <p className="text-sm text-muted-foreground">{t("migrations.target.description")}</p>
         </div>
       )}

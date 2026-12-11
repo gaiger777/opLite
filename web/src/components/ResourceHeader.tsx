@@ -61,7 +61,8 @@ export function ResourceHeader({
   const More = ACTION_ICONS.more;
   return (
     <div className="flex flex-col gap-(--gap)">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 줄 높이는 단추 높이 이상(PageHeader와 같은 규칙) */}
+      <div className="flex min-h-(--control-h) flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-[22px] leading-tight font-[650] tracking-[-0.015em] break-all">
             {title}
