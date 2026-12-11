@@ -573,6 +573,14 @@ fn grant_target(state: &AppState, target: &GrantTarget) -> Result<Option<AuthzTa
                     .cluster
                     .get::<orbivisor_types::network_migration::NetworkMigrationSpec>(id)?
                     .map(|m| m.spec.folder),
+                Kind::Node => state
+                    .cluster
+                    .get::<orbivisor_types::node::NodeSpec>(id)?
+                    .map(|n| n.spec.folder),
+                Kind::NodeGroup => state
+                    .cluster
+                    .get::<orbivisor_types::gpu::NodeGroupSpec>(id)?
+                    .map(|g| g.spec.folder),
                 _ => None,
             };
             folder.map(|folder| AuthzTarget::Object { kind, id, folder })
@@ -1195,6 +1203,8 @@ fn object_target(
         "floating-ip" => crate::authz_routes::Obj::FloatingIp,
         "load-balancer" => crate::authz_routes::Obj::LoadBalancer,
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
+        "node" => crate::authz_routes::Obj::Node,
+        "node-group" => crate::authz_routes::Obj::NodeGroup,
         _ => return Err(ApiError::bad_request(format!("bad object {object:?}"))),
     };
     let found = crate::authz_routes::resolve(&state.cluster, obj, key)?

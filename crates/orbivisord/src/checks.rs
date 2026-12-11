@@ -1330,6 +1330,7 @@ mod tests {
         let mut me: orbivisor_types::node::Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h:8006".into(),
@@ -1618,6 +1619,7 @@ mod tests {
         let mut old: orbivisor_types::node::Node = Resource::new(
             "n2",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h2:8006".into(),
@@ -1670,6 +1672,7 @@ mod tests {
         let mut old: orbivisor_types::node::Node = Resource::new(
             "n2",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h2:8006".into(),
@@ -1717,6 +1720,7 @@ mod tests {
         let mut old: orbivisor_types::node::Node = Resource::new(
             "n2",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h2:8006".into(),
@@ -1795,6 +1799,7 @@ mod tests {
         let mut old: orbivisor_types::node::Node = Resource::new(
             "n2",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h2:8006".into(),
@@ -1840,6 +1845,7 @@ mod tests {
         let mut old: orbivisor_types::node::Node = Resource::new(
             "n2",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h2:8006".into(),

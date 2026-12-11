@@ -167,6 +167,7 @@ async fn add_node(env: &Env, name: &str, witness: bool) {
     let r: Resource<NodeSpec, NodeStatus> = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),
@@ -322,8 +323,8 @@ async fn bad_requests_and_missing_resources_are_rejected() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let denied = serve(&env, |s| s.authorizer = Arc::new(DenyAll)).await;
     let admin = login_at(&denied, "admin", ADMIN_PASSWORD).await;
-    // 플러그인은 루트 확인만 정한다(VM 지표는 폴더·grant 색인을 따른다, 계획 62).
-    for path in ["/metrics/nodes", "/nodes/node1/metrics"] {
+    // 플러그인은 루트 확인만 정한다(VM 지표는 폴더·grant 색인을 따른다, 계획 62 — 노드 지표도 계획 101부터 호스트 폴더를 따른다).
+    for path in ["/metrics/nodes"] {
         let (status, body) = admin.get(path).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
     }

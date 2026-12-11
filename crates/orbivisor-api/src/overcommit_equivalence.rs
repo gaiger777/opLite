@@ -66,6 +66,7 @@ fn gen_node(rng: &mut Rng, i: u128) -> Node {
     let mut n = Resource::new(
         format!("n{i}"),
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "a".into(),
@@ -369,11 +370,15 @@ fn decisions(rng: &mut Rng, out: &mut Vec<String>) {
             ..SettingsSpec::default()
         };
         for vm in inv.vms.iter().filter(|v| v.spec.ha.is_some()) {
-            out.push(format!(
-                "ha-capacity {reserve:?} {} {:?}",
-                vm.name,
-                scheduler::ha_capacity(&inv, &settings, vm)
-            ));
+            // 계획 101의 `group`(그룹 N+1 — 여기서는 늘 None)은 옛 줄 모양에 없으므로 뺀다.
+            out.push(
+                format!(
+                    "ha-capacity {reserve:?} {} {:?}",
+                    vm.name,
+                    scheduler::ha_capacity(&inv, &settings, vm)
+                )
+                .replace(", group: None", ""),
+            );
         }
     }
     // 노드 하나가 죽을 때: 복구 고르기(VM마다)와 HA 복구 전체(미리 고르기·N+1·시뮬레이션이 쓰는 것)

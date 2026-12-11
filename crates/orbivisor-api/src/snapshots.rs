@@ -1288,6 +1288,7 @@ pub async fn clone_vm(
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     }
     crate::vms::check_gpu_use(&state, &principal, &spec, Some(&source))?;
+    crate::vms::check_node_group_use(&state, &principal, &spec, Some(&source))?;
     // 전용 CPU·hugepages VM을 만들면 새 폴더의 `vm.dedicated`(원본에서 물려받아도, 계획 64)
     crate::numa::require_privilege(
         &state,

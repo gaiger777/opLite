@@ -65,6 +65,8 @@ pub struct Owners {
     routing: HashMap<Uuid, (Kind, Option<Uuid>)>,
     /// 볼륨 스냅샷 id → 볼륨 id(계획 88)
     volume_snapshots: HashMap<Uuid, Uuid>,
+    /// 노드·노드 그룹 id → (종류, 폴더) (계획 101 — 호스트 폴더의 객체)
+    hosts: HashMap<Uuid, (Kind, Option<Uuid>)>,
 }
 
 impl Owners {
@@ -101,6 +103,12 @@ impl Owners {
         {
             o.routing
                 .insert(m.id, (Kind::NetworkMigration, m.spec.folder));
+        }
+        for n in cluster.list::<orbivisor_types::node::NodeSpec>()?.1 {
+            o.hosts.insert(n.id, (Kind::Node, n.spec.folder));
+        }
+        for g in cluster.list::<orbivisor_types::gpu::NodeGroupSpec>()?.1 {
+            o.hosts.insert(g.id, (Kind::NodeGroup, g.spec.folder));
         }
         for v in cluster.list::<VolumeSpec>()?.1 {
             o.volumes.insert(v.id, (v.name, v.spec.pool));
@@ -377,6 +385,7 @@ impl Owners {
             Kind::Router | Kind::FloatingIp | Kind::LoadBalancer | Kind::NetworkMigration => {
                 self.routing.get(&id).filter(|(k, _)| *k == kind)?.1
             }
+            Kind::Node | Kind::NodeGroup => self.hosts.get(&id).filter(|(k, _)| *k == kind)?.1,
             _ => return None,
         };
         Some(AuthzTarget::Object { kind, id, folder })
@@ -407,6 +416,9 @@ impl Owners {
                     | Kind::LoadBalancer
                     | Kind::NetworkMigration => {
                         self.routing.insert(id, (*kind, folder_of(&resource.spec)));
+                    }
+                    Kind::Node | Kind::NodeGroup => {
+                        self.hosts.insert(id, (*kind, folder_of(&resource.spec)));
                     }
                     Kind::StoragePool => {
                         let folder = folder_of(&resource.spec);
@@ -457,6 +469,9 @@ impl Owners {
                     | Kind::NetworkMigration => {
                         self.routing.remove(&id);
                     }
+                    Kind::Node | Kind::NodeGroup => {
+                        self.hosts.remove(&id);
+                    }
                     Kind::StoragePool => {
                         self.pools.remove(&resource.name);
                         return true;
@@ -495,7 +510,9 @@ impl Owners {
             | Kind::Router
             | Kind::FloatingIp
             | Kind::LoadBalancer
-            | Kind::NetworkMigration => AuthzTarget::Object {
+            | Kind::NetworkMigration
+            | Kind::Node
+            | Kind::NodeGroup => AuthzTarget::Object {
                 kind,
                 id: resource.id,
                 folder: folder_of(spec),

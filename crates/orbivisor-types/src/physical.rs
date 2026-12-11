@@ -1813,6 +1813,7 @@ mod tests {
         let mut n: Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 address: "a".into(),
                 maintenance: false,
                 witness: false,

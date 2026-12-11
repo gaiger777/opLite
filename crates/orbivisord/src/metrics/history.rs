@@ -2451,6 +2451,7 @@ mod tests {
         let node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: format!("{name}:8006"),
@@ -3452,6 +3453,7 @@ mod tests {
             let mut me_node: orbivisor_types::node::Node = Resource::new(
                 "self",
                 NodeSpec {
+                    folder: None,
                     sdn: None,
                     host_resources: None,
                     address: "self:8006".into(),

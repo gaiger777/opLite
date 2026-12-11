@@ -3,6 +3,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { api, type ApiClient, call, useApi } from "@/api/client";
+import { useList } from "@/api/live";
 import type { MemberKind } from "@/auth/permissions";
 import type { ItemKind } from "@/inventory/model";
 
@@ -27,6 +28,14 @@ export function useFolderGrantCounts(enabled: boolean) {
       return out;
     },
   });
+}
+
+/**
+ * 볼 수 있는 노드가 있는지(계획 101). 호스트 묶음은 폴더가 없어도 노드가 보이면 둔다 — 첫 호스트 폴더를 만들 자리다(서버
+ * 개수가 노드를 세지 않으면 묶음이 늘 비어 보인다).
+ */
+export function useSeesNodes(): boolean {
+  return (useList("node").data?.length ?? 0) > 0;
 }
 
 /** 이 화면의 질의 키 앞부분(옮기기·폴더 사건이 오면 다시 읽는다 — `live.ts` `REFRESH_ON`) */

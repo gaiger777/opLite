@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
 import type { Node } from "@/api/types";
+import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { Section } from "@/components/Section";
 import { StatusChip } from "@/components/StatusChip";
@@ -51,12 +52,13 @@ export function useWake(node: Node) {
 }
 
 /**
- * 머리 아래 띠: 전원 관리가 이 노드를 비우는·끄는·대기·깨우는 중이거나 깨우기에 실패했다. 대기·실패면 깨우기 단추(admin).
+ * 머리 아래 띠: 전원 관리가 이 노드를 비우는·끄는·대기·깨우는 중이거나 깨우기에 실패했다. 대기·실패면 깨우기 단추(`node.power`).
  * 대기 노드는 오프라인이 뜻한 바다 — 빨간 경고가 아니라 옅은 띠(달 모양).
  */
 export function StandbyBand({ node, view }: { node: Node; view: DpmNodeView }) {
   const { t } = useTranslation();
-  const admin = usePermissions().has("cluster.admin");
+  // 깨우기는 그 노드의 `node.power`(계획 101 — 호스트 폴더로 위임). 루트 admin은 모두 가진다.
+  const admin = usePermissions().has("node.power", objectTarget("node", node));
   const wake = useWake(node);
   const since = useSinceText(view.since);
   const by = view.by ? t(`energy.by.${view.by}`) : null;

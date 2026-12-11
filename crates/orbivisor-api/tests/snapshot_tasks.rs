@@ -1417,6 +1417,7 @@ async fn block_tags_of_pending_backups_are_kept_at_startup() {
     let mut n2: orbivisor_types::node::Node = Resource::new(
         "n2",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),
@@ -1570,6 +1571,7 @@ async fn shared_block_pool_tags_are_removed_by_one_usable_node_at_startup() {
     let mut low: orbivisor_types::node::Node = Resource::new(
         "low",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),

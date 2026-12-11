@@ -379,10 +379,10 @@ async fn search_finds_visible_resources_and_judges_moves() {
             .0,
         StatusCode::NOT_FOUND
     );
-    // 루트만(리뷰 1): admin에게는 r1·lan-root, bob에게는 볼 수 없는 폴더에 든 b1도 루트다.
+    // 루트만(리뷰 1): admin에게는 r1·lan-root(계획 101: 폴더에 넣지 않은 노드도), bob에게는 볼 수 없는 폴더에 든 b1도 루트다.
     assert_eq!(
         names(&ok(&w.admin, "/inventory/search?folder=root").await["items"]),
-        ["lan-root", "r1"]
+        ["lan-root", "node1", "r1"]
     );
     assert_eq!(
         names(&ok(&w.bob, "/inventory/search?folder=root").await["items"]),

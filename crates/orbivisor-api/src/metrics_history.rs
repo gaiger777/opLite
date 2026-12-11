@@ -181,11 +181,11 @@ fn now_ms() -> i64 {
         (status = 503, body = crate::error::ErrorBody)))]
 pub async fn get_node_history(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
     Query(params): Query<HistoryParams>,
 ) -> Result<Json<HistoryReply>, ApiError> {
-    state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
+    // 경로표가 이 노드의 `system.read`를 봤다(계획 101 — 호스트 폴더 위임).
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     if node.spec.witness {
         return Err(ApiError::conflict(
@@ -783,6 +783,7 @@ mod tests {
         let mut r: Node = Resource::new(
             format!("node{n}"),
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: String::new(),

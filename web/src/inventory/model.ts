@@ -13,8 +13,8 @@ export type SearchItem = components["schemas"]["SearchItem"];
 /** 트리 맨 위 "클러스터 (루트)" — 주소에 `folder`가 없을 때 */
 export const CLUSTER = "cluster";
 
-/** 트리 묶음의 차례(설계 §4.2 — 공간 · VM·템플릿 · 네트워크 · 스토리지 풀) */
-export const TREE_KINDS: readonly FolderKind[] = ["workspace", "vm", "network", "storage"];
+/** 트리 묶음의 차례(설계 §4.2 — 공간 · VM·템플릿 · 네트워크 · 스토리지 풀 · 호스트(계획 101)) */
+export const TREE_KINDS: readonly FolderKind[] = ["workspace", "vm", "network", "storage", "host"];
 
 /** 종류 트리의 맨 위 노드 id(서버 `root-<kind>`와 같다) */
 export function kindRoot(kind: FolderKind): string {
@@ -36,6 +36,9 @@ export const ITEM_KINDS = [
   "floating-ip",
   "load-balancer",
   "storage-pool",
+  // 호스트 폴더(계획 101)
+  "node",
+  "node-group",
 ] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -46,6 +49,8 @@ export const CHIPS = {
   network: ["network"],
   routing: ["router", "floating-ip", "load-balancer"],
   "storage-pool": ["storage-pool"],
+  node: ["node"],
+  "node-group": ["node-group"],
 } as const satisfies Record<string, readonly ItemKind[]>;
 export type Chip = keyof typeof CHIPS;
 
@@ -58,12 +63,15 @@ export function chipsOf(kind: FolderKind | null): Chip[] {
       return ["network", "routing"];
     case "storage":
       return ["storage-pool"];
+    case "host":
+      return ["node", "node-group"];
     default:
-      return ["vm", "template", "network", "routing", "storage-pool"];
+      return ["vm", "template", "network", "routing", "storage-pool", "node", "node-group"];
   }
 }
 
-const COUNT_KEY: Record<ItemKind, keyof InventoryCounts> = {
+/** 개수의 칸. 노드·노드 그룹(계획 101)은 서버가 아직 세지 않으면 칸이 없다(0). */
+const COUNT_KEY: Record<ItemKind, string> = {
   vm: "vm",
   template: "template",
   network: "network",
@@ -71,11 +79,14 @@ const COUNT_KEY: Record<ItemKind, keyof InventoryCounts> = {
   "floating-ip": "floating_ip",
   "load-balancer": "load_balancer",
   "storage-pool": "storage_pool",
+  node: "node",
+  "node-group": "node_group",
 };
 
 /** 개수 안의 이 종류들의 합 */
 export function countOf(counts: InventoryCounts | undefined, kinds: readonly ItemKind[]): number {
-  return kinds.reduce((sum, kind) => sum + (counts?.[COUNT_KEY[kind]] ?? 0), 0);
+  const by = counts as Record<string, number | undefined> | undefined;
+  return kinds.reduce((sum, kind) => sum + (by?.[COUNT_KEY[kind]] ?? 0), 0);
 }
 
 /** 트리 거르기 칩 → 세는 자원 종류 */
@@ -87,6 +98,8 @@ export function filterKinds(filter: FolderKind | null): readonly ItemKind[] {
       return ["network", "router", "floating-ip", "load-balancer"];
     case "storage":
       return ["storage-pool"];
+    case "host":
+      return ["node", "node-group"];
     default:
       return ITEM_KINDS;
   }
@@ -113,6 +126,9 @@ export function treeOf(kind: string): FolderKind {
       return "vm";
     case "storage-pool":
       return "storage";
+    case "node":
+    case "node-group":
+      return "host";
     default:
       return "network";
   }

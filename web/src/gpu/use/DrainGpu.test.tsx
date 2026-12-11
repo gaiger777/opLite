@@ -109,13 +109,13 @@ it("shows no GPU section without GPU VMs", async () => {
 
 it("hides the controls from a user who cannot change the VMs", async () => {
   setup([gpuVm("train")]);
-  // 노드는 쓸 수 있지만(cluster.admin) VM 폴더의 vm.config가 없다
+  // 노드는 비울 수 있지만(cluster.admin·node.maintain — 계획 101) VM 폴더의 vm.config가 없다
   server.use(
     http.get(apiUrl("/permissions/mine"), () =>
       HttpResponse.json({
         all: false,
         root: ["cluster.read", "cluster.admin", "system.read"],
-        root_contents: ["system.read"],
+        root_contents: ["system.read", "node.maintain"],
         folders: {},
         contents: {},
         objects: [],

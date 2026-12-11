@@ -8,6 +8,7 @@ import { listKey, useList, useSettings, type List } from "@/api/live";
 import { optimistic, putResource } from "@/api/optimistic";
 import { useTaskIndex } from "@/api/taskIndex";
 import type { Node, Vm } from "@/api/types";
+import { objectTarget } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { parseLabels } from "@/backups/jobs";
 import { DrainPreview } from "@/capacity/lazy";
@@ -114,6 +115,10 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
   const [leaving, setLeaving] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const write = perms.can("write", "node");
+  // 유지보수·비우기·얼림 풀기는 그 노드의 `node.maintain`(계획 101 — 호스트 폴더로 위임). 루트 `cluster.admin`은 모두 가진다.
+  const maintains = (node: Node) => perms.has("node.maintain", objectTarget("node", node));
+  // 업데이트·인터페이스는 루트 읽기(`cluster.read`) 끝점이다 — 위임받은 사람에게는 감춘다.
+  const readsCluster = perms.has("cluster.read");
   // 노드 배율(계획 86-4)은 클러스터 설정 쓰기다(루트 `cluster.admin`). 모든 노드가 기능 `overcommit`을 알 때만 보인다.
   const overcommit = perms.can("write", "settings") && supportsOvercommit(nodes.data);
   const close = () => setOpen(null);
@@ -132,12 +137,20 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
       spec: { ...n.spec, maintenance },
     }));
     try {
-      const updated = await call(
-        api.PUT("/nodes/{key}", {
-          params: { path: { key: node.id }, header: { "If-Match": node.revision } },
-          body: { labels: node.labels, spec: { ...node.spec, maintenance } },
-        }),
-      );
+      // 위임받은 사람(루트 `cluster.admin` 없음)은 유지보수만 바꾸는 길(계획 101 — 그 노드의 `node.maintain`)
+      const updated = write
+        ? await call(
+            api.PUT("/nodes/{key}", {
+              params: { path: { key: node.id }, header: { "If-Match": node.revision } },
+              body: { labels: node.labels, spec: { ...node.spec, maintenance } },
+            }),
+          )
+        : await call(
+            api.POST("/nodes/{key}/maintenance", {
+              params: { path: { key: node.id } },
+              body: { enabled: maintenance },
+            }),
+          );
       // watch 이벤트보다 먼저 반영한다(곧바로 다시 바꿔도 새 revision으로 보낸다).
       putResource(queryClient, "node", updated);
       toast.success(
@@ -180,23 +193,23 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
     const witness = node.spec.witness;
     return (
       <>
-        {write && maintenance && (
+        {maintains(node) && maintenance && (
           <DropdownMenuItem onSelect={() => toggleMaintenance(node)}>
             {t(node.spec.maintenance ? "nodes.endMaintenance" : "nodes.startMaintenance")}
           </DropdownMenuItem>
         )}
         {/* 위트니스는 VM을 돌리지 않는다. */}
-        {write && drain && !witness && (
+        {maintains(node) && drain && !witness && (
           <ReasonMenuItem reason={drainReason(node)} onSelect={() => show("drain", node)}>
             {t("nodes.drain.menu")}
           </ReasonMenuItem>
         )}
-        {node.status.updates && (
+        {readsCluster && node.status.updates && (
           <DropdownMenuItem onSelect={() => show("updates", node)}>
             {t("nodes.updates.menu")}
           </DropdownMenuItem>
         )}
-        {!witness && (
+        {readsCluster && !witness && (
           <DropdownMenuItem onSelect={() => show("interfaces", node)}>
             {t("nodes.interfaces.menu")}
           </DropdownMenuItem>
@@ -226,7 +239,7 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
             {t("nodes.fence.menu")}
           </DropdownMenuItem>
         )}
-        {write && isFrozen(node) && (
+        {maintains(node) && isFrozen(node) && (
           <DropdownMenuItem onSelect={() => show("unfreeze", node)}>
             {t("nodes.unfreeze.menu")}
           </DropdownMenuItem>
@@ -502,6 +515,8 @@ export function useNodeActions({ onRemoved }: { onRemoved?(node: Node): void } =
 
   return {
     write,
+    maintains,
+    readsCluster,
     items,
     dialogs,
     trigger,

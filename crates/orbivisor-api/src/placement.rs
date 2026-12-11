@@ -367,7 +367,8 @@ fn soft(vm: &Vm, node: &Node, inv: &Inventory, assign: &Assign) -> (u32, Vec<Str
         .iter()
         .filter(|g| g.spec.reserve.is_some() && inv.in_node_group(&g.name, node))
     {
-        if let ReserveEffect::Penalty(w) = reserve_effect(&g.spec, gpu_vm, &vm.labels) {
+        let in_folder = inv.within_folder(vm.spec.folder, g.spec.folder);
+        if let ReserveEffect::Penalty(w) = reserve_effect(&g.spec, gpu_vm, &vm.labels, in_folder) {
             total += w;
             names.insert(format!("reserve:{}", g.name));
         }
@@ -643,6 +644,7 @@ mod tests {
         let mut n = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),

@@ -137,6 +137,7 @@ async fn add_node_with(
     let mut node: Node = Resource::new(
         "n1",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "a".into(),

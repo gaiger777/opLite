@@ -54,6 +54,8 @@ export function useMenuGate(): Gate {
         return data.some((n) => !(n.status.features ?? []).includes(feature));
       },
       labelled: (key: string) => present.has(key),
+      // 위임받은 노드(계획 101): 루트 `cluster.read`가 없는 사람에게 노드 화면은 보일 노드가 있을 때만
+      seesNodes: () => (data?.length ?? 0) > 0,
     };
   }, [gate, readable, data, isError, vmLabels]);
 }

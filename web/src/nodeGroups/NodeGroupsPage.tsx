@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { Plus, Server } from "lucide-react";
+import { AlertTriangle, Plus, Server } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -18,6 +18,7 @@ import { RowActions, useOpener } from "@/components/RowActions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { isPhysical } from "@/gpu/model";
+import { useFolderPaths } from "@/folders/useFolderPaths";
 import { errorMessage } from "@/i18n/errors";
 import { NODE_GROUPS_KEY, type NodeGroup, useNodeGroups } from "@/nodeGroups/api";
 import { NodeGroupDialog } from "@/nodeGroups/NodeGroupDialog";
@@ -74,6 +75,7 @@ export function NodeGroupsPage() {
   const perms = usePermissions();
   const admin = perms.has("cluster.admin");
   const groups = useNodeGroups();
+  const paths = useFolderPaths();
   const nodes = useList("node");
   const vms = useList("vm");
   const queryClient = useQueryClient();
@@ -99,6 +101,13 @@ export function NodeGroupsPage() {
           {g.spec.description && (
             <span className="text-xs font-normal break-words text-muted-foreground">
               {g.spec.description}
+            </span>
+          )}
+          {/* 다른 공간 전용 그룹과 멤버가 겹침(계획 101 §3.3) — 겹친 노드는 두 예약에 모두 걸려 어느 쪽도 못 쓴다 */}
+          {(g.status.overlaps ?? []).length > 0 && (
+            <span className="flex items-center gap-1 text-xs font-normal text-warning-fg">
+              <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+              {t("nodeGroups.overlaps", { groups: (g.status.overlaps ?? []).join(", ") })}
             </span>
           )}
         </span>
@@ -139,6 +148,11 @@ export function NodeGroupsPage() {
         const r = g.spec.reserve;
         if (!r) {
           return "—";
+        }
+        if (r.for === "folder") {
+          return g.spec.folder
+            ? t("nodeGroups.dedicatedTo", { path: paths(g.spec.folder) })
+            : t("nodeGroups.dedicated");
         }
         const target = r.for === "gpu" ? t("nodeGroups.reserveFor.gpu") : r.for.labels;
         return r.mode === "hard"

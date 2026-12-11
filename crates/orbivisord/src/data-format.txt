@@ -292,3 +292,5 @@
 1 112b88c87651f3d5f9cf6f9859f70651e06b7d3d050efbc73be9c807a67054e5
 # 계획 98-5: NodeStatus.qemu_isolation(QemuIsolation — 없으면 안 씀, 옛 노드는 무시) → 앞 판이 풂, 같은 번호
 1 975aa0c6bef454ab20b628cd478e3810b48084a2d1299617a7d3fafca76d3f0e
+# 계획 101: FolderKind::Host·NodeSpec.folder·NodeGroupSpec.folder·ha_reserve·ReserveFor::Folder·NodeGroupStatus.overlaps(기능 folder-hosts로 막힘, 없으면 안 씀) → 앞 판이 풂, 같은 번호
+1 10597799d3492ac25fb8f4c40980762fc4b410add4d80c3bbf830a9fcc3f88fe

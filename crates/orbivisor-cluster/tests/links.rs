@@ -432,6 +432,7 @@ impl Keepers {
                 let mut node = Resource::new(
                     format!("n{i}"),
                     NodeSpec {
+                        folder: None,
                         sdn: None,
                         host_resources: None,
                         address: format!("node-{i}:8006"),

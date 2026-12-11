@@ -43,6 +43,10 @@ pub struct NodeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub gpu: Option<crate::gpu::NodeGpuConfig>,
+    /// 호스트 폴더나 공간(계획 101). 없으면 루트이고 쓰지 않아 옛 노드도 푼다. 바꾸기는 `POST /folders/{id}/members`로만.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub folder: Option<uuid::Uuid>,
 }
 
 /// 노드의 역할
@@ -588,6 +592,7 @@ pub const FEATURES: &[&str] = &[
     GPU_DEFAULT_POLICY,
     GUEST_TOOLS,
     POOL_IMPORT_FILES,
+    FOLDER_HOSTS,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -763,6 +768,10 @@ pub const OVN_CA: &str = "ovn-ca";
 /// 종류를 풀지 못하고(상태 머신이 없는 폴더로 본다) 종류가 다른 부모·내용을 거절하므로 모든 노드가 알릴 때만 공간을
 /// 만들고 바꾼다(409 `cluster_upgrading`).
 pub const FOLDER_WORKSPACES: &str = "folder-workspaces";
+
+/// 호스트 폴더(계획 101): 폴더 종류 `host`, `NodeSpec.folder`·`NodeGroupSpec.folder`·`ha_reserve`, 예약 `for: folder`. 옛
+/// 노드는 그 종류·칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 만들고 쓴다(409 `cluster_upgrading`).
+pub const FOLDER_HOSTS: &str = "folder-hosts";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1086,6 +1095,7 @@ mod tests {
             let mut n: Node = Resource::new(
                 "n",
                 NodeSpec {
+                    folder: None,
                     sdn: None,
                     host_resources: None,
                     address: "a".into(),
@@ -1571,7 +1581,8 @@ mod tests {
                 "deploy-gpus",
                 "gpu-default-policy",
                 "guest-tools",
-                "pool-import-files"
+                "pool-import-files",
+                "folder-hosts"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1671,6 +1682,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "a".into(),
@@ -1794,7 +1806,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&POOL_IMPORT_FILES));
+        assert_eq!(FEATURES.last(), Some(&FOLDER_HOSTS));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

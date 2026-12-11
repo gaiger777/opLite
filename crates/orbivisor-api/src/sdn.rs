@@ -1959,6 +1959,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: "10.0.0.5:8006".into(),
                 maintenance: false,

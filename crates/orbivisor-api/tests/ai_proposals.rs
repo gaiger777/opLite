@@ -749,16 +749,16 @@ async fn permission_comes_first_and_hidden_names_do_not_leak() {
     let results = tool_results(&fake);
     assert_eq!(results.len(), 7);
     assert!(results.iter().all(|r| r.1), "{results:?}");
-    for hidden in &results[..4] {
+    // 계획 101: 노드도 폴더를 따르므로 pat이 볼 수 없는 node1은 없는 노드와 같은 404다.
+    for hidden in results[..4].iter().chain(&results[5..]) {
         assert_eq!(hidden.0, NOT_FOUND);
     }
-    for denied in &results[4..] {
-        assert!(
-            denied.0.starts_with(r#"{"error":"forbidden""#),
-            "{denied:?}"
-        );
-    }
-    // 권한 없음은 대상이 있든 없든 같은 글이다(노드 이름으로 있는지 알 수 없다).
+    assert!(
+        results[4].0.starts_with(r#"{"error":"forbidden""#),
+        "{:?}",
+        results[4]
+    );
+    // 볼 수 없는 노드와 없는 노드는 같은 글이다(노드 이름으로 있는지 알 수 없다).
     assert_eq!(results[5].0, results[6].0);
     // 숨은 VM의 id는 공급자가 받은 어떤 몸에도 없다(모델이 스스로 쓴 넷째 입력 빼고).
     let bodies: Vec<String> = fake.requests().iter().map(|r| r.body.to_string()).collect();
@@ -770,9 +770,11 @@ async fn permission_comes_first_and_hidden_names_do_not_leak() {
     assert_eq!(tools.len(), 7, "{tools:#?}");
     for line in &tools {
         let detail = line.detail.as_deref().unwrap();
-        // 없는 VM만 읽기까지 간다(경로표는 없는 객체를 처리기의 404에 맡긴다 — 모델이 받는 글은 숨은 VM과 같다).
+        // 없는 VM·노드만 읽기까지 간다(경로표는 없는 객체를 처리기의 404에 맡긴다 — 모델이 받는 글은 숨은 VM·노드와 같다).
         if detail.contains("call=toolu_p1 ") {
             assert!(detail.ends_with(" api=GET /vms/no-such-vm"), "{detail}");
+        } else if detail.contains("call=toolu_p6 ") {
+            assert!(detail.ends_with(" api=GET /nodes/no-such-node"), "{detail}");
         } else {
             assert!(detail.ends_with(" api="), "{detail}");
         }

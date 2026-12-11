@@ -44,8 +44,9 @@ pub(crate) struct GroupCreate {
     auto_gpu: bool,
     #[arg(long, value_name = "POOL", requires = "auto_gpu")]
     pool: Option<String>,
-    /// 노드를 아낀다: `gpu`(GPU를 청하지 않는 VM을 밀어냄) 또는 `KEY=VALUE`(그 레이블이 없는 VM을 밀어냄)
-    #[arg(long, value_name = "gpu|KEY=VALUE")]
+    /// 노드를 아낀다: `gpu`(GPU를 청하지 않는 VM을 밀어냄), `folder`(그룹 폴더 밖 VM을 밀어냄 — 계획 101 공간 전용) 또는
+    /// `KEY=VALUE`(그 레이블이 없는 VM을 밀어냄)
+    #[arg(long, value_name = "gpu|folder|KEY=VALUE")]
     reserve: Option<String>,
     /// 아끼기 세기: soft(기본 — 벌점)·hard(못 들어감)
     #[arg(long, value_enum, requires = "reserve")]
@@ -82,8 +83,8 @@ pub(crate) struct GroupSet {
     /// GPU 자동 멤버의 풀(`""`이면 모든 GPU 노드). GPU 자동 멤버를 켠다.
     #[arg(long, value_name = "POOL")]
     pool: Option<String>,
-    /// 아끼기 대상(`gpu` 또는 `KEY=VALUE`)
-    #[arg(long, value_name = "gpu|KEY=VALUE")]
+    /// 아끼기 대상(`gpu`, `folder` 또는 `KEY=VALUE`)
+    #[arg(long, value_name = "gpu|folder|KEY=VALUE")]
     reserve: Option<String>,
     /// 아끼기를 끈다.
     #[arg(long, conflicts_with_all = ["reserve", "mode", "weight"])]
@@ -97,18 +98,20 @@ pub(crate) struct GroupSet {
     description: Option<String>,
 }
 
-/// `--reserve`: `gpu` 또는 `KEY=VALUE`
+/// `--reserve`: `gpu`, `folder` 또는 `KEY=VALUE`
 fn reserve_for(s: &str) -> ReserveFor {
-    if s == "gpu" {
-        ReserveFor::Gpu
-    } else {
-        ReserveFor::Labels(s.to_string())
+    match s {
+        "gpu" => ReserveFor::Gpu,
+        "folder" => ReserveFor::Folder,
+        _ => ReserveFor::Labels(s.to_string()),
     }
 }
 
 /// `node-group create`의 spec(모양 검사를 먼저 한다)
 fn create_spec(a: &GroupCreate) -> anyhow::Result<NodeGroupSpec> {
     let spec = NodeGroupSpec {
+        folder: None,
+        ha_reserve: None,
         nodes: a.nodes.clone(),
         selector: a.selector.clone(),
         auto_gpu: a.auto_gpu.then(|| GpuAuto {

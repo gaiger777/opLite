@@ -363,9 +363,12 @@ async fn every_list_shows_only_the_folders_of_a_folder_user() {
         admin.get("/vms").await.1["revision"].as_u64().is_some()
     );
 
+    // 노드는 호스트 폴더를 따른다(계획 101): 노드 grant가 없으면 빈 목록이다.
+    let (status, nodes) = alice.get("/nodes").await;
+    assert_eq!(status, StatusCode::OK, "{nodes}");
+    assert_eq!(nodes["items"], json!([]), "{nodes}");
     // 루트 종류는 루트 권한(전역 역할 없음 → 403)
     for path in [
-        "/nodes",
         "/settings",
         "/security-groups",
         "/backup-jobs",
@@ -649,8 +652,8 @@ async fn watch_filters_events_and_closes_when_permissions_change() {
     assert_eq!(ev["type"], "error", "{ev}");
     assert_eq!(ev["code"], "permissions");
 
-    // 루트 종류는 구독할 때 본다.
-    let (status, _) = w.alice.get("/watch?kinds=node&since=0").await;
+    // 루트 종류는 구독할 때 본다(노드는 계획 101부터 사건마다 거른다).
+    let (status, _) = w.alice.get("/watch?kinds=settings&since=0").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -996,13 +999,17 @@ async fn metrics_follow_objects_and_the_root() {
         w.alice.get("/vms/a1/metrics/history").await.0,
         StatusCode::FORBIDDEN
     );
-    for path in [
-        "/metrics",
-        "/metrics/cluster",
-        &format!("/nodes/{}/metrics", w.env.node),
-    ] {
+    for path in ["/metrics", "/metrics/cluster"] {
         assert_eq!(w.alice.get(path).await.0, StatusCode::FORBIDDEN, "{path}");
     }
+    // 노드 지표는 그 노드를 읽어야 한다(계획 101 — 볼 수 없는 노드는 404).
+    assert_eq!(
+        w.alice
+            .get(&format!("/nodes/{}/metrics", w.env.node))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     // 루트 viewer(그룹)를 주면 클러스터 지표가 열리고 상위 VM은 거른다.
     let viewer = w.env.user("carol", "viewer").await;
     assert_eq!(viewer.get("/metrics/cluster").await.0, StatusCode::OK);
@@ -1832,7 +1839,9 @@ async fn token_cap_task_requester_and_console_revocation() {
 #[tokio::test]
 async fn whoami_names_the_serving_node() {
     let w = world().await;
-    assert_eq!(w.alice.get("/nodes").await.0, StatusCode::FORBIDDEN);
+    let (status, nodes) = w.alice.get("/nodes").await;
+    assert_eq!(status, StatusCode::OK, "{nodes}");
+    assert_eq!(nodes["items"], json!([]), "{nodes}");
     let (status, me) = w.alice.get("/auth/whoami").await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["name"], "alice");

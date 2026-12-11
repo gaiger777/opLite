@@ -8,6 +8,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, call } from "@/api/client";
+import { objectTarget } from "@/auth/permissions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -118,7 +119,11 @@ function GpuPicker({ pools }: { pools: GpuPool[] }) {
   const d = b.s.gpu ?? NO_GPU;
   const pool = pools.find((p) => p.name === d.pool);
   const readsCluster = b.ctx.perms.has("cluster.read");
-  const groups = useNodeGroups(readsCluster);
+  // 노드 그룹 목록은 볼 수 있는 것만 온다(계획 101). 고르기는 `node_group.assign`이 닿는 그룹과 지금 고른 그룹이다.
+  const groups = (useNodeGroups().data ?? []).filter(
+    (g) =>
+      g.name === d.nodeGroup || b.ctx.perms.has("node_group.assign", objectTarget("node-group", g)),
+  );
   // 수동 고르기는 GPU 표(`GET /gpus`, 루트 `cluster.read`)를 읽을 수 있을 때만. 장치를 고르기 전에도 수동 쪽을 보인다.
   const [manual, setManual] = useState(d.device !== "");
   const rows = useGpuRows(readsCluster && manual);
@@ -264,7 +269,7 @@ function GpuPicker({ pools }: { pools: GpuPool[] }) {
               )}
             </Field>
           )}
-          {readsCluster && (groups.data?.length ?? 0) > 0 && (
+          {groups.length > 0 && (
             <Field id={`${id}-group`} label={t("gpuUse.group")}>
               <NativeSelect
                 id={`${id}-group`}
@@ -272,7 +277,7 @@ function GpuPicker({ pools }: { pools: GpuPool[] }) {
                 onChange={(e) => put({ nodeGroup: e.target.value })}
               >
                 <NativeSelectOption value="">{t("gpuUse.anyGroup")}</NativeSelectOption>
-                {(groups.data ?? []).map((g) => (
+                {groups.map((g) => (
                   <NativeSelectOption key={g.id} value={g.name}>
                     {g.name}
                   </NativeSelectOption>

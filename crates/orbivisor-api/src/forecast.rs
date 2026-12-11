@@ -791,6 +791,7 @@ mod tests {
         let mut node: Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "127.0.0.1:1".into(),

@@ -20,6 +20,7 @@ import {
   pageVisible,
   visibleGroups,
   visibleItems,
+  visiblePages,
 } from "@/layout/nav";
 
 const gate = (role: Role) => Permissions.fromRole(role);
@@ -459,4 +460,35 @@ it("shows Folders only to people who can see a folder or read the root", () => {
   });
   expect(itemVisible(folders, seesFolder)).toBe(true);
   expect(itemVisible(folders, gate("viewer"))).toBe(true);
+});
+
+// 계획 101: 노드 화면은 루트 `cluster.read`이거나 위임받은 노드가 보일 때(메뉴는 `seesNodes`, 주소는 볼 수 있는 폴더)
+it("shows the nodes pages to people with delegated nodes", () => {
+  const hosts = new Permissions({
+    all: false,
+    root: [],
+    root_contents: [],
+    folders: { "00000000-0000-0000-0000-0000000000f2": ["system.read"] },
+    contents: { "00000000-0000-0000-0000-0000000000f2": ["system.read", "node.maintain"] },
+    objects: [],
+  });
+  const nodes = navOf("/nodes")!;
+  const groups = navOf("/node-groups")!;
+  expect(hitVisible(nodes, gate("viewer"))).toBe(true);
+  // 주소는 볼 수 있는 폴더가 있으면 연다(서버가 거른 목록)
+  expect(hitVisible(nodes, hosts)).toBe(true);
+  expect(hitVisible(groups, hosts)).toBe(true);
+  expect(hitVisible(nodes, FOLDER_ONLY)).toBe(false);
+  // 메뉴는 보일 노드가 있을 때만
+  const menu = (sees: boolean) =>
+    Object.assign(Object.create(hosts) as Permissions, { seesNodes: () => sees });
+  expect(visiblePages(nodes.item, menu(true)).map((p) => p.to)).toEqual(["/nodes", "/node-groups"]);
+  expect(itemVisible(nodes.item, menu(false))).toBe(false);
+  // 용량 계획·GPU는 루트 `cluster.read` 그대로
+  expect(visiblePages(nodes.item, gate("viewer")).map((p) => p.to)).toEqual([
+    "/nodes",
+    "/capacity-planning",
+    "/gpu",
+    "/node-groups",
+  ]);
 });

@@ -24,6 +24,7 @@ use orbivisor_types::fleet::{
 };
 use orbivisor_types::floating_ip::FloatingIpSpec;
 use orbivisor_types::folder::{Folder, FolderKind, FolderSpec, FolderStatus, MAX_FOLDER_DEPTH};
+use orbivisor_types::gpu::{NodeGroupSpec, NodeGroupStatus};
 use orbivisor_types::load_balancer::LoadBalancerSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{NodeSpec, NodeStatus};
@@ -41,13 +42,15 @@ use crate::error::{ApiError, Json, Query};
 use crate::state::AppState;
 
 /// 인벤토리에 드는 종류(폴더에 들고 화면이 옮기는 것)
-pub(crate) const MEMBER_KINDS: [Kind; 6] = [
+pub(crate) const MEMBER_KINDS: [Kind; 8] = [
     Kind::Vm,
     Kind::Network,
     Kind::Router,
     Kind::FloatingIp,
     Kind::LoadBalancer,
     Kind::StoragePool,
+    Kind::Node,
+    Kind::NodeGroup,
 ];
 
 /// 개수 캐시의 수명(설계 §8): 같은 리비전에서 위임 색인 세대만 바뀌었을 때 앞 답을 주는 시간
@@ -100,6 +103,14 @@ pub struct InventorySummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub address: Option<String>,
+    /// 노드 상태(`online`·`offline`·`maintenance`·`witness`, 계획 101)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub state: Option<String>,
+    /// 노드 그룹 멤버 수(계획 101)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub members: Option<u32>,
 }
 
 /// 인벤토리 표의 한 줄(이 노드의 지금 상태)
@@ -325,6 +336,33 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
             };
             (spec.folder, summary)
         }
+        Kind::Node => {
+            let (spec, status): (NodeSpec, NodeStatus) = typed(raw)?;
+            let state = if spec.witness {
+                "witness"
+            } else if !status.online {
+                "offline"
+            } else if spec.maintenance {
+                "maintenance"
+            } else {
+                "online"
+            };
+            let summary = InventorySummary {
+                state: Some(state.into()),
+                vcpus: Some(status.cpus),
+                memory_mib: u32::try_from(status.memory_mib).ok(),
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
+        Kind::NodeGroup => {
+            let (spec, status): (NodeGroupSpec, NodeGroupStatus) = typed(raw)?;
+            let summary = InventorySummary {
+                members: u32::try_from(status.members.len()).ok(),
+                ..InventorySummary::default()
+            };
+            (spec.folder, summary)
+        }
         _ => return None,
     };
     Some(Entry {
@@ -360,24 +398,28 @@ impl Snapshot {
                     } else {
                         self.folders.remove(&resource.id);
                     }
-                } else if kind == Kind::Node {
-                    match node_of(&resource) {
-                        Some(n) => self.nodes.insert(resource.id, Arc::new(n)),
-                        None => self.nodes.remove(&resource.id),
-                    };
-                } else if MEMBER_KINDS.contains(&kind) {
-                    match entry_of(kind, &resource) {
-                        Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
-                        None => self.items.remove(&(kind, resource.id)),
-                    };
+                } else {
+                    if kind == Kind::Node {
+                        match node_of(&resource) {
+                            Some(n) => self.nodes.insert(resource.id, Arc::new(n)),
+                            None => self.nodes.remove(&resource.id),
+                        };
+                    }
+                    if MEMBER_KINDS.contains(&kind) {
+                        match entry_of(kind, &resource) {
+                            Some(e) => self.items.insert((kind, resource.id), Arc::new(e)),
+                            None => self.items.remove(&(kind, resource.id)),
+                        };
+                    }
                 }
             }
             WatchEvent::Deleted { kind, resource, .. } => {
                 if kind == Kind::Folder {
                     self.folders.remove(&resource.id);
-                } else if kind == Kind::Node {
-                    self.nodes.remove(&resource.id);
                 } else {
+                    if kind == Kind::Node {
+                        self.nodes.remove(&resource.id);
+                    }
                     self.items.remove(&(kind, resource.id));
                 }
             }
@@ -631,6 +673,12 @@ pub struct InventoryCounts {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
     pub storage_pool: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub node: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub node_group: u64,
     /// 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
@@ -650,6 +698,8 @@ impl InventoryCounts {
             Kind::Router => &mut self.router,
             Kind::FloatingIp => &mut self.floating_ip,
             Kind::LoadBalancer => &mut self.load_balancer,
+            Kind::Node => &mut self.node,
+            Kind::NodeGroup => &mut self.node_group,
             _ => &mut self.storage_pool,
         };
         *slot += 1;
@@ -663,6 +713,8 @@ impl InventoryCounts {
         self.floating_ip += o.floating_ip;
         self.load_balancer += o.load_balancer;
         self.storage_pool += o.storage_pool;
+        self.node += o.node;
+        self.node_group += o.node_group;
         self.folder += o.folder;
     }
 
@@ -827,7 +879,7 @@ impl KindSel {
                     .map(KindSel::Of)
                     .ok_or_else(|| {
                         ApiError::bad_request(format!(
-                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer or storage-pool"
+                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer, storage-pool, node or node-group"
                         ))
                     }),
             })

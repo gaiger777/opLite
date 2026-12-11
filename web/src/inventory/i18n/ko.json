@@ -8,25 +8,29 @@
       "workspace": "공간",
       "vm": "VM·템플릿",
       "network": "네트워크",
-      "storage": "스토리지 풀"
+      "storage": "스토리지 풀",
+      "host": "호스트"
     },
     "topOf": {
       "workspace": "공간 (맨 위)",
       "vm": "VM·템플릿 (맨 위)",
       "network": "네트워크 (맨 위)",
-      "storage": "스토리지 풀 (맨 위)"
+      "storage": "스토리지 풀 (맨 위)",
+      "host": "호스트 (맨 위)"
     },
     "filter": {
       "workspace": "공간",
       "vm": "VM",
       "network": "네트워크",
-      "storage": "스토리지"
+      "storage": "스토리지",
+      "host": "호스트"
     },
     "folderKind": {
       "workspace": "공간",
       "vm": "VM 폴더",
       "network": "네트워크 폴더",
-      "storage": "스토리지 폴더"
+      "storage": "스토리지 폴더",
+      "host": "호스트 폴더"
     },
     "itemKind": {
       "vm": "VM",
@@ -35,14 +39,18 @@
       "router": "라우터",
       "floating-ip": "유동 IP",
       "load-balancer": "부하 분산기",
-      "storage-pool": "스토리지 풀"
+      "storage-pool": "스토리지 풀",
+      "node": "노드",
+      "node-group": "노드 그룹"
     },
     "chip": {
       "vm": "VM",
       "template": "템플릿",
       "network": "네트워크",
       "routing": "라우터·유동 IP·LB",
-      "storage-pool": "스토리지 풀"
+      "storage-pool": "스토리지 풀",
+      "node": "노드",
+      "node-group": "노드 그룹"
     },
     "countOf": {
       "vm_one": "VM {{count}}",
@@ -59,6 +67,10 @@
       "load-balancer_other": "부하 분산기 {{count}}",
       "storage-pool_one": "풀 {{count}}",
       "storage-pool_other": "풀 {{count}}",
+      "node_one": "노드 {{count}}",
+      "node_other": "노드 {{count}}",
+      "node-group_one": "노드 그룹 {{count}}",
+      "node-group_other": "노드 그룹 {{count}}",
       "folder_one": "폴더 {{count}}",
       "folder_other": "폴더 {{count}}"
     },
@@ -306,6 +318,16 @@
       "admin": "운영자 + 폴더·옮기기·아래 권한 주기(할당량 없음)"
     },
     "grantsHere_one": "권한(여기서 준 것)",
-    "grantsHere_other": "권한(여기서 준 것)"
+    "grantsHere_other": "권한(여기서 준 것)",
+    "nodeState": {
+      "online": "온라인",
+      "offline": "오프라인",
+      "maintenance": "유지보수",
+      "witness": "위트니스"
+    },
+    "cpus_one": "CPU {{count}}개",
+    "cpus_other": "CPU {{count}}개",
+    "members_one": "멤버 {{count}}",
+    "members_other": "멤버 {{count}}"
   }
 }

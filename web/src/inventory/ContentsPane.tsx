@@ -16,6 +16,8 @@ import {
   Plus,
   Route,
   Scale,
+  Server,
+  ServerCog,
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +40,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { MoveButton } from "@/folders/MoveButton";
 import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
-import { useContents, useFolderGrantCounts } from "@/inventory/api";
+import { useContents, useFolderGrantCounts, useSeesNodes } from "@/inventory/api";
 import { endDrag, startDrag } from "@/inventory/InventoryTree";
 import {
   ancestors,
@@ -77,7 +79,17 @@ export const KIND_ICON = {
   "floating-ip": Globe,
   "load-balancer": Scale,
   "storage-pool": Database,
+  node: Server,
+  "node-group": ServerCog,
 } satisfies Record<ItemKind, unknown>;
+
+/** 노드 상태(인벤토리 요약 `state`, 계획 101)의 칩 색 */
+const NODE_TONE = {
+  online: "success",
+  offline: "danger",
+  maintenance: "warning",
+  witness: "neutral",
+} as const;
 
 /** 폴더 종류 아이콘(공간은 격자·브랜드 색, 종류 폴더는 폴더 — 설계 §9) */
 export function FolderGlyph({ kind, className }: { kind: FolderKind; className?: string }) {
@@ -123,6 +135,17 @@ function Summary({ item, nodeName }: { item: InventoryItem; nodeName(id: string)
         parts.push(`${formatBytes(s.used_bytes ?? 0)} / ${formatBytes(s.capacity_bytes)}`);
       }
       break;
+    case "node":
+      if (s.vcpus) {
+        parts.push(t("inventory.cpus", { count: s.vcpus }));
+      }
+      if (s.memory_mib) {
+        parts.push(formatMib(s.memory_mib));
+      }
+      break;
+    case "node-group":
+      parts.push(t("inventory.members", { count: s.members ?? 0 }));
+      break;
     default:
       parts.push(...[s.address, s.network].filter((x): x is string => Boolean(x)));
   }
@@ -131,6 +154,11 @@ function Summary({ item, nodeName }: { item: InventoryItem; nodeName(id: string)
       {kind === "vm" && s.phase && (
         <StatusChip tone={PHASE_TONE[s.phase as Vm["status"]["phase"]]}>
           {t(`vms.phase.${s.phase}`)}
+        </StatusChip>
+      )}
+      {kind === "node" && s.state && s.state in NODE_TONE && (
+        <StatusChip tone={NODE_TONE[s.state as keyof typeof NODE_TONE]}>
+          {t(`inventory.nodeState.${s.state}`)}
         </StatusChip>
       )}
       <span className="truncate text-muted-foreground">{parts.join(" · ")}</span>
@@ -286,6 +314,7 @@ function ClusterSections({
   params: URLSearchParams;
 }) {
   const { t } = useTranslation();
+  const seesNodes = useSeesNodes();
   return (
     <>
       <p className="text-sm text-muted-foreground">{t("inventory.clusterHint")}</p>
@@ -295,7 +324,12 @@ function ClusterSections({
           const c = counts?.[id];
           const folders = c?.subtree.folder ?? 0;
           // 빈 묶음(폴더도 자원도 없음)은 트리처럼 감춘다. 개수를 받기 전에는 모두 보인다.
-          if (counts && folders === 0 && countOf(c?.subtree, ITEM_KINDS) === 0) {
+          if (
+            counts &&
+            folders === 0 &&
+            countOf(c?.subtree, ITEM_KINDS) === 0 &&
+            !(kind === "host" && seesNodes)
+          ) {
             return null;
           }
           return (
@@ -465,9 +499,18 @@ function Contents({
             <span className="truncate">{row.name}</span>
           </>
         );
-        return row.item.kind === "vm" ? (
+        const page =
+          row.item.kind === "vm"
+            ? `/vms/${encodeURIComponent(row.name)}`
+            : row.item.kind === "node"
+              ? `/nodes/${encodeURIComponent(row.name)}`
+              : // 노드·노드 그룹(계획 101)은 서버의 객체 권한 보기(`/permissions/…/{object}`)가 아직 받지 않는다 — 화면으로 간다
+                row.item.kind === "node-group"
+                ? "/node-groups"
+                : null;
+        return page ? (
           <Link
-            to={`/vms/${encodeURIComponent(row.name)}`}
+            to={page}
             className="flex min-w-0 items-center gap-2 font-medium underline-offset-4 hover:underline"
           >
             {label}
@@ -624,7 +667,8 @@ function Contents({
           />
         }
         bulk={(chosen, clear) => {
-          const one = chosen.length === 1 && chosen[0]!.type === "item" ? chosen[0]!.item : null;
+          const first = chosen.length === 1 && chosen[0]!.type === "item" ? chosen[0]!.item : null;
+          const one = first && first.kind !== "node" && first.kind !== "node-group" ? first : null;
           return (
             <>
               <MoveButton

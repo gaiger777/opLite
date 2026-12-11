@@ -1023,6 +1023,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
     let mut me: Node = Resource::new(
         "n1",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "a".into(),
@@ -1100,6 +1101,7 @@ async fn unavailable_pool_is_retried_without_powering_off() {
     let mut me: Node = Resource::new(
         "n1",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "a".into(),

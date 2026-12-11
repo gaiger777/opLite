@@ -110,6 +110,7 @@ async fn node_with(
     let mut node = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),

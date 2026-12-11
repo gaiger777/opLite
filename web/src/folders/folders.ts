@@ -14,6 +14,7 @@ export const MEMBER_KIND: Record<FolderKind, MemberKind> = {
   network: "network",
   storage: "storage-pool",
   workspace: "vm",
+  host: "node",
 };
 
 /** 루트(폴더 없음)를 가리키는 트리 노드 id. 주소 `?folder=`에도 쓴다. */

@@ -16,6 +16,11 @@ export interface NavPage {
   anywhere?: Privilege;
   /** 볼 수 있는 폴더(폴더 자체의 `system.read`)가 하나라도 있거나 루트 `system.read`가 있을 때만(통합 폴더 화면 — 계획 83) */
   folders?: boolean;
+  /**
+   * 노드를 볼 수 있을 때만(계획 101): 루트 `cluster.read`, 아니면 호스트 폴더·공간으로 위임받은 노드가 있을 때(메뉴 —
+   * `Gate.seesNodes`). 메뉴 밖(주소 권한)은 노드 목록을 모르므로 볼 수 있는 폴더가 있으면 연다(서버가 거른 목록).
+   */
+  nodes?: boolean;
   /** 팔레트 이동 항목이 더 찾는 낱말(번역 키 — 쉼표로 나눔) */
   keywords?: string;
 }
@@ -201,7 +206,7 @@ export const GROUPS: NavGroup[] = [
         key: "nav.menu.hosts",
         pages: [
           // 클러스터 멤버(역할·펜싱 장치·클러스터 주소)·조인 토큰·과반 그림은 노드 목록에 있다(계획 85-4 — 옛 `/cluster`는 넘기기)
-          { to: "/nodes", key: "nav.nodes", kind: "node" },
+          { to: "/nodes", key: "nav.nodes", nodes: true },
           // 용량 계획(계획 81 — 예측·HA 대비·시뮬레이션): 사이드바 새 항목 없이 이 항목의 화면 탭(메뉴 높이 — 계획 80)
           {
             to: "/capacity-planning",
@@ -214,7 +219,7 @@ export const GROUPS: NavGroup[] = [
           {
             to: "/node-groups",
             key: "nav.nodeGroups",
-            kind: "node",
+            nodes: true,
             keywords: "nav.nodeGroupsKeywords",
           },
         ],
@@ -444,6 +449,8 @@ export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllo
   lacks?(feature: string): boolean;
   /** 그 레이블 키를 단 VM이 있는지(`NavItem.vmLabel`) — 없으면 레이블을 따지지 않는다 */
   labelled?(key: string): boolean;
+  /** 볼 수 있는 노드가 있는지(`NavPage.nodes` — 메뉴만). 없으면 볼 수 있는 폴더가 있는지로 본다. */
+  seesNodes?(): boolean;
 };
 
 export function pageVisible(page: NavPage, gate: Gate) {
@@ -451,7 +458,10 @@ export function pageVisible(page: NavPage, gate: Gate) {
     (!page.kind || gate.reads(page.kind)) &&
     (!page.admin || gate.has("cluster.admin")) &&
     (!page.anywhere || gate.anywhere(page.anywhere)) &&
-    (!page.folders || gate.has("system.read") || gate.foldersAllowing("system.read").length > 0)
+    (!page.folders || gate.has("system.read") || gate.foldersAllowing("system.read").length > 0) &&
+    (!page.nodes ||
+      gate.has("cluster.read") ||
+      (gate.seesNodes ? gate.seesNodes() : gate.foldersAllowing("system.read").length > 0))
   );
 }
 

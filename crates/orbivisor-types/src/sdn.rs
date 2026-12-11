@@ -1237,6 +1237,7 @@ mod tests {
         let mut n = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: format!("{name}:8006"),
                 maintenance: false,

@@ -104,6 +104,7 @@ async fn live_values_are_missing_for_offline_witness_and_unsupported_nodes() {
         let mut node: Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "10.0.0.7:8006".into(),
@@ -147,6 +148,7 @@ async fn add_node(env: &Env, name: &str, witness: bool, features: bool) -> uuid:
     let mut node: Node = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.7:8006".into(),
@@ -637,6 +639,7 @@ async fn power_settings_are_checked_and_need_every_node() {
     let mut old: Node = Resource::new(
         "old",
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "10.0.0.8:8006".into(),

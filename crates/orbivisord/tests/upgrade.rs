@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_WORKSPACES,
-    GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA, POOL_IMPORT_FILES,
-    POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
+    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_HOSTS,
+    FOLDER_WORKSPACES, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA,
+    POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -53,6 +53,7 @@ const MIXED_CHECKED: &[&str] = &[
     GPU_DEFAULT_POLICY,
     GUEST_TOOLS,
     POOL_IMPORT_FILES,
+    FOLDER_HOSTS,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -396,6 +397,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let gpu_default_policy_is_new = new.contains(&GPU_DEFAULT_POLICY);
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
     let pool_import_is_new = new.contains(&POOL_IMPORT_FILES);
+    let folder_hosts_is_new = new.contains(&FOLDER_HOSTS);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -639,6 +641,17 @@ async fn rolling_upgrade_from_the_previous_build() {
         if i + 1 < nodes.len() && forecast_is_new {
             // 섞인 판: 옛 노드가 할당 기록을 남기지 않으므로 새 노드도 용량 예측을 409 `cluster_upgrading`으로 거절한다(계획 81).
             let err = nodes[i].ctl(&["forecast"]).await.unwrap_err();
+            assert!(
+                err.to_string().ends_with("(cluster_upgrading)"),
+                "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && folder_hosts_is_new {
+            // 섞인 판: 옛 노드는 폴더 종류 `host`를 풀지 못하므로 새 노드가 호스트 폴더 만들기를 거절한다(계획 101).
+            let err = nodes[i]
+                .ctl(&["folder", "create", "/hosts-mixed", "--kind", "host"])
+                .await
+                .unwrap_err();
             assert!(
                 err.to_string().ends_with("(cluster_upgrading)"),
                 "{step}: {err}"

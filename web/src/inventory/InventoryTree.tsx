@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { FolderKind } from "@/api/types";
+import { useSeesNodes } from "@/inventory/api";
 import {
   ancestors,
   CLUSTER,
@@ -136,6 +137,7 @@ export function InventoryTree({
   const [focusRequest, setFocusRequest] = useState<string | null>(null);
 
   const kinds = filterKinds(filter);
+  const seesNodes = useSeesNodes();
   const needle = query.trim().toLowerCase();
 
   const rows = useMemo(() => {
@@ -199,7 +201,13 @@ export function InventoryTree({
       const id = kindRoot(kind);
       const has = childrenOf(id).length > 0;
       // 비어 있는 묶음은 감춘다(공간 묶음은 공간이 없으면, 종류 묶음은 폴더도 자원도 없으면).
-      if (!has && (kind === "workspace" || keep !== null || count(id) === 0)) {
+      // 호스트 묶음은 노드가 보이면 둔다(첫 호스트 폴더를 만들 자리 — 계획 101).
+      if (
+        !has &&
+        (kind === "workspace" ||
+          keep !== null ||
+          (count(id) === 0 && !(kind === "host" && seesNodes)))
+      ) {
         continue;
       }
       out.push({
@@ -223,7 +231,7 @@ export function InventoryTree({
       r.size = top.length;
     }
     return out;
-  }, [inv, counts, expanded, filter, kinds, needle, t]);
+  }, [inv, counts, expanded, filter, kinds, needle, seesNodes, t]);
 
   const focusId = rows.some((r) => r.id === focused)
     ? focused

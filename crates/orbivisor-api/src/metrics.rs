@@ -187,11 +187,11 @@ pub async fn list_node_metrics(
         (status = 503, body = crate::error::ErrorBody)))]
 pub async fn get_node_metrics(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
     Query(params): Query<MetricsParams>,
 ) -> Result<Json<NodeSeries>, ApiError> {
-    state.authorize(&principal, Action::Read, NodeSpec::KIND)?;
+    // 경로표가 이 노드의 `system.read`를 봤다(계획 101 — 호스트 폴더 위임).
     let node = lookup::<NodeSpec>(&state.cluster, &key)?;
     if node.spec.witness {
         return Err(ApiError::conflict(

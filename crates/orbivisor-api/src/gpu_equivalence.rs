@@ -83,7 +83,10 @@ fn add_gpus(rng: &mut Rng, inv: &mut Inventory) {
             },
         );
         g.id = Uuid::from_u128(0x7000 + i as u128);
-        g.status = NodeGroupStatus { members };
+        g.status = NodeGroupStatus {
+            overlaps: vec![],
+            members,
+        };
         inv.node_groups.push(g);
     }
     for i in 0..rng.below(4) {

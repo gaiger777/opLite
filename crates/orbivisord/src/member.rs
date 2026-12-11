@@ -2399,6 +2399,7 @@ mod tests {
             let mut node: Typed<NodeSpec> = Resource::new(
                 format!("n{n}"),
                 NodeSpec {
+                    folder: None,
                     sdn: None,
                     host_resources: None,
                     address: format!("h{n}:8006"),
@@ -2451,6 +2452,7 @@ mod tests {
             let mut node = Resource::new(
                 "n",
                 NodeSpec {
+                    folder: None,
                     sdn: None,
                     host_resources: None,
                     address: "h:8006".into(),
@@ -2493,6 +2495,7 @@ mod tests {
         let mut node: Typed<NodeSpec> = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 host_resources: None,
                 address: "h:8006".into(),

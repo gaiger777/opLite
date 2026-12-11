@@ -88,6 +88,7 @@ async fn add_node(env: &Env, name: &str, witness: bool, status: NodeStatus) -> U
     let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
         name,
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: "127.0.0.1:1".into(),
@@ -370,8 +371,9 @@ async fn history_needs_read_permission() {
     })
     .await;
     let admin = env.admin().await;
-    // 플러그인은 루트 확인만 정한다(VM·풀 기록은 폴더·grant 색인을 따른다, 계획 62).
-    for path in ["/nodes/node1/metrics/history", "/metrics/cluster"] {
+    // 플러그인은 루트 확인만 정한다(VM·풀 기록은 폴더·grant 색인을 따른다, 계획 62 — 노드 기록도 계획 101부터 호스트
+    // 폴더를 따른다).
+    for path in ["/metrics/cluster"] {
         let (status, body) = admin.get(path).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
     }

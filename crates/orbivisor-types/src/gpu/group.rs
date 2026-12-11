@@ -47,6 +47,15 @@ pub struct NodeGroupSpec {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub metadata: BTreeMap<String, String>,
+    /// 호스트 폴더나 공간(계획 101). 없으면 루트. 바꾸기는 `POST /folders/{id}/members`로만. `reserve.for = folder`면 이
+    /// 폴더 하위 트리의 VM만 반긴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub folder: Option<uuid::Uuid>,
+    /// 그룹 N+1(계획 101 §3.4): 이 그룹에 hard로 놓이는 VM을 켤 때 그룹 멤버만으로 남기는 HA 복구 자리
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_reserve: Option<crate::settings::HaReserve>,
 }
 
 /// GPU 자동 멤버
@@ -93,6 +102,8 @@ fn default_weight() -> u8 {
 pub enum ReserveFor {
     Gpu,
     Labels(String),
+    /// 그룹 폴더(`NodeGroupSpec.folder`)의 하위 트리에 있는 VM(계획 101 — 공간 전용)
+    Folder,
 }
 
 impl ResourceSpec for NodeGroupSpec {
@@ -109,6 +120,10 @@ pub struct NodeGroupStatus {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub members: Vec<String>,
+    /// 멤버가 겹치는 다른 공간 전용 그룹(계획 101 §3.3 — 셀렉터·GPU 자동 멤버가 나중에 겹친 때). 비면 없다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub overlaps: Vec<String>,
 }
 
 impl NodeGroupSpec {
@@ -141,6 +156,12 @@ impl NodeGroupSpec {
             if !(1..=100).contains(&r.weight) {
                 return Err(GpuError::Weight);
             }
+            if r.for_ == ReserveFor::Folder && self.folder.is_none() {
+                return Err(GpuError::ReserveNeedsFolder);
+            }
+        }
+        if self.ha_reserve.is_some_and(|r| !r.valid()) {
+            return Err(GpuError::HaReserve);
         }
         for (k, v) in &self.metadata {
             if k.is_empty() || k.len() > MAX_NAME_LEN || v.len() > 256 {
@@ -228,11 +249,13 @@ pub fn groups_of(groups: &[NodeGroup], node: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// 그룹의 아끼기가 이 VM(GPU를 청하는지, 레이블)에 주는 영향. 노드가 그룹 멤버인지는 부르는 쪽이 본다.
+/// 그룹의 아끼기가 이 VM(GPU를 청하는지, 레이블, 그룹 폴더의 하위 트리에 드는지 — 계획 101)에 주는 영향. 노드가 그룹
+/// 멤버인지는 부르는 쪽이 본다.
 pub fn reserve_effect(
     spec: &NodeGroupSpec,
     vm_has_gpu: bool,
     vm_labels: &BTreeMap<String, String>,
+    vm_in_group_folder: bool,
 ) -> ReserveEffect {
     let Some(r) = &spec.reserve else {
         return ReserveEffect::None;
@@ -240,12 +263,40 @@ pub fn reserve_effect(
     let wanted = match &r.for_ {
         ReserveFor::Gpu => vm_has_gpu,
         ReserveFor::Labels(tag) => tag_matches(tag, vm_labels),
+        ReserveFor::Folder => vm_in_group_folder,
     };
     match (wanted, r.mode) {
         (true, _) => ReserveEffect::None,
         (false, Strictness::Soft) => ReserveEffect::Penalty(u32::from(r.weight)),
         (false, Strictness::Hard) => ReserveEffect::Forbidden,
     }
+}
+
+/// 이 그룹이 공간 전용(`reserve.for = folder`)이면 그 폴더(계획 101 §3.3)
+pub fn dedicated_folder(spec: &NodeGroupSpec) -> Option<uuid::Uuid> {
+    spec.reserve
+        .as_ref()
+        .filter(|r| r.for_ == ReserveFor::Folder)
+        .and(spec.folder)
+}
+
+/// 공간 전용 그룹 가운데 멤버가 겹치는데 폴더가 서로 조상·자손이 아닌 짝(계획 101 §3.3). `groups`는 (이름, 전용 폴더,
+/// 멤버), `related(a, b)`는 폴더 `a`가 `b`이거나 그 조상·자손인지다. 그룹 이름 → 겹치는 다른 그룹 이름(이름 순)을 낸다.
+pub fn dedicated_overlaps<'a>(
+    groups: &[(&'a str, uuid::Uuid, &BTreeSet<String>)],
+    related: impl Fn(uuid::Uuid, uuid::Uuid) -> bool,
+) -> BTreeMap<&'a str, BTreeSet<&'a str>> {
+    let mut out: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (i, (a, fa, ma)) in groups.iter().enumerate() {
+        for (b, fb, mb) in &groups[i + 1..] {
+            if related(*fa, *fb) || ma.is_disjoint(mb) {
+                continue;
+            }
+            out.entry(a).or_default().insert(b);
+            out.entry(b).or_default().insert(a);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -310,6 +361,7 @@ mod tests {
                 .is_err()
         );
         let status = NodeGroupStatus {
+            overlaps: vec![],
             members: vec!["n1".into()],
         };
         assert_eq!(
@@ -567,26 +619,90 @@ mod tests {
             nodes: vec!["n1".into()],
             ..Default::default()
         };
-        assert_eq!(reserve_effect(&plain, false, &none), ReserveEffect::None);
+        assert_eq!(
+            reserve_effect(&plain, false, &none, false),
+            ReserveEffect::None
+        );
         let soft = group(ReserveFor::Gpu, Strictness::Soft);
         assert_eq!(
-            reserve_effect(&soft, false, &none),
+            reserve_effect(&soft, false, &none, false),
             ReserveEffect::Penalty(80)
         );
-        assert_eq!(reserve_effect(&soft, true, &none), ReserveEffect::None);
+        assert_eq!(
+            reserve_effect(&soft, true, &none, false),
+            ReserveEffect::None
+        );
         let hard = group(ReserveFor::Gpu, Strictness::Hard);
         assert_eq!(
-            reserve_effect(&hard, false, &none),
+            reserve_effect(&hard, false, &none, false),
             ReserveEffect::Forbidden
         );
-        assert_eq!(reserve_effect(&hard, true, &none), ReserveEffect::None);
+        assert_eq!(
+            reserve_effect(&hard, true, &none, false),
+            ReserveEffect::None
+        );
         let lab = group(ReserveFor::Labels("team=ml".into()), Strictness::Hard);
-        assert_eq!(reserve_effect(&lab, true, &none), ReserveEffect::Forbidden);
-        assert_eq!(reserve_effect(&lab, false, &ml), ReserveEffect::None);
+        assert_eq!(
+            reserve_effect(&lab, true, &none, false),
+            ReserveEffect::Forbidden
+        );
+        assert_eq!(reserve_effect(&lab, false, &ml, false), ReserveEffect::None);
         let lab_soft = group(ReserveFor::Labels("team=ml".into()), Strictness::Soft);
         assert_eq!(
-            reserve_effect(&lab_soft, true, &none),
+            reserve_effect(&lab_soft, true, &none, false),
             ReserveEffect::Penalty(80)
         );
+    }
+
+    /// 계획 101: `for: folder`는 그룹 폴더 하위 트리의 VM만 반기고, 그룹에 폴더가 없으면 검사가 거절한다.
+    #[test]
+    fn reserve_for_folder() {
+        let none = BTreeMap::new();
+        let mut g = NodeGroupSpec {
+            nodes: vec!["n1".into()],
+            reserve: Some(Reserve {
+                for_: ReserveFor::Folder,
+                mode: Strictness::Hard,
+                weight: 80,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(g.validate(), Err(GpuError::ReserveNeedsFolder));
+        g.folder = Some(uuid::Uuid::from_u128(7));
+        assert_eq!(g.validate(), Ok(()));
+        assert_eq!(reserve_effect(&g, false, &none, true), ReserveEffect::None);
+        assert_eq!(
+            reserve_effect(&g, true, &none, false),
+            ReserveEffect::Forbidden
+        );
+        g.ha_reserve = Some(crate::settings::HaReserve::Nodes(9));
+        assert_eq!(g.validate(), Err(GpuError::HaReserve));
+        // 직렬화: "folder"
+        let json = serde_json::to_value(&g.reserve).unwrap();
+        assert_eq!(json["for"], "folder");
+    }
+
+    #[test]
+    fn dedicated_overlaps_skip_related_folders() {
+        let (f1, f2, f3) = (
+            uuid::Uuid::from_u128(1),
+            uuid::Uuid::from_u128(2),
+            uuid::Uuid::from_u128(3),
+        );
+        let set = |n: &[&str]| -> BTreeSet<String> { n.iter().map(|s| s.to_string()).collect() };
+        let (a, b, c) = (set(&["n1", "n2"]), set(&["n2"]), set(&["n1"]));
+        // f3은 f1의 자식
+        let related =
+            |x: uuid::Uuid, y: uuid::Uuid| x == y || (x, y) == (f1, f3) || (x, y) == (f3, f1);
+        let out = dedicated_overlaps(&[("a", f1, &a), ("b", f2, &b), ("c", f3, &c)], related);
+        assert_eq!(
+            out.get("a").unwrap().iter().copied().collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert_eq!(
+            out.get("b").unwrap().iter().copied().collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert!(!out.contains_key("c"));
     }
 }

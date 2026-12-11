@@ -523,6 +523,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
     let mut r: Resource<NodeSpec, NodeStatus> = Resource::new(
         node.name.clone(),
         NodeSpec {
+            folder: None,
             sdn: None,
             host_resources: None,
             address: node.base.clone(),

@@ -1043,6 +1043,7 @@ mod tests {
         let mut me: orbivisor_types::node::Node = Resource::new(
             "n1",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: "10.0.0.1:8006".into(),
                 maintenance: false,
@@ -1661,6 +1662,7 @@ mod tests {
         let mut n: orbivisor_types::node::Node = Resource::new(
             name,
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: format!("{address}:8006"),
                 maintenance: false,
@@ -2262,6 +2264,7 @@ mod tests {
         let mut other: orbivisor_types::node::Node = Resource::new(
             "old",
             NodeSpec {
+                folder: None,
                 sdn: None,
                 address: "10.0.0.9:8006".into(),
                 maintenance: false,

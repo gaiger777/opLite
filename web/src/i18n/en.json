@@ -4113,7 +4113,8 @@
       "workspace": "Workspace (VMs, networks and storage together)",
       "vm": "VM folder",
       "network": "Network folder",
-      "storage": "Storage folder"
+      "storage": "Storage folder",
+      "host": "Host folder (nodes and node groups)"
     },
     "gpuPool": "GPUs in pool {{pool}}",
     "gpuHint": "GPU units of running VMs (a whole GPU, a vGPU or a MIG instance counts 1). Leave empty for no limit."

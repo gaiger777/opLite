@@ -199,11 +199,11 @@ export function applyEvent<T extends Versioned>(list: List<T>, event: WatchEvent
 }
 
 /**
- * 리소스 목록. 처음에는 직접 읽고, 그 뒤로는 watch가 바꾼다(`LiveProvider`). 루트에서 읽어야 하는 종류(노드 등)를
- * 읽을 수 없으면(폴더 사용자) 묻지 않는다(`data`가 없다).
+ * 리소스 목록. 처음에는 직접 읽고, 그 뒤로는 watch가 바꾼다(`LiveProvider`). 루트에서 읽어야 하는 종류를 읽을 수
+ * 없으면(폴더 사용자) 묻지 않는다(`data`가 없다). 노드는 위임받은 것만 받는다(계획 101 — `Permissions.lists`).
  */
 export function useList<K extends WatchKind>(kind: K) {
-  const readable = usePermissions().reads(kind);
+  const readable = usePermissions().lists(kind);
   const client = useApi();
   return useQuery({
     queryKey: listKey(kind),

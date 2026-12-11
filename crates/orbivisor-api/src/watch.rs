@@ -77,9 +77,13 @@ const WATCHABLE: [Kind; 38] = [
     Kind::NodePower,
 ];
 
-/// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant). 나머지는 구독할 때 종류 단위로 루트에서 본다.
+/// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant, 계획 101 노드·노드 그룹). 나머지는 구독할 때 종류 단위로 루트에서 본다.
 fn per_event(kind: Kind) -> bool {
-    crate::auth::folder_kind(kind) || matches!(kind, Kind::Grant | Kind::AccessRole)
+    crate::auth::folder_kind(kind)
+        || matches!(
+            kind,
+            Kind::Grant | Kind::AccessRole | Kind::Node | Kind::NodeGroup
+        )
 }
 
 /// 주인이 바뀌면(VM·풀의 이동) 보임이 함께 바뀌는 파생 종류

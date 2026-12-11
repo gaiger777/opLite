@@ -139,6 +139,7 @@
       "POST /nodes/{key}/hardware-settings/test": "Test the BMC connection of node {{key}}",
       "POST /nodes/{key}/forget-ports": "Forget the gone ports of node {{key}}",
       "POST /nodes/{key}/unfreeze": "Unfreeze node {{key}}",
+      "POST /nodes/{key}/maintenance": "Set maintenance of node {{key}}",
       "POST /nodes/{key}/updates/refresh": "Check node {{key}} for updates",
       "POST /nodes/{key}/upgrade": "Upgrade node {{key}}",
       "POST /notification-targets": "Create a notification target",

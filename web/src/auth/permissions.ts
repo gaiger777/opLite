@@ -88,8 +88,13 @@ export const PRIVILEGES = [
   "network.flows",
   // 다른 클러스터로 VM 옮기기·받기(계획 90, VM 객체·대상 폴더). 내장 admin에만 있다(operator에 없다).
   "vm.fleet_move",
-  // VM에 GPU 청구 넣기(계획 94, VM 폴더). 서버 차례대로 마지막이고 내장 operator에 있다(viewer에는 없다).
+  // VM에 GPU 청구 넣기(계획 94, VM 폴더). 내장 operator에 있다(viewer에는 없다).
   "gpu.use",
+  // 호스트 폴더(계획 101): VM을 노드 그룹에 놓기(operator에 있다), 노드 유지보수·비우기·얼림 풀기, 대기·깨우기·전원 시험
+  // (admin에만). 서버 차례대로 마지막이다.
+  "node_group.assign",
+  "node.maintain",
+  "node.power",
 ] as const;
 export type Privilege = (typeof PRIVILEGES)[number];
 
@@ -217,6 +222,7 @@ const OPERATOR: readonly Privilege[] = [
   "vm.disk",
   "network.flows",
   "gpu.use",
+  "node_group.assign",
 ];
 
 /** 내장 역할의 권한(서버 `builtin_privileges`). 전역 역할은 루트에 건 grant다. */
@@ -252,7 +258,10 @@ export type MemberKind =
   | "floating-ip"
   | "load-balancer"
   | "network-migration"
-  | "storage-pool";
+  | "storage-pool"
+  // 호스트 폴더(계획 101)
+  | "node"
+  | "node-group";
 
 /** 권한을 따지는 대상: 루트(클러스터), 폴더 자체, 객체(폴더 안, `folder`가 없으면 루트) */
 export type Target =
@@ -348,6 +357,20 @@ export class Permissions {
   /** 어딘가(루트·폴더·객체)에 이 권한이 있다 */
   anywhere(privilege: Privilege): boolean {
     return this.all || this.any.has(privilege);
+  }
+
+  /**
+   * 이 종류의 목록을 물을지(`useList`·watch). 노드(계획 101)는 루트 `cluster.read`면 전부, 아니면 호스트 폴더·공간으로
+   * 위임받은 것만 서버가 준다 — 어느 폴더든 보거나 노드에 직접 받은 권한이 있으면 묻는다. 나머지는 `reads`다.
+   */
+  lists(kind: Kind): boolean {
+    if (kind === "node" && !this.reads(kind)) {
+      return (
+        this.foldersWith("system.read").length > 0 ||
+        [...this.objects.keys()].some((key) => key.startsWith("node/"))
+      );
+    }
+    return this.reads(kind);
   }
 
   /** 종류 단위 루트 확인(옛 `can(role, action, kind)` 자리). 객체가 있는 곳은 `has(priv, target)`을 쓴다. */

@@ -4,7 +4,7 @@ import { useList } from "@/api/live";
 import type { FolderKind } from "@/api/types";
 import { folderPath, folderTree } from "@/folders/folders";
 
-const KINDS: FolderKind[] = ["vm", "network", "storage"];
+const KINDS: FolderKind[] = ["vm", "network", "storage", "host"];
 
 /**
  * 폴더 id → 경로. VM 트리는 `/teamA`, 다른 트리는 `network:/lan`처럼 종류를 앞에 붙인다(CLI와 같다). 공간(계획 83)은
