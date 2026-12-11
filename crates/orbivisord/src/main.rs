@@ -101,7 +101,22 @@ enum Command {
     BackupServe,
 }
 
+/// glibc malloc arena 상한(`MALLOC_ARENA_MAX`를 주면 그것을 따른다). glibc는 스레드마다 arena를 늘려(코어 수 × 8까지) 풀린
+/// 메모리를 arena마다 쥐고 있다. tokio 작업자·blocking 스레드가 많은 이 데몬은 그만큼 RSS가 계단처럼 올랐다: 20~40분 soak에서
+/// 기본은 시간당 +160~+390 MiB, arena 2개는 +50~+95 MiB(jemalloc +70 MiB — 남은 것은 redb 캐시가 차는 것, 2026-12-12 svc01).
+/// 제어부는 할당 경쟁보다 RSS가 중요하다. 스레드를 만들기 전에 불러야 한다.
+fn limit_malloc_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: 스레드를 만들기 전(main 첫 줄)에 할당자 설정 하나를 바꾼다.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    limit_malloc_arenas();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
