@@ -765,6 +765,7 @@ async fn rolling_upgrade_from_the_previous_build() {
 async fn downgrade(nodes: &mut [Daemon], old: &PathBuf, token: &str) {
     nodes[2].stop();
     let d = &nodes[2];
+    d.write_qemu_user(true);
     let log = d.path("downgrade.log");
     let out = std::fs::File::create(&log).unwrap();
     let mut child = Command::new(old)

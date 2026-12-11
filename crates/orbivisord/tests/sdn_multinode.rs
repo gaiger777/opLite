@@ -199,11 +199,12 @@ impl Node {
     /// (`이름=값` — 시험 전용 변수, 계획 92-5)다.
     async fn start(&self, env: &[&str]) {
         std::fs::create_dir_all(&self.dir).unwrap();
+        // 컨테이너 노드에는 QEMU를 내릴 사용자(계획 98-5)가 없으므로 내리지 않는다.
         let config = format!(
             "name = \"{name}\"\naddress = \"{ip}\"\nlisten = \"{ip}:8006\"\ncluster_listen = \"{ip}:8007\"\n\
              control_socket = \"{sock}\"\ndata_dir = \"{data}\"\nrun_dir = \"{run}\"\n\
              qemu_share_dir = \"/usr/share/qemu\"\n[sdn]\nrefresh_secs = 30\n\
-             [migration]\nbandwidth_mib = 1\n[hypervisor]\nsystemd_scope = false\n[updates]\nenabled = false\n",
+             [migration]\nbandwidth_mib = 1\n[hypervisor]\nsystemd_scope = false\nqemu_user = \"\"\n[updates]\nenabled = false\n",
             name = self.name,
             ip = self.ip,
             sock = self.path("opld.sock").display(),

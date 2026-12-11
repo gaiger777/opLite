@@ -1950,8 +1950,10 @@ async fn binding_section(d: &Daemon, tag: &str, node: &str) {
     ))
     .unwrap()
     .replace('\0', " ");
+    // 넘긴 tap(계획 98-4)은 `fd=`로, 넘기지 않은 tap은 이름으로 연다.
     assert!(
-        args.contains(&format!("tap,id=net0,ifname={tap},script=no,downscript=no")),
+        args.contains("tap,id=net0,fd=")
+            || args.contains(&format!("tap,id=net0,ifname={tap},script=no,downscript=no")),
         "{args}"
     );
     assert!(args.contains("host_mtu=1442"), "{args}");

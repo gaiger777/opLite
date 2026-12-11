@@ -34,6 +34,8 @@ pub struct Daemon {
     pub notify_socket: Option<PathBuf>,
     /// 있으면 이 시험 빌드의 orbivisord 대신 이 실행 파일을 띄운다(업그레이드 시험의 앞 판).
     pub binary: Option<PathBuf>,
+    /// `[hypervisor] qemu_user`(계획 98-5)
+    qemu_user: String,
     /// opld에 더 줄 환경 변수(다음 `start`부터 — 시험 전용 변수, 계획 92-5)
     pub env: Vec<(String, String)>,
 }
@@ -77,12 +79,13 @@ impl Daemon {
         let share = orbivisor_types::legacy::env("QEMU_SHARE")
             .unwrap_or_else(|| "/opt/homebrew/share/qemu".into());
         // VM QEMU가 내릴 사용자(계획 98-5): 그 사용자를 만든 CI(`linux-kvm`, root)만 `ORBIVISOR_TEST_QEMU_USER`로 준다.
+        // 줄은 띄울 때 `write_qemu_user`가 넣는다.
         let qemu_user = std::env::var("ORBIVISOR_TEST_QEMU_USER").unwrap_or_default();
         let config = format!(
             "name = \"{name}\"\naddress = \"127.0.0.1\"\nlisten = \"127.0.0.1:{port}\"\n\
              cluster_listen = \"127.0.0.1:{cluster_port}\"\ncontrol_socket = \"{sock}\"\n\
              data_dir = \"{data}\"\nrun_dir = \"{run}\"\nqemu_share_dir = \"{share}\"\n{extra_config}\n\
-             [hypervisor]\nqemu_user = \"{qemu_user}\"\n{hypervisor}\n[updates]\nenabled = false\n",
+             [hypervisor]\n{hypervisor}\n[updates]\nenabled = false\n",
             sock = dir.path().join("opld.sock").display(),
             data = dir.path().join("data").display(),
             run = dir.path().join("run").display(),
@@ -100,6 +103,7 @@ impl Daemon {
             join_url: None,
             notify_socket: None,
             binary: None,
+            qemu_user,
             env: Vec::new(),
         }
     }
@@ -131,9 +135,26 @@ impl Daemon {
         self.path("opld.sock").display().to_string()
     }
 
+    /// 설정의 `[hypervisor] qemu_user` 줄을 띄울 판에 맞춘다. 앞 판(`old`, 업그레이드 시험)은 그 칸(계획 98-5)을 모르는
+    /// 칸으로 거절하므로 뺀다.
+    pub fn write_qemu_user(&self, old: bool) {
+        let path = self.path("opld.toml");
+        let config = std::fs::read_to_string(&path).unwrap();
+        let line = format!("qemu_user = \"{}\"\n", self.qemu_user);
+        let config = match (old, config.contains(&line)) {
+            (true, true) => config.replacen(&line, "", 1),
+            (false, false) => {
+                config.replacen("[hypervisor]\n", &format!("[hypervisor]\n{line}"), 1)
+            }
+            _ => config,
+        };
+        std::fs::write(&path, config).unwrap();
+    }
+
     /// opld 프로세스를 띄운다(`binary`가 있으면 그것, 로그는 `opld.log`에 덧붙인다).
     fn spawn(&mut self) {
         assert!(self.child.is_none());
+        self.write_qemu_user(self.binary.is_some());
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
