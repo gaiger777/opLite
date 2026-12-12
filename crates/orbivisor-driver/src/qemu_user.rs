@@ -34,11 +34,14 @@ impl QemuUser {
     /// QEMU 명령줄에 더할 인자
     pub(crate) fn args(&self) -> Vec<String> {
         match self {
+            // 숫자로 준다: 이름이면 QEMU가 내리기 전에 NSS(systemd userdb)를 묻는데, SELinux로 가른 QEMU(계획 98-6)에는
+            // 그 소켓이 닫혀 있다.
             Self::Drop {
-                name,
+                uid,
+                gid,
                 run_with: true,
                 ..
-            } => vec!["-run-with".into(), format!("user={name}")],
+            } => vec!["-run-with".into(), format!("user={uid}:{gid}")],
             Self::Drop { name, .. } => vec!["-runas".into(), name.clone()],
             _ => Vec::new(),
         }
@@ -210,7 +213,7 @@ mod tests {
             gid: 990,
             run_with,
         };
-        assert_eq!(user(true).args(), ["-run-with", "user=orbivisor-qemu"]);
+        assert_eq!(user(true).args(), ["-run-with", "user=990:990"]);
         assert_eq!(user(false).args(), ["-runas", "orbivisor-qemu"]);
         assert!(QemuUser::Root.args().is_empty());
         assert_eq!(user(true).gid(), Some(990));

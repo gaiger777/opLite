@@ -203,6 +203,8 @@ pub struct QemuConfig {
     pub sandbox: bool,
     /// VM QEMU가 켠 뒤 내릴 사용자(계획 98-5, [`crate::qemu_user::resolve`])
     pub user: crate::QemuUser,
+    /// VM QEMU를 SELinux MCS로 가른다(계획 98-6, [`crate::selinux::resolve`])
+    pub mcs: crate::selinux::Mcs,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
 }
@@ -622,6 +624,17 @@ impl QemuHypervisor {
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
+        // 계획 98-6: 이 VM의 범주로 실행·상태 디렉터리와 넘길 파일에 라벨을 붙인다.
+        let mcs = if self.config.mcs.is_on() {
+            let c = crate::selinux::categories(vm.id, &self.running_categories(vm.id));
+            let private = crate::selinux::private(c);
+            crate::selinux::set_dir(&paths.dir, &private)?;
+            crate::selinux::set_dir(&self.state_dir(vm.id), &private)?;
+            opened.label(c)?;
+            Some(c)
+        } else {
+            None
+        };
         let mut args = build_vm_cmdline(
             vm,
             &self.config.host,
@@ -669,10 +682,18 @@ impl QemuHypervisor {
             let mut cmd = tokio::process::Command::new("systemd-run");
             cmd.args(vm_scope_args(vm.id, vm.pinning.as_ref()))
                 .arg("--")
+                .args(self.config.mcs.wrap(mcs))
                 .arg(&self.config.host.qemu_binary);
             cmd
         } else {
-            tokio::process::Command::new(&self.config.host.qemu_binary)
+            match self.config.mcs.wrap(mcs).split_first() {
+                Some((runcon, ctx)) => {
+                    let mut cmd = tokio::process::Command::new(runcon);
+                    cmd.args(ctx).arg(&self.config.host.qemu_binary);
+                    cmd
+                }
+                None => tokio::process::Command::new(&self.config.host.qemu_binary),
+            }
         };
         cmd.args(&args);
         if let Some(cpus) = &child_cpus {
@@ -852,6 +873,31 @@ impl QemuHypervisor {
     }
 
     /// QMP로 다룰 수 있는 실행 중인 VM의 핸들
+    /// 이 노드에서 도는 다른 VM의 SELinux 범주(계획 98-6): 새 VM이 같은 쌍을 고르지 않게 한다.
+    fn running_categories(&self, except: Uuid) -> HashSet<crate::selinux::Categories> {
+        self.vms
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| **id != except)
+            .filter_map(|(_, h)| crate::selinux::categories_of(h.pid))
+            .collect()
+    }
+
+    /// 도는 VM `handle`에 넘길 파일의 SELinux 문맥(계획 98-6): 그 VM만 쓰면(`private`) 그 범주, 아니면 공유. 가르지 않고
+    /// 띄운 VM이면 None.
+    fn running_label(&self, handle: &VmHandle, private: bool) -> Option<String> {
+        if !self.config.mcs.is_on() {
+            return None;
+        }
+        let c = crate::selinux::categories_of(handle.pid)?;
+        Some(if private {
+            crate::selinux::private(c)
+        } else {
+            crate::selinux::SHARED.into()
+        })
+    }
+
     fn running_handle(&self, id: Uuid) -> Result<Arc<VmHandle>, DriverError> {
         if let Some(handle) = self.handle(id) {
             return Ok(handle);
@@ -920,6 +966,7 @@ impl QemuHypervisor {
             Some(gid) if dir.is_dir() => {
                 let copy = self.config.run_dir.join("qemu-tls");
                 crate::qemu_user::copy_tls(&dir, &copy, gid)?;
+                self.label_shared(&copy)?;
                 Ok(copy)
             }
             _ => Ok(dir),
@@ -934,8 +981,18 @@ impl QemuHypervisor {
         };
         if let Some(dir) = path.parent() {
             crate::qemu_user::grant(dir, gid, 0o710)?;
+            self.label_shared(dir)?;
         }
         crate::qemu_user::grant(path, gid, 0o660)?;
+        Ok(())
+    }
+
+    /// SELinux로 가른 QEMU(계획 98-6)가 경로로 여는 공용 디렉터리(이주 TLS·통로 소켓·받는 소켓)와 그 안에 범주 없는 공유
+    /// 문맥을 붙인다. 가르지 않으면 아무것도 하지 않는다.
+    fn label_shared(&self, dir: &Path) -> Result<(), DriverError> {
+        if self.config.mcs.is_on() {
+            crate::selinux::set_dir(dir, crate::selinux::SHARED)?;
+        }
         Ok(())
     }
 
@@ -2887,6 +2944,17 @@ impl Hypervisor for QemuHypervisor {
             }
         };
         let handle = self.running_handle(id)?;
+        if let Some(opened) = &opened {
+            // 계획 98-6: 켤 때와 같은 라벨(읽고 쓰는 디스크는 이 VM의 범주, backing은 공유)
+            if let Some(ctx) = self.running_label(&handle, !disk.read_only) {
+                crate::selinux::set_fd(std::os::fd::AsFd::as_fd(&opened.file), &ctx)?;
+            }
+            if let Some(ctx) = self.running_label(&handle, false) {
+                for (file, _) in &opened.backing {
+                    crate::selinux::set_fd(std::os::fd::AsFd::as_fd(file), &ctx)?;
+                }
+            }
+        }
         let qmp = &handle.qmp;
         // cmdline과 같은 두 층(`disk{i}-file` 위에 형식 노드 `disk{i}`)과 장치 `disk{i}-dev`
         let (file, node) = (format!("disk{index}-file"), format!("disk{index}"));
@@ -3190,6 +3258,12 @@ impl Hypervisor for QemuHypervisor {
             )));
         };
         let wanted = medium.map(|m| m.path.as_path());
+        if let (Some(path), Some(ctx)) = (wanted, self.running_label(&handle, false))
+            && now.as_deref() != wanted
+        {
+            // 계획 98-6: 매체는 여러 VM이 읽는다.
+            crate::selinux::set_path(path, &ctx)?;
+        }
         if now.as_deref() == wanted {
             // 같은 매체(빈 드라이브)지만 트레이가 열려 있으면(게스트가 열었거나 앞서 실패) 닫아 둔다.
             if qmp_call(qmp.query_tray_open(&dev), "QMP query-block").await? {
@@ -3215,6 +3289,10 @@ impl Hypervisor for QemuHypervisor {
         };
         if now.as_deref() == iso {
             return Ok(());
+        }
+        if let (Some(path), Some(ctx)) = (iso, self.running_label(&handle, false)) {
+            // 계획 98-6: 도구 CD는 여러 VM이 읽는다.
+            crate::selinux::set_path(path, &ctx)?;
         }
         let change = orbivisor_qemu::change_drive_medium(qmp, "tools", iso);
         flatten(
@@ -3697,6 +3775,7 @@ async fn listen_incoming_unix(
         Some(gid) => crate::qemu_user::grant(dir, gid, 0o770)?,
         None => std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?,
     }
+    hv.label_shared(dir)?;
     let migration = dir.join(crate::migration::FLEET_MIGRATION_SOCKET);
     let nbd_path = dir.join(crate::migration::FLEET_NBD_SOCKET);
     remove_if_exists(&migration)?;
@@ -5770,6 +5849,7 @@ mod tests {
             systemd_scope: false,
             sandbox: false,
             user: Default::default(),
+            mcs: Default::default(),
             swtpm: Default::default(),
         }
     }

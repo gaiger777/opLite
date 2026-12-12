@@ -653,8 +653,9 @@ pub(crate) fn node_firmware_line(node: &Value) -> Option<String> {
     ))
 }
 
-/// `node get`의 줄(stderr, 계획 98): `qemu isolation: seccomp yes, user orbivisor-qemu`. 사용자를 내리지 않으면 `user
-/// root`, 내릴 수 없어 VM을 켜지 않으면 그 까닭. 옛 노드·macOS·위트니스는 없다.
+/// `node get`의 줄(stderr, 계획 98): `qemu isolation: seccomp yes, user orbivisor-qemu, selinux yes`. 사용자를 내리지 않으면
+/// `user root`, 내릴 수 없어 VM을 켜지 않으면 그 까닭. SELinux는 그 노드에서만(가를 수 없으면 까닭). 옛 노드·macOS·위트니스는
+/// 없다.
 pub(crate) fn node_qemu_line(node: &Value) -> Option<String> {
     let iso = &node["status"]["qemu_isolation"];
     if !iso.is_object() {
@@ -666,7 +667,15 @@ pub(crate) fn node_qemu_line(node: &Value) -> Option<String> {
         (Some(user), None) => format!("user {user}"),
         (None, None) => "user root".into(),
     };
-    Some(format!("qemu isolation: seccomp {seccomp}, {user}"))
+    // SELinux 노드만(계획 98-6)
+    let selinux = match (iso["mcs"] == true, iso["mcs_error"].as_str()) {
+        (true, _) => ", selinux yes".to_string(),
+        (false, Some(why)) => format!(", selinux no ({why})"),
+        (false, None) => String::new(),
+    };
+    Some(format!(
+        "qemu isolation: seccomp {seccomp}, {user}{selinux}"
+    ))
 }
 
 /// `node list`의 TPM·SB 열(능력을 알리지 않은 노드는 `-`)
@@ -961,6 +970,14 @@ mod tests {
         assert_eq!(
             line(json!({ "seccomp": true, "error": "no user" })),
             "qemu isolation: seccomp yes, VMs cannot start: no user"
+        );
+        assert_eq!(
+            line(json!({ "seccomp": true, "user": "q", "mcs": true })),
+            "qemu isolation: seccomp yes, user q, selinux yes"
+        );
+        assert_eq!(
+            line(json!({ "mcs_error": "no module" })),
+            "qemu isolation: seccomp no, user root, selinux no (no module)"
         );
         assert_eq!(node_qemu_line(&json!({ "status": {} })), None);
     }

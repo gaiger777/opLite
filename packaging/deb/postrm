@@ -133,6 +133,10 @@ remove | purge)
 		rm -f "$SYSTEMD_ETC/multi-user.target.wants/orbivisord.service" \
 			"$SYSTEMD_ETC/multi-user.target.wants/opld.service"
 		swtpm_apparmor_purge
+		# SELinux 정책 모듈(계획 98-6, postinst가 넣음)
+		if command -v semodule >/dev/null 2>&1 && semodule -l 2>/dev/null | grep -qx orbivisor; then
+			semodule -r orbivisor || true
+		fi
 	fi
 	if [ -f "$APT_SOURCES" ] && [ "$(head -n 1 "$APT_SOURCES")" = "# managed by opld; edits are overwritten" ]; then
 		rm -f "$APT_SOURCES"

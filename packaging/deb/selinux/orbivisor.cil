@@ -1,0 +1,22 @@
+; Orbivisor SELinux 정책 모듈(계획 98-6). orbivisord가 VM QEMU를 svirt_t(TCG는 svirt_tcg_t)와 VM마다 다른 MCS 범주로
+; 띄울 때 배포판 virt 정책에 더해 필요한 것만 연다. orbivisord는 unconfined_service_t로 돈다(libvirtd의 virtd_t 자리).
+; 꾸러미의 postinst가 `semodule -i`로 넣고 purge가 뺀다. orbivisord는 표시 타입 orbivisor_policy_t로 모듈이 든 것을 안다.
+
+(type orbivisor_policy_t)
+(roletype object_r orbivisor_policy_t)
+
+(typeattribute orbivisor_qemu_domain)
+(typeattributeset orbivisor_qemu_domain (svirt_t svirt_tcg_t))
+
+; opld가 열어 넘긴 디스크·매체·tap·듣는 소켓(-add-fd·fd=, QMP add-fd·getfd)
+(allow orbivisor_qemu_domain unconfined_service_t (fd (use)))
+; opld가 띄운 swtpm(tpm.sock)과 클러스터 사이 통로(계획 90-7)의 소켓에 붙는다.
+(allow orbivisor_qemu_domain unconfined_service_t (unix_stream_socket (connectto)))
+; 켠 뒤 권한 없는 사용자로 내린다(-run-with user=uid:gid, 계획 98-5).
+(allow orbivisor_qemu_domain self (capability (setuid setgid)))
+; virtio-net eBPF RSS 탐침과 seccomp 필터 걸기(-sandbox, no_new_privs 없이 CAP_SYS_ADMIN을 먼저 물음): 없어도 된다.
+(dontaudit orbivisor_qemu_domain self (capability2 (bpf)))
+(dontaudit orbivisor_qemu_domain self (capability (sys_admin)))
+
+; /opt/qemu(소스로 빌드한 QEMU)도 배포판 QEMU처럼 svirt_t의 입구다.
+(filecon "/opt/qemu/bin/qemu-system-.*" file (system_u object_r qemu_exec_t ((s0) (s0))))

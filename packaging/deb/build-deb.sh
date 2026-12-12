@@ -157,6 +157,9 @@ install -m 0644 "$DEB_DIR/orbivisord.service" "$STAGE/usr/lib/systemd/system/orb
 # 정적 별칭(계획 74): systemctl status|restart opld와 옛 VM 스코프의 Before=opld.service가 orbivisord.service를 가리킨다.
 ln -s orbivisord.service "$STAGE/usr/lib/systemd/system/opld.service"
 install -m 0644 "$DEB_DIR/orbivisord.toml.example" "$STAGE/usr/share/orbivisor/orbivisord.toml.example"
+# SELinux 정책 모듈(계획 98-6): postinst가 SELinux가 켜진 노드에서 넣는다.
+mkdir -p "$STAGE/usr/share/orbivisor/selinux"
+install -m 0644 "$DEB_DIR/selinux/orbivisor.cil" "$STAGE/usr/share/orbivisor/selinux/orbivisor.cil"
 install -m 0644 "$DEB_DIR/copyright" "$STAGE/usr/share/doc/orbivisor/copyright"
 # swtpm AppArmor 덧붙임(계획 59): Ubuntu·Debian swtpm 프로필의 local 파일이 이것을 include한다(postinst).
 mkdir -p "$STAGE/etc/apparmor.d/abstractions"

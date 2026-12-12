@@ -1,4 +1,4 @@
-<!-- 상태: 구현 중(가지 feat/plan98-qemu-harden) -->
+<!-- 상태: 98-1~98-6 완료 -->
 # Orbivisor 계획 98: QEMU 보안 강화
 
 **Goal:** QEMU가 뚫려도 새 프로그램·권한 올리기 불가(seccomp), 넘겨받은 것 말고는 파일·장치를 못 엶(권한 없는 사용자 + fd
@@ -23,7 +23,7 @@
 - [x] VM QEMU가 seccomp로 돈다(`Seccomp: 2`) — 98-1
 - [x] QEMU가 디스크·tap·ISO를 경로로 열지 않는다 — 98-2~98-4
 - [x] QEMU가 root가 아니고, 넘기지 않은 파일을 못 연다 — 98-5
-- [ ] SELinux 노드에서 VM끼리 라벨이 다르다 — 98-6
+- [x] SELinux 노드에서 VM끼리 라벨이 다르다 — 98-6
 - [ ] fmt·clippy·전체 Rust·웹·svc01 일반 시험·탐침 `linux-kvm`·main CI·실험실 배포
 
 ## 실행 후 기록
@@ -82,3 +82,19 @@
 - 복제 받는 QEMU(`launch_receiver`)는 root 그대로(따로 띄우는 `-machine none` NBD 서버).
 - 실험실 root(내림 `nobody`) 시험: e2e·백업·설치 매체·이주 11개 중 10 통과. 남은 것(핫플러그 NIC 5초, 이주 뒤 디스크 떼기
   60초)은 내리지 않고도 같은 비율로 실패한다(같은 시험 내림 2/2 통과, 안 내림 1/2 실패) — aarch64 TCG 떼기 시간, 98-5와 무관.
+
+### 98-6 (2026-12-12)
+- 실험실 Rocky 10.3(enforcing, `selinux-policy-targeted` 42.1, libvirt·container-selinux 없음): 기본 정책의 virt 모듈에
+  `svirt_t`·`svirt_tcg_t`·`svirt_image_t`가 있다. `unconfined_service_t`(opld)에서 `svirt_t`로의 전이는 실행 파일이
+  `qemu_exec_t`일 때만 된다(`/opt/qemu/bin`은 `bin_t`·`usr_t` → 모듈의 `filecon`, 다른 경로는 opld가 시작할 때 라벨을 붙인다).
+  TCG는 JIT에 execmem이 필요해 libvirt처럼 `svirt_tcg_t`.
+- QEMU는 `systemd-run --scope -- runcon <문맥> qemu …`로 띄운다(`setexeccon`은 다음 exec인 systemd-run에 걸린다).
+- 넘기는 fd는 `fsetxattr`로 라벨을 붙인다(공유 LVM의 LV 장치 노드도 됨). tap은 `/dev/net/tun`이라 붙이지 않는다(정책이 이미 허용).
+  NFS처럼 라벨이 없는 파일 시스템은 `EOPNOTSUPP`를 건너뛴다.
+- permissive로 모은 거부(이주·스냅샷·백업·핫플러그·정지/켜기·tap NIC): ① `-run-with user=이름`의 NSS(systemd userdb) →
+  숫자 `uid:gid`로 바꿈, ② 내리기의 setuid·setgid → 모듈, ③ 이주 TLS(`qemu-tls`, `var_run_t`) → 공유 라벨, ④ eBPF·seccomp
+  탐침(bpf·sys_admin, 성공함) → dontaudit. fd use·swtpm·통로 소켓의 connectto는 모듈에 미리 넣었다.
+- enforcing 확인(svc02): VM 셋이 범주 `c24,c767`·`c271,c980`·`c84,c1020`. se-a 문맥(root)으로 자기 디스크는 읽고 se-b의 LV,
+  Raft 저장소(`cluster.redb`), CA 키는 거부. 스냅샷·백업·정지/켜기·svc01↔svc02 라이브 이주(디스크 복사 없음) 모두 성공.
+- 남은 것: AppArmor 노드(Debian·Ubuntu)의 VM별 프로필, VM 상태에 범주 보이기, 멈춘 VM 디스크의 라벨 되돌리기(지금은 남긴다 —
+  다음에 켜는 VM이 다시 붙인다).

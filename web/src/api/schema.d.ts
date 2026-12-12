@@ -22575,6 +22575,10 @@ export interface components {
         QemuIsolation: {
             /** @description 설정한 사용자로 내릴 수 없어 이 노드에서 VM을 켜지 않는 까닭(`qemu_user_unavailable`) */
             error?: string;
+            /** @description VM QEMU를 SELinux MCS로 가른다(`svirt_t`, VM마다 범주 — 계획 98-6) */
+            mcs?: boolean;
+            /** @description SELinux가 켜졌지만 가르지 못하는 까닭(정책 모듈이 없음 등 — VM은 가르지 않고 돈다) */
+            mcs_error?: string;
             /** @description seccomp(`-sandbox`, 계획 98-1) */
             seccomp?: boolean;
             /** @description QEMU가 디스크·tap을 연 뒤 내리는 사용자(계획 98-5). 없으면 root로 돈다. */

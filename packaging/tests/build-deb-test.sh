@@ -148,7 +148,8 @@ if [ "$(awk '{ print $2 }' "$T/DEBIAN/md5sums")" = "usr/bin/orbivisorctl
 usr/bin/orbivisord
 usr/lib/systemd/system/orbivisord.service
 usr/share/doc/orbivisor/copyright
-usr/share/orbivisor/orbivisord.toml.example" ]; then
+usr/share/orbivisor/orbivisord.toml.example
+usr/share/orbivisor/selinux/orbivisor.cil" ]; then
 	ok "md5sums에 링크가 없다"
 else
 	fail "md5sums: $(cat "$T/DEBIAN/md5sums")"

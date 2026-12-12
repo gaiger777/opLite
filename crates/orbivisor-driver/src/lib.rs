@@ -23,6 +23,7 @@ pub mod ovn;
 pub mod qemu;
 pub mod qemu_user;
 pub mod replication;
+pub mod selinux;
 pub mod storage;
 pub mod tpm;
 pub mod vip;

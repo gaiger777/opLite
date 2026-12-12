@@ -254,6 +254,14 @@ pub struct QemuIsolation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub error: Option<String>,
+    /// VM QEMU를 SELinux MCS로 가른다(`svirt_t`, VM마다 범주 — 계획 98-6)
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub mcs: bool,
+    /// SELinux가 켜졌지만 가르지 못하는 까닭(정책 모듈이 없음 등 — VM은 가르지 않고 돈다)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub mcs_error: Option<String>,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
