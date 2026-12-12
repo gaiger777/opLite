@@ -1376,15 +1376,17 @@ govc import.ova -name web web.ova                              # vSphere 쪽(또
 
 ## QEMU 격리
 
-VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫어도 노드와 다른 VM에 닿지 않도록 세 겹으로 막는다(계획 98).
+VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫어도 노드와 다른 VM에 닿지 않도록 네 겹으로 막는다(계획 98).
 
 | 겹 | 하는 일 | 설정 |
 |---|---|---|
 | seccomp | 옛 시스템 호출, 새 프로그램 띄우기, 권한 올리기, 자원 한도 바꾸기를 막는다(`-sandbox`) | `[hypervisor] sandbox = true`(기본). seccomp 없이 빌드한 QEMU면 경고하고 없이 띄운다 |
 | fd 넘기기 | 디스크(백업 체인 포함), CD·cloud-init 씨앗, tap은 orbivisord가 열어 파일 설명자로 넘긴다. QEMU는 경로를 보지 않는다 | 없음(늘 켬) |
 | 권한 없는 사용자 | QEMU는 root로 떠서 받은 것을 다 연 뒤 `orbivisor-qemu`로 내린다(`-run-with user=`, 옛 QEMU는 `-runas`). 넘겨받지 않은 파일은 열 수 없다 | `[hypervisor] qemu_user = "orbivisor-qemu"`(기본, 꾸러미가 사용자를 만든다). `""`이면 root 그대로 |
+| SELinux(VM끼리 가르기) | SELinux가 켜진 노드(Rocky·RHEL 등)에서 QEMU를 `svirt_t`(TCG는 `svirt_tcg_t`)와 VM마다 다른 MCS 범주 두 개(`s0:cA,cB`)로 띄우고, 그 VM의 디스크·실행 디렉터리에 같은 범주의 `svirt_image_t`를 붙인다. 다른 VM의 디스크·소켓, 노드의 데이터(Raft·CA 키)는 root여도 열 수 없다 | `[hypervisor] selinux = true`(기본). 꾸러미가 정책 모듈을 넣는다 |
 
-- 노드 화면(펌웨어 칸)과 `orbivisorctl node get`이 `QEMU 격리: seccomp 예 · 사용자 orbivisor-qemu`처럼 보인다.
+- 노드 화면(펌웨어 칸)과 `orbivisorctl node get`이 `QEMU 격리: seccomp 예 · 사용자 orbivisor-qemu · SELinux 예`처럼 보인다
+  (SELinux는 SELinux가 켜진 노드에만 보인다).
 - 설정한 사용자가 노드에 없거나 그 QEMU가 사용자를 내릴 수 없으면 **그 노드에서 VM을 켜지 않는다**(몰래 root로 돌리지 않는다).
   노드 화면에 까닭이 빨갛게 보이고 켜기는 `qemu_user_unavailable`로 실패한다. 꾸러미로 설치하지 않은 노드는
   `useradd --system --user-group --no-create-home --shell /usr/sbin/nologin orbivisor-qemu`로 만든다.
@@ -1394,4 +1396,14 @@ VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫�
   클러스터 사이 통로 소켓과 받는 소켓 디렉터리는 그룹에 연다. 데이터 디렉터리(CA 개인 키)는 그대로 root만 연다.
 - 실행 중 붙이는 Ceph RBD 디스크는 orbivisord가 키링에서 키를 읽어 QEMU `secret` 객체로 준다(`ceph-conf`가 있어야 한다).
   GPU VM은 메모리 잠금 한도(`RLIMIT_MEMLOCK`)를 없앤 채 띄운다.
+- **SELinux 가르기**(계획 98-6):
+  - 범주는 VM id에서 셈하고, 그 노드에서 도는 다른 VM과 겹치면 다음 쌍을 쓴다(다시 켜도 같은 범주). `ps -eZ | grep qemu`로 본다.
+  - 여러 VM이 읽는 것(읽기 전용 디스크, 연결 복제의 기반 이미지, CD·도구 ISO, 이주 TLS·통로 소켓 디렉터리)은 범주 없는
+    `svirt_image_t:s0`이다. 공유 LVM·zvol 디스크는 장치 노드에 라벨을 붙인다. NFS처럼 라벨을 두지 못하는 파일 시스템은 그대로 두고,
+    거기 접근은 SELinux 불리언(`virt_use_nfs`)이 정한다.
+  - 꾸러미 postinst가 정책 모듈 `/usr/share/orbivisor/selinux/orbivisor.cil`을 `semodule -i`로 넣는다(넘긴 fd 쓰기, swtpm 소켓,
+    사용자 내리기 등 배포판 virt 정책에 없는 것만). 모듈이 없거나 `runcon`이 없으면 경고하고 **가르지 않고 띄우며**, 노드 화면에
+    `SELinux 아니오(까닭)`로 보인다. 손으로 넣으려면 `semodule -i /usr/share/orbivisor/selinux/orbivisor.cil`.
+  - QEMU 실행 파일이 `qemu_exec_t`가 아니면(소스로 빌드한 다른 경로) orbivisord가 시작할 때 그 라벨을 붙인다.
+  - 이미 돌던 VM은 다시 켜거나 옮길 때 갈린다. AppArmor 노드(Debian·Ubuntu)는 아직 없다.
 - macOS(개발용)는 seccomp·사용자 내리기가 없다.

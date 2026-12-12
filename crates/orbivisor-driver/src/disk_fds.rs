@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
 use orbivisor_qemu::{PassedDisk, PassedFds, PassedImage, RuntimePaths};
@@ -29,6 +29,8 @@ pub(crate) struct OpenedDisks {
     /// tap NIC마다 opld가 연 tap 큐의 fd(계획 98-4)
     pub taps: Vec<Option<RawFd>>,
     fds: Vec<OwnedFd>,
+    /// 이 VM만 쓰는 fd(읽고 쓰는 디스크 — 계획 98-6 라벨). 나머지(backing·매체·읽기 전용 디스크)는 여러 VM이 읽는다.
+    private: Vec<RawFd>,
 }
 
 impl OpenedDisks {
@@ -57,6 +59,25 @@ impl OpenedDisks {
                 _ => None,
             };
             self.taps.push(fd);
+        }
+        Ok(())
+    }
+
+    /// 넘길 파일에 SELinux 문맥을 붙인다(계획 98-6): 이 VM만 쓰는 디스크는 범주 `c`, 나머지는 범주 없는 공유 문맥. tap은
+    /// 파일이 아니라 장치(`/dev/net/tun`)이므로 두지 않는다.
+    pub fn label(&self, c: crate::selinux::Categories) -> std::io::Result<()> {
+        let private = crate::selinux::private(c);
+        for fd in &self.fds {
+            let raw = fd.as_raw_fd();
+            if self.taps.contains(&Some(raw)) {
+                continue;
+            }
+            let ctx = if self.private.contains(&raw) {
+                private.as_str()
+            } else {
+                crate::selinux::SHARED
+            };
+            crate::selinux::set_fd(fd.as_fd(), ctx)?;
         }
         Ok(())
     }
@@ -139,6 +160,9 @@ pub(crate) fn open_disks(disks: &[RuntimeDisk]) -> Result<OpenedDisks, DriverErr
     for disk in disks {
         let pass = open_disk(disk)?.map(|opened| {
             let fd = keep(&mut out.fds, opened.file);
+            if !disk.read_only {
+                out.private.push(fd);
+            }
             let backing = opened
                 .backing
                 .into_iter()

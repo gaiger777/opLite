@@ -25,6 +25,8 @@ pub struct Host {
     pub sandbox: bool,
     /// VM QEMU가 내릴 사용자(계획 98-5, [`Host::detect_sandbox`])
     pub qemu_user: orbivisor_driver::QemuUser,
+    /// VM QEMU를 SELinux MCS로 가르는지(계획 98-6, [`Host::detect_sandbox`])
+    pub mcs: orbivisor_driver::selinux::Mcs,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -69,6 +71,7 @@ impl Host {
             systemd_scope: config.hypervisor.systemd_scope,
             sandbox: false,
             qemu_user: orbivisor_driver::QemuUser::Root,
+            mcs: orbivisor_driver::selinux::Mcs::Off,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -87,6 +90,14 @@ impl Host {
             orbivisor_driver::qemu_user::resolve(&self.profile.qemu_binary, user).await;
         if let orbivisor_driver::QemuUser::Unavailable(why) = &self.qemu_user {
             tracing::error!("VMs cannot start on this node: {why}");
+        }
+        self.mcs = orbivisor_driver::selinux::resolve(
+            &self.profile.qemu_binary,
+            config.hypervisor.selinux,
+            self.profile.accel == Accel::Tcg,
+        );
+        if let orbivisor_driver::selinux::Mcs::Unavailable(why) = &self.mcs {
+            tracing::warn!("VMs are not separated with SELinux on this node: {why}");
         }
         if !config.hypervisor.sandbox || !cfg!(target_os = "linux") {
             return;
@@ -128,10 +139,17 @@ impl Host {
             QemuUser::Drop { name, .. } => (Some(name.clone()), None),
             QemuUser::Unavailable(why) => (None, Some(why.clone())),
         };
+        let (mcs, mcs_error) = match &self.mcs {
+            orbivisor_driver::selinux::Mcs::Off => (false, None),
+            orbivisor_driver::selinux::Mcs::On { .. } => (true, None),
+            orbivisor_driver::selinux::Mcs::Unavailable(why) => (false, Some(why.clone())),
+        };
         Some(orbivisor_types::node::QemuIsolation {
             seccomp: self.sandbox,
             user,
             error,
+            mcs,
+            mcs_error,
         })
     }
 
@@ -144,6 +162,7 @@ impl Host {
             systemd_scope: self.systemd_scope,
             sandbox: self.sandbox,
             user: self.qemu_user.clone(),
+            mcs: self.mcs.clone(),
             swtpm: self.swtpm.clone(),
         }
     }

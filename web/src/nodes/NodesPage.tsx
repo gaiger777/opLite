@@ -514,6 +514,13 @@ export function NodesPage() {
                     seccomp: t(node.status.qemu_isolation.seccomp ? "nodes.yes" : "nodes.no"),
                     user: node.status.qemu_isolation.user ?? "root",
                   })}
+                  {/* SELinux 노드만(계획 98-6): 가르면 "예", 가를 수 없으면 까닭 */}
+                  {node.status.qemu_isolation.mcs
+                    ? t("nodes.qemuIsolationSelinux")
+                    : node.status.qemu_isolation.mcs_error &&
+                      t("nodes.qemuIsolationSelinuxOff", {
+                        error: node.status.qemu_isolation.mcs_error,
+                      })}
                 </span>
               )
             )}

@@ -177,9 +177,15 @@ it("shows how each node isolates the QEMU of its VMs", async () => {
   cluster();
   const dropped = {
     ...NODE,
-    status: { ...NODE.status, qemu_isolation: { seccomp: true, user: "orbivisor-qemu" } },
+    status: {
+      ...NODE.status,
+      qemu_isolation: { seccomp: true, user: "orbivisor-qemu", mcs: true },
+    },
   };
-  const root = { ...DOWN, status: { ...DOWN.status, qemu_isolation: {} } };
+  const root = {
+    ...DOWN,
+    status: { ...DOWN.status, qemu_isolation: { mcs_error: "no policy module" } },
+  };
   const broken = {
     ...NODE,
     id: "n3",
@@ -195,8 +201,12 @@ it("shows how each node isolates the QEMU of its VMs", async () => {
   const cell = (name: string) =>
     within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[column];
   expect(await within(table).findByText("node-a")).toBeInTheDocument();
-  expect(cell("node-a")).toHaveTextContent("QEMU isolation: seccomp yes · user orbivisor-qemu");
-  expect(cell("node-b")).toHaveTextContent("QEMU isolation: seccomp no · user root");
+  expect(cell("node-a")).toHaveTextContent(
+    "QEMU isolation: seccomp yes · user orbivisor-qemu · SELinux yes",
+  );
+  expect(cell("node-b")).toHaveTextContent(
+    "QEMU isolation: seccomp no · user root · SELinux no (no policy module)",
+  );
   expect(cell("node-c")).toHaveTextContent("VMs cannot start: no such user");
 });
 

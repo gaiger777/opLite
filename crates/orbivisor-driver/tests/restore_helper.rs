@@ -84,6 +84,7 @@ async fn env() -> Option<Env> {
         systemd_scope: std::env::var_os("ORBIVISOR_RESTORE_SCOPE").is_some(),
         sandbox: false,
         user: Default::default(),
+        mcs: Default::default(),
         swtpm: Default::default(),
     };
     let hv = QemuHypervisor::new(config.clone()).await.unwrap();

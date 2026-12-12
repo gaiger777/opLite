@@ -28,6 +28,7 @@ fn qemu_config(root: &Path) -> QemuConfig {
         systemd_scope: std::env::var_os("ORBIVISOR_TEST_SYSTEMD").is_some(),
         sandbox: false,
         user: Default::default(),
+        mcs: Default::default(),
         swtpm: Default::default(),
     }
 }

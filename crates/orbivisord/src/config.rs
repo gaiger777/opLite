@@ -156,6 +156,10 @@ pub struct HypervisorSection {
     /// root 그대로. opld가 root인 Linux에서만 내리고, 사용자가 없거나 QEMU가 못 내리면 VM을 켜지 않는다.
     #[serde(default = "default_qemu_user")]
     pub qemu_user: String,
+    /// SELinux가 켜진 노드에서 VM QEMU를 `svirt_t`와 VM마다 다른 MCS 범주로 가른다(계획 98-6). 기본은 켬. 정책 모듈
+    /// (`/usr/share/orbivisor/selinux/orbivisor.cil`)이 없는 등 가를 수 없으면 경고하고 가르지 않고 띄운다.
+    #[serde(default = "default_sandbox")]
+    pub selinux: bool,
     /// swtpm 실행 파일(계획 59, VM의 TPM). 기본은 `PATH`의 `swtpm`이다.
     pub swtpm: Option<PathBuf>,
     /// swtpm_setup 실행 파일(새 TPM의 EK·인증서). 기본은 `PATH`의 `swtpm_setup`이다.
@@ -176,6 +180,7 @@ impl Default for HypervisorSection {
             systemd_scope: default_systemd_scope(),
             sandbox: default_sandbox(),
             qemu_user: default_qemu_user(),
+            selinux: default_sandbox(),
             swtpm: None,
             swtpm_setup: None,
             secure_boot_code: None,

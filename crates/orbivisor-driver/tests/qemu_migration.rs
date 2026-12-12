@@ -53,6 +53,7 @@ fn config(root: &Path) -> QemuConfig {
         systemd_scope: false,
         sandbox: false,
         user: Default::default(),
+        mcs: Default::default(),
         swtpm: Default::default(),
     }
 }

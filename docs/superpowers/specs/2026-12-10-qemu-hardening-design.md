@@ -56,6 +56,9 @@
   다음)를 정하고: QEMU를 `runcon`(또는 `setexeccon`)으로 `svirt_t:s0:cA,cB`, 실행 디렉터리·넘기는 파일을
   `svirt_image_t:s0:cA,cB`로. 정책은 배포판의 `svirt` 정책(Rocky `container-selinux`/`libvirt` 정책 모듈)을 쓰고, 없으면 건너뜀.
 - AppArmor(Debian)는 이번 범위 밖 — 노드 상태에 `mcs = false`로 보임.
+- 구현(98-6): `runcon`으로 감싸고(스코프 안), TCG는 `svirt_tcg_t`. 범주는 VM id에서 셈(노드 안에서 겹치면 다음). 정책 모듈은
+  CIL(`packaging/deb/selinux/orbivisor.cil`, 컴파일 도구 없이 `semodule -i`)이고 표시 타입 `orbivisor_policy_t`로 들었는지 안다.
+  가를 수 없으면(모듈·runcon 없음) 경고하고 가르지 않고 띄운다(`qemu_isolation.mcs_error`) — 사용자 내리기와 달리 VM을 막지 않는다.
 
 ## 5. 보이기
 - 노드 상태 `NodeStatus.qemu_isolation { seccomp, user, mcs }`(비면 안 씀), VM 상태 `VmStatus.qemu_isolation`(켤 때의 값).

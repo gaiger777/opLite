@@ -2377,6 +2377,8 @@
     "firmwareUnknown": "모름",
     "qemuIsolation": "QEMU 격리: seccomp {{seccomp}} · 사용자 {{user}}",
     "qemuIsolationError": "VM을 켤 수 없음: {{error}}",
+    "qemuIsolationSelinux": " · SELinux 예",
+    "qemuIsolationSelinuxOff": " · SELinux 아니오({{error}})",
     "notFound": "노드 {{name}}을(를) 찾을 수 없습니다",
     "backToList": "노드 목록으로",
     "noVms": "이 노드에 VM이 없습니다.",
