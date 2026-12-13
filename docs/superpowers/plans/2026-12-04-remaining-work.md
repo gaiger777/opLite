@@ -81,12 +81,12 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
 - **보안 로드맵 — VMware 수준 보안 강화**(2026-12-10 주인 요청 "로드맵에 올리고 순서대로 계속 진행"; QEMU는 그대로, VMM을 바꾸지 않음):
   1. 계획 98 QEMU 격리 — 98-1 seccomp(`-daemonize` 대신 새 세션) → 98-2~98-5 root 내리기·fd 넘기기(디스크·ISO·tap·RBD secret·vfio)·상태·웹 →
      98-6 SELinux MCS, 보강: VM마다 다른 uid(SELinux 없는 노드도 VM끼리 갈림). 설계 `../specs/2026-12-10-qemu-hardening-design.md`.
-  2. 부채널 — Linux core scheduling(VM마다 쿠키, VM·클러스터 단위 선택), VM 사이 KSM 기본 끔(계획 99 메모리 줄이기와 함께 정함).
+  2. ~~부채널 — Linux core scheduling(VM마다 쿠키), VM 사이 KSM 기본 끔~~ — 계획 99로 끝남(2026-12-14, 빈 메모리 돌려주기·TCG 캐시 함께, `2026-12-14-plan99-side-channel-memory.md`).
   3. VM 디스크 암호화 — qcow2/LUKS, 키는 노드 메모리에만, 외부 KMS(KMIP)·클러스터 내장 키 공급자, 암호화 VM의 이주·복제·스냅샷·백업.
   4. 잠금 모드(SSH·셸 끄기, API·웹·비상 콘솔만)·보안 기준 점검 화면(노드·VM 설정 점수와 고칠 것)·"강화 VM" 하드웨어 프로필.
   5. 호스트 신뢰 — 설치 ISO Secure Boot 서명 체인·서명 패키지, IMA(서명된 것만 실행), TPM 측정 부팅·원격 증명(Keylime)으로 합류·VM 받기 조건, 장기: 불변 OS 이미지.
   6. 기밀 VM — AMD SEV-SNP·Intel TDX(실험실에 CPU 없음 — CI·실기).
-  - 메모리 오버헤드 줄이기(계획 99: TCG `tb-size`·free page reporting·KSM 선택·qcow2 L2 캐시)는 2번과 함께.
+  - ~~메모리 오버헤드 줄이기(계획 99)~~ — 2번과 함께 끝남(qcow2 L2 캐시는 QEMU 기본 그대로).
   - 2026-12-10: 98-1 구현(가지 `feat/plan98-qemu-harden`) — 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`가 `-daemonize`를 막는 것을 확인하고 새 세션으로 띄우게 바꿈.
 - 간헐 실패(2026-12-10): linux-kvm `web.rs browser_creates_from_the_launcher_in_few_clicks`(create.spec 3번째, `/`에서 `/login`으로 안 감) 두 번째 —
   결과물에 화면이 안 남던 것(spec마다 출력 폴더) 고침, 다음에 나면 trace로 원인. 실험실(aarch64 TCG) `qemu_driver` 넷(디스크 떼기 5초·펌웨어 60초)이 main에서도 늘 실패 — 시간 한도.
