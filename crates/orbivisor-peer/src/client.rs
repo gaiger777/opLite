@@ -986,6 +986,34 @@ impl Peers {
 }
 
 impl Peers {
+    /// 노드 `from`(첫 링크 `addr`)의 새 표본을 틱마다 받는다(계획 100-2). 그 노드가 밀어 주지 않으면(옛 노드, 지표
+    /// 소스가 없는 노드) `Ok(None)`이다. 흐름은 노드가 끊기거나 다시 시작하면 끝난다.
+    pub async fn stream_metrics(
+        &self,
+        from: NodeId,
+        addr: &str,
+        req: crate::metrics::StreamMetricsRequest,
+        open_timeout: Duration,
+    ) -> Result<Option<BoxStream<'static, crate::metrics::MetricsTick>>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(req.clone());
+                addressed(&mut req, Some(from));
+                async move { within(open_timeout, client.stream_metrics(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => Ok(Some(
+                (reply.into_inner())
+                    .take_while(|tick| std::future::ready(tick.is_ok()))
+                    .filter_map(|tick| std::future::ready(tick.ok()))
+                    .boxed(),
+            )),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// 노드 `from`(첫 링크 `addr`)의 지표 기록을 범위로 읽는다(계획 60 §7). 그 노드가 이 RPC를 모르면(옛 노드, 지표
     /// 소스가 없는 노드) `Unsupported`, 닿지 못하면 `Unreachable`이다.
     pub async fn read_metrics_history(

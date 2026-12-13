@@ -76,6 +76,7 @@ mod load_balancers;
 mod metering;
 mod metrics;
 mod metrics_history;
+mod metrics_stream;
 mod migration_disks;
 mod network_migrations;
 mod node_fence;

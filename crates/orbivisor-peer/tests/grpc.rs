@@ -25,8 +25,8 @@ use orbivisor_peer::{
 };
 use orbivisor_peer::{
     GuestAgentError, GuestAgentOp, GuestAgentReply, GuestAgentRequest, GuestAgentSource,
-    HistoryError, MAX_HISTORY_BYTES, PushFirmwareRequest, TpmStateError, UefiVarsChunk,
-    VarsTemplates, sha256_hex,
+    HistoryError, MAX_HISTORY_BYTES, MetricsTick, PushFirmwareRequest, StreamMetricsRequest,
+    TpmStateError, UefiVarsChunk, VarsTemplates, sha256_hex,
 };
 use orbivisor_types::audit::{AuditAuth, AuditEntry, AuditQuery};
 use orbivisor_types::ceph::{CephReport, DiskState, NodeDisk};
@@ -1788,6 +1788,116 @@ async fn metrics_are_read_from_a_member() {
         .unwrap_err();
     assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err:?}");
     assert_eq!(metrics.queries.lock().unwrap().len(), 1);
+}
+
+/// 틱을 방송하는 지표(계획 100-2)
+struct TickingMetrics {
+    ticks: tokio::sync::broadcast::Sender<Arc<MetricsTick>>,
+}
+
+impl MetricsSource for TickingMetrics {
+    fn read(&self, _: &MetricsQuery) -> MetricsReply {
+        MetricsReply {
+            node: None,
+            vms: vec![],
+        }
+    }
+
+    fn subscribe(&self) -> Option<tokio::sync::broadcast::Receiver<Arc<MetricsTick>>> {
+        Some(self.ticks.subscribe())
+    }
+}
+
+/// 틱 `at`: 노드 표본(`node`면)과 VM 표본들
+fn tick(at: i64, node: bool, vms: &[Uuid]) -> MetricsTick {
+    MetricsTick {
+        at,
+        node: node.then(|| serde_json::from_value(serde_json::json!({ "t": at })).unwrap()),
+        vms: (vms.iter())
+            .map(|id| {
+                let sample = serde_json::from_value(serde_json::json!({ "t": at })).unwrap();
+                (*id, sample)
+            })
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn metrics_ticks_are_streamed_from_a_member() {
+    let (ca, root, nodes) = start(1).await;
+    let ticks = tokio::sync::broadcast::channel(4).0;
+    let metrics = Arc::new(TickingMetrics {
+        ticks: ticks.clone(),
+    });
+    let target = Node::start_with(&ca, &root, None, None, Some(metrics), None, None).await;
+    nodes[0]
+        .cluster
+        .request(LeaderRequest::AddLearner {
+            id: target.id(),
+            addr: target.addr.clone(),
+            addrs: vec![],
+        })
+        .await
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !target.cluster.members().contains(nodes[0].id()) {
+        assert!(
+            Instant::now() < deadline,
+            "membership never reached the target"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+    let want = StreamMetricsRequest {
+        node: false,
+        vms: vec![a],
+    };
+    let peers = &nodes[0].peers;
+    let mut stream = peers
+        .stream_metrics(target.id(), &target.addr, want, WAIT)
+        .await
+        .unwrap()
+        .unwrap();
+    while ticks.receiver_count() == 0 {
+        assert!(Instant::now() < deadline, "the stream never subscribed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // 바란 VM만 온다. 남는 것이 없는 틱(노드 표본뿐)은 오지 않는다.
+    ticks.send(Arc::new(tick(1_000, true, &[a, b]))).unwrap();
+    ticks.send(Arc::new(tick(2_000, true, &[b]))).unwrap();
+    ticks.send(Arc::new(tick(3_000, false, &[a]))).unwrap();
+    let got = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
+    assert_eq!(got, Some(tick(1_000, false, &[a])));
+    let got = tokio::time::timeout(WAIT, stream.next()).await.unwrap();
+    assert_eq!(got, Some(tick(3_000, false, &[a])));
+
+    // 지표를 밀어 주지 않는 노드(옛 노드처럼)는 None이다.
+    let none = target
+        .peers
+        .stream_metrics(
+            nodes[0].id(),
+            &nodes[0].addr,
+            StreamMetricsRequest::default(),
+            WAIT,
+        )
+        .await
+        .unwrap();
+    assert!(none.is_none());
+    // 멤버가 아닌 노드는 받지 못한다.
+    let outsider = Node::start(&ca, &root).await;
+    let err = outsider
+        .peers
+        .stream_metrics(
+            target.id(),
+            &target.addr,
+            StreamMetricsRequest::default(),
+            WAIT,
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), tonic::Code::PermissionDenied, "{err:?}");
 }
 
 /// 받은 조회를 적고 범위 시작을 `start`로 돌려주는 기록, 받은 VM 기록 파일을 적는 받기(`disabled`면 기록을 끈 노드)

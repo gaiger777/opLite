@@ -1157,6 +1157,33 @@ impl Peer for PeerService {
         Ok(Response::new(frames))
     }
 
+    type StreamMetricsStream = BoxStream<'static, Result<crate::metrics::MetricsTick, Status>>;
+
+    /// 틱마다 요청이 바란 새 표본을 보낸다(계획 100-2). 뒤처지면 놓친 틱은 건너뛰고 다음 틱부터 보낸다.
+    async fn stream_metrics(
+        &self,
+        req: Request<crate::metrics::StreamMetricsRequest>,
+    ) -> Result<Response<Self::StreamMetricsStream>, Status> {
+        self.authorize(&req)?;
+        let ticks = self
+            .metrics_source()?
+            .subscribe()
+            .ok_or_else(|| Status::unimplemented("this node does not stream metrics"))?;
+        let want = req.into_inner();
+        let frames = futures_util::stream::unfold(ticks, |mut ticks| async move {
+            loop {
+                match ticks.recv().await {
+                    Ok(tick) => return Some((tick, ticks)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        })
+        .filter_map(move |tick| std::future::ready(tick.select(&want).map(Ok)))
+        .boxed();
+        Ok(Response::new(frames))
+    }
+
     type FollowStream = BoxStream<'static, Result<FollowFrame, Status>>;
 
     /// 관찰 노드에 이 노드의 상태를 스트림으로 보낸다. 리스 갱신처럼 Raft 쪽 일이라 `work`로 넘기지 않는다.

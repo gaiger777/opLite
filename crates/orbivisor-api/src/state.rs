@@ -115,6 +115,8 @@ pub struct AppState {
     /// OVN에 붙는 방법(리더 OvnSync와 같은 것, 계획 65). 네트워크 주소 목록의 논리 포트 상태를 읽는다. 없으면(위트니스·
     /// 시험) 읽지 않는다.
     pub ovn: Option<crate::ovn_sync::OvnSyncConfig>,
+    /// 지표를 watch 연결에 싣는 구독 합치기(계획 100-3)
+    pub(crate) metrics_router: Arc<crate::metrics_stream::MetricsRouter>,
     /// 클러스터 지표 모으기(`GET /metrics/cluster`)의 10초 캐시. 조건마다 모으기는 한 번만 돈다.
     pub(crate) digest_cache: std::sync::Mutex<crate::metrics_history::DigestCache>,
     /// 흐름 질의(`GET /flows`, 계획 89-5)의 10초 캐시
@@ -188,6 +190,7 @@ impl AppState {
             import_credentials: Arc::default(),
             audit: Arc::new(AuditLog::disabled()),
             metrics: None,
+            metrics_router: Arc::default(),
             open_usage: None,
             flows: None,
             alerts: None,

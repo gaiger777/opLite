@@ -68,8 +68,8 @@ pub use metering::{
     OpenUsageSource,
 };
 pub use metrics::{
-    HistoryError, MAX_HISTORY_BYTES, MetricsReply, MetricsSource, PushMetricsHistoryReply,
-    PushMetricsHistoryRequest,
+    HistoryError, MAX_HISTORY_BYTES, MetricsReply, MetricsSource, MetricsTick,
+    PushMetricsHistoryReply, PushMetricsHistoryRequest, StreamMetricsRequest,
 };
 pub use migration::{
     IncomingDisk, IncomingError, IncomingMigration, MigrateIncomingRequest,

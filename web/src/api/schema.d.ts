@@ -47718,6 +47718,8 @@ export interface operations {
                  *     클라이언트가 오래 아무것도 받지 못하면 끊긴 것으로 보고 다시 연결한다(웹).
                  */
                 heartbeat?: boolean;
+                /** @description 참이면 지표 구독 메시지(`metrics-subscribe`)를 받아 지표를 싣는다(계획 100-3, `crate::metrics_stream`). */
+                metrics?: boolean;
             };
             header?: never;
             path?: never;

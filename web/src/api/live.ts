@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, api, type ApiClient, call, useApi } from "@/api/client";
 import type { Resources, WatchKind } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
+import type { MetricsMessage } from "@/api/metricsStream";
 
 /** 화면이 실시간으로 보는 리소스 종류. 사용자와 토큰은 감시할 수 없다. */
 export const KINDS: WatchKind[] = [
@@ -124,7 +125,8 @@ export type WatchEvent =
     }
   | { type: "reset"; revision: number }
   | { type: "error"; code: string; message?: string }
-  | { type: "heartbeat" };
+  | { type: "heartbeat" }
+  | MetricsMessage;
 
 export function listKey(kind: WatchKind) {
   return ["list", kind] as const;

@@ -1288,7 +1288,8 @@ pub(crate) mod tests {
                 "guest-tools",
                 "pool-import-files",
                 "folder-hosts",
-                "spaces-only"
+                "spaces-only",
+                "metrics-stream"
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1387,7 +1388,8 @@ pub(crate) mod tests {
                 "guest-tools",
                 "pool-import-files",
                 "folder-hosts",
-                "spaces-only"
+                "spaces-only",
+                "metrics-stream"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1505,7 +1507,8 @@ pub(crate) mod tests {
                 "guest-tools",
                 "pool-import-files",
                 "folder-hosts",
-                "spaces-only"
+                "spaces-only",
+                "metrics-stream"
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1803,6 +1806,7 @@ pub(crate) mod tests {
                     "pool-import-files",
                     "folder-hosts",
                     "spaces-only",
+                    "metrics-stream",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

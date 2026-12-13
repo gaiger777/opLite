@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 
+import { MetricsContext, MetricsHub } from "@/api/metricsStream";
+
 import {
   applyEvent,
   fetchList,
@@ -59,6 +61,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const role = scopedRole(hubRole, remote);
   // 원격 범위에서 admin이 아니면 원격 권한을 묻지 않는다(중계가 막는다)
   const askPermissions = remote === null || hubRole === "admin";
+  // 지표 스트림(계획 100-4)은 이 클러스터의 watch에만 싣는다(원격 중계 너머의 옛 서버는 모르는 쿼리를 거절한다).
+  const [metrics] = useState(() => new MetricsHub());
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -95,6 +99,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setStatus("offline");
+      metrics.detach();
       waiting = true;
       timer = setTimeout(() => {
         waiting = false;
@@ -217,8 +222,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       }
       const ws = new WebSocket(
         wsUrl(
-          // 하트비트는 이 클러스터에만 묻는다(원격 중계 너머의 옛 서버는 모르는 쿼리를 거절한다).
-          `/watch?kinds=${[...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])].join(",")}&since=${since}${remote === null ? "&heartbeat=true" : ""}`,
+          // 하트비트와 지표는 이 클러스터에만 묻는다(원격 중계 너머의 옛 서버는 모르는 쿼리를 거절한다).
+          `/watch?kinds=${[...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])].join(",")}&since=${since}${remote === null ? "&heartbeat=true&metrics=true" : ""}`,
           remote,
         ),
       );
@@ -231,6 +236,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         openedAt = Date.now();
         lastHeard = openedAt;
         setStatus("live");
+        if (remote === null) {
+          metrics.attach((text) => ws.send(text));
+        }
       };
       ws.onmessage = (message) => {
         lastHeard = Date.now();
@@ -286,6 +294,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           case "heartbeat":
             beats = true;
             break;
+          case "metrics":
+          case "metrics-denied":
+          case "metrics-gap":
+            metrics.handle(event);
+            break;
           case "reset":
           case "error":
             // 이어 받을 수 없다. 닫히면 다시 읽는다.
@@ -317,12 +330,17 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("online", wake);
       clearTimeout(deadline);
       clearTimeout(batch);
+      metrics.detach();
       socket?.close();
       socket = null;
     };
-  }, [queryClient, role, client, remote, askPermissions]);
+  }, [queryClient, role, client, remote, askPermissions, metrics]);
 
-  return <LiveContext value={status}>{children}</LiveContext>;
+  return (
+    <LiveContext value={status}>
+      <MetricsContext value={remote === null ? metrics : null}>{children}</MetricsContext>
+    </LiveContext>
+  );
 }
 
 /** 실시간 연결 상태 */

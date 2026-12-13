@@ -4,12 +4,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource};
+use orbivisor_peer::{HistoryError, MetricsReply, MetricsSource, MetricsTick};
 use orbivisor_types::metrics::{
     HistoryQuery, HistoryReply, MetricsQuery, MetricsScope, NodeSample, NodeSeries, VmSample,
     VmSeries,
 };
 use orbivisor_types::placement::{LoadSummary, VmLoad};
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::history::History;
@@ -23,10 +24,22 @@ pub const LOAD_VM_FRESH_MS: i64 = 15_000;
 /// 부하 요약의 짧은·긴 CPU 평균 창(밀리초)
 const LOAD_SHORT_MS: i64 = 60_000;
 const LOAD_LONG_MS: i64 = 300_000;
+/// 틱 방송의 버퍼(계획 100-2). 뒤처진 구독자는 놓친 틱을 건너뛴다.
+const TICK_BUFFER: usize = 4;
 
-#[derive(Default)]
 pub struct MetricsStore {
     inner: Mutex<Series>,
+    /// 틱마다 새 표본들([`MetricsStore::push_tick`])
+    ticks: broadcast::Sender<Arc<MetricsTick>>,
+}
+
+impl Default for MetricsStore {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            ticks: broadcast::channel(TICK_BUFFER).0,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -102,6 +115,30 @@ impl MetricsStore {
         push(inner.vms.entry(vm).or_default(), sample);
         *inner.vm_pushed.entry(vm).or_insert(inner.total) += 1;
         inner.total += 1;
+    }
+
+    /// 한 번 잰 틱(`at`, 유닉스 밀리초)의 표본들을 넣고 구독자에게 한 묶음으로 보낸다(계획 100-2). 구독자가 없으면
+    /// 보내지 않는다.
+    pub fn push_tick(&self, at: i64, node: Option<NodeSample>, vms: Vec<(Uuid, VmSample)>) {
+        let tick = (self.ticks.receiver_count() > 0).then(|| MetricsTick {
+            at,
+            node: node.clone(),
+            vms: vms.clone(),
+        });
+        if let Some(sample) = node {
+            self.push_node(sample);
+        }
+        for (id, sample) in vms {
+            self.push_vm(id, sample);
+        }
+        if let Some(tick) = tick {
+            let _ = self.ticks.send(Arc::new(tick));
+        }
+    }
+
+    /// 틱마다 새 표본들을 받는다.
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<MetricsTick>> {
+        self.ticks.subscribe()
     }
 
     /// 마지막 점이 `now`(유닉스 밀리초)보다 [`VM_SERIES_TTL_MS`] 넘게 앞선 VM 시리즈를 지운다.
@@ -300,6 +337,10 @@ impl MetricsSource for StoreSource {
             .receive(vm, bytes)
     }
 
+    fn subscribe(&self) -> Option<broadcast::Receiver<Arc<MetricsTick>>> {
+        Some(self.store.subscribe())
+    }
+
     fn read(&self, q: &MetricsQuery) -> MetricsReply {
         let local = self.store.read(q);
         let vms = match (&q.scope, local.vm) {
@@ -381,6 +422,30 @@ mod tests {
 
     fn times<T>(samples: &[T], t: impl Fn(&T) -> i64) -> Vec<i64> {
         samples.iter().map(t).collect()
+    }
+
+    #[tokio::test]
+    async fn a_tick_is_stored_and_sent_to_subscribers() {
+        let store = MetricsStore::default();
+        let id = Uuid::now_v7();
+        // 구독자가 없어도 넣는다.
+        store.push_tick(1_000, Some(node(1_000)), vec![(id, vm(1_000))]);
+        let mut ticks = store.subscribe();
+        store.push_tick(2_000, Some(node(2_000)), vec![(id, vm(2_000))]);
+        store.push_tick(3_000, None, vec![(id, vm(3_000))]);
+        let got = ticks.recv().await.unwrap();
+        assert_eq!(
+            *got,
+            MetricsTick {
+                at: 2_000,
+                node: Some(node(2_000)),
+                vms: vec![(id, vm(2_000))],
+            }
+        );
+        let got = ticks.recv().await.unwrap();
+        assert_eq!((got.at, got.node.is_none()), (3_000, true));
+        assert_eq!(store.node_window(0, i64::MAX).len(), 2);
+        assert_eq!(store.vm_window(id, 0, i64::MAX).len(), 3);
     }
 
     #[test]

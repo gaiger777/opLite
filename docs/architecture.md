@@ -853,6 +853,13 @@ SSE는 없다. WebSocket 둘이다.
   `{"type":"error","code":"expired|lagged|closed"}`를 보내고 닫는다. 클라이언트는 목록을 다시 읽는다.
   `heartbeat=true`면 변경이 없어도 30초마다 `{"type":"heartbeat"}`를 보낸다(웹은 자기 클러스터에만 묻고, 하트비트를 받던 연결이 75초
   조용하면 버리고 다시 잇는다).
+- 지표(계획 100): `metrics=true`면 연결이 `{"type":"metrics-subscribe","targets":[{"kind":"node"|"vm","id":…}]}`(바꿈, 빈 목록은
+  끊기)를 받고 대상마다 `{"type":"metrics","kind","id","at","sample","values"}`를 보낸다(`values`는 기록 칸 이름 → 값 — 웹이
+  1시간 기록 열 끝 5초 칸에 그대로 더한다). 없거나 읽을 수 없는 대상과 64개를 넘은 대상은
+  `{"type":"metrics-denied","reason":"forbidden"|"limit","targets"}`, 연결 버퍼(틱 8개)가 넘치면 `{"type":"metrics-gap"}`.
+  API 노드의 `MetricsRouter`(`crates/orbivisor-api/src/metrics_stream.rs`)가 연결들의 구독을 노드별로 합쳐 노드마다 흐름 하나를
+  연다: 이 노드는 저장소 방송, 다른 노드는 peer `StreamMetrics`(기능 `metrics-stream`), 그렇지 않은 노드는 5초마다
+  `ReadMetrics`. VM은 `status.node`의 노드에서 받고 5초마다 자리를 다시 본다(이주).
 - 사건마다 권한으로 거른다. 보이던 객체가 안 보이게 되면 가짜 `deleted`를, 구독자의 권한이 바뀌면 `permissions`를
   보내고 닫는다(`watch.rs:86-91,160-174`).
 - 웹은 `web/src/api/LiveProvider.tsx`가 watch 하나로 TanStack Query 캐시를 갱신한다.
