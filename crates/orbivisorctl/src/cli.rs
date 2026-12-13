@@ -91,6 +91,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::node_group::NodeGroupCmd,
     },
+    /// 디스크 암호화 키 공급자(계획 103): 내장(노드의 KEK + 종이 복구 키)·KMIP(외부 KMS). 암호화 VM·볼륨은 `vm create
+    /// --encrypt`·`volume create --encrypt`, 있는 VM은 `vm encrypt|decrypt`.
+    KeyProvider {
+        #[command(subcommand)]
+        cmd: crate::key_provider::KeyProviderCmd,
+    },
     /// GPU(계획 94): 클러스터 GPU 표, GPU 풀(passthrough·vgpu·mig). VM은 `vm create --gpu POOL[:PROFILE]`로 청한다.
     Gpu {
         #[command(subcommand)]
@@ -2291,6 +2297,9 @@ enum VolumeCmd {
         /// 이 볼륨의 지금 내용으로
         #[arg(long, value_name = "VOLUME")]
         from_volume: Option<String>,
+        /// 암호화 볼륨으로(계획 103 — 출처가 있으면 출처를 따른다: 암호화 볼륨의 복사본은 늘 암호화)
+        #[command(flatten)]
+        encrypt: crate::key_provider::EncryptArg,
     },
     /// 볼륨 스냅샷(계획 88)
     Snapshot {
@@ -2593,6 +2602,24 @@ enum VmCmd {
         #[arg(long, required = true)]
         cold: bool,
     },
+    /// 꺼진 VM을 암호화한다(계획 103): 디스크마다 같은 풀에 새 암호화 볼륨으로 복사해 바꿔 끼우고 옛 볼륨을 지운다. vTPM도
+    /// 암호화한다. 스냅샷이 있으면 먼저 지운다.
+    Encrypt {
+        vm: String,
+        /// 키 공급자(생략하면 기본 공급자)
+        #[arg(long)]
+        provider: Option<String>,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// 꺼진 암호화 VM을 평문으로 되돌린다(디스크마다 새 평문 볼륨으로 복사). vTPM 상태가 있으면 할 수 없다.
+    Decrypt {
+        vm: String,
+        /// Task를 기다리지 않는다.
+        #[arg(long)]
+        no_wait: bool,
+    },
     /// VM의 GPU: 청구, 켠 노드가 준 장치(풀·프로필·노드·주소·vGPU/MIG 인스턴스), GPU 지표 기록 요약(기본 지난 1시간)
     Gpu {
         vm: String,
@@ -2739,6 +2766,9 @@ struct VmCreate {
     pinned: bool,
     #[command(flatten)]
     gpu: crate::gpu::VmGpuArgs,
+    /// 암호화 VM으로(계획 103 — vTPM까지 암호화, `--disk`는 모두 암호화 볼륨이어야 한다: `volume create --encrypt`)
+    #[command(flatten)]
+    encrypt: crate::key_provider::EncryptArg,
     /// 노드 로컬 풀의 디스크를 이 노드로 주기적으로 복제한다(`*/N`은 N분마다, 기본 `*/15`; `pool=`은 그 노드에서
     /// 복제본을 둘 풀, 기본은 같은 이름). 세 번까지 줄 수 있다. HA는 복제본으로 다른 노드에서 다시 켠다.
     #[arg(long = "replicate", value_name = "NODE[,*/N][,pool=POOL]", value_parser = parse_replica_target)]
@@ -8292,13 +8322,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 format,
                 from_snapshot,
                 from_volume,
+                encrypt,
             } => {
                 let from = match (from_snapshot, from_volume) {
                     (Some(s), _) => Some(crate::volume::CreateFrom::Snapshot(s)),
                     (None, Some(v)) => Some(crate::volume::CreateFrom::Volume(v)),
                     (None, None) => None,
                 };
-                let body = match (&from, pool, size) {
+                let mut body = match (&from, pool, size) {
                     (Some(from), pool, size) => {
                         crate::volume::create_from_body(
                             &client,
@@ -8321,6 +8352,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                         "--pool and --size are required without --from-snapshot or --from-volume"
                     ),
                 };
+                encrypt.apply(&mut body["spec"]);
                 let task = client.post("/volumes", &body).await?;
                 client.wait_task(&task).await?;
                 writeln!(out, "volume {name} created")?;
@@ -8599,6 +8631,12 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::Gpu { cmd } => Box::pin(crate::gpu::gpu(&client, cmd, json_out, out)).await?,
         Cmd::NodeGroup { cmd } => {
             Box::pin(crate::node_group::node_group(&client, cmd, json_out, out)).await?
+        }
+        Cmd::KeyProvider { cmd } => {
+            Box::pin(crate::key_provider::key_provider(
+                &client, cmd, json_out, out,
+            ))
+            .await?
         }
         Cmd::Ask(args) => {
             use std::io::IsTerminal;
@@ -10709,6 +10747,7 @@ async fn vm(
                 body["spec"]["placement"] = json!({ "pinned": true });
             }
             args.gpu.apply(&mut body["spec"]);
+            args.encrypt.apply(&mut body["spec"]);
             if let Some(f) = &args.folder
                 && let Some(id) = resolve_folder(client, "vm", f).await?
             {
@@ -10969,6 +11008,17 @@ async fn vm(
             let id = task["id"].as_str().context("response has no task id")?;
             let done = format!("vm {vm}: hotplug done");
             hotplug_result(client, &vm, Some(id.to_string()), no_wait, &done, out).await?;
+        }
+        VmCmd::Encrypt {
+            vm,
+            provider,
+            no_wait,
+        } => {
+            crate::key_provider::vm_crypt(client, &vm, true, provider.as_deref(), no_wait, out)
+                .await?
+        }
+        VmCmd::Decrypt { vm, no_wait } => {
+            crate::key_provider::vm_crypt(client, &vm, false, None, no_wait, out).await?
         }
         VmCmd::Replicate { vm, node, no_wait } => {
             vm_replicate(client, &vm, node.as_deref(), no_wait, out).await?
@@ -24032,5 +24082,68 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             )["spec"],
             json!({ "ha": false, "placement": { "pinned": true, "node_group": "gpu" } })
         );
+    }
+
+    /// 계획 103: `vm create --encrypt[=P]`·`volume create --encrypt[=P]`·`vm encrypt|decrypt`·`key-provider …`의 인자
+    #[test]
+    fn encryption_commands_parse() {
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "create", "web", "--disk", "w", "--encrypt"])
+                .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Create(c) } if c.encrypt.request() == Some(json!({}))
+        ));
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "volume",
+            "create",
+            "w",
+            "--pool",
+            "p",
+            "--size",
+            "1G",
+            "--encrypt=kms",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Volume { cmd: VolumeCmd::Create { encrypt, .. } }
+                if encrypt.request() == Some(json!({ "provider": "kms" }))
+        ));
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "encrypt", "web", "--provider", "kms"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Encrypt { vm, provider: Some(p), no_wait: false } }
+                if vm == "web" && p == "kms"
+        ));
+        let cli = Cli::try_parse_from(["oplctl", "vm", "decrypt", "web", "--no-wait"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm {
+                cmd: VmCmd::Decrypt { no_wait: true, .. }
+            }
+        ));
+        for args in [
+            &["oplctl", "key-provider", "list"][..],
+            &["oplctl", "key-provider", "show", "local"],
+            &["oplctl", "key-provider", "create", "builtin", "local"],
+            &["oplctl", "key-provider", "default", "local"],
+            &["oplctl", "key-provider", "rotate", "local"],
+            &[
+                "oplctl",
+                "key-provider",
+                "restore",
+                "local",
+                "--recovery-key-file",
+                "k.txt",
+            ],
+            &["oplctl", "key-provider", "delete", "local"],
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(matches!(cli.cmd, Cmd::KeyProvider { .. }), "{args:?}");
+        }
+        assert!(Cli::try_parse_from(["oplctl", "key-provider", "restore", "local"]).is_err());
     }
 }

@@ -138,3 +138,26 @@
   `disk-encryption`. 기본 규칙 `default-key-provider-unreachable`(critical, 1분 — 합류한 노드가 키를 받는 사이에 울리지
   않게), 모든 노드가 기능을 알 때 깐다. CLI `--condition key_provider_unreachable`, 웹은 조건 대상 표와 실패 안내 글만(나머지는
   103-5).
+### 103-5 (2026-12-14)
+- 웹 키 공급자는 보안 화면 안 카드가 아니라 설정 목차 "보안" 묶음의 제 화면 `/settings/key-providers`(설정 틀의 카드 하나)다 —
+  목차는 제 화면만 둔다는 규칙(설정 틀). 보기는 루트 `cluster.read`(권한 종류 `key-provider`), 바꾸기·더하기는 `cluster.admin`만
+  보인다. 더하기는 칸이 5개를 넘어 옆 서랍(`CreateSheet` — 종류 선택 카드·이름·기본으로·KMIP 주소/CA/인증서/키 붙여 넣기·사용자
+  이름). 공급자 목록은 watch로 받지 않고 화면을 열 때·내 동작 뒤에 다시 읽는다(`VIEW_KINDS`에 넣지 않음).
+- 복구 키 창은 백업 저장소의 `RecoveryKeyView`를 그대로 쓰고 선택 칸 셋(`warning`·`printTitle`·`downloadName` — `.txt` 내려받기)을
+  더했다. "보관했습니다" 전에는 Esc·바깥 누름으로 닫히지 않는다. 되살리기는 붙여 넣거나 `.txt`를 불러와 `OPK1-` 줄을 쓴다.
+- 기능 문은 `GET /cluster/features`가 아니라 노드 `status.features`의 `disk-encryption`(다른 화면과 같은 `clusterHas`).
+- VM 만들기는 VM 빌더 하나뿐이라(폼은 고치기만) 빌더의 선 아래 "암호화" 칸(`BuilderState.encryption` — 폼 칸 `VmFormValues`에는
+  넣지 않음)이 새 디스크 볼륨 요청과 VM 스펙에 `encryption`을 얹는다(요청 미리 보기·서버 미리 확인·CLI 미리 보기 `--encrypt[=P]`도).
+  템플릿 배포에는 칸이 없다(클론은 원본을 따름). 붙이는 기존 평문 디스크는 브라우저가 거르지 않고 서버의 400 `disk_not_encrypted`.
+- 볼륨 카드의 "암호화" 칩은 원본 복사가 아닐 때만(복사본은 원본을 따름). 자물쇠 칩은 VM 목록·VM 머리(개요 포함 모든 탭)·볼륨 목록.
+- VM ⋯ 메뉴·VM 머리 ⋮의 "암호화"/"암호화 풀기"(`vm.config`, 템플릿 빼고): 켜진 VM은 막고 까닭, 확인 창은 스냅샷 수를 세어 막고
+  공급자가 둘 이상이면 고르기. 노드 크립토 줄은 노드 목록 "펌웨어" 칸(격리 줄 아래 — 노드 상세에는 격리 줄이 없다).
+- 오류 문구(`no_key_provider`·`key_provider_in_use`·`key_provider_default`(고정 설명)·`recovery_key_mismatch`·`kms_*`·
+  `vm_encrypted`·`vm_not_encrypted`·`vtpm_encrypted`·`disk_not_encrypted`), Task 이름 `vm-encrypt|decrypt`, 감사 경로 이름
+  7개(`/key-providers…`·`/vms/{key}/encrypt|decrypt` — 103-1~4에서 빠져 `describe.test`가 실패하던 것)를 더했다.
+- `pnpm gen:api`는 바뀐 것이 없었다(103-4가 이미 다시 만듦). `KeyProviderWithRecovery.provider`의 생성 타입이 utoipa 제네릭 탓에
+  `GrantSpec`이라 `providerOf`로 바로잡아 읽는다.
+- CLI: `--encrypt[=PROVIDER]`는 `=`이 있어야 값을 받는다(띄어 쓴 다음 인자를 먹지 않게). `vm encrypt VM [--provider P]
+  [--no-wait]`·`vm decrypt VM [--no-wait]`(기본은 Task를 기다림). `key-provider list`의 READY는 KEK를 가진 노드 / 위트니스를 뺀 노드.
+  `create kmip`은 PEM 파일을 읽어 넣고 PEM이 아니면 보내기 전에 오류. `restore --recovery-key-file`은 `OPK1-` 줄(없으면 첫 줄).
+- 안 한 것: 웹 ⓘ 도움말 주제(암호화 칸·카드에 ⓘ 없음), 암호화/풀기 진행률(서버에 아직 없음), KMIP 인증서 파일 고르기(붙여 넣기만).

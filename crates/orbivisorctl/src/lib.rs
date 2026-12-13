@@ -26,6 +26,7 @@ mod gpu;
 mod hardware;
 mod history;
 mod k8s;
+mod key_provider;
 mod lb;
 mod media;
 mod metrics;
