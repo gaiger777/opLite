@@ -402,7 +402,9 @@
       "ciOff": "첫 부팅 설정 끄기",
       "haOff": "보호 없음",
       "nodes": "노드",
-      "zones": "장애 영역"
+      "zones": "장애 영역",
+      "shared": "공용",
+      "newDiskShared": "새 디스크 · 공용 풀"
     },
     "set": {
       "disks": "디스크",

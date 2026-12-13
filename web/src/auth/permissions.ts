@@ -263,7 +263,9 @@ export type MemberKind =
   | "storage-pool"
   // 호스트 폴더(계획 101)
   | "node"
-  | "node-group";
+  | "node-group"
+  // 계획 102-3
+  | "security-group";
 
 /** 권한을 따지는 대상: 루트(클러스터), 폴더 자체, 객체(폴더 안, `folder`가 없으면 루트) */
 export type Target =

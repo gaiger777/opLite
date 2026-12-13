@@ -30,7 +30,7 @@ import {
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useFolderPaths } from "@/folders/useFolderPaths";
 import { useFolderCounts } from "@/inventory/api";
-import { countOf, ITEM_KINDS } from "@/inventory/model";
+import { countOf, ITEM_KINDS, nearestWorkspace } from "@/inventory/model";
 import { CheckAccessDialog } from "@/permissions/CheckAccessDialog";
 import { GrantDialog } from "@/permissions/GrantDialog";
 import {
@@ -306,6 +306,10 @@ export function PermissionsPanel({
       g.spec.propagate !== false,
     );
   const users = who.data?.users ?? [];
+  // 공간에 든 자원(계획 102-4): 구성원은 공간에서 관리한다 — 여기는 그 자원에 직접 건 grant만
+  const folders = useList("folder");
+  const space =
+    target.type === "object" ? nearestWorkspace(folders.data ?? [], target.folder) : null;
 
   return (
     <section className="flex flex-col gap-3" aria-label={t("permissions.title", { name: label })}>
@@ -320,6 +324,17 @@ export function PermissionsPanel({
           {t("inventory.check.openHint")}
         </span>
       </button>
+      {space && (
+        <p className="rounded-lg bg-muted px-3 py-2 text-sm">
+          {t("inventory.perm.inSpace", { name: folderPath(space) })}{" "}
+          <Link
+            to={`/inventory?folder=${space}&tab=permissions`}
+            className="font-medium text-brand-fg underline-offset-4 hover:underline"
+          >
+            {t("inventory.perm.openSpace")}
+          </Link>
+        </p>
+      )}
       {!manage && (
         <div className="flex flex-col gap-1.5">
           <h3 className="text-xs font-medium text-muted-foreground">{t("permissions.mine")}</h3>
@@ -375,7 +390,7 @@ export function PermissionsPanel({
               {who.isError ? t("permissions.loadFailed") : t("common.loading")}
             </p>
           )}
-          {inherited.length > 0 && (
+          {inherited.length > 0 && !space && (
             <>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-medium text-muted-foreground">

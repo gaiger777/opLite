@@ -219,7 +219,7 @@ export function AddResourcesDialog({
                   </td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{t(`inventory.itemKind.${k}`)}</td>
                   <td className="hidden max-w-40 truncate px-2 py-1.5 text-muted-foreground sm:table-cell">
-                    {r.folder ? r.folder_path : t("inventory.top")}
+                    {r.folder ? r.folder_path : t("inventory.shared")}
                   </td>
                   <td className="px-2 py-1.5">
                     <span

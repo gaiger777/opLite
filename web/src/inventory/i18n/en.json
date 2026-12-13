@@ -2,8 +2,8 @@
   "inventory": {
     "title": "Folders",
     "description": "Group resources by team or project and grant access and quotas in one place.",
-    "cluster": "Cluster (root)",
-    "clusterHint": "The top of every folder tree. Access given here reaches everything.",
+    "shared": "Shared",
+    "sharedHint": "Resources that belong to no workspace. Every workspace member can see and use them; only cluster admins change them.",
     "section": {
       "workspace": "Workspaces",
       "vm": "VMs and templates",
@@ -17,13 +17,6 @@
       "network": "Networks (top)",
       "storage": "Storage pools (top)",
       "host": "Hosts (top)"
-    },
-    "filter": {
-      "workspace": "Workspaces",
-      "vm": "VMs",
-      "network": "Networks",
-      "storage": "Storage",
-      "host": "Hosts"
     },
     "folderKind": {
       "workspace": "Workspace",
@@ -41,7 +34,8 @@
       "load-balancer": "Load balancer",
       "storage-pool": "Storage pool",
       "node": "Node",
-      "node-group": "Node group"
+      "node-group": "Node group",
+      "security-group": "Security group"
     },
     "chip": {
       "vm": "VMs",
@@ -50,7 +44,8 @@
       "routing": "Routers · IPs · LBs",
       "storage-pool": "Storage pools",
       "node": "Nodes",
-      "node-group": "Node groups"
+      "node-group": "Node groups",
+      "security-group": "Security groups"
     },
     "countOf": {
       "vm_one": "{{count}} VM",
@@ -72,12 +67,13 @@
       "node-group_one": "{{count}} node group",
       "node-group_other": "{{count}} node groups",
       "folder_one": "{{count}} folder",
-      "folder_other": "{{count}} folders"
+      "folder_other": "{{count}} folders",
+      "security-group_one": "{{count}} security group",
+      "security-group_other": "{{count}} security groups"
     },
     "all": "All",
     "treeLabel": "Folder tree",
     "treeSearch": "Find folders and resources",
-    "treeFilter": "Show folders of",
     "resourceHits": "Resources found",
     "resourceHit": "Resource:",
     "tree": {
@@ -92,14 +88,15 @@
       "summary": "Summary",
       "permissions": "Access",
       "quota": "Quota",
-      "history": "History"
+      "history": "History",
+      "members": "Members",
+      "admins": "Admins"
     },
     "path": "Folder path",
     "pathLabel": "Path",
     "kind": "Type",
     "summary": "Status · summary",
     "folder": "Folder",
-    "top": "Top level",
     "topLevel": "Top level",
     "subfolders": "subfolders",
     "kindFilter": "Show resources of",
@@ -125,10 +122,6 @@
     "convert": "Convert to workspace",
     "convertTitle": "Convert {{name}} to a workspace?",
     "convertDescription": "A workspace holds VMs, networks and storage pools together. What is inside, its access and its quota stay as they are.",
-    "revert": "Make a single-kind folder",
-    "revertTitle": "Turn {{name}} into a single-kind folder",
-    "revertDescription": "Works only when everything inside is of that kind and no subfolder is a workspace.",
-    "revertHelp": "The kind of resources it will hold.",
     "converted": "{{path}} is now a {{kind}}.",
     "change": "Change",
     "quotaOwn": "This folder has its own quota.",
@@ -140,7 +133,6 @@
       "denied": "No permission to move into {{name}}",
       "kinds": "Some of the chosen ({{kinds}}) cannot go in a {{folder}}",
       "workspaceTop": "Only workspaces sit at the top of Workspaces — drop onto a workspace",
-      "cluster": "Resources cannot sit on the cluster itself — drop onto a folder or a top level",
       "kindTop": "A {{kind}} cannot go in {{folder}}",
       "kindsTop": "Some of the chosen ({{kinds}}) cannot go in {{folder}}"
     },
@@ -278,7 +270,9 @@
       "changeTitle": "Change the role of {{name}}",
       "changeDescription": "Adds the new role and removes the old one, for the same place and reach.",
       "roleChanged": "Changed the role of {{name}}.",
-      "changeHalf": "{{name}} got the new role, but the old one could not be removed — both apply now. Remove the old one again."
+      "changeHalf": "{{name}} got the new role, but the old one could not be removed — both apply now. Remove the old one again.",
+      "inSpace": "This resource is in the workspace {{name}} — manage its members there.",
+      "openSpace": "Open the workspace"
     },
     "human": {
       "view": "View",
@@ -305,19 +299,6 @@
       "operator": "Built in · VMs, backups, networks and disks",
       "viewer": "Built in · lists, details and charts only"
     },
-    "recommended": {
-      "operator": "Workspace operator",
-      "admin": "Workspace admin",
-      "offer": "Workspaces work best with two suggested roles: workspace operator and workspace admin.",
-      "create": "Create suggested roles",
-      "created": "Created the suggested roles.",
-      "failed": "Could not create the suggested roles: {{message}}",
-      "forbidden": "only cluster administrators can create roles"
-    },
-    "recommendedSummary": {
-      "operator": "Start, stop, console, snapshot and create VMs, attach networks, make disks in pools",
-      "admin": "Operator plus folders, moving and giving access below (no quotas)"
-    },
     "grantsHere_one": "grant here",
     "grantsHere_other": "grants here",
     "nodeState": {
@@ -329,6 +310,42 @@
     "cpus_one": "{{count}} CPU",
     "cpus_other": "{{count}} CPUs",
     "members_one": "{{count}} member",
-    "members_other": "{{count}} members"
+    "members_other": "{{count}} members",
+    "members": {
+      "title": "Members of {{name}}",
+      "count": "Members {{count}}",
+      "add": "Add members",
+      "none": "No members yet.",
+      "list": "Members",
+      "roleOf": "Role of {{name}}",
+      "role": {
+        "admin": "Admin",
+        "operator": "User",
+        "viewer": "Viewer"
+      },
+      "roleHint": {
+        "admin": "Everything — members, subspaces and quotas, adding resources, network and pool settings",
+        "operator": "Create, delete, start VMs, console, snapshots, backups, disks and NICs — with this workspace’s and shared resources",
+        "viewer": "View only"
+      },
+      "whatCanDo": "See what they can do",
+      "remove": "Remove",
+      "reaches": "This workspace and below · reaches {{what}}",
+      "inheritedFrom": "Inherited from {{name}}",
+      "advanced_one": "{{count}} advanced grant",
+      "advanced_other": "{{count}} advanced grants",
+      "advancedList": "Advanced grants",
+      "advancedLink": "Change in Settings › Advanced access",
+      "addTitle": "Add members to {{name}}",
+      "addDescription": "The people and groups you choose get this role in this workspace and below.",
+      "addSubmit_one": "Add {{count}}",
+      "addSubmit_other": "Add {{count}}",
+      "added_one": "Added {{count}} member to {{name}}.",
+      "added_other": "Added {{count}} members to {{name}}.",
+      "removeTitle": "Remove {{name}} from {{space}}?",
+      "removeDescription": "They lose what this role gave them in this workspace and below.",
+      "admins_one": "{{count}} cluster admin",
+      "admins_other": "{{count}} cluster admins"
+    }
   }
 }

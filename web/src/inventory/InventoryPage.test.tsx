@@ -31,22 +31,21 @@ const names = (el: HTMLElement) =>
     .getAllByRole("treeitem")
     .map((i) => i.firstChild && i.textContent);
 
-it("shows every kind of folder in one tree with counts, and a workspace's mixed contents", async () => {
+it("shows shared and workspaces in one tree with counts, and a workspace's mixed contents", async () => {
   useFakeInventory(teamWorld());
   const user = userEvent.setup();
   const { container } = open();
   const t = await tree();
-  // 맨 위 클러스터, 묶음 넷(공간 · VM·템플릿 · 네트워크 · 스토리지 풀), 공간 아래 하위 공간·VM 폴더
+  // 맨 위 공용(폴더 없는 자원 3), 공간, 그리고 아직 바뀌지 않은 종류 폴더의 묶음(판이 섞인 클러스터 — 계획 102-4)
   await waitFor(() =>
     expect(names(t)).toEqual([
-      "Cluster (root)",
-      "Workspaces",
+      "Shared3",
       "team-a8",
-      "VMs and templates8",
+      "VMs and templates",
       "infra1",
-      "Networks3",
+      "Networks",
       "dmz1",
-      "Storage pools2",
+      "Storage pools",
       "ceph",
     ]),
   );
@@ -95,37 +94,29 @@ it("shows every kind of folder in one tree with counts, and a workspace's mixed 
   await expectNoAxeViolations(container, { disable: ["region"] });
 });
 
-it("moves around the tree with the keyboard and filters it by kind and name", async () => {
+it("moves around the tree with the keyboard and finds folders by name", async () => {
   useFakeInventory(teamWorld());
   const user = userEvent.setup();
   open();
   const t = await tree();
   await waitFor(() => expect(names(t)).toContain("infra1"));
+  // 거르기 칩은 없다(공간만 있으므로 — 계획 102-4)
+  expect(screen.queryByRole("group", { name: "Show folders of" })).not.toBeInTheDocument();
   const items = () => within(t).getAllByRole("treeitem");
   items()[0]!.focus();
-  await user.keyboard("{ArrowDown}{ArrowDown}");
-  expect(items()[2]).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(items()[1]).toHaveFocus();
   await user.keyboard("{ArrowRight}");
-  expect(items()[2]).toHaveAttribute("aria-expanded", "true");
+  expect(items()[1]).toHaveAttribute("aria-expanded", "true");
   expect(names(t)).toContain("prod1");
   await user.keyboard("{End}");
   expect(items().at(-1)).toHaveFocus();
   await user.keyboard("{Home}{Enter}");
   expect(items()[0]).toHaveAttribute("aria-selected", "true");
 
-  // 거르기 칩 "VM": VM 트리와 공간만
-  await user.click(
-    within(screen.getByRole("group", { name: "Show folders of" })).getByRole("button", {
-      name: "VMs",
-    }),
-  );
-  await waitFor(() => expect(names(t)).not.toContain("dmz1"));
-  expect(names(t)).toContain("infra1");
-  // 이름 찾기: 맞는 폴더와 조상만
+  // 이름 찾기: 맞는 폴더와 조상만(공용은 늘 맨 위)
   await user.type(screen.getByRole("searchbox", { name: "Find folders and resources" }), "leg");
-  await waitFor(() =>
-    expect(names(t)).toEqual(["Cluster (root)", "Workspaces", "team-a5", "legacy1"]),
-  );
+  await waitFor(() => expect(names(t)).toEqual(["Shared3", "team-a8", "legacy1"]));
 });
 
 it("finds a resource by name from the tree search and opens its folder", async () => {
@@ -164,10 +155,8 @@ it("lists only what a folder user can see and hides admin actions", async () => 
   const user = userEvent.setup();
   renderPage(<InventoryPage />, { path: "/inventory", url: "/inventory", as: ALICE });
   const t = await tree();
-  // 부모(team-a)를 볼 수 없으니 prod는 공간 묶음 맨 위에 든다.
-  await waitFor(() =>
-    expect(names(t)).toEqual(["Cluster (root)", "Workspaces", "prod1", "VMs and templates1"]),
-  );
+  // 부모(team-a)를 볼 수 없으니 prod는 맨 위 공간이다.
+  await waitFor(() => expect(names(t)).toEqual(["Shared", "prod1"]));
   expect(screen.queryByRole("button", { name: "New workspace" })).not.toBeInTheDocument();
   await user.click(within(t).getByRole("treeitem", { name: /^prod/ }));
   expect(await screen.findByRole("link", { name: "web" })).toBeInTheDocument();
@@ -182,7 +171,7 @@ it("lists only what a folder user can see and hides admin actions", async () => 
   expect(within(tabs).queryByRole("tab", { name: "History" })).not.toBeInTheDocument();
 });
 
-it("creates a workspace and a folder of a chosen kind inside it", async () => {
+it("creates a workspace and a workspace inside it", async () => {
   const world = useFakeInventory(teamWorld());
   const created: unknown[] = [];
   server.use(
@@ -205,11 +194,12 @@ it("creates a workspace and a folder of a chosen kind inside it", async () => {
   expect(
     within(card).getByRole("button", { name: /^In: .* \(auto: Where you are now\)$/ }),
   ).toBeInTheDocument();
-  await user.click(within(card).getByRole("button", { name: /^Type: Workspace .*\(auto/ }));
-  expect(within(card).getByLabelText("Type")).toHaveValue("workspace");
-  await user.selectOptions(within(card).getByLabelText("Type"), "network");
-  await user.type(within(card).getByLabelText("Name"), "lan{Enter}");
-  await waitFor(() => expect(created).toEqual([{ name: "lan", kind: "network", parent: TEAM_A }]));
+  // 공간 안에는 공간만(계획 102-4) — 종류 고르기가 없다
+  expect(within(card).queryByRole("button", { name: /^Type/ })).not.toBeInTheDocument();
+  await user.type(within(card).getByLabelText("Name"), "dev{Enter}");
+  await waitFor(() =>
+    expect(created).toEqual([{ name: "dev", kind: "workspace", parent: TEAM_A }]),
+  );
   // 하나 더: 카드는 열린 채 비워진다
   expect(within(card).getByLabelText("Name")).toHaveValue("");
   await user.keyboard("{Escape}");
@@ -347,11 +337,11 @@ it("keeps section labels exactly one row tall so the virtual rows line up", asyn
   useFakeInventory(teamWorld());
   open();
   const t = await tree();
-  const section = await within(t).findByRole("treeitem", { name: /^Workspaces/ });
+  const section = await within(t).findByRole("treeitem", { name: /^VMs and templates/ });
   expect(section.className).toMatch(/\bh-8\b/);
   expect(section.className).not.toMatch(/\b-?m[tby]?-\d/);
-  // 맨 위 단계의 형제: 클러스터 + 묶음 넷
-  expect(section).toHaveAttribute("aria-posinset", "2");
+  // 맨 위 단계의 형제: 공용 + 공간 team-a + 묶음 셋
+  expect(section).toHaveAttribute("aria-posinset", "3");
   expect(section).toHaveAttribute("aria-setsize", "5");
 });
 
@@ -382,7 +372,7 @@ it.each([
   expect(router.state.location.search).toBe(search);
 });
 
-it("opens the top of its kind for a resource in a folder you cannot see", async () => {
+it("opens shared for a resource in a folder you cannot see", async () => {
   // db-02는 infra에 들었지만 이 사람은 infra를 볼 수 없다(목록에 없음).
   const world = teamWorld();
   useFakeInventory({ ...world, folders: world.folders.filter((f) => f.id !== INFRA) });
@@ -392,24 +382,42 @@ it("opens the top of its kind for a resource in a folder you cannot see", async 
   await user.type(screen.getByRole("searchbox", { name: "Find folders and resources" }), "db-02");
   const hits = await screen.findByRole("list", { name: "Resources found" });
   await user.click(within(hits).getByRole("button", { name: /db-02/ }));
-  await waitFor(() => expect(router.state.location.search).toContain("folder=root-vm"));
-  expect(
-    await screen.findByRole("heading", { name: "VMs and templates", level: 2 }),
-  ).toBeInTheDocument();
+  await waitFor(() => expect(router.state.location.search).toContain("hl="));
+  expect(router.state.location.search).not.toContain("folder=");
+  expect(await screen.findByRole("heading", { name: "Shared", level: 2 })).toBeInTheDocument();
+  const table = await screen.findByRole("table", { name: "Shared" });
+  expect(await within(table).findByRole("link", { name: "db-02" })).toBeInTheDocument();
 });
 
-it("hides empty sections on the cluster page like the tree does", async () => {
+// 계획 102-4: 공용 — 어느 공간에도 들지 않은 모든 종류의 자원, 보안 그룹 칩
+it("lists every kind of resource outside workspaces under shared", async () => {
   const world = teamWorld();
-  useFakeInventory({
-    ...world,
-    folders: world.folders.filter((f) => f.spec.kind !== "storage"),
-    items: world.items.filter((i) => i.kind !== "storage-pool"),
+  world.items.push({
+    kind: "security-group",
+    id: "019a0f3c-0000-7000-800c-0000000000f1",
+    name: "sg-web",
+    summary: {},
   });
+  useFakeInventory(world);
+  const user = userEvent.setup();
   open();
-  const t = await tree();
-  await waitFor(() => expect(names(t)).toContain("dmz1"));
-  expect(screen.getByRole("link", { name: /^Networks/ })).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: /^Storage pools/ })).not.toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Shared", level: 2 })).toBeInTheDocument();
+  expect(screen.getByText(/Every workspace member can see and use them/)).toBeInTheDocument();
+  const table = await screen.findByRole("table", { name: "Shared" });
+  await waitFor(() =>
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => r.querySelector("td:nth-child(2)")?.textContent),
+    ).toEqual(["ceph-hdd", "db-01", "locked-vm", "sg-web"]),
+  );
+  const chips = screen.getByRole("group", { name: "Show resources of" });
+  await user.click(within(chips).getByRole("button", { name: "Security groups 1" }));
+  await waitFor(() =>
+    expect(within(table).queryByRole("link", { name: "db-01" })).not.toBeInTheDocument(),
+  );
+  expect(within(table).getByText("sg-web")).toBeInTheDocument();
 });
 
 it.each([

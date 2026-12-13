@@ -195,7 +195,8 @@ async fn counts_include_only_what_the_caller_sees() {
     );
     assert!(admin["revision"].as_u64().unwrap() > 0);
 
-    // alice(team-a viewer): teamB·r1·lan-root가 어디에도 세지 않는다.
+    // alice(team-a viewer): teamB·r1이 어디에도 세지 않는다. 루트 네트워크 lan-root는 공용이라(계획 102) 공간 구성원에게
+    // 보인다 — 네트워크 트리의 루트와 공용 자리에.
     let alice = ok(&w.alice, "/folders/counts").await;
     let items = alice["items"].as_object().unwrap();
     assert!(!items.contains_key(&w.team_b), "{alice}");
@@ -207,14 +208,20 @@ async fn counts_include_only_what_the_caller_sees() {
     );
     assert_eq!(
         alice["items"]["root-network"],
-        json!({ "direct": {}, "subtree": { "network": 1 } }),
+        json!({ "direct": { "network": 1 }, "subtree": { "network": 2 } }),
         "{alice}"
     );
-    // bob(b1 객체 grant만): 폴더는 하나도 없고, b1은 VM 트리의 루트에 있는 것으로 센다.
+    assert_eq!(
+        alice["items"]["root-shared"],
+        json!({ "direct": { "network": 1 }, "subtree": { "network": 1 } }),
+        "{alice}"
+    );
+    // bob(b1 객체 grant만): 폴더는 하나도 없고, b1은 VM 트리의 루트(와 공용 자리)에 있는 것으로 센다.
     let bob = ok(&w.bob, "/folders/counts").await;
+    let one = json!({ "direct": { "vm": 1 }, "subtree": { "vm": 1 } });
     assert_eq!(
         bob["items"],
-        json!({ "root-vm": { "direct": { "vm": 1 }, "subtree": { "vm": 1 } } }),
+        json!({ "root-vm": one, "root-shared": one }),
         "{bob}"
     );
 }
@@ -328,7 +335,11 @@ async fn contents_mix_kinds_page_by_name_and_hide_the_rest() {
 async fn search_finds_visible_resources_and_judges_moves() {
     let w = world().await;
     let all = ok(&w.alice, "/inventory/search?q=a").await;
-    assert_eq!(names(&all["items"]), ["a1", "a2", "lan-a", "pool-a"]);
+    // 공용 lan-root도(계획 102)
+    assert_eq!(
+        names(&all["items"]),
+        ["a1", "a2", "lan-a", "lan-root", "pool-a"]
+    );
     assert_eq!(all["items"][1]["folder_path"], "/team-a/legacy");
     assert!(all["items"][0].get("movable").is_none());
     // bob은 b1만, 폴더 경로는 볼 수 없어 루트

@@ -40,7 +40,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { MoveButton } from "@/folders/MoveButton";
 import { MoveDialog, type MoveItem } from "@/folders/MoveDialog";
-import { useContents, useFolderGrantCounts, useSeesNodes } from "@/inventory/api";
+import { useContents, useFolderGrantCounts } from "@/inventory/api";
 import { endDrag, startDrag } from "@/inventory/InventoryTree";
 import {
   ancestors,
@@ -59,8 +59,8 @@ import {
   memberKind,
   nodeKind,
   pathOf,
+  placeOf,
   rootKind,
-  TREE_KINDS,
   visibleFolder,
 } from "@/inventory/model";
 import { PermissionsSheet } from "@/permissions/PermissionsSheet";
@@ -81,6 +81,7 @@ export const KIND_ICON = {
   "storage-pool": Database,
   node: Server,
   "node-group": ServerCog,
+  "security-group": ShieldCheck,
 } satisfies Record<ItemKind, unknown>;
 
 /** 노드 상태(인벤토리 요약 `state`, 계획 101)의 칩 색 */
@@ -190,7 +191,7 @@ export function folderHref(id: string, params: URLSearchParams) {
 
 /**
  * 가운데 칸(설계 §4.3): 이동 경로·이름·종류·동작, 요약 줄, 종류 칩·하위 포함·찾기, 하위 폴더가 먼저인 표(서버 페이지). 행을
- * 끌어 왼쪽 트리에 놓거나 골라서 "옮기기…". 클러스터(루트)는 묶음 넷을 보인다.
+ * 끌어 왼쪽 트리에 놓거나 골라서 "옮기기…". 공용은 어느 공간에도 들지 않은 자원이다(계획 102-4).
  */
 export function ContentsPane({
   inv,
@@ -218,24 +219,26 @@ export function ContentsPane({
   const section = chain[0]?.spec.kind ?? rootKind(selected);
   const title =
     selected === CLUSTER
-      ? t("inventory.cluster")
+      ? t("inventory.shared")
       : (folder?.spec.name ?? t(`inventory.section.${rootKind(selected)}`));
 
   return (
     <section aria-labelledby="inventory-folder-title" className="flex min-w-0 flex-col gap-3">
       <nav aria-label={t("inventory.path")} className="flex min-w-0 items-center gap-1 text-sm">
-        {selected !== CLUSTER && section && (
+        {/* 공간은 트리 맨 위라 묶음이 없다. 아직 바뀌지 않은 종류 폴더만 그 묶음으로 시작한다. */}
+        {selected !== CLUSTER && section && section !== "workspace" && (
           <Link
             to={folderHref(kindRoot(section), params)}
             className="flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
           >
-            {section === "workspace" && <LayoutGrid className="size-4 text-brand" aria-hidden />}
             {t(`inventory.section.${section}`)}
           </Link>
         )}
-        {chain.slice(0, -1).map((f) => (
+        {chain.slice(0, -1).map((f, i) => (
           <span key={f.id} className="flex min-w-0 items-center gap-1">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {(i > 0 || section !== "workspace") && (
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            )}
             <Link
               to={folderHref(f.id, params)}
               className="truncate text-muted-foreground hover:text-foreground"
@@ -246,7 +249,9 @@ export function ContentsPane({
         ))}
         {folder && (
           <span className="flex min-w-0 items-center gap-1">
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {(chain.length > 1 || section !== "workspace") && (
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            )}
             <span aria-current="page" className="truncate font-medium">
               {folder.spec.name}
             </span>
@@ -288,71 +293,19 @@ export function ContentsPane({
           )}
         </div>
       </div>
-      {selected === CLUSTER ? (
-        <ClusterSections counts={counts} params={params} />
-      ) : (
-        <Contents
-          key={selected}
-          inv={inv}
-          id={selected}
-          kind={kind}
-          counts={counts}
-          params={params}
-          setParam={setParam}
-        />
+      {selected === CLUSTER && (
+        <p className="text-sm text-muted-foreground">{t("inventory.sharedHint")}</p>
       )}
+      <Contents
+        key={selected}
+        inv={inv}
+        id={selected}
+        kind={kind}
+        counts={counts}
+        params={params}
+        setParam={setParam}
+      />
     </section>
-  );
-}
-
-/** 클러스터(루트): 묶음 넷과 그 수 */
-function ClusterSections({
-  counts,
-  params,
-}: {
-  counts: Record<string, FolderCounts> | undefined;
-  params: URLSearchParams;
-}) {
-  const { t } = useTranslation();
-  const seesNodes = useSeesNodes();
-  return (
-    <>
-      <p className="text-sm text-muted-foreground">{t("inventory.clusterHint")}</p>
-      <ul className="grid gap-2 sm:grid-cols-2">
-        {TREE_KINDS.map((kind) => {
-          const id = kindRoot(kind);
-          const c = counts?.[id];
-          const folders = c?.subtree.folder ?? 0;
-          // 빈 묶음(폴더도 자원도 없음)은 트리처럼 감춘다. 개수를 받기 전에는 모두 보인다.
-          if (
-            counts &&
-            folders === 0 &&
-            countOf(c?.subtree, ITEM_KINDS) === 0 &&
-            !(kind === "host" && seesNodes)
-          ) {
-            return null;
-          }
-          return (
-            <li key={kind}>
-              <Link
-                to={folderHref(id, params)}
-                className="flex flex-col gap-1 rounded-lg border bg-card px-4 py-3 hover:bg-muted"
-              >
-                <span className="flex items-center gap-2 font-medium">
-                  <FolderGlyph kind={kind} />
-                  {t(`inventory.section.${kind}`)}
-                </span>
-                <span className="text-sm text-muted-foreground">
-                  {[t("inventory.countOf.folder", { count: folders }), folderSummary(t, c)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </>
   );
 }
 
@@ -395,7 +348,7 @@ function Contents({
     }
   }, [q, params, setParam]);
   const contents = useContents({
-    id,
+    id: placeOf(id),
     kinds: chip ? CHIPS[chip] : null,
     deep,
     q,
@@ -410,7 +363,7 @@ function Contents({
   }, [nodes.data]);
 
   const scope = deep ? "subtree" : "direct";
-  const mine = counts?.[id];
+  const mine = counts?.[placeOf(id)];
   // 이 폴더에 직접 건 권한 수(grant 목록을 읽을 수 있는 사람만 — 설계 §4.3 요약 줄)
   const grantCounts = useFolderGrantCounts(perms.anywhere("permission.modify"));
   const grantsHere = grantCounts.data?.get(id) ?? 0;
@@ -553,9 +506,9 @@ function Contents({
             header: t("inventory.folder"),
             cell: (row: Row) =>
               row.type === "item"
-                ? // 볼 수 없는 폴더에 든 것은 그 종류의 맨 위로 보인다(트리와 같게)
-                  rootKind(visibleFolder(inv, row.item.folder, row.item.kind))
-                  ? t("inventory.top")
+                ? // 볼 수 없는 폴더에 든 것은 공용으로 보인다(트리와 같게)
+                  visibleFolder(inv, row.item.folder) === CLUSTER
+                  ? t("inventory.shared")
                   : pathOf(inv, row.item.folder!)
                 : "",
             priority: 3 as const,

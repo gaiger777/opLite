@@ -1,13 +1,11 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { FolderPlus, FolderTree as TreeIcon, LayoutGrid, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { useList } from "@/api/live";
-import type { Folder, FolderKind } from "@/api/types";
+import type { FolderKind } from "@/api/types";
 import type { MemberKind } from "@/auth/permissions";
 import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
@@ -37,19 +35,13 @@ import {
   CLUSTER,
   type Inventory,
   itemKind,
-  kindRoot,
   nodeKind,
   nodeTarget,
   pathOf,
   rootKind,
-  TREE_KINDS,
   visibleFolder,
 } from "@/inventory/model";
 import { hasQuota, type SideTab, SidePanel } from "@/inventory/SidePanel";
-import { useAccessRoles } from "@/permissions/grants";
-import { createRecommended, missingRecommended, recommendedError } from "@/permissions/human";
-
-const FILTERS: readonly (FolderKind | null)[] = [null, ...TREE_KINDS];
 
 /** grant가 직접 걸린 폴더(트리의 방패). `permission.modify`가 어디든 있는 사람만 grant 목록을 읽는다. */
 function useShields(enabled: boolean): ReadonlySet<string> {
@@ -66,18 +58,16 @@ function useDebounced(value: string, ms: number) {
   return out;
 }
 
-/** 왼쪽 칸: 찾기(폴더 이름 + "자원:" 줄), 거르기 칩, 트리 */
+/** 왼쪽 칸: 찾기(공간 이름 + "자원:" 줄), 트리 */
 function TreePane({
   inv,
   selected,
-  params,
   onSelect,
   onDrop,
   className,
 }: {
   inv: Inventory;
   selected: string;
-  params: URLSearchParams;
   onSelect(id: string, highlight?: string): void;
   onDrop(id: string, payload: DragItems): void;
   className?: string;
@@ -89,24 +79,12 @@ function TreePane({
   const [query, setQuery] = useState("");
   const q = useDebounced(query.trim(), 250);
   const hits = useInventorySearch(q, { limit: 8 }, [...q].length >= 2);
-  const filter = (FILTERS.find((f) => f === params.get("kind")) ?? null) as FolderKind | null;
-  const setFilter = (value: FolderKind | null) => {
-    const next = new URLSearchParams(params);
-    if (value) {
-      next.set("kind", value);
-    } else {
-      next.delete("kind");
-    }
-    return next;
-  };
-  const navigate = useNavigate();
-
   const canDrop = (id: string, payload: DragItems) =>
     dropRefusal(t, inv, id, payload.items) ??
     (perms.has("inventory.move", nodeTarget(id))
       ? alreadyThere(t, id, payload.items)
       : t("inventory.reason.denied", {
-          name: inv.byId.get(id)?.spec.name ?? t("inventory.topLevel"),
+          name: inv.byId.get(id)?.spec.name ?? t("inventory.shared"),
         }));
 
   return (
@@ -126,27 +104,11 @@ function TreePane({
           className="pl-8"
         />
       </div>
-      <div role="group" aria-label={t("inventory.treeFilter")} className="flex flex-wrap gap-1">
-        {FILTERS.map((f) => (
-          <Button
-            key={f ?? "all"}
-            size="xs"
-            variant="outline"
-            aria-pressed={filter === f}
-            className={cn("rounded-full", filter === f && "bg-brand-soft text-brand-fg")}
-            onClick={() =>
-              void navigate(`/inventory?${setFilter(f).toString()}`, { replace: true })
-            }
-          >
-            {f ? t(`inventory.filter.${f}`) : t("inventory.all")}
-          </Button>
-        ))}
-      </div>
       {hits.data && hits.data.length > 0 && [...q].length >= 2 && (
         <ul aria-label={t("inventory.resourceHits")} className="flex flex-col gap-0.5 text-sm">
           {hits.data.map((hit) => {
             const Icon = KIND_ICON[itemKind(hit)];
-            const where = visibleFolder(inv, hit.folder, hit.kind);
+            const where = visibleFolder(inv, hit.folder);
             return (
               <li key={`${hit.kind}/${hit.id}`}>
                 <button
@@ -169,7 +131,6 @@ function TreePane({
       <InventoryTree
         inv={inv}
         counts={counts.data}
-        filter={filter}
         query={q}
         shields={shields}
         selected={selected}
@@ -199,8 +160,6 @@ export function InventoryPage() {
   const folders = useList("folder");
   const inv = useMemo(() => buildInventory(folders.data), [folders.data]);
   const counts = useFolderCounts();
-  const roles = useAccessRoles();
-  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const asked = params.get("folder") ?? CLUSTER;
   // 지운 폴더를 가리키는 주소는 클러스터를 보인다.
@@ -268,41 +227,20 @@ export function InventoryPage() {
           : []),
       ]
     : [];
-  const subKinds: FolderKind[] =
-    kind === "workspace"
-      ? folder
-        ? ["workspace", "vm", "network", "storage", "host"]
-        : ["workspace"]
-      : kind
-        ? [kind]
-        : ["workspace"];
-  // 종류 폴더는 부모가 루트·공간일 때만 공간으로 바꾼다(서버 규칙 — 위에서부터 하나씩).
+  // 공간 안에는 공간만 만든다(계획 102). 아직 바뀌지 않은 종류 폴더 안은 그 종류.
+  const subKinds: FolderKind[] = kind && kind !== "workspace" ? [kind] : ["workspace"];
+  // 종류 폴더는 부모가 루트·공간일 때만 공간으로 바꾼다(서버 규칙 — 위에서부터 하나씩). 공간을 종류 폴더로 되돌리기는
+  // 없다(계획 102 — 서버가 거절한다).
   const parentKind = folder?.spec.parent ? inv.byId.get(folder.spec.parent)?.spec.kind : undefined;
   const canConvert =
     canFolder &&
-    (folder.spec.kind === "workspace" || parentKind === undefined || parentKind === "workspace");
+    folder.spec.kind !== "workspace" &&
+    (parentKind === undefined || parentKind === "workspace");
   const canQuota =
     folder !== undefined &&
     hasQuota(folder.spec.kind) &&
     perms.has("inventory.quota", parentTarget);
 
-  // 처음 공간을 만든 admin에게 추천 역할을 한 번 제안한다(설계 §6.2).
-  const offerRoles = (f: Folder) => {
-    const missing = missingRecommended(roles.data);
-    if (f.spec.kind === "workspace" && perms.has("cluster.admin") && missing.length > 0) {
-      toast(t("inventory.recommended.offer"), {
-        action: {
-          label: t("inventory.recommended.create"),
-          onClick: () =>
-            void createRecommended(t, roles.data)
-              .then(() => toast.success(t("inventory.recommended.created")))
-              .catch((err: unknown) => toast.error(recommendedError(t, err)))
-              // 하나만 만들고 실패해도 만든 것은 보이게 다시 읽는다.
-              .finally(() => void queryClient.invalidateQueries({ queryKey: ["access-roles"] })),
-        },
-      });
-    }
-  };
   const menu = folder && (canFolder || canQuota || createHere.length > 0) && (
     <>
       {createHere.map((c) => (
@@ -323,7 +261,7 @@ export function InventoryPage() {
       )}
       {canConvert && (
         <DropdownMenuItem onSelect={() => setDialog("convert")}>
-          {folder.spec.kind === "workspace" ? t("inventory.revert") : t("inventory.convert")}
+          {t("inventory.convert")}
         </DropdownMenuItem>
       )}
       {canQuota && (
@@ -346,7 +284,6 @@ export function InventoryPage() {
     <TreePane
       inv={inv}
       selected={selected}
-      params={params}
       onSelect={select}
       onDrop={(id, payload) =>
         setDropped({
@@ -380,7 +317,6 @@ export function InventoryPage() {
               kind="workspace"
               parent={null}
               parentPath="/"
-              onCreated={offerRoles}
               onOpenFolder={(f) => select(f.id)}
             />
           )
@@ -428,7 +364,6 @@ export function InventoryPage() {
                     kinds={subKinds}
                     parent={folder?.id ?? null}
                     parentPath={path}
-                    onCreated={offerRoles}
                     onOpenFolder={(f) => select(f.id)}
                   />
                 )}
@@ -488,7 +423,7 @@ export function InventoryPage() {
         path={path}
         open={dialog === "delete"}
         onOpenChange={(open) => !open && setDialog(null)}
-        onDeleted={() => select(folder?.spec.parent ?? kindRoot(folder?.spec.kind ?? "vm"))}
+        onDeleted={() => select(folder?.spec.parent ?? CLUSTER)}
       />
       {dropped && (
         <MoveDialog items={dropped.items} initial={dropped.to} onClose={() => setDropped(null)} />

@@ -16,14 +16,13 @@ import { DIMENSIONS, type Dimension, formatDimension } from "@/folders/UsageBars
 import { INVENTORY_KEY, type MovePreview, type MoveRef, useMovePreview } from "@/inventory/api";
 import {
   buildInventory,
+  CLUSTER,
   type Inventory,
-  kindRoot,
   moveId,
   nodeAccepts,
   nodeTarget,
   pathOf,
   rootKind,
-  TREE_KINDS,
 } from "@/inventory/model";
 import { refreshLbs } from "@/lb/lb";
 import { NODE_GROUPS_KEY } from "@/nodeGroups/api";
@@ -59,21 +58,26 @@ export function announceMove(
   }
 }
 
-/** 노드(폴더·종류 묶음)의 이름: `/team-a/prod`, 묶음은 "VM·템플릿 맨 위" */
+/** 노드(폴더·종류 묶음)의 이름: `/team-a/prod`, 묶음은 "VM·템플릿 맨 위", 공용은 "공용" */
 export function nodeLabel(t: (key: string) => string, inv: Inventory, id: string) {
+  if (id === CLUSTER) {
+    return t("inventory.shared");
+  }
   const root = rootKind(id);
   return root ? t(`inventory.topOf.${root}`) : pathOf(inv, id);
 }
 
-/** 이 자원들을 옮길 수 있는 곳: 모두를 받는 폴더·묶음 가운데 `inventory.move`가 있는 것(경로순) */
+/**
+ * 이 자원들을 옮길 수 있는 곳: 모두를 받는 폴더 가운데 `inventory.move`가 있는 것(공용 먼저, 그 다음 경로순). 종류 묶음의
+ * 맨 위는 공용과 같은 자리(서버 `root`)라 따로 두지 않는다(계획 102-4).
+ */
 export function moveTargets(
   inv: Inventory,
   kinds: readonly string[],
   has: (id: string) => boolean,
 ): string[] {
-  const roots = TREE_KINDS.map(kindRoot);
   const folders = [...inv.byId.keys()].sort((a, b) => pathOf(inv, a).localeCompare(pathOf(inv, b)));
-  return [...roots, ...folders].filter(
+  return [CLUSTER, ...folders].filter(
     (id) => kinds.every((kind) => nodeAccepts(inv, id, kind)) && has(id),
   );
 }
@@ -229,7 +233,7 @@ export function MoveDialog({
   const [dest, setDest] = useState(initial ?? targets[0] ?? "");
   // 이미 그 폴더에 있는 것은 빼고 묻는다.
   const here = (item: MoveItem) =>
-    item.folder === dest || (item.folder === null && rootKind(dest) !== null);
+    item.folder === dest || (item.folder === null && (dest === CLUSTER || rootKind(dest) !== null));
   const asked = items.filter((item) => !here(item));
   const preview = useMovePreview(dest ? moveId(dest) : null, asked);
   const failed = new Set(

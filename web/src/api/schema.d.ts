@@ -3073,8 +3073,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 폴더(`root-vm`·`root-network`·`root-storage`·`root-workspace`면 그 트리의 맨 위)의 하위 폴더와 자원(종류 섞어, 이름순
-         *     서버 페이지). 볼 수 없는 것은 빠진다. `deep`이면 하위 폴더에 든 것도(트리의 루트는 그 트리의 자원 전부, 공간 트리의
+         * 폴더(`root-vm`·`root-network`·`root-storage`·`root-workspace`면 그 트리의 맨 위, `root-shared`면 공용 — 어느 폴더에도
+         *     들지 않은 모든 종류)의 하위 폴더와 자원(종류 섞어, 이름순 서버 페이지). 볼 수 없는 것은 빠진다. `deep`이면 하위 폴더에 든 것도(트리의 루트는 그 트리의 자원 전부, 공간 트리의
          *     루트는 공간에 든 것). 볼 수 없는 폴더는 404.
          */
         get: operations["folder_contents"];
@@ -13967,7 +13967,7 @@ export interface components {
         };
         FolderCountsResponse: {
             /**
-             * @description 폴더 id 또는 `root-vm`·`root-network`·`root-storage`·`root-workspace` → 개수. 볼 수 있는 폴더와 루트 가운데
+             * @description 폴더 id 또는 `root-vm`·`root-network`·`root-storage`·`root-workspace`·`root-shared`(공용) → 개수. 볼 수 있는 폴더와 루트 가운데
              *     하나라도 0이 아닌 것만 있다(없으면 모두 0).
              */
             items: {
@@ -15876,6 +15876,8 @@ export interface components {
             node_group?: number;
             /** Format: int64 */
             router?: number;
+            /** Format: int64 */
+            security_group?: number;
             /** Format: int64 */
             storage_pool?: number;
             /** Format: int64 */
@@ -37798,7 +37800,10 @@ export interface operations {
     folder_contents: {
         parameters: {
             query?: {
-                /** @description 이 종류만(쉼표로): `vm`, `template`, `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool` */
+                /**
+                 * @description 이 종류만(쉼표로): `vm`, `template`, `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool`, `node`,
+                 *     `node-group`, `security-group`
+                 */
                 kinds?: string;
                 /** @description 하위 폴더에 든 것도(기본 거짓) */
                 deep?: boolean;
@@ -37813,7 +37818,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description folder id, or root-vm, root-network, root-storage, root-workspace */
+                /** @description folder id, or root-vm, root-network, root-storage, root-workspace, root-shared */
                 id: string;
             };
             cookie?: never;

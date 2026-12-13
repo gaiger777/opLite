@@ -353,10 +353,10 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/settings/users", key: "nav.users", kind: "user" },
           { to: "/settings/groups", key: "nav.groups", kind: "group" },
-          // 계획 62: 모든 grant 표·사용자 정의 역할(admin)
-          { to: "/settings/roles", key: "nav.roles", admin: true },
-          { to: "/settings/permissions", key: "nav.permissions", admin: true },
           { to: "/settings/realms", key: "nav.item.realms", kind: "realm" },
+          // 계획 62·102: 모든 grant 표·사용자 정의 역할(admin) — 보통은 공간의 구성원 탭으로 충분하므로 "고급"으로 뒤에
+          { to: "/settings/permissions", key: "nav.advancedAccess", admin: true },
+          { to: "/settings/roles", key: "nav.customRoles", admin: true },
         ],
       },
       one("audit", "nav.audit", { to: "/audit", admin: true }),

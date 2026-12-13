@@ -8,6 +8,7 @@ import i18n from "@/i18n";
 import { expectNoAxeViolations } from "@/test/axe";
 import { CEPH, LOADS, LOCAL, network, NODE_A, NODE_ARM, NODE_B, TEMPLATE } from "@/test/builder";
 import {
+  folder,
   haGroup,
   isoVolume,
   pool,
@@ -418,6 +419,28 @@ it("edits the chosen block in the inspector: sliders, numbers and the form's clo
   expect(screen.getByRole("dialog", { name: "First-boot setup" })).toBeInTheDocument();
   await user.type(within(ci).getByLabelText("User"), "ops");
   expect(within(slot("First-boot setup")).getByText("ops")).toBeInTheDocument();
+});
+
+// 계획 102-4: 공간 안에 만들면 공간의 네트워크가 먼저, 폴더 없는 것은 "공용" 묶음
+it("lists a workspace's networks first and the rest under Shared", async () => {
+  world();
+  const space = folder("team-a", "workspace");
+  const own = network("a-lan");
+  mockLists({
+    folder: [space],
+    network: [network("lan"), { ...own, spec: { ...own.spec, folder: space.id } }],
+  });
+  open("blank", `folder=${space.id}`);
+  const user = userEvent.setup();
+  const dialog = await openPicker(
+    user,
+    await screen.findByRole("button", { name: "Add a NIC" }),
+    "Add a NIC",
+  );
+  const shared = await within(dialog).findByRole("group", { name: "Shared" });
+  expect(within(shared).getByRole("option", { name: /^lan/ })).toBeInTheDocument();
+  expect(within(shared).queryByRole("option", { name: /^a-lan/ })).toBeNull();
+  expect(option(dialog, "a-lan")).toBeInTheDocument();
 });
 
 it("checks with the server after a pause, shows problems on their slots and blocks Create on errors", async () => {

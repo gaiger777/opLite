@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { passwordErrors } from "@/accounts/password";
 import { UsersPage } from "@/accounts/UsersPage";
 import { expectNoAxeViolations } from "@/test/axe";
+import { folder, folderId } from "@/test/fixtures";
 import { ADMIN, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -80,11 +81,13 @@ it("creates a user from the quick card and reads the list again", async () => {
   // 목록 위에 빠른 카드가 펼쳐지고 이름 칸에 초점
   const card = await screen.findByRole("form", { name: "New user" });
   await waitFor(() => expect(within(card).getByLabelText("Name")).toHaveFocus());
-  // 역할은 "자동" 칩(기본 조회자) — 누르면 고르는 칸
-  const role = within(card).getByRole("button", { name: /^Role: Viewer \(auto/ });
+  // 클러스터 역할은 "자동" 칩(기본 공간 권한만 — 계획 102) — 누르면 고르는 칸
+  const role = within(card).getByRole("button", {
+    name: /^Cluster role: Workspace access only \(auto/,
+  });
   await user.click(role);
-  await user.selectOptions(within(card).getByLabelText("Role"), "operator");
-  expect(within(card).getByRole("button", { name: "Role: Operator" })).toBeInTheDocument();
+  await user.selectOptions(within(card).getByLabelText("Cluster role"), "operator");
+  expect(within(card).getByRole("button", { name: "Cluster role: Operator" })).toBeInTheDocument();
   await user.type(within(card).getByLabelText("Name"), "kim");
   await user.type(within(card).getByLabelText("New password"), "secret-123");
   await user.type(within(card).getByLabelText("Confirm the new password"), "secret-12");
@@ -135,7 +138,7 @@ it("generates a password, shows it and keeps the request the same", async () => 
   expect(password).toHaveAttribute("type", "password");
   await user.type(within(card).getByLabelText("Name"), "kim{Enter}");
   await waitFor(() => expect(body.password).toBe(value));
-  expect(body).toEqual({ name: "kim", role: "viewer", password: value });
+  expect(body).toEqual({ name: "kim", role: "none", password: value });
   // 이어 가기: 그 사용자를 구성원으로 담은 새 그룹 카드로(초안에 비밀번호는 없다)
   // (토스트는 앞 시험의 것이 남아 있을 수 있다 — 새것이 맨 앞)
   // (sonner가 누름을 잡는 포인터 캡처는 jsdom에 없다 — 바로 누름)
@@ -145,6 +148,52 @@ it("generates a password, shows it and keeps the request the same", async () => 
   expect(router.state.location.search).toMatch(/^\?create=1&draft=/);
   expect(JSON.parse(sessionStorage.getItem(`composer:draft:${draft}`)!).values).toEqual({
     members: [KIM.id],
+  });
+});
+
+// 계획 102-4: 만들면서 공간에 넣기(공간 + 역할 셋)
+it("adds a new user to a workspace with a role", async () => {
+  users([ME]);
+  let grant: unknown = null;
+  server.use(
+    http.get(apiUrl("/folders"), () =>
+      HttpResponse.json({ revision: 1, items: [folder("team-a", "workspace"), folder("infra")] }),
+    ),
+    http.post(apiUrl("/users"), () => HttpResponse.json(KIM, { status: 201 })),
+    http.post(apiUrl("/grants"), async ({ request }) => {
+      grant = await request.json();
+      return HttpResponse.json({}, { status: 201 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<UsersPage />, { path: "/settings/users", url: "/settings/users?create=1" });
+  const card = await screen.findByRole("form", { name: "New user" });
+  await user.click(
+    await within(card).findByRole("button", { name: /^Add to a workspace: Not now \(auto/ }),
+  );
+  // 공간만 고를 수 있다(종류 폴더 infra는 없다)
+  const space = within(card).getByLabelText("Add to a workspace");
+  expect(
+    within(space)
+      .getAllByRole("option")
+      .map((o) => o.textContent),
+  ).toEqual(["Not now", "/team-a"]);
+  await user.selectOptions(space, folderId("team-a"));
+  await user.selectOptions(within(card).getByLabelText("Workspace role"), "viewer");
+  expect(
+    within(card).getByRole("button", { name: "Add to a workspace: /team-a · Viewer" }),
+  ).toBeInTheDocument();
+  await user.type(within(card).getByLabelText("Name"), "kim");
+  await user.type(within(card).getByLabelText("New password"), "secret-123");
+  await user.type(within(card).getByLabelText("Confirm the new password"), "secret-123{Enter}");
+  expect(
+    await screen.findAllByText("Created user kim and added them to /team-a."),
+  ).not.toHaveLength(0);
+  expect(grant).toEqual({
+    principal: { type: "user", id: KIM.id },
+    role: { type: "builtin", role: "viewer" },
+    target: { type: "folder", id: folderId("team-a") },
+    propagate: true,
   });
 });
 
@@ -179,7 +228,7 @@ it("changes a role and reads the list again", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Change the role of kim" });
   // 같은 역할로는 저장하지 않는다.
   expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-  await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "operator");
+  await userEvent.selectOptions(within(dialog).getByLabelText("Cluster role"), "operator");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   expect(await screen.findByText("kim is now Operator.")).toBeInTheDocument();
   expect(body).toEqual({ role: "operator" });
@@ -201,7 +250,7 @@ it("shows why the server refused a role change", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Actions for kim" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "Change role" }));
   const dialog = await screen.findByRole("dialog", { name: "Change the role of kim" });
-  await userEvent.selectOptions(within(dialog).getByLabelText("Role"), "admin");
+  await userEvent.selectOptions(within(dialog).getByLabelText("Cluster role"), "admin");
   await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("It no longer exists.");
 });

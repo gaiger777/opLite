@@ -8,8 +8,19 @@
       "generated": "A password was generated and shown. Copy it now and give it to the user: it is not shown again after creating.",
       "show": "Show the password",
       "hide": "Hide the password",
-      "roleWhy": "The safest start: viewers only look",
-      "addToGroup": "Add to a group"
+      "roleWhy": "The safest start: only what their workspaces give",
+      "addToGroup": "Add to a group",
+      "space": "Add to a workspace",
+      "noSpace": "Not now",
+      "spaceWhy": "You can add them later from the workspace’s Members tab",
+      "spaceRoleLabel": "Workspace role",
+      "spaceRole": {
+        "admin": "Admin",
+        "operator": "User",
+        "viewer": "Viewer"
+      },
+      "createdIn": "Created user {{name}} and added them to {{path}}.",
+      "spaceFailed": "Created user {{name}}, but could not add them to {{path}} — add them again from the workspace’s Members tab."
     },
     "token": {
       "help": "A name that says where the token is used (for example terraform, prometheus).",

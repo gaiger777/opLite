@@ -300,3 +300,70 @@ async fn security_groups_live_in_workspaces_and_root_ones_are_shared() {
     assert!(body["items"][0]["ok"] == true, "{body}");
     assert_eq!(names(&carol.get("/security-groups").await.1), ["shared-sg"]);
 }
+
+/// 인벤토리의 공용 자리(계획 102-4): `root-shared`는 어느 폴더에도 들지 않은 모든 종류, 공간 구성원에게도 공용 자원이
+/// 보이고(남의 루트 VM은 아니다), 보안 그룹은 인벤토리 자원이다.
+#[tokio::test]
+async fn the_shared_place_lists_root_resources_of_every_kind() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let a = workspace(&admin, "team-a").await;
+    created(
+        &admin,
+        "/networks",
+        json!({ "name": "lan", "spec": { "bridge": "vmbr0" } }),
+    )
+    .await;
+    created(&admin, "/security-groups", group("shared-sg", None)).await;
+    created(&admin, "/security-groups", group("a-sg", Some(&a))).await;
+    created(&admin, "/vms", vm_request("root-vm")).await;
+    member(&admin, "carol", "operator", &a).await;
+    let carol = env.login("carol", "password-1").await;
+
+    let shown = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                format!(
+                    "{}:{}",
+                    i["kind"].as_str().unwrap(),
+                    i["name"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let (status, all) = admin.get("/folders/root-shared/contents").await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert!(all["folders"].as_array().unwrap().is_empty(), "{all}");
+    let all = shown(&all);
+    for want in ["network:lan", "security-group:shared-sg", "vm:root-vm"] {
+        assert!(all.iter().any(|s| s == want), "{want} {all:?}");
+    }
+    assert!(!all.iter().any(|s| s == "security-group:a-sg"), "{all:?}");
+    // 구성원: 공용 네트워크·보안 그룹은 보이고 루트 VM(템플릿 아님)은 아니다.
+    let (status, mine) = carol.get("/folders/root-shared/contents").await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(
+        shown(&mine),
+        ["network:lan", "security-group:shared-sg"],
+        "{mine}"
+    );
+    let (_, counts) = carol.get("/folders/counts").await;
+    assert_eq!(
+        counts["items"]["root-shared"]["direct"],
+        json!({ "network": 1, "security_group": 1 }),
+        "{counts}"
+    );
+    assert_eq!(
+        counts["items"][&a]["direct"]["security_group"],
+        json!(1),
+        "{counts}"
+    );
+    let (status, sgs) = carol
+        .get(&format!("/folders/{a}/contents?kinds=security-group"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sgs}");
+    assert_eq!(shown(&sgs), ["security-group:a-sg"]);
+}

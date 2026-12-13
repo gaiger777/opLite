@@ -304,7 +304,7 @@ it.each([
       { label: "Storage pools" },
     ],
   ],
-  ["/inventory", [{ label: "Overview" }, { label: "Folders" }]],
+  ["/inventory", [{ label: "Overview" }, { label: "Workspaces" }]],
   [
     "/capacity-planning",
     [

@@ -6,7 +6,6 @@ import {
   chipsOf,
   CLUSTER,
   dropRefusal,
-  filterKinds,
   kindRoot,
   nodeAccepts,
   treeOf,
@@ -28,10 +27,8 @@ it("says why a drop is refused, by place and by kind", () => {
   const vm = { kind: "vm" };
   const net = { kind: "network" };
   const pool = { kind: "storage-pool" };
-  // 클러스터(루트)와 공간 묶음 맨 위는 자리 자체가 받지 않는다(종류 까닭이 아니다).
-  expect(dropRefusal(t, inv, CLUSTER, [vm])).toBe(
-    "Resources cannot sit on the cluster itself — drop onto a folder or a top level",
-  );
+  // 공용은 모두 받고(계획 102-4), 공간 묶음 맨 위는 자리 자체가 받지 않는다(종류 까닭이 아니다).
+  expect(dropRefusal(t, inv, CLUSTER, [vm, net, pool])).toBeNull();
   expect(dropRefusal(t, inv, kindRoot("workspace"), [vm])).toBe(
     "Only workspaces sit at the top of Workspaces — drop onto a workspace",
   );
@@ -55,14 +52,14 @@ it("says why a drop is refused, by place and by kind", () => {
 it("says when everything chosen is already there", () => {
   expect(alreadyThere(t, INFRA, [{ folder: INFRA }])).toBe(i18n.t("folders.reason.already"));
   expect(alreadyThere(t, kindRoot("vm"), [{ folder: null }])).not.toBeNull();
+  expect(alreadyThere(t, CLUSTER, [{ folder: null }])).not.toBeNull();
   expect(alreadyThere(t, INFRA, [{ folder: INFRA }, { folder: null }])).toBeNull();
 });
 
-it("shows a resource in a folder you cannot see at the top of its kind", () => {
-  expect(visibleFolder(inv, INFRA, "vm")).toBe(INFRA);
-  expect(visibleFolder(inv, folderId("hidden"), "vm")).toBe("root-vm");
-  expect(visibleFolder(inv, folderId("hidden"), "network")).toBe("root-network");
-  expect(visibleFolder(inv, null, "storage-pool")).toBe("root-storage");
+it("shows a resource in a folder you cannot see as shared", () => {
+  expect(visibleFolder(inv, INFRA)).toBe(INFRA);
+  expect(visibleFolder(inv, folderId("hidden"))).toBe(CLUSTER);
+  expect(visibleFolder(inv, null)).toBe(CLUSTER);
 });
 
 // 계획 101: 호스트 폴더는 노드·노드 그룹을 담고, 공간도 받는다.
@@ -79,7 +76,6 @@ it("puts nodes and node groups in host folders and workspaces", () => {
   expect(nodeAccepts(hosts, kindRoot("host"), "node-group")).toBe(true);
   expect(chipsOf("host")).toEqual(["node", "node-group"]);
   expect(chipsOf("workspace")).toContain("node");
-  expect(filterKinds("host")).toEqual(["node", "node-group"]);
+  expect(chipsOf("workspace")).toContain("security-group");
   expect(dropRefusal(t, hosts, RACK, [{ kind: "vm" }])).toBe("A VM cannot go in a Host folder");
-  expect(visibleFolder(hosts, null, "node")).toBe("root-host");
 });

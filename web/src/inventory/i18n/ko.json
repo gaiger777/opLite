@@ -2,8 +2,8 @@
   "inventory": {
     "title": "폴더",
     "description": "팀·프로젝트마다 자원을 묶고 권한과 할당량을 한 곳에서 줍니다.",
-    "cluster": "클러스터 (루트)",
-    "clusterHint": "모든 폴더 트리의 맨 위입니다. 여기서 준 권한은 모든 것에 닿습니다.",
+    "shared": "공용",
+    "sharedHint": "어느 공간에도 들지 않은 자원입니다. 모든 공간 구성원이 보고 쓸 수 있고, 바꾸기는 클러스터 관리자만 합니다.",
     "section": {
       "workspace": "공간",
       "vm": "VM·템플릿",
@@ -17,13 +17,6 @@
       "network": "네트워크 (맨 위)",
       "storage": "스토리지 풀 (맨 위)",
       "host": "호스트 (맨 위)"
-    },
-    "filter": {
-      "workspace": "공간",
-      "vm": "VM",
-      "network": "네트워크",
-      "storage": "스토리지",
-      "host": "호스트"
     },
     "folderKind": {
       "workspace": "공간",
@@ -41,7 +34,8 @@
       "load-balancer": "부하 분산기",
       "storage-pool": "스토리지 풀",
       "node": "노드",
-      "node-group": "노드 그룹"
+      "node-group": "노드 그룹",
+      "security-group": "보안 그룹"
     },
     "chip": {
       "vm": "VM",
@@ -50,7 +44,8 @@
       "routing": "라우터·유동 IP·LB",
       "storage-pool": "스토리지 풀",
       "node": "노드",
-      "node-group": "노드 그룹"
+      "node-group": "노드 그룹",
+      "security-group": "보안 그룹"
     },
     "countOf": {
       "vm_one": "VM {{count}}",
@@ -72,12 +67,13 @@
       "node-group_one": "노드 그룹 {{count}}",
       "node-group_other": "노드 그룹 {{count}}",
       "folder_one": "폴더 {{count}}",
-      "folder_other": "폴더 {{count}}"
+      "folder_other": "폴더 {{count}}",
+      "security-group_one": "보안 그룹 {{count}}",
+      "security-group_other": "보안 그룹 {{count}}"
     },
     "all": "모두",
     "treeLabel": "폴더 트리",
     "treeSearch": "폴더·자원 찾기",
-    "treeFilter": "보일 폴더 종류",
     "resourceHits": "찾은 자원",
     "resourceHit": "자원:",
     "tree": {
@@ -92,14 +88,15 @@
       "summary": "요약",
       "permissions": "권한",
       "quota": "할당량",
-      "history": "기록"
+      "history": "기록",
+      "members": "구성원",
+      "admins": "관리자"
     },
     "path": "폴더 경로",
     "pathLabel": "경로",
     "kind": "종류",
     "summary": "상태·요약",
     "folder": "폴더",
-    "top": "맨 위",
     "topLevel": "맨 위",
     "subfolders": "하위 폴더",
     "kindFilter": "보일 자원 종류",
@@ -125,10 +122,6 @@
     "convert": "공간으로 바꾸기",
     "convertTitle": "{{name}}을(를) 공간으로 바꿀까요?",
     "convertDescription": "공간은 VM·네트워크·스토리지 풀을 함께 담습니다. 안의 것·권한·할당량은 그대로입니다.",
-    "revert": "한 종류 폴더로 되돌리기",
-    "revertTitle": "{{name}}을(를) 한 종류 폴더로",
-    "revertDescription": "안의 것이 모두 그 종류이고 하위에 공간이 없을 때만 됩니다.",
-    "revertHelp": "앞으로 담을 자원 종류입니다.",
     "converted": "{{path}}은(는) 이제 {{kind}}입니다.",
     "change": "바꾸기",
     "quotaOwn": "이 폴더에 할당량이 있습니다.",
@@ -140,7 +133,6 @@
       "denied": "{{name}}의 옮기기 권한이 없습니다",
       "kinds": "고른 것 가운데 {{kinds}}은(는) {{folder}}에 들 수 없습니다",
       "workspaceTop": "공간 묶음 맨 위에는 공간만 둡니다 — 공간 하나에 놓으세요",
-      "cluster": "자원은 클러스터 자체에 둘 수 없습니다 — 폴더나 종류 묶음 맨 위에 놓으세요",
       "kindTop": "{{kind}}은(는) {{folder}}에 들 수 없습니다",
       "kindsTop": "고른 것 가운데 {{kinds}}은(는) {{folder}}에 들 수 없습니다"
     },
@@ -278,7 +270,9 @@
       "changeTitle": "{{name}}의 역할 바꾸기",
       "changeDescription": "같은 곳·같은 범위로 새 역할을 주고 옛 것을 뺍니다.",
       "roleChanged": "{{name}}의 역할을 바꿨습니다.",
-      "changeHalf": "{{name}}에게 새 역할은 주었지만 옛 역할을 빼지 못해 지금 둘 다 걸려 있습니다. 옛 역할을 다시 빼세요."
+      "changeHalf": "{{name}}에게 새 역할은 주었지만 옛 역할을 빼지 못해 지금 둘 다 걸려 있습니다. 옛 역할을 다시 빼세요.",
+      "inSpace": "이 자원은 공간 {{name}}에 있습니다 — 구성원은 공간에서 관리합니다.",
+      "openSpace": "공간 열기"
     },
     "human": {
       "view": "보기",
@@ -305,19 +299,6 @@
       "operator": "내장 · VM·백업 전부, 네트워크 붙이기, 풀에 디스크",
       "viewer": "내장 · 목록·상세·지표만"
     },
-    "recommended": {
-      "operator": "공간 운영자",
-      "admin": "공간 관리자",
-      "offer": "공간에는 추천 역할 둘(공간 운영자·공간 관리자)이 잘 맞습니다.",
-      "create": "추천 역할 만들기",
-      "created": "추천 역할을 만들었습니다.",
-      "failed": "추천 역할을 만들지 못했습니다: {{message}}",
-      "forbidden": "역할은 클러스터 관리자만 만듭니다"
-    },
-    "recommendedSummary": {
-      "operator": "VM 켜기·끄기·콘솔·스냅샷·만들기, 네트워크 붙이기, 풀에 디스크",
-      "admin": "운영자 + 폴더·옮기기·아래 권한 주기(할당량 없음)"
-    },
     "grantsHere_one": "권한(여기서 준 것)",
     "grantsHere_other": "권한(여기서 준 것)",
     "nodeState": {
@@ -329,6 +310,42 @@
     "cpus_one": "CPU {{count}}개",
     "cpus_other": "CPU {{count}}개",
     "members_one": "멤버 {{count}}",
-    "members_other": "멤버 {{count}}"
+    "members_other": "멤버 {{count}}",
+    "members": {
+      "title": "{{name}} 구성원",
+      "count": "구성원 {{count}}",
+      "add": "구성원 더하기",
+      "none": "아직 구성원이 없습니다.",
+      "list": "구성원",
+      "roleOf": "{{name}}의 역할",
+      "role": {
+        "admin": "관리자",
+        "operator": "사용자",
+        "viewer": "보기"
+      },
+      "roleHint": {
+        "admin": "전부 — 구성원·하위 공간·할당량 나누기, 자원 넣기, 네트워크·풀 설정",
+        "operator": "VM 만들기·지우기·켜기·콘솔·스냅샷·백업, 디스크·NIC — 공간 자원과 공용 자원으로",
+        "viewer": "보기만"
+      },
+      "whatCanDo": "할 수 있는 것 보기",
+      "remove": "빼기",
+      "reaches": "이 공간과 하위 공간 · {{what}}에 닿음",
+      "inheritedFrom": "{{name}}에서 물려받음",
+      "advanced_one": "고급 권한 {{count}}개",
+      "advanced_other": "고급 권한 {{count}}개",
+      "advancedList": "고급 권한",
+      "advancedLink": "설정 › 고급 권한에서 바꾸기",
+      "addTitle": "{{name}}에 구성원 더하기",
+      "addDescription": "고른 사람·그룹은 이 공간과 하위 공간에서 이 역할입니다.",
+      "addSubmit_one": "{{count}}명 더하기",
+      "addSubmit_other": "{{count}}명 더하기",
+      "added_one": "{{name}}에 {{count}}명을 더했습니다.",
+      "added_other": "{{name}}에 {{count}}명을 더했습니다.",
+      "removeTitle": "{{name}}을(를) {{space}}에서 뺄까요?",
+      "removeDescription": "이 공간과 하위 공간에서 이 역할로 받은 권한이 없어집니다.",
+      "admins_one": "클러스터 관리자 {{count}}명",
+      "admins_other": "클러스터 관리자 {{count}}명"
+    }
   }
 }
