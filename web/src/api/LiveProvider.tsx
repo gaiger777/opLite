@@ -35,6 +35,13 @@ const STABLE_MS = 30_000;
  * 모자라 멈춘 데몬, 끊긴 터널)에서 영영 기다리지 않고 버린 뒤 다시 시도한다.
  */
 const CONNECT_TIMEOUT_MS = 30_000;
+/**
+ * 서버가 하트비트(30초마다, `heartbeat=true`)를 보내는 연결에서 이만큼 아무것도 받지 못하면 끊긴 것으로 보고 다시 연결한다.
+ * 잠든 노트북·NAT·중계가 조용히 끊은 연결은 브라우저가 알아채지 못해 영영 "이어짐"으로 남기 때문이다.
+ */
+const SILENCE_MS = 75_000;
+/** 조용함을 보는 간격 */
+const WATCHDOG_MS = 15_000;
 
 /**
  * 로그인한 동안 목록을 모두 읽고, 그중 가장 작은 revision부터 watch를 하나 열어 변경을 캐시에 반영한다.
@@ -59,6 +66,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let delay = FIRST_RETRY_MS;
     let stopped = false;
+    // 다시 연결을 기다리는 중(타이머가 걸림)
+    let waiting = false;
+    // 지금 연결에서 마지막으로 받은 때와, 그 연결이 하트비트를 보내는지(받아 본 적이 있는지)
+    let lastHeard = 0;
+    let beats = false;
     // 보기 목록(계획 67)의 다시 읽기를 1초 모은다.
     const stale = new Map<string, readonly string[]>();
     let batch: ReturnType<typeof setTimeout> | undefined;
@@ -83,9 +95,41 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setStatus("offline");
-      timer = setTimeout(connect, delay);
+      waiting = true;
+      timer = setTimeout(() => {
+        waiting = false;
+        void connect();
+      }, delay);
       delay = Math.min(delay * 2, MAX_RETRY_MS);
     };
+
+    // 하트비트가 끊긴 연결은 닫기 인사를 기다리지 않고 버린다(죽은 연결의 close는 한참 걸린다).
+    const checkSilence = () => {
+      const ws = socket;
+      if (ws?.readyState === WebSocket.OPEN && beats && Date.now() - lastHeard > SILENCE_MS) {
+        ws.onclose = null;
+        ws.onmessage = null;
+        socket = null;
+        ws.close();
+        retry();
+      }
+    };
+    const watchdog = setInterval(checkSilence, WATCHDOG_MS);
+    // 탭이 다시 보이거나 망이 돌아오면 기다리지 않고 바로 다시 연결한다(숨은 탭은 타이머가 늦고, 기다림이 30초까지 늘어 있다).
+    const wake = () => {
+      if (stopped || document.visibilityState === "hidden") {
+        return;
+      }
+      checkSilence();
+      if (waiting) {
+        clearTimeout(timer);
+        waiting = false;
+        delay = FIRST_RETRY_MS;
+        void connect();
+      }
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
 
     async function connect() {
       // 기한이 지나면 아직 읽는 요청을 끊고(같은 키로 다음 시도가 멈춘 요청에 붙지 않게) 이 시도를 버린다.
@@ -173,18 +217,23 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       }
       const ws = new WebSocket(
         wsUrl(
-          `/watch?kinds=${[...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])].join(",")}&since=${since}`,
+          // 하트비트는 이 클러스터에만 묻는다(원격 중계 너머의 옛 서버는 모르는 쿼리를 거절한다).
+          `/watch?kinds=${[...kinds, ...views, ...(settings ? [SETTINGS_KIND] : [])].join(",")}&since=${since}${remote === null ? "&heartbeat=true" : ""}`,
           remote,
         ),
       );
       socket = ws;
       let openedAt: number | undefined;
+      lastHeard = Date.now();
+      beats = false;
       ws.onopen = () => {
         clearTimeout(deadline);
         openedAt = Date.now();
+        lastHeard = openedAt;
         setStatus("live");
       };
       ws.onmessage = (message) => {
+        lastHeard = Date.now();
         let event: WatchEvent | null;
         try {
           event = JSON.parse(String(message.data)) as WatchEvent | null;
@@ -234,6 +283,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               void queryClient.invalidateQueries({ queryKey: PERMISSIONS_KEY });
             }
             break;
+          case "heartbeat":
+            beats = true;
+            break;
           case "reset":
           case "error":
             // 이어 받을 수 없다. 닫히면 다시 읽는다.
@@ -260,6 +312,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearInterval(watchdog);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
       clearTimeout(deadline);
       clearTimeout(batch);
       socket?.close();

@@ -283,6 +283,58 @@ it("keeps backing off while the watch fails right away", async () => {
   await vi.waitFor(() => expect(connections).toBe(4));
 });
 
+it("asks for heartbeats and reconnects when a beating watch goes silent", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const urls: string[] = [];
+  server.use(
+    ...lists([], 7),
+    watch.addEventListener("connection", ({ client }) => {
+      urls.push(client.url.toString());
+      // 첫 연결만 하트비트를 한 번 보내고 조용해진다(잠든 노트북·NAT가 끊은 연결)
+      if (urls.length === 1) {
+        client.send(JSON.stringify({ type: "heartbeat" }));
+      }
+    }),
+  );
+  renderLive();
+  expect(await screen.findByText(/^live/)).toBeInTheDocument();
+  expect(urls[0]).toContain("&heartbeat=true");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(urls).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await vi.waitFor(() => expect(urls).toHaveLength(2));
+  expect(await screen.findByText(/^live/)).toBeInTheDocument();
+  // 하트비트를 보내지 않는 연결(옛 서버)은 조용해도 끊지 않는다.
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(urls).toHaveLength(2);
+});
+
+it("reconnects at once when the tab becomes visible again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let connections = 0;
+  server.use(
+    ...lists([], 7),
+    watch.addEventListener("connection", ({ client }) => {
+      connections += 1;
+      if (connections <= 4) {
+        client.send(JSON.stringify({ type: "error", code: "lagged" }));
+      }
+    }),
+  );
+  renderLive();
+  // 곧바로 끊기기를 되풀이해 기다림이 1·2·4초로 늘었다
+  for (const wait of [1000, 2000, 4000]) {
+    await vi.waitFor(() => expect(screen.getByText(/^offline/)).toBeInTheDocument());
+    await vi.advanceTimersByTimeAsync(wait);
+  }
+  await vi.waitFor(() => expect(connections).toBe(4));
+  expect(await screen.findByText(/^offline/)).toBeInTheDocument();
+  // 8초를 기다리지 않고 보이자마자 다시 연결한다
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(connections).toBe(5));
+  expect(await screen.findByText(/^live/)).toBeInTheDocument();
+});
+
 it("gives up on a connection attempt whose lists never answer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let reads = 0;
