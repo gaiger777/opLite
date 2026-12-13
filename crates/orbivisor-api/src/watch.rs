@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket};
 use axum::response::Response;
 use orbivisor_cluster::watch::{Watch, WatchError, WatchEvent};
 use orbivisor_types::cloud_init::{PASSWORD_MASK, redact_vm_json};
@@ -138,7 +137,7 @@ pub async fn watch(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Query(q): Query<WatchQuery>,
-    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    crate::h2::WsUpgrade(ws): crate::h2::WsUpgrade,
 ) -> Result<Response, ApiError> {
     let kinds = parse_kinds(&q.kinds)?;
     for kind in kinds.iter().filter(|k| !per_event(**k)) {

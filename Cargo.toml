@@ -38,7 +38,7 @@ openraft = { version = "0.9.25", features = ["serde", "storage-v2"] }
 redb = "4.4.0"
 rustix = { version = "1.1.5", features = ["fs", "net", "process"] }
 utoipa = { version = "6.0.0", features = ["uuid"] }
-axum = { version = "0.8.9", features = ["ws", "macros"] }
+axum = { version = "0.8.9", features = ["ws", "macros", "http2"] }
 argon2 = "0.6.0"
 sha2 = "0.11.1"
 sha1 = "0.11.0"
@@ -71,7 +71,7 @@ jiff = "1.0.3"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging"] }
 rustls-pki-types = "1.15.1"
-hyper = { version = "1.12.0", default-features = false, features = ["client", "http1"] }
+hyper = { version = "1.12.0", default-features = false, features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 http-body-util = "0.1.5"

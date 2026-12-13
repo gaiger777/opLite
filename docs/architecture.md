@@ -788,8 +788,11 @@ reconciler나 Task 실행기가 한다. `remote_proxy.rs`는 다른 **클러스�
 
 ### 7.1 HTTPS 서버
 
-- axum 0.8 + rustls 0.23(ring). 자체 `TlsListener`가 핸드셰이크 제한 시간 10초, 동시 256개, ALPN `http/1.1`만
-  (WebSocket 때문)이다(`crates/orbivisor-peer/src/tls.rs:23-158`). 클라이언트 인증서는 요구하지 않는다.
+- axum 0.8 + rustls 0.23(ring). 자체 `TlsListener`가 핸드셰이크 제한 시간 10초, 동시 256개, ALPN `h2, http/1.1`이다
+  (`crates/orbivisor-peer/src/tls.rs:23-158`, 계획 100-1). 클라이언트 인증서는 요구하지 않는다. h2 요청은 라우팅 전에
+  `orbivisor_api::h2_compatible`이 손질한다: `Host`가 없으면 `:authority`로 채우고(같은 출처·패스키·OIDC가 읽음), WebSocket 확장
+  CONNECT(RFC 8441, `axum::serve`가 알림)는 `GET` + `Upgrade: websocket`으로 보여 라우트·권한 규칙·감사가 h1과 같게 본다
+  — `WebSocketUpgrade`를 꺼낼 때만 `CONNECT`로 되돌린다(`crates/orbivisor-api/src/h2.rs`).
 - 포트 8006(`listen`). 평문 API 리스너는 없다. 선택 리스너 `[api] http_listen`(예 `0.0.0.0:80`, 계획 73)은 ACME HTTP-01 답
   (`/.well-known/acme-challenge/*` — Raft의 도전 값이라 어느 노드든 답함)과 https로의 308 넘기기(설정 `acme.http_redirect`)만 하는
   손으로 짠 HTTP/1.1 서버다(`crates/orbivisor-api/src/acme/http01.rs` — 머리 8 KiB, 연결당 요청 하나, 초당 100).

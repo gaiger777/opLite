@@ -1401,6 +1401,8 @@ impl Member {
         } else {
             app
         };
+        // 계획 100-1: API는 h2도 받는다(ALPN). h2 요청의 `Host`·WebSocket 확장 CONNECT를 손질한다.
+        let app = orbivisor_api::h2_compatible(app);
         let task = rt.api.spawn(async move {
             // 연결 주소(클라이언트 IP)를 시도 제한에 넘긴다. axum은 `TapIo`로 감싼 리스너에
             // `ConnectInfo<SocketAddr>`를 만들어 주므로 아무 일도 하지 않는 tap을 붙인다.
