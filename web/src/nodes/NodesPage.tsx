@@ -524,6 +524,16 @@ export function NodesPage() {
                 </span>
               )
             )}
+            {/* 부채널·메모리(계획 99): 새 노드만 알린다 */}
+            {node.status.qemu_isolation?.core_scheduling && (
+              <span className="block text-xs text-muted-foreground">
+                {t("nodes.qemuIsolationMemory", {
+                  core: t(`nodes.coreScheduling_${node.status.qemu_isolation.core_scheduling}`),
+                  ksm: t(node.status.qemu_isolation.ksm ? "nodes.yes" : "nodes.no"),
+                  fpr: t(node.status.qemu_isolation.free_page_reporting ? "nodes.yes" : "nodes.no"),
+                })}
+              </span>
+            )}
           </>
         ),
     },

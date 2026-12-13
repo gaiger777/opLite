@@ -179,7 +179,13 @@ it("shows how each node isolates the QEMU of its VMs", async () => {
     ...NODE,
     status: {
       ...NODE.status,
-      qemu_isolation: { seccomp: true, user: "orbivisor-qemu", mcs: true },
+      qemu_isolation: {
+        seccomp: true,
+        user: "orbivisor-qemu",
+        mcs: true,
+        core_scheduling: "no_smt" as const,
+        free_page_reporting: true,
+      },
     },
   };
   const root = {
@@ -204,9 +210,14 @@ it("shows how each node isolates the QEMU of its VMs", async () => {
   expect(cell("node-a")).toHaveTextContent(
     "QEMU isolation: seccomp yes · user orbivisor-qemu · SELinux yes",
   );
+  // 부채널·메모리 줄(계획 99)은 그것을 알리는 새 노드만
+  expect(cell("node-a")).toHaveTextContent(
+    "Core scheduling: no SMT · KSM: no · free page reporting: yes",
+  );
   expect(cell("node-b")).toHaveTextContent(
     "QEMU isolation: seccomp no · user root · SELinux no (no policy module)",
   );
+  expect(cell("node-b")).not.toHaveTextContent("Core scheduling");
   expect(cell("node-c")).toHaveTextContent("VMs cannot start: no such user");
 });
 
