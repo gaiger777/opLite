@@ -169,6 +169,11 @@ pub struct HypervisorSection {
     /// 기본은 켬. SMT가 없으면 할 일이 없고, 커널이 못 하면(5.14 전, `CONFIG_SCHED_CORE` 없음) 경고하고 없이 띄운다.
     #[serde(default = "default_sandbox")]
     pub core_scheduling: bool,
+    /// 새로 켜는 VM에 빈 메모리 돌려주기 장치(`virtio-balloon-pci,free-page-reporting=on`)를 단다(계획 99 §4): 게스트가
+    /// 비운 메모리를 노드에 돌려준다(게스트 Linux 5.7+). 기본은 켬. GPU·hugepages VM과 업그레이드가 끝나지 않은 클러스터는
+    /// 빼고, 이미 도는 VM은 다시 켤 때 바뀐다.
+    #[serde(default = "default_sandbox")]
+    pub free_page_reporting: bool,
     /// TCG 노드의 VM마다 번역 캐시 크기(MiB, 계획 99 §5). 기본 128, 0이면 QEMU 기본(1 GiB까지). KVM·HVF는 쓰지 않는다.
     #[serde(default = "default_tcg_tb_size_mib")]
     pub tcg_tb_size_mib: u32,
@@ -195,6 +200,7 @@ impl Default for HypervisorSection {
             selinux: default_sandbox(),
             ksm: false,
             core_scheduling: default_sandbox(),
+            free_page_reporting: default_sandbox(),
             tcg_tb_size_mib: default_tcg_tb_size_mib(),
             swtpm: None,
             swtpm_setup: None,

@@ -22609,6 +22609,8 @@ export interface components {
             core_scheduling?: components["schemas"]["CoreScheduling"];
             /** @description 설정한 사용자로 내릴 수 없어 이 노드에서 VM을 켜지 않는 까닭(`qemu_user_unavailable`) */
             error?: string;
+            /** @description 새로 켜는 VM에 빈 메모리 돌려주기 장치를 단다(계획 99 §4, `[hypervisor] free_page_reporting`). */
+            free_page_reporting?: boolean;
             /** @description VM 메모리를 KSM으로 합치게 둔다(계획 99 §3, `[hypervisor] ksm`). 거짓이면 `mem-merge=off`. */
             ksm?: boolean;
             /** @description VM QEMU를 SELinux MCS로 가른다(`svirt_t`, VM마다 범주 — 계획 98-6) */
@@ -26177,6 +26179,11 @@ export interface components {
             /** @description 지금 QEMU에 붙은 디스크(순번 = QEMU의 `disk{i}`). 실행 중 붙이고 떼기를 스펙과 견준다. */
             disks?: components["schemas"]["DiskSpec"][];
             firmware: components["schemas"]["Firmware"];
+            /**
+             * @description 켤 때 빈 메모리 돌려주기 장치(`virtio-balloon-pci,free-page-reporting=on`, 계획 99 §4)를 달았다. 받는 쪽도 같은
+             *     장치로 켠다. 거짓이면 쓰지 않는다.
+             */
+            free_page_reporting?: boolean;
             /**
              * @description 켤 때 붙인 GPU(계획 94-4 — 켠 노드의 노드 할당기가 고른 장치, mdev UUID·VF). 비면 쓰지 않아 GPU 없는 VM의 기록이
              *     그대로다. 작업자가 `VmStatus.gpus`로 옮기고, opld가 다시 떴을 때 실행 디렉터리의 기록에서 되살린다.

@@ -135,6 +135,7 @@ impl RunningHardware {
             tools_cd: false,
             cpu_resolved: None,
             gpus: Vec::new(),
+            free_page_reporting: false,
         }
     }
 

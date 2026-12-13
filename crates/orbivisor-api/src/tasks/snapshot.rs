@@ -1238,6 +1238,7 @@ mod tests {
             numa: None,
             host_placement: None,
             pinning: None,
+            free_page_reporting: false,
         };
         hv.start(&vm, None).await.unwrap();
         hv.pause(id).await.unwrap();

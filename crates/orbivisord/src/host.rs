@@ -31,6 +31,8 @@ pub struct Host {
     pub core_sched: orbivisor_types::node::CoreScheduling,
     /// VM 메모리를 KSM으로 합치게 두는지(계획 99 §3, `[hypervisor] ksm`)
     pub ksm: bool,
+    /// 새로 켜는 VM에 빈 메모리 돌려주기 장치를 다는지(계획 99 §4, `[hypervisor] free_page_reporting`)
+    pub free_page_reporting: bool,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -78,6 +80,7 @@ impl Host {
             mcs: orbivisor_driver::selinux::Mcs::Off,
             core_sched: orbivisor_types::node::CoreScheduling::Off,
             ksm: config.hypervisor.ksm,
+            free_page_reporting: config.hypervisor.free_page_reporting,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -170,6 +173,7 @@ impl Host {
             mcs_error,
             core_scheduling: Some(self.core_sched),
             ksm: self.ksm,
+            free_page_reporting: self.free_page_reporting,
         })
     }
 

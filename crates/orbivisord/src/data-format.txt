@@ -304,3 +304,5 @@
 1 d829f9ed9347d8447f99129808993b11400b9bd768a1a3cfefc0253a2bef51fe
 # 계획 99-2: 노드 상태 qemu_isolation에 core_scheduling·ksm(없어도 읽음) → 같은 번호
 1 1cc32b81c977b6b47219cced0d9f1d1563062df0cdee8cb454fb802f0cd02866
+# 계획 99-3: RunningHardware.free_page_reporting, qemu_isolation.free_page_reporting(없어도 읽음) → 같은 번호
+1 baf7a159a89ff02dac1dc4dfa49dd96ffd11884eb45e6e43cf01e708a339aa7f

@@ -1362,6 +1362,11 @@ pub struct RunningHardware {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<crate::gpu::GpuAssignment>,
+    /// 켤 때 빈 메모리 돌려주기 장치(`virtio-balloon-pci,free-page-reporting=on`, 계획 99 §4)를 달았다. 받는 쪽도 같은
+    /// 장치로 켠다. 거짓이면 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub free_page_reporting: bool,
 }
 
 /// 실행 중에 적용하지 못해 다음 재시작 때 적용할 변경 하나

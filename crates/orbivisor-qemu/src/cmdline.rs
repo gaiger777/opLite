@@ -706,6 +706,14 @@ fn build(
         a.opt(flag, value);
     }
 
+    // 빈 메모리 돌려주기(계획 99 §4)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다. 풍선 크기는 바꾸지 않는다.
+    if spec.free_page_reporting {
+        a.opt(
+            "-device",
+            "virtio-balloon-pci,id=balloon0,free-page-reporting=on".to_string(),
+        );
+    }
+
     a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
     a.opt(
         "-qmp",
@@ -1432,6 +1440,7 @@ mod tests {
             numa: None,
             host_placement: None,
             pinning: None,
+            free_page_reporting: false,
         }
     }
 
@@ -3033,6 +3042,27 @@ mod tests {
         assert!(has(
             "host-x86_64-cpu,id=cpu2,socket-id=0,core-id=2,thread-id=0"
         ));
+    }
+
+    /// 계획 99 §4: 빈 메모리 돌려주기 장치는 값이 참일 때만, 다른 장치 뒤(`-vnc` 앞)에 하나 붙고 나머지는 그대로다.
+    #[test]
+    fn free_page_reporting_adds_one_balloon_after_the_other_devices() {
+        let mut spec = x86_spec();
+        let plain = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert!(!plain.iter().any(|x| x.contains("balloon")));
+        spec.free_page_reporting = true;
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        let at = args.iter().position(|x| x == "-vnc").unwrap();
+        assert_eq!(
+            args[at - 2..at],
+            [
+                "-device",
+                "virtio-balloon-pci,id=balloon0,free-page-reporting=on"
+            ]
+        );
+        let mut without = args.clone();
+        without.drain(at - 2..at);
+        assert_eq!(without, plain);
     }
 
     /// 계획 99 §3·§5: KSM 합치기를 끄면 `mem-merge=off`, TCG 번역 캐시는 `-accel tcg,tb-size=`(그때 `-machine`에 `accel=`

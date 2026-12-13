@@ -40,9 +40,10 @@
 - 켜는 조건(모두): 노드 설정 `[hypervisor] free_page_reporting = true`(기본), VM에 GPU 없음(vfio가 모든 메모리를 고정),
   hugepages 없음(돌려줄 수 없음), 그리고 클러스터의 모든 노드가 기능 `free-page-reporting`을 알림(업그레이드 중에는 켜지
   않음 — 새로 켜는 VM부터).
-- 이주·HA·복원: 값이 참인 VM은 기능을 알리는 노드로만 간다(배치기 거르기 + 이주 요청 409 `feature_missing`). Windows 게스트는
-  balloon 드라이버가 없으면 장치를 무시한다(문제없음).
-- 위치: q35·virt 모두 루트 버스(핫플러그 배치가 있으면 그 규칙대로 내장 장치 자리).
+- 이주·HA·복원: 계획 54 핫플러그 배치와 같이 "모든 노드가 알릴 때만 켬"이 섞인 판을 지킨다(값이 참인 VM이 생길 때 옛 노드가
+  없다). 따로 배치·이주 거르기는 두지 않는다. 메모리 스냅샷 되살리기는 담을 때의 기록 그대로. Windows 게스트는 balloon
+  드라이버가 없으면 장치를 무시한다(문제없음).
+- 위치: 다른 장치들의 PCI 주소가 그대로이게 맨 뒤(TPM·GPU처럼), 루트 버스 자동 자리.
 
 ## 5. TCG 번역 캐시 (메모리 ③)
 - TCG 노드(실험실 aarch64)는 `-machine …,accel=tcg` 대신 `-accel tcg,tb-size=<MiB>`를 쓴다. 설정
@@ -56,15 +57,14 @@
 ## 7. 보이기
 - 노드 상태 `qemu_isolation`(계획 98)에 더한다: `core_scheduling: on|no_smt|unsupported|off`, `ksm: bool`(VM 메모리 합치기 켬),
   `free_page_reporting: bool`. 옛 노드는 없음.
-- 웹 노드 화면의 격리 줄(계획 98-5 자리)에 "코어 스케줄링"·"KSM"·"빈 메모리 돌려주기"를 더한다. VM 개요 하드웨어에는
-  balloon 장치 표시(켜진 VM만).
+- 웹 노드 화면의 격리 줄(계획 98-5 자리) 아래에 "코어 스케줄링"·"KSM"·"빈 메모리 돌려주기" 줄을 더한다(새 노드만). VM
+  화면에는 따로 보이지 않는다(TPM·도구 CD 같은 다른 장치 기록도 보이지 않음).
 - 문서: `docs/guide/security.md`(없으면 `architecture.md` 격리 절)에 부채널·KSM 위험, `docs/guide/capacity.md`에 메모리 절.
 
 ## 8. 시험
 - 명령줄 단위: `mem-merge=off` 기본·`ksm=true`면 on, `-accel tcg,tb-size=`, balloon 장치는 `free_page_reporting`일 때만,
   옛 스펙은 바이트까지 같음.
 - 작업자: 켜는 조건(GPU·hugepages·기능 없는 노드 있음이면 거짓), `RunningHardware`에 기록, 이주 받는 쪽이 같은 값.
-- 배치·이주: 기능 없는 노드로 이주 409, 배치기가 거름.
 - 노드 상태: SMT·커널 판정(가짜 sysfs·prctl 결과 주입).
 - 기능 `free-page-reporting`: types 기능 목록·`FEATURES.last()`, `bootstrap.rs` 목록, `upgrade.rs` 섞인 판 확인 + `MIXED_CHECKED`.
 - 실험실(svc01·svc02 aarch64 TCG, SMT 없음): VM RSS 전후(TB 128 MiB, 게스트에서 큰 파일 캐시 비운 뒤 RSS 감소), balloon 장치,
@@ -83,6 +83,6 @@
 ## 10. 단계
 - 99-1 명령줄: `mem-merge`·`-accel tcg,tb-size`, 설정 `ksm`·`tcg_tb_size_mib`.
 - 99-2 core scheduling: `pre_exec` prctl, 노드 판정, `qemu_isolation` 상태.
-- 99-3 free page reporting: `RunningHardware`·`VmRuntimeSpec` 값, 켜는 조건, 기능 게이트, 배치·이주 거르기, 업그레이드 시험.
+- 99-3 free page reporting: `RunningHardware`·`VmRuntimeSpec` 값, 켜는 조건, 기능 게이트, 업그레이드 시험.
 - 99-4 웹·문서(노드 격리 줄, VM 하드웨어, 안내서), `pnpm gen:api`.
 - 99-5 실험실 확인·기록.

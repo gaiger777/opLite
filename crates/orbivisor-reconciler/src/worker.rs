@@ -16,7 +16,7 @@ use orbivisor_types::guest_tools::{
     GuestToolsState, GuestToolsStatus, INSTALL_TIMEOUT_SECS, InstalledAgent, clip,
 };
 use orbivisor_types::hotplug::{self, Step};
-use orbivisor_types::node::{HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
+use orbivisor_types::node::{FREE_PAGE_REPORTING, HA_PLACEMENT, HOTPLUG, NodeSpec, all_have};
 use orbivisor_types::numa::ResolvedNuma;
 use orbivisor_types::placement::HaGroupSpec;
 use orbivisor_types::runtime::{RuntimeTpm, VmRuntimeSpec};
@@ -1677,7 +1677,12 @@ impl Worker {
             .find(|n| n.id == self.config.node)
             .and_then(|n| n.status.hotplug)
             .unwrap_or_default();
-        RunningHardware::at_start(vm.id, &vm.name, &vm.spec, caps, all_have(&nodes, HOTPLUG)).0
+        let mut hw =
+            RunningHardware::at_start(vm.id, &vm.name, &vm.spec, caps, all_have(&nodes, HOTPLUG)).0;
+        hw.free_page_reporting = self.config.free_page_reporting
+            && reports_free_pages(&vm.spec)
+            && all_have(&nodes, FREE_PAGE_REPORTING);
+        hw
     }
 
     /// 이 노드에서 켤 VM의 CPU(계획 63): 클러스터 기준·숨김 목록·이 노드의 카탈로그로 해석하고 켤 수 있는지 본다.
@@ -2711,6 +2716,12 @@ fn guest_watch(vm: &Vm) -> Option<Duration> {
         .map(|w| Duration::from_secs(u64::from(w.timeout_secs)))
 }
 
+/// 빈 메모리를 노드에 돌려줄 수 있는 VM(계획 99 §4): GPU는 vfio가 게스트 메모리를 모두 고정하고, hugepages는 돌려줄 수
+/// 없다.
+fn reports_free_pages(spec: &VmSpec) -> bool {
+    spec.gpus.is_empty() && spec.hugepages.is_none()
+}
+
 /// 모든 노드(위트니스·관찰 노드 포함)가 `ha-placement`를 알린다. 읽지 못하면 아니라고 본다.
 fn ha_placement_everywhere(cluster: &Cluster) -> bool {
     cluster.list::<NodeSpec>().is_ok_and(|(_, nodes)| {
@@ -2727,6 +2738,20 @@ fn postmigrate() -> RuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 99 §4: GPU(vfio가 모두 고정)·hugepages(돌려줄 수 없음) VM에는 빈 메모리 돌려주기 장치를 달지 않는다.
+    #[test]
+    fn gpu_and_hugepage_vms_do_not_report_free_pages() {
+        let mut spec: VmSpec =
+            serde_json::from_value(serde_json::json!({"cpu": {"sockets": 1, "cores": 1}, "memory_mib": 512, "firmware": "uefi", "machine": "q35"}))
+                .unwrap();
+        assert!(reports_free_pages(&spec));
+        spec.hugepages = Some(orbivisor_types::numa::PageSize::Size2M);
+        assert!(!reports_free_pages(&spec));
+        spec.hugepages = None;
+        spec.gpus = vec![serde_json::from_value(serde_json::json!({"pool": "a100"})).unwrap()];
+        assert!(!reports_free_pages(&spec));
+    }
 
     /// 크기·mtime이 같아도 다른 파일로 바뀌면(rename) TPM 해시 캐시의 열쇠가 다르다(리뷰 1 M2).
     #[test]

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use common::{Env, vm};
 use orbivisor_driver::Hypervisor;
-use orbivisor_types::node::{HOTPLUG, Node, NodeHotplug, NodeSpec, PLACEMENT};
+use orbivisor_types::node::{FREE_PAGE_REPORTING, HOTPLUG, Node, NodeHotplug, NodeSpec, PLACEMENT};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::runtime::{HOTPLUG_PORTS, VmRuntimeSpec};
 use orbivisor_types::snapshot::SnapshotSpec;
@@ -149,6 +149,32 @@ async fn starts_without_a_layout_while_a_node_lacks_hotplug() {
     assert_eq!(spec.cpu.max_vcpus, None);
     assert_eq!(got.status.hardware, Some(RunningHardware::legacy(&vm.spec)));
     assert_eq!(got.status.hardware.unwrap().layout, None);
+}
+
+/// 계획 99 §4: 노드 설정이 켜졌고 모든 노드가 `free-page-reporting`을 알리면 새로 켜는 VM에 빈 메모리 돌려주기 장치를
+/// 달고 기록한다. 한 노드라도 알리지 않으면(업그레이드 중) 달지 않는다(GPU·hugepages는 작업자 단위 시험).
+#[tokio::test]
+async fn free_page_reporting_needs_the_setting_and_every_node() {
+    let env = Env::start_with(|c| c.free_page_reporting = true).await;
+    add_node(&env, env.node, &[HOTPLUG, FREE_PAGE_REPORTING], Some(ALL)).await;
+    let vm = hot_vm(env.node);
+    env.create(&vm).await;
+    let got = env
+        .wait(vm.id, "running with hardware", |v| {
+            running(v) && v.status.hardware.is_some()
+        })
+        .await;
+    assert!(last_launch(&env, vm.id).free_page_reporting);
+    assert!(got.status.hardware.unwrap().free_page_reporting);
+
+    let old = Env::start_with(|c| c.free_page_reporting = true).await;
+    add_node(&old, old.node, &[HOTPLUG, FREE_PAGE_REPORTING], Some(ALL)).await;
+    add_node(&old, Uuid::now_v7(), &[HOTPLUG], None).await;
+    let vm = hot_vm(old.node);
+    old.create(&vm).await;
+    let got = old.wait(vm.id, "running", running).await;
+    assert!(!last_launch(&old, vm.id).free_page_reporting);
+    assert!(!got.status.hardware.unwrap().free_page_reporting);
 }
 
 /// 이 노드가 CPU 핫플러그를 못 하면 vCPU 상한을 두지 않고, virtio-mem이 없으면 메모리 상한이 켤 때 메모리다.
