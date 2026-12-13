@@ -120,6 +120,7 @@ pub fn vm(name: &str, node: Uuid) -> Vm {
     Resource::new(
         name,
         VmSpec {
+            encryption: None,
             guest_os: None,
             scsi_controller: false,
             hugepages: None,

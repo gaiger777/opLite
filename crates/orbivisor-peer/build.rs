@@ -235,6 +235,13 @@ fn main() {
             "crate::firmware::PurgeFirmwareRequest",
             "crate::firmware::PurgeFirmwareReply",
         ))
+        // 계획 103: builtin 키 공급자의 KEK 나누기
+        .method(json(
+            "kek_fetch",
+            "KekFetch",
+            "crate::keys::KekFetchRequest",
+            "crate::keys::KekFetchReply",
+        ))
         .method(json(
             "guest_agent",
             "GuestAgent",

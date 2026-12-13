@@ -793,6 +793,7 @@ async fn ha_vm_reassigned_while_reattaching_is_not_started() {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,
@@ -1568,6 +1569,7 @@ async fn start_with_disk(storage: &Arc<GateStorage>) -> (Env, Ha, Vm) {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "shared".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

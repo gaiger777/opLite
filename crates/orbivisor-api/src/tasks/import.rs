@@ -179,6 +179,7 @@ pub(super) async fn import(
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: pool.name.clone(),
                 size_bytes: disk.capacity_bytes,
                 format,

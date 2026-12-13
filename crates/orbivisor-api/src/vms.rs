@@ -570,6 +570,8 @@ pub(crate) fn prepare_with(
     let current = inv.vms.iter().find(|v| v.id == id);
     hash_password(spec, current, !planned.preview)?;
     keep_masked_data(spec, current)?;
+    // 암호화(계획 103)는 본문으로 넣거나 바꾸지 않는다 — 저장된 값을 둔다(보기는 감싼 DEK를 뺀다).
+    spec.encryption = current.and_then(|v| v.spec.encryption.clone());
     check_replication(state, vm, &inv)?;
     // 이미 그 노드에 있는 VM(실행 중이거나 고정된 채 꺼진 VM)의 다른 고치기는 유지보수로 막지 않는다.
     if let Some(node_id) = vm.spec.node {
@@ -891,9 +893,13 @@ pub(crate) fn crypt_password(password: &str) -> String {
     sha512_crypt(password.as_bytes(), &salt)
 }
 
-/// 응답에서 cloud-init 비밀번호(해시)와 `user_data`(계획 88 §13 — 부트스트랩 비밀이 든다)를 [`PASSWORD_MASK`]로 가린다(watch의
+/// 응답에서 감싼 vTPM DEK(계획 103)를 빼고 cloud-init 비밀번호(해시)와 `user_data`(계획 88 §13 — 부트스트랩 비밀이 든다)를 [`PASSWORD_MASK`]로 가린다(watch의
 /// 규칙 — 해시도 내보내지 않는다). 가린 `user_data`를 되보내면 저장된 값을 둔다([`keep_masked_data`]).
 pub(crate) fn mask_password(spec: &mut VmSpec) {
+    // 감싼 vTPM DEK(계획 103)도 내지 않는다.
+    if let Some(e) = spec.encryption.as_mut() {
+        e.redact();
+    }
     if let Some(ci) = spec.cloud_init.as_mut() {
         for secret in [&mut ci.password, &mut ci.user_data].into_iter().flatten() {
             *secret = PASSWORD_MASK.into();

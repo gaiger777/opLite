@@ -802,6 +802,7 @@ async fn reads_wait_for_the_min_revision_header() {
             .create(&Resource::new(
                 "late",
                 orbivisor_types::storage::VolumeSpec {
+                    encryption: None,
                     pool: "local".into(),
                     size_bytes: 1 << 20,
                     format: orbivisor_types::runtime::ImageFormat::Qcow2,

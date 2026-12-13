@@ -438,6 +438,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,

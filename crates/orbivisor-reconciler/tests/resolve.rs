@@ -247,6 +247,7 @@ fn volume(name: &str, pool: &str) -> Volume {
     Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

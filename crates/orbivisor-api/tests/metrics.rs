@@ -372,6 +372,7 @@ async fn stopped_vm_with_disks(env: &Env, name: &str) {
         let volume: Volume = Resource::new(
             &vol,
             VolumeSpec {
+                encryption: None,
                 pool: "nowhere".into(),
                 size_bytes: gib << 30,
                 format: ImageFormat::Qcow2,

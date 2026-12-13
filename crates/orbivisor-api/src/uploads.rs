@@ -1031,6 +1031,7 @@ pub async fn complete_upload(
     let mut volume: Volume = Resource::new(
         q.name,
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,

@@ -35,6 +35,7 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -112,6 +113,7 @@ async fn ready_volume(env: &Env, pool: &str, name: &str) {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -796,6 +798,7 @@ async fn ready_iso(env: &Env, pool: &str, name: &str) {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Raw,

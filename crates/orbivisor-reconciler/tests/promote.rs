@@ -248,6 +248,7 @@ async fn setup(promote: bool) -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
             format: ImageFormat::Qcow2,

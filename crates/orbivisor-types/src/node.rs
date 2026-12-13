@@ -236,6 +236,21 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub qemu_isolation: Option<QemuIsolation>,
+    /// 디스크 암호화 키(계획 103): 이 노드 메모리에 있는 KEK. 키 공급자가 있을 때만 쓴다. 없으면(옛 노드·공급자 없음) 모른다.
+    /// 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub crypto: Option<NodeCrypto>,
+}
+
+/// 노드의 디스크 암호화 키 상태(계획 103)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct NodeCrypto {
+    /// 이 노드가 가진 KEK id(이름 순). 이 KEK로 감싼 DEK의 볼륨·VM을 이 노드가 열 수 있다.
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub ready_keks: Vec<String>,
 }
 
 /// VM QEMU의 격리(계획 98). 노드가 시작할 때 정하고 그 뒤에 켜는 VM에 건다(이미 돌던 VM은 다시 켤 때 바뀐다).
@@ -631,6 +646,7 @@ pub const FEATURES: &[&str] = &[
     SPACES_ONLY,
     METRICS_STREAM,
     FREE_PAGE_REPORTING,
+    DISK_ENCRYPTION,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -822,6 +838,11 @@ pub const METRICS_STREAM: &str = "metrics-stream";
 /// 빈 메모리 돌려주기(계획 99 §4): `RunningHardware.free_page_reporting`·`VmRuntimeSpec.free_page_reporting`
 /// (`virtio-balloon-pci,free-page-reporting=on`). 모든 노드가 알릴 때만 새로 켜는 VM에 단다(옛 노드는 그 장치로 받지 못한다).
 pub const FREE_PAGE_REPORTING: &str = "free-page-reporting";
+
+/// 디스크 암호화(계획 103): 종류 `KeyProvider`, `VolumeSpec.encryption`·`VmSpec.encryption`, 노드 사이 `KekFetch`. 옛 노드는
+/// 그 종류·칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 공급자 만들기·암호화 볼륨을 받는다(409
+/// `cluster_upgrading`).
+pub const DISK_ENCRYPTION: &str = "disk-encryption";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1635,7 +1656,8 @@ mod tests {
                 "folder-hosts",
                 "spaces-only",
                 "metrics-stream",
-                "free-page-reporting"
+                "free-page-reporting",
+                "disk-encryption",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1859,7 +1881,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&FREE_PAGE_REPORTING));
+        assert_eq!(FEATURES.last(), Some(&DISK_ENCRYPTION));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

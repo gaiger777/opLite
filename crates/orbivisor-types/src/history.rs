@@ -336,7 +336,16 @@ fn secret_paths(kind: Kind) -> &'static [SecretPath] {
         Kind::Vm => &[
             Pointer(&["cloud_init", "password"]),
             Pointer(&["cloud_init", "user_data"]),
+            // 감싼 vTPM DEK(계획 103)
+            Pointer(&["encryption", "wrapped"]),
+            Pointer(&["encryption", "nonce"]),
         ],
+        // 감싼 DEK(계획 103)
+        Kind::Volume => &[
+            Pointer(&["encryption", "wrapped"]),
+            Pointer(&["encryption", "nonce"]),
+        ],
+        Kind::KeyProvider => &[Pointer(&["kind", "kmip", "client_key"])],
         Kind::User => &[Key("password_hash")],
         Kind::Realm => &[Key("bind_password"), Key("client_secret")],
         Kind::NodeFence | Kind::NodeHardware => &[Key("password")],
@@ -768,6 +777,19 @@ mod tests {
                 Kind::Vm,
                 json!({ "spec": { "cloud_init": { "password": "$6$x", "user_data": "#cloud-config" } } }),
                 |v| crate::cloud_init::redact_vm_json(Kind::Vm, v),
+            ),
+            (
+                Kind::Volume,
+                json!({ "pool": "a", "encryption": { "provider": "p", "kek_id": "k",
+                                                     "wrapped": "W", "nonce": "N" } }),
+                crate::key_provider::redact_encryption_json,
+            ),
+            (
+                Kind::KeyProvider,
+                json!({ "kind": { "kmip": { "addresses": ["kms:5696"], "ca_pem": "C",
+                                            "client_cert_pem": "P", "client_key": "K" } },
+                        "kek_id": "k" }),
+                crate::key_provider::redact_provider_json,
             ),
             (
                 Kind::AcmeAccount,

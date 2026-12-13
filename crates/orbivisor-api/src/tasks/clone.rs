@@ -232,6 +232,7 @@ pub(super) async fn clone(
         let mut copy: Volume = Resource::new(
             copy_name,
             VolumeSpec {
+                encryption: None,
                 pool: target.name.clone(),
                 size_bytes: source.spec.size_bytes,
                 format,

@@ -23,6 +23,7 @@ time.workspace = true
 url.workspace = true
 utoipa = { workspace = true, optional = true }
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

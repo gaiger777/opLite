@@ -231,6 +231,8 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
+    /// 모든 노드가 키 공급자의 KEK를 받아 두고 노드 상태 `crypto`를 쓴다(계획 103).
+    keys: orbivisor_api::KeyRingKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
@@ -327,6 +329,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.gpu_status.shutdown().await;
+        self.keys.shutdown().await;
         self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
@@ -826,8 +829,11 @@ impl Member {
                 .with_host_alloc(host_alloc.clone())
                 .with_fleet_in(config.run_dir.join("fleet-in")),
         );
+        // 디스크 암호화 KEK(계획 103): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API와 노드 사이 서버가 함께 쓴다.
+        let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
+            .with_keks(key_ring.clone())
             .with_replicas(Arc::new(replicas.clone()))
             .with_uefi_vars(config.data_dir.clone())
             .with_firmware_copies(vars_templates)
@@ -910,6 +916,7 @@ impl Member {
             state.fleet = fleet;
             state.fleet_tunnels = fleet_tunnels;
             state.fleet_receiver = Some(incoming.clone());
+            state.keys = key_ring.clone();
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {
@@ -1320,6 +1327,10 @@ impl Member {
         let gpu_status = on(&rt.work, || {
             orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
         });
+        // 키 고리: 키 공급자의 KEK가 이 노드에 없으면 다른 노드에게 받는다(계획 103).
+        let keys = on(&rt.work, || {
+            orbivisor_api::KeyRingKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1444,6 +1455,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 gpu_status,
+                keys,
                 power,
                 http01,
                 ovn_sync,

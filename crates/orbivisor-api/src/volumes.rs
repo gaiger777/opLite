@@ -606,6 +606,7 @@ pub async fn import_volume(
     let mut volume: Volume = Resource::new(
         q.name,
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,
@@ -784,6 +785,7 @@ pub(crate) async fn start_download(
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,

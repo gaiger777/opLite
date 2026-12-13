@@ -442,6 +442,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/node-groups/{key}", Read(NodeGroup)),
     ("PUT", "/node-groups/{key}", Root(ClusterAdmin)),
     ("DELETE", "/node-groups/{key}", Root(ClusterAdmin)),
+    // 키 공급자(계획 103 — 루트, 바꾸기는 cluster.admin)
+    ("GET", "/key-providers", Root(ClusterRead)),
+    ("POST", "/key-providers", Root(ClusterAdmin)),
+    ("POST", "/key-providers/restore", Root(ClusterAdmin)),
+    ("GET", "/key-providers/{key}", Root(ClusterRead)),
+    ("PUT", "/key-providers/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/key-providers/{key}", Root(ClusterAdmin)),
+    ("POST", "/key-providers/{key}/rotate", Root(ClusterAdmin)),
     ("GET", "/gpus", Root(ClusterRead)),
     // 노드마다 게스트 도구 ISO(계획 96)
     ("GET", "/guest-tools", Root(ClusterRead)),

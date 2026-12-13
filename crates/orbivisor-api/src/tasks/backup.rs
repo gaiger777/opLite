@@ -1113,6 +1113,7 @@ pub(super) async fn restore(
         let mut copy: Volume = Resource::new(
             copy_name,
             VolumeSpec {
+                encryption: None,
                 pool: target.name.clone(),
                 size_bytes: disk.virtual_bytes,
                 format,

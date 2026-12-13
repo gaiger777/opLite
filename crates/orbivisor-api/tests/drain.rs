@@ -45,6 +45,7 @@ async fn add_node(env: &Env, name: &str, edit: impl FnOnce(&mut Node)) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -126,6 +127,7 @@ async fn running_vm(env: &Env, admin: &Client, name: &str, pool: &str, shared: b
     let mut volume: Volume = Resource::new(
         format!("{name}-root"),
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -582,6 +584,7 @@ async fn vms_with_a_local_iso_are_reported() {
     let mut iso: Volume = Resource::new(
         "installer",
         VolumeSpec {
+            encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Raw,

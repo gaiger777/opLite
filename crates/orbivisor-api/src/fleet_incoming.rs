@@ -355,6 +355,7 @@ async fn plan(
         let mut v: Volume = Resource::new(
             d.name.clone(),
             VolumeSpec {
+                encryption: None,
                 pool: pool.name.clone(),
                 size_bytes: d.size_bytes,
                 format: target_format(&pool.spec.backend, d.format, lvm_shared_qcow2),

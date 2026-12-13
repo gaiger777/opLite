@@ -535,6 +535,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
     );
     r.id = node.id;
     r.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -1545,6 +1546,7 @@ async fn running_vm_with_disk(a: &Node, admin: &common::Client) -> (orbivisor_ty
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Raw,
@@ -1643,6 +1645,7 @@ async fn running_vm_with_local_disk(
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: LOCAL_SIZE,
             format: ImageFormat::Qcow2,
@@ -2176,6 +2179,7 @@ async fn running_vm_on_pool(
     let mut volume: Volume = Resource::new(
         format!("{name}-root"),
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Raw,

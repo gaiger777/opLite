@@ -466,6 +466,7 @@ fn volume(i: usize) -> Typed<VolumeSpec> {
     Resource::new(
         format!("disk-{i}"),
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

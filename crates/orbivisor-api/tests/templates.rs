@@ -60,6 +60,7 @@ async fn volume(
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: MIB,
             format,

@@ -205,6 +205,7 @@ pub async fn import_pool_file(
     let mut volume: Volume = Resource::new(
         q.name.clone(),
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,

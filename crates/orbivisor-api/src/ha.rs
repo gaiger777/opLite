@@ -2537,6 +2537,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
@@ -2881,6 +2882,7 @@ mod tests {
         let mut root: orbivisor_types::storage::Volume = Resource::new(
             "root",
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 30,
                 format: orbivisor_types::runtime::ImageFormat::Qcow2,

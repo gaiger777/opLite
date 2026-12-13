@@ -36,6 +36,7 @@ async fn volume(env: &Env, name: &str) -> Uuid {
     let volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,

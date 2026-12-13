@@ -44,6 +44,7 @@ async fn volume(env: &Env, name: &str, size: u64) {
     let mut v = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: size,
             format: ImageFormat::Qcow2,

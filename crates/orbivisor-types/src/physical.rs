@@ -1858,6 +1858,7 @@ mod tests {
         let mut v: Vm = Resource::new(
             name,
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 cpu: CpuSpec {

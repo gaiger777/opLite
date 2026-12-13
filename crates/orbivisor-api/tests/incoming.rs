@@ -73,6 +73,7 @@ async fn setup() -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -803,6 +804,7 @@ impl Setup {
         let mut volume: Volume = Resource::new(
             "data",
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: LOCAL_SIZE,
                 format: ImageFormat::Qcow2,

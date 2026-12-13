@@ -211,6 +211,7 @@ async fn taking_over_a_copied_disk_moves_the_volume_record_first() {
     let mut volume: Volume = Resource::new(
         "data",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,

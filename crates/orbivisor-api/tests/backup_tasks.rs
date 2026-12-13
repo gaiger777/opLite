@@ -603,6 +603,7 @@ async fn restore_empties_cdrom_drives_whose_iso_is_gone() {
         let mut iso: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: MIB,
                 format: ImageFormat::Raw,

@@ -3659,6 +3659,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/key-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_key_providers"];
+        put?: never;
+        /**
+         * builtin 키 공급자를 만든다: KEK를 새로 만들어 이 노드의 키 디렉터리(`{state_dir}/keys`)에 쓰고(Raft에는 두지 않음 — 다른
+         *     노드는 `KekFetch`로 받는다) 복구 키를 한 번 돌려준다. 첫 공급자는 기본이다. kmip은 103-4에서(400). 모든 노드가
+         *     `disk-encryption`을 알아야 한다(409 `cluster_upgrading`).
+         */
+        post: operations["create_key_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/key-providers/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 복구 키로 이 노드의 KEK 파일을 되살린다(예: 모든 노드를 다시 설치한 뒤). 복구 키의 KEK id가 공급자의 지금 `kek_id`와
+         *     같아야 한다(400). 다른 노드는 `KekFetch`로 이 노드에게 받는다.
+         */
+        post: operations["restore_key_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/key-providers/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_key_provider"];
+        /** 기본 공급자를 바꾼다(클러스터에 기본은 하나). */
+        put: operations["update_key_provider"];
+        post?: never;
+        /**
+         * 공급자를 지운다. 볼륨·VM이 이 공급자를 쓰면 409 `key_provider_in_use`(`details.users` — `kind/name`), 다른 공급자가 있는데
+         *     이것이 기본이면 409 `key_provider_default`다. 키 파일은 남긴다(옛 백업).
+         */
+        delete: operations["delete_key_provider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/key-providers/{key}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * KEK를 바꾼다: 새 KEK를 이 노드에 쓰고(다른 노드는 `KekFetch`로 받는다) 이 공급자를 쓰는 모든 볼륨·VM의 DEK를 다시 감싼 뒤
+         *     공급자의 `kek_id`를 바꾼다. 디스크 데이터는 그대로다. 옛 키 파일은 남긴다(옛 백업). 새 복구 키를 한 번 돌려준다(옛 복구 키는
+         *     지금 KEK를 되살리지 못한다).
+         */
+        post: operations["rotate_key_provider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/load-balancers": {
         parameters: {
             query?: never;
@@ -10965,6 +11048,16 @@ export interface components {
             role: components["schemas"]["RoleRef"];
             target: components["schemas"]["GrantTarget"];
         };
+        /** @description 만들기 본문 */
+        CreateKeyProviderRequest: {
+            /** @description 기본 공급자로. 첫 공급자는 늘 기본이다. */
+            default?: boolean;
+            kind: components["schemas"]["KeyProviderKind"];
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+        };
         /** @description `POST /load-balancers` */
         CreateLoadBalancer: {
             labels?: {
@@ -11387,6 +11480,11 @@ export interface components {
                 cloud_init?: components["schemas"]["CloudInit"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
+                /**
+                 * @description 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+                 *     노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+                 */
+                encryption?: components["schemas"]["VolumeEncryption"];
                 firmware?: components["schemas"]["Firmware"];
                 /**
                  * Format: uuid
@@ -11487,6 +11585,8 @@ export interface components {
                 base?: string;
                 /** @description 내용 종류(계획 57). 디스크(기본)면 쓰지 않아 옛 노드도 볼륨을 푼다. */
                 content?: components["schemas"]["VolumeContent"];
+                /** @description 암호화 볼륨(계획 103): 감싼 DEK. 없으면 평문이고 쓰지 않아 옛 노드도 볼륨을 푼다(넣기는 기능 `disk-encryption` 뒤). */
+                encryption?: components["schemas"]["VolumeEncryption"];
                 format: components["schemas"]["ImageFormat"];
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
@@ -16273,11 +16373,48 @@ export interface components {
              */
             weekly: number;
         };
+        /** @description 공급자 종류. JSON은 `{"builtin": {}}` 또는 `{"kmip": {...}}`이다. */
+        KeyProviderKind: {
+            /** @description 클러스터 내장(노드 로컬 KEK 파일 + 피어 `KekFetch` + 종이 복구 키) */
+            builtin: Record<string, never>;
+        } | {
+            /** @description 외부 KMS(KMIP 1.4 이상 — 계획 103-4) */
+            kmip: components["schemas"]["KmipConfig"];
+        };
+        KeyProviderSpec: {
+            /** @description 기본 공급자(암호화를 청하며 공급자를 말하지 않으면 이것). 클러스터에 하나뿐이다. */
+            default?: boolean;
+            /** @description 지금 KEK의 id. builtin은 KEK에서 셈한 지문([`crate::disk_key::Kek::id`])이라 복구 키가 맞는지 이것으로 본다. */
+            kek_id: string;
+            kind: components["schemas"]["KeyProviderKind"];
+        };
+        /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+        KeyProviderStatus: Record<string, never>;
+        /** @description 만들기·회전의 답: 공급자와 지금 KEK의 복구 키(이때 한 번만 보인다 — 다시 볼 수 없다) */
+        KeyProviderWithRecovery: {
+            provider: components["schemas"]["Resource"];
+            /** @description 종이 복구 키(`OPK1-…`). 모든 노드가 KEK를 잃으면 `POST /key-providers/restore`에 준다. */
+            recovery_key: string;
+            /** @description 회전에서 다시 감싼 볼륨·VM 수(만들기는 0) */
+            rewrapped: number;
+        };
         /**
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider";
+        /** @description KMIP 서버 연결 */
+        KmipConfig: {
+            /** @description `host:port`(앞부터 차례로 시도) */
+            addresses: string[];
+            /** @description 서버 CA(PEM) */
+            ca_pem: string;
+            /** @description 클라이언트 인증서(PEM) */
+            client_cert_pem: string;
+            /** @description 클라이언트 키(PEM). Raft에만 있고 보기·watch·이력·감사에서 뺀다. */
+            client_key?: string;
+            username?: string;
+        };
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
          *     VLAN·본딩을 이름으로 기억한다. 장애 순간 주소가 떨어지거나(NetworkManager·networkd가 carrier를 잃은 장치의 주소를 뗌)
@@ -17565,6 +17702,33 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_KeyProviderSpec_KeyProviderStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                spec: {
+                    /** @description 기본 공급자(암호화를 청하며 공급자를 말하지 않으면 이것). 클러스터에 하나뿐이다. */
+                    default?: boolean;
+                    /** @description 지금 KEK의 id. builtin은 KEK에서 셈한 지문([`crate::disk_key::Kek::id`])이라 복구 키가 맞는지 이것으로 본다. */
+                    kek_id: string;
+                    kind: components["schemas"]["KeyProviderKind"];
+                };
+                /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+                status: Record<string, never>;
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_NetworkSpec_NetworkStatus: {
             items: {
                 /** Format: uuid */
@@ -17730,6 +17894,11 @@ export interface components {
                      * @default 0
                      */
                     cpus: number;
+                    /**
+                     * @description 디스크 암호화 키(계획 103): 이 노드 메모리에 있는 KEK. 키 공급자가 있을 때만 쓴다. 없으면(옛 노드·공급자 없음) 모른다.
+                     *     옛 노드는 무시한다.
+                     */
+                    crypto?: components["schemas"]["NodeCrypto"];
                     /**
                      * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                      *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -18338,6 +18507,11 @@ export interface components {
                     cloud_init?: components["schemas"]["CloudInit"];
                     cpu: components["schemas"]["CpuSpec"];
                     disks?: components["schemas"]["DiskSpec"][];
+                    /**
+                     * @description 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+                     *     노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+                     */
+                    encryption?: components["schemas"]["VolumeEncryption"];
                     firmware?: components["schemas"]["Firmware"];
                     /**
                      * Format: uuid
@@ -18816,6 +18990,8 @@ export interface components {
                     base?: string;
                     /** @description 내용 종류(계획 57). 디스크(기본)면 쓰지 않아 옛 노드도 볼륨을 푼다. */
                     content?: components["schemas"]["VolumeContent"];
+                    /** @description 암호화 볼륨(계획 103): 감싼 DEK. 없으면 평문이고 쓰지 않아 옛 노드도 볼륨을 푼다(넣기는 기능 `disk-encryption` 뒤). */
+                    encryption?: components["schemas"]["VolumeEncryption"];
                     format: components["schemas"]["ImageFormat"];
                     /** @description StoragePool 리소스 이름 */
                     pool: string;
@@ -20182,6 +20358,11 @@ export interface components {
             usable: boolean;
             vendor?: string;
         };
+        /** @description 노드의 디스크 암호화 키 상태(계획 103) */
+        NodeCrypto: {
+            /** @description 이 노드가 가진 KEK id(이름 순). 이 KEK로 감싼 DEK의 볼륨·VM을 이 노드가 열 수 있다. */
+            ready_keks?: string[];
+        };
         /** @description 노드의 디스크 하나(`lsblk`의 최상위 디스크)와 OSD로 쓸 수 있는지 */
         NodeDisk: components["schemas"]["DiskState"] & {
             /** @description `/dev/disk/by-id/…`(재부팅해도 같은 디스크) */
@@ -20952,6 +21133,11 @@ export interface components {
              * @default 0
              */
             cpus: number;
+            /**
+             * @description 디스크 암호화 키(계획 103): 이 노드 메모리에 있는 KEK. 키 공급자가 있을 때만 쓴다. 없으면(옛 노드·공급자 없음) 모른다.
+             *     옛 노드는 무시한다.
+             */
+            crypto?: components["schemas"]["NodeCrypto"];
             /**
              * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
              *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -24399,6 +24585,29 @@ export interface components {
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_KeyProviderSpec_KeyProviderStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /** @description 기본 공급자(암호화를 청하며 공급자를 말하지 않으면 이것). 클러스터에 하나뿐이다. */
+                default?: boolean;
+                /** @description 지금 KEK의 id. builtin은 KEK에서 셈한 지문([`crate::disk_key::Kek::id`])이라 복구 키가 맞는지 이것으로 본다. */
+                kek_id: string;
+                kind: components["schemas"]["KeyProviderKind"];
+            };
+            /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+            status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_LoadBalancerSpec_LoadBalancerStatus: {
             /** Format: uuid */
             id: string;
@@ -24660,6 +24869,11 @@ export interface components {
                  * @default 0
                  */
                 cpus: number;
+                /**
+                 * @description 디스크 암호화 키(계획 103): 이 노드 메모리에 있는 KEK. 키 공급자가 있을 때만 쓴다. 없으면(옛 노드·공급자 없음) 모른다.
+                 *     옛 노드는 무시한다.
+                 */
+                crypto?: components["schemas"]["NodeCrypto"];
                 /**
                  * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                  *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -25373,6 +25587,11 @@ export interface components {
                 cloud_init?: components["schemas"]["CloudInit"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
+                /**
+                 * @description 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+                 *     노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+                 */
+                encryption?: components["schemas"]["VolumeEncryption"];
                 firmware?: components["schemas"]["Firmware"];
                 /**
                  * Format: uuid
@@ -25831,6 +26050,8 @@ export interface components {
                 base?: string;
                 /** @description 내용 종류(계획 57). 디스크(기본)면 쓰지 않아 옛 노드도 볼륨을 푼다. */
                 content?: components["schemas"]["VolumeContent"];
+                /** @description 암호화 볼륨(계획 103): 감싼 DEK. 없으면 평문이고 쓰지 않아 옛 노드도 볼륨을 푼다(넣기는 기능 `disk-encryption` 뒤). */
+                encryption?: components["schemas"]["VolumeEncryption"];
                 format: components["schemas"]["ImageFormat"];
                 /** @description StoragePool 리소스 이름 */
                 pool: string;
@@ -25878,6 +26099,13 @@ export interface components {
         };
         /** @enum {string} */
         RestartPolicy: "never" | "on-failure";
+        /** @description 복구 키로 KEK 되살리기 본문 */
+        RestoreKeyProviderRequest: {
+            /** @description 공급자 이름 */
+            name: string;
+            /** @description 만들 때(또는 마지막 회전 때) 받은 복구 키(`OPK1-…`) */
+            recovery_key: string;
+        };
         /** @description 시점(`at`) */
         RestorePoint: {
             /**
@@ -29158,6 +29386,14 @@ export interface components {
             description?: string;
             privileges: string[];
         };
+        /** @description 기본 바꾸기 본문 */
+        UpdateKeyProviderRequest: {
+            /**
+             * @description 참이면 이 공급자를 기본으로(다른 공급자는 기본이 아니게 된다). 기본인 공급자를 거짓으로 할 수는 없다(다른 것을
+             *     기본으로).
+             */
+            default: boolean;
+        };
         UpdateRequest_AlertRuleSpec: {
             /**
              * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
@@ -29487,6 +29723,11 @@ export interface components {
                 cloud_init?: components["schemas"]["CloudInit"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
+                /**
+                 * @description 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+                 *     노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+                 */
+                encryption?: components["schemas"]["VolumeEncryption"];
                 firmware?: components["schemas"]["Firmware"];
                 /**
                  * Format: uuid
@@ -30568,6 +30809,11 @@ export interface components {
             cloud_init?: components["schemas"]["CloudInit"];
             cpu: components["schemas"]["CpuSpec"];
             disks?: components["schemas"]["DiskSpec"][];
+            /**
+             * @description 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+             *     노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+             */
+            encryption?: components["schemas"]["VolumeEncryption"];
             firmware?: components["schemas"]["Firmware"];
             /**
              * Format: uuid
@@ -31285,6 +31531,22 @@ export interface components {
             /** @description 받을 http·https URL. 작업 노드가 닿을 수 있어야 한다. */
             url: string;
         };
+        /** @description 볼륨·VM의 감싼 DEK(봉투 암호화). 볼륨 스펙에 있으면 암호화 볼륨, VM 스펙에 있으면 암호화 VM(vTPM DEK)이다. */
+        VolumeEncryption: {
+            /** @description DEK를 감싼 KEK의 id */
+            kek_id: string;
+            /** @description 감쌀 때의 nonce(12바이트, base64). `wrapped`와 함께 뺀다. */
+            nonce?: string;
+            /** @description 키 공급자 이름 */
+            provider: string;
+            /**
+             * Format: uuid
+             * @description 블록 풀 원래 클론처럼 바탕 볼륨의 LUKS 머리를 함께 쓰면 그 볼륨 id(DEK를 감쌀 때 붙는 자료도 그 id — 103-3)
+             */
+            shared_from?: string;
+            /** @description 감싼 DEK(AES-256-GCM 암호문 ‖ 태그, base64). Raft에만 있고 보기·watch·이력·감사에서 뺀다(빈 값). */
+            wrapped?: string;
+        };
         /**
          * @description 볼륨 종류
          * @enum {string}
@@ -31333,6 +31595,8 @@ export interface components {
             base?: string;
             /** @description 내용 종류(계획 57). 디스크(기본)면 쓰지 않아 옛 노드도 볼륨을 푼다. */
             content?: components["schemas"]["VolumeContent"];
+            /** @description 암호화 볼륨(계획 103): 감싼 DEK. 없으면 평문이고 쓰지 않아 옛 노드도 볼륨을 푼다(넣기는 기능 `disk-encryption` 뒤). */
+            encryption?: components["schemas"]["VolumeEncryption"];
             format: components["schemas"]["ImageFormat"];
             /** @description StoragePool 리소스 이름 */
             pool: string;
@@ -39276,6 +39540,221 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_key_providers: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_KeyProviderSpec_KeyProviderStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKeyProviderRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyProviderWithRecovery"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restore_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreKeyProviderRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_KeyProviderSpec_KeyProviderStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_KeyProviderSpec_KeyProviderStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKeyProviderRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_KeyProviderSpec_KeyProviderStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_key_provider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyProviderWithRecovery"];
                 };
             };
             "4XX": {

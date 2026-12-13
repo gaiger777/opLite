@@ -65,6 +65,7 @@ async fn volume(env: &Env, name: &str, format: ImageFormat) -> Uuid {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: MIB,
             format,
@@ -361,6 +362,7 @@ async fn block_volume(
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: MIB,
             format,

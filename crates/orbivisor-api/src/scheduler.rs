@@ -2040,6 +2040,7 @@ mod tests {
             },
         );
         n.status = NodeStatus {
+            crypto: None,
             sdn: None,
             qos: false,
             topology: None,
@@ -2110,6 +2111,7 @@ mod tests {
         let mut v: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: pool.into(),
                 size_bytes: 1,
                 format: ImageFormat::Qcow2,
@@ -2123,6 +2125,7 @@ mod tests {
 
     fn spec(memory_mib: u32, node: Option<Uuid>, power: PowerState) -> VmSpec {
         VmSpec {
+            encryption: None,
             guest_os: None,
             scsi_controller: false,
             hugepages: None,
@@ -2386,6 +2389,7 @@ mod tests {
         let volume = Resource::new(
             "root",
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: 1,
                 format: ImageFormat::Qcow2,

@@ -369,6 +369,7 @@ mod tests {
         Resource::new(
             "web",
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
@@ -414,6 +415,7 @@ mod tests {
         let mut v: Volume = Resource::new(
             "root",
             VolumeSpec {
+                encryption: None,
                 pool: pool.into(),
                 size_bytes: 1 << 30,
                 format: ImageFormat::Qcow2,

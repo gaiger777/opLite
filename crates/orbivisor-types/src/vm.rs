@@ -141,6 +141,11 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpu_guest_metrics: bool,
+    /// 암호화 VM(계획 103): 있으면 vTPM 상태 DEK를 감싼 것이고 이 VM의 디스크는 모두 암호화 볼륨이다. 없으면 쓰지 않아 옛
+    /// 노드도 VM을 푼다(넣기는 기능 `disk-encryption` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub encryption: Option<crate::key_provider::VolumeEncryption>,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])

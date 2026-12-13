@@ -1208,6 +1208,37 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)에게서 KEK `kek_id`를 받는다(계획 103). 그 노드가 이 RPC를 모르거나(옛 노드·위트니스) 그
+    /// KEK가 없으면 None이다.
+    pub async fn kek_fetch(
+        &self,
+        node: NodeId,
+        addr: &str,
+        kek_id: &str,
+        timeout: Duration,
+    ) -> Result<Option<[u8; 32]>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(crate::keys::KekFetchRequest {
+                    kek_id: kek_id.to_string(),
+                });
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.kek_fetch(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(reply) => reply
+                .into_inner()
+                .key
+                .try_into()
+                .map(Some)
+                .map_err(|_| Status::internal("the key is not 32 bytes")),
+            Err(s) if matches!(s.code(), Code::Unimplemented | Code::NotFound) => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// 노드 `node`(첫 링크 `addr`)에게 자기 BMC를 한 번 읽어 보라고 한다(계획 82-5). 그 노드가 이 RPC를 모르면 None이다.
     /// BMC 설정이 없으면 `failed_precondition`이다.
     pub async fn test_bmc(

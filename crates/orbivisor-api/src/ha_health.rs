@@ -1954,6 +1954,7 @@ mod tests {
         Resource::new(
             name,
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
@@ -2041,6 +2042,7 @@ mod tests {
         Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: pool.into(),
                 size_bytes: 1,
                 format: ImageFormat::Qcow2,

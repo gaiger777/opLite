@@ -63,6 +63,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -142,6 +143,7 @@ async fn vm_on(env: &Env, name: &str, node: Uuid, pool: &str) -> Vm {
     let mut volume: Volume = Resource::new(
         format!("disk-{name}"),
         VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

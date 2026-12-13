@@ -719,6 +719,7 @@ mod tests {
                 description: String::new(),
                 scheduled: false,
                 vm_spec: VmSpec {
+                    encryption: None,
                     guest_os: None,
                     scsi_controller: false,
                     hugepages: None,
