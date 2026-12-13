@@ -205,6 +205,20 @@ pub fn set_path(path: &Path, ctx: &str) -> std::io::Result<()> {
     ))
 }
 
+/// `from`의 문맥을 `to`에 붙인다(바꿔 쓴 vTPM 상태 — 계획 103-5). `from`에 문맥이 없거나 읽지 못하면 아무것도 하지 않는다.
+pub fn copy_label(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut buf = [0u8; 256];
+    match rustix::fs::lgetxattr(from, XATTR, &mut buf) {
+        Ok(n) => ignore_unsupported(rustix::fs::lsetxattr(
+            to,
+            XATTR,
+            &buf[..n],
+            rustix::fs::XattrFlags::empty(),
+        )),
+        Err(_) => Ok(()),
+    }
+}
+
 /// 디렉터리 `dir`과 그 안(한 단계 — VM 실행·상태 디렉터리는 평평하다)에 문맥 `ctx`를 붙인다.
 pub fn set_dir(dir: &Path, ctx: &str) -> std::io::Result<()> {
     set_path(dir, ctx)?;

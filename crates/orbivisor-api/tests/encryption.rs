@@ -341,3 +341,84 @@ async fn encrypt_needs_a_stopped_vm_and_a_key_provider() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["code"], "cluster_upgrading", "{body}");
 }
+
+/// 103-5 실험실 고침: TPM 상태가 있는 VM은 암호화·풀기가 그 상태를 새 키로 바꿔 쓰고(드라이버 `convert_tpm_state`) 새 해시를
+/// `tpm_sha256`에, 이 노드를 `tpm_node`에 쓰고 사본(옛 키)을 비운다. 풀기도 거절하지 않는다.
+#[tokio::test]
+async fn encrypt_and_decrypt_convert_the_vtpm_state() {
+    use orbivisor_driver::{MockHypervisor, tpm_state_path};
+    use orbivisor_peer::sha256_hex;
+
+    let (env, storage) = setup().await;
+    storage.enable_sources();
+    let state = env.dir.path().join("state");
+    env.hv.set_tpm_state_dir(state.clone());
+    let admin = env.admin().await;
+    provider(&admin, "main").await;
+    volume(&admin, "d", None).await;
+    let mut req = disk_vm("v", "d", None);
+    req["spec"]["firmware"] = json!("uefi");
+    req["spec"]["tpm"] = json!(true);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id: uuid::Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    let path = tpm_state_path(&state, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"plain tpm").unwrap();
+    let mut vm = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    vm.status.tpm_sha256 = Some(sha256_hex(b"plain tpm"));
+    vm.status.tpm_node = Some(env.node);
+    vm.status.firmware_copies = vec![uuid::Uuid::now_v7()];
+    env.cluster
+        .update_status::<VmSpec>(id, &vm.status)
+        .await
+        .unwrap();
+
+    let (status, task) = admin.post("/vms/v/encrypt", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(env.hv.tpm_conversions(), [(id, false, true)]);
+    let enc = MockHypervisor::converted_tpm(id, true);
+    assert_eq!(std::fs::read(&path).unwrap(), enc);
+    let vm = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(vm.spec.encryption.is_some());
+    assert_eq!(vm.status.tpm_sha256, Some(sha256_hex(&enc)));
+    assert_eq!(vm.status.tpm_node, Some(env.node));
+    assert!(vm.status.firmware_copies.is_empty());
+
+    let (status, task) = admin.post("/vms/v/decrypt", Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert_eq!(
+        env.hv.tpm_conversions(),
+        [(id, false, true), (id, true, false)]
+    );
+    let plain = MockHypervisor::converted_tpm(id, false);
+    let vm = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
+    assert!(vm.spec.encryption.is_none());
+    assert_eq!(vm.status.tpm_sha256, Some(sha256_hex(&plain)));
+}
+
+/// TPM 상태가 없으면(한 번도 켜지 않음) 바꿀 것이 없다.
+#[tokio::test]
+async fn a_vm_without_vtpm_state_converts_nothing() {
+    let (env, storage) = setup().await;
+    storage.enable_sources();
+    let admin = env.admin().await;
+    provider(&admin, "main").await;
+    volume(&admin, "d", None).await;
+    let mut req = disk_vm("v", "d", None);
+    req["spec"]["firmware"] = json!("uefi");
+    req["spec"]["tpm"] = json!(true);
+    let (status, body) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin.post("/vms/v/encrypt", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let done = admin.wait_task(&task).await;
+    assert_eq!(done["status"]["state"], "succeeded", "{done}");
+    assert!(env.hv.tpm_conversions().is_empty());
+    let vm = env.cluster.get_by_name::<VmSpec>("v").unwrap().unwrap();
+    assert!(vm.status.tpm_sha256.is_none());
+}
