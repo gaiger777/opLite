@@ -168,6 +168,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         numa: None,
         host_placement: None,
         pinning: None,
+        free_page_reporting: false,
     }
 }
 
