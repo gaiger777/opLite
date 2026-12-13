@@ -288,7 +288,7 @@ async fn browser_shows_a_folder_user_only_their_folder() {
     d.stop();
 }
 
-/// 계획 83: 공간 하나에 VM·네트워크·풀을 넣고 grant 하나로 그룹에 맡긴다(웹). 브라우저가 만든 공간·옮기기·추천 역할·grant를 API로
+/// 계획 83: 공간 하나에 VM·네트워크·풀을 넣고 grant 하나로 그룹에 맡긴다(웹). 브라우저가 만든 공간·옮기기·구성원 grant를 API로
 /// 보고, 그 그룹의 alice가 브라우저로 켠 r1을 끈다.
 #[tokio::test]
 async fn browser_groups_resources_in_a_workspace() {
@@ -351,7 +351,7 @@ async fn browser_groups_resources_in_a_workspace() {
         String::from_utf8_lossy(&out.stderr),
         d.log()
     );
-    // 공간 하나에 VM과 풀이 들고, 그룹 grant 하나(추천 역할 space-operator, 하위 포함)로 alice가 그 VM을 켤 수 있다.
+    // 공간 하나에 VM과 풀이 들고, 그룹 grant 하나(구성원 역할 사용자 = operator, 하위 포함)로 alice가 그 VM을 켤 수 있다.
     let c = client(&d);
     let folders: Value = c.get("/folders").await.unwrap();
     let space = folders["items"]
@@ -379,15 +379,10 @@ async fn browser_groups_resources_in_a_workspace() {
     assert_eq!(on_space[0]["spec"]["principal"]["type"], "group");
     // 하위 포함(기본 참 — 참이면 칸이 빠진다)
     assert_ne!(on_space[0]["spec"]["propagate"], false, "{grants}");
-    let roles: Value = c.get("/access-roles").await.unwrap();
-    let operator = roles["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["name"] == "space-operator")
-        .unwrap();
+    // 구성원 역할 "사용자" = 내장 operator(계획 102 — 추천 사용자 정의 역할은 없앴다)
     assert_eq!(
-        on_space[0]["spec"]["role"]["id"], operator["id"],
+        on_space[0]["spec"]["role"],
+        serde_json::json!({ "type": "builtin", "role": "operator" }),
         "{grants}"
     );
     let check: Value = c
