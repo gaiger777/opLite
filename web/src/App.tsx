@@ -422,6 +422,17 @@ export const appRoutes: RouteObject[] = [
                   },
                   // ACME 인증서(계획 73): 보안 탭의 보기
                   { path: "settings/certificates", lazy: declarativePage("CertificatesPage") },
+                  // 디스크 암호화 키 공급자(계획 103): 화면과 문구를 열 때 받는다
+                  {
+                    path: "settings/key-providers",
+                    lazy: async () => {
+                      const [m] = await Promise.all([
+                        import("@/encryption/KeyProvidersPage"),
+                        import("@/encryption/strings").then((s) => s.loadKeyProviderStrings()),
+                      ]);
+                      return { Component: m.KeyProvidersPage };
+                    },
+                  },
                   // 구독(계획 85-7 — 설정 목차의 한 항목)
                   {
                     path: "settings/subscription",

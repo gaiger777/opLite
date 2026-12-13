@@ -43,6 +43,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
     entries: [
       { key: "login", icon: Lock, to: "/settings/security" },
       { key: "certificates", icon: BadgeCheck, to: "/settings/certificates" },
+      // 디스크 암호화 키 공급자(계획 103)
+      { key: "keyProviders", icon: KeyRound, to: "/settings/key-providers" },
     ],
   },
 ];

@@ -46,6 +46,7 @@ const LISTS = [
   "/vmware-sources",
   "/notification-targets",
   "/join-tokens",
+  "/key-providers",
 ];
 
 function open(url: string) {

@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { cpuPending } from "@/cpu/cpu";
 import { FirstSteps } from "@/dashboard/FirstSteps";
 import { useVmUsageSupport, type VmUsage } from "@/dashboard/usage";
+import { LockChip } from "@/encryption/LockChip";
 import { folderPath, folderTree, membersOf } from "@/folders/folders";
 import { vmGpuText, vmHasGpu } from "@/gpu/use/gate";
 import { MoveButton } from "@/folders/MoveButton";
@@ -185,6 +186,7 @@ export function VmListPage() {
               {t("cpu.pending.badge")}
             </Badge>
           )}
+          <LockChip item={vm} className="ml-2" />
         </>
       ),
     },

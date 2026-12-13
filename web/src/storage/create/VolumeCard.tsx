@@ -15,6 +15,8 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { QuickCreate } from "@/composer/QuickCreate";
 import { nameFrom, roomiestPool } from "@/composer/suggest";
 import { formatBytes } from "@/lib/format";
+import { usePermissions } from "@/auth/usePermissions";
+import { defaultProvider, encryptionReady, useKeyProviders } from "@/encryption/model";
 import { pairText } from "@/physical/disks";
 import { choosablePools, fullestCapacity, poolCapacity, poolFormats } from "@/storage/pools";
 import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
@@ -38,6 +40,8 @@ interface Values {
   format: Format | null;
   /** 복사할 볼륨 id(비면 빈 볼륨) */
   source: string | null;
+  /** 암호화(계획 103): null이면 평문, 빈 글이면 기본 키 공급자, 아니면 그 공급자 */
+  encrypt: string | null;
 }
 
 /** 복사 원본이 될 수 있는 볼륨: 준비된 디스크 볼륨(ISO 아님) */
@@ -59,10 +63,17 @@ export function volumeBody(
   size: number,
   format: Format,
   source?: string,
+  encrypt?: string | null,
 ) {
   return {
     name,
-    spec: { pool, size_bytes: size, format },
+    spec: {
+      pool,
+      size_bytes: size,
+      format,
+      // 암호화 요청(`{}` — 기본 공급자, `{provider}`)
+      ...(encrypt != null && { encryption: encrypt ? { provider: encrypt } : {} }),
+    },
     ...(source !== undefined && { source: { volume: source } }),
   };
 }
@@ -86,6 +97,10 @@ export function VolumeCard({
   const sharedQcow2 = clusterHas(nodes, LVM_SHARED_QCOW2);
   // 복사 원본(계획 97 B): 모든 노드가 볼륨 원본을 알 때만
   const sources = clusterHas(nodes, VOLUME_SNAPSHOTS) ? copySources(volumes.data ?? []) : [];
+  // 암호화(계획 103): 모든 노드가 알고 키 공급자가 있을 때만 칩을 보인다(복사본은 원본을 따른다)
+  const providers = useKeyProviders(usePermissions().has("cluster.read"));
+  const keyProviders = encryptionReady(nodes) ? (providers.data ?? []) : [];
+  const fallback = defaultProvider(keyProviders)?.name ?? "";
 
   const resolved = (v: Values) => {
     const source = sources.find((x) => x.id === v.source);
@@ -120,7 +135,14 @@ export function VolumeCard({
       openLabel={t("volumes.createTitle")}
       open={open}
       onOpenChange={onOpenChange}
-      initial={() => ({ name: null, size: "16", pool: null, format: null, source: null })}
+      initial={() => ({
+        name: null,
+        size: "16",
+        pool: null,
+        format: null,
+        source: null,
+        encrypt: null,
+      })}
       fields={(v, set) => (
         <>
           <Field
@@ -199,8 +221,45 @@ export function VolumeCard({
             </Field>
           ),
         };
+        const encryptChip = {
+          id: "encryption",
+          label: t("storageCreate.volume.encryption"),
+          value:
+            v.encrypt === null ? t("storageCreate.volume.plain") : v.encrypt || fallback || "—",
+          field: (
+            <Field
+              id="volume-encryption"
+              label={t("storageCreate.volume.encryption")}
+              help={t("storageCreate.volume.encryptionHint")}
+            >
+              {(a11y) => (
+                <NativeSelect
+                  id="volume-encryption"
+                  className="w-full"
+                  value={v.encrypt === null ? "-" : v.encrypt || fallback}
+                  onChange={(e) => {
+                    const picked = e.target.value;
+                    // 기본 공급자는 빈 글(서버가 기본을 쓴다)
+                    set({ encrypt: picked === "-" ? null : picked === fallback ? "" : picked });
+                  }}
+                  {...a11y}
+                >
+                  <NativeSelectOption value="-">
+                    {t("storageCreate.volume.plain")}
+                  </NativeSelectOption>
+                  {keyProviders.map((p) => (
+                    <NativeSelectOption key={p.id} value={p.name}>
+                      {p.spec.default ? t("encryption.providerDefault", { name: p.name }) : p.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+            </Field>
+          ),
+        };
         return [
           ...(sources.length > 0 ? [sourceChip] : []),
+          ...(keyProviders.length > 0 && !r.source ? [encryptChip] : []),
           {
             id: "pool",
             label: t("volumes.pool"),
@@ -316,7 +375,14 @@ export function VolumeCard({
         const r = resolved(v);
         const task = await call(
           api.POST("/volumes", {
-            body: volumeBody(r.name, r.pool, gibToBytes(r.size)!, r.format, r.source?.id),
+            body: volumeBody(
+              r.name,
+              r.pool,
+              gibToBytes(r.size)!,
+              r.format,
+              r.source?.id,
+              r.source ? null : v.encrypt,
+            ),
           }),
         );
         trackTask(task, t("tasks.op.volume-create", { target: r.name }));

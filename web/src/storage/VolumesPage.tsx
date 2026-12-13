@@ -20,6 +20,7 @@ import { useTableState } from "@/components/data-table/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LockChip } from "@/encryption/LockChip";
 import { isIso } from "@/isos/isos";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
@@ -151,6 +152,7 @@ export function VolumesPage() {
             {volume.name}
           </span>
           {isIso(volume) && <Badge variant="outline">ISO</Badge>}
+          <LockChip item={volume} />
           <KubernetesChip labels={volume.labels} compact />
         </span>
       ),

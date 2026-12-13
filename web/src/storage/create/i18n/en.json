@@ -60,7 +60,10 @@
       "source": "Source",
       "empty": "Empty volume",
       "sourceHint": "Copy an existing disk volume (an uploaded image too). The copy stays in the same pool and must be at least as large as the source.",
-      "tooSmall": "It cannot be smaller than the source ({{size}})."
+      "tooSmall": "It cannot be smaller than the source ({{size}}).",
+      "encryption": "Encryption",
+      "plain": "Not encrypted",
+      "encryptionHint": "Encrypts the volume (LUKS) with a disk key wrapped by the key provider. An encrypted VM can use only encrypted volumes."
     },
     "image": {
       "isoTitle": "Add an ISO image",

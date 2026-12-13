@@ -220,6 +220,7 @@ it.each([
       "AI assistant",
       "Sign-in & two-factor",
       "Certificates",
+      "Key providers",
     ],
   ],
 ] as const)("opens %s lazily", async (path, title, tabs) => {

@@ -52,6 +52,20 @@ export function zoneRule(s: BuilderState): RuleRequest | null {
   };
 }
 
+/** 암호화 칸의 요청 본문(`{}` — 기본 공급자, `{provider}`). 칸이 꺼졌거나 템플릿 바탕이면 없음 */
+export function encryptionRequest(s: BuilderState): { provider?: string } | undefined {
+  if (!s.encryption || s.base.kind === "template") {
+    return undefined;
+  }
+  return s.encryption.provider ? { provider: s.encryption.provider } : {};
+}
+
+/** VM 스펙에 암호화 요청을 얹는다(암호화 VM — vTPM DEK, 계획 103) */
+function withEncryption(spec: VmSpec, s: BuilderState): VmSpec {
+  const encryption = encryptionRequest(s);
+  return encryption ? { ...spec, encryption } : spec;
+}
+
 /**
  * 새 디스크마다의 볼륨 요청(형식은 풀 종류의 기본 — 서버 `default_pool_format`·CLI와 같음: 공유 LVM은 모든 노드가
  * `lvm-shared-qcow2`를 알면 qcow2, 아니면 raw — 계획 91)
@@ -61,6 +75,7 @@ export function volumeRequests(
   ctx: Pick<BuilderCtx, "pools" | "nodes">,
 ): VolumeRequest[] {
   const sharedQcow2 = clusterHas(ctx.nodes, LVM_SHARED_QCOW2);
+  const encryption = encryptionRequest(s);
   return s.values.disks
     .filter((d) => d.kind === "new")
     .map((d) =>
@@ -70,6 +85,7 @@ export function volumeRequests(
           ctx.pools.find((p) => p.name === d.pool),
           sharedQcow2,
         )[0],
+        encryption,
       ),
     );
 }
@@ -138,7 +154,10 @@ export function requests(s: BuilderState, ctx: BuilderCtx): BuilderRequest[] {
       path: "/vms",
       body: {
         name: v.name,
-        spec: withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
+        spec: withEncryption(
+          withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
+          s,
+        ),
       },
     },
   ];
@@ -166,7 +185,10 @@ export function checkBody(
   return {
     name: v.name,
     labels: {},
-    spec: withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
+    spec: withEncryption(
+      withGpu(toSpec(v, v.start ? "running" : "stopped", sdnOf(s, ctx)), s.gpu),
+      s,
+    ),
     volumes: volumeRequests(s, ctx),
     rules: rule && !made(rule) ? [rule] : [],
   };

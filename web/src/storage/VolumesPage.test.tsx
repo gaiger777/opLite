@@ -187,6 +187,53 @@ it("copies an existing volume from the source chip into the same pool", async ()
   );
 });
 
+// 계획 103: 모든 노드가 디스크 암호화를 알고 키 공급자가 있으면 "암호화" 칩(기본 공급자 — `{}`), 목록에는 자물쇠 칩
+it("creates an encrypted volume from the encryption chip and marks encrypted volumes", async () => {
+  const node = {
+    ...NODE,
+    status: {
+      ...NODE.status,
+      features: [...(NODE.status.features ?? []), "disk-encryption"],
+      pools: { local: poolState("local") },
+    },
+  };
+  const sealed = volume("secret", "local");
+  sealed.spec = { ...sealed.spec, encryption: { provider: "local" } };
+  mockLists({ "storage-pool": [pool("local")], volume: [sealed], node: [node] });
+  let body: unknown;
+  server.use(
+    http.get(apiUrl("/key-providers"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [
+          {
+            id: "kp1",
+            name: "local",
+            revision: 1,
+            labels: {},
+            spec: { kind: { builtin: {} }, kek_id: "kek-1", default: true },
+            status: {},
+          },
+        ],
+      }),
+    ),
+    http.post(apiUrl("/volumes"), async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(task("t1", "volume-create", "v9"), { status: 202 });
+    }),
+  );
+  const user = userEvent.setup();
+  renderPage(<VolumesPage />);
+  const row = (await screen.findByText("secret")).closest("tr")!;
+  expect(within(row).getByText("Encrypted")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Create an empty volume" }));
+  const card = await screen.findByRole("form", { name: "Create an empty volume" });
+  await user.click(await within(card).findByRole("button", { name: /^Encryption/ }));
+  await user.selectOptions(within(card).getByLabelText("Encryption"), "local (default)");
+  await user.click(within(card).getByRole("button", { name: /^Create/ }));
+  await waitFor(() => expect(body).toMatchObject({ spec: { pool: "local", encryption: {} } }));
+});
+
 it("creates with one Enter in the roomiest pool and opens from ?create=1", async () => {
   const big = poolState("big", { available_bytes: 900 * 1024 ** 3, total_bytes: 1000 * 1024 ** 3 });
   mockLists({

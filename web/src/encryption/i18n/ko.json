@@ -1,0 +1,67 @@
+{
+  "keyProviders": {
+    "intro": "키 공급자는 암호화 VM·볼륨의 디스크 키를 감싸는 키 암호화 키(KEK)를 가집니다. 내장 공급자는 KEK를 클러스터 노드에 두고 종이 복구 키를 주며, KMIP 공급자는 바깥 KMS에서 받습니다.",
+    "list": "키 공급자",
+    "empty": "키 공급자가 없습니다.",
+    "emptyHint": "암호화 VM·볼륨을 만들기 전에 키 공급자를 더하세요. 첫 공급자가 기본이 됩니다.",
+    "featureOff": "아직 디스크 암호화를 모르는 노드가 있습니다. 먼저 모든 노드를 업그레이드하세요.",
+    "create": "키 공급자 더하기",
+    "kind": {
+      "builtin": "내장",
+      "kmip": "KMIP"
+    },
+    "kek": "KEK {{id}}",
+    "default": "기본",
+    "ready": "노드 {{total}}개 가운데 {{ready}}개 준비",
+    "noNodes": "노드 없음",
+    "missing": "{{node}}: {{error}}",
+    "missingNoError": "{{node}}: 아직 받지 못함",
+    "makeDefault": "기본으로",
+    "madeDefault": "{{name}}이(가) 기본 키 공급자가 되었습니다.",
+    "rotate": "키 바꾸기",
+    "rotateTitle": "{{name}}의 키를 바꿀까요?",
+    "rotateBuiltin": "새 KEK를 만들고 이 공급자를 쓰는 모든 볼륨·VM·백업의 디스크 키를 다시 감쌉니다. 디스크 데이터는 다시 쓰지 않습니다. 새 복구 키를 한 번 보여 주며, 옛 복구 키로는 지금 KEK를 되살릴 수 없습니다.",
+    "rotateKmip": "KMS에 새 키를 만들고 이 공급자를 쓰는 모든 볼륨·VM·백업의 디스크 키를 다시 감쌉니다. 디스크 데이터는 다시 쓰지 않습니다. 옛 KMS 키는 옛 백업을 위해 남깁니다.",
+    "rotated_one": "{{name}}의 키를 바꾸고 키 {{count}}개를 다시 감쌌습니다.",
+    "rotated_other": "{{name}}의 키를 바꾸고 키 {{count}}개를 다시 감쌌습니다.",
+    "restore": "복구 키로 되살리기",
+    "restoreTitle": "복구 키로 {{name}} 되살리기",
+    "restoreDescription": "모든 노드가 KEK를 잃었을 때만 씁니다(예: 모든 노드를 다시 설치한 뒤). KEK를 이 노드에 쓰고, 다른 노드는 이 노드에게서 받습니다.",
+    "recoveryKey": "복구 키",
+    "recoveryKeyHint": "공급자를 만들 때나 마지막으로 키를 바꿀 때 받은 OPK1-… 키입니다. 내려받은 .txt 파일을 불러와도 됩니다.",
+    "loadFile": ".txt 파일 불러오기",
+    "restored": "{{name}}의 KEK를 되살렸습니다.",
+    "deleteTitle": "키 공급자 {{name}}을(를) 지울까요?",
+    "deleteDescription": "볼륨이나 VM이 쓰는 동안은 지울 수 없습니다. 노드의 키 파일과 KMS의 키는 옛 백업을 위해 남깁니다.",
+    "createDescription": "새 암호화 VM·볼륨의 디스크 키를 이 공급자의 키로 감쌉니다.",
+    "name": "이름",
+    "kindLabel": "종류",
+    "kindHint": {
+      "builtin": "KEK는 클러스터 노드에만 있고 클러스터 데이터베이스에는 두지 않습니다. 종이 복구 키를 한 번 받습니다.",
+      "kmip": "KEK는 바깥 KMS(KMIP 1.4, 포트 5696)에 만들고 노드 메모리에만 둡니다."
+    },
+    "makeDefaultCheck": "기본 키 공급자로",
+    "addresses": "KMS 주소",
+    "addressesHint": "host:port를 한 줄에 하나씩, 차례로 시도합니다. 포트를 빼면 5696입니다.",
+    "ca": "서버 CA(PEM)",
+    "caHint": "이 CA가 서명한 서버만 믿습니다.",
+    "cert": "클라이언트 인증서(PEM)",
+    "certHint": "KMS는 이 인증서로 클러스터를 확인합니다.",
+    "key": "클라이언트 키(PEM)",
+    "keyHint": "클러스터 데이터베이스에 두고 다시 보여 주지 않습니다.",
+    "username": "사용자 이름(선택)",
+    "usernameHint": "암호 없이 보냅니다. 키를 사용자에 묶는 KMS를 위한 칸입니다.",
+    "created": "키 공급자 {{name}}을(를) 더했습니다.",
+    "errors": {
+      "addresses": "주소를 하나 이상 넣으세요.",
+      "pem": "PEM 블록(-----BEGIN …)을 붙여 넣으세요.",
+      "recoveryKey": "복구 키를 넣으세요."
+    },
+    "recovery": {
+      "warning": "이 키를 지금 클러스터와 떨어진 곳에 보관하세요. 한 번만 보여 줍니다. 모든 노드가 키 암호화 키를 잃으면 이 키로만 암호화 디스크를 다시 열 수 있습니다.",
+      "printTitle": "Orbivisor 키 공급자 {{name}}",
+      "confirmFirst": "먼저 복구 키를 보관했다고 확인하세요.",
+      "done": "완료"
+    }
+  }
+}

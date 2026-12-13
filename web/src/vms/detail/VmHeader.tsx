@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TerraformChip, useConfigMenu } from "@/declarative/ConfigMenu";
+import { LockChip } from "@/encryption/LockChip";
 import { exportReason } from "@/exports/exports";
 import { folderPath, folderTree } from "@/folders/folders";
 import { AskAiMenuItem } from "@/layout/assistantEntry";
@@ -39,7 +40,7 @@ import {
 import { haEnabled } from "@/vms/ha";
 import { needsRestart } from "@/vms/hotplug";
 import { fleetReady } from "@/vms/migrate";
-import { useTemplateReasons, type VmDialog } from "@/vms/VmMenu";
+import { useEncryptItem, useTemplateReasons, type VmDialog } from "@/vms/VmMenu";
 import { VmPhaseBadge } from "@/vms/VmPhaseBadge";
 
 // 다른 클러스터로 옮기는 중·받는 중의 단계 줄(계획 90-9): 그때만 부품과 문구(`fleet/i18n`)를 받는다.
@@ -133,6 +134,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
   const ips = useVmAddresses()(vm);
   const vcpus = (vm.spec.cpu.sockets ?? 1) * vm.spec.cpu.cores;
   const exportable = can("vm.export");
+  const encryptItem = useEncryptItem(vm);
   // 설정 기록·YAML 내보내기(계획 73)·원본 보기는 VM을 읽을 수 있으면 늘 있으므로 케밥도 늘 있다.
   const menu = (
     <>
@@ -154,6 +156,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           onSelect={() => setConfirm(template ? "untemplate" : "template")}
         >
           {template ? t("templates.revert") : t("templates.convert")}
+        </ReasonMenuItem>
+      )}
+      {write && encryptItem && (
+        <ReasonMenuItem reason={encryptItem.reason} onSelect={() => setConfirm(encryptItem.which)}>
+          {t(`encryption.${encryptItem.which}`)}
         </ReasonMenuItem>
       )}
       {/* OVA로 내보내기(계획 72): 꺼진 VM(템플릿도), 그 VM의 vm.export. 대화상자는 내보내기 보기가 연다(진행과
@@ -193,6 +200,7 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           <VmPhaseBadge vm={vm} />
           {haEnabled(vm.spec) && <Badge variant="outline">{t("vms.ha")}</Badge>}
           {template && <Badge variant="secondary">{t("vms.template")}</Badge>}
+          <LockChip item={vm} />
           {/* 실행 중에 적용하지 못한 하드웨어 변경이 있다. */}
           {needsRestart(vm) && <Badge variant="secondary">{t("vms.restartNeeded")}</Badge>}
           <TerraformChip labels={vm.labels} />

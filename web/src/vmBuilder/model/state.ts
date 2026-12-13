@@ -46,6 +46,8 @@ export interface BuilderState {
   missed?: Missed[];
   /** GPU 칸의 청구 초안(계획 94-8b — 빈 VM 바탕만, 없으면 GPU 없음) */
   gpu?: GpuDraft;
+  /** 암호화 칸(계획 103 — 빈 VM 바탕만, 없으면 평문). `provider`가 비면 기본 키 공급자 */
+  encryption?: { provider: string };
 }
 
 /** 용도 카드가 얹지 못한 것: OS 프리셋(놓기 규칙이 거절), 새 디스크(쓸 풀 없음), NIC(쓸 네트워크 없음 — NAT로) */

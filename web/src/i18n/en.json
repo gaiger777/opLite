@@ -205,7 +205,17 @@
     "memory_risk_unacknowledged": "A memory ratio above ×1.0 needs the risk acknowledged (memory cannot be reclaimed, so VMs may be killed).",
     "invalid_overcommit": "The overcommit ratio is out of range (CPU ×1.0–×16.0, memory ×0.5–×1.5).",
     "overcommit": "No node has room to start this VM within the overcommit limits right now. You can create it, but starting it is blocked.",
-    "invalid_sdn_auto": "The SDN automatic management settings are not valid."
+    "invalid_sdn_auto": "The SDN automatic management settings are not valid.",
+    "no_key_provider": "There is no key provider. Add one in Settings › Key providers first.",
+    "key_provider_in_use": "Volumes or VMs still use this key provider.",
+    "key_provider_default": "Make another key provider the default first.",
+    "recovery_key_mismatch": "This recovery key does not belong to the key provider's current key.",
+    "kms_unreachable": "Cannot reach the KMS (KMIP server).",
+    "kms_error": "The KMS refused the request or answered unexpectedly.",
+    "vm_encrypted": "The VM is already encrypted.",
+    "vm_not_encrypted": "The VM is not encrypted.",
+    "vtpm_encrypted": "The VM's vTPM state is encrypted and cannot be carried over.",
+    "disk_not_encrypted": "An encrypted VM can use only encrypted disks."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -374,7 +384,9 @@
     "fleetSearch": "Search",
     "fleetMoves": "Moves",
     "fleetConnections": "Connections",
-    "fleetKeywords": "fleet, remote clusters, multi-cluster, all clusters"
+    "fleetKeywords": "fleet, remote clusters, multi-cluster, all clusters",
+    "keyProviders": "Key providers",
+    "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS"
   },
   "header": {
     "language": "Language",
@@ -531,7 +543,9 @@
       "volume-snapshot": "Take volume snapshot {{target}}",
       "volume-snapshot-delete": "Delete volume snapshot {{target}}",
       "volume-copy": "Copy into volume {{target}}",
-      "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)"
+      "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)",
+      "vm-encrypt": "Encrypt {{target}}",
+      "vm-decrypt": "Remove encryption from {{target}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -5526,6 +5540,7 @@
       "qr": "Recovery key of {{name}} as a QR code",
       "copy": "Copy the recovery key",
       "print": "Print",
+      "download": "Download (.txt)",
       "printTitle": "Orbivisor backup store {{name}}",
       "printBlocked": "The print window was blocked. Allow pop-ups, or copy the key.",
       "saved": "I have stored the recovery key",
@@ -6535,5 +6550,23 @@
   },
   "splitButton": {
     "more": "Other ways besides {{action}}"
+  },
+  "encryption": {
+    "chip": "Encrypted",
+    "chipTitle": "Disks and vTPM are encrypted (key provider {{provider}})",
+    "encrypt": "Encrypt",
+    "decrypt": "Remove encryption",
+    "encryptTitle": "Encrypt {{name}}?",
+    "decryptTitle": "Remove encryption from {{name}}?",
+    "encryptDescription": "Each disk is copied into a new encrypted volume in the same pool and swapped in; the old volume is deleted. The vTPM state is encrypted from its next save. While a disk is copied its pool needs room for one more copy.",
+    "decryptDescription": "Each disk is copied into a new plain (unencrypted) volume in the same pool and swapped in; the old encrypted volume is deleted. Not possible while the VM has vTPM state.",
+    "snapshotsFirst_one": "Delete the VM's snapshot first ({{count}}).",
+    "snapshotsFirst_other": "Delete the VM's snapshots first ({{count}}).",
+    "provider": "Key provider",
+    "providerDefault": "{{name}} (default)",
+    "noProvider": "There is no key provider yet. Add one in Settings › Key providers.",
+    "nodeReady_one": "Disk keys: {{count}} ready",
+    "nodeReady_other": "Disk keys: {{count}} ready",
+    "nodeError": "Key provider {{provider}}: {{error}}"
   }
 }

@@ -446,6 +446,16 @@
       "security-group": "New security group",
       "iso": "Upload or download an ISO",
       "waiting": "Made {{name}} — it goes into this slot once it shows up in the list."
+    },
+    "encrypt": {
+      "slot": "Encryption",
+      "on": "Encrypted",
+      "offHint": "Disks and vTPM in plain form",
+      "toggle": "Encrypt disks and vTPM",
+      "hint": "New disks are created as encrypted volumes and the vTPM state is encrypted with a key from the key provider. Disks you attach must already be encrypted.",
+      "featureOff": "Not every node supports disk encryption yet.",
+      "noProvider": "There is no key provider yet.",
+      "openSettings": "Add a key provider"
     }
   }
 }

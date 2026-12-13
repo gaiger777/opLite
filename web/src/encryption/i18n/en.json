@@ -1,0 +1,67 @@
+{
+  "keyProviders": {
+    "intro": "Key providers hold the key-encryption key (KEK) that wraps the disk keys of encrypted VMs and volumes. Built-in keeps the KEK on the cluster's nodes with a paper recovery key; KMIP gets it from an external KMS.",
+    "list": "Key providers",
+    "empty": "No key providers.",
+    "emptyHint": "Add a key provider before creating encrypted VMs or volumes. The first one becomes the default.",
+    "featureOff": "Not every node supports disk encryption yet. Upgrade all nodes first.",
+    "create": "Add key provider",
+    "kind": {
+      "builtin": "Built-in",
+      "kmip": "KMIP"
+    },
+    "kek": "KEK {{id}}",
+    "default": "Default",
+    "ready": "Ready on {{ready}} of {{total}} nodes",
+    "noNodes": "No nodes",
+    "missing": "{{node}}: {{error}}",
+    "missingNoError": "{{node}}: not fetched yet",
+    "makeDefault": "Make default",
+    "madeDefault": "{{name}} is now the default key provider.",
+    "rotate": "Rotate key",
+    "rotateTitle": "Rotate the key of {{name}}?",
+    "rotateBuiltin": "Makes a new KEK and re-wraps the disk keys of every volume, VM and backup that uses this provider. Disk data is not rewritten. A new recovery key is shown once — the old recovery key no longer restores the current KEK.",
+    "rotateKmip": "Creates a new key on the KMS and re-wraps the disk keys of every volume, VM and backup that uses this provider. Disk data is not rewritten. Old KMS keys are kept for old backups.",
+    "rotated_one": "Rotated the key of {{name}} and re-wrapped {{count}} key.",
+    "rotated_other": "Rotated the key of {{name}} and re-wrapped {{count}} keys.",
+    "restore": "Restore from recovery key",
+    "restoreTitle": "Restore {{name}} from its recovery key",
+    "restoreDescription": "Use this only when every node has lost the KEK (for example after reinstalling all nodes). The KEK is written to this node and the other nodes fetch it from here.",
+    "recoveryKey": "Recovery key",
+    "recoveryKeyHint": "OPK1-…, as shown when the provider was created or last rotated. You can also load the downloaded .txt file.",
+    "loadFile": "Load .txt file",
+    "restored": "Restored the KEK of {{name}}.",
+    "deleteTitle": "Delete key provider {{name}}?",
+    "deleteDescription": "Not possible while volumes or VMs use it. Key files on the nodes and keys on the KMS are kept for old backups.",
+    "createDescription": "The disk keys of new encrypted VMs and volumes are wrapped with this provider's key.",
+    "name": "Name",
+    "kindLabel": "Type",
+    "kindHint": {
+      "builtin": "The KEK stays on the cluster's nodes, never in the cluster database. You get a paper recovery key once.",
+      "kmip": "The KEK is created on an external KMS (KMIP 1.4, port 5696) and kept only in node memory."
+    },
+    "makeDefaultCheck": "Make this the default key provider",
+    "addresses": "KMS addresses",
+    "addressesHint": "host:port, one per line, tried in order. The port defaults to 5696.",
+    "ca": "Server CA (PEM)",
+    "caHint": "Only servers signed by this CA are trusted.",
+    "cert": "Client certificate (PEM)",
+    "certHint": "The KMS authenticates the cluster with this certificate.",
+    "key": "Client key (PEM)",
+    "keyHint": "Kept in the cluster database and never shown again.",
+    "username": "Username (optional)",
+    "usernameHint": "Sent without a password, for KMS servers that map keys to users.",
+    "created": "Added key provider {{name}}.",
+    "errors": {
+      "addresses": "Enter at least one address.",
+      "pem": "Paste a PEM block (-----BEGIN …).",
+      "recoveryKey": "Enter the recovery key."
+    },
+    "recovery": {
+      "warning": "Store this key now, away from the cluster. It is shown only once. If every node loses the key-encryption key, encrypted disks can be opened again only with this key.",
+      "printTitle": "Orbivisor key provider {{name}}",
+      "confirmFirst": "Confirm that you have stored the recovery key first.",
+      "done": "Done"
+    }
+  }
+}
