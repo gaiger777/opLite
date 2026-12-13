@@ -27,6 +27,10 @@ pub struct Host {
     pub qemu_user: orbivisor_driver::QemuUser,
     /// VM QEMU를 SELinux MCS로 가르는지(계획 98-6, [`Host::detect_sandbox`])
     pub mcs: orbivisor_driver::selinux::Mcs,
+    /// VM QEMU마다 core scheduling 쿠키를 만드는지(계획 99 §2, [`Host::detect_sandbox`])
+    pub core_sched: orbivisor_types::node::CoreScheduling,
+    /// VM 메모리를 KSM으로 합치게 두는지(계획 99 §3, `[hypervisor] ksm`)
+    pub ksm: bool,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -72,6 +76,8 @@ impl Host {
             sandbox: false,
             qemu_user: orbivisor_driver::QemuUser::Root,
             mcs: orbivisor_driver::selinux::Mcs::Off,
+            core_sched: orbivisor_types::node::CoreScheduling::Off,
+            ksm: config.hypervisor.ksm,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -98,6 +104,15 @@ impl Host {
         );
         if let orbivisor_driver::selinux::Mcs::Unavailable(why) = &self.mcs {
             tracing::warn!("VMs are not separated with SELinux on this node: {why}");
+        }
+        if cfg!(target_os = "linux") {
+            self.core_sched =
+                orbivisor_driver::core_sched::resolve(config.hypervisor.core_scheduling);
+            if self.core_sched == orbivisor_types::node::CoreScheduling::Unsupported {
+                tracing::warn!(
+                    "this kernel cannot do core scheduling; VMs may share SMT sibling cores"
+                );
+            }
         }
         if config.hypervisor.ksm && cfg!(target_os = "linux") {
             start_ksm(std::path::Path::new("/sys"));
@@ -153,6 +168,8 @@ impl Host {
             error,
             mcs,
             mcs_error,
+            core_scheduling: Some(self.core_sched),
+            ksm: self.ksm,
         })
     }
 
@@ -166,6 +183,7 @@ impl Host {
             sandbox: self.sandbox,
             user: self.qemu_user.clone(),
             mcs: self.mcs.clone(),
+            core_sched: self.core_sched == orbivisor_types::node::CoreScheduling::On,
             swtpm: self.swtpm.clone(),
         }
     }

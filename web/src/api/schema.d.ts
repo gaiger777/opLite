@@ -10605,6 +10605,11 @@ export interface components {
             /** @description 같은 클러스터의 다른 백업 저장소 이름 */
             store: string;
         };
+        /**
+         * @description 노드의 core scheduling 상태(계획 99 §2)
+         * @enum {string}
+         */
+        CoreScheduling: "on" | "no_smt" | "unsupported" | "off";
         /** @description 아키텍처 하나의 클러스터 기준 */
         CpuBaselineInfo: {
             arch: components["schemas"]["Arch"];
@@ -22600,8 +22605,12 @@ export interface components {
         };
         /** @description VM QEMU의 격리(계획 98). 노드가 시작할 때 정하고 그 뒤에 켜는 VM에 건다(이미 돌던 VM은 다시 켤 때 바뀐다). */
         QemuIsolation: {
+            /** @description SMT 형제 코어 가르기(계획 99 §2 — VM마다 core scheduling 쿠키). 없으면 옛 노드다. */
+            core_scheduling?: components["schemas"]["CoreScheduling"];
             /** @description 설정한 사용자로 내릴 수 없어 이 노드에서 VM을 켜지 않는 까닭(`qemu_user_unavailable`) */
             error?: string;
+            /** @description VM 메모리를 KSM으로 합치게 둔다(계획 99 §3, `[hypervisor] ksm`). 거짓이면 `mem-merge=off`. */
+            ksm?: boolean;
             /** @description VM QEMU를 SELinux MCS로 가른다(`svirt_t`, VM마다 범주 — 계획 98-6) */
             mcs?: boolean;
             /** @description SELinux가 켜졌지만 가르지 못하는 까닭(정책 모듈이 없음 등 — VM은 가르지 않고 돈다) */

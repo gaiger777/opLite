@@ -165,6 +165,10 @@ pub struct HypervisorSection {
     /// 대신 그 위험을 받아들이고, 노드의 KSM(`/sys/kernel/mm/ksm/run`)이 꺼져 있으면 켠다. 이미 도는 VM은 다시 켤 때 바뀐다.
     #[serde(default)]
     pub ksm: bool,
+    /// VM QEMU마다 core scheduling 쿠키를 만든다(계획 99 §2): SMT 형제 코어에서 다른 VM·노드 프로세스와 함께 돌지 않는다.
+    /// 기본은 켬. SMT가 없으면 할 일이 없고, 커널이 못 하면(5.14 전, `CONFIG_SCHED_CORE` 없음) 경고하고 없이 띄운다.
+    #[serde(default = "default_sandbox")]
+    pub core_scheduling: bool,
     /// TCG 노드의 VM마다 번역 캐시 크기(MiB, 계획 99 §5). 기본 128, 0이면 QEMU 기본(1 GiB까지). KVM·HVF는 쓰지 않는다.
     #[serde(default = "default_tcg_tb_size_mib")]
     pub tcg_tb_size_mib: u32,
@@ -190,6 +194,7 @@ impl Default for HypervisorSection {
             qemu_user: default_qemu_user(),
             selinux: default_sandbox(),
             ksm: false,
+            core_scheduling: default_sandbox(),
             tcg_tb_size_mib: default_tcg_tb_size_mib(),
             swtpm: None,
             swtpm_setup: None,

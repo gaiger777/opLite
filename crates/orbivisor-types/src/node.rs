@@ -262,6 +262,29 @@ pub struct QemuIsolation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub mcs_error: Option<String>,
+    /// SMT 형제 코어 가르기(계획 99 §2 — VM마다 core scheduling 쿠키). 없으면 옛 노드다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub core_scheduling: Option<CoreScheduling>,
+    /// VM 메모리를 KSM으로 합치게 둔다(계획 99 §3, `[hypervisor] ksm`). 거짓이면 `mem-merge=off`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub ksm: bool,
+}
+
+/// 노드의 core scheduling 상태(계획 99 §2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CoreScheduling {
+    /// VM마다 다른 쿠키 — SMT 형제 코어에서 다른 VM(과 노드 프로세스)이 함께 돌지 않는다.
+    On,
+    /// SMT가 없거나 꺼진 노드 — 가를 형제 코어가 없다.
+    NoSmt,
+    /// 커널이 core scheduling을 못 한다(5.14 전이거나 `CONFIG_SCHED_CORE` 없음) — 가르지 않고 돈다.
+    Unsupported,
+    /// `[hypervisor] core_scheduling = false`
+    Off,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.

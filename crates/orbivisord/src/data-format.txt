@@ -302,3 +302,5 @@
 1 ee5abe9bfcd39efacf2361de5053f68134b9be8deef2bf96caf84bbe20597930
 # 계획 102-4: 인벤토리 개수에 security_group(API 응답만, 저장 자료 그대로) → 같은 번호
 1 d829f9ed9347d8447f99129808993b11400b9bd768a1a3cfefc0253a2bef51fe
+# 계획 99-2: 노드 상태 qemu_isolation에 core_scheduling·ksm(없어도 읽음) → 같은 번호
+1 1cc32b81c977b6b47219cced0d9f1d1563062df0cdee8cb454fb802f0cd02866
