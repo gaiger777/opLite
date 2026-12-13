@@ -463,10 +463,11 @@ pub(crate) enum FolderCmd {
         #[arg(long, value_enum, default_value = "vm")]
         kind: Tree,
     },
-    /// 폴더를 만든다(`/teamA/prod`면 `/teamA` 아래 `prod`). 부모의 `inventory.folder`가 필요하다.
+    /// 폴더를 만든다(`/teamA/prod`면 `/teamA` 아래 `prod`). 부모의 `inventory.folder`가 필요하다. 기본은 공간이다(계획
+    /// 102 — 모든 노드가 `spaces-only`를 알면 서버가 다른 종류도 공간으로 만든다).
     Create {
         path: String,
-        #[arg(long, value_enum, default_value = "vm")]
+        #[arg(long, value_enum, default_value = "workspace")]
         kind: Tree,
         #[command(flatten)]
         quota: Box<QuotaArgs>,
@@ -785,12 +786,9 @@ pub(crate) async fn folder(
             if json_out {
                 print_json(out, &created)?;
             } else {
-                // `workspace:/a`처럼 트리를 앞에 쓴 경로는 그대로(트리를 두 번 쓰지 않게)
-                let shown = if split_tree(&path).0.is_some() {
-                    path.clone()
-                } else {
-                    format!("{tree}:{path}")
-                };
+                // 만든 종류로 보인다(계획 102: 서버가 종류 폴더를 공간으로 만들 수 있다).
+                let made = created["spec"]["kind"].as_str().unwrap_or(tree);
+                let shown = format!("{made}:{}", split_tree(&path).1);
                 writeln!(out, "folder {shown} created ({})", cell(&created["id"]))?;
             }
         }
@@ -2262,9 +2260,20 @@ mod tests {
     #[tokio::test]
     async fn folder_commands_send_ids() {
         let (client, seen) = api().await;
-        let out = run(&client, &["folder", "create", "/teamA/dev", "--vms", "5"])
-            .await
-            .unwrap();
+        let out = run(
+            &client,
+            &[
+                "folder",
+                "create",
+                "/teamA/dev",
+                "--kind",
+                "vm",
+                "--vms",
+                "5",
+            ],
+        )
+        .await
+        .unwrap();
         assert_eq!(out, "folder vm:/teamA/dev created (new-id)\n");
         assert_eq!(
             seen.lock().unwrap().last().unwrap().body,
@@ -2275,6 +2284,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out, "folder workspace:/lab created (new-id)\n");
+        // 계획 102: 기본 종류는 공간
+        run(&client, &["folder", "create", "/lab2"]).await.unwrap();
+        assert_eq!(
+            seen.lock().unwrap().last().unwrap().body,
+            json!({ "name": "lab2", "kind": "workspace" })
+        );
 
         let out = run(&client, &["folder", "tree"]).await.unwrap();
         assert_eq!(

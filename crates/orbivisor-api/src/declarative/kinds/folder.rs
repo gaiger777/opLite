@@ -137,7 +137,7 @@ impl Adapter for FolderAdapter {
                 parent: spec.parent,
                 quota: spec.quota,
             };
-            let (_, Json(folder)) = Box::pin(create_folder(
+            let (_, _, Json(folder)) = Box::pin(create_folder(
                 State(state.clone()),
                 principal.clone(),
                 AuditNote::detached(),

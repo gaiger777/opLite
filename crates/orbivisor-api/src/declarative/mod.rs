@@ -309,7 +309,20 @@ pub async fn apply(
     state
         .authz
         .require_anywhere(&principal, Privilege::SystemRead)?;
-    let (req, documents) = read_request(body).await?;
+    let (req, mut documents) = read_request(body).await?;
+    // 계획 102: 종류 폴더가 없어졌으므로 폴더 문서의 종류(`vm`·`network`…)는 공간으로 읽는다(같은 경로의 공간과 맞는다).
+    if crate::folders::spaces_only(&state)? {
+        for doc in documents
+            .iter_mut()
+            .filter(|d| d.kind == ManifestKind::Folder)
+        {
+            if let Some(kind) = doc.spec.get_mut("kind")
+                && kind.as_str().is_some_and(|k| k != "workspace")
+            {
+                *kind = serde_json::Value::String("workspace".into());
+            }
+        }
+    }
     let request = plan::Request {
         documents,
         apply_set: req.apply_set.clone(),

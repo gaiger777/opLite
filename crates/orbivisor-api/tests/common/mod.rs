@@ -332,6 +332,20 @@ impl Env {
         login_at(&self.base, user, password).await
     }
 
+    /// 이 노드가 기능 `feature`를 모르는 것처럼(섞인 판 흉내 — 옛 노드가 남은 클러스터의 동작을 볼 때)
+    pub async fn without_feature(&self, feature: &str) {
+        let mut node = self
+            .cluster
+            .get::<orbivisor_types::node::NodeSpec>(self.node)
+            .unwrap()
+            .unwrap();
+        node.status.features.retain(|f| f != feature);
+        self.cluster
+            .update_status::<orbivisor_types::node::NodeSpec>(self.node, &node.status)
+            .await
+            .unwrap();
+    }
+
     pub async fn admin(&self) -> Client {
         self.login("admin", ADMIN_PASSWORD).await
     }

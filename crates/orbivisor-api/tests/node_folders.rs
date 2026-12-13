@@ -119,6 +119,9 @@ fn names(list: &Value) -> Vec<String> {
 #[tokio::test]
 async fn a_host_folder_grant_delegates_maintenance_only() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     add_node(&env, "n2").await;
     let rack = folder(&admin, "rack-a", "host").await;

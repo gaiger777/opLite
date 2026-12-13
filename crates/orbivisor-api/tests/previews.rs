@@ -445,6 +445,9 @@ async fn effective_shows_scope_and_sources() {
 #[tokio::test]
 async fn audit_filters_by_folder() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let team = folder(&admin, "team-a", "vm", None, Value::Null).await;
     folder(&admin, "team-ab", "vm", None, Value::Null).await;

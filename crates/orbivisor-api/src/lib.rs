@@ -124,6 +124,7 @@ mod simulate;
 mod simulate_api;
 mod snapshot_reserve;
 mod snapshots;
+mod spaces;
 mod state;
 pub mod stores;
 mod subscription;

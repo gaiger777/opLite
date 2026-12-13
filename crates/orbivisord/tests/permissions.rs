@@ -123,8 +123,12 @@ async fn folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node() {
         }
         d.ctl(&args).await.unwrap();
     }
-    let tree = d.ctl(&["folder", "tree", "--kind", "vm"]).await.unwrap();
-    assert_eq!(tree, "vm:/\n  teamA\n  teamB\n");
+    // 계획 102: `folder create`는 공간을 만든다.
+    let tree = d
+        .ctl(&["folder", "tree", "--kind", "workspace"])
+        .await
+        .unwrap();
+    assert_eq!(tree, "workspace:/\n  teamA\n  teamB\n");
     assert_eq!(
         names(&d.ctl_json(&["vm", "list", "--folder", "/teamA"]).await),
         ["a1"]
@@ -169,7 +173,7 @@ async fn folder_grants_quotas_scoped_tokens_and_two_factor_on_one_node() {
             .is_some_and(|l| l.split_whitespace().skip(1).eq([
                 "group:team-a",
                 "operator",
-                "vm:/teamA",
+                "workspace:/teamA",
                 "true"
             ])),
         "{grants}"

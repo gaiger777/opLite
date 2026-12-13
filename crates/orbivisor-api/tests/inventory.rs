@@ -69,6 +69,9 @@ struct World {
 
 async fn world() -> World {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let team = folder(&admin, "team-a", "workspace", None).await;
     let legacy = folder(&admin, "legacy", "vm", Some(&team)).await;
