@@ -73,6 +73,7 @@ impl std::fmt::Debug for RestoreKeyProviderRequest {
 /// 만들기·회전의 답: 공급자와 지금 KEK의 복구 키(이때 한 번만 보인다 — 다시 볼 수 없다)
 #[derive(Serialize, ToSchema)]
 pub struct KeyProviderWithRecovery {
+    #[schema(inline)]
     pub provider: KeyProvider,
     /// 종이 복구 키(`OPK1-…`, builtin만 — kmip은 KMS가 백업이라 없다). 모든 노드가 KEK를 잃으면
     /// `POST /key-providers/restore`에 준다.

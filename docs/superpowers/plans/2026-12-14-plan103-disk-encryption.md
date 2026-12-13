@@ -155,8 +155,8 @@
 - 오류 문구(`no_key_provider`·`key_provider_in_use`·`key_provider_default`(고정 설명)·`recovery_key_mismatch`·`kms_*`·
   `vm_encrypted`·`vm_not_encrypted`·`vtpm_encrypted`·`disk_not_encrypted`), Task 이름 `vm-encrypt|decrypt`, 감사 경로 이름
   7개(`/key-providers…`·`/vms/{key}/encrypt|decrypt` — 103-1~4에서 빠져 `describe.test`가 실패하던 것)를 더했다.
-- `pnpm gen:api`는 바뀐 것이 없었다(103-4가 이미 다시 만듦). `KeyProviderWithRecovery.provider`의 생성 타입이 utoipa 제네릭 탓에
-  `GrantSpec`이라 `providerOf`로 바로잡아 읽는다.
+- `KeyProviderWithRecovery.provider`의 생성 타입이 utoipa 제네릭 이름 겹침으로 `GrantSpec`이 됐다 — 칸에 `#[schema(inline)]`을
+  달아 바로잡음(웹의 형 변환 우회는 뺌).
 - CLI: `--encrypt[=PROVIDER]`는 `=`이 있어야 값을 받는다(띄어 쓴 다음 인자를 먹지 않게). `vm encrypt VM [--provider P]
   [--no-wait]`·`vm decrypt VM [--no-wait]`(기본은 Task를 기다림). `key-provider list`의 READY는 KEK를 가진 노드 / 위트니스를 뺀 노드.
   `create kmip`은 PEM 파일을 읽어 넣고 PEM이 아니면 보내기 전에 오류. `restore --recovery-key-file`은 `OPK1-` 줄(없으면 첫 줄).

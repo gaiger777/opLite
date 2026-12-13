@@ -16454,7 +16454,22 @@ export interface components {
         KeyProviderStatus: Record<string, never>;
         /** @description 만들기·회전의 답: 공급자와 지금 KEK의 복구 키(이때 한 번만 보인다 — 다시 볼 수 없다) */
         KeyProviderWithRecovery: {
-            provider: components["schemas"]["Resource"];
+            /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+            provider: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                spec: components["schemas"]["KeyProviderSpec"];
+                status: components["schemas"]["KeyProviderStatus"];
+            };
             /**
              * @description 종이 복구 키(`OPK1-…`, builtin만 — kmip은 KMS가 백업이라 없다). 모든 노드가 KEK를 잃으면
              *     `POST /key-providers/restore`에 준다.

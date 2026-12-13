@@ -31,12 +31,9 @@ export async function refreshKeyProviders(queryClient: QueryClient) {
   await queryClient.invalidateQueries({ queryKey: KEY_PROVIDERS_KEY });
 }
 
-/**
- * 만들기·회전 답(`KeyProviderWithRecovery`)의 공급자. 생성된 타입은 utoipa 제네릭 탓에 엉뚱한 스펙(`GrantSpec`)을 적으므로
- * 여기서 바로잡는다.
- */
+/** 만들기·회전 답(`KeyProviderWithRecovery`)의 공급자 */
 export function providerOf(out: Schemas["KeyProviderWithRecovery"]): KeyProvider {
-  return out.provider as unknown as KeyProvider;
+  return out.provider;
 }
 
 /** 모든 노드가 디스크 암호화를 안다 */
