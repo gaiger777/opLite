@@ -325,8 +325,9 @@ async fn many_connections_share_one_stream_per_node() {
     // 구독은 연결마다 따로 처리되므로 모두 받을 때까지 틱을 보낸다. 연결 50개가 모두 받지만 노드 흐름은 하나다.
     let sender = ticks.clone();
     let pump = tokio::spawn(async move {
-        for i in 1.. {
-            let at = i * 5_000;
+        let mut at = 0;
+        loop {
+            at += 5_000;
             let _ = sender.send(Arc::new(MetricsTick {
                 at,
                 node: Some(node_sample(at)),
