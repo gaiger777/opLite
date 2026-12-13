@@ -23,7 +23,9 @@ use orbivisor_types::auth::{ApiTokenSpec, UserSpec};
 use orbivisor_types::authz::{
     AccessRoleSpec, GrantSpec, GrantTarget, GroupSpec, PrincipalRef, PrivSet, Privilege,
 };
-use orbivisor_types::authz_eval::{AuthzSnapshot, AuthzTarget, FolderNode, UserEntry};
+use orbivisor_types::authz_eval::{
+    AuthzSnapshot, AuthzTarget, FolderNode, UserEntry, object_target,
+};
 use orbivisor_types::folder::{Folder, FolderSpec};
 use orbivisor_types::network::Network;
 use orbivisor_types::resource::{Kind, ResourceSpec};
@@ -33,7 +35,7 @@ use uuid::Uuid;
 
 use index::Lru;
 pub use index::{EffectiveIndex, Layers};
-pub use owners::{Owned, Owners, network_target, pool_target};
+pub use owners::{Owned, Owners, VolumeSpecRef, network_target, pool_target};
 
 use crate::auth::Principal;
 use crate::error::ApiError;
@@ -132,11 +134,12 @@ macro_rules! object_in_folder {
     ($($ty:ty),*) => {$(
         impl AuthzObject for $ty {
             fn authz_target(&self) -> AuthzTarget {
-                AuthzTarget::Object {
-                    kind: <<$ty as HasSpec>::Spec as ResourceSpec>::KIND,
-                    id: self.id,
-                    folder: self.spec.folder,
-                }
+                object_target(
+                    <<$ty as HasSpec>::Spec as ResourceSpec>::KIND,
+                    self.id,
+                    self.spec.folder,
+                    false,
+                )
             }
 
             fn not_found(&self) -> ApiError {
@@ -156,7 +159,6 @@ impl<S: ResourceSpec> HasSpec for orbivisor_types::resource::Resource<S, S::Stat
 }
 
 object_in_folder!(
-    Vm,
     Network,
     StoragePool,
     orbivisor_types::router::Router,
@@ -166,6 +168,17 @@ object_in_folder!(
     orbivisor_types::node::Node,
     orbivisor_types::gpu::NodeGroup
 );
+
+/// VM: 폴더가 없는 템플릿은 공용이다(계획 102).
+impl AuthzObject for Vm {
+    fn authz_target(&self) -> AuthzTarget {
+        object_target(Kind::Vm, self.id, self.spec.folder, self.spec.template)
+    }
+
+    fn not_found(&self) -> ApiError {
+        missing::<orbivisor_types::vm::VmSpec>(&self.name)
+    }
+}
 
 impl AuthzObject for Folder {
     fn authz_target(&self) -> AuthzTarget {
@@ -483,20 +496,48 @@ impl Authz {
         Ok(())
     }
 
-    /// 볼륨을 만들 풀의 `storage.allocate`. 없는 풀은 보지 않는다(검증이 400을 낸다).
+    /// VM 디스크(VM에 붙는 새 볼륨)를 만들 풀의 `storage.allocate`. 없는 풀은 보지 않는다(검증이 400을 낸다).
     pub fn require_pool(&self, principal: &Principal, name: &str) -> Result<(), ApiError> {
         let target = pool_target(&self.cluster, name)?;
         if target == AuthzTarget::Root {
             return Ok(());
         }
-        self.require(
+        self.require_vm_disk_pool(
             principal,
-            Privilege::StorageAllocate,
             &Found {
                 owned: Owned::object(target),
                 missing: format!("storage pool {name:?} not found"),
             },
         )
+    }
+
+    /// VM 디스크를 만들 풀: 그 풀의 `storage.allocate`, 또는 공용 풀이면 공간 구성원(계획 102 — 디스크는 VM에 붙어 VM을
+    /// 따르므로 남의 것에 닿지 않는다). 따로 두는 볼륨(`POST /volumes`)은 이것을 쓰지 않는다.
+    pub fn require_vm_disk_pool(
+        &self,
+        principal: &Principal,
+        pool: &impl AuthzObject,
+    ) -> Result<(), ApiError> {
+        if matches!(pool.authz_target(), AuthzTarget::Shared { .. })
+            && self.index(Subject::from(principal))?.is_member()
+        {
+            return Ok(());
+        }
+        self.require(principal, Privilege::StorageAllocate, pool)
+    }
+
+    /// 루트에서 읽거나(`system.read`) 공간 구성원이다(계획 102 — 이미지 카탈로그처럼 공용인 클러스터 목록).
+    pub fn require_root_or_member(&self, principal: &Principal) -> Result<(), ApiError> {
+        let index = self.index(Subject::from(principal))?;
+        if index.is_member()
+            || index
+                .get(&AuthzTarget::Root)
+                .contains(Privilege::SystemRead)
+        {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden())
+        }
     }
 
     /// VM 디스크로 붙일 볼륨마다 `storage.allocate`(볼륨의 주인 — 붙은 VM 또는 풀). 없는 볼륨은 보지 않는다.
@@ -512,7 +553,8 @@ impl Authz {
             else {
                 continue;
             };
-            let target = Owners::around_volume(&self.cluster, &v.name, &v.spec.pool)?;
+            let target =
+                Owners::around_volume(&self.cluster, &VolumeSpecRef::of(&v.name, &v.spec))?;
             self.require(
                 principal,
                 Privilege::StorageAllocate,
@@ -538,7 +580,8 @@ impl Authz {
             else {
                 continue;
             };
-            let target = Owners::around_volume(&self.cluster, &v.name, &v.spec.pool)?;
+            let target =
+                Owners::around_volume(&self.cluster, &VolumeSpecRef::of(&v.name, &v.spec))?;
             self.require(
                 principal,
                 Privilege::SystemRead,

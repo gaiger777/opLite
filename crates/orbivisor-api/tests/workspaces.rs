@@ -141,7 +141,9 @@ async fn one_workspace_one_grant_covers_every_kind() {
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
     network(&admin, "a-lan", None).await;
-    network(&admin, "b-lan", None).await;
+    // 루트 네트워크는 구성원에게 공용(계획 102)이라 b-lan은 다른 공간에 둔다.
+    let team_b = folder(&admin, "team-b", "workspace", None).await;
+    network(&admin, "b-lan", Some(&team_b)).await;
     pool(&env, &admin, "a-pool", None).await;
     // 세 트리의 항목을 한 번에 공간으로
     let moved = move_items(

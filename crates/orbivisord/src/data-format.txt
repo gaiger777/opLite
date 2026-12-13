@@ -296,3 +296,5 @@
 1 10597799d3492ac25fb8f4c40980762fc4b410add4d80c3bbf830a9fcc3f88fe
 # 계획 98-6: QemuIsolation.mcs·mcs_error(없으면 안 씀, 옛 노드는 무시) → 앞 판이 풂, 같은 번호
 1 390fd1be6455378aa0744bcaaa45e8edbece73d482df4f84b5b36257573504d8
+# 계획 102: MyPermissions.shared·PrivilegeSource::Shared(API 응답만, 저장하지 않음) → 앞 판이 풂, 같은 번호
+1 e563eea3998956e5e9d97d87b1ccc43515efcc062cc2705f553f98fa77780a61

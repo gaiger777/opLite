@@ -113,7 +113,9 @@ pub(crate) fn require_at(
                 missing: format!("folder {f} not found"),
             },
         ),
-        AuthzTarget::Object { .. } => state.authz.require(principal, privilege, &target),
+        AuthzTarget::Object { .. } | AuthzTarget::Shared { .. } => {
+            state.authz.require(principal, privilege, &target)
+        }
     }
 }
 

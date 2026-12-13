@@ -562,7 +562,14 @@ async fn routers_follow_network_folders() {
     let admin = env.admin().await;
     ready_sdn(&env).await;
     physnet_ready(&env).await;
-    let (status, body) = admin.post("/networks", ext_network()).await;
+    // 루트 네트워크는 공간 구성원에게 공용(계획 102)이라 외부 네트워크는 관리자 폴더에 둔다.
+    let (status, infra) = admin
+        .post("/folders", json!({ "name": "infra", "kind": "network" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{infra}");
+    let mut ext = ext_network();
+    ext["spec"]["folder"] = infra["id"].clone();
+    let (status, body) = admin.post("/networks", ext).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let (status, folder) = admin
         .post(
@@ -612,7 +619,7 @@ async fn routers_follow_network_folders() {
     other["spec"]["folder"] = json!(folder);
     let (status, body) = alice.post("/networks", other).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    // 외부 네트워크(루트)의 network.assign이 없다.
+    // 외부 네트워크(관리자 폴더)의 network.assign이 없다.
     let router = |name: &str, external: bool| {
         let mut spec = json!({ "folder": folder, "interfaces": [{ "network": "t1" }] });
         if external {
@@ -1088,7 +1095,13 @@ async fn review2_provider_nics_router_owners_and_gateway_bridges() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // 루트 네트워크는 공간 구성원에게 공용(계획 102)이라 외부 네트워크는 관리자 폴더에 둔다.
+    let (status, infra) = admin
+        .post("/folders", json!({ "name": "infra", "kind": "network" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{infra}");
     let mut ext = ext_network();
+    ext["spec"]["folder"] = infra["id"].clone();
     ext["spec"]["subnets"][0]["pools"] =
         json!([{ "start": "203.0.113.10", "end": "203.0.113.99" }]);
     let (status, body) = admin.post("/networks", ext).await;

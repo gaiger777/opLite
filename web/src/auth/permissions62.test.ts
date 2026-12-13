@@ -127,3 +127,24 @@ it("lists nodes for people with delegated folders or node grants", () => {
   expect(direct.lists("node")).toBe(true);
   expect(direct.has("node.power", { type: "object", kind: "node", id: NODE })).toBe(true);
 });
+
+// 계획 102: 루트(폴더 없음)의 네트워크·풀은 공간 구성원에게 공용(`shared`). 폴더 안의 것·새로 둘 것에는 붙지 않는다.
+it("adds shared privileges to root networks and pools for space members", () => {
+  const NET = "019a0f3c-0000-7000-8000-0000000000e1";
+  const member = new Permissions({
+    ...mine,
+    shared: {
+      network: ["system.read", "network.assign"],
+      "storage-pool": ["system.read"],
+    },
+  });
+  expect(member.has("network.assign", { type: "object", kind: "network", id: NET })).toBe(true);
+  expect(member.has("network.config", { type: "object", kind: "network", id: NET })).toBe(false);
+  expect(member.has("system.read", { type: "object", kind: "storage-pool", id: NET })).toBe(true);
+  expect(
+    member.has("network.assign", { type: "object", kind: "network", id: NET, folder: B }),
+  ).toBe(false);
+  expect(member.has("network.assign", { type: "object", kind: "network" })).toBe(false);
+  expect(member.anywhere("network.assign")).toBe(true);
+  expect(new Permissions(mine).anywhere("network.assign")).toBe(false);
+});

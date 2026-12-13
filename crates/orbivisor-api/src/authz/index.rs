@@ -7,7 +7,9 @@ use orbivisor_types::authz::{
     GrantSpec, GrantTarget, PrincipalRef, PrivSet, Privilege, RoleRef, TokenScope,
     builtin_privileges,
 };
-use orbivisor_types::authz_eval::{AuthzSnapshot, AuthzTarget, ancestors, groups_of};
+use orbivisor_types::authz_eval::{
+    AuthzSnapshot, AuthzTarget, ancestors, groups_of, is_member, shared_privileges,
+};
 use orbivisor_types::resource::Kind;
 use uuid::Uuid;
 
@@ -122,6 +124,9 @@ impl Layer {
                     .unwrap_or(self.down_root);
                 inside | self.objects.get(&(kind, id)).copied().unwrap_or_default()
             }
+            AuthzTarget::Shared { kind, id } => {
+                self.down_root | self.objects.get(&(kind, id)).copied().unwrap_or_default()
+            }
         }
     }
 }
@@ -135,6 +140,8 @@ pub struct EffectiveIndex {
     owner: Layer,
     /// 토큰 범위의 천장(범위 대상마다 범위 권한을 건 propagate grant). 범위 없는 주체는 None
     ceiling: Option<Layer>,
+    /// 공간 구성원이라 공용 자원을 쓴다(계획 102)
+    member: bool,
 }
 
 impl EffectiveIndex {
@@ -156,6 +163,7 @@ impl EffectiveIndex {
                 all: true,
                 owner: Layer::default(),
                 ceiling: None,
+                member: false,
             };
         }
         let groups = groups_of(snap, user);
@@ -174,8 +182,10 @@ impl EffectiveIndex {
                 all: true,
                 owner: Layer::default(),
                 ceiling: None,
+                member: false,
             };
         }
+        let member = is_member(snap, user, &groups);
         let ceiling = scope.map(|s| {
             let mut c = Grants::default();
             let set = s.privset();
@@ -189,6 +199,7 @@ impl EffectiveIndex {
             all: false,
             owner: grants.resolve(snap),
             ceiling,
+            member,
         }
     }
 
@@ -199,6 +210,7 @@ impl EffectiveIndex {
             all: false,
             owner: Layer::default(),
             ceiling: None,
+            member: false,
         }
     }
 
@@ -207,7 +219,13 @@ impl EffectiveIndex {
         if self.all {
             return PrivSet::all();
         }
-        let owner = self.owner.get(target).with_implied();
+        let mut owner = self.owner.get(target);
+        if let AuthzTarget::Shared { kind, .. } = *target
+            && self.member
+        {
+            owner |= shared_privileges(kind);
+        }
+        let owner = owner.with_implied();
         match &self.ceiling {
             Some(c) => owner & c.get(target).with_implied(),
             None => owner,
@@ -221,7 +239,15 @@ impl EffectiveIndex {
 
     /// 세대만 다르고 권한은 같다(`/watch`가 세대가 바뀌어도 닫지 않아도 되는지 본다).
     pub fn same_rights(&self, other: &EffectiveIndex) -> bool {
-        self.all == other.all && self.owner == other.owner && self.ceiling == other.ceiling
+        self.all == other.all
+            && self.owner == other.owner
+            && self.ceiling == other.ceiling
+            && self.member == other.member
+    }
+
+    /// 공간 구성원이다(계획 102 — 공용 풀에 VM 디스크를 만든다). 전역 admin은 아니라고 답한다(이미 다 된다).
+    pub fn is_member(&self) -> bool {
+        self.member
     }
 
     /// 어딘가에서 `privilege`가 있다(범위 토큰이면 범위도). 만들기 요청에 폴더가 빠졌을 때 400 `folder_required`와

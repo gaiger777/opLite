@@ -202,6 +202,7 @@
       "failed": "Could not read the permissions. You can check others only where you can give access.",
       "globalRole": "global role {{role}}",
       "grant": "a permission",
+      "shared": "shared resource (space member)",
       "fromRoot": "from the root",
       "from": "from {{path}}",
       "onItem": "on this resource",

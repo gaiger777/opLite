@@ -444,6 +444,12 @@ fn arb_world() -> impl Strategy<Value = World> {
                         }
                     }
                 }
+                // 공용 자원(계획 102): 같은 객체 id가 공용일 때
+                for kind in [Kind::Vm, Kind::Network, Kind::StoragePool] {
+                    for i in 0..OBJECT_IDS {
+                        targets.push(AuthzTarget::Shared { kind, id: id(i) });
+                    }
+                }
                 World { snap, targets }
             },
         )

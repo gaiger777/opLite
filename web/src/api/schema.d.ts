@@ -19838,6 +19838,14 @@ export interface components {
             root: string[];
             /** @description 루트에 있는 객체(폴더 없음)의 권한 */
             root_contents: string[];
+            /**
+             * @description 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
+             *     `network`·`storage-pool`·`template`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
+             *     `objects`의 그 객체 ∪ 이것. 비면 빠진다(옛 서버의 응답과 같게).
+             */
+            shared?: {
+                [key: string]: string[];
+            };
         };
         /** @description 네트워크 하나의 레일(지도 바닥 판의 가로 띠) */
         NetRail: {
@@ -22514,6 +22522,9 @@ export interface components {
             role: components["schemas"]["Role"];
             /** @enum {string} */
             type: "global_role";
+        } | {
+            /** @enum {string} */
+            type: "shared";
         };
         /** @description 단계의 문제(오류면 막힘) */
         Problem: {

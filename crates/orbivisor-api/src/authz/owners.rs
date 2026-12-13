@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::WatchEvent;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::authz_eval::{AuthzTarget, object_target};
 use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::resource::{Kind, ResourceSpec};
-use orbivisor_types::storage::{StoragePoolSpec, VolumeSnapshotSpec, VolumeSpec};
+use orbivisor_types::storage::{StoragePoolSpec, VolumeContent, VolumeSnapshotSpec, VolumeSpec};
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::VmSpec;
 use uuid::Uuid;
@@ -53,8 +53,8 @@ pub struct Owners {
     disks: HashMap<Uuid, Vec<String>>,
     /// 풀 이름 → (id, 폴더)
     pools: HashMap<String, (Uuid, Option<Uuid>)>,
-    /// 볼륨 id → (이름, 풀 이름)
-    volumes: HashMap<Uuid, (String, String)>,
+    /// 볼륨 id → (이름, 풀 이름, ISO인가)
+    volumes: HashMap<Uuid, (String, String, bool)>,
     /// 백업 id → (VM id, 만든 때 VM의 폴더)
     backups: HashMap<Uuid, (Uuid, Option<Uuid>)>,
     /// 가져오기 id
@@ -111,7 +111,8 @@ impl Owners {
             o.hosts.insert(g.id, (Kind::NodeGroup, g.spec.folder));
         }
         for v in cluster.list::<VolumeSpec>()?.1 {
-            o.volumes.insert(v.id, (v.name, v.spec.pool));
+            let iso = v.spec.content == VolumeContent::Iso;
+            o.volumes.insert(v.id, (v.name, v.spec.pool, iso));
         }
         for b in cluster.list::<BackupSpec>()?.1 {
             o.backups.insert(b.id, (b.spec.vm, b.spec.vm_spec.folder));
@@ -131,9 +132,9 @@ impl Owners {
     /// 볼륨 하나의 주인(붙은 VM을 찾으려고 VM을 훑는다)
     pub fn around_volume(
         cluster: &Cluster,
-        name: &str,
-        pool: &str,
+        volume: &VolumeSpecRef,
     ) -> Result<AuthzTarget, ApiError> {
+        let (name, pool) = (volume.name, volume.pool);
         let mut o = Owners::default();
         if let Some(vm) = cluster
             .list::<VmSpec>()?
@@ -146,7 +147,7 @@ impl Owners {
         if let Some(p) = cluster.get_by_name::<StoragePoolSpec>(pool)? {
             o.pools.insert(p.name, (p.id, p.spec.folder));
         }
-        Ok(o.volume(name, pool))
+        Ok(o.volume(name, pool, volume.iso))
     }
 
     /// 볼륨 스냅샷(계획 88)의 주인: 그 볼륨의 풀(볼륨이 붙은 VM이 아니다 — CSI 토큰은 풀의 `storage.allocate`로 찍고 지운다).
@@ -160,7 +161,8 @@ impl Owners {
             if let Some(p) = cluster.get_by_name::<StoragePoolSpec>(&v.spec.pool)? {
                 o.pools.insert(p.name, (p.id, p.spec.folder));
             }
-            o.volumes.insert(v.id, (v.name, v.spec.pool));
+            let iso = v.spec.content == VolumeContent::Iso;
+            o.volumes.insert(v.id, (v.name, v.spec.pool, iso));
         }
         Ok(o.volume_pool(volume))
     }
@@ -196,7 +198,8 @@ impl Owners {
             if let Some(p) = cluster.get_by_name::<StoragePoolSpec>(&v.spec.pool)? {
                 o.pools.insert(p.name, (p.id, p.spec.folder));
             }
-            o.volumes.insert(v.id, (v.name, v.spec.pool));
+            let iso = v.spec.content == VolumeContent::Iso;
+            o.volumes.insert(v.id, (v.name, v.spec.pool, iso));
         }
         let mut backups = vec![t];
         if let TaskOp::BackupRestore { backup, .. } | TaskOp::FileRestoreSession { backup } =
@@ -257,11 +260,18 @@ impl Owners {
         }
     }
 
-    /// 볼륨: 디스크로 붙은 VM, 아니면 풀
-    pub fn volume(&self, name: &str, pool: &str) -> AuthzTarget {
+    /// 볼륨: 디스크로 붙은 VM, 아니면 풀. 공용 풀(폴더 없음)의 ISO는 공용 풀 자체처럼 공간 구성원이 본다(계획 102 —
+    /// CD-ROM에 넣는다). 공용 풀의 다른 볼륨은 그렇지 않다(남이 뗀 디스크를 보지 못하게).
+    pub fn volume(&self, name: &str, pool: &str, iso: bool) -> AuthzTarget {
         match self.vm_of_volume.get(name) {
             Some(vm) => self.vm(*vm),
-            None => self.pool(pool),
+            None => match (iso, self.pools.get(pool)) {
+                (true, Some((id, None))) => AuthzTarget::Shared {
+                    kind: Kind::StoragePool,
+                    id: *id,
+                },
+                _ => self.pool(pool),
+            },
         }
     }
 
@@ -280,7 +290,7 @@ impl Owners {
     /// 볼륨 `id`의 풀(모르는 볼륨은 루트)
     pub fn volume_pool(&self, id: Uuid) -> AuthzTarget {
         match self.volumes.get(&id) {
-            Some((_, pool)) => self.pool(pool),
+            Some((_, pool, _)) => self.pool(pool),
             None => AuthzTarget::Root,
         }
     }
@@ -300,7 +310,7 @@ impl Owners {
     fn volume_id(&self, id: Uuid) -> Option<AuthzTarget> {
         self.volumes
             .get(&id)
-            .map(|(name, pool)| self.volume(name, pool))
+            .map(|(name, pool, iso)| self.volume(name, pool, *iso))
     }
 
     /// 가져오기 객체(폴더 없음 — 루트의 `vm.create`·`system.read`로 다룬다)
@@ -427,8 +437,10 @@ impl Owners {
                     }
                     Kind::Volume => {
                         if let Some(pool) = resource.spec.get("pool").and_then(|p| p.as_str()) {
+                            let iso = resource.spec.get("content").and_then(|c| c.as_str())
+                                == Some("iso");
                             self.volumes
-                                .insert(id, (resource.name.clone(), pool.to_string()));
+                                .insert(id, (resource.name.clone(), pool.to_string(), iso));
                         }
                     }
                     Kind::Backup => {
@@ -504,10 +516,13 @@ impl Owners {
     ) -> Option<Owned> {
         let spec = &resource.spec;
         let target = match kind {
-            Kind::Vm
-            | Kind::Network
-            | Kind::StoragePool
-            | Kind::Router
+            Kind::Vm | Kind::Network | Kind::StoragePool => object_target(
+                kind,
+                resource.id,
+                folder_of(spec),
+                spec.get("template").and_then(|t| t.as_bool()) == Some(true),
+            ),
+            Kind::Router
             | Kind::FloatingIp
             | Kind::LoadBalancer
             | Kind::NetworkMigration
@@ -522,7 +537,8 @@ impl Owners {
                     .get("pool")
                     .and_then(|p| p.as_str())
                     .unwrap_or_default();
-                self.volume(&resource.name, pool)
+                let iso = spec.get("content").and_then(|c| c.as_str()) == Some("iso");
+                self.volume(&resource.name, pool, iso)
             }
             Kind::Snapshot => match uuid_at(spec, "vm") {
                 Some(vm) => self.vm(vm),
@@ -563,11 +579,7 @@ fn folder_of(spec: &serde_json::Value) -> Option<Uuid> {
 /// 네트워크 이름의 대상(없는 네트워크는 루트)
 pub fn network_target(cluster: &Cluster, name: &str) -> Result<AuthzTarget, ApiError> {
     Ok(match cluster.get_by_name::<NetworkSpec>(name)? {
-        Some(n) => AuthzTarget::Object {
-            kind: Kind::Network,
-            id: n.id,
-            folder: n.spec.folder,
-        },
+        Some(n) => object_target(Kind::Network, n.id, n.spec.folder, false),
         None => AuthzTarget::Root,
     })
 }
@@ -575,11 +587,24 @@ pub fn network_target(cluster: &Cluster, name: &str) -> Result<AuthzTarget, ApiE
 /// 풀 이름의 대상(없는 풀은 루트)
 pub fn pool_target(cluster: &Cluster, name: &str) -> Result<AuthzTarget, ApiError> {
     Ok(match cluster.get_by_name::<StoragePoolSpec>(name)? {
-        Some(p) => AuthzTarget::Object {
-            kind: StoragePoolSpec::KIND,
-            id: p.id,
-            folder: p.spec.folder,
-        },
+        Some(p) => object_target(StoragePoolSpec::KIND, p.id, p.spec.folder, false),
         None => AuthzTarget::Root,
     })
+}
+
+/// [`Owners::around_volume`]에 넘기는 볼륨의 이름·풀·ISO인가
+pub struct VolumeSpecRef<'a> {
+    pub name: &'a str,
+    pub pool: &'a str,
+    pub iso: bool,
+}
+
+impl<'a> VolumeSpecRef<'a> {
+    pub fn of(name: &'a str, spec: &'a VolumeSpec) -> Self {
+        VolumeSpecRef {
+            name,
+            pool: &spec.pool,
+            iso: spec.content == VolumeContent::Iso,
+        }
+    }
 }

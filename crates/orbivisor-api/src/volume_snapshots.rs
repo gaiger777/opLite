@@ -57,8 +57,7 @@ pub(crate) fn require_volume_data(
         &Found {
             owned: Owned::object(Owners::around_volume(
                 &state.cluster,
-                &volume.name,
-                &volume.spec.pool,
+                &crate::authz::VolumeSpecRef::of(&volume.name, &volume.spec),
             )?),
             missing: missing.clone(),
         },

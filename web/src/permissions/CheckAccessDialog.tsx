@@ -77,6 +77,9 @@ export function CheckAccessDialog({
     if (s.type === "global_role") {
       return t("inventory.check.globalRole", { role: t(`roles.${s.role}`) });
     }
+    if (s.type === "shared") {
+      return t("inventory.check.shared");
+    }
     const g = grants.get(s.id);
     if (!g) {
       return t("inventory.check.grant");
