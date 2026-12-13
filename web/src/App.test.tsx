@@ -240,9 +240,11 @@ it("explains why single sign-on failed and clears the code from the address", as
     window.history.pushState({}, "", `/login?next=%2Fvms&error=${encodeURIComponent(code!)}`);
     const { unmount } = render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent(text!);
-    // 다른 값(`next`)은 두고 오류 코드만 지운다.
-    expect(window.location.pathname).toBe("/login");
-    expect(window.location.search).toBe("?next=%2Fvms");
+    // 다른 값(`next`)은 두고 오류 코드만 지운다(주소 바꾸기는 알림을 그린 뒤 효과에서 — 기다린다).
+    await vi.waitFor(() => {
+      expect(window.location.pathname).toBe("/login");
+      expect(window.location.search).toBe("?next=%2Fvms");
+    });
     unmount();
   }
 
