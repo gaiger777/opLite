@@ -45,7 +45,7 @@ impl KeyProviderSpec {
 pub enum KeyProviderKind {
     /// 클러스터 내장(노드 로컬 KEK 파일 + 피어 `KekFetch` + 종이 복구 키)
     Builtin {},
-    /// 외부 KMS(KMIP 1.4 이상 — 계획 103-4)
+    /// 외부 KMS(KMIP 1.4 — 계획 103-4)
     Kmip(KmipConfig),
 }
 
@@ -64,12 +64,39 @@ pub struct KmipConfig {
     #[serde(default, skip_serializing_if = "Secret::is_empty")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, default))]
     pub client_key: Secret,
+    /// KMIP 사용자 이름(선택 — 암호 없는 Username and Password 자격으로 보낸다)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub username: Option<String>,
+    /// 이 공급자가 KMS에 만든 키(서버가 채움 — 만들기 본문에는 넣지 않는다). 지금 KEK(`kek_id`)와 회전 전 KEK의 KMIP 고유
+    /// 식별자 — 노드가 이것으로 `Get`한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub keys: Vec<KmipKey>,
 }
 
-/// 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4)
+impl KmipConfig {
+    /// KEK `kek_id`의 KMIP 고유 식별자
+    pub fn key_id(&self, kek_id: &str) -> Option<&str> {
+        self.keys
+            .iter()
+            .find(|k| k.kek_id == kek_id)
+            .map(|k| k.key_id.as_str())
+    }
+}
+
+/// KMS의 키 하나
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct KmipKey {
+    /// KEK 지문([`crate::disk_key::Kek::id`])
+    pub kek_id: String,
+    /// KMIP 고유 식별자(Unique Identifier)
+    pub key_id: String,
+}
+
+/// 공급자 상태(아직 칸 없음 — KMS에 닿는지는 노드마다 `NodeStatus.crypto.provider_errors`)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]

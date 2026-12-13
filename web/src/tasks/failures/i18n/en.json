@@ -483,6 +483,10 @@
     "gpu_pool_exhausted": {
       "cause": "Every GPU unit of a GPU pool (profile) is in use and VMs that asked for it are waiting.",
       "fix": "Stop VMs you do not need, add GPU nodes to the pool, or raise the pool's capacity (more vGPU or MIG instances)."
+    },
+    "key_provider_unreachable": {
+      "cause": "The node does not have the current key of a key provider: the KMS (KMIP) does not answer or refuses it, or no online node has the builtin key. The node cannot start the provider's encrypted VMs; placement skips it.",
+      "fix": "See the error on the node page. For KMIP check the KMS address, its certificate and the client certificate, and that the node reaches port 5696. For builtin, restore the key with orbivisorctl key-provider restore and the recovery key. The node retries by itself and the alert clears once it has the key."
     }
   }
 }

@@ -73,6 +73,7 @@ mod ipam;
 mod janitor;
 pub mod key_providers;
 pub mod key_ring;
+pub mod kmip;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;

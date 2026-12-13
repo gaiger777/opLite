@@ -112,3 +112,29 @@
 - 시험: API `encryption`(6 — 만들기·기본 공급자·400·게이트·암호화 디스크만·KEK 없는 노드·encrypt/decrypt·스냅샷 409·권한),
   `backup_tasks`(storage-it: 암호화 풀 백업 기록·평문 없음·보기 가림·새 DEK 복원), 드라이버 storage-it 생애, 도우미 명령줄.
   실제 QEMU로 암호화 VM 켜기·플리싱·복제 받기 겹층은 이 단계에서 다시 돌리지 않았다(103-5 실험실).
+### 103-4 (2026-12-14)
+- KMIP: 새 모듈 `orbivisor-api/src/kmip.rs`(의존성 더하지 않음 — TTLV 부호/해독, KMIP 1.4 요청·답 머리, 묶음 하나). 동작은
+  `Create`(대칭 키·AES·256·쓰임 Encrypt|Decrypt — KEK로 노드에서 AES-GCM 감싸기만 함, 이름 속성)·`Activate`·`Get`(Raw,
+  Transparent의 `Key`도 읽음). 감싼 키(Key Wrapping Data)·32바이트가 아닌 키는 거절. TLS 1.2 이상 + 클라이언트 인증서(rustls
+  ring), 서버는 `ca_pem`만 믿음. 주소는 앞부터 — 연결·TLS 맺기 실패만 다음 주소로(KMS가 답한 실패는 그대로), 포트 없으면 5696,
+  연결·요청마다 10초. 실패 답은 상태·까닭·글을 그대로 오류에 옮긴다.
+- 자격: 설정에 사용자 이름만 있다. KMIP 1.4의 Username and Password 자격은 암호가 선택이라 `username`이 있으면 암호 없이
+  보낸다(mTLS가 본 인증). 암호 칸은 두지 않았다.
+- 설계 §3의 "KEK id = KMIP 고유 식별자"와 달리 `kek_id`는 builtin처럼 받은 키의 지문(`Kek::id()`)이다 — `Kek::wrap`이 쓰는
+  id와 같고 KMS가 엉뚱한 키를 주면 노드가 알아챈다. KMIP 고유 식별자는 스펙 `kind.kmip.keys: [{kek_id, key_id}]`(서버가 채움,
+  만들기 본문에 넣으면 400, 보기에 보임)에 둔다. KMS 키 이름은 `orbivisor-<클러스터 id 앞 8자>-<공급자>-<n>` — 한 KMS를 여러
+  클러스터·공급자가 써도 겹치지 않게 공급자 이름을 더했다.
+- 만들기: PEM·주소 확인(400) → 이름 겹침 확인(KMS에 남는 키를 줄임, 409 `name_taken`) → Create·Activate·Get → 이 노드
+  메모리에만. KMS에 닿지 않으면 502 `kms_unreachable`, KMS 거절·이상한 답은 502 `kms_error`. 복구 키는 없다(답의
+  `recovery_key`가 선택 칸이 됨 — builtin만 있음). 복원은 400(그대로).
+- 회전: 103-1 길을 그대로 쓰되 KMS에 새 키를 만들면 먼저 `keys`에 더해 Raft에 쓰고 다시 감싼다 — 도중에 멈춰도 새 키로 감싼
+  볼륨을 노드가 KMS에서 받을 수 있다. 옛 KMIP 키는 목록에 남긴다(옛 백업 기록이 가리킬 수 있음, KMS에서 지우지 않음). 옛
+  KEK가 필요하면(`key_ring::kek`) 목록에서 찾아 그때 `Get`한다.
+- 노드: `KeyRing`에 메모리 전용 칸을 두었다 — kmip KEK는 파일에 쓰지 않고 노드 사이 `KekFetch`로도 주지 않는다(노드마다
+  KMS에서 받음). `KeyRingKeeper`가 10초마다 지금 KEK가 없으면 `Get`(켤 때 첫 tick이 바로 돎)하고, 실패하면 다시 묻는 간격을
+  10초에서 두 배씩 5분까지 늘린다(미루는 동안 마지막 오류를 그대로 알림). `crypto.provider_errors: [{provider, error}]`(비면
+  쓰지 않음)는 builtin의 "어느 온라인 노드에도 없음"도 적는다.
+- 경보 `key_provider_unreachable`: 리더가 노드 상태로 평가(대상 노드, 꺼진 노드는 거짓), 트리에 넣을 수 있다, 기능
+  `disk-encryption`. 기본 규칙 `default-key-provider-unreachable`(critical, 1분 — 합류한 노드가 키를 받는 사이에 울리지
+  않게), 모든 노드가 기능을 알 때 깐다. CLI `--condition key_provider_unreachable`, 웹은 조건 대상 표와 실패 안내 글만(나머지는
+  103-5).

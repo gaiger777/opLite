@@ -251,6 +251,20 @@ pub struct NodeCrypto {
     /// 이 노드가 가진 KEK id(이름 순). 이 KEK로 감싼 DEK의 볼륨·VM을 이 노드가 열 수 있다.
     #[cfg_attr(feature = "openapi", schema(default))]
     pub ready_keks: Vec<String>,
+    /// 지금 KEK를 아직 갖지 못한 공급자와 까닭(계획 103-4 — KMS에 닿지 않음·어느 노드에도 없음). 경보
+    /// `key_provider_unreachable`이 본다. 비면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub provider_errors: Vec<KeyProviderError>,
+}
+
+/// 노드가 키를 받지 못한 공급자
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct KeyProviderError {
+    /// 공급자 이름
+    pub provider: String,
+    pub error: String,
 }
 
 /// VM QEMU의 격리(계획 98). 노드가 시작할 때 정하고 그 뒤에 켜는 VM에 건다(이미 돌던 VM은 다시 켤 때 바뀐다).
