@@ -261,6 +261,7 @@ impl Node {
                 ports: MIGRATION_PORTS,
                 // Task 실행기(`runner_config`)와 같다.
                 migration_disks: work.join("migration-disks"),
+                keys: None,
             },
         )
         // 다른 클러스터에서 옮겨 오는 VM의 받는 소켓(계획 90-7 — 통로와 같은 뿌리)

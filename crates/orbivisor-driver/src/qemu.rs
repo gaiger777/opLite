@@ -582,7 +582,17 @@ impl QemuHypervisor {
         if let Some(t) = vm.tpm {
             // 펌웨어 초기화 회차가 다르면 UEFI 변수도 지우므로 변수를 복사하기 전에 맞춘다.
             let state = &self.config.state_dir;
-            tpm::prepare_state(&self.config.swtpm, state, vm.id, t, vm.keep_tpm, incoming).await?;
+            let key = vm.tpm_key.as_ref();
+            tpm::prepare_state(
+                &self.config.swtpm,
+                state,
+                vm.id,
+                t,
+                vm.keep_tpm,
+                incoming,
+                key,
+            )
+            .await?;
         } else if vm.firmware == Firmware::Uefi {
             tpm::prepare_vars(
                 &self.config.state_dir,
@@ -629,6 +639,16 @@ impl QemuHypervisor {
         // tap은 opld가 만들고 열어 넘긴다(계획 98-4). 실패하면 호출자가 남은 것(tap 포함)을 치운다.
         let taps = self.create_taps(vm).await?;
         self.wait_ovn_ports(vm.id, &taps, incoming).await?;
+        // 계획 103 §5: 암호화 디스크가 있으면 실행 마스터 키를 실행 디렉터리에 두고(아래에서 VM 범주 라벨) 문구를 그 키로
+        // 봉한다. 파일은 QEMU가 뜨면(QMP가 붙으면) 지운다.
+        let master = orbivisor_qemu::MasterKey::generate();
+        let master_file = paths.dir.join(orbivisor_qemu::MASTER_KEY_FILE);
+        let secrets = orbivisor_qemu::LaunchSecrets::seal(&master, master_file.clone(), &vm.disks);
+        let master_guard = match &secrets {
+            Some(_) => Some(write_master_key(&master_file, &master)?),
+            None => None,
+        };
+        drop(master);
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
         let mut opened = crate::disk_fds::open_launch(vm, paths, &live)?;
         opened.open_taps(self.config.net.as_deref(), &vm.nics)?;
@@ -643,15 +663,10 @@ impl QemuHypervisor {
         } else {
             None
         };
-        let mut args = build_vm_cmdline(
-            vm,
-            &self.config.host,
-            paths,
-            &live,
-            &opened.passed_fds(),
-            incoming,
-        )
-        .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
+        let mut fds = opened.passed_fds();
+        fds.secrets = secrets.as_ref();
+        let mut args = build_vm_cmdline(vm, &self.config.host, paths, &live, &fds, incoming)
+            .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
         args.extend(self.config.user.args());
         if self.config.sandbox {
             // 사용자를 내리면 QEMU 자신의 setuid가 `elevateprivileges=deny`에 걸리므로 그것만 뺀다(도우미와 같다).
@@ -682,6 +697,7 @@ impl QemuHypervisor {
                 paths,
                 &dir,
                 child_cpus.as_ref(),
+                vm.tpm_key.as_ref(),
             )
             .await?;
         }
@@ -713,6 +729,8 @@ impl QemuHypervisor {
         }
         opened.inherit(&mut cmd);
         self.spawn_detached(cmd, vm, paths).await?;
+        // QEMU가 마스터 키를 읽었다(QMP가 붙었다): 파일을 지운다(QEMU 메모리에만 남는다).
+        drop(master_guard);
         drop(opened);
         let Some(handle) = self.handle(vm.id) else {
             // 그새 끝났다. 모니터가 종료 이벤트를 보냈다.
@@ -2989,7 +3007,7 @@ impl Hypervisor for QemuHypervisor {
         let mut sets = Vec::new();
         let mut backing = None;
         if let Some(opened) = opened {
-            match pass_disk(qmp, &node, opened, &mut sets).await {
+            match pass_disk(qmp, &node, opened, &disk.secrets.backing, &mut sets).await {
                 Ok((filename, chain)) => {
                     source["filename"] = json!(filename);
                     backing = chain;
@@ -3047,6 +3065,12 @@ impl Hypervisor for QemuHypervisor {
         }
         let added = async {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
+            // 계획 103 §4: 암호화 볼륨은 문구 secret을 먼저 만들고 형식 노드에 붙인다.
+            if let Some(secret) = &disk.secrets.image {
+                let id = format!("{node}-sec");
+                qmp_call(qmp.add_secret(&id, secret.expose()), "QMP object-add").await?;
+                encrypt_layer(&mut layer, &id);
+            }
             if let Some(chain) = backing {
                 layer["backing"] = chain;
             }
@@ -4026,6 +4050,7 @@ async fn pass_disk(
     qmp: &QmpClient,
     node: &str,
     opened: crate::disk_fds::OpenedDisk,
+    secrets: &[Option<orbivisor_types::disk_key::DiskSecret>],
     sets: &mut Vec<u64>,
 ) -> Result<(String, Option<serde_json::Value>), DriverError> {
     let set = qmp_call(qmp.add_fd(node, opened.file), "QMP add-fd").await?;
@@ -4037,7 +4062,7 @@ async fn pass_disk(
         images.push((set, format));
     }
     let mut chain = None;
-    for (set, format) in images.into_iter().rev() {
+    for (k, (set, format)) in images.into_iter().enumerate().rev() {
         let driver = match format {
             ImageFormat::Qcow2 => "qcow2",
             ImageFormat::Raw => "raw",
@@ -4047,12 +4072,29 @@ async fn pass_disk(
             "read-only": true,
             "file": { "driver": "file", "filename": format!("/dev/fdset/{set}"), "read-only": true },
         });
+        // 층마다 그 볼륨의 문구(계획 103 §5)
+        if let Some(Some(secret)) = secrets.get(k) {
+            let id = format!("{node}-b{k}-sec");
+            qmp_call(qmp.add_secret(&id, secret.expose()), "QMP object-add").await?;
+            encrypt_layer(&mut image, &id);
+        }
         if let Some(below) = chain {
             image["backing"] = below;
         }
         chain = Some(image);
     }
     Ok((format!("/dev/fdset/{}", sets[0]), chain))
+}
+
+/// 형식 노드 `layer`(`driver`가 qcow2·raw)를 문구 secret `id`로 여는 암호화 볼륨으로 바꾼다(계획 103 §4 — 명령줄의
+/// [`orbivisor_qemu::cmdline::format_driver`]와 같다): qcow2는 내장 LUKS, raw는 `luks` 드라이버.
+fn encrypt_layer(layer: &mut serde_json::Value, id: &str) {
+    if layer["driver"] == "qcow2" {
+        layer["encrypt"] = json!({ "format": "luks", "key-secret": id });
+    } else {
+        layer["driver"] = json!("luks");
+        layer["key-secret"] = json!(id);
+    }
 }
 
 /// 넘긴 fd 묶음 `sets`를 지운다: QEMU가 원본을 닫는다(노드는 복제한 fd를 쥔다). 실패는 경고만 남긴다(남아도 QEMU가 끝나면
@@ -5053,7 +5095,12 @@ async fn serve_replicas(
     let add = qmp.add_tls_creds(REPLICA_TLS_ID, tls_dir, TlsEndpoint::Server);
     qmp_call(add, "QMP object-add").await?;
     for (i, export) in exports.iter().enumerate() {
-        let args = receiver_blockdev(&format!("{RECEIVER_NODE_PREFIX}{i}"), export)?;
+        let node = format!("{RECEIVER_NODE_PREFIX}{i}");
+        if let Some(secret) = &export.secret {
+            let id = format!("{node}-sec");
+            qmp_call(qmp.add_secret(&id, secret.expose()), "QMP object-add").await?;
+        }
+        let args = receiver_blockdev(&node, export)?;
         qmp_call(qmp.blockdev_add(args), "QMP blockdev-add").await?;
     }
     let port = pick_port(host, ports.clone(), &[]).map_err(|e| {
@@ -5093,10 +5140,13 @@ fn receiver_blockdev(
             ));
         }
     };
-    let image = json!({
+    let mut image = json!({
         "driver": fmt_name(export.format),
         "file": { "driver": driver, "filename": path.display().to_string() },
     });
+    if export.secret.is_some() {
+        encrypt_layer(&mut image, &format!("{node}-sec"));
+    }
     Ok(match &export.overlay {
         None => {
             let mut image = image;
@@ -5799,6 +5849,36 @@ fn write_seed(vm: &VmRuntimeSpec, path: &Path) -> Result<(), DriverError> {
     Ok(())
 }
 
+/// 실행 마스터 키 파일(계획 103 §5): root 0600으로 쓰고(QEMU는 root인 채 초기화하며 읽은 뒤 사용자를 내린다 — 계획 98-5)
+/// 버릴 때 지운다. 라벨은 실행 디렉터리와 함께 VM 범주로 붙는다(`selinux::set_dir`).
+fn write_master_key(
+    path: &Path,
+    master: &orbivisor_qemu::MasterKey,
+) -> std::io::Result<RemoveOnDrop> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    remove_if_exists(path)?;
+    let guard = RemoveOnDrop(path.to_path_buf());
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(master.as_bytes())?;
+    Ok(guard)
+}
+
+/// 버릴 때 파일을 지운다(없으면 그만).
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Err(e) = remove_if_exists(&self.0) {
+            tracing::warn!(path = %self.0.display(), error = %e, "cannot remove a secret file");
+        }
+    }
+}
+
 fn remove_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -5867,6 +5947,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            tpm_key: None,
             gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
@@ -9425,12 +9506,14 @@ time.sleep(60)
             .unwrap();
         let exports = [
             ReceiverExport {
+                secret: None,
                 name: "a1".into(),
                 source: DiskLocation::Path("/pools/b/a.qcow2".into(), DiskKind::File),
                 format: ImageFormat::Qcow2,
                 overlay: None,
             },
             ReceiverExport {
+                secret: None,
                 name: "b2".into(),
                 source: DiskLocation::Path("/dev/vg/opl-b".into(), DiskKind::Block),
                 format: ImageFormat::Raw,
@@ -9502,6 +9585,17 @@ time.sleep(60)
             receiver_blockdev("n", &relative),
             Err(DriverError::InvalidSpec(_))
         ));
+        // 암호화 복제본(계획 103)은 볼륨 층을 LUKS로 연다(secret `n-sec`는 serve_replicas가 먼저 만든다).
+        let encrypted = ReceiverExport {
+            secret: Some(orbivisor_types::disk_key::DiskSecret::from(
+                &orbivisor_types::disk_key::Dek::from_bytes([4; 32]),
+            )),
+            overlay: None,
+            ..exports[1].clone()
+        };
+        let image = receiver_blockdev("n", &encrypted).unwrap();
+        assert_eq!(image["driver"], "luks");
+        assert_eq!(image["key-secret"], "n-sec");
 
         close_replicas(&qmp).await.unwrap();
         let names = [
@@ -9550,6 +9644,7 @@ time.sleep(60)
         ));
         // 같은 회차를 다시 받을 수 없다.
         let export = ReceiverExport {
+            secret: None,
             name: "a".into(),
             source: DiskLocation::Path("/p/a.raw".into(), DiskKind::File),
             format: ImageFormat::Raw,
@@ -10300,6 +10395,7 @@ time.sleep(60)
 
     fn hot_disk(kind: DiskKind) -> RuntimeDisk {
         RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -10454,6 +10550,43 @@ time.sleep(60)
     }
 
     /// 계획 91-2: 공유 LVM 디스크(`discard`)를 붙이면 두 노드가 cmdline처럼 `discard: unmap`이다.
+    /// 암호화 볼륨(계획 103 §5)은 문구 secret을 QMP로 만들고 형식 노드를 LUKS로 연다(raw는 `luks` 드라이버).
+    #[tokio::test]
+    async fn add_disk_opens_encrypted_volumes_with_a_secret() {
+        let tmp = short_tempdir();
+        let (hv, id, fake, _qemu) = running_vm(tmp.path()).await;
+        let key = orbivisor_types::disk_key::DiskSecret::from(
+            &orbivisor_types::disk_key::Dek::from_bytes([5; 32]),
+        );
+        let mut disk = hot_disk(DiskKind::Block);
+        disk.secrets.image = Some(key.clone());
+        hv.add_disk(id, 2, &disk, 0).await.unwrap();
+        let secrets: Vec<_> = sent(&fake, &["object-add"])
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            secrets,
+            [serde_json::json!({ "qom-type": "secret", "id": "disk2-sec",
+                "data": key.expose(), "format": "raw" })]
+        );
+        let adds: Vec<_> = sent(&fake, &["blockdev-add"])
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            adds[1],
+            serde_json::json!({ "driver": "qcow2", "file": "disk2-file", "node-name": "disk2",
+                "encrypt": { "format": "luks", "key-secret": "disk2-sec" } })
+        );
+        let mut raw = serde_json::json!({ "driver": "raw", "file": "f" });
+        encrypt_layer(&mut raw, "s");
+        assert_eq!(
+            raw,
+            serde_json::json!({ "driver": "luks", "file": "f", "key-secret": "s" })
+        );
+    }
+
     #[tokio::test]
     async fn add_disk_passes_guest_trim_down_for_shared_lvm_disks() {
         let tmp = short_tempdir();
@@ -11282,6 +11415,7 @@ time.sleep(60)
             &paths,
             &vm_tpm_dir(&state, vm.id),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -11313,7 +11447,7 @@ time.sleep(60)
         std::fs::create_dir_all(&paths.dir).unwrap();
         let dir = vm_tpm_dir(&cfg.state_dir, id);
         std::fs::create_dir_all(&dir).unwrap();
-        crate::tpm::start(&cfg.swtpm, false, id, &paths, &dir, None)
+        crate::tpm::start(&cfg.swtpm, false, id, &paths, &dir, None, None)
             .await
             .unwrap();
         assert!(crate::tpm::alive(&paths).is_some());

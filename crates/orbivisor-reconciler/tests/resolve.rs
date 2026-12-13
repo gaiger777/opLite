@@ -224,7 +224,7 @@ async fn resolve(
     node: Uuid,
     mount_root: &Path,
 ) -> Result<orbivisor_types::runtime::VmRuntimeSpec, ResolveError> {
-    runtime_spec(cluster, vm, node, mount_root, &Activations::default()).await
+    runtime_spec(cluster, vm, node, mount_root, &Activations::default(), None).await
 }
 
 fn pool(name: &str, nodes: Vec<Uuid>) -> StoragePool {
@@ -298,6 +298,7 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -318,6 +319,69 @@ async fn resolves_volumes_to_pool_paths_and_user_network() {
             backend: NicBackend::User,
         }]
     );
+}
+
+/// 노드 KEK 고리의 가짜(계획 103)
+struct Keys(Vec<orbivisor_types::disk_key::Kek>);
+
+impl orbivisor_types::disk_key::KekLookup for Keys {
+    fn kek(&self, kek_id: &str) -> Option<orbivisor_types::disk_key::Kek> {
+        self.0.iter().find(|k| k.id() == kek_id).cloned()
+    }
+}
+
+/// 암호화 볼륨(계획 103 §5): 이 노드의 KEK로 DEK를 풀어 디스크 문구로 넘긴다 — 파일 풀 연결 복제는 기반 볼륨의 문구가
+/// backing 층에 간다. 암호화 VM은 vTPM 키도 푼다. KEK가 없으면 켜지 않는다(`KeyUnavailable`). 문구는 직렬화되지 않는다.
+#[tokio::test]
+async fn encrypted_volumes_carry_their_unwrapped_passphrase() {
+    use orbivisor_types::disk_key::{Dek, DiskSecret, Kek, Purpose};
+    let dir = TempDir::new().unwrap();
+    let cluster = common::single_node(&MemRouter::default(), dir.path()).await;
+    let node = cluster.id().0;
+    cluster.create(&pool("local", vec![node])).await.unwrap();
+    let kek = Kek::generate();
+    let (base_dek, top_dek, tpm_dek) = (Dek::generate(), Dek::generate(), Dek::generate());
+    let mut base = volume("tmpl", "local");
+    base.spec.encryption = Some(kek.wrap("p", &base_dek, base.id, Purpose::Disk));
+    cluster.create(&base).await.unwrap();
+    let mut root = volume("root", "local");
+    root.spec.base = Some(base.id);
+    root.spec.encryption = Some(kek.wrap("p", &top_dek, root.id, Purpose::Disk));
+    cluster.create(&root).await.unwrap();
+    let mut vm = common::vm("web", node);
+    vm.spec.disks.push(disk("root"));
+    vm.spec.encryption = Some(kek.wrap("p", &tpm_dek, vm.id, Purpose::Tpm));
+
+    let storage = Activations::default();
+    let keys = Keys(vec![kek]);
+    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, Some(&keys))
+        .await
+        .unwrap();
+    let secrets = &spec.disks[0].secrets;
+    assert_eq!(secrets.image, Some(DiskSecret::from(&top_dek)));
+    assert_eq!(secrets.backing, vec![Some(DiskSecret::from(&base_dek))]);
+    assert_eq!(spec.tpm_key, Some(tpm_dek));
+    let json = serde_json::to_string(&spec).unwrap();
+    assert!(!json.contains(DiskSecret::from(&top_dek).expose()));
+    assert!(!json.contains("secrets") && !json.contains("tpm_key"));
+
+    // 이 노드에 KEK가 없으면 켜지 않고 켠 볼륨을 끈다.
+    let storage = Activations::default();
+    let err = runtime_spec(
+        &cluster,
+        &vm,
+        node,
+        Path::new(MNT),
+        &storage,
+        Some(&Keys(vec![])),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, ResolveError::KeyUnavailable { .. }), "{err}");
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ResolveError::KeyUnavailable { .. }), "{err}");
 }
 
 /// 게스트 감시(`ha.guest_watch`)가 있는 VM만 게스트 에이전트 채널을 단다. 받는 쪽도 같은 규칙이다.
@@ -351,7 +415,7 @@ async fn only_guest_watched_vms_get_a_guest_agent_channel() {
             .guest_agent
     );
     let storage = Activations::default();
-    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert!(incoming.guest_agent);
@@ -386,7 +450,7 @@ async fn tpm_secure_boot_and_agent_channel_follow_the_running_hardware() {
     vm.spec.guest_agent = Some(Default::default());
     vm.status.hardware = Some(hw.clone());
     let storage = Activations::default();
-    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(incoming.tpm, None);
@@ -396,7 +460,7 @@ async fn tpm_secure_boot_and_agent_channel_follow_the_running_hardware() {
     vm.spec.tpm = false;
     hw.tpm = true;
     vm.status.hardware = Some(hw.clone());
-    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(
@@ -412,7 +476,7 @@ async fn tpm_secure_boot_and_agent_channel_follow_the_running_hardware() {
         guest_watch: Some(GuestWatch::default()),
         ..Default::default()
     });
-    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert!(incoming.guest_agent);
@@ -458,7 +522,7 @@ async fn disk_ids_and_the_scsi_controller_reach_the_runtime() {
     hw.disks.clear();
     vm.status.hardware = Some(hw);
     let storage = Activations::default();
-    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert!(!running.scsi_controller);
@@ -480,7 +544,7 @@ async fn failed_resolve_deactivates_the_volumes_it_activated() {
 
     // 둘째 디스크의 볼륨이 없다.
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::VolumeNotFound(_)), "{err:?}");
@@ -490,7 +554,7 @@ async fn failed_resolve_deactivates_the_volumes_it_activated() {
     cluster.create(&data).await.unwrap();
     vm.spec.nics.push(nic("missing", None));
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::NetworkNotFound(_)), "{err:?}");
@@ -498,7 +562,7 @@ async fn failed_resolve_deactivates_the_volumes_it_activated() {
 
     vm.spec.nics.clear();
     let storage = Activations::default();
-    runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert!(storage.deactivated.lock().unwrap().is_empty());
@@ -520,7 +584,7 @@ async fn incoming_spec_shares_the_volumes() {
     vm.spec.disks.push(disk("data"));
 
     let storage = Activations::default();
-    let spec = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(spec.disks.len(), 2);
@@ -533,7 +597,7 @@ async fn incoming_spec_shares_the_volumes() {
 
     vm.spec.nics.push(nic("missing", None));
     let storage = Activations::default();
-    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::NetworkNotFound(_)), "{err:?}");
@@ -567,7 +631,7 @@ async fn incoming_spec_activates_the_copied_disks_in_the_planned_pool() {
     });
 
     let storage = Activations::default();
-    let spec = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(spec.disks[0].format, ImageFormat::Qcow2);
@@ -584,7 +648,7 @@ async fn incoming_spec_activates_the_copied_disks_in_the_planned_pool() {
 
     // 시작(받기가 아님)은 계획을 보지 않는다.
     let storage = Activations::default();
-    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(spec.disks[1].format, ImageFormat::Qcow2);
@@ -790,7 +854,7 @@ async fn waits_for_resizes_of_its_disks() {
         .await
         .unwrap();
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -830,9 +894,16 @@ async fn waits_for_resizes_of_its_disks() {
         ..Default::default()
     };
     cluster.create(&flatten).await.unwrap();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &Activations::default())
-        .await
-        .unwrap_err();
+    let err = runtime_spec(
+        &cluster,
+        &vm,
+        node,
+        Path::new(MNT),
+        &Activations::default(),
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(err, ResolveError::VolumeFlattening(ref v) if v == "root"),
         "{err:?}"
@@ -856,7 +927,7 @@ async fn activates_volumes_before_use() {
     vm.spec.disks.push(disk("data"));
 
     let storage = Activations::default();
-    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(spec.disks.len(), 2);
@@ -870,7 +941,7 @@ async fn activates_volumes_before_use() {
     );
 
     *storage.fail.lock().unwrap() = Some(|| DriverError::Timeout("lvchange"));
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -878,7 +949,7 @@ async fn activates_volumes_before_use() {
         "{err:?}"
     );
     *storage.fail.lock().unwrap() = Some(|| DriverError::VolumeNotFound(Uuid::nil()));
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -890,7 +961,7 @@ async fn activates_volumes_before_use() {
     );
     assert!(err.to_string().contains("not found"), "{err}");
     *storage.fail.lock().unwrap() = Some(|| DriverError::InvalidSpec("bad".into()));
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -905,7 +976,7 @@ async fn activates_volumes_before_use() {
         tool: "lvchange",
         stderr: "device busy".into(),
     });
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -914,7 +985,7 @@ async fn activates_volumes_before_use() {
     ); // LVM 명령의 실패(영구 오류로 분류되는 `Lvm`)도 VM을 끄지 않고 다시 해 본다.
     *storage.fail.lock().unwrap() =
         Some(|| DriverError::Lvm("lvchange: Volume group \"vg0\" not found".into()));
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1022,7 +1093,7 @@ async fn refuses_lvm_thin_volumes_on_macos() {
     let node = cluster.id().0;
     let (_, vm) = lvm_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1069,7 +1140,7 @@ async fn refuses_rbd_volumes_on_macos() {
     let node = cluster.id().0;
     let (_, vm) = rbd_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1088,7 +1159,7 @@ async fn resolves_rbd_volumes_to_images() {
     let node = cluster.id().0;
     let (root, vm) = rbd_vm(&cluster, node).await;
     let storage = Activations::default();
-    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(
@@ -1098,6 +1169,7 @@ async fn resolves_rbd_volumes_to_images() {
     assert_eq!(
         spec.disks,
         vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -1153,7 +1225,7 @@ async fn refuses_lvm_shared_volumes_on_macos() {
     let node = cluster.id().0;
     let (_, vm) = lvm_shared_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1173,7 +1245,7 @@ async fn activates_lvm_shared_volumes_and_waits_for_the_device() {
     let node = cluster.id().0;
     let (root, vm) = lvm_shared_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -1221,7 +1293,7 @@ async fn refuses_zfs_volumes_on_macos() {
     let node = cluster.id().0;
     let (_, vm) = zfs_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1241,7 +1313,7 @@ async fn activates_zfs_volumes_and_waits_for_the_device() {
     let node = cluster.id().0;
     let (root, vm) = zfs_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -1265,7 +1337,7 @@ async fn activates_lvm_thin_volumes_and_waits_for_the_device() {
     let node = cluster.id().0;
     let (root, vm) = lvm_vm(&cluster, node).await;
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -1631,7 +1703,7 @@ async fn incoming_spec_starts_the_running_hardware() {
     vm.spec.disks = vec![disk("root"), disk("data")];
 
     let storage = Activations::default();
-    let plain = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let plain = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(plain.cpu, vm.spec.cpu);
@@ -1645,7 +1717,7 @@ async fn incoming_spec_starts_the_running_hardware() {
     vm.spec.memory_mib = 512;
     vm.status.hardware = Some(hw.clone());
     let storage = Activations::default();
-    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(incoming.cpu, hw.cpu);
@@ -1654,13 +1726,13 @@ async fn incoming_spec_starts_the_running_hardware() {
     assert_eq!(incoming.hotplug, hw.layout);
     assert_eq!(incoming.disks.len(), 2);
 
-    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(running.hotplug, hw.layout);
     assert_eq!(running.memory_mib, 1024);
     // 새로 켜는 것은 스펙이다(배치는 작업자가 정한다).
-    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(start.cpu, vm.spec.cpu);
@@ -1674,7 +1746,7 @@ async fn incoming_spec_starts_the_running_hardware() {
     // 스펙의 디스크가 원본 QEMU의 장치와 다르면(떼는 중인 디스크) 볼륨을 켜지 않고 받지 않는다.
     vm.spec.disks.pop();
     let storage = Activations::default();
-    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::DevicesChanged), "{err:?}");
@@ -1713,7 +1785,7 @@ async fn resolves_one_disk_and_one_nic() {
     ];
 
     let storage = Activations::default();
-    let one = runtime_disk(&cluster, &vm, 1, node, Path::new(MNT), &storage)
+    let one = runtime_disk(&cluster, &vm, 1, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(
@@ -1737,13 +1809,13 @@ async fn resolves_one_disk_and_one_nic() {
     // 저장소의 일시 오류
     let storage = Activations::default();
     *storage.fail.lock().unwrap() = Some(|| DriverError::Timeout("lvchange"));
-    let err = runtime_disk(&cluster, &vm, 1, node, Path::new(MNT), &storage)
+    let err = runtime_disk(&cluster, &vm, 1, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::PoolUnavailable(..)), "{err:?}");
     // 스펙에 없는 순번
     assert!(matches!(
-        runtime_disk(&cluster, &vm, 2, node, Path::new(MNT), &storage).await,
+        runtime_disk(&cluster, &vm, 2, node, Path::new(MNT), &storage, None).await,
         Err(ResolveError::NoDisk(2))
     ));
     assert!(matches!(
@@ -1793,7 +1865,7 @@ async fn resolves_cdrom_media_the_boot_order_and_the_seed() {
     vm.spec.cloud_init = Some(ci.clone());
 
     let storage = Activations::default();
-    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let spec = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(spec.disks[0].boot_order, Some(1));
@@ -1863,7 +1935,7 @@ async fn cdrom_media_must_be_isos_in_file_pools() {
     vm.spec.cdroms = vec![cd(Some("ubuntu"), None)];
 
     let storage = Activations::default();
-    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(
@@ -1981,7 +2053,7 @@ async fn incoming_spec_starts_the_running_cdroms() {
     vm.spec.cdroms[1].boot_order = Some(1);
 
     let storage = Activations::default();
-    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     let order = |s: &orbivisor_types::runtime::VmRuntimeSpec| {
@@ -1994,7 +2066,7 @@ async fn incoming_spec_starts_the_running_cdroms() {
         incoming.cdroms[0].medium.as_ref().unwrap().path,
         PathBuf::from(format!("/pools/local/{}.raw", ubuntu.id))
     );
-    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(order(&start), (vec![Some(2)], vec![Some(3), Some(1)]));
@@ -2004,11 +2076,11 @@ async fn incoming_spec_starts_the_running_cdroms() {
 
     // 매체를 바꾸는 중: 받지 않는다. 다시 붙을 때는 도는 QEMU의 매체다.
     vm.spec.cdroms[0].iso = Some("alpine".into());
-    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::DevicesChanged), "{err:?}");
-    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(running.cdroms, incoming.cdroms);
@@ -2016,11 +2088,11 @@ async fn incoming_spec_starts_the_running_cdroms() {
     // 씨앗 없이 켠 QEMU에 다시 붙으면 씨앗 드라이브가 없다(실행 중 켠 cloud-init은 다음 재시작 때).
     vm.spec.cdroms[0].iso = Some("ubuntu".into());
     vm.spec.cloud_init = Some(CloudInit::default());
-    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let running = running_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(running.cloud_init, None);
-    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert!(start.cloud_init.is_some());
@@ -2029,14 +2101,14 @@ async fn incoming_spec_starts_the_running_cdroms() {
     // 만들게 되므로 받지 않는다.
     vm.status.hardware =
         Some(RunningHardware::at_start(vm.id, &vm.name, &vm.spec, Default::default(), false).0);
-    incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     vm.spec.cloud_init = Some(CloudInit {
         hostname: Some("web2".into()),
         ..CloudInit::default()
     });
-    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::CloudInitChanged), "{err:?}");
@@ -2046,7 +2118,7 @@ async fn incoming_spec_starts_the_running_cdroms() {
     );
     vm.spec.cloud_init = Some(CloudInit::default());
     vm.name = "web-new".into();
-    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let err = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap_err();
     assert!(matches!(err, ResolveError::CloudInitChanged), "{err:?}");
@@ -2084,14 +2156,14 @@ async fn incoming_spec_keeps_the_seed_after_a_nic_hotplug() {
     vm.status.hardware = Some(hw.clone());
 
     let storage = Activations::default();
-    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let incoming = incoming_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     assert_eq!(incoming.nics.len(), 2);
     let seed = incoming.cloud_init.expect("no seed");
     assert_eq!(Some(&seed.instance_id), hw.cloud_init.as_ref());
     assert!(!seed.network_config.as_deref().unwrap().contains("eth1"));
-    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage)
+    let start = runtime_spec(&cluster, &vm, node, Path::new(MNT), &storage, None)
         .await
         .unwrap();
     let fresh = start.cloud_init.expect("no seed");

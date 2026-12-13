@@ -149,6 +149,7 @@ async fn nodes(slot: u16) -> Nodes {
 /// qcow2 디스크 하나를 가진 UEFI VM(OS 없음)
 fn spec(disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -168,6 +169,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -277,6 +279,7 @@ async fn round(
     target_node: Uuid,
 ) -> Result<u64, DriverError> {
     let export = ReceiverExport {
+        secret: None,
         name: replica.id.simple().to_string(),
         source: DiskLocation::Path(replica.path.clone(), DiskKind::File),
         format: replica.format,
@@ -439,6 +442,7 @@ async fn a_failed_increment_leaves_the_replica_as_it_was() {
         .await
         .unwrap();
     let export = ReceiverExport {
+        secret: None,
         name: replica.id.simple().to_string(),
         source: DiskLocation::Path(replica.path.clone(), DiskKind::File),
         format: replica.format,
@@ -530,6 +534,7 @@ async fn a_receiver_killed_mid_run_does_not_fail_guest_writes() {
         .await
         .unwrap();
     let export = ReceiverExport {
+        secret: None,
         name: replica.id.simple().to_string(),
         source: DiskLocation::Path(replica.path.clone(), DiskKind::File),
         format: replica.format,

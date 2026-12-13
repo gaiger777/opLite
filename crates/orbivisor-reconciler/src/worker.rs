@@ -1372,7 +1372,8 @@ impl Worker {
             Err(
                 e @ (ResolveError::PoolUnavailable(..)
                 | ResolveError::VolumeResizing(_)
-                | ResolveError::VolumeFlattening(_)),
+                | ResolveError::VolumeFlattening(_)
+                | ResolveError::KeyUnavailable { .. }),
             ) => {
                 let delay = self.config.retry_interval;
                 self.backoff = Some((
@@ -2461,7 +2462,8 @@ impl Worker {
     /// VM의 런타임 정의. 디스크 볼륨을 활성화한다.
     async fn resolve(&self, vm: &Vm) -> Result<VmRuntimeSpec, ResolveError> {
         let c = &self.config;
-        runtime_spec(&self.cluster, vm, c.node, &c.mount_root, &*c.storage).await
+        let keys = c.keys.as_deref();
+        runtime_spec(&self.cluster, vm, c.node, &c.mount_root, &*c.storage, keys).await
     }
 
     /// 살아 있는 VM에 다시 붙거나 이어서 실행한다(`start`는 멱등이다). 참조 해석 오류도 돌려준다.
@@ -2471,7 +2473,8 @@ impl Worker {
     async fn reattach(&self, vm: &Vm) -> Result<(), ContinueError> {
         let c = &self.config;
         let unresponsive = |e: &dyn std::fmt::Display| ContinueError::Unresponsive(e.to_string());
-        let spec = running_spec(&self.cluster, vm, c.node, &c.mount_root, &*c.storage)
+        let keys = c.keys.as_deref();
+        let spec = running_spec(&self.cluster, vm, c.node, &c.mount_root, &*c.storage, keys)
             .await
             .map_err(|e| unresponsive(&e))?;
         match self.ha_recheck(vm) {

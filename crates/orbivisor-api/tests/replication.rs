@@ -223,6 +223,7 @@ impl Node {
                 ports: MIGRATION_PORTS,
                 // Task 실행기(`runner_config`)와 같다.
                 migration_disks: work.join("migration-disks"),
+                keys: None,
             },
         )
         .with_replicas(receiver.inner.clone());

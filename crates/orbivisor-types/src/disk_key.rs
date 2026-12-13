@@ -171,6 +171,39 @@ impl Dek {
     }
 }
 
+/// 노드가 가진 KEK를 찾는다(계획 103 — opld의 KEK 고리). VM을 켜는 쪽이 볼륨의 DEK를 풀 때 쓴다.
+pub trait KekLookup: Send + Sync {
+    fn kek(&self, kek_id: &str) -> Option<Kek>;
+}
+
+/// 디스크 LUKS 문구(DEK의 base64 글, [`Dek::passphrase`]) — 노드가 풀어 드라이버에 넘긴다. 직렬화하지 않고(실행 정의의
+/// 칸은 `#[serde(skip)]`) `Debug`는 값을 보이지 않으며 버릴 때 지운다.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DiskSecret(Zeroizing<String>);
+
+impl DiskSecret {
+    pub fn new(passphrase: Zeroizing<String>) -> Self {
+        Self(passphrase)
+    }
+
+    /// 문구 글(QEMU `secret` 객체·qemu-img 비밀 파일에만 쓴다)
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&Dek> for DiskSecret {
+    fn from(dek: &Dek) -> Self {
+        Self(dek.passphrase())
+    }
+}
+
+impl std::fmt::Debug for DiskSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DiskSecret(<redacted>)")
+    }
+}
+
 /// 붙는 자료: 머리 ‖ 0 ‖ 용도 ‖ 0 ‖ id(16바이트)
 fn aad(id: Uuid, purpose: Purpose) -> Vec<u8> {
     let mut a = Vec::with_capacity(AAD_PREFIX.len() + 22);
@@ -244,6 +277,11 @@ mod tests {
             vec![0xff; KEY_BYTES]
         );
         assert_eq!(format!("{dek:?}"), "Dek(<redacted>)");
+        assert_eq!(
+            format!("{:?}", DiskSecret::from(&dek)),
+            "DiskSecret(<redacted>)"
+        );
+        assert_eq!(DiskSecret::from(&dek).expose(), &*p);
         assert_eq!(format!("{:?}", Kek::from_bytes([1; 32])), "Kek(<redacted>)");
     }
 

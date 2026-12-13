@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::{DiskKind, ImageFormat, RbdTarget};
 use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool};
 use serde_json::Value;
@@ -13,11 +14,13 @@ use crate::error::DriverError;
 use crate::mounts::{MOUNTINFO, nfs_mount_points};
 
 mod blockcmd;
+pub mod luks;
 mod lvm;
 mod rbd;
 mod storages;
 mod zfs;
 
+pub use luks::set_secret_dir;
 pub use lvm::{
     LvInfo, LvmOps, LvmSharedStorage, LvmThinStorage, SystemLvm, VgInfo, parse_lvs, parse_vgs,
 };
@@ -63,6 +66,9 @@ pub struct VolumeSource {
     pub size_bytes: u64,
     /// RBD 이미지면 그 이미지(`qemu-img`가 `rbd` 드라이버로 연다)
     pub rbd: Option<RbdTarget>,
+    /// 암호화 볼륨이면 그 LUKS 문구(계획 103 — 읽는 qemu-img·qemu-nbd에 비밀 파일로 넘긴다). `volume_source`는 채우지 않고
+    /// 부르는 쪽이 볼륨의 DEK를 풀어 넣는다.
+    pub key: Option<DiskSecret>,
 }
 
 /// 볼륨 파일의 생성, 가져오기, 삭제. 볼륨은 풀 안에서 id로 식별한다.
@@ -78,6 +84,21 @@ pub trait Storage: Send + Sync {
         size_bytes: u64,
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError>;
+
+    /// 암호화 볼륨을 만든다(계획 103 §4 — `key`는 볼륨 DEK의 LUKS 문구): qcow2는 내장 LUKS, raw는 LUKS 형식(블록 장치는
+    /// 가상 크기 + LUKS 머리). 그 밖은 [`create_volume`](Self::create_volume)과 같다. 기본은 지원하지 않는다.
+    async fn create_encrypted_volume(
+        &self,
+        _pool: &StoragePool,
+        _id: Uuid,
+        _size_bytes: u64,
+        _format: ImageFormat,
+        _key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        Err(DriverError::InvalidSpec(
+            "this storage cannot create encrypted volumes".into(),
+        ))
+    }
 
     /// 외부 이미지(VMDK 등)를 변환해 새 볼륨으로 만든다. 실패하면 만들다 만 파일을 남기지 않는다.
     ///
@@ -1111,14 +1132,17 @@ async fn source_virtual_size(qemu_img: &Path, src: ImportSource<'_>) -> Result<u
 /// `out_format`이 `None`이다(`-O`를 함께 쓰면 qemu-img가 거부한다). RBD 원본은 옵션
 /// 문자열(`--image-opts`)로 연다. `force_share`면 실행 중인 VM이 쥔 이미지의 잠금을 무시하고
 /// 읽는다(`-U`).
+/// `key`(원본이 암호화 볼륨이면 그 문구의 비밀 파일 — 계획 103)가 있으면 `--object`로 넘기고 원본은 옵션 문자열로 연다.
 fn convert_from(
     src: &VolumeSource,
     force_share: bool,
     out_format: Option<ImageFormat>,
+    key: Option<&luks::SecretFile>,
 ) -> Result<Vec<String>, DriverError> {
-    let mut args = match &src.rbd {
-        Some(_) => vec!["--image-opts".to_string()],
-        None => vec!["-f".to_string(), fmt_name(src.format).to_string()],
+    let mut args = match (&src.rbd, key) {
+        (_, Some(key)) => vec!["--object".to_string(), key.object()?, "--image-opts".into()],
+        (Some(_), None) => vec!["--image-opts".to_string()],
+        (None, None) => vec!["-f".to_string(), fmt_name(src.format).to_string()],
     };
     if force_share {
         args.push("-U".into());
@@ -1132,11 +1156,37 @@ fn convert_from(
         args.push("-O".into());
         args.push(fmt_name(out_format).into());
     }
-    match &src.rbd {
-        Some(image) => args.push(rbd::image_opts(image, src.snapshot.as_deref())),
-        None => args.push(path_str(&src.path)?.into()),
+    match (&src.rbd, key) {
+        (Some(image), _) => args.push(keyed(
+            rbd::image_opts(image, src.snapshot.as_deref()),
+            key.is_some(),
+        )),
+        (None, Some(_)) => args.push(format!(
+            "{},file.driver={},file.filename={}",
+            luks::open_opts(src.format),
+            if is_block_device(&src.path) {
+                "host_device"
+            } else {
+                "file"
+            },
+            path_str(&src.path)?.replace(',', ",,")
+        )),
+        (None, None) => args.push(path_str(&src.path)?.into()),
     }
     Ok(args)
+}
+
+/// RBD 옵션 문자열(`driver=raw,…`)을 암호화 볼륨(`driver=luks,key-secret=sec0,…`)으로 바꾼다(`keyed`일 때만).
+fn keyed(rbd_opts: String, keyed: bool) -> String {
+    match rbd_opts.strip_prefix("driver=raw") {
+        Some(rest) if keyed => format!("{}{rest}", luks::open_opts(ImageFormat::Raw)),
+        _ => rbd_opts,
+    }
+}
+
+fn is_block_device(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::metadata(path).is_ok_and(|m| m.file_type().is_block_device())
 }
 
 /// `qemu-nbd`가 읽기 전용으로 내보낸 볼륨(꺼진 VM의 저장소 백업 — 계획 68 설계 §8.2). drop되면 `qemu-nbd`를 끝내고
@@ -1169,12 +1219,23 @@ impl NbdSource {
 /// `qemu-nbd`가 볼륨 원본 `src`([`Storage::volume_source`])를 여는 인자: 파일·블록 장치는 `--image-opts`로 형식과
 /// 원본 드라이버(`file`·`host_device`)를 정하고 잠금을 끈다(`qemu-img -U`와 같은 뜻 — 백업은 VM 잠금 안에서 읽는다).
 /// qcow2 내부 스냅샷은 `-l`, RBD는 그 옵션 문자열이다.
-fn nbd_source_args(src: &VolumeSource, block: bool) -> Result<Vec<String>, DriverError> {
+/// 암호화 볼륨(`key` — 계획 103)은 문구를 `--object`로 넘기고 형식 드라이버를 LUKS로 연다.
+fn nbd_source_args(
+    src: &VolumeSource,
+    block: bool,
+    key: Option<&luks::SecretFile>,
+) -> Result<Vec<String>, DriverError> {
     let mut args = vec![];
+    if let Some(key) = key {
+        args.extend(["--object".to_string(), key.object()?]);
+    }
     match &src.rbd {
         Some(image) => {
             args.push("--image-opts".into());
-            args.push(rbd::image_opts(image, src.snapshot.as_deref()));
+            args.push(keyed(
+                rbd::image_opts(image, src.snapshot.as_deref()),
+                key.is_some(),
+            ));
         }
         None => {
             require_absolute(&src.path)?;
@@ -1185,9 +1246,12 @@ fn nbd_source_args(src: &VolumeSource, block: bool) -> Result<Vec<String>, Drive
                 ));
             }
             args.push("--image-opts".into());
+            let driver = match key {
+                Some(_) => luks::open_opts(src.format),
+                None => format!("driver={}", fmt_name(src.format)),
+            };
             args.push(format!(
-                "driver={},file.driver={},file.filename={},file.locking=off",
-                fmt_name(src.format),
+                "{driver},file.driver={},file.filename={},file.locking=off",
                 if block { "host_device" } else { "file" },
                 path_str(&src.path)?.replace(',', ",,")
             ));
@@ -1212,7 +1276,9 @@ pub async fn nbd_source(
         "--shared=0".into(),
         format!("--socket={}", path_str(socket)?),
     ];
-    args.extend(nbd_source_args(src, block)?);
+    // qemu-nbd는 뜰 때 비밀 파일을 읽는다: 답한 뒤 지운다.
+    let key = luks::SecretFile::for_key(src.key.as_ref())?;
+    args.extend(nbd_source_args(src, block, key.as_ref())?);
     spawn_nbd(qemu_nbd, args, socket, src.size_bytes).await
 }
 
@@ -1368,6 +1434,7 @@ fn nbd_target_args(
     src: &VolumeSource,
     socket: &Path,
     block: bool,
+    key: Option<&luks::SecretFile>,
 ) -> Result<Vec<String>, DriverError> {
     if src.snapshot.is_some() {
         return Err(DriverError::InvalidSpec(
@@ -1380,15 +1447,22 @@ fn nbd_target_args(
         "--discard=unmap".into(),
         "--detect-zeroes=unmap".into(),
         format!("--socket={}", path_str(socket)?),
-        "--image-opts".into(),
     ];
+    // 암호화 볼륨(계획 103)은 문구를 `--object`로 넘기고 LUKS로 연다.
+    if let Some(key) = key {
+        args.extend(["--object".to_string(), key.object()?]);
+    }
+    args.push("--image-opts".into());
     match &src.rbd {
-        Some(image) => args.push(rbd::image_opts(image, None)),
+        Some(image) => args.push(keyed(rbd::image_opts(image, None), key.is_some())),
         None => {
             require_absolute(&src.path)?;
+            let driver = match key {
+                Some(_) => luks::open_opts(src.format),
+                None => format!("driver={}", fmt_name(src.format)),
+            };
             args.push(format!(
-                "driver={},file.driver={},file.filename={}",
-                fmt_name(src.format),
+                "{driver},file.driver={},file.filename={}",
                 if block { "host_device" } else { "file" },
                 path_str(&src.path)?.replace(',', ",,")
             ));
@@ -1407,8 +1481,10 @@ pub async fn nbd_target(
     use std::os::unix::fs::FileTypeExt;
     let block = src.rbd.is_none()
         && std::fs::metadata(&src.path).is_ok_and(|m| m.file_type().is_block_device());
-    let args = nbd_target_args(src, socket, block)?;
+    let key = luks::SecretFile::for_key(src.key.as_ref())?;
+    let args = nbd_target_args(src, socket, block, key.as_ref())?;
     let child = spawn_qemu_nbd(qemu_nbd, args, socket).await?;
+    drop(key);
     Ok(NbdTarget {
         child: Some(child),
         guard: None,
@@ -1427,6 +1503,7 @@ pub fn nbd_convert_args(
     socket: &Path,
     export: &str,
     target_is_zero: bool,
+    key: Option<&luks::SecretFile>,
 ) -> Result<Vec<String>, DriverError> {
     let mut args: Vec<String> = vec!["convert".into(), "-q".into(), "-n".into()];
     if target_is_zero {
@@ -1437,7 +1514,7 @@ pub fn nbd_convert_args(
         "writeback".into(),
         "--target-image-opts".into(),
     ]);
-    args.extend(convert_from(src, false, None)?);
+    args.extend(convert_from(src, false, None, key)?);
     let mut target = format!(
         "driver=nbd,server.type=unix,server.path={}",
         path_str(socket)?.replace(',', ",,")
@@ -1458,7 +1535,8 @@ pub async fn convert_to_nbd(
     export: &str,
     target_is_zero: bool,
 ) -> Result<(), DriverError> {
-    let args = nbd_convert_args(src, socket, export, target_is_zero)?;
+    let key = luks::SecretFile::for_key(src.key.as_ref())?;
+    let args = nbd_convert_args(src, socket, export, target_is_zero, key.as_ref())?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run_qemu_img(qemu_img, &args).await.map(|_| ())
 }
@@ -1476,7 +1554,8 @@ async fn export_to(
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let from = convert_from(src, force_share, Some(ImageFormat::Qcow2))?;
+    let key = luks::SecretFile::for_key(src.key.as_ref())?;
+    let from = convert_from(src, force_share, Some(ImageFormat::Qcow2), key.as_ref())?;
     let mut args = vec!["convert", "-q", "-c", "-t", "writeback"];
     args.extend(from.iter().map(String::as_str));
     args.push(path_str(&part)?);
@@ -1509,7 +1588,8 @@ async fn export_vmdk_to(
     let mut part = dest.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let mut from = convert_from(src, false, None)?;
+    let key = luks::SecretFile::for_key(src.key.as_ref())?;
+    let mut from = convert_from(src, false, None, key.as_ref())?;
     // 원본(경로·이미지 옵션)은 마지막이다. 출력 형식과 옵션을 그 앞에 둔다.
     let source = from
         .pop()
@@ -1917,6 +1997,26 @@ impl Storage for DirStorage {
         Ok(path)
     }
 
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        let path = self.file_path(pool, id, format)?;
+        if self.exists(pool, &path).await? {
+            return Err(DriverError::VolumeExists(id));
+        }
+        let secret = luks::SecretFile::write(key)?;
+        let before = luks::create_args(format, None, &secret)?;
+        let before: Vec<&str> = before.iter().map(String::as_str).collect();
+        let size = size_bytes.to_string();
+        self.write_new(pool, id, &path, &before, &[&size]).await?;
+        Ok(path)
+    }
+
     async fn import_volume(
         &self,
         pool: &StoragePool,
@@ -2135,7 +2235,8 @@ impl Storage for DirStorage {
         if self.exists(dst_pool, &dst).await? {
             return Err(DriverError::VolumeExists(dst_id));
         }
-        let from = convert_from(&src, force_share, Some(dst_format))?;
+        let key = luks::SecretFile::for_key(src.key.as_ref())?;
+        let from = convert_from(&src, force_share, Some(dst_format), key.as_ref())?;
         let mut before = vec!["convert", "-q"];
         before.extend(from.iter().map(String::as_str));
         self.write_new(dst_pool, dst_id, &dst, &before, &[]).await
@@ -2156,6 +2257,7 @@ impl Storage for DirStorage {
         };
         let size_bytes = self.volume_info(pool, id, format).await?.virtual_bytes;
         Ok(VolumeSource {
+            key: None,
             path,
             format,
             snapshot: tag.map(str::to_string),
@@ -3339,6 +3441,7 @@ pub(crate) mod tests {
             assert_eq!(
                 storage.volume_source(&p, id, format, None).await.unwrap(),
                 VolumeSource {
+                    key: None,
                     path: volume_path(&p, id, format),
                     format,
                     snapshot: None,
@@ -3353,6 +3456,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap(),
             VolumeSource {
+                key: None,
                 path: volume_path(&p, id, qcow2),
                 format: qcow2,
                 snapshot: Some("t1".into()),
@@ -3609,6 +3713,7 @@ pub(crate) mod tests {
             &format!("printf '%s\\n' \"$@\" > {args:?}\necho data > \"$last\""),
         ));
         let src = VolumeSource {
+            key: None,
             path: "/pools/local/v.qcow2".into(),
             format: ImageFormat::Qcow2,
             snapshot: Some("a,b".into()),
@@ -3643,6 +3748,7 @@ pub(crate) mod tests {
 
         // 지금 내용(raw), 잠금을 지킨다.
         let raw = VolumeSource {
+            key: None,
             path: "/pools/local/w.raw".into(),
             format: ImageFormat::Raw,
             snapshot: None,
@@ -3704,6 +3810,7 @@ pub(crate) mod tests {
         let qemu_img = fake_tool(tools.path(), &format!("printf '%s\\n' \"$@\" > {args:?}"));
         let storage = dir_storage(qemu_img.clone());
         let src = VolumeSource {
+            key: None,
             path: "/pools/local/v.qcow2".into(),
             format: ImageFormat::Qcow2,
             snapshot: None,
@@ -3732,7 +3839,7 @@ pub(crate) mod tests {
                 "driver=nbd,server.type=unix,server.path=/run/orbivisor/fleet/t,,1/nbd:0.sock",
             ]
         );
-        let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false).unwrap();
+        let got = nbd_convert_args(&src, Path::new("/s"), "disk0", false, None).unwrap();
         assert_eq!(
             got[2..5],
             ["-n".to_string(), "-t".into(), "writeback".into()]
@@ -3763,6 +3870,7 @@ pub(crate) mod tests {
             &format!("printf '%s\\n' \"$@\" > {args:?}\necho vmdk > \"$last\""),
         ));
         let src = VolumeSource {
+            key: None,
             path: "/pools/local/v.qcow2".into(),
             format: ImageFormat::Qcow2,
             snapshot: None,

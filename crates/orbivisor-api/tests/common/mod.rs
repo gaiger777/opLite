@@ -101,6 +101,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         final_read: None,
         guest_tools: None,
         free_page_reporting: false,
+        keys: None,
     }
 }
 
@@ -1369,6 +1370,7 @@ impl Storage for FakeStorage {
         }
         let size = self.sizes.lock().unwrap().get(&id).copied();
         Ok(VolumeSource {
+            key: None,
             path: format!("/fake/{id}").into(),
             format,
             snapshot: tag.map(str::to_string),
@@ -1621,6 +1623,7 @@ pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, f
             listen_host: "127.0.0.1".into(),
             ports: 61100..=61199,
             migration_disks: dir.join("migration-disks"),
+            keys: None,
         },
     )
     .with_fleet_in(fleet_in);

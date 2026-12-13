@@ -5,12 +5,14 @@
 //! 소켓 경로가 있는지로 한다. swtpm의 `.lock`(TPM 디렉터리의 fcntl 잠금)은 TPM을 초기화할 때 잡고 마이그레이션
 //! 옵션으로 놓을 수도 있어 프로세스 수명과 같다고 믿지 않는다(설계 §16).
 
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use orbivisor_qemu::RuntimePaths;
 use orbivisor_types::backup::TPM_STATE_FILE;
+use orbivisor_types::disk_key::Dek;
 use orbivisor_types::runtime::RuntimeTpm;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use uuid::Uuid;
@@ -171,6 +173,7 @@ pub(crate) async fn prepare_state(
     tpm: RuntimeTpm,
     keep_tpm: bool,
     incoming: bool,
+    key: Option<&Dek>,
 ) -> Result<(), DriverError> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -190,16 +193,23 @@ pub(crate) async fn prepare_state(
             "the TPM state of VM {id} is missing on this node"
         )));
     }
-    setup(cfg, &dir).await
+    setup(cfg, &dir, key).await
 }
 
-/// `swtpm_setup`으로 새 TPM 2.0 상태(EK, EK·플랫폼 인증서, NVRAM 잠금)를 만든다.
-async fn setup(cfg: &SwtpmConfig, dir: &Path) -> Result<(), DriverError> {
-    let output = tokio::process::Command::new(&cfg.swtpm_setup)
-        .args(setup_args(dir))
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output();
+/// `swtpm_setup`으로 새 TPM 2.0 상태(EK, EK·플랫폼 인증서, NVRAM 잠금)를 만든다. `key`가 있으면(암호화 VM, 계획 103 §6)
+/// 상태를 그 키로 암호화한다.
+async fn setup(cfg: &SwtpmConfig, dir: &Path, key: Option<&Dek>) -> Result<(), DriverError> {
+    // swtpm_setup은 `--key`가 없고 `--keyfile-fd`(16진 글)만 받는다.
+    let pipe = key
+        .map(|k| key_pipe(hex::encode(k.as_bytes()).as_bytes()))
+        .transpose()?;
+    let fd = pipe.as_ref().map(AsRawFd::as_raw_fd);
+    let mut cmd = tokio::process::Command::new(&cfg.swtpm_setup);
+    cmd.args(setup_args(dir, fd));
+    if let Some(fd) = fd {
+        inherit_fd(&mut cmd, fd);
+    }
+    let output = cmd.stdin(Stdio::null()).kill_on_drop(true).output();
     let output = tokio::time::timeout(SETUP_TIMEOUT, output)
         .await
         .map_err(|_| DriverError::Timeout("swtpm_setup"))?
@@ -220,8 +230,8 @@ async fn setup(cfg: &SwtpmConfig, dir: &Path) -> Result<(), DriverError> {
     Ok(())
 }
 
-fn setup_args(dir: &Path) -> Vec<String> {
-    [
+fn setup_args(dir: &Path, key_fd: Option<RawFd>) -> Vec<String> {
+    let mut args: Vec<String> = [
         "--tpm2",
         "--tpm-state",
         &dir.display().to_string(),
@@ -232,13 +242,50 @@ fn setup_args(dir: &Path) -> Vec<String> {
         "--not-overwrite",
     ]
     .map(String::from)
-    .to_vec()
+    .to_vec();
+    if let Some(fd) = key_fd {
+        args.extend([
+            "--keyfile-fd".into(),
+            fd.to_string(),
+            "--cipher".into(),
+            "aes-256-cbc".into(),
+        ]);
+    }
+    args
 }
 
-/// swtpm의 인자. 상태 디렉터리의 쉼표는 두 번 써서 이스케이프한다.
-pub(crate) fn swtpm_args(paths: &RuntimePaths, tpm_dir: &Path) -> Vec<String> {
+/// 키 `bytes`를 담은 파이프의 읽는 끝(`O_CLOEXEC` — [`inherit_fd`]로 자식에 그 번호로 물려준다). 쓰는 끝은 다 쓰고 닫는다
+/// (32바이트라 파이프 버퍼에 다 든다). 키는 파일에도 명령줄에도 두지 않는다.
+fn key_pipe(bytes: &[u8]) -> std::io::Result<std::io::PipeReader> {
+    use std::io::Write;
+    let (r, mut w) = std::io::pipe()?;
+    w.write_all(bytes)?;
+    Ok(r)
+}
+
+/// `cmd`가 띄울 자식에서 fd의 `FD_CLOEXEC`를 푼다(번호는 그대로).
+fn inherit_fd(cmd: &mut tokio::process::Command, fd: RawFd) {
+    // SAFETY: fork 뒤에 불러도 되는 fcntl 하나만 부른다. fd는 자식을 띄울 때까지 열려 있다.
+    unsafe {
+        cmd.pre_exec(move || {
+            rustix::io::fcntl_setfd(
+                std::os::fd::BorrowedFd::borrow_raw(fd),
+                rustix::io::FdFlags::empty(),
+            )?;
+            Ok(())
+        });
+    }
+}
+
+/// swtpm의 인자. 상태 디렉터리의 쉼표는 두 번 써서 이스케이프한다. `key_fd`가 있으면 그 fd에서 읽은 키(날 32바이트)로
+/// 상태를 암호화한다(계획 103 §6).
+pub(crate) fn swtpm_args(
+    paths: &RuntimePaths,
+    tpm_dir: &Path,
+    key_fd: Option<RawFd>,
+) -> Vec<String> {
     let esc = |p: &Path| p.display().to_string().replace(',', ",,");
-    vec![
+    let mut args = vec![
         "socket".into(),
         "--tpm2".into(),
         "--tpmstate".into(),
@@ -251,7 +298,14 @@ pub(crate) fn swtpm_args(paths: &RuntimePaths, tpm_dir: &Path) -> Vec<String> {
         format!("file={},level=1", esc(&paths.dir.join(LOG_FILE))),
         "--daemon".into(),
         "--terminate".into(),
-    ]
+    ];
+    if let Some(fd) = key_fd {
+        args.extend([
+            "--key".into(),
+            format!("fd={fd},mode=aes-256-cbc,format=binary,remove=true"),
+        ]);
+    }
+    args
 }
 
 /// QEMU를 감싸는 것과 같은 모양의 `systemd-run` 인자(`opl-tpm-{id}.scope`)
@@ -275,6 +329,7 @@ pub(crate) async fn start(
     paths: &RuntimePaths,
     tpm_dir: &Path,
     cpus: Option<&orbivisor_types::numa::CpuSet>,
+    key: Option<&Dek>,
 ) -> Result<(), DriverError> {
     if !terminate(paths).await {
         return Err(DriverError::StartFailed(format!(
@@ -292,9 +347,14 @@ pub(crate) async fn start(
     } else {
         tokio::process::Command::new(&cfg.swtpm)
     };
-    cmd.args(swtpm_args(paths, tpm_dir))
+    let pipe = key.map(|k| key_pipe(k.as_bytes())).transpose()?;
+    let fd = pipe.as_ref().map(AsRawFd::as_raw_fd);
+    cmd.args(swtpm_args(paths, tpm_dir, fd))
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    if let Some(fd) = fd {
+        inherit_fd(&mut cmd, fd);
+    }
     // 계획 64: opld의 친화(예약 CPU)를 물려받지 않게 QEMU의 에뮬레이터 집합에 둔다.
     if let Some(cpus) = cpus {
         crate::qemu::pin_child(&mut cmd, cpus);
@@ -469,7 +529,7 @@ async fn run_swtpm(cfg: &SwtpmConfig, tpm_dir: &Path, paths: &RuntimePaths) -> R
         .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&paths.dir)
         .map_err(|e| format!("cannot create {}: {e}", paths.dir.display()))?;
-    let mut args = swtpm_args(paths, tpm_dir);
+    let mut args = swtpm_args(paths, tpm_dir, None);
     // 떼어 내지 않고(`--daemon` 빼기) 자식으로 두어 확인한 뒤 제어 소켓에 붙었다 끊어 끝낸다(`--terminate`). opld가 그
     // 사이 죽어도(감시견 SIGKILL) 남지 않게 Linux에서는 부모가 죽으면 SIGKILL을 받는다(리뷰 2 #9).
     args.retain(|a| a != "--daemon");
@@ -603,10 +663,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encrypted_vm_passes_the_state_key_by_fd() {
+        let paths = RuntimePaths::new(Path::new("/run/orbivisor"), Uuid::nil()).unwrap();
+        let args = swtpm_args(&paths, Path::new("/s/tpm"), Some(7));
+        assert_eq!(
+            args[args.len() - 2..],
+            [
+                "--key".to_string(),
+                "fd=7,mode=aes-256-cbc,format=binary,remove=true".into()
+            ]
+        );
+        let plain = swtpm_args(&paths, Path::new("/s/tpm"), None);
+        assert_eq!(args[..args.len() - 2], plain[..]);
+        let setup = setup_args(Path::new("/s/tpm"), Some(9));
+        assert_eq!(
+            setup[setup.len() - 4..],
+            ["--keyfile-fd", "9", "--cipher", "aes-256-cbc"]
+        );
+        // 파이프의 읽는 끝에서 쓴 키가 그대로 나온다.
+        let mut r = key_pipe(b"0123456789abcdef").unwrap();
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut r, &mut got).unwrap();
+        assert_eq!(got, "0123456789abcdef");
+    }
+
+    #[test]
     fn swtpm_runs_detached_and_terminates_with_its_qemu() {
         let paths = RuntimePaths::new(Path::new("/run/orbivisor"), Uuid::nil()).unwrap();
         let dir = "/run/orbivisor/vm/00000000-0000-0000-0000-000000000000";
-        let args = swtpm_args(&paths, Path::new("/var/lib/orbivisor,x/vm/1/tpm"));
+        let args = swtpm_args(&paths, Path::new("/var/lib/orbivisor,x/vm/1/tpm"), None);
         assert_eq!(
             args,
             [
@@ -625,7 +710,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            setup_args(Path::new("/s/tpm")),
+            setup_args(Path::new("/s/tpm"), None),
             [
                 "--tpm2",
                 "--tpm-state",
@@ -819,14 +904,14 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let (state, cfg, id) = (tmp.path(), fake_swtpm(), Uuid::now_v7());
-        let err = prepare_state(&cfg, state, id, kept(0), false, false)
+        let err = prepare_state(&cfg, state, id, kept(0), false, false, None)
             .await
             .unwrap_err();
         assert!(
             matches!(&err, DriverError::InvalidSpec(m) if m == &format!("the TPM state of VM {id} is missing on this node")),
             "{err}"
         );
-        prepare_state(&cfg, state, id, fresh(0), false, false)
+        prepare_state(&cfg, state, id, fresh(0), false, false, None)
             .await
             .unwrap();
         let file = tpm_state_path(state, id);
@@ -838,16 +923,16 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o700);
         // 다시 켜도 같은 TPM이다(fresh여도 덮어쓰지 않는다).
-        prepare_state(&cfg, state, id, fresh(0), false, false)
+        prepare_state(&cfg, state, id, fresh(0), false, false, None)
             .await
             .unwrap();
-        prepare_state(&cfg, state, id, kept(0), false, false)
+        prepare_state(&cfg, state, id, kept(0), false, false, None)
             .await
             .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), first);
         // 마이그레이션을 받는 쪽은 빈 디렉터리로 띄운다.
         let other = Uuid::now_v7();
-        prepare_state(&cfg, state, other, kept(0), false, true)
+        prepare_state(&cfg, state, other, kept(0), false, true, None)
             .await
             .unwrap();
         assert!(vm_tpm_dir(state, other).is_dir());
@@ -860,14 +945,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (state, cfg, id) = (tmp.path(), fake_swtpm(), Uuid::now_v7());
         let vars = crate::qemu::uefi_vars_path(state, id);
-        prepare_state(&cfg, state, id, fresh(0), false, false)
+        prepare_state(&cfg, state, id, fresh(0), false, false, None)
             .await
             .unwrap();
         let file = tpm_state_path(state, id);
         let first = std::fs::read(&file).unwrap();
 
         std::fs::write(&vars, b"old vars").unwrap();
-        prepare_state(&cfg, state, id, kept(1), true, false)
+        prepare_state(&cfg, state, id, kept(1), true, false, None)
             .await
             .unwrap();
         assert!(!vars.exists());
@@ -875,7 +960,7 @@ mod tests {
         assert_eq!(read_firmware_epoch(state, id).unwrap(), 1);
 
         std::fs::write(&vars, b"old vars").unwrap();
-        prepare_state(&cfg, state, id, fresh(2), false, false)
+        prepare_state(&cfg, state, id, fresh(2), false, false, None)
             .await
             .unwrap();
         assert!(!vars.exists());
@@ -889,7 +974,7 @@ mod tests {
         let (state, cfg, id) = (tmp.path(), fake_swtpm(), Uuid::now_v7());
         std::fs::create_dir_all(vm_tpm_dir(state, id)).unwrap();
         std::fs::write(vm_tpm_dir(state, id).join("fail-setup"), b"").unwrap();
-        let err = prepare_state(&cfg, state, id, fresh(0), false, false)
+        let err = prepare_state(&cfg, state, id, fresh(0), false, false, None)
             .await
             .unwrap_err();
         assert!(
@@ -901,7 +986,7 @@ mod tests {
             ..fake_swtpm()
         };
         std::fs::remove_file(vm_tpm_dir(state, id).join("fail-setup")).unwrap();
-        let err = prepare_state(&missing, state, id, fresh(0), false, false)
+        let err = prepare_state(&missing, state, id, fresh(0), false, false, None)
             .await
             .unwrap_err();
         assert!(
@@ -919,14 +1004,14 @@ mod tests {
         std::fs::create_dir_all(&paths.dir).unwrap();
         let dir = vm_tpm_dir(&tmp.path().join("state"), id);
         std::fs::create_dir_all(&dir).unwrap();
-        start(&fake_swtpm(), false, id, &paths, &dir, None)
+        start(&fake_swtpm(), false, id, &paths, &dir, None, None)
             .await
             .unwrap();
         assert!(paths.tpm_socket.exists());
         let pid = alive(&paths).expect("swtpm runs");
         assert_ne!(pid, std::process::id());
         // 두 번째 swtpm은 남은 것을 끝내고 다시 띄운다.
-        start(&fake_swtpm(), false, id, &paths, &dir, None)
+        start(&fake_swtpm(), false, id, &paths, &dir, None, None)
             .await
             .unwrap();
         let second = alive(&paths).unwrap();
@@ -959,7 +1044,7 @@ mod tests {
 
         let dir = vm_tpm_dir(&tmp.path().join("state"), id);
         std::fs::create_dir_all(&dir).unwrap();
-        start(&fake_swtpm(), false, id, &paths, &dir, None)
+        start(&fake_swtpm(), false, id, &paths, &dir, None, None)
             .await
             .unwrap();
         assert!(alive(&paths).is_some());
@@ -981,6 +1066,7 @@ mod tests {
             &paths,
             &tmp.path().join("none"),
             None,
+            None,
         )
         .await
         .unwrap_err();
@@ -992,7 +1078,7 @@ mod tests {
             swtpm: "/nonexistent/swtpm".into(),
             ..fake_swtpm()
         };
-        let err = start(&missing, false, id, &paths, tmp.path(), None)
+        let err = start(&missing, false, id, &paths, tmp.path(), None, None)
             .await
             .unwrap_err();
         assert!(

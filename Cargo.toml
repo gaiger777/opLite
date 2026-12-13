@@ -80,6 +80,9 @@ ring = "0.17.14"
 base64 = "0.22.1"
 # 디스크 암호화 키(DEK·KEK)를 다 쓰면 메모리에서 지운다(계획 103). 이미 트리에 있다.
 zeroize = "1.9.1"
+# QEMU secret 객체의 AES-256-CBC(계획 103 §5 — `keyid=master0`). ring에는 CBC가 없다.
+aes = "0.8.4"
+cbc = { version = "0.1.2", features = ["std"] }
 # 백업 저장소 청크 압축(계획 68). 순수 Rust, unsafe 없는 길만 쓴다.
 lz4_flex = { version = "0.14.2", default-features = false, features = ["safe-encode", "safe-decode", "std"] }
 # 파일 단위 복원의 zip(deflate)·tar.gz(계획 69). 기본 백엔드 miniz_oxide·crc32fast — 순수 Rust(도우미 에이전트를

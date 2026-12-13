@@ -42,3 +42,25 @@
 - 키 파일은 날 32바이트, `{data_dir}/keys`(드라이버 state_dir = 데이터 디렉터리). 모든 노드의 `KeyRingKeeper`가 10초마다 builtin
   공급자의 지금 KEK가 없으면 온라인 노드에게 `KekFetch`로 받고(받은 키의 id 확인), 공급자가 있으면 노드 상태
   `crypto.ready_keks`를 쓴다. `crypto.provider_errors`는 103-4(KMIP)에서.
+
+### 103-2 (2026-12-14)
+- 평문 문구는 실행 정의의 `RuntimeDisk.secrets`(볼륨·qcow2 backing 층마다)·`VmRuntimeSpec.tpm_key`에 `#[serde(skip)]`로만 있다
+  (`DiskSecret` — `Debug` 가림·zeroize). reconciler·받는 마이그레이션·핫플러그가 노드 `KeyRing`(새 트레이트 `KekLookup`)으로
+  풀고, 그 노드에 KEK가 없으면 `KeyUnavailable`로 켜지 않고 풀 미준비처럼 잠시 뒤 다시 본다(켤 때 피어에게 받지 않음 —
+  `KeyRingKeeper`가 10초마다 받아 둔다). 연결 복제는 파일 풀에서만 backing 층 하나(기반 볼륨)의 문구를 푼다.
+- 마스터 키 파일 `master.key`는 VM uid가 아니라 root 0600이다: QEMU는 root인 채 초기화하며 `-object secret,file=`을 읽고 그
+  뒤 사용자를 내리므로(계획 98-5) root 소유가 svirt에 DAC override를 요구하지 않는다. 라벨은 실행 디렉터리와 함께 VM 범주.
+  QMP가 붙으면 지운다.
+- 실행 중 붙이기·복제 받는 QEMU의 secret은 `keyid=master0` 대신 QMP `object-add`의 `data`(raw)로 준다 — opld는 켠 뒤 마스터
+  키를 버리고(다시 시작하면 없음) QMP 소켓은 opld만 닿는다(RBD 키 secret과 같은 길). 명령줄에는 늘 봉한 값만 있다.
+- swtpm_setup에는 `--key`가 없어 `--keyfile-fd N --cipher aes-256-cbc`(16진 글)로, swtpm은 `--key fd=N,mode=aes-256-cbc,
+  format=binary,remove=true`(날 32바이트)로 파이프를 넘긴다.
+- 저장소 트레이트는 새 메서드 `create_encrypted_volume(…, key)`(기본은 지원 안 함 — 시험의 가짜 저장소는 그대로)와
+  `VolumeSource.key`(convert·내보내기·VMDK·qemu-nbd 원본/대상·`write_to_nbd`가 비밀 파일로 연다)만 늘렸다. `copy_volume`·
+  늘리기·스냅샷·`check_in_place`의 키는 부르는 쪽(생애 작업)과 함께 103-3에서. `qemu-img info`는 문구 없이 머리만 읽는다(실험 11.1).
+- raw LUKS 장치 크기는 `qemu-img measure -O luks`(문구 객체가 있어야 함)로 셈한다. LVM-thin·ZFS·공유 LVM은 장치를 그 크기로
+  만들고 `qemu-img create -f luks`로 머리를 쓴다. RBD는 있는 이미지에 만들기를 거절하므로 QEMU가 이미지를 만든다(`rbd:` 옛
+  이름). 블록 풀의 `volume_info`는 아직 장치 크기(가상 + 머리)를 알린다 — 103-3.
+- 비밀 파일 디렉터리는 `{run_dir}/secrets`(opld가 `set_secret_dir`로 정함, 시험은 임시 디렉터리).
+- 복제 받기의 secret 채우기(`replica_receive`)·증분 겹층·플리싱 이미지·라이브 복원 겹층(로컬 임시 qcow2, 평문)·파일 복원
+  도우미는 103-3.

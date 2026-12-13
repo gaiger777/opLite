@@ -435,6 +435,7 @@ impl IncomingReplicas {
             let source =
                 disk_location(&pool, &c.mount_root, v.id, v.format).map_err(|e| e.to_string())?;
             exports.push(ReceiverExport {
+                secret: None,
                 name: v.id.simple().to_string(),
                 source,
                 format: v.format,

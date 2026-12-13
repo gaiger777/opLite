@@ -110,6 +110,7 @@ async fn setup() -> Setup {
             listen_host: "127.0.0.1".into(),
             ports: 61000..=61009,
             migration_disks: env.dir.path().join("migration-disks"),
+            keys: None,
         },
     );
     Setup {
@@ -554,6 +555,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
     // `web`은 원본 노드에 배정돼 있다(이 노드에서 보냈고 원본 노드로 확정된 것과 같다).
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -621,6 +623,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
     };
     let vm = s.env.cluster.get::<VmSpec>(s.vm).unwrap().unwrap();
     let spec = VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -755,6 +758,7 @@ async fn a_vm_with_security_groups_needs_the_firewall() {
                 listen_host: "127.0.0.1".into(),
                 ports: 61000..=61009,
                 migration_disks: s.env.dir.path().join("migration-disks"),
+                keys: None,
             },
         )
         .with_firewall(gate.map(|g| Arc::new(g) as Arc<dyn FirewallGate>))

@@ -51,6 +51,9 @@ pub struct VmRuntimeSpec {
     /// 명령줄은 계획 58과 같다.
     #[serde(default)]
     pub tpm: Option<RuntimeTpm>,
+    /// 암호화 VM의 vTPM 상태 키(계획 103 §6 — VM의 TPM DEK, swtpm `--key`). 직렬화하지 않는다.
+    #[serde(skip)]
+    pub tpm_key: Option<crate::disk_key::Dek>,
     /// Secure Boot 펌웨어(계획 59, UEFI만): secure-boot 펌웨어와 MS 키 vars 템플릿, x86_64는 SMM과 secure pflash.
     #[serde(default)]
     pub secure_boot: bool,
@@ -300,6 +303,25 @@ pub struct RuntimeDisk {
     /// 않는다(다른 풀의 디스크는 계획 91 전과 같다).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discard: bool,
+    /// 암호화 볼륨의 LUKS 문구(계획 103 §5 — 이 노드가 KEK로 푼 것). 직렬화하지 않는다.
+    #[serde(skip)]
+    pub secrets: DiskSecrets,
+}
+
+/// 디스크 하나의 LUKS 문구들(계획 103 §5). 평문 디스크는 비어 있다.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DiskSecrets {
+    /// 디스크 볼륨 자신(있으면 암호화 볼륨)
+    pub image: Option<crate::disk_key::DiskSecret>,
+    /// qcow2 backing 사슬의 층마다(위에서부터 — 연결 복제의 기반 볼륨). 층마다 그 볼륨의 문구, 평문 층은 None.
+    pub backing: Vec<Option<crate::disk_key::DiskSecret>>,
+}
+
+impl DiskSecrets {
+    /// 사슬 어느 층이든 암호화되어 있다.
+    pub fn any(&self) -> bool {
+        self.image.is_some() || self.backing.iter().any(Option::is_some)
+    }
 }
 
 /// 디스크 소스의 종류. QEMU에 `driver=file`, `driver=host_device` 또는 `driver=rbd`로 넘긴다.

@@ -6,12 +6,14 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_driver::{DiskLocation, DriverError, Storage, disk_location};
 use orbivisor_types::cloud_init;
+use orbivisor_types::disk_key::{Dek, DiskSecret, KekLookup, Purpose};
 use orbivisor_types::hotplug;
+use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::network::{NetworkSpec, USER_NETWORK, tap_name};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::runtime::{
-    DiskKind, ImageFormat, NicBackend, RuntimeCdrom, RuntimeDisk, RuntimeMedium, RuntimeNic,
-    RuntimeTpm, VmRuntimeSpec,
+    DiskKind, DiskSecrets, ImageFormat, NicBackend, RuntimeCdrom, RuntimeDisk, RuntimeMedium,
+    RuntimeNic, RuntimeTpm, VmRuntimeSpec,
 };
 use orbivisor_types::storage::{
     PoolBackend, StoragePool, StoragePoolSpec, VolumeContent, VolumeSpec, pool_error_on,
@@ -67,8 +69,50 @@ pub enum ResolveError {
     /// 다르다(실행 중 cloud-init을 바꿨거나 호스트 이름 없는 VM의 이름을 바꿈). 게스트가 다른 씨앗을 보게 되어 받지 않는다.
     #[error("cloud-init changed while running; restart the VM before migrating it")]
     CloudInitChanged,
+    /// 이 노드에 암호화 볼륨(이나 vTPM)의 KEK가 아직 없다(계획 103 — 노드의 KEK 고리가 다른 노드에게 받아 오면 풀린다).
+    #[error(
+        "the key encryption key {kek_id:?} of {what} is not on this node yet (key provider unreachable or not shared)"
+    )]
+    KeyUnavailable { what: String, kek_id: String },
+    /// 감싼 DEK가 KEK로 풀리지 않는다(기록이 틀림). 기다려도 풀리지 않는다.
+    #[error("cannot unwrap the disk key of {0}: {1}")]
+    KeyUnwrap(String, orbivisor_types::disk_key::DiskKeyError),
     #[error(transparent)]
     Cluster(#[from] ClusterError),
+}
+
+/// 감싼 DEK `enc`(붙는 자료 id `id`, 쓰임 `purpose`)를 이 노드의 KEK로 푼다. `what`은 오류에 쓰는 이름이다.
+fn unwrap_key(
+    keys: Option<&dyn KekLookup>,
+    enc: &VolumeEncryption,
+    id: Uuid,
+    purpose: Purpose,
+    what: impl FnOnce() -> String,
+) -> Result<Dek, ResolveError> {
+    let Some(kek) = keys.and_then(|k| k.kek(&enc.kek_id)) else {
+        return Err(ResolveError::KeyUnavailable {
+            what: what(),
+            kek_id: enc.kek_id.clone(),
+        });
+    };
+    kek.unwrap(enc, id, purpose)
+        .map_err(|e| ResolveError::KeyUnwrap(what(), e))
+}
+
+/// 볼륨의 LUKS 문구(평문 볼륨은 None). 블록 풀 원래 클론처럼 바탕의 LUKS 머리를 함께 쓰면(`shared_from`) 붙는 자료가
+/// 그 바탕 볼륨 id다.
+fn volume_secret(
+    keys: Option<&dyn KekLookup>,
+    volume: &orbivisor_types::storage::Volume,
+) -> Result<Option<DiskSecret>, ResolveError> {
+    let Some(enc) = &volume.spec.encryption else {
+        return Ok(None);
+    };
+    let id = enc.shared_from.unwrap_or(volume.id);
+    let dek = unwrap_key(keys, enc, id, Purpose::Disk, || {
+        format!("volume {:?}", volume.name)
+    })?;
+    Ok(Some(DiskSecret::from(&dek)))
 }
 
 /// 로컬 저장소에서 참조를 찾아 런타임 정의를 만든다. `node`는 이 노드의 id이고
@@ -92,8 +136,18 @@ pub async fn runtime_spec(
     node: Uuid,
     mount_root: &Path,
     storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
-    resolve_activated(cluster, vm, node, mount_root, storage, Activate::Start).await
+    resolve_activated(
+        cluster,
+        vm,
+        node,
+        mount_root,
+        storage,
+        keys,
+        Activate::Start,
+    )
+    .await
 }
 
 /// 이미 도는 VM에 다시 붙을 때의 [`runtime_spec`]. 크기 늘리기 Task를 기다리지 않는다(QEMU가 이미
@@ -104,8 +158,18 @@ pub async fn running_spec(
     node: Uuid,
     mount_root: &Path,
     storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
-    resolve_activated(cluster, vm, node, mount_root, storage, Activate::Running).await
+    resolve_activated(
+        cluster,
+        vm,
+        node,
+        mount_root,
+        storage,
+        keys,
+        Activate::Running,
+    )
+    .await
 }
 
 /// 라이브 마이그레이션을 받을 때의 [`runtime_spec`]. 볼륨을 `activate_volume` 대신
@@ -117,8 +181,18 @@ pub async fn incoming_spec(
     node: Uuid,
     mount_root: &Path,
     storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
-    resolve_activated(cluster, vm, node, mount_root, storage, Activate::Incoming).await
+    resolve_activated(
+        cluster,
+        vm,
+        node,
+        mount_root,
+        storage,
+        keys,
+        Activate::Incoming,
+    )
+    .await
 }
 
 /// VM 디스크의 볼륨을 이 노드에서 `share_volume`(`shared`) 또는 `exclusive_volume`으로 바꾼다(라이브
@@ -237,10 +311,20 @@ async fn resolve_activated(
     node: Uuid,
     mount_root: &Path,
     storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
     how: Activate,
 ) -> Result<VmRuntimeSpec, ResolveError> {
     let mut activated = Vec::new();
-    let result = resolve(cluster, vm, node, mount_root, storage, how, &mut activated).await;
+    let result = resolve(
+        cluster,
+        vm,
+        node,
+        mount_root,
+        (storage, keys),
+        how,
+        &mut activated,
+    )
+    .await;
     if result.is_err() {
         deactivate(vm, storage, activated).await;
     }
@@ -267,7 +351,7 @@ async fn resolve(
     vm: &Vm,
     node: Uuid,
     mount_root: &Path,
-    storage: &dyn Storage,
+    (storage, keys): (&dyn Storage, Option<&dyn KekLookup>),
     how: Activate,
     activated: &mut Vec<(StoragePool, Uuid, ImageFormat)>,
 ) -> Result<VmRuntimeSpec, ResolveError> {
@@ -291,7 +375,7 @@ async fn resolve(
         .as_ref()
         .filter(|_| how != Activate::Start);
     let cdrom_specs = hardware.map_or(&vm.spec.cdroms, |hw| &hw.cdroms);
-    let lookup = DiskLookup::new(cluster, vm, node, mount_root, storage, how)?;
+    let lookup = DiskLookup::new(cluster, vm, node, mount_root, storage, how)?.with_keys(keys);
     let mut disks = Vec::with_capacity(vm.spec.disks.len());
     for disk in &vm.spec.disks {
         disks.push(lookup.disk(disk, activated).await?);
@@ -312,6 +396,13 @@ async fn resolve(
         nics.push(runtime_nic(cluster, vm, i)?);
     }
     let mut spec = VmRuntimeSpec {
+        // 암호화 VM의 vTPM 상태 키(계획 103 §6 — 붙는 자료는 VM id)
+        tpm_key: match &vm.spec.encryption {
+            Some(enc) => Some(unwrap_key(keys, enc, vm.id, Purpose::Tpm, || {
+                format!("the vTPM of VM {:?}", vm.name)
+            })?),
+            None => None,
+        },
         gpus: Vec::new(),
         scsi_controller: vm.spec.scsi_controller,
         guest_os: vm.spec.guest_os,
@@ -458,13 +549,15 @@ pub async fn runtime_disk(
     node: Uuid,
     mount_root: &Path,
     storage: &dyn Storage,
+    keys: Option<&dyn KekLookup>,
 ) -> Result<RuntimeDisk, ResolveError> {
     let disk = vm
         .spec
         .disks
         .get(index)
         .ok_or(ResolveError::NoDisk(index))?;
-    let lookup = DiskLookup::new(cluster, vm, node, mount_root, storage, Activate::Start)?;
+    let lookup =
+        DiskLookup::new(cluster, vm, node, mount_root, storage, Activate::Start)?.with_keys(keys);
     let mut activated = Vec::new();
     let result = lookup.disk(disk, &mut activated).await;
     if result.is_err() {
@@ -582,6 +675,8 @@ struct DiskLookup<'a> {
     tasks: Vec<Task>,
     /// 받는 마이그레이션이 이 노드로 복사하는 디스크
     moves: &'a [DiskMove],
+    /// 이 노드의 KEK(암호화 볼륨의 문구를 푼다 — 계획 103)
+    keys: Option<&'a dyn KekLookup>,
 }
 
 impl<'a> DiskLookup<'a> {
@@ -608,7 +703,34 @@ impl<'a> DiskLookup<'a> {
             me,
             tasks,
             moves,
+            keys: None,
         })
+    }
+
+    fn with_keys(mut self, keys: Option<&'a dyn KekLookup>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// 볼륨 디스크의 문구들: 볼륨 자신과, 파일 풀 연결 복제면 qcow2 backing 층(기반 볼륨 — 계획 58·103 §5)
+    fn secrets(
+        &self,
+        volume: &orbivisor_types::storage::Volume,
+        pool: &StoragePool,
+    ) -> Result<DiskSecrets, ResolveError> {
+        let image = volume_secret(self.keys, volume)?;
+        let file_pool = matches!(
+            pool.spec.backend,
+            PoolBackend::Dir { .. } | PoolBackend::Nfs { .. }
+        );
+        let backing = match volume.spec.base.filter(|_| file_pool) {
+            Some(base) => match self.cluster.get::<VolumeSpec>(base)? {
+                Some(b) => vec![volume_secret(self.keys, &b)?],
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        Ok(DiskSecrets { image, backing })
     }
 
     /// 디스크 하나의 볼륨을 켜고 위치를 정한다. 켠 볼륨을 `activated`에 적는다.
@@ -643,6 +765,11 @@ impl<'a> DiskLookup<'a> {
         let pool_name = moved.map_or(&volume.spec.pool, |m| &m.pool);
         let pool = self.usable_pool(pool_name)?;
         let format = moved.map_or(volume.spec.format, |m| m.format);
+        // 볼륨을 켜기 전에 문구를 푼다(KEK가 없으면 켜지 않는다). 옮겨 복사한 디스크는 사슬을 읽어 쓴 독립 볼륨이다.
+        let mut secrets = self.secrets(&volume, &pool)?;
+        if moved.is_some() {
+            secrets.backing.clear();
+        }
         let activation = match how {
             Activate::Incoming if moved.is_none() => {
                 storage.share_volume(&pool, volume.id, format).await
@@ -675,6 +802,7 @@ impl<'a> DiskLookup<'a> {
             }
         };
         Ok(RuntimeDisk {
+            secrets,
             read_only: disk.read_only,
             serial: disk.serial.clone(),
             wwn: disk.wwn,

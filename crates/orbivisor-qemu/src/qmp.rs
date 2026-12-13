@@ -1363,6 +1363,14 @@ impl QmpClient {
         self.execute("object-add", Some(args)).await.map(drop)
     }
 
+    /// 디스크 문구 secret 객체 `id`를 만든다(계획 103 §5 — 실행 중 붙이기·복제 받기). 값은 QMP 소켓(opld만 닿음)으로만 가고
+    /// 명령줄에 나타나지 않는다. 같은 id가 남아 있으면 먼저 지운다.
+    pub async fn add_secret(&self, id: &str, data: &str) -> Result<(), QmpError> {
+        let _ = self.object_del(id).await;
+        let args = json!({ "qom-type": "secret", "id": id, "data": data, "format": "raw" });
+        self.execute("object-add", Some(args)).await.map(drop)
+    }
+
     /// `object-add`로 만든 객체 `id`를 지운다.
     pub async fn object_del(&self, id: &str) -> Result<(), QmpError> {
         self.execute("object-del", Some(json!({ "id": id })))

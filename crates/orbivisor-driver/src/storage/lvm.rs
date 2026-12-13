@@ -9,12 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
+use super::luks;
 use super::{
     Capacity, Image, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
     fmt_name, path_str, run_qemu_img, source_virtual_size,
@@ -725,6 +727,30 @@ impl Storage for LvmThinStorage {
         Ok(self.create_lv(vg, thinpool, id, size_bytes).await?.path)
     }
 
+    /// 장치를 가상 크기 + LUKS 머리로 만들고 LUKS 머리를 쓴다(계획 103 §4). 쓰지 못하면 LV를 지운다.
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        let (vg, thinpool) = Self::target(pool, format)?;
+        let secret = luks::SecretFile::write(key)?;
+        let bytes = luks::luks_device_bytes(&self.qemu_img, size_bytes, &secret).await?;
+        let lv = self.create_lv(vg, thinpool, id, bytes).await?;
+        if let Err(e) =
+            luks::format_luks(&self.qemu_img, path_str(&lv.path)?, size_bytes, &secret).await
+        {
+            if let Err(del) = self.ops.remove(vg, &volume_lv(id)).await {
+                tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+            }
+            return Err(e);
+        }
+        Ok(lv.path)
+    }
+
     async fn import_volume(
         &self,
         pool: &StoragePool,
@@ -1005,6 +1031,7 @@ impl Storage for LvmThinStorage {
             self.ops.set_active(vg, &lv.name, true).await?;
         }
         Ok(VolumeSource {
+            key: None,
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
             snapshot: None,
@@ -1050,7 +1077,8 @@ impl Storage for LvmThinStorage {
             let dst = self
                 .create_lv(vg, thinpool, dst_id, source.size_bytes)
                 .await?;
-            let from = convert_from(&source, force_share, Some(dst_format))?;
+            let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
+            let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
             self.fill(vg, dst_id, &dst, &from).await
         };
         let copied = copied.await;
@@ -1442,12 +1470,21 @@ impl LvmSharedStorage {
         id: Uuid,
         size_bytes: u64,
         format: ImageFormat,
+        key: Option<&luks::SecretFile>,
     ) -> Result<PathBuf, DriverError> {
         let name = volume_lv(id);
         if self.ops.list(vg).await?.iter().any(|lv| lv.name == name) {
             return Err(DriverError::VolumeExists(id));
         }
-        let size = self.lv_bytes(format, size_bytes).await?;
+        // 암호화 raw(계획 103 §4)는 LV에 LUKS 머리 자리를 더한다. qcow2의 LUKS 머리는 qcow2 안 클러스터라 measure의
+        // 여유(`qcow2_lv_bytes`)에 든다.
+        let size = match (format, key) {
+            (ImageFormat::Raw, Some(key)) => {
+                let bytes = luks::luks_device_bytes(&self.qemu_img, size_bytes, key).await?;
+                self.lv_bytes(format, bytes).await?
+            }
+            _ => self.lv_bytes(format, size_bytes).await?,
+        };
         self.ops
             .create_linear(vg, &name, size)
             .await
@@ -1459,23 +1496,27 @@ impl LvmSharedStorage {
                 .map_err(held_elsewhere)?;
             let path = device_node(&self.dev, vg, &name)?;
             match format {
-                ImageFormat::Raw => self.ops.zero(vg, &name, 0).await?,
+                ImageFormat::Raw => {
+                    self.ops.zero(vg, &name, 0).await?;
+                    if let Some(key) = key {
+                        luks::format_luks(&self.qemu_img, path_str(&path)?, size_bytes, key)
+                            .await?;
+                    }
+                }
                 ImageFormat::Qcow2 => {
                     let virt = qcow2_virtual(size_bytes);
                     let (opts, virt_arg) = (
                         format!("{SHARED_QCOW2_OPTIONS},preallocation=off"),
                         virt.to_string(),
                     );
-                    let args = [
-                        "create",
-                        "-q",
-                        "-f",
-                        "qcow2",
-                        "-o",
-                        &opts,
-                        path_str(&path)?,
-                        &virt_arg,
-                    ];
+                    let mut args: Vec<String> = match key {
+                        Some(key) => luks::create_args(format, Some(&opts), key)?,
+                        None => ["create", "-q", "-f", "qcow2", "-o", &opts]
+                            .map(String::from)
+                            .to_vec(),
+                    };
+                    args.extend([path_str(&path)?.to_string(), virt_arg]);
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
                     run_qemu_img(&self.qemu_img, &args).await?;
                     self.set_vsize(vg, &name, virt).await?;
                 }
@@ -1616,7 +1657,7 @@ impl LvmSharedStorage {
         from: &[String],
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
-        let path = self.create_lv(vg, id, size_bytes, format).await?;
+        let path = self.create_lv(vg, id, size_bytes, format, None).await?;
         let written = async {
             let mut args = vec!["convert", "-q", "-n", "--target-is-zero"];
             args.extend(from.iter().map(String::as_str));
@@ -1643,7 +1684,24 @@ impl Storage for LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let vg = Self::target(pool, format)?;
-        self.create_lv(vg, id, size_bytes, format).await?;
+        self.create_lv(vg, id, size_bytes, format, None).await?;
+        self.deactivate_quietly(vg, id).await;
+        Ok(device_path(&self.dev, vg, &volume_lv(id)))
+    }
+
+    /// qcow2는 LV 위 qcow2를 내장 LUKS로, raw는 LV를 가상 크기 + LUKS 머리로 만들어 LUKS 머리를 쓴다(계획 103 §4).
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        let vg = Self::target(pool, format)?;
+        let secret = luks::SecretFile::write(key)?;
+        self.create_lv(vg, id, size_bytes, format, Some(&secret))
+            .await?;
         self.deactivate_quietly(vg, id).await;
         Ok(device_path(&self.dev, vg, &volume_lv(id)))
     }
@@ -2045,6 +2103,7 @@ impl Storage for LvmSharedStorage {
             }
         };
         Ok(VolumeSource {
+            key: None,
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
             snapshot: tag.map(str::to_string),
@@ -2092,7 +2151,8 @@ impl Storage for LvmSharedStorage {
             lv: Some(volume_lv(src_id)),
         };
         let copied = async {
-            let from = convert_from(&source, force_share, Some(dst_format))?;
+            let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
+            let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
             self.fill(vg, dst_id, source.size_bytes, &from, dst_format)
                 .await
         };
@@ -3247,6 +3307,7 @@ mod tests {
         assert_eq!(
             storage.volume_source(&p, id, RAW, Some("t")).await.unwrap(),
             VolumeSource {
+                key: None,
                 path: lvm.node(&snap),
                 format: RAW,
                 snapshot: None,

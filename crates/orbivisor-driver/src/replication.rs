@@ -57,4 +57,6 @@ pub struct ReceiverExport {
     /// 있으면 복제본을 backing으로 둔 qcow2 겹층(이미 만든 파일, 절대 경로)을 내보낸다(증분). 없으면 복제본에
     /// 바로 쓴다(전체).
     pub overlay: Option<PathBuf>,
+    /// 암호화 볼륨이면 그 LUKS 문구(계획 103 — 복제본 볼륨 층에 붙인다)
+    pub secret: Option<orbivisor_types::disk_key::DiskSecret>,
 }

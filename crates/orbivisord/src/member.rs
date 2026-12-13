@@ -640,6 +640,10 @@ impl Member {
         // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
         let gpu_alloc = Arc::new(GpuAllocator::new(node, config.gpu_root()));
         gpu_alloc.hold_saved(&*hv).await;
+        // 디스크 암호화 KEK(계획 103): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API·노드 사이 서버·reconciler·
+        // 받는 마이그레이션이 함께 쓴다. qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
+        let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
+        orbivisor_driver::set_secret_dir(config.run_dir.join("secrets"));
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
             cluster.clone(),
@@ -651,6 +655,7 @@ impl Member {
                 listen_host: config.migration_listen_host(),
                 ports: config.migration.ports.clone(),
                 migration_disks: config.data_dir.join(MIGRATION_DISKS_DIR),
+                keys: Some(key_ring.clone()),
             },
         );
         // 복제 회차도 마이그레이션처럼 reconciler 없이 받는다(복제본은 Raft 리소스가 아니다).
@@ -829,8 +834,6 @@ impl Member {
                 .with_host_alloc(host_alloc.clone())
                 .with_fleet_in(config.run_dir.join("fleet-in")),
         );
-        // 디스크 암호화 KEK(계획 103): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API와 노드 사이 서버가 함께 쓴다.
-        let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
             .with_keks(key_ring.clone())
@@ -995,6 +998,7 @@ impl Member {
         let mut reconciler_config = ReconcilerConfig::new(node, &mount_root, storage.clone());
         // 받는 쪽(ReplicaConfig)과 같은 디렉터리다.
         reconciler_config.replica_dir = config.data_dir.join(REPLICAS_DIR);
+        reconciler_config.keys = Some(key_ring.clone());
         reconciler_config.acpi_timeout = config.reconciler.acpi_timeout();
         reconciler_config.firmware_sync_interval = config.firmware_sync_interval();
         // 다른 노드에 있는 UEFI 변수 파일을 노드 사이 RPC로 받아 온다(시작, 스냅샷, 복제).

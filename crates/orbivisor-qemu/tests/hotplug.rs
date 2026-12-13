@@ -40,6 +40,7 @@ fn layout() -> HotplugLayout {
 
 fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -59,6 +60,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         firmware: Firmware::Uefi,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,

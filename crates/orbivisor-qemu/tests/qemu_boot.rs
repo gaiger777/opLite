@@ -20,6 +20,7 @@ fn host() -> HostProfile {
 
 fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -39,6 +40,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,

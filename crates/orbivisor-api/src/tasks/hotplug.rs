@@ -315,6 +315,7 @@ async fn apply(
                 ctx.config.node,
                 &ctx.config.mount_root,
                 ctx.storage.as_ref(),
+                ctx.config.api.as_ref().map(|a| a.keys.as_ref() as _),
             )
             .await
             .map_err(|e| not_added(&e))?;

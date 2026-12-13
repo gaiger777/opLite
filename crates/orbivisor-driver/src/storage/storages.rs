@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, is_shared};
 use uuid::Uuid;
@@ -138,7 +139,13 @@ impl Storages {
             }
             // RBD 이미지는 경로가 없으므로 옵션 문자열로 준다(형식도 그 안에 있다).
             let image = rbd::pool_target(dst_pool, dst_id);
-            let from = convert_from(src, force_share, image.is_none().then_some(format))?;
+            let key = super::luks::SecretFile::for_key(src.key.as_ref())?;
+            let from = convert_from(
+                src,
+                force_share,
+                image.is_none().then_some(format),
+                key.as_ref(),
+            )?;
             // -n: 만들어 둔 볼륨(파일, 장치 또는 RBD 이미지)에 쓴다. 새 볼륨이 0으로 읽히면 0인
             // 부분은 쓰지 않는다(--target-is-zero).
             let mut args = vec!["convert", "-q", "-n"];
@@ -181,6 +188,19 @@ impl Storage for Storages {
     ) -> Result<PathBuf, DriverError> {
         self.backend(pool)?
             .create_volume(pool, id, size_bytes, format)
+            .await
+    }
+
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        self.backend(pool)?
+            .create_encrypted_volume(pool, id, size_bytes, format, key)
             .await
     }
 
@@ -966,6 +986,7 @@ mod tests {
             // RBD 풀이면 RBD 이미지다.
             let image = rbd::pool_target(pool, id);
             Ok(VolumeSource {
+                key: None,
                 path: match image {
                     Some(_) => PathBuf::new(),
                     None => self.dir.join(id.to_string()),
@@ -1902,6 +1923,7 @@ mod tests {
         assert!(!storages.target_reads_zero(&lvm_pool()).await.unwrap());
         let (src, dst, raw) = (Uuid::now_v7(), Uuid::now_v7(), ImageFormat::Raw);
         let source = VolumeSource {
+            key: None,
             path: format!("/f/{src}").into(),
             format: raw,
             snapshot: None,

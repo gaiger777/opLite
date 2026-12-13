@@ -50,6 +50,8 @@ pub struct IncomingConfig {
     pub ports: RangeInclusive<u16>,
     /// 마이그레이션 디스크 기록 파일의 디렉터리(`{data_dir}/migration-disks`, Task 실행기와 같다)
     pub migration_disks: PathBuf,
+    /// 이 노드의 KEK 고리(계획 103, reconciler와 같다). 없으면 암호화 VM을 받지 않는다.
+    pub keys: Option<Arc<dyn orbivisor_types::disk_key::KekLookup>>,
 }
 
 /// 대상 노드에서 마이그레이션을 받는다. 받는 VM은 아직 원본 노드에 배정돼 있으므로(`spec.node`)
@@ -497,8 +499,10 @@ impl IncomingMigrations {
             }
         };
         // 실패하면 incoming_spec이 켠 볼륨을 끈다.
+        let keys = c.keys.as_deref();
         let started =
-            match incoming_spec(&self.cluster, &vm, c.node, &c.mount_root, &*c.storage).await {
+            match incoming_spec(&self.cluster, &vm, c.node, &c.mount_root, &*c.storage, keys).await
+            {
                 Ok(mut spec) => match self.place(&vm, &mut spec) {
                     Err(e) => {
                         deactivate_disks(&self.cluster, &*c.storage, &vm, &made).await;

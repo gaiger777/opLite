@@ -250,6 +250,71 @@ fn qemu_io_fmt(path: &Path, format: ImageFormat, cmd: &str) -> bool {
         .success()
 }
 
+/// 암호화 볼륨을 문구 파일 `secret`으로 열어 `qemu-io` 명령 하나를 실행한다(계획 103).
+fn qemu_io_keyed(path: &Path, format: ImageFormat, secret: &Path, cmd: &str) -> bool {
+    let driver = match format {
+        ImageFormat::Qcow2 => "driver=qcow2,encrypt.key-secret=s0",
+        ImageFormat::Raw => "driver=luks,key-secret=s0",
+    };
+    std::process::Command::new("qemu-io")
+        .args([
+            "--object",
+            &format!("secret,id=s0,file={},format=raw", secret.display()),
+            "--image-opts",
+            &format!("{driver},file.filename={}", path.display()),
+            "-c",
+            cmd,
+        ])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// 계획 103 §4: 암호화 qcow2(내장 LUKS)·raw(LUKS 형식)를 만들면 문구로 열어 쓰고 읽을 수 있고, 파일에는 쓴 평문이 없다.
+/// 문구 없이는 열리지 않는다. 평문 볼륨은 같은 쓰기가 파일에 그대로 보인다(대조).
+#[tokio::test]
+async fn encrypted_volumes_keep_no_plaintext_on_disk() {
+    use orbivisor_types::disk_key::{Dek, DiskSecret};
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = pool(tmp.path());
+    let storage = DirStorage::new("qemu-img", MNT);
+    let key = DiskSecret::from(&Dek::generate());
+    let secret = tmp.path().join("pass");
+    std::fs::write(&secret, key.expose()).unwrap();
+    // 0x5a = 'Z'
+    let marker = [b'Z'; 64];
+    let holds_marker = |p: &Path| std::fs::read(p).unwrap().windows(64).any(|w| w == marker);
+    for format in [ImageFormat::Qcow2, ImageFormat::Raw] {
+        let id = Uuid::now_v7();
+        let path = storage
+            .create_encrypted_volume(&pool, id, 16 * MIB, format, &key)
+            .await
+            .unwrap();
+        assert!(qemu_io_keyed(&path, format, &secret, "write -P 0x5a 1M 1M"));
+        assert!(qemu_io_keyed(&path, format, &secret, "read -P 0x5a 1M 1M"));
+        // 가상 크기 끝까지 쓸 수 있다(raw는 파일이 머리만큼 더 크다).
+        assert!(qemu_io_keyed(
+            &path,
+            format,
+            &secret,
+            "write -P 0x01 15M 1M"
+        ));
+        assert!(!holds_marker(&path), "{format:?} volume holds plaintext");
+        assert!(!qemu_io_fmt(&path, format, "read -P 0x5a 1M 1M"));
+        let again = storage
+            .create_encrypted_volume(&pool, id, 16 * MIB, format, &key)
+            .await;
+        assert!(matches!(again, Err(DriverError::VolumeExists(_))));
+    }
+    let plain = storage
+        .create_volume(&pool, Uuid::now_v7(), 16 * MIB, ImageFormat::Raw)
+        .await
+        .unwrap();
+    assert!(qemu_io_fmt(&plain, ImageFormat::Raw, "write -P 0x5a 1M 1M"));
+    assert!(holds_marker(&plain));
+}
+
 #[tokio::test]
 async fn snapshot_revert_restores_contents_and_delete_is_idempotent() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1384,6 +1449,7 @@ async fn qemu_nbd_target_writes_zeroes_and_flushes_a_volume_thin() {
     }
     // 스냅샷에는 쓰지 않는다.
     let snap = VolumeSource {
+        key: None,
         path: tmp.path().join("x.qcow2"),
         format: ImageFormat::Qcow2,
         snapshot: Some("t".into()),
@@ -1569,6 +1635,7 @@ async fn qemu_nbd_exports_a_volume_and_its_snapshot() {
     }
     // 없는 파일: qemu-nbd가 끝나며 그 까닭을 돌려준다.
     let missing = VolumeSource {
+        key: None,
         path: tmp.path().join("nope.qcow2"),
         format: ImageFormat::Qcow2,
         snapshot: None,

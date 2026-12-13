@@ -1202,6 +1202,7 @@ mod tests {
     async fn paused_vm(hv: &MockHypervisor) -> Uuid {
         let id = Uuid::now_v7();
         let vm = VmRuntimeSpec {
+            tpm_key: None,
             gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,

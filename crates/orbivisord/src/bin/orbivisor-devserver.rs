@@ -255,6 +255,7 @@ impl Storage for MemStorage {
         tag: Option<&str>,
     ) -> Result<VolumeSource, DriverError> {
         Ok(VolumeSource {
+            key: None,
             path: format!("/devserver/{id}").into(),
             format,
             snapshot: tag.map(str::to_string),
@@ -322,6 +323,7 @@ fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         final_read: None,
         guest_tools: None,
         free_page_reporting: false,
+        keys: None,
     }
 }
 

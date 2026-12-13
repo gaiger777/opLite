@@ -61,6 +61,7 @@ pub fn config(node: Uuid) -> ReconcilerConfig {
         final_read: None,
         guest_tools: None,
         free_page_reporting: false,
+        keys: None,
     }
 }
 

@@ -121,6 +121,12 @@ fn read_kek(path: &Path) -> Option<Kek> {
     Some(Kek::from_bytes(arr))
 }
 
+impl orbivisor_types::disk_key::KekLookup for KeyRing {
+    fn kek(&self, kek_id: &str) -> Option<Kek> {
+        self.get(kek_id)
+    }
+}
+
 #[async_trait]
 impl KekSource for KeyRing {
     async fn kek(&self, kek_id: &str) -> Option<[u8; KEY_BYTES]> {
