@@ -2129,7 +2129,7 @@ APT 저장소는 trixie 아래 채널 `stable`, `testing`, `enterprise`(`packagi
 **사용 안내**: [시작하기](guide/getting-started.md), [가상 머신](guide/vms.md), [스토리지](guide/storage.md),
 [네트워크](guide/network.md), [고가용성](guide/ha.md), [클러스터 운영](guide/cluster.md), [하드웨어 감시](guide/hardware.md),
 [백업·복제·가져오기](guide/backup.md), [웹 화면](guide/web-ui.md), [접근과 보안](guide/access.md),
-[폴더와 권한](guide/folders.md), [선언형 운영](guide/declarative.md), [구독과 텔레메트리](guide/subscription.md), [개발](guide/development.md).
+[공간과 권한](guide/folders.md), [선언형 운영](guide/declarative.md), [구독과 텔레메트리](guide/subscription.md), [개발](guide/development.md).
 
 **설계 문서**(코드와 다르면 코드가 맞다):
 

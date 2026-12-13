@@ -940,7 +940,7 @@ API는 VM `spec.cpu.model`(문자열)·`spec.cpu.flags`, `status.hardware.cpu_re
 해석·실행 중·보류, 노드마다 `can_run`·`missing`·`reason`·`warnings`), `GET /api/v1/cpu/models?arch=&node=&usable=`(의사 항목
 `host`·`max`·`cluster`(`current`에 지금 기준)·수준과 노드 QEMU 모델), `GET /api/v1/cpu/flags?arch=`다. CPU 칸은 VM 설정 권한
 (`vm.config`)이고, `/cpu/models`·`/cpu/flags`는 VM을 만들거나 설정할 수 있는 사용자 누구나 읽되 루트 `cluster.read`가 없으면
-노드 이름 없이 "n/m 노드"만 받는다([폴더와 권한](folders.md)).
+노드 이름 없이 "n/m 노드"만 받는다([공간과 권한](folders.md)).
 
 - **한계.** `host` VM을 CPU가 다른 노드로 옮기는 것은 경고만 하고 막지 않는다. 사용자 정의 모델 객체(Proxmox
   `cpu-models.conf`), `phys-bits`·`hv-vendor-id`·Hyper-V enlightenment, 머신 유형 버전 고정은 없다. aarch64는 QEMU 모델을 TCG
@@ -1073,7 +1073,7 @@ CPU를 전용으로 둘지, hugepages 예약)는 [호스트 준비: 예약·전�
   need the vm.dedicated privilege`). 내장 `operator`에는 없다 — 노드의 드문 자원이라 관리자가 따로 준다. 이미 전용인 VM의 vCPU
   수·메모리는 `vm.config`로 바꾼다. 그런 VM을 다른 폴더로 옮기는 것(`POST /folders/{id}/members`)도 옮길 폴더에 `vm.dedicated`가
   있어야 한다(`inventory.move`만으로는 안 됨). vNUMA·`numa.memory`만 쓰는 공유 VM은 권한이 들지 않는다. 폴더 할당량 **`dedicated_vcpus`**가
-  전용 VM의 `max_vcpus`(+ `emulator isolate`면 1)를 전원과 상관없이 센다([폴더와 권한](folders.md#할당량)). hugepages 메모리는
+  전용 VM의 `max_vcpus`(+ `emulator isolate`면 1)를 전원과 상관없이 센다([공간과 권한](folders.md#할당량)). hugepages 메모리는
   이미 `memory_mib` 할당량에 든다.
 - **전원 껐다 켜기 규칙.** 모양(게스트 노드·페이지 크기·정책)은 QEMU를 띄울 때 정해지고 실행 중에는 바꿀 수 없다. 실행 중인
   VM의 `cpu.policy`·`thread_policy`·`emulator`·`numa`·`hugepages`를 바꾸면 보류 `numa`(이유 `restart`, `detail`에 바뀐 것 —

@@ -1258,7 +1258,7 @@ memory_mib = 1024      # 큰 Btrfs·XFS 메타데이터
 
 **`backup.file_restore`는 새 권한이고 내장 `operator`에 들어 있지 않다**(통째 복원 `backup.restore`와 따로 — 파일 꺼내기는 폴더·풀·할당량
 문이 없는 데이터 읽기다). `admin`은 가진다. 헬프데스크에게 파일 꺼내기만 맡기려면 사용자 정의 역할을 만든다
-([폴더와 권한](folders.md#사용자-정의-역할)):
+([공간과 권한](folders.md#사용자-정의-역할)):
 
 ```bash
 orbivisorctl role create helpdesk-files --privileges system.read,backup.file_restore --description "백업에서 파일 꺼내기"
@@ -1494,7 +1494,7 @@ tick = "5s"        # 모을 때가 된 원격을 찾는 간격
 DR 사이트(클러스터 dr)에서 그 사본을 복원해 VM을 되살린다. 사본은 dr의 **보통 백업**이다: dr의 `orbivisorctl backup
 list`·웹 백업 화면에 보이고, dr에서 복원하고 지운다. 백업 작업이 만든 백업은 저절로(`replicate`), 아무 백업이나 손으로
 (`backup replicate`) 보낸다. prod에서 원본을 지우면(사용자나 보존 규칙) dr의 사본도 지운다. 손으로 보내기와 백업 작업의 원격
-대상은 루트 `cluster.admin`이다(dr은 폴더를 버리고 루트에 두므로 dr의 모든 읽기 사용자에게 보인다, [폴더와 권한](folders.md)).
+대상은 루트 `cluster.admin`이다(dr은 폴더를 버리고 루트에 두므로 dr의 모든 읽기 사용자에게 보인다, [공간과 권한](folders.md)).
 
 - **보내는 길.** 복제는 prod의 Task(`backup-replicate`)가 한다. 백업 파일이 있는 노드(공유가 아닌 풀은 백업을 쓴
   노드, NFS면 그 풀을 쓸 수 있는 노드 — 지우기와 같다)가 원격 등록의 URL·CA·토큰으로 dr의 받기 API를 부른다:
