@@ -105,6 +105,9 @@ pub struct WatchQuery {
     /// 클라이언트가 오래 아무것도 받지 못하면 끊긴 것으로 보고 다시 연결한다(웹).
     #[serde(default)]
     pub heartbeat: bool,
+    /// 참이면 지표 구독 메시지(`metrics-subscribe`)를 받아 지표를 싣는다(계획 100-3, `crate::metrics_stream`).
+    #[serde(default)]
+    pub metrics: bool,
 }
 
 /// 하트비트 간격
@@ -167,7 +170,8 @@ pub async fn watch(
         derived: kinds.iter().any(|k| derived(*k)),
     };
     let heartbeat = q.heartbeat;
-    Ok(ws?.on_upgrade(move |socket| stream(socket, watch, kinds, filter, heartbeat)))
+    let metrics = q.metrics.then(|| state.metrics_router.open());
+    Ok(ws?.on_upgrade(move |socket| stream(socket, watch, kinds, filter, heartbeat, metrics)))
 }
 
 /// 연결 하나의 거르기 상태
@@ -492,11 +496,35 @@ async fn stream(
     kinds: BTreeSet<Kind>,
     mut filter: Filter,
     heartbeat: bool,
+    mut metrics: Option<crate::metrics_stream::Subscription>,
 ) {
     let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut refresh = tokio::time::interval(crate::metrics_stream::REFRESH);
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let subscribed =
+        |m: &Option<crate::metrics_stream::Subscription>| m.as_ref().is_some_and(|m| m.active());
     loop {
         tokio::select! {
+            batch = async { metrics.as_mut().unwrap().rx.recv().await }, if subscribed(&metrics) => {
+                let Some(batch) = batch else { continue };
+                for text in batch {
+                    if socket.send(Message::text(&*text)).await.is_err() {
+                        return;
+                    }
+                }
+                if metrics.as_ref().is_some_and(|m| m.take_gap()) {
+                    let msg = serde_json::json!({ "type": "metrics-gap" });
+                    if socket.send(Message::text(msg.to_string())).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            _ = refresh.tick(), if subscribed(&metrics) => {
+                if let Some(m) = &metrics {
+                    m.refresh(&filter.state);
+                }
+            }
             _ = beat.tick(), if heartbeat => {
                 let msg = serde_json::json!({ "type": "heartbeat" });
                 if socket.send(Message::text(msg.to_string())).await.is_err() {
@@ -542,6 +570,24 @@ async fn stream(
             }
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(Message::Text(text))) => {
+                    let Some(m) = metrics.as_mut() else { continue };
+                    let Ok(crate::metrics_stream::Incoming::MetricsSubscribe { targets }) =
+                        serde_json::from_str(&text)
+                    else {
+                        continue;
+                    };
+                    for (reason, targets) in m.set(&filter.state, &filter.principal, targets) {
+                        let msg = serde_json::json!({
+                            "type": "metrics-denied",
+                            "reason": reason,
+                            "targets": targets,
+                        });
+                        if socket.send(Message::text(msg.to_string())).await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 Some(Ok(_)) => {}
             },
         }

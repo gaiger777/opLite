@@ -1,4 +1,4 @@
-<!-- 상태: 100-2 완료, 100-3 다음 -->
+<!-- 상태: 100-3 완료, 100-4 다음 -->
 # Orbivisor 계획 100: 지표 실시간 스트림(watch 연결에 싣기)과 API HTTP/2
 
 **Goal:** 웹 차트 지표를 노드 → API 노드 → 브라우저로 밀어 준다. 지금의 `/watch` WebSocket에 싣고, 끊기면 폴링, 다시 이어지면
@@ -43,3 +43,19 @@
 - 기능 `metrics-stream`(`FEATURES` 끝). 옛 노드에 `ReadMetrics`로 묻는 폴백은 API 노드의 `MetricsRouter` 일이라 100-3에서.
 - 시험: 저장소 `a_tick_is_stored_and_sent_to_subscribers`, peer `metrics_ticks_are_streamed_from_a_member`(고르기·빈 틱 빼기·
   옛 노드 `None`·멤버 아님 403).
+
+### 100-3 (2026-12-13)
+- `WatchQuery.metrics: bool`(`heartbeat`처럼 `metrics=true`, 기본 거짓 — 없으면 들어오는 메시지를 지금처럼 버린다).
+- `crates/orbivisor-api/src/metrics_stream.rs`: `MetricsRouter`(`AppState.metrics_router`)와 연결마다 `Subscription`(떨구면 빠짐).
+  구독을 바꿀 때와 연결이 5초마다 부르는 `refresh`(라우터 전체에 5초 한 번)에 노드별로 합쳐(`rebalance`) 노드마다 흐름 작업
+  하나 — 바라는 것이 바뀌면 `watch` 채널로 알려 다시 열고, 바라는 노드가 아니게 되면 보내는 쪽을 떨궈 끝낸다.
+- 흐름 열기: 이 노드는 `MetricsSource::subscribe`(없으면 묻기), 다른 노드는 `metrics-stream`을 알리면 `Peers::stream_metrics`
+  (`None`이면 묻기), 아니면 묻기. 끝나거나 열지 못하면 1초부터 30초까지 backoff. 묻기는 5초마다 `read_node`, 처음은 자리만
+  잡는다(브라우저는 구독 전에 이미 읽었다).
+- 나눠 주기: 대상마다 JSON 한 번 만들고 연결마다 틱 하나를 묶음으로 `try_send`(버퍼 8), 찼으면 그 틱을 버리고 틈 표시 →
+  연결이 다음 묶음 뒤 `metrics-gap`.
+- 권한: 노드는 `Read(Node)`(호스트 폴더), VM은 `Read(Vm)` — 읽을 수 있는 목록(`authz.filter`)에 있는 것만. 없거나 읽을 수 없으면
+  `forbidden`(존재를 드러내지 않는다), 64개 넘으면 `limit`. 권한이 바뀌면 watch가 이미 `permissions`로 닫는다.
+- 표본은 REST와 같은 `NodeSample`·`VmSample` 그대로(인터페이스 값 포함).
+- 시험 `tests/metrics_stream.rs`: 이 노드 방송(노드·VM, 구독 안 한 VM은 안 옴, 빈 목록이면 흐름 닫힘, 상한), 권한 없는 사용자,
+  `metrics=true` 없으면 무시, 밀어 주지 않는 소스는 묻기. 다른 노드 흐름은 peer 시험(100-2)과 실험실(100-5)이 본다.
