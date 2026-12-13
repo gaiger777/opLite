@@ -21,7 +21,7 @@ import {
   rootKind,
 } from "@/inventory/model";
 import { formatTime } from "@/lib/format";
-import { PermissionsPanel } from "@/permissions/lazyPanel";
+import { MembersPanel, PermissionsPanel, SharedPanel } from "@/permissions/lazyPanel";
 
 export const SIDE_TABS = ["summary", "permissions", "quota", "history"] as const;
 export type SideTab = (typeof SIDE_TABS)[number];
@@ -31,11 +31,15 @@ export function hasQuota(kind: FolderKind | undefined): boolean {
   return kind === "vm" || kind === "network" || kind === "workspace";
 }
 
-/** 이 노드에서 보이는 옆 칸 탭(설계 §4.4): 할당량은 할당량이 있는 폴더, 기록은 감사 로그를 읽는 admin */
+/**
+ * 이 노드에서 보이는 옆 칸 탭(설계 §4.4): 할당량은 할당량이 있는 폴더, 기록은 감사 로그를 읽는 admin. 공용의 권한 탭(클러스터
+ * 관리자 수 — 계획 102-4)은 클러스터 관리자만.
+ */
 export function sideTabs(inv: Inventory, id: string, perms: Pick<Permissions, "has">): SideTab[] {
   const folder = inv.byId.get(id);
   return SIDE_TABS.filter(
     (tab) =>
+      (tab !== "permissions" || id !== CLUSTER || perms.has("cluster.admin")) &&
       (tab !== "quota" || hasQuota(folder?.spec.kind)) &&
       (tab !== "history" || (folder !== undefined && perms.has("cluster.admin"))),
   );
@@ -68,17 +72,24 @@ export function SidePanel({
   const folder = inv.byId.get(id);
   const label =
     id === CLUSTER
-      ? t("inventory.cluster")
+      ? t("inventory.shared")
       : folder
         ? pathOf(inv, id)
         : t(`inventory.section.${rootKind(id)}`);
+  // 권한 탭의 모습(계획 102-4): 공용은 클러스터 관리자, 공간은 구성원(바꿀 수 있을 때 — 아니면 내 권한), 그 밖은 grant
+  const accessTab =
+    id === CLUSTER
+      ? "admins"
+      : folder?.spec.kind === "workspace" && perms.has("permission.modify", target)
+        ? "members"
+        : "permissions";
 
   return (
     <Tabs value={current} onValueChange={(v) => onTab(v as SideTab)} className="min-w-0 gap-3">
       <TabsList variant="line" aria-label={t("inventory.sideTabs")}>
         {tabs.map((x) => (
           <TabsTrigger key={x} value={x}>
-            {t(`inventory.tab.${x}`)}
+            {t(`inventory.tab.${x === "permissions" ? accessTab : x}`)}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -88,7 +99,13 @@ export function SidePanel({
       <TabsContent value="permissions">
         {current === "permissions" && (
           <Suspense fallback={null}>
-            <PermissionsPanel target={target} label={label} />
+            {accessTab === "admins" ? (
+              <SharedPanel />
+            ) : accessTab === "members" ? (
+              <MembersPanel folder={id} label={label} />
+            ) : (
+              <PermissionsPanel target={target} label={label} />
+            )}
           </Suspense>
         )}
       </TabsContent>

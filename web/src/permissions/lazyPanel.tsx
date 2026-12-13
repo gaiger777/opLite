@@ -9,3 +9,22 @@ export const PermissionsPanel = lazy(async () => {
   await strings.loadInventoryStrings();
   return { default: m.PermissionsPanel };
 });
+
+/** 공간의 구성원 탭과 공용의 관리자 칸(계획 102-4)도 열 때 */
+export const MembersPanel = lazy(async () => {
+  const [m, strings] = await Promise.all([
+    import("@/inventory/MembersPanel"),
+    import("@/inventory/strings"),
+  ]);
+  await strings.loadInventoryStrings();
+  return { default: m.MembersPanel };
+});
+
+export const SharedPanel = lazy(async () => {
+  const [m, strings] = await Promise.all([
+    import("@/inventory/MembersPanel"),
+    import("@/inventory/strings"),
+  ]);
+  await strings.loadInventoryStrings();
+  return { default: m.SharedPanel };
+});

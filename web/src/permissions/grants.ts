@@ -18,6 +18,10 @@ export function objectParam(target: Target): string {
   }
 }
 
+/** 공간 구성원의 역할 셋(계획 102 — 화면 관리자·사용자·보기 = 서버 내장 admin·operator·viewer) */
+export const SPACE_ROLES = ["admin", "operator", "viewer"] as const;
+export type SpaceRole = (typeof SPACE_ROLES)[number];
+
 /** 화면의 대상 → grant의 대상 */
 export function grantTarget(target: Target): GrantTarget {
   switch (target.type) {

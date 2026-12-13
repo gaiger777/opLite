@@ -1,6 +1,6 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Check, ChevronDown, ChevronRight, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -20,16 +20,7 @@ import {
   objectParam,
   useAccessRoles,
 } from "@/permissions/grants";
-import {
-  createRecommended,
-  HUMAN,
-  humanPrivileges,
-  missingRecommended,
-  RECOMMENDED,
-  recommendedError,
-  roleLabel,
-  roleSummary,
-} from "@/permissions/human";
+import { HUMAN, humanPrivileges, roleLabel, roleSummary } from "@/permissions/human";
 import { type PrincipalMatch, PrincipalPicker } from "@/permissions/PrincipalPicker";
 
 function roleKey(role: AccessRole) {
@@ -76,17 +67,13 @@ export function GrantDialog({
   const [chosenRole, setRole] = useState<string | null>(null);
   const [propagate, setPropagate] = useState(true);
   const [compare, setCompare] = useState(false);
-  const [creating, setCreating] = useState(false);
   const spread = target.type === "object" ? true : propagate;
   const list = (roles.data ?? []).filter((r) => r.builtin || r.id);
   const able = (r: AccessRole) => grantable(perms, r.privileges, target, spread);
   const fallback =
-    list.find((r) => !r.builtin && r.name === RECOMMENDED[0].name && able(r)) ??
-    list.find((r) => r.builtin && r.name === "operator" && able(r)) ??
-    list.find(able);
+    list.find((r) => r.builtin && r.name === "operator" && able(r)) ?? list.find(able);
   const role =
     list.find((r) => roleKey(r) === chosenRole && able(r)) ?? (chosenRole ? undefined : fallback);
-  const missing = admin && target.type === "folder" ? missingRecommended(roles.data) : [];
   // 역할 카드의 roving tabindex
   const cards = useRef(new Map<string, HTMLElement>());
   const enabled = list.filter(able);
@@ -217,33 +204,6 @@ export function GrantDialog({
             {compare ? <ChevronDown /> : <ChevronRight />}
           </Button>
         </div>
-        {missing.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2 text-sm">
-            <span className="flex items-center gap-1.5">
-              <Sparkles className="size-4 text-brand" aria-hidden />
-              {t("inventory.recommended.offer")}
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={creating}
-              onClick={() => {
-                setCreating(true);
-                void createRecommended(t, roles.data)
-                  .then(() => toast.success(t("inventory.recommended.created")))
-                  .catch((err: unknown) => toast.error(recommendedError(t, err)))
-                  // 하나만 만들고 실패해도 만든 것은 카드로 보이게 다시 읽는다.
-                  .finally(() => {
-                    setCreating(false);
-                    void queryClient.invalidateQueries({ queryKey: ["access-roles"] });
-                  });
-              }}
-            >
-              {t("inventory.recommended.create")}
-            </Button>
-          </div>
-        )}
         <div
           role="radiogroup"
           aria-labelledby="grant-role"

@@ -256,6 +256,8 @@
     "networkFolders": "Network folders",
     "storageFolders": "Storage folders",
     "permissions": "Permissions",
+    "advancedAccess": "Advanced access",
+    "customRoles": "Custom roles",
     "roles": "Roles",
     "groups": "Groups",
     "security": "Sign-in & two-factor",
@@ -312,13 +314,13 @@
       "realms": "Sign-in methods (realms)",
       "tokens": "My API tokens",
       "account": "My two-step verification",
-      "folders": "Folders",
+      "folders": "Workspaces",
       "usage": "Usage",
       "kubernetes": "Kubernetes"
     },
     "pageTabs": "{{item}} pages",
     "listView": "Show as a list",
-    "folderView": "Show by folder",
+    "folderView": "Show by workspace",
     "viewAs": "Show as",
     "search": "Find or run a command",
     "badgeAlerts": "{{n}} alerts ringing",
@@ -390,7 +392,7 @@
     "admin": "Administrator",
     "operator": "Operator",
     "viewer": "Viewer",
-    "none": "No global role"
+    "none": "Workspace access only"
   },
   "login": {
     "username": "Username",
@@ -2459,11 +2461,11 @@
     }
   },
   "users": {
-    "role": "Role",
+    "role": "Cluster role",
     "realm": "Realm",
     "you": "(you)",
     "empty": "No users.",
-    "roleHint": "Administrator: changes everything, including users and settings. Operator: changes VMs and volumes. Viewer: only looks. Operators and viewers cannot see user accounts.",
+    "roleHint": "What they can do across the whole cluster. Workspace access only: just what their workspaces give. Viewer: looks at everything. Operator: changes VMs and volumes. Administrator: changes everything, including users and settings.",
     "createTitle": "Create a user",
     "changeRole": "Change role",
     "roleTitle": "Change the role of {{name}}",
@@ -6129,7 +6131,7 @@
       "create": "Create a sign-in realm"
     },
     "permissions": {
-      "intro": "One table of who (users, groups) can do what (role) where (the whole cluster, a folder, one VM). Permissions only add up; nothing denies.",
+      "intro": "Workspace members (three roles) cover most needs. This is one table of who (users, groups) can do what (role) where (the whole cluster, a folder, one VM). Permissions only add up; nothing denies.",
       "empty": "Add permissions to give users and groups work per folder or VM, beyond their global role.",
       "target": "Where the permission applies. Choose a folder and turn on 'Apply inside the folder and its subfolders' to also cover the VMs, networks and storage in it.",
       "principalKind": "Give it to one person, or to a group of people. With many people, groups are easier.",

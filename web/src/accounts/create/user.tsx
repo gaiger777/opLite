@@ -1,6 +1,7 @@
-// 사용자 만들기 빠른 카드(만들기 개편 CX-5, 설계 §10 줄 14): 이름·비밀번호(만들기·보이기)·확인, 역할은 "자동" 칩(기본 보기만).
-// 요청은 지금 대화상자 그대로(`POST /users {name, role, password}`). 만든 뒤 토스트의 "그룹에 넣기"는 그 사용자를 구성원으로 담은
-// 새 그룹 카드로 이어 간다(초안 — `composer/draft.ts`).
+// 사용자 만들기 빠른 카드(만들기 개편 CX-5, 설계 §10 줄 14): 이름·비밀번호(만들기·보이기)·확인, 클러스터 역할은 "자동" 칩(기본
+// 공간 권한만 — 계획 102), 공간에 넣기(골라서 — 공간과 역할 셋). 요청은 `POST /users {name, role, password}`, 공간을 골랐으면 이어서
+// 그 공간에 구성원 grant. 만든 뒤 토스트의 "그룹에 넣기"는 그 사용자를 구성원으로 담은 새 그룹 카드로 이어 간다(초안 —
+// `composer/draft.ts`).
 import { Eye, EyeOff, Wand2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -8,18 +9,23 @@ import { toast } from "sonner";
 
 import { passwordErrors } from "@/accounts/password";
 import { api, call } from "@/api/client";
+import { useList } from "@/api/live";
 import type { components } from "@/api/schema";
+import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { putDraft } from "@/composer/draft";
 import { QuickCreate } from "@/composer/QuickCreate";
+import { useFolderPaths } from "@/folders/useFolderPaths";
+import { grantError, SPACE_ROLES, type SpaceRole } from "@/permissions/grants";
 import { validName } from "@/vms/form";
 
 type Role = components["schemas"]["Role"];
 
-const ROLES: readonly Role[] = ["admin", "operator", "viewer", "none"];
+/** 클러스터 역할(설계 §5.2 차례 — 공간 권한만이 먼저) */
+const ROLES: readonly Role[] = ["none", "viewer", "operator", "admin"];
 
 export interface UserValues {
   name: string;
@@ -30,12 +36,17 @@ export interface UserValues {
   confirm: string;
   /** 비밀번호를 글자로 보이기 */
   show: boolean;
+  /** 넣을 공간(빈 글이면 넣지 않음)과 그 역할 */
+  space: string;
+  spaceRole: SpaceRole;
 }
 
 export const initialUser = (): UserValues => ({
   name: "",
-  role: "viewer",
+  role: "none",
   roleSet: false,
+  space: "",
+  spaceRole: "operator",
   password: "",
   confirm: "",
   show: false,
@@ -77,6 +88,18 @@ export function QuickUser({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const perms = usePermissions();
+  const folders = useList("folder");
+  const path = useFolderPaths();
+  // 구성원을 더할 수 있는 공간(경로순)
+  const spaces = (folders.data ?? [])
+    .filter(
+      (f) =>
+        f.spec.kind === "workspace" && perms.has("permission.modify", { type: "folder", id: f.id }),
+    )
+    .map((f) => ({ id: f.id, path: path(f.id) }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+  const spacePath = (id: string) => spaces.find((s) => s.id === id)?.path ?? "";
   return (
     <QuickCreate<UserValues>
       title={t("create.user.title")}
@@ -184,6 +207,61 @@ export function QuickUser({
             </Field>
           ),
         },
+        ...(spaces.length > 0
+          ? [
+              {
+                id: "space",
+                label: t("create.user.space"),
+                value: v.space
+                  ? `${spacePath(v.space)} · ${t(`create.user.spaceRole.${v.spaceRole}`)}`
+                  : t("create.user.noSpace"),
+                why: v.space ? undefined : t("create.user.spaceWhy"),
+                field: (
+                  <>
+                    <Field id="user-space" label={t("create.user.space")}>
+                      {(a11y) => (
+                        <NativeSelect
+                          id="user-space"
+                          className="w-full"
+                          value={v.space}
+                          onChange={(e) => set({ space: e.target.value })}
+                          {...a11y}
+                        >
+                          <NativeSelectOption value="">
+                            {t("create.user.noSpace")}
+                          </NativeSelectOption>
+                          {spaces.map((s) => (
+                            <NativeSelectOption key={s.id} value={s.id}>
+                              {s.path}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      )}
+                    </Field>
+                    {v.space && (
+                      <Field id="user-space-role" label={t("create.user.spaceRoleLabel")}>
+                        {(a11y) => (
+                          <NativeSelect
+                            id="user-space-role"
+                            className="w-full"
+                            value={v.spaceRole}
+                            onChange={(e) => set({ spaceRole: e.target.value as SpaceRole })}
+                            {...a11y}
+                          >
+                            {SPACE_ROLES.map((r) => (
+                              <NativeSelectOption key={r} value={r}>
+                                {t(`create.user.spaceRole.${r}`)}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                        )}
+                      </Field>
+                    )}
+                  </>
+                ),
+              },
+            ]
+          : []),
       ]}
       problem={(v) => {
         const key = userProblem(v);
@@ -191,7 +269,29 @@ export function QuickUser({
       }}
       onCreate={async (v) => {
         const user = await call(api.POST("/users", { body: userRequest(v) }));
-        const said = t("create.user.created", { name: v.name });
+        let said = t("create.user.created", { name: v.name });
+        if (v.space) {
+          try {
+            await call(
+              api.POST("/grants", {
+                body: {
+                  principal: { type: "user", id: user.id },
+                  role: { type: "builtin", role: v.spaceRole },
+                  target: { type: "folder", id: v.space },
+                  propagate: true,
+                },
+              }),
+            );
+            said = t("create.user.createdIn", { name: v.name, path: spacePath(v.space) });
+          } catch (err) {
+            // 사용자는 만들어졌다 — 공간에 넣지 못한 까닭만 알린다(다시 넣기는 공간의 구성원 탭).
+            const e = grantError(t, err);
+            toast.error(t("create.user.spaceFailed", { name: v.name, path: spacePath(v.space) }), {
+              description: e instanceof Error ? e.message : String(e),
+              duration: Infinity,
+            });
+          }
+        }
         toast.success(said, {
           action: {
             label: t("create.user.addToGroup"),

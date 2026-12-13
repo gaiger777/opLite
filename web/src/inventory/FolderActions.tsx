@@ -1,20 +1,17 @@
-// 폴더 자체의 동작(계획 83 §4.2·§4.3 ⋯ 메뉴): 공간으로 바꾸기·되돌리기, 다른 부모로 옮기기.
+// 폴더 자체의 동작(계획 83 §4.2·§4.3 ⋯ 메뉴): 공간으로 바꾸기, 다른 부모로 옮기기.
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { api, call } from "@/api/client";
-import type { Folder, FolderKind } from "@/api/types";
+import type { Folder } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { Field } from "@/components/Field";
 import { FormDialog } from "@/components/FormDialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { ancestors, CLUSTER, type Inventory, nodeTarget, pathOf } from "@/inventory/model";
 
-/**
- * 종류 바꾸기: 종류 폴더 → 공간(부모가 루트나 공간일 때 — 담긴 것·grant·할당량 그대로), 공간 → 종류 폴더(담긴 것이 그
- * 종류뿐일 때 — 아니면 서버가 409 `folder_not_empty`로 막는다).
- */
+/** 종류 폴더 → 공간(부모가 루트나 공간일 때 — 담긴 것·grant·할당량 그대로). 공간을 되돌리기는 없다(계획 102). */
 export function ConvertFolderDialog({
   folder,
   path,
@@ -25,52 +22,26 @@ export function ConvertFolderDialog({
   onClose(): void;
 }) {
   const { t } = useTranslation();
-  const toWorkspace = folder.spec.kind !== "workspace";
-  const [kind, setKind] = useState<FolderKind>(toWorkspace ? "workspace" : "vm");
 
   async function submit() {
     await call(
       api.PATCH("/folders/{id}", {
         params: { path: { id: folder.id }, header: { "If-Match": folder.revision } },
-        body: { kind },
+        body: { kind: "workspace" },
       }),
     );
-    toast.success(t("inventory.converted", { path, kind: t(`inventory.folderKind.${kind}`) }));
+    toast.success(t("inventory.converted", { path, kind: t("inventory.folderKind.workspace") }));
   }
 
   return (
     <FormDialog
-      title={
-        toWorkspace
-          ? t("inventory.convertTitle", { name: folder.spec.name })
-          : t("inventory.revertTitle", { name: folder.spec.name })
-      }
-      description={
-        toWorkspace ? t("inventory.convertDescription") : t("inventory.revertDescription")
-      }
-      submitLabel={toWorkspace ? t("inventory.convert") : t("inventory.revert")}
+      title={t("inventory.convertTitle", { name: folder.spec.name })}
+      description={t("inventory.convertDescription")}
+      submitLabel={t("inventory.convert")}
       onClose={onClose}
       onSubmit={submit}
     >
-      {!toWorkspace && (
-        <Field id="revert-kind" label={t("folders.kind")} help={t("inventory.revertHelp")}>
-          {(a11y) => (
-            <NativeSelect
-              id="revert-kind"
-              className="w-full"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as FolderKind)}
-              {...a11y}
-            >
-              {(["vm", "network", "storage", "host"] as const).map((k) => (
-                <NativeSelectOption key={k} value={k}>
-                  {t(`inventory.folderKind.${k}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-        </Field>
-      )}
+      {null}
     </FormDialog>
   );
 }

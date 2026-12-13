@@ -178,7 +178,7 @@ export function GrantsPage() {
   ];
 
   if (!admin) {
-    return <AdminOnly title={t("nav.permissions")} />;
+    return <AdminOnly title={t("nav.advancedAccess")} />;
   }
   return (
     <div className="flex flex-col gap-4">
@@ -337,7 +337,7 @@ export function RolesPage() {
   useCreateParam(() => setEditing("new"), admin, roles.isSuccess);
 
   if (!admin) {
-    return <AdminOnly title={t("nav.roles")} />;
+    return <AdminOnly title={t("nav.customRoles")} />;
   }
   return (
     <div className="flex flex-col gap-4">

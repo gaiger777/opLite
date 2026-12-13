@@ -18,7 +18,7 @@ use orbivisor_cluster::Cluster;
 use orbivisor_cluster::types::RawResource;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::authz_eval::{AuthzTarget, object_target};
 use orbivisor_types::fleet::{
     FleetInventory, INVENTORY_MAX_BYTES, INVENTORY_MAX_ROWS, InventoryKind, InventoryRow,
 };
@@ -30,6 +30,7 @@ use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{NodeSpec, NodeStatus};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::router::RouterSpec;
+use orbivisor_types::security_group::SecurityGroupSpec;
 use orbivisor_types::storage::{StoragePoolSpec, StoragePoolStatus};
 use orbivisor_types::vm::{MacAddr, VmPhase, VmSpec, VmStatus};
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,7 @@ use crate::error::{ApiError, Json, Query};
 use crate::state::AppState;
 
 /// 인벤토리에 드는 종류(폴더에 들고 화면이 옮기는 것)
-pub(crate) const MEMBER_KINDS: [Kind; 8] = [
+pub(crate) const MEMBER_KINDS: [Kind; 9] = [
     Kind::Vm,
     Kind::Network,
     Kind::Router,
@@ -51,7 +52,12 @@ pub(crate) const MEMBER_KINDS: [Kind; 8] = [
     Kind::StoragePool,
     Kind::Node,
     Kind::NodeGroup,
+    // 계획 102-4: 공간의 자원 탭
+    Kind::SecurityGroup,
 ];
+
+/// 공용 자리(계획 102-4): 어느 폴더에도 들지 않은(보는 사람에게 — 볼 수 없는 폴더에 든 것 포함) 모든 종류의 자원
+pub(crate) const SHARED_KEY: &str = "root-shared";
 
 /// 개수 캐시의 수명(설계 §8): 같은 리비전에서 위임 색인 세대만 바뀌었을 때 앞 답을 주는 시간
 const COUNTS_TTL: Duration = Duration::from_secs(5);
@@ -231,12 +237,9 @@ fn node_of(raw: &RawResource) -> Option<NodeEntry> {
 }
 
 impl Entry {
+    /// 권한 대상(루트의 네트워크·풀·템플릿·보안 그룹은 공용 — 공간 구성원에게도 보인다, 계획 102)
     fn target(&self) -> AuthzTarget {
-        AuthzTarget::Object {
-            kind: self.kind,
-            id: self.id,
-            folder: self.folder,
-        }
+        object_target(self.kind, self.id, self.folder, self.summary.template)
     }
 
     /// 이 자원의 트리
@@ -362,6 +365,10 @@ fn entry_of(kind: Kind, raw: &RawResource) -> Option<Entry> {
                 ..InventorySummary::default()
             };
             (spec.folder, summary)
+        }
+        Kind::SecurityGroup => {
+            let (spec, _): (SecurityGroupSpec, _) = typed(raw)?;
+            (spec.folder, InventorySummary::default())
         }
         _ => return None,
     };
@@ -679,6 +686,9 @@ pub struct InventoryCounts {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
     pub node_group: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[schema(default)]
+    pub security_group: u64,
     /// 하위 폴더(`direct`는 자식, `subtree`는 자손 전부)
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schema(default)]
@@ -700,6 +710,7 @@ impl InventoryCounts {
             Kind::LoadBalancer => &mut self.load_balancer,
             Kind::Node => &mut self.node,
             Kind::NodeGroup => &mut self.node_group,
+            Kind::SecurityGroup => &mut self.security_group,
             _ => &mut self.storage_pool,
         };
         *slot += 1;
@@ -715,6 +726,7 @@ impl InventoryCounts {
         self.storage_pool += o.storage_pool;
         self.node += o.node;
         self.node_group += o.node_group;
+        self.security_group += o.security_group;
         self.folder += o.folder;
     }
 
@@ -736,7 +748,7 @@ pub struct FolderCounts {
 pub struct FolderCountsResponse {
     /// 센 인벤토리 표의 리비전
     pub revision: u64,
-    /// 폴더 id 또는 `root-vm`·`root-network`·`root-storage`·`root-workspace` → 개수. 볼 수 있는 폴더와 루트 가운데
+    /// 폴더 id 또는 `root-vm`·`root-network`·`root-storage`·`root-workspace`·`root-shared`(공용) → 개수. 볼 수 있는 폴더와 루트 가운데
     /// 하나라도 0이 아닌 것만 있다(없으면 모두 0).
     pub items: BTreeMap<String, FolderCounts>,
 }
@@ -750,10 +762,15 @@ pub(crate) fn count(snap: &Snapshot, index: &EffectiveIndex) -> FolderCountsResp
     let view = View::new(snap, index);
     let mut direct: HashMap<Uuid, InventoryCounts> = HashMap::new();
     let mut roots: BTreeMap<FolderKind, FolderCounts> = BTreeMap::new();
+    let mut shared = FolderCounts::default();
     for e in snap.items.values().filter(|e| view.sees(e)) {
         match view.location(e) {
             Some(f) => direct.entry(f).or_default().add_entry(e),
-            None => roots.entry(e.tree()).or_default().direct.add_entry(e),
+            None => {
+                roots.entry(e.tree()).or_default().direct.add_entry(e);
+                shared.direct.add_entry(e);
+                shared.subtree.add_entry(e);
+            }
         }
         // 종류 트리의 루트 아래 전부(공간에 든 것도 그 트리의 것이다)
         roots.entry(e.tree()).or_default().subtree.add_entry(e);
@@ -808,6 +825,9 @@ pub(crate) fn count(snap: &Snapshot, index: &EffectiveIndex) -> FolderCountsResp
         if !c.direct.is_empty() || !c.subtree.is_empty() {
             items.insert(root_key(kind), c);
         }
+    }
+    if !shared.direct.is_empty() {
+        items.insert(SHARED_KEY.into(), shared);
     }
     FolderCountsResponse {
         revision: snap.revision,
@@ -879,7 +899,7 @@ impl KindSel {
                     .map(KindSel::Of)
                     .ok_or_else(|| {
                         ApiError::bad_request(format!(
-                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer, storage-pool, node or node-group"
+                            "unknown kind {other:?}; use vm, template, network, router, floating-ip, load-balancer, storage-pool, node, node-group or security-group"
                         ))
                     }),
             })
@@ -927,7 +947,8 @@ impl From<&Entry> for InventoryItem {
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct ContentsQuery {
-    /// 이 종류만(쉼표로): `vm`, `template`, `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool`
+    /// 이 종류만(쉼표로): `vm`, `template`, `network`, `router`, `floating-ip`, `load-balancer`, `storage-pool`, `node`,
+    /// `node-group`, `security-group`
     pub kinds: Option<String>,
     /// 하위 폴더에 든 것도(기본 거짓)
     #[serde(default)]
@@ -960,11 +981,16 @@ pub struct ContentsResponse {
 pub(crate) enum Place {
     /// 트리의 루트(`root-<종류>`)
     Root(FolderKind),
+    /// 공용([`SHARED_KEY`] — 모든 트리의 루트에 바로 든 자원, 하위 폴더 없음)
+    Shared,
     Folder(Uuid),
 }
 
 /// `root-<종류>`나 폴더 id. 볼 수 없는 폴더는 없는 폴더와 같은 404다.
 fn place(view: &View, id: &str) -> Result<Place, ApiError> {
+    if id == SHARED_KEY {
+        return Ok(Place::Shared);
+    }
     if let Some(kind) = id.strip_prefix("root-") {
         return FolderKind::ALL
             .into_iter()
@@ -1033,6 +1059,7 @@ pub(crate) fn contents(
                 loc.is_some_and(|l| inside.as_ref().is_some_and(|s| s.contains(&l)))
             }
             (Place::Root(k), true) => e.tree() == k,
+            (Place::Shared, _) => loc.is_none(),
         }
     };
     let mut items: Vec<&Entry> = snap
@@ -1062,6 +1089,7 @@ pub(crate) fn contents(
             .filter(|f| match at {
                 Place::Folder(p) => view.parent(f) == Some(p),
                 Place::Root(k) => f.spec.kind == k && view.parent(f).is_none(),
+                Place::Shared => false,
             })
             .filter(|f| name_matches(&f.spec.name, text.as_deref()))
             .map(|f| (*f).clone())
@@ -1080,11 +1108,11 @@ pub(crate) fn contents(
     })
 }
 
-/// 폴더(`root-vm`·`root-network`·`root-storage`·`root-workspace`면 그 트리의 맨 위)의 하위 폴더와 자원(종류 섞어, 이름순
-/// 서버 페이지). 볼 수 없는 것은 빠진다. `deep`이면 하위 폴더에 든 것도(트리의 루트는 그 트리의 자원 전부, 공간 트리의
+/// 폴더(`root-vm`·`root-network`·`root-storage`·`root-workspace`면 그 트리의 맨 위, `root-shared`면 공용 — 어느 폴더에도
+/// 들지 않은 모든 종류)의 하위 폴더와 자원(종류 섞어, 이름순 서버 페이지). 볼 수 없는 것은 빠진다. `deep`이면 하위 폴더에 든 것도(트리의 루트는 그 트리의 자원 전부, 공간 트리의
 /// 루트는 공간에 든 것). 볼 수 없는 폴더는 404.
 #[utoipa::path(get, path = "/folders/{id}/contents", tag = "folders",
-    params(("id" = String, Path, description = "folder id, or root-vm, root-network, root-storage, root-workspace"), ContentsQuery),
+    params(("id" = String, Path, description = "folder id, or root-vm, root-network, root-storage, root-workspace, root-shared"), ContentsQuery),
     responses((status = 200, body = ContentsResponse), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn folder_contents(
     State(state): State<Arc<AppState>>,

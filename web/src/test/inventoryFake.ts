@@ -17,7 +17,8 @@ export interface FakeItem {
     | "load-balancer"
     | "storage-pool"
     | "node"
-    | "node-group";
+    | "node-group"
+    | "security-group";
   id: string;
   name: string;
   folder?: string;
@@ -56,6 +57,7 @@ const COUNT_KEY: Record<string, keyof Counts> = {
   "floating-ip": "floating_ip",
   "load-balancer": "load_balancer",
   "storage-pool": "storage_pool",
+  "security-group": "security_group",
 };
 
 function treeOf(kind: string) {
@@ -144,6 +146,10 @@ export function fakeInventory(world: FakeWorld) {
   };
   const rootOf = (kind: string) => `root-${kind}`;
   const inside = (id: string, deep: boolean) => {
+    // 공용(계획 102-4): 보는 사람에게 폴더 없음 — 볼 수 없는 폴더에 든 것도
+    if (id === "root-shared") {
+      return (item: FakeItem) => !item.folder || !byId().has(item.folder);
+    }
     if (id.startsWith("root-")) {
       const kind = id.slice(5);
       if (kind === "workspace") {
@@ -166,7 +172,7 @@ export function fakeInventory(world: FakeWorld) {
     const items: Record<string, S["FolderCounts"]> = {};
     const ids = [
       ...world.folders.map((f) => f.id),
-      ...["vm", "network", "storage", "host", "workspace"].map(rootOf),
+      ...["vm", "network", "storage", "host", "workspace", "shared"].map(rootOf),
     ];
     for (const id of ids) {
       const direct: Counts = {};

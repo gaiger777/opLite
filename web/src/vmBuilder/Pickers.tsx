@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { type Choice, ChoiceList } from "@/composer/Choices";
+import { nearestWorkspace } from "@/inventory/model";
 import { useBuilder } from "@/vmBuilder/context";
 import { CreateHereButton } from "@/vmBuilder/CreateHere";
 import { Settings } from "@/vmBuilder/Inspector";
@@ -14,6 +15,22 @@ import { accepts } from "@/vmBuilder/model/accepts";
 import { type Part, type PartOf, parts, SIZES } from "@/vmBuilder/model/parts";
 import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
 import { emptyCloudInit } from "@/vms/cloudInit";
+
+/**
+ * 공용 묶음(계획 102-4): 공간 안에 만들 때 어느 폴더에도 들지 않은 네트워크·풀은 "공용"으로 묶어 보인다(공간 것이 먼저 —
+ * `sameSpaceFirst`). 공간 밖에 만들면 묶지 않는다.
+ */
+function isPublic(
+  ctx: BuilderCtx,
+  s: BuilderState,
+  item: { spec: { folder?: string | null } } | undefined,
+) {
+  return (
+    item !== undefined &&
+    !item.spec.folder &&
+    nearestWorkspace(ctx.folders, s.values.folder) !== null
+  );
+}
 
 /** 부품 하나를 칸 `slot`에 고르는 것: 이름·정보, 놓을 수 없으면 까닭, 놓으면 경고 */
 function partChoice(
@@ -96,7 +113,17 @@ export function DisksPicker() {
         empty={t("vmBuilder.pick.noDisks")}
         choices={all.map((p) =>
           partChoice(t, p, "disks", b.s, b.ctx, {
-            group: t(p.kind === "pool" ? "vmBuilder.pick.newDisk" : "vmBuilder.pick.volumes"),
+            group: t(
+              p.kind !== "pool"
+                ? "vmBuilder.pick.volumes"
+                : isPublic(
+                      b.ctx,
+                      b.s,
+                      b.ctx.pools.find((x) => x.name === p.pool),
+                    )
+                  ? "vmBuilder.pick.newDiskShared"
+                  : "vmBuilder.pick.newDisk",
+            ),
             onChoose: () => b.choose(p, "disks"),
           }),
         )}
@@ -122,6 +149,13 @@ export function DiskPicker({ index }: { index: number }) {
             partChoice(t, p, slot, b.s, b.ctx, {
               label: p.pool,
               current: p.pool === d.pool,
+              group: isPublic(
+                b.ctx,
+                b.s,
+                b.ctx.pools.find((x) => x.name === p.pool),
+              )
+                ? t("vmBuilder.pick.shared")
+                : undefined,
               onChoose: () => b.choose(p, slot),
             }),
           )}
@@ -180,7 +214,16 @@ export function NicsPicker() {
       <ChoiceList
         label={t("vmBuilder.pick.networks")}
         choices={nets.map((p) =>
-          partChoice(t, p, "nics", b.s, b.ctx, { onChoose: () => b.choose(p, "nics") }),
+          partChoice(t, p, "nics", b.s, b.ctx, {
+            group: isPublic(
+              b.ctx,
+              b.s,
+              b.ctx.networks.find((x) => x.name === p.network),
+            )
+              ? t("vmBuilder.pick.shared")
+              : undefined,
+            onChoose: () => b.choose(p, "nics"),
+          }),
         )}
       />
       <CreateHereButton kind="network" slot="nics" />

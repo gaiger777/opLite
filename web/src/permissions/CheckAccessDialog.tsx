@@ -35,17 +35,20 @@ type Source = components["schemas"]["PrivilegeSource"];
 export function CheckAccessDialog({
   target,
   label,
+  initial,
   onClose,
 }: {
   target: Target;
   label: string;
+  /** 처음 볼 사용자(공간 구성원 줄의 "할 수 있는 것 보기" — 계획 102-4). 없으면 나 */
+  initial?: PrincipalMatch;
   onClose(): void;
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const me = usePrincipal();
   const manage = perms.has("permission.modify", target);
-  const [who, setWho] = useState<PrincipalMatch[]>([]);
+  const [who, setWho] = useState<PrincipalMatch[]>(initial ? [initial] : []);
   const user = who[0] ?? { type: "user" as const, id: me.user, name: me.name };
   const [scope, setScope] = useState<"contents" | "self">("contents");
   const folderish = target.type !== "object";

@@ -8,8 +8,19 @@
       "generated": "비밀번호를 만들어 보이게 했습니다. 지금 복사해 사용자에게 전하세요 — 만든 뒤에는 다시 보이지 않습니다.",
       "show": "비밀번호 보이기",
       "hide": "비밀번호 가리기",
-      "roleWhy": "가장 안전한 시작: 조회자는 보기만 합니다",
-      "addToGroup": "그룹에 넣기"
+      "roleWhy": "가장 안전한 시작: 공간에 넣은 만큼만 합니다",
+      "addToGroup": "그룹에 넣기",
+      "space": "공간에 넣기",
+      "noSpace": "넣지 않음",
+      "spaceWhy": "나중에 공간의 구성원 탭에서 넣어도 됩니다",
+      "spaceRoleLabel": "공간 역할",
+      "spaceRole": {
+        "admin": "관리자",
+        "operator": "사용자",
+        "viewer": "보기"
+      },
+      "createdIn": "사용자 {{name}}을(를) 만들어 {{path}}에 넣었습니다.",
+      "spaceFailed": "사용자 {{name}}은(는) 만들었지만 {{path}}에 넣지 못했습니다 — 공간의 구성원 탭에서 다시 넣으세요."
     },
     "token": {
       "help": "어디에 쓰는 토큰인지 알 수 있는 이름입니다(예: terraform, prometheus).",

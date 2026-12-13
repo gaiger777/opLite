@@ -3,24 +3,24 @@ import {
   ChevronDown,
   ChevronRight,
   Folder as FolderIcon,
+  Globe,
   LayoutGrid,
-  Server,
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { FolderKind } from "@/api/types";
-import { useSeesNodes } from "@/inventory/api";
 import {
   ancestors,
   CLUSTER,
   countOf,
   type FolderCounts,
-  filterKinds,
   type Inventory,
+  ITEM_KINDS,
   kindRoot,
   rootKind,
+  SHARED_PLACE,
   TREE_KINDS,
 } from "@/inventory/model";
 
@@ -58,7 +58,7 @@ interface Row {
   level: number;
   parent: string | null;
   hasChildren: boolean;
-  /** `cluster`, 종류 묶음(`section`), 폴더 종류 */
+  /** 공용(`cluster`), 종류 묶음(`section`), 폴더 종류 */
   type: "cluster" | "section" | FolderKind;
   count?: number;
   dim: boolean;
@@ -82,14 +82,13 @@ function withAncestors(open: ReadonlySet<string>, inv: Inventory, id: string) {
 }
 
 /**
- * 통합 폴더 트리(설계 §4.2): 맨 위 "클러스터 (루트)", 그 아래 묶음 넷(공간 · VM·템플릿 · 네트워크 · 스토리지 풀 — 종류
- * 트리의 맨 위). `role="tree"` 키보드(화살표·Home·End·Enter), 줄마다 하위 포함 자원 수와 grant 방패, 끌어 놓기 대상. 줄이
- * 많으면(200 넘게) 보이는 줄만 그린다.
+ * 공간 트리(계획 102 설계 §5.1): 맨 위 "공용", 그 아래 공간. 종류 폴더 묶음(VM·템플릿 · 네트워크 · 스토리지 풀 · 호스트)은
+ * 아직 공간으로 바뀌지 않은 폴더가 있을 때만(판이 섞인 클러스터) 보인다. `role="tree"` 키보드(화살표·Home·End·Enter),
+ * 줄마다 하위 포함 자원 수와 grant 방패, 끌어 놓기 대상. 줄이 많으면(200 넘게) 보이는 줄만 그린다.
  */
 export function InventoryTree({
   inv,
   counts,
-  filter,
   query,
   shields,
   selected,
@@ -101,8 +100,6 @@ export function InventoryTree({
 }: {
   inv: Inventory;
   counts: Record<string, FolderCounts> | undefined;
-  /** 거르기 칩(없으면 모두) */
-  filter: FolderKind | null;
   /** 폴더 이름 찾기(맞는 폴더와 조상만) */
   query: string;
   /** grant가 직접 걸린 폴더 */
@@ -136,8 +133,6 @@ export function InventoryTree({
   const [scroll, setScroll] = useState({ top: 0, height: 600 });
   const [focusRequest, setFocusRequest] = useState<string | null>(null);
 
-  const kinds = filterKinds(filter);
-  const seesNodes = useSeesNodes();
   const needle = query.trim().toLowerCase();
 
   const rows = useMemo(() => {
@@ -153,28 +148,26 @@ export function InventoryTree({
         }
       }
     }
-    const shownKind = (kind: FolderKind) =>
-      filter === null || kind === "workspace" || kind === filter;
     const childrenOf = (id: string) =>
-      (inv.children.get(id) ?? []).filter(
-        (f) => shownKind(f.spec.kind) && (keep === null || keep.has(f.id)),
-      );
-    const count = (id: string) => countOf(counts?.[id]?.subtree, kinds);
+      (inv.children.get(id) ?? []).filter((f) => keep === null || keep.has(f.id));
+    const count = (id: string) => countOf(counts?.[id]?.subtree, ITEM_KINDS);
     const out: Row[] = [
       {
         id: CLUSTER,
-        name: t("inventory.cluster"),
+        name: t("inventory.shared"),
         level: 1,
         parent: null,
         hasChildren: false,
         type: "cluster",
+        count: count(SHARED_PLACE),
         dim: false,
         pos: 0,
         size: 0,
       },
     ];
-    const walk = (parent: string, level: number) => {
-      if (!expanded.has(parent) && keep === null) {
+    // `parent`가 공간 묶음 맨 위면 공간은 맨 위 단계에 바로 놓인다(묶음 이름표 없음).
+    const walk = (parent: string, level: number, under: string | null = parent) => {
+      if (!expanded.has(parent) && keep === null && under !== null) {
         return;
       }
       const siblings = childrenOf(parent);
@@ -184,30 +177,22 @@ export function InventoryTree({
           id: f.id,
           name: f.spec.name,
           level,
-          parent,
+          parent: under,
           hasChildren: childrenOf(f.id).length > 0,
           type: f.spec.kind,
           count: n,
-          // 거르기 칩이 종류면 그 종류가 하나도 없는 공간은 흐리게(설계 §4.2)
-          dim: filter !== null && filter !== "workspace" && f.spec.kind === "workspace" && n === 0,
+          dim: false,
           pos: i + 1,
           size: siblings.length,
         });
         walk(f.id, level + 1);
       }
     };
-    const sections = filter === null ? TREE_KINDS : (["workspace", filter] as FolderKind[]);
-    for (const kind of [...new Set(sections)]) {
+    walk(kindRoot("workspace"), 1, null);
+    // 아직 바뀌지 않은 종류 폴더(판이 섞인 클러스터): 폴더가 있는 묶음만
+    for (const kind of TREE_KINDS) {
       const id = kindRoot(kind);
-      const has = childrenOf(id).length > 0;
-      // 비어 있는 묶음은 감춘다(공간 묶음은 공간이 없으면, 종류 묶음은 폴더도 자원도 없으면).
-      // 호스트 묶음은 노드가 보이면 둔다(첫 호스트 폴더를 만들 자리 — 계획 101).
-      if (
-        !has &&
-        (kind === "workspace" ||
-          keep !== null ||
-          (count(id) === 0 && !(kind === "host" && seesNodes)))
-      ) {
+      if (kind === "workspace" || childrenOf(id).length === 0) {
         continue;
       }
       out.push({
@@ -215,9 +200,8 @@ export function InventoryTree({
         name: t(`inventory.section.${kind}`),
         level: 1,
         parent: null,
-        hasChildren: has,
+        hasChildren: true,
         type: "section",
-        count: kind === "workspace" ? undefined : count(id),
         dim: false,
         pos: 0,
         size: 0,
@@ -231,7 +215,7 @@ export function InventoryTree({
       r.size = top.length;
     }
     return out;
-  }, [inv, counts, expanded, filter, kinds, needle, seesNodes, t]);
+  }, [inv, counts, expanded, needle, t]);
 
   const focusId = rows.some((r) => r.id === focused)
     ? focused
@@ -365,7 +349,7 @@ export function InventoryTree({
           const section = row.type === "section";
           const Icon =
             row.type === "cluster"
-              ? Server
+              ? Globe
               : row.type === "workspace"
                 ? LayoutGrid
                 : section

@@ -432,6 +432,53 @@ it("shows the server's reason when a grant is refused and confirms removing your
   await waitFor(() => expect(deleted).toEqual([MINE.id]));
 });
 
+// 계획 102-4: 공간에 든 자원의 권한 탭은 공간으로 보내고, 그 자원에 직접 건 grant만 보인다.
+it("sends a resource in a workspace to the workspace for its members", async () => {
+  const W = folderId("team-w");
+  const VM = "00000000-0000-0000-0000-0000000000f1";
+  mockLists({ folder: [folder("team-w", "workspace")] });
+  const grant = (n: number, target: unknown) => ({
+    id: `00000000-0000-0000-0000-0000000000e${n}`,
+    name: `g${n}`,
+    revision: 1,
+    spec: {
+      principal: { type: "group", id: GROUP },
+      role: { type: "builtin", role: "operator" },
+      target,
+    },
+    status: {},
+  });
+  server.use(
+    http.get(apiUrl("/permissions/who"), () =>
+      HttpResponse.json({
+        object: `vm/${VM}`,
+        users: [],
+        principals: [{ type: "group", id: GROUP, name: "team-a-ops" }],
+        grants: [
+          grant(1, { type: "folder", id: W }),
+          grant(2, { type: "object", kind: "vm", id: VM }),
+        ],
+      }),
+    ),
+    http.get(apiUrl("/access-roles"), () => HttpResponse.json(ROLES)),
+  );
+  renderPage(
+    <PermissionsPanel target={{ type: "object", kind: "vm", id: VM, folder: W }} label="web" />,
+  );
+  expect(
+    await screen.findByText(
+      /This resource is in the workspace \/team-w — manage its members there/,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open the workspace" })).toHaveAttribute(
+    "href",
+    `/inventory?folder=${W}&tab=permissions`,
+  );
+  const here = await screen.findByRole("list", { name: "Granted here" });
+  expect(within(here).getByText("team-a-ops")).toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Inherited" })).not.toBeInTheDocument();
+});
+
 it("names router and floating IP grants by their names", async () => {
   // 리뷰 1 웹 M5: 라우터·유동 IP grant가 `router/1a2b3c4d`처럼 id 끝으로 보이지 않는다.
   const r1 = routerView("r1");

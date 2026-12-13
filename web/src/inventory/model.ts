@@ -10,8 +10,19 @@ export type FolderCounts = components["schemas"]["FolderCounts"];
 export type InventoryItem = components["schemas"]["InventoryItem"];
 export type SearchItem = components["schemas"]["SearchItem"];
 
-/** 트리 맨 위 "클러스터 (루트)" — 주소에 `folder`가 없을 때 */
+/**
+ * 트리 맨 위 "공용"(계획 102-4) — 주소에 `folder`가 없을 때. 어느 공간에도 들지 않은 모든 종류의 자원이고, 권한 대상은
+ * 루트다. 서버 자리는 [`SHARED_PLACE`].
+ */
 export const CLUSTER = "cluster";
+
+/** 공용의 서버 자리(`/folders/root-shared/contents`, 개수 열쇠) */
+export const SHARED_PLACE = "root-shared";
+
+/** 노드 id → 서버 내용·개수의 자리 */
+export function placeOf(id: string): string {
+  return id === CLUSTER ? SHARED_PLACE : id;
+}
 
 /** 트리 묶음의 차례(설계 §4.2 — 공간 · VM·템플릿 · 네트워크 · 스토리지 풀 · 호스트(계획 101)) */
 export const TREE_KINDS: readonly FolderKind[] = ["workspace", "vm", "network", "storage", "host"];
@@ -39,6 +50,8 @@ export const ITEM_KINDS = [
   // 호스트 폴더(계획 101)
   "node",
   "node-group",
+  // 계획 102-3
+  "security-group",
 ] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
@@ -51,6 +64,7 @@ export const CHIPS = {
   "storage-pool": ["storage-pool"],
   node: ["node"],
   "node-group": ["node-group"],
+  "security-group": ["security-group"],
 } as const satisfies Record<string, readonly ItemKind[]>;
 export type Chip = keyof typeof CHIPS;
 
@@ -60,13 +74,22 @@ export function chipsOf(kind: FolderKind | null): Chip[] {
     case "vm":
       return ["vm", "template"];
     case "network":
-      return ["network", "routing"];
+      return ["network", "routing", "security-group"];
     case "storage":
       return ["storage-pool"];
     case "host":
       return ["node", "node-group"];
     default:
-      return ["vm", "template", "network", "routing", "storage-pool", "node", "node-group"];
+      return [
+        "vm",
+        "template",
+        "network",
+        "routing",
+        "security-group",
+        "storage-pool",
+        "node",
+        "node-group",
+      ];
   }
 }
 
@@ -81,28 +104,13 @@ const COUNT_KEY: Record<ItemKind, string> = {
   "storage-pool": "storage_pool",
   node: "node",
   "node-group": "node_group",
+  "security-group": "security_group",
 };
 
 /** 개수 안의 이 종류들의 합 */
 export function countOf(counts: InventoryCounts | undefined, kinds: readonly ItemKind[]): number {
   const by = counts as Record<string, number | undefined> | undefined;
   return kinds.reduce((sum, kind) => sum + (by?.[COUNT_KEY[kind]] ?? 0), 0);
-}
-
-/** 트리 거르기 칩 → 세는 자원 종류 */
-export function filterKinds(filter: FolderKind | null): readonly ItemKind[] {
-  switch (filter) {
-    case "vm":
-      return ["vm", "template"];
-    case "network":
-      return ["network", "router", "floating-ip", "load-balancer"];
-    case "storage":
-      return ["storage-pool"];
-    case "host":
-      return ["node", "node-group"];
-    default:
-      return ITEM_KINDS;
-  }
 }
 
 /** 자원 줄의 종류(VM이 템플릿이면 `template`) */
@@ -208,8 +216,11 @@ export function nodeKind(inv: Inventory, id: string): FolderKind | null {
   return inv.byId.get(id)?.spec.kind ?? rootKind(id);
 }
 
-/** 이 노드에 이 자원 종류를 옮길 수 있는지(클러스터에는 못 놓는다 — 어느 트리의 루트인지 모른다) */
+/** 이 노드에 이 자원 종류를 옮길 수 있는지(공용은 모두 — 서버가 그 자원 트리의 루트로 옮긴다) */
 export function nodeAccepts(inv: Inventory, id: string, kind: string): boolean {
+  if (id === CLUSTER) {
+    return true;
+  }
   const folder = nodeKind(inv, id);
   if (folder === null) {
     return false;
@@ -221,17 +232,14 @@ export function nodeAccepts(inv: Inventory, id: string, kind: string): boolean {
   return rootKind(id) ? treeOf(kind) === folder : accepts(folder, kind);
 }
 
-/**
- * 자원이 든 폴더를 트리에서 고를 노드로: 볼 수 없는 폴더(목록에 없음)나 폴더 없음은 그 종류 트리의 맨 위(`root-<kind>`) —
- * 볼 수 없는 id로 가면 화면이 클러스터로 떨어진다.
- */
-export function visibleFolder(inv: Inventory, folder: string | null | undefined, kind: string) {
-  return folder && inv.byId.has(folder) ? folder : kindRoot(treeOf(kind));
+/** 자원이 든 폴더를 트리에서 고를 노드로: 볼 수 없는 폴더(목록에 없음)나 폴더 없음은 공용(서버 `root-shared`와 같다) */
+export function visibleFolder(inv: Inventory, folder: string | null | undefined) {
+  return folder && inv.byId.has(folder) ? folder : CLUSTER;
 }
 
 /**
- * 끌어 놓을 수 없는 까닭(권한 말고 자리·종류만). 클러스터(루트)에는 어느 트리인지 몰라 못 놓고, 공간 묶음 맨 위는 공간만
- * 담는 자리다. 여러 종류가 섞였으면 들 수 없는 종류만 모아 말한다. 놓을 수 있으면 null.
+ * 끌어 놓을 수 없는 까닭(권한 말고 자리·종류만). 공간 묶음 맨 위는 공간만 담는 자리다. 여러 종류가 섞였으면 들 수 없는
+ * 종류만 모아 말한다. 놓을 수 있으면 null.
  */
 export function dropRefusal(
   t: TFunction,
@@ -239,9 +247,6 @@ export function dropRefusal(
   id: string,
   items: readonly { kind: string }[],
 ): string | null {
-  if (id === CLUSTER) {
-    return t("inventory.reason.cluster");
-  }
   if (id === kindRoot("workspace")) {
     return t("inventory.reason.workspaceTop");
   }
@@ -272,7 +277,7 @@ export function alreadyThere(
   items: readonly { folder: string | null }[],
 ): string | null {
   const here = (folder: string | null) =>
-    folder === id || (folder === null && rootKind(id) !== null);
+    folder === id || (folder === null && (id === CLUSTER || rootKind(id) !== null));
   return items.every((item) => here(item.folder)) ? t("folders.reason.already") : null;
 }
 

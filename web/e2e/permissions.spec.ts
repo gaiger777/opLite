@@ -63,16 +63,12 @@ test("a folder user sees only their folder and signs in with a second factor", a
   // 폴더 보기(목록 오른쪽 위 토글)
   await page
     .getByRole("navigation", { name: "Show as" })
-    .getByRole("link", { name: "Show by folder" })
+    .getByRole("link", { name: "Show by workspace" })
     .click();
-  // 통합 폴더 화면(계획 83)을 VM 거르기로: 트리에 클러스터·VM 묶음·teamA만(teamB는 보이지 않는다)
+  // 공간 화면(계획 102-4): 트리에 공용과 teamA만(teamB는 보이지 않는다 — 폴더는 공간으로 만들어진다)
   await expect(page).toHaveURL(/\/inventory\?kind=vm/);
   const tree = page.getByRole("tree", { name: "Folder tree" });
-  await expect(tree.getByRole("treeitem")).toHaveText([
-    "Cluster (root)",
-    /^VMs and templates/,
-    /^teamA/,
-  ]);
+  await expect(tree.getByRole("treeitem")).toHaveText([/^Shared/, /^teamA/]);
   await tree.getByRole("treeitem", { name: /^teamA/ }).click();
   await expect(page.getByRole("heading", { name: "teamA", level: 2 })).toBeVisible();
   await expect(page.getByRole("link", { name: "a1", exact: true })).toBeVisible();
