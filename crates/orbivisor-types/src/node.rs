@@ -1601,7 +1601,8 @@ mod tests {
                 "guest-tools",
                 "pool-import-files",
                 "folder-hosts",
-                "spaces-only"
+                "spaces-only",
+                "metrics-stream"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1825,7 +1826,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&SPACES_ONLY));
+        assert_eq!(FEATURES.last(), Some(&METRICS_STREAM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

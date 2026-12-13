@@ -29,8 +29,8 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_HOSTS,
-    FOLDER_WORKSPACES, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA,
-    POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    FOLDER_WORKSPACES, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, METRICS_STREAM,
+    OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -55,6 +55,7 @@ const MIXED_CHECKED: &[&str] = &[
     POOL_IMPORT_FILES,
     FOLDER_HOSTS,
     SPACES_ONLY,
+    METRICS_STREAM,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -177,6 +178,69 @@ async fn token_works(d: &Daemon, secret: &str) {
         .await
         .unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::OK, "{}", d.name);
+}
+
+/// 토큰 `secret`으로 `d`의 watch를 `metrics=true`로 열고 노드 `name`을 구독하면 그 노드의 `metrics` 메시지가 온다(계획 100 — 옛
+/// 노드는 API 노드가 `ReadMetrics`로 묻고, 새 노드는 `StreamMetrics`로 받는다).
+async fn metrics_arrive(d: &Daemon, secret: &str, name: &str) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let node = d.ctl_json(&["node", "get", name]).await["id"].clone();
+    let vms: Value = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .get(format!("{}/api/v1/vms", d.server()))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let url = format!(
+        "{}/api/v1/watch?kinds=vm&since={}&metrics=true",
+        d.server().replacen("https", "wss", 1),
+        vms["revision"]
+    );
+    let mut req = url.into_client_request().unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {secret}").parse().unwrap());
+    let tls = native_tls::TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async_tls_with_config(
+        req,
+        None,
+        false,
+        Some(tokio_tungstenite::Connector::NativeTls(tls)),
+    )
+    .await
+    .unwrap();
+    let subscribe = serde_json::json!({
+        "type": "metrics-subscribe",
+        "targets": [{ "kind": "node", "id": node }],
+    });
+    ws.send(Message::text(subscribe.to_string())).await.unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(40), async {
+        while let Some(Ok(msg)) = ws.next().await {
+            if let Message::Text(text) = msg {
+                let v: Value = serde_json::from_str(&text).unwrap();
+                if v["type"] == "metrics" || v["type"] == "metrics-denied" {
+                    return Some(v);
+                }
+            }
+        }
+        None
+    })
+    .await;
+    let msg = got.unwrap_or_else(|_| panic!("{}: no metrics of {name}", d.name));
+    let msg = msg.unwrap_or_else(|| panic!("{}: the watch closed", d.name));
+    assert_eq!(msg["type"], "metrics", "{}: {msg}", d.name);
+    assert_eq!(msg["id"], node, "{}: {msg}", d.name);
 }
 
 /// 토큰 `secret`으로 `d`의 `GET /ai/settings`를 부른 상태
@@ -400,6 +464,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let pool_import_is_new = new.contains(&POOL_IMPORT_FILES);
     let folder_hosts_is_new = new.contains(&FOLDER_HOSTS);
     let spaces_only_is_new = new.contains(&SPACES_ONLY);
+    let metrics_stream_is_new = new.contains(&METRICS_STREAM);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -659,6 +724,10 @@ async fn rolling_upgrade_from_the_previous_build() {
                 "{step}: {err}"
             );
         }
+        if i + 1 < nodes.len() && metrics_stream_is_new {
+            // 섞인 판: 새 API 노드는 옛 노드의 지표를 묻기로 메워 실어 준다(계획 100).
+            metrics_arrive(&nodes[i], &token, &nodes[i + 1].name).await;
+        }
         if i == 0 && spaces_only_is_new {
             // 섞인 판: 옛 노드가 남았으면 종류 폴더를 그대로 만들고 바꾸지 않는다(계획 102). 모두 올리면 리더가 바꾼다(아래).
             let created = nodes[i]
@@ -778,6 +847,10 @@ async fn rolling_upgrade_from_the_previous_build() {
                 && items.iter().all(|f| f["spec"]["kind"] == "workspace")
         })
         .await;
+    }
+    if metrics_stream_is_new {
+        // 모두 올리면 다른 노드의 지표를 노드 사이 흐름으로 받는다(계획 100).
+        metrics_arrive(&nodes[1], &token, &nodes[2].name).await;
     }
     // 용량 예측(계획 81)과 공간(계획 83)이 된다.
     nodes[1].ctl(&["forecast"]).await.unwrap();
