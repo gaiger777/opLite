@@ -612,6 +612,7 @@ impl RbdStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let image = Self::target(pool, id, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(None)?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         self.create_image(&image, id, size).await?;
@@ -878,8 +879,10 @@ impl Storage for RbdStorage {
                 size
             }
         };
+        // 암호화 볼륨(계획 103-3)의 가상 크기는 이미지에서 LUKS 머리를 뺀 것이다.
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: size,
+            virtual_bytes: size.saturating_sub(header),
             allocated_bytes: used,
         })
     }
@@ -1018,6 +1021,8 @@ impl Storage for RbdStorage {
         size_bytes: u64,
     ) -> Result<(), DriverError> {
         let image = Self::target(pool, id, format)?;
+        // 암호화 볼륨(계획 103-3)은 이미지를 LUKS 머리만큼 더 늘린다.
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         if self.existing(&image, id).await? >= size_bytes {
             return Ok(());
         }
@@ -1037,12 +1042,13 @@ impl Storage for RbdStorage {
             Some(tag) => self.existing_snapshot(&image, id, tag).await?.size_bytes,
             None => self.existing(&image, id).await?,
         };
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeSource {
-            key: None,
+            key: luks::volume_key(id)?,
             path: PathBuf::new(),
             format,
             snapshot: tag.map(str::to_string),
-            size_bytes,
+            size_bytes: size_bytes.saturating_sub(header),
             rbd: Some(image),
         })
     }
@@ -1071,6 +1077,7 @@ impl Storage for RbdStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let image = Self::target(dst_pool, dst_id, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         self.create_image(&image, dst_id, source.size_bytes).await?;
         let key = super::luks::SecretFile::for_key(source.key.as_ref())?;

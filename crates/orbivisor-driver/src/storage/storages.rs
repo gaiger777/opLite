@@ -128,6 +128,8 @@ impl Storages {
         dst_id: Uuid,
         format: ImageFormat,
     ) -> Result<(), DriverError> {
+        // 백엔드 사이 복사는 대상을 평문으로 만든다 — 암호화 대상(계획 103-3)은 아직 받지 않는다.
+        super::luks::refuse_encrypted_target(dst_id)?;
         let zero = dst.target_reads_zero(dst_pool).await?;
         let path = dst
             .create_volume(dst_pool, dst_id, size_bytes, format)
@@ -563,6 +565,41 @@ impl Storage for Storages {
         let src = backend.volume_source(pool, id, format, None).await?;
         let made = async {
             let (backing, overlay) = (path_str(&src.path)?, path_str(overlay)?);
+            // 암호화 복제본(계획 103-3)의 겹층은 같은 DEK로 암호화하고 backing을 열지 않고(`-u`) 가상 크기로 만든다.
+            if let Some(key) = &src.key {
+                let secret = super::luks::SecretFile::write(key)?;
+                let (object, opts, size) = (
+                    secret.object()?,
+                    format!(
+                        "encrypt.format=luks,encrypt.key-secret={},encrypt.iter-time={}",
+                        super::luks::SECRET_ID,
+                        super::luks::ITER_TIME_MS
+                    ),
+                    src.size_bytes.to_string(),
+                );
+                let backing_format = match format {
+                    ImageFormat::Raw => "luks",
+                    ImageFormat::Qcow2 => "qcow2",
+                };
+                let args = [
+                    "create",
+                    "-q",
+                    "--object",
+                    &object,
+                    "-f",
+                    "qcow2",
+                    "-o",
+                    &opts,
+                    "-b",
+                    backing,
+                    "-F",
+                    backing_format,
+                    "-u",
+                    overlay,
+                    &size,
+                ];
+                return run_qemu_img(&self.qemu_img, &args).await.map(drop);
+            }
             let args = [
                 "create",
                 "-q",
@@ -596,11 +633,38 @@ impl Storage for Storages {
             return Ok(());
         }
         // 블록 볼륨의 장치를 켜 둔다(꺼져 있으면 backing을 열지 못한다).
-        backend.volume_source(pool, id, format, None).await?;
+        let src = backend.volume_source(pool, id, format, None).await?;
         let committed = async {
-            // -d: 합친 뒤 겹층을 비우지 않는다(곧 지운다).
-            let args = ["commit", "-q", "-d", "-f", "qcow2", path_str(overlay)?];
-            run_qemu_img(&self.qemu_img, &args).await?;
+            // -d: 합친 뒤 겹층을 비우지 않는다(곧 지운다). 암호화 복제본(계획 103-3)은 겹층·backing에 같은 문구를 붙인다.
+            match &src.key {
+                Some(key) => {
+                    let secret = super::luks::SecretFile::write(key)?;
+                    let sec = super::luks::SECRET_ID;
+                    let backing = match format {
+                        ImageFormat::Raw => "backing.key-secret",
+                        ImageFormat::Qcow2 => "backing.encrypt.key-secret",
+                    };
+                    let opts = format!(
+                        "driver=qcow2,file.filename={},encrypt.key-secret={sec},{backing}={sec}",
+                        path_str(overlay)?.replace(',', ",,")
+                    );
+                    let object = secret.object()?;
+                    let args = [
+                        "commit",
+                        "-q",
+                        "-d",
+                        "--object",
+                        &object,
+                        "--image-opts",
+                        &opts,
+                    ];
+                    run_qemu_img(&self.qemu_img, &args).await?;
+                }
+                None => {
+                    let args = ["commit", "-q", "-d", "-f", "qcow2", path_str(overlay)?];
+                    run_qemu_img(&self.qemu_img, &args).await?;
+                }
+            }
             match std::fs::remove_file(overlay) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
                 _ => Ok(()),

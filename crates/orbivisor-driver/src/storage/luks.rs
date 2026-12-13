@@ -4,17 +4,73 @@
 //! (`key-secret=sec0`)다 — 블록 장치는 가상 크기에 LUKS 머리만큼 더 크게 만든다([`luks_device_bytes`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use serde_json::Value;
+use uuid::Uuid;
 
 use super::{path_str, run_qemu_img};
 use crate::error::DriverError;
 
 /// qemu-img·qemu-nbd의 문구 secret 객체 id
 pub const SECRET_ID: &str = "sec0";
+/// LUKS 키 슬롯의 PBKDF 시간(ms). 문구가 무작위 32바이트(DEK)라 PBKDF로 늦출 까닭이 없다 — QEMU 기본(2초)이면 이미지를 열
+/// 때마다(켜기·qemu-img) 2초가 든다(계획 103-3).
+pub const ITER_TIME_MS: u32 = 10;
+
+/// 쓰는 쪽(복사·가져오기 대상)이 원본과 다른 암호화 볼륨일 때 그 문구의 secret 객체 id
+pub const TARGET_SECRET_ID: &str = "sec1";
+
+/// 볼륨 id로 그 LUKS 문구를 찾는다(계획 103-3): 저장소가 있는 암호화 볼륨을 qemu-img로 열 때(스냅샷·비트맵·늘리기·복사·
+/// 평탄화·`volume_source`) 부른다. opld는 클러스터 볼륨 기록과 노드 KEK 고리로 푸는 것을 한 번 정한다([`set_volume_keys`]).
+/// 평문 볼륨은 None, 암호화 볼륨인데 풀지 못하면(KEK가 아직 없음) 오류 글이다.
+pub trait VolumeKeys: Send + Sync {
+    fn volume_key(&self, id: Uuid) -> Result<Option<DiskSecret>, String>;
+}
+
+/// 시험: 볼륨 id → 문구 표
+impl VolumeKeys for std::collections::HashMap<Uuid, DiskSecret> {
+    fn volume_key(&self, id: Uuid) -> Result<Option<DiskSecret>, String> {
+        Ok(self.get(&id).cloned())
+    }
+}
+
+/// 프로세스의 볼륨 문구 찾기들(opld는 하나 — 클러스터를 여럿 띄우는 시험은 클러스터마다)
+static VOLUME_KEYS: std::sync::RwLock<Vec<Arc<dyn VolumeKeys>>> =
+    std::sync::RwLock::new(Vec::new());
+
+tokio::task_local! {
+    static SCOPED_KEYS: Arc<dyn VolumeKeys>;
+}
+
+/// 프로세스에 볼륨 문구 찾기를 더한다(opld는 켤 때 한 번). 여럿이면 차례로 물어 처음 찾은 문구다.
+pub fn add_volume_keys(keys: Arc<dyn VolumeKeys>) {
+    VOLUME_KEYS.write().expect("volume keys lock").push(keys);
+}
+
+/// `f` 안의 저장소 호출이 `keys`로 문구를 찾는다(시험 — 프로세스 것보다 먼저).
+pub async fn with_volume_keys<F: std::future::Future>(
+    keys: Arc<dyn VolumeKeys>,
+    f: F,
+) -> F::Output {
+    SCOPED_KEYS.scope(keys, f).await
+}
+
+/// 볼륨 `id`의 문구(평문 볼륨이거나 찾기가 정해지지 않았으면 None)
+pub fn volume_key(id: Uuid) -> Result<Option<DiskSecret>, DriverError> {
+    if let Ok(k) = SCOPED_KEYS.try_with(Arc::clone) {
+        return k.volume_key(id).map_err(DriverError::InvalidSpec);
+    }
+    let all = VOLUME_KEYS.read().expect("volume keys lock").clone();
+    for k in all {
+        if let Some(key) = k.volume_key(id).map_err(DriverError::InvalidSpec)? {
+            return Ok(Some(key));
+        }
+    }
+    Ok(None)
+}
 
 static SECRET_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -66,8 +122,13 @@ impl SecretFile {
 
     /// `--object`의 값
     pub fn object(&self) -> Result<String, DriverError> {
+        self.object_as(SECRET_ID)
+    }
+
+    /// secret 객체 id가 `id`인 `--object`의 값
+    pub fn object_as(&self, id: &str) -> Result<String, DriverError> {
         Ok(format!(
-            "secret,id={SECRET_ID},file={},format=raw",
+            "secret,id={id},file={},format=raw",
             path_str(&self.0)?.replace(',', ",,")
         ))
     }
@@ -97,7 +158,9 @@ pub fn create_args(
     ];
     match format {
         ImageFormat::Qcow2 => {
-            let mut o = format!("encrypt.format=luks,encrypt.key-secret={SECRET_ID}");
+            let mut o = format!(
+                "encrypt.format=luks,encrypt.key-secret={SECRET_ID},encrypt.iter-time={ITER_TIME_MS}"
+            );
             if let Some(extra) = opts {
                 o = format!("{extra},{o}");
             }
@@ -107,19 +170,90 @@ pub fn create_args(
             "-f".into(),
             "luks".into(),
             "-o".into(),
-            format!("key-secret={SECRET_ID}"),
+            format!("key-secret={SECRET_ID},iter-time={ITER_TIME_MS}"),
         ]),
     }
     Ok(args)
 }
 
+/// 새 암호화 볼륨 파일을 쓰는 `qemu-img convert`의 대상 인자(원본 이름 앞에 둔다): 문구 객체 [`TARGET_SECRET_ID`]와
+/// `-O qcow2 -o encrypt.format=luks,…`(raw는 `-O luks -o key-secret=…`).
+pub fn target_args(format: ImageFormat, secret: &SecretFile) -> Result<Vec<String>, DriverError> {
+    let (driver, opts) = match format {
+        ImageFormat::Qcow2 => (
+            "qcow2",
+            format!(
+                "encrypt.format=luks,encrypt.key-secret={TARGET_SECRET_ID},encrypt.iter-time={ITER_TIME_MS}"
+            ),
+        ),
+        ImageFormat::Raw => (
+            "luks",
+            format!("key-secret={TARGET_SECRET_ID},iter-time={ITER_TIME_MS}"),
+        ),
+    };
+    Ok(vec![
+        "--object".into(),
+        secret.object_as(TARGET_SECRET_ID)?,
+        "-O".into(),
+        driver.into(),
+        "-o".into(),
+        opts,
+    ])
+}
+
+/// 블록 풀이 아직 암호화 대상으로 복사·가져오기를 하지 못한다(계획 103-3 — 파일 풀만): 대상 볼륨 `id`가 암호화면
+/// 평문으로 쓰지 않게 거절한다.
+pub fn refuse_encrypted_target(id: Uuid) -> Result<(), DriverError> {
+    match volume_key(id)? {
+        Some(_) => Err(DriverError::InvalidSpec(
+            "copying or importing into an encrypted volume of this pool kind is not supported yet; use a file pool"
+                .into(),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// 블록 장치 위 raw 볼륨 `id`의 LUKS 머리 크기(평문 볼륨은 0) — 장치 크기와 가상 크기의 차
+pub async fn device_header(qemu_img: &Path, id: Uuid) -> Result<u64, DriverError> {
+    match volume_key(id)? {
+        Some(key) => luks_header_bytes(qemu_img, &SecretFile::write(&key)?).await,
+        None => Ok(0),
+    }
+}
+
+tokio::task_local! {
+    static SOURCE_KEY: DiskSecret;
+}
+
+/// `f` 안의 가져오기([`Storage::import_chain`](super::Storage::import_chain))가 원본 백업 파일을 문구 `key`로 연다(암호화 풀
+/// 백업 — 계획 103-3).
+pub async fn with_source_key<F: std::future::Future>(key: DiskSecret, f: F) -> F::Output {
+    SOURCE_KEY.scope(key, f).await
+}
+
+/// [`with_source_key`]로 정한 원본 문구
+pub fn source_key() -> Option<DiskSecret> {
+    SOURCE_KEY.try_with(Clone::clone).ok()
+}
+
 /// 있는 암호화 볼륨을 `--image-opts`로 여는 옵션 문자열의 형식 부분(파일 옵션 앞): qcow2는
 /// `driver=qcow2,encrypt.key-secret=sec0`, raw는 `driver=luks,key-secret=sec0`.
 pub fn open_opts(format: ImageFormat) -> String {
+    open_opts_as(format, SECRET_ID)
+}
+
+/// [`open_opts`]의 secret 객체 id가 `id`인 것
+pub fn open_opts_as(format: ImageFormat, id: &str) -> String {
     match format {
-        ImageFormat::Qcow2 => format!("driver=qcow2,encrypt.key-secret={SECRET_ID}"),
-        ImageFormat::Raw => format!("driver=luks,key-secret={SECRET_ID}"),
+        ImageFormat::Qcow2 => format!("driver=qcow2,encrypt.key-secret={id}"),
+        ImageFormat::Raw => format!("driver=luks,key-secret={id}"),
     }
+}
+
+/// raw LUKS 볼륨의 머리 크기(장치 크기 − 가상 크기, [`luks_device_bytes`]로 1 MiB에 대해 셈 — 머리는 가상 크기와 상관없다)
+pub async fn luks_header_bytes(qemu_img: &Path, secret: &SecretFile) -> Result<u64, DriverError> {
+    const PROBE: u64 = 1 << 20;
+    Ok(luks_device_bytes(qemu_img, PROBE, secret).await? - PROBE)
 }
 
 /// 가상 크기 `virtual_bytes`인 raw LUKS 볼륨에 드는 장치 크기: `qemu-img measure -O luks`(QEMU 기본 암호 aes-256-xts에서
@@ -210,7 +344,7 @@ mod tests {
                 "-f",
                 "qcow2",
                 "-o",
-                "cluster_size=1M,encrypt.format=luks,encrypt.key-secret=sec0"
+                "cluster_size=1M,encrypt.format=luks,encrypt.key-secret=sec0,encrypt.iter-time=10"
             ]
         );
         assert_eq!(
@@ -223,7 +357,7 @@ mod tests {
                 "-f",
                 "luks",
                 "-o",
-                "key-secret=sec0"
+                "key-secret=sec0,iter-time=10"
             ]
         );
         assert_eq!(

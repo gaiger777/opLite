@@ -26,6 +26,7 @@ fn launch() -> HelperLaunch {
                 chain: vec!["/bk/disk0.qcow2".into()],
             },
             size: 1 << 30,
+            key: None,
         }],
     }
 }

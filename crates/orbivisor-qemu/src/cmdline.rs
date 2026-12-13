@@ -1031,6 +1031,8 @@ pub enum HelperDrop {
 pub struct HelperDisk<'a> {
     pub source: &'a LiveRestoreSource,
     pub overlay: &'a Path,
+    /// 암호화 풀 백업(계획 103-3)이면 마스터 키로 봉한 원본 문구(체인 층마다 같은 DEK)
+    pub secret: Option<&'a crate::SealedSecret>,
 }
 
 /// 파일 복원 도우미 VM(계획 69 §7.4)의 인자 재료
@@ -1054,6 +1056,8 @@ pub struct RestoreHelperArgs<'a> {
     pub sandbox: bool,
     /// TCG 번역 캐시 크기(MiB, 계획 99 §5 — [`crate::HostProfile::tcg_tb_size_mib`]). 0이면 QEMU 기본.
     pub tcg_tb_size_mib: u32,
+    /// 봉한 원본 문구가 있으면 그 실행 마스터 키 파일(계획 103-3 — `-object secret,id=master0,file=`)
+    pub master_file: Option<&'a Path>,
 }
 
 /// 도우미 VM 디스크 수 상한(virtio-blk-pci는 PCI 자리 하나씩 — q35·virt 모두 넉넉히 남는 수)
@@ -1125,12 +1129,33 @@ pub fn build_restore_helper_cmdline(
             a.id
         ),
     );
+    if let Some(master) = a.master_file {
+        v.opt(
+            "-object",
+            format!(
+                "secret,id={},format=raw,file={}",
+                crate::MASTER_SECRET,
+                esc_path(master)
+            ),
+        );
+    }
     for (i, d) in a.disks.iter().enumerate() {
-        v.opt("-blockdev", helper_source(i, d.source));
+        if let Some(sealed) = d.secret {
+            v.opt("-object", sealed.object(&format!("src{i}-sec")));
+        }
+        v.opt(
+            "-blockdev",
+            helper_source(i, d.source, d.secret.map(|_| format!("src{i}-sec"))),
+        );
+        // 암호화 원본의 덮개도 같은 문구로 암호화한다(계획 103-3 — 게스트가 쓴 것이 노드 디스크에 평문으로 남지 않게).
+        let encrypt = match d.secret {
+            Some(_) => format!(",encrypt.format=luks,encrypt.key-secret=src{i}-sec"),
+            None => String::new(),
+        };
         v.opt(
             "-blockdev",
             format!(
-                "driver=qcow2,file.driver=file,file.filename={},backing=src{i},node-name=ov{i}",
+                "driver=qcow2,file.driver=file,file.filename={},backing=src{i},node-name=ov{i}{encrypt}",
                 esc_path(d.overlay)
             ),
         );
@@ -1192,7 +1217,7 @@ pub const VM_SANDBOX: &str = HELPER_SANDBOX;
 pub const HELPER_SANDBOX_DROPPED: &str = "on,obsolete=deny,spawn=deny,resourcecontrol=deny";
 
 /// 도우미 디스크 원본(`src{i}`)의 `-blockdev` 값 — 늘 읽기 전용, NBD는 다시 붙지 않는다.
-fn helper_source(i: usize, source: &LiveRestoreSource) -> String {
+fn helper_source(i: usize, source: &LiveRestoreSource, secret: Option<String>) -> String {
     let node = format!("src{i}");
     match source {
         LiveRestoreSource::Nbd { socket, export } => format!(
@@ -1209,6 +1234,10 @@ fn helper_source(i: usize, source: &LiveRestoreSource) -> String {
                     "file": { "driver": "file", "filename": file, "read-only": true },
                     "backing": node_json,
                 });
+                if let Some(id) = &secret {
+                    node_json["encrypt"] =
+                        serde_json::json!({ "format": "luks", "key-secret": id });
+                }
             }
             node_json["node-name"] = serde_json::json!(node);
             node_json.to_string()
@@ -3285,6 +3314,7 @@ mod tests {
         sandbox: bool,
     ) -> RestoreHelperArgs<'a> {
         RestoreHelperArgs {
+            master_file: None,
             id: Uuid::nil(),
             arch,
             accel,
@@ -3299,6 +3329,41 @@ mod tests {
             sandbox,
             tcg_tb_size_mib: 0,
         }
+    }
+
+    /// 계획 103-3: 암호화 풀 백업 원본은 마스터 키 객체와 봉한 secret으로 열고(층마다 `encrypt`) 버리는 덮개도 같은
+    /// secret으로 암호화한다. 명령줄에 평문 문구는 없다.
+    #[test]
+    fn restore_helper_opens_encrypted_backups_with_sealed_secrets() {
+        let master = crate::MasterKey::from_bytes([3; 32]);
+        let sealed = master.seal("plain-passphrase");
+        let chain = LiveRestoreSource::Qcow2 {
+            chain: vec!["/b/2/disk0.qcow2".into(), "/b/1/disk0.qcow2".into()],
+        };
+        let disks = [HelperDisk {
+            source: &chain,
+            overlay: Path::new("/o0.qcow2"),
+            secret: Some(&sealed),
+        }];
+        let mut a = helper_args(Arch::Aarch64, Accel::Kvm, &disks, None, false);
+        a.master_file = Some(Path::new("/run/fr/master.key"));
+        let line = build_restore_helper_cmdline(&a).unwrap().join(" ");
+        assert!(
+            line.contains("-object secret,id=master0,format=raw,file=/run/fr/master.key"),
+            "{line}"
+        );
+        assert!(line.contains(&sealed.object("src0-sec")), "{line}");
+        assert_eq!(
+            line.matches(r#""encrypt":{"format":"luks","key-secret":"src0-sec"}"#)
+                .count(),
+            2,
+            "{line}"
+        );
+        assert!(
+            line.contains("node-name=ov0,encrypt.format=luks,encrypt.key-secret=src0-sec"),
+            "{line}"
+        );
+        assert!(!line.contains("plain-passphrase"), "{line}");
     }
 
     /// 계획 99 §5: TCG 도우미는 번역 캐시 크기를 `-accel`로 받고 `-machine`에는 `accel=`이 없다. KVM은 그대로다.
@@ -3332,10 +3397,12 @@ mod tests {
             HelperDisk {
                 source: &nbd,
                 overlay: Path::new("/var/lib/orbivisor/file-restore/x/ov0.qcow2"),
+                secret: None,
             },
             HelperDisk {
                 source: &chain,
                 overlay: Path::new("/var/lib/orbivisor/file-restore/x/ov1.qcow2"),
+                secret: None,
             },
         ];
         let args = build_restore_helper_cmdline(&helper_args(
@@ -3420,6 +3487,7 @@ mod tests {
             .map(|_| HelperDisk {
                 source: &src,
                 overlay: Path::new("/o.qcow2"),
+                secret: None,
             })
             .collect();
         assert_eq!(

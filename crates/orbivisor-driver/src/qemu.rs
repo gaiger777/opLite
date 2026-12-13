@@ -303,6 +303,9 @@ enum Launch<'a> {
     Incoming { task: Uuid },
 }
 
+/// 암호화 디스크로 켠 VM의 실행 디렉터리 표시 파일(계획 103-3)
+const ENCRYPTED_MARK: &str = "encrypted";
+
 struct VmHandle {
     qmp: QmpClient,
     pid: u32,
@@ -420,6 +423,16 @@ impl QemuHypervisor {
 
     fn state_dir(&self, id: Uuid) -> PathBuf {
         vm_state_dir(&self.config.state_dir, id)
+    }
+
+    /// 플리싱 이미지(게스트가 덮어쓰는 옛 블록의 평문 사본)의 디렉터리: 암호화 VM(실행 디렉터리에 [`ENCRYPTED_MARK`]가
+    /// 있음 — 계획 103-3)은 tmpfs 실행 디렉터리(노드 디스크에 평문을 남기지 않는다), 그 밖은 상태 디렉터리다.
+    fn fleece_dir(&self, id: Uuid, handle: &VmHandle) -> PathBuf {
+        if handle.paths.dir.join(ENCRYPTED_MARK).exists() {
+            handle.paths.dir.clone()
+        } else {
+            self.state_dir(id)
+        }
     }
 
     fn handle(&self, id: Uuid) -> Option<Arc<VmHandle>> {
@@ -645,8 +658,15 @@ impl QemuHypervisor {
         let master_file = paths.dir.join(orbivisor_qemu::MASTER_KEY_FILE);
         let secrets = orbivisor_qemu::LaunchSecrets::seal(&master, master_file.clone(), &vm.disks);
         let master_guard = match &secrets {
-            Some(_) => Some(write_master_key(&master_file, &master)?),
-            None => None,
+            Some(_) => {
+                // 암호화 VM 표시(계획 103-3): 플리싱 이미지를 이 tmpfs 실행 디렉터리에 둔다(`fleece_dir`).
+                std::fs::write(paths.dir.join(ENCRYPTED_MARK), b"")?;
+                Some(write_master_key(&master_file, &master)?)
+            }
+            None => {
+                remove_if_exists(&paths.dir.join(ENCRYPTED_MARK))?;
+                None
+            }
         };
         drop(master);
         // 디스크·매체·tap은 opld가 열어 넘긴다(계획 98-2·98-3·98-4). 자식을 띄울 때까지 쥔다.
@@ -954,7 +974,7 @@ impl QemuHypervisor {
         if nodes.iter().any(|n| n.node_name.starts_with(FLEECE_PREFIX)) {
             clear_jobs(qmp, &[REPLICA_JOB_PREFIX, CATCH_UP_PREFIX]).await?;
         }
-        clear_fleecing(qmp, &self.state_dir(id)).await
+        clear_fleecing(qmp, &self.fleece_dir(id, &handle)).await
     }
 
     /// opld가 QEMU를 띄운 뒤 `cont` 전에 죽으면 VM이 `-S`(prelaunch) 상태로 남는다. 스냅샷을 위해
@@ -1696,7 +1716,7 @@ impl Hypervisor for QemuHypervisor {
     async fn clear_backup_leftovers(&self, id: Uuid) -> Result<(), DriverError> {
         let handle = self.running_handle(id)?;
         clear_backup_leftovers(&handle.qmp).await?;
-        clear_fleecing(&handle.qmp, &self.state_dir(id)).await
+        clear_fleecing(&handle.qmp, &self.fleece_dir(id, &handle)).await
     }
 
     async fn replicate_disks(
@@ -1713,7 +1733,7 @@ impl Hypervisor for QemuHypervisor {
         }
         // 앞선 회차가 남긴 작업과 NBD 노드(TLS 객체를 쥔다)를 먼저 치운다.
         clear_jobs(qmp, &[REPLICA_JOB_PREFIX, CATCH_UP_PREFIX]).await?;
-        let fleece_dir = self.state_dir(id);
+        let fleece_dir = self.fleece_dir(id, &handle);
         clear_fleecing(qmp, &fleece_dir).await?;
         let disks = query_disks(qmp).await?;
         if let Some(t) = req.targets.iter().find(|t| t.disk >= disks.len()) {
@@ -2604,7 +2624,7 @@ impl Hypervisor for QemuHypervisor {
         let deadline = (tokio::time::Instant::now() + req.timeout, req.timeout);
         // 앞선 따라잡기(와 복제 회차)가 남긴 작업, NBD 노드(TLS 객체를 쥔다)와 플리싱을 먼저 치운다.
         clear_jobs(qmp, &[CATCH_UP_PREFIX, REPLICA_JOB_PREFIX]).await?;
-        let fleece_dir = self.state_dir(id);
+        let fleece_dir = self.fleece_dir(id, &handle);
         clear_fleecing(qmp, &fleece_dir).await?;
         let disks = query_disks(qmp).await?;
         if let Some(t) = req.targets.iter().find(|t| t.disk >= disks.len()) {
@@ -5159,12 +5179,17 @@ fn receiver_blockdev(
                     "overlay must be an absolute path: {overlay:?}"
                 )));
             }
-            json!({
+            // 암호화 복제본(계획 103-3)의 증분 겹층도 같은 DEK로 암호화돼 있다.
+            let mut top = json!({
                 "driver": "qcow2",
                 "node-name": node,
                 "file": { "driver": "file", "filename": overlay.display().to_string() },
                 "backing": image,
-            })
+            });
+            if export.secret.is_some() {
+                encrypt_layer(&mut top, &format!("{node}-sec"));
+            }
+            top
         }
     })
 }

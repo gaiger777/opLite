@@ -101,7 +101,7 @@ fn unwrap_key(
 
 /// 볼륨의 LUKS 문구(평문 볼륨은 None). 블록 풀 원래 클론처럼 바탕의 LUKS 머리를 함께 쓰면(`shared_from`) 붙는 자료가
 /// 그 바탕 볼륨 id다.
-fn volume_secret(
+pub fn volume_secret(
     keys: Option<&dyn KekLookup>,
     volume: &orbivisor_types::storage::Volume,
 ) -> Result<Option<DiskSecret>, ResolveError> {
@@ -113,6 +113,23 @@ fn volume_secret(
         format!("volume {:?}", volume.name)
     })?;
     Ok(Some(DiskSecret::from(&dek)))
+}
+
+/// 저장소의 볼륨 문구 찾기(계획 103-3, [`orbivisor_driver::VolumeKeys`]): 클러스터 볼륨 기록의 감싼 DEK를 이 노드의 KEK로
+/// 푼다. opld가 프로세스에 한 번 정한다.
+pub struct ClusterVolumeKeys {
+    pub cluster: std::sync::Arc<Cluster>,
+    pub keys: std::sync::Arc<dyn KekLookup>,
+}
+
+impl orbivisor_driver::VolumeKeys for ClusterVolumeKeys {
+    fn volume_key(&self, id: Uuid) -> Result<Option<DiskSecret>, String> {
+        match self.cluster.get::<VolumeSpec>(id) {
+            Ok(Some(v)) => volume_secret(Some(&*self.keys), &v).map_err(|e| e.to_string()),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
 /// 로컬 저장소에서 참조를 찾아 런타임 정의를 만든다. `node`는 이 노드의 id이고

@@ -1190,6 +1190,8 @@ impl Drop for ReplyStream {
 pub struct HelperSource {
     pub source: LiveRestoreSource,
     pub size: u64,
+    /// 암호화 풀 백업(계획 103-3)이면 그 LUKS 문구(마스터 키로 봉해 넘긴다 — 명령줄에 평문 없음)
+    pub key: Option<orbivisor_types::disk_key::DiskSecret>,
 }
 
 /// 도우미 하나 띄우기
@@ -1496,6 +1498,8 @@ pub async fn start_helper(
         r = Box::pin(connect_helper(&mut child, &paths, cfg, launch, started)) => r,
         e = boot_guard(&paths, &overlays, cfg.overlay_max) => Err(e),
     };
+    // 도우미가 채널을 열었으면 QEMU가 마스터 키를 읽었다(실패해도 지운다).
+    remove_if_exists(&paths.run.join(orbivisor_qemu::MASTER_KEY_FILE))?;
     let (client, hello) = match connected {
         Ok(c) => c,
         Err(e) => {
@@ -1548,8 +1552,57 @@ async fn launch_qemu(
         remove_if_exists(&paths.overlay(i))?;
     }
     for (i, d) in launch.disks.iter().enumerate() {
-        crate::storage::create_overlay(&cfg.qemu_img, &paths.overlay(i), d.size).await?;
+        match &d.key {
+            // 암호화 원본의 버리는 덮개도 같은 문구로 암호화한다(계획 103-3).
+            Some(key) => {
+                let secret = crate::storage::luks::SecretFile::write(key)?;
+                let mut args = crate::storage::luks::create_args(
+                    orbivisor_types::runtime::ImageFormat::Qcow2,
+                    None,
+                    &secret,
+                )?;
+                args.extend([
+                    paths.overlay(i).to_string_lossy().into_owned(),
+                    d.size.to_string(),
+                ]);
+                let out = tokio::process::Command::new(&cfg.qemu_img)
+                    .args(&args)
+                    .stdin(Stdio::null())
+                    .kill_on_drop(true)
+                    .output()
+                    .await?;
+                if !out.status.success() {
+                    return Err(DriverError::ToolFailed {
+                        tool: "qemu-img",
+                        stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                    });
+                }
+            }
+            None => {
+                crate::storage::create_overlay(&cfg.qemu_img, &paths.overlay(i), d.size).await?;
+            }
+        }
     }
+    // 원본 문구(계획 103-3)는 실행 마스터 키(tmpfs, 0600 — 도우미가 채널을 열면 지운다)로 봉해 넘긴다.
+    let master = orbivisor_qemu::MasterKey::generate();
+    let sealed: Vec<Option<orbivisor_qemu::SealedSecret>> = launch
+        .disks
+        .iter()
+        .map(|d| d.key.as_ref().map(|k| master.seal(k.expose())))
+        .collect();
+    let master_file = paths.run.join(orbivisor_qemu::MASTER_KEY_FILE);
+    remove_if_exists(&master_file)?;
+    if sealed.iter().any(Option::is_some) {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&master_file)?
+            .write_all(master.as_bytes())?;
+    }
+    drop(master);
     for f in [paths.console_log(), paths.qemu_log(), paths.ctl_socket()] {
         remove_if_exists(&f)?;
     }
@@ -1580,9 +1633,11 @@ async fn launch_qemu(
         .disks
         .iter()
         .zip(&overlays)
-        .map(|(d, o)| HelperDisk {
+        .zip(&sealed)
+        .map(|((d, o), s)| HelperDisk {
             source: &d.source,
             overlay: o,
+            secret: s.as_ref(),
         })
         .collect();
     let args = build_restore_helper_cmdline(&RestoreHelperArgs {
@@ -1599,6 +1654,10 @@ async fn launch_qemu(
         drop,
         sandbox,
         tcg_tb_size_mib: host.tcg_tb_size_mib,
+        master_file: sealed
+            .iter()
+            .any(Option::is_some)
+            .then_some(master_file.as_path()),
     })
     .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
     let mut cmd = if systemd_scope {

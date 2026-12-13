@@ -454,6 +454,7 @@ impl LvmThinStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let (vg, thinpool) = Self::target(pool, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(Some("raw"))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         let dst = self.create_lv(vg, thinpool, id, size).await?;
@@ -853,8 +854,10 @@ impl Storage for LvmThinStorage {
     ) -> Result<VolumeInfo, DriverError> {
         let (vg, _) = Self::target(pool, format)?;
         let lv = self.existing(vg, id).await?;
+        // 암호화 볼륨(계획 103-3)의 가상 크기는 장치에서 LUKS 머리를 뺀 것이다.
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: lv.size_bytes,
+            virtual_bytes: lv.size_bytes.saturating_sub(header),
             allocated_bytes: lv.used_bytes(),
         })
     }
@@ -1008,6 +1011,8 @@ impl Storage for LvmThinStorage {
         size_bytes: u64,
     ) -> Result<(), DriverError> {
         let (vg, _) = Self::target(pool, format)?;
+        // 암호화 볼륨(계획 103-3)은 장치를 LUKS 머리만큼 더 늘린다(LUKS 크기는 장치를 따른다).
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         if self.existing(vg, id).await?.size_bytes >= size_bytes {
             return Ok(());
         }
@@ -1030,12 +1035,13 @@ impl Storage for LvmThinStorage {
         if !lv.is_active() {
             self.ops.set_active(vg, &lv.name, true).await?;
         }
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeSource {
-            key: None,
+            key: luks::volume_key(id)?,
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
             snapshot: None,
-            size_bytes: lv.size_bytes,
+            size_bytes: lv.size_bytes.saturating_sub(header),
             rbd: None,
         })
     }
@@ -1071,6 +1077,7 @@ impl Storage for LvmThinStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let (vg, thinpool) = Self::target(dst_pool, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         let guard = self.source_guard(src_pool, src_id, format, tag)?;
         let copied = async {
@@ -1293,6 +1300,7 @@ impl LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let vg = Self::target(pool, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(Some(fmt_name(format)))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         self.fill(vg, id, size, &from, format).await
@@ -1434,7 +1442,13 @@ impl LvmSharedStorage {
         format: ImageFormat,
     ) -> Result<u64, DriverError> {
         match format {
-            ImageFormat::Raw => Ok(lv.size_bytes),
+            // 암호화 raw 볼륨(계획 103-3)은 장치에서 LUKS 머리를 뺀다.
+            ImageFormat::Raw => match lv.name.strip_prefix("opl-").and_then(|i| i.parse().ok()) {
+                Some(id) => Ok(lv
+                    .size_bytes
+                    .saturating_sub(luks::device_header(&self.qemu_img, id).await?)),
+                None => Ok(lv.size_bytes),
+            },
             ImageFormat::Qcow2 => self.vsize(vg, &lv.name).await,
         }
     }
@@ -1572,6 +1586,17 @@ impl LvmSharedStorage {
             let resized = async {
                 let path = device_node(&self.dev, vg, name)?;
                 let size = size.to_string();
+                // 암호화 qcow2(계획 103-3)는 문구를 붙여 연다.
+                if let Some(id) = name.strip_prefix("opl-").and_then(|i| i.parse().ok()) {
+                    let image = self.keyed_image(&path, id)?;
+                    if image.key.is_some() {
+                        let opts = image.opts()?;
+                        return image
+                            .qemu_img(&["resize", "-q", "--image-opts", &opts, &size])
+                            .await
+                            .map(drop);
+                    }
+                }
                 let args = ["resize", "-q", "-f", "qcow2", path_str(&path)?, &size];
                 run_qemu_img(&self.qemu_img, &args).await.map(drop)
             };
@@ -1591,7 +1616,16 @@ impl LvmSharedStorage {
             path,
             format: ImageFormat::Qcow2,
             block: true,
+            key: None,
         }
+    }
+
+    /// 볼륨 `id`의 장치 `path`의 qcow2 이미지 — 암호화 볼륨이면 문구를 붙인다(계획 103-3).
+    fn keyed_image<'a>(&'a self, path: &'a Path, id: Uuid) -> Result<Image<'a>, DriverError> {
+        Ok(Image {
+            key: luks::volume_key(id)?,
+            ..self.image(path)
+        })
     }
 
     /// qcow2 볼륨 LV를 qemu-img로 다루게 켠다(계획 91 §7.2): 꺼져 있으면 배타 활성화하고([`activate_ready`](Self::activate_ready)
@@ -1911,7 +1945,7 @@ impl Storage for LvmSharedStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let (vg, path, was) = self.open_image(pool, id, format).await?;
-        let made = self.image(&path).snapshot_create(id, tag).await;
+        let made = async { self.keyed_image(&path, id)?.snapshot_create(id, tag).await }.await;
         self.close_image(vg, id, was).await;
         made
     }
@@ -1926,7 +1960,7 @@ impl Storage for LvmSharedStorage {
     ) -> Result<(), DriverError> {
         let (vg, path, was) = self.open_image(pool, id, format).await?;
         let reverted = async {
-            self.image(&path).snapshot_revert(tag).await?;
+            self.keyed_image(&path, id)?.snapshot_revert(tag).await?;
             let size = self.image(&path).info().await?["virtual-size"]
                 .as_u64()
                 .ok_or_else(|| DriverError::ToolFailed {
@@ -1948,7 +1982,7 @@ impl Storage for LvmSharedStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let (vg, path, was) = self.open_image(pool, id, format).await?;
-        let deleted = self.image(&path).snapshot_delete(tag).await;
+        let deleted = async { self.keyed_image(&path, id)?.snapshot_delete(tag).await }.await;
         self.close_image(vg, id, was).await;
         deleted
     }
@@ -2002,7 +2036,7 @@ impl Storage for LvmSharedStorage {
             return Ok(());
         }
         let (vg, path, was) = self.open_image(pool, id, format).await?;
-        let set = self.image(&path).set_backup_bitmap(name).await;
+        let set = async { self.keyed_image(&path, id)?.set_backup_bitmap(name).await }.await;
         self.close_image(vg, id, was).await;
         set
     }
@@ -2018,7 +2052,7 @@ impl Storage for LvmSharedStorage {
             return Ok(());
         }
         let (vg, path, was) = self.open_image(pool, id, format).await?;
-        let dropped = self.image(&path).remove_backup_bitmaps().await;
+        let dropped = async { self.keyed_image(&path, id)?.remove_backup_bitmaps().await }.await;
         self.close_image(vg, id, was).await;
         dropped
     }
@@ -2048,6 +2082,8 @@ impl Storage for LvmSharedStorage {
         if format == ImageFormat::Qcow2 {
             return self.resize_qcow2(vg, &lv, size_bytes).await;
         }
+        // 암호화 raw(계획 103-3)는 장치를 LUKS 머리만큼 더 늘린다.
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         let marked = self.pending_zero(vg, &name).await?;
         let grow = lv.size_bytes < size_bytes;
         if !grow && marked.is_none() {
@@ -2103,7 +2139,7 @@ impl Storage for LvmSharedStorage {
             }
         };
         Ok(VolumeSource {
-            key: None,
+            key: luks::volume_key(id)?,
             path: device_node(&self.dev, vg, &lv.name)?,
             format,
             snapshot: tag.map(str::to_string),
@@ -2143,6 +2179,7 @@ impl Storage for LvmSharedStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let vg = Self::target(dst_pool, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         // 읽는 동안 취소돼도 원본 LV를 끈다.
         let guard = SourceGuard {

@@ -218,7 +218,7 @@ impl QemuHypervisor {
     ) -> Result<FleeceExport, DriverError> {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
-        let dir = self.state_dir(id);
+        let dir = self.fleece_dir(id, &handle);
         // 같은 VM의 앞선 읽기가 닫히지 않았으면(Task가 사라짐) 지킴이를 멈추고 뗀다. 그 비트맵은 그대로 둔다.
         let earlier = self.store_reads.lock().unwrap().remove(&id);
         if let Some(earlier) = earlier {
@@ -305,7 +305,7 @@ impl QemuHypervisor {
         let read = self.store_reads.lock().unwrap().remove(&id);
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
-        let dir = self.state_dir(id);
+        let dir = self.fleece_dir(id, &handle);
         let mut result: Result<Option<String>, DriverError> = match read {
             Some(read) => close_read(qmp, &dir, read).await,
             // opld가 다시 떴다: VM에 남은 것을 치운다.

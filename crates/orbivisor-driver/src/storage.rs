@@ -20,7 +20,7 @@ mod rbd;
 mod storages;
 mod zfs;
 
-pub use luks::set_secret_dir;
+pub use luks::{VolumeKeys, add_volume_keys, set_secret_dir, with_source_key, with_volume_keys};
 pub use lvm::{
     LvInfo, LvmOps, LvmSharedStorage, LvmThinStorage, SystemLvm, VgInfo, parse_lvs, parse_vgs,
 };
@@ -819,7 +819,21 @@ impl DirStorage {
             path,
             format,
             block: false,
+            key: None,
         }
+    }
+
+    /// 볼륨 `id`의 파일 `path`의 이미지 — 암호화 볼륨이면 문구를 붙인다([`luks::volume_key`]).
+    fn keyed_image<'a>(
+        &'a self,
+        path: &'a Path,
+        format: ImageFormat,
+        id: Uuid,
+    ) -> Result<Image<'a>, DriverError> {
+        Ok(Image {
+            key: luks::volume_key(id)?,
+            ..self.image(path, format)
+        })
     }
 
     /// `qemu-img info`의 JSON 출력.
@@ -876,7 +890,18 @@ impl DirStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let path = self.file_path(pool, id, format)?;
-        let from = src.args(Some(fmt_name(format)))?;
+        // 암호화 볼륨(계획 103-3)은 대상에 문구를 붙여 암호화로 쓰고, 암호화 풀 백업 체인은 원본 문구로 연다.
+        let target = luks::SecretFile::for_key(luks::volume_key(id)?.as_ref())?;
+        let source = match src {
+            ImportSource::Chain(_) => luks::SecretFile::for_key(luks::source_key().as_ref())?,
+            _ => None,
+        };
+        let mut from =
+            src.args_keyed(target.is_none().then(|| fmt_name(format)), source.as_ref())?;
+        if let Some(t) = &target {
+            let at = from.len() - 1;
+            from.splice(at..at, luks::target_args(format, t)?);
+        }
         if self.exists(pool, &path).await? {
             return Err(DriverError::VolumeExists(id));
         }
@@ -891,8 +916,11 @@ impl DirStorage {
         &self,
         path: &Path,
         format: ImageFormat,
+        id: Uuid,
     ) -> Result<(), DriverError> {
-        self.image(path, format).remove_backup_bitmaps().await
+        self.keyed_image(path, format, id)?
+            .remove_backup_bitmaps()
+            .await
     }
 }
 
@@ -911,6 +939,15 @@ impl ImportSource<'_> {
     /// `qemu-img convert`(`out_format`이 있으면 `-O`)와 `info`가 원본을 여는 인자. 파일은 `-f 형식
     /// [-O 형식] 경로`, 체인은 `[-O 형식] json:{…}`이다.
     fn args(&self, out_format: Option<&str>) -> Result<Vec<String>, DriverError> {
+        self.args_keyed(out_format, None)
+    }
+
+    /// [`args`](Self::args). 체인이 암호화 풀 백업이면 `key`(그 문구의 비밀 파일 — 계획 103-3)로 층마다 연다.
+    fn args_keyed(
+        &self,
+        out_format: Option<&str>,
+        key: Option<&luks::SecretFile>,
+    ) -> Result<Vec<String>, DriverError> {
         let out = out_format.map(|f| ["-O".to_string(), f.to_string()]);
         match *self {
             ImportSource::File(path, format) => {
@@ -921,8 +958,12 @@ impl ImportSource<'_> {
                 Ok(args)
             }
             ImportSource::Chain(files) => {
-                let mut args: Vec<String> = out.into_iter().flatten().collect();
-                args.push(chain_json(files)?);
+                let mut args: Vec<String> = match key {
+                    Some(k) => vec!["--object".into(), k.object()?],
+                    None => Vec::new(),
+                };
+                args.extend(out.into_iter().flatten());
+                args.push(chain_json_keyed(files, key.is_some())?);
                 Ok(args)
             }
             ImportSource::Nbd(socket, export) => {
@@ -937,6 +978,11 @@ impl ImportSource<'_> {
 /// 백업 체인(자식부터)을 이미지 하나로 여는 `json:` 원본. 부모를 `backing`으로 명시하고 맨
 /// 끝(전체 백업)은 `backing: null`이다. 파일 헤더의 backing file은 따르지 않는다.
 fn chain_json(files: &[PathBuf]) -> Result<String, DriverError> {
+    chain_json_keyed(files, false)
+}
+
+/// [`chain_json`]. `keyed`면 층마다 암호화 qcow2의 문구 secret([`luks::SECRET_ID`])을 붙인다(암호화 풀 백업).
+fn chain_json_keyed(files: &[PathBuf], keyed: bool) -> Result<String, DriverError> {
     if files.is_empty() {
         return Err(DriverError::InvalidSpec("backup chain is empty".into()));
     }
@@ -948,6 +994,9 @@ fn chain_json(files: &[PathBuf]) -> Result<String, DriverError> {
             "file": { "driver": "file", "filename": path_str(file)? },
             "backing": image,
         });
+        if keyed {
+            image["encrypt"] = serde_json::json!({ "key-secret": luks::SECRET_ID });
+        }
     }
     Ok(format!("json:{image}"))
 }
@@ -1555,8 +1604,22 @@ async fn export_to(
     part.push(".part");
     let part = PathBuf::from(part);
     let key = luks::SecretFile::for_key(src.key.as_ref())?;
-    let from = convert_from(src, force_share, Some(ImageFormat::Qcow2), key.as_ref())?;
-    let mut args = vec!["convert", "-q", "-c", "-t", "writeback"];
+    // 암호화 볼륨(계획 103-3)은 같은 문구로 암호화한 qcow2로 쓴다. qemu-img는 압축과 암호화를 함께 하지 못해 압축하지 않는다.
+    let out = key.is_none().then_some(ImageFormat::Qcow2);
+    let mut from = convert_from(src, force_share, out, key.as_ref())?;
+    let target = match &src.key {
+        Some(k) => {
+            let t = luks::SecretFile::write(k)?;
+            let at = from.len() - 1;
+            from.splice(at..at, luks::target_args(ImageFormat::Qcow2, &t)?);
+            Some(t)
+        }
+        None => None,
+    };
+    let mut args = vec!["convert", "-q", "-t", "writeback"];
+    if target.is_none() {
+        args.insert(2, "-c");
+    }
     args.extend(from.iter().map(String::as_str));
     args.push(path_str(&part)?);
     let dir = dest.parent().unwrap_or(dest);
@@ -1696,20 +1759,38 @@ pub(super) struct Image<'a> {
     pub format: ImageFormat,
     /// 블록 장치(`file.driver=host_device`)
     pub block: bool,
+    /// 암호화 볼륨의 LUKS 문구(계획 103-3 — `--object secret`으로 넘기고 형식 드라이버에 `encrypt.key-secret`)
+    pub key: Option<DiskSecret>,
 }
 
 impl Image<'_> {
-    /// `--image-opts` 옵션 문자열([`image_opts`] — 블록 장치면 `file.driver=host_device`를 더한다)
+    /// `--image-opts` 옵션 문자열([`image_opts`] — 블록 장치면 `file.driver=host_device`를 더한다). 암호화 볼륨은 형식
+    /// 드라이버에 문구 secret을 붙인다.
     fn opts(&self) -> Result<String, DriverError> {
-        let opts = image_opts(self.path, self.format)?;
+        let opts = match self.key {
+            Some(_) => format!(
+                "{},file.filename={}",
+                luks::open_opts(self.format),
+                path_str(self.path)?.replace(',', ",,")
+            ),
+            None => image_opts(self.path, self.format)?,
+        };
         Ok(match self.block {
             true => format!("{opts},file.driver=host_device"),
             false => opts,
         })
     }
 
+    /// `qemu-img args`. 암호화 볼륨이면 하위 명령 뒤에 문구의 `--object`를 넣는다(비밀 파일은 명령이 끝나면 지운다).
     async fn qemu_img(&self, args: &[&str]) -> Result<Vec<u8>, DriverError> {
-        run_qemu_img(self.qemu_img, args).await
+        let Some(key) = &self.key else {
+            return run_qemu_img(self.qemu_img, args).await;
+        };
+        let secret = luks::SecretFile::write(key)?;
+        let object = secret.object()?;
+        let mut keyed = args.to_vec();
+        keyed.splice(1..1, ["--object", object.as_str()]);
+        run_qemu_img(self.qemu_img, &keyed).await
     }
 
     /// `qemu-img info`의 JSON 출력.
@@ -1909,8 +1990,9 @@ async fn check_image(
         tool: "qemu-img",
         stderr: format!("unparseable info output: {e}"),
     })?;
-    // 암호화한 이미지는 열쇠 없이 쓸 수 없다(변환도 실패한다 — 까닭을 먼저 알린다).
-    if json["encrypted"] == Value::Bool(true) {
+    // 암호화한 이미지는 열쇠 없이 쓸 수 없다(변환도 실패한다 — 까닭을 먼저 알린다). 암호화 풀 백업의 원본 문구를 받았으면
+    // 받는다(계획 103-3, [`luks::with_source_key`]).
+    if json["encrypted"] == Value::Bool(true) && luks::source_key().is_none() {
         return Err(DriverError::InvalidSpec("image is encrypted".into()));
     }
     // 이미지 자신과 그 하위 노드(extent 등)가 가리키는 파일이 모두 src여야 한다.
@@ -2109,7 +2191,26 @@ impl Storage for DirStorage {
         format: ImageFormat,
     ) -> Result<VolumeInfo, DriverError> {
         let path = self.existing_path(pool, id, format).await?;
-        let json = self.info_json(&path, format).await?;
+        let json = match format {
+            // raw 암호화 볼륨(계획 103-3)은 LUKS 형식으로 읽어야 가상 크기다(문구 없이 머리만 읽는다).
+            ImageFormat::Raw if luks::volume_key(id)?.is_some() => {
+                let out = self
+                    .qemu_img(&[
+                        "info",
+                        "-U",
+                        "--output=json",
+                        "-f",
+                        "luks",
+                        path_str(&path)?,
+                    ])
+                    .await?;
+                serde_json::from_slice(&out).map_err(|e| DriverError::ToolFailed {
+                    tool: "qemu-img",
+                    stderr: format!("unparseable info output: {e}"),
+                })?
+            }
+            _ => self.info_json(&path, format).await?,
+        };
         let field = |k: &str| {
             json.get(k)
                 .and_then(Value::as_u64)
@@ -2157,7 +2258,9 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        self.image(&path, format).snapshot_create(id, tag).await
+        self.keyed_image(&path, format, id)?
+            .snapshot_create(id, tag)
+            .await
     }
 
     async fn snapshot_revert(
@@ -2168,7 +2271,9 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        self.image(&path, format).snapshot_revert(tag).await
+        self.keyed_image(&path, format, id)?
+            .snapshot_revert(tag)
+            .await
     }
 
     async fn snapshot_delete(
@@ -2179,7 +2284,9 @@ impl Storage for DirStorage {
         tag: &str,
     ) -> Result<(), DriverError> {
         let path = self.snapshot_path(pool, id, format).await?;
-        self.image(&path, format).snapshot_delete(tag).await
+        self.keyed_image(&path, format, id)?
+            .snapshot_delete(tag)
+            .await
     }
 
     async fn snapshot_tags(
@@ -2203,9 +2310,18 @@ impl Storage for DirStorage {
         // inconsistent 비트맵(QEMU가 비정상으로 끝났다)이 있으면 qemu-img가 크기를 바꾸지 못한다. 크기가
         // 바뀐 디스크의 다음 백업은 어차피 전체이므로 증분 백업의 비트맵을 모두 지운다.
         if format == ImageFormat::Qcow2 {
-            self.remove_backup_bitmaps(&path, format).await?;
+            self.remove_backup_bitmaps(&path, format, id).await?;
         }
         let size = size_bytes.to_string();
+        // 암호화 볼륨(계획 103-3)은 문구를 붙여 연다(raw는 LUKS 형식 — 머리 뒤를 늘린다).
+        let image = self.keyed_image(&path, format, id)?;
+        if image.key.is_some() {
+            let opts = image.opts()?;
+            image
+                .qemu_img(&["resize", "-q", "--image-opts", &opts, &size])
+                .await?;
+            return Ok(());
+        }
         // --shrink 없이는 qemu-img가 줄이기를 거부한다.
         self.qemu_img(&[
             "resize",
@@ -2236,7 +2352,14 @@ impl Storage for DirStorage {
             return Err(DriverError::VolumeExists(dst_id));
         }
         let key = luks::SecretFile::for_key(src.key.as_ref())?;
-        let from = convert_from(&src, force_share, Some(dst_format), key.as_ref())?;
+        // 대상이 암호화 볼륨이면(계획 103-3) 그 문구로 암호화해 쓴다.
+        let target = luks::SecretFile::for_key(luks::volume_key(dst_id)?.as_ref())?;
+        let out = target.is_none().then_some(dst_format);
+        let mut from = convert_from(&src, force_share, out, key.as_ref())?;
+        if let Some(t) = &target {
+            let at = from.len() - 1;
+            from.splice(at..at, luks::target_args(dst_format, t)?);
+        }
         let mut before = vec!["convert", "-q"];
         before.extend(from.iter().map(String::as_str));
         self.write_new(dst_pool, dst_id, &dst, &before, &[]).await
@@ -2257,7 +2380,7 @@ impl Storage for DirStorage {
         };
         let size_bytes = self.volume_info(pool, id, format).await?.virtual_bytes;
         Ok(VolumeSource {
-            key: None,
+            key: luks::volume_key(id)?,
             path,
             format,
             snapshot: tag.map(str::to_string),
@@ -2310,7 +2433,9 @@ impl Storage for DirStorage {
         }
         let path = self.existing_path(pool, id, format).await?;
         // 다른 백업 비트맵만 지운다. 같은 이름이 남아 있어도(다시 시도) 지운 뒤 새로 만든다.
-        self.image(&path, format).set_backup_bitmap(name).await
+        self.keyed_image(&path, format, id)?
+            .set_backup_bitmap(name)
+            .await
     }
 
     async fn drop_backup_bitmaps(
@@ -2323,7 +2448,7 @@ impl Storage for DirStorage {
             return Ok(());
         }
         let path = self.existing_path(pool, id, format).await?;
-        self.remove_backup_bitmaps(&path, format).await
+        self.remove_backup_bitmaps(&path, format, id).await
     }
 
     /// 기반 파일을 backing으로 둔 qcow2 겹층 `{clone_id}.qcow2`를 만든다. backing은 **상대 경로**(`{base_id}.{형식}`,
@@ -2345,7 +2470,7 @@ impl Storage for DirStorage {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| DriverError::InvalidSpec(format!("bad volume path {base:?}")))?;
-        let before = [
+        let mut before = vec![
             "create",
             "-q",
             "-f",
@@ -2355,7 +2480,31 @@ impl Storage for DirStorage {
             "-F",
             fmt_name(base_format),
         ];
-        self.write_new(pool, clone_id, &path, &before, &[]).await?;
+        // 암호화(계획 103-3): 겹층은 자기 DEK로 암호화하고, 기반이 암호화면 열지 않고(`-u`) 기반의 가상 크기로 만든다.
+        let key = luks::SecretFile::for_key(luks::volume_key(clone_id)?.as_ref())?;
+        let base_keyed = luks::volume_key(base_id)?.is_some();
+        let (object, opts, size);
+        if let Some(k) = &key {
+            object = k.object()?;
+            opts = format!(
+                "encrypt.format=luks,encrypt.key-secret={},encrypt.iter-time={}",
+                luks::SECRET_ID,
+                luks::ITER_TIME_MS
+            );
+            before.extend(["--object", &object, "-o", &opts]);
+        }
+        let mut after = Vec::new();
+        if key.is_some() || base_keyed {
+            size = self
+                .volume_info(pool, base_id, base_format)
+                .await?
+                .virtual_bytes
+                .to_string();
+            before.push("-u");
+            after.push(size.as_str());
+        }
+        self.write_new(pool, clone_id, &path, &before, &after)
+            .await?;
         Ok((path, ImageFormat::Qcow2))
     }
 
@@ -2399,6 +2548,40 @@ impl Storage for DirStorage {
         // `-t writethrough`: 기본(writeback)은 백킹을 끊는 헤더가 복사한 클러스터의 L2 표보다 먼저 디스크에 닿아,
         // 도중에 죽으면(취소의 SIGKILL, opld 강제 종료) 백킹도 데이터도 없는 이미지가 남는다(svc01 Rocky에서 재현).
         // writethrough는 쓰기마다 내려 써서 헤더가 맨 끝에 닿는다 — 끊겨도 옛 사슬이 그대로다.
+        // 암호화(계획 103-3): 겹층과 기반(헤더의 `{기반 id}.{형식}`)의 문구를 따로 붙여 연다.
+        let base_id = info
+            .get("backing-filename")
+            .and_then(Value::as_str)
+            .and_then(|f| Path::new(f).file_stem()?.to_str()?.parse::<Uuid>().ok());
+        let key = luks::volume_key(id)?;
+        let base_key = match base_id {
+            Some(b) => luks::volume_key(b)?,
+            None => None,
+        };
+        if key.is_some() || base_key.is_some() {
+            let own = luks::SecretFile::for_key(key.as_ref())?;
+            let base = luks::SecretFile::for_key(base_key.as_ref())?;
+            let mut args = vec!["rebase".to_string(), "-q".into()];
+            let mut opts = format!(
+                "driver=qcow2,file.filename={}",
+                path_str(&path)?.replace(',', ",,")
+            );
+            if let Some(f) = &own {
+                args.extend(["--object".into(), f.object()?]);
+                opts.push_str(&format!(",encrypt.key-secret={}", luks::SECRET_ID));
+            }
+            if let Some(f) = &base {
+                args.extend(["--object".into(), f.object_as(luks::TARGET_SECRET_ID)?]);
+                opts.push_str(&format!(
+                    ",backing.encrypt.key-secret={}",
+                    luks::TARGET_SECRET_ID
+                ));
+            }
+            args.extend(["-t", "writethrough", "-b", "", "--image-opts", &opts].map(String::from));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.qemu_img(&args).await?;
+            return Ok(());
+        }
         self.qemu_img(&[
             "rebase",
             "-q",

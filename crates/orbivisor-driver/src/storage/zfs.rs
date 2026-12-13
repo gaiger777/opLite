@@ -490,6 +490,7 @@ impl ZfsStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let dataset = Self::dataset(pool, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(Some("raw"))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         let dst = self.create_zvol(dataset, id, size).await?;
@@ -842,8 +843,10 @@ impl Storage for ZfsStorage {
     ) -> Result<VolumeInfo, DriverError> {
         let dataset = Self::dataset(pool, format)?;
         let zvol = self.existing(dataset, id).await?;
+        // 암호화 볼륨(계획 103-3)의 가상 크기는 장치에서 LUKS 머리를 뺀 것이다.
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: zvol.size_bytes,
+            virtual_bytes: zvol.size_bytes.saturating_sub(header),
             allocated_bytes: zvol.used_bytes,
         })
     }
@@ -994,6 +997,8 @@ impl Storage for ZfsStorage {
     ) -> Result<(), DriverError> {
         let dataset = Self::dataset(pool, format)?;
         let zvol = self.existing(dataset, id).await?;
+        // 암호화 볼륨(계획 103-3)은 장치를 LUKS 머리만큼 더 늘린다.
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         if zvol.size_bytes >= size_bytes {
             return Ok(());
         }
@@ -1022,12 +1027,13 @@ impl Storage for ZfsStorage {
             }
         };
         let path = self.wait_node(device_path(&self.dev, &zvol, tag)).await?;
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeSource {
-            key: None,
+            key: luks::volume_key(id)?,
             path,
             format,
             snapshot: None,
-            size_bytes,
+            size_bytes: size_bytes.saturating_sub(header),
             rbd: None,
         })
     }
@@ -1055,6 +1061,7 @@ impl Storage for ZfsStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let dataset = Self::dataset(dst_pool, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         let dst = self.create_zvol(dataset, dst_id, source.size_bytes).await?;
         let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
