@@ -83,6 +83,9 @@ async fn round_trip(admin: &Client, set: &str, kinds: &str) -> Vec<Value> {
 #[tokio::test]
 async fn ha_and_access_kinds_apply_in_order_and_round_trip() {
     let (env, admin) = start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     env.user("alice", "viewer").await;
     let mut vm = vm_request("web01");
     vm["spec"]["ha"] = json!({ "group": "pair" });

@@ -3009,7 +3009,9 @@ export interface paths {
         /**
          * 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
          *     부모(다른 트리, 종류 폴더 아래의 공간)면 400, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409
-         *     `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`).
+         *     `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`). 모든 노드가
+         *     `spaces-only`를 알면(계획 102) 종류 폴더(`vm`·`network`·`storage`·`host`)도 공간으로 만들고 응답에 `Deprecation`
+         *     머리를 단다.
          */
         post: operations["create_folder"];
         delete?: never;
@@ -13980,7 +13982,7 @@ export interface components {
             /**
              * @description 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
              *     할당량은 그대로)나 공간 → 종류 폴더(담긴 리소스와 자식 폴더를 그 종류가 다 받을 때만 — 아니면 409
-             *     `folder_not_empty`). 한쪽은 공간이어야 한다.
+             *     `folder_not_empty`). 한쪽은 공간이어야 한다. 모든 노드가 `spaces-only`를 알면(계획 102) 종류 폴더로는 400.
              */
             kind?: components["schemas"]["FolderKind"];
             /** @description 새 이름(그 폴더의 `inventory.folder`) */
@@ -37587,7 +37589,7 @@ export interface operations {
     list_folders: {
         parameters: {
             query?: {
-                /** @description 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`) */
+                /** @description 이 종류를 담을 수 있는 폴더만(`vm`, `network`, `storage`, `host` — 공간도 든다, `workspace`는 공간만) */
                 kind?: "vm" | "network" | "storage" | "workspace" | "host";
             };
             header?: never;

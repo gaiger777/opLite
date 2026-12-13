@@ -30,7 +30,7 @@ use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_HOSTS,
     FOLDER_WORKSPACES, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, OVN_CA,
-    POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, USAGE_ENERGY,
+    POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -54,6 +54,7 @@ const MIXED_CHECKED: &[&str] = &[
     GUEST_TOOLS,
     POOL_IMPORT_FILES,
     FOLDER_HOSTS,
+    SPACES_ONLY,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -398,6 +399,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let guest_tools_is_new = new.contains(&GUEST_TOOLS);
     let pool_import_is_new = new.contains(&POOL_IMPORT_FILES);
     let folder_hosts_is_new = new.contains(&FOLDER_HOSTS);
+    let spaces_only_is_new = new.contains(&SPACES_ONLY);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -657,6 +659,13 @@ async fn rolling_upgrade_from_the_previous_build() {
                 "{step}: {err}"
             );
         }
+        if i == 0 && spaces_only_is_new {
+            // 섞인 판: 옛 노드가 남았으면 종류 폴더를 그대로 만들고 바꾸지 않는다(계획 102). 모두 올리면 리더가 바꾼다(아래).
+            let created = nodes[i]
+                .ctl_json(&["folder", "create", "/vm-mixed", "--kind", "vm"])
+                .await;
+            assert_eq!(created["spec"]["kind"], "vm", "{step}: {created}");
+        }
         if i + 1 < nodes.len() && workspaces_is_new {
             // 섞인 판: 옛 노드는 폴더 종류 `workspace`를 풀지 못하므로 새 노드가 공간 만들기를 거절한다(계획 83).
             let err = nodes[i]
@@ -760,6 +769,16 @@ async fn rolling_upgrade_from_the_previous_build() {
     assert_eq!(b2["status"]["lock"]["source"], "policy", "{b2}");
     let err = nodes[0].ctl(&["backup", "delete", "b2"]).await.unwrap_err();
     assert!(err.to_string().ends_with("(backup_locked)"), "{err}");
+    // 모두 새 판: 리더가 종류 폴더를 공간으로 바꾼다(계획 102).
+    if spaces_only_is_new {
+        wait_for("kind folders converted to workspaces", SLOW, || async {
+            let folders = nodes[1].ctl_json(&["folder", "list"]).await;
+            let items = folders.as_array().cloned().unwrap_or_default();
+            items.iter().any(|f| f["spec"]["name"] == "vm-mixed")
+                && items.iter().all(|f| f["spec"]["kind"] == "workspace")
+        })
+        .await;
+    }
     // 용량 예측(계획 81)과 공간(계획 83)이 된다.
     nodes[1].ctl(&["forecast"]).await.unwrap();
     nodes[2]

@@ -145,6 +145,14 @@ fn check_parent_kind(
 /// 루트의 이름 하나 규칙(리뷰 1 S-M5): 루트에서 공간과 종류 폴더는 같은 이름(대소문자 무시)을 함께 갖지 못한다 —
 /// 경로 `/team-a`가 공간인지 VM 폴더인지 모호해진다(선언형·DR·Terraform 경로 풀기). 종류 폴더끼리는 트리가 달라 된다.
 /// 상태 머신의 형제 이름 키는 종류마다라 여기(API)에서 본다(섞인 판의 상태 머신 판단을 바꾸지 않게).
+/// 모든 노드가 `spaces-only`를 안다(계획 102: 종류 폴더 없음).
+pub(crate) fn spaces_only(state: &AppState) -> Result<bool, ApiError> {
+    Ok(
+        crate::cluster::missing_feature(&state.cluster, orbivisor_types::node::SPACES_ONLY)?
+            .is_empty(),
+    )
+}
+
 fn check_root_name(state: &AppState, id: Uuid, spec: &FolderSpec) -> Result<(), ApiError> {
     if spec.parent.is_some() {
         return Ok(());
@@ -172,7 +180,7 @@ fn check_root_name(state: &AppState, id: Uuid, spec: &FolderSpec) -> Result<(), 
 #[into_params(parameter_in = Query)]
 #[serde(deny_unknown_fields)]
 pub struct FolderQuery {
-    /// 이 종류의 폴더만(`vm`, `network`, `storage`, `workspace`)
+    /// 이 종류를 담을 수 있는 폴더만(`vm`, `network`, `storage`, `host` — 공간도 든다, `workspace`는 공간만)
     #[param(inline)]
     pub kind: Option<FolderKind>,
 }
@@ -223,7 +231,8 @@ pub async fn list_folders(
     let (revision, folders) = state.cluster.list::<FolderSpec>()?;
     let folders = folders
         .into_iter()
-        .filter(|f| q.kind.is_none_or(|k| f.spec.kind == k));
+        // 공간은 모든 종류를 담으므로 종류 거르기에도 든다(계획 102 — 종류 폴더를 바꾼 뒤에도 옛 거르기가 같은 것을 준다).
+        .filter(|f| q.kind.is_none_or(|k| f.spec.kind.accepts(k)));
     let items = state.authz.filter(&principal, folders)?;
     Ok(Json(List { revision, items }))
 }
@@ -246,7 +255,9 @@ pub struct CreateFolderRequest {
 
 /// 폴더를 만든다. 부모(없으면 루트)의 `inventory.folder`가 있어야 한다. 부모가 없으면 404, 이 종류를 받지 못하는
 /// 부모(다른 트리, 종류 폴더 아래의 공간)면 400, 깊이 16을 넘으면 409 `folder_too_deep`, 형제 이름이 겹치면 409
-/// `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`).
+/// `name_taken`. 공간(`workspace`)은 모든 노드가 `folder-workspaces`를 알 때만(409 `cluster_upgrading`). 모든 노드가
+/// `spaces-only`를 알면(계획 102) 종류 폴더(`vm`·`network`·`storage`·`host`)도 공간으로 만들고 응답에 `Deprecation`
+/// 머리를 단다.
 #[utoipa::path(post, path = "/folders", tag = "folders",
     request_body = CreateFolderRequest,
     responses((status = 201, body = Resource<FolderSpec, FolderStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -255,18 +266,25 @@ pub async fn create_folder(
     principal: Principal,
     audit: AuditNote,
     Json(req): Json<CreateFolderRequest>,
-) -> Result<(StatusCode, Json<Folder>), ApiError> {
+) -> Result<(StatusCode, HeaderMap, Json<Folder>), ApiError> {
     require_feature(&state.cluster, FOLDERS)?;
-    if req.kind == FolderKind::Workspace {
+    let mut headers = HeaderMap::new();
+    let kind = if req.kind != FolderKind::Workspace && spaces_only(&state)? {
+        headers.insert("deprecation", axum::http::HeaderValue::from_static("true"));
+        FolderKind::Workspace
+    } else {
+        req.kind
+    };
+    if kind == FolderKind::Workspace {
         require_feature(&state.cluster, FOLDER_WORKSPACES)?;
     }
-    if req.kind == FolderKind::Host {
+    if kind == FolderKind::Host {
         require_feature(&state.cluster, FOLDER_HOSTS)?;
     }
     let id = Uuid::now_v7();
     let spec = FolderSpec {
         name: req.name,
-        kind: req.kind,
+        kind,
         parent: req.parent,
         quota: req.quota.filter(|q| !q.is_empty()),
     };
@@ -309,7 +327,7 @@ pub async fn create_folder(
         folder_path(&state.cluster, folder.id)
     ));
     audit.folders([Some(folder.id), folder.spec.parent]);
-    Ok((StatusCode::CREATED, Json(folder)))
+    Ok((StatusCode::CREATED, headers, Json(folder)))
 }
 
 #[utoipa::path(get, path = "/folders/{id}", tag = "folders",
@@ -345,7 +363,7 @@ pub struct FolderPatch {
     pub quota: Option<Option<FolderQuota>>,
     /// 종류 바꾸기(계획 83, 그 폴더의 `inventory.folder`): 종류 폴더 → `workspace`(부모가 루트·공간일 때, 담긴 것·grant·
     /// 할당량은 그대로)나 공간 → 종류 폴더(담긴 리소스와 자식 폴더를 그 종류가 다 받을 때만 — 아니면 409
-    /// `folder_not_empty`). 한쪽은 공간이어야 한다.
+    /// `folder_not_empty`). 한쪽은 공간이어야 한다. 모든 노드가 `spaces-only`를 알면(계획 102) 종류 폴더로는 400.
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub kind: Option<FolderKind>,
@@ -385,6 +403,13 @@ pub async fn patch_folder(
     let mut converted = false;
     if let Some(kind) = req.kind.filter(|k| *k != folder.spec.kind) {
         require_feature(&state.cluster, FOLDER_WORKSPACES)?;
+        // 계획 102: 종류 폴더가 없어졌다(리더가 공간으로 바꾸므로 되돌려도 다시 바뀐다).
+        if kind != FolderKind::Workspace && spaces_only(&state)? {
+            return Err(ApiError::bad_request(format!(
+                "{} folders are no longer used; every folder is a workspace",
+                kind.as_str()
+            )));
+        }
         if kind == FolderKind::Host || folder.spec.kind == FolderKind::Host {
             require_feature(&state.cluster, FOLDER_HOSTS)?;
         }

@@ -601,6 +601,7 @@ pub const FEATURES: &[&str] = &[
     GUEST_TOOLS,
     POOL_IMPORT_FILES,
     FOLDER_HOSTS,
+    SPACES_ONLY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -780,6 +781,10 @@ pub const FOLDER_WORKSPACES: &str = "folder-workspaces";
 /// 호스트 폴더(계획 101): 폴더 종류 `host`, `NodeSpec.folder`·`NodeGroupSpec.folder`·`ha_reserve`, 예약 `for: folder`. 옛
 /// 노드는 그 종류·칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 만들고 쓴다(409 `cluster_upgrading`).
 pub const FOLDER_HOSTS: &str = "folder-hosts";
+
+/// 공간 하나로(계획 102-2): 모든 노드가 알리면 리더가 종류 폴더(`vm`·`network`·`storage`·`host`)를 공간으로 바꾸고
+/// (`orbivisor-api` `spaces`), API는 종류 폴더 만들기를 공간 만들기로 받는다. 저장 형식은 그대로다(공간은 이미 아는 종류).
+pub const SPACES_ONLY: &str = "spaces-only";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1590,7 +1595,8 @@ mod tests {
                 "gpu-default-policy",
                 "guest-tools",
                 "pool-import-files",
-                "folder-hosts"
+                "folder-hosts",
+                "spaces-only"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1814,7 +1820,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&FOLDER_HOSTS));
+        assert_eq!(FEATURES.last(), Some(&SPACES_ONLY));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

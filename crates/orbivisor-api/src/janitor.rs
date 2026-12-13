@@ -146,6 +146,8 @@ struct Seen {
     flow_watches: Option<Instant>,
     /// 흐름 제안을 마지막으로 정리한 시각(계획 89-6)
     flow_suggestions: Option<Instant>,
+    /// 공간으로 합치기가 거절된 종류 폴더(계획 102-2 — 따로 둔다)
+    spaces_failed: std::collections::HashSet<Uuid>,
 }
 
 /// AI 도우미 대화 파일의 보존 청소 간격(노드마다 — 보존은 일 단위라 한 시간마다면 넉넉하다)
@@ -413,6 +415,8 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
     crate::tasks::sdn::ensure_ovn_ca(cluster, &nodes).await;
     // 계량은 모든 노드가 알 때 리더가 한 번 켠다(계획 87 §8.2).
     crate::metering::ensure_enabled(cluster, &nodes).await;
+    // 종류 폴더는 모든 노드가 알 때 리더가 공간으로 바꾼다(계획 102-2).
+    crate::spaces::upkeep(state, &nodes, &mut seen.spaces_failed).await;
     let ids: BTreeSet<Uuid> = members
         .voters
         .keys()

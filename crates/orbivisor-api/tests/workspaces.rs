@@ -206,6 +206,9 @@ async fn one_workspace_one_grant_covers_every_kind() {
 #[tokio::test]
 async fn workspace_parent_rules() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let team = folder(&admin, "team-a", "workspace", None).await;
     let vms = folder(&admin, "vms", "vm", None).await;
@@ -269,6 +272,9 @@ async fn workspace_parent_rules() {
 #[tokio::test]
 async fn converting_folders() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let a = folder(&admin, "teamA", "vm", None).await;
     let prod = folder(&admin, "prod", "vm", Some(&a)).await;
@@ -340,6 +346,9 @@ async fn converting_folders() {
 #[tokio::test]
 async fn converting_to_a_workspace_needs_the_parent() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let a = folder(&admin, "teamA", "vm", None).await;
     let w = folder(&admin, "ws", "workspace", None).await;
@@ -377,6 +386,9 @@ async fn converting_to_a_workspace_needs_the_parent() {
 #[tokio::test]
 async fn converting_while_moving_checks_the_new_parent() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let w = folder(&admin, "ws", "workspace", None).await;
     let b = folder(&admin, "teamB", "vm", Some(&w)).await;
@@ -424,6 +436,9 @@ async fn converting_while_moving_checks_the_new_parent() {
 #[tokio::test]
 async fn workspace_quota_takes_vm_and_network_dimensions() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let (status, body) = admin
         .post(
@@ -465,6 +480,9 @@ async fn workspace_quota_takes_vm_and_network_dimensions() {
 #[tokio::test]
 async fn workspace_writes_wait_for_every_node() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     let a = folder(&admin, "teamA", "vm", None).await;
     let mut node = env
@@ -566,6 +584,9 @@ async fn manifests_declare_workspaces() {
 #[tokio::test]
 async fn top_level_workspaces_and_folders_do_not_share_names() {
     let env = Env::start().await;
+    // 섞인 판: 계획 102 전 노드가 남아 종류 폴더가 그대로다.
+    env.without_feature(orbivisor_types::node::SPACES_ONLY)
+        .await;
     let admin = env.admin().await;
     folder(&admin, "team-a", "vm", None).await;
     folder(&admin, "team-a", "network", None).await;
