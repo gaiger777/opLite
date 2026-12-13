@@ -97,7 +97,7 @@ async fn id_of(client: &Client, path: &str) -> String {
     body["id"].as_str().unwrap().to_string()
 }
 
-/// 관리자가 만든 세계: VM 트리 /teamA·/teamB, 네트워크 폴더 netA, 스토리지 폴더 stA. 그룹 team-a(alice)에
+/// 관리자가 만든 세계: VM 트리 /teamA·/teamB, 네트워크 폴더 netA·netB, 스토리지 폴더 stA·stB. 그룹 team-a(alice)에
 /// /teamA·netA·stA operator. alice의 전역 역할은 `none`이다.
 struct World {
     env: Env,
@@ -118,6 +118,9 @@ async fn world() -> World {
     let b = folder(&admin, "teamB", "vm", None).await;
     let net_a = folder(&admin, "netA", "network", None).await;
     let st_a = folder(&admin, "stA", "storage", None).await;
+    // 다른 팀의 네트워크·풀(루트에 두면 공용이라 공간 구성원이 본다 — 계획 102)
+    let net_b = folder(&admin, "netB", "network", None).await;
+    let st_b = folder(&admin, "stB", "storage", None).await;
     for (name, f) in [
         ("a1", Some(&a)),
         ("a2", Some(&a)),
@@ -127,7 +130,7 @@ async fn world() -> World {
         let (status, body) = admin.post("/vms", vm_in(name, f.map(|s| s.as_str()))).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
-    for (name, f) in [("lan-a", Some(&net_a)), ("lan-root", None)] {
+    for (name, f) in [("lan-a", Some(&net_a)), ("lan-b", Some(&net_b))] {
         let (status, body) = admin
             .post(
                 "/networks",
@@ -136,7 +139,7 @@ async fn world() -> World {
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
     }
-    for (name, f) in [("pool-a", Some(&st_a)), ("pool-root", None)] {
+    for (name, f) in [("pool-a", Some(&st_a)), ("pool-b", Some(&st_b))] {
         let dir = env.dir.path().join(name);
         let (status, body) = admin
             .post(
@@ -200,9 +203,9 @@ impl World {
         let (a1, b1) = (self.vm_id("a1").await, self.vm_id("b1").await);
         for (name, pool) in [
             ("vol-pool-a", "pool-a"),
-            ("vol-pool-root", "pool-root"),
-            ("vol-a1", "pool-root"),
-            ("vol-b1", "pool-root"),
+            ("vol-pool-b", "pool-b"),
+            ("vol-a1", "pool-b"),
+            ("vol-b1", "pool-b"),
         ] {
             let v: Resource<VolumeSpec, _> = Resource::new(
                 name,
@@ -254,7 +257,7 @@ impl World {
                 BackupSpec {
                     vm,
                     vm_name: name.into(),
-                    pool: "pool-root".into(),
+                    pool: "pool-b".into(),
                     vm_spec: spec,
                     job: None,
                     origin: None,
@@ -459,10 +462,7 @@ async fn objects_out_of_view_are_404_and_missing_privileges_are_403() {
     assert_eq!(alice.get("/backups/bk-b1").await.0, StatusCode::NOT_FOUND);
     assert_eq!(alice.get("/tasks/task-b1").await.0, StatusCode::NOT_FOUND);
     assert_eq!(alice.get("/tasks/task-node").await.0, StatusCode::NOT_FOUND);
-    assert_eq!(
-        alice.get("/networks/lan-root").await.0,
-        StatusCode::NOT_FOUND
-    );
+    assert_eq!(alice.get("/networks/lan-b").await.0, StatusCode::NOT_FOUND);
     assert_eq!(
         alice.get(&format!("/folders/{}", w.b)).await.0,
         StatusCode::NOT_FOUND
@@ -529,7 +529,7 @@ async fn objects_out_of_view_are_404_and_missing_privileges_are_403() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     // 볼 수 없는 네트워크에 NIC를 붙이지 못한다.
     let mut req = vm_in("new2", Some(&w.a));
-    req["spec"]["nics"] = json!([{ "network": "lan-root", "model": "virtio" }]);
+    req["spec"]["nics"] = json!([{ "network": "lan-b", "model": "virtio" }]);
     assert_eq!(alice.post("/vms", req).await.0, StatusCode::NOT_FOUND);
     let mut req = vm_in("new2", Some(&w.a));
     req["spec"]["nics"] = json!([{ "network": "lan-a", "model": "virtio" }]);
@@ -1258,34 +1258,28 @@ async fn migrate_pools_isos_and_clone_folders_are_checked() {
     // 볼 수 없는 풀로 옮기기: 그 풀이 없는 것과 같은 404
     let (status, body) = w
         .alice
-        .post(
-            "/vms/a1/migrate",
-            json!({ "node": node, "pool": "pool-root" }),
-        )
+        .post("/vms/a1/migrate", json!({ "node": node, "pool": "pool-b" }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["message"], "storage pool \"pool-root\" not found");
+    assert_eq!(body["message"], "storage pool \"pool-b\" not found");
     let (status, body) = w
         .admin
-        .post(
-            "/vms/a1/migrate",
-            json!({ "node": node, "pool": "pool-root" }),
-        )
+        .post("/vms/a1/migrate", json!({ "node": node, "pool": "pool-b" }))
         .await;
     assert_ne!(
         (status, body["message"].clone()),
         (
             StatusCode::NOT_FOUND,
-            json!("storage pool \"pool-root\" not found")
+            json!("storage pool \"pool-b\" not found")
         ),
         "{body}"
     );
 
     // 볼 수 없는 풀의 ISO는 CD-ROM에 넣지 못한다.
     let mut iso: Resource<VolumeSpec, _> = Resource::new(
-        "iso-root",
+        "iso-b",
         serde_json::from_value(
-            json!({ "pool": "pool-root", "size_bytes": 1048576, "format": "raw", "content": "iso" }),
+            json!({ "pool": "pool-b", "size_bytes": 1048576, "format": "raw", "content": "iso" }),
         )
         .unwrap(),
     );
@@ -1297,10 +1291,10 @@ async fn migrate_pools_isos_and_clone_folders_are_checked() {
         .await
         .unwrap();
     let mut req = vm_in("a-iso", Some(&w.a));
-    req["spec"]["cdroms"] = json!([{ "iso": "iso-root" }]);
+    req["spec"]["cdroms"] = json!([{ "iso": "iso-b" }]);
     let (status, body) = w.alice.post("/vms", req.clone()).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["message"], "volume \"iso-root\" not found");
+    assert_eq!(body["message"], "volume \"iso-b\" not found");
     let (status, body) = w.admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
@@ -1566,12 +1560,9 @@ async fn replica_pools_remote_backups_and_shared_pools_are_checked() {
         json!({ "spec": spec })
     };
     // 볼 수 없는 풀: 없는 것과 같은 404(풀 이름 알아내기 없음)
-    let (status, body) = w
-        .alice
-        .put("/vms/a1", with_replica("pool-root"), None)
-        .await;
+    let (status, body) = w.alice.put("/vms/a1", with_replica("pool-b"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["message"], "storage pool \"pool-root\" not found");
+    assert_eq!(body["message"], "storage pool \"pool-b\" not found");
     // 자기 풀이면 권한은 지나가고 복제 검사가 답한다.
     let (status, body) = w.alice.put("/vms/a1", with_replica("pool-a"), None).await;
     assert_ne!(status, StatusCode::NOT_FOUND, "{body}");

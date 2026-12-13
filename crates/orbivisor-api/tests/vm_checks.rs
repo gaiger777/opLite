@@ -548,7 +548,9 @@ async fn planned_volumes_are_checked_like_volume_creates() {
 async fn planned_volumes_in_hidden_pools_are_refused_before_other_checks() {
     let env = start().await;
     let admin = env.admin().await;
-    local_pool(&env, &admin, "local", None).await;
+    // 루트 풀은 공간 구성원의 VM 디스크에 공용(계획 102)이라 관리자 폴더에 둔다.
+    let infra = folder(&admin, "infra", "storage", json!(null)).await;
+    local_pool(&env, &admin, "local", Some(&infra)).await;
     let team = folder(&admin, "team", "vm", json!(null)).await;
     let alice = folder_user(&env, &admin, "alice", &[&team]).await;
 

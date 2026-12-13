@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::auth::Role;
 use crate::authz::{
-    GrantSpec, GrantTarget, GroupSpec, PrincipalRef, PrivSet, RoleRef, TokenScope,
+    GrantSpec, GrantTarget, GroupSpec, PrincipalRef, PrivSet, Privilege, RoleRef, TokenScope,
     builtin_privileges,
 };
 use crate::folder::{FolderKind, MAX_FOLDER_DEPTH};
@@ -53,6 +53,54 @@ pub enum AuthzTarget {
         id: Uuid,
         folder: Option<Uuid>,
     },
+    /// 공용 자원(계획 102): 어느 공간에도 들지 않은 네트워크·스토리지 풀·템플릿(`kind`는 `Vm`). 루트에 있는 객체처럼
+    /// 루트 grant와 그 객체에 건 grant가 닿고, 더해 공간 구성원은 [`shared_privileges`]를 가진다. [`object_target`]이
+    /// 고른다.
+    Shared { kind: Kind, id: Uuid },
+}
+
+/// 공용 자원에서 공간 구성원이 grant 없이 가지는 권한(계획 102 §4.1): 네트워크는 보고 NIC 붙이기, 풀은 보기(VM 디스크
+/// 만들기는 `Authz::require_pool`이 따로 허락한다), 템플릿은 보고 그것으로 VM 배포하기.
+pub fn shared_privileges(kind: Kind) -> PrivSet {
+    match kind {
+        Kind::Network => [Privilege::SystemRead, Privilege::NetworkAssign]
+            .into_iter()
+            .collect(),
+        Kind::StoragePool => Privilege::SystemRead.into(),
+        Kind::Vm => [Privilege::SystemRead, Privilege::VmClone]
+            .into_iter()
+            .collect(),
+        _ => PrivSet::EMPTY,
+    }
+}
+
+/// 객체 자체의 대상: 폴더가 없는 네트워크·풀·템플릿은 [`AuthzTarget::Shared`], 나머지는 [`AuthzTarget::Object`].
+/// 볼륨·스냅샷처럼 주인을 따르는 것은 이것을 쓰지 않는다(템플릿 디스크가 공용이 되지 않게).
+pub fn object_target(kind: Kind, id: Uuid, folder: Option<Uuid>, template: bool) -> AuthzTarget {
+    let shared = match kind {
+        Kind::Network | Kind::StoragePool => true,
+        Kind::Vm => template,
+        _ => false,
+    };
+    if folder.is_none() && shared {
+        AuthzTarget::Shared { kind, id }
+    } else {
+        AuthzTarget::Object { kind, id, folder }
+    }
+}
+
+/// 공간 구성원: 사용자나 그 그룹에 아래로 내려가는 폴더 grant가 하나라도 있다(계획 102 — 공용 자원을 쓴다). 폴더
+/// 자체에만 건 grant(`propagate` 거짓)는 그 안 자원을 맡긴 것이 아니므로 세지 않는다.
+pub fn is_member(snap: &AuthzSnapshot, user: Uuid, groups: &HashSet<Uuid>) -> bool {
+    snap.grants.iter().any(|g| {
+        g.propagate
+            && matches!(g.target, GrantTarget::Folder { .. })
+            && match g.principal {
+                PrincipalRef::User { id } => id == user,
+                PrincipalRef::Group { id } => groups.contains(&id),
+            }
+            && !role_privileges(snap, &g.role).is_empty()
+    })
 }
 
 /// `folder`부터 루트 쪽으로 조상 폴더(자기 포함). 없는 폴더에서 멈추고, 순환과 너무 깊은 트리는 [`MAX_FOLDER_DEPTH`]
@@ -112,7 +160,8 @@ pub fn reaches(on: &GrantTarget, propagate: bool, target: &AuthzTarget, chain: &
             id == f || (propagate && chain.contains(id))
         }
         (GrantTarget::Folder { id }, AuthzTarget::Object { .. }) => propagate && chain.contains(id),
-        (GrantTarget::Object { kind, id }, AuthzTarget::Object { kind: k, id: i, .. }) => {
+        (GrantTarget::Object { kind, id }, AuthzTarget::Object { kind: k, id: i, .. })
+        | (GrantTarget::Object { kind, id }, AuthzTarget::Shared { kind: k, id: i }) => {
             kind == k && id == i
         }
         _ => false,
@@ -121,7 +170,7 @@ pub fn reaches(on: &GrantTarget, propagate: bool, target: &AuthzTarget, chain: &
 
 pub fn chain_of(snap: &AuthzSnapshot, target: &AuthzTarget) -> Vec<Uuid> {
     match target {
-        AuthzTarget::Root => Vec::new(),
+        AuthzTarget::Root | AuthzTarget::Shared { .. } => Vec::new(),
         AuthzTarget::Folder(f) => ancestors(snap, Some(*f)),
         AuthzTarget::Object { folder, .. } => ancestors(snap, *folder),
     }
@@ -146,6 +195,11 @@ pub fn effective(snap: &AuthzSnapshot, user: Uuid, target: &AuthzTarget) -> Priv
             set |= role_privileges(snap, &g.role);
         }
     }
+    if let AuthzTarget::Shared { kind, .. } = target
+        && is_member(snap, user, &groups)
+    {
+        set |= shared_privileges(*kind);
+    }
     set.with_implied()
 }
 
@@ -156,6 +210,8 @@ pub enum Source {
     GlobalRole(Role),
     /// `snap.grants`의 그 번째 grant(사용자나 그 그룹의 것)
     Grant(usize),
+    /// 공용 자원을 쓰는 공간 구성원(계획 102)
+    Shared,
 }
 
 /// 사용자 `user`의 `target`에서의 근거마다 그것이 주는 권한(`system.read`를 품은 것, 빈 것은 뺀다). 모두 합치면
@@ -181,6 +237,14 @@ pub fn sources(snap: &AuthzSnapshot, user: Uuid, target: &AuthzTarget) -> Vec<(S
             if !set.is_empty() {
                 out.push((Source::Grant(i), set));
             }
+        }
+    }
+    if let AuthzTarget::Shared { kind, .. } = target
+        && is_member(snap, user, &groups)
+    {
+        let set = shared_privileges(*kind).with_implied();
+        if !set.is_empty() {
+            out.push((Source::Shared, set));
         }
     }
     out
@@ -290,6 +354,107 @@ mod tests {
         assert_eq!(
             effective(&s, Uuid::from_u128(999), &AuthzTarget::Root),
             PrivSet::EMPTY
+        );
+    }
+
+    fn shared(kind: Kind, n: u128) -> AuthzTarget {
+        AuthzTarget::Shared {
+            kind,
+            id: Uuid::from_u128(n),
+        }
+    }
+
+    // 계획 102 §4.1
+    #[test]
+    fn space_members_use_shared_resources() {
+        let mut s = snap();
+        let net = shared(Kind::Network, 7);
+        let pool = shared(Kind::StoragePool, 8);
+        let template = shared(Kind::Vm, 9);
+        // 구성원이 아니면 공용 자원도 보이지 않는다.
+        for t in [net, pool, template] {
+            assert_eq!(effective(&s, ALICE, &t), PrivSet::EMPTY);
+            assert!(sources(&s, ALICE, &t).is_empty());
+        }
+        s.grants.push(grant(
+            PrincipalRef::User { id: ALICE },
+            OPERATOR,
+            GrantTarget::Folder { id: TEAM_A },
+            true,
+        ));
+        assert_eq!(effective(&s, ALICE, &net), shared_privileges(Kind::Network));
+        assert!(effective(&s, ALICE, &net).contains(Privilege::NetworkAssign));
+        assert!(!effective(&s, ALICE, &net).contains(Privilege::NetworkConfig));
+        assert_eq!(effective(&s, ALICE, &pool), Privilege::SystemRead.into());
+        assert!(effective(&s, ALICE, &template).contains(Privilege::VmClone));
+        assert!(!effective(&s, ALICE, &template).contains(Privilege::VmPower));
+        assert_eq!(
+            sources(&s, ALICE, &net),
+            vec![(Source::Shared, shared_privileges(Kind::Network))]
+        );
+        // 루트에 있는 다른 객체(템플릿이 아닌 VM)는 그대로 루트 grant로만
+        assert_eq!(effective(&s, ALICE, &vm(9, None)), PrivSet::EMPTY);
+        // 전역 역할은 공용 자원에도 그대로 닿는다.
+        assert_eq!(effective(&s, BOB, &net), builtin_privileges(Role::Viewer));
+        // 그룹의 폴더 grant로도 구성원이다.
+        let mut g = snap();
+        g.groups.insert(
+            GROUP,
+            GroupSpec {
+                members: vec![ALICE],
+                external: vec![],
+                description: String::new(),
+            },
+        );
+        g.grants.push(grant(
+            PrincipalRef::Group { id: GROUP },
+            RoleRef::Builtin { role: Role::Viewer },
+            GrantTarget::Folder { id: TEAM_B },
+            true,
+        ));
+        assert!(effective(&g, ALICE, &net).contains(Privilege::NetworkAssign));
+        // 객체 grant만으로는 구성원이 아니다.
+        let mut o = snap();
+        o.grants.push(grant(
+            PrincipalRef::User { id: ALICE },
+            OPERATOR,
+            GrantTarget::Object {
+                kind: Kind::Vm,
+                id: Uuid::from_u128(1),
+            },
+            false,
+        ));
+        assert_eq!(effective(&o, ALICE, &net), PrivSet::EMPTY);
+    }
+
+    #[test]
+    fn object_target_picks_shared_only_at_the_root() {
+        let id = Uuid::from_u128(1);
+        assert_eq!(
+            object_target(Kind::Network, id, None, false),
+            shared(Kind::Network, 1)
+        );
+        assert_eq!(
+            object_target(Kind::StoragePool, id, None, false),
+            shared(Kind::StoragePool, 1)
+        );
+        assert_eq!(object_target(Kind::Vm, id, None, true), shared(Kind::Vm, 1));
+        assert_eq!(object_target(Kind::Vm, id, None, false), vm(1, None));
+        assert_eq!(
+            object_target(Kind::Network, id, Some(TEAM_A), false),
+            AuthzTarget::Object {
+                kind: Kind::Network,
+                id,
+                folder: Some(TEAM_A)
+            }
+        );
+        assert_eq!(
+            object_target(Kind::Router, id, None, false),
+            AuthzTarget::Object {
+                kind: Kind::Router,
+                id,
+                folder: None
+            }
         );
     }
 

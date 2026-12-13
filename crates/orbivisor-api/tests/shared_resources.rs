@@ -1,0 +1,184 @@
+//! 공용 자원(계획 102 §4.1): 어느 공간에도 들지 않은 네트워크·스토리지 풀·템플릿은 공간 구성원이 보고 쓴다(NIC 붙이기,
+//! VM 디스크, 템플릿 배포). 바꾸기·지우기·따로 두는 볼륨은 안 되고, 공용 풀의 남의 볼륨은 보이지 않는다(ISO만 보인다).
+//! 공간 grant가 없는 사용자에게는 그대로 보이지 않는다.
+
+mod common;
+
+use common::{Client, Env, vm_request};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::storage::{VolumePhase, VolumeSpec};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+fn names(list: &Value) -> Vec<String> {
+    let mut v: Vec<String> = list["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{list}"))
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+async fn created(client: &Client, path: &str, body: Value) {
+    let (status, body) = client.post(path, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{path}: {body}");
+}
+
+async fn volume(env: &Env, name: &str, pool: &str, content: &str) {
+    let mut v: Resource<VolumeSpec, _> = Resource::new(
+        name,
+        serde_json::from_value(
+            json!({ "pool": pool, "size_bytes": 1048576, "format": "raw", "content": content }),
+        )
+        .unwrap(),
+    );
+    env.cluster.create(&v).await.unwrap();
+    v.status.phase = VolumePhase::Ready;
+    env.cluster
+        .update_status::<VolumeSpec>(v.id, &v.status)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn space_members_use_shared_networks_pools_and_templates() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, team) = admin
+        .post("/folders", json!({ "name": "team-a", "kind": "workspace" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{team}");
+    let team = team["id"].as_str().unwrap().to_string();
+    // 공용(루트) 자원: 네트워크·풀·템플릿 하나씩, 템플릿이 아닌 VM 하나
+    created(
+        &admin,
+        "/networks",
+        json!({ "name": "shared-lan", "spec": { "bridge": "vmbr0" } }),
+    )
+    .await;
+    let dir = env.dir.path().join("shared-pool");
+    created(
+        &admin,
+        "/storage-pools",
+        json!({ "name": "shared-pool", "spec": { "backend": { "kind": "dir", "path": dir } } }),
+    )
+    .await;
+    created(&admin, "/vms", vm_request("tpl")).await;
+    let (status, body) = admin.post("/vms/tpl/template", Value::Null).await;
+    assert!(status.is_success(), "{status} {body}");
+    created(&admin, "/vms", vm_request("admin-vm")).await;
+    volume(&env, "shared-iso", "shared-pool", "iso").await;
+    volume(&env, "admin-disk", "shared-pool", "disk").await;
+
+    // alice: 전역 역할 없음 + 공간 operator(사용자). bob: 전역 역할 없음 + grant 없음
+    let (status, body) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let alice_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = admin
+        .post(
+            "/users",
+            json!({ "name": "bob", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    created(
+        &admin,
+        "/grants",
+        json!({
+            "principal": { "type": "user", "id": alice_id },
+            "role": { "type": "builtin", "role": "operator" },
+            "target": { "type": "folder", "id": team },
+        }),
+    )
+    .await;
+    let alice = env.login("alice", "password-1").await;
+    let bob = env.login("bob", "password-1").await;
+
+    // 보기: 공용 네트워크·풀·템플릿과 공용 풀의 ISO. 템플릿이 아닌 VM과 남의 디스크는 아니다.
+    assert_eq!(names(&alice.get("/networks").await.1), ["shared-lan"]);
+    assert_eq!(names(&alice.get("/storage-pools").await.1), ["shared-pool"]);
+    assert_eq!(names(&alice.get("/vms").await.1), ["tpl"]);
+    assert_eq!(names(&alice.get("/volumes").await.1), ["shared-iso"]);
+    assert_eq!(alice.get("/vms/admin-vm").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        alice.get("/volumes/admin-disk").await.0,
+        StatusCode::NOT_FOUND
+    );
+    // 공간 grant가 없으면 공용도 보이지 않는다.
+    for path in ["/networks", "/storage-pools", "/vms", "/volumes"] {
+        assert_eq!(
+            names(&bob.get(path).await.1),
+            Vec::<String>::new(),
+            "{path}"
+        );
+    }
+    assert_eq!(bob.get("/image-catalog").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(alice.get("/image-catalog").await.0, StatusCode::OK);
+
+    // 쓰기: 공간에 VM을 만들며 공용 네트워크에 NIC, 공용 ISO를 CD-ROM에
+    let mut req = vm_request("a-web");
+    req["spec"]["folder"] = team.clone().into();
+    req["spec"]["nics"] = json!([{ "network": "shared-lan", "model": "virtio" }]);
+    req["spec"]["cdroms"] = json!([{ "iso": "shared-iso" }]);
+    created(&alice, "/vms", req).await;
+    // 템플릿에서 공간으로 배포하며 디스크는 공용 풀에(VM 디스크)
+    let (status, body) = alice
+        .post(
+            "/vms/tpl/clone",
+            json!({ "name": "a-from-tpl", "folder": team, "pool": "shared-pool" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    // 템플릿이 아닌 루트 VM은 복제하지 못한다(보이지도 않는다).
+    let (status, body) = alice
+        .post(
+            "/vms/admin-vm/clone",
+            json!({ "name": "stolen", "folder": team }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // 바꾸기·지우기·따로 두는 볼륨은 클러스터 관리자만
+    let (status, body) = alice.delete("/networks/shared-lan").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = alice.delete("/storage-pools/shared-pool").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = alice.delete("/volumes/shared-iso").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = alice.delete("/vms/tpl").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = alice
+        .post(
+            "/volumes",
+            json!({ "name": "loose", "spec": { "pool": "shared-pool", "size_bytes": 1048576, "format": "raw" } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 웹이 단추를 고를 수 있게 내 권한에 공용 권한을 싣는다.
+    let (status, me) = alice.get("/permissions/mine").await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(
+        me["shared"]["network"],
+        json!(["system.read", "network.assign"])
+    );
+    assert_eq!(me["shared"]["template"], json!(["system.read", "vm.clone"]));
+    let (_, me) = bob.get("/permissions/mine").await;
+    assert!(me.get("shared").is_none(), "{me}");
+    // 근거: 공용 자원
+    let (status, eff) = alice
+        .get("/permissions/effective?object=network/shared-lan")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{eff}");
+    assert_eq!(
+        eff["sources"]["network.assign"],
+        json!([{ "type": "shared" }])
+    );
+}

@@ -102,13 +102,13 @@ pub async fn list_catalog(
     principal: Principal,
     Query(q): Query<CatalogQuery>,
 ) -> Result<Json<List<CatalogEntry>>, ApiError> {
-    state
-        .authz
-        .require_root(&principal, orbivisor_types::authz::Privilege::SystemRead)?;
+    // 공간 구성원도 본다(계획 102 — 카탈로그는 공용). 받아 둔 볼륨은 볼 수 있는 것만 알린다.
+    state.authz.require_root_or_member(&principal)?;
     let images = catalog(&state)?;
     let admin = writes_settings(&state, &principal);
     let (revision, tasks) = state.cluster.list::<TaskSpec>()?;
     let (_, volumes) = state.cluster.list::<VolumeSpec>()?;
+    let volumes = crate::resources::visible(&state, &principal, volumes)?;
     let items = images
         .into_iter()
         .filter(|(i, _)| q.arch.is_none_or(|a| a == i.arch))

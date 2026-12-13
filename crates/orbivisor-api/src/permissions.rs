@@ -1049,6 +1049,11 @@ pub struct MyPermissions {
     pub contents: BTreeMap<Uuid, Vec<String>>,
     /// 객체에 직접 건 grant로 더해지는 권한
     pub objects: Vec<ObjectPermissions>,
+    /// 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
+    /// `network`·`storage-pool`·`template`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
+    /// `objects`의 그 객체 ∪ 이것. 비면 빠진다(옛 서버의 응답과 같게).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared: BTreeMap<String, Vec<String>>,
 }
 
 /// 요청한 주체(토큰이면 범위까지)의 권한. 웹이 메뉴·단추를 숨길 때 쓴다.
@@ -1082,6 +1087,21 @@ pub async fn my_permissions(
         })
         .collect();
     objects.sort_by_key(|o| (o.kind.as_str(), o.id));
+    let shared = if index.is_member() && !layers.all {
+        [
+            ("network", Kind::Network),
+            ("storage-pool", Kind::StoragePool),
+            ("template", Kind::Vm),
+        ]
+        .into_iter()
+        .map(|(name, kind)| {
+            let set = orbivisor_types::authz_eval::shared_privileges(kind).with_implied();
+            (name.to_string(), names(set))
+        })
+        .collect()
+    } else {
+        BTreeMap::new()
+    };
     Ok(Json(MyPermissions {
         all: layers.all,
         root: names(layers.root),
@@ -1097,6 +1117,7 @@ pub async fn my_permissions(
             .map(|(k, v)| (k, names(v)))
             .collect(),
         objects,
+        shared,
     }))
 }
 
@@ -1133,6 +1154,8 @@ pub enum PrivilegeSource {
     Grant { id: Uuid },
     /// 사용자의 전역 역할(루트에 건 암묵 grant)
     GlobalRole { role: Role },
+    /// 공용 자원을 쓰는 공간 구성원(계획 102 — grant 없이 보기·쓰기)
+    Shared,
 }
 
 /// 유효 권한과 그 근거
@@ -1254,14 +1277,17 @@ pub async fn effective_permissions(
                 snap, user.id, &target,
             ))
         };
-        let sources: Vec<(Option<GrantSpec>, Role, PrivSet)> =
+        let sources: Vec<(Option<GrantSpec>, Option<Role>, PrivSet)> =
             orbivisor_types::authz_eval::sources(snap, user.id, &target)
                 .into_iter()
                 .map(|(source, set)| match source {
-                    orbivisor_types::authz_eval::Source::GlobalRole(role) => (None, role, set),
-                    orbivisor_types::authz_eval::Source::Grant(i) => {
-                        (Some(snap.grants[i].clone()), Role::None, set)
+                    orbivisor_types::authz_eval::Source::GlobalRole(role) => {
+                        (None, Some(role), set)
                     }
+                    orbivisor_types::authz_eval::Source::Grant(i) => {
+                        (Some(snap.grants[i].clone()), None, set)
+                    }
+                    orbivisor_types::authz_eval::Source::Shared => (None, None, set),
                 })
                 .collect();
         let chain = chain_of(snap, &target);
@@ -1291,9 +1317,10 @@ pub async fn effective_permissions(
     // 근거: 권한마다 그것을 품은 근거(같은 스펙의 grant가 여럿이면 모두). 토큰 범위로 줄어든 권한은 뺀다.
     let mut by_privilege: BTreeMap<String, Vec<PrivilegeSource>> = BTreeMap::new();
     for (spec, role, set) in &sources {
-        let refs: Vec<PrivilegeSource> = match spec {
-            None => vec![PrivilegeSource::GlobalRole { role: *role }],
-            Some(spec) => grants
+        let refs: Vec<PrivilegeSource> = match (spec, role) {
+            (None, Some(role)) => vec![PrivilegeSource::GlobalRole { role: *role }],
+            (None, None) => vec![PrivilegeSource::Shared],
+            (Some(spec), _) => grants
                 .iter()
                 .filter(|g| g.spec == *spec)
                 .map(|g| PrivilegeSource::Grant { id: g.id })

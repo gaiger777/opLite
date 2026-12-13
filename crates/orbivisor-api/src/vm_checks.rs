@@ -312,7 +312,7 @@ pub(crate) async fn check_planned(
         let pool = match find_pool(state, &v.spec.pool).and_then(|pool| {
             state
                 .authz
-                .require(principal, Privilege::StorageAllocate, &pool)
+                .require_vm_disk_pool(principal, &pool)
                 .map(|()| pool)
         }) {
             Ok(pool) => pool,

@@ -854,7 +854,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/flow-suggestions/{key}/enforce", Handler),
     ("GET", "/flow-suggestions/{key}/manifest", Handler),
     // 이미지 카탈로그
-    ("GET", "/image-catalog", Root(SystemRead)),
+    // 루트 `system.read` 또는 공간 구성원(핸들러, 계획 102)
+    ("GET", "/image-catalog", Handler),
     ("POST", "/image-catalog", Root(ClusterAdmin)),
     ("DELETE", "/image-catalog/{id}", Root(ClusterAdmin)),
     // 받을 풀 `storage.allocate`(핸들러)
@@ -1020,7 +1021,10 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
         Volume => match get::<VolumeSpec>(cluster, key)? {
             None => None,
             Some(v) => Some(Found {
-                owned: object(Owners::around_volume(cluster, &v.name, &v.spec.pool)?),
+                owned: object(Owners::around_volume(
+                    cluster,
+                    &crate::authz::VolumeSpecRef::of(&v.name, &v.spec),
+                )?),
                 missing: missing::<VolumeSpec>(key),
             }),
         },

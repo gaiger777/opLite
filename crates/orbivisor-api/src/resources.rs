@@ -284,14 +284,17 @@ impl Visible for VolumeSpec {
     const NEEDS_OWNERS: bool = true;
 
     fn owned(owners: &Owners, item: &Typed<Self>) -> Owned {
-        Owned::object(owners.volume(&item.name, &item.spec.pool))
+        Owned::object(owners.volume(
+            &item.name,
+            &item.spec.pool,
+            item.spec.content == orbivisor_types::storage::VolumeContent::Iso,
+        ))
     }
 
     fn owned_one(state: &AppState, item: &Typed<Self>) -> Result<Owned, ApiError> {
         Ok(Owned::object(Owners::around_volume(
             &state.cluster,
-            &item.name,
-            &item.spec.pool,
+            &crate::authz::VolumeSpecRef::of(&item.name, &item.spec),
         )?))
     }
 }
@@ -358,6 +361,24 @@ fn owners_for<S: Visible>(state: &AppState) -> Result<Owners, ApiError> {
     } else {
         Ok(Owners::default())
     }
+}
+
+/// `items` 가운데 `principal`이 볼 수 있는 것(목록과 같은 거르기, 순서 그대로)
+pub(crate) fn visible<S: Visible>(
+    state: &AppState,
+    principal: &Principal,
+    items: Vec<Typed<S>>,
+) -> Result<Vec<Typed<S>>, ApiError> {
+    if !S::SCOPED {
+        return match state.authorize(principal, Action::Read, S::KIND) {
+            Ok(()) => Ok(items),
+            Err(_) => Ok(Vec::new()),
+        };
+    }
+    let owners = owners_for::<S>(state)?;
+    state
+        .authz
+        .filter_by(principal, items, |i| S::owned(&owners, i))
 }
 
 fn list<S: Visible>(

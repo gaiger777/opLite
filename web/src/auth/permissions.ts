@@ -288,7 +288,8 @@ function setOf(names: readonly string[] | undefined): ReadonlySet<Privilege> {
 
 /**
  * 내 권한(`GET /permissions/mine`). 객체의 유효 권한 = 그 객체 폴더 안의 권한(`contents`, 루트면 `root_contents`)
- * ∪ 그 객체에 직접 건 권한(`objects`). 서버가 실제로 막고, 화면은 없는 동작을 숨기는 데만 쓴다.
+ * ∪ 그 객체에 직접 건 권한(`objects`) ∪ 루트의 네트워크·풀이면 공간 구성원의 공용 권한(`shared`, 계획 102). 서버가 실제로
+ * 막고, 화면은 없는 동작을 숨기는 데만 쓴다.
  */
 export class Permissions {
   private readonly all: boolean;
@@ -297,6 +298,7 @@ export class Permissions {
   private readonly folders: Map<string, ReadonlySet<Privilege>>;
   private readonly contents: Map<string, ReadonlySet<Privilege>>;
   private readonly objects: Map<string, ReadonlySet<Privilege>>;
+  private readonly shared: Map<string, ReadonlySet<Privilege>>;
   /** 어디서든 가진 권한(+ 만들기·팔레트가 "만들 곳이 하나라도 있나"를 본다) */
   private readonly any: ReadonlySet<Privilege>;
 
@@ -307,12 +309,16 @@ export class Permissions {
     this.folders = new Map(Object.entries(mine.folders).map(([id, p]) => [id, setOf(p)]));
     this.contents = new Map(Object.entries(mine.contents).map(([id, p]) => [id, setOf(p)]));
     this.objects = new Map(mine.objects.map((o) => [`${o.kind}/${o.id}`, setOf(o.privileges)]));
+    this.shared = new Map(Object.entries(mine.shared ?? {}).map(([kind, p]) => [kind, setOf(p)]));
     this.any = new Set([
       ...this.rootSet,
       ...this.rootContents,
-      ...[...this.folders.values(), ...this.contents.values(), ...this.objects.values()].flatMap(
-        (s) => [...s],
-      ),
+      ...[
+        ...this.folders.values(),
+        ...this.contents.values(),
+        ...this.objects.values(),
+        ...this.shared.values(),
+      ].flatMap((s) => [...s]),
     ]);
   }
 
@@ -348,7 +354,8 @@ export class Permissions {
         return (
           inside.has(privilege) ||
           (target.id !== undefined &&
-            (this.objects.get(`${target.kind}/${target.id}`)?.has(privilege) ?? false))
+            ((this.objects.get(`${target.kind}/${target.id}`)?.has(privilege) ?? false) ||
+              (!target.folder && (this.shared.get(target.kind)?.has(privilege) ?? false))))
         );
       }
     }
