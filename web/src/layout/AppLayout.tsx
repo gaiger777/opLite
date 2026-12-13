@@ -352,7 +352,8 @@ function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }
 
 /**
  * 실시간 연결이 끊긴 동안 본문 위의 띠(설계 §5.5). 화면 읽기 프로그램에는 머리줄 `LiveBadge`(role=status)가
- * 이미 알리므로 여기는 역할을 두지 않는다. "다시 연결하는 중" 같은 말은 연결되고 있다고 착각하게 하므로 새로고침 단추만 둔다.
+ * 이미 알리므로 여기는 역할을 두지 않는다. 무슨 일인지(화면이 최신이 아닐 수 있음)와 새로고침 단추를 둔다 — 단추만 있으면 왜
+ * 떴는지 모른다. "다시 연결하는 중"처럼 연결되고 있다고 말하지는 않는다.
  */
 function OfflineBanner() {
   const { t } = useTranslation();
@@ -362,8 +363,9 @@ function OfflineBanner() {
   return (
     <div
       data-offline-banner
-      className="flex items-center justify-end rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
+      className="flex items-center justify-between gap-3 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
     >
+      <span>{t("live.offlineDetail")}</span>
       <button
         type="button"
         onClick={() => window.location.reload()}

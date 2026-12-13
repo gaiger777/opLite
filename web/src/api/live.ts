@@ -123,7 +123,8 @@ export type WatchEvent =
       resource: Versioned;
     }
   | { type: "reset"; revision: number }
-  | { type: "error"; code: string; message?: string };
+  | { type: "error"; code: string; message?: string }
+  | { type: "heartbeat" };
 
 export function listKey(kind: WatchKind) {
   return ["list", kind] as const;

@@ -47713,6 +47713,11 @@ export interface operations {
                 kinds: string;
                 /** @description 목록 응답의 `revision`. 그 뒤의 변경부터 받는다. */
                 since: number;
+                /**
+                 * @description 참이면 변경이 없어도 [`HEARTBEAT`]마다 `{"type":"heartbeat"}`를 보낸다. 조용한 연결을 NAT·중계가 끊지 않게 하고,
+                 *     클라이언트가 오래 아무것도 받지 못하면 끊긴 것으로 보고 다시 연결한다(웹).
+                 */
+                heartbeat?: boolean;
             };
             header?: never;
             path?: never;

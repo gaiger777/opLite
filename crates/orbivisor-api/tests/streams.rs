@@ -67,6 +67,37 @@ async fn watch_streams_changes_after_revision() {
     assert!(kinds.contains(&"vm".to_string()), "{kinds:?}");
 }
 
+/// 웹의 끊김 알아채기: `heartbeat=true`면 변경이 없어도 30초마다 하트비트가 온다(조용한 연결을 NAT·중계가 끊지 않게).
+#[tokio::test]
+async fn watch_sends_heartbeats_when_asked() {
+    let env = Env::start().await;
+    let viewer = env.user("viewer", "viewer").await;
+    let (_, list) = viewer.get("/vms").await;
+    let since = list["revision"].as_u64().unwrap();
+    let mut ws = connect(
+        &viewer,
+        &format!("/watch?kinds=vm&since={since}&heartbeat=true"),
+    )
+    .await;
+    let started = std::time::Instant::now();
+    let msg = loop {
+        let msg = tokio::time::timeout(Duration::from_secs(40), ws.next())
+            .await
+            .expect("no heartbeat")
+            .unwrap()
+            .unwrap();
+        if let Message::Text(text) = msg {
+            break serde_json::from_str::<Value>(&text).unwrap();
+        }
+    };
+    assert_eq!(msg, serde_json::json!({ "type": "heartbeat" }));
+    assert!(
+        started.elapsed() >= Duration::from_secs(25),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 #[tokio::test]
 async fn watch_rejects_secret_kinds_and_bad_queries() {
     let env = Env::start().await;
