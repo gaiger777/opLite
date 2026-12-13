@@ -500,6 +500,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "gpu_ecc_uncorrectable":
     case "gpu_temperature":
     case "gpu_missing":
+    case "key_provider_unreachable":
       return "node";
     case "gpu_pool_exhausted":
       return "gpu_pool";

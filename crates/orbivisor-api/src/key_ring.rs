@@ -1,22 +1,24 @@
-//! 노드의 KEK 고리(계획 103 §2·§3): builtin 키 공급자의 KEK를 노드 메모리에 둔다. 시작할 때 키 디렉터리
+//! 노드의 KEK 고리(계획 103 §2·§3): 키 공급자의 KEK를 노드 메모리에 둔다. builtin은 시작할 때 키 디렉터리
 //! (`{state_dir}/keys/<kek_id>.key`, 디렉터리 0700·파일 0600, 날 32바이트)에서 읽고, 공급자의 KEK가 없으면 다른 노드에게
 //! 노드 사이 `KekFetch`로 받아 파일에 쓴다([`KeyRingKeeper`]). 같은 고리를 노드 사이 서버가 [`KekSource`]로 다른 노드에게
-//! 준다. 노드 상태 `crypto.ready_keks`에 가진 KEK id를 적는다.
+//! 준다(builtin만). kmip KEK(103-4)는 KMS에서 `Get`해 메모리에만 둔다 — 파일에 쓰지 않고 다른 노드에게도 주지 않는다. KMS에
+//! 닿지 않으면 다시 묻는 간격을 늘린다(10초에서 두 배씩, 5분까지). 노드 상태 `crypto`에 가진 KEK id(`ready_keks`)와 키를
+//! 갖지 못한 공급자(`provider_errors`)를 적는다.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::{NodeId, Rejection};
 use orbivisor_peer::KekSource;
 use orbivisor_types::disk_key::{KEY_BYTES, Kek};
-use orbivisor_types::key_provider::{KeyProviderKind, KeyProviderSpec};
-use orbivisor_types::node::{NodeCrypto, NodeSpec};
+use orbivisor_types::key_provider::{KeyProviderKind, KeyProviderSpec, KmipConfig};
+use orbivisor_types::node::{KeyProviderError, NodeCrypto, NodeSpec};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -24,11 +26,25 @@ use crate::state::AppState;
 
 /// 다른 노드에게 KEK를 묻는 시간 제한
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// KMS를 다시 묻는 간격의 처음과 끝
+const KMIP_RETRY_MIN: Duration = Duration::from_secs(10);
+const KMIP_RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// 이 노드가 가진 KEK(id → 키)
 pub struct KeyRing {
     dir: PathBuf,
+    /// builtin(키 디렉터리에도 있음)
     keks: RwLock<BTreeMap<String, Kek>>,
+    /// kmip(메모리에만)
+    memory: RwLock<BTreeMap<String, Kek>>,
+    /// KMS에서 받지 못한 KEK(id → 다시 물을 때)
+    retry: Mutex<BTreeMap<String, Retry>>,
+}
+
+struct Retry {
+    failures: u32,
+    next: Instant,
+    error: String,
 }
 
 impl std::fmt::Debug for KeyRing {
@@ -66,10 +82,23 @@ impl KeyRing {
         KeyRing {
             dir,
             keks: RwLock::new(keks),
+            memory: RwLock::default(),
+            retry: Mutex::default(),
         }
     }
 
     pub fn get(&self, kek_id: &str) -> Option<Kek> {
+        self.stored(kek_id).or_else(|| {
+            self.memory
+                .read()
+                .expect("key ring lock")
+                .get(kek_id)
+                .cloned()
+        })
+    }
+
+    /// 키 디렉터리에 있는 KEK(builtin)
+    fn stored(&self, kek_id: &str) -> Option<Kek> {
         self.keks
             .read()
             .expect("key ring lock")
@@ -79,12 +108,53 @@ impl KeyRing {
 
     /// 가진 KEK id(이름 순)
     pub fn ids(&self) -> Vec<String> {
-        self.keks
+        let mut ids: Vec<String> = self
+            .keks
             .read()
             .expect("key ring lock")
             .keys()
+            .chain(self.memory.read().expect("key ring lock").keys())
             .cloned()
-            .collect()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// KEK를 메모리에만 둔다(kmip). 돌려주는 것은 그 id다.
+    pub fn keep_in_memory(&self, kek: &Kek) -> String {
+        let id = kek.id();
+        self.memory
+            .write()
+            .expect("key ring lock")
+            .insert(id.clone(), kek.clone());
+        self.retry.lock().expect("key ring lock").remove(&id);
+        id
+    }
+
+    /// KMS에서 받지 못한 `kek_id`를 지금 다시 물어도 되는지. 아직 이르면 마지막 오류.
+    fn retry_due(&self, kek_id: &str) -> Result<(), String> {
+        match self.retry.lock().expect("key ring lock").get(kek_id) {
+            Some(r) if Instant::now() < r.next => Err(r.error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// KMS에서 받지 못함을 적는다(다시 묻는 간격을 두 배로).
+    fn failed(&self, kek_id: &str, error: String) {
+        let mut retry = self.retry.lock().expect("key ring lock");
+        let failures = retry.get(kek_id).map_or(0, |r| r.failures) + 1;
+        let wait = KMIP_RETRY_MIN
+            .saturating_mul(1 << (failures - 1).min(8))
+            .min(KMIP_RETRY_MAX);
+        retry.insert(
+            kek_id.to_string(),
+            Retry {
+                failures,
+                next: Instant::now() + wait,
+                error,
+            },
+        );
     }
 
     /// KEK를 키 디렉터리에 쓰고(임시 파일 → 이름 바꾸기) 고리에 넣는다. 돌려주는 것은 그 id다.
@@ -129,15 +199,57 @@ impl orbivisor_types::disk_key::KekLookup for KeyRing {
 
 #[async_trait]
 impl KekSource for KeyRing {
+    /// builtin KEK만 준다(kmip KEK는 노드마다 KMS에서 받는다).
     async fn kek(&self, kek_id: &str) -> Option<[u8; KEY_BYTES]> {
-        self.get(kek_id).map(|k| *k.as_bytes())
+        self.stored(kek_id).map(|k| *k.as_bytes())
     }
 }
 
-/// KEK `kek_id`: 이 노드에 있으면 그것, 없으면 온라인인 다른 노드에게 차례로 받아(받은 키의 id가 맞아야) 파일에 쓴다.
+/// kmip 공급자 설정 가운데 `kek_id`를 KMS에 둔 것
+fn kmip_config_for(state: &AppState, kek_id: &str) -> Option<KmipConfig> {
+    state
+        .cluster
+        .list::<KeyProviderSpec>()
+        .ok()?
+        .1
+        .into_iter()
+        .find_map(|p| match p.spec.kind {
+            KeyProviderKind::Kmip(c) if c.key_id(kek_id).is_some() => Some(c),
+            _ => None,
+        })
+}
+
+/// KMS에서 `kek_id`를 `Get`해(받은 키의 지문이 맞아야) 메모리에 둔다.
+pub(crate) async fn kmip_fetch(
+    state: &AppState,
+    cfg: &KmipConfig,
+    kek_id: &str,
+) -> Result<Kek, String> {
+    let key_id = cfg
+        .key_id(kek_id)
+        .ok_or_else(|| format!("the provider does not list key {kek_id}"))?;
+    let client = crate::kmip::Client::new(cfg).map_err(|e| e.to_string())?;
+    let kek = client.get_key(key_id).await.map_err(|e| e.to_string())?;
+    if kek.id() != kek_id {
+        return Err(format!(
+            "the KMS key {key_id:?} is not key {kek_id} (it was replaced?)"
+        ));
+    }
+    state.keys.keep_in_memory(&kek);
+    Ok(kek)
+}
+
+/// KEK `kek_id`: 이 노드에 있으면 그것, kmip KEK면 KMS에서 받아 메모리에, 아니면 온라인인 다른 노드에게 차례로 받아(받은
+/// 키의 id가 맞아야) 파일에 쓴다.
 pub(crate) async fn kek(state: &AppState, kek_id: &str) -> Option<Kek> {
     if let Some(k) = state.keys.get(kek_id) {
         return Some(k);
+    }
+    if let Some(cfg) = kmip_config_for(state, kek_id) {
+        return kmip_fetch(state, &cfg, kek_id)
+            .await
+            .inspect_err(|e| tracing::warn!(kek_id, error = %e, "cannot get a key from the KMS"))
+            .ok();
     }
     let peers = state.peers.as_ref()?;
     let nodes = state.cluster.list::<NodeSpec>().ok()?.1;
@@ -185,7 +297,8 @@ impl Default for KeyRingKeeperConfig {
     }
 }
 
-/// 모든 노드에서 도는 KEK 맞추기: builtin 공급자의 지금 KEK가 없으면 받아 오고 노드 상태 `crypto`를 고친다.
+/// 모든 노드에서 도는 KEK 맞추기: 공급자의 지금 KEK가 없으면 받아 오고(builtin은 다른 노드, kmip은 KMS) 노드 상태
+/// `crypto`를 고친다.
 pub struct KeyRingKeeper {
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
@@ -219,19 +332,40 @@ pub async fn sync_once(state: &AppState) {
     let Ok((_, providers)) = state.cluster.list::<KeyProviderSpec>() else {
         return;
     };
+    let mut provider_errors = Vec::new();
     for p in &providers {
-        if matches!(p.spec.kind, KeyProviderKind::Builtin {})
-            && state.keys.get(&p.spec.kek_id).is_none()
-            && kek(state, &p.spec.kek_id).await.is_none()
-        {
-            tracing::warn!(provider = %p.name, kek_id = %p.spec.kek_id, "this node does not have the key of a key provider yet");
+        let id = &p.spec.kek_id;
+        if state.keys.get(id).is_some() {
+            continue;
         }
+        let error = match &p.spec.kind {
+            KeyProviderKind::Builtin {} => match kek(state, id).await {
+                Some(_) => continue,
+                None => format!("no online node has key {id} yet"),
+            },
+            KeyProviderKind::Kmip(cfg) => match state.keys.retry_due(id) {
+                Err(last) => last,
+                Ok(()) => match kmip_fetch(state, cfg, id).await {
+                    Ok(_) => continue,
+                    Err(e) => {
+                        state.keys.failed(id, e.clone());
+                        e
+                    }
+                },
+            },
+        };
+        tracing::warn!(provider = %p.name, kek_id = %id, error = %error, "this node does not have the key of a key provider");
+        provider_errors.push(KeyProviderError {
+            provider: p.name.clone(),
+            error,
+        });
     }
     if providers.is_empty() && state.keys.ids().is_empty() {
         return;
     }
     let crypto = NodeCrypto {
         ready_keks: state.keys.ids(),
+        provider_errors,
     };
     if let Err(e) = write_crypto(state, crypto).await {
         tracing::debug!(error = %e, "cannot write the node crypto status");

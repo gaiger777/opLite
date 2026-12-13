@@ -3150,7 +3150,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = orbivisor_types::alert::default_safety_rules();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3167,6 +3167,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-key-provider-unreachable",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3180,7 +3181,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 14);
+    assert_eq!(names(&rig.env).len(), 15);
     engine.shutdown().await;
 }
 
@@ -3227,6 +3228,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-key-provider-unreachable",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3276,8 +3278,8 @@ async fn hardware_defaults_wait_for_every_node() {
             .count()
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
-    // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯은 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 24);
+    // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
+    assert_eq!(default_rules(&rig.env).len(), 25);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3306,10 +3308,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 28
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 29
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 28);
+    assert_eq!(default_rules(&rig.env).len(), 29);
     engine.shutdown().await;
 }
 
@@ -3421,6 +3423,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-hw-memory-errors",
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
+            "default-key-provider-unreachable",
             "default-node-joined",
             "default-node-link-down",
             "default-node-offline",
@@ -3453,7 +3456,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 26);
+    assert_eq!(default_rules(&rig.env).len(), 27);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4101,8 +4104,8 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     })
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
-    // 깨우기 실패 하나(계획 93)
-    assert_eq!(default_rules(&rig.env).len(), 28);
+    // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4)
+    assert_eq!(default_rules(&rig.env).len(), 29);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4125,7 +4128,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 27);
+    assert_eq!(default_rules(&rig.env).len(), 28);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -4477,6 +4480,60 @@ async fn a_node_that_failed_to_wake_raises_node_wake_failed() {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/wake").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 103-4: 노드 상태 `crypto.provider_errors`가 있는 온라인 노드에 `key_provider_unreachable`이 울리고(값 글에 공급자와
+/// 까닭), 오류가 없어지면 풀린다.
+#[tokio::test]
+async fn a_node_without_a_provider_key_raises_key_provider_unreachable() {
+    use orbivisor_types::node::{KeyProviderError, NodeCrypto};
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let me = rig.env.node;
+    let set = |errors: Vec<KeyProviderError>| {
+        let cluster = rig.env.cluster.clone();
+        async move {
+            let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+            node.status.crypto = Some(NodeCrypto {
+                ready_keks: Vec::new(),
+                provider_errors: errors,
+            });
+            cluster
+                .update_status::<NodeSpec>(me, &node.status)
+                .await
+                .unwrap();
+        }
+    };
+    set(vec![KeyProviderError {
+        provider: "kms".into(),
+        error: "cannot reach the KMS: 10.0.0.9:5696: timed out".into(),
+    }])
+    .await;
+    rig.rule(
+        "keys",
+        json!({"condition": {"kind": "key_provider_unreachable"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.starts_with("*[Orbivisor test] FIRING critical: keys on "),
+        "{text}"
+    );
+    assert!(text.contains("kms: cannot reach the KMS"), "{text}");
+    set(Vec::new()).await;
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/keys").await;
         if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }

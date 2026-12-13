@@ -3669,9 +3669,11 @@ export interface paths {
         get: operations["list_key_providers"];
         put?: never;
         /**
-         * builtin 키 공급자를 만든다: KEK를 새로 만들어 이 노드의 키 디렉터리(`{state_dir}/keys`)에 쓰고(Raft에는 두지 않음 — 다른
-         *     노드는 `KekFetch`로 받는다) 복구 키를 한 번 돌려준다. 첫 공급자는 기본이다. kmip은 103-4에서(400). 모든 노드가
-         *     `disk-encryption`을 알아야 한다(409 `cluster_upgrading`).
+         * 키 공급자를 만든다. builtin: KEK를 새로 만들어 이 노드의 키 디렉터리(`{state_dir}/keys`)에 쓰고(Raft에는 두지 않음 —
+         *     다른 노드는 `KekFetch`로 받는다) 복구 키를 한 번 돌려준다. kmip: KMS에 연결해 AES-256 키를 `Create`·`Activate`·`Get`하고
+         *     (`kek_id`는 받은 키의 지문, KMIP 고유 식별자는 `kind.kmip.keys`) 이 노드 메모리에만 둔다 — 설정이 틀리면 400, KMS에 닿지
+         *     않으면 502 `kms_unreachable`, KMS가 거절하면 502 `kms_error`. 첫 공급자는 기본이다. 모든 노드가 `disk-encryption`을
+         *     알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["create_key_provider"];
         delete?: never;
@@ -3691,7 +3693,7 @@ export interface paths {
         put?: never;
         /**
          * 복구 키로 이 노드의 KEK 파일을 되살린다(예: 모든 노드를 다시 설치한 뒤). 복구 키의 KEK id가 공급자의 지금 `kek_id`와
-         *     같아야 한다(400). 다른 노드는 `KekFetch`로 이 노드에게 받는다.
+         *     같아야 한다(400). 다른 노드는 `KekFetch`로 이 노드에게 받는다. kmip 공급자는 400(KMS가 백업이다).
          */
         post: operations["restore_key_provider"];
         delete?: never;
@@ -3733,7 +3735,8 @@ export interface paths {
         /**
          * KEK를 바꾼다: 새 KEK를 이 노드에 쓰고(다른 노드는 `KekFetch`로 받는다) 이 공급자를 쓰는 모든 볼륨·VM의 DEK를 다시 감싼 뒤
          *     공급자의 `kek_id`를 바꾼다. 디스크 데이터는 그대로다. 옛 키 파일은 남긴다(옛 백업). 새 복구 키를 한 번 돌려준다(옛 복구 키는
-         *     지금 KEK를 되살리지 못한다).
+         *     지금 KEK를 되살리지 못한다). kmip은 KMS에 새 키를 만들어 먼저 `kind.kmip.keys`에 더하고(다시 감싸다 멈춰도 노드가 새 키를
+         *     받을 수 있게) 다시 감싼다. 옛 KMIP 키는 목록에 남긴다(옛 백업 — KMS에서 지우지 않음). 복구 키는 없다.
          */
         post: operations["rotate_key_provider"];
         delete?: never;
@@ -8720,6 +8723,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "gpu_pool_exhausted";
+        } | {
+            /** @enum {string} */
+            kind: "key_provider_unreachable";
         };
         /**
          * @description 비교
@@ -16373,12 +16379,18 @@ export interface components {
              */
             weekly: number;
         };
+        /** @description 노드가 키를 받지 못한 공급자 */
+        KeyProviderError: {
+            error: string;
+            /** @description 공급자 이름 */
+            provider: string;
+        };
         /** @description 공급자 종류. JSON은 `{"builtin": {}}` 또는 `{"kmip": {...}}`이다. */
         KeyProviderKind: {
             /** @description 클러스터 내장(노드 로컬 KEK 파일 + 피어 `KekFetch` + 종이 복구 키) */
             builtin: Record<string, never>;
         } | {
-            /** @description 외부 KMS(KMIP 1.4 이상 — 계획 103-4) */
+            /** @description 외부 KMS(KMIP 1.4 — 계획 103-4) */
             kmip: components["schemas"]["KmipConfig"];
         };
         KeyProviderSpec: {
@@ -16388,13 +16400,16 @@ export interface components {
             kek_id: string;
             kind: components["schemas"]["KeyProviderKind"];
         };
-        /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+        /** @description 공급자 상태(아직 칸 없음 — KMS에 닿는지는 노드마다 `NodeStatus.crypto.provider_errors`) */
         KeyProviderStatus: Record<string, never>;
         /** @description 만들기·회전의 답: 공급자와 지금 KEK의 복구 키(이때 한 번만 보인다 — 다시 볼 수 없다) */
         KeyProviderWithRecovery: {
             provider: components["schemas"]["Resource"];
-            /** @description 종이 복구 키(`OPK1-…`). 모든 노드가 KEK를 잃으면 `POST /key-providers/restore`에 준다. */
-            recovery_key: string;
+            /**
+             * @description 종이 복구 키(`OPK1-…`, builtin만 — kmip은 KMS가 백업이라 없다). 모든 노드가 KEK를 잃으면
+             *     `POST /key-providers/restore`에 준다.
+             */
+            recovery_key?: string;
             /** @description 회전에서 다시 감싼 볼륨·VM 수(만들기는 0) */
             rewrapped: number;
         };
@@ -16413,7 +16428,20 @@ export interface components {
             client_cert_pem: string;
             /** @description 클라이언트 키(PEM). Raft에만 있고 보기·watch·이력·감사에서 뺀다. */
             client_key?: string;
+            /**
+             * @description 이 공급자가 KMS에 만든 키(서버가 채움 — 만들기 본문에는 넣지 않는다). 지금 KEK(`kek_id`)와 회전 전 KEK의 KMIP 고유
+             *     식별자 — 노드가 이것으로 `Get`한다.
+             */
+            keys?: components["schemas"]["KmipKey"][];
+            /** @description KMIP 사용자 이름(선택 — 암호 없는 Username and Password 자격으로 보낸다) */
             username?: string;
+        };
+        /** @description KMS의 키 하나 */
+        KmipKey: {
+            /** @description KEK 지문([`crate::disk_key::Kek::id`]) */
+            kek_id: string;
+            /** @description KMIP 고유 식별자(Unique Identifier) */
+            key_id: string;
         };
         /**
          * @description 노드가 기억하는 포트 하나(`NodeStatus.known_ports`, 계획 75 리뷰 2). 역할이 업링크·underlay·service였던 이더넷·그 밖·
@@ -17722,7 +17750,7 @@ export interface components {
                     kek_id: string;
                     kind: components["schemas"]["KeyProviderKind"];
                 };
-                /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+                /** @description 공급자 상태(아직 칸 없음 — KMS에 닿는지는 노드마다 `NodeStatus.crypto.provider_errors`) */
                 status: Record<string, never>;
             }[];
             /** Format: int64 */
@@ -20360,6 +20388,11 @@ export interface components {
         };
         /** @description 노드의 디스크 암호화 키 상태(계획 103) */
         NodeCrypto: {
+            /**
+             * @description 지금 KEK를 아직 갖지 못한 공급자와 까닭(계획 103-4 — KMS에 닿지 않음·어느 노드에도 없음). 경보
+             *     `key_provider_unreachable`이 본다. 비면 쓰지 않는다.
+             */
+            provider_errors?: components["schemas"]["KeyProviderError"][];
             /** @description 이 노드가 가진 KEK id(이름 순). 이 KEK로 감싼 DEK의 볼륨·VM을 이 노드가 열 수 있다. */
             ready_keks?: string[];
         };
@@ -24604,7 +24637,7 @@ export interface components {
                 kek_id: string;
                 kind: components["schemas"]["KeyProviderKind"];
             };
-            /** @description 공급자 상태(아직 칸 없음 — KMIP 연결 상태는 103-4) */
+            /** @description 공급자 상태(아직 칸 없음 — KMS에 닿는지는 노드마다 `NodeStatus.crypto.provider_errors`) */
             status: Record<string, never>;
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
