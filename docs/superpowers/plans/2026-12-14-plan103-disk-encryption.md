@@ -64,3 +64,51 @@
 - 비밀 파일 디렉터리는 `{run_dir}/secrets`(opld가 `set_secret_dir`로 정함, 시험은 임시 디렉터리).
 - 복제 받기의 secret 채우기(`replica_receive`)·증분 겹층·플리싱 이미지·라이브 복원 겹층(로컬 임시 qcow2, 평문)·파일 복원
   도우미는 103-3.
+
+### 103-3 (2026-12-14)
+- 만들기 본문은 `spec.encryption: {}`·`{"provider": "…"}`(볼륨·VM 모두 — `VolumeEncryption.provider`·`kek_id`를 serde 기본값으로
+  두고 `is_request()`로 알아본다, 서버가 정하는 칸이 있으면 400). 공급자가 없으면 400 `no_key_provider`, 기능 게이트 409.
+  암호화 볼륨의 복사본(`POST /volumes {source}`)은 요청이 없어도 원본 공급자로 새 DEK. 암호화 VM의 디스크(`disks`)는 모두
+  암호화 볼륨이어야 한다(400 `disk_not_encrypted` — 만들기·고치기·붙이기 공통 `prepare`). 고치기는 `encryption`을 넣거나
+  빼거나 바꾸지 못하고, 스냅샷 되돌리기도 지금 VM의 `encryption`을 둔다.
+- 배치: `base_fits`가 VM의 vTPM·디스크 볼륨 KEK 가운데 노드 `status.crypto.ready_keks`에 없는 것이 있으면 거른다(배치기·HA·
+  마이그레이션 대상·균형 조정이 같은 길, 까닭 "does not have the key encryption key …").
+- 저장소 키 넘기기: 저장소 트레이트 인자를 늘리지 않고 프로세스 단위 문구 찾기(`orbivisor_driver::VolumeKeys`, 볼륨 id → Raft 볼륨
+  기록의 감싼 DEK를 노드 KEK로 — `ClusterVolumeKeys`, opld가 `add_volume_keys`로 한 번 등록, API 시험 환경은 클러스터마다)를
+  둔다. 파일 풀은 내부 스냅샷·비트맵·늘리기·복사(대상 새 DEK)·가져오기(대상 암호화)·연결 복제(겹층 자기 DEK, `-u`+기반 가상
+  크기)·평탄화(두 층 문구)·`volume_source.key`가 이것으로 키를 붙인다. 암호화 백업 체인 원본 문구는 task-local
+  `with_source_key`. 시험은 task-local `with_volume_keys`.
+- 블록 풀(LVM-thin·공유 LVM·ZFS·RBD): `volume_info`·`volume_source`는 가상 크기(장치 − LUKS 머리, 머리는 `qemu-img measure`로
+  2 068 480바이트 고정), 늘리기는 장치를 머리만큼 더, 공유 LVM qcow2는 스냅샷·비트맵·늘리기에 문구. **블록 풀로의 복사·가져오기
+  (복사·전체 복사 클론·풀 백업 복원·백엔드 사이 복사)는 대상이 암호화면 거절한다**(평문으로 쓰지 않게 — 파일 풀만). `vm
+  encrypt|decrypt`는 모든 풀에 같은 길(새 볼륨 만들기 + 쓰기 `qemu-nbd` + `qemu-img convert -n`)이다.
+- 로컬 디스크 이주·복제 받기·fleet 받기(꺼진 채)는 볼륨 기록의 DEK로 `create_encrypted_volume`. 복제 증분 겹층은 같은 DEK로
+  암호화(`-u`, raw 복제본 backing은 `luks`), 합치기는 겹층·backing 같은 문구, 받는 QEMU의 겹층 blockdev도 같은 secret.
+- 원격 클러스터: fleet 예약은 이 클러스터 기본 공급자로 VM·볼륨 새 DEK(없으면 409 `no_key_provider`). vTPM이 있는 암호화 VM의
+  클러스터 사이 옮기기는 409 `vtpm_encrypted`(TPM 상태가 원본 vTPM DEK로 암호화). 암호화 디스크의 풀 백업은 다른 클러스터로
+  복제하지 않는다(그 KEK로만 풀림 — 저장소 백업을 쓰라는 오류).
+- 클론: 파일 풀 겹층·전체 복사는 원본 공급자로 새 DEK, 블록 풀 원래 클론은 기반의 감싼 DEK 사본 + `shared_from`. 복제 VM은 새
+  vTPM DEK. 평문 템플릿에서 암호화 클론을 청하는 API는 아직 없다(클론은 원본을 따른다). 템플릿·평탄화는 기록 그대로.
+- 풀 백업: 같은 DEK의 암호화 qcow2 — **qemu-img는 압축과 암호화를 함께 못 해 압축하지 않는다**. 증분 대상 파일은 QEMU가 평문으로
+  쓰므로 **암호화 디스크는 늘 전체 백업**(`full_reason` "the VM's disks are encrypted"). `BackupDisk.encryption` = 감싼 DEK 사본
+  (`shared_from` = 원래 볼륨 id — 붙는 자료), 보기·watch에서 뺀다, 키 회전이 백업 기록(디스크 사본·`vm_spec.encryption`)도 다시
+  감싼다(매니페스트 대조는 `encryption`을 빼고). 복원은 새 DEK 볼륨(한 파일도 체인으로 원본 문구), VM의 vTPM DEK는 백업한 VM
+  것을 새 VM id로 다시 감싼다(TPM 상태가 그 DEK로 암호화). 암호화 백업의 라이브 복원은 거절(겹층이 평문).
+- 저장소 백업: `vm_spec.encryption`이 "원래 암호화 VM" 표시. 복원은 새 DEK의 암호화 볼륨(가져오기 대상 암호화)과 다시 감싼 vTPM DEK.
+  암호화하지 않은 저장소에 담으면 Task 경고·로그(막지 않음).
+- 플리싱 이미지(실행 중 저장소 백업·복제·따라잡기의 옛 블록 사본)는 암호화 VM이면 tmpfs 실행 디렉터리(`{run}/vm/<id>`, 켤 때 표시
+  파일 `encrypted`)에 둔다 — 임시 DEK로 암호화하기보다 단순. 크기가 메모리를 쓴다.
+- 파일 복원 도우미: 풀 백업 원본 문구를 실행 마스터 키(tmpfs `master.key`, 채널이 열리면 지움)로 봉해 `-object secret`, 버리는
+  덮개도 같은 문구로 암호화.
+- `vm encrypt|decrypt`(`POST /vms/{key}/encrypt` `{provider?}`·`/decrypt`, `vm.config`, 202 Task `vm-encrypt`·`vm-decrypt`): 꺼짐
+  409 `vm_running`, 스냅샷 409 `vm_has_snapshots`, 이미 그 상태 409 `vm_encrypted`·`vm_not_encrypted`. 새 볼륨 이름은
+  `{옛}-enc`·`{옛}-plain`, 연결 복제 디스크는 평탄화 먼저, 실패하면 새 볼륨을 지운다(옛 것 그대로), 진행률은 아직 없다.
+  vTPM: 암호화는 swtpm이 평문 상태를 키와 함께 읽고 다음 저장부터 암호화한다고 보았다(이 Mac에 swtpm 없음 — 103-5 실험실 확인),
+  풀기는 TPM 상태가 있으면 409 `vtpm_encrypted`(TPM 초기화 뒤).
+- OVF/VMDK 내보내기: 감사 설명에 "(plaintext export of encrypted VM)". `check_in_place`는 업로드가 늘 평문 볼륨이라 할 일 없음.
+- LUKS 키 슬롯 PBKDF를 `iter-time=10`(ms)으로 만든다: 문구가 무작위 32바이트라 늦출 까닭이 없고, QEMU 기본(2초)이면 이미지를
+  열 때마다(켜기·qemu-img) 2초씩 들었다(103-2에서 만든 볼륨은 기본값 그대로 — 열 때만 느림). 백업 파일 확인
+  (`check_import_source`)은 원본 문구를 받았을 때만 암호화 이미지를 받는다.
+- 시험: API `encryption`(6 — 만들기·기본 공급자·400·게이트·암호화 디스크만·KEK 없는 노드·encrypt/decrypt·스냅샷 409·권한),
+  `backup_tasks`(storage-it: 암호화 풀 백업 기록·평문 없음·보기 가림·새 DEK 복원), 드라이버 storage-it 생애, 도우미 명령줄.
+  실제 QEMU로 암호화 VM 켜기·플리싱·복제 받기 겹층은 이 단계에서 다시 돌리지 않았다(103-5 실험실).

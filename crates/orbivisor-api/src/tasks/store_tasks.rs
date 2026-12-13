@@ -609,6 +609,7 @@ fn backup_disks(
             virtual_bytes: d.virtual_bytes,
             stored_bytes: 0,
             sha256: None,
+            encryption: None,
         })
         .collect()
 }

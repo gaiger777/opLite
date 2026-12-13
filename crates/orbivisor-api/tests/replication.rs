@@ -206,6 +206,7 @@ impl Node {
                     listen_host: "127.0.0.1".into(),
                     ports: PORTS,
                     replica_dir: self.replica_dir.clone(),
+                    keys: None,
                 },
             ),
             lose_next_finish: AtomicBool::new(false),

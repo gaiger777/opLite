@@ -444,6 +444,12 @@ pub(crate) fn mask_backup(state: &AppState, principal: &Principal, backup: &mut 
         folder,
     };
     crate::vms::mask_spec(state, principal, target, &mut backup.spec.vm_spec);
+    // 디스크의 감싼 DEK 사본(계획 103-3)
+    for d in &mut backup.status.disks {
+        if let Some(e) = d.encryption.as_mut() {
+            e.redact();
+        }
+    }
 }
 
 /// `pending` 백업을 만들고 그것을 채울 Task를 돌려준다(202). 풀은 백업 풀이어야 한다(400). 시작·정지

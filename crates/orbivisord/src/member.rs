@@ -644,6 +644,13 @@ impl Member {
         // 받는 마이그레이션이 함께 쓴다. qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
         let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
         orbivisor_driver::set_secret_dir(config.run_dir.join("secrets"));
+        // 저장소가 암호화 볼륨을 qemu-img로 열 때(스냅샷·늘리기·복사 — 103-3) 볼륨 기록의 DEK를 이 고리로 푼다.
+        orbivisor_driver::add_volume_keys(Arc::new(
+            orbivisor_reconciler::resolve::ClusterVolumeKeys {
+                cluster: cluster.clone(),
+                keys: key_ring.clone(),
+            },
+        ));
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
             cluster.clone(),
@@ -669,6 +676,7 @@ impl Member {
                 listen_host: config.migration_listen_host(),
                 ports: config.migration.ports.clone(),
                 replica_dir: config.data_dir.join(REPLICAS_DIR),
+                keys: Some(key_ring.clone()),
             },
         );
         // API가 적고, 다른 노드가 노드 간 서버로 읽는다.

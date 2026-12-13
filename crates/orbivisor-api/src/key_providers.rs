@@ -8,6 +8,7 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orbivisor_store::crypto::MasterKey;
+use orbivisor_types::backup::BackupSpec;
 use orbivisor_types::disk_key::{Kek, Purpose};
 use orbivisor_types::key_provider::{
     KeyProvider, KeyProviderKind, KeyProviderSpec, VolumeEncryption,
@@ -286,6 +287,39 @@ pub async fn rotate_key_provider(
             .update_spec(vm.id, Some(vm.revision), vm.labels, &spec)
             .await?;
         rewrapped += 1;
+    }
+    // 백업 기록의 감싼 DEK 사본(계획 103-3): 디스크 사본(상태)과 담은 VM 스펙의 vTPM DEK(스펙)
+    for b in state.cluster.list::<BackupSpec>()?.1 {
+        let ours = |e: &Option<VolumeEncryption>| {
+            e.as_ref()
+                .is_some_and(|e| e.provider == p.name && e.kek_id != new_id)
+        };
+        if b.status.disks.iter().any(|d| ours(&d.encryption)) {
+            let mut status = b.status.clone();
+            for d in &mut status.disks {
+                if ours(&d.encryption) {
+                    let enc = d.encryption.take().expect("checked");
+                    d.encryption = Some(rewrap(&state, &enc, b.id, Purpose::Disk, &new).await?);
+                    rewrapped += 1;
+                }
+            }
+            state
+                .cluster
+                .update_status_checked::<BackupSpec>(b.id, b.revision, &status)
+                .await?;
+        }
+        if ours(&b.spec.vm_spec.encryption) {
+            let b = lookup::<BackupSpec>(&state.cluster, &b.id.to_string())?;
+            let mut spec = b.spec.clone();
+            let enc = spec.vm_spec.encryption.take().expect("checked");
+            spec.vm_spec.encryption =
+                Some(rewrap(&state, &enc, b.spec.vm, Purpose::Tpm, &new).await?);
+            state
+                .cluster
+                .update_spec(b.id, Some(b.revision), b.labels, &spec)
+                .await?;
+            rewrapped += 1;
+        }
     }
     let p = lookup::<KeyProviderSpec>(&state.cluster, &p.id.to_string())?;
     let mut spec = p.spec.clone();

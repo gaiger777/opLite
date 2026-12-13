@@ -20,6 +20,7 @@ use orbivisor_reconciler::replicas::{
     self, Overlay, RecordedReplica, Records, ReplicaRecord, ReplicaState, Role,
 };
 use orbivisor_types::node::{NODE_REPLICATION, NodeSpec};
+use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{StoragePool, StoragePoolSpec, VolumeSpec, pool_state_on};
 use orbivisor_types::task::{TaskOp, TaskSpec};
 use orbivisor_types::vm::{DiskMove, Vm, VmSpec};
@@ -51,6 +52,8 @@ pub struct ReplicaConfig {
     pub ports: RangeInclusive<u16>,
     /// 복제본 기록 파일의 디렉터리(`{data_dir}/replicas`, reconciler와 같다)
     pub replica_dir: PathBuf,
+    /// 이 노드의 KEK 고리(계획 103-3 — 암호화 볼륨의 복제본을 같은 DEK로 만들고 연다)
+    pub keys: Option<Arc<dyn orbivisor_types::disk_key::KekLookup>>,
 }
 
 /// 대상 노드에서 복제 회차를 받는다. 복제본은 Raft 리소스가 아니므로(원본과 같은 볼륨 id) 이 노드의 reconciler는
@@ -72,6 +75,41 @@ struct Made {
 }
 
 impl IncomingReplicas {
+    /// 암호화 볼륨(계획 103-3)의 복제본 문구: 원본과 같은 볼륨 기록(같은 id)의 DEK를 이 노드의 KEK로 푼다.
+    fn secret(&self, id: Uuid) -> Result<Option<orbivisor_types::disk_key::DiskSecret>, String> {
+        match self
+            .cluster
+            .get::<VolumeSpec>(id)
+            .map_err(|e| e.to_string())?
+        {
+            Some(v) => {
+                orbivisor_reconciler::resolve::volume_secret(self.config.keys.as_deref(), &v)
+                    .map_err(|e| e.to_string())
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// 복제본 볼륨을 만든다(암호화 원본이면 같은 DEK로 암호화).
+    async fn create_replica(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+    ) -> Result<PathBuf, DriverError> {
+        let key = self.secret(id).map_err(DriverError::InvalidSpec)?;
+        let storage = &*self.config.storage;
+        match &key {
+            Some(key) => {
+                storage
+                    .create_encrypted_volume(pool, id, size_bytes, format, key)
+                    .await
+            }
+            None => storage.create_volume(pool, id, size_bytes, format).await,
+        }
+    }
+
     pub fn new(cluster: Arc<Cluster>, hv: Arc<dyn Hypervisor>, config: ReplicaConfig) -> Self {
         Self {
             cluster,
@@ -435,7 +473,7 @@ impl IncomingReplicas {
             let source =
                 disk_location(&pool, &c.mount_root, v.id, v.format).map_err(|e| e.to_string())?;
             exports.push(ReceiverExport {
-                secret: None,
+                secret: self.secret(v.id)?,
                 name: v.id.simple().to_string(),
                 source,
                 format: v.format,
@@ -533,8 +571,7 @@ impl IncomingReplicas {
                 storage.volume_info(pool, v.id, v.format).await
             {
                 tracing::warn!(volume = %v.id, pool = %v.pool, "the replica file is gone; creating it again");
-                storage
-                    .create_volume(pool, v.id, v.size_bytes, v.format)
+                self.create_replica(pool, v.id, v.size_bytes, v.format)
                     .await
                     .map_err(|e| {
                         format!(
@@ -555,8 +592,8 @@ impl IncomingReplicas {
                 overlay: None,
             });
             write(record)?;
-            match storage
-                .create_volume(pool, v.id, v.size_bytes, v.format)
+            match self
+                .create_replica(pool, v.id, v.size_bytes, v.format)
                 .await
             {
                 Ok(_) => {

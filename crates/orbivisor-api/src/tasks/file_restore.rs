@@ -181,6 +181,7 @@ async fn sources(
                     export: d.name.clone(),
                 },
                 size: d.virtual_bytes,
+                key: None,
             })
             .collect();
         return Ok((disks, Some(serving)));
@@ -193,14 +194,24 @@ async fn sources(
     let dir = backup_dir(&root, backup.id);
     let manifest = read_manifest(&dir).await?;
     let chains = disk_chains(ctx, backup, &root, &dir, &manifest).await?;
-    let disks = chains
-        .into_iter()
-        .zip(&manifest.disks)
-        .map(|(chain, d)| HelperSource {
+    let mut disks = Vec::with_capacity(chains.len());
+    for (i, (chain, d)) in chains.into_iter().zip(&manifest.disks).enumerate() {
+        // 암호화 풀 백업(계획 103-3)은 기록의 감싼 DEK 사본으로 연다.
+        let key = match backup
+            .status
+            .disks
+            .get(i)
+            .and_then(|d| d.encryption.as_ref())
+        {
+            Some(enc) => Some(super::sealed_key(ctx, enc).await?),
+            None => None,
+        };
+        disks.push(HelperSource {
             source: LiveRestoreSource::Qcow2 { chain },
             size: d.virtual_bytes,
-        })
-        .collect();
+            key,
+        });
+    }
     Ok((disks, None))
 }
 

@@ -76,13 +76,15 @@ pub struct KmipConfig {
 pub struct KeyProviderStatus {}
 
 /// 볼륨·VM의 감싼 DEK(봉투 암호화). 볼륨 스펙에 있으면 암호화 볼륨, VM 스펙에 있으면 암호화 VM(vTPM DEK)이다.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct VolumeEncryption {
-    /// 키 공급자 이름
+    /// 키 공급자 이름. 만들기 본문에서는 쓸 공급자(비면 기본 공급자 — `{}`나 `{"provider": "…"}`만 받는다, 103-3).
+    #[serde(default)]
     pub provider: String,
-    /// DEK를 감싼 KEK의 id
+    /// DEK를 감싼 KEK의 id(서버가 정한다)
+    #[serde(default)]
     pub kek_id: String,
     /// 감싼 DEK(AES-256-GCM 암호문 ‖ 태그, base64). Raft에만 있고 보기·watch·이력·감사에서 뺀다(빈 값).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -99,6 +101,14 @@ pub struct VolumeEncryption {
 }
 
 impl VolumeEncryption {
+    /// 만들기 본문의 암호화 요청(`{}`·`{"provider": …}`)인지: 서버가 정하는 칸이 모두 비었다.
+    pub fn is_request(&self) -> bool {
+        self.kek_id.is_empty()
+            && self.wrapped.is_empty()
+            && self.nonce.is_empty()
+            && self.shared_from.is_none()
+    }
+
     /// 보기에서 감싼 DEK를 뺀다(공급자·KEK id만 남음).
     pub fn redact(&mut self) {
         self.wrapped.clear();

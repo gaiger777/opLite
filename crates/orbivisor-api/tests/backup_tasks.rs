@@ -1775,3 +1775,141 @@ async fn a_lock_set_while_backing_up_is_kept() {
     assert_eq!(b.status.locked_until, Some(4_000_000_000));
     assert_eq!(b.status.lock_reason.as_deref(), Some("manual by admin"));
 }
+
+/// 암호화 볼륨의 문구(Raft 기록의 감싼 DEK를 이 노드 KEK로 푼다 — 계획 103-3)
+fn passphrase(env: &Env, name: &str) -> String {
+    use orbivisor_types::disk_key::Purpose;
+    let v = env
+        .cluster
+        .get_by_name::<VolumeSpec>(name)
+        .unwrap()
+        .unwrap();
+    let enc = v.spec.encryption.unwrap();
+    let kek = env.state.keys.get(&enc.kek_id).unwrap();
+    let id = enc.shared_from.unwrap_or(v.id);
+    kek.unwrap(&enc, id, Purpose::Disk)
+        .unwrap()
+        .passphrase()
+        .to_string()
+}
+
+/// 암호화 qcow2 `path`에 문구 `key`로 `qemu-io` 명령 하나
+fn qemu_io_keyed(path: &Path, key: &str, cmd: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("k");
+    std::fs::write(&file, key).unwrap();
+    Command::new("qemu-io")
+        .args([
+            "--object",
+            &format!("secret,id=s0,file={},format=raw", file.display()),
+            "--image-opts",
+            &format!(
+                "driver=qcow2,encrypt.key-secret=s0,file.filename={}",
+                path.display()
+            ),
+            "-c",
+            cmd,
+        ])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// 계획 103-3: 암호화 볼륨의 풀 백업은 같은 DEK로 암호화한 qcow2(평문 없음)이고 기록에 감싼 DEK 사본이 있다(보기에서는
+/// 뺀다). 복원은 새 DEK의 암호화 볼륨이다.
+#[tokio::test]
+async fn encrypted_pool_backup_keeps_the_key_and_restores_with_a_new_one() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    create_pool(&env, "local", false).await;
+    create_pool(&env, "bk", true).await;
+    let (status, body) = admin
+        .post(
+            "/key-providers",
+            json!({ "name": "main", "kind": { "builtin": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, task) = admin
+        .post(
+            "/volumes",
+            json!({ "name": "sec", "spec": { "pool": "local", "size_bytes": 4 * MIB,
+                    "format": "qcow2", "encryption": {} } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let id = env
+        .cluster
+        .get_by_name::<VolumeSpec>("sec")
+        .unwrap()
+        .unwrap()
+        .id;
+    let path = pool_dir(&env, "local").join(format!("{id}.qcow2"));
+    let key = passphrase(&env, "sec");
+    assert_eq!(info(&path)["encrypted"], true);
+    assert!(qemu_io_keyed(&path, &key, "write -P 0x7e 0 64k"));
+    let mut req = vm_request("vault");
+    req["spec"]["disks"] = json!([{ "volume": "sec", "bus": "virtio-blk" }]);
+    req["spec"]["encryption"] = json!({});
+    let (status, vm) = admin.post("/vms", req).await;
+    assert_eq!(status, StatusCode::CREATED, "{vm}");
+
+    let task = wait(
+        &admin,
+        admin
+            .post("/vms/vault/backups", json!({ "pool": "bk", "name": "b1" }))
+            .await,
+    )
+    .await;
+    succeeded(&task);
+    let b = backup(&env, "b1").unwrap();
+    let enc = b.status.disks[0].encryption.clone().expect("a key copy");
+    assert_eq!(enc.shared_from, Some(id));
+    let file = backup_dir(&env, b.id).join("disk0.qcow2");
+    assert_eq!(info(&file)["encrypted"], true);
+    assert!(qemu_io_keyed(&file, &key, "read -P 0x7e 0 64k"));
+    let raw = std::fs::read(&file).unwrap();
+    assert!(!raw.windows(64).any(|w| w.iter().all(|b| *b == 0x7e)));
+    // 보기에는 감싼 DEK가 없다.
+    let (_, view) = admin.get("/backups/b1").await;
+    assert_eq!(
+        view["status"]["disks"][0]["encryption"],
+        json!({ "provider": "main", "kek_id": enc.kek_id, "shared_from": id.to_string() }),
+        "{view}"
+    );
+    assert!(
+        view["spec"]["vm_spec"]["encryption"]
+            .get("wrapped")
+            .is_none(),
+        "{view}"
+    );
+
+    let (status, task) = admin
+        .post(
+            "/backups/b1/restore",
+            json!({ "name": "vault-2", "pool": "local" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    succeeded(&admin.wait_task(&task).await);
+    let restored = env
+        .cluster
+        .get_by_name::<VmSpec>("vault-2")
+        .unwrap()
+        .unwrap();
+    assert!(restored.spec.encryption.is_some());
+    let disk = &restored.spec.disks[0].volume;
+    let new_key = passphrase(&env, disk);
+    assert_ne!(new_key, key);
+    let new_id = env
+        .cluster
+        .get_by_name::<VolumeSpec>(disk)
+        .unwrap()
+        .unwrap()
+        .id;
+    let new_path = pool_dir(&env, "local").join(format!("{new_id}.qcow2"));
+    assert_eq!(info(&new_path)["encrypted"], true);
+    assert!(qemu_io_keyed(&new_path, &new_key, "read -P 0x7e 0 64k"));
+}

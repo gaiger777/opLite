@@ -102,6 +102,7 @@ async fn store_backup(
             virtual_bytes: image.len() as u64,
             stored_bytes: 0,
             sha256: None,
+            encryption: None,
         }],
         ..Default::default()
     };

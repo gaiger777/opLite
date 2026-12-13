@@ -495,6 +495,7 @@ pub(super) async fn write_backup(
             virtual_bytes: r.index.virtual_bytes,
             stored_bytes: r.new_bytes,
             sha256: None,
+            encryption: None,
         });
         indexes.push(r.index);
     }
@@ -947,11 +948,23 @@ pub(super) async fn backup(
     // 의심 백업 탐지(계획 78 §5): 의심이면 마지막 깨끗한 백업을 먼저 잠그고 판정을 `ready` 쓰기에 함께 넣는다.
     let judged =
         crate::backup_suspicion::check(&ctx.cluster, &backup, &stats, commit.created_at).await;
-    let warning = match (&judged, warning) {
+    let mut warning = match (&judged, warning) {
         (Some((_, w)), Some(freeze)) => Some(format!("{freeze}; {w}")),
         (Some((_, w)), None) => Some(w.clone()),
         (None, w) => w,
     };
+    // 암호화 VM을 암호화하지 않은 저장소에 담았다(계획 103 §7 — 막지 않고 알린다).
+    if vm.spec.encryption.is_some() && store_res.spec.encryption.is_none() {
+        let note = format!(
+            "encrypted VM backed up to unencrypted backup store {:?}: its chunks are plaintext",
+            store_res.name
+        );
+        tracing::warn!(vm = %vm.name, "{note}");
+        warning = Some(match warning {
+            Some(w) => format!("{w}; {note}"),
+            None => note,
+        });
+    }
     let status = BackupStatus {
         phase: BackupPhase::Ready,
         created_at: Some(commit.created_at),
@@ -1246,6 +1259,24 @@ pub(super) async fn restore(
             },
         );
         copy.status.node = Some(ctx.config.node);
+        // 암호화 VM의 저장소 백업(계획 103-3 — 저장소에는 평문 청크)은 새 DEK의 암호화 볼륨으로 되살린다.
+        if let Some(enc) = &backup.spec.vm_spec.encryption {
+            if serving.is_none() {
+                return Err(
+                    "live restore of an encrypted VM is not supported yet; restore it normally"
+                        .into(),
+                );
+            }
+            copy.spec.encryption = Some(
+                super::fresh_encryption(
+                    ctx,
+                    enc,
+                    copy.id,
+                    orbivisor_types::disk_key::Purpose::Disk,
+                )
+                .await?,
+            );
+        }
         made(ctx, task.id, |m| m.volumes.push(copy.id));
         ctx.cluster
             .create(&copy)
@@ -1269,6 +1300,7 @@ pub(super) async fn restore(
     }
     let mut new: Vm = Resource::new(name, backup.spec.vm_spec.clone());
     new.id = task.spec.target;
+    super::restored_tpm_key(ctx, &mut new, backup.spec.vm).await?;
     new.spec.folder = folder;
     let strict = apply_remap(ctx, &mut new.spec, remap)?;
     // 엔진이 준 라벨(DR 계획·실행)은 VM이 생기는 때부터 단다.

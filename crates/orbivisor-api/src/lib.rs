@@ -31,6 +31,7 @@ mod dpm_api;
 pub mod dr;
 mod drain;
 mod drift;
+mod encryption;
 mod energy;
 pub mod error;
 mod fan_out;
@@ -143,6 +144,7 @@ pub mod users;
 pub mod vip;
 mod vm_checks;
 mod vm_disks;
+mod vm_encrypt;
 pub mod vm_exports;
 mod vm_firmware;
 pub mod vm_imports;
@@ -595,6 +597,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vms::replicate_vm))
         .routes(routes!(vms::convert_template, vms::untemplate_vm))
         .routes(routes!(vm_firmware::reset_firmware))
+        .routes(routes!(vm_encrypt::encrypt_vm))
+        .routes(routes!(vm_encrypt::decrypt_vm))
         .routes(routes!(cpu::get_vm_cpu))
         .routes(routes!(numa::get_vm_numa))
         .routes(routes!(guest::get_guest))

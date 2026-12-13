@@ -350,11 +350,16 @@ impl IncomingMigrations {
                 continue;
             }
             let read = |e: orbivisor_cluster::ClusterError| e.to_string();
-            let name = self
-                .cluster
-                .get::<VolumeSpec>(m.volume)
-                .map_err(read)?
-                .map_or_else(|| m.volume.to_string(), |v| v.name);
+            let volume = self.cluster.get::<VolumeSpec>(m.volume).map_err(read)?;
+            // 암호화 볼륨(계획 103 §7)은 같은 DEK(같은 볼륨 id·기록)로 만든다 — 이 노드의 KEK로 푼다.
+            let key = match &volume {
+                Some(v) => {
+                    orbivisor_reconciler::resolve::volume_secret(self.config.keys.as_deref(), v)
+                        .map_err(|e| e.to_string())?
+                }
+                None => None,
+            };
+            let name = volume.map_or_else(|| m.volume.to_string(), |v| v.name);
             let pool = self
                 .cluster
                 .get_by_name::<StoragePoolSpec>(&m.pool)
@@ -370,10 +375,19 @@ impl IncomingMigrations {
             });
             migration_disks::write(dir, record)
                 .map_err(|e| format!("cannot record the disks to copy: {e}"))?;
-            match storage
-                .create_volume(&pool, m.volume, disk.size_bytes, m.format)
-                .await
-            {
+            let created = match &key {
+                Some(key) => {
+                    storage
+                        .create_encrypted_volume(&pool, m.volume, disk.size_bytes, m.format, key)
+                        .await
+                }
+                None => {
+                    storage
+                        .create_volume(&pool, m.volume, disk.size_bytes, m.format)
+                        .await
+                }
+            };
+            match created {
                 Ok(_) => {
                     let entry = record.volumes.last_mut().expect("just pushed");
                     entry.created = true;

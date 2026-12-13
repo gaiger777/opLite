@@ -145,6 +145,13 @@ pub(super) async fn replicate(ctx: &Ctx, id: Uuid, remote: &str, pool: &str) -> 
     if get_backup(ctx, id)?.is_some_and(|b| b.spec.store.is_some()) {
         return Box::pin(replicate_store(ctx, id, remote, pool)).await;
     }
+    // 암호화 볼륨의 풀 백업(계획 103-3)은 이 클러스터 KEK로만 풀린다 — 다른 클러스터에 보내도 되살리지 못한다.
+    if get_backup(ctx, id)?.is_some_and(|b| b.status.disks.iter().any(|d| d.encryption.is_some())) {
+        return Err(
+            "pool backups of encrypted disks cannot be replicated to another cluster (their keys stay in this cluster); back the VM up to a backup store instead"
+                .into(),
+        );
+    }
     let mut retried = false;
     loop {
         match replicate_chain(ctx, id, remote, pool, retried).await? {

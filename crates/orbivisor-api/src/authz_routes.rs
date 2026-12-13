@@ -502,6 +502,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("DELETE", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("POST", "/vms/{key}/firmware/reset", Object(Vm, VmConfig)),
+    // 암호화로 바꾸기·풀기(계획 103-3)
+    ("POST", "/vms/{key}/encrypt", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/decrypt", Object(Vm, VmConfig)),
     ("GET", "/vms/{key}/guest", Read(Vm)),
     ("GET", "/vms/{key}/cpu", Read(Vm)),
     // VM 읽기. 루트 `cluster.read`가 없으면 핸들러가 노드 이름·pCPU를 뺀다(계획 64).

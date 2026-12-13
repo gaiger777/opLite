@@ -1750,6 +1750,30 @@ fn fits_as(
     Ok(())
 }
 
+/// 암호화 VM(계획 103 §7)의 vTPM·디스크 볼륨의 KEK 가운데 노드가 알리지 않은(`status.crypto.ready_keks`) 첫 것
+pub(crate) fn missing_kek<'a>(
+    spec: &'a VmSpec,
+    inv: &'a Inventory,
+    node: &Node,
+) -> Option<&'a str> {
+    let ready = node
+        .status
+        .crypto
+        .as_ref()
+        .map_or(&[][..], |c| &c.ready_keks[..]);
+    let disks = spec.disks.iter().filter_map(|d| {
+        inv.volumes
+            .iter()
+            .find(|v| v.name == d.volume)
+            .and_then(|v| v.spec.encryption.as_ref())
+    });
+    spec.encryption
+        .iter()
+        .chain(disks)
+        .map(|e| e.kek_id.as_str())
+        .find(|k| !ready.iter().any(|r| r == k))
+}
+
 /// [`fits`]의 계획 94 전 조건(오버커밋 한도 빼고 — 템플릿·노드 상태·arch·디스크·네트워크·방화벽·QoS·TPM/SB·CPU·NUMA)
 fn base_fits(
     spec: &VmSpec,
@@ -1794,6 +1818,11 @@ fn base_fits(
     if !inv.reaches_disks(spec, node, moves) {
         return Err(format!(
             "node {name:?} cannot use the storage pools of the VM's disks"
+        ));
+    }
+    if let Some(kek) = missing_kek(spec, inv, node) {
+        return Err(format!(
+            "node {name:?} does not have the key encryption key {kek:?} of the encrypted VM (key provider unreachable or the key not shared yet)"
         ));
     }
     for m in moves {

@@ -212,7 +212,13 @@ pub async fn export_vm(
         .unwrap_or_else(|| default_backup_name(&vm.name, now()));
     check_name(&name)?;
     let pool = find_pool(&state, &req.pool)?;
-    audit.detail(format!("vm export {} → pool {}", vm.name, pool.name));
+    // 암호화 VM(계획 103 §7)의 내보내기는 평문 OVF·VMDK를 만든다 — 감사에 적는다(`vm.export`는 이미 admin만).
+    let plain = if vm.spec.encryption.is_some() {
+        " (plaintext export of encrypted VM)"
+    } else {
+        ""
+    };
+    audit.detail(format!("vm export {} → pool {}{plain}", vm.name, pool.name));
     state.authz.require_pool(&principal, &pool.name)?;
     if !is_file_pool(&pool) {
         return Err(ApiError::new(

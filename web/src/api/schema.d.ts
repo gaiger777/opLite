@@ -6527,6 +6527,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/decrypt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202). 암호화 VM이 아니면 409 `vm_not_encrypted`, vTPM 상태가 있으면
+         *     409 `vtpm_encrypted`(암호화된 TPM 상태를 평문으로 바꾸지 못한다 — TPM을 초기화한 뒤).
+         */
+        post: operations["decrypt_vm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/disks": {
         parameters: {
             query?: never;
@@ -6572,6 +6592,26 @@ export interface paths {
          *     알아야 한다(409 `cluster_upgrading`).
          */
         delete: operations["detach_disk"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vms/{key}/encrypt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 꺼진 평문 VM을 암호화 VM으로 바꿀 Task(`vm-encrypt`, 202): 디스크마다 같은 풀에 새 DEK의 암호화 볼륨으로 옮기고 vTPM도
+         *     암호화한다. 이미 암호화 VM이면 409 `vm_encrypted`, 공급자가 없으면 400 `no_key_provider`.
+         */
+        post: operations["encrypt_vm"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9196,6 +9236,11 @@ export interface components {
         };
         /** @description 백업에 담은 디스크 하나. VM 스펙의 디스크 순서를 따른다. */
         BackupDisk: {
+            /**
+             * @description 암호화 볼륨의 풀 백업(계획 103-3): 파일을 암호화한 볼륨 DEK의 감싼 사본(`shared_from` = 원래 볼륨 id — 붙는 자료).
+             *     VM·볼륨을 지워도 백업을 풀 수 있다. 보기에서 감싼 DEK를 뺀다. 평문 백업이면 뺀다.
+             */
+            encryption?: components["schemas"]["VolumeEncryption"];
             /** @description 백업 디렉터리 안의 파일 이름(`disk{i}.qcow2`) */
             file: string;
             /** @description 디스크 이름(`disk{i}`) */
@@ -12550,6 +12595,11 @@ export interface components {
          * @enum {string}
          */
         EmulatorPolicy: "shared" | "isolate";
+        /** @description `POST /vms/{key}/encrypt` 본문 */
+        EncryptVmRequest: {
+            /** @description 키 공급자 이름(없으면 기본 공급자) */
+            provider?: string;
+        };
         /** @description 만들기의 암호화: 셋 가운데 하나 — 새 키(`generate`), 복구 키 가져오기, 저장소 안 escrow를 암호 문구로 풀기 */
         EncryptionRequest: {
             /** @description 저장소 `keys/<지문>.json`을 풀 암호 문구 */
@@ -28816,6 +28866,13 @@ export interface components {
             kind: "vm-move-cold";
             /** Format: uuid */
             node: string;
+        } | {
+            /** @enum {string} */
+            kind: "vm-encrypt";
+            provider: string;
+        } | {
+            /** @enum {string} */
+            kind: "vm-decrypt";
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -31533,12 +31590,12 @@ export interface components {
         };
         /** @description 볼륨·VM의 감싼 DEK(봉투 암호화). 볼륨 스펙에 있으면 암호화 볼륨, VM 스펙에 있으면 암호화 VM(vTPM DEK)이다. */
         VolumeEncryption: {
-            /** @description DEK를 감싼 KEK의 id */
-            kek_id: string;
+            /** @description DEK를 감싼 KEK의 id(서버가 정한다) */
+            kek_id?: string;
             /** @description 감쌀 때의 nonce(12바이트, base64). `wrapped`와 함께 뺀다. */
             nonce?: string;
-            /** @description 키 공급자 이름 */
-            provider: string;
+            /** @description 키 공급자 이름. 만들기 본문에서는 쓸 공급자(비면 기본 공급자 — `{}`나 `{"provider": "…"}`만 받는다, 103-3). */
+            provider?: string;
             /**
              * Format: uuid
              * @description 블록 풀 원래 클론처럼 바탕 볼륨의 LUKS 머리를 함께 쓰면 그 볼륨 id(DEK를 감쌀 때 붙는 자료도 그 id — 103-3)
@@ -46019,6 +46076,36 @@ export interface operations {
             };
         };
     };
+    decrypt_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     attach_disk: {
         parameters: {
             query?: never;
@@ -46085,6 +46172,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    encrypt_vm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EncryptVmRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
             };
             "4XX": {
                 headers: {

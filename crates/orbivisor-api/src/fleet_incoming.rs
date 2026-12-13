@@ -336,6 +336,35 @@ async fn plan(
         }
         spec.nics.iter_mut().for_each(|n| n.ips.clear());
     }
+    // 암호화 VM(계획 103 §7): 원본의 감싼 DEK는 이 클러스터 KEK로 풀리지 않는다 — 이 클러스터의 기본 공급자로 VM(vTPM)과
+    // 볼륨마다 새 DEK를 만든다. 공급자가 없으면 409 `no_key_provider`.
+    let provider = match spec.encryption.take() {
+        Some(_) => {
+            require_feature(cluster, orbivisor_types::node::DISK_ENCRYPTION)?;
+            // vTPM 상태는 원본 클러스터의 vTPM DEK로 암호화돼 있어 이 클러스터의 새 DEK로 읽지 못한다.
+            if spec.tpm {
+                return Err(ApiError::conflict(
+                    "vtpm_encrypted",
+                    "moving an encrypted VM with a vTPM to another cluster is not supported yet",
+                ));
+            }
+            let p = crate::encryption::provider(state, "").map_err(|e| ApiError {
+                status: StatusCode::CONFLICT,
+                ..e
+            })?;
+            spec.encryption = Some(
+                crate::encryption::fresh(
+                    state,
+                    &p,
+                    req.vm.id,
+                    orbivisor_types::disk_key::Purpose::Tpm,
+                )
+                .await?,
+            );
+            Some(p)
+        }
+        None => None,
+    };
     // 배치·과다 할당 검사는 켜질 VM으로 한다(꺼진 채 옮겨도 대상 노드가 받는다 — 노드가 있어야 한다).
     spec.power = PowerState::Running;
     crate::vms::check_attachments(state, principal, &spec, None)?;
@@ -364,6 +393,12 @@ async fn plan(
             },
         );
         v.id = d.volume;
+        if let Some(p) = &provider {
+            v.spec.encryption = Some(
+                crate::encryption::fresh(state, p, v.id, orbivisor_types::disk_key::Purpose::Disk)
+                    .await?,
+            );
+        }
         v.status = VolumeStatus {
             phase: VolumePhase::Ready,
             incoming: true,

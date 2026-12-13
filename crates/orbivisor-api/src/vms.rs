@@ -13,6 +13,7 @@ use orbivisor_types::authz::Privilege;
 use orbivisor_types::authz_eval::AuthzTarget;
 use orbivisor_types::cloud_init::{PASSWORD_MASK, is_crypt_hash};
 use orbivisor_types::crypt::{CRYPT_SALT_CHARS, sha512_crypt};
+use orbivisor_types::disk_key::Purpose;
 use orbivisor_types::hotplug;
 use orbivisor_types::network::{Network, NetworkSpec, USER_NETWORK};
 use orbivisor_types::node::{
@@ -570,8 +571,18 @@ pub(crate) fn prepare_with(
     let current = inv.vms.iter().find(|v| v.id == id);
     hash_password(spec, current, !planned.preview)?;
     keep_masked_data(spec, current)?;
-    // 암호화(계획 103)는 본문으로 넣거나 바꾸지 않는다 — 저장된 값을 둔다(보기는 감싼 DEK를 뺀다).
-    spec.encryption = current.and_then(|v| v.spec.encryption.clone());
+    // 암호화(계획 103)는 고치기 본문으로 넣거나 바꾸거나 빼지 않는다 — 저장된 값을 둔다(보기는 감싼 DEK를 뺀다). 새 VM은
+    // 만드는 쪽(만들기 핸들러·복제)이 채운 값을 둔다.
+    match current {
+        Some(v) => spec.encryption = v.spec.encryption.clone(),
+        None if spec.encryption.as_ref().is_some_and(|e| e.is_request()) => {
+            return Err(ApiError::bad_request(
+                "encryption can be asked for only when creating a VM with POST /vms",
+            ));
+        }
+        None => {}
+    }
+    check_encrypted_disks(spec, &inv)?;
     check_replication(state, vm, &inv)?;
     // 이미 그 노드에 있는 VM(실행 중이거나 고정된 채 꺼진 VM)의 다른 고치기는 유지보수로 막지 않는다.
     if let Some(node_id) = vm.spec.node {
@@ -1491,6 +1502,36 @@ pub(crate) fn check_node_arch(node: &Node, spec: &VmSpec) -> Result<(), ApiError
     Ok(())
 }
 
+/// 암호화 VM(계획 103 §7)의 디스크 볼륨은 모두 암호화 볼륨이어야 한다(400 `disk_not_encrypted` — 암호화로 만들거나
+/// `vm encrypt`). CD-ROM 매체(ISO)는 평문이다.
+fn check_encrypted_disks(spec: &VmSpec, inv: &Inventory) -> Result<(), ApiError> {
+    if spec.encryption.is_none() {
+        return Ok(());
+    }
+    let plain: Vec<&str> = spec
+        .disks
+        .iter()
+        .filter(|d| {
+            inv.volumes
+                .iter()
+                .find(|v| v.name == d.volume)
+                .is_some_and(|v| v.spec.encryption.is_none())
+        })
+        .map(|d| d.volume.as_str())
+        .collect();
+    if plain.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::BAD_REQUEST,
+        "disk_not_encrypted",
+        format!(
+            "the VM is encrypted but volume {} is not; create its disks encrypted",
+            plain.join(", ")
+        ),
+    ))
+}
+
 /// 시작이 노드를 고를 수 있다: 노드가 없거나, 그 노드가 유지보수 중이거나 hard 배치 규칙을 어긴다(아래 시작의
 /// 닫힘과 같은 조건 — 잠그기 전에 보므로 그사이 바뀌면 부하 없이 고른다). 그때만 점수용 부하를 읽는다.
 fn start_picks(state: &AppState, vm: &Vm) -> Result<bool, ApiError> {
@@ -1548,6 +1589,11 @@ pub async fn create_vm(
         &mut vm.labels,
     )?;
     set_migrated_from(&mut vm.labels, migrated);
+    // 암호화 VM(계획 103 §7): 본문의 `spec.encryption` 요청(`{}`·`{"provider"}`)을 새 vTPM DEK로 채운다.
+    if let Some(req) = vm.spec.encryption.take() {
+        vm.spec.encryption =
+            Some(crate::encryption::fill(&state, &req, vm.id, Purpose::Tpm).await?);
+    }
     // 부하는 잠그기 전에 읽는다(리더가 아니면 리더에 물을 수 있다). 켜진 채 노드 없이 만들 때만 노드를 고른다.
     let picks = vm.spec.power == PowerState::Running && vm.spec.node.is_none();
     let scoring = score::scorer(&state, picks).await;

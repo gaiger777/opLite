@@ -244,6 +244,7 @@ async fn clone_and_restore_are_checked_before_the_task() {
             virtual_bytes: GIB,
             stored_bytes: 1,
             sha256: None,
+            encryption: None,
         }],
         ..BackupStatus::default()
     };

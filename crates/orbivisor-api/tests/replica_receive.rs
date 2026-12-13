@@ -113,6 +113,7 @@ async fn setup() -> Setup {
             listen_host: "127.0.0.1".into(),
             ports: 61000..=61009,
             replica_dir: dir.clone(),
+            keys: None,
         },
     );
     Setup {

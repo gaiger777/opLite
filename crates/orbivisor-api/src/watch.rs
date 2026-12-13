@@ -457,6 +457,22 @@ fn public(mut event: WatchEvent, writer: bool) -> WatchEvent {
                     }
                 }
             }
+            // 스냅샷·백업에 담긴 VM 스펙의 감싼 vTPM DEK, 백업 디스크의 감싼 DEK 사본(계획 103-3)
+            if *kind != Kind::Vm
+                && let Some(vm_spec) = value.pointer_mut("/spec/vm_spec")
+            {
+                orbivisor_types::key_provider::redact_encryption_json(vm_spec);
+            }
+            if *kind == Kind::Backup
+                && let Some(disks) = resource
+                    .status
+                    .get_mut("disks")
+                    .and_then(|d| d.as_array_mut())
+            {
+                disks
+                    .iter_mut()
+                    .for_each(orbivisor_types::key_provider::redact_encryption_json);
+            }
             resource.spec = value["spec"].take();
         }
         // 받기 Task의 URL(사용자 정보·쿼리)은 목록·조회 응답처럼 가린다.

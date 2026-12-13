@@ -150,6 +150,7 @@ pub async fn pool_backup(
             virtual_bytes: 8 << 30,
             stored_bytes: 27,
             sha256: None,
+            encryption: None,
         }],
         uefi_vars: false,
         created_at: 0,
