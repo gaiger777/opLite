@@ -18,13 +18,14 @@ beforeEach(() =>
   ),
 );
 
-const BANNER = "The live connection was lost – reconnecting. What you see may be out of date.";
-
-it("shows a banner above the page while the live connection is down", async () => {
+it("shows a banner with only a refresh button while the live connection is down", async () => {
   status = "offline";
   renderPage(<AppLayout />, { path: "*", url: "/vms" });
-  const banner = (await screen.findByText(BANNER)).closest("[data-offline-banner]");
+  const button = await screen.findByRole("button", { name: "Refresh" });
+  const banner = button.closest("[data-offline-banner]");
   expect(banner).not.toBeNull();
+  // "다시 연결하는 중" 같은 말 없이 단추만 있다
+  expect(banner).toHaveTextContent(/^Refresh$/);
   // 머리줄의 상태(role=status)가 읽어 주므로 띠는 역할이 없다.
   expect(banner).not.toHaveAttribute("role");
 });
@@ -43,11 +44,11 @@ it("has no banner while live", async () => {
   status = "live";
   renderPage(<AppLayout />, { path: "*", url: "/vms" });
   expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
-  expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
+  expect(document.querySelector("[data-offline-banner]")).toBeNull();
 });
 
-// 계획 85 §3.12: 평소의 "실시간" 점은 숨기고 끊겼을 때만 머리줄에 보인다
-it("shows the header connection status only while the live connection is lost", async () => {
+// 머리줄의 연결 상태는 화면 읽기에만 있다 — 끊김은 띠의 새로고침 단추로 보인다
+it("keeps the header connection status for screen readers only", async () => {
   status = "live";
   const { unmount } = renderPage(<AppLayout />, { path: "*", url: "/vms" });
   await screen.findByRole("navigation", { name: "Main" });
@@ -63,6 +64,7 @@ it("shows the header connection status only while the live connection is lost", 
   renderPage(<AppLayout />, { path: "*", url: "/vms" });
   await screen.findByRole("navigation", { name: "Main" });
   const lost = screen.getByRole("banner").querySelector<HTMLElement>("[data-live]")!;
-  expect(lost).toHaveTextContent("Disconnected · reconnecting");
-  expect(lost.querySelector(".rounded-full")).toHaveClass("bg-danger");
+  expect(lost).toHaveTextContent("Live connection lost");
+  expect(lost.firstElementChild).toHaveClass("sr-only");
+  expect(lost.querySelector(".rounded-full")).toBeNull();
 });

@@ -1,13 +1,4 @@
-import {
-  Bell,
-  House,
-  ListChecks,
-  Menu,
-  Monitor,
-  RefreshCw,
-  ShieldOff,
-  WifiOff,
-} from "lucide-react";
+import { Bell, House, ListChecks, Menu, Monitor, RefreshCw, ShieldOff } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
@@ -361,7 +352,7 @@ function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }
 
 /**
  * 실시간 연결이 끊긴 동안 본문 위의 띠(설계 §5.5). 화면 읽기 프로그램에는 머리줄 `LiveBadge`(role=status)가
- * 이미 알리므로 여기는 역할을 두지 않는다. 저절로 다시 붙기를 기다리지 않고 바로 새로 읽을 수 있게 새로고침 단추를 둔다.
+ * 이미 알리므로 여기는 역할을 두지 않는다. "다시 연결하는 중" 같은 말은 연결되고 있다고 착각하게 하므로 새로고침 단추만 둔다.
  */
 function OfflineBanner() {
   const { t } = useTranslation();
@@ -371,10 +362,8 @@ function OfflineBanner() {
   return (
     <div
       data-offline-banner
-      className="flex items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
+      className="flex items-center justify-end rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg"
     >
-      <WifiOff aria-hidden className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1">{t("live.banner")}</span>
       <button
         type="button"
         onClick={() => window.location.reload()}
@@ -388,22 +377,15 @@ function OfflineBanner() {
 }
 
 /**
- * 실시간 연결이 끊긴 동안만 보이는 머리줄 표시(계획 85 §3.12 — 평소의 "실시간" 점은 뜻이 약해 숨긴다). `role=status` 자리는
- * 늘 있어 끊김·다시 이어짐을 화면 읽기 프로그램이 읽는다(이어지면 "실시간"을 한 번 읽고 눈에는 없다).
+ * 머리줄의 연결 상태 알림 자리. 눈에는 보이지 않는다(계획 85 §3.12 — 평소의 "실시간" 점은 뜻이 약하고, 끊김은 본문 위 띠의
+ * 새로고침 단추가 보인다). `role=status` 자리는 늘 있어 끊김·다시 이어짐을 화면 읽기 프로그램이 읽는다.
  */
 function LiveBadge() {
   const { t } = useTranslation();
   const status = useLiveStatus();
   return (
-    <span role="status" data-live={status} className="flex items-center text-xs text-warning-fg">
-      {status === "offline" ? (
-        <span className="flex items-center gap-2 px-2">
-          <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />
-          <span className="max-sm:sr-only">{t("live.offline")}</span>
-        </span>
-      ) : (
-        <span className="sr-only">{t(`live.${status}`)}</span>
-      )}
+    <span role="status" data-live={status}>
+      <span className="sr-only">{t(`live.${status}`)}</span>
     </span>
   );
 }
