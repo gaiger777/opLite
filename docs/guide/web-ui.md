@@ -40,8 +40,8 @@
 
 | 묶음 | 항목 → 주소(화면 안 탭은 \|) |
 |---|---|
-| 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 폴더 `/inventory`(계획 83 — [폴더와 권한](folders.md#웹-화면)) · 경보 `/alerts`(규칙·보낸 알림은 화면 안 탭) · 작업 `/tasks` |
-| 가상 머신 | 가상 머신 `/vms`(폴더로 보기 → `/inventory?kind=vm`) · 템플릿 `/templates` · 이미지·ISO(`/images` \| `/isos`) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
+| 개요 | 대시보드 `/`(큰 인프라 맵은 대시보드의 넓은 서랍 `/?map=1` — 옛 `/cluster/map`은 넘기기) · 공간 `/inventory`(계획 83·102 — [공간과 권한](folders.md#웹-화면)) · 경보 `/alerts`(규칙·보낸 알림은 화면 안 탭) · 작업 `/tasks` |
+| 가상 머신 | 가상 머신 `/vms`(공간으로 보기 → `/inventory?kind=vm`) · 템플릿 `/templates` · 이미지·ISO(`/images` \| `/isos`) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
 | 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
 | 기록 | 변경 기록 `/history` · 코드로 관리 `/apply-sets`(루트 `system.read`) |
@@ -61,15 +61,15 @@
   작업·메뉴)이고, "메뉴"가 같은 사이드바를 서랍으로 연다(관리는 서랍에서도 아래 고정).
 - **화면 안 탭.** 한 항목에 화면이 둘 이상이면(라우터 | 유동 IP 등) 그 목록 화면 위에 탭이 보인다. 상세 화면(VM·노드·풀 등)
   안의 탭은 그대로다.
-- **목록 | 폴더.** 모든 VM·스토리지 풀·네트워크 목록의 오른쪽 위 아이콘 두 개(목록으로 보기 | 폴더로 보기)의 폴더 쪽은 개요 ›
-  폴더(`/inventory`)를 그 종류로 걸러 연다(계획 83 — 모든 종류의 트리·섞인 내용·옆 칸 요약·권한·할당량·기록 한 화면). 옛
+- **목록 | 공간.** 모든 VM·스토리지 풀·네트워크 목록의 오른쪽 위 아이콘 두 개(목록으로 보기 | 공간으로 보기)의 공간 쪽은 개요 ›
+  공간(`/inventory`)을 연다(계획 83·102 — 공용·공간 트리·섞인 내용·옆 칸 요약·구성원·할당량·기록 한 화면). 옛
   `/vm-folders`·`/network-folders`·`/storage-folders`(상세 포함)는 이리로 넘어온다. VM 상세에는 "권한" 탭이, 풀·네트워크는
-  상세 서랍의 권한 탭(행 ⋯ 메뉴의 "권한"이 그 탭으로 연다)이 있다([폴더와 권한](folders.md#웹-화면)).
+  상세 서랍의 권한 탭(행 ⋯ 메뉴의 "권한"이 그 탭으로 연다)이 있다([공간과 권한](folders.md#웹-화면)).
 - **창 높이.** 창 높이가 960px 이하면 사이드바 한 줄이 28px이 되어 1440×900에서 위 메뉴 16개가 스크롤 없이 다 보인다.
 - **권한.** 화면은 `/permissions/mine`(전역 역할과 폴더·객체 grant를 합친 내 권한)으로 **객체마다** 할 수 있는 동작만 보인다.
   루트에서 읽을 수 없는 종류의 항목(노드·Ceph·보안 그룹·백업 일정·HA·배치·관리 › 일반·구독 등)은 숨기고, 보이는 항목이 하나도
   없는 묶음도 숨긴다. 숨긴 화면의 주소를 바로 열면 "이 화면을 볼 권한이 없습니다"다. 폴더 권한만 있는 사용자는 목록·트리·팔레트에
-  자기 폴더의 것만 본다. 서버가 실제로 막는 것은 그대로다([폴더와 권한](folders.md)).
+  자기 폴더의 것만 본다. 서버가 실제로 막는 것은 그대로다([공간과 권한](folders.md)).
 - **상세 화면은 그 항목에 속한다.** `/vms/web`·`/vms/web/edit`·`/vms/-new`는 가상 머신,
   `/nodes/node1`은 노드·클러스터, `/inventory`는 개요 › 폴더, `/security-groups/web`은 방화벽, `/imports/x`·
   `/vmware-migrations/x`는 이전·가져오기(이동 경로 "이전 › 이전·가져오기 › <이름>"), `/remotes/dr`(원격 클러스터의 VM)은 원격 클러스터·복제,

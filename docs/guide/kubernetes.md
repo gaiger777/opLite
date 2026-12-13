@@ -112,7 +112,7 @@ helm install orbivisor-csi k8s/charts/orbivisor-csi -n kube-system --kubeconfig 
   관리 클러스터·작업 클러스터 파드가 닿는 주소로 로그인한 뒤 만든다(`127.0.0.1`로 로그인했으면 쓸 수 없다).
 - **레이블 울타리**(서버 쪽): 울타리 토큰은 VM·볼륨·볼륨 스냅샷·LB를 만들 때 울타리 레이블을 붙이고, 바꾸기·지우기·붙이기·켜기는
   그 레이블이 있는 것만, 울타리 레이블을 지우거나 바꾸지 못한다 — **403** `fence_violation`. 같은 풀·같은 SDN을 나눠 쓰는
-  클러스터끼리 서로의 PV를 지우거나 붙일 수 없다. 자세한 규칙은 [폴더와 권한](folders.md#api-토큰의-범위).
+  클러스터끼리 서로의 PV를 지우거나 붙일 수 없다. 자세한 규칙은 [공간과 권한](folders.md#api-토큰의-범위).
 - `--rotate`는 옛 토큰을 지우고 같은 이름으로 새로 만든다(새 Secret을 다시 넣는다). 다시 불러도 빠진 grant만 채운다.
 - 만료 30일 앞에 경보 조건 `token_expiring`이 울린다.
 - **지우는 명령은 없다.** 클러스터를 다 지운 뒤 사용자 셋(`orbivisorctl user delete k8s-<클러스터>-capi` …), 그 토큰·grant,

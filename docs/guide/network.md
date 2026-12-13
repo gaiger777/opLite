@@ -618,7 +618,7 @@ OVN 포트 상태를 읽지 않음)다.
   `subnet_in_use`도 읽을 수 있는 VM만 이름으로 대고 나머지는 수로 댄다.
 - **권한.** SDN 네트워크는 VXLAN처럼 노드 자원이 아니라서 네트워크 폴더의 `network.config`로 만들고 바꾸고 지운다. NIC
   붙이기와 `ip=` 고르기는 그 네트워크의 `network.assign`, `ips` 보기는 네트워크 읽기다. 네트워크 폴더가 곧 테넌트다
-  ([폴더와 권한](folders.md)).
+  ([공간과 권한](folders.md)).
 
 ### VM NIC 주소
 
@@ -1342,7 +1342,7 @@ orbivisorctl alert rule create gw --condition sdn_gateway_unavailable --for 30s 
 
 ### 폴더 권한과 할당량
 
-라우터·유동 IP·부하 분산기·옮기기는 **네트워크 폴더**에 산다(네트워크 폴더가 테넌트, [폴더와 권한](folders.md)).
+라우터·유동 IP·부하 분산기·옮기기는 **네트워크 폴더**에 산다(네트워크 폴더가 테넌트, [공간과 권한](folders.md)).
 
 | 일 | 필요한 것 |
 |---|---|
