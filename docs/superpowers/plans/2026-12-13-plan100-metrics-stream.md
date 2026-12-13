@@ -1,4 +1,4 @@
-<!-- 상태: 100-4 완료, 100-5 다음 -->
+<!-- 상태: 완료(100-1~5) -->
 # Orbivisor 계획 100: 지표 실시간 스트림(watch 연결에 싣기)과 API HTTP/2
 
 **Goal:** 웹 차트 지표를 노드 → API 노드 → 브라우저로 밀어 준다. 지금의 `/watch` WebSocket에 싣고, 끊기면 폴링, 다시 이어지면
@@ -17,9 +17,9 @@
 | 100-5 | 문서(아키텍처·web-ui·앞단 프록시), 규모 시험, 실험실 | 실험실 |
 
 ## 완료 기준
-- [ ] API가 h2로 REST·WebSocket(watch·콘솔·원격 중계)을 준다, h1 클라이언트도 그대로
-- [ ] 1시간 차트가 스트림으로 점을 더하고, 끊기면 폴링, 다시 이어지면 한 번 메운다
-- [ ] fmt·clippy·전체 Rust·웹·main CI·실험실 배포
+- [x] API가 h2로 REST·WebSocket(watch·콘솔·원격 중계)을 준다, h1 클라이언트도 그대로
+- [x] 1시간 차트가 스트림으로 점을 더하고, 끊기면 폴링, 다시 이어지면 한 번 메운다
+- [x] fmt·clippy·전체 Rust·웹·main CI·실험실 배포
 
 ## 실행 후 기록
 ### 100-1 (2026-12-13)
@@ -73,3 +73,14 @@
   `gap`이면 한 번 다시 읽음. 스트림 중이면 `refetchInterval` 1분(요약 `stats`·`pct`를 새로), 아니면 지금처럼 5초.
 - 시험: `metricsStream.test.ts`(칸 넣기·겹침·빈 칸, 모으기 묶음·첫 점·틈·끊김·거절), `LiveProvider.test.tsx`(쿼리, 구독 메시지, 첫 점
   더하고 한 번 다시 읽기, 다음 점 더하기), API `metrics_stream`이 `values`를 본다.
+
+### 100-5 (2026-12-13)
+- main CI: 100-1(eae6aebf) 모든 작업 통과 — linux-kvm 브라우저 e2e가 Chrome h2로 watch·콘솔 WebSocket을 쓴다. 100-2~4는 c29ed812.
+- 실험실(svc01·svc02, c29ed812 배포): `curl --http2`가 `http_version` 2. svc01 API의 watch(`metrics=true`, 토큰)에 svc02 노드·svc02의
+  VM(`san-vm`)·svc01 노드·svc01의 VM(`test-vm`)을 구독하니 3초 안에 첫 점, 그 뒤 5초마다 넷 모두(svc02 것은 peer `StreamMetrics`,
+  svc01 것은 저장소 방송) `values`와 함께 왔다. 시험 토큰은 지웠다.
+- 규모: API 시험 `many_connections_share_one_stream_per_node` — 연결 50개가 같은 노드를 구독해도 노드 흐름(방송 구독)은 하나, 모두
+  닫으면 흐름도 닫힌다.
+- 남은 것: 앞단 HAProxy h2(`alpn h2,http/1.1`)는 실험실에 HAProxy가 없어 보지 않았다. 롤링 업그레이드 중 앞단이 API 노드 여럿을
+  나눠 주면 새 번들의 `metrics=true`(·`heartbeat=true`)를 옛 노드가 400으로 거절할 수 있다(하트비트와 같은 위험 — 업그레이드가 끝나면
+  풀린다).

@@ -194,6 +194,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 orbivisorctl.workspace = true
+native-tls.workspace = true
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
 orbivisor-store = { workspace = true, features = ["test-util"] }
 base64.workspace = true
 rcgen.workspace = true
