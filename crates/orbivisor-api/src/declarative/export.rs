@@ -161,17 +161,46 @@ pub(crate) fn find(
     kind: ManifestKind,
     key: &str,
 ) -> Result<Live, ApiError> {
-    let found = match key.parse::<Uuid>() {
-        Ok(id) => world.by_id(kind, id),
-        Err(_) => world.objects.get(&(kind, key.to_string())),
-    };
-    found
+    let get = |key: &str| {
+        match key.parse::<Uuid>() {
+            Ok(id) => world.by_id(kind, id),
+            Err(_) => world.objects.get(&(kind, key.to_string())),
+        }
         .filter(|l| readable(state, principal, l))
         .cloned()
+    };
+    get(key)
+        .or_else(|| legacy_key(state, kind, key).and_then(|(k, _)| get(&k)))
         .ok_or_else(|| ApiError::not_found(format!("{} {key:?} not found", kind.as_str())))
 }
 
-/// `GET /manifests/{kind}/{key}`
+/// 종류 폴더 경로(`vm:/teamA`)를 공간 경로(`workspace:/teamA`)로. 종류 폴더 경로가 아니면 None
+fn as_workspace_path(s: &str) -> Option<String> {
+    let (tree, path) = s.split_once(':')?;
+    matches!(tree, "vm" | "network" | "storage" | "host").then(|| format!("workspace:{path}"))
+}
+
+/// 종류 폴더가 없어진 뒤(계획 102, 모든 노드가 `spaces-only`) 옛 열쇠 — 폴더 `vm:/teamA`, 폴더 grant `user:a operator
+/// vm:/teamA` — 를 같은 경로의 공간 열쇠로. (새 열쇠, 옛 경로)이고 해당이 없으면 None
+fn legacy_key(state: &AppState, kind: ManifestKind, key: &str) -> Option<(String, String)> {
+    if !crate::folders::spaces_only(state).unwrap_or(false) {
+        return None;
+    }
+    match kind {
+        ManifestKind::Folder => as_workspace_path(key).map(|k| (k, key.to_string())),
+        ManifestKind::Grant => {
+            let mut parts: Vec<&str> = key.split(' ').collect();
+            let target = parts.get(2)?.to_string();
+            let new = as_workspace_path(&target)?;
+            parts[2] = &new;
+            Some((parts.join(" "), target))
+        }
+        _ => None,
+    }
+}
+
+/// `GET /manifests/{kind}/{key}`. 옛 열쇠로 공간을 찾았으면 문서도 물은 꼴로 돌려준다(폴더 `kind`, grant `target`·이름 —
+/// Terraform 상태가 바뀐 것으로 보지 않게, 계획 102).
 pub(crate) fn one(
     state: &AppState,
     principal: &Principal,
@@ -181,5 +210,21 @@ pub(crate) fn one(
     let kind = parse_kind(kind)?;
     let world = World::load(&state.cluster)?;
     let live = find(state, principal, &world, kind, key)?;
-    Ok(document(&world, &live, false))
+    let mut doc = document(&world, &live, false);
+    if !world.objects.contains_key(&(kind, key.to_string()))
+        && let Some((_, old)) = legacy_key(state, kind, key)
+    {
+        match kind {
+            ManifestKind::Folder => {
+                let tree = old.split_once(':').map_or("", |(t, _)| t);
+                doc.spec["kind"] = Value::String(tree.into());
+            }
+            ManifestKind::Grant => {
+                doc.spec["target"] = Value::String(old);
+                doc.metadata.name = super::kinds::grant::export_name(key);
+            }
+            _ => {}
+        }
+    }
+    Ok(doc)
 }

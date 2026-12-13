@@ -154,6 +154,14 @@ fn key(d: &Doc) -> String {
     )
 }
 
+/// 열쇠 `key`인 grant 문서의 이름(`grant-` + 열쇠 SHA-256의 앞 12자리)
+pub(crate) fn export_name(key: &str) -> String {
+    format!(
+        "grant-{}",
+        &hex::encode(Sha256::digest(key.as_bytes()))[..12]
+    )
+}
+
 fn builtin(name: &str) -> Option<Role> {
     BUILTIN.into_iter().find(|r| r.as_str() == name)
 }
@@ -296,8 +304,7 @@ impl Adapter for GrantAdapter {
     }
 
     fn export_name(&self, _live: &Live, spec: &Value) -> String {
-        let k = parse(spec).map(|d| key(&d)).unwrap_or_default();
-        format!("grant-{}", &hex::encode(Sha256::digest(k.as_bytes()))[..12])
+        export_name(&parse(spec).map(|d| key(&d)).unwrap_or_default())
     }
 
     /// 바꾸는 길이 없다(열쇠가 내용 전체라 같은 열쇠의 spec은 같다 — 레이블만 쓴다)
