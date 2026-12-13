@@ -1,4 +1,4 @@
-<!-- 상태: 100-1 완료, 100-2 다음 -->
+<!-- 상태: 100-2 완료, 100-3 다음 -->
 # Orbivisor 계획 100: 지표 실시간 스트림(watch 연결에 싣기)과 API HTTP/2
 
 **Goal:** 웹 차트 지표를 노드 → API 노드 → 브라우저로 밀어 준다. 지금의 `/watch` WebSocket에 싣고, 끊기면 폴링, 다시 이어지면
@@ -32,3 +32,14 @@
 - `RemoteClient`(클러스터 사이)·orbivisorctl(reqwest, http2 기능 없음)은 h1 그대로.
 - 앞단: nginx 예(`proxy_http_version 1.1`)는 그대로, HAProxy는 `alpn h2,http/1.1`을 더하면 브라우저 쪽도 h2(실험실에 HAProxy가
   없어 확인하지 않음). 브라우저 h2 WebSocket은 linux-kvm 브라우저 e2e(Chrome, 노드 TLS)가 본다.
+
+### 100-2 (2026-12-13)
+- `MetricsStore::push_tick(at, node, vms)`가 샘플러의 `push_node`·`push_vm` 고리를 갈음한다: 넣고, 구독자가 있을 때만 묶음
+  `orbivisor_peer::MetricsTick { at, node, vms }`을 `broadcast`(버퍼 4)로 보낸다(없으면 복사도 없다).
+- `MetricsSource::subscribe()`(기본 `None`), `StoreSource`가 저장소 방송을 준다. 시험 가짜 지표들은 그대로.
+- peer `StreamMetrics(StreamMetricsRequest { node, vms }) → stream MetricsTick`(JSON 서버 스트림, bulk 레인). 서버는
+  `MetricsTick::select`로 바란 것만, 남는 것이 없는 틱은 보내지 않고, 뒤처지면(`Lagged`) 다음 틱부터. 소스가 없거나 밀어 주지
+  않으면 `unimplemented` → 클라이언트 `Peers::stream_metrics`가 `Ok(None)`.
+- 기능 `metrics-stream`(`FEATURES` 끝). 옛 노드에 `ReadMetrics`로 묻는 폴백은 API 노드의 `MetricsRouter` 일이라 100-3에서.
+- 시험: 저장소 `a_tick_is_stored_and_sent_to_subscribers`, peer `metrics_ticks_are_streamed_from_a_member`(고르기·빈 틱 빼기·
+  옛 노드 `None`·멤버 아님 403).

@@ -1,10 +1,16 @@
 //! 지표 읽기의 노드 사이 RPC: 한 노드의 API가 다른 노드의 메모리에 있는 지표를 읽는다(`ReadMetrics`).
 //! 계획 60: 그 노드의 기록 파일을 범위로 읽고(`ReadMetricsHistory`), VM 기록 파일을 VM의 새 주인 노드에 밀어
-//! 넘긴다(`PushMetricsHistory`). 읽는 쪽 처리는 opld가 [`MetricsSource`]로 넣는다.
+//! 넘긴다(`PushMetricsHistory`). 계획 100-2: 틱마다 새 표본을 밀어 준다(`StreamMetrics`). 읽는 쪽 처리는 opld가
+//! [`MetricsSource`]로 넣는다.
+
+use std::sync::Arc;
 
 use bytes::{BufMut, Bytes};
-use orbivisor_types::metrics::{HistoryQuery, HistoryReply, MetricsQuery, NodeSeries, VmSeries};
+use orbivisor_types::metrics::{
+    HistoryQuery, HistoryReply, MetricsQuery, NodeSample, NodeSeries, VmSample, VmSeries,
+};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 use tonic::codec::EncodeBuf;
 use tonic::{Code, Status};
 use uuid::Uuid;
@@ -18,6 +24,43 @@ pub struct MetricsReply {
     pub node: Option<NodeSeries>,
     /// `Vm`을 물었을 때 그 노드에서 잰 VM의 점들(잰 적이 없으면 비어 있다)
     pub vms: Vec<VmSeries>,
+}
+
+/// `StreamMetrics` 요청: 받을 것(계획 100-2). `vms`가 비면 VM 표본은 없다. 구독을 바꾸려면 새 스트림을 연다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamMetricsRequest {
+    /// 이 노드의 표본
+    pub node: bool,
+    /// 이 VM들의 표본(이 노드에서 재는 것만 온다)
+    pub vms: Vec<Uuid>,
+}
+
+/// 한 번 잰 틱의 새 표본들(계획 100-2). 노드 id는 받는 쪽이 안다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetricsTick {
+    /// 잰 시각(유닉스 밀리초)
+    pub at: i64,
+    /// 이 노드의 표본(첫 측정·카운터가 줄면 없다, 요청이 바라지 않으면 없다)
+    pub node: Option<NodeSample>,
+    /// 이 노드에서 잰 VM 표본들
+    pub vms: Vec<(Uuid, VmSample)>,
+}
+
+impl MetricsTick {
+    /// 요청이 바란 것만 남긴다. 남은 것이 없으면 `None`이다.
+    pub fn select(&self, req: &StreamMetricsRequest) -> Option<Self> {
+        let node = self.node.clone().filter(|_| req.node);
+        let vms: Vec<_> = (self.vms.iter())
+            .filter(|(id, _)| req.vms.contains(id))
+            .cloned()
+            .collect();
+        (node.is_some() || !vms.is_empty()).then_some(Self {
+            at: self.at,
+            node,
+            vms,
+        })
+    }
 }
 
 /// 밀어 넘기는 VM 기록 파일 하나의 최대 크기. VM 파일은 420 KiB다(계획 60 설계 §6은 336 KiB — 계획 81에서 할당 칸 둘).
@@ -84,6 +127,11 @@ pub trait MetricsSource: Send + Sync {
     fn push_history(&self, vm: Uuid, bytes: &[u8]) -> Result<(), HistoryError> {
         let _ = (vm, bytes);
         Err(HistoryError::Unsupported)
+    }
+
+    /// 틱마다 새 표본을 받는다(계획 100-2). 기본은 밀어 주지 않는 노드(`None` — `StreamMetrics`는 `unimplemented`)다.
+    fn subscribe(&self) -> Option<broadcast::Receiver<Arc<MetricsTick>>> {
+        None
     }
 }
 

@@ -582,12 +582,7 @@ impl Sampler {
             let cluster = self.cluster.clone();
             attach_gpus(read, node.as_mut(), &mut vms, |w| co2_rate(&cluster, w, t));
         }
-        if let Some(sample) = node {
-            self.store.push_node(sample);
-        }
-        for (id, sample) in vms {
-            self.store.push_vm(id, sample);
-        }
+        self.store.push_tick(t, node, vms);
         self.store.prune(t);
         // 리스 갱신이 리더에 실어 보낼 부하 요약(설계 §8.3). 위트니스도 보낸다(리더가 대상에서 뺀다). 노드 CPU도 사용
         // 메모리도 없으면(시작 직후·`/proc` 읽기 실패) 보내지 않는다(리더는 요약이 없는 노드로 본다).

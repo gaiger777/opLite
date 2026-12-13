@@ -283,6 +283,17 @@ fn main() {
                 .server_streaming()
                 .build(),
         )
+        // 계획 100-2: 틱마다 새 표본(JSON 서버 스트림)
+        .method(
+            Method::builder()
+                .name("stream_metrics")
+                .route_name("StreamMetrics")
+                .input_type("crate::metrics::StreamMetricsRequest")
+                .output_type("crate::metrics::MetricsTick")
+                .codec_path("crate::codec::JsonCodec")
+                .server_streaming()
+                .build(),
+        )
         .method(
             Method::builder()
                 .name("follow")
