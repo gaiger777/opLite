@@ -300,3 +300,5 @@
 1 e563eea3998956e5e9d97d87b1ccc43515efcc062cc2705f553f98fa77780a61
 # 계획 102-3: SecurityGroupSpec.folder(기능 spaces-only로 막힘, 없으면 안 씀) → 앞 판이 풂, 같은 번호
 1 ee5abe9bfcd39efacf2361de5053f68134b9be8deef2bf96caf84bbe20597930
+# 계획 102-4: 인벤토리 개수에 security_group(API 응답만, 저장 자료 그대로) → 같은 번호
+1 d829f9ed9347d8447f99129808993b11400b9bd768a1a3cfefc0253a2bef51fe
