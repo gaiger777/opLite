@@ -22,7 +22,7 @@ func TestGpuKindsAndVmGpuFields(t *testing.T) {
 		},
 		"node_group": {
 			"nodes": StringList, "selector": String, "auto_gpu": Dynamic, "reserve": Dynamic,
-			"description": String, "metadata": StringMap,
+			"description": String, "metadata": StringMap, "ha_reserve": Dynamic,
 		},
 	}
 	manifest := map[string]string{"gpu_pool": "GpuPool", "node_group": "NodeGroup"}

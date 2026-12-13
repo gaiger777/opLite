@@ -285,7 +285,9 @@ var Kinds = []*Kind{
 			{Name: "reserve", Type: Dynamic, Description: "Keep the nodes for GPU VMs: `{ \"for\" = \"gpu\", mode = \"soft\", weight = 80 }` (`soft` — the default — is a placement penalty, `hard` keeps other VMs out), or for VMs with a label: `{ \"for\" = { labels = \"team=ml\" } }`."},
 			{Name: "description", Type: String},
 			{Name: "metadata", Type: StringMap, Description: "Free key/value metadata."},
+			{Name: "ha_reserve", Type: Dynamic, Description: "Group N+1 (plan 101): HA failover room kept on the group's own nodes for VMs placed on it hard, e.g. `{ nodes = 1 }`."},
 		},
+		Excluded: map[string]string{"folder": "the host folder or workspace (move it with `orbivisorctl folder members move`)"},
 	},
 	{
 		TypeName:    "gpu_pool",

@@ -351,6 +351,9 @@
       "power": {
         "standby": "Power management put node {{key}} in standby",
         "wake": "Power management woke node {{key}}"
+      },
+      "folder": {
+        "convert": "Kind folder converted to a workspace"
       }
     },
     "ui": {

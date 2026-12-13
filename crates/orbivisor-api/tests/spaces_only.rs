@@ -277,3 +277,43 @@ async fn kind_folders_become_workspaces_without_widening_access() {
     let (_, vms) = admin.get("/folders?kind=vm").await;
     assert_eq!(vms["items"].as_array().unwrap().len(), 8, "{vms}");
 }
+
+/// 선언형(Terraform): 바꾼 뒤에도 옛 열쇠 — 폴더 `vm:/tf`, grant `… vm:/tf` — 로 적용하고 읽는다. 문서는 공간으로 적용되고,
+/// 옛 열쇠로 읽으면 물은 꼴(`kind: vm`, `target: vm:/tf`)로 돌려준다 — 상태가 바뀐 것으로 보지 않게.
+#[tokio::test]
+async fn old_folder_keys_in_manifests_find_the_workspace() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .post(
+            "/users",
+            json!({ "name": "alice", "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let doc = |kind: &str, name: &str, spec: Value| json!({ "apiVersion": "orbivisor.io/v1", "kind": kind, "metadata": { "name": name }, "spec": spec });
+    let docs = json!({ "documents": [
+        doc("Folder", "tf", json!({ "kind": "vm" })),
+        doc("Grant", "alice-tf", json!({ "user": "alice", "role": "operator", "target": "vm:/tf" })),
+    ] });
+    let (status, started) = admin.post("/apply", docs.clone()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    admin.wait_task(&started["task"]).await;
+    let (_, folders) = admin.get("/folders").await;
+    assert_eq!(
+        folders["items"][0]["spec"]["kind"], "workspace",
+        "{folders}"
+    );
+    let (status, f) = admin.get("/manifests/Folder/vm:%2Ftf").await;
+    assert_eq!(status, StatusCode::OK, "{f}");
+    assert_eq!(f["spec"]["kind"], "vm", "{f}");
+    let (status, g) = admin
+        .get("/manifests/Grant/user:alice%20operator%20vm:%2Ftf")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{g}");
+    assert_eq!(g["spec"]["target"], "vm:/tf", "{g}");
+    // 다시 세우면 바뀔 것이 없다.
+    let (status, plan) = admin.post("/apply?dry_run=true", docs).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(plan["summary"]["unchanged"], 2, "{plan}");
+}

@@ -263,7 +263,10 @@ func (a api) folderID(ctx context.Context, path string) (id string, made bool, e
 	for _, name := range strings.Split(strings.Trim(path, "/"), "/") {
 		found := ""
 		for _, f := range all {
-			if f.Spec.Kind == "vm" && f.Spec.Parent == parent && strings.EqualFold(f.Spec.Name, name) {
+			// A VM folder or a workspace (plan 102: servers turn VM folders into workspaces and make a
+			// workspace for kind "vm").
+			vmish := f.Spec.Kind == "vm" || f.Spec.Kind == "workspace"
+			if vmish && f.Spec.Parent == parent && strings.EqualFold(f.Spec.Name, name) {
 				found = f.ID
 			}
 		}

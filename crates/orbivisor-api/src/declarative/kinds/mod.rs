@@ -12,7 +12,7 @@ mod certificate;
 mod floating_ip;
 mod folder;
 mod gpu_pool;
-mod grant;
+pub(crate) mod grant;
 mod group;
 mod ha_check;
 mod ha_group;

@@ -280,7 +280,8 @@ func (s *Server) folder(t testing.TB, name, parent string) string {
 	}
 	must(t, s.Admin.Get(ctx, "/folders", nil, &l))
 	for _, f := range l.Items {
-		if f.Spec.Name == name && f.Spec.Kind == "vm" && f.Spec.Parent == parent {
+		vmish := f.Spec.Kind == "vm" || f.Spec.Kind == "workspace" // plan 102: kind "vm" makes a workspace
+		if f.Spec.Name == name && vmish && f.Spec.Parent == parent {
 			return f.ID
 		}
 	}

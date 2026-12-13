@@ -310,17 +310,29 @@ pub async fn apply(
         .authz
         .require_anywhere(&principal, Privilege::SystemRead)?;
     let (req, mut documents) = read_request(body).await?;
-    // 계획 102: 종류 폴더가 없어졌으므로 폴더 문서의 종류(`vm`·`network`…)는 공간으로 읽는다(같은 경로의 공간과 맞는다).
+    // 계획 102: 종류 폴더가 없어졌으므로 폴더 문서의 종류(`vm`·`network`…)와 grant의 폴더 대상(`vm:/teamA`)은 공간으로
+    // 읽는다(같은 경로의 공간과 맞는다).
     if crate::folders::spaces_only(&state)? {
-        for doc in documents
-            .iter_mut()
-            .filter(|d| d.kind == ManifestKind::Folder)
-        {
-            if let Some(kind) = doc.spec.get_mut("kind")
-                && kind.as_str().is_some_and(|k| k != "workspace")
-            {
-                *kind = serde_json::Value::String("workspace".into());
-            }
+        for doc in &mut documents {
+            let field = match doc.kind {
+                ManifestKind::Folder => "kind",
+                ManifestKind::Grant => "target",
+                _ => continue,
+            };
+            let Some(value) = doc.spec.get_mut(field) else {
+                continue;
+            };
+            let new = match (field, value.as_str()) {
+                ("kind", Some("vm" | "network" | "storage" | "host")) => "workspace".to_string(),
+                ("target", Some(t)) => match t.split_once(':') {
+                    Some(("vm" | "network" | "storage" | "host", path)) => {
+                        format!("workspace:{path}")
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            *value = serde_json::Value::String(new);
         }
     }
     let request = plan::Request {
