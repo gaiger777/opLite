@@ -2030,6 +2030,9 @@ enum SecurityGroupCmd {
         /// `audit`이면 막을 것을 기록하고 통과시킨다(기록만 — 계획 89). 생략하면 집행.
         #[arg(long, value_parser = ["enforce", "audit"])]
         mode: Option<String>,
+        /// 넣을 공간이나 네트워크 폴더(`/team-a`, 계획 102). 생략하면 루트(모든 공간 구성원이 쓰는 공용 그룹)
+        #[arg(long)]
+        folder: Option<String>,
     },
     /// 보안 그룹을 지운다. 그룹을 쓰는 VM NIC가 없어야 한다.
     Delete {
@@ -8675,9 +8678,15 @@ async fn security_group(
             description,
             rules,
             mode,
+            folder,
         } => {
-            let body =
+            let mut body =
                 security_group_create_body(&name, description.as_deref(), &rules, mode.as_deref());
+            if let Some(f) = &folder
+                && let Some(id) = resolve_folder(client, "network", f).await?
+            {
+                body["spec"]["folder"] = json!(id);
+            }
             client.post("/security-groups", &body).await?;
             writeln!(out, "security group {name} created")?;
         }
@@ -16982,6 +16991,7 @@ mod tests {
             description,
             rules,
             mode,
+            ..
         } = parse(&[
             "create",
             "web",
@@ -17012,6 +17022,7 @@ mod tests {
             description,
             rules,
             mode,
+            ..
         } = parse(&["create", "empty"]).unwrap()
         else {
             panic!("not create")
@@ -17027,6 +17038,7 @@ mod tests {
             description,
             rules,
             mode,
+            ..
         } = parse(&[
             "create",
             "db",

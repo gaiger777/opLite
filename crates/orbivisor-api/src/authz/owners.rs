@@ -61,7 +61,7 @@ pub struct Owners {
     imports: std::collections::HashSet<Uuid>,
     /// 네트워크 id → 폴더
     networks: HashMap<Uuid, Option<Uuid>>,
-    /// 라우터·유동 IP·부하 분산기·네트워크 옮기기 id → (종류, 폴더) (계획 66·67 — 네트워크 폴더의 객체)
+    /// 라우터·유동 IP·부하 분산기·네트워크 옮기기·보안 그룹 id → (종류, 폴더) (계획 66·67·102-3 — 네트워크 폴더의 객체)
     routing: HashMap<Uuid, (Kind, Option<Uuid>)>,
     /// 볼륨 스냅샷 id → 볼륨 id(계획 88)
     volume_snapshots: HashMap<Uuid, Uuid>,
@@ -103,6 +103,12 @@ impl Owners {
         {
             o.routing
                 .insert(m.id, (Kind::NetworkMigration, m.spec.folder));
+        }
+        for g in cluster
+            .list::<orbivisor_types::security_group::SecurityGroupSpec>()?
+            .1
+        {
+            o.routing.insert(g.id, (Kind::SecurityGroup, g.spec.folder));
         }
         for n in cluster.list::<orbivisor_types::node::NodeSpec>()?.1 {
             o.hosts.insert(n.id, (Kind::Node, n.spec.folder));
@@ -392,13 +398,16 @@ impl Owners {
             Kind::Vm => *self.vms.get(&id)?,
             Kind::Network => *self.networks.get(&id)?,
             Kind::StoragePool => self.pools.values().find(|(p, _)| *p == id)?.1,
-            Kind::Router | Kind::FloatingIp | Kind::LoadBalancer | Kind::NetworkMigration => {
-                self.routing.get(&id).filter(|(k, _)| *k == kind)?.1
-            }
+            Kind::Router
+            | Kind::FloatingIp
+            | Kind::LoadBalancer
+            | Kind::NetworkMigration
+            | Kind::SecurityGroup => self.routing.get(&id).filter(|(k, _)| *k == kind)?.1,
             Kind::Node | Kind::NodeGroup => self.hosts.get(&id).filter(|(k, _)| *k == kind)?.1,
             _ => return None,
         };
-        Some(AuthzTarget::Object { kind, id, folder })
+        // 루트의 네트워크·풀·보안 그룹은 공용(계획 102). 템플릿인지는 이 표가 모른다.
+        Some(object_target(kind, id, folder, false))
     }
 
     /// 커밋 이벤트로 표를 고친다(그 리비전의 주인). 다른 객체의 주인이 바뀔 수 있으면(VM의 폴더·디스크, 풀의 폴더,
@@ -424,7 +433,8 @@ impl Owners {
                     Kind::Router
                     | Kind::FloatingIp
                     | Kind::LoadBalancer
-                    | Kind::NetworkMigration => {
+                    | Kind::NetworkMigration
+                    | Kind::SecurityGroup => {
                         self.routing.insert(id, (*kind, folder_of(&resource.spec)));
                     }
                     Kind::Node | Kind::NodeGroup => {
@@ -478,7 +488,8 @@ impl Owners {
                     Kind::Router
                     | Kind::FloatingIp
                     | Kind::LoadBalancer
-                    | Kind::NetworkMigration => {
+                    | Kind::NetworkMigration
+                    | Kind::SecurityGroup => {
                         self.routing.remove(&id);
                     }
                     Kind::Node | Kind::NodeGroup => {
@@ -516,7 +527,7 @@ impl Owners {
     ) -> Option<Owned> {
         let spec = &resource.spec;
         let target = match kind {
-            Kind::Vm | Kind::Network | Kind::StoragePool => object_target(
+            Kind::Vm | Kind::Network | Kind::StoragePool | Kind::SecurityGroup => object_target(
                 kind,
                 resource.id,
                 folder_of(spec),

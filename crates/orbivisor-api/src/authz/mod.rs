@@ -165,6 +165,7 @@ object_in_folder!(
     orbivisor_types::floating_ip::FloatingIp,
     orbivisor_types::load_balancer::LoadBalancer,
     orbivisor_types::network_migration::NetworkMigration,
+    orbivisor_types::security_group::SecurityGroup,
     orbivisor_types::node::Node,
     orbivisor_types::gpu::NodeGroup
 );
@@ -466,6 +467,29 @@ impl Authz {
         names: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), ApiError> {
         self.require_networks_with(principal, Privilege::NetworkAssign, names)
+    }
+
+    /// 보안 그룹마다 `network.assign`(계획 102-3 — NIC에 걸기, 다른 그룹 규칙의 원격 그룹으로 가리키기). 볼 수 없으면 404, 없는
+    /// 그룹은 보지 않는다(검증이 400을 낸다).
+    pub fn require_security_groups<'a>(
+        &self,
+        principal: &Principal,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ApiError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for name in names {
+            if !seen.insert(name) {
+                continue;
+            }
+            let Some(group) = self
+                .cluster
+                .get_by_name::<orbivisor_types::security_group::SecurityGroupSpec>(name)?
+            else {
+                continue;
+            };
+            self.require(principal, Privilege::NetworkAssign, &group)?;
+        }
+        Ok(())
     }
 
     /// 네트워크마다 `privilege`(라우터 인터페이스로 잇는 네트워크는 `network.config` — 그 네트워크의 모든 VM 기본 경로를

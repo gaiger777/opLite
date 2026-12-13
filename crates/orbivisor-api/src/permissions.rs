@@ -581,6 +581,10 @@ fn grant_target(state: &AppState, target: &GrantTarget) -> Result<Option<AuthzTa
                     .cluster
                     .get::<orbivisor_types::gpu::NodeGroupSpec>(id)?
                     .map(|g| g.spec.folder),
+                Kind::SecurityGroup => state
+                    .cluster
+                    .get::<orbivisor_types::security_group::SecurityGroupSpec>(id)?
+                    .map(|g| g.spec.folder),
                 _ => None,
             };
             folder.map(|folder| AuthzTarget::Object { kind, id, folder })
@@ -1049,8 +1053,8 @@ pub struct MyPermissions {
     pub contents: BTreeMap<Uuid, Vec<String>>,
     /// 객체에 직접 건 grant로 더해지는 권한
     pub objects: Vec<ObjectPermissions>,
-    /// 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
-    /// `network`·`storage-pool`·`template`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
+    /// 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿·보안 그룹)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
+    /// `network`·`storage-pool`·`template`·`security-group`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
     /// `objects`의 그 객체 ∪ 이것. 비면 빠진다(옛 서버의 응답과 같게).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shared: BTreeMap<String, Vec<String>>,
@@ -1092,6 +1096,7 @@ pub async fn my_permissions(
             ("network", Kind::Network),
             ("storage-pool", Kind::StoragePool),
             ("template", Kind::Vm),
+            ("security-group", Kind::SecurityGroup),
         ]
         .into_iter()
         .map(|(name, kind)| {
@@ -1228,6 +1233,7 @@ fn object_target(
         "network-migration" => crate::authz_routes::Obj::NetworkMigration,
         "node" => crate::authz_routes::Obj::Node,
         "node-group" => crate::authz_routes::Obj::NodeGroup,
+        "security-group" => crate::authz_routes::Obj::SecurityGroup,
         _ => return Err(ApiError::bad_request(format!("bad object {object:?}"))),
     };
     let found = crate::authz_routes::resolve(&state.cluster, obj, key)?

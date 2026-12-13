@@ -1,18 +1,21 @@
-//! 보안 그룹(`SecurityGroup` — 루트): 설명과 규칙 목록 통째를 바꾼다(`PATCH`).
+//! 보안 그룹(`SecurityGroup` — 네트워크 트리, 계획 102-3: 공간·네트워크 폴더에 든다): 설명과 규칙 목록 통째를 바꾼다(`PATCH`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use orbivisor_cluster::Cluster;
-use orbivisor_types::manifest::{ManifestKind, ManifestState};
+use orbivisor_types::authz::Privilege;
+use orbivisor_types::folder::FolderKind;
+use orbivisor_types::manifest::ManifestKind;
+use orbivisor_types::resource::Kind;
 use orbivisor_types::security_group::SecurityGroupSpec;
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Adapter, Check, Done, Fut, Live, Update, World, bad, check_route, lives_of, problem, roundtrip,
-    typed, write_labels_as,
+    Adapter, Check, Done, Fut, Live, Update, bad, lives_of, problem, roundtrip, typed,
+    write_labels_as,
 };
 use crate::auth::Principal;
 use crate::declarative::Problem;
@@ -26,23 +29,12 @@ use crate::state::AppState;
 pub(crate) struct GroupAdapter;
 
 impl Adapter for GroupAdapter {
+    fn tree(&self) -> Option<FolderKind> {
+        Some(FolderKind::Network)
+    }
+
     fn lives(&self, cluster: &Cluster) -> Result<Vec<Live>, ApiError> {
         lives_of::<SecurityGroupSpec>(cluster, ManifestKind::SecurityGroup)
-    }
-
-    fn to_manifest(&self, spec: &Value, _world: &World) -> Value {
-        spec.clone()
-    }
-
-    fn to_store(
-        &self,
-        spec: &Value,
-        _name: &str,
-        _folder: Option<Uuid>,
-        _state: Option<ManifestState>,
-        _world: &World,
-    ) -> Result<Value, String> {
-        Ok(spec.clone())
     }
 
     fn normalize(&self, store: &Value) -> Result<Value, String> {
@@ -58,9 +50,14 @@ impl Adapter for GroupAdapter {
         state: &AppState,
         principal: &Principal,
         _desired: &Value,
-        _folder: Option<Uuid>,
+        folder: Option<Uuid>,
     ) -> Result<(), ApiError> {
-        check_route(state, principal, ("POST", "/security-groups"), None)
+        state.authz.require_new(
+            principal,
+            Privilege::NetworkConfig,
+            Kind::SecurityGroup,
+            folder,
+        )
     }
 
     fn update_route(&self) -> (&'static str, &'static str) {

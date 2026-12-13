@@ -56,6 +56,8 @@ pub(crate) enum Obj {
     /// 노드·노드 그룹(계획 101 — 호스트 폴더)
     Node,
     NodeGroup,
+    /// 보안 그룹(계획 102-3 — 네트워크 폴더·공간, 루트면 공용)
+    SecurityGroup,
 }
 
 /// 경로가 요구하는 것
@@ -412,13 +414,22 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("DELETE", "/sdn/centrals/{node}", Root(ClusterAdmin)),
     ("POST", "/sdn/chassis", Root(ClusterAdmin)),
     ("POST", "/sdn/lockdown", Root(ClusterAdmin)),
-    ("GET", "/security-groups", Root(ClusterRead)),
-    ("POST", "/security-groups", Root(NetworkConfig)),
-    ("GET", "/security-groups/{key}", Root(ClusterRead)),
-    ("GET", "/security-groups/{key}/hits", Root(ClusterRead)),
+    // 계획 102-3: 보안 그룹은 폴더를 따른다(목록은 볼 수 있는 것만, 만들기는 핸들러가 대상 폴더에서 본다).
+    ("GET", "/security-groups", List),
+    ("POST", "/security-groups", Handler),
+    ("GET", "/security-groups/{key}", Read(SecurityGroup)),
+    ("GET", "/security-groups/{key}/hits", Read(SecurityGroup)),
     ("POST", "/security-groups/-simulate", Handler),
-    ("PATCH", "/security-groups/{key}", Root(NetworkConfig)),
-    ("DELETE", "/security-groups/{key}", Root(NetworkConfig)),
+    (
+        "PATCH",
+        "/security-groups/{key}",
+        Object(SecurityGroup, NetworkConfig),
+    ),
+    (
+        "DELETE",
+        "/security-groups/{key}",
+        Object(SecurityGroup, NetworkConfig),
+    ),
     // GPU 풀·노드 그룹·GPU 표·준비 점검(계획 94-7 §11): 쓰기는 `cluster.admin`. 노드 GPU 설정은 `PUT /nodes/{key}`
     // (노드 쓰기 — `cluster.admin`)이다.
     ("GET", "/gpu-pools", Root(ClusterRead)),
@@ -992,6 +1003,11 @@ pub(crate) fn resolve(cluster: &Cluster, obj: Obj, key: &str) -> Result<Option<F
             owned: object(crate::authz::AuthzObject::authz_target(&n)),
             missing: missing::<orbivisor_types::node::NodeSpec>(key),
         }),
+        SecurityGroup => get::<orbivisor_types::security_group::SecurityGroupSpec>(cluster, key)?
+            .map(|g| Found {
+                owned: object(crate::authz::AuthzObject::authz_target(&g)),
+                missing: missing::<orbivisor_types::security_group::SecurityGroupSpec>(key),
+            }),
         NodeGroup => get::<orbivisor_types::gpu::NodeGroupSpec>(cluster, key)?.map(|g| Found {
             owned: object(crate::authz::AuthzObject::authz_target(&g)),
             missing: missing::<orbivisor_types::gpu::NodeGroupSpec>(key),

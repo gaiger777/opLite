@@ -11329,6 +11329,12 @@ export interface components {
                 /** @description 200자 이하 */
                 description?: string;
                 /**
+                 * Format: uuid
+                 * @description 든 폴더(계획 102-3 — 네트워크 폴더나 공간). 없으면 루트(공용: 공간 구성원이 보고 NIC에 건다). 옛 노드는 이 칸을
+                 *     풀지 못하므로 모든 노드가 `spaces-only`를 알 때만 쓴다.
+                 */
+                folder?: string;
+                /**
                  * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
                  *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
                  */
@@ -18006,6 +18012,12 @@ export interface components {
                     /** @description 200자 이하 */
                     description?: string;
                     /**
+                     * Format: uuid
+                     * @description 든 폴더(계획 102-3 — 네트워크 폴더나 공간). 없으면 루트(공용: 공간 구성원이 보고 NIC에 건다). 옛 노드는 이 칸을
+                     *     풀지 못하므로 모든 노드가 `spaces-only`를 알 때만 쓴다.
+                     */
+                    folder?: string;
+                    /**
                      * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
                      *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
                      */
@@ -19841,8 +19853,8 @@ export interface components {
             /** @description 루트에 있는 객체(폴더 없음)의 권한 */
             root_contents: string[];
             /**
-             * @description 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
-             *     `network`·`storage-pool`·`template`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
+             * @description 공용 자원(폴더 없는 네트워크·스토리지 풀·템플릿·보안 그룹)에서 공간 구성원이라 더해지는 권한(계획 102). 열쇠는
+             *     `network`·`storage-pool`·`template`·`security-group`이고, 구성원이 아니면 비어 있다. 그 객체의 유효 권한 = `root_contents` ∪
              *     `objects`의 그 객체 ∪ 이것. 비면 빠진다(옛 서버의 응답과 같게).
              */
             shared?: {
@@ -24943,6 +24955,12 @@ export interface components {
                 /** @description 200자 이하 */
                 description?: string;
                 /**
+                 * Format: uuid
+                 * @description 든 폴더(계획 102-3 — 네트워크 폴더나 공간). 없으면 루트(공용: 공간 구성원이 보고 NIC에 건다). 옛 노드는 이 칸을
+                 *     풀지 못하므로 모든 노드가 `spaces-only`를 알 때만 쓴다.
+                 */
+                folder?: string;
+                /**
                  * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
                  *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.
                  */
@@ -26532,6 +26550,12 @@ export interface components {
         SecurityGroupSpec: {
             /** @description 200자 이하 */
             description?: string;
+            /**
+             * Format: uuid
+             * @description 든 폴더(계획 102-3 — 네트워크 폴더나 공간). 없으면 루트(공용: 공간 구성원이 보고 NIC에 건다). 옛 노드는 이 칸을
+             *     풀지 못하므로 모든 노드가 `spaces-only`를 알 때만 쓴다.
+             */
+            folder?: string;
             /**
              * @description `enforce`(기본 — 비면 쓰지 않음) 또는 `audit`(계획 89, 기능 `sg-audit`): 기록만 그룹의 `drop` 규칙은 막지 않고
              *     기록한 뒤 통과시킨다. NIC의 그룹이 모두 기록만이면 들어오기 기본 막기도 기록하고 통과.

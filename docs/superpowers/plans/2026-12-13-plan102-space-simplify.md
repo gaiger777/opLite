@@ -1,4 +1,4 @@
-<!-- 상태: 102-2 완료 -->
+<!-- 상태: 102-3 완료 -->
 # Orbivisor 계획 102: 공간 하나로
 
 **Goal:** 부서·회사별 사용자에게 모든 자원의 권한을 쉽게 준다. 사람이 보는 것은 공간(과 하위 공간)·공용·구성원 역할 셋(관리자·
@@ -12,14 +12,14 @@
 |---|---|---|
 | 102-1 | 공용 자원: `AuthzTarget::Shared`(폴더 없는 네트워크·풀·템플릿)와 공간 구성원의 암묵 권한(두 평가기), VM 디스크의 공용 풀(`require_vm_disk_pool`), 공용 풀 ISO, 카탈로그 목록, `/permissions/mine`의 `shared`, 근거 `shared` | 평가기 단위·속성, API `shared_resources`, 고친 `permissions` |
 | 102-2 | 종류 폴더 → 공간(리더 정리 작업, 같은 grant만 합침), API·CLI·선언형 종류 호환, 기능 `spaces-only` | `spaces` 단위, API `spaces_only`, `upgrade.rs` |
-| 102-3 | 보안 그룹을 공간에 | API |
+| 102-3 | 보안 그룹을 공간에(`SecurityGroupSpec.folder`, 루트 그룹은 공용), NIC에 걸기 `network.assign`, CLI `sg create --folder` | API `shared_resources` |
 | 102-4 | 웹: 공간 화면(트리 공용+공간, 자원·구성원·할당량·기록 탭), 사용자 만들기 공간 넣기, 설정 › 고급 권한, VM 만들기 공용 묶음 | vitest |
 | 102-5 | 안내서 "공간과 권한", 실험실 | 실험실 |
 
 ## 완료 기준
 - [x] 공간 구성원이 공용 네트워크·풀·템플릿·ISO를 보고 쓴다, 남의 것·바꾸기는 안 된다 — 102-1
 - [x] 종류 폴더가 없다(바꾼 뒤 권한이 넓어지지 않음) — 102-2
-- [ ] 보안 그룹이 공간에 든다 — 102-3
+- [x] 보안 그룹이 공간에 든다 — 102-3
 - [ ] 화면에서 공간·구성원 역할 셋만으로 맡긴다 — 102-4
 - [ ] fmt·clippy·전체 Rust·웹·main CI·실험실 배포
 
@@ -47,3 +47,19 @@
 - 기존 API 시험 가운데 종류 폴더 동작을 보는 것(workspaces 7, inventory·permissions의 world, node_folders·previews·
   declarative_kinds_b 하나씩)은 `Env::without_feature(SPACES_ONLY)`로 섞인 판에서 돈다 — 그 동작은 롤링 업그레이드 중에 그대로다.
 - 카탈로그로 공간 템플릿 받기(`TemplateDraft.folder`)는 102-4(웹) 때로 미뤘다.
+
+### 102-2 합친 CI (2026-12-13)
+- k8s 컨트롤러가 VM 폴더를 종류 `vm`으로만 찾아, 공간으로 바뀐 뒤 다시 만들다 409였다 — 공간도 찾게 고쳤다.
+- Terraform은 폴더·grant를 내용 열쇠(`vm:/p`, `user:a operator vm:/p`)로 읽는다. 서버 `GET·DELETE /manifests`가 옛 열쇠로 못 찾으면
+  같은 경로의 공간을 찾고 문서를 물은 꼴로 돌려준다(별칭). 적용은 grant 대상도 공간으로 읽는다. 공급자는 그대로다.
+- Terraform 스키마 시험이 계획 101부터 `node_group`(`folder`·`ha_reserve`)에서 어긋났는데 go 시험 캐시(`(cached)`)로 CI가 놓쳤다 — 맞췄다.
+
+### 102-3 (2026-12-13)
+- 보안 그룹은 네트워크 트리 종류다(`FolderKind::of`), 공간·네트워크 폴더에 든다. 루트 그룹은 공용(구성원 `system.read`·
+  `network.assign` — 공용 네트워크와 같음). 경로표의 보안 그룹 경로를 루트 권한에서 객체 권한으로 옮겼다(목록은 볼 수 있는 것만).
+- NIC에 새로 거는 그룹과 규칙의 원격 그룹(자기 말고)은 그 그룹의 `network.assign`이 든다 — 다른 공간 그룹 구성원의 주소를 쓰지 못하게.
+- `folder` 칸은 `spaces-only` 뒤에서만 쓴다(옛 노드는 `deny_unknown_fields`로 못 푼다). 상태 머신의 폴더 검사(`member_kinds`)가
+  보안 그룹을 세지만 그 전에는 `folder`가 없으므로 섞인 판과 결과가 같다.
+- 흐름 제안 적용이 새 그룹 만들기 권한을 `POST /security-groups` 경로표로 빌려 봤는데, 그 경로가 처리기 확인으로 바뀌어 빈 확인이 됐다 —
+  새 그룹은 루트에 생기므로 루트 `network.config`를 직접 본다(`flow_suggestions` 시험이 잡음).
+- 인벤토리 표(공간의 자원 탭)에 보안 그룹을 넣는 것은 102-4(웹)와 함께.

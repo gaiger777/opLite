@@ -182,12 +182,14 @@ var Kinds = []*Kind{
 	{
 		TypeName:    "security_group",
 		Manifest:    "SecurityGroup",
-		Description: "A security group (firewall rules VM NICs refer to by name).",
+		Description: "A security group (firewall rules VM NICs refer to by name). `folder` is a network folder or workspace path (plan 102); empty is shared by every workspace member.",
+		Folder:      true,
 		Fields: []Field{
 			{Name: "description", Type: String},
 			{Name: "rules", Type: Dynamic, Description: "Rules as a list of objects (the whole list is compared). A rule's `remote_group` names another group: the addresses of the SDN NICs that use it."},
 			{Name: "mode", Type: String, Description: "`enforce` (default) or `audit`: an audit group logs what its drop rules would block and lets it through."},
 		},
+		Excluded: folderExcluded,
 	},
 	{
 		TypeName:    "load_balancer",

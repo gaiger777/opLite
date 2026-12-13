@@ -515,6 +515,7 @@ fn obj(kind: ManifestKind) -> Option<Obj> {
         ManifestKind::Router => Obj::Router,
         ManifestKind::FloatingIp => Obj::FloatingIp,
         ManifestKind::LoadBalancer => Obj::LoadBalancer,
+        ManifestKind::SecurityGroup => Obj::SecurityGroup,
         _ => return None,
     })
 }

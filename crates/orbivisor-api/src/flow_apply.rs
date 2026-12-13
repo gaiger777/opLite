@@ -20,6 +20,7 @@ use axum::http::{HeaderMap, StatusCode};
 use futures_util::future::BoxFuture;
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::authz::Privilege;
 use orbivisor_types::flow::FlowNic;
 use orbivisor_types::flow_simulate::{FixedGroup, Selected, Selection, suggestion_change};
 use orbivisor_types::flow_suggest::fingerprint;
@@ -158,8 +159,11 @@ fn require_apply(
     groups: impl IntoIterator<Item = Uuid>,
     vms: impl IntoIterator<Item = Uuid>,
 ) -> Result<(), ApiError> {
+    // 새 그룹은 루트에 생긴다: 루트 `network.config`(계획 102-3 — 그룹 만들기 경로는 이제 처리기가 본다)
     if new_groups {
-        check_route(state, principal, ("POST", "/security-groups"), None)?;
+        state
+            .authz
+            .require_root(principal, Privilege::NetworkConfig)?;
     }
     for id in groups {
         check_route(

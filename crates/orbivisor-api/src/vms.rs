@@ -951,6 +951,21 @@ pub(crate) fn check_attachments(
             .map(|n| n.network.as_str())
             .filter(|n| !had(n)),
     )?;
+    // 새로 거는 보안 그룹(계획 102-3): 그룹마다 `network.assign`(공용 그룹은 공간 구성원이 갖는다)
+    let had_group = |name: &str| {
+        current.is_some_and(|c| {
+            c.nics
+                .iter()
+                .any(|n| n.security_groups.iter().any(|g| g == name))
+        })
+    };
+    state.authz.require_security_groups(
+        principal,
+        spec.nics
+            .iter()
+            .flat_map(|n| n.security_groups.iter().map(String::as_str))
+            .filter(|g| !had_group(g)),
+    )?;
     let had_disk = |name: &str| current.is_some_and(|c| c.disks.iter().any(|d| d.volume == name));
     state.authz.require_volumes(
         principal,
@@ -1134,6 +1149,27 @@ pub(crate) fn attachment_problems(
                 state
                     .authz
                     .require_networks(principal, [nic.network.as_str()]),
+            )?;
+        }
+    }
+    let had_group = |name: &str| {
+        current.is_some_and(|c| {
+            c.nics
+                .iter()
+                .any(|n| n.security_groups.iter().any(|g| g == name))
+        })
+    };
+    for (i, nic) in spec.nics.iter().enumerate() {
+        let new: Vec<&str> = nic
+            .security_groups
+            .iter()
+            .map(String::as_str)
+            .filter(|g| !had_group(g))
+            .collect();
+        if !new.is_empty() {
+            note(
+                format!("nics.{i}.security_groups"),
+                state.authz.require_security_groups(principal, new),
             )?;
         }
     }

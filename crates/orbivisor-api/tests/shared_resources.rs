@@ -1,6 +1,6 @@
 //! 공용 자원(계획 102 §4.1): 어느 공간에도 들지 않은 네트워크·스토리지 풀·템플릿은 공간 구성원이 보고 쓴다(NIC 붙이기,
 //! VM 디스크, 템플릿 배포). 바꾸기·지우기·따로 두는 볼륨은 안 되고, 공용 풀의 남의 볼륨은 보이지 않는다(ISO만 보인다).
-//! 공간 grant가 없는 사용자에게는 그대로 보이지 않는다.
+//! 공간 grant가 없는 사용자에게는 그대로 보이지 않는다. 계획 102-3: 보안 그룹도 공간에 들고, 루트 그룹은 공용이다.
 
 mod common;
 
@@ -181,4 +181,122 @@ async fn space_members_use_shared_networks_pools_and_templates() {
         eff["sources"]["network.assign"],
         json!([{ "type": "shared" }])
     );
+}
+
+/// 사용자를 만들고 공간에 내장 역할로 넣는다.
+async fn member(admin: &Client, name: &str, role: &str, folder: &str) {
+    let (status, user) = admin
+        .post(
+            "/users",
+            json!({ "name": name, "password": "password-1", "role": "none" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{user}");
+    created(
+        admin,
+        "/grants",
+        json!({
+            "principal": { "type": "user", "id": user["id"] },
+            "role": { "type": "builtin", "role": role },
+            "target": { "type": "folder", "id": folder },
+        }),
+    )
+    .await;
+}
+
+async fn workspace(admin: &Client, name: &str) -> String {
+    let (status, body) = admin
+        .post("/folders", json!({ "name": name, "kind": "workspace" }))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["id"].as_str().unwrap().to_string()
+}
+
+fn group(name: &str, folder: Option<&str>) -> Value {
+    json!({ "name": name, "spec": { "rules": [], "folder": folder } })
+}
+
+/// 계획 102-3: 보안 그룹은 공간에 든다. 공간 관리자는 자기 공간에 만들고 바꾸며, 구성원은 자기 공간과 공용(루트) 그룹을
+/// 보고 NIC에 건다. 다른 공간의 그룹은 404, 공용 그룹 바꾸기는 403, 루트에 만들기는 400 `folder_required`.
+#[tokio::test]
+async fn security_groups_live_in_workspaces_and_root_ones_are_shared() {
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let a = workspace(&admin, "team-a").await;
+    let b = workspace(&admin, "team-b").await;
+    created(
+        &admin,
+        "/networks",
+        json!({ "name": "lan", "spec": { "bridge": "vmbr0" } }),
+    )
+    .await;
+    created(&admin, "/security-groups", group("shared-sg", None)).await;
+    created(&admin, "/security-groups", group("b-sg", Some(&b))).await;
+    member(&admin, "alice", "admin", &a).await;
+    member(&admin, "carol", "operator", &a).await;
+    let alice = env.login("alice", "password-1").await;
+    let carol = env.login("carol", "password-1").await;
+
+    // 공간 관리자(network.config)는 자기 공간에만 만든다.
+    created(&alice, "/security-groups", group("a-sg", Some(&a))).await;
+    let (status, body) = alice.post("/security-groups", group("x", None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "folder_required");
+    let (status, body) = alice.post("/security-groups", group("y", Some(&b))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = carol.post("/security-groups", group("z", Some(&a))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // 보기: 자기 공간 + 공용
+    for c in [&alice, &carol] {
+        assert_eq!(
+            names(&c.get("/security-groups").await.1),
+            ["a-sg", "shared-sg"]
+        );
+        assert_eq!(
+            c.get("/security-groups/b-sg").await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    // 바꾸기: 자기 공간의 것만(공용은 읽기만)
+    let rules = json!({ "rules": [{ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "22" }] });
+    let (status, body) = alice
+        .patch("/security-groups/a-sg", rules.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = alice
+        .patch("/security-groups/shared-sg", rules.clone(), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // 다른 공간의 그룹을 원격 그룹으로 가리키지 못한다.
+    let remote =
+        json!({ "rules": [{ "direction": "in", "action": "accept", "remote_group": "b-sg" }] });
+    let (status, body) = alice.patch("/security-groups/a-sg", remote, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // NIC에 걸기: 공용·자기 공간은 되고, 다른 공간은 404
+    let vm = |name: &str, groups: Value| {
+        let mut req = vm_request(name);
+        req["spec"]["folder"] = json!(a);
+        req["spec"]["nics"] =
+            json!([{ "network": "lan", "model": "virtio", "security_groups": groups }]);
+        req
+    };
+    created(&carol, "/vms", vm("web", json!(["shared-sg", "a-sg"]))).await;
+    let (status, body) = carol.post("/vms", vm("db", json!(["b-sg"]))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // 공용 권한 표
+    let (_, me) = carol.get("/permissions/mine").await;
+    assert_eq!(
+        me["shared"]["security-group"],
+        json!(["system.read", "network.assign"])
+    );
+    // 관리자가 그룹을 다른 공간으로 옮기면 보이지 않는다.
+    let (status, body) = admin
+        .post(
+            &format!("/folders/{b}/members"),
+            json!({ "items": [{ "kind": "security-group", "key": "a-sg" }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["items"][0]["ok"] == true, "{body}");
+    assert_eq!(names(&carol.get("/security-groups").await.1), ["shared-sg"]);
 }
