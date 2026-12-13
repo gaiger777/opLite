@@ -6,10 +6,11 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::ClusterError;
 use orbivisor_cluster::types::Rejection;
+use orbivisor_types::authz::Privilege;
 use orbivisor_types::flow_simulate::{GroupChange, NicChange, PolicyChange};
 use orbivisor_types::flow_suggest::Window;
-use orbivisor_types::node::{FLOW_OBSERVE, SG_AUDIT, SG_REMOTE_GROUP};
-use orbivisor_types::resource::{Resource, ResourceSpec};
+use orbivisor_types::node::{FLOW_OBSERVE, SG_AUDIT, SG_REMOTE_GROUP, SPACES_ONLY};
+use orbivisor_types::resource::{Kind, Resource};
 use orbivisor_types::security_group::{
     Rule, RuleError, SecurityGroup, SecurityGroupError, SecurityGroupMode, SecurityGroupSpec,
     SecurityGroupStatus,
@@ -18,7 +19,7 @@ use orbivisor_types::vm::VmSpec;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use crate::auth::{Action, Principal, unix_now};
+use crate::auth::{Principal, unix_now};
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::resources::{CreateRequest, check_name, if_match, lookup};
@@ -69,6 +70,22 @@ fn check_new_fields(
     Ok(())
 }
 
+/// 규칙의 원격 그룹(자기 말고)마다 `network.assign`(계획 102-3 — 다른 공간의 그룹 구성원 주소를 규칙에 쓰지 못하게)
+fn require_remote_groups(
+    state: &AppState,
+    principal: &Principal,
+    name: &str,
+    spec: &SecurityGroupSpec,
+) -> Result<(), ApiError> {
+    state.authz.require_security_groups(
+        principal,
+        spec.rules
+            .iter()
+            .filter_map(|r| r.remote_group.as_deref())
+            .filter(|g| *g != name),
+    )
+}
+
 fn uses_remote_groups(spec: &SecurityGroupSpec) -> bool {
     spec.rules.iter().any(|r| r.remote_group.is_some())
 }
@@ -82,9 +99,19 @@ pub async fn create_security_group(
     principal: Principal,
     Json(req): Json<CreateRequest<SecurityGroupSpec>>,
 ) -> Result<(StatusCode, Json<SecurityGroup>), ApiError> {
-    state.authorize(&principal, Action::Write, SecurityGroupSpec::KIND)?;
     check_name(&req.name)?;
+    // 공간·네트워크 폴더의 보안 그룹(계획 102-3). 옛 노드는 `folder` 칸을 풀지 못한다.
+    if req.spec.folder.is_some() {
+        require_feature(&state.cluster, SPACES_ONLY)?;
+    }
+    state.authz.require_new(
+        &principal,
+        Privilege::NetworkConfig,
+        Kind::SecurityGroup,
+        req.spec.folder,
+    )?;
     validate(&req.spec)?;
+    require_remote_groups(&state, &principal, &req.name, &req.spec)?;
     // 원격 그룹 확인과 쓰기 사이에 가리키는 그룹이 지워지지 않게(지우기와 같은 잠금)
     let _lock = if uses_remote_groups(&req.spec) {
         Some(state.vm_lock.lock().await)
@@ -129,7 +156,6 @@ pub async fn patch_security_group(
     headers: HeaderMap,
     Json(req): Json<SecurityGroupPatch>,
 ) -> Result<Json<SecurityGroup>, ApiError> {
-    state.authorize(&principal, Action::Write, SecurityGroupSpec::KIND)?;
     let expected = if_match(&headers)?;
     let _lock = if req
         .rules
@@ -165,6 +191,7 @@ pub async fn patch_security_group(
         if spec == group.spec {
             return Ok(Json(group));
         }
+        require_remote_groups(&state, &principal, &group.name, &spec)?;
         check_new_fields(&state, &group.name, &spec)?;
         match state
             .cluster
@@ -197,11 +224,11 @@ pub async fn patch_security_group(
     responses((status = 204, description = "Deleted"), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn delete_security_group(
     State(state): State<Arc<AppState>>,
-    principal: Principal,
+    _principal: Principal,
     Path(key): Path<String>,
     headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
-    state.authorize(&principal, Action::Write, SecurityGroupSpec::KIND)?;
+    // 경로표가 그 그룹의 `network.config`를 본다(계획 102-3).
     // VM 만들기·바꾸기와 같은 잠금: 검사와 지우기 사이에 그룹을 거는 VM이 생기지 않게.
     let _lock = state.vm_lock.lock().await;
     let group = lookup::<SecurityGroupSpec>(&state.cluster, &key)?;

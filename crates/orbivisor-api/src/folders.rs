@@ -748,6 +748,14 @@ async fn move_one(
                 |_: &_, _: &_| Ok::<_, ApiError>(())
             )
         }
+        // 계획 102-3: 보안 그룹. 옛 노드는 그 `folder` 칸을 풀지 못한다.
+        Kind::SecurityGroup => {
+            require_feature(&state.cluster, orbivisor_types::node::SPACES_ONLY)?;
+            move_resource!(
+                orbivisor_types::security_group::SecurityGroupSpec,
+                |_: &_, _: &_| Ok::<_, ApiError>(())
+            )
+        }
         // 계획 101: 호스트 폴더. 옛 노드는 노드·그룹의 `folder` 칸을 풀지 못한다. 공간 전용 그룹을 옮기면 새 폴더에서
         // 다른 전용 그룹과 겹치는지 다시 본다.
         Kind::Node => {

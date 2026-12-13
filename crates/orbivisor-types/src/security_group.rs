@@ -36,6 +36,11 @@ pub struct SecurityGroupSpec {
     #[serde(default, skip_serializing_if = "SecurityGroupMode::is_enforce")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub mode: SecurityGroupMode,
+    /// 든 폴더(계획 102-3 — 네트워크 폴더나 공간). 없으면 루트(공용: 공간 구성원이 보고 NIC에 건다). 옛 노드는 이 칸을
+    /// 풀지 못하므로 모든 노드가 `spaces-only`를 알 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub folder: Option<uuid::Uuid>,
 }
 
 /// 보안 그룹의 집행 모드(계획 89 §7.2)
@@ -657,6 +662,7 @@ mod tests {
             description: None,
             rules,
             mode: SecurityGroupMode::Enforce,
+            folder: None,
         }
     }
 

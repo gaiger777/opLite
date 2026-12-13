@@ -2002,6 +2002,7 @@ pub fn group_specs(out: &SuggestOutput) -> Vec<(String, SecurityGroupSpec)> {
                         .map(|r| r.rule.clone())
                         .collect(),
                     mode: Default::default(),
+                    folder: None,
                 },
             )
         })

@@ -65,7 +65,7 @@ alice는 VM 목록·`/watch`·작업·경보·팔레트에서 `/teamA`의 것만
 ## 폴더
 
 - **종류별 트리 셋과 공간.** VM(템플릿 포함), 네트워크, 스토리지 풀이 따로 트리를 가진다. 종류 폴더는 그 종류만 담는다. 여러
-  종류를 한 팀에 묶으려면 [공간](#공간)을 쓴다(폴더 하나, grant 하나). 볼륨·백업·보안 그룹·노드에는 폴더가 없다.
+  종류를 한 팀에 묶으려면 [공간](#공간)을 쓴다(폴더 하나, grant 하나). 볼륨·백업에는 폴더가 없다(VM을 따른다).
 - **루트.** 트리마다 보이지 않는 루트가 있다. 폴더를 정하지 않은 리소스는 루트에 있고, 업그레이드 전의 리소스도 그렇다.
   CLI는 `/`, 웹은 "맨 위"(모든 VM·모든 네트워크·모든 스토리지 풀)다. 루트 권한(`grant --on root`, 전역 역할)은 세 트리와
   클러스터 객체(노드·설정·HA 등) 모두의 조상이다.
@@ -123,7 +123,9 @@ orbivisorctl network create lan-a --bridge br0 --folder /teamA     # 네트워�
 - **할당량.** VM 차원과 네트워크 차원(vCPU·메모리·디스크·VM 수·전용 vCPU·백업·네트워크·라우터·유동 IP·부하 분산기)을 함께 둔다.
   웹은 한 대화상자다.
 - **권한.** 평가는 그대로 합집합이다. 공간에 건 grant는 그 안의 모든 종류에 닿는다 — "VM만 주려던" grant가 네트워크·풀에도 닿으니
-  권한 주기 미리 보기의 종류별 수를 본다. 보안 그룹은 공간에 들지 않는다(루트 종류 — 공간 운영자는 읽기만).
+  권한 주기 미리 보기의 종류별 수를 본다. 보안 그룹도 공간·네트워크 폴더에 든다(계획 102-3, `sg create --folder /team-a`):
+  만들기·바꾸기·지우기는 그 자리의 `network.config`(공간 관리자), NIC에 걸기와 다른 그룹 규칙의 원격 그룹으로 가리키기는 그
+  그룹의 `network.assign`이다.
 - **추천 역할.** 내장 역할 셋만으로는 공간에 맞지 않아(operator에는 폴더 정리·위임이 없고 admin은 클러스터 전체) 웹이 사용자 정의
   역할 둘을 만들어 준다(`POST /access-roles`, 이름이 있으면 건너뜀). **공간 운영자** `space-operator`: `system.read`·`alert.read`·
   `vm.create`·`vm.delete`·`vm.config`·`vm.power`·`vm.console`·`vm.snapshot`·`vm.clone`·`vm.migrate`·`backup.create`·
@@ -141,6 +143,7 @@ grant가 있는 사용자 — 직접이나 그룹으로)은 grant 없이 공용 
 | 네트워크 | 보기, VM NIC 붙이기(`network.assign`) |
 | 스토리지 풀 | 보기, **VM 디스크** 만들기(VM 만들기·복제·배포·복원·가져오기·이주 대상). 그 풀의 ISO 보기·CD-ROM에 넣기 |
 | 템플릿 | 보기, 그것으로 VM 배포(`vm.clone`) — 배포한 VM은 자기 공간에 둔다 |
+| 보안 그룹 | 보기, VM NIC에 걸기(`network.assign`) |
 | 이미지 카탈로그 | 목록 보기 |
 
 바꾸기·지우기, 공용 풀에 따로 두는 볼륨(`POST /volumes`·받기·올리기), 공용 풀에서 VM에 붙지 않은 디스크(떼어 낸 디스크 포함)는
@@ -383,7 +386,7 @@ orbivisorctl token list                        # SCOPE 열
   루트 `cluster.read`다.
 - **파생 객체는 주인을 따른다**: 볼륨은 디스크로 붙은 VM(아니면 풀, CD의 ISO는 주인이 아니다), 스냅샷은 VM, 백업은 VM(지웠으면
   백업에 담긴 VM의 폴더), 작업은 대상이다. 가져오기(VM import)는 루트 객체다(올리기·ESXi 연결은 루트 `vm.create`).
-- **만들기·배포·복원**은 대상 폴더 `vm.create`, 템플릿 `vm.clone`, 풀 `storage.allocate`, NIC마다 `network.assign`(보안 그룹은 읽기)과
+- **만들기·배포·복원**은 대상 폴더 `vm.create`, 템플릿 `vm.clone`, 풀 `storage.allocate`, NIC마다 `network.assign`(새로 거는 보안 그룹마다 그 그룹의 `network.assign`)과
   할당량을 본다. CD-ROM에 넣는 ISO는 그 풀을 읽을 수 있어야 하고(못 보면 **404**), 마이그레이션의 `pool`과 새 복제
   대상(`replication`)의 풀(없으면 디스크마다 같은 이름의 풀)은 그 풀의 `storage.allocate`가 필요하다. 복제·배포는 확인한 폴더에 들고(작업이 기다리는 사이 원본을 옮겨도), 스냅샷 되돌리기는 VM의 지금
   폴더를 둔다. 원격 클러스터로 백업 보내기(`backup replicate`, 백업 작업의 원격 대상)는 루트 `cluster.admin`이다(받는 쪽은 폴더를
@@ -606,5 +609,5 @@ orbivisorctl user list                         # 2FA 열
 - 기다리는 작업(복제·배포·복원·가져오기)은 요청할 때 권한을 본다. 그 뒤 grant를 빼도 이미 줄에 선 작업은 그대로 돈다(vSphere와
   같다, 레이블 `requested-by`로 누가 했는지는 남는다).
 - 폴더 사용자는 볼 수 있는 풀의 ISO만 CD에 넣는다. 루트 ISO 풀을 함께 쓰게 하려면 그 풀에 `viewer` grant를 준다.
-- 볼륨·백업·보안 그룹·노드 폴더, 태그로 주는 권한, 시간 제한 grant, 폴더별 감사 로그 읽기·Prometheus, 실행 중만 세는 할당량·풀별
+- 볼륨·백업 폴더, 태그로 주는 권한, 시간 제한 grant, 폴더별 감사 로그 읽기·Prometheus, 실행 중만 세는 할당량·풀별
   디스크 할당량은 없다.

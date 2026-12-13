@@ -63,7 +63,7 @@ pub enum AuthzTarget {
 /// 만들기는 `Authz::require_pool`이 따로 허락한다), 템플릿은 보고 그것으로 VM 배포하기.
 pub fn shared_privileges(kind: Kind) -> PrivSet {
     match kind {
-        Kind::Network => [Privilege::SystemRead, Privilege::NetworkAssign]
+        Kind::Network | Kind::SecurityGroup => [Privilege::SystemRead, Privilege::NetworkAssign]
             .into_iter()
             .collect(),
         Kind::StoragePool => Privilege::SystemRead.into(),
@@ -78,7 +78,7 @@ pub fn shared_privileges(kind: Kind) -> PrivSet {
 /// 볼륨·스냅샷처럼 주인을 따르는 것은 이것을 쓰지 않는다(템플릿 디스크가 공용이 되지 않게).
 pub fn object_target(kind: Kind, id: Uuid, folder: Option<Uuid>, template: bool) -> AuthzTarget {
     let shared = match kind {
-        Kind::Network | Kind::StoragePool => true,
+        Kind::Network | Kind::StoragePool | Kind::SecurityGroup => true,
         Kind::Vm => template,
         _ => false,
     };

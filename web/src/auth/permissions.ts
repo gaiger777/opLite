@@ -121,6 +121,8 @@ const FOLDER_KINDS: ReadonlySet<Kind> = new Set([
   "floating-ip",
   "load-balancer",
   "network-migration",
+  // 계획 102-3: 보안 그룹도 공간·네트워크 폴더에 든다(루트면 공용).
+  "security-group",
   "storage-pool",
   "task",
   "folder",

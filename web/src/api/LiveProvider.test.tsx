@@ -395,7 +395,7 @@ it("reads and watches only what a folder user can read at the root", async () =>
   );
   expect(await screen.findByText("live: web=stopped")).toBeInTheDocument();
   expect(urls[0]).toContain(
-    "kinds=vm,volume,storage-pool,task,network,snapshot,backup,vm-import,folder,router,floating-ip,load-balancer,network-migration&since=7",
+    "kinds=vm,volume,storage-pool,task,network,snapshot,security-group,backup,vm-import,folder,router,floating-ip,load-balancer,network-migration&since=7",
   );
   expect(read).toEqual([]);
 });

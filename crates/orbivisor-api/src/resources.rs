@@ -249,7 +249,6 @@ macro_rules! root_kinds {
 
 root_kinds!(
     VmwareMigrationSpec,
-    SecurityGroupSpec,
     BackupJobSpec,
     HaGroupSpec,
     HaCheckSpec,
@@ -276,7 +275,8 @@ in_folder!(
     NetworkSpec,
     StoragePoolSpec,
     NodeSpec,
-    NodeGroupSpec
+    NodeGroupSpec,
+    SecurityGroupSpec
 );
 
 impl Visible for VolumeSpec {

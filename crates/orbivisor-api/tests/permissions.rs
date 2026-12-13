@@ -373,10 +373,13 @@ async fn every_list_shows_only_the_folders_of_a_folder_user() {
     let (status, nodes) = alice.get("/nodes").await;
     assert_eq!(status, StatusCode::OK, "{nodes}");
     assert_eq!(nodes["items"], json!([]), "{nodes}");
+    // 보안 그룹은 공간을 따른다(계획 102-3): 여기는 아무 그룹도 없어 빈 목록이다.
+    let (status, groups) = alice.get("/security-groups").await;
+    assert_eq!(status, StatusCode::OK, "{groups}");
+    assert_eq!(groups["items"], json!([]), "{groups}");
     // 루트 종류는 루트 권한(전역 역할 없음 → 403)
     for path in [
         "/settings",
-        "/security-groups",
         "/backup-jobs",
         "/ha-groups",
         "/alert-rules",

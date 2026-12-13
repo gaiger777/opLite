@@ -414,6 +414,7 @@ mod tests {
                 description: None,
                 rules,
                 mode: Default::default(),
+                folder: None,
             },
         )
     }
