@@ -95,10 +95,13 @@ orbivisorctl key-provider restore local --recovery-key-file local-recovery-key.t
 KMIP 1.4를 말하는 KMS면 된다(Thales CipherTrust, Entrust KeyControl, Fortanix, HashiCorp Vault Enterprise KMIP, PyKMIP 등).
 실험실은 PyKMIP 서버로 확인한다.
 
+TLS는 1.2 이상의 AEAD(AES-GCM·ChaCha20) ECDHE 묶음만 쓴다(CBC 묶음 없음). PyKMIP `auth_suite=TLS1.2`는 RSA 서버 인증서에
+CBC 묶음만 내놓아 손잡기가 실패하므로(실험실에서 `HandshakeFailure` 확인) **서버 인증서는 ECDSA**로 만든다(아래 P-256).
+
 ```bash
 # CA·서버·클라이언트 인증서(예 — 운영에서는 조직의 CA를 쓴다)
 openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj /CN=kmip-ca -keyout ca.key -out ca.pem
-openssl req -newkey rsa:3072 -nodes -subj /CN=kms.lab -addext subjectAltName=DNS:kms.lab \
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=kms.lab -addext subjectAltName=DNS:kms.lab \
   -keyout server.key -out server.csr
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 825 \
   -copy_extensions copy -out server.crt
@@ -162,7 +165,7 @@ orbivisorctl vm decrypt db [--no-wait]                    # Task vm-decrypt
 - vTPM: TPM 상태가 있으면 Task가 그 상태를 옛 키에서 새 키로 바꿔 쓴다(암호화는 평문 → 새 vTPM DEK, 풀기는 DEK → 평문 — swtpm은
   키가 바뀐 상태를 읽지 못해 영구 상태를 꺼내 새 키의 swtpm에 넣는다). 상태가 다른 노드(`tpm_node`)에 있으면 먼저 받아 오고, 바꾼 뒤
   Task를 돈 노드가 TPM 노드가 되며 기록된 해시(`tpm_sha256`)가 새 파일의 것으로 바뀐다. 옛 키의 펌웨어 사본은 쓰지 않고 새로 밀어
-  둔다. 한 번도 켜지 않은 VM(TPM 상태 없음)은 바꿀 것이 없다. 키는 fd로만 넘기고, 꺼낸 평문 블롭은 tmpfs 실행 디렉터리에만 두고
+  둔다 — 다만 다른 노드에 남은 옛 사본 파일(암호화 전이면 평문)은 지금은 지우지 않는다(쓰이지는 않음). 한 번도 켜지 않은 VM(TPM 상태 없음)은 바꿀 것이 없다. 키는 fd로만 넘기고, 꺼낸 평문 블롭은 tmpfs 실행 디렉터리에만 두고
   지운다.
 
 ## 되는 것과 안 되는 것
