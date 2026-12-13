@@ -580,6 +580,7 @@ async fn sweep_stops_a_source_qemu_committed_elsewhere() {
         numa: None,
         host_placement: None,
         pinning: None,
+        free_page_reporting: false,
     };
     s.env.hv.start(&spec, None).await.unwrap();
     s.env.hv.migrate(vm.id, &target, &opts).await.unwrap();
@@ -646,6 +647,7 @@ async fn sweep_stops_a_source_qemu_of_a_deleted_vm() {
         numa: None,
         host_placement: None,
         pinning: None,
+        free_page_reporting: false,
     };
     s.env.hv.start(&spec, None).await.unwrap();
     s.env.hv.migrate(spec.id, &target, &opts).await.unwrap();

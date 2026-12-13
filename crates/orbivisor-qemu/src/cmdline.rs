@@ -241,13 +241,22 @@ fn build(
             .unwrap_or_default(),
         MachineType::Q35 => String::new(),
     };
-    a.opt(
-        "-machine",
-        format!(
-            "{machine}{smm_opt}{high_mmio},accel={}",
-            host.accel.as_str()
+    // 계획 99: KSM 합치기를 끄고(`mem-merge=off`), TCG 번역 캐시 크기는 `-accel`로만 줄 수 있다(`-machine accel=`와 함께
+    // 쓰지 못함).
+    let merge = if host.mem_merge { "" } else { ",mem-merge=off" };
+    match tcg_accel(host.accel, host.tcg_tb_size_mib) {
+        Some(accel) => {
+            a.opt("-machine", format!("{machine}{smm_opt}{high_mmio}{merge}"));
+            a.opt("-accel", accel);
+        }
+        None => a.opt(
+            "-machine",
+            format!(
+                "{machine}{smm_opt}{high_mmio}{merge},accel={}",
+                host.accel.as_str()
+            ),
         ),
-    );
+    }
     // 켤 때 해석한 CPU(계획 63). 없으면(옛 기록) 모델만 이 노드의 가속기로 편다(`host`는 TCG면 `max`).
     let resolved = match &spec.cpu_resolved {
         Some(r) => r.clone(),
@@ -697,6 +706,14 @@ fn build(
         a.opt(flag, value);
     }
 
+    // 빈 메모리 돌려주기(계획 99 §4)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다. 풍선 크기는 바꾸지 않는다.
+    if spec.free_page_reporting {
+        a.opt(
+            "-device",
+            "virtio-balloon-pci,id=balloon0,free-page-reporting=on".to_string(),
+        );
+    }
+
     a.opt("-vnc", format!("unix:{}", esc_path(&paths.vnc_socket)));
     a.opt(
         "-qmp",
@@ -979,6 +996,8 @@ pub struct RestoreHelperArgs<'a> {
     pub drop: Option<HelperDrop>,
     /// seccomp `-sandbox`(seccomp로 빌드한 QEMU만)
     pub sandbox: bool,
+    /// TCG 번역 캐시 크기(MiB, 계획 99 §5 — [`crate::HostProfile::tcg_tb_size_mib`]). 0이면 QEMU 기본.
+    pub tcg_tb_size_mib: u32,
 }
 
 /// 도우미 VM 디스크 수 상한(virtio-blk-pci는 PCI 자리 하나씩 — q35·virt 모두 넉넉히 남는 수)
@@ -1005,10 +1024,15 @@ pub fn build_restore_helper_cmdline(
     v.flag("-no-user-config");
     v.opt("-display", "none".into());
     v.opt("-net", "none".into());
-    let accel = a.accel.as_str();
+    // TCG 번역 캐시 크기는 `-accel`로만 준다(계획 99 §5) — 그때 `-machine`에는 `accel=`을 적지 않는다.
+    let tcg = tcg_accel(a.accel, a.tcg_tb_size_mib);
+    let accel = match tcg {
+        Some(_) => String::new(),
+        None => format!(",accel={}", a.accel.as_str()),
+    };
     let (machine, cpu, console) = match a.arch {
         Arch::X86_64 => (
-            format!("q35,accel={accel}"),
+            format!("q35{accel}"),
             match a.accel {
                 Accel::Tcg => "max",
                 Accel::Kvm | Accel::Hvf => "host",
@@ -1018,8 +1042,8 @@ pub fn build_restore_helper_cmdline(
         Arch::Aarch64 => (
             match a.accel {
                 // HVF는 GICv3를 QEMU 판에 따라 받지 못한다 — 기본(GICv2)으로 둔다.
-                Accel::Hvf => format!("virt,accel={accel}"),
-                Accel::Kvm | Accel::Tcg => format!("virt,accel={accel},gic-version=max"),
+                Accel::Hvf => format!("virt{accel}"),
+                Accel::Kvm | Accel::Tcg => format!("virt{accel},gic-version=max"),
             },
             match a.accel {
                 // TCG의 `max`는 포인터 인증(QARMA)을 흉내 내 느리다 — 구현 정의 알고리즘이 훨씬 빠르다(§4).
@@ -1030,6 +1054,9 @@ pub fn build_restore_helper_cmdline(
         ),
     };
     v.opt("-machine", machine);
+    if let Some(tcg) = tcg {
+        v.opt("-accel", tcg);
+    }
     v.opt("-cpu", cpu.into());
     v.opt("-smp", a.vcpus.to_string());
     v.opt("-m", format!("{}M", a.memory_mib));
@@ -1091,6 +1118,12 @@ pub fn build_restore_helper_cmdline(
         v.opt("-sandbox", sandbox.into());
     }
     Ok(v.0)
+}
+
+/// TCG 번역 캐시 크기를 정한 가속기 인자(계획 99 §5, `tcg,tb-size=<MiB>`). TCG가 아니거나 크기가 0이면 없다.
+fn tcg_accel(accel: crate::host::Accel, tb_size_mib: u32) -> Option<String> {
+    (accel == crate::host::Accel::Tcg && tb_size_mib > 0)
+        .then(|| format!("tcg,tb-size={tb_size_mib}"))
 }
 
 /// 도우미 VM의 seccomp 설정(§7.2): 옛 시스템 호출·권한 올리기·새 프로세스·자원 바꾸기를 막는다.
@@ -1307,6 +1340,8 @@ mod tests {
     fn x86_host() -> HostProfile {
         HostProfile {
             vfio: false,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
             arch: Arch::X86_64,
             accel: Accel::Kvm,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-x86_64"),
@@ -1405,6 +1440,7 @@ mod tests {
             numa: None,
             host_placement: None,
             pinning: None,
+            free_page_reporting: false,
         }
     }
 
@@ -2122,6 +2158,8 @@ mod tests {
 
         let arm = HostProfile {
             vfio: true,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
             arch: Arch::Aarch64,
             accel: Accel::Kvm,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-aarch64"),
@@ -3006,6 +3044,57 @@ mod tests {
         ));
     }
 
+    /// 계획 99 §4: 빈 메모리 돌려주기 장치는 값이 참일 때만, 다른 장치 뒤(`-vnc` 앞)에 하나 붙고 나머지는 그대로다.
+    #[test]
+    fn free_page_reporting_adds_one_balloon_after_the_other_devices() {
+        let mut spec = x86_spec();
+        let plain = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        assert!(!plain.iter().any(|x| x.contains("balloon")));
+        spec.free_page_reporting = true;
+        let args = build_cmdline(&spec, &x86_host(), &paths()).unwrap();
+        let at = args.iter().position(|x| x == "-vnc").unwrap();
+        assert_eq!(
+            args[at - 2..at],
+            [
+                "-device",
+                "virtio-balloon-pci,id=balloon0,free-page-reporting=on"
+            ]
+        );
+        let mut without = args.clone();
+        without.drain(at - 2..at);
+        assert_eq!(without, plain);
+    }
+
+    /// 계획 99 §3·§5: KSM 합치기를 끄면 `mem-merge=off`, TCG 번역 캐시는 `-accel tcg,tb-size=`(그때 `-machine`에 `accel=`
+    /// 없음). 기본 시험 노드(`mem_merge`, 크기 0)는 명령줄이 그대로다.
+    #[test]
+    fn ksm_off_and_tcg_cache_size_change_only_the_machine_options() {
+        let spec = x86_spec();
+        let mut host = x86_host();
+        let plain = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(plain.contains(&"q35,accel=kvm".to_string()));
+        host.mem_merge = false;
+        host.tcg_tb_size_mib = 128;
+        let kvm = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(
+            kvm.contains(&"q35,mem-merge=off,accel=kvm".to_string()),
+            "{kvm:?}"
+        );
+        assert!(!kvm.contains(&"-accel".to_string()));
+        host.accel = Accel::Tcg;
+        let tcg = build_cmdline(&spec, &host, &paths()).unwrap();
+        let at = tcg.iter().position(|x| x == "-machine").unwrap();
+        assert_eq!(
+            tcg[at + 1..at + 4],
+            ["q35,mem-merge=off", "-accel", "tcg,tb-size=128"]
+        );
+        let mut same = plain.clone();
+        same.retain(|x| x != "q35,accel=kvm");
+        let mut changed = kvm.clone();
+        changed.retain(|x| x != "q35,mem-merge=off,accel=kvm");
+        assert_eq!(same, changed);
+    }
+
     #[test]
     fn aarch64_virt_gets_the_same_numa_options() {
         let mut spec = x86_spec();
@@ -3039,7 +3128,24 @@ mod tests {
             console_log: Path::new("/var/lib/orbivisor/file-restore/x/console.log"),
             drop,
             sandbox,
+            tcg_tb_size_mib: 0,
         }
+    }
+
+    /// 계획 99 §5: TCG 도우미는 번역 캐시 크기를 `-accel`로 받고 `-machine`에는 `accel=`이 없다. KVM은 그대로다.
+    #[test]
+    fn tcg_helper_gets_a_smaller_translation_cache() {
+        let mut a = helper_args(Arch::Aarch64, Accel::Tcg, &[], None, false);
+        a.tcg_tb_size_mib = 128;
+        let args = build_restore_helper_cmdline(&a).unwrap();
+        let at = args.iter().position(|x| x == "-machine").unwrap();
+        assert_eq!(args[at + 1], "virt,gic-version=max");
+        assert_eq!(args[at + 2..at + 4], ["-accel", "tcg,tb-size=128"]);
+        let mut kvm = helper_args(Arch::X86_64, Accel::Kvm, &[], None, false);
+        kvm.tcg_tb_size_mib = 128;
+        let args = build_restore_helper_cmdline(&kvm).unwrap();
+        assert!(args.contains(&"q35,accel=kvm".to_string()));
+        assert!(!args.contains(&"-accel".to_string()));
     }
 
     /// 계획 69 §7.4: aarch64 TCG 도우미 — 펌웨어 없는 직접 부팅, 원본(NBD·qcow2 체인)은 읽기 전용, 덮개에 장치, 네트워크·화면

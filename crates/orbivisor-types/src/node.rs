@@ -262,6 +262,33 @@ pub struct QemuIsolation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub mcs_error: Option<String>,
+    /// SMT 형제 코어 가르기(계획 99 §2 — VM마다 core scheduling 쿠키). 없으면 옛 노드다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub core_scheduling: Option<CoreScheduling>,
+    /// VM 메모리를 KSM으로 합치게 둔다(계획 99 §3, `[hypervisor] ksm`). 거짓이면 `mem-merge=off`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub ksm: bool,
+    /// 새로 켜는 VM에 빈 메모리 돌려주기 장치를 단다(계획 99 §4, `[hypervisor] free_page_reporting`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub free_page_reporting: bool,
+}
+
+/// 노드의 core scheduling 상태(계획 99 §2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CoreScheduling {
+    /// VM마다 다른 쿠키 — SMT 형제 코어에서 다른 VM(과 노드 프로세스)이 함께 돌지 않는다.
+    On,
+    /// SMT가 없거나 꺼진 노드 — 가를 형제 코어가 없다.
+    NoSmt,
+    /// 커널이 core scheduling을 못 한다(5.14 전이거나 `CONFIG_SCHED_CORE` 없음) — 가르지 않고 돈다.
+    Unsupported,
+    /// `[hypervisor] core_scheduling = false`
+    Off,
 }
 
 /// 노드의 펌웨어 능력(계획 59). 스케줄러가 TPM·Secure Boot VM을 놓을 노드를 거른다.
@@ -603,6 +630,7 @@ pub const FEATURES: &[&str] = &[
     FOLDER_HOSTS,
     SPACES_ONLY,
     METRICS_STREAM,
+    FREE_PAGE_REPORTING,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -790,6 +818,10 @@ pub const SPACES_ONLY: &str = "spaces-only";
 /// 지표 스트림(계획 100-2): 노드 사이 서버 스트림 `StreamMetrics`(틱마다 새 표본). 알리지 않는 노드(옛 노드)는 API 노드가
 /// 지금처럼 `ReadMetrics`로 묻는다.
 pub const METRICS_STREAM: &str = "metrics-stream";
+
+/// 빈 메모리 돌려주기(계획 99 §4): `RunningHardware.free_page_reporting`·`VmRuntimeSpec.free_page_reporting`
+/// (`virtio-balloon-pci,free-page-reporting=on`). 모든 노드가 알릴 때만 새로 켜는 VM에 단다(옛 노드는 그 장치로 받지 못한다).
+pub const FREE_PAGE_REPORTING: &str = "free-page-reporting";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1602,7 +1634,8 @@ mod tests {
                 "pool-import-files",
                 "folder-hosts",
                 "spaces-only",
-                "metrics-stream"
+                "metrics-stream",
+                "free-page-reporting"
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1826,7 +1859,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&METRICS_STREAM));
+        assert_eq!(FEATURES.last(), Some(&FREE_PAGE_REPORTING));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

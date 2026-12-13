@@ -85,6 +85,7 @@ async fn env() -> Option<Env> {
         sandbox: false,
         user: Default::default(),
         mcs: Default::default(),
+        core_sched: false,
         swtpm: Default::default(),
     };
     let hv = QemuHypervisor::new(config.clone()).await.unwrap();

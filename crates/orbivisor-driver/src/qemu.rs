@@ -205,6 +205,8 @@ pub struct QemuConfig {
     pub user: crate::QemuUser,
     /// VM QEMU를 SELinux MCS로 가른다(계획 98-6, [`crate::selinux::resolve`])
     pub mcs: crate::selinux::Mcs,
+    /// VM QEMU마다 core scheduling 쿠키를 만든다(계획 99 §2, [`crate::core_sched`]). 노드가 할 수 있을 때만 참이다.
+    pub core_sched: bool,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
 }
@@ -483,10 +485,16 @@ impl QemuHypervisor {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log)?);
-        // SAFETY: setsid는 fork 뒤에 불러도 되는 시스템 호출 하나다.
+        // 계획 99 §2: QEMU(와 그 모든 스레드)가 이 VM만의 core scheduling 쿠키를 물려받는다. 못 만들어도 VM은 띄운다(노드
+        // 판정이 이미 된다고 했다 — 드문 실패).
+        let core_sched = self.config.core_sched;
+        // SAFETY: setsid·prctl은 fork 뒤에 불러도 되는 시스템 호출 하나씩이다.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 rustix::process::setsid()?;
+                if core_sched {
+                    let _ = crate::core_sched::create_cookie();
+                }
                 Ok(())
             });
         }
@@ -5836,6 +5844,8 @@ mod tests {
         QemuConfig {
             host: HostProfile {
                 vfio: false,
+                mem_merge: true,
+                tcg_tb_size_mib: 0,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -5850,6 +5860,7 @@ mod tests {
             sandbox: false,
             user: Default::default(),
             mcs: Default::default(),
+            core_sched: false,
             swtpm: Default::default(),
         }
     }
@@ -5892,6 +5903,7 @@ mod tests {
             numa: None,
             host_placement: None,
             pinning: None,
+            free_page_reporting: false,
         }
     }
 

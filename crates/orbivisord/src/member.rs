@@ -1065,6 +1065,7 @@ impl Member {
         reconciler_config.host_alloc = host_alloc.clone();
         reconciler_config.gpu_alloc = gpu_alloc.clone();
         reconciler_config.guest_tools = crate::guest_tools::find(&config.guest_tools_dir());
+        reconciler_config.free_page_reporting = config.hypervisor.free_page_reporting;
         let reconciler = on(&rt.work, || {
             Reconciler::spawn(cluster.clone(), hv.clone(), reconciler_config)
         });

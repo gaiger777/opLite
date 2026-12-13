@@ -27,6 +27,12 @@ pub struct Host {
     pub qemu_user: orbivisor_driver::QemuUser,
     /// VM QEMU를 SELinux MCS로 가르는지(계획 98-6, [`Host::detect_sandbox`])
     pub mcs: orbivisor_driver::selinux::Mcs,
+    /// VM QEMU마다 core scheduling 쿠키를 만드는지(계획 99 §2, [`Host::detect_sandbox`])
+    pub core_sched: orbivisor_types::node::CoreScheduling,
+    /// VM 메모리를 KSM으로 합치게 두는지(계획 99 §3, `[hypervisor] ksm`)
+    pub ksm: bool,
+    /// 새로 켜는 VM에 빈 메모리 돌려주기 장치를 다는지(계획 99 §4, `[hypervisor] free_page_reporting`)
+    pub free_page_reporting: bool,
     /// 이 노드의 핫플러그 능력(계획 54). 드라이버를 만든 뒤 한 번 읽는다([`Hypervisor::hotplug_caps`]). 그 전에는
     /// 아무것도 못 한다.
     ///
@@ -72,6 +78,9 @@ impl Host {
             sandbox: false,
             qemu_user: orbivisor_driver::QemuUser::Root,
             mcs: orbivisor_driver::selinux::Mcs::Off,
+            core_sched: orbivisor_types::node::CoreScheduling::Off,
+            ksm: config.hypervisor.ksm,
+            free_page_reporting: config.hypervisor.free_page_reporting,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
             cpu: None,
@@ -98,6 +107,18 @@ impl Host {
         );
         if let orbivisor_driver::selinux::Mcs::Unavailable(why) = &self.mcs {
             tracing::warn!("VMs are not separated with SELinux on this node: {why}");
+        }
+        if cfg!(target_os = "linux") {
+            self.core_sched =
+                orbivisor_driver::core_sched::resolve(config.hypervisor.core_scheduling);
+            if self.core_sched == orbivisor_types::node::CoreScheduling::Unsupported {
+                tracing::warn!(
+                    "this kernel cannot do core scheduling; VMs may share SMT sibling cores"
+                );
+            }
+        }
+        if config.hypervisor.ksm && cfg!(target_os = "linux") {
+            start_ksm(std::path::Path::new("/sys"));
         }
         if !config.hypervisor.sandbox || !cfg!(target_os = "linux") {
             return;
@@ -150,6 +171,9 @@ impl Host {
             error,
             mcs,
             mcs_error,
+            core_scheduling: Some(self.core_sched),
+            ksm: self.ksm,
+            free_page_reporting: self.free_page_reporting,
         })
     }
 
@@ -163,6 +187,7 @@ impl Host {
             sandbox: self.sandbox,
             user: self.qemu_user.clone(),
             mcs: self.mcs.clone(),
+            core_sched: self.core_sched == orbivisor_types::node::CoreScheduling::On,
             swtpm: self.swtpm.clone(),
         }
     }
@@ -184,6 +209,21 @@ impl Host {
                 None
             }
         }
+    }
+}
+
+/// `[hypervisor] ksm`을 켠 노드(계획 99 §3): 커널 KSM이 꺼져 있으면(`<sys>/kernel/mm/ksm/run`이 0) 켠다. 다른 값(2 —
+/// 합친 것 풀기)이나 KSM 없는 커널은 그대로 두고 알린다.
+fn start_ksm(sys: &std::path::Path) {
+    let run = sys.join("kernel/mm/ksm/run");
+    match std::fs::read_to_string(&run).map(|v| v.trim().to_string()) {
+        Ok(v) if v == "0" => match std::fs::write(&run, "1") {
+            Ok(()) => tracing::info!("started KSM for VM memory ([hypervisor] ksm = true)"),
+            Err(e) => tracing::warn!(error = %e, "cannot start KSM"),
+        },
+        Ok(v) if v == "1" => {}
+        Ok(v) => tracing::warn!(run = %v, "KSM is not running; leaving it as it is"),
+        Err(e) => tracing::warn!(error = %e, "this kernel has no KSM; VM memory is not merged"),
     }
 }
 
@@ -343,5 +383,22 @@ mod tests {
         let host = super::Host::from_config(&config, "t").unwrap();
         assert_eq!(host.hypervisor_name(), "qemu-tcg");
         assert_eq!(host.net.is_some(), cfg!(target_os = "linux"));
+    }
+
+    /// 계획 99 §3: 꺼진 KSM만 켜고, 켜졌거나 풀기(2)는 그대로 둔다.
+    #[test]
+    fn ksm_starts_only_when_it_is_off() {
+        let sys = tempfile::tempdir().unwrap();
+        let dir = sys.path().join("kernel/mm/ksm");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (before, after) in [("0\n", "1"), ("1\n", "1\n"), ("2\n", "2\n")] {
+            std::fs::write(dir.join("run"), before).unwrap();
+            super::start_ksm(sys.path());
+            assert_eq!(std::fs::read_to_string(dir.join("run")).unwrap(), after);
+        }
+        // KSM 없는 커널: 아무것도 만들지 않는다.
+        let none = tempfile::tempdir().unwrap();
+        super::start_ksm(none.path());
+        assert!(!none.path().join("kernel").exists());
     }
 }

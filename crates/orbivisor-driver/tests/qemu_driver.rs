@@ -32,6 +32,7 @@ fn config(root: &Path) -> QemuConfig {
         sandbox: false,
         user: Default::default(),
         mcs: Default::default(),
+        core_sched: false,
         swtpm: Default::default(),
     }
 }
@@ -160,6 +161,31 @@ async fn vm_qemu_runs_under_seccomp_in_its_own_session() {
     };
     assert_ne!(session(&pid.to_string()), session("self"));
     assert_eq!(session(&pid.to_string()), pid.to_string());
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 99 §2: core scheduling을 하는 노드(SMT·5.14+)면 VM QEMU는 시험(= opld)과 다른 자기 쿠키를 갖는다. 못 하면 건너뛴다.
+#[tokio::test]
+async fn vm_qemu_gets_its_own_core_scheduling_cookie() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let state = orbivisor_driver::core_sched::resolve(true);
+    if state != orbivisor_types::node::CoreScheduling::On {
+        eprintln!("no core scheduling here ({state:?}); skipping");
+        return;
+    }
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    cfg.core_sched = true;
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let vm = spec();
+    hv.start(&vm, None).await.unwrap();
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let own = orbivisor_driver::core_sched::cookie(0).unwrap();
+    let qemu = orbivisor_driver::core_sched::cookie(pid as i32).unwrap();
+    assert_ne!(qemu, 0);
+    assert_ne!(qemu, own);
     hv.stop(vm.id, StopMode::Force).await.unwrap();
 }
 
@@ -1369,6 +1395,8 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
     found.then(|| QemuConfig {
         host: HostProfile {
             vfio: false,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: "qemu-system-x86_64".into(),

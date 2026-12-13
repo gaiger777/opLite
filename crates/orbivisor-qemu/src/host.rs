@@ -46,6 +46,11 @@ pub struct HostProfile {
     /// `vfio-pci` 드라이버가 있다(계획 94-4, `/sys/bus/pci/drivers/vfio-pci`). 없으면 GPU VM을 켜지 않는다
     /// (`gpu_vfio_missing`). macOS는 늘 없다.
     pub vfio: bool,
+    /// QEMU가 게스트 메모리에 KSM 합치기(`MADV_MERGEABLE`)를 건다(계획 99 §3). 거짓이면 `-machine …,mem-merge=off` —
+    /// 노드의 KSM이 켜져 있어도 VM 사이 같은 페이지를 합치지 않는다(부채널). 참은 QEMU 기본이라 아무것도 덧붙이지 않는다.
+    pub mem_merge: bool,
+    /// TCG 번역 캐시 크기(MiB, 계획 99 §5). 0이면 QEMU 기본(1 GiB까지). TCG가 아니면 쓰지 않는다.
+    pub tcg_tb_size_mib: u32,
 }
 
 impl HostProfile {
@@ -59,6 +64,8 @@ impl HostProfile {
             uefi_vars_template: share_dir.join("edk2-arm-vars.fd"),
             secure_boot: None,
             vfio: false,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
         }
     }
 
@@ -73,6 +80,8 @@ impl HostProfile {
                 uefi_vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.fd"),
                 secure_boot: None,
                 vfio: false,
+                mem_merge: true,
+                tcg_tb_size_mib: 0,
             },
             Arch::Aarch64 => Self {
                 arch,
@@ -82,6 +91,8 @@ impl HostProfile {
                 uefi_vars_template: PathBuf::from("/usr/share/AAVMF/AAVMF_VARS.fd"),
                 secure_boot: None,
                 vfio: false,
+                mem_merge: true,
+                tcg_tb_size_mib: 0,
             },
         }
     }

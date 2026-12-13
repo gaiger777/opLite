@@ -361,6 +361,7 @@ async fn resolve(
         numa: None,
         host_placement: None,
         pinning: None,
+        free_page_reporting: false,
     };
     set_boot_order(&mut spec);
     if let Some(hw) = hardware {
@@ -421,6 +422,7 @@ pub fn apply_hardware(spec: &mut VmRuntimeSpec, hw: &RunningHardware, vm: &VmSpe
     };
     spec.agent_port = hw.agent_port;
     spec.tools_cd = hw.tools_cd;
+    spec.free_page_reporting = hw.free_page_reporting;
     if !hw.cdroms.is_empty()
         && hw.cdroms.len() == spec.cdroms.len()
         && hw.disks.len() == spec.disks.len()

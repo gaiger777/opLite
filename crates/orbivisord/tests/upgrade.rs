@@ -29,8 +29,9 @@ use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DPM, FEATURES, FOLDER_HOSTS,
-    FOLDER_WORKSPACES, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH, METRICS_STREAM,
-    OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDWARE_HEALTH,
+    METRICS_STREAM, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN,
+    SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -56,6 +57,7 @@ const MIXED_CHECKED: &[&str] = &[
     FOLDER_HOSTS,
     SPACES_ONLY,
     METRICS_STREAM,
+    FREE_PAGE_REPORTING,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -465,6 +467,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let folder_hosts_is_new = new.contains(&FOLDER_HOSTS);
     let spaces_only_is_new = new.contains(&SPACES_ONLY);
     let metrics_stream_is_new = new.contains(&METRICS_STREAM);
+    let free_pages_is_new = new.contains(&FREE_PAGE_REPORTING);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -722,6 +725,21 @@ async fn rolling_upgrade_from_the_previous_build() {
             assert!(
                 err.to_string().ends_with("(cluster_upgrading)"),
                 "{step}: {err}"
+            );
+        }
+        if i + 1 < nodes.len() && free_pages_is_new {
+            // 섞인 판: 올린 노드는 `free-page-reporting`을 알리고 옛 노드는 알리지 않는다 — 작업자는 모든 노드가 알릴 때만
+            // 새로 켜는 VM에 빈 메모리 돌려주기 장치를 단다(계획 99 §4, 켜기는 reconciler `hotplug` 시험이 본다). 옛 노드는
+            // 그 장치로 이주를 받지 못하므로 이 판단이 섞인 판을 지킨다.
+            let up = features_of(&nodes[i], &nodes[i].name).await;
+            let old = features_of(&nodes[i], &nodes[i + 1].name).await;
+            assert!(
+                up.iter().any(|f| f == FREE_PAGE_REPORTING),
+                "{step}: {up:?}"
+            );
+            assert!(
+                !old.iter().any(|f| f == FREE_PAGE_REPORTING),
+                "{step}: {old:?}"
             );
         }
         if i + 1 < nodes.len() && metrics_stream_is_new {

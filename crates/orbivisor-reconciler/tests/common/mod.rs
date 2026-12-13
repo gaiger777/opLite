@@ -60,6 +60,7 @@ pub fn config(node: Uuid) -> ReconcilerConfig {
         gpu_alloc: Arc::new(orbivisor_reconciler::GpuAllocator::new(node, "/")),
         final_read: None,
         guest_tools: None,
+        free_page_reporting: false,
     }
 }
 

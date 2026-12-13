@@ -65,6 +65,9 @@ pub struct ReconcilerConfig {
     pub final_read: Option<Arc<dyn FinalRead>>,
     /// 이 노드의 게스트 도구 ISO(계획 96 §4.1). 없으면 자동 설치 VM에 도구 CD를 달지 못한다(`failed`로 알림).
     pub guest_tools: Option<GuestToolsIso>,
+    /// 새로 켜는 VM에 빈 메모리 돌려주기 장치를 단다(계획 99 §4, `[hypervisor] free_page_reporting`). GPU·hugepages VM과
+    /// 업그레이드 중인 클러스터(모든 노드가 `free-page-reporting`을 알리지 않음)는 빼고. 기본(시험)은 끔.
+    pub free_page_reporting: bool,
 }
 
 /// 노드가 가진 게스트 도구 ISO의 자리와 판
@@ -114,6 +117,7 @@ impl ReconcilerConfig {
             gpu_alloc: Arc::new(GpuAllocator::new(node, "/")),
             final_read: None,
             guest_tools: None,
+            free_page_reporting: false,
         }
     }
 }

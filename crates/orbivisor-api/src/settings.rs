@@ -279,7 +279,7 @@ fn settle_memory_ack(
     Err(ApiError::conflict(
         "memory_risk_unacknowledged",
         format!(
-            "a memory ratio of {} needs acknowledge_memory_risk: this build cannot reclaim memory (no balloon or KSM), so if VMs really use more than the node has, the kernel kills VMs",
+            "a memory ratio of {} needs acknowledge_memory_risk: this build cannot take memory back from VMs (free page reporting returns only what guests free, KSM is off by default), so if VMs really use more than the node has, the kernel kills VMs",
             orbivisor_types::overcommit::ratio_text(max)
         ),
     ))

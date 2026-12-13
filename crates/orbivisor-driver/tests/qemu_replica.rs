@@ -56,6 +56,7 @@ fn config(root: &Path) -> QemuConfig {
         sandbox: false,
         user: Default::default(),
         mcs: Default::default(),
+        core_sched: false,
         swtpm: Default::default(),
     }
 }

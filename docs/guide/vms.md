@@ -1407,3 +1407,21 @@ VM마다 QEMU 프로세스 하나가 돈다. 게스트가 QEMU의 결함을 뚫�
   - QEMU 실행 파일이 `qemu_exec_t`가 아니면(소스로 빌드한 다른 경로) orbivisord가 시작할 때 그 라벨을 붙인다.
   - 이미 돌던 VM은 다시 켜거나 옮길 때 갈린다. AppArmor 노드(Debian·Ubuntu)는 아직 없다.
 - macOS(개발용)는 seccomp·사용자 내리기가 없다.
+
+## 부채널과 메모리 줄이기
+
+VM끼리 같은 CPU 코어나 같은 메모리 페이지를 나눠 쓰면 남의 VM 내용을 시간 차이로 짐작하는 부채널이 생긴다. 기본값만으로 둘을
+막고, 게스트가 비운 메모리는 노드에 돌려받는다(계획 99). 모두 노드 설정 `[hypervisor]`이고 이미 도는 VM은 다시 켜거나 옮길 때 바뀐다.
+
+| | 하는 일 | 설정 |
+|---|---|---|
+| 코어 스케줄링 | VM의 QEMU마다 core scheduling 쿠키를 새로 만든다. SMT(하이퍼스레딩) 형제 코어에서는 같은 VM의 스레드만 함께 돌고 다른 VM·노드 프로세스와는 함께 돌지 않는다(L1TF·MDS 류). Linux 5.14+ | `core_scheduling = true`(기본). SMT가 없으면 할 일이 없고, 커널이 못 하면 경고하고 없이 띄운다 |
+| KSM 끔 | QEMU에 `mem-merge=off`를 줘 노드의 KSM이 켜져 있어도 VM 사이 같은 페이지를 합치지 않는다 | `ksm = false`(기본). `true`면 메모리를 아끼는 대신 이 부채널을 받아들이고, 커널 KSM(`/sys/kernel/mm/ksm/run`)이 꺼져 있으면 켠다 |
+| 빈 메모리 돌려주기 | 새로 켜는 VM에 `virtio-balloon-pci,free-page-reporting=on`을 단다. 게스트(Linux 5.7+)가 비운 큰 덩어리를 알리면 노드가 그 메모리를 돌려받는다(QEMU RSS가 준다). 풍선 크기를 바꾸지는 않는다 | `free_page_reporting = true`(기본). GPU VM(vfio가 메모리를 모두 고정)·hugepages VM에는 달지 않는다 |
+| TCG 번역 캐시 | KVM이 없는 노드(TCG)의 VM마다 번역 캐시를 1 GiB에서 128 MiB로 줄인다(`-accel tcg,tb-size=128`, 파일 복원 도우미도) | `tcg_tb_size_mib = 128`(기본, 0이면 QEMU 기본) |
+
+- 노드 화면(펌웨어 칸)에 `코어 스케줄링: 켬 · KSM: 아니오 · 빈 메모리 돌려주기: 예`처럼 보인다(SMT 없는 노드는 `SMT 없음`).
+- 빈 메모리 돌려주기 장치는 게스트가 보는 장치라 켠 때 기록(`status.hardware.free_page_reporting`)하고 받는 노드도 같은 장치로
+  켠다. 업그레이드가 끝나지 않은 클러스터(기능 `free-page-reporting`이 없는 노드가 있음)에서는 달지 않는다 — 옛 노드가 그 VM을
+  받을 수 없기 때문이다. Windows 게스트는 balloon 드라이버(virtio-win)가 없으면 장치를 무시한다.
+- 메모리를 되찾는 것은 아니다: 게스트가 쓰는 메모리는 그대로이므로 [메모리 오버커밋](capacity.md#오버커밋할당-배율)의 위험 확인은 그대로다.
