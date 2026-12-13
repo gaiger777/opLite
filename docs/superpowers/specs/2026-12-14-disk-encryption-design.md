@@ -24,7 +24,7 @@
 
 ## 3. 키 공급자
 - 클러스터 객체 `KeyProvider`(Raft, 여럿 둘 수 있음, 하나가 기본): `{name, kind: builtin|kmip, default, kek_id, ...}`.
-  권한 `crypto.manage`(공급자 만들기·바꾸기·KEK 회전·복구 키), 감사 기록.
+  권한은 새로 두지 않고 `cluster.admin`(공급자 만들기·바꾸기·KEK 회전·복구 키), 감사 기록.
 - **builtin**(VMware Native Key Provider에 해당):
   - 만들 때 KEK를 만들고 **복구 키**(`OPK1-…` 형식 재사용, 백업 저장소와 같은 종이 키)를 한 번 보여 준다(다시 볼 수 없음).
   - KEK는 Raft에 두지 않는다. 각 노드의 `{state_dir}/keys/<kek_id>.key`(0600 root)에 둔다 — Raft DB나 백업 사본만으로는 못
@@ -68,7 +68,7 @@
 
 ## 7. 암호화 VM의 생애
 - **만들기**: VM 만들기·볼륨 만들기에 `encryption: {provider?}`(없으면 기본 공급자). 암호화 VM은 모든 디스크·vTPM이 암호화
-  (VM 스펙 `encrypted: true`, 새 디스크도 암호화로 만들어진다). ISO·도구 CD는 평문(읽기 전용 매체).
+  (VM 스펙 `encryption` — vTPM DEK를 감싼 것, 있으면 암호화 VM. 새 디스크도 암호화로 만들어진다). ISO·도구 CD는 평문(읽기 전용 매체).
 - **평문 VM ↔ 암호화**: 꺼진 VM에 `vm encrypt` / `vm decrypt` 작업 — 디스크마다 새 볼륨으로 `qemu-img convert -n`(같은 풀)
   뒤 바꿔 끼우고 옛 볼륨 지움. 스냅샷이 있으면 거부(VMware와 같음 — 먼저 지우기). 진행률·취소는 기존 복사 작업과 같다.
 - **스냅샷**: qcow2 내부 스냅샷(메모리 상태 포함)은 암호화된 이미지 안에 들어가므로 그대로. 블록 풀 원래 스냅샷도 그대로.
@@ -84,7 +84,7 @@
   기록에 "원래 암호화 VM"을 적고 복원은 기본으로 암호화 VM으로(새 DEK). 암호화하지 않은 저장소에 암호화 VM을 백업하면 경고
   (막지는 않음 — 정책 점검은 로드맵 4번).
 - **파일 복원**: 백업 저장소 원본은 평문 NBD — 변경 없음. 풀 백업 원본은 도우미에 secret을 붙인다.
-- **내보내기(OVF/VMDK)·fleet 옮기기**: 내보내기는 평문을 만든다 — 권한 `vm.export`에 더해 `crypto.decrypt` 필요, 감사.
+- **내보내기(OVF/VMDK)·fleet 옮기기**: 내보내기는 평문을 만든다 — `vm.export`가 이미 admin만이라 권한은 그대로, 감사 기록에 "암호화 VM 평문 내보내기"를 적는다.
   fleet 옮기기는 받는 클러스터가 자기 공급자로 새 DEK.
 - **볼륨 늘리기**: qcow2·luks 모두 `block_resize`/`qemu-img resize`(키 붙임). 블록 장치는 머리만큼 더.
 - **볼륨 지우기**: 감싼 DEK가 함께 사라진다(암호학적 지우기). KMIP KEK는 공급자를 지울 때만 KMS에서 `Revoke`하지 않고 남긴다
