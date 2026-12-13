@@ -292,3 +292,63 @@ async fn a_source_that_does_not_push_is_polled() {
     assert_eq!(queries[0].since, None);
     assert_eq!(queries[1].since, Some(1_000));
 }
+
+#[tokio::test]
+async fn many_connections_share_one_stream_per_node() {
+    let env = Env::start().await;
+    let ticks = broadcast::channel(4).0;
+    let base = serve(
+        &env,
+        Arc::new(Ticking {
+            ticks: ticks.clone(),
+        }),
+    )
+    .await;
+    env.user("vera", "viewer").await;
+    let viewer = login_at(&base, "vera", "password-1").await;
+    let since = revision(&viewer).await;
+    let mut sockets = Vec::new();
+    for _ in 0..50 {
+        let mut ws = connect(
+            &viewer,
+            &format!("/watch?kinds=vm&since={since}&metrics=true"),
+        )
+        .await;
+        subscribe(&mut ws, json!([{ "kind": "node", "id": env.node }])).await;
+        sockets.push(ws);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while ticks.receiver_count() == 0 {
+        assert!(std::time::Instant::now() < deadline, "never subscribed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // 구독은 연결마다 따로 처리되므로 모두 받을 때까지 틱을 보낸다. 연결 50개가 모두 받지만 노드 흐름은 하나다.
+    let sender = ticks.clone();
+    let pump = tokio::spawn(async move {
+        for i in 1.. {
+            let at = i * 5_000;
+            let _ = sender.send(Arc::new(MetricsTick {
+                at,
+                node: Some(node_sample(at)),
+                vms: vec![],
+            }));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
+    for ws in &mut sockets {
+        let m = next_json(ws, Duration::from_secs(10)).await.unwrap();
+        assert_eq!(m["type"], "metrics", "{m}");
+    }
+    pump.abort();
+    assert_eq!(ticks.receiver_count(), 1);
+    // 모두 닫으면 흐름도 닫힌다.
+    drop(sockets);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while ticks.receiver_count() > 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stream stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

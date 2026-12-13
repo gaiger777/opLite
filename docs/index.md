@@ -73,6 +73,7 @@
 - [게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트 설계 (계획 96)](superpowers/specs/2026-12-10-guest-tools-design.md)
 - [풀 가져오기 폴더와 볼륨에서 만들기 설계 (계획 97)](superpowers/specs/2026-12-10-pool-import-design.md)
 - [QEMU 보안 강화 설계 (계획 98)](superpowers/specs/2026-12-10-qemu-hardening-design.md)
+- [지표 실시간 스트림(watch 연결에 싣기)과 API HTTP/2 설계 (계획 100)](superpowers/specs/2026-12-11-metrics-stream-design.md)
 - [호스트 폴더와 공간 전용 노드 그룹 설계 (계획 101)](superpowers/specs/2026-12-12-node-folders-design.md)
 - [공간 하나로: 부서·회사별 자원 권한을 쉽게 설계 (계획 102)](superpowers/specs/2026-12-13-space-simplify-design.md)
 - [계획 1: 워크스페이스, 리소스 모델, QEMU 제어](superpowers/plans/2026-10-20-plan1-workspace-types-qemu.md)
@@ -172,4 +173,5 @@
 - [계획 96: 게스트 도구 — 에이전트 자동 설치와 Orbivisor 게스트 에이전트](superpowers/plans/2026-12-10-plan96-guest-tools.md)
 - [계획 97: 풀 가져오기 폴더와 볼륨에서 만들기(웹)](superpowers/plans/2026-12-10-plan97-pool-import.md)
 - [계획 98: QEMU 보안 강화(seccomp·root 내리기·VM끼리 가르기)](superpowers/plans/2026-12-10-plan98-qemu-harden.md)
+- [계획 100: 지표 실시간 스트림과 API HTTP/2](superpowers/plans/2026-12-13-plan100-metrics-stream.md)
 - [화면 고도화 1: 화면 오류 다시 보기·인프라 지도 고도화(상태·장애 꼬리표, VM 많은 노드)](superpowers/plans/2026-12-04-infra-map-upgrade.md)
