@@ -18,14 +18,15 @@ beforeEach(() =>
   ),
 );
 
-it("shows a banner with only a refresh button while the live connection is down", async () => {
+it("says what happened and offers a refresh while the live connection is down", async () => {
   status = "offline";
   renderPage(<AppLayout />, { path: "*", url: "/vms" });
   const button = await screen.findByRole("button", { name: "Refresh" });
   const banner = button.closest("[data-offline-banner]");
   expect(banner).not.toBeNull();
-  // "다시 연결하는 중" 같은 말 없이 단추만 있다
-  expect(banner).toHaveTextContent(/^Refresh$/);
+  // 왜 떴는지 말하되 "다시 연결하는 중"처럼 연결되고 있다고 하지는 않는다
+  expect(banner).toHaveTextContent(/may be out of date/);
+  expect(banner).not.toHaveTextContent(/reconnecting/i);
   // 머리줄의 상태(role=status)가 읽어 주므로 띠는 역할이 없다.
   expect(banner).not.toHaveAttribute("role");
 });

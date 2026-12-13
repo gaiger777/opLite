@@ -437,7 +437,8 @@
     "live": "Live",
     "connecting": "Connecting…",
     "offline": "Live connection lost",
-    "reload": "Refresh"
+    "reload": "Refresh",
+    "offlineDetail": "Live updates stopped, so what you see may be out of date. This goes away once the connection is back."
   },
   "tasks": {
     "time": "Time",

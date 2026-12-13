@@ -848,6 +848,8 @@ SSE는 없다. WebSocket 둘이다.
 - `GET /watch?kinds=…&since=<revision>`: 커밋된 변경(`Put`, `Deleted`, `Reset`)을 19종에 대해 흘린다. 사용자·토큰은
   해시가 있어 빠진다(`crates/orbivisor-api/src/watch.rs:23-69`). `since`가 만료면 업그레이드 전에 409 `expired`, 도중이면
   `{"type":"error","code":"expired|lagged|closed"}`를 보내고 닫는다. 클라이언트는 목록을 다시 읽는다.
+  `heartbeat=true`면 변경이 없어도 30초마다 `{"type":"heartbeat"}`를 보낸다(웹은 자기 클러스터에만 묻고, 하트비트를 받던 연결이 75초
+  조용하면 버리고 다시 잇는다).
 - 사건마다 권한으로 거른다. 보이던 객체가 안 보이게 되면 가짜 `deleted`를, 구독자의 권한이 바뀌면 `permissions`를
   보내고 닫는다(`watch.rs:86-91,160-174`).
 - 웹은 `web/src/api/LiveProvider.tsx`가 watch 하나로 TanStack Query 캐시를 갱신한다.

@@ -102,7 +102,14 @@ pub struct WatchQuery {
     pub kinds: String,
     /// 목록 응답의 `revision`. 그 뒤의 변경부터 받는다.
     pub since: u64,
+    /// 참이면 변경이 없어도 [`HEARTBEAT`]마다 `{"type":"heartbeat"}`를 보낸다. 조용한 연결을 NAT·중계가 끊지 않게 하고,
+    /// 클라이언트가 오래 아무것도 받지 못하면 끊긴 것으로 보고 다시 연결한다(웹).
+    #[serde(default)]
+    pub heartbeat: bool,
 }
+
+/// 하트비트 간격
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn parse_kinds(s: &str) -> Result<BTreeSet<Kind>, ApiError> {
     s.split(',')
@@ -160,7 +167,8 @@ pub async fn watch(
         owners,
         derived: kinds.iter().any(|k| derived(*k)),
     };
-    Ok(ws?.on_upgrade(move |socket| stream(socket, watch, kinds, filter)))
+    let heartbeat = q.heartbeat;
+    Ok(ws?.on_upgrade(move |socket| stream(socket, watch, kinds, filter, heartbeat)))
 }
 
 /// 연결 하나의 거르기 상태
@@ -484,9 +492,18 @@ async fn stream(
     mut watch: Watch,
     kinds: BTreeSet<Kind>,
     mut filter: Filter,
+    heartbeat: bool,
 ) {
+    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = beat.tick(), if heartbeat => {
+                let msg = serde_json::json!({ "type": "heartbeat" });
+                if socket.send(Message::text(msg.to_string())).await.is_err() {
+                    return;
+                }
+            }
             ev = watch.next() => {
                 let text = match ev {
                     Ok(ev) => match filter.judge(ev, &kinds) {
