@@ -952,14 +952,12 @@ async fn actions_check_the_request_and_make_run_records() {
         )
         .await;
     assert_eq!(got.0, StatusCode::BAD_REQUEST, "{}", got.1);
-    // 보고는 그 시각 기준으로 센다(웹의 대화상자).
+    // 보고는 그 시각 기준으로 센다(웹의 대화상자). 시각은 한 번만 센다(두 번 세면 초 경계에서 어긋남).
+    let point = now() - 3600;
     let (_, at) = admin
-        .get(&format!(
-            "/dr-plans/web-tier/report?point_in_time={}",
-            now() - 3600
-        ))
+        .get(&format!("/dr-plans/web-tier/report?point_in_time={point}"))
         .await;
-    assert_eq!(at["point_in_time"], now() - 3600, "{at}");
+    assert_eq!(at["point_in_time"], point, "{at}");
     assert_eq!(at["protection"][1]["vm"], "web1");
     assert_eq!(at["protection"][1]["issue"], "no-recovery-point", "{at}");
     let (_, plain) = admin.get("/dr-plans/web-tier/report").await;
