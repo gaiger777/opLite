@@ -6540,8 +6540,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202). 암호화 VM이 아니면 409 `vm_not_encrypted`, vTPM 상태가 있으면
-         *     409 `vtpm_encrypted`(암호화된 TPM 상태를 평문으로 바꾸지 못한다 — TPM을 초기화한 뒤).
+         * 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202): 디스크를 평문 볼륨으로 옮기고 vTPM 상태도 평문으로 바꾼다.
+         *     암호화 VM이 아니면 409 `vm_not_encrypted`.
          */
         post: operations["decrypt_vm"];
         delete?: never;

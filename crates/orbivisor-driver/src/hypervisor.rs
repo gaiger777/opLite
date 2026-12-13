@@ -600,6 +600,15 @@ pub trait Hypervisor: Send + Sync {
     /// `emulator` TPM 백엔드가 있을 때, Secure Boot는 MS 키를 등록한 펌웨어(firmware descriptor·설정)가 있을 때다.
     async fn firmware_caps(&self) -> FirmwareCaps;
 
+    /// 꺼진 VM의 vTPM 상태 파일을 키 `from`에서 `to`로 바꿔 쓰고(계획 103-5 — 암호화 None→Some, 풀기 Some→None) 새 파일의
+    /// SHA-256을 돌려준다. 실패하면 옛 파일 그대로다. VM이 돌면(swtpm이 살아 있으면) 거절한다.
+    async fn convert_tpm_state(
+        &self,
+        id: Uuid,
+        from: Option<&orbivisor_types::disk_key::Dek>,
+        to: Option<&orbivisor_types::disk_key::Dek>,
+    ) -> Result<String, DriverError>;
+
     /// 이 노드가 새 UEFI 변수 파일을 만드는 템플릿의 크기(`secure_boot`면 MS 키를 등록한 변수 원본). 다른 클러스터에서
     /// 받은 변수 파일이 이 노드의 펌웨어에 맞는지 견준다(계획 90-8 — 크기가 다르면 pflash가 맞지 않는다). 모르면 `None`.
     async fn uefi_vars_template_bytes(&self, _secure_boot: bool) -> Option<u64> {

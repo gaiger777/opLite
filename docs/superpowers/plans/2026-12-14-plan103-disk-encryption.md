@@ -161,3 +161,18 @@
   [--no-wait]`·`vm decrypt VM [--no-wait]`(기본은 Task를 기다림). `key-provider list`의 READY는 KEK를 가진 노드 / 위트니스를 뺀 노드.
   `create kmip`은 PEM 파일을 읽어 넣고 PEM이 아니면 보내기 전에 오류. `restore --recovery-key-file`은 `OPK1-` 줄(없으면 첫 줄).
 - 안 한 것: 웹 ⓘ 도움말 주제(암호화 칸·카드에 ⓘ 없음), 암호화/풀기 진행률(서버에 아직 없음), KMIP 인증서 파일 고르기(붙여 넣기만).
+
+### 103-5 실험실 고침 (2026-12-14)
+- 실험실(swtpm 0.9.0, Rocky 10 aarch64): TPM 상태가 있는 VM을 `vm encrypt`하면 다음 켜기가 `tpm-emulator: TPM result for
+  CMD_INIT: 0x101`로 실패했다(swtpm 로그 `SWTPM_NVRAM_GetDecryptedData rc = 40`). swtpm은 `--key`를 주면 평문 상태를 읽지 못한다 —
+  "평문을 읽고 다음 저장부터 암호화"라는 103-3의 가정이 틀렸다.
+- 고침: 드라이버 `tpm::convert_state`(Hypervisor `convert_tpm_state`)가 옛 키의 swtpm에서 `swtpm_ioctl -i` 뒤 `--save permanent`로
+  블롭을 꺼내고, 새 키의 swtpm에 `-i` 전에 `--load permanent`, `-s`로 새 `tpm2-00.permall`을 쓴다. 키는 fd(`--key fd=N`), 블롭은
+  `{run}/tpm-convert-{id}`(tmpfs, 0700)에만 두고 지운다. 새 파일은 곁 디렉터리 `tpm.convert`에 쓴 뒤 옛 파일의 주인·SELinux 라벨·
+  0600으로 맞춰 rename(실패하면 옛 파일 그대로). `swtpm_ioctl`은 `swtpm`과 같은 디렉터리(설정 칸 없음).
+- Task: TPM 상태(`tpm_sha256`)가 있으면 디스크를 옮기기 전에 `current_tpm`으로 이 노드에 맞추고(`tpm_node`·사본에서 해시 확인하며
+  받기), 바꿔 끼우기 직전에 이 노드의 KEK로 DEK를 풀어 바꾼다. 스펙 쓰기가 실패하면 거꾸로 되돌린다. 끝나면 `tpm_sha256` = 새 해시,
+  `tpm_node` = 이 노드, `firmware_copies` 비움(옛 키 사본 — reconciler가 새로 밀어 둔다). 풀기의 409 `vtpm_encrypted` 거절을 뺐다
+  (`vtpm_encrypted`는 fleet에만 남음). 다른 노드에 남은 옛 키 파일은 해시가 달라 쓰이지 않는다(지우지는 않음).
+- 시험: 드라이버 인자 시험, 진짜 swtpm 시험(`swtpm`·`swtpm_setup`·`swtpm_ioctl`이 PATH에 없으면 건너뜀 — 이 Mac은 건너뜀), API
+  `encryption`의 TPM 상태 있는 VM 암호화/풀기(해시·`tpm_node`·사본 비움·Mock 호출).

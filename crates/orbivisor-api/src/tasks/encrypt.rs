@@ -1,9 +1,9 @@
 //! 평문 VM ↔ 암호화 VM 바꾸기(계획 103 §7, `vm-encrypt`·`vm-decrypt`): 꺼진 VM의 디스크마다 같은 풀에 새 볼륨(암호화면 공급자의
 //! 새 DEK)을 만들고 옛 볼륨의 내용을 옮긴 뒤(쓰기 `qemu-nbd` 대상 + `qemu-img convert -n` — 모든 풀 종류에 같은 길) VM 스펙의
 //! 디스크를 바꿔 끼우고 `encryption`을 두거나 빼고 옛 볼륨을 지운다. 스냅샷이 있으면(그 디스크 상태를 옮길 수 없다)·연결
-//! 복제 디스크면(평탄화 먼저) 거절한다. vTPM 상태: 암호화는 swtpm이 평문 상태를 키와 함께 읽어 다음 저장부터 암호화로 쓰고
-//! (실험실 확인은 103-5), 풀기는 암호화된 상태를 평문으로 바꾸지 못해 TPM 상태가 있는 VM은 거절한다. 실패하면 만든 새 볼륨을
-//! 정리가 지운다(옛 볼륨·VM 스펙은 그대로).
+//! 복제 디스크면(평탄화 먼저) 거절한다. vTPM 상태가 있으면(`tpm_sha256`) 이 노드로 맞춘 뒤(`tpm_node`·사본에서 받기) 옛 키에서
+//! 새 키로 바꿔 쓰고(swtpm 저장·불러오기 — swtpm은 키가 바뀐 상태를 읽지 못한다, 103-5) 이 노드를 `tpm_node`로, 새 해시를
+//! `tpm_sha256`으로 쓰고 사본(옛 키)을 비운다. 실패하면 만든 새 볼륨을 정리가 지운다(옛 볼륨·VM 스펙·TPM 상태는 그대로).
 
 use std::collections::HashSet;
 
@@ -38,10 +38,16 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, provider: Option<&str>) -> Resul
     if snapshots.iter().any(|s| s.spec.vm == vm.id) {
         return Err("VM has snapshots; delete them first".into());
     }
-    if !encrypt && vm.status.tpm_sha256.is_some() {
-        return Err("the encrypted vTPM state cannot be decrypted yet; reset the TPM first".into());
-    }
     let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    // vTPM 상태를 디스크를 옮기기 전에 이 노드로 맞춘다(받지 못하면 일찍 실패). TPM을 꺼 둔 VM의 상태도 바꾼다.
+    let has_tpm = vm.status.tpm_sha256.is_some();
+    if has_tpm {
+        let mut on = vm.clone();
+        on.spec.tpm = true;
+        super::firmware::current_tpm(ctx, &on)
+            .await?
+            .ok_or("no TPM state directory on this node")?;
+    }
     let provider = match provider {
         Some(name) => Some(crate::encryption::provider(api, name).map_err(|e| e.message)?),
         None => None,
@@ -113,7 +119,43 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, provider: Option<&str>) -> Resul
         ),
         None => None,
     };
-    swap(ctx, vm.id, &swaps, tpm).await?;
+    // vTPM 상태를 새 키로 바꿔 쓴다(이 노드의 KEK로 푼 DEK — 붙는 자료는 VM id).
+    let keys = if has_tpm {
+        let from = tpm_key(api, vm.spec.encryption.as_ref(), vm.id).await?;
+        Some((from, tpm_key(api, tpm.as_ref(), vm.id).await?))
+    } else {
+        None
+    };
+    let converted = match &keys {
+        Some((from, to)) => Some(
+            ctx.hv
+                .convert_tpm_state(vm.id, from.as_ref(), to.as_ref())
+                .await
+                .map_err(|e| format!("cannot convert the vTPM state: {e}"))?,
+        ),
+        None => None,
+    };
+    if let Err(e) = swap(ctx, vm.id, &swaps, tpm).await {
+        if let Some((from, to)) = &keys
+            && let Err(e) = ctx
+                .hv
+                .convert_tpm_state(vm.id, to.as_ref(), from.as_ref())
+                .await
+        {
+            tracing::error!(vm = %vm.id, error = %e, "cannot convert the vTPM state back");
+        }
+        return Err(e);
+    }
+    if let Some(hash) = converted {
+        let me = ctx.config.node;
+        super::firmware::update_vm_status(ctx, vm.id, |s| {
+            s.tpm_sha256 = Some(hash.clone());
+            s.tpm_node = Some(me);
+            s.firmware_copies.clear();
+            true
+        })
+        .await?;
+    }
     // 바꿔 끼웠다: 새 볼륨은 VM의 것이다(정리가 지우지 않는다). 옛 볼륨은 지운다.
     ctx.cloned.lock().unwrap().remove(&task.id);
     for (old, _) in &swaps {
@@ -122,6 +164,21 @@ pub(super) async fn run(ctx: &Ctx, task: &Task, provider: Option<&str>) -> Resul
         }
     }
     Ok(())
+}
+
+/// 감싼 vTPM DEK `enc`(없으면 평문)를 이 노드의 KEK로 푼다.
+async fn tpm_key(
+    api: &crate::state::AppState,
+    enc: Option<&orbivisor_types::key_provider::VolumeEncryption>,
+    vm: uuid::Uuid,
+) -> Result<Option<orbivisor_types::disk_key::Dek>, String> {
+    match enc {
+        Some(e) => crate::encryption::unwrap(api, e, vm, Purpose::Tpm)
+            .await
+            .map(Some)
+            .map_err(|e| e.message),
+        None => Ok(None),
+    }
 }
 
 /// 새 볼륨 `new`를 저장소에 만들고(암호화면 그 DEK로) 옛 볼륨 `old`의 내용을 쓴다: 대상은 쓰기 `qemu-nbd`, 원본은 `qemu-img

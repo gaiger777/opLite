@@ -658,6 +658,213 @@ fn remove_file(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// 상태 바꾸기의 swtpm 명령(`swtpm_ioctl`) 하나를 기다리는 시간
+const IOCTL_TIMEOUT: Duration = Duration::from_secs(10);
+/// 바꾸는 동안 새 상태를 쓰는 디렉터리 이름(`{state}/vm/{id}/tpm.convert` — 같은 파일 시스템이라 rename된다)
+const CONVERT_DIR: &str = "tpm.convert";
+
+/// 꺼진 VM의 vTPM 상태 디렉터리 `tpm_dir`의 상태를 키 `from`에서 `to`로 바꾸고(계획 103-5 — 암호화 None→Some, 풀기
+/// Some→None) 새 [`TPM_STATE_FILE`]의 SHA-256을 돌려준다. swtpm은 키를 바꾼 상태를 읽지 못하므로(실험실: CMD_INIT
+/// 0x101) 옛 키의 swtpm에서 영구 상태 블롭을 꺼내(`--save permanent`, 초기화 뒤) 새 키의 swtpm에 넣는다(`--load
+/// permanent`, 초기화 전). 블롭은 평문 TPM 상태라 `work`(tmpfs 실행 디렉터리 아래, 0700)에만 두고 끝나면 지운다. 키는
+/// fd로 넘긴다. 새 파일은 곁 디렉터리에 쓴 뒤 옛 파일의 주인·SELinux 라벨·0600으로 맞춰 rename한다(실패하면 옛 파일
+/// 그대로).
+pub(crate) async fn convert_state(
+    cfg: &SwtpmConfig,
+    tpm_dir: &Path,
+    work: &Path,
+    from: Option<&Dek>,
+    to: Option<&Dek>,
+) -> Result<String, DriverError> {
+    let target = tpm_dir.join(TPM_STATE_FILE);
+    if !target.exists() {
+        return Err(DriverError::InvalidSpec(format!(
+            "no TPM state in {}",
+            tpm_dir.display()
+        )));
+    }
+    let staging = tpm_dir.with_file_name(CONVERT_DIR);
+    let result = async {
+        private_dir(work)?;
+        private_dir(&staging)?;
+        let blob = work.join("permanent.blob");
+        let src = (work.join("src.ctrl"), work.join("src.log"));
+        run_converter(cfg, tpm_dir, &src, from, &save_steps(&blob)).await?;
+        let dst = (work.join("dst.ctrl"), work.join("dst.log"));
+        run_converter(cfg, &staging, &dst, to, &load_steps(&blob)).await?;
+        let new = staging.join(TPM_STATE_FILE);
+        let bytes = std::fs::read(&new)
+            .map_err(|e| DriverError::StartFailed(format!("swtpm wrote no new state: {e}")))?;
+        same_owner(&target, &new)?;
+        std::fs::rename(&new, &target)?;
+        Ok(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
+    }
+    .await;
+    for dir in [work, staging.as_path()] {
+        if let Err(e) = std::fs::remove_dir_all(dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(dir = %dir.display(), error = %e, "cannot remove the TPM conversion directory");
+        }
+    }
+    result
+}
+
+/// 남은 것을 지우고 0700으로 새로 만든다.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+/// `new`를 `old`의 주인·SELinux 라벨과 0600으로 맞춘다.
+fn same_owner(old: &Path, new: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::metadata(old)?;
+    std::os::unix::fs::chown(new, Some(meta.uid()), Some(meta.gid()))?;
+    std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600))?;
+    crate::selinux::copy_label(old, new)
+}
+
+/// 옛 키의 swtpm에서 영구 상태 꺼내기(초기화한 뒤에야 꺼낼 수 있다 — 전이면 PTM_GET_STATEBLOB 0xa)
+fn save_steps(blob: &Path) -> Vec<Vec<String>> {
+    let blob = blob.display().to_string();
+    vec![
+        vec!["-i".into()],
+        vec!["--save".into(), "permanent".into(), blob],
+        vec!["-s".into()],
+    ]
+}
+
+/// 새 키의 swtpm에 영구 상태 넣기(초기화 전에 넣는다). 끝낼 때(`-s`) 새 키로 상태 파일을 쓴다.
+fn load_steps(blob: &Path) -> Vec<Vec<String>> {
+    let blob = blob.display().to_string();
+    vec![
+        vec!["--load".into(), "permanent".into(), blob],
+        vec!["-i".into()],
+        vec!["-s".into()],
+    ]
+}
+
+/// 바꾸기에 쓰는 swtpm의 인자: 떼지 않고(자식으로 기다린다) 제어 채널만 연다. `key_fd`면 그 fd의 키(날 32바이트)다.
+fn convert_args(state: &Path, ctrl: &Path, log: &Path, key_fd: Option<RawFd>) -> Vec<String> {
+    let esc = |p: &Path| p.display().to_string().replace(',', ",,");
+    let mut args = vec![
+        "socket".into(),
+        "--tpm2".into(),
+        "--tpmstate".into(),
+        format!("dir={},mode=0600", esc(state)),
+        "--ctrl".into(),
+        format!("type=unixio,path={},mode=0600", esc(ctrl)),
+        "--log".into(),
+        format!("file={},level=1", esc(log)),
+    ];
+    if let Some(fd) = key_fd {
+        args.extend([
+            "--key".into(),
+            format!("fd={fd},mode=aes-256-cbc,format=binary"),
+        ]);
+    }
+    args
+}
+
+/// `swtpm_ioctl`: `swtpm`과 같은 디렉터리(이름만이면 `PATH`)
+fn ioctl_binary(cfg: &SwtpmConfig) -> PathBuf {
+    match cfg.swtpm.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join("swtpm_ioctl"),
+        _ => PathBuf::from("swtpm_ioctl"),
+    }
+}
+
+/// 상태 디렉터리 `state`에 swtpm(`key`)을 띄워 `steps`의 `swtpm_ioctl`을 차례로 보내고(마지막 `-s`로 끝난다) 끝나기를
+/// 기다린다. 실패하면 swtpm을 죽이고 로그를 붙인다.
+async fn run_converter(
+    cfg: &SwtpmConfig,
+    state: &Path,
+    (ctrl, log): &(PathBuf, PathBuf),
+    key: Option<&Dek>,
+    steps: &[Vec<String>],
+) -> Result<(), DriverError> {
+    let pipe = key.map(|k| key_pipe(k.as_bytes())).transpose()?;
+    let fd = pipe.as_ref().map(AsRawFd::as_raw_fd);
+    let mut cmd = tokio::process::Command::new(&cfg.swtpm);
+    cmd.args(convert_args(state, ctrl, log, fd))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(fd) = fd {
+        inherit_fd(&mut cmd, fd);
+    }
+    die_with_parent(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| DriverError::StartFailed(format!("swtpm: {}: {e}", cfg.swtpm.display())))?;
+    drop(pipe);
+    let outcome = async {
+        let deadline = tokio::time::Instant::now() + SWTPM_START_TIMEOUT;
+        while !ctrl.exists() {
+            if let Ok(Some(status)) = child.try_wait() {
+                let mut msg = String::new();
+                if let Some(mut err) = child.stderr.take() {
+                    use tokio::io::AsyncReadExt;
+                    let _ = err.read_to_string(&mut msg).await;
+                }
+                return Err(format!("swtpm exited ({status}): {}", msg.trim()));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err("the control socket did not appear".into());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let ioctl = ioctl_binary(cfg);
+        for step in steps {
+            let mut args = vec!["--unix".to_string(), ctrl.display().to_string()];
+            args.extend(step.iter().cloned());
+            let output = tokio::process::Command::new(&ioctl)
+                .args(&args)
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let output = tokio::time::timeout(IOCTL_TIMEOUT, output)
+                .await
+                .map_err(|_| format!("swtpm_ioctl {} timed out", step.join(" ")))?
+                .map_err(|e| format!("{}: {e}", ioctl.display()))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "swtpm_ioctl {}: {}",
+                    step.join(" "),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+        }
+        match tokio::time::timeout(IOCTL_TIMEOUT, child.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(Ok(status)) => Err(format!("swtpm exited ({status})")),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("swtpm did not exit after shutdown".into()),
+        }
+    }
+    .await;
+    if let Err(msg) = outcome {
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(KILL_TIMEOUT, child.wait()).await;
+        let log = std::fs::read_to_string(log).unwrap_or_default();
+        let last = log.lines().last().unwrap_or_default().trim().to_string();
+        return Err(DriverError::StartFailed(format!(
+            "swtpm ({}): {msg} {last}",
+            state.display()
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1193,6 +1400,124 @@ mod tests {
             why.starts_with("swtpm cannot run with this node's state"),
             "{why}"
         );
+    }
+
+    /// 키 바꾸기(계획 103-5): 옛 키에서 초기화 뒤 꺼내고 새 키에 초기화 전 넣는다. 키는 fd로만 넘긴다.
+    #[test]
+    fn tpm_conversion_saves_after_init_and_loads_before_it() {
+        let blob = Path::new("/run/opl/tpm-convert-x/permanent.blob");
+        let b = blob.display().to_string();
+        assert_eq!(
+            save_steps(blob),
+            [
+                vec!["-i".to_string()],
+                vec!["--save".into(), "permanent".into(), b.clone()],
+                vec!["-s".into()]
+            ]
+        );
+        assert_eq!(
+            load_steps(blob),
+            [
+                vec!["--load".to_string(), "permanent".into(), b],
+                vec!["-i".into()],
+                vec!["-s".into()]
+            ]
+        );
+        let args = convert_args(
+            Path::new("/st/vm/a,b/tpm"),
+            Path::new("/run/c.ctrl"),
+            Path::new("/run/c.log"),
+            Some(9),
+        );
+        assert_eq!(
+            args,
+            [
+                "socket",
+                "--tpm2",
+                "--tpmstate",
+                "dir=/st/vm/a,,b/tpm,mode=0600",
+                "--ctrl",
+                "type=unixio,path=/run/c.ctrl,mode=0600",
+                "--log",
+                "file=/run/c.log,level=1",
+                "--key",
+                "fd=9,mode=aes-256-cbc,format=binary",
+            ]
+        );
+        assert!(
+            !convert_args(Path::new("/s"), Path::new("/c"), Path::new("/l"), None)
+                .iter()
+                .any(|a| a == "--key")
+        );
+        assert!(!args.iter().any(|a| a == "--daemon"));
+        let cfg = SwtpmConfig {
+            swtpm: "/opt/swtpm/bin/swtpm".into(),
+            ..SwtpmConfig::default()
+        };
+        assert_eq!(ioctl_binary(&cfg), Path::new("/opt/swtpm/bin/swtpm_ioctl"));
+        assert_eq!(
+            ioctl_binary(&SwtpmConfig::default()),
+            Path::new("swtpm_ioctl")
+        );
+    }
+
+    /// 진짜 swtpm으로(없으면 건너뛴다): 평문 상태를 암호화하면 키 없는 swtpm은 초기화하지 못하고 키 있는 swtpm은 한다.
+    /// 다시 풀면 키 없이 된다. 새 파일은 0600, 작업·곁 디렉터리는 남지 않는다.
+    #[tokio::test]
+    async fn real_swtpm_converts_the_state_between_keys() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let cfg = SwtpmConfig::default();
+        let ioctl = ioctl_binary(&cfg);
+        if ![&cfg.swtpm, &cfg.swtpm_setup, &ioctl]
+            .iter()
+            .all(|b| installed(b))
+        {
+            eprintln!("skipped: swtpm, swtpm_setup or swtpm_ioctl is not on PATH");
+            return;
+        }
+        let tmp = short_tempdir();
+        let (state, work) = (tmp.path().join("state"), tmp.path().join("run"));
+        let id = Uuid::now_v7();
+        prepare_state(&cfg, &state, id, fresh(0), false, false, None)
+            .await
+            .unwrap();
+        let dir = vm_tpm_dir(&state, id);
+        let file = tpm_state_path(&state, id);
+        let plain = std::fs::read(&file).unwrap();
+        let key = Dek::from_bytes([7; 32]);
+        // 이 키로 swtpm이 상태를 초기화하는지
+        async fn inits(dir: &Path, work: &Path, key: Option<&Dek>) -> bool {
+            private_dir(work).unwrap();
+            let ctl = (work.join("t.ctrl"), work.join("t.log"));
+            let steps = [vec!["-i".to_string()], vec!["-s".to_string()]];
+            let r = run_converter(&SwtpmConfig::default(), dir, &ctl, key, &steps).await;
+            std::fs::remove_dir_all(work).unwrap();
+            r.is_ok()
+        }
+
+        let hash = convert_state(&cfg, &dir, &work, None, Some(&key))
+            .await
+            .unwrap();
+        let encrypted = std::fs::read(&file).unwrap();
+        assert_ne!(encrypted, plain);
+        assert_eq!(
+            hash,
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&encrypted))
+        );
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!work.exists() && !dir.with_file_name(CONVERT_DIR).exists());
+        assert!(
+            !inits(&dir, &work, None).await,
+            "an unkeyed swtpm must not read the encrypted state"
+        );
+        assert!(inits(&dir, &work, Some(&key)).await);
+
+        convert_state(&cfg, &dir, &work, Some(&key), None)
+            .await
+            .unwrap();
+        assert!(inits(&dir, &work, None).await);
     }
 
     #[test]

@@ -2769,6 +2769,23 @@ impl Hypervisor for QemuHypervisor {
         }
     }
 
+    async fn convert_tpm_state(
+        &self,
+        id: Uuid,
+        from: Option<&orbivisor_types::disk_key::Dek>,
+        to: Option<&orbivisor_types::disk_key::Dek>,
+    ) -> Result<String, DriverError> {
+        if tpm::alive(&self.paths(id)?).is_some() {
+            return Err(DriverError::InvalidSpec(format!(
+                "the swtpm of VM {id} is running"
+            )));
+        }
+        // 블롭(평문 TPM 상태)은 tmpfs 실행 디렉터리에만 둔다.
+        let work = self.config.run_dir.join(format!("tpm-convert-{id}"));
+        let dir = tpm::vm_tpm_dir(&self.config.state_dir, id);
+        tpm::convert_state(&self.config.swtpm, &dir, &work, from, to).await
+    }
+
     async fn firmware_caps(&self) -> FirmwareCaps {
         let host = &self.config.host;
         FirmwareCaps {

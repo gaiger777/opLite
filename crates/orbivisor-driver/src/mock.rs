@@ -631,6 +631,10 @@ struct MockState {
     freeze_failures: HashMap<Uuid, String>,
     /// 시점을 찍는 호출의 (VM, `quiesce`)(실패 포함)
     quiesce_calls: Vec<(Uuid, bool)>,
+    /// `convert_tpm_state` 호출의 (VM, 옛 키 있음, 새 키 있음)
+    tpm_conversions: Vec<(Uuid, bool, bool)>,
+    /// 있으면 `convert_tpm_state`가 이 상태 디렉터리의 TPM 상태 파일을 바꿔 쓴다
+    tpm_state_dir: Option<PathBuf>,
     /// `set_firmware_caps`로 정한 능력(없으면 TPM·Secure Boot 모두)
     firmware_caps: Option<FirmwareCaps>,
     /// `uefi_vars_template_bytes`가 알릴 크기(없으면 모름)
@@ -934,6 +938,21 @@ impl MockHypervisor {
             .filter(|(vm, _)| *vm == id)
             .map(|(_, q)| *q)
             .collect()
+    }
+
+    /// `convert_tpm_state` 호출의 (VM, 옛 키 있음, 새 키 있음)
+    pub fn tpm_conversions(&self) -> Vec<(Uuid, bool, bool)> {
+        self.state.lock().unwrap().tpm_conversions.clone()
+    }
+
+    /// 이후 `convert_tpm_state`가 상태 디렉터리 `dir`의 TPM 상태 파일을 [`Self::converted_tpm`]으로 바꿔 쓴다.
+    pub fn set_tpm_state_dir(&self, dir: PathBuf) {
+        self.state.lock().unwrap().tpm_state_dir = Some(dir);
+    }
+
+    /// Mock `convert_tpm_state`가 쓰는 TPM 상태(VM과 새 키 유무로 정해진다)
+    pub fn converted_tpm(id: Uuid, encrypted: bool) -> Vec<u8> {
+        format!("tpm:{id}:{encrypted}").into_bytes()
     }
 
     /// 이후 `firmware_caps`가 이 능력을 돌려준다.
@@ -3015,6 +3034,25 @@ impl Hypervisor for MockHypervisor {
             memory: true,
             memory_prealloc: true,
         })
+    }
+
+    async fn convert_tpm_state(
+        &self,
+        id: Uuid,
+        from: Option<&orbivisor_types::disk_key::Dek>,
+        to: Option<&orbivisor_types::disk_key::Dek>,
+    ) -> Result<String, DriverError> {
+        use sha2::Digest;
+        let dir = {
+            let mut st = self.state.lock().unwrap();
+            st.tpm_conversions.push((id, from.is_some(), to.is_some()));
+            st.tpm_state_dir.clone()
+        };
+        let bytes = Self::converted_tpm(id, to.is_some());
+        if let Some(dir) = dir {
+            std::fs::write(crate::tpm::tpm_state_path(&dir, id), &bytes)?;
+        }
+        Ok(hex::encode(sha2::Sha256::digest(&bytes)))
     }
 
     async fn firmware_caps(&self) -> FirmwareCaps {

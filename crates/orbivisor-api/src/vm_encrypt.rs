@@ -95,8 +95,8 @@ pub async fn encrypt_vm(
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
 
-/// 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202). 암호화 VM이 아니면 409 `vm_not_encrypted`, vTPM 상태가 있으면
-/// 409 `vtpm_encrypted`(암호화된 TPM 상태를 평문으로 바꾸지 못한다 — TPM을 초기화한 뒤).
+/// 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202): 디스크를 평문 볼륨으로 옮기고 vTPM 상태도 평문으로 바꾼다.
+/// 암호화 VM이 아니면 409 `vm_not_encrypted`.
 #[utoipa::path(post, path = "/vms/{key}/decrypt", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -113,15 +113,6 @@ pub async fn decrypt_vm(
         return Err(ApiError::conflict(
             "vm_not_encrypted",
             format!("VM {:?} is not encrypted", vm.name),
-        ));
-    }
-    if vm.status.tpm_sha256.is_some() {
-        return Err(ApiError::conflict(
-            "vtpm_encrypted",
-            format!(
-                "the vTPM state of VM {:?} is encrypted and cannot be decrypted yet; reset its TPM first",
-                vm.name
-            ),
         ));
     }
     let task = create_task(
