@@ -43,7 +43,9 @@ export type Kind =
   | "certificate"
   // 복구 계획·DR 실행(계획 76, 루트 — 읽기 `cluster.read`, 쓰기·실행 `cluster.admin`)
   | "recovery-plan"
-  | "dr-run";
+  | "dr-run"
+  // 키 공급자(계획 103, 루트 — 읽기 `cluster.read`(KMIP 클라이언트 키를 뺀 보기), 쓰기 `cluster.admin`)
+  | "key-provider";
 
 /** 권한(계획 62 설계 §6.2). 이름은 서버의 `Privilege`와 같다. */
 export const PRIVILEGES = [

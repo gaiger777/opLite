@@ -291,7 +291,14 @@
       "POST /node-groups": "노드 그룹 만들기",
       "PUT /node-groups/{key}": "노드 그룹 {{key}} 바꾸기",
       "DELETE /node-groups/{key}": "노드 그룹 {{key}} 지우기",
-      "POST /vms/{key}/move": "VM {{key}} 다른 노드로 옮기기(GPU 정책)"
+      "POST /vms/{key}/move": "VM {{key}} 다른 노드로 옮기기(GPU 정책)",
+      "POST /key-providers": "키 공급자 만들기",
+      "POST /key-providers/restore": "복구 키로 키 공급자 되살리기",
+      "PUT /key-providers/{key}": "키 공급자 {{key}}을(를) 기본으로",
+      "DELETE /key-providers/{key}": "키 공급자 {{key}} 지우기",
+      "POST /key-providers/{key}/rotate": "키 공급자 {{key}}의 키 바꾸기",
+      "POST /vms/{key}/encrypt": "VM {{key}} 암호화",
+      "POST /vms/{key}/decrypt": "VM {{key}} 암호화 풀기"
     },
     "vmAction": {
       "start": "켜기",

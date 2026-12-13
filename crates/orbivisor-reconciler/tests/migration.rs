@@ -140,6 +140,7 @@ async fn received_vm_is_continued_after_the_commit() {
     mark_migrating(&env, vm.id, env.node).await;
 
     let spec = VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -211,6 +212,7 @@ async fn taking_over_a_copied_disk_moves_the_volume_record_first() {
     let mut volume: Volume = Resource::new(
         "data",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,

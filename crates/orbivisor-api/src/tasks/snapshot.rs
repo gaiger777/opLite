@@ -1078,6 +1078,8 @@ async fn write_reverted_spec(ctx: &Ctx, vm_id: Uuid, snapshot: &Snapshot) -> Res
         spec.placement = vm.spec.placement;
         // 폴더도 지금 것이다: 되돌리기가 VM을 옛 폴더로 옮기면 옮기기 권한 없이 폴더를 바꾸게 된다.
         spec.folder = vm.spec.folder;
+        // 암호화(계획 103-3)도 지금 것이다: 키 회전은 VM 기록만 다시 감싸고, 암호화로 바꾸기는 스냅샷이 없을 때만 한다.
+        spec.encryption = vm.spec.encryption.clone();
         if snapshot.spec.memory && spec.node.is_none() {
             // 이 노드의 arch가 머신과 다르면 여기서 시작할 수 없다. 다른 노드로 보내면 메모리 상태를
             // 이어 쓸 수 없으므로 고정하지 않고 Task를 실패로 끝낸다(디스크를 건드리기 전이다).
@@ -1202,6 +1204,7 @@ mod tests {
     async fn paused_vm(hv: &MockHypervisor) -> Uuid {
         let id = Uuid::now_v7();
         let vm = VmRuntimeSpec {
+            tpm_key: None,
             gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,

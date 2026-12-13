@@ -44,6 +44,7 @@ use crate::guest::{
 };
 use crate::hardware::{BmcTestRequest, HardwareRequest, HardwareSource};
 use crate::history::{HistoryReadReply, HistoryRequest, MAX_HISTORY_READ, fit_reply};
+use crate::keys::{KekFetchReply, KekFetchRequest, KekSource};
 use crate::metering::{
     MAX_METERING_PAGE_BYTES, MeteringRangeRequest, OpenUsageReply, OpenUsageRequest,
     OpenUsageSource,
@@ -92,6 +93,8 @@ pub struct PeerService {
     topology: Option<Arc<dyn TopologySource>>,
     /// 이 노드 하드웨어의 지금 값(계획 82). 없으면 `unimplemented`로 거부한다(옛 노드·macOS·위트니스와 같다).
     hardware: Option<Arc<dyn HardwareSource>>,
+    /// 이 노드가 가진 디스크 암호화 KEK(계획 103). 없으면 `unimplemented`로 거부한다(옛 노드·위트니스와 같다).
+    keks: Option<Arc<dyn KekSource>>,
     /// 드라이버의 `state_dir`. UEFI 변수·TPM 상태 파일을 여기서 찾아 보낸다.
     state_dir: Option<PathBuf>,
     /// 펌웨어 사본(`PushFirmware`)을 받을 때 변수 파일의 크기를 견줄 템플릿. 없으면 받지 않는다.
@@ -132,6 +135,7 @@ impl PeerService {
             ceph: None,
             topology: None,
             hardware: None,
+            keks: None,
             state_dir: None,
             firmware_copies: None,
             guest: None,
@@ -277,6 +281,13 @@ impl PeerService {
     /// 거부한다(옛 노드와 같다).
     pub fn with_hardware(mut self, source: Arc<dyn HardwareSource>) -> Self {
         self.hardware = Some(source);
+        self
+    }
+
+    /// 이 노드가 가진 KEK를 `source`가 다른 멤버에게 준다(계획 103 `KekFetch`). 없으면 `unimplemented`로 거부한다(옛 노드와
+    /// 같다).
+    pub fn with_keks(mut self, source: Arc<dyn KekSource>) -> Self {
+        self.keks = Some(source);
         self
     }
 
@@ -683,6 +694,23 @@ impl Peer for PeerService {
             .await?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(live))
+    }
+
+    async fn kek_fetch(
+        &self,
+        req: Request<KekFetchRequest>,
+    ) -> Result<Response<KekFetchReply>, Status> {
+        self.authorize(&req)?;
+        let source = self
+            .keks
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not keep disk keys"))?;
+        let kek_id = req.into_inner().kek_id;
+        let key = self
+            .offload(async move { source.kek(&kek_id).await })
+            .await?
+            .ok_or_else(|| Status::not_found("this node does not have that key"))?;
+        Ok(Response::new(KekFetchReply { key: key.to_vec() }))
     }
 
     async fn test_bmc(&self, req: Request<BmcTestRequest>) -> Result<Response<BmcTest>, Status> {

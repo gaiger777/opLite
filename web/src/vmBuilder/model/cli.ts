@@ -5,7 +5,7 @@ import { folderPath, folderTree } from "@/folders/folders";
 import { gpuCliArgs } from "@/gpu/use/model";
 import { numaSpec } from "@/numa/numa";
 import { splitList } from "@/sdn/ips";
-import { volumeRequests, sdnOf, zoneRule } from "@/vmBuilder/model/requests";
+import { encryptionRequest, volumeRequests, sdnOf, zoneRule } from "@/vmBuilder/model/requests";
 import type { BuilderCtx, BuilderState } from "@/vmBuilder/model/state";
 import { bootList, deviceName } from "@/vms/boot";
 import { DEFAULT_NET, keyLines, type NetRow } from "@/vms/cloudInit";
@@ -261,6 +261,8 @@ function vmCreate(
   }
   // GPU 청구·노드 그룹·이동 정책(계획 94-7b 문법)
   a.push(...gpuCliArgs(s.gpu));
+  // 암호화 VM(계획 103)
+  a.push(...encryptArgs(encryptionRequest(s)));
   for (const r of v.replication) {
     a.push(
       "--replicate",
@@ -277,6 +279,14 @@ function vmCreate(
     a.push("--start");
   }
   return a;
+}
+
+/** 암호화 요청의 CLI 인자(`--encrypt`·`--encrypt=<공급자>`) */
+function encryptArgs(encryption: { provider?: string } | undefined): string[] {
+  if (!encryption) {
+    return [];
+  }
+  return [encryption.provider ? `--encrypt=${encryption.provider}` : "--encrypt"];
 }
 
 /** `template deploy` 인자(배포 본문과 같은 덮어쓰기) */
@@ -360,6 +370,7 @@ export function cliPlan(s: BuilderState, ctx: BuilderCtx): CliPlan {
         r.spec.pool,
         "--size",
         sizeArg(r.spec.size_bytes),
+        ...encryptArgs(r.spec.encryption),
       ]);
     }
   }

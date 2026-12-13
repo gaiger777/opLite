@@ -530,6 +530,7 @@ async fn vm_paused_without_space_names_the_disk_and_volume_group() {
     let volume: Volume = Resource::new(
         "db",
         VolumeSpec {
+            encryption: None,
             pool: "san".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,
@@ -1012,6 +1013,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "nas".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,
@@ -1090,6 +1092,7 @@ async fn unavailable_pool_is_retried_without_powering_off() {
     let volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,
@@ -1527,6 +1530,7 @@ async fn disk_vm_with(
     let root: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

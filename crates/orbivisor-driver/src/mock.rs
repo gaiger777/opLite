@@ -3458,6 +3458,7 @@ mod tests {
 
     fn spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            tpm_key: None,
             gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
@@ -3913,6 +3914,7 @@ mod tests {
         use orbivisor_types::runtime::{DiskKind, RuntimeDisk};
         use orbivisor_types::vm::DiskBus;
         let disk = |format| RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -4245,6 +4247,7 @@ mod tests {
         let hv = MockHypervisor::default();
         let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
         let export = ReceiverExport {
+            secret: None,
             name: "v".into(),
             source: crate::storage::DiskLocation::Path(
                 "/p/v.qcow2".into(),
@@ -4755,6 +4758,7 @@ mod tests {
 
     fn disk(format: ImageFormat) -> RuntimeDisk {
         RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,

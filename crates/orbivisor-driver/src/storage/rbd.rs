@@ -8,12 +8,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::{ImageFormat, RbdTarget};
 use orbivisor_types::storage::{BASE_TAG, PoolBackend, SourceFormat, StoragePool};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
+use super::luks;
 use super::{
     Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from,
     run_qemu_img, source_virtual_size,
@@ -571,6 +573,20 @@ pub(super) fn image_opts(image: &RbdTarget, snapshot: Option<&str>) -> String {
     s
 }
 
+/// QEMU의 옛 RBD 이름(`rbd:풀[/네임스페이스]/이미지:id=사용자[:conf=…]`). 값은 풀을 만들 때 검증된 Ceph 이름과 conf 경로다.
+fn rbd_filename(image: &RbdTarget) -> String {
+    let esc = |v: &str| v.replace('\\', "\\\\").replace(':', "\\:");
+    let mut s = format!("rbd:{}/", esc(&image.pool));
+    if let Some(ns) = &image.namespace {
+        s.push_str(&format!("{}/", esc(ns)));
+    }
+    s.push_str(&format!("{}:id={}", esc(&image.image), esc(&image.user)));
+    if let Some(conf) = &image.conf {
+        s.push_str(&format!(":conf={}", esc(conf)));
+    }
+    s
+}
+
 /// 이미지 크기: `IMAGE_ALIGN` 배수로 올린다.
 fn image_size(size_bytes: u64) -> Result<u64, DriverError> {
     size_bytes
@@ -596,6 +612,7 @@ impl RbdStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let image = Self::target(pool, id, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(None)?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         self.create_image(&image, id, size).await?;
@@ -743,6 +760,25 @@ impl Storage for RbdStorage {
         Ok(PathBuf::new())
     }
 
+    /// QEMU가 이미지를 LUKS 머리와 함께 만든다(`qemu-img create -f luks rbd:…` — 크기는 가상 크기 + 머리, 계획 103 §4).
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        let image = Self::target(pool, id, format)?;
+        if self.ops.info(&image).await?.is_some() {
+            return Err(DriverError::VolumeExists(id));
+        }
+        let secret = luks::SecretFile::write(key)?;
+        let size = image_size(size_bytes)?;
+        luks::format_luks(&self.qemu_img, &rbd_filename(&image), size, &secret).await?;
+        Ok(PathBuf::new())
+    }
+
     /// 원본의 가상 크기로 이미지를 만들고 raw로 변환해 써 넣는다.
     async fn import_volume(
         &self,
@@ -843,8 +879,10 @@ impl Storage for RbdStorage {
                 size
             }
         };
+        // 암호화 볼륨(계획 103-3)의 가상 크기는 이미지에서 LUKS 머리를 뺀 것이다.
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: size,
+            virtual_bytes: size.saturating_sub(header),
             allocated_bytes: used,
         })
     }
@@ -983,6 +1021,8 @@ impl Storage for RbdStorage {
         size_bytes: u64,
     ) -> Result<(), DriverError> {
         let image = Self::target(pool, id, format)?;
+        // 암호화 볼륨(계획 103-3)은 이미지를 LUKS 머리만큼 더 늘린다.
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         if self.existing(&image, id).await? >= size_bytes {
             return Ok(());
         }
@@ -1002,11 +1042,13 @@ impl Storage for RbdStorage {
             Some(tag) => self.existing_snapshot(&image, id, tag).await?.size_bytes,
             None => self.existing(&image, id).await?,
         };
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeSource {
+            key: luks::volume_key(id)?,
             path: PathBuf::new(),
             format,
             snapshot: tag.map(str::to_string),
-            size_bytes,
+            size_bytes: size_bytes.saturating_sub(header),
             rbd: Some(image),
         })
     }
@@ -1035,9 +1077,11 @@ impl Storage for RbdStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let image = Self::target(dst_pool, dst_id, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         self.create_image(&image, dst_id, source.size_bytes).await?;
-        let from = convert_from(&source, force_share, None)?;
+        let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
+        let from = convert_from(&source, force_share, None, key.as_ref())?;
         self.fill(&image, dst_id, &from).await
     }
 
@@ -2056,6 +2100,7 @@ mod tests {
         assert_eq!(
             storage.volume_source(&p, id, RAW, Some("t")).await.unwrap(),
             VolumeSource {
+                key: None,
                 path: PathBuf::new(),
                 format: RAW,
                 snapshot: Some("t".into()),
@@ -2187,6 +2232,24 @@ mod tests {
     }
 
     /// `qemu-img`의 옵션 문자열은 네임스페이스·스냅샷·conf를 있을 때만 넣고 `,`를 `,,`로 쓴다.
+    #[test]
+    fn encrypted_images_are_named_the_old_qemu_way() {
+        let mut image = RbdTarget {
+            pool: "rbd".into(),
+            namespace: None,
+            image: "opl-a".into(),
+            user: "admin".into(),
+            conf: None,
+        };
+        assert_eq!(rbd_filename(&image), "rbd:rbd/opl-a:id=admin");
+        image.namespace = Some("ns".into());
+        image.conf = Some("/etc/ceph/c:1.conf".into());
+        assert_eq!(
+            rbd_filename(&image),
+            "rbd:rbd/ns/opl-a:id=admin:conf=/etc/ceph/c\\:1.conf"
+        );
+    }
+
     #[test]
     fn image_opts_carry_user_conf_and_namespace() {
         let mut image = RbdTarget {

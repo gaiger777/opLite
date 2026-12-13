@@ -21,9 +21,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { encryptionReady, isEncrypted } from "@/encryption/model";
 import {
   ACTIONS,
   availability,
+  isStopped,
   useVmActions,
   type VmAction,
   type VmOperation,
@@ -49,6 +51,25 @@ const DeployDialog = lazy(() =>
 const VmMigrateDialog = lazy(() =>
   import("@/vms/VmMigrateDialog").then((m) => ({ default: m.VmMigrateDialog })),
 );
+// 암호화·암호화 풀기 확인(계획 103)도 열 때 받는다
+const VmEncryptDialog = lazy(() =>
+  import("@/vms/VmEncryptDialog").then((m) => ({ default: m.VmEncryptDialog })),
+);
+
+/**
+ * 꺼진 VM 메뉴의 "암호화"/"암호화 풀기"(계획 103 §9): 암호화 VM이면 풀기, 아니면 모든 노드가 디스크 암호화를 알 때 암호화.
+ * 템플릿은 없다. 켜져 있으면 막고 까닭을 보인다. 없으면 null.
+ */
+export function useEncryptItem(
+  vm: Vm,
+): { which: "encrypt" | "decrypt"; reason: string | null } | null {
+  const nodes = useList("node");
+  if (isTemplate(vm)) {
+    return null;
+  }
+  const which = isEncrypted(vm) ? "decrypt" : encryptionReady(nodes.data) ? "encrypt" : null;
+  return which && { which, reason: isStopped(vm) ? null : "errors.vm_running" };
+}
 
 /** 목록 행의 동작 메뉴 */
 export function VmMenu({ vm }: { vm: Vm }) {
@@ -74,6 +95,7 @@ export function VmMenu({ vm }: { vm: Vm }) {
   const remove = can("vm.delete");
   // 복제는 원본의 vm.clone과 새 VM을 둘 곳의 vm.create다.
   const clone = can("vm.clone") && perms.anywhere("vm.create");
+  const encryptItem = useEncryptItem(vm);
   if (!operate && !write && !remove && !clone && !can("vm.console")) {
     return null;
   }
@@ -125,6 +147,14 @@ export function VmMenu({ vm }: { vm: Vm }) {
               {template ? t("templates.revert") : t("templates.convert")}
             </ReasonMenuItem>
           )}
+          {write && encryptItem && (
+            <ReasonMenuItem
+              reason={encryptItem.reason}
+              onSelect={() => setConfirm(encryptItem.which)}
+            >
+              {t(`encryption.${encryptItem.which}`)}
+            </ReasonMenuItem>
+          )}
           {remove && (
             <>
               <DropdownMenuSeparator />
@@ -169,7 +199,10 @@ export type VmDialog =
   | "start"
   | "stop"
   | "reboot"
-  | "snapshot";
+  | "snapshot"
+  // 암호화·풀기(계획 103)
+  | "encrypt"
+  | "decrypt";
 
 /** 강제 정지·삭제의 확인과 복제·마이그레이션 대화상자 */
 export function VmConfirm({
@@ -249,6 +282,11 @@ export function VmConfirm({
       {which === "migrate" && (
         <Suspense fallback={null}>
           <VmMigrateDialog vm={vm} initialNode={node} onClose={onClose} returnFocus={returnFocus} />
+        </Suspense>
+      )}
+      {(which === "encrypt" || which === "decrypt") && (
+        <Suspense fallback={null}>
+          <VmEncryptDialog vm={vm} mode={which} onClose={onClose} returnFocus={returnFocus} />
         </Suspense>
       )}
       {which === "deploy" && (

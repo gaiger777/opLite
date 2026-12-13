@@ -698,6 +698,7 @@ fn add_vms(
             let volume: Volume = Resource::new(
                 format!("{name}-disk{j}"),
                 VolumeSpec {
+                    encryption: None,
                     pool: d.pool.clone(),
                     size_bytes: d.size_bytes,
                     format: orbivisor_types::runtime::ImageFormat::Qcow2,

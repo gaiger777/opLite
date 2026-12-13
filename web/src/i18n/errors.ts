@@ -90,6 +90,8 @@ export const FIXED_MESSAGE = new Set([
   "no_second_factor",
   "already_enrolled",
   "sdn_last_central",
+  // 계획 103: 기본 키 공급자 지우기
+  "key_provider_default",
 ]);
 
 /**

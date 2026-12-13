@@ -44,6 +44,7 @@ async fn volume(env: &Env, name: &str, size: u64) {
     let mut v = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: size,
             format: ImageFormat::Qcow2,
@@ -243,6 +244,7 @@ async fn clone_and_restore_are_checked_before_the_task() {
             virtual_bytes: GIB,
             stored_bytes: 1,
             sha256: None,
+            encryption: None,
         }],
         ..BackupStatus::default()
     };

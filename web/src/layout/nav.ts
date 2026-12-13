@@ -345,6 +345,13 @@ export const GROUPS: NavGroup[] = [
             kind: "certificate",
             keywords: "nav.certificatesKeywords",
           },
+          // 디스크 암호화 키 공급자(계획 103): 읽기 `cluster.read`, 바꾸기 admin
+          {
+            to: "/settings/key-providers",
+            key: "nav.keyProviders",
+            kind: "key-provider",
+            keywords: "nav.keyProvidersKeywords",
+          },
         ],
       },
       {

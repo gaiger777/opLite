@@ -68,6 +68,7 @@ async fn orphans_of_a_previous_opld_are_removed() {
             let volume = Resource::new(
                 "half",
                 VolumeSpec {
+                    encryption: None,
                     pool: "local".into(),
                     size_bytes: 1,
                     format: ImageFormat::Raw,
@@ -112,6 +113,7 @@ async fn orphans_on_an_unmounted_pool_are_removed_later() {
     let volume: Volume = Resource::new(
         "half",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1,
             format: ImageFormat::Raw,
@@ -166,6 +168,7 @@ async fn orphans_are_removed_only_by_the_node_that_made_them() {
                 let mut volume: Volume = Resource::new(
                     name,
                     VolumeSpec {
+                        encryption: None,
                         pool: "local".into(),
                         size_bytes: 1,
                         format: ImageFormat::Raw,
@@ -216,6 +219,7 @@ async fn a_task_deleted_while_running_does_not_block_its_queue() {
     let mut volume: Volume = Resource::new(
         "data",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -348,6 +352,7 @@ async fn volumes_left_active_are_deactivated() {
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: pool.into(),
                 size_bytes: 1 << 20,
                 format: ImageFormat::Raw,
@@ -514,6 +519,7 @@ async fn a_volume_taken_up_during_the_sweep_is_not_deactivated() {
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: "san".into(),
                 size_bytes: 1 << 20,
                 format: ImageFormat::Raw,

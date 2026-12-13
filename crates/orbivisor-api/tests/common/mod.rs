@@ -101,6 +101,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         final_read: None,
         guest_tools: None,
         free_page_reporting: false,
+        keys: None,
     }
 }
 
@@ -194,6 +195,7 @@ impl Env {
         );
         me.id = node;
         me.status = NodeStatus {
+            crypto: None,
             sdn: None,
             qos: false,
             topology: None,
@@ -281,6 +283,13 @@ impl Env {
         );
         tweak_state(&mut state);
         let state = Arc::new(state);
+        // 진짜 저장소(qemu-img)가 암호화 볼륨을 열 때 이 클러스터의 볼륨 기록·KEK로 푼다(계획 103-3 — opld와 같다).
+        orbivisor_driver::add_volume_keys(Arc::new(
+            orbivisor_reconciler::resolve::ClusterVolumeKeys {
+                cluster: cluster.clone(),
+                keys: state.keys.clone(),
+            },
+        ));
         let mut config = runner_config(node, dir.path());
         config.import_credentials = state.import_credentials.clone();
         // opld처럼 노드 비우기 Task가 API 상태를 쓴다.
@@ -827,9 +836,16 @@ pub struct FakeStorage {
     nbd_writes: std::sync::Mutex<Vec<Uuid>>,
     /// 남은 횟수만큼 `write_to_nbd`가 반쯤 쓰고 실패한다.
     failing_nbd_writes: std::sync::Mutex<usize>,
+    /// `create_encrypted_volume`이 받은 LUKS 문구(볼륨마다 — 계획 103-3)
+    keys: std::sync::Mutex<std::collections::HashMap<Uuid, String>>,
 }
 
 impl FakeStorage {
+    /// `create_encrypted_volume`이 받은 문구(평문 볼륨은 없음)
+    pub fn key(&self, id: Uuid) -> Option<String> {
+        self.keys.lock().unwrap().get(&id).cloned()
+    }
+
     pub fn calls(&self) -> Vec<(&'static str, Uuid)> {
         self.calls.lock().unwrap().clone()
     }
@@ -1098,6 +1114,21 @@ impl Storage for FakeStorage {
         let unit = (*self.create_unit.lock().unwrap()).max(1);
         self.set_size(id, size_bytes.div_ceil(unit) * unit);
         Ok(PathBuf::new())
+    }
+    /// 암호화 볼륨(계획 103-3): 받은 문구를 남기고 평문처럼 만든다.
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &orbivisor_types::disk_key::DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        self.keys
+            .lock()
+            .unwrap()
+            .insert(id, key.expose().to_string());
+        self.create_volume(pool, id, size_bytes, format).await
     }
     /// 호출을 `import`로 적고 형식을 남긴다. 원본 파일은 읽지 않는다.
     async fn import_volume(
@@ -1368,6 +1399,7 @@ impl Storage for FakeStorage {
         }
         let size = self.sizes.lock().unwrap().get(&id).copied();
         Ok(VolumeSource {
+            key: None,
             path: format!("/fake/{id}").into(),
             format,
             snapshot: tag.map(str::to_string),
@@ -1620,6 +1652,7 @@ pub fn install_fleet_receiver(state: &mut AppState, storage: Arc<FakeStorage>, f
             listen_host: "127.0.0.1".into(),
             ports: 61100..=61199,
             migration_disks: dir.join("migration-disks"),
+            keys: None,
         },
     )
     .with_fleet_in(fleet_in);

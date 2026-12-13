@@ -855,6 +855,10 @@ pub struct VolumeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub base: Option<Uuid>,
+    /// 암호화 볼륨(계획 103): 감싼 DEK. 없으면 평문이고 쓰지 않아 옛 노드도 볼륨을 푼다(넣기는 기능 `disk-encryption` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub encryption: Option<crate::key_provider::VolumeEncryption>,
 }
 
 /// 연결 복제의 기반 스냅샷 태그(RBD `opl-{id}@opl-base`, ZFS `…/opl-{id}@opl-base`). UUID가 아니므로 남은 블록
@@ -2683,6 +2687,7 @@ mod tests {
     #[test]
     fn volume_spec_round_trips() {
         let spec = VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 10 << 30,
             format: ImageFormat::Qcow2,
@@ -2800,6 +2805,7 @@ mod tests {
     #[test]
     fn a_base_must_be_an_independent_disk_in_the_same_pool() {
         let spec = |pool: &str| VolumeSpec {
+            encryption: None,
             pool: pool.into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Raw,

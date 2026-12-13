@@ -110,6 +110,8 @@ pub struct PassedFds<'a> {
     pub live_chains: &'a [Option<Vec<i32>>],
     /// tap NIC마다(NIC 순서) opld가 연 tap 큐의 fd(계획 98-4). 없으면 QEMU가 이름으로 연다.
     pub taps: &'a [Option<i32>],
+    /// 암호화 디스크의 봉한 문구와 마스터 키 파일(계획 103 §5). 없으면 평문 디스크만 있다(명령줄이 그대로다).
+    pub secrets: Option<&'a crate::secret::LaunchSecrets>,
 }
 
 /// VM QEMU의 인자(드라이버가 쓰는 입구): [`build_cmdline`]·[`build_live_restore_cmdline`](`live`가 비지 않으면)·
@@ -160,6 +162,18 @@ fn format_name(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Qcow2 => "qcow2",
         ImageFormat::Raw => "raw",
+    }
+}
+
+/// 형식 노드의 드라이버 옵션(`driver=…`). 문구 secret `key`가 있으면 암호화 볼륨이다(계획 103 §4): qcow2는 내장 LUKS
+/// (`encrypt.format=luks,encrypt.key-secret=`), raw는 `luks` 드라이버(`key-secret=`)가 장치 위에 선다.
+pub fn format_driver(format: ImageFormat, key: Option<&str>) -> String {
+    match (format, key) {
+        (ImageFormat::Qcow2, Some(k)) => {
+            format!("driver=qcow2,encrypt.format=luks,encrypt.key-secret={k}")
+        }
+        (ImageFormat::Raw, Some(k)) => format!("driver=luks,key-secret={k}"),
+        (f, None) => format!("driver={}", format_name(f)),
     }
 }
 
@@ -392,11 +406,27 @@ fn build(
         a.opt("-device", format!("virtio-scsi-pci,id={SCSI_CONTROLLER}"));
     }
 
+    // 계획 103 §5: 디스크 문구를 푸는 실행 마스터 키(파일은 QMP가 붙은 뒤 드라이버가 지운다)
+    if let Some(secrets) = passed.secrets {
+        a.opt(
+            "-object",
+            format!(
+                "secret,id={},format=raw,file={}",
+                crate::secret::MASTER_SECRET,
+                esc_path(&secrets.master_file)
+            ),
+        );
+    }
     let mut sata_port = 0;
     for (i, disk) in spec.disks.iter().enumerate() {
         // QEMU 번호: 실행 중 가운데 디스크를 뗀 VM을 받는 마이그레이션 대상은 원본과 같은 번호(배치의 `disk_slots`, 계획 88)
         let n = layout.map_or(i, |l| l.disk_slot(i));
-        let fmt = format_name(disk.format);
+        let sealed = passed.secrets.and_then(|s| s.disks.get(i));
+        let sealed_image = sealed.and_then(|s| s.image.as_ref());
+        let sealed_layer = |k: usize| sealed.and_then(|s| s.backing.get(k)?.as_ref());
+        if let Some(sec) = sealed_image {
+            a.opt("-object", sec.object(&format!("disk{n}-sec")));
+        }
         let pass = passed.disks.get(i).and_then(Option::as_ref);
         let mut backing = String::new();
         let source = match disk.kind {
@@ -416,6 +446,15 @@ fn build(
                         // 아래(끝)부터 만들어 위 노드가 backing으로 가리킬 수 있게 한다.
                         for (k, img) in p.backing.iter().enumerate().rev() {
                             let node = format!("disk{n}-b{k}");
+                            // 층마다 그 볼륨의 문구(연결 복제의 기반은 기반 볼륨의 것)
+                            let enc = match sealed_layer(k) {
+                                Some(sec) => {
+                                    let id = format!("{node}-sec");
+                                    a.opt("-object", sec.object(&id));
+                                    Some(id)
+                                }
+                                None => None,
+                            };
                             a.opt(
                                 "-add-fd",
                                 format!("fd={},set={},opaque={node}", img.fd, set(k + 1)),
@@ -432,8 +471,8 @@ fn build(
                             a.opt(
                                 "-blockdev",
                                 format!(
-                                    "driver={},file={node}-file,node-name={node},read-only=on{below}",
-                                    format_name(img.format)
+                                    "{},file={node}-file,node-name={node},read-only=on{below}",
+                                    format_driver(img.format, enc.as_deref())
                                 ),
                             );
                         }
@@ -442,7 +481,20 @@ fn build(
                         }
                         format!("driver={driver},filename=/dev/fdset/{}", set(0))
                     }
-                    None => format!("driver={driver},filename={}", esc_path(&disk.path)),
+                    None => {
+                        // 경로로 열면 QEMU가 헤더의 backing을 연다: 층의 문구는 `backing.` 옵션으로 준다.
+                        for k in 0..disk.secrets.backing.len() {
+                            if let Some(sec) = sealed_layer(k) {
+                                let id = format!("disk{n}-b{k}-sec");
+                                a.opt("-object", sec.object(&id));
+                                let prefix = "backing.".repeat(k + 1);
+                                backing.push_str(&format!(
+                                    ",{prefix}encrypt.format=luks,{prefix}encrypt.key-secret={id}"
+                                ));
+                            }
+                        }
+                        format!("driver={driver},filename={}", esc_path(&disk.path))
+                    }
                 }
             }
             DiskKind::Rbd => {
@@ -474,9 +526,13 @@ fn build(
             "-blockdev",
             format!("{source},node-name=disk{n}-file{ro}{trim}"),
         );
+        let fmt = format_driver(
+            disk.format,
+            sealed_image.map(|_| format!("disk{n}-sec")).as_deref(),
+        );
         a.opt(
             "-blockdev",
-            format!("driver={fmt},file=disk{n}-file,node-name=disk{n}{backing}{ro}{trim}"),
+            format!("{fmt},file=disk{n}-file,node-name=disk{n}{backing}{ro}{trim}"),
         );
         let mut dev = match disk.bus {
             DiskBus::VirtioBlk => format!(
@@ -975,6 +1031,8 @@ pub enum HelperDrop {
 pub struct HelperDisk<'a> {
     pub source: &'a LiveRestoreSource,
     pub overlay: &'a Path,
+    /// 암호화 풀 백업(계획 103-3)이면 마스터 키로 봉한 원본 문구(체인 층마다 같은 DEK)
+    pub secret: Option<&'a crate::SealedSecret>,
 }
 
 /// 파일 복원 도우미 VM(계획 69 §7.4)의 인자 재료
@@ -998,6 +1056,8 @@ pub struct RestoreHelperArgs<'a> {
     pub sandbox: bool,
     /// TCG 번역 캐시 크기(MiB, 계획 99 §5 — [`crate::HostProfile::tcg_tb_size_mib`]). 0이면 QEMU 기본.
     pub tcg_tb_size_mib: u32,
+    /// 봉한 원본 문구가 있으면 그 실행 마스터 키 파일(계획 103-3 — `-object secret,id=master0,file=`)
+    pub master_file: Option<&'a Path>,
 }
 
 /// 도우미 VM 디스크 수 상한(virtio-blk-pci는 PCI 자리 하나씩 — q35·virt 모두 넉넉히 남는 수)
@@ -1069,12 +1129,33 @@ pub fn build_restore_helper_cmdline(
             a.id
         ),
     );
+    if let Some(master) = a.master_file {
+        v.opt(
+            "-object",
+            format!(
+                "secret,id={},format=raw,file={}",
+                crate::MASTER_SECRET,
+                esc_path(master)
+            ),
+        );
+    }
     for (i, d) in a.disks.iter().enumerate() {
-        v.opt("-blockdev", helper_source(i, d.source));
+        if let Some(sealed) = d.secret {
+            v.opt("-object", sealed.object(&format!("src{i}-sec")));
+        }
+        v.opt(
+            "-blockdev",
+            helper_source(i, d.source, d.secret.map(|_| format!("src{i}-sec"))),
+        );
+        // 암호화 원본의 덮개도 같은 문구로 암호화한다(계획 103-3 — 게스트가 쓴 것이 노드 디스크에 평문으로 남지 않게).
+        let encrypt = match d.secret {
+            Some(_) => format!(",encrypt.format=luks,encrypt.key-secret=src{i}-sec"),
+            None => String::new(),
+        };
         v.opt(
             "-blockdev",
             format!(
-                "driver=qcow2,file.driver=file,file.filename={},backing=src{i},node-name=ov{i}",
+                "driver=qcow2,file.driver=file,file.filename={},backing=src{i},node-name=ov{i}{encrypt}",
                 esc_path(d.overlay)
             ),
         );
@@ -1136,7 +1217,7 @@ pub const VM_SANDBOX: &str = HELPER_SANDBOX;
 pub const HELPER_SANDBOX_DROPPED: &str = "on,obsolete=deny,spawn=deny,resourcecontrol=deny";
 
 /// 도우미 디스크 원본(`src{i}`)의 `-blockdev` 값 — 늘 읽기 전용, NBD는 다시 붙지 않는다.
-fn helper_source(i: usize, source: &LiveRestoreSource) -> String {
+fn helper_source(i: usize, source: &LiveRestoreSource, secret: Option<String>) -> String {
     let node = format!("src{i}");
     match source {
         LiveRestoreSource::Nbd { socket, export } => format!(
@@ -1153,6 +1234,10 @@ fn helper_source(i: usize, source: &LiveRestoreSource) -> String {
                     "file": { "driver": "file", "filename": file, "read-only": true },
                     "backing": node_json,
                 });
+                if let Some(id) = &secret {
+                    node_json["encrypt"] =
+                        serde_json::json!({ "format": "luks", "key-secret": id });
+                }
             }
             node_json["node-name"] = serde_json::json!(node);
             node_json.to_string()
@@ -1361,6 +1446,7 @@ mod tests {
 
     fn x86_spec() -> VmRuntimeSpec {
         VmRuntimeSpec {
+            tpm_key: None,
             gpus: Vec::new(),
             guest_os: None,
             scsi_controller: false,
@@ -1381,6 +1467,7 @@ mod tests {
             machine: MachineType::Q35,
             disks: vec![
                 RuntimeDisk {
+                    secrets: Default::default(),
                     read_only: false,
                     serial: None,
                     wwn: None,
@@ -1393,6 +1480,7 @@ mod tests {
                     discard: false,
                 },
                 RuntimeDisk {
+                    secrets: Default::default(),
                     read_only: false,
                     serial: None,
                     wwn: None,
@@ -1448,6 +1536,7 @@ mod tests {
         VmRuntimeSpec {
             machine: MachineType::Virt,
             disks: vec![RuntimeDisk {
+                secrets: Default::default(),
                 read_only: false,
                 serial: None,
                 wwn: None,
@@ -1497,6 +1586,112 @@ mod tests {
                 arch: Arch::Aarch64
             }
         );
+    }
+
+    /// 암호화 디스크(계획 103 §5): 마스터 키 파일 객체와 디스크·층마다 봉한 secret 객체, 형식 노드는 qcow2 내장 LUKS·raw는
+    /// `luks` 드라이버. 문구 글은 명령줄에 없다. 평문 층은 그대로다.
+    #[test]
+    fn encrypted_disks_take_sealed_secrets_per_layer() {
+        use crate::secret::{LaunchSecrets, MasterKey};
+        use orbivisor_types::disk_key::{Dek, DiskSecret};
+        use orbivisor_types::runtime::DiskSecrets;
+        let (top, base, data) = (
+            DiskSecret::from(&Dek::from_bytes([1; 32])),
+            DiskSecret::from(&Dek::from_bytes([2; 32])),
+            DiskSecret::from(&Dek::from_bytes([3; 32])),
+        );
+        let mut spec = x86_spec();
+        spec.disks[0].secrets = DiskSecrets {
+            image: Some(top.clone()),
+            backing: vec![Some(base.clone()), None],
+        };
+        spec.disks[1].secrets.image = Some(data.clone());
+        let master = MasterKey::from_bytes([9; 32]);
+        let sealed = LaunchSecrets::seal(
+            &master,
+            "/run/orbivisor/vm/x/master.key".into(),
+            &spec.disks,
+        )
+        .unwrap();
+        let passed = [
+            Some(PassedDisk {
+                fd: 30,
+                backing: vec![
+                    PassedImage {
+                        fd: 31,
+                        format: ImageFormat::Qcow2,
+                    },
+                    PassedImage {
+                        fd: 32,
+                        format: ImageFormat::Raw,
+                    },
+                ],
+            }),
+            None,
+        ];
+        let fds = PassedFds {
+            disks: &passed,
+            secrets: Some(&sealed),
+            ..Default::default()
+        };
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &fds, false).unwrap();
+        let opts = |flag: &str| -> Vec<String> {
+            args.windows(2)
+                .filter(|w| w[0] == flag)
+                .map(|w| w[1].clone())
+                .collect()
+        };
+        let objects = opts("-object");
+        let secrets: Vec<&String> = objects
+            .iter()
+            .filter(|o| o.starts_with("secret,"))
+            .collect();
+        assert_eq!(
+            secrets[0],
+            "secret,id=master0,format=raw,file=/run/orbivisor/vm/x/master.key"
+        );
+        let d0 = sealed.disks[0].image.as_ref().unwrap();
+        assert_eq!(secrets[1], &d0.object("disk0-sec"));
+        assert!(
+            secrets[1].starts_with("secret,id=disk0-sec,data=")
+                && secrets[1].contains(",keyid=master0,iv=")
+                && secrets[1].ends_with(",format=base64"),
+            "{}",
+            secrets[1]
+        );
+        assert!(secrets[2].starts_with("secret,id=disk0-b0-sec,data="));
+        assert!(secrets[3].starts_with("secret,id=disk1-sec,data="));
+        assert_eq!(secrets.len(), 4);
+        let blockdevs = opts("-blockdev");
+        assert_eq!(
+            &blockdevs[..7],
+            [
+                "driver=file,filename=/dev/fdset/102,node-name=disk0-b1-file,read-only=on",
+                "driver=raw,file=disk0-b1-file,node-name=disk0-b1,read-only=on",
+                "driver=file,filename=/dev/fdset/101,node-name=disk0-b0-file,read-only=on",
+                "driver=qcow2,encrypt.format=luks,encrypt.key-secret=disk0-b0-sec,file=disk0-b0-file,node-name=disk0-b0,read-only=on,backing=disk0-b1",
+                "driver=file,filename=/dev/fdset/100,node-name=disk0-file",
+                "driver=qcow2,encrypt.format=luks,encrypt.key-secret=disk0-sec,file=disk0-file,node-name=disk0,backing=disk0-b0",
+                "driver=file,filename=/var/lib/orbivisor/pools/local/web-01-data.raw,node-name=disk1-file",
+            ]
+        );
+        assert_eq!(
+            blockdevs[7],
+            "driver=luks,key-secret=disk1-sec,file=disk1-file,node-name=disk1"
+        );
+        let line = args.join(" ");
+        for s in [&top, &base, &data] {
+            assert!(!line.contains(s.expose()), "passphrase on the command line");
+        }
+        // 경로로 여는 디스크는 층의 문구를 `backing.` 옵션으로 준다.
+        let by_path = PassedFds {
+            secrets: Some(&sealed),
+            ..Default::default()
+        };
+        let args = build_vm_cmdline(&spec, &x86_host(), &paths(), &[], &by_path, false).unwrap();
+        assert!(args.iter().any(|a| a.starts_with("driver=qcow2,encrypt.format=luks,encrypt.key-secret=disk0-sec,file=disk0-file,node-name=disk0,backing.encrypt.format=luks,backing.encrypt.key-secret=disk0-b0-sec")), "{args:?}");
+        // 평문 디스크만 있으면 봉할 것이 없고 명령줄은 지금과 같다.
+        assert!(LaunchSecrets::seal(&master, "/m".into(), &x86_spec().disks).is_none());
     }
 
     /// 넘긴 디스크(계획 98-2)는 fdset으로 열고 backing 체인을 노드로 명시한다(아래부터). 넘기지 않은 디스크는 경로 그대로다.
@@ -2025,6 +2220,7 @@ mod tests {
         spec.cpu.max_vcpus = Some(8);
         spec.memory_mib = 4096;
         spec.disks.push(RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,
@@ -2342,6 +2538,7 @@ mod tests {
         let mut many = x86_spec();
         many.disks = (0..7)
             .map(|i| RuntimeDisk {
+                secrets: Default::default(),
                 read_only: false,
                 serial: None,
                 wwn: None,
@@ -2560,6 +2757,7 @@ mod tests {
         let mut spec = base;
         spec.disks[0].serial = Some("root-01".into());
         let data = RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: Some("ov0193a1b2c3d4e5f6a7".into()),
             wwn: Some(Wwn(0x5019_3a1b_2c3d_4e5f)),
@@ -3116,6 +3314,7 @@ mod tests {
         sandbox: bool,
     ) -> RestoreHelperArgs<'a> {
         RestoreHelperArgs {
+            master_file: None,
             id: Uuid::nil(),
             arch,
             accel,
@@ -3130,6 +3329,41 @@ mod tests {
             sandbox,
             tcg_tb_size_mib: 0,
         }
+    }
+
+    /// 계획 103-3: 암호화 풀 백업 원본은 마스터 키 객체와 봉한 secret으로 열고(층마다 `encrypt`) 버리는 덮개도 같은
+    /// secret으로 암호화한다. 명령줄에 평문 문구는 없다.
+    #[test]
+    fn restore_helper_opens_encrypted_backups_with_sealed_secrets() {
+        let master = crate::MasterKey::from_bytes([3; 32]);
+        let sealed = master.seal("plain-passphrase");
+        let chain = LiveRestoreSource::Qcow2 {
+            chain: vec!["/b/2/disk0.qcow2".into(), "/b/1/disk0.qcow2".into()],
+        };
+        let disks = [HelperDisk {
+            source: &chain,
+            overlay: Path::new("/o0.qcow2"),
+            secret: Some(&sealed),
+        }];
+        let mut a = helper_args(Arch::Aarch64, Accel::Kvm, &disks, None, false);
+        a.master_file = Some(Path::new("/run/fr/master.key"));
+        let line = build_restore_helper_cmdline(&a).unwrap().join(" ");
+        assert!(
+            line.contains("-object secret,id=master0,format=raw,file=/run/fr/master.key"),
+            "{line}"
+        );
+        assert!(line.contains(&sealed.object("src0-sec")), "{line}");
+        assert_eq!(
+            line.matches(r#""encrypt":{"format":"luks","key-secret":"src0-sec"}"#)
+                .count(),
+            2,
+            "{line}"
+        );
+        assert!(
+            line.contains("node-name=ov0,encrypt.format=luks,encrypt.key-secret=src0-sec"),
+            "{line}"
+        );
+        assert!(!line.contains("plain-passphrase"), "{line}");
     }
 
     /// 계획 99 §5: TCG 도우미는 번역 캐시 크기를 `-accel`로 받고 `-machine`에는 `accel=`이 없다. KVM은 그대로다.
@@ -3163,10 +3397,12 @@ mod tests {
             HelperDisk {
                 source: &nbd,
                 overlay: Path::new("/var/lib/orbivisor/file-restore/x/ov0.qcow2"),
+                secret: None,
             },
             HelperDisk {
                 source: &chain,
                 overlay: Path::new("/var/lib/orbivisor/file-restore/x/ov1.qcow2"),
+                secret: None,
             },
         ];
         let args = build_restore_helper_cmdline(&helper_args(
@@ -3251,6 +3487,7 @@ mod tests {
             .map(|_| HelperDisk {
                 source: &src,
                 overlay: Path::new("/o.qcow2"),
+                secret: None,
             })
             .collect();
         assert_eq!(

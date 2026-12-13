@@ -306,3 +306,11 @@
 1 1cc32b81c977b6b47219cced0d9f1d1563062df0cdee8cb454fb802f0cd02866
 # 계획 99-3: RunningHardware.free_page_reporting, qemu_isolation.free_page_reporting(없어도 읽음) → 같은 번호
 1 baf7a159a89ff02dac1dc4dfa49dd96ffd11884eb45e6e43cf01e708a339aa7f
+# 계획 103-1: 종류 key-provider, VolumeSpec·VmSpec.encryption, 노드 상태 crypto(없어도 읽음) → 같은 번호
+1 84186dee24cca7973e94f448150566a38d0f321dbc49f58937551e4dd658f58b
+# 계획 103-3: BackupDisk.encryption, VolumeEncryption provider·kek_id 기본값, Task vm-encrypt·vm-decrypt(없어도 읽음) → 같은 번호
+1 fde42151764755055287f9d7791d8404be9c7193a6b96fb6b34a53e70e4d0803
+# 계획 103-4: NodeCrypto.provider_errors(비면 안 씀)·KmipConfig.keys(비면 안 씀)·경보 조건 key_provider_unreachable(기능 disk-encryption이 모든 노드에 있을 때만 받고 깖) → 같은 번호
+1 48e52e180b56247f5d125bef4f56c2820bfd7bb5b7cb040b867c80ca1cd66b66
+# 계획 103-3·103-4 합침 → 같은 번호
+1 19d6d0f7a92058c939dc4adf8180115d0063bc7eed4e9997887210b19987c6a7

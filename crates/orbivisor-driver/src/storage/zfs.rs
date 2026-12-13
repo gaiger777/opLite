@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{BASE_TAG, PoolBackend, SourceFormat, StoragePool};
 use uuid::Uuid;
 
 use super::blockcmd::BlockTool;
+use super::luks;
 use super::{
     Capacity, ImportSource, Storage, VolumeInfo, VolumeSource, check_image, convert_from, path_str,
     run_qemu_img, source_virtual_size,
@@ -488,6 +490,7 @@ impl ZfsStorage {
         format: ImageFormat,
     ) -> Result<PathBuf, DriverError> {
         let dataset = Self::dataset(pool, format)?;
+        luks::refuse_encrypted_target(id)?;
         let from = src.args(Some("raw"))?;
         let size = source_virtual_size(&self.qemu_img, src).await?;
         let dst = self.create_zvol(dataset, id, size).await?;
@@ -719,6 +722,30 @@ impl Storage for ZfsStorage {
         self.create_zvol(dataset, id, size_bytes).await
     }
 
+    /// zvol을 가상 크기 + LUKS 머리로 만들고 LUKS 머리를 쓴다(계획 103 §4). 쓰지 못하면 zvol을 지운다.
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        let dataset = Self::dataset(pool, format)?;
+        let secret = luks::SecretFile::write(key)?;
+        let bytes = luks::luks_device_bytes(&self.qemu_img, size_bytes, &secret).await?;
+        let path = self.create_zvol(dataset, id, bytes).await?;
+        if let Err(e) =
+            luks::format_luks(&self.qemu_img, path_str(&path)?, size_bytes, &secret).await
+        {
+            if let Err(del) = self.destroy(&volume_zvol(dataset, id)).await {
+                tracing::warn!(volume = %id, error = %del, "cannot remove partial volume");
+            }
+            return Err(e);
+        }
+        Ok(path)
+    }
+
     /// 원본의 가상 크기로 zvol을 만들고 raw로 변환해 써 넣는다.
     async fn import_volume(
         &self,
@@ -816,8 +843,10 @@ impl Storage for ZfsStorage {
     ) -> Result<VolumeInfo, DriverError> {
         let dataset = Self::dataset(pool, format)?;
         let zvol = self.existing(dataset, id).await?;
+        // 암호화 볼륨(계획 103-3)의 가상 크기는 장치에서 LUKS 머리를 뺀 것이다.
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeInfo {
-            virtual_bytes: zvol.size_bytes,
+            virtual_bytes: zvol.size_bytes.saturating_sub(header),
             allocated_bytes: zvol.used_bytes,
         })
     }
@@ -968,6 +997,8 @@ impl Storage for ZfsStorage {
     ) -> Result<(), DriverError> {
         let dataset = Self::dataset(pool, format)?;
         let zvol = self.existing(dataset, id).await?;
+        // 암호화 볼륨(계획 103-3)은 장치를 LUKS 머리만큼 더 늘린다.
+        let size_bytes = size_bytes + luks::device_header(&self.qemu_img, id).await?;
         if zvol.size_bytes >= size_bytes {
             return Ok(());
         }
@@ -996,11 +1027,13 @@ impl Storage for ZfsStorage {
             }
         };
         let path = self.wait_node(device_path(&self.dev, &zvol, tag)).await?;
+        let header = luks::device_header(&self.qemu_img, id).await?;
         Ok(VolumeSource {
+            key: luks::volume_key(id)?,
             path,
             format,
             snapshot: None,
-            size_bytes,
+            size_bytes: size_bytes.saturating_sub(header),
             rbd: None,
         })
     }
@@ -1028,9 +1061,11 @@ impl Storage for ZfsStorage {
         dst_format: ImageFormat,
     ) -> Result<(), DriverError> {
         let dataset = Self::dataset(dst_pool, dst_format)?;
+        luks::refuse_encrypted_target(dst_id)?;
         let source = self.volume_source(src_pool, src_id, format, tag).await?;
         let dst = self.create_zvol(dataset, dst_id, source.size_bytes).await?;
-        let from = convert_from(&source, force_share, Some(dst_format))?;
+        let key = super::luks::SecretFile::for_key(source.key.as_ref())?;
+        let from = convert_from(&source, force_share, Some(dst_format), key.as_ref())?;
         self.fill(dataset, dst_id, &dst, &from).await
     }
 
@@ -2466,6 +2501,7 @@ mod tests {
         assert_eq!(
             storage.volume_source(&p, id, RAW, Some("t")).await.unwrap(),
             VolumeSource {
+                key: None,
                 path: zfs.node(&zvol(id), Some("t")),
                 format: RAW,
                 snapshot: None,

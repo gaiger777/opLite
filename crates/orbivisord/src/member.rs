@@ -231,6 +231,8 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
+    /// 모든 노드가 키 공급자의 KEK를 받아 두고 노드 상태 `crypto`를 쓴다(계획 103).
+    keys: orbivisor_api::KeyRingKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
@@ -327,6 +329,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.gpu_status.shutdown().await;
+        self.keys.shutdown().await;
         self.power.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
@@ -637,6 +640,17 @@ impl Member {
         // 노드 GPU 할당기(계획 94-4): 작업자와 노드 GPU 루프가 잠금을 나눈다. 도는 QEMU의 GPU는 예약으로 남긴다.
         let gpu_alloc = Arc::new(GpuAllocator::new(node, config.gpu_root()));
         gpu_alloc.hold_saved(&*hv).await;
+        // 디스크 암호화 KEK(계획 103): 드라이버의 state_dir(데이터 디렉터리) 아래 `keys`. API·노드 사이 서버·reconciler·
+        // 받는 마이그레이션이 함께 쓴다. qemu-img·qemu-nbd의 비밀 파일은 `{run_dir}/secrets`(tmpfs)에 둔다.
+        let key_ring = Arc::new(orbivisor_api::KeyRing::open(config.data_dir.join("keys")));
+        orbivisor_driver::set_secret_dir(config.run_dir.join("secrets"));
+        // 저장소가 암호화 볼륨을 qemu-img로 열 때(스냅샷·늘리기·복사 — 103-3) 볼륨 기록의 DEK를 이 고리로 푼다.
+        orbivisor_driver::add_volume_keys(Arc::new(
+            orbivisor_reconciler::resolve::ClusterVolumeKeys {
+                cluster: cluster.clone(),
+                keys: key_ring.clone(),
+            },
+        ));
         // 받는 VM은 원본 노드에 배정된 채이므로 reconciler 없이 받는다.
         let incoming = IncomingMigrations::new(
             cluster.clone(),
@@ -648,6 +662,7 @@ impl Member {
                 listen_host: config.migration_listen_host(),
                 ports: config.migration.ports.clone(),
                 migration_disks: config.data_dir.join(MIGRATION_DISKS_DIR),
+                keys: Some(key_ring.clone()),
             },
         );
         // 복제 회차도 마이그레이션처럼 reconciler 없이 받는다(복제본은 Raft 리소스가 아니다).
@@ -661,6 +676,7 @@ impl Member {
                 listen_host: config.migration_listen_host(),
                 ports: config.migration.ports.clone(),
                 replica_dir: config.data_dir.join(REPLICAS_DIR),
+                keys: Some(key_ring.clone()),
             },
         );
         // API가 적고, 다른 노드가 노드 간 서버로 읽는다.
@@ -828,6 +844,7 @@ impl Member {
         );
         let mut service = PeerService::new(cluster.clone(), Some(hv.clone()))
             .with_migrations(incoming.clone())
+            .with_keks(key_ring.clone())
             .with_replicas(Arc::new(replicas.clone()))
             .with_uefi_vars(config.data_dir.clone())
             .with_firmware_copies(vars_templates)
@@ -910,6 +927,7 @@ impl Member {
             state.fleet = fleet;
             state.fleet_tunnels = fleet_tunnels;
             state.fleet_receiver = Some(incoming.clone());
+            state.keys = key_ring.clone();
             // 헬스 체크가 실행기 확인과 HA 리스(아래에서 띄운 뒤)를 본다.
             state.runtimes = runtimes;
             let created = match password {
@@ -988,6 +1006,7 @@ impl Member {
         let mut reconciler_config = ReconcilerConfig::new(node, &mount_root, storage.clone());
         // 받는 쪽(ReplicaConfig)과 같은 디렉터리다.
         reconciler_config.replica_dir = config.data_dir.join(REPLICAS_DIR);
+        reconciler_config.keys = Some(key_ring.clone());
         reconciler_config.acpi_timeout = config.reconciler.acpi_timeout();
         reconciler_config.firmware_sync_interval = config.firmware_sync_interval();
         // 다른 노드에 있는 UEFI 변수 파일을 노드 사이 RPC로 받아 온다(시작, 스냅샷, 복제).
@@ -1320,6 +1339,10 @@ impl Member {
         let gpu_status = on(&rt.work, || {
             orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
         });
+        // 키 고리: 키 공급자의 KEK가 이 노드에 없으면 다른 노드에게 받는다(계획 103).
+        let keys = on(&rt.work, || {
+            orbivisor_api::KeyRingKeeper::spawn(state.clone(), Default::default())
+        });
         // 전원 관리(DPM): 리더가 대기·깨우기 차례를 밀고 끄기·깨우기를 정한다(계획 93-6).
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
@@ -1444,6 +1467,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 gpu_status,
+                keys,
                 power,
                 http01,
                 ovn_sync,

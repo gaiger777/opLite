@@ -39,6 +39,7 @@ import { formatMib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { bootList } from "@/vms/boot";
 import { useBuilder } from "@/vmBuilder/context";
+import { EncryptSlot } from "@/vmBuilder/EncryptSlot";
 import { Settings } from "@/vmBuilder/Inspector";
 import { blockLabel, problemSlot, problemText, slotLabel, type Thing } from "@/vmBuilder/labels";
 import { accepts } from "@/vmBuilder/model/accepts";
@@ -721,6 +722,7 @@ export function Chassis() {
             <GpuSlot />
           </Suspense>
         )}
+        <EncryptSlot />
       </div>
     </section>
   );

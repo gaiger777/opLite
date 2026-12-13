@@ -52,6 +52,7 @@ async fn setup() -> (Env, Arc<FakeStorage>) {
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 20,
                 format: ImageFormat::Qcow2,

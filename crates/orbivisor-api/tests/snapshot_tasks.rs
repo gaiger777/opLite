@@ -42,6 +42,7 @@ async fn pool_and_root(env: &Env) {
     let mut volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -481,6 +482,7 @@ async fn ready_volume(env: &Env, name: &str) -> Uuid {
     let mut volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,
@@ -1028,6 +1030,7 @@ async fn block_volumes(
             let mut volume = Resource::new(
                 *name,
                 VolumeSpec {
+                    encryption: None,
                     pool: (*pool).into(),
                     size_bytes: 1 << 20,
                     format: ImageFormat::Raw,
@@ -1070,6 +1073,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
     let id: Uuid = vm["id"].as_str().unwrap().parse().unwrap();
     let current = env.cluster.get::<VmSpec>(id).unwrap().unwrap();
     let runtime = VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,

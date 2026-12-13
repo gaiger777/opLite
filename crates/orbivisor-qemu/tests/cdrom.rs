@@ -84,6 +84,7 @@ fn spec(
 ) -> VmRuntimeSpec {
     let (disks, cds) = effective_boot(&[None], &[None, None]);
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -103,6 +104,7 @@ fn spec(
         firmware,
         machine: host.arch.machine(),
         disks: vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,

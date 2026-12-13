@@ -182,6 +182,7 @@ async fn backup_bytes_are_counted_by_the_usage_view_and_the_precheck() {
             virtual_bytes: 1 << 30,
             stored_bytes: bytes,
             sha256: None,
+            encryption: None,
         }],
         ..BackupStatus::default()
     };

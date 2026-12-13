@@ -71,10 +71,11 @@ pub use storage::{
     Capacity, ConvertProgress, DirStorage, DiskLocation, ISO_HEADER_LEN, LvInfo, LvmOps,
     LvmSharedStorage, LvmThinStorage, NbdSource, NbdTarget, RBD_DEFAULT_USER, RbdOps, RbdSnapshot,
     RbdSpace, RbdStorage, Storage, Storages, SystemLvm, SystemRbd, SystemZfs, VgInfo, VolumeInfo,
-    VolumeSource, ZfsDataset, ZfsOps, ZfsSnapshot, ZfsSpace, ZfsStorage, ZvolInfo, check_pool_root,
-    create_overlay, disk_location, is_iso_image, nbd_chain_source, nbd_source, nbd_target,
-    parse_ceph_df, parse_ceph_fsid, parse_lvs, parse_vgs, parse_zfs_dataset, pool_root,
-    with_convert_progress,
+    VolumeKeys, VolumeSource, ZfsDataset, ZfsOps, ZfsSnapshot, ZfsSpace, ZfsStorage, ZvolInfo,
+    add_volume_keys, check_pool_root, create_overlay, disk_location, is_iso_image,
+    nbd_chain_source, nbd_source, nbd_target, parse_ceph_df, parse_ceph_fsid, parse_lvs, parse_vgs,
+    parse_zfs_dataset, pool_root, set_secret_dir, with_convert_progress, with_source_key,
+    with_volume_keys,
 };
 pub use tpm::{
     KeepFirmware, SwtpmConfig, adopt_firmware_epoch, firmware_epoch_differs, read_firmware_epoch,

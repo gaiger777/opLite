@@ -35,6 +35,7 @@ pub fn volume(name: &str) -> Volume {
     Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,

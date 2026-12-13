@@ -50,6 +50,8 @@ pub struct IncomingConfig {
     pub ports: RangeInclusive<u16>,
     /// 마이그레이션 디스크 기록 파일의 디렉터리(`{data_dir}/migration-disks`, Task 실행기와 같다)
     pub migration_disks: PathBuf,
+    /// 이 노드의 KEK 고리(계획 103, reconciler와 같다). 없으면 암호화 VM을 받지 않는다.
+    pub keys: Option<Arc<dyn orbivisor_types::disk_key::KekLookup>>,
 }
 
 /// 대상 노드에서 마이그레이션을 받는다. 받는 VM은 아직 원본 노드에 배정돼 있으므로(`spec.node`)
@@ -348,11 +350,16 @@ impl IncomingMigrations {
                 continue;
             }
             let read = |e: orbivisor_cluster::ClusterError| e.to_string();
-            let name = self
-                .cluster
-                .get::<VolumeSpec>(m.volume)
-                .map_err(read)?
-                .map_or_else(|| m.volume.to_string(), |v| v.name);
+            let volume = self.cluster.get::<VolumeSpec>(m.volume).map_err(read)?;
+            // 암호화 볼륨(계획 103 §7)은 같은 DEK(같은 볼륨 id·기록)로 만든다 — 이 노드의 KEK로 푼다.
+            let key = match &volume {
+                Some(v) => {
+                    orbivisor_reconciler::resolve::volume_secret(self.config.keys.as_deref(), v)
+                        .map_err(|e| e.to_string())?
+                }
+                None => None,
+            };
+            let name = volume.map_or_else(|| m.volume.to_string(), |v| v.name);
             let pool = self
                 .cluster
                 .get_by_name::<StoragePoolSpec>(&m.pool)
@@ -368,10 +375,19 @@ impl IncomingMigrations {
             });
             migration_disks::write(dir, record)
                 .map_err(|e| format!("cannot record the disks to copy: {e}"))?;
-            match storage
-                .create_volume(&pool, m.volume, disk.size_bytes, m.format)
-                .await
-            {
+            let created = match &key {
+                Some(key) => {
+                    storage
+                        .create_encrypted_volume(&pool, m.volume, disk.size_bytes, m.format, key)
+                        .await
+                }
+                None => {
+                    storage
+                        .create_volume(&pool, m.volume, disk.size_bytes, m.format)
+                        .await
+                }
+            };
+            match created {
                 Ok(_) => {
                     let entry = record.volumes.last_mut().expect("just pushed");
                     entry.created = true;
@@ -497,8 +513,10 @@ impl IncomingMigrations {
             }
         };
         // 실패하면 incoming_spec이 켠 볼륨을 끈다.
+        let keys = c.keys.as_deref();
         let started =
-            match incoming_spec(&self.cluster, &vm, c.node, &c.mount_root, &*c.storage).await {
+            match incoming_spec(&self.cluster, &vm, c.node, &c.mount_root, &*c.storage, keys).await
+            {
                 Ok(mut spec) => match self.place(&vm, &mut spec) {
                     Err(e) => {
                         deactivate_disks(&self.cluster, &*c.storage, &vm, &made).await;

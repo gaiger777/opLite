@@ -121,6 +121,7 @@ async fn node_with(
         },
     );
     node.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -429,6 +430,7 @@ async fn replicated_vm(env: &Env, name: &str, on: Uuid, targets: &[(Uuid, Option
     let mut volume: orbivisor_types::storage::Volume = Resource::new(
         format!("disk-{name}"),
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 30,
             format: ImageFormat::Qcow2,
@@ -3225,6 +3227,7 @@ async fn nas(env: &Env, vms: &[&str]) {
         let volume = Resource::new(
             format!("disk-{vm}"),
             VolumeSpec {
+                encryption: None,
                 pool: "nas".into(),
                 size_bytes: 1 << 30,
                 format: ImageFormat::Qcow2,

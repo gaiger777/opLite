@@ -534,6 +534,8 @@ export function NodesPage() {
                 })}
               </span>
             )}
+            {/* 디스크 암호화 키(계획 103): 가진 KEK 수와 받지 못한 공급자의 까닭. 공급자가 있을 때만 알린다. */}
+            <CryptoLines node={node} />
           </>
         ),
     },
@@ -800,5 +802,28 @@ export function NodesPage() {
       {actions.dialogs}
       {addNode.dialogs}
     </div>
+  );
+}
+
+/** 노드의 디스크 암호화 키 줄(계획 103 — `status.crypto`): 준비된 KEK 수, 받지 못한 공급자마다 까닭(빨강) */
+function CryptoLines({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const crypto = node.status.crypto;
+  if (!crypto) {
+    return null;
+  }
+  return (
+    <>
+      {(crypto.ready_keks?.length ?? 0) > 0 && (
+        <span className="block text-xs text-muted-foreground">
+          {t("encryption.nodeReady", { count: crypto.ready_keks?.length ?? 0 })}
+        </span>
+      )}
+      {(crypto.provider_errors ?? []).map((e) => (
+        <span key={e.provider} className="block text-xs text-destructive">
+          {t("encryption.nodeError", { provider: e.provider, error: e.error })}
+        </span>
+      ))}
+    </>
   );
 }

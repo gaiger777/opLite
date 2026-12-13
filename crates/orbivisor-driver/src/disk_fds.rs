@@ -41,6 +41,7 @@ impl OpenedDisks {
             media: &self.media,
             live_chains: &self.live_chains,
             taps: &self.taps,
+            secrets: None,
         }
     }
 
@@ -382,6 +383,7 @@ mod tests {
 
     fn disk(path: PathBuf, format: ImageFormat, read_only: bool) -> RuntimeDisk {
         RuntimeDisk {
+            secrets: Default::default(),
             path,
             kind: DiskKind::File,
             rbd: None,

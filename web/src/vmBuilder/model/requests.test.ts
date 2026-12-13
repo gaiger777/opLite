@@ -3,8 +3,10 @@ import { builderCtx, CEPH, LOCAL, NODE_A, NODE_ARM, NODE_B, TEMPLATE } from "@/t
 import { pool, poolState } from "@/test/fixtures";
 import { drop } from "@/vmBuilder/model/drop";
 import { parts } from "@/vmBuilder/model/parts";
+import { cliPlan } from "@/vmBuilder/model/cli";
 import {
   checkBody,
+  encryptionRequest,
   jsonText,
   masked,
   requestPath,
@@ -203,4 +205,32 @@ it("masks the cloud-init password in the JSON preview", () => {
   const plain = requests(setName(initialState("q35"), "web"), ctx);
   expect(jsonText(plain, "masked!").startsWith("# POST")).toBe(true);
   expect(masked(plain[0]!).masked).toBe(false);
+});
+
+// 계획 103: 암호화 칸이 켜지면 새 디스크는 암호화 볼륨, VM은 암호화 VM(기본 공급자는 `{}`), CLI는 `--encrypt[=P]`.
+// 템플릿 바탕은 원본을 따르므로 싣지 않는다.
+it("asks for encrypted volumes and an encrypted VM when the encryption slot is on", () => {
+  const base = setName(build([["pool:ceph", "disks"]]), "web");
+  expect(encryptionRequest(base)).toBeUndefined();
+  const s: BuilderState = { ...base, encryption: { provider: "" } };
+  const reqs = requests(s, ctx);
+  expect(reqs[0]!.body).toMatchObject({ spec: { pool: "ceph", encryption: {} } });
+  expect(reqs.at(-1)!.body).toMatchObject({ spec: { encryption: {} } });
+  expect(checkBody(s, ctx)).toMatchObject({
+    spec: { encryption: {} },
+    volumes: [{ spec: { encryption: {} } }],
+  });
+  const kms: BuilderState = { ...base, encryption: { provider: "kms" } };
+  expect(requests(kms, ctx).at(-1)!.body).toMatchObject({
+    spec: { encryption: { provider: "kms" } },
+  });
+  const plan = cliPlan(kms, ctx);
+  expect(plan.commands[0]).toContain("--encrypt=kms");
+  expect(plan.commands.at(-1)).toContain("--encrypt=kms");
+  expect(cliPlan(s, ctx).commands.at(-1)).toContain("--encrypt");
+  const template: BuilderState = {
+    ...s,
+    base: { kind: "template", id: TEMPLATE.id, linked: null, pool: "" },
+  };
+  expect(encryptionRequest(template)).toBeUndefined();
 });

@@ -442,6 +442,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/node-groups/{key}", Read(NodeGroup)),
     ("PUT", "/node-groups/{key}", Root(ClusterAdmin)),
     ("DELETE", "/node-groups/{key}", Root(ClusterAdmin)),
+    // 키 공급자(계획 103 — 루트, 바꾸기는 cluster.admin)
+    ("GET", "/key-providers", Root(ClusterRead)),
+    ("POST", "/key-providers", Root(ClusterAdmin)),
+    ("POST", "/key-providers/restore", Root(ClusterAdmin)),
+    ("GET", "/key-providers/{key}", Root(ClusterRead)),
+    ("PUT", "/key-providers/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/key-providers/{key}", Root(ClusterAdmin)),
+    ("POST", "/key-providers/{key}/rotate", Root(ClusterAdmin)),
     ("GET", "/gpus", Root(ClusterRead)),
     // 노드마다 게스트 도구 ISO(계획 96)
     ("GET", "/guest-tools", Root(ClusterRead)),
@@ -494,6 +502,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("DELETE", "/vms/{key}/template", Object(Vm, VmConfig)),
     ("POST", "/vms/{key}/firmware/reset", Object(Vm, VmConfig)),
+    // 암호화로 바꾸기·풀기(계획 103-3)
+    ("POST", "/vms/{key}/encrypt", Object(Vm, VmConfig)),
+    ("POST", "/vms/{key}/decrypt", Object(Vm, VmConfig)),
     ("GET", "/vms/{key}/guest", Read(Vm)),
     ("GET", "/vms/{key}/cpu", Read(Vm)),
     // VM 읽기. 루트 `cluster.read`가 없으면 핸들러가 노드 이름·pCPU를 뺀다(계획 64).

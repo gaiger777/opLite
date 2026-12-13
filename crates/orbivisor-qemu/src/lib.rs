@@ -9,6 +9,7 @@ pub mod iso9660;
 pub mod paths;
 pub mod qga;
 pub mod qmp;
+pub mod secret;
 
 pub use cmdline::{
     CmdlineError, HELPER_PROTO, HELPER_SANDBOX, HELPER_SANDBOX_DROPPED, HelperDisk, HelperDrop,
@@ -26,4 +27,7 @@ pub use qmp::{
     BackupSync, BitmapInfo, BlockNode, BlockStats, FdSet, HotpluggableCpu, JobInfo, MEDIUM_OPAQUE,
     MigrationInfo, MigrationParameters, MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent,
     RunState, TlsEndpoint, TransactionAction, change_drive_medium, change_medium, medium_opaque,
+};
+pub use secret::{
+    LaunchSecrets, MASTER_KEY_FILE, MASTER_SECRET, MasterKey, SealedDisk, SealedSecret,
 };

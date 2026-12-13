@@ -364,6 +364,7 @@ async fn the_receiving_side_uses_the_recorded_cpu() {
         env.node,
         Path::new("/nonexistent"),
         &storage,
+        None,
     )
     .await
     .unwrap();

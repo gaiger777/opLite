@@ -3919,6 +3919,7 @@ mod tests {
         let volume = Resource::new(
             "disk1",
             VolumeSpec {
+                encryption: None,
                 pool: "nas".into(),
                 size_bytes: 1 << 20,
                 format: orbivisor_types::runtime::ImageFormat::Qcow2,

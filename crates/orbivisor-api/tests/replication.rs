@@ -206,6 +206,7 @@ impl Node {
                     listen_host: "127.0.0.1".into(),
                     ports: PORTS,
                     replica_dir: self.replica_dir.clone(),
+                    keys: None,
                 },
             ),
             lose_next_finish: AtomicBool::new(false),
@@ -223,6 +224,7 @@ impl Node {
                 ports: MIGRATION_PORTS,
                 // Task 실행기(`runner_config`)와 같다.
                 migration_disks: work.join("migration-disks"),
+                keys: None,
             },
         )
         .with_replicas(receiver.inner.clone());
@@ -433,6 +435,7 @@ async fn local_volume(a: &Node, name: &str) -> Uuid {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
             format: ImageFormat::Qcow2,

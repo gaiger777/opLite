@@ -133,6 +133,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_dpm() {
         require_feature(&state.cluster, orbivisor_types::node::DPM)?;
     }
+    // 키 공급자 조건(계획 103-4)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_disk_encryption() {
+        require_feature(&state.cluster, orbivisor_types::node::DISK_ENCRYPTION)?;
+    }
     // GPU 조건(계획 94-6)도 옛 노드가 풀지 못한다.
     if spec.condition.is_gpu() {
         require_feature(&state.cluster, orbivisor_types::node::GPU)?;

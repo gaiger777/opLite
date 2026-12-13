@@ -114,11 +114,13 @@ pub enum Kind {
     GpuPool,
     /// 노드 그룹 — 호스트 집합(계획 94)
     NodeGroup,
+    /// 키 공급자 — 디스크 암호화 KEK(계획 103)
+    KeyProvider,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 57] = [
+    pub const ALL: [Kind; 58] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -176,6 +178,7 @@ impl Kind {
         Kind::NodePower,
         Kind::GpuPool,
         Kind::NodeGroup,
+        Kind::KeyProvider,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -237,6 +240,7 @@ impl Kind {
             Kind::NodePower => "node-power",
             Kind::GpuPool => "gpu-pool",
             Kind::NodeGroup => "node-group",
+            Kind::KeyProvider => "key-provider",
         }
     }
 
@@ -261,6 +265,7 @@ impl Kind {
             | Kind::NodePower
             | Kind::GpuPool
             | Kind::NodeGroup
+            | Kind::KeyProvider
             | Kind::AiAssistant
             | Kind::HaCheck
             | Kind::AlertRule
@@ -451,7 +456,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("node-group"),
+            Some("key-provider"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -467,7 +472,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 35, "{tracked:?}");
+        assert_eq!(tracked.len(), 36, "{tracked:?}");
         for k in [
             "task",
             "session",

@@ -221,6 +221,34 @@ it("shows how each node isolates the QEMU of its VMs", async () => {
   expect(cell("node-c")).toHaveTextContent("VMs cannot start: no such user");
 });
 
+// 계획 103: 디스크 암호화 키 줄 — 가진 KEK 수, 받지 못한 공급자의 까닭
+it("shows each node's disk key readiness", async () => {
+  cluster();
+  const ready = {
+    ...NODE,
+    status: { ...NODE.status, crypto: { ready_keks: ["kek-1", "kek-2"] } },
+  };
+  const failing = {
+    ...DOWN,
+    status: {
+      ...DOWN.status,
+      crypto: { provider_errors: [{ provider: "kms", error: "connection refused" }] },
+    },
+  };
+  mockLists({ node: [ready, failing] });
+  renderPage(<NodesPage />);
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  const column = within(table)
+    .getAllByRole("columnheader")
+    .findIndex((h) => h.textContent === "Firmware");
+  const cell = (name: string) =>
+    within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[column];
+  expect(await within(table).findByText("node-a")).toBeInTheDocument();
+  expect(cell("node-a")).toHaveTextContent("Disk keys: 2 ready");
+  expect(cell("node-b")).toHaveTextContent("Key provider kms: connection refused");
+  expect(cell("node-b")).not.toHaveTextContent("Disk keys");
+});
+
 it("counts the replicas each node holds and lists them", async () => {
   cluster();
   const web = replicatedVm("running");

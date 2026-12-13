@@ -16,6 +16,8 @@ use orbivisor_types::backup::{
     bitmap_name, is_backup_bitmap,
 };
 use orbivisor_types::cloud_init::{CloudInitNet, IpConfig};
+use orbivisor_types::disk_key::Purpose;
+use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::resource::Resource;
@@ -182,6 +184,11 @@ async fn export_disks(
             virtual_bytes: source.size_bytes,
             stored_bytes,
             sha256: None,
+            // 암호화 볼륨은 같은 DEK로 암호화한 파일이다(계획 103-3) — 감싼 DEK의 사본을 남긴다.
+            encryption: volume.spec.encryption.as_ref().map(|e| VolumeEncryption {
+                shared_from: Some(e.shared_from.unwrap_or(volume.id)),
+                ..e.clone()
+            }),
         });
     }
     Ok(out)
@@ -256,6 +263,10 @@ async fn choose_parent(
 ) -> Result<Result<Parent, String>, String> {
     if vm.status.phase != VmPhase::Running {
         return Ok(Err("VM is stopped".into()));
+    }
+    // 증분 대상 파일은 QEMU가 평문으로 쓴다 — 암호화 디스크(계획 103-3)는 늘 같은 DEK로 암호화한 전체 백업이다.
+    if disks.iter().any(|(v, _)| v.spec.encryption.is_some()) {
+        return Ok(Err("the VM's disks are encrypted".into()));
     }
     let pool = &backup.spec.pool;
     let (_, backups) = ctx
@@ -553,6 +564,7 @@ async fn incremental_disks(
             virtual_bytes: target.size,
             stored_bytes,
             sha256: None,
+            encryption: None,
         });
     }
     sync_path(dir)
@@ -1076,9 +1088,14 @@ pub(super) async fn restore(
     let dir = backup_dir(&root, id);
     let manifest = read_manifest(&dir).await?;
     let spec = &backup.spec.vm_spec;
+    // 감싼 DEK는 키 회전이 기록에서만 다시 감싼다(계획 103-3) — 견줄 때 뺀다.
+    let unsealed = |s: &VmSpec| VmSpec {
+        encryption: None,
+        ..s.clone()
+    };
     if manifest.backup != id
         || manifest.parent != backup.status.parent
-        || manifest.vm_spec != *spec
+        || unsealed(&manifest.vm_spec) != unsealed(spec)
         || manifest.disks.len() != spec.disks.len()
     {
         return Err("backup manifest does not match the backup record".into());
@@ -1105,14 +1122,27 @@ pub(super) async fn restore(
     let qcow2_ok = crate::volumes::lvm_shared_qcow2(&ctx.cluster).map_err(|e| e.to_string())?;
     let format = copy_format(&source, &target, ImageFormat::Qcow2, qcow2_ok);
     let mut copies: Vec<Volume> = Vec::with_capacity(manifest.disks.len());
-    for (disk, chain) in manifest.disks.iter().zip(&chains) {
+    for (i, (disk, chain)) in manifest.disks.iter().zip(&chains).enumerate() {
         let failed =
             |e: &dyn std::fmt::Display| format!("cannot restore disk {:?}: {e}", disk.name);
+        // 암호화 백업(계획 103-3)은 기록의 감싼 DEK 사본(회전이 다시 감싼다)으로 파일을 열고, 새 볼륨은 새 DEK다.
+        let sealed = backup
+            .status
+            .disks
+            .get(i)
+            .and_then(|d| d.encryption.clone());
+        if sealed.is_some() && live {
+            return Err(
+                "live restore of an encrypted backup is not supported yet; restore it normally"
+                    .into(),
+            );
+        }
         let copy_name = volume_name(name, &disk.name, |n| taken.contains(n));
         taken.insert(copy_name.clone());
         let mut copy: Volume = Resource::new(
             copy_name,
             VolumeSpec {
+                encryption: None,
                 pool: target.name.clone(),
                 size_bytes: disk.virtual_bytes,
                 format,
@@ -1121,29 +1151,47 @@ pub(super) async fn restore(
             },
         );
         copy.status.node = Some(ctx.config.node);
+        let source_key = match &sealed {
+            Some(enc) => {
+                copy.spec.encryption =
+                    Some(super::fresh_encryption(ctx, enc, copy.id, Purpose::Disk).await?);
+                Some(super::sealed_key(ctx, enc).await?)
+            }
+            None => None,
+        };
         // 만들기 전에 적는다. 만들기가 끝났는지 모르는 채 끊겨도 정리가 찾는다.
         made(ctx, task.id, |m| m.volumes.push(copy.id));
         ctx.cluster
             .create(&copy)
             .await
             .map_err(|e| format!("cannot create volume {:?}: {e}", copy.name))?;
-        let imported = match &chain[..] {
-            // 라이브 복원: 빈 대상 볼륨(mirror가 채운다)
-            _ if live => ctx
-                .storage
-                .create_volume(&target, copy.id, disk.virtual_bytes, format)
+        let imported = match (&chain[..], source_key) {
+            // 암호화 백업: 원본 문구로 열어(한 파일도 체인으로) 새 DEK로 다시 암호화해 쓴다.
+            (chain, Some(key)) if !live => {
+                orbivisor_driver::with_source_key(
+                    key,
+                    ctx.storage.import_chain(&target, copy.id, chain, format),
+                )
                 .await
-                .map(|_| Default::default()),
-            [file] => {
-                ctx.storage
-                    .import_volume(&target, copy.id, file, SourceFormat::Qcow2, format)
-                    .await
             }
-            chain => {
-                ctx.storage
-                    .import_chain(&target, copy.id, chain, format)
+            (chain, _) => match chain {
+                // 라이브 복원: 빈 대상 볼륨(mirror가 채운다)
+                _ if live => ctx
+                    .storage
+                    .create_volume(&target, copy.id, disk.virtual_bytes, format)
                     .await
-            }
+                    .map(|_| Default::default()),
+                [file] => {
+                    ctx.storage
+                        .import_volume(&target, copy.id, file, SourceFormat::Qcow2, format)
+                        .await
+                }
+                chain => {
+                    ctx.storage
+                        .import_chain(&target, copy.id, chain, format)
+                        .await
+                }
+            },
         };
         imported.map_err(|e| failed(&e))?;
         copies.push(copy);
@@ -1151,6 +1199,7 @@ pub(super) async fn restore(
 
     let mut new: Vm = Resource::new(name, backup.spec.vm_spec.clone());
     new.id = task.spec.target;
+    super::restored_tpm_key(ctx, &mut new, backup.spec.vm).await?;
     // 폴더는 API가 정했다(백업한 VM의 폴더가 지워졌으면 루트).
     new.spec.folder = folder;
     let strict = apply_remap(ctx, &mut new.spec, remap)?;
@@ -1293,10 +1342,21 @@ pub(super) async fn disk_chains(
                 return Err(failed(&format!("invalid file name {file:?}")));
             }
             let file = regular_file(dir, file).await.map_err(|e| failed(&e))?;
-            ctx.storage
-                .check_import_source(&file, SourceFormat::Qcow2)
-                .await
-                .map_err(|e| failed(&e))?;
+            let check = ctx.storage.check_import_source(&file, SourceFormat::Qcow2);
+            // 암호화 풀 백업(계획 103-3)의 파일은 암호화 qcow2다 — 기록의 문구로 연다고 알린다.
+            match backup
+                .status
+                .disks
+                .get(i)
+                .and_then(|d| d.encryption.as_ref())
+            {
+                Some(enc) => {
+                    let key = super::sealed_key(ctx, enc).await?;
+                    orbivisor_driver::with_source_key(key, check).await
+                }
+                None => check.await,
+            }
+            .map_err(|e| failed(&e))?;
             chain.push(file);
         }
         chains.push(chain);

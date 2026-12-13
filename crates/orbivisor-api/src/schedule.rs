@@ -402,6 +402,7 @@ mod tests {
         let mut vm: Vm = Resource::new(
             "web",
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,

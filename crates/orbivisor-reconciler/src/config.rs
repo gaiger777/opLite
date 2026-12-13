@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbivisor_driver::{FinalRead, Storage};
+use orbivisor_types::disk_key::KekLookup;
 
 use crate::firewall::FirewallGate;
 use crate::firmware::FirmwareFetcher;
@@ -68,6 +69,8 @@ pub struct ReconcilerConfig {
     /// 새로 켜는 VM에 빈 메모리 돌려주기 장치를 단다(계획 99 §4, `[hypervisor] free_page_reporting`). GPU·hugepages VM과
     /// 업그레이드 중인 클러스터(모든 노드가 `free-page-reporting`을 알리지 않음)는 빼고. 기본(시험)은 끔.
     pub free_page_reporting: bool,
+    /// 이 노드의 KEK 고리(계획 103): 암호화 볼륨·vTPM의 DEK를 켤 때 푼다. 없으면 암호화 VM을 켜지 않는다.
+    pub keys: Option<Arc<dyn KekLookup>>,
 }
 
 /// 노드가 가진 게스트 도구 ISO의 자리와 판
@@ -118,6 +121,7 @@ impl ReconcilerConfig {
             final_read: None,
             guest_tools: None,
             free_page_reporting: false,
+            keys: None,
         }
     }
 }

@@ -985,6 +985,11 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 키 공급자의 KEK가 없는 노드(계획 103-4): 노드 상태 `crypto.provider_errors`
+                AlertCondition::KeyProviderUnreachable => {
+                    let f = key_provider_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -1255,8 +1260,8 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DPM, GPU, HARDWARE_HEALTH, LVM_SHARED_IDENTITY,
-            OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH,
+            LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1272,6 +1277,7 @@ impl Engine {
         let lvm_identity = all_have(nodes, LVM_SHARED_IDENTITY);
         let dpm = all_have(nodes, DPM);
         let gpu = all_have(nodes, GPU);
+        let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1280,6 +1286,7 @@ impl Engine {
                 && (lvm_identity || !spec.condition.is_lvm_shared_identity())
                 && (dpm || !spec.condition.is_dpm())
                 && (gpu || !spec.condition.is_gpu())
+                && (disk_encryption || !spec.condition.is_disk_encryption())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -2673,6 +2680,43 @@ pub(super) fn wake_failed_findings(
             })
             .collect(),
     )
+}
+
+/// 키 공급자의 KEK를 갖지 못한 노드(계획 103-4): 온라인 노드마다 상태 `crypto.provider_errors`가 비지 않으면 참(값 글은
+/// 공급자와 까닭). 꺼진 노드는 상태가 낡아 거짓이다(`node_offline`이 따로 울린다).
+pub(super) fn key_provider_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let errors = (n.status.crypto.as_ref())
+                .filter(|_| n.status.online)
+                .map_or(&[][..], |c| &c.provider_errors[..]);
+            let detail = (!errors.is_empty()).then(|| {
+                let lines: Vec<String> = errors
+                    .iter()
+                    .map(|e| format!("- {}: {}", e.provider, e.error))
+                    .collect();
+                format!(
+                    "Node {} does not have the key of these key providers; it cannot start their encrypted VMs:\n{}",
+                    n.name,
+                    lines.join("\n")
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, !errors.is_empty(), detail)
+        })
+        .collect()
 }
 
 /// 사라진 GPU(계획 94-6): 온라인·유지 보수 아닌 노드마다, 풀이 이름으로 넣은 장치(`spec.devices`)와 VM에 준 장치

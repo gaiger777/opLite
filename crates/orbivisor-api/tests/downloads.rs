@@ -602,6 +602,7 @@ async fn run_download(env: &Env, admin: &Client, name: &str, op: TaskOp) -> Valu
     let mut volume: orbivisor_types::storage::Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 0,
             format: ImageFormat::Qcow2,
@@ -825,6 +826,7 @@ async fn an_interrupted_download_to_a_template_tells_how_to_finish() {
     let mut volume = Resource::new(
         "kept",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Qcow2,

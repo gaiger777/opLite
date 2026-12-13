@@ -13,6 +13,7 @@ use orbivisor_types::backup_job::{BackupJobSpec, BackupJobStatus};
 use orbivisor_types::dr::{RecoveryPlanSpec, RecoveryPlanStatus};
 use orbivisor_types::gpu::{GpuPoolSpec, GpuPoolStatus, NodeGroupSpec, NodeGroupStatus};
 use orbivisor_types::ha_check::{HaCheckSpec, HaCheckStatus};
+use orbivisor_types::key_provider::{KeyProviderSpec, KeyProviderStatus};
 use orbivisor_types::network::{Network, NetworkSpec, NetworkStatus, USER_NETWORK};
 use orbivisor_types::node::{Node, NodeRole, NodeSpec, NodeStatus};
 use orbivisor_types::placement::{
@@ -255,7 +256,8 @@ root_kinds!(
     AlertRuleSpec,
     PlacementRuleSpec,
     RecoveryPlanSpec,
-    GpuPoolSpec
+    GpuPoolSpec,
+    KeyProviderSpec
 );
 
 macro_rules! in_folder {
@@ -490,7 +492,22 @@ list_and_get!(
     VolumeStatus,
     "/volumes",
     "/volumes/{key}",
-    "storage"
+    "storage",
+    // 감싼 DEK는 보이지 않는다(계획 103)
+    |_, _, _, v| if let Some(e) = v.spec.encryption.as_mut() {
+        e.redact()
+    }
+);
+list_and_get!(
+    list_key_providers,
+    get_key_provider,
+    KeyProviderSpec,
+    KeyProviderStatus,
+    "/key-providers",
+    "/key-providers/{key}",
+    "key-providers",
+    // KMIP 클라이언트 키는 쓰기만(계획 103)
+    |_, _, _, p| p.spec.redact()
 );
 list_and_get!(
     list_volume_snapshots,

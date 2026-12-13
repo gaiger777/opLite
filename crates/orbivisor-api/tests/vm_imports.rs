@@ -440,6 +440,7 @@ async fn run_checks_the_request() {
     let volume = Resource::new(
         "vol-disk1",
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: orbivisor_types::runtime::ImageFormat::Qcow2,

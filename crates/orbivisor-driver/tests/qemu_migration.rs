@@ -121,6 +121,7 @@ async fn nodes() -> Nodes {
 /// 공유 풀처럼 두 노드가 같은 경로로 여는 qcow2 디스크 하나를 가진 UEFI VM(OS 없음)
 fn spec(disk: PathBuf) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -140,6 +141,7 @@ fn spec(disk: PathBuf) -> VmRuntimeSpec {
         firmware: Firmware::Uefi,
         machine: Arch::native().machine(),
         disks: vec![RuntimeDisk {
+            secrets: Default::default(),
             read_only: false,
             serial: None,
             wwn: None,

@@ -485,14 +485,31 @@ export function gibToBytes(text: string): number | undefined {
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
 }
 
-/** 새 빈 볼륨 만들기 본문(`POST /volumes`). 폼의 보내기와 VM 빌더의 요청 미리 보기가 함께 쓴다. */
+/**
+ * 새 빈 볼륨 만들기 본문(`POST /volumes`). 폼의 보내기와 VM 빌더의 요청 미리 보기가 함께 쓴다. `encryption`은 암호화 요청
+ * (`{}`·`{provider}` — 계획 103)이다.
+ */
 export function volumeRequest(
   disk: Pick<DiskRow, "volume" | "pool" | "sizeGib">,
   format: Schemas["ImageFormat"],
-): { name: string; spec: { pool: string; size_bytes: number; format: Schemas["ImageFormat"] } } {
+  encryption?: { provider?: string },
+): {
+  name: string;
+  spec: {
+    pool: string;
+    size_bytes: number;
+    format: Schemas["ImageFormat"];
+    encryption?: { provider?: string };
+  };
+} {
   return {
     name: disk.volume,
-    spec: { pool: disk.pool, size_bytes: gibToBytes(disk.sizeGib)!, format },
+    spec: {
+      pool: disk.pool,
+      size_bytes: gibToBytes(disk.sizeGib)!,
+      format,
+      ...(encryption && { encryption }),
+    },
   };
 }
 

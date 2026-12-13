@@ -9,6 +9,7 @@ mod ceph;
 mod clone;
 mod download;
 pub(crate) mod drain;
+mod encrypt;
 mod export;
 pub(crate) mod failure;
 pub(crate) mod file_restore;
@@ -908,6 +909,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
                 | TaskOp::VmReplicate { .. }
                 | TaskOp::VmUntemplate
                 | TaskOp::VmFirmwareReset { .. }
+                | TaskOp::VmEncrypt { .. }
+                | TaskOp::VmDecrypt
                 | TaskOp::FileRestoreToGuest { .. }
                 | TaskOp::VmExport { .. }
                 | TaskOp::VmFleetMigrate { .. }
@@ -1212,7 +1215,11 @@ async fn cleanup(ctx: &Ctx, task: &Task, error: &str, unfinished: bool, code: Op
     if let (TaskOp::VolumeDownload { .. }, Some(dir)) = (&task.spec.op, &ctx.config.upload_dir) {
         let _ = tokio::fs::remove_file(download::path(dir, task.spec.target)).await;
     }
-    if let TaskOp::VmClone { .. } | TaskOp::BackupRestore { .. } = task.spec.op {
+    if let TaskOp::VmClone { .. }
+    | TaskOp::BackupRestore { .. }
+    | TaskOp::VmEncrypt { .. }
+    | TaskOp::VmDecrypt = task.spec.op
+    {
         clone::discard(ctx, task.id).await;
     }
     if let TaskOp::BackupLiveRestore { .. } = task.spec.op {
@@ -1637,6 +1644,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         // 꺼서 옮기기(계획 94-5)
         TaskOp::VmMoveCold { node } => Box::pin(move_cold::run(ctx, task, *node)).await,
+        TaskOp::VmEncrypt { provider } => {
+            Box::pin(encrypt::run(ctx, task, Some(provider.as_str()))).await
+        }
+        TaskOp::VmDecrypt => Box::pin(encrypt::run(ctx, task, None)).await,
     };
     done.map(|()| None)
 }
@@ -1883,13 +1894,76 @@ async fn mark_ready(ctx: &Ctx, volume: &Volume, pool: &StoragePool) {
     }
 }
 
+/// 이 노드의 KEK 고리(계획 103 — API를 도는 노드만 있다)
+fn node_keys(ctx: &Ctx) -> Option<&dyn orbivisor_types::disk_key::KekLookup> {
+    ctx.config.api.as_ref().map(|a| a.keys.as_ref() as _)
+}
+
+/// 암호화 볼륨이면 그 LUKS 문구(이 노드의 KEK로 푼다). KEK가 아직 없으면 오류다.
+fn volume_secret(
+    ctx: &Ctx,
+    volume: &Volume,
+) -> Result<Option<orbivisor_types::disk_key::DiskSecret>, String> {
+    orbivisor_reconciler::resolve::volume_secret(node_keys(ctx), volume).map_err(|e| e.to_string())
+}
+
+/// 암호화 원본 `enc`의 복사본·복제 VM의 새 DEK(계획 103-3): 원본 공급자(없어졌으면 기본 공급자)의 지금 KEK로 감싼다.
+async fn fresh_encryption(
+    ctx: &Ctx,
+    enc: &orbivisor_types::key_provider::VolumeEncryption,
+    id: Uuid,
+    purpose: orbivisor_types::disk_key::Purpose,
+) -> Result<orbivisor_types::key_provider::VolumeEncryption, String> {
+    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    let p = crate::encryption::provider(api, &enc.provider)
+        .or_else(|_| crate::encryption::provider(api, ""))
+        .map_err(|e| e.message)?;
+    crate::encryption::fresh(api, &p, id, purpose)
+        .await
+        .map_err(|e| e.message)
+}
+
+/// 백업 기록의 감싼 DEK 사본(계획 103-3 — 붙는 자료는 `shared_from`)의 LUKS 문구
+async fn sealed_key(
+    ctx: &Ctx,
+    enc: &orbivisor_types::key_provider::VolumeEncryption,
+) -> Result<orbivisor_types::disk_key::DiskSecret, String> {
+    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    let id = enc.shared_from.unwrap_or_default();
+    let dek = crate::encryption::unwrap(api, enc, id, orbivisor_types::disk_key::Purpose::Disk)
+        .await
+        .map_err(|e| e.message)?;
+    Ok(orbivisor_types::disk_key::DiskSecret::from(&dek))
+}
+
+/// 되살린 암호화 VM(계획 103-3)의 vTPM DEK: 백업의 TPM 상태가 원래 VM(`from`)의 DEK로 암호화돼 있으므로 같은 DEK를 새 VM
+/// id로 다시 감싼다.
+async fn restored_tpm_key(ctx: &Ctx, vm: &mut Vm, from: Uuid) -> Result<(), String> {
+    let Some(enc) = vm.spec.encryption.take() else {
+        return Ok(());
+    };
+    let api = ctx.config.api.as_ref().ok_or("this node runs no API")?;
+    let tpm = orbivisor_types::disk_key::Purpose::Tpm;
+    vm.spec.encryption = Some(
+        crate::encryption::moved(api, &enc, from, vm.id, tpm)
+            .await
+            .map_err(|e| e.message)?,
+    );
+    Ok(())
+}
+
 async fn create_volume(ctx: &Ctx, id: Uuid) -> Result<(), String> {
     let (volume, pool) = volume_and_pool(ctx, id)?;
-    match ctx
-        .storage
-        .create_volume(&pool, id, volume.spec.size_bytes, volume.spec.format)
-        .await
-    {
+    let (size, format) = (volume.spec.size_bytes, volume.spec.format);
+    let made = match volume_secret(ctx, &volume)? {
+        Some(key) => {
+            ctx.storage
+                .create_encrypted_volume(&pool, id, size, format, &key)
+                .await
+        }
+        None => ctx.storage.create_volume(&pool, id, size, format).await,
+    };
+    match made {
         // 볼륨 id는 유일하므로 이미 있는 파일은 이 Task의 이전 시도가 만든 것이다.
         Ok(_) | Err(DriverError::VolumeExists(_)) => {}
         // 풀에 공간이 없으면 그 풀로 안내한다(계획 79 장애 주입 — 가져오기만 코드를 달았다).

@@ -79,6 +79,7 @@ async fn setup() -> Setup {
     let mut volume: Volume = Resource::new(
         "root",
         VolumeSpec {
+            encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
             format: ImageFormat::Qcow2,
@@ -112,6 +113,7 @@ async fn setup() -> Setup {
             listen_host: "127.0.0.1".into(),
             ports: 61000..=61009,
             replica_dir: dir.clone(),
+            keys: None,
         },
     );
     Setup {
@@ -231,6 +233,7 @@ impl Setup {
         let mut v: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: "a".into(),
                 size_bytes: SIZE,
                 format: ImageFormat::Qcow2,
@@ -688,6 +691,7 @@ async fn sweep_deletes_replicas_no_longer_wanted() {
     let mut other: Volume = Resource::new(
         "data",
         VolumeSpec {
+            encryption: None,
             pool: "a".into(),
             size_bytes: SIZE,
             format: ImageFormat::Qcow2,

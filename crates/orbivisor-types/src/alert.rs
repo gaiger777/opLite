@@ -562,6 +562,10 @@ pub enum AlertCondition {
     /// GPU 풀 자리가 다 참(계획 94-6 — 기능 `gpu`, 리더, 대상 GPU 풀): 프로필 남은 자리가 0이고 그 풀·프로필을 청구한 VM이
     /// 켜지기를 기다린다(켜기로 되어 있으나 돌지 않음).
     GpuPoolExhausted,
+    /// 노드가 키 공급자의 지금 KEK를 갖지 못함(계획 103-4 — 기능 `disk-encryption`, 리더가 노드 상태
+    /// `crypto.provider_errors`로 평가, 대상 노드): kmip은 KMS에 닿지 않거나 거절됨, builtin은 어느 온라인 노드에도 없음.
+    /// 그 노드는 그 공급자의 암호화 VM을 켜지 못한다(배치가 거름). 값 글은 공급자와 까닭.
+    KeyProviderUnreachable,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -820,6 +824,7 @@ impl AlertCondition {
             Self::GpuTemperature { .. } => "gpu_temperature",
             Self::GpuMissing => "gpu_missing",
             Self::GpuPoolExhausted => "gpu_pool_exhausted",
+            Self::KeyProviderUnreachable => "key_provider_unreachable",
         }
     }
 
@@ -997,6 +1002,16 @@ impl AlertCondition {
         matches!(self, Self::NodeWakeFailed)
     }
 
+    /// 계획 103-4 조건(기능 `disk-encryption`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_disk_encryption(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_disk_encryption());
+        }
+        matches!(self, Self::KeyProviderUnreachable)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1038,7 +1053,8 @@ impl AlertCondition {
             | Self::PoolLockHostConflict
             | Self::NodeWakeFailed
             | Self::GpuMissing
-            | Self::GpuPoolExhausted => Evaluator::Leader,
+            | Self::GpuPoolExhausted
+            | Self::KeyProviderUnreachable => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1087,7 +1103,8 @@ impl AlertCondition {
             | Self::GpuXid { .. }
             | Self::GpuEccUncorrectable
             | Self::GpuTemperature { .. }
-            | Self::GpuMissing => SubjectKind::Node,
+            | Self::GpuMissing
+            | Self::KeyProviderUnreachable => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
@@ -2732,6 +2749,16 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-gpu-pool-exhausted",
             rule(AlertCondition::GpuPoolExhausted, Severity::Warning, 0),
         ),
+        // 계획 103-4: 노드가 키 공급자의 KEK를 갖지 못함(기능 `disk-encryption` — 모든 노드가 알 때 깐다). 새 노드가 합류해
+        // 키를 받는 사이·KMS가 잠깐 끊긴 것으로 울리지 않게 1분 내내일 때.
+        (
+            "default-key-provider-unreachable",
+            rule(
+                AlertCondition::KeyProviderUnreachable,
+                Severity::Critical,
+                60,
+            ),
+        ),
     ]
 }
 
@@ -2782,6 +2809,25 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Critical);
         assert_eq!(spec.for_secs, 0);
+    }
+
+    /// 계획 103-4: 키 공급자 조건은 리더가 노드마다 보고, 기능 `disk-encryption`이며, 기본 규칙은 critical·1분이다.
+    #[test]
+    fn key_provider_unreachable_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "key_provider_unreachable" })).unwrap();
+        assert_eq!(c, AlertCondition::KeyProviderUnreachable);
+        assert_eq!(c.kind(), "key_provider_unreachable");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_disk_encryption() && !c.is_event() && !c.is_hardware());
+        assert!(!AlertCondition::NodeOffline.is_disk_encryption());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-key-provider-unreachable")
+            .unwrap();
+        assert_eq!(spec.severity, Severity::Critical);
+        assert_eq!(spec.for_secs, 60);
     }
 
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
@@ -2892,7 +2938,11 @@ mod tests {
         assert!(err.contains("gpu_missing is a GPU check"), "{err}");
 
         let rules = default_safety_rules();
-        let names: Vec<_> = rules[rules.len() - 5..].iter().map(|(n, _)| *n).collect();
+        let names: Vec<_> = rules
+            .iter()
+            .filter(|(_, s)| s.condition.is_gpu())
+            .map(|(n, _)| *n)
+            .collect();
         assert_eq!(
             names,
             [
@@ -2926,7 +2976,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 28);
+        assert_eq!(rules.len(), 29);
         assert_eq!(
             rules
                 .iter()
@@ -2940,6 +2990,7 @@ mod tests {
             || s.condition.is_lvm_shared_identity()
             || s.condition.is_dpm()
             || s.condition.is_gpu()
+            || s.condition.is_disk_encryption()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

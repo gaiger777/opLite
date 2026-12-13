@@ -986,6 +986,7 @@ mod tests {
         let vm = Resource::new(
             name,
             VmSpec {
+                encryption: None,
                 guest_os: None,
                 scsi_controller: false,
                 hugepages: None,
@@ -1024,6 +1025,7 @@ mod tests {
     async fn start(f: &Fixture, id: Uuid) {
         f.hv.start(
             &VmRuntimeSpec {
+                tpm_key: None,
                 gpus: Vec::new(),
                 guest_os: None,
                 scsi_controller: false,

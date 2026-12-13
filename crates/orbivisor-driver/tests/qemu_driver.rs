@@ -39,6 +39,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn spec() -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,
@@ -261,6 +262,7 @@ async fn disks_are_passed_as_descriptors() {
     assert!(made.success());
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        secrets: Default::default(),
         read_only: false,
         serial: None,
         wwn: None,
@@ -285,6 +287,112 @@ async fn disks_are_passed_as_descriptors() {
         assert_eq!(held.iter().filter(|f| **f == disk).count(), 1, "{held:?}");
     }
     hv.stop(vm.id, StopMode::Force).await.unwrap();
+}
+
+/// 계획 103 §4·§5: 암호화 볼륨(qcow2 내장 LUKS·raw LUKS)을 저장소가 만들고 QEMU가 봉한 secret으로 연다. 게스트 쪽에서 쓴 표시
+/// 글이 파일에는 평문으로 없고, 켠 뒤 마스터 키 파일은 지워졌으며 명령줄에 문구가 없다. 꺼진 뒤 문구로 다시 읽힌다.
+#[tokio::test]
+async fn encrypted_disks_open_with_sealed_secrets() {
+    use orbivisor_types::disk_key::{Dek, DiskSecret};
+    let tmp = short_tempdir();
+    let hv = QemuHypervisor::new(config(tmp.path())).await.unwrap();
+    let pool = orbivisor_types::resource::Resource::new(
+        "local",
+        orbivisor_types::storage::StoragePoolSpec {
+            backend: orbivisor_types::storage::PoolBackend::Dir {
+                path: tmp.path().join("pool"),
+            },
+            nodes: vec![],
+            shared: false,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+        },
+    );
+    std::fs::create_dir_all(tmp.path().join("pool")).unwrap();
+    let storage = DirStorage::new("qemu-img", "/nonexistent");
+    let mut vm = spec();
+    let mut keys = Vec::new();
+    for format in [ImageFormat::Qcow2, ImageFormat::Raw] {
+        let key = DiskSecret::from(&Dek::generate());
+        let path = storage
+            .create_encrypted_volume(&pool, Uuid::now_v7(), 16 << 20, format, &key)
+            .await
+            .unwrap();
+        let mut disk = RuntimeDisk {
+            secrets: Default::default(),
+            read_only: false,
+            serial: None,
+            wwn: None,
+            path: path.clone(),
+            kind: DiskKind::File,
+            rbd: None,
+            format,
+            bus: DiskBus::VirtioBlk,
+            boot_order: None,
+            discard: false,
+        };
+        disk.secrets.image = Some(key.clone());
+        vm.disks.push(disk);
+        keys.push((path, format, key));
+    }
+    hv.start(&vm, None).await.unwrap();
+    let run = tmp.path().join("run/vm").join(vm.id.to_string());
+    assert!(
+        !run.join("master.key").exists(),
+        "the master key file is left"
+    );
+    let pid = hv.inspect(vm.id).await.unwrap().unwrap().pid;
+    let cmdline = std::process::Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let cmdline = String::from_utf8_lossy(&cmdline.stdout).to_string();
+    assert!(cmdline.contains("secret,id=master0"), "{cmdline}");
+    for (i, (_, _, key)) in keys.iter().enumerate() {
+        assert!(
+            !cmdline.contains(key.expose()),
+            "passphrase on the command line"
+        );
+        let out = hv
+            .human_monitor_command(
+                vm.id,
+                &format!(
+                    "qemu-io -d /machine/peripheral/disk{i}-dev/virtio-backend \"write -P 0x5a 1M 1M\""
+                ),
+            )
+            .await
+            .unwrap();
+        assert!(!out.contains("rror"), "{out}");
+    }
+    hv.stop(vm.id, StopMode::Force).await.unwrap();
+    let marker = [b'Z'; 64];
+    for (path, format, key) in &keys {
+        let bytes = std::fs::read(path).unwrap();
+        assert!(
+            !bytes.windows(64).any(|w| w == marker),
+            "{format:?} volume holds plaintext"
+        );
+        let secret = tmp.path().join("pass");
+        std::fs::write(&secret, key.expose()).unwrap();
+        let driver = match format {
+            ImageFormat::Qcow2 => "driver=qcow2,encrypt.key-secret=s0",
+            ImageFormat::Raw => "driver=luks,key-secret=s0",
+        };
+        let read = std::process::Command::new("qemu-io")
+            .args([
+                "--object",
+                &format!("secret,id=s0,file={},format=raw", secret.display()),
+                "--image-opts",
+                &format!("{driver},file.filename={}", path.display()),
+                "-c",
+                "read -P 0x5a 1M 1M",
+            ])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(read.success(), "{format:?} volume does not read back");
+    }
 }
 
 /// 게스트 감시를 켠 VM은 게스트 에이전트(QGA) 채널을 달고 뜬다(QEMU가 장치 인자를 받는다). 게스트 OS가 없어
@@ -619,6 +727,7 @@ fn with_qcow2_disk(mut vm: VmRuntimeSpec, path: &Path) -> VmRuntimeSpec {
         .unwrap();
     assert!(status.success());
     vm.disks.push(RuntimeDisk {
+        secrets: Default::default(),
         read_only: false,
         serial: None,
         wwn: None,
@@ -837,6 +946,7 @@ async fn incremental_backup_holds_only_changed_blocks() {
     );
     let full = tmp.path().join("full.qcow2");
     let source = VolumeSource {
+        key: None,
         path: disk.clone(),
         format: ImageFormat::Qcow2,
         snapshot: Some("full".into()),
@@ -944,6 +1054,7 @@ async fn raw_disk_bitmaps_do_not_survive_a_restart() {
         .unwrap();
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        secrets: Default::default(),
         read_only: false,
         serial: None,
         wwn: None,
@@ -1026,6 +1137,7 @@ async fn incremental_backup_holds_zeroed_and_discarded_blocks() {
         .unwrap();
     let full = tmp.path().join("full.qcow2");
     let source = VolumeSource {
+        key: None,
         path: disk.clone(),
         format: ImageFormat::Qcow2,
         snapshot: Some("full".into()),
@@ -1603,6 +1715,7 @@ async fn a_linked_clone_disk_opens_its_backing_file() {
 
     let mut vm = spec();
     vm.disks.push(RuntimeDisk {
+        secrets: Default::default(),
         read_only: false,
         serial: None,
         wwn: None,

@@ -798,6 +798,7 @@ async fn patch_to_local_needs_vms_on_their_volume_nodes() {
         let mut v: Volume = Resource::new(
             volume,
             VolumeSpec {
+                encryption: None,
                 pool: pool.into(),
                 size_bytes: 1 << 20,
                 format: ImageFormat::Qcow2,

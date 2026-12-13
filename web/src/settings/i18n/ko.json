@@ -102,6 +102,7 @@
       "notificationsShort": "경보를 보낼 메일(SMTP)·webhook 주소",
       "securityShort": "로그인 방식과 2단계 인증 정책",
       "certificatesShort": "ACME로 받는 TLS 인증서",
+      "keyProvidersShort": "디스크 암호화 키 공급자: 내장·KMIP, 복구 키, 키 바꾸기",
       "subscriptionShort": "구독 키와 엔터프라이즈 업데이트"
     },
     "guide": {

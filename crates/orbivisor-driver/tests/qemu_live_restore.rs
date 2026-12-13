@@ -49,6 +49,7 @@ fn config(root: &Path) -> QemuConfig {
 
 fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
     RuntimeDisk {
+        secrets: Default::default(),
         read_only: false,
         serial: None,
         wwn: None,
@@ -64,6 +65,7 @@ fn disk(path: PathBuf, format: ImageFormat) -> RuntimeDisk {
 
 fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
     VmRuntimeSpec {
+        tpm_key: None,
         gpus: Vec::new(),
         guest_os: None,
         scsi_controller: false,

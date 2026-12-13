@@ -102,6 +102,7 @@
       "notificationsShort": "Mail (SMTP) and webhook addresses that get alerts",
       "securityShort": "Sign-in methods and the two-factor policy",
       "certificatesShort": "TLS certificates from ACME",
+      "keyProvidersShort": "Key providers for disk encryption: built-in or KMIP, recovery key, key rotation",
       "subscriptionShort": "Subscription key and enterprise updates"
     },
     "guide": {

@@ -361,6 +361,11 @@ pub struct BackupDisk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub sha256: Option<String>,
+    /// 암호화 볼륨의 풀 백업(계획 103-3): 파일을 암호화한 볼륨 DEK의 감싼 사본(`shared_from` = 원래 볼륨 id — 붙는 자료).
+    /// VM·볼륨을 지워도 백업을 풀 수 있다. 보기에서 감싼 DEK를 뺀다. 평문 백업이면 뺀다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub encryption: Option<crate::key_provider::VolumeEncryption>,
 }
 
 /// 백업 디렉터리의 `manifest.json`. Orbivisor 없이도 백업을 알아볼 수 있게 VM 스펙과 디스크 목록을 담는다.
@@ -601,6 +606,7 @@ mod tests {
                 virtual_bytes: 10 << 30,
                 stored_bytes: 1 << 30,
                 sha256: None,
+                encryption: None,
             }],
             uefi_vars: true,
             error: None,
@@ -779,6 +785,7 @@ mod tests {
         let plain = BackupStatus {
             disks: vec![BackupDisk {
                 sha256: None,
+                encryption: None,
                 ..status.disks[0].clone()
             }],
             received_at: None,
@@ -805,6 +812,7 @@ mod tests {
                 virtual_bytes: 1 << 30,
                 stored_bytes: 1 << 20,
                 sha256: None,
+                encryption: None,
             }],
             uefi_vars: false,
             created_at: 1_790_000_000,
@@ -1005,6 +1013,7 @@ mod tests {
                 virtual_bytes: 20 << 30,
                 stored_bytes: 300 << 20,
                 sha256: None,
+                encryption: None,
             }],
             base: Some(base),
             store_stats: Some(StoreBackupStats {

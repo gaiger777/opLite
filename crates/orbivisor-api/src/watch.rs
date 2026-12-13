@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 38] = [
+const WATCHABLE: [Kind; 39] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -74,6 +74,8 @@ const WATCHABLE: [Kind; 38] = [
     Kind::FlowSuggestion,
     // 계획 93-5: 노드 전원 관리(루트 — cluster.read, 비밀 없음 — 단계 표시·대기 띠가 본다)
     Kind::NodePower,
+    // 계획 103: 키 공급자(루트 — cluster.read). KMIP 클라이언트 키는 이벤트에서 뺀다.
+    Kind::KeyProvider,
 ];
 
 /// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant, 계획 101 노드·노드 그룹). 나머지는 구독할 때 종류 단위로 루트에서 본다.
@@ -296,6 +298,13 @@ impl Filter {
                 Kind::AcmeAccount => orbivisor_types::acme::redact_account_json(&mut resource.spec),
                 Kind::AcmeDns => orbivisor_types::acme::redact_dns_json(&mut resource.spec),
                 Kind::AiAssistant => orbivisor_types::ai::redact_json(&mut resource.spec),
+                // 감싼 DEK·KMIP 클라이언트 키(계획 103)
+                Kind::Vm | Kind::Volume => {
+                    orbivisor_types::key_provider::redact_encryption_json(&mut resource.spec)
+                }
+                Kind::KeyProvider => {
+                    orbivisor_types::key_provider::redact_provider_json(&mut resource.spec)
+                }
                 Kind::Certificate => {
                     orbivisor_types::acme::redact_certificate_status_json(&mut resource.status)
                 }
@@ -447,6 +456,22 @@ fn public(mut event: WatchEvent, writer: bool) -> WatchEvent {
                         *data = PASSWORD_MASK.into();
                     }
                 }
+            }
+            // 스냅샷·백업에 담긴 VM 스펙의 감싼 vTPM DEK, 백업 디스크의 감싼 DEK 사본(계획 103-3)
+            if *kind != Kind::Vm
+                && let Some(vm_spec) = value.pointer_mut("/spec/vm_spec")
+            {
+                orbivisor_types::key_provider::redact_encryption_json(vm_spec);
+            }
+            if *kind == Kind::Backup
+                && let Some(disks) = resource
+                    .status
+                    .get_mut("disks")
+                    .and_then(|d| d.as_array_mut())
+            {
+                disks
+                    .iter_mut()
+                    .for_each(orbivisor_types::key_provider::redact_encryption_json);
             }
             resource.spec = value["spec"].take();
         }

@@ -12,6 +12,8 @@ use futures_util::StreamExt;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::authz::Privilege;
 use orbivisor_types::cloud_init::PASSWORD_MASK;
+use orbivisor_types::disk_key::Purpose;
+use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::node::{
     INSTALL_MEDIA, LVM_SHARED_QCOW2, NodeSpec, TEMPLATES, VOLUME_SNAPSHOTS,
 };
@@ -408,6 +410,8 @@ pub async fn create_volume(
     let fence = crate::fence::of(&state, &principal)?;
     crate::fence::label_new(fence.as_ref(), &mut req.labels)?;
     let mut op = TaskOp::VolumeCreate;
+    // 암호화 요청(계획 103 §7): 본문의 `{}`·`{"provider"}`. 암호화 볼륨의 복사본은 요청이 없어도 원본 공급자로 암호화한다.
+    let mut wanted = req.spec.encryption.take();
     if let Some(source) = &source {
         let checked = check_source(&state, &principal, &req, source)?;
         crate::fence::require_inside(
@@ -416,6 +420,12 @@ pub async fn create_volume(
             &checked.volume.labels,
         )?;
         node = checked.node;
+        if let (None, Some(enc)) = (&wanted, &checked.volume.spec.encryption) {
+            wanted = Some(VolumeEncryption {
+                provider: enc.provider.clone(),
+                ..VolumeEncryption::default()
+            });
+        }
         op = TaskOp::VolumeCopy {
             source: checked.volume.id,
             snapshot: checked.snapshot,
@@ -423,6 +433,10 @@ pub async fn create_volume(
     }
     let mut volume: Volume = Resource::new(req.name, req.spec);
     volume.labels = req.labels;
+    if let Some(req) = &wanted {
+        volume.spec.encryption =
+            Some(crate::encryption::fill(&state, req, volume.id, Purpose::Disk).await?);
+    }
     volume.status.node = Some(node);
     state.cluster.create(&volume).await?;
     let task = match create_task(&state.cluster, op, volume.id, node).await {
@@ -606,6 +620,7 @@ pub async fn import_volume(
     let mut volume: Volume = Resource::new(
         q.name,
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,
@@ -784,6 +799,7 @@ pub(crate) async fn start_download(
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: pool.name.clone(),
             size_bytes: 0,
             format,

@@ -93,6 +93,7 @@ orbivisor-types = { workspace = true, features = ["openapi"] }
 reqwest = { workspace = true, features = ["form"] }
 # OIDC: ID 토큰 서명 확인, 상태 쿠키의 HKDF·HMAC, 무작위 값
 ring.workspace = true
+zeroize.workspace = true
 roxmltree.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true

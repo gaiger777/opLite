@@ -132,6 +132,13 @@ function useEntries(): Entry[] {
       keywords: `${t("nav.certificates")} ACME TLS`,
     },
     {
+      id: "keyProviders",
+      to: "/settings/key-providers",
+      name: t("nav.keyProviders"),
+      description: t("settingsUi.pages.keyProvidersShort"),
+      keywords: t("nav.keyProvidersKeywords"),
+    },
+    {
       id: "subscription",
       to: "/settings/subscription",
       name: t("nav.subscription"),

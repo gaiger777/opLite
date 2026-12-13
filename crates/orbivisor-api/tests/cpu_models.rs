@@ -519,6 +519,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        crypto: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -602,6 +603,7 @@ async fn set_cpu_settings(env: &Env, cpu: CpuSettings) {
 /// 노드 `node`에 고정된 x86_64 VM 스펙(API를 거치지 않는다)
 fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
     VmSpec {
+        encryption: None,
         guest_os: None,
         scsi_controller: false,
         hugepages: None,

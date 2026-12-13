@@ -31,6 +31,7 @@ mod dpm_api;
 pub mod dr;
 mod drain;
 mod drift;
+mod encryption;
 mod energy;
 pub mod error;
 mod fan_out;
@@ -70,6 +71,9 @@ mod incoming;
 pub mod inventory;
 mod ipam;
 mod janitor;
+pub mod key_providers;
+pub mod key_ring;
+pub mod kmip;
 pub mod ldap;
 pub mod limit;
 mod load_balancers;
@@ -141,6 +145,7 @@ pub mod users;
 pub mod vip;
 mod vm_checks;
 mod vm_disks;
+mod vm_encrypt;
 pub mod vm_exports;
 mod vm_firmware;
 pub mod vm_imports;
@@ -187,6 +192,7 @@ pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
 pub use incoming::{IncomingConfig, IncomingMigrations};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
+pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
 pub use overcommit_api::install_new_cluster_overcommit;
 pub use ovn_sync::{
     OvnSync, OvnSyncConfig, OvnSyncer, OvnTransport, SyncOutcome, client_tls as ovn_client_tls,
@@ -564,6 +570,18 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_groups::update_node_group,
             node_groups::delete_node_group
         ))
+        // 키 공급자(계획 103)
+        .routes(routes!(
+            r::list_key_providers,
+            key_providers::create_key_provider
+        ))
+        .routes(routes!(key_providers::restore_key_provider))
+        .routes(routes!(
+            r::get_key_provider,
+            key_providers::update_key_provider,
+            key_providers::delete_key_provider
+        ))
+        .routes(routes!(key_providers::rotate_key_provider))
         .routes(routes!(metrics_history::get_gpu_history))
         .routes(routes!(metrics_history::get_vm_gpu_history))
         .routes(routes!(r::list_tasks))
@@ -580,6 +598,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vms::replicate_vm))
         .routes(routes!(vms::convert_template, vms::untemplate_vm))
         .routes(routes!(vm_firmware::reset_firmware))
+        .routes(routes!(vm_encrypt::encrypt_vm))
+        .routes(routes!(vm_encrypt::decrypt_vm))
         .routes(routes!(cpu::get_vm_cpu))
         .routes(routes!(numa::get_vm_numa))
         .routes(routes!(guest::get_guest))

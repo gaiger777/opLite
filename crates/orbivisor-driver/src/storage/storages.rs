@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orbivisor_types::disk_key::DiskSecret;
 use orbivisor_types::runtime::ImageFormat;
 use orbivisor_types::storage::{PoolBackend, SourceFormat, StoragePool, is_shared};
 use uuid::Uuid;
@@ -127,6 +128,8 @@ impl Storages {
         dst_id: Uuid,
         format: ImageFormat,
     ) -> Result<(), DriverError> {
+        // 백엔드 사이 복사는 대상을 평문으로 만든다 — 암호화 대상(계획 103-3)은 아직 받지 않는다.
+        super::luks::refuse_encrypted_target(dst_id)?;
         let zero = dst.target_reads_zero(dst_pool).await?;
         let path = dst
             .create_volume(dst_pool, dst_id, size_bytes, format)
@@ -138,7 +141,13 @@ impl Storages {
             }
             // RBD 이미지는 경로가 없으므로 옵션 문자열로 준다(형식도 그 안에 있다).
             let image = rbd::pool_target(dst_pool, dst_id);
-            let from = convert_from(src, force_share, image.is_none().then_some(format))?;
+            let key = super::luks::SecretFile::for_key(src.key.as_ref())?;
+            let from = convert_from(
+                src,
+                force_share,
+                image.is_none().then_some(format),
+                key.as_ref(),
+            )?;
             // -n: 만들어 둔 볼륨(파일, 장치 또는 RBD 이미지)에 쓴다. 새 볼륨이 0으로 읽히면 0인
             // 부분은 쓰지 않는다(--target-is-zero).
             let mut args = vec!["convert", "-q", "-n"];
@@ -181,6 +190,19 @@ impl Storage for Storages {
     ) -> Result<PathBuf, DriverError> {
         self.backend(pool)?
             .create_volume(pool, id, size_bytes, format)
+            .await
+    }
+
+    async fn create_encrypted_volume(
+        &self,
+        pool: &StoragePool,
+        id: Uuid,
+        size_bytes: u64,
+        format: ImageFormat,
+        key: &DiskSecret,
+    ) -> Result<PathBuf, DriverError> {
+        self.backend(pool)?
+            .create_encrypted_volume(pool, id, size_bytes, format, key)
             .await
     }
 
@@ -543,6 +565,41 @@ impl Storage for Storages {
         let src = backend.volume_source(pool, id, format, None).await?;
         let made = async {
             let (backing, overlay) = (path_str(&src.path)?, path_str(overlay)?);
+            // 암호화 복제본(계획 103-3)의 겹층은 같은 DEK로 암호화하고 backing을 열지 않고(`-u`) 가상 크기로 만든다.
+            if let Some(key) = &src.key {
+                let secret = super::luks::SecretFile::write(key)?;
+                let (object, opts, size) = (
+                    secret.object()?,
+                    format!(
+                        "encrypt.format=luks,encrypt.key-secret={},encrypt.iter-time={}",
+                        super::luks::SECRET_ID,
+                        super::luks::ITER_TIME_MS
+                    ),
+                    src.size_bytes.to_string(),
+                );
+                let backing_format = match format {
+                    ImageFormat::Raw => "luks",
+                    ImageFormat::Qcow2 => "qcow2",
+                };
+                let args = [
+                    "create",
+                    "-q",
+                    "--object",
+                    &object,
+                    "-f",
+                    "qcow2",
+                    "-o",
+                    &opts,
+                    "-b",
+                    backing,
+                    "-F",
+                    backing_format,
+                    "-u",
+                    overlay,
+                    &size,
+                ];
+                return run_qemu_img(&self.qemu_img, &args).await.map(drop);
+            }
             let args = [
                 "create",
                 "-q",
@@ -576,11 +633,38 @@ impl Storage for Storages {
             return Ok(());
         }
         // 블록 볼륨의 장치를 켜 둔다(꺼져 있으면 backing을 열지 못한다).
-        backend.volume_source(pool, id, format, None).await?;
+        let src = backend.volume_source(pool, id, format, None).await?;
         let committed = async {
-            // -d: 합친 뒤 겹층을 비우지 않는다(곧 지운다).
-            let args = ["commit", "-q", "-d", "-f", "qcow2", path_str(overlay)?];
-            run_qemu_img(&self.qemu_img, &args).await?;
+            // -d: 합친 뒤 겹층을 비우지 않는다(곧 지운다). 암호화 복제본(계획 103-3)은 겹층·backing에 같은 문구를 붙인다.
+            match &src.key {
+                Some(key) => {
+                    let secret = super::luks::SecretFile::write(key)?;
+                    let sec = super::luks::SECRET_ID;
+                    let backing = match format {
+                        ImageFormat::Raw => "backing.key-secret",
+                        ImageFormat::Qcow2 => "backing.encrypt.key-secret",
+                    };
+                    let opts = format!(
+                        "driver=qcow2,file.filename={},encrypt.key-secret={sec},{backing}={sec}",
+                        path_str(overlay)?.replace(',', ",,")
+                    );
+                    let object = secret.object()?;
+                    let args = [
+                        "commit",
+                        "-q",
+                        "-d",
+                        "--object",
+                        &object,
+                        "--image-opts",
+                        &opts,
+                    ];
+                    run_qemu_img(&self.qemu_img, &args).await?;
+                }
+                None => {
+                    let args = ["commit", "-q", "-d", "-f", "qcow2", path_str(overlay)?];
+                    run_qemu_img(&self.qemu_img, &args).await?;
+                }
+            }
             match std::fs::remove_file(overlay) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
                 _ => Ok(()),
@@ -966,6 +1050,7 @@ mod tests {
             // RBD 풀이면 RBD 이미지다.
             let image = rbd::pool_target(pool, id);
             Ok(VolumeSource {
+                key: None,
                 path: match image {
                     Some(_) => PathBuf::new(),
                     None => self.dir.join(id.to_string()),
@@ -1902,6 +1987,7 @@ mod tests {
         assert!(!storages.target_reads_zero(&lvm_pool()).await.unwrap());
         let (src, dst, raw) = (Uuid::now_v7(), Uuid::now_v7(), ImageFormat::Raw);
         let source = VolumeSource {
+            key: None,
             path: format!("/f/{src}").into(),
             format: raw,
             snapshot: None,

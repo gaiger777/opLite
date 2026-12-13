@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use orbivisor_cluster::ClusterError;
 use orbivisor_driver::uefi_vars_path;
 use orbivisor_types::cloud_init::IpConfig;
+use orbivisor_types::disk_key::Purpose;
+use orbivisor_types::key_provider::VolumeEncryption;
 use orbivisor_types::network::NetworkSpec;
 use orbivisor_types::node::{NodeSpec, PLACEMENT, TEMPLATES};
 use orbivisor_types::placement::HaGroupSpec;
@@ -28,8 +30,9 @@ use super::snapshot::{
     check_local, check_settled, copy_file, fetch_vars, get_snapshot, get_vm, is_down, ready_disks,
     vars_copy,
 };
-use super::{Ctx, mark_ready, remove_volume};
+use super::{Ctx, fresh_encryption, mark_ready, remove_volume};
 use crate::scheduler::{Inventory, node_fits, schedule};
+use crate::vm_exports::is_file_pool;
 use crate::volumes::lvm_shared_qcow2;
 
 /// 리소스 이름의 최대 길이
@@ -232,6 +235,7 @@ pub(super) async fn clone(
         let mut copy: Volume = Resource::new(
             copy_name,
             VolumeSpec {
+                encryption: None,
                 pool: target.name.clone(),
                 size_bytes: source.spec.size_bytes,
                 format,
@@ -241,6 +245,18 @@ pub(super) async fn clone(
             },
         );
         copy.status.node = Some(ctx.config.node);
+        // 암호화 원본(계획 103 §7)의 복사본도 암호화다: 블록 풀 원래 클론은 기반의 LUKS 머리를 함께 쓰므로 기반의 감싼
+        // DEK를 그대로(`shared_from`), 파일 풀 겹층·전체 복사는 원본 공급자로 새 DEK.
+        if let Some(enc) = &source.spec.encryption {
+            copy.spec.encryption = Some(if links[i] && !is_file_pool(target) {
+                VolumeEncryption {
+                    shared_from: Some(enc.shared_from.unwrap_or(source.id)),
+                    ..enc.clone()
+                }
+            } else {
+                fresh_encryption(ctx, enc, copy.id, Purpose::Disk).await?
+            });
+        }
         // 계획 88: 디스크 볼륨에도 쿠버네티스 클러스터·울타리 레이블(레이블 울타리가 이 디스크를 알아본다)
         if let Some(ov) = overrides {
             copy.labels.clone_from(&ov.disk_labels);
@@ -308,6 +324,10 @@ pub(super) async fn clone(
     let mut new: Vm = Resource::new(name, spec);
     if let Some(ov) = overrides {
         new.labels.clone_from(&ov.labels);
+    }
+    // 암호화 VM(계획 103 §6)의 복제는 새 vTPM DEK다(새 VM은 늘 새 TPM — 붙는 자료가 새 VM id).
+    if let Some(enc) = new.spec.encryption.take() {
+        new.spec.encryption = Some(fresh_encryption(ctx, &enc, new.id, Purpose::Tpm).await?);
     }
     if let Some(dir) = &ctx.config.state_dir {
         let from = match snapshot {

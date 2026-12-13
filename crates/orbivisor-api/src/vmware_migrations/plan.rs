@@ -128,6 +128,7 @@ pub(crate) fn disk_volumes(
             name: volume_name(&item.target_name, i),
             labels: BTreeMap::from([(VMWARE_VM_LABEL.to_string(), item_id.to_string())]),
             spec: VolumeSpec {
+                encryption: None,
                 pool: pool.to_string(),
                 size_bytes: d.capacity,
                 format: format(pool),

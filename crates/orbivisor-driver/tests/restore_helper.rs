@@ -129,6 +129,7 @@ impl Env {
         Some(HelperSource {
             source: LiveRestoreSource::Qcow2 { chain: vec![out] },
             size: std::fs::metadata(&raw).unwrap().len(),
+            key: None,
         })
     }
 
@@ -247,6 +248,7 @@ async fn fixtures_are_browsed_through_the_helper() {
         size: std::fs::metadata(env.fixtures.join("ext4.img"))
             .unwrap()
             .len(),
+        key: None,
     }];
     let mut names = vec!["ext4.img(nbd)".to_string()];
     for name in [
@@ -509,6 +511,7 @@ async fn streaming_throughput() {
             vec![HelperSource {
                 source: LiveRestoreSource::Qcow2 { chain: vec![out] },
                 size,
+                key: None,
             }],
             &env.helper_config(),
         )

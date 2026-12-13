@@ -43,9 +43,18 @@ pub struct FirmwareResetRequest {
 
 /// 끝나지 않은 펌웨어 초기화 Task가 있으면 409 `vm_busy`: 초기화 Task는 꺼진 VM에만 되므로 그 전에 켜지 않는다.
 pub(crate) fn check_no_firmware_reset_task(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
-    check_no_task(state, vm, "having its firmware reset", |op| {
-        matches!(op, TaskOp::VmFirmwareReset { .. })
-    })
+    check_no_task(
+        state,
+        vm,
+        "having its firmware reset or its disks converted",
+        |op| {
+            // 암호화로 바꾸기·풀기(계획 103-3)도 꺼진 VM에만 되므로 그 전에 켜지 않는다.
+            matches!(
+                op,
+                TaskOp::VmFirmwareReset { .. } | TaskOp::VmEncrypt { .. } | TaskOp::VmDecrypt
+            )
+        },
+    )
 }
 
 /// VM `vm`의 `secure_boot`를 `on`으로 바꿀 수 있는지(설계 §6): 꺼져 있어야 하고(409 `vm_running` — SMM과 펌웨어가

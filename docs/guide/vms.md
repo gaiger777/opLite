@@ -1,6 +1,7 @@
 # 가상 머신
 
 설치 매체·cloud-init, 템플릿·링크드 클론, 이미지, vTPM·Secure Boot, 게스트 에이전트, 무중단 유형 변경, CPU 모델과 플래그, NUMA·전용 CPU·hugepages, 라이브 마이그레이션, 만들기 전 미리 확인, OVA로 내보내기. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+디스크·vTPM 암호화(`vm create --encrypt`, 꺼진 VM의 `vm encrypt|decrypt`)는 [디스크 암호화](encryption.md)에 있다.
 
 - [설치 매체와 cloud-init](#설치-매체와-cloud-init)
 - [템플릿과 링크드 클론](#템플릿과-링크드-클론)

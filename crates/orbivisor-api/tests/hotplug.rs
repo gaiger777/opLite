@@ -72,6 +72,7 @@ async fn setup_with(
         let mut volume: Volume = Resource::new(
             name,
             VolumeSpec {
+                encryption: None,
                 pool: "local".into(),
                 size_bytes: 1 << 20,
                 format: ImageFormat::Qcow2,
@@ -1491,6 +1492,7 @@ async fn iso(env: &Env, name: &str) -> Uuid {
     let mut volume: Volume = Resource::new(
         name,
         VolumeSpec {
+            encryption: None,
             pool: "local".into(),
             size_bytes: 1 << 20,
             format: ImageFormat::Raw,

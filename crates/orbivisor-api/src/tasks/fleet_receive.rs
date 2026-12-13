@@ -48,6 +48,8 @@ struct Made {
 
 /// 대상 노드의 꺼진 채 옮기기 받기(이 노드의 Task 실행기가 [`attach`]로 통로 받는 끝에 건다)
 pub struct FleetReceiver {
+    /// 이 노드의 KEK 고리(계획 103-3 — 암호화 볼륨을 만든다)
+    keys: Option<Arc<dyn orbivisor_types::disk_key::KekLookup>>,
     cluster: Arc<Cluster>,
     node: Uuid,
     storage: Arc<dyn Storage>,
@@ -72,6 +74,7 @@ pub(crate) fn attach(
         return;
     };
     let receiver = Arc::new(FleetReceiver {
+        keys: Some(api.keys.clone()),
         cluster,
         node,
         storage,
@@ -203,18 +206,35 @@ impl FleetReceiver {
                 pool.name
             )));
         }
-        // 앞 연결이 쓰다 끊겼으면 남은 것을 지우고 새로 만든다.
-        match self.storage.create_volume(&pool, id, size, format).await {
+        // 앞 연결이 쓰다 끊겼으면 남은 것을 지우고 새로 만든다. 암호화 볼륨(계획 103-3 — 예약이 이 클러스터 공급자로 새 DEK를
+        // 정했다)은 그 DEK로 만든다.
+        let key = match self
+            .cluster
+            .get::<VolumeSpec>(id)
+            .map_err(|e| unavailable(e.to_string()))?
+        {
+            Some(v) => orbivisor_reconciler::resolve::volume_secret(self.keys.as_deref(), &v)
+                .map_err(|e| unavailable(e.to_string()))?,
+            None => None,
+        };
+        let create = || async {
+            match &key {
+                Some(k) => {
+                    self.storage
+                        .create_encrypted_volume(&pool, id, size, format, k)
+                        .await
+                }
+                None => self.storage.create_volume(&pool, id, size, format).await,
+            }
+        };
+        match create().await {
             Ok(_) => {}
             Err(DriverError::VolumeExists(_)) => {
                 self.storage
                     .delete_volume(&pool, id, format)
                     .await
                     .map_err(storage_error)?;
-                self.storage
-                    .create_volume(&pool, id, size, format)
-                    .await
-                    .map_err(storage_error)?;
+                create().await.map_err(storage_error)?;
             }
             Err(e) => return Err(storage_error(e)),
         }

@@ -777,6 +777,7 @@ it("lists only real screens in the table of contents", async () => {
     ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],
     ["Certificates", "/settings/certificates"],
+    ["Key providers", "/settings/key-providers"],
   ]);
   expect(within(toc).getByRole("link", { name: "General" })).toHaveAttribute(
     "aria-current",

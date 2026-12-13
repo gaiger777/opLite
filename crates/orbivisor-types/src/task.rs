@@ -477,6 +477,13 @@ pub enum TaskOp {
     VmMoveCold {
         node: Uuid,
     },
+    /// 꺼진 평문 대상 VM을 암호화 VM으로 바꾼다(계획 103 §7): 디스크마다 같은 풀에 공급자 `provider`의 새 DEK로 암호화 볼륨을
+    /// 만들어 내용을 옮기고(`qemu-img convert -n`) 바꿔 끼운 뒤 옛 볼륨을 지우고, VM에 vTPM DEK를 둔다. 디스크의 노드에서 돈다.
+    VmEncrypt {
+        provider: String,
+    },
+    /// 꺼진 암호화 대상 VM을 평문으로 바꾼다(계획 103 §7 — [`TaskOp::VmEncrypt`]의 거꾸로).
+    VmDecrypt,
 }
 
 impl TaskOp {

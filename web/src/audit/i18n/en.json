@@ -291,7 +291,14 @@
       "POST /node-groups": "Create a node group",
       "PUT /node-groups/{key}": "Change node group {{key}}",
       "DELETE /node-groups/{key}": "Delete node group {{key}}",
-      "POST /vms/{key}/move": "Move VM {{key}} to another node"
+      "POST /vms/{key}/move": "Move VM {{key}} to another node",
+      "POST /key-providers": "Create a key provider",
+      "POST /key-providers/restore": "Restore a key provider from its recovery key",
+      "PUT /key-providers/{key}": "Make key provider {{key}} the default",
+      "DELETE /key-providers/{key}": "Delete key provider {{key}}",
+      "POST /key-providers/{key}/rotate": "Rotate the key of key provider {{key}}",
+      "POST /vms/{key}/encrypt": "Encrypt VM {{key}}",
+      "POST /vms/{key}/decrypt": "Remove encryption from VM {{key}}"
     },
     "vmAction": {
       "start": "Start",
