@@ -1,4 +1,4 @@
-<!-- 상태: 100-3 완료, 100-4 다음 -->
+<!-- 상태: 100-4 완료, 100-5 다음 -->
 # Orbivisor 계획 100: 지표 실시간 스트림(watch 연결에 싣기)과 API HTTP/2
 
 **Goal:** 웹 차트 지표를 노드 → API 노드 → 브라우저로 밀어 준다. 지금의 `/watch` WebSocket에 싣고, 끊기면 폴링, 다시 이어지면
@@ -59,3 +59,17 @@
 - 표본은 REST와 같은 `NodeSample`·`VmSample` 그대로(인터페이스 값 포함).
 - 시험 `tests/metrics_stream.rs`: 이 노드 방송(노드·VM, 구독 안 한 VM은 안 옴, 빈 목록이면 흐름 닫힘, 상한), 권한 없는 사용자,
   `metrics=true` 없으면 무시, 밀어 주지 않는 소스는 묻기. 다른 노드 흐름은 peer 시험(100-2)과 실험실(100-5)이 본다.
+
+### 100-4 (2026-12-13)
+- 차트 캐시는 점 배열이 아니라 기록 응답(`start`·`step_ms`·열)이다. 그래서 서버 `metrics` 메시지에 `values`(기록 칸 이름 → 값,
+  `NODE_FIELDS`+`POWER_FIELDS`·`VM_FIELDS` — 기록 파일 5초 칸과 같은 값)를 더하고, 웹 `appendPoint`가 칸 `floor(at/step)*step`에
+  넣는다(앞이면 버림, 건너뛰면 비움, 범위를 넘게 건너뛰면 그대로, 앞을 잘라 길이 유지, 열에 없는 칸은 비움).
+- `web/src/api/metricsStream.ts` `MetricsHub`: 대상마다 참조 수, 묶음이 바뀌면 100 ms 모아 `metrics-subscribe`, 연결마다(`attach`)
+  바로 전체를 보냄, 끊기면(`detach`) 모두 폴링. 대상의 "스트림 중"은 이 연결에서 첫 점을 받은 뒤부터 끊김·거절까지.
+- `LiveProvider`: 이 클러스터면 `&heartbeat=true&metrics=true`, 열리면 `attach`, `retry`·정리에서 `detach`, `metrics*` 메시지를
+  모으기로. 원격 범위는 `MetricsContext`가 `null`(폴링만). 기능 검사는 없다 — 번들을 준 API 노드가 늘 그 쿼리를 알고, 옛 노드는
+  API 노드가 묻기로 메운다.
+- 차트 훅 `useNodeHistory`·`useVmHistory`: 1시간 범위·보이는 탭·id를 알 때 구독(노드 이름 키는 노드 목록 캐시에서 id). 첫 점과
+  `gap`이면 한 번 다시 읽음. 스트림 중이면 `refetchInterval` 1분(요약 `stats`·`pct`를 새로), 아니면 지금처럼 5초.
+- 시험: `metricsStream.test.ts`(칸 넣기·겹침·빈 칸, 모으기 묶음·첫 점·틈·끊김·거절), `LiveProvider.test.tsx`(쿼리, 구독 메시지, 첫 점
+  더하고 한 번 다시 읽기, 다음 점 더하기), API `metrics_stream`이 `values`를 본다.

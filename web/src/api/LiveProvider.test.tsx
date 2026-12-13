@@ -5,6 +5,7 @@ import { http, HttpResponse, ws } from "msw";
 import { listKey, SETTINGS_KEY, useList, useSettings, useSubscription } from "@/api/live";
 import { LiveProvider, useLiveStatus } from "@/api/LiveProvider";
 import { createQueryClient } from "@/api/queryClient";
+import { useNodeHistory } from "@/charts/metrics";
 import { useRouters } from "@/routing/routing";
 import { apiUrl, server } from "@/test/server";
 
@@ -521,4 +522,65 @@ it("reads view lists again (batched) when their watch events arrive (plan 67)", 
   expect(reads).toBe(before);
   await vi.advanceTimersByTimeAsync(600);
   await vi.waitFor(() => expect(reads).toBe(before + 1));
+});
+
+const NODE = "0190c0de-0000-7000-8000-000000000001";
+
+function HistoryProbe() {
+  const status = useLiveStatus();
+  const history = useNodeHistory(NODE, "hour");
+  return (
+    <p>
+      {status}: {history.data?.columns.cpu?.avg.join(",")}
+    </p>
+  );
+}
+
+it("streams metrics on the watch and appends them to the hour history", async () => {
+  let reads = 0;
+  const subscriptions: unknown[] = [];
+  let send: ((event: object) => void) | undefined;
+  const urls: string[] = [];
+  server.use(
+    ...lists([], 7),
+    http.get(apiUrl(`/nodes/${NODE}/metrics/history`), () => {
+      reads += 1;
+      return HttpResponse.json({
+        tier: "raw5s",
+        step_ms: 5_000,
+        start: 10_000,
+        columns: { cpu: { avg: [1, 2, 3] } },
+      });
+    }),
+    watch.addEventListener("connection", ({ client }) => {
+      urls.push(client.url.toString());
+      send = (event) => client.send(JSON.stringify(event));
+      client.addEventListener("message", (event) => {
+        subscriptions.push(JSON.parse(String(event.data)));
+      });
+    }),
+  );
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LiveProvider>
+        <HistoryProbe />
+      </LiveProvider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("live: 1,2,3")).toBeInTheDocument();
+  expect(urls[0]).toContain("&heartbeat=true&metrics=true");
+  await vi.waitFor(() =>
+    expect(subscriptions.at(-1)).toEqual({
+      type: "metrics-subscribe",
+      targets: [{ kind: "node", id: NODE }],
+    }),
+  );
+  const before = reads;
+  send!({ type: "metrics", kind: "node", id: NODE, at: 25_000, values: { cpu: 4 } });
+  // 첫 점은 더하고, 빈 구간을 메우려고 한 번 다시 읽는다(서버 답은 그대로라 다시 1,2,3).
+  await vi.waitFor(() => expect(reads).toBe(before + 1));
+  expect(await screen.findByText("live: 1,2,3")).toBeInTheDocument();
+  send!({ type: "metrics", kind: "node", id: NODE, at: 25_000, values: { cpu: 4 } });
+  expect(await screen.findByText("live: 2,3,4")).toBeInTheDocument();
+  expect(reads).toBe(before + 1);
 });

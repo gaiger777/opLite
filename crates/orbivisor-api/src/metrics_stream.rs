@@ -16,7 +16,9 @@ use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_peer::{MetricsTick, StreamMetricsRequest};
-use orbivisor_types::metrics::{MetricsQuery, MetricsScope};
+use orbivisor_types::metrics::{
+    MetricField, MetricsQuery, MetricsScope, NODE_FIELDS, POWER_FIELDS, VM_FIELDS,
+};
 use orbivisor_types::node::{METRICS_STREAM, Node, NodeSpec};
 use orbivisor_types::vm::{Vm, VmSpec};
 use serde::{Deserialize, Serialize};
@@ -186,25 +188,41 @@ impl MetricsRouter {
 
     /// 노드 `node`의 틱을 구독한 연결들에 나눠 준다. 버퍼가 찬 연결은 그 틱을 버리고 틈을 적는다.
     fn dispatch(&self, node: Uuid, tick: &MetricsTick) {
-        let message = |kind: TargetKind, id: Uuid, sample: serde_json::Value| -> Arc<str> {
+        let message = |kind: TargetKind,
+                       id: Uuid,
+                       sample: serde_json::Value,
+                       values: serde_json::Map<String, serde_json::Value>|
+         -> Arc<str> {
             serde_json::json!({
                 "type": "metrics",
                 "kind": kind,
                 "id": id,
                 "at": tick.at,
                 "sample": sample,
+                "values": values,
             })
             .to_string()
             .into()
         };
-        let node_msg = (tick.node.as_ref())
-            .and_then(|s| serde_json::to_value(s).ok())
-            .map(|s| message(TargetKind::Node, node, s));
+        let node_msg = tick.node.as_ref().and_then(|s| {
+            let mut values = columns(&NODE_FIELDS, &s.values());
+            values.extend(columns(
+                &POWER_FIELDS,
+                &s.power_values().unwrap_or_default(),
+            ));
+            Some(message(
+                TargetKind::Node,
+                node,
+                serde_json::to_value(s).ok()?,
+                values,
+            ))
+        });
         let vm_msgs: Vec<(Uuid, Arc<str>)> = (tick.vms.iter())
             .filter_map(|(id, s)| {
+                let values = columns(&VM_FIELDS, &s.values());
                 Some((
                     *id,
-                    message(TargetKind::Vm, *id, serde_json::to_value(s).ok()?),
+                    message(TargetKind::Vm, *id, serde_json::to_value(s).ok()?, values),
                 ))
             })
             .collect();
@@ -316,6 +334,16 @@ impl Subscription {
     pub(crate) fn take_gap(&self) -> bool {
         self.gap.swap(false, Ordering::Relaxed)
     }
+}
+
+/// 기록 칸 이름 → 값(차트가 1시간 기록 열 끝에 그대로 더한다 — 기록 파일의 5초 칸과 같은 값)
+fn columns(
+    fields: &[MetricField],
+    values: &[Option<f32>],
+) -> serde_json::Map<String, serde_json::Value> {
+    (fields.iter().zip(values))
+        .map(|(f, v)| (f.as_str().to_string(), serde_json::json!(v)))
+        .collect()
 }
 
 /// 노드 하나의 흐름을 연 결과

@@ -199,9 +199,14 @@ async fn subscribed_metrics_ride_the_watch_connection() {
     assert_eq!(got[0]["id"], json!(env.node));
     assert_eq!(got[0]["at"], 5_000);
     assert_eq!(got[0]["sample"]["cpu"], 12.5);
+    // 차트가 기록 열 끝에 더하는 값(기록 칸 이름)
+    assert_eq!(got[0]["values"]["cpu"], 12.5);
+    assert_eq!(got[0]["values"]["mem_used"], Value::Null);
     assert_eq!(got[1]["kind"], "vm");
     assert_eq!(got[1]["id"], json!(web));
     assert_eq!(got[1]["sample"]["t"], 5_000);
+    assert_eq!(got[1]["values"]["cpu"], 50.0);
+    assert!(got[1]["values"].get("mem_rss").is_some(), "{}", got[1]);
     // 구독하지 않은 VM(`db`)은 오지 않는다.
     assert_eq!(next_json(&mut ws, Duration::from_millis(500)).await, None);
 
