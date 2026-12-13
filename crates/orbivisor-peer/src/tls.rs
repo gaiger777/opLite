@@ -138,8 +138,9 @@ pub fn api_server_config_with(cert: Arc<ApiCert>) -> Result<ServerConfig, PkiErr
             .map_err(|e| PkiError::Pem(e.to_string()))?
             .with_no_client_auth()
             .with_cert_resolver(cert);
-    // WebSocket을 HTTP/1.1로 받으므로 h2는 알리지 않는다.
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // 계획 100-1: h2를 먼저(브라우저가 출처마다 연결 하나로 다중화). WebSocket은 h2 확장 CONNECT(RFC 8441 — `axum::serve`가
+    // 알린다)로 받고, 그 앞 손질은 `orbivisor_api::h2_compatible`이 한다. h2를 모르는 클라이언트는 http/1.1.
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(config)
 }
 

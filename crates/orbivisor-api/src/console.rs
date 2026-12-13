@@ -4,8 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -37,7 +36,7 @@ pub async fn console(
     State(state): State<Arc<AppState>>,
     principal: Principal,
     Path(key): Path<String>,
-    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    crate::h2::WsUpgrade(ws): crate::h2::WsUpgrade,
 ) -> Result<Response, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &key)?;
     let not_running = || {

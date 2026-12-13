@@ -300,6 +300,11 @@ backend orbivisor_api
     server node3 10.0.0.13:8006 check ssl verify required ca-file /etc/haproxy/orbivisor-ca.pem
 ```
 
+노드의 API는 ALPN으로 HTTP/2와 HTTP/1.1을 함께 알린다(계획 100-1 — 브라우저가 연결 하나로 요청을 다중화하고 WebSocket은 h2 확장
+CONNECT로 연다). 위 예처럼 `bind … ssl`에 `alpn`이 없으면 브라우저와 HAProxy 사이는 HTTP/1.1이고 그대로 동작한다. 브라우저 쪽도 h2로
+하려면 `bind :443 ssl crt … alpn h2,http/1.1`을 쓴다(HAProxy 2.4 이상이 h2 WebSocket을 넘긴다 — 실험실에서 확인하지 않음). `mode tcp`로
+TLS를 노드까지 넘기면 브라우저가 노드와 바로 h2를 고른다. nginx는 `proxy_http_version 1.1`로 노드에 붙으므로 바꿀 것이 없다.
+
 ### 예: keepalived
 
 내장 VIP 대신 keepalived로 VIP를 둘 때. 헬스 체크가 실패한 노드는 우선순위를 잃어 VIP를 넘긴다.

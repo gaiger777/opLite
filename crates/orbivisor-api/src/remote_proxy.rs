@@ -118,7 +118,7 @@ pub async fn proxy(
     note: AuditNote,
     ClientIp(ip): ClientIp,
     Path((key, _)): Path<(String, String)>,
-    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    crate::h2::WsUpgrade(ws): crate::h2::WsUpgrade,
     request: Request,
 ) -> Result<Response, ApiError> {
     let (parts, body) = request.into_parts();
