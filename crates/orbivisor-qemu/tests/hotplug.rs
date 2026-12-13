@@ -181,6 +181,8 @@ fn q35_tcg() -> Option<HostProfile> {
         .is_ok_and(|o| o.status.success());
     found.then(|| HostProfile {
         vfio: false,
+        mem_merge: true,
+        tcg_tb_size_mib: 0,
         arch: Arch::X86_64,
         accel: Accel::Tcg,
         qemu_binary: PathBuf::from("qemu-system-x86_64"),

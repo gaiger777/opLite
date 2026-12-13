@@ -5836,6 +5836,8 @@ mod tests {
         QemuConfig {
             host: HostProfile {
                 vfio: false,
+                mem_merge: true,
+                tcg_tb_size_mib: 0,
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,

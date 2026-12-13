@@ -44,6 +44,8 @@ fn machines() -> Vec<(&'static str, HostProfile, Firmware)> {
         let share = native.uefi_code.parent().unwrap_or(Path::new("/"));
         let q35 = HostProfile {
             vfio: false,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: PathBuf::from("qemu-system-x86_64"),

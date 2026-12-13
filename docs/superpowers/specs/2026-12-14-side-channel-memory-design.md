@@ -50,8 +50,8 @@
 - 파일 복원 도우미도 TCG면 같은 값(작은 VM이라 효과가 큼).
 
 ## 6. qcow2 L2 캐시
-- QEMU 기본(최대 32 MiB, 600초 뒤 비우기)은 바꾸지 않는다. 디스크마다 `cache-clean-interval=60`만 qcow2 형식 노드에 단다
-  (한가한 디스크의 캐시를 1분 뒤 돌려줌). 명령줄만 바뀜.
+- 바꾸지 않는다(구현 중 결정). QEMU 기본 캐시는 읽은 만큼만 채우고(디스크마다 최대 32 MiB) 600초 한가하면 비운다 — 주기를
+  줄이는 이득이 작은 데 비해 모든 디스크 명령줄과 그 시험이 바뀐다.
 
 ## 7. 보이기
 - 노드 상태 `qemu_isolation`(계획 98)에 더한다: `core_scheduling: on|no_smt|unsupported|off`, `ksm: bool`(VM 메모리 합치기 켬),
@@ -62,7 +62,7 @@
 
 ## 8. 시험
 - 명령줄 단위: `mem-merge=off` 기본·`ksm=true`면 on, `-accel tcg,tb-size=`, balloon 장치는 `free_page_reporting`일 때만,
-  옛 스펙은 바이트까지 같음, `cache-clean-interval`.
+  옛 스펙은 바이트까지 같음.
 - 작업자: 켜는 조건(GPU·hugepages·기능 없는 노드 있음이면 거짓), `RunningHardware`에 기록, 이주 받는 쪽이 같은 값.
 - 배치·이주: 기능 없는 노드로 이주 409, 배치기가 거름.
 - 노드 상태: SMT·커널 판정(가짜 sysfs·prctl 결과 주입).
@@ -78,10 +78,10 @@
 3. KSM 기본 끔(VM 메모리 합치지 않음), 켜면 노드 KSM도 켬.
 4. free page reporting 기본 켬(GPU·hugepages 빼고), 기능 게이트로 섞인 판 보호.
 5. 풍선 크기 조절(자동 회수)은 하지 않음 — 오버커밋 배율 > 1.0의 위험 확인은 그대로.
-6. TCG 번역 캐시 128 MiB, L2 캐시는 비우기 주기만 60초.
+6. TCG 번역 캐시 128 MiB, L2 캐시는 QEMU 기본 그대로.
 
 ## 10. 단계
-- 99-1 명령줄: `mem-merge`·`-accel tcg,tb-size`·`cache-clean-interval`·설정 셋(`ksm`·`tcg_tb_size_mib`·`core_scheduling` 자리).
+- 99-1 명령줄: `mem-merge`·`-accel tcg,tb-size`, 설정 `ksm`·`tcg_tb_size_mib`.
 - 99-2 core scheduling: `pre_exec` prctl, 노드 판정, `qemu_isolation` 상태.
 - 99-3 free page reporting: `RunningHardware`·`VmRuntimeSpec` 값, 켜는 조건, 기능 게이트, 배치·이주 거르기, 업그레이드 시험.
 - 99-4 웹·문서(노드 격리 줄, VM 하드웨어, 안내서), `pnpm gen:api`.

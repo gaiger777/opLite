@@ -1598,6 +1598,7 @@ async fn launch_qemu(
         console_log: &console,
         drop,
         sandbox,
+        tcg_tb_size_mib: host.tcg_tb_size_mib,
     })
     .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
     let mut cmd = if systemd_scope {

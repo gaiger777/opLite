@@ -1369,6 +1369,8 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
     found.then(|| QemuConfig {
         host: HostProfile {
             vfio: false,
+            mem_merge: true,
+            tcg_tb_size_mib: 0,
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: "qemu-system-x86_64".into(),

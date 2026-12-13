@@ -160,6 +160,14 @@ pub struct HypervisorSection {
     /// (`/usr/share/orbivisor/selinux/orbivisor.cil`)이 없는 등 가를 수 없으면 경고하고 가르지 않고 띄운다.
     #[serde(default = "default_sandbox")]
     pub selinux: bool,
+    /// VM 메모리를 KSM으로 합치게 둔다(계획 99 §3). 기본은 끔: QEMU에 `mem-merge=off`를 줘 노드의 KSM이 켜져 있어도 VM
+    /// 사이 같은 페이지를 합치지 않는다(합친 페이지의 쓰기 시간으로 남의 VM 메모리를 짐작하는 부채널). 켜면 메모리를 아끼는
+    /// 대신 그 위험을 받아들이고, 노드의 KSM(`/sys/kernel/mm/ksm/run`)이 꺼져 있으면 켠다. 이미 도는 VM은 다시 켤 때 바뀐다.
+    #[serde(default)]
+    pub ksm: bool,
+    /// TCG 노드의 VM마다 번역 캐시 크기(MiB, 계획 99 §5). 기본 128, 0이면 QEMU 기본(1 GiB까지). KVM·HVF는 쓰지 않는다.
+    #[serde(default = "default_tcg_tb_size_mib")]
+    pub tcg_tb_size_mib: u32,
     /// swtpm 실행 파일(계획 59, VM의 TPM). 기본은 `PATH`의 `swtpm`이다.
     pub swtpm: Option<PathBuf>,
     /// swtpm_setup 실행 파일(새 TPM의 EK·인증서). 기본은 `PATH`의 `swtpm_setup`이다.
@@ -181,6 +189,8 @@ impl Default for HypervisorSection {
             sandbox: default_sandbox(),
             qemu_user: default_qemu_user(),
             selinux: default_sandbox(),
+            ksm: false,
+            tcg_tb_size_mib: default_tcg_tb_size_mib(),
             swtpm: None,
             swtpm_setup: None,
             secure_boot_code: None,
@@ -2009,6 +2019,9 @@ fn default_qemu_share_dir() -> PathBuf {
 fn default_sandbox() -> bool {
     true
 }
+fn default_tcg_tb_size_mib() -> u32 {
+    128
+}
 fn default_qemu_user() -> String {
     "orbivisor-qemu".into()
 }
@@ -2415,6 +2428,8 @@ impl Config {
             AccelSetting::Tcg => profile.accel = Accel::Tcg,
             AccelSetting::Hvf => profile.accel = Accel::Hvf,
         }
+        profile.mem_merge = h.ksm;
+        profile.tcg_tb_size_mib = h.tcg_tb_size_mib;
         if let Some(binary) = &h.qemu_binary {
             profile.qemu_binary = binary.clone();
         }
@@ -3585,6 +3600,22 @@ mod tests {
         assert_eq!(c.hypervisor.qemu_user, "");
         let c = parse("name = \"n\"\naddress = \"h\"\n[hypervisor]\nqemu_user = \"a,b\"");
         assert!(c.validate().is_err());
+    }
+
+    /// 계획 99 §3·§5: 기본은 VM 메모리 합치기 끔·TCG 번역 캐시 128 MiB, 설정으로 바꾼다.
+    #[test]
+    fn ksm_is_off_and_the_tcg_cache_is_small_by_default() {
+        let p = parse("name = \"n\"\naddress = \"h\"")
+            .host_profile()
+            .unwrap();
+        assert!(!p.mem_merge);
+        assert_eq!(p.tcg_tb_size_mib, 128);
+        let p =
+            parse("name = \"n\"\naddress = \"h\"\n[hypervisor]\nksm = true\ntcg_tb_size_mib = 0")
+                .host_profile()
+                .unwrap();
+        assert!(p.mem_merge);
+        assert_eq!(p.tcg_tb_size_mib, 0);
     }
 
     #[test]
