@@ -60,7 +60,13 @@ pub async fn collect(env: &SecurityEnv) -> NodeSecurity {
         cpu_vulnerable: cpu_vulnerable(&env.sys),
         time_synced: time_synced(&env.timedatectl).await,
         host_firewall: host_firewall(&env.systemctl).await,
-        tpm: tpm(&env.sys),
+        tpm: match &env.attest {
+            Some(a) if crate::attest::tcp_tpm(a) => Some(TpmInfo {
+                present: true,
+                version: Some("2.0".to_string()),
+            }),
+            _ => tpm(&env.sys),
+        },
         measured_boot: measured_boot(&env.sys),
         ima: ima(&env.sys, &env.proc),
         kernel_lockdown: kernel_lockdown(&env.sys),
@@ -606,5 +612,25 @@ mod tests {
             f.script(&f.dir.join("tools").join(tool), "", 0);
         }
         assert_eq!(collect(&env).await.attest_ready, Some(true));
+    }
+
+    /// 장치가 아닌 TCTI(`swtpm:`)는 sysfs에 보이지 않는 TPM 2.0이다 — 실험실 swtpm 노드가 `unavailable`이 되지 않게
+    #[tokio::test]
+    async fn a_tcp_tpm_counts_as_tpm2() {
+        let f = Fake::new();
+        let mut env = f.env.clone();
+        assert_eq!(collect(&env).await.tpm.map(|t| t.present), Some(false));
+        env.attest = Some(AttestEnv {
+            tcti: "swtpm:host=127.0.0.1,port=2321".into(),
+            tools: Some(f.dir.join("tools")),
+            work: f.dir.join("work"),
+        });
+        assert_eq!(
+            collect(&env).await.tpm,
+            Some(TpmInfo {
+                present: true,
+                version: Some("2.0".into())
+            })
+        );
     }
 }
