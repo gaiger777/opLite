@@ -169,3 +169,26 @@ async fn hardened_vm_runs_only_on_hardened_nodes() {
         "{err}"
     );
 }
+
+/// 계획 104-4: 미리 확인은 암호화 요청(`{}`·`{provider}`)을 받는다 — 웹 "강화 VM" 스위치가 만들기 전에 확인한다. 공급자가
+/// 없으면 만들기처럼 알린다.
+#[tokio::test]
+async fn vm_check_accepts_an_encryption_request() {
+    let (_env, admin) = setup().await;
+    let (status, answer) = admin.post("/vm-checks", hardened_vm("v1")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["problems"], json!([]), "{answer}");
+    let mut body = hardened_vm("v1");
+    body["spec"]["encryption"] = json!({ "provider": "nope" });
+    let (status, answer) = admin.post("/vm-checks", body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(
+        answer["problems"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("nope"),
+        "{answer}"
+    );
+}

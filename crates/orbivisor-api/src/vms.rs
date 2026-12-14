@@ -580,10 +580,11 @@ pub(crate) fn prepare_with(
     hash_password(spec, current, !planned.preview)?;
     keep_masked_data(spec, current)?;
     // 암호화(계획 103)는 고치기 본문으로 넣거나 바꾸거나 빼지 않는다 — 저장된 값을 둔다(보기는 감싼 DEK를 뺀다). 새 VM은
-    // 만드는 쪽(만들기 핸들러·복제)이 채운 값을 둔다.
+    // 만드는 쪽(만들기 핸들러·복제)이 채운 값을 둔다. 미리 확인(`POST /vm-checks`)은 요청 꼴(`{}`·`{provider}`)을 그대로
+    // 둔다(키를 만들지 않음 — 공급자는 미리 확인이 본다, 계획 104-4).
     match current {
         Some(v) => spec.encryption = v.spec.encryption.clone(),
-        None if spec.encryption.as_ref().is_some_and(|e| e.is_request()) => {
+        None if !planned.preview && spec.encryption.as_ref().is_some_and(|e| e.is_request()) => {
             return Err(ApiError::bad_request(
                 "encryption can be asked for only when creating a VM with POST /vms",
             ));
