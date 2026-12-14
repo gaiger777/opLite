@@ -263,6 +263,37 @@
         "error": "Error: {{error}}"
       }
     },
+    "hostTrust": {
+      "title": "Host trust",
+      "sub": "TPM attestation of every node",
+      "mode": "Mode",
+      "modeShort": "The leader asks each node's TPM for a signed quote every 10 minutes and compares it with the approved PCR values.",
+      "modes": {
+        "off": "Off",
+        "audit": "Audit",
+        "enforce": "Enforce"
+      },
+      "modeHint": {
+        "off": "No checks. Nodes keep their TPM facts in the security check.",
+        "audit": "Check and alert on untrusted or unapproved nodes. Placement does not change.",
+        "enforce": "Also: nodes that are not trusted take no new VMs (create, start, migrate, HA)."
+      },
+      "enforceWarning": "Approve every node first (node page > Host trust). Untrusted, unapproved and TPM-less nodes take no new VMs; VMs already running stay.",
+      "pcrs": "PCRs",
+      "pcrsShort": "TPM registers in the quote. The default 0–7 covers firmware, boot loader and the Secure Boot policy.",
+      "pcrsLabel": "PCR numbers, separated by commas",
+      "pcrsHelp": "0 to 23, each once. Add 8 and 9 if your boot loader measures the kernel and its command line there. Changing the list makes nodes untrusted until approved again.",
+      "errors": {
+        "number": "Use PCR numbers (0 to 23) separated by commas.",
+        "empty": "Choose at least one PCR.",
+        "range": "PCR numbers go from 0 to 23.",
+        "duplicate": "A PCR is listed twice."
+      },
+      "change": "Host trust",
+      "forceTitle": "Enforce host trust anyway?",
+      "forceDescription": "VMs run on nodes that are not trusted. They keep running, but these nodes take no new VMs until they are approved.",
+      "force": "Enforce anyway"
+    },
     "security": {
       "title": "Two-step sign-in",
       "none": "None",

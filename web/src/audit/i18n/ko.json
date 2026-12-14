@@ -133,6 +133,8 @@
       "POST /nodes/{key}/drain": "노드 {{key}} 비우기",
       "PUT /nodes/{key}/fence": "노드 {{key}} 강제 차단 설정",
       "DELETE /nodes/{key}/fence": "노드 {{key}} 강제 차단 설정 지우기",
+      "POST /nodes/{key}/trust/approve": "노드 {{key}} 호스트 신뢰 승인(TPM 상태)",
+      "DELETE /nodes/{key}/trust/approve": "노드 {{key}} 호스트 신뢰 승인 거두기",
       "POST /nodes/{key}/fence-test": "노드 {{key}} 강제 차단 시험",
       "PUT /nodes/{key}/hardware-settings": "노드 {{key}} 하드웨어 감시(BMC) 설정",
       "DELETE /nodes/{key}/hardware-settings": "노드 {{key}} 하드웨어 감시(BMC) 설정 지우기",

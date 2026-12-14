@@ -133,6 +133,8 @@
       "POST /nodes/{key}/drain": "Drain node {{key}}",
       "PUT /nodes/{key}/fence": "Set up fencing for node {{key}}",
       "DELETE /nodes/{key}/fence": "Remove fencing from node {{key}}",
+      "POST /nodes/{key}/trust/approve": "Approve the TPM state (host trust) of node {{key}}",
+      "DELETE /nodes/{key}/trust/approve": "Revoke the host trust approval of node {{key}}",
       "POST /nodes/{key}/fence-test": "Test fencing of node {{key}}",
       "PUT /nodes/{key}/hardware-settings": "Set up hardware monitoring (BMC) for node {{key}}",
       "DELETE /nodes/{key}/hardware-settings": "Remove hardware monitoring (BMC) settings from node {{key}}",

@@ -104,3 +104,40 @@ it("says when a tab has nothing to show", async () => {
   await user.click(screen.getByRole("tab", { name: "Nodes (0)" }));
   await waitFor(() => expect(screen.getByText("No nodes to check.")).toBeInTheDocument());
 });
+
+// 계획 105: 호스트 신뢰 항목 문구와 클러스터 모드의 설정 링크
+it("names the host trust checks and links the cluster mode to its settings", async () => {
+  open(
+    [
+      item("host-trust", "cluster", "cluster", "warn", "host trust is audit"),
+      item("host-tpm", "node", "node-a", "pass"),
+      item("measured-boot", "node", "node-a", "pass"),
+      item("ima", "node", "node-a", "warn"),
+      item("kernel-lockdown", "node", "node-a", "fail"),
+      item("module-sig", "node", "node-a", "fail"),
+      item("node-trust", "node", "node-a", "fail", "untrusted (PCR changed: 4)"),
+    ],
+    60,
+  );
+  const user = userEvent.setup();
+  const row = (await screen.findByRole("rowheader", { name: "node-a" })).closest("tr")!;
+  expect(within(row).getByLabelText("Node TPM 2.0: Passed")).toBeInTheDocument();
+  expect(within(row).getByLabelText("Measured boot: Passed")).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "IMA appraisal: Warning" })).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "Kernel lockdown: Failed" })).toBeInTheDocument();
+  expect(
+    within(row).getByRole("button", { name: "Kernel module signatures enforced: Failed" }),
+  ).toBeInTheDocument();
+  await user.click(
+    within(row).getByRole("button", { name: "Host trust (TPM attestation): Failed" }),
+  );
+  expect(await screen.findByText("Found: untrusted (PCR changed: 4)")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open node" })).toHaveAttribute("href", "/nodes/node-a");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("tab", { name: /Cluster/ }));
+  await user.click(await screen.findByRole("button", { name: "Host trust mode: Warning" }));
+  expect(await screen.findByRole("link", { name: "Open host trust settings" })).toHaveAttribute(
+    "href",
+    "/settings#card-host-trust",
+  );
+});

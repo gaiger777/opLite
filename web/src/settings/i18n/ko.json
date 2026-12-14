@@ -263,6 +263,37 @@
         "error": "오류: {{error}}"
       }
     },
+    "hostTrust": {
+      "title": "호스트 신뢰",
+      "sub": "노드마다 TPM 증명",
+      "mode": "모드",
+      "modeShort": "리더가 10분마다 노드의 TPM에 서명한 quote를 받아 승인한 PCR 값과 견줍니다.",
+      "modes": {
+        "off": "끔",
+        "audit": "감사(audit)",
+        "enforce": "강제(enforce)"
+      },
+      "modeHint": {
+        "off": "확인하지 않습니다. 노드의 TPM 사실은 보안 점검에 그대로 나옵니다.",
+        "audit": "신뢰 안 됨·승인 전 노드를 확인하고 경보를 냅니다. 배치는 바뀌지 않습니다.",
+        "enforce": "그리고 신뢰되지 않은 노드는 새 VM을 받지 않습니다(만들기·켜기·옮기기·HA)."
+      },
+      "enforceWarning": "먼저 모든 노드를 승인합니다(노드 화면 › 호스트 신뢰). 신뢰 안 됨·승인 전·TPM 없는 노드는 새 VM을 받지 않습니다. 이미 도는 VM은 그대로입니다.",
+      "pcrs": "PCR",
+      "pcrsShort": "quote에 넣을 TPM 레지스터입니다. 기본 0–7은 펌웨어·부트 로더·Secure Boot 정책입니다.",
+      "pcrsLabel": "PCR 번호, 쉼표로 나눔",
+      "pcrsHelp": "0~23, 한 번씩. 부트 로더가 커널과 커널 인자를 8·9에 재면 더합니다. 목록을 바꾸면 다시 승인할 때까지 노드가 신뢰 안 됨이 됩니다.",
+      "errors": {
+        "number": "PCR 번호(0~23)를 쉼표로 나눠 씁니다.",
+        "empty": "PCR을 하나 이상 고릅니다.",
+        "range": "PCR 번호는 0부터 23까지입니다.",
+        "duplicate": "같은 PCR이 두 번 있습니다."
+      },
+      "change": "호스트 신뢰",
+      "forceTitle": "그래도 호스트 신뢰를 강제할까요?",
+      "forceDescription": "신뢰되지 않은 노드에서 VM이 돕니다. VM은 계속 돌지만 그 노드는 승인할 때까지 새 VM을 받지 않습니다.",
+      "force": "그래도 강제"
+    },
     "security": {
       "title": "2단계 인증",
       "none": "없음",

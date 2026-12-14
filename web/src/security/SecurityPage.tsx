@@ -111,6 +111,8 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
       return link("/settings/security", "twoFactor");
     case "default-key-provider":
       return link("/settings/key-providers", "keyProviders");
+    case "host-trust":
+      return link("/settings#card-host-trust", "hostTrust");
     case "vm-secure-boot":
     case "vm-tpm":
     case "vm-hardened":

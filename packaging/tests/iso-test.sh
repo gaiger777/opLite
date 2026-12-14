@@ -257,6 +257,13 @@ else
 fi
 rm -f "$WORK/isoroot/sha256sum.txt"
 
+# Secure Boot 체인(계획 105): 다시 묶을 때 EFI 부트 이미지(shim·GRUB이 든 efi.img, /EFI/)를 바꾸지 않고 원래 부트
+# 레코드를 그대로 쓴다 — 서명된 체인이 그대로 남는다(CI iso.yml이 Secure Boot OVMF로 켜 본다).
+efi_edit=$(printf '%s\n' "${EDIT_FILES[@]}" | grep -i -E '(^|/)efi(/|\.img$)|\.efi$' || true)
+if [ -z "$efi_edit" ] && [[ $repack_line == *"-boot_image any replay"* ]]; then ok "EFI 부트 이미지 그대로"; else
+	fail "EFI 부트 이미지를 고친다: ${efi_edit:-} / $repack_line"
+fi
+
 # xorriso가 실패하면 그 종료 코드로 끝나고, EXIT trap이 set -u에 걸리지 않는다.
 run_main "main(xorriso 실패)" 1
 if [ "$code" -eq 5 ] && ! grep -q 'unbound variable' "$WORK/main.err"; then ok "main xorriso 실패"; else

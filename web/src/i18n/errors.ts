@@ -36,6 +36,10 @@ export function errorMessage(t: TFunction, error: unknown): string {
       });
       return `${t("errors.ha_capacity")} ${detail}`;
     }
+    // 호스트 신뢰 강제(계획 105)로 거른 노드: 서버 까닭 글의 `node_untrusted` 표시에 무엇을 할지 덧붙인다.
+    if (error.code === "no_node" && error.message.includes("node_untrusted")) {
+      return `${codeMessage(t, error.code, error.message)} ${t("errors.noNodeUntrusted")}`;
+    }
     return codeMessage(t, error.code, error.message);
   }
   if (error instanceof NetworkError) {

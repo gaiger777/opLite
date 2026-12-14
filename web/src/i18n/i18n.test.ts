@@ -572,3 +572,23 @@ it("explains the overcommit warning of the server check", () => {
     "tight",
   );
 });
+
+// 계획 105: 호스트 신뢰 강제로 거른 노드의 `no_node`에는 할 일을 덧붙이고, 승인 API 오류는 두 언어로
+it("explains host trust refusals in both languages", () => {
+  const refused = new ApiError(
+    409,
+    "no_node",
+    'node "svc02" is not trusted: untrusted (PCR changed: 4) (node_untrusted: host trust is enforced)',
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), refused)).toBe(
+    `이 VM을 실행할 노드가 없습니다: ${refused.message} ${ko.errors.noNodeUntrusted}`,
+  );
+  const other = new ApiError(409, "no_node", "no node has room");
+  expect(errorMessage(i18n.getFixedT("en"), other)).toBe(
+    "No node can run this VM: no node has room",
+  );
+  for (const code of ["confirm_mismatch", "no_fresh_quote"]) {
+    expect(en.errors).toHaveProperty(code);
+    expect(ko.errors).toHaveProperty(code);
+  }
+});
