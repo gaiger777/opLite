@@ -58,6 +58,17 @@ pub(crate) struct FirmwareArgs {
     /// 깔고 먼저 쓸 에이전트(기본 auto). 게스트 에이전트를 함께 켠다.
     #[arg(long, value_enum)]
     pub(crate) guest_agent_kind: Option<AgentKindArg>,
+    /// 강화 VM(계획 104): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU를 막으며 강화 노드에서만 돈다. 주지 않은 `--tpm`·
+    /// `--secure-boot`을 켜고, 만들기는 `--encrypt`가 없으면 기본 키 공급자로 암호화한다(`--disk`는 암호화 볼륨이어야 함).
+    /// 있는 VM은 먼저 `vm encrypt`. `--hardened=false`로 끈다.
+    #[arg(
+        long,
+        value_name = "true|false",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true"
+    )]
+    pub(crate) hardened: Option<bool>,
 }
 
 impl FirmwareArgs {
@@ -69,6 +80,7 @@ impl FirmwareArgs {
             || self.agent_shutdown.is_some()
             || self.guest_agent_install.is_some()
             || self.guest_agent_kind.is_some()
+            || self.hardened.is_some()
     }
 }
 
@@ -140,6 +152,28 @@ pub(crate) fn firmware_update(
         && !skip_secure_boot
     {
         set(spec, "secure_boot", on);
+    }
+    // 강화 VM(계획 104): 켜면 주지 않은 TPM·Secure Boot를 켜고 암호화 요청(`{}` — 기본 공급자)을 얹는다. 있는 VM의 수정은
+    // 암호화를 바꾸지 않으므로(서버가 저장된 값을 둔다) 평문 VM이면 서버가 400 `hardened_requires`로 알린다.
+    match args.hardened {
+        Some(true) => {
+            spec["hardened"] = json!(true);
+            if args.tpm.is_none() {
+                spec["tpm"] = json!(true);
+            }
+            if args.secure_boot.is_none() && !skip_secure_boot {
+                spec["secure_boot"] = json!(true);
+            }
+            if spec.get("encryption").is_none_or(Value::is_null) {
+                spec["encryption"] = json!({});
+            }
+        }
+        Some(false) => {
+            if let Some(spec) = spec.as_object_mut() {
+                spec.remove("hardened");
+            }
+        }
+        None => {}
     }
     match args.guest_agent {
         Some(Switch::Off) => {
@@ -218,6 +252,9 @@ pub(crate) fn firmware_done(args: &FirmwareArgs, skip_secure_boot: bool) -> Opti
         && !skip_secure_boot
     {
         parts.push(format!("secure boot {}", word(on)));
+    }
+    if let Some(on) = args.hardened {
+        parts.push(format!("hardened {}", if on { "on" } else { "off" }));
     }
     match args.guest_agent {
         Some(on) => parts.push(format!("guest agent {}", word(on))),
@@ -711,6 +748,30 @@ mod tests {
         let mut a = FirmwareArgs::default();
         f(&mut a);
         a
+    }
+
+    /// 계획 104: `--hardened`는 주지 않은 TPM·Secure Boot를 켜고 암호화 요청을 얹는다(있는 암호화는 둔다). `=false`는 뺀다.
+    #[test]
+    fn firmware_update_makes_a_vm_hardened() {
+        let mut spec = json!({ "memory_mib": 256 });
+        firmware_update(&mut spec, &args(|a| a.hardened = Some(true)), false).unwrap();
+        assert_eq!(
+            spec,
+            json!({ "memory_mib": 256, "hardened": true, "tpm": true, "secure_boot": true,
+                    "encryption": {} })
+        );
+        let mut spec = json!({ "encryption": { "provider": "kms" } });
+        firmware_update(&mut spec, &args(|a| a.hardened = Some(true)), true).unwrap();
+        assert_eq!(
+            spec,
+            json!({ "hardened": true, "tpm": true, "encryption": { "provider": "kms" } })
+        );
+        firmware_update(&mut spec, &args(|a| a.hardened = Some(false)), false).unwrap();
+        assert!(spec.get("hardened").is_none(), "{spec}");
+        assert_eq!(
+            firmware_done(&args(|a| a.hardened = Some(false)), false).as_deref(),
+            Some("hardened off")
+        );
     }
 
     #[test]
