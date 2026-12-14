@@ -95,6 +95,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 

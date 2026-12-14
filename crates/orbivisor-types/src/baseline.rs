@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cvm::{CvmState, CvmTech};
 use crate::host_trust::{HostTrustMode, TrustVerdict};
 use crate::key_provider::KeyProvider;
 use crate::lockdown::{LockdownMode, SshState};
@@ -94,12 +95,14 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 28] = [
+pub const CHECKS: [BaselineCheck; 31] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
     // 계획 105 §4: enforce 통과, audit 경고, off 실패
     check("host-trust", TargetKind::Cluster, 2, false),
+    // 계획 106 §8: 기술마다 ready 노드의 펌웨어가 같다(같은 measurement)
+    check("cvm-firmware-same", TargetKind::Cluster, 1, true),
     check("node-lockdown", TargetKind::Node, 3, false),
     check("ssh-root-login", TargetKind::Node, 3, false),
     check("ssh-password-auth", TargetKind::Node, 1, true),
@@ -121,10 +124,14 @@ pub const CHECKS: [BaselineCheck; 28] = [
     check("kernel-lockdown", TargetKind::Node, 2, false),
     check("module-sig", TargetKind::Node, 2, false),
     check("node-trust", TargetKind::Node, 3, false),
+    // 계획 106 §8: 기밀 VM을 켤 수 있다
+    check("cvm-support", TargetKind::Node, 1, true),
     check("vm-secure-boot", TargetKind::Vm, 1, false),
     check("vm-tpm", TargetKind::Vm, 1, true),
     check("vm-encryption", TargetKind::Vm, 1, false),
     check("vm-hardened", TargetKind::Vm, 1, true),
+    // 계획 106 §8: 기밀 VM이다(켤 수 있는 노드가 있는데 아니면 경고)
+    check("vm-confidential", TargetKind::Vm, 1, true),
 ];
 
 /// 점검에 넣을 것. API가 묻는 주체의 권한으로 고른다.
@@ -281,6 +288,7 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
             HostTrustMode::Audit => warn("host trust is audited but not enforced"),
             HostTrustMode::Off => fail("host trust is off"),
         },
+        "cvm-firmware-same" => cvm_firmware_same(input.nodes),
         _ => unreachable!("unknown cluster check {id}"),
     }
 }
@@ -458,23 +466,93 @@ fn node_check(
                 Some(TrustVerdict::Unknown) | None => unknown("no attestation verdict yet"),
             }
         }
+        "cvm-support" => match &s.confidential {
+            None => unknown(NOT_REPORTED),
+            Some(c) if CvmTech::ALL.iter().any(|t| c.ready(*t)) => pass(),
+            Some(c) => {
+                let disabled: Vec<String> = CvmTech::ALL
+                    .iter()
+                    .filter(|t| c.get(**t).state == CvmState::Disabled)
+                    .map(|t| {
+                        format!(
+                            "{}: {}",
+                            t.label(),
+                            c.get(*t).reason.as_deref().unwrap_or("disabled")
+                        )
+                    })
+                    .collect();
+                if disabled.is_empty() {
+                    unknown("the CPU supports neither SEV-SNP nor TDX")
+                } else {
+                    warn(disabled.join("; "))
+                }
+            }
+        },
         _ => unreachable!("unknown node check {id}"),
     }
 }
 
+/// 기술마다 `ready` 노드의 펌웨어 해시가 하나인지(계획 106 §8). 해시를 알리지 않은 노드는 세지 않는다.
+fn cvm_firmware_same(nodes: &[Node]) -> Verdict {
+    let mut any_ready = false;
+    let mut differs = Vec::new();
+    for tech in CvmTech::ALL {
+        let mut by_hash: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for n in nodes {
+            let Some(c) = n.status.confidential.as_ref().map(|c| c.get(tech)) else {
+                continue;
+            };
+            if c.state != CvmState::Ready {
+                continue;
+            }
+            any_ready = true;
+            if let Some(sha) = c.firmware_sha256.as_deref() {
+                by_hash.entry(sha).or_default().push(&n.name);
+            }
+        }
+        if by_hash.len() > 1 {
+            let mut names: Vec<&str> = by_hash.into_values().flatten().collect();
+            names.sort();
+            differs.push(format!(
+                "{} firmware differs: {}",
+                tech.label(),
+                names.join(", ")
+            ));
+        }
+    }
+    if !any_ready {
+        unknown(NO_CVM_NODE)
+    } else if differs.is_empty() {
+        pass()
+    } else {
+        warn(differs.join("; "))
+    }
+}
+
+const NO_CVM_NODE: &str = "no node can run confidential VMs";
+
+/// 기밀 VM의 Secure Boot·TPM 항목: 막은 칸을 실패로 세지 않는다(계획 106 §8).
+const CVM_COVERED: &str = "confidential VM: the launch measurement covers firmware";
+
 fn vm_check(id: &str, nodes: &[Node], vm: &Vm) -> Verdict {
     let spec = &vm.spec;
+    // VM이 놓인(정한) 노드, 없으면 모든 노드 가운데 하나가 `can`을 하는지
+    let placed_can = |can: &dyn Fn(&Node) -> bool| match vm.status.node.or(spec.node) {
+        Some(id) => nodes.iter().any(|n| n.id == id && can(n)),
+        None => nodes.iter().any(can),
+    };
+    let confidential = spec.confidential.is_some();
     match id {
+        "vm-secure-boot" | "vm-tpm" if confidential => {
+            (BaselineResult::Pass, Some(CVM_COVERED.into()))
+        }
         "vm-secure-boot" => {
             if spec.firmware == Firmware::Uefi && spec.secure_boot {
                 return pass();
             }
             // VM이 놓인(정한) 노드, 없으면 모든 노드가 Secure Boot 펌웨어를 못 하면 고칠 길이 없다.
-            let can = |n: &Node| n.status.firmware_caps.is_some_and(|c| c.secure_boot);
-            let capable = match vm.status.node.or(spec.node) {
-                Some(id) => nodes.iter().any(|n| n.id == id && can(n)),
-                None => nodes.iter().any(can),
-            };
+            let capable =
+                placed_can(&|n: &Node| n.status.firmware_caps.is_some_and(|c| c.secure_boot));
             if !capable {
                 unknown("no Secure Boot firmware on the node")
             } else if spec.firmware != Firmware::Uefi {
@@ -486,6 +564,21 @@ fn vm_check(id: &str, nodes: &[Node], vm: &Vm) -> Verdict {
         "vm-tpm" => fact(Some(spec.tpm), "the VM has no vTPM"),
         "vm-encryption" => fact(Some(spec.encryption.is_some()), "the VM is not encrypted"),
         "vm-hardened" => fact(Some(spec.hardened), "the VM is not hardened"),
+        "vm-confidential" => {
+            let ready = |n: &Node| {
+                n.status
+                    .confidential
+                    .as_ref()
+                    .is_some_and(|c| CvmTech::ALL.iter().any(|t| c.ready(*t)))
+            };
+            if confidential {
+                pass()
+            } else if placed_can(&ready) {
+                fail("could run as a confidential VM")
+            } else {
+                unknown(NO_CVM_NODE)
+            }
+        }
         _ => unreachable!("unknown VM check {id}"),
     }
 }
@@ -493,6 +586,7 @@ fn vm_check(id: &str, nodes: &[Node], vm: &Vm) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cvm::{CvmState, CvmSupport, CvmTech, NodeConfidential};
     use crate::host_trust::HostTrustSettings;
     use crate::key_provider::{KeyProviderKind, KeyProviderSpec};
     use crate::lockdown::{CockpitState, ConsoleState, LockdownSettings, NodeLockdown};
@@ -585,8 +679,35 @@ mod tests {
                 tpm: true,
                 secure_boot: true,
             }),
+            confidential: Some(cvm(support(CvmState::Ready, "aa"), unsupported())),
             ..Default::default()
         }
+    }
+
+    fn support(state: CvmState, sha: &str) -> CvmSupport {
+        CvmSupport {
+            state,
+            reason: (state == CvmState::Disabled).then(|| "no firmware".into()),
+            slots: None,
+            firmware: Some("/fw.fd".into()),
+            firmware_sha256: Some(sha.into()),
+            qgs: false,
+        }
+    }
+
+    fn unsupported() -> CvmSupport {
+        CvmSupport {
+            state: CvmState::Unsupported,
+            reason: None,
+            slots: None,
+            firmware: None,
+            firmware_sha256: None,
+            qgs: false,
+        }
+    }
+
+    fn cvm(sev_snp: CvmSupport, tdx: CvmSupport) -> NodeConfidential {
+        NodeConfidential { sev_snp, tdx }
     }
 
     /// 호스트 신뢰 모드를 켠 설정
@@ -640,6 +761,7 @@ mod tests {
         assert_eq!(
             warns,
             [
+                "cvm-firmware-same",
                 "ssh-password-auth",
                 "ksm-shared",
                 "host-secure-boot",
@@ -647,19 +769,21 @@ mod tests {
                 "updates",
                 "host-tpm",
                 "measured-boot",
+                "cvm-support",
                 "vm-tpm",
-                "vm-hardened"
+                "vm-hardened",
+                "vm-confidential"
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 48);
+        assert_eq!(total, 51);
     }
 
     #[test]
     fn a_hardened_node_passes_every_node_check() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Enforce);
         let results = node_results(&s, good_status());
-        assert_eq!(results.len(), 20);
+        assert_eq!(results.len(), 21);
         for (id, r) in &results {
             assert_eq!(*r, Pass, "{id}");
         }
@@ -670,7 +794,7 @@ mod tests {
     fn each_node_check_fails_or_warns() {
         let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
         type Tweak = fn(&mut NodeStatus);
-        let cases: [(&str, Tweak, BaselineResult); 19] = [
+        let cases: [(&str, Tweak, BaselineResult); 20] = [
             (
                 "node-lockdown",
                 |s| s.lockdown.as_mut().unwrap().overridden = true,
@@ -774,6 +898,11 @@ mod tests {
                 "module-sig",
                 |s| s.security.as_mut().unwrap().module_sig_enforce = Some(false),
                 Fail,
+            ),
+            (
+                "cvm-support",
+                |s| s.confidential.as_mut().unwrap().sev_snp.state = CvmState::Disabled,
+                Warn,
             ),
         ];
         for (id, tweak, want) in cases {
@@ -947,6 +1076,7 @@ mod tests {
                 ("two-factor".to_string(), Fail),
                 ("default-key-provider".to_string(), Fail),
                 ("host-trust".to_string(), Fail),
+                ("cvm-firmware-same".to_string(), Pass),
             ]
         );
         // 계획 105: 호스트 신뢰 audit는 경고, enforce는 통과
@@ -1014,13 +1144,15 @@ mod tests {
                 ("hard", "vm-tpm", Pass),
                 ("hard", "vm-encryption", Pass),
                 ("hard", "vm-hardened", Pass),
+                ("hard", "vm-confidential", Warn),
                 ("plain", "vm-secure-boot", Fail),
                 ("plain", "vm-tpm", Warn),
                 ("plain", "vm-encryption", Fail),
                 ("plain", "vm-hardened", Warn),
+                ("plain", "vm-confidential", Warn),
             ]
         );
-        assert_eq!(got.score, 50);
+        assert_eq!(got.score, 40);
 
         // Secure Boot 펌웨어가 없는 노드: 놓인 노드가 못 하면, 놓이지 않았으면 모든 노드가 못 하면 모름
         let mut no_sb = good_status();
@@ -1047,6 +1179,171 @@ mod tests {
         assert_eq!(sb(&[on(&nodes[1])], &nodes), Unknown);
         assert_eq!(sb(&[vm("v", |_| {})], &nodes), Fail);
         assert_eq!(sb(&[vm("v", |_| {})], &nodes[1..]), Unknown);
+    }
+
+    /// 계획 106 §8: 노드 `cvm-support`(ready 통과·disabled만 경고·unsupported·값 없음 모름)
+    #[test]
+    fn cvm_support_item() {
+        let s = settings(LockdownMode::Normal);
+        let with = |c: Option<NodeConfidential>| {
+            let mut status = good_status();
+            status.confidential = c;
+            let nodes = [node("n1", status)];
+            let got = evaluate(&BaselineInput {
+                settings: &s,
+                nodes: &nodes,
+                key_providers: &[],
+                cluster_items: true,
+                vms: &[],
+                trust: &BTreeMap::new(),
+            });
+            let item = got
+                .items
+                .into_iter()
+                .find(|i| i.check == "cvm-support")
+                .unwrap();
+            (item.result, item.detail)
+        };
+        let ready = || support(CvmState::Ready, "aa");
+        let disabled = || support(CvmState::Disabled, "aa");
+        assert_eq!(with(Some(cvm(ready(), unsupported()))), (Pass, None));
+        assert_eq!(with(Some(cvm(disabled(), ready()))), (Pass, None));
+        assert_eq!(
+            with(Some(cvm(disabled(), unsupported()))),
+            (Warn, Some("SEV-SNP: no firmware".into()))
+        );
+        assert_eq!(
+            with(Some(cvm(disabled(), disabled()))),
+            (Warn, Some("SEV-SNP: no firmware; TDX: no firmware".into()))
+        );
+        assert_eq!(with(Some(cvm(unsupported(), unsupported()))).0, Unknown);
+        assert_eq!(with(None), (Unknown, Some(NOT_REPORTED.into())));
+    }
+
+    /// 계획 106 §8: 클러스터 `cvm-firmware-same` — 기술마다 ready 노드의 펌웨어 해시가 하나면 통과, 여럿이면 경고, ready 노드가
+    /// 없으면 모름
+    #[test]
+    fn cvm_firmware_same_item() {
+        let s = settings(LockdownMode::Normal);
+        let judge = |nodes: &[Node]| {
+            let got = evaluate(&BaselineInput {
+                settings: &s,
+                nodes,
+                key_providers: &[],
+                cluster_items: true,
+                vms: &[],
+                trust: &BTreeMap::new(),
+            });
+            let item = got
+                .items
+                .into_iter()
+                .find(|i| i.check == "cvm-firmware-same")
+                .unwrap();
+            (item.result, item.detail)
+        };
+        let with = |name: &str, c: Option<NodeConfidential>| {
+            let mut status = good_status();
+            status.confidential = c;
+            node(name, status)
+        };
+        let snp = |sha: &str| Some(cvm(support(CvmState::Ready, sha), unsupported()));
+        let tdx = |sha: &str| Some(cvm(unsupported(), support(CvmState::Ready, sha)));
+        // 하나
+        assert_eq!(
+            judge(&[with("a", snp("aa")), with("b", snp("aa"))]),
+            (Pass, None)
+        );
+        // 기술이 다르면 따로 센다.
+        assert_eq!(
+            judge(&[with("a", snp("aa")), with("b", tdx("bb"))]),
+            (Pass, None)
+        );
+        // disabled 노드의 다른 펌웨어는 세지 않는다.
+        let off = Some(cvm(support(CvmState::Disabled, "cc"), unsupported()));
+        assert_eq!(judge(&[with("a", snp("aa")), with("b", off)]), (Pass, None));
+        // 둘
+        assert_eq!(
+            judge(&[
+                with("c", snp("bb")),
+                with("a", snp("aa")),
+                with("b", snp("aa")),
+            ]),
+            (Warn, Some("SEV-SNP firmware differs: a, b, c".into()))
+        );
+        assert_eq!(
+            judge(&[with("a", tdx("aa")), with("b", tdx("bb"))]),
+            (Warn, Some("TDX firmware differs: a, b".into()))
+        );
+        // ready 노드 없음
+        assert_eq!(
+            judge(&[
+                with("a", None),
+                with("b", Some(cvm(unsupported(), unsupported())))
+            ])
+            .0,
+            Unknown
+        );
+    }
+
+    /// 계획 106 §8: VM `vm-confidential`(기밀 VM 통과, 놓인 노드·아무 노드가 ready면 경고, 아니면 모름)과 기밀 VM의
+    /// `vm-secure-boot`·`vm-tpm` 통과+설명
+    #[test]
+    fn confidential_vm_items() {
+        let mut plain_node = good_status();
+        plain_node.confidential = None;
+        let nodes = [node("n1", good_status()), node("n2", plain_node)];
+        let judge = |vm: &Vm, nodes: &[Node]| -> Vec<(String, BaselineResult, Option<String>)> {
+            evaluate(&BaselineInput {
+                settings: &settings(LockdownMode::Off),
+                nodes,
+                key_providers: &[],
+                cluster_items: false,
+                vms: std::slice::from_ref(vm),
+                trust: &BTreeMap::new(),
+            })
+            .items
+            .into_iter()
+            .map(|i| (i.check, i.result, i.detail))
+            .collect()
+        };
+        let row = |rows: &[(String, BaselineResult, Option<String>)], id: &str| {
+            rows.iter()
+                .find(|(c, _, _)| c == id)
+                .map(|(_, r, d)| (*r, d.clone()))
+                .unwrap()
+        };
+        let covered = Some("confidential VM: the launch measurement covers firmware".to_string());
+        let cvm_vm = vm("c", |s| s.confidential = Some(CvmTech::SevSnp));
+        let rows = judge(&cvm_vm, &nodes);
+        assert_eq!(row(&rows, "vm-confidential"), (Pass, None));
+        assert_eq!(row(&rows, "vm-secure-boot"), (Pass, covered.clone()));
+        assert_eq!(row(&rows, "vm-tpm"), (Pass, covered));
+        // 보통 VM: 놓인 노드가 ready면 경고, 아니면 모름
+        let on = |n: &Node| {
+            let mut v = vm("v", |_| {});
+            v.status.node = Some(n.id);
+            v
+        };
+        let warned = (Warn, Some("could run as a confidential VM".to_string()));
+        assert_eq!(
+            row(&judge(&on(&nodes[0]), &nodes), "vm-confidential"),
+            warned
+        );
+        assert_eq!(
+            row(&judge(&on(&nodes[1]), &nodes), "vm-confidential").0,
+            Unknown
+        );
+        // 놓이지 않았으면 아무 노드
+        let free = vm("v", |_| {});
+        assert_eq!(row(&judge(&free, &nodes), "vm-confidential"), warned);
+        assert_eq!(
+            row(&judge(&free, &nodes[1..]), "vm-confidential").0,
+            Unknown
+        );
+        // 보통 VM의 Secure Boot·TPM은 그대로
+        let rows = judge(&free, &nodes);
+        assert_eq!(row(&rows, "vm-secure-boot").0, Fail);
+        assert_eq!(row(&rows, "vm-tpm").0, Warn);
     }
 
     #[test]

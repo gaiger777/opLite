@@ -148,6 +148,7 @@ fn spec(
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 

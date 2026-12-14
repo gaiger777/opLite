@@ -476,6 +476,8 @@ async fn resolve(
         free_page_reporting: false,
         // 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 메모리를 합치지 않는다.
         hardened: vm.spec.hardened,
+        // 기밀 VM(계획 106)은 106-2가 VM id로 채운다.
+        confidential: None,
     };
     set_boot_order(&mut spec);
     if let Some(hw) = hardware {

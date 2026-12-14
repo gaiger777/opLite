@@ -523,6 +523,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         lockdown: None,
         security: None,
         attestation: None,
+        confidential: None,
         sdn: None,
         qos: false,
         topology: None,
@@ -645,6 +646,7 @@ fn x86_spec(model: &str, node: Uuid, power: PowerState) -> VmSpec {
         gpu_policy: None,
         gpus: vec![],
         hardened: false,
+        confidential: None,
     }
 }
 

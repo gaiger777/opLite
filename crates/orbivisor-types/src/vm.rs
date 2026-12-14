@@ -152,6 +152,12 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub hardened: bool,
+    /// 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+    /// 못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+    /// 않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub confidential: Option<crate::cvm::CvmTech>,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
@@ -639,14 +645,53 @@ impl VmSpec {
     }
 
     /// 강화 VM(계획 104 §5)이 갖추지 못한 것(칸 이름, 늘 이 순서): `firmware`(UEFI가 아님)·`secure_boot`·`tpm`·
-    /// `encryption`(암호화 VM이 아님)과 막는 `gpus`(GPU 통과가 있음). `hardened`와 상관없이 센다.
+    /// `encryption`(암호화 VM이 아님)과 막는 `gpus`(GPU 통과가 있음). `hardened`와 상관없이 센다. 기밀 VM(계획 106 §2)은
+    /// launch measurement가 펌웨어를 재므로 `secure_boot`·`tpm`을 요구하지 않는다.
     pub fn hardened_missing(&self) -> Vec<&'static str> {
+        let confidential = self.confidential.is_some();
         [
             ("firmware", self.firmware == Firmware::Uefi),
-            ("secure_boot", self.secure_boot),
-            ("tpm", self.tpm),
+            ("secure_boot", self.secure_boot || confidential),
+            ("tpm", self.tpm || confidential),
             ("encryption", self.encryption.is_some()),
             ("gpus", self.gpus.is_empty()),
+        ]
+        .into_iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(name, _)| name)
+        .collect()
+    }
+
+    /// 기밀 VM(계획 106 §2)과 함께 쓸 수 없는 칸(이름, 늘 이 순서): `machine`(q35가 아님)·`firmware`(UEFI가 아님)·
+    /// `secure_boot`·`tpm`·`gpus`·`hugepages`·`max_memory_mib`(켤 때 메모리와 다른 상한)·`max_vcpus`(켤 때 vCPU 수와 다른
+    /// 상한)·`cpu`(모델이 `host`가 아니거나 플래그가 있음)·`numa_memory`(vNUMA 메모리 묶기 — 모양·vCPU 고정은 됨).
+    /// `confidential`과 상관없이 센다.
+    pub fn confidential_conflicts(&self) -> Vec<&'static str> {
+        [
+            ("machine", self.machine == MachineType::Q35),
+            ("firmware", self.firmware == Firmware::Uefi),
+            ("secure_boot", !self.secure_boot),
+            ("tpm", !self.tpm),
+            ("gpus", self.gpus.is_empty()),
+            ("hugepages", self.hugepages.is_none()),
+            (
+                "max_memory_mib",
+                self.max_memory_mib.is_none_or(|m| m == self.memory_mib),
+            ),
+            (
+                "max_vcpus",
+                self.cpu
+                    .max_vcpus
+                    .is_none_or(|m| u32::from(m) == self.cpu.vcpus()),
+            ),
+            (
+                "cpu",
+                self.cpu.model == CpuModel::Host && self.cpu.flags.is_empty(),
+            ),
+            (
+                "numa_memory",
+                self.numa.as_ref().is_none_or(|n| n.memory.is_none()),
+            ),
         ]
         .into_iter()
         .filter(|(_, ok)| !ok)
@@ -1294,6 +1339,11 @@ pub struct VmStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub guest_tools: Option<crate::guest_tools::GuestToolsStatus>,
+    /// 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 예상 measurement·host_data·펌웨어 해시·확인). VM을 켠 노드가 셈해 `running`과
+    /// 함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub confidential: Option<crate::cvm::VmConfidentialStatus>,
 }
 
 impl VmStatus {
@@ -1637,6 +1687,125 @@ mod tests {
 
     fn sample() -> VmSpec {
         serde_json::from_value(sample_json()).unwrap()
+    }
+
+    /// 계획 106 §2: `confidential`은 없으면 쓰지 않고(옛 노드가 푼다), `sev-snp`·`tdx`는 오가며, 모르는 값은 거절한다.
+    #[test]
+    fn confidential_is_omitted_when_unset_and_round_trips() {
+        let spec = sample();
+        assert_eq!(spec.confidential, None);
+        assert!(
+            serde_json::to_value(&spec)
+                .unwrap()
+                .get("confidential")
+                .is_none()
+        );
+        for (name, tech) in [
+            ("sev-snp", crate::cvm::CvmTech::SevSnp),
+            ("tdx", crate::cvm::CvmTech::Tdx),
+        ] {
+            let mut json = sample_json();
+            json["confidential"] = name.into();
+            let spec: VmSpec = serde_json::from_value(json).unwrap();
+            assert_eq!(spec.confidential, Some(tech));
+            assert_eq!(serde_json::to_value(&spec).unwrap()["confidential"], name);
+        }
+        for bad in ["sev", "SEV-SNP", "auto"] {
+            let mut json = sample_json();
+            json["confidential"] = bad.into();
+            assert!(serde_json::from_value::<VmSpec>(json).is_err(), "{bad}");
+        }
+    }
+
+    /// 계획 106 §2: 기밀 VM과 함께 쓸 수 없는 칸 표 — 칸마다 하나씩, 모두(늘 같은 순서), 없음
+    #[test]
+    fn confidential_conflicts_table() {
+        // 기본 스펙(q35·UEFI·host·핫플러그 없음)은 충돌이 없다. `confidential`과 상관없이 센다.
+        assert!(sample().confidential_conflicts().is_empty());
+        type Tweak = fn(&mut serde_json::Value);
+        let cases: [(&str, Tweak); 12] = [
+            ("machine", |j| j["machine"] = "virt".into()),
+            ("firmware", |j| j["firmware"] = "bios".into()),
+            ("secure_boot", |j| j["secure_boot"] = true.into()),
+            ("tpm", |j| j["tpm"] = true.into()),
+            ("gpus", |j| {
+                j["gpus"] = serde_json::json!([{ "pool": "a100" }])
+            }),
+            ("hugepages", |j| j["hugepages"] = "2M".into()),
+            ("max_memory_mib", |j| j["max_memory_mib"] = 16384.into()),
+            ("max_vcpus", |j| j["cpu"]["max_vcpus"] = 8.into()),
+            ("cpu", |j| j["cpu"]["model"] = "x86-64-v3".into()),
+            ("cpu", |j| j["cpu"]["model"] = "cluster".into()),
+            ("cpu", |j| j["cpu"]["flags"] = serde_json::json!(["+aes"])),
+            ("numa_memory", |j| {
+                j["numa"] = serde_json::json!({ "nodes": 2, "memory": "strict" })
+            }),
+        ];
+        for (field, tweak) in cases {
+            let mut json = sample_json();
+            tweak(&mut json);
+            let spec: VmSpec = serde_json::from_value(json).unwrap();
+            assert_eq!(spec.confidential_conflicts(), [field], "{field}");
+        }
+        // 같은 값의 상한·vNUMA 모양만·전용 vCPU는 통과한다.
+        let mut json = sample_json();
+        json["max_memory_mib"] = 8192.into();
+        json["cpu"]["max_vcpus"] = 4.into();
+        json["cpu"]["policy"] = "dedicated".into();
+        json["numa"] = serde_json::json!({ "nodes": 2 });
+        json["cpu"]["sockets"] = 2.into();
+        json["cpu"]["cores"] = 2.into();
+        let ok: VmSpec = serde_json::from_value(json).unwrap();
+        assert!(ok.confidential_conflicts().is_empty());
+        // 모두
+        let mut json = sample_json();
+        json["machine"] = "virt".into();
+        json["firmware"] = "bios".into();
+        json["secure_boot"] = true.into();
+        json["tpm"] = true.into();
+        json["gpus"] = serde_json::json!([{ "pool": "a100" }]);
+        json["hugepages"] = "1G".into();
+        json["max_memory_mib"] = 16384.into();
+        json["cpu"]["max_vcpus"] = 8.into();
+        json["cpu"]["model"] = "max".into();
+        json["numa"] = serde_json::json!({ "nodes": 1, "memory": "preferred" });
+        json["confidential"] = "tdx".into();
+        let all: VmSpec = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            all.confidential_conflicts(),
+            [
+                "machine",
+                "firmware",
+                "secure_boot",
+                "tpm",
+                "gpus",
+                "hugepages",
+                "max_memory_mib",
+                "max_vcpus",
+                "cpu",
+                "numa_memory"
+            ]
+        );
+    }
+
+    /// 계획 106 §2: 강화 + 기밀이면 launch measurement가 Secure Boot·TPM을 대신한다 — 펌웨어·암호화·GPU는 그대로 요구
+    #[test]
+    fn hardened_confidential_does_not_need_secure_boot_or_tpm() {
+        let mut json = sample_json();
+        json["hardened"] = true.into();
+        json["confidential"] = "sev-snp".into();
+        let spec: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(spec.hardened_missing(), ["encryption"]);
+        json["firmware"] = "bios".into();
+        json["gpus"] = serde_json::json!([{ "pool": "a100" }]);
+        let bad: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(bad.hardened_missing(), ["firmware", "encryption", "gpus"]);
+        json["firmware"] = "uefi".into();
+        json["gpus"] = serde_json::json!([]);
+        json["encryption"] = serde_json::json!({ "provider": "main", "kek_id": "kek-1" });
+        let good: VmSpec = serde_json::from_value(json).unwrap();
+        assert!(good.hardened_missing().is_empty());
+        assert!(good.confidential_conflicts().is_empty());
     }
 
     /// 계획 104 §5: 강화 VM이 갖추지 못한 칸 표(늘 같은 순서). `hardened`는 거짓이면 쓰지 않아 옛 노드도 푼다.

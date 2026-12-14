@@ -411,6 +411,7 @@ impl TemplateDraft {
             gpu_policy: None,
             gpus: vec![],
             hardened: false,
+            confidential: None,
         };
         spec.validate()?;
         Ok(spec)

@@ -32,7 +32,7 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 | 실기(미룸) | 설계 §10.2: SNP·TDX 노드 둘씩, 기밀 VM 켜기·게스트 보고서의 measurement/MRTD·host_data/mrconfigid가 `VmStatus.confidential`과 같은지·호스트에서 게스트 메모리 안 보임·이주/메모리 스냅샷 거절·비우기·HA 다시 켜기·비root+SELinux·자리 한도, 통합 시험 `cvm-it`, 설계 §10.3의 열한 가지를 정해 명령줄·셈을 고침 | 하드웨어를 빌릴 때 |
 
 ## 완료 기준
-- [ ] 타입·충돌 표·host_data·기준 점검 — 106-1
+- [x] 타입·충돌 표·host_data·기준 점검 — 106-1
 - [ ] 노드 능력·명령줄·측정값·VM 상태 — 106-2
 - [ ] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
 - [ ] 웹·안내서 — 106-4
@@ -58,3 +58,48 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
   작업트리 지움(`*-target` 포함).
 
 ## 실행 후 기록
+
+### 106-1 (2026-12-15)
+- 주인 결정(기록): SNP launch measurement·TDX MRTD를 Rust로 다시 짜는 것을 받아들임 — 계획대로 106-2(`orbivisor-qemu::cvm_measure`)
+  몫이라 106-1에는 넣지 않음. 라이브로 못 옮길 때의 정책은 **`gpu_policy`를 기밀 VM에도 그대로 씀**(두 번째 설정 없음 — 106-3).
+- 새 모듈 `orbivisor-types/src/cvm.rs`: `CvmTech`(`sev-snp`·`tdx`, `ALL`·`as_str()`·`label()` "SEV-SNP"·"TDX"), `CvmState`(`ready`·
+  `disabled`·`unsupported`), `CvmSupport{state, reason, slots, firmware, firmware_sha256, qgs}`(빈 칸·`qgs: false`는 쓰지 않음),
+  `NodeConfidential{sev_snp, tdx}`(`get(tech)`·`ready(tech)`), `RuntimeCvm{tech, host_data(base64)}`(`RuntimeCvm::new(tech, vm_id)`),
+  `VmConfidentialStatus{tech, node, started_at(유닉스 ms), measurement(hex, 못 셈 = 빈 문자열), host_data(hex — TDX는 mrconfigid),
+  firmware_sha256, vcpus: u32, cpu_sig?, policy?, verified?}`. 순수 함수 `CVM_DOMAIN = b"orbivisor/cvm/v1"`, `host_data(vm_id) ->
+  [u8;32]`(SHA-256(도메인 ‖ `Uuid::as_bytes` 16바이트)), `mrconfigid(vm_id) -> [u8;48]`(SHA-384, 같은 입력), `binding(tech, id)`·
+  `binding_base64`(QEMU 인자)·`binding_hex`(상태·보고서). 고정 벡터 기댓값은 Python `hashlib`로 뽑음(우리 코드가 아님).
+- `VmSpec.confidential: Option<CvmTech>`(`hardened` 뒤, 없으면 쓰지 않음 — 모르는 값은 풀기 거절), `VmSpec::confidential_conflicts()
+  -> Vec<&'static str>` — 차례 `machine`(q35 아님)·`firmware`(UEFI 아님)·`secure_boot`·`tpm`·`gpus`·`hugepages`·`max_memory_mib`
+  (`memory_mib`와 다름)·`max_vcpus`(`cpu.vcpus()`와 다름)·`cpu`(모델 `host` 아님 — `cluster`·`max`도 — 또는 플래그 있음)·
+  `numa_memory`(`numa.memory` 있음; vNUMA 모양·전용 vCPU는 통과). `confidential`과 상관없이 센다(부르는 쪽이 `is_some()`을 봄).
+  `hardened_missing()`은 `confidential`이 있으면 `secure_boot`·`tpm`을 빼고 `firmware`·`encryption`·`gpus`는 그대로.
+- `VmRuntimeSpec.confidential: Option<RuntimeCvm>`(없으면 안 씀). reconciler `resolve.rs`는 지금 `None` — **106-2가
+  `vm.spec.confidential.map(|t| RuntimeCvm::new(t, vm.id))`로 채운다**.
+- `VmStatus.confidential: Option<VmConfidentialStatus>` — 문서로 "켤 때 `running`과 함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다"로
+  정함(웹 "꺼지면 켜면 계산됨"과 맞춤). worker `write_power_off`의 `VmStatus` 리터럴은 `confidential: None`(꺼질 때 지움) —
+  106-2는 켜는 길(`running` 쓰기)에서 채우면 된다.
+- `NodeStatus.confidential: Option<NodeConfidential>`(맨 끝 칸). 등록 `record_node`(`bootstrap.rs`)는 **지우지 않고 그대로 둠**
+  (`status.confidential.take()`) — 106-2가 `firmware_caps`처럼 시작 때 값을 쓰도록 바꾼다.
+- 기능 상수 `node::CONFIDENTIAL_VM = "confidential-vm"`(정의만, **`FEATURES`에 넣지 않음** — 106-2가 끝에 넣고 `FEATURES.last()`
+  시험을 고침).
+- 기준 점검(`baseline.rs`, 28 → 31, 무게 합 48 → 51, 셋 다 무게 1·warn): 클러스터 `cvm-firmware-same`(`host-trust` 뒤 — 기술마다
+  `ready` 노드의 `firmware_sha256` 가짓수가 하나면 통과, 여럿이면 "SEV-SNP firmware differs: a, b, c"(이름 순, 둘 다면 `; `로
+  이음), `ready` 노드가 없으면 unknown "no node can run confidential VMs"; 해시를 알리지 않은 ready 노드는 세지 않음), 노드
+  `cvm-support`(`node-trust` 뒤 — ready가 있으면 통과, disabled만이면 warn "SEV-SNP: <reason>[; TDX: <reason>]", 둘 다 unsupported면
+  unknown, 값 없음 unknown "not reported by the node"), VM `vm-confidential`(`vm-hardened` 뒤 — 기밀 VM 통과, 놓인 노드(없으면 아무
+  노드)가 어느 기술이든 ready면 warn "could run as a confidential VM", 아니면 unknown). 기밀 VM의 `vm-secure-boot`·`vm-tpm`은 통과 +
+  detail "confidential VM: the launch measurement covers firmware".
+- 리터럴: `confidential: None`을 `hardened: false` 40곳(38파일 — Linux 전용 `orbivisor-driver/tests/qemu_*.rs`·
+  `orbivisor-qemu/tests/*.rs`·`orbivisor-reconciler/tests/*` 포함)에, `NodeStatus` 리터럴 8곳(`attestation: None` 옆 — API 시험
+  7·`scheduler.rs` 1)에, `VmStatus` 리터럴 2곳(`worker.rs`·`reconciler/tests/reconcile.rs`)에 더함. 괄호 짝 맞추는 스크립트로
+  `VmRuntimeSpec`·`NodeStatus`·`VmSpec`·`VmStatus` 리터럴 가운데 `..` 없이 `confidential`이 빠진 곳이 없음을 확인.
+- **설계와 다름**: ① 충돌 칸 이름은 설계 표의 `cpu.max_vcpus`·`cpu.model`·`numa.memory`가 아니라 계획 106-1 줄의 `max_vcpus`·`cpu`·
+  `numa_memory`(웹이 `details.conflicts`를 번역할 키). ② Terraform `kinds.go` VM 속성 `confidential`(String)을 106-3에서 **당겨 옴** —
+  `VmSpec`에 칸이 생기면 `TestSchemasMatchTheServer`가 바로 깨지므로(104는 칸과 속성을 한 단계에 넣음). 106-3은 Terraform을 다시
+  하지 않아도 된다.
+- data-format 줄 하나(같은 번호 — 새 칸은 모두 `Option`·`skip_serializing_if`). OpenAPI 바뀜(`VmSpec`·`VmStatus`·`NodeStatus`와 새
+  스키마 `CvmTech`·`CvmState`·`CvmSupport`·`NodeConfidential`·`VmConfidentialStatus`) — 웹 API 타입은 106-4에서 다시 만든다.
+- 106-2·106-3이 알 것: 106-3의 `prepare` 검증은 `spec.confidential.is_some()`일 때 `confidential_conflicts()`가 비지 않으면 400
+  `confidential_conflicts`(`details.conflicts` = 그 목록 그대로), 기술 ready 노드 확인은 `n.status.confidential.as_ref().is_some_and(|c|
+  c.ready(tech))`, 자리는 `c.get(tech).slots`. 강화+기밀은 `hardened_missing()`이 이미 맞춰 줌. 사람 이름은 `tech.label()`.

@@ -2115,6 +2115,7 @@ mod tests {
             lockdown: None,
             security: None,
             attestation: None,
+            confidential: None,
             sdn: None,
             qos: false,
             topology: None,
@@ -2238,6 +2239,7 @@ mod tests {
             gpu_policy: None,
             gpus: vec![],
             hardened: false,
+            confidential: None,
         }
     }
 

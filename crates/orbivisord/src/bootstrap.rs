@@ -330,11 +330,14 @@ async fn record_node(
         let security = status.security.take();
         // TPM quote(계획 105)는 attest 루프가 새 challenge에만 쓴다.
         let attestation = status.attestation.take();
+        // 기밀 컴퓨팅 능력(계획 106)은 106-2가 노드 시작·검사 루프에서 바뀔 때만 쓴다. 다시 등록할 때 지우지 않는다.
+        let confidential = status.confidential.take();
         *status = NodeStatus {
             crypto: None,
             lockdown,
             security,
             attestation,
+            confidential,
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),

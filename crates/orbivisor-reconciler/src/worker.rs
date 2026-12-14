@@ -2630,6 +2630,8 @@ impl Worker {
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
             guest_tools: vm.status.guest_tools.clone(),
+            // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
+            confidential: None,
         };
         self.write_status(status, vm).await?;
         self.power_off = None;
