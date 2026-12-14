@@ -647,7 +647,7 @@ impl Member {
         // 저장소가 암호화 볼륨을 qemu-img로 열 때(스냅샷·늘리기·복사 — 103-3) 볼륨 기록의 DEK를 이 고리로 푼다.
         orbivisor_driver::add_volume_keys(Arc::new(
             orbivisor_reconciler::resolve::ClusterVolumeKeys {
-                cluster: cluster.clone(),
+                cluster: Arc::downgrade(&cluster),
                 keys: key_ring.clone(),
             },
         ));

@@ -216,7 +216,10 @@ var Kinds = []*Kind{
 			{Name: "format", Type: String, Defaulted: true, Description: "`qcow2` or `raw` (default: the pool's)."},
 			{Name: "content", Type: String, Description: "`disk` (default) or `iso`."},
 		},
-		Excluded: map[string]string{"base": "linked-clone base (server field)"},
+		Excluded: map[string]string{
+			"base":       "linked-clone base (server field)",
+			"encryption": "disk encryption keys are server-managed (create encrypted with `orbivisorctl volume create --encrypt`)",
+		},
 	},
 	{
 		TypeName:    "vm",
@@ -255,9 +258,10 @@ var Kinds = []*Kind{
 			{Attribute: "cloud_init_password_wo", Path: "cloud_init.password", Description: "cloud-init password (write-only: never stored in the state). Sent on create and when `cloud_init_password_wo_version` changes."},
 		},
 		Excluded: map[string]string{
-			"folder": "metadata.folder (a path)",
-			"power":  "the `state` attribute",
-			"node":   "the scheduler picks the node",
+			"folder":     "metadata.folder (a path)",
+			"power":      "the `state` attribute",
+			"node":       "the scheduler picks the node",
+			"encryption": "disk encryption keys are server-managed (`orbivisorctl vm encrypt|decrypt`)",
 		},
 	},
 	{

@@ -286,7 +286,7 @@ impl Env {
         // 진짜 저장소(qemu-img)가 암호화 볼륨을 열 때 이 클러스터의 볼륨 기록·KEK로 푼다(계획 103-3 — opld와 같다).
         orbivisor_driver::add_volume_keys(Arc::new(
             orbivisor_reconciler::resolve::ClusterVolumeKeys {
-                cluster: cluster.clone(),
+                cluster: Arc::downgrade(&cluster),
                 keys: state.keys.clone(),
             },
         ));

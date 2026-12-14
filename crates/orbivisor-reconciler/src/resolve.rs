@@ -116,15 +116,19 @@ pub fn volume_secret(
 }
 
 /// 저장소의 볼륨 문구 찾기(계획 103-3, [`orbivisor_driver::VolumeKeys`]): 클러스터 볼륨 기록의 감싼 DEK를 이 노드의 KEK로
-/// 푼다. opld가 프로세스에 한 번 정한다.
+/// 푼다. opld가 프로세스에 한 번 정한다. 프로세스 전역에 남으므로 클러스터는 약한 참조로 쥔다 — 멤버를 닫으면 저장소가
+/// 닫히고(같은 프로세스에서 다시 열 수 있게) 닫힌 찾기는 아무것도 찾지 않는다.
 pub struct ClusterVolumeKeys {
-    pub cluster: std::sync::Arc<Cluster>,
+    pub cluster: std::sync::Weak<Cluster>,
     pub keys: std::sync::Arc<dyn KekLookup>,
 }
 
 impl orbivisor_driver::VolumeKeys for ClusterVolumeKeys {
     fn volume_key(&self, id: Uuid) -> Result<Option<DiskSecret>, String> {
-        match self.cluster.get::<VolumeSpec>(id) {
+        let Some(cluster) = self.cluster.upgrade() else {
+            return Ok(None);
+        };
+        match cluster.get::<VolumeSpec>(id) {
             Ok(Some(v)) => volume_secret(Some(&*self.keys), &v).map_err(|e| e.to_string()),
             Ok(None) => Ok(None),
             Err(e) => Err(e.to_string()),

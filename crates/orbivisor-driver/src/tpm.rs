@@ -1405,7 +1405,7 @@ mod tests {
     /// 키 바꾸기(계획 103-5): 옛 키에서 초기화 뒤 꺼내고 새 키에 초기화 전 넣는다. 키는 fd로만 넘긴다.
     #[test]
     fn tpm_conversion_saves_after_init_and_loads_before_it() {
-        let blob = Path::new("/run/opl/tpm-convert-x/permanent.blob");
+        let blob = Path::new("/run/orbivisor/tpm-convert-x/permanent.blob");
         let b = blob.display().to_string();
         assert_eq!(
             save_steps(blob),
