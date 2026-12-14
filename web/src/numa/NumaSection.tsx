@@ -45,6 +45,7 @@ function NumaFields({
   errors,
   list,
   hotplug,
+  confidential = false,
 }: {
   id: string;
   value: NumaValues;
@@ -55,6 +56,8 @@ function NumaFields({
   list: boolean;
   /** 메모리 핫플러그 VM(상한 > 메모리): `any`는 2 MiB 페이지다. */
   hotplug: boolean;
+  /** 기밀 VM(계획 106): hugepages·메모리 묶기를 쓰지 못한다(잠금) */
+  confidential?: boolean;
 }) {
   const { t } = useTranslation();
   const set = (patch: Partial<NumaValues>) => onChange({ ...value, ...patch });
@@ -193,7 +196,7 @@ function NumaFields({
           <NativeSelect
             id={`${id}-memory`}
             className="w-full"
-            disabled={value.mode === "off"}
+            disabled={value.mode === "off" || confidential}
             value={value.memory}
             onChange={(e) => set({ memory: e.target.value as MemoryPolicy | "" })}
             {...a11y}
@@ -222,6 +225,8 @@ function NumaFields({
             id={`${id}-hugepages`}
             className="w-full"
             value={value.hugepages}
+            disabled={confidential}
+            title={confidential ? t("vmForm.confidentialLocked") : undefined}
             onChange={(e) => set({ hugepages: e.target.value as PageSize | "" })}
             {...a11y}
           >
@@ -349,6 +354,7 @@ export function NumaSection({
   spec,
   running,
   own,
+  confidential = false,
 }: {
   sockets: number;
   /** 코어 칸(소켓당). 소켓을 바꿔도 vCPU 수가 같게 나눌 수 있는 소켓 수만 고르게 한다. */
@@ -366,6 +372,8 @@ export function NumaSection({
   running: boolean;
   /** 고치는 VM이 지금 잡은 전용 CPU·hugepages(들어갈 노드 어림에서 되돌려 셈) */
   own?: OwnUse;
+  /** 기밀 VM(계획 106): hugepages·메모리 묶기를 잠근다 */
+  confidential?: boolean;
 }) {
   const { t } = useTranslation();
   const perms = usePermissions();
@@ -434,6 +442,7 @@ export function NumaSection({
           errors={errors}
           list
           hotplug={memoryHotplug(spec)}
+          confidential={confidential}
         />
         {value.mode === "list" && (
           <NodeList

@@ -92,9 +92,10 @@ export function ScheduleSection({
                 />
               )}
             </Field>
-            {noSnapshots ? null : block ? (
+            {/* 기밀 VM(계획 106)의 예약 스냅샷은 디스크만 담는다(서버가 메모리 요청을 끈다) */}
+            {noSnapshots ? null : block || values.confidential !== "" ? (
               <p className="text-xs text-muted-foreground sm:col-span-2">
-                {t("snapshots.blockHint")}
+                {t(block ? "snapshots.blockHint" : "vmForm.scheduleMemoryConfidential")}
               </p>
             ) : (
               <div className="flex flex-col gap-1.5 sm:col-span-2">

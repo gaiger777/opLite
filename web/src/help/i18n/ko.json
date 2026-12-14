@@ -846,6 +846,11 @@
           "what": "UEFI 펌웨어가 부팅 항목·Secure Boot 키 같은 설정을 저장하는 작은 파일입니다. VM이 처음 켜질 때 생깁니다."
         }
       },
+      "confidential": {
+        "what": "검증하는 쪽이 게스트의 증명 보고서와 견줄 값입니다: 예상 launch measurement(SNP)·MRTD(TDX)와 보고서를 이 VM에 묶는 HOST_DATA(SNP)·MRCONFIGID(TDX).",
+        "how": "게스트 안에서 보고서를 만듭니다 — SEV-SNP: snpguest report나 /sys/kernel/config/tsm/report, TDX: 호스트 quote 서비스를 거친 quote(예: trustauthority-cli). 검증 서비스가 보고서 서명과, measurement·host data가 이 값과 같은지 봅니다.",
+        "caution": "노드가 펌웨어로 셈한 값이고 아직 실기로 맞춰 보지 않았습니다. measurement는 펌웨어에 달렸으니 같은 기술의 노드에는 같은 펌웨어를 둡니다. Orbivisor는 검증 서비스나 키 내주기를 하지 않습니다. 안내서 docs/guide/security.md › 기밀 VM."
+      },
       "bootOrder": {
         "what": "VM이 켜질 때 OS를 찾는 장치의 차례입니다.",
         "how": "위에서부터 차례로 시도해 부팅할 수 있는 첫 장치로 켭니다. 장치를 빼면 그 장치로는 부팅하지 않습니다.",
@@ -953,6 +958,12 @@
         "what": "서명된 부트 로더만 켜지게 해 부팅 단계의 악성 코드를 막는 UEFI 기능입니다.",
         "when": "Windows 11과 서명된 Linux 배포판(Ubuntu·RHEL 계열).",
         "caution": "직접 만든 커널이나 서명 안 된 OS는 켜지지 않습니다."
+      },
+      "confidential": {
+        "what": "CPU가 메모리를 VM만의 키로 암호화하는 VM입니다(AMD SEV-SNP·Intel TDX). 노드 root·QEMU·메모리 덤프에는 암호문만 보입니다.",
+        "how": "노드가 가진 기술을 고릅니다. 그러면 q35·UEFI·host CPU 모델을 쓰고 Secure Boot·TPM·GPU·hugepages·핫플러그는 쓰지 못합니다. 그 기술이 준비된 노드에서만 켜집니다.",
+        "when": "키·규제 데이터·여러 사용자 클라우드처럼 플랫폼 운영자에게서도 숨겨야 하는 일.",
+        "caution": "라이브 이주와 메모리 스냅샷이 안 됩니다: HA·비우기는 다른 노드에서 다시 켭니다. 디스크·네트워크는 지키지 않으니 디스크를 암호화하세요. 게스트는 SEV-SNP(5.19+)·TDX(6.2+)를 아는 Linux여야 합니다."
       },
       "guestAgent": {
         "what": "게스트 안에서 도는 작은 프로그램(qemu-guest-agent)과 이어지는 통로입니다.",

@@ -35,6 +35,7 @@ import { useTaskHref } from "@/tasks/taskLink";
 import { describeTask } from "@/tasks/tasks";
 import { newestFirst, TASK_TONE } from "@/tasks/TaskTable";
 import { isBusy } from "@/vms/actions";
+import { ConfidentialCard } from "@/vms/detail/ConfidentialCard";
 import { CloudInitLine, Row, TemplateRow, bootLine, useSize } from "@/vms/detail/facts";
 import { BACKUPS_HASH } from "@/vms/detail/tabs";
 import { haPolicy } from "@/vms/ha";
@@ -82,6 +83,12 @@ export function OverviewTab({ vm }: { vm: Vm }) {
       <DetailSlot stack={3}>
         <HardwareSummary vm={vm} />
       </DetailSlot>
+      {/* 기밀 VM(계획 106): 증명 재료 */}
+      {(vm.spec.confidential ?? vm.status.confidential) && (
+        <DetailSlot stack={3}>
+          <ConfidentialCard vm={vm} />
+        </DetailSlot>
+      )}
       <DetailSlot stack={3}>
         <Settings vm={vm} />
       </DetailSlot>

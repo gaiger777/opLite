@@ -46,6 +46,7 @@
     },
     "snapshot": {
       "memoryStopped": "Memory isn't included: the VM is stopped.",
+      "memoryConfidential": "Memory isn't included: a confidential VM's memory cannot be saved.",
       "memoryNoDisks": "Memory isn't included: the VM has no disks."
     },
     "group": {

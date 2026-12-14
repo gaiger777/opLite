@@ -243,6 +243,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
               encrypted: isEncrypted(vm),
               ready: clusterHas(nodes.data, HARDENED_VM),
             }}
+            gpus={(vm.spec.gpus?.length ?? 0) > 0}
           />
         );
       case "agent":

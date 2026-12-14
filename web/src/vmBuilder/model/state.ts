@@ -151,6 +151,8 @@ export const DRAWN_KEYS = [
   "secureBoot",
   // 강화 VM 스위치(계획 104 — 머리 줄)
   "hardened",
+  // 기밀 VM(계획 106 — 고급 서랍 보안 카드, 그림의 보안 칸)
+  "confidential",
   "guestOs",
   "guestAgent",
   "pinned",

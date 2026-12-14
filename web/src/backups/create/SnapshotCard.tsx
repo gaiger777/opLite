@@ -14,6 +14,7 @@ import { QuickCreate } from "@/composer/QuickCreate";
 import { nameFrom } from "@/composer/suggest";
 import { SnapshotReserve } from "@/storage/SanVmParts";
 import { trackTask } from "@/tasks/tasks";
+import { isConfidential } from "@/vms/confidential";
 import { memoryMatchesBoot } from "@/vms/hotplug";
 import { descriptionError, snapshotNameError, snapshotSupport, volumeDisk } from "@/vms/snapshots";
 
@@ -30,6 +31,10 @@ interface SnapValues {
 export function memoryReason(vm: Vm, block: boolean): string | null {
   // 서버는 실행 중이고 디스크가 있는 VM만 메모리를 담는다. 블록 스냅샷(LVM-thin·ZFS·RBD)은 담지 못한다(409). 실행 중에
   // 하드웨어를 바꿨거나 다음 재시작 때 적용할 변경이 있는 VM도 디스크만 담는다(되돌리기가 켤 때 모양으로 켠다).
+  // 기밀 VM(계획 106)은 메모리를 담지 않는다(409 `confidential_state_not_savable`)
+  if (isConfidential(vm)) {
+    return "protectCreate.snapshot.memoryConfidential";
+  }
   if (vm.status.phase !== "running") {
     return "protectCreate.snapshot.memoryStopped";
   }

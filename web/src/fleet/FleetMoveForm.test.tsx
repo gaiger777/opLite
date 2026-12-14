@@ -212,6 +212,25 @@ it("opens a stopped VM on the other-cluster side with only the powered-off move"
   expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
 });
 
+// 계획 106: 기밀 VM은 이 클러스터로 라이브 옮기기가 막혀 다른 클러스터 쪽으로 열리고, 거기서도 꺼서 옮기기만
+it("opens a running confidential VM on the other-cluster side without the live move", async () => {
+  const cvm: Vm = { ...web, spec: { ...web.spec, confidential: "sev-snp" } };
+  mockLists({ vm: [cvm], node: NODES, volume: VOLUMES, "storage-pool": [] });
+  remoteLists();
+  renderPage(<VmMigrateDialog vm={cvm} onClose={() => {}} />);
+  expect(await screen.findByRole("radio", { name: "Another cluster" })).toBeChecked();
+  const dialog = screen.getByRole("dialog", { name: "Migrate web" });
+  expect(within(dialog).getByRole("radio", { name: /^Live/ })).toBeDisabled();
+  expect(within(dialog).getByText("A confidential VM cannot move live.")).toBeInTheDocument();
+  expect(within(dialog).getByRole("radio", { name: /^Powered off/ })).toBeChecked();
+  await userEvent.setup().click(screen.getByRole("radio", { name: "This cluster" }));
+  expect(
+    await screen.findByText(
+      "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off.",
+    ),
+  ).toBeInTheDocument();
+});
+
 it("hides the other cluster without vm.fleet_move or on a cluster that doesn't know moves", async () => {
   mockLists({ vm: [web], node: NODES, volume: VOLUMES, "storage-pool": [] });
   renderPage(<VmMigrateDialog vm={web} onClose={() => {}} />, { as: OPERATOR });

@@ -5,6 +5,7 @@ import { call, useApi } from "@/api/client";
 import type { Task, Vm } from "@/api/types";
 import { errorMessage } from "@/i18n/errors";
 import { trackTask } from "@/tasks/tasks";
+import { isConfidential } from "@/vms/confidential";
 
 export type VmAction = "start" | "stop" | "force-stop" | "reboot";
 
@@ -142,6 +143,11 @@ export function availability(vm: Vm, action: VmOperation, vmTasks: readonly Task
       action === "console")
   ) {
     return { ok: false, reason: "vms.reason.template" };
+  }
+  // 기밀 VM(계획 106)은 라이브로 옮기지 않는다(409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
+  // 꺼서 옮긴다)
+  if (action === "migrate" && isConfidential(vm)) {
+    return { ok: false, reason: "vms.reason.confidential" };
   }
   const power =
     action === "start" || action === "stop" || action === "reboot" || action === "migrate";

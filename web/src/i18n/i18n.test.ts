@@ -592,3 +592,42 @@ it("explains host trust refusals in both languages", () => {
     expect(ko.errors).toHaveProperty(code);
   }
 });
+
+// 계획 106: 기밀 VM 오류 — `details.conflicts`를 칸 이름으로, 배치 까닭 둘에 할 일을 덧붙이고, 새 코드는 두 언어로
+it("explains confidential VM refusals in both languages", () => {
+  const conflicts = new ApiError(
+    400,
+    "confidential_conflicts",
+    "a confidential VM needs …; fix tpm, gpus",
+    { conflicts: ["tpm", "gpus", "max_vcpus"] },
+  );
+  expect(errorMessage(i18n.getFixedT("en"), conflicts)).toBe(
+    "A confidential VM can't use: TPM, GPUs, vCPU hotplug limit. Change them, or turn off the confidential VM.",
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), conflicts)).toBe(
+    "기밀 VM은 다음을 쓸 수 없습니다: TPM, GPU, vCPU 핫플러그 상한. 바꾸거나 기밀 VM을 끕니다.",
+  );
+  const capable = new ApiError(
+    409,
+    "no_node",
+    'node "a" cannot run SEV-SNP VMs: the CPU does not support it (not_confidential_capable)',
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), capable)).toBe(
+    `이 VM을 실행할 노드가 없습니다: ${capable.message} ${ko.errors.noNodeConfidential}`,
+  );
+  const full = new ApiError(
+    409,
+    "no_capacity",
+    'node "a" has no free SEV-SNP slot (1 of 1 in use) (confidential_slots_full)',
+  );
+  expect(errorMessage(i18n.getFixedT("en"), full)).toContain(en.errors.noNodeConfidentialSlots);
+  for (const code of [
+    "confidential_conflicts",
+    "confidential_unavailable",
+    "confidential_live_migration_unsupported",
+    "confidential_state_not_savable",
+  ]) {
+    expect(en.errors).toHaveProperty(code);
+    expect(ko.errors).toHaveProperty(code);
+  }
+});

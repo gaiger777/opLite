@@ -245,3 +245,15 @@ it("blocks stop, delete and migrate during a live restore but allows force stop"
   expect(availability(live, "force-stop", [])).toEqual({ ok: true });
   expect(availability(live, "console", [])).toEqual({ ok: true });
 });
+
+// 계획 106: 기밀 VM은 라이브로 옮기지 않는다(스펙이나 켠 상태가 기밀)
+it("does not migrate a confidential VM live", () => {
+  const running = vm("cvm", "running");
+  expect(availability(running, "migrate", []).ok).toBe(true);
+  const cvm = { ...running, spec: { ...running.spec, confidential: "tdx" as const } };
+  expect(availability(cvm, "migrate", [])).toEqual({
+    ok: false,
+    reason: "vms.reason.confidential",
+  });
+  expect(availability(cvm, "stop", []).ok).toBe(true);
+});

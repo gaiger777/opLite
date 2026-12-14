@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { encryptionReady, useKeyProviders } from "@/encryption/model";
 import { choosableIsos } from "@/isos/isos";
 import { useBuilder } from "@/vmBuilder/context";
 import { freeVolumes } from "@/vmBuilder/model/parts";
@@ -55,7 +56,22 @@ export function Advanced({
     sdn,
   );
   const errors = attempted || left || focusInvalid ? found : {};
-  const change = (patch: Partial<VmFormValues>) => b.edit(patch);
+  const providers = useKeyProviders(ctx.perms.has("cluster.read"));
+  // 기밀 VM을 고르면(계획 106 §7) GPU 청구를 비우고(함께 쓸 수 없음) 디스크 암호화를 켜 둔다(권장 — 키 공급자가 있을 때).
+  // 되돌리기에 쌓는다.
+  const change = (patch: Partial<VmFormValues>) => {
+    if (!patch.confidential || v.confidential !== "") {
+      b.edit(patch);
+      return;
+    }
+    const encrypt = encryptionReady(ctx.nodes) && (providers.data?.length ?? 0) > 0;
+    b.record({
+      ...b.s,
+      values: { ...v, ...patch },
+      gpu: undefined,
+      encryption: b.s.encryption ?? (encrypt ? { provider: "" } : undefined),
+    });
+  };
   const nodes = ctx.nodes ?? undefined;
   const noReplica =
     haActive(v) && v.replication.length === 0

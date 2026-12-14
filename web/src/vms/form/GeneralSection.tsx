@@ -125,13 +125,16 @@ export function GeneralSection({
     setArchReset(true);
     return { ...next, model: portable ? values.model : "host", cpuFlags: [] };
   };
+  // 기밀 VM(계획 106)은 `host` 모델·q35·UEFI이고 핫플러그 상한·CPU 플래그를 쓰지 못한다 — 기밀을 끌 때까지 잠근다
+  const cvm = values.confidential !== "";
+  const cvmTitle = cvm ? t("vmForm.confidentialLocked") : undefined;
   useEffect(() => {
-    if (creating && !chose.current && clusterNow && values.model === "host") {
+    if (creating && !chose.current && clusterNow && values.model === "host" && !cvm) {
       chose.current = true;
       autoCluster.current = true;
       onChange({ model: "cluster" });
     }
-  }, [creating, clusterNow, values.model, onChange]);
+  }, [creating, clusterNow, values.model, cvm, onChange]);
   const noHa = haLocked ? { key: "vmForm.haRunning" } : haUnavailable(nodes, values.node);
   // 그룹 목록에 없는 그룹(지운 그룹)도 고른 값으로 보인다(서버가 저장할 때 거절한다).
   const groupNames = [...(groups ?? [])];
@@ -222,6 +225,8 @@ export function GeneralSection({
             type="number"
             min={1}
             max={MAX_VCPUS}
+            disabled={cvm}
+            title={cvmTitle}
             value={values.maxVcpus}
             onChange={(e) => onChange({ maxVcpus: e.target.value })}
           />
@@ -242,6 +247,8 @@ export function GeneralSection({
             min={MEMORY_HOTPLUG_ALIGN_MIB}
             max={MAX_HOTPLUG_MEMORY_MIB}
             step={MEMORY_HOTPLUG_ALIGN_MIB}
+            disabled={cvm}
+            title={cvmTitle}
             value={values.maxMemory}
             onChange={(e) => onChange({ maxMemory: e.target.value })}
           />
@@ -252,6 +259,7 @@ export function GeneralSection({
         label={t("vmForm.cpuModel")}
         value={values.model}
         arch={archOf(values.machine)}
+        disabled={cvm}
         onChange={(model) => {
           chose.current = true;
           autoCluster.current = false;
@@ -276,9 +284,9 @@ export function GeneralSection({
             id="vm-firmware"
             className="w-full"
             value={values.firmware}
-            // 강화 VM(계획 104)은 UEFI를 요구한다 — 강화를 끄면 풀린다
-            disabled={values.hardened}
-            title={values.hardened ? t("vmForm.hardenedLocked") : undefined}
+            // 강화 VM(계획 104)·기밀 VM(계획 106)은 UEFI를 요구한다 — 끄면 풀린다
+            disabled={values.hardened || cvm}
+            title={cvmTitle ?? (values.hardened ? t("vmForm.hardenedLocked") : undefined)}
             onChange={(e) => onChange({ firmware: e.target.value as VmFormValues["firmware"] })}
           >
             <NativeSelectOption value="uefi">UEFI</NativeSelectOption>
@@ -298,6 +306,8 @@ export function GeneralSection({
             id="vm-machine"
             className="w-full"
             value={values.machine}
+            disabled={cvm}
+            title={cvmTitle}
             onChange={(e) => {
               onMachineChosen();
               onChange(withMachine({ machine: e.target.value as VmFormValues["machine"] }));
@@ -320,6 +330,7 @@ export function GeneralSection({
         flags={values.cpuFlags}
         arches={[archOf(values.machine)]}
         signed
+        disabled={cvm}
         onChange={(cpuFlags) => onChange({ cpuFlags })}
       />
       <NumaSection
@@ -338,6 +349,7 @@ export function GeneralSection({
         canDedicate={canDedicate}
         spec={toSpec(values, "stopped")}
         running={!creating && locked}
+        confidential={cvm}
       />
       {creating && basic && (
         <FolderField value={values.folder} onChange={(folder) => onChange({ folder })} />

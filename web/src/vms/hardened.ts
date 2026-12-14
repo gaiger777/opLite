@@ -11,3 +11,11 @@ export const HARDENED_FIELDS: Pick<VmFormValues, "hardened" | "firmware" | "tpm"
   tpm: true,
   secureBoot: true,
 };
+
+/**
+ * 강화를 켤 때 채울 칸: 기밀 VM(계획 106)이면 TPM·Secure Boot를 채우지 않는다(서버 `hardened_missing`이 기밀 VM에는 둘을
+ * 요구하지 않는다 — launch measurement가 펌웨어를 잰다).
+ */
+export function hardenedFields(v: Pick<VmFormValues, "confidential">): Partial<VmFormValues> {
+  return v.confidential === "" ? HARDENED_FIELDS : { hardened: true, firmware: "uefi" };
+}

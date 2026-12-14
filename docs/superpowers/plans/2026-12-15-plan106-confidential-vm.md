@@ -35,7 +35,7 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 - [x] 타입·충돌 표·host_data·기준 점검 — 106-1
 - [x] 노드 능력·명령줄·측정값·VM 상태 — 106-2
 - [x] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
-- [ ] 웹·안내서 — 106-4
+- [x] 웹·안내서 — 106-4
 - [ ] main 합침·CI·실험실(능력 없음 경로)
 - [ ] 실기 검증(SEV-SNP·TDX 하드웨어 — 미룸)
 
@@ -220,3 +220,55 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
   `confidential_state_not_savable`·`vm_running`·`cluster_upgrading`, `no_node`/`no_capacity` 까닭 글에 `(not_confidential_capable)`·
   `(confidential_slots_full)`, 비우기 실패 문구 "N confidential VM(s) block the drain: …"와 비우기 미리 보기 `Blocked` 코드
   `confidential_live_migration_unsupported`(값 없음), 균형 `movable` 까닭 "confidential VM". 새 라우트 없음.
+
+### 106-4 (2026-12-15)
+- `pnpm gen:api`(스키마 `CvmTech`·`CvmState`·`CvmSupport`·`NodeConfidential`·`VmConfidentialStatus`, `VmSpec`·`VmStatus`·
+  `NodeStatus`의 `confidential`, 핸들러 설명). 새 라우트 없음 → 감사 문구 그대로.
+- 공용 `web/src/vms/confidential.ts`: `CONFIDENTIAL_VM`, `techLabel`, `techSupport`, `readyTechs(nodes)`(위트니스 아닌 `ready` 노드 —
+  서버 409 `confidential_unavailable`과 같은 셈), `isConfidential(vm)`(스펙이나 `status.confidential` — 서버 `cold_only`),
+  `confidentialConflicts(values, gpus)`(서버 `details.conflicts`와 같은 이름·차례, 자동 머신 `""`은 세지 않음),
+  `confidentialFields(values, tech)`(q35·UEFI·`host` 모델·플래그 없음·Secure Boot·TPM·상한·hugepages·NUMA 메모리 끔 — vNUMA 모양·
+  전용 vCPU는 둠), `shortHex`. 폼 값 `confidential: CvmTech | ""`(`toSpec`은 비면 보내지 않음), 빌더 `DRAWN_KEYS`·CLI
+  `--confidential <tech>`, 고치기 구획 `security`.
+- **보안 카드(`SecuritySection` — VM 만들기 고급 서랍과 VM 고치기가 같은 카드)**에 "기밀 VM" 고르기(끔·SEV-SNP·TDX): 모든 노드가
+  `confidential-vm`을 알거나 이미 기밀일 때만 보임, `ready` 노드 없는 기술은 "— no ready node"로 막힘(하나도 없으면 한 줄 까닭),
+  실행 중이면 잠금 "Stop the VM to change this.", GPU VM(고치기)은 "Remove the GPUs first". 고르면 `confidentialFields`로 맞추고
+  "Changed for the confidential VM: TPM, vCPU hotplug limit." 한 줄, 라이브 이주 없음·디스크 암호화 권장 한 줄. 기밀이면 TPM·
+  Secure Boot 스위치, 펌웨어·머신·최대 vCPU·최대 메모리·CPU 모델·CPU 플래그·hugepages·NUMA 메모리 묶기를 잠그고 풍선에 까닭
+  (`NumaSection`에 `confidential` 칸). 끄면 풀리고, 강화 VM이면 TPM·Secure Boot를 다시 켬. 강화 스위치(빌더 머리·고치기)는
+  `hardenedFields(values)` — 기밀이면 TPM·Secure Boot를 채우지 않음. 새 VM 기본 CPU 모델 `cluster` 고르기 효과는 기밀이면 건너뜀.
+- 빌더: 고급 서랍이 기밀을 처음 고를 때 되돌리기에 쌓고 GPU 청구를 비우며 암호화 칸을 켬(`encryptionReady` + 키 공급자가 있을 때);
+  그림의 GPU 칸은 기밀이면 숨김, 보안 칸에 "Confidential SEV-SNP". 서버 미리 확인 문제 `confidential_conflicts`·
+  `confidential_unavailable`은 번역 + 서버 설명.
+- VM 칩 "Confidential (SEV-SNP)"/"기밀(SEV-SNP)"(목록·머리). VM 개요 "기밀 VM" 카드(`vms/detail/ConfidentialCard.tsx` — 기술,
+  "계산값 — 실기 검증 전" 배지, 켠 노드·시각, measurement·HOST_DATA(TDX는 MRCONFIGID)·펌웨어 SHA-256 앞뒤 8자 + 복사, vCPU·정책,
+  QEMU 확인(TDX는 "호스트에서 확인할 수단 없음"), 빈 measurement는 "셈하지 못함", 꺼짐은 "켜면 계산됩니다", ⓘ 도움말
+  `helpInfo.vms.confidential` — 게스트에서 확인하는 법).
+- 옮기기: `availability(vm, "migrate")`가 기밀 VM에 `vms.reason.confidential`(대화상자·지도 끌기·메뉴가 같은 길) → 다른 클러스터로
+  옮길 수 있으면 대화상자가 그쪽으로 열리고 fleet 서랍은 라이브를 막고 "A confidential VM cannot move live." 스냅샷 카드 메모리
+  까닭 `memoryConfidential`, 예약 스냅샷 칸은 기밀이면 "디스크만" 안내.
+- 노드 개요 "기밀 컴퓨팅" 카드(`nodes/NodeConfidentialCard.tsx`, `status.confidential`이 있을 때 — 하드웨어 줄 아래 옆 칸): 기술마다
+  상태 칩·자리·펌웨어 경로와 해시·disabled 까닭·TDX ready에 QGS 없으면 경고.
+- 오류(`errors.ts`): `confidential_conflicts`는 `details.conflicts`를 칸 이름(`vmForm.confidentialField.*`)으로, `no_node`·`no_capacity`
+  까닭의 `(not_confidential_capable)`·`(confidential_slots_full)`에 할 일 덧붙임, 새 코드 넷 두 언어. 비우기 미리 보기 `Blocked`
+  코드 `confidential_live_migration_unsupported`의 문구(`assistant.drainBlocked` — 시험이 서버 코드에서 모음). 보안 점검 문구
+  `cvm-support`·`cvm-firmware-same`·`vm-confidential`과 `vm-confidential`의 "VM 보안 고치기" 링크. GPU 화면 정책 제목을 "라이브로
+  옮길 수 없을 때"(설명에 기밀 VM).
+- 시험(vitest): `vms/confidential.test.ts` 5, `vmBuilder/Confidential.test.tsx` 5(기능 없으면 숨김·ready 기술만·켜면 맞춤과 잠금·
+  암호화 켬·본문·끄면 풀림·강화와 함께), `vms/form/SecuritySection.test.tsx` 3(실행 중 잠금·GPU·강화가 기밀을 끄면 TPM·SB),
+  `vms/detail/ConfidentialCard.test.tsx` 3, `nodes/NodeConfidentialCard.test.tsx` 2, `backups/create/SnapshotCard.test.ts` 1,
+  옮기기(fleet 서랍 1·`actions` 1), 요청·CLI 1, i18n 오류 1, 보안 점검 1. e2e는 바꾸지 않음(기존 흐름이 그대로 — 기밀 고르기는
+  기능이 있는 노드에서만 보이고 GPU 정책 콤보 이름 "Cluster default"는 그대로).
+- 검증: `pnpm test` 354파일 4193 통과, `pnpm lint`·`pnpm typecheck`·`pnpm build` 통과.
+- 안내서: `docs/guide/security.md` "기밀 VM(SEV-SNP·TDX)" 절(막는 것·막지 않는 것, SEV-SNP와 TDX, 노드 준비 표 — BIOS·커널·QEMU·
+  펌웨어·QGS, 제약 표와 까닭, 배치·이동·HA·스냅샷, 증명 재료와 `host_data`·`mrconfigid`의 뜻·게스트에서 확인하는 법, 점검·CLI,
+  실기 검증 전 상태), 점검 표 세 줄·CLI·API 표·웹 목록; `docs/guide/ha.md` 다시 켜기 한 줄, `docs/index.md` 설계·계획 줄과 요약,
+  `2026-12-04-remaining-work.md` 로드맵 6번 줄.
+- **설계와 다름**: ① 노드의 기밀 컴퓨팅은 하드웨어 줄 안의 한 줄이 아니라 그 아래 따로 둔 작은 카드(값이 기술마다 여러 줄). ② "검증하는
+  법" 안내서 링크는 웹에 문서 링크가 없어(앱 안 도움말 패널이 길) ⓘ 도움말과 안내서 경로 글로. ③ 옮기기 대화상자는 "라이브 선택"이
+  따로 없어(이 클러스터로는 라이브만) 이 클러스터 옮기기 자체를 까닭과 함께 막고 다른 클러스터 쪽은 꺼서 옮기기만.
+- 실험실에서 볼 것(웹): aarch64 노드라 `confidential` 없음 → VM 만들기 고급 서랍·VM 고치기 보안 카드에 "기밀 VM" 고르기가 보이되
+  (기능 `confidential-vm`은 알림) 두 기술 모두 "— no ready node"로 막히고 "No node can run confidential VMs yet" 한 줄, 노드 개요에
+  "기밀 컴퓨팅" 카드 없음, 보안 점검 노드 `cvm-support`·클러스터 `cvm-firmware-same`·VM `vm-confidential`이 unknown(회색) 칩과 새
+  제목, GPU 화면 정책 제목. CLI로 만든 409 `confidential_unavailable`·400 `confidential_conflicts`가 웹 토스트에서 번역되는지는 API로
+  만든 기밀 VM이 없으니 볼 수 없음(시험이 대신).

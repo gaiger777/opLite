@@ -32,6 +32,7 @@ import { loadEnergyStrings } from "@/energy/strings";
 import { badComponents, hardwareOf, TONE } from "@/hardware/model";
 import { formatBytes, formatCapacity, uuidTime } from "@/lib/format";
 import { nodeNow } from "@/nodes/live";
+import { NodeConfidentialCard } from "@/nodes/NodeConfidentialCard";
 import { NodeTrustCard } from "@/nodes/NodeTrustCard";
 import { HOST_TRUST_FEATURE } from "@/nodes/trust";
 import { useCapacity } from "@/physical/api";
@@ -101,6 +102,12 @@ export function NodeOverview({ node }: { node: Node }) {
           <DetailSlot stack={2}>
             <HardwareLine node={node} />
           </DetailSlot>
+          {/* 기밀 컴퓨팅(계획 106): 능력을 알린 노드(x86_64 KVM)만 */}
+          {node.status.confidential && (
+            <DetailSlot stack={2}>
+              <NodeConfidentialCard node={node} />
+            </DetailSlot>
+          )}
           {/* 호스트 신뢰(계획 105): 기능 `host-trust`를 아는 노드만 */}
           {!witness && (node.status.features ?? []).includes(HOST_TRUST_FEATURE) && (
             <DetailSlot stack={2}>

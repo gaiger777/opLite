@@ -6453,6 +6453,10 @@ export interface paths {
          *     하고(409 `cluster_upgrading`) 맞지 않으면 400 `invalid_numa`다. 전용 CPU·hugepages를 켜거나 그 칸을 바꾸려면 그 VM의
          *     `vm.dedicated`가 든다(403). 실행 중에 바꾸면 보류 `numa`(다음 전원 껐다 켜기 때 적용)이고, 전용 VM의 vCPU·메모리는
          *     핫플러그 상한 안에서 바로 바꾼다(켤 때 상한까지 pCPU를 잡아 두었다).
+         *
+         *     기밀 VM(`confidential`, 계획 106)은 모든 노드가 `confidential-vm`을 알아야 하고(409 `cluster_upgrading`), 함께 쓸 수 없는
+         *     칸이 있으면 400 `confidential_conflicts`(`details.conflicts`), 켜거나 기술을 바꿀 때 그 기술이 `ready`인 노드가 없으면 409
+         *     `confidential_unavailable`, 실행 중에 켜고 끄거나 바꾸면 409 `vm_running`이다.
          */
         put: operations["update_vm"];
         post?: never;
@@ -6997,7 +7001,8 @@ export interface paths {
          *     (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
          *     ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
          *     이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다. GPU VM은
-         *     409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다).
+         *     409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다). 기밀 VM은 409
+         *     `confidential_live_migration_unsupported`다(계획 106).
          * @description `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
          *     바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
          *     아니면 400; 받을 노드가 없으면 409 `no_capacity`). 모든 노드가 `ai-assistant`를 알아야 한다(409 `cluster_upgrading`).
@@ -7092,7 +7097,8 @@ export interface paths {
          *     스냅샷 방식이 섞였거나 블록 디스크(LVM-thin, ZFS, RBD)의 VM에 메모리 스냅샷을 요청하면
          *     409 `snapshot_unsupported`. 실행 중에 바꾼 하드웨어나 다음 재시작 때 적용할 변경이 있는 VM과, `hotplug`를 모르는
          *     노드가 있는 동안 핫플러그 배치로 도는 VM도 메모리를 담지 않는다(`memory`를 주지 않으면 디스크만, `true`면 409
-         *     `snapshot_unsupported`). GPU VM(계획 94-4)도 메모리를 담지 않는다(`memory: true`면 409 `gpu_state_not_savable`).
+         *     `snapshot_unsupported`). GPU VM(계획 94-4)도 메모리를 담지 않는다(`memory: true`면 409 `gpu_state_not_savable`). 기밀
+         *     VM(계획 106)도 같다(409 `confidential_state_not_savable`).
          *     실행 중이 아니거나 디스크가 없는
          *     VM의 메모리 스냅샷은 400.
          */
@@ -7133,7 +7139,8 @@ export interface paths {
          * 디스크·UEFI 변수·VM 스펙을 스냅샷 것으로 되돌릴 Task를 돌려준다(202). 실행 중이면 강제로 끈다.
          *     스냅샷 스펙의 볼륨이 모두 있고 다 만들어졌으며 다른 VM이 쓰지 않아야 한다. ZFS 디스크는 VM의
          *     가장 최근 스냅샷으로만 되돌린다(아니면 409 `snapshot_unsupported`). 메모리 스냅샷은 스냅샷 때나 지금 VM에 GPU가
-         *     있으면 되돌리지 않는다(409 `gpu_state_not_savable`, 계획 94-4).
+         *     있으면 되돌리지 않는다(409 `gpu_state_not_savable`, 계획 94-4). 기밀 VM이었거나 기밀 VM이면 409
+         *     `confidential_state_not_savable`(계획 106).
          */
         post: operations["revert_snapshot"];
         delete?: never;
@@ -11654,6 +11661,12 @@ export interface components {
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cloud_init?: components["schemas"]["CloudInit"];
+                /**
+                 * @description 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+                 *     못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+                 *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+                 */
+                confidential?: components["schemas"]["CvmTech"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -11932,6 +11945,33 @@ export interface components {
             alg: number;
             type: string;
         };
+        /**
+         * @description 노드가 한 기술을 할 수 있는지(설계 §3)
+         * @enum {string}
+         */
+        CvmState: "ready" | "disabled" | "unsupported";
+        /** @description 노드의 한 기술 능력(설계 §3) */
+        CvmSupport: {
+            /** @description 쓸 펌웨어 경로(`-bios`) */
+            firmware?: string;
+            /** @description 그 펌웨어 파일의 SHA-256(16진 소문자) — 측정값이 노드마다 같을지 보는 데 쓴다. */
+            firmware_sha256?: string;
+            /** @description TDX만: 호스트 quote 생성 서비스(QGS) 소켓이 설정됐다(설계 §5.3). 거짓이면 쓰지 않는다. */
+            qgs?: boolean;
+            /** @description `disabled`의 까닭(빠진 것 가운데 차례대로 처음 것) */
+            reason?: string;
+            /**
+             * Format: int32
+             * @description 동시에 켤 수 있는 VM 수(misc cgroup `misc.capacity`). 모르면 없다(제한 없음으로 본다).
+             */
+            slots?: number;
+            state: components["schemas"]["CvmState"];
+        };
+        /**
+         * @description 기밀 VM 기술(설계 §2). JSON은 `sev-snp`·`tdx`.
+         * @enum {string}
+         */
+        CvmTech: "sev-snp" | "tdx";
         /** @description UTC 하루 하나의 값 */
         DayValue: {
             /**
@@ -18155,6 +18195,11 @@ export interface components {
                      */
                     cluster_addresses?: string[];
                     /**
+                     * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
+                     *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
+                     */
+                    confidential?: components["schemas"]["NodeConfidential"];
+                    /**
                      * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
                      *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
                      */
@@ -18785,6 +18830,12 @@ export interface components {
                     cdroms?: components["schemas"]["CdromSpec"][];
                     /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
                     cloud_init?: components["schemas"]["CloudInit"];
+                    /**
+                     * @description 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+                     *     못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+                     *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+                     */
+                    confidential?: components["schemas"]["CvmTech"];
                     cpu: components["schemas"]["CpuSpec"];
                     disks?: components["schemas"]["DiskSpec"][];
                     /**
@@ -18885,6 +18936,11 @@ export interface components {
                 };
                 /** @description VM의 실제 상태. reconciler만 기록한다. */
                 status: {
+                    /**
+                     * @description 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 예상 measurement·host_data·펌웨어 해시·확인). VM을 켠 노드가 셈해 `running`과
+                     *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
+                     */
+                    confidential?: components["schemas"]["VmConfidentialStatus"];
                     /**
                      * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
                      *     않는다.
@@ -20607,6 +20663,11 @@ export interface components {
              */
             storage: components["schemas"]["PoolCapacity"][];
         };
+        /** @description 노드의 기밀 컴퓨팅 능력(`NodeStatus.confidential`, 설계 §3). x86_64 Linux KVM 노드만 쓴다. */
+        NodeConfidential: {
+            sev_snp: components["schemas"]["CvmSupport"];
+            tdx: components["schemas"]["CvmSupport"];
+        };
         NodeCounts: {
             /** Format: int64 */
             total: number;
@@ -21547,6 +21608,11 @@ export interface components {
              *     쓴다(옛 노드는 비어 있다). 리더가 Raft 멤버십의 링크를 이것에 맞춘다.
              */
             cluster_addresses?: string[];
+            /**
+             * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
+             *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
+             */
+            confidential?: components["schemas"]["NodeConfidential"];
             /**
              * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
              *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
@@ -25350,6 +25416,11 @@ export interface components {
                  */
                 cluster_addresses?: string[];
                 /**
+                 * @description 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
+                 *     바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
+                 */
+                confidential?: components["schemas"]["NodeConfidential"];
+                /**
                  * @description 이 노드의 QEMU CPU 카탈로그(계획 63: 해시와 QEMU·가속기·호스트 CPU). 노드가 시작할 때와 QEMU가 바뀔 때 쓴다.
                  *     없으면(옛 노드·위트니스) `host`·`max`만 켤 수 있다. 옛 노드는 이 필드를 무시한다.
                  */
@@ -26095,6 +26166,12 @@ export interface components {
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cloud_init?: components["schemas"]["CloudInit"];
+                /**
+                 * @description 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+                 *     못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+                 *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+                 */
+                confidential?: components["schemas"]["CvmTech"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -26195,6 +26272,11 @@ export interface components {
             };
             /** @description VM의 실제 상태. reconciler만 기록한다. */
             status: {
+                /**
+                 * @description 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 예상 measurement·host_data·펌웨어 해시·확인). VM을 켠 노드가 셈해 `running`과
+                 *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
+                 */
+                confidential?: components["schemas"]["VmConfidentialStatus"];
                 /**
                  * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
                  *     않는다.
@@ -30316,6 +30398,12 @@ export interface components {
                 cdroms?: components["schemas"]["CdromSpec"][];
                 /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
                 cloud_init?: components["schemas"]["CloudInit"];
+                /**
+                 * @description 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+                 *     못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+                 *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+                 */
+                confidential?: components["schemas"]["CvmTech"];
                 cpu: components["schemas"]["CpuSpec"];
                 disks?: components["schemas"]["DiskSpec"][];
                 /**
@@ -31018,6 +31106,37 @@ export interface components {
             /** @description VM보다 먼저 만들 볼륨(`POST /volumes`의 본문, 16개까지). 디스크가 이름으로 가리키면 준비된 볼륨으로 본다. */
             volumes?: components["schemas"]["CreateRequest_VolumeSpec"][];
         };
+        /** @description 켠 기밀 VM의 증명 재료(`VmStatus.confidential`, 설계 §5.2). VM을 켠 노드가 셈하고 reconciler가 바뀔 때만 쓴다. */
+        VmConfidentialStatus: {
+            /** @description SNP만: 측정에 쓴 CPUID(1).EAX(hex) */
+            cpu_sig?: string;
+            /** @description 켤 때 쓴 펌웨어의 SHA-256(hex) */
+            firmware_sha256: string;
+            /** @description VM을 가리키는 값의 hex(SNP `host_data`·TDX `mrconfigid`) */
+            host_data: string;
+            /** @description 예상 launch measurement(SNP launch digest·TDX MRTD, 48바이트 hex). 셈하지 못했으면 빈 문자열. */
+            measurement: string;
+            /**
+             * Format: uuid
+             * @description 켠 노드
+             */
+            node: string;
+            /** @description SNP만: 게스트 정책(hex, `0x30000`) */
+            policy?: string;
+            /**
+             * Format: int64
+             * @description 켠 시각(유닉스 ms)
+             */
+            started_at: number;
+            tech: components["schemas"]["CvmTech"];
+            /**
+             * Format: int32
+             * @description 켤 때 vCPU 수(SNP measurement는 vCPU마다 VMSA를 잰다)
+             */
+            vcpus: number;
+            /** @description SNP: QMP `query-sev`가 `sev-snp`·`running`이었는지. TDX는 확인 수단이 없어 없다. */
+            verified?: boolean;
+        };
         VmCounts: {
             /**
              * Format: int64
@@ -31408,6 +31527,12 @@ export interface components {
             cdroms?: components["schemas"]["CdromSpec"][];
             /** @description cloud-init NoCloud 씨앗(계획 57). 없으면 쓰지 않아 옛 노드도 VM을 푼다. */
             cloud_init?: components["schemas"]["CloudInit"];
+            /**
+             * @description 기밀 VM(계획 106 §2 — `sev-snp`·`tdx`): 게스트 메모리를 CPU가 VM마다 다른 키로 암호화해 하이퍼바이저가 읽거나 바꾸지
+             *     못한다. 함께 쓸 수 없는 칸은 [`VmSpec::confidential_conflicts`]. 그 기술이 `ready`인 노드에서만 돌고 라이브로 옮기지
+             *     않는다. 없으면 쓰지 않아 옛 노드도 VM을 푼다(넣기는 기능 `confidential-vm` 뒤).
+             */
+            confidential?: components["schemas"]["CvmTech"];
             cpu: components["schemas"]["CpuSpec"];
             disks?: components["schemas"]["DiskSpec"][];
             /**
@@ -31508,6 +31633,11 @@ export interface components {
         };
         /** @description VM의 실제 상태. reconciler만 기록한다. */
         VmStatus: {
+            /**
+             * @description 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 예상 measurement·host_data·펌웨어 해시·확인). VM을 켠 노드가 셈해 `running`과
+             *     함께 바뀔 때만 쓰고 QEMU가 없어지면 지운다(웹은 꺼진 VM에 "켜면 계산됨"). 없으면 쓰지 않는다. 옛 노드는 이 필드를 무시한다.
+             */
+            confidential?: components["schemas"]["VmConfidentialStatus"];
             /**
              * @description `tpm_sha256`과 같은 펌웨어 사본(UEFI 변수 + TPM)을 가진 다른 노드(계획 59). 해시가 바뀌면 비운다. 비면 쓰지
              *     않는다.

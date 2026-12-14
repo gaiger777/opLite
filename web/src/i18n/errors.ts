@@ -22,6 +22,18 @@ function isHaCapacity(details: unknown): details is HaCapacity {
   );
 }
 
+/** 400 `confidential_conflicts`의 `details`(서버 `VmSpec::confidential_conflicts` 칸 이름) */
+function isConflicts(details: unknown): details is { conflicts: string[] } {
+  const c = (details as { conflicts?: unknown } | null)?.conflicts;
+  return Array.isArray(c) && c.every((f) => typeof f === "string");
+}
+
+/** 기밀 VM 배치 까닭 표시(서버 `scheduler::not_confidential`)와 덧붙일 문구 */
+const CONFIDENTIAL_REASONS = [
+  ["(not_confidential_capable)", "errors.noNodeConfidential"],
+  ["(confidential_slots_full)", "errors.noNodeConfidentialSlots"],
+] as const;
+
 /** 오류를 사용자에게 보일 문장으로 바꾼다. API 오류는 `errors.<code>` 번역을 쓰고, 번역이 없으면 서버의 설명을 그대로 쓴다. */
 export function errorMessage(t: TFunction, error: unknown): string {
   if (error instanceof ApiError) {
@@ -39,6 +51,22 @@ export function errorMessage(t: TFunction, error: unknown): string {
     // 호스트 신뢰 강제(계획 105)로 거른 노드: 서버 까닭 글의 `node_untrusted` 표시에 무엇을 할지 덧붙인다.
     if (error.code === "no_node" && error.message.includes("node_untrusted")) {
       return `${codeMessage(t, error.code, error.message)} ${t("errors.noNodeUntrusted")}`;
+    }
+    // 기밀 VM(계획 106): 함께 쓸 수 없는 칸은 `details.conflicts`를 칸 이름으로, 배치 까닭(`no_node`·`no_capacity`)에는
+    // 할 일을 덧붙인다.
+    if (error.code === "confidential_conflicts" && isConflicts(error.details)) {
+      return t("errors.confidentialConflictsFields", {
+        fields: error.details.conflicts
+          .map((f) => t(`vmForm.confidentialField.${f}`, { defaultValue: f }))
+          .join(", "),
+      });
+    }
+    if (error.code === "no_node" || error.code === "no_capacity") {
+      for (const [mark, key] of CONFIDENTIAL_REASONS) {
+        if (error.message.includes(mark)) {
+          return `${codeMessage(t, error.code, error.message)} ${t(key)}`;
+        }
+      }
     }
     return codeMessage(t, error.code, error.message);
   }
