@@ -40,7 +40,8 @@
       "keyProviders": "Open key providers",
       "vmEdit": "Edit VM security",
       "encrypt": "Encrypt VM…",
-      "node": "Open node"
+      "node": "Open node",
+      "hostTrust": "Open host trust settings"
     },
     "check": {
       "lockdown": {
@@ -126,6 +127,34 @@
       "vm-hardened": {
         "title": "Hardened VM",
         "fix": "Make the VM hardened (edit the VM › Security): it then needs UEFI, Secure Boot, TPM and encryption and runs only on hardened nodes."
+      },
+      "host-tpm": {
+        "title": "Node TPM 2.0",
+        "fix": "Use a node with a TPM 2.0 chip (or firmware TPM) and turn it on in the firmware (UEFI) settings."
+      },
+      "measured-boot": {
+        "title": "Measured boot",
+        "fix": "Turn on the TPM in the firmware so it records the boot measurements (the kernel shows them in /sys/kernel/security/tpm0/binary_bios_measurements)."
+      },
+      "ima": {
+        "title": "IMA appraisal",
+        "fix": "Boot the node with ima_policy=tcb ima_appraise=enforce and sign the files with evmctl (see the security guide). Measure-only or log-only mode is a warning."
+      },
+      "kernel-lockdown": {
+        "title": "Kernel lockdown",
+        "fix": "Boot with Secure Boot (most distributions then lock down the kernel) or add lockdown=integrity to the kernel line."
+      },
+      "module-sig": {
+        "title": "Kernel module signatures enforced",
+        "fix": "Boot with Secure Boot or add module.sig_enforce=1 to the kernel line so the kernel loads only signed modules."
+      },
+      "node-trust": {
+        "title": "Host trust (TPM attestation)",
+        "fix": "Open the node and look at Host trust: approve a new node, or compare the PCRs of an untrusted one. Nodes without a TPM cannot be attested."
+      },
+      "host-trust": {
+        "title": "Host trust mode",
+        "fix": "In Settings > Host trust use audit (check and alert) or enforce (untrusted nodes take no new VMs)."
       }
     }
   }

@@ -3147,10 +3147,10 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     rig.env.cluster.create(&settings).await.unwrap();
     let engine = rig.engine();
     until("the default list", || !defaults_listed(&rig.env).is_empty()).await;
-    let all = orbivisor_types::alert::default_safety_rules();
+    let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3169,6 +3169,8 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
             "default-node-lockdown-overridden",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3182,7 +3184,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 16);
+    assert_eq!(names(&rig.env).len(), 18);
     engine.shutdown().await;
 }
 
@@ -3207,7 +3209,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
     until("the default list", || !defaults_listed(&rig.env).is_empty()).await;
     let mut listed = defaults_listed(&rig.env);
     listed.sort();
-    let mut all: Vec<String> = orbivisor_types::alert::default_safety_rules()
+    let mut all: Vec<String> = installable_defaults()
         .into_iter()
         .map(|(n, _)| n.to_string())
         .collect();
@@ -3231,6 +3233,8 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
             "default-node-lockdown-overridden",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3281,7 +3285,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 26);
+    assert_eq!(default_rules(&rig.env).len(), 26 + host_trust_defaults());
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3310,10 +3314,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 30
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 30 + host_trust_defaults()
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 30);
+    assert_eq!(default_rules(&rig.env).len(), 30 + host_trust_defaults());
     engine.shutdown().await;
 }
 
@@ -3346,7 +3350,10 @@ async fn lockdown_default_waits_for_the_last_node() {
             .filter(|r| r.spec.condition.is_lockdown())
             .count()
     };
-    until("the other defaults", || default_rules(&rig.env).len() == 29).await;
+    until("the other defaults", || {
+        default_rules(&rig.env).len() == 29 + host_trust_defaults()
+    })
+    .await;
     assert_eq!(lockdown(&rig.env), 0);
     let mut status = rig
         .env
@@ -3362,8 +3369,212 @@ async fn lockdown_default_waits_for_the_last_node() {
         .await
         .unwrap();
     until("the lockdown default", || lockdown(&rig.env) == 1).await;
-    assert_eq!(default_rules(&rig.env).len(), 30);
+    assert_eq!(default_rules(&rig.env).len(), 30 + host_trust_defaults());
     engine.shutdown().await;
+}
+
+/// 기능 이름 `features`(없으면 넣음)
+fn with_host_trust(mut features: Vec<String>) -> Vec<String> {
+    let ht = orbivisor_types::node::HOST_TRUST.to_string();
+    if !features.contains(&ht) {
+        features.push(ht);
+    }
+    features
+}
+
+/// 호스트 신뢰 규칙 둘(계획 105)은 마지막 노드가 `host-trust`를 알릴 때 깐다 — 다른 기능은 모두 아는 섞인 판에서 리더가
+/// "다 깔았다"고 멈추지 않는다(`install_defaults`의 `done`).
+#[tokio::test]
+async fn host_trust_defaults_wait_for_the_last_node() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let all: Vec<String> = with_host_trust(FEATURES.iter().map(|f| f.to_string()).collect());
+    let mut me = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(rig.env.node)
+        .unwrap()
+        .unwrap();
+    me.status.features = all.clone();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(rig.env.node, &me.status)
+        .await
+        .unwrap();
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: all
+                .iter()
+                .filter(|f| *f != orbivisor_types::node::HOST_TRUST)
+                .cloned()
+                .collect(),
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    let engine = rig.engine();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    let trust = |env: &Env| {
+        default_rules(env)
+            .iter()
+            .filter(|r| r.spec.condition.is_host_trust())
+            .count()
+    };
+    until("the other defaults", || default_rules(&rig.env).len() == 30).await;
+    assert_eq!(trust(&rig.env), 0);
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = all;
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    until("the host trust defaults", || trust(&rig.env) == 2).await;
+    assert_eq!(default_rules(&rig.env).len(), 32);
+    let severity = |name: &str| {
+        default_rules(&rig.env)
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap()
+            .spec
+            .severity
+    };
+    assert_eq!(
+        severity("default-node-untrusted"),
+        orbivisor_types::alert::Severity::Critical
+    );
+    assert_eq!(
+        severity("default-node-trust-unapproved"),
+        orbivisor_types::alert::Severity::Warning
+    );
+    engine.shutdown().await;
+}
+
+/// 계획 105: 호스트 신뢰가 켜져 있고 노드 판정이 `untrusted`면 `node_untrusted`가 울리고(값 글에 까닭과 다시 승인하는 길),
+/// trusted가 되면 풀린다. `node_trust_unapproved`는 unapproved에만 울린다.
+#[tokio::test]
+async fn an_untrusted_node_raises_node_untrusted() {
+    use orbivisor_types::host_trust::{
+        HostTrustMode, HostTrustSettings, NodeTrust, NodeTrustSpec, NodeTrustStatus, TrustVerdict,
+    };
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let me = rig.env.node;
+    let mut node = rig.env.cluster.get::<NodeSpec>(me).unwrap().unwrap();
+    node.status.features = with_host_trust(node.status.features);
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(me, &node.status)
+        .await
+        .unwrap();
+    let settings = Resource::new(
+        orbivisor_types::settings::SETTINGS_NAME,
+        orbivisor_types::settings::SettingsSpec {
+            host_trust: Some(HostTrustSettings {
+                mode: HostTrustMode::Audit,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    rig.env.cluster.create(&settings).await.unwrap();
+    let mut trust: NodeTrust = Resource::new("node1", NodeTrustSpec::default());
+    trust.id = me;
+    trust.status = NodeTrustStatus {
+        verdict: TrustVerdict::Untrusted,
+        reason: Some("PCR 4 changed since approval".into()),
+        changed_pcrs: vec![4],
+        ..Default::default()
+    };
+    rig.env.cluster.create(&trust).await.unwrap();
+    rig.rule(
+        "untrusted",
+        json!({"condition": {"kind": "node_untrusted"}, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    rig.rule(
+        "unapproved",
+        json!({"condition": {"kind": "node_trust_unapproved"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.starts_with("*[Orbivisor test] FIRING critical: untrusted on "),
+        "{text}"
+    );
+    assert!(text.contains("PCR 4 changed since approval"), "{text}");
+    assert!(text.contains("node trust approve node1"), "{text}");
+    let set = |verdict: TrustVerdict| {
+        let cluster = rig.env.cluster.clone();
+        async move {
+            let status = NodeTrustStatus {
+                verdict,
+                ..Default::default()
+            };
+            cluster
+                .update_status::<NodeTrustSpec>(me, &status)
+                .await
+                .unwrap();
+        }
+    };
+    set(TrustVerdict::Trusted).await;
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/untrusted").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_, rule) = admin.get("/alert-rules/unapproved").await;
+    assert!(
+        rule["status"]["active"]
+            .as_array()
+            .is_none_or(|a| a.is_empty()),
+        "{rule}"
+    );
+    set(TrustVerdict::Unapproved).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/unapproved").await;
+        if rule["status"]["active"][0]["subject"]["name"] == "node1" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 기본 호스트 신뢰 규칙 둘(계획 105)은 모든 노드가 `host-trust`를 알 때 깔린다 — 시험 노드가 알리는 `FEATURES`에 있을 때만
+/// (노드가 알리기 시작하는 105-2 전후로 같은 시험이 맞게).
+fn host_trust_defaults() -> usize {
+    if FEATURES.contains(&orbivisor_types::node::HOST_TRUST) {
+        2
+    } else {
+        0
+    }
+}
+
+/// 시험 노드(`FEATURES`)가 깔 수 있는 기본 규칙 — 호스트 신뢰 둘은 `FEATURES`에 `host-trust`가 있을 때만
+fn installable_defaults() -> Vec<(&'static str, orbivisor_types::alert::AlertRuleSpec)> {
+    orbivisor_types::alert::default_safety_rules()
+        .into_iter()
+        .filter(|(_, s)| host_trust_defaults() > 0 || !s.condition.is_host_trust())
+        .collect()
 }
 
 fn defaults_marked(env: &Env) -> bool {
@@ -3444,7 +3655,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     // 계획 82: 깐 이름 목록(사용자가 먼저 만든 같은 이름도 깐 것으로 적는다)
     let mut listed = defaults_listed(&rig.env);
     listed.sort();
-    let mut all: Vec<String> = orbivisor_types::alert::default_safety_rules()
+    let mut all: Vec<String> = installable_defaults()
         .into_iter()
         .map(|(n, _)| n.to_string())
         .collect();
@@ -3479,6 +3690,8 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-link-down",
             "default-node-lockdown-overridden",
             "default-node-offline",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3508,7 +3721,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 28);
+    assert_eq!(default_rules(&rig.env).len(), 28 + host_trust_defaults());
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4157,7 +4370,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4)
-    assert_eq!(default_rules(&rig.env).len(), 30);
+    assert_eq!(default_rules(&rig.env).len(), 30 + host_trust_defaults());
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4180,7 +4393,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 29);
+    assert_eq!(default_rules(&rig.env).len(), 29 + host_trust_defaults());
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }

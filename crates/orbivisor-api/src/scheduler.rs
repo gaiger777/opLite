@@ -79,6 +79,9 @@ pub struct Inventory {
     pub node_groups: Vec<NodeGroup>,
     /// 폴더 id → 부모(계획 101 — 예약 `for: folder`의 하위 트리 판정). 그런 예약이 있는 그룹이 없으면 읽지 않아 비어 있다.
     pub folder_parents: BTreeMap<Uuid, Option<Uuid>>,
+    /// 호스트 신뢰 `enforce`(계획 105 §3.5)에서 VM을 새로 받지 못하는 노드(판정이 `trusted`가 아님) → 까닭. 모드가
+    /// enforce가 아니면 비었다.
+    pub untrusted: BTreeMap<Uuid, String>,
 }
 
 /// 풀어 둔 CPU 카탈로그(이름 = 내용의 해시라 한 번 풀면 바뀌지 않는다). `Inventory::load`는 VM API·HA·균형 조정·건강
@@ -194,6 +197,12 @@ impl Inventory {
             .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
             .map(|s| s.spec);
         inv.limits = settings.as_ref().and_then(|s| s.overcommit.clone());
+        let trust_mode = settings.as_ref().map(|s| s.host_trust().mode);
+        inv.untrusted = crate::host_trust::untrusted_nodes(
+            cluster,
+            trust_mode.unwrap_or_default(),
+            &inv.nodes,
+        )?;
         // 업그레이드 중에는 작업자도 CPU를 보지 않는다(카탈로그·기준도 아직 없다).
         if all_have(&inv.nodes, CPU_MODELS) {
             inv.cpu_catalogs = node_catalogs(cluster, &inv.nodes)?;
@@ -210,6 +219,16 @@ impl Inventory {
                 .unwrap_or_default();
         }
         Ok(inv)
+    }
+
+    /// 호스트 신뢰 `enforce`에서 노드가 VM을 새로 받지 못하면 그 까닭(`node_untrusted`, 계획 105 §3.5)
+    pub(crate) fn not_trusted(&self, node: &Node) -> Option<String> {
+        self.untrusted.get(&node.id).map(|why| {
+            format!(
+                "node {:?} is not trusted: {why} (node_untrusted: host trust is enforced)",
+                node.name
+            )
+        })
     }
 
     /// 노드 `node`의 CPU 해석 문맥. 작업자가 켤 때 쓰는 것과 같은 규칙이다([`CpuContext::from_parts`]) — 그래야 고른
@@ -1840,6 +1859,9 @@ fn base_fits(
     if let Some(why) = not_hardened(spec, node) {
         return Err(why);
     }
+    if let Some(why) = inv.not_trusted(node) {
+        return Err(why);
+    }
     if let Some(kek) = missing_kek(spec, inv, node) {
         return Err(format!(
             "node {name:?} does not have the key encryption key {kek:?} of the encrypted VM (key provider unreachable or the key not shared yet)"
@@ -2092,6 +2114,7 @@ mod tests {
             crypto: None,
             lockdown: None,
             security: None,
+            attestation: None,
             sdn: None,
             qos: false,
             topology: None,

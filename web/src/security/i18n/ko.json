@@ -40,7 +40,8 @@
       "keyProviders": "키 공급자 열기",
       "vmEdit": "VM 보안 고치기",
       "encrypt": "VM 암호화…",
-      "node": "노드 열기"
+      "node": "노드 열기",
+      "hostTrust": "호스트 신뢰 설정 열기"
     },
     "check": {
       "lockdown": {
@@ -126,6 +127,34 @@
       "vm-hardened": {
         "title": "강화 VM",
         "fix": "VM을 강화 VM으로 바꿉니다(VM 고치기 › 보안): UEFI·Secure Boot·TPM·암호화가 있어야 하고 강화 노드에서만 돕니다."
+      },
+      "host-tpm": {
+        "title": "노드 TPM 2.0",
+        "fix": "TPM 2.0 칩(또는 펌웨어 TPM)이 있는 노드를 쓰고 펌웨어(UEFI) 설정에서 켭니다."
+      },
+      "measured-boot": {
+        "title": "측정 부팅",
+        "fix": "펌웨어에서 TPM을 켜 부팅 측정값을 기록하게 합니다(커널은 /sys/kernel/security/tpm0/binary_bios_measurements로 보입니다)."
+      },
+      "ima": {
+        "title": "IMA 평가",
+        "fix": "노드를 ima_policy=tcb ima_appraise=enforce로 부팅하고 evmctl로 파일에 서명합니다(보안 안내서). 측정만·기록만은 경고입니다."
+      },
+      "kernel-lockdown": {
+        "title": "커널 lockdown",
+        "fix": "Secure Boot로 부팅하거나(대부분 배포판이 그때 커널을 잠급니다) 커널 인자에 lockdown=integrity를 더합니다."
+      },
+      "module-sig": {
+        "title": "커널 모듈 서명 강제",
+        "fix": "Secure Boot로 부팅하거나 커널 인자에 module.sig_enforce=1을 더해 서명된 모듈만 올리게 합니다."
+      },
+      "node-trust": {
+        "title": "호스트 신뢰(TPM 증명)",
+        "fix": "노드 화면의 호스트 신뢰를 봅니다: 새 노드는 승인하고, 신뢰 안 됨이면 PCR을 비교합니다. TPM이 없는 노드는 증명할 수 없습니다."
+      },
+      "host-trust": {
+        "title": "호스트 신뢰 모드",
+        "fix": "설정 › 호스트 신뢰에서 audit(확인·경보)나 enforce(신뢰 안 된 노드는 새 VM을 받지 않음)를 씁니다."
       }
     }
   }

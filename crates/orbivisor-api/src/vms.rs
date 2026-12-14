@@ -258,6 +258,10 @@ fn starts_on(
     if let Some(why) = crate::scheduler::not_hardened(&vm.spec, node) {
         return Err(why);
     }
+    // 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된 노드에서만 켠다.
+    if let Some(why) = inv.not_trusted(node) {
+        return Err(why);
+    }
     cpu_receives(vm, inv, node)?;
     numa_receives(vm, inv, node)
 }
@@ -608,11 +612,13 @@ pub(crate) fn prepare_with(
         check_firewall(node, &vm.spec, &inv.networks)?;
         check_qos_node(node, &vm.spec, &inv.networks)?;
         check_cdrom_node(&inv, node, &vm.spec, current)?;
-        // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다(이미 그 노드에서 도는 VM은 막지 않는다).
+        // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다. 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된
+        // 노드여야 한다(둘 다 이미 그 노드에서 도는 VM은 막지 않는다).
         if vm.spec.power == PowerState::Running
             && current
                 .is_none_or(|v| v.spec.power != PowerState::Running || v.spec.node != Some(node_id))
-            && let Some(why) = crate::scheduler::not_hardened(&vm.spec, node)
+            && let Some(why) =
+                crate::scheduler::not_hardened(&vm.spec, node).or_else(|| inv.not_trusted(node))
         {
             return Err(ApiError::conflict("no_node", why));
         }

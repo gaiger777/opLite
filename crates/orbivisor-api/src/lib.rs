@@ -66,6 +66,7 @@ mod ha_health;
 mod ha_tree;
 pub mod health;
 mod history;
+pub mod host_trust;
 mod images;
 mod incoming;
 pub mod inventory;
@@ -191,6 +192,7 @@ pub use gpu_status::{GpuStatusKeeper, GpuStatusKeeperConfig, GpuStatusTicker};
 pub use h2::h2_compatible;
 pub use ha::{HaManager, HaManagerConfig, LEASE_EXPIRED, RecoveryWriter};
 pub use health::RuntimeProbe;
+pub use host_trust::{HostTrustKeeper, HostTrustKeeperConfig, HostTrustTicker, TrustTiming};
 pub use incoming::{IncomingConfig, IncomingMigrations};
 pub use janitor::{ClusterJanitor, ClusterJanitorConfig};
 pub use key_ring::{KeyRing, KeyRingKeeper, KeyRingKeeperConfig};
@@ -344,6 +346,13 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             node_hardware::delete_hardware_settings
         ))
         .routes(routes!(node_hardware::test_hardware_settings))
+        // 호스트 신뢰(계획 105)
+        .routes(routes!(host_trust::get_node_trust))
+        .routes(routes!(host_trust::list_node_trust))
+        .routes(routes!(
+            host_trust::approve_node_trust,
+            host_trust::revoke_node_trust
+        ))
         // 노드 전원 관리(계획 93-5)
         .routes(routes!(
             node_power::get_power_settings,

@@ -1002,6 +1002,18 @@ impl Engine {
                         None => continue,
                     }
                 }
+                // 호스트 신뢰(계획 105 §3.5): 설정과 `NodeTrust` 판정. 읽지 못하면 그대로 둔다.
+                AlertCondition::NodeUntrusted | AlertCondition::NodeTrustUnapproved => {
+                    match trust_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -1272,8 +1284,9 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH, LOCKDOWN,
-            LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
+            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH,
+            HOST_TRUST, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN,
+            all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1291,6 +1304,7 @@ impl Engine {
         let gpu = all_have(nodes, GPU);
         let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
         let lockdown = all_have(nodes, LOCKDOWN);
+        let host_trust = all_have(nodes, HOST_TRUST);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1301,6 +1315,7 @@ impl Engine {
                 && (gpu || !spec.condition.is_gpu())
                 && (disk_encryption || !spec.condition.is_disk_encryption())
                 && (lockdown || !spec.condition.is_lockdown())
+                && (host_trust || !spec.condition.is_host_trust())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1335,7 +1350,8 @@ impl Engine {
             && dpm
             && gpu
             && disk_encryption
-            && lockdown;
+            && lockdown
+            && host_trust;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2768,6 +2784,65 @@ pub(super) fn lockdown_findings(
                             n.name
                         )),
                         (None, false) => None,
+                    });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
+}
+
+/// 호스트 신뢰(계획 105 §3.5): 설정 모드가 `off`가 아닐 때 위트니스 아닌 노드마다 판정이 `untrusted`(`node_untrusted`)나
+/// `unapproved`(`node_trust_unapproved`)인지. 값 글은 까닭과 할 일. 읽지 못하면 `None`이다.
+pub(super) fn trust_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::host_trust::{HostTrustMode, NodeTrustSpec, TrustVerdict};
+    let on = crate::settings::current(cluster)
+        .ok()?
+        .spec
+        .host_trust()
+        .mode
+        != HostTrustMode::Off;
+    let want = match spec.condition {
+        AlertCondition::NodeUntrusted => TrustVerdict::Untrusted,
+        _ => TrustVerdict::Unapproved,
+    };
+    let trusts = if on {
+        cluster.list::<NodeTrustSpec>().ok()?.1
+    } else {
+        Vec::new()
+    };
+    Some(
+        nodes
+            .iter()
+            .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+            .map(|n| {
+                let detail = trusts
+                    .iter()
+                    .find(|t| t.id == n.id && t.status.verdict == want)
+                    .map(|t| match want {
+                        TrustVerdict::Untrusted => format!(
+                            "Node {} is not trusted: {}; if this is an expected firmware or kernel change, \
+                             review the PCR values and approve the node again (orbivisorctl node trust approve {})",
+                            n.name,
+                            t.status.reason.as_deref().unwrap_or("the TPM quote does not match"),
+                            n.name
+                        ),
+                        _ => format!(
+                            "Node {} is not approved for host trust yet: review its PCR values and approve it \
+                             (orbivisorctl node trust approve {})",
+                            n.name, n.name
+                        ),
                     });
                 let subject = AlertSubject {
                     kind: SubjectKind::Node,

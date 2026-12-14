@@ -539,6 +539,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
         crypto: None,
         lockdown: None,
         security: None,
+        attestation: None,
         sdn: None,
         qos: false,
         topology: None,

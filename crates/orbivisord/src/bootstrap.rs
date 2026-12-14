@@ -328,10 +328,13 @@ async fn record_node(
         let lockdown = status.lockdown.take();
         // 보안 사실(계획 104 §3)도 검사 루프가 쓴다.
         let security = status.security.take();
+        // TPM quote(계획 105)는 attest 루프가 새 challenge에만 쓴다.
+        let attestation = status.attestation.take();
         *status = NodeStatus {
             crypto: None,
             lockdown,
             security,
+            attestation,
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
@@ -1301,6 +1304,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1405,6 +1409,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1528,6 +1533,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1830,6 +1836,7 @@ pub(crate) mod tests {
                     "disk-encryption",
                     "lockdown",
                     "hardened-vm",
+                    "host-trust",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

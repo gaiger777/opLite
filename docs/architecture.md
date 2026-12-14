@@ -227,7 +227,7 @@ HA watchdog(노드 재부팅)과 systemd watchdog(데몬 재시작)의 관계는
 | `[migration] ports` | `60000-60099` | QEMU 마이그레이션·NBD(`config.rs:1812`) |
 
 설정 절: `[hypervisor] [reconciler] [schedule] [janitor] [backup] [replication] [pools] [migration] [ha] [network]
-[updates] [telemetry] [audit] [remotes] [runtime] [api] [vip] [web] [node] [ceph] [download] [metrics] [sdn]`
+[updates] [telemetry] [audit] [remotes] [runtime] [api] [vip] [web] [node] [ceph] [download] [metrics] [sdn] [attest]`
 (`config.rs:63-106`). 예시는 `packaging/deb/orbivisord.toml.example`.
 
 `data_dir` 아래:

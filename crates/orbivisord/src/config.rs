@@ -120,6 +120,8 @@ pub struct Config {
     pub acme: AcmeSection,
     #[serde(default)]
     pub flows: FlowsSection,
+    #[serde(default)]
+    pub attest: AttestSection,
     /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`·`dpm-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
     /// 키로 거부한다.
     #[cfg(any(
@@ -1168,6 +1170,28 @@ impl Default for WebSection {
 
 fn default_web_enabled() -> bool {
     true
+}
+
+/// 호스트 신뢰의 TPM quote(계획 105 §3.2, Linux). 위트니스는 쓰지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttestSection {
+    /// tpm2-tools의 TCTI(`TPM2TOOLS_TCTI`). 기본은 커널 리소스 관리자 `device:/dev/tpmrm0`, 물리 TPM이 없는 시험·실험실은
+    /// `swtpm:host=127.0.0.1,port=2321`.
+    #[serde(default = "default_attest_tcti")]
+    pub tcti: String,
+}
+
+impl Default for AttestSection {
+    fn default() -> Self {
+        Self {
+            tcti: default_attest_tcti(),
+        }
+    }
+}
+
+fn default_attest_tcti() -> String {
+    "device:/dev/tpmrm0".into()
 }
 
 /// URL에서 받기(`volume download`·`iso download`, 계획 57)
@@ -3282,6 +3306,19 @@ mod tests {
         assert!(c.download.allow_private);
         assert!(
             toml::from_str::<Config>("name = \"n\"\naddress = \"h\"\n[download]\nprivate = true")
+                .is_err()
+        );
+    }
+
+    /// 계획 105: `[attest] tcti`는 기본이 커널 리소스 관리자다.
+    #[test]
+    fn attest_section() {
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(c.attest.tcti, "device:/dev/tpmrm0");
+        let c = parse("name = \"n\"\naddress = \"h\"\n[attest]\ntcti = \"swtpm:port=2321\"");
+        assert_eq!(c.attest.tcti, "swtpm:port=2321");
+        assert!(
+            toml::from_str::<Config>("name = \"n\"\naddress = \"h\"\n[attest]\ndevice = \"x\"")
                 .is_err()
         );
     }

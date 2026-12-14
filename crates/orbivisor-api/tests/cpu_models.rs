@@ -522,6 +522,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
         crypto: None,
         lockdown: None,
         security: None,
+        attestation: None,
         sdn: None,
         qos: false,
         topology: None,

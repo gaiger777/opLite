@@ -25,6 +25,7 @@ use orbivisor_driver::{Hypervisor, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, ProbeErro
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::ha_check::tree::{HaCondition, leaf_name};
 use orbivisor_types::ha_check::{AUTO_PREFIX, CheckReport, CheckState, HaCheckSpec, HaCheckTarget};
+use orbivisor_types::host_trust::NodeAttestation;
 use orbivisor_types::lockdown::{LockdownSettings, NodeLockdown};
 use orbivisor_types::node::{
     BondState, BondStatus, FirmwareCaps, HA_CHECKS, LldpNeighbor, NodeHotplug, NodeInterface,
@@ -39,6 +40,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::attest::AttestEnv;
 use crate::bootstrap;
 use crate::cpu::{self, CpuWatch, Probed};
 use crate::lockdown::LockdownEnv;
@@ -66,6 +68,10 @@ const BOND_ALERT_EVERY: Duration = Duration::from_secs(600);
 const LOCKDOWN_EVERY: u32 = 12;
 /// 보안 사실을 다시 읽는 회차 수(5분, 계획 104 §3)
 const SECURITY_EVERY: u32 = 60;
+/// TPM quote 하나(AK 읽기·만들기 포함)의 시간 한도(계획 105 §3.2)
+const ATTEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// quote가 실패한 뒤 다시 하기까지의 회차 수(60초 — 리더는 challenge에 2분을 기다린다)
+const ATTEST_RETRY: u32 = 12;
 
 /// 검사기 설정
 #[derive(Debug, Clone)]
@@ -96,6 +102,9 @@ pub struct CheckerConfig {
     pub lockdown: Option<LockdownEnv>,
     /// 보안 사실 수집(계획 104 §3, Linux). None이면 하지 않고 `NodeStatus.security`를 건드리지 않는다.
     pub security: Option<SecurityEnv>,
+    /// TPM quote로 리더의 challenge에 답하기(계획 105 §3.2, Linux). None이면 하지 않고 `NodeStatus.attestation`을 건드리지
+    /// 않는다.
+    pub attest: Option<AttestEnv>,
 }
 
 /// 디렉터리 풀 probe. 시험은 멈추는 가짜로 바꾼다.
@@ -224,6 +233,8 @@ pub struct State {
     lockdown: Option<LockdownWatch>,
     /// 보안 사실 수집(계획 104). 없으면 하지 않는다.
     security: Option<SecurityWatch>,
+    /// 리더의 challenge에 TPM quote로 답하기(계획 105). 없으면 하지 않는다.
+    attest: Option<AttestWatch>,
 }
 
 /// 잠금 모드를 [`LOCKDOWN_EVERY`] 회차(60초)마다, 설정이나 비상 해제 표시가 바뀌면 곧바로 맞춘다(설계 §2.2). 맞추기는 명령을
@@ -316,6 +327,90 @@ impl SecurityWatch {
     }
 }
 
+/// 리더의 challenge에 TPM quote로 답한다(계획 105 §3.2): 호스트 신뢰 모드가 off가 아니고 이 노드의 `NodeTrust`에 아직
+/// 답하지 않은 nonce가 있으면 quote를 따로 돌린다([`ATTEST_TIMEOUT`]). 같은 nonce에는 다시 하지 않고, 실패하면
+/// [`ATTEST_RETRY`] 회차 뒤 다시 한다.
+pub struct AttestWatch {
+    env: AttestEnv,
+    /// 마지막으로 답한 nonce(다시 시작하면 노드 상태의 attestation에서)
+    answered: Option<String>,
+    /// 도는 quote(그 nonce)
+    task: Option<(String, JoinHandle<Result<NodeAttestation, String>>)>,
+    /// 다시 하기까지 남은 회차
+    wait: u32,
+    /// 마지막 오류(같은 오류를 되풀이해 적지 않는다)
+    error: Option<String>,
+    /// 새로 만든 quote(쓰지 않았으면 — 노드 상태와 같으면 쓰지 않는다)
+    report: Option<NodeAttestation>,
+    /// AK·quote를 실제로 해 본 결과(`NodeSecurity.attest_ready`를 덮어씀). 모드가 off거나 아직 해 보지 않았으면 None.
+    ready: Option<bool>,
+}
+
+impl AttestWatch {
+    pub fn new(env: AttestEnv, answered: Option<String>) -> Self {
+        Self {
+            env,
+            answered,
+            task: None,
+            wait: 0,
+            error: None,
+            report: None,
+            ready: None,
+        }
+    }
+
+    async fn poll(&mut self, want: Option<(String, Vec<u8>)>) {
+        if let Some((_, task)) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            let (nonce, task) = self.task.take().unwrap();
+            match task.await {
+                Ok(Ok(att)) => {
+                    tracing::info!(nonce = %nonce, "answered the host trust challenge");
+                    self.answered = Some(nonce);
+                    self.report = Some(att);
+                    self.ready = Some(true);
+                    self.error = None;
+                }
+                Ok(Err(e)) => {
+                    if self.error.as_ref() != Some(&e) {
+                        tracing::warn!(error = %e, "cannot quote the TPM for the host trust challenge");
+                    }
+                    self.error = Some(e);
+                    self.ready = Some(false);
+                    self.wait = ATTEST_RETRY;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "the TPM quote failed");
+                    self.wait = ATTEST_RETRY;
+                }
+            }
+        }
+        let Some((nonce, pcrs)) = want else {
+            self.ready = None;
+            return;
+        };
+        if self.answered.as_ref() == Some(&nonce) {
+            return;
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        let env = self.env.clone();
+        let asked = nonce.clone();
+        self.task = Some((
+            nonce,
+            tokio::spawn(async move {
+                tokio::time::timeout(ATTEST_TIMEOUT, crate::attest::quote(&env, &asked, &pcrs))
+                    .await
+                    .unwrap_or_else(|_| Err("the TPM quote timed out".into()))
+            }),
+        ));
+    }
+}
+
 /// `lldpcli`(계획 75): 처음 쓸 때 `PATH`에서 찾고, 없으면 [`LLDPCLI_SEARCH_EVERY`]마다 다시 찾는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Lldpcli {
@@ -380,6 +475,14 @@ impl State {
             .collect();
         let lockdown = config.lockdown.clone().map(LockdownWatch::new);
         let security = config.security.clone().map(SecurityWatch::new);
+        // 다시 시작한 뒤 이미 답한 nonce에 다시 답하지 않게 저장된 attestation의 nonce를 둔다.
+        let attest = config.attest.clone().map(|env| {
+            let answered = match cluster.get::<NodeSpec>(node) {
+                Ok(Some(me)) => me.status.attestation.map(|a| a.nonce),
+                _ => None,
+            };
+            AttestWatch::new(env, answered)
+        });
         Self {
             cluster,
             node,
@@ -411,6 +514,7 @@ impl State {
             pins: None,
             lockdown,
             security,
+            attest,
         }
     }
 
@@ -934,10 +1038,20 @@ impl State {
                 status.lockdown = report.clone();
                 changed = true;
             }
-            if let Some(facts) = self.security.as_ref().and_then(|w| w.report.as_ref())
-                && status.security.as_ref() != Some(facts)
+            if let Some(mut facts) = self.security.as_ref().and_then(|w| w.report.clone()) {
+                // AK·quote를 해 본 결과가 장치·도구 확인보다 앞선다(계획 105 §3.2).
+                if let Some(ready) = self.attest.as_ref().and_then(|w| w.ready) {
+                    facts.attest_ready = Some(ready);
+                }
+                if status.security.as_ref() != Some(&facts) {
+                    status.security = Some(facts);
+                    changed = true;
+                }
+            }
+            if let Some(att) = self.attest.as_ref().and_then(|w| w.report.as_ref())
+                && status.attestation.as_ref() != Some(att)
             {
-                status.security = Some(facts.clone());
+                status.attestation = Some(att.clone());
                 changed = true;
             }
             if let Some(s) = &node_sdn
@@ -1021,6 +1135,13 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
     }
     if let Some(watch) = &mut state.security {
         watch.poll().await;
+    }
+    if let Some(watch) = &mut state.attest {
+        // 설정·challenge를 읽지 못하면 이번 회차는 건너뛴다.
+        match crate::attest::wanted(&state.cluster, state.node) {
+            Ok(want) => watch.poll(want).await,
+            Err(e) => tracing::warn!(error = %e, "cannot read the host trust challenge"),
+        }
     }
     state.resolve_hosts().await;
     state.refresh_interfaces().await;
@@ -1512,6 +1633,7 @@ mod tests {
                     qemu_isolation: None,
                     lockdown: None,
                     security: None,
+                    attest: None,
                     sdn: None,
                 },
                 self.audit.clone(),
@@ -1646,9 +1768,11 @@ mod tests {
         std::fs::write(dir.join("sys/fs/selinux/enforce"), "1").unwrap();
         let mut watch = SecurityWatch::new(SecurityEnv {
             sys: dir.join("sys"),
+            proc: dir.join("proc"),
             sshd: dir.join("none/sshd"),
             timedatectl: dir.join("none/timedatectl"),
             systemctl: dir.join("none/systemctl"),
+            attest: None,
         });
         watch.poll().await;
         while !watch.task.as_ref().unwrap().is_finished() {
@@ -1670,6 +1794,152 @@ mod tests {
         let watch = state.security.as_ref().unwrap();
         assert!(watch.task.is_none());
         assert_eq!(watch.wait, SECURITY_EVERY - 3);
+    }
+
+    /// 호스트 신뢰(계획 105 §3.2): 모드가 off면 challenge가 있어도 quote하지 않는다. 켜면 새 nonce에 한 번 quote해 끝난 뒤
+    /// 회차에 `attestation`을 쓰고(`attest_ready`도 참), 같은 nonce에는 다시 하지 않는다. 다시 시작한 감시는 저장된 nonce를
+    /// 답한 것으로 본다. 새 nonce면 다시 한다.
+    #[tokio::test]
+    async fn challenges_are_answered_once_per_nonce() {
+        use orbivisor_types::host_trust::{
+            Challenge, HostTrustMode, HostTrustSettings, NodeTrust, NodeTrustSpec, NodeTrustStatus,
+        };
+        use orbivisor_types::settings::{SETTINGS_NAME, Settings, SettingsSpec};
+
+        let s = setup().await;
+        let fake = crate::attest::tests::Fake::new();
+        let mut state = s.state(&[]);
+        let quotes = || {
+            std::fs::read_to_string(fake.dir.join("log"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("tpm2_quote"))
+                .count()
+        };
+        let mut trust: NodeTrust = Resource::new("n1", NodeTrustSpec::default());
+        trust.id = s.node;
+        trust.status.challenge = Some(Challenge {
+            nonce: "01".repeat(32),
+            issued_at: 1,
+        });
+        s.cluster.create(&trust).await.unwrap();
+        // 보안 사실이 이미 읽혀 있다(장치·도구 확인은 거짓).
+        let mut security = SecurityWatch::new(SecurityEnv {
+            sys: s.dir.path().join("none"),
+            proc: s.dir.path().join("none"),
+            sshd: "/nonexistent/sshd".into(),
+            timedatectl: "/nonexistent/timedatectl".into(),
+            systemctl: "/nonexistent/systemctl".into(),
+            attest: None,
+        });
+        security.report = Some(NodeSecurity {
+            attest_ready: Some(false),
+            ..Default::default()
+        });
+        security.wait = SECURITY_EVERY;
+        state.security = Some(security);
+        state.attest = Some(AttestWatch::new(fake.env.clone(), None));
+        let settle = |state: &mut State| {
+            let watch = state.attest.as_ref().unwrap();
+            watch.task.as_ref().map(|(_, t)| t.is_finished())
+        };
+        // 모드 off
+        run_once(&mut state).await;
+        assert!(settle(&mut state).is_none());
+        assert_eq!(quotes(), 0);
+        let mut settings: Settings = Resource::new(
+            SETTINGS_NAME,
+            SettingsSpec {
+                host_trust: Some(HostTrustSettings {
+                    mode: HostTrustMode::Audit,
+                    pcrs: vec![0, 7],
+                }),
+                ..Default::default()
+            },
+        );
+        settings.id = Uuid::new_v4();
+        s.cluster.create(&settings).await.unwrap();
+        run_once(&mut state).await;
+        while settle(&mut state) == Some(false) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(quotes(), 1);
+        run_once(&mut state).await;
+        let node = s.node();
+        let att = node.status.attestation.unwrap();
+        assert_eq!(att.nonce, "01".repeat(32));
+        assert_eq!(att.pcrs.keys().copied().collect::<Vec<_>>(), [0, 7]);
+        assert_eq!(node.status.security.unwrap().attest_ready, Some(true));
+        let revision = s.node().revision;
+        run_once(&mut state).await;
+        run_once(&mut state).await;
+        assert_eq!(quotes(), 1);
+        assert_eq!(s.node().revision, revision);
+        // 다시 시작: 저장된 nonce에는 답하지 않는다.
+        let mut config = s.state(&[]).config;
+        config.attest = Some(fake.env.clone());
+        let mut state = State::new(s.cluster.clone(), "n1".into(), config, s.audit.clone());
+        state.ip = "/nonexistent/ip".into();
+        state.lldpcli = Lldpcli::Missing(Instant::now());
+        assert_eq!(
+            state.attest.as_ref().unwrap().answered,
+            Some("01".repeat(32))
+        );
+        run_once(&mut state).await;
+        assert!(settle(&mut state).is_none());
+        // 새 challenge
+        s.cluster
+            .update_status::<NodeTrustSpec>(
+                s.node,
+                &NodeTrustStatus {
+                    challenge: Some(Challenge {
+                        nonce: "02".repeat(32),
+                        issued_at: 2,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        run_once(&mut state).await;
+        while settle(&mut state) == Some(false) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        run_once(&mut state).await;
+        assert_eq!(quotes(), 2);
+        assert_eq!(s.node().status.attestation.unwrap().nonce, "02".repeat(32));
+    }
+
+    /// quote가 실패하면 `attest_ready`를 거짓으로 쓰고 [`ATTEST_RETRY`] 회차 뒤에 다시 한다.
+    #[tokio::test]
+    async fn a_failed_quote_is_retried_later() {
+        let fake = crate::attest::tests::Fake::new();
+        std::fs::write(fake.dir.join("fail-tpm2_quote"), "").unwrap();
+        let mut watch = AttestWatch::new(fake.env.clone(), None);
+        let want = Some(("03".repeat(32), vec![0]));
+        watch.poll(want.clone()).await;
+        while !watch.task.as_ref().unwrap().1.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        watch.poll(want.clone()).await;
+        assert!(watch.task.is_none());
+        assert_eq!(watch.ready, Some(false));
+        assert!(watch.error.as_ref().unwrap().contains("tpm2_quote broke"));
+        // 결과를 거둔 회차도 기다림에 든다.
+        assert_eq!(watch.wait, ATTEST_RETRY - 1);
+        for _ in 1..ATTEST_RETRY {
+            watch.poll(want.clone()).await;
+            assert!(watch.task.is_none());
+        }
+        watch.poll(want.clone()).await;
+        assert!(watch.task.is_some());
+        // 모드를 끄면 결과를 잊는다(장치·도구 확인을 그대로 쓴다).
+        while !watch.task.as_ref().unwrap().1.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        watch.poll(None).await;
+        assert_eq!(watch.ready, None);
+        assert!(watch.report.is_none());
     }
 
     /// 탐침을 마친 CPU 감시(MockHypervisor)

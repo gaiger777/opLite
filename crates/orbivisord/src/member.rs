@@ -231,6 +231,8 @@ struct Services {
     sdn_auto: orbivisor_api::SdnAutoKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
+    /// 리더가 노드 TPM quote를 검증해 호스트 신뢰를 판정한다(계획 105).
+    host_trust: orbivisor_api::HostTrustKeeper,
     /// 모든 노드가 키 공급자의 KEK를 받아 두고 노드 상태 `crypto`를 쓴다(계획 103).
     keys: orbivisor_api::KeyRingKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
@@ -329,6 +331,7 @@ impl Services {
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
         self.gpu_status.shutdown().await;
+        self.host_trust.shutdown().await;
         self.keys.shutdown().await;
         self.power.shutdown().await;
         if let Some(h) = self.http01 {
@@ -1274,9 +1277,12 @@ impl Member {
         let fence_watch = on(&rt.work, || {
             FenceWatch::spawn(cluster.clone(), peers.clone(), node)
         });
-        // 잠금 모드 맞추기와 보안 사실 수집(계획 104)은 Linux만
+        // 잠금 모드 맞추기와 보안 사실 수집(계획 104), TPM quote(계획 105)는 Linux만
         let lockdown =
             cfg!(target_os = "linux").then(|| crate::lockdown::LockdownEnv::new(&config.data_dir));
+        let attest = lockdown
+            .as_ref()
+            .map(|_| crate::attest::AttestEnv::new(&config.attest.tcti, &config.data_dir));
         let health = on(&rt.work, || {
             HealthChecker::spawn(
                 cluster.clone(),
@@ -1295,10 +1301,11 @@ impl Member {
                     qos: Some(host_qos),
                     qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
-                    security: lockdown
-                        .as_ref()
-                        .map(|l| crate::security::SecurityEnv::new(&config.checker_net().sys, l)),
+                    security: lockdown.as_ref().map(|l| {
+                        crate::security::SecurityEnv::new(&config.checker_net(), l, attest.clone())
+                    }),
                     lockdown,
+                    attest,
                 },
                 state.audit.clone(),
                 Some(cpu_watch),
@@ -1345,6 +1352,10 @@ impl Member {
         // GPU 상태: 리더가 노드 그룹 멤버·GPU 풀 상태를 바뀔 때만 쓴다(계획 94-3).
         let gpu_status = on(&rt.work, || {
             orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
+        });
+        // 호스트 신뢰: 리더가 challenge를 내고 quote를 판정한다(계획 105-3).
+        let host_trust = on(&rt.work, || {
+            orbivisor_api::HostTrustKeeper::spawn(state.clone(), Default::default())
         });
         // 키 고리: 키 공급자의 KEK가 이 노드에 없으면 다른 노드에게 받는다(계획 103).
         let keys = on(&rt.work, || {
@@ -1474,6 +1485,7 @@ impl Member {
                 drift,
                 sdn_auto,
                 gpu_status,
+                host_trust,
                 keys,
                 power,
                 http01,

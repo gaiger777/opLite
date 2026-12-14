@@ -665,6 +665,9 @@ enum NodeCmd {
         #[command(subcommand)]
         cmd: crate::gpu::NodeGpuCmd,
     },
+    /// 호스트 신뢰(계획 105): 판정·까닭·PCR 비교 표. `approve <node>`(admin — 이름 확인)는 지금 TPM 상태를 승인하고
+    /// `revoke <node>`는 승인을 거둔다.
+    Trust(crate::host_trust::NodeTrustArgs),
     /// 노드 전력(계획 93-1): 지금 W·원천(BMC·IPMI·hwmon 전력계·RAPL·모델)·나이, 유휴 W, 원천마다 값, WoL 포트.
     /// 원천·유휴/최대 W는 `node hardware set --power-source|--idle-w|--max-w|--rapl-overhead-w`로 둔다.
     Power {
@@ -5080,6 +5083,18 @@ enum SettingsCmd {
         #[arg(long)]
         yes_strict: bool,
     },
+    /// 호스트 신뢰(계획 105, admin): 리더가 노드 TPM quote를 검증한다. audit는 경보·점검만, enforce는 신뢰되지 않은 노드가
+    /// VM을 새로 받지 않는다. 모든 노드가 기능 `host-trust`를 알아야 한다.
+    HostTrust {
+        #[arg(long, value_enum)]
+        mode: crate::host_trust::HostTrustModeArg,
+        /// quote에 넣을 PCR(쉼표로, 0~23). 주지 않으면 지금 값(기본 0~7 — 펌웨어·부트 로더·Secure Boot 정책)
+        #[arg(long, value_name = "N,...", value_delimiter = ',')]
+        pcrs: Vec<u8>,
+        /// enforce로 바꿀 때 신뢰되지 않은 노드에서 VM이 돌아도 바꾼다(그 VM은 그대로 돈다).
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// `settings set`이 아는 키
@@ -5342,6 +5357,9 @@ async fn settings(
             except,
             yes_strict,
         } => crate::security::set_lockdown(client, mode, &except, yes_strict, out).await?,
+        SettingsCmd::HostTrust { mode, pcrs, force } => {
+            crate::host_trust::set_host_trust(client, mode, &pcrs, force, out).await?
+        }
     }
     Ok(())
 }
@@ -8087,6 +8105,10 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             NodeCmd::Disks { node } => node_disks(&client, &node, json_out, out).await?,
             NodeCmd::Power { node } => {
                 crate::hardware::node_power_show(&client, &node, json_out, out).await?
+            }
+            NodeCmd::Trust(args) => {
+                crate::host_trust::node_trust(&client, args, json_out, out, &mut std::io::stderr())
+                    .await?
             }
             NodeCmd::Hardware { cmd } => match cmd {
                 NodeHardwareCmd::Show { node } => {
@@ -11708,8 +11730,28 @@ async fn node_list(
     } else {
         client.get("/cluster").await.unwrap_or(Value::Null)
     };
-    print_list(out, json_out, &list, NODE_HEADERS, |n| {
-        node_row(n, &cluster)
+    // 호스트 신뢰(계획 105)가 켜져 있으면 끝에 `TRUST` 열(판정, 위트니스·모르는 노드는 `-`)
+    let trust = if json_out {
+        None
+    } else {
+        crate::host_trust::trust_column(client).await
+    };
+    let Some(trust) = trust else {
+        return print_list(out, json_out, &list, NODE_HEADERS, |n| {
+            node_row(n, &cluster)
+        });
+    };
+    let headers: Vec<&str> = NODE_HEADERS.iter().copied().chain(["TRUST"]).collect();
+    print_list(out, json_out, &list, &headers, |n| {
+        let mut row = node_row(n, &cluster);
+        row.push(
+            n["id"]
+                .as_str()
+                .and_then(|id| trust.get(id))
+                .cloned()
+                .unwrap_or_else(|| "-".into()),
+        );
+        row
     })
 }
 
@@ -18776,7 +18818,11 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
         assert_eq!(row[voter], "-", "{text}");
         assert_eq!(
             *seen.lock().unwrap(),
-            ["GET /api/v1/nodes HTTP/1.1", "GET /api/v1/cluster HTTP/1.1"]
+            [
+                "GET /api/v1/nodes HTTP/1.1",
+                "GET /api/v1/cluster HTTP/1.1",
+                "GET /api/v1/node-trust HTTP/1.1"
+            ]
         );
     }
 
@@ -24145,6 +24191,54 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
                 cmd: crate::security::SecurityCmd::Baseline { failed: true }
             }
         ));
+    }
+
+    /// 계획 105: `node trust <node>`·`node trust approve|revoke <node>`·`settings host-trust`의 인자
+    #[test]
+    fn host_trust_commands_parse() {
+        use crate::host_trust::{HostTrustModeArg, NodeTrustArgs, TrustCmd};
+        let cli = Cli::try_parse_from(["oplctl", "node", "trust", "svc02"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Node { cmd: NodeCmd::Trust(NodeTrustArgs { cmd: None, node: Some(n) }) } if n == "svc02"
+        ));
+        let cli =
+            Cli::try_parse_from(["oplctl", "node", "trust", "approve", "svc02", "--yes"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Node { cmd: NodeCmd::Trust(NodeTrustArgs { cmd: Some(TrustCmd::Approve { node, yes: true }), .. }) }
+                if node == "svc02"
+        ));
+        let cli = Cli::try_parse_from(["oplctl", "node", "trust", "revoke", "svc02"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Node {
+                cmd: NodeCmd::Trust(NodeTrustArgs {
+                    cmd: Some(TrustCmd::Revoke { .. }),
+                    ..
+                })
+            }
+        ));
+        assert!(Cli::try_parse_from(["oplctl", "node", "trust"]).is_err());
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "settings",
+            "host-trust",
+            "--mode",
+            "enforce",
+            "--pcrs",
+            "0,4,7",
+            "--force",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Settings { cmd: SettingsCmd::HostTrust { mode: HostTrustModeArg::Enforce, pcrs, force: true } }
+                if pcrs == [0, 4, 7]
+        ));
+        assert!(
+            Cli::try_parse_from(["oplctl", "settings", "host-trust", "--mode", "strict"]).is_err()
+        );
     }
 
     /// 계획 103: `vm create --encrypt[=P]`·`volume create --encrypt[=P]`·`vm encrypt|decrypt`·`key-provider …`의 인자

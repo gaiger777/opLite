@@ -2,7 +2,7 @@ name: ISO
 
 # 설치 ISO E2E: 패키지 → netinst(debian.lock) → build-iso.sh --unattended → KVM으로 무인 설치 →
 # 디스크로 부팅 → 첫 부팅 cluster init 출력(직렬 콘솔)으로 orbivisorctl login·node list(VERSION이 빌드 버전)·node get.
-# BIOS(isolinux 메뉴)와 UEFI(OVMF, grub 메뉴) 두 경로를 따로 돌린다.
+# BIOS(isolinux 메뉴)와 UEFI(OVMF, grub 메뉴) 두 경로를 따로 돌린다. UEFI 경로는 먼저 Secure Boot(MS 키)로 설치기까지 켜 본다.
 # 오래 걸리므로(설치에 미러가 필요하다) PR마다 돌리지 않는다.
 on:
   workflow_dispatch:
@@ -89,6 +89,41 @@ jobs:
           ls -l "$RUNNER_TEMP/orbivisor.iso"
         env:
           DEB: ${{ steps.build.outputs.deb }}
+      # Secure Boot 체인(계획 105 §6): Secure Boot를 켠 OVMF(SMM)와 Microsoft 키를 넣은 VARS(ubuntu ovmf의 *.ms.fd — 제품의
+      # Secure Boot VM과 같은 파일)로 만든 ISO를 켜 shim(MS 서명) → GRUB → 설치기 커널·initrd까지 가는지 본다. 리마스터는 EFI
+      # 부트 이미지를 바꾸지 않는다(`-boot_image any replay`, iso-test.sh). 설치기 init이 직렬 콘솔에 쓰는 첫 줄
+      # ("Starting system log daemon")을 보면 끝낸다 — 설치 전체는 아래 단계가 Secure Boot 없이 한다.
+      - name: Secure Boot chain (OVMF with Microsoft keys)
+        if: matrix.firmware == 'uefi'
+        timeout-minutes: 8
+        working-directory: ${{ runner.temp }}
+        run: |
+          code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd vars=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+          ls -l "$code" "$vars"
+          cp "$vars" secboot-vars.fd
+          qemu-system-x86_64 -enable-kvm -m 2048 -smp 2 -machine q35,smm=on \
+            -global driver=cfi.pflash01,property=secure,value=on \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
+            -drive if=pflash,format=raw,unit=1,file=secboot-vars.fd \
+            -cdrom orbivisor.iso -boot d -serial file:secboot.log -display none \
+            -daemonize -pidfile secboot.pid
+          start=$(date +%s)
+          until grep -aq 'Starting system log daemon' secboot.log 2>/dev/null; do
+            if ! kill -0 "$(cat secboot.pid)" 2>/dev/null; then
+              echo "QEMU가 끝났다" >&2
+              tr -d '\r' < secboot.log | tail -n 30 >&2 || true
+              exit 1
+            fi
+            if [ $(($(date +%s) - start)) -ge 300 ]; then
+              echo "Secure Boot로 설치기 커널까지 가지 못했다(5분)" >&2
+              tr -d '\r' < secboot.log | tail -n 30 >&2 || true
+              kill "$(cat secboot.pid)" || true
+              exit 1
+            fi
+            sleep 5
+          done
+          kill "$(cat secboot.pid)"
+          tr -d '\r' < secboot.log | grep -a -E 'BdsDxe|Loading|Starting system log daemon' || true
       # 설치가 끝나면 preseed가 전원을 끄고(-no-reboot) QEMU가 끝난다. QEMU를 백그라운드로 띄우고 30초마다 본다:
       # 끝났으면 다음 단계, 직렬 로그에 orbivisor-setup 실패가 보이거나 40분이 지나면 실패.
       # 실패하면 QEMU 모니터로 화면(install-screen.ppm, 아티팩트)을 남기고 직렬 로그의 orbivisor-setup: 줄을 보인다.
@@ -217,4 +252,5 @@ jobs:
             ${{ runner.temp }}/install.log
             ${{ runner.temp }}/install-screen.ppm
             ${{ runner.temp }}/boot.log
+            ${{ runner.temp }}/secboot.log
           if-no-files-found: ignore

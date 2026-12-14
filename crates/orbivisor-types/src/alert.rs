@@ -569,6 +569,12 @@ pub enum AlertCondition {
     /// 노드가 잠금 모드를 따르지 않음(계획 104 §2.4 — 기능 `lockdown`, 리더가 노드 상태 `lockdown`으로 평가, 대상 노드): 설정
     /// 모드가 `off`가 아닌데 노드가 비상 해제 중(`overridden`)이거나 맞추지 못함(`error`). 값 글은 까닭.
     NodeLockdownOverridden,
+    /// 노드가 신뢰되지 않음(계획 105 §3.5 — 기능 `host-trust`, 리더가 `NodeTrust` 판정으로 평가, 대상 노드): 설정
+    /// `host_trust.mode`가 `off`가 아니고 판정이 `untrusted`(quote 어긋남·TPM 키 바뀜·PCR 바뀜). 값 글은 까닭.
+    NodeUntrusted,
+    /// 노드가 아직 승인되지 않음(계획 105 §3.5 — 기능 `host-trust`, 리더, 대상 노드): 모드가 `off`가 아니고 판정이
+    /// `unapproved` — 합류한 새 노드를 승인하라는 알림.
+    NodeTrustUnapproved,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -829,6 +835,8 @@ impl AlertCondition {
             Self::GpuPoolExhausted => "gpu_pool_exhausted",
             Self::KeyProviderUnreachable => "key_provider_unreachable",
             Self::NodeLockdownOverridden => "node_lockdown_overridden",
+            Self::NodeUntrusted => "node_untrusted",
+            Self::NodeTrustUnapproved => "node_trust_unapproved",
         }
     }
 
@@ -1026,6 +1034,16 @@ impl AlertCondition {
         matches!(self, Self::NodeLockdownOverridden)
     }
 
+    /// 계획 105 조건(기능 `host-trust`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_host_trust(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_host_trust());
+        }
+        matches!(self, Self::NodeUntrusted | Self::NodeTrustUnapproved)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1069,7 +1087,9 @@ impl AlertCondition {
             | Self::GpuMissing
             | Self::GpuPoolExhausted
             | Self::KeyProviderUnreachable
-            | Self::NodeLockdownOverridden => Evaluator::Leader,
+            | Self::NodeLockdownOverridden
+            | Self::NodeUntrusted
+            | Self::NodeTrustUnapproved => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1120,7 +1140,9 @@ impl AlertCondition {
             | Self::GpuTemperature { .. }
             | Self::GpuMissing
             | Self::KeyProviderUnreachable
-            | Self::NodeLockdownOverridden => SubjectKind::Node,
+            | Self::NodeLockdownOverridden
+            | Self::NodeUntrusted
+            | Self::NodeTrustUnapproved => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
@@ -2780,6 +2802,16 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-lockdown-overridden",
             rule(AlertCondition::NodeLockdownOverridden, Severity::Warning, 0),
         ),
+        // 계획 105 §3.5: 신뢰되지 않은 노드(critical)와 승인을 기다리는 노드(warning) — 기능 `host-trust`(모든 노드가 알 때
+        // 깐다). 호스트 신뢰가 꺼져 있으면 늘 거짓이다.
+        (
+            "default-node-untrusted",
+            rule(AlertCondition::NodeUntrusted, Severity::Critical, 0),
+        ),
+        (
+            "default-node-trust-unapproved",
+            rule(AlertCondition::NodeTrustUnapproved, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2868,6 +2900,36 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Warning);
         assert_eq!(spec.for_secs, 0);
+    }
+
+    /// 계획 105: 호스트 신뢰 조건 둘은 리더가 노드마다 보고 기능 `host-trust`다. 기본 규칙은 untrusted가 critical,
+    /// unapproved가 warning이고 곧바로다.
+    #[test]
+    fn host_trust_conditions() {
+        for (kind, c) in [
+            ("node_untrusted", AlertCondition::NodeUntrusted),
+            ("node_trust_unapproved", AlertCondition::NodeTrustUnapproved),
+        ] {
+            let parsed: AlertCondition = serde_json::from_value(json!({ "kind": kind })).unwrap();
+            assert_eq!(parsed, c);
+            assert_eq!(c.kind(), kind);
+            assert_eq!(c.evaluator(), Evaluator::Leader);
+            assert_eq!(c.subject_kind(), SubjectKind::Node);
+            assert!(c.is_host_trust() && !c.is_lockdown() && !c.is_event());
+        }
+        assert!(!AlertCondition::NodeLockdownOverridden.is_host_trust());
+        for (name, severity) in [
+            ("default-node-untrusted", Severity::Critical),
+            ("default-node-trust-unapproved", Severity::Warning),
+        ] {
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!(spec.severity, severity);
+            assert_eq!(spec.for_secs, 0);
+            assert!(spec.condition.is_host_trust());
+        }
     }
 
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
@@ -3016,7 +3078,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 30);
+        assert_eq!(rules.len(), 32);
         assert_eq!(
             rules
                 .iter()
@@ -3032,6 +3094,7 @@ mod tests {
             || s.condition.is_gpu()
             || s.condition.is_disk_encryption()
             || s.condition.is_lockdown()
+            || s.condition.is_host_trust()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

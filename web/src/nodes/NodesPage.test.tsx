@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -1381,4 +1381,47 @@ it("lets a delegated maintainer toggle maintenance of their nodes only", async (
   expect(await screen.findByRole("menuitem", { name: /Drain node/ })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Remove from cluster" })).not.toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: /Fencing/ })).not.toBeInTheDocument();
+});
+
+// 계획 105: 호스트 신뢰 칩 열 — 모든 노드가 `host-trust`를 알 때만 `GET /node-trust`를 묻고, 모드가 off면 열이 없다
+it("shows a host trust chip per node unless host trust is off", async () => {
+  cluster();
+  const trusting = (n: Node) => ({ ...n, status: { ...n.status, features: ["host-trust"] } });
+  mockLists({ node: [trusting(NODE), trusting(DOWN)] });
+  const view = (id: string, node: string, verdict: string, reason?: string) => ({
+    node,
+    id,
+    mode: "audit",
+    verdict,
+    pcrs: [],
+    ...(reason && { reason }),
+  });
+  let mode = "audit";
+  let asked = 0;
+  server.use(
+    http.get(apiUrl("/node-trust"), () => {
+      asked += 1;
+      return HttpResponse.json({
+        mode,
+        items: [
+          view("n1", "node-a", "trusted"),
+          view("n2", "node-b", "untrusted", "PCR changed: 4"),
+        ],
+      });
+    }),
+  );
+  const { unmount } = renderPage(<NodesPage />);
+  const table = await screen.findByRole("table", { name: "Nodes" });
+  expect(await within(table).findByRole("columnheader", { name: "Host trust" })).toBeVisible();
+  const a = within(table).getByText("node-a").closest("tr")!;
+  expect(within(a).getByText("Trusted")).toHaveAttribute("data-slot", "status-chip");
+  const b = within(table).getByText("node-b").closest("tr")!;
+  expect(within(b).getByText("Untrusted")).toHaveAttribute("title", "PCR changed: 4");
+  unmount();
+  mode = "off";
+  renderPage(<NodesPage />);
+  const again = await screen.findByRole("table", { name: "Nodes" });
+  await within(again).findByText("node-a");
+  await waitFor(() => expect(asked).toBe(2));
+  expect(within(again).queryByRole("columnheader", { name: "Host trust" })).not.toBeInTheDocument();
 });

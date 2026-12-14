@@ -491,6 +491,14 @@
     "node_lockdown_overridden": {
       "cause": "Lockdown mode is on but the node does not follow it: it was released for an emergency (orbivisord lockdown release) or could not apply lockdown (for example sshd -t failed or systemd is missing). Its SSH and Cockpit may be open.",
       "fix": "See the lockdown error on the node page. If the node was released on purpose, run orbivisord lockdown resume on it as root when the work is done. The alert clears once the node follows the setting again."
+    },
+    "node_untrusted": {
+      "cause": "The node's TPM quote does not match what an administrator approved: the PCR values changed (firmware, boot loader, kernel or Secure Boot policy), the TPM key changed, or the quote did not verify. The node may have booted software nobody approved.",
+      "fix": "Open the node page and compare the PCRs. If the change is expected (a firmware or kernel update), approve the node again (orbivisorctl node trust approve <node>). If not, take the node out of service and inspect it. While host trust is enforced the node takes no new VMs."
+    },
+    "node_trust_unapproved": {
+      "cause": "Host trust is on and the node answers TPM challenges, but nobody approved its TPM key and PCR values yet (a new node, or the approval was revoked).",
+      "fix": "Check that the node booted what you expect, then approve it on the node page (Host trust > Approve) or with orbivisorctl node trust approve <node>. The alert clears once the node is trusted."
     }
   }
 }

@@ -4268,6 +4268,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/node-trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 볼 수 있는 노드(위트니스 빼고) 모두의 호스트 신뢰 뷰(노드 목록 화면의 신뢰 열, CLI `node list`의 `TRUST` 열) */
+        get: operations["list_node_trust"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/nodes": {
         parameters: {
             query?: never;
@@ -4730,6 +4747,48 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 노드의 호스트 신뢰: 판정·까닭·마지막 검사, 승인(AK 지문·때·사람)과 PCR 비교 표(번호마다 승인 값·지금 값·바뀜).
+         *     리더가 아직 본 적 없는 노드는 `unknown`이다.
+         */
+        get: operations["get_node_trust"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{key}/trust/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge에 답했고 그 quote가 맞아야 한다(서명·nonce·
+         *     PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
+         *     승인을 쓰고 곧바로 다시 판정한다(보통 `trusted`). 루트 `cluster.admin`.
+         */
+        post: operations["approve_node_trust"];
+        /** 노드의 승인을 거둔다(판정은 `unapproved`가 된다). 승인이 없으면 그대로 204. 루트 `cluster.admin`. */
+        delete: operations["revoke_node_trust"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8789,6 +8848,12 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_lockdown_overridden";
+        } | {
+            /** @enum {string} */
+            kind: "node_untrusted";
+        } | {
+            /** @enum {string} */
+            kind: "node_trust_unapproved";
         };
         /**
          * @description 비교
@@ -9073,6 +9138,11 @@ export interface components {
         ApplyStarted: {
             plan: components["schemas"]["PlanView"];
             task: components["schemas"]["Resource_TaskSpec_TaskStatus"];
+        };
+        /** @description 승인 요청 */
+        ApproveTrustRequest: {
+            /** @description 노드 이름(확인) */
+            confirm: string;
         };
         /**
          * @description CPU 아키텍처. 노드가 등록할 때 기록하고, 머신 타입마다 하나로 정해진다.
@@ -15612,6 +15682,37 @@ export interface components {
             reserved_cpus?: components["schemas"]["CpuSet"];
         };
         /**
+         * @description 호스트 신뢰 모드
+         * @enum {string}
+         */
+        HostTrustMode: "off" | "audit" | "enforce";
+        /** @description 호스트 신뢰에서 바꿀 것(계획 105) */
+        HostTrustPatch: {
+            /** @description `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다. */
+            force?: boolean;
+            mode: components["schemas"]["HostTrustMode"];
+            /** @description quote에 넣을 PCR. 빼면 지금 값 그대로다. */
+            pcrs?: number[];
+        };
+        /** @description 클러스터 설정의 호스트 신뢰(`SettingsSpec.host_trust`). `off`이고 PCR이 기본이면 설정에 쓰지 않는다. */
+        HostTrustSettings: {
+            mode: components["schemas"]["HostTrustMode"];
+            /**
+             * @description quote에 넣을 PCR(0~23, 겹침 없이). 없으면 [`DEFAULT_PCRS`]이고 쓰지 않는다.
+             * @default [
+             *       0,
+             *       1,
+             *       2,
+             *       3,
+             *       4,
+             *       5,
+             *       6,
+             *       7
+             *     ]
+             */
+            pcrs: number[];
+        };
+        /**
          * @description 핫플러그 배치(계획 54): 켤 때 둔 vCPU 자리·virtio-mem·빈 루트 포트와 지금 그 안에서 바뀐 것. 마이그레이션 대상은
          *     같은 배치로 켠다.
          */
@@ -15750,6 +15851,11 @@ export interface components {
             /** Format: int64 */
             tx_errors?: number | null;
         };
+        /**
+         * @description 노드의 IMA 모드(계획 105 §2)
+         * @enum {string}
+         */
+        ImaMode: "off" | "measure" | "appraise_log" | "appraise_enforce";
         /**
          * Format: binary
          * @description 업로드 본문의 문서용 스키마: 바이너리 파일
@@ -16490,6 +16596,11 @@ export interface components {
              */
             weekly: number;
         };
+        /**
+         * @description 커널 lockdown(계획 105 §2)
+         * @enum {string}
+         */
+        KernelLockdown: "none" | "integrity" | "confidentiality";
         /** @description 노드가 키를 받지 못한 공급자 */
         KeyProviderError: {
             error: string;
@@ -16543,7 +16654,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -18021,6 +18132,11 @@ export interface components {
                 status: {
                     /** @default null */
                     arch: components["schemas"]["Arch"] | null;
+                    /**
+                     * @description TPM quote(계획 105 §3.1): 리더가 쓴 최신 challenge에 답한 것. 노드가 새 nonce일 때만 쓴다. 없으면(TPM 없음·옛 노드·
+                     *     macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
+                     */
+                    attestation?: components["schemas"]["NodeAttestation"];
                     /**
                      * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
                      *     저장소 없음). 옛 노드는 무시한다.
@@ -20444,6 +20560,29 @@ export interface components {
          * @enum {string}
          */
         NodeAlertMetric: "cpu" | "mem_percent" | "fs_percent" | "disk_read" | "disk_write" | "net_rx" | "net_tx" | "temp_max" | "net_errors" | "power_w";
+        /** @description 노드가 리더의 challenge에 답한 TPM quote(`NodeStatus.attestation`, 설계 §3.1). 새 nonce일 때만 쓴다. */
+        NodeAttestation: {
+            /** @description AK 공개 키(PEM `PUBLIC KEY` — SubjectPublicKeyInfo, ECC P-256) */
+            ak_public: string;
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 ms)
+             */
+            at: number;
+            /** @description 답한 challenge의 nonce(hex) */
+            nonce: string;
+            /** @description 선택한 PCR의 sha256 값(번호 → hex) */
+            pcrs: {
+                [key: string]: string;
+            };
+            /** @description TPM이 서명한 `TPMS_ATTEST` 바이트(base64) */
+            quote: string;
+            /**
+             * @description `quote`의 ECDSA P-256 SHA-256 서명(base64) — **r‖s 64바이트**(각 32바이트 big-endian, DER 아님). 노드가 tpm2-tools
+             *     출력을 이 꼴로 바꿔 쓴다.
+             */
+            signature: string;
+        };
         /** @description 노드 하나의 용량 */
         NodeCapacity: {
             cpu: components["schemas"]["CpuCapacity"];
@@ -21276,6 +21415,11 @@ export interface components {
              */
             apparmor: boolean;
             /**
+             * @description 노드가 TPM으로 quote를 만들 수 있다(AK가 있음 — 계획 105 §3.2). TPM이나 tpm2-tools가 없으면 거짓.
+             * @default null
+             */
+            attest_ready: boolean;
+            /**
              * @description 커널이 막지 못한다고 알리는 CPU 취약점(`/sys/devices/system/cpu/vulnerabilities/*`가 `Vulnerable`로 시작, 이름 순)
              * @default null
              */
@@ -21285,6 +21429,26 @@ export interface components {
              * @default null
              */
             host_firewall: boolean;
+            /**
+             * @description IMA 모드(`/sys/kernel/security/ima`·`/proc/cmdline`의 `ima_appraise`)
+             * @default null
+             */
+            ima: components["schemas"]["ImaMode"];
+            /**
+             * @description 커널 lockdown(`/sys/kernel/security/lockdown`의 `[..]`)
+             * @default null
+             */
+            kernel_lockdown: components["schemas"]["KernelLockdown"];
+            /**
+             * @description 측정 부팅 이벤트 로그가 있다(`/sys/kernel/security/tpm0/binary_bios_measurements`가 비지 않음).
+             * @default null
+             */
+            measured_boot: boolean;
+            /**
+             * @description 커널 모듈 서명을 강제한다(`/sys/module/module/parameters/sig_enforce`가 `Y`).
+             * @default null
+             */
+            module_sig_enforce: boolean;
             /**
              * @description 펌웨어 Secure Boot로 부팅했다(EFI 변수 `SecureBoot`). EFI로 부팅하지 않았으면 거짓.
              * @default null
@@ -21310,6 +21474,11 @@ export interface components {
              * @default null
              */
             time_synced: boolean;
+            /**
+             * @description TPM(계획 105 §2, `/sys/class/tpm/tpm0`). 뿌리를 못 읽으면 None.
+             * @default null
+             */
+            tpm: components["schemas"]["TpmInfo"];
         };
         /** @description 한 노드의 점들(시각 순) */
         NodeSeries: {
@@ -21356,6 +21525,11 @@ export interface components {
         NodeStatus: {
             /** @default null */
             arch: components["schemas"]["Arch"] | null;
+            /**
+             * @description TPM quote(계획 105 §3.1): 리더가 쓴 최신 challenge에 답한 것. 노드가 새 nonce일 때만 쓴다. 없으면(TPM 없음·옛 노드·
+             *     macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
+             */
+            attestation?: components["schemas"]["NodeAttestation"];
             /**
              * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
              *     저장소 없음). 옛 노드는 무시한다.
@@ -21617,6 +21791,46 @@ export interface components {
             vms: components["schemas"]["VmPlacementUse"][];
             /** @description 호스트 준비가 덜 된 것(`topology.warnings`) */
             warnings: string[];
+        };
+        /** @description `GET /node-trust`의 답 */
+        NodeTrustList: {
+            /** @description 볼 수 있는 노드(위트니스 빼고, 이름 순) */
+            items: components["schemas"]["NodeTrustView"][];
+            /** @description 호스트 신뢰 모드 */
+            mode: components["schemas"]["HostTrustMode"];
+        };
+        /** @description 노드 하나의 호스트 신뢰 뷰(`GET /nodes/{key}/trust`) */
+        NodeTrustView: {
+            /** @description 노드가 마지막으로 알린 AK의 지문 */
+            ak_fingerprint?: string;
+            /** @description 승인. 없으면 승인 전이다. */
+            approved?: components["schemas"]["TrustApprovalView"];
+            /** @description 승인한 값과 다른 PCR(번호 순) */
+            changed_pcrs?: number[];
+            /**
+             * Format: int64
+             * @description 마지막으로 판정이 바뀐(또는 quote를 검증한) 때(유닉스 ms)
+             */
+            checked_at?: number;
+            /**
+             * Format: uuid
+             * @description 노드 id
+             */
+            id: string;
+            /**
+             * Format: int64
+             * @description 마지막으로 검증한 quote를 노드가 만든 때(유닉스 ms)
+             */
+            last_quote_at?: number;
+            /** @description 클러스터 설정의 모드(`off`면 판정은 갱신되지 않는다) */
+            mode: components["schemas"]["HostTrustMode"];
+            /** @description 노드 이름 */
+            node: string;
+            /** @description PCR 비교 표: 정책의 PCR과 승인·알린 값에 나오는 번호(번호 순) */
+            pcrs: components["schemas"]["PcrRow"][];
+            /** @description 판정 까닭(영어) */
+            reason?: string;
+            verdict: components["schemas"]["TrustVerdict"];
         };
         /** @description 노드의 APT 업데이트 확인 결과(`apt-get -s dist-upgrade`가 올릴 패키지) */
         NodeUpdates: {
@@ -22124,6 +22338,17 @@ export interface components {
             id: string;
             name: string;
             rp_id: string;
+        };
+        /** @description PCR 비교 표의 한 줄 */
+        PcrRow: {
+            /** @description 승인한 값(sha256 hex). 승인이 없거나 그 번호를 승인하지 않았으면 없다. */
+            approved?: string;
+            /** @description 승인한 값이 있고 지금 값과 다르다. */
+            changed: boolean;
+            /** @description 노드가 마지막으로 알린 값(sha256 hex). 알리지 않았으면 없다. */
+            current?: string;
+            /** Format: int32 */
+            index: number;
         };
         /** @description 백분위(최근순위) */
         Pct: {
@@ -25103,6 +25328,11 @@ export interface components {
                 /** @default null */
                 arch: components["schemas"]["Arch"] | null;
                 /**
+                 * @description TPM quote(계획 105 §3.1): 리더가 쓴 최신 challenge에 답한 것. 노드가 새 nonce일 때만 쓴다. 없으면(TPM 없음·옛 노드·
+                 *     macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
+                 */
+                attestation?: components["schemas"]["NodeAttestation"];
+                /**
                  * @description 이 노드가 쓸 수 있는 백업 저장소마다 닿는지(계획 68 §6 — 60초마다 `store.json` 읽기). 비면 쓰지 않는다(옛 노드·
                  *     저장소 없음). 옛 노드는 무시한다.
                  */
@@ -25528,6 +25758,11 @@ export interface components {
                  *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).
                  */
                 history?: components["schemas"]["HistorySettings"];
+                /**
+                 * @description 호스트 신뢰(계획 105 §3.5): TPM 원격 증명 모드와 PCR 선택. 없으면 `off`·기본 PCR이고 쓰지 않아 옛 노드도 설정을 계속
+                 *     푼다(API는 기능 `host-trust`가 모두 있을 때만 받는다).
+                 */
+                host_trust?: components["schemas"]["HostTrustSettings"];
                 /**
                  * @description 이미지 라이브러리의 관리자 항목(계획 58, 200개까지, 내장 id와 겹치지 않게). 비어 있으면 쓰지 않아 옛 노드도
                  *     설정을 계속 푼다.
@@ -27177,6 +27412,13 @@ export interface components {
              */
             history?: components["schemas"]["HistorySettingsPatch"];
             /**
+             * @description 호스트 신뢰(계획 105 §3.5): `mode`(`off`·`audit`·`enforce`)와 quote에 넣을 PCR(`pcrs` — 0~23, 겹침 없이. 빼면 지금
+             *     값). PCR이 맞지 않으면 400. `off`가 아니면 위트니스 아닌 모든 노드가 `host-trust`를 알아야 한다(409
+             *     `feature_unavailable`). `enforce`면 VM이 도는 노드가 모두 신뢰돼야 한다(아니면 400 `untrusted_nodes` —
+             *     `details.nodes`에 노드·판정·까닭). `force: true`면 받는다(도는 VM은 그대로, 그 노드는 VM을 새로 받지 않는다).
+             */
+            host_trust?: components["schemas"]["HostTrustPatch"];
+            /**
              * @description 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
              *     400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
              *     `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -27278,6 +27520,11 @@ export interface components {
              *     푼다(API는 기능 `config-history`가 모두 있을 때만 받는다).
              */
             history?: components["schemas"]["HistorySettings"];
+            /**
+             * @description 호스트 신뢰(계획 105 §3.5): TPM 원격 증명 모드와 PCR 선택. 없으면 `off`·기본 PCR이고 쓰지 않아 옛 노드도 설정을 계속
+             *     푼다(API는 기능 `host-trust`가 모두 있을 때만 받는다).
+             */
+            host_trust?: components["schemas"]["HostTrustSettings"];
             /**
              * @description 이미지 라이브러리의 관리자 항목(계획 58, 200개까지, 내장 id와 겹치지 않게). 비어 있으면 쓰지 않아 옛 노드도
              *     설정을 계속 푼다.
@@ -29565,6 +29812,13 @@ export interface components {
             secret: string;
             uri: string;
         };
+        /** @description 노드의 TPM(계획 105 §2) */
+        TpmInfo: {
+            /** @description `/sys/class/tpm/tpm0`가 있다. */
+            present: boolean;
+            /** @description `tpm_version_major`로 본 판(`2.0`·`1.2`). 모르면 없다. */
+            version?: string;
+        };
         /** @description 단계 옮김(관리자가 status를 쓰고 행동 — 유지보수 풀기·다음 깨우기 방법 등) */
         Transition: {
             from: components["schemas"]["PowerPhase"];
@@ -29645,6 +29899,23 @@ export interface components {
          * @enum {string}
          */
         TrendUnit: "cores" | "vcpus" | "mib";
+        /** @description 승인(뷰) */
+        TrustApprovalView: {
+            /** @description 승인한 AK 공개 키의 지문(비압축 P-256 점의 sha256 hex) */
+            ak_fingerprint: string;
+            /**
+             * Format: int64
+             * @description 승인한 때(유닉스 ms)
+             */
+            approved_at: number;
+            /** @description 승인한 사용자 */
+            approved_by: string;
+        };
+        /**
+         * @description 노드 신뢰 판정(설계 §1)
+         * @enum {string}
+         */
+        TrustVerdict: "trusted" | "untrusted" | "unapproved" | "unavailable" | "unknown";
         /**
          * @description 3값 논리(Kleene)의 값
          * @enum {string}
@@ -41313,6 +41584,33 @@ export interface operations {
             };
         };
     };
+    list_node_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTrustList"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_nodes: {
         parameters: {
             query?: {
@@ -42274,6 +42572,98 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NodeTopologyInfo"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_node_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTrustView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    approve_node_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveTrustRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTrustView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_node_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description node id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

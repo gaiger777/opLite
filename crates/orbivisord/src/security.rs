@@ -1,14 +1,16 @@
 //! 보안 사실 수집(계획 104 §3, Linux): 보안 기준 점검이 보는데 아직 노드 상태에 없는 것을 sysfs와 명령으로 읽는다.
 //! 검사 루프(`checks.rs`)가 5분마다 부르고 바뀔 때만 `NodeStatus.security`에 쓴다. 칸마다 읽지 못하면 None(모름)이다.
 //!
-//! 뿌리와 명령은 [`SecurityEnv`]로 바꿀 수 있다(시험은 가짜 sysfs 디렉터리와 가짜 `sshd`·`timedatectl`·`systemctl` 셸
-//! 스크립트).
+//! 뿌리와 명령은 [`SecurityEnv`]로 바꿀 수 있다(시험은 가짜 sysfs·procfs 디렉터리와 가짜 `sshd`·`timedatectl`·`systemctl`
+//! 셸 스크립트). 커널 무결성 사실(TPM·측정 부팅·IMA·lockdown·모듈 서명, 계획 105 §2)도 여기서 읽는다.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use orbivisor_types::node::{NodeSecurity, SelinuxMode};
+use orbivisor_driver::NetFs;
+use orbivisor_types::node::{ImaMode, KernelLockdown, NodeSecurity, SelinuxMode, TpmInfo};
 
+use crate::attest::AttestEnv;
 use crate::lockdown::LockdownEnv;
 
 /// 명령 하나의 시간 한도
@@ -22,19 +24,26 @@ const SECURE_BOOT_VAR: &str =
 pub struct SecurityEnv {
     /// sysfs 뿌리(`/sys`, `ha-it`은 `[test] health_root` 아래 — 검사기의 `NetFs`와 같음)
     pub sys: PathBuf,
+    /// procfs 뿌리(`cmdline` — IMA 커널 인자)
+    pub proc: PathBuf,
     pub sshd: PathBuf,
     pub timedatectl: PathBuf,
     pub systemctl: PathBuf,
+    /// TPM quote 만들기(계획 105 §3.2). 있으면 `attest_ready`를 TPM 장치와 tpm2-tools가 있는지로 적는다(AK를 만들어 본
+    /// 결과는 검사 루프의 attest 감시가 덮어쓴다). None이면 모른다.
+    pub attest: Option<AttestEnv>,
 }
 
 impl SecurityEnv {
     /// `sshd`·`systemctl`은 잠금 모드 맞추기와 같은 것을 쓴다.
-    pub fn new(sys: &Path, lockdown: &LockdownEnv) -> Self {
+    pub fn new(net: &NetFs, lockdown: &LockdownEnv, attest: Option<AttestEnv>) -> Self {
         Self {
-            sys: sys.to_path_buf(),
+            sys: net.sys.clone(),
+            proc: net.proc.clone(),
             sshd: lockdown.sshd.clone(),
             timedatectl: "timedatectl".into(),
             systemctl: lockdown.systemctl.clone(),
+            attest,
         }
     }
 }
@@ -51,6 +60,12 @@ pub async fn collect(env: &SecurityEnv) -> NodeSecurity {
         cpu_vulnerable: cpu_vulnerable(&env.sys),
         time_synced: time_synced(&env.timedatectl).await,
         host_firewall: host_firewall(&env.systemctl).await,
+        tpm: tpm(&env.sys),
+        measured_boot: measured_boot(&env.sys),
+        ima: ima(&env.sys, &env.proc),
+        kernel_lockdown: kernel_lockdown(&env.sys),
+        module_sig_enforce: module_sig_enforce(&env.sys),
+        attest_ready: env.attest.as_ref().map(crate::attest::available),
     }
 }
 
@@ -110,6 +125,119 @@ fn cpu_vulnerable(sys: &Path) -> Option<Vec<String>> {
     Some(names)
 }
 
+/// `/sys/class/tpm/tpm0`(없으면 TPM 없음)과 `tpm_version_major`(`2` → 2.0, `1` → 1.2). sysfs 뿌리가 없으면 모른다.
+fn tpm(sys: &Path) -> Option<TpmInfo> {
+    if !sys.is_dir() {
+        return None;
+    }
+    let dev = sys.join("class/tpm/tpm0");
+    if !dev.exists() {
+        return Some(TpmInfo {
+            present: false,
+            version: None,
+        });
+    }
+    let version = match read_text(&dev.join("tpm_version_major"))
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("2") => Some("2.0".to_string()),
+        Some("1") => Some("1.2".to_string()),
+        _ => None,
+    };
+    Some(TpmInfo {
+        present: true,
+        version,
+    })
+}
+
+/// securityfs(`/sys/kernel/security`)가 붙어 있으면 그 경로. 없으면 아래 사실은 모른다.
+fn securityfs(sys: &Path) -> Option<PathBuf> {
+    let dir = sys.join("kernel/security");
+    dir.is_dir().then_some(dir)
+}
+
+/// 측정 부팅 이벤트 로그(`tpm0/binary_bios_measurements`)가 비지 않았는지. securityfs 파일은 크기가 0으로 보이므로 한
+/// 바이트를 읽어 본다.
+fn measured_boot(sys: &Path) -> Option<bool> {
+    use std::io::Read;
+    let path = securityfs(sys)?.join("tpm0/binary_bios_measurements");
+    match std::fs::File::open(path) {
+        Ok(mut f) => {
+            let mut byte = [0u8; 1];
+            f.read(&mut byte).ok().map(|n| n > 0)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// IMA 모드(설계 §2): 커널 인자 `ima_appraise=enforce|log|fix|off`가 평가 모드다. 인자가 없으면 평가 정책
+/// (`ima_policy=…appraise_tcb…` 또는 읽을 수 있는 `ima/policy`의 `appraise` 줄)이 있을 때 enforce(커널 기본)다. 평가가
+/// 없으면 `ima/ascii_runtime_measurements`가 있을 때 측정만이다. `cmdline`을 못 읽으면 모른다.
+fn ima(sys: &Path, proc: &Path) -> Option<ImaMode> {
+    let dir = securityfs(sys)?.join("ima");
+    if !dir.is_dir() {
+        return Some(ImaMode::Off);
+    }
+    let cmdline = read_text(&proc.join("cmdline")).ok()??;
+    let arg = |key: &str| {
+        cmdline
+            .split_whitespace()
+            .filter_map(|w| w.strip_prefix(key))
+            .next_back()
+    };
+    let policy = arg("ima_policy=").is_some_and(|p| p.split('|').any(|p| p == "appraise_tcb"))
+        || std::fs::read_to_string(dir.join("policy"))
+            .is_ok_and(|p| p.lines().any(|l| l.trim_start().starts_with("appraise")));
+    let appraise = match arg("ima_appraise=") {
+        Some("enforce") => Some(ImaMode::AppraiseEnforce),
+        Some("log" | "fix") => Some(ImaMode::AppraiseLog),
+        Some(_) => None,
+        None => policy.then_some(ImaMode::AppraiseEnforce),
+    };
+    if appraise.is_some() {
+        return appraise;
+    }
+    Some(if dir.join("ascii_runtime_measurements").exists() {
+        ImaMode::Measure
+    } else {
+        ImaMode::Off
+    })
+}
+
+/// `/sys/kernel/security/lockdown`(`none [integrity] confidentiality`)의 괄호 값. 파일이 없으면 lockdown LSM이 없다.
+fn kernel_lockdown(sys: &Path) -> Option<KernelLockdown> {
+    let Some(text) = read_text(&securityfs(sys)?.join("lockdown")).ok()? else {
+        return Some(KernelLockdown::None);
+    };
+    let chosen = text
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix('[')?.strip_suffix(']'))?;
+    match chosen {
+        "none" => Some(KernelLockdown::None),
+        "integrity" => Some(KernelLockdown::Integrity),
+        "confidentiality" => Some(KernelLockdown::Confidentiality),
+        _ => None,
+    }
+}
+
+/// `/sys/module/module/parameters/sig_enforce`가 `Y`. 없으면(모듈 서명이 없는 커널) 강제하지 않는다.
+fn module_sig_enforce(sys: &Path) -> Option<bool> {
+    if !sys.is_dir() {
+        return None;
+    }
+    match read_text(&sys.join("module/module/parameters/sig_enforce"))
+        .ok()?
+        .as_deref()
+    {
+        None | Some("N") => Some(false),
+        Some("Y") => Some(true),
+        Some(_) => None,
+    }
+}
+
 /// 명령의 표준 출력(끝난 상태와 상관없이 — `systemctl is-active`는 꺼진 유닛에 0이 아닌 값으로 끝난다). 부르지 못했거나
 /// 시간 안에 끝나지 않았으면 None.
 async fn output(bin: &Path, args: &[&str]) -> Option<String> {
@@ -129,7 +257,7 @@ async fn output(bin: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// 실행 파일이 있는지: 경로면 그 파일, 이름이면 `PATH`에서 찾는다.
-fn installed(bin: &Path) -> bool {
+pub(crate) fn installed(bin: &Path) -> bool {
     if bin.components().count() > 1 {
         return bin.is_file();
     }
@@ -201,11 +329,15 @@ mod tests {
             let dir = tmp.path().to_path_buf();
             let sys = dir.join("sys");
             std::fs::create_dir_all(&sys).unwrap();
+            let proc = dir.join("proc");
+            std::fs::create_dir_all(&proc).unwrap();
             let env = SecurityEnv {
                 sys,
+                proc,
                 sshd: dir.join("bin/sshd"),
                 timedatectl: dir.join("bin/timedatectl"),
                 systemctl: dir.join("bin/systemctl"),
+                attest: None,
             };
             Self {
                 _tmp: tmp,
@@ -218,6 +350,10 @@ mod tests {
             let path = self.env.sys.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
+        }
+
+        fn cmdline(&self, line: &str) {
+            std::fs::write(self.env.proc.join("cmdline"), format!("{line}\n")).unwrap();
         }
 
         /// 가짜 명령: 부른 인자를 `{dir}/log`에 적고 `out`을 찍은 뒤 `code`로 끝난다.
@@ -261,6 +397,22 @@ mod tests {
         );
         f.script(&f.env.timedatectl, "yes\n", 0);
         f.script(&f.env.systemctl, "active\ninactive\n", 0);
+        // 커널 무결성(계획 105): TPM 2.0, 측정 부팅 로그, IMA 측정만, lockdown integrity, 모듈 서명 강제
+        f.sys("class/tpm/tpm0/tpm_version_major", b"2\n");
+        f.sys(
+            "kernel/security/tpm0/binary_bios_measurements",
+            &[3, 0, 0, 0],
+        );
+        f.sys(
+            "kernel/security/ima/ascii_runtime_measurements",
+            b"10 ...\n",
+        );
+        f.sys(
+            "kernel/security/lockdown",
+            b"none [integrity] confidentiality\n",
+        );
+        f.sys("module/module/parameters/sig_enforce", b"Y\n");
+        f.cmdline("BOOT_IMAGE=/vmlinuz root=/dev/mapper/rl-root ro");
         let got = collect(&f.env).await;
         assert_eq!(
             got,
@@ -273,6 +425,15 @@ mod tests {
                 cpu_vulnerable: Some(vec!["l1tf".into(), "mds".into()]),
                 time_synced: Some(true),
                 host_firewall: Some(true),
+                tpm: Some(TpmInfo {
+                    present: true,
+                    version: Some("2.0".into()),
+                }),
+                measured_boot: Some(true),
+                ima: Some(ImaMode::Measure),
+                kernel_lockdown: Some(KernelLockdown::Integrity),
+                module_sig_enforce: Some(true),
+                attest_ready: None,
             }
         );
         let log = f.log();
@@ -310,6 +471,16 @@ mod tests {
                 cpu_vulnerable: Some(vec![]),
                 time_synced: Some(false),
                 host_firewall: Some(false),
+                // TPM·모듈 서명 없음, securityfs가 붙지 않아 나머지는 모름
+                tpm: Some(TpmInfo {
+                    present: false,
+                    version: None,
+                }),
+                measured_boot: None,
+                ima: None,
+                kernel_lockdown: None,
+                module_sig_enforce: Some(false),
+                attest_ready: None,
             }
         );
         assert!(!f.log().contains("sshd"), "{}", f.log());
@@ -323,13 +494,117 @@ mod tests {
         f.sys("module/apparmor/parameters/enabled", b"?");
         f.sys(SECURE_BOOT_VAR, b"");
         f.script(&f.env.sshd, "", 255);
+        f.sys("module/module/parameters/sig_enforce", b"?");
+        f.sys("class/tpm/tpm0/tpm_version_major", b"3");
+        f.sys("kernel/security/lockdown", b"none integrity");
+        f.sys("kernel/security/ima/policy", b"");
+        // `cmdline`이 없음 → IMA 모름
         let got = collect(&f.env).await;
-        assert_eq!(got, NodeSecurity::default());
+        assert_eq!(
+            got,
+            NodeSecurity {
+                tpm: Some(TpmInfo {
+                    present: true,
+                    version: None,
+                }),
+                measured_boot: Some(false),
+                ..NodeSecurity::default()
+            }
+        );
+        // sysfs 뿌리가 없으면 커널 사실은 모두 모른다.
+        let mut env = f.env.clone();
+        env.sys = f.dir.join("none");
+        let got = collect(&env).await;
+        assert_eq!((got.tpm, got.module_sig_enforce), (None, None));
         // Secure Boot 변수 0, SELinux permissive
         f.sys(SECURE_BOOT_VAR, &[0x06, 0, 0, 0, 0]);
         f.sys("fs/selinux/enforce", b"0\n");
         let got = collect(&f.env).await;
         assert_eq!(got.secure_boot, Some(false));
         assert_eq!(got.selinux, Some(SelinuxMode::Permissive));
+    }
+
+    /// IMA 모드 표(설계 §2): `ima_appraise` 인자가 앞서고, 없으면 평가 정책이 있을 때 enforce, 없으면 측정 목록이 있을 때
+    /// 측정만. IMA 디렉터리가 없으면 off, securityfs가 없으면 모름.
+    #[test]
+    fn ima_modes() {
+        let f = Fake::new();
+        let ima = || ima(&f.env.sys, &f.env.proc);
+        assert_eq!(ima(), None);
+        f.sys(
+            "kernel/security/lockdown",
+            b"[none] integrity confidentiality",
+        );
+        assert_eq!(kernel_lockdown(&f.env.sys), Some(KernelLockdown::None));
+        assert_eq!(ima(), Some(ImaMode::Off));
+        f.sys("kernel/security/ima/policy", b"");
+        assert_eq!(ima(), None, "no cmdline");
+        for (line, want) in [
+            ("ro quiet", ImaMode::Off),
+            ("ro ima_appraise=enforce", ImaMode::AppraiseEnforce),
+            ("ro ima_appraise=log", ImaMode::AppraiseLog),
+            ("ro ima_appraise=fix", ImaMode::AppraiseLog),
+            ("ro ima_appraise=off ima_policy=appraise_tcb", ImaMode::Off),
+            ("ro ima_policy=tcb|appraise_tcb", ImaMode::AppraiseEnforce),
+            ("ro ima_policy=tcb", ImaMode::Off),
+        ] {
+            f.cmdline(line);
+            assert_eq!(ima(), Some(want), "{line}");
+        }
+        f.sys("kernel/security/ima/ascii_runtime_measurements", b"10 ...");
+        f.cmdline("ro ima_policy=tcb");
+        assert_eq!(ima(), Some(ImaMode::Measure));
+        f.sys(
+            "kernel/security/ima/policy",
+            b"measure func=BPRM_CHECK\nappraise func=MODULE_CHECK appraise_type=imasig\n",
+        );
+        assert_eq!(ima(), Some(ImaMode::AppraiseEnforce));
+        f.cmdline("ro ima_appraise=log");
+        assert_eq!(ima(), Some(ImaMode::AppraiseLog));
+    }
+
+    /// TPM 판(1 → 1.2), 빈 측정 부팅 로그, lockdown confidentiality
+    #[test]
+    fn tpm_and_boot_facts() {
+        let f = Fake::new();
+        f.sys("class/tpm/tpm0/tpm_version_major", b"1");
+        assert_eq!(tpm(&f.env.sys).unwrap().version.as_deref(), Some("1.2"));
+        f.sys("kernel/security/tpm0/binary_bios_measurements", b"");
+        assert_eq!(measured_boot(&f.env.sys), Some(false));
+        f.sys(
+            "kernel/security/lockdown",
+            b"none integrity [confidentiality]\n",
+        );
+        assert_eq!(
+            kernel_lockdown(&f.env.sys),
+            Some(KernelLockdown::Confidentiality)
+        );
+        f.sys("module/module/parameters/sig_enforce", b"N");
+        assert_eq!(module_sig_enforce(&f.env.sys), Some(false));
+    }
+
+    /// `attest_ready`: attest 길이 있으면 장치 TCTI의 장치와 tpm2-tools가 있는지
+    #[tokio::test]
+    async fn attest_ready_follows_the_device_and_tools() {
+        let f = Fake::new();
+        let mut env = f.env.clone();
+        env.attest = Some(AttestEnv {
+            tcti: format!("device:{}", f.dir.join("tpmrm0").display()),
+            tools: Some(f.dir.join("tools")),
+            work: f.dir.join("work"),
+        });
+        assert_eq!(collect(&env).await.attest_ready, Some(false));
+        std::fs::write(f.dir.join("tpmrm0"), "").unwrap();
+        for tool in [
+            "tpm2_readpublic",
+            "tpm2_createek",
+            "tpm2_createak",
+            "tpm2_evictcontrol",
+            "tpm2_quote",
+            "tpm2_flushcontext",
+        ] {
+            f.script(&f.dir.join("tools").join(tool), "", 0);
+        }
+        assert_eq!(collect(&env).await.attest_ready, Some(true));
     }
 }
