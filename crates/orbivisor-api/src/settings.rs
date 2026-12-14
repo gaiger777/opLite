@@ -10,11 +10,12 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::energy::CarbonSettings;
 use orbivisor_types::history::HistorySettings;
+use orbivisor_types::host_trust::{HostTrustMode, HostTrustSettings, check_pcrs};
 use orbivisor_types::lockdown::{LockdownMode, LockdownSettings, check_exception_users};
 use orbivisor_types::metering::MeteringSettings;
 use orbivisor_types::node::{
-    CPU_MODELS, FAST_HA, HA_PLACEMENT, LOCKDOWN, METRICS_HISTORY, Node, NodeSpec, PLACEMENT,
-    TWO_FACTOR,
+    CPU_MODELS, FAST_HA, HA_PLACEMENT, HOST_TRUST, LOCKDOWN, METRICS_HISTORY, Node, NodeSpec,
+    PLACEMENT, TWO_FACTOR,
 };
 use orbivisor_types::overcommit::{MemoryRiskAck, OvercommitError, OvercommitSettings};
 use orbivisor_types::resource::{Resource, ResourceSpec};
@@ -159,6 +160,93 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub lockdown: Option<LockdownPatch>,
+    /// 호스트 신뢰(계획 105 §3.5): `mode`(`off`·`audit`·`enforce`)와 quote에 넣을 PCR(`pcrs` — 0~23, 겹침 없이. 빼면 지금
+    /// 값). PCR이 맞지 않으면 400. `off`가 아니면 위트니스 아닌 모든 노드가 `host-trust`를 알아야 한다(409
+    /// `feature_unavailable`). `enforce`면 VM이 도는 노드가 모두 신뢰돼야 한다(아니면 400 `untrusted_nodes` —
+    /// `details.nodes`에 노드·판정·까닭). `force: true`면 받는다(도는 VM은 그대로, 그 노드는 VM을 새로 받지 않는다).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub host_trust: Option<HostTrustPatch>,
+}
+
+/// 호스트 신뢰에서 바꿀 것(계획 105)
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostTrustPatch {
+    pub mode: HostTrustMode,
+    /// quote에 넣을 PCR. 빼면 지금 값 그대로다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub pcrs: Option<Vec<u8>>,
+    /// `enforce`로 바꿀 때 신뢰되지 않은 노드에 VM이 돌아도 받는다.
+    #[serde(default)]
+    #[schema(default)]
+    pub force: bool,
+}
+
+/// 호스트 신뢰 바꾸기를 검사한다: PCR(400), `off`가 아니면 위트니스 아닌 모든 노드의 기능 `host-trust`(409), `enforce`면
+/// VM이 도는 노드의 판정(400 `untrusted_nodes`, `force`면 넘김).
+fn check_host_trust(cluster: &Cluster, patch: &HostTrustPatch) -> Result<(), ApiError> {
+    if let Some(pcrs) = &patch.pcrs {
+        check_pcrs(pcrs).map_err(|e| ApiError::bad_request(format!("host_trust.pcrs: {e}")))?;
+    }
+    if patch.mode == HostTrustMode::Off {
+        return Ok(());
+    }
+    let nodes = cluster.list::<NodeSpec>()?.1;
+    // 옛 노드는 challenge에 답하지 못한다(위트니스는 VM을 돌리지 않아 보지 않는다).
+    let mut old: Vec<&str> = nodes
+        .iter()
+        .filter(|n| !n.spec.witness && !n.status.features.iter().any(|f| f == HOST_TRUST))
+        .map(|n| n.name.as_str())
+        .collect();
+    if !old.is_empty() {
+        old.sort();
+        return Err(ApiError::conflict(
+            "feature_unavailable",
+            format!(
+                "some nodes do not support host trust yet ({}); upgrade them first",
+                old.join(", ")
+            ),
+        ));
+    }
+    if patch.mode != HostTrustMode::Enforce || patch.force {
+        return Ok(());
+    }
+    let untrusted = crate::host_trust::untrusted_nodes(cluster, HostTrustMode::Enforce, &nodes)?;
+    let (_, vms) = cluster.list::<orbivisor_types::vm::VmSpec>()?;
+    let busy: Vec<&Node> = nodes
+        .iter()
+        .filter(|n| untrusted.contains_key(&n.id))
+        .filter(|n| {
+            vms.iter().any(|v| {
+                v.status.node == Some(n.id)
+                    && matches!(
+                        v.status.phase,
+                        orbivisor_types::vm::VmPhase::Running
+                            | orbivisor_types::vm::VmPhase::Starting
+                            | orbivisor_types::vm::VmPhase::Migrating
+                    )
+            })
+        })
+        .collect();
+    if busy.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = busy.iter().map(|n| n.name.as_str()).collect();
+    let mut e = ApiError::bad_request(format!(
+        "VMs run on nodes that are not trusted ({}); they would keep running but these nodes would take no new VMs. \
+         Approve the nodes first (node trust approve) or use force",
+        names.join(", ")
+    ))
+    .with_code("untrusted_nodes");
+    e.details = Some(serde_json::json!({
+        "nodes": busy
+            .iter()
+            .map(|n| serde_json::json!({ "name": n.name, "reason": untrusted[&n.id] }))
+            .collect::<Vec<_>>()
+    }));
+    Err(e)
 }
 
 /// 잠금 모드에서 바꿀 것(계획 104): 준 값 전체로 바꾼다.
@@ -788,13 +876,17 @@ pub async fn patch_settings(
         && req.energy.is_none()
         && req.gpu_policy.is_none()
         && req.lockdown.is_none()
+        && req.host_trust.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy or lockdown",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown or host_trust",
         ));
     }
     if let Some(patch) = &req.lockdown {
         check_lockdown(&state.cluster, patch)?;
+    }
+    if let Some(patch) = &req.host_trust {
+        check_host_trust(&state.cluster, patch)?;
     }
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
@@ -1027,6 +1119,14 @@ pub async fn patch_settings(
                 exception_users: patch.exception_users.clone(),
             });
         }
+        // `off`이고 기본 PCR이면 쓰지 않는다. PCR을 빼면 지금 값이다.
+        if let Some(patch) = &req.host_trust {
+            let next = HostTrustSettings {
+                mode: patch.mode,
+                pcrs: patch.pcrs.clone().unwrap_or_else(|| spec.host_trust().pcrs),
+            };
+            spec.host_trust = (!next.is_default()).then_some(next);
+        }
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
@@ -1154,6 +1254,19 @@ pub async fn patch_settings(
             "settings lockdown mode={} except=[{}]",
             patch.mode.as_str(),
             patch.exception_users.join(",")
+        ));
+    }
+    if let Some(patch) = &req.host_trust {
+        let h = written.spec.host_trust();
+        audit.detail(format!(
+            "settings host-trust mode={} pcrs=[{}]{}",
+            h.mode.as_str(),
+            h.pcrs
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+            if patch.force { " (force)" } else { "" }
         ));
     }
     let has_id = written

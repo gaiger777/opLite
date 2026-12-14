@@ -106,3 +106,42 @@
   swtpm 0.9)에서 통과**(그 밖의 attest·security·checks 단위 시험도). CI `linux-kvm`: FEATURES에 `orbivisord/tpm-it`, apt에 `tpm2-tools`
   (swtpm은 이미 있음).
 - data-format: 스키마 바뀜 없음(105-1에서 칸을 이미 더함) — `data_format` 시험 통과.
+
+### 105-3 (2026-12-14)
+- 리더 `orbivisor-api/src/host_trust.rs`: `HostTrustKeeper`(15초 틱, `orbivisord/src/member.rs`에서 띄움)·한 틱 `HostTrustTicker::tick_at(now_ms)`
+  (시험이 시각을 줌, 문턱 `TrustTiming{challenge_every_ms 10분, answer_wait_ms 2분, trusted_grace_ms 15분}`). 모드가 off가 아니고
+  **위트니스 아닌** 모든 노드가 `host-trust`를 알릴 때만 일한다. 노드마다 challenge(32바이트 hex)를 쓰고 `NodeTrust`가 없으면 만든다(id·이름 =
+  노드). 판정(`evaluate`): `NodeSecurity.tpm` 없음·1.2·`attest_ready: false` → `unavailable`, 답의 nonce = 현재 challenge면
+  `attest::verify`, 아니면 2분까지 앞 판정, 그 뒤 `unknown`("no quote for the latest challenge") — 앞이 trusted면 `checked_at`부터 15분
+  유예. **쓰기 조건은 (판정·까닭·changed_pcrs·last_quote_at)이 바뀔 때와 challenge를 낼 때** — 설계의 셋에 `last_quote_at`을 더함
+  (유예 기준 `checked_at`이 quote마다 새로워지게; trusted 노드는 10분에 두 번 씀). 리더 쓰기는 `update_status_checked`(승인 API와 경합하면 다음 틱).
+- API: `GET /nodes/{key}/trust`(노드 읽기) → `NodeTrustView{node, id, mode, verdict, reason?, checked_at?, last_quote_at?, changed_pcrs,
+  approved?{ak_fingerprint, approved_at, approved_by}, ak_fingerprint?, pcrs:[{index, approved?, current?, changed}]}`(PCR 줄은 정책
+  선택 ∪ 승인 ∪ 알린 번호, `current`는 노드가 마지막으로 알린 값). AK 지문 = 비압축 P-256 점의 sha256 hex.
+  **설계에 더함**: `GET /node-trust`(List — 볼 수 있는 위트니스 아닌 노드) → `NodeTrustList{mode, items: [NodeTrustView]}` — CLI `TRUST`
+  열과 105-4 노드 목록 칩이 노드마다 부르지 않게.
+  `POST /nodes/{key}/trust/approve {confirm}`(루트 `cluster.admin`): 이름이 다르면 400 `confirm_mismatch`, `NodeTrust`·challenge가 없거나
+  최신 attestation이 현재 challenge에 답하지 않거나 `verify(None, …)`가 unapproved가 아니면 409 `no_fresh_quote`; 승인(AK PEM·PCR·
+  때·사람)을 쓰고(revision 확인) 곧바로 판정 → 200 `NodeTrustView`. 감사 `node trust approve <node> ak=<지문> pcrs=[…]`.
+  `DELETE /nodes/{key}/trust/approve`(루트 `cluster.admin`) → 204(승인이 없어도), 판정은 unapproved(답이 낡았으면 trusted만 unapproved로
+  바꿈), 감사 `node trust revoke <node>`. `DELETE /nodes/{key}`가 `NodeTrust`도 지운다.
+- 설정 `PATCH /settings` `host_trust{mode, pcrs?, force?}`: `pcrs`를 빼면 지금 값, `check_pcrs` 400 `invalid_request`, off가 아니면 위트니스
+  아닌 노드의 기능 409 `feature_unavailable`, `enforce`(force 없음)면 VM(Running·Starting·Migrating)이 도는 신뢰되지 않은 노드가 있으면
+  400 `untrusted_nodes`, `details.nodes: [{name, reason}]`(`reason` = "판정 (까닭)"). 감사 `settings host-trust mode=… pcrs=[…]( (force))`.
+  off·기본 PCR이면 설정에서 지운다. 선언형 설정 `PATCHABLE`에 `host_trust`(본문 `{mode, pcrs}` — force 없음: enforce에 신뢰 안 된
+  노드가 있으면 적용이 400, 먼저 승인하거나 CLI `--force`).
+- enforce: `scheduler::Inventory.untrusted`(노드 id → 까닭, `Inventory::load`가 enforce일 때만 채움) → `base_fits`(배치·HA·옮기기·
+  DPM·균형·fleet 받기·복원은 모두 이 길) + `starts_on`(고정 노드 켜기) + 노드를 준 만들기/고치기(409 `no_node`). 까닭 글
+  `node "X" is not trusted: <판정 (까닭)> (node_untrusted: host trust is enforced)`. 이미 도는 VM은 그대로.
+- 경보: 엔진이 `node_untrusted`·`node_trust_unapproved`를 평가(`trust_findings` — 모드 off면 늘 거짓, 위트니스 빼고, 값 글에 까닭과
+  `orbivisorctl node trust approve <node>`). 기본 규칙 `default-node-untrusted`(critical)·`default-node-trust-unapproved`(warning, 둘 다 곧바로,
+  `orbivisor-types` `default_safety_rules` 32개), `install_defaults`의 `eligible`과 **`done`에 `host_trust`**. 시험
+  `host_trust_defaults_wait_for_the_last_node`. 기존 기본 규칙 개수 시험은 `host_trust_defaults()`(FEATURES에 `host-trust`가 있으면 2)를
+  더해 105-2 합친 뒤에도 맞다.
+- 보안 기준 점검 입력 `trust`를 `NodeTrust` 판정으로 채움.
+- CLI(`orbivisorctl/src/host_trust.rs`): `node trust <node>`(판정·까닭·시각·승인·PCR 표), `node trust approve <node> [--yes]`(터미널에서 이름을
+  다시 치게 함, 아니면 `--yes` 필요), `node trust revoke <node>`, `settings host-trust --mode off|audit|enforce [--pcrs 0,4,7] [--force]`, `node list`의
+  `TRUST` 열(`GET /node-trust`의 모드가 off거나 읽지 못하면 열이 없음), 경보 `--condition node_untrusted|node_trust_unapproved`.
+- 시험: `tests/host_trust.rs` 6개(가짜 TPM — ring P-256 키·`quote_bytes`, 노드 상태에 attestation을 씀; 기능은 시험이 노드에 더함),
+  `tests/alerts.rs` 둘 더함, 단위(판정 문턱·CLI 꼴·선언형 본문). data-format 줄 하나(API 스키마만 — 같은 번호), terraform
+  `TestSchemasMatchTheServer` 통과. 웹 API 타입은 105-4.

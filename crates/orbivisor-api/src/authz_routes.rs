@@ -179,6 +179,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 노드 하드웨어(계획 82): 부품 건강·센서 값은 루트 `cluster.read`
     ("GET", "/nodes/{key}/hardware", Read(Node)),
     ("GET", "/nodes/{key}/power", Read(Node)),
+    // 호스트 신뢰(계획 105): 읽기는 노드 읽기, 승인·취소는 루트 `cluster.admin`
+    ("GET", "/nodes/{key}/trust", Read(Node)),
+    ("GET", "/node-trust", List),
+    ("POST", "/nodes/{key}/trust/approve", Root(ClusterAdmin)),
+    ("DELETE", "/nodes/{key}/trust/approve", Root(ClusterAdmin)),
     // 하드웨어 감시 설정(BMC 비밀번호 — 펜싱과 같이 admin)
     ("GET", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),
     ("PUT", "/nodes/{key}/hardware-settings", Root(ClusterAdmin)),

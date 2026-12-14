@@ -47,6 +47,7 @@ const PATCHABLE: &[&str] = &[
     "metering",
     "overcommit",
     "gpu_policy",
+    "host_trust",
 ];
 
 pub(crate) struct SettingsAdapter;
@@ -69,6 +70,12 @@ fn patch_body(spec: &SettingsSpec, fields: &[String]) -> Value {
             "ha_start_concurrency" => json!(spec.ha_start_concurrency()),
             "dr_max_parallel" => json!(spec.dr_max_parallel()),
             "gpu_policy" => json!(spec.gpu_policy.unwrap_or_default()),
+            // 호스트 신뢰(계획 105): 모드·PCR 전체. `force`는 싣지 않는다 — enforce로 바꿀 때 신뢰되지 않은 노드에 VM이
+            // 돌면 400 `untrusted_nodes`(먼저 승인하거나 `settings host-trust --force`).
+            "host_trust" => {
+                let h = spec.host_trust();
+                json!({ "mode": h.mode, "pcrs": h.pcrs })
+            }
             "placement" => {
                 let p = spec.placement();
                 json!({ "policy": p.policy, "mode": p.mode, "threshold": p.threshold })
@@ -443,6 +450,25 @@ mod tests {
             })
         );
         let _: SettingsPatch = typed(&body).unwrap();
+    }
+
+    /// 호스트 신뢰는 모드와 PCR 전체(없으면 off·기본 PCR)
+    #[test]
+    fn host_trust_bodies_spell_out_mode_and_pcrs() {
+        let fields = vec!["host_trust".to_string()];
+        let spec: SettingsSpec =
+            serde_json::from_value(json!({ "host_trust": { "mode": "enforce", "pcrs": [0, 7] } }))
+                .unwrap();
+        let body = patch_body(&spec, &fields);
+        assert_eq!(
+            body,
+            json!({ "host_trust": { "mode": "enforce", "pcrs": [0, 7] } })
+        );
+        let _: SettingsPatch = typed(&body).unwrap();
+        assert_eq!(
+            patch_body(&SettingsSpec::default(), &fields),
+            json!({ "host_trust": { "mode": "off", "pcrs": [0, 1, 2, 3, 4, 5, 6, 7] } })
+        );
     }
 
     /// 오버커밋은 칸을 다 적고(덮어쓰기의 없는 칸은 null), 없으면 null(옛 동작)

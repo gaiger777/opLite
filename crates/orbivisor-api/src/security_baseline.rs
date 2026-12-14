@@ -37,13 +37,14 @@ pub async fn get_security_baseline(
     let mut vms = state.cluster.list::<VmSpec>()?.1;
     vms.retain(|v| !v.spec.template);
     let vms = crate::resources::visible(&state, &principal, vms)?;
+    // 호스트 신뢰 판정(`NodeTrust`, 계획 105) — 리더가 아직 본 적 없는 노드는 모름
+    let trust = crate::host_trust::verdicts(&state.cluster)?;
     Ok(Json(evaluate(&BaselineInput {
         settings: &settings,
         nodes: &nodes,
         key_providers: &key_providers,
         cluster_items,
         vms: &vms,
-        // 호스트 신뢰 판정(`NodeTrust`)은 계획 105-3에서 넣는다 — 그 전에는 모름.
-        trust: &Default::default(),
+        trust: &trust,
     })))
 }

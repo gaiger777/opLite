@@ -25,6 +25,7 @@ mod flow;
 mod gpu;
 mod hardware;
 mod history;
+mod host_trust;
 mod k8s;
 mod key_provider;
 mod lb;
