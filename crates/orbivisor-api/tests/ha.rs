@@ -122,6 +122,7 @@ async fn node_with(
     );
     node.status = NodeStatus {
         crypto: None,
+        lockdown: None,
         sdn: None,
         qos: false,
         topology: None,

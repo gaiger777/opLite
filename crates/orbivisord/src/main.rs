@@ -35,6 +35,7 @@ mod hardware;
 mod host;
 mod join;
 mod layout;
+mod lockdown;
 mod member;
 mod metering;
 mod metrics;
@@ -99,6 +100,17 @@ struct Args {
 enum Command {
     /// 저장소 백업의 디스크를 읽기 전용 NBD로 내보내는 헬퍼(opld가 띄운다). 설정은 표준 입력의 JSON이다.
     BackupServe,
+    /// 잠금 모드 비상 해제(계획 104 §2.4, 이 노드에서 root로 — API·Raft 없이)
+    #[command(subcommand)]
+    Lockdown(LockdownCommand),
+}
+
+#[derive(clap::Subcommand)]
+enum LockdownCommand {
+    /// 이 노드의 잠금을 풀고 처음 상태(SSH·Cockpit·콘솔)로 되돌린다. `resume`까지 설정을 따르지 않는다.
+    Release,
+    /// 비상 해제를 끝낸다. 데몬이 곧 다시 설정에 맞춘다.
+    Resume,
 }
 
 /// glibc malloc arena 상한(`MALLOC_ARENA_MAX`를 주면 그것을 따른다). glibc는 스레드마다 arena를 늘려(코어 수 × 8까지) 풀린
@@ -130,6 +142,10 @@ fn main() -> anyhow::Result<()> {
         return backup_serve::run();
     }
     let root = Path::new("/");
+    if let Some(Command::Lockdown(action)) = args.command {
+        let (path, _) = layout::config_path(args.config.as_deref(), root);
+        return lockdown_command(&path, action);
+    }
     if args.release_vips {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
         release_vips_and_exit(&path);
@@ -183,6 +199,31 @@ fn main() -> anyhow::Result<()> {
     runtimes
         .core
         .block_on(run(config, rt, notifier, probe, migrate.then_some(root)))
+}
+
+/// `orbivisord lockdown release|resume`(계획 104 §2.4)
+fn lockdown_command(config: &Path, action: LockdownCommand) -> anyhow::Result<()> {
+    let config = Config::load(config)?;
+    let env = lockdown::LockdownEnv::new(&config.data_dir);
+    match action {
+        LockdownCommand::Release => {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(lockdown::release(&env))?;
+            println!(
+                "lockdown released on this node: SSH, Cockpit and the console are back as they were; \
+                 run `orbivisord lockdown resume` to follow the cluster setting again"
+            );
+        }
+        LockdownCommand::Resume => {
+            lockdown::resume(&env)?;
+            println!(
+                "lockdown resumed: orbivisord applies the cluster setting again within seconds"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// 배치 맞추기가 한 일을 시작 로그로 낸다.

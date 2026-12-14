@@ -35,3 +35,29 @@
 - `web/tsconfig.tsbuildinfo`·`.dripper` 커밋 금지, `git commit -a` 금지. 디스크: `CARGO_INCREMENTAL=0`, 끝난 작업트리 지움.
 
 ## 실행 후 기록
+
+### 104-1 (2026-12-14)
+- 타입: `orbivisor-types/src/lockdown.rs` — `LockdownMode`·`LockdownSettings`(`SettingsSpec.lockdown`, off는 쓰지 않음)·
+  `NodeLockdown{mode,ssh,cockpit,console,missing_users,overridden,error}`(`NodeStatus.lockdown`)·`check_exception_users`.
+- API: `PATCH /settings`의 `lockdown: {mode, exception_users, confirm}`(값 전체로 바꿈). **strict 확인은 `lockdown` 객체 안의
+  `confirm: "strict"`**(설정 바꾸기가 PUT이 아니라 PATCH 본문이고, 다른 확인(`acknowledge_memory_risk`)처럼 맨 위에 두면 다른 칸과
+  섞여서 그 칸 옆에 둠 — 400 `confirmation_required`, strict를 보낼 때마다). 예외 사용자 오류는 400 `invalid_request`. 감사
+  `settings lockdown mode=… except=[…]`. 선언형(매니페스트) 설정 칸에는 넣지 않음(strict 확인을 실을 자리가 없음 — `energy`처럼 빠짐).
+- **설계와 다름 — 기능 `lockdown`은 이 빌드의 모든 노드가 알림(`FEATURES`)**: 설계는 "macOS·systemd 없는 노드는 알리지 않고 기능
+  검사에서 뺀다"였으나, `SettingsSpec`이 `deny_unknown_fields`라 기능의 참뜻은 "설정을 풀 수 있음"이고, 옛 macOS 노드(`qemu-hvf`)를
+  검사에서 빼면 그 노드가 설정을 못 푼다. 그래서 모든 노드가 알리고 409 `feature_unavailable`은 기능이 없는 모든 노드(위트니스 포함)로
+  셈. 맞추기는 Linux 노드만(macOS는 `NodeStatus.lockdown` 없음 = 모름). systemd가 없는 Linux 노드는 off가 아니면 오류로 알림(경보).
+- 노드: `orbivisord/src/lockdown.rs` `reconcile`(경로·명령은 `LockdownEnv` — etc·data_dir·systemctl·sshd·getent·
+  `/run/systemd/system`). 처음 상태 `lockdown.json`(0600): SSH·Cockpit 유닛의 enabled/active, mask 안 된 getty 템플릿, 돌던 getty
+  인스턴스. Debian은 `ssh.service`가 있으면 `ssh.*`, 아니면 `sshd.*`. 예외가 있으면 SSH 유닛을 처음 상태로 켜 두고 드롭인 → `sshd -t`
+  (실패 시 지우고 오류) → 도는 `.service` reload → `sshd -T`로 `permitrootlogin no`·`allowusers` 확인. strict 콘솔은 템플릿
+  `getty@`·`autovt@`·`serial-getty@`를 mask(`{etc}/systemd/system/<템플릿>` → `/dev/null`로 판단)하고 `stop getty@* …`.
+  off·비상 해제는 기록대로 unmask·enable·start, 드롭인을 지웠으면 reload, 오류 없을 때 기록 지움. off이고 비상 해제·오류가 없으면
+  상태 None.
+- 검사 루프(`checks.rs` `LockdownWatch`): 회차(5초)마다 설정·비상 해제 표시를 보고 바뀌면 곧바로, 아니면 12회차(60초)마다 맞춤.
+  맞추기는 따로 띄운 작업(검사 회차를 막지 않음), 결과는 `write_status`가 바뀔 때만 씀. 등록(`record_node`)은 `lockdown`을 지우지 않음.
+  위트니스(Linux)는 등록 루프(60초)에서 `witness_pass` — 설정 바뀜이 60초까지 늦음.
+- `orbivisord lockdown release|resume`: 설정 파일만 읽고(API·Raft 없음) 표시 파일 `{data_dir}/lockdown-release`·처음 상태 되돌리기.
+- 경보 `node_lockdown_overridden`(기본 규칙 `default-node-lockdown-overridden`, warning, 곧바로, 기능 `lockdown`): 리더가 설정 모드가
+  off가 아니고 온라인 노드의 `overridden`·`error`로 평가. orbivisorctl 조건 목록에 더함. 웹(규칙 트리·실패 글)은 104-4.
+- data-format 줄 하나. terraform: 설정은 리소스 종류가 아님(`TestSchemasMatchTheServer` 그대로 통과). 웹 API 타입은 다시 만들지 않음.

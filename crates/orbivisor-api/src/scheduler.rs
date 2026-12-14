@@ -2070,6 +2070,7 @@ mod tests {
         );
         n.status = NodeStatus {
             crypto: None,
+            lockdown: None,
             sdn: None,
             qos: false,
             topology: None,

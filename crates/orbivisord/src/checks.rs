@@ -25,6 +25,7 @@ use orbivisor_driver::{Hypervisor, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, ProbeErro
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::ha_check::tree::{HaCondition, leaf_name};
 use orbivisor_types::ha_check::{AUTO_PREFIX, CheckReport, CheckState, HaCheckSpec, HaCheckTarget};
+use orbivisor_types::lockdown::{LockdownSettings, NodeLockdown};
 use orbivisor_types::node::{
     BondState, BondStatus, FirmwareCaps, HA_CHECKS, LldpNeighbor, NodeHotplug, NodeInterface,
     NodeSpec, PortState,
@@ -40,6 +41,7 @@ use uuid::Uuid;
 
 use crate::bootstrap;
 use crate::cpu::{self, CpuWatch, Probed};
+use crate::lockdown::LockdownEnv;
 use crate::sdn::{self, SdnReport};
 use crate::topology::{self, PROBE_EVERY, TopologyWatch};
 
@@ -59,6 +61,8 @@ const BOND_STEADY_ROUNDS: u32 = 3;
 const LLDPCLI_SEARCH_EVERY: Duration = Duration::from_secs(300);
 /// 본딩마다 저하·끊김 알림(감사 항목·기록 Task)의 최소 간격
 const BOND_ALERT_EVERY: Duration = Duration::from_secs(600);
+/// 잠금 모드를 다시 맞추는 회차 수(60초)
+const LOCKDOWN_EVERY: u32 = 12;
 
 /// 검사기 설정
 #[derive(Debug, Clone)]
@@ -85,6 +89,8 @@ pub struct CheckerConfig {
     pub qemu_isolation: Option<orbivisor_types::node::QemuIsolation>,
     /// 노드 SDN 에이전트가 읽은 상태(계획 65). 없거나 아직 읽지 않았으면 `NodeStatus.sdn`을 건드리지 않는다.
     pub sdn: Option<SdnReport>,
+    /// 잠금 모드 맞추기(계획 104, Linux). None이면 하지 않고 `NodeStatus.lockdown`을 건드리지 않는다.
+    pub lockdown: Option<LockdownEnv>,
 }
 
 /// 디렉터리 풀 probe. 시험은 멈추는 가짜로 바꾼다.
@@ -209,6 +215,56 @@ pub struct State {
     topology: Option<TopologyWatch>,
     /// 도는 VM의 스레드 고정 맞추기(계획 64). 없으면 하지 않는다.
     pins: Option<PinWatch>,
+    /// 잠금 모드 맞추기(계획 104). 없으면 하지 않는다.
+    lockdown: Option<LockdownWatch>,
+}
+
+/// 잠금 모드를 [`LOCKDOWN_EVERY`] 회차(60초)마다, 설정이나 비상 해제 표시가 바뀌면 곧바로 맞춘다(설계 §2.2). 맞추기는 명령을
+/// 부르므로 검사 회차를 막지 않게 따로 돈다.
+pub struct LockdownWatch {
+    env: LockdownEnv,
+    rounds: u32,
+    /// 마지막으로 맞출 때의 설정과 비상 해제 표시(한 번도 맞추지 않았으면 None)
+    applied: Option<(Option<LockdownSettings>, bool)>,
+    task: Option<JoinHandle<Option<NodeLockdown>>>,
+    /// 마지막 맞추기의 결과(한 번도 끝나지 않았으면 None — 노드 상태를 건드리지 않는다)
+    report: Option<Option<NodeLockdown>>,
+}
+
+impl LockdownWatch {
+    pub fn new(env: LockdownEnv) -> Self {
+        Self {
+            env,
+            rounds: 0,
+            applied: None,
+            task: None,
+            report: None,
+        }
+    }
+
+    async fn poll(&mut self, want: Option<LockdownSettings>) {
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            match self.task.take().unwrap().await {
+                Ok(report) => self.report = Some(report),
+                Err(e) => tracing::warn!(error = %e, "the lockdown pass failed"),
+            }
+        }
+        self.rounds += 1;
+        let key = (want, self.env.released());
+        if self.applied.as_ref() == Some(&key) && self.rounds < LOCKDOWN_EVERY {
+            return;
+        }
+        self.rounds = 0;
+        let env = self.env.clone();
+        let want = key.0.clone();
+        self.applied = Some(key);
+        self.task = Some(tokio::spawn(async move {
+            crate::lockdown::reconcile(&env, want.as_ref()).await
+        }));
+    }
 }
 
 /// `lldpcli`(계획 75): 처음 쓸 때 `PATH`에서 찾고, 없으면 [`LLDPCLI_SEARCH_EVERY`]마다 다시 찾는다.
@@ -273,6 +329,7 @@ impl State {
                 ips: h.parse::<IpAddr>().ok().map(|ip| vec![ip]),
             })
             .collect();
+        let lockdown = config.lockdown.clone().map(LockdownWatch::new);
         Self {
             cluster,
             node,
@@ -302,6 +359,7 @@ impl State {
             cpu: None,
             topology: None,
             pins: None,
+            lockdown,
         }
     }
 
@@ -819,6 +877,12 @@ impl State {
                 status.qos = q;
                 changed = true;
             }
+            if let Some(report) = self.lockdown.as_ref().and_then(|w| w.report.as_ref())
+                && status.lockdown != *report
+            {
+                status.lockdown = report.clone();
+                changed = true;
+            }
             if let Some(s) = &node_sdn
                 && status.sdn.as_ref() != Some(s)
             {
@@ -889,6 +953,13 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
                 }
             }
             Err(e) => tracing::warn!(error = %e, "cannot read this node's host resources"),
+        }
+    }
+    if let Some(watch) = &mut state.lockdown {
+        // 설정을 읽지 못하면 이번 회차는 건너뛴다(없는 것으로 보고 되돌리지 않게).
+        match crate::lockdown::wanted(&state.cluster) {
+            Ok(want) => watch.poll(want).await,
+            Err(e) => tracing::warn!(error = %e, "cannot read the lockdown settings"),
         }
     }
     state.resolve_hosts().await;
@@ -1379,6 +1450,7 @@ mod tests {
                     firmware_caps: None,
                     qos: None,
                     qemu_isolation: None,
+                    lockdown: None,
                     sdn: None,
                 },
                 self.audit.clone(),

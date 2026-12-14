@@ -631,3 +631,107 @@ async fn metering_settings_are_checked_and_stored() {
         .await;
     assert_error(&got, StatusCode::CONFLICT, "cluster_upgrading");
 }
+
+/// 계획 104: 잠금 모드 — 예외 사용자 검사(400), strict는 `confirm: "strict"`(400), 기능 `lockdown`이 없는 노드가 있으면
+/// 409 `feature_unavailable`(off는 받음), `off`는 설정에서 지우고, 바꿈은 감사에 남는다.
+#[tokio::test]
+async fn lockdown_is_checked_confirmed_and_audited() {
+    use orbivisor_types::audit::{AuditEntry, AuditQuery};
+    use orbivisor_types::lockdown::{LockdownMode, LockdownSettings};
+    let env = Env::start().await;
+    let admin = env.admin().await;
+    let patch = |body: Value| {
+        let admin = &admin;
+        async move {
+            admin
+                .patch("/settings", json!({ "lockdown": body }), None)
+                .await
+        }
+    };
+    for users in [json!(["root"]), json!(["Admin"]), json!(["a".repeat(33)])] {
+        let got = patch(json!({ "mode": "normal", "exception_users": users })).await;
+        assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    let many: Vec<String> = (0..17).map(|i| format!("u{i}")).collect();
+    let got = patch(json!({ "mode": "normal", "exception_users": many })).await;
+    assert_error(&got, StatusCode::BAD_REQUEST, "invalid_request");
+    let got = patch(json!({ "mode": "strict" })).await;
+    assert_error(&got, StatusCode::BAD_REQUEST, "confirmation_required");
+    let got = patch(json!({ "mode": "strict", "confirm": "yes" })).await;
+    assert_error(&got, StatusCode::BAD_REQUEST, "confirmation_required");
+
+    let stored = || {
+        env.cluster
+            .get_by_name::<SettingsSpec>(SETTINGS_NAME)
+            .unwrap()
+            .and_then(|s| s.spec.lockdown)
+    };
+    let (status, got) = patch(json!({ "mode": "normal", "exception_users": ["admin"] })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["spec"]["lockdown"],
+        json!({ "mode": "normal", "exception_users": ["admin"] })
+    );
+    let (status, got) = patch(json!({ "mode": "strict", "confirm": "strict" })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        stored(),
+        Some(LockdownSettings {
+            mode: LockdownMode::Strict,
+            exception_users: vec![],
+        })
+    );
+
+    // 기능 `lockdown`을 모르는 노드가 있으면 off만 받는다.
+    let mut status = env
+        .cluster
+        .get::<NodeSpec>(env.node)
+        .unwrap()
+        .unwrap()
+        .status;
+    status
+        .features
+        .retain(|f| f != orbivisor_types::node::LOCKDOWN);
+    env.cluster
+        .update_status::<NodeSpec>(env.node, &status)
+        .await
+        .unwrap();
+    let got = patch(json!({ "mode": "normal" })).await;
+    assert_error(&got, StatusCode::CONFLICT, "feature_unavailable");
+    let (status, got) = patch(json!({ "mode": "off", "exception_users": ["admin"] })).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got["spec"].get("lockdown").is_none(), "{got}");
+    assert_eq!(stored(), None);
+
+    let deadline = std::time::Instant::now() + common::WAIT;
+    let details: Vec<Option<String>> = loop {
+        let entries: Vec<AuditEntry> = env
+            .state
+            .audit
+            .read(AuditQuery {
+                since: 0,
+                until: u64::MAX,
+                user: None,
+                action: Some("PATCH /settings".into()),
+                limit: 1000,
+                folders: None,
+                folder_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let details: Vec<_> = entries.into_iter().filter_map(|e| e.detail).collect();
+        if details.len() >= 3 {
+            break details.into_iter().map(Some).collect();
+        }
+        assert!(std::time::Instant::now() < deadline, "{details:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(
+        details,
+        [
+            Some("settings lockdown mode=off except=[admin]".to_string()),
+            Some("settings lockdown mode=strict except=[]".to_string()),
+            Some("settings lockdown mode=normal except=[admin]".to_string()),
+        ]
+    );
+}

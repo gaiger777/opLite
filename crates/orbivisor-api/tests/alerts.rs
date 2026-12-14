@@ -3168,6 +3168,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
+            "default-node-lockdown-overridden",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3181,7 +3182,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 15);
+    assert_eq!(names(&rig.env).len(), 16);
     engine.shutdown().await;
 }
 
@@ -3229,6 +3230,7 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-psu-redundancy-lost",
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
+            "default-node-lockdown-overridden",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3279,7 +3281,7 @@ async fn hardware_defaults_wait_for_every_node() {
     };
     // 하드웨어 넷만 기다린다(이 시험의 옛 노드는 `overcommit`·`lvm-shared-identity`·`sdn-builtin`·`dpm`은 안다 — 계획
     // 86·91-4·92·93 규칙 하나씩과 94-6 GPU 다섯·103-4 키 공급자 하나는 깔린다).
-    assert_eq!(default_rules(&rig.env).len(), 25);
+    assert_eq!(default_rules(&rig.env).len(), 26);
     assert_eq!(hw(&rig.env), 0);
     assert!(
         !defaults_listed(&rig.env)
@@ -3308,10 +3310,10 @@ async fn hardware_defaults_wait_for_every_node() {
         .await
         .unwrap();
     until("the hardware defaults", || {
-        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 29
+        hw(&rig.env) == 4 && defaults_listed(&rig.env).len() == 30
     })
     .await;
-    assert_eq!(default_rules(&rig.env).len(), 29);
+    assert_eq!(default_rules(&rig.env).len(), 30);
     engine.shutdown().await;
 }
 
@@ -3426,6 +3428,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-key-provider-unreachable",
             "default-node-joined",
             "default-node-link-down",
+            "default-node-lockdown-overridden",
             "default-node-offline",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
@@ -3456,7 +3459,7 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 27);
+    assert_eq!(default_rules(&rig.env).len(), 28);
     assert!(
         admin
             .get("/alert-rules/default-node-joined")
@@ -4105,7 +4108,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     .await;
     // 용량 둘과 하드웨어 넷(계획 82), 오버커밋 하나(계획 86), host_id 겹침 하나(계획 91-4), SDN 자동 관리 하나(계획 92),
     // 깨우기 실패 하나(계획 93), 키 공급자 하나(계획 103-4)
-    assert_eq!(default_rules(&rig.env).len(), 29);
+    assert_eq!(default_rules(&rig.env).len(), 30);
     let (_, ha) = admin
         .get("/alert-rules/default-ha-capacity-insufficient")
         .await;
@@ -4128,7 +4131,7 @@ async fn capacity_default_rules_are_added_once_after_every_node_knows_capacity_f
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(default_rules(&rig.env).len(), 28);
+    assert_eq!(default_rules(&rig.env).len(), 29);
     assert!(!has(&rig.env, "default-capacity-runway"));
     engine.shutdown().await;
 }
@@ -4534,6 +4537,78 @@ async fn a_node_without_a_provider_key_raises_key_provider_unreachable() {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let (_, rule) = admin.get("/alert-rules/keys").await;
+        if rule["status"]["active"][0]["clear_since"].is_i64() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{rule}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.shutdown().await;
+}
+
+/// 계획 104: 잠금 설정이 켜져 있고 온라인 노드가 비상 해제(`overridden`)면 `node_lockdown_overridden`이 울리고(값 글에 까닭),
+/// 해제를 끝내면 풀린다. 설정이 꺼져 있으면 울리지 않는다.
+#[tokio::test]
+async fn a_released_node_raises_node_lockdown_overridden() {
+    use orbivisor_types::lockdown::{
+        CockpitState, ConsoleState, LockdownMode, LockdownSettings, NodeLockdown, SshState,
+    };
+    let rig = Rig::start().await;
+    rig.target("ops", "slack").await;
+    let me = rig.env.node;
+    let set = |overridden: bool| {
+        let cluster = rig.env.cluster.clone();
+        async move {
+            let mut node = cluster.get::<NodeSpec>(me).unwrap().unwrap();
+            node.status.lockdown = Some(NodeLockdown {
+                mode: LockdownMode::Normal,
+                ssh: if overridden {
+                    SshState::On
+                } else {
+                    SshState::Off
+                },
+                cockpit: CockpitState::Absent,
+                console: ConsoleState::On,
+                missing_users: vec![],
+                overridden,
+                error: None,
+            });
+            cluster
+                .update_status::<NodeSpec>(me, &node.status)
+                .await
+                .unwrap();
+        }
+    };
+    set(true).await;
+    let settings = orbivisor_types::resource::Resource::new(
+        orbivisor_types::settings::SETTINGS_NAME,
+        orbivisor_types::settings::SettingsSpec {
+            lockdown: Some(LockdownSettings {
+                mode: LockdownMode::Normal,
+                exception_users: vec![],
+            }),
+            ..Default::default()
+        },
+    );
+    rig.env.cluster.create(&settings).await.unwrap();
+    rig.rule(
+        "lockdown",
+        json!({"condition": {"kind": "node_lockdown_overridden"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let text = hits[0].json()["text"].as_str().unwrap().to_string();
+    assert!(
+        text.starts_with("*[Orbivisor test] FIRING warning: lockdown on "),
+        "{text}"
+    );
+    assert!(text.contains("orbivisord lockdown resume"), "{text}");
+    set(false).await;
+    let admin = rig.env.admin().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (_, rule) = admin.get("/alert-rules/lockdown").await;
         if rule["status"]["active"][0]["clear_since"].is_i64() {
             break;
         }

@@ -241,6 +241,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub crypto: Option<NodeCrypto>,
+    /// 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
+    /// 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub lockdown: Option<crate::lockdown::NodeLockdown>,
 }
 
 /// 노드의 디스크 암호화 키 상태(계획 103)
@@ -661,6 +666,7 @@ pub const FEATURES: &[&str] = &[
     METRICS_STREAM,
     FREE_PAGE_REPORTING,
     DISK_ENCRYPTION,
+    LOCKDOWN,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -857,6 +863,11 @@ pub const FREE_PAGE_REPORTING: &str = "free-page-reporting";
 /// 그 종류·칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 공급자 만들기·암호화 볼륨을 받는다(409
 /// `cluster_upgrading`).
 pub const DISK_ENCRYPTION: &str = "disk-encryption";
+
+/// 잠금 모드(계획 104 §2): 설정 `SettingsSpec.lockdown`, `NodeStatus.lockdown`, 경보 조건 `node_lockdown_overridden`. 옛 노드는
+/// 설정의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 `off`가 아닌 값을 받는다(409 `feature_unavailable`). 이 빌드의 모든
+/// 노드가 알린다(설정을 풀 수 있다) — 맞추기는 Linux + systemd 노드만 하고, macOS 노드는 `NodeStatus.lockdown`을 쓰지 않는다.
+pub const LOCKDOWN: &str = "lockdown";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1672,6 +1683,7 @@ mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "lockdown",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1895,7 +1907,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&DISK_ENCRYPTION));
+        assert_eq!(FEATURES.last(), Some(&LOCKDOWN));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

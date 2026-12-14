@@ -137,6 +137,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_disk_encryption() {
         require_feature(&state.cluster, orbivisor_types::node::DISK_ENCRYPTION)?;
     }
+    // 잠금 조건(계획 104)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_lockdown() {
+        require_feature(&state.cluster, orbivisor_types::node::LOCKDOWN)?;
+    }
     // GPU 조건(계획 94-6)도 옛 노드가 풀지 못한다.
     if spec.condition.is_gpu() {
         require_feature(&state.cluster, orbivisor_types::node::GPU)?;
