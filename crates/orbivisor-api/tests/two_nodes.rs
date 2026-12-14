@@ -538,6 +538,7 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
     r.status = NodeStatus {
         crypto: None,
         lockdown: None,
+        security: None,
         sdn: None,
         qos: false,
         topology: None,

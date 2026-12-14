@@ -44,6 +44,7 @@ mod overlay;
 mod pools;
 mod runtime;
 mod sdn;
+mod security;
 mod shutdown;
 #[cfg(feature = "soak-it")]
 mod soak;

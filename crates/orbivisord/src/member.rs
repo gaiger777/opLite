@@ -1274,6 +1274,9 @@ impl Member {
         let fence_watch = on(&rt.work, || {
             FenceWatch::spawn(cluster.clone(), peers.clone(), node)
         });
+        // 잠금 모드 맞추기와 보안 사실 수집(계획 104)은 Linux만
+        let lockdown =
+            cfg!(target_os = "linux").then(|| crate::lockdown::LockdownEnv::new(&config.data_dir));
         let health = on(&rt.work, || {
             HealthChecker::spawn(
                 cluster.clone(),
@@ -1292,8 +1295,10 @@ impl Member {
                     qos: Some(host_qos),
                     qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
-                    lockdown: cfg!(target_os = "linux")
-                        .then(|| crate::lockdown::LockdownEnv::new(&config.data_dir)),
+                    security: lockdown
+                        .as_ref()
+                        .map(|l| crate::security::SecurityEnv::new(&config.checker_net().sys, l)),
+                    lockdown,
                 },
                 state.audit.clone(),
                 Some(cpu_watch),

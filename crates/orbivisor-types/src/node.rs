@@ -246,6 +246,60 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub lockdown: Option<crate::lockdown::NodeLockdown>,
+    /// 보안 기준 점검이 보는 노드 사실(계획 104 §3). Linux 노드의 검사 루프가 5분마다 읽어 바뀔 때만 쓴다. 없으면(옛 노드·
+    /// macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub security: Option<NodeSecurity>,
+}
+
+/// 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct NodeSecurity {
+    /// SELinux(`/sys/fs/selinux/enforce`). 커널에 SELinux가 없으면 `disabled`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub selinux: Option<SelinuxMode>,
+    /// AppArmor가 켜졌다(`/sys/module/apparmor/parameters/enabled`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub apparmor: Option<bool>,
+    /// 펌웨어 Secure Boot로 부팅했다(EFI 변수 `SecureBoot`). EFI로 부팅하지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub secure_boot: Option<bool>,
+    /// sshd가 root 로그인을 받는다(`sshd -T`의 `permitrootlogin`이 `no`가 아님). sshd가 설치되지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ssh_root_login: Option<bool>,
+    /// sshd가 비밀번호 로그인을 받는다(`sshd -T`의 `passwordauthentication yes`). sshd가 설치되지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ssh_password_auth: Option<bool>,
+    /// 커널이 막지 못한다고 알리는 CPU 취약점(`/sys/devices/system/cpu/vulnerabilities/*`가 `Vulnerable`로 시작, 이름 순)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub cpu_vulnerable: Option<Vec<String>>,
+    /// 시계가 NTP로 맞춰졌다(`timedatectl show -p NTPSynchronized`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub time_synced: Option<bool>,
+    /// 호스트 방화벽이 돈다(`firewalld`나 `nftables` 유닛이 active).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub host_firewall: Option<bool>,
+}
+
+/// 노드의 SELinux 모드
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SelinuxMode {
+    Enforcing,
+    Permissive,
+    Disabled,
 }
 
 /// 노드의 디스크 암호화 키 상태(계획 103)

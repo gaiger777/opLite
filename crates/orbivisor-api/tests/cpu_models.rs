@@ -521,6 +521,7 @@ async fn add_x86_node(env: &Env, name: &str, catalog: &str) -> Uuid {
     node.status = NodeStatus {
         crypto: None,
         lockdown: None,
+        security: None,
         sdn: None,
         qos: false,
         topology: None,
