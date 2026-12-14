@@ -38,3 +38,36 @@
 - `web/tsconfig.tsbuildinfo`·`.dripper` 커밋 금지, `git commit -a` 금지. 디스크: `CARGO_INCREMENTAL=0`, 끝난 작업트리 지움.
 
 ## 실행 후 기록
+
+### 105-1 (2026-12-14)
+- 타입: `NodeSecurity`에 `tpm`(`TpmInfo{present,version}`)·`measured_boot`·`ima`(`ImaMode` off·measure·appraise_log·
+  appraise_enforce)·`kernel_lockdown`(`KernelLockdown` none·integrity·confidentiality)·`module_sig_enforce`·`attest_ready`
+  (`orbivisor-types/src/node.rs`, 수집은 105-2 — `security.rs`는 지금 None). 기능 상수 `HOST_TRUST = "host-trust"`는 정의만 하고
+  **`FEATURES`에 넣지 않음**(알림은 105-2 — attest 루프가 생길 때).
+- `orbivisor-types/src/host_trust.rs`: `HostTrustSettings{mode: HostTrustMode, pcrs}`(`SettingsSpec.host_trust`, 기본 PCR
+  `[0..=7]`은 쓰지 않음, `SettingsSpec::host_trust()`가 없으면 off·기본), `check_pcrs`(비지 않음·0~23·겹침 없음·24개까지),
+  `NodeAttestation{ak_public, nonce, quote, signature, pcrs, at}`(`NodeStatus.attestation` — 등록 `record_node`가 지우지 않음),
+  내부 종류 `NodeTrust = Resource<NodeTrustSpec{approved: Option<TrustApproval>}, NodeTrustStatus{challenge, verdict, reason,
+  checked_at, changed_pcrs, last_quote_at}>`(`Kind::NodeTrust` = `node-trust`, `Kind::ALL` 끝, `history_tracked` 거짓 — 선언형·
+  Terraform·watch 목록에 넣지 않음). 시각은 모두 유닉스 ms.
+- **서명 꼴 고정: `signature`는 base64(r‖s 64바이트)** — ring `ECDSA_P256_SHA256_FIXED`. 노드(105-2)가 tpm2-tools 출력(DER·
+  TPMT_SIGNATURE)을 이 꼴로 바꾼다. AK는 PEM `PUBLIC KEY`(P-256 SPKI)만 받는다.
+- `orbivisor-types/src/attest.rs`(이미 `ring` 의존 — 새 의존성 없음): `parse_quote`(TPMS_ATTEST, 남는 바이트도 오류),
+  `pcr_digest`, `ak_point`·`public_key_pem`, 가짜 노드용 `quote_bytes`(105-3 API 시험이 ring 키로 서명해 쓸 수 있음), `verify(approval,
+  challenge, att, selection) -> VerifyOutcome{verdict, reason, changed_pcrs}`. 차례: base64·풀기 → AK 키 → 서명 → nonce(필드와
+  `extraData` 둘 다) → PCR 선택(sha256 뱅크 하나) → 알린 PCR 키 = 선택 → 다이제스트 → 승인 없음이면 `unapproved` → AK 다름
+  "TPM key changed" → PCR 다름(승인에 없는 번호도 바뀜) `changed_pcrs`. 어긋남은 모두 `untrusted`와 까닭.
+  **부르는 쪽(105-3)이 볼 것**: `att.nonce != challenge.nonce`(지난 challenge의 답)는 verify에서 `untrusted`이므로 리더는 그 전에
+  `unknown`("no quote for the latest challenge")으로 거른다. `unavailable`도 리더가 `NodeSecurity.tpm`·`attest_ready`로 낸다.
+  승인 API의 "검증된 최신 quote"는 `verify(None, …)`가 `unapproved`인지로 본다.
+- 기준 점검(`baseline.rs`, 항목 21 → 28): 노드 `host-tpm`(1, warn — TPM 2.0이면 통과, 1.2·없음 실패, 판 모름 unknown)·
+  `measured-boot`(1, warn)·`ima`(1 — appraise_enforce 통과, measure·appraise_log 경고, off 실패)·`kernel-lockdown`(2)·`module-sig`(2)·
+  `node-trust`(3 — trusted 통과, untrusted·unapproved·unavailable 실패, 모드 off·판정 없음은 unknown), 클러스터 `host-trust`(2 —
+  enforce 통과·audit 경고·off 실패). 입력 `BaselineInput.trust: &BTreeMap<Uuid, TrustVerdict>`(API는 지금 빈 표 — 105-3이 채움).
+  항목 판단 꼴을 `(BaselineResult, detail)`로 바꿔 항목이 직접 `warn`을 낼 수 있게 함(기존 항목 결과는 그대로).
+- 경보 조건 `node_untrusted`·`node_trust_unapproved`(리더·대상 노드·`is_host_trust`) 타입만. 엔진은 `_ => continue`라 평가하지
+  않음, 기본 규칙은 105-3. 규칙 만들기는 기능 `host-trust` 검사(409)를 붙여 둠 — 지금은 아무 노드도 알리지 않아 만들 수 없다.
+- **설계와 다름**: 점검 id는 설계의 `node.tpm` 꼴이 아니라 계획 104 표의 kebab id(`host-tpm`·`measured-boot`·`ima`·`kernel-lockdown`·
+  `module-sig`·`node-trust`·클러스터 `host-trust`). `node.ima`의 "warn 항목"은 measure를 경고, off를 실패로 읽었다.
+- data-format 줄 하나(같은 번호). OpenAPI 바뀜(노드 상태·설정 칸) — terraform `TestSchemasMatchTheServer` 통과(설정·노드는 리소스
+  종류가 아님). 웹 API 타입은 105-4에서 다시 만든다.
