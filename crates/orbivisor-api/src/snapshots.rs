@@ -787,7 +787,8 @@ fn mask_snapshot(state: &AppState, principal: &Principal, snapshot: &mut Snapsho
 /// 스냅샷 방식이 섞였거나 블록 디스크(LVM-thin, ZFS, RBD)의 VM에 메모리 스냅샷을 요청하면
 /// 409 `snapshot_unsupported`. 실행 중에 바꾼 하드웨어나 다음 재시작 때 적용할 변경이 있는 VM과, `hotplug`를 모르는
 /// 노드가 있는 동안 핫플러그 배치로 도는 VM도 메모리를 담지 않는다(`memory`를 주지 않으면 디스크만, `true`면 409
-/// `snapshot_unsupported`). GPU VM(계획 94-4)도 메모리를 담지 않는다(`memory: true`면 409 `gpu_state_not_savable`).
+/// `snapshot_unsupported`). GPU VM(계획 94-4)도 메모리를 담지 않는다(`memory: true`면 409 `gpu_state_not_savable`). 기밀
+/// VM(계획 106)도 같다(409 `confidential_state_not_savable`).
 /// 실행 중이 아니거나 디스크가 없는
 /// VM의 메모리 스냅샷은 400.
 #[utoipa::path(post, path = "/vms/{key}/snapshots", tag = "snapshots",
@@ -912,11 +913,14 @@ fn plan_create(
         ));
     }
     check_not_busy(state, vm)?;
-    // GPU VM(계획 94-4)은 passthrough·vGPU 장치 상태를 저장할 수 없다: 메모리는 담지 않는다(디스크만은 된다).
-    if has_gpus(&vm.spec, vm) && memory == Some(true) {
-        return Err(gpu_state_not_savable(vm, "take a snapshot without memory"));
+    // GPU VM(계획 94-4)은 passthrough·vGPU 장치 상태를, 기밀 VM(계획 106)은 암호화된 메모리를 저장할 수 없다: 메모리는
+    // 담지 않는다(디스크만은 된다).
+    if let Some(e) = state_not_savable(&vm.spec, vm, "take a snapshot without memory")
+        && memory == Some(true)
+    {
+        return Err(e);
     }
-    let memory = if has_gpus(&vm.spec, vm) {
+    let memory = if state_not_savable(&vm.spec, vm, "").is_some() {
         Some(false)
     } else {
         memory
@@ -1002,7 +1006,8 @@ fn plan_create(
 /// 디스크·UEFI 변수·VM 스펙을 스냅샷 것으로 되돌릴 Task를 돌려준다(202). 실행 중이면 강제로 끈다.
 /// 스냅샷 스펙의 볼륨이 모두 있고 다 만들어졌으며 다른 VM이 쓰지 않아야 한다. ZFS 디스크는 VM의
 /// 가장 최근 스냅샷으로만 되돌린다(아니면 409 `snapshot_unsupported`). 메모리 스냅샷은 스냅샷 때나 지금 VM에 GPU가
-/// 있으면 되돌리지 않는다(409 `gpu_state_not_savable`, 계획 94-4).
+/// 있으면 되돌리지 않는다(409 `gpu_state_not_savable`, 계획 94-4). 기밀 VM이었거나 기밀 VM이면 409
+/// `confidential_state_not_savable`(계획 106).
 #[utoipa::path(post, path = "/vms/{key}/snapshots/{name}/revert", tag = "snapshots",
     params(("key" = String, Path, description = "VM id or name"), ("name" = String, Path, description = "snapshot name or id")),
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -1019,12 +1024,15 @@ pub async fn revert_snapshot(
     check_ready(&snapshot)?;
     check_zfs_latest(&state, &vm, &snapshot)?;
     check_memory_devices(&vm, &snapshot)?;
-    // 메모리 되돌리기는 GPU 장치 상태를 불러올 수 없다(계획 94-4): 스냅샷 때나 지금 GPU가 있으면 막는다.
-    if snapshot.spec.memory && has_gpus(&snapshot.spec.vm_spec, &vm) {
-        return Err(gpu_state_not_savable(
+    // 메모리 되돌리기는 GPU 장치 상태·기밀 VM 메모리를 불러올 수 없다(계획 94-4·106): 스냅샷 때나 지금 그러면 막는다.
+    if snapshot.spec.memory
+        && let Some(e) = state_not_savable(
+            &snapshot.spec.vm_spec,
             &vm,
             "revert to a snapshot without memory",
-        ));
+        )
+    {
+        return Err(e);
     }
     // 되돌린 스펙을 VM 수정처럼 검증한다. 노드는 지금 것을 유지하고, 시작은 Task가 한다. HA와 고정은 Task가
     // 지금 것을 지키므로(스냅샷의 것은 쓰지 않는다) 지금 것으로 검증한다.
@@ -1048,15 +1056,35 @@ fn has_gpus(spec: &VmSpec, vm: &Vm) -> bool {
     !spec.gpus.is_empty() || !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty()
 }
 
-/// 409 `gpu_state_not_savable`(계획 94-4): GPU 장치 상태는 메모리와 함께 저장·불러오기를 할 수 없다.
-fn gpu_state_not_savable(vm: &Vm, instead: &str) -> ApiError {
-    ApiError::conflict(
-        "gpu_state_not_savable",
-        format!(
-            "VM {:?} has GPUs whose device state cannot be saved with its memory; {instead}",
-            vm.name
-        ),
-    )
+/// 스펙 `spec`이나 VM `vm`(스펙·켠 상태)이 기밀 VM이다(계획 106).
+fn is_confidential(spec: &VmSpec, vm: &Vm) -> bool {
+    spec.confidential.is_some()
+        || vm.spec.confidential.is_some()
+        || vm.status.confidential.is_some()
+}
+
+/// 메모리를 담거나 불러올 수 없으면 그 오류: GPU가 있으면 409 `gpu_state_not_savable`(계획 94-4 — 장치 상태는 메모리와 함께
+/// 저장·불러오기를 할 수 없다), 기밀 VM이면 409 `confidential_state_not_savable`(계획 106 — 호스트가 게스트 메모리를 읽거나
+/// 다시 넣을 수 없다). `instead`는 대신 할 일이다.
+fn state_not_savable(spec: &VmSpec, vm: &Vm, instead: &str) -> Option<ApiError> {
+    if has_gpus(spec, vm) {
+        return Some(ApiError::conflict(
+            "gpu_state_not_savable",
+            format!(
+                "VM {:?} has GPUs whose device state cannot be saved with its memory; {instead}",
+                vm.name
+            ),
+        ));
+    }
+    is_confidential(spec, vm).then(|| {
+        ApiError::conflict(
+            "confidential_state_not_savable",
+            format!(
+                "VM {:?} is a confidential VM whose encrypted memory cannot be saved or loaded; {instead}",
+                vm.name
+            ),
+        )
+    })
 }
 
 /// 메모리 스냅샷은 찍을 때의 장치로만 이어 켤 수 있다(`snapshot-load`가 vmstate의 장치를 찾는다, 409

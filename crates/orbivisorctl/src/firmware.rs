@@ -31,6 +31,17 @@ pub(crate) enum AgentKindArg {
     Orbivisor,
 }
 
+/// 기밀 VM 기술(`confidential`, 계획 106). `off`는 `vm set`에서 끈다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ConfidentialArg {
+    /// AMD SEV-SNP
+    SevSnp,
+    /// Intel TDX
+    Tdx,
+    /// 기밀 VM이 아니다.
+    Off,
+}
+
 /// `vm create|set`의 펌웨어·게스트 에이전트 값. 주지 않은 값은 지금 값(새 VM은 끔)이다.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Args)]
 pub(crate) struct FirmwareArgs {
@@ -69,6 +80,11 @@ pub(crate) struct FirmwareArgs {
         default_missing_value = "true"
     )]
     pub(crate) hardened: Option<bool>,
+    /// 기밀 VM(계획 106): CPU가 게스트 메모리를 암호화해 호스트가 읽지 못한다. q35·UEFI·`host` CPU만 되고 TPM·Secure Boot·
+    /// GPU·hugepages·핫플러그 상한·CPU 플래그·NUMA 메모리 묶기와 함께 쓸 수 없다. 그 기술이 ready인 노드에서만 돌고 라이브로
+    /// 옮기지 않는다(비우기·HA는 `gpu_policy`대로 다시 켠다). 꺼진 VM만 바꾼다. `off`로 끈다.
+    #[arg(long, value_enum, value_name = "sev-snp|tdx|off")]
+    pub(crate) confidential: Option<ConfidentialArg>,
 }
 
 impl FirmwareArgs {
@@ -81,6 +97,7 @@ impl FirmwareArgs {
             || self.guest_agent_install.is_some()
             || self.guest_agent_kind.is_some()
             || self.hardened.is_some()
+            || self.confidential.is_some()
     }
 }
 
@@ -175,6 +192,16 @@ pub(crate) fn firmware_update(
         }
         None => {}
     }
+    match args.confidential {
+        Some(ConfidentialArg::SevSnp) => spec["confidential"] = json!("sev-snp"),
+        Some(ConfidentialArg::Tdx) => spec["confidential"] = json!("tdx"),
+        Some(ConfidentialArg::Off) => {
+            if let Some(spec) = spec.as_object_mut() {
+                spec.remove("confidential");
+            }
+        }
+        None => {}
+    }
     match args.guest_agent {
         Some(Switch::Off) => {
             if args.agent_freeze.is_some()
@@ -255,6 +282,16 @@ pub(crate) fn firmware_done(args: &FirmwareArgs, skip_secure_boot: bool) -> Opti
     }
     if let Some(on) = args.hardened {
         parts.push(format!("hardened {}", if on { "on" } else { "off" }));
+    }
+    if let Some(tech) = args.confidential {
+        parts.push(format!(
+            "confidential {}",
+            match tech {
+                ConfidentialArg::SevSnp => "sev-snp",
+                ConfidentialArg::Tdx => "tdx",
+                ConfidentialArg::Off => "off",
+            }
+        ));
     }
     match args.guest_agent {
         Some(on) => parts.push(format!("guest agent {}", word(on))),
@@ -650,6 +687,7 @@ pub(crate) fn firmware_lines(vm: &Value, nodes: &[Value]) -> Vec<String> {
             "guest agent: on ({freeze}, shutdown {shutdown}{extra})"
         ));
     }
+    lines.extend(confidential_lines(vm, nodes));
     // 자동 설치 상태(계획 96): `guest tools: done (qemu_ga 9.2.0)`·`guest tools: failed (…)`
     let tools = &status["guest_tools"];
     if let Some(state) = tools["state"].as_str() {
@@ -671,9 +709,116 @@ pub(crate) fn firmware_lines(vm: &Value, nodes: &[Value]) -> Vec<String> {
     lines
 }
 
-/// `vm get`의 줄에 노드 이름이 필요한지(TPM 상태가 있음)
+/// 기술 이름(`sev-snp` → `SEV-SNP`)
+fn tech_label(tech: &Value) -> String {
+    match tech.as_str() {
+        Some("sev-snp") => "SEV-SNP".into(),
+        Some("tdx") => "TDX".into(),
+        _ => cell(tech),
+    }
+}
+
+/// `verified` 칸(SNP QMP 확인 — TDX는 없음)
+fn verified_word(v: &Value) -> &'static str {
+    match v.as_bool() {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+/// `vm get`의 기밀 VM 묶음(계획 106): `confidential: SEV-SNP on node cvm2 (verified yes)`와 증명 재료(measurement·host data·
+/// 펌웨어 해시). 꺼져 있으면 `confidential: SEV-SNP (values are computed when it starts)`. 기밀 VM이 아니면 없다.
+fn confidential_lines(vm: &Value, nodes: &[Value]) -> Vec<String> {
+    let (spec, cvm) = (&vm["spec"], &vm["status"]["confidential"]);
+    if !cvm.is_object() {
+        return match spec["confidential"] {
+            Value::Null => vec![],
+            ref tech => vec![format!(
+                "confidential: {} (values are computed when it starts)",
+                tech_label(tech)
+            )],
+        };
+    }
+    let measurement = match cvm["measurement"].as_str() {
+        Some("") | None => "not computed".to_string(),
+        Some(m) => m.to_string(),
+    };
+    vec![
+        format!(
+            "confidential: {} on node {} (verified {})",
+            tech_label(&cvm["tech"]),
+            name_of(nodes, &cvm["node"]),
+            verified_word(&cvm["verified"])
+        ),
+        format!("  measurement: {measurement}"),
+        format!("  host data: {}", cell(&cvm["host_data"])),
+        format!("  firmware sha256: {}", cell(&cvm["firmware_sha256"])),
+    ]
+}
+
+/// `vm attestation`의 줄(계획 106): 켠 기밀 VM의 증명 재료 모두. 검증 서비스(relying party)가 게스트 보고서와 견줄 값이다.
+pub(crate) fn attestation_lines(cvm: &Value, nodes: &[Value]) -> Vec<String> {
+    let mut lines = vec![
+        format!("tech: {}", tech_label(&cvm["tech"])),
+        format!("node: {}", name_of(nodes, &cvm["node"])),
+    ];
+    if let Some(ms) = cvm["started_at"].as_u64() {
+        lines.push(format!("started: {}", unix_time((ms / 1000) as i64)));
+    }
+    let measurement = match cvm["measurement"].as_str() {
+        Some("") | None => "not computed".to_string(),
+        Some(m) => m.to_string(),
+    };
+    lines.push(format!("measurement: {measurement}"));
+    lines.push(format!("host data: {}", cell(&cvm["host_data"])));
+    lines.push(format!(
+        "firmware sha256: {}",
+        cell(&cvm["firmware_sha256"])
+    ));
+    lines.push(format!("vcpus: {}", cell(&cvm["vcpus"])));
+    for (key, label) in [("cpu_sig", "cpu signature"), ("policy", "policy")] {
+        if let Some(v) = cvm[key].as_str() {
+            lines.push(format!("{label}: {v}"));
+        }
+    }
+    lines.push(format!("verified: {}", verified_word(&cvm["verified"])));
+    lines
+}
+
+/// `vm attestation`(계획 106): 켠 기밀 VM의 증명 재료(`status.confidential`). `-o json`은 그 객체 그대로다. 기밀 VM이 아니거나
+/// 아직 켜지 않았으면 오류다.
+pub(crate) async fn attestation(
+    client: &Client,
+    vm: &str,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let got = client.get(&format!("/vms/{}", seg(vm))).await?;
+    let cvm = &got["status"]["confidential"];
+    if !cvm.is_object() {
+        if got["spec"]["confidential"].is_null() {
+            bail!("VM {vm} is not a confidential VM");
+        }
+        bail!("VM {vm} has no attestation values yet; they are computed when it starts");
+    }
+    if json_out {
+        print_json(out, cvm)?;
+        return Ok(());
+    }
+    let nodes = match client.get("/nodes").await {
+        Ok(list) => items(&list),
+        Err(_) => Vec::new(),
+    };
+    for line in attestation_lines(cvm, &nodes) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `vm get`의 줄에 노드 이름이 필요한지(TPM 상태나 켠 기밀 VM이 있음)
 pub(crate) fn needs_nodes(vm: &Value) -> bool {
-    vm["status"]["tpm_sha256"].is_string()
+    vm["status"]["tpm_sha256"].is_string() || vm["status"]["confidential"].is_object()
 }
 
 /// `node get`의 줄(stderr): `firmware: tpm yes, secure boot no`. 옛 노드·위트니스는 없다.
@@ -715,6 +860,39 @@ pub(crate) fn node_qemu_line(node: &Value) -> Option<String> {
     ))
 }
 
+/// `node get`의 줄(stderr, 계획 106): `confidential: SEV-SNP ready (slots 509) · TDX unsupported`. disabled는 까닭, TDX
+/// ready에 quote 서비스(QGS)가 없으면 `no quote service`. 옛 노드·aarch64·macOS·위트니스는 없다.
+pub(crate) fn node_confidential_line(node: &Value) -> Option<String> {
+    let caps = &node["status"]["confidential"];
+    if !caps.is_object() {
+        return None;
+    }
+    let part = |key: &str, label: &str| {
+        let c = &caps[key];
+        let state = c["state"].as_str().unwrap_or("-");
+        let mut notes = Vec::new();
+        if let Some(reason) = c["reason"].as_str() {
+            notes.push(reason.to_string());
+        }
+        if let Some(slots) = c["slots"].as_u64() {
+            notes.push(format!("slots {slots}"));
+        }
+        if key == "tdx" && state == "ready" && c["qgs"] != true {
+            notes.push("no quote service".into());
+        }
+        if notes.is_empty() {
+            format!("{label} {state}")
+        } else {
+            format!("{label} {state} ({})", notes.join(", "))
+        }
+    };
+    Some(format!(
+        "confidential: {} · {}",
+        part("sev_snp", "SEV-SNP"),
+        part("tdx", "TDX")
+    ))
+}
+
 /// `node list`의 TPM·SB 열(능력을 알리지 않은 노드는 `-`)
 pub(crate) fn caps_cell(node: &Value, cap: &str) -> String {
     cell(&node["status"]["firmware_caps"][cap])
@@ -748,6 +926,144 @@ mod tests {
         let mut a = FirmwareArgs::default();
         f(&mut a);
         a
+    }
+
+    /// 계획 106: `--confidential`은 기술을 넣고 `off`는 뺀다.
+    #[test]
+    fn firmware_update_sets_and_clears_confidential() {
+        let mut spec = json!({ "memory_mib": 256 });
+        let tdx = args(|a| a.confidential = Some(ConfidentialArg::Tdx));
+        firmware_update(&mut spec, &tdx, false).unwrap();
+        assert_eq!(spec, json!({ "memory_mib": 256, "confidential": "tdx" }));
+        let snp = args(|a| a.confidential = Some(ConfidentialArg::SevSnp));
+        firmware_update(&mut spec, &snp, false).unwrap();
+        assert_eq!(spec["confidential"], "sev-snp");
+        let off = args(|a| a.confidential = Some(ConfidentialArg::Off));
+        firmware_update(&mut spec, &off, false).unwrap();
+        assert_eq!(spec, json!({ "memory_mib": 256 }));
+        assert_eq!(
+            firmware_done(&off, false).as_deref(),
+            Some("confidential off")
+        );
+        assert_eq!(
+            firmware_done(&snp, false).as_deref(),
+            Some("confidential sev-snp")
+        );
+        assert!(off.changes_other());
+    }
+
+    /// 계획 106: `vm get`의 기밀 묶음 — 켠 VM은 기술·노드·확인과 증명 재료, 꺼진 VM은 한 줄, 기밀이 아니면 없음
+    #[test]
+    fn firmware_lines_show_the_confidential_bundle() {
+        let nodes = [json!({ "id": "n1", "name": "cvm2" })];
+        let vm = json!({
+            "spec": { "confidential": "sev-snp" },
+            "status": { "confidential": {
+                "tech": "sev-snp", "node": "n1", "started_at": 1_765_000_000_000u64,
+                "measurement": "ab12", "host_data": "cd34", "firmware_sha256": "ef56",
+                "vcpus": 2, "cpu_sig": "0x00a10f11", "policy": "0x30000", "verified": true,
+            } },
+        });
+        assert!(needs_nodes(&vm));
+        assert_eq!(
+            firmware_lines(&vm, &nodes),
+            [
+                "confidential: SEV-SNP on node cvm2 (verified yes)",
+                "  measurement: ab12",
+                "  host data: cd34",
+                "  firmware sha256: ef56",
+            ]
+        );
+        let stopped = json!({ "spec": { "confidential": "tdx" }, "status": {} });
+        assert!(!needs_nodes(&stopped));
+        assert_eq!(
+            firmware_lines(&stopped, &[]),
+            ["confidential: TDX (values are computed when it starts)"]
+        );
+        // TDX(확인 수단 없음)·셈하지 못한 measurement
+        let tdx = json!({ "spec": {}, "status": { "confidential": {
+            "tech": "tdx", "node": "n9", "started_at": 0, "measurement": "", "host_data": "aa",
+            "firmware_sha256": "bb", "vcpus": 1,
+        } } });
+        assert_eq!(
+            firmware_lines(&tdx, &nodes)[..2],
+            [
+                "confidential: TDX on node n9 (verified unknown)",
+                "  measurement: not computed"
+            ]
+        );
+        assert!(firmware_lines(&json!({ "spec": {}, "status": {} }), &[]).is_empty());
+    }
+
+    /// 계획 106: `vm attestation`의 줄 — SNP는 CPU 서명·정책까지, TDX는 없다.
+    #[test]
+    fn attestation_lines_list_every_value() {
+        let nodes = [json!({ "id": "n1", "name": "cvm2" })];
+        let cvm = json!({
+            "tech": "sev-snp", "node": "n1", "started_at": 1_765_000_000_000u64,
+            "measurement": "ab12", "host_data": "cd34", "firmware_sha256": "ef56",
+            "vcpus": 2, "cpu_sig": "0x00a10f11", "policy": "0x30000", "verified": false,
+        });
+        assert_eq!(
+            attestation_lines(&cvm, &nodes),
+            [
+                "tech: SEV-SNP",
+                "node: cvm2",
+                "started: 2025-12-06 05:46 UTC",
+                "measurement: ab12",
+                "host data: cd34",
+                "firmware sha256: ef56",
+                "vcpus: 2",
+                "cpu signature: 0x00a10f11",
+                "policy: 0x30000",
+                "verified: no",
+            ]
+        );
+        let tdx = json!({ "tech": "tdx", "node": "n1", "measurement": "", "host_data": "aa",
+                          "firmware_sha256": "bb", "vcpus": 1 });
+        assert_eq!(
+            attestation_lines(&tdx, &nodes),
+            [
+                "tech: TDX",
+                "node: cvm2",
+                "measurement: not computed",
+                "host data: aa",
+                "firmware sha256: bb",
+                "vcpus: 1",
+                "verified: unknown",
+            ]
+        );
+    }
+
+    /// 계획 106: `node get`의 기밀 줄 — 상태·자리·disabled 까닭·TDX quote 서비스 없음. 값이 없으면 줄이 없다.
+    #[test]
+    fn node_confidential_line_shows_each_technology() {
+        let n = |c: Value| json!({ "status": { "confidential": c } });
+        assert_eq!(
+            node_confidential_line(&n(json!({
+                "sev_snp": { "state": "ready", "slots": 509 },
+                "tdx": { "state": "unsupported" },
+            })))
+            .as_deref(),
+            Some("confidential: SEV-SNP ready (slots 509) · TDX unsupported")
+        );
+        assert_eq!(
+            node_confidential_line(&n(json!({
+                "sev_snp": { "state": "unsupported" },
+                "tdx": { "state": "ready" },
+            })))
+            .as_deref(),
+            Some("confidential: SEV-SNP unsupported · TDX ready (no quote service)")
+        );
+        assert_eq!(
+            node_confidential_line(&n(json!({
+                "sev_snp": { "state": "disabled", "reason": "no /dev/sev" },
+                "tdx": { "state": "ready", "qgs": true, "slots": 8 },
+            })))
+            .as_deref(),
+            Some("confidential: SEV-SNP disabled (no /dev/sev) · TDX ready (slots 8)")
+        );
+        assert_eq!(node_confidential_line(&json!({ "status": {} })), None);
     }
 
     /// 계획 104: `--hardened`는 주지 않은 TPM·Secure Boot를 켜고 암호화 요청을 얹는다(있는 암호화는 둔다). `=false`는 뺀다.

@@ -123,15 +123,19 @@ fn check_source_vm(state: &AppState, vm: &Vm) -> Result<(), ApiError> {
         ));
     }
     crate::snapshots::check_not_busy(state, vm)?;
-    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다(꺼서 `fleet-move`로 옮긴다).
-    if crate::scheduler::gpu_vm(vm) {
-        return Err(ApiError::conflict(
-            "gpu_live_migration_unsupported",
-            format!(
-                "VM {:?} has GPUs and cannot be migrated live; stop it and move it with fleet-move",
-                vm.name
-            ),
-        ));
+    // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다(꺼서 `fleet-move`로 옮긴다).
+    match crate::scheduler::cold_only(vm) {
+        Some("has GPUs") => {
+            return Err(ApiError::conflict(
+                "gpu_live_migration_unsupported",
+                format!(
+                    "VM {:?} has GPUs and cannot be migrated live; stop it and move it with fleet-move",
+                    vm.name
+                ),
+            ));
+        }
+        Some(_) => return Err(crate::vms::confidential_live_migration(vm, "fleet-move")),
+        None => {}
     }
     if vm.spec.power != PowerState::Running || vm.status.phase != VmPhase::Running {
         return Err(ApiError::conflict(
@@ -659,6 +663,13 @@ async fn check_remote_feature(
     // 계획 94-5: GPU 청구는 `gpu`를 모르는 대상이 풀지 못한다.
     if !body.vm.spec.gpus.is_empty() && !knows(orbivisor_types::node::GPU) {
         return Err(upgrading(orbivisor_types::node::GPU, "VMs with GPUs"));
+    }
+    // 계획 106: 기밀 VM 칸은 `confidential-vm`을 모르는 대상이 풀지 못한다.
+    if body.vm.spec.confidential.is_some() && !knows(orbivisor_types::node::CONFIDENTIAL_VM) {
+        return Err(upgrading(
+            orbivisor_types::node::CONFIDENTIAL_VM,
+            "confidential VMs",
+        ));
     }
     Ok(())
 }

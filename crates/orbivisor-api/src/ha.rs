@@ -58,7 +58,7 @@ use crate::placement::{self, Assign, Candidate};
 use crate::placement_board::HaBoard;
 use crate::power_fence::{PowerFence, PowerOff, power_off};
 use crate::scheduler::{
-    Admission, Inventory, disk_moves, failover_shortfall, gpu_policy, gpu_shortfall, gpu_vm,
+    Admission, Inventory, cold_only, disk_moves, failover_shortfall, gpu_policy, gpu_shortfall,
     node_fits_admit, replica_fits_admit, replica_migration_fits, replica_migration_fits_with,
     replica_moves, reserve_check, vm_fits, vm_fits_admit,
 };
@@ -1734,9 +1734,17 @@ pub(crate) fn pick_live(
     eligible: impl Fn(&Node) -> bool,
     scorer: &Scorer,
 ) -> Pick {
-    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다.
-    if gpu_vm(vm) {
-        return Pick::NoNode(Some(format!("{NO_NODE}: GPU VMs cannot be migrated live")));
+    // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다.
+    match cold_only(vm) {
+        Some("has GPUs") => {
+            return Pick::NoNode(Some(format!("{NO_NODE}: GPU VMs cannot be migrated live")));
+        }
+        Some(_) => {
+            return Pick::NoNode(Some(format!(
+                "{NO_NODE}: confidential VMs cannot be migrated live"
+            )));
+        }
+        None => {}
     }
     let fits_on = |n: &Node| replica_migration_fits_with(vm, inv, n, assign).is_ok();
     pick_by(vm, inv, assign, eligible, scorer, true, fits_on)
@@ -2051,9 +2059,9 @@ impl Failback {
                     .get(&n.id)
                     .is_some_and(|since| now.saturating_duration_since(*since) >= after)
             })
-            // GPU VM(정책 `restart`)은 꺼서 옮기므로 켤 때의 조건(GPU 자리)을 본다(계획 94-5).
+            // GPU VM·기밀 VM(정책 `restart`)은 꺼서 옮기므로 켤 때의 조건(GPU 자리·기밀 자리)을 본다(계획 94-5·106).
             .filter(|n| {
-                if gpu_vm(vm) {
+                if cold_only(vm).is_some() {
                     vm_fits(vm, inv, n, &assign).is_ok()
                 } else {
                     replica_migration_fits(vm, inv, n).is_ok()
@@ -2113,8 +2121,8 @@ async fn fail_back(
     vms.sort_by(|a, b| a.name.cmp(&b.name));
     let gpu_default = crate::scheduler::cluster_gpu_policy(ctx.cluster);
     for vm in vms {
-        // 계획 94-5: GPU VM은 라이브로 옮기지 않는다. 정책이 `restart`면 꺼서 옮긴다.
-        let gpu = gpu_vm(vm);
+        // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다. 정책이 `restart`면 꺼서 옮긴다.
+        let gpu = cold_only(vm).is_some();
         if gpu && gpu_policy(vm, gpu_default) != GpuMovePolicy::Restart {
             continue;
         }
