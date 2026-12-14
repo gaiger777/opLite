@@ -215,6 +215,8 @@ fn plan(
             && running
             && !vm.spec.disks.is_empty()
             && !block_disks
+            // GPU VM·기밀 VM(계획 94-4·106)은 메모리를 담지 못한다(요청하면 거절된다).
+            && crate::scheduler::cold_only(vm).is_none()
             && memory_as_booted(vm, tasks),
     })
 }
@@ -708,6 +710,19 @@ mod tests {
         let v = vm(ScheduleEvery::Hourly, 3, true);
         assert_eq!(
             super::plan(NOW, HOUR, &v, &[], &[], &Attempts::default(), true),
+            create("auto-20261027-0507", false)
+        );
+        // 기밀 VM·GPU VM(계획 106·94-4)은 메모리 상태를 담지 못한다(요청하면 거절된다) — 디스크만.
+        let mut v = vm(ScheduleEvery::Hourly, 3, true);
+        v.spec.confidential = Some(orbivisor_types::cvm::CvmTech::SevSnp);
+        assert_eq!(
+            plan(NOW, HOUR, &v, &[], &[]),
+            create("auto-20261027-0507", false)
+        );
+        let mut v = vm(ScheduleEvery::Hourly, 3, true);
+        v.spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("a100")];
+        assert_eq!(
+            plan(NOW, HOUR, &v, &[], &[]),
             create("auto-20261027-0507", false)
         );
     }

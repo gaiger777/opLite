@@ -258,6 +258,12 @@ fn starts_on(
     if let Some(why) = crate::scheduler::not_hardened(&vm.spec, node) {
         return Err(why);
     }
+    // 계획 106 §6: 기밀 VM은 그 기술이 ready이고 자리가 남은 노드에서만 켠다.
+    if let Some(why) =
+        crate::scheduler::not_confidential(&vm.spec, inv, node, vm.id, &Assign::default())
+    {
+        return Err(why);
+    }
     // 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된 노드에서만 켠다.
     if let Some(why) = inv.not_trusted(node) {
         return Err(why);
@@ -410,6 +416,10 @@ pub(crate) fn prepare_with(
     // 강화 VM(계획 104)은 옛 노드가 풀지 못한다(검증보다 먼저).
     if spec.hardened {
         require_feature(&state.cluster, orbivisor_types::node::HARDENED_VM)?;
+    }
+    // 기밀 VM(계획 106)은 옛 노드가 풀지 못한다(검증보다 먼저).
+    if spec.confidential.is_some() {
+        require_feature(&state.cluster, orbivisor_types::node::CONFIDENTIAL_VM)?;
     }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
@@ -596,6 +606,7 @@ pub(crate) fn prepare_with(
         None => {}
     }
     check_encrypted_disks(spec, &inv)?;
+    check_confidential(spec, current.map(|v| &v.spec), &inv)?;
     check_hardened(spec)?;
     check_replication(state, vm, &inv)?;
     // 이미 그 노드에 있는 VM(실행 중이거나 고정된 채 꺼진 VM)의 다른 고치기는 유지보수로 막지 않는다.
@@ -612,13 +623,17 @@ pub(crate) fn prepare_with(
         check_firewall(node, &vm.spec, &inv.networks)?;
         check_qos_node(node, &vm.spec, &inv.networks)?;
         check_cdrom_node(&inv, node, &vm.spec, current)?;
-        // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다. 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된
-        // 노드여야 한다(둘 다 이미 그 노드에서 도는 VM은 막지 않는다).
+        // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다. 계획 106 §6: 기밀 VM은 그 기술이 ready이고 자리가
+        // 남은 노드여야 한다. 계획 105 §3.5: 호스트 신뢰 enforce면 신뢰된 노드여야 한다(모두 이미 그 노드에서 도는 VM은
+        // 막지 않는다).
         if vm.spec.power == PowerState::Running
             && current
                 .is_none_or(|v| v.spec.power != PowerState::Running || v.spec.node != Some(node_id))
-            && let Some(why) =
-                crate::scheduler::not_hardened(&vm.spec, node).or_else(|| inv.not_trusted(node))
+            && let Some(why) = crate::scheduler::not_hardened(&vm.spec, node)
+                .or_else(|| {
+                    crate::scheduler::not_confidential(&vm.spec, &inv, node, id, &Assign::default())
+                })
+                .or_else(|| inv.not_trusted(node))
         {
             return Err(ApiError::conflict("no_node", why));
         }
@@ -1573,6 +1588,63 @@ pub(crate) fn check_hardened(spec: &VmSpec) -> Result<(), ApiError> {
     ))
 }
 
+/// 기밀 VM(계획 106 §2): 함께 쓸 수 없는 칸이 있으면 400 `confidential_conflicts`(`details.conflicts`에 고칠 칸 모두 —
+/// [`VmSpec::confidential_conflicts`]), 새로 켜거나 기술을 바꿀 때 그 기술이 `ready`인 노드(위트니스 빼고)가 없으면 409
+/// `confidential_unavailable`. 기밀이 아니면 보지 않는다.
+fn check_confidential(
+    spec: &VmSpec,
+    current: Option<&VmSpec>,
+    inv: &Inventory,
+) -> Result<(), ApiError> {
+    let Some(tech) = spec.confidential else {
+        return Ok(());
+    };
+    let conflicts = spec.confidential_conflicts();
+    if !conflicts.is_empty() {
+        let mut e = ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "confidential_conflicts",
+            format!(
+                "a confidential VM needs the q35 machine, UEFI firmware and the host CPU model, without secure_boot, tpm, gpus, hugepages, memory or vCPU hotplug, CPU flags or NUMA memory binding; fix {}",
+                conflicts.join(", ")
+            ),
+        );
+        e.details = Some(serde_json::json!({ "conflicts": conflicts }));
+        return Err(e);
+    }
+    if current.is_some_and(|c| c.confidential == Some(tech)) {
+        return Ok(());
+    }
+    let ready = inv.nodes.iter().any(|n| {
+        !n.spec.witness
+            && n.status
+                .confidential
+                .as_ref()
+                .is_some_and(|c| c.ready(tech))
+    });
+    if ready {
+        return Ok(());
+    }
+    Err(ApiError::conflict(
+        "confidential_unavailable",
+        format!(
+            "no node can run {} VMs; see `orbivisorctl node get` for what each node lacks",
+            tech.label()
+        ),
+    ))
+}
+
+/// 409 `confidential_live_migration_unsupported`(계획 106 §6): 기밀 VM은 라이브로 옮기지 않는다. `instead`는 대신 쓸 길이다.
+pub(crate) fn confidential_live_migration(vm: &Vm, instead: &str) -> ApiError {
+    ApiError::conflict(
+        "confidential_live_migration_unsupported",
+        format!(
+            "VM {:?} is a confidential VM and cannot be migrated live; stop it and start it on another node, or use {instead}",
+            vm.name
+        ),
+    )
+}
+
 /// 400 `hardened_requires`(`details.missing`에 고칠 칸)
 pub(crate) fn hardened_requires(message: String, missing: &[&str]) -> ApiError {
     let mut e = ApiError::new(StatusCode::BAD_REQUEST, "hardened_requires", message);
@@ -1827,6 +1899,10 @@ fn warning_header(spec: &VmSpec) -> HeaderMap {
 /// 하고(409 `cluster_upgrading`) 맞지 않으면 400 `invalid_numa`다. 전용 CPU·hugepages를 켜거나 그 칸을 바꾸려면 그 VM의
 /// `vm.dedicated`가 든다(403). 실행 중에 바꾸면 보류 `numa`(다음 전원 껐다 켜기 때 적용)이고, 전용 VM의 vCPU·메모리는
 /// 핫플러그 상한 안에서 바로 바꾼다(켤 때 상한까지 pCPU를 잡아 두었다).
+///
+/// 기밀 VM(`confidential`, 계획 106)은 모든 노드가 `confidential-vm`을 알아야 하고(409 `cluster_upgrading`), 함께 쓸 수 없는
+/// 칸이 있으면 400 `confidential_conflicts`(`details.conflicts`), 켜거나 기술을 바꿀 때 그 기술이 `ready`인 노드가 없으면 409
+/// `confidential_unavailable`, 실행 중에 켜고 끄거나 바꾸면 409 `vm_running`이다.
 #[utoipa::path(put, path = "/vms/{key}", tag = "vms",
     params(("key" = String, Path, description = "id or name"), ("If-Match" = Option<u64>, Header)),
     request_body = UpdateRequest<VmSpec>,
@@ -1966,6 +2042,13 @@ pub(crate) async fn write_spec(
         // 게스트 OS는 화면·CD 장치를 바꾼다(virt) — 도는 QEMU와 마이그레이션 대상이 어긋나지 않게 꺼진 VM에서만.
         if spec.guest_os != current.spec.guest_os && !is_stopped(&current) {
             return Err(vm_running(&current, "change the guest OS of"));
+        }
+        // 기밀 VM(계획 106 §2)은 켤 때 메모리 암호화가 정해진다 — 꺼진 VM에서만 켜고 끄고 바꾼다.
+        if spec.confidential != current.spec.confidential && !is_stopped(&current) {
+            return Err(vm_running(
+                &current,
+                "turn confidential computing on or off for",
+            ));
         }
         if !is_stopped(&current) {
             check_running_ips(&current, &spec)?;
@@ -3247,7 +3330,8 @@ pub(crate) enum RuleCheck {
 /// (`details.rules`)이고, 관리자는 `force`로 넘을 수 있다(감사 detail `force rules=<이름들>`). CD-ROM에 노드 로컬 풀의
 /// ISO가 들어 있으면 409 `cdrom_local`이다(매체를 빼거나 공유 풀의 ISO를 쓴다). 실행 중 cloud-init을 바꿨으면(호스트
 /// 이름 없는 VM의 이름 바꾸기 포함) 다시 켤 때까지 409 `restart_required`다. 템플릿은 409 `vm_is_template`이다. GPU VM은
-/// 409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다).
+/// 409 `gpu_live_migration_unsupported`다(계획 94-4 — 끄고 다른 노드에서 켠다). 기밀 VM은 409
+/// `confidential_live_migration_unsupported`다(계획 106).
 ///
 /// `?dry_run=true`: 같은 권한과 같은 검사를 지나되 Task를 만들기 전에 멈춰 200 `VmMigratePreview`를 돌려준다. 아무것도
 /// 바꾸지 않고 감사에 적지 않는다. `node`를 빼면 비우기와 같은 규칙으로 대상을 고른다(노드를 읽을 수 있는 사용자만 —
@@ -3627,15 +3711,19 @@ async fn check_migration(
 ) -> Result<MigrationChecked, ApiError> {
     let vm = lookup::<VmSpec>(&state.cluster, &vm.to_string())?;
     check_not_template(&vm)?;
-    // GPU VM(계획 94-4)은 vfio 장치 상태를 옮길 수 없어 라이브로 옮기지 않는다.
-    if !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty() {
-        return Err(ApiError::conflict(
-            "gpu_live_migration_unsupported",
-            format!(
-                "VM {:?} has GPUs and cannot be migrated live; stop the VM and start it on another node, or use `vm move --cold`",
-                vm.name
-            ),
-        ));
+    // GPU VM(계획 94-4)은 vfio 장치 상태를 옮길 수 없어, 기밀 VM(계획 106 §6)은 SNP·TDX 이주가 없어 라이브로 옮기지 않는다.
+    match crate::scheduler::cold_only(&vm) {
+        Some("has GPUs") => {
+            return Err(ApiError::conflict(
+                "gpu_live_migration_unsupported",
+                format!(
+                    "VM {:?} has GPUs and cannot be migrated live; stop the VM and start it on another node, or use `vm move --cold`",
+                    vm.name
+                ),
+            ));
+        }
+        Some(_) => return Err(confidential_live_migration(&vm, "`vm move --cold`")),
+        None => {}
     }
     let target = lookup::<NodeSpec>(&state.cluster, &target.to_string())?;
     if let Some(source) = source

@@ -2695,6 +2695,11 @@ enum VmCmd {
     /// 게스트 에이전트가 알린 정보(OS·호스트 이름·NIC 주소·파일 시스템). `vm guest password VM --user U`는 게스트
     /// 사용자의 비밀번호를 바꾼다.
     Guest(GuestArgs),
+    /// 켠 기밀 VM의 증명 재료(계획 106): 예상 launch measurement(SNP)·MRTD(TDX), host_data·mrconfigid, 펌웨어 해시, vCPU 수.
+    /// 검증 서비스가 게스트 보고서와 견줄 값이다. `-o json`은 `status.confidential` 그대로다.
+    Attestation {
+        vm: String,
+    },
     /// 로컬 포트에서 VNC 연결을 받아 VM 콘솔로 잇는다. Ctrl-C로 끝낸다.
     Console {
         vm: String,
@@ -3061,7 +3066,7 @@ fn nic_body(nic: &NicArg) -> Value {
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
     "ci_vendor_data", "no_cloud_init", "ci_no_password", "ci_clear_ssh_keys", "tpm", "secure_boot",
     "guest_agent", "agent_freeze", "agent_shutdown", "guest_agent_install", "guest_agent_kind",
-    "cpu_model", "cpu_flags", "no_cpu_flags", "hardened",
+    "cpu_model", "cpu_flags", "no_cpu_flags", "hardened", "confidential",
     "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages", "gpus",
     "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics"
 ])))]
@@ -8010,6 +8015,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
                 if !json_out && let Some(line) = crate::firmware::node_qemu_line(&node) {
                     eprintln!("{line}");
                 }
+                if !json_out && let Some(line) = crate::firmware::node_confidential_line(&node) {
+                    eprintln!("{line}");
+                }
                 if !json_out && let Some(line) = crate::routing::node_sdn_line(&node) {
                     eprintln!("{line}");
                 }
@@ -11197,6 +11205,9 @@ async fn vm(
         VmCmd::Snapshot { cmd } => snapshot(client, cmd, json_out, out).await?,
         VmCmd::Firmware { cmd } => firmware(client, cmd, out, &mut std::io::stderr()).await?,
         VmCmd::Guest(args) => guest(client, args, json_out, out).await?,
+        VmCmd::Attestation { vm } => {
+            crate::firmware::attestation(client, &vm, json_out, out).await?
+        }
         VmCmd::Stats { vm, stats } if stats.range.given() => {
             let path = format!("/vms/{}/metrics/history", seg(&vm));
             history(client, &path, &stats.range, json_out, out).await?
@@ -24152,6 +24163,42 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             )["spec"],
             json!({ "ha": false, "placement": { "pinned": true, "node_group": "gpu" } })
         );
+    }
+
+    /// 계획 106: `vm create --confidential sev-snp`·`vm set --confidential off`·`vm attestation`의 인자
+    #[test]
+    fn confidential_commands_parse() {
+        use crate::firmware::ConfidentialArg;
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "create",
+            "web",
+            "--disk",
+            "w",
+            "--confidential",
+            "sev-snp",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Create(c) } if c.fw.confidential == Some(ConfidentialArg::SevSnp)
+        ));
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "set", "web", "--confidential", "off"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Set(s) }
+                if s.fw.confidential == Some(ConfidentialArg::Off) && s.changes_spec()
+        ));
+        assert!(
+            Cli::try_parse_from(["oplctl", "vm", "set", "web", "--confidential", "sev"]).is_err()
+        );
+        let cli = Cli::try_parse_from(["oplctl", "vm", "attestation", "web"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Attestation { vm } } if vm == "web"
+        ));
     }
 
     /// 계획 104: `vm create --hardened`·`vm set --hardened[=false]`·`settings lockdown`·`security baseline`의 인자

@@ -360,9 +360,9 @@ pub fn movable(
     if vm.spec.pinned() {
         return Err("pinned");
     }
-    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다.
-    if crate::scheduler::gpu_vm(vm) {
-        return Err("has GPUs");
+    // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다.
+    if let Some(why) = crate::scheduler::cold_only(vm) {
+        return Err(why);
     }
     // 계획 64 §11: 전용 VM은 자기 pCPU에서 돌아 다른 VM과 다투지 않는다 — 옮겨도 얻는 것 없이 다시 고정하는 비용만 든다.
     if dedicated(vm) {
@@ -1987,6 +1987,13 @@ mod tests {
         assert_eq!(
             movable(&gpu, &inv, &[], &BTreeMap::new(), unix_now()),
             Err("has GPUs")
+        );
+        // 계획 106: 기밀 VM도 라이브로 옮기지 않는다.
+        let mut cvm = inv.vms[0].clone();
+        cvm.spec.confidential = Some(orbivisor_types::cvm::CvmTech::SevSnp);
+        assert_eq!(
+            movable(&cvm, &inv, &[], &BTreeMap::new(), unix_now()),
+            Err("confidential VM")
         );
         // 문턱이 높아 균형 옮기기는 없고 아끼기 바로잡기만 있다(모두 그룹 밖 c로).
         let p = plan_of(&inv, &loads, &settings(50), 3);
