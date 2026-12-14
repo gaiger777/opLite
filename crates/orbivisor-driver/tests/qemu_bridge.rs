@@ -83,6 +83,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
     let id = Uuid::now_v7();
     VmRuntimeSpec {
         tpm_key: None,
+        hardened: false,
         gpus: Vec::new(),
         free_page_reporting: false,
         guest_os: None,
