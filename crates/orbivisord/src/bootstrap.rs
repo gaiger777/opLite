@@ -1293,6 +1293,7 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "hardened-vm",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1395,6 +1396,7 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "hardened-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1516,6 +1518,7 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "hardened-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1816,6 +1819,7 @@ pub(crate) mod tests {
                     "metrics-stream",
                     "free-page-reporting",
                     "disk-encryption",
+                    "hardened-vm",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

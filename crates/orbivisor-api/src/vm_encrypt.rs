@@ -96,7 +96,7 @@ pub async fn encrypt_vm(
 }
 
 /// 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202): 디스크를 평문 볼륨으로 옮기고 vTPM 상태도 평문으로 바꾼다.
-/// 암호화 VM이 아니면 409 `vm_not_encrypted`.
+/// 암호화 VM이 아니면 409 `vm_not_encrypted`, 강화 VM이면 400 `hardened_requires`(먼저 `hardened`를 끈다, 계획 104).
 #[utoipa::path(post, path = "/vms/{key}/decrypt", tag = "vms",
     params(("key" = String, Path, description = "id or name")),
     responses((status = 202, body = Resource<TaskSpec, TaskStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -113,6 +113,16 @@ pub async fn decrypt_vm(
         return Err(ApiError::conflict(
             "vm_not_encrypted",
             format!("VM {:?} is not encrypted", vm.name),
+        ));
+    }
+    // 강화 VM(계획 104 §5)은 암호화를 요구한다: 먼저 `hardened`를 끈다.
+    if vm.spec.hardened {
+        return Err(crate::vms::hardened_requires(
+            format!(
+                "VM {:?} is hardened and needs encryption; turn off hardened first",
+                vm.name
+            ),
+            &["encryption"],
         ));
     }
     let task = create_task(
