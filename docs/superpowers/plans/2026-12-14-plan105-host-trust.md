@@ -200,5 +200,6 @@
   `trusted`(곧 unapproved 경보 풀림) → svc02 `tpm2_pcrextend 4` → 다음 challenge에서 `untrusted`("PCR 4 changed since approval",
   `changed_pcrs [4]`, PCR 표 4번 승인 0…·현재 9ef8…), `default-node-untrusted` 경보 svc02 → enforce(force 없이) 400 `untrusted_nodes`
   (svc02에서 san-vm이 돎) → force로 enforce → svc02를 정한 VM 만들기 409 `no_node`(`node_untrusted`), 노드를 정하지 않은 VM은 svc01에 놓임
-  (옮기기는 test-vm에 노드 로컬 CD가 있어 `cdrom_local`이 먼저 — 확인 못 함, 시험 `tests/host_trust.rs`가 다룸) → svc02 다시 승인 바로
+  (옮기기는 test-vm에 노드 로컬 CD가 있어 `cdrom_local`이 먼저 나 실험실에서 확인 못 함 — 코드로는 `check_migration` →
+  `migration_fits` → `base_fits`의 `not_trusted`라 409 `no_capacity`로 거절, 이를 직접 보는 시험은 없음) → svc02 다시 승인 바로
   `trusted` → off → swtpm·설정 줄 지움, 두 노드 active.
