@@ -201,6 +201,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           {haEnabled(vm.spec) && <Badge variant="outline">{t("vms.ha")}</Badge>}
           {template && <Badge variant="secondary">{t("vms.template")}</Badge>}
           <LockChip item={vm} />
+          {vm.spec.hardened && (
+            <Badge variant="outline" title={t("vms.hardenedTitle")}>
+              {t("vms.hardened")}
+            </Badge>
+          )}
           {/* 실행 중에 적용하지 못한 하드웨어 변경이 있다. */}
           {needsRestart(vm) && <Badge variant="secondary">{t("vms.restartNeeded")}</Badge>}
           <TerraformChip labels={vm.labels} />

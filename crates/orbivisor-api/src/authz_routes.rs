@@ -290,6 +290,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/cluster/join", Public),
     ("GET", "/settings", Root(ClusterRead)),
     ("PATCH", "/settings", Root(ClusterAdmin)),
+    // 보안 기준 점검(계획 104): 클러스터·노드 항목은 루트 `cluster.read`, VM 항목은 볼 수 있는 VM만(핸들러가 거름)
+    ("GET", "/security-baseline", List),
     ("POST", "/telemetry/reset-id", Root(ClusterAdmin)),
     // CPU 모델·플래그(계획 63): VM을 만들거나 고칠 수 있으면 읽고, 노드 이름은 루트 `cluster.read`만(핸들러)
     ("GET", "/cpu/models", Handler),

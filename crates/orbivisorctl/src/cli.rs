@@ -97,6 +97,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::key_provider::KeyProviderCmd,
     },
+    /// 보안 기준 점검(계획 104): 노드·VM·클러스터 설정의 점수와 고칠 것. 잠금 모드는 `settings lockdown`.
+    Security {
+        #[command(subcommand)]
+        cmd: crate::security::SecurityCmd,
+    },
     /// GPU(계획 94): 클러스터 GPU 표, GPU 풀(passthrough·vgpu·mig). VM은 `vm create --gpu POOL[:PROFILE]`로 청한다.
     Gpu {
         #[command(subcommand)]
@@ -3053,7 +3058,7 @@ fn nic_body(nic: &NicArg) -> Value {
     "ci_password_hash", "ci_ssh_keys", "ci_ip", "ci_ip6", "ci_dns", "ci_search", "ci_user_data",
     "ci_vendor_data", "no_cloud_init", "ci_no_password", "ci_clear_ssh_keys", "tpm", "secure_boot",
     "guest_agent", "agent_freeze", "agent_shutdown", "guest_agent_install", "guest_agent_kind",
-    "cpu_model", "cpu_flags", "no_cpu_flags",
+    "cpu_model", "cpu_flags", "no_cpu_flags", "hardened",
     "cpu_policy", "cpu_threads", "emulator_threads", "numa", "numa_memory", "hugepages", "gpus",
     "no_gpu", "node_group", "node_group_mode", "gpu_policy", "gpu_guest_metrics"
 ])))]
@@ -5062,6 +5067,19 @@ enum SettingsCmd {
         #[arg(long)]
         acknowledge_memory_risk: bool,
     },
+    /// 잠금 모드(계획 104, admin): 모든 노드의 원격 셸을 끈다. normal은 SSH·Cockpit, strict는 로컬 콘솔 로그인까지.
+    /// 모든 노드가 기능 `lockdown`을 알아야 한다. 비상 해제는 노드 콘솔에서 `orbivisord lockdown release`.
+    Lockdown {
+        #[arg(value_enum)]
+        mode: crate::security::LockdownModeArg,
+        /// SSH를 그대로 쓰는 노드 사용자(쉼표로 여럿, 16명까지, root는 안 됨 — root 원격 로그인은 늘 꺼짐). 주지 않으면 SSH를
+        /// 끈다. 늘 준 값 전체로 바꾼다.
+        #[arg(long = "except", value_name = "USER,...", value_delimiter = ',')]
+        except: Vec<String>,
+        /// strict가 로컬 콘솔까지 잠근다는 것(복구는 부트 로더의 rescue.target)을 안다고 확인한다.
+        #[arg(long)]
+        yes_strict: bool,
+    },
 }
 
 /// `settings set`이 아는 키
@@ -5319,6 +5337,11 @@ async fn settings(
                 )?;
             }
         }
+        SettingsCmd::Lockdown {
+            mode,
+            except,
+            yes_strict,
+        } => crate::security::set_lockdown(client, mode, &except, yes_strict, out).await?,
     }
     Ok(())
 }
@@ -8632,6 +8655,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::NodeGroup { cmd } => {
             Box::pin(crate::node_group::node_group(&client, cmd, json_out, out)).await?
         }
+        Cmd::Security { cmd } => crate::security::security(&client, cmd, json_out, out).await?,
         Cmd::KeyProvider { cmd } => {
             Box::pin(crate::key_provider::key_provider(
                 &client, cmd, json_out, out,
@@ -24082,6 +24106,45 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
             )["spec"],
             json!({ "ha": false, "placement": { "pinned": true, "node_group": "gpu" } })
         );
+    }
+
+    /// 계획 104: `vm create --hardened`·`vm set --hardened[=false]`·`settings lockdown`·`security baseline`의 인자
+    #[test]
+    fn lockdown_and_hardened_commands_parse() {
+        let cli =
+            Cli::try_parse_from(["oplctl", "vm", "create", "web", "--disk", "w", "--hardened"])
+                .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Create(c) } if c.fw.hardened == Some(true)
+        ));
+        let cli = Cli::try_parse_from(["oplctl", "vm", "set", "web", "--hardened=false"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Vm { cmd: VmCmd::Set(s) } if s.fw.hardened == Some(false) && s.changes_spec()
+        ));
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "settings",
+            "lockdown",
+            "strict",
+            "--except",
+            "admin,ops",
+            "--yes-strict",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Settings { cmd: SettingsCmd::Lockdown { mode: crate::security::LockdownModeArg::Strict, except, yes_strict: true } }
+                if except == ["admin", "ops"]
+        ));
+        let cli = Cli::try_parse_from(["oplctl", "security", "baseline", "--failed"]).unwrap();
+        assert!(matches!(
+            cli.cmd,
+            Cmd::Security {
+                cmd: crate::security::SecurityCmd::Baseline { failed: true }
+            }
+        ));
     }
 
     /// 계획 103: `vm create --encrypt[=P]`·`volume create --encrypt[=P]`·`vm encrypt|decrypt`·`key-provider …`의 인자

@@ -14,6 +14,7 @@ import { loadEnergyStrings } from "@/energy/strings";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
+import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { SettingsSearch } from "@/settings/SettingsSearch";
@@ -92,6 +93,13 @@ function EnergySlot({ write, order }: { write: boolean; order: number }) {
   );
 }
 
+/** 잠금 모드 카드(계획 104): 모든 노드가 기능 `lockdown`을 알 때만 */
+function LockdownSlot({ write, order }: { write: boolean; order: number }) {
+  const nodes = useList("node");
+  if (!clusterHas(nodes.data, LOCKDOWN_FEATURE)) return null;
+  return <LockdownSection write={write} order={order} />;
+}
+
 /**
  * 설정 › 일반(계획 80-8 — 설계 §6): 처음 설정 도우미, 카드 안 줄(현재 값·기본값/권장 배지·바꾸기·선택 카드), 아래 저장
  * 막대 하나, 설정 찾기(`/`). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고 admin만 바꾼다. 구독은 따로 화면이다.
@@ -149,6 +157,7 @@ export function SettingsPage() {
         <CpuSettingsSection write={write} order={6} />
         <PrometheusSection write={write} order={7} />
         <EnergySlot write={write} order={8} />
+        <LockdownSlot write={write} order={9} />
         <SaveBar />
       </div>
     </SettingsDraftProvider>

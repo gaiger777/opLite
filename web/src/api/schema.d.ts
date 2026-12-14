@@ -5430,6 +5430,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/security-baseline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 보안 기준 점검. 클러스터·노드 항목은 루트 `cluster.read`가 있을 때만, VM 항목은 볼 수 있는 VM만(템플릿 빼고) 넣는다.
+         *     `unknown` 항목은 점수에서 빠진다.
+         */
+        get: operations["get_security_baseline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/security-groups": {
         parameters: {
             query?: never;
@@ -6541,7 +6561,7 @@ export interface paths {
         put?: never;
         /**
          * 꺼진 암호화 VM을 평문으로 바꿀 Task(`vm-decrypt`, 202): 디스크를 평문 볼륨으로 옮기고 vTPM 상태도 평문으로 바꾼다.
-         *     암호화 VM이 아니면 409 `vm_not_encrypted`.
+         *     암호화 VM이 아니면 409 `vm_not_encrypted`, 강화 VM이면 400 `hardened_requires`(먼저 `hardened`를 끈다, 계획 104).
          */
         post: operations["decrypt_vm"];
         delete?: never;
@@ -8766,6 +8786,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "key_provider_unreachable";
+        } | {
+            /** @enum {string} */
+            kind: "node_lockdown_overridden";
         };
         /**
          * @description 비교
@@ -9647,16 +9670,38 @@ export interface components {
             since?: number;
             warnings?: string[];
         };
+        /** @description 항목 하나의 결과 */
+        BaselineItem: {
+            /** @description 항목 id(예: `ssh-root-login`) */
+            check: string;
+            /** @description 짧은 영어 설명(실패 까닭·모르는 까닭) */
+            detail?: string;
+            result: components["schemas"]["BaselineResult"];
+            target: components["schemas"]["BaselineTarget"];
+            /** Format: int32 */
+            weight: number;
+        };
         /**
          * @description 클러스터 기준 자동 셈
          * @enum {string}
          */
         BaselineMode: "off" | "auto";
         /**
+         * @description 항목 결과. `warn`은 가벼운 항목의 실패다(점수에서는 실패와 같다). `unknown`은 점수에서 빠진다.
+         * @enum {string}
+         */
+        BaselineResult: "pass" | "fail" | "warn" | "unknown";
+        /**
          * @description 기준이 어떻게 정해졌나
          * @enum {string}
          */
         BaselineSource: "auto" | "pinned";
+        /** @description 항목의 대상 */
+        BaselineTarget: {
+            kind: components["schemas"]["TargetKind"];
+            /** @description 노드·VM 이름, 클러스터는 [`CLUSTER_TARGET`] */
+            name: string;
+        };
         /** @description VM 하나의 청구 모양(설계 §3.1 (가)). 앞 값과 다를 때만 사건이 된다. */
         BillingShape: {
             /**
@@ -10667,6 +10712,11 @@ export interface components {
             /** @description OVN 전용 CA 인증서의 지문(계획 79 리뷰 2). 모든 노드가 기능 `ovn-ca`를 알려 리더가 만들기 전에는 없다. */
             ovn_ca_fingerprint?: string;
         };
+        /**
+         * @description 노드의 Cockpit 상태
+         * @enum {string}
+         */
+        CockpitState: "off" | "on" | "absent";
         CodeRequest: {
             code: string;
             /** @description 이미 요소(패스키)가 있으면 본인 확인(그 밖의 코드·복구 코드 또는 로컬 비밀번호). 없으면 400 `proof_required`. */
@@ -10720,6 +10770,11 @@ export interface components {
          * @enum {string}
          */
         Confidence: "high" | "medium" | "low";
+        /**
+         * @description 노드의 로컬 콘솔 로그인(getty) 상태
+         * @enum {string}
+         */
+        ConsoleState: "on" | "off";
         ContentsResponse: {
             /** @description 바로 아래 하위 폴더(볼 수 있는 것, 이름순). 첫 페이지(`after` 없음)에만 있다. */
             folders: components["schemas"]["Resource_FolderSpec_FolderStatus"][];
@@ -11568,6 +11623,12 @@ export interface components {
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
                 ha?: components["schemas"]["HaSetting"];
+                /**
+                 * @description 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+                 *     노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+                 *     푼다(넣기는 기능 `hardened-vm` 뒤).
+                 */
+                hardened?: boolean;
                 /** @description 게스트 메모리를 hugepages로(계획 64, `2M`·`1G`·`any`). 없으면 보통 페이지이고 쓰지 않는다. */
                 hugepages?: components["schemas"]["PageSize"];
                 machine: components["schemas"]["MachineType"];
@@ -18056,6 +18117,11 @@ export interface components {
                      */
                     known_ports?: components["schemas"]["KnownPort"][];
                     /**
+                     * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
+                     *     무시한다.
+                     */
+                    lockdown?: components["schemas"]["NodeLockdown"];
+                    /**
                      * Format: int64
                      * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
                      *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
@@ -18101,6 +18167,11 @@ export interface components {
                      *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
                      */
                     sdn?: components["schemas"]["NodeSdn"];
+                    /**
+                     * @description 보안 기준 점검이 보는 노드 사실(계획 104 §3). Linux 노드의 검사 루프가 5분마다 읽어 바뀔 때만 쓴다. 없으면(옛 노드·
+                     *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                     */
+                    security?: components["schemas"]["NodeSecurity"];
                     /**
                      * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
                      *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -18637,6 +18708,12 @@ export interface components {
                      *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                      */
                     ha?: components["schemas"]["HaSetting"];
+                    /**
+                     * @description 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+                     *     노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+                     *     푼다(넣기는 기능 `hardened-vm` 뒤).
+                     */
+                    hardened?: boolean;
                     /** @description 게스트 메모리를 hugepages로(계획 64, `2M`·`1G`·`any`). 없으면 보통 페이지이고 쓰지 않는다. */
                     hugepages?: components["schemas"]["PageSize"];
                     machine: components["schemas"]["MachineType"];
@@ -19341,6 +19418,11 @@ export interface components {
             /** @description 막지는 않지만 알릴 것(중앙이 둘이면 차례마다 SB가 정족수를 잃음 따위 — 리뷰 1 M4) */
             warnings?: string[];
         };
+        /**
+         * @description 잠금 모드
+         * @enum {string}
+         */
+        LockdownMode: "off" | "normal" | "strict";
         /** @description 노드의 OVN 주소 허용 목록 상태(`NodeSdn.lockdown`) */
         LockdownNodeState: {
             /**
@@ -19366,6 +19448,13 @@ export interface components {
             /** Format: uuid */
             node: string;
         };
+        /** @description 잠금 모드에서 바꿀 것(계획 104): 준 값 전체로 바꾼다. */
+        LockdownPatch: {
+            /** @description `mode`가 `strict`일 때 `"strict"`로 확인한다. */
+            confirm?: string;
+            exception_users?: string[];
+            mode: components["schemas"]["LockdownMode"];
+        };
         /** @description 중앙에 붙어 있지만 허용 집합 밖인 상대(잠그면 끊긴다 — NAT·다른 출발 주소로 붙은 멤버 노드일 수 있다) */
         LockdownPeer: {
             /** @description 그 상대가 붙은 중앙 노드 이름 */
@@ -19374,6 +19463,12 @@ export interface components {
             peer: string;
             /** @description Raft(6643·6644) 상대이고 중앙 집합 밖이다(거짓이면 NB·SB 6641·6642 상대이고 멤버 집합 밖 — 리뷰 1 I5). */
             raft?: boolean;
+        };
+        /** @description 클러스터 설정의 잠금 모드(`SettingsSpec.lockdown`). `off`는 설정에 쓰지 않는다. */
+        LockdownSettings: {
+            /** @description SSH로 들어올 수 있는 노드 사용자(POSIX 이름, 16개까지, `root`는 안 됨). 비면 SSH를 끈다. */
+            exception_users?: string[];
+            mode: components["schemas"]["LockdownMode"];
         };
         /** @description `GET /sdn`의 잠금(§10.5): 켜졌는지, 바꾼 중앙, 허용 집합, 표를 거는 노드마다의 상태 */
         LockdownView: {
@@ -20867,6 +20962,20 @@ export interface components {
              */
             vms: number;
         };
+        /** @description 노드가 잠금 모드에 맞춘 결과(설계 §2.3, `NodeStatus.lockdown`). 바뀔 때만 쓴다. */
+        NodeLockdown: {
+            cockpit: components["schemas"]["CockpitState"];
+            console: components["schemas"]["ConsoleState"];
+            /** @description 맞추지 못한 까닭 */
+            error?: string;
+            /** @description 이 노드에 없는 예외 사용자(`getent passwd`) — 들어오지 못한다. */
+            missing_users?: string[];
+            /** @description 노드가 본 설정의 모드 */
+            mode: components["schemas"]["LockdownMode"];
+            /** @description 비상 해제(`orbivisord lockdown release`) 중이라 설정을 따르지 않는다. */
+            overridden?: boolean;
+            ssh: components["schemas"]["SshState"];
+        };
         /** @description `GET /metrics/nodes`의 응답 */
         NodeMetricsResponse: {
             /** @description 읽은 노드마다 하나(노드 이름 순) */
@@ -21159,6 +21268,49 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`). */
+        NodeSecurity: {
+            /**
+             * @description AppArmor가 켜졌다(`/sys/module/apparmor/parameters/enabled`).
+             * @default null
+             */
+            apparmor: boolean;
+            /**
+             * @description 커널이 막지 못한다고 알리는 CPU 취약점(`/sys/devices/system/cpu/vulnerabilities/*`가 `Vulnerable`로 시작, 이름 순)
+             * @default null
+             */
+            cpu_vulnerable: string[];
+            /**
+             * @description 호스트 방화벽이 돈다(`firewalld`나 `nftables` 유닛이 active).
+             * @default null
+             */
+            host_firewall: boolean;
+            /**
+             * @description 펌웨어 Secure Boot로 부팅했다(EFI 변수 `SecureBoot`). EFI로 부팅하지 않았으면 거짓.
+             * @default null
+             */
+            secure_boot: boolean;
+            /**
+             * @description SELinux(`/sys/fs/selinux/enforce`). 커널에 SELinux가 없으면 `disabled`.
+             * @default null
+             */
+            selinux: components["schemas"]["SelinuxMode"];
+            /**
+             * @description sshd가 비밀번호 로그인을 받는다(`sshd -T`의 `passwordauthentication yes`). sshd가 설치되지 않았으면 거짓.
+             * @default null
+             */
+            ssh_password_auth: boolean;
+            /**
+             * @description sshd가 root 로그인을 받는다(`sshd -T`의 `permitrootlogin`이 `no`가 아님). sshd가 설치되지 않았으면 거짓.
+             * @default null
+             */
+            ssh_root_login: boolean;
+            /**
+             * @description 시계가 NTP로 맞춰졌다(`timedatectl show -p NTPSynchronized`).
+             * @default null
+             */
+            time_synced: boolean;
+        };
         /** @description 한 노드의 점들(시각 순) */
         NodeSeries: {
             /** Format: uuid */
@@ -21300,6 +21452,11 @@ export interface components {
              */
             known_ports?: components["schemas"]["KnownPort"][];
             /**
+             * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
+             *     무시한다.
+             */
+            lockdown?: components["schemas"]["NodeLockdown"];
+            /**
              * Format: int64
              * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
              *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
@@ -21345,6 +21502,11 @@ export interface components {
              *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
              */
             sdn?: components["schemas"]["NodeSdn"];
+            /**
+             * @description 보안 기준 점검이 보는 노드 사실(계획 104 §3). Linux 노드의 검사 루프가 5분마다 읽어 바뀔 때만 쓴다. 없으면(옛 노드·
+             *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+             */
+            security?: components["schemas"]["NodeSecurity"];
             /**
              * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
              *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -25036,6 +25198,11 @@ export interface components {
                  */
                 known_ports?: components["schemas"]["KnownPort"][];
                 /**
+                 * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
+                 *     무시한다.
+                 */
+                lockdown?: components["schemas"]["NodeLockdown"];
+                /**
                  * Format: int64
                  * @description 장착 메모리(MiB, 켜진 메모리 블록 × 블록 크기). 노드가 등록할 때 쓴다. 모르면(macOS·옛 노드) None이다.
                  *     `memory_mib`와의 차이는 kdump 예약(`memory_kdump_mib`)과 커널·펌웨어 예약이다(화면용).
@@ -25081,6 +25248,11 @@ export interface components {
                  *     쓴다. 없으면(SDN 설정 전·옛 노드·macOS·위트니스) chassis가 아니다. 옛 노드는 무시한다.
                  */
                 sdn?: components["schemas"]["NodeSdn"];
+                /**
+                 * @description 보안 기준 점검이 보는 노드 사실(계획 104 §3). Linux 노드의 검사 루프가 5분마다 읽어 바뀔 때만 쓴다. 없으면(옛 노드·
+                 *     macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+                 */
+                security?: components["schemas"]["NodeSecurity"];
                 /**
                  * @description 호스트가 꺼지는 중이라 이 노드가 종료 정책대로 정리하며 남긴 표시. 노드가 다시 등록할 때 지운다. 리더는
                  *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
@@ -25361,6 +25533,11 @@ export interface components {
                  *     설정을 계속 푼다.
                  */
                 image_catalog?: components["schemas"]["CatalogImage"][];
+                /**
+                 * @description 잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+                 *     기능 `lockdown`이 모두 있을 때만 받는다).
+                 */
+                lockdown?: components["schemas"]["LockdownSettings"];
                 /**
                  * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
                  *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
@@ -25722,6 +25899,12 @@ export interface components {
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
                 ha?: components["schemas"]["HaSetting"];
+                /**
+                 * @description 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+                 *     노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+                 *     푼다(넣기는 기능 `hardened-vm` 뒤).
+                 */
+                hardened?: boolean;
                 /** @description 게스트 메모리를 hugepages로(계획 64, `2M`·`1G`·`any`). 없으면 보통 페이지이고 쓰지 않는다. */
                 hugepages?: components["schemas"]["PageSize"];
                 machine: components["schemas"]["MachineType"];
@@ -26845,6 +27028,16 @@ export interface components {
             /** @description 패스키 응답(`navigator.credentials.get`) */
             webauthn?: components["schemas"]["AssertionCredential"];
         };
+        /** @description 점검의 답 */
+        SecurityBaseline: {
+            /** @description 클러스터 → 노드(이름 순) → VM(이름 순), 대상마다 [`CHECKS`] 순서 */
+            items: components["schemas"]["BaselineItem"][];
+            /**
+             * Format: int32
+             * @description 통과 무게 ÷ 센 무게(`unknown` 뺌) × 100, 반올림. 센 항목이 없으면 100.
+             */
+            score: number;
+        };
         /** @description 보안 그룹 규칙 맞은 수(관측 NIC에서만 센다) */
         SecurityGroupHits: {
             /** @description 지금 관측되는(기록이 켜진) 그룹 NIC 수 — 이 NIC들만 센다 */
@@ -26917,6 +27110,11 @@ export interface components {
              */
             unresolved_members?: number;
         };
+        /**
+         * @description 노드의 SELinux 모드
+         * @enum {string}
+         */
+        SelinuxMode: "enforcing" | "permissive" | "disabled";
         /** @description 요청을 받은 노드. */
         ServingNode: {
             /** Format: uuid */
@@ -26978,6 +27176,12 @@ export interface components {
              *     모든 노드가 `config-history`를 알아야 한다.
              */
             history?: components["schemas"]["HistorySettingsPatch"];
+            /**
+             * @description 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
+             *     400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
+             *     `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
+             */
+            lockdown?: components["schemas"]["LockdownPatch"];
             /**
              * @description VM 사용량 계량(계획 87): 켜기·끄기와 보존(시간 칸 31~1100일, 날 합·사건 1~10년). 준 칸만 바꾼다. 끄면 그동안의
              *     사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
@@ -27079,6 +27283,11 @@ export interface components {
              *     설정을 계속 푼다.
              */
             image_catalog?: components["schemas"]["CatalogImage"][];
+            /**
+             * @description 잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+             *     기능 `lockdown`이 모두 있을 때만 받는다).
+             */
+            lockdown?: components["schemas"]["LockdownSettings"];
             /**
              * @description VM 사용량 계량(계획 87): 켜짐·보존. 없으면 아직 켜지 않은 것이다 — 리더가 모든 노드가 기능 `metering`을 알 때 한 번
              *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
@@ -27846,6 +28055,11 @@ export interface components {
              */
             total: number;
         };
+        /**
+         * @description 노드의 SSH 상태
+         * @enum {string}
+         */
+        SshState: "off" | "restricted" | "on";
         /** @description 범위 전체의 요약. 아는 칸이 없으면 `null`이다. */
         Stat: {
             /**
@@ -28504,6 +28718,11 @@ export interface components {
             /** @enum {string} */
             kind: "webhook";
         });
+        /**
+         * @description 대상 종류
+         * @enum {string}
+         */
+        TargetKind: "cluster" | "node" | "vm";
         /** @description 실패한 Task의 구조 오류. 옛 노드는 모르고 `error` 문자열만 남긴다(웹은 그때 원문만 보인다). */
         TaskFailure: {
             /**
@@ -29865,6 +30084,12 @@ export interface components {
                  *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
                  */
                 ha?: components["schemas"]["HaSetting"];
+                /**
+                 * @description 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+                 *     노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+                 *     푼다(넣기는 기능 `hardened-vm` 뒤).
+                 */
+                hardened?: boolean;
                 /** @description 게스트 메모리를 hugepages로(계획 64, `2M`·`1G`·`any`). 없으면 보통 페이지이고 쓰지 않는다. */
                 hugepages?: components["schemas"]["PageSize"];
                 machine: components["schemas"]["MachineType"];
@@ -30951,6 +31176,12 @@ export interface components {
              *     JSON은 옛 bool(`false` = 없음, `true` = 기본 정책)이나 정책 객체다.
              */
             ha?: components["schemas"]["HaSetting"];
+            /**
+             * @description 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+             *     노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+             *     푼다(넣기는 기능 `hardened-vm` 뒤).
+             */
+            hardened?: boolean;
             /** @description 게스트 메모리를 hugepages로(계획 64, `2M`·`1G`·`any`). 없으면 보통 페이지이고 쓰지 않는다. */
             hugepages?: components["schemas"]["PageSize"];
             machine: components["schemas"]["MachineType"];
@@ -43647,6 +43878,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_security_baseline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityBaseline"];
                 };
             };
             "4XX": {

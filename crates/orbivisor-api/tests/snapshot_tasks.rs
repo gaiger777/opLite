@@ -1102,6 +1102,7 @@ async fn running_block_vm(env: &Env, admin: &Client, name: &str, disks: &[&str])
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        hardened: false,
     };
     env.hv.start(&runtime, None).await.unwrap();
     let mut spec = current.spec.clone();

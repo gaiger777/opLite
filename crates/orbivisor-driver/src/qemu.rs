@@ -6027,6 +6027,7 @@ mod tests {
             host_placement: None,
             pinning: None,
             free_page_reporting: false,
+            hardened: false,
         }
     }
 

@@ -124,6 +124,7 @@ pub mod score;
 mod sdn;
 mod sdn_auto;
 mod sdn_ops;
+mod security_baseline;
 mod security_groups;
 mod settings;
 mod simulate;
@@ -419,6 +420,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(cluster::create_join_token))
         .routes(routes!(cluster::join))
         .routes(routes!(settings::get_settings, settings::patch_settings))
+        .routes(routes!(security_baseline::get_security_baseline))
         .routes(routes!(settings::reset_telemetry_id))
         .routes(routes!(cpu::list_cpu_models))
         .routes(routes!(cpu::list_cpu_flags))

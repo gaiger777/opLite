@@ -37,6 +37,7 @@ mod output;
 mod power;
 mod routing;
 mod sdn;
+mod security;
 mod simulate;
 mod template;
 mod two_factor;

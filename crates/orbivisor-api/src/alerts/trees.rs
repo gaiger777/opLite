@@ -374,9 +374,9 @@ fn leader_leaf(
 ) -> Option<LeafFindings> {
     let c = t.condition;
     use super::engine::{
-        drift_findings, joined_findings, key_provider_findings, lock_host_findings, renew_findings,
-        rpo_findings, source_returned, store_findings, suspicion_findings, token_findings,
-        verify_findings, wake_failed_findings,
+        drift_findings, joined_findings, key_provider_findings, lock_host_findings,
+        lockdown_findings, renew_findings, rpo_findings, source_returned, store_findings,
+        suspicion_findings, token_findings, verify_findings, wake_failed_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -404,6 +404,9 @@ fn leader_leaf(
             now,
         )?),
         AlertCondition::KeyProviderUnreachable => from_bools(key_provider_findings(spec, w.nodes)),
+        AlertCondition::NodeLockdownOverridden => {
+            from_bools(lockdown_findings(w.cluster, spec, w.nodes)?)
+        }
         AlertCondition::TokenExpiring { days } => {
             from_bools(token_findings(w.cluster, *days, crate::auth::unix_now())?)
         }

@@ -241,6 +241,65 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub crypto: Option<NodeCrypto>,
+    /// 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
+    /// 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub lockdown: Option<crate::lockdown::NodeLockdown>,
+    /// 보안 기준 점검이 보는 노드 사실(계획 104 §3). Linux 노드의 검사 루프가 5분마다 읽어 바뀔 때만 쓴다. 없으면(옛 노드·
+    /// macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub security: Option<NodeSecurity>,
+}
+
+/// 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct NodeSecurity {
+    /// SELinux(`/sys/fs/selinux/enforce`). 커널에 SELinux가 없으면 `disabled`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub selinux: Option<SelinuxMode>,
+    /// AppArmor가 켜졌다(`/sys/module/apparmor/parameters/enabled`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub apparmor: Option<bool>,
+    /// 펌웨어 Secure Boot로 부팅했다(EFI 변수 `SecureBoot`). EFI로 부팅하지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub secure_boot: Option<bool>,
+    /// sshd가 root 로그인을 받는다(`sshd -T`의 `permitrootlogin`이 `no`가 아님). sshd가 설치되지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ssh_root_login: Option<bool>,
+    /// sshd가 비밀번호 로그인을 받는다(`sshd -T`의 `passwordauthentication yes`). sshd가 설치되지 않았으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ssh_password_auth: Option<bool>,
+    /// 커널이 막지 못한다고 알리는 CPU 취약점(`/sys/devices/system/cpu/vulnerabilities/*`가 `Vulnerable`로 시작, 이름 순)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub cpu_vulnerable: Option<Vec<String>>,
+    /// 시계가 NTP로 맞춰졌다(`timedatectl show -p NTPSynchronized`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub time_synced: Option<bool>,
+    /// 호스트 방화벽이 돈다(`firewalld`나 `nftables` 유닛이 active).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub host_firewall: Option<bool>,
+}
+
+/// 노드의 SELinux 모드
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SelinuxMode {
+    Enforcing,
+    Permissive,
+    Disabled,
 }
 
 /// 노드의 디스크 암호화 키 상태(계획 103)
@@ -303,6 +362,21 @@ pub struct QemuIsolation {
     #[serde(default, skip_serializing_if = "is_false")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub free_page_reporting: bool,
+}
+
+impl QemuIsolation {
+    /// 강화 노드(계획 104 §5): seccomp를 켜고 QEMU를 내린 사용자로 돌리며(오류 없음), SELinux MCS 오류가 없고 SMT 형제
+    /// 코어를 가른다(`on`·`no_smt`). 강화 VM은 이 노드에만 놓는다.
+    pub fn hardened(&self) -> bool {
+        self.seccomp
+            && self.user.is_some()
+            && self.error.is_none()
+            && self.mcs_error.is_none()
+            && matches!(
+                self.core_scheduling,
+                Some(CoreScheduling::On | CoreScheduling::NoSmt)
+            )
+    }
 }
 
 /// 노드의 core scheduling 상태(계획 99 §2)
@@ -661,6 +735,8 @@ pub const FEATURES: &[&str] = &[
     METRICS_STREAM,
     FREE_PAGE_REPORTING,
     DISK_ENCRYPTION,
+    LOCKDOWN,
+    HARDENED_VM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -857,6 +933,14 @@ pub const FREE_PAGE_REPORTING: &str = "free-page-reporting";
 /// 그 종류·칸을 풀지 못하므로(모르는 칸 거절) 모든 노드가 알릴 때만 공급자 만들기·암호화 볼륨을 받는다(409
 /// `cluster_upgrading`).
 pub const DISK_ENCRYPTION: &str = "disk-encryption";
+
+/// 잠금 모드(계획 104 §2): 설정 `SettingsSpec.lockdown`, `NodeStatus.lockdown`, 경보 조건 `node_lockdown_overridden`. 옛 노드는
+/// 설정의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 `off`가 아닌 값을 받는다(409 `feature_unavailable`). 이 빌드의 모든
+/// 노드가 알린다(설정을 풀 수 있다) — 맞추기는 Linux + systemd 노드만 하고, macOS 노드는 `NodeStatus.lockdown`을 쓰지 않는다.
+pub const LOCKDOWN: &str = "lockdown";
+/// 강화 VM(계획 104 §5): `VmSpec.hardened`·`VmRuntimeSpec.hardened`. 옛 노드는 그 칸을 풀지 못하므로(모르는 칸 거절) 모든
+/// 노드가 알릴 때만 강화 VM을 받는다(409 `cluster_upgrading`).
+pub const HARDENED_VM: &str = "hardened-vm";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1672,6 +1756,8 @@ mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "lockdown",
+                "hardened-vm",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1895,7 +1981,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&DISK_ENCRYPTION));
+        assert_eq!(FEATURES.last(), Some(&HARDENED_VM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

@@ -1,0 +1,132 @@
+{
+  "securityBaseline": {
+    "intro": "Compares nodes, VMs and cluster settings with the security baseline. Checks the server cannot read count as unknown and leave the score.",
+    "score": "Score",
+    "scoreLabel": "Security score {{score}} of 100",
+    "counts": {
+      "fail": "Failed {{count}}",
+      "warn": "Warnings {{count}}",
+      "unknown": "Unknown {{count}}",
+      "pass": "Passed {{count}}"
+    },
+    "tabs": {
+      "node": "Nodes",
+      "vm": "VMs",
+      "cluster": "Cluster"
+    },
+    "tabCount": "{{name}} ({{count}})",
+    "onlyProblems": "Only problems",
+    "target": "Target",
+    "checks": "Checks",
+    "clusterName": "Cluster settings",
+    "empty": {
+      "node": "No nodes to check.",
+      "vm": "No VMs to check (templates are not checked).",
+      "cluster": "You cannot read the cluster settings.",
+      "problems": "Nothing to fix here."
+    },
+    "result": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "warn": "Warning",
+      "unknown": "Unknown"
+    },
+    "chipLabel": "{{check}}: {{result}}",
+    "detail": "Found: {{detail}}",
+    "howToFix": "How to fix",
+    "action": {
+      "lockdown": "Open lockdown settings",
+      "twoFactor": "Open two-factor settings",
+      "keyProviders": "Open key providers",
+      "vmEdit": "Edit VM security",
+      "encrypt": "Encrypt VM…",
+      "node": "Open node"
+    },
+    "check": {
+      "lockdown": {
+        "title": "Lockdown mode",
+        "fix": "Turn on lockdown mode (normal or strict) under Settings › Lockdown mode. Nodes then turn off SSH and Cockpit; only the exception users keep SSH."
+      },
+      "two-factor": {
+        "title": "Two-step sign-in",
+        "fix": "Require two-step sign-in for at least one role or sign-in realm under Settings › Sign-in & two-factor."
+      },
+      "default-key-provider": {
+        "title": "Default key provider",
+        "fix": "Add a key provider for disk encryption (built-in or KMIP). The first one becomes the default."
+      },
+      "node-lockdown": {
+        "title": "Node follows lockdown",
+        "fix": "The node was released for an emergency (orbivisord lockdown release) or could not apply lockdown. On the node run orbivisord lockdown resume as root, or see the error on the node page."
+      },
+      "ssh-root-login": {
+        "title": "SSH root login off",
+        "fix": "Turn on lockdown mode: it turns SSH off, or keeps it only for the exception users with PermitRootLogin no."
+      },
+      "ssh-password-auth": {
+        "title": "SSH password login off",
+        "fix": "Set PasswordAuthentication no in the node's sshd configuration and use SSH keys, or turn on lockdown mode without exception users."
+      },
+      "selinux": {
+        "title": "SELinux enforcing",
+        "fix": "Set SELINUX=enforcing in /etc/selinux/config on the node and reboot (or use AppArmor on Debian and Ubuntu)."
+      },
+      "qemu-seccomp": {
+        "title": "QEMU seccomp sandbox",
+        "fix": "Turn the QEMU seccomp sandbox back on in the node's [hypervisor] configuration and restart orbivisord."
+      },
+      "qemu-user": {
+        "title": "QEMU runs without root",
+        "fix": "Let QEMU run as the unprivileged user: check the [hypervisor] user setting and the error on the node page."
+      },
+      "qemu-mcs": {
+        "title": "SELinux MCS labels for VMs",
+        "fix": "With SELinux enforcing every VM gets its own MCS category. See the error on the node page and install the Orbivisor SELinux policy."
+      },
+      "core-scheduling": {
+        "title": "Core scheduling",
+        "fix": "Use a kernel with core scheduling (or turn SMT off) so that two VMs never share a CPU core."
+      },
+      "ksm-shared": {
+        "title": "No memory merging (KSM)",
+        "fix": "Turn KSM off on the node; merged pages leak data between VMs. Hardened VMs never merge memory."
+      },
+      "cpu-vulnerabilities": {
+        "title": "CPU vulnerabilities mitigated",
+        "fix": "Update the kernel and the CPU microcode on the node and reboot."
+      },
+      "host-secure-boot": {
+        "title": "Node Secure Boot",
+        "fix": "Turn on Secure Boot in the node's firmware (UEFI) settings."
+      },
+      "time-sync": {
+        "title": "Time synchronised",
+        "fix": "Turn on time synchronisation on the node (chronyd) and check that it reaches an NTP server."
+      },
+      "host-firewall": {
+        "title": "Host firewall",
+        "fix": "Turn on firewalld (or nftables) on the node."
+      },
+      "updates": {
+        "title": "Updates installed",
+        "fix": "Install the pending package updates on the node (node page › Updates)."
+      },
+      "vm-secure-boot": {
+        "title": "VM Secure Boot",
+        "fix": "Use UEFI firmware with Secure Boot for the VM (edit the VM › Security while it is stopped)."
+      },
+      "vm-tpm": {
+        "title": "VM TPM",
+        "fix": "Give the VM a virtual TPM (edit the VM › Security)."
+      },
+      "vm-encryption": {
+        "title": "VM disk encryption",
+        "fix": "Encrypt the VM: its disks and vTPM state are copied into encrypted volumes. Stop the VM and delete its snapshots first."
+      },
+      "vm-hardened": {
+        "title": "Hardened VM",
+        "fix": "Make the VM hardened (edit the VM › Security): it then needs UEFI, Secure Boot, TPM and encryption and runs only on hardened nodes."
+      }
+    }
+  }
+}

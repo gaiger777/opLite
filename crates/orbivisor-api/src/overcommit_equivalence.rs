@@ -158,6 +158,7 @@ fn gen_vm(rng: &mut Rng, i: u128, nodes: &[Node]) -> Vm {
         gpu_guest_metrics: false,
         gpu_policy: None,
         gpus: vec![],
+        hardened: false,
     };
     if rng.chance(10) {
         spec.cpu.policy = numa::CpuPolicy::Dedicated;

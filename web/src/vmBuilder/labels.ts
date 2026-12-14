@@ -98,8 +98,14 @@ export function blockLabel(t: T, b: Block, s: BuilderState): string {
   return slotLabel(t, `${b.list}.${b.index}`, s);
 }
 
-/** 서버 문제 가운데 쉬운 말을 앞세우는 code(계획 86 오버커밋 — 서버의 영어 설명은 "자세히"로 남긴다) */
-const EXPLAINED = new Set(["overcommit", "overcommit_cpu", "overcommit_memory"]);
+/** 서버 문제 가운데 쉬운 말을 앞세우는 code(계획 86 오버커밋·계획 104 강화 VM — 서버의 영어 설명은 "자세히"로 남긴다) */
+const EXPLAINED = new Set([
+  "overcommit",
+  "overcommit_cpu",
+  "overcommit_memory",
+  // 강화 VM의 빠진 칸(계획 104 — 서버 설명이 칸 이름을 든다)
+  "hardened_requires",
+]);
 
 /** 문제 글: 서버 문제는 서버의 설명(오버커밋은 번역 + 자세히), 브라우저 문제는 번역 키 */
 export function problemText(t: T, p: Problem): string {

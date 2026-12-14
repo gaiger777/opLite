@@ -990,6 +990,18 @@ impl Engine {
                     let f = key_provider_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 잠금 모드를 따르지 않는 노드(계획 104): 설정과 노드 상태 `lockdown`. 설정을 읽지 못하면 그대로 둔다.
+                AlertCondition::NodeLockdownOverridden => {
+                    match lockdown_findings(self.cluster(), &rule.spec, nodes) {
+                        Some(f) => self.subject_rule(
+                            now,
+                            &rule,
+                            f,
+                            "The node was removed from the cluster.",
+                        ),
+                        None => continue,
+                    }
+                }
                 // 사라진 GPU·꽉 찬 GPU 풀(계획 94-6): 목록을 읽지 못하면 그대로 둔다.
                 AlertCondition::GpuMissing => {
                     match gpu_missing_findings(self.cluster(), &rule.spec, nodes) {
@@ -1260,7 +1272,7 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH,
+            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH, LOCKDOWN,
             LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
@@ -1278,6 +1290,7 @@ impl Engine {
         let dpm = all_have(nodes, DPM);
         let gpu = all_have(nodes, GPU);
         let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
+        let lockdown = all_have(nodes, LOCKDOWN);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1287,6 +1300,7 @@ impl Engine {
                 && (dpm || !spec.condition.is_dpm())
                 && (gpu || !spec.condition.is_gpu())
                 && (disk_encryption || !spec.condition.is_disk_encryption())
+                && (lockdown || !spec.condition.is_lockdown())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -2717,6 +2731,54 @@ pub(super) fn key_provider_findings(
             (subject, !errors.is_empty(), detail)
         })
         .collect()
+}
+
+/// 잠금 모드를 따르지 않는 노드(계획 104 §2.4): 설정 모드가 `off`가 아니면 온라인 노드마다 상태 `lockdown`이 비상 해제
+/// (`overridden`)나 오류(`error`)면 참(값 글은 까닭). 꺼진 노드는 상태가 낡아 거짓이다. 설정을 읽지 못하면 `None`이다.
+pub(super) fn lockdown_findings(
+    cluster: &Cluster,
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    let on = crate::settings::current(cluster)
+        .ok()?
+        .spec
+        .lockdown
+        .is_some_and(|l| l.mode != orbivisor_types::lockdown::LockdownMode::Off);
+    Some(
+        nodes
+            .iter()
+            .filter(|n| spec.applies_to_node(&n.name))
+            .map(|n| {
+                let detail = n
+                    .status
+                    .lockdown
+                    .as_ref()
+                    .filter(|_| on && n.status.online)
+                    .and_then(|l| match (&l.error, l.overridden) {
+                        (_, true) => Some(format!(
+                            "Node {} does not follow the lockdown mode: it was released locally (orbivisord lockdown release); \
+                             run orbivisord lockdown resume on the node",
+                            n.name
+                        )),
+                        (Some(e), false) => Some(format!(
+                            "Node {} cannot apply the lockdown mode: {e}",
+                            n.name
+                        )),
+                        (None, false) => None,
+                    });
+                let subject = AlertSubject {
+                    kind: SubjectKind::Node,
+                    id: n.id,
+                    name: n.name.clone(),
+                    node: Some(n.name.clone()),
+                    port: None,
+                    component: None,
+                };
+                (subject, detail.is_some(), detail)
+            })
+            .collect(),
+    )
 }
 
 /// 사라진 GPU(계획 94-6): 온라인·유지 보수 아닌 노드마다, 풀이 이름으로 넣은 장치(`spec.devices`)와 VM에 준 장치

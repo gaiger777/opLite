@@ -146,6 +146,12 @@ pub struct VmSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub encryption: Option<crate::key_provider::VolumeEncryption>,
+    /// 강화 VM(계획 104 §5): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU 통과를 막으며([`VmSpec::hardened_missing`]), 강화
+    /// 노드에서만 돌고 노드가 KSM을 켰어도 메모리를 합치지 않는다(`mem-merge=off`). 거짓이면 쓰지 않아 옛 노드도 VM을
+    /// 푼다(넣기는 기능 `hardened-vm` 뒤).
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub hardened: bool,
 }
 
 /// VM의 게스트 OS(장치를 고르는 데 쓴다 — [`VmSpec::guest_os`])
@@ -630,6 +636,22 @@ impl VmSpec {
     /// 계획 88-2의 디스크 칸(`read_only`)을 쓰는지. 쓰면 모든 노드가 `disk-attach`를 알아야 한다.
     pub fn uses_disk_attach(&self) -> bool {
         self.disks.iter().any(|d| d.read_only)
+    }
+
+    /// 강화 VM(계획 104 §5)이 갖추지 못한 것(칸 이름, 늘 이 순서): `firmware`(UEFI가 아님)·`secure_boot`·`tpm`·
+    /// `encryption`(암호화 VM이 아님)과 막는 `gpus`(GPU 통과가 있음). `hardened`와 상관없이 센다.
+    pub fn hardened_missing(&self) -> Vec<&'static str> {
+        [
+            ("firmware", self.firmware == Firmware::Uefi),
+            ("secure_boot", self.secure_boot),
+            ("tpm", self.tpm),
+            ("encryption", self.encryption.is_some()),
+            ("gpus", self.gpus.is_empty()),
+        ]
+        .into_iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(name, _)| name)
+        .collect()
     }
 
     /// 게스트 에이전트 채널을 다는지(계획 59): `guest_agent`가 있거나 HA 게스트 감시(`ha.guest_watch`)가 있다.
@@ -1615,6 +1637,41 @@ mod tests {
 
     fn sample() -> VmSpec {
         serde_json::from_value(sample_json()).unwrap()
+    }
+
+    /// 계획 104 §5: 강화 VM이 갖추지 못한 칸 표(늘 같은 순서). `hardened`는 거짓이면 쓰지 않아 옛 노드도 푼다.
+    #[test]
+    fn hardened_missing_lists_every_missing_field_in_order() {
+        let spec = sample();
+        assert!(
+            serde_json::to_value(&spec)
+                .unwrap()
+                .get("hardened")
+                .is_none()
+        );
+        // 기본 펌웨어는 UEFI다.
+        assert_eq!(
+            spec.hardened_missing(),
+            ["secure_boot", "tpm", "encryption"]
+        );
+        let mut json = sample_json();
+        json["firmware"] = "bios".into();
+        json["gpus"] = serde_json::json!([{ "pool": "a100" }]);
+        json["hardened"] = true.into();
+        let bad: VmSpec = serde_json::from_value(json).unwrap();
+        assert!(bad.hardened);
+        assert_eq!(
+            bad.hardened_missing(),
+            ["firmware", "secure_boot", "tpm", "encryption", "gpus"]
+        );
+        let mut json = sample_json();
+        json["secure_boot"] = true.into();
+        json["tpm"] = true.into();
+        json["encryption"] = serde_json::json!({ "provider": "main", "kek_id": "kek-1" });
+        json["hardened"] = true.into();
+        let good: VmSpec = serde_json::from_value(json.clone()).unwrap();
+        assert!(good.hardened_missing().is_empty());
+        assert_eq!(serde_json::to_value(&good).unwrap()["hardened"], true);
     }
 
     /// 계획 88: 새 디스크 칸을 쓰지 않는 스펙은 JSON이 그대로이고(옛 노드가 푼다), 쓰면 오간다. WWN은 문자열이다.

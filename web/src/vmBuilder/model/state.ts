@@ -149,6 +149,8 @@ export const DRAWN_KEYS = [
   "guestWatchSecs",
   "tpm",
   "secureBoot",
+  // 강화 VM 스위치(계획 104 — 머리 줄)
+  "hardened",
   "guestOs",
   "guestAgent",
   "pinned",

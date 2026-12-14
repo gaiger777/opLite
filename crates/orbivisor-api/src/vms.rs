@@ -254,6 +254,10 @@ fn starts_on(
     {
         return Err(why.replace(&id.to_string(), &format!("{:?}", node.name)));
     }
+    // 계획 104 §5: 강화 VM은 강화 노드에서만 켠다(아니면 다른 노드를 고른다).
+    if let Some(why) = crate::scheduler::not_hardened(&vm.spec, node) {
+        return Err(why);
+    }
     cpu_receives(vm, inv, node)?;
     numa_receives(vm, inv, node)
 }
@@ -398,6 +402,10 @@ pub(crate) fn prepare_with(
         .is_some_and(|c| !c.instance_id.is_content())
     {
         require_feature(&state.cluster, orbivisor_types::node::K8S_INTEGRATION)?;
+    }
+    // 강화 VM(계획 104)은 옛 노드가 풀지 못한다(검증보다 먼저).
+    if spec.hardened {
+        require_feature(&state.cluster, orbivisor_types::node::HARDENED_VM)?;
     }
     // `host`·`max` 밖의 CPU 모델과 플래그는 옛 노드가 풀지 못한다(계획 63, 검증보다 먼저).
     crate::cpu::require_cpu_feature(&state.cluster, &spec.cpu.model, &spec.cpu.flags)?;
@@ -572,10 +580,11 @@ pub(crate) fn prepare_with(
     hash_password(spec, current, !planned.preview)?;
     keep_masked_data(spec, current)?;
     // 암호화(계획 103)는 고치기 본문으로 넣거나 바꾸거나 빼지 않는다 — 저장된 값을 둔다(보기는 감싼 DEK를 뺀다). 새 VM은
-    // 만드는 쪽(만들기 핸들러·복제)이 채운 값을 둔다.
+    // 만드는 쪽(만들기 핸들러·복제)이 채운 값을 둔다. 미리 확인(`POST /vm-checks`)은 요청 꼴(`{}`·`{provider}`)을 그대로
+    // 둔다(키를 만들지 않음 — 공급자는 미리 확인이 본다, 계획 104-4).
     match current {
         Some(v) => spec.encryption = v.spec.encryption.clone(),
-        None if spec.encryption.as_ref().is_some_and(|e| e.is_request()) => {
+        None if !planned.preview && spec.encryption.as_ref().is_some_and(|e| e.is_request()) => {
             return Err(ApiError::bad_request(
                 "encryption can be asked for only when creating a VM with POST /vms",
             ));
@@ -583,6 +592,7 @@ pub(crate) fn prepare_with(
         None => {}
     }
     check_encrypted_disks(spec, &inv)?;
+    check_hardened(spec)?;
     check_replication(state, vm, &inv)?;
     // 이미 그 노드에 있는 VM(실행 중이거나 고정된 채 꺼진 VM)의 다른 고치기는 유지보수로 막지 않는다.
     if let Some(node_id) = vm.spec.node {
@@ -598,6 +608,14 @@ pub(crate) fn prepare_with(
         check_firewall(node, &vm.spec, &inv.networks)?;
         check_qos_node(node, &vm.spec, &inv.networks)?;
         check_cdrom_node(&inv, node, &vm.spec, current)?;
+        // 계획 104 §5: 켜진 채 노드를 준 강화 VM은 강화 노드여야 한다(이미 그 노드에서 도는 VM은 막지 않는다).
+        if vm.spec.power == PowerState::Running
+            && current
+                .is_none_or(|v| v.spec.power != PowerState::Running || v.spec.node != Some(node_id))
+            && let Some(why) = crate::scheduler::not_hardened(&vm.spec, node)
+        {
+            return Err(ApiError::conflict("no_node", why));
+        }
         // 켜진 채 노드를 준 요청은 hard 배치 규칙도 지켜야 한다. 이미 그 노드에 자리 잡은 VM(실행 중 고치기)은
         // 새 규칙을 어겨도 옮기거나 막지 않는다(위반으로 보인다).
         let placed = current
@@ -1530,6 +1548,30 @@ fn check_encrypted_disks(spec: &VmSpec, inv: &Inventory) -> Result<(), ApiError>
             plain.join(", ")
         ),
     ))
+}
+
+/// 강화 VM(계획 104 §5)은 UEFI 펌웨어·Secure Boot·TPM·암호화를 갖추고 GPU 통과가 없어야 한다: 400 `hardened_requires`,
+/// `details.missing`에 고칠 칸 모두([`VmSpec::hardened_missing`] — `firmware`·`secure_boot`·`tpm`·`encryption`·`gpus`). 강화
+/// VM에서 이 칸을 끄는 바꾸기도 같다(먼저 `hardened`를 끈다).
+pub(crate) fn check_hardened(spec: &VmSpec) -> Result<(), ApiError> {
+    let missing = spec.hardened_missing();
+    if !spec.hardened || missing.is_empty() {
+        return Ok(());
+    }
+    Err(hardened_requires(
+        format!(
+            "a hardened VM needs UEFI firmware, secure_boot, tpm and encryption and no gpus; fix {} (or turn off hardened first)",
+            missing.join(", ")
+        ),
+        &missing,
+    ))
+}
+
+/// 400 `hardened_requires`(`details.missing`에 고칠 칸)
+pub(crate) fn hardened_requires(message: String, missing: &[&str]) -> ApiError {
+    let mut e = ApiError::new(StatusCode::BAD_REQUEST, "hardened_requires", message);
+    e.details = Some(serde_json::json!({ "missing": missing }));
+    e
 }
 
 /// 시작이 노드를 고를 수 있다: 노드가 없거나, 그 노드가 유지보수 중이거나 hard 배치 규칙을 어긴다(아래 시작의

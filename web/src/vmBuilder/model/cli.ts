@@ -169,6 +169,10 @@ function vmCreate(
       a.push(flag, on ? "on" : "off");
     }
   }
+  // 강화 VM(계획 104)
+  if (v.hardened) {
+    a.push("--hardened");
+  }
   if (v.guestAgent && !v.agentFreeze) {
     a.push("--agent-freeze", "off");
   }

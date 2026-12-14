@@ -224,3 +224,27 @@ it("measures allocation against the physical size without limits", async () => {
   expect(cpu).not.toHaveTextContent("physical");
   expect(cpu).not.toHaveTextContent("Over");
 });
+
+// 계획 104: 머리의 잠금 칩 — 잠김·풀림(비상)·오류, 잠금이 꺼졌으면 없음
+it("shows the lockdown state of the node in the header", async () => {
+  const locked = {
+    ...DOWN,
+    status: {
+      ...DOWN.status,
+      lockdown: { mode: "normal", ssh: "off", cockpit: "off", console: "on" } as const,
+    },
+  };
+  mockLists({ node: [locked], vm: [] });
+  const { unmount } = renderPage(<NodeDetailPage />, at);
+  const title = (await screen.findByRole("heading", { level: 1, name: "node-b" })).parentElement!;
+  expect(within(title).getByText("Locked down")).toHaveAttribute("data-slot", "status-chip");
+  unmount();
+  const released = {
+    ...locked,
+    status: { ...locked.status, lockdown: { ...locked.status.lockdown, overridden: true } },
+  };
+  mockLists({ node: [released], vm: [] });
+  renderPage(<NodeDetailPage />, at);
+  expect(await screen.findByText("Released (emergency)")).toBeInTheDocument();
+  expect(screen.queryByText("Locked down")).not.toBeInTheDocument();
+});

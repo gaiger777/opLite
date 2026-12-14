@@ -25,9 +25,10 @@ use orbivisor_driver::{Hypervisor, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, ProbeErro
 use orbivisor_types::audit::AuditTarget;
 use orbivisor_types::ha_check::tree::{HaCondition, leaf_name};
 use orbivisor_types::ha_check::{AUTO_PREFIX, CheckReport, CheckState, HaCheckSpec, HaCheckTarget};
+use orbivisor_types::lockdown::{LockdownSettings, NodeLockdown};
 use orbivisor_types::node::{
     BondState, BondStatus, FirmwareCaps, HA_CHECKS, LldpNeighbor, NodeHotplug, NodeInterface,
-    NodeSpec, PortState,
+    NodeSecurity, NodeSpec, PortState,
 };
 use orbivisor_types::numa::HostResources;
 use orbivisor_types::resource::Resource;
@@ -40,7 +41,9 @@ use uuid::Uuid;
 
 use crate::bootstrap;
 use crate::cpu::{self, CpuWatch, Probed};
+use crate::lockdown::LockdownEnv;
 use crate::sdn::{self, SdnReport};
+use crate::security::SecurityEnv;
 use crate::topology::{self, PROBE_EVERY, TopologyWatch};
 
 /// 검사 회차의 간격
@@ -59,6 +62,10 @@ const BOND_STEADY_ROUNDS: u32 = 3;
 const LLDPCLI_SEARCH_EVERY: Duration = Duration::from_secs(300);
 /// 본딩마다 저하·끊김 알림(감사 항목·기록 Task)의 최소 간격
 const BOND_ALERT_EVERY: Duration = Duration::from_secs(600);
+/// 잠금 모드를 다시 맞추는 회차 수(60초)
+const LOCKDOWN_EVERY: u32 = 12;
+/// 보안 사실을 다시 읽는 회차 수(5분, 계획 104 §3)
+const SECURITY_EVERY: u32 = 60;
 
 /// 검사기 설정
 #[derive(Debug, Clone)]
@@ -85,6 +92,10 @@ pub struct CheckerConfig {
     pub qemu_isolation: Option<orbivisor_types::node::QemuIsolation>,
     /// 노드 SDN 에이전트가 읽은 상태(계획 65). 없거나 아직 읽지 않았으면 `NodeStatus.sdn`을 건드리지 않는다.
     pub sdn: Option<SdnReport>,
+    /// 잠금 모드 맞추기(계획 104, Linux). None이면 하지 않고 `NodeStatus.lockdown`을 건드리지 않는다.
+    pub lockdown: Option<LockdownEnv>,
+    /// 보안 사실 수집(계획 104 §3, Linux). None이면 하지 않고 `NodeStatus.security`를 건드리지 않는다.
+    pub security: Option<SecurityEnv>,
 }
 
 /// 디렉터리 풀 probe. 시험은 멈추는 가짜로 바꾼다.
@@ -209,6 +220,100 @@ pub struct State {
     topology: Option<TopologyWatch>,
     /// 도는 VM의 스레드 고정 맞추기(계획 64). 없으면 하지 않는다.
     pins: Option<PinWatch>,
+    /// 잠금 모드 맞추기(계획 104). 없으면 하지 않는다.
+    lockdown: Option<LockdownWatch>,
+    /// 보안 사실 수집(계획 104). 없으면 하지 않는다.
+    security: Option<SecurityWatch>,
+}
+
+/// 잠금 모드를 [`LOCKDOWN_EVERY`] 회차(60초)마다, 설정이나 비상 해제 표시가 바뀌면 곧바로 맞춘다(설계 §2.2). 맞추기는 명령을
+/// 부르므로 검사 회차를 막지 않게 따로 돈다.
+pub struct LockdownWatch {
+    env: LockdownEnv,
+    rounds: u32,
+    /// 마지막으로 맞출 때의 설정과 비상 해제 표시(한 번도 맞추지 않았으면 None)
+    applied: Option<(Option<LockdownSettings>, bool)>,
+    task: Option<JoinHandle<Option<NodeLockdown>>>,
+    /// 마지막 맞추기의 결과(한 번도 끝나지 않았으면 None — 노드 상태를 건드리지 않는다)
+    report: Option<Option<NodeLockdown>>,
+}
+
+impl LockdownWatch {
+    pub fn new(env: LockdownEnv) -> Self {
+        Self {
+            env,
+            rounds: 0,
+            applied: None,
+            task: None,
+            report: None,
+        }
+    }
+
+    async fn poll(&mut self, want: Option<LockdownSettings>) {
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            match self.task.take().unwrap().await {
+                Ok(report) => self.report = Some(report),
+                Err(e) => tracing::warn!(error = %e, "the lockdown pass failed"),
+            }
+        }
+        self.rounds += 1;
+        let key = (want, self.env.released());
+        if self.applied.as_ref() == Some(&key) && self.rounds < LOCKDOWN_EVERY {
+            return;
+        }
+        self.rounds = 0;
+        let env = self.env.clone();
+        let want = key.0.clone();
+        self.applied = Some(key);
+        self.task = Some(tokio::spawn(async move {
+            crate::lockdown::reconcile(&env, want.as_ref()).await
+        }));
+    }
+}
+
+/// 보안 사실을 처음 회차와 [`SECURITY_EVERY`] 회차(5분)마다 읽는다(설계 §3). 명령을 부르므로 따로 돈다.
+pub struct SecurityWatch {
+    env: SecurityEnv,
+    /// 다음 읽기까지 남은 회차
+    wait: u32,
+    task: Option<JoinHandle<NodeSecurity>>,
+    /// 마지막으로 읽은 사실(한 번도 끝나지 않았으면 None — 노드 상태를 건드리지 않는다)
+    report: Option<NodeSecurity>,
+}
+
+impl SecurityWatch {
+    pub fn new(env: SecurityEnv) -> Self {
+        Self {
+            env,
+            wait: 0,
+            task: None,
+            report: None,
+        }
+    }
+
+    async fn poll(&mut self) {
+        if let Some(task) = &self.task {
+            if !task.is_finished() {
+                return;
+            }
+            match self.task.take().unwrap().await {
+                Ok(report) => self.report = Some(report),
+                Err(e) => tracing::warn!(error = %e, "reading the security facts failed"),
+            }
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        self.wait = SECURITY_EVERY - 1;
+        let env = self.env.clone();
+        self.task = Some(tokio::spawn(
+            async move { crate::security::collect(&env).await },
+        ));
+    }
 }
 
 /// `lldpcli`(계획 75): 처음 쓸 때 `PATH`에서 찾고, 없으면 [`LLDPCLI_SEARCH_EVERY`]마다 다시 찾는다.
@@ -273,6 +378,8 @@ impl State {
                 ips: h.parse::<IpAddr>().ok().map(|ip| vec![ip]),
             })
             .collect();
+        let lockdown = config.lockdown.clone().map(LockdownWatch::new);
+        let security = config.security.clone().map(SecurityWatch::new);
         Self {
             cluster,
             node,
@@ -302,6 +409,8 @@ impl State {
             cpu: None,
             topology: None,
             pins: None,
+            lockdown,
+            security,
         }
     }
 
@@ -819,6 +928,18 @@ impl State {
                 status.qos = q;
                 changed = true;
             }
+            if let Some(report) = self.lockdown.as_ref().and_then(|w| w.report.as_ref())
+                && status.lockdown != *report
+            {
+                status.lockdown = report.clone();
+                changed = true;
+            }
+            if let Some(facts) = self.security.as_ref().and_then(|w| w.report.as_ref())
+                && status.security.as_ref() != Some(facts)
+            {
+                status.security = Some(facts.clone());
+                changed = true;
+            }
             if let Some(s) = &node_sdn
                 && status.sdn.as_ref() != Some(s)
             {
@@ -890,6 +1011,16 @@ pub async fn run_once(state: &mut State) -> Vec<CheckReport> {
             }
             Err(e) => tracing::warn!(error = %e, "cannot read this node's host resources"),
         }
+    }
+    if let Some(watch) = &mut state.lockdown {
+        // 설정을 읽지 못하면 이번 회차는 건너뛴다(없는 것으로 보고 되돌리지 않게).
+        match crate::lockdown::wanted(&state.cluster) {
+            Ok(want) => watch.poll(want).await,
+            Err(e) => tracing::warn!(error = %e, "cannot read the lockdown settings"),
+        }
+    }
+    if let Some(watch) = &mut state.security {
+        watch.poll().await;
     }
     state.resolve_hosts().await;
     state.refresh_interfaces().await;
@@ -1379,6 +1510,8 @@ mod tests {
                     firmware_caps: None,
                     qos: None,
                     qemu_isolation: None,
+                    lockdown: None,
+                    security: None,
                     sdn: None,
                 },
                 self.audit.clone(),
@@ -1500,6 +1633,43 @@ mod tests {
         run_once(&mut state).await;
         assert_eq!(s.node().status.hotplug, Some(caps));
         assert_eq!(s.node().status.firmware_caps, Some(firmware));
+    }
+
+    /// 보안 사실(계획 104 §3): 첫 회차에 읽기 시작해 끝난 뒤 회차에 쓰고, 같으면 다시 쓰지 않으며 [`SECURITY_EVERY`]
+    /// 회차 뒤에야 다시 읽는다.
+    #[tokio::test]
+    async fn security_facts_are_read_every_five_minutes_and_written_on_change() {
+        let s = setup().await;
+        let mut state = s.state(&[]);
+        let dir = s.dir.path().join("security");
+        std::fs::create_dir_all(dir.join("sys/fs/selinux")).unwrap();
+        std::fs::write(dir.join("sys/fs/selinux/enforce"), "1").unwrap();
+        let mut watch = SecurityWatch::new(SecurityEnv {
+            sys: dir.join("sys"),
+            sshd: dir.join("none/sshd"),
+            timedatectl: dir.join("none/timedatectl"),
+            systemctl: dir.join("none/systemctl"),
+        });
+        watch.poll().await;
+        while !watch.task.as_ref().unwrap().is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        state.security = Some(watch);
+        run_once(&mut state).await;
+        let facts = s.node().status.security.unwrap();
+        assert_eq!(
+            facts.selinux,
+            Some(orbivisor_types::node::SelinuxMode::Enforcing)
+        );
+        assert_eq!(facts.ssh_root_login, Some(false));
+        let revision = s.node().revision;
+        run_once(&mut state).await;
+        assert_eq!(s.node().revision, revision);
+        // 바뀌어도 5분이 지나기 전에는 읽지 않는다.
+        std::fs::write(dir.join("sys/fs/selinux/enforce"), "0").unwrap();
+        let watch = state.security.as_ref().unwrap();
+        assert!(watch.task.is_none());
+        assert_eq!(watch.wait, SECURITY_EVERY - 3);
     }
 
     /// 탐침을 마친 CPU 감시(MockHypervisor)

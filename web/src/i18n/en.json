@@ -215,7 +215,10 @@
     "vm_encrypted": "The VM is already encrypted.",
     "vm_not_encrypted": "The VM is not encrypted.",
     "vtpm_encrypted": "The VM's vTPM state is encrypted and cannot be carried over.",
-    "disk_not_encrypted": "An encrypted VM can use only encrypted disks."
+    "disk_not_encrypted": "An encrypted VM can use only encrypted disks.",
+    "hardened_requires": "A hardened VM needs UEFI firmware, Secure Boot, a TPM and encryption, and no GPUs. Turn off hardened first to remove one of them.",
+    "confirmation_required": "Confirm the change first.",
+    "feature_unavailable": "Not every node supports this yet; upgrade the nodes first."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -386,7 +389,9 @@
     "fleetConnections": "Connections",
     "fleetKeywords": "fleet, remote clusters, multi-cluster, all clusters",
     "keyProviders": "Key providers",
-    "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS"
+    "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS",
+    "securityBaseline": "Security check",
+    "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance"
   },
   "header": {
     "language": "Language",
@@ -829,6 +834,8 @@
     "impact": "What this affects"
   },
   "vms": {
+    "hardened": "Hardened",
+    "hardenedTitle": "Hardened VM: UEFI Secure Boot, TPM and encryption; runs only on hardened nodes and never merges memory",
     "gpu": "GPU",
     "vcpus": "vCPUs",
     "memory": "Memory",
@@ -1287,6 +1294,7 @@
       "boot": "Boot order",
       "tpm": "TPM 2.0",
       "secure_boot": "Secure Boot",
+      "hardened": "Hardened VM",
       "guest_agent": "Guest agent",
       "cloud_init": "First-boot setup",
       "snapshot_schedule": "Scheduled snapshots",
@@ -2167,6 +2175,13 @@
     "usersUnknown": "Can't check which VMs use this group yet, so it can't be deleted."
   },
   "nodes": {
+    "lockdown": {
+      "locked": "Locked down",
+      "lockedTitle": "Lockdown mode {{mode}}: SSH and Cockpit are off on this node",
+      "released": "Released (emergency)",
+      "releasedTitle": "Released with orbivisord lockdown release. Run orbivisord lockdown resume on the node to lock it again.",
+      "error": "Lockdown error"
+    },
     "address": "API address",
     "underlay": "Node-to-node address",
     "hypervisor": "Hypervisor",
@@ -2682,6 +2697,11 @@
     "target": "Remote / pool"
   },
   "vmForm": {
+    "hardened": "Hardened VM",
+    "hardenedHint": "Requires UEFI, Secure Boot, a TPM and encryption, and no GPUs. Runs only on hardened nodes and never merges memory with other VMs.",
+    "hardenedEncrypt": "Encrypt the VM first (VM menu › Encrypt).",
+    "hardenedLocked": "Required by the hardened VM. Turn off hardened first.",
+    "hardenedFeatureOff": "Not every node supports hardened VMs yet.",
     "createTitle": "Create a virtual machine",
     "editTitle": "Edit {{name}}",
     "runningNote": "The VM is running: its node, disks, and the number, order and MAC addresses of its interfaces cannot change, and if an interface has security groups, only the groups of the interfaces can change. Security groups apply right away; other changes apply from the next start.",

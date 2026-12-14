@@ -30,8 +30,8 @@ use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DISK_ENCRYPTION, DPM, FEATURES,
     FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
-    HARDWARE_HEALTH, METRICS_STREAM, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER,
-    SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    HARDENED_VM, HARDWARE_HEALTH, METRICS_STREAM, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS,
+    RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -59,6 +59,7 @@ const MIXED_CHECKED: &[&str] = &[
     METRICS_STREAM,
     FREE_PAGE_REPORTING,
     DISK_ENCRYPTION,
+    HARDENED_VM,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -292,6 +293,23 @@ async fn create_key_provider(d: &Daemon, secret: &str) -> (reqwest::StatusCode, 
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 강화 VM `hardened-probe`(꺼진 채)를 만들어 달라고 한 응답(상태, 본문)
+async fn create_hardened_vm(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/vms", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({"name": "hardened-probe",
+            "spec": {"cpu": {"cores": 1}, "memory_mib": 256, "hardened": true}}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 VM `web`을 GPU 청구 없이(`gpus: []`) 복제해 달라고 한 응답(상태, 본문)
 async fn clone_with_gpus(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -486,6 +504,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let metrics_stream_is_new = new.contains(&METRICS_STREAM);
     let free_pages_is_new = new.contains(&FREE_PAGE_REPORTING);
     let disk_encryption_is_new = new.contains(&DISK_ENCRYPTION);
+    let hardened_is_new = new.contains(&HARDENED_VM);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -764,6 +783,13 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 섞인 판: 옛 노드는 종류 `KeyProvider`와 볼륨·VM `encryption`을 풀지 못하므로 새 노드가 키 공급자 만들기를 409
             // `cluster_upgrading`으로 거절한다(계획 103).
             let (status, body) = create_key_provider(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && hardened_is_new {
+            // 섞인 판: 옛 노드는 VM `hardened`를 풀지 못하므로 새 노드가 강화 VM 만들기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 104, 요구 칸 검사보다 먼저).
+            let (status, body) = create_hardened_vm(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

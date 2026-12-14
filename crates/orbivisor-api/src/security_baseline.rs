@@ -1,0 +1,47 @@
+//! 보안 기준 점검 `GET /security-baseline`(계획 104 §4.1): 저장하지 않고 Raft 상태로 그때그때 셈한다(계획 71 `vm-checks`와
+//! 같은 꼴). 셈은 [`orbivisor_types::baseline::evaluate`]가 하고, 여기서는 묻는 주체가 볼 수 있는 것만 넣는다.
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use orbivisor_types::authz::Privilege;
+use orbivisor_types::authz_eval::AuthzTarget;
+use orbivisor_types::baseline::{BaselineInput, SecurityBaseline, evaluate};
+use orbivisor_types::key_provider::KeyProviderSpec;
+use orbivisor_types::node::NodeSpec;
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::vm::VmSpec;
+
+use crate::auth::Principal;
+use crate::error::{ApiError, Json};
+use crate::state::AppState;
+
+/// 보안 기준 점검. 클러스터·노드 항목은 루트 `cluster.read`가 있을 때만, VM 항목은 볼 수 있는 VM만(템플릿 빼고) 넣는다.
+/// `unknown` 항목은 점수에서 빠진다.
+#[utoipa::path(get, path = "/security-baseline", tag = "settings",
+    responses((status = 200, body = SecurityBaseline), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_security_baseline(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<SecurityBaseline>, ApiError> {
+    let cluster_items = state
+        .authz
+        .allows(&principal, Privilege::ClusterRead, AuthzTarget::Root);
+    let settings = state
+        .cluster
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
+        .map(|s| s.spec)
+        .unwrap_or_default();
+    let nodes = state.cluster.list::<NodeSpec>()?.1;
+    let key_providers = state.cluster.list::<KeyProviderSpec>()?.1;
+    let mut vms = state.cluster.list::<VmSpec>()?.1;
+    vms.retain(|v| !v.spec.template);
+    let vms = crate::resources::visible(&state, &principal, vms)?;
+    Ok(Json(evaluate(&BaselineInput {
+        settings: &settings,
+        nodes: &nodes,
+        key_providers: &key_providers,
+        cluster_items,
+        vms: &vms,
+    })))
+}

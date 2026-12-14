@@ -352,6 +352,13 @@ export const GROUPS: NavGroup[] = [
             kind: "key-provider",
             keywords: "nav.keyProvidersKeywords",
           },
+          // 보안 기준 점검(계획 104 §4.3): 클러스터·노드 항목은 `cluster.read`, VM 항목은 볼 수 있는 VM만(서버가 거른다)
+          {
+            to: "/security",
+            key: "nav.securityBaseline",
+            kind: "settings",
+            keywords: "nav.securityBaselineKeywords",
+          },
         ],
       },
       {

@@ -1,5 +1,14 @@
 import { cn } from "cn";
-import { BadgeCheck, Bell, KeyRound, Lock, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import {
+  BadgeCheck,
+  Bell,
+  KeyRound,
+  Lock,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router";
@@ -45,6 +54,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
       { key: "certificates", icon: BadgeCheck, to: "/settings/certificates" },
       // 디스크 암호화 키 공급자(계획 103)
       { key: "keyProviders", icon: KeyRound, to: "/settings/key-providers" },
+      // 보안 기준 점검(계획 104)
+      { key: "baseline", icon: ShieldCheck, to: "/security" },
     ],
   },
 ];

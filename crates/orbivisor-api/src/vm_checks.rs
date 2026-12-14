@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use orbivisor_types::authz::Privilege;
-use orbivisor_types::node::{FOLDERS, NodeSpec, VM_CHECK};
+use orbivisor_types::node::{DISK_ENCRYPTION, FOLDERS, NodeSpec, VM_CHECK};
 use orbivisor_types::placement::{PlacementRule, PlacementRuleSpec};
 use orbivisor_types::resource::{Kind, Resource, ResourceSpec};
 use orbivisor_types::storage::{Volume, VolumePhase, VolumeSpec};
@@ -294,6 +294,15 @@ pub(crate) async fn check_planned(
         "compute",
         crate::numa::check_privilege(state, principal, &spec, None),
     )?;
+
+    // 암호화 VM 요청(계획 103)은 만들기처럼 기능과 공급자를 본다(키는 만들지 않는다 — `prepare`는 미리 확인에서 요청 꼴을 둔다).
+    if let Some(req) = spec.encryption.as_ref().filter(|e| e.is_request()) {
+        found.check(
+            "spec",
+            require_feature(&state.cluster, DISK_ENCRYPTION)
+                .and_then(|()| crate::encryption::provider(state, &req.provider).map(drop)),
+        )?;
+    }
 
     let mut planned = Planned {
         preview: true,

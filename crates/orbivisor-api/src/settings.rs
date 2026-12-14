@@ -10,9 +10,11 @@ use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
 use orbivisor_types::energy::CarbonSettings;
 use orbivisor_types::history::HistorySettings;
+use orbivisor_types::lockdown::{LockdownMode, LockdownSettings, check_exception_users};
 use orbivisor_types::metering::MeteringSettings;
 use orbivisor_types::node::{
-    CPU_MODELS, FAST_HA, HA_PLACEMENT, METRICS_HISTORY, Node, NodeSpec, PLACEMENT, TWO_FACTOR,
+    CPU_MODELS, FAST_HA, HA_PLACEMENT, LOCKDOWN, METRICS_HISTORY, Node, NodeSpec, PLACEMENT,
+    TWO_FACTOR,
 };
 use orbivisor_types::overcommit::{MemoryRiskAck, OvercommitError, OvercommitSettings};
 use orbivisor_types::resource::{Resource, ResourceSpec};
@@ -151,6 +153,53 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub gpu_policy: Option<orbivisor_types::gpu::GpuMovePolicy>,
+    /// 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
+    /// 400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
+    /// `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub lockdown: Option<LockdownPatch>,
+}
+
+/// 잠금 모드에서 바꿀 것(계획 104): 준 값 전체로 바꾼다.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LockdownPatch {
+    pub mode: LockdownMode,
+    #[serde(default)]
+    #[schema(default)]
+    pub exception_users: Vec<String>,
+    /// `mode`가 `strict`일 때 `"strict"`로 확인한다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub confirm: Option<String>,
+}
+
+/// 잠금 모드 바꾸기를 검사한다: 예외 사용자(400), `strict` 확인(400), `off`가 아니면 모든 노드의 기능 `lockdown`(409).
+fn check_lockdown(cluster: &Cluster, patch: &LockdownPatch) -> Result<(), ApiError> {
+    check_exception_users(&patch.exception_users).map_err(ApiError::bad_request)?;
+    if patch.mode == LockdownMode::Strict && patch.confirm.as_deref() != Some("strict") {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "confirmation_required",
+            "strict lockdown also blocks local console logins; confirm it with \"confirm\": \"strict\" (recovery then needs the boot loader's rescue mode)",
+        ));
+    }
+    if patch.mode == LockdownMode::Off {
+        return Ok(());
+    }
+    // 옛 노드는 설정의 `lockdown`을 풀지 못하고 따르지도 않는다.
+    let old = crate::cluster::missing_feature(cluster, LOCKDOWN)?;
+    if !old.is_empty() {
+        return Err(ApiError::conflict(
+            "feature_unavailable",
+            format!(
+                "some nodes do not support lockdown yet ({}); upgrade them first",
+                old.join(", ")
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 에너지 설정에서 바꿀 것(계획 93)
@@ -738,10 +787,14 @@ pub async fn patch_settings(
         && req.overcommit.is_none()
         && req.energy.is_none()
         && req.gpu_policy.is_none()
+        && req.lockdown.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy or gpu_policy",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy or lockdown",
         ));
+    }
+    if let Some(patch) = &req.lockdown {
+        check_lockdown(&state.cluster, patch)?;
     }
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
@@ -967,6 +1020,13 @@ pub async fn patch_settings(
         if let Some(p) = req.gpu_policy {
             spec.gpu_policy = (p != orbivisor_types::gpu::GpuMovePolicy::Block).then_some(p);
         }
+        // `off`는 쓰지 않는다.
+        if let Some(patch) = &req.lockdown {
+            spec.lockdown = (patch.mode != LockdownMode::Off).then(|| LockdownSettings {
+                mode: patch.mode,
+                exception_users: patch.exception_users.clone(),
+            });
+        }
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
@@ -1087,6 +1147,13 @@ pub async fn patch_settings(
             "settings two-factor roles=[{}] realms=[{}]",
             roles.join(","),
             policy.realms.join(",")
+        ));
+    }
+    if let Some(patch) = &req.lockdown {
+        audit.detail(format!(
+            "settings lockdown mode={} except=[{}]",
+            patch.mode.as_str(),
+            patch.exception_users.join(",")
         ));
     }
     let has_id = written

@@ -566,6 +566,9 @@ pub enum AlertCondition {
     /// `crypto.provider_errors`로 평가, 대상 노드): kmip은 KMS에 닿지 않거나 거절됨, builtin은 어느 온라인 노드에도 없음.
     /// 그 노드는 그 공급자의 암호화 VM을 켜지 못한다(배치가 거름). 값 글은 공급자와 까닭.
     KeyProviderUnreachable,
+    /// 노드가 잠금 모드를 따르지 않음(계획 104 §2.4 — 기능 `lockdown`, 리더가 노드 상태 `lockdown`으로 평가, 대상 노드): 설정
+    /// 모드가 `off`가 아닌데 노드가 비상 해제 중(`overridden`)이거나 맞추지 못함(`error`). 값 글은 까닭.
+    NodeLockdownOverridden,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -825,6 +828,7 @@ impl AlertCondition {
             Self::GpuMissing => "gpu_missing",
             Self::GpuPoolExhausted => "gpu_pool_exhausted",
             Self::KeyProviderUnreachable => "key_provider_unreachable",
+            Self::NodeLockdownOverridden => "node_lockdown_overridden",
         }
     }
 
@@ -1012,6 +1016,16 @@ impl AlertCondition {
         matches!(self, Self::KeyProviderUnreachable)
     }
 
+    /// 계획 104 조건(기능 `lockdown`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_lockdown(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_lockdown());
+        }
+        matches!(self, Self::NodeLockdownOverridden)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1054,7 +1068,8 @@ impl AlertCondition {
             | Self::NodeWakeFailed
             | Self::GpuMissing
             | Self::GpuPoolExhausted
-            | Self::KeyProviderUnreachable => Evaluator::Leader,
+            | Self::KeyProviderUnreachable
+            | Self::NodeLockdownOverridden => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1104,7 +1119,8 @@ impl AlertCondition {
             | Self::GpuEccUncorrectable
             | Self::GpuTemperature { .. }
             | Self::GpuMissing
-            | Self::KeyProviderUnreachable => SubjectKind::Node,
+            | Self::KeyProviderUnreachable
+            | Self::NodeLockdownOverridden => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
@@ -2759,6 +2775,11 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
                 60,
             ),
         ),
+        // 계획 104 §2.4: 잠금 모드를 따르지 않는 노드(기능 `lockdown` — 모든 노드가 알 때 깐다). 잠금이 꺼져 있으면 늘 거짓이다.
+        (
+            "default-node-lockdown-overridden",
+            rule(AlertCondition::NodeLockdownOverridden, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2828,6 +2849,25 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Critical);
         assert_eq!(spec.for_secs, 60);
+    }
+
+    /// 계획 104: 잠금 조건은 리더가 노드마다 보고, 기능 `lockdown`이며, 기본 규칙은 warning·곧바로다.
+    #[test]
+    fn node_lockdown_overridden_condition() {
+        let c: AlertCondition =
+            serde_json::from_value(json!({ "kind": "node_lockdown_overridden" })).unwrap();
+        assert_eq!(c, AlertCondition::NodeLockdownOverridden);
+        assert_eq!(c.kind(), "node_lockdown_overridden");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_lockdown() && !c.is_event() && !c.is_disk_encryption());
+        assert!(!AlertCondition::NodeOffline.is_lockdown());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-node-lockdown-overridden")
+            .unwrap();
+        assert_eq!(spec.severity, Severity::Warning);
+        assert_eq!(spec.for_secs, 0);
     }
 
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
@@ -2976,7 +3016,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 29);
+        assert_eq!(rules.len(), 30);
         assert_eq!(
             rules
                 .iter()
@@ -2991,6 +3031,7 @@ mod tests {
             || s.condition.is_dpm()
             || s.condition.is_gpu()
             || s.condition.is_disk_encryption()
+            || s.condition.is_lockdown()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

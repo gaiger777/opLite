@@ -1274,6 +1274,9 @@ impl Member {
         let fence_watch = on(&rt.work, || {
             FenceWatch::spawn(cluster.clone(), peers.clone(), node)
         });
+        // 잠금 모드 맞추기와 보안 사실 수집(계획 104)은 Linux만
+        let lockdown =
+            cfg!(target_os = "linux").then(|| crate::lockdown::LockdownEnv::new(&config.data_dir));
         let health = on(&rt.work, || {
             HealthChecker::spawn(
                 cluster.clone(),
@@ -1292,6 +1295,10 @@ impl Member {
                     qos: Some(host_qos),
                     qemu_isolation: host_isolation,
                     sdn: Some(sdn_report.clone()),
+                    security: lockdown
+                        .as_ref()
+                        .map(|l| crate::security::SecurityEnv::new(&config.checker_net().sys, l)),
+                    lockdown,
                 },
                 state.audit.clone(),
                 Some(cpu_watch),
@@ -1576,7 +1583,13 @@ impl Member {
                         tokio::time::sleep(REGISTER_RETRY).await;
                     }
                 }
+                // 위트니스도 Linux면 잠금 모드를 따른다(계획 104 §2.2 — 원격 셸은 위트니스에도 있다).
+                let lockdown = cfg!(target_os = "linux")
+                    .then(|| crate::lockdown::LockdownEnv::new(&config.data_dir));
                 loop {
+                    if let Some(env) = &lockdown {
+                        crate::lockdown::witness_pass(&cluster, env).await;
+                    }
                     tokio::time::sleep(BRIDGE_REFRESH).await;
                     if let Err(e) = bootstrap::refresh_features(&cluster, &config).await {
                         tracing::warn!(error = %e, "cannot record features");

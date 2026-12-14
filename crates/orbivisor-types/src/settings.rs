@@ -128,6 +128,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub gpu_policy: Option<crate::gpu::GpuMovePolicy>,
+    /// 잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
+    /// 기능 `lockdown`이 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub lockdown: Option<crate::lockdown::LockdownSettings>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -567,6 +572,7 @@ mod tests {
             overcommit: None,
             energy: None,
             gpu_policy: None,
+            lockdown: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

@@ -235,6 +235,7 @@ var Kinds = []*Kind{
 			{Name: "firmware", Type: String, Description: "`bios` or `uefi`."},
 			{Name: "secure_boot", Type: Bool},
 			{Name: "tpm", Type: Bool},
+			{Name: "hardened", Type: Bool, Description: "Hardened VM: needs `firmware = \"uefi\"`, `secure_boot`, `tpm` and an encrypted VM, takes no GPUs, runs only on hardened nodes and never shares memory pages (KSM)."},
 			{Name: "template", Type: Bool, Description: "The VM is a template."},
 			{Name: "guest_os", Type: String, Description: "Guest OS (`windows`): a Windows on Arm `virt` VM gets devices Windows ARM64 drives without extra drivers."},
 			{Name: "scsi_controller", Type: Bool, Description: "Keep a virtio-scsi controller without scsi disks, so scsi disks can be attached while running."},

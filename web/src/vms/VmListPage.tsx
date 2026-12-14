@@ -187,6 +187,11 @@ export function VmListPage() {
             </Badge>
           )}
           <LockChip item={vm} className="ml-2" />
+          {vm.spec.hardened && (
+            <Badge variant="outline" className="ml-2" title={t("vms.hardenedTitle")}>
+              {t("vms.hardened")}
+            </Badge>
+          )}
         </>
       ),
     },

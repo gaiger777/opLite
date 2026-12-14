@@ -501,6 +501,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "gpu_temperature":
     case "gpu_missing":
     case "key_provider_unreachable":
+    case "node_lockdown_overridden":
       return "node";
     case "gpu_pool_exhausted":
       return "gpu_pool";

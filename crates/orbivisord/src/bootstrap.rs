@@ -324,8 +324,14 @@ async fn record_node(
         let stored = status.topology.take();
         // 저장소 닿음(계획 68)은 그 보고 루프가 고친다. 다시 등록할 때 지우지 않는다.
         let stores = std::mem::take(&mut status.backup_stores);
+        // 잠금 모드 결과(계획 104)는 검사 루프가 바뀔 때만 쓴다. 다시 등록할 때 지우지 않는다.
+        let lockdown = status.lockdown.take();
+        // 보안 사실(계획 104 §3)도 검사 루프가 쓴다.
+        let security = status.security.take();
         *status = NodeStatus {
             crypto: None,
+            lockdown,
+            security,
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
@@ -1293,6 +1299,8 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "lockdown",
+                "hardened-vm",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1395,6 +1403,8 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "lockdown",
+                "hardened-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1516,6 +1526,8 @@ pub(crate) mod tests {
                 "metrics-stream",
                 "free-page-reporting",
                 "disk-encryption",
+                "lockdown",
+                "hardened-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1816,6 +1828,8 @@ pub(crate) mod tests {
                     "metrics-stream",
                     "free-page-reporting",
                     "disk-encryption",
+                    "lockdown",
+                    "hardened-vm",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

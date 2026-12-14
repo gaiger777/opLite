@@ -196,6 +196,8 @@ impl Env {
         me.id = node;
         me.status = NodeStatus {
             crypto: None,
+            lockdown: None,
+            security: None,
             sdn: None,
             qos: false,
             topology: None,

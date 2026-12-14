@@ -103,6 +103,7 @@
       "securityShort": "Sign-in methods and the two-factor policy",
       "certificatesShort": "TLS certificates from ACME",
       "keyProvidersShort": "Key providers for disk encryption: built-in or KMIP, recovery key, key rotation",
+      "baselineShort": "Security score of nodes, VMs and cluster settings, and what to fix",
       "subscriptionShort": "Subscription key and enterprise updates"
     },
     "guide": {
@@ -207,6 +208,60 @@
     "subscription": {
       "nodesShort": "Nodes in this cluster / nodes the subscription allows",
       "keyShort": "The key you received after purchase (starts with opl1.). It is not shown again."
+    },
+    "lockdown": {
+      "title": "Lockdown mode",
+      "sub": "Remote shells (SSH, Cockpit) on every node",
+      "mode": "Mode",
+      "modeShort": "Normal turns SSH and Cockpit off on every node. Strict also turns off sign-in on the local console.",
+      "modes": {
+        "off": "Off",
+        "normal": "Normal",
+        "strict": "Strict"
+      },
+      "modeHint": {
+        "off": "Nodes keep SSH, Cockpit and the console as the operating system set them up.",
+        "normal": "SSH and Cockpit off. The local console stays for emergencies.",
+        "strict": "Also no console sign-in. Recovery needs the boot loader's rescue mode."
+      },
+      "exceptions": "Exception users",
+      "exceptionsShort": "Node users who keep SSH (root login stays off). Empty turns SSH off.",
+      "exceptionsNone": "None",
+      "exceptionsLabel": "User names, separated by commas",
+      "exceptionsHelp": "Up to 16 POSIX user names. root is not allowed: lockdown always blocks remote root login.",
+      "errors": {
+        "name": "\"{{name}}\" is not a valid user name (lowercase letters, digits, _ and -, at most 32 characters).",
+        "root": "root cannot be an exception user.",
+        "tooMany": "At most 16 exception users."
+      },
+      "change": "Lockdown mode",
+      "release": "Emergency release: on a node's local console run orbivisord lockdown release as root; the node restores SSH and Cockpit until orbivisord lockdown resume.",
+      "strictWarning": "Strict also locks the local console. If the API is lost, reboot the node into rescue mode (systemd.unit=rescue.target on the kernel line) and run orbivisord lockdown release there.",
+      "confirmTitle": "Turn on strict lockdown?",
+      "confirmDescription": "Sign-in on the local consoles of all nodes is turned off as well. Without the API you can recover a node only from the boot loader's rescue mode.",
+      "confirm": "Use strict",
+      "nodes": "Nodes",
+      "nodesShort": "What each node applied",
+      "node": {
+        "unknown": "Not reported",
+        "ssh": {
+          "off": "SSH off",
+          "restricted": "SSH for exception users",
+          "on": "SSH on"
+        },
+        "cockpit": {
+          "off": "Cockpit off",
+          "on": "Cockpit on",
+          "absent": "No Cockpit"
+        },
+        "console": {
+          "on": "Console on",
+          "off": "Console off"
+        },
+        "missing": "Missing users: {{users}}",
+        "overridden": "Released (emergency)",
+        "error": "Error: {{error}}"
+      }
     },
     "security": {
       "title": "Two-step sign-in",

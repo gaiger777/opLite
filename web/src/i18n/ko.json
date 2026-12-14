@@ -215,7 +215,10 @@
     "vm_encrypted": "VM이 이미 암호화되어 있습니다.",
     "vm_not_encrypted": "VM이 암호화되어 있지 않습니다.",
     "vtpm_encrypted": "VM의 vTPM 상태가 암호화되어 있어 옮길 수 없습니다.",
-    "disk_not_encrypted": "암호화 VM은 암호화한 디스크만 쓸 수 있습니다."
+    "disk_not_encrypted": "암호화 VM은 암호화한 디스크만 쓸 수 있습니다.",
+    "hardened_requires": "강화 VM에는 UEFI 펌웨어·Secure Boot·TPM·암호화가 있어야 하고 GPU는 없어야 합니다. 이 가운데 하나를 빼려면 먼저 강화를 끕니다.",
+    "confirmation_required": "먼저 바꾸기를 확인합니다.",
+    "feature_unavailable": "아직 모든 노드가 이 기능을 알지 못합니다. 먼저 노드를 업그레이드합니다."
   },
   "nav": {
     "vms": "가상 머신",
@@ -386,7 +389,9 @@
     "fleetConnections": "연결",
     "fleetKeywords": "fleet, 플릿, 원격 클러스터, 멀티 클러스터, 여러 클러스터",
     "keyProviders": "키 공급자",
-    "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS"
+    "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
+    "securityBaseline": "보안 점검",
+    "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수"
   },
   "header": {
     "language": "언어",
@@ -829,6 +834,8 @@
     "impact": "영향"
   },
   "vms": {
+    "hardened": "강화",
+    "hardenedTitle": "강화 VM: UEFI Secure Boot·TPM·암호화, 강화 노드에서만 돌고 메모리를 합치지 않음",
     "gpu": "GPU",
     "vcpus": "vCPU",
     "memory": "메모리",
@@ -1287,6 +1294,7 @@
       "boot": "부팅 순서",
       "tpm": "TPM 2.0",
       "secure_boot": "Secure Boot",
+      "hardened": "강화 VM",
       "guest_agent": "게스트 에이전트",
       "cloud_init": "첫 부팅 자동 설정",
       "snapshot_schedule": "예약 스냅샷",
@@ -2167,6 +2175,13 @@
     "usersUnknown": "이 그룹을 쓰는 VM을 아직 확인하지 못해 지울 수 없습니다."
   },
   "nodes": {
+    "lockdown": {
+      "locked": "잠김",
+      "lockedTitle": "잠금 모드 {{mode}}: 이 노드의 SSH와 Cockpit이 꺼졌습니다",
+      "released": "풀림(비상)",
+      "releasedTitle": "orbivisord lockdown release로 풀었습니다. 노드에서 orbivisord lockdown resume을 하면 다시 잠깁니다.",
+      "error": "잠금 오류"
+    },
     "address": "API 주소",
     "underlay": "노드끼리 통신 주소",
     "hypervisor": "하이퍼바이저",
@@ -2682,6 +2697,11 @@
     "target": "원격 / 풀"
   },
   "vmForm": {
+    "hardened": "강화 VM",
+    "hardenedHint": "UEFI·Secure Boot·TPM·암호화가 있어야 하고 GPU는 없어야 합니다. 강화 노드에서만 돌고 다른 VM과 메모리를 합치지 않습니다.",
+    "hardenedEncrypt": "먼저 VM을 암호화합니다(VM 메뉴 › 암호화).",
+    "hardenedLocked": "강화 VM이 요구합니다. 먼저 강화를 끕니다.",
+    "hardenedFeatureOff": "아직 모든 노드가 강화 VM을 알지 못합니다.",
     "createTitle": "가상 머신 만들기",
     "editTitle": "{{name}} 편집",
     "runningNote": "VM이 실행 중이라 노드·디스크와 인터페이스의 개수·순서·MAC은 바꿀 수 없고, 보안 그룹이 걸린 인터페이스가 있으면 인터페이스는 그룹만 바꿀 수 있습니다. 보안 그룹은 곧바로, 다른 변경은 다음 시작부터 적용됩니다.",
