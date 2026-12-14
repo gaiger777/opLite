@@ -256,8 +256,12 @@ fn build(
         MachineType::Q35 => String::new(),
     };
     // 계획 99: KSM 합치기를 끄고(`mem-merge=off`), TCG 번역 캐시 크기는 `-accel`로만 줄 수 있다(`-machine accel=`와 함께
-    // 쓰지 못함).
-    let merge = if host.mem_merge { "" } else { ",mem-merge=off" };
+    // 쓰지 못함). 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 끈다.
+    let merge = if host.mem_merge && !spec.hardened {
+        ""
+    } else {
+        ",mem-merge=off"
+    };
     match tcg_accel(host.accel, host.tcg_tb_size_mib) {
         Some(accel) => {
             a.opt("-machine", format!("{machine}{smm_opt}{high_mmio}{merge}"));
@@ -1529,6 +1533,7 @@ mod tests {
             host_placement: None,
             pinning: None,
             free_page_reporting: false,
+            hardened: false,
         }
     }
 
@@ -3289,6 +3294,26 @@ mod tests {
         let mut same = plain.clone();
         same.retain(|x| x != "q35,accel=kvm");
         let mut changed = kvm.clone();
+        changed.retain(|x| x != "q35,mem-merge=off,accel=kvm");
+        assert_eq!(same, changed);
+    }
+
+    /// 계획 104 §5: 강화 VM은 노드가 KSM을 켰어도(`mem_merge`) `mem-merge=off`이고 다른 인자는 그대로다.
+    #[test]
+    fn hardened_vm_turns_off_ksm_even_when_the_node_merges() {
+        let mut spec = x86_spec();
+        let host = x86_host();
+        assert!(host.mem_merge);
+        let plain = build_cmdline(&spec, &host, &paths()).unwrap();
+        spec.hardened = true;
+        let hardened = build_cmdline(&spec, &host, &paths()).unwrap();
+        assert!(
+            hardened.contains(&"q35,mem-merge=off,accel=kvm".to_string()),
+            "{hardened:?}"
+        );
+        let mut same = plain.clone();
+        same.retain(|x| x != "q35,accel=kvm");
+        let mut changed = hardened.clone();
         changed.retain(|x| x != "q35,mem-merge=off,accel=kvm");
         assert_eq!(same, changed);
     }

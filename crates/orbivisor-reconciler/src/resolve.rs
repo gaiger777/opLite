@@ -474,6 +474,8 @@ async fn resolve(
         host_placement: None,
         pinning: None,
         free_page_reporting: false,
+        // 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 메모리를 합치지 않는다.
+        hardened: vm.spec.hardened,
     };
     set_boot_order(&mut spec);
     if let Some(hw) = hardware {

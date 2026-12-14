@@ -310,6 +310,21 @@ pub struct QemuIsolation {
     pub free_page_reporting: bool,
 }
 
+impl QemuIsolation {
+    /// 강화 노드(계획 104 §5): seccomp를 켜고 QEMU를 내린 사용자로 돌리며(오류 없음), SELinux MCS 오류가 없고 SMT 형제
+    /// 코어를 가른다(`on`·`no_smt`). 강화 VM은 이 노드에만 놓는다.
+    pub fn hardened(&self) -> bool {
+        self.seccomp
+            && self.user.is_some()
+            && self.error.is_none()
+            && self.mcs_error.is_none()
+            && matches!(
+                self.core_scheduling,
+                Some(CoreScheduling::On | CoreScheduling::NoSmt)
+            )
+    }
+}
+
 /// 노드의 core scheduling 상태(계획 99 §2)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -667,6 +682,7 @@ pub const FEATURES: &[&str] = &[
     FREE_PAGE_REPORTING,
     DISK_ENCRYPTION,
     LOCKDOWN,
+    HARDENED_VM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -868,6 +884,9 @@ pub const DISK_ENCRYPTION: &str = "disk-encryption";
 /// 설정의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 `off`가 아닌 값을 받는다(409 `feature_unavailable`). 이 빌드의 모든
 /// 노드가 알린다(설정을 풀 수 있다) — 맞추기는 Linux + systemd 노드만 하고, macOS 노드는 `NodeStatus.lockdown`을 쓰지 않는다.
 pub const LOCKDOWN: &str = "lockdown";
+/// 강화 VM(계획 104 §5): `VmSpec.hardened`·`VmRuntimeSpec.hardened`. 옛 노드는 그 칸을 풀지 못하므로(모르는 칸 거절) 모든
+/// 노드가 알릴 때만 강화 VM을 받는다(409 `cluster_upgrading`).
+pub const HARDENED_VM: &str = "hardened-vm";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1684,6 +1703,7 @@ mod tests {
                 "free-page-reporting",
                 "disk-encryption",
                 "lockdown",
+                "hardened-vm",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -1907,7 +1927,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&LOCKDOWN));
+        assert_eq!(FEATURES.last(), Some(&HARDENED_VM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

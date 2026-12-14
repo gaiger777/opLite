@@ -410,6 +410,7 @@ impl TemplateDraft {
             gpu_guest_metrics: false,
             gpu_policy: None,
             gpus: vec![],
+            hardened: false,
         };
         spec.validate()?;
         Ok(spec)

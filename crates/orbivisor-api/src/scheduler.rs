@@ -1774,6 +1774,23 @@ pub(crate) fn missing_kek<'a>(
         .find(|k| !ready.iter().any(|r| r == k))
 }
 
+/// 강화 VM(계획 104 §5)인데 노드가 강화 노드([`QemuIsolation::hardened`])가 아니면 그 까닭(`not_hardened`)
+///
+/// [`QemuIsolation::hardened`]: orbivisor_types::node::QemuIsolation::hardened
+pub(crate) fn not_hardened(spec: &VmSpec, node: &Node) -> Option<String> {
+    let hardened = node
+        .status
+        .qemu_isolation
+        .as_ref()
+        .is_some_and(|q| q.hardened());
+    (spec.hardened && !hardened).then(|| {
+        format!(
+            "node {:?} is not hardened for the hardened VM (not_hardened: needs seccomp, a QEMU user, SELinux labels without errors and core scheduling)",
+            node.name
+        )
+    })
+}
+
 /// [`fits`]의 계획 94 전 조건(오버커밋 한도 빼고 — 템플릿·노드 상태·arch·디스크·네트워크·방화벽·QoS·TPM/SB·CPU·NUMA)
 fn base_fits(
     spec: &VmSpec,
@@ -1819,6 +1836,9 @@ fn base_fits(
         return Err(format!(
             "node {name:?} cannot use the storage pools of the VM's disks"
         ));
+    }
+    if let Some(why) = not_hardened(spec, node) {
+        return Err(why);
     }
     if let Some(kek) = missing_kek(spec, inv, node) {
         return Err(format!(
@@ -2193,6 +2213,7 @@ mod tests {
             gpu_guest_metrics: false,
             gpu_policy: None,
             gpus: vec![],
+            hardened: false,
         }
     }
 
@@ -3495,6 +3516,77 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(sched(&me, &inv), Err(NoNode));
+    }
+
+    /// 계획 104 §5: 강화 VM은 강화 노드(seccomp·QEMU 사용자·오류 없음·core scheduling `on`/`no_smt`)에만 놓고, 없으면
+    /// `no_node`(까닭 `not_hardened`). 보통 VM은 어느 노드든.
+    #[test]
+    fn hardened_vm_goes_only_to_hardened_nodes() {
+        use orbivisor_types::node::{CoreScheduling, QemuIsolation};
+        let isolation = QemuIsolation {
+            seccomp: true,
+            user: Some("orbivisor-qemu".into()),
+            core_scheduling: Some(CoreScheduling::On),
+            ..Default::default()
+        };
+        let mut plain = node(8192);
+        plain.name = "plain".into();
+        let mut hard = node(8192);
+        hard.name = "hard".into();
+        hard.status.qemu_isolation = Some(isolation.clone());
+        let mut me = spec(512, None, PowerState::Running);
+        let inv = Inventory {
+            nodes: vec![plain.clone()],
+            ..Default::default()
+        };
+        assert_eq!(sched(&me, &inv), Ok(plain.id));
+        me.hardened = true;
+        assert_eq!(sched(&me, &inv), Err(NoNode));
+        let why = node_fits(&me, &inv, &plain).unwrap_err();
+        assert!(why.contains("not_hardened"), "{why}");
+        let inv = Inventory {
+            nodes: vec![plain.clone(), hard.clone()],
+            ..Default::default()
+        };
+        assert_eq!(sched(&me, &inv), Ok(hard.id));
+        // 하나라도 빠지면 강화 노드가 아니다(`no_smt`는 강화).
+        let broken = [
+            QemuIsolation {
+                seccomp: false,
+                ..isolation.clone()
+            },
+            QemuIsolation {
+                user: None,
+                ..isolation.clone()
+            },
+            QemuIsolation {
+                error: Some("qemu_user_unavailable".into()),
+                ..isolation.clone()
+            },
+            QemuIsolation {
+                mcs_error: Some("no policy".into()),
+                ..isolation.clone()
+            },
+            QemuIsolation {
+                core_scheduling: Some(CoreScheduling::Unsupported),
+                ..isolation.clone()
+            },
+            QemuIsolation {
+                core_scheduling: None,
+                ..isolation.clone()
+            },
+        ];
+        for q in broken {
+            let mut n = hard.clone();
+            n.status.qemu_isolation = Some(q.clone());
+            assert!(node_fits(&me, &inv, &n).is_err(), "{q:?}");
+        }
+        let mut no_smt = hard.clone();
+        no_smt.status.qemu_isolation = Some(QemuIsolation {
+            core_scheduling: Some(CoreScheduling::NoSmt),
+            ..isolation
+        });
+        assert_eq!(node_fits(&me, &inv, &no_smt), Ok(()));
     }
 
     #[test]

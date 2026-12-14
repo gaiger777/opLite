@@ -61,3 +61,19 @@
 - 경보 `node_lockdown_overridden`(기본 규칙 `default-node-lockdown-overridden`, warning, 곧바로, 기능 `lockdown`): 리더가 설정 모드가
   off가 아니고 온라인 노드의 `overridden`·`error`로 평가. orbivisorctl 조건 목록에 더함. 웹(규칙 트리·실패 글)은 104-4.
 - data-format 줄 하나. terraform: 설정은 리소스 종류가 아님(`TestSchemasMatchTheServer` 그대로 통과). 웹 API 타입은 다시 만들지 않음.
+
+### 104-3 (2026-12-14)
+- `VmSpec.hardened`(거짓이면 안 씀)과 빠진 칸 표 `VmSpec::hardened_missing()`(늘 `firmware`·`secure_boot`·`tpm`·`encryption`·`gpus`
+  순서 — 104-2 기준 점검·웹·CLI가 같은 표를 쓸 수 있다). `QemuIsolation::hardened()`가 강화 노드 판정.
+- API: `prepare`에서 `hardened`면 기능 `hardened-vm`(409, 검증보다 먼저) → 저장된 `encryption`을 둔 뒤 400 `hardened_requires`
+  (`details.missing`에 고칠 칸 모두). 같은 검사라 강화 VM에서 칸을 끄는 바꾸기도 400이고 `POST /vm-checks`도 같은 문제를 낸다.
+  `POST /vms/{key}/decrypt`도 강화 VM이면 400 `hardened_requires`(`missing: ["encryption"]`).
+- 배치: 103 KEK 거르기 자리(`base_fits` — 스케줄러·HA·이주·DPM·균형 조정기가 모두 지남)에 `not_hardened` 까닭. KEK 검사보다
+  앞에 둔다(노드의 고정 성질이라 먼저 보이는 것이 맞고, 시험 노드에는 KEK가 없다). 더해 103에 없던 두 곳: 고정 노드로 켜기
+  (`starts_on` — 강화 노드가 아니면 다른 노드를 고름)와 켜진 채 노드를 준 만들기·바꾸기(409 `no_node`, 이미 그 노드에서 도는
+  VM은 막지 않음).
+- 드라이버: `VmRuntimeSpec.hardened`(거짓이면 안 씀, `resolve`가 스펙에서 채움) → 명령줄 `mem-merge=off`. 메모리 합치기는 장치가
+  아니라 `apply_hardware`(이주 대상)로 덮지 않는다.
+- 섞인 판 시험(`upgrade.rs`): 새 노드가 강화 VM 만들기를 409 `cluster_upgrading`으로 거절.
+- 남은 것(104-4): `POST /vm-checks`는 계획 103부터 `encryption: {}` 요청을 받지 않는다("encryption can be asked for only when
+  creating…") — 웹 "강화 VM" 스위치가 미리 확인을 쓰려면 미리 확인에서 요청 꼴을 받게 해야 한다.
