@@ -289,6 +289,7 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await page.getByRole("link", { name: "Create VM", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
   // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림에 이름·메모리(CPU·메모리 고르기 창)·올린 볼륨 root("디스크 추가" 고르기 창)
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await page.getByLabel("Name", { exact: true }).fill("web");
   await page.getByRole("button", { name: "Edit CPU & memory" }).click();
