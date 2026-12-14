@@ -809,6 +809,7 @@ pub const FEATURES: &[&str] = &[
     LOCKDOWN,
     HARDENED_VM,
     HOST_TRUST,
+    CONFIDENTIAL_VM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1019,8 +1020,8 @@ pub const HARDENED_VM: &str = "hardened-vm";
 /// 풀지 못하므로 모든 노드가 알릴 때만 `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
 pub const HOST_TRUST: &str = "host-trust";
 /// 기밀 VM(계획 106): `VmSpec.confidential`·`VmRuntimeSpec.confidential`·`VmStatus.confidential`·`NodeStatus.confidential`.
-/// 노드가 새 칸과 기밀 VM 명령줄을 알 때 알린다(능력과 상관없이 — 능력은 `CvmSupport.state`; 계획 106-2 — 그 전에는
-/// [`FEATURES`]에 없다). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
+/// 노드가 새 칸과 기밀 VM 명령줄을 알 때 알린다(능력과 상관없이 — 능력은 `CvmSupport.state`, 계획 106-2부터 [`FEATURES`]
+/// 끝). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
 /// `cluster_upgrading`).
 pub const CONFIDENTIAL_VM: &str = "confidential-vm";
 
@@ -1841,6 +1842,7 @@ mod tests {
                 "lockdown",
                 "hardened-vm",
                 "host-trust",
+                "confidential-vm",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2064,7 +2066,8 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&HOST_TRUST));
+        assert!(FEATURES.contains(&HOST_TRUST));
+        assert_eq!(FEATURES.last(), Some(&CONFIDENTIAL_VM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

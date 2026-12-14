@@ -600,6 +600,19 @@ pub trait Hypervisor: Send + Sync {
     /// `emulator` TPM 백엔드가 있을 때, Secure Boot는 MS 키를 등록한 펌웨어(firmware descriptor·설정)가 있을 때다.
     async fn firmware_caps(&self) -> FirmwareCaps;
 
+    /// 이 노드의 기밀 컴퓨팅 능력(계획 106 §3 — CPU·KVM·`/dev/sev`·QEMU 객체·펌웨어·자리). x86_64 KVM 노드가 아니면
+    /// None이다. 읽은 노드 쪽 값(펌웨어·C 비트)을 기억해 기밀 VM을 켤 때 쓴다. 기본은 하지 않는 드라이버다.
+    async fn confidential_caps(&self) -> Option<orbivisor_types::cvm::NodeConfidential> {
+        None
+    }
+
+    /// 이 노드가 켠 기밀 VM의 증명 재료(계획 106 §5.2 — 켤 때 셈해 실행 디렉터리에 남긴 것). `node`는 nil이라 부르는 쪽이
+    /// 채운다. 기밀 VM이 아니거나 QEMU가 없으면 None이다.
+    fn confidential_launch(&self, id: Uuid) -> Option<orbivisor_types::cvm::VmConfidentialStatus> {
+        let _ = id;
+        None
+    }
+
     /// 꺼진 VM의 vTPM 상태 파일을 키 `from`에서 `to`로 바꿔 쓰고(계획 103-5 — 암호화 None→Some, 풀기 Some→None) 새 파일의
     /// SHA-256을 돌려준다. 실패하면 옛 파일 그대로다. VM이 돌면(swtpm이 살아 있으면) 거절한다.
     async fn convert_tpm_state(

@@ -330,14 +330,13 @@ async fn record_node(
         let security = status.security.take();
         // TPM quote(계획 105)는 attest 루프가 새 challenge에만 쓴다.
         let attestation = status.attestation.take();
-        // 기밀 컴퓨팅 능력(계획 106)은 106-2가 노드 시작·검사 루프에서 바뀔 때만 쓴다. 다시 등록할 때 지우지 않는다.
-        let confidential = status.confidential.take();
         *status = NodeStatus {
             crypto: None,
             lockdown,
             security,
             attestation,
-            confidential,
+            // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.
+            confidential: host.confidential.clone(),
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
@@ -1049,6 +1048,37 @@ pub(crate) mod tests {
         cluster.shutdown().await.unwrap();
     }
 
+    /// 드라이버가 읽은 기밀 컴퓨팅 능력을 기록한다(계획 106 §3 — `firmware_caps`처럼 노드 값이 이긴다, 없으면 지운다).
+    #[tokio::test]
+    async fn registration_records_the_confidential_capabilities() {
+        use orbivisor_types::cvm::{CvmState, CvmSupport, NodeConfidential};
+        let dir = tempfile::tempdir().unwrap();
+        let (cluster, id) = single_node(dir.path()).await;
+        let config = test_config();
+        let mut host = Host::from_config(&config, "t").unwrap();
+        host.net = None;
+        let support = |state| CvmSupport {
+            state,
+            reason: None,
+            slots: Some(509),
+            firmware: Some("/fw/snp.fd".into()),
+            firmware_sha256: Some("ab".into()),
+            qgs: false,
+        };
+        host.confidential = Some(NodeConfidential {
+            sev_snp: support(CvmState::Ready),
+            tdx: support(CvmState::Unsupported),
+        });
+        register_node(&cluster, &config, &host).await.unwrap();
+        let node = cluster.get::<NodeSpec>(id.0).unwrap().unwrap();
+        assert_eq!(node.status.confidential, host.confidential);
+        host.confidential = None;
+        register_node(&cluster, &config, &host).await.unwrap();
+        let node = cluster.get::<NodeSpec>(id.0).unwrap().unwrap();
+        assert_eq!(node.status.confidential, None);
+        cluster.shutdown().await.unwrap();
+    }
+
     /// 등록 전에 읽은 CPU 탐침 결과를 기록한다(계획 63). 실패면 앞 카탈로그를 두고 오류만, 탐침이 없으면 기록된 것을
     /// 지우지 않는다.
     #[tokio::test]
@@ -1308,6 +1338,7 @@ pub(crate) mod tests {
                 "lockdown",
                 "hardened-vm",
                 "host-trust",
+                "confidential-vm",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1413,6 +1444,7 @@ pub(crate) mod tests {
                 "lockdown",
                 "hardened-vm",
                 "host-trust",
+                "confidential-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1537,6 +1569,7 @@ pub(crate) mod tests {
                 "lockdown",
                 "hardened-vm",
                 "host-trust",
+                "confidential-vm",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1840,6 +1873,7 @@ pub(crate) mod tests {
                     "lockdown",
                     "hardened-vm",
                     "host-trust",
+                    "confidential-vm",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

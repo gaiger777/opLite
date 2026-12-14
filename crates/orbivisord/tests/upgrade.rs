@@ -28,10 +28,10 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, DEPLOY_GPUS, DISK_ENCRYPTION, DPM, FEATURES,
-    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
-    HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, METRICS_STREAM, OVN_CA, POOL_IMPORT_FILES,
-    POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION,
+    DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
+    GUEST_TOOLS, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, METRICS_STREAM, OVN_CA,
+    POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -61,6 +61,7 @@ const MIXED_CHECKED: &[&str] = &[
     DISK_ENCRYPTION,
     HARDENED_VM,
     HOST_TRUST,
+    CONFIDENTIAL_VM,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -311,6 +312,23 @@ async fn create_hardened_vm(d: &Daemon, secret: &str) -> (reqwest::StatusCode, V
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`에 기밀 VM `cvm-probe`(꺼진 채, SEV-SNP)를 만들어 달라고 한 응답(상태, 본문)
+async fn create_confidential_vm(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1/vms", d.server()))
+        .bearer_auth(secret)
+        .json(&serde_json::json!({"name": "cvm-probe",
+            "spec": {"cpu": {"cores": 1}, "memory_mib": 256, "confidential": "sev-snp"}}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 호스트 신뢰 경보 규칙 `trust-probe`(`node_untrusted`)를 만들어 달라고 한 응답(상태, 본문)
 async fn create_trust_rule(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -524,6 +542,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let disk_encryption_is_new = new.contains(&DISK_ENCRYPTION);
     let hardened_is_new = new.contains(&HARDENED_VM);
     let host_trust_is_new = new.contains(&HOST_TRUST);
+    let confidential_is_new = new.contains(&CONFIDENTIAL_VM);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -809,6 +828,13 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 섞인 판: 옛 노드는 VM `hardened`를 풀지 못하므로 새 노드가 강화 VM 만들기를 409 `cluster_upgrading`으로
             // 거절한다(계획 104, 요구 칸 검사보다 먼저).
             let (status, body) = create_hardened_vm(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && confidential_is_new {
+            // 섞인 판: 옛 노드는 VM `confidential`을 풀지 못하므로 새 노드가 기밀 VM 만들기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 106 — 충돌·가능 노드 검사보다 먼저, 106-3 API).
+            let (status, body) = create_confidential_vm(&nodes[i], &token).await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

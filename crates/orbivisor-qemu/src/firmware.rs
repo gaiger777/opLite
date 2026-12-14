@@ -1,4 +1,4 @@
-//! QEMU firmware descriptor(`docs/interop/firmware.json`)로 Secure Boot 펌웨어를 찾는다(계획 59).
+//! QEMU firmware descriptor(`docs/interop/firmware.json`)로 Secure Boot 펌웨어(계획 59)와 기밀 VM 펌웨어(계획 106)를 찾는다.
 //!
 //! 디렉터리는 앞의 것이 우선이다. 같은 이름의 파일은 앞 디렉터리의 것이 뒤의 것을 가리고(빈 파일이면 그 이름을
 //! 끈다), 남은 파일은 이름 순서가 우선순위다(QEMU 규칙). 고르는 조건은 `uefi` 인터페이스, `flash` 매핑(`mode`가
@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use orbivisor_types::cvm::CvmTech;
 use orbivisor_types::vm::Arch;
 use serde_json::Value;
 
@@ -22,6 +23,16 @@ pub const SYSTEM_DIRS: [&str; 2] = ["/etc/qemu/firmware", "/usr/share/qemu/firmw
 
 /// `dirs`의 descriptor에서 `arch`의 Secure Boot 펌웨어를 찾는다. 없거나 읽지 못하면 None이다.
 pub fn discover(dirs: &[PathBuf], arch: Arch) -> Option<FirmwarePair> {
+    find(dirs, |desc| secure_boot_pair(desc, arch))
+}
+
+/// `dirs`의 descriptor에서 기밀 VM 기술 `tech`의 펌웨어(계획 106 §3, [`cvm_firmware`])를 찾는다.
+pub fn discover_cvm(dirs: &[PathBuf], tech: CvmTech) -> Option<PathBuf> {
+    find(dirs, |desc| cvm_firmware(desc, tech))
+}
+
+/// QEMU 규칙의 차례(앞 디렉터리가 같은 이름을 가리고 빈 파일은 끔, 이름 순)로 descriptor마다 `pick`을 불러 처음 고른 것
+fn find<T>(dirs: &[PathBuf], pick: impl Fn(&Value) -> Option<T>) -> Option<T> {
     // 파일 이름 → 처음 본 디렉터리의 경로(앞 디렉터리가 가린다)
     let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
     for dir in dirs {
@@ -44,21 +55,62 @@ pub fn discover(dirs: &[PathBuf], arch: Arch) -> Option<FirmwarePair> {
             return None;
         }
         let desc: Value = serde_json::from_str(&text).ok()?;
-        secure_boot_pair(&desc, arch)
+        pick(&desc)
+    })
+}
+
+/// descriptor 하나가 기밀 VM 기술 `tech`의 상태 없는 펌웨어면 그 경로: `uefi` 인터페이스, `memory` 매핑(`-bios`), x86_64
+/// q35 대상, 기능 `amd-sev-snp`(SNP)·`intel-tdx`(TDX). pflash(`flash`) 매핑은 고르지 않는다 — 기밀 VM은 변수 저장소가 없다.
+pub fn cvm_firmware(desc: &Value, tech: CvmTech) -> Option<PathBuf> {
+    if !strings(&desc["interface-types"])
+        .iter()
+        .any(|t| t == "uefi")
+    {
+        return None;
+    }
+    let mapping = &desc["mapping"];
+    if mapping["device"].as_str() != Some("memory") {
+        return None;
+    }
+    if !targets(desc, Arch::X86_64) {
+        return None;
+    }
+    let feature = match tech {
+        CvmTech::SevSnp => "amd-sev-snp",
+        CvmTech::Tdx => "intel-tdx",
+    };
+    if !strings(&desc["features"]).iter().any(|f| f == feature) {
+        return None;
+    }
+    mapping["filename"].as_str().map(PathBuf::from)
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// descriptor가 `arch`와 그 머신(x86_64 `q35`·aarch64 `virt`)을 대상으로 하는지
+fn targets(desc: &Value, arch: Arch) -> bool {
+    let (arch_name, machine) = match arch {
+        Arch::X86_64 => ("x86_64", "pc-q35-11.1"),
+        Arch::Aarch64 => ("aarch64", "virt-11.1"),
+    };
+    desc["targets"].as_array().is_some_and(|targets| {
+        targets.iter().any(|t| {
+            t["architecture"].as_str() == Some(arch_name)
+                && strings(&t["machines"]).iter().any(|m| glob(m, machine))
+        })
     })
 }
 
 /// descriptor 하나가 `arch`의 MS 키 등록 Secure Boot 펌웨어면 그 코드·변수 원본
 pub fn secure_boot_pair(desc: &Value, arch: Arch) -> Option<FirmwarePair> {
-    let strings = |v: &Value| -> Vec<String> {
-        v.as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|s| s.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     if !strings(&desc["interface-types"])
         .iter()
         .any(|t| t == "uefi")
@@ -72,16 +124,7 @@ pub fn secure_boot_pair(desc: &Value, arch: Arch) -> Option<FirmwarePair> {
     if !matches!(mapping["mode"].as_str(), None | Some("split")) {
         return None;
     }
-    let (arch_name, machine) = match arch {
-        Arch::X86_64 => ("x86_64", "pc-q35-11.1"),
-        Arch::Aarch64 => ("aarch64", "virt-11.1"),
-    };
-    let targets = desc["targets"].as_array()?;
-    let target = targets.iter().any(|t| {
-        t["architecture"].as_str() == Some(arch_name)
-            && strings(&t["machines"]).iter().any(|m| glob(m, machine))
-    });
-    if !target {
+    if !targets(desc, arch) {
         return None;
     }
     let features = strings(&desc["features"]);
@@ -192,6 +235,120 @@ mod tests {
         d["targets"] = json!([{"architecture": "aarch64", "machines": ["virt-*"]}]);
         d["features"] = json!(["enrolled-keys", "secure-boot"]);
         assert!(secure_boot_pair(&d, Arch::Aarch64).is_some());
+    }
+
+    /// Fedora·CentOS `edk2-ovmf`의 기밀 VM descriptor 모양(`60-edk2-ovmf-x64-amdsev.json`·`…-inteltdx.json`)
+    fn cvm_desc(features: &[&str], file: &str) -> Value {
+        json!({
+            "description": "OVMF for confidential VMs",
+            "interface-types": ["uefi"],
+            "mapping": {"device": "memory", "filename": file},
+            "targets": [{"architecture": "x86_64", "machines": ["pc-q35-*"]}],
+            "features": features,
+            "tags": []
+        })
+    }
+
+    #[test]
+    fn picks_stateless_confidential_firmware() {
+        let snp = cvm_desc(
+            &["amd-sev", "amd-sev-es", "amd-sev-snp", "verbose-dynamic"],
+            "/usr/share/edk2/ovmf/OVMF.amdsev.fd",
+        );
+        let tdx = cvm_desc(
+            &["intel-tdx", "verbose-dynamic"],
+            "/usr/share/edk2/ovmf/OVMF.inteltdx.fd",
+        );
+        assert_eq!(
+            cvm_firmware(&snp, CvmTech::SevSnp),
+            Some(PathBuf::from("/usr/share/edk2/ovmf/OVMF.amdsev.fd"))
+        );
+        assert_eq!(cvm_firmware(&snp, CvmTech::Tdx), None);
+        assert_eq!(
+            cvm_firmware(&tdx, CvmTech::Tdx),
+            Some(PathBuf::from("/usr/share/edk2/ovmf/OVMF.inteltdx.fd"))
+        );
+        assert_eq!(cvm_firmware(&tdx, CvmTech::SevSnp), None);
+        // SEV·SEV-ES만 아는 펌웨어는 SNP가 아니다.
+        assert_eq!(
+            cvm_firmware(
+                &cvm_desc(&["amd-sev", "amd-sev-es"], "/x.fd"),
+                CvmTech::SevSnp
+            ),
+            None
+        );
+        // pflash 매핑(변수 저장소가 있는 펌웨어)은 기능이 있어도 고르지 않는다.
+        let mut flash = snp.clone();
+        flash["mapping"] = json!({
+            "device": "flash",
+            "executable": {"filename": "/usr/share/OVMF/OVMF_CODE_4M.fd", "format": "raw"},
+            "nvram-template": {"filename": "/usr/share/OVMF/OVMF_VARS_4M.fd", "format": "raw"}
+        });
+        assert_eq!(cvm_firmware(&flash, CvmTech::SevSnp), None);
+        let mut bios = snp.clone();
+        bios["interface-types"] = json!(["bios"]);
+        assert_eq!(cvm_firmware(&bios, CvmTech::SevSnp), None);
+        let mut arm = snp.clone();
+        arm["targets"] = json!([{"architecture": "aarch64", "machines": ["virt-*"]}]);
+        assert_eq!(cvm_firmware(&arm, CvmTech::SevSnp), None);
+        let mut nameless = snp;
+        nameless["mapping"] = json!({"device": "memory"});
+        assert_eq!(cvm_firmware(&nameless, CvmTech::SevSnp), None);
+    }
+
+    /// 기밀 VM 펌웨어도 Secure Boot와 같은 차례(앞 디렉터리가 가림·빈 파일 끔·이름 순)로 찾는다.
+    #[test]
+    fn confidential_firmware_follows_the_descriptor_order() {
+        let etc = tempfile::tempdir().unwrap();
+        let usr = tempfile::tempdir().unwrap();
+        let write = |dir: &Path, name: &str, features: &[&str], file: &str| {
+            std::fs::write(dir.join(name), cvm_desc(features, file).to_string()).unwrap();
+        };
+        write(
+            usr.path(),
+            "60-amdsev.json",
+            &["amd-sev-snp"],
+            "/usr/snp.fd",
+        );
+        write(
+            usr.path(),
+            "60-inteltdx.json",
+            &["intel-tdx"],
+            "/usr/tdx.fd",
+        );
+        // Secure Boot descriptor는 기밀 VM 펌웨어가 아니고, 기밀 VM descriptor는 Secure Boot가 아니다.
+        std::fs::write(usr.path().join("40-ms.json"), debian_ms().to_string()).unwrap();
+        let dirs = [etc.path().to_path_buf(), usr.path().to_path_buf()];
+        assert_eq!(
+            discover_cvm(&dirs, CvmTech::SevSnp),
+            Some(PathBuf::from("/usr/snp.fd"))
+        );
+        assert_eq!(
+            discover_cvm(&dirs, CvmTech::Tdx),
+            Some(PathBuf::from("/usr/tdx.fd"))
+        );
+        assert_eq!(
+            discover(&dirs, Arch::X86_64).unwrap().code,
+            Path::new("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd")
+        );
+        write(
+            etc.path(),
+            "60-amdsev.json",
+            &["amd-sev-snp"],
+            "/etc/snp.fd",
+        );
+        assert_eq!(
+            discover_cvm(&dirs, CvmTech::SevSnp),
+            Some(PathBuf::from("/etc/snp.fd"))
+        );
+        std::fs::write(etc.path().join("60-amdsev.json"), "").unwrap();
+        assert_eq!(discover_cvm(&dirs, CvmTech::SevSnp), None);
+        write(etc.path(), "10-snp.json", &["amd-sev-snp"], "/etc/10.fd");
+        assert_eq!(
+            discover_cvm(&dirs, CvmTech::SevSnp),
+            Some(PathBuf::from("/etc/10.fd"))
+        );
+        assert_eq!(discover_cvm(&[], CvmTech::Tdx), None);
     }
 
     #[test]
