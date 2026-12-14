@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError, api, call } from "@/api/client";
 import { useList } from "@/api/live";
@@ -186,6 +186,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   const vms = useList("vm");
   const rules = useList("placement-rule");
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
   // 주소의 용도를 쓸 수 없었으면(막힌 카드·없는 템플릿) 그 용도 대신 카드 화면과 까닭을 보인다(리뷰 S2).
   const [refused, setRefused] = useState<{ purpose: Purpose; why: string } | null>(null);
   const asked = purposeOf(params);
@@ -354,8 +355,9 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     quietStart.current = true;
     const next = new URLSearchParams(params);
     next.set("purpose", DEFAULT_PURPOSE);
-    setParams(next, { replace: true });
-  }, [goDefault, params, setParams]);
+    // 해시는 잇는다(옛 주소에서 넘어온 `#…`를 떨어뜨리지 않게)
+    navigate({ search: `?${next}`, hash }, { replace: true });
+  }, [goDefault, params, hash, navigate]);
   /** 카드를 골랐다: 새 틀에 그 용도를 얹고 주소에 적는다. */
   const choose = (p: Purpose, template?: string) => {
     setRefused(null);
@@ -825,7 +827,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
         {choosing && (
           <Dialog open onOpenChange={(open) => !open && setChoosing(false)}>
             <DialogContent
-              className="max-h-[90dvh] overflow-y-auto sm:max-w-6xl"
+              size="xl"
+              className="max-h-[90dvh] overflow-y-auto"
               // 고른 뒤 초점은 그림의 첫 칸(또는 OS 고르기 창)으로 — 창이 "바꾸기"로 돌려주지 않게
               onCloseAutoFocus={(e) => {
                 e.preventDefault();

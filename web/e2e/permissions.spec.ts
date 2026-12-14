@@ -94,6 +94,7 @@ test("a folder user sees only their folder and signs in with a second factor", a
     .click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
   // VM 만들기 한 화면(계획 77-5): 용도 카드 "빈 VM" → 그림과 오른쪽 요약(폴더·노드)
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await expect(page.getByLabel("Folder", { exact: true })).toHaveValue(/.+/);
   await expect(page.getByLabel("Folder", { exact: true }).locator("option:checked")).toHaveText(

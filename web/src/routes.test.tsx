@@ -163,7 +163,9 @@ it("offers a reload inside the shell when a page chunk is gone after a deploy", 
 it.each(LEGACY_REDIRECTS)("moves $from to $to with its query and hash", async ({ from, to }) => {
   const router = renderApp(`${from}?x=1#h`);
   // 갈 곳에 쿼리가 있으면 그 뒤에 잇는다(`/imports?x=1` → `/migrations?source=import&x=1`).
-  await vi.waitFor(() => expect(where(router)).toBe(`${to}${to.includes("?") ? "&" : "?"}x=1#h`));
+  // VM 만들기는 넘어온 뒤 용도 없는 주소에 `purpose=linux`를 덧붙인다(a3a9109f) — 그것만 빼고 본다.
+  const landed = () => where(router).replace("&purpose=linux", "");
+  await vi.waitFor(() => expect(landed()).toBe(`${to}${to.includes("?") ? "&" : "?"}x=1#h`));
   // 넘기기는 기록을 바꾼다(뒤로 가기가 옛 주소로 돌아가 다시 넘기지 않게).
   expect(router.state.historyAction).toBe("REPLACE");
   expect(await screen.findByRole("heading", { level: 1 })).not.toHaveTextContent("Page not found");
@@ -348,11 +350,13 @@ it("opens an item from a rail flyout", async () => {
 
 it("opens the one create screen lazily with its strings, also from the old builder address", async () => {
   const router = renderApp("/vms/-new/builder?folder=x");
+  // 용도 없는 주소는 리눅스 서버로 바로 연다(a3a9109f) — 폴더는 잇고 용도를 주소에 적는다
   expect(
-    await screen.findByRole("heading", { name: "What will this VM run?" }, { timeout: 3000 }),
+    await screen.findByText("Use: Linux server", undefined, { timeout: 3000 }),
   ).toBeInTheDocument();
   expect(router.state.location.pathname).toBe("/vms/-new");
-  expect(router.state.location.search).toBe("?folder=x");
+  expect(new URLSearchParams(router.state.location.search).get("folder")).toBe("x");
+  expect(new URLSearchParams(router.state.location.search).get("purpose")).toBe("linux");
 });
 
 it("opens the cluster map lazily in a wide drawer on the home, also from the old address, and keeps [ inside the map", async () => {
