@@ -1304,6 +1304,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1408,6 +1409,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1531,6 +1533,7 @@ pub(crate) mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1833,6 +1836,7 @@ pub(crate) mod tests {
                     "disk-encryption",
                     "lockdown",
                     "hardened-vm",
+                    "host-trust",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

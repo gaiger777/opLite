@@ -11,6 +11,7 @@
 //! QEMU는 opld와 다른 세션으로 떠 있으므로 opld가 멈추거나 죽어도 VM은 계속 돈다. 다시 시작하면
 //! 하이퍼바이저 드라이버가 살아 있는 VM에 다시 붙고 reconciler가 이어서 맞춘다.
 
+mod attest;
 mod backup_serve;
 mod bootstrap;
 #[cfg(feature = "chaos-it")]

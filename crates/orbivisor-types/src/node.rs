@@ -803,6 +803,7 @@ pub const FEATURES: &[&str] = &[
     DISK_ENCRYPTION,
     LOCKDOWN,
     HARDENED_VM,
+    HOST_TRUST,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1009,8 +1010,8 @@ pub const LOCKDOWN: &str = "lockdown";
 pub const HARDENED_VM: &str = "hardened-vm";
 /// 호스트 신뢰(계획 105): 설정 `SettingsSpec.host_trust`, 종류 `NodeTrust`, `NodeSecurity`의 커널 무결성 칸,
 /// `NodeStatus.attestation`, 경보 조건 `node_untrusted`·`node_trust_unapproved`. 노드가 attest 루프와 새 칸을 알 때 알린다
-/// (계획 105-2 — 그 전에는 [`FEATURES`]에 없다). 옛 노드는 설정의 모르는 칸과 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
-/// `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
+/// (계획 105-2부터 — TPM이 없는 노드·macOS 노드도 알린다: 판정은 `unavailable`). 옛 노드는 설정의 모르는 칸과 새 종류를
+/// 풀지 못하므로 모든 노드가 알릴 때만 `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
 pub const HOST_TRUST: &str = "host-trust";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
@@ -1829,6 +1830,7 @@ mod tests {
                 "disk-encryption",
                 "lockdown",
                 "hardened-vm",
+                "host-trust",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2052,7 +2054,7 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&HARDENED_VM));
+        assert_eq!(FEATURES.last(), Some(&HOST_TRUST));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).
