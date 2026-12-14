@@ -3150,7 +3150,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     let all = installable_defaults();
     assert_eq!(defaults_listed(&rig.env).len(), all.len());
     // 계획 79의 13개는 이미 깐 것으로 읽으므로 만들지 않고(사용자가 지운 것으로 본다), 계획 81의 용량 둘(표지 없음)과 계획
-    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나만 한 번 더한다.
+    // 82의 하드웨어 넷, 계획 86의 오버커밋 하나, 계획 91-4의 host_id 겹침 하나, 계획 92의 SDN 자동 관리 하나, 계획 93의 깨우기 실패 하나, 계획 94-6의 GPU 다섯, 계획 103-4의 키 공급자 하나, 계획 105의 호스트 신뢰 둘만 한 번 더한다.
     let names =
         |env: &Env| -> Vec<String> { default_rules(env).into_iter().map(|r| r.name).collect() };
     assert_eq!(
@@ -3169,6 +3169,8 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
             "default-node-lockdown-overridden",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3182,7 +3184,7 @@ async fn plan79_marks_become_a_list_without_reinstalling() {
     engine.shutdown().await;
     let engine = rig.engine();
     settle().await;
-    assert_eq!(names(&rig.env).len(), 16);
+    assert_eq!(names(&rig.env).len(), 18);
     engine.shutdown().await;
 }
 
@@ -3231,6 +3233,8 @@ async fn plan81_capacity_mark_is_kept_in_the_list() {
             "default-hw-raid-degraded",
             "default-key-provider-unreachable",
             "default-node-lockdown-overridden",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
@@ -3686,6 +3690,8 @@ async fn default_rules_are_installed_once_after_every_node_knows_alert_safety() 
             "default-node-link-down",
             "default-node-lockdown-overridden",
             "default-node-offline",
+            "default-node-trust-unapproved",
+            "default-node-untrusted",
             "default-node-wake-failed",
             "default-overcommit-exceeded",
             "default-pool-lock-host-conflict",
