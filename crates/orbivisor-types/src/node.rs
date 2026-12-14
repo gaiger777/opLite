@@ -251,6 +251,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub security: Option<NodeSecurity>,
+    /// TPM quote(계획 105 §3.1): 리더가 쓴 최신 challenge에 답한 것. 노드가 새 nonce일 때만 쓴다. 없으면(TPM 없음·옛 노드·
+    /// macOS·위트니스·아직 challenge 없음) 답이 없다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub attestation: Option<crate::host_trust::NodeAttestation>,
 }
 
 /// 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`).
@@ -290,6 +295,67 @@ pub struct NodeSecurity {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub host_firewall: Option<bool>,
+    /// TPM(계획 105 §2, `/sys/class/tpm/tpm0`). 뿌리를 못 읽으면 None.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub tpm: Option<TpmInfo>,
+    /// 측정 부팅 이벤트 로그가 있다(`/sys/kernel/security/tpm0/binary_bios_measurements`가 비지 않음).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub measured_boot: Option<bool>,
+    /// IMA 모드(`/sys/kernel/security/ima`·`/proc/cmdline`의 `ima_appraise`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ima: Option<ImaMode>,
+    /// 커널 lockdown(`/sys/kernel/security/lockdown`의 `[..]`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub kernel_lockdown: Option<KernelLockdown>,
+    /// 커널 모듈 서명을 강제한다(`/sys/module/module/parameters/sig_enforce`가 `Y`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub module_sig_enforce: Option<bool>,
+    /// 노드가 TPM으로 quote를 만들 수 있다(AK가 있음 — 계획 105 §3.2). TPM이나 tpm2-tools가 없으면 거짓.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub attest_ready: Option<bool>,
+}
+
+/// 노드의 TPM(계획 105 §2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TpmInfo {
+    /// `/sys/class/tpm/tpm0`가 있다.
+    pub present: bool,
+    /// `tpm_version_major`로 본 판(`2.0`·`1.2`). 모르면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub version: Option<String>,
+}
+
+/// 노드의 IMA 모드(계획 105 §2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ImaMode {
+    /// 측정하지 않는다.
+    Off,
+    /// 측정만 한다(평가 없음).
+    Measure,
+    /// 평가하되 어긋남을 기록만 한다(`ima_appraise=log|fix`).
+    AppraiseLog,
+    /// 평가가 어긋나면 막는다(`ima_appraise=enforce`).
+    AppraiseEnforce,
+}
+
+/// 커널 lockdown(계획 105 §2)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum KernelLockdown {
+    None,
+    Integrity,
+    Confidentiality,
 }
 
 /// 노드의 SELinux 모드
@@ -941,6 +1007,11 @@ pub const LOCKDOWN: &str = "lockdown";
 /// 강화 VM(계획 104 §5): `VmSpec.hardened`·`VmRuntimeSpec.hardened`. 옛 노드는 그 칸을 풀지 못하므로(모르는 칸 거절) 모든
 /// 노드가 알릴 때만 강화 VM을 받는다(409 `cluster_upgrading`).
 pub const HARDENED_VM: &str = "hardened-vm";
+/// 호스트 신뢰(계획 105): 설정 `SettingsSpec.host_trust`, 종류 `NodeTrust`, `NodeSecurity`의 커널 무결성 칸,
+/// `NodeStatus.attestation`, 경보 조건 `node_untrusted`·`node_trust_unapproved`. 노드가 attest 루프와 새 칸을 알 때 알린다
+/// (계획 105-2 — 그 전에는 [`FEATURES`]에 없다). 옛 노드는 설정의 모르는 칸과 새 종류를 풀지 못하므로 모든 노드가 알릴 때만
+/// `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
+pub const HOST_TRUST: &str = "host-trust";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).

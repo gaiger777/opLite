@@ -124,6 +124,7 @@ async fn node_with(
         crypto: None,
         lockdown: None,
         security: None,
+        attestation: None,
         sdn: None,
         qos: false,
         topology: None,

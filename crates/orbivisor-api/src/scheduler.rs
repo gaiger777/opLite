@@ -2092,6 +2092,7 @@ mod tests {
             crypto: None,
             lockdown: None,
             security: None,
+            attestation: None,
             sdn: None,
             qos: false,
             topology: None,

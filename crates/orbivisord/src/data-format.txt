@@ -321,3 +321,5 @@
 # 계획 104-1·104-3 합침 → 같은 번호
 1 97d35030783cd82e7c4772f2bf7503e47ce6a88bb41cc45e11437d62d695868a
 1 6f14be53da6bb03e38da96291b8e6fa5676ccb04d3fb1294272d2a95e4eb835f
+# 계획 105-1: NodeSecurity 커널 무결성 칸·NodeStatus.attestation·종류 NodeTrust·SettingsSpec.host_trust(없으면 안 씀 — 기능 host-trust가 모든 노드에 있을 때만 씀) → 같은 번호
+1 bb6231e7c6827012956ba1a05b609306b39a0619cc728ba448820334ce106ef6

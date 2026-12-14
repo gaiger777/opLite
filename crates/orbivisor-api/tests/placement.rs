@@ -66,6 +66,7 @@ async fn node(env: &Env, name: &str) -> Uuid {
         crypto: None,
         lockdown: None,
         security: None,
+        attestation: None,
         sdn: None,
         qos: false,
         topology: None,

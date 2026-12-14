@@ -2,11 +2,17 @@
 //! 저장하지 않고 `GET /security-baseline`이 그때그때 [`evaluate`]로 셈한다. 글은 웹이 `check` id로 번역한다(여기는 id와 짧은
 //! 영어 `detail`만).
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::host_trust::{HostTrustMode, TrustVerdict};
 use crate::key_provider::KeyProvider;
 use crate::lockdown::{LockdownMode, SshState};
-use crate::node::{CoreScheduling, DISK_ENCRYPTION, Node, NodeSecurity, SelinuxMode};
+use crate::node::{
+    CoreScheduling, DISK_ENCRYPTION, ImaMode, KernelLockdown, Node, NodeSecurity, SelinuxMode,
+};
 use crate::settings::SettingsSpec;
 use crate::vm::{Firmware, Vm};
 
@@ -74,7 +80,7 @@ pub struct BaselineCheck {
     pub id: &'static str,
     pub target: TargetKind,
     pub weight: u8,
-    /// 실패가 `fail`이 아니라 `warn`이다.
+    /// 실패가 `fail`이 아니라 `warn`이다(항목이 따로 `warn`을 낼 수도 있다 — `ima`·`host-trust`).
     pub warn: bool,
 }
 
@@ -88,10 +94,12 @@ const fn check(id: &'static str, target: TargetKind, weight: u8, warn: bool) -> 
 }
 
 /// 점검 항목 표(설계 §4.2). 답의 항목 순서도 이것을 따른다.
-pub const CHECKS: [BaselineCheck; 21] = [
+pub const CHECKS: [BaselineCheck; 28] = [
     check("lockdown", TargetKind::Cluster, 3, false),
     check("two-factor", TargetKind::Cluster, 2, false),
     check("default-key-provider", TargetKind::Cluster, 1, false),
+    // 계획 105 §4: enforce 통과, audit 경고, off 실패
+    check("host-trust", TargetKind::Cluster, 2, false),
     check("node-lockdown", TargetKind::Node, 3, false),
     check("ssh-root-login", TargetKind::Node, 3, false),
     check("ssh-password-auth", TargetKind::Node, 1, true),
@@ -106,6 +114,13 @@ pub const CHECKS: [BaselineCheck; 21] = [
     check("time-sync", TargetKind::Node, 1, false),
     check("host-firewall", TargetKind::Node, 1, true),
     check("updates", TargetKind::Node, 1, true),
+    // 계획 105 §4: 커널 무결성 사실과 원격 증명 판정
+    check("host-tpm", TargetKind::Node, 1, true),
+    check("measured-boot", TargetKind::Node, 1, true),
+    check("ima", TargetKind::Node, 1, false),
+    check("kernel-lockdown", TargetKind::Node, 2, false),
+    check("module-sig", TargetKind::Node, 2, false),
+    check("node-trust", TargetKind::Node, 3, false),
     check("vm-secure-boot", TargetKind::Vm, 1, false),
     check("vm-tpm", TargetKind::Vm, 1, true),
     check("vm-encryption", TargetKind::Vm, 1, false),
@@ -123,21 +138,28 @@ pub struct BaselineInput<'a> {
     pub cluster_items: bool,
     /// 점검할 VM(볼 수 있는 것만 — 템플릿은 여기서 뺀다)
     pub vms: &'a [Vm],
+    /// 노드 id → 호스트 신뢰 판정(`NodeTrust.status.verdict`, 계획 105). 없는 노드는 모름.
+    pub trust: &'a BTreeMap<Uuid, TrustVerdict>,
 }
 
-/// 항목 하나를 판단한 것: 통과(참)·실패(거짓)·모름(None)과 설명
-type Verdict = (Option<bool>, Option<String>);
+/// 항목 하나를 판단한 것: 결과와 설명. `fail`은 `warn` 항목이면 `warn`이 된다.
+type Verdict = (BaselineResult, Option<String>);
 
 fn pass() -> Verdict {
-    (Some(true), None)
+    (BaselineResult::Pass, None)
 }
 
 fn fail(detail: impl Into<String>) -> Verdict {
-    (Some(false), Some(detail.into()))
+    (BaselineResult::Fail, Some(detail.into()))
+}
+
+/// 항목이 `warn` 항목이 아니어도 가벼운 실패
+fn warn(detail: impl Into<String>) -> Verdict {
+    (BaselineResult::Warn, Some(detail.into()))
 }
 
 fn unknown(detail: impl Into<String>) -> Verdict {
-    (None, Some(detail.into()))
+    (BaselineResult::Unknown, Some(detail.into()))
 }
 
 /// 참거짓 사실: 참이면 통과, 거짓이면 `detail`로 실패, 없으면 모름
@@ -154,12 +176,10 @@ const NOT_REPORTED: &str = "not reported by the node";
 /// 점검한다(설계 §4). 순수 함수 — 클러스터 없이 시험한다.
 pub fn evaluate(input: &BaselineInput) -> SecurityBaseline {
     let mut items = Vec::new();
-    let mut push = |c: &BaselineCheck, name: &str, (ok, detail): Verdict| {
-        let result = match ok {
-            Some(true) => BaselineResult::Pass,
-            Some(false) if c.warn => BaselineResult::Warn,
-            Some(false) => BaselineResult::Fail,
-            None => BaselineResult::Unknown,
+    let mut push = |c: &BaselineCheck, name: &str, (result, detail): Verdict| {
+        let result = match result {
+            BaselineResult::Fail if c.warn => BaselineResult::Warn,
+            r => r,
         };
         items.push(BaselineItem {
             check: c.id.to_string(),
@@ -181,7 +201,16 @@ pub fn evaluate(input: &BaselineInput) -> SecurityBaseline {
         nodes.sort_by(|a, b| a.name.cmp(&b.name));
         for node in nodes {
             for c in of(TargetKind::Node) {
-                push(c, &node.name, node_check(c.id, input.settings, node));
+                push(
+                    c,
+                    &node.name,
+                    node_check(
+                        c.id,
+                        input.settings,
+                        input.trust.get(&node.id).copied(),
+                        node,
+                    ),
+                );
             }
         }
     }
@@ -247,11 +276,21 @@ fn cluster_check(id: &str, input: &BaselineInput) -> Verdict {
                 fail("no default key provider")
             }
         }
+        "host-trust" => match input.settings.host_trust().mode {
+            HostTrustMode::Enforce => pass(),
+            HostTrustMode::Audit => warn("host trust is audited but not enforced"),
+            HostTrustMode::Off => fail("host trust is off"),
+        },
         _ => unreachable!("unknown cluster check {id}"),
     }
 }
 
-fn node_check(id: &str, settings: &SettingsSpec, node: &Node) -> Verdict {
+fn node_check(
+    id: &str,
+    settings: &SettingsSpec,
+    trust: Option<TrustVerdict>,
+    node: &Node,
+) -> Verdict {
     let s = &node.status;
     let sec = s.security.as_ref();
     let get = |f: fn(&NodeSecurity) -> Option<bool>| sec.and_then(f);
@@ -378,6 +417,47 @@ fn node_check(id: &str, settings: &SettingsSpec, node: &Node) -> Verdict {
             }
             _ => unknown("updates are not checked on this node"),
         },
+        "host-tpm" => match sec.and_then(|x| x.tpm.as_ref()) {
+            None => unknown(NOT_REPORTED),
+            Some(t) if !t.present => fail("the host has no TPM"),
+            Some(t) => match t.version.as_deref() {
+                Some("2.0") => pass(),
+                Some(v) => fail(format!("TPM {v} cannot attest (TPM 2.0 is needed)")),
+                None => unknown("the TPM version is not known"),
+            },
+        },
+        "measured-boot" => fact(
+            get(|x| x.measured_boot),
+            "the firmware left no measured boot event log",
+        ),
+        "ima" => match sec.and_then(|x| x.ima) {
+            None => unknown(NOT_REPORTED),
+            Some(ImaMode::AppraiseEnforce) => pass(),
+            Some(ImaMode::AppraiseLog) => warn("IMA appraisal only logs violations"),
+            Some(ImaMode::Measure) => warn("IMA measures but does not appraise"),
+            Some(ImaMode::Off) => fail("IMA is off"),
+        },
+        "kernel-lockdown" => match sec.and_then(|x| x.kernel_lockdown) {
+            None => unknown(NOT_REPORTED),
+            Some(KernelLockdown::None) => fail("kernel lockdown is off"),
+            Some(KernelLockdown::Integrity | KernelLockdown::Confidentiality) => pass(),
+        },
+        "module-sig" => fact(
+            get(|x| x.module_sig_enforce),
+            "the kernel loads unsigned modules",
+        ),
+        "node-trust" => {
+            if settings.host_trust().mode == HostTrustMode::Off {
+                return unknown("host trust is off");
+            }
+            match trust {
+                Some(TrustVerdict::Trusted) => pass(),
+                Some(TrustVerdict::Untrusted) => fail("the node is not trusted"),
+                Some(TrustVerdict::Unapproved) => fail("the node is not approved"),
+                Some(TrustVerdict::Unavailable) => fail("the node cannot attest (no TPM)"),
+                Some(TrustVerdict::Unknown) | None => unknown("no attestation verdict yet"),
+            }
+        }
         _ => unreachable!("unknown node check {id}"),
     }
 }
@@ -413,10 +493,11 @@ fn vm_check(id: &str, nodes: &[Node], vm: &Vm) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_trust::HostTrustSettings;
     use crate::key_provider::{KeyProviderKind, KeyProviderSpec};
     use crate::lockdown::{CockpitState, ConsoleState, LockdownSettings, NodeLockdown};
     use crate::node::{
-        FirmwareCaps, NodeSpec, NodeStatus, NodeUpdates, PackageUpdate, QemuIsolation,
+        FirmwareCaps, NodeSpec, NodeStatus, NodeUpdates, PackageUpdate, QemuIsolation, TpmInfo,
     };
     use crate::resource::Resource;
     use crate::two_factor::TwoFactorPolicy;
@@ -486,6 +567,15 @@ mod tests {
                 cpu_vulnerable: Some(vec![]),
                 time_synced: Some(true),
                 host_firewall: Some(true),
+                tpm: Some(TpmInfo {
+                    present: true,
+                    version: Some("2.0".into()),
+                }),
+                measured_boot: Some(true),
+                ima: Some(ImaMode::AppraiseEnforce),
+                kernel_lockdown: Some(KernelLockdown::Integrity),
+                module_sig_enforce: Some(true),
+                attest_ready: Some(true),
             }),
             updates: Some(NodeUpdates {
                 checked_at: Some(1),
@@ -499,15 +589,35 @@ mod tests {
         }
     }
 
-    /// 노드 하나의 항목 결과(항목 id → 결과)
+    /// 호스트 신뢰 모드를 켠 설정
+    fn with_trust(mut s: SettingsSpec, mode: HostTrustMode) -> SettingsSpec {
+        s.host_trust = Some(HostTrustSettings {
+            mode,
+            ..Default::default()
+        });
+        s
+    }
+
+    /// 노드 하나의 항목 결과(항목 id → 결과). 판정은 `trusted`다.
     fn node_results(settings: &SettingsSpec, status: NodeStatus) -> Vec<(String, BaselineResult)> {
+        node_results_with(settings, status, Some(TrustVerdict::Trusted))
+    }
+
+    fn node_results_with(
+        settings: &SettingsSpec,
+        status: NodeStatus,
+        verdict: Option<TrustVerdict>,
+    ) -> Vec<(String, BaselineResult)> {
         let nodes = [node("n1", status)];
+        let trust: BTreeMap<Uuid, TrustVerdict> =
+            verdict.map(|v| (nodes[0].id, v)).into_iter().collect();
         evaluate(&BaselineInput {
             settings,
             nodes: &nodes,
             key_providers: &[],
             cluster_items: true,
             vms: &[],
+            trust: &trust,
         })
         .items
         .into_iter()
@@ -535,18 +645,21 @@ mod tests {
                 "host-secure-boot",
                 "host-firewall",
                 "updates",
+                "host-tpm",
+                "measured-boot",
                 "vm-tpm",
                 "vm-hardened"
             ]
         );
         let total: u32 = CHECKS.iter().map(|c| u32::from(c.weight)).sum();
-        assert_eq!(total, 36);
+        assert_eq!(total, 48);
     }
 
     #[test]
     fn a_hardened_node_passes_every_node_check() {
-        let results = node_results(&settings(LockdownMode::Normal), good_status());
-        assert_eq!(results.len(), 14);
+        let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Enforce);
+        let results = node_results(&s, good_status());
+        assert_eq!(results.len(), 20);
         for (id, r) in &results {
             assert_eq!(*r, Pass, "{id}");
         }
@@ -555,9 +668,9 @@ mod tests {
     /// 항목마다 실패(무게 표대로 fail·warn)
     #[test]
     fn each_node_check_fails_or_warns() {
-        let s = settings(LockdownMode::Normal);
+        let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
         type Tweak = fn(&mut NodeStatus);
-        let cases: [(&str, Tweak, BaselineResult); 14] = [
+        let cases: [(&str, Tweak, BaselineResult); 19] = [
             (
                 "node-lockdown",
                 |s| s.lockdown.as_mut().unwrap().overridden = true,
@@ -637,6 +750,31 @@ mod tests {
                 },
                 Warn,
             ),
+            (
+                "host-tpm",
+                |s| s.security.as_mut().unwrap().tpm.as_mut().unwrap().present = false,
+                Warn,
+            ),
+            (
+                "measured-boot",
+                |s| s.security.as_mut().unwrap().measured_boot = Some(false),
+                Warn,
+            ),
+            (
+                "ima",
+                |s| s.security.as_mut().unwrap().ima = Some(ImaMode::Off),
+                Fail,
+            ),
+            (
+                "kernel-lockdown",
+                |s| s.security.as_mut().unwrap().kernel_lockdown = Some(KernelLockdown::None),
+                Fail,
+            ),
+            (
+                "module-sig",
+                |s| s.security.as_mut().unwrap().module_sig_enforce = Some(false),
+                Fail,
+            ),
         ];
         for (id, tweak, want) in cases {
             let mut status = good_status();
@@ -656,7 +794,8 @@ mod tests {
     /// 모름: 사실을 알리지 않는 노드(macOS·위트니스·옛 노드) — 잠금 모드가 켜졌으면 잠금 항목까지
     #[test]
     fn a_node_without_facts_is_unknown() {
-        let results = node_results(&settings(LockdownMode::Normal), NodeStatus::default());
+        let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
+        let results = node_results_with(&s, NodeStatus::default(), None);
         for (id, r) in &results {
             assert_eq!(*r, Unknown, "{id}");
         }
@@ -712,6 +851,57 @@ mod tests {
         assert_eq!(result_of(&r, "node-lockdown"), Fail);
     }
 
+    /// 계획 105: IMA는 측정만이면 경고, TPM 1.2는 실패·판이 모르면 모름, 신뢰 판정은 모드가 꺼지면 모름
+    #[test]
+    fn host_trust_items() {
+        let s = with_trust(settings(LockdownMode::Normal), HostTrustMode::Audit);
+        for (mode, want) in [
+            (ImaMode::Measure, Warn),
+            (ImaMode::AppraiseLog, Warn),
+            (ImaMode::AppraiseEnforce, Pass),
+        ] {
+            let mut status = good_status();
+            status.security.as_mut().unwrap().ima = Some(mode);
+            assert_eq!(
+                result_of(&node_results(&s, status), "ima"),
+                want,
+                "{mode:?}"
+            );
+        }
+        let mut status = good_status();
+        status.security.as_mut().unwrap().kernel_lockdown = Some(KernelLockdown::Confidentiality);
+        assert_eq!(
+            result_of(&node_results(&s, status), "kernel-lockdown"),
+            Pass
+        );
+        for (version, want) in [(Some("1.2"), Warn), (None, Unknown)] {
+            let mut status = good_status();
+            status.security.as_mut().unwrap().tpm = Some(TpmInfo {
+                present: true,
+                version: version.map(Into::into),
+            });
+            assert_eq!(result_of(&node_results(&s, status), "host-tpm"), want);
+        }
+        for (verdict, want) in [
+            (Some(TrustVerdict::Trusted), Pass),
+            (Some(TrustVerdict::Untrusted), Fail),
+            (Some(TrustVerdict::Unapproved), Fail),
+            (Some(TrustVerdict::Unavailable), Fail),
+            (Some(TrustVerdict::Unknown), Unknown),
+            (None, Unknown),
+        ] {
+            let r = node_results_with(&s, good_status(), verdict);
+            assert_eq!(result_of(&r, "node-trust"), want, "{verdict:?}");
+        }
+        // 모드가 꺼지면 판정이 있어도 모름
+        let r = node_results_with(
+            &settings(LockdownMode::Normal),
+            good_status(),
+            Some(TrustVerdict::Untrusted),
+        );
+        assert_eq!(result_of(&r, "node-trust"), Unknown);
+    }
+
     fn cluster_results(
         settings: &SettingsSpec,
         nodes: &[Node],
@@ -723,6 +913,7 @@ mod tests {
             key_providers: providers,
             cluster_items: true,
             vms: &[],
+            trust: &BTreeMap::new(),
         })
         .items
         .into_iter()
@@ -755,8 +946,14 @@ mod tests {
                 ("lockdown".to_string(), Fail),
                 ("two-factor".to_string(), Fail),
                 ("default-key-provider".to_string(), Fail),
+                ("host-trust".to_string(), Fail),
             ]
         );
+        // 계획 105: 호스트 신뢰 audit는 경고, enforce는 통과
+        let r = cluster_results(&with_trust(s.clone(), HostTrustMode::Audit), &nodes, &[]);
+        assert_eq!(result_of(&r, "host-trust"), Warn);
+        let r = cluster_results(&with_trust(s.clone(), HostTrustMode::Enforce), &nodes, &[]);
+        assert_eq!(result_of(&r, "host-trust"), Pass);
         s.lockdown = Some(LockdownSettings {
             mode: LockdownMode::Strict,
             exception_users: vec![],
@@ -803,6 +1000,7 @@ mod tests {
             key_providers: &[],
             cluster_items: false,
             vms: &vms,
+            trust: &BTreeMap::new(),
         });
         let rows: Vec<(&str, &str, BaselineResult)> = got
             .items
@@ -840,6 +1038,7 @@ mod tests {
                 key_providers: &[],
                 cluster_items: false,
                 vms,
+                trust: &BTreeMap::new(),
             })
             .items[0]
                 .result

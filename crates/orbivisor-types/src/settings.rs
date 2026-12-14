@@ -133,6 +133,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub lockdown: Option<crate::lockdown::LockdownSettings>,
+    /// 호스트 신뢰(계획 105 §3.5): TPM 원격 증명 모드와 PCR 선택. 없으면 `off`·기본 PCR이고 쓰지 않아 옛 노드도 설정을 계속
+    /// 푼다(API는 기능 `host-trust`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub host_trust: Option<crate::host_trust::HostTrustSettings>,
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -390,6 +395,11 @@ impl SettingsSpec {
     pub fn metering(&self) -> Option<MeteringSettings> {
         self.metering.map(MeteringSettings::effective)
     }
+
+    /// 호스트 신뢰 설정. 없으면 `off`·기본 PCR이다.
+    pub fn host_trust(&self) -> crate::host_trust::HostTrustSettings {
+        self.host_trust.clone().unwrap_or_default()
+    }
 }
 
 impl ResourceSpec for SettingsSpec {
@@ -573,6 +583,7 @@ mod tests {
             energy: None,
             gpu_policy: None,
             lockdown: None,
+            host_trust: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),
@@ -1010,5 +1021,27 @@ mod tests {
             assert_eq!(spec.history(), HistorySettings::default(), "{bad}");
         }
         assert!(serde_json::from_str::<HistorySettings>(r#"{"rows":1}"#).is_err());
+    }
+
+    /// 계획 105: 호스트 신뢰는 있을 때만 쓰고, 없으면 `off`·기본 PCR로 읽는다.
+    #[test]
+    fn host_trust_is_written_only_when_set() {
+        use crate::host_trust::{DEFAULT_PCRS, HostTrustMode, HostTrustSettings};
+        let spec = SettingsSpec::default();
+        assert_eq!(serde_json::to_value(&spec).unwrap().get("host_trust"), None);
+        assert_eq!(spec.host_trust().mode, HostTrustMode::Off);
+        assert_eq!(spec.host_trust().pcrs, DEFAULT_PCRS);
+        let spec: SettingsSpec =
+            serde_json::from_str(r#"{"host_trust":{"mode":"enforce","pcrs":[0,7]}}"#).unwrap();
+        assert_eq!(
+            spec.host_trust(),
+            HostTrustSettings {
+                mode: HostTrustMode::Enforce,
+                pcrs: vec![0, 7],
+            }
+        );
+        assert!(
+            serde_json::from_str::<SettingsSpec>(r#"{"host_trust":{"mode":"strict"}}"#).is_err()
+        );
     }
 }

@@ -43,5 +43,7 @@ pub async fn get_security_baseline(
         key_providers: &key_providers,
         cluster_items,
         vms: &vms,
+        // 호스트 신뢰 판정(`NodeTrust`)은 계획 105-3에서 넣는다 — 그 전에는 모름.
+        trust: &Default::default(),
     })))
 }

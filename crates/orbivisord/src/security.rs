@@ -51,6 +51,13 @@ pub async fn collect(env: &SecurityEnv) -> NodeSecurity {
         cpu_vulnerable: cpu_vulnerable(&env.sys),
         time_synced: time_synced(&env.timedatectl).await,
         host_firewall: host_firewall(&env.systemctl).await,
+        // 커널 무결성 사실(계획 105 §2)은 105-2에서 읽는다.
+        tpm: None,
+        measured_boot: None,
+        ima: None,
+        kernel_lockdown: None,
+        module_sig_enforce: None,
+        attest_ready: None,
     }
 }
 
@@ -273,6 +280,12 @@ mod tests {
                 cpu_vulnerable: Some(vec!["l1tf".into(), "mds".into()]),
                 time_synced: Some(true),
                 host_firewall: Some(true),
+                tpm: None,
+                measured_boot: None,
+                ima: None,
+                kernel_lockdown: None,
+                module_sig_enforce: None,
+                attest_ready: None,
             }
         );
         let log = f.log();
@@ -310,6 +323,12 @@ mod tests {
                 cpu_vulnerable: Some(vec![]),
                 time_synced: Some(false),
                 host_firewall: Some(false),
+                tpm: None,
+                measured_boot: None,
+                ima: None,
+                kernel_lockdown: None,
+                module_sig_enforce: None,
+                attest_ready: None,
             }
         );
         assert!(!f.log().contains("sshd"), "{}", f.log());

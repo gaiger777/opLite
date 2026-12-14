@@ -116,11 +116,13 @@ pub enum Kind {
     NodeGroup,
     /// 키 공급자 — 디스크 암호화 KEK(계획 103)
     KeyProvider,
+    /// 노드 신뢰 — 승인한 TPM AK·PCR과 리더의 판정(계획 105, 내부 상태)
+    NodeTrust,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 58] = [
+    pub const ALL: [Kind; 59] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -179,6 +181,7 @@ impl Kind {
         Kind::GpuPool,
         Kind::NodeGroup,
         Kind::KeyProvider,
+        Kind::NodeTrust,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -241,6 +244,7 @@ impl Kind {
             Kind::GpuPool => "gpu-pool",
             Kind::NodeGroup => "node-group",
             Kind::KeyProvider => "key-provider",
+            Kind::NodeTrust => "node-trust",
         }
     }
 
@@ -306,7 +310,9 @@ impl Kind {
             | Kind::DrRun
             | Kind::VolumeSnapshot
             | Kind::FlowWatch
-            | Kind::FlowSuggestion => false,
+            | Kind::FlowSuggestion
+            // 계획 105: 리더의 challenge가 10분마다 바뀐다(승인·취소는 감사 기록에 남는다).
+            | Kind::NodeTrust => false,
         }
     }
 
@@ -456,7 +462,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("key-provider"),
+            Some("node-trust"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
