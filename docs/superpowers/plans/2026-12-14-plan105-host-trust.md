@@ -24,7 +24,7 @@
 
 ## 완료 기준
 - [ ] 타입·순수 검증 — 105-1
-- [ ] 노드 사실·quote — 105-2
+- [x] 노드 사실·quote — 105-2
 - [ ] 리더 검증·승인·설정·강제·경보·CLI — 105-3
 - [ ] 웹·안내서·CI ISO — 105-4
 - [ ] main 합침·CI·실험실
@@ -71,3 +71,38 @@
   `module-sig`·`node-trust`·클러스터 `host-trust`). `node.ima`의 "warn 항목"은 measure를 경고, off를 실패로 읽었다.
 - data-format 줄 하나(같은 번호). OpenAPI 바뀜(노드 상태·설정 칸) — terraform `TestSchemasMatchTheServer` 통과(설정·노드는 리소스
   종류가 아님). 웹 API 타입은 105-4에서 다시 만든다.
+
+### 105-2 (2026-12-14)
+- 노드 사실(`orbivisord/src/security.rs`): `SecurityEnv`에 `proc` 뿌리와 `attest: Option<AttestEnv>`를 더함(`SecurityEnv::new(&NetFs, …)`).
+  `tpm`(sysfs 뿌리가 없으면 None, `class/tpm/tpm0` 없으면 `present: false`, `tpm_version_major` 2 → "2.0"·1 → "1.2"),
+  `measured_boot`(securityfs `tpm0/binary_bios_measurements` 한 바이트 읽기 — securityfs 파일은 크기가 0으로 보임), `ima`(`ima_appraise`
+  인자 → enforce·log|fix·off, 없으면 `ima_policy=…appraise_tcb…`나 `ima/policy`의 `appraise` 줄이면 enforce, 평가가 없으면
+  `ascii_runtime_measurements`가 있을 때 measure, IMA 디렉터리가 없으면 off, securityfs·`cmdline`이 없으면 None), `kernel_lockdown`(괄호 값,
+  파일 없으면 none), `module_sig_enforce`(`Y`, 파일 없으면 거짓), `attest_ready`(장치 TCTI의 장치 + tpm2-tools 여섯이 있는지 — TPM에
+  닿지 않음; 모드가 off가 아니면 아래 감시가 실제 AK·quote 결과로 덮어씀).
+- `orbivisord/src/attest.rs`(모듈은 모든 플랫폼에서 빌드 — 명령만 부르므로; 만드는 것은 `member.rs`가 Linux에서만): `AttestEnv{tcti, tools:
+  Option<PathBuf>(None=PATH), work = {data_dir}/attest}`, 설정 `orbivisord.toml [attest] tcti`(기본 `device:/dev/tpmrm0`,
+  `packaging/deb/orbivisord.toml.example`·`docs/architecture.md`에 적음). `ensure_ak`(readpublic `0x81010002 -f pem` → 없으면 createek·
+  createak·evictcontrol, 단계마다 `tpm2_flushcontext -t`·`-s`, PEM은 `attest::ak_point`로 확인), `quote(nonce, selection)`(선택을 정렬·
+  중복 제거, `tpm2_quote … -F values -g sha256`, `TPMT_SIGNATURE` → r‖s 64바이트 — 앞 0 버리고 짧으면 앞 0 채움, 남는 바이트 오류),
+  `wanted(cluster, node)`.
+- **노트와 다름**: tpm2-tools 5.7 `tpm2_quote -o`의 기본 꼴은 `serialized`(8 PCR에 668바이트)라 **`-F values`**를 붙여야 값만 256바이트다
+  (svc01 실제 시험에서 찾음).
+- 검사 루프(`checks.rs` `AttestWatch`): 회차(5초)마다 `attest::wanted` — 설정 `host_trust` 모드가 off가 아니고 이 노드의 `NodeTrust`
+  (`cluster.get::<NodeTrustSpec>(node id)`, 로컬 Raft 상태)의 `status.challenge.nonce`가 마지막으로 답한 nonce와 다르면 quote를 따로 돌림
+  (30초 한도). 끝난 다음 회차에 `NodeStatus.attestation`을 씀(같으면 안 씀). 실패하면 `attest_ready` 거짓·같은 오류는 한 번만 경고·12회차
+  (60초) 뒤 다시. 다시 시작하면 저장된 `attestation.nonce`를 답한 것으로 봄. 모드 off면 하지 않고 덮어쓰기도 버림. 위트니스는 하지 않음.
+- **105-3이 알 것**: 리더가 `NodeTrust.status.challenge`를 쓰면 노드는 길어야 5초(회차) + quote 시간(swtpm 1~2초, 첫 AK 만들기 몇 초) 뒤
+  답한다 — 실패 시 60초 뒤 다시 하므로 2분 기다림 안에 한 번 더 기회가 있다. PCR 선택은 노드가 설정 `host_trust().pcrs`를 그때 읽어 쓴다
+  (리더도 같은 설정으로 검증). `attestation.nonce`는 challenge nonce 문자열을 그대로 돌려준다(대소문자 그대로). 모드를 off로 바꾸면 노드는
+  `attestation`을 지우지 않는다.
+- 기능 `host-trust`를 `FEATURES` 끝에 넣음(TPM 없는 노드·macOS도 알림 — 판정은 리더가 `unavailable`). `upgrade.rs` `MIXED_CHECKED`에
+  더하고 섞인 판 단언: 새 노드가 `node_untrusted` 경보 규칙 만들기를 409 `cluster_upgrading`으로 거절.
+- 시험: 단위(Mac·svc01) — 가짜 sysfs·procfs 표(IMA 모드 표, TPM 판, lockdown, 모듈 서명, 못 읽는 것), 가짜 `tpm2_*` 셸 스크립트(AK 처음
+  만들기·다시 읽기의 호출 차례, quote 인자·서명 바꾸기·PCR 값, 실패), `checks` 회차 시험 둘(nonce마다 한 번·다시 시작·새 nonce, 실패 뒤 다시).
+  통합 `tpm-it`(`attest.rs`의 `real` 모듈 — `orbivisord`는 bin 크레이트라 `tests/`에서 모듈을 못 써서 numa-it처럼 안에 둠,
+  `cargo test -p orbivisord --features tpm-it --bins attest::real`): `swtpm socket` → AK → quote → `verify` unapproved·trusted →
+  `tpm2_pcrextend 4` → untrusted `changed_pcrs [4]`, 옛 nonce untrusted, AK 다시 읽기 같음. **svc01(Rocky 10 aarch64, tpm2-tools 5.7,
+  swtpm 0.9)에서 통과**(그 밖의 attest·security·checks 단위 시험도). CI `linux-kvm`: FEATURES에 `orbivisord/tpm-it`, apt에 `tpm2-tools`
+  (swtpm은 이미 있음).
+- data-format: 스키마 바뀜 없음(105-1에서 칸을 이미 더함) — `data_format` 시험 통과.
