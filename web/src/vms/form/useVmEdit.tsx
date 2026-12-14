@@ -6,9 +6,11 @@ import { useList } from "@/api/live";
 import { useApi } from "@/api/client";
 import type { Vm } from "@/api/types";
 import { StatusChip } from "@/components/StatusChip";
+import { isEncrypted } from "@/encryption/model";
 import { choosableIsos } from "@/isos/isos";
 import { ownUse } from "@/numa/numa";
 import { sdnNetworkNamed } from "@/sdn/ips";
+import { clusterHas } from "@/storage/san";
 import { isStopped } from "@/vms/actions";
 import { fromVm, haActive, type NicRow, tcMissing, validate, type VmFormValues } from "@/vms/form";
 import { BootOrderSection } from "@/vms/form/BootOrderSection";
@@ -23,6 +25,7 @@ import { ReplicationSection } from "@/vms/form/ReplicationSection";
 import { ScheduleSection } from "@/vms/form/ScheduleSection";
 import type { FormStep } from "@/vms/form/steps";
 import { updateVm } from "@/vms/form/submit";
+import { HARDENED_VM } from "@/vms/hardened";
 import { haEnabled } from "@/vms/ha";
 import { deviceMode } from "@/vms/hotplug";
 import { firstLocalDisk } from "@/vms/replication";
@@ -236,6 +239,10 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
             stopped={isStopped(vm)}
             firmwareNode={vm.status.firmware_node ?? null}
             live={mode !== "free"}
+            hardened={{
+              encrypted: isEncrypted(vm),
+              ready: clusterHas(nodes.data, HARDENED_VM),
+            }}
           />
         );
       case "agent":

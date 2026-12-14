@@ -103,6 +103,7 @@
       "securityShort": "로그인 방식과 2단계 인증 정책",
       "certificatesShort": "ACME로 받는 TLS 인증서",
       "keyProvidersShort": "디스크 암호화 키 공급자: 내장·KMIP, 복구 키, 키 바꾸기",
+      "baselineShort": "노드·VM·클러스터 설정의 보안 점수와 고칠 것",
       "subscriptionShort": "구독 키와 엔터프라이즈 업데이트"
     },
     "guide": {
@@ -207,6 +208,60 @@
     "subscription": {
       "nodesShort": "이 클러스터의 노드 / 구독이 허락하는 노드",
       "keyShort": "구매 뒤 받은 키(opl1.로 시작). 넣은 키는 다시 보이지 않습니다."
+    },
+    "lockdown": {
+      "title": "잠금 모드",
+      "sub": "모든 노드의 원격 셸(SSH·Cockpit)",
+      "mode": "모드",
+      "modeShort": "보통은 모든 노드의 SSH와 Cockpit을 끕니다. 엄격은 로컬 콘솔 로그인까지 끕니다.",
+      "modes": {
+        "off": "끔",
+        "normal": "보통",
+        "strict": "엄격"
+      },
+      "modeHint": {
+        "off": "노드의 SSH·Cockpit·콘솔을 운영체제가 둔 그대로 둡니다.",
+        "normal": "SSH와 Cockpit을 끕니다. 로컬 콘솔은 비상용으로 남습니다.",
+        "strict": "콘솔 로그인도 끕니다. 복구는 부트 로더의 복구 모드로 합니다."
+      },
+      "exceptions": "예외 사용자",
+      "exceptionsShort": "SSH를 그대로 쓰는 노드 사용자(root 로그인은 늘 꺼짐). 비우면 SSH를 끕니다.",
+      "exceptionsNone": "없음",
+      "exceptionsLabel": "사용자 이름(쉼표로 나눔)",
+      "exceptionsHelp": "POSIX 사용자 이름 16개까지. root는 넣을 수 없습니다: 잠금 모드는 원격 root 로그인을 늘 막습니다.",
+      "errors": {
+        "name": "\"{{name}}\"은(는) 사용자 이름 꼴이 아닙니다(소문자·숫자·_·-, 32자 이하).",
+        "root": "root는 예외 사용자가 될 수 없습니다.",
+        "tooMany": "예외 사용자는 16명까지입니다."
+      },
+      "change": "잠금 모드",
+      "release": "비상 해제: 노드의 로컬 콘솔에서 root로 orbivisord lockdown release를 하면 그 노드는 orbivisord lockdown resume까지 SSH와 Cockpit을 되돌립니다.",
+      "strictWarning": "엄격은 로컬 콘솔도 잠급니다. API를 잃으면 노드를 복구 모드(커널 줄에 systemd.unit=rescue.target)로 다시 켜고 거기서 orbivisord lockdown release를 합니다.",
+      "confirmTitle": "엄격 잠금을 켤까요?",
+      "confirmDescription": "모든 노드의 로컬 콘솔 로그인도 꺼집니다. API가 없으면 노드는 부트 로더의 복구 모드로만 되살릴 수 있습니다.",
+      "confirm": "엄격으로",
+      "nodes": "노드",
+      "nodesShort": "노드마다 맞춘 결과",
+      "node": {
+        "unknown": "알리지 않음",
+        "ssh": {
+          "off": "SSH 꺼짐",
+          "restricted": "SSH 예외 사용자만",
+          "on": "SSH 켜짐"
+        },
+        "cockpit": {
+          "off": "Cockpit 꺼짐",
+          "on": "Cockpit 켜짐",
+          "absent": "Cockpit 없음"
+        },
+        "console": {
+          "on": "콘솔 켜짐",
+          "off": "콘솔 꺼짐"
+        },
+        "missing": "없는 사용자: {{users}}",
+        "overridden": "풀림(비상)",
+        "error": "오류: {{error}}"
+      }
     },
     "security": {
       "title": "2단계 인증",

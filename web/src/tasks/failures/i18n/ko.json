@@ -487,6 +487,10 @@
     "key_provider_unreachable": {
       "cause": "노드가 키 공급자의 지금 키를 갖지 못했습니다: KMS(KMIP)가 답하지 않거나 거절했거나, builtin 키를 가진 온라인 노드가 없습니다. 이 노드는 그 공급자의 암호화 VM을 켜지 못하고 배치에서 빠집니다.",
       "fix": "노드 화면의 오류를 봅니다. KMIP이면 KMS 주소·서버 인증서·클라이언트 인증서와 노드에서 5696 포트에 닿는지 확인합니다. builtin이면 복구 키로 orbivisorctl key-provider restore를 합니다. 노드가 스스로 다시 묻고, 키를 받으면 경보가 풀립니다."
+    },
+    "node_lockdown_overridden": {
+      "cause": "잠금 모드가 켜졌는데 노드가 따르지 않습니다: 비상 해제(orbivisord lockdown release)했거나 잠금을 맞추지 못했습니다(예: sshd -t 실패, systemd 없음). 그 노드의 SSH와 Cockpit이 열려 있을 수 있습니다.",
+      "fix": "노드 화면의 잠금 오류를 봅니다. 일부러 풀었으면 작업이 끝난 뒤 노드에서 root로 orbivisord lockdown resume을 합니다. 노드가 다시 설정을 따르면 경보가 풀립니다."
     }
   }
 }

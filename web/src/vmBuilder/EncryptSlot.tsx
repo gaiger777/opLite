@@ -29,6 +29,8 @@ export function EncryptSlot() {
   const list = providers.data ?? [];
   const ready = encryptionReady(b.ctx.nodes);
   const on = b.s.encryption !== undefined;
+  // 강화 VM(계획 104)은 암호화를 잠근다 — 강화 스위치를 끄면 풀린다
+  const locked = on && b.s.values.hardened;
   // 켤 수 없는 까닭(이미 켠 것은 끌 수 있게 막지 않는다)
   const blocked = !ready
     ? t("vmBuilder.encrypt.featureOff")
@@ -76,7 +78,7 @@ export function EncryptSlot() {
             <Checkbox
               id="vb-encrypt"
               checked={on}
-              disabled={!on && blocked !== null}
+              disabled={(!on && blocked !== null) || locked}
               onCheckedChange={(v) => put(v === true ? { provider: "" } : undefined)}
             />
             <div className="flex flex-col gap-0.5">
@@ -105,6 +107,9 @@ export function EncryptSlot() {
             </div>
           )}
           {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
+          {locked && (
+            <p className="text-xs text-muted-foreground">{t("vmBuilder.hardened.locked")}</p>
+          )}
           {providers.isSuccess && list.length === 0 && b.ctx.perms.has("cluster.admin") && (
             <Link to="/settings/key-providers" className="text-xs underline underline-offset-4">
               {t("vmBuilder.encrypt.openSettings")}

@@ -433,6 +433,17 @@ export const appRoutes: RouteObject[] = [
                       return { Component: m.KeyProvidersPage };
                     },
                   },
+                  // 보안 기준 점검(계획 104): 화면과 문구를 열 때 받는다
+                  {
+                    path: "security",
+                    lazy: async () => {
+                      const [m] = await Promise.all([
+                        import("@/security/SecurityPage"),
+                        import("@/security/strings").then((s) => s.loadSecurityStrings()),
+                      ]);
+                      return { Component: m.SecurityPage };
+                    },
+                  },
                   // 구독(계획 85-7 — 설정 목차의 한 항목)
                   {
                     path: "settings/subscription",

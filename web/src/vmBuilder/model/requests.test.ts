@@ -234,3 +234,18 @@ it("asks for encrypted volumes and an encrypted VM when the encryption slot is o
   };
   expect(encryptionRequest(template)).toBeUndefined();
 });
+
+// 계획 104: 강화 스위치가 채운 상태는 강화 VM 본문(UEFI·Secure Boot·TPM·암호화 요청)과 `--hardened`가 된다.
+it("asks for a hardened VM with every required field", () => {
+  const base = setName(build([["pool:ceph", "disks"]]), "web");
+  const s: BuilderState = {
+    ...base,
+    values: { ...base.values, hardened: true, firmware: "uefi", tpm: true, secureBoot: true },
+    encryption: { provider: "" },
+  };
+  expect(checkBody(s, ctx)).toMatchObject({
+    spec: { hardened: true, firmware: "uefi", tpm: true, secure_boot: true, encryption: {} },
+  });
+  expect(cliPlan(s, ctx).commands.at(-1)).toContain("--hardened");
+  expect(cliPlan(base, ctx).commands.at(-1)).not.toContain("--hardened");
+});

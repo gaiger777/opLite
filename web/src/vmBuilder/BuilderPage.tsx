@@ -56,6 +56,7 @@ import {
   setName,
   undo,
 } from "@/vmBuilder/model/state";
+import { HardenedSwitch } from "@/vmBuilder/HardenedSwitch";
 import { Purposes } from "@/vmBuilder/Purposes";
 import { CodeSheet, CreateBar, focusProblem, NameFields, Summary } from "@/vmBuilder/Summary";
 import { useServerCheck } from "@/vmBuilder/useServerCheck";
@@ -710,6 +711,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
               </Button>
             </p>
           )}
+          {/* 강화 VM 스위치(계획 104): 용도 다음 */}
+          {purpose && <HardenedSwitch />}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {purpose && (
               <>

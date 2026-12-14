@@ -1380,3 +1380,45 @@ describe("section tabs and the save bar (plan 85-2)", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/vms/web"));
   });
 });
+
+// 계획 104: 고치기의 강화 VM 스위치 — 암호화 VM만 켤 수 있고, 켜면 TPM·Secure Boot를 켜고 잠근다.
+it("makes an encrypted VM hardened and locks TPM and Secure Boot", async () => {
+  const features = [...(CAPABLE.status.features ?? []), "hardened-vm"];
+  const node = { ...CAPABLE, status: { ...CAPABLE.status, features } };
+  const plain = vm("app", "stopped");
+  const sealed = vm("sec", "stopped", {
+    spec: { ...vm("sec", "stopped").spec, encryption: { provider: "local", kek_id: "k" } },
+  });
+  mockLists({ vm: [plain, sealed], node: [node] });
+  let body: { spec: Record<string, unknown> } | undefined;
+  server.use(
+    http.put(apiUrl(`/vms/${sealed.id}`), async ({ request }) => {
+      body = (await request.json()) as typeof body;
+      return HttpResponse.json(sealed);
+    }),
+  );
+  const { unmount } = renderPage(<VmEditPage />, {
+    path: "/vms/:name/edit",
+    url: "/vms/app/edit?section=security",
+  });
+  // 노드 목록을 읽은 뒤에는 기능이 아니라 암호화가 까닭이다
+  expect(await screen.findByText("Encrypt the VM first (VM menu › Encrypt).")).toBeInTheDocument();
+  expect(screen.getByRole("switch", { name: "Hardened VM" })).toBeDisabled();
+  unmount();
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/sec/edit?section=security" });
+  const user = userEvent.setup();
+  const hardened = await screen.findByRole("switch", { name: "Hardened VM" });
+  await waitFor(() => expect(hardened).toBeEnabled());
+  await user.click(hardened);
+  expect(screen.getByRole("switch", { name: "TPM 2.0" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "TPM 2.0" })).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "Secure Boot" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(body).toBeDefined());
+  expect(body!.spec).toMatchObject({
+    hardened: true,
+    tpm: true,
+    secure_boot: true,
+    firmware: "uefi",
+  });
+});

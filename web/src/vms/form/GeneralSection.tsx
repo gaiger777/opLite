@@ -276,6 +276,9 @@ export function GeneralSection({
             id="vm-firmware"
             className="w-full"
             value={values.firmware}
+            // 강화 VM(계획 104)은 UEFI를 요구한다 — 강화를 끄면 풀린다
+            disabled={values.hardened}
+            title={values.hardened ? t("vmForm.hardenedLocked") : undefined}
             onChange={(e) => onChange({ firmware: e.target.value as VmFormValues["firmware"] })}
           >
             <NativeSelectOption value="uefi">UEFI</NativeSelectOption>

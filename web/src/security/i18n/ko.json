@@ -1,0 +1,132 @@
+{
+  "securityBaseline": {
+    "intro": "노드·VM·클러스터 설정을 보안 기준과 견줍니다. 서버가 읽지 못한 항목은 모름으로 보이고 점수에서 빠집니다.",
+    "score": "점수",
+    "scoreLabel": "보안 점수 100점 가운데 {{score}}점",
+    "counts": {
+      "fail": "실패 {{count}}",
+      "warn": "경고 {{count}}",
+      "unknown": "모름 {{count}}",
+      "pass": "통과 {{count}}"
+    },
+    "tabs": {
+      "node": "노드",
+      "vm": "VM",
+      "cluster": "클러스터"
+    },
+    "tabCount": "{{name}}({{count}})",
+    "onlyProblems": "문제만",
+    "target": "대상",
+    "checks": "항목",
+    "clusterName": "클러스터 설정",
+    "empty": {
+      "node": "점검할 노드가 없습니다.",
+      "vm": "점검할 VM이 없습니다(템플릿은 점검하지 않습니다).",
+      "cluster": "클러스터 설정을 읽을 수 없습니다.",
+      "problems": "고칠 것이 없습니다."
+    },
+    "result": {
+      "pass": "통과",
+      "fail": "실패",
+      "warn": "경고",
+      "unknown": "모름"
+    },
+    "chipLabel": "{{check}}: {{result}}",
+    "detail": "찾은 것: {{detail}}",
+    "howToFix": "고치는 법",
+    "action": {
+      "lockdown": "잠금 모드 설정 열기",
+      "twoFactor": "2단계 인증 설정 열기",
+      "keyProviders": "키 공급자 열기",
+      "vmEdit": "VM 보안 고치기",
+      "encrypt": "VM 암호화…",
+      "node": "노드 열기"
+    },
+    "check": {
+      "lockdown": {
+        "title": "잠금 모드",
+        "fix": "설정 › 잠금 모드에서 잠금(보통 또는 엄격)을 켭니다. 노드는 SSH와 Cockpit을 끄고, 예외 사용자만 SSH를 씁니다."
+      },
+      "two-factor": {
+        "title": "2단계 인증",
+        "fix": "설정 › 로그인·2단계 인증에서 역할이나 로그인 방식 하나 이상에 2단계 인증을 요구합니다."
+      },
+      "default-key-provider": {
+        "title": "기본 키 공급자",
+        "fix": "디스크 암호화 키 공급자(내장 또는 KMIP)를 더합니다. 처음 더한 것이 기본입니다."
+      },
+      "node-lockdown": {
+        "title": "노드가 잠금을 따름",
+        "fix": "노드가 비상 해제(orbivisord lockdown release)됐거나 잠금을 맞추지 못했습니다. 노드에서 root로 orbivisord lockdown resume을 하거나 노드 화면의 오류를 봅니다."
+      },
+      "ssh-root-login": {
+        "title": "SSH root 로그인 꺼짐",
+        "fix": "잠금 모드를 켭니다: SSH를 끄거나, 예외 사용자만 PermitRootLogin no로 남깁니다."
+      },
+      "ssh-password-auth": {
+        "title": "SSH 비밀번호 로그인 꺼짐",
+        "fix": "노드의 sshd 설정에 PasswordAuthentication no를 두고 SSH 키를 쓰거나, 예외 사용자 없이 잠금 모드를 켭니다."
+      },
+      "selinux": {
+        "title": "SELinux enforcing",
+        "fix": "노드의 /etc/selinux/config에 SELINUX=enforcing을 두고 다시 시작합니다(Debian·Ubuntu는 AppArmor)."
+      },
+      "qemu-seccomp": {
+        "title": "QEMU seccomp 샌드박스",
+        "fix": "노드의 [hypervisor] 설정에서 QEMU seccomp 샌드박스를 다시 켜고 orbivisord를 다시 시작합니다."
+      },
+      "qemu-user": {
+        "title": "QEMU를 root 아닌 사용자로",
+        "fix": "QEMU가 권한 없는 사용자로 돌게 합니다: [hypervisor]의 user 설정과 노드 화면의 오류를 봅니다."
+      },
+      "qemu-mcs": {
+        "title": "VM마다 SELinux MCS 라벨",
+        "fix": "SELinux enforcing에서는 VM마다 MCS 범주를 따로 받습니다. 노드 화면의 오류를 보고 Orbivisor SELinux 정책을 깝니다."
+      },
+      "core-scheduling": {
+        "title": "코어 스케줄링",
+        "fix": "코어 스케줄링이 있는 커널을 쓰거나 SMT를 꺼서 두 VM이 CPU 코어를 함께 쓰지 않게 합니다."
+      },
+      "ksm-shared": {
+        "title": "메모리 합치기(KSM) 꺼짐",
+        "fix": "노드에서 KSM을 끕니다. 합친 페이지로 VM 사이에 정보가 샙니다. 강화 VM은 메모리를 늘 합치지 않습니다."
+      },
+      "cpu-vulnerabilities": {
+        "title": "CPU 취약점 막음",
+        "fix": "노드의 커널과 CPU 마이크로코드를 업데이트하고 다시 시작합니다."
+      },
+      "host-secure-boot": {
+        "title": "노드 Secure Boot",
+        "fix": "노드 펌웨어(UEFI) 설정에서 Secure Boot를 켭니다."
+      },
+      "time-sync": {
+        "title": "시간 맞춤",
+        "fix": "노드에서 시간 맞춤(chronyd)을 켜고 NTP 서버에 닿는지 확인합니다."
+      },
+      "host-firewall": {
+        "title": "호스트 방화벽",
+        "fix": "노드에서 firewalld(또는 nftables)를 켭니다."
+      },
+      "updates": {
+        "title": "업데이트 설치",
+        "fix": "노드의 밀린 패키지 업데이트를 설치합니다(노드 화면 › 업데이트)."
+      },
+      "vm-secure-boot": {
+        "title": "VM Secure Boot",
+        "fix": "VM에 Secure Boot가 있는 UEFI 펌웨어를 씁니다(VM을 끄고 VM 고치기 › 보안)."
+      },
+      "vm-tpm": {
+        "title": "VM TPM",
+        "fix": "VM에 가상 TPM을 붙입니다(VM 고치기 › 보안)."
+      },
+      "vm-encryption": {
+        "title": "VM 디스크 암호화",
+        "fix": "VM을 암호화합니다: 디스크와 vTPM 상태를 암호화 볼륨으로 복사합니다. 먼저 VM을 끄고 스냅샷을 지웁니다."
+      },
+      "vm-hardened": {
+        "title": "강화 VM",
+        "fix": "VM을 강화 VM으로 바꿉니다(VM 고치기 › 보안): UEFI·Secure Boot·TPM·암호화가 있어야 하고 강화 노드에서만 돕니다."
+      }
+    }
+  }
+}

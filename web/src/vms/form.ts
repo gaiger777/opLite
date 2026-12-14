@@ -225,6 +225,8 @@ export interface VmFormValues {
   tpm: boolean;
   /** Secure Boot 펌웨어. UEFI가 있어야 한다. */
   secureBoot: boolean;
+  /** 강화 VM(계획 104 — `hardened`): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU를 막는다. */
+  hardened: boolean;
   /** 게스트 OS(`guest_os`): `windows`인 virt VM은 Windows ARM64가 드라이버 없이 쓰는 장치(ramfb·USB CD)로 켠다. 비면 없음 */
   guestOs: Schemas["VmGuestOs"] | "";
   /** QEMU 게스트 에이전트 채널(`guest_agent`). 끄더라도 아래 두 값은 남겨 다시 켤 때 쓴다. */
@@ -300,6 +302,7 @@ export function emptyForm(machine: VmFormValues["machine"], folder = ""): VmForm
     ...agentFields(undefined),
     tpm: false,
     secureBoot: false,
+    hardened: false,
     guestOs: "",
     pinned: false,
     start: true,
@@ -360,6 +363,7 @@ export function fromVm(vm: Vm): VmFormValues {
     ...haFields(haPolicy(s)),
     tpm: s.tpm ?? false,
     secureBoot: s.secure_boot ?? false,
+    hardened: s.hardened ?? false,
     guestOs: s.guest_os ?? "",
     ...agentFields(s.guest_agent),
     pinned: s.placement?.pinned ?? false,
@@ -844,6 +848,8 @@ export function toSpec(
     // 끈 TPM·Secure Boot와 없는 에이전트는 보내지 않는다(옛 클러스터는 이 필드를 모른다).
     ...(v.tpm && { tpm: true }),
     ...(v.secureBoot && { secure_boot: true }),
+    // 강화 VM(계획 104): 거짓이면 보내지 않는다(옛 클러스터는 이 필드를 모른다)
+    ...(v.hardened && { hardened: true }),
     ...(v.guestOs !== "" && { guest_os: v.guestOs }),
     ...(v.guestAgent && {
       guest_agent: {

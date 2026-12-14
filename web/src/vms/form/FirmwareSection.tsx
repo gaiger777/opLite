@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { firmwareUnavailable, type VmFormValues } from "@/vms/form";
+import { HARDENED_FIELDS } from "@/vms/hardened";
 
 type Reason = { key: string; values?: Record<string, string> } | null;
 
@@ -21,6 +22,7 @@ function Toggle({
   reason,
   error,
   info,
+  soft = false,
   onChange,
 }: {
   id: string;
@@ -32,6 +34,8 @@ function Toggle({
   error?: string;
   /** 도움말 패널 주제(`helpInfo.<info>`) */
   info?: string;
+  /** 까닭이 오류가 아니라 안내다(강화 VM이 잠근 칸 — 켠 채로도 회색) */
+  soft?: boolean;
   onChange: (checked: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -54,7 +58,11 @@ function Toggle({
       </p>
       {reason && (
         // 켠 채로 쓸 수 없으면 오류처럼 알린다.
-        <p className={checked ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+        <p
+          className={
+            checked && !soft ? "text-sm text-destructive" : "text-sm text-muted-foreground"
+          }
+        >
           {t(reason.key, reason.values)}
         </p>
       )}
@@ -64,7 +72,7 @@ function Toggle({
 }
 
 /**
- * 보안 카드: TPM 2.0과 Secure Boot. 둘 다 UEFI가 있어야 하고, 고른 노드(자동이면 어느 노드든)가 그 능력을 알려야 켤 수
+ * 보안 카드: (고치기에서) 강화 VM 스위치, TPM 2.0과 Secure Boot. 둘 다 UEFI가 있어야 하고, 고른 노드(자동이면 어느 노드든)가 그 능력을 알려야 켤 수
  * 있다(이미 켠 것은 끌 수 있다). Secure Boot는 멈춘 VM에서만, UEFI 변수가 이미 있는 VM(`firmwareNode`)이면 VM 화면의 펌웨어
  * 초기화와 함께만 바꾼다(PUT은 409 `firmware_reset_required`).
  */
@@ -76,6 +84,7 @@ export function SecuritySection({
   stopped,
   firmwareNode,
   live,
+  hardened,
 }: {
   values: VmFormValues;
   errors: Record<string, string>;
@@ -87,6 +96,11 @@ export function SecuritySection({
   firmwareNode: string | null;
   /** 실행 중이다(TPM은 다음 시작 때 적용). */
   live: boolean;
+  /**
+   * 강화 VM 스위치(계획 104 — VM 고치기만, 만들기 화면은 제 스위치가 암호화 칸까지 채운다): 암호화 VM인지(아니면 켤 수 없음 —
+   * 암호화는 `vm encrypt`로)와 모든 노드가 `hardened-vm`을 아는지
+   */
+  hardened?: { encrypted: boolean; ready: boolean };
 }) {
   const { t } = useTranslation();
   const bios = values.firmware !== "uefi";
@@ -100,6 +114,16 @@ export function SecuritySection({
       ? { key: "vmForm.secureBootReset" }
       : null;
   const sbReason = sbLocked ?? capReason("secure_boot");
+  // 강화 VM은 TPM·Secure Boot를 끌 수 없다(서버 400 `hardened_requires` — 먼저 강화를 끈다)
+  const locked: Reason = values.hardened ? { key: "vmForm.hardenedLocked" } : null;
+  const hardReason: Reason =
+    hardened && !values.hardened
+      ? !hardened.ready
+        ? { key: "vmForm.hardenedFeatureOff" }
+        : !hardened.encrypted
+          ? { key: "vmForm.hardenedEncrypt" }
+          : null
+      : null;
   return (
     <Card>
       <CardHeader>
@@ -107,14 +131,26 @@ export function SecuritySection({
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {live && <p className="text-sm text-muted-foreground">{t("vmForm.securityLive")}</p>}
+        {hardened && (
+          <Toggle
+            id="vm-hardened"
+            label={t("vmForm.hardened")}
+            help={t("vmForm.hardenedHint")}
+            checked={values.hardened}
+            disabled={hardReason !== null}
+            reason={hardReason}
+            onChange={(on) => onChange(on ? HARDENED_FIELDS : { hardened: false })}
+          />
+        )}
         <Toggle
           id="vm-tpm"
           label={t("vmForm.tpm")}
           help={t("vmForm.tpmHint")}
           info="vmForm.tpm"
           checked={values.tpm}
-          disabled={tpmReason !== null && !values.tpm}
-          reason={tpmReason}
+          disabled={(tpmReason !== null && !values.tpm) || (locked !== null && values.tpm)}
+          reason={values.tpm ? (locked ?? tpmReason) : tpmReason}
+          soft={values.tpm && locked !== null}
           error={errors.tpm}
           onChange={(tpm) => onChange({ tpm })}
         />
@@ -124,8 +160,13 @@ export function SecuritySection({
           help={t("vmForm.secureBootHint")}
           info="vmForm.secureBoot"
           checked={values.secureBoot}
-          disabled={sbLocked !== null || (sbReason !== null && !values.secureBoot)}
-          reason={sbReason}
+          disabled={
+            sbLocked !== null ||
+            (sbReason !== null && !values.secureBoot) ||
+            (locked !== null && values.secureBoot)
+          }
+          reason={sbReason ?? (values.secureBoot ? locked : null)}
+          soft={sbReason === null && values.secureBoot && locked !== null}
           error={errors.secureBoot}
           onChange={(secureBoot) => onChange({ secureBoot })}
         />

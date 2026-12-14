@@ -487,6 +487,10 @@
     "key_provider_unreachable": {
       "cause": "The node does not have the current key of a key provider: the KMS (KMIP) does not answer or refuses it, or no online node has the builtin key. The node cannot start the provider's encrypted VMs; placement skips it.",
       "fix": "See the error on the node page. For KMIP check the KMS address, its certificate and the client certificate, and that the node reaches port 5696. For builtin, restore the key with orbivisorctl key-provider restore and the recovery key. The node retries by itself and the alert clears once it has the key."
+    },
+    "node_lockdown_overridden": {
+      "cause": "Lockdown mode is on but the node does not follow it: it was released for an emergency (orbivisord lockdown release) or could not apply lockdown (for example sshd -t failed or systemd is missing). Its SSH and Cockpit may be open.",
+      "fix": "See the lockdown error on the node page. If the node was released on purpose, run orbivisord lockdown resume on it as root when the work is done. The alert clears once the node follows the setting again."
     }
   }
 }

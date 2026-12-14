@@ -447,6 +447,14 @@
       "iso": "Upload or download an ISO",
       "waiting": "Made {{name}} — it goes into this slot once it shows up in the list."
     },
+    "hardened": {
+      "toggle": "Hardened VM",
+      "hint": "Turns on and locks UEFI, Secure Boot, TPM and disk encryption. The VM runs only on hardened nodes and never merges memory.",
+      "on": "Hardened VM: UEFI, Secure Boot, TPM and encryption are locked on",
+      "off": "Hardened VM off: the fields are unlocked again",
+      "encryptionOff": "Needs disk encryption, which not every node supports yet.",
+      "locked": "The hardened VM needs encryption. Turn off hardened first."
+    },
     "encrypt": {
       "slot": "Encryption",
       "on": "Encrypted",

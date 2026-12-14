@@ -262,6 +262,8 @@ it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role
     "/settings/certificates",
     // 키 공급자(계획 103)는 `cluster.read`로 읽는다(바꾸기만 admin)
     "/settings/key-providers",
+    // 보안 점검(계획 104)은 설정을 읽는 누구나(VM 항목은 볼 수 있는 VM만)
+    "/security",
   ]);
 });
 

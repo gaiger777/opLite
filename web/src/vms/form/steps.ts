@@ -35,6 +35,7 @@ export function stepOf(key: string): FormStep {
       return "schedule";
     case "tpm":
     case "secureBoot":
+    case "hardened":
       return "security";
     default:
       return "general";

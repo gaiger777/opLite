@@ -84,6 +84,8 @@ import nodeGroupsEn from "@/nodeGroups/i18n/en.json";
 import nodeGroupsKo from "@/nodeGroups/i18n/ko.json";
 import keyProvidersEn from "@/encryption/i18n/en.json";
 import keyProvidersKo from "@/encryption/i18n/ko.json";
+import securityEn from "@/security/i18n/en.json";
+import securityKo from "@/security/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -173,6 +175,8 @@ it("has the same keys in every language", () => {
     [nodeGroupsEn, nodeGroupsKo, "nodeGroups"],
     // 키 공급자 화면(계획 103 — `encryption/strings.ts`)
     [keyProvidersEn, keyProvidersKo, "keyProviders"],
+    // 보안 기준 점검 화면(계획 104 — `security/strings.ts`)
+    [securityEn, securityKo, "securityBaseline"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

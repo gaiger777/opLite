@@ -90,3 +90,40 @@ it("disables the slot with a reason when a node lacks the feature or there is no
   );
   expect(off).toBeDisabled();
 });
+
+// 계획 104: "강화 VM" 스위치는 암호화 칸을 켜고 잠근다(끄면 풀림). 모든 노드가 `hardened-vm`을 알 때만 보인다.
+it("turns encryption on and locks it with the hardened VM switch", async () => {
+  const hardened = (n: Node): Node => {
+    const w = withFeature(n);
+    return {
+      ...w,
+      status: { ...w.status, features: [...(w.status.features ?? []), "hardened-vm"] },
+    };
+  };
+  const seen = world({ nodes: [hardened(NODE_A), hardened(NODE_B)] });
+  open();
+  const user = userEvent.setup();
+  const toggle = await screen.findByRole("switch", { name: "Hardened VM" });
+  await user.click(toggle);
+  expect(await slot()).toHaveAccessibleName("Encryption: Encrypted · local");
+  await user.click(await slot());
+  const dialog = await screen.findByRole("dialog", { name: "Encryption" });
+  expect(within(dialog).getByLabelText("Encrypt disks and vTPM")).toBeDisabled();
+  expect(
+    within(dialog).getByText("The hardened VM needs encryption. Turn off hardened first."),
+  ).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await user.type(screen.getByLabelText("Name"), "sec");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(seen.some((r) => r.path === "/vms")).toBe(true));
+  expect(seen.find((r) => r.path === "/vms")!.body).toMatchObject({
+    spec: { hardened: true, firmware: "uefi", tpm: true, secure_boot: true, encryption: {} },
+  });
+});
+
+it("hides the hardened VM switch until every node knows hardened VMs", async () => {
+  world();
+  open();
+  await slot();
+  expect(screen.queryByRole("switch", { name: "Hardened VM" })).not.toBeInTheDocument();
+});

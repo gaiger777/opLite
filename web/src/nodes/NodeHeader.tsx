@@ -71,6 +71,7 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
             <PhaseChip phase={power?.phase} />
             {witness && <StatusChip tone="neutral">{t("dashboard.witness")}</StatusChip>}
             {isFrozen(node) && <StatusChip tone="info">{t("nodes.frozen")}</StatusChip>}
+            <LockdownChip node={node} />
             {node.id === cluster.data?.node && <ThisNode />}
           </>
         }
@@ -156,5 +157,36 @@ export function NodeHeader({ node, vms }: { node: Node; vms?: number }) {
       )}
       {actions.dialogs}
     </>
+  );
+}
+
+/** 잠금 모드 칩(계획 104 §4.3 — `status.lockdown`): 잠김·풀림(비상)·오류. 잠금이 꺼졌거나 알리지 않으면 그리지 않는다. */
+export function LockdownChip({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const l = node.status.lockdown;
+  if (!l) {
+    return null;
+  }
+  if (l.error) {
+    return (
+      <StatusChip tone="danger" title={l.error}>
+        {t("nodes.lockdown.error")}
+      </StatusChip>
+    );
+  }
+  if (l.overridden) {
+    return (
+      <StatusChip tone="warning" title={t("nodes.lockdown.releasedTitle")}>
+        {t("nodes.lockdown.released")}
+      </StatusChip>
+    );
+  }
+  if (l.mode === "off") {
+    return null;
+  }
+  return (
+    <StatusChip tone="success" title={t("nodes.lockdown.lockedTitle", { mode: l.mode })}>
+      {t("nodes.lockdown.locked")}
+    </StatusChip>
   );
 }
