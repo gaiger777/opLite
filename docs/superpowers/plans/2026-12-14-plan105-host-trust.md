@@ -26,7 +26,7 @@
 - [ ] 타입·순수 검증 — 105-1
 - [x] 노드 사실·quote — 105-2
 - [ ] 리더 검증·승인·설정·강제·경보·CLI — 105-3
-- [ ] 웹·안내서·CI ISO — 105-4
+- [x] 웹·안내서·CI ISO — 105-4
 - [ ] main 합침·CI·실험실
 
 ## 주의(앞 계획에서 배운 것)
@@ -145,3 +145,45 @@
 - 시험: `tests/host_trust.rs` 6개(가짜 TPM — ring P-256 키·`quote_bytes`, 노드 상태에 attestation을 씀; 기능은 시험이 노드에 더함),
   `tests/alerts.rs` 둘 더함, 단위(판정 문턱·CLI 꼴·선언형 본문). data-format 줄 하나(API 스키마만 — 같은 번호), terraform
   `TestSchemasMatchTheServer` 통과. 웹 API 타입은 105-4.
+
+### 105-4 (2026-12-14)
+- `pnpm gen:api`(`schema.d.ts` — `/node-trust`·`/nodes/{key}/trust`·`…/approve`, `NodeTrustView`·`PcrRow`·`HostTrustPatch`·
+  `NodeSecurity` 새 칸·`AlertCondition` 둘·`Kind` `node-trust`). `rules/tree.ts` `subjectOf`에 두 조건(노드) — 빠지면 타입 검사가 깨진다.
+- 웹 공용 `nodes/trust.ts`: `HOST_TRUST_FEATURE`, `trustCapable`(위트니스 빼고 `clusterHas` — 서버 기능 검사와 같음), 판정 색,
+  `useNodeTrust`·`useNodeTrustList`(1분마다), `parsePcrs`·`pcrsError`(서버 `check_pcrs`와 같은 규칙), `shortHex`.
+- 노드 개요 옆 칸 "호스트 신뢰" 카드(`NodeTrustCard.tsx`, 노드가 `host-trust`를 알고 위트니스가 아닐 때): 판정 칩·까닭·마지막 검사·
+  마지막 quote·AK 지문(앞뒤 8자, 풍선에 전체)·승인(누가·언제), 노드 사실 한 줄(TPM·측정 부팅·IMA·커널 lockdown·모듈 서명), 모드
+  off면 뜻과 설정 링크(`/settings#card-host-trust`). "PCR 비교" 서랍(`Sheet` lg — 번호·승인 값·지금 값, 바뀐 줄 `bg-danger-soft`와
+  "바뀜" 칩). 승인·다시 승인·거두기는 루트 `cluster.admin`만(`usePermissions().has("cluster.admin")` — 키 공급자 화면과 같은 길).
+  승인 대화상자는 `ConfirmDialog typeToConfirm={노드 이름}`(지문을 보임), 오류는 `errors.confirm_mismatch`·`errors.no_fresh_quote`
+  번역(+서버 detail). 성공하면 받은 뷰를 캐시에 넣고 목록 키만 `exact`로 무효화(접두가 같은 노드 키를 다시 읽으면 낡은 값이 옴 —
+  시험에서 찾음).
+- 노드 목록 "호스트 신뢰" 칩 열(priority 2, 풍선에 까닭): `trustCapable`일 때만 `GET /node-trust`를 묻고 `mode`가 off면 열이 없다 —
+  기존 시험의 노드는 기능이 없어 요청도 없다.
+- 설정 › 일반 "호스트 신뢰" 카드(`HostTrustSection.tsx`, order 10, `trustCapable`일 때): 모드 선택 카드(끔·감사·강제, 강제 경고 줄),
+  PCR 입력(기본이면 "기본" 배지, 입력 오류는 저장 전 막음). 저장 막대가 `PATCH /settings {host_trust: {mode, pcrs}}`; 400
+  `untrusted_nodes`면 `details.nodes`를 영향 목록으로 보인 확인 대화상자 "그래도 강제" → `force: true`로 다시(그때의 설정 revision).
+  409 `feature_unavailable`은 카드 위 오류. 설정 찾기 항목은 더하지 않음(잠금 모드 카드와 같음).
+- 보안 점검 문구 7(`host-tpm`·`measured-boot`·`ima`·`kernel-lockdown`·`module-sig`·`node-trust`·클러스터 `host-trust`), 클러스터
+  `host-trust` 칩의 이동 단추 → 설정 카드(`node-trust`는 기본 "노드 열기"). 경보 문구: `alertRunbook` 둘(시험이 모든 조건을 요구),
+  `alerts.condition` 이름 둘. 오류: `errorMessage`가 `no_node`의 설명에 `node_untrusted`가 있으면 `errors.noNodeUntrusted`(승인하라는
+  안내)를 덧붙인다. 감사 화면 문구 둘(`POST`·`DELETE /nodes/{key}/trust/approve` — `audit/describe.test.ts`가 모든 바꾸는 라우트를
+  요구). 경보 규칙 트리(`TREE_KINDS`)·간단 폼(`CONDITION_KINDS`)에는 넣지 않음 — 계획 103·104 조건과 같음(기본 규칙만).
+- 시험(vitest): `NodeTrustCard.test.tsx` 6(PCR 검사 표, 카드 값·사실, 서랍 바뀐 줄, 이름 입력 → 409 `no_fresh_quote` 글 → 다시 성공,
+  거두기, viewer에게 단추 없음·모드 off), `HostTrustSection.test.tsx` 2(모드·PCR 보내기·겹침 오류·`untrusted_nodes` → 강제,
+  `feature_unavailable`·위트니스·옛 노드 숨김), `NodesPage.test.tsx` 1(칩 열·off면 없음), `SecurityPage.test.tsx` 1(새 항목 이름·설정
+  링크), `i18n.test.ts` 1(`no_node` 덧붙임·새 오류 코드 두 언어). 전체 `pnpm test` 4169개 중 4168 통과 — 하나는 부하 속 시간 문턱
+  시험 `ClusterMapScene.perf`(따로 돌리면 8/8 통과, 첫 전체 실행의 다른 간헐 실패 6개도 따로 돌리면 통과). `pnpm lint`(eslint·
+  prettier)·`pnpm build`(tsc + vite) 통과. `bash packaging/tests/iso-test.sh` 통과, iso.yml 새 단계 셸은 shellcheck 통과.
+- 안내서 `docs/guide/security.md` "호스트 신뢰(TPM 원격 증명)" 절(막는 것·한계, 판정 표, 모드·enforce 영향·`untrusted_nodes`, TPM
+  준비·`[attest] tcti`·swtpm, 승인·다시 승인·거두기 순서, IMA 평가·lockdown·서명 체인·저장소 서명, 점검 7항목·경보), CLI·API 표 5줄,
+  웹 절. `docs/index.md` 설계·계획 줄과 진행 줄.
+- **설계와 다름(CI)**: Secure Boot 부팅 확인을 `ci.yml` `install-media`가 아니라 **`iso.yml`의 UEFI 경로**에 넣었다 — `install-media`가
+  켜는 ISO는 Alpine virt(shim 없음, Secure Boot 서명 체인이 없어 MS 키 펌웨어에서 켜지지 않음)이고, Orbivisor 설치 ISO(Debian netinst
+  리마스터 — shim(MS 서명) → GRUB → 커널)는 `iso.yml`만 만든다. 새 단계: `OVMF_CODE_4M.secboot.fd` + `OVMF_VARS_4M.ms.fd` 복사본,
+  `-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on`(제품의 Secure Boot VM과 같은 인자·파일), 설치기 init이
+  직렬 콘솔에 쓰는 "Starting system log daemon"(지난 UEFI 실행의 `install.log` 아티팩트에서 확인한 줄 — 커널 인자에 `quiet`가 있어
+  커널의 Secure Boot 줄은 나오지 않음)이 5분 안에 나오면 통과, 로그 `secboot.log`를 아티팩트에. `iso-test.sh`에 "EFI 부트 이미지
+  그대로"(고치는 파일에 EFI 경로 없음·`-boot_image any replay`). `iso.yml`은 PR마다 돌지 않는다(주 1회·수동·`ci-probe/**`·태그).
+- Rust는 고치지 않음(웹·문서·CI·셸 시험만).
+

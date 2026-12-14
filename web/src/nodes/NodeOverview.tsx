@@ -1,6 +1,6 @@
 // 노드 상세 "개요" 탭(계획 85-4, 진단 §3.4): "이 노드가 지금 어떤가"를 한 화면에 — 사용 타일 넷(CPU·메모리·디스크 I/O·네트워크,
 // 홈 노드 카드와 같은 5초 지표), 할당 막대(vCPU·메모리 — 오버커밋 한도가 있으면 할당 가능에 대어, 계획 86)와 디스크(파일시스템마다
-// 한 번), "이 노드가 죽으면"(계획 81) / 옆 칸: 이 노드의 VM 상위 5(CPU 순), 최근 작업, 하드웨어 한 줄.
+// 한 번), "이 노드가 죽으면"(계획 81) / 옆 칸: 이 노드의 VM 상위 5(CPU 순), 최근 작업, 하드웨어 한 줄, 호스트 신뢰(계획 105).
 import { lazy, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -32,6 +32,8 @@ import { loadEnergyStrings } from "@/energy/strings";
 import { badComponents, hardwareOf, TONE } from "@/hardware/model";
 import { formatBytes, formatCapacity, uuidTime } from "@/lib/format";
 import { nodeNow } from "@/nodes/live";
+import { NodeTrustCard } from "@/nodes/NodeTrustCard";
+import { HOST_TRUST_FEATURE } from "@/nodes/trust";
 import { useCapacity } from "@/physical/api";
 import { diskTotalText, nodeDisks } from "@/physical/disks";
 import { useTaskHref } from "@/tasks/taskLink";
@@ -99,6 +101,12 @@ export function NodeOverview({ node }: { node: Node }) {
           <DetailSlot stack={2}>
             <HardwareLine node={node} />
           </DetailSlot>
+          {/* 호스트 신뢰(계획 105): 기능 `host-trust`를 아는 노드만 */}
+          {!witness && (node.status.features ?? []).includes(HOST_TRUST_FEATURE) && (
+            <DetailSlot stack={2}>
+              <NodeTrustCard node={node} />
+            </DetailSlot>
+          )}
         </>
       }
     >

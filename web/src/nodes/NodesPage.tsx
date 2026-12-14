@@ -29,6 +29,7 @@ import { NodeInterfacesDialog } from "@/nodes/NodeInterfacesDialog";
 import { NodePeek } from "@/nodes/NodePeek";
 import { NodeUpdatesDialog } from "@/nodes/NodeUpdatesDialog";
 import { ThisNode } from "@/nodes/ThisNode";
+import { trustCapable, useNodeTrustList, VERDICT_TONE } from "@/nodes/trust";
 import { NodeSdnCell } from "@/sdn/chips";
 import { autoRecord, sdnBuiltin, strayNodes, useSdn } from "@/sdn/sdn";
 import { PoolStatus } from "@/storage/PoolStatus";
@@ -251,6 +252,9 @@ export function NodesPage() {
   const strays = strayNodes(sdn.data);
   // 전원 단계(계획 93-7): 모든 노드가 `dpm`을 알고 유지보수 노드가 있을 때만 `GET /dpm`을 묻는다
   const phases = usePowerPhases(nodes.data);
+  // 호스트 신뢰(계획 105): 위트니스 아닌 모든 노드가 `host-trust`를 알 때만 묻고, 모드가 off면 열이 없다
+  const trust = useNodeTrustList(trustCapable(nodes.data));
+  const trustOf = new Map((trust.data?.items ?? []).map((v) => [v.id, v]));
   const actions = useNodeActions();
   const [showingUpdates, setShowingUpdates] = useState<Node | null>(null);
   const [showingInterfaces, setShowingInterfaces] = useState<Node | null>(null);
@@ -366,6 +370,26 @@ export function NodesPage() {
       // VM 목록을 다 읽기 전에는 모른다.
       cell: (node) => (vms.isSuccess ? vmCount(node, vms.data) : "—"),
     },
+    ...(trust.data && trust.data.mode !== "off"
+      ? [
+          {
+            id: "trust",
+            header: t("nodes.trust.column"),
+            priority: 2,
+            value: (node: Node) => trustOf.get(node.id)?.verdict ?? "",
+            cell: (node: Node) => {
+              const view = trustOf.get(node.id);
+              return view ? (
+                <StatusChip tone={VERDICT_TONE[view.verdict]} title={view.reason ?? undefined}>
+                  {t(`nodes.trust.verdict.${view.verdict}`)}
+                </StatusChip>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              );
+            },
+          } satisfies Column<Node>,
+        ]
+      : []),
     // GPU 칩(계획 94-8b, `2× A100 · MIG`)은 GPU를 알린 노드가 하나라도 있을 때만 열로 — 없는 클러스터는 계획 94 전과 같은 표
     ...(nodes.data?.some((n) => nodeGpuChip(n) !== "")
       ? [

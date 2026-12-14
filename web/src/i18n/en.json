@@ -218,7 +218,10 @@
     "disk_not_encrypted": "An encrypted VM can use only encrypted disks.",
     "hardened_requires": "A hardened VM needs UEFI firmware, Secure Boot, a TPM and encryption, and no GPUs. Turn off hardened first to remove one of them.",
     "confirmation_required": "Confirm the change first.",
-    "feature_unavailable": "Not every node supports this yet; upgrade the nodes first."
+    "feature_unavailable": "Not every node supports this yet; upgrade the nodes first.",
+    "confirm_mismatch": "The typed name does not match.",
+    "no_fresh_quote": "The node has not answered the latest TPM challenge yet. Wait a few minutes (the leader asks every 10 minutes) and try again, and check that the node's TPM works.",
+    "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -2182,6 +2185,59 @@
       "releasedTitle": "Released with orbivisord lockdown release. Run orbivisord lockdown resume on the node to lock it again.",
       "error": "Lockdown error"
     },
+    "trust": {
+      "column": "Host trust",
+      "title": "Host trust",
+      "comparePcrs": "Compare PCRs",
+      "loadFailed": "Could not read the host trust state.",
+      "off": "Host trust is off: the leader does not check this node's TPM.",
+      "toSettings": "Open settings",
+      "verdict": {
+        "trusted": "Trusted",
+        "untrusted": "Untrusted",
+        "unapproved": "Not approved",
+        "unavailable": "No TPM attestation",
+        "unknown": "Unknown"
+      },
+      "checkedAt": "Last check",
+      "lastQuoteAt": "Last quote",
+      "akFingerprint": "TPM key (AK)",
+      "approval": "Approval",
+      "approvedBy": "by {{user}}",
+      "notApproved": "Not approved yet",
+      "approve": "Approve…",
+      "reapprove": "Approve again…",
+      "revoke": "Revoke approval…",
+      "approveTitle": "Approve node {{name}}?",
+      "approveDescription": "The node's TPM key and its current PCR values become the approved state. Approve only if you know the node booted the firmware, boot loader and kernel you expect; any later change makes it untrusted.",
+      "approveConfirm": "Approve",
+      "approveKey": "TPM key fingerprint:",
+      "revokeTitle": "Revoke the approval of {{name}}?",
+      "revokeDescription": "The node becomes not approved. While host trust is enforced it takes no new VMs until it is approved again; running VMs stay.",
+      "revokeConfirm": "Revoke",
+      "pcrsTitle": "PCRs of {{name}}",
+      "pcrsDescription": "Approved values next to the values the node reported last. A changed row means the firmware, boot loader or boot policy changed since the approval.",
+      "pcr": "PCR",
+      "approvedValue": "Approved",
+      "currentValue": "Current",
+      "changed": "Changed",
+      "facts": {
+        "tpm": "TPM",
+        "tpmVersion": "{{version}}",
+        "measuredBoot": "Measured boot",
+        "ima": "IMA",
+        "imaMode": {
+          "off": "off",
+          "measure": "measure",
+          "appraise_log": "appraise (log only)",
+          "appraise_enforce": "appraise (enforce)"
+        },
+        "lockdown": "Kernel lockdown",
+        "moduleSig": "Module signatures enforced",
+        "yes": "yes",
+        "no": "no"
+      }
+    },
     "address": "API address",
     "underlay": "Node-to-node address",
     "hypervisor": "Hypervisor",
@@ -3692,7 +3748,9 @@
       "node_power_off": "Node powered off",
       "overcommit_exceeded": "Over the overcommit limit (vCPU or memory)",
       "overcommit_exceeded_cpu": "Over the overcommit limit (vCPU)",
-      "overcommit_exceeded_memory": "Over the overcommit limit (memory)"
+      "overcommit_exceeded_memory": "Over the overcommit limit (memory)",
+      "node_untrusted": "Node not trusted (TPM attestation)",
+      "node_trust_unapproved": "Node not approved for host trust"
     },
     "metric": {
       "cpu": "CPU %",

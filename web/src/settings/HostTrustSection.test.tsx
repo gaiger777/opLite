@@ -1,0 +1,113 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import { HOST_TRUST_FEATURE } from "@/nodes/trust";
+import { SettingsPage } from "@/settings/SettingsPage";
+import { NODE } from "@/test/fixtures";
+import { mockLists, renderPage } from "@/test/render";
+import { apiUrl, server } from "@/test/server";
+
+const SETTINGS = {
+  id: "00000000-0000-0000-0000-000000000000",
+  name: "cluster",
+  revision: 3,
+  labels: {},
+  spec: { updates: { channel: "stable" } },
+  status: {},
+};
+
+function node(name: string, features = [HOST_TRUST_FEATURE]) {
+  return { ...NODE, id: name, name, status: { ...NODE.status, features } };
+}
+
+const saveAll = () =>
+  userEvent.click(
+    within(screen.getByRole("region", { name: "Save bar" })).getByRole("button", { name: "Save" }),
+  );
+
+beforeEach(() => {
+  server.use(
+    http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
+    http.get(apiUrl("/settings"), () => HttpResponse.json(SETTINGS)),
+  );
+});
+
+it("sends the mode and PCRs, and forces enforce after showing the untrusted nodes", async () => {
+  mockLists({ node: [node("node-a"), node("node-b")] });
+  const sent: unknown[] = [];
+  server.use(
+    http.patch(apiUrl("/settings"), async ({ request }) => {
+      const body = (await request.json()) as { host_trust: { force?: boolean } };
+      sent.push(body);
+      if (!body.host_trust.force) {
+        return HttpResponse.json(
+          {
+            code: "untrusted_nodes",
+            message: "VMs run on nodes that are not trusted (node-b)",
+            details: { nodes: [{ name: "node-b", reason: "unapproved" }] },
+          },
+          { status: 400 },
+        );
+      }
+      return HttpResponse.json({
+        ...SETTINGS,
+        revision: 4,
+        spec: { ...SETTINGS.spec, host_trust: { mode: "enforce", pcrs: [0, 4, 7] } },
+      });
+    }),
+  );
+  renderPage(<SettingsPage />, { path: "/settings" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  await user.click(within(card).getByRole("radio", { name: /Enforce/ }));
+  expect(within(card).getByRole("note")).toHaveTextContent(/Approve every node first/);
+  await user.click(within(card).getByRole("button", { name: "Change PCRs" }));
+  const input = within(card).getByLabelText("PCR numbers, separated by commas");
+  await user.clear(input);
+  await user.type(input, "0, 4, 4");
+  expect(within(card).getByRole("alert")).toHaveTextContent("A PCR is listed twice.");
+  await user.clear(input);
+  await user.type(input, "0, 4, 7");
+  await saveAll();
+  const dialog = await screen.findByRole("alertdialog", { name: "Enforce host trust anyway?" });
+  expect(within(dialog).getByText("node-b: unapproved")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Enforce anyway" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent).toEqual([
+    { host_trust: { mode: "enforce", pcrs: [0, 4, 7] } },
+    { host_trust: { mode: "enforce", pcrs: [0, 4, 7], force: true } },
+  ]);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+});
+
+it("explains a node that does not support host trust and hides the card on old clusters", async () => {
+  mockLists({ node: [node("node-a")] });
+  server.use(
+    http.patch(apiUrl("/settings"), () =>
+      HttpResponse.json(
+        { code: "feature_unavailable", message: 'node "x" does not support host-trust' },
+        { status: 409 },
+      ),
+    ),
+  );
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings" });
+  const user = userEvent.setup();
+  const card = await screen.findByRole("region", { name: "Host trust" });
+  await user.click(within(card).getByRole("radio", { name: /Audit/ }));
+  await saveAll();
+  expect(await within(card).findByRole("alert")).toHaveTextContent(
+    "Not every node supports this yet; upgrade the nodes first.",
+  );
+  unmount();
+  // 위트니스는 기능을 알리지 않아도 된다. 옛 노드가 하나라도 있으면 카드가 없다.
+  const witness = { ...node("w", []), spec: { ...NODE.spec, witness: true } };
+  mockLists({ node: [node("node-a"), witness] });
+  const { unmount: unmount2 } = renderPage(<SettingsPage />, { path: "/settings" });
+  expect(await screen.findByRole("region", { name: "Host trust" })).toBeInTheDocument();
+  unmount2();
+  mockLists({ node: [node("node-a"), node("old", [])] });
+  renderPage(<SettingsPage />, { path: "/settings" });
+  await screen.findByRole("region", { name: "Monitoring" });
+  expect(screen.queryByRole("region", { name: "Host trust" })).not.toBeInTheDocument();
+});

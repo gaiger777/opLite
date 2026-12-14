@@ -12,8 +12,10 @@ import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
 import { loadEnergyStrings } from "@/energy/strings";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
+import { trustCapable } from "@/nodes/trust";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
+import { HostTrustSection } from "@/settings/HostTrustSection";
 import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
@@ -100,6 +102,13 @@ function LockdownSlot({ write, order }: { write: boolean; order: number }) {
   return <LockdownSection write={write} order={order} />;
 }
 
+/** 호스트 신뢰 카드(계획 105): 위트니스 아닌 모든 노드가 기능 `host-trust`를 알 때만 */
+function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
+  const nodes = useList("node");
+  if (!trustCapable(nodes.data)) return null;
+  return <HostTrustSection write={write} order={order} />;
+}
+
 /**
  * 설정 › 일반(계획 80-8 — 설계 §6): 처음 설정 도우미, 카드 안 줄(현재 값·기본값/권장 배지·바꾸기·선택 카드), 아래 저장
  * 막대 하나, 설정 찾기(`/`). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고 admin만 바꾼다. 구독은 따로 화면이다.
@@ -158,6 +167,7 @@ export function SettingsPage() {
         <PrometheusSection write={write} order={7} />
         <EnergySlot write={write} order={8} />
         <LockdownSlot write={write} order={9} />
+        <HostTrustSlot write={write} order={10} />
         <SaveBar />
       </div>
     </SettingsDraftProvider>
