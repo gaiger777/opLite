@@ -47,6 +47,7 @@ export function Purposes({
   state,
   loading,
   last,
+  heading = true,
   onChoose,
   onQuick,
 }: {
@@ -56,6 +57,8 @@ export function Purposes({
   loading: boolean;
   /** 지난번에 고른 카드("바꾸기"로 돌아오면 그 카드에 초점) */
   last: Purpose | null;
+  /** 물음 제목을 그린다(창 안에서는 창 제목이 대신함) */
+  heading?: boolean;
   onChoose(p: Purpose, template?: string): void;
   /** 바로 만들기(그림을 거치지 않고 OS 템플릿·이름까지 정해 만듦) */
   onQuick(p: Purpose, template?: string): void;
@@ -90,7 +93,7 @@ export function Purposes({
       aria-busy={loading || undefined}
       className="flex flex-col gap-3"
     >
-      <h2 id="vb-purpose" className="text-base font-medium">
+      <h2 id="vb-purpose" className={heading ? "text-base font-medium" : "sr-only"}>
         {p("question")}
       </h2>
       <p className="text-sm text-muted-foreground">{p("intro")}</p>

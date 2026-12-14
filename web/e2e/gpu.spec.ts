@@ -53,6 +53,7 @@ test("makes a vGPU pool and a GPU VM on a fake GPU node", async ({ page }) => {
   // VM 빌더의 GPU 칸: 풀을 고르면 첫 프로필이 골라진다
   await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "Create VM", exact: true }).click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await expect(page).toHaveURL(/\/vms\/-new\?purpose=blank$/);
   await page.getByLabel("Name", { exact: true }).fill("ml");

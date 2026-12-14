@@ -238,6 +238,7 @@
       "intro": "Pick a use and the VM diagram fills with fitting CPU, memory, disks and network. The disks start empty, so on the next screen you pick the OS (a template or image, or an installer ISO). You can change anything later.",
       "chosen": "Use: {{name}}",
       "change": "Change",
+      "changeTitle": "Change what this VM runs",
       "size": "{{cores}} vCPU · {{memory}}",
       "pickTemplate": "Pick a template to deploy",
       "noTemplates": "No templates yet — turn a VM into a template and it shows here.",

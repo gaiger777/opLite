@@ -658,6 +658,7 @@ export function Chassis() {
   const bootText = boot.booting
     .map((d) => t(`vmBuilder.pic.boot.${d.kind}`, { n: d.index + 1 }))
     .join(" → ");
+  const cdFirst = boot.booting[0]?.kind === "cdrom";
   return (
     <section
       aria-label={t("vmBuilder.pic.title")}
@@ -681,18 +682,26 @@ export function Chassis() {
           <Compute />
           <Panel id="vm" quiet className="vb-box">
             <Head />
-            <ListPanel
-              list="disks"
-              icon={<HardDrive aria-hidden className="size-3.5" />}
-              addLabel={t("vmBuilder.pic.addDisk")}
-              addMax={Infinity}
-            />
-            <ListPanel
-              list="cdroms"
-              icon={<Disc aria-hidden className="size-3.5" />}
-              addLabel={t("vmBuilder.pic.addCdrom")}
-              addMax={MAX_CDROMS}
-            />
+            {/* 먼저 부팅하는 쪽(디스크·CD)을 위에 — 설치 ISO면 CD가 위 */}
+            {(cdFirst ? ["cdroms", "disks"] : ["disks", "cdroms"]).map((list) =>
+              list === "disks" ? (
+                <ListPanel
+                  key="disks"
+                  list="disks"
+                  icon={<HardDrive aria-hidden className="size-3.5" />}
+                  addLabel={t("vmBuilder.pic.addDisk")}
+                  addMax={Infinity}
+                />
+              ) : (
+                <ListPanel
+                  key="cdroms"
+                  list="cdroms"
+                  icon={<Disc aria-hidden className="size-3.5" />}
+                  addLabel={t("vmBuilder.pic.addCdrom")}
+                  addMax={MAX_CDROMS}
+                />
+              ),
+            )}
             {bootText && (
               <p className="px-1 text-xs text-muted-foreground">
                 {t("vmBuilder.pic.bootOrder", { order: bootText })}

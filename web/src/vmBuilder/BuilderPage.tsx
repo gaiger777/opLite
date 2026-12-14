@@ -1,5 +1,5 @@
-// VM 만들기 한 화면(계획 77-5 — 계획 71 빌더와 폼을 합침, 진단 §4.3): `/vms/-new`. 첫 단계는 용도 카드(`?purpose=` 없음),
-// 고르면 VM 구성도 화면이다 — 가운데 구성도에 VM 전체(CPU·메모리, 본체의 디스크·CD, 배치·NIC·첫 부팅·보호·펌웨어)가
+// VM 만들기 한 화면(계획 77-5 — 계획 71 빌더와 폼을 합침, 진단 §4.3): `/vms/-new`. 주소에 용도(`?purpose=`)가 없으면 리눅스
+// 서버로 바로 VM 구성도를 열고(막혀 있으면 용도 카드), 용도는 제목 옆 "바꾸기"의 카드 창에서 고른다. 구성도 화면이다 — 가운데 구성도에 VM 전체(CPU·메모리, 본체의 디스크·CD, 배치·NIC·첫 부팅·보호·펌웨어)가
 // 칸으로 있고 칸을 누르면 그 자리에 고르기 창이 열린다(`Chassis`·`Picker`), 오른쪽 고정 요약·검사(이름·폴더·놓일 노드의 여유
 // 막대·서버 미리 확인·만들기), 고급은 오른쪽 서랍. 값은 폼과 같은 `VmFormValues`이고 요청도 같은 함수(`requests`)다. 1280px
 // 이상은 한 화면(구성도와 검사 결과만 안에서 스크롤), 그 밑은 차례대로 쌓고(이름·폴더 → 구성도 → 요약) 만들기는 페이지 아래
@@ -15,6 +15,7 @@ import { useList } from "@/api/live";
 import { usePermissions, usePermissionsReady } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { archOf, useCpuModels } from "@/cpu/cpu";
 import { folderTree } from "@/folders/folders";
 import { isTemplate } from "@/templates/templates";
@@ -98,7 +99,9 @@ const STYLE = `
 .vb .cx-hit{padding:.375rem .625rem}
 .cx-panel[data-open],.vb-row[data-open]{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in oklab,var(--brand) 18%,transparent)}
 .cx-panel[data-flash],.vb-row[data-flash]{border-color:var(--brand);background:color-mix(in oklab,var(--brand) 7%,var(--card))}
-.vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;gap:.5rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
+.vb .vb-box{padding:1rem;gap:.875rem}
+.vb-box>.cx-panel{padding:.75rem .875rem}
+.vb-box{border-width:2px;border-color:color-mix(in oklab,var(--foreground) 22%,transparent);border-radius:1rem;background:color-mix(in oklab,var(--muted) 45%,var(--card))}
 .vb-box>.cx-panel{box-shadow:none}
 .vb-head{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;min-width:0;border-radius:.625rem;background:var(--card);border:1px solid var(--border);padding:.5rem .625rem}
 .vb-led{width:.5rem;height:.5rem;border-radius:9999px;background:var(--border)}
@@ -136,6 +139,9 @@ export function BuilderPage() {
 }
 
 /** 주소의 용도(`?purpose=`) — 모르는 값은 없음(카드부터) */
+/** 주소에 용도가 없을 때 바로 여는 용도 */
+const DEFAULT_PURPOSE: Purpose = "linux";
+
 function purposeOf(params: URLSearchParams): Purpose | null {
   const p = params.get("purpose");
   return PURPOSES.find((x) => x === p) ?? null;
@@ -202,6 +208,12 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   }, [flashing]);
   // 주소로 바로 연 용도(`?purpose=linux`)는 세상을 읽은 뒤 한 번 얹는다(카드에서 고르면 그때 얹음).
   const [applied, setApplied] = useState<Purpose | null>(null);
+  // 용도 카드 창("바꾸기")
+  const [choosing, setChoosing] = useState(false);
+  // 용도 없는 주소에서 리눅스 서버를 얹었는지 — 저절로 얹은 것은 OS 고르기 창을 열지 않는다
+  const quietStart = useRef(false);
+  // 용도 창에서 고른 용도(주소가 아직 따라오지 않음)
+  const choosingFor = useRef<Purpose | null>(null);
   const s = hist.present;
   const cpu = useCpuModels(archOf(s.values.machine), readsNodes);
   // 클러스터 CPU 기준이 있으면 새 VM의 기본 모델은 `cluster`다(계획 63 §13 — 폼과 같음). 새 틀은 모두 `fresh()`에서
@@ -299,7 +311,11 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     setSaid(t("vmBuilder.purpose.started", { name: t(`vmBuilder.purpose.${p}.title`) }));
     return os ? "os" : "compute";
   };
-  if (asked && asked !== applied && loaded) {
+  // 용도 창에서 고른 뒤 주소가 따라오기 전의 그리기는 옛 주소의 용도를 다시 얹지 않는다
+  if (choosingFor.current !== null && choosingFor.current === asked) {
+    choosingFor.current = null;
+  }
+  if (asked && asked !== applied && loaded && choosingFor.current === null) {
     // 주소의 용도를 쓸 수 없으면(막힌 카드·없는 템플릿) 카드 화면으로 돌아가 까닭을 알린다(리뷰 S2).
     const why =
       asked === "template"
@@ -321,11 +337,31 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       });
     } else {
       start(asked, templateId);
+      // 저절로 연 리눅스 서버는 OS 고르기 창을 열지 않는다(그리기가 두 번 돌아도 같게 — 사용자가 고르면 끔)
+      if (quietStart.current) {
+        select(null);
+      }
     }
   }
-  /** 카드를 골랐다: 새 틀에 그 용도를 얹고 주소에 적는다(뒤로 가면 카드). */
+  // 용도 없는 주소: 세상을 읽으면 리눅스 서버로 바로 연다(주소를 바꿔 적음 — 뒤로 가기가 카드로 돌아가지 않게).
+  // 막혀 있으면(만들 권한·부품 없음) 카드 화면과 까닭을 그대로 보인다.
+  const autoBlocked = !asked && loaded && !!purposeBlocked(DEFAULT_PURPOSE, fresh(), ctx);
+  const goDefault = !asked && loaded && !autoBlocked;
+  useEffect(() => {
+    if (!goDefault) {
+      return;
+    }
+    quietStart.current = true;
+    const next = new URLSearchParams(params);
+    next.set("purpose", DEFAULT_PURPOSE);
+    setParams(next, { replace: true });
+  }, [goDefault, params, setParams]);
+  /** 카드를 골랐다: 새 틀에 그 용도를 얹고 주소에 적는다. */
   const choose = (p: Purpose, template?: string) => {
     setRefused(null);
+    setChoosing(false);
+    quietStart.current = false;
+    choosingFor.current = p;
     // 그림의 첫 칸에 초점 — 그린 뒤에(OS 고르기 창은 열 때 스스로 제목에 초점을 준다)
     const heading = start(p, template);
     if (heading !== "os") {
@@ -404,20 +440,21 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   useEffect(() => () => abort.current?.abort(), []);
 
   // 끝난 뒤 초점(설계 §6.1): 옮긴 블록이나 뺀 목록의 제목, 용도를 고른 뒤 첫 칸 제목
-  useEffect(() => {
+  const focusPending = () => {
     const to = focusTo.current;
     if (to) {
       const el =
         "block" in to
           ? document.querySelector<HTMLElement>(`[data-block="${to.block}"]`)
           : document.getElementById(`vb-${to.heading}`);
-      // 아직 그리지 않았으면(주소가 바뀐 뒤 그림이 그려짐) 다음 그리기에서 다시
-      if (el) {
-        el.focus();
+      // 아직 그리지 않았거나(주소가 바뀐 뒤 그림이 그려짐) 닫히는 용도 창이 초점을 쥐고 있으면 다음에 다시
+      el?.focus();
+      if (el && document.activeElement === el) {
         focusTo.current = null;
       }
     }
-  });
+  };
+  useEffect(focusPending);
 
   /** 만든 규칙을 지운다(같은 이름을 지우는 중이면 그것을 기다림). 이미 없으면(404) 지운 셈이다. */
   const dropRule = useCallback((name: string): Promise<void> => {
@@ -661,6 +698,9 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       return;
     }
     setRefused(null);
+    setChoosing(false);
+    quietStart.current = false;
+    choosingFor.current = p;
     setApplied(p);
     setAutoModel(base.values.model);
     setHist({ past: [], present: next });
@@ -706,8 +746,15 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
               <span>
                 {t("vmBuilder.purpose.chosen", { name: t(`vmBuilder.purpose.${purpose}.title`) })}
               </span>
-              <Button variant="link" size="sm" className="h-auto px-1" asChild>
-                <Link to={{ search: withoutPurpose(params) }}>{t("vmBuilder.purpose.change")}</Link>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto px-1"
+                aria-haspopup="dialog"
+                onClick={() => setChoosing(true)}
+              >
+                {t("vmBuilder.purpose.change")}
               </Button>
             </p>
           )}
@@ -731,7 +778,9 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
           </div>
         </div>
         <Announcer text={said} />
-        {!purpose ? (
+        {!purpose && !asked && !autoBlocked ? (
+          <ListPending error={undefined} />
+        ) : !purpose ? (
           <>
             {refused && (
               <p role="alert" className="text-sm" data-level="warn">
@@ -773,6 +822,28 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
             )}
           </>
         )}
+        {choosing && (
+          <Dialog open onOpenChange={(open) => !open && setChoosing(false)}>
+            <DialogContent
+              className="max-h-[90dvh] overflow-y-auto sm:max-w-6xl"
+              // 고른 뒤 초점은 그림의 첫 칸(또는 OS 고르기 창)으로 — 창이 "바꾸기"로 돌려주지 않게
+              onCloseAutoFocus={(e) => {
+                e.preventDefault();
+                focusPending();
+              }}
+            >
+              <DialogTitle>{t("vmBuilder.purpose.changeTitle")}</DialogTitle>
+              <Purposes
+                state={fresh()}
+                loading={!loaded || busy}
+                last={applied}
+                heading={false}
+                onChoose={choose}
+                onQuick={quick}
+              />
+            </DialogContent>
+          </Dialog>
+        )}
         {code && <CodeSheet onClose={() => setCode(false)} />}
         {creating && (
           <CreateHereHost
@@ -806,15 +877,6 @@ function waitsForName(p: Problem, s: BuilderState): boolean {
   return (
     p.key === "vmForm.errors.volume" && s.autoNames[i] === true && s.values.disks[i]?.volume === ""
   );
-}
-
-/** 용도 없는 주소(카드로 돌아가기 — 폴더 등 다른 쿼리는 지킴) */
-function withoutPurpose(params: URLSearchParams): string {
-  const next = new URLSearchParams(params);
-  next.delete("purpose");
-  next.delete("template");
-  const q = next.toString();
-  return q ? `?${q}` : "";
 }
 
 /** 되돌리기 단추 */

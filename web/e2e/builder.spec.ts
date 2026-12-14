@@ -29,7 +29,9 @@ async function openCreate(page: Page) {
   await openItem(page, "Virtual machines");
   await page.getByRole("link", { name: "Create VM", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "What will this VM run?" })).toBeVisible();
+  // 용도 없는 주소는 리눅스 서버로 바로 열린다 — 용도는 "Change"의 카드 창에서
+  await expect(page.getByText("Use: Linux server")).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await expect(page).toHaveURL(/\/vms\/-new\?purpose=blank$/);
 }
@@ -225,8 +227,9 @@ test("builds a VM with the keyboard only", async ({ page }) => {
 test("builds a VM at phone width from the bottom-sheet pickers", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
-  // 휴대폰 폭의 사이드바는 메뉴 단추 뒤에 있다 — 만들기 주소로 바로 가서 용도 카드를 누른다.
+  // 휴대폰 폭의 사이드바는 메뉴 단추 뒤에 있다 — 만들기 주소로 바로 가서 용도 창의 카드를 누른다.
   await page.goto("/vms/-new");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("button", { name: /^Blank VM/ }).click();
   await page.getByLabel("Name", { exact: true }).fill("b3");
   await page.getByRole("button", { name: "Memory (GiB) 4 GiB", exact: true }).click();

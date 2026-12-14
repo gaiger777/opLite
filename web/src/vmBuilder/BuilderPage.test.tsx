@@ -59,6 +59,12 @@ function open(purpose = "blank", query = "") {
   });
 }
 
+/** 용도 카드 창을 연다 — 용도 없는 주소는 리눅스 서버로 바로 열리므로 제목 옆 "바꾸기"로 */
+async function cards(change = "Change") {
+  await userEvent.click(await screen.findByRole("button", { name: change }));
+  return screen.findByRole("dialog");
+}
+
 const slot = (name: string | RegExp) => screen.getByRole("group", { name });
 /** 줄(디스크·CD·NIC)의 고르기 창 단추(이름이 칸 이름으로 시작 — 동작 단추는 "Actions for …") */
 const block = (name: string) =>
@@ -110,12 +116,17 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("starts with the use cards, then shows the whole VM in the center with no parts box, without axe violations", async () => {
+it("opens as a Linux server, offers the use cards under Change, then shows the whole VM in the center with no parts box, without axe violations", async () => {
   world();
   const first = open("");
   expect(
     await screen.findByRole("heading", { name: "Create a virtual machine" }),
   ).toBeInTheDocument();
+  // 용도 없는 주소는 카드 화면 없이 리눅스 서버로 바로 열고 주소에 적는다(OS 고르기 창은 저절로 열지 않음).
+  expect(await screen.findByText("Use: Linux server")).toBeInTheDocument();
+  expect(first.router.state.location.search).toBe("?purpose=linux");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await cards();
   expect(screen.getByRole("heading", { name: "What will this VM run?" })).toBeInTheDocument();
   // 카드마다 기본 크기, 템플릿 카드는 안에서 템플릿을 고른다.
   expect(screen.getByRole("button", { name: /^Database/ })).toHaveTextContent(
@@ -171,6 +182,7 @@ it("starts with the use cards, then shows the whole VM in the center with no par
 it("fills the picture from a use card and goes back to the cards", async () => {
   world();
   const { router } = open("");
+  await cards();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^Windows 11 or Server/ }));
   await user.keyboard("{Escape}");
@@ -188,8 +200,8 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   expect(within(slot(/^CPU & memory/)).getByText("4 vCPU · 16 GiB · CPU host")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(within(slot(/^CPU & memory/)).getByText("4 vCPU · 8 GiB · CPU host")).toBeInTheDocument();
-  await user.click(screen.getByRole("link", { name: "Change" }));
-  expect(router.state.location.search).toBe("");
+  await cards();
+  expect(router.state.location.search).toBe("?purpose=windows");
   expect(
     await screen.findByRole("heading", { name: "What will this VM run?" }),
   ).toBeInTheDocument();
@@ -197,6 +209,11 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   await user.click(screen.getByRole("button", { name: /^Install from ISO/ }));
   expect(block("CD drive 1 (—)")).toHaveTextContent("empty · Boot from this CD first");
   expect(screen.getByText("Boot order: CD 1 → Disk 1")).toBeInTheDocument();
+  // 먼저 부팅하는 CD 드라이브 칸이 디스크 칸 위에 있다
+  expect(
+    slot("CD drives").compareDocumentPosition(slot(/^Disks \(top boots first\)/)) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   await choose(user, block("CD drive 1 (—)"), "CD drive 1 (—)", "alpine");
   expect(block("CD drive 1 (alpine)")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /^CD drive \d/ })).toHaveLength(1);
@@ -1209,6 +1226,7 @@ it("reads in Korean", async () => {
   await i18n.changeLanguage("ko");
   world();
   open("");
+  await cards("바꾸기");
   expect(await screen.findByRole("heading", { name: "무엇을 돌릴 VM인가요?" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /^리눅스 서버/ }));
   expect(screen.getByRole("button", { name: "만들기" })).toBeInTheDocument();
@@ -1229,6 +1247,7 @@ describe("after the review of plan 77-5", () => {
   it("opens the OS picker over the picture after a Linux card, moves focus there and says so", async () => {
     world();
     const { container } = open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Linux server/ }));
     const heading = await screen.findByRole("heading", { name: "Pick the OS" });
@@ -1252,6 +1271,7 @@ describe("after the review of plan 77-5", () => {
   it("starts a Linux card from a template, keeping the card's size", async () => {
     world();
     open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Database/ }));
     await user.click(await screen.findByRole("option", { name: /^tmpl/ }));
@@ -1272,6 +1292,7 @@ describe("after the review of plan 77-5", () => {
       }),
     );
     open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Create now: web (tmpl)" }));
     expect(await screen.findByText("moved")).toBeInTheDocument();
@@ -1290,6 +1311,7 @@ describe("after the review of plan 77-5", () => {
       }),
     );
     open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^From a template/ }));
     await user.click(screen.getByRole("button", { name: "Create now: tmpl-2" }));
@@ -1301,6 +1323,7 @@ describe("after the review of plan 77-5", () => {
     world();
     mockLists({ vm: [] });
     open("");
+    await cards();
     await screen.findByRole("button", { name: /^Web server/ });
     await waitFor(() => expect(screen.getByRole("button", { name: /^Web server/ })).toBeEnabled());
     expect(screen.queryByRole("button", { name: /^Create now/ })).toBeNull();
@@ -1319,6 +1342,7 @@ describe("after the review of plan 77-5", () => {
       }),
     );
     const { queryClient } = open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Windows 11 or Server/ }));
     const picker = screen.getByRole("dialog", { name: "Pick the OS" });
@@ -1359,6 +1383,7 @@ describe("after the review of plan 77-5", () => {
       }),
     );
     const { queryClient } = open("");
+    await cards();
     const user = userEvent.setup();
     const card = await screen.findByRole("button", { name: /^Windows 11 or Server/ });
     await waitFor(() => expect(card).toBeEnabled());
@@ -1399,7 +1424,7 @@ describe("after the review of plan 77-5", () => {
     });
   });
 
-  it("does not let a card be pressed before the lists are read", async () => {
+  it("waits for the lists before opening as a Linux server", async () => {
     world();
     let release!: () => void;
     const late = new Promise<void>((r) => (release = r));
@@ -1409,12 +1434,15 @@ describe("after the review of plan 77-5", () => {
         return HttpResponse.json({ revision: 1, items: [CEPH, LOCAL] });
       }),
     );
-    open("");
-    const card = await screen.findByRole("button", { name: /^Linux server/ });
-    expect(card).toBeDisabled();
-    expect(screen.getByText("Reading pools, networks and templates…")).toBeInTheDocument();
+    const { router } = open("");
+    // 다 읽기 전에는 리눅스 서버를 얹지 않는다(기본 풀·네트워크를 고르지 못함)
+    await screen.findByRole("heading", { name: "Create a virtual machine" });
+    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
+    expect(router.state.location.search).toBe("");
     release();
-    await waitFor(() => expect(card).toBeEnabled());
+    await screen.findByText("Use: Linux server");
+    const card = (await cards()).querySelector<HTMLButtonElement>('[data-purpose="linux"]')!;
+    expect(card).toBeEnabled();
     expect(card).toHaveTextContent("2 vCPU · 4 GiB · disk 20 GiB");
   });
 
@@ -1433,6 +1461,7 @@ describe("after the review of plan 77-5", () => {
       ),
     );
     open("");
+    await cards();
     const card = await screen.findByRole("button", { name: /^Linux server/ });
     await waitFor(() => expect(card).toHaveTextContent("no disk (no pool permission)"));
     await userEvent.click(card);
@@ -1456,6 +1485,7 @@ describe("after the review of plan 77-5", () => {
       ),
     );
     open("");
+    await cards();
     const user = userEvent.setup();
     const card = await screen.findByRole("button", { name: /^Blank VM/ });
     await waitFor(() => expect(card).toBeEnabled());
@@ -1527,6 +1557,7 @@ describe("after the review of plan 77-5", () => {
   it("starts the undo history at the card and keeps the typed name when changing the card", async () => {
     world();
     const { router } = open("");
+    await cards();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /^Blank VM/ }));
     // 초점은 그림의 첫 칸 제목으로(눌린 카드가 사라져도 길을 잃지 않음)
@@ -1535,8 +1566,8 @@ describe("after the review of plan 77-5", () => {
     );
     expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
     await user.type(screen.getByLabelText("Name"), "keep");
-    await user.click(screen.getByRole("link", { name: "Change" }));
-    expect(router.state.location.search).toBe("");
+    await cards();
+    expect(router.state.location.search).toBe("?purpose=blank");
     // 지난 카드에 초점이 돌아온다.
     await waitFor(() => expect(screen.getByRole("button", { name: /^Blank VM/ })).toHaveFocus());
     await user.click(screen.getByRole("button", { name: /^Install from ISO/ }));
@@ -1559,6 +1590,7 @@ describe("after the review of plan 77-5", () => {
       ),
     );
     open("");
+    await cards();
     expect(
       await screen.findByText(/You have no folder where you may create VMs/),
     ).toBeInTheDocument();
