@@ -1,0 +1,815 @@
+//! 호스트 신뢰(계획 105 §3.3–3.5): 리더 루프와 API.
+//!
+//! - 리더([`HostTrustKeeper`]·한 틱은 [`HostTrustTicker`]): 설정 `host_trust.mode`가 off가 아니고 위트니스 아닌 모든 노드가
+//!   기능 `host-trust`를 알리는 동안, 노드마다 10분에 한 번 `NodeTrust.status.challenge`(32바이트 난수)를 쓰고(없으면
+//!   `NodeTrust`를 만든다) 노드가 `NodeStatus.attestation`으로 답한 quote를 [`attest::verify`]로 판정한다([`evaluate`]).
+//!   상태는 판정·까닭·바뀐 PCR·검증한 quote 시각이 바뀔 때와 challenge를 쓸 때만 쓴다.
+//! - API: `GET /nodes/{key}/trust`(판정과 PCR 비교 표), `GET /node-trust`(볼 수 있는 노드 모두 — 목록 화면·CLI `TRUST` 열),
+//!   `POST /nodes/{key}/trust/approve`(루트 `cluster.admin`, 이름 확인), `DELETE /nodes/{key}/trust/approve`(승인 취소).
+//! - 강제(`enforce`)는 스케줄러의 [`crate::scheduler::Inventory`]가 신뢰되지 않은 노드를 거른다([`untrusted_nodes`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_types::attest;
+use orbivisor_types::host_trust::{
+    Challenge, HostTrustMode, NodeTrust, NodeTrustSpec, NodeTrustStatus, TrustApproval,
+    TrustVerdict,
+};
+use orbivisor_types::node::{HOST_TRUST, Node, NodeSpec};
+use orbivisor_types::resource::Resource;
+use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::audit::AuditNote;
+use crate::auth::Principal;
+use crate::error::{ApiError, Json};
+use crate::resources::lookup;
+use crate::state::AppState;
+
+/// 판정의 시간 문턱(유닉스 ms). 시험이 줄여 쓴다.
+#[derive(Debug, Clone, Copy)]
+pub struct TrustTiming {
+    /// 노드마다 새 challenge를 쓰는 간격(10분)
+    pub challenge_every_ms: i64,
+    /// challenge 뒤 노드의 답을 기다리는 시간(2분) — 그동안은 앞 판정을 그대로 둔다.
+    pub answer_wait_ms: i64,
+    /// 답이 없어도 `trusted`를 두는 시간(마지막 판정부터 15분 — 노드 재시작·느린 TPM)
+    pub trusted_grace_ms: i64,
+}
+
+impl Default for TrustTiming {
+    fn default() -> Self {
+        Self {
+            challenge_every_ms: 10 * 60_000,
+            answer_wait_ms: 2 * 60_000,
+            trusted_grace_ms: 15 * 60_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HostTrustKeeperConfig {
+    /// 리더가 판정을 다시 보는 간격
+    pub tick: Duration,
+    pub timing: TrustTiming,
+}
+
+impl Default for HostTrustKeeperConfig {
+    fn default() -> Self {
+        Self {
+            tick: Duration::from_secs(15),
+            timing: TrustTiming::default(),
+        }
+    }
+}
+
+/// 호스트 신뢰 반복 작업. 모든 노드에서 띄우고 리더인 노드에서만 일한다.
+pub struct HostTrustKeeper {
+    shutdown: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl HostTrustKeeper {
+    pub fn spawn(state: Arc<AppState>, config: HostTrustKeeperConfig) -> Self {
+        let (shutdown, rx) = oneshot::channel();
+        Self {
+            shutdown,
+            task: tokio::spawn(run(state, config, rx)),
+        }
+    }
+
+    pub async fn shutdown(self) {
+        let _ = self.shutdown.send(());
+        let _ = self.task.await;
+    }
+}
+
+async fn run(
+    state: Arc<AppState>,
+    config: HostTrustKeeperConfig,
+    mut shutdown: oneshot::Receiver<()>,
+) {
+    let mut interval = tokio::time::interval(config.tick);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let ticker = HostTrustTicker {
+        state: state.clone(),
+        timing: config.timing,
+    };
+    let mut leading = false;
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => return,
+            _ = interval.tick() => {}
+        }
+        let cluster = &state.cluster;
+        if cluster.members().leader != Some(cluster.id()) {
+            leading = false;
+            continue;
+        }
+        // 새 리더는 앞 커밋을 다 적용한 뒤에 본다.
+        if !leading {
+            if cluster.read_barrier().await.is_err() {
+                continue;
+            }
+            leading = true;
+        }
+        tokio::select! {
+            _ = &mut shutdown => return,
+            _ = Box::pin(ticker.tick_once()) => {}
+        }
+    }
+}
+
+/// 한 틱의 일(시험이 직접 부른다)
+pub struct HostTrustTicker {
+    state: Arc<AppState>,
+    pub timing: TrustTiming,
+}
+
+impl HostTrustTicker {
+    pub fn new(state: Arc<AppState>) -> Self {
+        Self {
+            state,
+            timing: TrustTiming::default(),
+        }
+    }
+
+    /// 지금 시각으로 [`Self::tick_at`]
+    pub async fn tick_once(&self) -> bool {
+        self.tick_at(now_ms()).await
+    }
+
+    /// 리더면 노드마다 challenge를 내고 판정해 바뀐 `NodeTrust`만 쓴다. 쓴 것이 있으면 참. 리더가 아니거나, 모드가
+    /// off거나, 기능을 모르는 노드가 있거나, 읽지 못하면 아무것도 하지 않는다.
+    pub async fn tick_at(&self, now: i64) -> bool {
+        let cluster = &self.state.cluster;
+        if cluster.members().leader != Some(cluster.id()) {
+            return false;
+        }
+        let Ok(settings) = crate::settings::current(cluster) else {
+            return false;
+        };
+        let policy = settings.spec.host_trust();
+        if policy.mode == HostTrustMode::Off {
+            return false;
+        }
+        let (Ok((_, nodes)), Ok((_, trusts))) =
+            (cluster.list::<NodeSpec>(), cluster.list::<NodeTrustSpec>())
+        else {
+            return false;
+        };
+        let nodes: Vec<&Node> = nodes.iter().filter(|n| !n.spec.witness).collect();
+        if nodes.is_empty() || !nodes.iter().all(|n| advertises(n)) {
+            return false;
+        }
+        let mut wrote = false;
+        for node in nodes {
+            let existing = trusts.iter().find(|t| t.id == node.id);
+            let prev = existing.map(|t| t.status.clone()).unwrap_or_default();
+            let mut next = prev.clone();
+            if next
+                .challenge
+                .as_ref()
+                .is_none_or(|c| now - c.issued_at >= self.timing.challenge_every_ms)
+            {
+                let Some(challenge) = new_challenge(now) else {
+                    return wrote;
+                };
+                next.challenge = Some(challenge);
+            }
+            let approved = existing.and_then(|t| t.spec.approved.as_ref());
+            next = evaluate(&next, approved, node, &policy.pcrs, now, &self.timing);
+            let result = match existing {
+                None => {
+                    let mut trust: NodeTrust = Resource::new(&node.name, NodeTrustSpec::default());
+                    trust.id = node.id;
+                    trust.status = next;
+                    cluster.create(&trust).await
+                }
+                Some(_) if next == prev => continue,
+                // 승인 API가 그사이 쓴 것을 덮지 않는다(다음 틱에 다시 본다).
+                Some(t) => {
+                    cluster
+                        .update_status_checked::<NodeTrustSpec>(t.id, t.revision, &next)
+                        .await
+                }
+            };
+            match result {
+                Ok(_) => wrote = true,
+                Err(e) => {
+                    tracing::debug!(node = %node.name, error = %e, "cannot write the node trust")
+                }
+            }
+        }
+        wrote
+    }
+}
+
+/// 노드가 기능 `host-trust`를 알린다.
+fn advertises(node: &Node) -> bool {
+    node.status.features.iter().any(|f| f == HOST_TRUST)
+}
+
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// 새 challenge(32바이트 난수 hex)
+fn new_challenge(now: i64) -> Option<Challenge> {
+    let mut nonce = [0u8; 32];
+    SystemRandom::new().fill(&mut nonce).ok()?;
+    Some(Challenge {
+        nonce: attest::hex(&nonce),
+        issued_at: now,
+    })
+}
+
+/// 노드에 TPM 2.0이 없거나 quote를 만들 수 없으면 그 까닭(`unavailable`). 사실을 알리지 않은 노드는 모른다(None).
+fn tpm_unavailable(node: &Node) -> Option<&'static str> {
+    let security = node.status.security.as_ref()?;
+    match &security.tpm {
+        Some(t) if !t.present => return Some("the node has no TPM"),
+        Some(t) if t.version.as_deref().is_some_and(|v| v != "2.0") => {
+            return Some("the node's TPM is not a TPM 2.0");
+        }
+        _ => {}
+    }
+    (security.attest_ready == Some(false))
+        .then_some("the node cannot make TPM quotes (no attestation key)")
+}
+
+/// 노드 하나의 판정(설계 §3.3). `prev`의 challenge에 노드가 답한 quote가 있으면 검증하고, 없으면 challenge 뒤
+/// `answer_wait_ms` 동안은 앞 판정을 두고, 그 뒤에는 `unknown`이다 — 앞 판정이 `trusted`면 마지막 판정부터
+/// `trusted_grace_ms`까지는 그대로. 판정·까닭·바뀐 PCR·quote 시각이 바뀌면 `checked_at`을 `now`로 한다.
+pub(crate) fn evaluate(
+    prev: &NodeTrustStatus,
+    approved: Option<&TrustApproval>,
+    node: &Node,
+    pcrs: &[u8],
+    now: i64,
+    timing: &TrustTiming,
+) -> NodeTrustStatus {
+    let (verdict, reason, changed, last_quote_at) = if let Some(why) = tpm_unavailable(node) {
+        (
+            TrustVerdict::Unavailable,
+            Some(why.to_string()),
+            Vec::new(),
+            prev.last_quote_at,
+        )
+    } else {
+        let Some(challenge) = &prev.challenge else {
+            return prev.clone();
+        };
+        match &node.status.attestation {
+            Some(att) if att.nonce.eq_ignore_ascii_case(&challenge.nonce) => {
+                let out = attest::verify(approved, challenge, att, pcrs);
+                (out.verdict, out.reason, out.changed_pcrs, Some(att.at))
+            }
+            _ => {
+                if now - challenge.issued_at < timing.answer_wait_ms {
+                    return prev.clone();
+                }
+                if prev.verdict == TrustVerdict::Trusted
+                    && prev
+                        .checked_at
+                        .is_some_and(|c| now - c < timing.trusted_grace_ms)
+                {
+                    return prev.clone();
+                }
+                (
+                    TrustVerdict::Unknown,
+                    Some("no quote for the latest challenge".to_string()),
+                    Vec::new(),
+                    prev.last_quote_at,
+                )
+            }
+        }
+    };
+    let mut next = prev.clone();
+    if (verdict, &reason, &changed, last_quote_at)
+        != (
+            prev.verdict,
+            &prev.reason,
+            &prev.changed_pcrs,
+            prev.last_quote_at,
+        )
+    {
+        next.verdict = verdict;
+        next.reason = reason;
+        next.changed_pcrs = changed;
+        next.last_quote_at = last_quote_at;
+        next.checked_at = Some(now);
+    }
+    next
+}
+
+/// enforce 모드일 때 VM을 새로 받지 못하는 노드(위트니스 빼고 판정이 `trusted`가 아닌 노드) → 까닭. 모드가 enforce가
+/// 아니면 비었다.
+pub(crate) fn untrusted_nodes(
+    cluster: &Cluster,
+    mode: HostTrustMode,
+    nodes: &[Node],
+) -> Result<BTreeMap<Uuid, String>, ClusterError> {
+    if mode != HostTrustMode::Enforce {
+        return Ok(BTreeMap::new());
+    }
+    let trusts: BTreeMap<Uuid, NodeTrustStatus> = cluster
+        .list::<NodeTrustSpec>()?
+        .1
+        .into_iter()
+        .map(|t| (t.id, t.status))
+        .collect();
+    Ok(nodes
+        .iter()
+        .filter(|n| !n.spec.witness)
+        .filter_map(|n| {
+            let status = trusts.get(&n.id).cloned().unwrap_or_default();
+            (status.verdict != TrustVerdict::Trusted).then(|| (n.id, why_not_trusted(&status)))
+        })
+        .collect())
+}
+
+/// 신뢰되지 않은 까닭 글: 까닭이 있으면 그것, 없으면 판정
+fn why_not_trusted(status: &NodeTrustStatus) -> String {
+    match &status.reason {
+        Some(r) => format!("{} ({r})", status.verdict.as_str()),
+        None => status.verdict.as_str().to_string(),
+    }
+}
+
+/// 노드 id → 판정(보안 기준 점검의 입력)
+pub(crate) fn verdicts(cluster: &Cluster) -> Result<BTreeMap<Uuid, TrustVerdict>, ClusterError> {
+    Ok(cluster
+        .list::<NodeTrustSpec>()?
+        .1
+        .into_iter()
+        .map(|t| (t.id, t.status.verdict))
+        .collect())
+}
+
+/// 지운 노드의 `NodeTrust`도 지운다.
+pub(crate) async fn delete_with_node(state: &AppState, node: &Node) -> Result<(), ApiError> {
+    if state.cluster.get::<NodeTrustSpec>(node.id)?.is_some() {
+        match state.cluster.delete::<NodeTrustSpec>(node.id, None).await {
+            Ok(_) | Err(ClusterError::Rejected(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// AK 공개 키의 지문: 비압축 P-256 점(65바이트)의 sha256 hex. 풀지 못하면 None.
+fn ak_fingerprint(pem: &str) -> Option<String> {
+    let point = attest::ak_point(pem).ok()?;
+    Some(attest::hex(digest(&SHA256, &point).as_ref()))
+}
+
+/// 승인(뷰)
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TrustApprovalView {
+    /// 승인한 AK 공개 키의 지문(비압축 P-256 점의 sha256 hex)
+    pub ak_fingerprint: String,
+    /// 승인한 때(유닉스 ms)
+    pub approved_at: i64,
+    /// 승인한 사용자
+    pub approved_by: String,
+}
+
+/// PCR 비교 표의 한 줄
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PcrRow {
+    pub index: u8,
+    /// 승인한 값(sha256 hex). 승인이 없거나 그 번호를 승인하지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub approved: Option<String>,
+    /// 노드가 마지막으로 알린 값(sha256 hex). 알리지 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub current: Option<String>,
+    /// 승인한 값이 있고 지금 값과 다르다.
+    pub changed: bool,
+}
+
+/// 노드 하나의 호스트 신뢰 뷰(`GET /nodes/{key}/trust`)
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NodeTrustView {
+    /// 노드 이름
+    pub node: String,
+    /// 노드 id
+    pub id: Uuid,
+    /// 클러스터 설정의 모드(`off`면 판정은 갱신되지 않는다)
+    pub mode: HostTrustMode,
+    pub verdict: TrustVerdict,
+    /// 판정 까닭(영어)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<String>,
+    /// 마지막으로 판정이 바뀐(또는 quote를 검증한) 때(유닉스 ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub checked_at: Option<i64>,
+    /// 마지막으로 검증한 quote를 노드가 만든 때(유닉스 ms)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_quote_at: Option<i64>,
+    /// 승인한 값과 다른 PCR(번호 순)
+    #[serde(default)]
+    #[schema(default)]
+    pub changed_pcrs: Vec<u8>,
+    /// 승인. 없으면 승인 전이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub approved: Option<TrustApprovalView>,
+    /// 노드가 마지막으로 알린 AK의 지문
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub ak_fingerprint: Option<String>,
+    /// PCR 비교 표: 정책의 PCR과 승인·알린 값에 나오는 번호(번호 순)
+    pub pcrs: Vec<PcrRow>,
+}
+
+/// 같은 sha256 hex인지(대소문자 무시)
+fn same_hex(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn view(
+    node: &Node,
+    trust: Option<&NodeTrust>,
+    mode: HostTrustMode,
+    selection: &[u8],
+) -> NodeTrustView {
+    let status = trust.map(|t| t.status.clone()).unwrap_or_default();
+    let approval = trust.and_then(|t| t.spec.approved.as_ref());
+    let att = node.status.attestation.as_ref();
+    let mut indexes: BTreeSet<u8> = selection.iter().copied().collect();
+    indexes.extend(approval.iter().flat_map(|a| a.pcrs.keys().copied()));
+    indexes.extend(att.iter().flat_map(|a| a.pcrs.keys().copied()));
+    let pcrs = indexes
+        .into_iter()
+        .map(|index| {
+            let approved = approval.and_then(|a| a.pcrs.get(&index)).cloned();
+            let current = att.and_then(|a| a.pcrs.get(&index)).cloned();
+            let changed = match (&approved, &current) {
+                (Some(a), Some(c)) => !same_hex(a, c),
+                (Some(_), None) => true,
+                _ => false,
+            };
+            PcrRow {
+                index,
+                approved,
+                current,
+                changed,
+            }
+        })
+        .collect();
+    NodeTrustView {
+        node: node.name.clone(),
+        id: node.id,
+        mode,
+        verdict: status.verdict,
+        reason: status.reason,
+        checked_at: status.checked_at,
+        last_quote_at: status.last_quote_at,
+        changed_pcrs: status.changed_pcrs,
+        approved: approval.map(|a| TrustApprovalView {
+            ak_fingerprint: ak_fingerprint(&a.ak_public).unwrap_or_default(),
+            approved_at: a.approved_at,
+            approved_by: a.approved_by.clone(),
+        }),
+        ak_fingerprint: att.and_then(|a| ak_fingerprint(&a.ak_public)),
+        pcrs,
+    }
+}
+
+fn view_of(state: &AppState, node: &Node) -> Result<NodeTrustView, ApiError> {
+    let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
+    let trust = state.cluster.get::<NodeTrustSpec>(node.id)?;
+    Ok(view(node, trust.as_ref(), policy.mode, &policy.pcrs))
+}
+
+/// 노드의 호스트 신뢰: 판정·까닭·마지막 검사, 승인(AK 지문·때·사람)과 PCR 비교 표(번호마다 승인 값·지금 값·바뀜).
+/// 리더가 아직 본 적 없는 노드는 `unknown`이다.
+#[utoipa::path(get, path = "/nodes/{key}/trust", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    responses((status = 200, body = NodeTrustView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_node_trust(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<NodeTrustView>, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    Ok(Json(view_of(&state, &node)?))
+}
+
+/// `GET /node-trust`의 답
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct NodeTrustList {
+    /// 호스트 신뢰 모드
+    pub mode: HostTrustMode,
+    /// 볼 수 있는 노드(위트니스 빼고, 이름 순)
+    pub items: Vec<NodeTrustView>,
+}
+
+/// 볼 수 있는 노드(위트니스 빼고) 모두의 호스트 신뢰 뷰(노드 목록 화면의 신뢰 열, CLI `node list`의 `TRUST` 열)
+#[utoipa::path(get, path = "/node-trust", tag = "nodes",
+    responses((status = 200, body = NodeTrustList), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn list_node_trust(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<NodeTrustList>, ApiError> {
+    let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
+    let mut nodes = state.cluster.list::<NodeSpec>()?.1;
+    nodes.retain(|n| !n.spec.witness);
+    let mut nodes = crate::resources::visible(&state, &principal, nodes)?;
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    let trusts: BTreeMap<Uuid, NodeTrust> = state
+        .cluster
+        .list::<NodeTrustSpec>()?
+        .1
+        .into_iter()
+        .map(|t| (t.id, t))
+        .collect();
+    let items = nodes
+        .iter()
+        .map(|n| view(n, trusts.get(&n.id), policy.mode, &policy.pcrs))
+        .collect();
+    Ok(Json(NodeTrustList {
+        mode: policy.mode,
+        items,
+    }))
+}
+
+/// 승인 요청
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveTrustRequest {
+    /// 노드 이름(확인)
+    pub confirm: String,
+}
+
+/// 노드의 지금 TPM 상태(AK와 PCR 값)를 승인한다. 노드가 리더의 최신 challenge에 답했고 그 quote가 맞아야 한다(서명·nonce·
+/// PCR 선택·다이제스트 — 아니면 409 `no_fresh_quote`). 본문 `confirm`은 노드 이름이어야 한다(400 `confirm_mismatch`).
+/// 승인을 쓰고 곧바로 다시 판정한다(보통 `trusted`). 루트 `cluster.admin`.
+#[utoipa::path(post, path = "/nodes/{key}/trust/approve", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    request_body = ApproveTrustRequest,
+    responses((status = 200, body = NodeTrustView), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn approve_node_trust(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<ApproveTrustRequest>,
+) -> Result<Json<NodeTrustView>, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    if req.confirm != node.name {
+        return Err(ApiError::bad_request(format!(
+            "confirm must be the node name {:?} to approve its TPM state",
+            node.name
+        ))
+        .with_code("confirm_mismatch"));
+    }
+    let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
+    let no_quote = |why: String| {
+        ApiError::conflict(
+            "no_fresh_quote",
+            format!(
+                "node {:?} has no verified quote to approve: {why}",
+                node.name
+            ),
+        )
+    };
+    let trust = state
+        .cluster
+        .get::<NodeTrustSpec>(node.id)?
+        .ok_or_else(|| {
+            no_quote("the leader has not challenged it yet (is host trust on?)".into())
+        })?;
+    let challenge = trust
+        .status
+        .challenge
+        .clone()
+        .ok_or_else(|| no_quote("the leader has not challenged it yet".into()))?;
+    let att = node
+        .status
+        .attestation
+        .as_ref()
+        .filter(|a| a.nonce.eq_ignore_ascii_case(&challenge.nonce))
+        .ok_or_else(|| {
+            no_quote("it has not answered the latest challenge yet; try again in a minute".into())
+        })?;
+    let checked = attest::verify(None, &challenge, att, &policy.pcrs);
+    if checked.verdict != TrustVerdict::Unapproved {
+        return Err(no_quote(
+            checked
+                .reason
+                .unwrap_or_else(|| "the quote does not verify".into()),
+        ));
+    }
+    let approval = TrustApproval {
+        ak_public: att.ak_public.clone(),
+        pcrs: att.pcrs.clone(),
+        approved_at: now_ms(),
+        approved_by: principal.name.clone(),
+    };
+    let spec = NodeTrustSpec {
+        approved: Some(approval.clone()),
+    };
+    state
+        .cluster
+        .update_spec(trust.id, Some(trust.revision), trust.labels.clone(), &spec)
+        .await?;
+    let next = evaluate(
+        &trust.status,
+        Some(&approval),
+        &node,
+        &policy.pcrs,
+        now_ms(),
+        &TrustTiming::default(),
+    );
+    if next != trust.status {
+        state
+            .cluster
+            .update_status::<NodeTrustSpec>(trust.id, &next)
+            .await?;
+    }
+    audit.detail(format!(
+        "node trust approve {} ak={} pcrs=[{}]",
+        node.name,
+        ak_fingerprint(&approval.ak_public).unwrap_or_default(),
+        approval
+            .pcrs
+            .keys()
+            .map(|p| p.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    ));
+    Ok(Json(view_of(&state, &node)?))
+}
+
+/// 노드의 승인을 거둔다(판정은 `unapproved`가 된다). 승인이 없으면 그대로 204. 루트 `cluster.admin`.
+#[utoipa::path(delete, path = "/nodes/{key}/trust/approve", tag = "nodes",
+    params(("key" = String, Path, description = "node id or name")),
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn revoke_node_trust(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let node = lookup::<NodeSpec>(&state.cluster, &key)?;
+    let Some(trust) = state.cluster.get::<NodeTrustSpec>(node.id)? else {
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    if trust.spec.approved.is_none() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    state
+        .cluster
+        .update_spec(
+            trust.id,
+            Some(trust.revision),
+            trust.labels.clone(),
+            &NodeTrustSpec { approved: None },
+        )
+        .await?;
+    let policy = crate::settings::current(&state.cluster)?.spec.host_trust();
+    let now = now_ms();
+    let mut next = evaluate(
+        &trust.status,
+        None,
+        &node,
+        &policy.pcrs,
+        now,
+        &TrustTiming::default(),
+    );
+    // 노드가 아직 새 quote를 내지 않았으면 앞 판정이 남는다: 승인이 없으니 `trusted`일 수는 없다.
+    if next.verdict == TrustVerdict::Trusted {
+        next.verdict = TrustVerdict::Unapproved;
+        next.reason = Some("the node is not approved".into());
+        next.changed_pcrs.clear();
+        next.checked_at = Some(now);
+    }
+    if next != trust.status {
+        state
+            .cluster
+            .update_status::<NodeTrustSpec>(trust.id, &next)
+            .await?;
+    }
+    audit.detail(format!("node trust revoke {}", node.name));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbivisor_types::host_trust::NodeAttestation;
+    use orbivisor_types::node::{NodeSecurity, NodeStatus, TpmInfo};
+
+    fn node(security: Option<NodeSecurity>, att: Option<NodeAttestation>) -> Node {
+        let mut n: Node = Resource::new(
+            "n1",
+            NodeSpec {
+                folder: None,
+                sdn: None,
+                host_resources: None,
+                address: "127.0.0.1:1".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+                gpu: None,
+            },
+        );
+        n.status = NodeStatus {
+            security,
+            attestation: att,
+            ..NodeStatus::default()
+        };
+        n
+    }
+
+    fn challenged(at: i64) -> NodeTrustStatus {
+        NodeTrustStatus {
+            challenge: Some(Challenge {
+                nonce: "ab".repeat(32),
+                issued_at: at,
+            }),
+            ..Default::default()
+        }
+    }
+
+    const T: TrustTiming = TrustTiming {
+        challenge_every_ms: 600_000,
+        answer_wait_ms: 120_000,
+        trusted_grace_ms: 900_000,
+    };
+
+    /// TPM이 없거나 AK가 없으면 `unavailable`, 사실을 모르면 답을 기다린다.
+    #[test]
+    fn tpm_absence_is_unavailable() {
+        let tpm = |present: bool, version: Option<&str>, ready: Option<bool>| {
+            Some(NodeSecurity {
+                tpm: Some(TpmInfo {
+                    present,
+                    version: version.map(Into::into),
+                }),
+                attest_ready: ready,
+                ..Default::default()
+            })
+        };
+        for (security, why) in [
+            (tpm(false, None, None), "no TPM"),
+            (tpm(true, Some("1.2"), Some(true)), "not a TPM 2.0"),
+            (tpm(true, Some("2.0"), Some(false)), "no attestation key"),
+        ] {
+            let out = evaluate(&challenged(0), None, &node(security, None), &[0], 1, &T);
+            assert_eq!(out.verdict, TrustVerdict::Unavailable);
+            assert!(out.reason.unwrap().contains(why));
+            assert_eq!(out.checked_at, Some(1));
+        }
+        let out = evaluate(
+            &challenged(0),
+            None,
+            &node(tpm(true, Some("2.0"), Some(true)), None),
+            &[0],
+            1,
+            &T,
+        );
+        assert_eq!(out, challenged(0));
+    }
+
+    /// 답이 없으면 기다린 뒤 `unknown`, `trusted`는 마지막 판정부터 유예 동안 그대로다.
+    #[test]
+    fn missing_answers_wait_then_become_unknown() {
+        let n = node(None, None);
+        let prev = challenged(0);
+        assert_eq!(evaluate(&prev, None, &n, &[0], 119_999, &T), prev);
+        let out = evaluate(&prev, None, &n, &[0], 120_000, &T);
+        assert_eq!(out.verdict, TrustVerdict::Unknown);
+        assert_eq!(
+            out.reason.as_deref(),
+            Some("no quote for the latest challenge")
+        );
+        let trusted = NodeTrustStatus {
+            verdict: TrustVerdict::Trusted,
+            checked_at: Some(-600_000),
+            ..challenged(0)
+        };
+        assert_eq!(evaluate(&trusted, None, &n, &[0], 200_000, &T), trusted);
+        let out = evaluate(&trusted, None, &n, &[0], 300_000, &T);
+        assert_eq!(out.verdict, TrustVerdict::Unknown);
+        assert_eq!(out.checked_at, Some(300_000));
+    }
+}

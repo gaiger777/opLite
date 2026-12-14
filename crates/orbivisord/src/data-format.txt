@@ -323,3 +323,5 @@
 1 6f14be53da6bb03e38da96291b8e6fa5676ccb04d3fb1294272d2a95e4eb835f
 # 계획 105-1: NodeSecurity 커널 무결성 칸·NodeStatus.attestation·종류 NodeTrust·SettingsSpec.host_trust(없으면 안 씀 — 기능 host-trust가 모든 노드에 있을 때만 씀) → 같은 번호
 1 bb6231e7c6827012956ba1a05b609306b39a0619cc728ba448820334ce106ef6
+# 계획 105-3: API 스키마만(SettingsPatch.host_trust, NodeTrustView·NodeTrustList·ApproveTrustRequest) — 저장 자료형은 105-1 그대로 → 같은 번호
+1 55ff579792e4f7d5f48ebc57a03b5de1aaa23cc16b5ed6da31b38fe698938d80

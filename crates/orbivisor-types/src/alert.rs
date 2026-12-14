@@ -2802,6 +2802,16 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-lockdown-overridden",
             rule(AlertCondition::NodeLockdownOverridden, Severity::Warning, 0),
         ),
+        // 계획 105 §3.5: 신뢰되지 않은 노드(critical)와 승인을 기다리는 노드(warning) — 기능 `host-trust`(모든 노드가 알 때
+        // 깐다). 호스트 신뢰가 꺼져 있으면 늘 거짓이다.
+        (
+            "default-node-untrusted",
+            rule(AlertCondition::NodeUntrusted, Severity::Critical, 0),
+        ),
+        (
+            "default-node-trust-unapproved",
+            rule(AlertCondition::NodeTrustUnapproved, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2892,7 +2902,8 @@ mod tests {
         assert_eq!(spec.for_secs, 0);
     }
 
-    /// 계획 105: 호스트 신뢰 조건 둘은 리더가 노드마다 보고 기능 `host-trust`다(기본 규칙은 105-3).
+    /// 계획 105: 호스트 신뢰 조건 둘은 리더가 노드마다 보고 기능 `host-trust`다. 기본 규칙은 untrusted가 critical,
+    /// unapproved가 warning이고 곧바로다.
     #[test]
     fn host_trust_conditions() {
         for (kind, c) in [
@@ -2907,6 +2918,18 @@ mod tests {
             assert!(c.is_host_trust() && !c.is_lockdown() && !c.is_event());
         }
         assert!(!AlertCondition::NodeLockdownOverridden.is_host_trust());
+        for (name, severity) in [
+            ("default-node-untrusted", Severity::Critical),
+            ("default-node-trust-unapproved", Severity::Warning),
+        ] {
+            let (_, spec) = default_safety_rules()
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .unwrap();
+            assert_eq!(spec.severity, severity);
+            assert_eq!(spec.for_secs, 0);
+            assert!(spec.condition.is_host_trust());
+        }
     }
 
     /// 계획 94-6: GPU 조건 다섯은 기능 `gpu`이고, Xid·ECC·온도는 노드가 GPU 표본으로, 사라짐·풀 다 참은 리더가 본다. 트리에
@@ -3055,7 +3078,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 30);
+        assert_eq!(rules.len(), 32);
         assert_eq!(
             rules
                 .iter()
@@ -3071,6 +3094,7 @@ mod tests {
             || s.condition.is_gpu()
             || s.condition.is_disk_encryption()
             || s.condition.is_lockdown()
+            || s.condition.is_host_trust()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;
