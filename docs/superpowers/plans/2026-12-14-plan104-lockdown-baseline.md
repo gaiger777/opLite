@@ -1,4 +1,4 @@
-<!-- 상태: 계획(2026-12-14) -->
+<!-- 상태: 104-1~104-4 완료, main 합침·실험실 확인(2026-12-14) — 강화 VM 켜기는 Secure Boot 펌웨어 있는 노드에서 남음 -->
 # Orbivisor 계획 104: 잠금 모드·보안 기준 점검·강화 VM
 
 **Goal:** 클러스터 설정 하나로 모든 노드의 원격 셸(SSH·Cockpit)을 끄고(예외 사용자·로컬 비상 해제), 노드·VM·클러스터의
@@ -26,7 +26,7 @@
 - [x] 강화 VM 검증·강화 노드 배치·mem-merge=off — 104-3
 - [x] 노드 보안 사실·기준 점검 API — 104-2
 - [x] 웹·CLI·안내서, fmt·clippy·전체 Rust·웹 — 104-4
-- [ ] main CI·실험실 배포 — 실험실 단계
+- [x] main 합침(357e96a6)·실험실 배포 — 실험실 단계(main CI는 합친 뒤 지켜봄)
 
 ## 주의(앞 계획에서 배운 것)
 - 구조체 필드를 더한 뒤 `cargo build --workspace --tests --all-features`(시험의 구조체 리터럴).
@@ -130,3 +130,20 @@
   `{}`를 얹음, 있는 VM의 수정은 서버가 암호화를 두므로 평문 VM은 400 `hardened_requires`). 웹의 CLI 미리 보기도 `--hardened`.
 - 안내서 `docs/guide/security.md`(잠금 모드·예외 사용자·비상 해제·strict 복구 모드·점검 항목 표와 고치는 법·강화 VM·CLI/API·웹),
   `docs/index.md`의 상태 줄·설계·계획 목록. README는 그대로.
+
+### 실험실 (2026-12-14, svc01·svc02 Rocky 10 aarch64, 357e96a6 + 3d47f70f 전 빌드)
+- 노드 보안 사실: 두 노드 모두 selinux enforcing·firewall·time_synced 참, secure_boot 거짓, `cpu_vulnerable: [spec_store_bypass]`,
+  Rocky 기본 `PermitRootLogin prohibit-password`는 root 로그인 허용으로 셈. 잠금 전 점수 60(39항목: 통과 19·실패 8·경고 8·모름 4).
+- `normal` + 예외 `admin`: 두 노드 `ssh: restricted`, 드롭인 `AllowUsers admin`·`PermitRootLogin no`, `sshd -T` 확인. admin SSH
+  그대로, 시험 사용자 `lktest`(같은 키)는 "not listed in AllowUsers"로 거절. Cockpit은 없음(`absent`).
+- svc02 `orbivisord lockdown release`: 드롭인 지움·`permitrootlogin without-password`로 돌아감, 상태 `overridden: true`.
+  **찾은 버그**: 경보 `default-node-lockdown-overridden` 규칙이 깔리지 않았다 — 기본 규칙 설치가 끝 판정(`done`)에
+  `disk-encryption`·`lockdown`을 넣지 않아, 노드를 차례로 올리는 동안(옛 노드가 `lockdown`을 모름) 리더가 "다 깔았다"며 멈췄다.
+  3d47f70f에서 고침(시험 `lockdown_default_waits_for_the_last_node` — 고치기 전 실패 확인). `resume` 뒤 다시 `restricted`.
+- `strict`: `confirm` 없으면 400 `confirmation_required`, 있으면 `console: off`, getty@·serial-getty@·autovt@ 모두 masked. 점수 74.
+- `off`: 두 노드 상태 None, sshd enabled·active, getty@tty1 enabled·active, serial-getty 처음대로(disabled·active), 드롭인 없음.
+- 강화 VM: 빠진 칸 400 `hardened_requires` `missing: [firmware, secure_boot, tpm, encryption]`, 다 채우면(암호화 raw 볼륨 on
+  `labsan`) 만들기 됨, `tpm` 끄기 400 `missing: [tpm]`. 켜기는 `no_node` — 실험실 노드에 Secure Boot 펌웨어가 없음(aarch64 Rocky는
+  `qemuvars` 방식뿐이라 펌웨어 감지가 잡지 않음). 두 노드는 강화 노드(seccomp·`orbivisor-qemu`·mcs·`no_smt`)라 `not_hardened`는
+  나오지 않음. mem-merge=off는 단위 시험으로만. 뒷정리: hv1·hv-root 지움, 잠금 off, lktest 지움.
+
