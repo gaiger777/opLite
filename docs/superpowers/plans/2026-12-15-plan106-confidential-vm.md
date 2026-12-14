@@ -34,7 +34,7 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 ## 완료 기준
 - [x] 타입·충돌 표·host_data·기준 점검 — 106-1
 - [ ] 노드 능력·명령줄·측정값·VM 상태 — 106-2
-- [ ] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
+- [x] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
 - [ ] 웹·안내서 — 106-4
 - [ ] main 합침·CI·실험실(능력 없음 경로)
 - [ ] 실기 검증(SEV-SNP·TDX 하드웨어 — 미룸)
@@ -103,3 +103,58 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 - 106-2·106-3이 알 것: 106-3의 `prepare` 검증은 `spec.confidential.is_some()`일 때 `confidential_conflicts()`가 비지 않으면 400
   `confidential_conflicts`(`details.conflicts` = 그 목록 그대로), 기술 ready 노드 확인은 `n.status.confidential.as_ref().is_some_and(|c|
   c.ready(tech))`, 자리는 `c.get(tech).slots`. 강화+기밀은 `hardened_missing()`이 이미 맞춰 줌. 사람 이름은 `tech.label()`.
+
+### 106-3 (2026-12-15)
+- `vms.rs` `prepare`: `confidential`이면 `require_feature(CONFIDENTIAL_VM)`(강화 기능 확인 바로 뒤 — 검증보다 먼저, 409
+  `cluster_upgrading`) → `check_confidential`(`check_hardened` 바로 앞): 충돌이 있으면 400 `confidential_conflicts`(`details.conflicts` =
+  `confidential_conflicts()` 그대로, 메시지 끝 "fix a, b"), 그다음 **새로 켜거나 기술을 바꿀 때만**(저장된 VM과 같은 기술이면 보지
+  않음 — 능력을 잃은 노드가 있어도 이름 바꾸기 같은 고치기를 막지 않게) 위트니스 아닌 노드 가운데 그 기술 `ready`가 없으면 409
+  `confidential_unavailable`("no node can run SEV-SNP VMs; see `orbivisorctl node get` …" — CLI 명령 이름은 `node get`).
+  `update_vm`: 실행 중(`!is_stopped`)에 `confidential`이 바뀌면 409 `vm_running`(끄면서 바꾸기도). 강화+기밀은 106-1의
+  `hardened_missing`으로 Secure Boot·TPM 없이 통과(시험). `update_vm`·`migrate_vm`·스냅샷 핸들러 설명에 새 코드.
+- 배치 `scheduler::not_confidential(spec, inv, node, skip, assign)`(`base_fits`의 `not_hardened` 뒤 — 배치·HA·옮기기 대상·DPM·균형·
+  fleet 받기·복원·찬 옮기기가 지남, `starts_on`·노드를 준 만들기/고치기의 409 `no_node`에도): 값 없음 `node "X" cannot run SEV-SNP
+  VMs: not reported by the node (not_confidential_capable)`, unsupported "the CPU does not support it", disabled는 노드의 `reason`;
+  `slots`가 있으면 그 노드에 켜기로 된(`placement::occupied` — `spec.power` running·마이그레이션 대상 포함, `skip` 빼고) 같은 기술 VM
+  수가 차면 `node "X" has no free SEV-SNP slot (1 of 1 in use) (confidential_slots_full)`. 다른 기술·꺼진 VM은 세지 않음.
+- `scheduler::cold_only(vm) -> Option<&'static str>`("has GPUs" — `gpu_vm` 그대로, "confidential VM" — `spec`이나 `status.confidential`).
+  `gpu_vm`은 GPU 자리 셈에 남김. 넓힌 곳: `check_migration`·fleet `check_source_vm`(409 `confidential_live_migration_unsupported`,
+  "stop it and start it on another node, or use `vm move --cold`"/"fleet-move" — 공용 `vms::confidential_live_migration`),
+  `balance::movable`(Err "confidential VM" — DPM도 이 길), 비우기(`tasks/drain.rs` — 정책 `gpu_policy` 그대로, block이면 **까닭은
+  GPU와 같은 문구**, 머리는 "N confidential VM(s) block the drain"으로 GPU("N GPU VM(s) …")와 따로 묶음; 비우기 대상 고르기·미리
+  보기 `Blocked` 코드 `confidential_live_migration_unsupported`), `ha.rs` `pick_live`("confidential VMs cannot be migrated live")·
+  되돌아가기(restart면 `start_cold_move`, 대상은 켤 때 조건 `vm_fits`).
+- 스냅샷: `has_gpus` 자리를 `state_not_savable(spec, vm, instead)`로 — GPU 먼저 `gpu_state_not_savable`, 기밀(스펙·지금 스펙·
+  `status.confidential`)은 409 `confidential_state_not_savable`(만들기 `memory: true`·메모리 스냅샷 되돌리기), 메모리를 말하지 않으면
+  디스크만. **설계와 다름(고침)**: 예약 스냅샷은 `schedule.rs` `plan`이 `cold_only`면 메모리를 끔 — GPU VM도 그동안 메모리 예약이면
+  만들기마다 409로 거절됐다(설계 §6 "GPU와 같음"은 실제로는 아니었음).
+- 더함: fleet 꺼서 옮기기 대상 확인(`check_remote_features`)에 `confidential`이면 원격이 `confidential-vm`을 알아야 함(409
+  `remote_upgrading`, GPU 줄 옆).
+- CLI(`orbivisorctl/src/firmware.rs` `FirmwareArgs.confidential: sev-snp|tdx|off` — `vm create|set` 공용, `vm set` 바꿀 칸 무리에
+  `confidential`): 만들기·고치기 본문에 넣고 `off`는 칸을 뺌, 완료 줄 "confidential sev-snp|off". `vm get`(계획의 `vm show`) stderr 묶음
+  `confidential: SEV-SNP on node cvm2 (verified yes|no|unknown)` + `  measurement:`(빈 값 "not computed")·`  host data:`·
+  `  firmware sha256:`, 꺼져 있으면 `confidential: TDX (values are computed when it starts)`. 새 `vm attestation <vm>`(텍스트: tech·node·
+  started·measurement·host data·firmware sha256·vcpus·cpu signature·policy·verified, `-o json`은 `status.confidential` 그대로; 기밀이
+  아니거나 아직 값이 없으면 오류). `node get`(계획의 `node show`) `confidential: SEV-SNP ready (slots 509) · TDX unsupported`(disabled 까닭,
+  TDX ready에 QGS 없으면 "no quote service"). Terraform은 106-1에서 끝남.
+- 시험: API `tests/confidential.rs` 9개(FakeStorage·볼륨 없음 — node1을 x86_64로 바꾸고 저장소에만 있는 plain·cvm2·죽는 cvm9, 가짜
+  reconciler; 기능 `confidential-vm`은 시험이 노드에 직접 씀 — `FEATURES`에 이미 있으면 더하지 않음, 106-2 합친 뒤에도 같음): 기능 409
+  (충돌보다 먼저), 충돌 400 목록·미리 확인·bios 하나·기밀 아니면 통과, `confidential_unavailable`(disabled 노드는 세지 않음·바꾸기
+  409·끄기 통과), 실행 중 409, 강화+기밀 미리 확인 통과·강화 단독은 secure_boot·tpm, 배치 까닭 둘(`details.nodes`)·노드를 준 켜기
+  거절, 라이브 이주·fleet 409·찬 옮기기는 ready 노드만(plain 409 `no_capacity` 까닭 `not_confidential_capable`), 비우기 block·restart(→
+  cvm2, plain 건너뜀)·stop, HA 되살리기가 ready 노드(cvm2)에만. `tests/snapshots.rs` `confidential_vms_keep_no_memory_state`.
+  단위: `scheduler`(ready·disabled·unsupported·값 없음 까닭, 자리 — 꺼진 VM·다른 기술은 세지 않음, 자기 빼기), `cold_only`,
+  `balance::movable`, `schedule` 예약 디스크만(기밀·GPU), CLI(인자·본문·완료 줄·`vm get` 묶음·`attestation` 줄·`node get` 줄).
+- 검증: `cargo build --workspace --tests --all-features`·fmt·clippy `-D warnings` 통과, `orbivisor-api --lib` 902 통과·1 실패
+  (`inventory::tests::scale_counts_contents_search` 시간 문턱 — counts 68~70ms > 50ms, 다른 작업트리 빌드로 load 78, 이 단계가 건드리지
+  않은 코드), 통합 confidential 9·snapshots 23·openapi 1·permissions 21·alerts 53·declarative 13·cluster 20·drain 20·ha 73·migrate 17·
+  gpu_moves 8·hardened 5·host_trust 6·fleet_move 9·placement 16·dpm 14 통과, `orbivisorctl` 483 통과, `data_format` 통과(스키마 바뀌지
+  않음 — 핸들러 설명만 → data-format 줄·terraform 시험 필요 없음).
+- 106-2와 합칠 때: `FEATURES`에 `confidential-vm`이 들어가도 시험은 맞음(중복 넣지 않음). 시험은 node1(Mock)에 `status.confidential`을
+  손으로 쓴다 — 106-2의 검사 루프·등록이 시험 Env의 노드 상태를 덮으면 비우기 시험(node1 ready)이 깨질 수 있으니 합친 뒤
+  `--test confidential`을 다시 돌린다. Mock 드라이버·reconciler가 기밀 VM 켜기를 노드 능력으로 거절하게 되면 같은 시험이 영향받는다.
+- 106-4(웹)가 쓸 것: 오류 코드 400 `confidential_conflicts`(`details.conflicts` — `machine`·`firmware`·`secure_boot`·`tpm`·`gpus`·
+  `hugepages`·`max_memory_mib`·`max_vcpus`·`cpu`·`numa_memory`), 409 `confidential_unavailable`·`confidential_live_migration_unsupported`·
+  `confidential_state_not_savable`·`vm_running`·`cluster_upgrading`, `no_node`/`no_capacity` 까닭 글에 `(not_confidential_capable)`·
+  `(confidential_slots_full)`, 비우기 실패 문구 "N confidential VM(s) block the drain: …"와 비우기 미리 보기 `Blocked` 코드
+  `confidential_live_migration_unsupported`(값 없음), 균형 `movable` 까닭 "confidential VM". 새 라우트 없음.
