@@ -77,3 +77,30 @@
 - 섞인 판 시험(`upgrade.rs`): 새 노드가 강화 VM 만들기를 409 `cluster_upgrading`으로 거절.
 - 남은 것(104-4): `POST /vm-checks`는 계획 103부터 `encryption: {}` 요청을 받지 않는다("encryption can be asked for only when
   creating…") — 웹 "강화 VM" 스위치가 미리 확인을 쓰려면 미리 확인에서 요청 꼴을 받게 해야 한다.
+
+### 104-2 (2026-12-14)
+- 타입: `NodeStatus.security: Option<NodeSecurity>`(`orbivisor-types/src/node.rs` — `selinux`(`SelinuxMode`)·`apparmor`·
+  `secure_boot`·`ssh_root_login`·`ssh_password_auth`·`cpu_vulnerable`·`time_synced`·`host_firewall`, 칸마다 None=모름).
+  `orbivisor-types/src/baseline.rs`: `SecurityBaseline{score,items}`·`BaselineItem{check,target{kind,name},result,weight,detail}`,
+  항목 표 `CHECKS`(21개, 설계 §4.2 그대로 — id·대상·무게·`warn`), 순수 함수 `evaluate(&BaselineInput)`·`score`.
+- 노드: `orbivisord/src/security.rs` `collect(&SecurityEnv)`(sysfs 뿌리는 검사기 `NetFs.sys`, `sshd`·`systemctl`은
+  `LockdownEnv`의 것, `timedatectl`). **sshd가 설치되지 않았으면(`PATH`에 없음) `sshd -T`를 부르지 않고 두 SSH 칸을 거짓**
+  (원격 로그인이 없음 → 점검 통과; 설계의 "sshd 없음이면 통과"를 사실 쪽에서 담음). 설치됐는데 `-T`가 실패하면 None.
+  `permitrootlogin`이 `no`가 아니면(`prohibit-password` 포함) root 로그인 참, 비밀번호는 `passwordauthentication yes`만 본다.
+  SELinux 파일이 없으면 `disabled`, AppArmor 파일이 없으면 거짓, `/sys/firmware/efi`가 없으면 Secure Boot 거짓, 취약점
+  디렉터리가 없으면 None. 방화벽은 `systemctl is-active firewalld nftables`의 줄 하나라도 `active`.
+- 검사 루프(`checks.rs` `SecurityWatch`): 첫 회차와 60회차(5분)마다 따로 띄운 작업으로 읽고 `write_status`가 바뀔 때만 쓴다.
+  Linux 노드만(`member.rs` — 잠금 env와 함께). 등록(`record_node`)은 `security`를 지우지 않는다. **위트니스는 모으지 않는다**
+  (검사 루프가 없음 — 위트니스의 사실 항목은 unknown, SSH 항목은 잠금이 SSH를 끄면 통과).
+- 판단(설계 §4.2 + 지시): SSH 두 항목은 노드 잠금 상태 `ssh: off`면 통과, `ssh-root-login`은 `restricted`(드롭인을 `sshd -T`로
+  확인함)도 통과. `node-lockdown`: `error`면 실패, `overridden`은 설정이 off가 아닐 때만 실패, 상태가 없으면 설정 off면 통과·아니면
+  unknown. `selinux`: enforcing 또는 AppArmor면 통과, 둘 다 알고 둘 다 아니면 실패. `qemu-mcs`: SELinux가 enforcing이 아니면 통과.
+  `updates`: `updates` 없음·확인 전(`checked_at` 없음)·확인 오류면 unknown. `default-key-provider`: `disk-encryption`을 모르는 노드가
+  있으면 unknown. `vm-secure-boot`: UEFI+SB면 통과, 아니면 VM의 노드(`status.node` → `spec.node`, 없으면 모든 노드)에 SB 펌웨어가
+  없을 때 unknown. 점수 = round(통과 ÷ 센 무게 × 100), `warn`은 센 무게에 들고 통과는 아님, 센 것이 없으면 100.
+- API `GET /security-baseline`(`security_baseline.rs`, 경로표 `List`, 태그 settings): 클러스터·노드 항목은 루트 `cluster.read`
+  (`authz.allows`), VM 항목은 `resources::visible`로 볼 수 있는 VM만, 템플릿 뺌. 기능 게이트 없음(읽기만, 옛 노드는 unknown).
+  클러스터 대상 이름은 `cluster`. 순서: 클러스터 → 노드 이름 순 → VM 이름 순, 대상 안은 표 순서.
+- 시험: 사실 읽기 3(가짜 sysfs·셸 스크립트, sshd 없으면 부르지 않음), 검사 루프 1(5분·바뀔 때만), 표·항목별 fail/warn·unknown·
+  엮인 규칙·클러스터·VM·점수 반올림(types 8), API 통합 1(관리자/폴더 operator/권한 없음 — VM 거르기·템플릿 빼기·노드 사실 반영).
+- data-format 줄 하나. terraform: 노드 상태는 매니페스트 종류가 아님(그대로). 웹 API 타입은 104-4에서 다시 만든다.
