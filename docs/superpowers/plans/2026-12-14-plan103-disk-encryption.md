@@ -1,4 +1,4 @@
-<!-- 상태: 설계·계획 작성(2026-12-14), 103-1부터 -->
+<!-- 상태: 103-1~103-5 완료, main 합침·실험실 확인(2026-12-14) — HA 노드 죽이기·블록 풀 암호화 복사는 남음 -->
 # Orbivisor 계획 103: VM 디스크 암호화와 키 공급자
 
 **Goal:** VM 볼륨·vTPM을 LUKS로 암호화하고, 디스크 키(DEK)를 키 공급자(내장 builtin·외부 KMIP)의 KEK로 감싸 Raft에 둔다.
@@ -19,11 +19,11 @@
 | 103-5 | 웹(설정 › 보안 › 키 공급자, 복구 키 한 번, VM 만들기 암호화 칸, 자물쇠 칩, 암호화/풀기 메뉴), CLI, `pnpm gen:api`, 안내서 `guide/encryption.md`, 실험실(builtin·PyKMIP) | vitest, 실험실 |
 
 ## 완료 기준
-- [ ] builtin 공급자 만들기·복구 키·노드 사이 KEK 나눔·회전 — 103-1
-- [ ] 암호화 볼륨이 모든 풀 종류에서 만들어지고 QEMU가 연다, 명령줄·파일에 평문 키 없음 — 103-2
-- [ ] 암호화 VM의 이주·HA·스냅샷·복제·백업/복원·클론·encrypt/decrypt — 103-3
-- [ ] KMIP 공급자(PyKMIP) — 103-4
-- [ ] 웹·CLI·안내서, fmt·clippy·전체 Rust·웹·main CI·실험실 배포 — 103-5
+- [x] builtin 공급자 만들기·복구 키·노드 사이 KEK 나눔·회전 — 103-1
+- [x] 암호화 볼륨이 모든 풀 종류에서 만들어지고 QEMU가 연다, 명령줄·파일에 평문 키 없음 — 103-2
+- [x] 암호화 VM의 이주·HA·스냅샷·복제·백업/복원·클론·encrypt/decrypt — 103-3(HA는 배치 거르기까지, 노드 죽이기는 실험실 남음)
+- [x] KMIP 공급자(PyKMIP) — 103-4
+- [x] 웹·CLI·안내서, fmt·clippy·전체 Rust·웹·main CI·실험실 배포 — 103-5
 
 ## 실행 후 기록
 
@@ -176,3 +176,25 @@
   (`vtpm_encrypted`는 fleet에만 남음). 다른 노드에 남은 옛 키 파일은 해시가 달라 쓰이지 않는다(지우지는 않음).
 - 시험: 드라이버 인자 시험, 진짜 swtpm 시험(`swtpm`·`swtpm_setup`·`swtpm_ioctl`이 PATH에 없으면 건너뜀 — 이 Mac은 건너뜀), API
   `encryption`의 TPM 상태 있는 VM 암호화/풀기(해시·`tpm_node`·사본 비움·Mock 호출).
+
+### 실험실 (2026-12-14, svc01·svc02 Rocky 10 aarch64 TCG, QEMU 10.1, swtpm 0.9.0)
+- main e714c8ef 배포. 두 노드 기능 `disk-encryption`. builtin `local` 만들기 → 복구 키 한 번, 10초 안에 두 노드 `ready_keks`.
+- 암호화 VM `e103`(공유 LVM/iSCSI raw 1 GiB + 로컬 qcow2 1 GiB, UEFI, vTPM): 켜짐. 명령줄 `secret id=master0,file=…/master.key`,
+  디스크마다 `data=<봉함>,keyid=master0,iv=…`, raw는 `driver=luks`, qcow2는 `encrypt.format=luks`. 켠 뒤 `master.key` 없음,
+  swtpm `--key fd=…`. LV 머리 `LUKS`, LV 크기 1 GiB + 4 MiB(익스텐트 올림).
+- 라이브 이주 svc01 → svc02(로컬 디스크 미러 포함) 성공 — 받는 쪽 qcow2 `encrypted: yes`, master.key 지움.
+- 스냅샷·켜진 VM 풀 백업은 raw 공유 LVM 디스크 탓에 거절(암호화와 무관한 기존 제약). 끈 뒤 풀 백업 → `disk0/1.qcow2` 둘 다
+  `encrypted: yes`, TPM 사본 암호문, 기록에 감싼 DEK 사본. 복원(새 DEK) → 암호화 VM `e103r` 켜짐(vTPM 포함).
+- **찾은 것 1 — `vm encrypt` 뒤 vTPM 켜기 실패**(CMD_INIT 0x101): swtpm은 평문 상태를 키와 함께 읽지 못한다. 저장·불러오기로 바꾸게
+  고침(fix/p103-tpm-convert, 위 "실험실 고침"). 재배포 뒤 TPM 있는 `t103`: 켜기 → 끄기 → encrypt → 켜기 → 끄기 → decrypt → 켜기 모두 통과
+  (TPM 해시가 바뀔 때마다 VM이 뜸).
+- **찾은 것 2 — PyKMIP 손잡기 실패**: PyKMIP `TLS1.2` 묶음은 RSA 서버 인증서에 CBC만 내놓고 rustls는 AEAD만 → `HandshakeFailure`.
+  서버 인증서를 ECDSA P-256으로 바꾸니 붙음(안내서에 적음 — 코드 변경 없음).
+- KMIP 공급자 `kms`(PyKMIP 0.11, 192.168.0.181:5696): KMS 키 id 2, `kek_id` 일치, 보기에 클라이언트 키 없음, 두 노드가 메모리로 받음
+  (키 디렉터리에 파일 없음). KMIP 암호화 VM `k103` 켜짐. KMS 멈추고 svc02 opld 재시작 → `provider_errors`(Connection refused),
+  경보 `default-key-provider-unreachable` critical(svc02), svc02로 이주 409 `no_capacity`(KEK 없음). KMS 다시 켜니 90초 안에 받음 → 이주 성공.
+- 회전 `local` → 11개 다시 감쌈(볼륨·VM·백업 기록), 새 KEK가 두 노드에, `e103r` 끄고 켜기 정상. 복구 키 복원 200, 틀린 키 400, 쓰는
+  공급자 지우기 409(쓰는 목록).
+- 확인 못 함: HA(노드 죽이기 — 펜싱 위험, 배치 거르기는 이주 거절로 확인), 블록 풀 암호화 볼륨 만들기 중 ZFS·RBD(실험실에 없음, 공유
+  LVM만), 웹 화면 실물(vitest만). 시험 VM·볼륨·백업·`kms` 공급자 지움, PyKMIP 멈춤(인증서는 svc01 `~/kmip`).
+
