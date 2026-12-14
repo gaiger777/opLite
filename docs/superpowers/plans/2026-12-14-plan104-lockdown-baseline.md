@@ -22,10 +22,11 @@
 | 실험실 | svc02 먼저: `normal` + 예외 `admin`(admin SSH 됨·root·다른 사용자 거절·cockpit 꺼짐), release/resume, `off` 원상 복구(sshd 처음 상태), 기준 점검 점수, 강화 VM 만들기·이주(svc01↔02), strict는 svc02에서 콘솔 확인 없이 유닛 mask만 보고 곧바로 off | 기록을 이 파일에 |
 
 ## 완료 기준
-- [ ] 잠금 모드 normal·strict·off, 예외 사용자, 비상 해제·재개, 경보 — 104-1
-- [ ] 강화 VM 검증·강화 노드 배치·mem-merge=off — 104-3
-- [ ] 노드 보안 사실·기준 점검 API — 104-2
-- [ ] 웹·CLI·안내서, fmt·clippy·전체 Rust·웹·main CI·실험실 배포 — 104-4
+- [x] 잠금 모드 normal·strict·off, 예외 사용자, 비상 해제·재개, 경보 — 104-1
+- [x] 강화 VM 검증·강화 노드 배치·mem-merge=off — 104-3
+- [x] 노드 보안 사실·기준 점검 API — 104-2
+- [x] 웹·CLI·안내서, fmt·clippy·전체 Rust·웹 — 104-4
+- [ ] main CI·실험실 배포 — 실험실 단계
 
 ## 주의(앞 계획에서 배운 것)
 - 구조체 필드를 더한 뒤 `cargo build --workspace --tests --all-features`(시험의 구조체 리터럴).
@@ -104,3 +105,28 @@
 - 시험: 사실 읽기 3(가짜 sysfs·셸 스크립트, sshd 없으면 부르지 않음), 검사 루프 1(5분·바뀔 때만), 표·항목별 fail/warn·unknown·
   엮인 규칙·클러스터·VM·점수 반올림(types 8), API 통합 1(관리자/폴더 operator/권한 없음 — VM 거르기·템플릿 빼기·노드 사실 반영).
 - data-format 줄 하나. terraform: 노드 상태는 매니페스트 종류가 아님(그대로). 웹 API 타입은 104-4에서 다시 만든다.
+
+### 104-4 (2026-12-14)
+- 서버: `POST /vm-checks`가 암호화 요청(`{}`·`{provider}`)을 받는다 — `prepare`는 미리 확인(`Planned.preview`)이면 요청 꼴을 그대로
+  두고(키를 만들지 않음), 미리 확인이 만들기처럼 기능 `disk-encryption`과 공급자(`encryption::provider`)를 본다(자리 `spec`).
+  API 시험 `hardened.rs` `vm_check_accepts_an_encryption_request`(강화 VM 본문이 문제 없이 통과·없는 공급자는 문제).
+- 웹(`pnpm gen:api`): `/security`(`security/SecurityPage` — 늦게 받는 조각, 문구 `securityBaseline.*`): 점수 고리·결과 수·탭
+  노드/VM/클러스터(괄호는 문제 있는 대상 수)·"문제만"·항목 칩(실패·경고는 눌러 찾은 것·고치는 법·이동: 잠금 모드
+  `/settings#card-lockdown`·2단계 인증·키 공급자·`/vms/<이름>/edit?section=security`·VM 암호화 대화상자·노드 화면). **설계와 다름 —
+  주소 `/security`는 설정 틀(`SettingsLayout`) 안 화면**이고 메뉴 표는 설정 묶음의 한 화면(`kind: settings`), 목차는 보안 묶음의
+  "보안 점검"(새 사이드바 항목 없음). 설정 › 일반의 "잠금 모드" 카드(`settings/LockdownSection` — 모든 노드가 `lockdown`을 알 때,
+  저장 막대, 엄격은 고를 때 확인 대화상자·보낼 때마다 `confirm: "strict"`, 예외 사용자는 서버와 같은 검사·겹침은 하나로, 비상
+  해제·rescue.target 경고, 노드마다 SSH·Cockpit·콘솔·없는 사용자·풀림·오류). 노드 머리 잠금 칩(`LockdownChip`). VM 만들기 머리
+  줄 "강화 VM" 스위치(`vmBuilder/HardenedSwitch` — 빈 VM 바탕·모든 노드가 `hardened-vm`을 알 때, 켜면 `HARDENED_FIELDS` + 암호화 칸,
+  암호화 칸 체크·펌웨어 칸·TPM·Secure Boot를 잠금), 미리 확인 문제 `hardened_requires`는 번역 + 서버 설명. VM 목록·머리 칩 "강화".
+  경보 조건 `node_lockdown_overridden`(규칙 트리 대상 노드, 실패 글). 오류 문구 `hardened_requires`·`confirmation_required`·
+  `feature_unavailable`.
+- **더한 것 — VM 고치기 폼이 `hardened`를 들고 다닌다**(`VmFormValues.hardened`, `toSpec`·`fromVm`): 없으면 웹에서 강화 VM을 고칠
+  때마다 `hardened`가 빠져 조용히 강화가 풀렸다. 고치기 › 보안에 "강화 VM" 스위치(암호화 VM만 — 아니면 까닭, 켜면 TPM·Secure
+  Boot·UEFI를 켜고 잠금) — 점검 `vm-hardened`·`vm-secure-boot`·`vm-tpm`의 이동 곳.
+- CLI: `security baseline [--failed]`(`security.rs` — 점수 줄과 TARGET·CHECK·RESULT·WEIGHT·DETAIL 표, `-o json`은 답 그대로),
+  `settings lockdown <off|normal|strict> [--except u1,u2] [--yes-strict]`(strict는 `--yes-strict` 없으면 거절, 비상 해제 안내),
+  `--hardened[=true|false]`(`FirmwareArgs` — `vm create`·`vm set` 함께: 켜면 주지 않은 TPM·Secure Boot를 켜고 암호화 요청이 없으면
+  `{}`를 얹음, 있는 VM의 수정은 서버가 암호화를 두므로 평문 VM은 400 `hardened_requires`). 웹의 CLI 미리 보기도 `--hardened`.
+- 안내서 `docs/guide/security.md`(잠금 모드·예외 사용자·비상 해제·strict 복구 모드·점검 항목 표와 고치는 법·강화 VM·CLI/API·웹),
+  `docs/index.md`의 상태 줄·설계·계획 목록. README는 그대로.
