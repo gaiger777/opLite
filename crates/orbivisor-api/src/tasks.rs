@@ -1376,24 +1376,34 @@ async fn set_status(
 async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>, String> {
     let id = task.spec.target;
     let done = match &task.spec.op {
-        TaskOp::VmStart => wait_vm(ctx, id, started()).await,
-        TaskOp::VmStop => wait_vm(ctx, id, stopped).await,
+        TaskOp::VmStart => Box::pin(wait_vm(ctx, id, started())).await,
+        TaskOp::VmStop => Box::pin(wait_vm(ctx, id, stopped)).await,
         TaskOp::VmForceStop => {
             ctx.reconciler.force_stop(id);
-            wait_vm(ctx, id, stopped).await
+            Box::pin(wait_vm(ctx, id, stopped)).await
         }
-        TaskOp::VmReboot => reboot(ctx, task).await,
-        TaskOp::VolumeCreate => create_volume(ctx, id).await,
+        TaskOp::VmReboot => Box::pin(reboot(ctx, task)).await,
+        TaskOp::VolumeCreate => Box::pin(create_volume(ctx, id)).await,
         TaskOp::VolumeImport {
             source,
             source_format,
-        } => import_volume(ctx, task.id, id, source, *source_format).await,
+        } => Box::pin(import_volume(ctx, task.id, id, source, *source_format)).await,
         TaskOp::VolumeImportPoolFile {
             source_pool,
             file,
             source_format,
-        } => pool_file::import(ctx, task.id, id, *source_pool, file, *source_format).await,
-        TaskOp::VolumeDelete => delete_volume(ctx, id).await,
+        } => {
+            Box::pin(pool_file::import(
+                ctx,
+                task.id,
+                id,
+                *source_pool,
+                file,
+                *source_format,
+            ))
+            .await
+        }
+        TaskOp::VolumeDelete => Box::pin(delete_volume(ctx, id)).await,
         // 게스트 에이전트가 파일 시스템을 얼리지 못했으면 경고로 남긴다(계획 59 §9).
         TaskOp::SnapshotCreate { snapshot } => {
             return Box::pin(snapshot::create(ctx, id, *snapshot)).await;
@@ -1404,11 +1414,11 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::SnapshotDelete { snapshot, .. } => {
             Box::pin(snapshot::delete(ctx, id, *snapshot)).await
         }
-        TaskOp::VolumeResize { size_bytes } => resize_volume(ctx, id, *size_bytes).await,
-        TaskOp::VolumeSnapshot => volume_snapshot::create(ctx, id).await,
-        TaskOp::VolumeSnapshotDelete => volume_snapshot::delete(ctx, id).await,
+        TaskOp::VolumeResize { size_bytes } => Box::pin(resize_volume(ctx, id, *size_bytes)).await,
+        TaskOp::VolumeSnapshot => Box::pin(volume_snapshot::create(ctx, id)).await,
+        TaskOp::VolumeSnapshotDelete => Box::pin(volume_snapshot::delete(ctx, id)).await,
         TaskOp::VolumeCopy { source, snapshot } => {
-            volume_snapshot::copy(ctx, id, *source, *snapshot).await
+            Box::pin(volume_snapshot::copy(ctx, id, *source, *snapshot)).await
         }
         // 연결하지 못해 전체 복사한 디스크, 고정 IP·호스트 이름, 켜지 못한 이유는 경고로 남긴다.
         TaskOp::VmClone {
@@ -1438,15 +1448,15 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Err("a node power-off task is a record and is not run".into())
         }
         TaskOp::HaCheck { .. } => Err("an HA check task is a record and is not run".into()),
-        TaskOp::NodeStandby => return power::standby(ctx, task).await,
-        TaskOp::NodeWake { .. } => return power::wake(ctx, task).await,
+        TaskOp::NodeStandby => return Box::pin(power::standby(ctx, task)).await,
+        TaskOp::NodeWake { .. } => return Box::pin(power::wake(ctx, task)).await,
         TaskOp::HaCheckObserve { .. } => {
             Err("an HA check observation task is a record and is not run".into())
         }
         TaskOp::BondDegraded { .. } => Err("a bond warning task is a record and is not run".into()),
         TaskOp::CpuBaseline { .. } => Err("a CPU baseline task is a record and is not run".into()),
-        TaskOp::VmBackup { backup } => return backup::backup(ctx, task, *backup).await,
-        TaskOp::BackupDelete => return backup::delete(ctx, id).await,
+        TaskOp::VmBackup { backup } => return Box::pin(backup::backup(ctx, task, *backup)).await,
+        TaskOp::BackupDelete => return Box::pin(backup::delete(ctx, id)).await,
         // 비운 CD-ROM 드라이브는 경고로 남긴다.
         TaskOp::BackupRestore {
             backup,
@@ -1455,7 +1465,7 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             folder,
             remap,
         } => {
-            return backup::restore(
+            return Box::pin(backup::restore(
                 ctx,
                 task,
                 *backup,
@@ -1464,48 +1474,46 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 *folder,
                 remap.as_ref(),
                 false,
-            )
+            ))
             .await;
         }
         TaskOp::BackupReplicate { remote, pool } => {
-            replicate::replicate(ctx, id, remote, pool).await
+            Box::pin(replicate::replicate(ctx, id, remote, pool)).await
         }
-        TaskOp::VmImport { import, run } => import::import(ctx, task, *import, run).await,
-        TaskOp::VmImportDelete => import::delete(ctx, id).await,
+        TaskOp::VmImport { import, run } => Box::pin(import::import(ctx, task, *import, run)).await,
+        TaskOp::VmImportDelete => Box::pin(import::delete(ctx, id)).await,
         TaskOp::NodeUpdateCheck => match &ctx.config.updates {
-            Some(updates) => updates.refresh_waiting(&ctx.cluster, ctx.config.node).await,
+            Some(updates) => Box::pin(updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
             None => Err("updates are not enabled on this node".into()),
         },
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {
-                updates
-                    .upgrade(&ctx.cluster, ctx.config.node, task.id, resume)
-                    .await
+                Box::pin(updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await
             }
             None => Err("updates are not enabled on this node".into()),
         },
         TaskOp::NodeDrain => Box::pin(drain::drain(ctx, id)).await,
         TaskOp::NodeCpuProbe => match &ctx.config.cpu {
-            Some(cpu) => cpu.refresh().await,
+            Some(cpu) => Box::pin(cpu.refresh()).await,
             None => Err("this node does not read CPU models (a witness)".into()),
         },
         // 성공해도 다음 재시작 때 적용할 변경이 있으면 경고로 남긴다.
-        TaskOp::VmHotplug => return hotplug::hotplug(ctx, task).await,
+        TaskOp::VmHotplug => return Box::pin(hotplug::hotplug(ctx, task)).await,
         // VM이 이 노드에서 돌지 않아 건너뛴 회차는 경고로 남긴다.
-        TaskOp::VmReplicate { .. } => return vm_replicate::replicate(ctx, task).await,
+        TaskOp::VmReplicate { .. } => return Box::pin(vm_replicate::replicate(ctx, task)).await,
         TaskOp::CephInit
         | TaskOp::CephMonAdd
         | TaskOp::CephMgrAdd
         | TaskOp::CephOsdAdd { .. }
         | TaskOp::CephPoolCreate { .. }
-        | TaskOp::CephClientInstall => ceph::perform(ctx, task).await,
+        | TaskOp::CephClientInstall => Box::pin(ceph::perform(ctx, task)).await,
         // SDN 설치·구성(계획 65). `br-int`의 남의 포트·짝수 중앙은 경고로 남긴다.
         TaskOp::SdnInit { .. }
         | TaskOp::SdnCentralAdd
         | TaskOp::SdnCentralRemove
         | TaskOp::SdnCentralKick { .. }
         | TaskOp::SdnChassisInstall
-        | TaskOp::SdnLockdown { .. } => return sdn::perform(ctx, task).await,
+        | TaskOp::SdnLockdown { .. } => return Box::pin(sdn::perform(ctx, task)).await,
         // 단순 → SDN 옮기기(계획 67 §9). 원본에 남은 NIC·걷지 못한 다리는 경고로 남긴다.
         TaskOp::NetworkMigrate { .. } => {
             return Box::pin(network_migrate::perform(ctx, task)).await;
@@ -1523,26 +1531,26 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 sha512: sha512.as_deref(),
                 checksum_url: checksum_url.as_deref(),
             };
-            download::download(
+            Box::pin(download::download(
                 ctx,
                 task,
                 url,
                 expected,
                 *source_format,
                 template.as_deref(),
-            )
+            ))
             .await
         }
-        TaskOp::VolumeFlatten => template::flatten(ctx, id).await,
+        TaskOp::VolumeFlatten => Box::pin(template::flatten(ctx, id)).await,
         // SDN 주소를 다시 받지 못한 NIC는 Task 경고로 알린다(리뷰 2 N-4).
-        TaskOp::VmUntemplate => return template::untemplate(ctx, task).await,
+        TaskOp::VmUntemplate => return Box::pin(template::untemplate(ctx, task)).await,
         TaskOp::VmFirmwareReset {
             uefi_vars,
             tpm,
             secure_boot,
         } => Box::pin(firmware::reset(ctx, task, (*uefi_vars, *tpm), *secure_boot)).await,
         // 백업 저장소 Task(계획 68 §10·§12). 깨진 백업·읽지 못한 스냅샷은 경고로 남긴다.
-        TaskOp::BackupStoreInit => return store_tasks::init(ctx, task).await,
+        TaskOp::BackupStoreInit => return Box::pin(store_tasks::init(ctx, task)).await,
         TaskOp::BackupStoreGc => return Box::pin(store_tasks::gc(ctx, task)).await,
         TaskOp::BackupStoreVerify { backups } => {
             return Box::pin(store_tasks::verify(ctx, task, backups)).await;
@@ -1608,8 +1616,8 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         // 전환(이어 감 — 걸음은 항목에)·켠 뒤 되돌리기(계획 72 §10)
         TaskOp::VmwareCutover => return Box::pin(vmware::cutover(ctx, task)).await,
         TaskOp::VmwareRevert => return Box::pin(vmware::revert(ctx, task)).await,
-        TaskOp::VmExport { export } => return export::export(ctx, task, *export).await,
-        TaskOp::VmExportDelete => return export::delete(ctx, id).await,
+        TaskOp::VmExport { export } => return Box::pin(export::export(ctx, task, *export)).await,
+        TaskOp::VmExportDelete => return Box::pin(export::delete(ctx, id)).await,
         // 선언형 적용(계획 73 §8.3): 받은 노드의 저장한 계획을 단계마다 지금 처리기로
         TaskOp::Apply { plan, .. } => {
             return Box::pin(crate::declarative::run_apply(
