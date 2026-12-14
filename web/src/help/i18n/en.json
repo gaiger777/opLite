@@ -846,6 +846,11 @@
           "what": "A small file where UEFI firmware stores boot entries, Secure Boot keys and similar settings. Created when the VM first boots."
         }
       },
+      "confidential": {
+        "what": "The values a verifier compares with the guest's own attestation report: the expected launch measurement (SNP) or MRTD (TDX), and HOST_DATA (SNP) or MRCONFIGID (TDX), which ties the report to this VM.",
+        "how": "Inside the guest, get a report — SEV-SNP: snpguest report or /sys/kernel/config/tsm/report; TDX: a quote through the host quote service, e.g. trustauthority-cli. Your verifier checks the report's signature and that its measurement and host data match these values.",
+        "caution": "The values are computed by the node from its firmware and are not yet checked against real hardware. The measurement depends on the firmware, so give nodes of one technology the same firmware. Orbivisor does not run a verifier or release keys. See docs/guide/security.md › Confidential VMs."
+      },
       "bootOrder": {
         "what": "The order of devices the VM looks for an OS on when it starts.",
         "how": "Devices are tried from the top and the first bootable one is used. A device left out is never booted from.",
@@ -953,6 +958,12 @@
         "what": "UEFI feature that boots only signed boot loaders, blocking boot-time malware.",
         "when": "Windows 11 and signed Linux distributions (Ubuntu, RHEL family).",
         "caution": "Self-built kernels and unsigned OSes won't boot."
+      },
+      "confidential": {
+        "what": "A VM whose memory the CPU encrypts with its own key (AMD SEV-SNP or Intel TDX). The node's root user, QEMU and memory dumps see only ciphertext.",
+        "how": "Pick the technology your nodes have. The VM then uses q35, UEFI and the host CPU model, and cannot use Secure Boot, a TPM, GPUs, hugepages or hotplug. It starts only on nodes where that technology is ready.",
+        "when": "Workloads that must stay private from the platform operator, such as keys, regulated data or multi-tenant clouds.",
+        "caution": "It cannot migrate live or save memory in snapshots: HA and drain restart it elsewhere. Disks and network are not covered — encrypt the disks. The guest needs Linux with SEV-SNP (5.19+) or TDX (6.2+) support."
       },
       "guestAgent": {
         "what": "A channel to a small program in the guest (qemu-guest-agent).",

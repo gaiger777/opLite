@@ -227,6 +227,8 @@ export interface VmFormValues {
   secureBoot: boolean;
   /** 강화 VM(계획 104 — `hardened`): UEFI·Secure Boot·TPM·암호화를 요구하고 GPU를 막는다. */
   hardened: boolean;
+  /** 기밀 VM 기술(계획 106 — `confidential`, `sev-snp`·`tdx`). 비면 기밀 VM이 아니다. */
+  confidential: Schemas["CvmTech"] | "";
   /** 게스트 OS(`guest_os`): `windows`인 virt VM은 Windows ARM64가 드라이버 없이 쓰는 장치(ramfb·USB CD)로 켠다. 비면 없음 */
   guestOs: Schemas["VmGuestOs"] | "";
   /** QEMU 게스트 에이전트 채널(`guest_agent`). 끄더라도 아래 두 값은 남겨 다시 켤 때 쓴다. */
@@ -303,6 +305,7 @@ export function emptyForm(machine: VmFormValues["machine"], folder = ""): VmForm
     tpm: false,
     secureBoot: false,
     hardened: false,
+    confidential: "",
     guestOs: "",
     pinned: false,
     start: true,
@@ -364,6 +367,7 @@ export function fromVm(vm: Vm): VmFormValues {
     tpm: s.tpm ?? false,
     secureBoot: s.secure_boot ?? false,
     hardened: s.hardened ?? false,
+    confidential: s.confidential ?? "",
     guestOs: s.guest_os ?? "",
     ...agentFields(s.guest_agent),
     pinned: s.placement?.pinned ?? false,
@@ -850,6 +854,8 @@ export function toSpec(
     ...(v.secureBoot && { secure_boot: true }),
     // 강화 VM(계획 104): 거짓이면 보내지 않는다(옛 클러스터는 이 필드를 모른다)
     ...(v.hardened && { hardened: true }),
+    // 기밀 VM(계획 106): 없으면 보내지 않는다(옛 클러스터는 이 필드를 모른다)
+    ...(v.confidential !== "" && { confidential: v.confidential }),
     ...(v.guestOs !== "" && { guest_os: v.guestOs }),
     ...(v.guestAgent && {
       guest_agent: {

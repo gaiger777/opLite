@@ -39,6 +39,7 @@ const STEP_OF: Record<string, FormStep> = {
   tpm: "security",
   secure_boot: "security",
   hardened: "security",
+  confidential: "security",
   guest_agent: "agent",
   cloud_init: "cloudInit",
   snapshot_schedule: "schedule",

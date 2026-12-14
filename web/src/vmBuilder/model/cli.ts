@@ -173,6 +173,10 @@ function vmCreate(
   if (v.hardened) {
     a.push("--hardened");
   }
+  // 기밀 VM(계획 106)
+  if (v.confidential !== "") {
+    a.push("--confidential", v.confidential);
+  }
   if (v.guestAgent && !v.agentFreeze) {
     a.push("--agent-freeze", "off");
   }

@@ -46,6 +46,7 @@
     },
     "snapshot": {
       "memoryStopped": "메모리는 담지 않습니다: VM이 꺼져 있습니다.",
+      "memoryConfidential": "메모리는 담지 않습니다: 기밀 VM의 메모리는 저장할 수 없습니다.",
       "memoryNoDisks": "메모리는 담지 않습니다: VM에 디스크가 없습니다."
     },
     "group": {

@@ -37,6 +37,7 @@ import {
   type VmAction,
   type VmOperation,
 } from "@/vms/actions";
+import { techLabel } from "@/vms/confidential";
 import { haEnabled } from "@/vms/ha";
 import { needsRestart } from "@/vms/hotplug";
 import { fleetReady } from "@/vms/migrate";
@@ -204,6 +205,11 @@ export function VmHeader({ vm, onRaw }: { vm: Vm; onRaw(): void }) {
           {vm.spec.hardened && (
             <Badge variant="outline" title={t("vms.hardenedTitle")}>
               {t("vms.hardened")}
+            </Badge>
+          )}
+          {vm.spec.confidential && (
+            <Badge variant="outline" title={t("vms.confidentialTitle")}>
+              {t("vms.confidential", { tech: techLabel(vm.spec.confidential) })}
             </Badge>
           )}
           {/* 실행 중에 적용하지 못한 하드웨어 변경이 있다. */}

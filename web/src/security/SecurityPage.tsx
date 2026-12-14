@@ -116,6 +116,7 @@ function FixAction({ item, onEncrypt }: { item: BaselineItem; onEncrypt(name: st
     case "vm-secure-boot":
     case "vm-tpm":
     case "vm-hardened":
+    case "vm-confidential":
       return link(`/vms/${name}/edit?section=security`, "vmEdit");
     case "vm-encryption":
       return (

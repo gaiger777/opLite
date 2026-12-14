@@ -105,6 +105,9 @@ const EXPLAINED = new Set([
   "overcommit_memory",
   // 강화 VM의 빠진 칸(계획 104 — 서버 설명이 칸 이름을 든다)
   "hardened_requires",
+  // 기밀 VM(계획 106 — 서버 설명이 고칠 칸·까닭을 든다)
+  "confidential_conflicts",
+  "confidential_unavailable",
 ]);
 
 /** 문제 글: 서버 문제는 서버의 설명(오버커밋은 번역 + 자세히), 브라우저 문제는 번역 키 */

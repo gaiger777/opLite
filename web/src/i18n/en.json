@@ -217,11 +217,18 @@
     "vtpm_encrypted": "The VM's vTPM state is encrypted and cannot be carried over.",
     "disk_not_encrypted": "An encrypted VM can use only encrypted disks.",
     "hardened_requires": "A hardened VM needs UEFI firmware, Secure Boot, a TPM and encryption, and no GPUs. Turn off hardened first to remove one of them.",
+    "confidential_conflicts": "A confidential VM can't use these settings: {{message}}",
+    "confidentialConflictsFields": "A confidential VM can't use: {{fields}}. Change them, or turn off the confidential VM.",
+    "confidential_unavailable": "No node can run this confidential VM: {{message}}",
+    "confidential_live_migration_unsupported": "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off.",
+    "confidential_state_not_savable": "A confidential VM's memory cannot be saved or restored. Take or use a disk-only snapshot.",
     "confirmation_required": "Confirm the change first.",
     "feature_unavailable": "Not every node supports this yet; upgrade the nodes first.",
     "confirm_mismatch": "The typed name does not match.",
     "no_fresh_quote": "The node has not answered the latest TPM challenge yet. Wait a few minutes (the leader asks every 10 minutes) and try again, and check that the node's TPM works.",
-    "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted."
+    "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted.",
+    "noNodeConfidential": "Confidential VMs run only on nodes that show SEV-SNP or TDX as ready on the node page (CPU, BIOS, kernel, firmware and QEMU set up).",
+    "noNodeConfidentialSlots": "The CPU limits how many confidential VMs run at once on a node. Stop another confidential VM there or use another node."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -839,6 +846,27 @@
   "vms": {
     "hardened": "Hardened",
     "hardenedTitle": "Hardened VM: UEFI Secure Boot, TPM and encryption; runs only on hardened nodes and never merges memory",
+    "confidential": "Confidential ({{tech}})",
+    "confidentialTitle": "Confidential VM: the CPU encrypts its memory so the host cannot read it; it never moves live",
+    "cvm": {
+      "title": "Confidential VM",
+      "verifyHint": "How to check these values from inside the guest",
+      "tech": "Technology",
+      "estimated": "Computed — not yet verified on hardware",
+      "estimatedTitle": "The node computed these expected values from the firmware when the VM started. They have not yet been compared with a report from real SEV-SNP or TDX hardware.",
+      "node": "Started on",
+      "measurement": "Launch measurement",
+      "notStarted": "Computed when the VM starts.",
+      "notComputed": "Not computed (the node could not read the firmware tables)",
+      "firmware": "Firmware SHA-256",
+      "vcpus": "vCPUs",
+      "policy": "policy {{policy}}",
+      "verified": "QEMU check",
+      "verifiedYes": "Running as SEV-SNP",
+      "verifiedNo": "Not confirmed",
+      "verifiedUnknown": "No host-side check (TDX)",
+      "copy": "Copy {{name}}"
+    },
     "gpu": "GPU",
     "vcpus": "vCPUs",
     "memory": "Memory",
@@ -859,7 +887,8 @@
       "migrating": "Not available while the VM is being migrated.",
       "snapshotPending": "Not available while a snapshot or clone task is in progress.",
       "template": "A template cannot be started, migrated or deleted.",
-      "restoring": "Not available during a live restore. Wait for it or cancel it."
+      "restoring": "Not available during a live restore. Wait for it or cancel it.",
+      "confidential": "A confidential VM cannot be migrated live. Stop it and start it on another node, or move it powered off."
     },
     "deleteTitle": "Delete {{name}}?",
     "deleteDescription": "The VM is deleted. Its volumes are kept.",
@@ -1298,6 +1327,7 @@
       "tpm": "TPM 2.0",
       "secure_boot": "Secure Boot",
       "hardened": "Hardened VM",
+      "confidential": "Confidential VM",
       "guest_agent": "Guest agent",
       "cloud_init": "First-boot setup",
       "snapshot_schedule": "Scheduled snapshots",
@@ -2534,7 +2564,19 @@
     },
     "joining_one": "{{count}} member joining (not registered as a node yet): {{names}}",
     "joining_other": "{{count}} members joining (not registered as nodes yet): {{names}}",
-    "sdnHandoff": "Hand off the central role, then remove"
+    "sdnHandoff": "Hand off the central role, then remove",
+    "cvm": {
+      "title": "Confidential computing",
+      "state": {
+        "ready": "Ready",
+        "disabled": "Not set up",
+        "unsupported": "Not supported"
+      },
+      "slots_one": "{{count}} slot",
+      "slots_other": "{{count}} slots",
+      "firmware": "Firmware {{path}}",
+      "noQgs": "No quote service (QGS) is set: TDX guests start but cannot get a quote. Set tdx_qgs in orbivisord.toml."
+    }
   },
   "accounts": {
     "currentPassword": "Current password",
@@ -2758,6 +2800,28 @@
     "hardenedEncrypt": "Encrypt the VM first (VM menu › Encrypt).",
     "hardenedLocked": "Required by the hardened VM. Turn off hardened first.",
     "hardenedFeatureOff": "Not every node supports hardened VMs yet.",
+    "confidential": "Confidential VM",
+    "confidentialHint": "The CPU encrypts the guest memory with a key per VM (AMD SEV-SNP or Intel TDX), so the host and hypervisor cannot read or change it.",
+    "confidentialOff": "Off",
+    "confidentialNoNode": "{{tech}} — no ready node",
+    "confidentialNone": "No node can run confidential VMs yet. Nodes need an AMD EPYC (SEV-SNP) or Intel Xeon (TDX) CPU set up for it; the node page shows what is missing.",
+    "confidentialRunning": "Stop the VM to change this.",
+    "confidentialGpus": "Remove the GPUs first: a confidential VM cannot use GPUs.",
+    "confidentialMoves": "It never moves live: HA and node drain restart it on another node. Encrypt its disks too — the host can still read plain disks.",
+    "confidentialFixed": "Changed for the confidential VM: {{fields}}.",
+    "confidentialLocked": "A confidential VM cannot use this. Turn off the confidential VM first.",
+    "confidentialField": {
+      "machine": "machine type (q35)",
+      "firmware": "firmware (UEFI)",
+      "secure_boot": "Secure Boot",
+      "tpm": "TPM",
+      "gpus": "GPUs",
+      "hugepages": "hugepages",
+      "max_memory_mib": "memory hotplug limit",
+      "max_vcpus": "vCPU hotplug limit",
+      "cpu": "CPU model (host) and flags",
+      "numa_memory": "NUMA memory binding"
+    },
     "createTitle": "Create a virtual machine",
     "editTitle": "Edit {{name}}",
     "runningNote": "The VM is running: its node, disks, and the number, order and MAC addresses of its interfaces cannot change, and if an interface has security groups, only the groups of the interfaces can change. Security groups apply right away; other changes apply from the next start.",
@@ -2850,6 +2914,7 @@
     "scheduleKeep": "Snapshots to keep",
     "scheduleRaw": "{{volume}} is {{format}}, so scheduled snapshots will fail. All disks must be qcow2, all in LVM-thin pools, all in ZFS pools, or all in Ceph RBD pools.",
     "scheduleMemoryHint": "Memory is saved only while the VM is running and has disks.",
+    "scheduleMemoryConfidential": "A confidential VM's scheduled snapshots hold its disks only.",
     "scheduleMixed": "Disks with different snapshot methods (qcow2, LVM-thin pools, ZFS pools, Ceph RBD pools) are mixed, so scheduled snapshots will fail.",
     "scheduleSharedLvm": "{{volume}} is a raw disk in a shared LVM pool, so scheduled snapshots will fail.",
     "ha": "High availability (HA)",

@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { encryptionReady } from "@/encryption/model";
 import { clusterHas } from "@/storage/san";
 import { useBuilder } from "@/vmBuilder/context";
-import { HARDENED_FIELDS, HARDENED_VM } from "@/vms/hardened";
+import { HARDENED_VM, hardenedFields } from "@/vms/hardened";
 
 export function HardenedSwitch() {
   const { t } = useTranslation();
@@ -35,7 +35,7 @@ export function HardenedSwitch() {
             next
               ? {
                   ...b.s,
-                  values: { ...b.s.values, ...HARDENED_FIELDS },
+                  values: { ...b.s.values, ...hardenedFields(b.s.values) },
                   encryption: b.s.encryption ?? { provider: "" },
                 }
               : { ...b.s, values: { ...b.s.values, hardened: false } },

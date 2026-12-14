@@ -313,6 +313,7 @@
         "cdrom": "CD {{n}}"
       },
       "security": "Firmware and security",
+      "confidential": "Confidential {{tech}}",
       "secureBoot": "Secure Boot",
       "windowsArm": "Windows on Arm devices",
       "agent": "Guest agent",

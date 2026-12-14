@@ -239,8 +239,8 @@
       "npu": "NPU"
     },
     "policy": {
-      "title": "Move policy",
-      "hint": "GPU VMs cannot live-migrate. This decides what node drain, power management and HA failback do with GPU VMs that have no policy of their own. A VM's own policy comes first.",
+      "title": "When a VM can't move live",
+      "hint": "GPU VMs and confidential VMs cannot live-migrate. This decides what node drain, power management and HA failback do with them when they have no policy of their own. A VM's own policy comes first.",
       "label": "Cluster default",
       "saved": "Cluster default move policy: {{name}}",
       "name": {

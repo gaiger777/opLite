@@ -127,6 +127,7 @@
         "coldHint": "Works across QEMU versions and CPUs; the VM is off while it moves."
       },
       "liveNeedsRunning": "Only a running VM moves live.",
+      "liveConfidential": "A confidential VM cannot move live.",
       "shutdownFirst": "The VM is running: it is shut down (ACPI) before the move.",
       "node": "Target node",
       "auto": "Automatic",

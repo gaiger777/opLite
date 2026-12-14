@@ -155,6 +155,18 @@
       "host-trust": {
         "title": "Host trust mode",
         "fix": "In Settings > Host trust use audit (check and alert) or enforce (untrusted nodes take no new VMs)."
+      },
+      "cvm-support": {
+        "title": "Confidential computing (SEV-SNP or TDX)",
+        "fix": "To run confidential VMs, use an AMD EPYC (SEV-SNP) or Intel Xeon (TDX) node: turn the feature on in the BIOS, boot a kernel that supports it (SEV-SNP 6.11+, TDX 6.16+ with kvm_intel.tdx=1) and install the OVMF/TDVF firmware. The node page shows what is missing."
+      },
+      "cvm-firmware-same": {
+        "title": "Same confidential VM firmware",
+        "fix": "Install the same OVMF/TDVF firmware on every node of one technology. The launch measurement depends on the firmware, so a VM restarted by HA on a node with other firmware gets a different measurement and its verifier rejects it."
+      },
+      "vm-confidential": {
+        "title": "Confidential VM",
+        "fix": "The VM's node can run confidential VMs. Stop the VM and turn on Confidential VM (edit the VM › Security) so the host cannot read its memory."
       }
     }
   }
