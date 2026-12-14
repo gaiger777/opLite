@@ -33,7 +33,7 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 
 ## 완료 기준
 - [x] 타입·충돌 표·host_data·기준 점검 — 106-1
-- [ ] 노드 능력·명령줄·측정값·VM 상태 — 106-2
+- [x] 노드 능력·명령줄·측정값·VM 상태 — 106-2
 - [ ] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
 - [ ] 웹·안내서 — 106-4
 - [ ] main 합침·CI·실험실(능력 없음 경로)
@@ -103,3 +103,65 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 - 106-2·106-3이 알 것: 106-3의 `prepare` 검증은 `spec.confidential.is_some()`일 때 `confidential_conflicts()`가 비지 않으면 400
   `confidential_conflicts`(`details.conflicts` = 그 목록 그대로), 기술 ready 노드 확인은 `n.status.confidential.as_ref().is_some_and(|c|
   c.ready(tech))`, 자리는 `c.get(tech).slots`. 강화+기밀은 `hardened_missing()`이 이미 맞춰 줌. 사람 이름은 `tech.label()`.
+
+### 106-2 (2026-12-15)
+- **측정값(`orbivisor-qemu::cvm_measure`, 순수)**: `snp_launch_digest(firmware, vcpus, cpu_sig)`(OVMF GUID 표 — 꼬리
+  `96b582de…`, SEV-ES reset block, "ASEV" 메타데이터 — 펌웨어 4 GiB 아래 끝 → 섹션 SNP_SEC_MEM·SVSM_CAA·커널 해시 0 페이지,
+  SECRETS·CPUID 한 쪽 → vCPU마다 VMSA(BSP eip `0xfffffff0`, AP는 reset block, `rdx = cpu_sig`, `sev_features = 0x1`),
+  SNP `PAGE_INFO` SHA-384 잇기), `tdx_mrtd(firmware)`("TDVF" 표, 섹션 차례로 **페이지마다** `MEM.PAGE.ADD`(`PAGE_AUG`면 없음) 뒤
+  `MR_EXTEND`면 그 페이지의 `MR.EXTEND` 16번 — QEMU 9+·KVM `KVM_TDX_INIT_MEM_REGION` 차례), `cpu_sig(family, model, stepping)`,
+  `SNP_POLICY = 0x30000`. 표가 깨지면 `MeasureError`(섹션 64·페이지 0x10000 상한).
+- **골든 기댓값(우리 코드로 뽑지 않음)**: 시험이 합성 OVMF(16쪽, 섹션 다섯 — 모든 종류)·합성 TDVF(16쪽, CFV·BFV(`MR_EXTEND`)·
+  TD_HOB·TempMem·`PAGE_AUG` TempMem)를 만들고 `ORBIVISOR_CVM_DUMP=<dir>`면 파일로 떨군다(`snp-ovmf.fd` SHA-256 `ca0e2900…`,
+  `tdvf.fd` `520abb1a…`). SNP는 IBM/virtee **`sev-snp-measure` 0.0.13**(PyPI, 이 Mac의 Python 3.14 venv — 실험실까지 갈 필요 없음,
+  순수 셈)으로 `--mode snp --vcpus {1,4} --vcpu-family 25 --vcpu-model 17 --vcpu-stepping 1`과 `--vcpus 2 --vcpu-sig 0x00830f10`
+  (기본 `--vmm-type QEMU`·`--guest-features 0x1`) 세 값, `cpu_sig` 넷도 그 도구의 `vcpu_types.cpu_sig`로. TDX는 PyPI·Intel에 쓸 만한
+  참조 도구가 없어(`tdx-measure`·`tdx-tools` 패키지 없음, `intel/tdx-tools` 저장소 없음) 실기 TDX quote로 맞춘 Phala/dstack
+  **`dstack-mr` 0.6.8**(github.com/Dstack-TEE/dstack `3e057829`)의 `Tdvf::parse(..).mrtd_single_pass()`를 시험 하나로 불러 뽑음
+  (같은 도구의 `mrtd_two_pass` — QEMU 8.x Intel 트리 — 은 다른 값 `1bebb6e8…`이라 시험 주석에 적음). 두 셈 모두 첫 실행에 맞음.
+- **firmware descriptor**(`firmware.rs`): `cvm_firmware(desc, tech)`·`discover_cvm(dirs, tech)` — `uefi`·`mapping.device: memory`
+  (`filename`)·x86_64 q35·기능 `amd-sev-snp`/`intel-tdx`, flash 매핑은 고르지 않음. 디렉터리 차례(가림·빈 파일·이름 순)는
+  Secure Boot와 공용 `find`로 뽑음(동작 그대로).
+- **`HostProfile.confidential: HostCvm{snp: Option<SnpHost{firmware, cbitpos, reduced_phys_bits, cpu_sig}>, tdx:
+  Option<TdxHost{firmware, qgs: Option<PathBuf>}>}`** — 리터럴 8곳(Linux 전용 `qemu_boot`·`cdrom`·`hotplug`·`qemu_driver` 포함).
+- **명령줄**(`cmdline.rs`): 설계 §4 그대로 — `-machine q35,smm=off,mem-merge=off[,kernel-irqchip=split],confidential-guest-support=
+  cvm0[,memory-backend=ram0],accel=kvm`, `-object memory-backend-memfd,id=ram0`(vNUMA면 노드마다 `ram-node<i>` memfd, `host-nodes`
+  없음), `-object sev-snp-guest,id=cvm0,cbitpos=…,reduced-phys-bits=…,policy=0x30000,host-data=…`·`tdx-guest,id=cvm0,
+  sept-ve-disable=on,mrconfigid=…`(QGS면 JSON `quote-generation-socket {type: unix}`), pflash 대신 `-bios`, 풍선 없음,
+  virtio-blk·virtio-net·virtio-scsi·virtio-serial에 `,iommu_platform=on`. `check_compat`: 런타임 충돌(`cvm_conflicts` — 106-1과 같은
+  이름·차례, 핫플러그 루트 포트만 있는 배치는 통과) → `ConfidentialConflicts("…")`(`confidential_conflicts:`), 노드에 그 기술 값이
+  없거나 KVM 아님 → `ConfidentialUnavailable(label)`(`confidential_unavailable:`). 골든: insta 새 스냅숏 둘(`sev_snp_vm`·`tdx_vm`),
+  기존 스냅숏·골든 시험은 손대지 않고 통과(보통 VM 명령줄 바이트 그대로).
+- **드라이버**: 새 `orbivisor-driver::cvm` — `CvmEnv{proc, sys, dev, cgroup}`(`under(root)`로 가짜 뿌리), `CvmSettings{env,
+  snp_firmware, tdx_firmware, tdx_qgs, descriptor_dirs}`(`QemuConfig.confidential`, 리터럴 10곳 — Linux 전용 driver 시험 파일 포함),
+  순수 `detect(settings, arch, accel, object_help, cbitpos) -> Option<CvmCaps{node, host}>`(설계 §3 차례: CPU 플래그 → KVM
+  (`kvm_amd sev_snp`·`kvm_intel tdx`, KVM 아니면 그 까닭) → `/dev/sev` → `-object help` → 펌웨어(설정이 이김, 읽어 SHA-256) → C 비트;
+  `misc.capacity` `sev_es`·`tdx` 줄이 자리, 없으면 None; `tdx_host_platform`이 없으면 KVM 값만; aarch64 None; disabled여도 자리·
+  펌웨어는 알림). `Hypervisor::confidential_caps()`(기본 None, QEMU는 `-object help` 5초 → `detect` → 노드 쪽 값을 `cvm` 잠금에
+  기억)·`confidential_launch(id)`(기본 None, QEMU는 실행 디렉터리 `confidential.json`). 켤 때: 기밀 VM은 UEFI 변수 준비·복사를
+  하지 않고, 기억한 노드 값을 얹은 `HostProfile`로 명령줄을 만들고, `cont` 뒤 `record_cvm`이 펌웨어를 읽어 `launch_status`
+  (measurement — 못 셈 빈 값+경고, host_data hex, 펌웨어 해시, vCPU, SNP cpu_sig·policy) + SNP QMP `query-sev`(`snp_running`:
+  `sev-type: sev-snp`·`state: running`)를 `confidential.json`에 씀. 실행 중 붙이는 virtio 디스크·NIC도 그 파일이 있으면
+  `iommu_platform: true`. Mock: `set_confidential_caps`, 켠 기밀 VM에 `MockHypervisor::mock_cvm_launch`.
+- **reconciler**: `resolve.rs`가 `RuntimeCvm::new(t, vm.id)`, 실행 중 분기에서 기밀 VM(또는 값이 남은 VM)은
+  `confidential_launch`에 `node`를 이 노드로 채워 `VmStatus.confidential`에 씀(상태 쓰기가 바뀔 때만), QEMU가 없거나 끄는 길
+  다섯 곳(`started_at = None` 자리)에서 지움. 기밀 VM은 UEFI 변수를 받아 오지 않고 `firmware_node`를 옮기지 않음.
+- **orbivisord**: 설정 `[confidential] snp_firmware·tdx_firmware·tdx_qgs`(`unix:/path` 또는 경로 — 다른 꼴은 시작 때 거절),
+  예시 파일·`docs/architecture.md` 절 목록. `member.rs`가 등록 전에 `confidential_caps()`를 읽어 `Host.confidential`, **`record_node`는
+  106-1의 "지우지 않음"을 `firmware_caps`처럼 노드 값 쓰기로 바꿈**(위트니스·aarch64는 None), 검사 루프 `CheckerConfig.confidential`
+  (다르면 다시 씀, None이면 건드리지 않음). 기능 `confidential-vm`을 `FEATURES` 끝에(`FEATURES.last()` 시험·기능 목록 시험·
+  `bootstrap.rs` 기대 목록 넷 고침), `upgrade.rs` `MIXED_CHECKED` + 섞인 판 단언(새 노드가 `confidential: sev-snp` VM 만들기를
+  409 `cluster_upgrading`).
+- **설계와 다름**: ① SNP C 비트는 QMP `query-sev-capabilities`(CPU 탐침 QEMU)가 아니라 CPUID 0x8000001F EBX[5:0]을 직접 읽음
+  (`cvm::host_cbitpos`, x86_64만) — QEMU가 같은 CPUID에서 그 값을 내고 `reduced-phys-bits`는 늘 1로 알리므로 같은 값, CPU 탐침
+  고정물·`CpuProbe` 모양을 바꾸지 않음. ② "켜기 결과"는 `Hypervisor::start`의 반환을 바꾸지 않고 실행 디렉터리 기록 +
+  `confidential_launch(id)`(옛 `saved_hardware`와 같은 길 — opld 재시작 뒤에도 읽힘). ③ `SnpHost.cpu_sig`(호스트
+  `/proc/cpuinfo`)를 노드 값에 둠. ④ 실행 중 붙이는 virtio 장치의 `iommu_platform`(설계 §4에는 명령줄만).
+- 검증: `CARGO_INCREMENTAL=0 cargo build --workspace --tests --all-features`·`cargo fmt --check`·`cargo clippy --workspace
+  --all-targets --all-features -D warnings` 깨끗, 시험 types 1219+2, qemu 176, driver 635+8+5(비기능), reconciler 모두(firmware 9 포함),
+  orbivisord `--bins` 514(data_format 포함 — 스키마 그대로라 새 줄 없음), api `--test alerts` 53, `name-test.sh` 통과.
+- 106-3·합칠 때 알 것: `FEATURES`에 `confidential-vm`이 생겼다 — 106-3 시험이 노드 기능에 직접 더하던 것과 겹치지 않는지,
+  `upgrade-it`의 새 단언은 106-3의 `prepare` 기능 검사(409 `cluster_upgrading`)가 있어야 통과한다(이 가지 홀로는 실패). 노드는
+  `NodeStatus.confidential`을 x86_64 KVM 노드에서만 쓰고 aarch64 실험실은 None. 106-4(웹): `VmStatus.confidential.measurement`가 빈
+  문자열이면 "셈하지 못함", TDX `verified`는 늘 없음.
+
