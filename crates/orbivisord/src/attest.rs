@@ -83,6 +83,11 @@ impl AttestEnv {
     }
 }
 
+/// 장치가 아닌 TCTI(`swtpm:`·`mssim:`)인지 — TCP로 닿는 TPM 2.0이라 sysfs에 보이지 않는다.
+pub fn tcp_tpm(env: &AttestEnv) -> bool {
+    env.device().is_none()
+}
+
 /// quote를 만들 수 있어 보이는지: 장치 TCTI면 장치가 있고, tpm2-tools 명령이 모두 있다. TPM에 닿아 보지는 않는다.
 pub fn available(env: &AttestEnv) -> bool {
     env.device().is_none_or(|d| d.exists())
