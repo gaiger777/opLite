@@ -1,0 +1,60 @@
+<!-- 상태: 계획(2026-12-15) -->
+# Orbivisor 계획 106: 기밀 VM — AMD SEV-SNP·Intel TDX
+
+**Goal:** VM 스펙 `confidential: sev-snp | tdx`로 게스트 메모리를 하이퍼바이저에게서 가린 VM을 QEMU 그대로 켜고, 노드가 SNP·TDX
+능력(CPU·KVM·펌웨어·QEMU·자리)을 알려 배치기가 갖춘 노드에만 놓으며, 기밀 VM에서 되지 않는 것(라이브 이주·메모리 스냅샷·풍선·
+KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오류로 막고 HA·비우기는 다시 켜기로 보내며, 게스트 증명을 검증하는
+쪽이 쓸 예상 launch measurement(SNP)·MRTD(TDX)와 `host_data`·`mrconfigid`를 보인다.
+
+**설계:** `docs/superpowers/specs/2026-12-15-confidential-vm-design.md`. 로드맵: `2026-12-04-remaining-work.md` "보안 로드맵" 6번.
+
+**실기 검증은 미룬다**: 실험실(Rocky 10 aarch64 TCG)·CI 어디에도 SEV-SNP·TDX CPU가 없다. 이 계획은 단위·가짜 sysfs·명령줄 골든·
+측정값 골든·API(FakeStorage)·웹 시험으로 끝내고, 진짜 기밀 VM 켜기는 하드웨어를 빌릴 때 설계 §10.2 절차로 한다.
+
+## 단계
+순서: 106-1(타입·순수 함수) → 106-2(노드: 능력·명령줄·측정값)와 106-3(API·배치·이동·CLI·Terraform)은 따로 짓고 합친다 →
+106-4(웹·안내서) → 실험실(능력 없음 경로) → 실기(미룸).
+각 단계 끝에 `CARGO_INCREMENTAL=0 cargo build --workspace --tests --all-features`, clippy `--all-targets --all-features -D warnings`,
+바뀐 크레이트 시험, 스키마가 바뀌면 data-format 줄(`cargo test -p orbivisord --bins data_format`이 알려 줌)과 terraform
+`TestSchemasMatchTheServer`(`ORBIVISOR_OPENAPI`), 옛 이름 검사 `sh packaging/tests/name-test.sh`. **Linux 전용 시험 파일
+(`#![cfg(... target_os = "linux")]`)의 구조체 리터럴도 고친다** — 이 Mac에서는 빌드되지 않는다. `VmSpec`·`VmRuntimeSpec`
+리터럴은 둘 다 `hardened` 칸이 있어 `grep -rn "hardened: false" crates`(38파일 40곳 — `orbivisor-driver/tests/qemu_driver.rs`·
+`orbivisor-qemu/tests/hotplug.rs`·`orbivisor-reconciler/tests/*` 포함)로, 빠진 `VmRuntimeSpec`은 `grep -rln "VmRuntimeSpec {" crates`
+(25파일)로, `NodeStatus`는 `..Default::default()`를 쓰지 않는 곳을 `grep -rn "NodeStatus {"`로.
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| 106-1 | `orbivisor-types`: `CvmTech`(`sev-snp`·`tdx`), `VmSpec.confidential: Option<CvmTech>`(없으면 안 씀), `VmSpec::confidential_conflicts()`(설계 §2 표 — `machine`·`firmware`·`secure_boot`·`tpm`·`gpus`·`hugepages`·`max_memory_mib`·`max_vcpus`·`cpu`·`numa_memory` 차례 고정), `hardened_missing`이 기밀이면 `secure_boot`·`tpm`을 빼게; `NodeStatus.confidential: Option<NodeConfidential{sev_snp, tdx: CvmSupport{state: ready·disabled·unsupported, reason, slots, firmware, firmware_sha256, qgs}}>`; `VmRuntimeSpec.confidential: Option<RuntimeCvm{tech, host_data}>`; `VmStatus.confidential: Option<VmConfidentialStatus{tech, node, started_at, measurement, host_data, firmware_sha256, vcpus, cpu_sig, policy, verified}>`; 순수 `cvm.rs` — `host_data(vm_id)`(SHA-256)·`mrconfigid(vm_id)`(SHA-384, 접두 `orbivisor/cvm/v1`)·base64/hex 꼴; 기준 점검 3(`cvm-support`·`cvm-firmware-same`·`vm-confidential`, 28 → 31)과 기밀 VM의 `vm-secure-boot`·`vm-tpm` 통과+detail; 기능 상수 `CONFIDENTIAL_VM = "confidential-vm"`(**`FEATURES`에 넣지 않음** — 106-2); 모든 `VmSpec`·`VmRuntimeSpec` 리터럴에 `confidential: None` | 단위: 직렬화(없으면 칸 없음·`"sev-snp"` 왕복·모르는 값 거절), 충돌 표(칸마다 하나씩·모두·없음, `cpu.model`이 `host`가 아니거나 플래그가 있음, `numa`가 모양만이면 통과), 강화+기밀 `hardened_missing`, `host_data`·`mrconfigid` 고정 벡터(정한 id → 정한 hex), 점검 표(ready·disabled·unsupported·None, 펌웨어 해시 하나·둘, 기밀 VM·가능 노드의 보통 VM·가능 노드 없음) |
+| 106-2 | 노드: `orbivisor-qemu` — firmware descriptor에서 `amd-sev-snp`·`intel-tdx`(`mapping.device: memory`) 펌웨어 찾기(`firmware.rs`, 설정이 이김), `HostProfile.confidential{snp: Option<{firmware, cbitpos, reduced_phys_bits}>, tdx: Option<{firmware, qgs}>}`, `build`의 SNP·TDX 인자(설계 §4 — `-machine …,smm=off,mem-merge=off[,kernel-irqchip=split],confidential-guest-support=cvm0,memory-backend=ram0`, `memory-backend-memfd`, `sev-snp-guest`/`tdx-guest`(QGS면 JSON `-object`), `-bios`, pflash·TPM·balloon·virtio-mem 없음, virtio-pci `iommu_platform=on`, vNUMA면 노드마다 memfd), `check_compat` 거절(`ConfidentialUnavailable`·충돌); 순수 `cvm_measure.rs` — `snp_launch_digest`·`tdx_mrtd`(OVMF GUID 표·TDVF 표 풀기); 드라이버 `Hypervisor::confidential_caps()`(`CvmEnv` 뿌리 — `/proc/cpuinfo`·`/sys/module/kvm_{amd,intel}/parameters`·`/dev/sev`·`misc.capacity`·`qemu -object help`, SNP `query-sev-capabilities`는 CPU 카탈로그 탐색 QEMU에서), 기밀 VM은 UEFI 변수 사본을 만들지 않음, 켤 때 측정값 계산·SNP QMP `query-sev` 확인 → 켜기 결과; reconciler `resolve.rs`가 `RuntimeCvm`(host_data)를 채우고 `VmStatus.confidential`을 씀(바뀔 때만); `orbivisord` 설정 `[confidential] snp_firmware·tdx_firmware·tdx_qgs`(예시 파일·`docs/architecture.md`), 검사 루프가 `NodeStatus.confidential`을 바뀔 때만 씀(`firmware_caps` 자리), 기능 `confidential-vm`을 `FEATURES` 끝에, `upgrade.rs` `MIXED_CHECKED`; 실험실 svc01에서 측정값 골든 기댓값 뽑기(아래 주의) | 단위: 능력 표(가짜 sysfs·procfs·cgroup·`/dev/sev`·가짜 QEMU 스크립트 — SNP ready·`sev_snp=N` disabled·펌웨어 없음 disabled·QEMU에 객체 없음 disabled·CPU 플래그 없음 unsupported·TDX 같은 표·`misc.capacity` 줄 없음 → slots None·aarch64 → None), descriptor 고르기(SNP·TDX·flash 매핑은 안 고름·설정 우선·빈 파일 가림), 명령줄 골든(SNP 전체 줄·TDX 전체 줄·TDX+QGS JSON·vNUMA memfd·`iommu_platform`이 virtio 장치마다·기밀 아님은 지금과 바이트까지 같음), `check_compat`(노드 능력 없음·secure_boot·tpm·gpus·hugepages·virtio-mem 배치), 측정값 골든(시험이 합성 OVMF(GUID 표·SEV 메타데이터·reset block)·합성 TDVF를 만들고 참조 도구로 뽑은 hex와 견줌, vCPU 1·4, 표 깨짐 → 오류), 켜기 결과 → `VmStatus.confidential`(가짜 QMP `query-sev` sev-snp/running → verified 참, 다른 답 → 거짓), UEFI 변수 파일을 만들지 않음, `data_format` |
+| 106-3 | API: `prepare`에서 `confidential`이면 기능(409 `cluster_upgrading`, 검증보다 먼저) → 400 `confidential_conflicts`(`details.conflicts`) → 409 `confidential_unavailable`(위트니스 아닌 `ready` 노드 없음), 실행 중 바꾸기 409 `vm_running`, 강화 검증과의 차례(설계 §2); 배치 `scheduler::not_confidential`(`base_fits` — `not_hardened` 옆, 까닭 `not_confidential_capable`·`confidential_slots_full`, `starts_on`·`--node`·fleet 받기·복원 포함), 자리 셈(노드에 켜기로 된 같은 기술 VM 수); `gpu_vm` → `cold_only(vm) -> Option<&str>`로 넓혀 `check_migration`·fleet 옮기기(409 `confidential_live_migration_unsupported`)·`balance::movable`(DPM 포함)·`tasks/drain.rs`(정책 `gpu_policy` 그대로, 막는 문구에 기밀 VM)·`ha.rs` 되돌리기(restart면 찬 옮기기); 스냅샷 `has_gpus` 자리에 기밀(409 `confidential_state_not_savable`, 예약은 디스크만); CLI `vm create --confidential`, `vm set --confidential sev-snp\|tdx\|off`, `vm show` 기밀 묶음, `vm attestation <vm> [-o json]`, `node show` 기밀 줄; Terraform `kinds.go` VM 속성 `confidential` | API(FakeStorage — 시험이 노드 상태에 `confidential`·기능을 씀): 기능 409, 충돌 400 목록, `confidential_unavailable`, 실행 중 409, 강화+기밀 통과·강화 단독은 그대로, 배치 까닭 둘(자리 찬 노드 건너뜀·`--node` 거절), 라이브 이주·fleet 409, 비우기 block·restart·stop(기밀 VM이 라이브로 가지 않음), 균형 `movable` 까닭, HA 되살리기가 `ready` 노드만, 메모리 스냅샷·되돌리기 409·예약은 디스크만; 단위: CLI 꼴(`vm show` 묶음·`attestation` JSON·`node show` 줄), terraform `TestSchemasMatchTheServer` |
+| 106-4 | 웹: `pnpm gen:api`; 공용 `vms/confidential.ts`(기능·기술 이름·`readyTechs(nodes)`·잠그는 칸); 빌더 고급 서랍 "펌웨어·보안"에 "기밀 VM" 선택(설계 §7 — 잠금·암호화 기본 켬·한 줄 안내, 강화 스위치가 TPM·SB를 채우지 않게 `HARDENED_FIELDS` 분기), VM 고치기 `FirmwareSection` 같은 선택(실행 중 잠금), VM 칩, VM 상세 "기밀 VM" 카드(measurement 복사·host_data·펌웨어 해시·확인·"계산값 — 실기 검증 전" 배지·안내서 링크), 옮기기 대화상자 라이브 막음·스냅샷 대화상자 메모리 막음, 노드 개요 "기밀 컴퓨팅" 줄(상태 칩·자리·펌웨어·까닭·QGS 경고), 오류 번역(새 코드 넷·`no_node` 두 까닭 덧붙임·`details.conflicts` 칸 이름), 보안 점검 문구 3·기밀 VM의 SB·TPM detail; 안내서 `docs/guide/security.md` "기밀 VM(SEV-SNP·TDX)" 절과 CLI·API 표, `docs/guide/ha.md`에 다시 켜기 한 줄, `docs/index.md` 설계·계획 줄, `2026-12-04-remaining-work.md` 로드맵 6번 줄 | vitest: 빌더 선택(기술 없음 숨김·하나만 ready·켜면 잠금·끄면 풀림·강화와 함께), 고치기 실행 중 잠금, 상세 카드(값·꺼짐·복사), 옮기기·스냅샷 막음, 노드 줄(ready·disabled 까닭·unsupported·QGS), 오류 번역(i18n 두 언어), 점검 문구; `pnpm lint`·`pnpm build`, 안내서 링크 |
+| 실험실 | svc01·svc02 배포(aarch64 TCG — 능력 없음 경로): 노드 `confidential` 없음·기능 알림, `vm create --confidential sev-snp` 409 `confidential_unavailable`, 충돌 400 목록(`--tpm`·`--secure-boot`와 함께), 웹 빌더에 선택이 없음·보안 점검 새 항목 unknown, 기존 VM 켜기·이주가 그대로(명령줄 바이트 그대로) | 기록을 이 파일에 |
+| 실기(미룸) | 설계 §10.2: SNP·TDX 노드 둘씩, 기밀 VM 켜기·게스트 보고서의 measurement/MRTD·host_data/mrconfigid가 `VmStatus.confidential`과 같은지·호스트에서 게스트 메모리 안 보임·이주/메모리 스냅샷 거절·비우기·HA 다시 켜기·비root+SELinux·자리 한도, 통합 시험 `cvm-it`, 설계 §10.3의 열한 가지를 정해 명령줄·셈을 고침 | 하드웨어를 빌릴 때 |
+
+## 완료 기준
+- [ ] 타입·충돌 표·host_data·기준 점검 — 106-1
+- [ ] 노드 능력·명령줄·측정값·VM 상태 — 106-2
+- [ ] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
+- [ ] 웹·안내서 — 106-4
+- [ ] main 합침·CI·실험실(능력 없음 경로)
+- [ ] 실기 검증(SEV-SNP·TDX 하드웨어 — 미룸)
+
+## 주의(앞 계획에서 배운 것)
+- 구조체 필드를 더한 뒤 `cargo build --workspace --tests --all-features`, 그리고 Linux 전용 시험 파일의 리터럴을 grep으로 확인(위
+  "단계"의 grep 셋). `VmSpec`은 40곳이라 106-1이 한 번에 고치고, 106-2·106-3은 새 리터럴을 만들 때만.
+- 이 계획은 기본 경보 규칙을 더하지 않는다(설계 §12-9). 더하게 되면 `alerts/engine.rs` `install_defaults`의 `eligible`과 **`done`**
+  식에 새 조건을 넣는다(104 실험실 버그 3d47f70f) — 기존 기본 규칙 개수 시험도 함께.
+- 106-2가 `FEATURES`에 `confidential-vm`을 넣으면 106-3 시험이 노드에 기능을 직접 더하던 것과 합친 뒤에도 맞는지 본다(105 합침에서
+  `tests/alerts.rs` 목록이 깨졌던 것과 같은 꼴 — 기능 수·기본 목록을 세는 시험).
+- 측정값 골든 기댓값: 시험이 만드는 합성 펌웨어를 파일로 떨군 뒤 실험실 svc01에서 `python3 -m venv /tmp/m && /tmp/m/bin/pip install
+  sev-snp-measure`(TDX는 같은 셈의 참조 도구)로 한 번 뽑아 시험에 박는다(어떤 판·명령인지 실행 기록에). 순수 셈이라 CPU가 필요 없다.
+  기댓값을 우리 코드로 뽑지 않는다(제 답을 제가 맞히는 시험이 됨).
+- 명령줄을 바꾸는 곳은 기밀 VM에서만 — 보통 VM의 명령줄은 바이트까지 같아야 이주 양쪽이 맞는다(기존 골든 시험이 지킴).
+- utoipa: `Resource<…>` 필드는 `#[schema(inline)]`. 새 enum은 `openapi` 기능 아래 `ToSchema`.
+- 프로세스 전역에 `Arc<Cluster>`를 쥐지 않는다.
+- 노드 상태 칸은 바뀔 때만 쓴다. 등록(`record_node`)이 새 칸(`confidential`)을 지우지 않게.
+- 웹: 새 오류 코드는 `errors.*` 두 언어 모두(i18n 시험이 요구), 새 바꾸는 라우트는 없으므로 감사 문구는 그대로.
+- `web/tsconfig.tsbuildinfo`·`.dripper` 커밋 금지, `git commit -a` 금지(경로를 하나씩 stage). 디스크: `CARGO_INCREMENTAL=0`, 끝난
+  작업트리 지움(`*-target` 포함).
+
+## 실행 후 기록
