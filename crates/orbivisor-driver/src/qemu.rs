@@ -15,6 +15,7 @@ use orbivisor_qemu::{
     TlsEndpoint, TransactionAction, build_replica_receiver_cmdline, build_vm_cmdline,
 };
 use orbivisor_types::backup::{BITMAP_PREFIX, is_backup_bitmap};
+use orbivisor_types::cvm::{NodeConfidential, VmConfidentialStatus};
 use orbivisor_types::file_restore::{
     GuestFileAnswer, GuestFileOp, guest_os_kind, guest_restore_caps,
 };
@@ -138,6 +139,9 @@ const EXPORT_PREFIX: &str = "opl-export-";
 const HARDWARE_FILE: &str = "hardware.json";
 /// 스레드 고정(계획 64)을 남기는 실행 디렉터리의 파일
 const PINNING_FILE: &str = "pinning.json";
+/// 켠 기밀 VM의 증명 재료(계획 106 §5.2)를 남기는 실행 디렉터리의 파일([`Hypervisor::confidential_launch`]). 있으면 기밀
+/// VM이다(실행 중 붙이는 virtio 장치도 IOMMU 뒤에 둔다).
+const CVM_FILE: &str = "confidential.json";
 /// 복제 회차의 작업 id(`opl-repl-{i}`)와 그 NBD 대상 노드(`opl-repl-nbd-{i}`)의 접두사(i는 디스크 순서 번호)
 const REPLICA_JOB_PREFIX: &str = "opl-repl-";
 /// 복제 회차의 NBD 대상 노드 이름의 접두사(`opl-repl-nbd-{i}`)
@@ -209,6 +213,8 @@ pub struct QemuConfig {
     pub core_sched: bool,
     /// TPM VM의 swtpm·swtpm_setup(계획 59)
     pub swtpm: SwtpmConfig,
+    /// 기밀 VM 능력 읽기의 뿌리·설정(계획 106 §3)
+    pub confidential: crate::cvm::CvmSettings,
 }
 
 /// QEMU 프로세스를 다른 세션으로 띄워 opld와 분리한다. opld가 재시작해도 VM은 계속 돈다.
@@ -230,6 +236,8 @@ pub struct QemuHypervisor {
     busy: Mutex<HashMap<Uuid, &'static str>>,
     /// 열린 저장소 백업 읽기(계획 68, VM별)
     store_reads: Mutex<HashMap<Uuid, store_backup::StoreRead>>,
+    /// 기밀 VM을 켤 노드 쪽 값(계획 106). 처음은 설정의 `host.confidential`, [`Hypervisor::confidential_caps`]가 바꾼다.
+    cvm: Mutex<orbivisor_qemu::HostCvm>,
 }
 
 /// [`QemuHypervisor::busy`]가 돌려주는 표시. 버리면(작업이 끝나거나 실패하거나 취소되면) 메모리의 표시와 표시 파일
@@ -252,6 +260,68 @@ impl Drop for BusyGuard<'_> {
             tracing::warn!(id = %self.id, error = %e, "cannot remove busy mark");
         }
     }
+}
+
+/// 켠 기밀 VM의 증명 재료(계획 106 §5.2)를 셈해 실행 디렉터리의 [`CVM_FILE`]에 남긴다: 펌웨어 해시·예상 measurement(셈하지
+/// 못하면 빈 값 — VM은 그대로 돈다), SNP는 QMP `query-sev`로 켜졌는지 확인한다. 남기지 못해도 VM을 막지 않는다.
+async fn record_cvm(
+    vm: &VmRuntimeSpec,
+    tech: orbivisor_types::cvm::CvmTech,
+    host: &orbivisor_qemu::HostProfile,
+    handle: &VmHandle,
+) {
+    use orbivisor_types::cvm::CvmTech;
+    let (firmware, cpu_sig) = match tech {
+        CvmTech::SevSnp => match &host.confidential.snp {
+            Some(snp) => (&snp.firmware, Some(snp.cpu_sig)),
+            None => return,
+        },
+        CvmTech::Tdx => match &host.confidential.tdx {
+            Some(tdx) => (&tdx.firmware, None),
+            None => return,
+        },
+    };
+    let bytes = match tokio::fs::read(firmware).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(id = %vm.id, firmware = %firmware.display(), error = %e, "cannot read the confidential VM firmware; no measurement");
+            Vec::new()
+        }
+    };
+    let verified = match tech {
+        CvmTech::SevSnp => {
+            let reply =
+                tokio::time::timeout(QMP_TIMEOUT, handle.qmp.execute("query-sev", None)).await;
+            Some(matches!(reply, Ok(Ok(v)) if crate::cvm::snp_running(&v)))
+        }
+        // TDX를 QMP로 확인하는 명령은 아직 없다(설계 §10.3-7).
+        CvmTech::Tdx => None,
+    };
+    let status = crate::cvm::launch_status(
+        vm.id,
+        tech,
+        &bytes,
+        vm.cpu.vcpus(),
+        cpu_sig,
+        verified,
+        unix_millis(),
+    );
+    if status.measurement.is_empty() {
+        tracing::warn!(id = %vm.id, firmware = %firmware.display(), "cannot compute the launch measurement of the confidential VM");
+    }
+    let written = serde_json::to_vec(&status)
+        .map_err(std::io::Error::other)
+        .and_then(|json| std::fs::write(handle.paths.dir.join(CVM_FILE), json));
+    if let Err(e) = written {
+        tracing::warn!(id = %vm.id, error = %e, "cannot save the confidential VM record");
+    }
+}
+
+/// 지금 유닉스 시각(ms)
+fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// 실행 디렉터리 `dir`의 [`BUSY_MARK`]가 `SNAPSHOT_TIMEOUT` 안에 쓰였으면 그 작업 이름
@@ -342,8 +412,10 @@ impl QemuHypervisor {
         let vm_run_dir = config.run_dir.join("vm");
         std::fs::create_dir_all(&vm_run_dir)?;
         std::fs::create_dir_all(config.state_dir.join("vm"))?;
+        let cvm = Mutex::new(config.host.confidential.clone());
         let hv = Self {
             config,
+            cvm,
             vms: Arc::new(Mutex::new(HashMap::new())),
             events: broadcast::channel(64).0,
             pausing: Mutex::default(),
@@ -606,7 +678,7 @@ impl QemuHypervisor {
                 key,
             )
             .await?;
-        } else if vm.firmware == Firmware::Uefi {
+        } else if vm.firmware == Firmware::Uefi && vm.confidential.is_none() {
             tpm::prepare_vars(
                 &self.config.state_dir,
                 vm.id,
@@ -614,7 +686,8 @@ impl QemuHypervisor {
                 vm.keep_tpm,
             )?;
         }
-        if vm.firmware == Firmware::Uefi && !paths.uefi_vars.exists() {
+        // 기밀 VM(계획 106 §4)은 상태 없는 펌웨어라 변수 파일을 만들지 않는다.
+        if vm.firmware == Firmware::Uefi && vm.confidential.is_none() && !paths.uefi_vars.exists() {
             // Secure Boot VM은 MS 키를 등록한 변수 원본에서 만든다.
             let template = match (&self.config.host.secure_boot, vm.secure_boot) {
                 (Some(pair), true) => &pair.vars_template,
@@ -685,7 +758,15 @@ impl QemuHypervisor {
         };
         let mut fds = opened.passed_fds();
         fds.secrets = secrets.as_ref();
-        let mut args = build_vm_cmdline(vm, &self.config.host, paths, &live, &fds, incoming)
+        // 기밀 VM은 능력 읽기가 찾은 노드 쪽 값(펌웨어·C 비트)으로 켠다.
+        let cvm_host = vm.confidential.is_some().then(|| {
+            let mut host = self.config.host.clone();
+            host.confidential = self.cvm.lock().unwrap().clone();
+            host
+        });
+        let host = cvm_host.as_ref().unwrap_or(&self.config.host);
+        remove_if_exists(&paths.dir.join(CVM_FILE))?;
+        let mut args = build_vm_cmdline(vm, host, paths, &live, &fds, incoming)
             .map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
         args.extend(self.config.user.args());
         if self.config.sandbox {
@@ -810,6 +891,9 @@ impl QemuHypervisor {
         }
         // QEMU 9.1 전에는 멈춘 동안 지운 원본을 닫지 않고 미룬다: 실행한 뒤 다시 지워 닫게 한다.
         drop_fdsets(&handle.qmp, vm.id).await;
+        if let (Some(cvm), Some(host)) = (&vm.confidential, &cvm_host) {
+            record_cvm(vm, cvm.tech, host, &handle).await;
+        }
         Ok(())
     }
 
@@ -3100,6 +3184,10 @@ impl Hypervisor for QemuHypervisor {
         if let Some(order) = disk.boot_order {
             dev["bootindex"] = json!(order);
         }
+        // 기밀 VM(계획 106 §4)의 virtio 장치는 켤 때처럼 IOMMU 뒤다.
+        if disk.bus != DiskBus::Scsi && handle.paths.dir.join(CVM_FILE).exists() {
+            dev["iommu_platform"] = json!(true);
+        }
         let added = async {
             let mut layer = json!({ "driver": format, "file": file, "node-name": node });
             // 계획 103 §4: 암호화 볼륨은 문구 secret을 먼저 만들고 형식 노드에 붙인다.
@@ -3242,6 +3330,9 @@ impl Hypervisor for QemuHypervisor {
             (nic.model, &nic.backend)
         {
             dev["host_mtu"] = json!(mtu);
+        }
+        if nic.model == NicModel::Virtio && handle.paths.dir.join(CVM_FILE).exists() {
+            dev["iommu_platform"] = json!(true);
         }
         let mut backend_added = false;
         let added = async {
@@ -3460,6 +3551,46 @@ impl Hypervisor for QemuHypervisor {
         let json = serde_json::to_vec(hw).map_err(|e| DriverError::InvalidSpec(e.to_string()))?;
         std::fs::write(dir.join(HARDWARE_FILE), json)?;
         Ok(())
+    }
+
+    async fn confidential_caps(&self) -> Option<NodeConfidential> {
+        let host = &self.config.host;
+        if host.arch != orbivisor_types::vm::Arch::X86_64 {
+            return None;
+        }
+        let output = tokio::process::Command::new(&host.qemu_binary)
+            .args(["-object", "help"])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let help = match tokio::time::timeout(QMP_TIMEOUT, output).await {
+            Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout).into_owned(),
+            other => {
+                tracing::warn!(qemu = %host.qemu_binary.display(), result = ?other.map(|r| r.map(|o| o.status)), "cannot list the QEMU objects; confidential VMs are unavailable");
+                String::new()
+            }
+        };
+        let caps = crate::cvm::detect(
+            &self.config.confidential,
+            host.arch,
+            host.accel,
+            &help,
+            crate::cvm::host_cbitpos(),
+        )?;
+        *self.cvm.lock().unwrap() = caps.host;
+        Some(caps.node)
+    }
+
+    fn confidential_launch(&self, id: Uuid) -> Option<VmConfidentialStatus> {
+        let file = self.paths(id).ok()?.dir.join(CVM_FILE);
+        let bytes = std::fs::read(&file).ok()?;
+        match serde_json::from_slice(&bytes) {
+            Ok(status) => Some(status),
+            Err(e) => {
+                tracing::warn!(%id, file = %file.display(), error = %e, "cannot read the confidential VM record");
+                None
+            }
+        }
     }
 
     fn saved_hardware(&self, id: Uuid) -> Option<RunningHardware> {
@@ -5968,6 +6099,7 @@ mod tests {
                 vfio: false,
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
+                confidential: Default::default(),
                 arch: Arch::Aarch64,
                 accel: Accel::Tcg,
                 qemu_binary,
@@ -5984,6 +6116,7 @@ mod tests {
             mcs: Default::default(),
             core_sched: false,
             swtpm: Default::default(),
+            confidential: Default::default(),
         }
     }
 
@@ -6028,6 +6161,7 @@ mod tests {
             pinning: None,
             free_page_reporting: false,
             hardened: false,
+            confidential: None,
         }
     }
 
@@ -11526,6 +11660,145 @@ time.sleep(60)
         assert!(hv.start(&vm, None).await.is_err());
         let vars = uefi_vars_path(&tmp.path().join("state"), vm.id);
         assert_eq!(std::fs::read(vars).unwrap(), b"ms keys");
+    }
+
+    /// 기밀 VM(계획 106): 능력 읽기가 찾은 노드 값(펌웨어·C 비트)으로 `-bios`·기밀 객체를 넣어 띄우고, UEFI 변수 파일을
+    /// 만들지 않는다. 노드 값이 없으면 띄우지 않는다(`confidential_unavailable`). 켜지 못하면 증명 재료가 없다.
+    #[tokio::test]
+    async fn confidential_vms_launch_with_the_stateless_firmware() {
+        let tmp = short_tempdir();
+        let seen = tmp.path().join("args");
+        let fake = tmp.path().join("fake-qemu");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh
+echo \"$@\" > '{}'\nexit 1\n",
+                seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = config(tmp.path(), fake);
+        cfg.host.arch = Arch::X86_64;
+        cfg.host.accel = Accel::Kvm;
+        let vm = VmRuntimeSpec {
+            machine: MachineType::Q35,
+            confidential: Some(orbivisor_types::cvm::RuntimeCvm::new(
+                orbivisor_types::cvm::CvmTech::SevSnp,
+                Uuid::nil(),
+            )),
+            ..spec()
+        };
+        let hv = QemuHypervisor::new(cfg.clone()).await.unwrap();
+        let err = hv.start(&vm, None).await.unwrap_err();
+        assert!(
+            matches!(&err, DriverError::InvalidSpec(m) if m.starts_with("confidential_unavailable: this node cannot run SEV-SNP VMs")),
+            "{err}"
+        );
+        assert!(!seen.exists());
+
+        cfg.host.confidential.snp = Some(orbivisor_qemu::SnpHost {
+            firmware: "/usr/share/edk2/ovmf/OVMF.amdsev.fd".into(),
+            cbitpos: 51,
+            reduced_phys_bits: 1,
+            cpu_sig: 0xa10f11,
+        });
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        assert!(matches!(
+            hv.start(&vm, None).await,
+            Err(DriverError::StartFailed(_))
+        ));
+        let args = std::fs::read_to_string(&seen).unwrap();
+        assert!(
+            args.contains(" -bios /usr/share/edk2/ovmf/OVMF.amdsev.fd "),
+            "{args}"
+        );
+        assert!(
+            args.contains(" sev-snp-guest,id=cvm0,cbitpos=51,"),
+            "{args}"
+        );
+        assert!(!args.contains("pflash"), "{args}");
+        assert!(!uefi_vars_path(&tmp.path().join("state"), vm.id).exists());
+        assert_eq!(hv.confidential_launch(vm.id), None);
+        // aarch64 노드는 능력을 알리지 않는다.
+        assert_eq!(
+            QemuHypervisor::new(config(tmp.path(), failing_qemu(tmp.path())))
+                .await
+                .unwrap()
+                .confidential_caps()
+                .await,
+            None
+        );
+    }
+
+    /// 능력 읽기(계획 106 §3)는 QEMU `-object help`와 설정의 뿌리를 읽고, 찾은 노드 값으로 기밀 VM을 켠다(가짜 TDX 노드).
+    #[tokio::test]
+    async fn confidential_caps_feed_the_launch() {
+        let tmp = short_tempdir();
+        let root = tmp.path().join("root");
+        let put = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put(
+            "proc/cpuinfo",
+            "cpu family\t: 6\nflags\t\t: fpu vmx tdx_host_platform\n",
+        );
+        put("sys/module/kvm_intel/parameters/tdx", "Y\n");
+        put("fw/tdvf.fd", "tdvf");
+        let seen = tmp.path().join("args");
+        let fake = tmp.path().join("fake-qemu");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nif [ \"$1 $2\" = \"-object help\" ]; then echo 'List of user creatable objects:'; echo '  tdx-guest'; exit 0; fi\necho \"$@\" > '{}'\nexit 1\n",
+                seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = config(tmp.path(), fake);
+        cfg.host.arch = Arch::X86_64;
+        cfg.host.accel = Accel::Kvm;
+        cfg.confidential = crate::cvm::CvmSettings {
+            env: crate::cvm::CvmEnv::under(&root),
+            tdx_firmware: Some(root.join("fw/tdvf.fd")),
+            tdx_qgs: Some("/run/qgs.sock".into()),
+            descriptor_dirs: Vec::new(),
+            ..Default::default()
+        };
+        let hv = QemuHypervisor::new(cfg).await.unwrap();
+        let vm = VmRuntimeSpec {
+            machine: MachineType::Q35,
+            confidential: Some(orbivisor_types::cvm::RuntimeCvm::new(
+                orbivisor_types::cvm::CvmTech::Tdx,
+                Uuid::nil(),
+            )),
+            ..spec()
+        };
+        // 읽기 전에는 노드 값이 없다.
+        assert!(hv.start(&vm, None).await.is_err());
+        assert!(!seen.exists());
+        let caps = hv.confidential_caps().await.unwrap();
+        assert_eq!(caps.tdx.state, orbivisor_types::cvm::CvmState::Ready);
+        assert!(caps.tdx.qgs);
+        assert_eq!(
+            caps.sev_snp.state,
+            orbivisor_types::cvm::CvmState::Unsupported
+        );
+        assert!(matches!(
+            hv.start(&vm, None).await,
+            Err(DriverError::StartFailed(_))
+        ));
+        let args = std::fs::read_to_string(&seen).unwrap();
+        assert!(
+            args.contains(&format!(" -bios {} ", root.join("fw/tdvf.fd").display())),
+            "{args}"
+        );
+        assert!(args.contains("\"qom-type\":\"tdx-guest\""), "{args}");
+        assert!(args.contains("/run/qgs.sock"), "{args}");
     }
 
     #[tokio::test]

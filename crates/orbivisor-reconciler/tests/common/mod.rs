@@ -160,6 +160,7 @@ pub fn vm(name: &str, node: Uuid) -> Vm {
             gpu_policy: None,
             gpus: vec![],
             hardened: false,
+            confidential: None,
         },
     )
 }

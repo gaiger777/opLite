@@ -637,6 +637,10 @@ struct MockState {
     tpm_state_dir: Option<PathBuf>,
     /// `set_firmware_caps`로 정한 능력(없으면 TPM·Secure Boot 모두)
     firmware_caps: Option<FirmwareCaps>,
+    /// `set_confidential_caps`로 정한 기밀 컴퓨팅 능력(없으면 None — 계획 106)
+    confidential_caps: Option<orbivisor_types::cvm::NodeConfidential>,
+    /// 켠 기밀 VM의 증명 재료(계획 106 — [`MockHypervisor::mock_cvm_launch`])
+    cvm_launches: HashMap<Uuid, orbivisor_types::cvm::VmConfidentialStatus>,
     /// `uefi_vars_template_bytes`가 알릴 크기(없으면 모름)
     vars_template_bytes: Option<u64>,
     /// `set_cpu_catalog`로 정한 탐침 결과(없으면 [`mock_cpu_probe`]), 문자열은 실패
@@ -958,6 +962,33 @@ impl MockHypervisor {
     /// 이후 `firmware_caps`가 이 능력을 돌려준다.
     pub fn set_firmware_caps(&self, caps: FirmwareCaps) {
         self.state.lock().unwrap().firmware_caps = Some(caps);
+    }
+
+    /// 이후 `confidential_caps`가 이 능력을 돌려준다(계획 106).
+    pub fn set_confidential_caps(&self, caps: Option<orbivisor_types::cvm::NodeConfidential>) {
+        self.state.lock().unwrap().confidential_caps = caps;
+    }
+
+    /// 가짜 하이퍼바이저가 켠 기밀 VM에 남기는 증명 재료: measurement는 `"mock"`의 hex를 48바이트로 늘린 값, SNP는 확인됨,
+    /// 켠 시각은 1.
+    pub fn mock_cvm_launch(
+        vm: &VmRuntimeSpec,
+    ) -> Option<orbivisor_types::cvm::VmConfidentialStatus> {
+        use orbivisor_types::cvm::{CvmTech, VmConfidentialStatus, binding_hex};
+        let tech = vm.confidential.as_ref()?.tech;
+        let snp = tech == CvmTech::SevSnp;
+        Some(VmConfidentialStatus {
+            tech,
+            node: Uuid::nil(),
+            started_at: 1,
+            measurement: "6d6f636b".repeat(12),
+            host_data: binding_hex(tech, vm.id),
+            firmware_sha256: "00".repeat(32),
+            vcpus: vm.cpu.vcpus(),
+            cpu_sig: snp.then(|| "0xa10f11".to_string()),
+            policy: snp.then(|| "0x30000".to_string()),
+            verified: snp.then_some(true),
+        })
     }
 
     /// 이후 `uefi_vars_template_bytes`가 이 크기를 알린다(계획 90-8 — 받은 변수 파일 크기 견주기).
@@ -1617,6 +1648,10 @@ impl MockHypervisor {
         if let Some(pin) = &vm.pinning {
             st.pinned.insert(vm.id, pin.clone());
         }
+        match Self::mock_cvm_launch(vm) {
+            Some(status) => st.cvm_launches.insert(vm.id, status),
+            None => st.cvm_launches.remove(&vm.id),
+        };
         let layout = vm.hotplug.as_ref();
         // 켤 때 단 장치는 `pcie.0`, 배치의 순번 뒤 장치는 그 루트 포트에 있다.
         let port = |boot: Option<u8>, ports: Option<&Vec<u8>>, i: usize| {
@@ -3337,6 +3372,18 @@ impl Hypervisor for MockHypervisor {
         self.state.lock().unwrap().saved_hardware.get(&id).cloned()
     }
 
+    async fn confidential_caps(&self) -> Option<orbivisor_types::cvm::NodeConfidential> {
+        self.state.lock().unwrap().confidential_caps.clone()
+    }
+
+    fn confidential_launch(&self, id: Uuid) -> Option<orbivisor_types::cvm::VmConfidentialStatus> {
+        let st = self.state.lock().unwrap();
+        st.vms
+            .contains_key(&id)
+            .then(|| st.cvm_launches.get(&id).cloned())
+            .flatten()
+    }
+
     /// 건 고정과 다르면 바꾼 것 하나로 센다.
     async fn repin(&self, id: Uuid, pin: &RuntimePinning) -> Result<usize, DriverError> {
         let mut st = self.state.lock().unwrap();
@@ -3535,6 +3582,7 @@ mod tests {
             pinning: None,
             free_page_reporting: false,
             hardened: false,
+            confidential: None,
         }
     }
 

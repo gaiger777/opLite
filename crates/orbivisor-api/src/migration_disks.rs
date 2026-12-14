@@ -408,6 +408,7 @@ mod tests {
                 gpu_policy: None,
                 gpus: vec![],
                 hardened: false,
+                confidential: None,
             },
         )
     }

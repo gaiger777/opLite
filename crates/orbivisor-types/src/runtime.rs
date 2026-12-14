@@ -103,6 +103,10 @@ pub struct VmRuntimeSpec {
     /// 아니라 받는 쪽과 달라도 마이그레이션된다. 거짓이면 쓰지 않아 옛 정의와 바이트까지 같다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hardened: bool,
+    /// 기밀 VM(계획 106 §4): 기술과 VM을 가리키는 값(reconciler가 VM id로 채움). 드라이버가 기밀 VM 명령줄(`-bios`·memfd·
+    /// `sev-snp-guest`/`tdx-guest`)로 켠다. 없으면 쓰지 않아 옛 정의·명령줄과 바이트까지 같다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidential: Option<crate::cvm::RuntimeCvm>,
 }
 
 /// QEMU에 붙일 GPU 하나(`vfio-pci`, 계획 94-4)

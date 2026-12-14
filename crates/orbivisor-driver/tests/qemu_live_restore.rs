@@ -44,6 +44,7 @@ fn config(root: &Path) -> QemuConfig {
         mcs: Default::default(),
         core_sched: false,
         swtpm: Default::default(),
+        confidential: Default::default(),
     }
 }
 
@@ -104,6 +105,7 @@ fn spec(disks: Vec<RuntimeDisk>) -> VmRuntimeSpec {
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 

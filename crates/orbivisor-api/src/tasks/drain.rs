@@ -2,8 +2,9 @@
 //! 마이그레이션한다. 옮기지 못한 VM은 건너뛰고 끝에 이유와 함께 실패로 알린다. 이 노드로 들어오던
 //! 마이그레이션은 끝나기를 기다려 그 VM도 옮기므로, 성공하면 노드가 비어 있다. hard `affinity`로 묶인 VM은
 //! 묶음 전체를 받을 수 있는 노드로 차례로 옮긴다(첫 VM이 간 뒤 나머지는 규칙 때문에 그 노드로만 간다). 그 노드의
-//! 파일 복원 세션(계획 69)은 먼저 닫는다. GPU VM(계획 94-5)은 라이브로 옮기지 않고 VM의 `gpu_policy`대로 한다: `block`이면
-//! 남기고 끝에 "N GPU VM(s) block the drain: …"으로 실패, `restart`면 꺼서 옮기기(`vm-move-cold`), `stop`이면 끈다.
+//! 파일 복원 세션(계획 69)은 먼저 닫는다. GPU VM(계획 94-5)·기밀 VM(계획 106)은 라이브로 옮기지 않고 VM의 `gpu_policy`대로
+//! 한다: `block`이면 남기고 끝에 "N GPU VM(s) block the drain: …"·"N confidential VM(s) block the drain: …"으로 실패,
+//! `restart`면 꺼서 옮기기(`vm-move-cold`), `stop`이면 끈다.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Duration;
@@ -34,7 +35,7 @@ enum Outcome {
     Gone,
     /// 옮기지 못했다(이유)
     NotMoved(String),
-    /// 정책 `block`인 GPU VM이라 옮기지 않았다(계획 94-5)
+    /// 정책 `block`인 GPU VM·기밀 VM이라 옮기지 않았다(계획 94-5·106)
     GpuBlocked,
     /// 묶음의 한 구성원 때문에 묶음 전체를 옮기지 못했다(상대들 id·이름·이유, 이 VM의 이유). 막은 구성원이
     /// 아닌 구성원의 이유는 `affinity partner <막은 구성원>: <이유>`다.
@@ -72,8 +73,9 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     let mut gone: HashMap<Uuid, u32> = HashMap::new();
     // 옮기지 못한 VM(id → 이름, 이유). 다시 보지 않는다.
     let mut not_moved: HashMap<Uuid, (String, String)> = HashMap::new();
-    // 정책 `block`으로 남긴 GPU VM(계획 94-5 — `not_moved`에도 있다)
-    let mut gpu_blocked: HashSet<Uuid> = HashSet::new();
+    // 정책 `block`으로 남긴 GPU VM·기밀 VM(계획 94-5·106 — `not_moved`에도 있다) → 라이브로 못 옮기는 까닭
+    // ([`crate::scheduler::cold_only`])
+    let mut gpu_blocked: HashMap<Uuid, &'static str> = HashMap::new();
     loop {
         in_maintenance(ctx, node)?;
         let (_, mut vms) = ctx.cluster.list::<VmSpec>().map_err(|e| e.to_string())?;
@@ -104,10 +106,10 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
             let mut scoring = score::scorer(&state, true).await;
             scoring.loads = scoring.loads.without_vms();
             let scorer = scoring.scorer();
-            let outcome = if crate::scheduler::gpu_vm(&vm) {
+            let outcome = if let Some(why) = crate::scheduler::cold_only(&vm) {
                 let outcome = move_gpu_vm(ctx, &state, node, &vm, &scorer).await?;
                 if matches!(outcome, Outcome::GpuBlocked) {
-                    gpu_blocked.insert(vm.id);
+                    gpu_blocked.insert(vm.id, why);
                 }
                 outcome
             } else {
@@ -140,13 +142,17 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     if not_moved.is_empty() {
         return Ok(());
     }
-    // 계획 94-5: 정책 `block`인 GPU VM은 따로 앞에 적는다(지금 옮길 수 없는 VM과 같은 모양).
+    // 계획 94-5·106: 정책 `block`인 GPU VM·기밀 VM은 따로 앞에 적는다(지금 옮길 수 없는 VM과 같은 모양).
     let (blocked, not_moved): (Vec<_>, Vec<_>) = not_moved
         .into_iter()
-        .partition(|(id, _)| gpu_blocked.contains(id));
+        .partition(|(id, _)| gpu_blocked.contains_key(id));
+    let (gpus, confidential): (Vec<_>, Vec<_>) = blocked
+        .into_iter()
+        .partition(|(id, _)| gpu_blocked[id] == "has GPUs");
     let mut parts = Vec::new();
     for (list, what) in [
-        (blocked, "GPU VM(s) block the drain"),
+        (gpus, "GPU VM(s) block the drain"),
+        (confidential, "confidential VM(s) block the drain"),
         (not_moved, "VM(s) were not moved"),
     ] {
         if list.is_empty() {
@@ -163,11 +169,11 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
     Err(parts.join("; "))
 }
 
-/// 정책 `block`인 GPU VM이 비우기를 막는 까닭
+/// 정책 `block`인 GPU VM·기밀 VM이 비우기를 막는 까닭
 const GPU_BLOCK: &str =
     "gpu_policy block: stop it, move it with `vm move --cold` or set gpu_policy restart or stop";
 
-/// GPU VM 하나를 그 정책대로 다룬다(계획 94-5): `block`은 남기고, `restart`는 받을 노드를 켤 때의 조건(GPU 자리)으로 골라 꺼서
+/// GPU VM·기밀 VM 하나를 그 정책대로 다룬다(계획 94-5·106): `block`은 남기고, `restart`는 받을 노드를 켤 때의 조건(GPU 자리)으로 골라 꺼서
 /// 옮기고 그 Task를 기다리며, `stop`은 끄고 꺼지기를 기다린다.
 async fn move_gpu_vm(
     ctx: &Ctx,
@@ -448,12 +454,21 @@ pub(crate) fn target(
     if hypervisor == HVF {
         return Err(Blocked::coded("hvf_node", "hvf node"));
     }
-    // 계획 94-5: GPU VM은 라이브로 옮기지 않는다(비우기는 정책대로 한다).
-    if bundle.iter().any(crate::scheduler::gpu_vm) {
-        return Err(Blocked::coded(
-            "gpu_live_migration_unsupported",
-            "GPU VM (not migrated live)",
-        ));
+    // 계획 94-5·106: GPU VM·기밀 VM은 라이브로 옮기지 않는다(비우기는 정책대로 한다).
+    match bundle.iter().find_map(crate::scheduler::cold_only) {
+        Some("has GPUs") => {
+            return Err(Blocked::coded(
+                "gpu_live_migration_unsupported",
+                "GPU VM (not migrated live)",
+            ));
+        }
+        Some(_) => {
+            return Err(Blocked::coded(
+                "confidential_live_migration_unsupported",
+                "confidential VM (not migrated live)",
+            ));
+        }
+        None => {}
     }
     match pick_target(bundle, inv, all_moves, scorer) {
         Ok(target) => Ok(target),

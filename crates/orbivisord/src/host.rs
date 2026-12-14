@@ -43,6 +43,9 @@ pub struct Host {
     ///
     /// [`Hypervisor::firmware_caps`]: orbivisor_driver::Hypervisor::firmware_caps
     pub firmware_caps: FirmwareCaps,
+    /// 이 노드의 기밀 컴퓨팅 능력(계획 106 §3). 드라이버를 만든 뒤 한 번 읽는다(`Hypervisor::confidential_caps`). x86_64 KVM
+    /// 노드가 아니면 없다.
+    pub confidential: Option<orbivisor_types::cvm::NodeConfidential>,
     /// 등록 전에 읽은 CPU 탐침 결과(계획 63). 등록이 `NodeStatus.cpu`에 쓴다. 그 전에는 없다.
     pub cpu: Option<Probed>,
     /// 등록 전에 읽은 NUMA 토폴로지(계획 64). 등록이 `NodeStatus.topology`에 쓴다. Linux가 아니면 없다.
@@ -83,6 +86,7 @@ impl Host {
             free_page_reporting: config.hypervisor.free_page_reporting,
             hotplug: NodeHotplug::default(),
             firmware_caps: FirmwareCaps::default(),
+            confidential: None,
             cpu: None,
             topology: None,
             swtpm: config.swtpm(),
@@ -189,6 +193,13 @@ impl Host {
             mcs: self.mcs.clone(),
             core_sched: self.core_sched == orbivisor_types::node::CoreScheduling::On,
             swtpm: self.swtpm.clone(),
+            confidential: orbivisor_driver::cvm::CvmSettings {
+                snp_firmware: config.confidential.snp_firmware.clone(),
+                tdx_firmware: config.confidential.tdx_firmware.clone(),
+                // 설정을 읽을 때 확인했다(`Config::validate`).
+                tdx_qgs: config.confidential.qgs_socket().ok().flatten(),
+                ..Default::default()
+            },
         }
     }
 

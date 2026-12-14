@@ -192,6 +192,7 @@ async fn received_vm_is_not_fetched() {
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     };
     env.hv
         .start_incoming(&spec, Uuid::now_v7(), "127.0.0.1", 60000..=60099, &[])
@@ -249,4 +250,55 @@ async fn status_writes_keep_firmware_node_written_meanwhile() {
 
     env.wait(vm.id, "running", running).await;
     assert_eq!(env.get(vm.id).status.firmware_node, Some(node));
+}
+
+/// 기밀 VM(계획 106): 런타임 정의에 VM id로 셈한 값(`host_data`)을 넣어 켜고, 켠 증명 재료를 이 노드 이름으로
+/// `VmStatus.confidential`에 쓴다. 변수 파일을 받아 오지 않고 `firmware_node`도 남기지 않는다(상태 없는 펌웨어). 끄면 지운다.
+#[tokio::test]
+async fn confidential_vms_record_their_launch_and_keep_no_variables() {
+    use orbivisor_types::cvm::{CvmTech, RuntimeCvm};
+    let fetcher = Arc::new(Fetcher::default());
+    let env = env_with(&fetcher).await;
+    let other = Uuid::now_v7();
+    let mut vm = vm("cvm", env.node);
+    vm.spec.confidential = Some(CvmTech::SevSnp);
+    vm.spec.power = PowerState::Stopped;
+    vm.status.firmware_node = Some(other);
+    env.create(&vm).await;
+    env.wait(vm.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    env.set_power(vm.id, PowerState::Running).await;
+    let got = env
+        .wait(vm.id, "running with the launch record", |v| {
+            running(v) && v.status.confidential.is_some()
+        })
+        .await;
+
+    let launched = env.hv.launch_specs();
+    assert_eq!(
+        launched.last().unwrap().confidential,
+        Some(RuntimeCvm::new(CvmTech::SevSnp, vm.id))
+    );
+    let mut want =
+        orbivisor_driver::MockHypervisor::mock_cvm_launch(launched.last().unwrap()).unwrap();
+    want.node = env.node;
+    assert_eq!(got.status.confidential, Some(want));
+    assert!(fetcher.calls().is_empty());
+    assert_eq!(got.status.firmware_node, Some(other));
+
+    env.set_power(vm.id, PowerState::Stopped).await;
+    let stopped = env
+        .wait(vm.id, "stopped", |v| v.status.phase == VmPhase::Stopped)
+        .await;
+    assert_eq!(stopped.status.confidential, None);
+}
+
+/// 보통 VM은 증명 재료가 없다(런타임 정의에도 없음).
+#[tokio::test]
+async fn ordinary_vms_have_no_confidential_record() {
+    let fetcher = Arc::new(Fetcher::default());
+    let env = env_with(&fetcher).await;
+    let got = start_vm(&env, Firmware::Uefi, None).await;
+    assert_eq!(got.status.confidential, None);
+    assert_eq!(env.hv.launch_specs().last().unwrap().confidential, None);
 }

@@ -127,6 +127,7 @@
         "coldHint": "QEMU 판·CPU가 달라도 됩니다. 옮기는 동안 VM이 꺼져 있습니다."
       },
       "liveNeedsRunning": "실행 중인 VM만 라이브로 옮깁니다.",
+      "liveConfidential": "기밀 VM은 라이브로 옮길 수 없습니다.",
       "shutdownFirst": "VM이 켜져 있어 옮기기 전에 끕니다(ACPI).",
       "node": "대상 노드",
       "auto": "자동",

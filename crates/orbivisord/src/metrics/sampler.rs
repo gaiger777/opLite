@@ -1016,6 +1016,7 @@ mod tests {
                 gpu_policy: None,
                 gpus: vec![],
                 hardened: false,
+                confidential: None,
             },
         );
         f.cluster.create(&vm).await.unwrap();
@@ -1065,6 +1066,7 @@ mod tests {
                 pinning: None,
                 free_page_reporting: false,
                 hardened: false,
+                confidential: None,
             },
             None,
         )

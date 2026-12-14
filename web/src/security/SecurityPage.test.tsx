@@ -141,3 +141,31 @@ it("names the host trust checks and links the cluster mode to its settings", asy
     "/settings#card-host-trust",
   );
 });
+
+// 계획 106: 기밀 컴퓨팅 항목 문구와 기밀 VM 항목의 고치기 링크
+it("names the confidential computing checks and links a VM to its security settings", async () => {
+  open(
+    [
+      item("cvm-firmware-same", "cluster", "cluster", "warn", "SEV-SNP firmware differs: a, b"),
+      item("cvm-support", "node", "node-a", "warn", "SEV-SNP: no /dev/sev"),
+      item("vm-confidential", "vm", "web", "warn", "could run as a confidential VM"),
+    ],
+    90,
+  );
+  const user = userEvent.setup();
+  const row = (await screen.findByRole("rowheader", { name: "node-a" })).closest("tr")!;
+  expect(
+    within(row).getByRole("button", { name: "Confidential computing (SEV-SNP or TDX): Warning" }),
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: /VMs/ }));
+  await user.click(await screen.findByRole("button", { name: "Confidential VM: Warning" }));
+  expect(await screen.findByRole("link", { name: "Edit VM security" })).toHaveAttribute(
+    "href",
+    "/vms/web/edit?section=security",
+  );
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("tab", { name: /Cluster/ }));
+  expect(
+    await screen.findByRole("button", { name: "Same confidential VM firmware: Warning" }),
+  ).toBeInTheDocument();
+});

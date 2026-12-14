@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use orbivisor_types::cpu::{self, CpuError, ResolvedCpu};
+use orbivisor_types::cvm::{CvmTech, RuntimeCvm};
 use orbivisor_types::numa::{self, HostPlacement, MemoryPolicy, PageKind, ResolvedNuma};
 use orbivisor_types::runtime::{
     DiskKind, HOTPLUG_PORTS, HotplugLayout, ImageFormat, NicBackend, RbdTarget, VmRuntimeSpec,
@@ -61,6 +62,12 @@ pub enum CmdlineError {
     GpuVfioMissing,
     #[error("at most {} GPUs per VM are supported", crate::gpu::MAX_GPUS)]
     TooManyGpus,
+    #[error(
+        "confidential_unavailable: this node cannot run {0} VMs (see `orbivisorctl node show`)"
+    )]
+    ConfidentialUnavailable(&'static str),
+    #[error("confidential_conflicts: a confidential VM cannot use {0}")]
+    ConfidentialConflicts(String),
     #[error(transparent)]
     Cpu(#[from] CpuError),
 }
@@ -245,9 +252,18 @@ fn build(
         MachineType::Q35 => "q35",
         MachineType::Virt => "virt",
     };
+    // 기밀 VM(계획 106 §4): 펌웨어를 상태 없이(`-bios`) 올리고 SMM이 없다. [`check_compat`]이 노드 값을 먼저 봤다.
+    let cvm = match &spec.confidential {
+        Some(c) => Some(cvm_launch(c, host)?),
+        None => None,
+    };
     // Secure Boot는 q35에서 SMM이 있어야 펌웨어의 변수 저장소를 게스트 OS가 바꾸지 못한다.
     let smm = spec.secure_boot && spec.machine == MachineType::Q35;
-    let smm_opt = if smm { ",smm=on" } else { "" };
+    let smm_opt = match (smm, &cvm) {
+        (_, Some(_)) => ",smm=off",
+        (true, None) => ",smm=on",
+        (false, None) => "",
+    };
     // 큰 BAR GPU(계획 95): virt의 높은 PCIe 창이 기본 512 GiB보다 작으면 넓힌다.
     let high_mmio = match spec.machine {
         MachineType::Virt => crate::gpu::virt_high_mmio_gib(&spec.gpus)
@@ -257,20 +273,37 @@ fn build(
     };
     // 계획 99: KSM 합치기를 끄고(`mem-merge=off`), TCG 번역 캐시 크기는 `-accel`로만 줄 수 있다(`-machine accel=`와 함께
     // 쓰지 못함). 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 끈다.
-    let merge = if host.mem_merge && !spec.hardened {
+    // 기밀 VM은 KSM이 합칠 수 없는 암호화 메모리라 늘 끈다.
+    let merge = if host.mem_merge && !spec.hardened && cvm.is_none() {
         ""
     } else {
         ",mem-merge=off"
     };
+    // 기밀 VM: TDX는 IRQ 칩을 나누고, 게스트 메모리는 memfd 백엔드(vNUMA면 노드마다 — `-numa`가 가리킨다)다.
+    let cvm_opt = match &cvm {
+        Some(c) => format!(
+            "{}{CVM_MACHINE}{}",
+            if c.tdx { ",kernel-irqchip=split" } else { "" },
+            if spec.numa.is_none() {
+                ",memory-backend=ram0"
+            } else {
+                ""
+            }
+        ),
+        None => String::new(),
+    };
     match tcg_accel(host.accel, host.tcg_tb_size_mib) {
         Some(accel) => {
-            a.opt("-machine", format!("{machine}{smm_opt}{high_mmio}{merge}"));
+            a.opt(
+                "-machine",
+                format!("{machine}{smm_opt}{high_mmio}{merge}{cvm_opt}"),
+            );
             a.opt("-accel", accel);
         }
         None => a.opt(
             "-machine",
             format!(
-                "{machine}{smm_opt}{high_mmio}{merge},accel={}",
+                "{machine}{smm_opt}{high_mmio}{merge}{cvm_opt},accel={}",
                 host.accel.as_str()
             ),
         ),
@@ -327,7 +360,15 @@ fn build(
     }
     // vNUMA(계획 64): 게스트 노드마다 메모리 백엔드와 `-numa`. 없으면 지금 그대로다.
     if let Some(numa) = &spec.numa {
-        numa_args(&mut a, spec, numa);
+        numa_args(&mut a, spec, numa, cvm.is_some());
+    } else if cvm.is_some() {
+        a.opt(
+            "-object",
+            format!("memory-backend-memfd,id=ram0,size={}M", spec.memory_mib),
+        );
+    }
+    if let Some(c) = &cvm {
+        a.opt("-object", c.object.clone());
     }
     // 실행 중 붙인 vCPU(원본과 같은 id·자리)
     if let (Some(l), Some(max)) = (layout, max_vcpus) {
@@ -344,7 +385,10 @@ fn build(
         }
     }
 
-    if spec.firmware == Firmware::Uefi {
+    if let Some(c) = &cvm {
+        // 기밀 VM은 상태 없는 펌웨어 하나 — 변수 저장소(pflash)가 없다.
+        a.opt("-bios", esc_path(c.firmware));
+    } else if spec.firmware == Firmware::Uefi {
         // Secure Boot면 MS 키를 등록한 펌웨어의 코드다([`check_compat`]이 있는지 먼저 본다).
         let code = match &host.secure_boot {
             Some(pair) if spec.secure_boot => &pair.code,
@@ -404,10 +448,19 @@ fn build(
         }
     }
 
+    // 기밀 VM(계획 106 §4)의 virtio 장치는 IOMMU 뒤(`VIRTIO_F_ACCESS_PLATFORM`)다 — 아니면 게스트가 장치를 거절한다.
+    let iommu = if cvm.is_some() {
+        ",iommu_platform=on"
+    } else {
+        ""
+    };
     // virtio-scsi 디스크 컨트롤러(계획 88): 쓰는 VM에만 디스크 앞에 둔다(쓰지 않는 VM의 명령줄은 그대로다). virt의 CD
     // 컨트롤러(`scsi0`)와 따로라 CD 쪽 주소가 그대로다.
     if wants_scsi_controller(spec) {
-        a.opt("-device", format!("virtio-scsi-pci,id={SCSI_CONTROLLER}"));
+        a.opt(
+            "-device",
+            format!("virtio-scsi-pci,id={SCSI_CONTROLLER}{iommu}"),
+        );
     }
 
     // 계획 103 §5: 디스크 문구를 푸는 실행 마스터 키(파일은 QMP가 붙은 뒤 드라이버가 지운다)
@@ -560,6 +613,9 @@ fn build(
         if !live.is_empty() {
             dev.push_str(",rerror=stop,werror=stop");
         }
+        if disk.bus == DiskBus::VirtioBlk {
+            dev.push_str(iommu);
+        }
         a.opt("-device", dev);
     }
 
@@ -591,6 +647,9 @@ fn build(
         {
             dev.push_str(&format!(",host_mtu={mtu}"));
         }
+        if nic.model == NicModel::Virtio {
+            dev.push_str(iommu);
+        }
         a.opt("-device", dev);
     }
 
@@ -603,7 +662,7 @@ fn build(
                 esc_path(&paths.qga_socket)
             ),
         );
-        a.opt("-device", "virtio-serial-pci,id=qgaser".to_string());
+        a.opt("-device", format!("virtio-serial-pci,id=qgaser{iommu}"));
         a.opt(
             "-device",
             "virtserialport,bus=qgaser.0,chardev=qga0,name=org.qemu.guest_agent.0".to_string(),
@@ -679,7 +738,7 @@ fn build(
     if !spec.cdroms.is_empty() || seed.is_some() || spec.tools_cd {
         // Windows on Arm은 드라이브마다 USB 저장 장치(`usb-bot`)다 — 설치 프로그램이 virtio-scsi CD를 읽지 못한다.
         if spec.machine == MachineType::Virt && !windows_arm {
-            a.opt("-device", "virtio-scsi-pci,id=scsi0".to_string());
+            a.opt("-device", format!("virtio-scsi-pci,id=scsi0{iommu}"));
         }
         let drives = spec
             .cdroms
@@ -767,7 +826,8 @@ fn build(
     }
 
     // 빈 메모리 돌려주기(계획 99 §4)도 앞 장치들의 PCI 주소가 그대로이게 맨 뒤에 단다. 풍선 크기는 바꾸지 않는다.
-    if spec.free_page_reporting {
+    // 기밀 VM은 풍선을 달지 않는다(게스트 메모리를 호스트가 돌려받지 못한다).
+    if spec.free_page_reporting && cvm.is_none() {
         a.opt(
             "-device",
             "virtio-balloon-pci,id=balloon0,free-page-reporting=on".to_string(),
@@ -785,16 +845,22 @@ fn build(
 
 /// vNUMA(계획 64 §10): 게스트 노드마다 `-object memory-backend-…,id=ram-node<i>` + `-numa node`, 모든 소켓의 `-numa cpu`,
 /// 거리가 있으면 `-numa dist`. 백엔드 id가 RAMBlock 이름이라 마이그레이션 양쪽이 같은 모양이어야 한다(기록).
-fn numa_args(a: &mut Args, spec: &VmRuntimeSpec, numa: &ResolvedNuma) {
+fn numa_args(a: &mut Args, spec: &VmRuntimeSpec, numa: &ResolvedNuma, confidential: bool) {
     for (i, node) in numa.nodes.iter().enumerate() {
-        let mut backend = backend(
-            numa,
-            spec.host_placement.as_ref(),
-            i,
-            &format!("ram-node{i}"),
-            node.memory_mib,
-            numa.page,
-        );
+        let id = format!("ram-node{i}");
+        let mut backend = if confidential {
+            // 기밀 VM(계획 106 §4): memfd(비공개 메모리는 KVM `guest_memfd`), 호스트 노드 묶기·hugepages는 막았다.
+            format!("memory-backend-memfd,id={id},size={}M", node.memory_mib)
+        } else {
+            backend(
+                numa,
+                spec.host_placement.as_ref(),
+                i,
+                &id,
+                node.memory_mib,
+                numa.page,
+            )
+        };
         // 전용·hugepages VM은 켤 때 모두 잡는다(마이그레이션 받는 쪽도 받기 전에 — 옮기는 중 페이지가 모자라지 않게).
         if numa.page.is_some() || !numa.policy.is_shared() {
             let threads = spec.cpu.vcpus().clamp(1, PREALLOC_THREADS);
@@ -943,6 +1009,101 @@ fn rbd_source(rbd: &RbdTarget) -> String {
     s
 }
 
+/// 기밀 VM의 `-machine` 덧붙임(설계 §4)
+const CVM_MACHINE: &str = ",confidential-guest-support=cvm0";
+
+/// 기밀 VM을 켤 노드 쪽 재료: 기밀 객체(`-object`)·펌웨어(`-bios`)
+struct CvmLaunch<'a> {
+    object: String,
+    firmware: &'a Path,
+    tdx: bool,
+}
+
+/// `cvm`을 이 노드에서 켤 `-object`와 펌웨어. 노드가 그 기술을 하지 않으면(능력 없음·KVM 아님) `ConfidentialUnavailable`.
+fn cvm_launch<'a>(cvm: &RuntimeCvm, host: &'a HostProfile) -> Result<CvmLaunch<'a>, CmdlineError> {
+    let unavailable = CmdlineError::ConfidentialUnavailable(cvm.tech.label());
+    if host.accel != crate::host::Accel::Kvm {
+        return Err(unavailable);
+    }
+    match cvm.tech {
+        CvmTech::SevSnp => {
+            let snp = host.confidential.snp.as_ref().ok_or(unavailable)?;
+            Ok(CvmLaunch {
+                object: format!(
+                    "sev-snp-guest,id=cvm0,cbitpos={},reduced-phys-bits={},policy={:#x},host-data={}",
+                    snp.cbitpos,
+                    snp.reduced_phys_bits,
+                    crate::cvm_measure::SNP_POLICY,
+                    cvm.host_data
+                ),
+                firmware: &snp.firmware,
+                tdx: false,
+            })
+        }
+        CvmTech::Tdx => {
+            let tdx = host.confidential.tdx.as_ref().ok_or(unavailable)?;
+            // QGS 소켓은 SocketAddress라 점 표기가 아닌 JSON 꼴로 쓴다(설계 §4).
+            let object = match &tdx.qgs {
+                Some(path) => serde_json::json!({
+                    "qom-type": "tdx-guest",
+                    "id": "cvm0",
+                    "sept-ve-disable": true,
+                    "mrconfigid": cvm.host_data,
+                    "quote-generation-socket": {"type": "unix", "path": path.display().to_string()},
+                })
+                .to_string(),
+                None => format!(
+                    "tdx-guest,id=cvm0,sept-ve-disable=on,mrconfigid={}",
+                    cvm.host_data
+                ),
+            };
+            Ok(CvmLaunch {
+                object,
+                firmware: &tdx.firmware,
+                tdx: true,
+            })
+        }
+    }
+}
+
+/// 기밀 VM이 쓸 수 없는 런타임 칸(설계 §2 — [`orbivisor_types::vm::VmSpec::confidential_conflicts`]와 같은 이름·차례).
+/// 핫플러그 배치의 루트 포트(디스크·NIC 붙이기)는 막지 않는다.
+fn cvm_conflicts(spec: &VmRuntimeSpec) -> Vec<&'static str> {
+    let layout = spec.hotplug.as_ref();
+    let boot = spec.cpu.vcpus();
+    [
+        ("machine", spec.machine == MachineType::Q35),
+        ("firmware", spec.firmware == Firmware::Uefi),
+        ("secure_boot", !spec.secure_boot),
+        ("tpm", spec.tpm.is_none()),
+        ("gpus", spec.gpus.is_empty()),
+        (
+            "hugepages",
+            spec.numa.as_ref().is_none_or(|n| n.page.is_none()),
+        ),
+        (
+            "max_memory_mib",
+            layout.is_none_or(|l| l.max_memory_mib <= spec.memory_mib),
+        ),
+        (
+            "max_vcpus",
+            spec.cpu.max() <= boot && layout.is_none_or(|l| u32::from(l.vcpus) <= boot),
+        ),
+        (
+            "cpu",
+            spec.cpu.model == orbivisor_types::vm::CpuModel::Host && spec.cpu.flags.is_empty(),
+        ),
+        (
+            "numa_memory",
+            spec.numa.as_ref().is_none_or(|n| n.memory.is_none()),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, ok)| !ok)
+    .map(|(name, _)| name)
+    .collect()
+}
+
 fn check_compat(spec: &VmRuntimeSpec, host: &HostProfile) -> Result<(), CmdlineError> {
     match (spec.machine, host.arch) {
         (MachineType::Q35, Arch::X86_64) | (MachineType::Virt, Arch::Aarch64) => {}
@@ -950,6 +1111,14 @@ fn check_compat(spec: &VmRuntimeSpec, host: &HostProfile) -> Result<(), CmdlineE
     }
     if host.arch == Arch::Aarch64 && spec.firmware == Firmware::Bios {
         return Err(CmdlineError::BiosOnAarch64);
+    }
+    // 기밀 VM(계획 106 §2·§4): API가 막은 칸을 옛 기록으로 켤 때도 다시 보고, 이 노드가 그 기술을 하는지 본다.
+    if let Some(c) = &spec.confidential {
+        let conflicts = cvm_conflicts(spec);
+        if !conflicts.is_empty() {
+            return Err(CmdlineError::ConfidentialConflicts(conflicts.join(", ")));
+        }
+        cvm_launch(c, host)?;
     }
     if spec.secure_boot {
         if spec.firmware != Firmware::Uefi {
@@ -1431,6 +1600,7 @@ mod tests {
             vfio: false,
             mem_merge: true,
             tcg_tb_size_mib: 0,
+            confidential: Default::default(),
             arch: Arch::X86_64,
             accel: Accel::Kvm,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-x86_64"),
@@ -1534,6 +1704,7 @@ mod tests {
             pinning: None,
             free_page_reporting: false,
             hardened: false,
+            confidential: None,
         }
     }
 
@@ -2361,6 +2532,7 @@ mod tests {
             vfio: true,
             mem_merge: true,
             tcg_tb_size_mib: 0,
+            confidential: Default::default(),
             arch: Arch::Aarch64,
             accel: Accel::Kvm,
             qemu_binary: PathBuf::from("/usr/bin/qemu-system-aarch64"),
@@ -3525,5 +3697,228 @@ mod tests {
             )),
             Err(CmdlineError::TooManyHelperDisks(MAX_HELPER_DISKS + 1))
         );
+    }
+
+    // -------------------------------------------------------------------------------------------------------------
+    // 기밀 VM(계획 106 §4)
+    // -------------------------------------------------------------------------------------------------------------
+
+    fn cvm_host() -> HostProfile {
+        HostProfile {
+            confidential: crate::host::HostCvm {
+                snp: Some(crate::host::SnpHost {
+                    firmware: "/usr/share/edk2/ovmf/OVMF.amdsev.fd".into(),
+                    cbitpos: 51,
+                    reduced_phys_bits: 1,
+                    cpu_sig: 0x00a1_0f11,
+                }),
+                tdx: Some(crate::host::TdxHost {
+                    firmware: "/usr/share/edk2/ovmf/OVMF.inteltdx.fd".into(),
+                    qgs: None,
+                }),
+            },
+            ..x86_host()
+        }
+    }
+
+    /// 기밀 VM: 4 GiB, 게스트 에이전트(virtio-serial)와 빈 메모리 돌려주기 설정(기밀 VM은 풍선을 달지 않음). 디스크·NIC는
+    /// [`x86_spec`] 그대로(virtio-blk·SATA, virtio-net·e1000e).
+    fn cvm_spec(tech: orbivisor_types::cvm::CvmTech) -> VmRuntimeSpec {
+        VmRuntimeSpec {
+            memory_mib: 4096,
+            guest_agent: true,
+            free_page_reporting: true,
+            confidential: Some(orbivisor_types::cvm::RuntimeCvm::new(tech, Uuid::nil())),
+            ..x86_spec()
+        }
+    }
+
+    /// virtio PCI 장치(`virtio-*-pci`)마다 `iommu_platform=on`이 붙었는지(기밀 게스트가 `ACCESS_PLATFORM` 없는 장치를 거절)
+    fn assert_virtio_behind_iommu(args: &[String]) {
+        let virtio: Vec<&String> = args
+            .iter()
+            .filter(|a| a.starts_with("virtio-") && a.contains("-pci"))
+            .collect();
+        assert!(virtio.len() >= 3, "{virtio:?}");
+        for dev in virtio {
+            assert!(dev.ends_with(",iommu_platform=on"), "{dev}");
+        }
+    }
+
+    #[test]
+    fn sev_snp_vm() {
+        let args = build_cmdline(
+            &cvm_spec(orbivisor_types::cvm::CvmTech::SevSnp),
+            &cvm_host(),
+            &paths(),
+        )
+        .unwrap();
+        insta::assert_snapshot!(args.join("\n"));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("pflash") || a.contains("balloon"))
+        );
+        assert_virtio_behind_iommu(&args);
+    }
+
+    #[test]
+    fn tdx_vm() {
+        let args = build_cmdline(
+            &cvm_spec(orbivisor_types::cvm::CvmTech::Tdx),
+            &cvm_host(),
+            &paths(),
+        )
+        .unwrap();
+        insta::assert_snapshot!(args.join("\n"));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("pflash") || a.contains("balloon"))
+        );
+        assert_virtio_behind_iommu(&args);
+    }
+
+    /// QGS가 있으면 TDX 객체를 JSON 꼴로 쓴다(SocketAddress를 점 표기로 쓰지 않게). 나머지는 그대로다.
+    #[test]
+    fn tdx_with_a_quote_service_uses_a_json_object() {
+        let spec = cvm_spec(orbivisor_types::cvm::CvmTech::Tdx);
+        let plain = build_cmdline(&spec, &cvm_host(), &paths()).unwrap();
+        let mut host = cvm_host();
+        host.confidential.tdx.as_mut().unwrap().qgs = Some("/var/run/tdx-qgs/qgs.socket".into());
+        let args = build_cmdline(&spec, &host, &paths()).unwrap();
+        let at = plain
+            .iter()
+            .position(|a| a.starts_with("tdx-guest,"))
+            .unwrap();
+        let object: serde_json::Value = serde_json::from_str(&args[at]).unwrap();
+        assert_eq!(
+            object,
+            serde_json::json!({
+                "qom-type": "tdx-guest",
+                "id": "cvm0",
+                "sept-ve-disable": true,
+                "mrconfigid": spec.confidential.as_ref().unwrap().host_data,
+                "quote-generation-socket": {"type": "unix", "path": "/var/run/tdx-qgs/qgs.socket"}
+            })
+        );
+        assert_eq!(args[..at], plain[..at]);
+        assert_eq!(args[at + 1..], plain[at + 1..]);
+    }
+
+    /// vNUMA 기밀 VM: 게스트 노드마다 memfd 백엔드(`host-nodes` 없음)이고 `-machine`에 `memory-backend`가 없다.
+    #[test]
+    fn confidential_vnuma_uses_a_memfd_per_node() {
+        let mut spec = cvm_spec(orbivisor_types::cvm::CvmTech::SevSnp);
+        spec.numa = Some(shared_numa(vec![guest(&[0], 2048), guest(&[1], 2048)]));
+        spec.cpu.sockets = 2;
+        spec.cpu.cores = 2;
+        let args = build_cmdline(&spec, &cvm_host(), &paths()).unwrap();
+        let m = args.iter().position(|a| a == "-machine").unwrap();
+        assert_eq!(
+            args[m + 1],
+            "q35,smm=off,mem-merge=off,confidential-guest-support=cvm0,accel=kvm"
+        );
+        let memory = args.iter().position(|a| a == "-m").unwrap();
+        assert_eq!(
+            args[memory..memory + 14],
+            [
+                "-m",
+                "4096M",
+                "-object",
+                "memory-backend-memfd,id=ram-node0,size=2048M",
+                "-numa",
+                "node,nodeid=0,memdev=ram-node0",
+                "-object",
+                "memory-backend-memfd,id=ram-node1,size=2048M",
+                "-numa",
+                "node,nodeid=1,memdev=ram-node1",
+                "-numa",
+                "cpu,node-id=0,socket-id=0",
+                "-numa",
+                "cpu,node-id=1,socket-id=1",
+            ]
+        );
+        assert!(!args.iter().any(|a| a.contains("id=ram0")));
+        assert!(args.iter().any(|a| a.starts_with("sev-snp-guest,id=cvm0,")));
+    }
+
+    /// 기밀 VM의 virtio-scsi 디스크 컨트롤러도 IOMMU 뒤다.
+    #[test]
+    fn confidential_scsi_controllers_are_behind_the_iommu() {
+        let spec = scsi_spec(cvm_spec(orbivisor_types::cvm::CvmTech::SevSnp));
+        let args = build_cmdline(&spec, &cvm_host(), &paths()).unwrap();
+        assert!(
+            args.contains(&"virtio-scsi-pci,id=vscsi0,iommu_platform=on".to_string()),
+            "{args:#?}"
+        );
+        assert_virtio_behind_iommu(&args);
+    }
+
+    /// 노드가 그 기술을 못 하면 `confidential_unavailable`, 막는 칸은 차례대로 모두 알린다(옛 기록으로 켤 때도).
+    #[test]
+    fn confidential_vms_check_the_node_and_the_conflicts() {
+        use orbivisor_types::cvm::CvmTech;
+        let err = |spec: &VmRuntimeSpec, host: &HostProfile| {
+            build_cmdline(spec, host, &paths()).unwrap_err()
+        };
+        let snp = cvm_spec(CvmTech::SevSnp);
+        assert_eq!(
+            err(&snp, &x86_host()),
+            CmdlineError::ConfidentialUnavailable("SEV-SNP")
+        );
+        let mut tdx_only = cvm_host();
+        tdx_only.confidential.snp = None;
+        assert_eq!(
+            err(&snp, &tdx_only),
+            CmdlineError::ConfidentialUnavailable("SEV-SNP")
+        );
+        assert!(build_cmdline(&cvm_spec(CvmTech::Tdx), &tdx_only, &paths()).is_ok());
+        let mut tcg = cvm_host();
+        tcg.accel = Accel::Tcg;
+        assert_eq!(
+            err(&snp, &tcg),
+            CmdlineError::ConfidentialUnavailable("SEV-SNP")
+        );
+
+        let mut bad = snp.clone();
+        bad.secure_boot = true;
+        bad.tpm = Some(orbivisor_types::runtime::RuntimeTpm {
+            fresh: true,
+            epoch: 0,
+        });
+        bad.gpus = vec![orbivisor_types::runtime::RuntimeGpu {
+            source: orbivisor_types::runtime::GpuSource::Pci("0000:41:00.0".into()),
+            functions: Vec::new(),
+            display: false,
+            bar_bytes: 0,
+        }];
+        let mut numa = shared_numa(vec![guest(&[0], 4096)]);
+        numa.page = Some(PageKind::Size2M);
+        numa.memory = Some(MemoryPolicy::Strict);
+        bad.numa = Some(numa);
+        bad.cpu.model = CpuModel::Max;
+        bad.hotplug = hotplug_spec().hotplug;
+        bad.cpu.max_vcpus = Some(8);
+        assert_eq!(
+            err(&bad, &cvm_host()),
+            CmdlineError::ConfidentialConflicts(
+                "secure_boot, tpm, gpus, hugepages, max_memory_mib, max_vcpus, cpu, numa_memory"
+                    .into()
+            )
+        );
+        // 포트만 있는 배치(디스크·NIC 핫플러그)는 막지 않는다.
+        let mut ports = snp.clone();
+        ports.hotplug = Some(HotplugLayout {
+            max_memory_mib: 4096,
+            plugged_mib: 0,
+            vcpus: 4,
+            ..hotplug_spec().hotplug.unwrap()
+        });
+        ports.disks.truncate(1);
+        ports.nics.truncate(1);
+        let args = build_cmdline(&ports, &cvm_host(), &paths()).unwrap();
+        assert!(args.iter().any(|a| a.starts_with("pcie-root-port,id=hp0")));
+        assert!(!args.iter().any(|a| a.contains("virtio-mem")));
     }
 }

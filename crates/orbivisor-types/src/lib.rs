@@ -22,6 +22,7 @@ pub mod cloud_init;
 pub mod cluster;
 pub mod cpu;
 pub mod crypt;
+pub mod cvm;
 pub mod disk_key;
 pub mod dpm;
 pub mod dr;

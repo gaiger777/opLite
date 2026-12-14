@@ -34,6 +34,7 @@ fn config(root: &Path) -> QemuConfig {
         mcs: Default::default(),
         core_sched: false,
         swtpm: Default::default(),
+        confidential: Default::default(),
     }
 }
 
@@ -78,6 +79,7 @@ fn spec() -> VmRuntimeSpec {
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 
@@ -1511,6 +1513,7 @@ fn q35_tcg(root: &Path) -> Option<QemuConfig> {
             vfio: false,
             mem_merge: true,
             tcg_tb_size_mib: 0,
+            confidential: Default::default(),
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: "qemu-system-x86_64".into(),

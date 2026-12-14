@@ -75,6 +75,7 @@ fn spec(id: Uuid, disk: PathBuf) -> VmRuntimeSpec {
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 
@@ -296,6 +297,7 @@ fn secure_boot_x86_host() -> Option<HostProfile> {
         vfio: false,
         mem_merge: true,
         tcg_tb_size_mib: 0,
+        confidential: Default::default(),
         arch: Arch::X86_64,
         accel: orbivisor_qemu::Accel::Tcg,
         qemu_binary: PathBuf::from("qemu-system-x86_64"),

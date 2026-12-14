@@ -256,6 +256,11 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub attestation: Option<crate::host_trust::NodeAttestation>,
+    /// 기밀 컴퓨팅 능력(계획 106 §3 — SEV-SNP·TDX마다 상태·까닭·자리·펌웨어). x86_64 Linux KVM 노드가 시작할 때와 검사 루프가
+    /// 바뀌었다고 볼 때만 쓴다. 없으면(aarch64·macOS·위트니스·옛 노드) 기밀 VM을 켜지 못한다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub confidential: Option<crate::cvm::NodeConfidential>,
 }
 
 /// 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`).
@@ -804,6 +809,7 @@ pub const FEATURES: &[&str] = &[
     LOCKDOWN,
     HARDENED_VM,
     HOST_TRUST,
+    CONFIDENTIAL_VM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1013,6 +1019,11 @@ pub const HARDENED_VM: &str = "hardened-vm";
 /// (계획 105-2부터 — TPM이 없는 노드·macOS 노드도 알린다: 판정은 `unavailable`). 옛 노드는 설정의 모르는 칸과 새 종류를
 /// 풀지 못하므로 모든 노드가 알릴 때만 `off`가 아닌 모드를 받고 `NodeTrust`를 쓴다(409 `feature_unavailable`).
 pub const HOST_TRUST: &str = "host-trust";
+/// 기밀 VM(계획 106): `VmSpec.confidential`·`VmRuntimeSpec.confidential`·`VmStatus.confidential`·`NodeStatus.confidential`.
+/// 노드가 새 칸과 기밀 VM 명령줄을 알 때 알린다(능력과 상관없이 — 능력은 `CvmSupport.state`, 계획 106-2부터 [`FEATURES`]
+/// 끝). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
+/// `cluster_upgrading`).
+pub const CONFIDENTIAL_VM: &str = "confidential-vm";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1831,6 +1842,7 @@ mod tests {
                 "lockdown",
                 "hardened-vm",
                 "host-trust",
+                "confidential-vm",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2054,7 +2066,8 @@ mod tests {
         assert_eq!(json["sdn"], serde_json::json!({ "chassis": "configuring" }));
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
-        assert_eq!(FEATURES.last(), Some(&HOST_TRUST));
+        assert!(FEATURES.contains(&HOST_TRUST));
+        assert_eq!(FEATURES.last(), Some(&CONFIDENTIAL_VM));
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).

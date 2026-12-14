@@ -95,6 +95,7 @@ fn spec(host: &HostProfile, id: Uuid, disk: PathBuf, layout: HotplugLayout) -> V
         pinning: None,
         free_page_reporting: false,
         hardened: false,
+        confidential: None,
     }
 }
 
@@ -187,6 +188,7 @@ fn q35_tcg() -> Option<HostProfile> {
         vfio: false,
         mem_merge: true,
         tcg_tb_size_mib: 0,
+        confidential: Default::default(),
         arch: Arch::X86_64,
         accel: Accel::Tcg,
         qemu_binary: PathBuf::from("qemu-system-x86_64"),

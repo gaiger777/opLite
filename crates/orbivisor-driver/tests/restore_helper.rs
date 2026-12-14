@@ -87,6 +87,7 @@ async fn env() -> Option<Env> {
         mcs: Default::default(),
         core_sched: false,
         swtpm: Default::default(),
+        confidential: Default::default(),
     };
     let hv = QemuHypervisor::new(config.clone()).await.unwrap();
     let qemu_img = env_path("ORBIVISOR_RESTORE_QEMU_IMG").unwrap_or_else(|| "qemu-img".into());

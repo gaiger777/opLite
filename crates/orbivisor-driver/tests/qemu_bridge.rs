@@ -76,6 +76,7 @@ fn config(root: &Path) -> QemuConfig {
         mcs: Default::default(),
         core_sched: false,
         swtpm: Default::default(),
+        confidential: Default::default(),
     }
 }
 
@@ -84,6 +85,7 @@ fn spec(bridge: &str) -> VmRuntimeSpec {
     VmRuntimeSpec {
         tpm_key: None,
         hardened: false,
+        confidential: None,
         gpus: Vec::new(),
         free_page_reporting: false,
         guest_os: None,

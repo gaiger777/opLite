@@ -1187,6 +1187,19 @@ pub fn gpu_vm(vm: &Vm) -> bool {
     !vm.spec.gpus.is_empty() || !vm.status.gpus.is_empty()
 }
 
+/// 라이브로 옮기지 못하는 VM이면 그 까닭(`has GPUs` — 계획 94-5, `confidential VM` — 계획 106 §6: SNP·TDX 이주가 QEMU·KVM에
+/// 없다). 균형 조정·DPM·비우기·HA 되돌아가기·마이그레이션이 같은 길을 탄다 — 옮기려면 끄고 다른 노드에서 켠다(정책
+/// `gpu_policy`).
+pub fn cold_only(vm: &Vm) -> Option<&'static str> {
+    if gpu_vm(vm) {
+        Some("has GPUs")
+    } else if vm.spec.confidential.is_some() || vm.status.confidential.is_some() {
+        Some("confidential VM")
+    } else {
+        None
+    }
+}
+
 /// GPU VM의 이동 정책(계획 94-5 — VM의 `gpu_policy`, 없으면 클러스터 설정 `gpu_policy`, 그것도 없으면 `block`)
 pub fn gpu_policy(
     vm: &Vm,
@@ -1810,6 +1823,49 @@ pub(crate) fn not_hardened(spec: &VmSpec, node: &Node) -> Option<String> {
     })
 }
 
+/// 기밀 VM(계획 106 §6)인데 노드가 그 기술을 켤 수 없으면 그 까닭: `ready`가 아님(`not_confidential_capable`), 자리(`slots`)가
+/// 있고 그 노드에 켜기로 된 같은 기술 VM(`skip` 빼고, [`Assign`]을 따름)이 다 채움(`confidential_slots_full`). 기밀 VM이
+/// 아니면 None.
+pub(crate) fn not_confidential(
+    spec: &VmSpec,
+    inv: &Inventory,
+    node: &Node,
+    skip: Uuid,
+    assign: &Assign,
+) -> Option<String> {
+    use orbivisor_types::cvm::CvmState;
+    let tech = spec.confidential?;
+    let name = &node.name;
+    let label = tech.label();
+    let Some(support) = node.status.confidential.as_ref().map(|c| c.get(tech)) else {
+        return Some(format!(
+            "node {name:?} cannot run {label} VMs: not reported by the node (not_confidential_capable)"
+        ));
+    };
+    let why = match support.state {
+        CvmState::Ready => None,
+        CvmState::Unsupported => Some("the CPU does not support it"),
+        CvmState::Disabled => Some(support.reason.as_deref().unwrap_or("disabled")),
+    };
+    if let Some(why) = why {
+        return Some(format!(
+            "node {name:?} cannot run {label} VMs: {why} (not_confidential_capable)"
+        ));
+    }
+    let slots = support.slots?;
+    let used = inv
+        .vms
+        .iter()
+        .filter(|v| v.id != skip && v.spec.confidential == Some(tech))
+        .filter(|v| placement::occupied(v, assign).contains(&node.id))
+        .count();
+    (used >= slots as usize).then(|| {
+        format!(
+            "node {name:?} has no free {label} slot ({used} of {slots} in use) (confidential_slots_full)"
+        )
+    })
+}
+
 /// [`fits`]의 계획 94 전 조건(오버커밋 한도 빼고 — 템플릿·노드 상태·arch·디스크·네트워크·방화벽·QoS·TPM/SB·CPU·NUMA)
 fn base_fits(
     spec: &VmSpec,
@@ -1857,6 +1913,9 @@ fn base_fits(
         ));
     }
     if let Some(why) = not_hardened(spec, node) {
+        return Err(why);
+    }
+    if let Some(why) = not_confidential(spec, inv, node, skip, assign) {
         return Err(why);
     }
     if let Some(why) = inv.not_trusted(node) {
@@ -2115,6 +2174,7 @@ mod tests {
             lockdown: None,
             security: None,
             attestation: None,
+            confidential: None,
             sdn: None,
             qos: false,
             topology: None,
@@ -2238,6 +2298,7 @@ mod tests {
             gpu_policy: None,
             gpus: vec![],
             hardened: false,
+            confidential: None,
         }
     }
 
@@ -3611,6 +3672,106 @@ mod tests {
             ..isolation
         });
         assert_eq!(node_fits(&me, &inv, &no_smt), Ok(()));
+    }
+
+    /// 계획 106 §6: 기밀 VM은 그 기술이 `ready`인 노드에만 놓고(까닭 `not_confidential_capable` — 값 없음·unsupported·
+    /// disabled 까닭), 자리(`slots`)가 있으면 그 노드에 켜기로 된 같은 기술 VM(자기 빼고)이 다 채우면 건너뛴다(까닭
+    /// `confidential_slots_full`). 다른 기술 VM은 자리를 쓰지 않는다. 보통 VM은 어느 노드든.
+    #[test]
+    fn confidential_vm_goes_only_to_ready_nodes_with_free_slots() {
+        use orbivisor_types::cvm::{CvmState, CvmSupport, CvmTech, NodeConfidential};
+        let support = |state, reason: Option<&str>, slots| CvmSupport {
+            state,
+            reason: reason.map(Into::into),
+            slots,
+            firmware: None,
+            firmware_sha256: None,
+            qgs: false,
+        };
+        let caps = |snp: CvmSupport| NodeConfidential {
+            sev_snp: snp,
+            tdx: support(CvmState::Unsupported, None, None),
+        };
+        let mut plain = node(8192);
+        plain.name = "plain".into();
+        let mut off = node(8192);
+        off.name = "off".into();
+        off.status.confidential = Some(caps(support(
+            CvmState::Disabled,
+            Some("kvm_amd sev_snp is off"),
+            None,
+        )));
+        let mut snp = node(8192);
+        snp.name = "snp".into();
+        snp.status.confidential = Some(caps(support(CvmState::Ready, None, Some(1))));
+        let mut me = spec(512, None, PowerState::Running);
+        let inv = Inventory {
+            nodes: vec![plain.clone(), off.clone()],
+            ..Default::default()
+        };
+        assert_eq!(sched(&me, &inv), Ok(plain.id));
+        me.confidential = Some(CvmTech::SevSnp);
+        assert_eq!(sched(&me, &inv), Err(NoNode));
+        let why = node_fits(&me, &inv, &plain).unwrap_err();
+        assert_eq!(
+            why,
+            "node \"plain\" cannot run SEV-SNP VMs: not reported by the node (not_confidential_capable)"
+        );
+        let why = node_fits(&me, &inv, &off).unwrap_err();
+        assert_eq!(
+            why,
+            "node \"off\" cannot run SEV-SNP VMs: kvm_amd sev_snp is off (not_confidential_capable)"
+        );
+        // TDX는 unsupported
+        me.confidential = Some(CvmTech::Tdx);
+        let why = node_fits(&me, &inv, &snp).unwrap_err();
+        assert!(
+            why.contains(
+                "cannot run TDX VMs: the CPU does not support it (not_confidential_capable)"
+            ),
+            "{why}"
+        );
+        me.confidential = Some(CvmTech::SevSnp);
+        // 자리 하나: 켜기로 된 SNP VM이 있으면 찬다(꺼진 VM·TDX VM은 세지 않는다).
+        let mut inv = Inventory {
+            nodes: vec![plain.clone(), snp.clone()],
+            ..Default::default()
+        };
+        assert_eq!(sched(&me, &inv), Ok(snp.id));
+        let mut stopped = Resource::new("stopped", me.clone());
+        stopped.spec.node = Some(snp.id);
+        stopped.spec.power = PowerState::Stopped;
+        let mut tdx = Resource::new("tdx", me.clone());
+        tdx.spec.node = Some(snp.id);
+        tdx.spec.confidential = Some(CvmTech::Tdx);
+        inv.vms = vec![stopped, tdx];
+        assert_eq!(sched(&me, &inv), Ok(snp.id));
+        let mut running = Resource::new("running", me.clone());
+        running.spec.node = Some(snp.id);
+        inv.vms.push(running.clone());
+        assert_eq!(sched(&me, &inv), Err(NoNode));
+        let why = node_fits(&me, &inv, &snp).unwrap_err();
+        assert_eq!(
+            why,
+            "node \"snp\" has no free SEV-SNP slot (1 of 1 in use) (confidential_slots_full)"
+        );
+        // 그 VM 자신은 자리로 세지 않는다.
+        assert_eq!(vm_fits(&running, &inv, &snp, &Assign::default()), Ok(()));
+        // 보통 VM은 상관없다.
+        me.confidential = None;
+        assert_eq!(node_fits(&me, &inv, &snp), Ok(()));
+    }
+
+    /// 계획 106 §6: 라이브로 못 옮기는 VM — GPU(청구·잡은 장치)와 기밀 VM
+    #[test]
+    fn cold_only_names_gpu_and_confidential_vms() {
+        use orbivisor_types::cvm::CvmTech;
+        let mut vm = Resource::new("v", spec(1024, None, PowerState::Running));
+        assert_eq!(cold_only(&vm), None);
+        vm.spec.confidential = Some(CvmTech::Tdx);
+        assert_eq!(cold_only(&vm), Some("confidential VM"));
+        vm.spec.gpus = vec![orbivisor_types::gpu::GpuRequest::new("a100")];
+        assert_eq!(cold_only(&vm), Some("has GPUs"));
     }
 
     #[test]

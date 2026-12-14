@@ -51,6 +51,37 @@ pub struct HostProfile {
     pub mem_merge: bool,
     /// TCG 번역 캐시 크기(MiB, 계획 99 §5). 0이면 QEMU 기본(1 GiB까지). TCG가 아니면 쓰지 않는다.
     pub tcg_tb_size_mib: u32,
+    /// 이 노드가 켤 수 있는 기밀 VM의 노드 쪽 값(계획 106 §4). 드라이버가 능력을 읽을 때 채운다.
+    pub confidential: HostCvm,
+}
+
+/// 기밀 VM(계획 106)을 켤 노드 쪽 값. 기술이 `ready`일 때만 있다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostCvm {
+    pub snp: Option<SnpHost>,
+    pub tdx: Option<TdxHost>,
+}
+
+/// SEV-SNP VM을 켤 노드 쪽 값
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnpHost {
+    /// 상태 없는 OVMF(`-bios`)
+    pub firmware: PathBuf,
+    /// C 비트 자리(CPUID 0x8000001F EBX[5:0])
+    pub cbitpos: u32,
+    /// 줄어드는 물리 주소 비트(QEMU `query-sev-capabilities`와 같이 1)
+    pub reduced_phys_bits: u32,
+    /// 호스트 CPUID(1).EAX(`-cpu host`라 게스트 VMSA의 `rdx` — launch measurement 입력)
+    pub cpu_sig: u32,
+}
+
+/// TDX VM을 켤 노드 쪽 값
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TdxHost {
+    /// 상태 없는 TDVF(`-bios`)
+    pub firmware: PathBuf,
+    /// 호스트 quote 생성 서비스(QGS)의 유닉스 소켓(설계 §5.3). 없으면 넘기지 않는다.
+    pub qgs: Option<PathBuf>,
 }
 
 impl HostProfile {
@@ -66,6 +97,7 @@ impl HostProfile {
             vfio: false,
             mem_merge: true,
             tcg_tb_size_mib: 0,
+            confidential: HostCvm::default(),
         }
     }
 
@@ -82,6 +114,7 @@ impl HostProfile {
                 vfio: false,
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
+                confidential: HostCvm::default(),
             },
             Arch::Aarch64 => Self {
                 arch,
@@ -93,6 +126,7 @@ impl HostProfile {
                 vfio: false,
                 mem_merge: true,
                 tcg_tb_size_mib: 0,
+                confidential: HostCvm::default(),
             },
         }
     }

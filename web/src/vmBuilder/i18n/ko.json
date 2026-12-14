@@ -313,6 +313,7 @@
         "cdrom": "CD {{n}}"
       },
       "security": "펌웨어·보안",
+      "confidential": "기밀 {{tech}}",
       "secureBoot": "보안 부팅",
       "windowsArm": "Arm용 Windows 장치",
       "agent": "게스트 에이전트",

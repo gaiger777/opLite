@@ -122,6 +122,8 @@ pub struct Config {
     pub flows: FlowsSection,
     #[serde(default)]
     pub attest: AttestSection,
+    #[serde(default)]
+    pub confidential: ConfidentialSection,
     /// 시험 빌드(`starve-it`·`ha-it`·`migration-it`·`qemu-it`·`metrics-it`·`dpm-it`)에만 있다. 배포 빌드는 `[test]`를 모르는
     /// 키로 거부한다.
     #[cfg(any(
@@ -1192,6 +1194,36 @@ impl Default for AttestSection {
 
 fn default_attest_tcti() -> String {
     "device:/dev/tpmrm0".into()
+}
+
+/// 기밀 VM(계획 106 §3). 펌웨어를 비우면 QEMU firmware descriptor(`amd-sev-snp`·`intel-tdx`)로 찾는다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfidentialSection {
+    /// SEV-SNP VM의 상태 없는 OVMF(`-bios`, 예: `/usr/share/edk2/ovmf/OVMF.amdsev.fd`)
+    #[serde(default)]
+    pub snp_firmware: Option<PathBuf>,
+    /// TDX VM의 TDVF(`-bios`, 예: `/usr/share/edk2/ovmf/OVMF.inteltdx.fd`)
+    #[serde(default)]
+    pub tdx_firmware: Option<PathBuf>,
+    /// TDX quote 생성 서비스(QGS) 소켓(`unix:/var/run/tdx-qgs/qgs.socket` 또는 경로). 비면 TD에 넘기지 않는다.
+    #[serde(default)]
+    pub tdx_qgs: Option<String>,
+}
+
+impl ConfidentialSection {
+    /// QGS 유닉스 소켓 경로(`unix:` 접두는 뗀다). 유닉스 소켓이 아니면 오류다.
+    pub fn qgs_socket(&self) -> anyhow::Result<Option<PathBuf>> {
+        let Some(qgs) = self.tdx_qgs.as_deref().filter(|q| !q.is_empty()) else {
+            return Ok(None);
+        };
+        let path = qgs.strip_prefix("unix:").unwrap_or(qgs);
+        anyhow::ensure!(
+            path.starts_with('/'),
+            "[confidential] tdx_qgs must be a unix socket path (unix:/path), not {qgs:?}"
+        );
+        Ok(Some(PathBuf::from(path)))
+    }
 }
 
 /// URL에서 받기(`volume download`·`iso download`, 계획 57)
@@ -2269,6 +2301,7 @@ impl Config {
     fn validate(&self) -> anyhow::Result<()> {
         orbivisor_types::resource::validate_name(&self.name)?;
         check_host("address", &self.address)?;
+        self.confidential.qgs_socket()?;
         if !user_name_ok(&self.hypervisor.qemu_user) {
             anyhow::bail!(
                 "hypervisor.qemu_user must be a user name or empty (got {:?})",
@@ -3307,6 +3340,48 @@ mod tests {
         assert!(
             toml::from_str::<Config>("name = \"n\"\naddress = \"h\"\n[download]\nprivate = true")
                 .is_err()
+        );
+    }
+
+    /// 계획 106: `[confidential]` 펌웨어·QGS. 비면 descriptor로 찾고 QGS가 없다.
+    #[test]
+    fn confidential_section() {
+        let c = parse("name = \"n\"\naddress = \"h\"");
+        assert_eq!(c.confidential, ConfidentialSection::default());
+        assert_eq!(c.confidential.qgs_socket().unwrap(), None);
+        let c = parse(
+            "name = \"n\"\naddress = \"h\"\n[confidential]\nsnp_firmware = \"/fw/snp.fd\"\ntdx_firmware = \"/fw/tdx.fd\"\ntdx_qgs = \"unix:/var/run/tdx-qgs/qgs.socket\"",
+        );
+        assert_eq!(
+            c.confidential.snp_firmware,
+            Some(PathBuf::from("/fw/snp.fd"))
+        );
+        assert_eq!(
+            c.confidential.tdx_firmware,
+            Some(PathBuf::from("/fw/tdx.fd"))
+        );
+        assert_eq!(
+            c.confidential.qgs_socket().unwrap(),
+            Some(PathBuf::from("/var/run/tdx-qgs/qgs.socket"))
+        );
+        let plain = ConfidentialSection {
+            tdx_qgs: Some("/run/qgs.sock".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            plain.qgs_socket().unwrap(),
+            Some(PathBuf::from("/run/qgs.sock"))
+        );
+        let vsock = ConfidentialSection {
+            tdx_qgs: Some("vsock:2:4050".into()),
+            ..Default::default()
+        };
+        assert!(vsock.qgs_socket().is_err());
+        assert!(
+            toml::from_str::<Config>(
+                "name = \"n\"\naddress = \"h\"\n[confidential]\nfirmware = \"x\""
+            )
+            .is_err()
         );
     }
 

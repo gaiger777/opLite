@@ -636,6 +636,7 @@ impl Worker {
         status.pid = None;
         status.hardware = None;
         status.started_at = None;
+        status.confidential = None;
         if let Err(e) = self.sync_disks(vm).await {
             tracing::warn!(vm = %self.id, error = %e, "cannot flush the disks of the VM stopped for a failed HA check; will retry");
             status.last_error = Some(format!(
@@ -854,6 +855,7 @@ impl Worker {
         status.pid = None;
         status.hardware = None;
         status.started_at = None;
+        status.confidential = None;
         status.last_error = Some(format!("{reason}; restarting"));
         self.wake(Instant::now());
         Ok(status)
@@ -897,6 +899,8 @@ impl Worker {
             status.hardware = None;
             // 켠 시각은 QEMU의 것이다(다시 켜면 새로 적는다).
             status.started_at = None;
+            // 기밀 VM의 증명 재료도 그 QEMU의 것이다(계획 106 §5.2).
+            status.confidential = None;
             // 이 노드의 pCPU·hugepages 예약도 푼다(계획 64).
             self.config.host_alloc.release(self.id);
             self.release_gpus(vm, &mut status).await;
@@ -930,6 +934,15 @@ impl Worker {
                             .or_else(|| self.hv.saved_hardware(self.id))
                             .unwrap_or_else(|| RunningHardware::legacy(&vm.spec)),
                     );
+                }
+                // 기밀 VM(계획 106 §5.2): 드라이버가 켤 때 남긴 증명 재료를 이 노드 이름으로 쓴다(바뀔 때만 — 다시 붙은
+                // VM도 실행 디렉터리의 기록을 읽는다).
+                if vm.spec.confidential.is_some() || status.confidential.is_some() {
+                    let me = self.config.node;
+                    status.confidential = self.hv.confidential_launch(self.id).map(|mut c| {
+                        c.node = me;
+                        c
+                    });
                 }
                 // 켤 때 붙인 GPU(계획 94-4)를 기록에서 옮긴다(다시 붙은 VM).
                 if status.gpus.is_empty()
@@ -1161,6 +1174,7 @@ impl Worker {
                         status.pid = None;
                         status.hardware = None;
                         status.started_at = None;
+                        status.confidential = None;
                         self.release_gpus(vm, &mut status).await;
                         return Ok(status);
                     }
@@ -1194,6 +1208,7 @@ impl Worker {
                         status.pid = None;
                         status.hardware = None;
                         status.started_at = None;
+                        status.confidential = None;
                         self.release_gpus(vm, &mut status).await;
                         return Ok(status);
                     }
@@ -1880,6 +1895,10 @@ impl Worker {
             _ => None,
         };
         let keep = tpm_is_current(&vm.status, me, local.as_deref());
+        // 기밀 VM(계획 106 §4)은 상태 없는 펌웨어라 변수 파일을 받아 오지 않는다(TPM은 API가 막았다).
+        if vm.spec.confidential.is_some() {
+            return Ok((None, keep));
+        }
         if !vm.spec.tpm {
             self.fetch_firmware(vm).await;
             return Ok((None, keep));
@@ -2292,7 +2311,8 @@ impl Worker {
     /// TPM VM이면 이 노드가 `tpm_node`이고, 다른 노드에서 넘어왔으면 펌웨어 사본은 비운다(계획 59 §10, 해시 기록 뒤 다시
     /// 밀어 둔다). TPM을 끈 채 돌면 `tpm_node`와 사본은 그대로다([`move_firmware_node`]).
     fn own_firmware(&self, vm: &Vm, status: &mut VmStatus) {
-        if vm.spec.firmware == Firmware::Uefi {
+        // 기밀 VM(계획 106)은 변수 파일 없이 돈다: 다른 노드의 사본을 가리키는 기록을 그대로 둔다.
+        if vm.spec.firmware == Firmware::Uefi && vm.spec.confidential.is_none() {
             let tpm = vm.spec.tpm || status.hardware.as_ref().is_some_and(|hw| hw.tpm);
             move_firmware_node(status, self.config.node, tpm);
         }
@@ -2630,6 +2650,8 @@ impl Worker {
             incoming: vm.status.incoming.clone(),
             gpus: vec![],
             guest_tools: vm.status.guest_tools.clone(),
+            // 기밀 VM 증명 재료(계획 106)는 QEMU와 함께 지운다.
+            confidential: None,
         };
         self.write_status(status, vm).await?;
         self.power_off = None;

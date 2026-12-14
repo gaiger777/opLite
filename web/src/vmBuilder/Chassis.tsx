@@ -60,6 +60,7 @@ import {
   PlacementPicker,
   ProtectionPicker,
 } from "@/vmBuilder/Pickers";
+import { techLabel } from "@/vms/confidential";
 import { MAX_CDROMS, MAX_NICS } from "@/vms/form";
 
 // GPU 칸(계획 94-8b)은 GPU를 알린 노드가 있는 클러스터에서만 받는 늦은 조각이다 — 문구(`gpuUse.*`)도 함께 받는다.
@@ -617,6 +618,7 @@ function Firmware() {
   const label = t("vmBuilder.pic.security");
   const value = [
     v.firmware === "uefi" ? "UEFI" : "BIOS",
+    v.confidential !== "" && t("vmBuilder.pic.confidential", { tech: techLabel(v.confidential) }),
     v.secureBoot && t("vmBuilder.pic.secureBoot"),
     v.tpm && "TPM",
     v.guestOs === "windows" && v.machine === "virt" && t("vmBuilder.pic.windowsArm"),
@@ -726,7 +728,8 @@ export function Chassis() {
         <FirstBoot />
         <Protection />
         <Firmware />
-        {!template && hasGpus(b.ctx.nodes ?? undefined) && (
+        {/* 기밀 VM(계획 106)은 GPU를 쓰지 못한다 — 기밀을 고르면 GPU 칸을 빼고 청구도 비운다(고급 서랍) */}
+        {!template && v.confidential === "" && hasGpus(b.ctx.nodes ?? undefined) && (
           <Suspense fallback={null}>
             <GpuSlot />
           </Suspense>

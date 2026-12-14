@@ -1,8 +1,9 @@
-# 보안: 잠금 모드·보안 기준 점검·강화 VM·호스트 신뢰
+# 보안: 잠금 모드·보안 기준 점검·강화 VM·호스트 신뢰·기밀 VM
 
 클러스터 설정 하나로 모든 노드의 원격 셸(SSH·Cockpit)을 끄고(**잠금 모드**), 노드·VM·클러스터 설정을 정해진 항목으로 견주어
 점수와 고칠 것을 보이고(**보안 기준 점검**), 보안 장치를 모두 갖춘 VM만 강화된 노드에서 돌린다(**강화 VM**) — 계획 104. 노드 TPM이 서명한 부팅 측정값을 리더가 검증해
-관리자가 승인한 값과 견주고, 신뢰되지 않은 노드에는 새 VM을 놓지 않는다(**호스트 신뢰**) — 계획 105.
+관리자가 승인한 값과 견주고, 신뢰되지 않은 노드에는 새 VM을 놓지 않는다(**호스트 신뢰**) — 계획 105. CPU가 게스트 메모리를
+암호화해 노드 root·하이퍼바이저도 읽지 못하는 VM을 켠다(**기밀 VM**, AMD SEV-SNP·Intel TDX) — 계획 106.
 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터. 설계는
 [잠금 모드·보안 기준 점검·강화 VM 설계](../superpowers/specs/2026-12-14-lockdown-baseline-design.md). 디스크 암호화는
 [디스크 암호화](encryption.md)에 있다.
@@ -17,6 +18,7 @@
 - [점검 항목과 고치는 법](#점검-항목과-고치는-법)
 - [강화 VM](#강화-vm)
 - [호스트 신뢰(TPM 원격 증명)](#호스트-신뢰tpm-원격-증명)
+- [기밀 VM(SEV-SNP·TDX)](#기밀-vmsev-snptdx)
 - [CLI·API 요약](#cliapi-요약)
 - [웹](#웹)
 
@@ -136,6 +138,9 @@ root 비밀번호를 모르면 설치 매체의 복구로 들어가 `{data_dir}/
 | `vm-tpm` | VM | vTPM | 1 (warn) | `vm set VM --tpm on` |
 | `vm-encryption` | VM | 암호화 VM | 1 | `vm encrypt VM` · VM 메뉴 › 암호화 |
 | `vm-hardened` | VM | 강화 VM | 1 (warn) | `vm set VM --hardened` · VM 고치기 › 보안 |
+| `cvm-support` | 노드 | SEV-SNP나 TDX가 `ready` | 1 (warn) | BIOS·커널·펌웨어 — [기밀 VM › 노드 준비](#노드-준비) |
+| `cvm-firmware-same` | 클러스터 | 기술마다 `ready` 노드의 펌웨어가 같음 | 1 (warn) | 같은 OVMF/TDVF 패키지 |
+| `vm-confidential` | VM | 기밀 VM | 1 (warn) | `vm set VM --confidential sev-snp` · VM 고치기 › 보안(꺼진 VM) |
 
 - 노드 잠금 상태가 `ssh: off`면 SSH 두 항목은 통과, `restricted`(드롭인을 `sshd -T`로 확인함)면 `ssh-root-login`도 통과다.
 - `node-lockdown`은 상태가 없으면 설정이 `off`일 때 통과, 아니면 모름이다. `updates`는 아직 확인 전이거나 확인 오류면 모름.
@@ -261,6 +266,126 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 - 경보(기본 규칙, 모드가 `off`면 울리지 않음, 위트니스 빼고): `node_untrusted`(`default-node-untrusted`, critical)·
   `node_trust_unapproved`(`default-node-trust-unapproved`, warning). 값 글에 까닭과 `orbivisorctl node trust approve <노드>`.
 
+## 기밀 VM(SEV-SNP·TDX)
+
+VM 스펙 `confidential: sev-snp | tdx`(계획 106). CPU가 게스트 메모리를 VM마다 다른 키로 암호화하고 무결성을 지켜(SEV-SNP의 RMP,
+TDX의 Secure EPT) 노드 root·하이퍼바이저가 게스트 메모리를 읽거나 몰래 바꾸지 못한다. VMM은 QEMU 그대로다. 설계는
+[기밀 VM 설계](../superpowers/specs/2026-12-15-confidential-vm-design.md).
+
+> **실기 검증 전**: 실험실·CI에 SEV-SNP·TDX CPU가 없어 단위·명령줄 골든·측정값 골든(참조 도구 `sev-snp-measure` 0.0.13·
+> `dstack-mr` 0.6.8로 뽑은 값)·API 시험으로만 확인했다. 진짜 하드웨어에서 기밀 VM을 켜 게스트 보고서와 맞춰 보는 일은 하드웨어를
+> 빌릴 때 한다(설계 §10.2). 그 전까지 웹은 측정값에 "계산값 — 실기 검증 전" 배지를 단다.
+
+- **막는다**: 노드 root·탈취된 QEMU·`/proc/<pid>/mem`·메모리 덤프·DMA로 게스트 메모리 읽기·바꾸기, 게스트 페이지를 다른 곳에
+  다시 매핑하기. 디스크 암호화(103)의 키처럼 게스트 메모리 안에 있는 비밀도 함께 가려진다.
+- **막지 않는다**: 디스크·네트워크(호스트가 본다 — 디스크는 [암호화](encryption.md)를 켜고, 네트워크는 게스트가 TLS 등으로),
+  서비스 거부(호스트는 VM을 끌 수 있다), 부채널 일부, 호스트가 주는 가상 장치(디스크·NIC·콘솔)를 통한 공격, 검증 서비스(relying
+  party)와 키 내주기 — 게스트·사용자 몫이다.
+- **SEV-SNP와 TDX**: SEV-SNP는 AMD EPYC 7003(Milan)·9004(Genoa)·9005(Turin), 펌웨어는 상태 없는 OVMF(`OVMF.amdsev.fd`), 게스트가
+  PSP에 직접 보고서를 묻는다(VCEK 인증서는 AMD KDS에서). TDX는 Intel Xeon 5세대(Emerald Rapids)·6세대(Granite Rapids), 펌웨어는
+  TDVF(`OVMF.inteltdx.fd`), 게스트의 quote는 호스트의 quote 생성 서비스(Intel DCAP QGS)가 서명한다. 기술은 VM이 고른다(`auto`
+  없음) — 측정값·펌웨어·검증 길이 기술마다 달라서 HA로 다른 기술 노드에서 켜지면 검증이 깨진다.
+
+### 노드 준비
+
+| | SEV-SNP | TDX |
+|---|---|---|
+| BIOS | SMEE·SEV-SNP 켬, SNP 메모리 범위·SEV-ES ASID 한도, IOMMU 켬 | TME-MT·TDX·SEAM loader 켬, TDX 모듈 적재 |
+| 커널 | 6.11+ (`/sys/module/kvm_amd/parameters/sev_snp` = `Y`, `/dev/sev`) | 6.16+ 와 커널 인자 `kvm_intel.tdx=1`(`/sys/module/kvm_intel/parameters/tdx` = `Y`) |
+| QEMU | 9.1+ (`-object help`에 `sev-snp-guest`) | 10.1+ (`tdx-guest`) |
+| 펌웨어 | `[confidential] snp_firmware` 또는 firmware descriptor 기능 `amd-sev-snp`(`mapping.device: memory`) | `tdx_firmware` 또는 descriptor 기능 `intel-tdx` |
+| 그 밖 | — | quote가 필요하면 DCAP QGS·PCCS를 깔고 `[confidential] tdx_qgs = "unix:/var/run/tdx-qgs/qgs.socket"` |
+
+노드는 시작할 때와 검사 루프가 바뀌었다고 볼 때 `NodeStatus.confidential`에 기술마다 `state`(`ready`·`disabled` — CPU는 되지만
+위 가운데 빠진 것이 있음, `reason`이 처음 빠진 것·`unsupported`), `slots`(misc cgroup `misc.capacity`의 `sev_es`·`tdx` — 동시에
+켤 수 있는 수, 없으면 제한 없음으로 봄), 펌웨어 경로·SHA-256, TDX `qgs`를 쓴다. x86_64 Linux KVM 노드만 쓴다(aarch64·macOS·
+위트니스는 없음). `orbivisorctl node get`의 `confidential:` 줄과 웹 노드 개요의 "기밀 컴퓨팅" 카드가 그 값이다.
+같은 기술의 노드에는 **같은 펌웨어**를 둔다 — measurement가 펌웨어에 달려 있다(점검 `cvm-firmware-same`).
+
+### 제약
+
+모든 노드(위트니스 빼고)가 기능 `confidential-vm`을 알 때만 받는다(409 `cluster_upgrading`). 함께 쓸 수 없는 칸이 있으면 400
+`confidential_conflicts`(`details.conflicts`에 아래 이름이 이 차례로), 켜거나 기술을 바꿀 때 그 기술이 `ready`인 노드가 없으면 409
+`confidential_unavailable`, 실행 중인 VM에서 켜고 끄거나 바꾸면 409 `vm_running`(꺼진 VM은 바꿀 수 있다 — 디스크는 그대로).
+
+| 칸(`details.conflicts`) | 조건 | 까닭 |
+|---|---|---|
+| `machine` | `q35`만 | x86_64 기술(Arm CCA는 범위 밖) |
+| `firmware` | `uefi`만 | OVMF·TDVF만 기밀 부팅을 안다 |
+| `secure_boot` | 꺼짐 | 펌웨어를 `-bios`(상태 없음)로 올려 변수 저장소가 없다 — launch measurement가 펌웨어를 잰다 |
+| `tpm` | 꺼짐 | swtpm 상태는 호스트 파일이라 기밀 경계 밖이다 |
+| `gpus` | 없음 | TDISP 없는 장치 통과는 게스트 메모리를 호스트 장치에 연다 |
+| `hugepages` | 없음 | 비공개 메모리(`guest_memfd`)는 4 KiB 페이지 |
+| `max_memory_mib` | 없거나 `memory_mib`와 같음 | 기밀 게스트는 virtio-mem을 못 쓴다 |
+| `max_vcpus` | 없거나 켤 때 vCPU 수와 같음 | QEMU가 기밀 vCPU 핫플러그를 하지 않는다 |
+| `cpu` | 모델 `host`, 플래그 없음 | SNP CPUID 페이지·TDX CPUID 제약 |
+| `numa_memory` | 없음(vNUMA 모양·전용 vCPU는 됨) | `guest_memfd`에 호스트 NUMA 묶기가 아직 없다 |
+
+- 드라이버가 저절로 붙인다: KSM 끔(`mem-merge=off`), 풍선·빈 메모리 돌려주기 없음, virtio 장치 `iommu_platform=on`, SMM 끔.
+- **강화 VM**과 함께 쓸 수 있다: `hardened` + `confidential`이면 Secure Boot·TPM을 요구하지 않는다(launch measurement가 대신함).
+  암호화·GPU 없음·강화 노드는 그대로.
+- **디스크 암호화는 권장**(막지 않음): 평문 디스크는 호스트가 읽는다. 웹 VM 만들기는 기밀을 고르면 암호화를 켜 둔다(키 공급자가
+  있을 때), 점검 `vm-encryption`이 그대로 실패로 보인다.
+- **게스트 OS**: SEV-SNP 5.19+·TDX 6.2+ 커널의 Linux(Ubuntu 24.04·RHEL 9.4+·Rocky 10). Windows는 paravisor 없이 SNP·TDX를 받지
+  않는다(막지는 않는다 — 켜지지 않을 뿐).
+
+### 배치·이동·HA·스냅샷
+
+- **배치**: 그 기술이 `ready`이고 자리가 남은 노드에만 놓는다(처음 놓기·HA·옮기기 대상·DPM·균형·fleet 받기·복원·노드를 정한
+  켜기가 모두 같다). 맞는 노드가 없으면 409 `no_node`·`no_capacity`의 까닭 끝에 `(not_confidential_capable)`(능력 없음 — 노드의
+  `reason`) 또는 `(confidential_slots_full)`(자리가 참).
+- **라이브 이주 없음**: `vm migrate`·fleet 라이브 옮기기는 409 `confidential_live_migration_unsupported` — 끄고 다른 노드에서 켜거나
+  `vm move --cold`·fleet 꺼서 옮기기를 쓴다. 균형 조정기·DPM은 기밀 VM을 옮기지 않는다.
+- **비우기·HA 되돌아가기**: GPU VM과 같은 정책 칸 `gpu_policy`(웹 이름 "라이브로 옮길 수 없을 때")를 쓴다 — `block`(비우기가 "N
+  confidential VM(s) block the drain"으로 멈춤), `restart`(정상 종료 뒤 다른 `ready` 노드에서 켬), `stop`(끔). VM마다의 정책이 먼저.
+- **HA**: 노드가 죽으면 다른 `ready` 노드에서 **다시 켠다**(기존 길 — 배치만 거른다). HA 옮기기는 기밀 VM을 건너뛴다.
+- **스냅샷**: 디스크 스냅샷은 된다. 메모리 스냅샷과 메모리 스냅샷 되돌리기는 409 `confidential_state_not_savable`, 예약 스냅샷은
+  메모리를 조용히 끄고 디스크만 담는다. 백업·복제·내보내기는 디스크라 그대로.
+- 오버커밋: 기밀 VM 메모리는 스왑·풍선으로 돌려받지 못한다. 기밀 VM이 도는 노드는 메모리 배율 ×1.0 이하를 권한다.
+
+### 증명 재료(attestation)
+
+검증은 게스트 주인의 검증 서비스(Intel Trust Authority, virtee `snpguest verify`, Keylime·Veraison 등)가 한다. 플랫폼은 **견줄
+기준값만** 보인다 — 플랫폼이 검증하면 플랫폼을 믿어야 해 기밀 VM의 뜻이 줄어든다.
+
+- VM을 켤 때(시작·HA 되살리기·찬 옮기기) 켠 노드가 펌웨어로 셈해 `VmStatus.confidential`에 쓴다: `measurement`(SEV-SNP launch
+  digest·TDX MRTD, 48바이트 hex — 셈하지 못하면 빈 값이고 VM은 그대로 켠다), `host_data`(SNP `HOST_DATA`·TDX `MRCONFIGID`),
+  `firmware_sha256`, `vcpus`, SNP `cpu_sig`·`policy`(`0x30000` — SMT 허용, DEBUG·이주 에이전트 끔), `verified`(SNP: QMP `query-sev`가
+  `sev-snp`·`running`이었는지, TDX는 확인 수단이 없어 늘 없음). VM이 꺼지면 지운다.
+- **`host_data`·`mrconfigid`의 뜻**: `SHA-256("orbivisor/cvm/v1" ‖ VM id 16바이트)`(SNP 32바이트)·같은 입력의 `SHA-384`(TDX
+  48바이트). PSP·TDX 모듈이 보고서에 넣어 주므로 검증하는 쪽이 "이 보고서가 그 VM의 것"인지 본다. 복제·배포한 VM은 id가 새로워
+  값도 다르다.
+- measurement는 노드의 펌웨어·vCPU 수(SNP는 vCPU마다 VMSA를 잰다)에 달렸다. 같은 펌웨어의 노드에서는 같은 값이다.
+- 게스트에서 확인하기:
+
+```bash
+# 호스트(관리 PC): 견줄 값
+orbivisorctl vm attestation web -o json      # status.confidential 그대로(검증 서비스에 넣기 좋게)
+# SEV-SNP 게스트 안
+snpguest report report.bin request.bin --random   # 또는 configfs-tsm: /sys/kernel/config/tsm/report
+snpguest display report report.bin                # MEASUREMENT·HOST_DATA를 위 값과 견줌
+snpguest fetch vcek pem . report.bin && snpguest verify attestation . report.bin
+# TDX 게스트 안(호스트에 QGS가 있어야 quote가 나옴)
+trustauthority-cli quote                          # 또는 configfs-tsm — MRTD·MRCONFIGID를 위 값과 견줌
+```
+
+- 측정된 직접 커널 부팅·SNP ID block·SVSM vTPM·키 내주기(KBS)는 아직 없다(설계 §11).
+
+### 점검·CLI
+
+보안 기준 점검에 셋(무게 1·warn): `cvm-support`(노드 — 기술 가운데 `ready`가 있으면 통과, `disabled`만이면 경고와 까닭),
+`cvm-firmware-same`(클러스터 — 기술마다 `ready` 노드의 펌웨어 해시가 하나), `vm-confidential`(VM — 기밀 VM이면 통과, 노드가 할 수
+있는데 보통 VM이면 경고). 기밀 VM의 `vm-secure-boot`·`vm-tpm`은 통과로 센다("confidential VM: the launch measurement covers
+firmware").
+
+```bash
+orbivisorctl node get svc01            # confidential: SEV-SNP ready (slots 509) · TDX unsupported
+orbivisorctl vm create web --disk web-disk0 --nic lan --confidential sev-snp --encrypt
+orbivisorctl vm set web --confidential off        # 꺼진 VM만(sev-snp|tdx|off)
+orbivisorctl vm get web                # confidential: SEV-SNP on node svc01 (verified yes) + measurement·host data·firmware sha256
+orbivisorctl vm attestation web        # tech·node·started·measurement·host data·firmware sha256·vcpus·cpu signature·policy·verified
+```
+
 ## CLI·API 요약
 
 | CLI | API |
@@ -278,6 +403,10 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
 | `node trust revoke NODE` | `DELETE /nodes/{key}/trust/approve` → 204 |
 | `node list`(`TRUST` 열 — 모드가 off면 없음) | `GET /node-trust` → `{mode, items: [NodeTrustView]}` |
 | `settings host-trust --mode off\|audit\|enforce [--pcrs 0,4,7] [--force]` | `PATCH /settings` `{host_trust: {mode, pcrs?, force?}}` |
+| `vm create … --confidential sev-snp\|tdx` | `POST /vms` `spec.confidential`(400 `confidential_conflicts`, 409 `confidential_unavailable`·`cluster_upgrading`) |
+| `vm set VM --confidential sev-snp\|tdx\|off` | `PUT /vms/{key}` `spec.confidential`(실행 중이면 409 `vm_running`) |
+| `vm get VM`·`vm attestation VM [-o json]` | `GET /vms/{key}` → `status.confidential` |
+| `node get NODE`(`confidential:` 줄) | `GET /nodes/{key}` → `status.confidential` |
 
 ## 웹
 
@@ -301,3 +430,20 @@ VM 스펙 `hardened: true`(거짓이면 쓰지 않는다 — 옛 노드도 VM을
   카드로 간다.
 - **오류**: 강제로 걸러진 `no_node`에는 "노드 화면에서 승인하거나 까닭을 본다"를 덧붙인다. 경보 조건 `node_untrusted`·
   `node_trust_unapproved`의 까닭·고치는 법.
+- **VM 만들기 › 고급 설정 › 보안**(모든 노드가 `confidential-vm`을 알 때): "기밀 VM" 고르기(끔·SEV-SNP·TDX — `ready` 노드가 없는
+  기술은 "준비된 노드 없음"으로 막힘). 고르면 함께 쓸 수 없는 칸을 맞추고("기밀 VM에 맞춰 바꿈: TPM, …") 펌웨어·머신·CPU 모델·
+  플래그·핫플러그 상한·hugepages·NUMA 메모리 묶기·TPM·Secure Boot를 잠근다(끄면 풀림). GPU 칸을 빼고 청구를 비우며, 암호화 칸을
+  켜 둔다(키 공급자가 있을 때). "라이브로 옮기지 않음 — HA·비우기는 다시 켜기" 한 줄. 그림의 보안 칸에 "기밀 SEV-SNP". 강화 스위치와
+  함께면 TPM·Secure Boot를 채우지 않는다.
+- **VM 고치기 › 보안**: 같은 고르기(꺼진 VM만 — 실행 중이면 잠금과 까닭, GPU VM은 "먼저 GPU를 뺀다"). 강화 VM이 기밀을 끄면
+  TPM·Secure Boot를 다시 켠다. 예약 스냅샷 칸은 기밀 VM이면 메모리 대신 "디스크만" 안내.
+- **VM 칩**: 목록·머리에 "기밀(SEV-SNP)"·"기밀(TDX)". **VM 개요 › 기밀 VM** 카드: 기술과 "계산값 — 실기 검증 전" 배지, 켠 노드·
+  시각, measurement·HOST_DATA(TDX는 MRCONFIGID)·펌웨어 SHA-256(앞뒤 8자, 복사 단추로 전체), vCPU·정책, QEMU 확인. 꺼져 있으면
+  "켜면 계산됩니다". ⓘ는 게스트에서 확인하는 법.
+- **옮기기**: 기밀 VM은 이 클러스터로의 라이브 옮기기가 막히고 까닭을 보이며, 다른 클러스터로는 꺼서 옮기기만. 스냅샷 카드는 메모리
+  칸 대신 "기밀 VM의 메모리는 저장할 수 없음".
+- **노드 › 개요 › 기밀 컴퓨팅** 카드(능력을 알린 노드): SEV-SNP·TDX마다 상태 칩(준비됨·설정 안 됨·지원 안 함), 자리 수, 펌웨어 경로와
+  해시, 설정 안 됨의 까닭, TDX가 준비됐는데 QGS가 없으면 경고.
+- **GPU › 라이브로 옮길 수 없을 때**: 클러스터 기본 정책(`gpu_policy`) — GPU VM과 기밀 VM에 함께 쓴다.
+- **오류**: `confidential_conflicts`는 칸 이름 목록으로, `no_node`·`no_capacity`의 `not_confidential_capable`·`confidential_slots_full`
+  까닭에는 할 일을 덧붙인다.

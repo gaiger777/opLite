@@ -476,6 +476,11 @@ async fn resolve(
         free_page_reporting: false,
         // 강화 VM(계획 104 §5)은 노드가 KSM을 켰어도 메모리를 합치지 않는다.
         hardened: vm.spec.hardened,
+        // 기밀 VM(계획 106 §4): VM을 가리키는 값(SNP host_data·TDX mrconfigid)을 VM id로 셈한다.
+        confidential: vm
+            .spec
+            .confidential
+            .map(|t| orbivisor_types::cvm::RuntimeCvm::new(t, vm.id)),
     };
     set_boot_order(&mut spec);
     if let Some(hw) = hardware {

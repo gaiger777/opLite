@@ -35,6 +35,7 @@ import { formatBytes } from "@/lib/format";
 import { useDebounced } from "@/lib/useDebounced";
 import { proxy } from "@/remotes/remotes";
 import { trackTask } from "@/tasks/tasks";
+import { isConfidential } from "@/vms/confidential";
 
 /** 원격의 목록 하나(중계로 읽음) */
 function useRemoteList<T>(remote: string, path: string) {
@@ -84,12 +85,16 @@ export function FleetMoveSheet({
   const { t } = useTranslation();
   const can = useVmCan(vm);
   const running = vm.status.phase === "running" && vm.spec.power === "running";
+  // 기밀 VM(계획 106)은 라이브로 옮기지 않는다 — 꺼서 옮기기만
+  const confidential = isConfidential(vm);
   const fleet = useFleet();
   const targets = moveTargets(fleet.data?.clusters ?? []);
   const [remote, setRemote] = useState(initialRemote ?? "");
   const target = targets.find((x) => x.remote === remote && x.blocked === null);
-  const [mode, setMode] = useState<MoveMode>(initialMode ?? (running ? "live" : "cold"));
-  const live = mode === "live" && running;
+  const [mode, setMode] = useState<MoveMode>(
+    initialMode ?? (running && !confidential ? "live" : "cold"),
+  );
+  const live = mode === "live" && running && !confidential;
   const [node, setNode] = useState("");
   const [folder, setFolder] = useState("");
   const [bandwidth, setBandwidth] = useState("");
@@ -238,15 +243,17 @@ export function FleetMoveSheet({
                 name="fleet-move-mode"
                 className="mt-1"
                 checked={(m === "live") === live}
-                disabled={m === "live" && !running}
+                disabled={m === "live" && (!running || confidential)}
                 onChange={() => setMode(m)}
               />
               <span className="flex min-w-0 flex-col">
                 <span className="font-medium">{t(`fleet.move.modes.${m}`)}</span>
                 <span className="text-xs text-muted-foreground">
-                  {m === "live" && !running
-                    ? t("fleet.move.liveNeedsRunning")
-                    : t(`fleet.move.modes.${m}Hint`)}
+                  {m === "live" && confidential
+                    ? t("fleet.move.liveConfidential")
+                    : m === "live" && !running
+                      ? t("fleet.move.liveNeedsRunning")
+                      : t(`fleet.move.modes.${m}Hint`)}
                 </span>
               </span>
             </label>

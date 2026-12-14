@@ -249,3 +249,14 @@ it("asks for a hardened VM with every required field", () => {
   expect(cliPlan(s, ctx).commands.at(-1)).toContain("--hardened");
   expect(cliPlan(base, ctx).commands.at(-1)).not.toContain("--hardened");
 });
+
+// 계획 106: 기밀 VM은 본문의 `confidential`과 `--confidential <기술>`이 된다(끄면 둘 다 없음).
+it("asks for a confidential VM in the body and the CLI", () => {
+  const base = setName(build([["pool:ceph", "disks"]]), "web");
+  const s: BuilderState = { ...base, values: { ...base.values, confidential: "tdx" } };
+  expect(checkBody(s, ctx)).toMatchObject({ spec: { confidential: "tdx" } });
+  const cmd = cliPlan(s, ctx).commands.at(-1)!;
+  expect(cmd[cmd.indexOf("--confidential") + 1]).toBe("tdx");
+  expect(checkBody(base, ctx)!.spec).not.toHaveProperty("confidential");
+  expect(cliPlan(base, ctx).commands.at(-1)).not.toContain("--confidential");
+});

@@ -51,6 +51,7 @@ import {
 } from "@/vms/facts";
 import { agentChannel } from "@/vms/guest";
 import { type BulkAction, BULK_ACTIONS, BULK_PRIVILEGE, bulkReason, snapshotVms } from "@/vms/bulk";
+import { techLabel } from "@/vms/confidential";
 import { haEnabled } from "@/vms/ha";
 import { USAGE_SORT, useListUsage, useUsageRank } from "@/vms/listUsage";
 import { IpText } from "@/vms/IpText";
@@ -190,6 +191,11 @@ export function VmListPage() {
           {vm.spec.hardened && (
             <Badge variant="outline" className="ml-2" title={t("vms.hardenedTitle")}>
               {t("vms.hardened")}
+            </Badge>
+          )}
+          {vm.spec.confidential && (
+            <Badge variant="outline" className="ml-2" title={t("vms.confidentialTitle")}>
+              {t("vms.confidential", { tech: techLabel(vm.spec.confidential) })}
             </Badge>
           )}
         </>
