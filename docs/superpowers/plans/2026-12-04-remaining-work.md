@@ -84,7 +84,9 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
   2. ~~부채널 — Linux core scheduling(VM마다 쿠키), VM 사이 KSM 기본 끔~~ — 계획 99로 끝남(2026-12-14, 빈 메모리 돌려주기·TCG 캐시 함께, `2026-12-14-plan99-side-channel-memory.md`).
   3. ~~VM 디스크 암호화 — qcow2/LUKS, 키는 노드 메모리에만, 외부 KMS(KMIP)·클러스터 내장 키 공급자, 암호화 VM의 이주·복제·스냅샷·백업~~ — 계획 103으로 끝남(2026-12-14, `2026-12-14-plan103-disk-encryption.md`; 남음: HA 노드 죽이기 실험실, 블록 풀로 암호화 복사).
   4. 잠금 모드(SSH·셸 끄기, API·웹·비상 콘솔만)·보안 기준 점검 화면(노드·VM 설정 점수와 고칠 것)·"강화 VM" 하드웨어 프로필. — 계획 104로 끝남(2026-12-14)
-  5. 호스트 신뢰 — 설치 ISO Secure Boot 서명 체인·서명 패키지, IMA(서명된 것만 실행), TPM 측정 부팅·원격 증명(Keylime)으로 합류·VM 받기 조건, 장기: 불변 OS 이미지.
+  5. ~~호스트 신뢰 — 설치 ISO Secure Boot 서명 체인, TPM 측정 부팅·원격 증명으로 VM 받기 조건~~ — 계획 105로 끝남(2026-12-14,
+     `2026-12-14-plan105-host-trust.md`; 내장 검증기·TOFU 승인·enforce는 새 배치만 막음. 남음: EK 인증서·credential activation,
+     IMA 실행 허용 목록, 서명 패키지, 불변 OS 이미지).
   6. 기밀 VM — AMD SEV-SNP·Intel TDX(실험실에 CPU 없음 — CI·실기).
   - ~~메모리 오버헤드 줄이기(계획 99)~~ — 2번과 함께 끝남(qcow2 L2 캐시는 QEMU 기본 그대로).
   - 2026-12-10: 98-1 구현(가지 `feat/plan98-qemu-harden`) — 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`가 `-daemonize`를 막는 것을 확인하고 새 세션으로 띄우게 바꿈.

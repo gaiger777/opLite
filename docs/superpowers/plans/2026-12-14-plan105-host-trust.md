@@ -23,11 +23,11 @@
 | 실험실 | 두 노드에 `swtpm`(systemd 단위 임시, `[attest] tcti = "swtpm:…"`), 배포 → `attest_ready`·unapproved 경보 → 승인 → trusted → audit → svc02 swtpm PCR 4 extend → untrusted·경보·차이 표 → enforce에서 svc02로 VM 배치·옮기기 거절 → 다시 승인 → off, swtpm 지움 | 기록을 이 파일에 |
 
 ## 완료 기준
-- [ ] 타입·순수 검증 — 105-1
+- [x] 타입·순수 검증 — 105-1
 - [x] 노드 사실·quote — 105-2
-- [ ] 리더 검증·승인·설정·강제·경보·CLI — 105-3
+- [x] 리더 검증·승인·설정·강제·경보·CLI — 105-3
 - [x] 웹·안내서·CI ISO — 105-4
-- [ ] main 합침·CI·실험실
+- [x] main 합침·CI·실험실
 
 ## 주의(앞 계획에서 배운 것)
 - 구조체 필드를 더한 뒤 `cargo build --workspace --tests --all-features`, 그리고 Linux 전용 시험 파일의 리터럴을 grep으로 확인.
@@ -187,3 +187,18 @@
   그대로"(고치는 파일에 EFI 경로 없음·`-boot_image any replay`). `iso.yml`은 PR마다 돌지 않는다(주 1회·수동·`ci-probe/**`·태그).
 - Rust는 고치지 않음(웹·문서·CI·셸 시험만).
 
+### 합침·실험실 (2026-12-14)
+- 105-2·105-3을 `plan105-host-trust`에 합침(충돌은 이 파일뿐). 합친 뒤 `tests/alerts.rs` 기본 규칙 목록 셋이 깨짐 — 105-2가
+  `FEATURES`에 `host-trust`를 넣어 호스트 신뢰 기본 규칙 둘이 늘 깔리므로 목록에 넣음(7f0e0e0c). 워크스페이스 시험 모두 통과 → main 5c58867e.
+- CI `iso.yml`(프로브 `ci-probe/p105-iso`): UEFI 쪽 새 단계 "Secure Boot chain (OVMF with Microsoft keys)" 통과 — Ubuntu 24.04
+  `OVMF_VARS_4M.ms.fd`로 Debian shim → GRUB → 커널이 뜸.
+- **실험실에서 찾은 결함**: swtpm(TCP TCTI) 노드는 `/sys/class/tpm`이 없어 `tpm.present: false`로 알려 리더가 늘 `unavailable`을 냄 →
+  장치가 아닌 TCTI는 TPM 2.0으로 알림(`attest::tcp_tpm`, 96d96aa7).
+- 실험실(svc01·svc02, Rocky 10 aarch64, 96d96aa7): swtpm은 systemd-run 임시 단위로는 SELinux가 실행을 막아(`/bin/swtpm` 203/EXEC)
+  root 셸에서 `--daemon`으로 띄움(포트 2321), `[attest] tcti = "swtpm:host=127.0.0.1,port=2321"`. 두 노드 TPM 2.0·`attest_ready`.
+  audit → 첫 quote 뒤 둘 다 `unapproved`, `default-node-trust-unapproved` 경보 둘 → 이름 틀린 승인 400 `confirm_mismatch` → 승인 둘
+  `trusted`(곧 unapproved 경보 풀림) → svc02 `tpm2_pcrextend 4` → 다음 challenge에서 `untrusted`("PCR 4 changed since approval",
+  `changed_pcrs [4]`, PCR 표 4번 승인 0…·현재 9ef8…), `default-node-untrusted` 경보 svc02 → enforce(force 없이) 400 `untrusted_nodes`
+  (svc02에서 san-vm이 돎) → force로 enforce → svc02를 정한 VM 만들기 409 `no_node`(`node_untrusted`), 노드를 정하지 않은 VM은 svc01에 놓임
+  (옮기기는 test-vm에 노드 로컬 CD가 있어 `cdrom_local`이 먼저 — 확인 못 함, 시험 `tests/host_trust.rs`가 다룸) → svc02 다시 승인 바로
+  `trusted` → off → swtpm·설정 줄 지움, 두 노드 active.
