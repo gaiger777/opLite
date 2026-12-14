@@ -44,6 +44,7 @@ fn config(root: &Path) -> QemuConfig {
         mcs: Default::default(),
         core_sched: false,
         swtpm: Default::default(),
+        confidential: Default::default(),
     }
 }
 

@@ -4,6 +4,8 @@ pub mod affinity;
 pub mod backup_serve;
 pub mod ceph;
 pub mod core_sched;
+// 기밀 VM 능력·증명 재료(계획 106)
+pub mod cvm;
 // 켤 때 디스크를 fd로 넘기기(계획 98-2)
 mod disk_fds;
 pub mod distro;

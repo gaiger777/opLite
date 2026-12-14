@@ -45,6 +45,10 @@ address = "10.0.0.11"
 # download_max_entries = 1000000  # 내려받기·되돌려 쓰기 한 번의 항목 수 상한(건너뛴 항목도 셈)
 # [attest]                   # 호스트 신뢰의 TPM quote(계획 105 — docs/guide/security.md "호스트 신뢰")
 # tcti = "device:/dev/tpmrm0"  # tpm2-tools TCTI. 물리 TPM이 없으면 swtpm: "swtpm:host=127.0.0.1,port=2321"
+# [confidential]             # 기밀 VM(계획 106 — SEV-SNP·TDX). 펌웨어를 비우면 firmware descriptor(amd-sev-snp·intel-tdx)로 찾음
+# snp_firmware = "/usr/share/edk2/ovmf/OVMF.amdsev.fd"   # SEV-SNP VM의 상태 없는 OVMF(-bios)
+# tdx_firmware = "/usr/share/edk2/ovmf/OVMF.inteltdx.fd" # TDX VM의 TDVF(-bios)
+# tdx_qgs = "unix:/var/run/tdx-qgs/qgs.socket"            # TDX quote 생성 서비스(Intel DCAP QGS) 소켓. 비면 TD에 넘기지 않음
 # [vmware]                   # VMware 이전의 선택 VDDK 길(vSAN·vVols 디스크 — 운영자가 nbdkit vddk 플러그인과 VDDK를 깜)
 # nbdkit = "/usr/sbin/nbdkit"
 # vddk_libdir = "/opt/vmware-vix-disklib-distrib"  # 원본의 transport.vddk.libdir가 먼저

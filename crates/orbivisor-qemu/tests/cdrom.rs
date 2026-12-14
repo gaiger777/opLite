@@ -46,6 +46,7 @@ fn machines() -> Vec<(&'static str, HostProfile, Firmware)> {
             vfio: false,
             mem_merge: true,
             tcg_tb_size_mib: 0,
+            confidential: Default::default(),
             arch: Arch::X86_64,
             accel: Accel::Tcg,
             qemu_binary: PathBuf::from("qemu-system-x86_64"),

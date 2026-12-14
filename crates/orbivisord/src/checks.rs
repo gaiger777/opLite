@@ -90,6 +90,9 @@ pub struct CheckerConfig {
     /// 이 노드의 TPM·Secure Boot 능력(계획 59). 핫플러그 능력처럼 노드 상태의 값이 다르면 다시 쓴다. None이면 건드리지
     /// 않는다.
     pub firmware_caps: Option<FirmwareCaps>,
+    /// 이 노드의 기밀 컴퓨팅 능력(계획 106 §3). `firmware_caps`처럼 노드 상태의 값이 다르면 다시 쓴다. None이면(x86_64 KVM
+    /// 노드가 아님) 건드리지 않는다.
+    pub confidential: Option<orbivisor_types::cvm::NodeConfidential>,
     /// tap에 tc 속도 제한을 걸 수 있는지(계획 67 §8.2). 모든 노드가 `sdn-services`를 알 때만 `NodeStatus.qos`에 쓴다
     /// (다르면 다시 쓴다). None이면 건드리지 않는다.
     pub qos: Option<bool>,
@@ -929,7 +932,7 @@ impl State {
         Some(probed)
     }
 
-    /// `NodeStatus.checks`·`interfaces`·`hotplug`·`firmware_caps`·`cpu`·`topology`·`sdn`을 저장된 값과 다를 때만 쓴다(인터페이스는 읽은 적이
+    /// `NodeStatus.checks`·`interfaces`·`hotplug`·`firmware_caps`·`confidential`·`cpu`·`topology`·`sdn`을 저장된 값과 다를 때만 쓴다(인터페이스는 읽은 적이
     /// 있을 때만, 64개까지).
     async fn write_status(&self, checks: &[CheckReport]) {
         let probed = self.publish_cpu().await;
@@ -1004,6 +1007,12 @@ impl State {
                 && status.firmware_caps != Some(caps)
             {
                 status.firmware_caps = Some(caps);
+                changed = true;
+            }
+            if let Some(cvm) = &self.config.confidential
+                && status.confidential.as_ref() != Some(cvm)
+            {
+                status.confidential = Some(cvm.clone());
                 changed = true;
             }
             if let Some(iso) = &self.config.qemu_isolation
@@ -1629,6 +1638,7 @@ mod tests {
                     hosts: hosts.iter().map(|h| h.to_string()).collect(),
                     hotplug: None,
                     firmware_caps: None,
+                    confidential: None,
                     qos: None,
                     qemu_isolation: None,
                     lockdown: None,
@@ -1755,6 +1765,45 @@ mod tests {
         run_once(&mut state).await;
         assert_eq!(s.node().status.hotplug, Some(caps));
         assert_eq!(s.node().status.firmware_caps, Some(firmware));
+    }
+
+    /// 기밀 컴퓨팅 능력(계획 106 §3)도 `firmware_caps`처럼 노드 상태의 값이 다르면(옛 리더가 지움) 다시 쓰고, 같으면 쓰지
+    /// 않는다. 능력이 없는 노드(None)는 건드리지 않는다.
+    #[tokio::test]
+    async fn the_confidential_capabilities_are_written_again_when_cleared() {
+        use orbivisor_types::cvm::{CvmState, CvmSupport, NodeConfidential};
+        let s = setup().await;
+        let support = |state| CvmSupport {
+            state,
+            reason: None,
+            slots: None,
+            firmware: None,
+            firmware_sha256: None,
+            qgs: false,
+        };
+        let caps = NodeConfidential {
+            sev_snp: support(CvmState::Unsupported),
+            tdx: support(CvmState::Ready),
+        };
+        let mut state = s.state(&[]);
+        state.config.confidential = Some(caps.clone());
+        run_once(&mut state).await;
+        assert_eq!(s.node().status.confidential, Some(caps.clone()));
+        let revision = s.node().revision;
+        run_once(&mut state).await;
+        assert_eq!(s.node().revision, revision);
+        bootstrap::update_node_status(&s.cluster, |status| {
+            status.confidential = None;
+            true
+        })
+        .await
+        .unwrap();
+        run_once(&mut state).await;
+        assert_eq!(s.node().status.confidential, Some(caps.clone()));
+        // 능력이 없는 노드의 검사 루프는 적힌 값을 지우지 않는다(등록이 노드 값을 쓴다).
+        state.config.confidential = None;
+        run_once(&mut state).await;
+        assert_eq!(s.node().status.confidential, Some(caps));
     }
 
     /// 보안 사실(계획 104 §3): 첫 회차에 읽기 시작해 끝난 뒤 회차에 쓰고, 같으면 다시 쓰지 않으며 [`SECURITY_EVERY`]
