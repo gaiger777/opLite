@@ -1333,7 +1333,9 @@ impl Engine {
             && sdn_builtin
             && lvm_identity
             && dpm
-            && gpu;
+            && gpu
+            && disk_encryption
+            && lockdown;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);

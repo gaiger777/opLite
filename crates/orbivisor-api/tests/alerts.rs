@@ -3317,6 +3317,55 @@ async fn hardware_defaults_wait_for_every_node() {
     engine.shutdown().await;
 }
 
+/// 잠금 규칙(계획 104)은 마지막 노드가 `lockdown`을 알릴 때 깐다 — 다른 기능은 모두 아는 섞인 판에서 리더가 "다 깔았다"고
+/// 멈추지 않는다(실험실: 노드를 차례로 올리는 동안 리더가 바뀌지 않으면 규칙이 깔리지 않았다).
+#[tokio::test]
+async fn lockdown_default_waits_for_the_last_node() {
+    let mut rig = Rig::start().await;
+    rig.install_defaults = true;
+    let old_features: Vec<String> = FEATURES
+        .iter()
+        .filter(|f| **f != orbivisor_types::node::LOCKDOWN)
+        .map(|f| f.to_string())
+        .collect();
+    let old = add_node(
+        &rig.env,
+        "old1",
+        NodeStatus {
+            online: true,
+            features: old_features,
+            ..NodeStatus::default()
+        },
+    )
+    .await;
+    let engine = rig.engine();
+    until("the defaults are installed", || defaults_marked(&rig.env)).await;
+    let lockdown = |env: &Env| {
+        default_rules(env)
+            .iter()
+            .filter(|r| r.spec.condition.is_lockdown())
+            .count()
+    };
+    until("the other defaults", || default_rules(&rig.env).len() == 29).await;
+    assert_eq!(lockdown(&rig.env), 0);
+    let mut status = rig
+        .env
+        .cluster
+        .get::<NodeSpec>(old)
+        .unwrap()
+        .unwrap()
+        .status;
+    status.features = FEATURES.iter().map(|f| f.to_string()).collect();
+    rig.env
+        .cluster
+        .update_status::<NodeSpec>(old, &status)
+        .await
+        .unwrap();
+    until("the lockdown default", || lockdown(&rig.env) == 1).await;
+    assert_eq!(default_rules(&rig.env).len(), 30);
+    engine.shutdown().await;
+}
+
 fn defaults_marked(env: &Env) -> bool {
     env.cluster
         .get_by_name::<orbivisor_types::settings::SettingsSpec>(
