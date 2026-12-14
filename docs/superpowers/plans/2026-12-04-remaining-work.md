@@ -88,7 +88,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
      `2026-12-14-plan105-host-trust.md`; 내장 검증기·TOFU 승인·enforce는 새 배치만 막음. 남음: EK 인증서·credential activation,
      IMA 실행 허용 목록, 서명 패키지, 불변 OS 이미지).
   6. ~~기밀 VM — AMD SEV-SNP·Intel TDX(실험실에 CPU 없음 — CI·실기)~~ — 계획 106 구현(2026-12-15,
-     `2026-12-15-plan106-confidential-vm.md`; 남음: 실험실 능력 없음 경로·main 합치기, 실기 SEV-SNP·TDX 검증(설계 §10.2)).
+     `2026-12-15-plan106-confidential-vm.md`, main 1da0c017·실험실 능력 없음 경로 확인; 남음: 실기 SEV-SNP·TDX 검증(설계 §10.2)).
   - ~~메모리 오버헤드 줄이기(계획 99)~~ — 2번과 함께 끝남(qcow2 L2 캐시는 QEMU 기본 그대로).
   - 2026-12-10: 98-1 구현(가지 `feat/plan98-qemu-harden`) — 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`가 `-daemonize`를 막는 것을 확인하고 새 세션으로 띄우게 바꿈.
 - 간헐 실패(2026-12-10): linux-kvm `web.rs browser_creates_from_the_launcher_in_few_clicks`(create.spec 3번째, `/`에서 `/login`으로 안 감) 두 번째 —

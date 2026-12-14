@@ -36,7 +36,7 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
 - [x] 노드 능력·명령줄·측정값·VM 상태 — 106-2
 - [x] API 검증·배치·이동 막기·스냅샷·CLI·Terraform — 106-3
 - [x] 웹·안내서 — 106-4
-- [ ] main 합침·CI·실험실(능력 없음 경로)
+- [x] main 합침·CI·실험실(능력 없음 경로)
 - [ ] 실기 검증(SEV-SNP·TDX 하드웨어 — 미룸)
 
 ## 주의(앞 계획에서 배운 것)
@@ -272,3 +272,14 @@ KSM·hugepages·핫플러그·GPU·호스트 vTPM·Secure Boot)을 분명한 오
   "기밀 컴퓨팅" 카드 없음, 보안 점검 노드 `cvm-support`·클러스터 `cvm-firmware-same`·VM `vm-confidential`이 unknown(회색) 칩과 새
   제목, GPU 화면 정책 제목. CLI로 만든 409 `confidential_unavailable`·400 `confidential_conflicts`가 웹 토스트에서 번역되는지는 API로
   만든 기밀 VM이 없으니 볼 수 없음(시험이 대신).
+
+### 합침·실험실 (2026-12-15)
+- 106-2·106-3을 `plan106-cvm`에 합침(충돌은 이 파일뿐) → 워크스페이스 빌드·clippy·fmt·시험 모두 통과(106-3에서 부하로 실패한
+  `inventory::tests::scale_counts_contents_search`도 통과) → 106-4 합침 → main 30aa115e.
+- 실험실(svc01·svc02, Rocky 10 aarch64 TCG, 30aa115e): 두 노드 `confidential-vm` 기능을 알리고 `status.confidential`은 없음(aarch64).
+  `confidential: sev-snp`(q35·uefi·host) 만들기 → 409 `confidential_unavailable`("no node can run SEV-SNP VMs…"), `tdx` + virt·bios →
+  400 `confidential_conflicts` `details.conflicts ["machine","firmware"]`. 보안 기준 점검에 `cvm-support`(노드 둘)·`vm-confidential`
+  (VM 둘)·`cvm-firmware-same`(클러스터) 나옴. 기존 VM(test-vm·san-vm)은 업그레이드 뒤 그대로 running.
+- main CI(30aa115e) 실패: `vmware_cutover` 시험 둘이 디버그 빌드 2 MiB 시험 스레드 스택을 넘음(`tasks::perform` poll 프레임 약
+  1,047 KB, 필요 약 2.2 MB — Mac에서도 재현). 남은 상자 없는 팔을 `Box::pin`(1da0c017, 필요 1.9 MB 안쪽). linux-kvm의 HA·NUMA
+  시간 초과는 106과 무관한 흔들림(재실행·다음 실행에서 통과). 1da0c017 main CI 통과.
