@@ -666,6 +666,11 @@ pub async fn timeline(
         let last_rev = last.revision;
         for rec in &page {
             scanned += 1;
+            // 새것부터 읽으니 `since`보다 앞선 줄을 만나면 더 볼 것이 없다(아니면 기간 밖의 옛 줄을 `MAX_SCAN`씩 훑으며
+            // 빈 쪽과 `next_before`를 내준다)
+            if filter.since.is_some_and(|t| rec.at_ms < t) {
+                break 'pages;
+            }
             if !filter.matches(rec, &folders) {
                 continue;
             }

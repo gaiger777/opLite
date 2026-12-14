@@ -628,3 +628,23 @@ it("names a folder by its display name, not its id", async () => {
   await waitFor(() => expect(line).toHaveTextContent("prod"));
   expect(line).not.toHaveTextContent(FOLDER);
 });
+
+it("reads the next hundred lines by itself when the last page shows the last line read", async () => {
+  mockLists({});
+  const befores: (string | null)[] = [];
+  server.use(
+    http.get(apiUrl("/history"), ({ request }) => {
+      const before = new URL(request.url).searchParams.get("before");
+      befores.push(before);
+      return before === null
+        ? HttpResponse.json({ items: TIMELINE, next_before: 60 })
+        : HttpResponse.json({ items: [entry(50, { name: "older" })] });
+    }),
+    http.get(apiUrl("/apply-sets"), () => HttpResponse.json({ revision: 1, items: [] })),
+  );
+  renderPage(<HistoryPage />, { path: "/history" });
+  // 단추 없이 이어 읽는다 — 다음 쪽이 없으면 더 묻지 않는다
+  await screen.findByRole("button", { name: "VM older" });
+  expect(befores).toEqual([null, "60"]);
+  expect(screen.queryByRole("button", { name: /older changes/i })).toBeNull();
+});

@@ -46,7 +46,9 @@ function Chip({ filter, state }: { filter: ChipFilter; state: TableState }) {
             aria-label={on ? undefined : t("table.filterBy", { name: filter.label })}
             className={cn(
               "inline-flex h-full items-center gap-1.5 rounded-full px-3 whitespace-nowrap outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              on && "pr-1 font-medium hover:text-brand-fg",
+              on && "font-medium hover:text-brand-fg",
+              // × 단추가 붙을 때만 오른쪽을 좁힌다(기본값 칩은 × 없이 가운데)
+              on && value !== filter.fallback && "pr-1",
             )}
           >
             {!on && <ListFilter aria-hidden className="size-3.5" />}

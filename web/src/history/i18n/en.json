@@ -37,7 +37,6 @@
     "onlySet": "Showing changes made by YAML set {{name}}.",
     "onlyKey": "Showing changes to {{kind}} {{key}}.",
     "showAll": "Show all",
-    "loadMore": "Load older changes",
     "more": "and {{count}} more",
     "restoredFromN": "restored to earlier record #{{revision}}",
     "drawerTitle": "{{kind}} {{name}}",

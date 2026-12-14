@@ -1,5 +1,5 @@
 import { History, RefreshCw, RotateCcw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
@@ -55,6 +55,8 @@ function filterOf(params: URLSearchParams): HistoryFilter {
     period: period && (PERIOD_KEYS as readonly string[]).includes(period) ? period : DEFAULT_PERIOD,
   };
 }
+
+const entryKey = (entry: HistoryEntry) => `${entry.kind}/${entry.id}/${entry.revision}`;
 
 /** 대상 칸: 종류(작게)와 이름 — 누르면 그 줄의 서랍(전·후 표·되돌리기) */
 function EntryTarget({ entry, onOpen }: { entry: HistoryEntry; onOpen(): void }) {
@@ -164,6 +166,16 @@ export function HistoryPage() {
           ),
     [rows, q, t],
   );
+  // 마지막 쪽(읽은 줄의 끝)에 닿으면 다음 100줄을 읽는다 — 넘기기 단추가 그대로 이어진다
+  const [pageEnd, setPageEnd] = useState<string | null>(null);
+  const last = shown.at(-1);
+  const lastKey = last ? entryKey(last) : null;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = timeline;
+  useEffect(() => {
+    if (pageEnd !== null && pageEnd === lastKey && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [pageEnd, lastKey, hasNextPage, isFetchingNextPage, fetchNextPage]);
   // 사용자 칩의 값: 읽은 줄의 사용자(고른 값은 늘 남는다 — 목록에 없는 사용자는 칩에 쳐 넣는다). 사람이 아닌 바뀜(사용자
   // 없음)은 사용자로 거를 수 없다 — 서버는 사용자 이름이 같은 줄만 준다.
   const users = [
@@ -359,7 +371,8 @@ export function HistoryPage() {
             id="history"
             rows={shown}
             columns={columns}
-            rowId={(entry) => `${entry.kind}/${entry.id}/${entry.revision}`}
+            rowId={entryKey}
+            onPageRows={(page) => setPageEnd(page.length > 0 ? entryKey(page.at(-1)!) : null)}
             rowName={(entry) => entry.name}
             // 읽은 줄은 있는데 찾기로 모두 빠졌으면 "맞는 것 없음"(빈 기록과 구분)
             empty={rows.length > 0 ? t("table.noMatch") : t("history.empty")}
@@ -375,17 +388,6 @@ export function HistoryPage() {
               </div>
             )}
           />
-          {timeline.hasNextPage && (
-            <div>
-              <Button
-                variant="outline"
-                disabled={timeline.isFetchingNextPage}
-                onClick={() => void timeline.fetchNextPage()}
-              >
-                {t("history.loadMore")}
-              </Button>
-            </div>
-          )}
         </div>
       )}
       {opened && <ChangeDrawer entry={opened} onClose={() => setOpened(null)} />}

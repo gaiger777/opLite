@@ -78,3 +78,34 @@ it("filters at once from status chips with counts, a search box and filter chips
   await user.click(within(statuses).getByRole("button", { name: /^All/ }));
   expect(router.state.location.search).toBe("?tab=x&q=web");
 });
+
+function PeriodHarness() {
+  const state = useTableState("log-period", ["period"]);
+  return (
+    <LogFilters
+      label="Filter changes"
+      state={state}
+      filters={[
+        {
+          id: "period",
+          label: "Period",
+          fallback: "7d",
+          options: [
+            { value: "7d", label: "Last 7 days" },
+            { value: "30d", label: "Last 30 days" },
+          ],
+        },
+      ]}
+    />
+  );
+}
+
+it("centres a default-valued chip and narrows its right side only when × follows", async () => {
+  const user = userEvent.setup();
+  renderPage(<PeriodHarness />, { url: "/" });
+  const chip = await screen.findByRole("button", { name: "Period: Last 7 days" });
+  expect(chip).not.toHaveClass("pr-1");
+  await user.click(chip);
+  await user.click(await screen.findByRole("button", { name: "Last 30 days" }));
+  expect(await screen.findByRole("button", { name: "Period: Last 30 days" })).toHaveClass("pr-1");
+});
