@@ -254,6 +254,8 @@ async fn start_migration(p: &Pair, from: usize, to: usize) -> Started {
 /// 계속 돌고 원본 QEMU는 없다. 대상 QEMU의 pid를 돌려준다.
 async fn finish_migration(p: &Pair, from: usize, to: usize, started: Started) -> u64 {
     p.c[from].wait_task(&started.task).await.unwrap();
+    // 받는 노드의 복제본도 Task가 끝난 것을 볼 때까지(다음 시험 단계가 거기서 되돌려 옮기면 409 `vm_busy`가 날 수 있다)
+    p.c[to].wait_task(&started.task).await.unwrap();
     let target = p.node_id(to).await;
     assert_vm_on(p, &target).await;
     // 넘겨받은 VM은 계속 돈다(워커가 QMP `query-status`로 본다).
