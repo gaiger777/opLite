@@ -147,3 +147,5 @@
   `qemuvars` 방식뿐이라 펌웨어 감지가 잡지 않음). 두 노드는 강화 노드(seccomp·`orbivisor-qemu`·mcs·`no_smt`)라 `not_hardened`는
   나오지 않음. mem-merge=off는 단위 시험으로만. 뒷정리: hv1·hv-root 지움, 잠금 off, lktest 지움.
 
+- 3d47f70f 다시 배포 뒤: `default-node-lockdown-overridden` 규칙이 깔림. normal → svc02 release → 경보 firing(svc02) → resume →
+  off 뒤 경보 사라짐(resume 직후 45초에는 아직 firing — 경보 평가 주기). 잠금 off로 끝냄.
