@@ -91,5 +91,7 @@ main은 `76e71122`(계획 85·87, 화면 고도화 1 모두 합침). 실험실 s
      `2026-12-15-plan106-confidential-vm.md`, main 1da0c017·실험실 능력 없음 경로 확인; 남음: 실기 SEV-SNP·TDX 검증(설계 §10.2)).
   - ~~메모리 오버헤드 줄이기(계획 99)~~ — 2번과 함께 끝남(qcow2 L2 캐시는 QEMU 기본 그대로).
   - 2026-12-10: 98-1 구현(가지 `feat/plan98-qemu-harden`) — 실험실 QEMU 10.1에서 `spawn=deny`·`elevateprivileges=deny`가 `-daemonize`를 막는 것을 확인하고 새 세션으로 띄우게 바꿈.
+- ~~계획 107 네트워크 영역~~ — 끝남(2026-12-15, `2026-12-15-plan107-network-zones.md`, main 4944d0c0·실험실 실제 dhcpcd로 내장 DHCP·포트 보안·DHCP 가드 확인). 남음: 실제 게스트 OS로 MTU 적용·RENEW·이주 뒤 tap 다시 붙기, 웹 화면 눈 확인, 커널 SNAT·라우팅·EVPN·커널 IPv6 DHCP(범위 밖).
+- 네트워크 용어 다이어그램 설명(2026-12-15 주인 요청, main 84a08b03 + 107-4 영역 주제) — 남음: 어두운 테마 눈 확인.
 - 간헐 실패(2026-12-10): linux-kvm `web.rs browser_creates_from_the_launcher_in_few_clicks`(create.spec 3번째, `/`에서 `/login`으로 안 감) 두 번째 —
   결과물에 화면이 안 남던 것(spec마다 출력 폴더) 고침, 다음에 나면 trace로 원인. 실험실(aarch64 TCG) `qemu_driver` 넷(디스크 떼기 5초·펌웨어 60초)이 main에서도 늘 실패 — 시간 한도.

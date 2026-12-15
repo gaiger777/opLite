@@ -2774,7 +2774,7 @@ struct VmCreate {
     #[arg(long, value_name = "DEVICE,...")]
     boot: Option<String>,
     /// 연결할 네트워크 이름(`user`는 QEMU NAT). 여러 번 줄 수 있다. `,sg=A+B`를 붙이면 그 NIC에
-    /// 보안 그룹을 건다(예: `lan,sg=web+db`). SDN 네트워크면 `,ip=A[+B]`로 주소를 고른다(없으면 서브넷에서 받는다).
+    /// 보안 그룹을 건다(예: `lan,sg=web+db`). 서브넷이 있는 네트워크(SDN·계획 107 커널 네트워크)면 `,ip=A[+B]`로 주소를 고른다(없으면 서브넷에서 받는다).
     /// `,qos-out=MBPS,qos-in=MBPS,qos-burst=KBIT,dscp=N`은 속도 제한(VM이 보냄·받음)과 DSCP 표시(SDN NIC만)다.
     #[arg(long = "nic", value_name = "NETWORK[,sg=GROUP+...][,ip=ADDRESS+...][,qos-out=N][,qos-in=N][,qos-burst=N][,dscp=N]", value_parser = parse_nic)]
     nics: Vec<NicArg>,

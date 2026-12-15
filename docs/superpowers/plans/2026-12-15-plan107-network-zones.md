@@ -1,4 +1,4 @@
-<!-- 상태: 계획(2026-12-15) -->
+<!-- 상태: 완료(2026-12-15) -->
 # Orbivisor 계획 107: 네트워크 영역 — 영역 → 네트워크 → 서브넷, 모든 네트워크에 IPAM·내장 DHCP
 
 **Goal:** 브리지·VXLAN·SDN(OVN)·외부(공급자)로 나뉜 네트워크를 Proxmox SDN처럼 **영역(zone)** 아래 한 흐름(영역 → 이름·태그 → 주소)으로 만들고,
@@ -37,7 +37,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 - [x] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
 - [x] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
 - [x] 안내서 — 107-5
-- [ ] main 합침·CI·실험실
+- [x] main 합침·CI·실험실
 
 ## 주의(앞 계획에서 배운 것)
 - 구조체 필드를 더한 뒤 `cargo build --workspace --tests --all-features`, 그리고 Linux 전용 시험 파일의 리터럴을 grep으로 확인. `NodeStatus.dhcp`는
@@ -325,3 +325,18 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
   다르면 고칠 것.
 - 링크 검사: 이 저장소에 검사 스크립트가 없어 GitHub 앵커 규칙으로 상대 링크·앵커를 보는 작은 파이썬으로 `docs/guide/*.md`·`docs/index.md`·
   README를 봄 — 새로 깨진 것 0(전부터 있던 `web-ui.md`·`vms.md`의 5건은 그대로, 이 단계와 무관).
+
+### 실험실 (2026-12-15, main 4944d0c0)
+- svc02 → svc01 업그레이드 뒤 둘 다 active. 키퍼가 기존 네트워크 `lan`으로 `bridge-vmbr0` 영역, SDN Ready라 `overlay` 영역을 만듦
+  (`zone list`, NODES 2/2). 기존 VM test-vm·san-vm 그대로 running.
+- `zone create vx --vxlan` → `network create t107 --zone vx --subnet 10.77.0.0/24`(VNI 1 자동, MTU 1450, 브리지 `oplv1`) →
+  `vm create t107vm --nic t107 --node svc01`에 IPAM 주소 10.77.0.2.
+- 게스트 이미지가 alpine ISO뿐이라 통합 시험처럼 VM tap 이름(`opb36f6c4174n0`)의 veth를 `oplv1`에 붙이고 이름공간에서 **실제 클라이언트
+  dhcpcd 10.0.6**(Rocky baseos)으로 요청: DISCOVER→OFFER→REQUEST→ACK, 10.77.0.2/24, 임대 86400, Server-ID 10.77.0.1, 호스트 이름
+  `t107vm`, MTU(26) 1450, 게이트웨이를 주지 않은 커널 네트워크라 라우터 옵션 없음(설계대로). 노드 `status.dhcp {serving: 1}`, 기능
+  `kernel-dhcp`.
+- 포트 보안: nft `o_<tap>` 체인에 MAC·`ip saddr`·`arp saddr ip`·ip6·`udp dport 67` 규칙. 같은 브리지의 다른 포트(10.77.0.50)로 정상 주소
+  ping 성공, 주소 10.77.0.99로 바꾸면 100% 손실, MAC 바꾸면 100% 손실. DHCP 가드: 게스트 요청 중 다른 포트의 tcpdump에 DHCP 0개.
+- **실험 주의:** 이름공간의 dhcpcd도 hook(`20-resolv.conf`)이 공유 `/etc/resolv.conf`를 덮어쓴다 — svc01 DNS가 비어 `nmcli general reload
+  dns-rc`로 되살림. 손 시험에는 `-c /bin/true`(hook 끔). 시험 뒤 VM·네트워크·영역·이름공간·dhcpcd 지움.
+- 못 본 것: 실제 게스트 OS(이미지 없음)의 MTU 적용·갱신(RENEW)·이주 뒤 tap 다시 붙기, 웹 화면 눈 확인(주인에게 부탁).
