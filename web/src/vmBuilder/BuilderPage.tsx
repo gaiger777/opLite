@@ -123,6 +123,7 @@ const STYLE = `
 .vb-row[data-dragging] .vb-grip{cursor:grabbing}
 .vb-hit-row{flex:1;min-width:0}
 .vb-boot{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:1.25rem;height:1.25rem;border-radius:9999px;background:var(--brand-soft);color:var(--brand-fg);font-size:.6875rem;font-weight:700}
+.vb-boot[data-off]{background:var(--muted);color:var(--muted-foreground)}
 .vb-tag{border:1px solid var(--border);border-radius:9999px;padding:0 .5rem;background:var(--card)}
 .vb-fields{display:flex;flex-direction:column;gap:.75rem;border-top:1px solid var(--border);padding-top:.75rem;min-width:0}
 .vb-bars{height:.5rem;border-radius:9999px;background:var(--muted);overflow:hidden;display:flex}

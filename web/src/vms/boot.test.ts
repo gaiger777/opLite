@@ -1,4 +1,4 @@
-import { bootList, deviceName, effectiveBoot } from "@/vms/boot";
+import { bootList, deviceName, effectiveBoot, orderBoot } from "@/vms/boot";
 
 it("puts CD-ROM drives after the disks like the server", () => {
   // 서버의 `effective_boot_puts_cdroms_after_disks`와 같은 값
@@ -23,4 +23,19 @@ it("lists devices in boot order", () => {
     off: [{ kind: "disk", index: 1 }],
   });
   expect(bootList([2], [1]).booting.map(deviceName)).toEqual(["cdrom0", "disk0"]);
+});
+
+it("numbers devices in the given order, leaves out disks and keeps every CD", () => {
+  const disks = [{ bootOrder: "1" }, { bootOrder: "" }];
+  const cdroms = [{ bootOrder: "" }, { bootOrder: "" }];
+  // CD 2 → 디스크 2, 디스크 1은 뺌, 빠진 CD 1은 끝에
+  expect(
+    orderBoot(disks, cdroms, [
+      { kind: "cdrom", index: 1 },
+      { kind: "disk", index: 1 },
+    ]),
+  ).toEqual({
+    disks: [{ bootOrder: "" }, { bootOrder: "2" }],
+    cdroms: [{ bootOrder: "3" }, { bootOrder: "1" }],
+  });
 });

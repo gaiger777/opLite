@@ -143,7 +143,7 @@
     "slot": {
       "vm": "VM",
       "compute": "CPU·메모리",
-      "disks": "디스크(위가 먼저 부팅)",
+      "disks": "디스크",
       "disk": "디스크 {{n}}({{name}})",
       "cdroms": "CD 드라이브",
       "cdrom": "CD 드라이브 {{n}}({{name}})",
@@ -306,7 +306,6 @@
       "addDisk": "디스크 추가",
       "addCdrom": "CD 드라이브 추가",
       "addNic": "NIC 추가",
-      "bootOrder": "부팅 순서: {{order}}",
       "boot": {
         "disk": "디스크 {{n}}",
         "cdrom": "CD {{n}}"
@@ -465,6 +464,18 @@
       "featureOff": "아직 디스크 암호화를 모르는 노드가 있습니다.",
       "noProvider": "아직 키 공급자가 없습니다.",
       "openSettings": "키 공급자 더하기"
+    },
+    "boot": {
+      "title": "부팅 순서",
+      "off": "부팅 안 함",
+      "moved": "{{name}}을(를) 부팅 {{n}}번째로 옮겼습니다.",
+      "up": "{{name}} 먼저 부팅",
+      "down": "{{name}} 나중에 부팅",
+      "exclude": "{{name}} 부팅에서 빼기",
+      "excluded": "{{name}}을(를) 부팅에서 뺐습니다.",
+      "include": "부팅에 넣기",
+      "included": "{{name}}을(를) 부팅 맨 뒤에 넣었습니다.",
+      "hint": "위에서부터 차례로 부팅합니다. 끌거나 ↑·↓로 옮기세요. CD 드라이브는 늘 부팅 목록에 있습니다."
     }
   }
 }

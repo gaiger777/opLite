@@ -16,6 +16,7 @@ import { DeployDialog } from "@/templates/DeployDialog";
 import { useBuilder } from "@/vmBuilder/context";
 import { slotOf } from "@/vmBuilder/model/slots";
 import { renumber } from "@/vmBuilder/model/state";
+import { bootList, orderBoot } from "@/vms/boot";
 import { CloudInitSection } from "@/vms/form/CloudInitSection";
 import { MAX_VCPUS, validate } from "@/vms/form";
 
@@ -241,27 +242,25 @@ export function Settings({ id }: { id: string }) {
       break;
     }
     case "cdrom": {
-      const c = v.cdroms[index];
-      if (!c) {
+      if (!v.cdroms[index]) {
         break;
       }
+      const { booting } = bootList(
+        v.disks.map((d) => (d.bootOrder ? Number(d.bootOrder) : null)),
+        v.cdroms.map((c) => (c.bootOrder ? Number(c.bootOrder) : null)),
+      );
+      const bootFirst = booting[0]?.kind === "cdrom" && booting[0].index === index;
       body = (
         <Check
           id="vb-boot"
           label={t("vmBuilder.page.bootFirst")}
-          checked={c.bootOrder === "1"}
-          onChange={(on) =>
-            b.edit({
-              // 먼저 부팅하는 CD는 하나뿐 — 켜면 다른 CD의 것을 끈다(둘이 1이면 서버가 거절)
-              cdroms: v.cdroms.map((x, j) =>
-                j === index
-                  ? { ...x, bootOrder: on ? "1" : "" }
-                  : on && x.bootOrder === "1"
-                    ? { ...x, bootOrder: "" }
-                    : x,
-              ),
-            })
-          }
+          checked={bootFirst}
+          onChange={(on) => {
+            // 부팅 순서 칸과 같은 규칙: 켜면 이 CD를 맨 앞, 끄면 맨 뒤로(CD는 늘 부팅한다)
+            const rest = booting.filter((d) => !(d.kind === "cdrom" && d.index === index));
+            const me = { kind: "cdrom" as const, index };
+            b.edit(orderBoot(v.disks, v.cdroms, on ? [me, ...rest] : [...rest, me]));
+          }}
         />
       );
       break;

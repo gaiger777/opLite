@@ -1,9 +1,12 @@
 // VM 구성도(VM 만들기 가운데 — 눌러서 고르는 구조): VM 전체가 칸으로 한눈에 있다. 필수 — 왼쪽은 CPU·메모리와 VM 본체(머리 줄 —
-// 이름·시작점·OS 고르기, 디스크(위가 먼저 부팅)·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC. 선 아래 선택 — 첫 부팅·보호·펌웨어. 칸이나 그
+// 이름·시작점·OS 고르기, 디스크·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC. 선 아래 선택 — 첫 부팅·보호·펌웨어. 칸이나 그
 // 줄을 누르면 그 자리에 고르기 창(`Picker` — 넓은 화면 팝오버, 휴대폰 아래 서랍)이 열려 예전 부품 상자에 있던 것을 고른다.
 // 고르면 창이 닫히고 바뀐 칸이 잠깐 밝아진다. 칸은 지금 값이나 분명한 빈 상태("디스크 추가")를 보이고, 문제는 그 칸에(오류
-// 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 위로·아래로·빼기(부팅 순서 바꾸기)다.
+// 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 빼기, 손잡이는 목록 안 자리 옮기기다. 부팅
+// 순서는 디스크·CD를 한 목록에 모은 "부팅 순서" 칸에서만 바꾼다(번호 배지는 어디서나 그 차례).
 import {
+  ArrowDown,
+  ArrowUp,
   Cpu,
   Disc,
   EllipsisVertical,
@@ -12,9 +15,12 @@ import {
   MemoryStick,
   Network,
   Pencil,
+  Plus,
+  Power,
   Rocket,
   ShieldCheck,
   ShieldPlus,
+  X,
 } from "lucide-react";
 import { type ComponentProps, forwardRef, lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
@@ -37,7 +43,8 @@ import { worst } from "@/composer/problems";
 import { hasGpus } from "@/gpu/use/gate";
 import { formatMib } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { bootList } from "@/vms/boot";
+import { type BootDevice, bootList, orderBoot } from "@/vms/boot";
+import type { VmFormValues } from "@/vms/form";
 import { useBuilder } from "@/vmBuilder/context";
 import { EncryptSlot } from "@/vmBuilder/EncryptSlot";
 import { Settings } from "@/vmBuilder/Inspector";
@@ -327,7 +334,7 @@ function ListPanel({
   const template = b.s.base.kind === "template";
   // 템플릿 배포는 디스크·NIC를 더하지 못한다(CD도 — 배포 요청에 칸이 없음).
   const canAdd = !template && rows.length < addMax;
-  // 끌어서 순서 바꾸기: 옮긴 줄을 그 목록의 새 자리에 넣는다(디스크·CD는 위가 먼저 부팅)
+  // 끌어서 순서 바꾸기: 옮긴 줄을 그 목록의 새 자리에 넣는다(부팅 순서는 줄을 따라간다 — 바꾸기는 "부팅 순서" 칸)
   const reorder = useReorder(rows.length, (from, to) => {
     const block: Block = { kind: "block", id: `block:${list}.${from}`, list, index: from };
     const label = blockLabel(t, block, b.s);
@@ -385,10 +392,7 @@ function Row({
   const own = b.list.filter((p) => problemSlot(p.at) === id);
   const marks = useMarks(id, own);
   const v = b.s.values;
-  const boot = bootList(
-    v.disks.map((d) => (d.bootOrder ? Number(d.bootOrder) : null)),
-    v.cdroms.map((c) => (c.bootOrder ? Number(c.bootOrder) : null)),
-  );
+  const boot = bootOf(v);
   const kind = list === "disks" ? "disk" : list === "cdroms" ? "cdrom" : null;
   const bootAt = kind ? boot.booting.findIndex((d) => d.kind === kind && d.index === index) : -1;
   const summary = (() => {
@@ -397,18 +401,14 @@ function Row({
       return [
         d.kind === "new" ? `${d.sizeGib} GiB · ${d.pool}` : d.sizeGib && `→ ${d.sizeGib} GiB`,
         d.bus,
+        bootAt === -1 && t("vmBuilder.boot.off"),
       ]
         .filter(Boolean)
         .join(" · ");
     }
     if (list === "cdroms") {
       const c = v.cdroms[index]!;
-      return [
-        c.iso || t("vmBuilder.page.emptyDrive"),
-        c.bootOrder === "1" && t("vmBuilder.page.bootFirst"),
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      return c.iso || t("vmBuilder.page.emptyDrive");
     }
     const n = v.nics[index]!;
     const net = v.cloudInit.enabled ? v.cloudInit.networks[index] : undefined;
@@ -499,6 +499,176 @@ function Row({
       </div>
       <Problems list={own} text={(p) => problemText(t, p)} />
     </div>
+  );
+}
+
+/**
+ * 보이는 부팅 순서: 서버 규칙(`effectiveBoot`) 그대로이되, CD 없이 디스크에 값이 하나도 없으면 펌웨어가 디스크를
+ * 차례로 읽으므로 디스크 순서로 보인다.
+ */
+function bootOf(v: Pick<VmFormValues, "disks" | "cdroms">): {
+  booting: BootDevice[];
+  off: BootDevice[];
+} {
+  const boot = bootList(
+    v.disks.map((d) => (d.bootOrder ? Number(d.bootOrder) : null)),
+    v.cdroms.map((c) => (c.bootOrder ? Number(c.bootOrder) : null)),
+  );
+  if (v.cdroms.length === 0 && v.disks.every((d) => d.bootOrder === "")) {
+    return { booting: v.disks.map((_, index) => ({ kind: "disk" as const, index })), off: [] };
+  }
+  return boot;
+}
+
+/**
+ * 부팅 순서 칸: 디스크와 CD를 한 목록에 부팅 차례대로(번호 1, 2, …). 손잡이로 끌거나 ↑·↓ 단추로 옮기고, 디스크는
+ * 부팅에서 빼거나 다시 넣는다(CD는 늘 부팅한다 — 서버 규칙). 바꾸면 모든 장치에 순번을 적는다.
+ */
+function BootPanel() {
+  const { t } = useTranslation();
+  const b = useBuilder();
+  const v = b.s.values;
+  const { booting, off } = bootOf(v);
+  const template = b.s.base.kind === "template";
+  const fixed = template || b.busy;
+  const nameOf = (d: BootDevice) => {
+    const label = t(`vmBuilder.pic.boot.${d.kind}`, { n: d.index + 1 });
+    const what =
+      d.kind === "disk"
+        ? v.disks[d.index]!.volume || t("vmBuilder.pic.noVolume")
+        : v.cdroms[d.index]!.iso || t("vmBuilder.page.emptyDrive");
+    return { label, what };
+  };
+  const apply = (next: BootDevice[], said: string) => {
+    b.record({ ...b.s, values: { ...v, ...orderBoot(v.disks, v.cdroms, next) } });
+    b.announce(said);
+  };
+  const moveTo = (from: number, to: number) => {
+    const next = [...booting];
+    const [d] = next.splice(from, 1);
+    next.splice(to, 0, d!);
+    apply(next, t("vmBuilder.boot.moved", { name: nameOf(d!).label, n: to + 1 }));
+  };
+  const reorder = useReorder(booting.length, moveTo);
+  if (booting.length + off.length === 0) {
+    return null;
+  }
+  return (
+    <Card
+      label={t("vmBuilder.boot.title")}
+      headingId="vb-boot-order"
+      icon={<Power aria-hidden className="size-3.5" />}
+      problems={[]}
+      text={(p) => problemText(t, p)}
+    >
+      <ol className="flex flex-col gap-1" aria-label={t("vmBuilder.boot.title")}>
+        {booting.map((d, i) => {
+          const { label, what } = nameOf(d);
+          const Icon = d.kind === "disk" ? HardDrive : Disc;
+          return (
+            <li
+              key={`${d.kind}${d.index}`}
+              {...(fixed ? {} : reorder.row(i))}
+              className="vb-row flex items-center gap-1 rounded-md border bg-background px-1 py-1"
+            >
+              {!fixed && booting.length > 1 && (
+                <Grip label={t("vmBuilder.page.reorder", { name: label })} {...reorder.handle(i)} />
+              )}
+              <span className="vb-boot" aria-hidden>
+                {i + 1}
+              </span>
+              <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-sm">
+                <span className="sr-only">{t("vmBuilder.pic.bootN", { n: i + 1 })} </span>
+                <span className="font-medium">{label}</span>
+                <span className="text-muted-foreground"> · {what}</span>
+              </span>
+              {!fixed && (
+                <span className="flex shrink-0 items-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={i === 0}
+                    aria-label={t("vmBuilder.boot.up", { name: label })}
+                    title={t("vmBuilder.boot.up", { name: label })}
+                    onClick={() => moveTo(i, i - 1)}
+                  >
+                    <ArrowUp />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={i === booting.length - 1}
+                    aria-label={t("vmBuilder.boot.down", { name: label })}
+                    title={t("vmBuilder.boot.down", { name: label })}
+                    onClick={() => moveTo(i, i + 1)}
+                  >
+                    <ArrowDown />
+                  </Button>
+                  {d.kind === "disk" && booting.filter((x) => x.kind === "disk").length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("vmBuilder.boot.exclude", { name: label })}
+                      title={t("vmBuilder.boot.exclude", { name: label })}
+                      onClick={() =>
+                        apply(
+                          booting.filter((x) => x !== d),
+                          t("vmBuilder.boot.excluded", { name: label }),
+                        )
+                      }
+                    >
+                      <X />
+                    </Button>
+                  )}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {off.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-muted-foreground">{t("vmBuilder.boot.off")}</p>
+          <ul className="flex flex-col gap-1">
+            {off.map((d) => {
+              const { label, what } = nameOf(d);
+              return (
+                <li
+                  key={`${d.kind}${d.index}`}
+                  className="flex items-center gap-1 rounded-md border border-dashed px-1 py-1"
+                >
+                  <span className="vb-boot" data-off="" aria-hidden>
+                    –
+                  </span>
+                  <HardDrive aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                    {label} · {what}
+                  </span>
+                  {!fixed && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        apply([...booting, d], t("vmBuilder.boot.included", { name: label }))
+                      }
+                    >
+                      <Plus />
+                      {t("vmBuilder.boot.include")}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">{t("vmBuilder.boot.hint")}</p>
+    </Card>
   );
 }
 
@@ -666,14 +836,6 @@ export function Chassis() {
   const template = b.s.base.kind === "template";
   // 그림 위 칩(설계 §8.6): 템플릿 바탕이면 놓을 때 비운 칸, 아니면 고급에서 고친 칸
   const carried = template ? (b.s.cleared ?? []) : formOnly(v);
-  const boot = bootList(
-    v.disks.map((d) => (d.bootOrder ? Number(d.bootOrder) : null)),
-    v.cdroms.map((c) => (c.bootOrder ? Number(c.bootOrder) : null)),
-  );
-  const bootText = boot.booting
-    .map((d) => t(`vmBuilder.pic.boot.${d.kind}`, { n: d.index + 1 }))
-    .join(" → ");
-  const cdFirst = boot.booting[0]?.kind === "cdrom";
   return (
     <section
       aria-label={t("vmBuilder.pic.title")}
@@ -697,31 +859,19 @@ export function Chassis() {
           <Compute />
           <Panel id="vm" quiet className="vb-box">
             <Head />
-            {/* 먼저 부팅하는 쪽(디스크·CD)을 위에 — 설치 ISO면 CD가 위 */}
-            {(cdFirst ? ["cdroms", "disks"] : ["disks", "cdroms"]).map((list) =>
-              list === "disks" ? (
-                <ListPanel
-                  key="disks"
-                  list="disks"
-                  icon={<HardDrive aria-hidden className="size-3.5" />}
-                  addLabel={t("vmBuilder.pic.addDisk")}
-                  addMax={Infinity}
-                />
-              ) : (
-                <ListPanel
-                  key="cdroms"
-                  list="cdroms"
-                  icon={<Disc aria-hidden className="size-3.5" />}
-                  addLabel={t("vmBuilder.pic.addCdrom")}
-                  addMax={MAX_CDROMS}
-                />
-              ),
-            )}
-            {bootText && (
-              <p className="px-1 text-xs text-muted-foreground">
-                {t("vmBuilder.pic.bootOrder", { order: bootText })}
-              </p>
-            )}
+            <ListPanel
+              list="disks"
+              icon={<HardDrive aria-hidden className="size-3.5" />}
+              addLabel={t("vmBuilder.pic.addDisk")}
+              addMax={Infinity}
+            />
+            <ListPanel
+              list="cdroms"
+              icon={<Disc aria-hidden className="size-3.5" />}
+              addLabel={t("vmBuilder.pic.addCdrom")}
+              addMax={MAX_CDROMS}
+            />
+            <BootPanel />
           </Panel>
         </div>
         <div className="vb-stack">
