@@ -55,3 +55,28 @@ export function bootList(
 export function deviceName(d: BootDevice): string {
   return `${d.kind}${d.index}`;
 }
+
+/**
+ * 부팅 순서를 `booting` 차례로 정한다: 1, 2, …를 명시하고, 빠진 디스크는 부팅하지 않는다(빈 값). CD-ROM은 늘
+ * 부팅한다(서버 규칙 — 값 없는 CD-ROM은 맨 뒤) — `booting`에 없는 CD-ROM은 끝에 붙인다.
+ */
+export function orderBoot<D extends { bootOrder: string }, C extends { bootOrder: string }>(
+  disks: readonly D[],
+  cdroms: readonly C[],
+  booting: readonly BootDevice[],
+): { disks: D[]; cdroms: C[] } {
+  const seq = booting.filter((d) => d.index < (d.kind === "disk" ? disks.length : cdroms.length));
+  cdroms.forEach((_, index) => {
+    if (!seq.some((d) => d.kind === "cdrom" && d.index === index)) {
+      seq.push({ kind: "cdrom", index });
+    }
+  });
+  const at = (kind: BootDevice["kind"], index: number) => {
+    const i = seq.findIndex((d) => d.kind === kind && d.index === index);
+    return i === -1 ? "" : String(i + 1);
+  };
+  return {
+    disks: disks.map((d, i) => ({ ...d, bootOrder: at("disk", i) })),
+    cdroms: cdroms.map((c, i) => ({ ...c, bootOrder: at("cdrom", i) })),
+  };
+}

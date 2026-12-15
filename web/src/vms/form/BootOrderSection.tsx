@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { type BootDevice, bootList, deviceName } from "@/vms/boot";
+import { type BootDevice, bootList, deviceName, orderBoot } from "@/vms/boot";
 import { bootOrders, type VmFormValues } from "@/vms/form";
 
 /**
@@ -39,13 +39,7 @@ export function BootOrderSection({
 
   /** 목록 순서대로 1, 2, …를 적고, 목록에 없는 디스크는 부팅하지 않는다. */
   function apply(order: BootDevice[]) {
-    const disks = values.disks.map((d) => ({ ...d, bootOrder: "" }));
-    const cdroms = values.cdroms.map((c) => ({ ...c, bootOrder: "" }));
-    order.forEach((d, i) => {
-      const rows = d.kind === "disk" ? disks : cdroms;
-      rows[d.index] = { ...rows[d.index]!, bootOrder: String(i + 1) };
-    });
-    onChange({ disks, cdroms });
+    onChange(orderBoot(values.disks, values.cdroms, order));
   }
   const move = (i: number, by: number) => {
     const order = [...booting];

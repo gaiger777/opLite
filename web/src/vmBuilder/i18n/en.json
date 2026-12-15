@@ -143,7 +143,7 @@
     "slot": {
       "vm": "VM",
       "compute": "CPU & memory",
-      "disks": "Disks (top boots first)",
+      "disks": "Disks",
       "disk": "Disk {{n}} ({{name}})",
       "cdroms": "CD drives",
       "cdrom": "CD drive {{n}} ({{name}})",
@@ -306,7 +306,6 @@
       "addDisk": "Add a disk",
       "addCdrom": "Add a CD drive",
       "addNic": "Add a NIC",
-      "bootOrder": "Boot order: {{order}}",
       "boot": {
         "disk": "Disk {{n}}",
         "cdrom": "CD {{n}}"
@@ -465,6 +464,18 @@
       "featureOff": "Not every node supports disk encryption yet.",
       "noProvider": "There is no key provider yet.",
       "openSettings": "Add a key provider"
+    },
+    "boot": {
+      "title": "Boot order",
+      "off": "Does not boot",
+      "moved": "Moved {{name}} to boot position {{n}}.",
+      "up": "Boot {{name}} earlier",
+      "down": "Boot {{name}} later",
+      "exclude": "Do not boot from {{name}}",
+      "excluded": "{{name}} no longer boots.",
+      "include": "Boot from it",
+      "included": "{{name}} now boots last.",
+      "hint": "Devices boot from the top down. Drag or use ↑ and ↓ to reorder. CD drives always stay in the boot order."
     }
   }
 }

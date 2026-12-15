@@ -70,6 +70,11 @@ const slot = (name: string | RegExp) => screen.getByRole("group", { name });
 const block = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${name.replace(/[()]/g, "\\$&")} `) });
 const status = () => document.querySelector("[role=status]")!;
+/** 부팅 순서 칸의 장치 이름(부팅 차례대로) */
+const bootOrder = () =>
+  within(screen.getByRole("list", { name: "Boot order" }))
+    .getAllByRole("listitem")
+    .map((li) => li.querySelector(".font-medium")?.textContent);
 const create = () => screen.getByRole("button", { name: "Create" });
 /** 그 칸의 고치기(연필) 단추 */
 const edit = (name: string) => screen.getByRole("button", { name: `Edit ${name}` });
@@ -142,7 +147,7 @@ it("opens as a Linux server, offers the use cards under Change, then shows the w
   expect(screen.queryByRole("searchbox")).toBeNull();
   for (const name of [
     /^CPU & memory/,
-    /^Disks \(top boots first\)/,
+    /^Disks(,|$)/,
     "CD drives",
     "NICs",
     /^Placement/,
@@ -164,9 +169,7 @@ it("opens as a Linux server, offers the use cards under Change, then shows the w
   ).toHaveAttribute("aria-haspopup", "dialog");
   // 검사 경고는 그 칸(디스크)에 붙는다.
   expect(
-    within(slot(/^Disks \(top boots first\), 1 problem/)).getByText(
-      "The VM has no disk or CD drive to boot from.",
-    ),
+    within(slot(/^Disks, 1 problem/)).getByText("The VM has no disk or CD drive to boot from."),
   ).toBeInTheDocument();
   // 이름을 넣기 전에는 빨간 오류가 없다.
   expect(screen.queryByText(/^Error/)).toBeNull();
@@ -207,13 +210,8 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   ).toBeInTheDocument();
   // ISO 설치: 빈 CD 드라이브가 먼저 부팅하고, 그 드라이브를 눌러 ISO를 고른다.
   await user.click(screen.getByRole("button", { name: /^Install from ISO/ }));
-  expect(block("CD drive 1 (—)")).toHaveTextContent("empty · Boot from this CD first");
-  expect(screen.getByText("Boot order: CD 1 → Disk 1")).toBeInTheDocument();
-  // 먼저 부팅하는 CD 드라이브 칸이 디스크 칸 위에 있다
-  expect(
-    slot("CD drives").compareDocumentPosition(slot(/^Disks \(top boots first\)/)) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
+  expect(block("CD drive 1 (—)")).toHaveTextContent("empty");
+  expect(bootOrder()).toEqual(["CD 1", "Disk 1"]);
   await choose(user, block("CD drive 1 (—)"), "CD drive 1 (—)", "alpine");
   expect(block("CD drive 1 (alpine)")).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: /^CD drive \d/ })).toHaveLength(1);
@@ -229,8 +227,7 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   );
   await user.click(block("CD drive 2 (alpine)"));
   await user.click(await screen.findByRole("checkbox", { name: "Boot from this CD first" }));
-  expect(block("CD drive 2 (alpine)")).toHaveTextContent("Boot from this CD first");
-  expect(block("CD drive 1 (alpine)")).not.toHaveTextContent("Boot from this CD first");
+  expect(bootOrder()).toEqual(["CD 2", "CD 1", "Disk 1"]);
   expect(screen.queryByText(/Boot orders must be/)).not.toBeInTheDocument();
 });
 
@@ -252,7 +249,7 @@ it("opens each panel's picker where it was pressed and applies the choice", asyn
   await user.click(option(dialog, "New disk in ceph"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(block("Disk 1 (web-disk0)")).toHaveTextContent("20 GiB · ceph · virtio-blk");
-  expect(status()).toHaveTextContent("Disks (top boots first): chose New disk in ceph. 1 disk.");
+  expect(status()).toHaveTextContent("Disks: chose New disk in ceph. 1 disk.");
   expect(block("Disk 1 (web-disk0)").closest("[data-vb]")).toHaveAttribute("data-flash");
   // 디스크 줄: 풀을 바꾸고(지금 풀은 ✓) 세부 칸이 있다.
   dialog = await openPicker(user, block("Disk 1 (web-disk0)"), "Disk 1 (web-disk0)");
@@ -396,7 +393,7 @@ async function twoDisks(user: ReturnType<typeof userEvent.setup>) {
   );
   await choose(user, screen.getByRole("button", { name: "Add a disk" }), "Add a disk", "spare");
   const names = () =>
-    within(slot(/^Disks \(top boots first\)/))
+    within(slot(/^Disks(,|$)/))
       .getAllByRole("button", { name: /^Disk \d/ })
       .map((b) => /^Disk \d \([^)]*\)/.exec(b.getAttribute("aria-label") ?? "")?.[0]);
   expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
@@ -457,6 +454,31 @@ it("drags a disk by its grip to another place in the boot order", async () => {
   fireEvent.keyDown(window, { key: "Escape" });
   fireEvent.pointerUp(again, { clientY: 70, pointerId: 2 });
   expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
+});
+
+it("sets the boot order of disks and CDs in one numbered list", async () => {
+  world();
+  open();
+  const user = userEvent.setup();
+  await twoDisks(user);
+  // 값을 정하지 않은 디스크는 차례로 부팅한다(번호 배지도 그 차례).
+  expect(bootOrder()).toEqual(["Disk 1", "Disk 2"]);
+  await user.click(screen.getByRole("button", { name: "Boot Disk 2 earlier" }));
+  expect(bootOrder()).toEqual(["Disk 2", "Disk 1"]);
+  expect(status()).toHaveTextContent("Moved Disk 2 to boot position 1.");
+  // 목록 칸의 줄 순서는 그대로다(부팅 순서만 바뀜).
+  expect(block("Disk 1 (web-disk0)")).toBeInTheDocument();
+  // 디스크를 빼면 "부팅 안 함"으로 내려가고 그 디스크 줄에도 보인다. 다시 넣으면 맨 뒤.
+  await user.click(screen.getByRole("button", { name: "Do not boot from Disk 1" }));
+  expect(bootOrder()).toEqual(["Disk 2"]);
+  expect(block("Disk 1 (web-disk0)")).toHaveTextContent("Does not boot");
+  // 마지막 부팅 디스크는 뺄 수 없다.
+  expect(screen.queryByRole("button", { name: "Do not boot from Disk 2" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Boot from it" }));
+  expect(bootOrder()).toEqual(["Disk 2", "Disk 1"]);
+  // 되돌리기
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(bootOrder()).toEqual(["Disk 2"]);
 });
 
 it("edits the chosen block in the inspector: sliders, numbers and the form's cloud-init", async () => {
@@ -1344,7 +1366,7 @@ describe("after the review of plan 77-5", () => {
     await user.click(screen.getByRole("button", { name: "Pick the OS (image or ISO)" }));
     const picker = screen.getByRole("dialog", { name: "Pick the OS" });
     await user.click(option(picker, "alpine"));
-    expect(block("CD drive 1 (alpine)")).toHaveTextContent("Boot from this CD first");
+    expect(bootOrder()[0]).toBe("CD 1");
     expect(screen.queryByText(/Nothing to boot an OS from/)).toBeNull();
   });
 
