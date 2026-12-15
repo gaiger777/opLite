@@ -578,6 +578,9 @@ pub enum AlertCondition {
     /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
     /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
     DhcpFailing,
+    /// 복구 시험이 `failed`로 끝남 — 모든 백업 후보가 부팅 검증에 실패함(계획 108 §6 — 기능 `recovery-check`, 리더, 대상
+    /// 복구 시험 — 시험을 지우면 풀림). 기본 규칙은 없다.
+    RecoveryCheckFailed,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -841,6 +844,7 @@ impl AlertCondition {
             Self::NodeUntrusted => "node_untrusted",
             Self::NodeTrustUnapproved => "node_trust_unapproved",
             Self::DhcpFailing => "dhcp_failing",
+            Self::RecoveryCheckFailed => "recovery_check_failed",
         }
     }
 
@@ -1058,6 +1062,16 @@ impl AlertCondition {
         matches!(self, Self::DhcpFailing)
     }
 
+    /// 계획 108 조건(기능 `recovery-check`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_recovery_check(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_recovery_check());
+        }
+        matches!(self, Self::RecoveryCheckFailed)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1104,7 +1118,8 @@ impl AlertCondition {
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
-            | Self::DhcpFailing => Evaluator::Leader,
+            | Self::DhcpFailing
+            | Self::RecoveryCheckFailed => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1160,6 +1175,7 @@ impl AlertCondition {
             | Self::NodeTrustUnapproved
             | Self::DhcpFailing => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
+            Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
             Self::SdnQuorumLost | Self::SdnSyncFailed => SubjectKind::Sdn,
@@ -1236,6 +1252,7 @@ impl AlertCondition {
             || self.is_backup_suspicion()
             || self.is_declarative()
             || self.is_dr()
+            || self.is_recovery_check()
             || matches!(
                 self,
                 AlertCondition::CertificateRenewFailed { .. }
@@ -1592,6 +1609,8 @@ pub enum SubjectKind {
     ApiToken,
     /// GPU 풀(계획 94-6 `gpu_pool_exhausted`)
     GpuPool,
+    /// 복구 시험(계획 108 `recovery_check_failed`)
+    RecoveryCheck,
 }
 
 impl SubjectKind {
@@ -1613,6 +1632,7 @@ impl SubjectKind {
             Self::Cluster => "cluster",
             Self::ApiToken => "api_token",
             Self::GpuPool => "gpu_pool",
+            Self::RecoveryCheck => "recovery_check",
         }
     }
 }
@@ -2940,6 +2960,44 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Warning);
         assert_eq!(spec.for_secs, 0);
+    }
+
+    /// 계획 108: 복구 시험 실패 조건은 리더가 평가하고(이벤트가 아님 — 시험을 지우면 풀림), 대상은 복구 시험이며 노드·VM
+    /// 거르기를 받지 않는다. 기본 규칙은 없다.
+    #[test]
+    fn recovery_check_failed_condition() {
+        let c = AlertCondition::RecoveryCheckFailed;
+        let json = json!({ "kind": "recovery_check_failed" });
+        assert_eq!(serde_json::to_value(&c).unwrap(), json);
+        assert_eq!(serde_json::from_value::<AlertCondition>(json).unwrap(), c);
+        assert_eq!(c.kind(), "recovery_check_failed");
+        assert!(c.is_recovery_check() && !c.is_event() && !c.is_dr() && !c.is_backup_suspicion());
+        assert!(!AlertCondition::BackupSuspicious.is_recovery_check());
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::RecoveryCheck);
+        assert_eq!(SubjectKind::RecoveryCheck.as_str(), "recovery_check");
+        assert_eq!(
+            serde_json::to_value(SubjectKind::RecoveryCheck).unwrap(),
+            "recovery_check"
+        );
+        let mut r = rule(c.clone());
+        assert_eq!(r.validate(), Ok(()));
+        r.nodes = vec!["n1".into()];
+        assert_eq!(
+            r.validate(),
+            Err(AlertRuleError::NodesFilter("recovery_check_failed"))
+        );
+        r.nodes.clear();
+        r.vms = vec!["web".into()];
+        assert_eq!(
+            r.validate(),
+            Err(AlertRuleError::VmsFilter("recovery_check_failed"))
+        );
+        assert!(
+            default_safety_rules()
+                .iter()
+                .all(|(_, s)| !s.condition.is_recovery_check())
+        );
     }
 
     /// 계획 105: 호스트 신뢰 조건 둘은 리더가 노드마다 보고 기능 `host-trust`다. 기본 규칙은 untrusted가 critical,

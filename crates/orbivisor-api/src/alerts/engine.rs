@@ -1045,6 +1045,15 @@ impl Engine {
                     Some(f) => self.subject_rule(now, &rule, f, "The backup was deleted."),
                     None => continue,
                 },
+                // 복구 시험 실패(계획 108 §6): 끝난 시험마다, `failed`면 참. 시험을 지우면 풀린다.
+                AlertCondition::RecoveryCheckFailed => {
+                    match recovery_check_findings(self.cluster()) {
+                        Some(f) => {
+                            self.subject_rule(now, &rule, f, "The recovery check was deleted.")
+                        }
+                        None => continue,
+                    }
+                }
                 AlertCondition::BackupStoreUnavailable => {
                     match store_findings(self.cluster(), nodes) {
                         Some(f) => {
@@ -2319,6 +2328,42 @@ pub(super) fn verify_findings(c: &Cluster) -> Option<Vec<(AlertSubject, bool, Op
                     kind: SubjectKind::Backup,
                     id: b.id,
                     name: b.name.clone(),
+                    node: None,
+                    port: None,
+                    component: None,
+                };
+                (subject, failed, detail)
+            })
+            .collect(),
+    )
+}
+
+/// 끝난 복구 시험마다: `failed`로 끝났으면 참(후보마다 까닭을 자세히). 시험을 지우면 대상이 없어져 풀린다.
+pub(super) fn recovery_check_findings(
+    c: &Cluster,
+) -> Option<Vec<(AlertSubject, bool, Option<String>)>> {
+    use orbivisor_types::recovery_check::{CheckState, RecoveryCheckSpec};
+    let (_, checks) = c.list::<RecoveryCheckSpec>().ok()?;
+    Some(
+        checks
+            .iter()
+            .filter(|k| k.status.state.is_finished())
+            .map(|k| {
+                let failed = k.status.state == CheckState::Failed;
+                let detail = failed.then(|| {
+                    let mut d = format!(
+                        "Recovery check {} failed: no candidate backup passed",
+                        k.name
+                    );
+                    for a in &k.status.attempts {
+                        d.push_str(&format!("\n- {}: {}", a.backup_name, a.detail));
+                    }
+                    d
+                });
+                let subject = AlertSubject {
+                    kind: SubjectKind::RecoveryCheck,
+                    id: k.id,
+                    name: k.name.clone(),
                     node: None,
                     port: None,
                     component: None,

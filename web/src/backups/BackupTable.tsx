@@ -7,9 +7,10 @@ import {
   LoaderCircle,
   MoreHorizontal,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, call, useApi } from "@/api/client";
@@ -27,6 +28,8 @@ import {
 import { BackupSheet } from "@/backups/BackupSheet";
 import { activeLock, isSuspicious, lastCleanBackup } from "@/backups/locks";
 import { formatUtc } from "@/backups/jobs";
+import { BootBadge } from "@/backups/recovery/BootBadge";
+import { checkHref, refreshChecks } from "@/backups/recovery/points";
 import { type RemoteTarget, RemoteTargetFields } from "@/backups/RemoteTargetFields";
 import {
   type BackupStore,
@@ -374,6 +377,13 @@ export function BackupTable({
       priority: 3,
       value: (backup) => verifyBadge(backup),
       cell: (backup) => <VerifyBadge backup={backup} />,
+    },
+    {
+      id: "boot",
+      header: t("recoveryChecks.boot.column"),
+      priority: 3,
+      value: (backup) => backup.status.boot_check?.state ?? "",
+      cell: (backup) => <BootBadge backup={backup} />,
     },
     {
       id: "created",
@@ -801,8 +811,9 @@ function OpenParam({ onOpen }: { onOpen(id: string): void }) {
  * VM을 켜고 뒤에서 옮긴다(새 폴더의 `vm.power`도 든다 — 없으면 스위치를 보이지 않는다). 백업의 네트워크마다 이 클러스터의
  * 네트워크를 고른다(기본은 같은 이름 — 계획 76 §3.3). 바꾼 것만 `networks` 맵으로 보낸다(아무것도 바꾸지 않으면 옛 서버도 받는다).
  * 백업 NIC의 보안 그룹 가운데 이 클러스터에 없는 것만 대신할 그룹을 고르게 한다(`security_groups` — 다른 클러스터의 사본, 리뷰 1 웹 14).
+ * "격리된 네트워크에서 켜 보기"(계획 108)를 켜면 이름·네트워크 대신 복구 시험(keep, 거품 네트워크)을 만들고 복구 시험 탭으로 간다.
  */
-function RestoreDialog({
+export function RestoreDialog({
   backup,
   clean,
   onSwitch,
@@ -814,7 +825,7 @@ function RestoreDialog({
   clean?: Backup;
   /** 다른 백업으로 바꾸기(대화상자를 그 백업으로 다시 연다) */
   onSwitch(backup: Backup): void;
-  returnFocus: RefObject<HTMLElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
   const api = useApi();
@@ -844,8 +855,26 @@ function RestoreDialog({
       )
     : [];
   const [groupTargets, setGroupTargets] = useState<Record<string, string>>({});
+  const [isolated, setIsolated] = useState(false);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  async function submitIsolated() {
+    if (pool === "") {
+      setErrors({ pool: "backups.errors.pool" });
+      return false;
+    }
+    const check = await call(
+      api.POST("/recovery-checks", { body: { backups: [backup.id], pool, keep: true } }),
+    );
+    void refreshChecks(queryClient);
+    void navigate(checkHref(check.id));
+  }
 
   async function submit() {
+    if (isolated) {
+      return submitIsolated();
+    }
     const found: Record<string, string> = {};
     if (!validName(name)) {
       found.name = "forms.name";
@@ -896,7 +925,7 @@ function RestoreDialog({
     <FormDialog
       title={t("backups.restoreTitle", { name: backup.name })}
       description={t(live ? "liveRestore.dialogDescription" : "backups.restoreDescription")}
-      submitLabel={t("backups.restore")}
+      submitLabel={t(isolated ? "recoveryChecks.isolatedRestore.submit" : "backups.restore")}
       returnFocus={returnFocus}
       onClose={onClose}
       onSubmit={submit}
@@ -919,21 +948,37 @@ function RestoreDialog({
           )}
         </div>
       )}
-      <Field
-        id="restore-name"
-        label={t("backups.newName")}
-        error={errors.name}
-        help={t("help.backups.restoreName")}
-      >
-        {(a11y) => (
-          <Input
-            id="restore-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            {...a11y}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          <Switch
+            id="restore-isolated"
+            checked={isolated}
+            aria-describedby="restore-isolated-hint"
+            onCheckedChange={setIsolated}
           />
-        )}
-      </Field>
+          <Label htmlFor="restore-isolated">{t("recoveryChecks.isolatedRestore.switch")}</Label>
+        </div>
+        <p id="restore-isolated-hint" className="text-xs text-muted-foreground">
+          {t("recoveryChecks.isolatedRestore.hint")}
+        </p>
+      </div>
+      {!isolated && (
+        <Field
+          id="restore-name"
+          label={t("backups.newName")}
+          error={errors.name}
+          help={t("help.backups.restoreName")}
+        >
+          {(a11y) => (
+            <Input
+              id="restore-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              {...a11y}
+            />
+          )}
+        </Field>
+      )}
       {!pools.isSuccess && <ListPending error={pools.error} />}
       <Field
         id="restore-pool"
@@ -958,7 +1003,7 @@ function RestoreDialog({
           </NativeSelect>
         )}
       </Field>
-      {sources.length > 0 && (
+      {!isolated && sources.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="text-sm font-medium">{t("backups.networkMap")}</legend>
           <p className="text-xs text-muted-foreground">{t("backups.networkMapHint")}</p>
@@ -991,7 +1036,7 @@ function RestoreDialog({
           ))}
         </fieldset>
       )}
-      {missingGroups.length > 0 && (
+      {!isolated && missingGroups.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="text-sm font-medium">{t("backups.securityGroupMap")}</legend>
           <p className="text-xs text-muted-foreground">{t("backups.securityGroupMapHint")}</p>
@@ -1025,7 +1070,7 @@ function RestoreDialog({
           ))}
         </fieldset>
       )}
-      {canLive && (
+      {!isolated && canLive && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <Switch

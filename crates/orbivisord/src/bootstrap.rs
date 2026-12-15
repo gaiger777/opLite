@@ -1364,6 +1364,7 @@ pub(crate) mod tests {
                 "confidential-vm",
                 "network-zones",
                 "kernel-ipam",
+                "recovery-check",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1472,6 +1473,7 @@ pub(crate) mod tests {
                 "confidential-vm",
                 "network-zones",
                 "kernel-ipam",
+                "recovery-check",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1599,6 +1601,7 @@ pub(crate) mod tests {
                 "confidential-vm",
                 "network-zones",
                 "kernel-ipam",
+                "recovery-check",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1905,6 +1908,7 @@ pub(crate) mod tests {
                     "confidential-vm",
                     "network-zones",
                     "kernel-ipam",
+                    "recovery-check",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

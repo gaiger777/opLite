@@ -19,6 +19,7 @@ mod backup_suspicion;
 mod backups;
 pub mod balance;
 mod balancer;
+mod bubble;
 mod ceph;
 mod ceph_agent;
 pub mod cluster;
@@ -112,6 +113,7 @@ mod prometheus;
 pub mod proxy;
 mod quota;
 pub mod realms;
+mod recovery_checks;
 pub mod remote_client;
 mod remote_proxy;
 mod remotes;
@@ -205,6 +207,7 @@ pub use ovn_sync::{
 pub use placement_board::{PlacementBoard, PlacementStatusSource};
 pub use power_fence::{FenceStatusSource, Fencer, PowerFence, PowerOff, power_off};
 pub use power_manager::{PowerManager, PowerManagerConfig, PowerTicker};
+pub use recovery_checks::{RecoveryCheckScheduler, RecoveryCheckSchedulerConfig};
 pub use remotes::RemotePoller;
 pub use replica_receive::{IncomingReplicas, REPLICA_SWEEP_INTERVAL, ReplicaConfig};
 pub use replication::{ReplicationScheduler, ReplicationSchedulerConfig};
@@ -642,6 +645,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(snapshots::revert_snapshot))
         .routes(routes!(snapshots::clone_vm))
         .routes(routes!(backups::list_backups))
+        .routes(routes!(recovery_checks::recovery_points_of))
         .routes(routes!(backups::get_backup, backups::delete_backup))
         .routes(routes!(backups::create_backup))
         .routes(routes!(backups::restore_backup))
@@ -768,6 +772,18 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(dr::reprotect_plan))
         .routes(routes!(dr::fence_source))
         .routes(routes!(dr::clear_fence))
+        // 복구 시험(계획 108)
+        .routes(routes!(
+            recovery_checks::list_checks,
+            recovery_checks::create_check
+        ))
+        .routes(routes!(
+            recovery_checks::get_check,
+            recovery_checks::delete_check
+        ))
+        .routes(routes!(recovery_checks::cancel_check))
+        .routes(routes!(recovery_checks::cleanup_check))
+        .routes(routes!(recovery_checks::promote_check))
         .routes(routes!(vm_exports::export_vm))
         .routes(routes!(r::list_vm_exports))
         .routes(routes!(r::get_vm_export, vm_exports::delete_export))

@@ -1036,7 +1036,7 @@ fn fnv1a(s: &str) -> u32 {
 
 /// `head`에 `tail`을 붙인 `max`자 이하 이름. 넘치면 `head`를 줄이고 원래 `head`의 해시 6자리를 끼워
 /// (`<줄인 머리>-<해시><꼬리>`) 줄인 이름끼리 겹치지 않게 한다. `-`로 끝나지 않게 줄인다.
-fn fit_name(head: &str, tail: &str, max: usize) -> String {
+pub(crate) fn fit_name(head: &str, tail: &str, max: usize) -> String {
     if head.len() + tail.len() <= max {
         return format!("{head}{tail}");
     }
@@ -1048,7 +1048,7 @@ fn fit_name(head: &str, tail: &str, max: usize) -> String {
 }
 
 /// 리소스 이름 길이 상한([`validate_name`])
-const MAX_NAME: usize = 63;
+pub(crate) const MAX_NAME: usize = 63;
 
 /// 시험 VM 이름 `<vm>-drt`(이름 규칙 63자에 맞게 줄임)
 pub fn test_vm_name(vm: &str) -> String {
@@ -2074,7 +2074,7 @@ fn outcome(obs: &DrObservation, task: Uuid, done: bool) -> TaskOutcome {
 }
 
 /// 게스트가 보고한 주소 가운데 전역 주소가 있는지(루프백·링크 로컬·미지정·멀티캐스트 빼고)
-fn has_global(ips: &[IpAddr]) -> bool {
+pub(crate) fn has_global(ips: &[IpAddr]) -> bool {
     ips.iter().any(|ip| match ip {
         IpAddr::V4(a) => {
             !(a.is_loopback() || a.is_link_local() || a.is_unspecified() || a.is_multicast())

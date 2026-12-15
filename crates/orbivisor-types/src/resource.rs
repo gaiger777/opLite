@@ -120,11 +120,13 @@ pub enum Kind {
     NodeTrust,
     /// 네트워크 영역 — 뒷받침·기본 MTU·태그 범위(계획 107)
     NetworkZone,
+    /// 복구 시험 — 백업을 거품 네트워크에 복원해 부팅을 확인(계획 108)
+    RecoveryCheck,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 60] = [
+    pub const ALL: [Kind; 61] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -185,6 +187,7 @@ impl Kind {
         Kind::KeyProvider,
         Kind::NodeTrust,
         Kind::NetworkZone,
+        Kind::RecoveryCheck,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -249,6 +252,7 @@ impl Kind {
             Kind::KeyProvider => "key-provider",
             Kind::NodeTrust => "node-trust",
             Kind::NetworkZone => "network-zone",
+            Kind::RecoveryCheck => "recovery-check",
         }
     }
 
@@ -313,6 +317,8 @@ impl Kind {
             | Kind::VmwareVm
             | Kind::VmExport
             | Kind::DrRun
+            // 계획 108: 복구 시험은 DR 실행처럼 작업 기록이다(자기 status가 이력).
+            | Kind::RecoveryCheck
             | Kind::VolumeSnapshot
             | Kind::FlowWatch
             | Kind::FlowSuggestion
@@ -467,7 +473,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("network-zone"),
+            Some("recovery-check"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -493,6 +499,7 @@ mod tests {
             "two-factor",
             "snapshot",
             "dr-run",
+            "recovery-check",
         ] {
             assert!(!tracked.contains(&k), "{k}");
         }

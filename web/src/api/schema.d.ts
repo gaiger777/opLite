@@ -1301,6 +1301,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backups/recovery-points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * VM 하나의 모든 `ready` 백업(풀·저장소)을 새것부터 판정하고 권하는 복구 지점을 고른다(설계 §2). 볼 수 있는 백업만 센다.
+         *     VM이 없고 그 이름의 백업도 없으면 404 `vm_not_found`.
+         */
+        get: operations["recovery_points_of"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backups/{key}": {
         parameters: {
             query?: never;
@@ -5260,6 +5280,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/recovery-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 복구 시험 목록(새것부터) */
+        get: operations["list_checks"];
+        put?: never;
+        /**
+         * 복구 시험을 만든다(설계 §3.4) — 리더의 스케줄러가 곧 시작한다. 검사 차례: 기능(409 `cluster_upgrading`) → 풀·네트워크
+         *     권한 → 400 `recovery_check_invalid`(후보 0개·6개 넘음·겹침·다른 VM·`ready`가 아님·기다림·한도·게스트 에이전트 채널 없는
+         *     VM에 `agent`·`ip`) → 거품이 필요한데 SDN이 세워지지 않음 400 `recovery_check_network_required` → 맵 대상이 밖과 닿음
+         *     400 `recovery_check_not_isolated`(`details.networks`, `allow_routed_networks`) → 도는 시험이 2개거나 같은 백업의 시험이
+         *     돎 409 `recovery_check_busy`.
+         */
+        post: operations["create_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-checks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_check"];
+        put?: never;
+        post?: never;
+        /** 끝난 시험 기록을 지운다. 끝나지 않았거나 이 시험의 VM·거품이 남았으면 409 `recovery_check_leftovers`. */
+        delete: operations["delete_check"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-checks/{key}/actions/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 도는 시험이면 지금 시도를 치우고 `cancelled`로 끝내게 하고, 켜 둔(`kept`) 시험이면 VM·거품을 치우고 `cancelled`로
+         *     끝내게 한다. 이미 끝났으면 그대로 돌려준다.
+         */
+        post: operations["cancel_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-checks/{key}/actions/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜 둔(`kept`) 시험의 뒷정리: 시험 VM·거품을 지우고 `passed`로 끝내게 한다(결과는 이미 백업에 있다). `kept`가 아니면
+         *     409 `recovery_check_not_kept`.
+         */
+        post: operations["cleanup_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recovery-checks/{key}/actions/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 켜 둔(`kept`) 시험 VM을 운영으로 넘긴다: 스케줄러가 VM을 끄고, NIC를 원본 네트워크(또는 `networks`의 대상)로 되돌리고,
+         *     시험 라벨을 떼고, 거품을 지운 뒤 `promoted`로 끝낸다. VM은 꺼진 채 남는다(사람이 켬 — 같은 주소의 원본이 아직 돌 수
+         *     있다; 원본이 그 고정 주소를 쥐고 있으면 넘기기는 `status.error`에 까닭을 적고 `kept`로 남는다). `kept`가 아니면 409
+         *     `recovery_check_not_kept`, 대상 네트워크가 없거나 맵의 원본이 이 시험의 네트워크가 아니면 400, 대상 네트워크에
+         *     `network.assign`이 없으면 403. VM 이름은 바꾸지 않는다(시험 VM 이름 그대로).
+         */
+        post: operations["promote_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/remotes": {
         parameters: {
             query?: never;
@@ -8918,6 +9042,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "dhcp_failing";
+        } | {
+            /** @enum {string} */
+            kind: "recovery_check_failed";
         };
         /**
          * @description 비교
@@ -9259,6 +9386,8 @@ export interface components {
              */
             wwn?: string;
         };
+        /** @enum {string} */
+        AttemptPhase: "networks" | "restoring" | "starting" | "waiting" | "passed" | "failed" | "cleaning" | "cleaned";
         /** @description `AuthenticatorAttestationResponse`(base64url). 브라우저 `toJSON()`의 다른 칸은 무시한다. */
         AttestationResponse: {
             attestationObject: string;
@@ -9602,6 +9731,8 @@ export interface components {
              *     않는다(인덱스가 늘 완전하다). 없으면 쓰지 않는다.
              */
             base?: string;
+            /** @description 마지막 부팅 검증 결과(계획 108 §3.2 — 복구 시험이 늘 마지막 것 하나만 씀). 검증한 적이 없으면 쓰지 않는다. */
+            boot_check?: components["schemas"]["BootCheck"];
             /**
              * Format: int64
              * @description 만든 시각(유닉스 초)
@@ -9963,6 +10094,28 @@ export interface components {
             ports: components["schemas"]["BondPort"][];
             state: components["schemas"]["BondState"];
         };
+        /** @description 백업 하나의 마지막 부팅 검증 결과(복구 시험이 씀 — 늘 마지막 것 하나) */
+        BootCheck: {
+            /**
+             * Format: int64
+             * @description 결과를 쓴 시각(유닉스 초)
+             */
+            at: number;
+            /**
+             * Format: uuid
+             * @description 결과를 낸 복구 시험 id
+             */
+            check: string;
+            /** @description 통과·실패 까닭 */
+            detail: string;
+            /** @description 게스트 에이전트가 알린 OS. 모르면 쓰지 않는다. */
+            os?: string;
+            state: components["schemas"]["BootState"];
+            /** @description 무엇을 기다렸나 */
+            wait: components["schemas"]["CheckWait"];
+        };
+        /** @enum {string} */
+        BootState: "ok" | "failed";
         /** @description 노드의 Linux 브리지 하나 */
         Bridge: {
             health: components["schemas"]["LinkHealth"];
@@ -10509,6 +10662,41 @@ export interface components {
         };
         /** @enum {string} */
         ChassisState: "missing" | "configuring" | "ready" | "down" | "unknown";
+        /** @description 후보 하나의 시도 */
+        CheckAttempt: {
+            /** Format: uuid */
+            backup: string;
+            backup_name: string;
+            /** @description 부팅 결과를 백업에 썼다 */
+            boot_recorded?: boolean;
+            /**
+             * Format: int64
+             * @description 켜진 시각. 켜지 못했으면 없다(그때는 부팅 결과를 백업에 쓰지 않는다).
+             */
+            booted_at?: number;
+            /** @description 통과·실패 까닭 */
+            detail?: string;
+            /** Format: int64 */
+            finished_at?: number;
+            /** @description 게스트 에이전트가 답했으면 본 것 */
+            guest?: components["schemas"]["GuestSeen"];
+            /** @description 이 시도의 VM이 붙는 거품 이름 */
+            networks?: string[];
+            phase: components["schemas"]["AttemptPhase"];
+            /** @description 통과·실패. 정하기 전이거나 취소했으면 쓰지 않는다. */
+            result?: components["schemas"]["BootState"];
+            /** Format: int64 */
+            started_at: number;
+            /**
+             * Format: uuid
+             * @description 지금 기다리는 Task(복원·켜기·끄기·디스크 지우기)
+             */
+            task?: string;
+            /** @description 시험 VM 이름(복원하기 전에 정함) */
+            vm?: string;
+            /** Format: uuid */
+            vm_id?: string;
+        };
         /** @description 점검 줄 하나 */
         CheckLine: {
             detail: string;
@@ -10546,6 +10734,11 @@ export interface components {
          * @enum {string}
          */
         CheckState: "ok" | "degraded" | "failing" | "unknown";
+        /**
+         * @description 무엇을 보면 통과인가
+         * @enum {string}
+         */
+        CheckWait: "running" | "agent" | "ip";
         /** @description 받은 이미지를 확인하는 방법 */
         Checksum: {
             /** @enum {string} */
@@ -11333,6 +11526,37 @@ export interface components {
             name?: string;
             spec: components["schemas"]["NetworkMigrationSpec"];
         };
+        /** @description `POST /recovery-checks` 본문(설계 §3.4). `backups`(차례대로)와 `backup` 가운데 하나 이상. */
+        CreateRecoveryCheck: {
+            /** @description `networks` 맵 대상이 밖과 닿아도(브리지·공급자·라우터) 진행 */
+            allow_routed_networks?: boolean;
+            /** @description 백업 하나(이름이나 id) — `backups`의 짧은 꼴(둘 다 주면 `backups` 뒤에 붙는다) */
+            backup?: string;
+            /** @description 시험할 백업 후보(이름이나 id, 차례대로 1~5개, 같은 VM) */
+            backups?: string[];
+            /** @description 격리 복원: 통과한 VM을 거품 안에서 켜 둔다. */
+            keep?: boolean;
+            /** @description 원본 네트워크 → 사람이 고른 격리 네트워크. 맵에 없는 원본 네트워크는 거품(SDN)을 만든다. */
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description 시험 VM을 복원할 노드(이름이나 id) */
+            node?: string;
+            /** @description 시험 VM 디스크를 둘 풀 */
+            pool: string;
+            /**
+             * Format: int64
+             * @description 실행이 이만큼 이어져야 통과(초, 0~600, 기본 60)
+             */
+            settle_secs?: number;
+            /**
+             * Format: int64
+             * @description 켠 뒤 기다림 한도(초, 60~3600, 기본 900)
+             */
+            timeout_secs?: number;
+            /** @description 무엇을 기다리나. 없으면 백업한 VM에 게스트 에이전트 채널이 있으면 `agent`, 없으면 `running`. */
+            wait?: components["schemas"]["CheckWait"];
+        };
         CreateRequest_AlertRuleSpec: {
             labels?: {
                 [key: string]: string;
@@ -11988,6 +12212,25 @@ export interface components {
              */
             alg: number;
             type: string;
+        };
+        /** @description 자르는 시각: 이 시각 이후(같거나 뒤)에 만든 백업은 믿지 않는다. */
+        Cutoff: {
+            /**
+             * Format: int64
+             * @description 유닉스 초
+             */
+            at: number;
+            reason: components["schemas"]["CutoffReason"];
+        };
+        CutoffReason: {
+            /** Format: uuid */
+            backup: string;
+            /** @enum {string} */
+            kind: "suspicion";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "before";
         };
         /**
          * @description 노드가 한 기술을 할 수 있는지(설계 §3)
@@ -15136,6 +15379,12 @@ export interface components {
             /** @description 못 하는 까닭(예: RHEL 에이전트의 기본 막힘) */
             reason?: string;
         };
+        /** @description 게스트 에이전트가 알린 것 */
+        GuestSeen: {
+            hostname?: string;
+            ips?: string[];
+            os?: string;
+        };
         /**
          * @description 자동 설치의 단계
          * @enum {string}
@@ -16749,7 +16998,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -18530,6 +18779,85 @@ export interface components {
                     weight?: number;
                 };
                 status: Record<string, never>;
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_RecoveryCheckSpec_RecoveryCheckStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 시험 하나(Raft 리소스, 이름은 서버가 `<vm 이름>-<YYYYMMDD-HHMMSS>`로 정함, 폴더 없음). spec은 만들 때 정하고 바꾸지 않는다. */
+                spec: {
+                    /** @description `networks` 맵 대상이 밖과 닿아도(브리지·공급자·라우터) 진행 */
+                    allow_routed_networks?: boolean;
+                    /** @description 시험할 백업 후보(차례대로, 1~[`MAX_CANDIDATES`]개, 같은 VM) */
+                    backups: string[];
+                    /** @description 격리 복원: 통과한 VM을 치우지 않고 거품 안에서 켜 둔다. */
+                    keep?: boolean;
+                    /** @description 원본 네트워크 → 사람이 고른 격리 네트워크. 맵에 없는 원본 네트워크는 거품을 만든다. */
+                    networks?: {
+                        [key: string]: string;
+                    };
+                    /** @description 시험 VM을 둘 노드. 없으면 배치가 고른다. */
+                    node?: string;
+                    /** @description 시험 VM 디스크를 둘 풀 */
+                    pool: string;
+                    /**
+                     * Format: int64
+                     * @description 실행이 이만큼 이어져야 통과(초, 0~[`MAX_SETTLE_SECS`], `timeout_secs`보다 작게) — 부팅 고리·커널 패닉 뒤 꺼짐을
+                     *     잡는다.
+                     * @default 60
+                     */
+                    settle_secs: number;
+                    /**
+                     * Format: int64
+                     * @description 켠 뒤 기다림 한도(초, [`MIN_TIMEOUT_SECS`]~[`MAX_TIMEOUT_SECS`])
+                     * @default 900
+                     */
+                    timeout_secs: number;
+                    /** @description 무엇을 기다리나(API가 만들 때 [`CheckWait::default_for`]로 채워 늘 쓴다) */
+                    wait?: components["schemas"]["CheckWait"];
+                };
+                status: {
+                    /** @description 후보마다 하나(시작한 것만, 차례대로) */
+                    attempts?: components["schemas"]["CheckAttempt"][];
+                    /** @description 이 시험이 쓰는 거품: 원본 네트워크 → 거품 이름. 시도들이 함께 쓰고 시험이 끝날 때 지운다(`kept`면 남김). */
+                    bubbles?: {
+                        [key: string]: string;
+                    };
+                    cancel_requested?: boolean;
+                    /** @description `kept` 시험의 뒷정리를 청함 */
+                    cleanup_requested?: boolean;
+                    /** @description 치우기·결과 쓰기의 마지막 오류(다음 걸음에 다시 한다). 성공하면 지운다. */
+                    error?: string;
+                    /** Format: int64 */
+                    finished_at?: number;
+                    /**
+                     * Format: uuid
+                     * @description 통과한 백업
+                     */
+                    passed?: string;
+                    /**
+                     * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
+                     *     거품을 지운 뒤 `promoted`로 끝낸다.
+                     */
+                    promote?: components["schemas"]["PromoteRequest"];
+                    /** Format: int64 */
+                    started_at?: number;
+                    /** @default pending */
+                    state: components["schemas"]["RecoveryCheckState"];
+                };
             }[];
             /** Format: int64 */
             revision: number;
@@ -22913,6 +23241,8 @@ export interface components {
             vm: string;
             warnings: string[];
         };
+        /** @enum {string} */
+        PointConfidence: "boot-checked" | "verified" | "unchecked";
         /** @description `POST /history/restore`의 본문 */
         PointRestoreRequest: {
             /** @description 설정을 되돌려 메모리 오버커밋이 지금 확인한 %보다 오르면 그 위험을 안다(계획 86 리뷰 I5) */
@@ -22929,6 +23259,8 @@ export interface components {
             recreate_deleted?: boolean;
             scope: components["schemas"]["RestoreScope"];
         };
+        /** @enum {string} */
+        PointVerdict: "clean" | "dismissed" | "after-suspicion" | "suspicious" | "verify-failed" | "boot-failed" | "broken-chain";
         PoolBackend: {
             /** @enum {string} */
             kind: "dir";
@@ -23527,6 +23859,22 @@ export interface components {
             /** @description 끄면 끝점이 404다. */
             enabled?: boolean;
         };
+        /** @description `POST /recovery-checks/{key}/actions/promote` 본문(설계 §3.3) */
+        PromoteBody: {
+            /** @description 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크(맵에 없는 원본은 원본 그대로) */
+            networks?: {
+                [key: string]: string;
+            };
+        };
+        /** @description 운영으로 넘기기 요청(설계 §3.3) */
+        PromoteRequest: {
+            /** @description 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크. 맵에 없는 원본은 원본 그대로다. */
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description NIC를 되돌리고 라벨을 뗐다(남은 일은 거품 지우기) */
+            remapped?: boolean;
+        };
         /** @description 요소를 빼거나 복구 코드를 다시 만들 때의 본인 확인: TOTP 코드나 복구 코드(`code`), 또는 로컬 사용자의 비밀번호 */
         ProofRequest: {
             code?: string;
@@ -23855,6 +24203,69 @@ export interface components {
              */
             skipped_owned: number;
         };
+        /** @description 시험 하나(Raft 리소스, 이름은 서버가 `<vm 이름>-<YYYYMMDD-HHMMSS>`로 정함, 폴더 없음). spec은 만들 때 정하고 바꾸지 않는다. */
+        RecoveryCheckSpec: {
+            /** @description `networks` 맵 대상이 밖과 닿아도(브리지·공급자·라우터) 진행 */
+            allow_routed_networks?: boolean;
+            /** @description 시험할 백업 후보(차례대로, 1~[`MAX_CANDIDATES`]개, 같은 VM) */
+            backups: string[];
+            /** @description 격리 복원: 통과한 VM을 치우지 않고 거품 안에서 켜 둔다. */
+            keep?: boolean;
+            /** @description 원본 네트워크 → 사람이 고른 격리 네트워크. 맵에 없는 원본 네트워크는 거품을 만든다. */
+            networks?: {
+                [key: string]: string;
+            };
+            /** @description 시험 VM을 둘 노드. 없으면 배치가 고른다. */
+            node?: string;
+            /** @description 시험 VM 디스크를 둘 풀 */
+            pool: string;
+            /**
+             * Format: int64
+             * @description 실행이 이만큼 이어져야 통과(초, 0~[`MAX_SETTLE_SECS`], `timeout_secs`보다 작게) — 부팅 고리·커널 패닉 뒤 꺼짐을
+             *     잡는다.
+             * @default 60
+             */
+            settle_secs: number;
+            /**
+             * Format: int64
+             * @description 켠 뒤 기다림 한도(초, [`MIN_TIMEOUT_SECS`]~[`MAX_TIMEOUT_SECS`])
+             * @default 900
+             */
+            timeout_secs: number;
+            /** @description 무엇을 기다리나(API가 만들 때 [`CheckWait::default_for`]로 채워 늘 쓴다) */
+            wait?: components["schemas"]["CheckWait"];
+        };
+        /** @enum {string} */
+        RecoveryCheckState: "pending" | "running" | "passed" | "failed" | "kept" | "promoted" | "cancelled";
+        RecoveryCheckStatus: {
+            /** @description 후보마다 하나(시작한 것만, 차례대로) */
+            attempts?: components["schemas"]["CheckAttempt"][];
+            /** @description 이 시험이 쓰는 거품: 원본 네트워크 → 거품 이름. 시도들이 함께 쓰고 시험이 끝날 때 지운다(`kept`면 남김). */
+            bubbles?: {
+                [key: string]: string;
+            };
+            cancel_requested?: boolean;
+            /** @description `kept` 시험의 뒷정리를 청함 */
+            cleanup_requested?: boolean;
+            /** @description 치우기·결과 쓰기의 마지막 오류(다음 걸음에 다시 한다). 성공하면 지운다. */
+            error?: string;
+            /** Format: int64 */
+            finished_at?: number;
+            /**
+             * Format: uuid
+             * @description 통과한 백업
+             */
+            passed?: string;
+            /**
+             * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
+             *     거품을 지운 뒤 `promoted`로 끝낸다.
+             */
+            promote?: components["schemas"]["PromoteRequest"];
+            /** Format: int64 */
+            started_at?: number;
+            /** @default pending */
+            state: components["schemas"]["RecoveryCheckState"];
+        };
         /** @description 새 복구 코드(한 번만 보인다). 이미 남은 코드가 있어 새로 만들지 않았으면 비어 있다. */
         RecoveryCodes: {
             codes: string[];
@@ -23932,6 +24343,36 @@ export interface components {
              *     없다.
              */
             warnings?: string[];
+        };
+        /** @description 백업 하나의 판정 */
+        RecoveryPoint: {
+            /** Format: uuid */
+            backup: string;
+            /** @description 신뢰도(`clean`·`dismissed`에서만 뜻이 있다) */
+            confidence: components["schemas"]["PointConfidence"];
+            /**
+             * Format: int64
+             * @description 만든 시각(유닉스 초)
+             */
+            created_at: number;
+            name: string;
+            /** @description 사람이 읽는 까닭(영어 한 줄) */
+            reason: string;
+            /** @description 사는 곳: 백업 풀 이름 또는 `store:<저장소 이름>` */
+            target: string;
+            verdict: components["schemas"]["PointVerdict"];
+        };
+        /** @description [`recovery_points`]의 답 */
+        RecoveryPoints: {
+            /** @description 무엇으로 잘랐나. 자르지 않았으면 쓰지 않는다. */
+            cutoff?: components["schemas"]["Cutoff"];
+            /** @description 그 VM의 `ready` 백업 모두(새것부터) */
+            points: components["schemas"]["RecoveryPoint"][];
+            /**
+             * Format: uuid
+             * @description 권하는 복구 지점(백업 id): 자르기 앞의 `clean`·`dismissed` 가운데 가장 새것. 없으면 쓰지 않는다.
+             */
+            recommended?: string;
         };
         /** @description Redfish BMC. Basic 인증으로 `ComputerSystem.Reset`(`ForceOff`)을 부르고 `PowerState`로 확인한다. */
         RedfishFence: {
@@ -24627,6 +25068,8 @@ export interface components {
                  *     않는다(인덱스가 늘 완전하다). 없으면 쓰지 않는다.
                  */
                 base?: string;
+                /** @description 마지막 부팅 검증 결과(계획 108 §3.2 — 복구 시험이 늘 마지막 것 하나만 씀). 검증한 적이 없으면 쓰지 않는다. */
+                boot_check?: components["schemas"]["BootCheck"];
                 /**
                  * Format: int64
                  * @description 만든 시각(유닉스 초)
@@ -25858,6 +26301,81 @@ export interface components {
                 weight?: number;
             };
             status: Record<string, never>;
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_RecoveryCheckSpec_RecoveryCheckStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 시험 하나(Raft 리소스, 이름은 서버가 `<vm 이름>-<YYYYMMDD-HHMMSS>`로 정함, 폴더 없음). spec은 만들 때 정하고 바꾸지 않는다. */
+            spec: {
+                /** @description `networks` 맵 대상이 밖과 닿아도(브리지·공급자·라우터) 진행 */
+                allow_routed_networks?: boolean;
+                /** @description 시험할 백업 후보(차례대로, 1~[`MAX_CANDIDATES`]개, 같은 VM) */
+                backups: string[];
+                /** @description 격리 복원: 통과한 VM을 치우지 않고 거품 안에서 켜 둔다. */
+                keep?: boolean;
+                /** @description 원본 네트워크 → 사람이 고른 격리 네트워크. 맵에 없는 원본 네트워크는 거품을 만든다. */
+                networks?: {
+                    [key: string]: string;
+                };
+                /** @description 시험 VM을 둘 노드. 없으면 배치가 고른다. */
+                node?: string;
+                /** @description 시험 VM 디스크를 둘 풀 */
+                pool: string;
+                /**
+                 * Format: int64
+                 * @description 실행이 이만큼 이어져야 통과(초, 0~[`MAX_SETTLE_SECS`], `timeout_secs`보다 작게) — 부팅 고리·커널 패닉 뒤 꺼짐을
+                 *     잡는다.
+                 * @default 60
+                 */
+                settle_secs: number;
+                /**
+                 * Format: int64
+                 * @description 켠 뒤 기다림 한도(초, [`MIN_TIMEOUT_SECS`]~[`MAX_TIMEOUT_SECS`])
+                 * @default 900
+                 */
+                timeout_secs: number;
+                /** @description 무엇을 기다리나(API가 만들 때 [`CheckWait::default_for`]로 채워 늘 쓴다) */
+                wait?: components["schemas"]["CheckWait"];
+            };
+            status: {
+                /** @description 후보마다 하나(시작한 것만, 차례대로) */
+                attempts?: components["schemas"]["CheckAttempt"][];
+                /** @description 이 시험이 쓰는 거품: 원본 네트워크 → 거품 이름. 시도들이 함께 쓰고 시험이 끝날 때 지운다(`kept`면 남김). */
+                bubbles?: {
+                    [key: string]: string;
+                };
+                cancel_requested?: boolean;
+                /** @description `kept` 시험의 뒷정리를 청함 */
+                cleanup_requested?: boolean;
+                /** @description 치우기·결과 쓰기의 마지막 오류(다음 걸음에 다시 한다). 성공하면 지운다. */
+                error?: string;
+                /** Format: int64 */
+                finished_at?: number;
+                /**
+                 * Format: uuid
+                 * @description 통과한 백업
+                 */
+                passed?: string;
+                /**
+                 * @description 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
+                 *     거품을 지운 뒤 `promoted`로 끝낸다.
+                 */
+                promote?: components["schemas"]["PromoteRequest"];
+                /** Format: int64 */
+                started_at?: number;
+                /** @default pending */
+                state: components["schemas"]["RecoveryCheckState"];
+            };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_RecoveryPlanSpec_RecoveryPlanStatus: {
@@ -28953,7 +29471,7 @@ export interface components {
          * @description 경보 대상의 종류
          * @enum {string}
          */
-        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool";
+        SubjectKind: "node" | "vm" | "pool" | "task" | "backup_job" | "sdn" | "router" | "load_balancer" | "backup" | "backup_store" | "certificate" | "apply_set" | "recovery_plan" | "cluster" | "api_token" | "gpu_pool" | "recovery_check";
         /** @description SDN 네트워크의 서브넷: 주소를 Orbivisor IPAM(`NicSpec.ips`)이 정하고 OVN 내장 DHCP가 준다. */
         Subnet: {
             /**
@@ -35592,6 +36110,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReceivingBackup"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    recovery_points_of: {
+        parameters: {
+            query: {
+                /** @description VM 이름이나 id. 이름이 지금 VM과 지운 VM(백업에 남은 이름) 둘에 맞으면 지금 VM이다. */
+                vm: string;
+                /** @description 이 시각(유닉스 초) 이후(같거나 뒤)의 백업은 의심 뒤로 본다(공격 시각을 알 때). */
+                before?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryPoints"];
                 };
             };
             "4XX": {
@@ -44142,6 +44692,216 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RealmTestResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRecoveryCheck"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cleanup_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    promote_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PromoteBody"] | null;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_RecoveryCheckSpec_RecoveryCheckStatus"];
                 };
             };
             "4XX": {

@@ -308,5 +308,8 @@ export function alertHref(subject: AlertSubject): string {
     // GPU 풀(계획 94): 인프라 › GPU(풀 표)
     case "gpu_pool":
       return "/gpu";
+    // 복구 시험(계획 108): 보호 › 백업 › 복구 시험의 그 시험 서랍
+    case "recovery_check":
+      return `/backups?tab=checks&open=${enc(subject.id)}`;
   }
 }

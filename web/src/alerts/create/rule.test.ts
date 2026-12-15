@@ -57,6 +57,8 @@ const FIXTURES: Record<string, string> = {
     '{"enabled":true,"condition":{"kind":"backup_store_unavailable"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   backup_suspicious:
     '{"enabled":true,"condition":{"kind":"backup_suspicious"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  recovery_check_failed:
+    '{"enabled":true,"condition":{"kind":"recovery_check_failed"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   node_link_down:
     '{"enabled":true,"condition":{"kind":"node_link_down","role":"uplink"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   bond_degraded:

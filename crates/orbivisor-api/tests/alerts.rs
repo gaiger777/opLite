@@ -2189,6 +2189,91 @@ async fn suspicious_backups_fire_until_dismissed() {
     panic!("the suspicious backup alert did not resolve");
 }
 
+/// 계획 108 §6: `failed`로 끝난 복구 시험마다 `recovery_check_failed`가 울리고(후보마다 까닭), 시험을 지우면 풀린다.
+/// 통과한 시험은 울리지 않는다. 시험은 리더의 실행기가 끝낸다(`recovery_checks.rs`) — 여기서는 상태를 바로 쓴다.
+#[tokio::test]
+async fn failed_recovery_checks_fire_until_deleted() {
+    use orbivisor_types::alert::AlertRuleSpec;
+    use orbivisor_types::recovery_check::{
+        AttemptPhase, BootState, CheckAttempt, CheckState, RecoveryCheck, RecoveryCheckSpec,
+    };
+
+    let rig = Rig::start().await;
+    let admin = rig.env.admin().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "checks",
+        json!({"condition": {"kind": "recovery_check_failed"}, "severity": "warning", "targets": ["ops"]}),
+    )
+    .await;
+    let check = |name: &str, state: CheckState| {
+        let spec: RecoveryCheckSpec =
+            serde_json::from_value(json!({ "backups": [Uuid::now_v7()], "pool": "local" }))
+                .unwrap();
+        let mut c: RecoveryCheck = Resource::new(name, spec);
+        c.status.state = state;
+        c.status.attempts = vec![CheckAttempt {
+            backup: c.spec.backups[0],
+            backup_name: "web-20261128-030000".into(),
+            phase: AttemptPhase::Cleaned,
+            result: Some(BootState::Failed),
+            vm: Some("web-chk".into()),
+            vm_id: None,
+            networks: vec![],
+            task: None,
+            started_at: 1,
+            booted_at: Some(2),
+            finished_at: Some(3),
+            guest: None,
+            detail: "guest agent did not answer within 15m".into(),
+            boot_recorded: true,
+        }];
+        c
+    };
+    rig.env
+        .cluster
+        .create(&check("web-ok", CheckState::Passed))
+        .await
+        .unwrap();
+    rig.env
+        .cluster
+        .create(&check("web-bad", CheckState::Failed))
+        .await
+        .unwrap();
+    let _engine = rig.engine();
+    let hits = rig.hook.wait(1).await;
+    let fired = hits[0].json();
+    assert_eq!(fired["state"], "firing", "{fired}");
+    let text = fired.to_string();
+    assert!(
+        text.contains("web-bad") && text.contains("guest agent did not answer within 15m"),
+        "{text}"
+    );
+    let active = || {
+        rig.env
+            .cluster
+            .get_by_name::<AlertRuleSpec>("checks")
+            .unwrap()
+            .unwrap()
+            .status
+            .active
+    };
+    assert_eq!(active().len(), 1);
+    assert_eq!(active()[0].subject.name, "web-bad");
+    let (status, body) = admin.delete("/recovery-checks/web-bad").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    for _ in 0..200 {
+        rig.clock.advance(RESOLVE_AFTER_MS + 1);
+        if active().is_empty() {
+            let hits = rig.hook.wait(2).await;
+            assert_eq!(hits[1].json()["state"], "resolved", "{:?}", hits[1].json());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the recovery check alert did not resolve");
+}
+
 /// 계획 76: DR 조건은 모든 노드가 `dr-plans`를 알 때만 받는다. 1단계에는 아무 노드도 알리지 않으므로 늘 409다.
 #[tokio::test]
 async fn dr_rules_wait_for_dr_plans() {

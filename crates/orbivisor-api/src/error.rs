@@ -139,6 +139,8 @@ impl From<ClusterError> for ApiError {
                             "vmware-vm" => "vm_in_migration",
                             // 계획 76: 같은 복구 계획의 도는 실행
                             "dr-run" => orbivisor_types::dr::ERR_RUN_ACTIVE,
+                            // 계획 108: 같은 백업의 도는 복구 시험
+                            "recovery-check-backup" => orbivisor_types::recovery_check::ERR_BUSY,
                             _ => "volume_in_use",
                         },
                         message,

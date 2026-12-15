@@ -863,22 +863,7 @@ fn check_points(
 
 /// 시험망이 밖과 닿을 수 있는지: 브리지(물리망) 네트워크, 공급자(업링크) SDN 네트워크, 라우터에 붙은 네트워크
 fn routed_networks(state: &AppState, plan: &RecoveryPlan) -> Result<Vec<String>, ApiError> {
-    let c = &state.cluster;
-    let routers = c.list::<orbivisor_types::router::RouterSpec>()?.1;
-    let mut out = BTreeSet::new();
-    for to in plan.spec.test_networks.values() {
-        let Some(net) = c.get_by_name::<NetworkSpec>(to)? else {
-            continue;
-        };
-        let routed = routers.iter().any(|r| {
-            r.spec.interfaces.iter().any(|i| &i.network == to)
-                || r.spec.external.as_ref().is_some_and(|x| &x.network == to)
-        });
-        if net.spec.bridge.is_some() || net.spec.is_provider() || routed {
-            out.insert(to.clone());
-        }
-    }
-    Ok(out.into_iter().collect())
+    crate::bubble::routed(state, plan.spec.test_networks.values().map(String::as_str))
 }
 
 /// 시험 장애 조치를 시작한다(설계 §3.2): 운영 쪽을 건드리지 않고 시험 VM(`<vm>-drt`, 폴더 `dr-test/<plan>`)을 격리망

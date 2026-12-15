@@ -73,6 +73,7 @@ pub mod power;
 pub mod qos;
 pub mod quota;
 pub mod realm;
+pub mod recovery_check;
 pub mod remote;
 pub mod replication;
 pub mod resource;

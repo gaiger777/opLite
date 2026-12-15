@@ -551,6 +551,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms/{key}/clone", Object(Vm, VmClone)),
     // 백업
     ("GET", "/backups", List),
+    // 복구 지점 찾기(계획 108 §2): 볼 수 있는 백업만 센다.
+    ("GET", "/backups/recovery-points", List),
     ("GET", "/backups/{key}", Read(Backup)),
     ("DELETE", "/backups/{key}", Object(Backup, BackupDelete)),
     // 백업 `backup.restore` + 대상 폴더 `vm.create`·풀·네트워크(핸들러)
@@ -761,6 +763,26 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         Root(VmCreate),
     ),
     // DR 오케스트레이션(계획 76 §3.1): 읽기 `cluster.read`(viewer), 쓰기·실행 `cluster.admin`
+    // 복구 시험(계획 108): 읽기는 백업 읽기와 같게 루트 `system.read`, 바꾸기는 루트 `backup.restore` + 풀·네트워크(핸들러)
+    ("GET", "/recovery-checks", Root(SystemRead)),
+    ("POST", "/recovery-checks", Root(BackupRestore)),
+    ("GET", "/recovery-checks/{key}", Root(SystemRead)),
+    ("DELETE", "/recovery-checks/{key}", Root(BackupRestore)),
+    (
+        "POST",
+        "/recovery-checks/{key}/actions/cancel",
+        Root(BackupRestore),
+    ),
+    (
+        "POST",
+        "/recovery-checks/{key}/actions/cleanup",
+        Root(BackupRestore),
+    ),
+    (
+        "POST",
+        "/recovery-checks/{key}/actions/promote",
+        Root(BackupRestore),
+    ),
     ("GET", "/dr-plans", Root(ClusterRead)),
     ("POST", "/dr-plans", Root(ClusterAdmin)),
     ("GET", "/dr-plans/{key}", Root(ClusterRead)),

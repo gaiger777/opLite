@@ -335,3 +335,7 @@
 1 b481d45054337a429cb729ae8c0ba9cd6ce8ac52e28ed412f9d63f8ec2a553e5
 # 계획 107-2·107-3 합침: 두 변경(API 스키마·경보 조건 dhcp_failing)을 함께 → 같은 번호
 1 79d7eeab741e2b3531ab5a1613270d1ac2a8fd3dc4ac02653023bd03dae08039
+# 계획 108-1: 종류 recovery-check, 백업 boot_check, 경보 조건 recovery_check_failed(옛 판은 새 칸을 쓰지 않으면 그대로 읽음)
+1 3e029bd3d952efddc8e5ab65391002d76329e1179b20d8b5a0b2d689aac83ae9
+# 계획 108-2: 복구 시험 API(만들기·넘기기 본문, 복구 지점 답), 상태 promote(옛 판은 기능으로 막혀 시험을 만들지 않음 — 칸은 없으면 안 씀)
+1 fb23d1f3b9b4792ea9c9a7df4f1a85424aa68f3a5144bd849e599d451a0552ae

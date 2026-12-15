@@ -610,10 +610,10 @@ orbivisorctl backup-store take-over prod-s3
 | 증분 | dirty bitmap, 백업마다 완전한 인덱스(체인 없음) | 같음 | 체인(forever forward·synthetic full) |
 | 암호화 | 노드에서 AES-256-GCM, 복구 키 + 저장소 안 escrow | 클라이언트 AES-256-GCM, 키 파일 + 종이 키 | 작업 암호(+ Enterprise Manager 복구) |
 | 저장 자리 | 백업 풀(dir·NFS)·S3 호환 직접 | 데이터스토어(로컬 디스크), S3는 근래 기술 미리보기 | 저장소·SOBR 용량 계층(S3) |
-| 검증 | 예약·새 백업 검증, 깨진 청크 격리·스스로 낫기 | 예약 검증 | SureBackup(부팅 검증), 상태 검사 |
+| 검증 | 예약·새 백업 검증, 깨진 청크 격리·스스로 낫기, 부팅 검증(요청할 때 — [복구 시험](#깨끗한-복구-지점-찾기와-복구-시험)) | 예약 검증 | SureBackup(부팅 검증), 상태 검사 |
 | 라이브 복원 | 모든 풀, 이어 가는 Task(헬퍼·데몬·QEMU 죽음) | 있음 | Instant Recovery |
 | 따로 둘 서버 | 없음(클러스터 노드가 함) | PBS 서버 | 백업 서버·프록시·저장소 |
-| 없는 것 | 부팅 검증, 테이프(불변 백업은 계획 78 — [랜섬웨어 대비](#랜섬웨어-대비)) | — | — |
+| 없는 것 | 예약 부팅 검증·화면 갈무리, 테이프(불변 백업은 계획 78 — [랜섬웨어 대비](#랜섬웨어-대비)) | — | — |
 
 PBS·Veeam 칸은 공개 문서의 일반적인 값이고 이 저장소에서 확인한 것이 아니다.
 
@@ -636,7 +636,8 @@ PBS·Veeam 칸은 공개 문서의 일반적인 값이고 이 저장소에서 �
 - **용량**: GC는 청크 수만큼 나열하고 Bloom 필터(청크마다 약 10비트)를 메모리에 둔다. 아주 큰 저장소(청크 수억 개)의 GC 시간은 재지
   않았다.
 - **로컬 저장소**(공유 아닌 dir 풀)는 그 노드에 묶인다. 백업 데이터를 지키려면 NFS나 S3를 쓴다.
-- 부팅 검증(SureBackup), 꺼진 VM의 증분 읽기, zstd 압축, 노드 백업 대역폭 제한은 다음 계획이다. 파일 단위 복원은 계획 69
+- 예약 부팅 검증(백업 작업마다 SureBackup)·화면 갈무리, 꺼진 VM의 증분 읽기, zstd 압축, 노드 백업 대역폭 제한은 다음 계획이다. 요청할
+  때의 부팅 검증은 계획 108([깨끗한 복구 지점 찾기와 복구 시험](#깨끗한-복구-지점-찾기와-복구-시험)), 파일 단위 복원은 계획 69
   ([파일 단위 복원](#파일-단위-복원)).
 
 ## 랜섬웨어 대비
@@ -644,13 +645,15 @@ PBS·Veeam 칸은 공개 문서의 일반적인 값이고 이 저장소에서 �
 계획 78은 백업을 지우려는 공격에 세 겹을 더한다: **백업 잠금**(대상 정책·손 잠금 — 누구도 앞당기거나 풀 수 없음), **S3 객체 잠금
 버킷의 보호 상태 확인과 시점 되돌리기**, **의심 백업 탐지**(게스트 안 암호화를 백업의 바뀐 양·압축률로 잡음). 셋 다 따로 사는 제품이
 아니라 백업·저장소·복제 안에 있다. 기능은 `backup-locks`·`store-recover`·`backup-suspicion`이고, 모르는 노드(위트니스 포함)가 있으면
-정책·잠금·되돌리기·오탐 표시가 409 `cluster_upgrading`이다.
+정책·잠금·되돌리기·오탐 표시가 409 `cluster_upgrading`이다. 계획 108은 그 위에 깨끗한 복구 지점 찾기·부팅 검증·격리 복원을 더했다
+(기능 `recovery-check`).
 
 - [위협 모형 — 무엇이 막고 무엇은 못 막나](#위협-모형--무엇이-막고-무엇은-못-막나)
 - [잠금 정책(저장소·백업 풀)](#잠금-정책저장소백업-풀)
 - [손 잠금](#손-잠금)
 - [DR 사본 지키기 — 받는 쪽 정책](#dr-사본-지키기--받는-쪽-정책)
 - [의심 백업 탐지](#의심-백업-탐지)
+- [깨끗한 복구 지점 찾기와 복구 시험](#깨끗한-복구-지점-찾기와-복구-시험)
 - [S3 객체 잠금 버킷 만들기](#s3-객체-잠금-버킷-만들기)
 - [Orbivisor 키의 최소 IAM 정책](#orbivisor-키의-최소-iam-정책)
 - [시점 되돌리기](#시점-되돌리기)
@@ -775,6 +778,204 @@ orbivisorctl alert rule create bk-suspicious --condition backup_suspicious --sev
 ```
 
 복원할 때 의심 백업을 고르면 웹 복원 대화상자가 경고하고 "마지막 깨끗한 백업으로 바꾸기"를 보인다.
+
+### 깨끗한 복구 지점 찾기와 복구 시험
+
+계획 108은 탐지 위에 셋을 더한다: VM 하나의 백업을 모두 판정해 **깨끗한 복구 지점**을 권하기, 백업을 밖과 끊긴 **거품 네트워크**에 새
+VM으로 복원해 켜 보는 **부팅 검증**(결과를 백업에 남김), 부팅한 VM을 켜 둔 채 살펴보고 운영으로 넘기는 **격리 복원**. 뒤의 둘은 같은
+리소스 **복구 시험**(`RecoveryCheck`)이다. 기능은 `recovery-check`다.
+
+**의심 뒤의 백업은 믿지 않는다.** 게스트가 암호화를 마치면 다음 백업들은 다시 조금만 바뀌어 탐지가 깨끗하다고 본다 — 의심 백업보다 뒤의
+백업이 오히려 암호문을 담는다. 그래서 찾기는 시각으로 자른다:
+
+- **자르는 시각**은 오탐으로 표시하지 않은 의심 백업 가운데 **가장 이른 것**의 만든 시각이다(둘째 의심은 첫 공격이 이어진 것이거나 새
+  공격 — 어느 쪽이든 첫 의심 앞이 안전하다). 공격 시각을 알면 `before`(CLI `--before` RFC 3339, API 유닉스 초)를 주고, 둘 가운데 이른
+  것으로 자른다. 의심과 `before`가 같으면 의심을 까닭으로 적는다.
+- 자르는 시각과 **같거나 뒤**에 만든 백업은 모두 `after-suspicion`이다(의심 백업 자신은 `suspicious`). 풀 백업(qcow2)은 의심 판정이
+  없지만 같은 VM의 저장소 백업으로 정한 시각으로 똑같이 자른다.
+- 대상은 그 VM(id — 지운 VM도 백업에 남은 이름으로 찾는다)의 `ready` 백업 모두다(풀·저장소·원격에서 받은 사본). 부르는 사람이 볼 수
+  있는 백업만 센다.
+
+| 판정(앞의 것이 이긴다) | 뜻(까닭 예) |
+|---|---|
+| `suspicious` | 오탐 표시가 없는 의심 백업(까닭은 의심 판정 문구) |
+| `after-suspicion` | 자르는 시각과 같거나 뒤(`made at or after suspicious backup web-20261129-030000`, `made at or after the given time`) |
+| `verify-failed` | 청크 검증 실패(`verification failed: 3 bad chunks`) |
+| `boot-failed` | 마지막 부팅 검증 실패(`boot check failed: VM stopped after 12s`) |
+| `broken-chain` | 증분 체인의 조상이 없거나 `ready`가 아니거나 검증에 실패함(`parent backup … is missing`) |
+| `dismissed` | 의심이었지만 오탐으로 표시함 — 깨끗한 것으로 본다(`suspicion dismissed by admin`) |
+| `clean` | 위 어느 것도 아님(`no suspicion; verified`, 풀 백업은 `pool backup, not assessed for suspicion`) |
+
+- **신뢰도**(줄마다): `boot-checked`(마지막 부팅 검증 통과) > `verified`(청크 검증 ok) > `unchecked`.
+- **권하는 지점**은 자르는 시각 앞의 `clean`·`dismissed` 가운데 **가장 새것**이다. 신뢰도는 보이기만 하고 고르는 차례를 바꾸지 않는다
+  — 새것일수록 잃는 데이터가 적고, 확인은 "후보 차례로 검증"(`--check`)이 한다. 없으면 권함이 없다.
+
+```bash
+orbivisorctl backup recovery-points web
+# recommended: web-20261128-030000 (verified)
+# cut at 2026-11-29 03:00 UTC: suspicious backup web-20261129-030000
+# NAME                 CREATED               TARGET         VERDICT          CONFIDENCE    REASON
+# web-20261130-030000  2026-11-30 03:00 UTC  store:offsite  after-suspicion  unchecked     made at or after suspicious backup web-20261129-030000
+# web-20261129-030000  2026-11-29 03:00 UTC  store:offsite  suspicious       unchecked     62% of the disk changed (usual 3%) and new data does not compress (0.99, usual 0.41)
+# web-20261128-030000  2026-11-28 03:00 UTC  store:offsite  clean            verified      no suspicion; verified
+# web-20261127-030000  2026-11-27 03:00 UTC  store:offsite  clean            boot-checked  no suspicion; boot check passed
+# before-upgrade       2026-11-04 03:00 UTC  bk             clean            unchecked     pool backup, not assessed for suspicion
+orbivisorctl backup recovery-points web --before 2026-11-28T00:00:00Z    # 공격 시각을 알 때
+# recommended: web-20261127-030000 (boot-checked)
+# cut at 2026-11-28 00:00 UTC: the given time
+# …
+```
+
+API `GET /api/v1/backups/recovery-points?vm=<이름|id>[&before=<유닉스 초>]` → `{points: [{backup, name, created_at, target ("bk"·
+"store:offsite"), verdict, confidence, reason}], recommended?: <백업 id>, cutoff?: {at, reason: {kind: "suspicion", backup, name} |
+{kind: "before"}}}`(새것부터). 이름이 지금 VM과 지운 VM 둘에 맞으면 지금 VM이고, VM도 그 이름의 백업도 없으면 404 `vm_not_found`다.
+로그인한 누구나 부르고, 볼 수 있는 백업만 판정한다.
+
+**복구 시험.** 시험 하나는 같은 VM의 백업 후보 1~5개를 **차례대로** 시험해 **처음 통과한 것에서 멈춘다**(부팅 검증은 후보 하나인
+시험). 리더가 5초마다 진행하고, 리더가 바뀌어도 상태에서 이어 간다. 후보마다(시도):
+
+1. **네트워크** — 백업한 VM의 NIC 네트워크 가운데 `networks` 맵에 없는 것마다 거품 `rc-<시험 id 끝 8자>-<n>`을 만든다. 시도들은 거품을
+   함께 쓰고 시험이 끝날 때 지운다.
+2. **복원** — 시험 VM `<vm>-chk`(이미 쓰인 이름이면 `<vm>-chk-2`…, 63자를 넘으면 줄이고 해시를 끼움)를 `pool`(`node`가 있으면 그 노드)에
+   복원한다. NIC는 거품이나 맵의 네트워크로 가고, 보안 그룹·주소는 백업 그대로, 폴더 없이, 라벨 `orbivisor.io/recovery-check=<시험 id>`를
+   만들 때부터 단다. 라이브 복원이 아니라 디스크 전체를 복사한다.
+3. **켜기.**
+4. **기다림** — 아래 표. 실행이 끊기면(꺼짐·크래시) 곧 실패(`VM stopped after 12s`), 켠 뒤 `timeout_secs`가 지나면 실패.
+5. **기록** — VM이 켜졌던 시도만 결과를 백업 `status.boot_check {at, state: ok|failed, wait, detail, check: <시험 id>, os?}`에 쓴다(늘
+   마지막 것 하나). 거품·복원·켜기 실패(`restore failed: …`·`cannot start: …`·`cannot create isolated network …`)는 환경 탓일 수 있어
+   백업을 `boot-failed`로 만들지 않는다 — 시도의 까닭에만 남는다.
+6. **뒷정리** — 시험 VM을 강제로 끄고 지우고 디스크를 지운다. 통과면 시험 `passed`, 실패면 다음 후보, 후보가 끝나면 `failed`. 마지막에
+   거품을 지운다. `keep`이고 통과면 VM·거품을 남긴다(`kept` — 아래 격리 복원).
+
+| `wait` | 통과 | 기본으로 고르는 때 |
+|---|---|---|
+| `running` | VM이 `settle_secs` 동안 계속 켜져 있음(`VM kept running for 1m`) | 후보 가운데 게스트 에이전트 채널이 없는 VM이 있으면 |
+| `agent` | 그 위에 게스트 에이전트가 답함(`guest agent answered (Rocky Linux 10)`) | 후보 모두에 채널이 있으면 |
+| `ip` | 그 위에 게스트가 전역 주소를 하나 이상 알림(`guest reported address 10.0.0.5`) | — |
+
+- **한도.** `timeout_secs` 60~3600(기본 900, CLI `--timeout 15m`)는 켠 때부터 센다. `settle_secs` 0~600(기본 60, `timeout_secs`보다
+  작게, CLI `--settle 60s`)은 부팅 고리·커널 패닉 뒤 꺼짐을 잡는다. 채널 없는 VM에 `agent`·`ip`를 청하면 400이다. 하드웨어 가속이 없는
+  노드(TCG)는 부팅이 느리다 — `--timeout 30m`. 실패 까닭: `guest agent did not answer within 15m`, `guest reported no global address
+  within 15m`, `VM did not keep running for 1m within 15m`.
+- **결과 보기.** `backup list`의 BOOT 열(`ok`·`failed`·`-`), 찾기의 신뢰도 `boot-checked`와 판정 `boot-failed`, 백업의
+  `status.boot_check`. 시험 기록을 지워도 백업의 결과는 남는다.
+
+```bash
+# 찾기 + 차례로 검증: 권하는 지점부터 깨끗한 후보 3개(--count 1~5)
+orbivisorctl backup recovery-points web --check --pool local --count 3 --wait-done
+# recommended: web-20261128-030000 (verified)                                   (stderr)
+# cut at 2026-11-29 03:00 UTC: suspicious backup web-20261129-030000
+# recovery check web-20261215-101500 started (backups web-20261128-030000, web-20261127-030000, before-upgrade)
+# web-20261128-030000: networks                                                 (단계가 바뀔 때마다 한 줄)
+# web-20261128-030000: restoring web-chk
+# web-20261128-030000: starting web-chk
+# web-20261128-030000: waiting (guest agent)
+# web-20261128-030000: failed: VM stopped after 12s
+# web-20261128-030000: cleaned
+# web-20261127-030000: restoring web-chk
+# …
+# web-20261127-030000: passed: guest agent answered (Rocky Linux 10)
+# web-20261127-030000: cleaned
+# recovery check web-20261215-101500 passed: backup web-20261127-030000 booted (guest agent answered (Rocky Linux 10))
+# 부팅 검증(후보 하나)
+orbivisorctl backup check before-upgrade --pool local --wait running --wait-done
+# …
+# recovery check web-20261215-104000 passed: backup before-upgrade booted (VM kept running for 1m)
+orbivisorctl backup list
+# NAME                 VM   TARGET         PHASE  CREATED               …  SUSPECT  BOOT
+# web-20261127-030000  web  store:offsite  ready  2026-11-27 03:00 UTC  …  -        ok
+# web-20261128-030000  web  store:offsite  ready  2026-11-28 03:00 UTC  …  -        failed
+```
+
+`backup check`·`--check`는 `--node`, `--network SOURCE=ISOLATED`(여러 번), `--wait running|agent|ip`, `--timeout`, `--settle`,
+`--allow-routed-networks`도 받는다. `--wait-done`이 없으면 시작만 알리고, 통과하지 못하면 끝 코드 1이다.
+
+**거품과 격리.**
+
+- 거품은 SDN(OVN) 네트워크다: 라우터·업링크가 없어 밖과 L3로 끊기고, 서브넷은 원본 네트워크의 것을 본뜬다(유동 IP 풀·IPv6 알리기
+  뺌, MTU 같음) — CIDR·DHCP가 같아 시험 VM이 운영 때 주소로 뜨지만 운영과 부딪치지 않는다. 원본이 사용자 모드 NAT(`user`)면 서브넷 없는
+  거품이다. DR [시험 장애 조치](#시험-장애-조치)의 거품과 같은 코드다.
+- **SDN이 없는 클러스터**에서 거품이 필요하면 400 `recovery_check_network_required`(문구에 원본 네트워크). 밖으로 나가는 길이 없는
+  네트워크를 미리 만들어 원본마다 `networks` 맵(CLI `--network lan=iso-lan`)으로 준다 — 맵으로 모두 주면 SDN이 없어도 된다.
+- **맵 대상은 격리여야 한다.** 브리지(물리망) 네트워크, 공급자(업링크) SDN 네트워크, 라우터에 붙은 네트워크, 사용자 모드 NAT(`user`)는
+  400 `recovery_check_not_isolated`(`details.networks`)다. 시험 VM은 운영과 같은 주소·호스트 이름으로 뜨고 게스트 서비스도 그대로 돈다
+  — 백업 안에 숨은 악성 코드도. 알고 진행하려면 `allow_routed_networks`(CLI `--allow-routed-networks`, 웹에는 없음).
+
+**격리 복원과 운영으로 넘기기.** 격리 복원은 `keep: true`인 후보 하나 시험이다. 통과하면 시험이 `kept`이고 VM이 거품 안에서 켜진 채
+남는다 — 콘솔로 들어가 데이터를 확인한다(실패면 보통 시험처럼 치우고 `failed`).
+
+```bash
+orbivisorctl backup restore web-20261127-030000 --pool local --isolated
+# recovery check web-20261215-110000 started (backups web-20261127-030000); follow it with `orbivisorctl recovery-check get web-20261215-110000`
+orbivisorctl recovery-check get web-20261215-110000                         # 몇 분 뒤
+# web-20261215-110000 kept (wait guest agent, pool local, keep)
+# isolated networks: lan→rc-9c4e1f2a-1
+# BACKUP               PHASE   RESULT  VM       GUEST                    DETAIL
+# web-20261127-030000  passed  ok      web-chk  Rocky Linux 10 10.0.0.5  guest agent answered (Rocky Linux 10)
+# 살펴본 뒤: 운영으로 넘기기(원본 web을 먼저 끄거나 지운다)
+orbivisorctl recovery-check promote web-20261215-110000 --wait-done
+# recovery check web-20261215-110000 promoted: VM web-chk is back on its networks, stopped — start it when the original is off
+# 또는 뒷정리
+orbivisorctl recovery-check cleanup web-20261215-110000
+# recovery check web-20261215-110000: removing the kept VM and isolated networks
+orbivisorctl recovery-check list
+# NAME                 STATE     CANDIDATES  PASSED               STARTED               TOOK
+# web-20261215-110000  promoted  1           web-20261127-030000  2026-12-15 11:00 UTC  9m
+# web-20261215-104000  passed    1           before-upgrade       2026-12-15 10:40 UTC  3m
+# web-20261215-101500  passed    3           web-20261127-030000  2026-12-15 10:15 UTC  21m
+```
+
+- `backup restore --isolated`(웹 복원 대화상자의 "격리된 네트워크에서 켜 보기")는 `--network` 맵만 받는다 — `--name`·`--live`와 함께 쓸
+  수 없고 보안 그룹·주소·GPU 맵은 오류다(시험 VM 이름은 서버가 정한다).
+- **넘기기**(`recovery-check promote [--network 원본=대상]…`, API `POST /recovery-checks/{key}/actions/promote {"networks"?: {원본: 대상}}`):
+  VM을 강제로 끄고, NIC를 원본 네트워크로 되돌리고(거품 → 그것이 맡은 원본, 고른 격리 네트워크 → 그것을 쓴 원본이 하나뿐이면 그 원본,
+  맵에 그 원본이 있으면 그 대상), 시험 라벨을 떼고, 거품을 지운 뒤 `promoted`로 끝낸다. **VM은 꺼진 채 남고 이름은 시험 VM 이름(`web-chk`)
+  그대로다** — 클러스터에 이름 바꾸기가 없다. 원본이 아직 같은 주소로 돌 수 있으니 확인한 뒤 손으로 켠다.
+- NIC 바꾸기는 VM 고치기와 같은 검사·주소 배정을 거친다. 원본 VM이 아직 그 고정 주소를 쥐고 있으면(`ip_in_use`) 넘기기를 거두고
+  `status.error`에 `cannot promote: …`를 적고 시험은 `kept`로 남는다 — 원본을 정리하거나 다른 네트워크로 맵해 다시 청한다. 맵의 원본이 이
+  시험의 네트워크가 아니거나 대상이 없으면 400, 대상에 `network.assign`이 없으면 403이다.
+- **뒷정리**(`recovery-check cleanup`)는 VM·거품을 지우고 `passed`로 끝낸다(결과는 이미 백업에 있다). `kept`가 아니면(넘기기를 청한 뒤
+  포함) 409 `recovery_check_not_kept`.
+
+**취소·지우기.** `recovery-check cancel`은 도는 시험의 지금 시도를 치우고 `cancelled`로, `kept` 시험은 VM·거품을 치우고 `cancelled`로
+끝낸다. 이미 끝난 시험이면 그대로 200이다. `recovery-check delete`는 끝났고 이 시험 라벨의 VM·네트워크가 남지 않았을 때만 지운다 — 아니면
+409 `recovery_check_leftovers`(`details.vms`·`details.networks`, 끝나지 않았으면 "cancel it … first"). 끝났고 남은 것이 없는 시험은 50개만
+남기고 오래된 것부터 저절로 지운다.
+
+**API.** `POST /api/v1/recovery-checks {backups?: [이름|id], backup?, pool, node?, networks?: {원본: 격리}, wait?, timeout_secs?,
+settle_secs?, keep?, allow_routed_networks?}` → 202 시험(이름 `<vm>-<YYYYMMDD-HHMMSS>`, 같은 초면 `-2`, `spec.backups`는 id, `spec.wait`는
+채움, `backup`은 `backups` 뒤에 붙음). `GET /recovery-checks`(새것부터)·`GET /recovery-checks/{key}`(이름·id), `POST
+…/{key}/actions/cancel|cleanup|promote` → 200 시험, `DELETE /recovery-checks/{key}` → 204. 상태: `state`(`pending`·`running`·`passed`·
+`failed`·`kept`·`promoted`·`cancelled`), `attempts[{backup, backup_name, phase (networks·restoring·starting·waiting·passed·failed·cleaning·
+cleaned), result?, vm?, networks, started_at, booted_at?, guest?{os?, hostname?, ips}, detail, …}]`, `bubbles {원본: 거품}`, `passed?`,
+`promote?`, `error?`.
+
+| 상태 | 코드 | 언제 |
+|---|---|---|
+| 400 | `recovery_check_invalid` | 후보 0개·6개 넘음·겹침·다른 VM·`ready` 아님, 채널 없는 VM에 `agent`·`ip`, 한도 밖, 없는 맵 대상 |
+| 400 | `recovery_check_network_required` | 거품이 필요한데 SDN이 없음 |
+| 400 | `recovery_check_not_isolated` | 맵 대상이 밖과 닿음(`details.networks`, `allow_routed_networks`) |
+| 404 | `vm_not_found` | 찾기: VM도 그 이름의 백업도 없음 |
+| 409 | `recovery_check_busy` | 도는 시험이 2개, 또는 같은 백업을 시험하는 시험이 돎 |
+| 409 | `recovery_check_not_kept` | 뒷정리·넘기기인데 `kept`가 아님 |
+| 409 | `recovery_check_leftovers` | 지우기인데 끝나지 않았거나 VM·거품이 남음(`details`) |
+| 409 | `cluster_upgrading` | `recovery-check`를 모르는 노드가 있음(만들기) |
+
+**한도·권한·경보.**
+
+- 도는(`pending`·`running`) 시험은 클러스터에 **2개까지**(시험 VM이 풀 공간·메모리를 먹는다)이고 한 백업을 시험하는 도는 시험은 하나다 —
+  409 `recovery_check_busy`. `kept` 시험은 세지 않지만 VM이 자원을 쥐고 있다.
+- 읽기(목록·하나)는 루트 `system.read`(viewer), 만들기·취소·뒷정리·넘기기·지우기는 루트 `backup.restore`(operator 이상)이고, 만들기는
+  복원처럼 풀 `storage.allocate`·맵 대상 `network.assign`, 넘기기는 대상 `network.assign`도 본다. 복원·켜기·지우기는 리더가 하므로 시험
+  VM의 폴더 권한은 보지 않는다. 감사에 `recovery-check create <이름> (backups …)`·`cancel`·`cleanup`·`promote`·`delete`가 남는다.
+- 경보 조건 `recovery_check_failed`(시험이 `failed`로 끝남, 대상 시험 — 시험을 지우면 풀림, 자세히는 후보마다 까닭)는 기본 규칙이 없어
+  만들어야 알린다:
+
+```bash
+orbivisorctl alert rule create rc-failed --condition recovery_check_failed --severity warning --target ops-mail
+```
+
+웹은 아래 [웹 화면](#웹-화면).
 
 ### S3 객체 잠금 버킷 만들기
 
@@ -961,6 +1162,15 @@ orbivisorctl backup-store verify offsite --wait
   비율·압축률 막대와 평소 값, "오탐으로 표시"). 복원 대화상자는 의심 백업에 경고와 "마지막 깨끗한 백업으로 바꾸기".
 - **보호 › 백업 › 백업 저장소**: 저장소 작성기의 [백업 잠금] 패널과 설정의 "불변 기간(백업 잠금)", 저장소 서랍의 **"랜섬웨어 대비" 카드**(저장소가 강제하는
   불변성 예/아니오, 버킷 버전 관리·객체 잠금 모드·기본 보존, 약한 곳, "시점으로 되돌리기…" — 미리 보기 → 결과 → 저장소 이름 확인).
+- **보호 › 백업 — 복구 지점·복구 시험**(계획 108): 머리의 **"복구 지점 찾기"**(VM 상세 › 스냅샷·백업에도 — 그 VM으로) — VM·"공격 시각
+  이전만"(이 브라우저의 시간대), 새것부터 판정 배지·신뢰도·까닭, 자르는 곳에 "여기부터 위는 의심 뒤" 띠, "권함" 표시, 줄마다 "복원"·
+  "격리 복원"·"부팅 검증", 머리에 "후보 차례로 검증(N개)"(권함부터 깨끗한 것 3개). 검증 대화상자는 풀·노드·기다릴 것·기다림 한도(분,
+  1~60)·격리 네트워크(원본마다 "거품(자동)"이나 고른 네트워크)·"부팅한 VM을 켜 둔 채 남기기"다(안정 시간·`allow_routed_networks`는
+  서버 기본). **"복구 시험" 탭**(`?tab=checks`, 루트 `system.read`): 목록(상태·후보·통과한 백업·시작·걸린 시간), 서랍에 시도마다 단계
+  막대·시험 VM·게스트 OS·주소·까닭과 "시험 취소"·"뒷정리"·"운영으로 넘기기"(네트워크 맵, 확인 문구는 시험 이름)·"콘솔 열기"·지우기.
+  백업 표의 "부팅" 칸(마우스를 올리면 시각·까닭), 백업 서랍의 "부팅 검증" 칸(마지막 결과·게스트 OS·"시험 보기"·"부팅 검증" 단추), 복원
+  대화상자의 "격리된 네트워크에서 켜 보기(격리 복원)" 스위치(켜면 이름·보안 그룹·라이브 복원 대신 거품으로 켜 두는 시험). 경보 규칙 조건
+  "복구 시험 실패"(경보에서 그 시험 서랍으로).
 - **스토리지 풀**: 백업 풀의 "잠금 정책"(줄일 수 없다는 경고). 경보 규칙 조건 "의심 백업(랜섬웨어 징후)". "랜섬웨어 대비" 도움말 판에
   위협 세 줄과 권하는 구성.
 
@@ -974,6 +1184,14 @@ orbivisorctl backup-store verify offsite --wait
 - 되돌리기는 버전 관리 S3 저장소만. 키에 `DeleteObjectVersion`이 있거나 수명 주기 기간이 지났으면 옛 버전이 없다. Orbivisor는 버킷
   설정을 읽어 보이기만 하고 바꾸지 않는다.
 - CI는 SeaweedFS만 — AWS·Wasabi·Ceph RGW의 객체 잠금·되돌리기는 손으로 확인한다.
+- 찾기의 자르기는 탐지에 기댄다 — 탐지가 놓친 공격(천천히 암호화, 풀 백업만 있는 VM)은 자르지 못하므로 공격 시각을 알면 `before`를 준다.
+- 부팅 검증은 요청할 때만이다. 백업 작업마다 저절로 하는 예약 부팅 검증, 콘솔 화면 갈무리, 게스트 안 스크립트·포트 검사는 없다 —
+  "부팅함"은 OS가 뜨고(에이전트가 답하고) 계속 돌았다는 것이지 앱 데이터가 온전하다는 뜻이 아니다. 격리 복원으로 안을 본다.
+- 자동 거품은 SDN(OVN)이 있어야 한다. 없으면 격리 네트워크를 미리 만들어 맵으로 준다. 맵 대상의 격리는 브리지·공급자·라우터·`user`만
+  본다.
+- 시험 VM은 디스크 전체를 복사하는 보통 복원이다 — 큰 VM은 오래 걸리고 풀 공간을 그만큼 쓴다. 도는 시험은 2개까지, VM 하나씩이다(여러
+  VM을 묶은 시험은 DR [시험 장애 조치](#시험-장애-조치)). 원격에 사본만 있는 백업은 그 클러스터에서 시험한다.
+- 넘기기는 이름을 바꾸지 않는다(`<vm>-chk` 그대로) — VM은 꺼진 채 남고, 켜기와 원본 정리는 사람이 한다.
 
 ## 파일 단위 복원
 

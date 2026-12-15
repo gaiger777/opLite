@@ -265,7 +265,8 @@ struct ConditionArgs {
     /// pool_lock_host_conflict(같은 sanlock VG에 같은 host_id), DPM(계획 93) node_wake_failed(깨우지 못한 대기 노드),
     /// 디스크 암호화(계획 103) key_provider_unreachable(키 공급자의 KEK가 없는 노드), 잠금 모드(계획 104)
     /// node_lockdown_overridden(비상 해제·맞추기 오류인 노드), 호스트 신뢰(계획 105) node_untrusted(신뢰되지 않은 노드)·
-    /// node_trust_unapproved(승인을 기다리는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드)
+    /// node_trust_unapproved(승인을 기다리는 노드), 내장 DHCP(계획 107) dhcp_failing(tap에 붙지 못한 노드), 복구 시험(계획 108)
+    /// recovery_check_failed(모든 후보가 부팅 검증에 실패한 시험)
     #[arg(long = "condition", value_name = "KIND", value_parser = parse_sdn_condition)]
     sdn: Option<String>,
     /// `--condition ha_capacity_insufficient`의 문턱: insufficient(못 켜는 HA VM, 기본) 또는 degraded(넘침·규칙 위반도)
@@ -321,6 +322,7 @@ const SDN_CONDITIONS: &[&str] = &[
     "node_untrusted",
     "node_trust_unapproved",
     "dhcp_failing",
+    "recovery_check_failed",
 ];
 
 fn parse_sdn_condition(s: &str) -> Result<String, String> {
@@ -1725,8 +1727,13 @@ mod tests {
             rule_create(&["r", "--condition", "node_lockdown_overridden"]).unwrap()["spec"]["condition"],
             json!({ "kind": "node_lockdown_overridden" })
         );
-        // 계획 105: 호스트 신뢰, 계획 107: 내장 DHCP
-        for kind in ["node_untrusted", "node_trust_unapproved", "dhcp_failing"] {
+        // 계획 105: 호스트 신뢰, 계획 107: 내장 DHCP, 계획 108: 복구 시험
+        for kind in [
+            "node_untrusted",
+            "node_trust_unapproved",
+            "dhcp_failing",
+            "recovery_check_failed",
+        ] {
             assert_eq!(
                 rule_create(&["r", "--condition", kind]).unwrap()["spec"]["condition"],
                 json!({ "kind": kind })

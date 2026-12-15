@@ -271,6 +271,10 @@ pub struct BackupStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub suspicion: Option<crate::backup_suspicion::Suspicion>,
+    /// 마지막 부팅 검증 결과(계획 108 §3.2 — 복구 시험이 늘 마지막 것 하나만 씀). 검증한 적이 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub boot_check: Option<crate::recovery_check::BootCheck>,
 }
 
 impl BackupStatus {
@@ -622,6 +626,7 @@ mod tests {
             lock_reason: None,
             locked_until: None,
             suspicion: None,
+            boot_check: None,
         };
         assert_eq!(
             serde_json::to_value(&ready).unwrap(),
