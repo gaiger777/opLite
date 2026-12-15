@@ -29,7 +29,7 @@
 ## 완료 기준
 - [x] 타입·찾기·상태 기계·boot_check·종류·기능·경보 조건 — 108-1
 - [x] 거품 나눔·API·스케줄러·promote·경보·CLI — 108-2
-- [ ] 웹 찾기·검증·탭·부팅 칸·격리 복원 스위치 — 108-3
+- [x] 웹 찾기·검증·탭·부팅 칸·격리 복원 스위치 — 108-3
 - [ ] 안내서 — 108-4
 - [ ] main 합침·CI·실험실
 
@@ -187,3 +187,42 @@ orbivisor-cluster` 모두 통과(새 `exclusive` 1), `cargo test -p orbivisor-ap
 `cargo test -p orbivisorctl` 493 통과(새 `recovery_check` 5·`cli` 2), data-format 줄 `1 fb23d1f3…`을 더함(옛 판은 기능 `recovery-check`로
 막혀 시험을 만들지 않고, 새 칸 `promote`는 없으면 안 씀) 뒤 `cargo test -p orbivisord --bins data_format` 통과, terraform
 `TestSchemasMatchTheServer`(`ORBIVISOR_OPENAPI`=새 문서) 통과, k8s 스키마 시험은 이 Mac에서 대상 없음, `sh packaging/tests/name-test.sh` 통과.
+
+### 108-3 (2026-12-15)
+커밋: `1261e851` OpenAPI 스키마 이름 겹침 고침, `f40d70d0` 웹.
+
+만든 것:
+- `web/src/backups/recovery/`: `points.ts`(질의 `useRecoveryPoints`·`useRecoveryChecks`(키 `["recovery-checks"]`), 판정·상태 색,
+  `candidates`(깨끗함·오탐을 새것부터 3개 — 서버 `recommended`와 같은 판단), `cutoffIndex`, `beforeSecs`, `sourceNetworks`, `promoteSources`,
+  단계 막대 `STEPS`·`stepOf`), `RecoveryPointsDialog.tsx`, `CheckDialog.tsx`, `RecoveryChecksTab.tsx`, `RecoveryCheckSheet.tsx`,
+  `BootBadge.tsx`(백업 표와 서랍이 함께 씀 — `BackupTable`↔`BackupSheet` 순환을 피해 따로).
+- `BackupsPage`: 머리 "복구 지점 찾기", 탭 "백업"·"복구 시험"(`?tab=checks`, 루트 `system.read` — 없으면 탭 없이 표만). 탭을 바꾸면
+  표의 `q`·`sort`·`guard`를 지운다. `VmBackups`: 백업이 있으면 "복구 지점 찾기"(그 VM 고정).
+- `BackupTable`: "부팅" 칸(배지, 툴팁 = 시각·까닭), `RestoreDialog`를 내보내고 "격리된 네트워크에서 켜 보기(격리 복원)" 스위치 — 켜면
+  이름·네트워크 맵·보안 그룹·라이브 복원을 숨기고 `POST /recovery-checks {backups:[id], pool, keep:true}`(거품 기본) → 그 시험 서랍.
+  `BackupSheet`: "부팅 검증" 칸(마지막 결과·게스트 OS·"시험 보기" 링크·"부팅 검증" 단추).
+- 권한 종류 `recovery-check`(읽기 `system.read`, 쓰기·동작 `backup.restore`), watch 보기 종류(`VIEW_KINDS`·`REFRESH_ON`), 시험 서버 기본
+  `GET /recovery-checks` 빈 목록. 경보 `recovery_check_failed`: `CONDITION_KINDS`(백업 묶음 `isBackupStore` — 노드 거르기 없음), 트리
+  잎·대상 `recovery_check`, 경보 링크 `/backups?tab=checks&open=<id>`, 조건 이름 "복구 시험 실패"/"Recovery check failed", 대응
+  (`alertRunbook`). 오류 번역 7개(`recovery_check_*` 6 + `vm_not_found`), 감사 라우트 이름 5개.
+
+정한 것·계획과 다른 것:
+- **OpenAPI 스키마 겹침(108-1/2 결함)**: 복구 시험의 `CheckState`·`Confidence`가 노드 검사 `CheckState`·흐름 제안 `Confidence`를
+  덮어 `pnpm gen:api` 뒤 웹 형 검사가 깨졌다. 타입 크레이트에서 `schema(as = RecoveryCheckState)`·`schema(as = PointConfidence)`로
+  나누고 `tests/openapi.rs`에 단언을 더했다(직렬화는 그대로).
+- 넘기기 대화상자는 네트워크 맵만(원본 = 거품 맡은 원본 ∪ 고른 격리 네트워크 원본, 기본은 원본 — 바꾼 것만 보냄), 확인 문구 = 시험
+  이름, 설명에 "VM은 시험 이름을 그대로 쓰고 꺼진 채 남는다". 이름 칸은 없다(108-2 그대로).
+- 검증 대화상자는 만들기 흐름(Composer)이 아니라 복원 대화상자와 같은 `FormDialog`(칸이 적고 복원과 나란히 쓰임). 고친 칸만 보낸다
+  (기본: `{backups, pool}`). 기다림 한도는 분으로(1~60), 안정 시간(`settle_secs`)·`allow_routed_networks`는 화면에 두지 않았다(서버 기본).
+- 찾기 대화상자의 동작은 그 대화상자를 닫고 복원·검증 대화상자로 바뀐다(취소해도 찾기로 돌아가지 않음). VM 고르기는 백업이 있는 VM
+  (지운 VM은 백업에 남은 이름)이고 id로 묻는다.
+- 띠 문구는 "여기부터 위는 의심 뒤(…)" — 목록이 새것부터라 띠 위가 의심 뒤다.
+- 시험 서랍의 동작: `pending`·`running` 취소, `kept`(넘기기·뒷정리 요청 없음) 넘기기·뒷정리·콘솔 링크, 끝난 시험 지우기.
+
+시험(2026-12-15, 이 Mac): 새 `backups/recovery/recovery.test.tsx` 13개(찾기 — 띠 자리·권함·판정 배지·before 보냄·axe, 띠 자리 순수
+함수, 동작 단추가 맞는 대화상자를 엶, 검증 요청 바이트 — 기본값·맵·기다림·한도·keep, VM 탭에서 고정 VM, 탭 목록, 상태별 동작·단계
+막대, promote 확인 문구·맵·axe, 지우기·뒷정리, 백업 표 부팅 칸·서랍 칸, 복원 스위치, 오류 번역), 고친 시험: `rule.test.ts` 조건 하나,
+`LiveProvider.test.tsx` watch 종류. `pnpm lint`·`pnpm typecheck`·`pnpm build` 통과, `pnpm vitest run` 357 파일 4226개 중 `LiveProvider`
+하나만 실패 → 고친 뒤 혼자 통과(16). i18n 짝·"그림·지도" 시험 통과. Rust: `cargo fmt --check`, `cargo test -p orbivisor-api --test openapi
+--test recovery_checks`(1·6), `cargo test -p orbivisor-types recovery_check`(36) 통과. terraform 스키마 시험은 다시 돌리지 않았다(이름만 바뀐
+두 스키마는 terraform이 쓰지 않음).
