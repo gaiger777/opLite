@@ -470,3 +470,35 @@ async fn a_full_fleece_breaks_the_read_not_the_guest() {
     assert!(!back.contains("fail"), "{back}");
     hv.stop(id, StopMode::Force).await.unwrap();
 }
+
+/// 계획 98-6 회귀: SELinux로 가른 VM(`svirt_t`/`svirt_tcg_t`와 VM 범주)에서도 플리싱 내보내기가 열린다. NBD 서버의 듣는
+/// 소켓을 opld 문맥으로 만들면 커널이 SCM_RIGHTS에서 그 fd를 버려 `getfd`가 "No file descriptor supplied via
+/// SCM_RIGHTS"로 실패했다(실행 중 백업이 늘 실패). root가 아니거나 SELinux가 꺼졌거나 정책 모듈이 없으면 건너뛴다.
+#[tokio::test]
+async fn fleecing_exports_from_an_selinux_separated_vm() {
+    let tmp = short_tempdir();
+    let mut cfg = config(tmp.path());
+    let tcg = cfg.host.accel == orbivisor_qemu::Accel::Tcg;
+    cfg.mcs = orbivisor_driver::selinux::resolve(&cfg.host.qemu_binary, true, tcg);
+    if !cfg.mcs.is_on() {
+        eprintln!("no SELinux VM separation here ({:?}); skipping", cfg.mcs);
+        return;
+    }
+    let hv = QemuHypervisor::new(cfg).await.unwrap();
+    let d0 = image(tmp.path(), "d0.qcow2", ImageFormat::Qcow2, "64M");
+    let vm = spec(vec![disk(d0, ImageFormat::Qcow2)]);
+    hv.start(&vm, None).await.unwrap();
+    let id = vm.id;
+    let pid = hv.inspect(id).await.unwrap().unwrap().pid;
+    assert!(orbivisor_driver::selinux::categories_of(pid).is_some());
+    guest_write(&hv, id, 0, "write -P 0x11 0 1M").await;
+
+    let req = request(None, "opl-new");
+    let ex = hv.fleece_begin(id, &req).await.unwrap();
+    guest_write(&hv, id, 0, "write -P 0x22 0 64k").await;
+    let mut c0 = client(&ex, 0).await;
+    assert_eq!(c0.read(0, 65536).await.unwrap(), vec![0x11; 65536]);
+    drop(c0);
+    hv.fleece_end(id, &req, true).await.unwrap();
+    hv.stop(id, StopMode::Force).await.unwrap();
+}

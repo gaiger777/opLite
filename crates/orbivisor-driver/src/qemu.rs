@@ -1028,6 +1028,14 @@ impl QemuHypervisor {
         })
     }
 
+    /// 도는 VM `handle`의 QEMU 프로세스 문맥(계획 98-6): 그 QEMU에 넘길 소켓을 이 문맥으로 만든다
+    /// ([`crate::selinux::bind_listener`]). 가르지 않고 띄운 VM이면 None.
+    fn running_process_label(&self, handle: &VmHandle) -> Option<String> {
+        self.config
+            .mcs
+            .process(crate::selinux::categories_of(handle.pid)?)
+    }
+
     fn running_handle(&self, id: Uuid) -> Result<Arc<VmHandle>, DriverError> {
         if let Some(handle) = self.handle(id) {
             return Ok(handle);
@@ -1190,7 +1198,7 @@ impl QemuHypervisor {
         let handle = self.running_handle(id)?;
         let qmp = &handle.qmp;
         if let Some(dir) = crate::migration::unix_socket(host) {
-            return listen_incoming_unix(qmp, self, dir, exports).await;
+            return listen_incoming_unix(&handle, self, dir, exports).await;
         }
         // 받는 쪽은 보내는 쪽이 넘긴 비트맵만 받는다.
         self.setup_migration(qmp, Some(TlsEndpoint::Server), None, None, true, false)
@@ -3960,12 +3968,13 @@ fn mirror_failed(job: &JobInfo) -> DriverError {
 /// `exports`가 있으면 NBD 서버(`nbd.sock`, TLS 없음, 쓰기 가능 내보내기 `disk{i}`)를 띄우고 `migration.sock`에서 받기
 /// 시작한다. 포트는 없으므로 0(NBD가 있으면 `Some(0)`)을 돌려준다.
 async fn listen_incoming_unix(
-    qmp: &QmpClient,
+    handle: &VmHandle,
     hv: &QemuHypervisor,
     dir: &Path,
     exports: &[usize],
 ) -> Result<IncomingPorts, DriverError> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let qmp = &handle.qmp;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -3984,7 +3993,9 @@ async fn listen_incoming_unix(
         .await?;
     let mut nbd = None;
     if !exports.is_empty() {
-        let start = qmp.nbd_server_start_unix(&nbd_path);
+        let label = hv.running_process_label(handle);
+        let listener = crate::selinux::bind_listener(&nbd_path, label.as_deref())?;
+        let start = qmp.nbd_server_start_unix(listener);
         flatten(
             tokio::time::timeout(QMP_TIMEOUT, start).await,
             "QMP nbd-server-start",
