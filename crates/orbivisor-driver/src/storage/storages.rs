@@ -158,6 +158,12 @@ impl Storages {
                 args.push("--target-image-opts");
             }
             args.extend(from.iter().map(String::as_str));
+            // 막 만든 zvol의 udev 링크는 잠시 사라질 수 있어 커널 장치에 쓴다.
+            let path = if Kind::of(dst_pool) == Kind::Zfs {
+                super::zfs::kernel_node(&path, super::zfs::NODE_WAIT).await?
+            } else {
+                path.clone()
+            };
             let dst = match &image {
                 Some(image) => rbd::image_opts(image, None),
                 None => path_str(&path)?.to_string(),
@@ -1673,22 +1679,23 @@ mod tests {
         );
     }
 
-    /// LVM과 ZFS는 다른 백엔드다(원본을 읽어 대상에 새로 써 넣는다).
+    /// LVM과 ZFS는 다른 백엔드다(원본을 읽어 대상에 새로 써 넣는다). zvol에는 udev 링크가 아닌
+    /// 커널 장치로 쓴다.
     #[tokio::test]
     async fn copy_between_lvm_and_zfs_converts_into_new_volume() {
         let tools = tempfile::tempdir().unwrap();
+        let dev = tempfile::tempdir().unwrap();
         let log = Log::default();
         let storages = Storages::new(
             fake_qemu_img(tools.path(), false),
             Arc::new(Recorder::new("file", "/f".as_ref(), &log)),
         )
         .with_lvm_thin(Arc::new(Recorder::new("lvm", "/dev/vg0".as_ref(), &log)))
-        .with_zfs(Arc::new(Recorder::new(
-            "zfs",
-            "/dev/zvol/tank/opl".as_ref(),
-            &log,
-        )));
+        .with_zfs(Arc::new(Recorder::new("zfs", dev.path(), &log)));
         let (src, dst, raw) = (Uuid::now_v7(), Uuid::now_v7(), ImageFormat::Raw);
+        let zd = dev.path().join("zd0");
+        std::fs::write(&zd, b"").unwrap();
+        std::os::unix::fs::symlink(&zd, dev.path().join(dst.to_string())).unwrap();
         storages
             .copy_volume(
                 &lvm_pool(),
@@ -1711,8 +1718,8 @@ mod tests {
             ]
         );
         let args = std::fs::read_to_string(tools.path().join("args")).unwrap();
-        let dst_path = format!("/dev/zvol/tank/opl/{dst}");
-        assert_eq!(args.lines().last(), Some(dst_path.as_str()));
+        let zd = std::fs::canonicalize(&zd).unwrap();
+        assert_eq!(args.lines().last(), zd.to_str());
     }
 
     /// RBD 이미지는 경로가 없으므로 `qemu-img`에 옵션 문자열로 준다: 대상은 `--target-image-opts`
