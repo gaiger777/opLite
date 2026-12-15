@@ -36,7 +36,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 - [x] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
 - [x] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
 - [ ] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
-- [ ] 안내서 — 107-5
+- [x] 안내서 — 107-5
 - [ ] main 합침·CI·실험실
 
 ## 주의(앞 계획에서 배운 것)
@@ -239,3 +239,24 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
   함수를 부른다.
 - 107-1 겹침 검사 고침(7999702b): 바꾸기에서 쥔 값을 빼기 전에 같은 spec 안 겹침을 본다(쥔 주소를 NIC 둘에 넣는 바꾸기 거절).
 - data-format: 107-2·107-3 줄을 둘 다 두고 합친 지문을 한 줄 더함.
+
+### 107-5 (2026-12-15)
+- `docs/guide/network.md` 머리에 "영역·네트워크·서브넷" 절: 개념 그림(코드 블록 글 그림 — 안내서에 그림 파일·mermaid가 없어 그 꼴), 영역 넷 표
+  (뒷받침·태그·주소를 주는 것·쓸 수 있는 때·네트워크 만드는 권한), `zone` 명령 예와 목록 열, 키퍼의 자동 영역(이름 규칙·`-2`·감사
+  `network-zone.auto`), 영역으로 만들기(펼침·태그·오류·VNI 겹침), 주소 셋(DHCP·고정·관리 안 함 표, `--subnet` 낱말, 커널 서브넷 제약,
+  게이트웨이는 준 경우만, bridge 비관리자 풀 안, 이미 쓰는 네트워크에 서브넷을 더하면 포트 보안이 곧 켜진다는 주의), 내장 DHCP(tap 위·그 NIC
+  주소만·옵션·DHCP 가드로 바깥 LAN DHCP와 함께·`status.dhcp`·`kernel_dhcp_unsupported`·경보), 포트 보안(nft 줄의 뜻, 주소 없는 체계는
+  `0.0.0.0`·링크 로컬만, 배치 `status.firewall`), 요구·섞인 판(`network-zones`·`kernel-ipam` 409, `kernel-dhcp` 노드별), CLI·API·오류 코드 표,
+  Proxmox·NSX 견주기 표, 아직 없는 것. 계획표의 평평한 `{name, zone, tag, subnets, folder}` 대신 실제 꼴 `{name, zone, tag?, spec?:{subnets,
+  folder, mtu}}`, `network show` 대신 `network list` ZONE 열, 오류 `zone_backing_in_use`를 적음.
+- 기존 절 고침: VXLAN 네트워크(영역 말, `--zone vxlan` 예, 목록 ZONE·SUBNETS 열, VNI Raft 키, 한계에서 IPAM·DHCP 뺌), 물리 네트워크(영역과
+  사슬의 이음 한 단락 — 제목·앵커 그대로, 바깥 링크 둘), 보안 그룹(그룹 없는 주소 NIC는 검사만, 늘 막는 것에 IP·ARP 위조 한 줄, 한계,
+  스케줄러), SDN 머리(영역 이름)·Neutron/Proxmox 표의 IPAM·DHCP 줄, 네트워크와 서브넷(`--zone overlay` 예·목록 ZONE 열·`PATCH`가 단순
+  네트워크도·웹 문구), VM NIC 주소(`ips_without_subnet`·`cloud_init_managed_nic`, 커널 NIC cloud-init), 공급자 목록 ZONE 열, SDN NIC 보안
+  그룹 표의 IP 위조 줄, 버전이 섞인 클러스터에 계획 107 단락.
+- `cluster.md` 기본 안전 규칙 28 → 29, 깔리는 기능 문(`kernel-ipam`), 표에 `default-dhcp-failing`(warning·300초). `declarative.md` 표에
+  `NetworkZone`(`300-network-zones.yaml`, 적용 차례 네트워크 앞 — `ORDER` 확인). `docs/index.md` 진행 줄·설계·계획 줄. README 그대로.
+- 웹 문구(영역 탭·작성기 [영역]·[태그]·[주소] 패널, VXLAN·SDN 절의 "[영역] 카드")는 107-4 계획표대로 적었다 — 107-4가 합쳐진 뒤 화면 이름이
+  다르면 고칠 것.
+- 링크 검사: 이 저장소에 검사 스크립트가 없어 GitHub 앵커 규칙으로 상대 링크·앵커를 보는 작은 파이썬으로 `docs/guide/*.md`·`docs/index.md`·
+  README를 봄 — 새로 깨진 것 0(전부터 있던 `web-ui.md`·`vms.md`의 5건은 그대로, 이 단계와 무관).
