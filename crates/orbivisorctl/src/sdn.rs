@@ -791,14 +791,14 @@ fn chassis_rows(view: &Value) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `--subnet CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D][,ipv6-mode=MODE]
+/// `--subnet CIDR[,dhcp|static][,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D][,ipv6-mode=MODE]
 /// [,description=TEXT]`의 서브넷(검증은 서버가 한다). `floating`은 공급자 네트워크의 유동 IP 풀, `ipv6-mode`는 `slaac`·
 /// `dhcpv6-stateful`·`dhcpv6-stateless`(계획 66)다.
 pub(crate) fn parse_subnet(s: &str) -> Result<Subnet, String> {
     let bad = |why: &str| {
         format!(
-            "invalid subnet {s:?}: {why}; use CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D]\
-             [,floating=A-B+C-D][,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]"
+            "invalid subnet {s:?}: {why}; use CIDR[,dhcp|static][,gateway=IP][,dhcp=on|off][,dns=IP+IP]\
+             [,pool=A-B+C-D][,floating=A-B+C-D][,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]"
         )
     };
     let ranges = |value: &str, what: &str| -> Result<Vec<Value>, String> {
@@ -816,9 +816,21 @@ pub(crate) fn parse_subnet(s: &str) -> Result<Subnet, String> {
     let cidr = parts.next().unwrap_or_default();
     let mut v = json!({ "cidr": cidr });
     for part in parts {
+        // 계획 107: 주소 주기 낱말(`dhcp` — 내장·OVN DHCP, `static` — cloud-init 고정 주소)
+        match part {
+            "dhcp" => {
+                v["dhcp"] = json!(true);
+                continue;
+            }
+            "static" => {
+                v["dhcp"] = json!(false);
+                continue;
+            }
+            _ => {}
+        }
         let (key, value) = part.split_once('=').ok_or_else(|| bad("missing '='"))?;
         match key {
-            "gateway" => v["gateway"] = json!(value),
+            "gateway" | "gw" => v["gateway"] = json!(value),
             "dhcp" => {
                 v["dhcp"] = json!(match value {
                     "on" | "true" => true,
@@ -847,11 +859,12 @@ pub(crate) fn parse_subnet(s: &str) -> Result<Subnet, String> {
 
 #[derive(Subcommand)]
 pub(crate) enum SubnetCmd {
-    /// SDN 네트워크에 서브넷을 더한다(주소 체계마다 하나). 주소가 하나도 없는 NIC(켜진 VM 포함)는 서버가 새 서브넷의
-    /// 주소를 준다(모두 줄 수 없으면 409 `ip_exhausted`). 주소가 있는 NIC에 빠진 체계는 `network ips NAME --fill`로 채운다.
+    /// 네트워크에 서브넷을 더한다(주소 체계마다 하나 — 계획 107부터 브리지·VXLAN 네트워크도, IPv6는 고정만). 주소가
+    /// 하나도 없는 NIC(켜진 VM 포함)는 서버가 새 서브넷의 주소를 준다(모두 줄 수 없으면 409 `ip_exhausted`). 주소가 있는
+    /// NIC에 빠진 체계는 `network ips NAME --fill`로 채운다.
     Add {
         network: String,
-        #[arg(value_name = "CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B]", value_parser = parse_subnet)]
+        #[arg(value_name = "CIDR[,dhcp|static][,gateway=IP][,dns=IP+IP][,pool=A-B]", value_parser = parse_subnet)]
         subnet: Subnet,
     },
     /// 서브넷의 DHCP·DNS·풀·설명을 바꾼다(CIDR·게이트웨이는 바꿀 수 없다). 준 칸만 바꾼다.

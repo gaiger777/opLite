@@ -93,7 +93,7 @@ async fn sdn_nics_get_addresses_from_the_subnets() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "ips_without_sdn");
+    assert_eq!(body["code"], "ips_without_subnet");
     let (status, c) = admin.post("/vms", given("c", "10.10.0.6")).await;
     assert_eq!(status, StatusCode::CREATED, "{c}");
     assert_eq!(
@@ -106,7 +106,7 @@ async fn sdn_nics_get_addresses_from_the_subnets() {
     req["spec"]["cloud_init"] = json!({ "networks": [{ "ipv4": { "mode": "dhcp" } }] });
     let (status, body) = admin.post("/vms", req).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "cloud_init_sdn_nic");
+    assert_eq!(body["code"], "cloud_init_managed_nic");
 
     // /29에는 다섯(.2~.6)이 있다: .4, .5를 쓰면 다 찬다.
     for name in ["e", "f"] {

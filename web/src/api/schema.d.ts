@@ -4125,6 +4125,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/network-zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 영역 목록(셈한 쓰임과 함께). 루트 `system.read` 또는 공간 구성원. */
+        get: operations["list_network_zones"];
+        put?: never;
+        /**
+         * 영역을 만든다(관리자). 한 뒷받침에 영역 하나다(같은 브리지·physnet, vxlan·overlay는 클러스터에 하나): 이미 있으면 409
+         *     `zone_backing_in_use`.
+         */
+        post: operations["create_network_zone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/network-zones/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 영역 하나(셈한 쓰임과 함께) */
+        get: operations["get_network_zone"];
+        /**
+         * 영역을 바꾼다(관리자): `description`·`mtu`·`tags`만. 뒷받침을 바꾸면 409 `zone_immutable`. 이미 있는 네트워크는 그대로다
+         *     (MTU·태그 범위는 새 네트워크의 기본값이다).
+         */
+        put: operations["update_network_zone"];
+        post?: never;
+        /**
+         * 영역을 지운다(관리자). 이 영역의 네트워크(뒷받침이 같은 네트워크)가 있으면 409 `zone_in_use`(`details.networks` — 수).
+         *     자동으로 만든 영역도 네트워크가 남아 있으면 리더가 다시 만든다.
+         */
+        delete: operations["delete_network_zone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/networks": {
         parameters: {
             query?: never;
@@ -4138,11 +4184,18 @@ export interface paths {
          * 노드에 미리 만든 Linux 브리지를 가리키거나 orbivisord가 만드는 VXLAN 네트워크, 또는 OVN 논리 스위치인 SDN
          *     네트워크(`sdn`, 서브넷 `subnets` — 계획 65). 이름 `user`와 브리지 `br-int`는 예약되어 있다. SDN 네트워크는 폴더의
          *     `network.config`로 만들고, SDN(OVN)이 세워지지 않았으면 409 `sdn_not_ready`, 서브넷 검증은 400 `invalid_subnet`.
-         *     VNI가 다른 네트워크와 겹치면 409 `vni_in_use`(동시에 만드는 두 요청의 경쟁은 막지 않는다).
+         *     VNI가 다른 네트워크와 겹치면 409 `vni_in_use`(동시에 만드는 두 요청은 Raft 겹침 키 `vni`가 막는다 — 계획 107. 옛 노드가
+         *     남은 섞인 판에서는 옛 노드가 쓰기를 적용할 때 키를 모르므로 그 경쟁만 남는다).
          * @description 공급자(외부) 네트워크(`sdn.provider {physnet, vlan}` — 계획 66 §8)는 노드의 물리 망에 붙으므로 루트 `cluster.admin`이고,
          *     같은 physnet·VLAN의 공급자 네트워크가 있으면 409 `physnet_conflict`다. 공급자 네트워크와 서브넷의 `floating_pools`·
          *     `ipv6_mode`는 모든 노드가 `sdn-routing`을 알아야 한다(409 `cluster_upgrading`, 검증보다 먼저). physnet이 준비된 노드가
          *     없어도 만들고 `orbivisor-warning`으로 알린다.
+         *
+         *     영역 꼴(계획 107 §3, 기능 `network-zones`): 본문 `zone`(영역 이름)과 `tag`(bridge·physnet은 VLAN — 없으면 태그 없음,
+         *     vxlan은 VNI — 없으면 영역 범위의 빈 VNI, overlay는 없음)를 주면 `spec`에는 `subnets`·`folder`·`mtu`만 준다(뒷받침 칸을
+         *     함께 주면 400 `zone_with_backing`). 서버가 지금 꼴로 펼쳐 저장한다(영역 칸은 저장하지 않는다). 없는 영역은 404
+         *     `zone_not_found`, 쓸 수 없는 영역은 409 `zone_unusable`(`details.reason`). 커널 네트워크(bridge·vxlan)의 `subnets`는
+         *     모든 노드가 `kernel-ipam`을 알아야 한다(409 `cluster_upgrading`).
          */
         post: operations["create_network"];
         delete?: never;
@@ -4169,13 +4222,14 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * SDN 네트워크의 서브넷을 바꾼다(`If-Match`로 리비전 확인): 서브넷 더하기, `dns_servers`·`pools`·`dhcp` 바꾸기, 쓰는
-         *     NIC가 없는 서브넷 빼기. 서브넷을 더하면 그 네트워크에서 주소가 하나도 없는 NIC(켜진 VM 포함)가 새 서브넷의 주소를
+         * 네트워크의 서브넷을 바꾼다(`If-Match`로 리비전 확인 — 계획 107부터 커널 네트워크(bridge·vxlan)도, 모든 노드가
+         *     `kernel-ipam`을 알 때, bridge는 루트 `cluster.admin`): 서브넷 더하기, `dns_servers`·`pools`·`dhcp` 바꾸기, 쓰는 NIC가
+         *     없는 서브넷 빼기. 서브넷을 더하면 그 네트워크에서 주소가 하나도 없는 NIC(켜진 VM 포함)가 새 서브넷의 주소를
          *     받는다(리뷰 2 N-4 — 서브넷이 있는 네트워크의 주소 없는 NIC는 OVN 포트가 꺼진다. 켜진 게스트는 다음 DHCP 갱신에서 받는다).
          *     그만큼 빈 주소가 없으면 409 `ip_exhausted`(아무것도 바꾸지 않음). 이미 주소가 있는 NIC에 빠진 체계는 채우지 않는다
-         *     (`orbivisorctl network ips NAME --fill`). 풀을 줄여도 이미 준 풀 밖 주소는 남는다. 단순 네트워크면 409
-         *     `network_immutable`, 서브넷 검증·`gateway` 바꾸기는 400 `invalid_subnet`, 빼는 서브넷의 주소를 쓰는 VM이 있으면 409
-         *     `subnet_in_use`(부른 사용자가 읽을 수 없는 VM은 수로만), 옛 노드가 남았으면 409 `cluster_upgrading`. 네트워크를 쓴 뒤
+         *     (`orbivisorctl network ips NAME --fill`). 풀을 줄여도 이미 준 풀 밖 주소는 남는다. 뒷받침 칸(브리지·VLAN·VNI·공급자)은
+         *     이 경로로 바꿀 수 없다(본문에 칸이 없다). 서브넷 검증·`gateway` 바꾸기는 400 `invalid_subnet`, 빼는 서브넷의 주소를 쓰는
+         *     VM이 있으면 409 `subnet_in_use`(부른 사용자가 읽을 수 없는 VM은 수로만), 옛 노드가 남았으면 409 `cluster_upgrading`. 네트워크를 쓴 뒤
          *     채우지 못한 VM(그새 바뀜)은 응답 헤더 `orbivisor-warning`으로 알린다.
          */
         patch: operations["patch_network"];
@@ -4192,8 +4246,8 @@ export interface paths {
          * SDN 네트워크의 주소: 서브넷마다 크기·사용·남음(모든 VM), NIC마다 VM·MAC·주소와 OVN 논리 포트의 `up`·바인딩
          *     노드(API 노드가 NB·SB 팔로어에서도 읽는다 — 못 읽으면 `live` null과 `live_error`). 네트워크 읽기 권한. NIC 목록은
          *     부른 사용자가 읽을 수 있는 VM의 것뿐이고 나머지는 `hidden` 수로만 알린다(리뷰 1 I-1 — 네트워크를 함께 쓰는 다른
-         *     폴더의 VM 이름·주소를 드러내지 않게). `live=false`면 OVN을 읽지 않는다(목록의 사용률). 단순 네트워크면 409
-         *     `network_immutable`.
+         *     폴더의 VM 이름·주소를 드러내지 않게). `live=false`면 OVN을 읽지 않는다(목록의 사용률). 커널 네트워크(계획 107)는 OVN
+         *     포트가 없어 `live`를 채우지 않는다. 서브넷 없는 커널 네트워크면 409 `network_immutable`.
          */
         get: operations["network_ips"];
         put?: never;
@@ -11449,36 +11503,23 @@ export interface components {
                 restricted?: boolean;
             };
         };
-        CreateRequest_NetworkSpec: {
+        CreateRequest_NetworkZoneSpec: {
             labels?: {
                 [key: string]: string;
             };
             name: string;
-            /** @description `bridge`·`vxlan`·`sdn` 중 정확히 하나를 쓴다. */
             spec: {
-                /** @description 노드에 미리 만들어 둔 Linux 브리지 이름(예: `vmbr0`) */
-                bridge?: string;
-                /**
-                 * Format: uuid
-                 * @description 든 네트워크 폴더(계획 62, `Folder` id). 없으면 네트워크 트리의 루트이고 쓰지 않아 옛 노드도 네트워크를 푼다.
-                 */
-                folder?: string;
+                /** @description 영역의 뒷받침. 만든 뒤 바꿀 수 없다. */
+                backing: components["schemas"]["ZoneBacking"];
+                /** @description 200자 이하 */
+                description?: string;
                 /**
                  * Format: int32
-                 * @description VXLAN·SDN 네트워크의 MTU(1280~9000, 기본 1450·1442). `vxlan`·`sdn`과만 쓴다.
+                 * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
                  */
                 mtu?: number;
-                /** @description OVN 논리 스위치(Geneve)로 만드는 SDN 네트워크(계획 65). 없으면 쓰지 않아 옛 노드도 네트워크를 푼다. */
-                sdn?: components["schemas"]["SdnNet"];
-                /** @description SDN 네트워크의 서브넷(주소 체계마다 하나까지, 계획 65). `sdn`과만 쓰고 비면 쓰지 않는다. */
-                subnets?: components["schemas"]["Subnet"][];
-                /**
-                 * Format: int32
-                 * @description VLAN 태그(1~4094). `bridge`와만 쓰고, 브리지가 VLAN-aware(`vlan_filtering 1`)여야 한다.
-                 */
-                vlan?: number | null;
-                /** @description orbivisord가 모든 노드에 브리지 `oplv<vni>`와 VXLAN 장치 `oplx<vni>`를 만드는 네트워크 */
-                vxlan?: components["schemas"]["Vxlan"];
+                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                tags?: components["schemas"]["TagRange"];
             };
         };
         CreateRequest_NodeGroupSpec: {
@@ -11984,6 +12025,17 @@ export interface components {
              * @description 그날의 대표값. 4칸 중 3칸 이상 알지 못하면 없다.
              */
             value?: number | null;
+        };
+        /** @description 노드 내장 DHCP의 상태(`NodeStatus.dhcp`, 계획 107 §5.3) */
+        DhcpStatus: {
+            /** @description 소켓을 열지 못한 tap마다 `<tap>: <까닭>`. 없으면 쓰지 않는다. */
+            errors?: string[];
+            /**
+             * Format: int32
+             * @description 답하고 있는 tap 수
+             * @default 0
+             */
+            serving: number;
         };
         /** @enum {string} */
         Direction: "in" | "out";
@@ -16694,7 +16746,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -17003,6 +17055,62 @@ export interface components {
                 source: components["schemas"]["CatalogSource"];
                 /** @description 이 이미지 URL에서 받아 준비된 볼륨 이름(끝난 `volume-download` Task의 결과, 이름 순) */
                 volumes: string[];
+            })[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_NetworkZoneView: {
+            items: ({
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                spec: {
+                    /** @description 영역의 뒷받침. 만든 뒤 바꿀 수 없다. */
+                    backing: components["schemas"]["ZoneBacking"];
+                    /** @description 200자 이하 */
+                    description?: string;
+                    /**
+                     * Format: int32
+                     * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
+                     */
+                    mtu?: number;
+                    /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                    tags?: components["schemas"]["TagRange"];
+                };
+                /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
+                status: Record<string, never>;
+            } & {
+                /**
+                 * Format: int32
+                 * @description 이 영역의 네트워크 수(뒷받침이 같은 네트워크 — 읽을 수 없는 것도 센다)
+                 */
+                networks: number;
+                /**
+                 * Format: int32
+                 * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis가
+                 *     준비된 노드, physnet은 그 physnet이 준비된 노드(위트니스 빼고)
+                 */
+                nodes_ready: number;
+                /**
+                 * Format: int32
+                 * @description 위트니스가 아닌 노드 수
+                 */
+                nodes_total: number;
+                /** @description 쓸 수 없는 까닭(`usable`이 거짓일 때만) */
+                reason?: components["schemas"]["ZoneUnusable"];
+                /** @description 이 영역에 네트워크를 만들 수 있는지 */
+                usable: boolean;
+                /** @description bridge 영역만: 브리지가 있는 모든 노드에서 VLAN-aware(`vlan_filtering 1`)인지 — 태그 네트워크를 만들 수 있는지 */
+                vlan_aware?: boolean;
             })[];
             /** Format: int64 */
             revision: number;
@@ -18063,7 +18171,10 @@ export interface components {
                     mtu?: number;
                     /** @description OVN 논리 스위치(Geneve)로 만드는 SDN 네트워크(계획 65). 없으면 쓰지 않아 옛 노드도 네트워크를 푼다. */
                     sdn?: components["schemas"]["SdnNet"];
-                    /** @description SDN 네트워크의 서브넷(주소 체계마다 하나까지, 계획 65). `sdn`과만 쓰고 비면 쓰지 않는다. */
+                    /**
+                     * @description 서브넷(주소 체계마다 하나까지, 계획 65). 비면 쓰지 않는다. 계획 107부터 bridge·vxlan 네트워크도 갖는다(IPv6는
+                     *     고정 주소만).
+                     */
                     subnets?: components["schemas"]["Subnet"][];
                     /**
                      * Format: int32
@@ -18214,6 +18325,11 @@ export interface components {
                      *     옛 노드는 무시한다.
                      */
                     crypto?: components["schemas"]["NodeCrypto"];
+                    /**
+                     * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
+                     *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
+                     */
+                    dhcp?: components["schemas"]["DhcpStatus"];
                     /**
                      * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                      *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -19843,11 +19959,11 @@ export interface components {
             spec: components["schemas"]["HaGroupSpec"];
         };
         /**
-         * @description 매니페스트로 다루는 종류(스물아홉). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+         * @description 매니페스트로 다루는 종류(서른). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
          *     내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
          * @enum {string}
          */
-        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup";
+        ManifestKind: "Vm" | "Volume" | "Network" | "Router" | "FloatingIp" | "SecurityGroup" | "LoadBalancer" | "StoragePool" | "Folder" | "PlacementRule" | "HaGroup" | "HaCheck" | "BackupJob" | "BackupStore" | "Remote" | "Grant" | "AccessRole" | "Group" | "AlertRule" | "NotificationTarget" | "Realm" | "Settings" | "Certificate" | "AcmeAccount" | "AcmeDns" | "NodeHardware" | "NodePower" | "GpuPool" | "NodeGroup" | "NetworkZone";
         /** @description 내보낸 매니페스트와 그때의 revision */
         ManifestList: {
             documents: components["schemas"]["Manifest"][];
@@ -19887,6 +20003,14 @@ export interface components {
             kind: "Network";
             metadata: components["schemas"]["ManifestMetadata"];
             spec: components["schemas"]["NetworkSpec"];
+        };
+        ManifestNetworkZone: {
+            /** @enum {string} */
+            apiVersion: "orbivisor.io/v1";
+            /** @enum {string} */
+            kind: "NetworkZone";
+            metadata: components["schemas"]["ManifestMetadata"];
+            spec: components["schemas"]["NetworkZoneSpec"];
         };
         /** @description NIC 하나에 걸 그룹(선언형 VM 문서는 스펙 통째라 만들지 않고 표로 준다) */
         ManifestNic: {
@@ -20420,6 +20544,26 @@ export interface components {
             /** Format: int32 */
             vlan?: number;
         };
+        /**
+         * @description `POST /networks`의 본문: 지금 꼴(`spec`에 뒷받침 칸)이거나 영역 꼴(`zone`·`tag`, `spec`에는 `subnets`·`folder`·`mtu`만 —
+         *     계획 107 §3)
+         */
+        NetworkCreateRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 네트워크 스펙. 영역 꼴이면 뒷받침 칸(`bridge`·`vlan`·`vxlan`·`sdn`) 없이 `subnets`·`folder`·`mtu`만(없어도 된다). */
+            spec?: components["schemas"]["NetworkSpec"];
+            /**
+             * Format: int32
+             * @description 영역 꼴의 태그: bridge·physnet 영역은 VLAN(1~4094, 없으면 태그 없음), vxlan 영역은 VNI(1~16777215, 없으면 영역
+             *     범위에서 비어 있는 가장 작은 VNI), overlay 영역은 받지 않는다.
+             */
+            tag?: number;
+            /** @description 네트워크 영역 이름(계획 107). 주면 서버가 영역의 뒷받침과 `tag`로 스펙을 펼친다. */
+            zone?: string;
+        };
         /** @description `GET /networks/{key}/ips` */
         NetworkIps: {
             /** @description 템플릿이 아닌 VM의 이 네트워크 NIC마다(VM 이름, NIC 순). 부른 사용자가 읽을 수 있는 VM의 것만 있다. */
@@ -20506,7 +20650,7 @@ export interface components {
             /** @description VM NIC마다의 계획과 상태(만들 때 계획을 적고 Task가 고친다) */
             vms?: components["schemas"]["VmMove"][];
         };
-        /** @description `PATCH /networks/{key}`: SDN 네트워크의 서브넷 목록 전체(계획 65 §9) */
+        /** @description `PATCH /networks/{key}`: 네트워크의 서브넷 목록 전체(계획 65 §9 — 계획 107부터 bridge·vxlan 네트워크도) */
         NetworkPatch: {
             /**
              * @description 새 서브넷 목록. 이미 있는 서브넷(같은 `cidr`)은 `gateway`를 바꿀 수 없고 `dns_servers`·`pools`·`dhcp`·
@@ -20530,7 +20674,10 @@ export interface components {
             mtu?: number;
             /** @description OVN 논리 스위치(Geneve)로 만드는 SDN 네트워크(계획 65). 없으면 쓰지 않아 옛 노드도 네트워크를 푼다. */
             sdn?: components["schemas"]["SdnNet"];
-            /** @description SDN 네트워크의 서브넷(주소 체계마다 하나까지, 계획 65). `sdn`과만 쓰고 비면 쓰지 않는다. */
+            /**
+             * @description 서브넷(주소 체계마다 하나까지, 계획 65). 비면 쓰지 않는다. 계획 107부터 bridge·vxlan 네트워크도 갖는다(IPv6는
+             *     고정 주소만).
+             */
             subnets?: components["schemas"]["Subnet"][];
             /**
              * Format: int32
@@ -20549,6 +20696,73 @@ export interface components {
             networks: components["schemas"]["TopoNetwork"][];
             routers: components["schemas"]["TopoRouter"][];
             vms: components["schemas"]["TopoVm"][];
+        };
+        NetworkZoneSpec: {
+            /** @description 영역의 뒷받침. 만든 뒤 바꿀 수 없다. */
+            backing: components["schemas"]["ZoneBacking"];
+            /** @description 200자 이하 */
+            description?: string;
+            /**
+             * Format: int32
+             * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
+             */
+            mtu?: number;
+            /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+            tags?: components["schemas"]["TagRange"];
+        };
+        /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
+        NetworkZoneStatus: Record<string, never>;
+        /** @description 영역과 셈한 쓰임(저장하지 않는다) */
+        NetworkZoneView: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            spec: {
+                /** @description 영역의 뒷받침. 만든 뒤 바꿀 수 없다. */
+                backing: components["schemas"]["ZoneBacking"];
+                /** @description 200자 이하 */
+                description?: string;
+                /**
+                 * Format: int32
+                 * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
+                 */
+                mtu?: number;
+                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                tags?: components["schemas"]["TagRange"];
+            };
+            /** @description 지금은 칸이 없다(노드 준비·네트워크 수는 API가 노드 상태에서 셈해 보인다 — 설계 §2.4). */
+            status: Record<string, never>;
+        } & {
+            /**
+             * Format: int32
+             * @description 이 영역의 네트워크 수(뒷받침이 같은 네트워크 — 읽을 수 없는 것도 센다)
+             */
+            networks: number;
+            /**
+             * Format: int32
+             * @description 이 영역을 쓸 수 있는 노드 수: bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis가
+             *     준비된 노드, physnet은 그 physnet이 준비된 노드(위트니스 빼고)
+             */
+            nodes_ready: number;
+            /**
+             * Format: int32
+             * @description 위트니스가 아닌 노드 수
+             */
+            nodes_total: number;
+            /** @description 쓸 수 없는 까닭(`usable`이 거짓일 때만) */
+            reason?: components["schemas"]["ZoneUnusable"];
+            /** @description 이 영역에 네트워크를 만들 수 있는지 */
+            usable: boolean;
+            /** @description bridge 영역만: 브리지가 있는 모든 노드에서 VLAN-aware(`vlan_filtering 1`)인지 — 태그 네트워크를 만들 수 있는지 */
+            vlan_aware?: boolean;
         };
         /** @description VM NIC 하나의 그룹 목록을 이것으로 */
         NicChange: {
@@ -21628,6 +21842,11 @@ export interface components {
              *     옛 노드는 무시한다.
              */
             crypto?: components["schemas"]["NodeCrypto"];
+            /**
+             * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
+             *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
+             */
+            dhcp?: components["schemas"]["DhcpStatus"];
             /**
              * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
              *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -25292,7 +25511,10 @@ export interface components {
                 mtu?: number;
                 /** @description OVN 논리 스위치(Geneve)로 만드는 SDN 네트워크(계획 65). 없으면 쓰지 않아 옛 노드도 네트워크를 푼다. */
                 sdn?: components["schemas"]["SdnNet"];
-                /** @description SDN 네트워크의 서브넷(주소 체계마다 하나까지, 계획 65). `sdn`과만 쓰고 비면 쓰지 않는다. */
+                /**
+                 * @description 서브넷(주소 체계마다 하나까지, 계획 65). 비면 쓰지 않는다. 계획 107부터 bridge·vxlan 네트워크도 갖는다(IPv6는
+                 *     고정 주소만).
+                 */
                 subnets?: components["schemas"]["Subnet"][];
                 /**
                  * Format: int32
@@ -25435,6 +25657,11 @@ export interface components {
                  *     옛 노드는 무시한다.
                  */
                 crypto?: components["schemas"]["NodeCrypto"];
+                /**
+                 * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
+                 *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
+                 */
+                dhcp?: components["schemas"]["DhcpStatus"];
                 /**
                  * @description 이 노드의 orbivisord가 아는 기능(예: `node-drain`). 노드가 등록할 때 쓴다(옛 노드는 비어 있다). 새 기능을
                  *     쓰는 API는 모든 노드가 그 기능을 적었는지 본다(버전이 섞여도 된다).
@@ -29027,6 +29254,13 @@ export interface components {
             /** @description 사람이 읽는 까닭 */
             reason: string;
         };
+        /** @description 태그 범위(양 끝 포함) */
+        TagRange: {
+            /** Format: int32 */
+            end: number;
+            /** Format: int32 */
+            start: number;
+        };
         /** @description 넘겨받기 본문 */
         TakeOverRequest: {
             /** @description 주인의 하트비트가 24시간 안이어도 넘겨받는다(옛 주인이 아직 살아 있으면 두 클러스터가 서로의 백업을 지울 수 있다). */
@@ -30220,6 +30454,28 @@ export interface components {
                 nofailback?: boolean;
                 /** @description 켜면 그룹 밖 노드에는 놓지 않는다(놓을 곳이 없으면 켜지 않는다). */
                 restricted?: boolean;
+            };
+        };
+        UpdateRequest_NetworkZoneSpec: {
+            /**
+             * @description 바꾼 뒤의 레이블 전체. 없거나 `null`이면 레이블이 없다(GET은 빈 레이블을 빼므로 읽어 다시 쓰는 클라이언트가
+             *     `null`을 보낼 수 있다).
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            spec: {
+                /** @description 영역의 뒷받침. 만든 뒤 바꿀 수 없다. */
+                backing: components["schemas"]["ZoneBacking"];
+                /** @description 200자 이하 */
+                description?: string;
+                /**
+                 * Format: int32
+                 * @description 새 네트워크의 기본 MTU(vxlan·overlay만, 1280~9000). 없으면 종류 기본(1450·1442)이다.
+                 */
+                mtu?: number;
+                /** @description 태그를 자동으로 고를 범위(bridge·physnet은 VLAN 1~4094, vxlan은 VNI 1~16777215). 없으면 종류 전체다. */
+                tags?: components["schemas"]["TagRange"];
             };
         };
         UpdateRequest_NodeGroupSpec: {
@@ -32578,6 +32834,27 @@ export interface components {
             /** Format: int64 */
             xid: number;
         };
+        /** @description 영역의 뒷받침(`kind`로 가름) */
+        ZoneBacking: {
+            bridge: string;
+            /** @enum {string} */
+            kind: "bridge";
+        } | {
+            /** @enum {string} */
+            kind: "vxlan";
+        } | {
+            /** @enum {string} */
+            kind: "overlay";
+        } | {
+            /** @enum {string} */
+            kind: "physnet";
+            physnet: string;
+        };
+        /**
+         * @description 영역을 지금 쓸 수 없는 까닭(설계 §2.4)
+         * @enum {string}
+         */
+        ZoneUnusable: "sdn_not_ready" | "bridge_missing" | "physnet_missing";
     };
     responses: never;
     parameters: never;
@@ -41329,6 +41606,161 @@ export interface operations {
             };
         };
     };
+    list_network_zones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_NetworkZoneView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_network_zone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_NetworkZoneSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkZoneView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_network_zone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkZoneView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_network_zone: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest_NetworkZoneSpec"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkZoneView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_network_zone: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: number | null;
+            };
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_networks: {
         parameters: {
             query?: {
@@ -41368,7 +41800,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateRequest_NetworkSpec"];
+                "application/json": components["schemas"]["NetworkCreateRequest"];
             };
         };
         responses: {

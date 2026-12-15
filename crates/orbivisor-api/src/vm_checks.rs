@@ -58,14 +58,14 @@ pub(crate) fn area_of(code: &str) -> &'static str {
         "mac_in_use"
         | "ip_in_use"
         | "ip_exhausted"
-        | "ips_without_sdn"
+        | "ips_without_subnet"
         | "invalid_qos"
         | "qos_dscp_needs_sdn"
         | "qos_unsupported"
         | "firewall_unsupported" => "nics",
         "volume_not_ready" | "volume_in_use" | "pool_unavailable" | "pool_space" => "disks",
         "cdrom_local" => "cdroms",
-        "cloud_init_sdn_nic" => "cloudInit",
+        "cloud_init_managed_nic" => "cloudInit",
         "placement_rule"
         | "rule_conflict"
         | "no_node"
@@ -492,7 +492,7 @@ mod tests {
             ("mac_in_use", "nics"),
             ("ip_in_use", "nics"),
             ("ip_exhausted", "nics"),
-            ("ips_without_sdn", "nics"),
+            ("ips_without_subnet", "nics"),
             ("invalid_qos", "nics"),
             ("qos_dscp_needs_sdn", "nics"),
             ("qos_unsupported", "nics"),
@@ -503,7 +503,7 @@ mod tests {
             ("pool_unavailable", "disks"),
             ("pool_space", "disks"),
             ("cdrom_local", "cdroms"),
-            ("cloud_init_sdn_nic", "cloudInit"),
+            ("cloud_init_managed_nic", "cloudInit"),
             ("placement_rule", "placement"),
             ("rule_conflict", "placement"),
             ("no_node", "placement"),

@@ -63,7 +63,7 @@ const MIXED_CHECKED: &[&str] = &[
     HARDENED_VM,
     HOST_TRUST,
     CONFIDENTIAL_VM,
-    // 계획 107: 단언(`/network-zones`·커널 네트워크 서브넷이 섞인 판에서 409)은 API가 생기는 107-2가 `mixed_checks`에 더한다.
+    // 계획 107: `/network-zones`·커널 네트워크 서브넷이 섞인 판에서 409
     NETWORK_ZONES,
     KERNEL_IPAM,
 ];
@@ -350,6 +350,27 @@ async fn create_trust_rule(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Va
     (status, resp.json().await.unwrap_or(Value::Null))
 }
 
+/// 토큰 `secret`으로 `d`의 `/api/v1{path}`에 `body`를 POST한 응답(상태, 본문)
+async fn post_api(
+    d: &Daemon,
+    secret: &str,
+    path: &str,
+    body: Value,
+) -> (reqwest::StatusCode, Value) {
+    let resp = reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+        .post(format!("{}/api/v1{path}", d.server()))
+        .bearer_auth(secret)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    (status, resp.json().await.unwrap_or(Value::Null))
+}
+
 /// 토큰 `secret`으로 `d`에 VM `web`을 GPU 청구 없이(`gpus: []`) 복제해 달라고 한 응답(상태, 본문)
 async fn clone_with_gpus(d: &Daemon, secret: &str) -> (reqwest::StatusCode, Value) {
     let resp = reqwest::Client::builder()
@@ -547,6 +568,8 @@ async fn rolling_upgrade_from_the_previous_build() {
     let hardened_is_new = new.contains(&HARDENED_VM);
     let host_trust_is_new = new.contains(&HOST_TRUST);
     let confidential_is_new = new.contains(&CONFIDENTIAL_VM);
+    let zones_is_new = new.contains(&NETWORK_ZONES);
+    let kernel_ipam_is_new = new.contains(&KERNEL_IPAM);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -839,6 +862,41 @@ async fn rolling_upgrade_from_the_previous_build() {
             // 섞인 판: 옛 노드는 VM `confidential`을 풀지 못하므로 새 노드가 기밀 VM 만들기를 409 `cluster_upgrading`으로
             // 거절한다(계획 106 — 충돌·가능 노드 검사보다 먼저, 106-3 API).
             let (status, body) = create_confidential_vm(&nodes[i], &token).await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && zones_is_new {
+            // 섞인 판: 옛 노드는 종류 `NetworkZone`을 풀지 못하므로 새 노드가 영역 만들기·영역 꼴 네트워크 만들기를 409
+            // `cluster_upgrading`으로 거절한다(계획 107-2).
+            for (path, body) in [
+                (
+                    "/network-zones",
+                    serde_json::json!({"name": "vx-probe", "spec": {"backing": {"kind": "vxlan"}}}),
+                ),
+                (
+                    "/networks",
+                    serde_json::json!({"name": "zone-probe", "zone": "vxlan"}),
+                ),
+            ] {
+                let (status, body) = post_api(&nodes[i], &token, path, body).await;
+                assert_eq!(
+                    status,
+                    reqwest::StatusCode::CONFLICT,
+                    "{step} {path}: {body}"
+                );
+                assert_eq!(body["code"], "cluster_upgrading", "{step} {path}: {body}");
+            }
+        }
+        if i + 1 < nodes.len() && kernel_ipam_is_new {
+            // 섞인 판: 옛 노드는 커널 네트워크 서브넷의 뜻을 모르므로 새 노드가 거절한다(계획 107-2).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/networks",
+                serde_json::json!({"name": "ipam-probe",
+                    "spec": {"vxlan": {"vni": 4090}, "subnets": [{"cidr": "10.250.0.0/24"}]}}),
+            )
+            .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }

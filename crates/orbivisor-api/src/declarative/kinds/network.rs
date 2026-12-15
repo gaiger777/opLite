@@ -21,7 +21,7 @@ use crate::audit::AuditNote;
 use crate::auth::Principal;
 use crate::declarative::Problem;
 use crate::error::{ApiError, Json};
-use crate::resources::{CreateRequest, create_network, delete_network, require_host_admin};
+use crate::resources::{NetworkCreateRequest, create_network, delete_network, require_host_admin};
 use crate::sdn::{NetworkPatch, patch_network};
 use crate::state::AppState;
 
@@ -117,7 +117,13 @@ impl Adapter for NetworkAdapter {
             let (_, _, Json(network)) = Box::pin(create_network(
                 State(state.clone()),
                 principal.clone(),
-                Json(CreateRequest { name, labels, spec }),
+                Json(NetworkCreateRequest {
+                    name,
+                    labels,
+                    spec: Some(spec),
+                    zone: None,
+                    tag: None,
+                }),
             ))
             .await?;
             Ok(Done {
