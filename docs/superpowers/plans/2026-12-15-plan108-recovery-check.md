@@ -244,3 +244,27 @@ orbivisor-cluster` 모두 통과(새 `exclusive` 1), `cargo test -p orbivisor-ap
 파일의 모든 `](#…)` 링크가 제목 앵커로 풀리는지 스크립트로 확인.
 
 남은 것: 실험실 배포·확인(위 "실험실" 줄)과 main 합치기·CI — 이 단계에서는 하지 않았다(코드 고침 없음).
+
+### 실험실 (2026-12-15)
+배포: p108 `e5b057a1`(웹·바이너리)을 svc01·svc02에. 뒤 커밋은 문서뿐.
+
+준비: VM `rcsrc`(Debian 12 aarch64, 1GiB, 디스크 `rcsrc-root` 4G `local`, NIC `lan`, cloud-init 고정 주소 10.99.0.10 — vmbr0은 바깥·DHCP가
+없는 안쪽 다리라 svc01에 임시 10.99.0.1/24를 붙임, 게스트 에이전트는 deb로 손수 설치). 저장소 `lab-store`에 백업 `rcsrc-clean-1..3`(VM을
+끈 채 — 켠 VM의 저장소 백업이 새 빌드에서 `No file descriptor supplied via SCM_RIGHTS`로 실패, 계획 108과 따로인 버그로 고침 중) →
+게스트에서 1GB 무작위 덮어씀 → `rcsrc-attack`이 의심 `yes`("26% of the disk changed (usual 1%) and new data does not compress (0.95, usual
+0.17)"), `rcsrc-clean-3`이 저절로 2026-12-29까지 잠김 → `rcsrc-after`(탐지는 깨끗)는 의심 뒤로 보임.
+
+확인한 것:
+- `backup recovery-points rcsrc`: `rcsrc-clean-3` 권함, `rcsrc-attack`에서 자름.
+- `--check --pool local --count 3 --wait-done`: 거품 `rc-156a0993-1`(overlay 영역) → `rcsrc-chk`로 복원 → 켬 → 게스트 에이전트 응답(Debian 12)
+  → 치움. 3분 33초에 통과, 시험 `rcsrc-20261215-131923` passed, `backup list` BOOT ok(`rcsrc-clean-3`), 거품·VM 지워짐.
+- `backup restore rcsrc-clean-3 --pool local --isolated --wait`(원본 `rcsrc`는 끔): 시험 `rcsrc-20261215-132411` `kept`, 격리망
+  `lan→rc-8b1dc1c3-1`, `rcsrc-chk` 켜짐·게스트 에이전트 응답. 복원 작업 경고대로 cloud-init 고정 주소는 떨어지고 IPAM을 따름.
+- 격리: `rcsrc-chk`의 NIC는 `rc-8b1dc1c3-1`, vmbr0에 붙은 탭은 `test-vm` 것 하나뿐. svc01(vmbr0)에서 `ping 10.99.0.10`과 시험 VM의
+  링크 로컬 `fe80::5054:ff:fe64:a9c8%vmbr0` 모두 100% 손실.
+- `recovery-check promote`: 상태 `promoted`, NIC `lan`으로 돌아옴, 시험 라벨 없음, VM 꺼짐, 거품 네트워크 지워짐(`network list`에 `rc-` 없음).
+  이름은 `rcsrc-chk` 그대로(설계대로).
+- 뒷정리: 시험 기록 둘·VM 둘·볼륨 셋·백업 넷 지움. `rcsrc-clean-3`은 잠금(`backup_locked`, 2026-12-29까지)이라 지울 수 없어 남김.
+  svc01 임시 주소·키·deb 지움.
+
+막힌 것: 처음 `restore --isolated`를 `--wait-done`으로 줬다가 없는 옵션이라 실패 — `restore`는 `--wait`(시험이 만들어질 때까지)만 있다.
