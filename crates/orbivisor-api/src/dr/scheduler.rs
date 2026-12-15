@@ -46,7 +46,7 @@ use orbivisor_types::dr::{
     RecoveryPlanStatus, SourceBackup, SourceObservation, TaskOutcome, VmObservation,
 };
 use orbivisor_types::folder::{FolderKind, FolderSpec, parse_folder_path};
-use orbivisor_types::network::{NetworkSpec, SdnNet, Subnet};
+use orbivisor_types::network::{NetworkSpec, Subnet};
 use orbivisor_types::node::{DR_PLANS, NodeSpec};
 use orbivisor_types::remote::{Remote, RemoteSpec};
 use orbivisor_types::resource::Resource;
@@ -123,7 +123,7 @@ async fn run(state: Arc<AppState>, config: DrSchedulerConfig, mut shutdown: ones
 
 /// 엔진이 API 처리기를 부를 때의 주체(실행을 시작한 관리자를 대신한다). 처리기 안의 권한 검사를 하지 않는 길만 이것으로
 /// 부르고, 복원은 권한 검사를 빼는 [`start_restore`]로 한다.
-fn engine() -> Principal {
+pub(crate) fn engine() -> Principal {
     Principal {
         user: Uuid::nil(),
         name: "dr-engine".into(),
@@ -277,7 +277,7 @@ async fn save(cluster: &Cluster, run: &DrRun, next: &mut DrRunStatus) -> bool {
 
 // ---- 관찰 ----
 
-fn outcome(state: TaskState, error: Option<String>) -> TaskOutcome {
+pub(crate) fn outcome(state: TaskState, error: Option<String>) -> TaskOutcome {
     match state {
         TaskState::Pending | TaskState::Running => TaskOutcome::Running,
         TaskState::Succeeded => TaskOutcome::Succeeded,
@@ -531,7 +531,7 @@ fn made_ms(id: Uuid) -> u64 {
 /// 실행 `run`이 만들어진 뒤(실행 id의 시각 — 밀리초) 만든 Task 가운데 `pick`이 고른 것(새것부터). 단계 시각이 아니라 실행
 /// 시각으로 본다: 저장하지 못한 단계는 새 리더가 지금 시각으로 다시 들기 때문이다(리뷰 1). 앞 실행의 Task는 실행 id보다
 /// 앞서 만들어졌으므로 들지 않는다. `run`이 없으면 모든 Task.
-fn task_since(
+pub(crate) fn task_since(
     cluster: &Cluster,
     run: Option<&DrRun>,
     pick: impl Fn(&orbivisor_types::task::Task) -> bool,
@@ -546,7 +546,7 @@ fn task_since(
 }
 
 /// API 오류의 문구. 이름 겹침은 설계의 `dr_name_taken`으로 적는다.
-fn api_error(e: ApiError) -> String {
+pub(crate) fn api_error(e: ApiError) -> String {
     if e.code == "name_taken" {
         format!("{ERR_NAME_TAKEN}: {}", e.message)
     } else {
@@ -813,6 +813,18 @@ async fn power(
     action: &str,
     mode: StopMode,
 ) -> Result<DrResult, String> {
+    power_task(state, vm, action, mode)
+        .await
+        .map(DrResult::Task)
+}
+
+/// VM 전원 동작(`start`·`stop` 등)의 Task를 엔진 주체로 낸다(복구 시험도 쓴다).
+pub(crate) async fn power_task(
+    state: &Arc<AppState>,
+    vm: &Vm,
+    action: &str,
+    mode: StopMode,
+) -> Result<Uuid, String> {
     let query = ActionQuery {
         mode,
         dry_run: false,
@@ -827,7 +839,7 @@ async fn power(
     .await
     .map_err(api_error)?;
     match done {
-        crate::vms::ActionDone::Task(task) => Ok(DrResult::Task(task.id)),
+        crate::vms::ActionDone::Task(task) => Ok(task.id),
         crate::vms::ActionDone::Preview(_) => Err("unexpected dry run".into()),
     }
 }
@@ -886,6 +898,14 @@ async fn discard_vm(state: &Arc<AppState>, run: &DrRun, id: Uuid) -> Result<DrRe
 
 /// VM을 끄고(켜져 있으면 끄는 Task) 지운 뒤 그 디스크를 지운다.
 async fn remove_vm(state: &Arc<AppState>, vm: &Vm) -> Result<DrResult, String> {
+    Ok(remove_vm_task(state, vm)
+        .await?
+        .map_or(DrResult::Done, DrResult::Task))
+}
+
+/// VM을 끄고(켜져 있으면 강제로 끄는 Task — 이미 도는 끄기 Task가 있으면 그것) 지운 뒤 그 디스크를 지운다. 기다릴 Task
+/// (끄기·마지막 디스크 지우기)가 있으면 그 id. 라벨 확인은 부르는 쪽이 한다(복구 시험도 쓴다).
+pub(crate) async fn remove_vm_task(state: &Arc<AppState>, vm: &Vm) -> Result<Option<Uuid>, String> {
     let cluster = &state.cluster;
     let name = vm.name.as_str();
     if !is_stopped(vm) {
@@ -895,9 +915,11 @@ async fn remove_vm(state: &Arc<AppState>, vm: &Vm) -> Result<DrResult, String> {
                 && !t.status.state.is_finished()
         };
         if let Some(t) = task_since(cluster, None, stopping)? {
-            return Ok(DrResult::Task(t));
+            return Ok(Some(t));
         }
-        return power(state, vm, "stop", StopMode::Force).await;
+        return power_task(state, vm, "stop", StopMode::Force)
+            .await
+            .map(Some);
     }
     let volumes: Vec<String> = vm.spec.disks.iter().map(|d| d.volume.clone()).collect();
     crate::vms::delete_vm(
@@ -919,7 +941,7 @@ async fn remove_vm(state: &Arc<AppState>, vm: &Vm) -> Result<DrResult, String> {
             }
         }
     }
-    Ok(last.map_or(DrResult::Done, DrResult::Task))
+    Ok(last)
 }
 
 /// `addr/prefix`가 든 망(`10.20.0.5/24` → `10.20.0.0/24`)
@@ -943,16 +965,7 @@ fn bubble_subnets(
         .map_err(|e| e.to_string())?
         && !net.spec.subnets.is_empty()
     {
-        return Ok(net
-            .spec
-            .subnets
-            .into_iter()
-            .map(|mut s| {
-                s.floating_pools.clear();
-                s.ipv6_mode = None;
-                s
-            })
-            .collect());
+        return Ok(crate::bubble::subnets_like(&net.spec));
     }
     let mut out: Vec<Subnet> = Vec::new();
     for step in &status.steps {
@@ -1006,85 +1019,27 @@ async fn create_bubble(
     like: &str,
 ) -> Result<(), String> {
     let cluster = &state.cluster;
-    let mine =
-        |n: &Resource<NetworkSpec, _>| n.labels.get(DR_TEST_LABEL) == Some(&run.spec.plan_name);
+    let label = (DR_TEST_LABEL, run.spec.plan_name.as_str());
+    // 이미 이 계획의 거품이면 서브넷을 셀 것 없이 그대로 둔다.
     if let Some(n) = cluster
         .get_by_name::<NetworkSpec>(name)
         .map_err(|e| e.to_string())?
+        && n.labels.get(DR_TEST_LABEL) == Some(&run.spec.plan_name)
     {
-        return if mine(&n) {
-            Ok(())
-        } else {
-            Err(format!(
-                "a network named {name} exists and is not a test network of plan {}",
-                run.spec.plan_name
-            ))
-        };
+        return Ok(());
     }
-    crate::sdn::require_ready(cluster).map_err(|e| e.message)?;
     let mtu = cluster
         .get_by_name::<NetworkSpec>(like)
         .map_err(|e| e.to_string())?
         .filter(|n| n.spec.is_sdn())
         .and_then(|n| n.spec.mtu);
-    let spec = NetworkSpec {
-        bridge: None,
-        vlan: None,
-        vxlan: None,
-        sdn: Some(SdnNet::default()),
-        mtu,
-        subnets: bubble_subnets(cluster, run, status, obs, from, like)?,
-        folder: None,
-    };
-    spec.validate().map_err(|e| e.to_string())?;
-    let mut net = Resource::new(name, spec);
-    net.labels
-        .insert(DR_TEST_LABEL.to_string(), run.spec.plan_name.clone());
-    match cluster.create(&net).await {
-        Ok(_) => Ok(()),
-        // 그새 누가 만들었다: 이 계획의 거품인지 다시 본다.
-        Err(ClusterError::Rejected(Rejection::NameTaken { .. })) => match cluster
-            .get_by_name::<NetworkSpec>(name)
-            .map_err(|e| e.to_string())?
-        {
-            Some(n) if mine(&n) => Ok(()),
-            _ => Err(format!(
-                "a network named {name} exists and is not a test network of plan {}",
-                run.spec.plan_name
-            )),
-        },
-        Err(e) => Err(e.to_string()),
-    }
+    let subnets = bubble_subnets(cluster, run, status, obs, from, like)?;
+    crate::bubble::ensure(state, name, label, subnets, mtu).await
 }
 
 /// 거품 네트워크를 지운다(시험 라벨이 이 계획인 것만, 쓰는 VM이 없어야).
 async fn delete_network(state: &Arc<AppState>, run: &DrRun, name: &str) -> Result<(), String> {
-    let cluster = &state.cluster;
-    let Some(net) = cluster
-        .get_by_name::<NetworkSpec>(name)
-        .map_err(|e| e.to_string())?
-    else {
-        return Ok(());
-    };
-    if net.labels.get(DR_TEST_LABEL) != Some(&run.spec.plan_name) {
-        return Err(format!(
-            "network {name} is not a test network of plan {}; not deleting it",
-            run.spec.plan_name
-        ));
-    }
-    let (_, vms) = cluster.list::<VmSpec>().map_err(|e| e.to_string())?;
-    if let Some(vm) = vms
-        .iter()
-        .find(|vm| vm.spec.nics.iter().any(|n| n.network == name))
-    {
-        return Err(format!("network {name} is used by VM {}", vm.name));
-    }
-    match cluster.delete::<NetworkSpec>(net.id, None).await {
-        Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    crate::permissions::drop_orphans(cluster).await;
-    Ok(())
+    crate::bubble::remove(state, name, (DR_TEST_LABEL, run.spec.plan_name.as_str())).await
 }
 
 // ---- 끝 ----

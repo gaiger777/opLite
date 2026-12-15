@@ -19,6 +19,7 @@ mod backup_suspicion;
 mod backups;
 pub mod balance;
 mod balancer;
+mod bubble;
 mod ceph;
 mod ceph_agent;
 pub mod cluster;
