@@ -44,6 +44,8 @@ export type Kind =
   // 복구 계획·DR 실행(계획 76, 루트 — 읽기 `cluster.read`, 쓰기·실행 `cluster.admin`)
   | "recovery-plan"
   | "dr-run"
+  // 네트워크 영역(계획 107, 루트 — 읽기 `system.read`, 쓰기 `cluster.admin`). watch로는 사건만 받아 보기를 다시 읽는다.
+  | "network-zone"
   // 키 공급자(계획 103, 루트 — 읽기 `cluster.read`(KMIP 클라이언트 키를 뺀 보기), 쓰기 `cluster.admin`)
   | "key-provider";
 
@@ -149,7 +151,8 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
             kind === "backup-store" ||
             kind === "vmware-migration" ||
             kind === "vmware-vm" ||
-            kind === "apply-set"
+            kind === "apply-set" ||
+            kind === "network-zone"
           ? "system.read"
           : "cluster.read";
     case "write":

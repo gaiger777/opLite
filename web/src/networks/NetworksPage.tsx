@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useConfigMenu } from "@/declarative/ConfigMenu";
@@ -17,6 +18,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { ViewToggle } from "@/layout/PageTabs";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { migrationOf, progress, useMigrations } from "@/migration/migration";
 import { MigrationWizard } from "@/migration/MigrationWizard";
@@ -32,7 +34,7 @@ import {
   useRouted,
   useRouters,
 } from "@/routing/routing";
-import { isSdnNetwork } from "@/sdn/ips";
+import { ipamNetwork, isSdnNetwork, subnetModes } from "@/sdn/ips";
 import { sdnReady, useSdn } from "@/sdn/sdn";
 import {
   bridgeName,
@@ -43,6 +45,8 @@ import {
   USER_NETWORK,
   validBridge,
 } from "@/networks/networks";
+import { useZones, zoneKindOf, zoneOf } from "@/networks/zones";
+import { ZONE_PARAM, ZonesTab } from "@/networks/zones/ZonesTab";
 
 export { bridgeName, bridgeNodes, managedName, validBridge };
 
@@ -54,6 +58,17 @@ const NetworkCreate = lazy(async () => {
   ]);
   return { default: m.NetworkCreate };
 });
+const ZoneCreate = lazy(async () => {
+  const [m] = await Promise.all([
+    import("@/networks/zones/ZoneCreate"),
+    import("@/networks/create/strings").then((x) => x.loadNetCreateStrings()),
+  ]);
+  return { default: m.ZoneCreate };
+});
+
+/** 화면 안 탭(계획 107 §8.1): 네트워크 · 영역(`?tab=zones`, 영역 서랍 `?zone=`도 영역 탭) */
+const PAGE_TABS = ["networks", "zones"] as const;
+type PageTab = (typeof PAGE_TABS)[number];
 
 /** 목록의 고정 첫 줄: 늘 있는 내장 NAT(`user`). 리소스가 아니라 동작이 없다. */
 const BUILTIN = { id: "builtin-user", name: USER_NETWORK, builtin: true } as const;
@@ -69,6 +84,11 @@ export function NetworksPage() {
   const networks = useList("network");
   const nodes = useList("node");
   const vms = useList("vm");
+  const zones = useZones();
+  const [params, setParams] = useSearchParams();
+  const tab: PageTab =
+    params.get("tab") === "zones" || params.has(ZONE_PARAM) ? "zones" : "networks";
+  const [creatingZone, setCreatingZone] = useState(false);
   const [creating, setCreating] = useState<CreateParams | null>(null);
   const [deleting, setDeleting] = useState<Network | null>(null);
   // 계획 62: 네트워크마다 폴더가 다르다. 어딘가에 만들 수 있으면 만들기를, 행마다 그 네트워크의 권한으로 단추를
@@ -228,15 +248,17 @@ export function NetworksPage() {
         ),
     },
     {
-      id: "kind",
-      header: t("networks.kind"),
-      value: (row) =>
-        isBuiltin(row) ? t("networks.builtinKind") : t(`networks.kinds.${kindOf(row.spec)}`),
+      id: "zone",
+      header: t("networks.zone"),
+      value: (row) => (isBuiltin(row) ? "" : (zoneOf(row, zones.data)?.name ?? "")),
       cell: (row) =>
         isBuiltin(row) ? (
           <span className="text-muted-foreground">{t("networks.builtinKind")}</span>
         ) : (
-          t(`networks.kinds.${kindOf(row.spec)}`)
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {zoneOf(row, zones.data)?.name}
+            <StatusChip tone="neutral">{t(`zones.kind.${zoneKindOf(row.spec)}`)}</StatusChip>
+          </span>
         ),
     },
     {
@@ -260,11 +282,11 @@ export function NetworksPage() {
       cell: (row) => (isBuiltin(row) ? "—" : mtuOf(row.spec)),
     },
     {
-      id: "subnets",
-      header: t("sdn.subnets.title"),
+      id: "addresses",
+      header: t("networks.addresses"),
       priority: 3,
       className: "whitespace-normal",
-      cell: (row) => (!isBuiltin(row) && isSdnNetwork(row) ? <SubnetsCell network={row} /> : "—"),
+      cell: (row) => (isBuiltin(row) ? "—" : <SubnetsCell network={row} />),
     },
     {
       id: "nodes",
@@ -335,59 +357,95 @@ export function NetworksPage() {
               파란 단추는 화면에 하나만: 목록이 비면 빈 상태 판의 단추만 보인다. 읽는 동안은 자리를 지킨 채 막아 둔다
               (다 읽은 뒤 단추가 튀어나오지 않게).
             */}
-            {(write || bridges) && !(networks.isSuccess && list.length === 0) && (
-              <Button disabled={networks.isPending} onClick={() => setCreating({})}>
+            {tab === "networks" &&
+              (write || bridges) &&
+              !(networks.isSuccess && list.length === 0) && (
+                <Button disabled={networks.isPending} onClick={() => setCreating({})}>
+                  <Plus />
+                  {t("networks.createTitle")}
+                </Button>
+              )}
+            {tab === "zones" && bridges && !(zones.isSuccess && zones.data.length === 0) && (
+              <Button disabled={zones.isPending} onClick={() => setCreatingZone(true)}>
                 <Plus />
-                {t("networks.createTitle")}
+                {t("zones.createTitle")}
               </Button>
             )}
           </>
         }
       />
-      <DataTable<Row>
-        id="networks"
-        labelledBy="networks-title"
-        // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
-        rows={list}
-        pinned={PINNED}
-        columns={columns}
-        rowId={(row) => row.id}
-        rowName={(row) => row.name}
-        query={networks}
-        state={state}
-        search={(row) =>
-          isBuiltin(row)
-            ? `${row.name} nat`
-            : [
-                row.name,
-                t(`networks.kinds.${kindOf(row.spec)}`),
-                bridgeName(row.spec),
-                vlanText(row),
-                ...(row.spec.subnets ?? []).map((s) => s.cidr),
-              ].join(" ")
+      <Tabs
+        value={tab}
+        onValueChange={(value) =>
+          // 탭마다 표가 다르다 — 앞 탭의 찾기·정렬·서랍은 따라오지 않는다
+          setParams(value === "zones" ? { tab: "zones" } : {}, { replace: true })
         }
-        searchLabel={t("networks.search")}
-        pageSize="fit"
-        // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
-        fit={FIT}
-        empty={t("networks.empty")}
-        emptyState={
-          <EmptyState
-            title={t("networks.empty")}
-            description={t("help.networks.empty")}
-            diagram="sdn"
-            help="networks.page"
-            action={
-              (write || bridges) && (
-                <Button onClick={() => setCreating({})}>
-                  <Plus />
-                  {t("networks.createTitle")}
-                </Button>
-              )
+      >
+        <TabsList variant="line" className="mb-1">
+          {PAGE_TABS.map((id) => (
+            <TabsTrigger key={id} value={id}>
+              {t(`networks.pageTab.${id}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="zones">
+          {tab === "zones" && (
+            <ZonesTab networks={list} admin={bridges} onCreate={() => setCreatingZone(true)} />
+          )}
+        </TabsContent>
+        <TabsContent value="networks">
+          <DataTable<Row>
+            id="networks"
+            labelledBy="networks-title"
+            // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
+            rows={list}
+            pinned={PINNED}
+            columns={columns}
+            rowId={(row) => row.id}
+            rowName={(row) => row.name}
+            query={networks}
+            state={state}
+            search={(row) =>
+              isBuiltin(row)
+                ? `${row.name} nat`
+                : [
+                    row.name,
+                    zoneOf(row, zones.data)?.name ?? "",
+                    t(`zones.kind.${zoneKindOf(row.spec)}`),
+                    bridgeName(row.spec),
+                    vlanText(row),
+                    ...(row.spec.subnets ?? []).map((s) => s.cidr),
+                  ].join(" ")
+            }
+            searchLabel={t("networks.search")}
+            pageSize="fit"
+            // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
+            fit={FIT}
+            empty={t("networks.empty")}
+            emptyState={
+              <EmptyState
+                title={t("networks.empty")}
+                description={t("help.networks.empty")}
+                diagram="sdn"
+                help="networks.page"
+                action={
+                  (write || bridges) && (
+                    <Button onClick={() => setCreating({})}>
+                      <Plus />
+                      {t("networks.createTitle")}
+                    </Button>
+                  )
+                }
+              />
             }
           />
-        }
-      />
+        </TabsContent>
+      </Tabs>
+      {creatingZone && (
+        <Suspense fallback={null}>
+          <ZoneCreate onClose={() => setCreatingZone(false)} />
+        </Suspense>
+      )}
       {creating && (
         <Suspense fallback={null}>
           <NetworkCreate start={creating} onClose={() => setCreating(null)} />
@@ -405,7 +463,8 @@ export function NetworksPage() {
       {openedNetwork && (
         <NetworkSheet
           network={openedNetwork}
-          writes={writes(openedNetwork)}
+          // 브리지 네트워크의 서브넷 바꾸기는 서버가 루트 cluster.admin을 본다(계획 107-2)
+          writes={writes(openedNetwork) && (kindOf(openedNetwork.spec) !== "bridge" || bridges)}
           tab={drawer.tab}
           onTab={drawer.setTab}
           onClose={drawer.close}
@@ -483,21 +542,27 @@ function MigrationChip({
   );
 }
 
-/** SDN 네트워크 행의 서브넷과 사용률 막대(`GET /networks/{key}/ips`) */
+/**
+ * 주소 열(계획 107 §8.1): 서브넷마다 CIDR·주는 방식(DHCP/고정)과 사용률 막대(`GET /networks/{key}/ips`), 서브넷이 없으면
+ * "관리 안 함"
+ */
 function SubnetsCell({ network }: { network: Network }) {
   const { t } = useTranslation();
-  const ips = useNetworkIps(network, true, false);
-  const subnets = network.spec.subnets ?? [];
-  if (subnets.length === 0) {
-    return <span className="text-muted-foreground">{t("sdn.subnets.none")}</span>;
+  const modes = subnetModes(network);
+  const ips = useNetworkIps(network, ipamNetwork(network) && modes.length > 0, false);
+  if (modes.length === 0) {
+    return <span className="text-muted-foreground">{t("networks.addressNone")}</span>;
   }
   return (
     <ul className="flex flex-col gap-1">
-      {subnets.map((s) => {
+      {modes.map((s) => {
         const usage = ips.data?.subnets.find((u) => u.cidr === s.cidr);
         return (
           <li key={s.cidr} className="flex flex-col gap-0.5">
-            <span className="font-mono text-xs">{s.cidr}</span>
+            <span className="text-xs">
+              <span className="font-mono">{s.cidr}</span> ·{" "}
+              {t(s.dhcp ? "networks.addressDhcp" : "networks.addressStatic")}
+            </span>
             {usage && (
               <span className="flex items-center gap-2 text-xs text-muted-foreground">
                 {hasUsageBar(usage.size) && <SubnetUsageBar used={usage.used} size={usage.size} />}

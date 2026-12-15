@@ -7,18 +7,21 @@
     "mtuDefault": "MTU {{mtu}} (default)",
     "sdnSetUp": "Set up SDN",
     "panel": {
-      "vxlan": "VNI and MTU"
+      "vxlan": "VNI and MTU",
+      "vlan": "Tag (VLAN)",
+      "addressing": "Addresses"
     },
     "why": {
       "name": "A name no other network uses",
-      "vni": "The next VNI after the ones in use"
+      "vni": "The next VNI after the ones in use",
+      "vniRange": "The lowest free VNI in the zone's range"
     },
     "sentence": "{{kind}} network {{name}}",
     "sentence_subnets": "{{kind}} network {{name}} on {{subnets}}",
     "preset": {
-      "private": "VM private network (SDN /24 + DHCP)",
-      "vlan": "External VLAN (provider)",
-      "bridge": "Simple bridge"
+      "private": "Isolated private network (overlay or VXLAN + DHCP /24)",
+      "vlan": "Physical network VLAN",
+      "static": "Physical network, static addresses"
     },
     "noSubnets": "None",
     "router": {
@@ -66,6 +69,60 @@
       "preset": {
         "web": "Web 80 → 80 with health check",
         "https": "HTTPS 443 passthrough"
+      }
+    },
+    "addressing": {
+      "dhcp": "Automatic by DHCP",
+      "static": "Static addresses",
+      "none": "Not managed"
+    },
+    "addressingHint": {
+      "dhcp": "Picks an address for each NIC from the subnet; the node's built-in DHCP gives it to that NIC only. It never answers on the LAN.",
+      "dhcp_ovn": "Picks an address for each NIC from the subnet; OVN's built-in DHCP gives it.",
+      "static": "Picks an address for each NIC from the subnet; first-boot setup (cloud-init) writes it into the guest.",
+      "static_ovn": "Picks an address for each NIC from the subnet; first-boot setup (cloud-init) writes it into the guest.",
+      "none": "No subnet. The network's DHCP server or the guest's own setup decides addresses.",
+      "none_ovn": "No subnet (L2 only). The guest's own setup decides addresses."
+    },
+    "addressingWhen": {
+      "static": "Recommended to manage addresses on a physical network (no clash with the LAN's DHCP)",
+      "dhcp": "Built-in DHCP answers only on the VM's tap — pick a subnet outside the LAN's DHCP range"
+    },
+    "errors": {
+      "zone": "Choose a zone.",
+      "tagRange": "Use a number from {{start}} to {{end}} (the zone's range).",
+      "subnetNeeded": "Add a subnet (the network's real address range)."
+    },
+    "vlanUnaware": "VLAN awareness (vlan_filtering) is off for {{bridge}} on some nodes. Tagged networks don't work on those nodes.",
+    "zonesUnknown": "Can't read the zones. Upgrade the server and open this again.",
+    "noZones": "No zone you can create networks in. Ask an administrator for a VXLAN or overlay zone.",
+    "noZonesAdmin": "No zones yet. Create a zone first.",
+    "zone": {
+      "why": {
+        "name": "Named after the backing"
+      },
+      "nameHint": "The name to pick when creating networks. Left as is, it follows the backing.",
+      "options": "MTU and tag range",
+      "defaults": "Defaults",
+      "tagRange": "Tags {{start}}–{{end}}",
+      "sentence": "{{kind}} zone {{name}}",
+      "onNodes": "On {{count}}/{{total}} nodes",
+      "notOnAll": "Not on every node — VMs start only on nodes that have it",
+      "bridgeOther": "Bridge name",
+      "physnetOther": "Physical network (physnet) name",
+      "mtuHint": "Default MTU of new networks in this zone. Empty means the type's default (VXLAN 1450, overlay 1442).",
+      "vniFrom": "VNI range start (optional)",
+      "vlanFrom": "VLAN range start (optional)",
+      "tagTo": "End",
+      "tagsHint": "Tags of this zone's networks are picked in this range. Empty means the whole range.",
+      "descriptionOptional": "Description (optional)",
+      "errors": {
+        "nameTaken": "A zone with this name already exists.",
+        "oneOnly": "A cluster has only one zone of this type, and it exists.",
+        "oneOnlyNamed": "Already exists (zone {{name}})",
+        "backingTaken": "Another zone already uses this backing.",
+        "vniRange": "Use 1 to 16777215, with the start not above the end.",
+        "vlanRange": "Use 1 to 4094, with the start not above the end."
       }
     }
   }

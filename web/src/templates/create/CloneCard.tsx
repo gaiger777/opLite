@@ -20,7 +20,7 @@ import { archOf } from "@/cpu/cpu";
 import { CpuChoice, type CpuPick, cpuOverride } from "@/cpu/CpuChoice";
 import { numaFrom, numaOverride, type NumaValues, usesHostResources } from "@/numa/numa";
 import { NumaChoice } from "@/numa/NumaSection";
-import { ipsOverride, sdnNetworkNamed } from "@/sdn/ips";
+import { ipsOverride, ipamNetworkNamed } from "@/sdn/ips";
 import { choosablePoolsOn } from "@/storage/pools";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { trackTask } from "@/tasks/tasks";
@@ -110,7 +110,8 @@ export function CloneCard({ vm, onClose }: { vm: Vm; onClose(): void }) {
   };
   const poolOf = (v: CloneValues) => v.pool ?? autoPool(v)?.pool ?? "";
   const nicsOf = (v: CloneValues) => specOf(v).nics ?? [];
-  const sdnOf = (v: CloneValues) => nicsOf(v).map((n) => sdnNetworkNamed(networks.data, n.network));
+  const sdnOf = (v: CloneValues) =>
+    nicsOf(v).map((n) => ipamNetworkNamed(networks.data, n.network));
   const sourceText = (id: string) =>
     id === CURRENT
       ? t("vmSideCreate.clone.current")

@@ -142,8 +142,15 @@
     "network_immutable": "{{message}}",
     "ip_in_use": "That IP address is used by another interface on this network: {{message}}",
     "ip_exhausted": "The subnet has no free addresses left: {{message}}",
-    "ips_without_sdn": "IP addresses can be given only on SDN networks: {{message}}",
-    "cloud_init_sdn_nic": "{{message}}",
+    "ips_without_subnet": "IP addresses can be given only on networks with subnets: {{message}}",
+    "cloud_init_managed_nic": "A NIC whose addresses the network manages takes no cloud-init addresses: {{message}}",
+    "zone_in_use": "This zone still has networks. Delete or move them first: {{message}}",
+    "zone_immutable": "A zone's backing (bridge, VXLAN, overlay or physical network) can't change after it is created. Create a new zone.",
+    "zone_backing_in_use": "Another zone already uses this backing: {{message}}",
+    "zone_with_backing": "Give either a zone or the bridge, VXLAN and SDN fields, not both: {{message}}",
+    "zone_not_found": "The zone was not found: {{message}}",
+    "zone_unusable": "Networks can't be created in this zone now: {{message}}",
+    "zoneUnusableReason": "Networks can't be created in this zone now: {{reason}}",
     "invalid_router": "The router is not valid: {{message}}",
     "router_in_use": "The router still has interfaces. Remove them first.",
     "fip_in_use": "A floating IP is in the way: {{message}}",
@@ -228,7 +235,8 @@
     "no_fresh_quote": "The node has not answered the latest TPM challenge yet. Wait a few minutes (the leader asks every 10 minutes) and try again, and check that the node's TPM works.",
     "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted.",
     "noNodeConfidential": "Confidential VMs run only on nodes that show SEV-SNP or TDX as ready on the node page (CPU, BIOS, kernel, firmware and QEMU set up).",
-    "noNodeConfidentialSlots": "The CPU limits how many confidential VMs run at once on a node. Stop another confidential VM there or use another node."
+    "noNodeConfidentialSlots": "The CPU limits how many confidential VMs run at once on a node. Stop another confidential VM there or use another node.",
+    "noNodeKernelDhcp": "Built-in DHCP for DHCP subnets runs only on Linux nodes that announce the kernel-dhcp feature. Add such a node, or turn DHCP off on the subnet and use static addresses."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -2157,7 +2165,16 @@
     },
     "vmsOf": "VMs connected to {{name}}",
     "noVms": "No VM is connected to this network.",
-    "notFound": "Network {{name}} was not found."
+    "notFound": "Network {{name}} was not found.",
+    "zone": "Zone",
+    "addresses": "Addresses",
+    "addressNone": "Not managed",
+    "addressDhcp": "DHCP",
+    "addressStatic": "Static",
+    "pageTab": {
+      "networks": "Networks",
+      "zones": "Zones"
+    }
   },
   "securityGroups": {
     "rules": "Rules",
@@ -2577,6 +2594,14 @@
       "slots_other": "{{count}} slots",
       "firmware": "Firmware {{path}}",
       "noQgs": "No quote service (QGS) is set: TDX guests start but cannot get a quote. Set tdx_qgs in orbivisord.toml."
+    },
+    "dhcp": {
+      "title": "Built-in DHCP",
+      "ok": "OK",
+      "failing": "Errors",
+      "serving_one": "Answering on {{count}} VM tap",
+      "serving_other": "Answering on {{count}} VM taps",
+      "hint": "Gives each NIC on a bridge or VXLAN network with a DHCP subnet its assigned address, only on that VM's tap."
     }
   },
   "accounts": {
@@ -3065,7 +3090,11 @@
     "nicIpsHint": "One IPv4 and one IPv6 address at most, separated by commas. Leave empty to get free addresses from the subnets.",
     "nicIpsRunning": "Stop the VM to change the addresses of this interface.",
     "nicIpsAuto": "Automatic",
-    "ciSdn": "NIC {{n}} is on an SDN network: its addresses come from the subnet (IPAM).",
+    "ciManaged": "The network manages the addresses of NIC {{n}} (subnets, IPAM). To pick an address, type it in the NIC's IP addresses field.",
+    "nicSubnets": "Subnets: {{subnets}}",
+    "nicSubnet": "{{cidr}} ({{mode}})",
+    "subnetDhcp": "handed out by DHCP",
+    "subnetStatic": "static — set by cloud-init",
     "nicIpsKeepHint": "One IPv4 and one IPv6 address at most, separated by commas. Leave empty to keep the current addresses.",
     "nicIpsGiveRunning": "This interface has no address, so its port is off. You can give it one now; the guest picks it up at its next DHCP renewal.",
     "sdnPortSecurity": "Port security lets this interface send only from its MAC and addresses. On a network with subnets, an interface without an address sends nothing until it gets one.",
@@ -3816,7 +3845,8 @@
       "overcommit_exceeded_cpu": "Over the overcommit limit (vCPU)",
       "overcommit_exceeded_memory": "Over the overcommit limit (memory)",
       "node_untrusted": "Node not trusted (TPM attestation)",
-      "node_trust_unapproved": "Node not approved for host trust"
+      "node_trust_unapproved": "Node not approved for host trust",
+      "dhcp_failing": "Built-in DHCP failing (node)"
     },
     "metric": {
       "cpu": "CPU %",
@@ -4760,6 +4790,8 @@
       "wholeRange": "whole subnet",
       "fillNotice_one": "1 interface on this network has no address; saving gives it one from the new subnet. Its port is off until then.",
       "fillNotice_other": "{{count}} interfaces on this network have no address; saving gives each one from the new subnet. Their ports are off until then.",
+      "fillKernelNotice_one": "Saving gives an address to the 1 NIC on this network and turns on anti-spoofing for it. If the guest uses another address (LAN DHCP or set by hand), it loses its connection. See the assigned addresses on the Connected VMs tab after saving.",
+      "fillKernelNotice_other": "Saving gives addresses to the {{count}} NICs on this network and turns on anti-spoofing for them. If a guest uses another address (LAN DHCP or set by hand), it loses its connection. See the assigned addresses on the Connected VMs tab after saving.",
       "conflict": "Someone changed the subnets meanwhile (now: {{subnets}}). Your rows are kept; check them and save again.",
       "noneShort": "none",
       "floating": "Floating IP ranges",
@@ -6712,5 +6744,48 @@
     "nodeReady_one": "Disk keys: {{count}} ready",
     "nodeReady_other": "Disk keys: {{count}} ready",
     "nodeError": "Key provider {{provider}}: {{error}}"
+  },
+  "zones": {
+    "title": "Network zones",
+    "kindColumn": "Type",
+    "kind": {
+      "bridge": "Bridge",
+      "vxlan": "VXLAN",
+      "overlay": "Overlay (OVN)",
+      "physnet": "Physical network (OVN)"
+    },
+    "kindHint": {
+      "bridge": "Joins the node's Linux bridge (vmbr0), with VLANs.",
+      "vxlan": "Tunnels between nodes, without OVN.",
+      "overlay": "OVN virtual networks with routers, floating IPs and a distributed firewall.",
+      "physnet": "Joins a physical network through OVN and serves as the outside of routers."
+    },
+    "reason": {
+      "sdn_not_ready": "SDN (OVN) is not ready yet",
+      "bridge_missing": "No node has this bridge",
+      "physnet_missing": "No node has this physical network ready"
+    },
+    "backing": "Backing",
+    "networks": "Networks",
+    "nodes": "Nodes ready",
+    "nodesReady": "{{ready}}/{{total}} nodes ready",
+    "usable": "Usable",
+    "usableColumn": "State",
+    "vlanUnaware": "VLAN awareness is off on some nodes, so tagged networks can't be used",
+    "createTitle": "Create a zone",
+    "created": "Created zone {{name}}.",
+    "empty": "No zones.",
+    "emptyHint": "A zone sets where a network leaves the node (bridge, VXLAN, overlay or physical network). Zones of existing networks appear by themselves.",
+    "search": "Search by name, type or backing",
+    "notFound": "Zone {{name}} was not found.",
+    "tags": "Tag range",
+    "networksOf": "Networks in {{name}}",
+    "noNetworks": "No networks in this zone.",
+    "hiddenNetworks": "{{count}} more networks in folders you can't see are in this zone.",
+    "inUse": "Delete the networks in this zone first.",
+    "deleteTitle": "Delete zone {{name}}?",
+    "deleteDescription": "Only the zone is deleted. The nodes' bridges and physical networks stay as they are.",
+    "deleted": "Deleted zone {{name}}.",
+    "sdnSetUp": "Set up SDN"
   }
 }

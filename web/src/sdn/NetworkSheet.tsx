@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { ApiError, call, useApi } from "@/api/client";
 import { putResource } from "@/api/optimistic";
+import { useList } from "@/api/live";
 import type { Network } from "@/api/types";
 import { ListPending } from "@/components/ListPending";
 import { StatusChip } from "@/components/StatusChip";
@@ -191,9 +192,19 @@ export function SubnetsSection({ network, writes }: { network: Network; writes: 
   const saved = (network.spec.subnets ?? []).map((s) => subnetRow(s, provider));
   // 서브넷을 더하면 서버가 주소 없는 인터페이스에 새 서브넷의 주소를 준다(리뷰 2 웹 C-1). 고치는 동안만 센다(OVN은 읽지
   // 않는 목록용 질의).
-  const usage = useNetworkIps(network, editing !== null, false);
+  // 커널(브리지·VXLAN) 네트워크(계획 107)에 서브넷이 없으면 `/ips`가 없다(409) — 붙은 NIC는 VM 목록에서 센다.
+  const kernel = network.spec.sdn == null;
+  const usage = useNetworkIps(network, editing !== null && (!kernel || saved.length > 0), false);
+  const vms = useList("vm");
   const adding = editing !== null && addsSubnets(saved, editing.rows);
-  const bare = usage.data?.allocations.filter((a) => a.ips.length === 0).length ?? 0;
+  const bare = kernel
+    ? (vms.data ?? []).reduce(
+        (n, vm) =>
+          n +
+          (vm.spec.nics ?? []).filter((x) => x.network === network.name && !x.ips?.length).length,
+        0,
+      )
+    : (usage.data?.allocations.filter((a) => a.ips.length === 0).length ?? 0);
 
   async function save() {
     if (!editing) {
@@ -268,7 +279,9 @@ export function SubnetsSection({ network, writes }: { network: Network; writes: 
           <p className="text-xs text-muted-foreground">{t("sdn.subnets.editHint")}</p>
           {adding && bare > 0 && (
             <p role="status" className="text-sm text-warning-fg">
-              {t("sdn.subnets.fillNotice", { count: bare })}
+              {t(kernel ? "sdn.subnets.fillKernelNotice" : "sdn.subnets.fillNotice", {
+                count: bare,
+              })}
             </p>
           )}
           <SubnetsEditor
@@ -277,6 +290,7 @@ export function SubnetsSection({ network, writes }: { network: Network; writes: 
             errors={errors}
             disabled={busy}
             provider={provider}
+            kernel={network.spec.sdn == null}
             onChange={(rows) => setEditing({ ...editing, rows })}
           />
           {failure && (
@@ -348,8 +362,9 @@ export function SubnetsSection({ network, writes }: { network: Network; writes: 
 }
 
 export function IpsSection({ network }: { network: Network }) {
-  // 서브넷이 있는 네트워크의 주소 없는 NIC는 포트가 꺼져 있다(리뷰 2 웹 I-1).
-  const subnets = (network.spec.subnets ?? []).length > 0;
+  // 서브넷이 있는 SDN 네트워크의 주소 없는 NIC는 포트가 꺼져 있다(리뷰 2 웹 I-1). 커널 네트워크(계획 107)의 주소 없는 NIC는
+  // 포트 보안을 걸지 않아 그대로 오간다.
+  const subnets = network.spec.sdn != null && (network.spec.subnets ?? []).length > 0;
   const { t } = useTranslation();
   const ips = useNetworkIps(network);
   const data: NetworkIps | undefined = ips.data;

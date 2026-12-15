@@ -8915,6 +8915,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "node_trust_unapproved";
+        } | {
+            /** @enum {string} */
+            kind: "dhcp_failing";
         };
         /**
          * @description 비교

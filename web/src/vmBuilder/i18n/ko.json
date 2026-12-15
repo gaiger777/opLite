@@ -25,7 +25,7 @@
       "maxNics": "VM의 NIC는 {{max}}개까지입니다.",
       "maxSgs": "NIC 하나에 보안 그룹은 {{max}}개까지입니다.",
       "userNoSg": "user 네트워크(NAT)에는 보안 그룹을 걸 수 없습니다.",
-      "sdnStatic": "SDN 네트워크는 주소를 직접 나눠 줍니다. NIC 주소 칸에서 고르세요.",
+      "sdnStatic": "이 네트워크는 서브넷으로 주소를 직접 나눠 줍니다. NIC 주소 칸에서 고르세요.",
       "zoneEmpty": "장애 영역 {{name}}에 노드가 더는 없습니다."
     },
     "warn": {
@@ -174,7 +174,7 @@
       "nicModel": "모델",
       "mac": "MAC 주소",
       "auto": "자동",
-      "ips": "주소(SDN)",
+      "ips": "주소(서브넷)",
       "groups": "보안 그룹",
       "removeGroup": "보안 그룹 {{name}} 빼기",
       "zoneHard": "영역 안 노드에서만",

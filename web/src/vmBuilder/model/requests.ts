@@ -4,7 +4,7 @@
 import type { components } from "@/api/schema";
 import type { VmSpec } from "@/api/types";
 import { withGpu } from "@/gpu/use/model";
-import { sdnNetworkNamed, splitList } from "@/sdn/ips";
+import { ipamNetworkNamed, splitList } from "@/sdn/ips";
 import { poolFormats } from "@/storage/pools";
 import { clusterHas, LVM_SHARED_QCOW2 } from "@/storage/san";
 import { cloneBody } from "@/templates/templates";
@@ -32,7 +32,7 @@ const MIB = 1024 ** 2;
 
 /** NIC마다 SDN 네트워크인지(주소 칸·cloud-init 주소) */
 export function sdnOf(s: BuilderState, ctx: Pick<BuilderCtx, "networks">): boolean[] {
-  return s.values.nics.map((n) => sdnNetworkNamed(ctx.networks, n.network));
+  return s.values.nics.map((n) => ipamNetworkNamed(ctx.networks, n.network));
 }
 
 /** 영역 규칙(VM보다 먼저 만듦): `<vm>-zone`, hard면 node-affinity, 아니면 soft */

@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import type { Network } from "@/api/types";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
-import { GUIDE_TOPICS, topicOfKind, topicOfNetwork } from "@/networks/guide/topics";
+import {
+  GUIDE_TOPICS,
+  topicOfKind,
+  topicOfNetwork,
+  topicOfZoneKind,
+} from "@/networks/guide/topics";
 
 function net(spec: Network["spec"]): Network {
   return { id: "n", name: "n", revision: 1, labels: {}, spec, status: {} };
@@ -29,6 +34,22 @@ it("picks the topic of a network's kind", () => {
   );
   expect(topicOfKind("bridge", true)).toBe("vlan");
   expect(topicOfKind("provider", true)).toBe("provider");
+  // 영역 종류(계획 107): 오버레이는 SDN, 물리망은 외부(공급자)
+  expect(topicOfZoneKind("overlay", false)).toBe("sdn");
+  expect(topicOfZoneKind("physnet", true)).toBe("provider");
+  expect(topicOfZoneKind("bridge", true)).toBe("vlan");
+  expect(topicOfZoneKind("vxlan", false)).toBe("vxlan");
+});
+
+it("explains zones with the zone → network → subnet diagram and the built-in DHCP", async () => {
+  const { user, dialog } = await openGuide("zone");
+  const panel = within(dialog).getByRole("tabpanel");
+  expect(within(panel).getByRole("img", { name: /^Zone diagram/ })).toBeVisible();
+  expect(panel).toHaveTextContent("zone → network → subnet");
+  expect(panel).toHaveTextContent("Overlay (SDN)");
+  await user.click(within(dialog).getByRole("tab", { name: /^Getting an address/ }));
+  // 브리지·VXLAN에도 서브넷·내장 DHCP — LAN에는 답하지 않는다
+  expect(within(dialog).getByRole("tabpanel")).toHaveTextContent("never answers on the LAN");
 });
 
 it("opens at the given topic with a diagram and its explanation, without axe violations", async () => {
