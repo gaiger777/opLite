@@ -90,9 +90,7 @@ test("builds a VM with the mouse from the pickers, with server problems on their
   // 디스크(풀의 새 디스크)와 NIC를 고르기 창으로 더한다.
   await add(page, "Add a disk", new RegExp(`^New disk in ${pool}`));
   await expect(row(page, "Disk 1 (b1-disk0)")).toBeVisible();
-  await expect(announcer(page)).toContainText(
-    `Disks (top boots first): chose New disk in ${pool}. 1 disk.`,
-  );
+  await expect(announcer(page)).toContainText(`Disks: chose New disk in ${pool}. 1 disk.`);
   await add(page, "Add a NIC", /^user/);
   await expect(row(page, "NIC 1 (user)")).toBeVisible();
   await page.getByRole("checkbox", { name: "Start after creating" }).uncheck();
