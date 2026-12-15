@@ -28,7 +28,7 @@
 
 ## 완료 기준
 - [x] 타입·찾기·상태 기계·boot_check·종류·기능·경보 조건 — 108-1
-- [ ] 거품 나눔·API·스케줄러·promote·경보·CLI — 108-2
+- [x] 거품 나눔·API·스케줄러·promote·경보·CLI — 108-2
 - [ ] 웹 찾기·검증·탭·부팅 칸·격리 복원 스위치 — 108-3
 - [ ] 안내서 — 108-4
 - [ ] main 합침·CI·실험실
@@ -118,3 +118,72 @@ orbivisor-cluster` 모두 통과(새 `exclusive` 1), `cargo test -p orbivisor-ap
 `cargo test -p orbivisorctl alerts` 통과, data-format 줄 `1 3e029bd3…`을 더함(옛 판이 읽음 — 새 칸은 없으면 안 씀, 새 종류·조건은 기능으로 막음) 뒤
 `cargo test -p orbivisord --bins data_format` 통과, `sh packaging/tests/name-test.sh` 통과. Linux 전용 시험 파일에 `BackupStatus` 리터럴 없음.
 `upgrade.rs` 섞인 판 시험은 앞 판 바이너리가 있어야 돌아 여기서는 돌리지 않았다.
+
+### 108-2 (2026-12-15)
+커밋: `8a94068a` 거품 나눔(옮기기만), `a4c25c9e` API·실행기·넘기기, `d28d1e8d` 경보 평가, `3ba656d2` CLI.
+
+만든 것:
+- `orbivisor-api/src/bubble.rs`: `ensure(state, name, (key, value), subnets, mtu)`·`remove(state, name, (key, value))`·`subnets_like(&NetworkSpec)`·
+  `routed(state, names)`. DR `create_bubble`·`delete_network`·`routed_networks`가 이것을 부른다(IP 규칙 서브넷 갈래 `bubble_subnets`는 DR에 남음).
+  `dr/scheduler.rs`의 `remove_vm_task`·`power_task`(Task id를 돌려줌)·`task_since`·`engine`·`outcome`·`api_error`를 `pub(crate)`로.
+  dr 시험 20개·lib `dr` 55개가 옮기기 전후 같게 통과(DR 쪽 `dr*.rs`는 `dr.rs` 하나 — `drain.rs`는 DR이 아님).
+- `orbivisor-api/src/recovery_checks/mod.rs`(엔드포인트)·`scheduler.rs`(`RecoveryCheckScheduler`, `member.rs`의 `DrScheduler` 옆, 5초 틱,
+  시험마다 한 틱에 최대 12걸음 — 걸음마다 다시 관찰). 실행기 약속(108-1)을 지킴: 이미 낸 복원 Task(이름·백업·시험 라벨)·켜기·끄기 Task를
+  찾아 쓰고, 이 시험 라벨의 같은 이름 VM이 있으면 다시 복원하지 않는다. 저장은 `update_status_checked`, 버전이 어긋나면 사람이 단 표시
+  (`cancel_requested`·`cleanup_requested`·`promote`)만 합쳐 다시 쓰고 그 밖이면 이번 걸음을 버린다. 끝난 시험은 남은 VM·거품이 없는 것만
+  50개 넘으면 오래된 것부터 지운다.
+- 경보 `recovery_check_failed`: `alerts/engine.rs`·`trees.rs`의 `BackupSuspicious` 옆, 끝난 시험마다 `failed`면 참(대상 `recovery_check`, 시험을
+  지우면 풀림, 자세히는 후보마다 `backup: detail`).
+- CLI `orbivisorctl/src/recovery_check.rs` + `cli.rs`: `backup recovery-points`·`backup check`·`backup restore --isolated`·`recovery-check
+  list|get|cancel|cleanup|delete|promote`, `backup list` `BOOT` 칸(13번째).
+
+정한 것·계획과 다른 것:
+- **넘기기는 VM 이름을 바꾸지 않는다** — 클러스터에 리소스 이름 바꾸기 길이 없다(Raft 이름 불변, API·`update_spec`도 이름을 받지 않음). 지웠다
+  같은 id로 다시 만드는 길은 노드 reconciler가 VM 파일(UEFI 변수·TPM)을 치울 수 있어 쓰지 않았다. 그래서 promote 본문에 `name`이 없고 CLI
+  `recovery-check promote`에 `--name`이 없다. 넘긴 VM은 시험 VM 이름(`<vm>-chk`) 그대로(필요하면 사람이 복제).
+- 넘기기는 순수 상태 기계에 넣었다(타입 크레이트 고침): `RecoveryCheckStatus.promote: Option<PromoteRequest{networks, remapped}>`,
+  `CheckAction::Promote{vm_id, networks}`, `promote_networks(check, req)`(거품 → 그것이 맡은 원본, 사람이 고른 격리 네트워크 → 그것을 쓴 원본이
+  하나뿐이면 그 원본, 요청 맵에 원본이 있으면 그 대상). `kept`에서 `promote`가 있으면: 켜져 있으면 강제 끄기 → 꺼지면 `Promote`(실행기는
+  `vms::write_spec`으로 NIC 네트워크를 바꾸고 라벨을 뗌 — VM 고치기와 같은 검사·주소 배정) → 거품 지우기 → `promoted`. `Promote`가 실패하면
+  (예: 원본 VM이 아직 같은 고정 주소를 쥠 → `ip_in_use`) 요청을 거두고 `status.error = "cannot promote: …"`, 시험은 `kept` 그대로(다시 청할 수
+  있음). VM이 없어졌으면 같은 꼴로 거둔다. 타입 시험 2개 더함.
+- 거품 라벨이 맞지 않을 때의 오류 문구가 `… is not labelled <key>=<value>`로 바뀌었다(DR도 — 동작은 같음).
+- 취소는 끝난 시험이면 그대로 200(새 오류 코드를 만들지 않음). 뒷정리는 `kept`가 아니면(끝난 시험 포함) 409 `recovery_check_not_kept`,
+  넘기기를 청한 뒤의 뒷정리도 409. 지우기는 끝나지 않았어도 409 `recovery_check_leftovers`(문구 "cancel it … first").
+- 사용자 모드 NAT(`user`)를 `networks` 맵 대상으로 주면 밖과 닿는 것으로 본다(`not_isolated`). 원본 NIC가 `user`면 거품이 맡는다(서브넷 없음).
+- 기본 기다림: 후보 모두에 게스트 에이전트 채널이 있으면 `agent`, 아니면 `running`. 채널 없는 후보가 있는데 `agent`·`ip`를 청하면 400.
+- VM `status.started_at`은 밀리초라 관찰에서 초로 바꾼다(`running_since`).
+- 커밋 나눔: 엔드포인트와 실행기는 한 모듈(`recovery_checks/`)이라 한 커밋, 시험은 그 기능 커밋에 함께 넣었다.
+- 웹 오류 번역(`errors.*`)은 108-3에서: i18n 시험이 모든 서버 코드를 요구하지 않는다. 새 코드는 6개 + `vm_not_found`(복구 지점 404).
+
+웹 단계(108-3)가 쓸 API(`/api/v1`, OpenAPI 태그 `backups`):
+- `POST /recovery-checks` 본문 `CreateRecoveryCheck{backups?: string[], backup?: string, pool: string, node?: string, networks?: {원본: 격리},
+  wait?: "running"|"agent"|"ip", timeout_secs?: number(60~3600, 기본 900), settle_secs?: number(0~600, < timeout, 기본 60), keep?: bool,
+  allow_routed_networks?: bool}`(백업은 이름·id, `backup`은 `backups` 뒤에 붙음) → 202 `Resource<RecoveryCheckSpec, RecoveryCheckStatus>`
+  (이름 `<vm>-<YYYYMMDD-HHMMSS>`, `spec.backups`는 id, `spec.wait`는 채움, `status.state` `pending`).
+  오류: 400 `recovery_check_invalid`(후보 0·6개 넘음·다른 VM·ready 아님·채널 없음+agent/ip·한도·없는 맵 대상), 400
+  `recovery_check_network_required`(SDN 없음+거품 필요 — 문구에 원본 네트워크), 400 `recovery_check_not_isolated`(`details.networks`), 409
+  `recovery_check_busy`(도는 시험 2개·같은 백업), 409 `cluster_upgrading`, 404(없는 백업·노드·풀), 403.
+- `GET /recovery-checks` → `List<…>`(새것부터), `GET /recovery-checks/{key}`(이름·id).
+- `POST /recovery-checks/{key}/actions/cancel` → 200 시험(`status.cancel_requested`; 끝났으면 그대로). `…/cleanup` → 200 /
+  409 `recovery_check_not_kept`. `…/promote` 본문(없어도 됨) `PromoteBody{networks?: {원본: 대상}}` → 200 시험(`status.promote` 채움) /
+  409 `recovery_check_not_kept` / 400(맵 원본이 이 시험의 네트워크가 아님·대상 없음) / 403(대상 `network.assign`). 진행은 `status.state`가
+  `kept` → `promoted`, 실패면 `status.promote` 비고 `status.error` "cannot promote: …".
+- `DELETE /recovery-checks/{key}` → 204 / 409 `recovery_check_leftovers`(`details.vms`·`details.networks`, 또는 끝나지 않음).
+- `GET /backups/recovery-points?vm=<이름|id>&before=<유닉스 초>` → `RecoveryPoints{points: [{backup, name, created_at, target("bk"·
+  "store:offsite"), verdict, confidence, reason}], recommended?: id, cutoff?: {at, reason: {kind: "suspicion", backup, name} | {kind: "before"}}}`
+  (볼 수 있는 백업만) / 404 `vm_not_found`.
+- 상태 칸(108-1 그대로 + `promote`): `state`·`attempts[{backup, backup_name, phase, result?, vm?, vm_id?, networks[], task?, started_at,
+  booted_at?, finished_at?, guest?{os?, hostname?, ips[]}, detail, boot_recorded}]`·`bubbles{원본: 거품}`·`passed?`·`cancel_requested`·
+  `cleanup_requested`·`started_at?`·`finished_at?`·`error?`·`promote?{networks, remapped}`. 백업 `status.boot_check{at, state, wait, detail,
+  check, os?}`.
+- 권한: 읽기 루트 `system.read`(viewer), 바꾸기 루트 `backup.restore`(operator 이상) + 만들기는 풀 `storage.allocate`·맵 대상 `network.assign`,
+  넘기기는 대상 `network.assign`.
+
+시험(2026-12-15, 이 Mac):
+`cargo build --workspace --tests --all-features` 경고 없음, `cargo clippy --workspace --all-targets --all-features -- -D warnings` 통과,
+`cargo fmt --check` 통과, `cargo test -p orbivisor-api` 전부 통과(시험 대상 161개, 2623 통과·0 실패·6 무시 — 새 `recovery_checks` 6, `alerts` 55에
+새 1, `dr` 20, lib 903; 이번에는 `inventory::tests::scale_counts_contents_search`도 통과), `cargo test -p orbivisor-types` 1270 통과(넘기기 2 더함),
+`cargo test -p orbivisorctl` 493 통과(새 `recovery_check` 5·`cli` 2), data-format 줄 `1 fb23d1f3…`을 더함(옛 판은 기능 `recovery-check`로
+막혀 시험을 만들지 않고, 새 칸 `promote`는 없으면 안 씀) 뒤 `cargo test -p orbivisord --bins data_format` 통과, terraform
+`TestSchemasMatchTheServer`(`ORBIVISOR_OPENAPI`=새 문서) 통과, k8s 스키마 시험은 이 Mac에서 대상 없음, `sh packaging/tests/name-test.sh` 통과.
