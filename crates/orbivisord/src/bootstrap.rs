@@ -30,6 +30,8 @@ const NODE_ID_TMP_FILE: &str = "node-id.tmp";
 /// 키운 HA 값 기록([`record_raised_ha`]) 한 번의 제한 시간과 다시 해 보는 간격
 const HA_RECORD_TIMEOUT: Duration = Duration::from_secs(2);
 const HA_RECORD_RETRY: Duration = Duration::from_millis(500);
+/// 합류를 받은 노드가 만든 이 노드의 Node 리소스를 이 노드가 따라잡기를 기다리는 시간
+const JOIN_RECORD_WAIT: Duration = Duration::from_secs(30);
 
 /// 처음 시작할 때 만든 노드 id를 계속 쓴다. Raft 노드 id이자 Node 리소스 id다.
 pub fn node_id(data_dir: &Path) -> anyhow::Result<Uuid> {
@@ -199,7 +201,8 @@ async fn ensure_node(cluster: &Cluster, config: &Config) -> anyhow::Result<()> {
     let address = config.api_address();
     // 앞뒤 공백은 잘라 적는다(`" rack-a"`와 `"rack-a"`를 다른 zone으로 보지 않게).
     let zone = config.node.zone.as_deref().map(str::trim);
-    match cluster.get::<NodeSpec>(id)? {
+    let node = match cluster.get::<NodeSpec>(id)? {
+        Some(node) => node,
         None => {
             let mut node = Resource::new(
                 config.name.clone(),
@@ -207,7 +210,7 @@ async fn ensure_node(cluster: &Cluster, config: &Config) -> anyhow::Result<()> {
                     folder: None,
                     sdn: None,
                     host_resources: None,
-                    address,
+                    address: address.clone(),
                     maintenance: false,
                     witness: config.witness,
                     roles: None,
@@ -218,25 +221,45 @@ async fn ensure_node(cluster: &Cluster, config: &Config) -> anyhow::Result<()> {
             if let Some(zone) = zone {
                 node.labels.insert(ZONE_LABEL.into(), zone.to_string());
             }
-            cluster.create(&node).await?;
-        }
-        Some(node)
-            if node.spec.address != address
-                || zone.is_some_and(|z| {
-                    node.labels.get(ZONE_LABEL).map(String::as_str) != Some(z)
-                }) =>
-        {
-            let mut labels = node.labels;
-            if let Some(zone) = zone {
-                labels.insert(ZONE_LABEL.into(), zone.to_string());
+            match cluster.create(&node).await {
+                Ok(_) => return Ok(()),
+                // 합류를 받은 노드가 이 노드의 Node 리소스를 먼저 만들었는데 이 노드의 저장소가 아직 그것을 적용하지
+                // 못했다(막 합류해 로그를 따라잡는 중). 따라잡은 뒤 그 기록을 맞춘다.
+                Err(ClusterError::Rejected(Rejection::AlreadyExists { id: taken, .. }))
+                    if taken == id =>
+                {
+                    cluster.read_index(JOIN_RECORD_WAIT).await.context(
+                        "this node's record exists in the cluster but this node cannot catch up to it",
+                    )?;
+                    let node = cluster
+                        .get::<NodeSpec>(id)?
+                        .context("this node's record vanished while catching up to it")?;
+                    // 같은 id라도 다른 이름의 기록은 이 노드의 것이 아니다.
+                    if node.name != config.name {
+                        anyhow::bail!(
+                            "node id {id} is recorded as node {:?}, not {:?}",
+                            node.name,
+                            config.name
+                        );
+                    }
+                    node
+                }
+                Err(e) => return Err(e.into()),
             }
-            let spec = NodeSpec {
-                address,
-                ..node.spec
-            };
-            cluster.update_spec(id, None, labels, &spec).await?;
         }
-        Some(_) => {}
+    };
+    if node.spec.address != address
+        || zone.is_some_and(|z| node.labels.get(ZONE_LABEL).map(String::as_str) != Some(z))
+    {
+        let mut labels = node.labels;
+        if let Some(zone) = zone {
+            labels.insert(ZONE_LABEL.into(), zone.to_string());
+        }
+        let spec = NodeSpec {
+            address,
+            ..node.spec
+        };
+        cluster.update_spec(id, None, labels, &spec).await?;
     }
     Ok(())
 }
@@ -661,9 +684,9 @@ pub(crate) mod tests {
     }
     use async_trait::async_trait;
     use openraft::ServerState;
-    use orbivisor_cluster::ClusterConfig;
     use orbivisor_cluster::memnet::MemRouter;
     use orbivisor_cluster::types::OrbNode;
+    use orbivisor_cluster::{ClusterConfig, Typed};
     use orbivisor_driver::{DriverError, Firewall, HostNet, Overlay, OverlayChanges, Tap};
     use orbivisor_types::node::{
         BridgeInfo, Fencing, NodeHa, NodeHotplug, NodeUpdates, PoolState, ShutdownAction,
@@ -904,6 +927,86 @@ pub(crate) mod tests {
             node.revision
         );
         cluster.shutdown().await.unwrap();
+    }
+
+    /// 합류를 받은 리더가 만든 Node 리소스를 이 노드의 저장소가 아직 적용하지 못했어도 등록이 성공한다(만들기가
+    /// `already exists`로 거부되면 따라잡아 주소를 맞춘다). 이름이 다른 노드의 기록이면 거부한다.
+    #[tokio::test]
+    async fn registration_waits_for_the_record_the_leader_made_at_join() {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let router = MemRouter::default();
+        let leader = {
+            let id = NodeId(Uuid::now_v7());
+            let c = Cluster::open(ClusterConfig::new(id, dirs[0].path()), router.network(id))
+                .await
+                .unwrap();
+            router.register(id, &c);
+            c.initialize(BTreeMap::from([(id, OrbNode::single(id.to_string()))]))
+                .await
+                .unwrap();
+            c.raft()
+                .unwrap()
+                .wait(Some(Duration::from_secs(10)))
+                .metrics(|m| m.state == ServerState::Leader, "leader")
+                .await
+                .unwrap();
+            c
+        };
+        let id = NodeId(Uuid::now_v7());
+        let joined = Cluster::open(ClusterConfig::new(id, dirs[1].path()), router.network(id))
+            .await
+            .unwrap()
+            .with_forwarder(router.forwarder(id));
+        router.register(id, &joined);
+        leader
+            .add_learner(id, OrbNode::single(id.to_string()))
+            .await
+            .unwrap();
+        let config = test_config();
+        let mut node = Resource::new(
+            "other".to_string(),
+            NodeSpec {
+                folder: None,
+                sdn: None,
+                host_resources: None,
+                address: "10.0.0.9".into(),
+                maintenance: false,
+                witness: false,
+                roles: None,
+                gpu: None,
+            },
+        );
+        node.id = id.0;
+        // 이 노드의 복제가 멈춘 사이 리더가 합류 처리로 이 노드의 Node 리소스를 만든다(주소는 아직 옛 값). 복제는
+        // 등록이 만들기를 거부당한 뒤에 되살린다.
+        let register = async |node: &Typed<NodeSpec>| {
+            router.block_raft(id);
+            leader.create(node).await.unwrap();
+            assert!(joined.get::<NodeSpec>(id.0).unwrap().is_none());
+            let heal = {
+                let router = router.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    router.heal(id);
+                })
+            };
+            let result = ensure_node(&joined, &config).await;
+            heal.await.unwrap();
+            result
+        };
+        // 같은 id에 이름이 다른 기록은 이 노드의 것이 아니다.
+        let err = register(&node).await.unwrap_err();
+        assert!(err.to_string().contains("other"), "{err:#}");
+        leader.delete::<NodeSpec>(id.0, None).await.unwrap();
+        joined.read_index(Duration::from_secs(10)).await.unwrap();
+        assert!(joined.get::<NodeSpec>(id.0).unwrap().is_none());
+
+        node.name = config.name.clone();
+        register(&node).await.unwrap();
+        let stored = joined.get::<NodeSpec>(id.0).unwrap().unwrap();
+        assert_eq!(stored.spec.address, config.api_address());
+        joined.shutdown().await.unwrap();
+        leader.shutdown().await.unwrap();
     }
 
     /// 설정의 클러스터 링크(없으면 `address` 하나)를 기록하고, 설정을 바꿔 다시 등록하면 그 값으로 바꾼다.
