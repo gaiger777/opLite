@@ -444,7 +444,7 @@ async fn resolve(
         cdroms,
         // 씨앗은 지금 스펙의 cloud-init으로 만든다. NIC 입력(MAC)은 새로 켜면 스펙의 NIC, 다시 붙거나 받을 때는 기록의
         // 켤 때 단 NIC다(실행 중 붙인 NIC는 원본 QEMU의 씨앗에 없다) — 받는 쪽이 원본과 같은 바이트를 만든다.
-        // SDN NIC(계획 65)는 그 네트워크의 서브넷으로 주소 설정을 만든다.
+        // SDN NIC(계획 65)와 서브넷 있는 커널 NIC(계획 107)는 그 네트워크의 서브넷으로 주소 설정을 만든다.
         cloud_init: match vm.spec.cloud_init.as_ref() {
             Some(ci) => {
                 let nics = hardware.map_or(&vm.spec.nics[..], |hw| hw.boot_nics());
@@ -453,7 +453,7 @@ async fn resolve(
                     &vm.name,
                     ci,
                     nics,
-                    &sdn_subnets(cluster, nics)?,
+                    &managed_subnets(cluster, nics)?,
                 ))
             }
             None => None,
@@ -622,9 +622,10 @@ pub async fn runtime_medium(
     result.map(Some)
 }
 
-/// NIC들 `nics`가 쓰는 SDN 네트워크마다 그 스펙과 라우터 인터페이스인지(cloud-init network-config용, 계획 65·66). 단순
-/// 네트워크는 넣지 않는다.
-fn sdn_subnets(
+/// NIC들 `nics`가 쓰는 주소 관리 네트워크마다 그 스펙과 라우터 인터페이스인지(cloud-init network-config용, 계획 65·66·107):
+/// SDN 네트워크와 서브넷이 있는 커널 네트워크(계획 107 §4.3 — `routed: false`, 게이트웨이는 준 경우만). 서브넷 없는 커널
+/// 네트워크는 넣지 않는다(지금처럼 `cloud_init.networks`).
+fn managed_subnets(
     cluster: &Cluster,
     nics: &[orbivisor_types::vm::NicSpec],
 ) -> Result<cloud_init::ManagedSubnets, ResolveError> {
@@ -634,26 +635,37 @@ fn sdn_subnets(
         if out.contains_key(&nic.network) {
             continue;
         }
-        if let Some(net) = cluster.get_by_name::<NetworkSpec>(&nic.network)?
-            && net.spec.is_sdn()
-        {
-            // 라우터 인터페이스인 오버레이 네트워크(계획 66): 고정 주소에 게이트웨이, IPv6 모드에 RA가 있다.
-            let routers = match &mut routers {
-                Some(r) => r,
-                None => routers.insert(cluster.list::<orbivisor_types::router::RouterSpec>()?.1),
-            };
-            let routed = !net.spec.is_provider()
-                && routers
-                    .iter()
-                    .any(|r| r.spec.interfaces.iter().any(|i| i.network == nic.network));
-            out.insert(
-                nic.network.clone(),
-                cloud_init::ManagedNic {
-                    spec: net.spec,
-                    routed,
-                },
-            );
+        let Some(net) = cluster.get_by_name::<NetworkSpec>(&nic.network)? else {
+            continue;
+        };
+        if !net.spec.is_sdn() {
+            if !net.spec.subnets.is_empty() {
+                out.insert(
+                    nic.network.clone(),
+                    cloud_init::ManagedNic {
+                        spec: net.spec,
+                        routed: false,
+                    },
+                );
+            }
+            continue;
         }
+        // 라우터 인터페이스인 오버레이 네트워크(계획 66): 고정 주소에 게이트웨이, IPv6 모드에 RA가 있다.
+        let routers = match &mut routers {
+            Some(r) => r,
+            None => routers.insert(cluster.list::<orbivisor_types::router::RouterSpec>()?.1),
+        };
+        let routed = !net.spec.is_provider()
+            && routers
+                .iter()
+                .any(|r| r.spec.interfaces.iter().any(|i| i.network == nic.network));
+        out.insert(
+            nic.network.clone(),
+            cloud_init::ManagedNic {
+                spec: net.spec,
+                routed,
+            },
+        );
     }
     Ok(out)
 }

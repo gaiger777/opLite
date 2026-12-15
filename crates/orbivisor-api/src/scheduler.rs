@@ -1814,7 +1814,7 @@ pub(crate) fn no_kernel_dhcp(spec: &VmSpec, inv: &Inventory, node: &Node) -> Opt
         .features
         .iter()
         .any(|f| f == orbivisor_types::node::KERNEL_DHCP);
-    (!has && spec.uses_kernel_dhcp(&inv.networks)).then(|| {
+    (!has && spec.has_kernel_dhcp(&inv.networks)).then(|| {
         format!(
             "node {:?} has no built-in DHCP for the VM's DHCP subnets (kernel_dhcp_unsupported: needs a Linux node with feature kernel-dhcp)",
             node.name
@@ -1975,7 +1975,7 @@ fn base_fits(
             "node {name:?} does not have physnet {physnet:?} ready for the VM's provider network"
         ));
     }
-    if spec.needs_simple_firewall(&inv.networks) && !node.status.firewall {
+    if spec.has_simple_firewall(&inv.networks) && !node.status.firewall {
         return Err(format!(
             "node {name:?} does not have a firewall (nftables) for the VM's security groups"
         ));

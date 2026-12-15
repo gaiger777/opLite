@@ -102,6 +102,7 @@ pub fn reconciler_config(node: Uuid) -> ReconcilerConfig {
         guest_tools: None,
         free_page_reporting: false,
         keys: None,
+        dhcp_wake: None,
     }
 }
 

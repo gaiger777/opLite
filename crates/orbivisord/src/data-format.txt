@@ -331,3 +331,7 @@
 1 671c5f0b6564baa9148ae95bde6a40680969fc0c6ef245ba6e10aa57e61b92c6
 # 계획 107-2: API 스키마만 — NetworkZoneView·ZoneUnusable·NetworkCreateRequest·ManifestNetworkZone(ManifestKind::NetworkZone, 영역 쓰기는 기능 network-zones 뒤) → 같은 번호
 1 9d7ed101a65e456688502e4447b28716d7e00180b3efed2af35a4f7bd92bd4a0
+# 계획 107-3: 경보 조건 dhcp_failing(기능 kernel-ipam 뒤 — 옛 노드가 풀지 못해 API가 막음) → 같은 번호
+1 b481d45054337a429cb729ae8c0ba9cd6ce8ac52e28ed412f9d63f8ec2a553e5
+# 계획 107-2·107-3 합침: 두 변경(API 스키마·경보 조건 dhcp_failing)을 함께 → 같은 번호
+1 79d7eeab741e2b3531ab5a1613270d1ac2a8fd3dc4ac02653023bd03dae08039

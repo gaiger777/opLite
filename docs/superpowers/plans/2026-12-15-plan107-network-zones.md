@@ -34,7 +34,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 ## 완료 기준
 - [x] 타입·영역·커널 서브넷·cloud-init 렌더·겹침 키 — 107-1
 - [x] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
-- [ ] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
+- [x] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
 - [ ] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
 - [ ] 안내서 — 107-5
 - [ ] main 합침·CI·실험실
@@ -171,3 +171,71 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 - 영역 목록은 `GET /network-zones` → `{revision, items: NetworkZoneView[]}`, watch는 종류 `network-zone`(107-1).
 - 네트워크 만들기 요청: `{name, zone, tag?, spec: {subnets, folder}}`(`spec`은 없어도 됨). 웹 `ips_without_sdn`·`cloud_init_sdn_nic`
   번역 키는 새 이름으로 옮길 것.
+
+### 107-3 (2026-12-15)
+- 드라이버 `orbivisor-driver/src/dhcp/`: `codec.rs`(BOOTP 고정부·쿠키·옵션 TLV, 같은 번호 반복은 RFC 3396처럼 이음, `sname`·`file`
+  안 읽음 = 옵션 52 무시, 답은 300바이트까지 0, 255바이트 넘는 값은 나눔), `reply.rs`(`Lease`·`reply()`·`destination()` — NAK·
+  브로드캐스트 비트는 브로드캐스트, ciaddr 있으면 그 주소, 아니면 yiaddr; MAC은 늘 클라이언트 MAC), `frame.rs`(IPv4 머리·UDP 체크섬
+  채움, **푸는 쪽은 체크섬을 보지 않음** — virtio 오프로드로 tap의 UDP 체크섬이 덜 채워질 수 있음), `socket.rs`(Linux
+  `AF_PACKET`+`ETH_P_ALL`, 거르개를 **bind 전에** 달고 bind 뒤 쌓인 것을 비움, `AsyncFd::register`(1.54에서 `new`는 deprecated),
+  그 밖 OS `Unsupported`), `mod.rs`의 `answer(frame, lease)`(프레임 → 답 프레임, 순수)·`serve`. BPF는 계획표에 더해
+  **`PACKET_OUTGOING`을 버린다**(브리지가 tap으로 내보내는 다른 VM의 DHCP를 ETH_P_ALL이 함께 보므로) — 13명령, 바이트 시험과 작은
+  해석기로 뜻 시험(IHL 옵션·조각·ARP·TCP).
+- **코덱 골든은 실제 캡처가 아니다**: 이 환경에 세 클라이언트·캡처할 망이 없어 dhclient·systemd-networkd·udhcpc가 보내는 옵션 구성을
+  RFC 2131/2132와 알려진 동작에 맞춰 손으로 짠 hex다(시험 파일 주석에 그렇게 적음). 실험실에서 실제 게스트 패킷으로 다시 볼 것.
+- `reply` 표: 계획표에 더해 **옵션 54가 우리 server_id가 아닌 REQUEST에는 답하지 않음**(RFC 2131 §4.3.2), 50·ciaddr 둘 다 없는
+  REQUEST는 NAK, NAK 옵션은 54만, INFORM ACK는 51·58·59 없음. DECLINE은 `answer`가 경고 로그.
+- 방화벽: 계획표의 `ips`·`dhcp_guard` 두 칸 대신 **`FirewallNic.port: Option<PortSecurity{ips, dhcp_guard, only}>`** 한 칸(`only` =
+  그룹 없는 NIC — 같은 `rules: []`가 "그룹 있는데 규칙 없음"과 구별되어야 해서; 리터럴마다 `port: None` 한 줄). 줄은 `meta protocol
+  ip ip saddr != { ips, 0.0.0.0 } drop`·`meta protocol arp arp saddr ip != {…} drop`·`meta protocol ip6 ip6 saddr != { ips, fe80::/10,
+  :: } drop`·`udp dport 67 drop`(가드), 자리는 MAC 검사 다음·`meta protocol arp return` 앞(ARP 검사가 return보다 먼저). 그룹 없는
+  주소 NIC는 `o_`: MAC+포트 줄+`return`, `i_`: `accept`(관측만 NIC면 기록 줄도). `port: None`이면 글이 바이트까지 그대로(기존 스냅샷
+  시험 그대로 통과). orbivisord `firewall_nics`는 `NetworkSpec::kernel_dhcp`로 가드를 정하고, 방화벽 watch에 `Kind::Network` 더함.
+- **`VmSpec::has_simple_firewall`이 "그룹 있음 ∪ ips 있음"(단순 NIC)으로 넓어짐**(설계 §6) — 워커가 주소 있는 커널 NIC VM도 켜기
+  직전에 방화벽을 넣고, API·스케줄러(`vms.rs`·`scheduler.rs`·`incoming.rs`)는 nftables 없는 노드를 거른다. **107-2 합칠 때**: API 시험
+  노드(FakeStorage)가 `status.firewall: false`면 커널 NIC에 주소가 있는 VM의 배치가 `no_node`가 될 수 있다 — 시험 노드에 방화벽을
+  켜거나 기대를 고칠 것.
+- 107-2와 나눌 순수 함수(`orbivisor-types`): `NetworkSpec::kernel_dhcp(&ips) -> Option<(Ipv4Addr, &Subnet)>`(SDN 아님·DHCP IPv4
+  서브넷에 든 첫 IPv4), `VmSpec::has_kernel_dhcp(&networks)`(내장 DHCP NIC가 있는 VM — **스케줄러 배치 조건 `kernel_dhcp_unsupported`는
+  107-2 몫으로 남김**, 이 함수와 노드 기능 `kernel-dhcp`로).
+- 에이전트 `orbivisord/src/dhcp.rs`: 대상은 `targets(me, vms, networks, bridge_mtu)` — 계획표의 "이 노드에서 도는 VM" 대신 **"다른
+  노드에 있다고 적히지 않은 VM"(`status.node`, 없으면 `spec.node`)의 NIC 가운데 tap이 이 노드에 실제로 있는 것**(`if_nametoindex`
+  실패 = 조용히 건너뜀, 오류 아님). 그래서 꺼진·배치 안 된 VM의 tap 이름 장치에도 붙는다(통합 시험이 이것을 씀). 서버 MAC
+  `ipam::server_mac(net.id)`, server_id = `subnet.gateway()`(준 게이트웨이 또는 첫 호스트), MTU는 `spec.mtu()` 없으면
+  `/sys/class/net/<bridge>/mtu`. tap 작업이 끝나면(ENETDOWN — VM 꺼짐·다시 켬) 에이전트를 깨워 다시 연다. 깨우기는
+  `ReconcilerConfig.dhcp_wake: Option<Arc<Notify>>`(켜기 성공 직후 `notify_one`; 리터럴 셋에 `dhcp_wake: None`). 노드 상태는 바뀔 때만
+  (`written` 기억 + `update_node_status`의 같음 검사), 답하는 tap도 오류도 없으면 `None`. Linux에서만 띄움(`cfg!(target_os)`).
+- 기능: `feature_list`가 Linux에서 끝에 `kernel-dhcp`. bootstrap 시험의 `on_this_host`도 Linux에서 끝에 붙임(Linux CI 대비),
+  `the_layout_feature…` 길이 셈 고침, 새 시험 `kernel_dhcp_is_announced_on_linux_only`.
+- reconciler: `sdn_subnets` → `managed_subnets` — 서브넷 있는 커널 네트워크를 `ManagedNic{routed: false}`로(라우터 목록은 SDN만
+  읽음). instance-id는 이미 `ips`를 담음(107-1 그대로). 시험 `cloud_init_of_kernel_nics_with_subnets_uses_the_addresses`.
+- 경보: 조건 **`dhcp_failing`**(`AlertCondition::DhcpFailing` — 기본 규칙 이름 `default-dhcp-failing`이 `default-<조건>` 규칙을 따르게
+  `node_` 없이), 리더·대상 노드, `is_kernel_dhcp()`, 기능 문 **`kernel-ipam`**(모든 노드가 아는 기능 — `kernel-dhcp`는 노드별이라
+  문으로 못 씀): API 만들기 `require_feature`, `install_defaults`의 `eligible`과 `done` 둘 다, 트리 잎(`trees.rs`), CLI 조건 목록.
+  기본 규칙 warning·300초. 기본 규칙 수 32→33, `tests/alerts.rs` 목록 셋·수 고침(18→19 등), 발화·풀림 시험
+  `a_node_whose_dhcp_cannot_open_a_tap_raises_dhcp_failing` 더함. **웹(107-4)**: `pnpm gen:api` 뒤 조건 이름 번역
+  (`web/src/tasks/failures/i18n/*.json`의 `dhcp_failing`)·`rules/tree.ts` 조건 목록이 필요할 수 있다.
+- data-format: 같은 번호 1에 새 지문 `b481d450…`(경보 조건 하나 더).
+- linux-kvm 통합 `orbivisord/tests/kernel_dhcp.rs`(`qemu-it`+`net-it`+Linux): 게스트 OS 대신 VM tap 이름의 veth(다른 끝은 이름공간)를
+  VXLAN 브리지에 붙여 busybox udhcpc로 받음 → `ip mask router dns mtu`가 `IPAM주소 24 none 10.79.0.53 1450`, dnsmasq가 있으면 같은
+  브리지에서 `DHCPDISCOVER`를 하나도 못 봄(가드), 노드 상태 `dhcp.serving == 2`, nft 테이블에 `o_<tap>`·`udp dport 67 drop`, 위조
+  주소 ping 실패·제 주소로 돌리면 성공. **107-2(VXLAN 서브넷·NIC 주소 자동 할당 API)가 합쳐져야 돈다.** 이 Mac에서는 못 돌림.
+- Linux 타입 검사: docker `rust:1-bookworm`(rustc 1.100, aarch64)에서 `cargo clippy -p orbivisor-driver -p orbivisord -p
+  orbivisor-reconciler --all-targets --features orbivisord/qemu-it,orbivisord/net-it,orbivisord/sdn-it,orbivisor-driver/net-it -- -D
+  warnings` 통과(소켓·`kernel_dhcp.rs`·`sdn.rs`·드라이버 `tests/firewall.rs` 리터럴 포함). 실행은 하지 않음.
+- 실험실이 볼 것: 실제 게스트(cloud-init `dhcp`)가 내장 DHCP로 주소·MTU를 받는지, 실제 dhclient·networkd·udhcpc 패킷으로 코덱
+  다시 확인, 바깥 LAN DHCP가 있는 bridge 영역에서 가드, VM 다시 켜기·이주 뒤 같은 tap 이름에 다시 붙는지(ENETDOWN → 다시 열기),
+  보안 그룹 없는 주소 NIC의 통신이 그대로인지. (포트 보안 줄의 문법은 docker `debian:13`의 nftables 1.1.3으로 bridge 테이블에
+  실제로 넣어 받아들여짐을 확인함 — `arp saddr ip != {…}`·`ip6 saddr != { …, fe80::/10, :: }` 포함.)
+- 시험(macOS): orbivisor-types lib 1233, orbivisor-driver lib 660(새 dhcp 22·방화벽 3), orbivisord bins 517, orbivisor-reconciler 모두,
+  orbivisorctl alerts 14, orbivisor-api `tests/alerts.rs` 54 통과. api lib의 `inventory::tests::scale_counts_contents_search`는 시간
+  문턱 시험이라 이 기계가 다른 빌드로 바쁠 때 떨어짐(counts 62ms > 50ms — 이 단계 변경과 무관). `cargo build --workspace --tests
+  --all-features`·clippy `-D warnings`·fmt·`name-test.sh` 통과.
+
+### 107-2·107-3 합침 (2026-12-15)
+- 107-2의 `VmSpec::needs_simple_firewall`·`uses_kernel_dhcp`와 107-3의 `has_simple_firewall`(주소 있는 비 SDN NIC까지 넓힘)·
+  `has_kernel_dhcp`가 같은 일을 했다 → 107-3 쪽 둘만 남김. `has_kernel_dhcp`는 노드 에이전트와 같은 `NetworkSpec::kernel_dhcp`를 써서
+  배치(`kernel_dhcp_unsupported`)와 에이전트가 같은 NIC를 본다. API(`vms.rs`·`incoming.rs`·`scheduler.rs`)와 reconciler `worker.rs`가 같은
+  함수를 부른다.
+- 107-1 겹침 검사 고침(7999702b): 바꾸기에서 쥔 값을 빼기 전에 같은 spec 안 겹침을 본다(쥔 주소를 NIC 둘에 넣는 바꾸기 거절).
+- data-format: 107-2·107-3 줄을 둘 다 두고 합친 지문을 한 줄 더함.

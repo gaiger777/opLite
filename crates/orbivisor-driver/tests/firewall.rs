@@ -135,6 +135,7 @@ impl Vm {
             audit: BTreeMap::new(),
             audit_default_in: false,
             observe: None,
+            port: None,
         }
     }
 
@@ -431,6 +432,7 @@ async fn bad_ruleset_fails_and_keeps_the_old_rules() {
         audit: BTreeMap::new(),
         audit_default_in: false,
         observe: None,
+        port: None,
     };
     let good = ruleset(&tag, std::slice::from_ref(&nic), &[]);
     nft.apply(&good).await.unwrap();

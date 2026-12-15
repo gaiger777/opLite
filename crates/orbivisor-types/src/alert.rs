@@ -575,6 +575,9 @@ pub enum AlertCondition {
     /// 노드가 아직 승인되지 않음(계획 105 §3.5 — 기능 `host-trust`, 리더, 대상 노드): 모드가 `off`가 아니고 판정이
     /// `unapproved` — 합류한 새 노드를 승인하라는 알림.
     NodeTrustUnapproved,
+    /// 노드 내장 DHCP가 tap에 소켓을 열지 못함(계획 107 §5.3 — 기능 `kernel-ipam`, 리더가 노드 상태 `dhcp.errors`로 평가,
+    /// 대상 노드): 그 tap의 게스트는 DHCP로 주소를 받지 못한다. 값 글은 tap과 까닭.
+    DhcpFailing,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -837,6 +840,7 @@ impl AlertCondition {
             Self::NodeLockdownOverridden => "node_lockdown_overridden",
             Self::NodeUntrusted => "node_untrusted",
             Self::NodeTrustUnapproved => "node_trust_unapproved",
+            Self::DhcpFailing => "dhcp_failing",
         }
     }
 
@@ -1044,6 +1048,16 @@ impl AlertCondition {
         matches!(self, Self::NodeUntrusted | Self::NodeTrustUnapproved)
     }
 
+    /// 계획 107 조건(기능 `kernel-ipam`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_kernel_dhcp(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_kernel_dhcp());
+        }
+        matches!(self, Self::DhcpFailing)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1089,7 +1103,8 @@ impl AlertCondition {
             | Self::KeyProviderUnreachable
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
-            | Self::NodeTrustUnapproved => Evaluator::Leader,
+            | Self::NodeTrustUnapproved
+            | Self::DhcpFailing => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1142,7 +1157,8 @@ impl AlertCondition {
             | Self::KeyProviderUnreachable
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
-            | Self::NodeTrustUnapproved => SubjectKind::Node,
+            | Self::NodeTrustUnapproved
+            | Self::DhcpFailing => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
             Self::CapacityRunway { .. } => SubjectKind::Cluster,
@@ -2812,6 +2828,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-node-trust-unapproved",
             rule(AlertCondition::NodeTrustUnapproved, Severity::Warning, 0),
         ),
+        // 계획 107 §5.3: 내장 DHCP가 tap에 붙지 못한 노드(기능 `kernel-ipam` — 모든 노드가 알 때 깐다). VM이 켜지고 꺼지는
+        // 사이의 잠깐 오류로 울리지 않게 5분 내내일 때.
+        (
+            "default-dhcp-failing",
+            rule(AlertCondition::DhcpFailing, Severity::Warning, 300),
+        ),
     ]
 }
 
@@ -2881,6 +2903,24 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Critical);
         assert_eq!(spec.for_secs, 60);
+    }
+
+    /// 계획 107: 내장 DHCP 조건은 리더가 노드마다 보고, 기능 `kernel-ipam`이며, 기본 규칙은 warning·5분이다.
+    #[test]
+    fn dhcp_failing_condition() {
+        let c: AlertCondition = serde_json::from_value(json!({ "kind": "dhcp_failing" })).unwrap();
+        assert_eq!(c, AlertCondition::DhcpFailing);
+        assert_eq!(c.kind(), "dhcp_failing");
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        assert!(c.is_kernel_dhcp() && !c.is_event() && !c.is_lockdown());
+        assert!(!AlertCondition::NodeOffline.is_kernel_dhcp());
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(n, _)| *n == "default-dhcp-failing")
+            .unwrap();
+        assert_eq!(spec.severity, Severity::Warning);
+        assert_eq!(spec.for_secs, 300);
     }
 
     /// 계획 104: 잠금 조건은 리더가 노드마다 보고, 기능 `lockdown`이며, 기본 규칙은 warning·곧바로다.
@@ -3078,7 +3118,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 32);
+        assert_eq!(rules.len(), 33);
         assert_eq!(
             rules
                 .iter()
@@ -3095,6 +3135,7 @@ mod tests {
             || s.condition.is_disk_encryption()
             || s.condition.is_lockdown()
             || s.condition.is_host_trust()
+            || s.condition.is_kernel_dhcp()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

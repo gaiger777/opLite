@@ -272,6 +272,8 @@ struct Services {
     overlay: Option<OverlayAgent>,
     /// VM 방화벽 규칙을 맞춘다(방화벽이 없으면 없다).
     firewall: Option<FirewallAgent>,
+    /// 커널 네트워크 VM NIC의 tap에서 DHCP로 답한다(계획 107 §5 — Linux만).
+    dhcp: Option<crate::dhcp::DhcpAgent>,
     /// 단순 NIC의 흐름 기록(NFLOG)을 모은다(계획 89-3 — Linux·방화벽이 있는 노드만).
     #[cfg(target_os = "linux")]
     flows: Option<crate::flows::FlowAgent>,
@@ -384,6 +386,9 @@ impl Services {
         #[cfg(target_os = "linux")]
         if let Some(flows) = self.flows {
             flows.shutdown().await;
+        }
+        if let Some(dhcp) = self.dhcp {
+            dhcp.shutdown().await;
         }
         // 작업자가 모두 멈춘 뒤에 멈춰야 테이블을 지운 뒤 시작 직전 확인이 다시 넣지 않는다.
         if let Some(firewall) = self.firewall {
@@ -1013,6 +1018,13 @@ impl Member {
             OverlayAgent::spawn(cluster.clone(), config, &host, tag)
         });
         let firewall = on(&rt.work, || firewall.map(FirewallAgent::spawn));
+        // 내장 DHCP(계획 107 §5.3): AF_PACKET이 있는 Linux에서만. reconciler가 VM을 켠 뒤 깨운다.
+        let dhcp_wake = Arc::new(tokio::sync::Notify::new());
+        let dhcp = cfg!(target_os = "linux").then(|| {
+            on(&rt.work, || {
+                crate::dhcp::DhcpAgent::spawn(cluster.clone(), dhcp_wake.clone())
+            })
+        });
         let mut reconciler_config = ReconcilerConfig::new(node, &mount_root, storage.clone());
         // 받는 쪽(ReplicaConfig)과 같은 디렉터리다.
         reconciler_config.replica_dir = config.data_dir.join(REPLICAS_DIR);
@@ -1091,6 +1103,7 @@ impl Member {
         reconciler_config.final_read = Some(meter.clone());
         state.ha = ha.clone();
         reconciler_config.firewall = gate.clone();
+        reconciler_config.dhcp_wake = dhcp.as_ref().map(|_| dhcp_wake.clone());
         reconciler_config.host_alloc = host_alloc.clone();
         reconciler_config.gpu_alloc = gpu_alloc.clone();
         reconciler_config.guest_tools = crate::guest_tools::find(&config.guest_tools_dir());
@@ -1522,6 +1535,7 @@ impl Member {
                 history,
                 overlay,
                 firewall,
+                dhcp,
                 #[cfg(target_os = "linux")]
                 flows,
                 ha,

@@ -6,6 +6,8 @@ pub mod ceph;
 pub mod core_sched;
 // 기밀 VM 능력·증명 재료(계획 106)
 pub mod cvm;
+// 노드 내장 DHCP(계획 107 §5): 코덱·답 고르기·프레임·tap 소켓
+pub mod dhcp;
 // 켤 때 디스크를 fd로 넘기기(계획 98-2)
 mod disk_fds;
 pub mod distro;
@@ -40,7 +42,7 @@ pub use backup_serve::{
 pub use distro::Distro;
 pub use error::DriverError;
 pub use firewall::{
-    Firewall, FirewallNic, LogLimits, Nft, Observe, RemoteSet, ruleset, ruleset_with,
+    Firewall, FirewallNic, LogLimits, Nft, Observe, PortSecurity, RemoteSet, ruleset, ruleset_with,
 };
 pub use hostcheck::{
     IpLink, LLDP_TIMEOUT, LinkProbe, NetFs, PING_TIMEOUT, PROBE_TIMEOUT, Paths, ProbeError,

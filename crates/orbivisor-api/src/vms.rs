@@ -1501,7 +1501,7 @@ fn check_ha_capable(node: &Node, spec: &VmSpec) -> Result<(), ApiError> {
 /// (nftables)이 없으면 409 `firewall_unsupported`. SDN NIC의 그룹·주소는 OVN ACL·포트 보안이라 노드 방화벽이 필요 없다(계획 66
 /// §11.4).
 fn check_firewall(node: &Node, spec: &VmSpec, networks: &[Network]) -> Result<(), ApiError> {
-    if spec.needs_simple_firewall(networks) && !node.status.firewall {
+    if spec.has_simple_firewall(networks) && !node.status.firewall {
         return Err(ApiError::conflict(
             "firewall_unsupported",
             format!(

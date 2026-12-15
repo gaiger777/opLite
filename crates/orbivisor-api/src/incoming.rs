@@ -276,7 +276,7 @@ impl IncomingMigrations {
             .list::<orbivisor_types::network::NetworkSpec>()
             .map(|(_, n)| n)
             .unwrap_or_default();
-        if vm.spec.needs_simple_firewall(&networks) {
+        if vm.spec.has_simple_firewall(&networks) {
             let Some(gate) = &self.firewall else {
                 return Err(IncomingError::Failed(
                     "firewall: this node has no firewall (nftables)".into(),

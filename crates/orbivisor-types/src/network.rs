@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -411,6 +411,24 @@ impl NetworkSpec {
         } else {
             subnet.gateway
         }
+    }
+
+    /// 노드 내장 DHCP(계획 107 §5.1)가 이 네트워크의 NIC(IPAM 주소 `ips`)에 줄 IPv4 주소와 그 서브넷: 커널 네트워크(SDN
+    /// 아님)에서 `ips`의 IPv4 가운데 DHCP 서브넷([`Self::subnet_dhcp`])에 드는 첫 주소. 없으면 None — 그 NIC는 내장 DHCP·
+    /// DHCP 가드가 없다. 노드 DHCP 에이전트·방화벽(가드)과 스케줄러(`kernel-dhcp` 배치 조건)가 같은 판정을 쓴다.
+    pub fn kernel_dhcp(&self, ips: &[IpAddr]) -> Option<(Ipv4Addr, &Subnet)> {
+        if self.is_sdn() {
+            return None;
+        }
+        ips.iter().find_map(|ip| {
+            let IpAddr::V4(v4) = ip else {
+                return None;
+            };
+            self.subnets
+                .iter()
+                .find(|s| s.is_ipv4() && s.cidr.contains(*ip) && self.subnet_dhcp(s))
+                .map(|s| (*v4, s))
+        })
     }
 
     /// VM NIC가 붙을 브리지 이름: `bridge`, `oplv<vni>`, SDN이면 OVS `br-int`. 검증을 통과한 스펙에서만 뜻이 있다.
@@ -1420,6 +1438,43 @@ mod tests {
             let got = [&given, &implied].map(|s| net.advertised_gateway(s, routed));
             assert_eq!(got, want, "{net:?} routed={routed}");
         }
+    }
+
+    /// 계획 107 §5.1: 내장 DHCP 주소 — 커널 네트워크의 DHCP IPv4 서브넷에 든 첫 IPv4. SDN·DHCP 끔·IPv6만·서브넷 밖은 없음.
+    #[test]
+    fn kernel_dhcp_picks_the_first_ipv4_in_a_dhcp_subnet() {
+        let with = |mut net: NetworkSpec, subnets: Vec<serde_json::Value>| {
+            net.subnets = subnets.into_iter().map(subnet).collect();
+            net
+        };
+        let dhcp = serde_json::json!({ "cidr": "10.0.0.0/24" });
+        let fixed = serde_json::json!({ "cidr": "10.0.0.0/24", "dhcp": false });
+        let v6 = serde_json::json!({ "cidr": "2001:db8::/64" });
+        let ips = [
+            ip("2001:db8::5"),
+            ip("10.9.0.5"),
+            ip("10.0.0.5"),
+            ip("10.0.0.6"),
+        ];
+        let v4 = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        for net in [spec("vmbr0", None), vxlan(10, None)] {
+            let n = with(net.clone(), vec![dhcp.clone(), v6.clone()]);
+            let (got, sub) = n.kernel_dhcp(&ips).unwrap();
+            assert_eq!(
+                (got, sub.cidr.to_string()),
+                (v4("10.0.0.5"), "10.0.0.0/24".into())
+            );
+            assert_eq!(
+                with(net.clone(), vec![fixed.clone()]).kernel_dhcp(&ips),
+                None
+            );
+            assert_eq!(with(net.clone(), vec![v6.clone()]).kernel_dhcp(&ips), None);
+            assert_eq!(n.kernel_dhcp(&[ip("2001:db8::5")]), None);
+            assert_eq!(n.kernel_dhcp(&[]), None);
+            assert_eq!(with(net, Vec::new()).kernel_dhcp(&ips), None);
+        }
+        // OVN 네트워크는 OVN DHCP다.
+        assert_eq!(with(sdn(Vec::new()), vec![dhcp]).kernel_dhcp(&ips), None);
     }
 
     #[test]
