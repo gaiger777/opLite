@@ -133,7 +133,7 @@ pub enum PointVerdict {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = PointConfidence))]
 #[serde(rename_all = "kebab-case")]
 pub enum Confidence {
     /// 부팅 검증 통과
@@ -478,7 +478,7 @@ impl RecoveryCheckSpec {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = RecoveryCheckState))]
 #[serde(rename_all = "kebab-case")]
 pub enum CheckState {
     /// 막 만듦(스케줄러가 아직 보지 않음)

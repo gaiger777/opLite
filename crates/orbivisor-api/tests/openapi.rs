@@ -160,6 +160,14 @@ async fn openapi_document_is_served_without_login() {
     ] {
         assert!(doc["components"]["schemas"][schema].is_object(), "{schema}");
     }
+    // 계획 108: 복구 시험의 상태·신뢰도는 노드 검사의 `CheckState`·흐름 제안의 `Confidence`를 덮지 않는다.
+    for schema in ["RecoveryCheckState", "PointConfidence"] {
+        assert!(doc["components"]["schemas"][schema].is_object(), "{schema}");
+    }
+    for (schema, value) in [("CheckState", "degraded"), ("Confidence", "high")] {
+        let values = doc["components"]["schemas"][schema]["enum"].to_string();
+        assert!(values.contains(value), "{schema}: {values}");
+    }
     assert!(doc["components"]["schemas"]["Resource_TaskSpec_TaskStatus"].is_object());
     assert!(doc["components"]["schemas"]["Resource_SnapshotSpec_SnapshotStatus"].is_object());
     assert!(doc["components"]["schemas"]["Resource_BackupSpec_BackupStatus"].is_object());
