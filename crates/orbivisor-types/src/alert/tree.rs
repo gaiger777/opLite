@@ -286,6 +286,7 @@ fn leaf_subjects(t: &TermRef<'_>) -> &'static [SubjectKind] {
             SubjectKind::Cluster => &[SubjectKind::Cluster],
             SubjectKind::ApiToken => &[SubjectKind::ApiToken],
             SubjectKind::GpuPool => &[SubjectKind::GpuPool],
+            SubjectKind::RecoveryCheck => &[SubjectKind::RecoveryCheck],
         },
     }
 }

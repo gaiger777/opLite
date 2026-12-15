@@ -126,6 +126,7 @@ async fn make_backup(env: &Env, name: &str, spec: BackupSpec, parent: Option<Uui
         lock_reason: None,
         locked_until: None,
         suspicion: None,
+        boot_check: None,
     };
     let dir = source_dir(env, backup.id);
     std::fs::create_dir_all(&dir).unwrap();

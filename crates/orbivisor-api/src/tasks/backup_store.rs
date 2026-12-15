@@ -983,6 +983,7 @@ pub(super) async fn backup(
         lock_reason: None,
         locked_until: None,
         suspicion: judged.map(|(s, _)| s),
+        boot_check: None,
     };
     mark_backup(ctx, id, &status).await?;
     Ok(warning)

@@ -149,6 +149,10 @@ fn check_rule(state: &AppState, spec: &AlertRuleSpec) -> Result<(), ApiError> {
     if spec.condition.is_kernel_dhcp() {
         require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
+    // 복구 시험 조건(계획 108)도 옛 노드가 풀지 못한다.
+    if spec.condition.is_recovery_check() {
+        require_feature(&state.cluster, orbivisor_types::node::RECOVERY_CHECK)?;
+    }
     // GPU 조건(계획 94-6)도 옛 노드가 풀지 못한다.
     if spec.condition.is_gpu() {
         require_feature(&state.cluster, orbivisor_types::node::GPU)?;
@@ -1013,7 +1017,8 @@ pub(super) fn subject_owner(
         | SubjectKind::RecoveryPlan
         | SubjectKind::Cluster
         | SubjectKind::ApiToken
-        | SubjectKind::GpuPool => None,
+        | SubjectKind::GpuPool
+        | SubjectKind::RecoveryCheck => None,
     };
     crate::authz::Owned {
         target: target.unwrap_or(AuthzTarget::Root),

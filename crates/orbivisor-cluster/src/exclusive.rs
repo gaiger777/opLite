@@ -26,6 +26,7 @@ pub(crate) const SHARED_IP_KINDS: [Kind; 4] =
 /// 계획 72: VMware 이전 항목의 원본 VM `vmware-vm`(`instance_uuid` — 한 원본 VM은 끝나지 않은 항목 하나에만. 끝난 항목
 /// `finalized`·`reverted`·`cancelled`는 잡지 않아 같은 VM을 새 계획에 넣을 수 있다).
 /// 계획 76: 도는(`running`) DR 실행의 계획 `dr-run`(계획 id — 한 복구 계획에 실행 하나).
+/// 계획 108: 도는(`pending`·`running`) 복구 시험의 후보 백업 `recovery-check-backup`(백업 id — 한 백업은 도는 시험 하나에만).
 /// 계획 107: 네트워크 영역의 뒷받침 `zone-backing`(`ZoneBacking::key` — 한 뒷받침에 영역 하나), VXLAN 네트워크의 `vni`.
 pub(crate) fn exclusive_values(
     kind: Kind,
@@ -174,6 +175,22 @@ pub(crate) fn exclusive_values(
                 .into_iter()
                 .collect();
         }
+        Kind::RecoveryCheck => {
+            // 계획 108: 상태가 없으면 막 만든 시험(`pending`)이다. 켜 둔(`kept`)·끝난 시험은 잡지 않는다.
+            if status["state"]
+                .as_str()
+                .is_some_and(|s| s != "pending" && s != "running")
+            {
+                return Vec::new();
+            }
+            return spec["backups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|b| ("recovery-check-backup", b.to_string()))
+                .collect();
+        }
         Kind::Vm => {}
         _ => return Vec::new(),
     }
@@ -267,6 +284,33 @@ mod tests {
             );
         }
         assert!(values(Kind::RecoveryPlan, &run).is_empty());
+    }
+
+    /// 계획 108: 한 백업은 도는(`pending`·`running`) 복구 시험 하나에만 든다. 켜 둔·끝난 시험은 잡지 않는다.
+    #[test]
+    fn extracts_the_backups_of_active_recovery_checks() {
+        let b1 = "0190a0b0-0000-7000-8000-000000000001";
+        let b2 = "0190a0b0-0000-7000-8000-000000000002";
+        let check = json!({ "backups": [b1, b2], "pool": "local" });
+        let want = vec![
+            ("recovery-check-backup", b1.to_string()),
+            ("recovery-check-backup", b2.to_string()),
+        ];
+        assert_eq!(values(Kind::RecoveryCheck, &check), want);
+        for state in ["pending", "running"] {
+            assert_eq!(
+                exclusive_values(Kind::RecoveryCheck, &check, &json!({ "state": state })),
+                want,
+                "{state}"
+            );
+        }
+        for state in ["kept", "passed", "failed", "promoted", "cancelled"] {
+            assert!(
+                exclusive_values(Kind::RecoveryCheck, &check, &json!({ "state": state }))
+                    .is_empty(),
+                "{state}"
+            );
+        }
     }
 
     /// 계획 68: 백업 저장소 하나는 한 곳(풀 또는 S3 버킷·접두사)에만 둔다.

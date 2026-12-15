@@ -353,6 +353,8 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::VolumeSnapshot
             | Kind::Snapshot
             | Kind::Backup
+            // 계획 108: 복구 시험은 백업 읽기와 같다(폴더 없음 — 루트).
+            | Kind::RecoveryCheck
             | Kind::VmImport
             | Kind::Network
             // 계획 107: 영역은 네트워크 만들기에서 누구나 고른다(쓰기는 API가 루트 `cluster.admin`을 본다).
@@ -379,6 +381,8 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             Kind::VmImport => VmCreate,
             Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
             Kind::Backup => BackupCreate,
+            // 계획 108: 복구 시험 만들기·지우기는 백업 복원과 같다.
+            Kind::RecoveryCheck => BackupRestore,
             Kind::BackupJob => BackupJob,
             Kind::StoragePool | Kind::BackupStore => StorageConfig,
             Kind::Network
@@ -397,7 +401,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             Kind::Vm => VmPower,
             Kind::VmImport => VmCreate,
             Kind::Volume | Kind::VolumeSnapshot => StorageAllocate,
-            Kind::Backup => BackupRestore,
+            Kind::Backup | Kind::RecoveryCheck => BackupRestore,
             Kind::BackupJob => BackupJob,
             Kind::BackupStore => StorageConfig,
             Kind::VmExport => VmExport,
@@ -892,12 +896,14 @@ mod tests {
             Role::Operator => match action {
                 Action::Read => !account,
                 // 계획 88: 볼륨 스냅샷은 볼륨처럼 `storage.allocate`(새 종류 — 옛 규칙에 없던 것)
+                // 계획 108: 복구 시험은 백업 복원처럼 `backup.restore`(새 종류)
                 Action::Write | Action::Operate => matches!(
                     kind,
                     Kind::Vm
                         | Kind::Volume
                         | Kind::VolumeSnapshot
                         | Kind::Backup
+                        | Kind::RecoveryCheck
                         | Kind::BackupJob
                         | Kind::VmImport
                 ),

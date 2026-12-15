@@ -31,8 +31,8 @@ use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION,
     DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
     GUEST_TOOLS, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, METRICS_STREAM,
-    NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RULE_BUILDER, SDN_BUILTIN,
-    SPACES_ONLY, USAGE_ENERGY,
+    NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER,
+    SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -66,6 +66,8 @@ const MIXED_CHECKED: &[&str] = &[
     // 계획 107: `/network-zones`·커널 네트워크 서브넷이 섞인 판에서 409
     NETWORK_ZONES,
     KERNEL_IPAM,
+    // 계획 108: 복구 시험 경보 규칙이 섞인 판에서 409(시험 API는 108-2)
+    RECOVERY_CHECK,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -570,6 +572,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let confidential_is_new = new.contains(&CONFIDENTIAL_VM);
     let zones_is_new = new.contains(&NETWORK_ZONES);
     let kernel_ipam_is_new = new.contains(&KERNEL_IPAM);
+    let recovery_check_is_new = new.contains(&RECOVERY_CHECK);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -895,6 +898,20 @@ async fn rolling_upgrade_from_the_previous_build() {
                 "/networks",
                 serde_json::json!({"name": "ipam-probe",
                     "spec": {"vxlan": {"vni": 4090}, "subnets": [{"cidr": "10.250.0.0/24"}]}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && recovery_check_is_new {
+            // 섞인 판: 옛 노드는 복구 시험 경보 조건을 풀지 못하므로 새 노드가 그 규칙 만들기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 108).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/alert-rules",
+                serde_json::json!({"name": "recovery-check-probe",
+                    "spec": {"condition": {"kind": "recovery_check_failed"}, "severity": "warning", "targets": []}}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");

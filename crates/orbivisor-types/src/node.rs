@@ -830,6 +830,7 @@ pub const FEATURES: &[&str] = &[
     CONFIDENTIAL_VM,
     NETWORK_ZONES,
     KERNEL_IPAM,
+    RECOVERY_CHECK,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1053,6 +1054,10 @@ pub const KERNEL_IPAM: &str = "kernel-ipam";
 /// 내장 DHCP(계획 107 §5): 노드가 VM tap 위에서 커널 네트워크의 DHCP 서브넷 주소를 준다. `AF_PACKET`이 있는 Linux 노드만
 /// 덧붙여 알리므로 [`FEATURES`]에 없다 — 스케줄러가 내장 DHCP NIC가 있는 VM을 이 기능의 노드에만 놓는다.
 pub const KERNEL_DHCP: &str = "kernel-dhcp";
+/// 복구 시험(계획 108 §4): 종류 `RecoveryCheck`·`/recovery-checks`, 백업 `boot_check`, 경보 조건 `recovery_check_failed`,
+/// Raft 겹침 키 `recovery-check-backup`. 옛 노드는 새 종류·조건을 풀지 못하므로 모든 노드가 알릴 때만 시험·규칙을 만든다
+/// (409 `cluster_upgrading`). `boot_check`는 없으면 쓰지 않아 옛 노드도 백업을 푼다.
+pub const RECOVERY_CHECK: &str = "recovery-check";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1874,6 +1879,7 @@ mod tests {
                 "confidential-vm",
                 "network-zones",
                 "kernel-ipam",
+                "recovery-check",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2109,10 +2115,17 @@ mod tests {
         assert_eq!(KERNEL_IPAM, "kernel-ipam");
         assert_eq!(KERNEL_DHCP, "kernel-dhcp");
         assert_eq!(
-            &FEATURES[FEATURES.len() - 2..],
+            &FEATURES[FEATURES.len() - 3..FEATURES.len() - 1],
             [NETWORK_ZONES, KERNEL_IPAM]
         );
         assert!(!FEATURES.contains(&KERNEL_DHCP));
+    }
+
+    /// 계획 108-1: 복구 시험은 `FEATURES` 끝에 알린다.
+    #[test]
+    fn recovery_check_feature() {
+        assert_eq!(RECOVERY_CHECK, "recovery-check");
+        assert_eq!(FEATURES.last(), Some(&RECOVERY_CHECK));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).
