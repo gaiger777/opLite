@@ -200,6 +200,21 @@ async function chooseKind(user: ReturnType<typeof userEvent.setup>, kind: string
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
 }
 
+it("explains the chosen kind from the type picker", async () => {
+  mockLists({ node: [bridged] });
+  const user = userEvent.setup();
+  renderPage(<NetworksPage />);
+  await openCreate(user);
+  await chooseKind(user, "VXLAN");
+  const kind = await openPanel(user, "Type");
+  await user.click(within(kind).getByRole("button", { name: "Explain the terms" }));
+  const guide = await screen.findByRole("dialog", { name: "Networking made easy" });
+  expect(within(guide).getByRole("tab", { name: "VXLAN" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
 it("suggests the nodes' bridges except the managed VXLAN ones", async () => {
   mockLists({
     node: [

@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import type { Network, NicSpec, SecurityGroup } from "@/api/types";
 import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
 import { sdnNetworkNamed } from "@/sdn/ips";
 import { hasQos, MAX_NICS, type NicRow, type QosRow, type VmFormValues } from "@/vms/form";
 import { type DeviceMode, liveRemovable, savedCount } from "@/vms/hotplug";
@@ -82,6 +83,9 @@ export function NicsSection({
     <Card className="@container">
       <CardHeader>
         <CardTitle>{t("vms.nics")}</CardTitle>
+        <CardAction>
+          <NetworkGuideButton topic="overview" />
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {mode === "locked" && (
