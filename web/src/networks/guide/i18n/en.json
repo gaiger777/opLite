@@ -1,0 +1,306 @@
+{
+  "netGuide": {
+    "title": "Networking made easy",
+    "description": "Pick a term on the left to see a picture and an explanation.",
+    "topics": "Terms",
+    "topic": {
+      "overview": {
+        "name": "The whole path",
+        "alt": "A VM's NIC goes through a network to the node's bridge, the physical NIC and the switch",
+        "body": [
+          "A VM goes through a few steps to talk to the outside. Inside the VM is a virtual network card (NIC), and adding a NIC means choosing which network to plug it into.",
+          "A network is a name tag that says where on the node the NIC is plugged in. That place is a bridge — a virtual switch inside the node (server). The bridge ties the VMs' NICs and the node's physical NIC together, and the physical NIC is cabled to a real switch.",
+          "So a VM's packets leave as VM → NIC → bridge → physical NIC → switch. The network kinds (bridge, VXLAN, SDN, external) differ in how they get from the bridge to the outside."
+        ],
+        "pointsTitle": "Good to know",
+        "points": [
+          "A VM can have several NICs, each on a different network.",
+          "The built-in NAT (user) is a simple connection with no bridge: the VM alone can reach out. Nothing outside can reach the VM, and security groups can't be attached.",
+          "A VM only starts on nodes where its networks are ready (nodes with that bridge; for SDN, nodes where SDN is ready)."
+        ],
+        "d": {
+          "node": "Node (server)",
+          "vm": "VM",
+          "nic": "NIC",
+          "nicSub": "virtual card",
+          "net": "Network",
+          "netSub": "which bridge to plug into",
+          "bridge": "Bridge",
+          "bridgeSub": "virtual switch",
+          "phys": "Physical NIC",
+          "switch": "Switch"
+        }
+      },
+      "bridge": {
+        "name": "Bridge (untagged)",
+        "alt": "Bridges on two nodes connect to the same switch, so VMs and PCs are on one LAN",
+        "body": [
+          "The simplest way. The VM is plugged straight into a Linux bridge that already exists on the node (for example vmbr0). The VM joins the node's physical LAN and looks like a PC cabled to the same switch.",
+          "With no VLAN tag it is a 'flat' network — the bridge's network as is, no tags. The VM gets its address from that LAN's DHCP server (usually the router) or from a static address in first-boot setup. Orbivisor does not hand out addresses on this network.",
+          "Orbivisor does not create the bridge. An administrator creates it on every node beforehand, with the same name. The VM only starts on nodes that have the bridge. Only administrators create bridge networks."
+        ],
+        "pointsTitle": "When to choose it",
+        "points": [
+          "The VM must be on the same network as other PCs and servers on the office LAN",
+          "You want to use the DHCP and router already on the LAN",
+          "Every node has a bridge with the same name (VMs don't go to nodes without it)"
+        ],
+        "d": {
+          "switch": "Switch (office LAN)",
+          "router": "Router · DHCP",
+          "pc": "PC",
+          "node1": "Node 1",
+          "node2": "Node 2",
+          "bridge": "Bridge vmbr0",
+          "vm": "VM",
+          "note": "All on one LAN — just like plugging into the same switch"
+        }
+      },
+      "vlan": {
+        "name": "VLAN",
+        "alt": "Packets tagged 10 and 20 travel one cable (trunk) to the switch and split into separate networks",
+        "body": [
+          "A VLAN carries several separated networks over one cable. Each packet gets a tag (1–4094), and only packets with the same tag see each other. A VM on VLAN 10 and a VM on VLAN 20 can't see each other even on the same wire.",
+          "When a bridge network has a VLAN tag, the node's bridge adds the tag to the VM's packets before sending them to the switch and removes it from packets coming back. Nothing needs to be set up inside the VM.",
+          "So the physical switch port facing the node must be a 'trunk' port that passes those tags, and VLAN awareness (vlan_filtering) must be on for the node's bridge. Nodes where it is off show a warning in the network list."
+        ],
+        "pointsTitle": "When to choose it",
+        "points": [
+          "Your network team has split the switch into VLANs (for example service 10, management 20)",
+          "You want several networks without adding cables to the nodes",
+          "If you can't change the switch, look at VXLAN or SDN."
+        ],
+        "d": {
+          "node": "Node",
+          "vm10": "VM · VLAN 10",
+          "vm20": "VM · VLAN 20",
+          "bridge": "Bridge",
+          "bridgeSub": "adds and removes tags",
+          "trunk": "trunk: 10 + 20",
+          "switch": "Switch",
+          "net10": "VLAN 10 network",
+          "net20": "VLAN 20 network",
+          "note": "Same wire, different tags — they can't see each other"
+        }
+      },
+      "vxlan": {
+        "name": "VXLAN",
+        "alt": "Two nodes joined by a tunnel over the existing network; a VM packet wrapped in a 50-byte outer header makes 1500 bytes",
+        "body": [
+          "VXLAN builds a tunnel over the existing network between nodes (the underlay) and joins VMs on several nodes as if they were on one switch. No VLAN setup on the physical switch is needed.",
+          "The VNI is the VXLAN network's number (1–16777215). Orbivisor creates a bridge oplv<VNI> and a tunnel device on every node, and nodes exchange packets over UDP 4789. Wherever a VM runs, the same VNI means the same network.",
+          "The tunnel wraps each VM packet in an outer header (50 bytes). If the network outside carries up to 1500 bytes, the VM side can use only 1450 — that's why the default MTU is 1450.",
+          "There is no DHCP and no router. VM addresses come from static addresses in first-boot setup or from a DHCP server VM you put on the network. VXLAN is not encrypted, so the network between nodes must be trusted."
+        ],
+        "pointsTitle": "When to choose it",
+        "points": [
+          "You need a private network across several nodes but can't easily touch the switch",
+          "An internal network only VMs talk on (database, replication, …)",
+          "If you also need automatic addresses, routers or floating IPs, choose SDN."
+        ],
+        "d": {
+          "node1": "Node 1",
+          "node2": "Node 2",
+          "vm": "VM",
+          "bridge": "oplv1000",
+          "underlay": "Existing network (underlay)",
+          "tunnel": "Tunnel · UDP 4789 · VNI 1000",
+          "outer": "Outer 50",
+          "inner": "VM packet 1450",
+          "total": "= 1500 bytes"
+        }
+      },
+      "sdn": {
+        "name": "SDN (OVN)",
+        "alt": "Two SDN networks joined by a virtual router that reaches an external network, with floating IPs and built-in DHCP",
+        "body": [
+          "An SDN network is a virtual switch built in software on top of the nodes (OVN). Nodes are joined by tunnels (Geneve), so no switch setup is needed, and networks are isolated from each other — different teams (folders) can even use the same address range.",
+          "When you add a subnet (address range), Orbivisor picks an address for every NIC (IPAM) and OVN's built-in DHCP hands it out. No DHCP server VM is needed. A VM can only send from the address it was given, so address spoofing is blocked.",
+          "To reach the outside, attach the network to a virtual router. The router joins networks, rewrites addresses on the way out to an external network (SNAT), and a floating IP lets the outside reach a specific VM. Security groups on the NIC are enforced by OVN.",
+          "SDN must be set up first (it is on by default in new clusters). If it isn't ready, turn it on in the SDN screen."
+        ],
+        "pointsTitle": "When to choose it",
+        "points": [
+          "You want addresses handed out and tracked automatically on each private network",
+          "You want routers, floating IPs and load balancers, cloud style",
+          "Each team (folder) needs its own isolated network"
+        ],
+        "d": {
+          "netA": "tenant-a 10.10.0.0/24",
+          "netB": "tenant-b 10.20.0.0/24",
+          "vm": "VM",
+          "router": "Virtual router",
+          "ext": "External network",
+          "out": "Outside (LAN, internet)",
+          "dhcp": "Built-in DHCP · IPAM",
+          "fip": "Floating IP → VM",
+          "snat": "SNAT"
+        }
+      },
+      "provider": {
+        "name": "External (provider) network",
+        "alt": "SDN inside a node connects through a physnet bridge to the real physical network, untagged or with a VLAN",
+        "body": [
+          "An external (provider) network connects SDN to the node's real physical network. The physical network is called a 'physnet', and every node says which Linux bridge that physnet is (for example ext = vmbr1).",
+          "When creating it you choose untagged (flat) or a VLAN number. A VM attached directly is as if it sat on that physical network, and an SDN router's outside and the floating IP addresses come from this network too.",
+          "To match the physical network the default MTU is 1500, and DHCP is off by default (the physical network may already have a DHCP server). Only administrators create these."
+        ],
+        "pointsTitle": "When to choose it",
+        "points": [
+          "Connecting an SDN router to the outside (office LAN, internet) — the router's outside",
+          "Exposing SDN VMs with floating IPs",
+          "Putting a VM right on the physical network while keeping SDN address management and security groups"
+        ],
+        "d": {
+          "node": "Node",
+          "sdn": "SDN",
+          "vm": "VM",
+          "router": "Router outside",
+          "physnet": "physnet ext",
+          "physnetSub": "= bridge vmbr1",
+          "lan": "Physical network (switch)",
+          "flat": "Untagged (flat)",
+          "vlan": "or VLAN 100",
+          "fip": "Floating IPs from here"
+        }
+      },
+      "subnet": {
+        "name": "Subnet · gateway · DNS",
+        "alt": "VMs in subnet 10.10.0.0/24 go out through the gateway door and ask a DNS server to turn a name into an address",
+        "body": [
+          "A subnet is the address range a network uses. 10.10.0.0/24 means '256 addresses starting with 10.10.0.'. The bigger the number after the slash, the smaller the range (/24 = 256, /25 = 128).",
+          "The gateway is the network's door to the outside. Packets for any other network go to the gateway (usually a router, often the range's first address .1). With no gateway, VMs can only talk inside the same network.",
+          "A DNS server turns names into addresses (example.com → an address). A VM needs a DNS server to connect by name.",
+          "SDN and external networks store their subnets on the network, and Orbivisor tells the VM its address and DNS by DHCP (the gateway only when attached to a router, or on an external network). Bridge and VXLAN networks have no subnet field — that network's DHCP server or first-boot setup (static address, gateway, DNS) decides."
+        ],
+        "pointsTitle": "Good to know",
+        "points": [
+          "The network address (.0), broadcast (.255) and gateway are never given to VMs — an SDN /24 has 253 addresses for VMs.",
+          "Networks attached to the same router must not overlap.",
+          "A static address is written as address/prefix length (for example 10.10.0.50/24)."
+        ],
+        "d": {
+          "subnet": "Subnet 10.10.0.0/24",
+          "range": "10.10.0.1 – 10.10.0.254",
+          "vm1": "VM .2",
+          "vm2": "VM .3",
+          "gw": "Gateway .1",
+          "gwSub": "the door out",
+          "out": "Other networks",
+          "dns": "DNS server",
+          "ask": "example.com?",
+          "answer": "returns the address"
+        }
+      },
+      "addressing": {
+        "name": "Getting an address (DHCP · static)",
+        "alt": "Left: a VM asks a DHCP server for an address and gets one. Right: first-boot setup writes a static address into the VM",
+        "body": [
+          "A VM needs an IP address to talk on a network. There are two ways to get one: DHCP (automatic) and a static address.",
+          "DHCP: when the VM starts it calls out 'give me an address', and a DHCP server answers 'use this one' (address, gateway, DNS). Who answers depends on the network — on SDN, OVN's built-in DHCP gives the address Orbivisor picked; on bridge and VLAN networks, the LAN's DHCP server (router) does. VXLAN has no DHCP server, so add one yourself or use static addresses.",
+          "Static: first-boot setup (cloud-init) writes address/prefix length, gateway and DNS into the guest OS. Use it for VMs whose address must not change, like servers. You must make sure it doesn't clash with other VMs or PCs.",
+          "Choosing 'DHCP address' or 'Static address' in the NIC picker of Create VM turns first-boot setup on. Without first-boot setup the guest OS does whatever it was installed with (usually DHCP)."
+        ],
+        "pointsTitle": "Good to know",
+        "points": [
+          "SDN NICs can't use 'Static address' — SDN picks the address and gives it by DHCP. To ask for a specific one, type it in the NIC's address field (empty means automatic).",
+          "If you choose DHCP and no server answers, the VM starts without an address.",
+          "A static address must be inside that network's range and not used by another device."
+        ],
+        "d": {
+          "dhcpTitle": "DHCP (automatic)",
+          "staticTitle": "Static address",
+          "vm": "VM",
+          "server": "DHCP server",
+          "ask": "① Address, please",
+          "answer": "② Use 10.10.0.23",
+          "who": "SDN: built in · bridge: LAN router",
+          "ci": "First-boot setup",
+          "ciSub": "cloud-init",
+          "write": "written at first boot",
+          "fixed": "10.10.0.50/24",
+          "fixedSub": "gateway .1 · DNS"
+        }
+      },
+      "mtu": {
+        "name": "MTU",
+        "alt": "In a 1500-byte pipe, a 50-byte header plus a 1450-byte VM packet fits, but a 1500-byte VM packet overflows and is dropped",
+        "body": [
+          "The MTU is the largest packet (in bytes) that can be sent at once. Ethernet is usually 1500. Bigger data is sent in MTU-sized pieces.",
+          "Networks with tunnels wrap VM packets in an outer header, so the VM side gets a smaller MTU: VXLAN 1450 (50-byte header), SDN 1442 (58-byte header). External (provider) networks use 1500 like the physical network, and bridge networks follow the bridge's MTU.",
+          "A mismatched MTU breaks things in odd ways: small packets (ping, the start of a connection) work but big ones (web pages, file copies) stall, because oversized packets are silently dropped along the way.",
+          "Orbivisor tells the guest the MTU through virtio NICs (e1000e NICs set it inside the guest), and SDN also sends it by DHCP."
+        ],
+        "pointsTitle": "Good to know",
+        "points": [
+          "Left empty, each kind uses the right default — usually leave it.",
+          "To go bigger, the network between nodes (switches included) must carry 'MTU + header' (for example jumbo frames 9000 → VXLAN 8950).",
+          "'Ping works but big transfers stall' is the classic sign of an MTU mismatch."
+        ],
+        "d": {
+          "pipe": "Physical network carries 1500",
+          "head": "Hdr 50",
+          "fit": "VM packet 1450",
+          "over": "VM packet 1500",
+          "ok": "fits",
+          "bad": "1550 — too big, dropped"
+        }
+      },
+      "securityGroup": {
+        "name": "Security groups",
+        "alt": "A security group in front of the VM's NIC lets tcp 80 in, blocks tcp 22 and lets outgoing traffic out",
+        "body": [
+          "A security group is a list of firewall rules attached to each VM NIC. Separately from any firewall inside the VM, packets are filtered outside the VM (by the node or SDN) in front of the NIC.",
+          "A rule is 'direction (in/out) · accept/drop · protocol and port · remote address'. Rules are read top down and the first match wins. With no match, incoming is blocked and outgoing is allowed.",
+          "Replies to connections the VM opened, ARP and DHCP replies always get in. A NIC with no group at all is not filtered (everything open).",
+          "Bridge, VLAN and VXLAN NICs are enforced by the node's nftables, SDN NICs by OVN. The built-in NAT (user) NIC can't have groups. Changing groups on a running VM takes effect within seconds."
+        ],
+        "pointsTitle": "Good to know",
+        "points": [
+          "Example: a web server allows tcp 80 and 443 in, and SSH (22) only from the management network",
+          "A NIC can have several groups (up to 8).",
+          "Worried about what a new group will block? Attach it in 'audit only' mode first."
+        ],
+        "d": {
+          "outside": "Outside",
+          "in80": "tcp 80 → allowed",
+          "in22": "tcp 22 → blocked",
+          "out": "outgoing → sent",
+          "sg": "Security group",
+          "vm": "VM",
+          "rules": "Rules (top down)",
+          "r1": "1. in accept tcp 80",
+          "r2": "2. in accept tcp 22 10.0.0.0/8",
+          "rest": "otherwise: block in · allow out"
+        }
+      },
+      "choose": {
+        "name": "Which one to pick",
+        "alt": "A table with arrows from each situation to the network kind to choose",
+        "body": [
+          "Find the row that matches your situation below. If unsure, start with a bridge — you can change a NIC's network later on the VM's edit screen, with the VM stopped."
+        ],
+        "pointsTitle": "More to know",
+        "points": [
+          "Only administrators create bridge and external (provider) networks.",
+          "Two NICs can use two networks at once (for example a service network + an internal database network).",
+          "VMs are not placed on nodes where the chosen network isn't ready."
+        ],
+        "d": {
+          "q1": "Join the office LAN as is",
+          "a1": "Bridge",
+          "q2": "The switch splits networks with VLANs",
+          "a2": "Bridge + VLAN",
+          "q3": "Private network across nodes, no switch setup",
+          "a3": "VXLAN",
+          "q4": "Need router, floating IPs, auto addresses",
+          "a4": "SDN",
+          "q5": "Put SDN VMs right on the physical network",
+          "a5": "External (provider)",
+          "q6": "Just need to reach out for a while",
+          "a6": "Built-in NAT (user)"
+        }
+      }
+    }
+  }
+}

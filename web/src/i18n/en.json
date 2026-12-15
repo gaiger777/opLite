@@ -2123,6 +2123,7 @@
     "noNode": "No node has this bridge",
     "noVlanFiltering": "VLAN filtering is off on {{nodes}}",
     "createTitle": "Create a network",
+    "guideOpen": "Explain the terms",
     "created": "Created network {{name}}.",
     "deleteTitle": "Delete network {{name}}?",
     "deleteDescription": "Bridges you created on the nodes are left alone. For a VXLAN network, Orbivisor removes its bridge and tunnel device from the nodes.",

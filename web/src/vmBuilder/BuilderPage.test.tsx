@@ -1109,6 +1109,36 @@ describe("create here", () => {
   });
 });
 
+it("explains the network terms from the NIC pickers at the topic of the NIC's network", async () => {
+  world();
+  open();
+  const user = userEvent.setup();
+  const guide = "Networking made easy";
+  const add = await openPicker(
+    user,
+    await screen.findByRole("button", { name: "Add a NIC" }),
+    "Add a NIC",
+  );
+  await user.click(within(add).getByRole("button", { name: "Explain the terms" }));
+  const whole = await screen.findByRole("dialog", { name: guide });
+  expect(within(whole).getByRole("tab", { name: "The whole path" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // 창은 고르기 창 위에 뜨고, 닫아도 고르기 창은 그대로다.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: guide })).toBeNull());
+  await user.click(option(screen.getByRole("dialog", { name: "Add a NIC" }), "tenant"));
+  const nic = await openPicker(user, block("NIC 1 (tenant)"), "NIC 1 (tenant)");
+  await user.click(within(nic).getByRole("button", { name: "Explain the terms" }));
+  const sdn = await screen.findByRole("dialog", { name: guide });
+  expect(within(sdn).getByRole("tab", { name: "SDN (OVN)" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(within(sdn).getByRole("img", { name: /^Two SDN networks/ })).toBeInTheDocument();
+});
+
 it("deploys from a template with the clone request and keeps its devices fixed", async () => {
   world();
   const sent: unknown[] = [];

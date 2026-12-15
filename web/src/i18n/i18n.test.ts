@@ -60,6 +60,8 @@ import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
+import netGuideEn from "@/networks/guide/i18n/en.json";
+import netGuideKo from "@/networks/guide/i18n/ko.json";
 import placementCreateEn from "@/placement/create/i18n/en.json";
 import placementCreateKo from "@/placement/create/i18n/ko.json";
 import alertCreateEn from "@/alerts/create/i18n/en.json";
@@ -153,6 +155,8 @@ it("has the same keys in every language", () => {
     [storageCreateEn, storageCreateKo, "storageCreate"],
     // 네트워크 만들기 흐름(CX-4 — `networks/create/strings.ts`)
     [netCreateEn, netCreateKo, "netCreate"],
+    // 네트워크 쉽게 보기(용어 그림 설명 — `networks/guide/strings.ts`)
+    [netGuideEn, netGuideKo, "netGuide"],
     // 배치 규칙 만들기 흐름(CX-7 — `placement/create/load.ts`)
     [placementCreateEn, placementCreateKo, "placementCreate"],
     // 경보 규칙·알림 대상 만들기(CX-7 — `alerts/create/strings.ts`)
