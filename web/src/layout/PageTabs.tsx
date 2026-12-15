@@ -1,5 +1,4 @@
 import { cn } from "cn";
-import { FolderTree, List } from "lucide-react";
 import { createContext } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -53,46 +52,4 @@ export function PageTabs({ into }: { into?: HTMLElement | null }) {
     </nav>
   );
   return into ? createPortal(nav, into) : nav;
-}
-
-/**
- * 같은 목록의 다른 모양(목록 | 폴더). 목록 화면 머리의 오른쪽 위 아이콘 두 개다(VM·스토리지 풀·네트워크). 이 항목에
- * 폴더 모양이 없거나 목록 화면이 아니면 없다.
- */
-export function ViewToggle() {
-  const { t } = useTranslation();
-  const { pathname } = useLocation();
-  const hit = navOf(pathname);
-  const folder = hit?.item.folder;
-  // 폴더 모양은 항목의 첫 화면(목록)의 다른 모양이다 — 같은 항목의 다른 탭(볼륨·라우터)에는 없다.
-  if (!hit || !folder || !onListPage(pathname, hit) || hit.page !== hit.item.pages[0]) {
-    return null;
-  }
-  // 폴더 쪽은 통합 폴더 화면(계획 83)을 이 종류로 걸러 연다.
-  const choices = [
-    { to: hit.item.pages[0]!.to, label: t("nav.listView"), Icon: List, current: true },
-    { to: folder.to, label: t("nav.folderView"), Icon: FolderTree, current: false },
-  ];
-  return (
-    <nav aria-label={t("nav.viewAs")}>
-      <ul className="inline-flex rounded-md bg-muted p-0.5">
-        {choices.map(({ to, label, Icon, current }) => (
-          <li key={to}>
-            <Link
-              to={to}
-              aria-label={label}
-              title={label}
-              aria-current={current ? "page" : undefined}
-              className={cn(
-                "flex size-8 items-center justify-center rounded-[calc(var(--radius)-2px)] text-muted-foreground hover:text-foreground",
-                "aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm",
-              )}
-            >
-              <Icon className="size-4" aria-hidden />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
 }

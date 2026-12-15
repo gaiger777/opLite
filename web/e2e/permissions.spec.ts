@@ -60,11 +60,8 @@ test("a folder user sees only their folder and signs in with a second factor", a
   await expect(page.getByRole("link", { name: "b1", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "r1", exact: true })).toHaveCount(0);
 
-  // 폴더 보기(목록 오른쪽 위 토글)
-  await page
-    .getByRole("navigation", { name: "Show as" })
-    .getByRole("link", { name: "Show by workspace" })
-    .click();
+  // 폴더 보기(VM 종류로 거른 공간 화면)
+  await page.goto("/inventory?kind=vm");
   // 공간 화면(계획 102-4): 트리에 공용과 teamA만(teamB는 보이지 않는다 — 폴더는 공간으로 만들어진다)
   await expect(page).toHaveURL(/\/inventory\?kind=vm/);
   const tree = page.getByRole("tree", { name: "Folder tree" });

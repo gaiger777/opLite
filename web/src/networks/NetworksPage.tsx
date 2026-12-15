@@ -16,7 +16,6 @@ import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
-import { ViewToggle } from "@/layout/PageTabs";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
@@ -352,7 +351,6 @@ export function NetworksPage() {
         intro={t("help.networks.intro")}
         actions={
           <>
-            <ViewToggle />
             {/*
               파란 단추는 화면에 하나만: 목록이 비면 빈 상태 판의 단추만 보인다. 읽는 동안은 자리를 지킨 채 막아 둔다
               (다 읽은 뒤 단추가 튀어나오지 않게).
