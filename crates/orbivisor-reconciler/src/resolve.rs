@@ -448,7 +448,7 @@ async fn resolve(
         cloud_init: match vm.spec.cloud_init.as_ref() {
             Some(ci) => {
                 let nics = hardware.map_or(&vm.spec.nics[..], |hw| hw.boot_nics());
-                Some(cloud_init::render_sdn(
+                Some(cloud_init::render_managed(
                     vm.id,
                     &vm.name,
                     ci,
@@ -627,8 +627,8 @@ pub async fn runtime_medium(
 fn sdn_subnets(
     cluster: &Cluster,
     nics: &[orbivisor_types::vm::NicSpec],
-) -> Result<cloud_init::SdnSubnets, ResolveError> {
-    let mut out = cloud_init::SdnSubnets::new();
+) -> Result<cloud_init::ManagedSubnets, ResolveError> {
+    let mut out = cloud_init::ManagedSubnets::new();
     let mut routers: Option<Vec<orbivisor_types::router::Router>> = None;
     for nic in nics.iter().filter(|n| n.network != USER_NETWORK) {
         if out.contains_key(&nic.network) {
@@ -648,7 +648,7 @@ fn sdn_subnets(
                     .any(|r| r.spec.interfaces.iter().any(|i| i.network == nic.network));
             out.insert(
                 nic.network.clone(),
-                cloud_init::SdnNicNetwork {
+                cloud_init::ManagedNic {
                     spec: net.spec,
                     routed,
                 },

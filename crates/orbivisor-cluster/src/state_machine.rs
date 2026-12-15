@@ -533,6 +533,7 @@ fn apply_command_keeping(
                 resource.id,
                 &resource.spec,
                 &resource.status,
+                &[],
                 quota.as_mut(),
                 host.as_mut(),
             )? {
@@ -589,6 +590,7 @@ fn apply_command_keeping(
                 id,
                 &spec,
                 &resource.status,
+                &exclusive_values(kind, &resource.spec, &resource.status),
                 quota.as_mut(),
                 host.as_mut(),
             )? {
@@ -683,7 +685,9 @@ fn apply_command_keeping(
     Ok(Ok(WatchEvent::Put { kind, resource }))
 }
 
-/// `spec`의 독점 값이 같은 종류의 다른 리소스나 같은 spec 안에서 겹치면 거부한다. VM 쓰기의 할당량 검사(`quota`)와
+/// `spec`의 독점 값이 같은 종류의 다른 리소스나 같은 spec 안에서 겹치면 거부한다. 바꾸기(`held` — 지금 리소스가 쥔
+/// 값)에서 그대로인 값은 다시 보지 않는다: 쥘 때 이미 보았으므로 새 키가 생기기 전에 겹친 리소스(계획 107의 `vni`)도
+/// 다른 칸은 바꿀 수 있다(새 쓰기만 막는다). VM 쓰기의 할당량 검사(`quota`)와
 /// 노드 자원 장부 검사(`host`, 계획 64)가 있으면 같은 VM 훑기에서 사용량도 센다(설계 §9: VM을 한 번만 푼다).
 #[allow(clippy::too_many_arguments)]
 fn check_exclusive(
@@ -693,10 +697,12 @@ fn check_exclusive(
     id: Uuid,
     spec: &serde_json::Value,
     status: &serde_json::Value,
+    held: &[(&'static str, String)],
     mut quota: Option<&mut folders::QuotaCheck>,
     mut host: Option<&mut hosts::HostCheck>,
 ) -> Result<Result<(), Rejection>, StoreError> {
-    let wanted = exclusive_values(kind, spec, status);
+    let mut wanted = exclusive_values(kind, spec, status);
+    wanted.retain(|v| !held.contains(v));
     if kind != Kind::Vm {
         quota = None;
         host = None;

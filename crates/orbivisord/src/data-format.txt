@@ -327,3 +327,5 @@
 1 55ff579792e4f7d5f48ebc57a03b5de1aaa23cc16b5ed6da31b38fe698938d80
 # 계획 106-1: VmSpec.confidential·VmRuntimeSpec.confidential·VmStatus.confidential·NodeStatus.confidential(없으면 안 씀 — 기능 confidential-vm이 모든 노드에 있을 때만 씀) → 같은 번호
 1 7cf18ca3ffa260ce6dd98b4661285d988faa23a6618d615f38b6035ad65dc734
+# 계획 107-1: NodeStatus.dhcp(없으면 안 씀), 커널 네트워크 subnets(칸은 이미 있음 — 기능 kernel-ipam 뒤), 새 종류 NetworkZone(기능 network-zones 뒤) → 같은 번호
+1 671c5f0b6564baa9148ae95bde6a40680969fc0c6ef245ba6e10aa57e61b92c6

@@ -1804,6 +1804,76 @@ mod tests {
             .unwrap();
     }
 
+    /// 계획 107: 한 뒷받침에 영역 하나(`zone-backing`), 한 VNI에 VXLAN 네트워크 하나(`vni`). 키가 생기기 전에 이미 겹친
+    /// 네트워크는 그대로 두고(바꾸기도 됨) 새 쓰기만 막는다.
+    #[test]
+    fn zone_backings_and_vnis_are_exclusive() {
+        let mut sm = Sm::new();
+        let zone = |backing: Value| json!({"backing": backing});
+        sm.create(
+            Kind::NetworkZone,
+            id(1),
+            zone(json!({"kind": "bridge", "bridge": "vmbr0"})),
+        )
+        .unwrap();
+        sm.create(Kind::NetworkZone, id(2), zone(json!({"kind": "vxlan"})))
+            .unwrap();
+        assert_eq!(
+            in_use(sm.create(
+                Kind::NetworkZone,
+                id(3),
+                zone(json!({"kind": "bridge", "bridge": "vmbr0"}))
+            )),
+            Some((
+                Kind::NetworkZone,
+                "zone-backing".into(),
+                "bridge/vmbr0".into(),
+                id(1)
+            ))
+        );
+        assert_eq!(
+            in_use(sm.create(Kind::NetworkZone, id(3), zone(json!({"kind": "vxlan"}))))
+                .map(|r| (r.1, r.2)),
+            Some(("zone-backing".into(), "vxlan".into()))
+        );
+        sm.create(
+            Kind::NetworkZone,
+            id(3),
+            zone(json!({"kind": "bridge", "bridge": "vmbr1"})),
+        )
+        .unwrap();
+        // 설명만 바꾸는 것은 된다(자기 값과는 겹치지 않는다).
+        let mut described = zone(json!({"kind": "vxlan"}));
+        described["description"] = json!("tenant");
+        sm.update(Kind::NetworkZone, id(2), described).unwrap();
+
+        let vx = |vni: u32| json!({"vxlan": {"vni": vni}});
+        sm.create(Kind::Network, id(10), vx(100)).unwrap();
+        assert_eq!(
+            in_use(sm.create(Kind::Network, id(11), vx(100))),
+            Some((Kind::Network, "vni".into(), "100".into(), id(10)))
+        );
+        sm.create(Kind::Network, id(11), vx(101)).unwrap();
+        assert_eq!(
+            in_use(sm.update(Kind::Network, id(11), vx(100))).map(|r| r.3),
+            Some(id(10))
+        );
+        // 브리지 네트워크는 VNI가 없다.
+        sm.create(
+            Kind::Network,
+            id(12),
+            json!({"bridge": "vmbr0", "vlan": 100}),
+        )
+        .unwrap();
+        // 키가 생기기 전에 겹친 VXLAN 네트워크: 서브넷·폴더를 바꾸는 쓰기는 받고, 다른 네트워크가 그 VNI를 새로 쓰지는
+        // 못한다.
+        sm.raw_put(Kind::Network, id(13), vx(100));
+        let mut with_subnet = vx(100);
+        with_subnet["subnets"] = json!([{"cidr": "10.0.0.0/24"}]);
+        assert_eq!(sm.update(Kind::Network, id(13), with_subnet), Ok(()));
+        assert!(in_use(sm.update(Kind::Network, id(11), vx(100))).is_some());
+    }
+
     /// 계획 67: 네트워크 폴더의 네트워크·부하 분산기 수, 바깥 VIP는 유동 IP로도 센다. 바깥 VIP를 붙이는 바꾸기도 막는다.
     #[test]
     fn network_and_load_balancer_quotas_count_network_folder_members() {

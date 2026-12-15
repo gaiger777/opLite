@@ -13,13 +13,15 @@ use crate::network::{Ipv6Mode, NetworkSpec};
 use crate::resource::Kind;
 use crate::vm::NicSpec;
 
-/// SDN 네트워크(이름)마다 그 스펙과 라우터 인터페이스인지(계획 65·66). network-config가 SDN NIC의 주소 설정을 IPAM
-/// 주소(`NicSpec.ips`)와 서브넷으로 만든다. 단순 네트워크는 넣지 않는다.
-pub type SdnSubnets = BTreeMap<String, SdnNicNetwork>;
+/// 주소를 관리하는 네트워크(이름)마다 그 스펙과 라우터 인터페이스인지(계획 65·66, 계획 107 — SDN 네트워크와 서브넷이
+/// 있는 커널 네트워크). network-config가 그 NIC의 주소 설정을 IPAM 주소(`NicSpec.ips`)와 서브넷으로 만든다. 서브넷이 없는
+/// 커널 네트워크는 넣지 않는다.
+pub type ManagedSubnets = BTreeMap<String, ManagedNic>;
 
-/// SDN NIC 하나가 붙은 네트워크(계획 66): 스펙(서브넷·공급자)과 라우터 인터페이스인지(게이트웨이·RA가 있음)
+/// 주소를 관리하는 NIC 하나가 붙은 네트워크(계획 66·107): 스펙(종류·서브넷·공급자)과 라우터 인터페이스인지(OVN만 —
+/// 게이트웨이·RA가 있음). 커널 네트워크는 `routed`를 보지 않는다([`NetworkSpec::advertised_gateway`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct SdnNicNetwork {
+pub struct ManagedNic {
     pub spec: NetworkSpec,
     #[serde(default)]
     pub routed: bool,
@@ -497,21 +499,22 @@ enum Subnet<'a> {
 
 /// VM `vm_id`(이름 `vm_name`, NIC `nics`)의 cloud-init 설정 `ci`로 NoCloud 씨앗을 만든다. 같은 입력이면 같은
 /// 바이트다. YAML 파일은 JSON으로 쓴다(JSON은 YAML이고 cloud-init이 그대로 읽는다). SDN NIC의 서브넷을 모를 때(핫플러그의
-/// instance-id 견주기)의 꼴이다 — instance-id는 [`render_sdn`]과 같다.
+/// instance-id 견주기)의 꼴이다 — instance-id는 [`render_managed`]와 같다.
 pub fn render(vm_id: Uuid, vm_name: &str, ci: &CloudInit, nics: &[NicSpec]) -> CloudInitSeed {
-    render_sdn(vm_id, vm_name, ci, nics, &SdnSubnets::new())
+    render_managed(vm_id, vm_name, ci, nics, &ManagedSubnets::new())
 }
 
-/// [`render`]에 SDN 네트워크의 서브넷 `sdn`을 더한 것(계획 65 §9): SDN NIC의 network-config를 IPAM 주소로 만든다.
+/// [`render`]에 주소를 관리하는 네트워크의 서브넷 `sdn`을 더한 것(계획 65 §9, 계획 107 §4.3): SDN NIC와 서브넷 있는 커널
+/// NIC의 network-config를 IPAM 주소로 만든다.
 /// instance-id는 서브넷이 아니라 NIC 주소(`ips`)로 셈한다 — 그래서 서브넷을 모르는 핫플러그의 견주기
 /// (`hotplug::seed_matches`)와 같은 값이고, 주소가 바뀌면 바뀐다. 서브넷의 DHCP·DNS만 바꾸면 instance-id는 그대로다
 /// (게스트가 이미 적용한 설정을 다시 적용하지 않는다). 주소가 없는 VM은 계획 64와 바이트까지 같다.
-pub fn render_sdn(
+pub fn render_managed(
     vm_id: Uuid,
     vm_name: &str,
     ci: &CloudInit,
     nics: &[NicSpec],
-    sdn: &SdnSubnets,
+    sdn: &ManagedSubnets,
 ) -> CloudInitSeed {
     let host = ci.hostname.as_deref().unwrap_or(vm_name);
     let label = host.split('.').next().unwrap_or(host);
@@ -597,7 +600,7 @@ pub fn instance_id(
 /// instance-id에 넣는 network-config 자리: SDN 서브넷 없이 만든 network-config에, NIC 주소(`ips`)가 하나라도 있으면
 /// NIC마다의 주소 줄을 붙인 것. 주소가 없으면 계획 64의 network-config 그대로다.
 fn seed_network_key(ci: &CloudInit, nics: &[NicSpec]) -> Option<String> {
-    let base = network_config(ci, nics, &SdnSubnets::new());
+    let base = network_config(ci, nics, &ManagedSubnets::new());
     if nics.iter().all(|n| n.ips.is_empty()) {
         return base;
     }
@@ -609,25 +612,27 @@ fn seed_network_key(ci: &CloudInit, nics: &[NicSpec]) -> Option<String> {
     Some(key)
 }
 
-/// SDN NIC 하나의 주소 설정(계획 65 §9, 계획 66 §10): IPv4 주소의 서브넷이 DHCP([`NetworkSpec::subnet_dhcp`])면 `dhcp`,
-/// 아니면 `static`(주소/접두사, 서브넷 DNS), IPv6는 `static6`이다. 라우터 인터페이스인 네트워크(RA가 있음)의 `ipv6_mode`
-/// 서브넷은 `ipv6_slaac`·`ipv6_dhcpv6-*`다. 고정 주소의 `gateway`는 라우터 인터페이스이거나 공급자 네트워크(물리 라우터)일
-/// 때만 적는다(라우터가 없는 오버레이는 계획 65 그대로 바이트까지 같다). 주소가 없으면 IPv4 DHCP다. 서브넷에 들지 않는
-/// 주소(서브넷을 뺀 뒤)는 적지 않는다.
-fn sdn_subnets<'a>(nic: &NicSpec, net: &SdnNicNetwork) -> Vec<Subnet<'a>> {
+/// 주소를 관리하는 NIC 하나의 주소 설정(계획 65 §9, 계획 66 §10, 계획 107 §4.3): IPv4 주소의 서브넷이 DHCP
+/// ([`NetworkSpec::subnet_dhcp`])면 `dhcp`(OVN 또는 내장 DHCP가 같은 주소를 준다), 아니면 `static`(주소/접두사, 서브넷
+/// DNS), IPv6는 `static6`이다. 라우터 인터페이스인 네트워크(RA가 있음)의 `ipv6_mode` 서브넷은 `ipv6_slaac`·
+/// `ipv6_dhcpv6-*`다. 고정 주소의 `gateway`는 [`NetworkSpec::advertised_gateway`] — OVN은 라우터 인터페이스이거나 공급자
+/// 네트워크(물리 라우터)일 때(라우터가 없는 오버레이는 계획 65 그대로 바이트까지 같다), 커널 네트워크는 준 경우만이다.
+/// 주소가 없으면 IPv4 DHCP다. 서브넷에 들지 않는 주소(서브넷을 뺀 뒤)는 적지 않는다.
+fn managed_subnets<'a>(nic: &NicSpec, net: &ManagedNic) -> Vec<Subnet<'a>> {
     let mut ips = nic.ips.clone();
     ips.sort_by_key(|ip| !ip.is_ipv4());
     if ips.is_empty() {
         return vec![Subnet::Dhcp];
     }
     let spec = &net.spec;
-    let with_gateway = net.routed || spec.is_provider();
     ips.iter()
         .filter_map(|ip| {
             let subnet = spec.subnets.iter().find(|s| s.cidr.contains(*ip))?;
             let address = format!("{ip}/{}", subnet.cidr.prefix).into();
             let dns = || subnet.dns_servers.iter().map(ToString::to_string).collect();
-            let gateway = with_gateway.then(|| subnet.gateway().to_string().into());
+            let gateway = spec
+                .advertised_gateway(subnet, net.routed)
+                .map(|g| g.to_string().into());
             let mode = subnet.ipv6_mode.filter(|_| net.routed);
             Some(match (ip.is_ipv4(), spec.subnet_dhcp(subnet), mode) {
                 (true, true, _) => Subnet::Dhcp,
@@ -649,17 +654,17 @@ fn sdn_subnets<'a>(nic: &NicSpec, net: &SdnNicNetwork) -> Vec<Subnet<'a>> {
         .collect()
 }
 
-/// network-config. 주소 설정도 DNS도 SDN NIC(`sdn`의 네트워크)도 없으면 파일을 두지 않는다(cloud-init 기본 — 첫 NIC
+/// network-config. 주소 설정도 DNS도 주소를 관리하는 NIC(`sdn`의 네트워크)도 없으면 파일을 두지 않는다(cloud-init 기본 — 첫 NIC
 /// DHCP). 있으면 모든 NIC를 적고, 설정이 없는(항목이 없거나 빈) NIC는 IPv4 DHCP다. IPv6만 설정한 NIC에는 IPv4를 두지
-/// 않는다(IPv6 전용 망에 DHCPv4를 기다리지 않게). SDN NIC는 `cloud_init.networks` 대신 IPAM 주소로 적는다
-/// ([`sdn_subnets`] — SDN NIC가 있으면 늘 파일이 있다: 첫 NIC DHCP 기본이면 둘째 NIC의 고정 IPv6가 빠진다).
-fn network_config(ci: &CloudInit, nics: &[NicSpec], sdn: &SdnSubnets) -> Option<String> {
+/// 않는다(IPv6 전용 망에 DHCPv4를 기다리지 않게). 주소를 관리하는 NIC는 `cloud_init.networks` 대신 IPAM 주소로 적는다
+/// ([`managed_subnets`] — 그런 NIC가 있으면 늘 파일이 있다: 첫 NIC DHCP 기본이면 둘째 NIC의 고정 IPv6가 빠진다).
+fn network_config(ci: &CloudInit, nics: &[NicSpec], sdn: &ManagedSubnets) -> Option<String> {
     let dns = ci
         .dns
         .as_ref()
         .filter(|d| !d.servers.is_empty() || !d.search.is_empty());
-    let has_sdn = nics.iter().any(|n| sdn.contains_key(&n.network));
-    if ci.networks.is_empty() && dns.is_none() && !has_sdn {
+    let has_managed = nics.iter().any(|n| sdn.contains_key(&n.network));
+    if ci.networks.is_empty() && dns.is_none() && !has_managed {
         return None;
     }
     let mut config: Vec<NetEntry> = nics
@@ -667,7 +672,7 @@ fn network_config(ci: &CloudInit, nics: &[NicSpec], sdn: &SdnSubnets) -> Option<
         .enumerate()
         .map(|(i, nic)| {
             if let Some(net) = sdn.get(&nic.network) {
-                let subnets = sdn_subnets(nic, net);
+                let subnets = managed_subnets(nic, net);
                 let static6 = subnets.iter().any(|s| matches!(s, Subnet::Static6 { .. }));
                 return NetEntry::Physical {
                     name: format!("eth{i}"),
@@ -1450,6 +1455,15 @@ mod tests {
         );
     }
 
+    /// network-config 바이트의 SHA-256(골든을 짧게 적으려고)
+    fn digest(s: &str) -> String {
+        ring::digest::digest(&ring::digest::SHA256, s.as_bytes())
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     #[test]
     fn sdn_nics_take_their_addresses_from_ipam() {
         // eth0: SDN(DHCP 서브넷 + 고정 IPv6), eth1: 단순, eth2: SDN(DHCP 없는 서브넷), eth3: 주소 없는 SDN
@@ -1462,7 +1476,7 @@ mod tests {
             { "network": "bare", "model": "virtio", "mac": "52:54:00:00:00:04" }
         ]))
         .unwrap();
-        let sdn: SdnSubnets = serde_json::from_value(serde_json::json!({
+        let sdn: ManagedSubnets = serde_json::from_value(serde_json::json!({
             "tenant": { "spec": { "sdn": {}, "subnets": [
                 { "cidr": "10.0.0.0/24" }, { "cidr": "2001:db8::/64", "dns_servers": ["2001:db8::53"] }
             ] } },
@@ -1474,7 +1488,12 @@ mod tests {
         .unwrap();
         // 주소 설정이 없어도 SDN NIC가 있으면 파일이 있다. 단순 NIC는 지금처럼 DHCP다.
         let c = CloudInit::default();
-        let seed = render_sdn(Uuid::nil(), "web", &c, &nics, &sdn);
+        let seed = render_managed(Uuid::nil(), "web", &c, &nics, &sdn);
+        // 계획 107: 렌더를 커널 NIC로 넓혀도 SDN NIC 출력은 바이트까지 그대로다.
+        assert_eq!(
+            digest(seed.network_config.as_deref().unwrap()),
+            "dc17abf3658e390701be9fc5b4a13dae3622f058ee8f9f234f041dae118f1a86"
+        );
         let net: serde_json::Value =
             serde_json::from_str(seed.network_config.as_deref().unwrap()).unwrap();
         let subnets: Vec<_> = (0..4)
@@ -1503,13 +1522,13 @@ mod tests {
         moved[0].ips[1] = "10.0.0.6".parse().unwrap();
         assert_ne!(
             seed.instance_id,
-            render_sdn(Uuid::nil(), "web", &c, &moved, &sdn).instance_id
+            render_managed(Uuid::nil(), "web", &c, &moved, &sdn).instance_id
         );
         // 주소가 없는 VM의 씨앗은 SDN 서브넷과 상관없이 계획 64와 같다(SDN NIC가 없으면 바이트까지).
         let plain = render(Uuid::nil(), "web", &hashed(), &super::tests::nics());
         assert_eq!(
             plain,
-            render_sdn(Uuid::nil(), "web", &hashed(), &super::tests::nics(), &sdn)
+            render_managed(Uuid::nil(), "web", &hashed(), &super::tests::nics(), &sdn)
         );
     }
 
@@ -1532,7 +1551,7 @@ mod tests {
               "ips": ["2001:db8:9::10"] }
         ]))
         .unwrap();
-        let sdn: SdnSubnets = serde_json::from_value(serde_json::json!({
+        let sdn: ManagedSubnets = serde_json::from_value(serde_json::json!({
             "routed": { "routed": true, "spec": { "sdn": {}, "subnets": [
                 { "cidr": "10.9.0.0/24", "dhcp": false },
                 { "cidr": "2001:db8::/64", "ipv6_mode": "slaac" }
@@ -1555,7 +1574,11 @@ mod tests {
             ] } }
         }))
         .unwrap();
-        let seed = render_sdn(Uuid::nil(), "web", &CloudInit::default(), &nics, &sdn);
+        let seed = render_managed(Uuid::nil(), "web", &CloudInit::default(), &nics, &sdn);
+        assert_eq!(
+            digest(seed.network_config.as_deref().unwrap()),
+            "6f0c0a6b62f911b78d8611b0c6c3657587e233ba96800462a46ff7e2a979e3bc"
+        );
         let net: serde_json::Value =
             serde_json::from_str(seed.network_config.as_deref().unwrap()).unwrap();
         let subnets: Vec<_> = (0..5)
@@ -1598,11 +1621,98 @@ mod tests {
         }
         assert_eq!(
             seed.instance_id,
-            render_sdn(Uuid::nil(), "web", &CloudInit::default(), &nics, &unrouted).instance_id
+            render_managed(Uuid::nil(), "web", &CloudInit::default(), &nics, &unrouted).instance_id
         );
         assert_ne!(
             seed.network_config,
-            render_sdn(Uuid::nil(), "web", &CloudInit::default(), &nics, &unrouted).network_config
+            render_managed(Uuid::nil(), "web", &CloudInit::default(), &nics, &unrouted)
+                .network_config
+        );
+    }
+
+    /// 계획 107 §4.3: 서브넷이 있는 커널 네트워크(bridge·vxlan)의 NIC도 IPAM 주소로 적는다 — IPv4 DHCP 서브넷은 `dhcp`
+    /// (내장 DHCP가 같은 주소를 준다), 고정이면 `static` 주소 + 게이트웨이(준 경우만) + DNS, IPv6는 `static6`.
+    #[test]
+    fn kernel_nics_take_their_addresses_from_ipam() {
+        let nics: Vec<NicSpec> = serde_json::from_value(serde_json::json!([
+            { "network": "lan", "model": "virtio", "mac": "52:54:00:00:00:01",
+              "ips": ["192.168.20.5"] },
+            { "network": "fixed", "model": "virtio", "mac": "52:54:00:00:00:02",
+              "ips": ["192.168.10.20", "2001:db8:10::20"] },
+            { "network": "isolated", "model": "virtio", "mac": "52:54:00:00:00:03",
+              "ips": ["10.20.0.5", "2001:db8:20::5"] },
+            { "network": "plain", "model": "virtio", "mac": "52:54:00:00:00:04" }
+        ]))
+        .unwrap();
+        let managed: ManagedSubnets = serde_json::from_value(serde_json::json!({
+            "lan": { "spec": { "vxlan": { "vni": 100 }, "subnets": [
+                { "cidr": "192.168.20.0/24", "gateway": "192.168.20.1" }
+            ] } },
+            "fixed": { "spec": { "bridge": "vmbr0", "vlan": 10, "subnets": [
+                { "cidr": "192.168.10.0/24", "gateway": "192.168.10.1", "dhcp": false,
+                  "dns_servers": ["192.168.10.53"] },
+                { "cidr": "2001:db8:10::/64", "gateway": "2001:db8:10::1" }
+            ] } },
+            "isolated": { "spec": { "vxlan": { "vni": 200 }, "subnets": [
+                { "cidr": "10.20.0.0/24", "dhcp": false },
+                { "cidr": "2001:db8:20::/64" }
+            ] } }
+        }))
+        .unwrap();
+        let c = CloudInit {
+            networks: vec![CloudInitNet::default(); 3]
+                .into_iter()
+                .chain([CloudInitNet {
+                    ipv4: Some(IpConfig::Static {
+                        address: "10.1.0.9/24".into(),
+                        gateway: None,
+                    }),
+                    ipv6: None,
+                }])
+                .collect(),
+            ..CloudInit::default()
+        };
+        let seed = render_managed(Uuid::nil(), "web", &c, &nics, &managed);
+        let net: serde_json::Value =
+            serde_json::from_str(seed.network_config.as_deref().unwrap()).unwrap();
+        let subnets: Vec<_> = (0..4)
+            .map(|i| net["config"][i]["subnets"].clone())
+            .collect();
+        assert_eq!(
+            subnets,
+            [
+                serde_json::json!([{ "type": "dhcp" }]),
+                serde_json::json!([
+                    { "type": "static", "address": "192.168.10.20/24", "gateway": "192.168.10.1",
+                      "dns_nameservers": ["192.168.10.53"] },
+                    { "type": "static6", "address": "2001:db8:10::20/64", "gateway": "2001:db8:10::1" }
+                ]),
+                // 게이트웨이를 주지 않은 커널 서브넷은 첫 호스트를 알리지 않는다(격리된 망).
+                serde_json::json!([
+                    { "type": "static", "address": "10.20.0.5/24" },
+                    { "type": "static6", "address": "2001:db8:20::5/64" }
+                ]),
+                // 서브넷 없는 커널 NIC는 지금처럼 cloud-init 칸을 따른다.
+                serde_json::json!([{ "type": "static", "address": "10.1.0.9/24" }]),
+            ]
+        );
+        for i in 0..4 {
+            assert!(net["config"][i].get("accept-ra").is_none(), "{net}");
+        }
+        // instance-id는 NIC 주소로 센다 — 서브넷을 모르는 견주기와 같다.
+        assert_eq!(
+            seed.instance_id,
+            render(Uuid::nil(), "web", &c, &nics).instance_id
+        );
+        // 주소 없는 커널 NIC(IPAM이 아직 채우지 않음)는 DHCP다.
+        let mut bare = nics.clone();
+        bare[1].ips.clear();
+        let seed = render_managed(Uuid::nil(), "web", &c, &bare, &managed);
+        let net: serde_json::Value =
+            serde_json::from_str(seed.network_config.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            net["config"][1]["subnets"],
+            serde_json::json!([{ "type": "dhcp" }])
         );
     }
 

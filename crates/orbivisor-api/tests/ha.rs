@@ -126,6 +126,7 @@ async fn node_with(
         security: None,
         attestation: None,
         confidential: None,
+        dhcp: None,
         sdn: None,
         qos: false,
         topology: None,

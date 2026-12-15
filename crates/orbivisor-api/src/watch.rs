@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 39] = [
+const WATCHABLE: [Kind; 40] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -76,6 +76,8 @@ const WATCHABLE: [Kind; 39] = [
     Kind::NodePower,
     // 계획 103: 키 공급자(루트 — cluster.read). KMIP 클라이언트 키는 이벤트에서 뺀다.
     Kind::KeyProvider,
+    // 계획 107: 네트워크 영역(루트 — system.read, 비밀 없음 — 네트워크 목록의 영역 탭이 본다)
+    Kind::NetworkZone,
 ];
 
 /// 이벤트마다 거르는 종류(폴더를 따르는 것과 grant, 계획 101 노드·노드 그룹). 나머지는 구독할 때 종류 단위로 루트에서 본다.

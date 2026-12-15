@@ -118,11 +118,13 @@ pub enum Kind {
     KeyProvider,
     /// 노드 신뢰 — 승인한 TPM AK·PCR과 리더의 판정(계획 105, 내부 상태)
     NodeTrust,
+    /// 네트워크 영역 — 뒷받침·기본 MTU·태그 범위(계획 107)
+    NetworkZone,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 59] = [
+    pub const ALL: [Kind; 60] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -182,6 +184,7 @@ impl Kind {
         Kind::NodeGroup,
         Kind::KeyProvider,
         Kind::NodeTrust,
+        Kind::NetworkZone,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -245,6 +248,7 @@ impl Kind {
             Kind::NodeGroup => "node-group",
             Kind::KeyProvider => "key-provider",
             Kind::NodeTrust => "node-trust",
+            Kind::NetworkZone => "network-zone",
         }
     }
 
@@ -281,6 +285,7 @@ impl Kind {
             | Kind::Router
             | Kind::FloatingIp
             | Kind::LoadBalancer
+            | Kind::NetworkZone
             | Kind::BackupStore
             | Kind::VmwareSource
             | Kind::ApplySet
@@ -462,7 +467,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("node-trust"),
+            Some("network-zone"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -478,7 +483,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 36, "{tracked:?}");
+        assert_eq!(tracked.len(), 37, "{tracked:?}");
         for k in [
             "task",
             "session",

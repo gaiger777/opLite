@@ -355,6 +355,8 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::Backup
             | Kind::VmImport
             | Kind::Network
+            // 계획 107: 영역은 네트워크 만들기에서 누구나 고른다(쓰기는 API가 루트 `cluster.admin`을 본다).
+            | Kind::NetworkZone
             | Kind::Router
             | Kind::FloatingIp
             | Kind::LoadBalancer
@@ -384,7 +386,8 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::Router
             | Kind::FloatingIp
             | Kind::LoadBalancer
-            | Kind::NetworkMigration => NetworkConfig,
+            | Kind::NetworkMigration
+            | Kind::NetworkZone => NetworkConfig,
             Kind::AlertRule => AlertManage,
             Kind::Folder => InventoryFolder,
             Kind::VmExport => VmExport,

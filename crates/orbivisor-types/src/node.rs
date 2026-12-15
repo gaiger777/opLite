@@ -261,6 +261,24 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub confidential: Option<crate::cvm::NodeConfidential>,
+    /// 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
+    /// 쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub dhcp: Option<DhcpStatus>,
+}
+
+/// 노드 내장 DHCP의 상태(`NodeStatus.dhcp`, 계획 107 §5.3)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct DhcpStatus {
+    /// 답하고 있는 tap 수
+    pub serving: u32,
+    /// 소켓을 열지 못한 tap마다 `<tap>: <까닭>`. 없으면 쓰지 않는다.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub errors: Vec<String>,
 }
 
 /// 노드의 보안 사실(계획 104 §3). 칸마다 읽지 못하면 None(모름 — 점검은 `unknown`).
@@ -810,6 +828,8 @@ pub const FEATURES: &[&str] = &[
     HARDENED_VM,
     HOST_TRUST,
     CONFIDENTIAL_VM,
+    NETWORK_ZONES,
+    KERNEL_IPAM,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1024,6 +1044,15 @@ pub const HOST_TRUST: &str = "host-trust";
 /// 끝). 옛 노드는 VM 스펙의 모르는 칸을 거절하므로 모든 노드가 알릴 때만 기밀 VM을 받는다(409
 /// `cluster_upgrading`).
 pub const CONFIDENTIAL_VM: &str = "confidential-vm";
+/// 네트워크 영역(계획 107 §2·§3): 종류 `NetworkZone`·`/network-zones`, 네트워크 만들기의 `zone`·`tag` 꼴, Raft 겹침 키
+/// `zone-backing`·`vni`. 옛 노드는 새 종류를 풀지 못하므로 모든 노드가 알릴 때만 쓴다(409 `cluster_upgrading`).
+pub const NETWORK_ZONES: &str = "network-zones";
+/// 커널 네트워크 IPAM(계획 107 §4): bridge·vxlan 네트워크의 `subnets`와 그 NIC의 `ips`. 옛 노드는 칸은 풀지만 뜻을 모르므로
+/// 모든 노드가 알릴 때만 받는다(409 `cluster_upgrading`).
+pub const KERNEL_IPAM: &str = "kernel-ipam";
+/// 내장 DHCP(계획 107 §5): 노드가 VM tap 위에서 커널 네트워크의 DHCP 서브넷 주소를 준다. `AF_PACKET`이 있는 Linux 노드만
+/// 덧붙여 알리므로 [`FEATURES`]에 없다 — 스케줄러가 내장 DHCP NIC가 있는 VM을 이 기능의 노드에만 놓는다.
+pub const KERNEL_DHCP: &str = "kernel-dhcp";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1843,6 +1872,8 @@ mod tests {
                 "hardened-vm",
                 "host-trust",
                 "confidential-vm",
+                "network-zones",
+                "kernel-ipam",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2067,7 +2098,53 @@ mod tests {
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
         assert!(FEATURES.contains(&SDN_BUILTIN));
         assert!(FEATURES.contains(&HOST_TRUST));
-        assert_eq!(FEATURES.last(), Some(&CONFIDENTIAL_VM));
+        assert!(FEATURES.contains(&CONFIDENTIAL_VM));
+    }
+
+    /// 계획 107-1: 영역·커널 IPAM은 `FEATURES` 끝에 알리고, 내장 DHCP(`kernel-dhcp`)는 Linux 노드만 덧붙여 알리므로
+    /// `FEATURES`에 없다.
+    #[test]
+    fn network_zone_features() {
+        assert_eq!(NETWORK_ZONES, "network-zones");
+        assert_eq!(KERNEL_IPAM, "kernel-ipam");
+        assert_eq!(KERNEL_DHCP, "kernel-dhcp");
+        assert_eq!(
+            &FEATURES[FEATURES.len() - 2..],
+            [NETWORK_ZONES, KERNEL_IPAM]
+        );
+        assert!(!FEATURES.contains(&KERNEL_DHCP));
+    }
+
+    /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).
+    #[test]
+    fn dhcp_status_is_optional() {
+        let old = NodeStatus::default();
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("dhcp").is_none(), "{json}");
+        let status = NodeStatus {
+            dhcp: Some(DhcpStatus {
+                serving: 3,
+                errors: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["dhcp"], serde_json::json!({ "serving": 3 }));
+        assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
+        let failing = DhcpStatus {
+            serving: 1,
+            errors: vec!["op0123456789n0: permission denied".into()],
+        };
+        let json = serde_json::to_value(&failing).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "serving": 1, "errors": ["op0123456789n0: permission denied"] })
+        );
+        assert_eq!(serde_json::from_value::<DhcpStatus>(json).unwrap(), failing);
+        assert_eq!(
+            serde_json::from_value::<DhcpStatus>(serde_json::json!({})).unwrap(),
+            DhcpStatus::default()
+        );
     }
 
     /// 계획 91-4: 공유 VG 칸이 없으면 옛 풀 상태 JSON이 바이트까지 같고, 있으면 그대로 오간다(host_id는 모르면 빠짐).
