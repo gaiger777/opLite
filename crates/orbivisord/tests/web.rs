@@ -615,7 +615,7 @@ async fn browser_finds_a_failed_task_opens_a_pool_and_turns_off_a_rule() {
     d.stop();
 }
 
-/// 만들기 개편 CX-13: 머리 "+" 만들기 판으로 네트워크(작성기 — 종류만 고름)와 볼륨(빠른 카드 — Enter 한 번)을 만들며 누른
+/// 만들기 개편 CX-13: 머리 "+" 만들기 판으로 네트워크(작성기 — 영역 패널에서 VXLAN 영역을 먼저 만듦)와 볼륨(빠른 카드 — Enter 한 번)을 만들며 누른
 /// 횟수를 센다(`create.spec.ts`, QEMU를 켜지 않음). 볼륨 풀 `local`은 CLI로 미리 만든다.
 #[tokio::test]
 async fn browser_creates_from_the_launcher_in_few_clicks() {
