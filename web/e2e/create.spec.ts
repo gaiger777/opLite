@@ -38,7 +38,17 @@ function clicks() {
 async function launch(page: Page, c: ReturnType<typeof clicks>, query: string) {
   await c.click(page.getByRole("button", { name: "Create new" }));
   const launcher = page.getByRole("dialog", { name: "Create" });
-  await expect(launcher.getByRole("combobox", { name: "What to create" })).toBeFocused();
+  const input = launcher.getByRole("combobox", { name: "What to create" });
+  // 앞 시험이 만든 네트워크(VXLAN)가 러너 호스트에 장치를 만들면 Chrome이 ERR_NETWORK_CHANGED로 내려받던 조각을 끊고,
+  // 앱은 "새 판" 화면을 띄운다(브라우저와 노드가 한 호스트인 시험 환경에서만). 그 화면의 새로고침으로 한 번 다시 한다 —
+  // 다시 누른 것은 세지 않는다.
+  const reload = page.getByRole("button", { name: "Reload" }).first();
+  await expect(input.or(reload)).toBeVisible();
+  if (await reload.isVisible()) {
+    await reload.click();
+    await page.getByRole("button", { name: "Create new" }).click();
+  }
+  await expect(input).toBeFocused();
   await page.keyboard.type(query);
   await page.keyboard.press("Enter");
   await expect(launcher).toBeHidden();
