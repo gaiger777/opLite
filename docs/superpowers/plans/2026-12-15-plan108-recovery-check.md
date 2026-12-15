@@ -27,7 +27,7 @@
 | 실험실 | svc01·svc02(Rocky 10 aarch64 TCG, OVN `overlay` 영역 있음): 저장소 하나에 작은 VM(실험실 기존 게스트 이미지 — 게스트 에이전트 있는 것) 백업 3개 이상 → 게스트 안에서 디스크 일부를 무작위로 덮어쓰고 백업(의심 흉내 — 안 걸리면 `status.suspicion`을 그대로 둔 채 판정 표만 확인하고 기록에 적음) → `backup recovery-points`가 의심 앞을 권함 → `--check`로 부팅 검증 통과·`backup list` BOOT ok → `restore --isolated` → 거품 네트워크에서 VM이 밖과 끊겼는지(게이트웨이 핑 실패) → promote → 원래 네트워크·이름 → 지움. TCG라 부팅이 느리다 — `--timeout 30m` | 기록을 이 파일에 |
 
 ## 완료 기준
-- [ ] 타입·찾기·상태 기계·boot_check·종류·기능·경보 조건 — 108-1
+- [x] 타입·찾기·상태 기계·boot_check·종류·기능·경보 조건 — 108-1
 - [ ] 거품 나눔·API·스케줄러·promote·경보·CLI — 108-2
 - [ ] 웹 찾기·검증·탭·부팅 칸·격리 복원 스위치 — 108-3
 - [ ] 안내서 — 108-4
@@ -48,3 +48,73 @@
   (`*-target` 포함).
 
 ## 실행 후 기록
+
+### 108-1 (2026-12-15)
+만든 것: `orbivisor-types/src/recovery_check.rs`(+ `recovery_check/tests.rs` 32개), `BackupStatus.boot_check`, `Kind::RecoveryCheck`
+(`Kind::ALL` 61, `recovery-check`, 이력 추적 안 함 — DR 실행처럼 작업 기록), 기능 `RECOVERY_CHECK="recovery-check"`(`FEATURES` 끝),
+경보 조건 `AlertCondition::RecoveryCheckFailed`(`recovery_check_failed`)·`SubjectKind::RecoveryCheck`(`recovery_check`).
+
+다른 크레이트에 이어 둔 자리:
+- authz `kind_privilege`: 읽기 `system.read`(백업과 같음), 쓰기·동작 `backup.restore`(API `RoleAuthorizer`도 operator 쓰기·동작 허용으로 맞춤). 폴더 없음(`folder_kind`에 넣지 않음). Task 대상 종류
+  (`tasks.rs` `TARGET_KINDS`)에는 넣지 않았다 — 시험을 대상으로 하는 Task가 없다(복원·켜기 Task는 VM·백업이 대상).
+- Raft 겹침 키 `recovery-check-backup`(`exclusive.rs` — `pending`·`running` 시험의 후보 백업마다, 상태 없음 = pending; `kept`·끝난 시험은
+  잡지 않음) → API `error.rs`가 409 `recovery_check_busy`로 바꾼다. 108-2의 "같은 백업의 시험이 돌고 있음 409"는 이것으로 경쟁까지 막힌다.
+- `watch.rs` WATCHABLE에 `RecoveryCheck`(루트 종류 단위 권한).
+- 경보: `alerts/mod.rs` `check_rule`이 기능 `recovery-check`를 요구, 주인 `SubjectKind::RecoveryCheck → None`(루트 `alert.read`). 평가는 108-2
+  (엔진 `match`에 `_` 갈래가 있어 지금은 아무것도 내지 않는다). CLI `--condition recovery_check_failed`도 받는다.
+- 기능 목록 시험: `bootstrap.rs` 배열 넷, `node.rs` 배열, `upgrade.rs` `MIXED_CHECKED`(+ 섞인 판에서 `recovery_check_failed` 규칙 409 단언).
+- `dr.rs`의 `fit_name`·`MAX_NAME`·`has_global`을 `pub(crate)`로(이름 줄이기·전역 주소 판단을 함께 씀).
+
+계획이 모호해 정한 것:
+- `before`도 "같거나 뒤"를 자른다(의심 자르기와 같은 규칙). `before`로 잘린 백업도 판정은 `after-suspicion`이고 까닭이
+  `made at or after the given time`. 의심과 `before`가 같은 시각이면 의심 쪽을 까닭으로 적는다.
+- 판정 우선순위: suspicious > after-suspicion > verify-failed > boot-failed > broken-chain > dismissed > clean. 만든 시각이 없는 백업은 뺀다.
+  체인 판정은 입력 백업 전체(다른 VM 포함)로 조상을 찾고, 조상이 실패(`failed`)여도 깨짐이다. 신뢰도는 모든 점에 같은 식으로 적는다.
+- 관찰은 계획의 `needs` 대신 `backups: BTreeMap<Uuid, BackupSeen{name, vm_name, ready, networks}>`(후보 백업 모두)를 받는다 — 거품 필요는
+  순수 함수가 `networks`에서 spec 맵을 빼서 센다. `obs.networks`는 **이 시험의 라벨이 붙은** 네트워크 이름, `obs.vm`은 지금 시도의 `vm`
+  이름이고 라벨이 맞는 VM.
+- 상태에 `bubbles: BTreeMap<원본, 거품 이름>`을 더했다(시도들이 거품을 함께 쓰려면 원본을 알아야 함). 거품 이름을 먼저 상태에 적고(`Update`)
+  만든다 — 리더가 바뀌어도 같은 이름. `CheckAttempt.networks`는 그 시도의 VM이 붙는 거품 이름.
+- `CheckAttempt`에 `result: Option<BootState>`(치운 뒤에도 통과·실패가 남게)와 `boot_recorded: bool`을 더했다. 부팅 결과(`boot_check`)는
+  **켜진 시도만**(`booted_at`이 있음) 쓴다 — 거품·복원·켜기 실패는 환경 탓일 수 있어 백업을 `boot-failed`로 만들지 않는다(시도 `detail`에만).
+- `RecordBoot{backup, boot: BootCheck}` — 계획의 `{backup, ok, detail}` 대신 쓸 값 전체(시각·기다림·시험 id·OS)를 싣는다.
+- 부수 효과의 결과는 `RecoveryCheckStatus::record(&action, CheckResult)`로 적는다(DR `record`와 같은 꼴). 거품 만들기·복원·켜기 실패 →
+  시도 실패, 끄기·지우기·거품 지우기·결과 쓰기 실패 → `status.error`에 적고 다음 틱에 다시(성공하면 지움).
+- 거품 이름은 `rc-<시험 id **끝** 8자>-<n>` — UUIDv7 앞 8자는 시각이라 1분 안에 만든 두 시험(`MAX_ACTIVE=2`)이 겹친다.
+- 시험 VM 이름이 쓰였으면 `<vm>-chk-2`, `-3`…(63자에 맞게 줄이고 해시). `validate`는 `settle_secs < timeout_secs`도 본다.
+- `kept`에서 `cancel_requested`도 뒷정리처럼 치운다(끝 상태 `cancelled`). `kept`의 `finished_at`은 비워 둔다.
+- 기다림 통과 문구: `VM kept running for 1m` / `guest agent answered (Rocky Linux 10)` / `guest reported address 10.0.0.5`. 실패:
+  `VM stopped after 12s`, `guest agent did not answer within 15m`, `guest reported no global address within 15m`,
+  `VM did not keep running for 1m within 15m`, `restore failed: …`, `cannot start: …`, `cannot create isolated network <name>: …`,
+  `backup is gone`/`backup is not ready`, 취소는 `cancelled`(결과 없음).
+
+108-2가 쓸 공개 API(`orbivisor_types::recovery_check`):
+- 타입 `RecoveryCheck = Resource<RecoveryCheckSpec, RecoveryCheckStatus>`, `RecoveryCheckSpec{backups, pool, node, networks, wait,
+  timeout_secs, settle_secs, keep, allow_routed_networks}`(deny_unknown_fields), `RecoveryCheckSpec::validate() -> Result<(), RecoveryCheckError>`,
+  `RecoveryCheckStatus{state, attempts, bubbles, passed, cancel_requested, cleanup_requested, started_at, finished_at, error}`,
+  `CheckState{Pending, Running, Passed, Failed, Kept, Promoted, Cancelled}`(`is_finished`·`is_active`), `CheckAttempt{backup, backup_name, phase,
+  result, vm, vm_id, networks, task, started_at, booted_at, finished_at, guest, detail, boot_recorded}`, `AttemptPhase`,
+  `GuestSeen{os, hostname, ips}`(`From<&GuestInfo>`), `CheckWait{Running, Agent, Ip}`(`default_for(&VmSpec)`, `needs_agent()`),
+  `BootCheck{at, state: BootState, wait, detail, check, os}`, `BootState{Ok, Failed}`.
+- 찾기: `recovery_points(backups: &[Backup], vm: Uuid, before: Option<u64>) -> RecoveryPoints{points, recommended, cutoff}`,
+  `RecoveryPoint{backup, name, created_at, target, verdict, confidence, reason}`, `Cutoff{at, reason: CutoffReason::{Suspicion{backup, name}, Before}}`,
+  `PointVerdict`, `Confidence`.
+- 상태 기계: `plan(check: &RecoveryCheck, obs: &CheckObservation) -> CheckAction`, `CheckObservation{now, tasks: BTreeMap<Uuid, dr::TaskOutcome>,
+  backups: BTreeMap<Uuid, BackupSeen>, vm: Option<VmSeen>, networks: BTreeSet<String>, taken_names: BTreeSet<String>}`, `BackupSeen::of(&Backup)`,
+  `VmSeen{id, running, running_since, guest}`, `CheckAction::{CreateBubble{name, like}, Restore{backup, vm_name, networks}, Start{vm}, Stop{vm},
+  DeleteVm{vm_id}, DeleteBubble{name}, RecordBoot{backup, boot}, Update(Box<RecoveryCheckStatus>), Wait}`, `CheckResult::{Task(Uuid),
+  Restored{task, vm}, Done, Failed(String)}`, `RecoveryCheckStatus::record(&mut self, &CheckAction, CheckResult)`. 실행기 약속: `Restore`는
+  이 시험 라벨의 같은 이름 VM이 이미 있으면 다시 만들지 않는다, `Stop`은 강제 끄기, `DeleteVm`은 라벨 확인 뒤 지우고 디스크 지우기 Task,
+  `RecordBoot`는 백업이 없으면 `Done`.
+- 이름: `check_vm_name(vm_name, taken: impl Fn(&str) -> bool)`, `bubble_name(check: Uuid, n: usize)`.
+- 상수: `MAX_CANDIDATES=5`, `DEFAULT_CANDIDATES=3`, `DEFAULT_TIMEOUT_SECS=900`·`MIN_TIMEOUT_SECS=60`·`MAX_TIMEOUT_SECS=3600`,
+  `DEFAULT_SETTLE_SECS=60`·`MAX_SETTLE_SECS=600`, `MAX_ACTIVE=2`, `KEEP_FINISHED=50`, `RECOVERY_CHECK_LABEL`, `CHECK_VM_SUFFIX="-chk"`,
+  `BUBBLE_PREFIX="rc-"`, `ERR_INVALID`·`ERR_NETWORK_REQUIRED`·`ERR_NOT_ISOLATED`·`ERR_BUSY`·`ERR_NOT_KEPT`·`ERR_LEFTOVERS`.
+- 경보: `AlertCondition::is_recovery_check()`.
+
+시험(2026-12-15, 이 Mac): `cargo build --workspace --tests --all-features` 경고 없음, `cargo clippy --workspace --all-targets --all-features -- -D
+warnings` 통과, `cargo fmt --check` 통과, `cargo test -p orbivisor-types` 1268 통과(새 `recovery_check` 32·`alert` 1·`node` 1), `cargo test -p
+orbivisor-cluster` 모두 통과(새 `exclusive` 1), `cargo test -p orbivisor-api --lib` 903 통과, `--test alerts/janitor/two_nodes/vm_disks` 통과,
+`cargo test -p orbivisorctl alerts` 통과, data-format 줄 `1 3e029bd3…`을 더함(옛 판이 읽음 — 새 칸은 없으면 안 씀, 새 종류·조건은 기능으로 막음) 뒤
+`cargo test -p orbivisord --bins data_format` 통과, `sh packaging/tests/name-test.sh` 통과. Linux 전용 시험 파일에 `BackupStatus` 리터럴 없음.
+`upgrade.rs` 섞인 판 시험은 앞 판 바이너리가 있어야 돌아 여기서는 돌리지 않았다.
