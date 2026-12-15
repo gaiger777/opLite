@@ -357,9 +357,6 @@
       "kubernetes": "쿠버네티스"
     },
     "pageTabs": "{{item}} 화면",
-    "listView": "목록으로 보기",
-    "folderView": "공간으로 보기",
-    "viewAs": "보기 모양",
     "search": "찾기·명령",
     "badgeAlerts": "울리는 경보 {{n}}개",
     "badgeFailedTasks": "24시간 안에 실패한 작업 {{n}}개",

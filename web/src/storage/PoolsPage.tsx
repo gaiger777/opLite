@@ -12,7 +12,6 @@ import { isManagedPool, useCeph } from "@/ceph/ceph";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { ViewToggle } from "@/layout/PageTabs";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { PinButton } from "@/components/PinButton";
@@ -323,7 +322,6 @@ export function PoolsPage() {
         intro={t("help.pools.intro")}
         actions={
           <>
-            <ViewToggle />
             {create && (
               <Button onClick={() => setCreating({})}>
                 <Plus />

@@ -7,7 +7,6 @@ import i18n from "@/i18n";
 import type { AlertView } from "@/alerts/alerts";
 import type { Task } from "@/api/types";
 import { AppLayout } from "@/layout/AppLayout";
-import { ViewToggle } from "@/layout/PageTabs";
 import { expectNoAxeViolations } from "@/test/axe";
 import { task } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
@@ -530,30 +529,6 @@ it("opens my API tokens and two-step verification from the account menu", async 
     expect(within(crumbs).getByText("My API tokens")).toHaveAttribute("aria-current", "page"),
   );
   expect(within(crumbs).getByText("My account")).toBeInTheDocument();
-});
-
-it.each([
-  ["/vms", "/inventory?kind=vm"],
-  ["/storage-pools", "/inventory?kind=storage"],
-  ["/networks", "/inventory?kind=network"],
-])("toggles list and folder views on %s", async (url, folders) => {
-  renderPage(<ViewToggle />, { path: "*", url });
-  const toggle = await screen.findByRole("navigation", { name: "Show as" });
-  expect(within(toggle).getByRole("link", { name: "Show as a list" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  // 폴더 쪽은 통합 폴더 화면을 그 종류로 걸러 연다(계획 83).
-  expect(within(toggle).getByRole("link", { name: "Show by workspace" })).toHaveAttribute(
-    "href",
-    folders,
-  );
-  expect(within(toggle).getAllByRole("link")).toHaveLength(2);
-});
-
-it("has no list and folder toggle on detail pages or lists without folders", async () => {
-  renderPage(<ViewToggle />, { path: "*", url: "/vms/web" });
-  expect(screen.queryByRole("navigation", { name: "Show as" })).not.toBeInTheDocument();
 });
 
 it("switches density, language and theme from the account menu", async () => {

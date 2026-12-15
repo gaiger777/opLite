@@ -23,7 +23,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PageHeader } from "@/components/PageHeader";
-import { ViewToggle } from "@/layout/PageTabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cpuPending } from "@/cpu/cpu";
@@ -505,7 +504,6 @@ export function VmListPage() {
         description={usageOn ? t("vms.liveNote") : undefined}
         actions={
           <>
-            <ViewToggle />
             {create && (
               // 머리줄의 "만들기 ▾"(모든 것)와 겹치지 않게 이 화면 단추는 무엇을 만드는지 말한다(계획 77-6).
               <Button asChild>
