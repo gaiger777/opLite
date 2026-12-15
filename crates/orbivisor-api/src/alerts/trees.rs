@@ -375,8 +375,8 @@ fn leader_leaf(
     let c = t.condition;
     use super::engine::{
         dhcp_findings, drift_findings, joined_findings, key_provider_findings, lock_host_findings,
-        lockdown_findings, renew_findings, rpo_findings, source_returned, store_findings,
-        suspicion_findings, token_findings, verify_findings, wake_failed_findings,
+        lockdown_findings, recovery_check_findings, renew_findings, rpo_findings, source_returned,
+        store_findings, suspicion_findings, token_findings, verify_findings, wake_failed_findings,
     };
     let applies = |n: &&Node| spec.applies_to_node(&n.name);
     Some(match c {
@@ -390,6 +390,7 @@ fn leader_leaf(
         AlertCondition::NodeJoined => from_bools(joined_findings(spec, w.nodes, now)),
         AlertCondition::BackupVerifyFailed => from_bools(verify_findings(w.cluster)?),
         AlertCondition::BackupSuspicious => from_bools(suspicion_findings(w.cluster)?),
+        AlertCondition::RecoveryCheckFailed => from_bools(recovery_check_findings(w.cluster)?),
         AlertCondition::BackupStoreUnavailable => from_bools(store_findings(w.cluster, w.nodes)?),
         AlertCondition::CertificateRenewFailed { failures } => {
             from_bools(renew_findings(w.cluster, *failures)?)
