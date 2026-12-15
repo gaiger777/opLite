@@ -252,8 +252,13 @@ export function Settings({ id }: { id: string }) {
           checked={c.bootOrder === "1"}
           onChange={(on) =>
             b.edit({
+              // 먼저 부팅하는 CD는 하나뿐 — 켜면 다른 CD의 것을 끈다(둘이 1이면 서버가 거절)
               cdroms: v.cdroms.map((x, j) =>
-                j === index ? { ...x, bootOrder: on ? "1" : "" } : x,
+                j === index
+                  ? { ...x, bootOrder: on ? "1" : "" }
+                  : on && x.bootOrder === "1"
+                    ? { ...x, bootOrder: "" }
+                    : x,
               ),
             })
           }

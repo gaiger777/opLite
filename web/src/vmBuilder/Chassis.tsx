@@ -49,6 +49,7 @@ import type { Block, ListKind } from "@/vmBuilder/model/slots";
 import { formOnly } from "@/vmBuilder/model/state";
 import { OsPicker } from "@/vmBuilder/OsPicker";
 import { Picker } from "@/vmBuilder/Picker";
+import { Grip, useReorder } from "@/vmBuilder/Reorder";
 import {
   CdromPicker,
   CloudInitPicker,
@@ -326,6 +327,15 @@ function ListPanel({
   const template = b.s.base.kind === "template";
   // 템플릿 배포는 디스크·NIC를 더하지 못한다(CD도 — 배포 요청에 칸이 없음).
   const canAdd = !template && rows.length < addMax;
+  // 끌어서 순서 바꾸기: 옮긴 줄을 그 목록의 새 자리에 넣는다(디스크·CD는 위가 먼저 부팅)
+  const reorder = useReorder(rows.length, (from, to) => {
+    const block: Block = { kind: "block", id: `block:${list}.${from}`, list, index: from };
+    const label = blockLabel(t, block, b.s);
+    const slot = `${list}.${to}`;
+    const said = b.put({ ...block, label }, slot);
+    b.announce(said ?? t("vmBuilder.pick.moved", { item: label, slot: slotLabel(t, slot, b.s) }));
+  });
+  const sortable = !template && !b.busy && rows.length > 1;
   const add = (
     <Picker
       id={list}
@@ -347,7 +357,7 @@ function ListPanel({
       icon={icon}
       className={className}
       rows={rows.map((_, index) => (
-        <Row key={index} list={list} index={index} />
+        <Row key={index} list={list} index={index} reorder={sortable ? reorder : undefined} />
       ))}
       add={canAdd ? add : undefined}
       empty={template ? t("vmBuilder.reason.templateFixed") : t(`vmBuilder.empty.${list}`)}
@@ -357,7 +367,15 @@ function ListPanel({
 }
 
 /** 디스크·CD·NIC 한 줄: 누르면 그 줄의 고르기 창, `⋮`은 위로·아래로·빼기 */
-function Row({ list, index }: { list: ListKind; index: number }) {
+function Row({
+  list,
+  index,
+  reorder,
+}: {
+  list: ListKind;
+  index: number;
+  reorder?: ReturnType<typeof useReorder>;
+}) {
   const { t } = useTranslation();
   const b = useBuilder();
   const block: Block = { kind: "block", id: `block:${list}.${index}`, list, index };
@@ -416,11 +434,12 @@ function Row({ list, index }: { list: ListKind; index: number }) {
     b.announce(said ?? t("vmBuilder.pick.moved", { item: label, slot: slotLabel(t, to, b.s) }));
   };
   const can = (to: string) => accepts(thing, to, b.s, b.ctx).ok;
-  const up = `${list}.${index - 1}`;
-  const down = `${list}.${index + 1}`;
   return (
-    <div role="group" aria-label={label} {...marks} className="vb-row">
+    <div role="group" aria-label={label} {...marks} {...reorder?.row(index)} className="vb-row">
       <div className="flex items-stretch gap-1">
+        {reorder && (
+          <Grip label={t("vmBuilder.page.reorder", { name: label })} {...reorder.handle(index)} />
+        )}
         <Picker
           id={id}
           title={label}
@@ -472,12 +491,6 @@ function Row({ list, index }: { list: ListKind; index: number }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!can(up)} onSelect={() => move(up)}>
-              {t("vmBuilder.page.moveUp")}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!can(down)} onSelect={() => move(down)}>
-              {t("vmBuilder.page.moveDown")}
-            </DropdownMenuItem>
             <DropdownMenuItem disabled={!can("trash")} onSelect={() => move("trash")}>
               {t("vmBuilder.page.remove")}
             </DropdownMenuItem>
