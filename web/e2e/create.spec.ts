@@ -46,7 +46,8 @@ async function settleHostNetwork(page: Page) {
 /** 머리 "+" → 판에서 `query`를 치고 Enter(첫 결과) */
 async function launch(page: Page, c: ReturnType<typeof clicks>, query: string) {
   await c.click(page.getByRole("button", { name: "Create new" }));
-  const launcher = page.getByRole("dialog", { name: "Create" });
+  // 정확히: 판이 닫히는 사이 열린 "Create a network" 서랍을 판으로 잡지 않게
+  const launcher = page.getByRole("dialog", { name: "Create", exact: true });
   await expect(launcher.getByRole("combobox", { name: "What to create" })).toBeFocused();
   await page.keyboard.type(query);
   await page.keyboard.press("Enter");
