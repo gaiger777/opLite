@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { type Choice, ChoiceList } from "@/composer/Choices";
 import { nearestWorkspace } from "@/inventory/model";
+import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
+import { topicOfNetwork } from "@/networks/guide/topics";
 import { useBuilder } from "@/vmBuilder/context";
 import { CreateHereButton } from "@/vmBuilder/CreateHere";
 import { Settings } from "@/vmBuilder/Inspector";
@@ -226,7 +228,10 @@ export function NicsPicker() {
           }),
         )}
       />
-      <CreateHereButton kind="network" slot="nics" />
+      <div className="flex flex-wrap gap-1">
+        <CreateHereButton kind="network" slot="nics" />
+        <NetworkGuideButton topic="overview" />
+      </div>
     </>
   );
 }
@@ -300,6 +305,9 @@ export function NicPicker({ index }: { index: number }) {
       <div className="flex flex-wrap gap-1">
         <CreateHereButton kind="network" slot={slot} />
         <CreateHereButton kind="security-group" slot={slot} />
+        <NetworkGuideButton
+          topic={topicOfNetwork(b.ctx.networks.find((x) => x.name === n.network))}
+        />
       </div>
       <Settings id={slot} />
     </>
@@ -326,6 +334,7 @@ export function CloudInitPicker() {
       {v.cloudInit.enabled && (
         <>
           <Settings id="cloudInit" />
+          <NetworkGuideButton topic="addressing" />
           <Button
             type="button"
             variant="outline"

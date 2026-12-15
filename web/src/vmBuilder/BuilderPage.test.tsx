@@ -220,6 +220,18 @@ it("fills the picture from a use card and goes back to the cards", async () => {
   // 고른 줄이 잠깐 밝아지고 알린다.
   expect(block("CD drive 1 (alpine)").closest("[data-vb]")).toHaveAttribute("data-flash");
   expect(status()).toHaveTextContent("CD drive 1 (—): chose alpine.");
+  // 둘째 CD를 먼저 부팅으로 켜면 첫째는 저절로 꺼진다(먼저 부팅하는 CD는 하나뿐)
+  await choose(
+    user,
+    screen.getByRole("button", { name: "Add a CD drive" }),
+    "Add a CD drive",
+    "alpine",
+  );
+  await user.click(block("CD drive 2 (alpine)"));
+  await user.click(await screen.findByRole("checkbox", { name: "Boot from this CD first" }));
+  expect(block("CD drive 2 (alpine)")).toHaveTextContent("Boot from this CD first");
+  expect(block("CD drive 1 (alpine)")).not.toHaveTextContent("Boot from this CD first");
+  expect(screen.queryByText(/Boot orders must be/)).not.toBeInTheDocument();
 });
 
 it("opens each panel's picker where it was pressed and applies the choice", async () => {
@@ -391,13 +403,14 @@ async function twoDisks(user: ReturnType<typeof userEvent.setup>) {
   return names;
 }
 
-it("reorders (boot order) and removes disks from their menu, and undoes", async () => {
+it("reorders (boot order) with the grip's arrow keys, removes disks from their menu, and undoes", async () => {
   world();
   open();
   const user = userEvent.setup();
   const names = await twoDisks(user);
-  await user.click(screen.getByRole("button", { name: "Actions for Disk 2 (spare)" }));
-  await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+  expect(screen.queryByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
+  screen.getByRole("button", { name: "Reorder Disk 2 (spare) — drag, or use ↑/↓" }).focus();
+  await user.keyboard("{ArrowUp}");
   expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
   await user.click(screen.getByRole("button", { name: "Actions for Disk 1 (spare)" }));
   await user.click(screen.getByRole("menuitem", { name: "Remove" }));
@@ -407,6 +420,43 @@ it("reorders (boot order) and removes disks from their menu, and undoes", async 
   // ⌘Z·Ctrl+Z(입력 칸 밖)
   fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
   expect(names()).toEqual(["Disk 1 (web-disk0)", "Disk 2 (spare)"]);
+});
+
+it("drags a disk by its grip to another place in the boot order", async () => {
+  world();
+  open();
+  const user = userEvent.setup();
+  const names = await twoDisks(user);
+  // jsdom은 자리를 재지 않는다 — 줄마다 40px 높이로 둔다(1번 0~40, 2번 40~80).
+  const rows = screen
+    .getAllByRole("group")
+    .filter((g) => /^Disk \d/.test(g.getAttribute("aria-label") ?? ""));
+  rows.forEach((r, i) => {
+    r.getBoundingClientRect = () =>
+      ({
+        top: i * 40,
+        height: 40,
+        bottom: i * 40 + 40,
+        left: 0,
+        right: 100,
+        width: 100,
+      }) as DOMRect;
+  });
+  const grip = screen.getByRole("button", {
+    name: "Reorder Disk 1 (web-disk0) — drag, or use ↑/↓",
+  });
+  fireEvent.pointerDown(grip, { button: 0, clientY: 20, pointerId: 1 });
+  fireEvent.pointerMove(grip, { clientY: 70, pointerId: 1 });
+  expect(rows[0]).toHaveAttribute("data-dragging");
+  expect(rows[1]).toHaveAttribute("data-drop", "after");
+  fireEvent.pointerUp(grip, { clientY: 70, pointerId: 1 });
+  expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
+  // Esc는 끌기를 그만둔다
+  const again = screen.getByRole("button", { name: "Reorder Disk 1 (spare) — drag, or use ↑/↓" });
+  fireEvent.pointerDown(again, { button: 0, clientY: 20, pointerId: 2 });
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.pointerUp(again, { clientY: 70, pointerId: 2 });
+  expect(names()).toEqual(["Disk 1 (spare)", "Disk 2 (web-disk1)"]);
 });
 
 it("edits the chosen block in the inspector: sliders, numbers and the form's cloud-init", async () => {
@@ -1057,6 +1107,36 @@ describe("create here", () => {
     expect(within(sheet).queryByText("After creating")).toBeNull();
     expect(router.state.location.pathname).toBe("/vms/-new");
   });
+});
+
+it("explains the network terms from the NIC pickers at the topic of the NIC's network", async () => {
+  world();
+  open();
+  const user = userEvent.setup();
+  const guide = "Networking made easy";
+  const add = await openPicker(
+    user,
+    await screen.findByRole("button", { name: "Add a NIC" }),
+    "Add a NIC",
+  );
+  await user.click(within(add).getByRole("button", { name: "Explain the terms" }));
+  const whole = await screen.findByRole("dialog", { name: guide });
+  expect(within(whole).getByRole("tab", { name: "The whole path" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // 창은 고르기 창 위에 뜨고, 닫아도 고르기 창은 그대로다.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: guide })).toBeNull());
+  await user.click(option(screen.getByRole("dialog", { name: "Add a NIC" }), "tenant"));
+  const nic = await openPicker(user, block("NIC 1 (tenant)"), "NIC 1 (tenant)");
+  await user.click(within(nic).getByRole("button", { name: "Explain the terms" }));
+  const sdn = await screen.findByRole("dialog", { name: guide });
+  expect(within(sdn).getByRole("tab", { name: "SDN (OVN)" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(within(sdn).getByRole("img", { name: /^Two SDN networks/ })).toBeInTheDocument();
 });
 
 it("deploys from a template with the clone request and keeps its devices fixed", async () => {

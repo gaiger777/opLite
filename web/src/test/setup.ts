@@ -68,6 +68,8 @@ import accessCreateEn from "@/accounts/create/i18n/en.json";
 import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
+import netGuideEn from "@/networks/guide/i18n/en.json";
+import netGuideKo from "@/networks/guide/i18n/ko.json";
 import alertCreateEn from "@/alerts/create/i18n/en.json";
 import alertCreateKo from "@/alerts/create/i18n/ko.json";
 import placementCreateEn from "@/placement/create/i18n/en.json";
@@ -131,6 +133,7 @@ for (const [en, ko] of [
   [sanEn, sanKo],
   [homeEditEn, homeEditKo],
   [netCreateEn, netCreateKo],
+  [netGuideEn, netGuideKo],
   [placementCreateEn, placementCreateKo],
   [alertCreateEn, alertCreateKo],
   [certCreateEn, certCreateKo],

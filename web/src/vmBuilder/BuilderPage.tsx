@@ -114,6 +114,13 @@ const STYLE = `
 .vb-chip:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .vb-row{display:flex;flex-direction:column;gap:.25rem;border:1px solid transparent;border-radius:.75rem;padding:1px;min-width:0}
 .vb-row>.cx-problem{padding:.125rem .625rem .5rem}
+.vb-row[data-dragging]{position:relative;z-index:10;background:var(--card);box-shadow:0 10px 24px rgb(0 0 0/.16);opacity:.92}
+.vb-row[data-drop=before]{box-shadow:0 -3px 0 var(--brand)}
+.vb-row[data-drop=after]{box-shadow:0 3px 0 var(--brand)}
+.vb-grip{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:1.5rem;border-radius:.5rem;color:var(--muted-foreground);cursor:grab;touch-action:none}
+.vb-grip:hover{background:var(--muted);color:var(--foreground)}
+.vb-grip:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+.vb-row[data-dragging] .vb-grip{cursor:grabbing}
 .vb-hit-row{flex:1;min-width:0}
 .vb-boot{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:1.25rem;height:1.25rem;border-radius:9999px;background:var(--brand-soft);color:var(--brand-fg);font-size:.6875rem;font-weight:700}
 .vb-tag{border:1px solid var(--border);border-radius:9999px;padding:0 .5rem;background:var(--card)}

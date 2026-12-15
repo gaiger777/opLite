@@ -41,6 +41,8 @@ import {
   type NetworkRequest,
   withKind,
 } from "@/networks/create/network";
+import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
+import { topicOfKind } from "@/networks/guide/topics";
 import { DEFAULT_VXLAN_MTU, type Kind } from "@/networks/networks";
 import { DEFAULT_PROVIDER_MTU, knownPhysnets, serverText } from "@/routing/routing";
 import { callWarned, DEFAULT_SDN_MTU, sdnReady, useSdn } from "@/sdn/sdn";
@@ -387,6 +389,7 @@ function KindCards({ v, ctx, choose }: PickerProps<NetworkForm, NetworkWorld>) {
           onChoose: () => choose(withKind(v, k, ctx.world)),
         }))}
       />
+      <NetworkGuideButton topic={topicOfKind(v.kind, v.vlan !== "")} />
       {sdnBlocked && (
         <p className="text-xs text-muted-foreground">
           {t("sdn.notReadyHint")}{" "}
