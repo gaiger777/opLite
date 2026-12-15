@@ -23,7 +23,7 @@ use crate::error::DriverError;
 const ZFS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 새 zvol의 장치 노드가 생기기를(udev) 기다리는 시간
-const NODE_WAIT: Duration = Duration::from_secs(10);
+pub(super) const NODE_WAIT: Duration = Duration::from_secs(10);
 
 /// udev가 이벤트를 다 다루기를 기다리는 `udevadm settle`(10초)의 명령 제한 시간
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -440,6 +440,31 @@ fn device_path(dev: &Path, zvol: &str, snapshot: Option<&str>) -> PathBuf {
     dev.join("zvol").join(name)
 }
 
+/// 장치 노드 `path`가 udev 링크(`/dev/zvol/...`)면 그 링크가 가리키는 커널 장치(`/dev/zdN`)를 돌려준다.
+/// udev는 기다리기(`udevadm settle`)가 끝난 뒤에도 새 zvol의 이벤트를 다시 다루며 링크를 잠시 지웠다
+/// 다시 만들 수 있으므로, 막 만든 zvol에 바로 쓰는 `qemu-img`는 링크 대신 커널 장치를 연다(커널 장치는
+/// zvol이 있는 동안 사라지지 않는다). 링크가 아니면 그대로 돌려준다. `wait` 안에 링크도 노드도 보이지
+/// 않으면 `VolumeNotActive`.
+pub(super) async fn kernel_node(path: &Path, wait: Duration) -> Result<PathBuf, DriverError> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let found = match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path),
+            Ok(_) => return Ok(path.to_path_buf()),
+            Err(e) => Err(e),
+        };
+        match found {
+            Ok(real) => return Ok(real),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(DriverError::Io(e)),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(DriverError::VolumeNotActive(path.to_path_buf()));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// 있는 ZFS 볼륨의 장치 노드. 없으면 `VolumeNotActive`(노드가 아직 생기지 않았다).
 pub(super) fn volume_device(dev: &Path, dataset: &str, id: Uuid) -> Result<PathBuf, DriverError> {
     let path = device_path(dev, &volume_zvol(dataset, id), None);
@@ -685,7 +710,8 @@ impl ZfsStorage {
     }
 
     /// 만든 zvol(장치 `dst`)에 `qemu-img convert -n`으로 써 넣는다. 새 sparse zvol은 0으로 읽히므로
-    /// 0인 부분은 쓰지 않는다(`--target-is-zero`). 실패하면 zvol을 지운다.
+    /// 0인 부분은 쓰지 않는다(`--target-is-zero`). udev 링크 대신 커널 장치에 쓴다([`kernel_node`]).
+    /// 실패하면 zvol을 지운다.
     async fn fill(
         &self,
         dataset: &str,
@@ -696,7 +722,8 @@ impl ZfsStorage {
         let written = async {
             let mut args = vec!["convert", "-q", "-n", "--target-is-zero"];
             args.extend(from.iter().map(String::as_str));
-            args.push(path_str(dst)?);
+            let dst = kernel_node(dst, self.node_wait).await?;
+            args.push(path_str(&dst)?);
             run_qemu_img(&self.qemu_img, &args).await
         };
         if let Err(e) = written.await {
@@ -1764,6 +1791,45 @@ mod tests {
         assert_eq!(storage.wait_node(node.clone()).await.unwrap(), node);
         appear.await.unwrap();
         assert_eq!(zfs.taken_all(), ["settle", "settle"]);
+    }
+
+    /// udev 링크는 커널 장치로 풀고, 링크가 아닌 노드는 그대로 둔다. 링크가 늦게 생기거나 잠시
+    /// 사라졌다 다시 생기면 기다리고, 끝내 없으면 `VolumeNotActive`다(CI에서 `qemu-img`가 막 만든
+    /// `/dev/zvol/…`를 열지 못함).
+    #[tokio::test]
+    async fn kernel_node_resolves_the_udev_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("zd0");
+        std::fs::write(&real, b"").unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        let wait = Duration::from_secs(5);
+        // 링크가 아니면 그대로
+        assert_eq!(kernel_node(&real, wait).await.unwrap(), real);
+
+        // 늦게 생기는 링크
+        let link = dir.path().join("zvol").join("opl-x");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let appear = {
+            let (link, real) = (link.clone(), real.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                std::os::unix::fs::symlink(&real, &link).unwrap();
+            })
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(kernel_node(&link, wait).await.unwrap(), real);
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        appear.await.unwrap();
+
+        // 끝내 생기지 않는 링크
+        let missing = dir.path().join("zvol").join("opl-none");
+        let err = kernel_node(&missing, Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, DriverError::VolumeNotActive(p) if *p == missing),
+            "{err:?}"
+        );
     }
 
     /// 장치 노드가 생기지 않으면 만든 zvol을 지운다.
