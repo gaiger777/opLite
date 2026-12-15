@@ -86,7 +86,7 @@ test("a folder user sees only their folder and signs in with a second factor", a
   // + 만들기 판 → 가상 머신: 루트에는 만들 수 없으니 /teamA가 골라져 있고 노드 칸이 없다(머신은 서버가 고른다).
   await page.getByRole("button", { name: "Create new" }).click();
   await page
-    .getByRole("dialog", { name: "Create" })
+    .getByRole("dialog", { name: "Create", exact: true })
     .getByRole("option", { name: /^Virtual machine/ })
     .click();
   await expect(page.getByRole("heading", { name: "Create a virtual machine" })).toBeVisible();
