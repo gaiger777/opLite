@@ -34,21 +34,20 @@ function clicks() {
   };
 }
 
+/**
+ * 만든 네트워크(VXLAN·브리지)가 러너 호스트에 장치를 만들면 Chrome이 그동안 내려받던 것을 ERR_NETWORK_CHANGED로 끊는다
+ * (브라우저와 노드가 한 호스트인 시험 환경에서만). 다음 시험의 첫 화면이 조각을 받다 끊겨 "새 판"이 되지 않게, 네트워크를
+ * 만든 시험의 끝에서 장치가 다 올라올 때까지(링크·IPv6 링크 로컬 주소) 잠깐 기다린다.
+ */
+async function settleHostNetwork(page: Page) {
+  await page.waitForTimeout(8000);
+}
+
 /** 머리 "+" → 판에서 `query`를 치고 Enter(첫 결과) */
 async function launch(page: Page, c: ReturnType<typeof clicks>, query: string) {
   await c.click(page.getByRole("button", { name: "Create new" }));
   const launcher = page.getByRole("dialog", { name: "Create" });
-  const input = launcher.getByRole("combobox", { name: "What to create" });
-  // 앞 시험이 만든 네트워크(VXLAN)가 러너 호스트에 장치를 만들면 Chrome이 ERR_NETWORK_CHANGED로 내려받던 조각을 끊고,
-  // 앱은 "새 판" 화면을 띄운다(브라우저와 노드가 한 호스트인 시험 환경에서만). 그 화면의 새로고침으로 한 번 다시 한다 —
-  // 다시 누른 것은 세지 않는다.
-  const reload = page.getByRole("button", { name: "Reload" }).first();
-  await expect(input.or(reload)).toBeVisible();
-  if (await reload.isVisible()) {
-    await reload.click();
-    await page.getByRole("button", { name: "Create new" }).click();
-  }
-  await expect(input).toBeFocused();
+  await expect(launcher.getByRole("combobox", { name: "What to create" })).toBeFocused();
   await page.keyboard.type(query);
   await page.keyboard.press("Enter");
   await expect(launcher).toBeHidden();
@@ -89,6 +88,7 @@ test("creates a network and its first zone from home with the + launcher in six 
   await expect(page).toHaveURL(/[?&]network=/);
   await expect(page.getByRole("dialog")).toContainText("VXLAN");
   expect(c.count).toBe(6);
+  await settleHostNetwork(page);
 });
 
 test("creates a volume with one Enter on the quick card the launcher opens", async ({ page }) => {
@@ -125,4 +125,5 @@ test("opens a network sheet from the setup guide with the step shown and goes ba
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("region", { name: "Setup guide" })).toBeVisible();
+  await settleHostNetwork(page);
 });
