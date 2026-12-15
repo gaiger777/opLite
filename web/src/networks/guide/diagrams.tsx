@@ -1,4 +1,4 @@
-// 네트워크 쉽게 보기의 그림: 손으로 그린 작은 SVG 도식(상자·선·글). 색은 테마 토큰이라 밝게·어둡게 함께 맞고, 글은 늦게 받는
+// 네트워크 쉽게 보기의 다이어그램: 손으로 그린 작은 SVG 도식(상자·선·글). 색은 테마 토큰이라 밝게·어둡게 함께 맞고, 글은 늦게 받는
 // 문구 `netGuide.topic.<주제>.d.*`다. 그림은 비율을 맞추지 않는다 — 크기는 글로 적는다.
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -197,6 +197,53 @@ function Overview() {
       <Box x={456} y={58} w={56} h={50} label={d("switch")} />
       <Text x={260} y={176} tone="brand">
         {d("net")} = {d("netSub")}
+      </Text>
+    </Frame>
+  );
+}
+
+/** 영역(계획 107) → 네트워크 → 서브넷, 오른쪽에 영역 종류 넷 */
+function Zone() {
+  const d = useD("zone");
+  const kinds = ["bridge", "vxlan", "overlay", "physnet"] as const;
+  return (
+    <Frame topic="zone" h={232}>
+      <Box x={8} y={8} w={262} h={186} tone="brand" dashed />
+      <Text x={18} y={22} anchor="start" bold>
+        {d("zone")}
+      </Text>
+      <Text x={18} y={38} anchor="start" tone="muted" size={10}>
+        {d("zoneSub")}
+      </Text>
+      <Box x={20} y={50} w={238} h={66} />
+      <Text x={30} y={64} anchor="start" bold>
+        {d("net1")}
+      </Text>
+      <Box x={32} y={76} w={214} h={30} tone="ok" label={d("subnet1")} />
+      <Box x={20} y={124} w={238} h={60} />
+      <Text x={30} y={138} anchor="start" bold>
+        {d("net2")}
+      </Text>
+      <Text x={139} y={164} tone="muted" size={10}>
+        {d("subnet2")}
+      </Text>
+      <Text x={392} y={16} bold>
+        {d("kinds")}
+      </Text>
+      {kinds.map((k, i) => (
+        <Box
+          key={k}
+          x={286}
+          y={28 + i * 42}
+          w={226}
+          h={36}
+          tone={i < 2 ? "plain" : "warn"}
+          label={d(k)}
+          sub={d(`${k}Sub`)}
+        />
+      ))}
+      <Text x={260} y={216} tone="muted">
+        {d("note")}
       </Text>
     </Frame>
   );
@@ -530,6 +577,7 @@ function Choose() {
 
 const DIAGRAMS: Record<GuideTopic, () => ReactNode> = {
   overview: Overview,
+  zone: Zone,
   bridge: Bridge,
   vlan: Vlan,
   vxlan: Vxlan,

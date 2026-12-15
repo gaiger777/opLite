@@ -163,7 +163,7 @@ export function CloudInitSection({
                     aria-label={t("vmForm.ciNic", { n: i + 1 })}
                     className="rounded-md border p-3 text-sm text-muted-foreground"
                   >
-                    {t("vmForm.ciSdn", { n: i + 1 })}
+                    {t("vmForm.ciManaged", { n: i + 1 })}
                   </fieldset>
                 );
               }

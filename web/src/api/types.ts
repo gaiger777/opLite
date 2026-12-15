@@ -7,6 +7,10 @@ export type VmSpec = Schemas["VmSpec"];
 export type Volume = Schemas["Resource_VolumeSpec_VolumeStatus"];
 export type StoragePool = Schemas["Resource_StoragePoolSpec_StoragePoolStatus"];
 export type Network = Schemas["Resource_NetworkSpec_NetworkStatus"];
+/** 네트워크 영역(계획 107)과 셈한 쓰임(`GET /network-zones`) */
+export type NetworkZone = Schemas["NetworkZoneView"];
+export type ZoneBacking = Schemas["ZoneBacking"];
+export type ZoneUnusable = Schemas["ZoneUnusable"];
 export type Node = Schemas["Resource_NodeSpec_NodeStatus"];
 export type Task = Schemas["Resource_TaskSpec_TaskStatus"];
 /** 실패한 Task의 원인 코드와 값(계획 77-2) */

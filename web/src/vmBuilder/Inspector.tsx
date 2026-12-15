@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { isSdnNetwork } from "@/sdn/ips";
+import { ipamNetwork, subnetModes } from "@/sdn/ips";
 import { DeployDialog } from "@/templates/DeployDialog";
 import { useBuilder } from "@/vmBuilder/context";
 import { slotOf } from "@/vmBuilder/model/slots";
@@ -273,7 +273,9 @@ export function Settings({ id }: { id: string }) {
       }
       const setNic = (patch: Partial<typeof n>) =>
         b.edit({ nics: v.nics.map((x, j) => (j === index ? { ...x, ...patch } : x)) });
-      const sdn = isSdnNetwork(b.ctx.networks.find((x) => x.name === n.network));
+      // 서브넷이 있는 네트워크(SDN이든 아니든 — 계획 107)는 주소 칸이 있다
+      const net = b.ctx.networks.find((x) => x.name === n.network);
+      const ipam = ipamNetwork(net);
       body = (
         <>
           {/* 배포는 템플릿의 NIC 모델·MAC을 그대로 쓴다(배포 요청에 칸이 없음). */}
@@ -300,15 +302,26 @@ export function Settings({ id }: { id: string }) {
               />
             </div>
           )}
-          {sdn && (
+          {ipam && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="vb-ips">{i("ips")}</Label>
               <Input
                 id="vb-ips"
                 value={n.ips}
                 placeholder={i("auto")}
+                aria-describedby="vb-ips-subnets"
                 onChange={(e) => setNic({ ips: e.target.value })}
               />
+              <p id="vb-ips-subnets" className="text-xs text-muted-foreground">
+                {subnetModes(net)
+                  .map((m) =>
+                    t("vmForm.nicSubnet", {
+                      cidr: m.cidr,
+                      mode: t(m.dhcp ? "vmForm.subnetDhcp" : "vmForm.subnetStatic"),
+                    }),
+                  )
+                  .join(", ")}
+              </p>
             </div>
           )}
           {n.securityGroups.length > 0 && (
@@ -336,7 +349,7 @@ export function Settings({ id }: { id: string }) {
       break;
     }
     case "cloudInit": {
-      const sdn = v.nics.map((n) => isSdnNetwork(b.ctx.networks.find((x) => x.name === n.network)));
+      const sdn = v.nics.map((n) => ipamNetwork(b.ctx.networks.find((x) => x.name === n.network)));
       const errors = validate(v, true, [], sdn);
       body = (
         <CloudInitSection

@@ -30,6 +30,7 @@ import {
 import { formatMib } from "@/lib/format";
 import { NodeHeader } from "@/nodes/NodeHeader";
 import { NodeOverview, useNodeTasks, vmsOn } from "@/nodes/NodeOverview";
+import { NodeDhcpSection } from "@/nodes/NodeDhcpSection";
 import { NodeSdnSection } from "@/nodes/NodeSdnSection";
 import { TASK_PAGE_SIZE, TaskTable } from "@/tasks/TaskTable";
 import { vcpus } from "@/vms/vcpus";
@@ -174,8 +175,9 @@ function NodeTabs({ node }: { node: Node }) {
       <TabsContent value="numa">
         <NodeTopologySection node={node} />
       </TabsContent>
-      <TabsContent value="network">
+      <TabsContent value="network" className="flex flex-col gap-6">
         <NodeSdnSection node={node} />
+        <NodeDhcpSection node={node} />
       </TabsContent>
       <TabsContent value="vms">
         <NodeVms node={node} />

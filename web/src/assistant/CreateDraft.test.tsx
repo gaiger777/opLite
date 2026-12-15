@@ -14,7 +14,7 @@ import { initialNetwork, networkFromRequest } from "@/networks/create/network";
 import { NetworksPage } from "@/networks/NetworksPage";
 import { create, fillIn, openPanel } from "@/test/composer";
 import { expectNoAxeViolations } from "@/test/axe";
-import { NODE } from "@/test/fixtures";
+import { NODE, zoneView } from "@/test/fixtures";
 import { mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -71,6 +71,13 @@ it("opens a draft card in the composer, marks what the assistant filled and crea
   mockLists({ node: [node(true)], network: [] });
   let body: unknown;
   server.use(
+    // 옛 꼴 초안(뒷받침 칸)도 그 뒷받침의 영역으로 읽는다(계획 107)
+    http.get(apiUrl("/network-zones"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [zoneView("bridge-vmbr0", { kind: "bridge", bridge: "vmbr0" })],
+      }),
+    ),
     http.post(apiUrl("/networks"), async ({ request }) => {
       body = await request.json();
       return HttpResponse.json({ id: "n-web", name: "web", spec: BODY.spec }, { status: 201 });
@@ -94,7 +101,7 @@ it("opens a draft card in the composer, marks what the assistant filled and crea
   await waitFor(() => expect(router.state.location.search).toBe(""));
   expect(within(dialog).getByRole("button", { name: "Name: web" })).toBeInTheDocument();
   expect(within(panelOf("Name")).getByText("Filled by assistant")).toBeInTheDocument();
-  expect(within(panelOf("Bridge")).getByText("Filled by assistant")).toBeInTheDocument();
+  expect(within(panelOf("Tag \\(VLAN\\)")).getByText("Filled by assistant")).toBeInTheDocument();
   // 초안은 한 번만 받는다
   expect(Object.keys(sessionStorage).filter((k) => k.startsWith("composer:draft:"))).toEqual([]);
   // 사람이 고친 패널은 칩이 빠진다
@@ -103,11 +110,11 @@ it("opens a draft card in the composer, marks what the assistant filled and crea
   await user.click(within(panel).getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(panel).not.toBeInTheDocument());
   expect(within(panelOf("Name")).queryByText("Filled by assistant")).toBeNull();
-  expect(within(panelOf("Bridge")).getByText("Filled by assistant")).toBeInTheDocument();
+  expect(within(panelOf("Tag \\(VLAN\\)")).getByText("Filled by assistant")).toBeInTheDocument();
   expect(body).toBeUndefined();
   await create(user);
   await screen.findByText("Created network web2.");
-  expect(body).toEqual({ name: "web2", spec: { bridge: "vmbr0", vlan: 30 } });
+  expect(body).toEqual({ name: "web2", zone: "bridge-vmbr0", tag: 30 });
 });
 
 it("hides the composer button and the fill button without the cluster feature", async () => {
@@ -141,7 +148,12 @@ it("asks the assistant from the composer head only when drafts are supported", a
 });
 
 it("keeps the values the assistant asked for instead of the next free ones", () => {
-  const world = { networks: [], nodes: [node(true)], bridges: true };
+  const world = {
+    networks: [],
+    nodes: [node(true)],
+    zones: [zoneView("overlay", { kind: "overlay" }), zoneView("vxlan", { kind: "vxlan" })],
+    bridges: true,
+  };
   const v = networkFromRequest(
     {
       name: "tenant",
@@ -153,7 +165,7 @@ it("keeps the values the assistant asked for instead of the next free ones", () 
     initialNetwork(world, ""),
     world,
   );
-  expect(v).toMatchObject({ name: "tenant", kind: "sdn", folder: "" });
+  expect(v).toMatchObject({ name: "tenant", zone: "overlay", addressing: "dhcp", folder: "" });
   expect(v.subnets).toEqual([
     expect.objectContaining({
       cidr: "10.30.0.0/24",

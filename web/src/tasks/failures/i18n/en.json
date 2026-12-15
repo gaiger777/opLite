@@ -499,6 +499,10 @@
     "node_trust_unapproved": {
       "cause": "Host trust is on and the node answers TPM challenges, but nobody approved its TPM key and PCR values yet (a new node, or the approval was revoked).",
       "fix": "Check that the node booted what you expect, then approve it on the node page (Host trust > Approve) or with orbivisorctl node trust approve <node>. The alert clears once the node is trusted."
+    },
+    "dhcp_failing": {
+      "cause": "The node's built-in DHCP can't answer on one or more VM taps: it could not open the socket (permissions, kernel support, the tap went away, …). VMs on those NICs may not get their address by DHCP.",
+      "fix": "See the built-in DHCP errors (tap and reason) on the node's Network tab. Restarting the VM recreates the tap and DHCP attaches again. If it persists, check orbivisord's log on the node. The alert clears when the errors go away."
     }
   }
 }

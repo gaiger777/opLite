@@ -635,3 +635,44 @@ it("explains confidential VM refusals in both languages", () => {
     expect(ko.errors).toHaveProperty(code);
   }
 });
+
+// 계획 107: 네트워크 영역 오류 — 새 코드는 두 언어로, `zone_unusable`은 `details.reason`을 쉬운 말로, 내장 DHCP가 없는 노드의
+// `no_node`에는 할 일을 덧붙인다. 옛 `ips_without_sdn`·`cloud_init_sdn_nic`는 새 이름으로 옮겼다.
+it("translates the network zone error codes in both languages", () => {
+  for (const code of [
+    "zone_in_use",
+    "zone_immutable",
+    "zone_backing_in_use",
+    "zone_with_backing",
+    "zone_not_found",
+    "zone_unusable",
+    "ips_without_subnet",
+    "cloud_init_managed_nic",
+  ]) {
+    expect(en.errors).toHaveProperty(code);
+    expect(ko.errors).toHaveProperty(code);
+  }
+  expect(en.errors).not.toHaveProperty("ips_without_sdn");
+  expect(ko.errors).not.toHaveProperty("cloud_init_sdn_nic");
+  const unusable = new ApiError(
+    409,
+    "zone_unusable",
+    'network zone "overlay" cannot take networks now (sdn_not_ready)',
+    { reason: "sdn_not_ready" },
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), unusable)).toBe(
+    "지금 이 영역에는 네트워크를 만들 수 없습니다 — SDN(OVN)이 아직 준비되지 않았습니다",
+  );
+  expect(errorMessage(i18n.getFixedT("en"), unusable)).toBe(
+    "Networks can't be created in this zone now: SDN (OVN) is not ready yet",
+  );
+  const dhcp = new ApiError(
+    409,
+    "no_node",
+    'node "mac" has no built-in DHCP for the VM\'s DHCP subnets (kernel_dhcp_unsupported: needs a Linux node with feature kernel-dhcp)',
+  );
+  expect(errorMessage(i18n.getFixedT("ko"), dhcp)).toBe(
+    `이 VM을 실행할 노드가 없습니다: ${dhcp.message} ${ko.errors.noNodeKernelDhcp}`,
+  );
+  expect(errorMessage(i18n.getFixedT("en"), dhcp)).toContain(en.errors.noNodeKernelDhcp);
+});

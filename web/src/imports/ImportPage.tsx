@@ -40,7 +40,7 @@ import {
 } from "@/imports/imports";
 import { ImportedVm, ImportPhaseBadge, useImportError } from "@/imports/parts";
 import { formatBytes, formatMib } from "@/lib/format";
-import { sdnNetworkNamed } from "@/sdn/ips";
+import { ipamNetworkNamed } from "@/sdn/ips";
 import { choosablePoolsOn } from "@/storage/pools";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { trackTask } from "@/tasks/tasks";
@@ -297,7 +297,7 @@ function RunSection({
   // 원본 NIC마다 고른 네트워크가 SDN인지(계획 65 — 그 NIC의 주소 칸)
   const sourceNics = imp.status.source_vm?.nics ?? [];
   const sdnNics = sourceNics.map((n) =>
-    sdnNetworkNamed(networks.data, form.networks[n.network] ?? ""),
+    ipamNetworkNamed(networks.data, form.networks[n.network] ?? ""),
   );
   const set = (patch: Partial<RunForm>) => setForm((f) => ({ ...f, ...patch }));
   // 가져온 VM은 OVA가 있는 노드의 아키텍처다(노드를 읽지 못하면 서버가 고른다). 클러스터 기준이 있으면(auto·pinned)

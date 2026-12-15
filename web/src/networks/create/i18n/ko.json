@@ -7,18 +7,21 @@
     "mtuDefault": "MTU {{mtu}}(기본)",
     "sdnSetUp": "SDN 설정하기",
     "panel": {
-      "vxlan": "VNI와 MTU"
+      "vxlan": "VNI와 MTU",
+      "vlan": "태그(VLAN)",
+      "addressing": "주소"
     },
     "why": {
       "name": "다른 네트워크가 쓰지 않는 이름",
-      "vni": "쓰는 VNI 다음 번호"
+      "vni": "쓰는 VNI 다음 번호",
+      "vniRange": "영역 범위에서 비어 있는 가장 작은 VNI"
     },
     "sentence": "{{kind}} 네트워크 {{name}}",
     "sentence_subnets": "{{subnets}}의 {{kind}} 네트워크 {{name}}",
     "preset": {
-      "private": "VM 사설망(SDN /24 + DHCP)",
-      "vlan": "외부 VLAN(공급자)",
-      "bridge": "단순 브리지"
+      "private": "격리된 사설망(오버레이·VXLAN + DHCP /24)",
+      "vlan": "물리망 VLAN",
+      "static": "물리망 고정 주소"
     },
     "noSubnets": "없음",
     "router": {
@@ -66,6 +69,60 @@
       "preset": {
         "web": "웹 80 → 80 + 건강 검사",
         "https": "HTTPS 443 그대로 넘기기"
+      }
+    },
+    "addressing": {
+      "dhcp": "DHCP로 자동",
+      "static": "고정 주소",
+      "none": "관리 안 함"
+    },
+    "addressingHint": {
+      "dhcp": "서브넷에서 NIC마다 주소를 정하고 노드의 내장 DHCP가 그 NIC에만 줍니다. LAN에는 답하지 않습니다.",
+      "dhcp_ovn": "서브넷에서 NIC마다 주소를 정하고 OVN 내장 DHCP가 줍니다.",
+      "static": "서브넷에서 NIC마다 주소를 정하고 첫 부팅 설정(cloud-init)이 게스트에 넣습니다.",
+      "static_ovn": "서브넷에서 NIC마다 주소를 정하고 첫 부팅 설정(cloud-init)이 게스트에 넣습니다.",
+      "none": "서브넷이 없습니다. 주소는 그 망의 DHCP 서버나 게스트 설정이 정합니다.",
+      "none_ovn": "서브넷이 없습니다(L2만). 주소는 게스트 설정이 정합니다."
+    },
+    "addressingWhen": {
+      "static": "물리망에서 주소를 관리하려면 권합니다(LAN의 DHCP와 다투지 않음)",
+      "dhcp": "내장 DHCP는 VM의 tap에서만 답합니다 — LAN의 DHCP 범위와 겹치지 않게 서브넷을 고릅니다"
+    },
+    "errors": {
+      "zone": "영역을 고릅니다.",
+      "tagRange": "{{start}}부터 {{end}}까지의 숫자를 쓰세요(영역 범위).",
+      "subnetNeeded": "서브넷을 하나 더합니다(실제 망의 주소 범위)."
+    },
+    "vlanUnaware": "{{bridge}}의 VLAN 인식(vlan_filtering)이 꺼진 노드가 있습니다. 태그 네트워크는 그 노드에서 통하지 않습니다.",
+    "zonesUnknown": "영역 목록을 읽지 못했습니다. 서버를 올린 뒤 다시 엽니다.",
+    "noZones": "네트워크를 만들 수 있는 영역이 없습니다. 관리자에게 VXLAN이나 오버레이 영역을 부탁합니다.",
+    "noZonesAdmin": "영역이 없습니다. 먼저 영역을 만듭니다.",
+    "zone": {
+      "why": {
+        "name": "뒷받침에서 지은 이름"
+      },
+      "nameHint": "네트워크 만들기에서 고를 이름입니다. 비워 두면 뒷받침을 따라 지어집니다.",
+      "options": "MTU·태그 범위",
+      "defaults": "기본값",
+      "tagRange": "태그 {{start}}–{{end}}",
+      "sentence": "{{kind}} 영역 {{name}}",
+      "onNodes": "노드 {{count}}/{{total}}에 있음",
+      "notOnAll": "모든 노드에 있지는 않습니다 — VM은 있는 노드에서만 켜집니다",
+      "bridgeOther": "브리지 이름",
+      "physnetOther": "물리망(physnet) 이름",
+      "mtuHint": "이 영역의 새 네트워크 기본 MTU입니다. 비우면 종류 기본(VXLAN 1450, 오버레이 1442).",
+      "vniFrom": "VNI 범위 시작(선택)",
+      "vlanFrom": "VLAN 범위 시작(선택)",
+      "tagTo": "끝",
+      "tagsHint": "이 영역 네트워크의 태그를 이 범위에서 고릅니다. 비우면 종류 전체.",
+      "descriptionOptional": "설명(선택)",
+      "errors": {
+        "nameTaken": "이 이름의 영역이 이미 있습니다.",
+        "oneOnly": "이 종류의 영역은 클러스터에 하나뿐이고 이미 있습니다.",
+        "oneOnlyNamed": "이미 있음(영역 {{name}})",
+        "backingTaken": "이 뒷받침을 쓰는 영역이 이미 있습니다.",
+        "vniRange": "1부터 16777215까지, 시작이 끝보다 크지 않게 씁니다.",
+        "vlanRange": "1부터 4094까지, 시작이 끝보다 크지 않게 씁니다."
       }
     }
   }

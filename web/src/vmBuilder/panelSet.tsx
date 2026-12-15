@@ -35,7 +35,7 @@ import {
   overrideErrors,
 } from "@/numa/numa";
 import { NumaChoice } from "@/numa/NumaSection";
-import { ipsOverride, sdnNetworkNamed } from "@/sdn/ips";
+import { ipsOverride, ipamNetworkNamed } from "@/sdn/ips";
 import { SIZES, type Size } from "@/vmBuilder/model/parts";
 import {
   type CloudInit,
@@ -145,7 +145,7 @@ export function shapeSdn(
   base: VmBase,
   networks: readonly Network[] | undefined,
 ): boolean[] {
-  return shapeNetworks(shape, base).map((name) => name !== "" && sdnNetworkNamed(networks, name));
+  return shapeNetworks(shape, base).map((name) => name !== "" && ipamNetworkNamed(networks, name));
 }
 
 /** `min`부터 `max`까지의 정수인지 */

@@ -25,7 +25,7 @@
       "maxNics": "A VM can have at most {{max}} NICs.",
       "maxSgs": "A NIC can have at most {{max}} security groups.",
       "userNoSg": "The user network (NAT) takes no security groups.",
-      "sdnStatic": "SDN networks hand out addresses themselves; set the NIC address instead.",
+      "sdnStatic": "This network hands out addresses from its subnets; set the NIC address instead.",
       "zoneEmpty": "No node has zone {{name}} any more."
     },
     "warn": {
@@ -174,7 +174,7 @@
       "nicModel": "Model",
       "mac": "MAC address",
       "auto": "Automatic",
-      "ips": "Addresses (SDN)",
+      "ips": "Addresses (subnet)",
       "groups": "Security groups",
       "removeGroup": "Remove security group {{name}}",
       "zoneHard": "Only nodes in the zone",
