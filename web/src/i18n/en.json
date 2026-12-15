@@ -236,7 +236,14 @@
     "noNodeUntrusted": "Host trust is enforced: nodes that are not trusted take no new VMs. Approve the node on its page or check why it is untrusted.",
     "noNodeConfidential": "Confidential VMs run only on nodes that show SEV-SNP or TDX as ready on the node page (CPU, BIOS, kernel, firmware and QEMU set up).",
     "noNodeConfidentialSlots": "The CPU limits how many confidential VMs run at once on a node. Stop another confidential VM there or use another node.",
-    "noNodeKernelDhcp": "Built-in DHCP for DHCP subnets runs only on Linux nodes that announce the kernel-dhcp feature. Add such a node, or turn DHCP off on the subnet and use static addresses."
+    "noNodeKernelDhcp": "Built-in DHCP for DHCP subnets runs only on Linux nodes that announce the kernel-dhcp feature. Add such a node, or turn DHCP off on the subnet and use static addresses.",
+    "recovery_check_invalid": "This recovery check cannot be made.",
+    "recovery_check_network_required": "This cluster has no SDN for a bubble network. Choose an isolated network for each network of the backup.",
+    "recovery_check_not_isolated": "A chosen network reaches outside the cluster (router, outside link or NAT). Choose a network with no way out, or a bubble.",
+    "recovery_check_busy": "Another check is running on this backup, or the most checks are already running. Wait for them to finish.",
+    "recovery_check_not_kept": "Only a check that kept its test VM can be cleaned up or moved to production.",
+    "recovery_check_leftovers": "The check still has its test VM or isolated networks, or is still running. Cancel or clean it up first.",
+    "vm_not_found": "No such VM, and no backups carry that name."
   },
   "nav": {
     "vms": "Virtual machines",
@@ -1663,6 +1670,177 @@
     },
     "nowTitle": "Back up a VM now",
     "moreActions": "More"
+  },
+  "recoveryChecks": {
+    "find": "Find recovery point",
+    "points": {
+      "title": "Find a clean recovery point",
+      "description": "Backups of the VM, newest first, each with a verdict. Restore from the recommended point, or first power it on in an isolated network.",
+      "vm": "VM",
+      "chooseVm": "Choose a VM",
+      "before": "Only before the attack time",
+      "beforeHint": "Optional. Backups made at or after this time (in this browser's time zone) count as after the suspicion.",
+      "list": "Recovery points",
+      "empty": "This VM has no ready backups.",
+      "recommended": "Recommended",
+      "noRecommended": "No clean point was found. Look at the reasons, or give an earlier attack time.",
+      "cutoff": "Above this line: after the suspicion ({{reason}})",
+      "cutoffSuspicion": "suspicious backup {{name}}, {{at}}",
+      "cutoffBefore": "the attack time {{at}}",
+      "backup": "Backup",
+      "verdictColumn": "Verdict",
+      "confidenceColumn": "Confidence",
+      "reason": "Reason",
+      "checkCandidates": "Check candidates in turn ({{count}})",
+      "isolated": "Isolated restore",
+      "isolatedNamed": "Isolated restore of {{name}}",
+      "bootCheck": "Boot check",
+      "bootCheckNamed": "Boot check {{name}}"
+    },
+    "verdict": {
+      "clean": "Clean",
+      "dismissed": "Clean (false alarm)",
+      "after-suspicion": "After suspicion",
+      "suspicious": "Suspicious",
+      "verify-failed": "Verify failed",
+      "boot-failed": "Boot failed",
+      "broken-chain": "Broken chain"
+    },
+    "confidence": {
+      "boot-checked": "Boot checked",
+      "verified": "Data verified",
+      "unchecked": "Not checked"
+    },
+    "check": {
+      "title": "Boot check",
+      "titleKeep": "Isolated restore",
+      "description": "Restores the candidates in turn as a test VM on isolated networks, powers it on and waits. The first one that boots passes and the test VM is removed.",
+      "descriptionKeep": "Restores the candidates in turn as a test VM on isolated networks and powers it on. The one that boots keeps running there so you can look inside. Clean it up or move it to production from Recovery checks.",
+      "candidates": "Candidates, in order",
+      "node": "Node",
+      "anyNode": "Any node",
+      "wait": "Wait for",
+      "waitDefault": "Default (the guest agent when every candidate has one)",
+      "waitHelp": "What counts as booted. The guest agent and an address need the guest agent channel in the VM.",
+      "waitKind": {
+        "running": "The VM keeps running",
+        "agent": "The guest agent answers",
+        "ip": "The guest reports an address"
+      },
+      "timeout": "Time limit (minutes)",
+      "timeoutHelp": "How long to wait for each candidate, 1 to 60 minutes.",
+      "timeoutError": "Enter 1 to 60 minutes.",
+      "networks": "Isolated networks",
+      "networksHint": "Each network of the backup is replaced. A bubble is an isolated copy made only for the check (needs SDN) and removed afterwards.",
+      "networkFor": "Instead of {{name}}",
+      "networkHelp": "Pick a bubble, or a network of this cluster with no way out.",
+      "bubble": "Bubble (automatic)",
+      "keep": "Keep the VM that boots running",
+      "keepHint": "The test VM stays on the isolated networks until you clean it up or move it to production.",
+      "submit": "Start check"
+    },
+    "tab": {
+      "backups": "Backups",
+      "checks": "Recovery checks"
+    },
+    "list": {
+      "title": "Recovery checks",
+      "empty": "No recovery checks yet",
+      "emptyHint": "A recovery check restores backups as a test VM on isolated networks and checks that it boots. Start one from Find recovery point or a backup's Boot check.",
+      "candidates": "Candidates",
+      "passed": "Passed backup",
+      "started": "Started",
+      "took": "Took",
+      "openNamed": "Details of recovery check {{name}}"
+    },
+    "state": {
+      "pending": "Waiting",
+      "running": "Running",
+      "passed": "Passed",
+      "failed": "Failed",
+      "kept": "Kept",
+      "promoted": "In production",
+      "cancelled": "Cancelled"
+    },
+    "step": {
+      "networks": "Networks",
+      "restoring": "Restore",
+      "starting": "Power on",
+      "waiting": "Wait",
+      "result": "Result",
+      "cleaning": "Clean up"
+    },
+    "phase": {
+      "networks": "Making isolated networks",
+      "restoring": "Restoring",
+      "starting": "Powering on",
+      "waiting": "Waiting for the guest",
+      "passed": "Passed",
+      "failed": "Failed",
+      "cleaning": "Cleaning up",
+      "cleaned": "Cleaned up"
+    },
+    "sheet": {
+      "title": "Recovery check {{name}}",
+      "description": "Each candidate backup is restored and powered on in turn until one boots.",
+      "pool": "Disk pool",
+      "wait": "Wait for",
+      "keep": "Keep the VM",
+      "attempts": "Attempts",
+      "noAttempts": "No attempt yet.",
+      "attempt": "Attempt {{n}}: {{backup}}",
+      "stepsOf": "Steps of attempt {{n}}: {{phase}}",
+      "vm": "Test VM",
+      "guest": "Guest OS",
+      "addresses": "Addresses",
+      "detail": "Reason",
+      "console": "Open console",
+      "promoting": "Moving the test VM to production…",
+      "keptHint": "The test VM {{vm}} keeps running on isolated networks. Look inside, then clean it up or move it to production.",
+      "cancelRequested": "Cancelling…",
+      "cleanupRequested": "Cleaning up…"
+    },
+    "action": {
+      "cancel": "Cancel check",
+      "cleanup": "Clean up",
+      "promote": "Move to production"
+    },
+    "cancel": {
+      "title": "Cancel recovery check {{name}}",
+      "description": "Stops the check. The test VM and isolated networks are removed."
+    },
+    "cleanup": {
+      "title": "Clean up recovery check {{name}}",
+      "description": "Stops and deletes the test VM and removes the isolated networks."
+    },
+    "remove": {
+      "title": "Delete recovery check {{name}}",
+      "description": "Deletes the record of the check. The boot results on the backups stay."
+    },
+    "promote": {
+      "title": "Move {{vm}} to production",
+      "description": "The VM keeps its test name {{vm}} and stays stopped. Its network cards move from the isolated networks to the networks below and the isolated networks are removed. Power it on yourself when ready.",
+      "networkFor": "Network for {{name}}"
+    },
+    "boot": {
+      "column": "Boot",
+      "ok": "Boots",
+      "failed": "Boot failed",
+      "title": "Boot check {{at}}: {{detail}}"
+    },
+    "bootSection": {
+      "title": "Boot check",
+      "never": "Not boot checked yet.",
+      "last": "Last check {{at}}: {{detail}}",
+      "os": "Guest OS: {{os}}",
+      "openCheck": "See the check",
+      "button": "Boot check"
+    },
+    "isolatedRestore": {
+      "switch": "Power on in an isolated network (isolated restore)",
+      "hint": "Instead of a new VM with a name, a recovery check restores the backup as a test VM on isolated networks and keeps it running. Follow it in Recovery checks.",
+      "submit": "Start isolated restore"
+    }
   },
   "backupJobs": {
     "pageHint": "Back up the chosen VMs at a set time and delete this schedule's backups the retention rules do not keep. Times are in UTC. The cluster leader runs the schedules, at most 2 backups per node at a time.",
@@ -3819,6 +3997,7 @@
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
+      "recovery_check_failed": "Recovery check failed",
       "node_link_down": "Uplink or service port link down",
       "node_link_down_any": "LAN port link down",
       "bond_degraded": "Bond degraded",
@@ -3882,6 +4061,7 @@
       "backup_verify_failed": "Backup verification failed",
       "backup_store_unavailable": "Backup store unreachable",
       "backup_suspicious": "Suspicious backup (possible ransomware)",
+      "recovery_check_failed": "Recovery check failed",
       "node_link_down": "LAN port link down",
       "bond_degraded": "Bond degraded",
       "dr_rpo_exceeded": "DR recovery point over RPO",

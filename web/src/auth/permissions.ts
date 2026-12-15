@@ -47,7 +47,9 @@ export type Kind =
   // 네트워크 영역(계획 107, 루트 — 읽기 `system.read`, 쓰기 `cluster.admin`). watch로는 사건만 받아 보기를 다시 읽는다.
   | "network-zone"
   // 키 공급자(계획 103, 루트 — 읽기 `cluster.read`(KMIP 클라이언트 키를 뺀 보기), 쓰기 `cluster.admin`)
-  | "key-provider";
+  | "key-provider"
+  // 복구 시험(계획 108, 루트 — 읽기 `system.read`, 쓰기·동작 `backup.restore`). watch로는 사건만 받아 목록을 다시 읽는다.
+  | "recovery-check";
 
 /** 권한(계획 62 설계 §6.2). 이름은 서버의 `Privilege`와 같다. */
 export const PRIVILEGES = [
@@ -152,7 +154,8 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
             kind === "vmware-migration" ||
             kind === "vmware-vm" ||
             kind === "apply-set" ||
-            kind === "network-zone"
+            kind === "network-zone" ||
+            kind === "recovery-check"
           ? "system.read"
           : "cluster.read";
     case "write":
@@ -183,6 +186,8 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
           return "inventory.folder";
         case "vm-export":
           return "vm.export";
+        case "recovery-check":
+          return "backup.restore";
         default:
           return "cluster.admin";
       }
@@ -195,6 +200,7 @@ export function kindPrivilege(action: Action, kind: Kind): Privilege {
         case "volume":
           return "storage.allocate";
         case "backup":
+        case "recovery-check":
           return "backup.restore";
         case "backup-job":
           return "backup.job";

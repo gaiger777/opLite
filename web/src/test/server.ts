@@ -42,6 +42,8 @@ export const server = setupServer(
   http.get(apiUrl("/backup-stores"), () => HttpResponse.json({ revision: 1, items: [] })),
   // 계획 107: 네트워크 영역(네트워크 목록·만들기가 읽는다) — 기본은 없음
   http.get(apiUrl("/network-zones"), () => HttpResponse.json({ revision: 1, items: [] })),
+  // 계획 108: 복구 시험(백업 화면의 복구 시험 탭이 읽는다) — 기본은 없음
+  http.get(apiUrl("/recovery-checks"), () => HttpResponse.json({ revision: 1, items: [] })),
   // 계획 90-9: 클러스터 사이 옮기기 목록(전체 클러스터 개요의 `in_doubt` 띠가 읽는다)
   http.get(apiUrl("/fleet/moves"), () => HttpResponse.json([])),
   http.get(apiUrl("/vms/:key/guest"), () => HttpResponse.json({ state: "no_agent" })),

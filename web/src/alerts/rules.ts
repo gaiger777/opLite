@@ -43,6 +43,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "backup_store_unavailable",
   // 의심 백업(계획 78 §5.2) — 리더가 백업의 의심 판정으로 평가한다.
   "backup_suspicious",
+  // 복구 시험 실패(계획 108) — 리더가 끝난 복구 시험마다 평가하고, 시험을 지우면 풀린다.
+  "recovery_check_failed",
   // 링크(계획 75 §3.4) — 리더가 노드 상태의 포트·본딩으로 평가한다.
   "node_link_down",
   "bond_degraded",
@@ -126,13 +128,15 @@ export const SUGGESTED_SEVERITY: Partial<Record<ConditionKind, Severity>> = {
 };
 
 /**
- * 백업 조건(서버 `AlertCondition::is_backup_store`·`is_backup_suspicion`) — 노드·VM으로 거르지 않고 백업 묶음에 보인다.
+ * 백업 조건(서버 `AlertCondition::is_backup_store`·`is_backup_suspicion`·`is_recovery_check`) — 노드·VM으로 거르지 않고 백업
+ * 묶음에 보인다.
  */
 export function isBackupStore(kind: ConditionKind): boolean {
   return (
     kind === "backup_verify_failed" ||
     kind === "backup_store_unavailable" ||
-    kind === "backup_suspicious"
+    kind === "backup_suspicious" ||
+    kind === "recovery_check_failed"
   );
 }
 
