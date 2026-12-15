@@ -30,7 +30,7 @@
 - [x] 타입·찾기·상태 기계·boot_check·종류·기능·경보 조건 — 108-1
 - [x] 거품 나눔·API·스케줄러·promote·경보·CLI — 108-2
 - [x] 웹 찾기·검증·탭·부팅 칸·격리 복원 스위치 — 108-3
-- [ ] 안내서 — 108-4
+- [x] 안내서 — 108-4
 - [ ] main 합침·CI·실험실
 
 ## 주의(앞 계획에서 배운 것)
@@ -226,3 +226,21 @@ orbivisor-cluster` 모두 통과(새 `exclusive` 1), `cargo test -p orbivisor-ap
 하나만 실패 → 고친 뒤 혼자 통과(16). i18n 짝·"그림·지도" 시험 통과. Rust: `cargo fmt --check`, `cargo test -p orbivisor-api --test openapi
 --test recovery_checks`(1·6), `cargo test -p orbivisor-types recovery_check`(36) 통과. terraform 스키마 시험은 다시 돌리지 않았다(이름만 바뀐
 두 스키마는 terraform이 쓰지 않음).
+
+### 108-4 (2026-12-15)
+커밋: `fa2e974f` 안내서.
+
+만든 것: `docs/guide/backup.md` "랜섬웨어 대비" 안 "깨끗한 복구 지점 찾기와 복구 시험" 절(의심 탐지 다음) — 자르기 까닭(가장 이른
+미해제 의심·`before`, 같거나 뒤), 판정 표(우선순위 차례)·신뢰도·권함, `backup recovery-points` 예시(CLI 코드의 머리 줄·열 그대로)·API,
+복구 시험 여섯 단계·기다림 표(기본은 채널로)·한도·실패 문구, `--check`·`backup check` `--wait-done` 진행 줄, BOOT 열, 거품(OVN 필요·서브넷
+본뜸·`user`)·맵 격리 검사·`allow_routed_networks`, 격리 복원(`restore --isolated` — `--network`만)·`recovery-check get`·넘기기(이름
+그대로·꺼진 채·`ip_in_use`면 `kept`에 `cannot promote: …`)·뒷정리·취소(끝났으면 200)·지우기(409 leftovers)·50개 정리, API·오류 코드 표,
+도는 시험 2개(`kept`는 세지 않음)·권한(읽기 `system.read`, 바꾸기 `backup.restore` + 풀·네트워크)·감사·경보 예시. 목차 줄, 절 머리 문단,
+"웹 화면"에 복구 지점·복구 시험 줄, "랜섬웨어 대비의 한계"에 다섯 줄, PBS·Veeam 표(검증 칸에 요청할 때의 부팅 검증, "없는 것"은 예약
+부팅 검증·화면 갈무리), 계획 68 한계의 "다음 계획" 줄. `docs/index.md` 진행 내역·설계·계획 줄.
+
+정한 것: 예시의 판정 까닭은 `recovery_points`의 실제 문구(`no suspicion; verified` 등 — CLI 시험의 `clean`은 고정값일 뿐), 진행 줄은
+`progress`의 꼴(3초마다 읽어 단계 몇은 빠질 수 있어 `…`). 새 앵커 셋(`#깨끗한-복구-지점-찾기와-복구-시험`·`#시험-장애-조치`·`#웹-화면`)과
+파일의 모든 `](#…)` 링크가 제목 앵커로 풀리는지 스크립트로 확인.
+
+남은 것: 실험실 배포·확인(위 "실험실" 줄)과 main 합치기·CI — 이 단계에서는 하지 않았다(코드 고침 없음).
