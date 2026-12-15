@@ -1592,9 +1592,9 @@ Severity: warning
 
 ### 기본 안전 규칙
 
-새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 28개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92·93·94).
+새 클러스터(DR 클러스터 포함)에도 처음부터 안전 경보가 울리도록 리더가 **기본 안전 규칙** 29개를 대상 없이(화면에만) 한 번 깐다(계획 79·81·82·86·91·92·93·94·107).
 클러스터를 만들 때, 그리고 업그레이드로 모든 노드가 기능 `alert-safety`를 알게 된 뒤 처음 한 번이다. 용량 규칙 둘은 모든 노드가
-`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`를, `default-node-wake-failed`는 `dpm`을, GPU 규칙 다섯(`default-gpu-*`)은 `gpu`를 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
+`capacity-forecast`를, 하드웨어 규칙 넷은 `hardware-health`를, `default-overcommit-exceeded`는 `overcommit`을([용량](capacity.md)), `default-sdn-auto-failed`는 `sdn-builtin`을, `default-pool-lock-host-conflict`는 `lvm-shared-identity`를, `default-node-wake-failed`는 `dpm`을, GPU 규칙 다섯(`default-gpu-*`)은 `gpu`를, `default-dhcp-failing`은 `kernel-ipam`을 알 때 깐다 — 이미 기본 규칙이 깔린 클러스터도 업그레이드가 끝나면
 새로 더해진 것만 한 번 더한다.
 
 | 규칙 | 조건 | 심각도 | `--for` |
@@ -1626,6 +1626,7 @@ Severity: warning
 | `default-gpu-temperature` | `gpu_temperature`(NVML 최대 동작 온도 − 5 ℃, 모르면 85 ℃) | warning | 300초 |
 | `default-gpu-missing` | `gpu_missing`(풀·VM의 GPU가 노드 목록에서 사라짐) | critical | 0 |
 | `default-gpu-pool-exhausted` | `gpu_pool_exhausted`(풀 프로필 자리 0이고 기다리는 VM이 있음) | warning | 0 |
+| `default-dhcp-failing` | `dhcp_failing`(노드 내장 DHCP가 VM tap에 붙지 못함 — [내장 DHCP](network.md#내장-dhcp), 서브넷이 있는 브리지·VXLAN 네트워크가 없으면 울리지 않음) | warning | 300초 |
 
 - **한 번만.** 깐 뒤 설정 표지 `status.alerts`에 적고, 적힌 규칙은 다시 깔지 않는다 — **지운 기본 규칙은 다시 생기지 않는다**. 표지는 계획 82부터
   깐 이름 목록(`defaults`)이라 뒤 판이 더한 기본 규칙만 한 번 더 깔린다(목록은 모든 노드가 `rule-builder`를 알 때 쓴다). 목록이 없으면 앞 판의

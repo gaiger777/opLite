@@ -1,34 +1,264 @@
 # 네트워크
 
-VXLAN 네트워크, VM 방화벽(보안 그룹), 물리 네트워크(포트·본딩·LLDP), SDN(OVN) 네트워크. 처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
+영역·네트워크·서브넷(내장 DHCP·포트 보안), VXLAN 네트워크, VM 방화벽(보안 그룹), 물리 네트워크(포트·본딩·LLDP), SDN(OVN) 네트워크.
+처음 보는 사람은 [README](../../README.md)의 빠른 시작부터.
 
+- [영역·네트워크·서브넷](#영역네트워크서브넷)
 - [VXLAN 네트워크](#vxlan-네트워크)
 - [VM 방화벽 (보안 그룹)](#vm-방화벽-보안-그룹)
 - [물리 네트워크: 포트·본딩·LLDP](#물리-네트워크-포트본딩lldp)
 - [SDN (OVN)](#sdn-ovn)
 
+## 영역·네트워크·서브넷
+
+계획 107부터 네트워크는 **영역(zone) → 네트워크 → 서브넷** 한 흐름으로 만든다(Proxmox SDN의 zone·VNet·subnet, NSX의 transport
+zone·segment와 같은 자리). 영역은 네트워크가 "어디에 어떻게 펼쳐지나"다 — 노드의 Linux 브리지, 노드 사이 커널 VXLAN, OVN 오버레이,
+OVN 물리망. 관리자가 영역을 한 번 두면(이미 있는 네트워크의 영역은 저절로 생긴다) 사용자는 **영역 + 이름 + 태그 + 주소**만 고른다.
+OVN이 없는 커널 네트워크(브리지·VXLAN)도 서브넷·IPAM·고정 IP·**내장 DHCP**·**포트 보안**을 갖는다. OVN은 라우터·유동 IP·부하 분산이
+필요할 때 쓰는 고급 영역으로 남는다.
+
+```
+영역(zone)            bridge-vmbr0          vxlan              overlay             physnet-ext
+  뒷받침              노드 브리지 vmbr0      커널 VXLAN         OVN Geneve          OVN 물리망 ext
+  태그                VLAN(없으면 flat)      VNI(없으면 자동)    없음                VLAN(없으면 flat)
+   │
+   └─ 네트워크        lan (VLAN 20)          lab (VNI 1000)     tenant-a            dmz (VLAN 100)
+        │
+        └─ 서브넷     192.168.20.0/24 고정   10.9.0.0/24 DHCP   10.10.0.0/24 DHCP   198.51.100.0/24
+             │
+             └─ VM NIC 주소(IPAM, NIC 스펙 `ips`) → 내장 DHCP·OVN DHCP·cloud-init이 게스트에 넣음
+```
+
+### 영역 넷
+
+| 종류(`kind`) | 뒷받침 | 태그 | 주소를 주는 것 | 쓸 수 있는 때 | 만드는 사람 |
+|---|---|---|---|---|---|
+| `bridge` | 노드마다 같은 이름의 Linux 브리지(`vmbr0`, 관리자가 만들어 둠) | VLAN 1~4094(브리지가 VLAN-aware여야), 없으면 태그 없음 | 내장 DHCP·cloud-init 고정, 또는 바깥 LAN DHCP | 그 브리지가 있는 노드가 하나 이상 | 루트 `cluster.admin` |
+| `vxlan` | 커널 VXLAN([VXLAN 네트워크](#vxlan-네트워크), OVN 없음) | VNI 1~16777215, 없으면 영역 범위에서 비어 있는 가장 작은 VNI | 내장 DHCP·cloud-init 고정 | 늘 | 폴더 `network.config` |
+| `overlay` | OVN Geneve 논리 스위치([SDN](#sdn-ovn)) | 없음 | OVN DHCPv4·DHCPv6·RA | SDN이 준비됨 | 폴더 `network.config` |
+| `physnet` | OVN 물리망([공급자 네트워크](#외부공급자-네트워크와-노드-physnet)) | VLAN 1~4094, 없으면 flat | OVN DHCP(기본 끔) | SDN이 준비되고 그 physnet이 준비된 노드가 하나 이상 | 루트 `cluster.admin` |
+
+"만드는 사람"은 그 영역에 **네트워크**를 만드는 권한이다(지금 브리지·공급자 네트워크와 같은 규칙). 영역 자체를 만들고 바꾸고 지우는 것은
+늘 루트 `cluster.admin`이고, 보기는 루트 `system.read`나 공간 구성원(비관리자도 네트워크를 만들 때 영역을 고른다)이다.
+
+```bash
+orbivisorctl zone create bridge-vmbr0 --bridge vmbr0 --description "rack LAN"
+orbivisorctl zone create vxlan --vxlan --mtu 8950 --tags 1000-1999   # 점보 underlay
+orbivisorctl zone create physnet-ext --physnet ext
+orbivisorctl zone list
+# NAME          KIND     BACKING  NETWORKS  NODES  USABLE
+# bridge-vmbr0  bridge   vmbr0    1         3/3    yes
+# vxlan         vxlan    -        1         3/3    yes
+# overlay       overlay  -        1         3/3    yes
+# physnet-ext   physnet  ext      1         2/3    yes
+# bridge-vmbr9  bridge   vmbr9    0         0/3    no (bridge_missing)
+orbivisorctl zone show vxlan                                # JSON(셈한 칸 포함)
+orbivisorctl zone update vxlan --no-mtu --tags 1000-4999    # 설명·MTU·태그 범위만
+orbivisorctl zone delete bridge-vmbr9                       # 그 영역의 네트워크가 없어야 한다
+```
+
+- **영역 하나에 뒷받침 하나.** 같은 브리지·같은 physnet을 가리키는 영역은 둘이 될 수 없고(409 `zone_backing_in_use`), 그래서 `vxlan`·
+  `overlay` 영역은 클러스터에 하나씩이다. 뒷받침은 만든 뒤 바꿀 수 없다(409 `zone_immutable`). 이름은 네트워크 이름 규칙과 같고 영역은
+  폴더 밖(클러스터 전체)이다.
+- **MTU·태그 범위.** `--mtu`(1280~9000)는 `vxlan`·`overlay`만 — 그 영역의 새 네트워크가 MTU를 주지 않을 때 쓴다(없으면 VXLAN 1450·
+  오버레이 1442). `--tags A-B`는 `bridge`·`physnet`이면 VLAN, `vxlan`이면 VNI 범위이고 `overlay`에는 없다. 범위는 **자동으로 고를
+  때만** 쓰인다(VXLAN의 VNI 자동) — 범위 밖 태그를 직접 주는 것은 막지 않는다. `--no-mtu`·`--no-tags`는 빼기, `--description ""`은 설명 빼기.
+- **영역 화면의 셈.** `NETWORKS`는 그 영역의 네트워크 수(읽을 수 없는 것도 센다), `NODES`는 위트니스를 뺀 노드 가운데 그 영역을 실을
+  수 있는 노드(bridge는 그 브리지가 있는 노드, vxlan은 underlay가 있는 노드, overlay는 chassis `ready`, physnet은 그 physnet이 `ready`)다.
+  못 쓰는 까닭은 `sdn_not_ready`(SDN이 서지 않음)·`bridge_missing`(브리지가 있는 노드가 없음)·`physnet_missing`(그 physnet이 준비된
+  노드가 없음). bridge 영역은 `vlan_aware`(브리지가 있는 모든 노드에서 `vlan_filtering 1`인지 — 태그 네트워크를 만들 수 있는지)도 보인다.
+- **저절로 생기는 영역.** 리더가 30초마다 네트워크의 뒷받침마다 영역이 있는지 보고 없으면 만든다 — 이름 `bridge-<브리지>`·`vxlan`·
+  `overlay`·`physnet-<physnet>`(소문자, `[a-z0-9-]` 밖은 `-`; 이름이 이미 쓰였으면 `-2`, `-3` …), 설명 "created automatically for
+  existing networks", 감사 시스템 항목 `network-zone.auto`. SDN이 준비되면 네트워크가 없어도 `overlay` 영역을 만든다. 그래서 업그레이드한
+  클러스터는 손대지 않아도 지금 네트워크가 모두 어느 영역에 든다. 영역은 네트워크 스펙에 저장하지 않고 뒷받침 칸에서 셈하므로(네트워크의
+  `bridge`·`vxlan`·`sdn` 칸 그대로) 영역을 지우고 다시 만들어도 네트워크는 바뀌지 않는다. 다만 네트워크가 남은 영역은 지울 수 없다(409
+  `zone_in_use`, `details.networks` = 수).
+
+### 영역에 네트워크 만들기
+
+```bash
+orbivisorctl network create lan --zone bridge-vmbr0 --tag 20 --subnet 192.168.20.0/24,static,gw=192.168.20.1,dns=192.168.20.53
+orbivisorctl network create lab --zone vxlan --subnet 10.9.0.0/24              # VNI 자동, IPv4는 내장 DHCP(기본)
+orbivisorctl network create tenant-a --zone overlay --subnet 10.10.0.0/24 --folder /teamA
+orbivisorctl network create dmz --zone physnet-ext --tag 100 --subnet 198.51.100.0/24,dhcp
+orbivisorctl network list
+# NAME      ZONE          TYPE      BRIDGE    VLAN/VNI  MTU   SUBNETS
+# lan       bridge-vmbr0  bridge    vmbr0     20        -     192.168.20.0/24
+# lab       vxlan         vxlan     oplv1000  1000      8950  10.9.0.0/24
+# tenant-a  overlay       sdn       br-int    -         1442  10.10.0.0/24
+# dmz       physnet-ext   provider  br-int    ext:100   1500  198.51.100.0/24
+```
+
+서버가 영역과 `--tag`를 지금 꼴의 네트워크 스펙으로 펼친다 — bridge → `bridge`+`vlan`, vxlan → `vxlan{vni}`(+영역 MTU), overlay →
+`sdn{}`(+영역 MTU), physnet → `sdn{provider{physnet, vlan}}`. 저장되는 네트워크는 뒷받침 칸으로 만든 것과 바이트까지 같고, 옛 꼴
+(`--bridge`·`--vxlan`·`--sdn`, API `{"spec": {"vxlan": …}}`)도 그대로 받는다. `ZONE` 열은 목록이 영역을 읽어 찾는다(읽을 수 없으면 `-`).
+
+- **태그.** `--tag`는 `--zone`과만 쓴다. bridge·physnet은 VLAN(없으면 태그 없음), vxlan은 VNI(없으면 영역 범위에서 비어 있는 가장 작은 VNI,
+  다 쓰였으면 409 `vni_in_use`), overlay에 주면 400.
+- **오류.** `--zone`과 뒷받침 칸(`--bridge`·`--vlan`·`--vxlan`·`--sdn`·`--provider`)을 함께 주면 400 `zone_with_backing`, 없는 영역 404
+  `zone_not_found`, 못 쓰는 영역 409 `zone_unusable`(`details.reason`은 위 까닭). MTU(`--mtu`)는 vxlan·overlay·physnet 네트워크만(bridge는
+  브리지의 MTU — 400). 권한·폴더·할당량은 뒷받침 칸으로 만들 때와 같다.
+- **VNI 겹침.** 같은 VNI는 API 앞검사(409 `vni_in_use`)에 더해 Raft가 막는다 — 두 API 노드가 동시에 같은 VNI를 만들어도 하나만 된다
+  (키가 생기기 전에 겹쳐 있던 네트워크는 그대로 두고 새 쓰기만 막는다).
+
+### 주소: DHCP·고정·관리 안 함
+
+네트워크의 주소 주기는 서브넷마다 셋 가운데 하나다. 서브넷이 있으면 **IPAM**이 NIC마다 주소를 정해 NIC 스펙 `ips`에 둔다(SDN과 같은 칸·
+같은 겹침 검사 — [IPAM](#개념)·[VM NIC 주소](#vm-nic-주소)). 어느 길이든 게스트가 받는 주소는 Orbivisor가 정한 그 주소다.
+
+| 주소 주기 | 서브넷 | 커널 네트워크(bridge·vxlan) | OVN 네트워크(overlay·physnet) |
+|---|---|---|---|
+| **DHCP로 자동** | 있음, `dhcp` | orbivisord의 내장 DHCP가 VM tap 위에서 그 NIC의 주소만 준다(아래). cloud-init은 `dhcp` | OVN 내장 DHCP |
+| **고정 주소** | 있음, `static`(`dhcp=off`) | cloud-init이 network-config에 `static` 주소·게이트웨이(준 경우)·DNS를 넣는다 | cloud-init `static` |
+| **관리 안 함** | 없음 | 지금처럼 L2만 — 바깥 LAN DHCP나 게스트 설정, VM마다 cloud-init 칸 | L2만(포트 보안은 MAC만) |
+
+- **`--subnet CIDR[,dhcp|static][,gw=IP][,dns=IP+IP][,pool=A-B+C-D]`**(`gw=`는 `gateway=`와 같고 `dhcp=on|off`도 된다). 낱말을 빼면
+  IPv4는 overlay·커널 네트워크에서 DHCP, physnet에서 고정이다. 서브넷은 체계마다 하나, 나중에 `network subnet add|set|remove`로 바꾼다
+  (커널 네트워크도 — [서브넷 바꾸기](#네트워크와-서브넷)). 서브넷을 더하면 주소가 없는 NIC(켜진 VM 포함)가 곧바로 주소를 받는다.
+- **이미 쓰는 네트워크에 서브넷을 더할 때.** 켜진 VM의 NIC도 주소를 받는 순간 [포트 보안](#포트-보안)이 몇 초 안에 켜진다 — 게스트가
+  바깥 DHCP나 손으로 둔 다른 주소를 쓰고 있으면 그 주소로 보내는 것이 막힌다(DHCP 서브넷이면 게스트가 주소를 다시 받을 때 — 갱신 실패 뒤나
+  재부팅 — 정한 주소를 받고, 고정이면 게스트 설정을 바꾼다). 바깥 DHCP를 쓰던 bridge 네트워크라면 VM을 끄거나 게스트 주소를 먼저 맞춘다.
+- **커널 네트워크 서브넷의 제약.** IPv6는 고정만이다(`dhcp`·`ipv6-mode` 400 `invalid_subnet` — 커널 영역에는 RA·DHCPv6가 없다).
+  `floating`은 공급자 네트워크 전용 그대로(400).
+- **게이트웨이는 준 경우에만 알린다.** 커널 네트워크는 `gw=`를 준 서브넷만 DHCP 옵션 3·cloud-init `gateway`로 기본 경로를 준다. 주지
+  않으면 첫 호스트 주소를 예약만 하고 알리지 않는다 — 밖으로 나갈 길이 없는 격리 VXLAN 망이 게스트의 기본 경로를 빼앗지 않게.
+  (OVN 쪽은 지금 규칙 그대로 — 라우터에 붙은 네트워크와 공급자 네트워크만.)
+- **물리망 주소는 풀 안에서.** 서브넷이 있는 bridge 네트워크는 공급자 네트워크처럼 비관리자가 `ip=`로 할당 범위(`pool`) 밖 주소를 고를 수
+  없다(400) — 물리 LAN의 주소를 마음대로 잡지 못하게. bridge 네트워크의 서브넷 바꾸기(`PATCH`)도 루트 `cluster.admin`이다.
+- **어떤 것을 고르나.** 격리 사설망(vxlan·overlay)은 DHCP. 이미 DHCP 서버가 있는 물리 LAN(bridge·physnet)은 관리 안 함이 기본이고,
+  Orbivisor가 주소를 정하게 하려면 **고정**을 권한다 — 내장 DHCP도 바깥 DHCP와 부딪히지 않지만(아래) 바깥 DHCP의 범위와 겹치지 않게
+  `pool=`을 그 범위 밖으로 둔다.
+
+### 내장 DHCP
+
+커널 네트워크의 DHCP 서브넷은 **노드의 orbivisord가 VM tap 위에서** 답한다(꾸러미·dnsmasq 없음, OVN의 포트별 DHCP와 같은 모양).
+
+- **대상.** 이 노드의 tap 가운데 커널 네트워크의 NIC이고, 네트워크에 DHCP IPv4 서브넷이 있고, NIC `ips`에 그 서브넷의 IPv4가 있는 것.
+  tap마다 `AF_PACKET` 소켓 하나(BPF로 tap에서 들어오는 IPv4 UDP 67만)를 열고 답을 **같은 tap으로만** 내보낸다 — 브리지·물리 LAN·다른
+  노드로 나가지 않는다. 그래서 노드마다 자기 VM만 알고, 같은 브리지의 다른 DHCP 서버와도 부딪히지 않는다.
+- **그 NIC의 주소만.** DHCPv4(DISCOVER→OFFER, REQUEST→ACK, 다른 주소를 청하면 NAK, INFORM→ACK)뿐이고, 보낸 MAC이 NIC의 MAC과
+  다르면 답하지 않는다(게스트 안 다른 MAC·중첩 VM에는 주지 않음). RELEASE·DECLINE에도 주소는 풀로 돌아가지 않는다 — 주소는 IPAM이
+  정한 것이다. 옵션: 서브넷 마스크, 라우터(게이트웨이를 준 경우만), DNS(`dns=`를 준 경우만), 호스트 이름(VM 이름), MTU(네트워크 MTU,
+  bridge는 노드 브리지의 MTU), 임대 86400초·T1·T2, 서버 식별자(게이트웨이 또는 예약된 첫 호스트 주소 — 프레임이 tap 밖으로 나가지 않으므로
+  실제 주소가 아니어도 된다). 서버 MAC은 네트워크로 정해져 VM이 노드를 옮겨도 같다.
+- **바깥 LAN DHCP와 함께.** bridge 영역의 물리 LAN에 이미 DHCP 서버가 있어도 된다. 내장 DHCP NIC는 nftables의 **DHCP 가드**(`udp dport
+  67 drop`)가 게스트의 DHCP 요청을 브리지로 넘기지 않으므로 바깥 서버는 그 요청을 보지 못하고 내장 답만 받는다. 서브넷이 없는 NIC
+  (관리 안 함)와 고정 서브넷 NIC는 가드가 없어 바깥 DHCP를 지금처럼 쓴다.
+- **수명.** VM 켜기·멈춤·이주·NIC 핫플러그·서브넷 바꾸기마다 대상을 다시 셈하고 60초마다 다시 맞춘다. tap을 만든 직후 에이전트를 깨우므로
+  게스트의 첫 DHCP를 놓치지 않는다. VM을 껐다 켜거나 다른 노드로 옮겨도 같은 주소다.
+- **노드 요구와 상태.** Linux 노드만(`AF_PACKET`) — 노드는 기능 `kernel-dhcp`를 알리고, 스케줄러는 내장 DHCP NIC가 있는 VM을 그 노드에만
+  둔다(아니면 409 `no_node`, 까닭 `kernel_dhcp_unsupported` — macOS 노드·옛 노드). `node get`의 `status.dhcp`는 `{serving: 답하는 tap 수,
+  errors: ["<tap>: <까닭>"]}`(둘 다 없으면 칸 없음). 소켓을 열지 못한 tap이 5분 넘게 남으면 기본 경보 `default-dhcp-failing`(조건
+  `dhcp_failing`, warning — [기본 안전 규칙](cluster.md#기본-안전-규칙))이 울린다.
+
+### 포트 보안
+
+주소(`ips`)가 있는 커널 NIC는 보안 그룹이 없어도 노드 nftables가 **위조를 막는다** — OVN `port_security`와 같은 보장이다.
+
+- 나가는 프레임의 보낸 MAC은 NIC의 MAC, IPv4 보낸 주소는 NIC 주소나 `0.0.0.0`(DHCP DISCOVER), ARP 보낸 주소는 NIC 주소나 `0.0.0.0`, IPv6
+  보낸 주소는 NIC 주소·링크 로컬 `fe80::/10`·`::`만 지난다. 나머지는 버린다 — 주소가 없는 체계(IPv4 서브넷만 있는 NIC의 IPv6)는
+  `0.0.0.0`·링크 로컬만 지난다. 내장 DHCP NIC는 위의 DHCP 가드도 붙는다.
+- 그룹이 없는 NIC는 이 검사만 하고 받아들인다(들어오는 것은 거르지 않음). 그룹이 있으면 검사 뒤 [보안 그룹](#vm-방화벽-보안-그룹) 규칙을 본다.
+  테이블은 보안 그룹과 같은 `bridge opl_<태그>`의 `o_<tap>`·`i_<tap>` 체인이다.
+- 그래서 **주소가 있는 커널 NIC의 VM은 방화벽이 되는 노드(`status.firewall: true`)에만 간다**(그룹을 건 VM과 같다 — 노드를 정해 두었으면 409
+  `firewall_unsupported`). 켜기 직전에 규칙을 넣고, 넣지 못하면 켜지 않는다.
+- 주소를 바꾸면 포트 보안도 바뀌므로 켜진 VM의 주소는 바꿀 수 없다(409 `vm_running`, SDN과 같다). 서브넷이 없는 NIC는 지금과 바이트까지 같다
+  (검사 없음).
+
+### 요구와 버전이 섞인 클러스터
+
+- **노드.** 커널 네트워크의 내장 DHCP·포트 보안은 Linux 노드와 nftables(`status.firewall: true`)가 필요하다. 위트니스·macOS 노드에는 그런
+  VM이 가지 않는다. OVN 영역은 지금처럼 SDN([설정하기](#설정하기)).
+- **기능.** `network-zones`(영역 리소스·영역 꼴 만들기·키퍼)와 `kernel-ipam`(커널 네트워크 서브넷·커널 NIC 주소·경보 `dhcp_failing`)은
+  **클러스터의 모든 노드가 알려야** 쓴다 — 그 전에는 영역 쓰기, `--zone` 만들기, 서브넷이 있는 커널 네트워크 만들기·바꾸기, 커널 NIC
+  `ip=`가 409 `cluster_upgrading`이고 키퍼는 쉰다. `kernel-dhcp`는 노드별(Linux 노드가 알림)이라 배치 조건으로만 본다.
+- **바뀌지 않는 것.** 서브넷이 없는 커널 네트워크와 그 VM은 아무것도 바뀌지 않는다(IPAM·DHCP·포트 보안 모두 꺼짐, nftables 글·cloud-init
+  그대로). 키퍼가 만드는 영역은 표시용 리소스뿐이다. 옛 웹·스크립트가 뒷받침 칸으로 만드는 요청도 그대로 받는다.
+
+### CLI와 API
+
+| CLI | 하는 일 |
+|---|---|
+| `zone list` | 영역 표(`NAME KIND BACKING NETWORKS NODES USABLE`) |
+| `zone show Z` | 영역 하나(JSON, 셈한 칸 포함) |
+| `zone create NAME --bridge B\|--vxlan\|--overlay\|--physnet P [--mtu N] [--tags A-B] [--description T]` | 영역 만들기(admin) |
+| `zone update Z [--mtu N\|--no-mtu] [--tags A-B\|--no-tags] [--description T]` | 설명·MTU·태그 범위 바꾸기(admin, `If-Match`) |
+| `zone delete Z` | 지우기(admin, 네트워크가 없어야) |
+| `network create NAME --zone Z [--tag N] [--subnet …]… [--mtu N] [--folder F]` | 영역에 네트워크 |
+| `network subnet add\|set\|remove`, `network ips NAME [--fill]` | 서브넷·주소(커널 네트워크도 — `UP`·`NODE`는 OVN 네트워크만, 커널은 `-`) |
+| `vm create … --nic NET[,ip=A+B]` | NIC 주소(자동, 또는 직접) |
+
+| API | 내용 |
+|---|---|
+| `GET /api/v1/network-zones` | `{revision, items}` — 항목은 영역(`id`·`name`·`labels`·`revision`·`spec`) + `networks`·`nodes_ready`·`nodes_total`·`vlan_aware`(bridge만)·`usable`·`reason`(못 쓸 때만). 루트 `system.read` 또는 공간 구성원 |
+| `GET /api/v1/network-zones/{name}` | 하나(이름이나 id) |
+| `POST /api/v1/network-zones` | `{"name": "bridge-vmbr0", "spec": {"backing": {"kind": "bridge", "bridge": "vmbr0"}, "description": "…", "tags": {"start": 100, "end": 199}}}` — `backing`은 `{"kind": "vxlan"}`·`{"kind": "overlay"}`·`{"kind": "physnet", "physnet": "ext"}`도, `mtu`는 vxlan·overlay만. 201 |
+| `PUT /api/v1/network-zones/{name}` | `{"labels"?, "spec"}` 통째(`If-Match` 선택). 뒷받침이 다르면 409 `zone_immutable` |
+| `DELETE /api/v1/network-zones/{name}` | 204, 네트워크가 있으면 409 `zone_in_use` |
+| `POST /api/v1/networks` | 영역 꼴 `{"name": "lab", "zone": "vxlan", "tag": 1000, "spec": {"subnets": [{"cidr": "10.9.0.0/24"}], "folder": "…", "mtu": 1450}}`(`tag`·`spec` 선택) |
+| `PATCH /api/v1/networks/{name}` | `{"subnets": […]}` — 커널 네트워크도 |
+| `GET /api/v1/networks/{name}/ips` | 서브넷이 있는 모든 네트워크(서브넷 없는 커널 네트워크는 409 `network_immutable`), 커널 네트워크는 `live` 없음 |
+| Node `status.dhcp` | `{serving, errors}` |
+
+| 오류 코드 | 뜻 |
+|---|---|
+| 409 `zone_backing_in_use` | 같은 뒷받침의 영역이 이미 있음 |
+| 409 `zone_immutable` | 영역의 뒷받침 바꾸기 |
+| 409 `zone_in_use` | 네트워크가 남은 영역 지우기(`details.networks`) |
+| 400 `zone_with_backing` | `zone`과 뒷받침 칸을 함께 줌 |
+| 404 `zone_not_found` | 없는 영역 |
+| 409 `zone_unusable` | 지금 못 쓰는 영역(`details.reason`: `sdn_not_ready`·`bridge_missing`·`physnet_missing`) |
+| 409 `vni_in_use` | VNI가 쓰임, 또는 영역 범위에 빈 VNI 없음 |
+| 400 `ips_without_subnet` | 서브넷이 없는 네트워크의 NIC에 `ip=`(옛 `ips_without_sdn`) |
+| 400 `cloud_init_managed_nic` | 서브넷이 있는 NIC 자리의 cloud-init 주소 항목(옛 `cloud_init_sdn_nic`) |
+| 409 `no_node` … `kernel_dhcp_unsupported` | 내장 DHCP NIC가 있는 VM을 둘 Linux 노드 없음 |
+
+웹은 네트워크 화면의 **영역** 탭(영역 표·영역 만들기)과 네트워크 작성기의 [영역]·[태그]·[주소](DHCP로 자동·고정 주소·관리 안 함) 패널이다.
+선언형은 종류 `NetworkZone`(내보내기 `300-network-zones.yaml`, 네트워크보다 먼저 적용), Terraform은 `orbivisor_network_zone`([선언형](declarative.md)).
+
+### Proxmox·NSX와 견주기
+
+| | Proxmox VE 8 SDN | VMware NSX 4 | Orbivisor 계획 107 |
+|---|---|---|---|
+| 묶음 | zone(simple·VLAN·QinQ·VXLAN·EVPN) → VNet → subnet | transport zone(overlay·VLAN) → segment | 영역(bridge·vxlan·overlay·physnet) → 네트워크 → 서브넷 |
+| 설정 적용 | `/etc/pve/sdn`을 "적용"으로 노드마다 ifupdown2 | NSX Manager → 전송 노드 | Raft에 쓰면 곧바로(적용 단추 없음), 이미 있는 네트워크의 영역은 저절로 |
+| OVN 없는 영역의 IPAM | pve IPAM·NetBox·phpIPAM | IP 풀·세그먼트 DHCP 범위 | Raft IPAM(NIC 스펙 `ips`), 커널 영역도 |
+| OVN 없는 영역의 DHCP | dnsmasq(simple 영역만, 노드마다 서버) | 세그먼트 DHCP·게이트웨이 DHCP(Edge) | 노드 tap 위 내장 DHCP — 그 NIC의 주소만, LAN 밖으로 나가지 않음 |
+| 고정 IP | IPAM 항목 + 게스트 설정 | IPAM 정적 바인딩 | `ip=` 또는 자동 + cloud-init `static` |
+| 위조 막기 | pve-firewall `ipfilter`(켜야) | SpoofGuard(세그먼트 프로필) | 주소 있는 NIC는 늘(nftables 포트 보안, OVN `port_security`) |
+| 라우팅·SNAT | simple 영역 SNAT, EVPN 출구 | Tier-0/1 | overlay·physnet 영역의 OVN 라우터·SNAT·유동 IP — 커널 영역은 L2만 |
+
+**아직 없는 것.** 커널 영역의 게이트웨이·SNAT(격리 VXLAN 망이 밖으로 나가려면 overlay 영역 + [라우터](#라우터와-경로)), 커널 네트워크의
+DHCPv6·RA·DHCP 릴레이·DNS 서버, EVPN·QinQ 영역, 영역별 노드 부분 집합(모든 노드가 모든 영역), 외부 IPAM(NetBox·phpIPAM) 연동, 네트워크의
+영역 바꾸기(커널 → OVN은 [옮기기 도구](#단순-네트워크를-sdn으로-옮기기)).
+
 ## VXLAN 네트워크
 
-노드 사이를 L2로 잇는 네트워크를 orbivisord가 만든다(Proxmox SDN의 VXLAN 영역과 같은 자리). 물리 스위치에 VLAN을
-설정하지 않아도 여러 노드의 VM이 한 네트워크에 있다. 네트워크마다 모든 노드(위트니스와 macOS 노드 빼고)에 브리지
+`vxlan` 영역의 네트워크다 — 노드 사이를 L2로 잇는 네트워크를 OVN 없이 orbivisord가 커널 VXLAN으로 만든다(Proxmox SDN의 VXLAN
+영역과 같은 자리). 물리 스위치에 VLAN을 설정하지 않아도 여러 노드의 VM이 한 네트워크에 있다. 영역 안의 태그가 VNI다.
+서브넷을 두면 [내장 DHCP](#내장-dhcp)·고정 주소·[포트 보안](#포트-보안)이 붙는다([영역·네트워크·서브넷](#영역네트워크서브넷)). 네트워크마다 모든 노드(위트니스와 macOS 노드 빼고)에 브리지
 `oplv<VNI>`와 VXLAN 장치 `oplx<VNI>`(UDP 4789)를 만들고, 다른 노드의 underlay 주소를 FDB에 넣어 브로드캐스트를
 복제한다(유니캐스트 헤드엔드 복제, 멀티캐스트·EVPN 없음). VM NIC의 tap은 그 브리지에 붙는다.
 
 ```bash
-orbivisorctl network create ov --vxlan 1000        # MTU 기본 1450
-orbivisorctl network create jumbo --vxlan 1001 --mtu 8950 # underlay가 9000을 실을 때
+orbivisorctl network create ov --zone vxlan --tag 1000      # MTU 기본 1450(영역 MTU가 있으면 그것)
+orbivisorctl network create jumbo --zone vxlan --mtu 8950    # VNI 자동(1001), underlay가 9000을 실을 때
+orbivisorctl network create lab --zone vxlan --subnet 10.9.0.0/24   # 내장 DHCP로 주소
+orbivisorctl network create old --vxlan 1003                 # 옛 꼴(영역 없이 VNI) — 같은 네트워크가 된다
 orbivisorctl network list
-# NAME   TYPE    BRIDGE    VLAN/VNI  MTU
-# lan    bridge  vmbr0     10        -
-# ov     vxlan   oplv1000  1000      1450
-# jumbo  vxlan   oplv1001  1001      8950
+# NAME   ZONE          TYPE    BRIDGE    VLAN/VNI  MTU   SUBNETS
+# lan    bridge-vmbr0  bridge  vmbr0     10        -     -
+# ov     vxlan         vxlan   oplv1000  1000      1450  -
+# jumbo  vxlan         vxlan   oplv1001  1001      8950  -
+# lab    vxlan         vxlan   oplv1002  1002      1450  10.9.0.0/24
+# old    vxlan         vxlan   oplv1003  1003      1450  -
 orbivisorctl node list                             # UNDERLAY 열: VXLAN 패킷을 주고받는 노드 주소
 orbivisorctl vm create web --memory 1024 --disk root --nic ov --start
 ```
 
-웹은 네트워크 작성기의 [종류] 카드에서 브리지·VXLAN을 고르고(VNI는 다음 빈 값 자동), 목록에 종류·브리지·VLAN/VNI·MTU를, 노드 목록에
-"언더레이 주소"를 보인다. API는 `POST /api/v1/networks`의 `{"spec": {"vxlan": {"vni": 1000}, "mtu": 1450}}`
-(`mtu`는 선택), Node `status.underlay`다.
+웹은 네트워크 작성기의 [영역] 카드에서 VXLAN 영역을 고르고(VNI는 다음 빈 값 자동), 목록에 영역·VLAN/VNI·MTU를, 노드 목록에
+"언더레이 주소"를 보인다. API는 `POST /api/v1/networks`의 `{"name": "ov", "zone": "vxlan", "tag": 1000}`(옛 꼴
+`{"spec": {"vxlan": {"vni": 1000}, "mtu": 1450}}`도 받음, `tag`·`mtu`는 선택), Node `status.underlay`다.
 
 ```toml
 # /etc/orbivisor/orbivisord.toml (노드마다, 선택)
@@ -36,12 +266,11 @@ orbivisorctl vm create web --memory 1024 --disk root --nic ov --start
 underlay = "10.1.0.11"    # VXLAN 패킷을 주고받을 이 노드의 주소. 없으면 address가 IP면 그것, 이름이면 푼 주소(loopback·link-local 빼고 IPv4 먼저)
 ```
 
-- **규칙.** `bridge`(와 `vlan`)과 `vxlan`(과 `mtu`) 중 하나만 쓴다(400). VNI는 1~16777215이고 클러스터 안에서
-  겹치면 **409** `vni_in_use`("VNI 1000 is used by network \"ov\"", 같은 VNI를 동시에 만드는 두 요청은 막지 않는다
-  — 그러면 두 네트워크의 VM이 같은 `oplv<VNI>`에 붙어 L2를 나누고, 브리지·VXLAN 장치·tap의 MTU는 이름이 앞선
-  네트워크의 것이다). MTU는 1280~9000. `oplv<숫자>`·`oplx<숫자>` 모양의 이름은
-  `--bridge`로 쓸 수 없다(400, "… is reserved for Orbivisor VXLAN networks"). 네트워크는 바꿀 수 없고(지우고 다시 만든다),
-  VM이 쓰는 네트워크는 지울 수 없다(409 `network_in_use`).
+- **규칙.** 뒷받침 칸으로 만들면 `bridge`(와 `vlan`)과 `vxlan`(과 `mtu`) 중 하나만 쓴다(400). VNI는 1~16777215이고 클러스터
+  안에서 겹치면 **409** `vni_in_use`("VNI 1000 is used by network \"ov\"", 계획 107부터 같은 VNI를 동시에 만드는 두 요청도 Raft가
+  하나만 받는다 — 그 전에는 두 네트워크의 VM이 같은 `oplv<VNI>`에 붙어 L2를 나눌 수 있었다). MTU는 1280~9000. `oplv<숫자>`·
+  `oplx<숫자>` 모양의 이름은 `--bridge`로 쓸 수 없다(400, "… is reserved for Orbivisor VXLAN networks"). 네트워크는 서브넷 말고는
+  바꿀 수 없고(지우고 다시 만든다), VM이 쓰는 네트워크는 지울 수 없다(409 `network_in_use`).
 - **업그레이드 먼저.** VXLAN 네트워크를 만들기 전에 클러스터의 모든 노드를 이 기능이 있는 버전으로 올린다.
   예전 orbivisord는 새 모양의 네트워크를 읽지 못해 네트워크 목록부터 실패한다.
 - **언제 생기나.** orbivisord는 시작할 때, Network·Node가 바뀔 때(1초 모아 한 번), 그리고 60초마다 장치를 맞춘다. 장치를
@@ -66,7 +295,8 @@ underlay = "10.1.0.11"    # VXLAN 패킷을 주고받을 이 노드의 주소. �
   한다(아무나 UDP 4789로 VM 네트워크에 패킷을 넣을 수 있다). 모든 노드의 underlay는 같은 주소 체계(IPv4끼리나 IPv6끼리)
   여야 한다. 다른 체계의 노드는 FDB에 넣지 않고 경고한다. underlay를 바꾸고 orbivisord를 다시 띄우면 장치를 다시 만들고
   다른 노드가 FDB를 고친다.
-- **한계.** IPAM·DHCP·라우팅·SNAT, EVPN·BGP, 암호화는 없다(게스트 주소는 게스트나 VM이 둔 DHCP 서버가 정한다).
+- **한계.** 라우팅·SNAT, DHCPv6·RA, EVPN·BGP, 암호화는 없다(서브넷이 없으면 게스트 주소는 게스트나 VM이 둔 DHCP 서버가 정한다 —
+  주소는 [서브넷](#주소-dhcp고정관리-안-함)으로, 밖으로 나가는 길은 overlay 영역과 [라우터](#라우터와-경로)로).
   노드 사이 브로드캐스트를 노드 수만큼 복제하므로 수십 노드까지가 알맞다. 브리지 `oplv<VNI>`를 다시 만들면(누가
   지웠을 때 등) 이미 도는 VM의 tap은 다시 붙지 않는다 — VM을 껐다 켠다. 한 호스트에서 두 클러스터가 같은 VNI를
   쓰면 서로 방해할 수 있다(장치 이름이 겹쳐 나중 쪽의 그 네트워크는 장치를 만들지 못한다) — 클러스터마다 VNI를 나눈다.
@@ -75,7 +305,7 @@ underlay = "10.1.0.11"    # VXLAN 패킷을 주고받을 이 노드의 주소. �
 
 보안 그룹은 VM NIC에 거는 규칙 목록이다(Proxmox의 VM 방화벽, 클라우드의 security group과 같은 자리). 그룹을 건
 NIC는 방화벽이 켜져 규칙에 맞는 것만 들어오고, 노드의 orbivisord가 nftables bridge family 규칙으로 tap에서 거른다.
-그룹을 걸지 않은 NIC는 지금처럼 거르지 않는다.
+그룹을 걸지 않은 NIC는 지금처럼 거르지 않는다(주소가 있는 커널 NIC는 그룹 없이도 [포트 보안](#포트-보안) 검사만 한다).
 
 ```bash
 orbivisorctl security-group create web --description "web servers" \
@@ -110,7 +340,8 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
   (`out accept`는 끝이 아니라 받는 쪽 검사로 넘긴다). 노드 자신과 주고받는 것(브리지에 노드 주소가 있을 때)도 같다.
 - **늘 허용되는 것.** 이미 맺은 연결의 응답(conntrack `established,related`, 그래서 나가는 연결의 응답은 `in`
   규칙이 없어도 들어온다), ARP, IPv6 이웃 찾기(neighbor solicit·advert, router advert), DHCP 응답(UDP 67→68,
-  547→546). 잘못된 연결 상태(`invalid`)의 패킷과 **NIC의 MAC이 아닌 보낸 MAC**(위조)은 늘 막는다.
+  547→546). 잘못된 연결 상태(`invalid`)의 패킷과 **NIC의 MAC이 아닌 보낸 MAC**(위조)은 늘 막는다. 주소(IPAM `ips`)가 있는 NIC는
+  **NIC 주소가 아닌 보낸 IP·ARP**(IP·ARP 위조)도 막는다([포트 보안](#포트-보안), 계획 107).
 - **NIC에 걸기.** 브리지·VXLAN 네트워크 NIC와 SDN 네트워크 NIC(계획 66 — OVN ACL, [SDN NIC의 보안
   그룹](#sdn-nic의-보안-그룹))에 건다(`user` 네트워크는 400). 없는 그룹은 400이다(VM 복제도
   원본 스펙의 그룹이 모두 있어야 한다). 노드를 정해 둔 VM에 그룹을 걸면 그 노드에 방화벽이 있어야 한다(409
@@ -139,7 +370,7 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
   orbivisord는 시작할 때 이 클러스터의 테이블을 실제로 넣어 보아(`table bridge opl_<태그> {}` — 있는 규칙은 그대로 둔다)
   되면 `node get`의 `status.firewall: true`를 알리고, 안 되면(nftables 없음, root 아님) 경고와 함께 `false`다.
   이 시험은 시작 때 한 번만 하므로, 실패했다면 nftables를 고친 뒤 **orbivisord를 다시 시작해야** 방화벽이 켜진다.
-  스케줄러는 그룹을 건 VM을 `true`인 노드에만 둔다. 위트니스와 macOS 노드는 방화벽이 없다.
+  스케줄러는 그룹을 건 VM과 주소 있는 커널 NIC의 VM을 `true`인 노드에만 둔다. 위트니스와 macOS 노드는 방화벽이 없다.
 - **업그레이드 먼저.** 보안 그룹을 VM NIC에 걸기 전에 클러스터의 모든 노드를 이 기능이 있는 버전으로 올린다.
   예전 orbivisord는 `security_groups`가 있는 NIC를 읽지 못한다.
 - **br_netfilter와 호스트 iptables.** 이 규칙은 브리지 단계에서 걸러 br_netfilter가 켜져 있어도 그대로 적용된다.
@@ -158,7 +389,7 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
 - **기록·맞은 수.** 관측(`FlowWatch`)한 NIC의 판정 줄마다 같은 맞춤의 NFLOG 기록 줄과 NIC 카운터 `fl_<tap>`이 붙는다(관측 아닌 NIC의 규칙 글은 그대로) —
   [흐름 관측과 보안 그룹 제안](flows.md).
 - **한계.** 걸러내는 것은 L3·L4 주소·포트와 보낸 MAC이다. 보낸 IP 위조(MAC은 맞고 IP만 다른 것)와 ARP 위조는
-  막지 않는다. 규칙에서 허용을 빼도 이미 맺은 연결은 끊기지 않는다(conntrack 항목이 끝날 때까지 간다). 원격 그룹은 SDN NIC 구성원만
+  서브넷이 없는(주소를 모르는) NIC에서는 막지 않는다 — 막으려면 네트워크에 서브넷을 둔다([포트 보안](#포트-보안)). 규칙에서 허용을 빼도 이미 맺은 연결은 끊기지 않는다(conntrack 항목이 끝날 때까지 간다). 원격 그룹은 SDN NIC 구성원만
   센다. 속도 제한, 기본 정책 바꾸기, ICMP 형 칸, L7 규칙은 없다.
 
 위 설명(nftables, 노드마다의 테이블, `status.firewall`)은 **단순 NIC**의 것이다. 같은 그룹을 SDN NIC에 걸면 뜻(순서, 처음
@@ -170,6 +401,9 @@ revision), VM NIC의 `security_groups: ["web"]`, Node `status.firewall`이다.
 Orbivisor는 호스트의 NIC·본딩·VLAN을 설정하지 않는다(그대로 Debian `ifupdown`·NetworkManager 몫). 노드는 있는 것을 **읽어서** 알리고,
 API가 "물리 포트 → 본딩 → VLAN → 브리지 → 네트워크 → VM" 사슬로 엮어 홈 대시보드·지도·링크 경보가 함께 쓴다(계획 75,
 [운영자 대시보드](web-ui.md#운영자-대시보드), [링크 경보](cluster.md#링크-경보)).
+[영역](#영역네트워크서브넷)으로 보면 `bridge` 영역은 이 사슬의 노드 브리지(`vmbr0`)를 이름으로, `physnet` 영역은 노드 physnet이 가리키는
+브리지를 쓰고, `vxlan`·`overlay` 영역은 underlay 주소를 가진 인터페이스에 실린다 — 그래서 포트·본딩 장애의 영향(`impact`)이 그 영역의
+네트워크와 VM으로 이어진다. 영역의 `NODES`(준비된 노드 수)와 bridge 영역의 `vlan_aware`도 노드가 알린 이 브리지 목록에서 셈한다.
 
 - **노드가 알리는 것.** 30초마다 `ip -j -d addr show`와 sysfs로 인터페이스(이름·종류·operstate·carrier·속도·MAC·주소·`master`), 본딩
   상태(모드·구성 포트마다 up/down/LACP 어긋남/속도 어긋남/사라짐), **MTU**, 관리자 UP(`ip link set … down`이면 거짓), VLAN·macvlan의
@@ -223,7 +457,8 @@ API가 "물리 포트 → 본딩 → VLAN → 브리지 → 네트워크 → VM"
 SDN 네트워크는 [OVN](https://www.ovn.org/)의 논리 스위치다(계획 65). 서브넷을 두면 **Orbivisor가 VM NIC의 IP 주소를 정하고
 (IPAM) OVN 내장 DHCP가 그 주소를 준다.** OVN은 orbivisord가 배포판 저장소(apt·dnf)에서 설치하고 세우며, Orbivisor는 OpenStack Neutron
 ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 맡는다. 지금의 브리지·VLAN·VXLAN 네트워크와 보안 그룹은
-"단순 네트워크"로 그대로 있고, 한 VM에 단순 NIC와 SDN NIC를 섞을 수 있다.
+"단순 네트워크"로 그대로 있고, 한 VM에 단순 NIC와 SDN NIC를 섞을 수 있다. [영역](#영역네트워크서브넷)으로는 SDN 네트워크가 `overlay` 영역,
+공급자 네트워크가 `physnet` 영역이고, 단순 네트워크는 `bridge`·`vxlan` 영역(계획 107부터 서브넷·내장 DHCP도)이다.
 
 **계획 92부터 SDN은 기본으로 켜진다.** `orbivisorctl cluster init`으로 만든 새 클러스터는 첫 노드에 SDN을 켜 두고(`--no-sdn`으로 끔),
 리더의 **자동 관리자**가 OVN을 세우고, 들어오는 노드마다 chassis를 깔고, 중앙을 목표 수(기본 3)까지 홀수로 늘린다 — 손 명령이 없다
@@ -246,8 +481,8 @@ ML2/OVN이 하는 자리(OVN에 원하는 상태를 쓰는 관리 시스템)를 
 | 데이터 평면 | Linux 브리지 + VLAN·QinQ·VXLAN·EVPN(FRR) | OVS + OVN(Geneve) | OVS + OVN(Geneve) |
 | 제어 | `/etc/pve/sdn` 설정을 노드마다 ifupdown2로 적용 | API가 NB에 쓰고 주기적으로 고침 | Raft의 원하는 상태를 리더 `OvnSync`가 NB에 맞춤 |
 | OVN 설치 | 해당 없음 | 배포 도구(kolla·charm 따위)가 따로 | orbivisord가 Task로(중앙 1·3·5, 노드마다 chassis) |
-| 서브넷·IPAM | VNet › 서브넷, pve·NetBox·phpIPAM | 서브넷, Neutron DB | 네트워크 안 서브넷, Raft(NIC 스펙의 `ips`) |
-| DHCP | dnsmasq(simple 영역) | OVN 내장 | OVN 내장 DHCPv4·DHCPv6, RA |
+| 서브넷·IPAM | VNet › 서브넷, pve·NetBox·phpIPAM | 서브넷, Neutron DB | 네트워크 안 서브넷, Raft(NIC 스펙의 `ips`) — 계획 107부터 브리지·VXLAN 네트워크도 |
+| DHCP | dnsmasq(simple 영역) | OVN 내장 | OVN 내장 DHCPv4·DHCPv6, RA — 브리지·VXLAN은 노드 tap 위 내장 DHCPv4(계획 107) |
 | 라우터·NAT·플로팅 IP | EVPN 출구·SNAT | 분산 라우터, 게이트웨이 HA | 분산 라우터, 게이트웨이 HA, SNAT, 유동 IP(계획 66) |
 | 부하 분산 | 없음 | Octavia(Amphora VM 또는 OVN 공급자) | OVN 내장 `Load_Balancer`, 건강 검사, 바깥 VIP(계획 67) |
 | QoS | NIC `rate`(tc) | QoS 정책(OVN `QoS` 행) | NIC `qos` — SDN은 OVN `QoS` 행, 단순 NIC는 tc(계획 67) |
@@ -571,13 +806,13 @@ chassis가 되지 않는다(`sdn_release_mismatch`로 멈춤).
 ### 네트워크와 서브넷
 
 ```bash
-orbivisorctl network create tenant-a --sdn --subnet 10.10.0.0/24,dns=10.0.0.53
+orbivisorctl network create tenant-a --zone overlay --subnet 10.10.0.0/24,dns=10.0.0.53   # --sdn과 같다
 orbivisorctl network create tenant-b --sdn --mtu 1400 \
   --subnet 10.20.0.0/24,gateway=10.20.0.254,pool=10.20.0.10-10.20.0.199 --subnet fd00:20::/64 --folder /teamB
 orbivisorctl network list
-# NAME      TYPE  BRIDGE  VLAN/VNI  MTU   SUBNETS
-# tenant-a  sdn   br-int  -         1442  10.10.0.0/24
-# tenant-b  sdn   br-int  -         1400  10.20.0.0/24,fd00:20::/64
+# NAME      ZONE     TYPE  BRIDGE  VLAN/VNI  MTU   SUBNETS
+# tenant-a  overlay  sdn   br-int  -         1442  10.10.0.0/24
+# tenant-b  overlay  sdn   br-int  -         1400  10.20.0.0/24,fd00:20::/64
 orbivisorctl network ips tenant-a                                    # VM을 붙인 뒤
 # SUBNET        SIZE  USED  FREE
 # 10.10.0.0/24  253   2     251
@@ -590,19 +825,20 @@ orbivisorctl network subnet set tenant-a 10.10.0.0/24,dns=1.1.1.1+8.8.8.8,pool=1
 orbivisorctl network subnet remove tenant-b fd00:20::/64             # 그 주소를 쓰는 NIC가 없어야 한다
 ```
 
-`--subnet`은 `CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
+`--subnet`은 `CIDR[,dhcp|static][,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
 [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless][,description=TEXT]`이다(`floating`은 [공급자 네트워크](#외부공급자-네트워크와-노드-physnet),
 `ipv6-mode`는 [IPv6](#ipv6-slaacdhcpv6ra)). 웹은 네트워크 작성기의
-종류 "SDN(OVN)"과 [서브넷] 패널(다음 빈 /24 자동), 목록에서 이름(또는 "열기")을 누르면 여는 상세 서랍 `?network=<이름>`(개요 탭의 라우터·서브넷 편집, 연결된 VM 탭의 IP 표,
+[영역] 카드의 오버레이(OVN) 영역과 [주소] 패널(다음 빈 /24 자동), 목록에서 이름(또는 "열기")을 누르면 여는 상세 서랍 `?network=<이름>`(개요 탭의 라우터·서브넷 편집, 연결된 VM 탭의 IP 표,
 권한 탭)이다. API는 `POST /api/v1/networks`의
-`{"spec": {"sdn": {}, "mtu": 1442, "subnets": [{"cidr": "10.10.0.0/24", "dns_servers": ["10.0.0.53"]}]}}`,
+`{"name": "tenant-a", "zone": "overlay", "spec": {"subnets": [{"cidr": "10.10.0.0/24", "dns_servers": ["10.0.0.53"]}]}}`(옛 꼴
+`{"spec": {"sdn": {}, "mtu": 1442, "subnets": […]}}`도),
 `PATCH /api/v1/networks/{name}`(`{"subnets": [...]}` — 목록 전체, `If-Match`), `GET /api/v1/networks/{name}/ips`(`?live=false`면
 OVN 포트 상태를 읽지 않음)다.
 
 - **MTU.** 기본 1442(underlay 1500에서 Geneve 머리 58바이트를 뺀 값, Neutron과 같음), 1280~9000. IPv6 underlay면 1422 이하로
   둔다. tap MTU와 virtio `host_mtu`, DHCP의 MTU 옵션이 이 값이다.
 - **먼저 SDN을 세운다.** SDN이 준비되지 않았으면 409 `sdn_not_ready`. 서브넷 오류는 400 `invalid_subnet`(`subnet 2: …`처럼
-  번호), 단순 네트워크 바꾸기는 409 `network_immutable`. 브리지 이름 `br-int`는 브리지 네트워크에 쓸 수 없다.
+  번호). 계획 107부터 단순 네트워크도 `PATCH`로 서브넷을 바꾼다(서브넷 없는 단순 네트워크의 `GET …/ips`는 409 `network_immutable`). 브리지 이름 `br-int`는 브리지 네트워크에 쓸 수 없다.
 - **서브넷 바꾸기.** DHCP·DNS·할당 범위·설명은 바꿀 수 있고 CIDR·게이트웨이는 바꿀 수 없다(빼고 다시 더한다). 할당 범위를
   줄여도 이미 준 범위 밖 주소는 남는다. 서브넷을 빼려면 그 주소를 쓰는 NIC가 없어야 한다(409 `subnet_in_use`와 VM 이름들).
 - **서브넷을 더하면 주소가 하나도 없는 NIC가 그 서브넷의 주소를 받는다**(켜진 VM 포함). 주소 없는 NIC의 포트는 꺼지므로
@@ -634,7 +870,8 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
 
 - **`ip=`**는 체계마다 하나까지(`A+B`, IPv4 대응 IPv6 `::ffff:a.b.c.d`는 IPv4로 바꿔 저장)이고 서브넷 안이어야 한다. 할당 범위 밖이어도 서브넷 안이면 받는다(Neutron의 고정 IP).
   예약 주소(망·브로드캐스트·게이트웨이)나 서브넷 밖은 400, 다른 NIC가 쓰는 주소는 409 `ip_in_use`, 빈 주소가 없으면 409
-  `ip_exhausted`, SDN이 아닌 네트워크에 주면 400 `ips_without_sdn`.
+  `ip_exhausted`, 서브넷이 없는 네트워크(SDN 아닌)에 주면 400 `ips_without_subnet`(계획 107 전에는 `ips_without_sdn`). 서브넷이 있는
+  브리지·VXLAN 네트워크의 NIC도 같은 `ip=`·자동 주소를 받는다([영역·네트워크·서브넷](#주소-dhcp고정관리-안-함)).
 - **NIC 일생.** 새 NIC(새 VM, 붙인 NIC, 네트워크를 바꾼 NIC)는 서브넷마다 주소를 받는다. 있던 NIC를 주소 없이 보내면(주소를
   모르는 클라이언트의 `PUT`) 지금 주소를 둔다 — 그래서 `PUT`으로 주소를 비울 수는 없다. NIC를 빼거나 VM을 지우면 주소가
   풀린다. 템플릿으로 바꾸면 주소를 지우고, 템플릿에서 되돌리면 새로 받는다. 복제·템플릿 배포·가져오기는 새 주소(`--ip`로
@@ -648,8 +885,9 @@ orbivisorctl import run esx-db --ip 10.10.0.40                # 가져오기도 
 - **게스트 쪽.** IPv4 서브넷의 DHCP가 켜져 있으면 게스트가 DHCP로 받는다(cloud-init이 없는 이미지도). cloud-init이 있는 VM은
   network-config에 SDN NIC를 IPv4 `dhcp`(DHCP를 끈 서브넷이면 `static` 주소/접두사·DNS), IPv6 `static`(`ipv6-mode`가 있고
   라우터에 붙었으면 `ipv6_slaac`·`ipv6_dhcpv6-stateless`·`ipv6_dhcpv6-stateful`)으로 적는다. 고정 주소의 게이트웨이는 라우터에
-  붙은 네트워크와 공급자 네트워크에서만 적는다(서브넷 게이트웨이). SDN NIC 자리의 `cloud_init.networks[i]`는 빈 `{}`만 받는다(400 `cloud_init_sdn_nic` — 주소는
-  IPAM이 정한다). NIC 주소가 바뀌면 instance-id가 바뀌어 게스트가 다시 적용하고, 서브넷의 DNS·DHCP만 바꾸면 그대로다(DHCP
+  붙은 네트워크와 공급자 네트워크에서만 적는다(서브넷 게이트웨이). 서브넷이 있는 브리지·VXLAN NIC도 같은 꼴(IPv4 `dhcp`·`static`, IPv6 `static`)이고
+  게이트웨이는 서브넷에 준 경우에만 적는다. 서브넷이 있는 NIC 자리의 `cloud_init.networks[i]`는 빈 `{}`만 받는다(400 `cloud_init_managed_nic`,
+  계획 107 전에는 `cloud_init_sdn_nic` — 주소는 IPAM이 정한다). NIC 주소가 바뀌면 instance-id가 바뀌어 게스트가 다시 적용하고, 서브넷의 DNS·DHCP만 바꾸면 그대로다(DHCP
   NIC는 임대 갱신 때 받는다).
 - **보안 그룹.** SDN NIC에도 건다(`--nic tenant-a,sg=web`, 계획 66 — [SDN NIC의 보안 그룹](#sdn-nic의-보안-그룹)). 그룹을
   걸지 않은 SDN NIC는 포트 보안이 위조만 막고 들어오는 것을 거르지 않으니, 같은 SDN 네트워크의 VM끼리, 라우터를 지나 다른
@@ -691,11 +929,11 @@ orbivisorctl node sdn n3 --no-gateway
 orbivisorctl network create ext --sdn --provider ext \
   --subnet 203.0.113.0/24,gateway=203.0.113.1,pool=203.0.113.10-203.0.113.99,floating=203.0.113.100-203.0.113.199 \
   --subnet 2001:db8:0:1::/64,gateway=2001:db8:0:1::1
-orbivisorctl network create dmz --sdn --provider ext:100 --subnet 198.51.100.0/24,dhcp=on
+orbivisorctl network create dmz --sdn --provider ext:100 --subnet 198.51.100.0/24,dhcp=on   # = --zone physnet-ext --tag 100
 orbivisorctl network list
-# NAME  TYPE      BRIDGE  VLAN/VNI  MTU   SUBNETS
-# ext   provider  br-int  ext       1500  203.0.113.0/24,2001:db8:0:1::/64
-# dmz   provider  br-int  ext:100   1500  198.51.100.0/24
+# NAME  ZONE         TYPE      BRIDGE  VLAN/VNI  MTU   SUBNETS
+# ext   physnet-ext  provider  br-int  ext       1500  203.0.113.0/24,2001:db8:0:1::/64
+# dmz   physnet-ext  provider  br-int  ext:100   1500  198.51.100.0/24
 ```
 
 웹은 **인프라 › 노드·클러스터 › 노드 › 노드 상세의 "SDN 물리 네트워크" 카드**(physnet 표 — 이름 → 브리지, 준비·적용 중·빼는 중·오류 — 와
@@ -965,7 +1203,7 @@ orbivisorctl vm nic-sg web1 0 web          # 실행 중에도 그룹만 바꾼�
 
 | | 단순 NIC(nftables, 노드마다) | SDN NIC(OVN ACL) |
 |---|---|---|
-| 보낸 IP 위조 | 막지 않는다(보낸 MAC만) | **막는다**(포트 보안이 MAC·IP 모두) |
+| 보낸 IP 위조 | 주소(서브넷) 있는 NIC는 막는다(nftables [포트 보안](#포트-보안), 계획 107), 없으면 보낸 MAC만 | **막는다**(포트 보안이 MAC·IP 모두) |
 | 규칙에서 허용을 빼면 | 맺은 연결은 conntrack 항목이 끝날 때까지 간다 | **맺은 연결도 끊긴다**(OVN은 요청 방향을 늘 ACL에 다시 비추고, 막히면 그 연결의 응답도 막음) |
 | IPv6 이웃 찾기·RA(NS·NA·RS·RA·MLD) | 들어오기는 늘 허용, 나가기는 규칙을 따름 | **양 방향 늘 허용** |
 | IP가 아니고 ARP도 아닌 프레임(LLDP, 다른 이더타입) | 들어오기는 막음(기본 막기가 ARP 말고 모두) | **들어오기도 지나감**(OVN 기본 막기는 `ip`만) |
@@ -1463,6 +1701,10 @@ OVN 단위도 그대로다.
 `sdn_release_mismatch`·`sdn_no_ovn_packages`, `PUT/DELETE /sdn/auto`·`DELETE /sdn`)은 기능 **`sdn-builtin`** 뒤에 있다 — 모든 노드가 알리기 전에는
 켜기가 409 `cluster_upgrading`이고 자동 관리자는 쉰다. `auto`가 없는 Sdn은 바이트 그대로이고 자동 관리자는 아무것도 만들지 않는다(손으로 세운 SDN,
 SDN 없는 클러스터). [업그레이드 길](#자동-관리-계획-92)은 미리 보기 뒤 켜기다.
+
+계획 107의 칸(`NetworkZone` 리소스·영역 꼴 만들기는 기능 **`network-zones`**, 브리지·VXLAN 네트워크의 서브넷·NIC 주소·경보 조건 `dhcp_failing`은
+**`kernel-ipam`**)도 모든 노드가 알리기 전에는 409 `cluster_upgrading`이다. 노드별 기능 `kernel-dhcp`(Linux 노드)는 배치 조건이다 —
+[요구와 버전이 섞인 클러스터](#요구와-버전이-섞인-클러스터).
 
 ### 보안
 
