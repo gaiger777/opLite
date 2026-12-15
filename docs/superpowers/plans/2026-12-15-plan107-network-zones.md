@@ -33,7 +33,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 
 ## 완료 기준
 - [x] 타입·영역·커널 서브넷·cloud-init 렌더·겹침 키 — 107-1
-- [ ] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
+- [x] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
 - [ ] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
 - [ ] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
 - [ ] 안내서 — 107-5
@@ -97,3 +97,77 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
   "서브넷 있음"으로).
 - data-format: 같은 번호 1에 새 지문 `671c5f0b…`(NodeStatus.dhcp). 107-2가 OpenAPI·뷰를 더하면 지문이 또 바뀔 수 있다.
 
+### 107-2 (2026-12-15)
+- API `network_zones.rs`: `GET/POST /network-zones`, `GET/PUT/DELETE /network-zones/{key}`(key는 id나 이름). 경로표는 다섯 모두
+  `Handler` — 읽기는 `require_root_or_member`(루트 `system.read` 또는 공간 구성원: 비관리자도 네트워크 만들기에서 영역을 본다),
+  쓰기는 기능 `network-zones`(409 `cluster_upgrading`) → 루트 `cluster.admin`(403) → 이름·검증(400 `invalid_request`) 차례.
+  - 만들기 본문 `CreateRequest<NetworkZoneSpec>` = `{name, labels?, spec:{backing:{kind,...}, description?, mtu?, tags?:{start,end}}}`,
+    같은 뒷받침의 영역이 있으면 409 **`zone_backing_in_use`**(새 코드 — 계획표에 없던 것. Raft `zone-backing` 거절도 같은 코드로
+    `error.rs`에서 바꿈; `vni` 거절은 `vni_in_use`).
+  - 바꾸기는 `PUT`(계획표의 "description·mtu·tags만"을 통째 꼴로): 본문 `UpdateRequest<NetworkZoneSpec>` = `{labels?, spec}`, `If-Match`
+    선택. `spec.backing`이 지금과 다르면 409 `zone_immutable`. 선언형(`Update::Whole`)이 같은 처리기를 쓴다.
+  - 지우기: `zone_key`가 같은 네트워크가 있으면 409 `zone_in_use`, `details.networks` = 수.
+  - 응답 `NetworkZoneView` = 리소스 칸 펼침(`id,name,labels,revision,spec,status:{}` …) + `networks`(u32)·`nodes_ready`·`nodes_total`
+    (위트니스 빼고)·`vlan_aware?`(bridge만, bool)·`usable`(bool)·`reason?`(`sdn_not_ready`|`bridge_missing`|`physnet_missing`, enum
+    `ZoneUnusable`). 목록은 `List<NetworkZoneView>` = `{revision, items}`. vxlan은 늘 usable(노드 준비 = underlay 있는 노드),
+    overlay는 SDN Ready일 때, physnet은 SDN Ready이고 그 physnet이 준비된 노드가 하나 이상일 때, bridge는 브리지가 있는 노드가
+    하나 이상일 때. **기능 `sdn`/`sdn-routing`은 usable에 넣지 않았다** — 네트워크 만들기의 기존 `require_feature`가 409로 본다.
+- `POST /networks` 본문이 새 타입 `NetworkCreateRequest` = `{name, labels?, spec?, zone?, tag?}`(옛 꼴 `{name, spec}` 그대로 받음).
+  **영역 꼴은 `{name, zone, tag?, spec?:{subnets?, folder?, mtu?}}`** — 계획표·설계 §3의 평평한 `{name, zone, tag, subnets, folder}`
+  대신 서브넷·폴더·MTU는 `spec` 안(웹 107-4는 이 꼴로 보낸다). `network_zones::expand`: 기능 → `spec`에 뒷받침 칸(`bridge`·`vlan`·
+  `vxlan`·`sdn`) 있으면 400 `zone_with_backing` → 없는 영역 404 `zone_not_found` → 못 쓰는 영역 409 `zone_unusable`
+  (`details.reason` = 위 까닭) → vxlan 태그 없으면 `next_free_vni`(영역 `tags`, 없으면 1~16777215에서 가장 작은 빈 VNI; 다 차면 409
+  `vni_in_use`) → `ZoneBacking::expand`(overlay+tag·범위 밖 태그 400) → `mtu`는 요청 값, 없으면 영역 `mtu`. 그 뒤는 지금 길
+  그대로(권한: bridge·physnet 루트 admin, vxlan·overlay 폴더 `network.config`). `zone` 없이 `tag`만 주면 400, 둘 다 없으면 400.
+  SDN 기능 문은 `is_sdn()`일 때만, 커널 네트워크 `subnets`는 기능 `kernel-ipam`.
+- VNI 겹침: API `vni_in_use` 앞검사를 그대로 두고 Raft 키 `vni`(107-1)를 기능 문 뒤로 두지 **않았다**(앞 계획들처럼 겹침 키는 기능
+  문 없음). 남는 경합은 섞인 판에서 같은 VNI를 동시에 만들 때뿐 — `create_network` 문서에 적음.
+- 리더 `zone_keeper.rs` `ZoneKeeper`(30초 간격, `ZONE_KEEPER_INTERVAL`)·`ZoneTicker::tick_once() -> Vec<만든 이름>`: 리더·모든 노드가
+  `network-zones`·`read_barrier` 뒤에 네트워크의 `zone_backing()`마다 영역이 없으면 `auto_name()`(쓰였으면 `-2`, `-3` …)으로, SDN
+  Ready면 `overlay`도. 설명은 영어 `created automatically for existing networks`(설계의 한국어 문구 대신 — 서버 문구는 영어).
+  거절(겹침·이름)은 debug 로그만. 감사 시스템 항목 `network-zone.auto`(웹 `auditOps.system.network-zone.auto` 두 언어 더함).
+  `orbivisord/src/member.rs`가 `sdn_auto` 옆에 띄운다.
+- IPAM(`ipam.rs`): `sdn_network` → `ipam_network`, 판정 `ipam::managed(spec) = is_sdn() || !subnets.is_empty()`(SDN은 서브넷이 없어도
+  계획 65 그대로). 코드 `ips_without_sdn` → **`ips_without_subnet`**, `cloud_init_sdn_nic` → **`cloud_init_managed_nic`**(별칭 없음,
+  `vm_checks` 칸 표도). `check_provider_ips`가 서브넷 있는 bridge 네트워크도(비관리자는 풀 안 주소만, 문구 "… of bridge network …").
+  `strip_sdn_nic_config`는 IPAM NIC의 cloud-init 주소 항목을 빼고, 보안 그룹 빼기는 SDN NIC만. `assign_new` 경고 문구.
+  VM 쓰기: 커널 NIC `ips`는 기능 `kernel-ipam`(409).
+- `sdn.rs`: `PATCH /networks/{key}`가 커널 네트워크도(기능: SDN이면 `sdn`, 커널이면 `kernel-ipam`; **bridge 네트워크는 루트 admin** —
+  만들기와 같은 규칙, 계획표에 없던 것). 본문은 서브넷뿐이라 `network_immutable`은 PATCH에서 없어졌다. `GET /networks/{key}/ips`는
+  IPAM 네트워크 모두(서브넷 없는 커널 네트워크만 409 `network_immutable`), 커널 네트워크는 OVN `live`를 읽지 않는다(`live_error` null).
+  `fill_empty`는 그대로 쓴다.
+- 배치: `VmSpec::needs_simple_firewall(&nets)`(= `has_simple_firewall` ∨ 주소 있는 비 SDN NIC)·`VmSpec::uses_kernel_dhcp(&nets)`
+  (커널 NIC·IPv4 `subnet_dhcp` 서브넷·IPv4 주소)를 `orbivisor-types/src/vm.rs`에. 스케줄러 `base_fits`·`vms.rs` `check_firewall`·
+  `incoming.rs`가 `needs_simple_firewall`을, `scheduler::no_kernel_dhcp`(까닭 문구 `… (kernel_dhcp_unsupported: …)` — 코드는
+  `no_node`)를 `base_fits`·`starts_on`·노드를 준 켜기(`--node`)가 본다. **reconciler `worker.rs` `simple_firewall`은 아직
+  `has_simple_firewall`** — 107-3이 방화벽 대상과 함께 `needs_simple_firewall`로 바꾼다.
+- CLI: `orbivisorctl zone list|show|create|update|delete`(`--bridge B|--vxlan|--overlay|--physnet P`, `--mtu`, `--tags A-B`,
+  `--description`; update는 `--no-mtu`·`--no-tags`, PUT은 `If-Match`). `network create --zone Z [--tag N]`(뒷받침 칸과 함께 못 씀,
+  `--tag`는 `--zone`과만),
+  `--subnet`이 SDN 밖에서도(`requires sdn` 없앰), 서브넷 옵션에 낱말 `dhcp`·`static`과 `gw=`. **`network show`가 없어(JSON `get`뿐)
+  영역은 `network list`의 새 `ZONE` 열**로 보인다(목록에서 `/network-zones`를 읽어 뒷받침 열쇠로 이름을 찾음, 못 읽으면 `-`).
+  커널 네트워크의 SUBNETS 열도 채움.
+- 선언형: `ManifestKind::NetworkZone`(ALL 30, `ORDER`에서 Network 앞), 어댑터 `declarative/kinds/network_zone.rs`, 스키마 이름
+  `NetworkZoneSpec`, CLI 내보내기 파일 `network-zones`(끝 번호). Terraform `orbivisor_network_zone`(`backing` Dynamic·필수·바꾸면
+  대체, `description`·`mtu`·`tags`), 예제·문서(`docs/resources/network_zone.md` 손으로 — tfplugindocs 형식), 네트워크 자원은 그대로.
+- OpenAPI: 영역 다섯 경로·`NetworkZoneView`·`ZoneUnusable`·`NetworkCreateRequest`. 웹 `src/api/schema.d.ts`를 다시 만들었다(CI가
+  `pnpm gen:api` 차이를 본다). 감사 라우트 이름 `POST /network-zones`·`PUT|DELETE /network-zones/{key}` 두 언어.
+- data-format: 같은 번호 1에 새 지문 `9d7ed101…`(API 스키마만 바뀜 — 저장 자료형 그대로). Terraform `TestSchemasAreValid` 자원 수
+  20 → 21, `TestSchemasMatchTheServer`(`ORBIVISOR_OPENAPI`) 통과.
+- 시험: `tests/network_zones.rs` 여섯(영역 CRUD·권한·뷰, 키퍼, 영역으로 만들기 넷 종류·VNI 자동·범위·겹침·오류 셋, 커널 IPAM 자동·직접·
+  풀 밖 비관리자·소진·같은 주소·PATCH 채우기·`/ips`·`ips_without_subnet`·`cloud_init_managed_nic`, 섞인 판 409, 방화벽·
+  `kernel_dhcp_unsupported` 배치), 단위(뷰 셈·`next_free_vni`·이름 `-2`·`check_provider_ips` bridge·`VmSpec` 두 함수), CLI(영역
+  꼴·`--subnet` 낱말·목록 ZONE 열·`zone` 명령 셋), Go `TestNetworkZoneKind`. `tests/sdn.rs`의 "단순 네트워크 PATCH 409" 단언은
+  200으로 바꿈(뜻이 바뀜). 실패로 남는 것은 이 Mac 환경 탓뿐: `inventory::scale_counts_contents_search`(시간 한도 — 다른 빌드와
+  겹친 부하), `acme`·`ldap_it`·`vcsim`(외부 도구 없음).
+- `upgrade.rs` `mixed_checks`: 섞인 판에서 `POST /network-zones`·영역 꼴 `POST /networks`가 409(`network-zones`), 커널 vxlan 서브넷
+  네트워크 만들기가 409(`kernel-ipam`).
+
+107-4(웹)에 넘길 것:
+- 새 오류 코드(웹 `errors.*` 아직 없음): `zone_in_use`(409, `details.networks`)·`zone_immutable`(409)·`zone_backing_in_use`(409)·
+  `zone_with_backing`(400)·`zone_not_found`(404)·`zone_unusable`(409, `details.reason`)·`ips_without_subnet`(400, 옛 `ips_without_sdn`
+  대신)·`cloud_init_managed_nic`(400, 옛 `cloud_init_sdn_nic` 대신). `kernel_dhcp_unsupported`는 `no_node` 문구 안의 까닭(괄호
+  `(kernel_dhcp_unsupported: …)` — `errors.ts`의 `noNode*` 덧붙임 표에 더할 것).
+- 영역 목록은 `GET /network-zones` → `{revision, items: NetworkZoneView[]}`, watch는 종류 `network-zone`(107-1).
+- 네트워크 만들기 요청: `{name, zone, tag?, spec: {subnets, folder}}`(`spec`은 없어도 됨). 웹 `ips_without_sdn`·`cloud_init_sdn_nic`
+  번역 키는 새 이름으로 옮길 것.
