@@ -734,15 +734,26 @@ impl VmSpec {
         self.placement.as_ref().is_some_and(|p| p.pinned)
     }
 
-    /// 보안 그룹을 건 **단순 네트워크** NIC가 있는지(`networks`는 클러스터의 네트워크). 이런 VM은 노드의 방화벽
-    /// (nftables)이 있는 노드에서만 돌고 켜기 직전에 그 규칙을 넣는다. SDN(OVN) 네트워크 NIC의 그룹은 OVN ACL이 집행하므로
-    /// 세지 않는다(계획 66 §11.4). 찾지 못한 네트워크의 NIC는 단순 NIC로 본다(막는 쪽).
+    /// 보안 그룹을 걸었거나 IPAM 주소(`ips`, 계획 107 §6 — 포트 보안)가 있는 **단순 네트워크** NIC가 있는지(`networks`는
+    /// 클러스터의 네트워크). 이런 VM은 노드의 방화벽(nftables)이 있는 노드에서만 돌고 켜기 직전에 그 규칙을 넣는다. SDN(OVN)
+    /// 네트워크 NIC의 그룹·포트 보안은 OVN이 집행하므로 세지 않는다(계획 66 §11.4). 찾지 못한 네트워크의 NIC는 단순 NIC로
+    /// 본다(막는 쪽).
     pub fn has_simple_firewall(&self, networks: &[crate::network::Network]) -> bool {
         self.nics.iter().any(|n| {
-            !n.security_groups.is_empty()
+            (!n.security_groups.is_empty() || !n.ips.is_empty())
                 && !networks
                     .iter()
                     .any(|net| net.name == n.network && net.spec.is_sdn())
+        })
+    }
+
+    /// 노드 내장 DHCP가 답할 NIC([`crate::network::NetworkSpec::kernel_dhcp`])가 있는지(계획 107 §5.3). 이런 VM은 기능
+    /// `kernel-dhcp`를 알리는 노드(Linux)에서만 돈다. 찾지 못한 네트워크의 NIC는 세지 않는다(주소를 줄 서브넷을 모른다).
+    pub fn has_kernel_dhcp(&self, networks: &[crate::network::Network]) -> bool {
+        self.nics.iter().any(|n| {
+            networks
+                .iter()
+                .any(|net| net.name == n.network && net.spec.kernel_dhcp(&n.ips).is_some())
         })
     }
 
@@ -2111,6 +2122,92 @@ mod tests {
         // SDN NIC의 그룹은 OVN이 집행한다.
         s.nics[1].network = "tenant".into();
         assert!(!s.has_simple_firewall(&networks));
+        // 계획 107 §6: 그룹이 없어도 주소가 있는 단순 NIC는 포트 보안을 건다. SDN NIC의 주소는 OVN 포트 보안이다.
+        s.nics[1].ips = vec!["10.0.0.5".parse().unwrap()];
+        assert!(!s.has_simple_firewall(&networks));
+        s.nics[0].ips = vec!["10.0.0.6".parse().unwrap()];
+        assert!(s.has_simple_firewall(&networks));
+    }
+
+    /// 계획 107 §5.3: 내장 DHCP NIC — 커널 네트워크의 DHCP 서브넷 주소만. 모르는 네트워크·SDN·DHCP 끔은 아님.
+    #[test]
+    fn has_kernel_dhcp_for_kernel_dhcp_subnets() {
+        let net = |name: &str, json: serde_json::Value| {
+            crate::resource::Resource::new(
+                name,
+                serde_json::from_value::<crate::network::NetworkSpec>(json).unwrap(),
+            )
+        };
+        let networks = [
+            net(
+                "lan",
+                serde_json::json!({"bridge": "vmbr0", "subnets": [{"cidr": "10.0.0.0/24"}]}),
+            ),
+            net(
+                "fixed",
+                serde_json::json!({"bridge": "vmbr0", "subnets": [{"cidr": "10.0.0.0/24", "dhcp": false}]}),
+            ),
+            net(
+                "tenant",
+                serde_json::json!({"sdn": {}, "subnets": [{"cidr": "10.0.0.0/24"}]}),
+            ),
+        ];
+        let mut s = sample();
+        s.nics[0].ips = vec!["10.0.0.5".parse().unwrap()];
+        for (network, want) in [
+            ("lan", true),
+            ("fixed", false),
+            ("tenant", false),
+            ("gone", false),
+        ] {
+            s.nics[0].network = network.into();
+            assert_eq!(s.has_kernel_dhcp(&networks), want, "{network}");
+        }
+        s.nics[0].network = "lan".into();
+        s.nics[0].ips.clear();
+        assert!(!s.has_kernel_dhcp(&networks));
+    }
+
+    #[test]
+    fn kernel_nics_with_addresses_need_the_firewall_and_maybe_kernel_dhcp() {
+        let net = |name: &str, spec: serde_json::Value| {
+            crate::resource::Resource::new(
+                name,
+                serde_json::from_value::<crate::network::NetworkSpec>(spec).unwrap(),
+            )
+        };
+        let networks = [
+            net(
+                "tenant",
+                serde_json::json!({"sdn": {}, "subnets": [{"cidr": "10.1.0.0/24"}]}),
+            ),
+            net(
+                "lan",
+                serde_json::json!({"bridge": "vmbr0", "subnets": [{"cidr": "10.2.0.0/24", "dhcp": false}]}),
+            ),
+            net(
+                "iso",
+                serde_json::json!({"vxlan": {"vni": 7}, "subnets": [{"cidr": "10.3.0.0/24"}, {"cidr": "fd00::/64"}]}),
+            ),
+        ];
+        let mut s = sample();
+        let on = |s: &mut VmSpec, network: &str, ips: &[&str]| {
+            s.nics[0].network = network.into();
+            s.nics[0].ips = ips.iter().map(|ip| ip.parse().unwrap()).collect();
+        };
+        // 주소 없는 커널 NIC·SDN NIC는 방화벽도 내장 DHCP도 필요 없다.
+        on(&mut s, "iso", &[]);
+        assert!(!s.has_simple_firewall(&networks) && !s.has_kernel_dhcp(&networks));
+        on(&mut s, "tenant", &["10.1.0.5"]);
+        assert!(!s.has_simple_firewall(&networks) && !s.has_kernel_dhcp(&networks));
+        // 고정 서브넷: 방화벽만
+        on(&mut s, "lan", &["10.2.0.5"]);
+        assert!(s.has_simple_firewall(&networks) && !s.has_kernel_dhcp(&networks));
+        // DHCP 서브넷(IPv4 기본 참): 둘 다. IPv6 주소만이면 내장 DHCP는 없다.
+        on(&mut s, "iso", &["10.3.0.5", "fd00::5"]);
+        assert!(s.has_simple_firewall(&networks) && s.has_kernel_dhcp(&networks));
+        on(&mut s, "iso", &["fd00::5"]);
+        assert!(s.has_simple_firewall(&networks) && !s.has_kernel_dhcp(&networks));
     }
 
     #[test]

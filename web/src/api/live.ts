@@ -46,6 +46,8 @@ export const VIEW_KINDS = [
   // 계획 76: 복구 계획(보호 상태는 리더가 status에 쓴다)과 DR 실행(엔진이 진행을 쓴다)
   "recovery-plan",
   "dr-run",
+  // 계획 107: 네트워크 영역(노드 준비·네트워크 수는 서버가 셈한 보기)
+  "network-zone",
 ] as const;
 export type ViewKind = (typeof VIEW_KINDS)[number];
 
@@ -84,7 +86,9 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "dr-run": [["dr-runs"], ["dr-plans"]],
   // VM 내보내기(계획 72)는 watch 종류가 아니다 — 내보내기·지우기 Task가 바뀌면 목록을 다시 읽는다.
   task: [["vm-exports"]],
-  network: [["network-topology"], ["load-balancers"], ...INVENTORY],
+  // 영역 보기의 네트워크 수는 네트워크에서 셈한다(계획 107). 노드 준비는 노드 사건마다 다시 읽지 않는다(잦다).
+  "network-zone": [["network-zones"]],
+  network: [["network-topology"], ["load-balancers"], ["network-zones"], ...INVENTORY],
   vm: [["network-topology"], ["floating-ips"], ...INVENTORY],
   "storage-pool": INVENTORY,
   folder: INVENTORY,

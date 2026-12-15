@@ -1132,7 +1132,7 @@ it("explains the network terms from the NIC pickers at the topic of the NIC's ne
   const nic = await openPicker(user, block("NIC 1 (tenant)"), "NIC 1 (tenant)");
   await user.click(within(nic).getByRole("button", { name: "Explain the terms" }));
   const sdn = await screen.findByRole("dialog", { name: guide });
-  expect(within(sdn).getByRole("tab", { name: "SDN (OVN)" })).toHaveAttribute(
+  expect(within(sdn).getByRole("tab", { name: "Overlay (SDN, OVN)" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

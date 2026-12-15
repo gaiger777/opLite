@@ -31,6 +31,20 @@ pub struct FirewallNic {
     pub audit_default_in: bool,
     /// 관측 NIC(계획 89-3 — `FlowWatch`가 덮거나 기록만 그룹을 건 NIC)면 무엇을 기록하나. 없으면 계획 89-2 전과 같은 글이다.
     pub observe: Option<Observe>,
+    /// 포트 보안(계획 107 §6 — IPAM 주소가 있는 커널 NIC). 없으면 계획 107 전과 같은 글이다.
+    pub port: Option<PortSecurity>,
+}
+
+/// 주소 있는 커널 NIC의 포트 보안(계획 107 §6): 나가기 체인 머리(MAC 검사 다음)에서 IPAM 주소가 아닌 보낸 주소(IPv4·ARP·
+/// IPv6)와, 내장 DHCP NIC면 브리지로 새는 DHCP 요청을 버린다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortSecurity {
+    /// NIC의 IPAM 주소(비지 않음)
+    pub ips: Vec<IpAddr>,
+    /// 내장 DHCP NIC: 게스트의 `udp dport 67`을 브리지로 넘기지 않는다(노드 DHCP가 tap에서 먼저 받는다 — §5.1).
+    pub dhcp_guard: bool,
+    /// 보안 그룹이 없는 NIC: 규칙 체인 없이 위 검사만 하고 받아들인다.
+    pub only: bool,
 }
 
 /// 관측 NIC의 기록(계획 89 §4.1): 판정 줄마다 앞에 같은 맞춤의 기록 줄(카운터 `fl_<tap>` + 상한 + NFLOG)을 둔다.
@@ -194,8 +208,9 @@ pub fn ruleset_with(
     }
     // 맵이 가리키는 체인, 훅 체인이 가리키는 맵을 먼저 적는다.
     for nic in &nics {
-        if let Some(observe) = nic.observe.as_ref().filter(|o| o.only) {
-            observe_only_chains(&mut out, nic, observe, limits);
+        let port_only = nic.port.as_ref().is_some_and(|p| p.only);
+        if port_only || nic.observe.as_ref().is_some_and(|o| o.only) {
+            only_chains(&mut out, nic, limits);
             continue;
         }
         // 규칙 `i`(그 방향의 체인)의 기록 문장: 기록만 규칙은 늘, 관측 NIC는 그 판정을 기록할 때
@@ -210,8 +225,9 @@ pub fn ruleset_with(
                 .then(|| log_statement(limits, tag, dir, counter.as_deref()))
         };
         out.push_str(&format!("\tchain o_{} {{\n", nic.tap));
+        out.push_str(&format!("\t\tether saddr != {} drop\n", nic.mac));
+        port_lines(&mut out, nic.port.as_ref());
         for line in [
-            &format!("ether saddr != {} drop", nic.mac),
             "meta protocol arp return",
             "ct state established,related return",
             "ct state invalid drop",
@@ -356,19 +372,68 @@ fn wants(log: LogPolicy, verdict: Verdict) -> bool {
     }
 }
 
-/// 그룹 없는 관측 NIC의 두 체인: 새 연결을 기록하고 모두 통과(나가기 `return` — 받는 NIC의 들어오기 검사가 남는다).
-fn observe_only_chains(out: &mut String, nic: &FirewallNic, observe: &Observe, limits: &LogLimits) {
+/// 포트 보안 줄(계획 107 §6, 나가기 체인의 MAC 검사 다음): 보낸 주소가 IPAM 주소가 아니면 버린다 — IPv4(0.0.0.0은 DHCP
+/// DISCOVER), ARP(0.0.0.0은 ARP 탐침), IPv6(링크 로컬·`::`는 이웃 찾기·DAD). 주소 체계는 다른 줄처럼 `meta protocol`로 본다.
+/// 내장 DHCP NIC는 DHCP 요청(`udp dport 67`)도 브리지로 넘기지 않는다.
+fn port_lines(out: &mut String, port: Option<&PortSecurity>) {
+    let Some(port) = port else {
+        return;
+    };
+    let list = |v4: bool, extra: &[&str]| -> String {
+        let mut items: Vec<String> = port
+            .ips
+            .iter()
+            .map(|a| a.to_canonical())
+            .filter(|a| a.is_ipv4() == v4)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|a| a.to_string())
+            .collect();
+        items.extend(extra.iter().map(|e| e.to_string()));
+        items.join(", ")
+    };
+    for line in [
+        format!(
+            "meta protocol ip ip saddr != {{ {} }} drop",
+            list(true, &["0.0.0.0"])
+        ),
+        format!(
+            "meta protocol arp arp saddr ip != {{ {} }} drop",
+            list(true, &["0.0.0.0"])
+        ),
+        format!(
+            "meta protocol ip6 ip6 saddr != {{ {} }} drop",
+            list(false, &["fe80::/10", "::"])
+        ),
+    ] {
+        out.push_str(&format!("\t\t{line}\n"));
+    }
+    if port.dhcp_guard {
+        out.push_str("\t\tudp dport 67 drop\n");
+    }
+}
+
+/// 그룹 없는 NIC의 두 체인: 포트 보안 NIC(`port.only`)는 MAC·포트 보안 검사를, 관측 NIC는 새 연결 기록을 하고 모두 통과
+/// (나가기 `return` — 받는 NIC의 들어오기 검사가 남는다).
+fn only_chains(out: &mut String, nic: &FirewallNic, limits: &LogLimits) {
     let tag = LogTag {
         verdict: Verdict::Observe,
         rule: RuleRef::Observe,
     };
     let counter = counter_name(&nic.tap);
+    let observe = nic.observe.as_ref().filter(|o| o.only);
     for (prefix, dir, verdict) in [
         ("o_", FlowDir::Out, "return"),
         ("i_", FlowDir::In, "accept"),
     ] {
         out.push_str(&format!("\tchain {prefix}{} {{\n", nic.tap));
-        if observe.log.allowed {
+        if dir == FlowDir::Out
+            && let Some(port) = &nic.port
+        {
+            out.push_str(&format!("\t\tether saddr != {} drop\n", nic.mac));
+            port_lines(out, Some(port));
+        }
+        if observe.is_some_and(|o| o.log.allowed) {
             out.push_str(&format!(
                 "\t\t{}\n",
                 log_statement(limits, &tag, dir, Some(&counter))
@@ -590,6 +655,7 @@ mod tests {
             audit: BTreeMap::new(),
             audit_default_in: false,
             observe: None,
+            port: None,
         }
     }
 
@@ -1074,5 +1140,105 @@ mod tests {
         );
         assert!(text.contains(&inn), "{text}");
         assert_eq!(text.matches("log prefix").count(), 2, "{text}");
+    }
+
+    fn port(ips: &[&str], dhcp_guard: bool, only: bool) -> Option<PortSecurity> {
+        Some(PortSecurity {
+            ips: ips.iter().map(|a| a.parse().unwrap()).collect(),
+            dhcp_guard,
+            only,
+        })
+    }
+
+    /// 계획 107 §6: 그룹 있는 NIC의 포트 보안 — MAC 검사 다음, ARP `return` 앞에 IPv4·ARP·IPv6 보낸 주소 검사와 DHCP 가드.
+    /// 들어오기 체인은 그대로다.
+    #[test]
+    fn port_security_heads_the_out_chain_of_a_grouped_nic() {
+        let mut n = nic("op0n0", "52:54:00:aa:bb:cc", vec![]);
+        n.port = port(&["10.0.0.6", "2001:db8::5", "10.0.0.5"], true, false);
+        let text = ruleset("abc", &[n], &[]);
+        let expected = format!(
+            "{HEAD}table bridge opl_abc {{\n\
+             \tchain o_op0n0 {{\n\
+             \t\tether saddr != 52:54:00:aa:bb:cc drop\n\
+             \t\tmeta protocol ip ip saddr != {{ 10.0.0.5, 10.0.0.6, 0.0.0.0 }} drop\n\
+             \t\tmeta protocol arp arp saddr ip != {{ 10.0.0.5, 10.0.0.6, 0.0.0.0 }} drop\n\
+             \t\tmeta protocol ip6 ip6 saddr != {{ 2001:db8::5, fe80::/10, :: }} drop\n\
+             \t\tudp dport 67 drop\n\
+             \t\tmeta protocol arp return\n\
+             \t\tct state established,related return\n\
+             \t\tct state invalid drop\n\
+             \t}}\n\
+             \tchain i_op0n0 {{\n{IN_HEAD}\t\tdrop\n\t}}\n"
+        );
+        assert!(text.starts_with(&expected), "{text}");
+    }
+
+    /// IPv4만·가드 없음(고정 주소 서브넷): IPv6은 링크 로컬·`::`만, 가드 줄 없음
+    #[test]
+    fn port_security_without_ipv6_addresses_or_guard() {
+        let mut n = nic("op0n0", "52:54:00:aa:bb:cc", vec![]);
+        n.port = port(&["192.168.10.20"], false, false);
+        let text = ruleset("abc", &[n], &[]);
+        assert!(
+            text.contains(
+                "\t\tether saddr != 52:54:00:aa:bb:cc drop\n\
+                 \t\tmeta protocol ip ip saddr != { 192.168.10.20, 0.0.0.0 } drop\n\
+                 \t\tmeta protocol arp arp saddr ip != { 192.168.10.20, 0.0.0.0 } drop\n\
+                 \t\tmeta protocol ip6 ip6 saddr != { fe80::/10, :: } drop\n\
+                 \t\tmeta protocol arp return\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("dport 67"), "{text}");
+    }
+
+    /// 그룹 없는 주소 NIC: 검사만 하고 받아들인다(규칙·기본 막기 없음). 관측만 NIC와 함께면 검사 뒤 기록한다. 그룹·주소가
+    /// 없는 NIC의 글은 그대로다.
+    #[test]
+    fn port_only_nics_check_and_pass() {
+        let mut n = nic("op0n0", "52:54:00:aa:bb:cc", vec![]);
+        n.port = port(&["10.0.0.5"], true, true);
+        let text = ruleset("abc", std::slice::from_ref(&n), &[]);
+        let checks = "\t\tether saddr != 52:54:00:aa:bb:cc drop\n\
+             \t\tmeta protocol ip ip saddr != { 10.0.0.5, 0.0.0.0 } drop\n\
+             \t\tmeta protocol arp arp saddr ip != { 10.0.0.5, 0.0.0.0 } drop\n\
+             \t\tmeta protocol ip6 ip6 saddr != { fe80::/10, :: } drop\n\
+             \t\tudp dport 67 drop\n";
+        let expected = format!(
+            "{HEAD}table bridge opl_abc {{\n\
+             \tchain o_op0n0 {{\n{checks}\t\treturn\n\t}}\n\
+             \tchain i_op0n0 {{\n\t\taccept\n\t}}\n\
+             \tmap out_nics {{\n\
+             \t\ttype ifname : verdict\n\
+             \t\telements = {{ \"op0n0\" : jump o_op0n0 }}\n\
+             \t}}\n\
+             \tmap in_nics {{\n\
+             \t\ttype ifname : verdict\n\
+             \t\telements = {{ \"op0n0\" : jump i_op0n0 }}\n\
+             \t}}\n\
+             {HOOKS}}}\n"
+        );
+        assert_eq!(text, expected);
+        n.observe = Some(Observe {
+            log: LogPolicy::default(),
+            tags: Vec::new(),
+            only: true,
+        });
+        let text = ruleset("abc", &[n], &[]);
+        let log = |dir: &str| {
+            format!(
+                "\t\tct state new counter name \"fl_op0n0\" limit rate 200/second burst 100 packets log prefix \"ov1:o:observe {dir}\" group 4211 snaplen 128\n"
+            )
+        };
+        let expected = format!(
+            "{HEAD}table bridge opl_abc {{\n\
+             \tcounter fl_op0n0 {{\n\t}}\n\
+             \tchain o_op0n0 {{\n{checks}{}\t\treturn\n\t}}\n\
+             \tchain i_op0n0 {{\n{}\t\taccept\n\t}}\n",
+            log("out"),
+            log("in"),
+        );
+        assert!(text.starts_with(&expected), "{text}");
     }
 }

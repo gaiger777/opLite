@@ -126,6 +126,9 @@ impl From<ClusterError> for ApiError {
                             "physnet" => "physnet_conflict",
                             "router-net" => "network_in_use",
                             "fip-nic" => "fip_in_use",
+                            // 계획 107: 같은 VNI의 VXLAN 네트워크, 같은 뒷받침의 영역
+                            "vni" => "vni_in_use",
+                            "zone-backing" => "zone_backing_in_use",
                             // 계획 67: 같은 원본·VM·다리 대상의 끝나지 않은 옮기기(리뷰 1 I1)
                             "migration-source" | "migration-vm" | "migration-target" => {
                                 "migration_overlap"

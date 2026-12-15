@@ -2,6 +2,7 @@
 //! API가 동시에 같은 값을 써도 하나만 성공한다.
 
 use orbivisor_types::folder::FolderSpec;
+use orbivisor_types::network_zone::NetworkZoneSpec;
 use orbivisor_types::resource::Kind;
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub(crate) const SHARED_IP_KINDS: [Kind; 4] =
 /// 계획 72: VMware 이전 항목의 원본 VM `vmware-vm`(`instance_uuid` — 한 원본 VM은 끝나지 않은 항목 하나에만. 끝난 항목
 /// `finalized`·`reverted`·`cancelled`는 잡지 않아 같은 VM을 새 계획에 넣을 수 있다).
 /// 계획 76: 도는(`running`) DR 실행의 계획 `dr-run`(계획 id — 한 복구 계획에 실행 하나).
+/// 계획 107: 네트워크 영역의 뒷받침 `zone-backing`(`ZoneBacking::key` — 한 뒷받침에 영역 하나), VXLAN 네트워크의 `vni`.
 pub(crate) fn exclusive_values(
     kind: Kind,
     spec: &Value,
@@ -122,11 +124,24 @@ pub(crate) fn exclusive_values(
         }
         Kind::Network => {
             let provider = &spec["sdn"]["provider"];
-            return match (provider["physnet"].as_str(), provider["vlan"].as_u64()) {
+            let mut values = match (provider["physnet"].as_str(), provider["vlan"].as_u64()) {
                 (Some(p), Some(vlan)) => vec![("physnet", format!("{p}/{vlan}"))],
                 (Some(p), None) => vec![("physnet", format!("{p}/flat"))],
                 _ => Vec::new(),
             };
+            // 계획 107 §3: VXLAN 네트워크의 VNI도 하나뿐이다(API 검사만으로는 동시 만들기가 샜다).
+            values.extend(
+                spec["vxlan"]["vni"]
+                    .as_u64()
+                    .map(|v| ("vni", v.to_string())),
+            );
+            return values;
+        }
+        Kind::NetworkZone => {
+            // 풀 수 없는 영역 스펙은 API가 쓰지 않는다. 겹침 검사에서는 없는 것으로 본다.
+            return NetworkZoneSpec::deserialize(spec)
+                .map(|z| vec![("zone-backing", z.backing.key())])
+                .unwrap_or_default();
         }
         Kind::BackupStore => {
             return orbivisor_types::backup_store::store_target_key_value(spec)
@@ -383,6 +398,32 @@ mod tests {
         // 오버레이·브리지 네트워크는 값이 없다(지금 그대로).
         assert!(values(Kind::Network, &json!({"sdn": {}})).is_empty());
         assert!(values(Kind::Network, &json!({"bridge": "vmbr0"})).is_empty());
+    }
+
+    /// 계획 107: 영역의 뒷받침(`zone-backing`)과 VXLAN 네트워크의 VNI(`vni`)
+    #[test]
+    fn extracts_zone_backings_and_vnis() {
+        for (backing, key) in [
+            (json!({"kind": "bridge", "bridge": "vmbr0"}), "bridge/vmbr0"),
+            (json!({"kind": "vxlan"}), "vxlan"),
+            (json!({"kind": "overlay"}), "overlay"),
+            (json!({"kind": "physnet", "physnet": "ext"}), "physnet/ext"),
+        ] {
+            assert_eq!(
+                values(Kind::NetworkZone, &json!({"backing": backing, "mtu": 1400})),
+                vec![("zone-backing", key.to_string())]
+            );
+        }
+        // 풀 수 없는 영역은 값이 없다.
+        assert!(values(Kind::NetworkZone, &json!({"backing": {"kind": "evpn"}})).is_empty());
+        assert_eq!(
+            values(
+                Kind::Network,
+                &json!({"vxlan": {"vni": 16777215}, "mtu": 1400})
+            ),
+            vec![("vni", "16777215".to_string())]
+        );
+        assert!(values(Kind::Network, &json!({"bridge": "vmbr0", "vlan": 100})).is_empty());
     }
 
     /// 계획 67: 부하 분산기의 주소·리스너, 끝나지 않은 네트워크 옮기기의 원본·VM

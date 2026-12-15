@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { NetworkGuideButton } from "@/networks/guide/NetworkGuideButton";
-import { sdnNetworkNamed } from "@/sdn/ips";
+import { ipamNetwork, isSdnNetwork, subnetModes } from "@/sdn/ips";
 import { hasQos, MAX_NICS, type NicRow, type QosRow, type VmFormValues } from "@/vms/form";
 import { type DeviceMode, liveRemovable, savedCount } from "@/vms/hotplug";
 
@@ -95,7 +95,10 @@ export function NicsSection({
         {values.nics.map((nic, i) => {
           // 도는 장치: 네트워크·모델·MAC은 바꾸지 못한다(보안 그룹은 된다).
           const fixed = mode === "restart" || (live && i < savedRows);
-          const sdn = sdnNetworkNamed(networks, nic.network);
+          const net = networks?.find((n) => n.name === nic.network);
+          const sdn = isSdnNetwork(net);
+          // 서브넷이 있는 네트워크(SDN이든 아니든 — 계획 107)는 주소를 네트워크가 정한다: 주소 칸이 보인다.
+          const ipam = ipamNetwork(net);
           // 켜진 VM의 저장된 NIC(같은 MAC·네트워크)는 주소를 바꿀 수 없다. 주소가 하나도 없던 NIC에는 줄 수 있다(그 포트는
           // 꺼져 있었다 — 서버 `check_running_ips`, 리뷰 2 N-4).
           const savedNic = saved.find(
@@ -179,7 +182,7 @@ export function NicsSection({
               >
                 <X />
               </Button>
-              {sdn && (
+              {ipam && (
                 <div className="col-span-full flex flex-col gap-1.5">
                   {!template && (
                     <Field
@@ -208,6 +211,20 @@ export function NicsSection({
                         />
                       )}
                     </Field>
+                  )}
+                  {subnetModes(net).length > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("vmForm.nicSubnets", {
+                        subnets: subnetModes(net)
+                          .map((m) =>
+                            t("vmForm.nicSubnet", {
+                              cidr: m.cidr,
+                              mode: t(m.dhcp ? "vmForm.subnetDhcp" : "vmForm.subnetStatic"),
+                            }),
+                          )
+                          .join(", "),
+                      })}
+                    </p>
                   )}
                   <p className="text-xs text-muted-foreground">{t("vmForm.sdnPortSecurity")}</p>
                 </div>

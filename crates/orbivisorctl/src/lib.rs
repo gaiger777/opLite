@@ -48,6 +48,7 @@ mod vmware;
 mod volume;
 #[cfg(test)]
 mod web_cross;
+mod zone;
 
 pub use cli::run;
 pub use client::Client;

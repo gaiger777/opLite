@@ -336,6 +336,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // SDN 네트워크의 서브넷 바꾸기와 주소 목록(계획 65): 그 네트워크의 `network.config`·읽기
     ("PATCH", "/networks/{key}", Object(Network, NetworkConfig)),
     ("GET", "/networks/{key}/ips", Read(Network)),
+    // 네트워크 영역(계획 107): 읽기는 루트 `system.read`·공간 구성원, 쓰기는 기능 → 루트 `cluster.admin` 차례라 핸들러가 본다.
+    ("GET", "/network-zones", Handler),
+    ("POST", "/network-zones", Handler),
+    ("GET", "/network-zones/{key}", Handler),
+    ("PUT", "/network-zones/{key}", Handler),
+    ("DELETE", "/network-zones/{key}", Handler),
     // 토폴로지(계획 67 §12): 읽을 수 있는 것만 그린다(핸들러)
     ("GET", "/network-topology", List),
     // 내 네트워크를 남의 라우터에서 떼기(계획 66 리뷰 2 I-2): 그 네트워크의 `network.config`

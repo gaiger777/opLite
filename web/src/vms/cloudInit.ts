@@ -164,9 +164,9 @@ function sameNet(a: NetRow, b: NetRow): boolean {
 }
 
 /**
- * 입력을 VM spec의 `cloud_init`으로. 꺼져 있으면 undefined. 빈 칸은 보내지 않는다. `sdn[i]`가 참인 NIC(SDN 네트워크,
- * 계획 65)는 주소를 IPAM이 정하므로 빈 항목 `{}`만 보낸다(서버는 그 자리에 다른 것을 받지 않는다 — 400
- * `cloud_init_sdn_nic`).
+ * 입력을 VM spec의 `cloud_init`으로. 꺼져 있으면 undefined. 빈 칸은 보내지 않는다. `sdn[i]`가 참인 NIC(주소를 네트워크가
+ * 관리 — SDN 네트워크(계획 65)나 서브넷이 있는 네트워크(계획 107))는 주소를 IPAM이 정하므로 빈 항목 `{}`만 보낸다(서버는 그
+ * 자리에 다른 것을 받지 않는다 — 400 `cloud_init_managed_nic`).
  */
 export function toCloudInit(
   v: CloudInitValues,

@@ -154,6 +154,17 @@ var Kinds = []*Kind{
 		Excluded: folderExcluded,
 	},
 	{
+		TypeName:    "network_zone",
+		Manifest:    "NetworkZone",
+		Description: "A network zone (like a Proxmox SDN zone): where networks are laid out — a Linux bridge on every node (VLANs), kernel VXLAN, the OVN overlay or an OVN physical network. Networks are still declared with their backing fields (`orbivisor_network`); the zone is the network's when the backing matches. One zone per backing; the cluster makes zones for existing networks on its own.",
+		Fields: []Field{
+			{Name: "backing", Type: Dynamic, Required: true, Replace: true, Description: "Backing: `{ kind = \"bridge\", bridge = \"vmbr0\" }`, `{ kind = \"vxlan\" }`, `{ kind = \"overlay\" }` or `{ kind = \"physnet\", physnet = \"ext\" }`. Changing it replaces the zone, which fails while it has networks."},
+			{Name: "description", Type: String},
+			{Name: "mtu", Type: Int, Description: "Default MTU of new networks (vxlan and overlay zones, 1280-9000)."},
+			{Name: "tags", Type: Dynamic, Description: "Range new networks pick their tag from when none is given: `{ start = 1000, end = 1999 }` (VNIs in a vxlan zone, VLANs in bridge and physnet zones)."},
+		},
+	},
+	{
 		TypeName:    "router",
 		Manifest:    "Router",
 		Description: "An SDN router: interfaces on SDN networks, an external gateway and static routes.",

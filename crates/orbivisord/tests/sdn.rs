@@ -2893,6 +2893,7 @@ async fn security_section(d: &Daemon, tag: &str) {
             audit: Default::default(),
             audit_default_in: false,
             observe: None,
+            port: None,
         };
         let text = orbivisor_driver::firewall::ruleset("sgcmp", &[nic], &[]);
         let mut child = Command::new("nft")

@@ -29,6 +29,13 @@ export function validBridge(name: string): boolean {
   );
 }
 
+/** 노드가 알린 브리지(VXLAN·physnet 관리 이름과 OVN 통합 브리지는 뺌 — 쓸 수 없다) */
+export function knownBridges(nodes: readonly Node[]): string[] {
+  return [...new Set(nodes.flatMap((n) => n.status.bridges.map((b) => b.name)))]
+    .filter((b) => !managedName(b) && b !== OVN_BRIDGE)
+    .sort();
+}
+
 /** OVN 통합 브리지(서버의 `OVN_BRIDGE`) */
 const OVN_BRIDGE = "br-int";
 

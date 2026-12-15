@@ -446,20 +446,20 @@ async fn subnets_change_and_addresses_are_listed() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // 단순 네트워크는 바꾸지 못하고 주소 목록이 없다.
+    // 서브넷 없는 단순 네트워크는 주소 목록이 없다. 계획 107부터 서브넷은 단순 네트워크도 바꾼다(tests/network_zones.rs).
     admin
         .post(
             "/networks",
             json!({ "name": "ov", "spec": { "vxlan": { "vni": 5 } } }),
         )
         .await;
+    let (status, body) = admin.get("/networks/ov/ips").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "network_immutable", "{body}");
     let (status, body) = admin
         .patch("/networks/ov", json!({ "subnets": [] }), None)
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "network_immutable", "{body}");
-    let (status, _) = admin.get("/networks/ov/ips").await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

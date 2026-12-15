@@ -129,6 +129,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NetworkCmd,
     },
+    /// 네트워크 영역(계획 107): 네트워크가 펼쳐지는 곳 — 노드의 Linux 브리지(VLAN)·커널 VXLAN·OVN 오버레이·OVN 물리망.
+    /// 네트워크는 `network create NAME --zone Z`로 영역 안에 만든다. 이미 있는 네트워크의 영역은 리더가 만든다.
+    Zone {
+        #[command(subcommand)]
+        cmd: crate::zone::ZoneCmd,
+    },
     /// SDN 라우터(계획 66): 오버레이 SDN 네트워크를 잇고 공급자 네트워크로 나가는 OVN 분산 라우터, 게이트웨이 HA, SNAT
     Router {
         #[command(subcommand)]
@@ -1922,17 +1928,17 @@ enum NetworkCmd {
     Get {
         network: String,
     },
-    /// 노드에 있는 Linux 브리지를 가리키는 네트워크, VXLAN 네트워크, SDN(OVN) 네트워크를 만든다.
+    /// 네트워크를 만든다: 영역 안에(`--zone`, 계획 107) 또는 뒷받침을 직접(`--bridge`·`--vxlan`·`--sdn`).
     Create(NetworkCreate),
     Delete {
         network: String,
     },
-    /// SDN 네트워크의 서브넷
+    /// 네트워크의 서브넷(SDN, 계획 107부터 브리지·VXLAN도)
     Subnet {
         #[command(subcommand)]
         cmd: SubnetCmd,
     },
-    /// SDN 네트워크의 주소(서브넷 사용, NIC마다 주소와 OVN 포트 상태)
+    /// 서브넷이 있는 네트워크의 주소(서브넷 사용, NIC마다 주소와 SDN이면 OVN 포트 상태)
     Ips(NetworkIps),
     /// 단순 네트워크(브리지·VLAN·VXLAN)의 VM NIC를 SDN 네트워크로 옮긴다(계획 67): 계획을 보이고 시작한다.
     Migrate(crate::migration::MigrateArgs),
@@ -1950,9 +1956,15 @@ enum NetworkCmd {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("kind").required(true).args(["bridge", "vxlan", "sdn"])))]
+#[command(group(ArgGroup::new("kind").required(true).args(["zone", "bridge", "vxlan", "sdn"])))]
 struct NetworkCreate {
     name: String,
+    /// 네트워크 영역(`zone list`, 계획 107). 서버가 영역의 뒷받침과 `--tag`로 펼친다.
+    #[arg(long, conflicts_with_all = ["vlan", "provider"])]
+    zone: Option<String>,
+    /// 영역 안의 태그: 브리지·물리망 영역은 VLAN(없으면 태그 없음), VXLAN 영역은 VNI(없으면 영역 범위의 빈 VNI)
+    #[arg(long, requires = "zone", conflicts_with_all = ["bridge", "vxlan", "sdn"])]
+    tag: Option<u32>,
     /// 브리지 이름(예: vmbr0). 이 네트워크를 쓰는 VM은 이 브리지가 있는 노드에서만 돈다.
     #[arg(long)]
     bridge: Option<String>,
@@ -1965,17 +1977,17 @@ struct NetworkCreate {
     /// SDN(OVN) 네트워크: OVN 논리 스위치(Geneve). `sdn init`으로 OVN을 세운 뒤 만든다.
     #[arg(long, conflicts_with = "vlan")]
     sdn: bool,
-    /// SDN 네트워크의 서브넷 `CIDR[,gateway=IP][,dhcp=on|off][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
-    /// [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]`(IPv4·IPv6 하나씩까지). NIC는 서브넷에서 주소를 받는다(IPv4는
-    /// OVN DHCP, `ipv6-mode`가 있으면 라우터의 RA·DHCPv6). `floating`은 공급자 네트워크의 라우터 외부 주소·유동 IP 풀이다.
-    #[arg(long = "subnet", value_name = "CIDR[,OPTION=VALUE...]", requires = "sdn",
-        value_parser = crate::sdn::parse_subnet)]
+    /// 서브넷 `CIDR[,dhcp|static][,gw=IP][,dns=IP+IP][,pool=A-B+C-D][,floating=A-B+C-D]
+    /// [,ipv6-mode=slaac|dhcpv6-stateful|dhcpv6-stateless]`(IPv4·IPv6 하나씩까지). NIC는 서브넷에서 주소를 받는다(SDN은 OVN
+    /// DHCP, 브리지·VXLAN은 내장 DHCP(`dhcp`) 또는 cloud-init 고정 주소(`static`) — IPv6는 고정만). `ipv6-mode`가 있으면
+    /// 라우터의 RA·DHCPv6, `floating`은 공급자 네트워크의 라우터 외부 주소·유동 IP 풀이다.
+    #[arg(long = "subnet", value_name = "CIDR[,OPTION...]", value_parser = crate::sdn::parse_subnet)]
     subnets: Vec<orbivisor_types::network::Subnet>,
     /// 공급자(외부) SDN 네트워크: 노드의 물리 망 PHYSNET(`node sdn --physnet`)에 붙는다. `:VLAN`이 없으면 태그 없음(flat).
     /// admin만 만든다. 서브넷의 DHCP는 기본 꺼짐, MTU는 기본 1500.
     #[arg(long, value_name = "PHYSNET[:VLAN]", requires = "sdn", value_parser = parse_provider)]
     provider: Option<Value>,
-    /// VXLAN·SDN 네트워크의 MTU(1280-9000, 기본 VXLAN 1450·SDN 1442·공급자 1500)
+    /// VXLAN·SDN 네트워크의 MTU(1280-9000, 기본 영역 MTU, 없으면 VXLAN 1450·SDN 1442·공급자 1500)
     #[arg(long, conflicts_with = "bridge")]
     mtu: Option<u16>,
     /// 넣을 폴더(경로 `/teamA/prod`나 id). 없으면 트리의 맨 위다(루트에 만들 권한이 없으면 400 `folder_required`).
@@ -1999,6 +2011,13 @@ fn parse_provider(s: &str) -> Result<Value, String> {
 /// `network create`의 요청 본문(`POST /networks`). 주지 않은 값은 보내지 않는다.
 fn network_create_body(c: &NetworkCreate) -> Value {
     let mut spec = serde_json::Map::new();
+    let mut body = json!({ "name": c.name });
+    if let Some(zone) = &c.zone {
+        body["zone"] = json!(zone);
+        if let Some(tag) = c.tag {
+            body["tag"] = json!(tag);
+        }
+    }
     if let Some(bridge) = &c.bridge {
         spec.insert("bridge".into(), json!(bridge));
     }
@@ -2021,7 +2040,8 @@ fn network_create_body(c: &NetworkCreate) -> Value {
     if let Some(mtu) = c.mtu {
         spec.insert("mtu".into(), json!(mtu));
     }
-    json!({ "name": c.name, "spec": spec })
+    body["spec"] = Value::Object(spec);
+    body
 }
 
 #[derive(Subcommand)]
@@ -8278,7 +8298,14 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             NetworkCmd::List(filter) => {
                 let list = client.get("/networks").await?;
                 let list = filter.apply(&client, "network", list).await?;
-                print_list(out, json_out, &list, NETWORK_HEADERS, network_row)?;
+                let zones = if json_out {
+                    Default::default()
+                } else {
+                    crate::zone::names_by_key(&client).await
+                };
+                print_list(out, json_out, &list, NETWORK_HEADERS, |n| {
+                    network_row(n, &zones)
+                })?;
             }
             NetworkCmd::Get { network } => print_json(
                 out,
@@ -8685,6 +8712,7 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
         Cmd::NodeGroup { cmd } => {
             Box::pin(crate::node_group::node_group(&client, cmd, json_out, out)).await?
         }
+        Cmd::Zone { cmd } => Box::pin(crate::zone::zone(&client, cmd, json_out, out)).await?,
         Cmd::Security { cmd } => crate::security::security(&client, cmd, json_out, out).await?,
         Cmd::KeyProvider { cmd } => {
             Box::pin(crate::key_provider::key_provider(
@@ -11837,21 +11865,30 @@ fn node_roles_cell(spec: &Value) -> String {
 }
 
 /// `network list`의 열
-const NETWORK_HEADERS: &[&str] = &["NAME", "TYPE", "BRIDGE", "VLAN/VNI", "MTU", "SUBNETS"];
+const NETWORK_HEADERS: &[&str] = &[
+    "NAME", "ZONE", "TYPE", "BRIDGE", "VLAN/VNI", "MTU", "SUBNETS",
+];
 
 /// VXLAN 네트워크의 기본 MTU(서버의 `DEFAULT_VXLAN_MTU`)
 const DEFAULT_VXLAN_MTU: u64 = 1450;
 
-/// `network list`의 한 행. VXLAN 네트워크의 브리지는 opld가 만드는 `oplv<vni>`다.
-fn network_row(n: &Value) -> Vec<String> {
+/// `network list`의 한 행. 영역은 `zones`(뒷받침 열쇠 → 영역 이름, 계획 107)에서 찾는다. VXLAN 네트워크의 브리지는 opld가
+/// 만드는 `oplv<vni>`다.
+fn network_row(n: &Value, zones: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     let spec = &n["spec"];
+    let subnets: Vec<String> = spec["subnets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| cell(&s["cidr"]))
+        .collect();
+    let subnets = if subnets.is_empty() {
+        "-".to_string()
+    } else {
+        subnets.join(",")
+    };
+    let zone = crate::zone::zone_of(n, zones);
     if spec["sdn"].is_object() {
-        let subnets: Vec<String> = spec["subnets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|s| cell(&s["cidr"]))
-            .collect();
         // 공급자 네트워크(계획 66): VLAN/VNI 칸에 `physnet[:vlan]`
         let provider = &spec["sdn"]["provider"];
         let (kind, vlan, mtu) = if provider.is_object() {
@@ -11865,20 +11902,18 @@ fn network_row(n: &Value) -> Vec<String> {
         };
         return vec![
             cell(&n["name"]),
+            zone,
             kind.into(),
             "br-int".into(),
             vlan,
             spec["mtu"].as_u64().unwrap_or(mtu).to_string(),
-            if subnets.is_empty() {
-                "-".into()
-            } else {
-                subnets.join(",")
-            },
+            subnets,
         ];
     }
     let mut row = match spec["vxlan"]["vni"].as_u64() {
         Some(vni) => vec![
             cell(&n["name"]),
+            zone,
             "vxlan".into(),
             format!("oplv{vni}"),
             vni.to_string(),
@@ -11889,13 +11924,14 @@ fn network_row(n: &Value) -> Vec<String> {
         ],
         None => vec![
             cell(&n["name"]),
+            zone,
             "bridge".into(),
             cell(&spec["bridge"]),
             cell(&spec["vlan"]),
             "-".into(),
         ],
     };
-    row.push("-".into());
+    row.push(subnets);
     row
 }
 
@@ -15248,16 +15284,45 @@ mod tests {
             &["--sdn", "--vxlan", "100"],
             &["--sdn", "--vlan", "10"],
             &["--sdn", "--subnet", "10.0.0.0/24,bad=1"],
+            &["--zone", "lan", "--bridge", "vmbr0"],
+            &["--zone", "lan", "--vlan", "10"],
+            &["--tag", "10", "--bridge", "vmbr0"],
         ] {
             assert!(create(args).is_err(), "{args:?}");
         }
+        // 계획 107: 영역 꼴(spec에는 서브넷·MTU만), 커널 네트워크 서브넷
+        assert_eq!(
+            create(&["--zone", "bridge-vmbr0", "--tag", "20"]).unwrap(),
+            json!({ "name": "lan", "zone": "bridge-vmbr0", "tag": 20, "spec": {} })
+        );
+        assert_eq!(
+            create(&[
+                "--zone",
+                "vxlan",
+                "--subnet",
+                "10.9.0.0/24,static,gw=10.9.0.1,dns=10.9.0.53"
+            ])
+            .unwrap(),
+            json!({ "name": "lan", "zone": "vxlan", "spec": { "subnets": [{
+                "cidr": "10.9.0.0/24", "dhcp": false, "gateway": "10.9.0.1", "dns_servers": ["10.9.0.53"]
+            }] } })
+        );
+        assert_eq!(
+            create(&["--bridge", "vmbr0", "--subnet", "192.168.0.0/24,dhcp"]).unwrap(),
+            json!({ "name": "lan", "spec": { "bridge": "vmbr0",
+                "subnets": [{ "cidr": "192.168.0.0/24", "dhcp": true }] } })
+        );
     }
 
-    /// 종류, 붙는 브리지(VXLAN은 관리 이름), VLAN이나 VNI, VXLAN MTU(없으면 기본값)
+    /// 영역, 종류, 붙는 브리지(VXLAN은 관리 이름), VLAN이나 VNI, VXLAN MTU(없으면 기본값), 서브넷(커널 네트워크도)
     #[test]
     fn network_list_shows_kind_bridge_and_mtu() {
+        let zones = std::collections::BTreeMap::from([
+            ("bridge/vmbr0".to_string(), "bridge-vmbr0".to_string()),
+            ("vxlan".to_string(), "vxlan".to_string()),
+        ]);
         let rows: Vec<_> = [
-            json!({ "name": "lan", "spec": { "bridge": "vmbr0" } }),
+            json!({ "name": "lan", "spec": { "bridge": "vmbr0", "subnets": [{ "cidr": "10.1.0.0/24" }] } }),
             json!({ "name": "dmz", "spec": { "bridge": "vmbr0", "vlan": 20 } }),
             json!({ "name": "ov", "spec": { "vxlan": { "vni": 100 } } }),
             json!({ "name": "jumbo", "spec": { "vxlan": { "vni": 7 }, "mtu": 8950 } }),
@@ -15266,18 +15331,18 @@ mod tests {
             ] } }),
         ]
         .iter()
-        .map(network_row)
+        .map(|n| network_row(n, &zones))
         .collect();
         let mut out = Vec::new();
         table(&mut out, NETWORK_HEADERS, &rows).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "NAME   TYPE    BRIDGE   VLAN/VNI  MTU   SUBNETS\n\
-             lan    bridge  vmbr0    -         -     -\n\
-             dmz    bridge  vmbr0    20        -     -\n\
-             ov     vxlan   oplv100  100       1450  -\n\
-             jumbo  vxlan   oplv7    7         8950  -\n\
-             t      sdn     br-int   -         1442  10.0.0.0/24,fd00::/64\n"
+            "NAME   ZONE          TYPE    BRIDGE   VLAN/VNI  MTU   SUBNETS\n\
+             lan    bridge-vmbr0  bridge  vmbr0    -         -     10.1.0.0/24\n\
+             dmz    bridge-vmbr0  bridge  vmbr0    20        -     -\n\
+             ov     vxlan         vxlan   oplv100  100       1450  -\n\
+             jumbo  vxlan         vxlan   oplv7    7         8950  -\n\
+             t      -             sdn     br-int   -         1442  10.0.0.0/24,fd00::/64\n"
         );
     }
 

@@ -17,7 +17,7 @@ import { SdnLine } from "@/settings/SetupSdnLine";
 import { resetTasks } from "@/tasks/tasks";
 import { expectNoAxeViolations } from "@/test/axe";
 import { choose, openPanel } from "@/test/composer";
-import { readyChassis, sdnNode, sdnTask, sdnView } from "@/test/fixtures";
+import { readyChassis, sdnNode, sdnTask, sdnView, zoneView } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 
@@ -414,10 +414,22 @@ describe("setup guide SDN line", () => {
   });
 });
 
-it("picks SDN as the network type in the setup guide once SDN is ready", async () => {
+it("picks the overlay zone in the setup guide once SDN is ready", async () => {
   const a = node(1, readyChassis(1, "leader"));
   mockLists({ node: [a], network: [] });
-  server.use(http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([a], [a]))));
+  // 계획 107: 종류 대신 영역 — 쓸 수 있는 오버레이 영역이 있으면 그것
+  server.use(
+    http.get(apiUrl("/sdn"), () => HttpResponse.json(sdnView([a], [a]))),
+    http.get(apiUrl("/network-zones"), () =>
+      HttpResponse.json({
+        revision: 1,
+        items: [
+          zoneView("bridge-vmbr0", { kind: "bridge", bridge: "vmbr0" }),
+          zoneView("overlay", { kind: "overlay" }),
+        ],
+      }),
+    ),
+  );
   renderPage(
     <SetupModeProvider>
       <NetworksPage />
@@ -425,7 +437,7 @@ it("picks SDN as the network type in the setup guide once SDN is ready", async (
     { path: "/networks", url: "/networks?create=1&setup=network" },
   );
   await screen.findByRole("dialog", { name: "Create a network" });
-  expect(screen.getByRole("button", { name: "Type: SDN (OVN)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Zone: overlay · Overlay (OVN)" })).toBeInTheDocument();
 });
 
 it("marks the automatic connector install in the node list", async () => {

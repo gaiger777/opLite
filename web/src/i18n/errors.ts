@@ -28,11 +28,21 @@ function isConflicts(details: unknown): details is { conflicts: string[] } {
   return Array.isArray(c) && c.every((f) => typeof f === "string");
 }
 
-/** 기밀 VM 배치 까닭 표시(서버 `scheduler::not_confidential`)와 덧붙일 문구 */
-const CONFIDENTIAL_REASONS = [
+/**
+ * 배치 까닭 표시와 덧붙일 문구: 기밀 VM(서버 `scheduler::not_confidential`, 계획 106)과 내장 DHCP(`scheduler::no_kernel_dhcp`,
+ * 계획 107 — 표시는 `(kernel_dhcp_unsupported: …)`)
+ */
+const NO_NODE_REASONS = [
   ["(not_confidential_capable)", "errors.noNodeConfidential"],
   ["(confidential_slots_full)", "errors.noNodeConfidentialSlots"],
+  ["(kernel_dhcp_unsupported", "errors.noNodeKernelDhcp"],
 ] as const;
+
+/** 409 `zone_unusable`의 `details.reason`(서버 `ZoneUnusable`) */
+function unusableReason(details: unknown): string | null {
+  const r = (details as { reason?: unknown } | null)?.reason;
+  return typeof r === "string" ? r : null;
+}
 
 /** 오류를 사용자에게 보일 문장으로 바꾼다. API 오류는 `errors.<code>` 번역을 쓰고, 번역이 없으면 서버의 설명을 그대로 쓴다. */
 export function errorMessage(t: TFunction, error: unknown): string {
@@ -61,8 +71,15 @@ export function errorMessage(t: TFunction, error: unknown): string {
           .join(", "),
       });
     }
+    // 계획 107: 영역을 못 쓰는 까닭은 `details.reason`을 쉬운 말로
+    if (error.code === "zone_unusable" && unusableReason(error.details)) {
+      const reason = unusableReason(error.details)!;
+      return t("errors.zoneUnusableReason", {
+        reason: t(`zones.reason.${reason}`, { defaultValue: reason }),
+      });
+    }
     if (error.code === "no_node" || error.code === "no_capacity") {
-      for (const [mark, key] of CONFIDENTIAL_REASONS) {
+      for (const [mark, key] of NO_NODE_REASONS) {
         if (error.message.includes(mark)) {
           return `${codeMessage(t, error.code, error.message)} ${t(key)}`;
         }

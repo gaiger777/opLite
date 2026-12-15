@@ -1039,29 +1039,58 @@ fn check_pool_local(state: &AppState, pool: &StoragePool) -> Result<(), ApiError
 /// 노드에 미리 만든 Linux 브리지를 가리키거나 orbivisord가 만드는 VXLAN 네트워크, 또는 OVN 논리 스위치인 SDN
 /// 네트워크(`sdn`, 서브넷 `subnets` — 계획 65). 이름 `user`와 브리지 `br-int`는 예약되어 있다. SDN 네트워크는 폴더의
 /// `network.config`로 만들고, SDN(OVN)이 세워지지 않았으면 409 `sdn_not_ready`, 서브넷 검증은 400 `invalid_subnet`.
-/// VNI가 다른 네트워크와 겹치면 409 `vni_in_use`(동시에 만드는 두 요청의 경쟁은 막지 않는다).
+/// VNI가 다른 네트워크와 겹치면 409 `vni_in_use`(동시에 만드는 두 요청은 Raft 겹침 키 `vni`가 막는다 — 계획 107. 옛 노드가
+/// 남은 섞인 판에서는 옛 노드가 쓰기를 적용할 때 키를 모르므로 그 경쟁만 남는다).
 ///
 /// 공급자(외부) 네트워크(`sdn.provider {physnet, vlan}` — 계획 66 §8)는 노드의 물리 망에 붙으므로 루트 `cluster.admin`이고,
 /// 같은 physnet·VLAN의 공급자 네트워크가 있으면 409 `physnet_conflict`다. 공급자 네트워크와 서브넷의 `floating_pools`·
 /// `ipv6_mode`는 모든 노드가 `sdn-routing`을 알아야 한다(409 `cluster_upgrading`, 검증보다 먼저). physnet이 준비된 노드가
 /// 없어도 만들고 `orbivisor-warning`으로 알린다.
+///
+/// 영역 꼴(계획 107 §3, 기능 `network-zones`): 본문 `zone`(영역 이름)과 `tag`(bridge·physnet은 VLAN — 없으면 태그 없음,
+/// vxlan은 VNI — 없으면 영역 범위의 빈 VNI, overlay는 없음)를 주면 `spec`에는 `subnets`·`folder`·`mtu`만 준다(뒷받침 칸을
+/// 함께 주면 400 `zone_with_backing`). 서버가 지금 꼴로 펼쳐 저장한다(영역 칸은 저장하지 않는다). 없는 영역은 404
+/// `zone_not_found`, 쓸 수 없는 영역은 409 `zone_unusable`(`details.reason`). 커널 네트워크(bridge·vxlan)의 `subnets`는
+/// 모든 노드가 `kernel-ipam`을 알아야 한다(409 `cluster_upgrading`).
 #[utoipa::path(post, path = "/networks", tag = "networks",
-    request_body = CreateRequest<NetworkSpec>,
+    request_body = NetworkCreateRequest,
     responses((status = 201, body = Resource<NetworkSpec, NetworkStatus>,
         headers(("orbivisor-warning" = String, description = "no node has the provider network's physnet ready (only then)"))),
         (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn create_network(
     State(state): State<Arc<AppState>>,
     principal: Principal,
-    Json(req): Json<CreateRequest<NetworkSpec>>,
+    Json(req): Json<NetworkCreateRequest>,
 ) -> Result<(StatusCode, HeaderMap, Json<Network>), ApiError> {
     check_name(&req.name)?;
+    let spec = match (req.zone, req.spec) {
+        (Some(zone), spec) => crate::network_zones::expand(
+            &state,
+            &zone,
+            req.tag,
+            spec.unwrap_or_else(empty_network_spec),
+        )?,
+        (None, _) if req.tag.is_some() => {
+            return Err(ApiError::bad_request("tag is given only with zone"));
+        }
+        (None, Some(spec)) => spec,
+        (None, None) => return Err(ApiError::bad_request("give spec or zone")),
+    };
+    let req = CreateRequest {
+        name: req.name,
+        labels: req.labels,
+        spec,
+    };
     if req.spec.folder.is_some() {
         require_feature(&state.cluster, FOLDERS)?;
     }
     // SDN 네트워크와 서브넷(계획 65)은 옛 노드가 풀지 못한다(검증보다 먼저).
-    if req.spec.sdn.is_some() || !req.spec.subnets.is_empty() {
+    if req.spec.is_sdn() {
         require_feature(&state.cluster, orbivisor_types::node::SDN)?;
+    }
+    // 커널 네트워크의 서브넷(계획 107 §4)은 옛 노드가 뜻을 모른다.
+    if !req.spec.is_sdn() && !req.spec.subnets.is_empty() {
+        require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
     // 공급자 네트워크와 서브넷의 유동 IP 풀·IPv6 모드(계획 66)도 옛 노드가 풀지 못한다.
     if req.spec.is_provider() || req.spec.subnets.iter().any(crate::sdn::subnet_uses_routing) {
@@ -1152,6 +1181,42 @@ pub async fn create_network(
         headers.insert(crate::revision::WARNING, v);
     }
     Ok((StatusCode::CREATED, headers, Json(network)))
+}
+
+/// `POST /networks`의 본문: 지금 꼴(`spec`에 뒷받침 칸)이거나 영역 꼴(`zone`·`tag`, `spec`에는 `subnets`·`folder`·`mtu`만 —
+/// 계획 107 §3)
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkCreateRequest {
+    pub name: String,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    /// 네트워크 스펙. 영역 꼴이면 뒷받침 칸(`bridge`·`vlan`·`vxlan`·`sdn`) 없이 `subnets`·`folder`·`mtu`만(없어도 된다).
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub spec: Option<NetworkSpec>,
+    /// 네트워크 영역 이름(계획 107). 주면 서버가 영역의 뒷받침과 `tag`로 스펙을 펼친다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub zone: Option<String>,
+    /// 영역 꼴의 태그: bridge·physnet 영역은 VLAN(1~4094, 없으면 태그 없음), vxlan 영역은 VNI(1~16777215, 없으면 영역
+    /// 범위에서 비어 있는 가장 작은 VNI), overlay 영역은 받지 않는다.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub tag: Option<u32>,
+}
+
+/// 뒷받침 칸 없는 빈 네트워크 스펙(영역 꼴의 `spec`이 없을 때)
+fn empty_network_spec() -> NetworkSpec {
+    NetworkSpec {
+        bridge: None,
+        vlan: None,
+        vxlan: None,
+        sdn: None,
+        mtu: None,
+        subnets: Vec::new(),
+        folder: None,
+    }
 }
 
 /// VM이 쓰거나, 라우터의 인터페이스·외부이거나, 유동 IP가 있으면 409 `network_in_use`. 공급자 네트워크는 루트

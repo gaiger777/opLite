@@ -9,7 +9,7 @@ import { StatusChip } from "@/components/StatusChip";
 import { isEncrypted } from "@/encryption/model";
 import { choosableIsos } from "@/isos/isos";
 import { ownUse } from "@/numa/numa";
-import { sdnNetworkNamed } from "@/sdn/ips";
+import { ipamNetworkNamed } from "@/sdn/ips";
 import { clusterHas } from "@/storage/san";
 import { isStopped } from "@/vms/actions";
 import { fromVm, haActive, type NicRow, tcMissing, validate, type VmFormValues } from "@/vms/form";
@@ -56,7 +56,7 @@ export function useVmEdit(vm: Vm, prepare?: (values: VmFormValues) => VmFormValu
   /** 다시 불러오며 서버 값으로 되돌린 내 변경의 수(같은 값을 그 사이 다른 사람도 바꿨다) */
   const [dropped, setDropped] = useState(0);
   // NIC마다 SDN 네트워크인지(계획 65 — 주소 칸과 cloud-init 주소). 목록을 읽기 전에는 모른다(빈 목록 → 단순으로 본다).
-  const sdnNics = values.nics.map((n) => sdnNetworkNamed(networks.data, n.network));
+  const sdnNics = values.nics.map((n) => ipamNetworkNamed(networks.data, n.network));
   const noTc = tcMissing(nodes.data, values.node || (vm.status.node ?? ""));
   const [errors, setErrors] = useState<Record<string, string>>({});
   // 멈추지 않은 VM(서버의 `is_stopped`가 아닌)의 노드는 서버가 바꾸지 않는다.

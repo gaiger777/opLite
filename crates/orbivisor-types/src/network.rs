@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -60,7 +60,8 @@ pub struct NetworkSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub mtu: Option<u16>,
-    /// SDN 네트워크의 서브넷(주소 체계마다 하나까지, 계획 65). `sdn`과만 쓰고 비면 쓰지 않는다.
+    /// 서브넷(주소 체계마다 하나까지, 계획 65). 비면 쓰지 않는다. 계획 107부터 bridge·vxlan 네트워크도 갖는다(IPv6는
+    /// 고정 주소만).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub subnets: Vec<Subnet>,
@@ -307,15 +308,7 @@ impl NetworkSpec {
     pub fn validate(&self) -> Result<(), NetworkError> {
         match (&self.bridge, &self.vxlan, &self.sdn) {
             (Some(bridge), None, None) => {
-                if !valid_ifname(bridge) {
-                    return Err(NetworkError::BadBridge(bridge.clone()));
-                }
-                if is_managed_ifname(bridge) {
-                    return Err(NetworkError::ReservedBridge(bridge.clone()));
-                }
-                if bridge == OVN_BRIDGE {
-                    return Err(NetworkError::OvnBridge);
-                }
+                check_bridge(bridge)?;
                 if self.mtu.is_some() {
                     return Err(NetworkError::MtuWithBridge);
                 }
@@ -353,11 +346,17 @@ impl NetworkSpec {
             }
             _ => return Err(NetworkError::KindRequired),
         }
-        if self.sdn.is_none() && !self.subnets.is_empty() {
-            return Err(NetworkError::SubnetsWithoutSdn);
-        }
         let mut families = BTreeSet::new();
         for (i, subnet) in self.subnets.iter().enumerate() {
+            // 계획 107 §4.1: 커널 네트워크(bridge·vxlan)에는 RA·DHCPv6가 없다 — IPv6 서브넷은 고정 주소만.
+            if !self.is_sdn() && !subnet.is_ipv4() {
+                if subnet.dhcp == Some(true) {
+                    return Err(NetworkError::Subnet(i + 1, SubnetError::KernelDhcp6));
+                }
+                if subnet.ipv6_mode.is_some() {
+                    return Err(NetworkError::Subnet(i + 1, SubnetError::KernelIpv6Mode));
+                }
+            }
             subnet
                 .validate()
                 .map_err(|e| NetworkError::Subnet(i + 1, e))?;
@@ -394,12 +393,42 @@ impl NetworkSpec {
         self.provider().map(|p| p.physnet.as_str())
     }
 
-    /// 서브넷 `subnet`이 OVN DHCP를 쓰는지. 칸이 없으면 오버레이의 IPv4 서브넷만 참이다(공급자 네트워크는 물리 망에
-    /// DHCP 서버가 있을 수 있어 기본 거짓 — 계획 66 §8). 계획 66부터 [`Subnet::dhcp`] 대신 이것을 쓴다.
+    /// 서브넷 `subnet`이 DHCP(OVN 또는 내장 DHCP — 계획 107)를 쓰는지. 칸이 없으면 오버레이와 커널 네트워크(bridge·vxlan,
+    /// 계획 107 §4.1)의 IPv4 서브넷만 참이다(공급자 네트워크는 물리 망에 DHCP 서버가 있을 수 있어 기본 거짓 — 계획 66 §8).
+    /// 계획 66부터 [`Subnet::dhcp`] 대신 이것을 쓴다.
     pub fn subnet_dhcp(&self, subnet: &Subnet) -> bool {
         subnet
             .dhcp
             .unwrap_or(subnet.is_ipv4() && !self.is_provider())
+    }
+
+    /// 서브넷 `subnet`에서 VM에 알리는 게이트웨이(DHCP option 3·cloud-init `gateway`, 계획 107 §4.1). 커널 네트워크는
+    /// 관리자가 준 경우에만(격리된 망에 없는 게이트웨이를 기본 경로로 주지 않게), OVN 네트워크는 라우터 인터페이스
+    /// (`routed` — 부르는 쪽이 라우터를 보고 넘긴다)이거나 공급자 네트워크(물리 라우터)일 때 서브넷 게이트웨이다.
+    pub fn advertised_gateway(&self, subnet: &Subnet, routed: bool) -> Option<IpAddr> {
+        if self.is_sdn() {
+            (routed || self.is_provider()).then(|| subnet.gateway())
+        } else {
+            subnet.gateway
+        }
+    }
+
+    /// 노드 내장 DHCP(계획 107 §5.1)가 이 네트워크의 NIC(IPAM 주소 `ips`)에 줄 IPv4 주소와 그 서브넷: 커널 네트워크(SDN
+    /// 아님)에서 `ips`의 IPv4 가운데 DHCP 서브넷([`Self::subnet_dhcp`])에 드는 첫 주소. 없으면 None — 그 NIC는 내장 DHCP·
+    /// DHCP 가드가 없다. 노드 DHCP 에이전트·방화벽(가드)과 스케줄러(`kernel-dhcp` 배치 조건)가 같은 판정을 쓴다.
+    pub fn kernel_dhcp(&self, ips: &[IpAddr]) -> Option<(Ipv4Addr, &Subnet)> {
+        if self.is_sdn() {
+            return None;
+        }
+        ips.iter().find_map(|ip| {
+            let IpAddr::V4(v4) = ip else {
+                return None;
+            };
+            self.subnets
+                .iter()
+                .find(|s| s.is_ipv4() && s.cidr.contains(*ip) && self.subnet_dhcp(s))
+                .map(|s| (*v4, s))
+        })
     }
 
     /// VM NIC가 붙을 브리지 이름: `bridge`, `oplv<vni>`, SDN이면 OVS `br-int`. 검증을 통과한 스펙에서만 뜻이 있다.
@@ -426,6 +455,21 @@ impl NetworkSpec {
     pub fn vni(&self) -> Option<u32> {
         self.vxlan.map(|v| v.vni)
     }
+}
+
+/// 브리지 네트워크·브리지 영역(계획 107)이 가리키는 노드 브리지 이름 규칙: 인터페이스 이름이고, Orbivisor가 관리하는
+/// 장치 이름(`oplv…`·`oplx…`·`oplp…`)과 OVN 통합 브리지(`br-int`)가 아니다.
+pub fn check_bridge(bridge: &str) -> Result<(), NetworkError> {
+    if !valid_ifname(bridge) {
+        return Err(NetworkError::BadBridge(bridge.to_string()));
+    }
+    if is_managed_ifname(bridge) {
+        return Err(NetworkError::ReservedBridge(bridge.to_string()));
+    }
+    if bridge == OVN_BRIDGE {
+        return Err(NetworkError::OvnBridge);
+    }
+    Ok(())
 }
 
 /// VXLAN 네트워크의 브리지 이름(`oplv<vni>`, 최대 12자)
@@ -498,8 +542,6 @@ pub enum NetworkError {
         "bridge name {OVN_BRIDGE:?} is the OVN integration bridge; create an SDN network (sdn) instead"
     )]
     OvnBridge,
-    #[error("subnets can only be used with sdn")]
-    SubnetsWithoutSdn,
     #[error("a network can have at most one IPv4 and one IPv6 subnet")]
     DuplicateFamily,
     #[error("subnet {0}: {1}")]
@@ -553,6 +595,14 @@ pub enum SubnetError {
     Ipv6ModeOnIpv4,
     #[error("ipv6_mode slaac and dhcpv6-stateless need a /64 subnet (EUI-64), not /{0}")]
     SlaacNeeds64(u8),
+    #[error(
+        "a bridge or vxlan network has no DHCPv6; set dhcp to false for an IPv6 subnet (cloud-init sets the address)"
+    )]
+    KernelDhcp6,
+    #[error(
+        "ipv6_mode needs an SDN network (router advertisements); a bridge or vxlan network's IPv6 subnet uses static addresses"
+    )]
+    KernelIpv6Mode,
 }
 
 impl Provider {
@@ -881,16 +931,6 @@ mod tests {
             assert_eq!(s.validate().is_ok(), ok, "{mtu}");
         }
         let plain = subnet(serde_json::json!({ "cidr": "10.0.0.0/24" }));
-        let bridged = NetworkSpec {
-            subnets: vec![plain.clone()],
-            ..spec("vmbr0", None)
-        };
-        assert_eq!(bridged.validate(), Err(NetworkError::SubnetsWithoutSdn));
-        let overlay = NetworkSpec {
-            subnets: vec![plain.clone()],
-            ..vxlan(10, None)
-        };
-        assert_eq!(overlay.validate(), Err(NetworkError::SubnetsWithoutSdn));
         let two_v4 = sdn(vec![
             plain.clone(),
             subnet(serde_json::json!({ "cidr": "10.0.1.0/24" })),
@@ -1270,6 +1310,171 @@ mod tests {
         for (v, err) in cases {
             assert_eq!(check(v.clone()), Err(err), "{v}");
         }
+    }
+
+    fn with_subnets(spec: NetworkSpec, subnets: Vec<serde_json::Value>) -> NetworkSpec {
+        NetworkSpec {
+            subnets: subnets.into_iter().map(subnet).collect(),
+            ..spec
+        }
+    }
+
+    /// 계획 107 §4.1: 커널 네트워크(bridge·vxlan)도 서브넷을 갖는다 — IPv4는 DHCP 켬·끔, IPv6는 고정만.
+    #[test]
+    fn kernel_networks_take_subnets() {
+        for kernel in [spec("vmbr0", Some(20)), vxlan(1000, None)] {
+            for subnets in [
+                vec![serde_json::json!({ "cidr": "10.0.0.0/24" })],
+                vec![serde_json::json!({ "cidr": "10.0.0.0/24", "dhcp": true })],
+                vec![
+                    serde_json::json!({ "cidr": "192.168.10.0/24", "dhcp": false, "gateway": "192.168.10.254" }),
+                    serde_json::json!({ "cidr": "2001:db8::/64" }),
+                ],
+                vec![serde_json::json!({ "cidr": "2001:db8::/64", "dhcp": false })],
+            ] {
+                let s = with_subnets(kernel.clone(), subnets);
+                assert_eq!(s.validate(), Ok(()), "{s:?}");
+            }
+            let cases = [
+                (
+                    serde_json::json!({ "cidr": "2001:db8::/64", "dhcp": true }),
+                    SubnetError::KernelDhcp6,
+                ),
+                (
+                    serde_json::json!({ "cidr": "2001:db8::/64", "ipv6_mode": "slaac" }),
+                    SubnetError::KernelIpv6Mode,
+                ),
+                (
+                    serde_json::json!({ "cidr": "2001:db8::/64", "ipv6_mode": "dhcpv6-stateful" }),
+                    SubnetError::KernelIpv6Mode,
+                ),
+                (
+                    serde_json::json!({
+                        "cidr": "203.0.113.0/24",
+                        "floating_pools": [{ "start": "203.0.113.100", "end": "203.0.113.199" }]
+                    }),
+                    SubnetError::FloatingPoolsWithoutProvider,
+                ),
+            ];
+            for (v, err) in cases {
+                let s = with_subnets(
+                    kernel.clone(),
+                    vec![serde_json::json!({ "cidr": "10.0.0.0/24" }), v.clone()],
+                );
+                assert_eq!(s.validate(), Err(NetworkError::Subnet(2, err)), "{v}");
+            }
+            // 서브넷 자체의 규칙은 그대로다.
+            let bad = with_subnets(
+                kernel.clone(),
+                vec![serde_json::json!({ "cidr": "10.0.0.0/30" })],
+            );
+            assert_eq!(
+                bad.validate(),
+                Err(NetworkError::Subnet(1, SubnetError::PrefixV4(30)))
+            );
+        }
+        // SDN 네트워크의 IPv6 규칙은 그대로다(`ipv6_mode` 받음, `dhcp: true`는 옛 오류).
+        let s = with_subnets(
+            sdn(Vec::new()),
+            vec![serde_json::json!({ "cidr": "2001:db8::/64", "ipv6_mode": "slaac" })],
+        );
+        assert_eq!(s.validate(), Ok(()));
+        let s = with_subnets(
+            sdn(Vec::new()),
+            vec![serde_json::json!({ "cidr": "2001:db8::/64", "dhcp": true })],
+        );
+        assert_eq!(
+            s.validate(),
+            Err(NetworkError::Subnet(1, SubnetError::Dhcpv6))
+        );
+    }
+
+    /// 계획 107 §4.1: 서브넷 DHCP 기본 — overlay IPv4 참, physnet 거짓, 커널 IPv4 참, IPv6는 늘 거짓. 준 값은 그대로.
+    #[test]
+    fn subnet_dhcp_defaults_per_kind() {
+        let v4 = subnet(serde_json::json!({ "cidr": "10.0.0.0/24" }));
+        let v4_off = subnet(serde_json::json!({ "cidr": "10.0.0.0/24", "dhcp": false }));
+        let v4_on = subnet(serde_json::json!({ "cidr": "10.0.0.0/24", "dhcp": true }));
+        let v6 = subnet(serde_json::json!({ "cidr": "2001:db8::/64" }));
+        let cases = [
+            (sdn(Vec::new()), [true, false, true, false]),
+            (
+                provider("ext", None, Vec::new()),
+                [false, false, true, false],
+            ),
+            (spec("vmbr0", None), [true, false, true, false]),
+            (vxlan(10, None), [true, false, true, false]),
+        ];
+        for (net, want) in cases {
+            let got = [&v4, &v4_off, &v4_on, &v6].map(|s| net.subnet_dhcp(s));
+            assert_eq!(got, want, "{net:?}");
+        }
+    }
+
+    /// 계획 107 §4.1: 알리는 게이트웨이 — 커널 네트워크는 준 경우만, OVN은 라우터 인터페이스이거나 공급자일 때 (주지
+    /// 않았으면 첫 호스트).
+    #[test]
+    fn advertised_gateway_per_kind() {
+        let given = subnet(serde_json::json!({ "cidr": "10.0.0.0/24", "gateway": "10.0.0.254" }));
+        let implied = subnet(serde_json::json!({ "cidr": "10.0.0.0/24" }));
+        let some = |s: &str| Some(ip(s));
+        let cases = [
+            (spec("vmbr0", None), false, [some("10.0.0.254"), None]),
+            (spec("vmbr0", None), true, [some("10.0.0.254"), None]),
+            (vxlan(10, None), false, [some("10.0.0.254"), None]),
+            (sdn(Vec::new()), false, [None, None]),
+            (
+                sdn(Vec::new()),
+                true,
+                [some("10.0.0.254"), some("10.0.0.1")],
+            ),
+            (
+                provider("ext", None, Vec::new()),
+                false,
+                [some("10.0.0.254"), some("10.0.0.1")],
+            ),
+        ];
+        for (net, routed, want) in cases {
+            let got = [&given, &implied].map(|s| net.advertised_gateway(s, routed));
+            assert_eq!(got, want, "{net:?} routed={routed}");
+        }
+    }
+
+    /// 계획 107 §5.1: 내장 DHCP 주소 — 커널 네트워크의 DHCP IPv4 서브넷에 든 첫 IPv4. SDN·DHCP 끔·IPv6만·서브넷 밖은 없음.
+    #[test]
+    fn kernel_dhcp_picks_the_first_ipv4_in_a_dhcp_subnet() {
+        let with = |mut net: NetworkSpec, subnets: Vec<serde_json::Value>| {
+            net.subnets = subnets.into_iter().map(subnet).collect();
+            net
+        };
+        let dhcp = serde_json::json!({ "cidr": "10.0.0.0/24" });
+        let fixed = serde_json::json!({ "cidr": "10.0.0.0/24", "dhcp": false });
+        let v6 = serde_json::json!({ "cidr": "2001:db8::/64" });
+        let ips = [
+            ip("2001:db8::5"),
+            ip("10.9.0.5"),
+            ip("10.0.0.5"),
+            ip("10.0.0.6"),
+        ];
+        let v4 = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        for net in [spec("vmbr0", None), vxlan(10, None)] {
+            let n = with(net.clone(), vec![dhcp.clone(), v6.clone()]);
+            let (got, sub) = n.kernel_dhcp(&ips).unwrap();
+            assert_eq!(
+                (got, sub.cidr.to_string()),
+                (v4("10.0.0.5"), "10.0.0.0/24".into())
+            );
+            assert_eq!(
+                with(net.clone(), vec![fixed.clone()]).kernel_dhcp(&ips),
+                None
+            );
+            assert_eq!(with(net.clone(), vec![v6.clone()]).kernel_dhcp(&ips), None);
+            assert_eq!(n.kernel_dhcp(&[ip("2001:db8::5")]), None);
+            assert_eq!(n.kernel_dhcp(&[]), None);
+            assert_eq!(with(net, Vec::new()).kernel_dhcp(&ips), None);
+        }
+        // OVN 네트워크는 OVN DHCP다.
+        assert_eq!(with(sdn(Vec::new()), vec![dhcp]).kernel_dhcp(&ips), None);
     }
 
     #[test]

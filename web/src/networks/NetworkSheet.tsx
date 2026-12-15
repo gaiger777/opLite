@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { bridgeName, bridgeNodes, kindOf, mtuOf } from "@/networks/networks";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { isProvider, providerLabel } from "@/routing/routing";
-import { isSdnNetwork } from "@/sdn/ips";
+import { ipamNetwork, isSdnNetwork } from "@/sdn/ips";
 import { IpsSection, RouterSection, SubnetsSection } from "@/sdn/NetworkSheet";
 
 /** 네트워크 상세 서랍의 주소 키(`/networks?network=lan`) */
@@ -93,7 +93,7 @@ export function NetworkSheet({
             <NetworkOverview network={network} writes={writes} />
           </TabsContent>
           <TabsContent value="vms">
-            {isSdnNetwork(network) ? (
+            {ipamNetwork(network) ? (
               <div className="pt-2">
                 <IpsSection network={network} />
               </div>
@@ -140,7 +140,8 @@ function NetworkOverview({ network, writes }: { network: Network; writes: boolea
         )}
       </Section>
       {sdn && !isProvider(network) && <RouterSection network={network} writes={writes} />}
-      {sdn && <SubnetsSection network={network} writes={writes} />}
+      {/* 브리지·VXLAN 네트워크도 서브넷(IPAM·내장 DHCP)을 둔다(계획 107) */}
+      <SubnetsSection network={network} writes={writes} />
     </div>
   );
 }

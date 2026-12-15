@@ -25,7 +25,7 @@ pub const MAX_DOCUMENTS: usize = 1000;
 /// 폴더 경로 한 칸의 최대 깊이(폴더 트리 한도와 같다)
 const MAX_FOLDER_DEPTH: usize = 16;
 
-/// 매니페스트로 다루는 종류(스물아홉). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
+/// 매니페스트로 다루는 종류(서른). `Kind`와 [`ManifestKind::kind`]로 잇는다. 노드·Task·스냅샷·백업·가져오기·이전·
 /// 내보내기·SDN 설치·Ceph·사용자 비밀번호·토큰·2FA는 없다(§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -63,10 +63,12 @@ pub enum ManifestKind {
     GpuPool,
     /// 노드 그룹(계획 94)
     NodeGroup,
+    /// 네트워크 영역(계획 107)
+    NetworkZone,
 }
 
 impl ManifestKind {
-    pub const ALL: [ManifestKind; 29] = [
+    pub const ALL: [ManifestKind; 30] = [
         Self::Vm,
         Self::Volume,
         Self::Network,
@@ -96,6 +98,7 @@ impl ManifestKind {
         Self::NodePower,
         Self::GpuPool,
         Self::NodeGroup,
+        Self::NetworkZone,
     ];
 
     /// 저장소 종류
@@ -130,6 +133,7 @@ impl ManifestKind {
             Self::NodePower => Kind::NodePower,
             Self::GpuPool => Kind::GpuPool,
             Self::NodeGroup => Kind::NodeGroup,
+            Self::NetworkZone => Kind::NetworkZone,
         }
     }
 
@@ -170,6 +174,7 @@ impl ManifestKind {
             Self::NodePower => "NodePower",
             Self::GpuPool => "GpuPool",
             Self::NodeGroup => "NodeGroup",
+            Self::NetworkZone => "NetworkZone",
         }
     }
 
@@ -422,7 +427,7 @@ mod tests {
             .into_iter()
             .map(ManifestKind::kind)
             .collect();
-        assert_eq!(kinds.len(), 29);
+        assert_eq!(kinds.len(), 30);
         for m in ManifestKind::ALL {
             assert_eq!(ManifestKind::from_kind(m.kind()), Some(m));
             assert_eq!(serde_json::to_value(m).unwrap(), m.as_str());

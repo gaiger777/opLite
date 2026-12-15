@@ -330,6 +330,8 @@ async fn record_node(
         let security = status.security.take();
         // TPM quote(계획 105)는 attest 루프가 새 challenge에만 쓴다.
         let attestation = status.attestation.take();
+        // 내장 DHCP 상태(계획 107 §5.3)는 DHCP 에이전트가 바뀔 때만 쓴다.
+        let dhcp = status.dhcp.take();
         *status = NodeStatus {
             crypto: None,
             lockdown,
@@ -337,6 +339,7 @@ async fn record_node(
             attestation,
             // 드라이버가 살핀 기밀 컴퓨팅 능력(계획 106 §3). x86_64 KVM 노드가 아니면(위트니스 포함) 없다.
             confidential: host.confidential.clone(),
+            dhcp,
             backup_stores: stores,
             // 파일 복원 도우미(계획 69): 검사한 이미지와 지금 세션 수(검사 전이면 None — 알림 루프가 검사 뒤 쓴다).
             file_restore: file_restore.clone(),
@@ -445,11 +448,16 @@ fn features() -> Vec<String> {
 }
 
 fn feature_list(layout_aligned: bool) -> Vec<String> {
-    FEATURES
+    let mut list: Vec<String> = FEATURES
         .iter()
         .filter(|f| layout_aligned || **f != orbivisor_types::node::ORBIVISOR_LAYOUT)
         .map(|f| f.to_string())
-        .collect()
+        .collect();
+    // 내장 DHCP(계획 107 §5.3)는 AF_PACKET이 있는 Linux 노드만 — 스케줄러가 내장 DHCP NIC가 있는 VM을 이 노드에만 놓는다.
+    if cfg!(target_os = "linux") {
+        list.push(orbivisor_types::node::KERNEL_DHCP.to_string());
+    }
+    list
 }
 
 /// 이 노드가 알릴 기능: 빌드의 기능과, 포트 80 HTTP-01 리스너를 켰으면 `http01`(계획 73 §11.3 — 노드 설정이다)
@@ -621,20 +629,35 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// 기능 목록의 기대값: `orbivisor-layout`은 시험 호스트의 배치가 맞을 때만이다([`crate::layout::aligned`]).
+    /// 기능 목록의 기대값: `orbivisor-layout`은 시험 호스트의 배치가 맞을 때만이다([`crate::layout::aligned`]). Linux 시험
+    /// 호스트는 끝에 `kernel-dhcp`(계획 107)가 붙는다.
     fn on_this_host(list: &[&str]) -> Vec<String> {
         let aligned = crate::layout::aligned(Path::new("/"));
-        list.iter()
+        let mut out: Vec<String> = list
+            .iter()
             .filter(|f| aligned || **f != "orbivisor-layout")
             .map(|f| f.to_string())
-            .collect()
+            .collect();
+        if cfg!(target_os = "linux") {
+            out.push("kernel-dhcp".into());
+        }
+        out
     }
 
     #[test]
     fn the_layout_feature_follows_the_node_layout() {
         assert!(feature_list(true).iter().any(|f| f == "orbivisor-layout"));
         assert!(!feature_list(false).iter().any(|f| f == "orbivisor-layout"));
-        assert_eq!(feature_list(false).len() + 1, FEATURES.len());
+        let linux = usize::from(cfg!(target_os = "linux"));
+        assert_eq!(feature_list(false).len() + 1, FEATURES.len() + linux);
+    }
+
+    /// 계획 107 §5.3: 내장 DHCP(`kernel-dhcp`)는 Linux 노드만 알린다(`FEATURES`에는 없다).
+    #[test]
+    fn kernel_dhcp_is_announced_on_linux_only() {
+        let has = feature_list(true).iter().any(|f| f == "kernel-dhcp");
+        assert_eq!(has, cfg!(target_os = "linux"));
+        assert!(!FEATURES.contains(&"kernel-dhcp"));
     }
     use async_trait::async_trait;
     use openraft::ServerState;
@@ -1339,6 +1362,8 @@ pub(crate) mod tests {
                 "hardened-vm",
                 "host-trust",
                 "confidential-vm",
+                "network-zones",
+                "kernel-ipam",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1445,6 +1470,8 @@ pub(crate) mod tests {
                 "hardened-vm",
                 "host-trust",
                 "confidential-vm",
+                "network-zones",
+                "kernel-ipam",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1570,6 +1597,8 @@ pub(crate) mod tests {
                 "hardened-vm",
                 "host-trust",
                 "confidential-vm",
+                "network-zones",
+                "kernel-ipam",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1874,6 +1903,8 @@ pub(crate) mod tests {
                     "hardened-vm",
                     "host-trust",
                     "confidential-vm",
+                    "network-zones",
+                    "kernel-ipam",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

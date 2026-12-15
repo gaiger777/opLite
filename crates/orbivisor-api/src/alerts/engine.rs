@@ -990,6 +990,11 @@ impl Engine {
                     let f = key_provider_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 내장 DHCP가 tap에 붙지 못한 노드(계획 107): 노드 상태 `dhcp.errors`
+                AlertCondition::DhcpFailing => {
+                    let f = dhcp_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 잠금 모드를 따르지 않는 노드(계획 104): 설정과 노드 상태 `lockdown`. 설정을 읽지 못하면 그대로 둔다.
                 AlertCondition::NodeLockdownOverridden => {
                     match lockdown_findings(self.cluster(), &rule.spec, nodes) {
@@ -1285,8 +1290,8 @@ impl Engine {
         };
         use orbivisor_types::node::{
             ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH,
-            HOST_TRUST, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER, SDN_BUILTIN,
-            all_have,
+            HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
+            SDN_BUILTIN, all_have,
         };
         if !all_have(nodes, ALERT_SAFETY) {
             return;
@@ -1305,6 +1310,7 @@ impl Engine {
         let disk_encryption = all_have(nodes, DISK_ENCRYPTION);
         let lockdown = all_have(nodes, LOCKDOWN);
         let host_trust = all_have(nodes, HOST_TRUST);
+        let kernel_ipam = all_have(nodes, KERNEL_IPAM);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1316,6 +1322,7 @@ impl Engine {
                 && (disk_encryption || !spec.condition.is_disk_encryption())
                 && (lockdown || !spec.condition.is_lockdown())
                 && (host_trust || !spec.condition.is_host_trust())
+                && (kernel_ipam || !spec.condition.is_kernel_dhcp())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1351,7 +1358,8 @@ impl Engine {
             && gpu
             && disk_encryption
             && lockdown
-            && host_trust;
+            && host_trust
+            && kernel_ipam;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2734,6 +2742,40 @@ pub(super) fn key_provider_findings(
                     .collect();
                 format!(
                     "Node {} does not have the key of these key providers; it cannot start their encrypted VMs:\n{}",
+                    n.name,
+                    lines.join("\n")
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, !errors.is_empty(), detail)
+        })
+        .collect()
+}
+
+/// 내장 DHCP가 tap에 소켓을 열지 못한 노드(계획 107 §5.3): 온라인 노드마다 상태 `dhcp.errors`가 비지 않으면 참(값 글은
+/// tap과 까닭). 꺼진 노드는 상태가 낡아 거짓이다.
+pub(super) fn dhcp_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let errors = (n.status.dhcp.as_ref())
+                .filter(|_| n.status.online)
+                .map_or(&[][..], |d| &d.errors[..]);
+            let detail = (!errors.is_empty()).then(|| {
+                let lines: Vec<String> = errors.iter().map(|e| format!("- {e}")).collect();
+                format!(
+                    "The built-in DHCP server of node {} cannot serve these VM NICs; their guests get no address by DHCP:\n{}",
                     n.name,
                     lines.join("\n")
                 )

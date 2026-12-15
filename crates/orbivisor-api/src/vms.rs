@@ -268,6 +268,10 @@ fn starts_on(
     if let Some(why) = inv.not_trusted(node) {
         return Err(why);
     }
+    // 계획 107 §5.3: 내장 DHCP NIC가 있는 VM은 `kernel-dhcp`를 알리는 노드에서만 켠다.
+    if let Some(why) = crate::scheduler::no_kernel_dhcp(&vm.spec, inv, node) {
+        return Err(why);
+    }
     cpu_receives(vm, inv, node)?;
     numa_receives(vm, inv, node)
 }
@@ -433,6 +437,10 @@ pub(crate) fn prepare_with(
     };
     if spec.nics.iter().any(|n| !n.ips.is_empty() || sdn_nic(n)) {
         require_feature(&state.cluster, orbivisor_types::node::SDN)?;
+    }
+    // 커널 네트워크 NIC 주소(계획 107 §4)는 옛 노드가 뜻을 모른다.
+    if spec.nics.iter().any(|n| !n.ips.is_empty() && !sdn_nic(n)) {
+        require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
     }
     // NIC 주소는 표준 꼴로 저장한다(IPv4 대응 IPv6 → IPv4, 리뷰 1 I-3).
     spec.nics
@@ -634,6 +642,7 @@ pub(crate) fn prepare_with(
                     crate::scheduler::not_confidential(&vm.spec, &inv, node, id, &Assign::default())
                 })
                 .or_else(|| inv.not_trusted(node))
+                .or_else(|| crate::scheduler::no_kernel_dhcp(&vm.spec, &inv, node))
         {
             return Err(ApiError::conflict("no_node", why));
         }
@@ -1488,8 +1497,9 @@ fn check_ha_capable(node: &Node, spec: &VmSpec) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 보안 그룹을 건 단순 네트워크 NIC가 있는데 노드에 방화벽(nftables)이 없으면 409 `firewall_unsupported`. SDN NIC의
-/// 그룹은 OVN ACL이라 노드 방화벽이 필요 없다(계획 66 §11.4).
+/// 보안 그룹을 건 단순 네트워크 NIC나 주소가 있는 커널 네트워크 NIC(포트 보안 — 계획 107 §6)가 있는데 노드에 방화벽
+/// (nftables)이 없으면 409 `firewall_unsupported`. SDN NIC의 그룹·주소는 OVN ACL·포트 보안이라 노드 방화벽이 필요 없다(계획 66
+/// §11.4).
 fn check_firewall(node: &Node, spec: &VmSpec, networks: &[Network]) -> Result<(), ApiError> {
     if spec.has_simple_firewall(networks) && !node.status.firewall {
         return Err(ApiError::conflict(

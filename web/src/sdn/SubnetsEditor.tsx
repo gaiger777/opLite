@@ -19,6 +19,8 @@ const MAX_SUBNETS = 2;
 /**
  * SDN 네트워크의 서브넷 표(만들기 대화상자와 서랍). 저장된 서브넷은 CIDR·게이트웨이를 바꿀 수 없다. `id`는 칸 id의
  * 앞이다. `provider`면 공급자(외부) 네트워크다: IPv4 서브넷에 유동 IP 풀 칸이 있고 DHCP는 기본 끔이다(계획 66).
+ * `kernel`이면 OVN이 아닌 네트워크(브리지·VXLAN, 계획 107)라 IPv6 주소 알리기가 없다(고정만). `dhcpFixed`면 DHCP를 줄마다
+ * 고르지 않는다(네트워크 만들기의 주소 셋이 정함).
  */
 export function SubnetsEditor({
   id,
@@ -26,6 +28,8 @@ export function SubnetsEditor({
   errors,
   disabled,
   provider = false,
+  kernel = false,
+  dhcpFixed = false,
   onChange,
 }: {
   id: string;
@@ -33,6 +37,8 @@ export function SubnetsEditor({
   errors: Record<string, string>;
   disabled?: boolean;
   provider?: boolean;
+  kernel?: boolean;
+  dhcpFixed?: boolean;
   onChange(rows: SubnetRow[]): void;
 }) {
   const { t } = useTranslation();
@@ -139,7 +145,7 @@ export function SubnetsEditor({
                 )}
               </Field>
             )}
-            {!v4 && (
+            {!v4 && !kernel && (
               <Field
                 id={at("ipv6Mode")}
                 label={t("sdn.subnets.ipv6Mode")}
@@ -181,7 +187,9 @@ export function SubnetsEditor({
               )}
             </Field>
             <div className="flex items-center justify-between gap-2">
-              {v4 ? (
+              {dhcpFixed ? (
+                <span />
+              ) : v4 ? (
                 <div className="flex items-center gap-2">
                   <Checkbox
                     id={at("dhcp")}

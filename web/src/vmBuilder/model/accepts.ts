@@ -5,6 +5,7 @@ import type { Node } from "@/api/types";
 import type { Reason, Verdict } from "@/dnd/types";
 import { hardViolations, type RuleSubject } from "@/placement/hard";
 import { MAX_NIC_SECURITY_GROUPS } from "@/security-groups/rules";
+import { ipamNetwork } from "@/sdn/ips";
 import { isShared, usableOn } from "@/storage/pools";
 import {
   canAllocate,
@@ -385,8 +386,9 @@ export function accepts(t: Thing, at: string, s: BuilderState, ctx: BuilderCtx):
       return OK;
     }
     case "addr": {
-      const sdn = ctx.networks.find((n) => n.name === v.nics[index!]!.network)?.spec.sdn != null;
-      return t.mode === "static" && sdn ? no("sdnStatic") : OK;
+      // 주소를 네트워크가 관리하는 NIC(SDN·서브넷 있는 네트워크 — 계획 107)는 cloud-init 고정 주소를 받지 않는다
+      const managed = ipamNetwork(ctx.networks.find((n) => n.name === v.nics[index!]!.network));
+      return t.mode === "static" && managed ? no("sdnStatic") : OK;
     }
     case "ci":
       if (!v.cloudInit.enabled && sataOver(v, { seed: true })) {

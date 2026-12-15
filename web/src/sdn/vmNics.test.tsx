@@ -71,7 +71,9 @@ it("gives an SDN interface addresses and keeps its security groups", async () =>
   await user.click(screen.getByRole("tab", { name: /^First-boot setup/ }));
   await user.click(screen.getByLabelText("Set up the guest on first boot (cloud-init)"));
   expect(
-    screen.getByText("NIC 1 is on an SDN network: its addresses come from the subnet (IPAM)."),
+    screen.getByText(
+      "The network manages the addresses of NIC 1 (subnets, IPAM). To pick an address, type it in the NIC's IP addresses field.",
+    ),
   ).toBeVisible();
   expect(screen.queryByLabelText("nic0 IPv4")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -93,6 +95,53 @@ it("gives an SDN interface addresses and keeps its security groups", async () =>
     },
   ]);
   expect(bodies[0]!.spec.cloud_init?.networks).toBeUndefined();
+});
+
+// 계획 107: 서브넷이 있는 브리지·VXLAN 네트워크도 NIC 주소 칸이 있고 cloud-init 주소는 네트워크가 정한다. 서브넷 없는 커널
+// 네트워크는 지금처럼 cloud-init DHCP·고정 칸이다.
+it("gives an address field to a NIC on any network with subnets and keeps cloud-init for the rest", async () => {
+  const web = withNics(vm("web", "stopped"), [
+    { network: "lan", model: "virtio", mac: "52:54:00:00:00:01" },
+  ]);
+  const KLAN = {
+    id: "net-klan",
+    name: "klan",
+    revision: 1,
+    spec: { vxlan: { vni: 100 }, subnets: [{ cidr: "10.50.0.0/24" }, { cidr: "fd50::/64" }] },
+    status: {},
+  };
+  mockLists({ vm: [web], node: [NODE], network: [LAN, KLAN] });
+  const bodies: { spec: Vm["spec"] }[] = [];
+  server.use(
+    http.put(apiUrl(`/vms/${web.id}`), async ({ request }) => {
+      bodies.push((await request.json()) as (typeof bodies)[number]);
+      return HttpResponse.json(web);
+    }),
+  );
+  renderPage(<VmEditPage />, { path: "/vms/:name/edit", url: "/vms/web/edit?section=nics" });
+  const user = userEvent.setup();
+  const nic = await screen.findByRole("group", { name: "Network interface 1" });
+  await within(nic).findByRole("option", { name: "klan" });
+  // 서브넷 없는 브리지: 주소 칸이 없다
+  expect(within(nic).queryByLabelText("IP addresses")).not.toBeInTheDocument();
+  await user.selectOptions(within(nic).getByLabelText("Network"), "klan");
+  const ips = within(nic).getByLabelText("IP addresses");
+  expect(ips).toHaveAttribute("placeholder", "Automatic");
+  expect(
+    within(nic).getByText(
+      "Subnets: 10.50.0.0/24 (handed out by DHCP), fd50::/64 (static — set by cloud-init)",
+    ),
+  ).toBeVisible();
+  await user.type(ips, "10.50.0.9");
+  await user.click(screen.getByRole("tab", { name: /^First-boot setup/ }));
+  await user.click(screen.getByLabelText("Set up the guest on first boot (cloud-init)"));
+  expect(screen.getByText(/The network manages the addresses of NIC 1/)).toBeVisible();
+  expect(screen.queryByLabelText("nic0 IPv4")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]!.spec.nics).toEqual([
+    { network: "klan", model: "virtio", mac: "52:54:00:00:00:01", ips: ["10.50.0.9"] },
+  ]);
 });
 
 it("keeps the addresses of a running VM's SDN interface", async () => {

@@ -71,6 +71,9 @@ pub struct ReconcilerConfig {
     pub free_page_reporting: bool,
     /// 이 노드의 KEK 고리(계획 103): 암호화 볼륨·vTPM의 DEK를 켤 때 푼다. 없으면 암호화 VM을 켜지 않는다.
     pub keys: Option<Arc<dyn KekLookup>>,
+    /// VM을 켠 뒤(tap이 생긴 뒤) 깨우는 노드 내장 DHCP 에이전트(계획 107 §5.3 — 게스트의 첫 DHCP 요청을 놓치지 않게). 없으면
+    /// 에이전트가 제 주기로 tap을 찾는다.
+    pub dhcp_wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 /// 노드가 가진 게스트 도구 ISO의 자리와 판
@@ -122,6 +125,7 @@ impl ReconcilerConfig {
             guest_tools: None,
             free_page_reporting: false,
             keys: None,
+            dhcp_wake: None,
         }
     }
 }

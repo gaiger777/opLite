@@ -1806,6 +1806,22 @@ pub(crate) fn missing_kek<'a>(
         .find(|k| !ready.iter().any(|r| r == k))
 }
 
+/// 내장 DHCP NIC(커널 네트워크·IPv4 DHCP 서브넷·IPv4 주소 — 계획 107 §5.3)가 있는 VM인데 노드가 `kernel-dhcp`를 알리지
+/// 않으면(macOS·옛 노드) 까닭 `kernel_dhcp_unsupported`
+pub(crate) fn no_kernel_dhcp(spec: &VmSpec, inv: &Inventory, node: &Node) -> Option<String> {
+    let has = node
+        .status
+        .features
+        .iter()
+        .any(|f| f == orbivisor_types::node::KERNEL_DHCP);
+    (!has && spec.has_kernel_dhcp(&inv.networks)).then(|| {
+        format!(
+            "node {:?} has no built-in DHCP for the VM's DHCP subnets (kernel_dhcp_unsupported: needs a Linux node with feature kernel-dhcp)",
+            node.name
+        )
+    })
+}
+
 /// 강화 VM(계획 104 §5)인데 노드가 강화 노드([`QemuIsolation::hardened`])가 아니면 그 까닭(`not_hardened`)
 ///
 /// [`QemuIsolation::hardened`]: orbivisor_types::node::QemuIsolation::hardened
@@ -1963,6 +1979,9 @@ fn base_fits(
         return Err(format!(
             "node {name:?} does not have a firewall (nftables) for the VM's security groups"
         ));
+    }
+    if let Some(why) = no_kernel_dhcp(spec, inv, node) {
+        return Err(why);
     }
     // 계획 67 §8.2: 단순 NIC의 속도 제한은 tap의 tc(`NodeStatus.qos`)
     if spec.has_simple_qos(&inv.networks) && !node.status.qos {
@@ -2175,6 +2194,7 @@ mod tests {
             security: None,
             attestation: None,
             confidential: None,
+            dhcp: None,
             sdn: None,
             qos: false,
             topology: None,

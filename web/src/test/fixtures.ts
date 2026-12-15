@@ -1029,3 +1029,30 @@ export function storeBackup(
     },
   };
 }
+
+/**
+ * `GET /network-zones`의 항목(서버 `NetworkZoneView`, 계획 107): 리소스 칸 + 셈한 `networks`·`nodes_ready`·`nodes_total`·
+ * `usable`(`reason`·`vlan_aware`는 있을 때만). 빈 `labels`·`description`은 서버처럼 빠진다.
+ */
+export function zoneView(
+  name: string,
+  backing: import("@/api/types").ZoneBacking,
+  extra: Partial<Omit<import("@/api/types").NetworkZone, "spec">> & {
+    spec?: Partial<import("@/api/types").NetworkZone["spec"]>;
+  } = {},
+): import("@/api/types").NetworkZone {
+  const { spec, ...rest } = extra;
+  return {
+    id: `019a0f3c-0000-7000-8010-${name.padStart(12, "0").slice(-12)}`,
+    name,
+    revision: 3,
+    spec: { backing, ...spec },
+    status: {},
+    networks: 0,
+    nodes_ready: 1,
+    nodes_total: 1,
+    usable: true,
+    ...(backing.kind === "bridge" && { vlan_aware: true }),
+    ...rest,
+  };
+}
