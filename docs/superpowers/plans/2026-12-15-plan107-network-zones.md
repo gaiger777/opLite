@@ -35,7 +35,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 - [x] 타입·영역·커널 서브넷·cloud-init 렌더·겹침 키 — 107-1
 - [x] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
 - [x] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
-- [ ] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
+- [x] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
 - [ ] 안내서 — 107-5
 - [ ] main 합침·CI·실험실
 
@@ -239,3 +239,68 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
   함수를 부른다.
 - 107-1 겹침 검사 고침(7999702b): 바꾸기에서 쥔 값을 빼기 전에 같은 spec 안 겹침을 본다(쥔 주소를 NIC 둘에 넣는 바꾸기 거절).
 - data-format: 107-2·107-3 줄을 둘 다 두고 합친 지문을 한 줄 더함.
+
+### 107-4 (2026-12-15)
+- `pnpm gen:api`를 다시 돌림(cargo 바이너리 — 서버 없이 됨): 107-3의 경보 조건 `dhcp_failing`이 `schema.d.ts`에 들어옴(3줄).
+- `networks/zones.ts`: `useZones`(`GET /network-zones`, 키 `network-zones`), `backingKey`·`autoZoneName`·`zoneKeyOf`(서버 `zone_key`와 같은
+  셈)·`zoneOf`·`zoneNetworks`·`zoneKindOf`·`backingLabel`·`tagKind`·`tagRange`·`suggestVni`(영역 `tags`가 있으면 그 안의 가장 작은 빈
+  VNI — 서버 `next_free_vni`, 없으면 지금처럼 쓰인 것 다음). watch: `network-zone`을 `VIEW_KINDS`에(사건마다 영역 보기를 다시 읽음),
+  네트워크 사건도 영역 보기를 다시 읽는다(네트워크 수). 노드 사건은 잦아 넣지 않음(노드 준비 수는 화면을 다시 열 때). 권한 종류
+  `network-zone`(읽기 `system.read`).
+- 네트워크 화면: 화면 안 탭 **네트워크·영역**(`?tab=zones`, 영역 서랍 `?zone=<이름>`도 영역 탭 — 서랍 주소의 `tab` 키와 겹쳐 서랍을
+  열면 `tab`이 지워지므로 `zone` 키로도 탭을 정함). 메뉴는 그대로. 네트워크 표의 "종류" 열 → **"영역"**(영역 이름 + 종류 칩), "서브넷"
+  열 → **"주소"**(서브넷마다 CIDR · DHCP/고정 + 사용률, 없으면 "관리 안 함"; 모든 IPAM 네트워크의 `/ips`를 읽음). 머리 단추는 탭마다
+  "네트워크 만들기"/"영역 만들기"(관리자).
+- 영역 탭 `networks/zones/ZonesTab.tsx`: 표(이름·종류·뒷받침·네트워크·노드 준비 `n/m 준비`(+VLAN 인식 꺼짐)·상태(쓸 수 있음/까닭)),
+  행 메뉴 지우기(네트워크가 있으면 까닭과 함께 막음), 상세 서랍(사실 줄 종류·뒷받침·MTU·태그 범위, 설명, 노드 준비·SDN 링크, 그
+  영역의 네트워크 링크와 볼 수 없는 수, 지우기 — 409 `zone_in_use`는 확인 창에 번역). 영역 고치기(PUT)는 화면에 두지 않았다(계획표에
+  없음 — CLI·선언형).
+- 영역 만들기 `networks/zones/ZoneCreate.tsx`(작성기 서랍): 패널 **종류**(카드 넷 — vxlan·overlay는 이미 있으면 "이미 있음(영역 x)",
+  OVN 둘은 SDN 준비 전 막고 `/sdn` 링크) · **뒷받침**(bridge·physnet만: 노드가 알린 목록에서 "노드 n/m에 있음", 모두에 없으면 노란 글,
+  직접 쓰기 칸도) · **이름**(뒷받침 자동, 겹치면 `-2`) · **MTU·태그 범위**(+설명). 요청 `{name, spec:{backing, description?, mtu?, tags?}}`.
+  네트워크 화면 머리와 네트워크 만들기의 영역 패널("영역 만들기")이 연다 — 영역 패널에서 만들면 새 목록을 읽어 그 영역을 고른다.
+- `NetworkCreate.tsx` 개편(`KindCards` 없앰): 패널 **영역**(넓게, 카드 = 이름 · 종류·뒷받침 — 설명 · "노드 n/m 준비", 못 쓰면 까닭,
+  위임자는 vxlan·overlay만, 쓸 수 있는 것이 하나면 자동, 관리자는 "영역 만들기", 영역이 없으면 안내) · **이름** · 태그 패널은 종류별
+  **"태그(VLAN)"**(bridge·physnet, 비우면 태그 없음, `vlan_aware` 거짓이면 경고) / **"VNI와 MTU"**(vxlan, VNI 제안 자동 칩) / **"MTU"**
+  (overlay) · **주소**(카드 셋 DHCP로 자동/고정 주소/관리 안 함 + `SubnetsEditor`; 기본 vxlan·overlay DHCP + 다음 빈 /24, bridge·physnet
+  관리 안 함, 물리망에서 고정·DHCP 카드에 권고 글, 고정·DHCP인데 서브넷이 없으면 오류 "서브넷을 하나 더합니다") · **폴더**. 줄마다
+  DHCP 체크는 숨김(`dhcpFixed` — 주소 셋이 정함), 커널 영역은 IPv6 알리기 칸 숨김(`kernel`). 요청 `{name, zone, tag?, spec?:{subnets?,
+  folder?, mtu?}}`(빈 `spec`은 안 보냄, MTU는 vxlan·overlay만). 프리셋 셋: 격리된 사설망(overlay, 없으면 vxlan + DHCP /24)·물리망
+  VLAN(첫 bridge/physnet + 관리 안 함)·물리망 고정 주소(bridge + 고정, 서브넷은 사람이 씀); 위임자는 첫 것만. 도우미 초안
+  (`fromRequest`)은 영역 꼴과 옛 꼴(뒷받침 칸 → 그 영역) 둘 다 읽는다. 처음 설정 도우미(`?setup=network`)는 쓸 수 있는 overlay 영역을
+  고른다. 라우터 만들기의 "외부 네트워크 만들기"(빠른 카드)는 옛 꼴 그대로(서버가 받음).
+- NIC 주소: `sdn/ips.ts` `ipamNetwork`(= SDN ∨ 서브넷 있음, 서버 `ipam::managed`)·`ipamNetworkNamed`(옛 `sdnNetworkNamed` 대신 —
+  VM 폼·빌더 패널·요청·복제·배포·가져오기 모두)·`subnetModes`. VM 폼 `nic-*-ips`·빌더 Inspector `vb-ips`가 서브넷 있는 모든
+  네트워크에서 보이고 서브넷마다 "CIDR(DHCP로 줌/고정 — cloud-init이 넣음)" 한 줄. cloud-init NIC 칸은 그런 NIC에서 숨기고
+  `vmForm.ciManaged`("NIC n의 주소는 네트워크가 관리합니다…" — 옛 `ciSdn`). 빌더의 "고정 주소" 칩도 IPAM NIC에 막음(`sdnStatic` 문구를
+  "서브넷"으로). NIC QoS(DSCP)는 그대로 SDN만. VM 화면 포트 꺼짐 칩은 SDN만(커널 NIC는 주소 없어도 오감).
+- 네트워크 서랍: 서브넷 구획(`SubnetsSection`)을 모든 네트워크에(커널 네트워크는 IPv6 알리기 없음, 브리지 네트워크의 바꾸기는 관리자만 —
+  서버 107-2 규칙), "연결된 VM" 탭은 IPAM 네트워크면 주소 표. **조정자 추가 요청**: 커널 네트워크에 서브넷을 더할 때 붙은 NIC(주소 없는
+  것 — VM 목록에서 셈, 서브넷이 없으면 `/ips`가 409라 읽지 않음)가 있으면 저장 전 경고 "이 네트워크에 붙은 NIC N개에 주소가 정해지고
+  주소 위조 막기가 켜집니다. 게스트가 다른 주소(LAN DHCP·손으로 정한 주소)를 쓰고 있으면 통신이 끊깁니다. 정해진 주소는 저장한 뒤
+  연결된 VM 탭에서 봅니다."(`sdn.subnets.fillKernelNotice`).
+- 오류 번역(두 언어): `zone_in_use`·`zone_immutable`·`zone_backing_in_use`·`zone_with_backing`·`zone_not_found`·`zone_unusable`(
+  `details.reason`이 있으면 `zones.reason.*` 쉬운 말)·`ips_without_subnet`·`cloud_init_managed_nic`(옛 두 키는 지움). `errors.ts`의 표를
+  `NO_NODE_REASONS`로 이름을 바꾸고 `(kernel_dhcp_unsupported` → `errors.noNodeKernelDhcp`.
+- 경보: `dhcp_failing` 조건 이름(`alerts.condition`)·원인/할 일(`tasks/failures`)·`rules/tree.ts` `subjectOf` → node. 트리 잎
+  목록(`TREE_KINDS`)에는 넣지 않음(`node_untrusted`처럼 리더 조건 — 다른 노드 조건과 같게).
+- 노드: 노드 상세 **네트워크 탭**에 "내장 DHCP" 구획(`NodeDhcpSection` — 기능 `kernel-dhcp`나 `status.dhcp`가 있는 노드만, 정상/오류 칩,
+  답하는 tap 수, 오류 줄). 계획표의 "노드 개요 네트워크 칸"은 개요에 네트워크 칸이 없어 네트워크 탭에 둠.
+- 용어 다이어그램(사용자 요청): 주제 **"영역(zone)"** 더함(다이어그램 — 영역 bridge-vmbr0 안의 네트워크 둘·서브넷, 영역 종류 넷),
+  `topicOfZoneKind`. 고친 글: 전체 흐름(바깥으로 가는 길은 영역), 브리지(서브넷을 두면 Orbivisor가 주소), VXLAN(서브넷·내장 DHCP, 라우터
+  없음), SDN 이름 "오버레이(SDN·OVN)", 외부 이름 "물리망(physnet)", 서브넷(어느 영역에나), 주소 받기(내장 DHCP는 VM tap에서 그 NIC의
+  IPAM 주소만, LAN에 답하지 않음, DHCP 가드·주소 위조 막기; 네트워크 만들기의 주소 셋), 보안 그룹(주소 있는 NIC는 그룹 없어도 위조
+  막기), 어떤 걸 고를까(고른 것이 영역 종류, 서브넷은 어느 종류에나). 영역 카드·영역 만들기 종류 카드·주소 패널에 "용어 쉽게 보기".
+- 문서(107-5)와 이름 맞출 것: 화면 탭 **"영역"**, 네트워크 만들기 패널 **[영역]·[이름]·[태그(VLAN)]/[VNI와 MTU]/[MTU]·[주소]·[폴더]**
+  (태그 패널 이름이 종류마다 다름 — vxlan은 "VNI와 MTU", overlay는 "MTU"), 주소 카드 "DHCP로 자동·고정 주소·관리 안 함", 영역 카드,
+  영역 만들기 패널 [종류]·[뒷받침]·[이름]·[MTU·태그 범위].
+- 시험: `network.test.ts`(요청 바이트 넷 종류·검사·영역 열쇠·위임자 목록·VNI 제안·기본값·비슷하게·초안 두 꼴), `NetworksPage.test.tsx`
+  (`chooseKind` 시험 → 영역: 고르기·용어 주제, 하나면 자동·검사, VLAN 인식 경고·고정 주소 서브넷, VXLAN VNI·MTU·DHCP, 영역 범위·
+  `vni_in_use`, 위임자, 막힌 영역·SDN 링크, overlay 고정+IPv6, 프리셋·되돌리기·axe, 비슷하게, 영역 패널에서 영역 만들기; 영역 탭 표,
+  서랍·지우기 409, 영역 만들기 서랍(종류 넷·브리지 고르기·OVN 막힘); 커널 서브넷 더하기 경고), `vmNics.test.tsx`(VXLAN+서브넷 NIC 주소
+  칸·서브넷 줄·cloud-init 관리 문구·요청), `i18n.test.ts`(영역 오류·`zone_unusable` 까닭·`kernel_dhcp_unsupported`), `NodeDhcpSection.test.tsx`,
+  `NetworkGuide.test.tsx`(영역 주제·`topicOfZoneKind`), `CreateDraft.test.tsx`(옛 꼴 초안 → 영역 꼴 요청), `SdnAuto.test.tsx`(설정 도우미 →
+  overlay 영역), `LiveProvider.test.tsx`(watch 종류에 `network-zone`), `BuilderPage.test.tsx`(주제 이름).
+- 확인: `pnpm test` 356 파일·4213 시험 통과, `pnpm lint`·`pnpm build` 통과.
+- 화면으로 직접 보지 못함(이 기계에 실험실 서버 없음 — jsdom 시험과 빌드만): 카드 줄바꿈·서랍 겹침(네트워크 만들기 서랍 위 영역 만들기
+  서랍)·영역 다이어그램의 글자 넘침은 실험실(107-5)에서 볼 것.
