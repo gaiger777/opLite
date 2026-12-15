@@ -32,7 +32,7 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
 | 실험실 | svc01·svc02(Rocky 10 aarch64 TCG, nftables 있음): 업그레이드 뒤 키퍼가 기존 네트워크의 영역을 만듦(`zone list`), bridge 영역 태그 없는 네트워크 + 고정 주소 서브넷 → VM cloud-init 주소·게이트웨이, VXLAN 영역 + DHCP 서브넷 → 게스트가 내장 DHCP로 주소(게스트 이미지는 실험실 기존 것), 노드 사이 이주 뒤 같은 주소·DHCP 갱신, 주소 위조 drop(`nft list table bridge opl_*`), 기존 VM(test-vm·san-vm) 그대로 | 기록을 이 파일에 |
 
 ## 완료 기준
-- [ ] 타입·영역·커널 서브넷·cloud-init 렌더·겹침 키 — 107-1
+- [x] 타입·영역·커널 서브넷·cloud-init 렌더·겹침 키 — 107-1
 - [ ] API 영역·키퍼·영역으로 만들기·커널 IPAM·배치·CLI·Terraform — 107-2
 - [ ] 내장 DHCP·포트 보안·reconciler·경보·linux-kvm 통합 — 107-3
 - [ ] 웹 영역 탭·만들기 개편·NIC 주소 — 107-4
@@ -59,3 +59,41 @@ MAC·IP·ARP 위조와 브리지로 새는 DHCP 요청을 막는다.
   (`*-target` 포함).
 
 ## 실행 후 기록
+
+### 107-1 (2026-12-15)
+- `orbivisor-types/src/network_zone.rs`: `NetworkZoneSpec`·`ZoneBacking`·`TagRange`·`NetworkZoneStatus`·`ZoneError`·`MAX_VLAN`·`MAX_VNI`·
+  `MAX_ZONE_DESCRIPTION`(200). **`ZoneBacking::Vxlan {}`·`Overlay {}`는 빈 구조체 변형**이다 — 단위 변형이면 serde 내부 태그 enum이
+  `{"kind":"vxlan","bridge":"x"}`의 모르는 칸을 받아 버려서(`deny_unknown_fields`가 단위 변형에 듣지 않음). JSON은 그대로 `{"kind":"vxlan"}`.
+- `ZoneBacking::expand(tag: Option<u32>) -> Result<NetworkSpec, ZoneError>`는 뒷받침 칸만 채운다(MTU·서브넷·폴더는 107-2 API가). vxlan은
+  태그 없으면 `VniRequired`(자동 VNI는 API `next_free_vni`), overlay+태그 `TagWithOverlay`, 범위 밖 `BadTag(tag, max)`. 영역 `tags`
+  범위 밖의 직접 태그는 막지 않는다(범위는 자동 고르기용 — 설계 §2.1).
+- `auto_name()`은 리소스 이름 규칙에 맞춘다: 브리지 이름을 소문자로, `[a-z0-9-]` 밖은 `-`, 끝 `-` 뗌(`br.LAN_10` → `bridge-br-lan-10`).
+  이름 겹침 `-2`는 키퍼(107-2) 몫.
+- `NetworkSpec::zone_backing() -> Option<ZoneBacking>`(키퍼가 `auto_name`에 씀)와 `zone_key() -> String`(종류 칸 없으면 빈 문자열).
+- `network.rs`: 브리지 규칙을 `pub fn check_bridge`로 빼 영역 검증이 재사용. `SubnetsWithoutSdn` 없앰. 새 오류는
+  `SubnetError::KernelDhcp6`·`SubnetError::KernelIpv6Mode`(계획표의 `KernelSubnet*` 이름 대신 — `NetworkError::Subnet(i, …)`로 싸여
+  API는 지금처럼 400 `invalid_subnet`); 커널 네트워크는 서브넷 일반 검증 **앞에서** 보므로 IPv6 `dhcp: true`는 옛 `Dhcpv6`가 아니라
+  `KernelDhcp6`. floating_pools는 옛 `FloatingPoolsWithoutProvider` 그대로. `subnet_dhcp`는 식이 이미 커널 IPv4 참이라 코드 변경
+  없이 문서·시험만. `advertised_gateway(&Subnet, routed: bool) -> Option<IpAddr>` — 공급자 판단은 스펙이 하고 라우터 판단만 부르는 쪽이
+  넘긴다(커널은 `routed`를 보지 않음).
+- `Kind::NetworkZone`(ALL 60, 끝, `network-zone`, 이력 추적 37), authz 읽기 `SystemRead`·쓰기 `NetworkConfig`(루트 `cluster.admin`은
+  107-2 API가), `FolderKind::of` None(기본 `_`), watch `WATCHABLE`에 더함(40, 루트 구독 — 107-4 영역 탭용). 그 밖의 `Kind::Router` 자리
+  (폴더·할당량·공간·선언형·OvnSync·grant 대상·인벤토리)는 영역이 폴더 밖·OVN 무관이라 넣지 않았다 — 모두 `_`/목록이라 컴파일 오류 없음.
+  선언형(`ManifestKind`)·`/network-zones` 경로·감사 문구·OpenAPI 등록은 107-2.
+- 겹침 키: `zone-backing`(영역 스펙을 풀어 `backing.key()`), `vni`(`spec.vxlan.vni` 문자열). **상태 머신 `check_exclusive`에 `held`를
+  더함**: 바꾸기에서 지금 리소스가 이미 쥔 값은 다시 보지 않는다 → 키가 생기기 전에 VNI가 겹친 네트워크도 다른 칸(서브넷·폴더)을 바꿀
+  수 있고 새 쓰기만 막힌다(설계 §3 "새 쓰기만"). 옛 노드는 모든 값을 보지만, 일관된 데이터에서는 두 판의 판정이 같다. 남는 위험: 섞인
+  판에서 같은 VNI 동시 만들기는 옛 노드가 받고 새 노드가 거절할 수 있다(API의 `vni_in_use` 앞검사가 그대로라 경합일 때만) — 107-2가
+  vxlan 만들기의 `vni` 키 의존을 기능 문 뒤로 둘지 정한다.
+- 기능: `NETWORK_ZONES`·`KERNEL_IPAM`을 `FEATURES` 끝에, `KERNEL_DHCP`는 상수만. `orbivisord` `bootstrap.rs` 시험 기능 배열 넷, `upgrade.rs`
+  `MIXED_CHECKED`에 둘을 적음 — **섞인 판 단언은 아직 없다(107-2가 `mixed_checks`에 409 단언을 더할 것)**.
+- `NodeStatus.dhcp: Option<DhcpStatus{serving, errors}>`(`errors` 비면 안 씀). `bootstrap.rs` 등록이 `status.dhcp.take()`로 칸을 지우지 않게
+  이미 해 둠(107-3은 쓰기만). `..Default::default()` 없는 리터럴(Linux 전용 시험 포함 8곳)에 `dhcp: None`.
+- cloud-init: `render_sdn`→`render_managed`, `SdnSubnets`→`ManagedSubnets`, `SdnNicNetwork`→`ManagedNic`, `sdn_subnets`(렌더 안)→
+  `managed_subnets`. **`ManagedNic`은 계획표의 `{subnets, dhcp4, gateway, kernel}` 대신 지금 꼴 `{spec: NetworkSpec, routed: bool}`을
+  그대로 둠** — 게이트웨이·DHCP는 서브넷마다(IPv4·IPv6) 다르고 스펙에서 `subnet_dhcp`·`advertised_gateway`로 셈하면 되므로. 커널
+  NIC는 `routed: false`로 넣으면 된다. 게이트웨이만 `advertised_gateway`로 바꿈. SDN 출력 바이트는 기존 두 골든의 SHA-256으로 고정
+  (`dc17abf3…`·`6f0c0a6b…`). reconciler `resolve.rs`는 이름만 바꿈 — **커널 NIC를 맵에 넣는 것은 107-3**(`net.spec.is_sdn()` 조건을
+  "서브넷 있음"으로).
+- data-format: 같은 번호 1에 새 지문 `671c5f0b…`(NodeStatus.dhcp). 107-2가 OpenAPI·뷰를 더하면 지문이 또 바뀔 수 있다.
+
