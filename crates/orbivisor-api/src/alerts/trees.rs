@@ -374,7 +374,7 @@ fn leader_leaf(
 ) -> Option<LeafFindings> {
     let c = t.condition;
     use super::engine::{
-        drift_findings, joined_findings, key_provider_findings, lock_host_findings,
+        dhcp_findings, drift_findings, joined_findings, key_provider_findings, lock_host_findings,
         lockdown_findings, renew_findings, rpo_findings, source_returned, store_findings,
         suspicion_findings, token_findings, verify_findings, wake_failed_findings,
     };
@@ -404,6 +404,7 @@ fn leader_leaf(
             now,
         )?),
         AlertCondition::KeyProviderUnreachable => from_bools(key_provider_findings(spec, w.nodes)),
+        AlertCondition::DhcpFailing => from_bools(dhcp_findings(spec, w.nodes)),
         AlertCondition::NodeLockdownOverridden => {
             from_bools(lockdown_findings(w.cluster, spec, w.nodes)?)
         }

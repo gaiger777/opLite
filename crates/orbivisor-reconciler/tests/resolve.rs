@@ -1389,6 +1389,73 @@ async fn resolves_bridge_networks_to_taps() {
     );
 }
 
+/// 계획 107 §4.3: 서브넷 있는 커널 NIC도 IPAM 주소로 network-config를 만든다(DHCP 서브넷은 `dhcp`, 고정은 `static` + 준
+/// 게이트웨이 + DNS). 주소(`ips`)는 instance-id에 든다. 서브넷 없는 커널 NIC는 지금처럼 cloud-init 칸을 따른다.
+#[tokio::test]
+async fn cloud_init_of_kernel_nics_with_subnets_uses_the_addresses() {
+    let dir = TempDir::new().unwrap();
+    let cluster = common::single_node(&MemRouter::default(), dir.path()).await;
+    let node = cluster.id().0;
+    for (name, json) in [
+        (
+            "dhcp-net",
+            serde_json::json!({ "vxlan": { "vni": 77 }, "subnets": [{ "cidr": "10.7.0.0/24" }] }),
+        ),
+        (
+            "fixed-net",
+            serde_json::json!({ "bridge": "vmbr0", "subnets": [{
+                "cidr": "192.168.5.0/24", "dhcp": false, "gateway": "192.168.5.254", "dns_servers": ["192.168.5.53"]
+            }] }),
+        ),
+        ("plain", serde_json::json!({ "bridge": "vmbr1" })),
+    ] {
+        let net: Network = Resource::new(name, serde_json::from_value(json).unwrap());
+        cluster.create(&net).await.unwrap();
+    }
+    let mut vm = common::vm("web", node);
+    let mut dhcp_nic = nic("dhcp-net", Some(MacAddr::generate()));
+    dhcp_nic.ips = vec!["10.7.0.5".parse().unwrap()];
+    let mut fixed_nic = nic("fixed-net", Some(MacAddr::generate()));
+    fixed_nic.ips = vec!["192.168.5.20".parse().unwrap()];
+    vm.spec.nics = vec![dhcp_nic, fixed_nic, nic("plain", Some(MacAddr::generate()))];
+    let ci = CloudInit::default();
+    vm.spec.cloud_init = Some(ci.clone());
+    let seed = resolve(&cluster, &vm, node, Path::new(MNT))
+        .await
+        .unwrap()
+        .cloud_init
+        .unwrap();
+    let net: serde_json::Value =
+        serde_json::from_str(seed.network_config.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        net["config"][0]["subnets"],
+        serde_json::json!([{ "type": "dhcp" }])
+    );
+    assert_eq!(
+        net["config"][1]["subnets"],
+        serde_json::json!([{
+            "type": "static", "address": "192.168.5.20/24", "gateway": "192.168.5.254",
+            "dns_nameservers": ["192.168.5.53"]
+        }])
+    );
+    assert_eq!(
+        net["config"][2]["subnets"],
+        serde_json::json!([{ "type": "dhcp" }])
+    );
+    assert_eq!(
+        seed.instance_id,
+        render(vm.id, "web", &ci, &vm.spec.nics).instance_id
+    );
+    // 주소가 바뀌면 instance-id가 바뀐다(cloud-init이 다시 돈다).
+    vm.spec.nics[1].ips = vec!["192.168.5.21".parse().unwrap()];
+    let moved = resolve(&cluster, &vm, node, Path::new(MNT))
+        .await
+        .unwrap()
+        .cloud_init
+        .unwrap();
+    assert_ne!(moved.instance_id, seed.instance_id);
+}
+
 #[tokio::test]
 async fn cloud_init_of_sdn_nics_uses_the_subnets() {
     let dir = TempDir::new().unwrap();

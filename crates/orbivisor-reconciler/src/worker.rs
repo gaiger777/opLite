@@ -1580,6 +1580,10 @@ impl Worker {
         }
         match (started, restore) {
             (Ok(()), _) => {
+                // tap이 생겼다: 노드 내장 DHCP가 곧바로 그 tap에 붙게 깨운다(계획 107 §5.3).
+                if let Some(wake) = &self.config.dhcp_wake {
+                    wake.notify_one();
+                }
                 // 기록 없이 다시 붙을 때(opld 재시작) 켠 모양을 알 수 있게 실행 디렉터리에 남긴다.
                 if let Err(e) = self.hv.save_hardware(self.id, &hardware) {
                     tracing::warn!(vm = %self.id, error = %e, "cannot save the hardware record of the started VM");

@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use orbivisor_cluster::Cluster;
 use orbivisor_cluster::watch::{Watch, WatchEvent};
 use orbivisor_driver::{
-    Firewall, FirewallNic, LogLimits, Observe, RemoteSet, ruleset, ruleset_with,
+    Firewall, FirewallNic, LogLimits, Observe, PortSecurity, RemoteSet, ruleset, ruleset_with,
 };
 use orbivisor_reconciler::FirewallGate;
 use orbivisor_types::flow_watch::{FlowWatchSpec, LogPolicy, NicRef, World, observed_nics};
@@ -33,7 +33,7 @@ const FIREWALL_REFRESH: Duration = Duration::from_secs(60);
 /// VM·SecurityGroup이 바뀌면 이만큼 모아 한 번에 넣는다.
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// 클러스터의 방화벽 NIC(보안 그룹을 건 NIC). tap은 그 NIC의 tap 이름, 규칙은 NIC의 그룹 순서·그룹
+/// 클러스터의 방화벽 NIC(보안 그룹을 건 NIC, 주소 있는 커널 NIC). tap은 그 NIC의 tap 이름, 규칙은 NIC의 그룹 순서·그룹
 /// 안 순서로 펼친 것이다. MAC이 없는 NIC는 건너뛰고(아직 켤 수 없다), 없는 그룹은 규칙이 없는 것으로
 /// 보되 그 NIC의 규칙 끝에 나가기 차단을 더한다(들어오기·나가기 모두 앞 규칙에 맞는 것만 통한다).
 /// 실행 중인 VM은 스펙의 NIC에 더해 도는 QEMU에 아직 붙은 NIC(`status.hardware.nics`, MAC으로 맞춤 — 스펙에서
@@ -44,16 +44,18 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 ///
 /// 계획 89-3: `observed`(관측 NIC → 기록 정책, [`observed_nics`])에 든 NIC는 `observe`가 붙고(규칙마다 꼬리표), 그룹이 없는
 /// 관측 NIC도 "관측만" NIC로 넣는다(허용을 기록하지 않는 관측이면 기록할 것이 없어 넣지 않는다).
+///
+/// 계획 107 §6: IPAM 주소(`ips`)가 있는 단순 NIC는 포트 보안(`port`)이 붙고, 그룹이 없으면 "포트 보안만" NIC로 넣는다 —
+/// 대상은 그룹 있는 NIC ∪ 주소 있는 커널 NIC(SDN NIC는 그대로 뺀다).
 pub fn firewall_nics(
     vms: &[Vm],
     groups: &[SecurityGroup],
     networks: &[Network],
     observed: &BTreeMap<NicRef, LogPolicy>,
 ) -> Vec<FirewallNic> {
-    let sdn: BTreeSet<&str> = networks
+    let by_name: BTreeMap<&str, &NetworkSpec> = networks
         .iter()
-        .filter(|n| n.spec.is_sdn())
-        .map(|n| n.name.as_str())
+        .map(|n| (n.name.as_str(), &n.spec))
         .collect();
     let mut nics = Vec::new();
     for vm in vms {
@@ -84,26 +86,32 @@ pub fn firewall_nics(
                     index: i as u32,
                 })
                 .copied();
-            if sdn.contains(nic.network.as_str()) {
+            let network = by_name.get(nic.network.as_str());
+            if network.is_some_and(|n| n.is_sdn()) {
                 continue;
             }
             let Some(mac) = nic.mac else {
                 continue;
             };
+            let port = port_security(nic, network.copied());
             if nic.security_groups.is_empty() {
                 // 관측만(계획 89 §4.1): 거르지 않고 새 연결을 기록한다.
-                if let Some(log) = log.filter(|l| l.allowed) {
+                let observe = log.filter(|l| l.allowed).map(|log| Observe {
+                    log,
+                    tags: Vec::new(),
+                    only: true,
+                });
+                // 포트 보안만(계획 107 §6): 주소 검사만 하고 받아들인다.
+                let port = port.map(|p| PortSecurity { only: true, ..p });
+                if observe.is_some() || port.is_some() {
                     nics.push(FirewallNic {
                         tap: tap_name(vm.id, i),
                         mac,
                         rules: Vec::new(),
                         audit: BTreeMap::new(),
                         audit_default_in: false,
-                        observe: Some(Observe {
-                            log,
-                            tags: Vec::new(),
-                            only: true,
-                        }),
+                        observe,
+                        port,
                     });
                 }
                 continue;
@@ -126,10 +134,25 @@ pub fn firewall_nics(
                 audit_default_in: policy.audit_default_in,
                 rules: policy.rules,
                 observe,
+                port,
             });
         }
     }
     nics
+}
+
+/// 단순 NIC의 포트 보안(계획 107 §6): IPAM 주소(`ips`)가 있으면 그 주소만 보낸 주소로 받고, 내장 DHCP NIC
+/// ([`NetworkSpec::kernel_dhcp`])면 DHCP 요청을 브리지로 넘기지 않는다. 주소가 없으면 None(계획 107 전과 같다). 찾지 못한
+/// 네트워크의 주소 NIC도 주소 검사는 한다(막는 쪽).
+fn port_security(nic: &NicSpec, network: Option<&NetworkSpec>) -> Option<PortSecurity> {
+    if nic.ips.is_empty() {
+        return None;
+    }
+    Some(PortSecurity {
+        ips: nic.ips.clone(),
+        dhcp_guard: network.is_some_and(|n| n.kernel_dhcp(&nic.ips).is_some()),
+        only: false,
+    })
 }
 
 /// 원격 그룹 규칙(계획 89 §7.1)이 가리키는 그룹마다 구성원 주소 집합(SDN NIC의 `ips` — [`group_members`]). 가리키는 규칙이
@@ -336,7 +359,7 @@ async fn run_firewall(
     }
 }
 
-/// VM·SecurityGroup·FlowWatch·Folder 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을
+/// VM·SecurityGroup·FlowWatch·Folder·Network 리소스가 바뀔 때까지 기다린다. 구독이 끊기면(뒤처짐, 스냅샷 설치) 구독을
 /// 버리고 돌아가 넣은 뒤 다시 구독하게 한다. 구독이 없으면 기다리기만 한다.
 async fn firewall_changed(watch: &mut Option<Watch>) {
     let Some(w) = watch else {
@@ -344,14 +367,17 @@ async fn firewall_changed(watch: &mut Option<Watch>) {
     };
     loop {
         match w.next().await {
-            // 관측(계획 89-3)과 폴더(폴더 범위 관측의 하위 폴더)도 관측 NIC를 바꾼다.
+            // 관측(계획 89-3)과 폴더(폴더 범위 관측의 하위 폴더)도 관측 NIC를 바꾼다. 네트워크(서브넷 DHCP)는 DHCP 가드를
+            // 바꾼다(계획 107).
             Ok(
                 WatchEvent::Put {
-                    kind: Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder,
+                    kind:
+                        Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder | Kind::Network,
                     ..
                 }
                 | WatchEvent::Deleted {
-                    kind: Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder,
+                    kind:
+                        Kind::Vm | Kind::SecurityGroup | Kind::FlowWatch | Kind::Folder | Kind::Network,
                     ..
                 },
             ) => return,
@@ -365,7 +391,7 @@ async fn firewall_changed(watch: &mut Option<Watch>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex as StdMutex;
 
     use super::*;
@@ -434,7 +460,7 @@ mod tests {
         }
     }
 
-    fn vm(name: &str, node: Option<Uuid>, nics: Vec<NicSpec>) -> Vm {
+    pub(crate) fn vm(name: &str, node: Option<Uuid>, nics: Vec<NicSpec>) -> Vm {
         Resource::new(
             name,
             VmSpec {
@@ -532,6 +558,7 @@ mod tests {
                     audit: BTreeMap::new(),
                     audit_default_in: false,
                     observe: None,
+                    port: None,
                 },
                 FirewallNic {
                     tap: tap_name(a.id, 2),
@@ -540,6 +567,7 @@ mod tests {
                     audit: BTreeMap::new(),
                     audit_default_in: false,
                     observe: None,
+                    port: None,
                 },
                 FirewallNic {
                     tap: tap_name(b.id, 1),
@@ -548,6 +576,7 @@ mod tests {
                     audit: BTreeMap::new(),
                     audit_default_in: false,
                     observe: None,
+                    port: None,
                 },
             ]
         );
@@ -613,6 +642,7 @@ mod tests {
             audit: BTreeMap::new(),
             audit_default_in: false,
             observe: None,
+            port: None,
         };
         assert_eq!(
             firewall_nics(&a, &groups, &[tenant, lan.clone()], &none()),
@@ -620,6 +650,85 @@ mod tests {
         );
         // 네트워크가 SDN이 아니면 둘 다다.
         assert_eq!(firewall_nics(&a, &groups, &[lan], &none()).len(), 2);
+    }
+
+    /// 계획 107 §6: 대상 = 그룹 있는 NIC ∪ 주소 있는 커널 NIC. 그룹 없는 주소 NIC는 포트 보안만, 그룹 있는 주소 NIC는
+    /// 규칙에 포트 보안이 붙는다. DHCP 가드는 내장 DHCP 서브넷의 주소일 때만. SDN NIC는 주소가 있어도 뺀다.
+    #[test]
+    fn kernel_nics_with_addresses_get_port_security() {
+        let ssh = rule(
+            serde_json::json!({ "direction": "in", "action": "accept", "protocol": "tcp", "ports": "22" }),
+        );
+        let groups = vec![group("ssh", vec![ssh.clone()])];
+        let net = |name: &str, json: serde_json::Value| -> Network {
+            Resource::new(name, serde_json::from_value(json).unwrap())
+        };
+        let networks = [
+            net(
+                "lan",
+                serde_json::json!({ "vxlan": { "vni": 10 }, "subnets": [{ "cidr": "10.0.0.0/24" }] }),
+            ),
+            net(
+                "fixed",
+                serde_json::json!({ "bridge": "vmbr0", "subnets": [{ "cidr": "10.1.0.0/24", "dhcp": false }] }),
+            ),
+            net(
+                "tenant",
+                serde_json::json!({ "sdn": {}, "subnets": [{ "cidr": "10.2.0.0/24" }] }),
+            ),
+        ];
+        let addressed = |network: &str, ip: &str, groups: &[&str], last: u8| {
+            let mut n = nic(Some(mac(last)), groups);
+            n.network = network.into();
+            n.ips = vec![ip.parse().unwrap()];
+            n
+        };
+        let a = vm(
+            "a",
+            None,
+            vec![
+                addressed("lan", "10.0.0.5", &[], 1),
+                addressed("fixed", "10.1.0.5", &["ssh"], 2),
+                addressed("tenant", "10.2.0.5", &[], 3),
+                // 주소도 그룹도 없는 커널 NIC는 그대로 밖이다.
+                nic(Some(mac(4)), &[]),
+            ],
+        );
+        let port = |ip: &str, dhcp_guard, only| {
+            Some(PortSecurity {
+                ips: vec![ip.parse().unwrap()],
+                dhcp_guard,
+                only,
+            })
+        };
+        assert_eq!(
+            firewall_nics(std::slice::from_ref(&a), &groups, &networks, &none()),
+            vec![
+                FirewallNic {
+                    tap: tap_name(a.id, 0),
+                    mac: mac(1),
+                    rules: Vec::new(),
+                    audit: BTreeMap::new(),
+                    audit_default_in: false,
+                    observe: None,
+                    port: port("10.0.0.5", true, true),
+                },
+                FirewallNic {
+                    tap: tap_name(a.id, 1),
+                    mac: mac(2),
+                    rules: vec![ssh],
+                    audit: BTreeMap::new(),
+                    audit_default_in: false,
+                    observe: None,
+                    port: port("10.1.0.5", false, false),
+                },
+            ]
+        );
+        // 관측만 NIC와 함께면 둘 다 붙는다.
+        let observed = BTreeMap::from([(NicRef { vm: a.id, index: 0 }, LogPolicy::default())]);
+        let nics = firewall_nics(&[a], &groups, &networks, &observed);
+        assert!(nics[0].observe.as_ref().unwrap().only, "{nics:?}");
+        assert_eq!(nics[0].port, port("10.0.0.5", true, true));
     }
 
     /// 스펙에서 뺐지만 도는 QEMU에 아직 붙은 NIC(게스트가 내려 주지 않음)는 기록된 보안 그룹으로 계속 막는다.
@@ -645,6 +754,7 @@ mod tests {
                 audit: BTreeMap::new(),
                 audit_default_in: false,
                 observe: None,
+                port: None,
             }]
         );
         // QEMU가 내려 주면(기록에서도 빠지면) 규칙이 없다.
@@ -679,6 +789,7 @@ mod tests {
                 audit: BTreeMap::new(),
                 audit_default_in: false,
                 observe: None,
+                port: None,
             }]
         );
     }
@@ -798,6 +909,7 @@ mod tests {
                 audit: BTreeMap::new(),
                 audit_default_in: false,
                 observe: None,
+                port: None,
             }]
         );
     }
