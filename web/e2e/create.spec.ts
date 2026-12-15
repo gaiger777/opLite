@@ -1,7 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// 만들기 개편 CX-13: 누르는 횟수. 홈에서 머리 "+"(만들기 판) → "net" Enter로 네트워크 작성기를 열고 종류만 VXLAN으로 바꿔
-// 만든다(이름·VNI는 자동), 같은 판에서 "vol" Enter로 볼륨 빠른 카드를 열고 Enter 한 번으로 만든다(이름·크기·풀은 자동). Rust
+// 만들기 개편 CX-13: 누르는 횟수. 홈에서 머리 "+"(만들기 판) → "net" Enter로 네트워크 작성기를 열고, 영역이 아직 없어(계획
+// 107 — 빈 클러스터, SDN 없음) 영역 패널의 "영역 만들기"로 VXLAN 영역을 만든 뒤 그대로 만든다(영역·이름·VNI·주소는 자동),
+// 같은 판에서 "vol" Enter로 볼륨 빠른 카드를 열고 Enter 한 번으로 만든다(이름·크기·풀은 자동). Rust
 // 테스트가 풀 `local`을 미리 만들고, 끝난 뒤 네트워크 하나와 볼륨 하나가 생겼는지 본다. 처음 설정 도우미의 네트워크 단계
 // (`?create=1&setup=network`)는 작성기 서랍에 단계 띠를 보이고, 만들면 도우미(설정 화면)로 돌아간다 — 네트워크가 하나 더 생긴다.
 const user = process.env.ORBIVISOR_USER ?? "admin";
@@ -43,7 +44,9 @@ async function launch(page: Page, c: ReturnType<typeof clicks>, query: string) {
   await expect(launcher).toBeHidden();
 }
 
-test("creates a network from home with the + launcher in three clicks", async ({ page }) => {
+test("creates a network and its first zone from home with the + launcher in six clicks", async ({
+  page,
+}) => {
   await signIn(page);
   const c = clicks();
   await launch(page, c, "net");
@@ -52,11 +55,22 @@ test("creates a network from home with the + launcher in three clicks", async ({
   await expect(sheet).toBeVisible();
   // 판에서 작성기까지 한 번
   expect(c.count).toBe(1);
-  // 이 노드에는 알린 브리지가 없을 수 있다 — 종류를 VXLAN으로(패널 → 카드), 이름·VNI는 자동 칩 그대로
-  await c.click(sheet.getByRole("button", { name: /^Type/ }));
+  // 빈 클러스터에는 영역이 없다 — 영역 패널(→ 고르기 창)의 "영역 만들기"로 VXLAN 영역을 만든다(클러스터에 한 번)
+  await c.click(sheet.getByRole("button", { name: /^Zone:/ }));
+  const zones = page.getByRole("dialog", { name: "Zone", exact: true });
+  await expect(zones.getByText("No zones yet. Create a zone first.")).toBeVisible();
+  await c.click(zones.getByRole("button", { name: "Create a zone" }));
+  const zoneSheet = page.getByRole("dialog", { name: "Create a zone" });
+  await expect(zoneSheet).toBeVisible();
+  // 영역 종류(패널 → 카드), 이름은 자동(`vxlan`). 만들기는 단추로 — ⌘/Ctrl+Enter는 두 작성기가 함께 듣는다
+  await c.click(zoneSheet.getByRole("button", { name: /^Type:/ }));
   const types = page.getByRole("dialog", { name: /^Type/ });
   await c.click(types.getByRole("option", { name: /^VXLAN/ }));
   await expect(types).toBeHidden();
+  await c.click(zoneSheet.getByRole("button", { name: "Create", exact: true }));
+  await expect(zoneSheet).toBeHidden();
+  // 만든 영역이 골라지고 이름·VNI는 자동 칩 그대로
+  await expect(sheet.getByRole("button", { name: /^Zone: vxlan · VXLAN/ })).toBeVisible();
   await expect(sheet.getByRole("button", { name: /^VNI and MTU: VNI \d+/ })).toBeVisible();
   // 만들기는 ⌘/Ctrl+Enter(입력 칸 밖에서도)
   await page.keyboard.press("ControlOrMeta+Enter");
@@ -64,7 +78,7 @@ test("creates a network from home with the + launcher in three clicks", async ({
   // 만든 뒤 "열기"(기본): 그 네트워크의 서랍(`?network=`)
   await expect(page).toHaveURL(/[?&]network=/);
   await expect(page.getByRole("dialog")).toContainText("VXLAN");
-  expect(c.count).toBe(3);
+  expect(c.count).toBe(6);
 });
 
 test("creates a volume with one Enter on the quick card the launcher opens", async ({ page }) => {
@@ -95,10 +109,8 @@ test("opens a network sheet from the setup guide with the step shown and goes ba
   await expect(sheet).toContainText("Setup guide · step 2 of 4 — VM network");
   // 만든 뒤 고르기 없이 도우미로 돌아간다
   await expect(sheet.getByText("After creating")).toBeHidden();
-  await sheet.getByRole("button", { name: /^Type/ }).click();
-  const types = page.getByRole("dialog", { name: /^Type/ });
-  await types.getByRole("option", { name: /^VXLAN/ }).click();
-  await expect(types).toBeHidden();
+  // 앞 시험이 만든 VXLAN 영역이 쓸 수 있는 하나뿐이라 골라져 있다(오버레이 영역은 SDN 전이라 없다)
+  await expect(sheet.getByRole("button", { name: /^Zone: vxlan · VXLAN/ })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(sheet).toBeHidden();
   await expect(page).toHaveURL(/\/settings$/);

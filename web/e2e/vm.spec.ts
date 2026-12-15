@@ -611,9 +611,10 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await expect(page).toHaveURL(/\/login\?next=%2Fvms/);
 });
 
-// SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기의 SDN 종류는 막혀 있다. 계획 92-4: 모든
+// SDN(계획 65): 설정 전에는 네트워크 탭의 SDN 보기가 빈 상태이고, 네트워크 만들기에서 OVN 종류는 막혀 있다(계획 107: 종류는
+// 영역이 정한다 — 영역이 아직 없어 영역 패널의 "영역 만들기"에서 오버레이·물리망(OVN) 종류가 까닭과 함께 막힌다). 계획 92-4: 모든
 // 노드가 `sdn-builtin`을 알면 빈 상태는 "SDN 켜기"이고, 처음 설정 도우미 맨 앞에 SDN 줄(꺼짐 → SDN 켜기)이 있다.
-test("SDN is not set up: the empty state and the blocked SDN type", async ({ page }) => {
+test("SDN is not set up: the empty state and the blocked OVN zone types", async ({ page }) => {
   await signIn(page);
   // 앞 시험이 단계를 모두 마쳤어도 보이게(팔레트 "처음 설정 도우미 다시 보기"와 같은 주소)
   await page.goto("/settings?guide=1");
@@ -630,10 +631,18 @@ test("SDN is not set up: the empty state and the blocked SDN type", async ({ pag
   await openItem(page, "Networking");
   // 머리줄의 전역 만들기 메뉴가 아니라 목록의 만들기 단추
   await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
-  const types = await networkPanel(page, "Type");
-  const sdn = types.getByRole("option", { name: /^SDN \(OVN\)/ });
-  await expect(sdn).toHaveAttribute("aria-disabled", "true");
-  await expect(sdn).toContainText("not set up");
+  const zones = await networkPanel(page, "Zone");
+  await expect(zones.getByText("No zones yet. Create a zone first.")).toBeVisible();
+  await zones.getByRole("button", { name: "Create a zone" }).click();
+  const zoneSheet = page.getByRole("dialog", { name: "Create a zone" });
+  await zoneSheet.getByRole("button", { name: /^Type:/ }).click();
+  const types = page.getByRole("dialog", { name: /^Type/ });
+  for (const name of [/^Overlay \(OVN\)/, /^Physical network \(OVN\)/]) {
+    const option = types.getByRole("option", { name });
+    await expect(option).toHaveAttribute("aria-disabled", "true");
+    await expect(option).toContainText("SDN (OVN) is not ready yet");
+  }
+  await expect(types.getByRole("link", { name: "Set up SDN" })).toHaveAttribute("href", "/sdn");
 });
 
 // 라우터·유동 IP(계획 66): 네트워크 탭의 보기이고, SDN 설정 전에는 빈 상태와 막힌 만들기다.
@@ -655,21 +664,28 @@ test("routers and floating IPs before SDN is set up", async ({ page }) => {
 });
 
 // 계획 67: 2.5D 토폴로지(네트워크 탭의 보기, 늦게 읽는 조각)는 단순 네트워크만 있는 클러스터에서도 그림을 그리고 목록 보기로
-// 바뀐다. 부하 분산은 SDN 설정 전에 빈 상태와 막힌 만들기다.
+// 바뀐다. 부하 분산은 SDN 설정 전에 빈 상태와 막힌 만들기다. 계획 107: 노드에 없는 브리지의 영역은 쓸 수 없어(`bridge_missing`)
+// 단순 네트워크는 VXLAN이다 — 영역이 아직 없어 네트워크 만들기의 영역 패널에서 VXLAN 영역을 먼저 만든다.
 test("network topology and load balancers before SDN is set up", async ({ page }) => {
   await signIn(page);
   await openItem(page, "Networking");
   await page.getByRole("main").getByRole("button", { name: "Create a network" }).click();
-  let panel = await networkPanel(page, "Name");
+  const sheet = page.getByRole("dialog", { name: "Create a network" });
+  let panel = await networkPanel(page, "Zone");
+  await panel.getByRole("button", { name: "Create a zone" }).click();
+  const zoneSheet = page.getByRole("dialog", { name: "Create a zone" });
+  await zoneSheet.getByRole("button", { name: /^Type:/ }).click();
+  await page
+    .getByRole("dialog", { name: /^Type/ })
+    .getByRole("option", { name: /^VXLAN/ })
+    .click();
+  await zoneSheet.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(zoneSheet).toBeHidden();
+  await expect(sheet.getByRole("button", { name: /^Zone: vxlan · VXLAN/ })).toBeVisible();
+  panel = await networkPanel(page, "Name");
   await panel.getByLabel("Name", { exact: true }).fill("e2e-lan");
   await panel.getByRole("button", { name: "Apply" }).click();
-  panel = await networkPanel(page, "Bridge");
-  await panel.getByLabel("Bridge", { exact: true }).fill("e2ebr0");
-  await panel.getByRole("button", { name: "Apply" }).click();
-  await page
-    .getByRole("dialog", { name: "Create a network" })
-    .getByRole("button", { name: "Create", exact: true })
-    .click();
+  await sheet.getByRole("button", { name: "Create", exact: true }).click();
   // 만든 뒤 기본은 "열기"(그 네트워크의 서랍) — 닫고 목록을 본다
   await expect(page).toHaveURL(/[?&]network=e2e-lan/);
   await page.keyboard.press("Escape");
@@ -678,9 +694,7 @@ test("network topology and load balancers before SDN is set up", async ({ page }
   await openItem(page, "Networking", "Network diagram");
   await expect(page).toHaveURL(/\/networks\/topology$/);
   const picture = page.getByRole("group", { name: "Network topology" });
-  await expect(
-    picture.getByRole("button", { name: /^Simple network e2e-lan, bridge/ }),
-  ).toBeVisible();
+  await expect(picture.getByRole("button", { name: /^Simple network e2e-lan,/ })).toBeVisible();
   await page.getByRole("radio", { name: "List" }).click();
   const list = page.getByRole("region", { name: "Network topology as a list" });
   await expect(list.getByRole("button", { name: "e2e-lan" })).toBeVisible();
