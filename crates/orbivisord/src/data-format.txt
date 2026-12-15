@@ -339,3 +339,5 @@
 1 3e029bd3d952efddc8e5ab65391002d76329e1179b20d8b5a0b2d689aac83ae9
 # 계획 108-2: 복구 시험 API(만들기·넘기기 본문, 복구 지점 답), 상태 promote(옛 판은 기능으로 막혀 시험을 만들지 않음 — 칸은 없으면 안 씀)
 1 fb23d1f3b9b4792ea9c9a7df4f1a85424aa68f3a5144bd849e599d451a0552ae
+# 계획 108-3: 스키마 이름만 바꿈(CheckState → RecoveryCheckState, Confidence → PointConfidence — 저장 모양 그대로라 옛 판이 읽음)
+1 2b0cff079768d29564e4b76c1a9a68957967d9693777bba0d4456dcf3afd813c

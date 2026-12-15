@@ -17,7 +17,7 @@ import {
   sourceNetworks,
 } from "@/backups/recovery/points";
 import { Field } from "@/components/Field";
-import { FormDialog } from "@/components/FormDialog";
+import { CreateSheet } from "@/components/CreateSheet";
 import { ListPending } from "@/components/ListPending";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -90,7 +90,7 @@ export function CheckDialog({
   }
 
   return (
-    <FormDialog
+    <CreateSheet
       title={t(keep ? "recoveryChecks.check.titleKeep" : "recoveryChecks.check.title")}
       description={t(
         keep ? "recoveryChecks.check.descriptionKeep" : "recoveryChecks.check.description",
@@ -241,6 +241,6 @@ export function CheckDialog({
           {t("recoveryChecks.check.keepHint")}
         </p>
       </div>
-    </FormDialog>
+    </CreateSheet>
   );
 }
