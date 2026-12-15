@@ -205,6 +205,28 @@ pub fn set_path(path: &Path, ctx: &str) -> std::io::Result<()> {
     ))
 }
 
+/// 유닉스 소켓을 `path`에 만들어 듣는다. `ctx`(QEMU 프로세스 문맥)가 있으면 그 문맥의 소켓으로 만든다(이 스레드의
+/// `sockcreate` — libvirt처럼): 가른 QEMU는 opld 문맥(`unconfined_service_t`)의 소켓을 SCM_RIGHTS로 넘겨받지 못한다
+/// (커널이 감사 기록 없이 fd를 버리고 QEMU는 "No file descriptor supplied via SCM_RIGHTS"라 한다).
+pub fn bind_listener(
+    path: &Path,
+    ctx: Option<&str>,
+) -> std::io::Result<std::os::unix::net::UnixListener> {
+    let Some(ctx) = ctx else {
+        return std::os::unix::net::UnixListener::bind(path);
+    };
+    // 쓸 때마다 새로 연다(이 파일은 처음 자리에서만 쓰기를 받는다).
+    let sockcreate = |value: &str| std::fs::write("/proc/thread-self/attr/sockcreate", value);
+    sockcreate(&format!("{ctx}\0"))?;
+    // 만들기와 되돌리기 사이에 await가 없어 같은 스레드다.
+    let bound = std::os::unix::net::UnixListener::bind(path);
+    // 빈 문맥이 기본(만드는 프로세스의 문맥)으로 되돌린다.
+    let reset = sockcreate("\0");
+    let listener = bound?;
+    reset?;
+    Ok(listener)
+}
+
 /// `from`의 문맥을 `to`에 붙인다(바꿔 쓴 vTPM 상태 — 계획 103-5). `from`에 문맥이 없거나 읽지 못하면 아무것도 하지 않는다.
 pub fn copy_label(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut buf = [0u8; 256];
@@ -288,6 +310,15 @@ mod tests {
         );
         assert!(Mcs::Off.wrap(Some(c)).is_empty());
         assert!(Mcs::Unavailable("x".into()).wrap(Some(c)).is_empty());
+    }
+
+    #[test]
+    fn binds_a_listener_without_a_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("l.sock");
+        let listener = bind_listener(&path, None).unwrap();
+        std::os::unix::net::UnixStream::connect(&path).unwrap();
+        assert!(listener.accept().is_ok());
     }
 
     #[test]

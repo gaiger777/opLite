@@ -908,13 +908,15 @@ impl QmpClient {
         self.execute("nbd-server-start", Some(args)).await.map(drop)
     }
 
-    /// 유닉스 소켓 `path`에서 TLS 없이 받는 NBD 서버를 띄운다(저장소 백업의 fleecing 읽기 — 계획 68, 소켓은 VM 상태
-    /// 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께 쓰지 않는다. 소켓은 opld가
-    /// 만들어 듣는 fd로 넘긴다(계획 98-5 — 사용자를 내린 QEMU는 그 디렉터리에 소켓을 만들 수 없다). 남은 소켓 파일은
-    /// 부른 쪽이 지운다.
-    pub async fn nbd_server_start_unix(&self, path: &Path) -> Result<(), QmpError> {
+    /// opld가 만들어 듣는 유닉스 소켓 `listener`를 넘겨 TLS 없이 받는 NBD 서버를 띄운다(저장소 백업의 fleecing 읽기 —
+    /// 계획 68, 소켓은 VM 상태 디렉터리 안이라 opld만 닿는다). QEMU 하나에 서버 하나라 마이그레이션의 inet 서버와 함께
+    /// 쓰지 않는다. 소켓을 opld가 만드는 것은 사용자를 내린 QEMU가 그 디렉터리에 소켓을 만들 수 없어서다(계획 98-5);
+    /// SELinux로 가른 QEMU면 부른 쪽이 그 QEMU의 문맥으로 만든다(계획 98-6). 남은 소켓 파일은 부른 쪽이 지운다.
+    pub async fn nbd_server_start_unix(
+        &self,
+        listener: std::os::unix::net::UnixListener,
+    ) -> Result<(), QmpError> {
         const NAME: &str = "opl-nbd-listen";
-        let listener = std::os::unix::net::UnixListener::bind(path)?;
         self.getfd(NAME, listener.into()).await?;
         let args = json!({ "addr": { "type": "fd", "data": { "str": NAME } } });
         let started = self.execute("nbd-server-start", Some(args)).await;
@@ -2750,7 +2752,8 @@ mod tests {
             ])
         );
         let socket = dir.path().join("backup.sock");
-        let (r, (getfd, cmd)) = tokio::join!(client.nbd_server_start_unix(&socket), async {
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (r, (getfd, cmd)) = tokio::join!(client.nbd_server_start_unix(listener), async {
             let getfd = reply(&mut fake, json!({})).await;
             (getfd, reply(&mut fake, json!({})).await)
         });

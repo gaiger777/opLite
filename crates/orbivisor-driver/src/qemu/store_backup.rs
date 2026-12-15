@@ -103,6 +103,7 @@ async fn open_exports(
     disks: &[BlockNode],
     req: &FleeceRequest,
     (dir, halt, freezer): (&Path, &FleeceHalt<'_>, &mut Freezer),
+    sock_label: Option<&str>,
     fleeces: &mut Vec<Fleece>,
 ) -> Result<FleeceExport, DriverError> {
     let devices = block_devices(qmp).await?;
@@ -134,7 +135,8 @@ async fn open_exports(
     .await?;
     let socket = dir.join(BACKUP_SOCKET);
     remove_if_exists(&socket)?;
-    qmp_call(qmp.nbd_server_start_unix(&socket), "QMP nbd-server-start").await?;
+    let listener = crate::selinux::bind_listener(&socket, sock_label)?;
+    qmp_call(qmp.nbd_server_start_unix(listener), "QMP nbd-server-start").await?;
     let mut out = Vec::new();
     for (i, d) in disks.iter().enumerate() {
         let (_, _, access) = fleece_nodes(i);
@@ -253,8 +255,17 @@ impl QemuHypervisor {
             agent_path(&handle),
         );
         let mut fleeces = Vec::new();
-        let opened =
-            open_exports(qmp, &disks, req, (&dir, &halt, &mut freezer), &mut fleeces).await;
+        // 계획 98-6: NBD 서버의 듣는 소켓은 QEMU의 문맥으로 만든다.
+        let sock_label = self.running_process_label(&handle);
+        let opened = open_exports(
+            qmp,
+            &disks,
+            req,
+            (&dir, &halt, &mut freezer),
+            sock_label.as_deref(),
+            &mut fleeces,
+        )
+        .await;
         let export = match opened {
             Ok(mut export) => {
                 export.quiesced = freezer.outcome();
