@@ -264,6 +264,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::dr::DrCmd,
     },
+    /// 복구 시험(계획 108): 백업을 격리된 거품 네트워크에 복원해 켜 본 시험의 목록·보기·취소·뒷정리·지우기, 켜 둔 VM(격리
+    /// 복원)을 운영으로 넘기기. 시작은 `backup check`·`backup recovery-points --check`·`backup restore --isolated`.
+    RecoveryCheck {
+        #[command(subcommand)]
+        cmd: crate::recovery_check::RecoveryCheckCmd,
+    },
     /// 다른 하이퍼바이저(VMware)의 VM 가져오기(OVA, ESXi·vCenter)
     Import {
         #[command(subcommand)]
@@ -3695,12 +3701,38 @@ enum BackupCmd {
         #[arg(long)]
         force: bool,
     },
+    /// VM 하나의 백업을 새것부터 판정하고(깨끗함·의심 뒤·의심·검증 실패·부팅 실패·체인 깨짐) 권하는 복구 지점을 보인다
+    /// (계획 108). 의심 백업이 있으면 그보다 앞선 백업만 권한다. `--check`면 권하는 지점부터 깨끗한 후보로 복구 시험을
+    /// 시작한다(새것부터 차례로, 처음 통과한 것에서 멈춤).
+    RecoveryPoints {
+        /// VM 이름이나 id(지운 VM은 백업에 남은 이름)
+        vm: String,
+        /// 이 시각(RFC 3339) 이후의 백업은 의심 뒤로 본다(공격 시각을 알 때).
+        #[arg(long, value_name = "RFC3339", value_parser = crate::vmware::parse_time)]
+        before: Option<u64>,
+        /// 권하는 지점부터 후보로 복구 시험을 시작한다(`--pool`이 있어야 한다).
+        #[arg(long, requires = "pool")]
+        check: bool,
+        /// `--check`의 후보 수(1~5)
+        #[arg(long, default_value_t = crate::recovery_check::default_count(), requires = "check",
+              value_parser = clap::value_parser!(u8).range(1..=5))]
+        count: u8,
+        #[command(flatten)]
+        args: crate::recovery_check::CheckArgs,
+    },
+    /// 부팅 검증(계획 108): 백업을 밖과 끊긴 거품 네트워크에 새 VM으로 복원해 켜 보고(실행 유지·게스트 에이전트·주소),
+    /// 결과를 백업에 남긴 뒤(`backup list`의 BOOT) 치운다.
+    Check {
+        backup: String,
+        #[command(flatten)]
+        args: crate::recovery_check::CheckArgs,
+    },
     /// 백업에서 새 VM(꺼짐)을 만든다. 디스크는 새 볼륨에 복사하고 NIC는 새 MAC을 받는다.
     Restore {
         backup: String,
-        /// 새 VM 이름
-        #[arg(long)]
-        name: String,
+        /// 새 VM 이름(`--isolated`면 주지 않는다 — 시험 VM 이름은 서버가 정한다)
+        #[arg(long, required_unless_present = "isolated")]
+        name: Option<String>,
         /// 새 디스크를 둘 풀
         #[arg(long)]
         pool: String,
@@ -3715,6 +3747,10 @@ enum BackupCmd {
         wait: bool,
         #[command(flatten)]
         map: crate::media::RestoreMapArgs,
+        /// 격리 복원(계획 108): 밖과 끊긴 거품 네트워크(또는 `--network`로 고른 격리 네트워크)에서 켜 두는 복구 시험을
+        /// 시작한다. 부팅을 확인한 VM을 콘솔로 보고 `recovery-check promote`(운영으로 넘기기)나 `cleanup`을 한다.
+        #[arg(long, conflicts_with_all = ["name", "live"])]
+        isolated: bool,
     },
     /// 저장소 백업을 지금 검증한다(청크를 읽어 맞춰 봄).
     Verify {
@@ -8552,6 +8588,16 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             ))
             .await?
         }
+        Cmd::RecoveryCheck { cmd } => {
+            Box::pin(crate::recovery_check::recovery_check(
+                &client,
+                cmd,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
         Cmd::Import { cmd } => import(&client, cmd, json_out, out).await?,
         Cmd::Vmware { cmd } => Box::pin(crate::vmware::vmware(&client, cmd, json_out, out)).await?,
         Cmd::Cert { cmd } => Box::pin(crate::cert::cert(&client, cmd, json_out, out)).await?,
@@ -8991,6 +9037,53 @@ async fn backup(
             ))
             .await?
         }
+        BackupCmd::RecoveryPoints {
+            vm,
+            before,
+            check,
+            count,
+            args,
+        } => {
+            Box::pin(crate::recovery_check::recovery_points(
+                client,
+                &vm,
+                before,
+                check.then_some((usize::from(count), &args)),
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
+        BackupCmd::Check { backup, args } => {
+            let body = args.body(&[backup], false)?;
+            Box::pin(crate::recovery_check::start_check(
+                client,
+                &body,
+                args.wait_done,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
+        BackupCmd::Restore {
+            isolated: true,
+            backup,
+            pool,
+            node,
+            map,
+            ..
+        } => {
+            let body = isolated_body(&backup, pool, node, &map)?;
+            Box::pin(crate::recovery_check::start_check(
+                client,
+                &body,
+                false,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
+        }
         BackupCmd::Restore {
             backup,
             name,
@@ -8999,7 +9092,9 @@ async fn backup(
             live,
             wait,
             map,
+            ..
         } => {
+            let name = name.unwrap_or_default();
             let mut body = json!({ "name": name, "pool": pool, "node": node });
             // 청하지 않으면 보내지 않는다(옛 서버는 모르는 필드를 거절한다).
             if live {
@@ -9028,6 +9123,32 @@ async fn backup(
         } => backup_replicate(client, &backup, &remote, &pool, wait, out).await?,
     }
     Ok(())
+}
+
+/// `backup restore --isolated`: 켜 두는 복구 시험의 본문(계획 108). 격리 복원은 네트워크 맵만 받는다 — 보안 그룹·주소·GPU
+/// 맵은 쓰지 않는다(클라이언트 오류).
+fn isolated_body(
+    backup: &str,
+    pool: String,
+    node: Option<String>,
+    map: &crate::media::RestoreMapArgs,
+) -> anyhow::Result<Value> {
+    if !map.security_groups.is_empty()
+        || !map.ips.is_empty()
+        || !map.gpu_pools.is_empty()
+        || map.no_gpu
+    {
+        bail!(
+            "--isolated takes only --network maps (no --security-group, --ip, --gpu-pool or --no-gpu)"
+        );
+    }
+    let args = crate::recovery_check::CheckArgs {
+        pool: Some(pool),
+        node,
+        networks: map.networks.clone(),
+        ..Default::default()
+    };
+    args.body(&[backup.to_string()], true)
 }
 
 /// `backup create`: 백업 Task를 기다린다. 증분을 청했으면 증분이 됐는지, 아니면 전체로 한 이유를 보인다.
@@ -9227,13 +9348,14 @@ async fn backup_delete(
 /// `backup list`의 열
 const BACKUP_HEADERS: &[&str] = &[
     "NAME", "VM", "TARGET", "PHASE", "CREATED", "SIZE", "TYPE", "ORIGIN", "REPLICAS", "VERIFIED",
-    "LOCKED", "SUSPECT",
+    "LOCKED", "SUSPECT", "BOOT",
 ];
 
 /// `backup list`의 한 행. VM은 만든 때의 이름이고(VM을 지웠어도 남는다), SIZE는 백업 파일 크기의 합이다
 /// (증분 백업은 증분 파일만). TYPE은 부모가 있으면 `incr`, 아니면 `full`이다. ORIGIN은 원격에서 받은
 /// 사본의 `<보낸 클러스터>/<원본 id 앞 8자>`, REPLICAS는 원격 사본마다 `<원격>:<상태>`다. LOCKED는 지금 잠겼으면 끝나는
-/// 날, SUSPECT는 의심 백업이면 `yes`(오탐으로 표시했으면 `dismissed`)다(계획 78).
+/// 날, SUSPECT는 의심 백업이면 `yes`(오탐으로 표시했으면 `dismissed`)다(계획 78). BOOT는 마지막 부팅 검증 결과
+/// (`ok`·`failed`, 계획 108)다.
 fn backup_row(b: &Value) -> Vec<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -9297,6 +9419,10 @@ fn backup_row_at(b: &Value, now: u64) -> Vec<String> {
         verified,
         crate::backup_store::lock_cell(b, now),
         crate::backup_store::suspect_cell(b),
+        status["boot_check"]["state"]
+            .as_str()
+            .unwrap_or("-")
+            .to_string(),
     ]
 }
 
@@ -14349,7 +14475,7 @@ mod tests {
         assert!(matches!(
             parse(&["restore", "web-1", "--name", "web2", "--pool", "local", "--node", "n1"])
                 .unwrap(),
-            BackupCmd::Restore { backup, name, pool, node: Some(node), live: false, wait: false, map }
+            BackupCmd::Restore { backup, name: Some(name), pool, node: Some(node), live: false, wait: false, map, isolated: false }
                 if backup == "web-1" && name == "web2" && pool == "local" && node == "n1"
                     && map == crate::media::RestoreMapArgs::default()
         ));
@@ -14461,6 +14587,7 @@ mod tests {
                 "2026-11-04 03:00 UTC",
                 "3.5GiB",
                 "full",
+                "-",
                 "-",
                 "-",
                 "-",
@@ -14749,6 +14876,151 @@ mod tests {
         assert_eq!(row[2], "store:st");
         assert_eq!(row[6], "incr");
         assert_eq!(row[9], "failed");
+    }
+
+    /// 계획 108: BOOT는 마지막 부팅 검증 결과
+    #[test]
+    fn backup_rows_show_the_last_boot_check() {
+        let mut b =
+            json!({ "name": "b", "spec": { "pool": "bk" }, "status": { "phase": "ready" } });
+        assert_eq!(backup_row_at(&b, 0)[12], "-");
+        b["status"]["boot_check"] = json!({ "at": 1, "state": "failed", "wait": "agent",
+                                            "detail": "VM stopped after 12s", "check": "x" });
+        assert_eq!(backup_row_at(&b, 0)[12], "failed");
+        assert_eq!(BACKUP_HEADERS.len(), backup_row_at(&b, 0).len());
+    }
+
+    /// 계획 108: `backup check`·`recovery-points --check`·`restore --isolated`의 인자
+    #[test]
+    fn recovery_check_arguments() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["oplctl", "backup"];
+            argv.extend_from_slice(args);
+            Cli::try_parse_from(argv).map(|cli| match cli.cmd {
+                Cmd::Backup { cmd } => cmd,
+                _ => unreachable!(),
+            })
+        };
+        let Ok(BackupCmd::Check { backup, args }) = parse(&[
+            "check",
+            "web-1",
+            "--pool",
+            "local",
+            "--network",
+            "lan=iso",
+            "--wait",
+            "running",
+            "--timeout",
+            "15m",
+            "--settle",
+            "30s",
+            "--wait-done",
+        ]) else {
+            panic!("not a check");
+        };
+        assert_eq!(backup, "web-1");
+        assert_eq!(
+            args.body(std::slice::from_ref(&backup), false).unwrap(),
+            json!({ "backups": ["web-1"], "pool": "local", "networks": { "lan": "iso" },
+                    "wait": "running", "timeout_secs": 900, "settle_secs": 30 })
+        );
+        assert!(args.wait_done);
+        let Ok(BackupCmd::RecoveryPoints {
+            vm,
+            before,
+            check,
+            count,
+            ..
+        }) = parse(&["recovery-points", "web", "--before", "2026-11-29T02:00:00Z"])
+        else {
+            panic!("not recovery-points");
+        };
+        assert_eq!(
+            (vm.as_str(), before, check, count),
+            ("web", Some(1_795_917_600), false, 3)
+        );
+        // --check에는 --pool, --count는 1~5이고 --check와 함께
+        assert!(parse(&["recovery-points", "web", "--check"]).is_err());
+        assert!(parse(&["recovery-points", "web", "--count", "2"]).is_err());
+        assert!(
+            parse(&[
+                "recovery-points",
+                "web",
+                "--check",
+                "--pool",
+                "p",
+                "--count",
+                "6"
+            ])
+            .is_err()
+        );
+        assert!(matches!(
+            parse(&[
+                "recovery-points",
+                "web",
+                "--check",
+                "--pool",
+                "p",
+                "--count",
+                "5"
+            ]),
+            Ok(BackupCmd::RecoveryPoints {
+                check: true,
+                count: 5,
+                ..
+            })
+        ));
+        // 격리 복원: 이름은 서버가 정한다(`--name`과 함께 쓰면 오류), 라이브 복원과도 함께 쓰지 않는다.
+        assert!(matches!(
+            parse(&["restore", "web-1", "--pool", "p", "--isolated"]),
+            Ok(BackupCmd::Restore {
+                isolated: true,
+                name: None,
+                ..
+            })
+        ));
+        assert!(
+            parse(&[
+                "restore",
+                "web-1",
+                "--pool",
+                "p",
+                "--isolated",
+                "--name",
+                "x"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["restore", "web-1", "--pool", "p", "--isolated", "--live"]).is_err());
+        assert!(
+            parse(&["restore", "web-1", "--pool", "p"]).is_err(),
+            "--name is needed"
+        );
+        let Ok(BackupCmd::Restore {
+            backup,
+            pool,
+            node,
+            map,
+            ..
+        }) = parse(&[
+            "restore",
+            "web-1",
+            "--pool",
+            "p",
+            "--isolated",
+            "--network",
+            "lan=iso",
+        ])
+        else {
+            panic!("not a restore");
+        };
+        assert_eq!(
+            isolated_body(&backup, pool.clone(), node.clone(), &map).unwrap(),
+            json!({ "backups": ["web-1"], "pool": "p", "networks": { "lan": "iso" }, "keep": true })
+        );
+        let mut with_ip = map.clone();
+        with_ip.no_gpu = true;
+        assert!(isolated_body(&backup, pool, node, &with_ip).is_err());
     }
 
     /// 계획 78: LOCKED는 지금 잠겼을 때만 끝나는 날(UTC), SUSPECT는 의심이면 yes·오탐으로 표시했으면 dismissed다.

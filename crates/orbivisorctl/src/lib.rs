@@ -36,6 +36,7 @@ mod node_group;
 mod numa;
 mod output;
 mod power;
+mod recovery_check;
 mod routing;
 mod sdn;
 mod security;

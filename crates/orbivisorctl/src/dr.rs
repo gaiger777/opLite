@@ -753,7 +753,7 @@ fn report_view(out: &mut dyn Write, r: &Value) -> std::io::Result<()> {
 }
 
 /// 기다림을 끝내는 오류(401·403·404 — 다시 읽어도 같다). 나머지(닿지 않음·리더 바뀜)는 알리고 다시 읽는다.
-fn ends_wait(e: &anyhow::Error) -> bool {
+pub(crate) fn ends_wait(e: &anyhow::Error) -> bool {
     e.downcast_ref::<NotLoggedIn>().is_some()
         || e.downcast_ref::<ApiError>().is_some_and(|api| {
             matches!(
