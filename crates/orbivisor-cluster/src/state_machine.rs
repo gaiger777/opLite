@@ -702,6 +702,18 @@ fn check_exclusive(
     mut host: Option<&mut hosts::HostCheck>,
 ) -> Result<Result<(), Rejection>, StoreError> {
     let mut wanted = exclusive_values(kind, spec, status);
+    let in_use = |field: &str, value: &str, holder: Uuid| Rejection::InUse {
+        kind,
+        field: field.to_string(),
+        value: value.to_string(),
+        holder,
+    };
+    // 같은 spec 안의 겹침은 쥔 값을 빼기 전에 본다(쥔 주소를 NIC 둘에 넣는 바꾸기도 거절).
+    for (i, (field, value)) in wanted.iter().enumerate() {
+        if wanted[..i].contains(&(field, value.clone())) {
+            return Ok(Err(in_use(field, value, id)));
+        }
+    }
     wanted.retain(|v| !held.contains(v));
     if kind != Kind::Vm {
         quota = None;
@@ -709,17 +721,6 @@ fn check_exclusive(
     }
     if wanted.is_empty() && quota.is_none() && host.is_none() {
         return Ok(Ok(()));
-    }
-    let in_use = |field: &str, value: &str, holder: Uuid| Rejection::InUse {
-        kind,
-        field: field.to_string(),
-        value: value.to_string(),
-        holder,
-    };
-    for (i, (field, value)) in wanted.iter().enumerate() {
-        if wanted[..i].contains(&(field, value.clone())) {
-            return Ok(Err(in_use(field, value, id)));
-        }
     }
     for item in objects.range((kind.as_str(), 0u128)..=(kind.as_str(), u128::MAX))? {
         let (key, v) = item?;

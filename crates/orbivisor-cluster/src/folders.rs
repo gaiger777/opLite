@@ -1872,6 +1872,19 @@ mod tests {
         with_subnet["subnets"] = json!([{"cidr": "10.0.0.0/24"}]);
         assert_eq!(sm.update(Kind::Network, id(13), with_subnet), Ok(()));
         assert!(in_use(sm.update(Kind::Network, id(11), vx(100))).is_some());
+
+        // 쥔 값을 빼는 것은 다른 리소스와의 겹침만이다: 쥔 주소를 NIC 둘에 넣는 바꾸기는 그대로 거절한다.
+        let mut v = vm(None);
+        v["nics"] = json!([{"network": "ext", "mac": "52:54:00:00:00:01", "ips": ["203.0.113.9"]}]);
+        sm.create(Kind::Vm, id(20), v.clone()).unwrap();
+        v["nics"] = json!([
+            {"network": "ext", "mac": "52:54:00:00:00:01", "ips": ["203.0.113.9"]},
+            {"network": "ext", "mac": "52:54:00:00:00:02", "ips": ["203.0.113.9"]}
+        ]);
+        assert_eq!(
+            in_use(sm.update(Kind::Vm, id(20), v)).map(|r| r.3),
+            Some(id(20))
+        );
     }
 
     /// 계획 67: 네트워크 폴더의 네트워크·부하 분산기 수, 바깥 VIP는 유동 IP로도 센다. 바깥 VIP를 붙이는 바꾸기도 막는다.
