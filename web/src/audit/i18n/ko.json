@@ -293,6 +293,9 @@
       "POST /node-groups": "노드 그룹 만들기",
       "PUT /node-groups/{key}": "노드 그룹 {{key}} 바꾸기",
       "DELETE /node-groups/{key}": "노드 그룹 {{key}} 지우기",
+      "POST /network-zones": "네트워크 영역 만들기",
+      "PUT /network-zones/{key}": "네트워크 영역 {{key}} 바꾸기",
+      "DELETE /network-zones/{key}": "네트워크 영역 {{key}} 지우기",
       "POST /vms/{key}/move": "VM {{key}} 다른 노드로 옮기기(GPU 정책)",
       "POST /key-providers": "키 공급자 만들기",
       "POST /key-providers/restore": "복구 키로 키 공급자 되살리기",
@@ -363,6 +366,9 @@
       },
       "folder": {
         "convert": "종류 폴더를 공간으로 바꿈"
+      },
+      "network-zone": {
+        "auto": "기존 네트워크의 영역 {{key}} 자동으로 만듦"
       }
     },
     "ui": {

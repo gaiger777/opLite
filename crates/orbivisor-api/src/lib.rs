@@ -84,6 +84,7 @@ mod metrics_history;
 mod metrics_stream;
 mod migration_disks;
 mod network_migrations;
+mod network_zones;
 mod node_fence;
 mod node_hardware;
 // 노드 그룹(계획 94-7)
@@ -161,6 +162,7 @@ pub mod volume_usage;
 mod volumes;
 mod watch;
 pub mod webauthn;
+mod zone_keeper;
 
 use std::sync::Arc;
 
@@ -219,6 +221,7 @@ pub use updates::{AUTH_FILE, KEYRING, UpdateAgent, Updates, UpdatesConfig};
 pub use vip::{VipAgent, VipAgentConfig, VipManager, VipManagerConfig};
 pub use vm_exports::ExportFiles;
 pub use vmware_scheduler::{VmwareScheduler, VmwareSchedulerConfig};
+pub use zone_keeper::{ZONE_KEEPER_INTERVAL, ZoneKeeper, ZoneTicker};
 
 use crate::declarative::ManifestSchemas;
 use crate::resources as r;
@@ -457,6 +460,16 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             sdn::patch_network
         ))
         .routes(routes!(sdn::network_ips))
+        // 네트워크 영역(계획 107)
+        .routes(routes!(
+            network_zones::list_network_zones,
+            network_zones::create_network_zone
+        ))
+        .routes(routes!(
+            network_zones::get_network_zone,
+            network_zones::update_network_zone,
+            network_zones::delete_network_zone
+        ))
         .routes(routes!(topology::network_topology))
         .routes(routes!(routing::detach_network_router))
         .routes(routes!(routing::list_routers, routing::create_router))

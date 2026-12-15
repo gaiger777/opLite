@@ -1208,7 +1208,7 @@ pub(crate) async fn kick_departed(state: &AppState, departed: SdnDeparted) -> Ve
     }
 }
 
-/// `PATCH /networks/{key}`: SDN 네트워크의 서브넷 목록 전체(계획 65 §9)
+/// `PATCH /networks/{key}`: 네트워크의 서브넷 목록 전체(계획 65 §9 — 계획 107부터 bridge·vxlan 네트워크도)
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkPatch {
@@ -1217,13 +1217,14 @@ pub struct NetworkPatch {
     pub subnets: Vec<Subnet>,
 }
 
-/// SDN 네트워크의 서브넷을 바꾼다(`If-Match`로 리비전 확인): 서브넷 더하기, `dns_servers`·`pools`·`dhcp` 바꾸기, 쓰는
-/// NIC가 없는 서브넷 빼기. 서브넷을 더하면 그 네트워크에서 주소가 하나도 없는 NIC(켜진 VM 포함)가 새 서브넷의 주소를
+/// 네트워크의 서브넷을 바꾼다(`If-Match`로 리비전 확인 — 계획 107부터 커널 네트워크(bridge·vxlan)도, 모든 노드가
+/// `kernel-ipam`을 알 때, bridge는 루트 `cluster.admin`): 서브넷 더하기, `dns_servers`·`pools`·`dhcp` 바꾸기, 쓰는 NIC가
+/// 없는 서브넷 빼기. 서브넷을 더하면 그 네트워크에서 주소가 하나도 없는 NIC(켜진 VM 포함)가 새 서브넷의 주소를
 /// 받는다(리뷰 2 N-4 — 서브넷이 있는 네트워크의 주소 없는 NIC는 OVN 포트가 꺼진다. 켜진 게스트는 다음 DHCP 갱신에서 받는다).
 /// 그만큼 빈 주소가 없으면 409 `ip_exhausted`(아무것도 바꾸지 않음). 이미 주소가 있는 NIC에 빠진 체계는 채우지 않는다
-/// (`orbivisorctl network ips NAME --fill`). 풀을 줄여도 이미 준 풀 밖 주소는 남는다. 단순 네트워크면 409
-/// `network_immutable`, 서브넷 검증·`gateway` 바꾸기는 400 `invalid_subnet`, 빼는 서브넷의 주소를 쓰는 VM이 있으면 409
-/// `subnet_in_use`(부른 사용자가 읽을 수 없는 VM은 수로만), 옛 노드가 남았으면 409 `cluster_upgrading`. 네트워크를 쓴 뒤
+/// (`orbivisorctl network ips NAME --fill`). 풀을 줄여도 이미 준 풀 밖 주소는 남는다. 뒷받침 칸(브리지·VLAN·VNI·공급자)은
+/// 이 경로로 바꿀 수 없다(본문에 칸이 없다). 서브넷 검증·`gateway` 바꾸기는 400 `invalid_subnet`, 빼는 서브넷의 주소를 쓰는
+/// VM이 있으면 409 `subnet_in_use`(부른 사용자가 읽을 수 없는 VM은 수로만), 옛 노드가 남았으면 409 `cluster_upgrading`. 네트워크를 쓴 뒤
 /// 채우지 못한 VM(그새 바뀜)은 응답 헤더 `orbivisor-warning`으로 알린다.
 #[utoipa::path(patch, path = "/networks/{key}", tag = "networks",
     request_body = NetworkPatch,
@@ -1239,23 +1240,23 @@ pub async fn patch_network(
     headers: HeaderMap,
     Json(req): Json<NetworkPatch>,
 ) -> Result<(HeaderMap, Json<Network>), ApiError> {
-    require_feature(&state.cluster, SDN)?;
+    let network = lookup::<NetworkSpec>(&state.cluster, &key)?;
+    // 커널 네트워크의 서브넷(계획 107 §4)은 옛 노드가 뜻을 모른다(검증보다 먼저).
+    if network.spec.is_sdn() {
+        require_feature(&state.cluster, SDN)?;
+    } else {
+        require_feature(&state.cluster, orbivisor_types::node::KERNEL_IPAM)?;
+    }
     // 서브넷의 유동 IP 풀·IPv6 모드(계획 66)는 옛 노드가 풀지 못한다(검증보다 먼저).
     if req.subnets.iter().any(subnet_uses_routing) {
         require_feature(&state.cluster, SDN_ROUTING)?;
     }
-    let network = lookup::<NetworkSpec>(&state.cluster, &key)?;
     if network.spec.is_provider() {
         crate::resources::require_host_admin(&state, &principal, "changing a provider network")?;
     }
-    if !network.spec.is_sdn() {
-        return Err(ApiError::conflict(
-            "network_immutable",
-            format!(
-                "network {:?} is not an SDN network; bridge and VXLAN networks cannot be changed (delete and create it again)",
-                network.name
-            ),
-        ));
+    // 브리지 네트워크의 서브넷은 노드의 물리 망 주소다(만들기와 같이 루트 `cluster.admin`).
+    if network.spec.bridge.is_some() {
+        crate::resources::require_host_admin(&state, &principal, "changing a bridge network")?;
     }
     let mut spec = network.spec.clone();
     spec.subnets = req.subnets;
@@ -1652,8 +1653,8 @@ fn pool_size(subnet: &Subnet) -> u128 {
 /// SDN 네트워크의 주소: 서브넷마다 크기·사용·남음(모든 VM), NIC마다 VM·MAC·주소와 OVN 논리 포트의 `up`·바인딩
 /// 노드(API 노드가 NB·SB 팔로어에서도 읽는다 — 못 읽으면 `live` null과 `live_error`). 네트워크 읽기 권한. NIC 목록은
 /// 부른 사용자가 읽을 수 있는 VM의 것뿐이고 나머지는 `hidden` 수로만 알린다(리뷰 1 I-1 — 네트워크를 함께 쓰는 다른
-/// 폴더의 VM 이름·주소를 드러내지 않게). `live=false`면 OVN을 읽지 않는다(목록의 사용률). 단순 네트워크면 409
-/// `network_immutable`.
+/// 폴더의 VM 이름·주소를 드러내지 않게). `live=false`면 OVN을 읽지 않는다(목록의 사용률). 커널 네트워크(계획 107)는 OVN
+/// 포트가 없어 `live`를 채우지 않는다. 서브넷 없는 커널 네트워크면 409 `network_immutable`.
 #[utoipa::path(get, path = "/networks/{key}/ips", tag = "networks",
     params(("key" = String, Path, description = "id or name"), IpsQuery),
     responses((status = 200, body = NetworkIps), (status = "4XX", body = crate::error::ErrorBody)))]
@@ -1664,11 +1665,11 @@ pub async fn network_ips(
     Query(query): Query<IpsQuery>,
 ) -> Result<Json<NetworkIps>, ApiError> {
     let network = lookup::<NetworkSpec>(&state.cluster, &key)?;
-    if !network.spec.is_sdn() {
+    if !crate::ipam::managed(&network.spec) {
         return Err(ApiError::conflict(
             "network_immutable",
             format!(
-                "network {:?} is not an SDN network and has no IPAM",
+                "network {:?} has no subnets and no IPAM; add a subnet with `network subnet add`",
                 network.name
             ),
         ));
@@ -1858,7 +1859,7 @@ pub async fn network_ips(
             .map(|(a, _)| a),
     );
     let hidden = all - allocations.len();
-    let live_error = if allocations.is_empty() || !query.live {
+    let live_error = if allocations.is_empty() || !query.live || !network.spec.is_sdn() {
         None
     } else {
         Box::pin(read_live(&state, &mut allocations)).await.err()

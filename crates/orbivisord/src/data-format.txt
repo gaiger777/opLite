@@ -329,3 +329,5 @@
 1 7cf18ca3ffa260ce6dd98b4661285d988faa23a6618d615f38b6035ad65dc734
 # 계획 107-1: NodeStatus.dhcp(없으면 안 씀), 커널 네트워크 subnets(칸은 이미 있음 — 기능 kernel-ipam 뒤), 새 종류 NetworkZone(기능 network-zones 뒤) → 같은 번호
 1 671c5f0b6564baa9148ae95bde6a40680969fc0c6ef245ba6e10aa57e61b92c6
+# 계획 107-2: API 스키마만 — NetworkZoneView·ZoneUnusable·NetworkCreateRequest·ManifestNetworkZone(ManifestKind::NetworkZone, 영역 쓰기는 기능 network-zones 뒤) → 같은 번호
+1 9d7ed101a65e456688502e4447b28716d7e00180b3efed2af35a4f7bd92bd4a0

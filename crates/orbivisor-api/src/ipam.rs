@@ -1,4 +1,5 @@
-//! SDN NIC 주소 할당(계획 65 §9). 주소의 출처는 Raft의 VM 스펙(`NicSpec.ips`)이고, API가 VM을 만들거나 바꿀 때
+//! NIC 주소 할당(계획 65 §9 — SDN NIC, 계획 107 §4.2부터 서브넷이 있는 커널 네트워크(bridge·vxlan) NIC도). 주소의 출처는
+//! Raft의 VM 스펙(`NicSpec.ips`)이고, API가 VM을 만들거나 바꿀 때
 //! ([`assign`])와 Task가 새 VM을 만들 때(복제·배포·가져오기·복원, [`assign_new`]) 채운다. 쓰고 있는 주소는 그
 //! 네트워크를 쓰는 템플릿 아닌 VM 스펙의 `ips`와 예약이다. 두 API 노드가 같은 주소를 동시에 고르면 Raft 상태 머신이
 //! 하나를 `InUse { field: "ip" }`로 거절하고([`is_ip_taken`]) 부른 쪽이 다시 고른다([`RETRIES`]번까지).
@@ -201,9 +202,15 @@ fn allocate_nic(
     }
 }
 
-/// 이름이 `name`인 SDN 네트워크
-fn sdn_network<'a>(networks: &'a [Network], name: &str) -> Option<&'a Network> {
-    networks.iter().find(|n| n.name == name && n.spec.is_sdn())
+/// IPAM이 주소를 관리하는 네트워크인지(계획 107 §4.2): SDN 네트워크(서브넷이 없어도 — 계획 65 그대로)이거나 서브넷이 있는
+/// 커널 네트워크
+pub(crate) fn managed(spec: &NetworkSpec) -> bool {
+    spec.is_sdn() || !spec.subnets.is_empty()
+}
+
+/// 이름이 `name`인 IPAM 네트워크([`managed`])
+fn ipam_network<'a>(networks: &'a [Network], name: &str) -> Option<&'a Network> {
+    networks.iter().find(|n| n.name == name && managed(&n.spec))
 }
 
 /// 네트워크 `network`(이름)에서 VM들 `vms`(템플릿은 주소를 갖지 않는다)와 라우터·유동 IP(`held`)가 쓰는 주소
@@ -239,11 +246,13 @@ fn exhausted(network: &str, e: IpamError) -> ApiError {
     ApiError::conflict("ip_exhausted", format!("network {network:?}: {e}"))
 }
 
-/// API의 VM 스펙 `spec`(지금 저장된 스펙 `current`, 다른 VM들 `others`)의 SDN NIC 주소를 검사하고 채운다.
+/// API의 VM 스펙 `spec`(지금 저장된 스펙 `current`, 다른 VM들 `others`)의 IPAM NIC([`managed`] 네트워크의 NIC) 주소를
+/// 검사하고 채운다.
 ///
 /// - 템플릿은 주소를 갖지 않는다(지운다).
-/// - SDN이 아닌 네트워크의 NIC에 주소가 있으면 400 `ips_without_sdn`. SDN NIC에는 cloud-init 주소 항목(400
-///   `cloud_init_sdn_nic` — 빈 `{}`만 받는다)을 받지 않는다. SDN NIC의 보안 그룹은 계획 66부터 OVN ACL이다(기능 검사는
+/// - IPAM 네트워크가 아닌 네트워크(서브넷 없는 커널 네트워크·`user`)의 NIC에 주소가 있으면 400 `ips_without_subnet`. IPAM
+///   NIC에는 cloud-init 주소 항목(400 `cloud_init_managed_nic` — 빈 `{}`만 받는다)을 받지 않는다. SDN NIC의 보안 그룹은
+///   계획 66부터 OVN ACL이다(기능 검사는
 ///   [`crate::vms::check_security_groups`]).
 /// - 이미 있던 NIC(같은 MAC·같은 네트워크, 템플릿이 아니던 스펙)가 주소 없이 오면 지금 주소를 그대로 둔다(주소를 모르는
 ///   클라이언트의 PUT이 주소를 지우지 않게). 그 주소는 다시 보지 않는다(풀을 줄여도 남는다).
@@ -263,13 +272,13 @@ pub(crate) fn assign(
     sees: &dyn Fn(&Vm) -> bool,
 ) -> Result<(), ApiError> {
     for (i, nic) in spec.nics.iter().enumerate() {
-        let Some(net) = sdn_network(networks, &nic.network) else {
+        let Some(net) = ipam_network(networks, &nic.network) else {
             if !nic.ips.is_empty() {
                 return Err(ApiError::bad_request(format!(
-                    "NIC {i}: addresses (ips) can be given only on SDN networks; network {:?} is not one",
+                    "NIC {i}: addresses (ips) can be given only on networks with subnets; network {:?} has none",
                     nic.network
                 ))
-                .with_code("ips_without_sdn"));
+                .with_code("ips_without_subnet"));
             }
             continue;
         };
@@ -280,10 +289,10 @@ pub(crate) fn assign(
             .is_some_and(|n| *n != CloudInitNet::default())
         {
             return Err(ApiError::bad_request(format!(
-                "cloud_init.networks[{i}]: NIC {i} is on SDN network {:?}, whose addresses come from IPAM; leave this entry empty ({{}})",
+                "cloud_init.networks[{i}]: NIC {i} is on network {:?}, whose addresses come from its subnets (IPAM); leave this entry empty ({{}})",
                 net.name
             ))
-            .with_code("cloud_init_sdn_nic"));
+            .with_code("cloud_init_managed_nic"));
         }
     }
     if spec.template {
@@ -293,7 +302,7 @@ pub(crate) fn assign(
     let current = current.filter(|c| !c.template);
     for i in 0..spec.nics.len() {
         let nic = &spec.nics[i];
-        let Some(net) = sdn_network(networks, &nic.network) else {
+        let Some(net) = ipam_network(networks, &nic.network) else {
             continue;
         };
         let kept: Option<Vec<IpAddr>> = current.and_then(|c| {
@@ -369,8 +378,8 @@ pub(crate) fn assign(
     Ok(())
 }
 
-/// 부른 사용자가 공급자 네트워크 NIC 주소를 마음대로 고를 수 있는지(루트 `cluster.admin` — 리뷰 2 I-1). 요청 밖(주체 없음)은
-/// 고를 수 있다.
+/// 부른 사용자가 공급자·브리지 네트워크 NIC 주소를 마음대로 고를 수 있는지(루트 `cluster.admin` — 리뷰 2 I-1). 요청
+/// 밖(주체 없음)은 고를 수 있다.
 pub(crate) fn chooses_any_ip(state: &AppState, principal: Option<&Principal>) -> bool {
     principal.is_none_or(|p| {
         state.authz.allows(
@@ -381,9 +390,9 @@ pub(crate) fn chooses_any_ip(state: &AppState, principal: Option<&Principal>) ->
     })
 }
 
-/// 공급자 네트워크(계획 66 §8)의 NIC에 준 주소는 풀(없으면 CIDR) 안이고 유동 IP 풀 밖이어야 한다(400 — 리뷰 2 I-1). 공급자
-/// 네트워크에서는 IPAM 주소가 포트 보안의 주소라, 아니면 `network.assign`만 받은 테넌트가 물리 망의 다른 장비(DNS·게이트웨이)
-/// 주소를 NIC 주소로 잡아 가로챌 수 있다. 루트 `cluster.admin`은 부르지 않는다. 그 NIC가 이미 가진 주소(같은 MAC·같은
+/// 공급자 네트워크(계획 66 §8)와 서브넷이 있는 브리지 네트워크(계획 107 §4.2 — 노드의 물리 망)의 NIC에 준 주소는 풀(없으면
+/// CIDR) 안이고 유동 IP 풀 밖이어야 한다(400 — 리뷰 2 I-1). 이런 네트워크에서는 IPAM 주소가 포트 보안의 주소라, 아니면
+/// `network.assign`만 받은 테넌트가 물리 망의 다른 장비(DNS·게이트웨이) 주소를 NIC 주소로 잡아 가로챌 수 있다. 루트 `cluster.admin`은 부르지 않는다. 그 NIC가 이미 가진 주소(같은 MAC·같은
 /// 네트워크, 템플릿이 아니던 스펙)와 템플릿(주소를 갖지 않음), SLAAC 계열 IPv6 서브넷(EUI-64만 받음)은 보지 않는다.
 pub(crate) fn check_provider_ips(
     spec: &VmSpec,
@@ -395,10 +404,10 @@ pub(crate) fn check_provider_ips(
     }
     let current = current.filter(|c| !c.template);
     for (i, nic) in spec.nics.iter().enumerate() {
-        let Some(net) = networks
-            .iter()
-            .find(|n| n.name == nic.network && n.spec.is_provider())
-        else {
+        let Some(net) = networks.iter().find(|n| {
+            n.name == nic.network
+                && (n.spec.is_provider() || (n.spec.bridge.is_some() && !n.spec.subnets.is_empty()))
+        }) else {
             continue;
         };
         let kept: Vec<IpAddr> = current
@@ -419,9 +428,14 @@ pub(crate) fn check_provider_ips(
             };
             if ipam::slaac_prefix(subnet).is_none() && !ipam::in_nic_range(subnet, ip) {
                 return Err(ApiError::bad_request(format!(
-                    "NIC {i}: address {ip} is outside the address pools of subnet {} of provider network {:?}{}; \
+                    "NIC {i}: address {ip} is outside the address pools of subnet {} of {} network {:?}{}; \
                      only a cluster administrator can give a NIC an address outside them",
                     subnet.cidr,
+                    if net.spec.is_provider() {
+                        "provider"
+                    } else {
+                        "bridge"
+                    },
                     net.name,
                     if subnet.floating_pools.is_empty() {
                         ""
@@ -441,7 +455,7 @@ pub(crate) fn sdn_groups_allowed(cluster: &Cluster) -> Result<bool, ApiError> {
 }
 
 /// 복제·배포·가져오기 요청이 NIC 순번별로 준 주소 `requested`(새 VM의 스펙 `spec`)를 미리 본다(설계 §12). 옛 노드가
-/// 있으면 409 `cluster_upgrading`, NIC보다 많으면·SDN이 아닌 네트워크·서브넷 밖·예약 주소는 400, 다른 NIC가 쓰면 409
+/// 있으면 409 `cluster_upgrading`, NIC보다 많으면·서브넷 없는 네트워크·서브넷 밖·예약 주소는 400, 다른 NIC가 쓰면 409
 /// `ip_in_use`, 서브넷이 다 쓰였으면 409 `ip_exhausted`. 새 VM의 다른 NIC는 Task가 새로 받으므로 주소 없이 본다.
 /// Task가 VM을 만들 때 다시 보고, 그새 쓰였으면 실패한다.
 /// 권한 검사 뒤에 부른다(리뷰 1 I-2 — 권한 없는 요청이 주소의 쓰임을 캐 보지 못하게). `sees`는 [`assign`]과 같다.
@@ -503,7 +517,8 @@ pub(crate) fn check_requested(
     )
 }
 
-/// 복제·배포·가져오기·복원이 만드는 새 VM `spec`에서 SDN 네트워크 NIC의 cloud-init 주소 항목을 뺀다(리뷰 1 웹 #2 —
+/// 복제·배포·가져오기·복원이 만드는 새 VM `spec`에서 IPAM 네트워크([`managed`] — 계획 107부터 서브넷 있는 커널 네트워크도)
+/// NIC의 cloud-init 주소 항목을 뺀다(리뷰 1 웹 #2 —
 /// 배포의 네트워크 바꾸기가 고정 주소를 가진 템플릿 NIC를 SDN으로 옮기면 그 VM은 저장할 수 없는 스펙이 된다). 보안 그룹은
 /// `keep_groups`(모든 노드가 `sdn-routing`을 앎 — 계획 66 §11.4, OVN ACL로 그대로 집행)가 거짓일 때만 뺀다(섞인
 /// 클러스터는 계획 65 동작). 뺀 것마다 경고 한 줄을 돌려준다.
@@ -514,11 +529,11 @@ pub(crate) fn strip_sdn_nic_config(
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     for i in 0..spec.nics.len() {
-        let Some(net) = sdn_network(networks, &spec.nics[i].network) else {
+        let Some(net) = ipam_network(networks, &spec.nics[i].network) else {
             continue;
         };
         let nic = &mut spec.nics[i];
-        if !keep_groups && !nic.security_groups.is_empty() {
+        if net.spec.is_sdn() && !keep_groups && !nic.security_groups.is_empty() {
             warnings.push(format!(
                 "NIC {i}: dropped security groups {} — SDN network {:?} protects NICs with port security only",
                 nic.security_groups.join(", "),
@@ -534,7 +549,7 @@ pub(crate) fn strip_sdn_nic_config(
         {
             *entry = CloudInitNet::default();
             warnings.push(format!(
-                "NIC {i}: dropped its cloud-init address settings — SDN network {:?} gives addresses from IPAM",
+                "NIC {i}: dropped its cloud-init address settings — network {:?} gives addresses from its subnets (IPAM)",
                 net.name
             ));
         }
@@ -559,10 +574,10 @@ pub(crate) fn assign_new(
     }
     for i in 0..spec.nics.len() {
         let nic = &spec.nics[i];
-        let Some(net) = sdn_network(networks, &nic.network) else {
+        let Some(net) = ipam_network(networks, &nic.network) else {
             if !nic.ips.is_empty() {
                 warnings.push(format!(
-                    "NIC {i}: network {:?} is not an SDN network; dropped its addresses",
+                    "NIC {i}: network {:?} has no subnets; dropped its addresses",
                     nic.network
                 ));
                 spec.nics[i].ips.clear();

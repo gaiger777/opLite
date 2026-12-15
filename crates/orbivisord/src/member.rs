@@ -229,6 +229,8 @@ struct Services {
     drift: orbivisor_api::DriftChecker,
     /// 리더가 SDN 자동 관리(`SdnSpec.auto`)대로 OVN 중앙·chassis Task를 만든다(계획 92).
     sdn_auto: orbivisor_api::SdnAutoKeeper,
+    /// 리더가 이미 있는 네트워크의 영역을 만든다(계획 107).
+    zones: orbivisor_api::ZoneKeeper,
     /// 리더가 노드 그룹 멤버·GPU 풀 상태를 셈한다(계획 94).
     gpu_status: orbivisor_api::GpuStatusKeeper,
     /// 리더가 노드 TPM quote를 검증해 호스트 신뢰를 판정한다(계획 105).
@@ -330,6 +332,7 @@ impl Services {
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
+        self.zones.shutdown().await;
         self.gpu_status.shutdown().await;
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
@@ -1354,6 +1357,10 @@ impl Member {
         let sdn_auto = on(&rt.work, || {
             orbivisor_api::SdnAutoKeeper::spawn(state.clone(), Default::default())
         });
+        // 네트워크 영역: 리더가 이미 있는 네트워크의 영역을 만든다(계획 107 §2.3).
+        let zones = on(&rt.work, || {
+            orbivisor_api::ZoneKeeper::spawn(state.clone(), orbivisor_api::ZONE_KEEPER_INTERVAL)
+        });
         // GPU 상태: 리더가 노드 그룹 멤버·GPU 풀 상태를 바뀔 때만 쓴다(계획 94-3).
         let gpu_status = on(&rt.work, || {
             orbivisor_api::GpuStatusKeeper::spawn(state.clone(), Default::default())
@@ -1489,6 +1496,7 @@ impl Member {
                 acme,
                 drift,
                 sdn_auto,
+                zones,
                 gpu_status,
                 host_trust,
                 keys,

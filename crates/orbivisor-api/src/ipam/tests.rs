@@ -115,7 +115,7 @@ fn given_addresses_are_checked() {
         assign(&mut s, None, &[], &nets, &HeldIps::new(), &|_| true)
             .unwrap_err()
             .code,
-        "ips_without_sdn"
+        "ips_without_subnet"
     );
     // SDN NIC의 보안 그룹은 계획 66부터 받는다(OVN ACL — 기능 검사는 check_security_groups).
     let mut s = spec(vec![nic("tenant", 2, &[])]);
@@ -140,7 +140,7 @@ fn given_addresses_are_checked() {
         assign(&mut s, None, &[], &nets, &HeldIps::new(), &|_| true)
             .unwrap_err()
             .code,
-        "cloud_init_sdn_nic"
+        "cloud_init_managed_nic"
     );
 }
 
@@ -254,7 +254,7 @@ fn restored_addresses_are_kept_when_free_and_replaced_with_a_warning() {
     assert!(s.nics[2].ips.is_empty());
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(warnings[0].contains("10.0.0.2") && warnings[0].contains("10.0.0.3"));
-    assert!(warnings[1].contains("not an SDN network"));
+    assert!(warnings[1].contains("has no subnets"));
     // 빈 주소가 없으면 Task 오류다.
     let full: Vec<Vm> = (2..=6)
         .map(|i| {
@@ -481,6 +481,23 @@ fn provider_nic_addresses_stay_in_the_pools() {
             }))
             .unwrap(),
         ),
+        // 계획 107 §4.2: 서브넷 있는 브리지 네트워크도 물리 망이다. VXLAN은 풀 밖도 된다.
+        Resource::new(
+            "lan",
+            serde_json::from_value(serde_json::json!({
+                "bridge": "vmbr0", "subnets": [{ "cidr": "192.168.0.0/24",
+                    "pools": [{ "start": "192.168.0.100", "end": "192.168.0.199" }] }]
+            }))
+            .unwrap(),
+        ),
+        Resource::new(
+            "iso",
+            serde_json::from_value(serde_json::json!({
+                "vxlan": { "vni": 5 }, "subnets": [{ "cidr": "10.5.0.0/24",
+                    "pools": [{ "start": "10.5.0.10", "end": "10.5.0.20" }] }]
+            }))
+            .unwrap(),
+        ),
     ];
     let spec = |network: &str, ip: &str| -> VmSpec {
         serde_json::from_value(serde_json::json!({
@@ -502,6 +519,10 @@ fn provider_nic_addresses_stay_in_the_pools() {
     let current = spec("ext", "203.0.113.5");
     assert!(check_provider_ips(&spec("ext", "203.0.113.5"), Some(&current), &nets).is_ok());
     assert!(check_provider_ips(&spec("t1", "10.0.0.50"), None, &nets).is_ok());
+    assert!(check_provider_ips(&spec("lan", "192.168.0.150"), None, &nets).is_ok());
+    let e = check_provider_ips(&spec("lan", "192.168.0.5"), None, &nets).unwrap_err();
+    assert!(e.message.contains("bridge network"), "{}", e.message);
+    assert!(check_provider_ips(&spec("iso", "10.5.0.50"), None, &nets).is_ok());
 }
 
 /// 리뷰 1 I2: 끝나지 않은 옮기기의 계획 주소와 원본 VM의 cloud-init 고정 주소(대상 서브넷 안)는 대상에서 쓴 주소다. 옮기는

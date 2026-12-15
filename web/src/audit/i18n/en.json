@@ -293,6 +293,9 @@
       "POST /node-groups": "Create a node group",
       "PUT /node-groups/{key}": "Change node group {{key}}",
       "DELETE /node-groups/{key}": "Delete node group {{key}}",
+      "POST /network-zones": "Create a network zone",
+      "PUT /network-zones/{key}": "Change network zone {{key}}",
+      "DELETE /network-zones/{key}": "Delete network zone {{key}}",
       "POST /vms/{key}/move": "Move VM {{key}} to another node",
       "POST /key-providers": "Create a key provider",
       "POST /key-providers/restore": "Restore a key provider from its recovery key",
@@ -363,6 +366,9 @@
       },
       "folder": {
         "convert": "Kind folder converted to a workspace"
+      },
+      "network-zone": {
+        "auto": "Network zone {{key}} created automatically for existing networks"
       }
     },
     "ui": {
