@@ -213,7 +213,7 @@ orbivisorctl network list
 | 400 `cloud_init_managed_nic` | 서브넷이 있는 NIC 자리의 cloud-init 주소 항목(옛 `cloud_init_sdn_nic`) |
 | 409 `no_node` … `kernel_dhcp_unsupported` | 내장 DHCP NIC가 있는 VM을 둘 Linux 노드 없음 |
 
-웹은 네트워크 화면의 **영역** 탭(영역 표·영역 만들기)과 네트워크 작성기의 [영역]·[태그]·[주소](DHCP로 자동·고정 주소·관리 안 함) 패널이다.
+웹은 네트워크 화면의 **영역** 탭(`?tab=zones` — 영역 표, 영역 만들기 서랍의 [종류]·[뒷받침]·[이름]·[MTU·태그 범위], 상세 서랍 `?zone=<이름>`의 네트워크·노드 준비·지우기)과 네트워크 작성기의 [영역]·[이름]·태그 패널(영역 종류마다 [태그(VLAN)]·[VNI와 MTU]·[MTU])·[주소](DHCP로 자동·고정 주소·관리 안 함)·[폴더]다. 쓰고 있는 커널 네트워크에 서브넷을 더하면 저장 전에 붙은 NIC 수와 주소·포트 보안이 켜진다는 경고를 보인다. 노드의 내장 DHCP 상태는 노드 상세 **네트워크** 탭에 있다.
 선언형은 종류 `NetworkZone`(내보내기 `300-network-zones.yaml`, 네트워크보다 먼저 적용), Terraform은 `orbivisor_network_zone`([선언형](declarative.md)).
 
 ### Proxmox·NSX와 견주기
