@@ -1628,6 +1628,16 @@ export function MapScene(props: MapSceneProps) {
             </Fragment>
           ))}
         </g>
+        {/* 가리킨·고른 것의 둘레선 — 글 층 앞이라 이름·부하 글·꼬리표가 선 위에 보인다 */}
+        <path
+          d={outlineBox ? hullPath(outlineBox) : ""}
+          fill="none"
+          stroke="var(--foreground)"
+          strokeWidth={2}
+          strokeLinejoin="round"
+          pointerEvents="none"
+          aria-hidden
+        />
         {/* 글 층: 판 이름·레일 이름·노드 이름·부하 글·꼬리표를 모든 그림(블록·타일·포트) 뒤에 그려 그림이 글을 가리지 않는다 */}
         <g aria-hidden pointerEvents="none">
           {netOn && (
@@ -1653,15 +1663,6 @@ export function MapScene(props: MapSceneProps) {
             />
           </g>
         )}
-        <path
-          d={outlineBox ? hullPath(outlineBox) : ""}
-          fill="none"
-          stroke="var(--foreground)"
-          strokeWidth={2}
-          strokeLinejoin="round"
-          pointerEvents="none"
-          aria-hidden
-        />
       </svg>
       <div className="absolute top-2 right-2 flex flex-col gap-1">
         {(
