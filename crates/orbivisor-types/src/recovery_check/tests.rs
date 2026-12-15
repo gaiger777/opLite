@@ -1178,6 +1178,108 @@ fn keep_leaves_the_vm_running_and_cleanup_finishes_passed() {
     assert_eq!(c.status.passed, Some(ids[0]));
 }
 
+/// `keep`으로 통과해 `kept`가 된 시험과 관찰(VM이 돈다, 거품 둘)
+fn kept() -> (RecoveryCheck, CheckObservation) {
+    let (c, ids) = check_with(1, true);
+    let (c, mut o) = to_waiting(&c, &ids);
+    o.now = T0 + 60;
+    o.vm = Some(vm_seen(true, Some(T0), Some(agent_guest())));
+    let c = step(&c, &o);
+    let c = did(&c, &o, plan(&c, &o), CheckResult::Done);
+    let c = step(&c, &o);
+    assert_eq!(c.status.state, CheckState::Kept);
+    (c, o)
+}
+
+#[test]
+fn promote_stops_remaps_and_deletes_bubbles() {
+    let (mut c, mut o) = kept();
+    // 사람이 `lan`을 고른 격리 네트워크 `iso`에 맡겼다고 친다(넘길 때 원본으로 돌린다).
+    c.spec.networks.insert("db".into(), "iso".into());
+    c.status.promote = Some(PromoteRequest {
+        networks: BTreeMap::from([("mgmt".into(), "mgmt2".into())]),
+        remapped: false,
+    });
+    let stop = Uuid::now_v7();
+    let c = did(
+        &c,
+        &o,
+        CheckAction::Stop {
+            vm: "web-chk".into(),
+        },
+        CheckResult::Task(stop),
+    );
+    o.tasks.insert(stop, TaskOutcome::Running);
+    assert_eq!(plan(&c, &o), CheckAction::Wait);
+    o.tasks.insert(stop, TaskOutcome::Succeeded);
+    o.vm.as_mut().unwrap().running = false;
+    let id = o.vm.as_ref().unwrap().id;
+    let c = did(
+        &c,
+        &o,
+        CheckAction::Promote {
+            vm_id: id,
+            networks: BTreeMap::from([
+                ("iso".into(), "db".into()),
+                ("rc-000000c1-1".into(), "lan".into()),
+                ("rc-000000c1-2".into(), "mgmt2".into()),
+            ]),
+        },
+        CheckResult::Done,
+    );
+    assert!(c.status.promote.as_ref().unwrap().remapped);
+    // 라벨을 뗐으니 시험의 VM으로 보이지 않는다.
+    o.vm = None;
+    let c = did(
+        &c,
+        &o,
+        CheckAction::DeleteBubble {
+            name: "rc-000000c1-1".into(),
+        },
+        CheckResult::Done,
+    );
+    o.networks.remove("rc-000000c1-1");
+    let c = did(
+        &c,
+        &o,
+        CheckAction::DeleteBubble {
+            name: "rc-000000c1-2".into(),
+        },
+        CheckResult::Done,
+    );
+    o.networks.clear();
+    let c = step(&c, &o);
+    assert_eq!(c.status.state, CheckState::Promoted);
+    assert_eq!(c.status.finished_at, Some(o.now));
+    assert!(c.status.state.is_finished());
+}
+
+#[test]
+fn promote_failure_or_a_gone_vm_withdraws_the_request() {
+    let (mut c, mut o) = kept();
+    c.status.promote = Some(PromoteRequest::default());
+    o.vm.as_mut().unwrap().running = false;
+    let a = plan(&c, &o);
+    assert!(matches!(a, CheckAction::Promote { .. }), "{a:?}");
+    let mut failed = c.clone();
+    failed
+        .status
+        .record(&a, CheckResult::Failed("ip_in_use".into()));
+    assert_eq!(failed.status.state, CheckState::Kept);
+    assert_eq!(failed.status.promote, None);
+    assert_eq!(
+        failed.status.error.as_deref(),
+        Some("cannot promote: ip_in_use")
+    );
+    assert_eq!(last(&failed).phase, AttemptPhase::Passed);
+    assert_eq!(plan(&failed, &o), CheckAction::Wait);
+    o.vm = None;
+    let gone = step(&c, &o);
+    assert_eq!(gone.status.state, CheckState::Kept);
+    assert_eq!(gone.status.promote, None);
+    assert!(gone.status.error.is_some());
+}
+
 #[test]
 fn last_candidate_failing_fails_the_check() {
     let (c, ids) = check_with(1, false);

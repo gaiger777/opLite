@@ -545,6 +545,26 @@ pub struct RecoveryCheckStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub error: Option<String>,
+    /// 운영으로 넘기기를 청함(`kept`일 때만, 설계 §3.3 — 계획 108-2). 스케줄러가 VM을 끄고 NIC를 되돌리고 라벨을 떼고
+    /// 거품을 지운 뒤 `promoted`로 끝낸다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub promote: Option<PromoteRequest>,
+}
+
+/// 운영으로 넘기기 요청(설계 §3.3)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PromoteRequest {
+    /// 원본 네트워크 → 넘긴 VM의 NIC를 붙일 네트워크. 맵에 없는 원본은 원본 그대로다.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub networks: BTreeMap<String, String>,
+    /// NIC를 되돌리고 라벨을 뗐다(남은 일은 거품 지우기)
+    #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub remapped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -746,6 +766,12 @@ pub enum CheckAction {
     DeleteBubble { name: String },
     /// 백업 `status.boot_check`를 쓴다(백업이 없어졌으면 `Done`).
     RecordBoot { backup: Uuid, boot: BootCheck },
+    /// 운영으로 넘기기: 꺼진 시험 VM의 NIC 네트워크를 `networks`(지금 네트워크 → 대상)대로 바꾸고 시험 라벨을 뗀다(라벨
+    /// 확인 뒤). 결과는 `Done`. 실패하면 넘기기 요청을 거두고 `error`에 적는다(시험은 `kept` 그대로).
+    Promote {
+        vm_id: Uuid,
+        networks: BTreeMap<String, String>,
+    },
     /// 상태를 이대로 쓴다.
     Update(Box<RecoveryCheckStatus>),
     /// 할 일 없음(Task·부팅을 기다림, 또는 끝남)
@@ -778,6 +804,11 @@ impl RecoveryCheckStatus {
                     }
                     CheckAction::Restore { .. } => format!("restore failed: {e}"),
                     CheckAction::Start { .. } => format!("cannot start: {e}"),
+                    CheckAction::Promote { .. } => {
+                        self.promote = None;
+                        self.error = Some(format!("cannot promote: {e}"));
+                        return;
+                    }
                     // 치우기·결과 쓰기는 다음 걸음에 다시 한다.
                     _ => {
                         self.error = Some(e);
@@ -805,6 +836,9 @@ impl RecoveryCheckStatus {
                 self.error = None;
                 if let (CheckAction::RecordBoot { .. }, Some(a)) = (action, attempt) {
                     a.boot_recorded = true;
+                }
+                if let (CheckAction::Promote { .. }, Some(p)) = (action, self.promote.as_mut()) {
+                    p.remapped = true;
                 }
             }
         }
@@ -917,9 +951,12 @@ pub fn plan(check: &RecoveryCheck, obs: &CheckObservation) -> CheckAction {
             return update(next);
         }
         CheckState::Kept => {
-            // 뒷정리(또는 취소)를 청할 때까지 VM·거품을 남긴다.
+            // 뒷정리(또는 취소)나 넘기기를 청할 때까지 VM·거품을 남긴다.
             if !(s.cleanup_requested || s.cancel_requested) {
-                return CheckAction::Wait;
+                return match (&s.promote, s.attempts.last()) {
+                    (Some(p), Some(a)) => promoting(check, a, p, obs),
+                    _ => CheckAction::Wait,
+                };
             }
             let mut next = s.clone();
             next.state = CheckState::Running;
@@ -1162,6 +1199,68 @@ fn cleaning(s: &RecoveryCheckStatus, a: &CheckAttempt, obs: &CheckObservation) -
             })
         }
     }
+}
+
+/// 운영으로 넘기기(설계 §3.3): 켜진 VM을 강제로 끄고, 꺼지면 NIC를 원본(또는 요청 맵의 대상)으로 되돌리고 라벨을 뗀 뒤,
+/// 거품을 지우고 `promoted`로 끝낸다. VM은 꺼진 채 남는다(같은 주소의 원본이 아직 돌 수 있다).
+fn promoting(
+    check: &RecoveryCheck,
+    a: &CheckAttempt,
+    p: &PromoteRequest,
+    obs: &CheckObservation,
+) -> CheckAction {
+    let s = &check.status;
+    if a.task
+        .is_some_and(|t| obs.tasks.get(&t) == Some(&TaskOutcome::Running))
+    {
+        return CheckAction::Wait;
+    }
+    if !p.remapped {
+        return match &obs.vm {
+            Some(vm) if vm.running => CheckAction::Stop {
+                vm: a.vm.clone().unwrap_or_default(),
+            },
+            Some(vm) => CheckAction::Promote {
+                vm_id: vm.id,
+                networks: promote_networks(check, p),
+            },
+            None => {
+                let mut next = s.clone();
+                next.promote = None;
+                next.error = Some("cannot promote: the kept VM is gone".into());
+                update(next)
+            }
+        };
+    }
+    if let Some(name) = s.bubbles.values().find(|n| obs.networks.contains(*n)) {
+        return CheckAction::DeleteBubble { name: name.clone() };
+    }
+    let mut next = s.clone();
+    next.state = CheckState::Promoted;
+    next.finished_at = Some(obs.now);
+    next.error = None;
+    if let Some(x) = next.attempts.last_mut() {
+        x.task = None;
+    }
+    update(next)
+}
+
+/// 넘길 때 NIC 네트워크 맵(지금 네트워크 → 대상): 거품은 그것이 맡은 원본으로, 사람이 고른 격리 네트워크는 그것을 쓴
+/// 원본이 하나뿐이면 그 원본으로. 요청 맵에 그 원본이 있으면 그 대상으로.
+pub fn promote_networks(check: &RecoveryCheck, p: &PromoteRequest) -> BTreeMap<String, String> {
+    let to = |source: &String| p.networks.get(source).unwrap_or(source).clone();
+    let mut map = BTreeMap::new();
+    let isolated = &check.spec.networks;
+    for (source, iso) in isolated {
+        if isolated.values().filter(|v| *v == iso).count() == 1 {
+            map.insert(iso.clone(), to(source));
+        }
+    }
+    for (source, bubble) in &check.status.bubbles {
+        map.insert(bubble.clone(), to(source));
+    }
+    map.retain(|from, to| from != to);
+    map
 }
 
 /// 다음 후보로 가거나(실패했고 남았으면) 거품을 지우고 끝낸다.
