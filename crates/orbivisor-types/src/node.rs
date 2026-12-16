@@ -2052,6 +2052,7 @@ mod tests {
                 "image-library",
                 "ha-flap",
                 "cluster-upgrade",
+                "license-keys",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
