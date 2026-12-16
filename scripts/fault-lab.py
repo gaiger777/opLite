@@ -743,7 +743,9 @@ class Run:
                 if not running_here and stopped is None:
                     stopped = el
                     m["ha_stopped_on_target_ms"] = el
-                if running_here and stopped is not None and "ha_restarted_on_target_ms" not in m:
+                # 멈춘 뒤의 표본만(노드가 내려가기 전 마지막 표본은 아직 돌던 때다)
+                if running_here and stopped is not None and last[0] - t0 > stopped \
+                        and "ha_restarted_on_target_ms" not in m:
                     m["ha_restarted_on_target_ms"] = el
             v = (self.vm(ha_id) or {}).get("status", {})
             if "ha_running_elsewhere_ms" not in m and v.get("phase") == "running" and v.get("node") in self.survivor_ids:
