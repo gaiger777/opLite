@@ -345,3 +345,5 @@
 1 5868c890e158ec6dac8bb4b592f21903a81860dd25853a248fc003e5f9511093
 # 계획 111-3: 실시간 표본의 cpu_steal·cpu_iowait·disk_latency_ms(노드), cpu_wait·disk_latency_ms(VM) — 없으면 안 씀, 기록(RRD)은 그대로
 1 f4180adda50d0759c005125028fbdbe7419ee12d1c9b49729e55961d05f3afe2
+# 계획 113: 바깥 백업 세션 작업(backup-api-session)·세션 자료형 — backup-api 기능 상수로 막혀 섞인 판에서 쓰이지 않음
+1 a39bc6bb37f130d39f0a3f003ec76f76705895f781b4593c2f30b655b87bd4ce
