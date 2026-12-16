@@ -58,13 +58,13 @@ const tmpl = {
 };
 
 it.each([
-  ["Storage pools", "local", "Open local", () => <PoolsPage />],
+  ["Storage pools", "local", null, () => <PoolsPage />],
   ["Disks (volumes)", "data", "Resize data", () => <VolumesPage />],
-  ["Networks", "lan", "Open lan", () => <NetworksPage />],
-  ["Firewall", "ssh", "Open ssh", () => <SecurityGroupsPage />],
+  ["Networks", "lan", null, () => <NetworksPage />],
+  ["Firewall", "ssh", null, () => <SecurityGroupsPage />],
   ["ISO files", "alpine", null, () => <IsosPage />],
   ["Templates", "tmpl", "Deploy tmpl", () => <TemplatesPage />],
-  ["Routers", "r1", "Open r1", () => <RoutersPage />],
+  ["Routers", "r1", null, () => <RoutersPage />],
   ["Floating IPs", "203.0.113.120", "Attach 203-0-113-120", () => <FloatingIpsPage />],
   ["Load balancers", "web-lb", "Edit web-lb", () => <LoadBalancersPage />],
   ["OS images", "Ubuntu 24.04 LTS", "Download Ubuntu 24.04 LTS (x86_64)", () => <ImagesPage />],

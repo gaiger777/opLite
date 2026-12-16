@@ -807,6 +807,8 @@ export function NodesPage() {
         peek={(node) => (
           <NodePeek node={node} vms={vms.isSuccess ? vmCount(node, vms.data) : undefined} />
         )}
+        // 넓은 창: 줄을 누르면 목록 옆에 상세 판(계획 110-6)
+        dock
         keys
       />
       {showingUpdates && (

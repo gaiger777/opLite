@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useList } from "@/api/live";
 import { clusterHas, DPM_FEATURE } from "@/energy/model";
 import { loadEnergyStrings, useEnergyStrings } from "@/energy/strings";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePageViews } from "@/layout/pageViews";
 
 const TABS = ["forecast", "ha", "simulate", "power"] as const;
 
@@ -27,56 +27,36 @@ const PowerTab = lazy(() =>
  */
 export function CapacityPlanningPage() {
   const { t } = useTranslation();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const power = clusterHas(useList("node").data, DPM_FEATURE);
   // 탭 이름(`energy.tab.title`)은 늦게 받는 문구다
   const powerReady = useEnergyStrings(power);
   const tabs = TABS.filter((id) => id !== "power" || (power && powerReady));
   const tab = tabs.find((id) => id === params.get("tab")) ?? "forecast";
+  // 예측·HA 대비·시뮬레이션·전원은 화면 탭 줄의 보기다(계획 110-7 — 화면 안 작은 탭을 두지 않는다)
+  usePageViews(
+    tabs.map((id) => ({
+      id,
+      label: t(id === "power" ? "energy.tab.title" : `capacityPlan.tab.${id}`),
+    })),
+    tab,
+  );
   return (
     <div className="flex flex-col gap-5">
-      {/* 머리는 다른 화면과 같은 차례(계획 85-4): 제목 · ⓘ(이 화면은?) · 접을 수 있는 소개 한 단락 → 화면 탭 → 이 화면의 탭 */}
+      {/* 머리는 다른 화면과 같은 차례(계획 85-4): 제목 · ⓘ(이 화면은?) · 접을 수 있는 소개 한 단락 → 화면 탭(이 화면의 보기들이 그 안에) */}
       <PageHeader
         nav="/capacity-planning"
         help="capacityPlan"
         intro={t("capacityPlan.description")}
       />
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          setParams(
-            (p) => {
-              p.set("tab", value);
-              return p;
-            },
-            { replace: true },
-          )
-        }
-      >
-        <TabsList>
-          {tabs.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {t(id === "power" ? "energy.tab.title" : `capacityPlan.tab.${id}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="forecast" className="pt-2">
-          <ForecastTab />
-        </TabsContent>
-        <TabsContent value="ha" className="pt-2">
-          <HaTab />
-        </TabsContent>
-        <TabsContent value="simulate" className="pt-2">
-          <SimulateTab />
-        </TabsContent>
-        {tabs.includes("power") && (
-          <TabsContent value="power" className="pt-2">
-            <Suspense fallback={null}>
-              <PowerTab />
-            </Suspense>
-          </TabsContent>
-        )}
-      </Tabs>
+      {tab === "forecast" && <ForecastTab />}
+      {tab === "ha" && <HaTab />}
+      {tab === "simulate" && <SimulateTab />}
+      {tab === "power" && (
+        <Suspense fallback={null}>
+          <PowerTab />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -3,14 +3,12 @@
 // `index.css`의 `svg.lucide`가 정한다.
 import {
   BadgeCheck,
-  ScrollText,
   Users,
   ArrowRightLeft,
   RefreshCcw,
   Archive,
   BrickWall,
   Monitor,
-  ListChecks,
   House,
   ArrowLeftRight,
   Boxes,
@@ -72,7 +70,7 @@ export const ITEM_ICONS: Record<string, LucideIcon> = {
   dashboard: House,
   folders: FolderTree,
   alerts: Bell,
-  tasks: ListChecks,
+  activity: History,
   vms: Monitor,
   templates: Copy,
   usage: ChartColumnBig,
@@ -86,11 +84,9 @@ export const ITEM_ICONS: Record<string, LucideIcon> = {
   backups: Archive,
   replication: RefreshCcw,
   migrate: ArrowRightLeft,
-  history: History,
   fleet: Earth,
   settings: Settings,
   users: Users,
-  audit: ScrollText,
   subscription: BadgeCheck,
 };
 

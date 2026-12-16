@@ -99,9 +99,38 @@ export const GROUPS: NavGroup[] = [
           keywords: "nav.clusterMapKeywords",
         }),
       },
-      // 통합 폴더 화면(계획 83 §4.1): 폴더는 VM·인프라를 가로지르므로 어느 한 영역 아래가 아니다. 어떤 폴더든 볼 수 있거나
-      // 루트 `system.read`가 있으면 보인다(폴더 grant는 그 폴더의 `system.read`를 준다 — VM 하나에만 권한이 있는 사람에게는
-      // 빈 트리뿐이라 감춘다). 옛 `/vm-folders` 등은 이리로 넘긴다.
+      {
+        ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
+        badge: "alerts",
+      },
+      // 활동(계획 110-8, 설계 D5): 작업·설정 변경·감사를 한 시간줄(`/activity`)로, 원래 기록 넷은 같은 항목의 화면 탭으로.
+      // 설정 기록은 누구나(서버가 읽을 수 있는 리소스의 줄만), 선언 묶음은 루트 `system.read`(계획 73), 감사는 admin.
+      {
+        id: "activity",
+        key: "nav.item.activity",
+        pages: [
+          { to: "/activity", key: "nav.activityAll" },
+          { to: "/tasks", key: "nav.item.tasks", keywords: "nav.tasksKeywords" },
+          { to: "/history", key: "nav.history", keywords: "nav.historyKeywords" },
+          {
+            to: "/apply-sets",
+            key: "nav.applySets",
+            kind: "apply-set",
+            keywords: "nav.applySetsKeywords",
+          },
+          { to: "/audit", key: "nav.audit", admin: true },
+        ],
+        badge: "failedTasks",
+      },
+    ],
+  },
+  {
+    id: "vms",
+    key: "nav.group.vms",
+    items: [
+      // 공간(통합 폴더 화면, 계획 83 §4.1·102): 폴더는 VM·인프라를 가로지르지만 개요를 대시보드·경보·활동 셋으로 줄이며(계획
+      // 110-8) 가상 머신 묶음 맨 위에 둔다. 어떤 폴더든 볼 수 있거나 루트 `system.read`가 있으면 보인다. 옛 `/vm-folders` 등은
+      // 이리로 넘긴다.
       {
         ...one("folders", "nav.item.folders", {
           to: "/inventory",
@@ -110,39 +139,6 @@ export const GROUPS: NavGroup[] = [
         }),
         badge: "folders",
       },
-      {
-        ...one("alerts", "nav.item.alerts", { to: "/alerts", key: "nav.alerts" }),
-        badge: "alerts",
-      },
-      {
-        ...one("tasks", "nav.menu.tasks", {
-          to: "/tasks",
-          key: "nav.item.tasks",
-          keywords: "nav.tasksKeywords",
-        }),
-        badge: "failedTasks",
-      },
-      // 설정 기록(누구나 — 서버가 읽을 수 있는 리소스의 줄만 준다)과 선언 묶음(루트 `system.read`, 계획 73). 예전 "기록" 묶음은
-      // 항목 하나(탭 둘)로 개요에 들어왔다 — 1440×900에서 위 메뉴가 스크롤 없이 다 보이게(계획 80 리뷰 1 심각 1).
-      {
-        id: "history",
-        key: "nav.item.history",
-        pages: [
-          { to: "/history", key: "nav.history", keywords: "nav.historyKeywords" },
-          {
-            to: "/apply-sets",
-            key: "nav.applySets",
-            kind: "apply-set",
-            keywords: "nav.applySetsKeywords",
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: "vms",
-    key: "nav.group.vms",
-    items: [
       {
         ...one("vms", "nav.menu.vms", { to: "/vms", key: "nav.item.vms" }),
         folder: { to: "/inventory?kind=vm", key: "nav.vmFolders" },
@@ -383,7 +379,6 @@ export const GROUPS: NavGroup[] = [
           { to: "/settings/roles", key: "nav.customRoles", admin: true },
         ],
       },
-      one("audit", "nav.audit", { to: "/audit", admin: true }),
       one("subscription", "nav.subscription", { to: "/settings/subscription", kind: "settings" }),
     ],
   },
@@ -419,7 +414,6 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/tokens", to: "/settings/tokens" },
   { from: "/infra", to: "/nodes", groups: ["infra"] },
   { from: "/protect", to: "/backups" },
-  { from: "/activity", to: "/tasks" },
   { from: "/settings/remotes", to: "/fleet/connections" },
   { from: "/remotes/-manage", to: "/fleet/connections" },
   // 계획 71 빌더 보기는 계획 77-5에서 VM 만들기 한 화면이 되었다.

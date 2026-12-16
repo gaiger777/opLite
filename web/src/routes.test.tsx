@@ -242,10 +242,10 @@ it.each([
   if (!tabs) {
     expect(nav).not.toBeInTheDocument();
     expect(
-      within(screen.getByRole("navigation", { name: "Change history pages" }))
+      within(screen.getByRole("navigation", { name: "Activity pages" }))
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Change history", "Managed as code (YAML)"]);
+    ).toEqual(["Timeline", "Tasks", "Change history", "Managed as code (YAML)", "Audit log"]);
     return;
   }
   expect(screen.queryByRole("navigation", { name: / pages$/ })).not.toBeInTheDocument();
@@ -343,7 +343,7 @@ it("goes to an item with g and a key, and focuses the new page", async () => {
   );
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key: "a" });
-  await vi.waitFor(() => expect(where(router)).toBe("/tasks"));
+  await vi.waitFor(() => expect(where(router)).toBe("/activity"));
 });
 
 it("opens an item from a rail flyout", async () => {

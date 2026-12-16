@@ -92,11 +92,6 @@ export function RemotesManagePage() {
       cell: (remote) => (
         <RowActions
           name={remote.name}
-          primary={{
-            id: "open",
-            label: t("table.open"),
-            onSelect: () => void navigate(`/remotes/${encodeURIComponent(remote.name)}`),
-          }}
           items={[
             {
               id: "edit",
@@ -153,6 +148,8 @@ export function RemotesManagePage() {
       )}
       <DataTable
         id="remotes"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(remote) => void navigate(`/remotes/${encodeURIComponent(remote.name)}`)}
         labelledBy="remotes-title"
         rows={list}
         columns={columns}

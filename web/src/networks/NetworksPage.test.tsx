@@ -759,7 +759,7 @@ it("shows IPv6 subnet sizes readably and counts the interfaces of hidden VMs", a
   expect(await within(table).findByText("2/≈1.8e19")).toBeInTheDocument();
   // 크기가 아주 크면 막대는 늘 0%라 그리지 않는다.
   expect(within(table).queryByRole("meter")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Open six" }));
+  await user.click(screen.getByRole("button", { name: "six" }));
   const sheet = await screen.findByRole("dialog", { name: "six" });
   await userEvent.click(within(sheet).getByRole("tab", { name: "Connected VMs" }));
   expect(await within(sheet).findByText("2 used of ≈1.8e19, ≈1.8e19 free")).toBeInTheDocument();
@@ -778,7 +778,7 @@ it("shows the addresses of an SDN network and the OVN port state", async () => {
   server.use(http.get(apiUrl("/networks/:key/ips"), () => HttpResponse.json(ips(live))));
   const user = userEvent.setup();
   const { queryClient } = renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await userEvent.click(within(sheet).getByRole("tab", { name: "Connected VMs" }));
   const table = await within(sheet).findByRole("table", { name: "IP addresses" });
@@ -829,7 +829,7 @@ it("saves the whole subnet list with If-Match and names the VMs using a removed 
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
   // 저장된 서브넷의 CIDR·게이트웨이는 바꿀 수 없다.
@@ -857,7 +857,7 @@ it("lets only network writers edit the subnets", async () => {
   mockLists({ network: [TENANT] });
   server.use(http.get(apiUrl("/networks/:key/ips"), () => HttpResponse.json(ips(true))));
   renderPage(<NetworksPage />, { as: { ...ADMIN, role: "viewer" } });
-  await userEvent.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await userEvent.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   expect(await within(sheet).findByRole("table", { name: "Subnets" })).toHaveTextContent(
     "10.0.0.53",
@@ -873,7 +873,7 @@ it("marks interfaces without an address as a port that is off", async () => {
   server.use(http.get(apiUrl("/networks/:key/ips"), () => HttpResponse.json(data)));
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await userEvent.click(within(sheet).getByRole("tab", { name: "Connected VMs" }));
   const table = await within(sheet).findByRole("table", { name: "IP addresses" });
@@ -914,7 +914,7 @@ it("tells how many interfaces get an address from an added subnet and shows ip_e
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open l2" }));
+  await user.click(await screen.findByRole("button", { name: "l2" }));
   const sheet = await screen.findByRole("dialog", { name: "l2" });
   await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
   expect(within(sheet).getByText(/interfaces that have no address get one/)).toBeInTheDocument();
@@ -959,7 +959,7 @@ it("reloads the revision after a conflict and keeps the typed rows", async () =>
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
   await user.click(within(sheet).getByRole("button", { name: "Add a subnet" }));
@@ -996,12 +996,12 @@ it("lists a provider network with its physnet, MTU and the nodes that have the p
   );
   renderPage(<NetworksPage />);
   const table = await screen.findByRole("table", { name: "Networks" });
-  const row = (await within(table).findByRole("button", { name: "Open ext" })).closest("tr")!;
+  const row = (await within(table).findByRole("button", { name: "ext" })).closest("tr")!;
   expect(row).toHaveTextContent("Physical network (OVN)");
   expect(row).toHaveTextContent("ext:100");
   expect(row).toHaveTextContent("1500");
   expect(await within(row).findByText("node-a")).toBeVisible();
-  const other = within(table).getByRole("button", { name: "Open lone" }).closest("tr")!;
+  const other = within(table).getByRole("button", { name: "lone" }).closest("tr")!;
   expect(other).toHaveTextContent("No node has physnet dmz ready");
 });
 
@@ -1034,7 +1034,7 @@ it("offers editing and deleting a provider network only to the root cluster admi
   expect(await rowMenuItem("tenant", "Delete")).toBeInTheDocument();
   expect(await rowMenuItem("ext", "Delete")).toBeNull();
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(within(table).getByRole("button", { name: "Open ext" }));
+  await userEvent.click(within(table).getByRole("button", { name: "ext" }));
   const sheet = await screen.findByRole("dialog", { name: "ext" });
   await within(sheet).findByRole("table", { name: "Subnets" });
   expect(within(sheet).queryByRole("button", { name: "Edit subnets" })).not.toBeInTheDocument();
@@ -1127,7 +1127,7 @@ it("lets the network owner detach it from a router it cannot see and shows load 
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await userEvent.click(within(sheet).getByRole("tab", { name: "Connected VMs" }));
   const table = await within(sheet).findByRole("table", { name: "IP addresses" });
@@ -1308,7 +1308,7 @@ it("opens any network's drawer from the address with its nodes and connected VMs
 it("closes a drawer opened from the row with Back and opens permissions from the menu", async () => {
   mockLists({ network: [network("lan", "vmbr0")], node: [bridged] });
   const { router } = renderPage(<NetworksPage />, { path: "/networks" });
-  await userEvent.click(await screen.findByRole("button", { name: "Open lan" }));
+  await userEvent.click(await screen.findByRole("button", { name: "lan" }));
   await screen.findByRole("dialog", { name: "lan" });
   expect(router.state.location.search).toBe("?network=lan");
   await act(() => router.navigate(-1));
@@ -1326,7 +1326,7 @@ it("keeps unsaved subnet edits when switching drawer tabs", async () => {
   server.use(http.get(apiUrl("/networks/:key/ips"), () => HttpResponse.json(ips(true))));
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open tenant" }));
+  await user.click(await screen.findByRole("button", { name: "tenant" }));
   const sheet = await screen.findByRole("dialog", { name: "tenant" });
   await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
   await user.click(within(sheet).getByRole("button", { name: "Add a subnet" }));
@@ -1349,7 +1349,7 @@ it("lists zones in the zones tab with type, backing, networks, node readiness an
   const user = userEvent.setup();
   const { router } = renderPage(<NetworksPage />, { path: "/networks", url: "/networks" });
   await screen.findByRole("table", { name: "Networks" });
-  await user.click(screen.getByRole("tab", { name: "Zones" }));
+  await user.click(screen.getByRole("link", { name: "Zones" }));
   await waitFor(() => expect(router.state.location.search).toBe("?tab=zones"));
   const table = await screen.findByRole("table", { name: "Network zones" });
   const headers = within(table).getAllByRole("columnheader");
@@ -1482,7 +1482,7 @@ it("warns before adding a subnet to a bridge network whose NICs would get addres
   );
   const user = userEvent.setup();
   renderPage(<NetworksPage />);
-  await user.click(await screen.findByRole("button", { name: "Open lan" }));
+  await user.click(await screen.findByRole("button", { name: "lan" }));
   const sheet = await screen.findByRole("dialog", { name: "lan" });
   await user.click(within(sheet).getByRole("button", { name: "Edit subnets" }));
   await user.click(within(sheet).getByRole("button", { name: "Add a subnet" }));

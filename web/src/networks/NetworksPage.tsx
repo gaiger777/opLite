@@ -1,4 +1,5 @@
 import { Plus } from "lucide-react";
+import { usePageViews } from "@/layout/pageViews";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -17,7 +18,6 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { type RowAction, RowActions, useOpener } from "@/components/RowActions";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { migrationOf, progress, useMigrations } from "@/migration/migration";
 import { MigrationWizard } from "@/migration/MigrationWizard";
@@ -84,9 +84,14 @@ export function NetworksPage() {
   const nodes = useList("node");
   const vms = useList("vm");
   const zones = useZones();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const tab: PageTab =
     params.get("tab") === "zones" || params.has(ZONE_PARAM) ? "zones" : "networks";
+  // 네트워크·영역은 화면 탭 줄의 보기다(계획 110-7 — 화면 안 작은 탭을 두지 않는다)
+  usePageViews(
+    PAGE_TABS.map((id) => ({ id, label: t(`networks.pageTab.${id}`) })),
+    tab,
+  );
   const [creatingZone, setCreatingZone] = useState(false);
   const [creating, setCreating] = useState<CreateParams | null>(null);
   const [deleting, setDeleting] = useState<Network | null>(null);
@@ -189,11 +194,6 @@ export function NetworksPage() {
           : bridges
             ? (el) => from(el, () => setCreating({ from: network.id }))
             : null,
-      primary: {
-        id: "open",
-        label: t("table.open"),
-        onSelect: (el) => open(network, el),
-      },
       items: [
         writes(network) &&
           canMigrate &&
@@ -372,73 +372,57 @@ export function NetworksPage() {
           </>
         }
       />
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          // 탭마다 표가 다르다 — 앞 탭의 찾기·정렬·서랍은 따라오지 않는다
-          setParams(value === "zones" ? { tab: "zones" } : {}, { replace: true })
-        }
-      >
-        <TabsList variant="line" className="mb-1">
-          {PAGE_TABS.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {t(`networks.pageTab.${id}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="zones">
-          {tab === "zones" && (
-            <ZonesTab networks={list} admin={bridges} onCreate={() => setCreatingZone(true)} />
-          )}
-        </TabsContent>
-        <TabsContent value="networks">
-          <DataTable<Row>
-            id="networks"
-            labelledBy="networks-title"
-            // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
-            rows={list}
-            pinned={PINNED}
-            columns={columns}
-            rowId={(row) => row.id}
-            rowName={(row) => row.name}
-            query={networks}
-            state={state}
-            search={(row) =>
-              isBuiltin(row)
-                ? `${row.name} nat`
-                : [
-                    row.name,
-                    zoneOf(row, zones.data)?.name ?? "",
-                    t(`zones.kind.${zoneKindOf(row.spec)}`),
-                    bridgeName(row.spec),
-                    vlanText(row),
-                    ...(row.spec.subnets ?? []).map((s) => s.cidr),
-                  ].join(" ")
-            }
-            searchLabel={t("networks.search")}
-            pageSize="fit"
-            // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
-            fit={FIT}
-            empty={t("networks.empty")}
-            emptyState={
-              <EmptyState
-                title={t("networks.empty")}
-                description={t("help.networks.empty")}
-                diagram="sdn"
-                help="networks.page"
-                action={
-                  (write || bridges) && (
-                    <Button onClick={() => setCreating({})}>
-                      <Plus />
-                      {t("networks.createTitle")}
-                    </Button>
-                  )
-                }
-              />
-            }
-          />
-        </TabsContent>
-      </Tabs>
+      {tab === "zones" ? (
+        <ZonesTab networks={list} admin={bridges} onCreate={() => setCreatingZone(true)} />
+      ) : (
+        <DataTable<Row>
+          id="networks"
+          // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+          onRowOpen={(row, el) => !isBuiltin(row) && open(row, el)}
+          labelledBy="networks-title"
+          // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
+          rows={list}
+          pinned={PINNED}
+          columns={columns}
+          rowId={(row) => row.id}
+          rowName={(row) => row.name}
+          query={networks}
+          state={state}
+          search={(row) =>
+            isBuiltin(row)
+              ? `${row.name} nat`
+              : [
+                  row.name,
+                  zoneOf(row, zones.data)?.name ?? "",
+                  t(`zones.kind.${zoneKindOf(row.spec)}`),
+                  bridgeName(row.spec),
+                  vlanText(row),
+                  ...(row.spec.subnets ?? []).map((s) => s.cidr),
+                ].join(" ")
+          }
+          searchLabel={t("networks.search")}
+          pageSize="fit"
+          // SDN 네트워크 줄은 서브넷·사용 막대로 두 줄이다
+          fit={FIT}
+          empty={t("networks.empty")}
+          emptyState={
+            <EmptyState
+              title={t("networks.empty")}
+              description={t("help.networks.empty")}
+              diagram="sdn"
+              help="networks.page"
+              action={
+                (write || bridges) && (
+                  <Button onClick={() => setCreating({})}>
+                    <Plus />
+                    {t("networks.createTitle")}
+                  </Button>
+                )
+              }
+            />
+          }
+        />
+      )}
       {creatingZone && (
         <Suspense fallback={null}>
           <ZoneCreate onClose={() => setCreatingZone(false)} />

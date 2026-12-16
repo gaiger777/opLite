@@ -19,12 +19,13 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { usePrincipal } from "@/auth/AuthProvider";
 import { useCalmRows, useStableColumns } from "@/components/data-table/calm";
 import { FilterChips } from "@/components/data-table/FilterChips";
 import { PendingRows } from "@/components/data-table/PendingRows";
+import { DockPanel, useWide } from "@/components/data-table/DockPanel";
 import { ColumnMenu, ViewMenu } from "@/components/data-table/Toolbar";
 import {
   readCols,
@@ -213,6 +214,16 @@ interface Props<T> {
   rowHref?(row: T): string;
   /** 미리 보기 서랍의 내용(`Space`·눈 단추). 서랍이 열린 채 `j`/`k`로 행을 옮긴다. */
   peek?(row: T): ReactNode;
+  /**
+   * 넓은 창(1280px~)에서 미리 보기를 서랍 대신 표 오른쪽 상세 판으로(계획 110-5, 설계 D2): 줄을 누르면 열리고 목록은 그대로,
+   * 주소는 `?sel=<행 이름>`(새로 고침·공유), `j`/`k`로 옮기면 판도 따라가고 `Esc`로 닫는다. 좁은 창·휴대폰은 서랍 그대로.
+   */
+  dock?: boolean;
+  /**
+   * 줄(단추·링크 밖)을 누르면 부를 것 — 이름 칸이 여는 상세 서랍·화면을 줄 어디서나(계획 110-6). 줄마다 "열기" 단추를 두지 않는다.
+   * `el`은 닫힐 때 포커스를 돌려줄 곳(그 줄)이다.
+   */
+  onRowOpen?(row: T, el: HTMLElement): void;
   /** `j`/`k`/`x`/`Space`/`Enter`를 받는다(화면의 주 목록 하나에만). */
   keys?: boolean;
   /** 행의 속성. `selected`는 지금 고른 행이다(고른 행을 함께 끌기). */
@@ -298,6 +309,10 @@ export function DataTable<T>(props: Props<T>) {
   const phone = useIsPhone();
   const { density } = useDensity();
   const { state, filters = [], rowId, peek, rowHref, keys } = props;
+  const wide = useWide();
+  const docked = !!props.dock && !!peek && wide && !phone;
+  const [params, setParams] = useSearchParams();
+  const sel = docked ? params.get("sel") : null;
   const rowName = props.rowName ?? rowId;
   const selectable = props.bulk !== undefined;
   const { user } = usePrincipal();
@@ -327,26 +342,30 @@ export function DataTable<T>(props: Props<T>) {
     [props.rows, q, filterValues.join("\n"), props.sortVersion],
   );
 
-  const peekColumn: Column<T> | null = props.peek
-    ? {
-        id: "peek",
-        header: t("table.peek"),
-        actions: true,
-        cell: (row) => {
-          const Icon = ACTION_ICONS.peek;
-          return (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("table.peekNamed", { name: rowName(row) })}
-              onClick={() => openPeek(row)}
-            >
-              <Icon />
-            </Button>
-          );
-        },
-      }
-    : null;
+  // 줄 누르기로 여는 목록(`dock`)은 눈 단추가 없다 — 휴대폰 카드만 남긴다(계획 110-5)
+  const rowOpens = !!props.dock && !!props.peek && !phone;
+  const onRowOpen = props.onRowOpen;
+  const peekColumn: Column<T> | null =
+    props.peek && !rowOpens
+      ? {
+          id: "peek",
+          header: t("table.peek"),
+          actions: true,
+          cell: (row) => {
+            const Icon = ACTION_ICONS.peek;
+            return (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("table.peekNamed", { name: rowName(row) })}
+                onClick={() => openPeek(row)}
+              >
+                <Icon />
+              </Button>
+            );
+          },
+        }
+      : null;
   const allColumns = [
     ...props.columns.filter((c) => !c.actions),
     ...(peekColumn ? [peekColumn] : []),
@@ -493,6 +512,27 @@ export function DataTable<T>(props: Props<T>) {
   const found = active === null ? -1 : rows.findIndex((row) => rowId(row) === active);
   const current = found >= 0 ? found : null;
   const activeRow = current !== null ? rows[current] : undefined;
+  // 옆 상세 판(`dock`)은 주소가 연다 — 거름으로 빠진 행이어도 판은 남는다
+  const docRow = sel === null ? undefined : props.rows.find((row) => rowName(row) === sel);
+  const isOpen = docked ? docRow !== undefined : peekOpen;
+  const setSel = (name: string | null) =>
+    setParams(
+      (p) => {
+        if (name === null) p.delete("sel");
+        else p.set("sel", name);
+        return p;
+      },
+      { replace: true },
+    );
+  function closePeek() {
+    if (docked) setSel(null);
+    else setPeekOpen(false);
+  }
+  // 주소로 연 판의 행을 지금 행으로(단축키가 거기서 이어지게)
+  const docId = docRow === undefined ? null : rowId(docRow);
+  useEffect(() => {
+    if (docId !== null) setActive(docId);
+  }, [docId]);
 
   function toggle(index: number, range: boolean) {
     const target = rows[index]!;
@@ -516,11 +556,25 @@ export function DataTable<T>(props: Props<T>) {
 
   function openPeek(row: T) {
     setActive(rowId(row));
-    setPeekOpen(true);
+    if (docked) setSel(rowName(row));
+    else setPeekOpen(true);
   }
 
   // 목록 단축키(설계 §5.7). 입력 칸·다른 대화상자·메뉴에서는 받지 않고, 미리 보기 서랍 안에서는 받는다.
-  const handlers = { rows, current, peekOpen, toggle, openPeek, peek, rowHref, navigate, rowId };
+  const handlers = {
+    rows,
+    current,
+    peekOpen: isOpen,
+    toggle,
+    openPeek,
+    closePeek,
+    peek,
+    rowHref,
+    navigate,
+    rowId,
+    docked,
+    onRowOpen,
+  };
   const latest = useRef(handlers);
   useEffect(() => {
     latest.current = handlers;
@@ -539,8 +593,20 @@ export function DataTable<T>(props: Props<T>) {
       ) {
         return;
       }
-      const { rows, current, peekOpen, toggle, openPeek, peek, rowHref, navigate, rowId } =
-        latest.current;
+      const {
+        rows,
+        current,
+        peekOpen,
+        toggle,
+        openPeek,
+        closePeek,
+        peek,
+        rowHref,
+        navigate,
+        rowId,
+        docked,
+        onRowOpen,
+      } = latest.current;
       if (rows.length === 0) {
         return;
       }
@@ -549,7 +615,11 @@ export function DataTable<T>(props: Props<T>) {
       const move = (index: number) => {
         e.preventDefault();
         setActive(rowId(rows[index]!));
-        if (!peekOpen) {
+        // 옆 판이 열려 있으면 판도 그 행으로(서랍은 이미 지금 행을 그린다)
+        if (docked && peekOpen) {
+          openPeek(rows[index]!);
+        }
+        if (!peekOpen || docked) {
           rowEls.current.get(index)?.focus();
         }
       };
@@ -567,13 +637,16 @@ export function DataTable<T>(props: Props<T>) {
       } else if (e.key === " " && peek) {
         e.preventDefault();
         if (peekOpen) {
-          setPeekOpen(false);
+          closePeek();
         } else {
           openPeek(rows[current]!);
         }
       } else if (e.key === "Enter" && rowHref) {
         e.preventDefault();
         void navigate(rowHref(rows[current]!));
+      } else if (e.key === "Enter" && onRowOpen && rowEls.current.get(current)) {
+        e.preventDefault();
+        onRowOpen(rows[current]!, rowEls.current.get(current)!);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -616,7 +689,8 @@ export function DataTable<T>(props: Props<T>) {
   const deepest: Priority = detailCols.some((c) => c.priority === 4)
     ? 4
     : (Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as Priority);
-  const expandable = props.expand !== false && detailCols.length > 0;
+  // 줄이 상세를 여는 목록은 숨은 열을 상세에서 본다 — ⌄ 펼침을 두지 않는다(계획 110-6)
+  const expandable = props.expand !== false && !rowOpens && !onRowOpen && detailCols.length > 0;
   const expandClass = DETAIL_CLASS[deepest];
   const toggleExpanded = (row: T) =>
     setExpanded((prev) => {
@@ -713,6 +787,25 @@ export function DataTable<T>(props: Props<T>) {
   const rowState = (row: T, index: number) => ({
     "data-state": selected.has(rowId(row)) ? "selected" : undefined,
     "data-active": index === current ? "" : undefined,
+    // 옆 상세 판: 줄(단추·링크 밖)을 누르면 판이 그 행을 보인다(계획 110-5)
+    ...(!rowOpens &&
+      onRowOpen && {
+        "data-dock-row": "",
+        onClick: (e: React.MouseEvent<HTMLElement>) => {
+          if (!(e.target instanceof Element) || !e.target.closest(INTERACTIVE)) {
+            onRowOpen(row, e.currentTarget);
+          }
+        },
+      }),
+    ...(rowOpens && {
+      "data-dock-row": "",
+      "data-dock-current": docRow !== undefined && rowId(docRow) === rowId(row) ? "" : undefined,
+      "aria-current":
+        docRow !== undefined && rowId(docRow) === rowId(row) ? ("true" as const) : undefined,
+      onClick: (e: React.MouseEvent) => {
+        if (!(e.target instanceof Element) || !e.target.closest(INTERACTIVE)) openPeek(row);
+      },
+    }),
     tabIndex: -1,
     ref: (el: HTMLElement | null) => {
       if (el) {
@@ -847,6 +940,8 @@ export function DataTable<T>(props: Props<T>) {
           inert={departed}
           className={cn(
             "outline-none focus-visible:bg-muted/50 data-active:bg-muted/50 data-leaving:opacity-50",
+            // 옆 판이 보이는 행(계획 110-5)
+            "data-dock-row:cursor-pointer data-dock-current:bg-brand-soft/60 data-dock-current:hover:bg-brand-soft/60",
             extra?.className,
           )}
         >
@@ -1001,7 +1096,7 @@ export function DataTable<T>(props: Props<T>) {
         ])
       : entries.map(draw);
 
-  return (
+  const body = (
     <div ref={setRoot} className="flex min-w-0 flex-col gap-2">
       <PendingRows
         label={
@@ -1234,7 +1329,7 @@ export function DataTable<T>(props: Props<T>) {
           total={sortedRows.length}
         />
       )}
-      {props.peek && (
+      {props.peek && !docked && (
         <Sheet open={peekOpen && activeRow !== undefined} onOpenChange={setPeekOpen}>
           <SheetContent data-peek="" className="overflow-y-auto">
             {activeRow !== undefined && props.peek(activeRow)}
@@ -1242,6 +1337,15 @@ export function DataTable<T>(props: Props<T>) {
         </Sheet>
       )}
     </div>
+  );
+  // 옆 상세 판(계획 110-5): 목록 오른쪽에 붙는다(목록은 남은 폭)
+  return docked && docRow !== undefined ? (
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] items-start gap-4">
+      {body}
+      <DockPanel onClose={closePeek}>{props.peek!(docRow)}</DockPanel>
+    </div>
+  ) : (
+    body
   );
 }
 

@@ -346,7 +346,6 @@
       "backupJobs": "백업 일정",
       "dr": "재해 복구(DR)",
       "tasks": "작업",
-      "history": "변경 기록",
       "applySets": "코드로 관리(YAML)",
       "general": "일반·업데이트",
       "realms": "로그인 방식(인증 영역)",
@@ -354,7 +353,8 @@
       "account": "내 2단계 인증",
       "folders": "공간",
       "usage": "사용량",
-      "kubernetes": "쿠버네티스"
+      "kubernetes": "쿠버네티스",
+      "activity": "활동"
     },
     "pageTabs": "{{item}} 화면",
     "search": "찾기·명령",
@@ -370,7 +370,6 @@
     },
     "floatingIpsKeywords": "유동 IP, 공인 IP, 외부 주소, 외부 IP, floating ip, fip, elastic ip, public ip",
     "menu": {
-      "tasks": "작업",
       "vms": "가상 머신",
       "media": "이미지·ISO",
       "hosts": "노드·클러스터",
@@ -390,7 +389,6 @@
       "home": "홈",
       "vms": "VM",
       "alerts": "경보",
-      "tasks": "작업",
       "menu": "메뉴"
     },
     "tabBar": "빠른 이동",
@@ -413,7 +411,8 @@
     "keyProviders": "키 공급자",
     "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
     "securityBaseline": "보안 점검",
-    "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수"
+    "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수",
+    "activityAll": "시간줄"
   },
   "header": {
     "language": "언어",
@@ -4322,6 +4321,7 @@
     "bulk": "일괄 동작",
     "peek": "미리 보기",
     "peekNamed": "{{name}} 미리 보기",
+    "closeDetail": "상세 닫기",
     "views": "보기",
     "allRows": "전체",
     "viewName": "보기 이름",
@@ -6609,7 +6609,6 @@
     "sparkOf": "{{vm}}의 {{name}} 최근 {{range}}, 지금 {{value}}",
     "vmCount_one": "VM {{count}}",
     "vmCount_other": "VM {{count}}",
-    "attention": "주의",
     "usageLive": "사용 · 실시간",
     "nodesView": "노드 보기",
     "view": {
@@ -6979,5 +6978,34 @@
     "deleteDescription": "영역만 지웁니다. 노드의 브리지·물리망 설정은 그대로입니다.",
     "deleted": "영역 {{name}}을(를) 삭제했습니다.",
     "sdnSetUp": "SDN 설정하기"
+  },
+  "activity": {
+    "intro": "작업·설정 변경·요청을 한 시간줄로 봅니다. 줄을 누르면 자세한 것이 옆에, 탭마다 원래 기록 전체가 있습니다.",
+    "when": "언제",
+    "kind": "종류",
+    "what": "무엇",
+    "who": "누가",
+    "result": "결과",
+    "why": "까닭",
+    "kinds": {
+      "task": "작업",
+      "change": "변경",
+      "audit": "요청"
+    },
+    "results": {
+      "ok": "끝남",
+      "failed": "실패",
+      "running": "도는 중"
+    },
+    "period": "기간",
+    "periods": {
+      "1h": "1시간",
+      "24h": "24시간",
+      "7d": "7일"
+    },
+    "empty": "이 기간에 일어난 일이 없습니다.",
+    "openTask": "작업 자세히",
+    "openHistory": "변경 기록에서 보기",
+    "openAudit": "감사 로그 열기"
   }
 }

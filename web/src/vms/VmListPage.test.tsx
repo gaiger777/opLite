@@ -637,7 +637,7 @@ it("previews a VM in a drawer", async () => {
   mockLists({ vm: [web, db], node: [NODE] });
   renderPage(<VmListPage />);
   await screen.findByRole("link", { name: "web" });
-  await userEvent.click(screen.getByRole("button", { name: "Preview web" }));
+  await userEvent.click(within(rowOf("web")).getAllByRole("cell")[2]!);
   const peek = await screen.findByRole("dialog", { name: "web" });
   expect(peek).toHaveTextContent("node-a");
   expect(within(peek).getByRole("link", { name: "Open" })).toHaveAttribute("href", "/vms/web");
@@ -645,6 +645,43 @@ it("previews a VM in a drawer", async () => {
   // 정지는 확인을 받는다.
   await userEvent.click(within(peek).getByRole("button", { name: "Stop" }));
   expect(await screen.findByRole("alertdialog", { name: "Stop web?" })).toBeInTheDocument();
+});
+
+it("opens the details beside the list on a wide screen and follows j/k (plan 110-5)", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    ...original(query),
+    matches: query === "(min-width: 1280px)",
+  })) as typeof window.matchMedia;
+  try {
+    mockLists({ vm: [web, db], node: [NODE] });
+    const user = userEvent.setup();
+    const { router } = renderPage(<VmListPage />, { path: "/vms", url: "/vms?sel=web" });
+    // 주소로 연 판: 목록은 그대로 있고 그 옆에 web의 상세
+    const panel = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-dock-panel]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(within(panel).getByRole("heading", { name: "web" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("node-a");
+    expect(screen.getByRole("link", { name: "db" })).toBeInTheDocument();
+    expect(rowOf("web")).toHaveAttribute("aria-current", "true");
+    // 줄을 누르면 판이 그 VM으로, 주소도 따라간다
+    await user.click(within(rowOf("db")).getAllByRole("cell")[2]!);
+    await waitFor(() => expect(router.state.location.search).toBe("?sel=db"));
+    expect(within(panel).getByRole("heading", { name: "db" })).toBeInTheDocument();
+    // k로 위 줄 — 판이 따라간다
+    await user.keyboard("k");
+    await waitFor(() => expect(router.state.location.search).toBe("?sel=web"));
+    // Esc로 닫는다(목록은 남는다)
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.querySelector("[data-dock-panel]")).toBeNull());
+    expect(router.state.location.search).toBe("");
+    expect(screen.getByRole("link", { name: "web" })).toBeInTheDocument();
+  } finally {
+    window.matchMedia = original;
+  }
 });
 
 it("shows the first steps while there are no VMs", async () => {
@@ -1236,7 +1273,7 @@ describe("VM list v2", () => {
     }
     await user.keyboard("{Escape}");
     // 미리 보기 서랍에 접힌 열의 값이 다 있다
-    await user.click(screen.getByRole("button", { name: "Preview api" }));
+    await user.click(within(rowOf("api")).getAllByRole("cell")[2]!);
     const drawer = await screen.findByRole("dialog");
     for (const label of ["IP address", "Network", "Disks", "HA", "Created"]) {
       expect(within(drawer).getByText(label)).toBeInTheDocument();
@@ -1257,12 +1294,12 @@ describe("VM list v2", () => {
     expect(screen.getByRole("columnheader", { name: /Started/ })).toBeInTheDocument();
     expect(rowOf("on")).toHaveTextContent("2026-12-03 09:15:30");
     expect(rowOf("off")).toHaveTextContent("Ubuntu 24.04.1 LTS");
-    await user.click(screen.getByRole("button", { name: "Preview on" }));
+    await user.click(within(rowOf("on")).getAllByRole("cell")[2]!);
     const drawer = await screen.findByRole("dialog");
     expect(within(drawer).getByText("Started")).toBeInTheDocument();
     expect(drawer).toHaveTextContent("2026-12-03 09:15:30");
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Preview off" }));
+    await user.click(within(rowOf("off")).getAllByRole("cell")[2]!);
     const offDrawer = await screen.findByRole("dialog", { name: "off" });
     expect(within(offDrawer).getByText("Guest OS")).toBeInTheDocument();
     expect(offDrawer).toHaveTextContent("Ubuntu 24.04.1 LTS");
