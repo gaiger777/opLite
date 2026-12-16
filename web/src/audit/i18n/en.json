@@ -308,7 +308,9 @@
       "DELETE /key-providers/{key}": "Delete key provider {{key}}",
       "POST /key-providers/{key}/rotate": "Rotate the key of key provider {{key}}",
       "POST /vms/{key}/encrypt": "Encrypt VM {{key}}",
-      "POST /vms/{key}/decrypt": "Remove encryption from VM {{key}}"
+      "POST /vms/{key}/decrypt": "Remove encryption from VM {{key}}",
+      "POST /alert-silences": "Create an alert silence",
+      "DELETE /alert-silences/{key}": "End alert silence {{key}}"
     },
     "vmAction": {
       "start": "Start",
