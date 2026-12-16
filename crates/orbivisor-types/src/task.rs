@@ -187,6 +187,12 @@ pub enum TaskOp {
         method: Option<FenceKind>,
         reason: String,
     },
+    /// 리더의 리스 끊김 기록(계획 117 §b): 대상 노드(Task의 `node`와 같다)의 리스가 `secs`초 끊겼다가 돌아왔다(그 노드
+    /// `fence_after`의 절반 넘게 끊긴 것만). 끝난(`succeeded`) 상태로 만들고 실행기는 실행하지 않는다. 모든 노드가 `ha-flap`을
+    /// 알 때만 만든다.
+    NodeLeaseLost {
+        secs: u64,
+    },
     /// 대기 들어가기(계획 93 §11.1): 대상 노드(Task의 `node`와 같다)가 비었고·유지보수이며 자기 `NodePower` 단계가
     /// `powering_off`인지 스스로 확인하고, WoL 깨우기가 있으면 그 포트에 WoL을 켠 뒤, 이 Task를 `succeeded`로 쓰고 Raft에
     /// 닿은 것을 본 다음 OS를 정상 종료한다. 모든 노드가 `dpm`을 알 때만 만든다.

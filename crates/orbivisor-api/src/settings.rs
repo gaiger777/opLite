@@ -92,6 +92,11 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default, minimum = 1, maximum = 32)]
     pub ha_start_concurrency: Option<u8>,
+    /// 플랩 감지(계획 117): 창(`window_secs`, 60~86400) 안의 리스 끊김이 `count`(2~20) 이상이면 노드를 불안정으로 표시하고,
+    /// `premigrate`면 그 노드의 HA VM을 미리 옮긴다. 통째로 둔다(기본값이면 지운다). 모든 노드가 `ha-flap`을 알아야 한다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub ha_flap: Option<orbivisor_types::settings::HaFlap>,
     /// 최적 배치: 점수 정책, 균형 조정기의 동작, 불균형 문턱. 준 값만 바꾼다.
     #[serde(default)]
     #[schema(nullable = false, default)]
@@ -883,6 +888,7 @@ pub async fn patch_settings(
         && req.shutdown_policy.is_none()
         && req.ha_reserve.is_none()
         && req.ha_start_concurrency.is_none()
+        && req.ha_flap.is_none()
         && req.placement.is_none()
         && req.prometheus.is_none()
         && req.two_factor.is_none()
@@ -899,7 +905,7 @@ pub async fn patch_settings(
         && req.images.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust or images",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust or images",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -1022,6 +1028,17 @@ pub async fn patch_settings(
             "ha_start_concurrency must be between 1 and {MAX_HA_START_CONCURRENCY} (got {n})"
         )));
     }
+    if let Some(f) = req.ha_flap
+        && !f.valid()
+    {
+        return Err(ApiError::bad_request(format!(
+            "ha_flap.count must be {}-{} and ha_flap.window_secs {}-{}",
+            orbivisor_types::settings::MIN_FLAP_COUNT,
+            orbivisor_types::settings::MAX_FLAP_COUNT,
+            orbivisor_types::settings::MIN_FLAP_WINDOW_SECS,
+            orbivisor_types::settings::MAX_FLAP_WINDOW_SECS
+        )));
+    }
     if let Some(n) = req.voters
         && !VOTER_LIMITS.contains(&n)
     {
@@ -1055,6 +1072,10 @@ pub async fn patch_settings(
     // 옛 노드는 HA 용량 예약·동시 시작 필드를 풀지 못한다.
     if req.ha_reserve.is_some() || req.ha_start_concurrency.is_some() {
         crate::cluster::require_feature(&state.cluster, FAST_HA)?;
+    }
+    // 옛 노드는 플랩 설정을 풀지 못하고 셈을 하지 않는다(계획 117).
+    if req.ha_flap.is_some() {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::HA_FLAP)?;
     }
     // 옛 노드는 최적 배치 필드를 풀지 못한다.
     if req.placement.is_some() {
@@ -1103,6 +1124,10 @@ pub async fn patch_settings(
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.ha_start_concurrency {
             spec.ha_start_concurrency = (n != DEFAULT_HA_START_CONCURRENCY).then_some(n);
+        }
+        // 기본값이면 쓰지 않는다.
+        if let Some(f) = req.ha_flap {
+            spec.ha_flap = (f != orbivisor_types::settings::HaFlap::default()).then_some(f);
         }
         // 모두 기본값이면 쓰지 않는다.
         if let Some(patch) = req.placement {

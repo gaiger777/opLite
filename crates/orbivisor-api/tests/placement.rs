@@ -63,6 +63,9 @@ async fn node(env: &Env, name: &str) -> Uuid {
         },
     );
     node.status = NodeStatus {
+        ha_profile: None,
+        lease_losses: Vec::new(),
+        unstable: None,
         crypto: None,
         lockdown: None,
         security: None,

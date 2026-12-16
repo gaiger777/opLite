@@ -582,6 +582,9 @@ pub enum AlertCondition {
     /// 복구 시험이 `failed`로 끝남 — 모든 백업 후보가 부팅 검증에 실패함(계획 108 §6 — 기능 `recovery-check`, 리더, 대상
     /// 복구 시험 — 시험을 지우면 풀림). 기본 규칙은 없다.
     RecoveryCheckFailed,
+    /// 노드가 불안정함(계획 117 §b — 기능 `ha-flap`, 리더가 노드 상태 `unstable`로 평가, 대상 노드): 플랩 창 안의 리스 끊김이
+    /// 문턱(설정 `ha_flap`, 기본 10분에 3번) 이상이다. 창이 지나 끊김이 문턱 아래로 줄면 풀린다. 값 글은 끊김 수.
+    NodeUnstable,
 }
 
 /// 기본 치명 Xid 표(계획 94-6 §10.4, NVIDIA "XID Errors" 문서): 48 DBE ECC, 63·64 ECC 페이지 은퇴·행 다시 매핑, 74 NVLink,
@@ -846,6 +849,7 @@ impl AlertCondition {
             Self::NodeTrustUnapproved => "node_trust_unapproved",
             Self::DhcpFailing => "dhcp_failing",
             Self::RecoveryCheckFailed => "recovery_check_failed",
+            Self::NodeUnstable => "node_unstable",
         }
     }
 
@@ -1073,6 +1077,16 @@ impl AlertCondition {
         matches!(self, Self::RecoveryCheckFailed)
     }
 
+    /// 계획 117 조건(기능 `ha-flap`)인지. 트리면 잎 가운데 하나라도
+    pub fn is_ha_flap(&self) -> bool {
+        if self.is_tree() {
+            return tree::leaves(self)
+                .iter()
+                .any(|(_, t)| t.condition.is_ha_flap());
+        }
+        matches!(self, Self::NodeUnstable)
+    }
+
     /// 계획 94-6 조건(기능 `gpu`)인지. 트리에는 들지 않는다.
     pub fn is_gpu(&self) -> bool {
         matches!(
@@ -1120,7 +1134,8 @@ impl AlertCondition {
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
             | Self::DhcpFailing
-            | Self::RecoveryCheckFailed => Evaluator::Leader,
+            | Self::RecoveryCheckFailed
+            | Self::NodeUnstable => Evaluator::Leader,
             Self::CertificateRenewFailed { .. } | Self::ApplySetDrift => Evaluator::Leader,
             c if c.is_sdn()
                 || c.is_backup_store()
@@ -1174,7 +1189,8 @@ impl AlertCondition {
             | Self::NodeLockdownOverridden
             | Self::NodeUntrusted
             | Self::NodeTrustUnapproved
-            | Self::DhcpFailing => SubjectKind::Node,
+            | Self::DhcpFailing
+            | Self::NodeUnstable => SubjectKind::Node,
             Self::GpuPoolExhausted => SubjectKind::GpuPool,
             Self::RecoveryCheckFailed => SubjectKind::RecoveryCheck,
             // 노드·풀의 예측도 울리지만(대상 종류는 경보마다) 규칙의 대표 대상은 클러스터다.
@@ -2859,6 +2875,12 @@ pub fn default_safety_rules() -> Vec<(&'static str, AlertRuleSpec)> {
             "default-dhcp-failing",
             rule(AlertCondition::DhcpFailing, Severity::Warning, 300),
         ),
+        // 계획 117 §b: 리스가 자꾸 끊겼다 붙는 노드(기능 `ha-flap` — 모든 노드가 알 때 깐다). 표시 자체가 창 안의 셈이므로
+        // 곧바로 울린다.
+        (
+            "default-node-unstable",
+            rule(AlertCondition::NodeUnstable, Severity::Warning, 0),
+        ),
     ]
 }
 
@@ -2965,6 +2987,25 @@ mod tests {
             .unwrap();
         assert_eq!(spec.severity, Severity::Warning);
         assert_eq!(spec.for_secs, 0);
+    }
+
+    /// 계획 117: 불안정 노드 조건은 리더가 노드마다 보고 기능 `ha-flap`이며, 기본 규칙은 warning·곧바로다.
+    #[test]
+    fn node_unstable_condition() {
+        let c = AlertCondition::NodeUnstable;
+        let json = json!({ "kind": "node_unstable" });
+        assert_eq!(serde_json::to_value(&c).unwrap(), json);
+        assert_eq!(serde_json::from_value::<AlertCondition>(json).unwrap(), c);
+        assert!(c.is_ha_flap() && !c.is_event() && !c.is_host_trust());
+        assert!(!AlertCondition::NodeOffline.is_ha_flap());
+        assert_eq!(c.evaluator(), Evaluator::Leader);
+        assert_eq!(c.subject_kind(), SubjectKind::Node);
+        let (_, spec) = default_safety_rules()
+            .into_iter()
+            .find(|(name, _)| *name == "default-node-unstable")
+            .unwrap();
+        assert_eq!(spec.condition, c);
+        assert_eq!((spec.severity, spec.for_secs), (Severity::Warning, 0));
     }
 
     /// 계획 108: 복구 시험 실패 조건은 리더가 평가하고(이벤트가 아님 — 시험을 지우면 풀림), 대상은 복구 시험이며 노드·VM
@@ -3181,7 +3222,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 33);
+        assert_eq!(rules.len(), 34);
         assert_eq!(
             rules
                 .iter()
@@ -3199,6 +3240,7 @@ mod tests {
             || s.condition.is_lockdown()
             || s.condition.is_host_trust()
             || s.condition.is_kernel_dhcp()
+            || s.condition.is_ha_flap()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

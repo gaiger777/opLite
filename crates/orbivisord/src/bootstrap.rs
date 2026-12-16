@@ -390,6 +390,15 @@ async fn record_node(
             pools: std::mem::take(&mut status.pools),
             // 펜싱이 꺼져 있으면 None이라 리더가 이 노드의 HA VM을 옮기지 않는다.
             ha: config.node_ha(),
+            // 실제 프로필과 링크 수로 고른 것인지(계획 117 §c — 장애 미리보기가 프로필을 바꿔 셀 때)
+            ha_profile: if config.witness {
+                None
+            } else {
+                config.ha.node_profile()
+            },
+            // 리스 끊김 셈과 불안정 표시(계획 117 §b)는 리더가 쓴다. 지우지 않는다.
+            lease_losses: std::mem::take(&mut status.lease_losses),
+            unstable: status.unstable.take(),
             // 이름을 풀지 못하면(설정·IP 리터럴이 아님) 기록된 값을 지킨다(잠깐 DNS가 안 된다고
             // VXLAN 네트워크를 잃지 않게).
             underlay: underlay.or(status.underlay),
@@ -1471,6 +1480,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1583,6 +1593,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1714,6 +1725,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2024,6 +2036,7 @@ pub(crate) mod tests {
                     "alert-silence",
                     "backup-api",
                     "image-library",
+                    "ha-flap",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

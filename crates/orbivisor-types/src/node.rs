@@ -266,6 +266,136 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub dhcp: Option<DhcpStatus>,
+    /// 이 노드의 HA 프로필(계획 117 §c): 실제 프로필, 링크 수로 고른 기본값인지, wdmd 시간. 노드가 등록할 때 쓴다(펜싱이
+    /// 꺼졌으면·위트니스·옛 노드는 없음). 장애 미리보기가 프로필을 바꿔 셀 때 쓴다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_profile: Option<NodeHaProfile>,
+    /// 리더가 본 이 노드의 최근 리스 끊김 시각(유닉스 초, 오래된 것부터, 플랩 창 안의 것만 — 계획 117 §b). 리더가 쓰고 노드
+    /// 등록은 지키며 이어 간다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub lease_losses: Vec<u64>,
+    /// 불안정 표시(계획 117 §b): 플랩 창 안의 리스 끊김이 문턱 이상이다. 리더가 쓰고 지운다(경보 `node_unstable`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub unstable: Option<NodeUnstable>,
+}
+
+/// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeUnstable {
+    /// 문턱을 넘은 때(유닉스 초)
+    pub since: u64,
+    /// 지금 창 안의 리스 끊김 수
+    pub losses: u32,
+}
+
+/// `[ha] profile`: 리스와 watchdog 시간의 묶음(계획 51 §8.1)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum HaProfile {
+    /// 리스 10초·watchdog 10초(복구 약 22초). 링크가 둘 이상이면 기본값(계획 117)
+    Fast,
+    /// 리스 30초·watchdog 30초(복구 약 62초). 링크가 하나뿐이면 기본값(계획 117)
+    Safe,
+}
+
+impl HaProfile {
+    /// (`fence_after_secs`, `watchdog_timeout_secs`)
+    pub fn times(self) -> (u64, u64) {
+        match self {
+            Self::Fast => (10, 10),
+            Self::Safe => (30, 30),
+        }
+    }
+
+    /// `[ha] profile`을 적지 않은 노드의 프로필(계획 117 §c): 클러스터 링크가 둘 이상이면 `fast`, 하나면 `safe`. 짧은 리스는
+    /// 링크가 이중일 때만 맞다 — 링크가 하나면 스위치 재시작(흔히 15~30초)만으로 멀쩡한 노드가 펜싱된다.
+    pub fn default_for_links(links: usize) -> Self {
+        if links >= 2 { Self::Fast } else { Self::Safe }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Safe => "safe",
+        }
+    }
+}
+
+/// wdmd(sanlock의 watchdog 데몬)의 시간(`wdmd_status`, 계획 109)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WdmdTimes {
+    /// wdmd가 클라이언트 기한을 보고 장치를 쓰다듬는 간격(초)
+    pub test_interval_secs: u64,
+    /// wdmd가 장치에 정한 제한 시간(초) — 쓰다듬기가 멈춘 뒤 이만큼 지나면 노드가 재시작된다.
+    pub fire_timeout_secs: u64,
+}
+
+impl WdmdTimes {
+    /// 클라이언트 기한(쓰다듬을 때마다 지금 + 이 값): 요청한 watchdog 시간과 wdmd 검사 간격 둘의 두 배 중 긴 것.
+    /// wdmd는 검사할 때 기한이 이미 지났으면 실패로 보므로 검사 간격보다 넉넉해야 1초 쓰다듬기 사이에 잘못 끊기지 않는다.
+    pub fn expire_secs(&self, requested: u64) -> u64 {
+        requested.max(self.test_interval_secs.saturating_mul(2))
+    }
+
+    /// 쓰다듬기를 멈춘 뒤 노드가 재시작될 때까지의 상한(초): 기한 + `fire_timeout`
+    pub fn reset_within_secs(&self, requested: u64) -> u64 {
+        self.expire_secs(requested)
+            .saturating_add(self.fire_timeout_secs)
+    }
+}
+
+/// 리더가 옮기기 전에 더 기다리는 여유(초)
+pub const RECOVER_MARGIN_SECS: u64 = 2;
+
+/// 노드가 알리는 HA 프로필(`NodeStatus.ha_profile`, 계획 117 §c)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NodeHaProfile {
+    /// 실제 프로필(`[ha] profile`, 적지 않았으면 링크 수로 고른 것)
+    pub profile: HaProfile,
+    /// `[ha] profile`을 적지 않아 링크 수로 골랐다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub default: bool,
+    /// `fence_after_secs`·`watchdog_timeout_secs`를 따로 적어 프로필 값을 이겼다.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub overridden: bool,
+    /// watchdog를 wdmd로 쓰면 그 시간
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub wdmd: Option<WdmdTimes>,
+}
+
+impl NodeHa {
+    /// 펜싱 방식·시간에서 노드 기록을 만든다: `recover_after_secs` = `fence_after` + watchdog가 노드를 재시작할 때까지(watchdog
+    /// 펜싱만 — wdmd면 기한 + 장치 제한 시간) + [`RECOVER_MARGIN_SECS`]. 노드 등록(orbivisord)과 장애 미리보기가 같은 셈을 쓴다.
+    pub fn from_times(
+        fencing: Fencing,
+        fence_after_secs: u64,
+        watchdog_timeout_secs: u64,
+        wdmd: Option<WdmdTimes>,
+    ) -> Self {
+        let watchdog = match fencing {
+            Fencing::Watchdog => wdmd.map_or(watchdog_timeout_secs, |t| {
+                t.reset_within_secs(watchdog_timeout_secs)
+            }),
+            Fencing::Process => 0,
+        };
+        NodeHa {
+            fencing,
+            recover_after_secs: fence_after_secs
+                .saturating_add(watchdog)
+                .saturating_add(RECOVER_MARGIN_SECS),
+            fence_after_secs: Some(fence_after_secs),
+        }
+    }
 }
 
 /// 노드 내장 DHCP의 상태(`NodeStatus.dhcp`, 계획 107 §5.3)
@@ -834,6 +964,7 @@ pub const FEATURES: &[&str] = &[
     ALERT_SILENCE,
     BACKUP_API,
     IMAGE_LIBRARY,
+    HA_FLAP,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1071,6 +1202,10 @@ pub const BACKUP_API: &str = "backup-api";
 /// 이미지 라이브러리(계획 116): 설정 `images`(이미지 저장소 풀·폐쇄망). 옛 노드는 설정의 새 칸을 풀지 못하므로 모든 노드가 알릴
 /// 때만 받는다(409 `cluster_upgrading`). 이미지 표시 자체는 볼륨 레이블이라 기능과 상관없다.
 pub const IMAGE_LIBRARY: &str = "image-library";
+/// HA 플랩 감지와 장애 미리보기(계획 117): 노드 `lease_losses`·`unstable`, 설정 `ha_flap`, 경보 조건 `node_unstable`, 기록 Task
+/// `node-lease-lost`, `POST /ha/simulate`. 옛 노드는 새 조건·Task를 풀지 못하므로 모든 노드가 알릴 때만 리더가 셈·기록을 쓰고 기본
+/// 규칙을 깔며, 설정과 미리보기는 409 `cluster_upgrading`이다.
+pub const HA_FLAP: &str = "ha-flap";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1896,6 +2031,7 @@ mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2159,11 +2295,18 @@ mod tests {
         assert!(FEATURES.contains(&BACKUP_API));
     }
 
-    /// 계획 116: 이미지 라이브러리는 `FEATURES` 끝에 알린다.
+    /// 계획 116: 이미지 라이브러리를 알린다.
     #[test]
     fn image_library_feature() {
         assert_eq!(IMAGE_LIBRARY, "image-library");
-        assert_eq!(FEATURES.last(), Some(&IMAGE_LIBRARY));
+        assert!(FEATURES.contains(&IMAGE_LIBRARY));
+    }
+
+    /// 계획 117: 플랩 감지·장애 미리보기는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn ha_flap_feature() {
+        assert_eq!(HA_FLAP, "ha-flap");
+        assert_eq!(FEATURES.last(), Some(&HA_FLAP));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

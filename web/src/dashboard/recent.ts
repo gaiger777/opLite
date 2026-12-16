@@ -5,8 +5,8 @@ import { uuidTime } from "@/lib/format";
 
 export const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** 실패가 아니어도 넣는 작업: HA 복구, 본딩 포트 이상 */
-const INCIDENT_OPS = new Set(["vm-ha-recover", "bond-degraded"]);
+/** 실패가 아니어도 넣는 작업: HA 복구, 본딩 포트 이상, 노드 리스 끊김(계획 117 — 펜싱 문턱 절반 넘는 끊김) */
+const INCIDENT_OPS = new Set(["vm-ha-recover", "bond-degraded", "node-lease-lost"]);
 
 /** 같은 대상의 같은 알림이 여러 알림 대상으로 나간 것을 한 번으로 보는 틈 */
 const SAME_SEND_MS = 60_000;
@@ -25,7 +25,7 @@ export interface RecentRow {
 
 /**
  * 지난 `RECENT_WINDOW_MS`의 사건, 새 것부터:
- * - 작업: 실패(같은 종류·같은 대상의 작업이 뒤에 성공했으면 복구됨), HA 복구·본딩 포트 이상(끝난 것). 대상이 지워진 실패도 넣는다
+ * - 작업: 실패(같은 종류·같은 대상의 작업이 뒤에 성공했으면 복구됨), HA 복구·본딩 포트 이상·노드 리스 끊김(끝난 것). 대상이 지워진 실패도 넣는다
  *   ("지금 처리할 것"에서 뺀 것은 여기에만 있다).
  * - 경보: 보낸 알림 기록의 울림(같은 규칙·대상의 풀림이 뒤에 있으면 복구됨)·풀림(울림이 창 밖이면 풀림 한 줄)·사건, 그리고 창
  *   안에 울리기 시작해 아직 울리는 경보(알림 대상이 없어 기록이 없을 때도 보이게).

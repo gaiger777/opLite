@@ -116,3 +116,10 @@ export interface Resources {
   "placement-rule": PlacementRule;
   folder: Folder;
 }
+/** 장애 미리보기(계획 117 — `POST /ha/simulate`) */
+export type HaScenario = Schemas["HaScenario"];
+export type HaSimOverrides = Schemas["HaSimOverrides"];
+export type HaSimRequest = Schemas["HaSimRequest"];
+export type HaSimResponse = Schemas["HaSimResponse"];
+export type HaSimEvent = Schemas["HaSimEvent"];
+export type HaSimVm = Schemas["HaSimVm"];

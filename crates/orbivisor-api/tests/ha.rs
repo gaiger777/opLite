@@ -121,6 +121,9 @@ async fn node_with(
         },
     );
     node.status = NodeStatus {
+        ha_profile: None,
+        lease_losses: Vec::new(),
+        unstable: None,
         crypto: None,
         lockdown: None,
         security: None,

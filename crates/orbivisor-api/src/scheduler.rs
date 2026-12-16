@@ -2189,6 +2189,9 @@ mod tests {
             },
         );
         n.status = NodeStatus {
+            ha_profile: None,
+            lease_losses: Vec::new(),
+            unstable: None,
             crypto: None,
             lockdown: None,
             security: None,

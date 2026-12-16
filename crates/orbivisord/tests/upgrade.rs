@@ -30,9 +30,9 @@ use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
     AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS,
     DISK_ENCRYPTION, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
-    GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY,
-    KERNEL_IPAM, METRICS_STREAM, NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS,
-    RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST,
+    IMAGE_LIBRARY, KERNEL_IPAM, METRICS_STREAM, NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES,
+    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -72,6 +72,8 @@ const MIXED_CHECKED: &[&str] = &[
     ALERT_SILENCE,
     // 계획 116: 설정 `images`가 섞인 판에서 409
     IMAGE_LIBRARY,
+    // 계획 117: 장애 미리보기·노드 불안정 경보 규칙·플랩 설정이 섞인 판에서 409
+    HA_FLAP,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -600,6 +602,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let recovery_check_is_new = new.contains(&RECOVERY_CHECK);
     let alert_silence_is_new = new.contains(&ALERT_SILENCE);
     let image_library_is_new = new.contains(&IMAGE_LIBRARY);
+    let ha_flap_is_new = new.contains(&HA_FLAP);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -969,6 +972,29 @@ async fn rolling_upgrade_from_the_previous_build() {
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
             assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && ha_flap_is_new {
+            // 섞인 판: 옛 노드는 리스 끊김을 세지 않고 노드 불안정 조건·플랩 설정을 풀지 못하므로 새 노드가 장애 미리보기·
+            // 그 규칙 만들기를 409 `cluster_upgrading`으로 거절한다(계획 117).
+            for (path, body) in [
+                (
+                    "/ha/simulate",
+                    serde_json::json!({"scenario": {"kind": "power_loss", "node": nodes[i].name}}),
+                ),
+                (
+                    "/alert-rules",
+                    serde_json::json!({"name": "node-unstable-probe",
+                        "spec": {"condition": {"kind": "node_unstable"}, "severity": "warning", "targets": []}}),
+                ),
+            ] {
+                let (status, got) = post_api(&nodes[i], &token, path, body).await;
+                assert_eq!(
+                    status,
+                    reqwest::StatusCode::CONFLICT,
+                    "{step} {path}: {got}"
+                );
+                assert_eq!(got["code"], "cluster_upgrading", "{step} {path}: {got}");
+            }
         }
         if i + 1 < nodes.len() && host_trust_is_new {
             // 섞인 판: 옛 노드는 호스트 신뢰 경보 조건을 풀지 못하므로 새 노드가 그 규칙 만들기를 409 `cluster_upgrading`으로

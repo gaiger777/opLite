@@ -130,6 +130,9 @@
       "placement": {
         "how": "When load is uneven, it suggests or makes VM moves."
       },
+      "ha-preview": {
+        "how": "Pretends a node fails and shows, as a timeline, what the leader's real decisions would do and when. Nothing is changed."
+      },
       "backups": {
         "how": "Backups store VM disks in a backup pool or store. Restore into a new VM or the same one."
       },

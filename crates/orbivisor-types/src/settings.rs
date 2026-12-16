@@ -69,6 +69,11 @@ pub struct SettingsSpec {
         schema(nullable = false, default, minimum = 1, maximum = 32)
     )]
     pub ha_start_concurrency: Option<u8>,
+    /// 플랩 감지(계획 117 §b): 창 안의 리스 끊김이 문턱 이상인 노드를 불안정으로 표시하고, 고르면 그 노드의 HA VM을 미리
+    /// 옮긴다. 없으면 기본값(10분에 3번, 미리 옮기지 않음)이고 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub ha_flap: Option<HaFlap>,
     /// 최적 배치(계획 53): 점수 정책과 균형 조정기. 없으면 기본값(`balance`, `recommend`, 15%)이고 쓰지 않아 옛
     /// 노드도 설정을 계속 푼다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -316,6 +321,63 @@ pub enum HaReserve {
     Percent(u8),
 }
 
+/// 플랩 감지 설정(`SettingsSpec.ha_flap`, 계획 117 §b)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct HaFlap {
+    /// 창 안의 리스 끊김이 이만큼이면 불안정(2~20, 기본 3)
+    #[serde(default = "default_flap_count")]
+    #[cfg_attr(feature = "openapi", schema(default = 3, minimum = 2, maximum = 20))]
+    pub count: u32,
+    /// 창(초, 60~86400, 기본 600)
+    #[serde(default = "default_flap_window")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(default = 600, minimum = 60, maximum = 86400)
+    )]
+    pub window_secs: u64,
+    /// 불안정 노드의 켜진 HA VM을 라이브 마이그레이션으로 다른 노드에 미리 옮긴다(기본 아님).
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub premigrate: bool,
+}
+
+/// 플랩 문턱의 기본값과 범위
+pub const DEFAULT_FLAP_COUNT: u32 = 3;
+pub const MIN_FLAP_COUNT: u32 = 2;
+pub const MAX_FLAP_COUNT: u32 = 20;
+/// 플랩 창의 기본값과 범위(초)
+pub const DEFAULT_FLAP_WINDOW_SECS: u64 = 600;
+pub const MIN_FLAP_WINDOW_SECS: u64 = 60;
+pub const MAX_FLAP_WINDOW_SECS: u64 = 86_400;
+
+fn default_flap_count() -> u32 {
+    DEFAULT_FLAP_COUNT
+}
+
+fn default_flap_window() -> u64 {
+    DEFAULT_FLAP_WINDOW_SECS
+}
+
+impl Default for HaFlap {
+    fn default() -> Self {
+        Self {
+            count: DEFAULT_FLAP_COUNT,
+            window_secs: DEFAULT_FLAP_WINDOW_SECS,
+            premigrate: false,
+        }
+    }
+}
+
+impl HaFlap {
+    /// 범위 안인지
+    pub fn valid(&self) -> bool {
+        (MIN_FLAP_COUNT..=MAX_FLAP_COUNT).contains(&self.count)
+            && (MIN_FLAP_WINDOW_SECS..=MAX_FLAP_WINDOW_SECS).contains(&self.window_secs)
+    }
+}
+
 /// HA 용량 예약의 범위
 pub const MAX_HA_RESERVE_NODES: u8 = 8;
 pub const MAX_HA_RESERVE_PERCENT: u8 = 90;
@@ -374,6 +436,11 @@ impl SettingsSpec {
     pub fn voter_limit(&self) -> usize {
         let n = self.voters.filter(|n| VOTER_LIMITS.contains(n));
         usize::from(n.unwrap_or(DEFAULT_VOTERS))
+    }
+
+    /// 플랩 감지 설정. 없거나 범위 밖이면 기본값이다.
+    pub fn ha_flap(&self) -> HaFlap {
+        self.ha_flap.filter(HaFlap::valid).unwrap_or_default()
     }
 
     /// 노드 정상 종료 정책. 없으면 `conditional`이다.
@@ -596,6 +663,7 @@ mod tests {
             shutdown_policy: None,
             ha_reserve: None,
             ha_start_concurrency: None,
+            ha_flap: None,
             placement: None,
             image_catalog: vec![],
             prometheus: None,

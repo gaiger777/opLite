@@ -841,10 +841,12 @@ async fn a_host_poweroff_with_migrate_drains_the_node_before_stopping() {
     b.ctl(&["pool", "delete", "shared"]).await.unwrap();
 }
 
-/// 기본(`fast`) 프로필의 노드: 프로세스 펜싱만 정한다(리스 10초, recover_after 10 + 2 = 12초, 갱신 1초).
-const FAST_CONFIG: &str = "[reconciler]\nacpi_timeout_secs = 5\n[ha]\nfencing = \"process\"\n";
+/// `fast` 프로필의 노드: 프로세스 펜싱과 프로필만 정한다(리스 10초, recover_after 10 + 2 = 12초, 갱신 1초). 계획 117부터
+/// 링크가 하나뿐인 노드의 기본은 `safe`라 `fast`를 적는다.
+const FAST_CONFIG: &str =
+    "[reconciler]\nacpi_timeout_secs = 5\n[ha]\nfencing = \"process\"\nprofile = \"fast\"\n";
 
-/// 기본 프로필에서 노드 장애부터 다른 노드에서 VM이 켜지기까지의 한도(설계 §8.1)
+/// `fast` 프로필에서 노드 장애부터 다른 노드에서 VM이 켜지기까지의 한도(설계 §8.1)
 const FAST_RECOVERY: Duration = Duration::from_secs(25);
 
 /// 제어 소켓의 시험 고리(`POST /v1/test/…`)를 부른다.
@@ -868,7 +870,7 @@ fn signal(pid: u64, sig: Signal) {
 }
 
 #[tokio::test]
-async fn recovery_takes_at_most_25s_with_the_default_profile() {
+async fn recovery_takes_at_most_25s_with_the_fast_profile() {
     // 리더가 아닌 노드에서 도는 HA VM을 세 가지 장애에서 리더가 다른 노드로 옮겨 켜기까지 잰다. 리스 갱신이 끊긴
     // 뒤 recover_after(12초) + 리더의 틱 + QEMU 시작이다. 디스크 없는 VM을 쓴다: 같은 호스트의 공유 디렉터리
     // 디스크는 SIGSTOP한 QEMU가 이미지 잠금을 쥐고 있어 다른 노드가 켤 수 없다(실제로는 다른 호스트라 펜싱된

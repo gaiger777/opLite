@@ -45,6 +45,7 @@ pub mod gpu;
 pub mod guest;
 pub mod guest_tools;
 pub mod ha_check;
+pub mod ha_sim;
 pub mod hardware;
 pub mod history;
 pub mod host;

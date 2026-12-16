@@ -536,6 +536,9 @@ fn node_resource(node: &Node, node_ha: Option<NodeHa>) -> Resource<NodeSpec, Nod
     );
     r.id = node.id;
     r.status = NodeStatus {
+        ha_profile: None,
+        lease_losses: Vec::new(),
+        unstable: None,
         crypto: None,
         lockdown: None,
         security: None,

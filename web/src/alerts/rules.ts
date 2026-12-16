@@ -29,6 +29,8 @@ export const CONDITION_KINDS: readonly ConditionKind[] = [
   "backup_job_failed",
   // 노드 합류(계획 79) — 리더가 합류 라벨로 평가하고 1시간 뒤 풀린다.
   "node_joined",
+  // 노드 불안정(계획 117 — 리스 끊김 반복) — 리더가 평가한다. 기능 `ha-flap`.
+  "node_unstable",
   // SDN(OVN, 계획 67 §11) — 리더가 평가한다.
   "sdn_quorum_lost",
   "sdn_central_down",

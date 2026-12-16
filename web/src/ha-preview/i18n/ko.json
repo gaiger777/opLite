@@ -1,0 +1,129 @@
+{
+  "haPreview": {
+    "intro": "장애 하나를 골라 지금 클러스터에서 무슨 일이 언제 일어나는지 미리 봅니다. 리더가 실제로 쓰는 판단(펜싱 시간, 과반수, 전원 끄기, 옮길 노드 고르기, 동시 시작 수)을 모의 시계로 돌린 결과라 실제 장애 없이 확인할 수 있습니다. 아무것도 바꾸지 않습니다.",
+    "scenarios": "경우",
+    "scenariosHint": "노드를 고르면 그 노드가 알린 펜싱 시간으로 경우를 채웁니다.",
+    "node": "장애 노드",
+    "row": "경우 표 #{{row}}",
+    "preset": {
+      "power": {
+        "title": "전원 끊김",
+        "text": "노드 전원이 갑자기 꺼집니다."
+      },
+      "cut": {
+        "title": "관리망 끊김(계속)",
+        "text": "클러스터 링크가 끊기고 돌아오지 않습니다."
+      },
+      "short": {
+        "title": "관리망 잠깐 끊김",
+        "text": "{{secs}}초 끊겼다 돌아옵니다(펜싱 전)."
+      },
+      "middle": {
+        "title": "펜싱과 복구 사이에 돌아옴",
+        "text": "{{secs}}초 끊겼다 돌아옵니다."
+      },
+      "flap": {
+        "title": "반복 끊김(플랩)",
+        "text": "{{secs}}초 끊김을 30초 간격으로 세 번."
+      },
+      "reboot": {
+        "title": "정상 재부팅",
+        "text": "운영자가 노드를 재부팅합니다."
+      },
+      "poweroff": {
+        "title": "정상 종료",
+        "text": "운영자가 노드를 끕니다."
+      },
+      "daemon": {
+        "title": "orbivisord 죽음",
+        "text": "데몬이 죽고 systemd가 다시 띄웁니다."
+      },
+      "storage": {
+        "title": "스토리지망만 끊김",
+        "text": "관리망은 살아 있고 공유 스토리지만 안 보입니다."
+      },
+      "vmnet": {
+        "title": "VM망만 끊김",
+        "text": "관리망은 살아 있고 VM 네트워크만 끊깁니다."
+      },
+      "link": {
+        "title": "링크 하나 끊김",
+        "text": "클러스터 링크 가운데 하나만 끊깁니다."
+      },
+      "leader": {
+        "title": "리더 노드 장애",
+        "text": "리더({{node}}) 전원이 꺼집니다."
+      }
+    },
+    "toggles": "바꿔 보기",
+    "togglesHint": "저장하지 않고 설정을 바꾼 것처럼 다시 셉니다.",
+    "profile": "HA 프로필",
+    "power": "전원 끄기 펜싱(장애 노드)",
+    "witness": "위트니스",
+    "asIs": "지금대로",
+    "on": "있음",
+    "off": "없음",
+    "profiles": {
+      "safe": "safe(30초)",
+      "fast": "fast(10초)"
+    },
+    "result": "결과",
+    "running": "미리 보는 중…",
+    "quorumKept": "투표 {{voters}}표 가운데 {{majority}}표가 남아 과반수가 유지됩니다.",
+    "quorumLost": "투표 {{voters}}표 가운데 과반수({{majority}}표)가 남지 않습니다 — 모든 노드가 HA VM을 끕니다.",
+    "timeline": "시간 줄",
+    "vms": "VM마다",
+    "vmName": "VM",
+    "vmHa": "HA",
+    "vmOutcome": "결과",
+    "vmDown": "멈춘 시간",
+    "noVms": "켜진 VM이 없습니다.",
+    "hidden": "볼 수 없는 VM {{count}}개는 빼고 보입니다.",
+    "assumptions": "가정: 리더 뽑기 {{election}}초, 전원 끄기 확인 {{power}}초, VM 시작 {{start}}초, 노드 부팅 {{boot}}초, 게스트 종료 {{acpi}}초, 데몬 재시작 {{daemon}}초. 게스트 OS 부팅 시간은 넣지 않았습니다.",
+    "secs": "{{secs}}초",
+    "policy": {
+      "freeze": "재부팅이라 HA VM을 끄고 이 노드에 묶어 둡니다(돌아오면 여기서 켬)",
+      "failover": "HA VM을 끄고 다른 노드에서 켜게 둡니다",
+      "migrate": "VM을 라이브로 옮긴 뒤 끕니다"
+    },
+    "event": {
+      "fault": "{{node}}에 장애가 납니다.",
+      "fault_end": "{{node}}의 장애가 끝납니다.",
+      "lease_lost": "리더가 {{node}}의 리스 갱신을 받지 못합니다.",
+      "lease_back": "{{node}}의 리스가 {{secs}}초 만에 돌아옵니다.",
+      "lease_loss_recorded": "리더가 {{node}}의 {{secs}}초 끊김을 기록합니다(플랩 셈).",
+      "self_fence": "{{node}}가 과반수와 끊긴 지 펜싱 시간이 지나 자기 HA VM을 끕니다: {{vms}}.",
+      "leader_lost": "리더 {{node}}를 잃습니다.",
+      "leader_elected": "{{node}}가 새 리더가 됩니다. 리스는 지금부터 다시 셉니다.",
+      "no_quorum": "과반수가 없습니다 — 리더가 없고 아무 노드도 VM을 옮기지 않습니다.",
+      "quorum_back": "과반수가 돌아옵니다.",
+      "power_off_start": "리더가 {{node}}의 전원을 끕니다(전원 끄기 펜싱).",
+      "power_off_confirmed": "{{node}}의 전원이 꺼진 것을 확인합니다.",
+      "recover": "{{node}}의 {{vms}}을(를) {{to}}에서 켭니다.",
+      "recover_waiting": "{{vms}}을(를) 놓을 노드가 없어 기다립니다: {{reason}}",
+      "start_queued": "{{to}}의 동시 시작 수가 차서 {{vms}}은(는) 다음 차례에 켭니다.",
+      "started": "{{node}}에서 {{vms}}이(가) 켜졌습니다.",
+      "restart_same_node": "{{node}}가 리스를 되찾아 같은 노드에서 {{vms}}을(를) 다시 켭니다.",
+      "node_back": "{{node}}가 부팅을 마치고 다시 등록합니다.",
+      "watchdog_reset": "데몬이 watchdog를 제때 갱신하지 못해 {{node}}가 재시작됩니다.",
+      "daemon_back": "{{node}}의 orbivisord가 다시 떴습니다.",
+      "unstable": "{{node}}를 '불안정'으로 표시하고 경보를 냅니다({{secs}}번 끊김).",
+      "premigrate": "불안정한 {{node}}에서 {{vms}}을(를) {{to}}(으)로 라이브로 옮깁니다.",
+      "shutdown_policy": "{{node}} 종료: {{reason}}.",
+      "migrate": "{{vms}}을(를) {{node}}에서 {{to}}(으)로 라이브로 옮깁니다.",
+      "check_failed": "HA 검사 '{{reason}}'가 {{node}}에서 기다릴 시간을 넘겨 실패합니다.",
+      "degraded": "{{node}}의 {{vms}}은(는) 계속 돌지만 제대로 동작하지 않습니다(맞는 HA 검사가 없거나 대응이 경고).",
+      "link_failover": "{{node}}가 다른 클러스터 링크로 바꿉니다 — 리스는 끊기지 않습니다.",
+      "double_run_risk": "{{node}}에서 {{vms}}이(가) 아직 돌 수 있습니다 — 두 벌로 돌 위험(watchdog 또는 전원 끄기 펜싱을 쓰세요)."
+    },
+    "outcome": {
+      "unaffected": "영향 없음",
+      "restarted": "{{node}}에서 다시 켬({{secs}}초 멈춤)",
+      "moved": "{{to}}로 옮겨 켬({{secs}}초 멈춤)",
+      "migrated": "{{to}}로 라이브로 옮김(멈춤 없음)",
+      "stopped": "꺼진 채",
+      "waiting": "놓을 곳을 기다림",
+      "degraded": "돌지만 상함"
+    }
+  }
+}

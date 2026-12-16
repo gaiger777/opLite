@@ -43,6 +43,8 @@ import rulesKo from "@/rules/i18n/ko.json";
 import hardwareEn from "@/hardware/i18n/en.json";
 import hardwareKo from "@/hardware/i18n/ko.json";
 import capacityEn from "@/capacity/i18n/en.json";
+import haPreviewEn from "@/ha-preview/i18n/en.json";
+import haPreviewKo from "@/ha-preview/i18n/ko.json";
 import capacityKo from "@/capacity/i18n/ko.json";
 import inventoryEn from "@/inventory/i18n/en.json";
 import inventoryKo from "@/inventory/i18n/ko.json";
@@ -126,6 +128,7 @@ for (const [en, ko] of [
   [rulesEn, rulesKo],
   [hardwareEn, hardwareKo],
   [capacityEn, capacityKo],
+  [haPreviewEn, haPreviewKo],
   [inventoryEn, inventoryKo],
   [assistantEn, assistantKo],
   [usageEn, usageKo],
