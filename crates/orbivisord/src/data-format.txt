@@ -352,3 +352,5 @@
 1 165ccda36637c37d9d3445ebb98016a261c2d7247b22f3362ff0cbd0c6f4fb6f
 # 계획 117: NodeStatus ha_profile·lease_losses·unstable, 설정 ha_flap, 경보 node_unstable, Task node-lease-lost — 모두 새 칸·새 변형(옛 판은 모르는 칸을 버리고, 새 변형은 기능 ha-flap으로 막음)
 1 8b409e3d5d42bf1d7296f17dc0a887196b01285e66d093b2d7b09e36da0b526c
+# 계획 117 실험실: 장애 미리보기 응답의 사건 reelection·가정 reelection_secs — 응답 스키마만(저장하지 않음) → 같은 번호
+1 e1e2fb22efca4dde181a6e569e2fa035e0b94d549b99cc3be113f6860625140d
