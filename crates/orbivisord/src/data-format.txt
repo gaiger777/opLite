@@ -349,4 +349,4 @@
 1 a39bc6bb37f130d39f0a3f003ec76f76705895f781b4593c2f30b655b87bd4ce
 # 계획 116: 설정 images(이미지 저장소 풀·폐쇄망 — 없으면 안 씀, 기능 image-library가 모두 있을 때만 받음), 업로드 기록 image(노드 로컬, 거짓이면 안 씀),
 # 이미지 표시는 볼륨 레이블(모든 판이 저장), 요청·응답 스키마(image 칸, VolumeRoleRequest, CatalogReachability, ImageSettingsPatch) → 같은 번호
-1 04e3bb079ffc49f77c5ecb79d18693d1fe5fe116d8ae70584d04530e7a17f69b
+1 165ccda36637c37d9d3445ebb98016a261c2d7247b22f3362ff0cbd0c6f4fb6f
