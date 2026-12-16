@@ -1,4 +1,13 @@
-import { heatTone, isHa, labelKeys, permille, placeOf, toModel } from "@/clusterMap/model";
+import {
+  alertName,
+  alertTarget,
+  heatTone,
+  isHa,
+  labelKeys,
+  permille,
+  placeOf,
+  toModel,
+} from "@/clusterMap/model";
 import { load, mapNode, mapVm, nodeId, placement, vmId } from "@/test/clusterMap";
 import type { AlertView } from "@/alerts/alerts";
 
@@ -305,4 +314,16 @@ it("shares the placement rule and the HA rule with the drawer and the card", () 
     isHa(mapVm(5, "c", A.id, "running", { spec: { ha: { state: "started" } as never } })),
   ).toBe(true);
   expect(isHa(mapVm(6, "d", A.id))).toBe(false);
+});
+
+it("tells same-named alerts apart by what they are on (two pools filling up)", () => {
+  const t = (_key: string, o?: Record<string, unknown>) => String(o?.defaultValue ?? "");
+  const pool = { kind: "pool", name: "bk", node: "svc01" };
+  expect(alertTarget(pool)).toBe("bk");
+  expect(alertTarget({ kind: "node", name: "svc01" })).toBeUndefined();
+  expect(alertTarget({ kind: "node", name: "svc01", port: "eth0" })).toBe("eth0");
+  expect(
+    alertName(t, { condition: "x", rule: "capacity", severity: "warning", target: "bk" }),
+  ).toBe("capacity · bk");
+  expect(alertName(t, { condition: "x", rule: "capacity", severity: "warning" })).toBe("capacity");
 });

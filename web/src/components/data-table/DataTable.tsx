@@ -113,6 +113,19 @@ const PRIORITY_CLASS: Record<Priority, string> = {
   4: "hidden",
   5: "max-[1920px]:hidden",
 };
+/**
+ * 옆 상세 판이 열린 표(계획 110-5)의 열 클래스: 판(19–23rem)과 사이드바가 폭을 가져가므로 한 단계씩 일찍 감춘다 — 주 동작 열이
+ * 표 안 가로 스크롤로 밀려나지 않게. 3순위 아래는 늘 감추고 2순위는 아주 넓은 창에서만.
+ */
+const DOCKED_CLASS: Record<Priority, string> = {
+  1: "",
+  2: "max-[1600px]:hidden",
+  3: "hidden",
+  3.25: "hidden",
+  3.5: "hidden",
+  4: "hidden",
+  5: "hidden",
+};
 /** 펼침 행 안에서 그 열이 보일 폭(표에 열로 보이는 폭에서는 감춘다) */
 const DETAIL_CLASS: Record<Priority, string> = {
   1: "hidden",
@@ -313,6 +326,8 @@ export function DataTable<T>(props: Props<T>) {
   const docked = !!props.dock && !!peek && wide && !phone;
   const [params, setParams] = useSearchParams();
   const sel = docked ? params.get("sel") : null;
+  // 판이 열렸으면 열을 일찍 감춘다(판이 없는 행 이름이면 판도 없다 — 아래 `docRow`; 그 짧은 사이는 좁게 그려도 된다)
+  const prio = sel !== null ? DOCKED_CLASS : PRIORITY_CLASS;
   const rowName = props.rowName ?? rowId;
   const selectable = props.bulk !== undefined;
   const { user } = usePrincipal();
@@ -956,7 +971,7 @@ export function DataTable<T>(props: Props<T>) {
             <TableCell
               key={c.id}
               className={cn(
-                PRIORITY_CLASS[c.priority ?? 1],
+                prio[c.priority ?? 1],
                 c.actions && "text-right whitespace-nowrap",
                 c.numeric && "text-right tabular-nums",
                 typeof c.className === "function" ? c.className(row) : c.className,
@@ -1182,18 +1197,14 @@ export function DataTable<T>(props: Props<T>) {
                     <TableHead
                       key={header.id}
                       scope="colgroup"
-                      className={cn(
-                        band,
-                        "text-[11px] font-medium",
-                        PRIORITY_CLASS[col.priority ?? 1],
-                      )}
+                      className={cn(band, "text-[11px] font-medium", prio[col.priority ?? 1])}
                     >
                       {group.label}
                     </TableHead>
                   ) : (
                     <td
                       key={header.id}
-                      className={cn(band ?? "bg-surface-1", PRIORITY_CLASS[col.priority ?? 1])}
+                      className={cn(band ?? "bg-surface-1", prio[col.priority ?? 1])}
                     />
                   );
                 })}
@@ -1218,7 +1229,7 @@ export function DataTable<T>(props: Props<T>) {
                 return (
                   <TableHead
                     key={header.id}
-                    className={cn(PRIORITY_CLASS[col.priority ?? 1], col.numeric && "text-right")}
+                    className={cn(prio[col.priority ?? 1], col.numeric && "text-right")}
                     aria-sort={
                       !header.column.getCanSort()
                         ? undefined
@@ -1306,7 +1317,7 @@ export function DataTable<T>(props: Props<T>) {
                     key={c.id}
                     className={cn(
                       "font-medium",
-                      PRIORITY_CLASS[c.priority ?? 1],
+                      prio[c.priority ?? 1],
                       c.numeric && "text-right tabular-nums",
                     )}
                   >
@@ -1340,7 +1351,7 @@ export function DataTable<T>(props: Props<T>) {
   );
   // 옆 상세 판(계획 110-5): 목록 오른쪽에 붙는다(목록은 남은 폭)
   return docked && docRow !== undefined ? (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] items-start gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(19rem,23rem)] items-start gap-4">
       {body}
       <DockPanel onClose={closePeek}>{props.peek!(docRow)}</DockPanel>
     </div>
