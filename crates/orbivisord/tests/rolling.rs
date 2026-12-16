@@ -131,6 +131,16 @@ async fn leader(api: &Api) -> String {
         .to_string()
 }
 
+/// 노드 `name`의 프로세스 시작 시각
+async fn started_at(api: &Api, name: &str) -> Value {
+    let list = api.get("/nodes").await.unwrap();
+    list["items"]
+        .as_array()
+        .and_then(|i| i.iter().find(|n| n["name"] == name))
+        .map(|n| n["status"]["started_at"].clone())
+        .unwrap_or_default()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rolling_upgrade_with_a_failing_step_and_a_leader_change() {
     let mut nodes: Vec<Daemon> = (1..=3)
@@ -202,6 +212,8 @@ async fn rolling_upgrade_with_a_failing_step_and_a_leader_change() {
     }
     let first_leader = leader(&api).await;
     println!("rolling: leader {first_leader}");
+    let leader_started = started_at(&api, &first_leader).await;
+    assert!(!leader_started.is_null(), "leader started_at");
 
     // 계획: 리더가 마지막
     let plan = api.get("/cluster-upgrades/check").await.unwrap();
@@ -276,12 +288,13 @@ async fn rolling_upgrade_with_a_failing_step_and_a_leader_change() {
             .contains("3 node(s) upgraded"),
         "{done}"
     );
-    // 리더가 바뀌었다(마지막 노드 = 처음 리더가 다시 켜짐).
-    let now_leader = leader(&api).await;
-    println!("rolling: leader after {now_leader}");
+    // 처음 리더 프로세스가 업그레이드 가운데 끝나고 다시 켜졌는데도 업그레이드가 Raft의 상태로 이어져 끝났다.
+    // (다시 켜진 처음 리더가 다시 리더로 뽑힐 수 있어 리더 이름은 단언하지 않는다.)
+    println!("rolling: leader after {}", leader(&api).await);
     assert_ne!(
-        now_leader, first_leader,
-        "the last node restarted, so leadership moved"
+        started_at(&api, &first_leader).await,
+        leader_started,
+        "the first leader restarted during the upgrade"
     );
     // 모든 VM이 돌고, 유지보수는 풀렸다. 옮긴 VM이 있다.
     let moved: usize = done["status"]["nodes"]
