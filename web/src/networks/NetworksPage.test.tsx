@@ -1349,7 +1349,7 @@ it("lists zones in the zones tab with type, backing, networks, node readiness an
   const user = userEvent.setup();
   const { router } = renderPage(<NetworksPage />, { path: "/networks", url: "/networks" });
   await screen.findByRole("table", { name: "Networks" });
-  await user.click(screen.getByRole("tab", { name: "Zones" }));
+  await user.click(screen.getByRole("link", { name: "Zones" }));
   await waitFor(() => expect(router.state.location.search).toBe("?tab=zones"));
   const table = await screen.findByRole("table", { name: "Network zones" });
   const headers = within(table).getAllByRole("columnheader");

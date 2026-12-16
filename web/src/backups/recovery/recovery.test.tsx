@@ -224,9 +224,9 @@ it("sends only the pool and candidates by default and opens the new check", asyn
     await screen.findByRole("dialog", { name: "Recovery check web-20261215-100000" }),
   ).toBeVisible();
   expect(JSON.stringify(body)).toBe(`{"backups":["${b2.id}","${b1.id}"],"pool":"local"}`);
-  expect(screen.getByRole("tab", { name: "Recovery checks", hidden: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  expect(screen.getByRole("link", { name: "Recovery checks", hidden: true })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
 });
 
