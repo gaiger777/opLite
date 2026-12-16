@@ -2387,14 +2387,16 @@ async fn a_partner_whose_migration_fails_stays_behind() {
     assert_eq!(node_of(&a, web.id), Some(a.id));
 }
 
-/// 옮기는 동안 유지보수를 끝내면 그 마이그레이션이 끝난 뒤 멈춘다.
+/// 옮기는 동안 유지보수를 끝내면 도는 마이그레이션이 끝난 뒤 멈춘다. 비우기는 노드당 보내기 수(기본 2, 계획 118)만큼 함께
+/// 옮기므로 셋째 VM은 남는다.
 #[tokio::test]
 async fn ending_maintenance_stops_the_drain() {
     let (_root, a, b) = two_nodes().await;
     let admin = login_at(&a.base, "admin", ADMIN_PASSWORD).await;
     dir_pool(&a, "nas", true).await;
     let app1 = running_vm_on_pool(&a, &admin, "app1", "nas", a.id).await;
-    let app2 = running_vm_on_pool(&a, &admin, "app2", "nas", a.id).await;
+    let _app2 = running_vm_on_pool(&a, &admin, "app2", "nas", a.id).await;
+    let app3 = running_vm_on_pool(&a, &admin, "app3", "nas", a.id).await;
 
     a.hv.delay_migrations(Duration::from_millis(500));
     let task = drain(&admin, "node1").await;
@@ -2419,7 +2421,7 @@ async fn ending_maintenance_stops_the_drain() {
     assert_eq!(task["status"]["state"], "failed", "{task}");
     assert_eq!(task["status"]["error"], "drain stopped: maintenance ended");
     assert_eq!(node_of(&a, app1.id), Some(b.id));
-    assert_eq!(node_of(&a, app2.id), Some(a.id));
+    assert_eq!(node_of(&a, app3.id), Some(a.id));
 }
 
 /// `found`가 참이 될 때까지 `GET /audit?{query}`를 다시 부른다(쓰기 스레드와 복제를 기다린다).
