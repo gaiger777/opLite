@@ -137,7 +137,6 @@ export function PlansPage() {
       cell: (p) => (
         <RowActions
           name={p.name}
-          primary={{ id: "open", label: t("table.open"), onSelect: () => void navigate(href(p)) }}
           similar={
             write ? () => void navigate(`/dr-plans/-new?from=${encodeURIComponent(p.name)}`) : null
           }
@@ -158,6 +157,8 @@ export function PlansPage() {
       <UpgradeNotice old={old} />
       <DataTable
         id="dr-plans"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(p) => void navigate(href(p))}
         labelledBy="dr-plans-title"
         rows={items}
         columns={columns}

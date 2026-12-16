@@ -501,7 +501,20 @@ function NodeStateChip({ row, maintenance }: { row: CapacityRow; maintenance: bo
   const { t } = useTranslation();
   if (!row.online) return <StatusChip tone="danger">{t("physical.table.offline")}</StatusChip>;
   if (maintenance) return <StatusChip tone="warning">{t("dashboard.maintenance")}</StatusChip>;
-  if (row.problems.length > 0) return <StatusChip tone="warning">{t("home.attention")}</StatusChip>;
+  if (row.problems.length > 0) {
+    // 무엇이 문제인지 말한다(점검 §3.10 — "주의"만으로는 무엇인지 모른다): 첫 문제 + 나머지 수, 모두는 풍선 글
+    const label = (p: CapacityRow["problems"][number]) => {
+      const key = COUNT[p];
+      return t(`physical.problem.${p}`, { count: key ? (row[key] as number) : 0 });
+    };
+    const rest = row.problems.length - 1;
+    return (
+      <StatusChip tone="warning" title={row.problems.map(label).join(", ")}>
+        {label(row.problems[0]!)}
+        {rest > 0 && ` +${rest}`}
+      </StatusChip>
+    );
+  }
   return null;
 }
 

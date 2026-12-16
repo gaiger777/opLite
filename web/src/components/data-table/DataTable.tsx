@@ -219,6 +219,11 @@ interface Props<T> {
    * 주소는 `?sel=<행 이름>`(새로 고침·공유), `j`/`k`로 옮기면 판도 따라가고 `Esc`로 닫는다. 좁은 창·휴대폰은 서랍 그대로.
    */
   dock?: boolean;
+  /**
+   * 줄(단추·링크 밖)을 누르면 부를 것 — 이름 칸이 여는 상세 서랍·화면을 줄 어디서나(계획 110-6). 줄마다 "열기" 단추를 두지 않는다.
+   * `el`은 닫힐 때 포커스를 돌려줄 곳(그 줄)이다.
+   */
+  onRowOpen?(row: T, el: HTMLElement): void;
   /** `j`/`k`/`x`/`Space`/`Enter`를 받는다(화면의 주 목록 하나에만). */
   keys?: boolean;
   /** 행의 속성. `selected`는 지금 고른 행이다(고른 행을 함께 끌기). */
@@ -339,6 +344,7 @@ export function DataTable<T>(props: Props<T>) {
 
   // 줄 누르기로 여는 목록(`dock`)은 눈 단추가 없다 — 휴대폰 카드만 남긴다(계획 110-5)
   const rowOpens = !!props.dock && !!props.peek && !phone;
+  const onRowOpen = props.onRowOpen;
   const peekColumn: Column<T> | null =
     props.peek && !rowOpens
       ? {
@@ -567,6 +573,7 @@ export function DataTable<T>(props: Props<T>) {
     navigate,
     rowId,
     docked,
+    onRowOpen,
   };
   const latest = useRef(handlers);
   useEffect(() => {
@@ -598,6 +605,7 @@ export function DataTable<T>(props: Props<T>) {
         navigate,
         rowId,
         docked,
+        onRowOpen,
       } = latest.current;
       if (rows.length === 0) {
         return;
@@ -636,6 +644,9 @@ export function DataTable<T>(props: Props<T>) {
       } else if (e.key === "Enter" && rowHref) {
         e.preventDefault();
         void navigate(rowHref(rows[current]!));
+      } else if (e.key === "Enter" && onRowOpen && rowEls.current.get(current)) {
+        e.preventDefault();
+        onRowOpen(rows[current]!, rowEls.current.get(current)!);
       }
     };
     document.addEventListener("keydown", onKey);
@@ -678,7 +689,8 @@ export function DataTable<T>(props: Props<T>) {
   const deepest: Priority = detailCols.some((c) => c.priority === 4)
     ? 4
     : (Math.max(1, ...detailCols.map((c) => c.priority ?? 1)) as Priority);
-  const expandable = props.expand !== false && detailCols.length > 0;
+  // 줄이 상세를 여는 목록은 숨은 열을 상세에서 본다 — ⌄ 펼침을 두지 않는다(계획 110-6)
+  const expandable = props.expand !== false && !rowOpens && !onRowOpen && detailCols.length > 0;
   const expandClass = DETAIL_CLASS[deepest];
   const toggleExpanded = (row: T) =>
     setExpanded((prev) => {
@@ -776,6 +788,15 @@ export function DataTable<T>(props: Props<T>) {
     "data-state": selected.has(rowId(row)) ? "selected" : undefined,
     "data-active": index === current ? "" : undefined,
     // 옆 상세 판: 줄(단추·링크 밖)을 누르면 판이 그 행을 보인다(계획 110-5)
+    ...(!rowOpens &&
+      onRowOpen && {
+        "data-dock-row": "",
+        onClick: (e: React.MouseEvent<HTMLElement>) => {
+          if (!(e.target instanceof Element) || !e.target.closest(INTERACTIVE)) {
+            onRowOpen(row, e.currentTarget);
+          }
+        },
+      }),
     ...(rowOpens && {
       "data-dock-row": "",
       "data-dock-current": docRow !== undefined && rowId(docRow) === rowId(row) ? "" : undefined,

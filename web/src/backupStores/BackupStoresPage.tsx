@@ -212,11 +212,6 @@ export function BackupStoresPage() {
         <RowActions
           name={store.name}
           similar={write ? (el) => opener.from(el, () => setCreating(store.name)) : null}
-          primary={{
-            id: "open",
-            label: t("table.open"),
-            onSelect: (el) => openStore(store, el),
-          }}
           items={[
             write && {
               id: "delete",
@@ -246,6 +241,8 @@ export function BackupStoresPage() {
       />
       <DataTable
         id="backup-stores"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(store, el) => openStore(store, el)}
         labelledBy="backup-stores-title"
         rows={items}
         columns={columns}

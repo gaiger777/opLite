@@ -137,14 +137,7 @@ export function ZonesTab({
             onSelect: (el) => from(el, () => setDeleting(z)),
           },
         ];
-        return (
-          <RowActions
-            name={z.name}
-            similar={null}
-            primary={{ id: "open", label: t("table.open"), onSelect: (el) => open(z, el) }}
-            items={items}
-          />
-        );
+        return <RowActions name={z.name} similar={null} items={items} />;
       },
     },
   ];
@@ -157,6 +150,8 @@ export function ZonesTab({
     <>
       <DataTable<NetworkZone>
         id="network-zones"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(z, el) => open(z, el)}
         label={t("zones.title")}
         rows={zones.data ?? []}
         columns={columns}

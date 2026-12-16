@@ -6610,7 +6610,6 @@
     "sparkOf": "{{vm}}의 {{name}} 최근 {{range}}, 지금 {{value}}",
     "vmCount_one": "VM {{count}}",
     "vmCount_other": "VM {{count}}",
-    "attention": "주의",
     "usageLive": "사용 · 실시간",
     "nodesView": "노드 보기",
     "view": {

@@ -6610,7 +6610,6 @@
     "sparkOf": "{{name}} of {{vm}} over the last {{range}}, now {{value}}",
     "vmCount_one": "{{count}} VM",
     "vmCount_other": "{{count}} VMs",
-    "attention": "Attention",
     "usageLive": "Used · live",
     "nodesView": "Node view",
     "view": {
