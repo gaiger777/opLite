@@ -3944,7 +3944,8 @@
     "tab": {
       "active": "Active",
       "rules": "Rules",
-      "history": "Sent notifications"
+      "history": "Sent notifications",
+      "silences": "Silences"
     },
     "unreachable": "These nodes did not answer, so their alerts are missing: {{nodes}}.",
     "unsupported": "These nodes run an older version without alerts: {{nodes}}.",
@@ -4186,7 +4187,44 @@
     "watching": "{{on}} of {{total}} rules on",
     "watchingNone": "0 of {{total}} rules on — nothing is being watched.",
     "noRules": "There are no alert rules, so nothing is being watched.",
-    "openRules": "View rules"
+    "openRules": "View rules",
+    "silenced": "Silenced: {{name}}",
+    "silenceAction": "Silence…",
+    "silenceOf": "Silence {{name}}",
+    "silences": {
+      "new": "New silence",
+      "none": "No silences.",
+      "noneHelp": "A silence stops notifications for matching alerts for a while. The alerts still show here.",
+      "createTitle": "Silence notifications",
+      "createHelp": "Matching alerts still show, but no notification is sent until the silence ends. If an alert is still firing then, it is sent right away.",
+      "scopeRule": "Rule {{rule}}",
+      "anyRule": "Every rule",
+      "scopeSubject": "Subject {{subject}}",
+      "anySubject": "every subject",
+      "name": "Name",
+      "length": "For",
+      "hours": "hours",
+      "comment": "Why",
+      "commentPlaceholder": "Kernel update on svc01",
+      "preset": {
+        "1h": "1 hour",
+        "4h": "4 hours",
+        "1d": "1 day",
+        "custom": "Custom"
+      },
+      "create": "Silence",
+      "created": "Silence {{name}} created",
+      "ended": "Silence {{name}} ended",
+      "end": "End",
+      "endOf": "End silence {{name}}",
+      "all": "All alerts",
+      "by": "{{who}}: {{why}}",
+      "state": {
+        "active": "Active",
+        "pending": "Scheduled",
+        "ended": "Ended"
+      }
+    }
   },
   "empty": {
     "docs": "Read the guide"

@@ -6,6 +6,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
 import { AlertRulesTab } from "@/alerts/AlertRulesTab";
+import { SilenceDialog } from "@/alerts/SilenceDialog";
+import { draftFor, type SilenceDraft } from "@/alerts/silences";
+import { SilencesTab } from "@/alerts/SilencesTab";
 import {
   HISTORY_PERIODS,
   type NotificationRecord,
@@ -28,7 +31,7 @@ import { alertHref } from "@/tasks/target";
 
 /** 보낸 알림 표가 주소에 두는 거름 키 */
 const HISTORY_FILTER_KEYS = ["status", "state", "node", "target", "period"] as const;
-const TABS = ["active", "rules", "history"] as const;
+const TABS = ["active", "rules", "silences", "history"] as const;
 
 /**
  * 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`). `/alerts/rules/-new?when=<식>&nodes=…&name=…`
@@ -41,7 +44,10 @@ export function AlertsPage() {
   const navigate = useNavigate();
   const creating = /\/alerts\/rules\/-new\/?$/.test(useLocation().pathname);
   // 규칙 목록은 루트 `alert.read`다(서버 `Root(AlertRead)`). 폴더에만 있으면 탭을 보이지 않는다.
-  const tabs = TABS.filter((id) => id !== "rules" || perms.has("alert.read"));
+  // 무음(계획 111-2)도 루트 `alert.read`다.
+  const tabs = TABS.filter(
+    (id) => (id !== "rules" && id !== "silences") || perms.has("alert.read"),
+  );
   const tab =
     creating && tabs.includes("rules")
       ? "rules"
@@ -72,6 +78,7 @@ export function AlertsPage() {
           onPrefillDone={() => navigate("/alerts?tab=rules", { replace: true })}
         />
       )}
+      {tab === "silences" && <SilencesTab />}
       {tab === "history" && <NotificationHistory />}
     </div>
   );
@@ -108,6 +115,8 @@ export function MissingNodes({
  */
 function ActiveAlerts({ rulesTab }: { rulesTab: boolean }) {
   const { t } = useTranslation();
+  const perms = usePermissions();
+  const [silencing, setSilencing] = useState<SilenceDraft | null>(null);
   const alerts = useAlerts();
   const rules = useAlertRules(rulesTab);
   if (!alerts.data) {
@@ -161,8 +170,12 @@ function ActiveAlerts({ rulesTab }: { rulesTab: boolean }) {
           alerts={alerts.data.alerts}
           label={t("alerts.tab.active")}
           subjectHref={alertHref}
+          onSilence={
+            perms.has("alert.manage") ? (alert) => setSilencing(draftFor(alert)) : undefined
+          }
         />
       )}
+      {silencing && <SilenceDialog draft={silencing} onClose={() => setSilencing(null)} />}
       <MissingNodes unreachable={alerts.data.unreachable} unsupported={alerts.data.unsupported} />
     </div>
   );
