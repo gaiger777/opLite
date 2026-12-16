@@ -148,7 +148,7 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub images: Option<ImageSettings>,
-    /// 라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율·post-copy. 없으면 기본값
+    /// 라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율. 없으면 기본값
     /// (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
