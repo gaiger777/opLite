@@ -140,16 +140,43 @@ pub struct MigrationInfo {
     pub state: MigrationState,
     /// 실패했을 때 QEMU가 남긴 까닭(`error-desc`)
     pub error: Option<String>,
+    /// 메모리 보내기 진행(`ram`, 계획 118). 시작 전·옛 QEMU는 없다.
+    pub ram: Option<MigrationRam>,
+}
+
+/// `query-migrate`의 `ram`: 보낸·남은·전체 바이트, 속도(`mbps` → 바이트/초), 더러운 페이지 다시 보내기 회차
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MigrationRam {
+    pub transferred: u64,
+    pub remaining: u64,
+    pub total: u64,
+    pub bytes_per_sec: u64,
+    pub dirty_sync_count: u64,
 }
 
 impl MigrationInfo {
     fn parse(v: &Value) -> Self {
+        let ram = v.get("ram").map(|r| {
+            let n = |k: &str| r.get(k).and_then(Value::as_u64).unwrap_or(0);
+            MigrationRam {
+                transferred: n("transferred"),
+                remaining: n("remaining"),
+                total: n("total"),
+                // Mbit/s(소수)
+                bytes_per_sec: r
+                    .get("mbps")
+                    .and_then(Value::as_f64)
+                    .map_or(0, |m| (m * 1_000_000.0 / 8.0) as u64),
+                dirty_sync_count: n("dirty-sync-count"),
+            }
+        });
         Self {
             state: MigrationState::parse(v.get("status").and_then(Value::as_str)),
             error: v
                 .get("error-desc")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            ram,
         }
     }
 }
@@ -1451,6 +1478,24 @@ impl QmpClient {
     /// 진행 중인 마이그레이션을 취소한다. 원본은 계속 돈다.
     pub async fn migrate_cancel(&self) -> Result<(), QmpError> {
         self.execute("migrate_cancel", None).await.map(drop)
+    }
+
+    /// 더러워지는 속도를 `secs`초 동안 잰다(`calc-dirty-rate`, 페이지 표본 — 계획 118). 결과는 [`query_dirty_rate`]로 읽는다.
+    pub async fn calc_dirty_rate(&self, secs: u64) -> Result<(), QmpError> {
+        self.execute("calc-dirty-rate", Some(json!({ "calc-time": secs })))
+            .await
+            .map(drop)
+    }
+
+    /// 잰 더러워지는 속도(MiB/초 — QEMU의 `dirty-rate`). 아직 재는 중이면 `None`이다.
+    pub async fn query_dirty_rate(&self) -> Result<Option<u64>, QmpError> {
+        let ret = self.execute("query-dirty-rate", None).await?;
+        if ret.get("status").and_then(Value::as_str) != Some("measured") {
+            return Ok(None);
+        }
+        Ok(Some(
+            ret.get("dirty-rate").and_then(Value::as_u64).unwrap_or(0),
+        ))
     }
 
     pub async fn query_migrate(&self) -> Result<MigrationInfo, QmpError> {
@@ -3093,6 +3138,48 @@ mod tests {
         r.unwrap();
         assert_eq!(cmd["execute"], "migrate-continue");
         assert_eq!(cmd["arguments"], json!({ "state": "pre-switchover" }));
+    }
+
+    /// 계획 118: 메모리 보내기 진행(`ram`)과 더러워지는 속도를 읽는다.
+    #[tokio::test]
+    async fn migration_ram_progress_and_dirty_rate() {
+        let (client, mut fake, _dir) = setup().await;
+        let (info, ()) = tokio::join!(client.query_migrate(), async {
+            fake.answer(
+                "query-migrate",
+                json!({ "return": { "status": "active", "ram": {
+                    "transferred": 100, "remaining": 300, "total": 400,
+                    "mbps": 8.0, "dirty-sync-count": 2 } } }),
+            )
+            .await;
+        });
+        let ram = info.unwrap().ram.unwrap();
+        assert_eq!(
+            ram,
+            MigrationRam {
+                transferred: 100,
+                remaining: 300,
+                total: 400,
+                bytes_per_sec: 1_000_000,
+                dirty_sync_count: 2,
+            }
+        );
+        let (measuring, ()) = tokio::join!(client.query_dirty_rate(), async {
+            fake.answer(
+                "query-dirty-rate",
+                json!({ "return": { "status": "measuring" } }),
+            )
+            .await;
+        });
+        assert_eq!(measuring.unwrap(), None);
+        let (measured, ()) = tokio::join!(client.query_dirty_rate(), async {
+            fake.answer(
+                "query-dirty-rate",
+                json!({ "return": { "status": "measured", "dirty-rate": 12 } }),
+            )
+            .await;
+        });
+        assert_eq!(measured.unwrap(), Some(12));
     }
 
     /// `pause-before-switchover`로 보낸 마이그레이션은 `pre-switchover`에서 기다린다. 그 상태에서

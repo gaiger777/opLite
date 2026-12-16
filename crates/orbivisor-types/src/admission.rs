@@ -4,7 +4,7 @@
 //! 하나는 원본의 보내기 칸과 대상의 받기 칸을 잡는다 — 보통 하나씩, VM의 더러워지는 속도(dirty rate) × 1.5가 칸 하나보다 크면
 //! 그만큼 여럿. 잡은 칸의 합이 그 이동의 몫이고 대역폭 상한이다. 그래서 링크마다 몫의 합이 링크 × 비율을 넘지 않고, 시작한
 //! 이동은 늘 제 몫을 받는다("시작하면 끝날 수 있는 것만 시작"). 몫이 링크 전부로도 모자란 VM은 양쪽의 칸을 모두 잡고 혼자
-//! 간다(auto-converge, 허용하면 post-copy). 줄 순서는 HA 우선순위 높은 VM, 메모리 작은 VM, 먼저 낸 Task.
+//! 간다(auto-converge). 줄 순서는 HA 우선순위 높은 VM, 메모리 작은 VM, 먼저 낸 Task.
 //!
 //! [`grant`]는 순수 함수다. 모든 노드가 같은 Raft 상태로 같은 답을 얻으므로 원본 노드의 Task가 스스로 자기 차례를 안다.
 
@@ -76,11 +76,6 @@ pub struct MigrationSettings {
         schema(nullable = false, default = 80, minimum = 10, maximum = 100)
     )]
     pub bandwidth_pct: Option<u8>,
-    /// 몫이 링크 전부로도 모자란 VM(auto-converge로도 수렴하지 않음)을 post-copy로 마무리한다. 디스크를 복사하지 않는 이동만,
-    /// 받는 노드도 이 기능을 알 때만이다. post-copy 중 링크가 끊기면 VM을 잃을 수 있어 기본은 끔이다.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "openapi", schema(default))]
-    pub post_copy: bool,
 }
 
 /// 설정 검증 오류
@@ -224,7 +219,7 @@ pub struct Slots {
     pub receive: u32,
     /// 몫(바이트/초) — 대역폭 상한
     pub share_bps: u64,
-    /// 링크 전부로도 몫이 dirty rate × 1.5에 못 미쳐 양쪽 칸을 모두 잡고 혼자 간다(auto-converge·post-copy).
+    /// 링크 전부로도 몫이 dirty rate × 1.5에 못 미쳐 양쪽 칸을 모두 잡고 혼자 간다(auto-converge).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub alone: bool,

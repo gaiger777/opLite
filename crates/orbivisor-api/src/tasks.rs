@@ -28,6 +28,7 @@ mod pool_file;
 // DPM 대기·깨우기(계획 93-5)
 mod power;
 mod replicate;
+pub mod restart;
 pub(crate) mod sdn;
 mod snapshot;
 mod store_recover;
@@ -38,6 +39,7 @@ pub(crate) mod vmware;
 mod volume_snapshot;
 
 pub(crate) use clone::{LINKED_ONLY_FROM_TEMPLATES, unlinkable, volume_name};
+pub(crate) use migrate::addr_host;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -336,6 +338,14 @@ pub struct TaskRunnerConfig {
     pub wake: Option<Arc<dyn orbivisor_driver::WakeSender>>,
     /// 이 호스트의 WoL 켜기·OS 정상 종료(계획 93-5 `node-standby`). 없으면 대기 Task는 실패한다(끄지 않는다).
     pub host_power: Option<Arc<dyn orbivisor_driver::HostPower>>,
+    /// orbivisord 다시 켜기·재부팅(계획 118 `node-restart`). 없으면 그 Task는 실패한다.
+    pub restart: Option<restart::RestartMethod>,
+    /// 시험 빌드(계획 118 `rolling-it`): 꾸러미 Task(`node-upgrade`)를 apt 대신 흉내 낸다 — 이 파일이 있으면 실패한다.
+    pub fake_upgrade: Option<PathBuf>,
+    /// 이동 입장 제어(계획 118)가 줄을 다시 보는 간격(기본 1초)
+    pub admission_poll: Duration,
+    /// 메모리를 보내는 동안 진행을 Task에 쓰는 간격(기본 5초)
+    pub migration_progress_interval: Duration,
 }
 
 impl TaskRunnerConfig {
@@ -389,6 +399,10 @@ impl TaskRunnerConfig {
             final_read: None,
             wake: None,
             host_power: None,
+            restart: None,
+            fake_upgrade: None,
+            admission_poll: Duration::from_secs(1),
+            migration_progress_interval: Duration::from_secs(5),
         }
     }
 }
@@ -1503,6 +1517,12 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
             Some(updates) => Box::pin(updates.refresh_waiting(&ctx.cluster, ctx.config.node)).await,
             None => Err("updates are not enabled on this node".into()),
         },
+        TaskOp::NodeUpgrade if ctx.config.fake_upgrade.is_some() => {
+            Box::pin(restart::fake_upgrade(ctx)).await
+        }
+        TaskOp::NodeRestart { reboot } => {
+            return Box::pin(restart::restart(ctx, task, *reboot)).await;
+        }
         TaskOp::NodeUpgrade => match &ctx.config.updates {
             Some(updates) => {
                 Box::pin(updates.upgrade(&ctx.cluster, ctx.config.node, task.id, resume)).await

@@ -1218,7 +1218,7 @@ pub const IMAGE_LIBRARY: &str = "image-library";
 /// 규칙을 깔며, 설정과 미리보기는 409 `cluster_upgrading`이다.
 pub const HA_FLAP: &str = "ha-flap";
 /// 클러스터 업그레이드 조율과 이동 입장 제어(계획 118): 종류 `ClusterUpgrade`·`/cluster-upgrades`, Task `node-restart`, 설정
-/// `migration`, `MigrateIncomingRequest.postcopy`. 옛 노드는 새 종류·Task를 풀지 못하고 설정의 새 칸을 모르므로 모든 노드가 알릴
+/// `migration`. 옛 노드는 새 종류·Task를 풀지 못하고 설정의 새 칸을 모르므로 모든 노드가 알릴
 /// 때만 만들고 쓴다(409 `cluster_upgrading`). 입장 제어 자체(기다리기·몫)는 기능과 상관없이 새 노드의 이동에 늘 걸린다.
 pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
 

@@ -2233,6 +2233,8 @@ mod tests {
             gpus: None,
             guest_tools: None,
             qemu_isolation: None,
+            started_at: None,
+            data_format: None,
         };
         n
     }

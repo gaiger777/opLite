@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("alert-silence"),
+            Some("cluster-upgrade"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));

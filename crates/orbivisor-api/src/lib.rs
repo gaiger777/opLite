@@ -4,6 +4,7 @@
 //! 각 노드의 reconciler이고, Task의 진행은 대상 노드의 [`TaskRunner`]가 기록한다.
 
 pub mod acme;
+pub mod admission;
 pub mod ai;
 pub mod alerts;
 mod api_cert;
@@ -24,6 +25,7 @@ mod bubble;
 mod ceph;
 mod ceph_agent;
 pub mod cluster;
+pub mod cluster_upgrades;
 mod console;
 mod cpu;
 mod cpu_baseline;
@@ -186,6 +188,7 @@ pub use backup_jobs::{BackupJobScheduler, BackupJobSchedulerConfig};
 pub use balancer::{Balancer, BalancerConfig};
 pub use ceph::CephPeerSource;
 pub use ceph_agent::CephAgent;
+pub use cluster_upgrades::{UpgradeManager, UpgradeManagerConfig};
 pub use cpu::CpuRefresher;
 pub use dr::{DrProtection, DrProtectionConfig, DrScheduler, DrSchedulerConfig};
 pub use drain::start_drain;
@@ -219,6 +222,7 @@ pub use sdn_auto::{SdnAutoKeeper, SdnAutoKeeperConfig, SdnAutoTicker};
 pub use sdn_ops::install_new_cluster_sdn;
 pub use state::AppState;
 pub use tasks::live_restore::request_cancel as request_live_restore_cancel;
+pub use tasks::restart::RestartMethod;
 pub use tasks::sdn::update_sdn as update_sdn_status;
 pub use tasks::sdn::{ensure_ovn_ca, ensure_ovn_tls, make_ovn_ca, remove_node_key_copy};
 pub use tasks::{TaskRunner, TaskRunnerConfig};
@@ -474,6 +478,24 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             sdn::patch_network
         ))
         .routes(routes!(sdn::network_ips))
+        // 라이브 마이그레이션 입장 제어(계획 118)
+        .routes(routes!(admission::list_migrations))
+        // 클러스터 업그레이드(계획 118)
+        .routes(routes!(cluster_upgrades::check_upgrade))
+        .routes(routes!(cluster_upgrades::preview_upgrade))
+        .routes(routes!(
+            cluster_upgrades::list_upgrades,
+            cluster_upgrades::create_upgrade
+        ))
+        .routes(routes!(
+            cluster_upgrades::get_upgrade,
+            cluster_upgrades::delete_upgrade
+        ))
+        .routes(routes!(cluster_upgrades::pause_upgrade))
+        .routes(routes!(cluster_upgrades::resume_upgrade))
+        .routes(routes!(cluster_upgrades::abort_upgrade))
+        .routes(routes!(cluster_upgrades::retry_upgrade))
+        .routes(routes!(cluster_upgrades::skip_upgrade_node))
         // 네트워크 영역(계획 107)
         .routes(routes!(
             network_zones::list_network_zones,

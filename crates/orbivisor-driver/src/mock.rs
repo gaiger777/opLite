@@ -492,6 +492,13 @@ struct MockState {
     complete_on_cancel: bool,
     /// `migrate`가 이만큼 기다린 뒤에 동작한다.
     migrate_delay: Option<Duration>,
+    /// VM별 더러워지는 속도(바이트/초, 계획 118). 없으면 0이다.
+    dirty_rates: HashMap<Uuid, u64>,
+    /// `migrate` 호출의 대역폭 상한(VM, `MigrateOptions::bandwidth`)
+    migrate_bandwidths: Vec<(Uuid, Option<u64>)>,
+    /// 지금 `migrate` 안에 있는 VM(기다리는 중)과 그 수의 최댓값
+    sending: HashSet<Uuid>,
+    max_sending: usize,
     /// VM별 디스크 형식(마지막으로 띄운 스펙의 디스크 순서). 비트맵이 persistent인지 정한다.
     disk_formats: HashMap<Uuid, Vec<ImageFormat>>,
     /// VM별 디스크마다의 dirty bitmap. 실행 중일 때만 다룬다. VM이 꺼지면 persistent인 것만 남는다
@@ -1168,6 +1175,25 @@ impl MockHypervisor {
     }
 
     /// `migrate` 호출(실패 포함)을 순서대로 돌려준다.
+    /// VM의 더러워지는 속도(바이트/초)를 정한다(계획 118 입장 제어 시험).
+    pub fn set_dirty_rate(&self, id: Uuid, bytes_per_sec: u64) {
+        self.state
+            .lock()
+            .unwrap()
+            .dirty_rates
+            .insert(id, bytes_per_sec);
+    }
+
+    /// `migrate` 호출마다의 대역폭 상한(VM, 바이트/초)
+    pub fn migrate_bandwidths(&self) -> Vec<(Uuid, Option<u64>)> {
+        self.state.lock().unwrap().migrate_bandwidths.clone()
+    }
+
+    /// 이 노드에서 함께 보낸 마이그레이션 수의 최댓값
+    pub fn max_concurrent_migrations(&self) -> usize {
+        self.state.lock().unwrap().max_sending
+    }
+
     pub fn migrations(&self) -> Vec<(Uuid, MigrateTarget)> {
         self.state.lock().unwrap().migrations.clone()
     }
@@ -2621,6 +2647,29 @@ impl Hypervisor for MockHypervisor {
         Ok(Self::version(&st))
     }
 
+    async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(st.dirty_rates.get(&id).copied().unwrap_or(0))
+    }
+
+    /// 보내는 중(`migrate` 안)이면 절반을 보낸 것으로 알린다.
+    async fn migration_progress(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::MigrationProgress>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .sending
+            .contains(&id)
+            .then_some(crate::MigrationProgress {
+                transferred: 512 << 20,
+                remaining: 512 << 20,
+                total: 1 << 30,
+                bytes_per_sec: 100 << 20,
+            }))
+    }
+
     async fn disk_stats(&self, id: Uuid) -> Result<DiskCounters, DriverError> {
         let delay = self.state.lock().unwrap().disk_stats_delay;
         if let Some(delay) = delay {
@@ -2980,11 +3029,18 @@ impl Hypervisor for MockHypervisor {
         target: &MigrateTarget,
         opts: &MigrateOptions,
     ) -> Result<(), DriverError> {
-        let delay = self.state.lock().unwrap().migrate_delay;
+        let delay = {
+            let mut st = self.state.lock().unwrap();
+            st.migrate_bandwidths.push((id, opts.bandwidth));
+            st.sending.insert(id);
+            st.max_sending = st.max_sending.max(st.sending.len());
+            st.migrate_delay
+        };
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
         }
         let mut st = self.state.lock().unwrap();
+        st.sending.remove(&id);
         st.migrations.push((id, target.clone()));
         Self::controllable(&st, id)?;
         if opts.switchover_mirrors && !st.mirroring.contains_key(&id) {

@@ -1,0 +1,827 @@
+//! 클러스터 업그레이드(계획 118 — 설계 2026-12-17 §4 "무중단(롤링) 업그레이드"): 사전 점검과 계획 미리 보기, 만들기, 일시정지·
+//! 이어 가기·중단·다시 시도·건너뛰기. 실행은 리더의 [`manager::UpgradeManager`]가 Raft의 상태로 한다(리더가 바뀌어도 이어 간다).
+//!
+//! 계획: 노드 차례는 위트니스 처음(조율하지 않음 — 직접 올림), 이름 순, 지금 리더 마지막. 노드마다 비우기 시뮬레이션
+//! ([`crate::simulate_api::simulate_upgrade_drain`])으로 VM이 갈 곳·예상 시간·HA 예비를 보고, 라이브로 옮길 수 없는 VM은
+//! 고를 수 있는 처리(꺼서 옮기기·잠깐 멈춤·건너뛰기)를 낸다.
+
+pub mod manager;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::audit::AuditNote;
+use crate::auth::Principal;
+use crate::backups::now;
+use crate::cluster::require_feature;
+use crate::error::{ApiError, Json};
+use crate::resources::{List, lookup};
+use crate::scheduler::{Inventory, disk_moves};
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use orbivisor_cluster::ClusterError;
+use orbivisor_cluster::types::Rejection;
+use orbivisor_types::admission;
+use orbivisor_types::backup::default_backup_name;
+use orbivisor_types::node::{CLUSTER_UPGRADE, Node, NodeSpec};
+use orbivisor_types::resource::Resource;
+use orbivisor_types::settings::{SETTINGS_NAME, SettingsSpec};
+use orbivisor_types::task::{TaskOp, TaskSpec, TaskState};
+use orbivisor_types::upgrade::{
+    CheckLevel, ClusterUpgrade, ClusterUpgradeSpec, ClusterUpgradeStatus, Decision, PackageStep,
+    PlanNode, PlanVm, RestartMode, UpgradeCheck, UpgradeNode, UpgradeOptions, UpgradePlan,
+    UpgradeState, VmAction, node_eta_secs, order_nodes, skips_versions,
+};
+use orbivisor_types::vm::{PowerState, Vm};
+
+pub use manager::{UpgradeManager, UpgradeManagerConfig};
+
+/// 꾸러미 이름(노드 업데이트가 알린 새 판을 읽는다)
+const PACKAGE: &str = "orbivisor";
+
+/// HVF(macOS) 노드는 VM을 옮기지 못한다.
+const HVF: &str = "qemu-hvf";
+
+fn check(code: &str, level: CheckLevel, message: impl Into<String>) -> UpgradeCheck {
+    UpgradeCheck {
+        code: code.into(),
+        level,
+        message: message.into(),
+        nodes: Vec::new(),
+        vms: Vec::new(),
+    }
+}
+
+/// 노드 업데이트가 알린 orbivisor의 새 판
+fn candidate(node: &Node) -> Option<String> {
+    node.status
+        .updates
+        .as_ref()?
+        .packages
+        .iter()
+        .find(|p| p.name == PACKAGE)
+        .map(|p| p.candidate.clone())
+}
+
+/// 노드 업데이트가 커널 꾸러미를 알렸다(재부팅이 필요하다).
+pub(crate) fn kernel_update(node: &Node) -> bool {
+    node.status.updates.as_ref().is_some_and(|u| {
+        u.packages
+            .iter()
+            .any(|p| p.name.starts_with("linux-image") || p.name.starts_with("kernel"))
+    })
+}
+
+/// VM이 고를 수 있는 처리와 기본, 라이브로 옮길 수 없는 까닭
+fn classify(
+    vm: &Vm,
+    node: &Node,
+    inv: &Inventory,
+    gpu_default: Option<orbivisor_types::gpu::GpuMovePolicy>,
+) -> (Vec<VmAction>, VmAction, Option<String>) {
+    use orbivisor_types::gpu::GpuMovePolicy;
+    if node.status.hypervisor == HVF {
+        return (
+            vec![VmAction::Stay, VmAction::Skip],
+            VmAction::Stay,
+            Some("hvf node (VMs cannot migrate)".into()),
+        );
+    }
+    if let Some(why) = crate::scheduler::cold_only(vm) {
+        let default = match crate::scheduler::gpu_policy(vm, gpu_default) {
+            GpuMovePolicy::Restart => VmAction::Cold,
+            _ => VmAction::Stay,
+        };
+        return (
+            vec![VmAction::Cold, VmAction::Stay, VmAction::Skip],
+            default,
+            Some(format!("{why} (not migrated live)")),
+        );
+    }
+    if let Some(reason) = crate::vms::local_cdrom(vm, inv) {
+        return (
+            vec![VmAction::Stay, VmAction::Skip],
+            VmAction::Stay,
+            Some(reason),
+        );
+    }
+    (
+        vec![
+            VmAction::Live,
+            VmAction::Cold,
+            VmAction::Stay,
+            VmAction::Skip,
+        ],
+        VmAction::Live,
+        None,
+    )
+}
+
+/// 사전 점검과 계획, 그리고 그대로 만들 업그레이드
+pub(crate) fn build_plan(
+    state: &AppState,
+    opts: &UpgradeOptions,
+) -> Result<(UpgradePlan, ClusterUpgradeSpec), ApiError> {
+    let c = &state.cluster;
+    let settings = c
+        .get_by_name::<SettingsSpec>(SETTINGS_NAME)?
+        .map(|s| s.spec)
+        .unwrap_or_default();
+    let mut nodes = c.list::<NodeSpec>()?.1;
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    let members = c.members();
+    let leader = members.leader.map(|n| n.0);
+    let inv0 = Inventory::load(c)?;
+    let snap = crate::admission::snapshot(c)?;
+    let limits = snap.limits;
+    let tasks = c.list::<TaskSpec>()?.1;
+    let gpu_default = crate::scheduler::cluster_gpu_policy(c);
+    let mut checks = Vec::new();
+
+    // 도는 업그레이드
+    if let Some(u) = c
+        .list::<ClusterUpgradeSpec>()?
+        .1
+        .iter()
+        .find(|u| !u.status.state.is_finished())
+    {
+        checks.push(check(
+            "upgrade_running",
+            CheckLevel::Blocking,
+            format!("cluster upgrade {:?} has not finished", u.name),
+        ));
+    }
+    // 과반수 여유: 투표 노드 하나가 다시 켜지는 동안에도 과반수가 남아야 한다.
+    let voters = members.voters.len();
+    if voters < 3 {
+        let level = if opts.allow_no_quorum_margin {
+            CheckLevel::Warning
+        } else {
+            CheckLevel::Blocking
+        };
+        checks.push(check(
+            "quorum_margin",
+            level,
+            format!(
+                "the cluster has {voters} voting node(s); while one restarts there is no quorum (writes stop for seconds and HA leases may lapse) — add a witness, or allow it"
+            ),
+        ));
+    }
+    let offline: Vec<String> = nodes
+        .iter()
+        .filter(|n| !n.status.online)
+        .map(|n| n.name.clone())
+        .collect();
+    if !offline.is_empty() {
+        let mut k = check(
+            "offline",
+            CheckLevel::Blocking,
+            "some nodes are offline; bring them back or remove them first",
+        );
+        k.nodes = offline;
+        checks.push(k);
+    }
+    let maintenance: Vec<String> = nodes
+        .iter()
+        .filter(|n| n.spec.maintenance && !n.spec.witness)
+        .map(|n| n.name.clone())
+        .collect();
+    if !maintenance.is_empty() {
+        let mut k = check(
+            "maintenance",
+            CheckLevel::Warning,
+            "some nodes are already in maintenance; the upgrade takes them out when it is done",
+        );
+        k.nodes = maintenance;
+        checks.push(k);
+    }
+    if opts.packages == PackageStep::Apt {
+        let unsupported: Vec<String> = nodes
+            .iter()
+            .filter(|n| !n.spec.witness && n.status.updates.is_none())
+            .map(|n| n.name.clone())
+            .collect();
+        if !unsupported.is_empty() {
+            let mut k = check(
+                "updates",
+                CheckLevel::Blocking,
+                "some nodes do not check for updates (no apt); upgrade them by hand or skip the package step",
+            );
+            k.nodes = unsupported;
+            checks.push(k);
+        }
+        let failed: Vec<String> = nodes
+            .iter()
+            .filter(|n| n.status.updates.as_ref().is_some_and(|u| u.error.is_some()))
+            .map(|n| n.name.clone())
+            .collect();
+        if !failed.is_empty() {
+            let mut k = check(
+                "updates_failed",
+                CheckLevel::Warning,
+                "the last update check failed on some nodes",
+            );
+            k.nodes = failed;
+            checks.push(k);
+        }
+    }
+    // 도는 이동·비우기·업그레이드·다시 켜기, 백업
+    let busy: Vec<String> = tasks
+        .iter()
+        .filter(|t| !t.status.state.is_finished())
+        .filter(|t| {
+            matches!(
+                t.spec.op,
+                TaskOp::VmMigrate { .. }
+                    | TaskOp::NodeDrain
+                    | TaskOp::NodeUpgrade
+                    | TaskOp::NodeRestart { .. }
+                    | TaskOp::VmMoveCold { .. }
+            )
+        })
+        .filter_map(|t| {
+            serde_json::to_value(&t.spec.op)
+                .ok()
+                .and_then(|v| v["kind"].as_str().map(str::to_string))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !busy.is_empty() {
+        checks.push(check(
+            "busy",
+            CheckLevel::Blocking,
+            format!(
+                "migrations, drains or upgrades are running ({}); wait for them to finish",
+                busy.join(", ")
+            ),
+        ));
+    }
+    let backups = tasks
+        .iter()
+        .filter(|t| {
+            t.status.state == TaskState::Running && matches!(t.spec.op, TaskOp::VmBackup { .. })
+        })
+        .count();
+    if backups > 0 {
+        checks.push(check(
+            "backups",
+            CheckLevel::Warning,
+            format!("{backups} backup(s) are running; their VMs move after the backup finishes"),
+        ));
+    }
+    // 판
+    let from_version = nodes
+        .iter()
+        .filter_map(|n| n.status.version.clone())
+        .min_by(|a, b| {
+            orbivisor_types::upgrade::major_minor(a)
+                .cmp(&orbivisor_types::upgrade::major_minor(b))
+                .then(a.cmp(b))
+        });
+    let to_version = nodes.iter().filter_map(candidate).max();
+    if let (Some(from), Some(to)) = (&from_version, &to_version)
+        && skips_versions(from, to)
+    {
+        checks.push(check(
+            "version_skip",
+            CheckLevel::Warning,
+            format!(
+                "{from} -> {to} skips versions; the tested path is from the previous minor version"
+            ),
+        ));
+    }
+    // 데이터 형식(docs/reliability.md): 섞여 있으면 앞선 업그레이드가 끝나지 않았다.
+    let formats: BTreeSet<Option<u32>> = nodes.iter().map(|n| n.status.data_format).collect();
+    if formats.len() > 1 {
+        let mut k = check(
+            "data_format",
+            CheckLevel::Warning,
+            "nodes report different data formats; a previous upgrade may not have finished (new nodes read old data, old nodes may not read new data)",
+        );
+        k.nodes = nodes
+            .iter()
+            .map(|n| {
+                format!(
+                    "{} ({})",
+                    n.name,
+                    n.status
+                        .data_format
+                        .map_or("unknown".to_string(), |f| f.to_string())
+                )
+            })
+            .collect();
+        checks.push(k);
+    }
+
+    // 노드 차례와 노드마다의 비우기
+    let order = order_nodes(
+        &nodes
+            .iter()
+            .map(|n| (n.id, n.name.clone(), n.spec.witness))
+            .collect::<Vec<_>>(),
+        leader,
+    );
+    let mut inv = inv0.clone();
+    let mut plan_nodes = Vec::new();
+    let mut spec_nodes = Vec::new();
+    let mut vm_actions = BTreeMap::new();
+    let mut unmovable = Vec::new();
+    let mut not_placed = Vec::new();
+    let mut reserve_nodes = Vec::new();
+    let mut assumed = Vec::new();
+    let mut eta_total = 0;
+    for id in order {
+        let Some(n) = nodes.iter().find(|n| n.id == id) else {
+            continue;
+        };
+        let (mbps, guessed) = crate::admission::link_mbps(n, &snap.settings);
+        if guessed && !n.spec.witness {
+            assumed.push(n.name.clone());
+        }
+        let reboot = match opts.restart {
+            RestartMode::Auto => kernel_update(n),
+            RestartMode::Daemon => false,
+            RestartMode::Reboot => true,
+        };
+        let role = if n.spec.witness {
+            "witness"
+        } else if Some(n.id) == leader {
+            "leader"
+        } else {
+            "node"
+        };
+        let mut pn = PlanNode {
+            node: n.id,
+            name: n.name.clone(),
+            role: role.into(),
+            version: n.status.version.clone(),
+            candidate: candidate(n),
+            data_format: n.status.data_format,
+            packages: n
+                .status
+                .updates
+                .as_ref()
+                .map_or(0, |u| u32::try_from(u.packages.len()).unwrap_or(u32::MAX)),
+            reboot,
+            skip: None,
+            vms: Vec::new(),
+            eta_secs: 0,
+        };
+        if n.spec.witness {
+            pn.skip = Some("a witness node; upgrade its package yourself (it runs no VMs)".into());
+            spec_nodes.push(UpgradeNode {
+                node: n.id,
+                name: n.name.clone(),
+                skip: pn.skip.clone(),
+            });
+            plan_nodes.push(pn);
+            continue;
+        }
+        let mut running: Vec<&Vm> = inv0
+            .vms
+            .iter()
+            .filter(|v| {
+                v.spec.node == Some(n.id) && v.spec.power == PowerState::Running && !v.spec.template
+            })
+            .collect();
+        running.sort_by(|a, b| {
+            let p = |v: &Vm| v.spec.ha.as_ref().map_or(50, |h| h.priority);
+            p(b).cmp(&p(a))
+                .then(a.spec.memory_mib.cmp(&b.spec.memory_mib))
+                .then(a.name.cmp(&b.name))
+        });
+        let mut stay = BTreeSet::new();
+        for vm in &running {
+            let (choices, default, reason) = classify(vm, n, &inv0, gpu_default);
+            let action = opts
+                .vm_actions
+                .get(&vm.id)
+                .copied()
+                .filter(|a| choices.contains(a))
+                .unwrap_or(default);
+            if matches!(action, VmAction::Stay | VmAction::Skip) {
+                stay.insert(vm.id);
+            }
+            if action != VmAction::Live {
+                vm_actions.insert(vm.id, action);
+            }
+            if reason.is_some() {
+                unmovable.push(vm.name.clone());
+            }
+            let disk_bytes: u64 = disk_moves(&vm.spec, &inv0, None)
+                .iter()
+                .filter_map(|m| inv0.volumes.iter().find(|v| v.id == m.volume))
+                .map(|v| v.spec.size_bytes)
+                .sum();
+            pn.vms.push(PlanVm {
+                vm: vm.id,
+                name: vm.name.clone(),
+                memory_mib: u64::from(vm.spec.memory_mib),
+                disk_bytes,
+                action,
+                choices,
+                reason,
+                to: None,
+                to_name: None,
+                eta_secs: None,
+            });
+        }
+        if let Some(v) = pn.vms.iter().find(|v| v.action == VmAction::Skip) {
+            pn.skip = Some(format!("VM {} is set to skip this node", v.name));
+            spec_nodes.push(UpgradeNode {
+                node: n.id,
+                name: n.name.clone(),
+                skip: pn.skip.clone(),
+            });
+            plan_nodes.push(pn);
+            continue;
+        }
+        let before = inv.clone();
+        let (moved, blocked, reserve) =
+            crate::simulate_api::simulate_upgrade_drain(&mut inv, &settings, n.id, &stay);
+        let share = admission::slot_bps(admission::link_bytes(mbps), limits.pct, limits.send);
+        let mut moves = Vec::new();
+        for v in pn.vms.iter_mut() {
+            if let Some(m) = moved.iter().find(|m| m.vm == v.vm) {
+                v.to = Some(m.to);
+                v.to_name = Some(m.to_name.clone());
+                if v.action == VmAction::Live {
+                    v.eta_secs = admission::eta_secs(v.memory_mib << 20, v.disk_bytes, share, 0);
+                } else {
+                    // 꺼서 옮기기: 끄기·켜기
+                    v.eta_secs = Some(60);
+                }
+                moves.push((v.eta_secs.unwrap_or(0), 1));
+            } else if let Some((_, why)) = blocked.iter().find(|(id, _)| *id == v.vm) {
+                if v.action == VmAction::Live {
+                    not_placed.push(format!("{} ({why})", v.name));
+                    if v.reason.is_none() {
+                        v.reason = Some(why.clone());
+                    }
+                }
+            }
+        }
+        if reserve == Some(false) {
+            reserve_nodes.push(n.name.clone());
+        }
+        pn.eta_secs = node_eta_secs(&moves, limits.send, opts.packages, reboot, opts.move_back);
+        eta_total += pn.eta_secs;
+        if opts.move_back {
+            inv = before;
+        }
+        spec_nodes.push(UpgradeNode {
+            node: n.id,
+            name: n.name.clone(),
+            skip: None,
+        });
+        plan_nodes.push(pn);
+    }
+    if !not_placed.is_empty() {
+        let mut k = check(
+            "evacuation",
+            CheckLevel::Blocking,
+            "some VMs have nowhere to go while their node is upgraded; free capacity, or choose cold move, stay or skip for them",
+        );
+        k.vms = not_placed;
+        checks.push(k);
+    }
+    if !reserve_nodes.is_empty() {
+        let mut k = check(
+            "ha_reserve",
+            CheckLevel::Blocking,
+            "emptying these nodes breaks the HA reserve (ha_reserve); free capacity or lower the reserve",
+        );
+        k.nodes = reserve_nodes;
+        checks.push(k);
+    }
+    if !unmovable.is_empty() {
+        let mut k = check(
+            "unmovable_vms",
+            CheckLevel::Warning,
+            "some VMs cannot migrate live; choose cold move, stay (paused with the node) or skip (keep the node as is)",
+        );
+        k.vms = unmovable;
+        checks.push(k);
+    }
+    let can_start = !checks.iter().any(|k| k.level == CheckLevel::Blocking);
+    let spec = ClusterUpgradeSpec {
+        packages: opts.packages,
+        restart: opts.restart,
+        move_back: opts.move_back,
+        vm_actions,
+        nodes: spec_nodes,
+        from_version: from_version.clone(),
+        to_version: to_version.clone(),
+    };
+    Ok((
+        UpgradePlan {
+            checks,
+            can_start,
+            nodes: plan_nodes,
+            eta_secs: eta_total,
+            limits,
+            assumed_links: assumed,
+            from_version,
+            to_version,
+        },
+        spec,
+    ))
+}
+
+/// 사전 점검과 계획(기본 선택: 꾸러미 apt, 다시 켜기 자동, 되돌리기 없음)
+#[utoipa::path(get, path = "/cluster-upgrades/check", tag = "cluster",
+    responses((status = 200, body = UpgradePlan), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn check_upgrade(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<UpgradePlan>, ApiError> {
+    Ok(Json(build_plan(&state, &UpgradeOptions::default())?.0))
+}
+
+/// 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다.
+#[utoipa::path(post, path = "/cluster-upgrades/preview", tag = "cluster",
+    request_body = UpgradeOptions,
+    responses((status = 200, body = UpgradePlan), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn preview_upgrade(
+    State(state): State<Arc<AppState>>,
+    Json(opts): Json<UpgradeOptions>,
+) -> Result<Json<UpgradePlan>, ApiError> {
+    Ok(Json(build_plan(&state, &opts)?.0))
+}
+
+/// 업그레이드를 시작한다(202 — 리더가 곧 첫 노드를 유지보수로 바꾼다). 모든 노드가 `cluster-upgrade`를 알아야 하고(409
+/// `cluster_upgrading`), 막는 점검이 있으면 409 `upgrade_precheck_failed`(`details.checks`)다.
+#[utoipa::path(post, path = "/cluster-upgrades", tag = "cluster",
+    request_body = UpgradeOptions,
+    responses((status = 202, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn create_upgrade(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Json(opts): Json<UpgradeOptions>,
+) -> Result<(StatusCode, Json<ClusterUpgrade>), ApiError> {
+    let c = &state.cluster;
+    require_feature(c, CLUSTER_UPGRADE)?;
+    let (plan, spec) = build_plan(&state, &opts)?;
+    if !plan.can_start {
+        let blocking: Vec<&UpgradeCheck> = plan
+            .checks
+            .iter()
+            .filter(|k| k.level == CheckLevel::Blocking)
+            .collect();
+        let mut e = ApiError::conflict(
+            "upgrade_precheck_failed",
+            format!(
+                "the upgrade cannot start: {}",
+                blocking
+                    .iter()
+                    .map(|k| k.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        );
+        e.details = Some(serde_json::json!({ "checks": blocking }));
+        return Err(e);
+    }
+    let at = now();
+    let mut upgrade: ClusterUpgrade = Resource::new(default_backup_name("upgrade", at), spec);
+    upgrade.status = ClusterUpgradeStatus::new(&upgrade.spec, at, Some(principal.name.clone()));
+    match c.create(&upgrade).await {
+        Ok(revision) => upgrade.revision = revision,
+        // 같은 때 만든 것, 겹침 키(끝나지 않은 업그레이드는 하나뿐)
+        Err(ClusterError::Rejected(Rejection::NameTaken { .. }))
+        | Err(ClusterError::Rejected(Rejection::InUse { .. })) => {
+            return Err(ApiError::conflict(
+                "upgrade_running",
+                "another cluster upgrade has not finished",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    }
+    audit.detail(format!(
+        "cluster-upgrade start {} (nodes {}; packages {:?}, restart {:?}{})",
+        upgrade.name,
+        upgrade
+            .spec
+            .nodes
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        upgrade.spec.packages,
+        upgrade.spec.restart,
+        if upgrade.spec.move_back {
+            ", move back"
+        } else {
+            ""
+        }
+    ));
+    Ok((StatusCode::ACCEPTED, Json(upgrade)))
+}
+
+/// 업그레이드 목록(새것부터)
+#[utoipa::path(get, path = "/cluster-upgrades", tag = "cluster",
+    responses((status = 200, body = List<Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn list_upgrades(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<List<ClusterUpgrade>>, ApiError> {
+    let (revision, mut items) = state.cluster.list::<ClusterUpgradeSpec>()?;
+    items.sort_by_key(|u| std::cmp::Reverse(u.id));
+    Ok(Json(List { revision, items }))
+}
+
+#[utoipa::path(get, path = "/cluster-upgrades/{key}", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn get_upgrade(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    Ok(Json(lookup::<ClusterUpgradeSpec>(&state.cluster, &key)?))
+}
+
+/// 상태를 `edit`으로 바꿔 쓴다(그사이 실행기가 썼으면 다시 읽어). `edit`이 `None`이면 쓰지 않는다. 끝난 업그레이드는 409
+/// `upgrade_finished`.
+async fn mark(
+    state: &AppState,
+    key: &str,
+    edit: impl Fn(&ClusterUpgrade) -> Result<Option<ClusterUpgradeStatus>, ApiError>,
+) -> Result<ClusterUpgrade, ApiError> {
+    let c = &state.cluster;
+    for _ in 0..10 {
+        let u = lookup::<ClusterUpgradeSpec>(c, key)?;
+        if u.status.state.is_finished() {
+            return Err(ApiError::conflict(
+                "upgrade_finished",
+                format!("cluster upgrade {:?} has finished", u.name),
+            ));
+        }
+        let Some(status) = edit(&u)? else {
+            return Ok(u);
+        };
+        match c
+            .update_status_checked::<ClusterUpgradeSpec>(u.id, u.revision, &status)
+            .await
+        {
+            Err(ClusterError::Rejected(Rejection::RevisionMismatch { .. })) => continue,
+            Err(e) => return Err(e.into()),
+            Ok(_) => return lookup::<ClusterUpgradeSpec>(c, &u.id.to_string()),
+        }
+    }
+    Err(ApiError::conflict(
+        "busy",
+        "the cluster upgrade kept changing; try again",
+    ))
+}
+
+fn not_blocked(u: &ClusterUpgrade) -> ApiError {
+    ApiError::conflict(
+        "upgrade_not_blocked",
+        format!(
+            "cluster upgrade {:?} is not stopped at a failed step",
+            u.name
+        ),
+    )
+}
+
+/// 일시정지: 하던 단계(돌고 있는 Task)는 끝까지 가고 다음 단계를 시작하지 않는다.
+#[utoipa::path(post, path = "/cluster-upgrades/{key}/actions/pause", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn pause_upgrade(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    let u = mark(&state, &key, |u| {
+        if u.status.state != UpgradeState::Running || u.status.pause_requested {
+            return Ok(None);
+        }
+        let mut s = u.status.clone();
+        s.pause_requested = true;
+        Ok(Some(s))
+    })
+    .await?;
+    audit.detail(format!("cluster-upgrade pause {}", u.name));
+    Ok(Json(u))
+}
+
+/// 일시정지한 업그레이드를 이어 간다.
+#[utoipa::path(post, path = "/cluster-upgrades/{key}/actions/resume", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn resume_upgrade(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    let u = mark(&state, &key, |u| {
+        let mut s = u.status.clone();
+        s.pause_requested = false;
+        if s.state == UpgradeState::Paused {
+            s.state = UpgradeState::Running;
+        }
+        Ok((s != u.status).then_some(s))
+    })
+    .await?;
+    audit.detail(format!("cluster-upgrade resume {}", u.name));
+    Ok(Json(u))
+}
+
+/// 중단: 지금 노드를 유지보수에서 풀고 끝낸다(꾸러미·다시 켜기가 이미 시작했으면 그 노드는 끝까지 간다).
+#[utoipa::path(post, path = "/cluster-upgrades/{key}/actions/abort", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn abort_upgrade(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    let u = mark(&state, &key, |u| {
+        if u.status.state == UpgradeState::Aborting || u.status.abort_requested {
+            return Ok(None);
+        }
+        let mut s = u.status.clone();
+        s.abort_requested = true;
+        Ok(Some(s))
+    })
+    .await?;
+    audit.detail(format!("cluster-upgrade abort {}", u.name));
+    Ok(Json(u))
+}
+
+async fn decide(
+    state: &AppState,
+    key: &str,
+    decision: Decision,
+) -> Result<ClusterUpgrade, ApiError> {
+    mark(state, key, |u| {
+        if u.status.state != UpgradeState::Blocked {
+            return Err(not_blocked(u));
+        }
+        let mut s = u.status.clone();
+        s.decision = Some(decision);
+        Ok(Some(s))
+    })
+    .await
+}
+
+/// 멈춘(실패한) 단계를 다시 한다. 멈춰 있지 않으면 409 `upgrade_not_blocked`.
+#[utoipa::path(post, path = "/cluster-upgrades/{key}/actions/retry", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn retry_upgrade(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    let u = decide(&state, &key, Decision::Retry).await?;
+    audit.detail(format!("cluster-upgrade retry {}", u.name));
+    Ok(Json(u))
+}
+
+/// 멈춘 노드를 건너뛴다(유지보수를 풀고 다음 노드로). 멈춰 있지 않으면 409 `upgrade_not_blocked`.
+#[utoipa::path(post, path = "/cluster-upgrades/{key}/actions/skip", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = Resource<ClusterUpgradeSpec, ClusterUpgradeStatus>), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn skip_upgrade_node(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<ClusterUpgrade>, ApiError> {
+    let u = decide(&state, &key, Decision::Skip).await?;
+    audit.detail(format!("cluster-upgrade skip {}", u.name));
+    Ok(Json(u))
+}
+
+/// 끝난 업그레이드를 지운다. 끝나지 않았으면 409 `upgrade_running`.
+#[utoipa::path(delete, path = "/cluster-upgrades/{key}", tag = "cluster",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn delete_upgrade(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let u = lookup::<ClusterUpgradeSpec>(&state.cluster, &key)?;
+    if !u.status.state.is_finished() {
+        return Err(ApiError::conflict(
+            "upgrade_running",
+            format!(
+                "cluster upgrade {:?} has not finished; abort it first",
+                u.name
+            ),
+        ));
+    }
+    match state
+        .cluster
+        .delete::<ClusterUpgradeSpec>(u.id, Some(u.revision))
+        .await
+    {
+        Ok(_) | Err(ClusterError::Rejected(Rejection::NotFound { .. })) => {}
+        Err(e) => return Err(e.into()),
+    }
+    audit.detail(format!("cluster-upgrade delete {}", u.name));
+    Ok(StatusCode::NO_CONTENT)
+}

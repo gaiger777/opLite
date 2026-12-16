@@ -169,6 +169,8 @@ async fn node_with(
         gpus: None,
         guest_tools: None,
         qemu_isolation: None,
+        started_at: None,
+        data_format: None,
     };
     tweak(&mut node);
     env.cluster.create(&node).await.unwrap();
