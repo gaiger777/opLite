@@ -270,6 +270,32 @@ it("shows the recent tasks in their own card", async () => {
   expect(within(card).getByRole("link", { name: "All tasks" })).toHaveAttribute("href", "/tasks");
 });
 
+it("gives a failed task's reason its own line in the recent tasks card (plan 110-1)", async () => {
+  const web = vm("web", "running");
+  const reason =
+    "cannot open backup store lab-store: connection refused by 192.168.0.181:8007 after 3 tries";
+  mockLists({
+    node: [NODE],
+    vm: [web],
+    task: [
+      {
+        ...task("019a0f3c-8a10-7000-8000-000000000009", "vm-start", web.id),
+        status: { state: "failed", error: reason },
+      },
+    ],
+  });
+  server.use(cluster("n1"));
+  renderPage(<DashboardPage />);
+  const card = await screen.findByRole("region", { name: "Recent tasks" });
+  const item = (await within(card).findByRole("link", { name: "Start web" })).closest("li")!;
+  const line = item.querySelector("[data-task-error]")!;
+  // 잘리지 않는 전체 글(두 줄까지 꺾는다), 줄 전체 폭
+  expect(line).toHaveTextContent(reason);
+  expect(line).toHaveAttribute("title", reason);
+  expect(line.className).toContain("col-span-3");
+  expect(line.className).not.toContain("truncate");
+});
+
 it("warns while nodes run different versions", async () => {
   const at = (id: string, version?: string) => ({
     ...NODE,

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { type Language, setLanguage } from "@/i18n";
 import { type Density, useDensity } from "@/lib/density";
+import { type Guides, useGuides } from "@/lib/guides";
 import { type Theme, useTheme } from "@/lib/theme";
 
 /** 비밀번호 바꾸기는 열 때 받는다(사용자 메뉴는 첫 화면 묶음에 있다) */
@@ -49,6 +50,7 @@ export function UserMenu({
   const me = usePrincipal();
   const navigate = useNavigate();
   const { density, setDensity } = useDensity();
+  const { guides, setGuides } = useGuides();
   const [changing, setChanging] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -115,6 +117,18 @@ export function UserMenu({
             <DropdownMenuRadioItem value="compact">
               {t("header.densityCompact")}
             </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          {/* 화면 소개 띠·빈 상태 그림을 한 번에(계획 110-1) */}
+          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+            {t("header.guides")}
+          </DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            aria-label={t("header.guides")}
+            value={guides}
+            onValueChange={(v) => setGuides(v as Guides)}
+          >
+            <DropdownMenuRadioItem value="on">{t("header.guidesOn")}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="off">{t("header.guidesOff")}</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
           <LanguageItems />
           <ThemeItems />

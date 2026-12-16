@@ -228,6 +228,15 @@ html[data-density="compact"] {
   --gap: 12px;
 }
 
+/* 설명 보기 끔(lib/guides.ts, 계획 110-1): 화면 소개 띠와 빈 상태 그림을 감추고 빈 상태를 짧게. ⓘ 도움말은 남는다. */
+html[data-guides="off"] [data-page-intro],
+html[data-guides="off"] [data-slot="empty-state"] [data-slot="diagram"] {
+  display: none;
+}
+html[data-guides="off"] [data-slot="empty-state"] {
+  padding-block: 1.5rem;
+}
+
 /* watch로 바뀐 상태 칩을 잠깐 강조한다(설계 §5.5, `StatusChip`의 `data-changed`). */
 @keyframes changed-flash {
   from {

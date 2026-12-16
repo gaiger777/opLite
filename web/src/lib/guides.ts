@@ -1,0 +1,32 @@
+import { useState } from "react";
+
+import { readPref, writePref } from "@/lib/prefs";
+
+/**
+ * 설명 보기(계획 110-1): 화면마다의 소개 띠와 빈 상태 그림을 한 번에 감춘다. 익숙한 운영자가 61곳의 띠를 하나씩 닫지 않게.
+ * ⓘ 도움말은 그대로 남는다. `<html data-guides="off">` 하나로 `index.css`가 감추므로 화면마다 고칠 것이 없다.
+ */
+export type Guides = "on" | "off";
+
+export function readGuides(): Guides {
+  return readPref("guides") === "off" ? "off" : "on";
+}
+
+/** 그리기 전에도 부른다(첫 화면에 띠가 보였다 사라지지 않게). */
+export function applyGuides(guides: Guides) {
+  if (guides === "off") {
+    document.documentElement.dataset.guides = "off";
+  } else {
+    delete document.documentElement.dataset.guides;
+  }
+}
+
+export function useGuides() {
+  const [guides, setState] = useState<Guides>(readGuides);
+  const setGuides = (next: Guides) => {
+    writePref("guides", next);
+    applyGuides(next);
+    setState(next);
+  };
+  return { guides, setGuides };
+}

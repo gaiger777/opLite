@@ -425,7 +425,10 @@
     "logout": "로그아웃",
     "density": "밀도",
     "densityComfortable": "편안하게",
-    "densityCompact": "촘촘하게"
+    "densityCompact": "촘촘하게",
+    "guides": "설명",
+    "guidesOn": "보이기",
+    "guidesOff": "감추기(익숙한 사람)"
   },
   "roles": {
     "admin": "관리자",

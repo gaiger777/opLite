@@ -425,7 +425,10 @@
     "logout": "Sign out",
     "density": "Density",
     "densityComfortable": "Comfortable",
-    "densityCompact": "Compact"
+    "densityCompact": "Compact",
+    "guides": "Explanations",
+    "guidesOn": "Show",
+    "guidesOff": "Hide (I know my way)"
   },
   "roles": {
     "admin": "Administrator",
