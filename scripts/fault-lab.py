@@ -741,12 +741,16 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
                                                                  "format": "qcow2"}}, within=300)
         self.volumes.append(data)
         sectors = DATA_DISK_BYTES // 512
-        writer = (f"for d in /sys/class/block/*; do [ \"$(cat $d/size)\" = {sectors} ] && D=/dev/${{d##*/}}; done; "
-                  "i=0; while :; do i=$((i+1)); dd if=/dev/urandom of=$D bs=4096 count=1 seek=$((i % 1000)) "
-                  "oflag=direct,dsync conv=notrunc 2>/dev/null; sleep 0.2; done")
-        # bootcmd는 부팅할 때마다 돈다(복구하며 VM을 다시 켠 뒤에도 쓴다)
-        user_data = "#cloud-config\nbootcmd:\n  - [sh, -c, " + json.dumps(
-            f"setsid sh -c '{writer}' </dev/null >/dev/null 2>&1 &") + "]\n"
+        # 게스트 안 쓰기 일꾼: OpenRC `local` 서비스의 스크립트(cloud-init의 bootcmd·runcmd에서 띄운 뒤로 미는 프로세스는
+        # 서비스가 끝날 때 정리된다). busybox dd라 `conv=fsync`(쓸 때마다 flush — QEMU는 writeback 캐시라 flush가 있어야
+        # 오류가 게스트·QEMU에 보인다).
+        writer = (f"#!/bin/sh\nD=\nfor d in /sys/class/block/*; do [ \"$(cat $d/size)\" = {sectors} ] && D=/dev/${{d##*/}}; done\n"
+                  "echo \"fl-writer on $D\" > /dev/kmsg\n"
+                  "( i=0; while :; do i=$((i+1)); dd if=/dev/urandom of=$D bs=4096 count=1 seek=$((i % 1000)) "
+                  "conv=notrunc,fsync 2>/dev/null; sleep 0.2; done ) </dev/null >/dev/null 2>&1 &\n")
+        user_data = ("#cloud-config\nwrite_files:\n  - path: /etc/local.d/fl-writer.start\n    permissions: '0755'\n"
+                     "    content: " + json.dumps(writer) + "\n"
+                     "runcmd:\n  - [rc-update, add, local, default]\n  - [rc-service, local, restart]\n")
         name = f"{self.prefix}-disk"
         self.create_vm(name, {"cpu": {"cores": 1}, "machine": self.machine, "memory_mib": 512, "node": self.target_id, "power": "running", "nics": [],
                               "disks": [{"volume": boot, "bus": "virtio-blk", "boot_order": 1},
@@ -890,9 +894,13 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
         if tgt.reachable():
             tgt.root(self.disk_teardown_script() + f"; rm -f {FAULT_DIR}/loop; "
                      f"rm -f {getattr(self, 'local_path', '/nonexistent')}/import/{self.prefix}-boot.qcow2*; true", check=False)
-        for g in items(self.api().get("/groups", timeout=30)):
-            if g["name"].startswith(self.prefix):
-                self.api().call("DELETE", f"/groups/{g['name']}", timeout=10)
+        for _ in range(100):  # 목록은 한 번에 다 오지 않는다 — 남은 것이 없을 때까지
+            mine = [g["name"] for g in items(self.api().get("/groups", timeout=60))
+                    if g["name"].startswith(self.prefix)]
+            if not mine:
+                break
+            for name in mine:
+                self.api().call("DELETE", f"/groups/{name}", timeout=10)
         for vid, node in self.evacuated:
             log(f"  move {vid} back to {node}")
             st, body = self.api().call("POST", f"/vms/{vid}/migrate", {"node": node}, timeout=30)

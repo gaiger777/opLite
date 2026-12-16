@@ -8,6 +8,7 @@ Orbivisor가 "믿을 수 있다"는 것을 기능 목록이 아니라 숫자로 
 | 장애 주입 `chaos-it` | 리더 kill·분할·저장소 가득·느린 저장소·멈춘 프로세스·Raft 파일 손상에서 데이터를 잃지 않고 분명하게 실패하는지 | CI `chaos-soak`(QEMU 없음) | `CHAOS_REPORT=chaos.json cargo test -p orbivisord --features chaos-it --test chaos -- --nocapture` |
 | 장시간 측정 `soak-it` | VM 생애를 되풀이하는 동안 메모리·FD·작업이 새지 않는지(기울기) | CI `chaos-soak`(main 20분·PR 10분, QEMU 없음), 배포 서버 수 시간, 실험실 12시간(실제 QEMU) | `SOAK_MINUTES=20 SOAK_REPORT=soak.csv cargo test -p orbivisord --features soak-it --test soak -- --nocapture` |
 | 롤링 업그레이드 `upgrade-it` | 직전 main 노드 셋을 한 노드씩 바꾸는 동안 읽기·쓰기·자료 보존·섞인 판 막힘, 되돌리기 | CI `upgrade` | `ORBIVISOR_UPGRADE_FROM=<앞 판 bin> cargo test -p orbivisord --features upgrade-it --test upgrade -- --nocapture` |
+| 실험실 장애 주입 `fault-lab` | 실제 노드의 전원 끊김(sysrq)·망 끊김(nft)·디스크 오류(dm `error`)에서 쓰기 보존·HA 복구·자기 펜싱·두 벌 없음·경보·따라잡기·분명한 실패 | 실험실 svc01·svc02(클러스터 밖 제어 호스트에서) | `scripts/fault-lab.py … --scenarios power,net,disk --rounds 2 --report fault-lab.json`([개발](guide/development.md)) |
 | 간헐 실패 | 같은 시험을 N번 돌려 실패 수 | 이 Mac·배포 서버 | `scripts/flaky.sh <cargo test 인자…> -- N` |
 
 모두 실제 `orbivisord` 프로세스(시험 빌드)를 띄우고 `orbivisorctl`·HTTPS API·제어 소켓으로 다룬다. 시험 빌드에만 있는 고리는 배포 빌드에 없다.
@@ -71,6 +72,51 @@ Orbivisor가 "믿을 수 있다"는 것을 기능 목록이 아니라 숫자로 
   (모든 노드가 1초마다 갱신하는 동안 리더를 12초 끊었다 되돌림 — 새 리더 표의 갱신 나이 최악 약 1초). 새 리더는 자기 임기의 표를 비우고
   기준점을 임기 시작으로 잡으므로(`ha.rs` `base_at`, `lease.rs` `enter`) 앞 임기의 정보로 끄지 않는다.
 - 따르미 멈춤 단계는 풀린 따르미가 선출을 일으켜 리더가 바뀌어도(이전 실행에서 한 번 봄) 지금 리더에게 리스 나이를 묻는다.
+
+## 실험실 장애 주입
+
+계획 109([설계](superpowers/specs/2026-12-16-lab-fault-injection-design.md)). `chaos-it`가 한 기계 안에서 흉내 낸 결함을 **실제 노드**에
+넣는다 — 커널·systemd·watchdog(wdmd)·QEMU·nftables·블록 장치가 진짜다. `scripts/fault-lab.py`가 클러스터 밖(운영자 기계)에서 노드마다 따로
+ssh·API로 결함을 넣고 단언하며, 숫자를 JSON으로 남긴다. 시험이 만드는 것(`fl-<실행>` VM·볼륨·풀·그룹, nft 표, dm·루프 장치, orbivisord
+붙잡기 drop-in)은 끝나거나 멈추면 지운다.
+
+- **실험실 꾸밈.** 노드 둘은 하나를 잃으면 과반수가 없으므로 시험 동안 svc01 위에 따로 도는 위트니스(`cluster_listen` 8017)를 둬 투표
+  멤버 셋으로 돌렸다(끝나고 뺐다). 위트니스가 svc01과 장애 영역을 함께 쓰므로 결함은 **svc02에만** 넣었다(svc01은 iSCSI 대상·운영 VM도
+  있다). svc02의 다른 VM은 시작 전에 svc01로 옮기고 끝에 되돌렸다(`--evacuate`).
+- **결함.** 전원: `echo b > /proc/sysrq-trigger`(sync 없는 즉시 재설정). 실험실 노드는 약 16초 만에 다시 떠서 HA 기다림(92초)보다 빠르므로
+  홀수 회차는 재부팅 뒤 orbivisord를 180초 붙잡아 오래 꺼진 노드를 흉내 낸다. 망: svc02에 nft 표로 다른 멤버와 오가는 패킷을 모두 버림
+  210초(먼저 systemd 타이머로 풀기 예약). 디스크: 루프 파일 위 dm 장치 → XFS → 시험 풀, 그 풀의 데이터 디스크에 게스트가 0.2초마다
+  flush하며 씀, 장치 표를 `error`로 60초.
+- **찾아 고친 것 둘.** (1) sanlock(공유 LVM 풀)의 `wdmd`가 하나뿐인 watchdog 장치를 쥐어 그 노드에서 **HA VM이 아예 켜지지 않았다**
+  ("cannot open the watchdog device: Device or resource busy") — orbivisord가 wdmd의 클라이언트로 같은 장치를 쓰게 고쳤다([HA › wdmd와
+  함께 쓰기](guide/ha.md)). 그래서 실험실 노드의 `recover_after_secs`는 92초다. (2) 풀 아래 장치가 EIO를 내도 VM은 `running`에 아무 글이
+  없었다(QEMU는 ENOSPC가 아닌 오류를 게스트에 돌려줄 뿐 멈추지 않는다) — `BLOCK_IO_ERROR`를 세어 VM 상태 글로 디스크·볼륨·풀을 알리게
+  고쳤다([스토리지 › 실행 중 디스크 I/O 오류](guide/storage.md#스토리지-풀과-nfs)).
+
+**결과**(2026-12-16, 실험실 svc01·svc02 — Rocky 10 aarch64 TCG, 위트니스 포함 투표 멤버 셋, 결함마다 두 회차, 단언 모두 통과):
+
+| 결함 | 회차 | 확인된 쓰기 / 잃은 것 | HA | 그 밖 |
+|---|---|---|---|---|
+| 전원(리더 아님, 180초 붙잡음) | 1 | 3941 / 0 | 다른 노드에서 96.9초 | 오프라인 경보 79초에 울림·돌아온 뒤 63초에 풀림, 두 벌 0 |
+| 전원(리더 아님, 곧 돌아옴) | 2 | 574 / 0 | 20.4초 뒤 돌아온 노드에서 다시 켜짐(옮기지 않음) | 경보 없음(3초 오프라인), 두 벌 0, HA 아닌 VM도 제자리에서 다시 켜짐 |
+| 전원(리더, 곧 돌아옴 — 앞 실행) | — | 2776 / 0 | — | 새 리더 6.8초 |
+| 망 210초 | 1 | 2699 / 0 | 자기 펜싱 12.3초, 다른 노드에서 92.0초 | 소수 쪽 쓰기 10.1초에 503 `cluster_no_quorum`·나중 적용 없음, 경보 73.6초, 다시 이은 뒤 따라잡기 5.3초, 두 벌 0 |
+| 망 210초 | 2 | 3715 / 0 | 자기 펜싱 12.1초, 다른 노드에서 92.9초 | 소수 쪽 503 10.0초·적용 없음, 따라잡기 11.4초, 두 벌 0 |
+| 디스크 EIO 60초 | 1 | 2446 / 0 | (같은 노드의 다른 VM 계속 running) | 커널 오류 16줄, VM 상태 글 27.8초("disk 1 (volume …) in storage pool … failed to write: Input/output error (27 errors) …"), 결함 풀 볼륨 만들기 0.3초에 분명한 실패, XFS가 내려가 운영자 복구(끄기·다시 마운트·켜기) 뒤 63초에 게스트가 다시 씀 |
+| 디스크 EIO 60초 | 2 | 3414 / 0 | 같음 | 커널 오류 13줄, 상태 글 22.1초, 볼륨 만들기 2.0초에 실패, 복구 68초 |
+
+- **HA 시간.** 망 끊김의 복구 92초 = 리스 10초 + wdmd 기한 20초 + wdmd 장치 60초 + 2초. 붙잡은 전원 회차는 리스가 끊긴 때부터 같은 셈이라
+  97초다(노드 꺼짐을 보는 데 몇 초가 더 든다). watchdog 장치를 직접 쓰는 노드는 22초다(계획 51 숫자). 게스트 부팅 시간은 따로다.
+- **자기 펜싱이 먼저.** 끊긴 노드의 HA VM은 12초(리스 10초 + 재조정)에 그 노드에서 꺼졌고, 다른 노드에서 켜진 것은 그 80초쯤 뒤다 —
+  1초 표본으로 두 노드의 QEMU를 센 동안 함께 돈 순간은 없었다.
+- **경보가 풀리는 데 60~75초.** `node_offline`은 노드가 돌아온 뒤 60~75초에 풀린다(울리는 데는 규칙의 60초 + 평가 몇 초).
+- **XFS는 스스로 내려간다.** 로그 쓰기가 EIO면 XFS는 그 파일 시스템을 닫는다 — 장치가 돌아와도 다시 마운트하기 전까지 EIO다. 그래서
+  디스크 풀의 장치 장애는 저절로 낫지 않고, 복구는 VM 끄기 → 다시 마운트 → 켜기다(시험이 그대로 한다). 블록 장치 풀(LVM·Ceph)의 짧은
+  끊김은 따로 잴 일이다.
+- **QEMU는 writeback 캐시로 디스크를 연다.** 게스트가 flush하지 않는 쓰기의 오류는 호스트 페이지 캐시에 묻혀 게스트에도 QEMU에도
+  보이지 않는다(첫 시도). flush하는 게스트(파일 시스템 저널·DB)는 오류를 받고 상태 글이 뜬다.
+- **한계.** svc01 결함은 시험하지 않았다(위트니스·iSCSI 대상). BMC가 없어 전원 끄기 펜싱 경로는 없다. 노드가 VM이라 디스크 쓰기 캐시는
+  바깥 하이퍼바이저의 것이다. x86 KVM 실기에서 다시 잰다.
 
 ## 장시간 측정(soak)
 
