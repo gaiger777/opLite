@@ -302,7 +302,7 @@ function CarbonCard({ write, order }: { write: boolean; order: number }) {
             ? t("energy.settings.carbon.value", { g: f.intensity || "—" })
             : t("energy.settings.carbon.none")
         }
-        badge={f.on ? undefined : "default"}
+        badge={f.on ? "changed" : "default"}
         control={
           <Switch
             aria-labelledby="setting-carbon-on-name"
@@ -482,7 +482,7 @@ function DpmCard({ write, order }: { write: boolean; order: number }) {
       name={t(`energy.settings.dpm.${id}`)}
       description={t(`energy.settings.dpm.${id}Short`)}
       value={value}
-      badge={keys.every((k) => same(f[k], defaults[k])) ? "default" : undefined}
+      badge={keys.every((k) => same(f[k], defaults[k])) ? "default" : "changed"}
       canChange={write}
       open={open === id || keys.some((k) => errors[k as string])}
       onOpenChange={(o) => setOpen(o ? id : null)}
@@ -523,7 +523,7 @@ function DpmCard({ write, order }: { write: boolean; order: number }) {
         name={t("energy.settings.dpm.mode")}
         description={t("energy.settings.dpm.modeShort")}
         value={t(`energy.mode.${f.mode}`)}
-        badge={f.mode === "off" ? "default" : undefined}
+        badge={f.mode === "off" ? "default" : "changed"}
       >
         <ChoiceCards
           name="dpm-mode"
@@ -608,7 +608,7 @@ function DpmCard({ write, order }: { write: boolean; order: number }) {
         name={t("energy.settings.field.auto_wake_for_ha")}
         description={t("energy.settings.dpm.haShort")}
         value={f.auto_wake_for_ha ? t("energy.on") : t("energy.off")}
-        badge={f.auto_wake_for_ha ? "default" : undefined}
+        badge={f.auto_wake_for_ha ? "default" : "changed"}
         control={
           <Switch
             aria-labelledby="setting-dpm-ha-name"

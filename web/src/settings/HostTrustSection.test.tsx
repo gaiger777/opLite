@@ -57,7 +57,7 @@ it("sends the mode and PCRs, and forces enforce after showing the untrusted node
       });
     }),
   );
-  renderPage(<SettingsPage />, { path: "/settings" });
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
   const user = userEvent.setup();
   const card = await screen.findByRole("region", { name: "Host trust" });
   await user.click(within(card).getByRole("radio", { name: /Enforce/ }));
@@ -91,7 +91,7 @@ it("explains a node that does not support host trust and hides the card on old c
       ),
     ),
   );
-  const { unmount } = renderPage(<SettingsPage />, { path: "/settings" });
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings/hardening" });
   const user = userEvent.setup();
   const card = await screen.findByRole("region", { name: "Host trust" });
   await user.click(within(card).getByRole("radio", { name: /Audit/ }));
@@ -103,11 +103,12 @@ it("explains a node that does not support host trust and hides the card on old c
   // 위트니스는 기능을 알리지 않아도 된다. 옛 노드가 하나라도 있으면 카드가 없다.
   const witness = { ...node("w", []), spec: { ...NODE.spec, witness: true } };
   mockLists({ node: [node("node-a"), witness] });
-  const { unmount: unmount2 } = renderPage(<SettingsPage />, { path: "/settings" });
+  const { unmount: unmount2 } = renderPage(<SettingsPage />, { path: "/settings/hardening" });
   expect(await screen.findByRole("region", { name: "Host trust" })).toBeInTheDocument();
   unmount2();
   mockLists({ node: [node("node-a"), node("old", [])] });
-  renderPage(<SettingsPage />, { path: "/settings" });
-  await screen.findByRole("region", { name: "Monitoring" });
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  // 이 장의 카드가 하나도 없으면 그렇다고 말한다(계획 110-9)
+  await screen.findByText(/Nothing to set here yet/);
   expect(screen.queryByRole("region", { name: "Host trust" })).not.toBeInTheDocument();
 });

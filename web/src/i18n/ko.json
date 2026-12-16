@@ -412,7 +412,10 @@
     "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
     "securityBaseline": "보안 점검",
     "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수",
-    "activityAll": "시간줄"
+    "activityAll": "시간줄",
+    "settingsHa": "고가용성",
+    "settingsResources": "자원·CPU",
+    "settingsHardening": "잠금·호스트 신뢰"
   },
   "header": {
     "language": "언어",

@@ -155,7 +155,7 @@ export function LockdownSection({ write, order }: { write: boolean; order: numbe
         name={l("mode")}
         description={l("modeShort")}
         value={l(`modes.${m}`)}
-        badge={m === "off" ? "default" : undefined}
+        badge={m === "off" ? "default" : "changed"}
       >
         <ChoiceCards
           name="lockdown-mode"

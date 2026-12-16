@@ -183,7 +183,7 @@ export function HaSection({ write, order }: { write: boolean; order: number }) {
             ? "default"
             : values.kind === "nodes" && amount === 1
               ? "recommended"
-              : undefined
+              : "changed"
         }
         canChange={write}
         open={open.reserve ?? false}
@@ -242,7 +242,7 @@ export function HaSection({ write, order }: { write: boolean; order: number }) {
         name={names.policy}
         description={t("settingsUi.ha.shutdownShort")}
         value={t(`settingsUi.ha.policyValue.${values.policy}`)}
-        badge={values.policy === "conditional" ? "default" : undefined}
+        badge={values.policy === "conditional" ? "default" : "changed"}
         canChange={write}
         open={open.policy ?? false}
         onOpenChange={toggle("policy")}
@@ -276,7 +276,7 @@ export function HaSection({ write, order }: { write: boolean; order: number }) {
         name={names.concurrency}
         description={t("settingsUi.ha.concurrencyShort")}
         value={values.concurrency}
-        badge={values.concurrency === String(DEFAULT_CONCURRENCY) ? "default" : undefined}
+        badge={values.concurrency === String(DEFAULT_CONCURRENCY) ? "default" : "changed"}
         canChange={write}
         open={open.concurrency ?? false}
         onOpenChange={toggle("concurrency")}

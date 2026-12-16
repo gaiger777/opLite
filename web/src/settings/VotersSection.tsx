@@ -86,7 +86,7 @@ export function VotersSection({ write, order }: { write: boolean; order: number 
         name={name}
         description={t("settingsUi.voters.short")}
         value={t("settingsUi.voters.value", { count: voters })}
-        badge={voters === DEFAULT_VOTERS ? "default" : undefined}
+        badge={voters === DEFAULT_VOTERS ? "default" : "changed"}
       >
         {/* 분할 단추(3·5·7): 라디오라 화살표 키로 옮겨 다닌다. 첫 화면 조각을 흔들지 않게 ToggleGroup 대신 쓴다. */}
         <div

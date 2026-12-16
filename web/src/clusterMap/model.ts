@@ -42,7 +42,19 @@ export function alertName(
   t: (key: string, o?: Record<string, unknown>) => string,
   a: MapAlert,
 ): string {
-  return t(`alerts.kind.${a.condition}`, { defaultValue: a.rule });
+  const name = t(`alerts.kind.${a.condition}`, { defaultValue: a.rule });
+  // 같은 경보가 여럿이면(풀 둘의 "용량 가득 예상") 무엇에 걸렸는지로 가른다
+  return a.target ? `${name} · ${a.target}` : name;
+}
+
+/** 경보가 노드 안의 무엇에 걸렸는지(노드 자체면 없음) */
+export function alertTarget(subject: {
+  kind: string;
+  name: string;
+  port?: string | null;
+  component?: string | null;
+}): string | undefined {
+  return subject.kind === "node" ? (subject.port ?? subject.component ?? undefined) : subject.name;
 }
 
 /** 노드에 걸린 firing 경보 하나 */
@@ -50,6 +62,8 @@ export interface MapAlert {
   condition: string;
   rule: string;
   severity: Severity;
+  /** 노드가 아닌 대상(풀 이름 …)이나 노드의 부품·포트 — 없으면 노드 자체 */
+  target?: string;
 }
 
 export interface MapNode {
@@ -420,7 +434,12 @@ export function toModel(input: MapInput): ClusterModel {
         prev && SEVERITY[prev.severity] >= SEVERITY[a.severity] ? prev.severity : a.severity,
       list: [
         ...(prev?.list ?? []),
-        { condition: a.condition, rule: a.rule_name, severity: a.severity },
+        {
+          condition: a.condition,
+          rule: a.rule_name,
+          severity: a.severity,
+          target: alertTarget(a.subject),
+        },
       ],
     });
   }

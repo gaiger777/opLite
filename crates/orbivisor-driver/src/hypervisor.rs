@@ -101,6 +101,21 @@ impl EventKind {
     }
 }
 
+/// 디스크 하나의 I/O 오류(QMP `BLOCK_IO_ERROR`, 계획 109). [`Hypervisor::io_errors`]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskIoError {
+    /// 스펙의 `disks` 순번
+    pub position: usize,
+    /// `read` 또는 `write`(QEMU는 flush 실패도 `write`로 알린다)
+    pub operation: String,
+    /// QEMU가 알린 까닭(`Input/output error` 등)
+    pub reason: String,
+    /// 이 QEMU에서 센 오류 수
+    pub count: u64,
+    /// 마지막 오류에서 지난 시간
+    pub age: std::time::Duration,
+}
+
 /// 실행 중인 VM의 디스크 노드 하나와 그 dirty bitmap들
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskBitmaps {
@@ -425,6 +440,13 @@ pub trait Hypervisor: Send + Sync {
     /// 쓸 자리가 없어(`ENOSPC`) 멈춘 디스크의 순번(스펙의 `disks` 순서) — QMP `query-block`의 `io-status: nospace`(계획 91
     /// §7.3 안전망: 예약 셈이 틀려 공유 LVM LV가 찬 VM). 기본은 없다.
     async fn nospace_disks(&self, _id: Uuid) -> Result<Vec<usize>, DriverError> {
+        Ok(Vec::new())
+    }
+
+    /// 최근에 I/O 오류(`ENOSPC` 아님)가 난 디스크(계획 109): QMP `BLOCK_IO_ERROR`를 디스크마다 센 것. QEMU는 그런 오류를
+    /// 게스트에 돌려줄 뿐 VM을 멈추지 않으므로(`werror=enospc`·`rerror=report`) 이것이 orbivisord가 아는 유일한 길이다.
+    /// 순번은 [`Hypervisor::nospace_disks`]와 같은 스펙의 차례다. 기본은 없다.
+    async fn io_errors(&self, _id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
         Ok(Vec::new())
     }
 

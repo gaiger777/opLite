@@ -667,6 +667,8 @@ it("opens the details beside the list on a wide screen and follows j/k (plan 110
     expect(panel).toHaveTextContent("node-a");
     expect(screen.getByRole("link", { name: "db" })).toBeInTheDocument();
     expect(rowOf("web")).toHaveAttribute("aria-current", "true");
+    // 판이 열리면 낮은 순위 열(vCPU — 3순위)을 감춰 줄 끝 동작이 밀려나지 않게
+    expect(screen.getByRole("columnheader", { name: /vCPU/ })).toHaveClass("hidden");
     // 줄을 누르면 판이 그 VM으로, 주소도 따라간다
     await user.click(within(rowOf("db")).getAllByRole("cell")[2]!);
     await waitFor(() => expect(router.state.location.search).toBe("?sel=db"));
@@ -678,6 +680,7 @@ it("opens the details beside the list on a wide screen and follows j/k (plan 110
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.querySelector("[data-dock-panel]")).toBeNull());
     expect(router.state.location.search).toBe("");
+    expect(screen.getByRole("columnheader", { name: /vCPU/ })).not.toHaveClass("hidden");
     expect(screen.getByRole("link", { name: "web" })).toBeInTheDocument();
   } finally {
     window.matchMedia = original;

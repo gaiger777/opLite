@@ -187,7 +187,8 @@ fn main() -> anyhow::Result<()> {
     if let Some(warning) = warning {
         tracing::warn!("{warning}");
     }
-    let config = Config::load(&config_path)?;
+    let mut config = Config::load(&config_path)?;
+    config.ha.resolve_wdmd()?;
     if let Ok(text) = std::fs::read_to_string(&config_path) {
         let old = layout::legacy_paths_in(&text);
         if !old.is_empty() {

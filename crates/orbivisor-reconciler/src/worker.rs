@@ -64,6 +64,8 @@ const HA_FENCED: &str = "fenced: lost the cluster majority";
 const HA_UNAVAILABLE: &str = "HA is not available on this node";
 /// 다른 프로세스가 디스크 이미지를 잠가 두어 다시 시도하는 동안의 status
 const IMAGE_LOCKED: &str = "disk image is locked by another process; retrying";
+/// 디스크 I/O 오류를 VM 상태 글로 보이는 시간(계획 109): 마지막 오류가 이보다 오래되면 글을 지운다.
+const IO_ERROR_WINDOW: Duration = Duration::from_secs(60);
 /// 방화벽이 없는 노드(nftables 없음, macOS)에서 보안 그룹을 건 NIC가 있는 VM을 켜려 할 때의 오류
 pub const NO_FIREWALL: &str = "failed to start: firewall: this node has no firewall (nftables)";
 /// 켜기 전에 방화벽 규칙을 넣지 못했을 때 오류의 머리(뒤에 까닭, 다시 시도를 다 쓰면 `; gave up after …`)
@@ -1053,6 +1055,13 @@ impl Worker {
                     && status.last_error.is_none()
                 {
                     status.last_error = self.no_space(vm).await;
+                }
+                // 최근 디스크 I/O 오류(계획 109). 오류가 멎으면 창이 지난 뒤의 다시 맞추기에서 글이 사라진다.
+                if status.last_error.is_none() {
+                    status.last_error = self.io_error_text(vm).await;
+                    if status.last_error.is_some() {
+                        self.wake(now + IO_ERROR_WINDOW);
+                    }
                 }
             }
             // 방금까지 돌던 VM이 사라졌다. 왜 꺼졌는지(게스트 종료, 크래시) 이벤트로 안 뒤에 움직인다.
@@ -2098,6 +2107,32 @@ impl Worker {
     /// G"(공유 LVM) 또는 "… in storage pool P". 없거나 읽지 못하면 `None`.
     async fn no_space(&self, vm: &Vm) -> Option<String> {
         let disk = *self.hv.nospace_disks(self.id).await.ok()?.first()?;
+        let (volume, place) = self.disk_place(vm, disk)?;
+        Some(format!(
+            "disk {disk} (volume {volume}) ran out of space in {place}; the VM is paused until the \
+             volume has room"
+        ))
+    }
+
+    /// 최근([`IO_ERROR_WINDOW`] 안) I/O 오류가 난 디스크의 글(계획 109): "disk N (volume V) in storage pool P failed
+    /// to write: Input/output error (K errors); the guest sees the errors and the VM keeps running". QEMU는 `ENOSPC`가
+    /// 아닌 오류를 게스트에 돌려줄 뿐 멈추지 않으므로 운영자는 이 글로만 안다. 없거나 읽지 못하면 `None`.
+    async fn io_error_text(&self, vm: &Vm) -> Option<String> {
+        let errors = self.hv.io_errors(self.id).await.ok()?;
+        let e = errors
+            .iter()
+            .filter(|e| e.age < IO_ERROR_WINDOW)
+            .min_by_key(|e| e.age)?;
+        let (volume, place) = self.disk_place(vm, e.position)?;
+        Some(format!(
+            "disk {} (volume {volume}) in {place} failed to {}: {} ({} errors); the guest sees the errors and the \
+             VM keeps running",
+            e.position, e.operation, e.reason, e.count
+        ))
+    }
+
+    /// 디스크 순번의 (볼륨 이름, 자리 글 — "volume group G"(공유 LVM) 또는 "storage pool P")
+    fn disk_place(&self, vm: &Vm, disk: usize) -> Option<(String, String)> {
         // 도는 차례는 기록의 것이고, 기록에 없으면 스펙의 차례다.
         let volume = match vm
             .status
@@ -2126,10 +2161,7 @@ impl Worker {
                 _ => format!("storage pool {}", p.name),
             })
             .unwrap_or_else(|| "its storage".into());
-        Some(format!(
-            "disk {disk} (volume {volume}) ran out of space in {place}; the VM is paused until the \
-             volume has room"
-        ))
+        Some((volume, place))
     }
 
     async fn poll_guest(&mut self, vm: &Vm, state: &ActualState, status: &mut VmStatus) {

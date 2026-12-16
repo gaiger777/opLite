@@ -2,9 +2,12 @@ import { cn } from "cn";
 import {
   BadgeCheck,
   Bell,
+  Cpu,
+  HeartPulse,
   KeyRound,
   Lock,
   ShieldCheck,
+  ShieldHalf,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -36,6 +39,9 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
     key: "cluster",
     entries: [
       { key: "general", icon: SlidersHorizontal, to: "/settings" },
+      // 설정의 장(계획 110-9)
+      { key: "ha", icon: HeartPulse, to: "/settings/ha" },
+      { key: "resources", icon: Cpu, to: "/settings/resources" },
       // 구독(계획 85-7 — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소)
       { key: "subscription", icon: KeyRound, to: "/settings/subscription" },
     ],
@@ -51,6 +57,7 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
     key: "security",
     entries: [
       { key: "login", icon: Lock, to: "/settings/security" },
+      { key: "hardening", icon: ShieldHalf, to: "/settings/hardening" },
       { key: "certificates", icon: BadgeCheck, to: "/settings/certificates" },
       // 디스크 암호화 키 공급자(계획 103)
       { key: "keyProviders", icon: KeyRound, to: "/settings/key-providers" },

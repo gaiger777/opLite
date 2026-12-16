@@ -287,7 +287,7 @@ export function CpuSettingsSection({ write, order = 0 }: { write: boolean; order
             ? `${t("cpu.mode.pinned")} · ${pinnedModels}`
             : t(`cpu.mode.${values.mode}`)
         }
-        badge={values.mode === "off" ? "default" : undefined}
+        badge={values.mode === "off" ? "default" : "changed"}
         canChange={write}
         open={open.mode ?? false}
         onOpenChange={(mode) => setOpen((o) => ({ ...o, mode }))}

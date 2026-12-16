@@ -79,7 +79,7 @@ const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: 
 
 it("suggests the recommended values on an upgraded cluster and previews them in the save bar", async () => {
   const sent = setup({ suggested: true });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   expect(within(oc).getByText("Off — no limit")).toBeInTheDocument();
   await userEvent.click(within(oc).getByRole("button", { name: "Fill in recommended values" }));
@@ -101,13 +101,13 @@ it("suggests the recommended values on an upgraded cluster and previews them in 
 
 it("keeps the suggestion dismissed for this user", async () => {
   setup({ suggested: true });
-  const { unmount } = renderPage(<SettingsPage />);
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   await userEvent.click(within(oc).getByRole("button", { name: "Dismiss" }));
   expect(within(oc).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
   expect(window.localStorage.getItem(`opl.${ADMIN.user}.overcommit.nudge`)).toBe("dismissed");
   unmount();
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const again = await card();
   expect(within(again).getByText("Off — no limit")).toBeInTheDocument();
   expect(within(again).queryByText(/The overcommit limit is off/)).not.toBeInTheDocument();
@@ -115,7 +115,7 @@ it("keeps the suggestion dismissed for this user", async () => {
 
 it("does not save ratios out of range", async () => {
   const sent = setup({ settings: ON });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   expect(within(oc).getByText("×4.0")).toBeInTheDocument();
   await userEvent.click(within(oc).getByRole("button", { name: /Change CPU ratio/i }));
@@ -150,7 +150,7 @@ it("does not save ratios out of range", async () => {
 
 it("needs the memory risk acknowledged above ×1.0", async () => {
   const sent = setup({ settings: ON });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   await userEvent.click(within(oc).getByRole("button", { name: /Change memory ratio/i }));
   const memory = within(oc).getByRole("spinbutton", { name: "Memory ratio" });
@@ -178,7 +178,7 @@ it("needs the memory risk acknowledged above ×1.0", async () => {
 // 리뷰 M4: 확인한 뒤 메모리 배율을 바꾸면 확인을 다시 받는다(앞 확인은 그 값의 것이 아니다).
 it("asks for the memory risk again after the memory ratio changes", async () => {
   const sent = setup({ settings: ON });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   await userEvent.click(within(oc).getByRole("button", { name: /Change memory ratio/i }));
   const memory = within(oc).getByRole("spinbutton", { name: "Memory ratio" });
@@ -210,7 +210,7 @@ it("ignores overrides of nodes that are gone", async () => {
       },
     },
   });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   await userEvent.click(within(oc).getByRole("button", { name: /Change CPU ratio/i }));
   const cpu = within(oc).getByRole("spinbutton", { name: "CPU ratio" });
@@ -237,7 +237,7 @@ it("shows who acknowledged the memory risk and when", async () => {
       },
     },
   });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   expect(within(oc).getByText("Acknowledged by alice up to ×1.3")).toBeInTheDocument();
   // 절대 시각(해 포함)
@@ -250,7 +250,7 @@ it("shows who acknowledged the memory risk and when", async () => {
 
 it("explains that turning it off returns to no limit", async () => {
   const sent = setup({ settings: ON });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
   const oc = await card();
   await userEvent.click(within(oc).getByRole("switch", { name: "Allocation limit" }));
   expect(within(oc).getByText(/Turning it off returns to "no limit"/)).toBeInTheDocument();
@@ -263,8 +263,8 @@ it("explains that turning it off returns to no limit", async () => {
 
 it("hides the card until every node knows overcommit", async () => {
   setup({ settings: ON, nodes: [OC_NODE_A, { ...NODE, id: "n2", name: "node-b" }] });
-  renderPage(<SettingsPage />);
-  expect(await screen.findByRole("region", { name: "High availability" })).toBeInTheDocument();
+  renderPage(<SettingsPage />, { path: "/settings/resources" });
+  expect(await screen.findByRole("region", { name: "CPU & compatibility" })).toBeInTheDocument();
   expect(
     screen.queryByRole("region", { name: "Overcommit (allocation ratios)" }),
   ).not.toBeInTheDocument();

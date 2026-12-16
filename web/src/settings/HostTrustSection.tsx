@@ -129,7 +129,7 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
         name={h("mode")}
         description={h("modeShort")}
         value={h(`modes.${m}`)}
-        badge={m === "off" ? "default" : undefined}
+        badge={m === "off" ? "default" : "changed"}
       >
         <ChoiceCards
           name="host-trust-mode"
@@ -154,7 +154,7 @@ export function HostTrustSection({ write, order }: { write: boolean; order: numb
         name={h("pcrs")}
         description={h("pcrsShort")}
         value={(pcrs ?? []).join(", ") || "—"}
-        badge={text.replace(/\s/g, "") === DEFAULT_PCRS.join(",") ? "default" : undefined}
+        badge={text.replace(/\s/g, "") === DEFAULT_PCRS.join(",") ? "default" : "changed"}
         canChange={write}
         open={pcrsOpen || shownError !== null}
         onOpenChange={setPcrsOpen}

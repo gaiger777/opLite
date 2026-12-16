@@ -66,7 +66,7 @@ export function UpdatesSection({ write, order }: { write: boolean; order: number
         id="channel"
         name={t("settings.channel")}
         description={t("settingsUi.updates.channelShort")}
-        badge={channel === "stable" ? "default" : undefined}
+        badge={channel === "stable" ? "default" : "changed"}
       >
         <ChoiceCards<Channel>
           name="settings-channel"
