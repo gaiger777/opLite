@@ -12,7 +12,10 @@ import {
 } from "@/vmBuilder/model/state";
 import { uniqueName } from "@/composer/suggest";
 import { isTemplate } from "@/templates/templates";
-import { windowsMachine } from "@/vms/form";
+import { isImage, nodesForImage } from "@/images/library";
+import { emptyDisk, windowsMachine } from "@/vms/form";
+
+const GIB = 1024 ** 3;
 
 /** 카드 차례(화면의 차례) */
 export const PURPOSES = [
@@ -225,6 +228,58 @@ export function withImage(start: BuilderState, ctx: BuilderCtx, volume: string):
     parts(s, ctx).find((x) => x.id === `volume:${volume}`),
     "disks",
   );
+  if (s.values.disks.length === before) {
+    s = miss(s, "disk");
+  }
+  const net = defaultNetwork(s, ctx);
+  s = put(s, ctx, net, "nics");
+  if (!net || net.name === USER_NETWORK) {
+    s = miss(s, "nic");
+  }
+  return s;
+}
+
+/**
+ * 이미지(계획 116 — 이미지 라이브러리)를 첫 디스크로: 새 볼륨을 그 이미지의 같은 풀 복사로 만든다. 첫 디스크가 새 빈 볼륨이면 그것을
+ * 바꾸고(크기는 둘 가운데 큰 것), 아니면 맨 앞에 더한다(먼저 부팅). 이미지가 없으면 그대로다.
+ */
+export function insertImage(s: BuilderState, ctx: BuilderCtx, image: string): BuilderState {
+  const volume = ctx.volumes.find((v) => v.name === image && isImage(v));
+  if (!volume) {
+    return s;
+  }
+  const v = s.values;
+  const imageGib = Math.max(1, Math.ceil(volume.spec.size_bytes / GIB));
+  const first = v.disks[0];
+  const replace = first?.kind === "new" && !first.from;
+  const size = Math.max(imageGib, replace ? Number(first.sizeGib) || 0 : 0);
+  const disk = {
+    ...(replace ? first : emptyDisk(v.name, 0)),
+    pool: volume.spec.pool,
+    sizeGib: String(size),
+    from: volume.name,
+  };
+  const disks = replace ? [disk, ...v.disks.slice(1)] : [disk, ...v.disks];
+  const autoNames = replace ? s.autoNames : [true, ...s.autoNames];
+  // 로컬 풀의 이미지: 복사본은 이미지가 있는 노드에 생기므로 VM도 그 노드에 놓는다
+  const where = nodesForImage(volume, ctx.pools, ctx.nodes ?? []);
+  const node =
+    where.length === 1 && ctx.nodes && where.length < ctx.nodes.length ? where[0]!.name : v.node;
+  return setName({ ...s, values: { ...v, disks, node }, autoNames }, v.name);
+}
+
+/**
+ * 이미지로 만들기(계획 116 — 이미지 화면의 [VM 만들기], 주소 `?purpose=image&image=`): 리눅스 카드의 크기에 그 이미지의 복사를 첫
+ * 디스크로, 기본 NIC. 이미지가 없으면 디스크 없이 `missed: ["disk"]`.
+ */
+export function withImageCopy(start: BuilderState, ctx: BuilderCtx, image: string): BuilderState {
+  const size = PURPOSE_SIZE.linux!;
+  let s: BuilderState = {
+    ...start,
+    values: { ...start.values, sockets: 1, cores: String(size.cores), memory: String(size.memory) },
+  };
+  const before = s.values.disks.length;
+  s = insertImage(s, ctx, image);
   if (s.values.disks.length === before) {
     s = miss(s, "disk");
   }

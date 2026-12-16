@@ -44,6 +44,9 @@ import { nameFromFile, sourceFormatOf, startUpload } from "@/storage/upload";
 import { UploadProgress } from "@/storage/UploadProgress";
 import { usePoolNodes } from "@/storage/usePoolNodes";
 import { volumeNameError } from "@/storage/volumes";
+import { looksLikeOsImage } from "@/images/library";
+import { WhereNote } from "@/images/where";
+import { Link } from "react-router";
 import { setCenterOpen } from "@/tasks/center";
 import { trackTask } from "@/tasks/tasks";
 
@@ -80,6 +83,8 @@ export function downloadBody(
   iso: boolean,
   sourceFormat: Schemas["SourceFormat"],
   format: Schemas["ImageFormat"],
+  /** 이미지 라이브러리의 이미지로(계획 116 — 디스크만) */
+  image = false,
 ) {
   return {
     name: v.name,
@@ -87,16 +92,23 @@ export function downloadBody(
     url: v.url.trim(),
     ...(v.sha256.trim() !== "" && { sha256: v.sha256.trim().toLowerCase() }),
     ...(iso ? { content: "iso" as const } : { source_format: sourceFormat, format }),
+    ...(!iso && image && { image: true }),
   };
 }
 
 export function ImageCard({
   content,
+  image = false,
+  preferPool,
   open,
   onOpenChange,
   onCreated,
 }: {
   content: Schemas["VolumeContent"];
+  /** OS 이미지로 올린다(계획 116 — 이미지 화면): 볼륨에 이미지 표시를 붙이고 저장 위치를 알린다 */
+  image?: boolean;
+  /** 자동 풀의 첫 후보(이미지 저장소 — 쓸 수 있을 때만) */
+  preferPool?: string;
   open: boolean;
   onOpenChange(open: boolean): void;
   /** 다른 화면 위에서 연 것(VM 만들기): 올리기·받기를 시작한 볼륨 이름을 받는다(볼륨은 끝나면 생긴다) */
@@ -140,7 +152,9 @@ export function ImageCard({
     const best = roomiestPool(usable, nodes ?? []);
     // 폴더 파일은 그 풀에 두면 복사 없이 옮긴다 — 자동이면 그 풀
     const home = picked && usable.some((p) => p.name === picked.pool) ? picked.pool : undefined;
-    const pool = v.pool ?? home ?? best?.value.name ?? "";
+    const preferred =
+      preferPool && usable.some((p) => p.name === preferPool) ? preferPool : undefined;
+    const pool = v.pool ?? home ?? preferred ?? best?.value.name ?? "";
     const formats = poolFormats(usable.find((p) => p.name === pool));
     const name =
       v.name ??
@@ -159,13 +173,14 @@ export function ImageCard({
     const fp = v.file && fingerprint?.file === v.file ? fingerprint.value : null;
     const params = iso
       ? ({ name, pool, format: "raw", sourceFormat: "raw", content: "iso" } as const)
-      : { name, pool, format, sourceFormat };
+      : { name, pool, format, sourceFormat, ...(image && { image: true }) };
     const resumable = chunked && v.file && fp ? resumableFor(v.file, fp) : undefined;
     const resuming = resumable !== undefined && sameTarget(resumable, params);
     return {
       uploading,
       picked,
       home,
+      preferred,
       unknownFormat: picked !== undefined && detected === null && v.sourceFormat === null,
       usable,
       best,
@@ -224,8 +239,20 @@ export function ImageCard({
 
   return (
     <QuickCreate<Values>
-      title={iso ? t("storageCreate.image.isoTitle") : t("storageCreate.image.diskTitle")}
-      openLabel={iso ? t("storageCreate.image.isoTitle") : t("storageCreate.image.diskTitle")}
+      title={
+        iso
+          ? t("storageCreate.image.isoTitle")
+          : image
+            ? t("imageLib.uploadTitle")
+            : t("storageCreate.image.diskTitle")
+      }
+      openLabel={
+        iso
+          ? t("storageCreate.image.isoTitle")
+          : image
+            ? t("imageLib.uploadTitle")
+            : t("storageCreate.image.diskTitle")
+      }
       open={open}
       onOpenChange={onOpenChange}
       initial={() => EMPTY}
@@ -340,6 +367,23 @@ export function ImageCard({
                   />
                 )}
               </Field>
+              {!image && !iso && v.file && looksLikeOsImage(v.file.name) && (
+                <p data-os-hint className="text-xs text-muted-foreground">
+                  {t("storageCreate.image.osHint")}{" "}
+                  <Link
+                    to="/images?create=1"
+                    className="text-brand underline-offset-4 hover:underline"
+                  >
+                    {t("storageCreate.image.osHintLink")}
+                  </Link>
+                </p>
+              )}
+              {image && (
+                <WhereNote
+                  pool={(pools.data ?? []).find((p) => p.name === r.pool)}
+                  node={r.uploading ? serving?.name : undefined}
+                />
+              )}
             </div>
           </>
         );
@@ -354,9 +398,11 @@ export function ImageCard({
             why:
               v.pool === null && r.home
                 ? t("storageCreate.image.why.home")
-                : v.pool === null && r.best
-                  ? t(`composer.why.${r.best.why}`)
-                  : undefined,
+                : v.pool === null && r.preferred
+                  ? t("imageLib.why.store")
+                  : v.pool === null && r.best
+                    ? t(`composer.why.${r.best.why}`)
+                    : undefined,
             field: (
               <Field
                 id="image-pool"
@@ -528,6 +574,7 @@ export function ImageCard({
                 iso,
                 r.sourceFormat,
                 r.format,
+                image,
               ),
             }),
           );
@@ -537,7 +584,13 @@ export function ImageCard({
         }
         const task = await call(
           api.POST("/volumes/download", {
-            body: downloadBody({ ...v, name: r.name, pool: r.pool }, iso, r.sourceFormat, r.format),
+            body: downloadBody(
+              { ...v, name: r.name, pool: r.pool },
+              iso,
+              r.sourceFormat,
+              r.format,
+              image,
+            ),
           }),
         );
         trackTask(task, t("tasks.op.volume-download", { target: r.name }));

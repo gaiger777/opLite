@@ -1,6 +1,8 @@
 // 새 이전 작성기의 그릇(만들기 개편 CX-10): 원본마다 세상(지금 흐름이 읽던 목록 그대로)을 읽어 그 원본의 작성기를 화면 그릇으로
 // 그린다. 원본을 바꾸면 화면(`NewMigrationPage`)이 다른 원본의 그릇으로 바꾼다 — 값은 화면이 원본마다 쥔다.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { postVolume } from "@/vms/form/submit";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -71,6 +73,8 @@ function DiskCreate({ host }: { host: FlowHost }) {
           await queryClient.invalidateQueries({ queryKey: ["vm"] });
           toast.success(t("migrations.disk.created", { name }));
         },
+        copyVolume: (body, signal) =>
+          postVolume(queryClient, body, t("tasks.op.volume-create", { target: body.name }), signal),
       }),
     // 문구가 바뀌면 다시(값은 작성기가 쥔다)
     // eslint-disable-next-line react-hooks/exhaustive-deps

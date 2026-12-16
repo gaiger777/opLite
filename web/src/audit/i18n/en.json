@@ -318,7 +318,8 @@
       "POST /vms/{key}/encrypt": "Encrypt VM {{key}}",
       "POST /vms/{key}/decrypt": "Remove encryption from VM {{key}}",
       "POST /alert-silences": "Create an alert silence",
-      "DELETE /alert-silences/{key}": "End alert silence {{key}}"
+      "DELETE /alert-silences/{key}": "End alert silence {{key}}",
+      "PUT /volumes/{key}/role": "Change whether volume {{key}} is an image"
     },
     "vmAction": {
       "start": "Start",

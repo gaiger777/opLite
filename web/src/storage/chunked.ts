@@ -549,6 +549,7 @@ export function startChunked(
         size: file.size,
         fingerprint,
         ...(params.content === "iso" && { content: "iso" as const }),
+        ...(params.content !== "iso" && params.image && { image: true }),
       },
     }),
   ).then(

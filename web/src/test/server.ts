@@ -25,6 +25,21 @@ export const server = setupServer(
   ),
   http.get(apiUrl("/folders"), () => HttpResponse.json({ revision: 1, items: [] })),
   http.get(apiUrl("/tasks"), () => HttpResponse.json({ revision: 1, items: [] })),
+  // 설정은 기본으로 비어 있다(이미지 화면 등 — 계획 116)
+  http.get(apiUrl("/settings"), () =>
+    HttpResponse.json({
+      id: "00000000-0000-0000-0000-000000000000",
+      name: "cluster",
+      revision: 1,
+      labels: {},
+      spec: { updates: { channel: "stable" } },
+      status: {},
+    }),
+  ),
+  // 이미지 화면(계획 116)이 읽는 카탈로그 닿음 — 기본으로 닿는다
+  http.get(apiUrl("/image-catalog/reachability"), () =>
+    HttpResponse.json({ reachable: true, offline: false }),
+  ),
   http.get(apiUrl("/ceph"), () =>
     HttpResponse.json({ code: "not_found", message: "no Ceph cluster is set up" }, { status: 404 }),
   ),

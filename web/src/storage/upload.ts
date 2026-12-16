@@ -25,6 +25,8 @@ export interface UploadParams {
   sourceFormat: Schemas["SourceFormat"];
   /** 내용 종류. `iso`면 ISO 이미지(raw)다. 디스크면 보내지 않는다(서버 기본). */
   content?: Schemas["VolumeContent"];
+  /** 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만). 거짓이면 보내지 않는다. */
+  image?: boolean;
 }
 
 /** 파일 이름으로 볼륨 이름을 제안한다: `Ubuntu 24.04.vmdk` → `ubuntu-24-04` */
@@ -94,6 +96,8 @@ export function uploadImage(file: Blob, params: UploadParams, options: SendOptio
   });
   if (params.content === "iso") {
     query.set("content", "iso");
+  } else if (params.image) {
+    query.set("image", "true");
   }
   // Task가 아닌 본문(프록시 따위)은 실패로 본다.
   return sendFile("/volumes/import", query, file, 202, isTask, options);

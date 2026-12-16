@@ -12,7 +12,9 @@ import { useBuilder } from "@/vmBuilder/context";
 import type { Thing } from "@/vmBuilder/labels";
 import { drop } from "@/vmBuilder/model/drop";
 import { type Part, type PartOf, parts } from "@/vmBuilder/model/parts";
-import { insertIso } from "@/vmBuilder/model/purposes";
+import { insertImage, insertIso } from "@/vmBuilder/model/purposes";
+import { imageVolumes, whereOf } from "@/images/library";
+import { formatBytes } from "@/lib/format";
 
 export function OsPicker() {
   const { t } = useTranslation();
@@ -55,9 +57,43 @@ export function OsPicker() {
     }
   };
   const cd = (i: number) => s.values.cdroms[i]?.iso ?? "";
+  // 이미지 라이브러리(계획 116): 준비된 이미지를 첫 디스크의 복사 원본으로
+  const images = imageVolumes(b.ctx.volumes).filter((v) => v.status.phase === "ready");
+  const fromImage = (name: string) => {
+    const next = insertImage(s, b.ctx, name);
+    if (next !== s) {
+      b.record(next);
+      done(o("fromImage", { name }));
+    }
+  };
   return (
     <>
       <p className="text-xs text-muted-foreground">{o(windows ? `windowsText${arm}` : "text")}</p>
+      {!windows && (
+        <div className="flex flex-col gap-1">
+          <h3 className="text-xs font-medium text-muted-foreground">{o("images")}</h3>
+          <ChoiceList
+            label={o("images")}
+            empty={o("noImages")}
+            focus={false}
+            choices={images.map((v) => {
+              const where = whereOf(v, b.ctx.pools, b.ctx.nodes ?? []);
+              return {
+                id: `image:${v.name}`,
+                label: v.name,
+                detail: o("imageInfo", {
+                  size: formatBytes(v.spec.size_bytes),
+                  where: where.shared
+                    ? t("vmBuilder.info.shared")
+                    : `${t("vmBuilder.info.local")}${where.node ? ` · ${where.node}` : ""}`,
+                }),
+                current: s.values.disks[0]?.from === v.name,
+                onChoose: () => fromImage(v.name),
+              };
+            })}
+          />
+        </div>
+      )}
       {!windows && (
         <Choices
           title={o("templates")}

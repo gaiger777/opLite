@@ -21,9 +21,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LockChip } from "@/encryption/LockChip";
+import { isImage } from "@/images/library";
 import { isIso } from "@/isos/isos";
+import { toast } from "sonner";
 import { KubernetesChip, KubernetesDeleteWarning } from "@/kubernetes/chip";
 import { formatBytes } from "@/lib/format";
+import { errorMessage } from "@/i18n/errors";
 import { useCreateParam } from "@/lib/createParam";
 import { clusterHas, LVM_SHARED_QCOW2, onSharedLvm } from "@/storage/san";
 import { CopyToQcow2Dialog } from "@/storage/SanParts";
@@ -105,6 +108,21 @@ export function VolumesPage() {
   );
   const nodeById = useMemo(() => new Map(nodes.data?.map((n) => [n.id, n])), [nodes.data]);
 
+  /** 이미지로 표시(계획 116 — `PUT /volumes/{key}/role`) */
+  const markImage = async (volume: Volume) => {
+    try {
+      await call(
+        api.PUT("/volumes/{key}/role", {
+          params: { path: { key: volume.id } },
+          body: { image: true },
+        }),
+      );
+      toast.success(t("volumes.markedImage", { name: volume.name }));
+    } catch (err) {
+      toast.error(errorMessage(t, err));
+    }
+  };
+
   /** 행 동작을 막는 까닭 */
   const info = (volume: Volume) => {
     const vm = userByVolume.get(volume.name);
@@ -152,6 +170,7 @@ export function VolumesPage() {
             {volume.name}
           </span>
           {isIso(volume) && <Badge variant="outline">ISO</Badge>}
+          {isImage(volume) && <Badge variant="outline">{t("volumes.imageBadge")}</Badge>}
           <LockChip item={volume} />
           <KubernetesChip labels={volume.labels} compact />
         </span>
@@ -270,6 +289,15 @@ export function VolumesPage() {
                     setCopying(volume);
                   },
                 },
+              // 이미지 라이브러리(계획 116): VM이 쓰지 않는 준비된 디스크를 이미지로
+              !isIso(volume) &&
+                !isImage(volume) &&
+                !userByVolume.get(volume.name) && {
+                  id: "mark-image",
+                  label: t("volumes.markImage"),
+                  reason: volume.status.phase === "ready" ? null : t("volumes.reason.notReady"),
+                  onSelect: () => void markImage(volume),
+                },
               volume.spec.base != null && {
                 id: "flatten",
                 label: t("volumes.flatten"),
@@ -314,7 +342,7 @@ export function VolumesPage() {
                   {
                     id: "upload",
                     icon: <Upload />,
-                    label: t("uploads.open"),
+                    label: t("volumes.uploadData"),
                     onSelect: add,
                   },
                   {

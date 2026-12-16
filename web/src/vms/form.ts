@@ -22,6 +22,7 @@ import {
   MIN_GUEST_WATCH_SECS,
 } from "@/vms/ha";
 import { MAX_REPLICATION_MINUTES, MAX_REPLICATION_TARGETS } from "@/vms/replication";
+import { FROM_IMAGE_LABEL } from "@/images/library";
 
 import { validName } from "@/lib/validName";
 
@@ -60,6 +61,8 @@ export interface DiskRow {
   sizeGib: string;
   bus: Schemas["DiskBus"];
   bootOrder: string;
+  /** 새 볼륨을 이 이미지(볼륨 이름)의 복사로 만든다(계획 116 — 이미지 라이브러리). 없으면 빈 볼륨 */
+  from?: string;
 }
 
 /** CD-ROM 드라이브 하나(`spec.cdroms`). */
@@ -498,26 +501,31 @@ export function gibToBytes(text: string): number | undefined {
  * (`{}`·`{provider}` — 계획 103)이다.
  */
 export function volumeRequest(
-  disk: Pick<DiskRow, "volume" | "pool" | "sizeGib">,
+  disk: Pick<DiskRow, "volume" | "pool" | "sizeGib" | "from">,
   format: Schemas["ImageFormat"],
   encryption?: { provider?: string },
 ): {
   name: string;
+  labels?: Record<string, string>;
   spec: {
     pool: string;
     size_bytes: number;
     format: Schemas["ImageFormat"];
     encryption?: { provider?: string };
   };
+  source?: { volume: string };
 } {
   return {
     name: disk.volume,
+    // 이미지의 복사(계획 116): 원본 이미지를 레이블로 남긴다("이 이미지로 만든 VM")
+    ...(disk.from && { labels: { [FROM_IMAGE_LABEL]: disk.from } }),
     spec: {
       pool: disk.pool,
       size_bytes: gibToBytes(disk.sizeGib)!,
       format,
       ...(encryption && { encryption }),
     },
+    ...(disk.from && { source: { volume: disk.from } }),
   };
 }
 

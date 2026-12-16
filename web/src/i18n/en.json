@@ -272,7 +272,7 @@
     "ceph": "Ceph",
     "isos": "ISO images",
     "templates": "Templates",
-    "images": "Image library",
+    "images": "Images",
     "alerts": "Alerts",
     "notificationTargets": "Notification targets",
     "area": {
@@ -337,7 +337,7 @@
       "alerts": "Alerts",
       "vms": "All VMs",
       "createVm": "Create VM",
-      "images": "OS images",
+      "images": "Images",
       "isos": "ISO files",
       "volumes": "Disks (volumes)",
       "securityGroups": "Firewall (security groups)",
@@ -357,6 +357,7 @@
       "activity": "Activity"
     },
     "pageTabs": "{{item}} pages",
+    "pageViews": "Views of this page",
     "search": "Find or run a command",
     "badgeAlerts": "{{n}} alerts ringing",
     "badgeFailedTasks": "{{n}} tasks failed in the last 24 hours",
@@ -371,7 +372,7 @@
     "floatingIpsKeywords": "floating ip, public ip, external ip, external address, fip, elastic ip",
     "menu": {
       "vms": "Virtual machines",
-      "media": "Images & ISOs",
+      "media": "Images",
       "hosts": "Nodes & cluster",
       "storage": "Storage",
       "network": "Networking",
@@ -415,7 +416,8 @@
     "activityAll": "Timeline",
     "settingsHa": "High availability",
     "settingsResources": "Resources & CPU",
-    "settingsHardening": "Lockdown & host trust"
+    "settingsHardening": "Lockdown & host trust",
+    "imagesKeywords": "OS image, qcow2, cloud image, ISO, installer, catalog, image library"
   },
   "header": {
     "language": "Language",
@@ -2065,7 +2067,11 @@
     "flattenTitle": "Flatten volume {{name}}?",
     "flattenDescription": "Copies the data of the base (template disk) to make an independent volume. The VM using it must be stopped, and it uses as much more pool space as the base.",
     "isoFilter": "ISO images",
-    "isoInclude": "Show too"
+    "isoInclude": "Show too",
+    "uploadData": "Upload a data disk",
+    "markImage": "Mark as an image",
+    "imageBadge": "Image",
+    "markedImage": "Marked {{name}} as an image — it is listed in Images."
   },
   "uploads": {
     "open": "Upload image",
@@ -4265,7 +4271,8 @@
     "pool": "Storage pool",
     "network": "Network",
     "backup-job": "Backup schedule",
-    "iso": "ISO upload"
+    "iso": "ISO upload",
+    "image": "OS image upload"
   },
   "palette": {
     "open": "Search or run a command",
@@ -4480,10 +4487,10 @@
       "askAdmin": "Ask an admin to create a storage pool."
     },
     "media": {
-      "title": "Upload an ISO or get an image",
-      "hint": "Install from an ISO, or start from a ready cloud image.",
-      "action": "Upload an ISO",
-      "images": "or download an image"
+      "title": "Upload an OS image or ISO",
+      "hint": "Upload an OS image such as a qcow2 to copy into VMs, or an installer ISO.",
+      "action": "Upload an OS image",
+      "images": "or upload an ISO"
     },
     "vm": {
       "title": "Create a VM",
@@ -7084,5 +7091,56 @@
     "openTask": "Task details",
     "openHistory": "Open in change history",
     "openAudit": "Open the audit log"
+  },
+  "imageLib": {
+    "intro": "Upload and pick what holds a VM's OS in one place — disk images (qcow2, raw, img, vmdk) are copied into each new VM, ISOs go in the CD drive to install. When the cluster reaches the internet you can also download from the catalog.",
+    "view": {
+      "disk": "Disk images",
+      "iso": "ISO",
+      "catalog": "Catalog"
+    },
+    "upload": "Upload image",
+    "uploadTitle": "Upload an OS image",
+    "empty": "No OS images.",
+    "emptyHint": "Drop a qcow2, raw, img or vmdk file to upload it. Each new VM gets a copy, so the image itself stays as it is.",
+    "createVm": "Create VM",
+    "madeVms": "VMs made from it",
+    "unmark": "Make it a data disk",
+    "unmarkTitle": "Make {{name}} a data disk?",
+    "unmarkDescription": "It leaves the image list and becomes an ordinary disk in Volumes. Disks of VMs already made are copies and stay as they are.",
+    "deleteTitle": "Delete image {{name}}?",
+    "deleteDescription": "This deletes the image file. Disks of VMs made from it are copies and stay.",
+    "localHint": "VMs made from an image on a local pool are created on that node. To use an image on every node right away, keep it on a shared pool (NFS, Ceph).",
+    "unreachableNote": "This node does not reach the internet catalog — the Catalog tab is hidden. Upload images or download them from an internal HTTP address.",
+    "offlineNote": "Set as an offline cluster — the Catalog tab is hidden.",
+    "why": {
+      "store": "image store"
+    },
+    "where": {
+      "title": "Stored on",
+      "allNodes": "Shared — every node",
+      "onlyOn": "Only on {{node}}",
+      "shared": "{{pool}} is a shared pool, so every node can use this image right away.",
+      "localOn": "This image is only on {{pool}} of {{node}} — VMs made from it are created on {{node}} (move them afterwards). Pick a shared pool to use it on every node.",
+      "local": "{{pool}} is a local pool, so this image is on one node only — VMs made from it are created on that node. Pick a shared pool to use it on every node."
+    },
+    "store": {
+      "title": "Image store:",
+      "recommended": "recommended (not set)",
+      "change": "Image store",
+      "auto": "Automatic (recommended)",
+      "offline": "Offline (hide the internet catalog)",
+      "saved": "Saved the image settings.",
+      "rank": {
+        "sharedFile": "Shared file pool — every node uses it right away and qcow2 stays qcow2 (best fit).",
+        "sharedBlock": "Shared block pool — every node uses it, but images are stored as raw.",
+        "local": "Local pool — on one node only. Switch to a shared pool when you have one."
+      },
+      "short": {
+        "sharedFile": "shared file",
+        "sharedBlock": "shared block",
+        "local": "local"
+      }
+    }
   }
 }

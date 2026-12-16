@@ -272,7 +272,7 @@
     "ceph": "Ceph",
     "isos": "ISO 이미지",
     "templates": "템플릿",
-    "images": "이미지 라이브러리",
+    "images": "이미지",
     "alerts": "경보",
     "notificationTargets": "알림 받을 곳",
     "area": {
@@ -337,7 +337,7 @@
       "alerts": "경보",
       "vms": "모든 VM",
       "createVm": "VM 만들기",
-      "images": "OS 이미지",
+      "images": "이미지",
       "isos": "ISO 파일",
       "volumes": "디스크(볼륨)",
       "securityGroups": "방화벽(보안 그룹)",
@@ -357,6 +357,7 @@
       "activity": "활동"
     },
     "pageTabs": "{{item}} 화면",
+    "pageViews": "이 화면의 보기",
     "search": "찾기·명령",
     "badgeAlerts": "울리는 경보 {{n}}개",
     "badgeFailedTasks": "24시간 안에 실패한 작업 {{n}}개",
@@ -371,7 +372,7 @@
     "floatingIpsKeywords": "유동 IP, 공인 IP, 외부 주소, 외부 IP, floating ip, fip, elastic ip, public ip",
     "menu": {
       "vms": "가상 머신",
-      "media": "이미지·ISO",
+      "media": "이미지",
       "hosts": "노드·클러스터",
       "storage": "스토리지",
       "network": "네트워크",
@@ -415,7 +416,8 @@
     "activityAll": "시간줄",
     "settingsHa": "고가용성",
     "settingsResources": "자원·CPU",
-    "settingsHardening": "잠금·호스트 신뢰"
+    "settingsHardening": "잠금·호스트 신뢰",
+    "imagesKeywords": "OS 이미지, qcow2, 클라우드 이미지, ISO, 설치 매체, 카탈로그, 이미지 라이브러리, image, iso, catalog"
   },
   "header": {
     "language": "언어",
@@ -2065,7 +2067,11 @@
     "flattenTitle": "볼륨 {{name}}을(를) 평탄화할까요?",
     "flattenDescription": "기반(템플릿 디스크)의 데이터를 복사해 독립 볼륨으로 만듭니다. 쓰는 VM은 꺼져 있어야 하고, 기반만큼 풀 공간을 더 씁니다.",
     "isoFilter": "ISO 이미지",
-    "isoInclude": "함께 보기"
+    "isoInclude": "함께 보기",
+    "uploadData": "데이터 디스크 올리기",
+    "markImage": "이미지로 표시",
+    "imageBadge": "이미지",
+    "markedImage": "{{name}}을(를) 이미지로 표시했습니다 — 이미지 화면에 보입니다."
   },
   "uploads": {
     "open": "이미지 올리기",
@@ -4265,7 +4271,8 @@
     "pool": "스토리지 풀",
     "network": "네트워크",
     "backup-job": "백업 일정",
-    "iso": "ISO 올리기"
+    "iso": "ISO 올리기",
+    "image": "OS 이미지 올리기"
   },
   "palette": {
     "open": "검색 또는 명령",
@@ -4480,10 +4487,10 @@
       "askAdmin": "관리자에게 풀 만들기를 요청하세요."
     },
     "media": {
-      "title": "ISO 올리기·이미지 받기",
-      "hint": "ISO로 설치하거나 준비된 클라우드 이미지로 시작합니다.",
-      "action": "ISO 올리기",
-      "images": "또는 이미지 받기"
+      "title": "OS 이미지·ISO 올리기",
+      "hint": "qcow2 같은 OS 이미지를 올려 복사해 쓰거나, 설치 ISO로 설치합니다.",
+      "action": "OS 이미지 올리기",
+      "images": "또는 ISO 올리기"
     },
     "vm": {
       "title": "VM 만들기",
@@ -7084,5 +7091,56 @@
     "openTask": "작업 자세히",
     "openHistory": "변경 기록에서 보기",
     "openAudit": "감사 로그 열기"
+  },
+  "imageLib": {
+    "intro": "VM의 OS를 담는 것을 한 곳에서 올리고 고릅니다 — 디스크 이미지(qcow2·raw·img·vmdk)는 VM을 만들 때 복사해 쓰고, ISO는 CD에 넣어 설치합니다. 인터넷에 닿으면 카탈로그에서 받을 수도 있습니다.",
+    "view": {
+      "disk": "디스크 이미지",
+      "iso": "ISO",
+      "catalog": "카탈로그"
+    },
+    "upload": "이미지 올리기",
+    "uploadTitle": "OS 이미지 올리기",
+    "empty": "OS 이미지가 없습니다.",
+    "emptyHint": "qcow2·raw·img·vmdk 파일을 끌어 놓아 올리세요. 올린 이미지는 VM을 만들 때마다 복사해 쓰므로 원본은 그대로 남습니다.",
+    "createVm": "VM 만들기",
+    "madeVms": "이 이미지로 만든 VM",
+    "unmark": "데이터 디스크로 바꾸기",
+    "unmarkTitle": "{{name}}을(를) 데이터 디스크로 바꿀까요?",
+    "unmarkDescription": "이미지 목록에서 빠지고 볼륨 목록의 보통 디스크가 됩니다. 이미 만든 VM의 디스크는 복사본이라 그대로입니다.",
+    "deleteTitle": "이미지 {{name}}을(를) 지울까요?",
+    "deleteDescription": "이미지 파일을 지웁니다. 이 이미지로 만든 VM의 디스크는 복사본이라 남습니다.",
+    "localHint": "로컬 풀의 이미지로 만든 VM은 그 노드에서 만들어집니다. 다른 노드에서도 바로 쓰려면 공유 풀(NFS·Ceph)에 두세요.",
+    "unreachableNote": "이 노드는 인터넷 카탈로그에 닿지 않습니다 — 카탈로그 탭을 감췄습니다. 이미지를 올리거나 내부 HTTP 주소에서 받으세요.",
+    "offlineNote": "폐쇄망으로 정했습니다 — 카탈로그 탭을 감췄습니다.",
+    "why": {
+      "store": "이미지 저장소"
+    },
+    "where": {
+      "title": "저장 위치",
+      "allNodes": "공유 — 모든 노드",
+      "onlyOn": "{{node}}에만",
+      "shared": "{{pool}}은(는) 공유 풀이라 모든 노드가 이 이미지를 바로 씁니다.",
+      "localOn": "이 이미지는 {{node}}의 {{pool}}에만 있습니다 — 이 이미지로 만든 VM은 {{node}}에서 만들어집니다(다른 노드로는 만든 뒤 옮기기). 모든 노드에서 쓰려면 공유 풀을 고르세요.",
+      "local": "{{pool}}은(는) 로컬 풀이라 이 이미지는 한 노드에만 있습니다 — 이 이미지로 만든 VM은 그 노드에서 만들어집니다. 모든 노드에서 쓰려면 공유 풀을 고르세요."
+    },
+    "store": {
+      "title": "이미지 저장소:",
+      "recommended": "추천(정하지 않음)",
+      "change": "이미지 저장소",
+      "auto": "자동(추천)",
+      "offline": "폐쇄망(인터넷 카탈로그 감춤)",
+      "saved": "이미지 설정을 저장했습니다.",
+      "rank": {
+        "sharedFile": "공유 파일 풀 — 모든 노드가 바로 쓰고 qcow2 그대로 둡니다(가장 알맞음).",
+        "sharedBlock": "공유 블록 풀 — 모든 노드가 쓰지만 raw로 바꿔 둡니다.",
+        "local": "로컬 풀 — 한 노드에만 있습니다. 공유 풀이 생기면 그것으로 바꾸세요."
+      },
+      "short": {
+        "sharedFile": "공유 파일",
+        "sharedBlock": "공유 블록",
+        "local": "로컬"
+      }
+    }
   }
 }

@@ -120,8 +120,8 @@ it("lists catalog images by architecture with downloads in progress", async () =
     ],
   });
   const arches = mockCatalog([entry(), custom]);
-  renderPage(<ImagesPage />, { as: OPERATOR });
-  const table = await screen.findByRole("table", { name: "OS images" });
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog", as: OPERATOR });
+  const table = await screen.findByRole("table", { name: "Images" });
   const ubuntu = (await within(table).findByText("Ubuntu 24.04 LTS")).closest("tr")!;
   expect(ubuntu).toHaveTextContent("Built in");
   expect(ubuntu).toHaveTextContent("Publisher's checksum file");
@@ -159,7 +159,7 @@ it("downloads an image with one Enter to the roomiest pool", async () => {
   mockLists({ node: [NODE], network: [lan], vm: [], "storage-pool": [pool("local")] });
   mockCatalog([entry()]);
   const bodies = captureDownload();
-  renderPage(<ImagesPage />);
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog" });
   const user = userEvent.setup();
   await user.click(
     await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
@@ -188,7 +188,7 @@ it("downloads an image and creates a template from it", async () => {
   });
   mockCatalog([entry()]);
   const bodies = captureDownload();
-  renderPage(<ImagesPage />);
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog" });
   const user = userEvent.setup();
   await user.click(
     await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
@@ -260,9 +260,13 @@ it("explains the catalog to users without root system.read", async () => {
       return HttpResponse.json({ items: [] });
     }),
   );
-  renderPage(<ImagesPage />, { as: { ...OPERATOR, role: "none" } });
+  renderPage(<ImagesPage />, {
+    path: "/images",
+    url: "/images?tab=catalog",
+    as: { ...OPERATOR, role: "none" },
+  });
   expect(await screen.findByText(/needs permission to read the system/)).toBeInTheDocument();
-  expect(screen.queryByRole("table", { name: "OS images" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Images" })).not.toBeInTheDocument();
   expect(asked).toBe(false);
 });
 
@@ -283,7 +287,11 @@ it("offers the template step only with root vm.create, and every pool without no
   );
   mockLists({ node: [], "storage-pool": [pool("local"), pool("far", { nodes: ["n2"] })] });
   mockCatalog([entry()]);
-  renderPage(<ImagesPage />, { as: { ...OPERATOR, role: "none" } });
+  renderPage(<ImagesPage />, {
+    path: "/images",
+    url: "/images?tab=catalog",
+    as: { ...OPERATOR, role: "none" },
+  });
   const user = userEvent.setup();
   await user.click(
     await screen.findByRole("button", { name: "Download Ubuntu 24.04 LTS (x86_64)" }),
@@ -319,9 +327,9 @@ it("lets admins add and remove custom entries", async () => {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  renderPage(<ImagesPage />);
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog" });
   const user = userEvent.setup();
-  const table = await screen.findByRole("table", { name: "OS images" });
+  const table = await screen.findByRole("table", { name: "Images" });
   const ubuntu = (await within(table).findByText("Ubuntu 24.04 LTS")).closest("tr")!;
   // 내장 항목은 지울 수 없다.
   expect(
@@ -389,7 +397,7 @@ it("guesses a catalog entry from a well-known image URL", async () => {
     }),
   );
   // 만들기 판·첫 걸음의 `?create=1`은 카드를 편다.
-  renderPage(<ImagesPage />, { path: "/images", url: "/images?create=1" });
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog&create=1" });
   const user = userEvent.setup();
   const card = await screen.findByRole("form", { name: "Add a catalog entry" });
   await user.type(
@@ -411,7 +419,7 @@ it("guesses a catalog entry from a well-known image URL", async () => {
 it("explains an empty catalog with an add button and more help", async () => {
   mockLists({ node: [NODE] });
   mockCatalog([]);
-  renderPage(<ImagesPage />);
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=catalog" });
   expect(await screen.findByText("No catalog entries.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();

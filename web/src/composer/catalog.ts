@@ -53,7 +53,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "image",
     group: "compute",
-    to: "/images?create=1",
+    to: "/images?tab=catalog&create=1",
     gate: { write: "settings" },
     terms: "image catalog cloud template",
   },
@@ -83,7 +83,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "iso",
     group: "storage",
-    to: "/isos?create=1",
+    to: "/images?tab=iso&create=1",
     gate: { privilege: "storage.allocate" },
     terms: "iso upload download image installer",
   },

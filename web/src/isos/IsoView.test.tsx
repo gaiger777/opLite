@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { IsosPage } from "@/isos/IsosPage";
+import { ImagesPage } from "@/images/ImagesPage";
 import { resetUploads } from "@/storage/upload";
 import { resetTasks } from "@/tasks/tasks";
 import { FakeXhr } from "@/test/fakeXhr";
@@ -39,8 +39,8 @@ it("lists ISO images with their pool, node and VMs", async () => {
       },
     ],
   });
-  renderPage(<IsosPage />);
-  const table = await screen.findByRole("table", { name: "ISO files" });
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=iso" });
+  const table = await screen.findByRole("table", { name: "Images" });
   // 디스크 볼륨은 보이지 않는다.
   await within(table).findByText("alpine");
   expect(within(table).queryByText("root")).not.toBeInTheDocument();
@@ -80,7 +80,7 @@ it("downloads an ISO into a directory or NFS pool", async () => {
       return HttpResponse.json(task("t1", "volume-download", "v9"), { status: 202 });
     }),
   );
-  const { container } = renderPage(<IsosPage />);
+  const { container } = renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=iso" });
   const user = userEvent.setup();
   // 주 단추는 "ISO 올리기", URL에서 받기는 붙은 화살표 메뉴에 있다 — 둘 다 한 카드
   await user.click(await screen.findByRole("button", { name: "Other ways besides Upload ISO" }));
@@ -147,7 +147,7 @@ it("uploads an ISO as raw with the iso content", async () => {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  renderPage(<IsosPage />, { path: "/isos", url: "/isos?create=1" });
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=iso&create=1" });
   const user = userEvent.setup();
   // ?create=1이 같은 카드를 연다
   const card = await screen.findByRole("form", { name: "Add an ISO image" });
@@ -172,7 +172,7 @@ it("uploads an ISO as raw with the iso content", async () => {
 
 it("explains an empty ISO library with upload and download buttons and more help", async () => {
   mockLists({ node: [NODE], volume: [volume("disk0", "local")] });
-  renderPage(<IsosPage />);
+  renderPage(<ImagesPage />, { path: "/images", url: "/images?tab=iso" });
   expect(await screen.findByText("No ISO images.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Learn more" })).toBeInTheDocument();

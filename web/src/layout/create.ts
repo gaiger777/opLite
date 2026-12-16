@@ -4,7 +4,7 @@
 import type { Permissions, Privilege } from "@/auth/permissions";
 
 export interface CreateItem {
-  id: "vm" | "import" | "pool" | "network" | "backup-job" | "iso";
+  id: "vm" | "import" | "pool" | "network" | "backup-job" | "image" | "iso";
   to: string;
   /** 만드는 데 필요한 권한 */
   privilege: Privilege;
@@ -20,7 +20,9 @@ export const CREATE_ITEMS: readonly CreateItem[] = [
   { id: "pool", to: "/storage-pools?create=1", privilege: "cluster.admin", root: true },
   { id: "network", to: "/networks?create=1", privilege: "network.config" },
   { id: "backup-job", to: "/backup-jobs?create=1", privilege: "backup.job", root: true },
-  { id: "iso", to: "/isos?create=1", privilege: "storage.allocate" },
+  // OS 이미지·ISO는 이미지 화면 한 곳에서 올린다(계획 116)
+  { id: "image", to: "/images?create=1", privilege: "storage.allocate" },
+  { id: "iso", to: "/images?tab=iso&create=1", privilege: "storage.allocate" },
 ];
 
 /** 이 사용자가 만들 수 있는 것 */

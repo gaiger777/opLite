@@ -46,7 +46,7 @@ export function FirstSteps({ footer }: { footer?: React.ReactNode }) {
     {
       id: "media",
       done: volumes.data.length > 0,
-      to: "/isos?create=1",
+      to: "/images?create=1",
       allowed: perms.can("write", "volume"),
     },
     { id: "vm", done: false, to: "/vms/-new", allowed: true },
@@ -100,7 +100,7 @@ export function FirstSteps({ footer }: { footer?: React.ReactNode }) {
                 </Button>
                 {step.id === "media" && (
                   <Link
-                    to="/images"
+                    to="/images?tab=iso&create=1"
                     className="text-xs text-brand underline-offset-4 hover:underline"
                   >
                     {t("firstSteps.media.images")}

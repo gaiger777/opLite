@@ -10,7 +10,14 @@
       "why": {
         "name": "디스크 이름에서"
       },
-      "sentence": "디스크 {{volume}}로 부팅하는 VM {{name}}을(를) {{size}}, 네트워크 {{network}}에 만듭니다."
+      "sentence": "디스크 {{volume}}로 부팅하는 VM {{name}}을(를) {{size}}, 네트워크 {{network}}에 만듭니다.",
+      "keepImage": "이미지로도 남기기",
+      "keepNo": "이 VM에만 씁니다",
+      "keepYes": "이미지로도 남김",
+      "keepHint": "올린 디스크는 이미지 화면의 OS 이미지가 되고, 이 VM은 그 복사본({{name}})으로 만듭니다 — 같은 이미지로 VM을 더 만들 수 있습니다.",
+      "errors": {
+        "copyExists": "복사본 이름의 볼륨이 이미 있습니다 — VM 이름을 바꾸세요."
+      }
     },
     "ova": {
       "file": "OVA 파일",

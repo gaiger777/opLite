@@ -520,7 +520,7 @@ it("downloads a disk image from a URL", async () => {
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
   await user.click(await screen.findByRole("menuitem", { name: "Download from URL" }));
-  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  const card = await screen.findByRole("form", { name: "Upload a data disk" });
   await user.type(
     within(card).getByLabelText("Or download from URL"),
     "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img",
@@ -575,8 +575,8 @@ it("imports a file from a pool import folder, keeping it in its pool by default"
   await user.click(
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
-  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a data disk" }));
+  const card = await screen.findByRole("form", { name: "Upload a data disk" });
   const folder = within(card).getByLabelText("Or from a pool import folder");
   // 디스크 카드에는 ISO가 없다
   expect(
@@ -628,8 +628,8 @@ it("asks for the format of an unrecognised import folder file", async () => {
   await user.click(
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
-  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a data disk" }));
+  const card = await screen.findByRole("form", { name: "Upload a data disk" });
   await user.selectOptions(
     within(card).getByLabelText("Or from a pool import folder"),
     "local/mystery.bin",
@@ -661,8 +661,8 @@ it("uploads a disk image from the same card into a pool on the connected node", 
   await user.click(
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
-  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a data disk" }));
+  const card = await screen.findByRole("form", { name: "Upload a data disk" });
   expect(within(card).getByText(/uploaded through node-a/)).toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(within(card).getByRole("alert")).toHaveTextContent(
@@ -698,8 +698,8 @@ it("says when it cannot tell the node it is connected to before uploading", asyn
   await user.click(
     await screen.findByRole("button", { name: "Other ways besides Create an empty volume" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Upload image" }));
-  const card = await screen.findByRole("form", { name: "Add a disk image" });
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a data disk" }));
+  const card = await screen.findByRole("form", { name: "Upload a data disk" });
   await user.upload(within(card).getByLabelText("Image file"), new File(["disk"], "a.raw"));
   await user.click(within(card).getByRole("button", { name: /^Create/ }));
   expect(within(card).getByRole("alert")).toHaveTextContent(

@@ -67,7 +67,7 @@
     },
     "image": {
       "isoTitle": "Add an ISO image",
-      "diskTitle": "Add a disk image",
+      "diskTitle": "Upload a data disk",
       "url": "Or download from URL",
       "fileHint": "Drop a file here or choose one; it is uploaded through {{node}}.",
       "source": "Choose a file to upload or enter a URL to download from.",
@@ -82,7 +82,9 @@
       "folderHint": "Files put in the import/ folder of a directory or NFS pool. Kept in the same pool, the file is moved without a copy; another pool converts it and removes it from the folder.",
       "folderEmpty": "Put files in the import/ folder of a directory or NFS pool and they show here within 15 seconds (copy under a name ending in .part first).",
       "folderFormat": "The format of this file is unknown. Choose its source format.",
-      "importing": "Importing {{name}}."
+      "importing": "Importing {{name}}.",
+      "osHint": "This looks like an OS image — if every new VM should get a copy of it, upload it in Images.",
+      "osHintLink": "Upload in Images"
     },
     "backupStores": {
       "accessKeyId": "Access key ID",
