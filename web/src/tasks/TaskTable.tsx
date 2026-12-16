@@ -167,7 +167,7 @@ export function TaskTable({
   keys?: boolean;
   /**
    * 좁은 카드(홈 위젯): 표 대신 짧은 목록 — 줄마다 모양이 같다(대시보드 2차): 첫 줄은 작업 이름 한 줄(길면 말줄임, 올리면
-   * 전체), 둘째 줄은 고정 폭 자리의 상태 칩 · 오류 한 줄(있으면) · 오른쪽 고정 열의 정확한 시각. 상태가 바뀌어도 아무것도
+   * 전체), 둘째 줄은 고정 폭 자리의 상태 칩 · 오른쪽 고정 열의 정확한 시각, 셋째 줄은 오류(있으면, 두 줄까지). 상태가 바뀌어도 아무것도
    * 밀리지 않는다. 노드·요청자·오류 전문은 상세 서랍에.
    */
   compact?: boolean;
@@ -278,20 +278,21 @@ export function TaskTable({
                 {label}
               </Link>
               <TaskStateSlot task={task} />
-              {error ? (
+              <span />
+              <Stamp time={uuidTime(task.id)} className="text-xs text-muted-foreground" />
+              {/* 실패 까닭은 제 줄 전체에 두 줄까지(상태 칩 옆 좁은 칸에서 `canno…`로 잘리던 것 — 계획 110-1) */}
+              {error && (
                 <span
                   title={error}
+                  data-task-error
                   className={cn(
-                    "truncate text-xs",
+                    "col-span-3 line-clamp-2 text-xs break-words",
                     task.status.state === "succeeded" ? "text-warning-fg" : "text-danger-fg",
                   )}
                 >
                   {failureTitle(task, t) ?? error}
                 </span>
-              ) : (
-                <span />
               )}
-              <Stamp time={uuidTime(task.id)} className="text-xs text-muted-foreground" />
             </li>
           );
         })}

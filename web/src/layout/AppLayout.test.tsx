@@ -531,6 +531,18 @@ it("opens my API tokens and two-step verification from the account menu", async 
   expect(within(crumbs).getByText("My account")).toBeInTheDocument();
 });
 
+it("hides every intro band and empty-state picture at once from the account menu (plan 110-1)", async () => {
+  const user = userEvent.setup();
+  shell();
+  await user.click(await screen.findByRole("button", { name: "Account (admin)" }));
+  const group = screen.getByRole("group", { name: "Explanations" });
+  expect(within(group).getByRole("menuitemradio", { name: "Show" })).toBeChecked();
+  await user.click(within(group).getByRole("menuitemradio", { name: "Hide (I know my way)" }));
+  expect(document.documentElement.dataset.guides).toBe("off");
+  expect(localStorage.getItem("opl.guides")).toBe("off");
+  delete document.documentElement.dataset.guides;
+});
+
 it("switches density, language and theme from the account menu", async () => {
   const user = userEvent.setup();
   const wide = vi
