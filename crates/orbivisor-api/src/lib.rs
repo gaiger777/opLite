@@ -11,6 +11,7 @@ pub mod audit;
 pub mod auth;
 pub mod authz;
 mod authz_routes;
+pub mod backup_api;
 mod backup_jobs;
 mod backup_locks;
 mod backup_receive;
@@ -668,6 +669,19 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(backups::verify_backup))
         .routes(routes!(backups::convert_backup))
         .routes(routes!(backups::copy_backup))
+        .routes(routes!(backup_api::open_backup_session))
+        .routes(routes!(backup_api::open_restore_session))
+        .routes(routes!(backup_api::list_backup_sessions))
+        .routes(routes!(
+            backup_api::get_backup_session,
+            backup_api::abort_backup_session
+        ))
+        .routes(routes!(backup_api::data_info))
+        .routes(routes!(backup_api::data_keepalive))
+        .routes(routes!(backup_api::data_extents))
+        .routes(routes!(backup_api::data_read, backup_api::data_write))
+        .routes(routes!(backup_api::data_zero))
+        .routes(routes!(backup_api::data_finish))
         .routes(routes!(file_restore::open_session))
         .routes(routes!(file_restore::list_sessions))
         .routes(routes!(
@@ -760,6 +774,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(vmware_migrations::pause_migration))
         .routes(routes!(vmware_migrations::resume_migration))
         .routes(routes!(vmware_migrations::cancel_migration))
+        .routes(routes!(vmware_migrations::migration_report))
+        .routes(routes!(vmware_migrations::retry_failed))
         .routes(routes!(vmware_migrations::list_items))
         .routes(routes!(vmware_migrations::get_item))
         .routes(routes!(vmware_migrations::retry_item))

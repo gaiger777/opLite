@@ -9,6 +9,7 @@
 //! - **겹침**: 한 원본 VM(`instance_uuid`)은 끝나지 않은 항목 하나에만 든다(Raft 독점 키 → 409 `vm_in_migration`).
 
 pub(crate) mod plan;
+pub(crate) mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1237,6 +1238,130 @@ pub async fn cancel_migration(
     }
     recount(&state, m.id).await?;
     Ok(Json(view(&state, m.id)?))
+}
+
+/// 이전 보고서의 형식
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub struct ReportParams {
+    /// `json`(기본) 또는 `csv`
+    pub format: Option<String>,
+}
+
+/// 이전 보고서(계획 113 §3.1): 항목마다 상태·회차·용량·복사·마지막 델타·내린 시간·만든 VM·오류와, 상태별 수·바이트 합·
+/// 내린 시간의 수·평균·최대. `format=csv`면 RFC 4180 CSV 내려받기(`<계획>-report.csv`).
+#[utoipa::path(get, path = "/vmware-migrations/{key}/report", tag = "vmware",
+    params(("key" = String, Path, description = "id or name"), ReportParams),
+    responses((status = 200, body = report::MigrationReport, description = "JSON, or CSV with `format=csv`"),
+        (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn migration_report(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Query(params): Query<ReportParams>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let m = lookup::<VmwareMigrationSpec>(&state.cluster, &key)?;
+    let report = report::build(&m, &items_of(&state, m.id)?, now());
+    match params.format.as_deref().unwrap_or("json") {
+        "json" => Ok(Json(report).into_response()),
+        "csv" => {
+            let disposition = orbivisor_types::file_restore::content_disposition(&format!(
+                "{}-report.csv",
+                m.name
+            ));
+            Ok((
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "text/csv; charset=utf-8".to_string(),
+                    ),
+                    (axum::http::header::CONTENT_DISPOSITION, disposition),
+                ],
+                report::csv(&report),
+            )
+                .into_response())
+        }
+        other => Err(ApiError::bad_request(format!(
+            "unknown format {other:?} (json, csv)"
+        ))),
+    }
+}
+
+/// 한꺼번에 다시 하기의 건너뛴 항목
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RetrySkipped {
+    pub name: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// 한꺼번에 다시 하기의 답
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RetryFailedResult {
+    /// 다시 하기를 받은 항목(대상 이름)
+    pub retried: Vec<String>,
+    /// 받지 않은 항목과 까닭(항목 다시 하기의 오류 그대로)
+    pub skipped: Vec<RetrySkipped>,
+}
+
+/// 계획의 `failed` 항목을 모두 다시 한다(계획 113 §3.2). 항목마다 [`retry_item`]과 같은 검사·같은 일을 하고, 하나가 거절돼도
+/// 나머지를 계속한다. 계획이 `running`·`paused`가 아니면 409 `migration_state`.
+#[utoipa::path(post, path = "/vmware-migrations/{key}/actions/retry-failed", tag = "vmware",
+    params(("key" = String, Path, description = "id or name")),
+    responses((status = 200, body = RetryFailedResult), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn retry_failed(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+    audit: AuditNote,
+    Path(key): Path<String>,
+) -> Result<Json<RetryFailedResult>, ApiError> {
+    require_feature(&state.cluster, VMWARE_MIGRATE)?;
+    let m = lookup::<VmwareMigrationSpec>(&state.cluster, &key)?;
+    if !matches!(
+        m.status.phase,
+        VmwareMigrationPhase::Running | VmwareMigrationPhase::Paused
+    ) {
+        return Err(ApiError::conflict(
+            "migration_state",
+            format!(
+                "vmware-migration {:?} is {}, not running or paused",
+                m.name,
+                phase_name(m.status.phase)
+            ),
+        ));
+    }
+    let failed: Vec<VmwareVm> = items_of(&state, m.id)?
+        .into_iter()
+        .filter(|i| i.status.state == VmwareVmState::Failed)
+        .collect();
+    audit.detail(format!(
+        "vmware-migration retry-failed {} ({} VMs)",
+        m.name,
+        failed.len()
+    ));
+    let mut out = RetryFailedResult {
+        retried: vec![],
+        skipped: vec![],
+    };
+    for item in failed {
+        match Box::pin(retry_item(
+            State(state.clone()),
+            principal.clone(),
+            AuditNote::none(),
+            Path(item.id.to_string()),
+        ))
+        .await
+        {
+            Ok(_) => out.retried.push(item.spec.target_name.clone()),
+            Err(e) => out.skipped.push(RetrySkipped {
+                name: item.spec.target_name.clone(),
+                code: e.code.to_string(),
+                message: e.message,
+            }),
+        }
+    }
+    Ok(Json(out))
 }
 
 /// 항목 동작(`retry`·`cancel`·`cutover`·`revert`·`finalize`)의 답: 바뀐 항목과 만든 Task

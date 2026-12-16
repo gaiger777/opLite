@@ -10,6 +10,7 @@ pub mod auth;
 pub mod authz;
 pub mod authz_eval;
 pub mod backup;
+pub mod backup_api;
 pub mod backup_job;
 pub mod backup_lock;
 pub mod backup_store;

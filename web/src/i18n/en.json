@@ -577,7 +577,8 @@
       "volume-copy": "Copy into volume {{target}}",
       "ha-check-observe": "HA check {{check}} on {{target}} observed: {{action}} (not done)",
       "vm-encrypt": "Encrypt {{target}}",
-      "vm-decrypt": "Remove encryption from {{target}}"
+      "vm-decrypt": "Remove encryption from {{target}}",
+      "backup-api-session": "External backup session for {{target}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -761,6 +762,7 @@
       "backup-live-restore": "Live restore",
       "file-restore-session": "Browse backup files",
       "file-restore-to-guest": "Restore files into VM",
+      "backup-api-session": "External backup session",
       "vmware-sync": "VMware sync",
       "vmware-cutover": "VMware cutover",
       "vmware-revert": "VMware revert",

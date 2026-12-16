@@ -262,6 +262,16 @@ pub(crate) enum MigrationCmd {
     Cancel {
         migration: String,
     },
+    /// 실패한 VM을 모두 다시 한다(VM마다 `vmware vm retry`와 같음 — 하나가 거절돼도 나머지는 한다).
+    RetryFailed {
+        migration: String,
+    },
+    /// 이전 보고서: 상태별 수·옮긴 바이트·내린 시간(평균·최대)과 VM 표. `--csv`면 서버의 CSV를 그대로.
+    Report {
+        migration: String,
+        #[arg(long)]
+        csv: bool,
+    },
     /// 끝났거나 시작하지 않은 계획을 지운다(만든 VM·원본은 그대로).
     Delete {
         migration: String,
@@ -787,6 +797,9 @@ fn migration_row(m: &Value, sources: &[Value]) -> Vec<String> {
     ]
 }
 
+const REPORT_HEADERS: &[&str] = &[
+    "VM", "STATE", "ROUNDS", "CAPACITY", "COPIED", "DOWNTIME", "ERROR",
+];
 const VM_HEADERS: &[&str] = &[
     "VM",
     "STATE",
@@ -947,6 +960,97 @@ async fn migration(
                 .post(&format!("{}/actions/cancel", path(&migration)), &json!({}))
                 .await?;
             writeln!(out, "vmware-migration {migration} cancelled")?;
+        }
+        MigrationCmd::RetryFailed { migration } => {
+            let got = client
+                .post(
+                    &format!("{}/actions/retry-failed", path(&migration)),
+                    &json!({}),
+                )
+                .await?;
+            if json_out {
+                return Ok(print_json(out, &got)?);
+            }
+            let retried = got["retried"].as_array().cloned().unwrap_or_default();
+            writeln!(out, "{} VM(s) retried", retried.len())?;
+            for s in got["skipped"].as_array().into_iter().flatten() {
+                writeln!(out, "{} skipped: {}", cell(&s["name"]), cell(&s["message"]))?;
+            }
+        }
+        MigrationCmd::Report { migration, csv } => {
+            if csv {
+                let resp = client
+                    .request(
+                        reqwest::Method::GET,
+                        &format!("{}/report", path(&migration)),
+                    )
+                    .query(&[("format", "csv")])
+                    .send()
+                    .await?;
+                let status = resp.status();
+                let headers = resp.headers().clone();
+                let text = resp.text().await?;
+                if !status.is_success() {
+                    let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+                    return Err(crate::client::failure(status, &headers, &body));
+                }
+                out.write_all(text.as_bytes())?;
+                return Ok(());
+            }
+            let r = client.get(&format!("{}/report", path(&migration))).await?;
+            if json_out {
+                return Ok(print_json(out, &r)?);
+            }
+            let s = &r["summary"];
+            let states: Vec<String> = s["by_state"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| format!("{k} {v}"))
+                .collect();
+            writeln!(
+                out,
+                "{} ({}, {}): {} VMs — {}",
+                cell(&r["migration"]),
+                cell(&r["mode"]),
+                cell(&r["phase"]),
+                s["vms"],
+                states.join(", ")
+            )?;
+            let d = &s["downtime_s"];
+            writeln!(
+                out,
+                "capacity {}, copied {}, last delta {}; downtime {} cut over, avg {}, max {}",
+                bytes(&s["capacity_bytes"]),
+                bytes(&s["copied_bytes"]),
+                bytes(&s["last_delta_bytes"]),
+                d["count"],
+                d["avg"]
+                    .as_u64()
+                    .map_or_else(|| "-".into(), |v| format!("{v}s")),
+                d["max"]
+                    .as_u64()
+                    .map_or_else(|| "-".into(), |v| format!("{v}s")),
+            )?;
+            let rows: Vec<Vec<String>> = r["vms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|v| {
+                    vec![
+                        cell(&v["name"]),
+                        cell(&v["state"]),
+                        v["rounds"].to_string(),
+                        bytes(&v["capacity_bytes"]),
+                        bytes(&v["copied_bytes"]),
+                        v["downtime_s"]
+                            .as_u64()
+                            .map_or_else(|| "-".into(), |s| format!("{s}s")),
+                        v["error"].as_str().unwrap_or("").to_string(),
+                    ]
+                })
+                .collect();
+            table(out, REPORT_HEADERS, &rows)?;
         }
         MigrationCmd::Delete { migration } => {
             client.delete(&path(&migration)).await?;
@@ -1212,5 +1316,62 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("db01   blocked"), "{text}");
         assert_eq!(seen.lock().unwrap()[0].body["password"], "-");
+    }
+
+    #[tokio::test]
+    async fn report_and_retry_failed() {
+        let (client, _) = fake_api(|method, path| match (method, path) {
+            ("GET", "/api/v1/vmware-migrations/wave1/report") => (
+                200,
+                json!({ "migration": "wave1", "mode": "warm", "phase": "running",
+                    "summary": { "vms": 2, "by_state": { "done": 1, "failed": 1 },
+                        "capacity_bytes": 2048, "copied_bytes": 1024, "last_delta_bytes": 0,
+                        "downtime_s": { "count": 1, "avg": 61, "max": 61 } },
+                    "vms": [{ "name": "db01", "state": "failed", "rounds": 1, "capacity_bytes": 1024,
+                              "copied_bytes": 0, "error": "boom" },
+                            { "name": "web01", "state": "done", "rounds": 3, "capacity_bytes": 1024,
+                              "copied_bytes": 1024, "downtime_s": 61 }] }),
+            ),
+            ("POST", "/api/v1/vmware-migrations/wave1/actions/retry-failed") => (
+                200,
+                json!({ "retried": ["db01"], "skipped": [{ "name": "app01", "code": "x", "message": "no source" }] }),
+            ),
+            _ => (404, json!({ "code": "not_found", "message": path })),
+        })
+        .await;
+        let mut out = Vec::new();
+        migration(
+            &client,
+            MigrationCmd::Report {
+                migration: "wave1".into(),
+                csv: false,
+            },
+            false,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.starts_with("wave1 (warm, running): 2 VMs — done 1, failed 1"),
+            "{text}"
+        );
+        assert!(text.contains("avg 61s, max 61s"), "{text}");
+        assert!(text.contains("boom"), "{text}");
+        let mut out = Vec::new();
+        migration(
+            &client,
+            MigrationCmd::RetryFailed {
+                migration: "wave1".into(),
+            },
+            false,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "1 VM(s) retried\napp01 skipped: no source\n"
+        );
     }
 }

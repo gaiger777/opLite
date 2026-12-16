@@ -641,6 +641,28 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/file-restore/sessions/{id}/download/{token}",
         Handler,
     ),
+    // 공개 백업 API(계획 113 §5): 열기는 VM의 `backup.create`·볼륨의 `storage.allocate`, 세션 보기·닫기는 핸들러가 주인(남의
+    // 것은 루트 `cluster.admin`)을 본다. 데이터 평면은 미들웨어가 인증하지 않고 핸들러가 티켓(`X-Backup-Ticket`)을 본다.
+    (
+        "POST",
+        "/vms/{key}/backup-sessions",
+        Object(Vm, BackupCreate),
+    ),
+    (
+        "POST",
+        "/volumes/{key}/restore-sessions",
+        Object(Volume, StorageAllocate),
+    ),
+    ("GET", "/backup-sessions", List),
+    ("GET", "/backup-sessions/{id}", Handler),
+    ("DELETE", "/backup-sessions/{id}", Handler),
+    ("GET", "/backup-data/{id}", Public),
+    ("POST", "/backup-data/{id}/keepalive", Public),
+    ("GET", "/backup-data/{id}/disks/{disk}/extents", Public),
+    ("GET", "/backup-data/{id}/disks/{disk}", Public),
+    ("PUT", "/backup-data/{id}/disks/{disk}", Public),
+    ("POST", "/backup-data/{id}/disks/{disk}/zero", Public),
+    ("POST", "/backup-data/{id}/finish", Public),
     ("GET", "/backup-stores", Root(SystemRead)),
     ("POST", "/backup-stores", Root(StorageConfig)),
     ("GET", "/backup-stores/{key}", Root(SystemRead)),
@@ -765,6 +787,13 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     (
         "POST",
         "/vmware-migrations/{key}/actions/cancel",
+        Root(VmCreate),
+    ),
+    // 이전 보고서·실패 한꺼번에 다시(계획 113): 읽기와 항목 다시 하기와 같은 권한
+    ("GET", "/vmware-migrations/{key}/report", Root(SystemRead)),
+    (
+        "POST",
+        "/vmware-migrations/{key}/actions/retry-failed",
         Root(VmCreate),
     ),
     // DR 오케스트레이션(계획 76 §3.1): 읽기 `cluster.read`(viewer), 쓰기·실행 `cluster.admin`

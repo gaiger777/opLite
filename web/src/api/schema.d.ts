@@ -1023,6 +1023,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backup-data/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 세션 정보 */
+        get: operations["data_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/disks/{disk}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 디스크의 바이트(`Range: bytes=a-b` 필수, 한 번에 64 MiB까지) — 206 */
+        get: operations["data_read"];
+        /** 볼륨에 쓴다(`Content-Range: bytes a-b/*`, 본문 길이 = b-a+1, 64 MiB까지) — 204 */
+        put: operations["data_write"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/disks/{disk}/extents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `[offset, offset+length)` 안의 구역(차례대로, 붙은 것은 합침). 다 덮지 못했으면 `next`. */
+        get: operations["data_extents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/disks/{disk}/zero": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 볼륨의 한 구역을 0으로(얇은 볼륨이면 비운다) — 204 */
+        post: operations["data_zero"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 세션을 끝낸다(202): `commit`이면 읽기는 체크포인트를 남기고 쓰기는 flush한다. 세션 Task가 닫고, 제어 평면 보기가
+         *     `committed`·`aborted`가 되면 끝.
+         */
+        post: operations["data_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-data/{id}/keepalive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 리스를 늘린다(204) */
+        post: operations["data_keepalive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backup-jobs": {
         parameters: {
             query?: never;
@@ -1078,6 +1184,40 @@ export interface paths {
          */
         post: operations["run_backup_job"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 백업 API 세션(자기 것, `all`이면 모두 — 루트 `cluster.admin`), 새것부터 */
+        get: operations["list_backup_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backup-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_backup_session"];
+        put?: never;
+        post?: never;
+        /** 세션을 체크포인트 없이 닫는다(204). 세션 Task가 1초 안에 보고 닫는다. 끝난 세션도 204. */
+        delete: operations["abort_backup_session"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6723,6 +6863,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vms/{key}/backup-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 읽기(백업) 세션을 연다(§5). 실행 중인 VM은 그 노드에서 fleecing으로, 꺼진 VM은 읽기 전용으로 디스크를 연다. `since`가
+         *     그 VM의 마지막 체크포인트면 증분이다. 답의 `ticket`은 다시 보이지 않는다. 기능 `backup-api`가 없는 노드가 있으면 409
+         *     `cluster_upgrading`, 시작·정지·이주 중이면 409 `vm_busy`.
+         */
+        post: operations["open_backup_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vms/{key}/backups": {
         parameters: {
             query?: never;
@@ -7504,6 +7665,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vmware-migrations/{key}/actions/retry-failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 계획의 `failed` 항목을 모두 다시 한다(계획 113 §3.2). 항목마다 [`retry_item`]과 같은 검사·같은 일을 하고, 하나가 거절돼도
+         *     나머지를 계속한다. 계획이 `running`·`paused`가 아니면 409 `migration_state`.
+         */
+        post: operations["retry_failed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/vmware-migrations/{key}/actions/start": {
         parameters: {
             query?: never;
@@ -7539,6 +7720,26 @@ export interface paths {
          *     독립 디스크·RDM·vSAN·FT·템플릿·하드웨어 버전·무료 ESXi·전원·Tools·멀티라이터)과 게스트 힌트. 아무것도 쓰지 않는다.
          */
         post: operations["preflight_migration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vmware-migrations/{key}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이전 보고서(계획 113 §3.1): 항목마다 상태·회차·용량·복사·마지막 델타·내린 시간·만든 VM·오류와, 상태별 수·바이트 합·
+         *     내린 시간의 수·평균·최대. `format=csv`면 RFC 4180 CSV 내려받기(`<계획>-report.csv`).
+         */
+        get: operations["migration_report"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7978,6 +8179,26 @@ export interface paths {
          *     준다).
          */
         post: operations["resize_volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/volumes/{key}/restore-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 복원(쓰기) 세션을 연다(§5): 볼륨을 쓰기로 열어 데이터 평면 `PUT`·`zero`로 채운다. 볼륨을 쓰는 VM이 꺼져 있어야 한다(409
+         *     `volume_in_use`).
+         */
+        post: operations["open_restore_session"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12359,6 +12580,56 @@ export interface components {
          * @enum {string}
          */
         CvmTech: "sev-snp" | "tdx";
+        /** @description 데이터 평면의 디스크 하나 */
+        DataDisk: {
+            /** @description 디스크 차례(VM 스펙의 디스크 차례) */
+            index: number;
+            /**
+             * Format: int64
+             * @description 가상 크기(바이트)
+             */
+            size: number;
+            /** @description 볼륨 이름 */
+            volume: string;
+            /**
+             * Format: uuid
+             * @description 볼륨 id
+             */
+            volume_id: string;
+        };
+        /** @description 구역 하나 */
+        DataExtent: {
+            /** Format: int64 */
+            length: number;
+            /** Format: int64 */
+            offset: number;
+        };
+        /** @description 데이터 평면의 세션 정보(`GET /backup-data/{id}`) */
+        DataInfo: {
+            /**
+             * Format: uuid
+             * @description 성공으로 끝내면 남을 체크포인트(실행 중인 VM의 읽기 세션만 — 꺼진 VM·쓰기는 없음)
+             */
+            checkpoint?: string;
+            disks: components["schemas"]["DataDisk"][];
+            /**
+             * Format: int64
+             * @description 리스가 끝날 때까지(초)
+             */
+            expires_in_s: number;
+            /** @description 증분을 바랐는데 전체가 된 까닭(체크포인트가 없어짐, 꺼진 VM) */
+            full_reason?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description 바뀐 구역(`kind=changed`)을 물을 수 있다 */
+            incremental: boolean;
+            mode: components["schemas"]["SessionMode"];
+            /** Format: uuid */
+            since?: string;
+            state: components["schemas"]["SessionState"];
+            /** @description 시점을 잡을 때의 얼리기 경고 */
+            warning?: string;
+        };
         /** @description UTC 하루 하나의 값 */
         DayValue: {
             /**
@@ -12557,6 +12828,14 @@ export interface components {
             /** @description 고른 항목(같은 볼륨, 1~1000개). 볼륨 루트(빈 경로)는 그 아래 모두 */
             paths: components["schemas"]["EntryPath"][];
             volume: string;
+        };
+        /** @description 내린 시간의 수·평균·최대(초). 전환한 항목이 없으면 수 0과 `None`. */
+        DowntimeSummary: {
+            /** Format: int64 */
+            avg?: number;
+            count: number;
+            /** Format: int64 */
+            max?: number;
         };
         /** @description 관리자가 한 일(최근 [`MAX_DPM_ACTIONS`]개, 새것이 끝) */
         DpmAction: {
@@ -13482,6 +13761,12 @@ export interface components {
             /** @description 파일을 둘 풀(dir·NFS) */
             pool: string;
         };
+        /** @description 구역 질의의 답: `[offset, offset+length)` 안에서 고른 구역(차례대로, 붙은 것은 합침). `next`가 있으면 거기서 다시 묻는다. */
+        ExtentPage: {
+            extents: components["schemas"]["DataExtent"][];
+            /** Format: int64 */
+            next?: number;
+        };
         ExternalAccountBinding: {
             /** @description EAB HMAC 키(base64url). 보기·watch·감사·이력에서 뺀다. */
             hmac_key: string;
@@ -13673,6 +13958,11 @@ export interface components {
             proof?: components["schemas"]["ProofRequest"];
             /** @description 등록 시작이 준 토큰 */
             token: string;
+        };
+        /** @description 끝내기 본문 */
+        FinishSession: {
+            /** @description 성공으로 끝낸다(읽기: 체크포인트를 남김, 쓰기: flush). false면 체크포인트 없이(쓰기는 flush 없이) 닫는다. */
+            commit: boolean;
         };
         /** @description 유동 IP의 지금 모양(Raft에서 셈 — OvnSync가 쓰는 NAT 행과 같은 규칙, §9.5) */
         FipState: {
@@ -20875,6 +21165,23 @@ export interface components {
             hidden?: number;
             nics: components["schemas"]["PlannedNic"][];
         };
+        /** @description 보고서 */
+        MigrationReport: {
+            /**
+             * Format: int64
+             * @description 만든 때(유닉스 초)
+             */
+            generated_at: number;
+            /** @description 계획 이름 */
+            migration: string;
+            /** @description `cold`·`warm` */
+            mode: string;
+            /** @description 계획 단계 */
+            phase: string;
+            summary: components["schemas"]["ReportSummary"];
+            /** @description 항목(대상 이름순) */
+            vms: components["schemas"]["ReportRow"][];
+        };
         /** @description `POST /network-migrations/{key}/rollback` */
         MigrationRollbackRequest: {
             /** @description 되돌릴 VM(이름이나 id). 비면 옮긴(또는 실패한) 모든 VM */
@@ -22894,6 +23201,26 @@ export interface components {
         };
         /** @enum {string} */
         OnTimeout: "continue" | "stop";
+        /** @description 읽기 세션 열기 본문 */
+        OpenBackupSession: {
+            /**
+             * Format: int32
+             * @description 리스(초, 60~3600, 기본 600): 이만큼 데이터 요청이 없으면 세션이 만료된다
+             */
+            lease_s?: number;
+            /** @description 시점을 잡을 때 게스트 파일 시스템을 얼린다(게스트 에이전트, 기본 true — 얼리지 못하면 경고만) */
+            quiesce?: boolean;
+            /**
+             * Format: uuid
+             * @description 앞 세션이 남긴 체크포인트(세션 id). 있으면 그 뒤 바뀐 곳을 묻는 증분 세션이다(없어졌으면 전체 — `full_reason`).
+             */
+            since?: string;
+        };
+        /** @description 복원(쓰기) 세션 열기 본문 */
+        OpenRestoreSession: {
+            /** Format: int32 */
+            lease_s?: number;
+        };
         OsdReport: {
             /** @description 장치 클래스(`hdd`, `ssd`, `nvme`) */
             class?: string;
@@ -24797,6 +25124,69 @@ export interface components {
              * @default *\/15
              */
             schedule: string;
+        };
+        /** @description 항목 한 줄 */
+        ReportRow: {
+            /** Format: int64 */
+            capacity_bytes: number;
+            /** Format: int64 */
+            copied_bytes: number;
+            /**
+             * Format: int64
+             * @description 마지막 전환의 내린 시간(초)
+             */
+            downtime_s?: number;
+            error?: string;
+            /** Format: int64 */
+            last_delta_bytes: number;
+            /** @description 만들 VM 이름 */
+            name: string;
+            /**
+             * Format: int32
+             * @description 끝낸 회차
+             */
+            rounds: number;
+            /** @description 원본 VM(계획에 넣은 참조 — moref·경로·instanceUuid) */
+            source: string;
+            /**
+             * Format: int64
+             * @description 첫 동기화 시작(유닉스 초)
+             */
+            started_at?: number;
+            state: string;
+            /**
+             * Format: uuid
+             * @description 만든 VM id
+             */
+            target_vm?: string;
+            /** @description 경고 수 */
+            warnings: number;
+        };
+        /** @description 모은 수 */
+        ReportSummary: {
+            /** @description 상태별 항목 수(있는 상태만) */
+            by_state: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description 디스크 용량 합(바이트)
+             */
+            capacity_bytes: number;
+            /**
+             * Format: int64
+             * @description 지금 회차에서 복사한 바이트의 합(디스크마다의 회차 체크포인트)
+             */
+            copied_bytes: number;
+            /** @description 내린 시간(전환한 항목만) */
+            downtime_s: components["schemas"]["DowntimeSummary"];
+            /**
+             * Format: int64
+             * @description 마지막 델타 바이트의 합
+             */
+            last_delta_bytes: number;
+            /** @description 항목 수 */
+            vms: number;
         };
         /** @description `POST /dr-plans/{key}/actions/reprotect` 본문(설계 §3.6) */
         ReprotectRequest: {
@@ -27763,6 +28153,19 @@ export interface components {
             /** @description 세션의 볼륨 id */
             volume: string;
         };
+        /** @description 한꺼번에 다시 하기의 답 */
+        RetryFailedResult: {
+            /** @description 다시 하기를 받은 항목(대상 이름) */
+            retried: string[];
+            /** @description 받지 않은 항목과 까닭(항목 다시 하기의 오류 그대로) */
+            skipped: components["schemas"]["RetrySkipped"][];
+        };
+        /** @description 한꺼번에 다시 하기의 건너뛴 항목 */
+        RetrySkipped: {
+            code: string;
+            message: string;
+            name: string;
+        };
         /** @description 켠 뒤 되돌리기의 확인 */
         RevertRequest: {
             /** @description 대상(Orbivisor) VM 이름. 되돌리면 그 VM에서 쓴 데이터는 원본으로 가지 않는다. */
@@ -28391,10 +28794,68 @@ export interface components {
             name: string;
         };
         /**
+         * @description 세션 종류
+         * @enum {string}
+         */
+        SessionMode: "read" | "write";
+        /** @description 세션을 연 답(202). `ticket`은 이 답에서 한 번만 보인다. */
+        SessionOpened: {
+            /** @description 데이터 평면의 주소(`https://<세션 노드>/api/v1/backup-data/<id>`) */
+            data_url: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            lease_s: number;
+            mode: components["schemas"]["SessionMode"];
+            /**
+             * Format: uuid
+             * @description 세션 노드
+             */
+            node: string;
+            /**
+             * Format: uuid
+             * @description 대상(읽기는 VM, 쓰기는 볼륨) id
+             */
+            target: string;
+            /** @description 데이터 평면 요청의 `X-Backup-Ticket` 값 */
+            ticket: string;
+        };
+        /**
          * @description 세션 단계
          * @enum {string}
          */
         SessionPhase: "booting" | "ready" | "failed" | "closed";
+        /**
+         * @description 세션 상태(제어 평면이 Task에서 셈한다)
+         * @enum {string}
+         */
+        SessionState: "starting" | "ready" | "closing" | "committed" | "aborted" | "failed";
+        /** @description 제어 평면의 세션 보기 */
+        SessionView: {
+            /**
+             * Format: uuid
+             * @description 성공으로 끝난 읽기 세션이 남긴 체크포인트(다음 세션의 `since`)
+             */
+            checkpoint?: string;
+            data_url: string;
+            /** @description 실패 까닭이나 경고 */
+            error?: string;
+            /** Format: uuid */
+            id: string;
+            mode: components["schemas"]["SessionMode"];
+            /** Format: uuid */
+            node: string;
+            /**
+             * Format: uuid
+             * @description 연 사용자 id
+             */
+            opened_by?: string;
+            state: components["schemas"]["SessionState"];
+            /** Format: uuid */
+            target: string;
+            /** @description 연 때의 대상 이름 */
+            target_name: string;
+        };
         /** @description 설정에서 바꿀 값. 주어진 필드만 바꾼다. */
         SettingsPatch: {
             /**
@@ -30428,6 +30889,21 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "vm-decrypt";
+        } | {
+            /** @enum {string} */
+            kind: "backup-api-session";
+            /** Format: int32 */
+            lease_s: number;
+            mode: components["schemas"]["SessionMode"];
+            /** @description 게스트 얼리기(읽기) */
+            quiesce?: boolean;
+            /**
+             * Format: uuid
+             * @description 읽기 증분의 체크포인트(앞 세션 id)
+             */
+            since?: string;
+            /** @description 데이터 평면 티켓의 SHA-256(16진) */
+            ticket_sha256: string;
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
         TaskProgress: {
@@ -33571,6 +34047,13 @@ export interface components {
             /** Format: int64 */
             xid: number;
         };
+        /** @description 0 쓰기 본문 */
+        ZeroRange: {
+            /** Format: int64 */
+            length: number;
+            /** Format: int64 */
+            offset: number;
+        };
         /** @description 영역의 뒷받침(`kind`로 가름) */
         ZoneBacking: {
             bridge: string;
@@ -35771,6 +36254,261 @@ export interface operations {
             };
         };
     };
+    data_info: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataInfo"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_read: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+                /** @description bytes=start-end */
+                range: string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description disk index */
+                disk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the bytes */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_write: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+                /** @description bytes start-end/* */
+                "content-range": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description disk index */
+                disk: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_extents: {
+        parameters: {
+            query: {
+                /** @description `changed`(체크포인트 뒤 바뀐 곳 — 증분 세션만) 또는 `allocated`(데이터가 있는 곳) */
+                kind: "changed" | "allocated";
+                /** @description 시작(바이트, 기본 0) */
+                offset?: number;
+                /** @description 길이(기본·최대 1 GiB) */
+                length?: number;
+            };
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description disk index */
+                disk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtentPage"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_zero: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+                /** @description disk index */
+                disk: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZeroRange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_finish: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishSession"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    data_keepalive: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ticket from opening the session */
+                "x-backup-ticket": string;
+            };
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_backup_jobs: {
         parameters: {
             query?: {
@@ -35948,6 +36686,96 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Resource_BackupJobSpec_BackupJobStatus"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_backup_sessions: {
+        parameters: {
+            query?: {
+                /** @description 이 대상(VM·볼륨 id)의 세션만 */
+                target?: string;
+                /** @description 모든 사용자의 세션(루트 `cluster.admin`) */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"][];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_backup_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    abort_backup_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description session id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {
@@ -48270,6 +49098,40 @@ export interface operations {
             };
         };
     };
+    open_backup_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenBackupSession"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOpened"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     create_backup: {
         parameters: {
             query?: never;
@@ -49677,6 +50539,36 @@ export interface operations {
             };
         };
     };
+    retry_failed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryFailedResult"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     start_migration: {
         parameters: {
             query?: never;
@@ -49745,6 +50637,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    migration_report: {
+        parameters: {
+            query?: {
+                /** @description `json`(기본) 또는 `csv` */
+                format?: string;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JSON, or CSV with `format=csv` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationReport"];
                 };
             };
             "4XX": {
@@ -50667,6 +51593,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    open_restore_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description volume id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenRestoreSession"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOpened"];
                 };
             };
             "4XX": {

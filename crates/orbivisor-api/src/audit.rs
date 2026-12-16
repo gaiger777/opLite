@@ -615,6 +615,11 @@ fn bearer(headers: &HeaderMap) -> bool {
 pub struct AuditNote(Option<AuditSlot>);
 
 impl AuditNote {
+    /// 아무것도 적지 않는 것: 한 요청이 다른 처리기를 여러 번 부를 때(감사는 부른 요청 하나에 — 계획 113 retry-failed)
+    pub(crate) fn none() -> Self {
+        AuditNote(None)
+    }
+
     /// 짧은 설명(비밀은 넣지 않는다)
     pub(crate) fn detail(&self, detail: impl Into<String>) {
         if let Some(slot) = &self.0 {

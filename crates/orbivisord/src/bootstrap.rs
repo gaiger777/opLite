@@ -1469,6 +1469,7 @@ pub(crate) mod tests {
                 "kernel-ipam",
                 "recovery-check",
                 "alert-silence",
+                "backup-api",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1579,6 +1580,7 @@ pub(crate) mod tests {
                 "kernel-ipam",
                 "recovery-check",
                 "alert-silence",
+                "backup-api",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1708,6 +1710,7 @@ pub(crate) mod tests {
                 "kernel-ipam",
                 "recovery-check",
                 "alert-silence",
+                "backup-api",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2016,6 +2019,7 @@ pub(crate) mod tests {
                     "kernel-ipam",
                     "recovery-check",
                     "alert-silence",
+                    "backup-api",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

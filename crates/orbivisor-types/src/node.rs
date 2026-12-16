@@ -832,6 +832,7 @@ pub const FEATURES: &[&str] = &[
     KERNEL_IPAM,
     RECOVERY_CHECK,
     ALERT_SILENCE,
+    BACKUP_API,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1062,6 +1063,10 @@ pub const RECOVERY_CHECK: &str = "recovery-check";
 /// 경보 무음(계획 111-2): 종류 `AlertSilence`·`/alert-silences`, `GET /alerts`의 `silenced_by`. 옛 노드는 새 종류를 풀지 못하고
 /// 무음을 모른 채 알림을 보내므로 모든 노드가 알릴 때만 만든다(409 `cluster_upgrading`).
 pub const ALERT_SILENCE: &str = "alert-silence";
+/// 공개 백업 API(계획 113 §5): Task `backup-api-session`, `/vms/{key}/backup-sessions`·`/volumes/{key}/restore-sessions`·
+/// `/backup-sessions`·`/backup-data/{id}`. 옛 노드는 새 Task를 풀지 못하므로 모든 노드가 알릴 때만 세션을 연다(409
+/// `cluster_upgrading`).
+pub const BACKUP_API: &str = "backup-api";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1885,6 +1890,7 @@ mod tests {
                 "kernel-ipam",
                 "recovery-check",
                 "alert-silence",
+                "backup-api",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2127,18 +2133,25 @@ mod tests {
         assert!(!FEATURES.contains(&KERNEL_DHCP));
     }
 
-    /// 계획 108-1: 복구 시험은 `FEATURES` 끝에 알린다.
+    /// 계획 108-1: 복구 시험은 `FEATURES`에 알린다.
     #[test]
     fn recovery_check_feature() {
         assert_eq!(RECOVERY_CHECK, "recovery-check");
         assert!(FEATURES.contains(&RECOVERY_CHECK));
     }
 
-    /// 계획 111-2: 경보 무음은 `FEATURES` 끝에 알린다.
+    /// 계획 111-2: 경보 무음은 `FEATURES`에 알린다.
     #[test]
     fn alert_silence_feature() {
         assert_eq!(ALERT_SILENCE, "alert-silence");
-        assert_eq!(FEATURES.last(), Some(&ALERT_SILENCE));
+        assert!(FEATURES.contains(&ALERT_SILENCE));
+    }
+
+    /// 계획 113: 공개 백업 API는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn backup_api_feature() {
+        assert_eq!(BACKUP_API, "backup-api");
+        assert_eq!(FEATURES.last(), Some(&BACKUP_API));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

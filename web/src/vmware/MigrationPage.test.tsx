@@ -506,3 +506,30 @@ it("says in the cancel dialog that cut-over VMs stay to be finalized or reverted
     "VMs already cut over (or cutting over) stay; finalize or revert them afterwards.",
   );
 });
+
+it("downloads the report and retries every failed VM at once", async () => {
+  const user = userEvent.setup();
+  const failed = migrationItem("old01", 4, { state: "failed", error: "boom" });
+  setup([WEB, failed]);
+  let retried = 0;
+  server.use(
+    http.post(apiUrl("/vmware-migrations/:key/actions/retry-failed"), () => {
+      retried += 1;
+      return HttpResponse.json({ retried: ["old01"], skipped: [] });
+    }),
+  );
+  open();
+  const report = await screen.findByRole("link", { name: "Report (CSV)" });
+  expect(report).toHaveAttribute("href", `/api/v1/vmware-migrations/${WAVE.id}/report?format=csv`);
+  await user.click(await screen.findByRole("button", { name: "Retry 1 failed" }));
+  await waitFor(() => expect(retried).toBe(1));
+  expect(await screen.findByText("Retrying 1 VM(s); 0 skipped.")).toBeInTheDocument();
+});
+
+it("offers no bulk retry when nothing failed", async () => {
+  setup();
+  open();
+  await screen.findByRole("button", { name: "Open web01" });
+  expect(screen.getByRole("link", { name: "Report (CSV)" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Retry \d+ failed/ })).not.toBeInTheDocument();
+});
