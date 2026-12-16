@@ -111,6 +111,6 @@ scripts/backup-api-client.py --self-test
 ## 확인한 것과 아직인 것
 
 - 자동 시험(`crates/orbivisor-api/tests/backup_api.rs`, 가짜 하이퍼바이저의 fleecing NBD와 가짜 저장 장치): 전체 → commit → 증분(바뀐 구역이 가짜가 알린 것과 같음) → 옛 체크포인트는 전체, Range 읽기 내용, abort, 리스 만료, 남의 세션 404, 다른 노드 421, 복원 세션 쓰기·0 쓰기 내용, 기능 없는 노드 409.
-- 실제 QEMU fleecing·qemu-nbd로의 왕복(실행 중 VM 전체 → 쓰기 → 증분 → 복원 내용 비교)은 실험실 확인 항목이다([설계 §11](../superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md#11-스테이지-보고)에 결과를 적는다).
+- 실제 QEMU fleecing·qemu-nbd로의 왕복(복원 → 꺼진 VM 전체 → 실행 중 전체 → 1 MiB 쓰기 → 증분, 내용 sha256 비교)은 실험실 2노드에서 확인했다([설계 §11](../superpowers/specs/2026-12-16-plan113-migrate-backup-api-design.md#11-스테이지-보고)에 결과).
 - 상용 백업 제품과의 연동은 확인하지 않았다(그 제품들이 이 API용 플러그인을 만들어야 한다).
 - 나중 할 일: 체크포인트 여러 개, 꺼진 VM 체크포인트, TLS NBD 데이터 평면, 여러 VM 일관성 그룹.
