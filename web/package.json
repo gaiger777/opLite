@@ -13,6 +13,7 @@
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "test:perf": "PERF=1 vitest run --no-file-parallelism src/clusterMap/ClusterMapScene.perf.test.tsx src/clusterMap/MapScene.dom.test.tsx",
     "gen:api": "node scripts/gen-api.mjs",
     "e2e": "playwright test"
   },

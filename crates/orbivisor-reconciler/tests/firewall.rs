@@ -110,7 +110,9 @@ async fn a_failing_firewall_keeps_the_vm_off() {
     let vm = vm_with_groups(&env, &["web"]);
     env.create(&vm).await;
     let got = env
-        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
+        .wait(vm.id, "failed", |v| {
+            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
+        })
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(
@@ -128,7 +130,9 @@ async fn a_node_without_a_firewall_does_not_start_the_vm() {
     let vm = vm_with_groups(&env, &["web"]);
     env.create(&vm).await;
     let got = env
-        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
+        .wait(vm.id, "failed", |v| {
+            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
+        })
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(

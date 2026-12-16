@@ -22,6 +22,7 @@ import {
   placement,
   stubSvgMatrix,
 } from "@/test/clusterMap";
+import { budget } from "@/test/timing";
 
 // 노드 블록(`NodeShape`)을 몇 번 그렸는지: 그릴 때마다 덧표시를 한 번 셈한다.
 const drawn = vi.hoisted(() => ({ blocks: 0 }));
@@ -109,7 +110,7 @@ it("draws 30 busy nodes × 150 VMs as counted bundles, then grids as you zoom in
   const t0 = performance.now();
   const { lod, count, expected, svg } = draw(toModel(bigCluster(30, 150, 3)), ["load"]);
   // jsdom 첫 그리기(예산 300ms, CI 1500)
-  expect(performance.now() - t0).toBeLessThan(import.meta.env.CI ? 1500 : 300);
+  expect(performance.now() - t0).toBeLessThan(budget(300, 1500));
   expect(count()).toBe(expected());
   const zoomIn = screen.getByRole("button", { name: "Zoom in" });
   for (let i = 0; i < 12 && lod.current === "summary"; i++) {

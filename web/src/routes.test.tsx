@@ -15,6 +15,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { NODE } from "@/test/fixtures";
 import { ADMIN, mockLists } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
+import { LAZY_PAGE_MS } from "@/test/timing";
 
 // 새로 배포해 옛 조각이 없어진 것처럼: 구독 탭 화면을 받지 못한다(다른 시험은 이 화면을 열지 않는다).
 vi.mock("@/settings/SubscriptionPage", () => ({
@@ -137,7 +138,7 @@ it("shows a thin progress bar while a lazy page loads", async () => {
   expect(await screen.findByRole("progressbar", { name: "Loading page" })).toBeInTheDocument();
   auditGate.open();
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Audit log" }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: "Audit log" }, { timeout: LAZY_PAGE_MS }),
   ).toBeInTheDocument();
   expect(screen.queryByRole("progressbar", { name: "Loading page" })).not.toBeInTheDocument();
 });
@@ -173,7 +174,7 @@ it.each(LEGACY_REDIRECTS)("moves $from to $to with its query and hash", async ({
 
 it.each(OLD_NAV_PATHS)("still opens %s", async (path) => {
   renderApp(path);
-  const heading = await screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
+  const heading = await screen.findByRole("heading", { level: 1 }, { timeout: LAZY_PAGE_MS });
   expect(heading).not.toHaveTextContent("Page not found");
 });
 
@@ -192,7 +193,7 @@ it.each([
   );
   renderApp(path);
   expect(
-    await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: title }, { timeout: LAZY_PAGE_MS }),
   ).toBeInTheDocument();
   // 상세(새 계획)에는 화면 안 탭이 없다
   const tabs = screen.queryByRole("navigation", { name: "Migrate & import pages" });
@@ -235,7 +236,7 @@ it.each([
   );
   renderApp(path);
   expect(
-    await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: title }, { timeout: LAZY_PAGE_MS }),
   ).toBeInTheDocument();
   const nav = screen.queryByRole("navigation", { name: "Settings contents" });
   if (!tabs) {
@@ -269,7 +270,7 @@ it.each([
   );
   renderApp(path);
   expect(
-    await screen.findByRole("heading", { level: 1, name: title }, { timeout: 3000 }),
+    await screen.findByRole("heading", { level: 1, name: title }, { timeout: LAZY_PAGE_MS }),
   ).toBeInTheDocument();
   expect(
     within(screen.getByRole("navigation", { name: "Nodes & cluster pages" }))
@@ -291,7 +292,7 @@ it("opens /dr-plans under Protection", async () => {
     await screen.findByRole(
       "heading",
       { level: 1, name: "Disaster recovery (DR)" },
-      { timeout: 3000 },
+      { timeout: LAZY_PAGE_MS },
     ),
   ).toBeInTheDocument();
   const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
@@ -311,7 +312,11 @@ it("moves remote cluster management to the fleet item's connections tab for admi
   // 옛 주소(계획 90 전 복제·재해 복구의 "원격 클러스터" 탭)는 전체 클러스터 › 연결로 넘어간다.
   const router = renderApp("/remotes/-manage");
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Connections" }, { timeout: 3000 }),
+    await screen.findByRole(
+      "heading",
+      { level: 1, name: "Connections" },
+      { timeout: LAZY_PAGE_MS },
+    ),
   ).toBeInTheDocument();
   expect(where(router)).toBe("/fleet/connections");
   const tabs = screen.getByRole("navigation", { name: "Fleet pages" });
@@ -353,7 +358,7 @@ it("opens the one create screen lazily with its strings, also from the old build
   const router = renderApp("/vms/-new/builder?folder=x");
   // 용도 없는 주소는 리눅스 서버로 바로 연다(a3a9109f) — 폴더는 잇고 용도를 주소에 적는다
   expect(
-    await screen.findByText("Use: Linux server", undefined, { timeout: 3000 }),
+    await screen.findByText("Use: Linux server", undefined, { timeout: LAZY_PAGE_MS }),
   ).toBeInTheDocument();
   expect(router.state.location.pathname).toBe("/vms/-new");
   expect(new URLSearchParams(router.state.location.search).get("folder")).toBe("x");
@@ -368,7 +373,7 @@ it("opens the cluster map lazily in a wide drawer on the home, also from the old
   const drawer = await screen.findByRole(
     "dialog",
     { name: "Infrastructure map" },
-    { timeout: 3000 },
+    { timeout: LAZY_PAGE_MS },
   );
   expect(where(router)).toBe("/?map=1&focus=node:node-a");
   const block = await within(drawer).findByRole("button", { name: /^Node node-a, online/ });
