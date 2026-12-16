@@ -248,6 +248,14 @@ async fn rolling_upgrade_with_a_failing_step_and_a_leader_change() {
     )
     .await
     .unwrap();
+    // 리더가 다시 시도를 받아 이어 갈 때까지(그 전에는 아직 blocked다)
+    wait_state(
+        &api,
+        &mut nodes,
+        &name,
+        &["running", "succeeded", "aborted"],
+    )
+    .await;
     let done = wait_state(
         &api,
         &mut nodes,
