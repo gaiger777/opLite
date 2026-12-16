@@ -2240,9 +2240,12 @@ async fn drain_moves_running_vms_to_the_other_node() {
     assert_eq!(task["status"]["state"], "succeeded", "{task}");
     assert_eq!(node_of(&a, app1.id), Some(b.id));
     assert_eq!(node_of(&a, app2.id), Some(b.id));
-    // 이름 순으로 하나씩 옮겼다.
-    let moved: Vec<Uuid> = a.hv.migrations().into_iter().map(|(id, _)| id).collect();
-    assert_eq!(moved, [app1.id, app2.id]);
+    // 둘 다 옮겼다(노드당 보내기 수만큼 함께 — 계획 118, 끝나는 차례는 정해지지 않음).
+    let mut moved: Vec<Uuid> = a.hv.migrations().into_iter().map(|(id, _)| id).collect();
+    moved.sort();
+    let mut want = vec![app1.id, app2.id];
+    want.sort();
+    assert_eq!(moved, want);
     for vm in [&app1, &app2] {
         wait_vm(&b, vm.id, "running on B", |v| {
             v.status.phase == VmPhase::Running && v.status.node == Some(b.id)
