@@ -1480,6 +1480,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1592,6 +1593,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1723,6 +1725,7 @@ pub(crate) mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2033,6 +2036,7 @@ pub(crate) mod tests {
                     "alert-silence",
                     "backup-api",
                     "image-library",
+                    "ha-flap",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()
