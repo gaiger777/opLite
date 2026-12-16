@@ -657,6 +657,12 @@ pub(crate) async fn update_node_status(
     }
 }
 
+/// 이 프로세스가 처음 등록한 때(유닉스 ms, 계획 118 `NodeStatus.started_at`). 같은 프로세스가 다시 등록해도 같다.
+pub(crate) fn process_started_at() -> u64 {
+    static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(orbivisor_types::task::now_ms)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeMap;
@@ -2233,10 +2239,4 @@ pub(crate) mod tests {
         assert_eq!(node.status.pools, pools);
         cluster.shutdown().await.unwrap();
     }
-}
-
-/// 이 프로세스가 처음 등록한 때(유닉스 ms, 계획 118 `NodeStatus.started_at`). 같은 프로세스가 다시 등록해도 같다.
-pub(crate) fn process_started_at() -> u64 {
-    static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *STARTED.get_or_init(orbivisor_types::task::now_ms)
 }

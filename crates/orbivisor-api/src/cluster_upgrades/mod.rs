@@ -454,12 +454,12 @@ pub(crate) fn build_plan(
                     v.eta_secs = Some(60);
                 }
                 moves.push((v.eta_secs.unwrap_or(0), 1));
-            } else if let Some((_, why)) = blocked.iter().find(|(id, _)| *id == v.vm) {
-                if v.action == VmAction::Live {
-                    not_placed.push(format!("{} ({why})", v.name));
-                    if v.reason.is_none() {
-                        v.reason = Some(why.clone());
-                    }
+            } else if let Some((_, why)) = blocked.iter().find(|(id, _)| *id == v.vm)
+                && v.action == VmAction::Live
+            {
+                not_placed.push(format!("{} ({why})", v.name));
+                if v.reason.is_none() {
+                    v.reason = Some(why.clone());
                 }
             }
         }

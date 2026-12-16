@@ -90,9 +90,7 @@ pub(super) async fn drain(ctx: &Ctx, node: Uuid) -> Result<(), String> {
         .unwrap_or(1)
         .max(1);
     let mut planned: HashMap<Uuid, Uuid> = HashMap::new();
-    let mut inflight: FuturesUnordered<
-        Pin<Box<dyn Future<Output = (Uuid, String, Outcome)> + Send + '_>>,
-    > = FuturesUnordered::new();
+    let mut inflight: FuturesUnordered<Moving<'_>> = FuturesUnordered::new();
     loop {
         in_maintenance(ctx, node)?;
         // 끝난 옮기기를 거둔다.
@@ -449,6 +447,9 @@ async fn wait_for_incoming(
         }
     }
 }
+
+/// 함께 도는 이동 하나(VM, 이름, 결과)
+type Moving<'a> = Pin<Box<dyn Future<Output = (Uuid, String, Outcome)> + Send + 'a>>;
 
 /// [`begin_move`]의 결과
 enum Begin {
