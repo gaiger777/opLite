@@ -296,6 +296,35 @@ it("gives a failed task's reason its own line in the recent tasks card (plan 110
   expect(line.className).not.toContain("truncate");
 });
 
+it("folds repeated failures of the same job into one line of what needs your attention (plan 110-2)", async () => {
+  const web = vm("web", "running");
+  const idAt = (ago: number, n: number) => {
+    const hex = (Date.now() - ago).toString(16).padStart(12, "0");
+    return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${String(n).padStart(12, "0")}`;
+  };
+  const failed = (ago: number, n: number) => ({
+    ...task(idAt(ago, n), "vm-start", web.id),
+    status: { state: "failed" as const, error: `cannot start web: try ${n}` },
+  });
+  const newest = failed(60_000, 1);
+  mockLists({ node: [NODE], vm: [web], task: [newest, failed(120_000, 2)] });
+  server.use(cluster("n1"));
+  renderPage(<DashboardPage />);
+  const list = await screen.findByRole("region", { name: "Needs your attention" });
+  const item = await waitFor(() => {
+    const els = list.querySelectorAll<HTMLElement>('[data-attention-kind="task"]');
+    expect(els).toHaveLength(1);
+    return els[0]!;
+  });
+  // 마지막 실패의 까닭, 횟수, 그 작업의 상세 서랍
+  expect(item).toHaveTextContent("Start web — failed 2 times");
+  expect(item).toHaveTextContent("cannot start web: try 1");
+  expect(within(item).getByRole("link", { name: "Details" })).toHaveAttribute(
+    "href",
+    `/?task=${newest.id}`,
+  );
+});
+
 it("warns while nodes run different versions", async () => {
   const at = (id: string, version?: string) => ({
     ...NODE,
@@ -324,14 +353,24 @@ it("warns while nodes run different versions", async () => {
   expect(screen.getByText(/^leader a · /)).toHaveTextContent("leader a · version 0.10.0 · 3 nodes");
 });
 
-it("shows the subscription notice above the dashboard", async () => {
+it("lists the subscription notice in what needs attention (plan 110-2)", async () => {
   mockLists({ node: [NODE], vm: [] });
   server.use(
     cluster("n1"),
     http.get(apiUrl("/subscription"), () => HttpResponse.json({ state: "none", used_nodes: 1 })),
   );
   renderPage(<DashboardPage />);
-  expect(await screen.findByRole("status")).toHaveTextContent("This cluster has no subscription.");
+  const list = await screen.findByRole("region", { name: "Needs your attention" });
+  const item = await waitFor(() => {
+    const el = list.querySelector<HTMLElement>('[data-attention-kind="subscription"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  expect(item).toHaveTextContent("This cluster has no subscription.");
+  expect(within(item).getByRole("link", { name: "Subscription settings" })).toHaveAttribute(
+    "href",
+    "/settings/subscription",
+  );
 });
 
 it("lists favorites with their state and a power button", async () => {
@@ -487,8 +526,14 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
     });
-    // 상태 띠 → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
-    expect(names.slice(0, 4)).toEqual(["Cluster health", "Resources", "Capacity", "Node load"]);
+    // 지금 볼 것(계획 110-2) → 상태 띠 → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
+    expect(names.slice(0, 5)).toEqual([
+      "Needs your attention",
+      "Cluster health",
+      "Resources",
+      "Capacity",
+      "Node load",
+    ]);
     expect(names).toContain("Active alerts");
     // 섞인 판: 자원 줄의 사용률은 모르고("—") 할당은 노드·VM 목록으로 셈한다
     const cpu = await screen.findByRole("group", { name: "CPU" });

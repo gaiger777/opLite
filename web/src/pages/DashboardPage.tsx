@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
+import { Attention } from "@/dashboard/Attention";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { FavoritesWidget } from "@/dashboard/FavoritesWidget";
 import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
@@ -43,7 +44,6 @@ import { uuidTime } from "@/lib/format";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 import { isUpgrading, useCapacity } from "@/physical/api";
 import { GUIDE_KEY, SETUP_ICONS, useSetupSteps } from "@/settings/SetupGuide";
-import { SubscriptionBanner } from "@/settings/SubscriptionBanner";
 import { newestFirst, TaskTable } from "@/tasks/TaskTable";
 import { RUNNING_SHOW_MS } from "@/tasks/unread";
 
@@ -230,22 +230,18 @@ function SetupNudge({ inline = false }: { inline?: boolean }) {
 }
 
 /**
- * 홈 위 안내 띠: 구독 안내와 처음 설정. 처음 설정 안내는 하나만 — 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 아래 남은 설정 한 줄,
- * 아니면 남은 설정 한 줄. 넓은 화면(1400px~)에서는 구독 안내와 남은 설정 한 줄을 한 줄에 나란히 둔다(띠 둘이 두 줄을 먹지 않게).
- * 첫 걸음 카드는 크므로 늘 아래 줄이다. 둘 다 없으면 자리를 차지하지 않는다.
+ * 홈 위: "지금 볼 것" 한 목록(계획 110-2 — 구독 안내·남은 설정·실패 작업·경보를 급한 순으로). 새 클러스터(VM 없음)는 첫 걸음
+ * 카드 + 그 안의 남은 설정 한 줄이 설정을 말하므로 목록에는 남은 설정을 넣지 않는다.
  */
 function Notices() {
   const first = useFirstStepsShown();
-  return (
-    <div
-      className={cn(
-        "flex flex-col gap-5 empty:hidden",
-        !first && "min-[1400px]:flex-row min-[1400px]:items-stretch min-[1400px]:*:flex-1",
-      )}
-    >
-      <SubscriptionBanner />
-      {first ? <FirstSteps footer={<SetupNudge inline />} /> : <SetupNudge />}
+  return first ? (
+    <div className="flex flex-col gap-5">
+      <FirstSteps footer={<SetupNudge inline />} />
+      <Attention includeSetup={false} />
     </div>
+  ) : (
+    <Attention />
   );
 }
 

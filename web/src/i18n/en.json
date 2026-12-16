@@ -6678,6 +6678,18 @@
     "setupMore_one": "{{count}} more setup step",
     "setupMore_other": "{{count}} more setup steps",
     "setupLater": "Later",
+    "attentionList": {
+      "title": "Needs your attention",
+      "allClear": "Nothing needs your attention.",
+      "view": "View",
+      "details": "Details",
+      "failedTimes_one": "{{name}} — failed {{count}} time",
+      "failedTimes_other": "{{name}} — failed {{count}} times",
+      "more_one": "Show {{count}} more",
+      "more_other": "Show {{count}} more",
+      "fewer": "Show fewer",
+      "laterOf": "Later: {{name}}"
+    },
     "more": "Dashboard menu",
     "setupAgain": "Show the setup guide again",
     "versionIs": "version {{version}}",

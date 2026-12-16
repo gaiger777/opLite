@@ -6678,6 +6678,18 @@
     "setupMore_one": "남은 설정 {{count}}개 더",
     "setupMore_other": "남은 설정 {{count}}개 더",
     "setupLater": "나중에",
+    "attentionList": {
+      "title": "지금 볼 것",
+      "allClear": "손볼 것이 없습니다.",
+      "view": "보기",
+      "details": "자세히",
+      "failedTimes_one": "{{name}} — {{count}}번 실패",
+      "failedTimes_other": "{{name}} — {{count}}번 실패",
+      "more_one": "{{count}}개 더 보기",
+      "more_other": "{{count}}개 더 보기",
+      "fewer": "접기",
+      "laterOf": "{{name}} 나중에"
+    },
     "more": "대시보드 메뉴",
     "setupAgain": "처음 설정 다시 보기",
     "versionIs": "버전 {{version}}",

@@ -623,49 +623,51 @@ it("moves widgets between the columns on a wide screen by pointer, keyboard and 
   expect(saved().place).toEqual({ alerts: "main", pools: "main" });
 }, 15_000);
 
-it("shows what is left of the setup on the dashboard and reopens the guide from the menu (review 1)", async () => {
+it("lists what is left of the setup in what needs your attention and reopens the guide from the menu (plan 110-2)", async () => {
   home();
   server.use(
     http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  // 네 단계가 모두 남았다 — 앞 단계(풀)를 이름·까닭으로, 나머지는 "3개 더"
-  const nudge = await waitFor(() => {
-    const el = document.querySelector<HTMLElement>("[data-setup-nudge]");
-    expect(el).not.toBeNull();
-    return el!;
+  const list = await screen.findByRole("region", { name: "Needs your attention" });
+  // 남은 네 단계가 각각 한 줄 — 이름·까닭·그 만들기로 가는 단추
+  const steps = await waitFor(() => {
+    const els = list.querySelectorAll<HTMLElement>('[data-attention-kind="setup"]');
+    expect(els).toHaveLength(4);
+    return [...els];
   });
-  expect(nudge).toHaveAttribute("data-step", "pool");
-  expect(nudge).toHaveTextContent(
-    "There is no storage pool for VM disks — VMs need a pool before you can create them.",
+  expect(steps[0]).toHaveTextContent(
+    "There is no storage pool for VM disksVMs need a pool before you can create them.",
   );
-  expect(within(nudge).getByRole("link", { name: "Add a storage pool →" })).toHaveAttribute(
+  expect(within(steps[0]!).getByRole("link", { name: "Add a storage pool" })).toHaveAttribute(
     "href",
     "/storage-pools?create=1&setup=pool",
   );
-  expect(within(nudge).getByRole("link", { name: "3 more setup steps" })).toHaveAttribute(
-    "href",
-    "/settings#setup-guide",
-  );
-  await expectNoAxeViolations(nudge);
+  await expectNoAxeViolations(list);
   await user.click(screen.getByRole("button", { name: "Dashboard menu" }));
   expect(
     await screen.findByRole("menuitem", { name: "Show the setup guide again" }),
   ).toHaveAttribute("href", "/settings?guide=1");
 });
 
-it("hides the setup line with Later, like hiding the guide in the settings", async () => {
+it("puts a setup line off for a week with Later", async () => {
   home();
   server.use(
     http.get(apiUrl("/notification-targets"), () => HttpResponse.json({ revision: 1, items: [] })),
   );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
-  await waitFor(() => expect(document.querySelector("[data-setup-nudge]")).not.toBeNull());
-  await user.click(screen.getByRole("button", { name: "Later" }));
-  expect(document.querySelector("[data-setup-nudge]")).toBeNull();
-  expect(localStorage.getItem(`opl.${ADMIN.user}.settings.setupGuide`)).toBe("hidden");
+  const list = await screen.findByRole("region", { name: "Needs your attention" });
+  await waitFor(() =>
+    expect(list.querySelectorAll('[data-attention-kind="setup"]')).toHaveLength(4),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Later: There is no storage pool for VM disks" }),
+  );
+  expect(list.querySelectorAll('[data-attention-kind="setup"]')).toHaveLength(3);
+  const until = Number(localStorage.getItem(`opl.${ADMIN.user}.attention.snooze.setup:pool`));
+  expect(until - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
 });
 
 it("does not nag on the dashboard once the guide is hidden", async () => {
@@ -673,7 +675,8 @@ it("does not nag on the dashboard once the guide is hidden", async () => {
   home();
   renderPage(<DashboardPage />);
   await screen.findByRole("group", { name: "node-a" });
-  expect(document.querySelector("[data-setup-nudge]")).toBeNull();
+  const list = await screen.findByRole("region", { name: "Needs your attention" });
+  expect(list.querySelector('[data-attention-kind="setup"]')).toBeNull();
 });
 
 it("shows one setup area on a new cluster: the first steps with the rest of the setup below (review 2)", async () => {

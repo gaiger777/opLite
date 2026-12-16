@@ -662,7 +662,13 @@ it("stacks the summary and the nodes overview cards on a phone and opens details
     // 휴대폰은 표 대신 접힌 카드(이름·상태·CPU·메모리 지금 값) — 눌러 펼친다(리뷰 1 중요 6)
     const card = await screen.findByRole("group", { name: "node-b" });
     expect(screen.queryByRole("table", { name: "Allocation and use by node" })).toBeNull();
-    expect(regionNames().slice(0, 3)).toEqual(["Cluster health", "Resources", "Nodes overview"]);
+    // 맨 위는 "지금 볼 것"(계획 110-2)
+    expect(regionNames().slice(0, 4)).toEqual([
+      "Needs your attention",
+      "Cluster health",
+      "Resources",
+      "Nodes overview",
+    ]);
     const more = within(card).getByRole("button", { name: "node-b resources in detail" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(within(card).queryByRole("meter")).toBeNull();
