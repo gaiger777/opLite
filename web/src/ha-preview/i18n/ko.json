@@ -79,7 +79,7 @@
     "vmDown": "멈춘 시간",
     "noVms": "켜진 VM이 없습니다.",
     "hidden": "볼 수 없는 VM {{count}}개는 빼고 보입니다.",
-    "assumptions": "가정: 리더 뽑기 {{election}}초, 전원 끄기 확인 {{power}}초, VM 시작 {{start}}초, 노드 부팅 {{boot}}초, 게스트 종료 {{acpi}}초, 데몬 재시작 {{daemon}}초. 게스트 OS 부팅 시간은 넣지 않았습니다.",
+    "assumptions": "가정: 리더 뽑기 {{election}}초, 돌아온 노드가 일으킨 다시 뽑기 {{reelection}}초, 전원 끄기 확인 {{power}}초, VM 시작 {{start}}초, 노드 부팅 {{boot}}초, 게스트 종료 {{acpi}}초, 데몬 재시작 {{daemon}}초. 게스트 OS 부팅 시간은 넣지 않았습니다.",
     "secs": "{{secs}}초",
     "policy": {
       "freeze": "재부팅이라 HA VM을 끄고 이 노드에 묶어 둡니다(돌아오면 여기서 켬)",
@@ -95,6 +95,7 @@
       "self_fence": "{{node}}가 과반수와 끊긴 지 펜싱 시간이 지나 자기 HA VM을 끕니다: {{vms}}.",
       "leader_lost": "리더 {{node}}를 잃습니다.",
       "leader_elected": "{{node}}가 새 리더가 됩니다. 리스는 지금부터 다시 셉니다.",
+      "reelection": "{{node}}가 더 높은 임기로 돌아와 다시 뽑기를 일으킵니다 — 리스 갱신이 잠깐 멈추고 새 임기부터 다시 셉니다.",
       "no_quorum": "과반수가 없습니다 — 리더가 없고 아무 노드도 VM을 옮기지 않습니다.",
       "quorum_back": "과반수가 돌아옵니다.",
       "power_off_start": "리더가 {{node}}의 전원을 끕니다(전원 끄기 펜싱).",

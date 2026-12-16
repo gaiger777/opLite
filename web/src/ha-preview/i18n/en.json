@@ -79,7 +79,7 @@
     "vmDown": "Down for",
     "noVms": "No VMs are running.",
     "hidden": "{{count}} VMs you cannot see are left out.",
-    "assumptions": "Assumed: leader election {{election}} s, power-off confirmation {{power}} s, VM start {{start}} s, node boot {{boot}} s, guest shutdown {{acpi}} s, daemon restart {{daemon}} s. Guest OS boot time is not included.",
+    "assumptions": "Assumed: leader election {{election}} s, re-election forced by a returning node {{reelection}} s, power-off confirmation {{power}} s, VM start {{start}} s, node boot {{boot}} s, guest shutdown {{acpi}} s, daemon restart {{daemon}} s. Guest OS boot time is not included.",
     "secs": "{{secs}} s",
     "policy": {
       "freeze": "a reboot, so HA VMs stop and stay on this node (they start here when it returns)",
@@ -95,6 +95,7 @@
       "self_fence": "{{node}} has been cut off from the majority past its fencing time and stops its HA VMs: {{vms}}.",
       "leader_lost": "The leader {{node}} is lost.",
       "leader_elected": "{{node}} becomes the new leader. Leases are counted again from now.",
+      "reelection": "{{node}} comes back with a higher term and forces a re-election — lease renewals pause and leases are counted again from the new term.",
       "no_quorum": "No majority: there is no leader and no node moves VMs.",
       "quorum_back": "The majority is back.",
       "power_off_start": "The leader powers off {{node}} (power fencing).",

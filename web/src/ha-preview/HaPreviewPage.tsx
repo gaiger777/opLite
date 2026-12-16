@@ -280,6 +280,7 @@ function Result({ data }: { data: HaSimResponse }) {
       <p className="text-xs text-muted-foreground">
         {t("haPreview.assumptions", {
           election: a.election_secs,
+          reelection: a.reelection_secs,
           power: a.power_off_secs,
           start: a.vm_start_secs,
           boot: a.node_boot_secs,

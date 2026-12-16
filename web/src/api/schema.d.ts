@@ -16256,6 +16256,11 @@ export interface components {
             power_off_secs: number;
             /**
              * Format: int64
+             * @description 돌아온 노드가 일으킨 다시 뽑기(선거 제한 시간)
+             */
+            reelection_secs: number;
+            /**
+             * Format: int64
              * @description 옮긴 VM의 QEMU가 뜨기까지(게스트 부팅 빼고)
              */
             vm_start_secs: number;
@@ -16279,7 +16284,7 @@ export interface components {
          * @description 시간 줄의 사건 종류
          * @enum {string}
          */
-        HaSimEventKind: "fault" | "fault_end" | "lease_lost" | "lease_back" | "lease_loss_recorded" | "self_fence" | "leader_lost" | "leader_elected" | "no_quorum" | "quorum_back" | "power_off_start" | "power_off_confirmed" | "recover" | "recover_waiting" | "start_queued" | "started" | "restart_same_node" | "node_back" | "watchdog_reset" | "daemon_back" | "unstable" | "premigrate" | "shutdown_policy" | "migrate" | "check_failed" | "degraded" | "link_failover" | "double_run_risk";
+        HaSimEventKind: "fault" | "fault_end" | "lease_lost" | "lease_back" | "lease_loss_recorded" | "self_fence" | "leader_lost" | "leader_elected" | "reelection" | "no_quorum" | "quorum_back" | "power_off_start" | "power_off_confirmed" | "recover" | "recover_waiting" | "start_queued" | "started" | "restart_same_node" | "node_back" | "watchdog_reset" | "daemon_back" | "unstable" | "premigrate" | "shutdown_policy" | "migrate" | "check_failed" | "degraded" | "link_failover" | "double_run_risk";
         /** @description 계산에 쓴 노드 하나의 시간 */
         HaSimNode: {
             /** Format: int64 */

@@ -112,6 +112,9 @@ pub enum HaSimEventKind {
     LeaderLost,
     /// 새 리더(`node`)
     LeaderElected,
+    /// 끊겼던 투표 멤버(`node`)가 더 높은 임기로 돌아와 다시 뽑기를 일으킴 — 그동안 리스 갱신이 멈추고, 새 임기의
+    /// 리스 표는 비어 다시 센다(Raft pre-vote 없음)
+    Reelection,
     /// 어느 쪽도 과반수가 아님 — 리더가 없음
     NoQuorum,
     /// 과반수가 돌아옴
@@ -254,6 +257,8 @@ pub struct HaSimNode {
 pub struct HaSimAssumptions {
     /// Raft 새 리더 뽑기
     pub election_secs: u64,
+    /// 돌아온 노드가 일으킨 다시 뽑기(선거 제한 시간)
+    pub reelection_secs: u64,
     /// 전원 끄기와 꺼짐 확인
     pub power_off_secs: u64,
     /// 옮긴 VM의 QEMU가 뜨기까지(게스트 부팅 빼고)
