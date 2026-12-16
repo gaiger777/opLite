@@ -6,6 +6,7 @@
       "connect": "연결",
       "security": "보안",
       "general": "일반",
+      "updates": "업데이트",
       "notifications": "알림 받을 곳",
       "login": "로그인·2단계 인증",
       "certificates": "인증서",
@@ -308,6 +309,158 @@
     "changed": "바꿈",
     "changedOnly": "바꾼 것만",
     "changedNone": "이 화면의 설정은 모두 기본값입니다.",
-    "chapterEmpty": "아직 여기서 정할 것이 없습니다 — 모든 노드가 그 기능을 알면 보입니다."
+    "chapterEmpty": "아직 여기서 정할 것이 없습니다 — 모든 노드가 그 기능을 알면 보입니다.",
+    "upgrade": {
+      "title": "클러스터 업그레이드",
+      "sub": "노드를 하나씩",
+      "intro": "노드를 하나씩 유지보수로 바꾸고 VM을 옮긴 뒤 패키지를 올리고 다시 켜고, 건강을 확인하고 유지보수를 풉니다. 위트니스를 처음, 리더를 마지막에 올립니다. 리더가 바뀌어도 이어 갑니다.",
+      "last": "지난 업그레이드",
+      "packages": "패키지",
+      "packagesApt": "apt로 올리기",
+      "packagesSkip": "이미 올림(다시 켜기·확인만)",
+      "restart": "다시 켜기",
+      "restartMode": {
+        "auto": "자동(커널이 바뀌면 재부팅)",
+        "daemon": "orbivisord만",
+        "reboot": "호스트 재부팅"
+      },
+      "moveBack": "끝나면 옮긴 VM 되돌리기",
+      "allowNoMargin": "투표 노드가 셋 미만이어도 진행(다시 켜는 동안 과반 없음)",
+      "preview": "계획 보기",
+      "planning": "계획 세우는 중…",
+      "start": "업그레이드 시작",
+      "confirmTitle": "클러스터 업그레이드를 시작할까요?",
+      "confirmText": "노드 {{nodes}}대를 차례로 올립니다(예상 {{eta}}). 진행 중에 일시정지·중단할 수 있습니다.",
+      "newest": "최신",
+      "eta": "예상 {{eta}}",
+      "canStart": "시작할 수 있음",
+      "blocked": "막힘 — 점검을 보세요",
+      "level": {
+        "ok": "통과",
+        "warning": "주의",
+        "blocking": "막음"
+      },
+      "role": {
+        "leader": "리더",
+        "witness": "위트니스",
+        "node": "노드"
+      },
+      "reboot": "재부팅",
+      "daemon": "데몬만",
+      "skipped": "건너뜀",
+      "noVms": "옮길 VM 없음",
+      "vmAction": "{{name}} 처리",
+      "action": {
+        "live": "라이브 이동",
+        "cold": "꺼서 옮기기",
+        "stay": "잠깐 멈춤",
+        "skip": "건너뛰기(노드 그대로)"
+      },
+      "state": {
+        "running": "진행 중",
+        "paused": "일시정지",
+        "blocked": "멈춤(확인 필요)",
+        "aborting": "중단 중",
+        "succeeded": "끝남",
+        "aborted": "중단됨"
+      },
+      "nodeState": {
+        "pending": "대기",
+        "running": "진행 중",
+        "done": "끝",
+        "failed": "실패",
+        "skipped": "건너뜀"
+      },
+      "step": {
+        "maintenance": "유지보수",
+        "evacuate": "비우기",
+        "packages": "패키지",
+        "restart": "다시 켜기",
+        "health": "건강 확인",
+        "exit_maintenance": "유지보수 풀기",
+        "move_back": "되돌리기",
+        "done": "끝"
+      },
+      "steps": "단계",
+      "moved": "VM {{count}}대 옮김",
+      "pausing": "이 단계 뒤 멈춤",
+      "do": {
+        "pause": "일시정지",
+        "resume": "이어 가기",
+        "abort": "중단",
+        "retry": "다시 시도",
+        "skip": "이 노드 건너뛰기"
+      },
+      "confirm": {
+        "abort": {
+          "title": "업그레이드를 중단할까요?",
+          "text": "하던 단계를 끝내고 지금 노드의 유지보수를 풉니다. 이미 올린 노드는 그대로입니다."
+        },
+        "skip": {
+          "title": "이 노드를 건너뛸까요?",
+          "text": "유지보수를 풀고 다음 노드로 갑니다. 이 노드는 옛 판으로 남습니다."
+        },
+        "pause": {
+          "title": "",
+          "text": ""
+        },
+        "resume": {
+          "title": "",
+          "text": ""
+        },
+        "retry": {
+          "title": "",
+          "text": ""
+        }
+      }
+    },
+    "migration": {
+      "title": "라이브 마이그레이션",
+      "limits": "동시 이동과 대역폭",
+      "limitsShort": "노드마다·클러스터 전체에서 함께 도는 이동 수와 이동이 쓰는 대역폭 비율. 몫이 VM의 메모리 변경 속도 × 1.5보다 작으면 줄을 섭니다.",
+      "limitsValue": "보내기 {{send}} · 받기 {{receive}} · 전체 {{cluster}} · {{pct}}%",
+      "send": "노드당 보내기",
+      "sendHelp": "1–16, 기본 2",
+      "receive": "노드당 받기",
+      "receiveHelp": "1–16, 기본 2",
+      "cluster": "클러스터 전체",
+      "clusterHelp": "1–256, 비우면 노드 수",
+      "pct": "대역폭 비율(%)",
+      "pctHelp": "10–100, 기본 80",
+      "auto": "자동",
+      "network": "이동망",
+      "networkShort": "이동에 쓸 클러스터 링크(CIDR)와 그 속도. 비우면 지금 클러스터 링크입니다.",
+      "clusterLink": "클러스터 링크",
+      "cidr": "이동망 CIDR",
+      "cidrHelp": "예: 10.0.1.0/24 — 노드 인증서에 이름이 있는 링크만",
+      "link": "링크 속도(Mb/s)",
+      "linkHelp": "100–400000, 비우면 인터페이스 속도(모르면 1000)",
+      "now": "지금 이동",
+      "none": "도는 이동이 없습니다.",
+      "vm": "VM",
+      "state": "상태",
+      "dirty": "변경 속도",
+      "share": "몫",
+      "eta": "남은 시간",
+      "running": "보내는 중",
+      "waiting": "줄 {{position}}번 ({{reason}})",
+      "wait": {
+        "measuring": "재는 중",
+        "source_busy": "보내는 노드 바쁨",
+        "target_busy": "받는 노드 바쁨",
+        "cluster_busy": "클러스터 한도",
+        "reserved": "몫 모자람"
+      },
+      "linkLine": "{{name}} {{mbps}}Mb/s{{assumed}} · 칸당 {{slot}}",
+      "assumed": "(어림)",
+      "errors": {
+        "send": "1에서 16 사이의 정수를 넣으세요.",
+        "receive": "1에서 16 사이의 정수를 넣으세요.",
+        "cluster": "1에서 256 사이의 정수를 넣으세요.",
+        "pct": "10에서 100 사이의 정수를 넣으세요.",
+        "network": "10.0.1.0/24 같은 CIDR을 넣으세요.",
+        "link": "100에서 400000 사이의 정수를 넣으세요."
+      }
+    }
   }
 }

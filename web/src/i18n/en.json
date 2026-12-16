@@ -415,6 +415,7 @@
     "securityBaseline": "Security check",
     "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance",
     "activityAll": "Timeline",
+    "settingsUpdates": "Updates",
     "settingsHa": "High availability",
     "settingsResources": "Resources & CPU",
     "settingsHardening": "Lockdown & host trust",

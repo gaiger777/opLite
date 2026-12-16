@@ -26,7 +26,7 @@ interface Entry {
 export const ROW_CHAPTER: Record<string, string> = {
   telemetry: "/settings",
   telemetryEndpoint: "/settings",
-  channel: "/settings",
+  channel: "/settings/updates",
   prometheus: "/settings",
   haReserve: "/settings/ha",
   shutdown: "/settings/ha",

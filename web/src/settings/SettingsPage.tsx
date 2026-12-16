@@ -14,10 +14,12 @@ import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
 import { loadEnergyStrings } from "@/energy/strings";
 import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
 import { trustCapable } from "@/nodes/trust";
+import { ClusterUpgradeSection } from "@/settings/ClusterUpgradeSection";
 import { SaveBar, SettingsDraftProvider } from "@/settings/draft";
 import { HaSection } from "@/settings/HaSection";
 import { HostTrustSection } from "@/settings/HostTrustSection";
 import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
+import { MigrationSection } from "@/settings/MigrationSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
 import { revealSetting, SettingsSearch } from "@/settings/SettingsSearch";
@@ -112,9 +114,11 @@ function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
 
 /** 설정 장(계획 110-9, 설계 D6 — 긴 한 화면을 주제별 짧은 화면으로): 주소 → 그 장의 카드 */
 export const CHAPTERS = {
-  "/settings": ["general", "updates", "monitoring", "energy-carbon", "energy-dpm"],
+  "/settings": ["general", "monitoring", "energy-carbon", "energy-dpm"],
+  // 업데이트 채널과 클러스터 업그레이드(계획 118)
+  "/settings/updates": ["updates", "cluster-upgrade"],
   "/settings/ha": ["ha", "quorum"],
-  "/settings/resources": ["overcommit", "cpu"],
+  "/settings/resources": ["overcommit", "cpu", "migration"],
   "/settings/hardening": ["lockdown", "host-trust"],
 } as const;
 export type Chapter = keyof typeof CHAPTERS;
@@ -151,8 +155,9 @@ function useRowCounts(root: HTMLElement | null) {
 }
 
 /**
- * 설정의 장 하나(계획 80-8 — 설계 §6, 계획 110-9 — 설계 D6): 일반(`/settings` — 처음 설정 도우미·보고·업데이트·모니터링·에너지),
- * 고가용성(`/settings/ha` — HA·과반), 자원·CPU(`/settings/resources` — 할당 한도·CPU 모델), 잠금·호스트 신뢰
+ * 설정의 장 하나(계획 80-8 — 설계 §6, 계획 110-9 — 설계 D6): 일반(`/settings` — 처음 설정 도우미·보고·모니터링·에너지),
+ * 업데이트(`/settings/updates` — 채널·클러스터 업그레이드, 계획 118), 고가용성(`/settings/ha` — HA·과반), 자원·CPU
+ * (`/settings/resources` — 할당 한도·CPU 모델·이동 입장 제어), 잠금·호스트 신뢰
  * (`/settings/hardening`). 카드 안 줄(현재 값·기본값/권장/바꿈 배지·바꾸기), 아래 저장 막대 하나, 설정 찾기(`/` — 다른 장의 줄이면
  * 그 장으로 가서 연다), "바꾼 것만"(`?changed=1` — 기본값과 다른 줄만). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고
  * admin만 바꾼다. 구독은 따로 화면이다.
@@ -257,10 +262,12 @@ export function SettingsPage() {
         >
           {has("general") && <TelemetrySection write={write} order={1} />}
           {has("updates") && <UpdatesSection write={write} order={2} />}
+          {has("cluster-upgrade") && <ClusterUpgradeSection write={write} />}
           {has("ha") && <HaSection write={write} order={3} />}
           {has("quorum") && <VotersSection write={write} order={4} />}
           {has("overcommit") && <OvercommitSection write={write} order={5} />}
           {has("cpu") && <CpuSettingsSection write={write} order={6} />}
+          {has("migration") && <MigrationSection write={write} order={11} />}
           {has("monitoring") && <PrometheusSection write={write} order={7} />}
           {has("energy-carbon") && <EnergySlot write={write} order={8} />}
           {has("lockdown") && <LockdownSlot write={write} order={9} />}

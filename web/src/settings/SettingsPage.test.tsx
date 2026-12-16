@@ -63,7 +63,7 @@ it("saves a changed update channel from the save bar with the revision it read",
       return HttpResponse.json({ ...DEFAULT, revision: 12, spec: { updates: body.updates } });
     }),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   const stable = within(updates).getByRole("radio", { name: /^Stable/ });
   expect(stable).toBeChecked();
@@ -97,7 +97,7 @@ it("keeps newer settings that arrived while saving", async () => {
       });
     }),
   );
-  page.queryClient = renderPage(<SettingsPage />).queryClient;
+  page.queryClient = renderPage(<SettingsPage />, { path: "/settings/updates" }).queryClient;
   const updates = await card("Updates");
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
   await saveAll();
@@ -114,7 +114,7 @@ it("says on the card and the bar why the settings could not be saved", async () 
       HttpResponse.json({ code: "revision_mismatch", message: "stale" }, { status: 412 }),
     ),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
   await saveAll();
@@ -130,19 +130,19 @@ it("says on the card and the bar why the settings could not be saved", async () 
 
 it("asks before leaving the page with unsaved changes (review C5)", async () => {
   server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
-  const { router } = renderPage(<SettingsPage />, { path: "/settings" });
+  const { router } = renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
   expect(bar()).toHaveTextContent("1 change — Update channel");
   // 같은 화면 안(카드로 가기)은 묻지 않는다
-  await act(() => router.navigate("/settings#card-updates"));
+  await act(() => router.navigate("/settings/updates#card-updates"));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   // 다른 화면으로 가려면 묻는다 — 남으면 고친 값이 그대로
   await act(() => router.navigate("/settings/notifications"));
   const ask = await screen.findByRole("alertdialog", { name: "1 unsaved change" });
   expect(ask).toHaveTextContent("Update channel");
   await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
-  expect(router.state.location.pathname).toBe("/settings");
+  expect(router.state.location.pathname).toBe("/settings/updates");
   expect(bar()).toHaveTextContent("1 change");
   // 버리고 떠나기
   await act(() => router.navigate("/settings/notifications"));
@@ -159,9 +159,9 @@ it("saves the changed cards in order and shows which one failed", async () => {
     http.patch(apiUrl("/settings"), async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       sent.push({ ifMatch: request.headers.get("If-Match"), body });
-      if ("prometheus" in body) {
+      if ("voters" in body) {
         return HttpResponse.json(
-          { code: "cluster_upgrading", message: "node-b does not support metrics-history" },
+          { code: "cluster_upgrading", message: "node-b does not support voter limits" },
           { status: 409 },
         );
       }
@@ -169,41 +169,49 @@ it("saves the changed cards in order and shows which one failed", async () => {
       return HttpResponse.json({ ...DEFAULT, ...current });
     }),
   );
-  renderPage(<SettingsPage />);
-  const monitoring = await card("Monitoring");
-  // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다(고가용성은 계획 110-9부터 다른 장).
-  await userEvent.click(within(monitoring).getByRole("switch", { name: "Prometheus" }));
-  const updates = await card("Updates");
-  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
-  expect(bar()).toHaveTextContent("2 changes — Update channel, Prometheus");
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다.
+  const quorum = await card("Cluster quorum");
+  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
+  const ha = await card("High availability");
+  const row = ha.querySelector<HTMLElement>('[data-setting="shutdown"]')!;
+  await userEvent.click(
+    within(row).getByRole("button", { name: "Change HA VMs on host shutdown" }),
+  );
+  await userEvent.selectOptions(within(row).getByLabelText("HA VMs on host shutdown"), "migrate");
+  expect(bar()).toHaveTextContent(/^2 changes/);
   await saveAll();
-  expect(await within(monitoring).findByRole("alert")).toHaveTextContent(
-    "The cluster is being upgraded: node-b does not support metrics-history",
+  expect(await within(quorum).findByRole("alert")).toHaveTextContent(
+    "The cluster is being upgraded: node-b does not support voter limits",
   );
   // 카드마다 PATCH 하나, 앞 저장의 revision을 이어 쓴다.
   expect(sent).toEqual([
-    { ifMatch: "0", body: { updates: { channel: "testing" } } },
-    { ifMatch: "1", body: { prometheus: { enabled: true } } },
+    { ifMatch: "0", body: { shutdown_policy: "migrate" } },
+    { ifMatch: "1", body: { voters: 3 } },
   ]);
   expect(within(bar()).getByRole("alert")).toHaveTextContent(
-    "Could not save: Monitoring. See the error on the card. Updates saved.",
+    "Could not save: Cluster quorum. See the error on the card. High availability saved.",
   );
-  expect(bar()).toHaveTextContent("1 change — Prometheus");
-  expect(within(updates).queryByText("Not saved")).not.toBeInTheDocument();
-  expect(within(monitoring).getByText("Not saved")).toBeInTheDocument();
+  expect(bar()).toHaveTextContent("1 change — Voting members");
+  expect(within(ha).queryByText("Not saved")).not.toBeInTheDocument();
+  expect(within(quorum).getByText("Not saved")).toBeInTheDocument();
 });
 
 it("reverts every changed card from the save bar", async () => {
   server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
-  renderPage(<SettingsPage />);
-  const updates = await card("Updates");
-  await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
-  const monitoring = await card("Monitoring");
-  await userEvent.click(within(monitoring).getByRole("switch", { name: "Prometheus" }));
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const ha = await card("High availability");
+  const row = ha.querySelector<HTMLElement>('[data-setting="shutdown"]')!;
+  await userEvent.click(
+    within(row).getByRole("button", { name: "Change HA VMs on host shutdown" }),
+  );
+  await userEvent.selectOptions(within(row).getByLabelText("HA VMs on host shutdown"), "migrate");
+  const quorum = await card("Cluster quorum");
+  await userEvent.click(within(quorum).getByRole("radio", { name: "3" }));
   expect(bar()).toHaveTextContent("2 changes");
   await userEvent.click(within(bar()).getByRole("button", { name: "Revert" }));
-  expect(within(updates).getByRole("radio", { name: /^Stable/ })).toBeChecked();
-  expect(within(monitoring).getByRole("switch", { name: "Prometheus" })).not.toBeChecked();
+  expect(within(quorum).getByRole("radio", { name: "5" })).toBeChecked();
+  expect(row).toHaveTextContent("Conditional");
   expect(screen.queryByRole("region", { name: "Save bar" })).not.toBeInTheDocument();
 });
 
@@ -213,12 +221,13 @@ it("shows the settings read-only to everyone but admins", async () => {
       HttpResponse.json({ ...DEFAULT, revision: 3, spec: { updates: { channel: "testing" } } }),
     ),
   );
-  renderPage(<SettingsPage />, { as: VIEWER });
+  renderPage(<SettingsPage />, { path: "/settings/updates", as: VIEWER });
   const updates = await card("Updates");
   expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeChecked();
   expect(within(updates).getByRole("radio", { name: /^Testing/ })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /^Change / })).not.toBeInTheDocument();
-  expect(screen.getByRole("switch", { name: "Prometheus" })).toBeDisabled();
+  // 업그레이드 카드는 계획만 볼 수 있다(시작 단추 없음)
+  expect(await card("Cluster upgrade")).toBeInTheDocument();
   expect(screen.getByText("Only administrators can change the settings.")).toBeInTheDocument();
   // 도우미는 바꿀 수 있는 사람에게만
   expect(screen.queryByRole("region", { name: "Setup guide" })).not.toBeInTheDocument();
@@ -235,7 +244,7 @@ it("lets admins pick enterprise only with an active subscription", async () => {
       return HttpResponse.json({ ...DEFAULT, revision: 2, spec: { updates: body.updates } });
     }),
   );
-  const { unmount, queryClient } = renderPage(<SettingsPage />);
+  const { unmount, queryClient } = renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   await vi.waitFor(() => expect(queryClient.getQueryData(SUBSCRIPTION_KEY)).toBeDefined());
   expect(within(updates).getByRole("radio", { name: /^Enterprise/ })).toBeDisabled();
@@ -244,7 +253,7 @@ it("lets admins pick enterprise only with an active subscription", async () => {
   ).toHaveAccessibleDescription(/Enterprise needs an active subscription key\./);
   unmount();
   server.use(http.get(apiUrl("/subscription"), () => HttpResponse.json(ACTIVE)));
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
   // 구독을 읽으면 enterprise를 고를 수 있다.
   const again = await card("Updates");
   const enterprise = within(again).getByRole("radio", { name: /^Enterprise/ });
@@ -264,7 +273,7 @@ it("explains when the enterprise channel needs a subscription", async () => {
       ),
     ),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   const enterprise = within(updates).getByRole("radio", { name: /^Enterprise/ });
   await vi.waitFor(() => expect(enterprise).toBeEnabled());
@@ -285,7 +294,7 @@ it("says when another settings change is in progress", async () => {
       ),
     ),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/updates" });
   const updates = await card("Updates");
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
   await saveAll();
@@ -771,6 +780,7 @@ it("lists only real screens in the table of contents", async () => {
   const links = within(toc).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["General", "/settings"],
+    ["Updates", "/settings/updates"],
     ["High availability", "/settings/ha"],
     ["Resources & CPU", "/settings/resources"],
     ["Subscription", "/settings/subscription"],
@@ -870,7 +880,10 @@ it("still scrolls to a section from an old deep link (/settings#card-updates)", 
     scrolled.push(this.id);
   };
   try {
-    renderPage(<SettingsPage />, { path: "/settings", url: "/settings#card-updates" });
+    renderPage(<SettingsPage />, {
+      path: "/settings/*",
+      url: "/settings#card-updates",
+    });
     await card("Updates");
     await waitFor(() => expect(scrolled).toContain("card-updates"));
   } finally {

@@ -218,6 +218,7 @@ it.each([
     "Certificates",
     [
       "General",
+      "Updates",
       "High availability",
       "Resources & CPU",
       "Subscription",

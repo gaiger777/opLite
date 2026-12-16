@@ -50,6 +50,8 @@ export const VIEW_KINDS = [
   "network-zone",
   // 계획 108: 복구 시험(스케줄러가 시도의 진행을 status에 쓴다)
   "recovery-check",
+  // 계획 118: 클러스터 업그레이드(리더 관리자가 노드마다 단계를 status에 쓴다)
+  "cluster-upgrade",
 ] as const;
 export type ViewKind = (typeof VIEW_KINDS)[number];
 
@@ -92,6 +94,7 @@ export const REFRESH_ON: Partial<Record<ViewKind | WatchKind, readonly (readonly
   "network-zone": [["network-zones"]],
   // 계획 108: 복구 시험 목록(백업의 부팅 결과 `boot_check`는 백업 사건으로 따로 온다)
   "recovery-check": [["recovery-checks"]],
+  "cluster-upgrade": [["cluster-upgrades"]],
   network: [["network-topology"], ["load-balancers"], ["network-zones"], ...INVENTORY],
   vm: [["network-topology"], ["floating-ips"], ...INVENTORY],
   "storage-pool": INVENTORY,

@@ -131,7 +131,7 @@ it("refuses thresholds too close together", async () => {
 it("hides the energy cards on a cluster that does not know them", async () => {
   setup([node("n1", "node-a", FEATURES), node("n2", "node-b", [])]);
   renderPage(<SettingsPage />);
-  await screen.findByRole("region", { name: /Telemetry|Updates/ });
+  await screen.findByRole("region", { name: "Monitoring" });
   expect(screen.queryByRole("region", { name: "Carbon" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Power management (DPM)" })).not.toBeInTheDocument();
 });
