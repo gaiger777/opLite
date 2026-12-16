@@ -477,7 +477,9 @@ async fn without_a_complete_replica_the_vm_does_not_start() {
         s.start().await;
         let vm = s
             .env
-            .wait(s.vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
+            .wait(s.vm.id, "failed", |v| {
+                v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
+            })
             .await;
         assert_eq!(
             vm.status.last_error.as_deref(),

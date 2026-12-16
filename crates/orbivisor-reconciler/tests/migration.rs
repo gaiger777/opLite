@@ -448,7 +448,9 @@ async fn crash_while_held_follows_the_restart_policy() {
     handle.end_migration(vm.id);
 
     let got = env
-        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
+        .wait(vm.id, "failed", |v| {
+            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
+        })
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(got.status.last_error.as_deref(), Some("VM crashed"));
