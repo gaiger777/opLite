@@ -4322,6 +4322,7 @@
     "bulk": "일괄 동작",
     "peek": "미리 보기",
     "peekNamed": "{{name}} 미리 보기",
+    "closeDetail": "상세 닫기",
     "views": "보기",
     "allRows": "전체",
     "viewName": "보기 이름",

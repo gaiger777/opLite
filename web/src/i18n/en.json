@@ -4322,6 +4322,7 @@
     "bulk": "Bulk actions",
     "peek": "Preview",
     "peekNamed": "Preview {{name}}",
+    "closeDetail": "Close details",
     "views": "Views",
     "allRows": "All",
     "viewName": "View name",

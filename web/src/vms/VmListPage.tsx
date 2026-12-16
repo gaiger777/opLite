@@ -560,6 +560,8 @@ export function VmListPage() {
         bulk={actions.length > 0 || mover ? bulkBar : undefined}
         rowHref={(vm) => `/vms/${encodeURIComponent(vm.name)}`}
         peek={(vm) => <VmPeek vm={vm} nodeName={nodeName} />}
+        // 넓은 창: 줄을 누르면 목록 옆에 상세 판(계획 110-5)
+        dock
         expand={false}
         defaultSort={DEFAULT_SORT}
         toolbarEnd={live && <UsageSwitch on={usageOn} onChange={setUsageOn} />}
