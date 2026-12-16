@@ -864,10 +864,56 @@ orbivisorctl node maintenance node1 on   # VM은 옮기지 않고 배치만 막�
   [에너지와 전원 관리](energy.md#손으로-대기깨우기).
 - **GPU VM(계획 94).** 라이브로 옮기지 못하므로 VM의 이동 정책대로 한다 — `block`(기본)이면 남기고 "N GPU VM(s) block the drain: …"로 실패, `restart`면
   꺼서 옮겨(`vm-move-cold`) 다른 GPU 노드에서 켬, `stop`이면 끔. 비우기 대화상자에서 그 노드 GPU VM의 정책을 한 번에 바꾼다([GPU](gpu.md#옮기기-이동-정책과-꺼서-옮기기)).
+- **함께 옮기기(계획 118).** 비우기는 노드당 보내기 수(설정 `migration.send`, 기본 2)만큼 함께 옮긴다. 차례는 HA 우선순위가
+  높은 VM, 그다음 메모리가 작은 VM이다. 친화 묶음·GPU·기밀 VM은 혼자 옮긴다. 각 이동은 [이동 입장 제어](vms.md#이동-입장-제어)를
+  거친다 — 몫이 모자라면 줄을 서고, 줄 선 이동이 받을 노드의 자리를 미리 잡아 두 VM이 한 노드의 같은 자리를 노리지 않는다.
 - **한계.** 로컬 디스크 VM은 같은 이름의 풀로만 옮기고 스냅샷이 있으면 옮기지 못한다. 디스크 복사는 오래 걸릴 수 있다.
-  한 번에 하나씩 옮기고, 진행률은 각 `vm-migrate` 작업으로 본다. 유지보수가 끝나도 VM을 원래 노드로 되돌리지 않는다. 옮기지
-  못한 VM을 끄는 선택과 롤링 업그레이드 자동화(노드를 차례로 비우고 올리고 재부팅)는 없다. 볼륨 만들기·백업 같은
-  작업의 노드 고르기는 유지보수를 보지 않는다.
+  진행률은 각 `vm-migrate` 작업으로 본다. 손으로 한 비우기는 유지보수가 끝나도 VM을 원래 노드로 되돌리지 않는다(클러스터
+  업그레이드는 "되돌리기"를 고를 수 있다 — 아래). 볼륨 만들기·백업 같은 작업의 노드 고르기는 유지보수를 보지 않는다.
+
+## 클러스터 업그레이드
+
+노드를 하나씩 유지보수로 바꾸고 VM을 옮긴 뒤 패키지를 올리고 다시 켜고, 건강을 확인하고 유지보수를 푼다(vSphere Lifecycle
+Manager의 롤링 업데이트와 같은 자리, 계획 118). 리더가 지휘하고 상태는 클러스터 기록(`cluster-upgrade` 종류)에 있으므로 리더가
+바뀌어도 새 리더가 이어 간다. 위트니스를 처음, 리더를 마지막에 올린다.
+
+```bash
+orbivisorctl cluster upgrade check                     # 사전 점검과 기본 계획(노드 차례, 노드마다 VM이 갈 곳·예상 시간)
+orbivisorctl cluster upgrade preview --restart daemon --vm db=cold --vm build=skip
+orbivisorctl cluster upgrade start --wait              # 노드 단계가 바뀔 때마다 stderr에 "node2: restart" — 끝나지 않고 멈추면 종료 코드 1
+orbivisorctl cluster upgrade status                    # 가장 최근 것: 노드마다 상태·단계·전후 판·옮긴 VM 수·까닭
+orbivisorctl cluster upgrade pause|resume|abort        # 일시정지(하던 단계는 끝까지)·이어 가기·중단
+orbivisorctl cluster upgrade retry|skip                # 멈춘(실패한) 노드: 그 단계를 다시, 또는 그 노드를 건너뛰고 다음으로
+orbivisorctl cluster upgrade list
+```
+
+웹은 **설정 › 업데이트**의 "클러스터 업그레이드" 카드다: 고를 것(패키지·다시 켜기·되돌리기) → "계획 보기"(점검 목록, 노드 차례와
+역할, 노드마다 VM 줄 — 옮길 곳·메모리·예상 시간, 라이브로 못 옮기는 VM은 처리를 고르는 칸) → "업그레이드 시작". 도는 동안은 노드마다
+단계 막대(유지보수 → 비우기 → 패키지 → 다시 켜기 → 건강 확인 → 유지보수 풀기 → 되돌리기)와 일시정지·중단, 멈추면 다시 시도·
+이 노드 건너뛰기가 보인다. API는 `GET /api/v1/cluster-upgrades/check`, `POST …/preview`, `POST /api/v1/cluster-upgrades`(202),
+`GET …/cluster-upgrades[/{name}]`, `POST …/{name}/actions/pause|resume|abort|retry|skip`, `DELETE …/{name}`(끝난 것만)이다. 읽기는
+`cluster.read`, 만들기·동작은 admin.
+
+- **고를 것.** 패키지 `apt`(기본 — 노드 업그레이드 Task와 같은 `apt-get dist-upgrade`) 또는 `skip`(패키지는 이미 다른 방법으로
+  깔았다 — RPM·바이너리 복사 노드, 다시 켜기와 확인만). 다시 켜기 `auto`(기본 — 커널 패키지가 있으면 재부팅, 아니면 orbivisord만),
+  `daemon`, `reboot`. `--move-back`이면 노드를 올린 뒤 그 노드에서 옮겼던 VM을 되돌린다. VM별 처리(`--vm VM=…`): `live`(라이브 이동 —
+  기본), `cold`(꺼서 옮기기), `stay`(옮기지 않음 — 노드가 다시 켜지는 동안 그대로·재부팅이면 멈춤), `skip`(그 VM이 있는 노드를 올리지
+  않음).
+- **사전 점검.** 막음: 끝나지 않은 업그레이드(`upgrade_running`), 투표 노드가 셋보다 적음(`quorum_margin` — 다시 켜는 동안 과반이
+  없다, `--allow-no-quorum-margin`이면 주의로), 오프라인 노드, 업데이트 확인을 못 하는 노드(`apt`일 때), 도는 마이그레이션·비우기·
+  노드 업그레이드(`busy`), VM이 갈 곳 없음(`evacuation`), 비우면 HA 예비(`ha_reserve`)가 깨짐. 주의: 이미 유지보수인 노드, 지난 업데이트
+  확인 실패, 도는 백업, 판 건너뛰기(`version_skip`), 노드마다 다른 데이터 형식(`data_format` — 지난 업그레이드가 덜 끝남), 라이브로 못 옮기는
+  VM(`unmovable_vms` — GPU·기밀·노드 로컬 ISO·macOS HVF 노드: 처리를 고른다). 막는 점검이 있으면 시작은 **409**
+  `upgrade_precheck_failed`(`details.checks`에 점검 목록)다.
+- **노드마다.** 유지보수 → 비우기(위 "노드 유지보수와 비우기" — VM별 처리를 따른다) → 패키지 → 다시 켜기(Task `node-restart`:
+  `systemd-run`으로 2초 뒤 `systemctl restart orbivisord` 또는 `systemctl reboot`) → 건강 확인(노드가 온라인이고 다시 켜진 시각
+  `status.started_at`이 바뀌었고 판과 기능을 다시 알림 — 연달아 두 번) → 유지보수 풀기 → (고르면) 되돌리기. 한 단계가 실패하면 그
+  노드에서 멈추고(`blocked`) 사람을 기다린다 — 고친 뒤 다시 시도하거나 건너뛰거나 중단한다. 중단은 하던 단계를 끝내고 지금 노드의
+  유지보수를 푼다. 끝나면 감사 기록 `cluster-upgrade.finish`에 한 줄 요약("3 node(s) upgraded, … VM(s) moved")이 남는다.
+- **섞인 판.** 업그레이드는 모든 노드가 기능 `cluster-upgrade`를 알릴 때만 시작한다(아니면 **409** `cluster_upgrading`) — 이 기능이 처음
+  들어간 판으로는 손으로(`node drain`·`node upgrade`) 올린다.
+- **한계.** 위트니스는 실행기가 없어 지휘하지 않는다 — 판만 보고 건너뛰므로 직접 올린다. 리더가 다시 켜기 Task를 낸 직후 바뀌면 드물게
+  다시 켜기가 두 번 일어날 수 있다. 업그레이드 도중 새로 생긴 VM의 처리는 기본(`live`)이다.
 
 ## 클러스터 CPU 기준
 

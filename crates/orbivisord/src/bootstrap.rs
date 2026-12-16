@@ -1485,6 +1485,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1598,6 +1599,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1730,6 +1732,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2041,8 +2044,11 @@ pub(crate) mod tests {
                     "backup-api",
                     "image-library",
                     "ha-flap",
+                    "cluster-upgrade",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
+                started_at: Some(process_started_at()),
+                data_format: Some(crate::data_format::DATA_FORMAT),
                 ..NodeStatus::default()
             }
         );
