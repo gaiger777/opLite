@@ -21,6 +21,7 @@ use orbivisor_cluster::watch::{Watch, WatchError, WatchEvent};
 use orbivisor_cluster::{Cluster, Typed};
 use orbivisor_types::alert::hw;
 use orbivisor_types::alert::sdn::{SdnFinding, SdnInputs, SdnObservations};
+use orbivisor_types::alert::silence::{AlertSilence, AlertSilenceSpec, silenced_by};
 use orbivisor_types::alert::tree::Match;
 use orbivisor_types::alert::{
     ActiveAlert, AlertCondition, AlertRule, AlertRuleSpec, AlertRuleStatus, AlertState,
@@ -154,6 +155,7 @@ async fn run(state: Arc<AppState>, config: AlertEngineConfig, mut stop: oneshot:
         hw_events_seen: HashMap::new(),
         ha_observed_seen: HashMap::new(),
         runway: Runway::default(),
+        silenced: HashMap::new(),
     };
     let mut watch = engine.subscribe(true);
     let mut interval = tokio::time::interval(config.tick);
@@ -220,6 +222,9 @@ struct Engine {
     ha_observed_seen: HashMap<Uuid, u64>,
     /// `capacity_runway`(계획 81)의 예측(리더일 때)
     runway: Runway,
+    /// 무음(계획 111-2)이 첫 알림을 삼킨 울리는 경보(경보 키 → 규칙 id). 무음이 끝났는데 아직 울리면 곧바로 알리고, 그 해제는
+    /// 보내지 않는다(알린 적이 없다). 메모리에만 — 다시 켜거나 리더가 바뀌면 다음 반복 알림까지 기다린다.
+    silenced: HashMap<String, Uuid>,
 }
 
 /// 리더가 `capacity_runway`에 쓰는 예측: 마지막으로 받은 것, 받는 중인 작업, 다음에 받을 때
@@ -472,6 +477,52 @@ impl Engine {
         };
         self.node_rules(now, &rules, &nodes).await;
         self.leader_rules(now, &nodes).await;
+        self.release_silenced(now);
+    }
+
+    /// 무음이 첫 알림을 삼킨 경보 가운데 무음이 끝났는데 아직 울리는 것을 지금 알린다(계획 111-2). 그새 해제됐거나 규칙이
+    /// 꺼지거나 사라졌으면 잊는다.
+    fn release_silenced(&mut self, now: i64) {
+        if self.silenced.is_empty() {
+            return;
+        }
+        let Ok((_, rules)) = self.cluster().list::<AlertRuleSpec>() else {
+            return;
+        };
+        let silences = self.silences();
+        let mine = self.book.snapshot().active;
+        let mut out = Vec::new();
+        self.silenced.retain(|key, rule_id| {
+            let Some(rule) = rules.iter().find(|r| r.id == *rule_id && r.spec.enabled) else {
+                return false;
+            };
+            let Some(alert) = mine
+                .iter()
+                .chain(&rule.status.active)
+                .find(|a| a.key() == *key && a.state == AlertState::Firing)
+            else {
+                return false;
+            };
+            if silenced_by(&silences, &rule.name, &alert.subject, now).is_some() {
+                return true;
+            }
+            out.push(Pending {
+                rule: rule.clone(),
+                alert: alert.clone(),
+                state: NotificationState::Firing,
+                detail: None,
+            });
+            false
+        });
+        self.send(out, now);
+    }
+
+    /// 무음 목록(읽지 못하면 비었다 — 알림을 보낸다)
+    fn silences(&self) -> Vec<AlertSilence> {
+        self.cluster()
+            .list::<AlertSilenceSpec>()
+            .map(|(_, s)| s)
+            .unwrap_or_default()
     }
 
     /// 이 노드가 평가하는 상태 규칙
@@ -2198,13 +2249,27 @@ impl Engine {
         }
     }
 
-    /// 알림을 규칙의 대상마다 대기열에 넣는다.
-    fn send(&self, out: Vec<Pending>, now: i64) {
+    /// 알림을 규칙의 대상마다 대기열에 넣는다. 켜진 무음(계획 111-2)에 맞는 알림은 보내지 않는다 — 울림의 첫 알림을
+    /// 삼켰으면 기억해 두고([`Self::release_silenced`]), 알린 적 없는 경보의 해제는 보내지 않는다.
+    fn send(&mut self, out: Vec<Pending>, now: i64) {
         if out.is_empty() {
             return;
         }
+        let silences = self.silences();
         let cluster = cluster_name(self.cluster());
         for p in out {
+            let key = p.alert.key();
+            if p.state == NotificationState::Resolved && self.silenced.remove(&key).is_some() {
+                continue;
+            }
+            if let Some(s) = silenced_by(&silences, &p.rule.name, &p.alert.subject, now) {
+                if p.state == NotificationState::Firing {
+                    self.silenced.insert(key, p.rule.id);
+                }
+                tracing::debug!(rule = %p.rule.name, subject = %p.alert.subject.label(),
+                    silence = %s.name, "an alert notification is silenced");
+                continue;
+            }
             let n = Arc::new(Notification {
                 cluster: cluster.clone(),
                 state: p.state,

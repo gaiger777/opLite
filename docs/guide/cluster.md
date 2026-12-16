@@ -1706,6 +1706,34 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
   리더가 같은 여덟을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
 
+### 경보 무음
+
+정한 시간 동안 맞는 경보의 **알림만** 보내지 않는다(계획 111-2 — Alertmanager의 silence, vSphere의 "알람 동작 끄기"). 평가는
+그대로이고 경보는 화면·`alert list`에 보이며 `silenced_by`(무음 이름)가 붙는다. 유지 보수 모드(노드의 평가를 끔)와 달리 규칙·대상을
+골라 막고, 끝나는 때가 있어 잊고 둬도 풀린다.
+
+```bash
+orbivisorctl alert silence add kernel-0112 --for 2h --comment "svc01 kernel update" --node svc01
+orbivisorctl alert silence add noisy-cpu --for 1d --comment "batch job" --rule cpu-hot --kind vm --subject etl-1
+orbivisorctl alert silence add weekend --for 2d --start-in 12h --comment "DC power work"
+orbivisorctl alert silence list          # NAME STATE(active·pending·ended) STARTS ENDS MATCH BY COMMENT
+orbivisorctl alert silence end kernel-0112
+```
+
+- **맞춤.** `rules`(규칙 이름)·`subject_kind`(`node`·`vm`·`pool` …)·`subjects`(대상 이름, 포트·부품 경보는 `노드/포트`도)·`nodes`(그 일이
+  난 노드 — 노드를 모르는 클러스터 경보는 노드를 고른 무음에 맞지 않음). 빈 칸은 모두다. 길이는 30일까지, 까닭(`comment`, 512자)은
+  반드시 적는다.
+- **보내기.** 켜진 무음에 맞는 첫 울림·반복·해제·이벤트 알림은 보내지 않는다. 울림의 첫 알림을 삼켰으면 그 경보의 해제도 보내지
+  않고(알린 적이 없다), 무음이 끝났을 때 **아직 울리면 다음 평가(5초)에서 곧바로 한 번 알린다**. 삼킨 것은 각 노드의 메모리에만
+  있다 — 그 사이 orbivisord를 다시 켜거나 리더가 바뀌면 다음 반복 알림(`repeat_secs`)까지 기다린다.
+- **끝내기.** `alert silence end`(API `DELETE /alert-silences/{key}`)는 켜진 무음을 지금 끝내고(목록에 남음), 아직 시작하지 않았거나
+  이미 끝난 무음은 지운다. 끝난 무음은 7일 뒤 리더 청소가 지운다.
+- **API.** `GET/POST /api/v1/alert-silences`, `GET/DELETE /api/v1/alert-silences/{key}`. 읽기는 `alert.read`, 만들기·끝내기는
+  `alert.manage`(경보 규칙과 같음), 감사에 남는다. `/watch?kinds=alert-silence`. 모든 노드가 기능 `alert-silence`를 알아야 만든다(옛 노드는
+  무음을 모른 채 알림을 보낸다 — **409** `cluster_upgrading`).
+- **웹.** 경보 › 무음 탭(켜짐·예정·끝남, 끝내기, 새 무음), 활성 경보 줄의 "무음…"(그 규칙·대상, 1시간·4시간·1일·직접), 무음인 경보의
+  무음 칩(누르면 무음 탭).
+
 ### 링크 경보
 
 랜 포트·본딩 장애를 그 포트 이름과 영향으로 알린다(계획 75). 입력은 노드 상태의 인터페이스 목록(노드가 30초마다 `ip`·sysfs로 씀 —

@@ -11,6 +11,7 @@ pub(crate) mod engine;
 pub(crate) mod power;
 pub mod preview;
 mod send;
+pub mod silences;
 mod trees;
 
 use std::sync::Arc;
@@ -865,6 +866,7 @@ fn view(rule: &AlertRule, a: orbivisor_types::alert::ActiveAlert) -> AlertView {
         last_sent: a.last_sent,
         clear_since: a.clear_since,
         matched: a.matched,
+        silenced_by: None,
     }
 }
 
@@ -916,6 +918,17 @@ pub async fn list_alerts(
     let mut alerts = state.authz.filter_by(&principal, alerts, |a| {
         subject_owner(&state, &owners, a.subject.kind, Some(a.subject.id), None)
     })?;
+    // 지금 알림을 막는 무음(계획 111-2)
+    let silences = state
+        .cluster
+        .list::<orbivisor_types::alert::silence::AlertSilenceSpec>()?
+        .1;
+    let now = SystemClock.now_ms();
+    for a in &mut alerts {
+        a.silenced_by =
+            orbivisor_types::alert::silence::silenced_by(&silences, &a.rule_name, &a.subject, now)
+                .map(|s| s.name.clone());
+    }
     alerts.sort_by(|a, b| {
         (b.state == AlertState::Firing)
             .cmp(&(a.state == AlertState::Firing))

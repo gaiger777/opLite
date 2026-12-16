@@ -8,6 +8,7 @@ use axum::http::header::IF_MATCH;
 use axum::http::{HeaderMap, StatusCode};
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError, Typed};
+use orbivisor_types::alert::silence::{AlertSilenceSpec, AlertSilenceStatus};
 use orbivisor_types::alert::{AlertRuleSpec, AlertRuleStatus};
 use orbivisor_types::backup_job::{BackupJobSpec, BackupJobStatus};
 use orbivisor_types::dr::{RecoveryPlanSpec, RecoveryPlanStatus};
@@ -254,6 +255,7 @@ root_kinds!(
     HaGroupSpec,
     HaCheckSpec,
     AlertRuleSpec,
+    AlertSilenceSpec,
     PlacementRuleSpec,
     RecoveryPlanSpec,
     GpuPoolSpec,
@@ -627,6 +629,16 @@ list_and_get!(
     "alerts",
     // 응답에만 평가 자리와 식 한 줄(계획 82)
     |_, _, _, rule| rule.status.describe(&rule.spec)
+);
+// 경보 무음(계획 111-2 — 루트, `alert.read`)
+list_and_get!(
+    list_alert_silences,
+    get_alert_silence,
+    AlertSilenceSpec,
+    AlertSilenceStatus,
+    "/alert-silences",
+    "/alert-silences/{key}",
+    "alerts"
 );
 list_and_get!(
     list_placement_rules,

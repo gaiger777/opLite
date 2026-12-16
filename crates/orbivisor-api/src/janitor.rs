@@ -19,9 +19,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::{Cluster, ClusterError};
+use orbivisor_types::alert::silence::{AlertSilence, AlertSilenceSpec, SILENCE_KEEP_MS};
 use orbivisor_types::auth::{ApiToken, ApiTokenSpec, Session, SessionSpec, User, UserSpec};
 use orbivisor_types::backup::{Backup, BackupPhase, BackupSpec};
 use orbivisor_types::backup_store::BackupStoreSpec;
+use orbivisor_types::clock::{Clock, SystemClock};
 use orbivisor_types::cpu::{CpuCatalog, CpuCatalogSpec};
 use orbivisor_types::node::{Node, NodeSpec};
 use orbivisor_types::snapshot::{Snapshot, SnapshotPhase, SnapshotSpec};
@@ -185,6 +187,11 @@ enum Action {
         id: Uuid,
         revision: u64,
     },
+    /// 끝난 지 7일 넘은 경보 무음(계획 111-2)
+    DeleteSilence {
+        id: Uuid,
+        revision: u64,
+    },
 }
 
 /// 지금 할 일을 정하고 `seen`을 고친다. `members`는 Raft 멤버십과 관찰 노드다. 노드 목록에도 멤버십에도
@@ -330,6 +337,19 @@ fn expired_tokens(now: u64, tokens: &[ApiToken], limit: usize) -> Vec<Action> {
         .collect()
 }
 
+/// 끝난 지 [`SILENCE_KEEP_MS`]가 넘은 경보 무음(계획 111-2). `now`는 유닉스 ms다.
+fn ended_silences(now: i64, silences: &[AlertSilence], limit: usize) -> Vec<Action> {
+    silences
+        .iter()
+        .filter(|s| now - s.spec.ends_at >= SILENCE_KEEP_MS)
+        .take(limit)
+        .map(|s| Action::DeleteSilence {
+            id: s.id,
+            revision: s.revision,
+        })
+        .collect()
+}
+
 /// 어느 노드의 `NodeStatus.cpu.catalog`도 아니고 만든 지 [`CATALOG_UNUSED_AGE`]가 넘은 CPU 카탈로그. 만든 시각은
 /// UUIDv7 id의 시각이다.
 fn unused_catalogs(now: SystemTime, nodes: &[Node], catalogs: &[CpuCatalog]) -> Vec<Action> {
@@ -446,6 +466,13 @@ async fn tick(state: &AppState, config: &ClusterJanitorConfig, seen: &mut Seen) 
         &tokens,
         TASK_DELETES_PER_TICK,
     ));
+    if let Ok((_, silences)) = cluster.list::<AlertSilenceSpec>() {
+        actions.extend(ended_silences(
+            SystemClock.now_ms(),
+            &silences,
+            TASK_DELETES_PER_TICK,
+        ));
+    }
     let mut skip_deletes = false;
     for action in actions {
         if skip_deletes && is_delete(&action) {
@@ -589,6 +616,11 @@ async fn apply(cluster: &Cluster, action: &Action) -> Result<u64, ClusterError> 
         Action::DeleteToken { id, revision } => {
             cluster.delete::<ApiTokenSpec>(*id, Some(*revision)).await
         }
+        Action::DeleteSilence { id, revision } => {
+            cluster
+                .delete::<AlertSilenceSpec>(*id, Some(*revision))
+                .await
+        }
     }
 }
 
@@ -603,7 +635,10 @@ fn stops_deletes(action: &Action, err: &ClusterError) -> bool {
 fn is_delete(action: &Action) -> bool {
     matches!(
         action,
-        Action::DeleteTask { .. } | Action::DeleteSession { .. } | Action::DeleteToken { .. }
+        Action::DeleteTask { .. }
+            | Action::DeleteSession { .. }
+            | Action::DeleteToken { .. }
+            | Action::DeleteSilence { .. }
     )
 }
 
@@ -1388,5 +1423,35 @@ mod tests {
             }]
         );
         assert_eq!(unused_catalogs(now, &[], &[fresh]), vec![]);
+    }
+
+    /// 계획 111-2: 끝난 지 7일 넘은 무음만 지운다.
+    #[test]
+    fn ended_silences_are_deleted_after_a_week() {
+        use orbivisor_types::alert::silence::AlertSilenceSpec;
+        use orbivisor_types::resource::Resource;
+        let silence = |name: &str, ends_at: i64| {
+            Resource::new(
+                name,
+                AlertSilenceSpec {
+                    rules: vec![],
+                    subject_kind: None,
+                    subjects: vec![],
+                    nodes: vec![],
+                    starts_at: 0,
+                    ends_at,
+                    comment: "x".into(),
+                },
+            )
+        };
+        let now = 100 * 86_400_000;
+        let all = vec![
+            silence("active", now + 1),
+            silence("ended-yesterday", now - 86_400_000),
+            silence("ended-long-ago", now - SILENCE_KEEP_MS),
+        ];
+        let actions = ended_silences(now, &all, 10);
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(actions[0], Action::DeleteSilence { id, .. } if id == all[2].id));
     }
 }

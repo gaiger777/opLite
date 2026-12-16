@@ -28,11 +28,11 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION,
-    DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY,
-    GUEST_TOOLS, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM, METRICS_STREAM,
-    NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER,
-    SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS,
+    DISK_ENCRYPTION, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
+    GPU_DEFAULT_POLICY, GUEST_TOOLS, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, KERNEL_IPAM,
+    METRICS_STREAM, NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
+    RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -68,6 +68,8 @@ const MIXED_CHECKED: &[&str] = &[
     KERNEL_IPAM,
     // 계획 108: 복구 시험 경보 규칙이 섞인 판에서 409(시험 API는 108-2)
     RECOVERY_CHECK,
+    // 계획 111-2: `/alert-silences`가 섞인 판에서 409
+    ALERT_SILENCE,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -573,6 +575,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let zones_is_new = new.contains(&NETWORK_ZONES);
     let kernel_ipam_is_new = new.contains(&KERNEL_IPAM);
     let recovery_check_is_new = new.contains(&RECOVERY_CHECK);
+    let alert_silence_is_new = new.contains(&ALERT_SILENCE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -912,6 +915,20 @@ async fn rolling_upgrade_from_the_previous_build() {
                 "/alert-rules",
                 serde_json::json!({"name": "recovery-check-probe",
                     "spec": {"condition": {"kind": "recovery_check_failed"}, "severity": "warning", "targets": []}}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && alert_silence_is_new {
+            // 섞인 판: 옛 노드는 무음을 모른 채 알림을 보내므로 새 노드가 무음 만들기를 409 `cluster_upgrading`으로
+            // 거절한다(계획 111-2).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/alert-silences",
+                serde_json::json!({"name": "silence-probe",
+                    "spec": {"starts_at": 0, "ends_at": 3_600_000, "comment": "upgrade"}}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
