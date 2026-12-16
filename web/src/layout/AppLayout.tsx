@@ -58,7 +58,7 @@ const GO_TARGETS: Partial<Record<ShortcutId, string>> = {
   "go.network": "network",
   "go.cluster": "hosts",
   "go.backup": "backups",
-  "go.records": "tasks",
+  "go.records": "activity",
   "go.admin": "settings",
 };
 
@@ -326,7 +326,7 @@ function PhoneTabBar({ onMenu, menuOpen }: { onMenu(): void; menuOpen: boolean }
     { id: "dashboard", to: "/", label: t("nav.tab.home"), Icon: House },
     { id: "vms", to: "/vms", label: t("nav.tab.vms"), Icon: Monitor },
     { id: "alerts", to: "/alerts", label: t("nav.tab.alerts"), Icon: Bell },
-    { id: "tasks", to: "/tasks", label: t("nav.tab.tasks"), Icon: ListChecks },
+    { id: "activity", to: "/activity", label: t("nav.item.activity"), Icon: ListChecks },
   ];
   const tab =
     "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl py-1 text-[10.5px] text-muted-foreground outline-none focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:font-semibold aria-[current=page]:text-brand";

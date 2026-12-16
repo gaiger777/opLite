@@ -83,7 +83,7 @@ function OutcomeText({ entry, tasks }: { entry: AuditEntry; tasks: ReadonlyMap<s
 }
 
 /** 항목 하나를 사람 말로: 결과·대상·누가·언제·어디서·걸린 시간·자세히, 요청 원문(복사) */
-function EntrySummary({
+export function EntrySummary({
   entry,
   tasks,
   names,

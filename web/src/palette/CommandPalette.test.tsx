@@ -485,7 +485,7 @@ it.each([
   ["VMware 이전", "가상 머신 › 이전·가져오기"],
   ["가져오기(OVA·ESXi)", "가상 머신 › 이전·가져오기"],
   ["VMware 원본", "가상 머신 › 이전·가져오기 › 원본 연결"],
-  ["작업 기록", "개요 › 작업"],
+  ["작업 기록", "개요 › 활동 › 작업"],
 ])("finds the new page by the old Korean word %s", async (query, option) => {
   setLanguage("ko");
   await waitFor(() => expect(i18n.language).toBe("ko"));
