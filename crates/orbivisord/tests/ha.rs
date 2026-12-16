@@ -63,6 +63,23 @@ where
     }
 }
 
+/// 위트니스까지 세 노드가 모두 투표 멤버가 될 때까지 기다린다. 합류한 노드는 learner로 시작하고 리더가 나중에 올린다 —
+/// 위트니스를 올리기 전에 A(리더)를 죽이면 투표 멤버가 {A, B}뿐이라 B 혼자로는 과반수가 없어 복구가 영영 오지 않는다
+/// (CI linux-kvm에서 `the_leader_restarts_…`가 그렇게 실패했다). 두 일반 노드가 본 멤버십이 모두 셋이어야 한다.
+async fn three_voters(nodes: &[&Daemon]) {
+    eventually("three voting members", || async {
+        let mut ok = true;
+        for d in nodes {
+            let status = d.ctl_json(&["cluster", "status"]).await;
+            ok &= status["members"]
+                .as_array()
+                .is_some_and(|m| m.len() == 3 && m.iter().all(|m| m["voter"] == true));
+        }
+        ok
+    })
+    .await;
+}
+
 /// 프로세스가 살아 있는지
 fn alive(pid: u64) -> bool {
     test_kill_process(Pid::from_raw(pid as i32).unwrap()).is_ok()
@@ -145,6 +162,7 @@ async fn the_leader_restarts_an_ha_vm_of_a_dead_node_on_another_node() {
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     let (id_a, id_b) = (node_id(&ca, "node-a").await, node_id(&ca, "node-b").await);
 
     // 두 노드가 같은 경로로 여는 공유 디렉터리 풀과 그 위의 디스크
@@ -315,6 +333,7 @@ async fn an_ha_vm_recovers_to_the_next_group_node_and_fails_back() {
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     let (id_a, id_b) = (node_id(&ca, "node-a").await, node_id(&ca, "node-b").await);
 
     let shared = tempfile::Builder::new()
@@ -448,6 +467,7 @@ async fn an_ha_vm_crashing_past_max_restart_is_relocated_to_another_node() {
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     let (id_a, id_b) = (node_id(&ca, "node-a").await, node_id(&ca, "node-b").await);
 
     let shared = tempfile::Builder::new()
@@ -561,6 +581,7 @@ async fn ha_cluster_with(name: &str, config: &str, extra_a: &str) -> (Daemon, Da
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     (a, b, w)
 }
 
@@ -742,6 +763,7 @@ async fn a_host_poweroff_with_migrate_drains_the_node_before_stopping() {
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     let (id_a, id_b) = (node_id(&ca, "node-a").await, node_id(&ca, "node-b").await);
     a.ctl(&["settings", "set", "shutdown_policy=migrate"])
         .await
@@ -1127,6 +1149,7 @@ async fn a_failing_storage_check_restarts_the_ha_vm_on_another_node() {
                 .all(|n| n["status"]["ha"]["fencing"] == "process")
     })
     .await;
+    three_voters(&[&a, &b]).await;
     let (id_a, id_b) = (node_id(&ca, "node-a").await, node_id(&ca, "node-b").await);
 
     let shared = tempfile::Builder::new()
