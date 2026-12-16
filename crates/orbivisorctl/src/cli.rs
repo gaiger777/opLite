@@ -270,6 +270,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: crate::recovery_check::RecoveryCheckCmd,
     },
+    /// 라이브 마이그레이션 입장 제어(계획 118): 도는·기다리는 이동과 노드마다의 이동망, 설정(동시 수·비율·이동망)
+    Migrations {
+        #[command(subcommand)]
+        cmd: crate::upgrade::MigrationsCmd,
+    },
     /// 다른 하이퍼바이저(VMware)의 VM 가져오기(OVA, ESXi·vCenter)
     Import {
         #[command(subcommand)]
@@ -527,6 +532,12 @@ enum ClusterCmd {
         /// 확인
         #[arg(long)]
         force: bool,
+    },
+    /// 클러스터 업그레이드(계획 118): 사전 점검·계획, 노드를 하나씩(위트니스 처음, 리더 마지막) 유지보수 → 비우기 →
+    /// 꾸러미 → 다시 켜기 → 건강 확인 → 유지보수 풀기, 일시정지·이어 가기·중단·다시 시도·건너뛰기
+    Upgrade {
+        #[command(subcommand)]
+        cmd: crate::upgrade::UpgradeCmd,
     },
 }
 
@@ -8588,6 +8599,9 @@ async fn run_cli(cli: Cli, out: &mut (dyn Write + Send)) -> anyhow::Result<()> {
             ))
             .await?
         }
+        Cmd::Migrations { cmd } => {
+            Box::pin(crate::upgrade::migrations(&client, cmd, json_out, out)).await?
+        }
         Cmd::RecoveryCheck { cmd } => {
             Box::pin(crate::recovery_check::recovery_check(
                 &client,
@@ -10221,6 +10235,16 @@ async fn cluster(
     match cmd {
         ClusterCmd::Init { .. } | ClusterCmd::Join { .. } | ClusterCmd::Leave { .. } => {
             unreachable!("handled by cluster_local")
+        }
+        ClusterCmd::Upgrade { cmd } => {
+            Box::pin(crate::upgrade::upgrade(
+                client,
+                cmd,
+                json_out,
+                out,
+                &mut std::io::stderr(),
+            ))
+            .await?
         }
         ClusterCmd::Status => {
             let view = client.get("/cluster").await?;

@@ -43,6 +43,7 @@ mod security;
 mod simulate;
 mod template;
 mod two_factor;
+mod upgrade;
 mod usage;
 mod vm_export;
 mod vmware;
