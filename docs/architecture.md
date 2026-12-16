@@ -1981,7 +1981,8 @@ ACME로 자동 갱신할 수 있다(계획 73).
 ## 15. 규모 특성
 
 잰 값은 설계 문서와 사용 안내에 기록된 것이고 이 문서를 쓰며 다시 재지 않았다. 규모 시험 코드는
-`crates/orbivisor-cluster/tests/scale.rs`(`--features scale-it`, 기본 노드 300, CI 100)다.
+`crates/orbivisor-cluster/tests/scale.rs`(`--features scale-it`, 기본 노드 300, CI 100)다. 진짜 `orbivisord` 프로세스 32~64개와
+VM 2,000~5,000대(가짜 하이퍼바이저)로 API·스케줄러·reconciler·watch까지 잰 것은 [규모](scale.md)(계획 112, `tests/fleet.rs`)다.
 
 **노드 수에 따른 Raft (계획 48 뒤, 개발 Mac Apple Silicon 10코어, 시험 빌드, 메모리 저장소, 투표 5 + 대기 learner 2 + 관찰
 노드)** — [클러스터 운영 안내](guide/cluster.md#대규모-클러스터), [설계 §14](superpowers/specs/2026-11-11-availability-scale-design.md):

@@ -70,9 +70,11 @@ impl Daemon {
 
     /// `[hypervisor]` 절의 내용을 정해 만든다.
     pub fn with_hypervisor(name: &str, extra_config: &str, hypervisor: &str) -> Self {
+        // 데이터 디렉터리를 둘 곳(기본 /tmp). 규모 시험(계획 112)은 데몬 수십 개의 fsync가 한 디스크에 몰리지 않게 RAM 디스크를 준다.
+        let base = std::env::var_os("ORBIVISOR_TEST_TMPDIR").unwrap_or_else(|| "/tmp".into());
         let dir = tempfile::Builder::new()
             .prefix("opl")
-            .tempdir_in("/tmp")
+            .tempdir_in(base)
             .unwrap();
         let port = free_port();
         let cluster_port = free_port();

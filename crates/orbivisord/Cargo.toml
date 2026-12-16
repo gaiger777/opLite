@@ -101,6 +101,10 @@ chaos-it = ["starve-it", "orbivisor-peer/fault-it"]
 # 알린다. orbivisord 셋으로 VM·볼륨·스냅샷·백업을 되풀이하며 RSS·FD·스레드·작업 수·Raft 파일 크기·API p99의 기울기를 보는 시험
 # (`tests/soak.rs`, 환경 변수 `SOAK_MINUTES`·`SOAK_REPORT`, CI `chaos-soak` 작업 — QEMU 없음, 가짜 qemu-img를 쓴다).
 soak-it = ["chaos-it"]
+# 시험 빌드에만 있는 데몬 규모 시험(계획 112): 한 기계에 orbivisord 여럿(기본 32, `FLEET_NODES`)을 가짜 하이퍼바이저로 띄워 합류하고
+# VM 수천 대(기본 2000, `FLEET_VMS`)를 만들고 켜고 읽고 지켜보고(`/watch` 구독 `FLEET_WATCHERS`개) 끄고 지우며 숫자를 잰다(`tests/fleet.rs`,
+# `FLEET_REPORT`에 JSON). 무거워 CI에서 돌리지 않는다 — `cargo test --release -p orbivisord --features fleet-it --test fleet -- --nocapture`.
+fleet-it = ["soak-it"]
 # 시험 빌드에만 있는 지표 기록·경보 고리(계획 60): 설정 `[test] metrics_flush_secs`·`metrics_push_secs`로 기록·밀어 넘기기
 # 주기를, `alert_tick_ms`로 경보 평가 간격과 해제 대기를 줄인다. QEMU 없이 재시작 뒤 기록과 경보 발생·해제를 보는 시험이
 # 쓴다(qemu-it에도 같은 고리가 있다).

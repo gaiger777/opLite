@@ -1,9 +1,10 @@
 // 상태 띠(클러스터 대시보드): 운영자의 첫 물음 "클러스터가 괜찮은가"에 답하는 한 줄 타일 — 제어부(쿼럼), 노드, 가상 머신, 울리는
 // 경보, 노드 장애 대비(쉬운 말 — "노드 1대가 멈춰도 버팀"; 전문 용어 N+1은 작은 꼬리표로만, ⓘ가 무엇을 재는지 두 문장으로 말한다 —
-// 대시보드 2차), 보호(백업). 타일마다 상태 아이콘(색 + 모양)·이름·큰 값·짧은 한두 줄이고 타일 전체가 그 화면으로 가는
-// 링크다(안의 칩·작은 링크는 따로 눌린다). 머리의 전체 상태 알약(`HealthPill`)은 타일 가운데 가장 나쁜 것이다. 제어부·노드·장애
-// 대비·보호는 클러스터 읽기가 있어야 보인다(폴더 사용자는 가상 머신·경보만). 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고
-// (계획 75 그대로). 이미 받는 목록과 `/cluster`·`/ha/readiness`·경보 규칙만 쓴다(새 끝점 없음).
+// 대시보드 2차), 보호(백업), 저장소(계획 115). 타일은 높이 76px 한 줄(계획 115 — 상태 아이콘(색 + 모양)·이름, 한 단어 값, 한 줄
+// 이유)이고 타일 전체가 그 화면으로 가는 링크다(안의 칩·작은 링크는 따로 눌린다). 머리의 배지(`HealthBadge`)는 "지금 처리할 것"
+// 목록과 같은 것을 센다(주의·위험 타일도 그 목록에 한 줄씩 든다). 제어부·노드·장애 대비·보호·저장소는 클러스터 읽기가 있어야
+// 보인다(폴더 사용자는 가상 머신·경보만). 노드들이 서로 다른 판을 돌리면 아래에 한 줄 경고(계획 75 그대로). 이미 받는 목록과
+// `/cluster`·`/ha/readiness`·`/capacity`·경보 규칙만 쓴다(새 끝점 없음).
 import { cn } from "cn";
 import { CircleCheck, CircleDashed, Cpu, OctagonAlert, TriangleAlert } from "lucide-react";
 import { useId } from "react";
@@ -20,12 +21,15 @@ import { haVerdict } from "@/capacity/haVerdict";
 import { InfoButton } from "@/components/InfoButton";
 import { StatusChip } from "@/components/StatusChip";
 import { Card } from "@/components/ui/card";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { meterLevel, percentText } from "@/components/UsageMeter";
+import { ATTENTION_ID, type AttentionItem } from "@/dashboard/attentionItems";
 import { hardwareOf, isHardwareBad } from "@/hardware/model";
 import { errorMessage } from "@/i18n/errors";
-import { uuidTime } from "@/lib/format";
+import { formatBytes, uuidTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { compareVersions } from "@/lib/version";
+import { isUpgrading, useCapacity } from "@/physical/api";
+import { clusterDisks } from "@/physical/disks";
 import { isRinging } from "@/tasks/center";
 
 type Member = components["schemas"]["MemberView"];
@@ -34,7 +38,7 @@ type Member = components["schemas"]["MemberView"];
 export type HealthTone = "success" | "warning" | "danger" | "neutral";
 
 export interface HealthTile {
-  id: "quorum" | "nodes" | "vms" | "alerts" | "ha" | "backup";
+  id: "quorum" | "nodes" | "vms" | "alerts" | "ha" | "backup" | "storage";
   tone: HealthTone;
   label: string;
   /** 큰 값("2 / 2 정상", "N+1 충족") */
@@ -114,6 +118,7 @@ export function useClusterHealth(clusterRead: boolean): {
   const alerts = useAlerts();
   const cluster = useCluster(clusterRead);
   const readiness = useHaReadiness(clusterRead);
+  const capacity = useCapacity(clusterRead);
   const perms = usePermissions();
   // 경보 규칙은 루트 `alert.read`가 읽는다(없으면 규칙이 꺼졌는지 모른 채 울리는 수만 보인다)
   const rules = useAlertRules(perms.has("alert.read"));
@@ -427,6 +432,34 @@ export function useClusterHealth(clusterRead: boolean): {
     }
   }
 
+  // 저장소(계획 115): 디스크마다 한 번 센 사용률(자원 줄과 같은 값 — 주의 80 %·위험 95 %). 섞인 판(409)이면 타일을 두지 않는다.
+  if (clusterRead && !isUpgrading(capacity.error)) {
+    const tile = { id: "storage", label: t("home.health.storage"), to: "/storage-pools" } as const;
+    if (!capacity.data) {
+      tiles.push({ ...tile, ...waiting(capacity) });
+    } else {
+      const disks = clusterDisks(capacity.data);
+      const level = meterLevel({ value: disks.used, total: disks.total });
+      tiles.push({
+        ...tile,
+        // 풀이 없으면 판정할 것이 없다(중립 — 처음 설정이 풀을 말한다)
+        tone:
+          disks.total <= 0
+            ? "neutral"
+            : level === "danger"
+              ? "danger"
+              : level === "warn"
+                ? "warning"
+                : "success",
+        value:
+          disks.total <= 0
+            ? t("home.health.noPools")
+            : t("home.health.storageUsed", { percent: percentText(disks.used, disks.total) }),
+        lines: disks.total <= 0 ? [] : [`${formatBytes(disks.used)} / ${formatBytes(disks.total)}`],
+      });
+    }
+  }
+
   return {
     tiles,
     versions: nodeVersions(nodes.data ?? []),
@@ -443,6 +476,7 @@ function Tile({ tile }: { tile: HealthTile }) {
   const { t } = useTranslation();
   const id = useId();
   const Icon = ICON[tile.tone];
+  const line = tile.lines.filter(Boolean).join(" · ");
 
   return (
     <Card
@@ -450,13 +484,12 @@ function Tile({ tile }: { tile: HealthTile }) {
       aria-labelledby={id}
       data-tile={tile.id}
       data-tone={tile.tone}
-      // 휴대폰은 가로로 미는 줄의 한 칸. 그 위는 읽는 동안에도 높이가 같게(값이 오며 아래가 밀리지 않게)
-      className="relative min-w-0 gap-1 px-3.5 py-3 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/40 max-md:w-[46%] max-md:shrink-0 max-md:snap-start md:min-h-[6.75rem]"
+      // 휴대폰은 가로로 미는 줄의 한 칸. 그 위는 높이 76px 한 줄(이름·값·이유 한 줄씩 — 넘치면 잘리고 `title`에 전체)
+      className="relative min-w-0 gap-0.5 px-3 py-2 transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-muted/40 max-md:w-[46%] max-md:shrink-0 max-md:snap-start md:h-[4.75rem]"
     >
       <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON_COLOR[tile.tone])} />
-        {/* 좁은 타일은 이름을 두 줄로(잘라 버리지 않게) */}
-        <span id={id} className="min-w-0 break-keep">
+        <span id={id} className="min-w-0 truncate">
           {tile.label}
         </span>
         {tile.tone !== "neutral" && tile.tone !== "success" && (
@@ -478,33 +511,37 @@ function Tile({ tile }: { tile: HealthTile }) {
       <Link
         to={tile.to}
         aria-label={`${tile.label}: ${tileText(tile)}`}
+        title={tile.value}
         className={cn(
-          "outline-none after:absolute after:inset-0",
+          "truncate outline-none after:absolute after:inset-0",
           // "불러오는 중"·오류 글은 작게(값 자리에 큰 글이 넘치지 않게)
           tile.wait
             ? "text-sm text-muted-foreground"
-            : "text-lg leading-tight font-[650] tabular-nums",
+            : "text-base leading-snug font-[650] tabular-nums",
         )}
       >
         {tile.value}
       </Link>
       {tile.detail ? (
         // 줄은 눌림을 아래 타일 링크로 흘리고 안의 링크·칩만 따로 눌린다
-        <div className="pointer-events-none relative z-10 w-fit text-xs text-muted-foreground">
+        <div
+          title={line}
+          className="pointer-events-none relative z-10 max-w-full truncate text-xs text-muted-foreground [&_*]:whitespace-nowrap"
+        >
           {tile.detail}
         </div>
       ) : (
-        tile.lines.map((line) => (
-          <span key={line} className="text-xs text-muted-foreground">
+        line && (
+          <span title={line} className="truncate text-xs text-muted-foreground">
             {line}
           </span>
-        ))
+        )
       )}
     </Card>
   );
 }
 
-/** 상태 띠: 넓은 화면은 한 줄, 좁으면 세 칸씩 두 줄, 휴대폰은 가로로 미는 한 줄(홈 길이 — 옛 요약 숫자 줄과 같다) */
+/** 상태 띠: 넓은 화면은 한 줄, 좁으면 네 칸씩 두 줄, 휴대폰은 가로로 미는 한 줄(홈 길이 — 옛 요약 숫자 줄과 같다) */
 export function HealthStrip({
   tiles,
   versions,
@@ -516,7 +553,7 @@ export function HealthStrip({
   const { t } = useTranslation();
   return (
     <section aria-label={t("dashboard.health")} className="flex flex-col gap-3">
-      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto [scrollbar-width:none] max-md:-mx-4 max-md:-my-1 max-md:scroll-px-4 max-md:px-4 max-md:py-1 md:grid md:grid-cols-3 md:gap-3 md:overflow-visible xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">
+      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto [scrollbar-width:none] max-md:-mx-4 max-md:-my-1 max-md:scroll-px-4 max-md:px-4 max-md:py-1 md:grid md:grid-cols-4 md:gap-2 md:overflow-visible xl:auto-cols-fr xl:grid-flow-col xl:grid-cols-none">
         {tiles.map((tile) => (
           <Tile key={tile.id} tile={tile} />
         ))}
@@ -535,19 +572,28 @@ export function HealthStrip({
 }
 
 /**
- * 머리의 전체 상태 알약: 타일 가운데 가장 나쁜 것(주의·위험 — 누르면 까닭 목록, 그 화면으로 가는 링크). 나쁜 것이 없어도 아직
- * 읽는 타일이 있으면 "확인 중", 읽지 못했거나 판정이 없는 타일이 있으면 "일부 알 수 없음"이다 — 모르는 것을 정상이라 하지 않는다.
- * 읽는 중·모름은 주의·위험을 만들지도 않는다.
+ * 머리의 상태 배지(계획 115): "지금 처리할 것" 목록과 **같은 것을 센다** — 위험·주의 줄이 있으면 가장 높은 심각도와 목록의 줄 수,
+ * 옆에 가장 중요한 이유 하나와 "외 N"(좁으면 이유를 감춘다). 누르면 그 목록으로 스크롤해 제목에 초점을 둔다. 위험·주의 줄이
+ * 없으면: 아직 읽는 것이 있으면 "확인 중", 읽지 못했거나 판정이 없는 타일이 있으면 "일부 알 수 없음", 아니면 "정상" — 모르는
+ * 것을 정상이라 하지 않는다.
  */
-export function HealthPill({ tiles }: { tiles: readonly HealthTile[] }) {
+export function HealthBadge({
+  tiles,
+  items,
+}: {
+  tiles: readonly HealthTile[];
+  /** "지금 처리할 것" 항목(읽는 중이면 `null`) */
+  items: readonly AttentionItem[] | null;
+}) {
   const { t } = useTranslation();
-  const bad = tiles.filter((x) => x.tone === "warning" || x.tone === "danger");
-  if (bad.length === 0) {
-    const state = tiles.some((x) => x.wait === "loading")
-      ? "checking"
-      : tiles.some((x) => x.wait === "error" || x.unknown)
-        ? "partial"
-        : "success";
+  const bad = (items ?? []).filter((x) => x.tone === "warning" || x.tone === "danger");
+  if (!items || bad.length === 0) {
+    const state =
+      !items || tiles.some((x) => x.wait === "loading")
+        ? "checking"
+        : tiles.some((x) => x.wait === "error" || x.unknown)
+          ? "partial"
+          : "success";
     return state === "success" ? (
       <StatusChip tone="success" data-health="success" title={t("home.health.allOk")}>
         {t("home.health.tone.success")}
@@ -560,34 +606,29 @@ export function HealthPill({ tiles }: { tiles: readonly HealthTile[] }) {
   }
   const tone = bad.some((x) => x.tone === "danger") ? "danger" : "warning";
   const label = t(`home.health.tone.${tone}`);
+  const top = items[0]!;
   return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={t("home.health.why", { state: label, count: bad.length })}
-        className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <button
+      type="button"
+      aria-label={t("home.health.goList", { state: label, count: items.length })}
+      onClick={() => {
+        const heading = document.getElementById(ATTENTION_ID);
+        heading?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+        heading?.focus({ preventScroll: true });
+      }}
+      className="flex min-w-0 items-center gap-2 rounded-full text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <StatusChip tone={tone} data-health={tone} className="cursor-pointer">
+        {label} {items.length}
+      </StatusChip>
+      <span
+        data-health-reason
+        title={top.title}
+        className="min-w-0 truncate text-sm text-muted-foreground underline-offset-4 hover:underline max-md:hidden"
       >
-        <StatusChip tone={tone} data-health={tone} className="cursor-pointer">
-          {label} {bad.length}
-        </StatusChip>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-max max-w-80 gap-1.5 text-xs">
-        <ul aria-label={t("home.health.reasons")} className="flex flex-col gap-1.5">
-          {bad.map((tile) => {
-            const Icon = ICON[tile.tone];
-            return (
-              <li key={tile.id} className="flex items-start gap-1.5">
-                <Icon
-                  aria-hidden
-                  className={cn("mt-px size-3.5 shrink-0", ICON_COLOR[tile.tone])}
-                />
-                <Link to={tile.to} className="underline-offset-4 hover:underline">
-                  <span className="font-medium">{tile.label}</span> — {tileText(tile)}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </PopoverContent>
-    </Popover>
+        {top.title}
+        {items.length > 1 && ` ${t("home.health.andMore", { count: items.length - 1 })}`}
+      </span>
+    </button>
   );
 }

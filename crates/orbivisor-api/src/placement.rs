@@ -512,6 +512,39 @@ pub fn allocated_mib(node: &Node, inv: &Inventory, assign: &Assign, skip: &[Uuid
         .sum()
 }
 
+/// 이 노드에서 실행하기로 된 VM(`skip` 빼고, [`Assign`]의 자리를 따름) 가운데 `reported`(노드 부하 요약의 VM)에 없는 것의
+/// 할당 메모리 합 — 요약 뒤에 놓였거나 아직 켜지는 중이라 요약의 사용 메모리에 들지 않은 것(계획 112, [`crate::score::node_use`])
+pub(crate) fn unreported_mib(
+    node: &Node,
+    inv: &Inventory,
+    assign: &Assign,
+    skip: &[Uuid],
+    reported: &BTreeMap<Uuid, orbivisor_types::placement::VmLoad>,
+) -> u64 {
+    let total = allocated_mib(node, inv, assign, skip);
+    let mine = |v: &Vm| {
+        if !skip.contains(&v.id) && placed_on(v, node, assign) {
+            u64::from(hotplug::allocated_memory_mib(v))
+        } else {
+            0
+        }
+    };
+    let listed: u64 = match assign.1.as_ref() {
+        Some(sums) => reported
+            .keys()
+            .filter_map(|id| sums.index.get(id))
+            .map(|&i| mine(&inv.vms[i]))
+            .sum(),
+        None => inv
+            .vms
+            .iter()
+            .filter(|v| reported.contains_key(&v.id))
+            .map(mine)
+            .sum(),
+    };
+    total.saturating_sub(listed)
+}
+
 /// 켜진 hard 규칙끼리의 모순(태그는 지금의 VM·노드 레이블로 푼다). 모순이 있으면 관련된 규칙 이름(이름
 /// 순)이다:
 /// (a) 같은 두 VM이 `affinity` 묶음(추이적)과 `anti-affinity`에 함께 있음,

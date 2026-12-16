@@ -1,10 +1,14 @@
 import type { Task } from "@/api/types";
 import { uuidTime } from "@/lib/format";
+import { TASK_LABELS } from "@/tasks/target";
 import { readUserPref, writeUserPref } from "@/lib/prefs";
 
 /**
  * "지금 볼 것"(계획 110-2): 홈 맨 위 한 목록에 손볼 것을 급한 순으로 모은다. 여기는 화면 없는 판단(묶기·순서·미루기)만 둔다.
  */
+/** "지금 처리할 것" 제목의 id(머리 배지가 스크롤해 초점을 옮긴다) */
+export const ATTENTION_ID = "home-attention";
+
 export type AttentionTone = "danger" | "warning" | "todo" | "info";
 
 const TONE_ORDER: Record<AttentionTone, number> = { danger: 0, warning: 1, todo: 2, info: 3 };
@@ -16,17 +20,63 @@ export interface AttentionItem {
   title: string;
   reason?: string;
   action?: { label: string; to: string };
-  /** 생긴 때(ms) — 같은 급이면 최근 것이 위 */
+  /** 영향(같은 급 안의 순서): 0 클러스터·쿼럼·데이터, 1 여러 대상, 2 하나(없으면 2) */
+  impact?: 0 | 1 | 2;
+  /** 생긴 때(ms) — 같은 급·영향이면 최근 것이 위 */
   at: number;
   /** "나중에"로 미룰 수 있는지(경보는 경보 규칙이 다룬다) */
   snoozable: boolean;
   /** 화면 시험·사진이 찾는 표식(`data-attention-kind`) */
-  kind: "alert" | "task" | "setup" | "subscription";
+  kind: "alert" | "task" | "setup" | "subscription" | "health";
 }
 
-/** 급한 순 → 같은 급은 최근 것이 위 */
+/** 급한 순 → 영향이 넓은 순 → 최근 것이 위(설계 115 §1 우선순위) */
 export function orderItems(items: readonly AttentionItem[]): AttentionItem[] {
-  return [...items].sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone] || b.at - a.at);
+  return [...items].sort(
+    (a, b) =>
+      TONE_ORDER[a.tone] - TONE_ORDER[b.tone] || (a.impact ?? 2) - (b.impact ?? 2) || b.at - a.at,
+  );
+}
+
+/** 짧은 원인의 최대 길이 */
+const REASON_MAX = 80;
+const PATH = /(^|\s)\/\S+/g;
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+/**
+ * 원문 오류의 짧은 원인(한 줄): 마지막 줄에서 경로·UUID를 빼고 `:`로 나눈 마지막 절. 마지막 절이 한 낱말이면("timeout") 앞 절과
+ * 함께. 최대 80자(넘으면 "…"). 원문 전체는 상세(작업 서랍)에 있다.
+ */
+export function shortReason(raw: string): string {
+  const line =
+    raw
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .at(-1) ?? "";
+  const clauses = line
+    .replace(PATH, " ")
+    .replace(UUID, "")
+    .split(/:\s+|:$/)
+    .map((c) => c.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const last = clauses.at(-1) ?? "";
+  const prev = clauses.at(-2);
+  const text = !last.includes(" ") && prev ? `${prev}: ${last}` : last;
+  return text.length > REASON_MAX ? `${text.slice(0, REASON_MAX - 1).trimEnd()}…` : text;
+}
+
+/** 새 VM을 만드는 작업 — 대상 VM이 목록에 없어도 지워진 것이 아니다 */
+const CREATES_VM = new Set(["backup-restore", "backup-live-restore", "vm-import", "vm-clone"]);
+
+/**
+ * 대상이 이미 지워진 실패 작업인지: 원문이 "… was deleted"이거나, VM 작업인데 그 VM이 목록에 없다(`vms`를 아직 못 읽었으면
+ * 모른다 — 거짓). 지금 할 일이 없으므로 "지금 처리할 것"에서 빼고 "지난 24시간"에만 둔다.
+ */
+export function targetGone(task: Task, vms: ReadonlySet<string> | undefined): boolean {
+  if (/\bwas deleted\b/i.test(task.status.error ?? "")) return true;
+  if (!vms || CREATES_VM.has(task.spec.op.kind)) return false;
+  return task.labels?.[TASK_LABELS.targetKind] === "vm" && !vms.has(task.spec.target);
 }
 
 /** 지난 하루 */
@@ -74,6 +124,47 @@ export function groupFailures(
     }
   }
   return [...groups.values()];
+}
+
+/** 같은 종류·같은 원인의 실패 묶음(대상 여럿일 수 있다) */
+export interface FailureBundle {
+  key: string;
+  /** 대상별 묶음(최근 것부터) */
+  groups: FailureGroup[];
+  latest: Task;
+  /** 실패 수 합 */
+  count: number;
+  /** 대상 수 */
+  targets: number;
+}
+
+/**
+ * 대상별 실패 묶음(`groupFailures`)을 같은 작업 종류·같은 짧은 원인(`causeOf`)끼리 다시 묶는다("볼륨 만들기 실패 2건"). 최근 실패 순.
+ */
+export function bundleFailures(
+  groups: readonly FailureGroup[],
+  causeOf: (task: Task) => string,
+): FailureBundle[] {
+  const bundles = new Map<string, FailureBundle>();
+  const newest = [...groups].sort((a, b) => (a.latest.id < b.latest.id ? 1 : -1));
+  for (const group of newest) {
+    const key = `${group.latest.spec.op.kind}|${causeOf(group.latest)}`;
+    const bundle = bundles.get(key);
+    if (bundle) {
+      bundle.groups.push(group);
+      bundle.count += group.count;
+      bundle.targets += 1;
+    } else {
+      bundles.set(key, {
+        key,
+        groups: [group],
+        latest: group.latest,
+        count: group.count,
+        targets: 1,
+      });
+    }
+  }
+  return [...bundles.values()];
 }
 
 /** "나중에" 한 번에 미루는 기간 */

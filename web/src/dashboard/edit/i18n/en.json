@@ -43,7 +43,7 @@
     "added": "{{name}} added.",
     "allShown": "Every widget is already on the dashboard.",
     "widgetHint": {
-      "health": "Quorum, nodes, VMs, alerts, node failure cover and backups at a glance",
+      "health": "Quorum, nodes, VMs, alerts, node failure cover, backups and storage at a glance, with what to handle now, the last 24 hours and a resource line",
       "resources": "CPU, memory, storage and network: current value, allocation and a trend chart with axes",
       "nodes": "Per node: allocation (numbers) and usage (live charts) — cards, table, map",
       "vmUsage": "Allocated and used for the top 8 VMs, sortable",

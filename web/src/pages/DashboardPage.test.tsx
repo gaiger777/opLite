@@ -107,7 +107,7 @@ it("answers whether the cluster is healthy: status pill, quorum, nodes, VMs, ale
   const quorum = within(health).getByRole("group", { name: "Control plane (quorum)" });
   expect(quorum).toHaveAttribute("data-tone", "warning");
   expect(quorum).toHaveTextContent(
-    "Quorum held2/3 voters online · leader node-aone more stopped voter stops it",
+    "Quorum held2/3 voters online · leader node-a · one more stopped voter stops it",
   );
   expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/nodes");
   // info 경보는 울리는 수에 넣지 않는다.
@@ -116,16 +116,29 @@ it("answers whether the cluster is healthy: status pill, quorum, nodes, VMs, ale
   expect(
     within(alerts).getByRole("link", { name: "Alerts firing: 1 · 1 critical · 0 warning" }),
   ).toHaveAttribute("href", "/alerts");
-  // 전체 상태는 가장 나쁜 타일(위험) — 누르면 까닭 목록
-  await userEvent.click(
-    await screen.findByRole("button", { name: /^Cluster state Critical — show \d reasons$/ }),
+  // 배지는 "지금 처리할 것"과 같은 것을 센다(계획 115): 가장 높은 심각도(위험), 줄 수, 가장 급한 이유 + "외 N". 누르면 목록으로
+  const list = screen.getByRole("region", { name: "Needs your attention" });
+  const badge = await screen.findByRole("button", {
+    name: /^Cluster state Critical — \d+ items to handle, go to the list$/,
+  });
+  // 목록 제목 옆의 수와 배지의 수가 같다
+  await waitFor(() =>
+    expect(badge).toHaveTextContent(
+      `Critical ${list.querySelector("h2 + span")?.textContent ?? "?"}`,
+    ),
   );
-  const reasons = await screen.findByRole("list", { name: "Needs attention" });
-  expect(within(reasons).getByRole("link", { name: /^Nodes — 1 \/ 2 healthy/ })).toHaveAttribute(
-    "href",
-    "/nodes",
+  // 꺼진 노드(클러스터 영향 — 위험)가 처음 네 줄 안에 한 줄로, 그 화면으로
+  const nodesLine = [...list.querySelectorAll("li")].find((li) =>
+    li.textContent?.startsWith("Nodes: 1 / 2 healthy · 1 offline"),
+  )!;
+  expect(nodesLine).toHaveAttribute("data-attention-kind", "health");
+  expect(within(nodesLine).getByRole("link", { name: "View" })).toHaveAttribute("href", "/nodes");
+  // 배지 옆은 가장 급한 줄 하나 + "외 N"
+  expect(badge.querySelector("[data-health-reason]")).toHaveTextContent(
+    `${list.querySelector("li p span")!.textContent} and `,
   );
-  await userEvent.keyboard("{Escape}");
+  await userEvent.click(badge);
+  expect(document.activeElement).toHaveAttribute("id", "home-attention");
   // 지난 홈의 노드별 표와 실패 목록은 없다(노드 부하·작업 위젯이 맡는다).
   expect(screen.queryByRole("table", { name: "Nodes" })).not.toBeInTheDocument();
   await expectNoAxeViolations(container);
@@ -317,8 +330,9 @@ it("folds repeated failures of the same job into one line of what needs your att
     return els[0]!;
   });
   // 마지막 실패의 까닭, 횟수, 그 작업의 상세 서랍
-  expect(item).toHaveTextContent("Start web — failed 2 times");
-  expect(item).toHaveTextContent("cannot start web: try 1");
+  // 한 줄: 제목 · 짧은 원인(원문의 마지막 절 — 전체는 줄의 풍선과 상세 서랍)
+  expect(item).toHaveTextContent("Start web — failed 2 times · try 1");
+  expect(item.querySelector("p")).toHaveAttribute("title", "Start web — failed 2 times · try 1");
   expect(within(item).getByRole("link", { name: "Details" })).toHaveAttribute(
     "href",
     `/?task=${newest.id}`,
@@ -526,10 +540,12 @@ it("stacks the widgets in layout order on a phone while upgrading", async () => 
       const id = r.getAttribute("aria-labelledby");
       return r.getAttribute("aria-label") ?? (id ? document.getElementById(id)?.textContent : "");
     });
-    // 지금 볼 것(계획 110-2) → 상태 띠 → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
-    expect(names.slice(0, 5)).toEqual([
-      "Needs your attention",
+    // 상태 띠 → 지금 처리할 것 → 지난 24시간 → 자원 한눈에(계획 115) → 자원 줄 → 노드별 현황(섞인 판: 지난 용량·노드 부하) → … → 경보
+    expect(names.slice(0, 7)).toEqual([
       "Cluster health",
+      "Needs your attention",
+      "Last 24 hours",
+      "Usage at a glance",
       "Resources",
       "Capacity",
       "Node load",

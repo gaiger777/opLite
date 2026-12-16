@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { AlertTriangle, CheckCircle2, CircleAlert, Info, ListTodo } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -12,13 +12,18 @@ import { alertPhase, subjectText, useAlerts } from "@/alerts/alerts";
 import { severityTone } from "@/alerts/severity";
 import { Button } from "@/components/ui/button";
 import {
+  ATTENTION_ID,
   type AttentionItem,
   type AttentionTone,
+  bundleFailures,
   groupFailures,
   isSnoozed,
   orderItems,
+  shortReason,
   snooze,
+  targetGone,
 } from "@/dashboard/attentionItems";
+import type { HealthTile } from "@/dashboard/HealthStrip";
 import { formatDate, formatStamp, uuidTime } from "@/lib/format";
 import { readUserPref } from "@/lib/prefs";
 import { GUIDE_KEY, useSetupSteps } from "@/settings/SetupGuide";
@@ -30,8 +35,8 @@ import { useTargetLookup } from "@/tasks/TaskTable";
 import { alertHref, taskTarget } from "@/tasks/target";
 import { describeTask } from "@/tasks/tasks";
 
-/** 처음에 보이는 줄 수(나머지는 "n개 더") */
-const SHOWN = 5;
+/** 처음에 보이는 줄 수(나머지는 "n개 더") — 두 칸과 자원 줄이 1440×900 첫 화면에 들게(설계 115 §1) */
+const SHOWN = 4;
 
 const TONE_ICON: Record<AttentionTone, typeof Info> = {
   danger: CircleAlert,
@@ -46,14 +51,32 @@ const TONE_TEXT: Record<AttentionTone, string> = {
   info: "text-muted-foreground",
 };
 
-/** 모을 것: 활성 경보, 지난 하루 실패 작업(같은 일은 한 줄), 남은 처음 설정, 구독 안내. */
-function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
+/** 상태 타일의 영향: 클러스터 전체(제어부·노드·저장소)는 0, 여러 VM(장애 대비·보호·VM)은 1 */
+const TILE_IMPACT: Partial<Record<HealthTile["id"], 0 | 1>> = {
+  quorum: 0,
+  nodes: 0,
+  storage: 0,
+  ha: 1,
+  backup: 1,
+  vms: 1,
+};
+
+/**
+ * "지금 처리할 것"의 항목(계획 115 — 머리 배지와 목록이 같은 값을 센다): 주의·위험인 상태 타일(경보 타일은 빼고 — 경보·실패 작업
+ * 줄이 말한다), 활성 경보, 지난 하루 실패 작업(같은 종류·같은 원인은 한 줄, 대상이 지워진 실패는 빼고), 남은 처음 설정, 구독 안내.
+ * 미룬 줄은 뺀다. 읽는 중이면 `null`.
+ */
+export function useAttentionItems(
+  tiles: readonly HealthTile[],
+  includeSetup: boolean,
+): AttentionItem[] | null {
   const { t, i18n } = useTranslation();
   const { user } = usePrincipal();
   const perms = usePermissions();
   const alerts = useAlerts();
   const tasks = useList("task");
   const nodes = useList("node");
+  const vms = useList("vm");
   const lookup = useTargetLookup();
   const steps = useSetupSteps();
   const subscription = useSubscription();
@@ -63,6 +86,12 @@ function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
     const byId = new Map(nodes.data?.map((n) => [n.id, n.name]));
     return (id: string) => byId.get(id);
   }, [nodes.data]);
+  // 모든 VM을 볼 수 있을 때만 "목록에 없음 = 지워짐"이다(폴더 사용자는 걸러진 목록)
+  const allVms = perms.has("system.read", { type: "object", kind: "vm" });
+  const vmIds = useMemo(
+    () => (allVms && vms.data ? new Set(vms.data.map((vm) => vm.id)) : undefined),
+    [allVms, vms.data],
+  );
   // 지금 시각: 작업 목록을 받은 때(그릴 때마다 바뀌지 않게 — 목록은 실시간으로 다시 받는다)
   const now = Math.max(tasks.dataUpdatedAt, alerts.dataUpdatedAt);
 
@@ -70,12 +99,29 @@ function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
     return null;
   }
   const items: AttentionItem[] = [];
+  for (const tile of tiles) {
+    if (tile.id === "alerts" || (tile.tone !== "warning" && tile.tone !== "danger")) continue;
+    items.push({
+      id: `health:${tile.id}:${tile.value}`,
+      kind: "health",
+      tone: tile.tone,
+      impact: TILE_IMPACT[tile.id] ?? 1,
+      title: t("home.attentionList.tile", { label: tile.label, value: tile.value }),
+      reason: tile.lines.filter(Boolean).at(-1),
+      action: { label: t("home.attentionList.view"), to: tile.to },
+      // 지금 상태다 — 같은 급·영향이면 앞서 울린 경보보다 위
+      at: now,
+      snoozable: true,
+    });
+  }
   for (const alert of alerts.data?.alerts ?? []) {
     const tone = severityTone(alert.severity);
     items.push({
       id: `alert:${alert.rule}:${alert.subject.kind}:${alert.subject.id}`,
       kind: "alert",
       tone,
+      // 노드·풀 경보는 클러스터·데이터, VM 경보는 VM 하나
+      impact: alert.subject.kind === "vm" ? 2 : 0,
       title: `${alert.rule_name} · ${subjectText(alert.subject)}`,
       reason: `${t(`alerts.phase.${alertPhase(alert)}`)} · ${t("alerts.since", { time: formatStamp(new Date(alert.since)) })}`,
       // 화면을 모르는 대상(새 종류)이면 경보 화면으로
@@ -88,16 +134,27 @@ function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
     });
   }
   const keyOf = (task: Task) => `${task.spec.op.kind}|${taskTarget(task, lookup).name}`;
-  for (const group of groupFailures(tasks.data, now, keyOf)) {
-    const task = group.latest;
+  const causeOf = (task: Task) => failureTitle(task, t) ?? shortReason(task.status.error ?? "");
+  // 대상이 이미 지워진 실패는 지금 할 일이 없다 — "지난 24시간"에만
+  const live = tasks.data.filter(
+    (task) => task.status.state !== "failed" || !targetGone(task, vmIds),
+  );
+  for (const bundle of bundleFailures(groupFailures(live, now, keyOf), causeOf)) {
+    const task = bundle.latest;
     const name = describeTask(task, t, taskTarget(task, lookup).name, nodeName);
+    const kind = t(`tasks.kind.${task.spec.op.kind}`, { defaultValue: task.spec.op.kind });
     items.push({
-      id: `task:${group.key}:${task.id}`,
+      id: `task:${bundle.key}:${task.id}`,
       kind: "task",
       tone: "warning",
+      impact: bundle.targets > 1 ? 1 : 2,
       title:
-        group.count > 1 ? t("home.attentionList.failedTimes", { name, count: group.count }) : name,
-      reason: failureTitle(task, t) ?? task.status.error ?? undefined,
+        bundle.targets > 1
+          ? t("home.attentionList.failedKind", { kind, count: bundle.count })
+          : bundle.count > 1
+            ? t("home.attentionList.failedTimes", { name, count: bundle.count })
+            : name,
+      reason: causeOf(task) || undefined,
       action: { label: t("home.attentionList.details"), to: `?task=${task.id}` },
       at: uuidTime(task.id).getTime(),
       snoozable: true,
@@ -134,6 +191,7 @@ function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
         limit: info.nodes,
       }),
       action: { label: t("dashboard.subscription.manage"), to: "/settings/subscription" },
+      impact: 0,
       at: 0,
       snoozable: true,
     });
@@ -142,85 +200,91 @@ function useAttentionItems(includeSetup: boolean): AttentionItem[] | null {
 }
 
 /**
- * 홈 맨 위 "지금 볼 것"(계획 110-2, 설계 D1): 손볼 것을 급한 순(위험 → 경고 → 할 일 → 알림) 한 목록으로. 줄마다 한 문장·까닭
- * (두 줄까지)·주 동작 하나·"나중에"(7일). 비었으면 녹색 한 줄. 예전의 구독 띠·남은 설정 줄·흩어진 실패 작업을 대신한다.
- * `includeSetup`이 거짓이면(새 클러스터 — 첫 걸음 카드가 설정을 말한다) 남은 설정은 넣지 않는다.
+ * "지금 처리할 것"(계획 110-2 → 115): 손볼 것을 급한 순(위험 → 경고 → 할 일 → 알림, 같은 급은 영향이 넓은 것부터) 한 목록으로.
+ * 줄은 한 줄 높이 — 아이콘·제목·짧은 원인(넘치면 잘리고 `title`에 전체)·주 동작·"나중에"(7일). 처음 4줄 + "N개 더". 비었으면 녹색
+ * 한 줄. 항목은 홈이 한 번 모아(`useAttentionItems`) 머리 배지와 함께 쓴다.
  */
-export function Attention({ includeSetup = true }: { includeSetup?: boolean }) {
+export function Attention({
+  items,
+  onSnooze,
+  className,
+}: {
+  items: AttentionItem[] | null;
+  /** 미룬 뒤(배지·목록을 다시 모으게) */
+  onSnooze: () => void;
+  className?: string;
+}) {
   const { t } = useTranslation();
   const { user } = usePrincipal();
-  const titleId = useId();
-  const items = useAttentionItems(includeSetup);
   const taskHref = useTaskHref();
   const [all, setAll] = useState(false);
-  // 미룬 줄을 곧바로 빼려고 다시 그린다
-  const [, setTick] = useState(0);
-  if (items === null) {
-    return null;
-  }
-  const shown = all ? items : items.slice(0, SHOWN);
+  const shown = items && (all ? items : items.slice(0, SHOWN));
   return (
     <section
-      aria-labelledby={titleId}
+      aria-labelledby={ATTENTION_ID}
       data-attention
-      className="flex flex-col gap-2 rounded-xl border bg-card px-4 py-3 shadow-xs"
+      className={cn(
+        "flex min-w-0 scroll-mt-4 flex-col gap-1.5 rounded-xl border bg-card px-4 py-3 shadow-xs",
+        className,
+      )}
     >
       <div className="flex items-center gap-2">
-        <h2 id={titleId} className="text-sm font-semibold">
+        <h2 id={ATTENTION_ID} tabIndex={-1} className="text-sm font-semibold outline-none">
           {t("home.attentionList.title")}
         </h2>
-        {items.length > 0 && (
+        {items && items.length > 0 && (
           <span className="rounded-full bg-muted px-1.5 text-xs font-medium tabular-nums">
             {items.length}
           </span>
         )}
       </div>
-      {items.length === 0 ? (
+      {items === null ? (
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : items.length === 0 ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <CheckCircle2 aria-hidden className="size-4 text-success-fg" />
           {t("home.attentionList.allClear")}
         </p>
       ) : (
         <ul className="flex flex-col divide-y">
-          {shown.map((item) => {
+          {shown!.map((item) => {
             const Icon = TONE_ICON[item.tone];
             const to = item.action?.to.startsWith("?task=")
               ? taskHref(item.action.to.slice("?task=".length))
               : item.action?.to;
+            const full = item.reason ? `${item.title} · ${item.reason}` : item.title;
             return (
               <li
                 key={item.id}
                 data-attention-kind={item.kind}
                 data-tone={item.tone}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm first:pt-1 last:pb-0"
+                className="flex min-h-9 items-center gap-2 py-1 text-sm"
               >
                 <Icon aria-hidden className={cn("size-4 shrink-0", TONE_TEXT[item.tone])} />
-                <p className="min-w-0 flex-1 basis-64">
+                <p title={full} className="min-w-0 flex-1 truncate">
                   <span className="font-medium">{item.title}</span>
                   {item.reason && (
-                    <span
-                      title={item.reason}
-                      className="line-clamp-2 text-xs break-words text-muted-foreground"
-                    >
+                    <span className="text-muted-foreground">
+                      {" · "}
                       {item.reason}
                     </span>
                   )}
                 </p>
-                <span className="flex items-center gap-1">
+                <span className="flex shrink-0 items-center gap-0.5">
                   {item.action && to && (
-                    <Button asChild variant="outline" size="sm">
+                    <Button asChild variant="outline" size="xs">
                       <Link to={to}>{item.action.label}</Link>
                     </Button>
                   )}
                   {item.snoozable && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       className="text-muted-foreground"
                       aria-label={t("home.attentionList.laterOf", { name: item.title })}
                       onClick={() => {
                         snooze(user, item.id, Date.now());
-                        setTick((n) => n + 1);
+                        onSnooze();
                       }}
                     >
                       {t("home.setupLater")}
@@ -232,10 +296,10 @@ export function Attention({ includeSetup = true }: { includeSetup?: boolean }) {
           })}
         </ul>
       )}
-      {items.length > SHOWN && (
+      {items && items.length > SHOWN && (
         <Button
           variant="link"
-          size="sm"
+          size="xs"
           className="self-start px-0"
           aria-expanded={all}
           onClick={() => setAll(!all)}
