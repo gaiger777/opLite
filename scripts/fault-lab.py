@@ -372,6 +372,8 @@ class Run:
         ha = ((tnode or {}).get("status") or {}).get("ha") or {}
         self.recover_after = ha.get("recover_after_secs")
         self.fence_after = ha.get("fence_after_secs")
+        # wdmd 노드: 죽은 데몬의 클라이언트 기한은 다시 뜬 데몬이 풀지 못해 노드가 재시작된다(계획 117) — 그때까지 지켜 본다.
+        self.wdmd = bool((((tnode or {}).get("status") or {}).get("ha_profile") or {}).get("wdmd"))
         if not self.recover_after:
             raise Abort(f"{self.target} has no HA fencing (status.ha) — HA cannot be measured")
         self.machine = self.args.machine
@@ -731,12 +733,19 @@ class Run:
         while time.time() < deadline:
             el = now_ms() - t0
             last = watcher.samples[-1] if watcher.samples else None
+            # 표본이 5초 넘게 없으면 노드가 내려간 것이다(재부팅·watchdog 재시작) — 그 VM의 QEMU도 없다.
+            if last and stopped is None and now_ms() - last[0] > 5000 and not self.nodes[self.target].reachable():
+                stopped = max(0, last[0] - t0)
+                m["ha_stopped_on_target_ms"] = stopped
+                m["target_went_down_ms"] = stopped
             if last and last[0] > t0:
                 running_here = last[1].get(ha_id, 0) > 0
                 if not running_here and stopped is None:
                     stopped = el
                     m["ha_stopped_on_target_ms"] = el
-                if running_here and stopped is not None and "ha_restarted_on_target_ms" not in m:
+                # 멈춘 뒤의 표본만(노드가 내려가기 전 마지막 표본은 아직 돌던 때다)
+                if running_here and stopped is not None and last[0] - t0 > stopped \
+                        and "ha_restarted_on_target_ms" not in m:
                     m["ha_restarted_on_target_ms"] = el
             v = (self.vm(ha_id) or {}).get("status", {})
             if "ha_running_elsewhere_ms" not in m and v.get("phase") == "running" and v.get("node") in self.survivor_ids:
@@ -759,9 +768,9 @@ class Run:
         return out
 
     def flap_cut(self, secs, tag):
+        """`secs`초 끊고 곧 돌아온다(풀기는 따로 도는 스레드 — 끊긴 동안에도 지켜 본다). 끊은 시각(ms)."""
         t0, unit = self.cut_net(secs, tag)
-        time.sleep(secs)
-        self.heal_net(unit)
+        threading.Thread(target=lambda: (time.sleep(secs), self.heal_net(unit)), daemon=True).start()
         return t0
 
     def scenario_flap_short(self, rnd):
@@ -790,14 +799,17 @@ class Run:
         secs = max(1, self.fence_after // 2 + 1)
         scenario = {"kind": "flap", "node": self.target, "cut_secs": secs, "gap_secs": 30, "times": 3}
 
+        def rest():
+            for k in "bc":
+                time.sleep(secs + 30)
+                self.flap_cut(secs, f"fr{rnd}{k}")
+
         def fault():
             t0 = self.flap_cut(secs, f"fr{rnd}a")
-            for k in "bc":
-                time.sleep(30)
-                self.flap_cut(secs, f"fr{rnd}{k}")
+            threading.Thread(target=rest, daemon=True).start()
             return t0
 
-        out = self.ha_case(rnd, "flap_repeat", scenario, fault, 40)
+        out = self.ha_case(rnd, "flap_repeat", scenario, fault, 3 * secs + 60 + 40)
         self.check(out, "H3_unstable", out["metrics"]["unstable"] is not None,
                    {"losses": out["metrics"]["lease_losses"], "unstable": out["metrics"]["unstable"]})
         return out
@@ -820,7 +832,11 @@ class Run:
             self.nodes[self.target].root("systemctl kill -s KILL orbivisord", timeout=20)
             return t0
 
-        return self.ha_case(rnd, "daemon_kill", {"kind": "daemon_kill", "node": self.target}, fault, 45)
+        # wdmd 노드는 기한 + fire_timeout 안에 재시작된다(recover_after - fence_after - 2초) — 그 뒤 다시 뜰 때까지 지켜 본다.
+        settle = self.recover_after - self.fence_after + 120 if self.wdmd else 45
+        out = self.ha_case(rnd, "daemon_kill", {"kind": "daemon_kill", "node": self.target}, fault, settle)
+        self.wait_until(f"{self.target} back", lambda: self.nodes[self.target].reachable(), 300, every=5)
+        return out
 
     # ---- 디스크
     def disk_teardown_script(self):

@@ -37,45 +37,96 @@ pub(crate) fn loss_after(fence_after: Duration) -> Duration {
     (fence_after / LOSS_FRACTION).max(Duration::from_secs(1))
 }
 
-/// 리더 메모리: 지금 끊긴 노드와 그동안 본 가장 긴 리스 나이. 임기가 바뀌면 비운다(새 리더는 임기 시작부터 센다 —
-/// 선출 동안의 끊김을 노드 탓으로 세지 않는다).
+/// 리더 메모리: 지금 끊긴 노드와 그동안 본 가장 긴 리스 나이. 오래 리더가 아니었다가 새 임기를 맞으면 비운다(새 리더는 임기
+/// 시작부터 센다 — 선출 동안의 끊김을 노드 탓으로 세지 않는다). 다만 이 리더가 곧바로 다시 뽑혔으면(앞 틱이
+/// [`KEEP_ACROSS_TERMS`] 안) 열린 끊김을 이어 센다: 끊겼던 투표 멤버는 돌아올 때 더 높은 임기로 선거를 일으키므로(Raft
+/// pre-vote 없음) 끊김마다 임기가 바뀐다(계획 117 실험실).
 #[derive(Debug, Default)]
 pub(crate) struct Gaps {
     term: u64,
-    open: BTreeMap<Uuid, Duration>,
+    /// 마지막으로 센 때
+    seen: Option<Instant>,
+    open: BTreeMap<Uuid, Gap>,
     /// 미리 옮기기를 시작한 VM과 그 때
     premigrating: BTreeMap<Uuid, Instant>,
 }
 
+/// 열린 끊김: 가장 긴 나이, 끊기기 전 마지막 갱신, 앞 임기에서 이어 온 것인지
+#[derive(Debug, Clone, Copy)]
+struct Gap {
+    peak: Duration,
+    last: Instant,
+    carried: bool,
+}
+
+/// 새 임기에도 열린 끊김을 이어 세는, 앞 틱과의 최대 간격(선거 몇 초 + 리더 틱)
+const KEEP_ACROSS_TERMS: Duration = Duration::from_secs(10);
+
+/// 한 노드의 리스: 나이(이 임기에 갱신이 없으면 임기 기준점부터), 끊김 문턱, 이 임기에 갱신이 왔는지
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Age {
+    pub node: Uuid,
+    pub age: Duration,
+    pub after: Duration,
+    pub renewed: bool,
+}
+
 impl Gaps {
-    /// 한 틱의 리스 나이로 끊김을 센다. `ages`는 (노드, 리스 나이, 끊김 문턱)이고, `leader_fresh`는 리더 자기 리스가
-    /// 새로운지다(아니면 리더 쪽 멈춤이므로 새 끊김을 열지 않는다). 돌아온 노드의 (노드, 끊긴 초)를 돌려준다.
+    /// 한 틱의 리스 나이로 끊김을 센다. `leader_fresh`는 리더 자기 리스가 새로운지다(아니면 리더 쪽 멈춤이므로 새 끊김을
+    /// 열지 않는다). 돌아온 노드의 (노드, 끊긴 초)를 돌려준다.
     pub(crate) fn observe(
         &mut self,
         term: u64,
-        ages: &[(Uuid, Duration, Duration)],
+        ages: &[Age],
         leader_fresh: bool,
+        now: Instant,
     ) -> Vec<(Uuid, u64)> {
         if term != self.term {
             self.term = term;
-            self.open.clear();
+            let quick = self
+                .seen
+                .is_some_and(|s| now.saturating_duration_since(s) <= KEEP_ACROSS_TERMS);
+            if quick {
+                for g in self.open.values_mut() {
+                    g.carried = true;
+                }
+            } else {
+                self.open.clear();
+            }
         }
+        self.seen = Some(now);
         let mut back = Vec::new();
-        for &(node, age, after) in ages {
+        for a in ages {
+            let node = a.node;
             match self.open.get_mut(&node) {
-                Some(peak) if age < after => {
-                    back.push((node, peak.as_secs().max(age.as_secs())));
+                // 앞 임기에서 이어 온 끊김: 새 임기의 리스 표는 비므로 이 임기에 갱신이 와야 돌아온 것이다. 끊긴 시간은
+                // 끊기기 전 마지막 갱신부터 돌아온 갱신까지다.
+                Some(g) if g.carried && a.renewed && a.age < a.after => {
+                    let at = now.checked_sub(a.age).unwrap_or(now);
+                    back.push((node, at.saturating_duration_since(g.last).as_secs()));
                     self.open.remove(&node);
                 }
-                Some(peak) => *peak = (*peak).max(age),
-                None if age >= after && leader_fresh => {
-                    self.open.insert(node, age);
+                Some(g) if g.carried => {}
+                Some(g) if a.age < a.after => {
+                    back.push((node, g.peak.as_secs().max(a.age.as_secs())));
+                    self.open.remove(&node);
+                }
+                Some(g) => g.peak = g.peak.max(a.age),
+                None if a.age >= a.after && leader_fresh => {
+                    self.open.insert(
+                        node,
+                        Gap {
+                            peak: a.age,
+                            last: now.checked_sub(a.age).unwrap_or(now),
+                            carried: false,
+                        },
+                    );
                 }
                 None => {}
             }
         }
         // 노드 목록에서 빠진 노드는 잊는다.
-        self.open.retain(|n, _| ages.iter().any(|(id, ..)| id == n));
+        self.open.retain(|n, _| ages.iter().any(|a| a.node == *n));
         back
     }
 }
@@ -115,7 +166,7 @@ pub(crate) async fn tick(
     gaps: &mut Gaps,
     inv: &Inventory,
     term: u64,
-    ages: &[(Uuid, Duration, Duration)],
+    ages: &[Age],
     leader_fresh: bool,
     flap: HaFlap,
     scorer: &Scorer<'_>,
@@ -125,7 +176,7 @@ pub(crate) async fn tick(
     if !orbivisor_types::node::all_have(&inv.nodes, HA_FLAP) {
         return;
     }
-    let back = gaps.observe(term, ages, leader_fresh);
+    let back = gaps.observe(term, ages, leader_fresh, now);
     let unix = crate::auth::unix_now();
     let mut added: BTreeMap<Uuid, u64> = BTreeMap::new();
     for (node, secs) in &back {
@@ -267,41 +318,72 @@ mod tests {
         Uuid::from_u128(n)
     }
 
+    fn age(node: Uuid, secs: u64, renewed: bool) -> Age {
+        Age {
+            node,
+            age: Duration::from_secs(secs),
+            after: FAST,
+            renewed,
+        }
+    }
+
     /// 문턱(fence_after/2) 넘게 끊겼다가 돌아오면 끊김 하나(가장 긴 나이), 문턱 아래 깜빡임은 세지 않는다.
     #[test]
     fn a_gap_counts_once_when_the_lease_comes_back() {
         let mut g = Gaps::default();
         let a = id(1);
-        let age = |s: u64| [(a, Duration::from_secs(s), FAST)];
-        assert!(
-            g.observe(1, &age(3), true).is_empty(),
-            "below the threshold"
-        );
-        assert!(
-            g.observe(1, &age(0), true).is_empty(),
-            "a short blip is not a loss"
-        );
-        assert!(g.observe(1, &age(5), true).is_empty());
-        assert!(g.observe(1, &age(8), true).is_empty(), "still lost");
-        assert_eq!(g.observe(1, &age(0), true), vec![(a, 8)]);
-        assert!(g.observe(1, &age(0), true).is_empty(), "counted once");
+        let t0 = Instant::now();
+        let mut o = |s: u64| g.observe(1, &[age(a, s, true)], true, t0 + Duration::from_secs(30));
+        assert!(o(3).is_empty(), "below the threshold");
+        assert!(o(0).is_empty(), "a short blip is not a loss");
+        assert!(o(5).is_empty());
+        assert!(o(8).is_empty(), "still lost");
+        assert_eq!(o(0), vec![(a, 8)]);
+        assert!(o(0).is_empty(), "counted once");
         assert_eq!(loss_after(Duration::from_secs(10)), FAST);
         assert_eq!(loss_after(Duration::from_secs(1)), Duration::from_secs(1));
     }
 
-    /// 리더 자기 리스가 오래됐으면(리더 쪽 멈춤) 새 끊김을 열지 않고, 임기가 바뀌면 열린 끊김을 버린다.
+    /// 리더 자기 리스가 오래됐으면(리더 쪽 멈춤) 새 끊김을 열지 않고, 오래 리더가 아니었다가 새 임기를 맞으면 열린 끊김을 버린다.
     #[test]
     fn leader_stalls_and_new_terms_do_not_count() {
         let mut g = Gaps::default();
         let a = id(1);
-        let lost = [(a, Duration::from_secs(9), FAST)];
-        let fresh = [(a, Duration::from_secs(0), FAST)];
-        g.observe(1, &lost, false);
-        assert!(g.observe(1, &fresh, true).is_empty());
-        g.observe(1, &lost, true);
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let lost = [age(a, 9, true)];
+        let fresh = [age(a, 0, true)];
+        g.observe(1, &lost, false, at(0));
+        assert!(g.observe(1, &fresh, true, at(1)).is_empty());
+        g.observe(1, &lost, true, at(2));
         assert!(
-            g.observe(2, &fresh, true).is_empty(),
-            "a new term starts over"
+            g.observe(2, &fresh, true, at(60)).is_empty(),
+            "a new term after a long pause starts over"
+        );
+    }
+
+    /// 끊긴 노드가 돌아오며 더 높은 임기로 선거를 일으켜(Raft pre-vote 없음) 같은 리더가 곧 다시 뽑히면 열린 끊김을 이어 센다 —
+    /// 새 임기의 리스 표는 비므로 그 임기에 갱신이 온 뒤에야(나이가 임기 시작부터 잰 것보다 짧아야) 돌아온 것이다. 끊긴 시간은
+    /// 앞 임기의 나이 + 새 임기 시작부터 갱신까지다(계획 117 실험실).
+    #[test]
+    fn a_quick_reelection_keeps_the_open_gap() {
+        let mut g = Gaps::default();
+        let a = id(1);
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(g.observe(1, &[age(a, 0, true)], true, at(0)).is_empty());
+        assert!(g.observe(1, &[age(a, 9, true)], true, at(9)).is_empty());
+        // 새 임기(2초 선거): 표가 비어 나이는 임기 시작부터 — 아직 갱신이 없으니 돌아온 것이 아니다.
+        assert!(g.observe(2, &[age(a, 0, false)], true, at(11)).is_empty());
+        assert!(g.observe(2, &[age(a, 1, false)], true, at(12)).is_empty());
+        // 13초에 갱신: 0초의 마지막 갱신부터 13초 끊김 하나
+        assert_eq!(
+            g.observe(2, &[age(a, 0, true)], true, at(13)),
+            vec![(a, 13)]
+        );
+        assert!(
+            g.observe(2, &[age(a, 0, true)], true, at(14)).is_empty(),
+            "counted once"
         );
     }
 

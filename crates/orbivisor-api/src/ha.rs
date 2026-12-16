@@ -916,18 +916,19 @@ fn flap_ages(
     now: Instant,
     b: Instant,
     me: Uuid,
-) -> Vec<(Uuid, Duration, Duration)> {
+) -> Vec<crate::flap::Age> {
     inv.nodes
         .iter()
         .filter(|n| n.id != me && !n.spec.maintenance && n.status.shutdown.is_none())
         .filter_map(|n| {
             let ha = n.status.ha?;
             let after = Duration::from_secs(ha.fence_after_secs.unwrap_or(ha.recover_after_secs));
-            Some((
-                n.id,
-                lease_age(now, b, leases, n.id),
-                crate::flap::loss_after(after),
-            ))
+            Some(crate::flap::Age {
+                node: n.id,
+                age: lease_age(now, b, leases, n.id),
+                after: crate::flap::loss_after(after),
+                renewed: leases.renewed.contains_key(&NodeId(n.id)),
+            })
         })
         .collect()
 }

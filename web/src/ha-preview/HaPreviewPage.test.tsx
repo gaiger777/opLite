@@ -45,6 +45,7 @@ function answer(req: HaSimRequest): HaSimResponse {
     hidden_vms: 0,
     assumptions: {
       election_secs: 5,
+      reelection_secs: 2,
       power_off_secs: 3,
       vm_start_secs: 3,
       node_boot_secs: 60,

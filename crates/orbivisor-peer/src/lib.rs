@@ -112,3 +112,11 @@ pub(crate) const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::
 
 /// keepalive ping 응답을 기다리는 최대 시간. 넘으면 연결을 끊는다.
 pub(crate) const KEEPALIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// 제어 채널(Raft·리스 갱신)의 HTTP/2 keepalive ping 간격과 응답 기다림. 패킷을 버리는 끊김(망 분리·스위치 장애)에서는
+/// 요청이 제한 시간으로 끝나도 h2 연결은 남아, 망이 돌아와도 TCP 재전송 백오프(수 초~수십 초)를 기다린다 — 실험실에서
+/// 16초 끊김 뒤 Raft가 30초(위 간격 + 기다림)에야 이어져 `fence_after`(30초)를 넘겼다(계획 117). 짧게 잡아 끊긴 동안 연결을
+/// 버리고, 돌아오면 새 연결로 곧 잇는다. 큰 전송을 싣는 대량 채널은 위 값을 그대로 쓴다.
+pub(crate) const CONTROL_KEEPALIVE_INTERVAL: std::time::Duration =
+    std::time::Duration::from_secs(2);
+pub(crate) const CONTROL_KEEPALIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);

@@ -31,7 +31,7 @@ use orbivisor_types::vm::{PowerState, Vm, VmPhase};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::flap::{Gaps, loss_after, next_status};
+use crate::flap::{Age, Gaps, loss_after, next_status};
 use crate::ha::{
     Pick, Starting, count_move, expired, lease_age, may_receive, pick_error, pick_live,
     power_off_due, power_off_limit, ready, recoverable, recovery_pick, recovery_round, runs_ha,
@@ -43,6 +43,9 @@ use crate::score::{Loads, Scorer};
 
 /// Raft 새 리더 뽑기(실측 3.2~6.8초 — 신뢰성 문서)
 pub(crate) const ELECTION_SECS: u64 = 5;
+/// 끊겼던 투표 멤버가 더 높은 임기로 돌아와 일으킨 다시 뽑기(선거 제한 시간 1~2초 — 실험실 3초, 계획 117). 리더 쪽은 살아
+/// 있으므로 리더를 잃은 것을 알아채는 시간이 들지 않는다.
+pub(crate) const REELECTION_SECS: u64 = 2;
 /// 전원 끄기 명령과 꺼짐 확인(방법 하나에 최대 약 45초, 보통 몇 초)
 pub(crate) const POWER_OFF_SECS: u64 = 3;
 /// 옮긴 VM의 QEMU가 뜨기까지(게스트 부팅 빼고)
@@ -108,6 +111,10 @@ struct NodeSim {
     watchdog_at: Option<u64>,
     /// 전원 끄기 펜싱으로 꺼짐(사람이 켤 때까지)
     fenced_off: bool,
+    /// watchdog를 wdmd로 쓴다(죽은 데몬의 클라이언트 기한은 다시 뜬 데몬이 풀지 못함)
+    wdmd: bool,
+    /// 망에서 끊긴 때
+    cut_at: Option<u64>,
 }
 
 /// VM 하나의 모의 상태
@@ -150,6 +157,8 @@ struct Sim<'w> {
     term: u64,
     term_start: u64,
     election_at: Option<u64>,
+    /// 돌아온 노드가 일으킨 다시 뽑기 중(리스 갱신이 멈춤 — 끊김으로 세지 않음)과 그때의 리더
+    reelecting: Option<Uuid>,
     no_quorum: bool,
     renewed: BTreeMap<Uuid, u64>,
     attempts: BTreeMap<Uuid, u64>,
@@ -285,11 +294,25 @@ impl Sim<'_> {
             Act::Cut(id) => {
                 if let Some(n) = self.node_mut(id) {
                     n.side = 1;
+                    n.cut_at = Some(t);
                 }
             }
             Act::Join(id) => {
-                if let Some(n) = self.node_mut(id) {
+                let cut_at = self.node_mut(id).and_then(|n| {
                     n.side = 0;
+                    n.cut_at.take().filter(|_| n.power && n.daemon)
+                });
+                // 끊긴 동안 선거를 되풀이해 임기를 올린 투표 멤버는 돌아오며 리더를 물러나게 한다(Raft pre-vote 없음).
+                // 로그가 뒤처진 그 노드는 이기지 못하고 보통 앞 리더가 다시 뽑힌다(계획 117 실험실).
+                if let (Some(leader), Some(cut)) = (self.leader, cut_at)
+                    && self.voters.contains(&id)
+                    && leader != id
+                    && t >= cut + REELECTION_SECS
+                {
+                    self.leader = None;
+                    self.reelecting = Some(leader);
+                    self.election_at = Some(t + REELECTION_SECS);
+                    self.event(K::Reelection, Some(id), None, vec![]);
                 }
             }
             Act::PowerOff(id) => self.power_down(id),
@@ -324,7 +347,10 @@ impl Sim<'_> {
                     && !n.daemon
                 {
                     n.daemon = true;
-                    n.watchdog_at = None;
+                    // wdmd: 죽은 데몬이 남긴 클라이언트 기한은 다시 뜬 데몬(새 클라이언트)이 풀지 못한다.
+                    if !n.wdmd {
+                        n.watchdog_at = None;
+                    }
                     // 리스는 orbivisord가 시작한 때부터 센다.
                     n.local_renew = t;
                     let e = HaSimEvent {
@@ -350,7 +376,7 @@ impl Sim<'_> {
                 self.nodes[i].boot_at,
                 self.nodes[i].watchdog_at,
             );
-            if wd == Some(t) && !self.nodes[i].daemon {
+            if wd == Some(t) && (!self.nodes[i].daemon || self.nodes[i].wdmd) {
                 self.event(K::WatchdogReset, Some(id), None, vec![]);
                 self.power_down(id);
                 self.nodes[i].boot_at = Some(t + NODE_BOOT_SECS);
@@ -425,7 +451,9 @@ impl Sim<'_> {
                             && self.voters.contains(&n.id)
                     })
                     .collect();
-                c.sort_by(|a, b| a.name.cmp(&b.name));
+                // 다시 뽑기면 앞 리더(로그가 앞섬)가 먼저다.
+                let prefer = self.reelecting.take();
+                c.sort_by_key(|n| (Some(n.id) != prefer, n.name.clone()));
                 if let Some(new) = c.first().map(|n| n.id) {
                     self.leader = Some(new);
                     self.term += 1;
@@ -449,6 +477,10 @@ impl Sim<'_> {
 
     /// 리스 갱신: 리더와 같은 쪽의 살아 있는 HA 노드
     fn renew(&mut self) {
+        // 다시 뽑기 동안은 갱신이 잠깐 멈출 뿐이다(노드가 리스를 잃었다고 세지 않는다).
+        if self.reelecting.is_some() {
+            return;
+        }
         let t = self.t;
         let side = self.leader_side();
         for i in 0..self.nodes.len() {
@@ -694,7 +726,7 @@ impl Sim<'_> {
 
     /// 플랩 셈(리더의 [`crate::flap::tick`]과 같은 순수 함수)
     fn flaps(&mut self, me: Uuid, leases: &Leases, now: Instant, b: Instant) {
-        let ages: Vec<(Uuid, Duration, Duration)> = self
+        let ages: Vec<Age> = self
             .w
             .inv
             .nodes
@@ -704,14 +736,19 @@ impl Sim<'_> {
                 let ha = n.status.ha?;
                 let after =
                     Duration::from_secs(ha.fence_after_secs.unwrap_or(ha.recover_after_secs));
-                Some((n.id, lease_age(now, b, leases, n.id), loss_after(after)))
+                Some(Age {
+                    node: n.id,
+                    age: lease_age(now, b, leases, n.id),
+                    after: loss_after(after),
+                    renewed: leases.renewed.contains_key(&NodeId(n.id)),
+                })
             })
             .collect();
         let fresh = leases
             .renewed
             .get(&NodeId(me))
             .is_none_or(|r| now.saturating_duration_since(*r) < Duration::from_secs(3));
-        let back = self.gaps.observe(self.term, &ages, fresh);
+        let back = self.gaps.observe(self.term, &ages, fresh, now);
         let flap = self.w.settings.ha_flap();
         for (node, secs) in back {
             let e = HaSimEvent {
@@ -972,6 +1009,8 @@ pub(crate) fn simulate(mut w: World, req: &HaSimRequest) -> Result<HaSimResponse
             daemon_at: None,
             watchdog_at: None,
             fenced_off: false,
+            wdmd: n.status.ha_profile.is_some_and(|p| p.wdmd.is_some()),
+            cut_at: None,
         })
         .collect();
     let vms: Vec<VmSim> = w
@@ -1013,6 +1052,7 @@ pub(crate) fn simulate(mut w: World, req: &HaSimRequest) -> Result<HaSimResponse
         term: 1,
         term_start: 0,
         election_at: None,
+        reelecting: None,
         no_quorum: false,
         renewed,
         attempts: BTreeMap::new(),
@@ -1514,6 +1554,7 @@ impl Sim<'_> {
             hidden_vms: 0,
             assumptions: HaSimAssumptions {
                 election_secs: ELECTION_SECS,
+                reelection_secs: REELECTION_SECS,
                 power_off_secs: POWER_OFF_SECS,
                 vm_start_secs: VM_START_SECS,
                 node_boot_secs: NODE_BOOT_SECS,
@@ -1750,26 +1791,41 @@ mod tests {
     /// 다른 노드에서 켜며 돌아온 노드는 켜지 않는다. #2: HA 아닌 VM은 그 노드에서 계속 돈다.
     #[test]
     fn link_cut_outcomes_follow_the_cut_length() {
+        // 6초 끊김: 돌아온 svc02가 높은 임기로 다시 뽑기를 일으켜(2초) 리스는 8초에 돌아온다 — 아직 10초 안이다.
         let r = run(world(3), cut(Some(6)), HaSimOverrides::default());
         assert!(at(&r, K::SelfFence).is_empty() && at(&r, K::Recover).is_empty());
+        assert_eq!(at(&r, K::Reelection), vec![6]);
+        assert_eq!(at(&r, K::LeaderElected), vec![6 + REELECTION_SECS]);
+        let back: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == K::LeaseBack)
+            .map(|e| (e.node.clone().unwrap(), e.secs))
+            .collect();
         assert_eq!(
-            r.events
-                .iter()
-                .find(|e| e.kind == K::LeaseBack)
-                .unwrap()
-                .secs,
-            Some(6)
+            back,
+            vec![("svc02".to_string(), Some(8))],
+            "others do not count the pause"
         );
-        assert_eq!(at(&r, K::LeaseLossRecorded), vec![6]);
+        assert_eq!(at(&r, K::LeaseLossRecorded), vec![8]);
+        assert_eq!(
+            at(&r, K::LeaseLost),
+            vec![0],
+            "the re-election pause is not a lease loss"
+        );
         assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Unaffected);
 
         let r = run(world(3), cut(Some(15)), HaSimOverrides::default());
         assert_eq!(at(&r, K::SelfFence), vec![10]);
-        assert_eq!(at(&r, K::RestartSameNode), vec![15]);
+        assert_eq!(at(&r, K::RestartSameNode), vec![15 + REELECTION_SECS]);
         assert!(at(&r, K::Recover).is_empty());
         assert_eq!(
             outcome(&r, "ha2"),
-            (HaSimOutcome::Restarted, 5 + VM_START_SECS, None)
+            (
+                HaSimOutcome::Restarted,
+                5 + REELECTION_SECS + VM_START_SECS,
+                None
+            )
         );
         // 전원 끄기 펜싱이 있으면 10초에 꺼져 #2와 같아진다.
         let r = run(
@@ -1840,8 +1896,8 @@ mod tests {
             times: 3,
         };
         let r = run(world(3), s.clone(), HaSimOverrides::default());
-        assert_eq!(at(&r, K::LeaseLossRecorded), vec![6, 42, 78]);
-        assert_eq!(at(&r, K::Unstable), vec![78]);
+        assert_eq!(at(&r, K::LeaseLossRecorded), vec![8, 44, 80]);
+        assert_eq!(at(&r, K::Unstable), vec![80]);
         assert!(at(&r, K::Premigrate).is_empty());
         let mut w = world(3);
         w.settings.ha_flap = Some(orbivisor_types::settings::HaFlap {
@@ -1849,7 +1905,7 @@ mod tests {
             ..Default::default()
         });
         let r = run(w, s, HaSimOverrides::default());
-        assert_eq!(at(&r, K::Premigrate), vec![78]);
+        assert_eq!(at(&r, K::Premigrate), vec![80]);
         assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Migrated);
     }
 
@@ -1867,6 +1923,41 @@ mod tests {
         let r = run(world(3), kill(Some(40)), HaSimOverrides::default());
         assert_eq!(at(&r, K::WatchdogReset), vec![10]);
         assert_eq!(at(&r, K::Recover), vec![22]);
+    }
+
+    /// #8, wdmd 노드: 죽은 orbivisord는 wdmd의 클라이언트 기한을 남기고(refcount), 다시 뜬 데몬은 새 클라이언트라 그 기한을
+    /// 풀지 못한다 — HA VM이 돌던 노드는 데몬이 돌아와도 기한 + `fire_timeout` 안에 재시작된다(계획 117 실험실: 80초).
+    #[test]
+    fn a_daemon_kill_on_a_wdmd_node_resets_it() {
+        let mut w = world(3);
+        let times = orbivisor_types::node::WdmdTimes {
+            test_interval_secs: 10,
+            fire_timeout_secs: 60,
+        };
+        let n = &mut w.inv.nodes[1];
+        n.status.ha = Some(NodeHa::from_times(Fencing::Watchdog, 10, 10, Some(times)));
+        n.status.ha_profile = Some(orbivisor_types::node::NodeHaProfile {
+            profile: orbivisor_types::node::HaProfile::Fast,
+            default: false,
+            overridden: false,
+            wdmd: Some(times),
+        });
+        let r = simulate(
+            w,
+            &HaSimRequest {
+                scenario: HaScenario::DaemonKill {
+                    node: "svc02".into(),
+                    back_after_secs: None,
+                },
+                overrides: HaSimOverrides::default(),
+                horizon_secs: Some(300),
+            },
+        )
+        .unwrap();
+        assert_eq!(at(&r, K::DaemonBack), vec![DAEMON_RESTART_SECS]);
+        // 기한 20초(검사 간격의 두 배) + fire_timeout 60초
+        assert_eq!(at(&r, K::WatchdogReset), vec![80]);
+        assert_eq!(outcome(&r, "ha2").0, HaSimOutcome::Restarted);
     }
 
     /// #7: 기본 conditional — 재부팅은 freeze(HA VM을 옮기지 않고 돌아오면 그 노드에서 켬), 끄기는 failover.

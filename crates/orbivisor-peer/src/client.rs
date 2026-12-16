@@ -63,8 +63,8 @@ use crate::topology::TopologyRequest;
 use crate::vm_export::ExportDownloadRequest;
 use crate::wire::FollowRequest;
 use crate::{
-    FIRMWARE_EPOCH_METADATA, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES,
-    TARGET_METADATA, VM_METADATA,
+    CONTROL_KEEPALIVE_INTERVAL, CONTROL_KEEPALIVE_TIMEOUT, FIRMWARE_EPOCH_METADATA,
+    KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, MAX_MESSAGE_BYTES, TARGET_METADATA, VM_METADATA,
 };
 
 /// 연결을 맺기까지 기다리는 최대 시간. 전달자가 쓰기 한 번을 기다리는 시간(`orbivisor_cluster`의 3초)보다 짧아야
@@ -213,6 +213,14 @@ impl Drop for Attempt<'_> {
             self.links
                 .failed(&self.addr, &self.pick.link, Failure::Timeout);
         }
+    }
+}
+
+/// 채널의 keepalive (ping 간격, 응답 기다림): 제어 채널은 끊긴 연결을 몇 초 안에 버린다(`CONTROL_KEEPALIVE_INTERVAL`).
+fn keepalive(lane: Lane) -> (Duration, Duration) {
+    match lane {
+        Lane::Control => (CONTROL_KEEPALIVE_INTERVAL, CONTROL_KEEPALIVE_TIMEOUT),
+        Lane::Bulk => (KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT),
     }
 }
 
@@ -385,6 +393,7 @@ impl Peers {
     fn channel(&self, lane: Lane, addr: &str) -> Result<PeerClient<Channel>, Status> {
         #[cfg(feature = "fault-it")]
         crate::fault::check_send(addr)?;
+        let (interval, wait) = keepalive(lane);
         let (lane, executor) = match &self.runtimes {
             Some((control, bulk)) => match lane {
                 Lane::Control => (lane, Some(control.clone())),
@@ -399,11 +408,12 @@ impl Peers {
                 let mut endpoint = Endpoint::from_shared(format!("https://{addr}"))
                     .and_then(|e| e.tls_config(self.tls.clone()))
                     .map_err(|e| Status::invalid_argument(format!("bad address {addr}: {e}")))?
-                    .connect_timeout(CONNECT_TIMEOUT)
-                    .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
-                    .keep_alive_timeout(KEEPALIVE_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT);
+                endpoint = endpoint
+                    .http2_keep_alive_interval(interval)
+                    .keep_alive_timeout(wait)
                     .keep_alive_while_idle(true)
-                    .tcp_keepalive(Some(KEEPALIVE_INTERVAL));
+                    .tcp_keepalive(Some(interval));
                 if let Some(handle) = executor {
                     endpoint = endpoint.executor(OnRuntime(handle));
                 }
@@ -1722,4 +1732,21 @@ async fn relay_chunks(
         }
     });
     Ok((head, rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 제어 채널은 끊긴 연결을 `fence_after`(fast 10초)보다 훨씬 짧게 버리고, 대량 채널은 큰 전송 중 ping이 늦어도 끊지
+    /// 않게 길게 둔다(계획 117 실험실 — 16초 끊김 뒤 Raft가 30초에야 이어짐).
+    #[test]
+    fn the_control_lane_drops_dead_connections_within_seconds() {
+        let (interval, wait) = keepalive(Lane::Control);
+        assert!(interval + wait <= Duration::from_secs(5));
+        assert_eq!(
+            keepalive(Lane::Bulk),
+            (KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT)
+        );
+    }
 }
