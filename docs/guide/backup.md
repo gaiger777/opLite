@@ -1648,7 +1648,7 @@ orbivisorctl remote remove dr
 
     | 경로(`{*path}`) | `GET`·`HEAD` | 그 밖의 메서드 |
     |---|---|---|
-    | 첫 조각이 `vms`·`volumes`·`storage-pools`·`backup-stores`·`networks`·`security-groups`·`snapshots`·`backups`·`backup-jobs`·`vm-imports`·`ha-groups`·`ha-checks`·`placement-rules`·`placement`·`nodes`·`tasks`·`cluster`·`version`·`settings`·`subscription`·`alerts`·`metrics`·`folders`(`grants`·`members`·`permissions`·`access` 조각이 든 경로는 빼고)·`capacity`·`topology`·`fleet`(계획 90-3), 또는 정확히 `auth/whoami` | viewer 이상 | admin |
+    | 첫 조각이 `vms`·`volumes`·`storage-pools`·`backup-stores`·`networks`·`security-groups`·`snapshots`·`backups`·`backup-jobs`·`vm-imports`·`ha-groups`·`ha-checks`·`placement-rules`·`placement`·`nodes`·`tasks`·`cluster`·`version`·`settings`·`subscription`·`license`(그 아래 조각은 빼고, 계획 119)·`alerts`·`metrics`·`folders`(`grants`·`members`·`permissions`·`access` 조각이 든 경로는 빼고)·`capacity`·`topology`·`fleet`(계획 90-3), 또는 정확히 `auth/whoami` | viewer 이상 | admin |
     | 그 밖(`users`·`tokens`·`realms`·`audit`·`telemetry`·`remotes`·다른 `auth/*`·모르는 조각) | admin | admin |
 
   - 보내는 헤더는 `Content-Type`·`Content-Length`·`If-Match`·`Accept`뿐이다(쿠키·`Origin`·원래 `Authorization` 등은 보내지
