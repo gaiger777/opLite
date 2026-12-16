@@ -579,6 +579,84 @@ async fn vm_paused_without_space_names_the_disk_and_volume_group() {
         .await;
 }
 
+/// 계획 109: `ENOSPC`가 아닌 디스크 I/O 오류(QMP `BLOCK_IO_ERROR`)는 QEMU가 게스트에 돌려줄 뿐 VM이 계속 돈다. 재조정기는
+/// 최근 오류를 상태 글로 디스크·볼륨·풀과 함께 알리고, 오류가 오래되면(창 60초) 지운다.
+#[tokio::test]
+async fn disk_io_errors_name_the_disk_and_pool_while_the_vm_runs() {
+    let env = Env::start_with(|c| c.resync_interval = Duration::from_millis(100)).await;
+    let vm = vm("web", env.node);
+    env.create(&vm).await;
+    let pid = env.wait(vm.id, "running", running).await.status.pid;
+    let pool: StoragePool = Resource::new(
+        "flaky",
+        StoragePoolSpec {
+            backend: PoolBackend::Dir {
+                path: "/srv/flaky".into(),
+            },
+            nodes: vec![],
+            shared: false,
+            backups: false,
+            folder: None,
+            backup_lock_days: None,
+        },
+    );
+    env.cluster.create(&pool).await.unwrap();
+    let volume: Volume = Resource::new(
+        "data",
+        VolumeSpec {
+            encryption: None,
+            pool: "flaky".into(),
+            size_bytes: 1 << 30,
+            format: ImageFormat::Qcow2,
+            content: Default::default(),
+            base: None,
+        },
+    );
+    env.cluster.create(&volume).await.unwrap();
+    let current = env.get(vm.id);
+    let mut spec = current.spec.clone();
+    spec.disks.push(DiskSpec {
+        read_only: false,
+        serial: None,
+        wwn: None,
+        volume: "data".into(),
+        bus: DiskBus::VirtioBlk,
+        boot_order: Some(1),
+    });
+    env.cluster
+        .update_spec(vm.id, Some(current.revision), current.labels, &spec)
+        .await
+        .unwrap();
+
+    let error = |age| orbivisor_driver::DiskIoError {
+        position: 0,
+        operation: "write".into(),
+        reason: "Input/output error".into(),
+        count: 7,
+        age,
+    };
+    env.hv
+        .set_io_errors(vm.id, vec![error(Duration::from_secs(1))]);
+    let got = env
+        .wait(vm.id, "io error", |v| v.status.last_error.is_some())
+        .await;
+    assert_eq!(
+        got.status.last_error.as_deref(),
+        Some(
+            "disk 0 (volume data) in storage pool flaky failed to write: Input/output error (7 errors); \
+             the guest sees the errors and the VM keeps running"
+        )
+    );
+    assert_eq!(got.status.phase, VmPhase::Running);
+    assert_eq!(got.status.pid, pid);
+
+    // 마지막 오류가 창보다 오래되면 지운다.
+    env.hv
+        .set_io_errors(vm.id, vec![error(Duration::from_secs(61))]);
+    env.wait(vm.id, "cleared", |v| v.status.last_error.is_none())
+        .await;
+}
+
 #[tokio::test]
 async fn host_kill_does_not_turn_power_off() {
     let env = Env::start().await;

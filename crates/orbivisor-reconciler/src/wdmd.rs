@@ -281,6 +281,9 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn status_needs_linux() {
-        assert_eq!(status().unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+        assert_eq!(
+            status().unwrap_err().kind(),
+            std::io::ErrorKind::Unsupported
+        );
     }
 }

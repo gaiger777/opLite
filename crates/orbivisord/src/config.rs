@@ -594,10 +594,9 @@ impl HaSection {
             return Ok(());
         }
         let explicit = self.watchdog_device == Path::new(WDMD_DEVICE);
-        if !explicit
-            && !(self.watchdog_device == default_watchdog_device()
-                && Path::new(WDMD_SOCKET).exists())
-        {
+        let auto =
+            self.watchdog_device == default_watchdog_device() && Path::new(WDMD_SOCKET).exists();
+        if !explicit && !auto {
             return Ok(());
         }
         match orbivisor_reconciler::wdmd::status() {

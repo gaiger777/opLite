@@ -53,8 +53,8 @@ pub use hostcheck::{
 };
 pub use hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
-    EventKind, FinalRead, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor,
-    HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
+    DiskIoError, EventKind, FinalRead, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput,
+    Hypervisor, HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 pub use migration::{
     CatchUp, CatchUpState, FLEET_MIGRATION_SOCKET, FLEET_NBD_SOCKET, IncomingPorts,
