@@ -484,6 +484,23 @@ pub enum TaskOp {
     },
     /// 꺼진 암호화 대상 VM을 평문으로 바꾼다(계획 103 §7 — [`TaskOp::VmEncrypt`]의 거꾸로).
     VmDecrypt,
+    /// 공개 백업 API 세션(계획 113 §6): 읽기는 대상 VM의 디스크를 한 시점으로 얼려(실행 중이면 fleecing, 꺼졌으면
+    /// 읽기 전용 qemu-nbd) 데이터 평면에 내놓고, 쓰기는 대상 볼륨을 쓰기로 연다. 끝내기·닫기 요청·리스 만료까지 기다린 뒤
+    /// 닫는다. 세션 id는 Task id다. 이어 가지 않는다. 기능 `backup-api`가 모든 노드에 있을 때만 만든다.
+    BackupApiSession {
+        mode: crate::backup_api::SessionMode,
+        /// 읽기 증분의 체크포인트(앞 세션 id)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+        since: Option<Uuid>,
+        /// 게스트 얼리기(읽기)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        quiesce: bool,
+        lease_s: u32,
+        /// 데이터 평면 티켓의 SHA-256(16진)
+        ticket_sha256: String,
+    },
 }
 
 impl TaskOp {
@@ -554,6 +571,11 @@ impl TaskOp {
     /// 시점 되돌리기 기능(계획 78, `node::STORE_RECOVER`)을 모르는 노드가 풀지 못하는 Task인지
     pub fn needs_store_recover(&self) -> bool {
         matches!(self, TaskOp::BackupStoreRecover { .. })
+    }
+
+    /// 공개 백업 API(계획 113, `node::BACKUP_API`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_backup_api(&self) -> bool {
+        matches!(self, TaskOp::BackupApiSession { .. })
     }
 
     /// 파일 복원 기능(계획 69, `node::FILE_RESTORE`)을 모르는 노드가 풀지 못하는 Task인지

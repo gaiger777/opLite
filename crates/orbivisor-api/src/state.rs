@@ -127,6 +127,8 @@ pub struct AppState {
     pub(crate) prometheus_cache: crate::prometheus::PrometheusCache,
     /// 이 노드의 파일 복원 세션(계획 69 — 세션 Task·API·노드 사이 RPC가 함께 쓴다). 기본은 세션을 돌리지 않는 노드다.
     pub file_restore: Arc<crate::file_restore::FileRestoreSessions>,
+    /// 이 노드의 공개 백업 API 세션(계획 113 — 세션 Task와 데이터 평면이 함께 쓴다)
+    pub backup_api: Arc<crate::backup_api::BackupApiSessions>,
     /// 노드 설정 `[vmware]`(계획 72 — 선택 VDDK 길의 nbdkit·라이브러리 자리)
     pub vmware: crate::vmware::VmwareNodeConfig,
     /// 원본별 vSphere 세션(5분)·인벤토리(60초) 캐시(계획 72 §7.1·§8.2 — 이 노드의 API가 쓴다)
@@ -226,6 +228,7 @@ impl AppState {
             forecast_cache: Default::default(),
             prometheus_cache: Default::default(),
             file_restore: Arc::default(),
+            backup_api: Arc::default(),
             vmware: Default::default(),
             vmware_cache: Default::default(),
             plans: Default::default(),

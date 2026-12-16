@@ -161,7 +161,10 @@
       "nextSync": "Next sync",
       "target": "Target VM",
       "noVms": "No VMs in this migration.",
-      "downtime": "{{time}} (actual)"
+      "downtime": "{{time}} (actual)",
+      "report": "Report (CSV)",
+      "retryFailed": "Retry {{count}} failed",
+      "retriedFailed": "Retrying {{count}} VM(s); {{skipped}} skipped."
     },
     "action": {
       "cutover": "Cut over…",

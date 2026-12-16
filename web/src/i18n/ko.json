@@ -577,7 +577,8 @@
       "volume-copy": "볼륨 {{target}}로 복사",
       "ha-check-observe": "{{target}}의 HA 검사 {{check}} 관찰 기록: {{action}}",
       "vm-encrypt": "{{target}} 암호화",
-      "vm-decrypt": "{{target}} 암호화 풀기"
+      "vm-decrypt": "{{target}} 암호화 풀기",
+      "backup-api-session": "{{target}} 바깥 백업 세션"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -761,6 +762,7 @@
       "backup-live-restore": "라이브 복원",
       "file-restore-session": "백업 파일 찾아보기",
       "file-restore-to-guest": "파일 되돌려 쓰기",
+      "backup-api-session": "바깥 백업 세션",
       "vmware-sync": "VMware 동기화",
       "vmware-cutover": "VMware 전환",
       "vmware-revert": "VMware 되돌리기",

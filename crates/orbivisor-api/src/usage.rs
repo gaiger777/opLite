@@ -11,7 +11,7 @@
 //! - 모든 노드가 기능 `metering`을 알 때만 — 아니면 404 `metering_unavailable`.
 
 mod calc;
-mod export;
+pub(crate) mod export;
 mod source;
 #[cfg(test)]
 mod tests;

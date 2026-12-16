@@ -161,7 +161,10 @@
       "nextSync": "다음 동기화",
       "target": "대상 VM",
       "noVms": "이 계획에 VM이 없습니다.",
-      "downtime": "{{time}}(실제)"
+      "downtime": "{{time}}(실제)",
+      "report": "보고서 (CSV)",
+      "retryFailed": "실패 {{count}}대 다시",
+      "retriedFailed": "{{count}}대를 다시 합니다. 건너뜀 {{skipped}}대."
     },
     "action": {
       "cutover": "전환…",

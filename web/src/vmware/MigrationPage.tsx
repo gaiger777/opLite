@@ -120,6 +120,7 @@ export function MigrationPage() {
       switchable(i),
   );
   const left = phase === "cancelled" ? rows.filter(cutOverLeft).length : 0;
+  const failedCount = rows.filter((i) => i.status.state === "failed").length;
   const time = (s: number) => formatTime(new Date(s * 1000), i18n.language);
 
   async function act(action: "start" | "pause" | "resume") {
@@ -156,6 +157,28 @@ export function MigrationPage() {
       toast.error(vmwareErrorText(t, err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function retryFailed() {
+    setBusy(true);
+    try {
+      const got = await call(
+        api.POST("/vmware-migrations/{key}/actions/retry-failed", {
+          params: { path: { key: migration!.id } },
+        }),
+      );
+      toast.success(
+        t("vmware.migration.retriedFailed", {
+          count: got.retried.length,
+          skipped: got.skipped.length,
+        }),
+      );
+    } catch (err) {
+      toast.error(vmwareErrorText(t, err));
+    } finally {
+      setBusy(false);
+      await refreshVmware(queryClient);
     }
   }
 
@@ -207,40 +230,55 @@ export function MigrationPage() {
           </span>
         }
         actions={
-          write && (
-            <>
-              {phase === "draft" && (
-                <>
-                  <Button variant="outline" disabled={busy} onClick={() => void check()}>
-                    {t("vmware.migration.check")}
+          <>
+            <Button variant="outline" asChild>
+              <a
+                href={`/api/v1/vmware-migrations/${encodeURIComponent(migration.id)}/report?format=csv`}
+                download={`${migration.name}-report.csv`}
+              >
+                {t("vmware.migration.report")}
+              </a>
+            </Button>
+            {write && (
+              <>
+                {(phase === "running" || phase === "paused") && failedCount > 0 && (
+                  <Button variant="outline" disabled={busy} onClick={() => void retryFailed()}>
+                    {t("vmware.migration.retryFailed", { count: failedCount })}
                   </Button>
-                  <Button disabled={busy} onClick={() => void act("start")}>
-                    {t("vmware.migration.start")}
+                )}
+                {phase === "draft" && (
+                  <>
+                    <Button variant="outline" disabled={busy} onClick={() => void check()}>
+                      {t("vmware.migration.check")}
+                    </Button>
+                    <Button disabled={busy} onClick={() => void act("start")}>
+                      {t("vmware.migration.start")}
+                    </Button>
+                  </>
+                )}
+                {phase === "running" && (
+                  <Button variant="outline" disabled={busy} onClick={() => void act("pause")}>
+                    {t("vmware.migration.pause")}
                   </Button>
-                </>
-              )}
-              {phase === "running" && (
-                <Button variant="outline" disabled={busy} onClick={() => void act("pause")}>
-                  {t("vmware.migration.pause")}
-                </Button>
-              )}
-              {phase === "paused" && (
-                <Button disabled={busy} onClick={() => void act("resume")}>
-                  {t("vmware.migration.resume")}
-                </Button>
-              )}
-              {(phase === "running" || phase === "paused") && planCancellable && (
-                <Button variant="outline" onClick={() => setDialog({ kind: "cancel-plan" })}>
-                  {t("vmware.migration.cancel")}
-                </Button>
-              )}
-              {(phase === "draft" || phase === "finished" || phase === "cancelled") && (
-                <Button variant="outline" onClick={() => setDialog({ kind: "delete" })}>
-                  {t("common.delete")}
-                </Button>
-              )}
-            </>
-          )
+                )}
+                {phase === "paused" && (
+                  <Button disabled={busy} onClick={() => void act("resume")}>
+                    {t("vmware.migration.resume")}
+                  </Button>
+                )}
+                {(phase === "running" || phase === "paused") && planCancellable && (
+                  <Button variant="outline" onClick={() => setDialog({ kind: "cancel-plan" })}>
+                    {t("vmware.migration.cancel")}
+                  </Button>
+                )}
+                {(phase === "draft" || phase === "finished" || phase === "cancelled") && (
+                  <Button variant="outline" onClick={() => setDialog({ kind: "delete" })}>
+                    {t("common.delete")}
+                  </Button>
+                )}
+              </>
+            )}
+          </>
         }
       />
       {migration.status.error && (

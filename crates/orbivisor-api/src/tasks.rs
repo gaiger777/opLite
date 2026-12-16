@@ -4,6 +4,7 @@
 //! 구독하므로, 어느 노드의 API가 만든 Task든 대상 노드에서 실행된다.
 
 pub(crate) mod backup;
+mod backup_api;
 pub(crate) mod backup_store;
 mod ceph;
 mod clone;
@@ -173,6 +174,10 @@ pub(crate) async fn create_task_with_id(
     // 파일 복원 Task도 옛 노드가 풀지 못한다(계획 69).
     if op.needs_file_restore() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::FILE_RESTORE)?;
+    }
+    // 공개 백업 API 세션 Task도 옛 노드가 풀지 못한다(계획 113).
+    if op.needs_backup_api() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::BACKUP_API)?;
     }
     // VMware 이전·VM 내보내기 Task도 옛 노드가 풀지 못한다(계획 72).
     if op.needs_vmware_migrate() {
@@ -868,6 +873,11 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::NetworkMigrate { .. } => return Some(target),
         // 인증서 하나에 주문 하나(계획 73 §11.2), 적용 묶음 하나에 적용 하나(대상 — 묶음 또는 계획)
         TaskOp::AcmeOrder { .. } | TaskOp::Apply { .. } => return Some(target),
+        // 백업 API 읽기 세션(계획 113)은 VM의 줄 — 백업·스냅샷·마이그레이션과 겹치지 않는다(대상 = VM).
+        TaskOp::BackupApiSession {
+            mode: orbivisor_types::backup_api::SessionMode::Read,
+            ..
+        } => return Some(target),
         // 제안 하나에 셈 하나씩 차례로(고치기가 앞 셈을 기다린다 — 계획 89-6)
         TaskOp::FlowSuggest | TaskOp::FlowSuggestionApply => return Some(target),
         // VMware 이전 Task는 항목(`vmware-vm`)의 줄에서 차례로 — 같은 VM의 회차·정리가 겹치지 않는다(계획 72).
@@ -892,9 +902,11 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::VolumeCopy { source, .. } => *source,
         _ => target,
     };
+    // 백업 API 쓰기 세션(계획 113)은 크기 늘리기처럼 그 볼륨(쓰는 VM이 있으면 그 VM)의 줄
     if !matches!(
         task.spec.op,
         TaskOp::VolumeResize { .. }
+            | TaskOp::BackupApiSession { .. }
             | TaskOp::VolumeFlatten
             | TaskOp::VolumeSnapshot
             | TaskOp::VolumeSnapshotDelete
@@ -1052,6 +1064,8 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
             task.spec.op,
             TaskOp::FileRestoreSession { .. } | TaskOp::FileRestoreToGuest { .. }
         )
+        // 백업 API 세션(계획 113)도 스스로 리스·최대 시간으로 끝난다.
+        || matches!(task.spec.op, TaskOp::BackupApiSession { .. })
         // VM 내보내기(계획 72)는 디스크 크기만큼 변환하고 다시 읽어 해시를 잰다.
         || matches!(task.spec.op, TaskOp::VmExport { .. })
         // VMware 동기화는 디스크 크기만큼 복사하고(조각마다 멈춤 한도 `vmware_stall`), 정리는 스냅샷 합치기를 기다린다
@@ -1585,6 +1599,23 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         }
         TaskOp::BackupCopy { store } => {
             return Box::pin(backup_store::copy(ctx, task, store)).await;
+        }
+        // 백업 API 세션(계획 113 §6): abort는 경고, 리스 만료는 실패
+        TaskOp::BackupApiSession {
+            mode,
+            since,
+            quiesce,
+            lease_s,
+            ticket_sha256,
+        } => {
+            let args = backup_api::Args {
+                mode: *mode,
+                since: *since,
+                quiesce: *quiesce,
+                lease_s: *lease_s,
+                ticket_sha256,
+            };
+            return Box::pin(backup_api::run(ctx, task, args)).await;
         }
         // 파일 복원 세션(계획 69 §10): 유휴·최대 시간·닫기로 끝나면 그 까닭을 경고로 남긴다.
         TaskOp::FileRestoreSession { backup } => {
