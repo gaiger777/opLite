@@ -28,8 +28,10 @@ use crate::placement::{self, Assign};
 use crate::scheduler::{self, Inventory};
 use crate::score::{Loads, NodeLoad, Scorer};
 
-/// 계획 86 전 코드의 요약값(위 설명)
-const GOLDEN: u64 = 0x9e64_30d5_f40c_3e5e;
+/// 계획 86 전 코드의 요약값(위 설명). 계획 112가 부하 요약이 있을 때의 배치 점수를 바꿔(요약 뒤에 놓인 VM과 놓을 VM의 메모리를
+/// 셈, `score::node_use`) 그 줄(`schedule-loaded`, 26,298줄 가운데 360줄 — 50줄은 후보 순서까지)만 달라진 값으로 바꿨다.
+/// 옛 값은 `0x9e64_30d5_f40c_3e5e`이고, 나머지 줄은 그 판과 바이트 단위로 같다(`OVERCOMMIT_EQ_DUMP`로 견줌).
+const GOLDEN: u64 = 0x33e2_0bbb_be97_ed59;
 /// 만드는 무작위 Inventory 수
 const RUNS: u64 = 200;
 

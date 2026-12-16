@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use orbivisor_cluster::Leases;
 use orbivisor_cluster::types::NodeId;
 use orbivisor_types::node::{Node, NodeSpec};
-use orbivisor_types::placement::{PlacementStatus, VmLoad};
+use orbivisor_types::placement::{MAX_LOAD_VMS, PlacementStatus, VmLoad};
 use orbivisor_types::settings::PlacementPolicy;
 use orbivisor_types::vm::Vm;
 use tokio::time::Instant;
@@ -267,9 +267,21 @@ pub fn node_use(
             node.status.memory_mib,
         ),
     };
-    let used = match load.and_then(|l| l.mem_used_mib) {
-        Some(actual) => {
-            let actual = actual as f64 + adding.map_or(0.0, rss) - without.map_or(0.0, rss);
+    let used = match load.and_then(|l| l.mem_used_mib.map(|m| (l, m))) {
+        Some((load, actual)) => {
+            // 요약(5초마다) 뒤에 이 노드에 놓인 VM과 놓을 VM은 실제에 아직 없다: RSS를 모르면 할당을 더한다(계획 112 — 더하지
+            // 않으면 실제가 할당보다 큰 동안 한꺼번에 만드는 VM이 같은 노드에 몰린다). 요약이 VM 상한에서 잘렸으면 빠진 VM이
+            // 실제에 있는지 모르므로 놓을 VM만 더한다.
+            let unreported = if load.vms.len() < MAX_LOAD_VMS {
+                placement::unreported_mib(node, inv, assign, &skip, &load.vms) as f64
+            } else {
+                0.0
+            };
+            let adding = adding.map_or(0.0, |v| match loads.vm(v.id).and_then(|l| l.mem) {
+                Some(rss) => rss as f64,
+                None => f64::from(orbivisor_types::hotplug::allocated_memory_mib(v)),
+            });
+            let actual = actual as f64 + unreported + adding - without.map_or(0.0, rss);
             actual.max(allocated)
         }
         None => allocated,
@@ -489,9 +501,10 @@ mod tests {
             ..Default::default()
         };
         let none = Assign::default();
-        // 실제(6144 + 놓을 VM의 RSS 512)가 할당(2048 + 1024)보다 크다.
+        let web = inv.vms[0].id;
+        // 실제(6144 + 놓을 VM의 RSS 512)가 할당(2048 + 1024)보다 크다. web은 요약에 있다(실제에 들어 있다).
         let mut nodes = BTreeMap::new();
-        nodes.insert(n.id, load(Some(0.0), Some(6144), &[]));
+        nodes.insert(n.id, load(Some(0.0), Some(6144), &[(web, 0, 2048)]));
         // 놓을 VM은 다른 노드(9)에서 돈다.
         nodes.insert(Uuid::from_u128(9), load(None, None, &[(me.id, 0, 512)]));
         let loads = Loads::new(nodes);
@@ -499,7 +512,7 @@ mod tests {
         assert!(close(u.mem, (6144.0 + 512.0) / 8192.0), "{u:?}");
         // 할당(2048 + 1024)이 실제(1000 + 512)보다 크다.
         let mut nodes = loads.nodes.clone();
-        nodes.insert(n.id, load(Some(0.0), Some(1000), &[]));
+        nodes.insert(n.id, load(Some(0.0), Some(1000), &[(web, 0, 900)]));
         let loads = Loads::new(nodes);
         let u = node_use(&n, &inv, &none, &loads, Some(&me), None);
         assert!(close(u.mem, 3072.0 / 8192.0), "{u:?}");
@@ -513,6 +526,51 @@ mod tests {
         let zero = node("zero", 4, 0);
         let u = node_use(&zero, &inv, &none, &Loads::default(), None, None);
         assert!(close(u.mem, 1.0), "{u:?}");
+    }
+
+    /// 계획 112: 부하 요약(5초마다)보다 빨리 VM 여럿을 놓을 때 요약 뒤에 놓인 VM과 놓을 VM이 실제 메모리에 없어도 그 할당을
+    /// 센다 — 세지 않으면 실제가 할당보다 큰 동안 점수가 그대로라 같은 노드에 몰린다(데몬 규모 시험: 노드 12에 VM 600대가 넷에).
+    #[test]
+    fn vms_placed_after_the_summary_count_their_memory() {
+        let (a, b) = (node("a", 4, 8192), node("b", 4, 8192));
+        // a에는 요약 뒤에 놓인 VM 둘(요약에 없음)과 요약에 든 VM 하나가 있다.
+        let (old, new1, new2) = (
+            vm("old", 1, 1024, Some(&a)),
+            vm("new1", 1, 512, Some(&a)),
+            vm("new2", 1, 512, Some(&a)),
+        );
+        let me = vm("me", 1, 256, None);
+        let inv = Inventory {
+            nodes: vec![a.clone(), b.clone()],
+            vms: vec![old.clone(), new1, new2],
+            ..Default::default()
+        };
+        let mut nodes = BTreeMap::new();
+        nodes.insert(a.id, load(Some(0.0), Some(4096), &[(old.id, 0, 900)]));
+        nodes.insert(b.id, load(Some(0.0), Some(4096), &[]));
+        let loads = Loads::new(nodes);
+        for assign in [Assign::default(), Assign::indexed(&inv)] {
+            let u = node_use(&a, &inv, &assign, &loads, Some(&me), None);
+            assert!(close(u.mem, (4096.0 + 1024.0 + 256.0) / 8192.0), "{u:?}");
+            let u = node_use(&b, &inv, &assign, &loads, Some(&me), None);
+            assert!(close(u.mem, (4096.0 + 256.0) / 8192.0), "{u:?}");
+            let pick = |n: &Node| {
+                score(
+                    node_use(n, &inv, &assign, &loads, Some(&me), None),
+                    PlacementPolicy::Balance,
+                )
+            };
+            assert!(pick(&b) > pick(&a));
+        }
+        // 요약이 VM 상한에서 잘렸으면 빠진 VM이 실제에 있는지 모르므로 더하지 않는다(놓을 VM만 더한다).
+        let full: Vec<(Uuid, u16, u64)> = (0..MAX_LOAD_VMS as u128)
+            .map(|i| (Uuid::from_u128(1000 + i), 0, 1))
+            .collect();
+        let mut nodes = loads.nodes.clone();
+        nodes.insert(a.id, load(Some(0.0), Some(4096), &full));
+        let loads = Loads::new(nodes);
+        let u = node_use(&a, &inv, &Assign::default(), &loads, Some(&me), None);
+        assert!(close(u.mem, (4096.0 + 256.0) / 8192.0), "{u:?}");
     }
 
     #[test]
