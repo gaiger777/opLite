@@ -88,6 +88,10 @@ import keyProvidersEn from "@/encryption/i18n/en.json";
 import keyProvidersKo from "@/encryption/i18n/ko.json";
 import securityEn from "@/security/i18n/en.json";
 import securityKo from "@/security/i18n/ko.json";
+import pageGuideEn from "@/guide/i18n/en.json";
+import pageGuideKo from "@/guide/i18n/ko.json";
+import poolKindsEn from "@/storage/kinds/i18n/en.json";
+import poolKindsKo from "@/storage/kinds/i18n/ko.json";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -181,6 +185,9 @@ it("has the same keys in every language", () => {
     [keyProvidersEn, keyProvidersKo, "keyProviders"],
     // 보안 기준 점검 화면(계획 104 — `security/strings.ts`)
     [securityEn, securityKo, "securityBaseline"],
+    // 스토리지 종류 안내·"이 화면" 안내(계획 116 — `storage/kinds/strings.ts`·`guide/strings.ts`)
+    [poolKindsEn, poolKindsKo, "poolKinds"],
+    [pageGuideEn, pageGuideKo, "pageGuide"],
   ] as const) {
     expect(keys(two).sort()).toEqual(keys(one).sort());
     expect(Object.keys(one)).toEqual([top]);

@@ -6606,7 +6606,8 @@
     "ransomware": {
       "button": "Ransomware protection",
       "label": "Ransomware protection help"
-    }
+    },
+    "pageGuide": "About this page"
   },
   "meter": {
     "allocated": "Allocated",

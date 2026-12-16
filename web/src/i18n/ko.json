@@ -6606,7 +6606,8 @@
     "ransomware": {
       "button": "랜섬웨어 대비",
       "label": "랜섬웨어 대비 도움말"
-    }
+    },
+    "pageGuide": "이 화면"
   },
   "meter": {
     "allocated": "할당",
