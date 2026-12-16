@@ -212,11 +212,11 @@ struct Failback {
 /// 대상 노드마다 이 리더가 옮겼고 아직 그 노드에서 켜지지 않은 VM과 옮긴 때. 리더 자리를 잃으면 비운다
 /// (새 리더는 빈 표로 시작해 한 번 상한을 넘을 수 있다).
 #[derive(Debug, Default)]
-struct Starting(BTreeMap<Uuid, BTreeMap<Uuid, Instant>>);
+pub(crate) struct Starting(BTreeMap<Uuid, BTreeMap<Uuid, Instant>>);
 
 impl Starting {
     /// 그 노드에서 켜졌거나, 다른 노드로 갔거나, 꺼졌거나, 없어졌거나, [`HA_START_TIMEOUT`]이 지난 VM을 뺀다.
-    fn prune(&mut self, inv: &Inventory, now: Instant) {
+    pub(crate) fn prune(&mut self, inv: &Inventory, now: Instant) {
         for (target, vms) in &mut self.0 {
             vms.retain(|id, at| {
                 now.saturating_duration_since(*at) < HA_START_TIMEOUT
@@ -231,11 +231,11 @@ impl Starting {
     }
 
     /// 이 노드로 옮겨 켜지기를 기다리는 VM이 `limit`개 이상이다.
-    fn full(&self, target: Uuid, limit: usize) -> bool {
+    pub(crate) fn full(&self, target: Uuid, limit: usize) -> bool {
         self.0.get(&target).map_or(0, BTreeMap::len) >= limit
     }
 
-    fn add(&mut self, target: Uuid, vm: Uuid, now: Instant) {
+    pub(crate) fn add(&mut self, target: Uuid, vm: Uuid, now: Instant) {
         self.0.entry(target).or_default().insert(vm, now);
     }
 }
@@ -436,7 +436,7 @@ impl Budget {
 }
 
 /// 한 임기에 끌 수 있는 노드 수: HA 가능 노드 `n`의 소수(`(n - 1) / 2`, 적어도 1)
-fn power_off_limit(inv: &Inventory) -> usize {
+pub(crate) fn power_off_limit(inv: &Inventory) -> usize {
     let n = inv.nodes.iter().filter(|n| ha_capable(n)).count();
     (n.saturating_sub(1) / 2).max(1)
 }
@@ -681,6 +681,7 @@ async fn run(
     let mut plans = Plans::default();
     let mut planner = Planner::default();
     let mut watch = CheckWatch::default();
+    let mut flaps = crate::flap::Gaps::default();
     let mut interval = tokio::time::interval(config.tick);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -698,7 +699,7 @@ async fn run(
         };
         tokio::select! {
             _ = &mut shutdown => return,
-            _ = tick(ctx, &config, &mut base, &mut unknown, &mut moved, &mut failback, &mut starting, &mut plans, &mut planner, &mut power, &mut watch) => {}
+            _ = tick(ctx, &config, &mut base, &mut unknown, &mut moved, &mut failback, &mut starting, &mut plans, &mut planner, &mut power, &mut watch, &mut flaps) => {}
         }
     }
 }
@@ -716,6 +717,7 @@ async fn tick(
     planner: &mut Planner,
     power: &mut PowerFencing,
     watch: &mut CheckWatch,
+    flaps: &mut crate::flap::Gaps,
 ) {
     let cluster = ctx.cluster;
     for node in settled_by_term(unknown, ctx.writer.term(cluster), moved) {
@@ -751,6 +753,7 @@ async fn tick(
         .as_ref()
         .map(|s| s.spec.placement().policy)
         .unwrap_or_default();
+    let flap = settings.as_ref().map(|s| s.spec.ha_flap()).unwrap_or_default();
     let reserve = settings.and_then(|s| s.spec.ha_reserve);
     let scorer = Scorer {
         loads: &loads,
@@ -783,6 +786,25 @@ async fn tick(
     watch.seed(cluster);
     let me = cluster.id().0;
     fence_power(ctx, power, &inv, &leases, now, b, unknown).await;
+    // 플랩 감지(계획 117 §b): 리스가 `fence_after`의 절반 넘게 끊겼다 돌아온 노드를 센다.
+    let ages = flap_ages(&inv, &leases, now, b, me);
+    let leader_fresh = leases
+        .renewed
+        .get(&NodeId(me))
+        .is_none_or(|renewed| now.saturating_duration_since(*renewed) < LEADER_FRESH);
+    crate::flap::tick(
+        ctx,
+        flaps,
+        &inv,
+        leases.term,
+        &ages,
+        leader_fresh,
+        flap,
+        &scorer,
+        |n| ready(now, b, &leases, n),
+        now,
+    )
+    .await;
     let failed: Vec<Uuid> = inv
         .nodes
         .iter()
@@ -878,6 +900,29 @@ async fn tick(
         )
         .await;
     }
+}
+
+/// 리더 자기 리스가 이보다 새로워야 다른 노드의 끊김을 센다(리더 쪽 멈춤을 노드 탓으로 세지 않음 — 계획 117 §b)
+const LEADER_FRESH: Duration = Duration::from_secs(3);
+
+/// 플랩 셈의 입력: 이 리더가 아닌 HA 가능 노드마다 (노드, 리스 나이, 끊김 문턱 — `fence_after`의 절반). 유지보수·호스트 종료
+/// 중인 노드는 일부러 끊는 것이므로 세지 않는다.
+fn flap_ages(
+    inv: &Inventory,
+    leases: &Leases,
+    now: Instant,
+    b: Instant,
+    me: Uuid,
+) -> Vec<(Uuid, Duration, Duration)> {
+    inv.nodes
+        .iter()
+        .filter(|n| n.id != me && !n.spec.maintenance && n.status.shutdown.is_none())
+        .filter_map(|n| {
+            let ha = n.status.ha?;
+            let after = Duration::from_secs(ha.fence_after_secs.unwrap_or(ha.recover_after_secs));
+            Some((n.id, lease_age(now, b, leases, n.id), crate::flap::loss_after(after)))
+        })
+        .collect()
 }
 
 /// 마지막 미리 고르기의 N+1 판정을 게시판에 쓴다(`GET /ha/readiness`, `ReadPlacement`의 `ha_readiness` — 계획 81).
@@ -1063,18 +1108,9 @@ async fn fence_power(
         .get(&NodeId(me))
         .map(|renewed| now.saturating_duration_since(*renewed));
     for n in &inv.nodes {
-        let Some(after) = n.status.ha.and_then(|ha| ha.fence_after_secs) else {
-            continue;
-        };
-        let after = Duration::from_secs(after);
-        if n.id != me
-            && my_age.is_some_and(|age| age < after)
-            && ha_capable(n)
-            && !n.status.frozen()
-            && !unknown.contains_key(&n.id)
+        if !unknown.contains_key(&n.id)
             && !power.attempts.0.contains_key(&n.id)
-            && lease_age(now, b, leases, n.id) >= after
-            && inv.vms.iter().any(|vm| runs_ha(vm, n.id))
+            && power_off_due(n, me, my_age, lease_age(now, b, leases, n.id), inv)
         {
             wanted.push((n.id, LEASE_EXPIRED.into()));
         }
@@ -1116,6 +1152,29 @@ async fn fence_power(
         }
         power.start(target.clone(), fence.spec.clone(), reason, leases.term);
     }
+}
+
+/// 리스가 끝나 전원을 끌 노드인지(전원 끄기 펜싱 방법이 있는지와 이 리더의 시도·결과를 모르는 쓰기는 부르는 쪽이 본다):
+/// 이 리더가 아니고, HA 가능하며 `fence_after`를 알리고(계획 51 노드) 얼리지 않았고, 켜기로 된 HA VM이 있으며, 리스가
+/// `fence_after`보다 오래 끝났다. 이 리더의 리스(`my_age`)도 `fence_after`보다 새로워야 한다(리더 쪽 문제로 갱신이 멈췄으면 모든
+/// 노드의 리스가 함께 끝나 보인다). 실제 틱([`fence_power`])과 장애 미리보기가 함께 쓴다.
+pub(crate) fn power_off_due(
+    n: &Node,
+    me: Uuid,
+    my_age: Option<Duration>,
+    lease_age: Duration,
+    inv: &Inventory,
+) -> bool {
+    let Some(after) = n.status.ha.and_then(|ha| ha.fence_after_secs) else {
+        return false;
+    };
+    let after = Duration::from_secs(after);
+    n.id != me
+        && my_age.is_some_and(|age| age < after)
+        && ha_capable(n)
+        && !n.status.frozen()
+        && lease_age >= after
+        && inv.vms.iter().any(|vm| runs_ha(vm, n.id))
 }
 
 /// 끄기의 기록 Task(`node-power-off`)를 남긴다. 옛 노드가 이 Task를 풀지 못하므로 모든 노드가 `fast-ha`일 때만
@@ -2268,7 +2327,7 @@ pub(crate) fn recoverable(vm: &Vm, node: Uuid) -> bool {
 }
 
 /// 노드의 마지막 리스 갱신(없으면 기준점 b) 뒤 지난 시간
-fn lease_age(now: Instant, b: Instant, leases: &Leases, node: Uuid) -> Duration {
+pub(crate) fn lease_age(now: Instant, b: Instant, leases: &Leases, node: Uuid) -> Duration {
     let last = leases
         .renewed
         .get(&NodeId(node))
@@ -2277,7 +2336,7 @@ fn lease_age(now: Instant, b: Instant, leases: &Leases, node: Uuid) -> Duration 
 }
 
 /// HA 가능 노드이고 리스가 `recover_after`보다 오래 끝났다.
-fn expired(now: Instant, b: Instant, leases: &Leases, node: &Node) -> bool {
+pub(crate) fn expired(now: Instant, b: Instant, leases: &Leases, node: &Node) -> bool {
     node.status.ha.is_some_and(|ha| {
         lease_age(now, b, leases, node.id) >= Duration::from_secs(ha.recover_after_secs)
     })

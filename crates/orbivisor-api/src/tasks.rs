@@ -1461,6 +1461,9 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
         TaskOp::NodePowerOff { .. } => {
             Err("a node power-off task is a record and is not run".into())
         }
+        TaskOp::NodeLeaseLost { .. } => {
+            Err("a node lease-loss task is a record and is not run".into())
+        }
         TaskOp::HaCheck { .. } => Err("an HA check task is a record and is not run".into()),
         TaskOp::NodeStandby => return Box::pin(power::standby(ctx, task)).await,
         TaskOp::NodeWake { .. } => return Box::pin(power::wake(ctx, task)).await,

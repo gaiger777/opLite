@@ -12,28 +12,8 @@
 //! 안에 노드가 재시작된다(마지막으로 쓰다듬은 때는 기한 앞이다). 리더가 기다리는 시간은 이 합으로 셈한다
 //! (orbivisord `HaSection::node_ha`).
 
-/// wdmd의 시간(`wdmd_status`)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WdmdTimes {
-    /// wdmd가 클라이언트 기한을 보고 장치를 쓰다듬는 간격(초)
-    pub test_interval_secs: u64,
-    /// wdmd가 장치에 정한 제한 시간(초) — 쓰다듬기가 멈춘 뒤 이만큼 지나면 노드가 재시작된다.
-    pub fire_timeout_secs: u64,
-}
-
-impl WdmdTimes {
-    /// 클라이언트 기한(쓰다듬을 때마다 지금 + 이 값): 요청한 watchdog 시간과 wdmd 검사 간격 둘의 두 배 중 긴 것.
-    /// wdmd는 검사할 때 기한이 이미 지났으면 실패로 보므로 검사 간격보다 넉넉해야 1초 쓰다듬기 사이에 잘못 끊기지 않는다.
-    pub fn expire_secs(&self, requested: u64) -> u64 {
-        requested.max(self.test_interval_secs.saturating_mul(2))
-    }
-
-    /// 쓰다듬기를 멈춘 뒤 노드가 재시작될 때까지의 상한(초): 기한 + `fire_timeout`
-    pub fn reset_within_secs(&self, requested: u64) -> u64 {
-        self.expire_secs(requested)
-            .saturating_add(self.fire_timeout_secs)
-    }
-}
+/// wdmd의 시간(계획 117에서 노드 기록에 싣느라 `orbivisor-types`로 옮김)
+pub use orbivisor_types::node::WdmdTimes;
 
 /// wdmd 소켓(sanlock 기본 자리). 있으면 wdmd가 돈다.
 pub const WDMD_SOCKET: &str = "/run/wdmd/wdmd.sock";

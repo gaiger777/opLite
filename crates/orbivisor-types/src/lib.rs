@@ -84,6 +84,7 @@ pub mod sdn;
 pub mod secret;
 pub mod security_group;
 pub mod settings;
+pub mod ha_sim;
 pub mod simulate;
 pub mod snapshot;
 pub mod storage;

@@ -61,6 +61,7 @@ mod gpu_api;
 pub mod gpu_status;
 mod guest;
 mod h2;
+mod flap;
 mod ha;
 mod ha_checks;
 mod ha_groups;

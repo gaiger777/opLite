@@ -18,7 +18,7 @@ use orbivisor_qemu::{Accel, HostProfile, kvm_available};
 use orbivisor_reconciler::HaConfig;
 use orbivisor_reconciler::ha::{DeviceWatchdog, WatchdogOpener};
 use orbivisor_reconciler::wdmd::{WDMD_SOCKET, WdmdTimes};
-use orbivisor_types::node::{Fencing, NodeHa};
+use orbivisor_types::node::{Fencing, HaProfile, NodeHa, NodeHaProfile};
 use orbivisor_types::security_group::Cidr;
 use serde::Deserialize;
 
@@ -474,9 +474,13 @@ pub struct HaSection {
     /// macOS `off`다.
     #[serde(default)]
     pub fencing: FencingSetting,
-    /// 시간 묶음(설계 §8.1): `fast`(기본, 10초·10초)나 `safe`(30초·30초). 아래 값을 적으면 그것이 이긴다.
+    /// 시간 묶음(설계 §8.1): `fast`(10초·10초)나 `safe`(30초·30초). 적지 않으면 클러스터 링크 수로 고른다(계획 117 — 둘
+    /// 이상이면 `fast`, 하나면 `safe`, [`HaSection::profile`]). 아래 값을 적으면 그것이 이긴다.
     #[serde(default)]
-    pub profile: HaProfile,
+    pub profile: Option<HaProfile>,
+    /// 클러스터 링크 수. 설정 파일에 적지 않는다 — [`Config::load`]가 `cluster_addresses`(없으면 `address` 하나)로 정한다.
+    #[serde(skip)]
+    pub links: usize,
     /// Linux watchdog 장치(하드웨어 또는 `softdog`)
     #[serde(default = "default_watchdog_device")]
     pub watchdog_device: PathBuf,
@@ -502,7 +506,8 @@ impl Default for HaSection {
     fn default() -> Self {
         Self {
             fencing: FencingSetting::default(),
-            profile: HaProfile::default(),
+            profile: None,
+            links: 0,
             watchdog_device: default_watchdog_device(),
             watchdog_timeout_secs: None,
             fence_after_secs: None,
@@ -515,27 +520,6 @@ impl Default for HaSection {
 
 /// `[ha] watchdog_device`의 특별한 값: 장치를 직접 열지 않고 wdmd를 거친다(계획 109).
 pub const WDMD_DEVICE: &str = "wdmd";
-
-/// `[ha] profile`: 리스와 watchdog 시간의 묶음
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HaProfile {
-    /// 리스 10초·watchdog 10초(복구 약 22초)
-    #[default]
-    Fast,
-    /// 리스 30초·watchdog 30초(복구 약 62초, 계획 50까지의 기본값)
-    Safe,
-}
-
-impl HaProfile {
-    /// (`fence_after_secs`, `watchdog_timeout_secs`)
-    fn times(self) -> (u64, u64) {
-        match self {
-            Self::Fast => (10, 10),
-            Self::Safe => (30, 30),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -559,17 +543,21 @@ impl Default for FencingSetting {
 const MIN_WATCHDOG_TIMEOUT_SECS: u64 = 5;
 /// `watchdog_timeout_secs`의 상한(1시간)
 const MAX_WATCHDOG_TIMEOUT_SECS: u64 = 3600;
-/// 리더가 옮기기 전에 더 기다리는 여유(초)
-const RECOVER_MARGIN_SECS: u64 = 2;
 /// 이보다 짧은 `fence_after`면 시작할 때 HA 경고를 본다(옛 기본값, `profile = "safe"`).
 const SAFE_FENCE_AFTER_SECS: u64 = 30;
 /// 핫플러그 Task가 떼기·줄이기에서 게스트를 기다리는 한도(초)
 const HOTPLUG_TIMEOUT_SECS: u64 = 60;
 
 impl HaSection {
+    /// 실제 프로필: 적은 값, 없으면 클러스터 링크 수로 고른 값(계획 117 §c — [`HaProfile::default_for_links`])
+    pub fn profile(&self) -> HaProfile {
+        self.profile
+            .unwrap_or_else(|| HaProfile::default_for_links(self.links))
+    }
+
     /// 실제 `fence_after_secs`: 적은 값, 없으면 프로필 값
     pub fn fence_after_secs(&self) -> u64 {
-        self.fence_after_secs.unwrap_or(self.profile.times().0)
+        self.fence_after_secs.unwrap_or(self.profile().times().0)
     }
 
     /// 노드 전원 끄기 펜싱의 실행기
@@ -582,7 +570,7 @@ impl HaSection {
 
     /// 실제 `watchdog_timeout_secs`: 적은 값, 없으면 프로필 값
     pub fn watchdog_timeout_secs(&self) -> u64 {
-        self.watchdog_timeout_secs.unwrap_or(self.profile.times().1)
+        self.watchdog_timeout_secs.unwrap_or(self.profile().times().1)
     }
 
     /// watchdog를 wdmd를 거쳐 쓸지 정한다(계획 109): `watchdog_device = "wdmd"`이거나, 기본값(`/dev/watchdog`)인데 wdmd가
@@ -620,26 +608,29 @@ impl HaSection {
         }
     }
 
-    /// 등록할 때 쓰는 이 노드의 HA 설정. 펜싱이 꺼져 있으면 None이다.
+    /// 등록할 때 쓰는 이 노드의 HA 설정. 펜싱이 꺼져 있으면 None이다. `recover_after_secs`는 장애 미리보기와 같은 셈
+    /// ([`NodeHa::from_times`] — wdmd면 쓰다듬기를 멈춘 뒤 기한 + wdmd 장치 제한 시간 안에 재시작된다)이다.
     pub fn node_ha(&self) -> Option<NodeHa> {
-        let (fencing, watchdog) = match self.fencing {
+        let fencing = match self.fencing {
             FencingSetting::Off => return None,
-            FencingSetting::Watchdog => (
-                Fencing::Watchdog,
-                // wdmd: 쓰다듬기를 멈춘 뒤 기한 + wdmd 장치 제한 시간 안에 재시작된다.
-                self.wdmd.map_or(self.watchdog_timeout_secs(), |t| {
-                    t.reset_within_secs(self.watchdog_timeout_secs())
-                }),
-            ),
-            FencingSetting::Process => (Fencing::Process, 0),
+            FencingSetting::Watchdog => Fencing::Watchdog,
+            FencingSetting::Process => Fencing::Process,
         };
-        Some(NodeHa {
+        Some(NodeHa::from_times(
             fencing,
-            recover_after_secs: self
-                .fence_after_secs()
-                .saturating_add(watchdog)
-                .saturating_add(RECOVER_MARGIN_SECS),
-            fence_after_secs: Some(self.fence_after_secs()),
+            self.fence_after_secs(),
+            self.watchdog_timeout_secs(),
+            self.wdmd,
+        ))
+    }
+
+    /// 등록할 때 쓰는 이 노드의 HA 프로필(계획 117 §c). 펜싱이 꺼져 있으면 None이다.
+    pub fn node_profile(&self) -> Option<NodeHaProfile> {
+        (self.fencing != FencingSetting::Off).then(|| NodeHaProfile {
+            profile: self.profile(),
+            default: self.profile.is_none(),
+            overridden: self.fence_after_secs.is_some() || self.watchdog_timeout_secs.is_some(),
+            wdmd: self.wdmd,
         })
     }
 }
@@ -651,7 +642,9 @@ impl Config {
         #[cfg(feature = "ha-it")]
         if let Some(margin) = self.test.recover_margin_secs {
             return self.ha.node_ha().map(|ha| NodeHa {
-                recover_after_secs: ha.recover_after_secs - RECOVER_MARGIN_SECS + margin,
+                recover_after_secs: ha.recover_after_secs
+                    - orbivisor_types::node::RECOVER_MARGIN_SECS
+                    + margin,
                 ..ha
             });
         }
@@ -2351,7 +2344,8 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
-        let config: Self = toml::from_str(&text)?;
+        let mut config: Self = toml::from_str(&text)?;
+        config.ha.links = config.cluster_links().len();
         config.validate()?;
         Ok(config)
     }
@@ -2733,8 +2727,11 @@ fn pick_underlay(addrs: impl IntoIterator<Item = IpAddr>) -> Option<IpAddr> {
 mod tests {
     use super::*;
 
+    /// [`Config::load`]처럼 읽는다(링크 수까지 — 검사는 하지 않음).
     fn parse(s: &str) -> Config {
-        toml::from_str(s).unwrap()
+        let mut c: Config = toml::from_str(s).unwrap();
+        c.ha.links = c.cluster_links().len();
+        c
     }
 
     #[test]
@@ -3888,20 +3885,21 @@ mod tests {
         let c = parse("name = \"n\"\naddress = \"h\"");
         c.validate().unwrap();
         assert_eq!(c.ha.watchdog_device, Path::new("/dev/watchdog"));
-        // `[ha]`가 없으면 `fast` 프로필이다.
-        assert_eq!(c.ha.profile, HaProfile::Fast);
-        assert_eq!(c.ha.watchdog_timeout_secs(), 10);
-        assert_eq!(c.ha.fence_after_secs(), 10);
-        assert_eq!(c.ha.fence_after(), Duration::from_secs(10));
-        assert_eq!(c.ha.renew_interval(), Duration::from_secs(1));
+        // `[ha]`가 없고 링크가 하나면 `safe` 프로필이다(계획 117 §c).
+        assert_eq!(c.ha.profile, None);
+        assert_eq!(c.ha.profile(), HaProfile::Safe);
+        assert_eq!(c.ha.watchdog_timeout_secs(), 30);
+        assert_eq!(c.ha.fence_after_secs(), 30);
+        assert_eq!(c.ha.fence_after(), Duration::from_secs(30));
+        assert_eq!(c.ha.renew_interval(), Duration::from_secs(2));
         if cfg!(target_os = "linux") {
             assert_eq!(c.ha.fencing, FencingSetting::Watchdog);
             assert_eq!(
                 c.ha.node_ha(),
                 Some(NodeHa {
                     fencing: Fencing::Watchdog,
-                    recover_after_secs: 22,
-                    fence_after_secs: Some(10),
+                    recover_after_secs: 62,
+                    fence_after_secs: Some(30),
                 })
             );
         } else {
@@ -3956,10 +3954,16 @@ mod tests {
     /// 프로필의 시간과 `recover_after`(fence_after + watchdog(watchdog 펜싱만) + 2초). 적은 값이 프로필을 이긴다.
     #[test]
     fn ha_profiles_set_the_times_and_explicit_values_win() {
-        let ha = |text: &str| parse(&format!("name = \"n\"\naddress = \"h\"\n[ha]\n{text}")).ha;
+        // 링크 둘(기본 `fast`)
+        let ha = |text: &str| {
+            parse(&format!(
+                "name = \"n\"\naddress = \"h\"\ncluster_addresses = [\"10.1.0.1\", \"10.2.0.1\"]\n[ha]\n{text}"
+            ))
+            .ha
+        };
         let recover = |h: &HaSection| h.node_ha().unwrap().recover_after_secs;
         let fast = ha("fencing = \"watchdog\"");
-        assert_eq!(fast.profile, HaProfile::Fast);
+        assert_eq!(fast.profile(), HaProfile::Fast);
         assert_eq!(
             (fast.fence_after_secs(), fast.watchdog_timeout_secs()),
             (10, 10)
@@ -3968,7 +3972,7 @@ mod tests {
         assert_eq!(fast.renew_interval(), Duration::from_secs(1));
         assert_eq!(recover(&ha("fencing = \"process\"")), 12);
         let safe = ha("fencing = \"watchdog\"\nprofile = \"safe\"");
-        assert_eq!(safe.profile, HaProfile::Safe);
+        assert_eq!(safe.profile(), HaProfile::Safe);
         assert_eq!(
             (safe.fence_after_secs(), safe.watchdog_timeout_secs()),
             (30, 30)
@@ -3996,6 +4000,39 @@ mod tests {
             parse("name = \"n\"\naddress = \"h\"\n[ha]\nfencing = \"process\"\nprofile = \"safe\"");
         c.validate().unwrap();
         assert_eq!(ha("fencing = \"off\"\nprofile = \"safe\"").node_ha(), None);
+    }
+
+    /// 계획 117 §c: `profile`을 적지 않으면 클러스터 링크가 둘 이상일 때 `fast`, 하나면 `safe`다. 적은 프로필·적은 시간은
+    /// 링크 수와 관계없이 이긴다. 노드 기록(`ha_profile`)은 실제 프로필과 링크 수로 고른 것인지를 알린다.
+    #[test]
+    fn the_default_ha_profile_follows_the_link_count() {
+        let one = "name = \"n\"\naddress = \"h\"\n";
+        let two = "name = \"n\"\naddress = \"h\"\ncluster_addresses = [\"10.1.0.1\", \"10.2.0.1\"]\n";
+        let ha = |base: &str, text: &str| parse(&format!("{base}[ha]\nfencing = \"process\"\n{text}")).ha;
+        for (base, text, profile, default, fence_after) in [
+            (one, "", HaProfile::Safe, true, 30),
+            (two, "", HaProfile::Fast, true, 10),
+            (one, "profile = \"fast\"", HaProfile::Fast, false, 10),
+            (two, "profile = \"safe\"", HaProfile::Safe, false, 30),
+            (one, "fence_after_secs = 10", HaProfile::Safe, true, 10),
+        ] {
+            let h = ha(base, text);
+            assert_eq!(h.profile(), profile, "{base}{text}");
+            assert_eq!(h.fence_after_secs(), fence_after, "{base}{text}");
+            let p = h.node_profile().unwrap();
+            assert_eq!((p.profile, p.default), (profile, default), "{base}{text}");
+            assert_eq!(p.overridden, text.contains("_secs"), "{base}{text}");
+        }
+        // 적은 `fence_after`가 짧으면 링크 하나에서 여전히 경고한다(적어서 고른 짧은 시간).
+        let c = parse(&format!("{one}[ha]\nfencing = \"process\"\nfence_after_secs = 10"));
+        assert!(ha_warnings(&c, true).iter().any(|w| w.contains("single cluster link")));
+        // 적지 않은 단일 링크 노드는 이제 `safe`라 경고하지 않는다.
+        let c = parse(&format!("{one}[ha]\nfencing = \"process\""));
+        assert!(ha_warnings(&c, true).is_empty());
+        // 펜싱이 꺼지면 프로필 기록도 없다.
+        assert_eq!(ha(one, "").node_profile().map(|p| p.profile), Some(HaProfile::Safe));
+        let off = parse(&format!("{one}[ha]\nfencing = \"off\"")).ha;
+        assert_eq!(off.node_profile(), None);
     }
 
     /// 전원 끄기 펜싱의 `ipmitool`은 PATH의 것이 기본이고 바꿀 수 있다(펜싱이 꺼진 노드도 이웃 확인에 쓴다).
@@ -4053,8 +4090,9 @@ mod tests {
                 w.len(),
             )
         };
-        let watchdog = "fencing = \"watchdog\"";
-        let process = "fencing = \"process\"";
+        // 계획 117: 링크 하나의 기본은 `safe`이므로 짧은 시간은 `fast`를 적어서 고른다.
+        let watchdog = "fencing = \"watchdog\"\nprofile = \"fast\"";
+        let process = "fencing = \"process\"\nprofile = \"fast\"";
         for (base, ha, notify, want) in [
             (one, watchdog, true, (true, false, 1)),
             (one, watchdog, false, (true, true, 2)),

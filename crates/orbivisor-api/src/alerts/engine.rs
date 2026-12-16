@@ -1041,6 +1041,11 @@ impl Engine {
                     let f = key_provider_findings(&rule.spec, nodes);
                     self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
                 }
+                // 불안정 노드(계획 117 §b): 리더가 쓴 노드 상태 `unstable`
+                AlertCondition::NodeUnstable => {
+                    let f = unstable_findings(&rule.spec, nodes);
+                    self.subject_rule(now, &rule, f, "The node was removed from the cluster.")
+                }
                 // 내장 DHCP가 tap에 붙지 못한 노드(계획 107): 노드 상태 `dhcp.errors`
                 AlertCondition::DhcpFailing => {
                     let f = dhcp_findings(&rule.spec, nodes);
@@ -1349,7 +1354,7 @@ impl Engine {
             DEFAULT_RULE_LABEL, PLAN79_DEFAULT_RULES, default_safety_rules,
         };
         use orbivisor_types::node::{
-            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HARDWARE_HEALTH,
+            ALERT_SAFETY, CAPACITY_FORECAST, DISK_ENCRYPTION, DPM, GPU, HA_FLAP, HARDWARE_HEALTH,
             HOST_TRUST, KERNEL_IPAM, LOCKDOWN, LVM_SHARED_IDENTITY, OVERCOMMIT, RULE_BUILDER,
             SDN_BUILTIN, all_have,
         };
@@ -1371,6 +1376,7 @@ impl Engine {
         let lockdown = all_have(nodes, LOCKDOWN);
         let host_trust = all_have(nodes, HOST_TRUST);
         let kernel_ipam = all_have(nodes, KERNEL_IPAM);
+        let ha_flap = all_have(nodes, HA_FLAP);
         let eligible = |spec: &AlertRuleSpec| {
             (hardware || !spec.condition.is_hardware())
                 && (capacity || !spec.condition.is_capacity())
@@ -1383,6 +1389,7 @@ impl Engine {
                 && (lockdown || !spec.condition.is_lockdown())
                 && (host_trust || !spec.condition.is_host_trust())
                 && (kernel_ipam || !spec.condition.is_kernel_dhcp())
+                && (ha_flap || !spec.condition.is_ha_flap())
         };
         let mark = settings.status.alerts.clone().unwrap_or_default();
         // 쓸 표지: 계획 79·81 표지는 깐 만큼(용량은 모두 알 때만 — 옛 노드는 그 칸을 풀지 못함), 이름 목록은 모두 알 때만.
@@ -1419,7 +1426,8 @@ impl Engine {
             && disk_encryption
             && lockdown
             && host_trust
-            && kernel_ipam;
+            && kernel_ipam
+            && ha_flap;
         // 깔 것이 없고 표지도 그대로면 끝(아직 깔 수 없는 규칙이 남았으면 다음에 다시 본다).
         let mut same = mark.clone();
         next_mark(&mut same);
@@ -2871,6 +2879,35 @@ pub(super) fn key_provider_findings(
 
 /// 내장 DHCP가 tap에 소켓을 열지 못한 노드(계획 107 §5.3): 온라인 노드마다 상태 `dhcp.errors`가 비지 않으면 참(값 글은
 /// tap과 까닭). 꺼진 노드는 상태가 낡아 거짓이다.
+/// 불안정 노드(계획 117 §b): 위트니스 아닌 노드마다 리더가 쓴 `status.unstable`이 있는지. 값 글은 끊김 수와 할 일.
+pub(super) fn unstable_findings(
+    spec: &AlertRuleSpec,
+    nodes: &[Node],
+) -> Vec<(AlertSubject, bool, Option<String>)> {
+    nodes
+        .iter()
+        .filter(|n| !n.spec.witness && spec.applies_to_node(&n.name))
+        .map(|n| {
+            let detail = n.status.unstable.map(|u| {
+                format!(
+                    "The HA lease of node {} was lost {} times within the flap window; its cluster link keeps \
+                     dropping. Check the cable, switch port and bonding of the cluster network",
+                    n.name, u.losses
+                )
+            });
+            let subject = AlertSubject {
+                kind: SubjectKind::Node,
+                id: n.id,
+                name: n.name.clone(),
+                node: Some(n.name.clone()),
+                port: None,
+                component: None,
+            };
+            (subject, n.status.unstable.is_some(), detail)
+        })
+        .collect()
+}
+
 pub(super) fn dhcp_findings(
     spec: &AlertRuleSpec,
     nodes: &[Node],
