@@ -2401,7 +2401,8 @@ async fn ending_maintenance_stops_the_drain() {
     let _app2 = running_vm_on_pool(&a, &admin, "app2", "nas", a.id).await;
     let app3 = running_vm_on_pool(&a, &admin, "app3", "nas", a.id).await;
 
-    a.hv.delay_migrations(Duration::from_millis(500));
+    // 앞 둘의 보내기가 끝나기 전에 유지보수를 끝내도록 넉넉히 늦춘다(부하 큰 기계에서도).
+    a.hv.delay_migrations(Duration::from_secs(3));
     let task = drain(&admin, "node1").await;
     wait_vm(&a, app1.id, "migrating", |v| {
         v.status.phase == VmPhase::Migrating
