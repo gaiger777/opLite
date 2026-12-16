@@ -165,5 +165,11 @@ opld가 다시 뜨면 세션은 이어 가지 않는다(실패로 남음). 남�
   - 0 쓰기는 NBD `WRITE_ZEROES`(서버가 모르면 클라이언트가 0 바이트를 써 보냄).
   - 핸들러 이름은 파일 복원과 operationId가 겹치지 않게 `list_backup_sessions`·`get_backup_session`·`abort_backup_session`.
   - 기능 `backup-api`는 `FEATURES` 끝(계획 108 시험의 "끝" 단언을 "들어 있음"으로 바꿈, 107 시험의 끝에서 셋째 자리 단언을 한 칸 옮김).
-- **시험**: `tests/backup_api.rs` 5개(전체 → commit → 증분 바뀐 구역 → 옛 체크포인트 전체·abort·목록, 리스 만료·남의 세션 404, 다른 노드 421, 복원 쓰기·0 쓰기 내용·켜진 VM 볼륨 409, 기능 없는 노드 409), `tests/vmware_report.rs` 3개, 타입 단위 시험 7개, 보고서 단위 시험 3개, 웹 `MigrationPage.test.tsx` 2개. 꺼진 VM 읽기(진짜 qemu-nbd)는 자동 시험이 없다 — 실험실에서 본다.
-- **113-5 실험실**: 아직(부모와 배포를 맞춘 뒤).
+- **시험**: `tests/backup_api.rs` 5개(전체 → commit → 증분 바뀐 구역 → 옛 체크포인트 전체·abort·목록, 리스 만료·남의 세션 404, 다른 노드 421, 복원 쓰기·0 쓰기 내용·켜진 VM 볼륨 409, 기능 없는 노드 409), `tests/vmware_report.rs` 3개, 타입 단위 시험 7개, 보고서 단위 시험 3개, 웹 `MigrationPage.test.tsx` 2개. 꺼진 VM 읽기(진짜 qemu-nbd)는 자동 시험이 없다 — 실험실에서 봤다(아래).
+- **113-5 실험실(12-17, main ff2ce8d1을 svc01·svc02에 배포)**: 두 노드 모두 `backup-api` 기능을 알림. 64 MiB qcow2 볼륨 하나로 `scripts/backup-api-client.py`를 svc01에서 돌림.
+  - 복원 세션으로 원본 raw(데이터 3 MiB + 5 MiB + 64 KiB, 나머지 0)를 볼륨에 씀 → VM을 꺼진 채 만들어 백업(qemu-nbd 읽기): 할당 8,454,144바이트만 받고 sha256이 원본과 같음.
+  - VM을 켜고(UEFI, TCG) 백업(fleecing): 전체 8,454,144바이트, sha256 같음, 체크포인트 남음 → 곧바로 증분: 바뀐 0바이트.
+  - VM을 끄고 복원 세션으로 40 MiB 자리에 1 MiB만 씀 → 다시 켜고 증분: 바뀐 1,048,576바이트(qemu-nbd 쓰기도 영구 비트맵에 잡힘), 결과 sha256이 바뀐 원본과 같음.
+  - 다른 노드(svc02)로 데이터 요청 → 421 `wrong_node`와 `details.data_url`, 틀린 티켓 → 404, `DELETE /backup-sessions/{id}` → aborted, `lease_s: 60`에 요청 없음 → 59초 뒤 failed("the lease expired"), 그 뒤 증분은 앞 체크포인트에서 바뀐 0바이트(실패한 세션이 체크포인트를 지우지 않음).
+  - VMware 이전 보고서·실패 한꺼번에 다시는 실험실에 vCenter가 없어 자동 시험(fake-vsphere, svc01 `vmware` 단계 통과)으로만 봄.
+  - 시험 VM·볼륨·토큰·파일은 지움.
