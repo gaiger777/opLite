@@ -355,4 +355,4 @@
 # 계획 117 실험실: 장애 미리보기 응답의 사건 reelection·가정 reelection_secs — 응답 스키마만(저장하지 않음) → 같은 번호
 1 e1e2fb22efca4dde181a6e569e2fa035e0b94d549b99cc3be113f6860625140d
 # 계획 118: 클러스터 업그레이드 종류(ClusterUpgrade), Task node-restart, 설정 migration, Task 진행의 dirty_bps·slots·waiting·rate_bps·eta_secs, 노드 started_at·data_format(옛 판은 기능으로 막혀 새 종류·설정을 쓰지 않음 — 칸은 없으면 안 씀)
-1 46d5c1f54b6ce3f4ac4e0d0a9df91648407f65caeb9771468689a0915122fa53
+1 4bb36c370e876a7cf75e2fe32d76886345d7ee26e2ad54647a0f457b484de01e
