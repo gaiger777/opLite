@@ -22,6 +22,8 @@
   spec.power를 나중에.** 그러면 spec이 stopped로 보이는 순간 오류는 이미 있다. 사이 상태(spec running + phase failed)는 이미 있는
   상태다(되풀이 실패 뒤 물러남 중). Task의 5초 기다림은 "사용자가 켜는 중에 끔"을 가리는 데 남긴다.
   시험: reconciler 시험에서 VM의 모든 바뀜을 지켜(watch) "spec.power = stopped인데 last_error 없음"인 판이 한 번도 없음을 단언.
+  **결과: 되돌림.** 오류를 본 사용자가 곧바로 다시 켜면 뒤따른 spec 쓰기가 그 켜기를 지웠다(numa 시험이 세 번에 두 번 실패). 바른 고침은
+  spec·status를 한 Raft 명령으로 쓰는 것이고 이번에는 하지 않는다(5초 기다림 우회 유지).
 - 웹 시간 시험(ClusterMapScene.perf, MapScene.dom 30노드 시간, routes.test)이 병렬 부하에서 깨진다: 시간 문턱을 부하에 따라 늘리지
   않고, 시간 단언을 `PERF=1`일 때만 엄격하게(아니면 넉넉한 상한) 하는 식으로 원인(공유 CPU)에 맞춘다 — 각 시험을 읽고 정한다.
 

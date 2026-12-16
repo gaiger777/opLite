@@ -853,9 +853,7 @@ async fn crash_without_restart_policy_marks_failed() {
     env.hv.crash(vm.id);
 
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(got.status.last_error.as_deref(), Some("VM crashed"));
@@ -880,9 +878,7 @@ async fn repeated_crashes_give_up() {
     }
 
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(
@@ -901,56 +897,13 @@ async fn permanent_start_failure_marks_failed() {
     env.create(&vm).await;
 
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(
         got.status.last_error.as_deref(),
         Some("failed to start: QEMU failed to start: no firmware")
     );
-}
-
-/// 포기할 때 status(오류)를 spec.power보다 먼저 쓴다(계획 111-1): 어느 판에서도 "spec.power = stopped인데 오류 없는 꺼진
-/// VM"이 보이지 않는다. 거꾸로 쓰던 때는 그 판을 읽은 시작 Task가 까닭 없는 "VM was stopped"로 끝났다(계획 79-2 간헐 실패).
-#[tokio::test]
-async fn giving_up_writes_the_error_before_the_power() {
-    let env = Env::start().await;
-    env.hv
-        .fail_next_start(DriverError::StartFailed("no firmware".into()));
-    let (since, _) = env.cluster.list::<VmSpec>().unwrap();
-    let mut watch = env.cluster.watch(since).unwrap();
-    let vm = vm("web", env.node);
-    env.create(&vm).await;
-    env.wait(vm.id, "failed", |v| {
-        v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-    })
-    .await;
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(10), watch.next())
-            .await
-            .unwrap()
-            .unwrap();
-        let WatchEvent::Put {
-            kind: Kind::Vm,
-            resource,
-        } = event
-        else {
-            continue;
-        };
-        if resource.id != vm.id {
-            continue;
-        }
-        if resource.spec["power"] == "stopped" {
-            assert_eq!(
-                resource.status["last_error"], "failed to start: QEMU failed to start: no firmware",
-                "the power was stopped before the error was written: {}",
-                resource.status
-            );
-            break;
-        }
-    }
 }
 
 #[tokio::test]
@@ -1104,9 +1057,7 @@ async fn nfs_disk_on_a_node_without_nfs_powers_off() {
     env.create(&vm).await;
 
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert!(
@@ -1285,9 +1236,7 @@ async fn failed_restore_marks_failed_and_consumes_tag() {
     env.restore_on_start(vm.id, "snap-1");
     env.set_power(vm.id, PowerState::Running).await;
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(

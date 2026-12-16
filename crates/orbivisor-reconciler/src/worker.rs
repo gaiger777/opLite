@@ -2612,14 +2612,9 @@ impl Worker {
     }
 
     /// spec.power를 stopped로 바꾸고 status를 기록한다. 둘 다 성공해야 끝난다.
-    ///
-    /// 포기한 까닭이 있으면(`last_error`) status를 **먼저** 쓴다(계획 111-1): spec.power가 stopped로 보이는 순간 까닭은 이미
-    /// 있다. 거꾸로 쓰던 때는 그 사이를 읽은 시작 Task가 까닭 없는 "VM was stopped"로 끝났다(계획 79-2의 간헐 실패). 사이
-    /// 상태(spec running + phase failed)는 되풀이 실패 뒤 물러남에서도 보이는 상태다. 까닭 없이 꺼졌으면(게스트가 끔) 예전
-    /// 차례(spec 먼저) — spec running + phase stopped인 사이 상태를 만들지 않는다.
     async fn write_power_off(&mut self, mut vm: Vm) -> Result<(), StepError> {
         let error = self.power_off.clone().flatten();
-        if error.is_none() && vm.spec.power == PowerState::Running {
+        if vm.spec.power == PowerState::Running {
             let mut spec = vm.spec.clone();
             spec.power = PowerState::Stopped;
             // 이 단계에서 읽은 뒤 spec이 바뀌었으면 RevisionMismatch로 거부된다. 다음 단계에서
@@ -2629,7 +2624,6 @@ impl Worker {
                 .cluster
                 .update_spec(self.id, Some(vm.revision), vm.labels.clone(), &spec)
                 .await?;
-            vm.spec = spec;
         }
         let status = VmStatus {
             phase: if error.is_some() {
@@ -2664,18 +2658,6 @@ impl Worker {
             confidential: None,
         };
         self.write_status(status, vm).await?;
-        // (까닭이 있을 때) 다시 읽은 revision으로 쓴다. 그 사이 spec이 바뀌었으면 RevisionMismatch로 거부되고 다음 단계에서 둘 다
-        // 다시 쓴다(그 사이 사용자가 바꾼 spec.power도 stopped로 덮어쓴다). 지워졌거나 다른 노드로 옮겨졌으면 그대로 둔다.
-        if let Some(vm) = self.cluster.get::<VmSpec>(self.id)?
-            && vm.spec.node == Some(self.config.node)
-            && vm.spec.power == PowerState::Running
-        {
-            let mut spec = vm.spec.clone();
-            spec.power = PowerState::Stopped;
-            self.cluster
-                .update_spec(self.id, Some(vm.revision), vm.labels.clone(), &spec)
-                .await?;
-        }
         self.power_off = None;
         self.backoff = None;
         self.failures.clear();
