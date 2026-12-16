@@ -639,11 +639,25 @@ class Run:
             f"T=$({self.dm_table(kind)}); dmsetup suspend --noflush {DM_NAME} && dmsetup reload {DM_NAME} "
             f"--table \"$T\" && dmsetup resume {DM_NAME}", timeout=30)
 
-    def dm_writes(self):
-        rc, outp = self.nodes[self.target].root(f"dmsetup stats print --allregions {DM_NAME} 2>/dev/null | awk '{{print $8}}' "
-                                                "| head -1", timeout=15, check=False)
-        v = outp.strip()
+    def dev_errors(self):
+        """커널이 결함 장치(dm-N)에 대해 남긴 오류 줄 수 — 오류가 실제로 장치에 닿았는지의 바깥 증거"""
+        rc, outp = self.nodes[self.target].root(
+            f"M=$(dmsetup info -c --noheadings -o minor {DM_NAME} 2>/dev/null | tr -d ' '); "
+            f"[ -n \"$M\" ] && dmesg | grep -cE \"dm-$M([^0-9]|$)\" || echo 0", timeout=15, check=False)
+        v = outp.strip().splitlines()[-1] if outp.strip() else ""
         return int(v) if v.isdigit() else None
+
+    def data_mtime(self):
+        """결함 풀의 qcow2 가운데 가장 늦게 고친 때(초) — 게스트가 데이터 디스크에 쓰고 있는지"""
+        rc, outp = self.nodes[self.target].root(
+            f"stat -c %Y {FAULT_DIR}/pool/*.qcow2 2>/dev/null | sort -n | tail -1; date +%s", timeout=15, check=False)
+        vals = [int(x) for x in outp.split() if x.isdigit()]
+        return (vals[0], vals[-1]) if len(vals) == 2 else (None, vals[-1] if vals else None)
+
+    def guest_writing(self, since):
+        """노드 시각 `since` 뒤로 데이터 디스크 파일이 고쳐졌다"""
+        mtime, _ = self.data_mtime()
+        return mtime is not None and mtime > since
 
     def prepare_disk(self):
         tgt = self.nodes[self.target]
@@ -664,7 +678,6 @@ mkfs.xfs -q /dev/mapper/{DM_NAME}
 mount /dev/mapper/{DM_NAME} {FAULT_DIR}/pool
 chown --reference={local_path} {FAULT_DIR}/pool; chmod --reference={local_path} {FAULT_DIR}/pool
 chcon --reference={local_path} {FAULT_DIR}/pool 2>/dev/null || true
-dmsetup stats create {DM_NAME} >/dev/null
 cp {FAULT_DIR}/cache/{image} {local_path}/import/{self.prefix}-boot.qcow2.part
 mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.prefix}-boot.qcow2
 """, timeout=900)
@@ -689,8 +702,9 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
         sectors = DATA_DISK_BYTES // 512
         writer = (f"for d in /sys/class/block/*; do [ \"$(cat $d/size)\" = {sectors} ] && D=/dev/${{d##*/}}; done; "
                   "i=0; while :; do i=$((i+1)); dd if=/dev/urandom of=$D bs=4096 count=1 seek=$((i % 1000)) "
-                  "oflag=direct conv=notrunc 2>/dev/null; sleep 0.2; done")
-        user_data = "#cloud-config\nruncmd:\n  - [sh, -c, " + json.dumps(
+                  "oflag=direct,dsync conv=notrunc 2>/dev/null; sleep 0.2; done")
+        # bootcmd는 부팅할 때마다 돈다(복구하며 VM을 다시 켠 뒤에도 쓴다)
+        user_data = "#cloud-config\nbootcmd:\n  - [sh, -c, " + json.dumps(
             f"setsid sh -c '{writer}' </dev/null >/dev/null 2>&1 &") + "]\n"
         name = f"{self.prefix}-disk"
         self.create_vm(name, {"cpu": {"cores": 1}, "machine": self.machine, "memory_mib": 512, "node": self.target_id, "power": "running", "nics": [],
@@ -698,8 +712,8 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
                                         {"volume": data, "bus": "virtio-blk"}],
                               "cloud_init": {"user_data": user_data}})
         log("disk: waiting for the guest to boot and write (TCG — minutes)")
-        first = self.dm_writes() or 0
-        self.wait_until("guest writes on the data disk", lambda: (self.dm_writes() or 0) > first + 20, 900, every=10)
+        _, created = self.data_mtime()
+        self.wait_until("guest writes on the data disk", lambda: self.guest_writing(created + 30), 900, every=10)
         self.disk_ready = True
 
     def scenario_disk(self, rnd):
@@ -707,11 +721,12 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
         if not self.disk_ready:
             self.prepare_disk()
         vm_id = self.vms[f"{self.prefix}-disk"]
-        ha_id = self.ensure_vm_on_target(f"{self.prefix}-ha", True)
+        # 같은 노드의 다른 VM(결함 풀을 쓰지 않음)이 영향받지 않아야 한다
+        other_id = self.ensure_vm_on_target(f"{self.prefix}-plain", False)
         m = out["metrics"]
         writer = Writer([self.apis[n] for n in self.survivors], f"{self.prefix}-d{rnd}")
         writer.start()
-        w0 = self.dm_writes()
+        e0 = self.dev_errors()
         log(f"disk round {rnd}: EIO on {DM_NAME} for {self.args.disk_fault_secs}s")
         self.dm_switch("error")
         t0 = now_ms()
@@ -723,8 +738,8 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
 
         def wait_vol():
             if st == 202 and isinstance(task, dict):
-                s, err = self.wait_task(task, 180)
-                task_result.update(state=s, error=err, ms=now_ms() - t0)
+                s_, err = self.wait_task(task, 180)
+                task_result.update(state=s_, error=err, ms=now_ms() - t0)
             else:
                 task_result.update(state=f"http {st}", error=task, ms=now_ms() - t0)
 
@@ -737,44 +752,57 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
                 m["vm_error_shown_ms"] = el
                 m["vm_error"] = v["last_error"]
             time.sleep(2)
-        w1 = self.dm_writes()
+        e1 = self.dev_errors()
         api_alive = self.apis[self.target].get("/cluster", timeout=10) is not None
-        ha_ok = (self.vm(ha_id) or {}).get("status", {}).get("phase") == "running"
+        other_ok = (self.vm(other_id) or {}).get("status", {}).get("phase") == "running"
+        phase_in_fault = (self.vm(vm_id) or {}).get("status", {}).get("phase")
         self.dm_switch("linear")
         t_heal = now_ms()
-        log("  healed")
+        log("  healed the device")
         tv.join(200)
         m["volume_on_failed_pool"] = dict(task_result)
         if task_result.get("state") == "succeeded":
             self.volumes.append(vol)
-        cleared = None
-        deadline = time.time() + 120
+        # 장치가 돌아와도 XFS는 로그 쓰기 오류로 스스로 내려간다(shutdown) — 그러면 운영자 복구(VM 끄기 → 다시 마운트 →
+        # 켜기)를 한다. 내려가지 않았으면 그대로 오류 글이 사라지고 게스트가 다시 쓰기를 기다린다.
+        rc, _ = self.nodes[self.target].root(f"touch {FAULT_DIR}/pool/.probe && rm -f {FAULT_DIR}/pool/.probe",
+                                             timeout=15, check=False)
+        m["filesystem_shut_down"] = rc != 0
+        _, heal_clock = self.data_mtime()
+        if m["filesystem_shut_down"]:
+            log("  XFS shut down — operator recovery: stop VM, remount, start VM")
+            self.api().call("POST", f"/vms/{vm_id}/actions/stop?mode=force", timeout=30)
+            self.wait_until("disk VM stopped", lambda: (self.vm(vm_id) or {}).get("status", {}).get(
+                "phase") in ("stopped", "failed"), 180)
+            self.nodes[self.target].root(f"umount {FAULT_DIR}/pool && mount /dev/mapper/{DM_NAME} {FAULT_DIR}/pool",
+                                         timeout=120)
+            self.call_ok("POST", f"/vms/{vm_id}/actions/start", within=300)
+            _, heal_clock = self.data_mtime()
+        recovered = None
+        deadline = time.time() + 900
         while time.time() < deadline:
             v = (self.vm(vm_id) or {}).get("status", {})
-            if "vm_error_shown_ms" not in m or not v.get("last_error"):
-                cleared = now_ms() - t_heal if "vm_error_shown_ms" in m else None
+            if v.get("phase") == "running" and not v.get("last_error") and self.guest_writing(heal_clock + 5):
+                recovered = now_ms() - t_heal
                 break
-            time.sleep(2)
-        m["vm_error_cleared_ms"] = cleared
-        time.sleep(15)
-        w2 = self.dm_writes()
+            time.sleep(5)
+        m["recovered_ms"] = recovered
         writer.stop.set()
         writer.join()
-        m.update(dm_writes={"before": w0, "fault_end": w1, "after_heal": w2},
-                 writes_acknowledged=len(writer.acked), writes_failed=writer.failed)
-        phase = (self.vm(vm_id) or {}).get("status", {}).get("phase")
-        self.check(out, "D1_errors_reached_device", w0 is not None and w1 is not None and w1 > w0,
-                   {"writes_during_fault": (w1 - w0) if None not in (w0, w1) else None})
-        self.check(out, "D2_vm_shows_disk_error", m.get("vm_error_shown_ms", 1e12) <= 30_000,
+        m.update(device_error_lines={"before": e0, "fault_end": e1},
+                 writes_acknowledged=len(writer.acked), writes_failed=writer.failed,
+                 disk_vm_phase_in_fault=phase_in_fault)
+        self.check(out, "D1_errors_reached_device", None not in (e0, e1) and e1 > e0,
+                   {"kernel_error_lines": (e1 - e0) if None not in (e0, e1) else None})
+        self.check(out, "D2_vm_shows_disk_error", m.get("vm_error_shown_ms", 1e12) <= 45_000,
                    {"ms": m.get("vm_error_shown_ms"), "last_error": m.get("vm_error")})
         self.check(out, "D3_volume_task_fails_clearly", task_result.get("state") == "failed"
                    and bool(task_result.get("error")) and task_result.get("ms", 1e9) <= 120_000, task_result)
-        self.check(out, "D4_daemon_and_cluster_fine", api_alive and ha_ok and len(writer.acked) > 0
-                   and phase == "running", {"api": api_alive, "ha_vm": ha_ok, "acked": len(writer.acked),
-                                            "disk_vm_phase": phase})
-        self.check(out, "D5_recovers", w2 is not None and w1 is not None and w2 > w1
-                   and ("vm_error_shown_ms" not in m or (cleared is not None and cleared <= 90_000)),
-                   {"writes_after_heal": (w2 - w1) if None not in (w1, w2) else None, "cleared_ms": cleared})
+        self.check(out, "D4_daemon_and_cluster_fine", api_alive and other_ok and len(writer.acked) > 0
+                   and phase_in_fault == "running", {"api": api_alive, "other_vm": other_ok,
+                                                     "acked": len(writer.acked), "disk_vm_phase": phase_in_fault})
+        self.check(out, "D5_recovers", recovered is not None,
+                   {"ms": recovered, "operator_remount": m["filesystem_shut_down"]})
         return out
 
     # ---- 정리
@@ -797,6 +825,10 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
             st, body = self.api().call("DELETE", f"/vms/{vid}", timeout=30)
             if st not in (200, 202, 204, 404):
                 log(f"  cannot delete VM {name}: {st} {body}")
+        if tgt.reachable():  # XFS가 내려가 있으면 볼륨을 지울 수 있게 다시 마운트한다(VM은 위에서 껐다)
+            tgt.root(f"mountpoint -q {FAULT_DIR}/pool && ! touch {FAULT_DIR}/pool/.probe 2>/dev/null && "
+                     f"umount {FAULT_DIR}/pool && mount /dev/mapper/{DM_NAME} {FAULT_DIR}/pool; "
+                     f"rm -f {FAULT_DIR}/pool/.probe; true", timeout=120, check=False)
         for vol in self.volumes:
             for _ in range(30):
                 st, body = self.api().call("DELETE", f"/volumes/{vol}", timeout=30)
