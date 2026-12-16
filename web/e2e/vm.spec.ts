@@ -262,9 +262,9 @@ test("upload an image, run a VM from it, clone and snapshot it, then delete ever
   await openItem(page, "Storage", "Disks (volumes)");
   // 주 단추는 "빈 볼륨 만들기", 올리기·URL에서 받기는 붙은 화살표 메뉴(계획 85-5)
   await page.getByRole("button", { name: "Other ways besides Create an empty volume" }).click();
-  await page.getByRole("menuitem", { name: "Upload image" }).click();
+  await page.getByRole("menuitem", { name: "Upload a data disk" }).click();
   // 빠른 카드(만들기 개편 CX-7): 파일을 고르면 형식은 파일 이름에서, 풀은 하나뿐인 local(자동 칩)
-  const card = page.getByRole("form", { name: "Add a disk image" });
+  const card = page.getByRole("form", { name: "Upload a data disk" });
   await card.getByLabel("Image file").setInputFiles(image);
   await expect(card.getByRole("button", { name: /^File format: raw/ })).toBeVisible();
   await card.getByLabel("Name", { exact: true }).fill("root");
