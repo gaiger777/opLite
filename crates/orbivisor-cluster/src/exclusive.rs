@@ -191,6 +191,16 @@ pub(crate) fn exclusive_values(
                 .map(|b| ("recovery-check-backup", b.to_string()))
                 .collect();
         }
+        Kind::ClusterUpgrade => {
+            // 계획 118: 클러스터 업그레이드는 한 번에 하나다. 상태가 없으면 막 만든 것(`running`)이다.
+            if status["state"]
+                .as_str()
+                .is_some_and(|s| !matches!(s, "running" | "paused" | "blocked" | "aborting"))
+            {
+                return Vec::new();
+            }
+            return vec![("cluster-upgrade", "cluster".to_string())];
+        }
         Kind::Vm => {}
         _ => return Vec::new(),
     }
@@ -284,6 +294,28 @@ mod tests {
             );
         }
         assert!(values(Kind::RecoveryPlan, &run).is_empty());
+    }
+
+    /// 계획 118: 끝나지 않은 클러스터 업그레이드는 하나뿐이다.
+    #[test]
+    fn only_one_unfinished_cluster_upgrade() {
+        let spec = json!({ "nodes": [] });
+        let want = vec![("cluster-upgrade", "cluster".to_string())];
+        assert_eq!(values(Kind::ClusterUpgrade, &spec), want);
+        for state in ["running", "paused", "blocked", "aborting"] {
+            assert_eq!(
+                exclusive_values(Kind::ClusterUpgrade, &spec, &json!({ "state": state })),
+                want,
+                "{state}"
+            );
+        }
+        for state in ["succeeded", "aborted"] {
+            assert!(
+                exclusive_values(Kind::ClusterUpgrade, &spec, &json!({ "state": state }))
+                    .is_empty(),
+                "{state}"
+            );
+        }
     }
 
     /// 계획 108: 한 백업은 도는(`pending`·`running`) 복구 시험 하나에만 든다. 켜 둔·끝난 시험은 잡지 않는다.

@@ -105,6 +105,10 @@ soak-it = ["chaos-it"]
 # VM 수천 대(기본 2000, `FLEET_VMS`)를 만들고 켜고 읽고 지켜보고(`/watch` 구독 `FLEET_WATCHERS`개) 끄고 지우며 숫자를 잰다(`tests/fleet.rs`,
 # `FLEET_REPORT`에 JSON). 무거워 CI에서 돌리지 않는다 — `cargo test --release -p orbivisord --features fleet-it --test fleet -- --nocapture`.
 fleet-it = ["soak-it"]
+# 시험 빌드에만 있는 클러스터 업그레이드 조율 시험(계획 118): orbivisord 셋을 가짜 하이퍼바이저로 띄우고 `[test] fake_upgrade`(꾸러미
+# 단계를 표시 파일로 흉내, 다시 켜기는 프로세스 끝내기 — 시험이 다시 띄움)로 업그레이드를 끝까지 돌린다: 실패한 꾸러미 단계에서 멈춤 →
+# 다시 시도, 리더 노드는 마지막(리더가 바뀌며 새 리더가 이어 감), 입장 제어의 줄(`tests/rolling.rs`).
+rolling-it = ["soak-it"]
 # 시험 빌드에만 있는 지표 기록·경보 고리(계획 60): 설정 `[test] metrics_flush_secs`·`metrics_push_secs`로 기록·밀어 넘기기
 # 주기를, `alert_tick_ms`로 경보 평가 간격과 해제 대기를 줄인다. QEMU 없이 재시작 뒤 기록과 경보 발생·해제를 보는 시험이
 # 쓴다(qemu-it에도 같은 고리가 있다).

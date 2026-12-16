@@ -6,6 +6,7 @@
       "connect": "Connections",
       "security": "Security",
       "general": "General",
+      "updates": "Updates",
       "notifications": "Notification targets",
       "login": "Sign-in & two-factor",
       "certificates": "Certificates",
@@ -308,6 +309,158 @@
     "changed": "Changed",
     "changedOnly": "Changed only",
     "changedNone": "Everything on this page is at its default.",
-    "chapterEmpty": "Nothing to set here yet: these settings appear once every node supports them."
+    "chapterEmpty": "Nothing to set here yet: these settings appear once every node supports them.",
+    "upgrade": {
+      "title": "Cluster upgrade",
+      "sub": "One node at a time",
+      "intro": "Puts each node into maintenance, moves its VMs away, upgrades packages, restarts, checks health and leaves maintenance. Witnesses go first and the leader last. A leader change does not stop it.",
+      "last": "Last upgrade",
+      "packages": "Packages",
+      "packagesApt": "Upgrade with apt",
+      "packagesSkip": "Already upgraded (restart and check only)",
+      "restart": "Restart",
+      "restartMode": {
+        "auto": "Automatic (reboot for a new kernel)",
+        "daemon": "orbivisord only",
+        "reboot": "Reboot the host"
+      },
+      "moveBack": "Move VMs back when done",
+      "allowNoMargin": "Continue with fewer than three voters (no quorum while a node restarts)",
+      "preview": "Show plan",
+      "planning": "Planning…",
+      "start": "Start upgrade",
+      "confirmTitle": "Start the cluster upgrade?",
+      "confirmText": "Upgrades {{nodes}} nodes in turn (about {{eta}}). You can pause or abort while it runs.",
+      "newest": "latest",
+      "eta": "about {{eta}}",
+      "canStart": "Ready to start",
+      "blocked": "Blocked — see the checks",
+      "level": {
+        "ok": "OK",
+        "warning": "Warning",
+        "blocking": "Blocking"
+      },
+      "role": {
+        "leader": "Leader",
+        "witness": "Witness",
+        "node": "Node"
+      },
+      "reboot": "Reboot",
+      "daemon": "Daemon only",
+      "skipped": "Skipped",
+      "noVms": "No VMs to move",
+      "vmAction": "Action for {{name}}",
+      "action": {
+        "live": "Live migrate",
+        "cold": "Stop and move",
+        "stay": "Pause in place",
+        "skip": "Skip (leave the node as is)"
+      },
+      "state": {
+        "running": "Running",
+        "paused": "Paused",
+        "blocked": "Stopped (needs you)",
+        "aborting": "Aborting",
+        "succeeded": "Done",
+        "aborted": "Aborted"
+      },
+      "nodeState": {
+        "pending": "Waiting",
+        "running": "Running",
+        "done": "Done",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
+      "step": {
+        "maintenance": "Maintenance",
+        "evacuate": "Evacuate",
+        "packages": "Packages",
+        "restart": "Restart",
+        "health": "Health check",
+        "exit_maintenance": "Leave maintenance",
+        "move_back": "Move back",
+        "done": "Done"
+      },
+      "steps": "Steps",
+      "moved": "Moved {{count}} VMs",
+      "pausing": "Pausing after this step",
+      "do": {
+        "pause": "Pause",
+        "resume": "Resume",
+        "abort": "Abort",
+        "retry": "Retry",
+        "skip": "Skip this node"
+      },
+      "confirm": {
+        "abort": {
+          "title": "Abort the upgrade?",
+          "text": "Finishes the running step and takes the current node out of maintenance. Upgraded nodes stay upgraded."
+        },
+        "skip": {
+          "title": "Skip this node?",
+          "text": "Takes it out of maintenance and goes on to the next node. This node keeps its old version."
+        },
+        "pause": {
+          "title": "",
+          "text": ""
+        },
+        "resume": {
+          "title": "",
+          "text": ""
+        },
+        "retry": {
+          "title": "",
+          "text": ""
+        }
+      }
+    },
+    "migration": {
+      "title": "Live migration",
+      "limits": "Concurrency and bandwidth",
+      "limitsShort": "How many moves run at once per node and cluster-wide, and the share of bandwidth they use. A move whose share is below 1.5 × its VM's memory change rate waits in the queue.",
+      "limitsValue": "send {{send}} · receive {{receive}} · cluster {{cluster}} · {{pct}}%",
+      "send": "Sends per node",
+      "sendHelp": "1–16, default 2",
+      "receive": "Receives per node",
+      "receiveHelp": "1–16, default 2",
+      "cluster": "Cluster-wide",
+      "clusterHelp": "1–256, empty = number of nodes",
+      "pct": "Bandwidth share (%)",
+      "pctHelp": "10–100, default 80",
+      "auto": "auto",
+      "network": "Migration network",
+      "networkShort": "The cluster link (CIDR) used for moves and its speed. Empty uses the current cluster link.",
+      "clusterLink": "Cluster link",
+      "cidr": "Migration CIDR",
+      "cidrHelp": "For example 10.0.1.0/24 — only links named in the node certificates",
+      "link": "Link speed (Mb/s)",
+      "linkHelp": "100–400000, empty = interface speed (1000 if unknown)",
+      "now": "Moves now",
+      "none": "No moves are running.",
+      "vm": "VM",
+      "state": "State",
+      "dirty": "Change rate",
+      "share": "Share",
+      "eta": "Left",
+      "running": "Sending",
+      "waiting": "Queued #{{position}} ({{reason}})",
+      "wait": {
+        "measuring": "measuring",
+        "source_busy": "source busy",
+        "target_busy": "target busy",
+        "cluster_busy": "cluster limit",
+        "reserved": "share too small"
+      },
+      "linkLine": "{{name}} {{mbps}} Mb/s{{assumed}} · {{slot}} per slot",
+      "assumed": " (assumed)",
+      "errors": {
+        "send": "Enter a whole number from 1 to 16.",
+        "receive": "Enter a whole number from 1 to 16.",
+        "cluster": "Enter a whole number from 1 to 256.",
+        "pct": "Enter a whole number from 10 to 100.",
+        "network": "Enter a CIDR such as 10.0.1.0/24.",
+        "link": "Enter a whole number from 100 to 400000."
+      }
+    }
   }
 }

@@ -26,8 +26,9 @@ pub use host::{Accel, HostCvm, HostProfile, SnpHost, TdxHost, hotplug_caps, kvm_
 pub use paths::{PathError, RuntimePaths};
 pub use qmp::{
     BackupSync, BitmapInfo, BlockNode, BlockStats, FdSet, HotpluggableCpu, JobInfo, MEDIUM_OPAQUE,
-    MigrationInfo, MigrationParameters, MigrationState, NbdBlockdev, QmpClient, QmpError, QmpEvent,
-    RunState, TlsEndpoint, TransactionAction, change_drive_medium, change_medium, medium_opaque,
+    MigrationInfo, MigrationParameters, MigrationRam, MigrationState, NbdBlockdev, QmpClient,
+    QmpError, QmpEvent, RunState, TlsEndpoint, TransactionAction, change_drive_medium,
+    change_medium, medium_opaque,
 };
 pub use secret::{
     LaunchSecrets, MASTER_KEY_FILE, MASTER_SECRET, MasterKey, SealedDisk, SealedSecret,

@@ -482,6 +482,8 @@ async fn progress(cluster: &Cluster, task: Uuid, stage: &str, done: u64, total: 
         stage: stage.into(),
         done_bytes: done,
         total_bytes: total,
+
+        ..Default::default()
     };
     for _ in 0..5 {
         let Ok(Some(current)) = cluster.get::<TaskSpec>(task) else {

@@ -970,6 +970,25 @@ impl Default for UpdatesSection {
     }
 }
 
+impl Config {
+    /// 시험 빌드의 꾸러미 흉내(계획 118 `[test] fake_upgrade`)
+    pub fn fake_upgrade(&self) -> bool {
+        #[cfg(feature = "rolling-it")]
+        {
+            self.test.fake_upgrade
+        }
+        #[cfg(not(feature = "rolling-it"))]
+        {
+            false
+        }
+    }
+
+    /// 노드가 업데이트를 확인하는 노드로 알리는지(`NodeStatus.updates`)
+    pub fn reports_updates(&self) -> bool {
+        self.updates.enabled() || self.fake_upgrade()
+    }
+}
+
 impl UpdatesSection {
     /// 업데이트를 확인하는지: `enabled`, 없으면 `apt_get`이 있는지
     pub fn enabled(&self) -> bool {
@@ -1850,6 +1869,11 @@ pub struct TestSection {
     #[cfg(feature = "chaos-it")]
     #[serde(default)]
     pub fake_hypervisor: bool,
+    /// 클러스터 업그레이드 시험(계획 118): 꾸러미 Task를 apt 대신 흉내 내고(`{data_dir}/fail-upgrade`가 있으면 실패), 다시 켜기
+    /// Task는 프로세스를 끝낸다(시험이 다시 띄운다). 노드는 업데이트를 확인하는 노드로 알린다.
+    #[cfg(feature = "rolling-it")]
+    #[serde(default)]
+    pub fake_upgrade: bool,
     /// 끝난 Task를 개수 기준으로 지우기 전 유예(초, 기본 600). 장시간 측정이 Task 수가 고르게 된 뒤를 짧은 창에서 본다.
     #[cfg(feature = "soak-it")]
     #[serde(default)]

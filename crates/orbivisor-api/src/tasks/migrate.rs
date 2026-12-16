@@ -22,6 +22,7 @@ use orbivisor_peer::{IncomingDisk, IncomingMigration, MigrateIncomingRequest, Pe
 use orbivisor_reconciler::ReconcilerHandle;
 use orbivisor_reconciler::replicas::{self, RecordedReplica, ReplicaRecord, ReplicaState};
 use orbivisor_reconciler::resolve::{apply_disk_moves, set_disks_shared};
+use orbivisor_types::admission::{self, Decision, Slots, WaitReason};
 use orbivisor_types::hotplug;
 use orbivisor_types::node::NodeSpec;
 use orbivisor_types::numa::HostPlacement;
@@ -98,6 +99,8 @@ pub(super) async fn migrate(
         task: task.id,
         disks: plan_disks(ctx, id, target, pool)?,
     };
+    // 계획 118 입장 제어: 더러워지는 속도를 재고 줄에 서서 자리가 나면 칸(몫)을 잡는다.
+    let slots = admit(ctx, task).await?;
     // 대상의 복제본으로 옮기는 디스크의 이 노드 원본(확정 뒤 이 노드의 복제본으로 남는다)
     let kept = kept_volumes(ctx, &migration).await?;
     let _hold = Hold::begin(&ctx.reconciler, id).await;
@@ -116,7 +119,7 @@ pub(super) async fn migrate(
         // 대상 노드가 받는 동안 디스크를 함께 연다(공유 LVM은 LV 잠금을 공유로).
         // 로컬 풀의 디스크는 할 일이 없다(공유 LVM만 잠금을 바꾼다).
         Ok(()) => match set_disks_shared(&ctx.cluster, &vm, &*ctx.storage, true).await {
-            Ok(()) => send(ctx, &peers, &addr, &vm, &migration).await,
+            Ok(()) => send(ctx, &peers, &addr, &vm, &migration, slots, task.id).await,
             Err(e) => Err(coded(
                 TaskFailure::new(code::MIGRATION_STORAGE_NOT_SHARED)
                     .param("vm", &vm.name)
@@ -187,7 +190,7 @@ impl Drop for Hold {
 }
 
 /// `host:port`(IPv6는 `[addr]:port`)의 호스트
-pub(super) fn addr_host(addr: &str) -> Option<&str> {
+pub(crate) fn addr_host(addr: &str) -> Option<&str> {
     let (host, port) = addr.rsplit_once(':')?;
     port.parse::<u16>().ok()?;
     let host = host
@@ -414,6 +417,8 @@ async fn send(
     addr: &str,
     vm: &Vm,
     migration: &MigrationStatus,
+    slots: Slots,
+    task: Uuid,
 ) -> Result<Option<HostPlacement>, String> {
     let id = vm.id;
     // 받는 쪽은 스펙의 디스크·NIC와 하드웨어 기록의 배치로 켠다. 원본 QEMU가 다르면 받는 쪽을 켜거나 디스크를 복사하기
@@ -452,6 +457,9 @@ async fn send(
     let link = peers.active_link(addr);
     let host =
         addr_host(&link).ok_or_else(|| format!("cannot tell the host of node address {link:?}"))?;
+    // 이동망(계획 118 설정 `migration.network`)이 정해졌으면 그 안의 대상 클러스터 링크로 보낸다.
+    let chosen = migration_network_host(ctx, migration.node);
+    let host = chosen.as_deref().unwrap_or(host);
     let (copied, catch_up) = if migration.disks.is_empty() {
         (None, None)
     } else {
@@ -468,8 +476,14 @@ async fn send(
         port: reply.port,
         tls_hostname: host.to_string(),
     };
+    // 잡은 몫이 대역폭 상한이다(`[migration] bandwidth_mib`가 더 작으면 그것).
+    let bandwidth = match ctx.config.migration_bandwidth {
+        Some(cap) if slots.share_bps > 0 => Some(cap.min(slots.share_bps)),
+        Some(cap) => Some(cap),
+        None => (slots.share_bps > 0).then_some(slots.share_bps),
+    };
     let opts = MigrateOptions {
-        bandwidth: ctx.config.migration_bandwidth,
+        bandwidth,
         timeout: ctx.config.migration_timeout,
         switchover_mirrors: copied.is_some() && catch_up.is_none(),
         switchover_catch_up: catch_up,
@@ -479,10 +493,11 @@ async fn send(
     if let Some(copied) = copied {
         write_progress(ctx, migration.task, "migrating-memory", copied).await;
     }
-    ctx.hv
-        .migrate(id, &target, &opts)
-        .await
-        .map_err(|e| source_tls(ctx, e.to_string()))?;
+    let sent = tokio::select! {
+        r = ctx.hv.migrate(id, &target, &opts) => r,
+        never = report_memory(ctx, id, task) => match never {},
+    };
+    sent.map_err(|e| source_tls(ctx, e.to_string()))?;
     let incoming = IncomingMigration {
         vm: id,
         task: migration.task,
@@ -492,6 +507,92 @@ async fn send(
         .await
         .map_err(|e| format!("the target node did not receive the VM: {e}"))?;
     Ok(reply.host_placement)
+}
+
+/// 메모리를 보내는 동안 진행(보낸·전체 바이트, 속도, 남은 시간)을 `PROGRESS_INTERVAL`마다 Task에 쓴다(계획 118). 끝나지 않는다.
+async fn report_memory(ctx: &Ctx, id: Uuid, task: Uuid) -> std::convert::Infallible {
+    loop {
+        tokio::time::sleep(ctx.config.migration_progress_interval).await;
+        let Ok(Some(p)) = ctx.hv.migration_progress(id).await else {
+            continue;
+        };
+        update_progress(ctx, task, |progress| {
+            progress.stage = "migrating-memory".into();
+            progress.done_bytes = p.transferred;
+            progress.total_bytes = p.total;
+            progress.rate_bps = Some(p.bytes_per_sec);
+            progress.eta_secs =
+                (p.bytes_per_sec > 0).then(|| p.remaining.div_ceil(p.bytes_per_sec));
+        })
+        .await;
+    }
+}
+
+/// 대상 노드의 이동 주소(설정 `migration.network` 안의 클러스터 링크). 설정이 없거나 그 안의 링크가 없으면 `None`이다.
+fn migration_network_host(ctx: &Ctx, target: Uuid) -> Option<String> {
+    let settings = crate::admission::migration_settings(&ctx.cluster).ok()?;
+    let net = settings
+        .network
+        .as_deref()
+        .and_then(admission::parse_cidr)?;
+    let node = ctx.cluster.get::<NodeSpec>(target).ok()??;
+    crate::admission::migration_host(&node, &settings)
+        .filter(|h| h.parse().is_ok_and(|ip| admission::in_cidr(ip, net)))
+}
+
+/// 계획 118 입장 제어: VM이 더러워지는 속도를 재고(못 재면 0), 줄에 서서([`admission::grant`]) 자리가 나면 잡은 칸을 Task
+/// 진행에 쓰고 돌려준다. 모든 노드가 Raft의 같은 상태로 같은 답을 내므로 이동마다 자기 원본에서 정한다.
+async fn admit(ctx: &Ctx, task: &Task) -> Result<Slots, String> {
+    let id = task.spec.target;
+    update_progress(ctx, task.id, |p| {
+        p.stage = "measuring".into();
+        p.waiting = Some(WaitReason::Measuring);
+    })
+    .await;
+    let dirty = match ctx.hv.dirty_rate(id).await {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(task = %task.id, error = %e, "cannot measure the dirty rate; assuming 0");
+            0
+        }
+    };
+    update_progress(ctx, task.id, |p| {
+        p.stage = "queued".into();
+        p.dirty_bps = Some(dirty);
+    })
+    .await;
+    let mut last = Some(WaitReason::Measuring);
+    loop {
+        match crate::admission::snapshot(&ctx.cluster) {
+            Ok(snap) => match snap.grant().remove(&task.id) {
+                Some(Decision::Start(slots)) => {
+                    let memory = ctx
+                        .cluster
+                        .get::<VmSpec>(id)
+                        .ok()
+                        .flatten()
+                        .map_or(0, |v| u64::from(v.spec.memory_mib) << 20);
+                    update_progress(ctx, task.id, |p| {
+                        p.stage = "migrating".into();
+                        p.waiting = None;
+                        p.slots = Some(slots);
+                        p.eta_secs = admission::eta_secs(memory, 0, slots.share_bps, dirty);
+                    })
+                    .await;
+                    tracing::info!(task = %task.id, send = slots.send, receive = slots.receive,
+                        share = slots.share_bps, dirty, "migration admitted");
+                    return Ok(slots);
+                }
+                Some(Decision::Wait(reason)) if last != Some(reason) => {
+                    update_progress(ctx, task.id, |p| p.waiting = Some(reason)).await;
+                    last = Some(reason);
+                }
+                _ => {}
+            },
+            Err(e) => tracing::warn!(task = %task.id, error = %e, "cannot read the migrations"),
+        }
+        tokio::time::sleep(ctx.config.admission_poll).await;
+    }
 }
 
 /// QEMU가 TLS 없이 만들어졌을 때 tls-creds 객체를 만들면 내는 원문
@@ -820,11 +921,20 @@ pub(super) async fn write_progress(
     stage: &str,
     progress: MirrorProgress,
 ) -> bool {
-    let progress = TaskProgress {
-        stage: stage.into(),
-        done_bytes: progress.done_bytes,
-        total_bytes: progress.total_bytes,
-    };
+    update_progress(ctx, task, |p| {
+        p.stage = stage.into();
+        p.done_bytes = progress.done_bytes;
+        p.total_bytes = progress.total_bytes;
+    })
+    .await
+}
+
+/// [`write_progress`]처럼 쓰되 지금 진행에 `change`를 적용한다(입장 제어의 칸·dirty rate 등 다른 칸은 남긴다, 계획 118).
+pub(super) async fn update_progress(
+    ctx: &Ctx,
+    task: Uuid,
+    change: impl Fn(&mut TaskProgress),
+) -> bool {
     loop {
         let current = match ctx.cluster.get::<TaskSpec>(task) {
             Ok(Some(current)) => current,
@@ -837,7 +947,9 @@ pub(super) async fn write_progress(
         if current.status.state != TaskState::Running {
             return false;
         }
-        let status = TaskStatus::running(Some(progress.clone()), Some(&current.status));
+        let mut progress = current.status.progress.clone().unwrap_or_default();
+        change(&mut progress);
+        let status = TaskStatus::running(Some(progress), Some(&current.status));
         match ctx
             .cluster
             .update_status_checked::<TaskSpec>(task, current.revision, &status)

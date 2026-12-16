@@ -1284,6 +1284,30 @@ disk_timeout = "12h"      # 로컬 디스크 복사가 따라잡기(ready)까지
     옮기기와 한 노드 안에서 디스크만 다른 풀로 옮기기는 없다. 확정 뒤 원본 볼륨 지우기에 실패하면 다음 정리(30분)까지
     원본 노드에 남는다.
 
+### 이동 입장 제어
+
+라이브 마이그레이션(손으로 한 것·비우기·최적 배치·HA·클러스터 업그레이드 모두)은 시작하기 전에 줄을 선다(계획 118). 원본 노드의
+Task가 VM 메모리가 더러워지는 속도를 재고(QMP `calc-dirty-rate` 1초), 모든 노드가 같은 클러스터 기록에서 같은 줄 순서(HA 우선순위가
+높은 VM, 그다음 메모리가 작은 VM)로 "앞에서부터 자리가 나는 만큼"을 셈한다. 자리는 노드당 보내기·받기 수, 클러스터 전체 동시 수,
+그리고 몫(이동망 대역폭 × 비율 ÷ 그 링크에서 함께 도는 이동 수)이다. **몫이 더러워지는 속도의 1.5배 이상일 때만 시작**하고 아니면
+기다린다(`orbivisorctl task get`의 진행에 `waiting`과 까닭). 혼자 링크를 다 써도 몫이 모자란 VM은 원본·대상에 다른 이동이 없을 때 혼자
+시작하고 auto-converge로 마무리한다 — 그 VM이 기다리는 동안 그 두 노드에는 뒤의 이동을 들이지 않는다. 시작한 이동은 몫을 대역폭
+상한으로 쓰고, 5초마다 보낸 양·속도·남은 시간을 진행률에 적는다.
+
+```bash
+orbivisorctl migrations list                # VM, 상태(running / waiting #2 (target_busy)), 더러워지는 속도, 몫, 보내는 속도, 남은 시간 + 노드마다 이동망
+orbivisorctl migrations settings            # 지금 값
+orbivisorctl migrations settings --send 4 --receive 4 --bandwidth-pct 70
+orbivisorctl migrations settings --network 10.0.1.0/24 --link-mbps 25000   # 클러스터 링크 가운데 이 CIDR 안의 것으로 보낸다
+orbivisorctl migrations settings --reset
+```
+
+웹은 **설정 › 자원·CPU**의 "라이브 마이그레이션" 카드(동시 이동과 대역폭, 이동망, 지금 이동 표)다. API는 `GET /api/v1/migrations`와
+설정 `PATCH /api/v1/settings`의 `migration`(`send`·`receive` 1~16 기본 2, `cluster` 1~256 기본 노드 수, `bandwidth_pct` 10~100 기본 80,
+`network` CIDR, `link_mbps` 100~400000 — 없으면 노드가 알린 인터페이스 속도, 모르면 1000으로 어림하고 "어림"이라 적음). 틀린 값은
+**400**, 옛 판 노드가 남았으면 **409** `cluster_upgrading`. 이동망은 노드 인증서에 이름이 있는 클러스터 링크만 쓸 수 있다(그 밖의 주소는
+TLS 이름이 맞지 않는다). post-copy는 아직 없다(넘어간 뒤 실패하면 원본으로 되돌릴 수 없어 다음 계획).
+
 ## 만들기 전 미리 확인
 
 VM을 만들지 않고 서버가 **만들기(`POST /vms`)와 같은 검사**를 돌려 문제를 모아 준다(계획 71). 웹의 [VM 만들기 화면](web-ui.md#vm-만들기-화면)이 값을

@@ -177,6 +177,11 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub images: Option<ImageSettingsPatch>,
+    /// 라이브 마이그레이션 입장 제어(계획 118) 전체: 이동망 CIDR, 링크 속도, 노드당 보내기·받기 수, 클러스터 동시 수, 대역폭
+    /// 비율. 값이 맞지 않으면 400, 모든 노드가 `cluster-upgrade`를 알아야 한다(409 `cluster_upgrading`). 모두 기본이면 지운다.
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub migration: Option<orbivisor_types::admission::MigrationSettings>,
 }
 
 /// 이미지 라이브러리 설정에서 바꿀 것(계획 116)
@@ -903,9 +908,10 @@ pub async fn patch_settings(
         && req.lockdown.is_none()
         && req.host_trust.is_none()
         && req.images.is_none()
+        && req.migration.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust or images",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, ha_flap, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust, images or migration",
         ));
     }
     // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
@@ -927,6 +933,12 @@ pub async fn patch_settings(
     }
     if let Some(patch) = &req.host_trust {
         check_host_trust(&state.cluster, patch)?;
+    }
+    // 옛 노드는 설정 `migration`을 풀지 못한다(계획 118, 검증보다 먼저).
+    if let Some(m) = &req.migration {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::CLUSTER_UPGRADE)?;
+        m.validate()
+            .map_err(|e| ApiError::bad_request(e.to_string()))?;
     }
     // 옛 노드는 설정 `gpu_policy`를 풀지 못한다(계획 94 남은 것).
     if req.gpu_policy.is_some() {
@@ -1197,6 +1209,10 @@ pub async fn patch_settings(
             }
             spec.images = (!images.is_default()).then_some(images);
         }
+        // 모두 기본이면 쓰지 않는다(계획 118).
+        if let Some(m) = &req.migration {
+            spec.migration = (!m.is_default()).then(|| m.clone());
+        }
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
@@ -1324,6 +1340,22 @@ pub async fn patch_settings(
             "settings lockdown mode={} except=[{}]",
             patch.mode.as_str(),
             patch.exception_users.join(",")
+        ));
+    }
+    if req.migration.is_some() {
+        let m = written.spec.migration();
+        let l = m.limits(0);
+        audit.detail(format!(
+            "settings migration send={} receive={} bandwidth={}%{}{}",
+            l.send,
+            l.receive,
+            l.pct,
+            m.network
+                .map(|n| format!(" network={n}"))
+                .unwrap_or_default(),
+            m.link_mbps
+                .map(|n| format!(" link={n}Mbps"))
+                .unwrap_or_default(),
         ));
     }
     if let Some(patch) = &req.host_trust {

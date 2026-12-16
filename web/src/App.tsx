@@ -429,7 +429,12 @@ export const appRoutes: RouteObject[] = [
                     lazy: page(() => import("@/settings/SettingsPage"), "SettingsPage"),
                   },
                   // 설정의 장(계획 110-9): 같은 화면이 주소로 장을 고른다
-                  ...["settings/ha", "settings/resources", "settings/hardening"].map((path) => ({
+                  ...[
+                    "settings/updates",
+                    "settings/ha",
+                    "settings/resources",
+                    "settings/hardening",
+                  ].map((path) => ({
                     path,
                     lazy: page(() => import("@/settings/SettingsPage"), "SettingsPage"),
                   })),

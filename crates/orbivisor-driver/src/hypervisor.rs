@@ -471,6 +471,22 @@ pub trait Hypervisor: Send + Sync {
     /// 이미 떠 있는 QEMU의 버전이다.
     async fn running_qemu_version(&self, id: Uuid) -> Result<String, DriverError>;
 
+    /// 실행 중인 VM의 메모리가 더러워지는 속도(바이트/초, 계획 118 입장 제어). QEMU `calc-dirty-rate`로 1초 잰다.
+    /// 잴 수 없으면(옛 QEMU) 오류다 — 부르는 쪽은 0으로 본다.
+    async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
+        Err(DriverError::Migration(format!(
+            "cannot measure the dirty rate of VM {id}"
+        )))
+    }
+
+    /// 보내는 중인 마이그레이션의 메모리 진행(계획 118). 보내는 중이 아니거나 모르면 `None`이다.
+    async fn migration_progress(
+        &self,
+        _id: Uuid,
+    ) -> Result<Option<MigrationProgress>, DriverError> {
+        Ok(None)
+    }
+
     /// 실행 중인 VM의 모든 디스크(`disk{i}`)를 합한 I/O 누적 카운터. 지표 측정기가 직전 값과의
     /// 차이로 비율을 낸다.
     async fn disk_stats(&self, id: Uuid) -> Result<DiskCounters, DriverError>;
@@ -819,4 +835,17 @@ pub trait Hypervisor: Send + Sync {
 #[async_trait]
 pub trait FinalRead: Send + Sync {
     async fn final_read(&self, id: Uuid);
+}
+
+/// 보내는 중인 마이그레이션의 메모리 진행(QEMU `query-migrate`의 `ram`)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MigrationProgress {
+    /// 보낸 바이트
+    pub transferred: u64,
+    /// 남은 바이트(더러워진 페이지 포함)
+    pub remaining: u64,
+    /// 게스트 메모리 전체
+    pub total: u64,
+    /// 지금 보내는 속도(바이트/초)
+    pub bytes_per_sec: u64,
 }

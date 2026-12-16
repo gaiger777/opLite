@@ -280,6 +280,16 @@ pub struct NodeStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub unstable: Option<NodeUnstable>,
+    /// 이 노드의 orbivisord가 시작한 시각(유닉스 ms, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드가 노드가 다시
+    /// 켜졌는지를 이것으로 안다. 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub started_at: Option<u64>,
+    /// 이 노드의 데이터 형식 번호(`{data_dir}/data-format`, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드 점검이 보인다
+    /// (번호가 오른 노드는 앞 판으로 되돌릴 수 없다). 옛 노드는 무시한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub data_format: Option<u32>,
 }
 
 /// 불안정 표시(`NodeStatus.unstable`, 계획 117 §b)
@@ -965,6 +975,7 @@ pub const FEATURES: &[&str] = &[
     BACKUP_API,
     IMAGE_LIBRARY,
     HA_FLAP,
+    CLUSTER_UPGRADE,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1206,6 +1217,10 @@ pub const IMAGE_LIBRARY: &str = "image-library";
 /// `node-lease-lost`, `POST /ha/simulate`. 옛 노드는 새 조건·Task를 풀지 못하므로 모든 노드가 알릴 때만 리더가 셈·기록을 쓰고 기본
 /// 규칙을 깔며, 설정과 미리보기는 409 `cluster_upgrading`이다.
 pub const HA_FLAP: &str = "ha-flap";
+/// 클러스터 업그레이드 조율과 이동 입장 제어(계획 118): 종류 `ClusterUpgrade`·`/cluster-upgrades`, Task `node-restart`, 설정
+/// `migration`. 옛 노드는 새 종류·Task를 풀지 못하고 설정의 새 칸을 모르므로 모든 노드가 알릴
+/// 때만 만들고 쓴다(409 `cluster_upgrading`). 입장 제어 자체(기다리기·몫)는 기능과 상관없이 새 노드의 이동에 늘 걸린다.
+pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2032,6 +2047,7 @@ mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2302,11 +2318,18 @@ mod tests {
         assert!(FEATURES.contains(&IMAGE_LIBRARY));
     }
 
-    /// 계획 117: 플랩 감지·장애 미리보기는 `FEATURES` 끝에 알린다.
+    /// 계획 117: 플랩 감지·장애 미리보기를 알린다.
     #[test]
     fn ha_flap_feature() {
         assert_eq!(HA_FLAP, "ha-flap");
-        assert_eq!(FEATURES.last(), Some(&HA_FLAP));
+        assert!(FEATURES.contains(&HA_FLAP));
+    }
+
+    /// 계획 118: 클러스터 업그레이드는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn cluster_upgrade_feature() {
+        assert_eq!(CLUSTER_UPGRADE, "cluster-upgrade");
+        assert_eq!(FEATURES.last(), Some(&CLUSTER_UPGRADE));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

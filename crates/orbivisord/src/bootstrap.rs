@@ -406,8 +406,7 @@ async fn record_node(
             version: Some(BUILD.to_string()),
             // 업데이트 확인이 쓴 결과는 지우지 않는다. 꺼진 노드는 None이다(다시 확인을 받지 않는다).
             updates: config
-                .updates
-                .enabled()
+                .reports_updates()
                 .then(|| status.updates.take().unwrap_or_default()),
             features: node_features(config),
             cluster_addresses: announced_links(config),
@@ -431,6 +430,9 @@ async fn record_node(
             gpus: None,
             guest_tools: guest_tools.clone(),
             qemu_isolation: host.qemu_isolation(),
+            // 계획 118: 다시 켜졌는지(클러스터 업그레이드)와 데이터 형식 번호
+            started_at: Some(process_started_at()),
+            data_format: Some(crate::data_format::DATA_FORMAT),
         };
         true
     })
@@ -550,6 +552,8 @@ pub async fn register_witness(cluster: &Cluster, config: &Config) -> anyhow::Res
             online: true,
             arch: Some(Arch::native()),
             version: Some(BUILD.to_string()),
+            started_at: Some(process_started_at()),
+            data_format: Some(crate::data_format::DATA_FORMAT),
             features: features(),
             cluster_addresses: announced_links(config),
             ..NodeStatus::default()
@@ -651,6 +655,12 @@ pub(crate) async fn update_node_status(
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// 이 프로세스가 처음 등록한 때(유닉스 ms, 계획 118 `NodeStatus.started_at`). 같은 프로세스가 다시 등록해도 같다.
+pub(crate) fn process_started_at() -> u64 {
+    static STARTED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(orbivisor_types::task::now_ms)
 }
 
 #[cfg(test)]
@@ -1481,6 +1491,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1594,6 +1605,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1726,6 +1738,7 @@ pub(crate) mod tests {
                 "backup-api",
                 "image-library",
                 "ha-flap",
+                "cluster-upgrade",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2037,8 +2050,11 @@ pub(crate) mod tests {
                     "backup-api",
                     "image-library",
                     "ha-flap",
+                    "cluster-upgrade",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
+                started_at: Some(process_started_at()),
+                data_format: Some(crate::data_format::DATA_FORMAT),
                 ..NodeStatus::default()
             }
         );

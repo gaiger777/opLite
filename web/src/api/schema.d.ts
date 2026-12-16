@@ -2046,6 +2046,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cluster-upgrades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 업그레이드 목록(새것부터) */
+        get: operations["list_upgrades"];
+        put?: never;
+        /**
+         * 업그레이드를 시작한다(202 — 리더가 곧 첫 노드를 유지보수로 바꾼다). 모든 노드가 `cluster-upgrade`를 알아야 하고(409
+         *     `cluster_upgrading`), 막는 점검이 있으면 409 `upgrade_precheck_failed`(`details.checks`)다.
+         */
+        post: operations["create_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 사전 점검과 계획(기본 선택: 꾸러미 apt, 다시 켜기 자동, 되돌리기 없음) */
+        get: operations["check_upgrade"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 고른 것(꾸러미 단계, 다시 켜기, 되돌리기, VM별 처리)으로 사전 점검과 계획을 낸다. */
+        post: operations["preview_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_upgrade"];
+        put?: never;
+        post?: never;
+        /** 끝난 업그레이드를 지운다. 끝나지 않았으면 409 `upgrade_running`. */
+        delete: operations["delete_upgrade"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}/actions/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 중단: 지금 노드를 유지보수에서 풀고 끝낸다(꾸러미·다시 켜기가 이미 시작했으면 그 노드는 끝까지 간다). */
+        post: operations["abort_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}/actions/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 일시정지: 하던 단계(돌고 있는 Task)는 끝까지 가고 다음 단계를 시작하지 않는다. */
+        post: operations["pause_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}/actions/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 일시정지한 업그레이드를 이어 간다. */
+        post: operations["resume_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}/actions/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 멈춘(실패한) 단계를 다시 한다. 멈춰 있지 않으면 409 `upgrade_not_blocked`. */
+        post: operations["retry_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cluster-upgrades/{key}/actions/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 멈춘 노드를 건너뛴다(유지보수를 풀고 다음 노드로). 멈춰 있지 않으면 409 `upgrade_not_blocked`. */
+        post: operations["skip_upgrade_node"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cluster/api-endpoints": {
         parameters: {
             query?: never;
@@ -4195,6 +4352,23 @@ export interface paths {
          *     점을 다시 읽는다(`since` 뒤의 것). 차례는 그 순위 그대로다.
          */
         get: operations["list_vm_metrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/migrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 도는·기다리는 라이브 마이그레이션과 노드마다의 이동망(계획 118 입장 제어) */
+        get: operations["list_migrations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11063,6 +11237,11 @@ export interface components {
             /** Format: uuid */
             vm_id?: string;
         };
+        /**
+         * @description 점검 결과의 무게
+         * @enum {string}
+         */
+        CheckLevel: "ok" | "warning" | "blocking";
         /** @description 점검 줄 하나 */
         CheckLine: {
             detail: string;
@@ -11389,6 +11568,48 @@ export interface components {
             node?: string;
             /** Format: uuid */
             vm: string;
+        };
+        /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
+        ClusterUpgradeSpec: {
+            /** @description 만들 때 노드들의 판(가장 낮은 것) */
+            from_version?: string;
+            move_back?: boolean;
+            /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
+            nodes: components["schemas"]["UpgradeNode"][];
+            packages: components["schemas"]["PackageStep"];
+            restart: components["schemas"]["RestartMode"];
+            /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
+            to_version?: string;
+            vm_actions?: {
+                [key: string]: components["schemas"]["VmAction"];
+            };
+        };
+        /** @description 업그레이드의 상태 */
+        ClusterUpgradeStatus: {
+            /**
+             * @description 사람의 요청: 중단
+             * @default false
+             */
+            abort_requested: boolean;
+            /** @description 만든 사용자 */
+            created_by?: string;
+            /** @description 사람의 요청: 멈춘 노드에 대한 결정 */
+            decision?: components["schemas"]["Decision"];
+            /** Format: int64 */
+            finished_at?: number;
+            /** @default [] */
+            nodes: components["schemas"]["UpgradeNodeStatus"][];
+            /**
+             * @description 사람의 요청: 일시정지(다음 단계 전에 멈춤)
+             * @default false
+             */
+            pause_requested: boolean;
+            /** Format: int64 */
+            started_at?: number;
+            /** @default running */
+            state: components["schemas"]["UpgradeState"];
+            /** @description 끝났을 때의 요약(감사 기록과 같은 글) */
+            summary?: string;
         };
         ClusterView: {
             /** @description 클러스터 CA 인증서의 지문. `orbivisorctl login --ca-fingerprint`에 쓴다. */
@@ -12717,6 +12938,11 @@ export interface components {
              */
             value?: number | null;
         };
+        /**
+         * @description 사람의 결정(멈춘 노드에)
+         * @enum {string}
+         */
+        Decision: "retry" | "skip";
         /** @description 노드 내장 DHCP의 상태(`NodeStatus.dhcp`, 계획 107 §5.3) */
         DhcpStatus: {
             /** @description 소켓을 열지 못한 tap마다 `<tap>: <까닭>`. 없으면 쓰지 않는다. */
@@ -17698,7 +17924,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence" | "cluster-upgrade";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -17961,6 +18187,29 @@ export interface components {
             vcpus_committed: number;
             /** Format: int64 */
             vcpus_defined?: number;
+        };
+        /** @description 쓰는 한도([`MigrationSettings::limits`]) */
+        Limits: {
+            /**
+             * Format: int32
+             * @description 클러스터 전체 동시 이동 수
+             */
+            cluster: number;
+            /**
+             * Format: int32
+             * @description 이동망 사용 비율(%)
+             */
+            pct: number;
+            /**
+             * Format: int32
+             * @description 노드당 받기 칸 수
+             */
+            receive: number;
+            /**
+             * Format: int32
+             * @description 노드당 보내기 칸 수
+             */
+            send: number;
         };
         /**
          * @description 링크 상태
@@ -18675,6 +18924,66 @@ export interface components {
             revision: number;
         };
         /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_ClusterUpgradeSpec_ClusterUpgradeStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
+                spec: {
+                    /** @description 만들 때 노드들의 판(가장 낮은 것) */
+                    from_version?: string;
+                    move_back?: boolean;
+                    /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
+                    nodes: components["schemas"]["UpgradeNode"][];
+                    packages: components["schemas"]["PackageStep"];
+                    restart: components["schemas"]["RestartMode"];
+                    /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
+                    to_version?: string;
+                    vm_actions?: {
+                        [key: string]: components["schemas"]["VmAction"];
+                    };
+                };
+                /** @description 업그레이드의 상태 */
+                status: {
+                    /**
+                     * @description 사람의 요청: 중단
+                     * @default false
+                     */
+                    abort_requested: boolean;
+                    /** @description 만든 사용자 */
+                    created_by?: string;
+                    /** @description 사람의 요청: 멈춘 노드에 대한 결정 */
+                    decision?: components["schemas"]["Decision"];
+                    /** Format: int64 */
+                    finished_at?: number;
+                    /** @default [] */
+                    nodes: components["schemas"]["UpgradeNodeStatus"][];
+                    /**
+                     * @description 사람의 요청: 일시정지(다음 단계 전에 멈춤)
+                     * @default false
+                     */
+                    pause_requested: boolean;
+                    /** Format: int64 */
+                    started_at?: number;
+                    /** @default running */
+                    state: components["schemas"]["UpgradeState"];
+                    /** @description 끝났을 때의 요약(감사 기록과 같은 글) */
+                    summary?: string;
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
         List_Resource_DrRunSpec_DrRunStatus: {
             items: {
                 /** Format: uuid */
@@ -19324,6 +19633,12 @@ export interface components {
                      */
                     crypto?: components["schemas"]["NodeCrypto"];
                     /**
+                     * Format: int32
+                     * @description 이 노드의 데이터 형식 번호(`{data_dir}/data-format`, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드 점검이 보인다
+                     *     (번호가 오른 노드는 앞 판으로 되돌릴 수 없다). 옛 노드는 무시한다.
+                     */
+                    data_format?: number;
+                    /**
                      * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
                      *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
                      */
@@ -19462,6 +19777,12 @@ export interface components {
                      *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
                      */
                     shutdown?: components["schemas"]["NodeShutdown"];
+                    /**
+                     * Format: int64
+                     * @description 이 노드의 orbivisord가 시작한 시각(유닉스 ms, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드가 노드가 다시
+                     *     켜졌는지를 이것으로 안다. 옛 노드는 무시한다.
+                     */
+                    started_at?: number;
                     /**
                      * @description 이 노드의 CPU·메모리 NUMA 토폴로지(계획 64: 소켓·코어·스레드·NUMA 노드·hugepages·거리·L3). 노드가 시작할
                      *     때와 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 게스트 vNUMA만 된다. 옛 노드는 무시한다.
@@ -21460,10 +21781,62 @@ export interface components {
             node: string;
             physnet: string;
         };
+        /** @description `GET /migrations`의 이동 하나 */
+        MigrationEntry: {
+            /** Format: int64 */
+            dirty_bps?: number | null;
+            /** Format: int64 */
+            done_bytes: number;
+            /** Format: int64 */
+            eta_secs?: number | null;
+            /** Format: int64 */
+            memory_mib: number;
+            /** @description 줄에서의 차례(1부터) */
+            position?: number | null;
+            /** Format: int64 */
+            rate_bps?: number | null;
+            slots?: components["schemas"]["Slots"] | null;
+            /** Format: uuid */
+            source: string;
+            /** Format: int64 */
+            started_at?: number | null;
+            /** @description `running`(보내는 중) 또는 `waiting`(줄) */
+            state: string;
+            /** Format: uuid */
+            target: string;
+            /** Format: uuid */
+            task: string;
+            /** Format: int64 */
+            total_bytes: number;
+            /** Format: uuid */
+            vm: string;
+            vm_name: string;
+            waiting?: components["schemas"]["WaitReason"] | null;
+        };
         /** @description `POST /network-migrations/{key}/finish` */
         MigrationFinishRequest: {
             /** @description 다리를 걷은 뒤 대상 네트워크를 이 라우터(이름이나 id)의 인터페이스로 붙인다. */
             router?: string;
+        };
+        /** @description 노드 하나의 이동망 */
+        MigrationLink: {
+            /** @description 속도를 몰라 1 Gb/s로 어림했다. */
+            assumed: boolean;
+            host?: string | null;
+            /** Format: int32 */
+            link_mbps: number;
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** Format: int32 */
+            receiving: number;
+            /** Format: int32 */
+            sending: number;
+            /**
+             * Format: int64
+             * @description 칸 하나의 몫(바이트/초)
+             */
+            slot_bps: number;
         };
         /** @enum {string} */
         MigrationMode: "auto" | "offline" | "restart" | "live";
@@ -21509,6 +21882,42 @@ export interface components {
             /** @description 되돌릴 VM(이름이나 id). 비면 옮긴(또는 실패한) 모든 VM */
             vms?: string[];
         };
+        /** @description 라이브 마이그레이션 설정(클러스터 설정 `migration`). 모든 칸이 기본값이면 쓰지 않는다. */
+        MigrationSettings: {
+            /**
+             * Format: int32
+             * @description 이동망 대역폭 가운데 이동이 쓰는 비율(%, 10~100, 기본 80)
+             * @default 80
+             */
+            bandwidth_pct: number;
+            /**
+             * Format: int32
+             * @description 클러스터 전체 동시 수(1~256). 없으면 노드 수다.
+             */
+            cluster?: number;
+            /**
+             * Format: int32
+             * @description 이동망 링크 속도(Mb/s, 100~400000). 없으면 노드가 알린 인터페이스 속도, 모르면 1000으로 어림한다.
+             */
+            link_mbps?: number;
+            /**
+             * @description 이동망: 클러스터 링크 가운데 이 CIDR(`10.0.1.0/24`) 안의 주소로 보낸다. 없으면 지금 쓰는 클러스터 링크다. 노드 인증서에
+             *     이름이 있는 클러스터 링크만 쓸 수 있다.
+             */
+            network?: string;
+            /**
+             * Format: int32
+             * @description 노드당 동시 받기 수(1~16, 기본 2)
+             * @default 2
+             */
+            receive: number;
+            /**
+             * Format: int32
+             * @description 노드당 동시 보내기 수(1~16, 기본 2)
+             * @default 2
+             */
+            send: number;
+        };
         /** @description `POST /network-migrations/{key}/start`·`resume` */
         MigrationStartRequest: {
             /**
@@ -21547,6 +21956,13 @@ export interface components {
             ref: string;
             /** @description 만들 VM 이름. 없으면 원본 이름을 다듬은 것(소문자·`-`)이다. */
             target_name?: string;
+        };
+        /** @description `GET /migrations` */
+        MigrationsView: {
+            limits: components["schemas"]["Limits"];
+            links: components["schemas"]["MigrationLink"][];
+            migrations: components["schemas"]["MigrationEntry"][];
+            settings: components["schemas"]["MigrationSettings"];
         };
         /** @description 받는 쪽 저장소에 없는 청크 */
         MissingChunks: {
@@ -21607,6 +22023,16 @@ export interface components {
         };
         /** @enum {string} */
         MoveState: "pending" | "moving" | "moved" | "failed" | "rolling-back" | "rolled-back";
+        /** @description 옮긴 VM 하나 */
+        MovedVm: {
+            /**
+             * Format: uuid
+             * @description 옮겨 간 노드
+             */
+            to: string;
+            /** Format: uuid */
+            vm: string;
+        };
         /** @description 내 권한(색인 그대로). 객체의 유효 권한 = 그 객체 폴더의 `contents`(없으면 `root_contents`) ∪ `objects`의 그 객체 */
         MyPermissions: {
             /** @description 루트에 모든 권한(전역 admin): 아래 표 없이 전부 참 */
@@ -22929,6 +23355,11 @@ export interface components {
             /** @description 위트니스 노드: Raft 투표만 하고 VM을 돌리지 않는다. 합류할 때 정해지고 바뀌지 않는다. */
             witness?: boolean;
         };
+        /**
+         * @description 노드 한 줄의 상태
+         * @enum {string}
+         */
+        NodeState: "pending" | "running" | "done" | "failed" | "skipped";
         /** @description 노드가 시작할 때 스스로 기록한다. */
         NodeStatus: {
             /** @default null */
@@ -22975,6 +23406,12 @@ export interface components {
              *     옛 노드는 무시한다.
              */
             crypto?: components["schemas"]["NodeCrypto"];
+            /**
+             * Format: int32
+             * @description 이 노드의 데이터 형식 번호(`{data_dir}/data-format`, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드 점검이 보인다
+             *     (번호가 오른 노드는 앞 판으로 되돌릴 수 없다). 옛 노드는 무시한다.
+             */
+            data_format?: number;
             /**
              * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
              *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
@@ -23114,6 +23551,12 @@ export interface components {
              *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
              */
             shutdown?: components["schemas"]["NodeShutdown"];
+            /**
+             * Format: int64
+             * @description 이 노드의 orbivisord가 시작한 시각(유닉스 ms, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드가 노드가 다시
+             *     켜졌는지를 이것으로 안다. 옛 노드는 무시한다.
+             */
+            started_at?: number;
             /**
              * @description 이 노드의 CPU·메모리 NUMA 토폴로지(계획 64: 소켓·코어·스레드·NUMA 노드·hugepages·거리·L3). 노드가 시작할
              *     때와 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 게스트 vNUMA만 된다. 옛 노드는 무시한다.
@@ -23732,6 +24175,11 @@ export interface components {
              */
             trusts_ovn_ca: boolean;
         };
+        /**
+         * @description 꾸러미 단계
+         * @enum {string}
+         */
+        PackageStep: "apt" | "skip";
         /** @description 올릴 수 있는 패키지 하나 */
         PackageUpdate: {
             /** @description 올릴 버전 */
@@ -24046,6 +24494,34 @@ export interface components {
             recommendations: components["schemas"]["PlacementMove"][];
             settings: components["schemas"]["PlacementSettings"];
         };
+        /** @description 계획의 노드 하나 */
+        PlanNode: {
+            /** @description 노드 업데이트가 알린 새 판(orbivisor 꾸러미) */
+            candidate?: string;
+            /** Format: int32 */
+            data_format?: number;
+            /**
+             * Format: int64
+             * @description 이 노드의 예상 시간(초): 비우기 + 꾸러미 + 다시 켜기 + 건강 + (되돌리기)
+             */
+            eta_secs: number;
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /**
+             * Format: int32
+             * @description 올릴 꾸러미 수(apt)
+             */
+            packages?: number;
+            /** @description 재부팅한다(고른 것·커널 꾸러미). */
+            reboot: boolean;
+            /** @description `witness`·`leader`·`node` */
+            role: string;
+            /** @description 조율하지 않는 까닭(위트니스·VM 처리 `skip`) */
+            skip?: string;
+            version?: string;
+            vms: components["schemas"]["PlanVm"][];
+        };
         /** @description 계획(`POST /apply?dry_run=true`의 답 — 받은 노드가 30분 기억한다) */
         PlanView: {
             apply_set?: string;
@@ -24058,6 +24534,32 @@ export interface components {
             plan: string;
             steps: components["schemas"]["StepView"][];
             summary: components["schemas"]["Summary"];
+        };
+        /** @description 계획의 VM 하나 */
+        PlanVm: {
+            action: components["schemas"]["VmAction"];
+            /** @description 고를 수 있는 처리 */
+            choices: components["schemas"]["VmAction"][];
+            /**
+             * Format: int64
+             * @description 로컬 풀에서 복사할 디스크(바이트)
+             */
+            disk_bytes?: number;
+            /**
+             * Format: int64
+             * @description 이동 예상 시간(초 — 옮기지 않으면 없음)
+             */
+            eta_secs?: number;
+            /** Format: int64 */
+            memory_mib: number;
+            name: string;
+            /** @description 라이브로 옮길 수 없는 까닭(GPU·기밀·로컬 ISO·HVF), 또는 옮길 곳이 없는 까닭 */
+            reason?: string;
+            /** Format: uuid */
+            to?: string;
+            to_name?: string;
+            /** Format: uuid */
+            vm: string;
         };
         /** @description 다리 계획 */
         PlannedBridge: {
@@ -26320,6 +26822,62 @@ export interface components {
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_ClusterUpgradeSpec_ClusterUpgradeStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 업그레이드: 만들 때 고른 것과 정한 노드 차례 */
+            spec: {
+                /** @description 만들 때 노드들의 판(가장 낮은 것) */
+                from_version?: string;
+                move_back?: boolean;
+                /** @description 노드 차례(위트니스 처음, 만들 때의 리더 마지막). 실행 중 리더가 바뀌면 리더는 남은 노드 가운데 마지막이다. */
+                nodes: components["schemas"]["UpgradeNode"][];
+                packages: components["schemas"]["PackageStep"];
+                restart: components["schemas"]["RestartMode"];
+                /** @description 노드 업데이트가 알린 새 판(apt). 모르면 없다. */
+                to_version?: string;
+                vm_actions?: {
+                    [key: string]: components["schemas"]["VmAction"];
+                };
+            };
+            /** @description 업그레이드의 상태 */
+            status: {
+                /**
+                 * @description 사람의 요청: 중단
+                 * @default false
+                 */
+                abort_requested: boolean;
+                /** @description 만든 사용자 */
+                created_by?: string;
+                /** @description 사람의 요청: 멈춘 노드에 대한 결정 */
+                decision?: components["schemas"]["Decision"];
+                /** Format: int64 */
+                finished_at?: number;
+                /** @default [] */
+                nodes: components["schemas"]["UpgradeNodeStatus"][];
+                /**
+                 * @description 사람의 요청: 일시정지(다음 단계 전에 멈춤)
+                 * @default false
+                 */
+                pause_requested: boolean;
+                /** Format: int64 */
+                started_at?: number;
+                /** @default running */
+                state: components["schemas"]["UpgradeState"];
+                /** @description 끝났을 때의 요약(감사 기록과 같은 글) */
+                summary?: string;
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
         Resource_DrRunSpec_DrRunStatus: {
             /** Format: uuid */
             id: string;
@@ -27058,6 +27616,12 @@ export interface components {
                  */
                 crypto?: components["schemas"]["NodeCrypto"];
                 /**
+                 * Format: int32
+                 * @description 이 노드의 데이터 형식 번호(`{data_dir}/data-format`, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드 점검이 보인다
+                 *     (번호가 오른 노드는 앞 판으로 되돌릴 수 없다). 옛 노드는 무시한다.
+                 */
+                data_format?: number;
+                /**
                  * @description 내장 DHCP(계획 107 §5.3): 답하는 tap 수와 소켓을 열지 못한 tap의 까닭. Linux 노드의 DHCP 에이전트가 바뀔 때만
                  *     쓴다. 없으면(macOS·위트니스·옛 노드·아직 돌지 않음) 쓰지 않는다. 옛 노드는 무시한다.
                  */
@@ -27196,6 +27760,12 @@ export interface components {
                  *     `freeze` 표시가 있는 오프라인 노드의 HA VM을 옮기지 않는다(옛 노드는 이 필드를 무시한다).
                  */
                 shutdown?: components["schemas"]["NodeShutdown"];
+                /**
+                 * Format: int64
+                 * @description 이 노드의 orbivisord가 시작한 시각(유닉스 ms, 계획 118). 노드가 등록할 때 쓴다. 클러스터 업그레이드가 노드가 다시
+                 *     켜졌는지를 이것으로 안다. 옛 노드는 무시한다.
+                 */
+                started_at?: number;
                 /**
                  * @description 이 노드의 CPU·메모리 NUMA 토폴로지(계획 64: 소켓·코어·스레드·NUMA 노드·hugepages·거리·L3). 노드가 시작할
                  *     때와 검사 루프가 바뀔 때만 쓴다. 없으면(옛 노드·macOS·위트니스) 게스트 vNUMA만 된다. 옛 노드는 무시한다.
@@ -27573,6 +28143,11 @@ export interface components {
                  *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
                  */
                 metering?: components["schemas"]["MeteringSettings"];
+                /**
+                 * @description 라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율. 없으면 기본값
+                 *     (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).
+                 */
+                migration?: components["schemas"]["MigrationSettings"];
                 /**
                  * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
                  *     `overcommit`).
@@ -28419,6 +28994,11 @@ export interface components {
                 phase: components["schemas"]["VolumePhase"];
             };
         };
+        /**
+         * @description 다시 켜기
+         * @enum {string}
+         */
+        RestartMode: "auto" | "daemon" | "reboot";
         /** @enum {string} */
         RestartPolicy: "never" | "on-failure";
         /** @description 복구 키로 KEK 되살리기 본문 */
@@ -29316,6 +29896,11 @@ export interface components {
              *     사용은 장부에 없다. 모든 노드가 `metering`을 알아야 한다.
              */
             metering?: components["schemas"]["MeteringSettingsPatch"];
+            /**
+             * @description 라이브 마이그레이션 입장 제어(계획 118) 전체: 이동망 CIDR, 링크 속도, 노드당 보내기·받기 수, 클러스터 동시 수, 대역폭
+             *     비율. 값이 맞지 않으면 400, 모든 노드가 `cluster-upgrade`를 알아야 한다(409 `cluster_upgrading`). 모두 기본이면 지운다.
+             */
+            migration?: components["schemas"]["MigrationSettings"];
             overcommit?: components["schemas"]["OvercommitPatch"] | null;
             /** @description 최적 배치: 점수 정책, 균형 조정기의 동작, 불균형 문턱. 준 값만 바꾼다. */
             placement?: components["schemas"]["PlacementPatch"];
@@ -29437,6 +30022,11 @@ export interface components {
              *     켠다(설계 §8.2). 없으면 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능이 모두 있을 때만 받는다).
              */
             metering?: components["schemas"]["MeteringSettings"];
+            /**
+             * @description 라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율. 없으면 기본값
+             *     (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).
+             */
+            migration?: components["schemas"]["MigrationSettings"];
             /**
              * @description 오버커밋률(계획 86): CPU·메모리 비율과 노드별 덮어쓰기. 없으면 한도가 없는 옛 동작이고 쓰지 않는다(기능
              *     `overcommit`).
@@ -29942,6 +30532,26 @@ export interface components {
              * @description 다음 주문을 해도 되는 때(유닉스 초)
              */
             next_attempt_at?: number;
+        };
+        /** @description 이동 하나가 잡는 칸(원본 보내기, 대상 받기)과 몫 */
+        Slots: {
+            /** @description 링크 전부로도 몫이 dirty rate × 1.5에 못 미쳐 양쪽 칸을 모두 잡고 혼자 간다(auto-converge). */
+            alone?: boolean;
+            /**
+             * Format: int32
+             * @description 대상 노드의 받기 칸 수
+             */
+            receive: number;
+            /**
+             * Format: int32
+             * @description 원본 노드의 보내기 칸 수
+             */
+            send: number;
+            /**
+             * Format: int64
+             * @description 몫(바이트/초) — 대역폭 상한
+             */
+            share_bps: number;
         };
         /** @description 디스크 SMART 요약(지금 값에만) */
         SmartDetail: {
@@ -31032,6 +31642,10 @@ export interface components {
             kind: "node-upgrade";
         } | {
             /** @enum {string} */
+            kind: "node-restart";
+            reboot?: boolean;
+        } | {
+            /** @enum {string} */
             kind: "node-cpu-probe";
         } | {
             /** @enum {string} */
@@ -31312,13 +31926,32 @@ export interface components {
             /** @description 데이터 평면 티켓의 SHA-256(16진) */
             ticket_sha256: string;
         };
-        /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트 */
+        /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트 */
         TaskProgress: {
+            /**
+             * Format: int64
+             * @description 라이브 마이그레이션(계획 118): 시작 전에 잰 VM의 dirty rate(바이트/초). 옛 노드는 이 칸을 버린다.
+             */
+            dirty_bps?: number;
             /** Format: int64 */
             done_bytes: number;
+            /**
+             * Format: int64
+             * @description 남은 시간 어림(초)
+             */
+            eta_secs?: number;
+            /**
+             * Format: int64
+             * @description 지금 보내는 속도(바이트/초)
+             */
+            rate_bps?: number;
+            /** @description 입장 제어가 준 칸과 몫(시작한 뒤) */
+            slots?: components["schemas"]["Slots"];
             stage: string;
             /** Format: int64 */
             total_bytes: number;
+            /** @description 줄에서 기다리는 까닭(단계 `queued`) */
+            waiting?: components["schemas"]["WaitReason"];
         };
         TaskSpec: {
             /**
@@ -32381,6 +33014,130 @@ export interface components {
             password?: string | null;
             role?: components["schemas"]["Role"] | null;
         };
+        /** @description 사전 점검 하나 */
+        UpgradeCheck: {
+            /** @description `quorum_margin`·`evacuation`·`unmovable_vms`·`busy`·`version_skip`·`data_format`·`updates`·`offline`·`maintenance` */
+            code: string;
+            level: components["schemas"]["CheckLevel"];
+            /** @description 영어 한 줄(화면은 code로 제 말을 고른다) */
+            message: string;
+            nodes?: string[];
+            vms?: string[];
+        };
+        /** @description 차례의 노드 하나 */
+        UpgradeNode: {
+            name: string;
+            /** Format: uuid */
+            node: string;
+            /** @description 이 노드는 조율하지 않는다(위트니스 — 직접 올림, VM 처리 `skip`). 까닭 */
+            skip?: string;
+        };
+        /** @description 노드 한 줄의 진행 */
+        UpgradeNodeStatus: {
+            /** @description 실패한 까닭(멈춘 단계), 건너뛴 까닭 */
+            error?: string;
+            /** @description 비우기를 시작할 때 이 노드에서 돌던(옮길) VM */
+            evacuating?: string[];
+            /** @description 시작할 때 이 노드가 알린 기능 — 다시 켠 뒤 줄면 건강하지 않다. */
+            features_before?: string[];
+            /** Format: int64 */
+            finished_at?: number;
+            /**
+             * Format: int64
+             * @description 건강 확인이 처음 지난 때
+             */
+            healthy_since?: number;
+            /** @description 비우기가 옮긴 VM과 간 곳 */
+            moved?: components["schemas"]["MovedVm"][];
+            /** @default  */
+            name: string;
+            /**
+             * Format: uuid
+             * @default 00000000-0000-0000-0000-000000000000
+             */
+            node: string;
+            /**
+             * @description 재부팅으로 다시 켰다.
+             * @default false
+             */
+            rebooted: boolean;
+            /**
+             * Format: int64
+             * @description 다시 켜기 전 노드의 `started_at` — 이보다 뒤면 다시 켜졌다.
+             */
+            restarted_after?: number;
+            /**
+             * @description 사람이 건너뛰기를 골랐다(유지보수를 푼 뒤 `skipped`).
+             * @default false
+             */
+            skipping: boolean;
+            /**
+             * Format: int64
+             * @description 시작·끝·지금 단계 시작(유닉스 ms)
+             */
+            started_at?: number;
+            /** @default pending */
+            state: components["schemas"]["NodeState"];
+            /** @default maintenance */
+            step: components["schemas"]["UpgradeStep"];
+            /** Format: int64 */
+            step_started_at?: number;
+            /**
+             * Format: uuid
+             * @description 이 단계의 Task(비우기·꾸러미·다시 켜기)
+             */
+            task?: string;
+            /** @description 되돌리기 Task들 */
+            tasks?: string[];
+            version_after?: string;
+            version_before?: string;
+            /** @description 되돌리기에서 옮기지 못한 VM 따위 — 멈추지 않는 알림 */
+            warnings?: string[];
+        };
+        /** @description 업그레이드를 미리 보거나 만들 때 고르는 것 */
+        UpgradeOptions: {
+            /**
+             * @description 사전 점검의 "노드 하나를 빼면 과반수가 없음"을 알고도 시작한다(노드가 다시 켜지는 몇 초 동안 쓰기가 멈추고, HA 리스가
+             *     끊길 수 있다).
+             */
+            allow_no_quorum_margin?: boolean;
+            /** @description 노드를 올린 뒤 옮겼던 VM을 원래 노드로 되돌린다. */
+            move_back?: boolean;
+            packages?: components["schemas"]["PackageStep"];
+            restart?: components["schemas"]["RestartMode"];
+            /** @description VM(id)별 처리. 없는 VM은 옮길 수 있으면 `live`, 없으면 `stay`다. */
+            vm_actions?: {
+                [key: string]: components["schemas"]["VmAction"];
+            };
+        };
+        /** @description 사전 점검과 계획 */
+        UpgradePlan: {
+            /** @description 링크 속도를 어림한 노드(알리지 않음) */
+            assumed_links?: string[];
+            /** @description 막는 점검이 없다. */
+            can_start: boolean;
+            checks: components["schemas"]["UpgradeCheck"][];
+            /**
+             * Format: int64
+             * @description 전체 예상 시간(초)
+             */
+            eta_secs: number;
+            from_version?: string;
+            /** @description 이동 입장 제어 한도 */
+            limits: components["schemas"]["Limits"];
+            nodes: components["schemas"]["PlanNode"][];
+            to_version?: string;
+        };
+        /**
+         * @description 업그레이드 상태
+         * @enum {string}
+         */
+        UpgradeState: "running" | "paused" | "blocked" | "aborting" | "succeeded" | "aborted";
+        /**
+         * @description 노드 한 줄의 단계
+         * @enum {string}
+         */
+        UpgradeStep: "maintenance" | "evacuate" | "packages" | "restart" | "health" | "exit_maintenance" | "move_back" | "done";
         /** @description 진행 중인 업로드 */
         Upload: {
             /**
@@ -32886,6 +33643,11 @@ export interface components {
              */
             name: string;
         };
+        /**
+         * @description 옮길 수 없는(또는 고른) VM의 처리
+         * @enum {string}
+         */
+        VmAction: "live" | "cold" | "stay" | "skip";
         /** @description `POST /vms/{key}/actions/{action}?dry_run=true`의 답: 동작의 검사를 모두 지났고, 하면 이렇게 된다(계획 84 §6.3). */
         VmActionPreview: {
             /** @description `start`·`stop`·`reboot` */
@@ -34303,6 +35065,11 @@ export interface components {
              */
             vni: number;
         };
+        /**
+         * @description 기다리는 까닭
+         * @enum {string}
+         */
+        WaitReason: "measuring" | "source_busy" | "target_busy" | "cluster_busy" | "reserved";
         /**
          * @description 깨우기 방법의 종류(기록·계획에 쓴다)
          * @enum {string}
@@ -38735,6 +39502,330 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClusterView"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_upgrades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradeOptions"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradePlan"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradeOptions"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradePlan"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    abort_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pause_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    resume_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retry_upgrade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    skip_upgrade_node: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_ClusterUpgradeSpec_ClusterUpgradeStatus"];
                 };
             };
             "4XX": {
@@ -43471,6 +44562,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VmUsageResponse"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_migrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationsView"];
                 };
             };
             "4XX": {

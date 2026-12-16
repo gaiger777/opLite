@@ -6,6 +6,7 @@ import {
   HeartPulse,
   KeyRound,
   Lock,
+  RefreshCw,
   ShieldCheck,
   ShieldHalf,
   SlidersHorizontal,
@@ -40,6 +41,8 @@ const TOC: { key: string; entries: TocEntry[] }[] = [
     entries: [
       { key: "general", icon: SlidersHorizontal, to: "/settings" },
       // 설정의 장(계획 110-9)
+      // 업데이트 채널·클러스터 업그레이드(계획 118)
+      { key: "updates", icon: RefreshCw, to: "/settings/updates" },
       { key: "ha", icon: HeartPulse, to: "/settings/ha" },
       { key: "resources", icon: Cpu, to: "/settings/resources" },
       // 구독(계획 85-7 — 설정 목차의 한 항목, 사이드바 "구독"도 이 주소)

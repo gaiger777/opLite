@@ -230,6 +230,7 @@ struct Services {
     /// 리더가 DR 실행(시험·장애 조치·뒷정리)을 진행한다(계획 76).
     dr_scheduler: orbivisor_api::DrScheduler,
     recovery_checks: orbivisor_api::RecoveryCheckScheduler,
+    upgrades: orbivisor_api::UpgradeManager,
     /// 리더가 ACME 인증서를 주문한다(계획 73).
     acme: orbivisor_api::acme::AcmeRenewer,
     drift: orbivisor_api::DriftChecker,
@@ -338,6 +339,7 @@ impl Services {
         self.dr_protection.shutdown().await;
         self.dr_scheduler.shutdown().await;
         self.recovery_checks.shutdown().await;
+        self.upgrades.shutdown().await;
         self.acme.shutdown().await;
         self.drift.shutdown().await;
         self.sdn_auto.shutdown().await;
@@ -1247,6 +1249,19 @@ impl Member {
         // DPM(계획 93-5): 대기에 들어갈 때 WoL 켜고 `systemctl poweroff`, 다른 노드를 깨우는 매직 패킷(UDP 9)
         runner_config.host_power = Some(Arc::new(config.host_power()));
         runner_config.wake = Some(Arc::new(config.wake_sender()));
+        // 클러스터 업그레이드(계획 118): 다시 켜기는 systemd-run으로 잠시 뒤 `systemctl restart orbivisord`(또는 reboot)
+        if cfg!(target_os = "linux") {
+            runner_config.restart = Some(orbivisor_api::RestartMethod::Systemd {
+                systemd_run: config.updates.systemd_run.clone(),
+                systemctl: config.updates.systemctl.clone(),
+                unit: "orbivisord.service".into(),
+            });
+        }
+        if config.fake_upgrade() {
+            tracing::warn!("test hook: faking the package step and exiting on restart");
+            runner_config.fake_upgrade = Some(config.data_dir.join("fail-upgrade"));
+            runner_config.restart = Some(orbivisor_api::RestartMethod::Exit);
+        }
         // ESXi 가져오기의 자격 증명은 API가 받아 두고 가져오기 Task가 쓴다.
         runner_config.import_credentials = state.import_credentials.clone();
         runner_config.ceph = Some(ceph.clone());
@@ -1452,6 +1467,10 @@ impl Member {
         let recovery_checks = on(&rt.work, || {
             orbivisor_api::RecoveryCheckScheduler::spawn(state.clone(), Default::default())
         });
+        // 클러스터 업그레이드(계획 118 — 리더가 2초마다)
+        let upgrades = on(&rt.work, || {
+            orbivisor_api::UpgradeManager::spawn(state.clone(), Default::default())
+        });
         // 리더가 Raft의 SDN 네트워크를 OVN NB에 맞춘다(계획 65 — `Sdn`이 준비되기 전에는 쉰다).
         let ovn_sync = on(&rt.work, || {
             OvnSync::spawn(cluster.clone(), ovn_sync_config)
@@ -1518,6 +1537,7 @@ impl Member {
                 dr_protection,
                 dr_scheduler,
                 recovery_checks,
+                upgrades,
                 acme,
                 drift,
                 sdn_auto,

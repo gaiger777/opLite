@@ -28,11 +28,12 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CONFIDENTIAL_VM, DEPLOY_GPUS,
-    DISK_ENCRYPTION, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU,
-    GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST,
-    IMAGE_LIBRARY, KERNEL_IPAM, METRICS_STREAM, NETWORK_ZONES, OVN_CA, POOL_IMPORT_FILES,
-    POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY, USAGE_ENERGY,
+    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
+    DEPLOY_GPUS, DISK_ENCRYPTION, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
+    FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
+    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, METRICS_STREAM, NETWORK_ZONES, OVN_CA,
+    POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SPACES_ONLY,
+    USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -74,6 +75,8 @@ const MIXED_CHECKED: &[&str] = &[
     IMAGE_LIBRARY,
     // 계획 117: 장애 미리보기·노드 불안정 경보 규칙·플랩 설정이 섞인 판에서 409
     HA_FLAP,
+    // 계획 118: `/cluster-upgrades`·설정 `migration`이 섞인 판에서 409
+    CLUSTER_UPGRADE,
 ];
 
 /// 기본 안전 규칙은 리더의 경보 평가(5초 간격)가 깐다.
@@ -603,6 +606,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let alert_silence_is_new = new.contains(&ALERT_SILENCE);
     let image_library_is_new = new.contains(&IMAGE_LIBRARY);
     let ha_flap_is_new = new.contains(&HA_FLAP);
+    let cluster_upgrade_is_new = new.contains(&CLUSTER_UPGRADE);
     let kept = snapshot(&nodes[0]).await;
     check_reads_and_writes(&nodes, "old", &kept, &token).await;
 
@@ -995,6 +999,33 @@ async fn rolling_upgrade_from_the_previous_build() {
                 );
                 assert_eq!(got["code"], "cluster_upgrading", "{step} {path}: {got}");
             }
+        }
+        if i + 1 < nodes.len() && cluster_upgrade_is_new {
+            // 섞인 판: 옛 노드는 업그레이드 기록과 설정 `migration`을 풀지 못하므로 새 노드가 409 `cluster_upgrading`으로
+            // 거절한다(계획 118).
+            let (status, body) = post_api(
+                &nodes[i],
+                &token,
+                "/cluster-upgrades",
+                serde_json::json!({"packages": "skip"}),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+            let resp = reqwest::Client::builder()
+                .tls_danger_accept_invalid_certs(true)
+                .build()
+                .unwrap()
+                .patch(format!("{}/api/v1/settings", nodes[i].server()))
+                .bearer_auth(&token)
+                .json(&serde_json::json!({"migration": {"send": 3}}))
+                .send()
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body: Value = resp.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
         }
         if i + 1 < nodes.len() && host_trust_is_new {
             // 섞인 판: 옛 노드는 호스트 신뢰 경보 조건을 풀지 못하므로 새 노드가 그 규칙 만들기를 409 `cluster_upgrading`으로

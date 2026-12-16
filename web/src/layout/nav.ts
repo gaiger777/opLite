@@ -339,6 +339,8 @@ export const GROUPS: NavGroup[] = [
         pages: [
           { to: "/settings", key: "nav.item.general", kind: "settings" },
           // 설정의 장(계획 110-9 — 긴 일반 화면을 주제별로): 고가용성·자원·CPU
+          // 업데이트 채널·클러스터 업그레이드(계획 118)
+          { to: "/settings/updates", key: "nav.settingsUpdates", kind: "settings" },
           { to: "/settings/ha", key: "nav.settingsHa", kind: "settings" },
           { to: "/settings/resources", key: "nav.settingsResources", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },

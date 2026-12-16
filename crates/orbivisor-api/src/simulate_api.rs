@@ -904,6 +904,68 @@ fn drain(
     Ok(out)
 }
 
+/// 클러스터 업그레이드 계획(계획 118)의 노드 하나 비우기: 노드를 유지보수로 두고 비우기 Task처럼 옮긴 뒤(대상은
+/// [`crate::tasks::drain::target`], 부하 없이 할당 메모리로 — 결정적) 유지보수를 푼다. `stay`(잠깐 멈춤·건너뛰기를 고른 VM)는
+/// 옮기지 않는다. 옮긴 VM(VM, 간 노드), 옮기지 못한 VM(VM, 까닭)과, 비운 동안 `ha_reserve`를 지키는지(설정이 없으면 None).
+/// `inv`는 옮긴 끝 상태가 된다.
+pub(crate) fn simulate_upgrade_drain(
+    inv: &mut Inventory,
+    settings: &SettingsSpec,
+    node: Uuid,
+    stay: &BTreeSet<Uuid>,
+) -> (Vec<SimDrainMove>, Vec<(Uuid, String)>, Option<bool>) {
+    let Some(name) = inv
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .map(|n| n.name.clone())
+    else {
+        return (Vec::new(), Vec::new(), None);
+    };
+    let scoring = Scoring {
+        loads: Loads::default(),
+        policy: settings.placement().policy,
+    };
+    let stopped: Vec<Uuid> = inv
+        .vms
+        .iter_mut()
+        .filter(|v| stay.contains(&v.id) && v.spec.power == PowerState::Running)
+        .map(|v| {
+            v.spec.power = PowerState::Stopped;
+            v.id
+        })
+        .collect();
+    let mut warnings = BTreeSet::new();
+    let drained = drain(inv, &SimDrain { node: name }, &scoring, &mut warnings);
+    let reserve = settings.ha_reserve.map(|r| reserve_check(inv, r).ok);
+    for v in inv.vms.iter_mut().filter(|v| stopped.contains(&v.id)) {
+        v.spec.power = PowerState::Running;
+    }
+    for n in inv.nodes.iter_mut().filter(|n| n.id == node) {
+        n.spec.maintenance = false;
+    }
+    match drained {
+        Ok(d) => {
+            let blocked = d
+                .blocked
+                .into_iter()
+                .filter_map(|b| {
+                    let vm = inv
+                        .vms
+                        .iter()
+                        .find(|v| v.name == b.vm_name && v.spec.node == Some(node))?;
+                    Some((vm.id, b.reason))
+                })
+                .collect();
+            (d.moved, blocked, reserve)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e.message, "cannot simulate the drain of an upgrade");
+            (Vec::new(), Vec::new(), reserve)
+        }
+    }
+}
+
 /// DPM 끄기 시뮬레이션(계획 93 §10 규칙 8·11 — `dpm::plan`의 `simulate_off`): 노드를 비우기 Task처럼 비우고(부하 없이 할당
 /// 메모리로 — 결정적) 끈 끝 상태의 N+1·`ha_reserve`·남은 켜진 노드의 메모리 사용률. 대상 고르기는 보통 입장(오버커밋 한도)을
 /// 지키므로 옮기지 못한 VM이 없으면 입장도 지난 것이다.

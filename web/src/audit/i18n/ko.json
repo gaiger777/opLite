@@ -67,6 +67,14 @@
       "POST /recovery-checks/{key}/actions/cancel": "복구 시험 {{key}} 취소",
       "POST /recovery-checks/{key}/actions/cleanup": "복구 시험 {{key}} 뒷정리",
       "POST /recovery-checks/{key}/actions/promote": "복구 시험 {{key}}의 VM을 운영으로 넘기기",
+      "POST /cluster-upgrades": "클러스터 업그레이드 시작",
+      "POST /cluster-upgrades/preview": "클러스터 업그레이드 계획 보기",
+      "DELETE /cluster-upgrades/{key}": "클러스터 업그레이드 {{key}} 기록 지우기",
+      "POST /cluster-upgrades/{key}/actions/abort": "클러스터 업그레이드 {{key}} 중단",
+      "POST /cluster-upgrades/{key}/actions/pause": "클러스터 업그레이드 {{key}} 일시정지",
+      "POST /cluster-upgrades/{key}/actions/resume": "클러스터 업그레이드 {{key}} 이어 가기",
+      "POST /cluster-upgrades/{key}/actions/retry": "클러스터 업그레이드 {{key}} 다시 시도",
+      "POST /cluster-upgrades/{key}/actions/skip": "클러스터 업그레이드 {{key}}의 멈춘 노드 건너뛰기",
       "POST /ceph": "Ceph 만들기",
       "POST /ceph/clients": "Ceph 클라이언트 더하기",
       "POST /ceph/mgrs": "Ceph 관리자(MGR) 더하기",
@@ -386,6 +394,9 @@
       },
       "network-zone": {
         "auto": "기존 네트워크의 영역 {{key}} 자동으로 만듦"
+      },
+      "cluster-upgrade": {
+        "finish": "클러스터 업그레이드 {{key}} 끝남"
       }
     },
     "ui": {

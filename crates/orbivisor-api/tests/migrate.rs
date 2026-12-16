@@ -79,6 +79,8 @@ async fn add_node(env: &Env, name: &str) -> Uuid {
         gpus: None,
         guest_tools: None,
         qemu_isolation: None,
+        started_at: None,
+        data_format: None,
     };
     env.cluster.create(&node).await.unwrap();
     node.id

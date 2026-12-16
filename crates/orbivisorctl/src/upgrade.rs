@@ -1,0 +1,633 @@
+//! 클러스터 업그레이드와 이동 입장 제어(계획 118): `cluster upgrade check|preview|start|status|list|pause|resume|abort|retry|
+//! skip`, `migrations list|settings`.
+//!
+//! 응답은 `Value`로 읽는다(새 서버가 더한 칸은 지나친다). `start --wait`는 업그레이드가 끝나거나 멈출 때까지 다시 읽으며 노드의
+//! 단계가 바뀔 때마다 stderr에 한 줄(`node2: restart`)을 쓴다.
+
+use std::io::Write;
+use std::time::Duration;
+
+use clap::{Args, Subcommand, ValueEnum};
+use serde_json::{Map, Value, json};
+
+use crate::cli::print_list;
+use crate::client::{Client, seg};
+use crate::output::{cell, json as print_json, table};
+
+/// 업그레이드를 기다리며 다시 읽는 간격
+const POLL_EVERY: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Packages {
+    /// `apt-get dist-upgrade`
+    Apt,
+    /// 꾸러미는 이미 올렸다(다시 켜기·건강 확인만)
+    Skip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Restart {
+    /// 커널 꾸러미가 있으면 재부팅, 없으면 orbivisord만
+    Auto,
+    /// orbivisord만 다시 켠다(VM은 그대로 돈다).
+    Daemon,
+    /// 호스트를 재부팅한다.
+    Reboot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum VmChoice {
+    Live,
+    Cold,
+    Stay,
+    Skip,
+}
+
+impl VmChoice {
+    fn api(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Cold => "cold",
+            Self::Stay => "stay",
+            Self::Skip => "skip",
+        }
+    }
+}
+
+/// 업그레이드에서 고르는 것(`preview`·`start`)
+#[derive(Debug, Clone, Args)]
+pub(crate) struct UpgradeArgs {
+    /// 꾸러미 단계
+    #[arg(long, value_enum, default_value = "apt")]
+    packages: Packages,
+    /// 다시 켜기
+    #[arg(long, value_enum, default_value = "auto")]
+    restart: Restart,
+    /// 노드를 올린 뒤 옮겼던 VM을 되돌린다.
+    #[arg(long)]
+    move_back: bool,
+    /// VM별 처리 `VM=live|cold|stay|skip`(여러 번 — VM은 이름이나 id)
+    #[arg(long = "vm", value_name = "VM=ACTION", value_parser = parse_vm_choice)]
+    vms: Vec<(String, VmChoice)>,
+    /// 투표 노드가 셋보다 적어 한 노드를 다시 켜는 동안 과반수가 없어도 한다.
+    #[arg(long)]
+    allow_no_quorum_margin: bool,
+}
+
+fn parse_vm_choice(s: &str) -> Result<(String, VmChoice), String> {
+    let (vm, action) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected VM=ACTION, got {s:?}"))?;
+    let action = VmChoice::from_str(action, true)
+        .map_err(|_| format!("unknown action {action:?} (live, cold, stay, skip)"))?;
+    Ok((vm.to_string(), action))
+}
+
+impl UpgradeArgs {
+    /// 본문. VM 이름은 id로 바꾼다.
+    async fn body(&self, client: &Client) -> anyhow::Result<Value> {
+        let mut body = json!({
+            "packages": match self.packages { Packages::Apt => "apt", Packages::Skip => "skip" },
+            "restart": match self.restart {
+                Restart::Auto => "auto",
+                Restart::Daemon => "daemon",
+                Restart::Reboot => "reboot",
+            },
+        });
+        if self.move_back {
+            body["move_back"] = json!(true);
+        }
+        if self.allow_no_quorum_margin {
+            body["allow_no_quorum_margin"] = json!(true);
+        }
+        if !self.vms.is_empty() {
+            let mut map = Map::new();
+            for (vm, action) in &self.vms {
+                let v = client.get(&format!("/vms/{}", seg(vm))).await?;
+                map.insert(cell(&v["id"]), json!(action.api()));
+            }
+            body["vm_actions"] = Value::Object(map);
+        }
+        Ok(body)
+    }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum UpgradeCmd {
+    /// 사전 점검과 계획(기본 선택): 과반수 여유, 비울 자리와 HA 예비, 옮길 수 없는 VM, 도는 일, 판 건너뛰기, 데이터 형식
+    Check,
+    /// 고른 것으로 사전 점검과 계획을 보인다(노드 차례, 노드마다 VM이 갈 곳과 예상 시간).
+    Preview(UpgradeArgs),
+    /// 업그레이드를 시작한다(리더가 노드를 하나씩: 유지보수 → 비우기 → 꾸러미 → 다시 켜기 → 건강 → 유지보수 풀기).
+    Start {
+        #[command(flatten)]
+        args: UpgradeArgs,
+        /// 끝나거나 멈출 때까지 기다린다(노드 단계마다 stderr에 한 줄). 끝나지 않고 멈추면 끝 코드 1.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// 업그레이드 하나(없으면 가장 최근): 머리 줄과 노드마다 상태·단계·판·까닭
+    Status { upgrade: Option<String> },
+    /// `NAME STATE NODES MOVED STARTED`(새것부터)
+    List,
+    /// 하던 단계는 끝까지 가고 다음 단계를 시작하지 않는다.
+    Pause { upgrade: Option<String> },
+    /// 일시정지한 업그레이드를 이어 간다.
+    Resume { upgrade: Option<String> },
+    /// 지금 노드를 유지보수에서 풀고 끝낸다.
+    Abort { upgrade: Option<String> },
+    /// 멈춘(실패한) 단계를 다시 한다.
+    Retry { upgrade: Option<String> },
+    /// 멈춘 노드를 건너뛴다(유지보수를 풀고 다음 노드로).
+    Skip { upgrade: Option<String> },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MigrationsCmd {
+    /// 도는·기다리는 라이브 마이그레이션(줄 차례, 몫, 더러워지는 속도, 보내는 속도, 남은 시간)과 노드마다의 이동망
+    List,
+    /// 입장 제어 설정을 보이거나 바꾼다(준 것만 — `--reset`은 모두 기본으로).
+    Settings {
+        /// 이동망(클러스터 링크 가운데 이 CIDR 안의 것으로 보낸다)
+        #[arg(long, value_name = "CIDR")]
+        network: Option<String>,
+        /// 이동망 링크 속도(Mbps — 없으면 인터페이스 속도, 모르면 1000)
+        #[arg(long, value_name = "MBPS")]
+        link_mbps: Option<u32>,
+        /// 노드당 함께 보내는 수(기본 2)
+        #[arg(long, value_name = "N")]
+        send: Option<u8>,
+        /// 노드당 함께 받는 수(기본 2)
+        #[arg(long, value_name = "N")]
+        receive: Option<u8>,
+        /// 클러스터 전체에서 함께 도는 수(기본: 노드 수 × 보내기)
+        #[arg(long, value_name = "N")]
+        cluster: Option<u16>,
+        /// 이동망 대역폭 가운데 이동이 쓰는 비율(%, 기본 80)
+        #[arg(long, value_name = "PCT")]
+        bandwidth_pct: Option<u8>,
+        /// 모두 기본으로 되돌린다.
+        #[arg(long, conflicts_with_all = ["network", "link_mbps", "send", "receive", "cluster", "bandwidth_pct"])]
+        reset: bool,
+    },
+}
+
+/// 이름이 없으면 가장 최근 업그레이드
+async fn resolve(client: &Client, upgrade: Option<String>) -> anyhow::Result<String> {
+    if let Some(u) = upgrade {
+        return Ok(u);
+    }
+    let list = client.get("/cluster-upgrades").await?;
+    list["items"]
+        .as_array()
+        .and_then(|a| a.first())
+        .map(|u| cell(&u["name"]))
+        .ok_or_else(|| anyhow::anyhow!("there is no cluster upgrade"))
+}
+
+pub(crate) async fn upgrade(
+    client: &Client,
+    cmd: UpgradeCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let path = |u: &str| format!("/cluster-upgrades/{}", seg(u));
+    match cmd {
+        UpgradeCmd::Check => {
+            let plan = client.get("/cluster-upgrades/check").await?;
+            show_plan(out, json_out, &plan)?;
+        }
+        UpgradeCmd::Preview(args) => {
+            let plan = client
+                .post("/cluster-upgrades/preview", &args.body(client).await?)
+                .await?;
+            show_plan(out, json_out, &plan)?;
+        }
+        UpgradeCmd::Start { args, wait } => {
+            let u = client
+                .post("/cluster-upgrades", &args.body(client).await?)
+                .await?;
+            let name = cell(&u["name"]);
+            if !wait {
+                writeln!(
+                    out,
+                    "cluster upgrade {name} started; follow it with `orbivisorctl cluster upgrade status {name}`"
+                )?;
+                return Ok(());
+            }
+            writeln!(err, "cluster upgrade {name} started")?;
+            let done = follow(client, &name, err).await?;
+            print_upgrade(out, &done)?;
+            if done["status"]["state"] != "succeeded" {
+                anyhow::bail!(
+                    "cluster upgrade {name} is {}",
+                    cell(&done["status"]["state"])
+                );
+            }
+        }
+        UpgradeCmd::Status { upgrade } => {
+            let name = resolve(client, upgrade).await?;
+            let u = client.get(&path(&name)).await?;
+            if json_out {
+                print_json(out, &u)?;
+            } else {
+                print_upgrade(out, &u)?;
+            }
+        }
+        UpgradeCmd::List => {
+            let list = client.get("/cluster-upgrades").await?;
+            print_list(
+                out,
+                json_out,
+                &list,
+                &["NAME", "STATE", "NODES", "MOVED", "STARTED"],
+                |u| {
+                    let nodes = u["status"]["nodes"].as_array().cloned().unwrap_or_default();
+                    let done = nodes.iter().filter(|n| n["state"] == "done").count();
+                    let moved: usize = nodes
+                        .iter()
+                        .map(|n| n["moved"].as_array().map_or(0, Vec::len))
+                        .sum();
+                    vec![
+                        cell(&u["name"]),
+                        cell(&u["status"]["state"]),
+                        format!("{done}/{}", nodes.len()),
+                        moved.to_string(),
+                        u["status"]["started_at"]
+                            .as_i64()
+                            .map_or("-".into(), |t| crate::cli::unix_time(t / 1000)),
+                    ]
+                },
+            )?;
+        }
+        UpgradeCmd::Pause { upgrade } => control(client, "pause", upgrade, out).await?,
+        UpgradeCmd::Resume { upgrade } => control(client, "resume", upgrade, out).await?,
+        UpgradeCmd::Abort { upgrade } => control(client, "abort", upgrade, out).await?,
+        UpgradeCmd::Retry { upgrade } => control(client, "retry", upgrade, out).await?,
+        UpgradeCmd::Skip { upgrade } => control(client, "skip", upgrade, out).await?,
+    }
+    Ok(())
+}
+
+/// `pause`·`resume`·`abort`·`retry`·`skip`
+async fn control(
+    client: &Client,
+    action: &str,
+    upgrade: Option<String>,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let name = resolve(client, upgrade).await?;
+    let u = client
+        .post(
+            &format!("/cluster-upgrades/{}/actions/{action}", seg(&name)),
+            &json!({}),
+        )
+        .await?;
+    writeln!(
+        out,
+        "cluster upgrade {}: {action} requested (state {})",
+        cell(&u["name"]),
+        cell(&u["status"]["state"])
+    )?;
+    Ok(())
+}
+
+/// 끝나거나(`succeeded`·`aborted`) 사람을 기다릴(`blocked`·`paused`) 때까지 다시 읽는다.
+async fn follow(
+    client: &Client,
+    name: &str,
+    err: &mut (dyn Write + Send),
+) -> anyhow::Result<Value> {
+    let path = format!("/cluster-upgrades/{}", seg(name));
+    let mut seen: Vec<String> = Vec::new();
+    loop {
+        match client.get(&path).await {
+            Ok(u) => {
+                for n in u["status"]["nodes"].as_array().into_iter().flatten() {
+                    let line = match n["state"].as_str() {
+                        Some("running") => format!("{}: {}", cell(&n["name"]), cell(&n["step"])),
+                        Some("failed") => {
+                            format!("{}: failed: {}", cell(&n["name"]), cell(&n["error"]))
+                        }
+                        Some(s) => format!("{}: {s}", cell(&n["name"])),
+                        None => continue,
+                    };
+                    if !seen.contains(&line) {
+                        writeln!(err, "{line}")?;
+                        seen.push(line);
+                    }
+                }
+                if matches!(
+                    u["status"]["state"].as_str(),
+                    Some("succeeded" | "aborted" | "blocked" | "paused")
+                ) {
+                    return Ok(u);
+                }
+            }
+            // 리더가 다시 켜지는 동안은 답하지 못할 수 있다.
+            Err(e) => writeln!(err, "error: {e:#} (retrying)")?,
+        }
+        tokio::time::sleep(POLL_EVERY).await;
+    }
+}
+
+fn mins(secs: &Value) -> String {
+    secs.as_u64()
+        .map_or("-".into(), |s| format!("{}m", s.div_ceil(60)))
+}
+
+fn show_plan(out: &mut (dyn Write + Send), json_out: bool, plan: &Value) -> anyhow::Result<()> {
+    if json_out {
+        print_json(out, plan)?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "{} -> {}  ETA {}  send {}/node  {}",
+        cell(&plan["from_version"]),
+        cell(&plan["to_version"]),
+        mins(&plan["eta_secs"]),
+        cell(&plan["limits"]["send"]),
+        if plan["can_start"] == true {
+            "can start"
+        } else {
+            "BLOCKED"
+        }
+    )?;
+    for c in plan["checks"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "  [{}] {}: {}",
+            cell(&c["level"]),
+            cell(&c["code"]),
+            cell(&c["message"])
+        );
+        for k in ["nodes", "vms"] {
+            if let Some(list) = c[k].as_array().filter(|l| !l.is_empty()) {
+                let names: Vec<String> = list.iter().map(cell).collect();
+                line.push_str(&format!(" ({})", names.join(", ")));
+            }
+        }
+        writeln!(out, "{line}")?;
+    }
+    let mut rows = Vec::new();
+    for (i, n) in plan["nodes"].as_array().into_iter().flatten().enumerate() {
+        rows.push(vec![
+            (i + 1).to_string(),
+            cell(&n["name"]),
+            cell(&n["role"]),
+            cell(&n["version"]),
+            cell(&n["candidate"]),
+            if n["reboot"] == true {
+                "reboot"
+            } else {
+                "daemon"
+            }
+            .into(),
+            n["vms"].as_array().map_or(0, Vec::len).to_string(),
+            mins(&n["eta_secs"]),
+            cell(&n["skip"]),
+        ]);
+    }
+    table(
+        out,
+        &[
+            "#",
+            "NODE",
+            "ROLE",
+            "VERSION",
+            "CANDIDATE",
+            "RESTART",
+            "VMS",
+            "ETA",
+            "SKIP",
+        ],
+        &rows,
+    )?;
+    let mut vms = Vec::new();
+    for n in plan["nodes"].as_array().into_iter().flatten() {
+        for v in n["vms"].as_array().into_iter().flatten() {
+            vms.push(vec![
+                cell(&n["name"]),
+                cell(&v["name"]),
+                cell(&v["action"]),
+                cell(&v["to_name"]),
+                format!("{}MiB", cell(&v["memory_mib"])),
+                v["eta_secs"]
+                    .as_u64()
+                    .map_or("-".into(), |s| format!("{s}s")),
+                cell(&v["reason"]),
+            ]);
+        }
+    }
+    if !vms.is_empty() {
+        writeln!(out)?;
+        table(
+            out,
+            &["NODE", "VM", "ACTION", "TO", "MEMORY", "ETA", "REASON"],
+            &vms,
+        )?;
+    }
+    Ok(())
+}
+
+fn print_upgrade(out: &mut (dyn Write + Send), u: &Value) -> anyhow::Result<()> {
+    let s = &u["status"];
+    writeln!(
+        out,
+        "{}  {}  packages {}  restart {}{}",
+        cell(&u["name"]),
+        cell(&s["state"]),
+        cell(&u["spec"]["packages"]),
+        cell(&u["spec"]["restart"]),
+        if u["spec"]["move_back"] == true {
+            "  move back"
+        } else {
+            ""
+        }
+    )?;
+    if let Some(sum) = s["summary"].as_str() {
+        writeln!(out, "{sum}")?;
+    }
+    let rows: Vec<Vec<String>> = s["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| {
+            vec![
+                cell(&n["name"]),
+                cell(&n["state"]),
+                cell(&n["step"]),
+                cell(&n["version_before"]),
+                cell(&n["version_after"]),
+                n["moved"].as_array().map_or(0, Vec::len).to_string(),
+                n["error"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| n["warnings"].as_array().and_then(|w| w.last()).map(cell))
+                    .unwrap_or_else(|| "-".into()),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["NODE", "STATE", "STEP", "BEFORE", "AFTER", "MOVED", "NOTE"],
+        &rows,
+    )?;
+    Ok(())
+}
+
+pub(crate) async fn migrations(
+    client: &Client,
+    cmd: MigrationsCmd,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    match cmd {
+        MigrationsCmd::List => {
+            let view = client.get("/migrations").await?;
+            if json_out {
+                print_json(out, &view)?;
+                return Ok(());
+            }
+            let rate = |v: &Value| {
+                v.as_u64()
+                    .map_or("-".into(), |b| format!("{}MB/s", b / 1_000_000))
+            };
+            let rows: Vec<Vec<String>> = view["migrations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    vec![
+                        cell(&m["vm_name"]),
+                        match m["waiting"].as_str() {
+                            Some(w) => format!("waiting #{} ({w})", cell(&m["position"])),
+                            None => "running".into(),
+                        },
+                        rate(&m["dirty_bps"]),
+                        rate(&m["slots"]["share_bps"]),
+                        rate(&m["rate_bps"]),
+                        m["eta_secs"]
+                            .as_u64()
+                            .map_or("-".into(), |s| format!("{s}s")),
+                    ]
+                })
+                .collect();
+            table(
+                out,
+                &["VM", "STATE", "DIRTY", "SHARE", "RATE", "ETA"],
+                &rows,
+            )?;
+            writeln!(out)?;
+            let links: Vec<Vec<String>> = view["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|l| {
+                    vec![
+                        cell(&l["name"]),
+                        format!(
+                            "{}Mb/s{}",
+                            cell(&l["link_mbps"]),
+                            if l["assumed"] == true {
+                                " (assumed)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        cell(&l["host"]),
+                        rate(&l["slot_bps"]),
+                        format!("{}/{}", cell(&l["sending"]), cell(&view["limits"]["send"])),
+                        format!(
+                            "{}/{}",
+                            cell(&l["receiving"]),
+                            cell(&view["limits"]["receive"])
+                        ),
+                    ]
+                })
+                .collect();
+            table(
+                out,
+                &["NODE", "LINK", "HOST", "SLOT", "SEND", "RECEIVE"],
+                &links,
+            )?;
+        }
+        MigrationsCmd::Settings {
+            network,
+            link_mbps,
+            send,
+            receive,
+            cluster,
+            bandwidth_pct,
+            reset,
+        } => {
+            let changed = network.is_some()
+                || link_mbps.is_some()
+                || send.is_some()
+                || receive.is_some()
+                || cluster.is_some()
+                || bandwidth_pct.is_some();
+            if changed || reset {
+                let mut m = if reset {
+                    json!({})
+                } else {
+                    let settings = client.get("/settings").await?;
+                    let current = &settings["spec"]["migration"];
+                    if current.is_object() {
+                        current.clone()
+                    } else {
+                        json!({})
+                    }
+                };
+                for (k, v) in [
+                    ("network", network.map(|v| json!(v))),
+                    ("link_mbps", link_mbps.map(|v| json!(v))),
+                    ("send", send.map(|v| json!(v))),
+                    ("receive", receive.map(|v| json!(v))),
+                    ("cluster", cluster.map(|v| json!(v))),
+                    ("bandwidth_pct", bandwidth_pct.map(|v| json!(v))),
+                ] {
+                    if let Some(v) = v {
+                        m[k] = v;
+                    }
+                }
+                client
+                    .patch("/settings", &json!({ "migration": m }))
+                    .await?;
+            }
+            let view = client.get("/migrations").await?;
+            if json_out {
+                print_json(
+                    out,
+                    &json!({"settings": view["settings"], "limits": view["limits"]}),
+                )?;
+                return Ok(());
+            }
+            let s = &view["settings"];
+            let l = &view["limits"];
+            writeln!(out, "network        {}", cell(&s["network"]))?;
+            writeln!(out, "link_mbps      {}", cell(&s["link_mbps"]))?;
+            writeln!(out, "send           {}", cell(&l["send"]))?;
+            writeln!(out, "receive        {}", cell(&l["receive"]))?;
+            writeln!(out, "cluster        {}", cell(&l["cluster"]))?;
+            writeln!(out, "bandwidth_pct  {}", cell(&l["pct"]))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vm_choices_parse() {
+        assert_eq!(
+            parse_vm_choice("web=cold").unwrap(),
+            ("web".to_string(), VmChoice::Cold)
+        );
+        assert!(parse_vm_choice("web").is_err());
+        assert!(parse_vm_choice("web=fly").is_err());
+    }
+}

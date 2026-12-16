@@ -163,6 +163,9 @@
       "settings": {
         "how": "Cluster-wide settings. Changes reach every node at once."
       },
+      "settings-updates": {
+        "how": "Pick the update channel, and upgrade the cluster one node at a time: drain, upgrade, bring back. Look at the plan before you start."
+      },
       "settings-ha": {
         "how": "Sets how long before a node counts as failed, and fencing. Shorter restarts sooner but can misjudge."
       },

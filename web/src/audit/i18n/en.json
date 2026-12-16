@@ -67,6 +67,14 @@
       "POST /recovery-checks/{key}/actions/cancel": "Cancel recovery check {{key}}",
       "POST /recovery-checks/{key}/actions/cleanup": "Clean up recovery check {{key}}",
       "POST /recovery-checks/{key}/actions/promote": "Move the VM of recovery check {{key}} to production",
+      "POST /cluster-upgrades": "Start a cluster upgrade",
+      "POST /cluster-upgrades/preview": "Preview a cluster upgrade plan",
+      "DELETE /cluster-upgrades/{key}": "Delete cluster upgrade {{key}}",
+      "POST /cluster-upgrades/{key}/actions/abort": "Abort cluster upgrade {{key}}",
+      "POST /cluster-upgrades/{key}/actions/pause": "Pause cluster upgrade {{key}}",
+      "POST /cluster-upgrades/{key}/actions/resume": "Resume cluster upgrade {{key}}",
+      "POST /cluster-upgrades/{key}/actions/retry": "Retry cluster upgrade {{key}}",
+      "POST /cluster-upgrades/{key}/actions/skip": "Skip the stopped node of cluster upgrade {{key}}",
       "POST /ceph": "Set up Ceph",
       "POST /ceph/clients": "Add a Ceph client",
       "POST /ceph/mgrs": "Add a Ceph manager (MGR)",
@@ -386,6 +394,9 @@
       },
       "network-zone": {
         "auto": "Network zone {{key}} created automatically for existing networks"
+      },
+      "cluster-upgrade": {
+        "finish": "Cluster upgrade {{key}} finished"
       }
     },
     "ui": {

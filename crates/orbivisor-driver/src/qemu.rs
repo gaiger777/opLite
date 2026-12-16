@@ -2273,6 +2273,44 @@ impl Hypervisor for QemuHypervisor {
         flatten(r, "QMP query-version")
     }
 
+    async fn dirty_rate(&self, id: Uuid) -> Result<u64, DriverError> {
+        let handle = self.running_handle(id)?;
+        let qmp = &handle.qmp;
+        let start = tokio::time::timeout(QMP_TIMEOUT, qmp.calc_dirty_rate(DIRTY_RATE_SECS)).await;
+        flatten(start, "QMP calc-dirty-rate")?;
+        // 재는 시간 + 여유. 그 안에 끝나지 않으면 실패다.
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_secs(DIRTY_RATE_SECS) + QMP_TIMEOUT;
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let read = tokio::time::timeout(QMP_TIMEOUT, qmp.query_dirty_rate()).await;
+            if let Some(mib) = flatten(read, "QMP query-dirty-rate")? {
+                return Ok(mib << 20);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DriverError::Timeout("dirty rate measurement"));
+            }
+        }
+    }
+
+    async fn migration_progress(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::MigrationProgress>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let r = tokio::time::timeout(QMP_TIMEOUT, handle.qmp.query_migrate()).await;
+        let info = flatten(r, "QMP query-migrate")?;
+        if info.state.is_finished() {
+            return Ok(None);
+        }
+        Ok(info.ram.map(|r| crate::MigrationProgress {
+            transferred: r.transferred,
+            remaining: r.remaining,
+            total: r.total,
+            bytes_per_sec: r.bytes_per_sec,
+        }))
+    }
+
     async fn disk_stats(&self, id: Uuid) -> Result<DiskCounters, DriverError> {
         Ok(self.disk_stats_by_device(id).await?.iter().fold(
             DiskCounters::default(),
@@ -3964,6 +4002,9 @@ async fn wait_postmigrate(qmp: &QmpClient, id: Uuid) {
         tokio::time::sleep(POSTMIGRATE_POLL).await;
     }
 }
+
+/// 더러워지는 속도를 재는 시간(초, 계획 118). 짧을수록 덜 정확하다.
+const DIRTY_RATE_SECS: u64 = 1;
 
 /// 마이그레이션이 `until`인 상태가 되기를 `deadline`까지 기다린다. 넘으면 취소하고 실패다(취소하는
 /// 사이에 끝났으면 그대로 성공).
