@@ -9,6 +9,7 @@ import { Link } from "react-router";
 
 import { call, useApi } from "@/api/client";
 import { useTaskIndex } from "@/api/taskIndex";
+import { useAlerts } from "@/alerts/alerts";
 import type { Node, PlacementMove, Vm } from "@/api/types";
 import { useVmCan } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -29,7 +30,7 @@ import { linkText } from "@/clusterMap/labels";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { hardwareOf } from "@/hardware/model";
 import type { MapLink } from "@/clusterMap/layout";
-import { byName, placeOf } from "@/clusterMap/model";
+import { alertName, byName, placeOf } from "@/clusterMap/model";
 import { sceneMove } from "@/clusterMap/sceneMove";
 import { formatMib } from "@/lib/format";
 import { NodePeek } from "@/nodes/NodePeek";
@@ -118,6 +119,43 @@ function VmSheet({ vm, nodeName }: { vm: Vm; nodeName(id?: string | null): strin
   );
 }
 
+/** 이 노드에 걸린 firing 경보(지도 모델과 같은 기준: 주체가 이 노드이거나 주체의 노드가 이 노드) — 무슨 경보인지와 경보 화면 링크 */
+function NodeAlerts({ node }: { node: Node }) {
+  const { t } = useTranslation();
+  const alerts = (useAlerts().data?.alerts ?? []).filter(
+    (a) =>
+      a.state === "firing" &&
+      ((a.subject.kind === "node" && a.subject.id === node.id) || a.subject.node === node.name),
+  );
+  if (alerts.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-1 px-4 text-sm">
+      <h3 className="font-medium">{t("clusterMap.sheet.alerts")}</h3>
+      <ul className="flex flex-col gap-1">
+        {alerts.map((a) => (
+          <li key={`${a.rule}:${a.subject.id}`} className="flex items-center gap-2">
+            <StatusChip
+              tone={
+                a.severity === "critical" ? "danger" : a.severity === "info" ? "info" : "warning"
+              }
+            >
+              {t(`alerts.severity.${a.severity}`, { defaultValue: a.severity })}
+            </StatusChip>
+            <span>
+              {alertName(t, { condition: a.condition, rule: a.rule_name, severity: a.severity })}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Button variant="link" size="sm" className="h-auto self-start p-0" asChild>
+        <Link to="/alerts">{t("clusterMap.sheet.openAlerts")}</Link>
+      </Button>
+    </div>
+  );
+}
+
 function NodeSheet({
   node,
   vms,
@@ -145,6 +183,7 @@ function NodeSheet({
           <HardwareMini hw={hardwareOf(node)} />
         </div>
       )}
+      <NodeAlerts node={node} />
       <div className="flex flex-wrap gap-2 px-4">
         {actions.write && (
           <DropdownMenu modal={false}>

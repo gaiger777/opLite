@@ -37,6 +37,21 @@ export interface NodeLoad {
   mem: number;
 }
 
+/** 경보 한 줄 이름: 조건 종류의 말("노드 합류"), 모르는 종류면 규칙 이름 */
+export function alertName(
+  t: (key: string, o?: Record<string, unknown>) => string,
+  a: MapAlert,
+): string {
+  return t(`alerts.kind.${a.condition}`, { defaultValue: a.rule });
+}
+
+/** 노드에 걸린 firing 경보 하나 */
+export interface MapAlert {
+  condition: string;
+  rule: string;
+  severity: Severity;
+}
+
 export interface MapNode {
   id: string;
   name: string;
@@ -58,6 +73,8 @@ export interface MapNode {
   /** 경보 중 firing인 것의 수와 가장 높은 심각도 */
   alerts: number;
   severity: Severity | null;
+  /** firing 경보 하나하나(조건 종류·규칙 이름·심각도) — 카드·서랍이 무슨 경보인지 적는다 */
+  alertList: MapAlert[];
   /** 이 노드에 놓였지만 읽을 수 없는 VM 수(`/placement`의 `vms` − 보이는 같은 기준의 수) */
   hiddenVms: number;
   /** 템플릿 VM 수(타일로 그리지 않음 — 카드에 수만) */
@@ -381,7 +398,7 @@ export function toModel(input: MapInput): ClusterModel {
     a.kind === b.kind ? naturalCompare(a.vmName, b.vmName) : a.kind === "migration" ? -1 : 1,
   );
 
-  const alerts = new Map<string, { count: number; severity: Severity }>();
+  const alerts = new Map<string, { count: number; severity: Severity; list: MapAlert[] }>();
   const byNodeName = new Map(input.nodes.map((n) => [n.name, n.id]));
   for (const a of input.alerts ?? []) {
     if (a.state !== "firing") {
@@ -401,6 +418,10 @@ export function toModel(input: MapInput): ClusterModel {
       count: (prev?.count ?? 0) + 1,
       severity:
         prev && SEVERITY[prev.severity] >= SEVERITY[a.severity] ? prev.severity : a.severity,
+      list: [
+        ...(prev?.list ?? []),
+        { condition: a.condition, rule: a.rule_name, severity: a.severity },
+      ],
     });
   }
 
@@ -429,6 +450,7 @@ export function toModel(input: MapInput): ClusterModel {
         l && l.mem_total_mib > 0 ? Math.round((l.mem_allocated_mib / l.mem_total_mib) * 100) : null,
       alerts: alerts.get(n.id)?.count ?? 0,
       severity: alerts.get(n.id)?.severity ?? null,
+      alertList: alerts.get(n.id)?.list ?? [],
       hiddenVms: l && input.vmsLimited ? Math.max(0, l.vms - (visiblePlaced.get(n.id) ?? 0)) : 0,
       templates: templates.get(n.id) ?? 0,
       pinnedRunning: pinnedRunning.get(n.id) ?? 0,

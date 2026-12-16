@@ -1084,6 +1084,17 @@ export function MapScene(props: MapSceneProps) {
     }
     const svg = svgRef.current;
     const p = svg ? toScene(svg, e.clientX, e.clientY) : null;
+    // 글은 모든 그림 위에 그리므로 노드 글 자리가 먼저(뒤에 그린 것부터)
+    let label: string | undefined;
+    for (let i = nodeText.hits.length - 1; p && i >= 0 && label === undefined; i--) {
+      const { key, rect: r } = nodeText.hits[i]!;
+      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
+        label = key;
+      }
+    }
+    if (label) {
+      return label;
+    }
     const hit = p ? hitTest(scene, lod, p, hitNet) : null;
     if (hit) {
       return hit.key;
@@ -1301,6 +1312,9 @@ export function MapScene(props: MapSceneProps) {
     const on = new Set(layers);
     const avoid: Rect[] = [];
     const els: ReactNode[] = [];
+    // 노드 글(이름·부하 글·꼬리표)의 적중 자리(장면 좌표): 글 층은 포인터를 받지 않으므로 `hitAt`이 셈으로 본다(원소를
+    // 더하지 않음 — DOM 예산). 증인처럼 글이 다른 블록 위에 놓여도 꼬리표(⚠ 경보 등)를 가리키면 그 노드의 카드, 누르면 서랍.
+    const hits: { key: string; rect: Rect }[] = [];
     for (const n of scene.nodes) {
       const dense = (n.grid?.size ?? TILE) < TILE;
       for (const cell of lod === "summary" || dense ? [] : (n.grid?.cells ?? [])) {
@@ -1321,7 +1335,15 @@ export function MapScene(props: MapSceneProps) {
         l.load ? textWidth(l.load, 10) : 0,
         l.tags.reduce((a, tag) => a + pillWidth(tag.text) + 4, 0),
       );
-      avoid.push({ x: l.x - w / 2, y: l.textY - 11, w, h: l.tagsY - l.textY + 26 });
+      const box = { x: l.x - w / 2, y: l.textY - 11, w, h: l.tagsY - l.textY + 26 };
+      avoid.push(box);
+      // 이름 한 줄과 꼬리표 줄만(글 자리 전체는 앞 바닥의 포트까지 덮는다)
+      const nameW = textWidth(n.name, n.kind === "witness" ? 10 : 11);
+      hits.push({ key: n.key, rect: { x: l.x - nameW / 2, y: l.textY - 11, w: nameW, h: 14 } });
+      if (l.tags.length > 0) {
+        const tagsW = l.tags.reduce((a, tag) => a + pillWidth(tag.text) + 4, 0) - 4;
+        hits.push({ key: n.key, rect: { x: l.x - tagsW / 2, y: l.tagsY, w: tagsW, h: 15 } });
+      }
       els.push(
         // 블록과 같은 열쇠(`data-key`) — 밝히기·끌기·문제만의 흐리기 `<style>`이 글에도 맞는다. 글 층은 블록 뒤라 열쇠로
         // 찾는 `querySelector`는 늘 블록을 먼저 찾는다.
@@ -1360,7 +1382,7 @@ export function MapScene(props: MapSceneProps) {
         </Fragment>,
       );
     }
-    return { avoid, els };
+    return { avoid, els, hits };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, nodes, lod, layersKey, t, sharedText]);
   const avoid = nodeText.avoid;

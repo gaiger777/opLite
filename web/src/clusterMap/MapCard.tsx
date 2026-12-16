@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Vm } from "@/api/types";
 import type { MapScene, NodeItem } from "@/clusterMap/layout";
-import { type ClusterModel, isHa, type MapNode } from "@/clusterMap/model";
+import { alertName, type ClusterModel, isHa, type MapNode } from "@/clusterMap/model";
 import { StatusChip } from "@/components/StatusChip";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { formatCapacity, formatMib } from "@/lib/format";
@@ -93,9 +93,17 @@ export function NodeCard({ node, item }: { node: MapNode; item: NodeItem }) {
         </p>
       )}
       {node.alerts > 0 && (
-        <p className="font-medium text-danger-fg">
-          {t("clusterMap.label.alerts", { count: node.alerts })}
-        </p>
+        <div>
+          <p className="font-medium text-danger-fg">
+            {t("clusterMap.label.alerts", { count: node.alerts })}
+          </p>
+          <ul className="list-disc pl-4">
+            {node.alertList.slice(0, 3).map((a, i) => (
+              <li key={i}>{alertName(t, a)}</li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">{t("clusterMap.card.alertsHint")}</p>
+        </div>
       )}
     </div>
   );

@@ -159,7 +159,8 @@
       "templates_other": "{{count}} templates",
       "pools": "Local pools",
       "notReady": "not ready",
-      "vmSize": "{{vcpus}} vCPU · {{memory}}"
+      "vmSize": "{{vcpus}} vCPU · {{memory}}",
+      "alertsHint": "Click to open the drawer and go to Alerts"
     },
     "sheet": {
       "migrate": "Migrate…",
@@ -179,7 +180,9 @@
       "reason": "Why",
       "apply": "Apply",
       "applyTitle": "Move {{vm}}?",
-      "applyDescription": "Live-migrates {{vm}} from {{from}} to {{to}}, as Apply on the placement page does."
+      "applyDescription": "Live-migrates {{vm}} from {{from}} to {{to}}, as Apply on the placement page does.",
+      "alerts": "Active alerts",
+      "openAlerts": "View in Alerts"
     },
     "tagAlloc": "running memory {{pct}}%",
     "tagFence": "fencing check failed",
