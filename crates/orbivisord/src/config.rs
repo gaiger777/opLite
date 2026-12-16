@@ -17,6 +17,7 @@ use orbivisor_driver::{Distro, NetFs, VipAddress};
 use orbivisor_qemu::{Accel, HostProfile, kvm_available};
 use orbivisor_reconciler::HaConfig;
 use orbivisor_reconciler::ha::{DeviceWatchdog, WatchdogOpener};
+use orbivisor_reconciler::wdmd::{WDMD_SOCKET, WdmdTimes};
 use orbivisor_types::node::{Fencing, NodeHa};
 use orbivisor_types::security_group::Cidr;
 use serde::Deserialize;
@@ -491,6 +492,10 @@ pub struct HaSection {
     /// HA 검사(`ping` 대상)가 부르는 시스템 `ping`. ICMP 권한은 이 실행 파일의 것을 쓴다.
     #[serde(default = "default_ping")]
     pub ping: PathBuf,
+    /// watchdog를 wdmd(sanlock의 watchdog 데몬)를 거쳐 쓸 때 그 시간(계획 109). 설정 파일에 적지 않고 시작할 때
+    /// [`HaSection::resolve_wdmd`]가 정한다.
+    #[serde(skip)]
+    pub wdmd: Option<WdmdTimes>,
 }
 
 impl Default for HaSection {
@@ -503,9 +508,13 @@ impl Default for HaSection {
             fence_after_secs: None,
             ipmitool: default_ipmitool(),
             ping: default_ping(),
+            wdmd: None,
         }
     }
 }
+
+/// `[ha] watchdog_device`의 특별한 값: 장치를 직접 열지 않고 wdmd를 거친다(계획 109).
+pub const WDMD_DEVICE: &str = "wdmd";
 
 /// `[ha] profile`: 리스와 watchdog 시간의 묶음
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -576,11 +585,52 @@ impl HaSection {
         self.watchdog_timeout_secs.unwrap_or(self.profile.times().1)
     }
 
+    /// watchdog를 wdmd를 거쳐 쓸지 정한다(계획 109): `watchdog_device = "wdmd"`이거나, 기본값(`/dev/watchdog`)인데 wdmd가
+    /// 돌면(소켓 [`WDMD_SOCKET`]이 있음 — 공유 LVM 풀의 sanlock이 띄운다) wdmd의 시간을 읽어 둔다. wdmd가 쥔 장치를
+    /// 직접 열면 `EBUSY`로 HA VM이 켜지지 않는다. 적어 둔 `"wdmd"`를 쓸 수 없으면 시작하지 않고, 저절로 고른 경우는
+    /// 경고만 남기고 장치를 직접 연다.
+    pub fn resolve_wdmd(&mut self) -> anyhow::Result<()> {
+        if self.fencing != FencingSetting::Watchdog {
+            return Ok(());
+        }
+        let explicit = self.watchdog_device == Path::new(WDMD_DEVICE);
+        let auto =
+            self.watchdog_device == default_watchdog_device() && Path::new(WDMD_SOCKET).exists();
+        if !explicit && !auto {
+            return Ok(());
+        }
+        match orbivisor_reconciler::wdmd::status() {
+            Ok(times) => {
+                tracing::info!(
+                    test_interval_secs = times.test_interval_secs,
+                    fire_timeout_secs = times.fire_timeout_secs,
+                    reset_within_secs = times.reset_within_secs(self.watchdog_timeout_secs()),
+                    "the watchdog is shared through wdmd (sanlock); HA recovery waits for its longer timeout"
+                );
+                self.wdmd = Some(times);
+                Ok(())
+            }
+            Err(e) if explicit => {
+                anyhow::bail!("[ha] watchdog_device = \"wdmd\" but wdmd cannot be used: {e}")
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "wdmd runs but cannot be used; opening the watchdog device directly");
+                Ok(())
+            }
+        }
+    }
+
     /// 등록할 때 쓰는 이 노드의 HA 설정. 펜싱이 꺼져 있으면 None이다.
     pub fn node_ha(&self) -> Option<NodeHa> {
         let (fencing, watchdog) = match self.fencing {
             FencingSetting::Off => return None,
-            FencingSetting::Watchdog => (Fencing::Watchdog, self.watchdog_timeout_secs()),
+            FencingSetting::Watchdog => (
+                Fencing::Watchdog,
+                // wdmd: 쓰다듬기를 멈춘 뒤 기한 + wdmd 장치 제한 시간 안에 재시작된다.
+                self.wdmd.map_or(self.watchdog_timeout_secs(), |t| {
+                    t.reset_within_secs(self.watchdog_timeout_secs())
+                }),
+            ),
             FencingSetting::Process => (Fencing::Process, 0),
         };
         Some(NodeHa {
@@ -832,10 +882,18 @@ impl HaSection {
     pub fn guard_config(&self) -> Option<HaConfig> {
         let watchdog: Option<Arc<dyn WatchdogOpener>> = match self.fencing {
             FencingSetting::Off => return None,
-            FencingSetting::Watchdog => Some(Arc::new(DeviceWatchdog {
-                path: self.watchdog_device.clone(),
-                timeout_secs: self.watchdog_timeout_secs(),
-            })),
+            FencingSetting::Watchdog => Some(match self.wdmd {
+                #[cfg(target_os = "linux")]
+                Some(times) => Arc::new(orbivisor_reconciler::wdmd::WdmdWatchdog {
+                    name: "orbivisord".into(),
+                    requested_secs: self.watchdog_timeout_secs(),
+                    times,
+                }),
+                _ => Arc::new(DeviceWatchdog {
+                    path: self.watchdog_device.clone(),
+                    timeout_secs: self.watchdog_timeout_secs(),
+                }),
+            }),
             FencingSetting::Process => None,
         };
         Some(HaConfig {
@@ -4095,6 +4153,38 @@ mod tests {
         assert!(config.watchdog.is_none());
         ha.fencing = FencingSetting::Watchdog;
         assert!(ha.guard_config().unwrap().watchdog.is_some());
+    }
+
+    /// 계획 109: wdmd를 거치면 리더가 기다리는 시간이 wdmd의 기한 + 장치 제한 시간을 따른다. 설정의 `"wdmd"`는 그대로
+    /// 읽히고(시작할 때 `resolve_wdmd`가 시간을 채운다), 시간이 없으면 장치 시간으로 셈한다.
+    #[test]
+    fn wdmd_times_lengthen_recover_after() {
+        let mut ha = HaSection {
+            fencing: FencingSetting::Watchdog,
+            watchdog_device: WDMD_DEVICE.into(),
+            ..HaSection::default()
+        };
+        assert_eq!(ha.node_ha().unwrap().recover_after_secs, 22);
+        ha.wdmd = Some(WdmdTimes {
+            test_interval_secs: 10,
+            fire_timeout_secs: 60,
+        });
+        // fence_after 10 + (기한 max(10, 2×10) = 20 + 장치 60) + 여유 2
+        assert_eq!(
+            ha.node_ha(),
+            Some(NodeHa {
+                fencing: Fencing::Watchdog,
+                recover_after_secs: 92,
+                fence_after_secs: Some(10),
+            })
+        );
+        assert!(ha.guard_config().unwrap().watchdog.is_some());
+        // process 펜싱은 wdmd를 보지 않는다.
+        ha.fencing = FencingSetting::Process;
+        assert_eq!(ha.node_ha().unwrap().recover_after_secs, 12);
+        let c = parse("name = \"n\"\naddress = \"h\"\n[ha]\nwatchdog_device = \"wdmd\"");
+        assert_eq!(c.ha.watchdog_device, Path::new(WDMD_DEVICE));
+        assert_eq!(c.ha.wdmd, None);
     }
 
     #[test]

@@ -38,9 +38,9 @@ use uuid::Uuid;
 
 use crate::error::DriverError;
 use crate::hypervisor::{
-    ActualState, AddOutcome, BackupTarget, CpuProbe, DiskBitmaps, DiskCounters, EventKind,
-    FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor, HypervisorEvent, LiveRestoreJob,
-    Quiesced, RuntimeStatus, StopMode, VcpuChange,
+    ActualState, AddOutcome, BackupTarget, CpuProbe, DiskBitmaps, DiskCounters, DiskIoError,
+    EventKind, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor, HypervisorEvent,
+    LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
     CANNOT_LISTEN_FOR_MIGRATION, CatchUp, CatchUpState, IncomingPorts, MIGRATION_TLS_ID,
@@ -385,6 +385,44 @@ struct VmHandle {
     agent: Arc<tokio::sync::Mutex<()>>,
     /// Orbivisor 에이전트 포트(계획 96)를 쓰는지: ping·정보 수집이 그 포트에 묻고 정한다([`pick_agent`]).
     agent_pick: std::sync::Mutex<AgentPick>,
+    /// 디스크(QEMU 번호 `disk{i}`)마다의 I/O 오류(계획 109) — 모니터가 `BLOCK_IO_ERROR`로 쓴다.
+    io_errors: IoErrors,
+}
+
+/// QEMU 디스크 번호 → 마지막 I/O 오류
+type IoErrors = Arc<std::sync::Mutex<std::collections::BTreeMap<usize, IoErrorSeen>>>;
+
+#[derive(Debug, Clone)]
+struct IoErrorSeen {
+    operation: String,
+    reason: String,
+    count: u64,
+    at: std::time::Instant,
+}
+
+/// `BLOCK_IO_ERROR`를 적는다. `ENOSPC`(`nospace`)는 VM이 멈추고 [`QemuHypervisor::nospace_disks`]가 따로 알리므로 뺀다.
+fn record_io_error(errors: &IoErrors, data: &serde_json::Value) {
+    if data["nospace"].as_bool() == Some(true) {
+        return;
+    }
+    let Some(disk) = data["node-name"]
+        .as_str()
+        .and_then(disk_index)
+        .or_else(|| data["device"].as_str().and_then(disk_index))
+    else {
+        return;
+    };
+    let mut errors = errors.lock().unwrap();
+    let seen = errors.entry(disk).or_insert_with(|| IoErrorSeen {
+        operation: String::new(),
+        reason: String::new(),
+        count: 0,
+        at: std::time::Instant::now(),
+    });
+    seen.operation = data["operation"].as_str().unwrap_or("io").to_string();
+    seen.reason = data["reason"].as_str().unwrap_or("I/O error").to_string();
+    seen.count += 1;
+    seen.at = std::time::Instant::now();
 }
 
 /// [`VmHandle::agent_pick`]
@@ -527,10 +565,12 @@ impl QemuHypervisor {
         // 등록이 끝난 뒤에야 해제할 수 있으므로 죽은 핸들이 남지 않는다.
         // 같은 이유로 Started도 이 인스턴스의 Stopped/Crashed보다 항상 먼저 나간다.
         let mut vms = self.vms.lock().unwrap();
+        let io_errors = IoErrors::default();
         let monitor = tokio::spawn(monitor(
             id,
             rx,
             guest_events,
+            io_errors.clone(),
             Arc::downgrade(&self.vms),
             self.events.clone(),
             paths.clone(),
@@ -545,6 +585,7 @@ impl QemuHypervisor {
                 monitor,
                 agent: Arc::new(tokio::sync::Mutex::new(())),
                 agent_pick: std::sync::Mutex::default(),
+                io_errors,
             }),
         );
         if launched {
@@ -2107,6 +2148,35 @@ impl Hypervisor for QemuHypervisor {
             .enumerate()
             .filter(|(_, n)| disk_index(n).is_some_and(|i| full.contains(&i)))
             .map(|(position, _)| position)
+            .collect())
+    }
+
+    async fn io_errors(&self, id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
+        let handle = self.running_handle(id)?;
+        let seen: Vec<(usize, IoErrorSeen)> = handle
+            .io_errors
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(i, e)| (*i, e.clone()))
+            .collect();
+        if seen.is_empty() {
+            return Ok(Vec::new());
+        }
+        // QEMU 번호를 순번으로(가운데 디스크를 뗀 VM은 다르다 — [`QemuHypervisor::nospace_disks`]와 같다)
+        let nodes = query_disk_nodes(&handle.qmp).await?;
+        Ok(seen
+            .into_iter()
+            .filter_map(|(i, e)| {
+                let position = nodes.iter().position(|n| disk_index(n) == Some(i))?;
+                Some(DiskIoError {
+                    position,
+                    operation: e.operation,
+                    reason: e.reason,
+                    count: e.count,
+                    age: e.at.elapsed(),
+                })
+            })
             .collect())
     }
 
@@ -5460,10 +5530,12 @@ async fn job(
 
 /// QMP 연결이 끊길 때까지 이벤트를 지켜보다가, 종료 종류를 판정해 알리고 런타임 파일을 정리한다.
 /// `guest_events`면 그 사이 게스트의 재부팅·종료 시작(`Reset`)과 일시 정지·재개(`PauseChanged`)도 알린다.
+#[allow(clippy::too_many_arguments)]
 async fn monitor(
     id: Uuid,
     mut rx: broadcast::Receiver<QmpEvent>,
     guest_events: bool,
+    io_errors: IoErrors,
     // Weak: 맵이 핸들을, 핸들이 이 태스크를 소유하므로 강한 참조를 쥐면 순환이 생겨
     // 드라이버를 내려도 QMP 연결이 닫히지 않는다.
     vms: Weak<Mutex<HashMap<Uuid, Arc<VmHandle>>>>,
@@ -5485,6 +5557,7 @@ async fn monitor(
             }
             Ok(ev) if ev.event == "RESET" => guest(EventKind::Reset),
             Ok(ev) if ev.event == "STOP" || ev.event == "RESUME" => guest(EventKind::PauseChanged),
+            Ok(ev) if ev.event == "BLOCK_IO_ERROR" => record_io_error(&io_errors, &ev.data),
             Ok(_) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => break,
         }
@@ -8481,6 +8554,25 @@ time.sleep(60)
     }
 
     /// 계획 91-3 §7.3 안전망: `io-status: nospace`인 디스크의 순번
+    /// 계획 109: `BLOCK_IO_ERROR`는 디스크(`disk{i}`)마다 세고 까닭·동작을 남긴다. `ENOSPC`와 디스크가 아닌 노드는 뺀다.
+    #[test]
+    fn block_io_errors_are_counted_per_disk() {
+        let errors = IoErrors::default();
+        let ev = |node: &str, nospace: bool| {
+            json!({ "device": "", "node-name": node, "operation": "write", "action": "report",
+                    "nospace": nospace, "reason": "Input/output error" })
+        };
+        record_io_error(&errors, &ev("disk1", false));
+        record_io_error(&errors, &ev("disk1", false));
+        record_io_error(&errors, &ev("disk0", true));
+        record_io_error(&errors, &ev("cdrom0", false));
+        let seen = errors.lock().unwrap();
+        assert_eq!(seen.keys().copied().collect::<Vec<_>>(), vec![1]);
+        assert_eq!(seen[&1].count, 2);
+        assert_eq!(seen[&1].operation, "write");
+        assert_eq!(seen[&1].reason, "Input/output error");
+    }
+
     #[tokio::test]
     async fn nospace_disks_reads_the_io_status() {
         let tmp = short_tempdir();

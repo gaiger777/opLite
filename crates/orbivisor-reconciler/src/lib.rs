@@ -15,6 +15,7 @@ pub mod host_alloc;
 mod reconciler;
 pub mod replicas;
 pub mod resolve;
+pub mod wdmd;
 mod worker;
 
 pub use config::{

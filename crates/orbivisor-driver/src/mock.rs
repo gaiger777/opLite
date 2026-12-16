@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::error::DriverError;
 use crate::hypervisor::{
     ActualState, AddOutcome, BackupTarget, BitmapInfo, CpuProbe, DiskBitmaps, DiskCounters,
-    EventKind, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor,
+    DiskIoError, EventKind, FleeceDisk, FleeceExport, FleeceRequest, GuestExecOutput, Hypervisor,
     HypervisorEvent, LiveRestoreJob, Quiesced, RuntimeStatus, StopMode, VcpuChange,
 };
 use crate::migration::{
@@ -458,6 +458,8 @@ struct MockState {
     refreshed_disks: Vec<(Uuid, usize)>,
     /// `nospace_disks`가 알릴 VM별 디스크 순번
     nospace: HashMap<Uuid, Vec<usize>>,
+    /// `io_errors`가 알릴 VM별 디스크 I/O 오류(계획 109)
+    io_errors: HashMap<Uuid, Vec<DiskIoError>>,
     /// `snapshot_disk`로 디스크 하나에 만든 (VM, 디스크 번호)별 태그(볼륨 스냅샷, 계획 88)
     disk_snapshots: HashMap<(Uuid, usize), Vec<String>>,
     /// `pause`로 멈추고 아직 `resume`하지 않은 VM
@@ -1051,6 +1053,11 @@ impl MockHypervisor {
     /// VM `id`의 디스크 `disks`(순번)가 쓸 자리가 없어 멈춘 것으로 알린다(`nospace_disks`).
     pub fn set_nospace(&self, id: Uuid, disks: Vec<usize>) {
         self.state.lock().unwrap().nospace.insert(id, disks);
+    }
+
+    /// VM `id`의 디스크 I/O 오류를 알린다(`io_errors`, 계획 109). 빈 목록이면 지운다.
+    pub fn set_io_errors(&self, id: Uuid, errors: Vec<DiskIoError>) {
+        self.state.lock().unwrap().io_errors.insert(id, errors);
     }
 
     /// `refresh_disk`로 다시 연 (VM, 디스크 순번)(차례대로)
@@ -2533,6 +2540,12 @@ impl Hypervisor for MockHypervisor {
         let st = self.state.lock().unwrap();
         Self::controllable(&st, id)?;
         Ok(st.nospace.get(&id).cloned().unwrap_or_default())
+    }
+
+    async fn io_errors(&self, id: Uuid) -> Result<Vec<DiskIoError>, DriverError> {
+        let st = self.state.lock().unwrap();
+        Self::controllable(&st, id)?;
+        Ok(st.io_errors.get(&id).cloned().unwrap_or_default())
     }
 
     async fn pause(&self, id: Uuid) -> Result<(), DriverError> {
