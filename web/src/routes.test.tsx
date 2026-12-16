@@ -17,11 +17,11 @@ import { ADMIN, mockLists } from "@/test/render";
 import { apiUrl, server } from "@/test/server";
 import { LAZY_PAGE_MS } from "@/test/timing";
 
-// 새로 배포해 옛 조각이 없어진 것처럼: 구독 탭 화면을 받지 못한다(다른 시험은 이 화면을 열지 않는다).
-vi.mock("@/settings/SubscriptionPage", () => ({
-  get SubscriptionPage() {
+// 새로 배포해 옛 조각이 없어진 것처럼: 라이선스 화면을 받지 못한다(다른 시험은 이 화면을 열지 않는다).
+vi.mock("@/settings/LicensePage", () => ({
+  get LicensePage() {
     throw new TypeError(
-      "Failed to fetch dynamically imported module: http://localhost/assets/SubscriptionPage-x1.js",
+      "Failed to fetch dynamically imported module: http://localhost/assets/LicensePage-x1.js",
     );
   },
 }));
@@ -149,7 +149,7 @@ it("offers a reload inside the shell when a page chunk is gone after a deploy", 
   // 접은 레일 아래 고정 관리 아이콘(설정 목차에도 같은 이름의 항목이 있다 — 계획 85-7)
   await user.click(
     within(await screen.findByRole("navigation", { name: "Main" })).getByRole("link", {
-      name: "Subscription",
+      name: "License",
     }),
   );
   expect(
@@ -221,7 +221,7 @@ it.each([
       "Updates",
       "High availability",
       "Resources & CPU",
-      "Subscription",
+      "License",
       "Notification targets",
       "AI assistant",
       "Sign-in & two-factor",

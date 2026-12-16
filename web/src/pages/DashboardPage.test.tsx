@@ -8,7 +8,7 @@ import { DashboardPage, recentTasks } from "@/pages/DashboardPage";
 import { expectNoAxeViolations } from "@/test/axe";
 import { NODE, pool, task, vm, volume } from "@/test/fixtures";
 import { ADMIN, mockLists, renderPage } from "@/test/render";
-import { apiUrl, server } from "@/test/server";
+import { activeLicense, apiUrl, server } from "@/test/server";
 
 const VIEWER = { ...ADMIN, role: "viewer" as const };
 const OPERATOR = { ...ADMIN, role: "operator" as const };
@@ -367,11 +367,13 @@ it("warns while nodes run different versions", async () => {
   expect(screen.getByText(/^leader a · /)).toHaveTextContent("leader a · version 0.10.0 · 3 nodes");
 });
 
-it("lists the subscription notice in what needs attention (plan 110-2)", async () => {
+it("lists the license notice in what needs attention (plans 110-2, 119)", async () => {
   mockLists({ node: [NODE], vm: [] });
   server.use(
     cluster("n1"),
-    http.get(apiUrl("/subscription"), () => HttpResponse.json({ state: "none", used_nodes: 1 })),
+    http.get(apiUrl("/license"), () =>
+      HttpResponse.json({ ...activeLicense(), state: "none", used: 1, entitled: 0, keys: [] }),
+    ),
   );
   renderPage(<DashboardPage />);
   const list = await screen.findByRole("region", { name: "Needs your attention" });
@@ -380,10 +382,10 @@ it("lists the subscription notice in what needs attention (plan 110-2)", async (
     expect(el).not.toBeNull();
     return el!;
   });
-  expect(item).toHaveTextContent("This cluster has no subscription.");
-  expect(within(item).getByRole("link", { name: "Subscription settings" })).toHaveAttribute(
+  expect(item).toHaveTextContent("This cluster has no license key.");
+  expect(within(item).getByRole("link", { name: "License settings" })).toHaveAttribute(
     "href",
-    "/settings/subscription",
+    "/settings/license",
   );
 });
 

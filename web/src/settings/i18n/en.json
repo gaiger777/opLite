@@ -11,7 +11,7 @@
       "login": "Sign-in & two-factor",
       "certificates": "Certificates",
       "ai": "AI assistant",
-      "subscription": "Subscription",
+      "subscription": "License",
       "ha": "High availability",
       "resources": "Resources & CPU",
       "hardening": "Lockdown & host trust"
@@ -108,7 +108,7 @@
       "certificatesShort": "TLS certificates from ACME",
       "keyProvidersShort": "Key providers for disk encryption: built-in or KMIP, recovery key, key rotation",
       "baselineShort": "Security score of nodes, VMs and cluster settings, and what to fix",
-      "subscriptionShort": "Subscription key and enterprise updates"
+      "subscriptionShort": "License keys, usage and enterprise updates"
     },
     "guide": {
       "title": "Setup guide",
@@ -208,10 +208,6 @@
       "title": "Help",
       "close": "Close help",
       "empty": "Choose a setting to see what it does here. ⓘ opens detailed help in this place."
-    },
-    "subscription": {
-      "nodesShort": "Nodes in this cluster / nodes the subscription allows",
-      "keyShort": "The key you received after purchase (starts with opl1.). It is not shown again."
     },
     "lockdown": {
       "title": "Lockdown mode",

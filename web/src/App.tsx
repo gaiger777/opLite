@@ -478,10 +478,10 @@ export const appRoutes: RouteObject[] = [
                       return { Component: m.SecurityPage };
                     },
                   },
-                  // 구독(계획 85-7 — 설정 목차의 한 항목)
+                  // 라이선스(계획 119 — 설정 목차의 한 항목, 옛 `/settings/subscription`은 넘기기)
                   {
-                    path: "settings/subscription",
-                    lazy: page(() => import("@/settings/SubscriptionPage"), "SubscriptionPage"),
+                    path: "settings/license",
+                    lazy: page(() => import("@/settings/LicensePage"), "LicensePage"),
                   },
                 ],
               },
