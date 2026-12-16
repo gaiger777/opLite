@@ -172,6 +172,14 @@ pub enum TaskOp {
     /// 대상 노드(Task의 `node`와 같다)의 패키지를 `apt-get dist-upgrade`로 올린다. orbivisord 밖의 일시
     /// systemd 유닛에서 돌므로 orbivisord가 다시 시작해도 이어서 지켜본다.
     NodeUpgrade,
+    /// 대상 노드(Task의 `node`와 같다)의 orbivisord를 다시 켠다 — `reboot`이면 호스트를 재부팅한다(계획 118 클러스터 업그레이드).
+    /// Task를 `succeeded`로 쓰고 Raft에 닿은 것을 본 뒤 `systemd-run`으로 잠시 뒤에 한다. 다시 켜진 것은 노드 상태
+    /// `started_at`으로 안다. 모든 노드가 `cluster-upgrade`를 알 때만 만든다.
+    NodeRestart {
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "openapi", schema(default))]
+        reboot: bool,
+    },
     /// 대상 노드(Task의 `node`와 같다)의 QEMU에 CPU 모델·플래그를 다시 묻는다(계획 63, 관리자 다시 읽기). 카탈로그를
     /// 올리고 Node `status.cpu`를 쓴다. 모든 노드가 `cpu-models`를 알릴 때만 만든다.
     NodeCpuProbe,
@@ -736,13 +744,33 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Task의 진행률: 단계(`copying-disks`, `migrating-memory`)와 복사한 바이트
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TaskProgress {
     pub stage: String,
     pub done_bytes: u64,
     pub total_bytes: u64,
+    /// 라이브 마이그레이션(계획 118): 시작 전에 잰 VM의 dirty rate(바이트/초). 옛 노드는 이 칸을 버린다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub dirty_bps: Option<u64>,
+    /// 입장 제어가 준 칸과 몫(시작한 뒤)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub slots: Option<crate::admission::Slots>,
+    /// 줄에서 기다리는 까닭(단계 `queued`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub waiting: Option<crate::admission::WaitReason>,
+    /// 지금 보내는 속도(바이트/초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub rate_bps: Option<u64>,
+    /// 남은 시간 어림(초)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub eta_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1230,6 +1258,7 @@ mod tests {
                 stage: "copying-disks".into(),
                 done_bytes: 1 << 30,
                 total_bytes: 4 << 30,
+                ..Default::default()
             }),
             ..Default::default()
         };

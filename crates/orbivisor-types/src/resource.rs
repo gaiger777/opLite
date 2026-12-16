@@ -124,11 +124,13 @@ pub enum Kind {
     RecoveryCheck,
     /// 경보 무음 — 정한 시간 동안 맞는 경보의 알림만 보내지 않음(계획 111-2)
     AlertSilence,
+    /// 클러스터 업그레이드 — 노드를 하나씩 비우고 올리고 되돌리는 조율(계획 118)
+    ClusterUpgrade,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 62] = [
+    pub const ALL: [Kind; 63] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -191,6 +193,7 @@ impl Kind {
         Kind::NetworkZone,
         Kind::RecoveryCheck,
         Kind::AlertSilence,
+        Kind::ClusterUpgrade,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -257,6 +260,7 @@ impl Kind {
             Kind::NetworkZone => "network-zone",
             Kind::RecoveryCheck => "recovery-check",
             Kind::AlertSilence => "alert-silence",
+            Kind::ClusterUpgrade => "cluster-upgrade",
         }
     }
 
@@ -325,6 +329,8 @@ impl Kind {
             | Kind::RecoveryCheck
             // 계획 111-2: 무음은 운영 중의 짧은 조치다(만들기·끝내기는 감사 기록에 남는다).
             | Kind::AlertSilence
+            // 계획 118: 업그레이드는 작업 기록이다(자기 status가 이력).
+            | Kind::ClusterUpgrade
             | Kind::VolumeSnapshot
             | Kind::FlowWatch
             | Kind::FlowSuggestion

@@ -148,6 +148,11 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub images: Option<ImageSettings>,
+    /// 라이브 마이그레이션 입장 제어(계획 118): 이동망·동시 보내기·받기 수·클러스터 동시 수·대역폭 비율·post-copy. 없으면 기본값
+    /// (노드당 2·2, 노드 수, 80 %)이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `cluster-upgrade`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub migration: Option<crate::admission::MigrationSettings>,
 }
 
 /// 이미지 라이브러리 설정(계획 116 — 설계 §2 "어디에 저장하나")
@@ -432,6 +437,11 @@ pub const DEFAULT_VOTERS: u8 = 5;
 pub const VOTER_LIMITS: [u8; 3] = [3, 5, 7];
 
 impl SettingsSpec {
+    /// 라이브 마이그레이션 설정(계획 118). 없으면 기본값이다.
+    pub fn migration(&self) -> crate::admission::MigrationSettings {
+        self.migration.clone().unwrap_or_default()
+    }
+
     /// 투표 멤버 상한. 없거나 고를 수 없는 값이면 기본값이다.
     pub fn voter_limit(&self) -> usize {
         let n = self.voters.filter(|n| VOTER_LIMITS.contains(n));
@@ -679,6 +689,7 @@ mod tests {
             lockdown: None,
             host_trust: None,
             images: None,
+            migration: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),

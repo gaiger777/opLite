@@ -1,6 +1,7 @@
 //! Orbivisor 리소스 모델. 모든 크레이트가 공유하는 타입만 둔다.
 
 pub mod acme;
+pub mod admission;
 pub mod ai;
 pub mod alert;
 pub mod apply_set;
@@ -94,6 +95,7 @@ pub mod task;
 pub mod task_failure;
 pub mod template;
 pub mod two_factor;
+pub mod upgrade;
 pub mod version;
 pub mod vip;
 pub mod vm;
