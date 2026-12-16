@@ -107,7 +107,7 @@ impl TestCluster {
     /// openraft의 `shutdown`은 상태 머신 태스크가 끝나기를 기다리지 않는다. 그 태스크가
     /// 아직 redb 파일을 쥐고 있으면 `DatabaseAlreadyOpen`이 나므로 잠시 뒤 다시 연다.
     pub async fn open(&mut self, id: NodeId) {
-        let mut config = ClusterConfig::new(id, self.root.path().join(id.to_string()));
+        let mut config = ClusterConfig::new(id, self.dir(id));
         config.raft = openraft::Config {
             enable_elect: !self.witnesses.contains(&id),
             ..self.raft.clone()
@@ -138,6 +138,11 @@ impl TestCluster {
         self.router.unregister(id);
         let cluster = self.nodes.remove(&id).unwrap();
         cluster.shutdown().await.unwrap();
+    }
+
+    /// 노드의 데이터 디렉터리
+    pub fn dir(&self, id: NodeId) -> std::path::PathBuf {
+        self.root.path().join(id.to_string())
     }
 
     pub fn get(&self, id: NodeId) -> &Cluster {

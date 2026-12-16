@@ -107,6 +107,13 @@ enum Command {
     /// 잠금 모드 비상 해제(계획 104 §2.4, 이 노드에서 root로 — API·Raft 없이)
     #[command(subcommand)]
     Lockdown(LockdownCommand),
+    /// 정족수를 잃은 클러스터 되살리기(계획 111-4, 멈춘 노드에서 root로). `--yes` 없이는 이 노드의 Raft 상태(마지막 로그·
+    /// 투표·멤버십)만 보인다 — 노드마다 견주어 로그가 가장 긴 노드에서 `--yes`로 이 노드 하나만 투표 멤버로 만든다.
+    RecoverQuorum {
+        /// 정말 바꾼다(먼저 `cluster.redb`를 옆에 베낀다)
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -149,6 +156,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(Command::Lockdown(action)) = args.command {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
         return lockdown_command(&path, action);
+    }
+    if let Some(Command::RecoverQuorum { yes }) = args.command {
+        let (path, _) = layout::config_path(args.config.as_deref(), root);
+        return recover_quorum(&Config::load(&path)?.data_dir, yes);
     }
     if args.release_vips {
         let (path, _) = layout::config_path(args.config.as_deref(), root);
@@ -227,6 +238,53 @@ fn lockdown_command(config: &Path, action: LockdownCommand) -> anyhow::Result<()
             );
         }
     }
+    Ok(())
+}
+
+/// `orbivisord recover-quorum`(계획 111-4). 데몬이 돌고 있으면 redb가 파일을 잠가 열지 못한다(그 오류를 알린다).
+fn recover_quorum(data_dir: &Path, yes: bool) -> anyhow::Result<()> {
+    let db = member::cluster_dir_of(data_dir).join(orbivisor_cluster::DB_FILE);
+    let id_file = data_dir.join(bootstrap::NODE_ID_FILE);
+    let node = std::fs::read_to_string(&id_file).with_context(|| {
+        format!(
+            "cannot read {} (is this an Orbivisor node?)",
+            id_file.display()
+        )
+    })?;
+    let me = orbivisor_cluster::types::NodeId(
+        uuid::Uuid::try_parse(node.trim()).with_context(|| format!("bad {}", id_file.display()))?,
+    );
+    let state = orbivisor_cluster::recover::inspect(&db).with_context(|| {
+        format!(
+            "cannot open {} — stop orbivisord on this node first (systemctl stop orbivisord)",
+            db.display()
+        )
+    })?;
+    println!("node {me}\n{}", state.describe());
+    if !yes {
+        println!(
+            "\nnothing changed. Compare the last log on every node that still has its data, then run \
+             `orbivisord recover-quorum --yes` on the node with the longest log. Nodes with a longer \
+             committed log must move their data directory aside and join again."
+        );
+        return Ok(());
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let backup = db.with_extension(format!("redb.before-recover-{stamp}"));
+    std::fs::copy(&db, &backup).with_context(|| format!("cannot copy to {}", backup.display()))?;
+    let entry = orbivisor_cluster::recover::force_single_voter(&db, me)?;
+    println!(
+        "\nthis node is now the only voter (membership entry term {} index {}); the old file is {}.\n\
+         Start orbivisord: it elects itself and commits. Other nodes stay learners; when they come back \
+         the cluster promotes them again. A node that refuses to follow (its log conflicts) must move \
+         its data directory aside and join again with a new join token.",
+        entry.leader_id.term,
+        entry.index,
+        backup.display()
+    );
     Ok(())
 }
 
