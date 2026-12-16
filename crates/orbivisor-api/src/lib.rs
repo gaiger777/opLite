@@ -58,14 +58,15 @@ mod gpu_equivalence;
 // GPU 풀·클러스터 GPU 표·준비 점검(계획 94-7)
 mod gpu_api;
 // GPU 풀·노드 그룹 상태(계획 94-3 — 리더 관리자)
+mod flap;
 pub mod gpu_status;
 mod guest;
 mod h2;
-mod flap;
 mod ha;
 mod ha_checks;
 mod ha_groups;
 mod ha_health;
+mod ha_sim;
 mod ha_tree;
 pub mod health;
 mod history;
@@ -581,6 +582,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         // HA 시뮬레이션·N+1 판정(계획 81)
         .routes(routes!(simulate_api::simulate))
         .routes(routes!(simulate_api::get_readiness))
+        .routes(routes!(ha_sim::simulate_ha))
         .routes(routes!(placement_api::list_recommendations))
         .routes(routes!(placement_api::apply_recommendation))
         .routes(routes!(

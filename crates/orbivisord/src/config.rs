@@ -570,7 +570,8 @@ impl HaSection {
 
     /// 실제 `watchdog_timeout_secs`: 적은 값, 없으면 프로필 값
     pub fn watchdog_timeout_secs(&self) -> u64 {
-        self.watchdog_timeout_secs.unwrap_or(self.profile().times().1)
+        self.watchdog_timeout_secs
+            .unwrap_or(self.profile().times().1)
     }
 
     /// watchdog를 wdmd를 거쳐 쓸지 정한다(계획 109): `watchdog_device = "wdmd"`이거나, 기본값(`/dev/watchdog`)인데 wdmd가
@@ -3525,7 +3526,8 @@ mod tests {
     /// `[test] recover_margin_secs`는 `ha-it` 빌드에만 있고 알리는 `recover_after_secs`의 여유를 바꾼다.
     #[test]
     fn the_test_section_changes_the_recover_margin_only_in_ha_builds() {
-        let text = "name = \"n\"\naddress = \"h\"\n[ha]\nfencing = \"process\"\n";
+        let text =
+            "name = \"n\"\naddress = \"h\"\n[ha]\nfencing = \"process\"\nprofile = \"fast\"\n";
         assert_eq!(parse(text).node_ha().unwrap().recover_after_secs, 12);
         let parsed = toml::from_str::<Config>(&format!("{text}[test]\nrecover_margin_secs = 300"));
         #[cfg(feature = "ha-it")]
@@ -4007,8 +4009,11 @@ mod tests {
     #[test]
     fn the_default_ha_profile_follows_the_link_count() {
         let one = "name = \"n\"\naddress = \"h\"\n";
-        let two = "name = \"n\"\naddress = \"h\"\ncluster_addresses = [\"10.1.0.1\", \"10.2.0.1\"]\n";
-        let ha = |base: &str, text: &str| parse(&format!("{base}[ha]\nfencing = \"process\"\n{text}")).ha;
+        let two =
+            "name = \"n\"\naddress = \"h\"\ncluster_addresses = [\"10.1.0.1\", \"10.2.0.1\"]\n";
+        let ha = |base: &str, text: &str| {
+            parse(&format!("{base}[ha]\nfencing = \"process\"\n{text}")).ha
+        };
         for (base, text, profile, default, fence_after) in [
             (one, "", HaProfile::Safe, true, 30),
             (two, "", HaProfile::Fast, true, 10),
@@ -4024,13 +4029,22 @@ mod tests {
             assert_eq!(p.overridden, text.contains("_secs"), "{base}{text}");
         }
         // 적은 `fence_after`가 짧으면 링크 하나에서 여전히 경고한다(적어서 고른 짧은 시간).
-        let c = parse(&format!("{one}[ha]\nfencing = \"process\"\nfence_after_secs = 10"));
-        assert!(ha_warnings(&c, true).iter().any(|w| w.contains("single cluster link")));
+        let c = parse(&format!(
+            "{one}[ha]\nfencing = \"process\"\nfence_after_secs = 10"
+        ));
+        assert!(
+            ha_warnings(&c, true)
+                .iter()
+                .any(|w| w.contains("single cluster link"))
+        );
         // 적지 않은 단일 링크 노드는 이제 `safe`라 경고하지 않는다.
         let c = parse(&format!("{one}[ha]\nfencing = \"process\""));
         assert!(ha_warnings(&c, true).is_empty());
         // 펜싱이 꺼지면 프로필 기록도 없다.
-        assert_eq!(ha(one, "").node_profile().map(|p| p.profile), Some(HaProfile::Safe));
+        assert_eq!(
+            ha(one, "").node_profile().map(|p| p.profile),
+            Some(HaProfile::Safe)
+        );
         let off = parse(&format!("{one}[ha]\nfencing = \"off\"")).ha;
         assert_eq!(off.node_profile(), None);
     }
@@ -4200,6 +4214,7 @@ mod tests {
         let mut ha = HaSection {
             fencing: FencingSetting::Watchdog,
             watchdog_device: WDMD_DEVICE.into(),
+            profile: Some(HaProfile::Fast),
             ..HaSection::default()
         };
         assert_eq!(ha.node_ha().unwrap().recover_after_secs, 22);

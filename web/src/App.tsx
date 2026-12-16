@@ -344,6 +344,18 @@ export const appRoutes: RouteObject[] = [
                   return { Component: m.HaCheckEditorPage };
                 },
               },
+              // 장애 미리보기(계획 117): 화면과 문구를 열 때 받는다
+              {
+                path: "ha-preview",
+                lazy: async () => {
+                  const [m, s] = await Promise.all([
+                    import("@/ha-preview/HaPreviewPage"),
+                    import("@/ha-preview/strings"),
+                  ]);
+                  await s.loadHaPreviewStrings();
+                  return { Component: m.HaPreviewPage };
+                },
+              },
               {
                 path: "placement-rules",
                 lazy: page(() => import("@/placement/PlacementRulesPage"), "PlacementRulesPage"),

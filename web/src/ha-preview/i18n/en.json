@@ -1,0 +1,129 @@
+{
+  "haPreview": {
+    "intro": "Pick a failure to see what would happen in this cluster, and when. The leader's real decisions (fencing times, quorum, power fencing, target selection, start concurrency) run on a simulated clock, so you can check without a real failure. Nothing is changed.",
+    "scenarios": "Failure",
+    "scenariosHint": "Pick a node; the cases use the fencing times that node reports.",
+    "node": "Failing node",
+    "row": "Case table #{{row}}",
+    "preset": {
+      "power": {
+        "title": "Power loss",
+        "text": "The node loses power."
+      },
+      "cut": {
+        "title": "Management network cut",
+        "text": "The cluster link is cut and does not come back."
+      },
+      "short": {
+        "title": "Short network cut",
+        "text": "Cut for {{secs}} s, then back (before fencing)."
+      },
+      "middle": {
+        "title": "Back between fence and recovery",
+        "text": "Cut for {{secs}} s, then back."
+      },
+      "flap": {
+        "title": "Repeated cuts (flap)",
+        "text": "{{secs}} s cuts, three times, 30 s apart."
+      },
+      "reboot": {
+        "title": "Graceful reboot",
+        "text": "An operator reboots the node."
+      },
+      "poweroff": {
+        "title": "Graceful shutdown",
+        "text": "An operator powers the node off."
+      },
+      "daemon": {
+        "title": "orbivisord dies",
+        "text": "The daemon dies and systemd restarts it."
+      },
+      "storage": {
+        "title": "Storage network only",
+        "text": "Management is fine; shared storage is lost."
+      },
+      "vmnet": {
+        "title": "VM network only",
+        "text": "Management is fine; the VM network is lost."
+      },
+      "link": {
+        "title": "One link cut",
+        "text": "Only one of the cluster links is cut."
+      },
+      "leader": {
+        "title": "Leader node failure",
+        "text": "The leader ({{node}}) loses power."
+      }
+    },
+    "toggles": "What if",
+    "togglesHint": "Recalculate as if the setting were changed, without saving it.",
+    "profile": "HA profile",
+    "power": "Power fencing (failing node)",
+    "witness": "Witness",
+    "asIs": "As is",
+    "on": "Present",
+    "off": "Absent",
+    "profiles": {
+      "safe": "safe (30 s)",
+      "fast": "fast (10 s)"
+    },
+    "result": "Result",
+    "running": "Previewing…",
+    "quorumKept": "{{majority}} of {{voters}} votes remain, so the cluster keeps its majority.",
+    "quorumLost": "Fewer than {{majority}} of {{voters}} votes remain: every node stops its HA VMs.",
+    "timeline": "Timeline",
+    "vms": "Per VM",
+    "vmName": "VM",
+    "vmHa": "HA",
+    "vmOutcome": "Outcome",
+    "vmDown": "Down for",
+    "noVms": "No VMs are running.",
+    "hidden": "{{count}} VMs you cannot see are left out.",
+    "assumptions": "Assumed: leader election {{election}} s, power-off confirmation {{power}} s, VM start {{start}} s, node boot {{boot}} s, guest shutdown {{acpi}} s, daemon restart {{daemon}} s. Guest OS boot time is not included.",
+    "secs": "{{secs}} s",
+    "policy": {
+      "freeze": "a reboot, so HA VMs stop and stay on this node (they start here when it returns)",
+      "failover": "HA VMs stop and start on another node",
+      "migrate": "VMs are live-migrated, then the node stops"
+    },
+    "event": {
+      "fault": "{{node}} fails.",
+      "fault_end": "The failure on {{node}} ends.",
+      "lease_lost": "The leader stops receiving lease renewals from {{node}}.",
+      "lease_back": "The lease of {{node}} is back after {{secs}} s.",
+      "lease_loss_recorded": "The leader records a {{secs}} s lease loss on {{node}} (flap count).",
+      "self_fence": "{{node}} has been cut off from the majority past its fencing time and stops its HA VMs: {{vms}}.",
+      "leader_lost": "The leader {{node}} is lost.",
+      "leader_elected": "{{node}} becomes the new leader. Leases are counted again from now.",
+      "no_quorum": "No majority: there is no leader and no node moves VMs.",
+      "quorum_back": "The majority is back.",
+      "power_off_start": "The leader powers off {{node}} (power fencing).",
+      "power_off_confirmed": "{{node}} is confirmed powered off.",
+      "recover": "{{vms}} from {{node}} start on {{to}}.",
+      "recover_waiting": "{{vms}} wait for a node: {{reason}}",
+      "start_queued": "{{to}} is starting as many VMs as allowed; {{vms}} start next.",
+      "started": "{{vms}} started on {{node}}.",
+      "restart_same_node": "{{node}} has its lease back and restarts {{vms}} on the same node.",
+      "node_back": "{{node}} finishes booting and registers again.",
+      "watchdog_reset": "The daemon did not feed the watchdog in time, so {{node}} resets.",
+      "daemon_back": "orbivisord on {{node}} is back.",
+      "unstable": "{{node}} is marked unstable and an alert is raised ({{secs}} losses).",
+      "premigrate": "{{vms}} live-migrate from unstable {{node}} to {{to}}.",
+      "shutdown_policy": "{{node}} shuts down: {{reason}}.",
+      "migrate": "{{vms}} live-migrate from {{node}} to {{to}}.",
+      "check_failed": "HA check '{{reason}}' fails on {{node}} past its grace time.",
+      "degraded": "{{vms}} on {{node}} keep running but do not work properly (no matching HA check, or it only warns).",
+      "link_failover": "{{node}} switches to another cluster link; the lease is not interrupted.",
+      "double_run_risk": "{{vms}} may still run on {{node}}: risk of running twice (use watchdog or power fencing)."
+    },
+    "outcome": {
+      "unaffected": "Unaffected",
+      "restarted": "Restarted on {{node}} (down {{secs}} s)",
+      "moved": "Started on {{to}} (down {{secs}} s)",
+      "migrated": "Live-migrated to {{to}} (no downtime)",
+      "stopped": "Stays stopped",
+      "waiting": "Waiting for a node",
+      "degraded": "Running but degraded"
+    }
+  }
+}

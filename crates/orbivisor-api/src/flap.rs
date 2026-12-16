@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use orbivisor_cluster::types::Rejection;
 use orbivisor_cluster::ClusterError;
+use orbivisor_cluster::types::Rejection;
 use orbivisor_types::node::{HA_FLAP, Node, NodeSpec, NodeUnstable};
 use orbivisor_types::resource::Resource;
 use orbivisor_types::settings::HaFlap;
@@ -131,8 +131,16 @@ pub(crate) async fn tick(
     for (node, secs) in &back {
         added.insert(*node, unix);
         record(ctx, *node, *secs).await;
-        let name = inv.nodes.iter().find(|n| n.id == *node).map(|n| n.name.as_str());
-        tracing::warn!(node = name.unwrap_or_default(), secs, "the HA lease of a node was lost and came back");
+        let name = inv
+            .nodes
+            .iter()
+            .find(|n| n.id == *node)
+            .map(|n| n.name.as_str());
+        tracing::warn!(
+            node = name.unwrap_or_default(),
+            secs,
+            "the HA lease of a node was lost and came back"
+        );
     }
     for n in &inv.nodes {
         let add = added.get(&n.id).copied();
@@ -229,7 +237,16 @@ async fn premigrate(
             _ => continue,
         };
         gaps.premigrating.insert(vm.id, now);
-        match start_migration(ctx.state, vm.id, target, None, vm.spec.node, RuleCheck::Enforce).await {
+        match start_migration(
+            ctx.state,
+            vm.id,
+            target,
+            None,
+            vm.spec.node,
+            RuleCheck::Enforce,
+        )
+        .await
+        {
             Ok((task, _)) => {
                 tracing::warn!(vm = %vm.name, task = %task.id, "the node is unstable; migrating its HA VM away in advance");
             }
@@ -256,8 +273,14 @@ mod tests {
         let mut g = Gaps::default();
         let a = id(1);
         let age = |s: u64| [(a, Duration::from_secs(s), FAST)];
-        assert!(g.observe(1, &age(3), true).is_empty(), "below the threshold");
-        assert!(g.observe(1, &age(0), true).is_empty(), "a short blip is not a loss");
+        assert!(
+            g.observe(1, &age(3), true).is_empty(),
+            "below the threshold"
+        );
+        assert!(
+            g.observe(1, &age(0), true).is_empty(),
+            "a short blip is not a loss"
+        );
         assert!(g.observe(1, &age(5), true).is_empty());
         assert!(g.observe(1, &age(8), true).is_empty(), "still lost");
         assert_eq!(g.observe(1, &age(0), true), vec![(a, 8)]);
@@ -276,7 +299,10 @@ mod tests {
         g.observe(1, &lost, false);
         assert!(g.observe(1, &fresh, true).is_empty());
         g.observe(1, &lost, true);
-        assert!(g.observe(2, &fresh, true).is_empty(), "a new term starts over");
+        assert!(
+            g.observe(2, &fresh, true).is_empty(),
+            "a new term starts over"
+        );
     }
 
     /// 창 밖의 시각은 빠지고, 문턱 이상이면 불안정(처음 넘은 때를 지킴), 아래로 줄면 지운다.
@@ -288,19 +314,39 @@ mod tests {
         let (l, u) = next_status(&l, u, Some(200), 200, flap);
         assert_eq!(u, None);
         let (l, u) = next_status(&l, u, Some(300), 300, flap);
-        assert_eq!(u, Some(NodeUnstable { since: 300, losses: 3 }));
+        assert_eq!(
+            u,
+            Some(NodeUnstable {
+                since: 300,
+                losses: 3
+            })
+        );
         let (l, u) = next_status(&l, u, Some(400), 400, flap);
-        assert_eq!(u, Some(NodeUnstable { since: 300, losses: 4 }), "since is kept");
+        assert_eq!(
+            u,
+            Some(NodeUnstable {
+                since: 300,
+                losses: 4
+            }),
+            "since is kept"
+        );
         // 700초: 100은 창(600초) 밖 → 3개 남아 여전히 불안정
         let (l, u) = next_status(&l, u, None, 700, flap);
-        assert_eq!((l.clone(), u.map(|u| u.losses)), (vec![200, 300, 400], Some(3)));
+        assert_eq!(
+            (l.clone(), u.map(|u| u.losses)),
+            (vec![200, 300, 400], Some(3))
+        );
         // 801초: 200도 밖 → 2개, 풀림
         let (l, u) = next_status(&l, u, None, 801, flap);
         assert_eq!((l.clone(), u), (vec![300, 400], None));
         // 바뀌지 않으면 같은 값
         assert_eq!(next_status(&l, u, None, 802, flap), (l, None));
         // 문턱 2·창 60초
-        let two = HaFlap { count: 2, window_secs: 60, premigrate: false };
+        let two = HaFlap {
+            count: 2,
+            window_secs: 60,
+            premigrate: false,
+        };
         let (l, u) = next_status(&[10], None, Some(30), 30, two);
         assert_eq!((l, u.map(|u| u.losses)), (vec![10, 30], Some(2)));
     }

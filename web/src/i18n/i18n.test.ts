@@ -38,6 +38,8 @@ import drKo from "@/dr/i18n/ko.json";
 import helpEn from "@/help/i18n/en.json";
 import helpKo from "@/help/i18n/ko.json";
 import capacityEn from "@/capacity/i18n/en.json";
+import haPreviewEn from "@/ha-preview/i18n/en.json";
+import haPreviewKo from "@/ha-preview/i18n/ko.json";
 import capacityKo from "@/capacity/i18n/ko.json";
 import { HW_KINDS } from "@/rules/tree";
 import inventoryEn from "@/inventory/i18n/en.json";
@@ -141,6 +143,8 @@ it("has the same keys in every language", () => {
     [migrateEn, migrateKo, "migrations"],
     // 용량 예측·HA 대비·시뮬레이션(계획 81 — `capacity/strings.ts`)
     [capacityEn, capacityKo, "capacityPlan"],
+    // 장애 미리보기(계획 117 — `ha-preview/strings.ts`)
+    [haPreviewEn, haPreviewKo, "haPreview"],
     // 통합 폴더 화면·권한 주기(계획 83 — `inventory/strings.ts`)
     [inventoryEn, inventoryKo, "inventory"],
     // 사용량(계획 87 — `usage/strings.ts`)

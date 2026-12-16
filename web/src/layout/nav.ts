@@ -274,6 +274,8 @@ export const GROUPS: NavGroup[] = [
           { to: "/ha-checks", key: "nav.item.haChecks", kind: "ha-check" },
           { to: "/placement-rules", key: "nav.placementRules", kind: "placement-rule" },
           { to: "/placement", key: "nav.placement", kind: "placement-rule" },
+          // 장애 미리보기(계획 117) — 경우·노드·바꿔 보기는 화면 안의 칸이다
+          { to: "/ha-preview", key: "nav.haPreview" },
         ],
       },
     ],

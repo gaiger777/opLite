@@ -1502,6 +1502,14 @@
         "when": "For clusters that are quiet at night or on weekends.",
         "caution": "Only nodes that passed a wake test are powered off automatically. Voters, the leader, Ceph and SDN central nodes and nodes with local disks are never candidates — the preview shows why per node."
       }
+    },
+    "haPreview": {
+      "page": {
+        "what": "The failure preview injects one failure (power, management network, one link, flapping, shutdown, daemon, storage or VM network) into a node and shows, as a timeline, what this cluster would do and when.",
+        "how": "The server runs the leader's real decision functions (lease age, fencing times, quorum, power fencing, target selection, HA reserve, start concurrency) on a copy of the current cluster state with a simulated one-second clock. It uses the fencing times each node reports (fence_after, recover_after); measured values such as leader election and VM start are listed as assumptions.",
+        "when": "Before changing HA settings (profile, power fencing, witness), or to check how long a VM would be down if one node fails.",
+        "caution": "The preview changes nothing. Guest OS boot time, HA checks on target nodes and disk lock waits are not included."
+      }
     }
   }
 }

@@ -35,6 +35,8 @@ const FIXTURES: Record<string, string> = {
     '{"enabled":true,"condition":{"kind":"backup_job_failed"},"for_secs":0,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   node_joined:
     '{"enabled":true,"condition":{"kind":"node_joined"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
+  node_unstable:
+    '{"enabled":true,"condition":{"kind":"node_unstable"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   sdn_quorum_lost:
     '{"enabled":true,"condition":{"kind":"sdn_quorum_lost"},"for_secs":300,"severity":"warning","targets":[],"repeat_secs":14400,"send_resolved":true}',
   sdn_central_down:

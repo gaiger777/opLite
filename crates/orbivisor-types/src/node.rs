@@ -383,9 +383,9 @@ impl NodeHa {
         wdmd: Option<WdmdTimes>,
     ) -> Self {
         let watchdog = match fencing {
-            Fencing::Watchdog => {
-                wdmd.map_or(watchdog_timeout_secs, |t| t.reset_within_secs(watchdog_timeout_secs))
-            }
+            Fencing::Watchdog => wdmd.map_or(watchdog_timeout_secs, |t| {
+                t.reset_within_secs(watchdog_timeout_secs)
+            }),
             Fencing::Process => 0,
         };
         NodeHa {
@@ -2031,6 +2031,7 @@ mod tests {
                 "alert-silence",
                 "backup-api",
                 "image-library",
+                "ha-flap",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);

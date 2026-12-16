@@ -192,6 +192,7 @@
       "POST /security-groups/-simulate": "Simulate security group changes",
       "PATCH /settings": "Change cluster settings",
       "POST /simulate": "Run a capacity simulation",
+      "POST /ha/simulate": "Run a failure preview",
       "POST /storage-pools": "Create a storage pool",
       "DELETE /storage-pools/{key}": "Delete storage pool {{key}}",
       "PATCH /storage-pools/{key}": "Change storage pool {{key}}",

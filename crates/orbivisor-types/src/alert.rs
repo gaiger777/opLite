@@ -3222,7 +3222,7 @@ mod tests {
             );
             assert!(names.insert(*name));
         }
-        assert_eq!(rules.len(), 33);
+        assert_eq!(rules.len(), 34);
         assert_eq!(
             rules
                 .iter()
@@ -3240,6 +3240,7 @@ mod tests {
             || s.condition.is_lockdown()
             || s.condition.is_host_trust()
             || s.condition.is_kernel_dhcp()
+            || s.condition.is_ha_flap()
             || PLAN79_DEFAULT_RULES.contains(n)
             || (s.condition.is_capacity() && PLAN81_DEFAULT_RULES.contains(n))));
         let sev = |n: &str| rules.iter().find(|(x, _)| *x == n).unwrap().1.severity;

@@ -481,6 +481,7 @@ export function subjectOf(kind: LeafKind): Subject {
     case "node_link_down":
     case "bond_degraded":
     case "node_joined":
+    case "node_unstable":
     case "hw_psu_redundancy_lost":
     case "hw_psu_failed":
     case "hw_fan_failed":
@@ -584,6 +585,7 @@ export const TREE_KINDS: readonly LeafKind[] = [
   "task_failed",
   "ha_recovery",
   "node_joined",
+  "node_unstable",
   "node_link_down",
   "bond_degraded",
   "certificate_expiring",

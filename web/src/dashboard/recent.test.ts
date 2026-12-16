@@ -55,12 +55,13 @@ it("lists failed tasks of the last day newest first, marking ones a later succes
   ]);
 });
 
-it("keeps HA recoveries and bond problems even when they succeeded", () => {
+it("keeps HA recoveries, bond problems and lease losses even when they succeeded", () => {
   const rows = recentRows({
     tasks: [
       task(1 * HOUR, 1, "vm-ha-recover", "web", "succeeded"),
       task(2 * HOUR, 2, "bond-degraded", "svc02", "succeeded"),
       task(3 * HOUR, 3, "vm-ha-recover", "web", "running"),
+      task(4 * HOUR, 4, "node-lease-lost", "svc02", "succeeded"),
     ],
     records: [],
     active: [],
@@ -69,6 +70,7 @@ it("keeps HA recoveries and bond problems even when they succeeded", () => {
   expect(rows.map((r) => [r.task?.slice(-1), r.tone])).toEqual([
     ["1", "info"],
     ["2", "warning"],
+    ["4", "warning"],
   ]);
 });
 

@@ -3652,6 +3652,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ha/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /ha/simulate`(계획 117 §d): 장애 하나를 지금 클러스터에 넣으면 무슨 일이 언제 일어나는지 — 리더의 실제 판단
+         *     함수를 모의 시계로 돌린 시간 줄과 VM마다의 결과. 읽기 전용(Raft 쓰기·Task 없음). 바꿔 보기(`overrides`)는 저장하지 않은
+         *     프로필·전원 끄기 펜싱·위트니스로 다시 센다. 400: 모르는 노드, 볼 시간 30~1800 밖, 플랩 `times` 1~20 밖. 온라인 노드가 모두
+         *     `ha-flap`을 알아야 한다(409 `cluster_upgrading`). 동시에 둘이 돌면 429 `simulation_busy`. 볼 수 없는 VM은 이름 없이 수로만.
+         *     루트 `cluster.read`.
+         */
+        post: operations["simulate_ha"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -9348,6 +9371,9 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "recovery_check_failed";
+        } | {
+            /** @enum {string} */
+            kind: "node_unstable";
         };
         /**
          * @description 비교
@@ -16023,6 +16049,23 @@ export interface components {
             from: string;
             reason: string;
         };
+        /** @description 플랩 감지 설정(`SettingsSpec.ha_flap`, 계획 117 §b) */
+        HaFlap: {
+            /**
+             * Format: int32
+             * @description 창 안의 리스 끊김이 이만큼이면 불안정(2~20, 기본 3)
+             * @default 3
+             */
+            count: number;
+            /** @description 불안정 노드의 켜진 HA VM을 라이브 마이그레이션으로 다른 노드에 미리 옮긴다(기본 아님). */
+            premigrate?: boolean;
+            /**
+             * Format: int64
+             * @description 창(초, 60~86400, 기본 600)
+             * @default 600
+             */
+            window_secs: number;
+        };
         /** @description HA 그룹의 노드 하나 */
         HaGroupNode: {
             /** @description 노드 이름 */
@@ -16075,6 +16118,11 @@ export interface components {
          * @enum {string}
          */
         HaPreviewOutcome: "nothing" | "warn" | "shared" | "leader" | "respond";
+        /**
+         * @description `[ha] profile`: 리스와 watchdog 시간의 묶음(계획 51 §8.1)
+         * @enum {string}
+         */
+        HaProfile: "fast" | "safe";
         /** @description N+1 판정: HA 가능 노드 하나하나가 죽을 때의 결과로 */
         HaReadiness: {
             level: components["schemas"]["ReadinessLevel"];
@@ -16124,8 +16172,203 @@ export interface components {
         HaReserveOff: "none";
         /** @description HA 용량 예약 바꾸기: `"none"`이나 예약 */
         HaReservePatch: components["schemas"]["HaReserveOff"] | components["schemas"]["HaReserve"];
+        /** @description 어떤 장애인지(설계 §5 경우 표) */
+        HaScenario: {
+            /** Format: int64 */
+            back_after_secs?: number;
+            /** @enum {string} */
+            kind: "power_loss";
+            node: string;
+        } | {
+            /** Format: int64 */
+            back_after_secs?: number;
+            /** @enum {string} */
+            kind: "link_cut";
+            node: string;
+        } | {
+            /** @enum {string} */
+            kind: "link_one";
+            node: string;
+        } | {
+            /** Format: int64 */
+            cut_secs: number;
+            /** Format: int64 */
+            gap_secs: number;
+            /** @enum {string} */
+            kind: "flap";
+            node: string;
+            /** Format: int32 */
+            times: number;
+        } | {
+            /** @enum {string} */
+            kind: "shutdown";
+            node: string;
+            reboot: boolean;
+        } | {
+            /** Format: int64 */
+            back_after_secs?: number;
+            /** @enum {string} */
+            kind: "daemon_kill";
+            node: string;
+        } | {
+            /** @enum {string} */
+            kind: "storage_net";
+            node: string;
+        } | {
+            /** @enum {string} */
+            kind: "vm_net";
+            node: string;
+        } | {
+            /** Format: int64 */
+            back_after_secs?: number;
+            /** @enum {string} */
+            kind: "partition";
+            nodes: string[];
+        };
         /** @description API 문서의 `ha` 모양: 옛 bool이나 정책 객체. 읽고 쓰기는 `VmSpec.ha`의 손으로 쓴 serde가 한다. */
         HaSetting: boolean | components["schemas"]["VmHa"];
+        /** @description 추정에 쓴 값(초) — 실측에 따라 다르다. */
+        HaSimAssumptions: {
+            /**
+             * Format: int64
+             * @description 정상 종료 때 게스트 ACPI 종료
+             */
+            acpi_secs: number;
+            /**
+             * Format: int64
+             * @description 죽은 데몬이 다시 등록하기까지(기본)
+             */
+            daemon_restart_secs: number;
+            /**
+             * Format: int64
+             * @description Raft 새 리더 뽑기
+             */
+            election_secs: number;
+            /**
+             * Format: int64
+             * @description 노드 전원이 돌아온 뒤 orbivisord가 등록하기까지
+             */
+            node_boot_secs: number;
+            /**
+             * Format: int64
+             * @description 전원 끄기와 꺼짐 확인
+             */
+            power_off_secs: number;
+            /**
+             * Format: int64
+             * @description 옮긴 VM의 QEMU가 뜨기까지(게스트 부팅 빼고)
+             */
+            vm_start_secs: number;
+        };
+        /** @description 시간 줄의 사건 하나 */
+        HaSimEvent: {
+            /**
+             * Format: int64
+             * @description 장애 시작부터(초)
+             */
+            at_secs: number;
+            kind: components["schemas"]["HaSimEventKind"];
+            node?: string;
+            reason?: string;
+            /** Format: int64 */
+            secs?: number;
+            to?: string;
+            vms?: string[];
+        };
+        /**
+         * @description 시간 줄의 사건 종류
+         * @enum {string}
+         */
+        HaSimEventKind: "fault" | "fault_end" | "lease_lost" | "lease_back" | "lease_loss_recorded" | "self_fence" | "leader_lost" | "leader_elected" | "no_quorum" | "quorum_back" | "power_off_start" | "power_off_confirmed" | "recover" | "recover_waiting" | "start_queued" | "started" | "restart_same_node" | "node_back" | "watchdog_reset" | "daemon_back" | "unstable" | "premigrate" | "shutdown_policy" | "migrate" | "check_failed" | "degraded" | "link_failover" | "double_run_risk";
+        /** @description 계산에 쓴 노드 하나의 시간 */
+        HaSimNode: {
+            /** Format: int64 */
+            fence_after_secs?: number;
+            /** @description 펜싱(없으면 HA VM을 돌리지 않는 노드) */
+            fencing?: components["schemas"]["Fencing"];
+            /** @description 지금 리더 */
+            leader?: boolean;
+            /**
+             * Format: int32
+             * @description 클러스터 링크 수
+             */
+            links: number;
+            name: string;
+            /** @description 전원 끄기 펜싱이 있다(바꿔 보기 포함). */
+            power_fencing: boolean;
+            profile?: components["schemas"]["HaProfile"];
+            /** Format: int64 */
+            recover_after_secs?: number;
+            witness?: boolean;
+        };
+        /**
+         * @description VM 하나의 결과
+         * @enum {string}
+         */
+        HaSimOutcome: "unaffected" | "restarted" | "moved" | "migrated" | "stopped" | "waiting" | "degraded";
+        /** @description 저장하지 않은 설정 값으로 다시 돌려 보기("바꿔 보기") */
+        HaSimOverrides: {
+            /** @description 장애 노드에 전원 끄기 펜싱(IPMI·Redfish 등)이 있다고/없다고 */
+            power_fencing?: boolean;
+            /** @description 모든 HA 노드의 프로필을 이것으로(따로 적은 시간은 없다고 보고, wdmd 시간은 노드가 알린 그대로) */
+            profile?: components["schemas"]["HaProfile"];
+            /** @description 위트니스가 있다고(없으면 하나 더한다)/없다고(있으면 투표에서 뺀다) */
+            witness?: boolean;
+        };
+        /** @description `POST /ha/simulate`의 몸 */
+        HaSimRequest: {
+            /**
+             * Format: int64
+             * @description 볼 시간(초, 30~1800, 기본 300)
+             */
+            horizon_secs?: number;
+            overrides?: components["schemas"]["HaSimOverrides"];
+            scenario: components["schemas"]["HaScenario"];
+        };
+        /** @description `POST /ha/simulate`의 답 */
+        HaSimResponse: {
+            assumptions: components["schemas"]["HaSimAssumptions"];
+            events: components["schemas"]["HaSimEvent"][];
+            /**
+             * Format: int32
+             * @description 요청자가 볼 수 없는 VM이라 이름 없이 뺀 수
+             */
+            hidden_vms?: number;
+            /** Format: int64 */
+            horizon_secs: number;
+            /** Format: int32 */
+            majority: number;
+            nodes: components["schemas"]["HaSimNode"][];
+            overrides: components["schemas"]["HaSimOverrides"];
+            /** @description 장애 동안 과반수 쪽이 남는다 */
+            quorum_kept: boolean;
+            scenario: components["schemas"]["HaScenario"];
+            vms: components["schemas"]["HaSimVm"][];
+            /**
+             * Format: int32
+             * @description 투표 멤버 수(위트니스 포함, 바꿔 보기 포함)와 과반수
+             */
+            voters: number;
+            /** @description 실제와 다를 수 있는 점 */
+            warnings?: string[];
+        };
+        /** @description VM 하나 */
+        HaSimVm: {
+            /**
+             * Format: int64
+             * @description 꺼져 있던 시간의 합(초, QEMU가 다시 뜰 때까지 — 게스트 부팅은 따로). 끝까지 꺼져 있으면 볼 시간 끝까지.
+             */
+            down_secs: number;
+            /** @description 끝 노드(바뀌었으면) */
+            end_node?: string;
+            ha: boolean;
+            name: string;
+            /** @description 장애 전 노드 */
+            node: string;
+            outcome: components["schemas"]["HaSimOutcome"];
+            /** Format: uuid */
+            vm: string;
+        };
         /**
          * @description HA가 VM을 어떻게 다루는지.
          * @enum {string}
@@ -19120,6 +19363,11 @@ export interface components {
                     /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                     ha?: components["schemas"]["NodeHa"];
                     /**
+                     * @description 이 노드의 HA 프로필(계획 117 §c): 실제 프로필, 링크 수로 고른 기본값인지, wdmd 시간. 노드가 등록할 때 쓴다(펜싱이
+                     *     꺼졌으면·위트니스·옛 노드는 없음). 장애 미리보기가 프로필을 바꿔 셀 때 쓴다. 옛 노드는 무시한다.
+                     */
+                    ha_profile?: components["schemas"]["NodeHaProfile"];
+                    /**
                      * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
                      *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
                      */
@@ -19143,6 +19391,11 @@ export interface components {
                      *     일부러 뺀 포트를 지운다. 옛 노드는 무시한다.
                      */
                     known_ports?: components["schemas"]["KnownPort"][];
+                    /**
+                     * @description 리더가 본 이 노드의 최근 리스 끊김 시각(유닉스 초, 오래된 것부터, 플랩 창 안의 것만 — 계획 117 §b). 리더가 쓰고 노드
+                     *     등록은 지키며 이어 간다. 옛 노드는 무시한다.
+                     */
+                    lease_losses?: number[];
                     /**
                      * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
                      *     무시한다.
@@ -19215,6 +19468,8 @@ export interface components {
                      *     None).
                      */
                     underlay?: string;
+                    /** @description 불안정 표시(계획 117 §b): 플랩 창 안의 리스 끊김이 문턱 이상이다. 리더가 쓰고 지운다(경보 `node_unstable`). */
+                    unstable?: components["schemas"]["NodeUnstable"];
                     /**
                      * @description 이 노드의 APT 업데이트 확인 결과. 업데이트가 켜진 노드는 등록할 때 `Some`(아직 확인 전이면
                      *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
@@ -22013,6 +22268,17 @@ export interface components {
              */
             recover_after_secs: number;
         };
+        /** @description 노드가 알리는 HA 프로필(`NodeStatus.ha_profile`, 계획 117 §c) */
+        NodeHaProfile: {
+            /** @description `[ha] profile`을 적지 않아 링크 수로 골랐다. */
+            default?: boolean;
+            /** @description `fence_after_secs`·`watchdog_timeout_secs`를 따로 적어 프로필 값을 이겼다. */
+            overridden?: boolean;
+            /** @description 실제 프로필(`[ha] profile`, 적지 않았으면 링크 수로 고른 것) */
+            profile: components["schemas"]["HaProfile"];
+            /** @description watchdog를 wdmd로 쓰면 그 시간 */
+            wdmd?: components["schemas"]["WdmdTimes"];
+        };
         /** @description `GET /nodes/{key}/hardware` */
         NodeHardwareInfo: {
             /** @description 노드 상태의 요약(부품별 건강 단계 — 값 없음). 없으면 아직 모른다(옛 노드·macOS·위트니스·읽기 전). */
@@ -22749,6 +23015,11 @@ export interface components {
             /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
             ha?: components["schemas"]["NodeHa"];
             /**
+             * @description 이 노드의 HA 프로필(계획 117 §c): 실제 프로필, 링크 수로 고른 기본값인지, wdmd 시간. 노드가 등록할 때 쓴다(펜싱이
+             *     꺼졌으면·위트니스·옛 노드는 없음). 장애 미리보기가 프로필을 바꿔 셀 때 쓴다. 옛 노드는 무시한다.
+             */
+            ha_profile?: components["schemas"]["NodeHaProfile"];
+            /**
              * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
              *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
              */
@@ -22772,6 +23043,11 @@ export interface components {
              *     일부러 뺀 포트를 지운다. 옛 노드는 무시한다.
              */
             known_ports?: components["schemas"]["KnownPort"][];
+            /**
+             * @description 리더가 본 이 노드의 최근 리스 끊김 시각(유닉스 초, 오래된 것부터, 플랩 창 안의 것만 — 계획 117 §b). 리더가 쓰고 노드
+             *     등록은 지키며 이어 간다. 옛 노드는 무시한다.
+             */
+            lease_losses?: number[];
             /**
              * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
              *     무시한다.
@@ -22844,6 +23120,8 @@ export interface components {
              *     None).
              */
             underlay?: string;
+            /** @description 불안정 표시(계획 117 §b): 플랩 창 안의 리스 끊김이 문턱 이상이다. 리더가 쓰고 지운다(경보 `node_unstable`). */
+            unstable?: components["schemas"]["NodeUnstable"];
             /**
              * @description 이 노드의 APT 업데이트 확인 결과. 업데이트가 켜진 노드는 등록할 때 `Some`(아직 확인 전이면
              *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
@@ -22978,6 +23256,19 @@ export interface components {
             /** @description 판정 까닭(영어) */
             reason?: string;
             verdict: components["schemas"]["TrustVerdict"];
+        };
+        /** @description 불안정 표시(`NodeStatus.unstable`, 계획 117 §b) */
+        NodeUnstable: {
+            /**
+             * Format: int32
+             * @description 지금 창 안의 리스 끊김 수
+             */
+            losses: number;
+            /**
+             * Format: int64
+             * @description 문턱을 넘은 때(유닉스 초)
+             */
+            since: number;
         };
         /** @description 노드의 APT 업데이트 확인 결과(`apt-get -s dist-upgrade`가 올릴 패키지) */
         NodeUpdates: {
@@ -26806,6 +27097,11 @@ export interface components {
                 /** @description 이 노드의 HA 펜싱. None이면 펜싱이 꺼져 HA VM을 돌리지 않는다(위트니스는 늘 None). */
                 ha?: components["schemas"]["NodeHa"];
                 /**
+                 * @description 이 노드의 HA 프로필(계획 117 §c): 실제 프로필, 링크 수로 고른 기본값인지, wdmd 시간. 노드가 등록할 때 쓴다(펜싱이
+                 *     꺼졌으면·위트니스·옛 노드는 없음). 장애 미리보기가 프로필을 바꿔 셀 때 쓴다. 옛 노드는 무시한다.
+                 */
+                ha_profile?: components["schemas"]["NodeHaProfile"];
+                /**
                  * @description 이 노드의 하드웨어 요약(계획 82 §7.2 — 부품별 건강 단계, 값은 없음). 노드의 하드웨어 수집기가 바뀔 때만, 모든 노드가
                  *     `hardware-health`를 알릴 때만 쓴다. 없으면(옛 노드·macOS·위트니스·아직 읽지 않음) 모른다. 옛 노드는 무시한다.
                  */
@@ -26829,6 +27125,11 @@ export interface components {
                  *     일부러 뺀 포트를 지운다. 옛 노드는 무시한다.
                  */
                 known_ports?: components["schemas"]["KnownPort"][];
+                /**
+                 * @description 리더가 본 이 노드의 최근 리스 끊김 시각(유닉스 초, 오래된 것부터, 플랩 창 안의 것만 — 계획 117 §b). 리더가 쓰고 노드
+                 *     등록은 지키며 이어 간다. 옛 노드는 무시한다.
+                 */
+                lease_losses?: number[];
                 /**
                  * @description 잠금 모드에 맞춘 결과(계획 104 §2.3). 설정이 `off`이고 비상 해제·오류가 없으면 없다(macOS도). 바뀔 때만 쓴다. 옛 노드는
                  *     무시한다.
@@ -26901,6 +27202,8 @@ export interface components {
                  *     None).
                  */
                 underlay?: string;
+                /** @description 불안정 표시(계획 117 §b): 플랩 창 안의 리스 끊김이 문턱 이상이다. 리더가 쓰고 지운다(경보 `node_unstable`). */
+                unstable?: components["schemas"]["NodeUnstable"];
                 /**
                  * @description 이 노드의 APT 업데이트 확인 결과. 업데이트가 켜진 노드는 등록할 때 `Some`(아직 확인 전이면
                  *     빈 값)이고, 꺼진 노드(위트니스, macOS 등)와 옛 노드는 None이다.
@@ -27223,6 +27526,11 @@ export interface components {
                  *     먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).
                  */
                 gpu_policy?: components["schemas"]["GpuMovePolicy"];
+                /**
+                 * @description 플랩 감지(계획 117 §b): 창 안의 리스 끊김이 문턱 이상인 노드를 불안정으로 표시하고, 고르면 그 노드의 HA VM을 미리
+                 *     옮긴다. 없으면 기본값(10분에 3번, 미리 옮기지 않음)이고 쓰지 않는다.
+                 */
+                ha_flap?: components["schemas"]["HaFlap"];
                 /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
                 ha_reserve?: components["schemas"]["HaReserve"];
                 /**
@@ -28961,6 +29269,11 @@ export interface components {
              */
             gpu_policy?: components["schemas"]["GpuMovePolicy"];
             /**
+             * @description 플랩 감지(계획 117): 창(`window_secs`, 60~86400) 안의 리스 끊김이 `count`(2~20) 이상이면 노드를 불안정으로 표시하고,
+             *     `premigrate`면 그 노드의 HA VM을 미리 옮긴다. 통째로 둔다(기본값이면 지운다). 모든 노드가 `ha-flap`을 알아야 한다.
+             */
+            ha_flap?: components["schemas"]["HaFlap"];
+            /**
              * @description HA 복구를 위해 비워 둘 용량: `{"nodes": N}`(메모리가 가장 큰 노드 N대, 1~8), `{"percent": P}`(1~90),
              *     `"none"`(예약 없음). HA VM을 켤 때 넘으면 409 `ha_capacity`다.
              */
@@ -29077,6 +29390,11 @@ export interface components {
              *     먼저다. 없으면 `block`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는 기능 `gpu-default-policy`가 모두 있을 때만 받는다).
              */
             gpu_policy?: components["schemas"]["GpuMovePolicy"];
+            /**
+             * @description 플랩 감지(계획 117 §b): 창 안의 리스 끊김이 문턱 이상인 노드를 불안정으로 표시하고, 고르면 그 노드의 HA VM을 미리
+             *     옮긴다. 없으면 기본값(10분에 3번, 미리 옮기지 않음)이고 쓰지 않는다.
+             */
+            ha_flap?: components["schemas"]["HaFlap"];
             /** @description HA 복구를 위해 비워 두는 용량. 없으면 예약하지 않고(`none`), 쓰지 않아 옛 노드도 설정을 계속 푼다. */
             ha_reserve?: components["schemas"]["HaReserve"];
             /**
@@ -30718,6 +31036,11 @@ export interface components {
             kind: "node-power-off";
             method?: components["schemas"]["FenceKind"];
             reason: string;
+        } | {
+            /** @enum {string} */
+            kind: "node-lease-lost";
+            /** Format: int64 */
+            secs: number;
         } | {
             /** @enum {string} */
             kind: "node-standby";
@@ -34040,6 +34363,19 @@ export interface components {
              * @description 깨우기 시작부터 깨어나기까지(초)
              */
             secs: number;
+        };
+        /** @description wdmd(sanlock의 watchdog 데몬)의 시간(`wdmd_status`, 계획 109) */
+        WdmdTimes: {
+            /**
+             * Format: int64
+             * @description wdmd가 장치에 정한 제한 시간(초) — 쓰다듬기가 멈춘 뒤 이만큼 지나면 노드가 재시작된다.
+             */
+            fire_timeout_secs: number;
+            /**
+             * Format: int64
+             * @description wdmd가 클라이언트 기한을 보고 장치를 쓰다듬는 간격(초)
+             */
+            test_interval_secs: number;
         };
         WebauthnUser: {
             displayName: string;
@@ -41959,6 +42295,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    simulate_ha: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HaSimRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HaSimResponse"];
                 };
             };
             "4XX": {

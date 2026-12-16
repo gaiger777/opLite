@@ -56,7 +56,7 @@ Node `status.ha`(`{"fencing": "watchdog"|"process", "recover_after_secs": …, "
 # /etc/orbivisor/orbivisord.toml (노드마다, 생략하면 아래 기본값)
 [ha]
 fencing = "watchdog"              # watchdog | process | off (기본: Linux watchdog, macOS off)
-profile = "fast"                  # fast(10·10초) | safe(30·30초, 계획 51 전의 값)
+# profile = "fast"                # fast(10·10초) | safe(30·30초). 적지 않으면 클러스터 링크가 둘 이상이면 fast, 하나면 safe
 watchdog_device = "/dev/watchdog" # Linux watchdog 장치(하드웨어 또는 softdog)
 # watchdog_timeout_secs = 10      # 장치에 정하는 제한 시간(5~3600초, WDIOC_SETTIMEOUT). 적으면 프로필을 이긴다.
 # fence_after_secs = 10           # 마지막 리스 갱신 뒤 이만큼 지나면 HA VM을 끈다(1초 이상). 적으면 프로필을 이긴다.
@@ -69,11 +69,17 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
 
   | 프로필 | `fence_after_secs` | `watchdog_timeout_secs` | 리스 갱신 | `recover_after_secs`(watchdog) | (process) |
   |---|---|---|---|---|---|
-  | `fast`(기본) | 10 | 10 | 1초 | 22초 | 12초 |
-  | `safe` | 30 | 30 | 2초 | 62초 | 32초 |
+  | `fast`(링크 둘 이상의 기본) | 10 | 10 | 1초 | 22초 | 12초 |
+  | `safe`(링크 하나의 기본) | 30 | 30 | 2초 | 62초 | 32초 |
 
-  **업그레이드하면 `[ha]`에 `profile`도 두 값도 적지 않은 노드는 `fast`가 된다**(계획 51 전에는 30·30초, 복구 65초).
-  짧은 리스는 잠깐의 망 끊김이나 멈칫한 데몬에도 펜싱한다. 클러스터 망이 불안하거나 아래 경고가 뜨면 옛 동작
+  wdmd를 거치는 노드(Rocky·RHEL의 sanlock 환경)는 wdmd 시간이 더해진다: `fast` 92초, `safe` 112초(계획 109).
+
+  **기본 프로필은 클러스터 링크 수로 정한다(계획 117).** `[ha]`에 `profile`을 적지 않으면 `cluster_addresses`가 둘 이상인
+  노드는 `fast`, 하나뿐인 노드는 `safe`다. 링크가 하나면 스위치 포트 하나의 잠깐 끊김이 곧 펜싱이므로 느슨한 쪽이 기본이다.
+  `profile`이나 두 값을 적은 노드는 그대로다. 노드는 고른 프로필과 그것이 기본인지(`status.ha_profile`)를 알린다.
+  **업그레이드 영향:** `[ha]`에 아무것도 적지 않은 단일 링크 노드는 10·10초에서 30·30초가 된다(복구 22초 → 62초, wdmd 92초 →
+  112초). 계속 `fast`를 원하면 `profile = "fast"`를 적는다(그러면 아래 시작 경고가 뜬다). 링크가 둘 이상인 노드는 바뀌지 않는다.
+  짧은 리스는 잠깐의 망 끊김이나 멈칫한 데몬에도 펜싱한다. 클러스터 망이 불안하거나 아래 경고가 뜨면
   `profile = "safe"`를 둔다. 실제로 잰 복구 시간(이 Mac, `fast` + process 펜싱, 디스크 없는 VM): kill -9 약 12초, 망 끊기 약
   12초, SIGSTOP 약 13초(리스 끊김부터 다른 노드의 QEMU 시작까지, 게스트 부팅은 따로). 값을 키워(`fast` → `safe` 등) 다시 띄운
   노드는 새 값을 노드 기록(`status.ha`)에 쓰기 전에는 HA VM을 켜거나 도는 HA VM에 붙지 않는다(리더가 옛 짧은
@@ -320,6 +326,81 @@ sudo kill -TERM "$(pidof orbivisord)"; sleep 15; cat /sys/class/watchdog/watchdo
 #    "fenced: lost the cluster majority"로 꺼지고 Triggered는 없다. 풀면 리스가 돌아와 다시 켜진다.
 sudo modprobe -r softdog                                        # 끝나면
 ```
+
+## 장애마다 무슨 일이 일어나나(경우 표)
+
+아래 시간은 `fast` 프로필(`fence_after` 10초, `recover_after` 22초, watchdog 장치를 직접 쓸 때)이다. 노드마다 실제 값은
+`status.ha`에 있고, 웹 **가용성 → 장애 미리보기**가 지금 클러스터의 값으로 같은 표를 시간 줄로 보여 준다(아래 "장애 미리보기").
+실험실(svc01·svc02, wdmd 92초)에서 잰 값은 `docs/reliability.md` "HA 경우 표 실측(계획 117)"이다.
+
+| # | 장애 | 일어나는 일 |
+|---|---|---|
+| 1 | 노드 전원 끊김 | 리더가 `recover_after`(22초, wdmd 92초) 뒤 HA VM을 다른 노드에서 켠다. 전원 끄기 펜싱이 있으면 `fence_after`(10초)에 끄고 꺼짐을 확인하는 즉시 옮긴다. HA 아닌 VM은 그 노드가 돌아올 때까지 꺼져 있고, 돌아오면 그 노드가 원하는 상태대로 다시 켠다 |
+| 2 | 관리망 선이 계속 빠짐 | 그 노드가 10초에 자기 HA VM을 끄고(자기 펜싱), 리더가 22초에 다른 노드에서 켠다. HA 아닌 VM은 그 노드에서 계속 돈다. 전원 끄기 펜싱이 있으면 리더가 10초에 노드 전원을 끄고 곧바로 옮긴다(HA 아닌 VM도 꺼진다) |
+| 3 | 10초 안에 다시 꽂음 | 아무 일 없다. `fence_after`의 절반(5초) 넘게 끊겼으면 리더가 "리스 N초 끊김" 기록 작업(`node-lease-lost`)을 남겨 홈 "지난 24시간"에 보인다 |
+| 4 | 10~22초 사이에 다시 꽂음 | 노드가 10초에 HA VM을 끄고, 리스가 돌아오면 같은 노드에서 다시 켠다(리더는 아직 옮기지 않았다). 전원 끄기 펜싱이 있으면 10초에 꺼지므로 #2와 같다 |
+| 5 | 22초 넘어 다시 꽂음 | 리더가 이미 다른 노드에서 켰다. 돌아온 노드는 옮겨 간 VM을 켜지 않는다(배정이 바뀐 것을 본 뒤에만 켜기 때문) |
+| 6 | 잠깐 끊김이 되풀이(플랩) | 끊김마다 #3과 같고, 10분 안에 3번이면 노드를 "불안정"으로 표시하고 경보 `default-node-unstable`을 낸다(아래 "플랩 감지"). 미리 옮기기를 켜면 그 노드의 HA VM을 라이브로 옮긴다 |
+| 7 | 정상 재부팅·종료 | 설정 `shutdown_policy` 기본 `conditional`: **재부팅이면 freeze**(HA VM을 끄고 그 노드에 묶어 둠 — 돌아오면 그 노드에서 켬, 리더는 옮기지 않음), **전원 끄기면 failover**(HA VM을 끄고 리더가 마지막 갱신 + `recover_after`에 다른 노드에서 켬). `migrate`는 비우기(라이브)부터 한다 |
+| 8 | orbivisord만 죽음 | systemd가 2초 뒤 다시 띄우고(`Restart=on-failure`) 다시 뜬 데몬이 도는 HA VM에 그대로 붙는다 — 보통 아무 일 없다. watchdog 시간 안에 못 뜨면 노드가 재시작되어 #1이 된다. 다시 등록까지 `fence_after`를 넘기고 전원 끄기 펜싱이 있으면 리더가 전원을 끈다. `process` 펜싱이면 리더가 옮긴 VM과 옛 VM이 함께 돌 수 있다(시험용) |
+| 9 | 리더 노드 장애 | 새 리더 선출(실측 3~7초) 뒤 새 리더가 임기 시작부터 리스를 다시 센다: 복구 = 선출 + `recover_after` |
+| 10 | 스토리지망만 끊김 | 리스는 관리망만 본다. 스토리지 역할 HA 검사가 있으면 기다릴 시간(기본 10초) 뒤 그 풀에 디스크가 있는 HA VM을 다른 노드에서 다시 켠다(역할 기본). 검사가 없으면 VM은 I/O 오류인 채 돈다 |
+| 11 | VM망만 끊김 | VM 역할 HA 검사가 있으면 기다릴 시간 뒤 그 망에 NIC가 있는 HA VM을 라이브로 옮긴다(역할 기본). 없으면 VM은 망이 끊긴 채 돈다 |
+| 12 | 노드 둘, 위트니스 없음, 둘 사이 끊김 | 어느 쪽도 과반수가 아니다. 두 노드 모두 10초에 HA VM을 끄고 리더가 없어 아무도 옮기지 않는다. 선이 돌아오면 같은 노드에서 다시 켠다. 위트니스를 두면 위트니스 쪽이 과반수다 |
+| 13 | 넷이 2:2로 갈림 | #12와 같다(어느 쪽도 과반수 아님) |
+| 14 | 클러스터 링크 둘 가운데 하나만 끊김 | 0.4초 연속 실패면 다른 링크로 넘어간다(`LINK_DEAD_AFTER`) — 리스는 끊기지 않는다 |
+
+전원 끄기 펜싱은 리더 자신의 리스가 새로울 때만 한다(리더도 HA 노드여야 한다 — 고립된 리더가 남을 끄지 않게).
+
+### 플랩 감지
+
+리더는 노드의 리스가 그 노드 `fence_after`의 절반(최소 1초) 넘게 끊겼다가 돌아오면 끊김 하나로 센다(그동안 리더 자신의 리스가
+새로웠을 때만 — 리더 쪽 멈춤을 노드 탓으로 세지 않는다). 끊김마다 기록 작업 `node-lease-lost { secs }`를 남기고, 최근 끊김의
+시각을 노드 상태 `status.lease_losses`에 적는다(리더가 바뀌어도 남는다). 창 안의 끊김이 문턱 이상이면 `status.unstable { since,
+losses }`가 생기고, 창 하나 동안 끊김이 없어 문턱 아래로 내려가면 지운다. 경보 조건 `node_unstable`(리더 평가)과 기본 안전 규칙
+`default-node-unstable`(warning)이 있다.
+
+```bash
+# 문턱·창·미리 옮기기(기본: 3번, 600초, 끔 — 기본값은 저장하지 않는다)
+curl -X PATCH .../api/v1/settings -H 'If-Match: 12' \
+  -d '{"ha_flap": {"count": 3, "window_secs": 600, "premigrate": true}}'
+```
+
+`premigrate`면 리더가 불안정 노드의 켜진 HA VM을 다른 노드로 라이브 마이그레이션한다(노드마다 한 번에 하나 — 그 노드에
+마이그레이션 중인 VM이 있거나 방금(60초 안) 시작했으면 다음 것을 시작하지 않는다). 모든 노드가 기능 `ha-flap`을 알 때만 세고 기록하며, 섞인 판에서는 `ha_flap` 설정과 `node_unstable` 규칙 만들기가
+**409** `cluster_upgrading`이다.
+
+### 장애 미리보기
+
+`POST /api/v1/ha/simulate`(루트 `cluster.read`, 읽기 전용)는 위 표의 장애 하나를 지금 클러스터 상태의 사본에 넣고, 리더가 실제로 쓰는
+판단 함수(리스 나이·`recover_after`·준비된 노드·전원 끄기 조건과 임기당 한도·복구 차례와 대상 고르기·HA 예비·동시 시작 수·플랩 셈)를
+1초 틱의 모의 시계로 돌려 사건 시간 줄과 VM마다의 결과를 돌려준다. 노드 쪽 동작(자기 펜싱, 리스가 돌아오면 같은 노드에서 다시 켜기,
+데몬이 없을 때 watchdog 재시작)은 노드가 알린 `fence_after_secs`·`recover_after_secs`에서 센다.
+
+```bash
+curl -X POST .../api/v1/ha/simulate -d '{
+  "scenario": {"kind": "link_cut", "node": "svc02", "back_after_secs": 15},
+  "overrides": {"profile": "safe", "power_fencing": true, "witness": true},
+  "horizon_secs": 300
+}'
+# events: [{"at_secs":0,"kind":"fault","node":"svc02"}, {"at_secs":30,"kind":"power_off_start","node":"svc02"}, ...]
+# vms:    [{"name":"db","outcome":"moved","end_node":"svc01","down_secs":36}, ...]
+```
+
+- 경우(`scenario.kind`): `power_loss`·`link_cut`(`back_after_secs`로 #2~#5)·`link_one`·`flap`(`cut_secs`·`gap_secs`·`times` 1~20)·
+  `shutdown`(`reboot`)·`daemon_kill`·`storage_net`·`vm_net`·`partition`(`nodes`, #12·#13). 리더 노드를 고르면 #9다.
+- 바꿔 보기(`overrides`, 저장하지 않음): `profile`(노드 등록과 같은 셈으로 시간을 다시 냄), 장애 노드의 `power_fencing`,
+  `witness`(투표에 위트니스 하나를 더하거나 뺌).
+- 결과의 VM: `unaffected`·`restarted`(같은 노드)·`moved`·`migrated`(라이브, 멈춤 없음)·`stopped`·`waiting`(놓을 곳 없음)·`degraded`.
+  볼 수 없는 VM은 이름 없이 `hidden_vms` 수로만 보인다.
+- 실측에 따라 다른 값은 상수로 두고 `assumptions`에 싣는다: 선출 5초, 끄기 확인 3초, QEMU 시작 3초, 노드 부팅 60초, 게스트 종료
+  10초, 데몬 재시작 7초. 게스트 OS 부팅, 대상 노드의 HA 검사, 디스크 잠금 대기는 넣지 않는다.
+- 400: 모르는 노드, `horizon_secs` 30~1800 밖. 409 `cluster_upgrading`: 온라인 노드 가운데 `ha-flap`을 모르는 노드가 있음. 429
+  `simulation_busy`: 시뮬레이션이 이미 돌고 있음.
+
+웹 **가용성 → 장애 미리보기**는 노드를 고르면 그 노드의 펜싱 시간으로 경우 카드를 채우고(잠깐 끊김 = `fence_after`의 절반, 펜싱과
+복구 사이 = 둘의 가운데), 시간 줄을 문장으로, VM마다 결과를 칩으로 보인다. "바꿔 보기"의 세 칸(HA 프로필, 전원 끄기 펜싱, 위트니스)을
+바꾸면 곧바로 다시 센다.
 
 ## 위트니스 노드
 

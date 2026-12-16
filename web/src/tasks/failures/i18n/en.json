@@ -388,6 +388,10 @@
       "cause": "The original (failed) site is back.",
       "fix": "Plan a failback on the recovery plan page; make sure the same VMs do not run on both sites."
     },
+    "node_unstable": {
+      "cause": "The leader saw this node lose its cluster lease repeatedly within the flap window (a flapping link, switch port or NIC). The losses were too short to fence, but the next one may not be.",
+      "fix": "Check the node's cluster links (cables, switch ports, bond) on the node page. The mark clears by itself when no loss happens for a whole window; turn on pre-migration (cluster setting ha_flap.premigrate) to live-migrate HA VMs off unstable nodes automatically."
+    },
     "node_joined": {
       "cause": "A node joined the cluster (whoever used the join token holds node-root power).",
       "fix": "Check that the join was planned. If you do not know the node, remove it on the Nodes page and do not issue more join tokens. The alert clears by itself after an hour."

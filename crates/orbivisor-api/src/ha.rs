@@ -753,7 +753,10 @@ async fn tick(
         .as_ref()
         .map(|s| s.spec.placement().policy)
         .unwrap_or_default();
-    let flap = settings.as_ref().map(|s| s.spec.ha_flap()).unwrap_or_default();
+    let flap = settings
+        .as_ref()
+        .map(|s| s.spec.ha_flap())
+        .unwrap_or_default();
     let reserve = settings.and_then(|s| s.spec.ha_reserve);
     let scorer = Scorer {
         loads: &loads,
@@ -920,7 +923,11 @@ fn flap_ages(
         .filter_map(|n| {
             let ha = n.status.ha?;
             let after = Duration::from_secs(ha.fence_after_secs.unwrap_or(ha.recover_after_secs));
-            Some((n.id, lease_age(now, b, leases, n.id), crate::flap::loss_after(after)))
+            Some((
+                n.id,
+                lease_age(now, b, leases, n.id),
+                crate::flap::loss_after(after),
+            ))
         })
         .collect()
 }

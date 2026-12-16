@@ -146,6 +146,8 @@ export function describeTask(
   const arch = op.kind === "cpu-baseline" ? op.arch : undefined;
   const previous = op.kind === "cpu-baseline" ? (op.previous ?? t("cpu.none")) : undefined;
   const current = op.kind === "cpu-baseline" ? (op.current ?? t("cpu.none")) : undefined;
+  // 리스 끊김 기록(계획 117 — 플랩 셈)의 끊긴 시간
+  const secs = op.kind === "node-lease-lost" ? op.secs : undefined;
   // 묶음 적용(계획 73)은 "YAML 적용 — 묶음 web-prod"(계획 77-7 — "web-prod 적용"이 무엇인지 몰랐다). 묶음 없는 적용
   // (되돌리기 계획)은 그대로.
   const key = op.kind === "apply" && op.set ? "apply-set" : op.kind;
@@ -168,6 +170,7 @@ export function describeTask(
     arch,
     previous,
     current,
+    secs,
     defaultValue: `${op.kind} ${target}`,
   });
 }

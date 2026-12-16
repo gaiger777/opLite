@@ -133,6 +133,7 @@ it.each([
   ["/ha-checks", "infra", "availability"],
   ["/placement-rules", "infra", "availability"],
   ["/placement", "infra", "availability"],
+  ["/ha-preview", "infra", "availability"],
   ["/backups", "protect", "backups"],
   ["/backups/b1/files", "protect", "backups"],
   ["/backup-jobs", "protect", "backups"],

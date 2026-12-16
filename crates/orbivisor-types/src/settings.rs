@@ -332,7 +332,10 @@ pub struct HaFlap {
     pub count: u32,
     /// 창(초, 60~86400, 기본 600)
     #[serde(default = "default_flap_window")]
-    #[cfg_attr(feature = "openapi", schema(default = 600, minimum = 60, maximum = 86400))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(default = 600, minimum = 60, maximum = 86400)
+    )]
     pub window_secs: u64,
     /// 불안정 노드의 켜진 HA VM을 라이브 마이그레이션으로 다른 노드에 미리 옮긴다(기본 아님).
     #[serde(default)]

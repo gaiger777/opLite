@@ -11,6 +11,13 @@
   power  대상 노드에서 sysrq `b`(sync 없는 즉시 재설정 — 전원 뽑기와 같음, 기계는 저절로 다시 부팅). `poweroff`는 쓰지 않는다.
   net    대상 노드에 nft 표 `inet orbivisor_fault`로 다른 클러스터 멤버와 오가는 패킷을 모두 버림(먼저 systemd 타이머로 풀기를 예약).
   disk   대상 노드의 루프 파일 위 dm 장치(`orbivisor-fault`)에 둔 시험 풀의 VM 데이터 디스크에 EIO를 넣음(dm `error` 표).
+  HA 경우 표(계획 117 — 회차마다 먼저 `POST /ha/simulate`로 예측을 받아 실제 결과와 비교, 보고의 `preview`):
+  flap_short   `fence_after`의 절반 남짓 끊음(#3 — 아무 일 없음, 리스 끊김 기록)
+  flap_mid     `fence_after`와 `recover_after` 사이 끊음(#4 — 같은 노드에서 다시 켬)
+  pull_long    `recover_after` + 30초 끊음(#5 — 다른 노드에서 켬)
+  flap_repeat  짧은 끊김 셋, 30초 간격(#6 — 불안정 표시)
+  reboot       정상 재부팅(#7 — 기본 conditional은 freeze)
+  daemon_kill  orbivisord SIGKILL(#8 — systemd가 다시 띄움)
 
 실험실을 바꾸는 것: 이름이 `fl-<실행>`으로 시작하는 VM·볼륨·풀·그룹, 대상 노드의 nft 표·systemd 임시 유닛·dm 장치·루프 파일·
 `/var/lib/orbivisor-fault`. 끝나거나 멈추면(SIGINT·SIGTERM) 모두 지운다. `--evacuate`면 대상의 다른 VM을 시작 전에 옮기고 끝에 되돌린다.
@@ -225,6 +232,11 @@ class Writer(threading.Thread):
                 self.failed += 1
             i += 1
             time.sleep(0.02)
+
+
+def uuid_ms(uid):
+    """UUIDv7의 만든 시각(ms)"""
+    return int(uid.replace("-", "")[:12], 16)
 
 
 def group_names(api):
@@ -664,6 +676,151 @@ class Run:
                    and on_target_after is False,
                    {"caught_ms": caught, "ha": m["ha_after_heal"], "qemu_on_target": on_target_after})
         return out
+
+    # ---- HA 경우 표(계획 117): 장애 미리보기의 예측과 실제를 함께 잰다
+    def cut_net(self, secs, tag):
+        """대상을 다른 멤버와 `secs`초 끊고(풀기 타이머 예약) 끊은 시각(ms)을 돌려준다. 풀기는 `heal_net`."""
+        hosts = ", ".join(self.member_hosts)
+        unit = f"fl-heal-{self.run_id}-{tag}"
+        rules = (f"table inet {FAULT_TABLE} {{\n"
+                 f" chain input {{ type filter hook input priority -300; ip saddr {{ {hosts} }} drop; }}\n"
+                 f" chain output {{ type filter hook output priority -300; ip daddr {{ {hosts} }} drop; }}\n}}\n")
+        self.nodes[self.target].root(
+            f"systemd-run --quiet --unit {unit} --on-active={secs + 60} nft delete table inet {FAULT_TABLE}\n"
+            f"nft -f - <<'EOF'\n{rules}EOF\n", timeout=20)
+        return now_ms(), unit
+
+    def heal_net(self, unit):
+        self.nodes[self.target].root(f"nft delete table inet {FAULT_TABLE}; systemctl stop {unit}.timer "
+                                     "2>/dev/null; true", timeout=20, check=False)
+
+    def preview(self, scenario):
+        """`POST /ha/simulate`(살아 남는 노드에 묻는다). 옛 판이면 None."""
+        st, body = self.api().call("POST", "/ha/simulate", {"scenario": scenario, "horizon_secs": 600}, timeout=60)
+        if st != 200:
+            log(f"  preview: {st} {body}")
+            return None
+        return body
+
+    def lease_losses(self, since_ms):
+        """대상의 `node-lease-lost` 기록 작업(초) — `since_ms` 뒤에 만든 것"""
+        out = []
+        for t in items(self.survivor_get("/tasks?limit=200", timeout=30)):
+            op = (t.get("spec") or {}).get("op") or {}
+            if op.get("kind") == "node-lease-lost" and t["spec"].get("target") == self.target_id \
+                    and uuid_ms(t["id"]) >= since_ms - 1000:
+                out.append(op.get("secs"))
+        return out
+
+    def ha_case(self, rnd, case, scenario, fault, settle):
+        """경우 하나: 미리보기 → 장애(`fault()`가 돌려준 시각부터 잼) → `settle`초 동안 HA VM을 지켜 봄 → 실제 결과와 예측 비교."""
+        out = {"scenario": case, "round": rnd, "metrics": {}, "assertions": {}}
+        ha_id = self.ensure_vm_on_target(f"{self.prefix}-ha", True)
+        name = f"{self.prefix}-ha"
+        sim = self.preview(scenario)
+        predicted = next((v for v in (sim or {}).get("vms", []) if v["name"] == name), None)
+        out["preview"] = {"vm": predicted, "events": [e for e in (sim or {}).get("events", [])
+                                                      if not e.get("vms") or name in e["vms"]]}
+        watcher = QemuWatcher(self.nodes[self.target], [ha_id])
+        watcher.start()
+        time.sleep(3)
+        t0 = fault()
+        m = out["metrics"]
+        stopped = None
+        deadline = time.time() + settle
+        while time.time() < deadline:
+            el = now_ms() - t0
+            last = watcher.samples[-1] if watcher.samples else None
+            if last and last[0] > t0:
+                running_here = last[1].get(ha_id, 0) > 0
+                if not running_here and stopped is None:
+                    stopped = el
+                    m["ha_stopped_on_target_ms"] = el
+                if running_here and stopped is not None and "ha_restarted_on_target_ms" not in m:
+                    m["ha_restarted_on_target_ms"] = el
+            v = (self.vm(ha_id) or {}).get("status", {})
+            if "ha_running_elsewhere_ms" not in m and v.get("phase") == "running" and v.get("node") in self.survivor_ids:
+                m["ha_running_elsewhere_ms"] = el
+            time.sleep(1)
+        watcher.close()
+        v = (self.vm(ha_id) or {}).get("status", {})
+        actual = ("moved" if v.get("node") in self.survivor_ids and v.get("phase") == "running"
+                  else "restarted" if "ha_restarted_on_target_ms" in m
+                  else "unaffected" if stopped is None else "stopped")
+        m["outcome"] = actual
+        m["lease_losses"] = self.lease_losses(t0)
+        tnode = self.survivor_get(f"/nodes/{self.target}") or {}
+        m["unstable"] = (tnode.get("status") or {}).get("unstable")
+        want = (predicted or {}).get("outcome")
+        self.check(out, "H1_outcome_matches_preview", None if want is None else actual == want,
+                   {"actual": actual, "preview": want})
+        down = (m.get("ha_running_elsewhere_ms") or m.get("ha_restarted_on_target_ms") or 0) - (stopped or 0)
+        m["down_ms"] = max(0, down) if stopped is not None else 0
+        return out
+
+    def flap_cut(self, secs, tag):
+        t0, unit = self.cut_net(secs, tag)
+        time.sleep(secs)
+        self.heal_net(unit)
+        return t0
+
+    def scenario_flap_short(self, rnd):
+        """#3: `fence_after`의 절반만 끊음 → 아무 일 없음, 리스 끊김 기록 하나"""
+        secs = max(1, self.fence_after // 2 + 1)
+        out = self.ha_case(rnd, "flap_short", {"kind": "link_cut", "node": self.target, "back_after_secs": secs},
+                           lambda: self.flap_cut(secs, f"fs{rnd}"), secs + 30)
+        self.check(out, "H2_lease_loss_recorded", len(out["metrics"]["lease_losses"]) >= 1,
+                   out["metrics"]["lease_losses"])
+        return out
+
+    def scenario_flap_mid(self, rnd):
+        """#4: `fence_after`와 `recover_after` 사이에 돌아옴 → 같은 노드에서 다시 켬(전원 끄기 펜싱이 없을 때)"""
+        secs = (self.fence_after + self.recover_after) // 2
+        return self.ha_case(rnd, "flap_mid", {"kind": "link_cut", "node": self.target, "back_after_secs": secs},
+                            lambda: self.flap_cut(secs, f"fm{rnd}"), secs + 60)
+
+    def scenario_pull_long(self, rnd):
+        """#5: `recover_after` + 30초 끊음 → 다른 노드에서 켬, 돌아온 노드는 켜지 않음"""
+        secs = self.recover_after + 30
+        return self.ha_case(rnd, "pull_long", {"kind": "link_cut", "node": self.target, "back_after_secs": secs},
+                            lambda: self.flap_cut(secs, f"pl{rnd}"), secs + 40)
+
+    def scenario_flap_repeat(self, rnd):
+        """#6: 짧은 끊김 셋(30초 간격) → 불안정 표시"""
+        secs = max(1, self.fence_after // 2 + 1)
+        scenario = {"kind": "flap", "node": self.target, "cut_secs": secs, "gap_secs": 30, "times": 3}
+
+        def fault():
+            t0 = self.flap_cut(secs, f"fr{rnd}a")
+            for k in "bc":
+                time.sleep(30)
+                self.flap_cut(secs, f"fr{rnd}{k}")
+            return t0
+
+        out = self.ha_case(rnd, "flap_repeat", scenario, fault, 40)
+        self.check(out, "H3_unstable", out["metrics"]["unstable"] is not None,
+                   {"losses": out["metrics"]["lease_losses"], "unstable": out["metrics"]["unstable"]})
+        return out
+
+    def scenario_reboot(self, rnd):
+        """#7: 정상 재부팅(기본 conditional = freeze) → 돌아오면 같은 노드에서 켬"""
+        def fault():
+            t0 = now_ms()
+            self.nodes[self.target].root("systemd-run --quiet --on-active=1 systemctl reboot", timeout=20, check=False)
+            return t0
+
+        out = self.ha_case(rnd, "reboot", {"kind": "shutdown", "node": self.target, "reboot": True}, fault, 300)
+        self.wait_until(f"{self.target} back", lambda: self.nodes[self.target].reachable(), 300, every=5)
+        return out
+
+    def scenario_daemon_kill(self, rnd):
+        """#8: orbivisord를 SIGKILL → systemd가 다시 띄우고 HA VM은 그대로"""
+        def fault():
+            t0 = now_ms()
+            self.nodes[self.target].root("systemctl kill -s KILL orbivisord", timeout=20)
+            return t0
+
+        return self.ha_case(rnd, "daemon_kill", {"kind": "daemon_kill", "node": self.target}, fault, 45)
 
     # ---- 디스크
     def disk_teardown_script(self):
