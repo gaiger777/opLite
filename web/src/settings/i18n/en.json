@@ -10,7 +10,10 @@
       "login": "Sign-in & two-factor",
       "certificates": "Certificates",
       "ai": "AI assistant",
-      "subscription": "Subscription"
+      "subscription": "Subscription",
+      "ha": "High availability",
+      "resources": "Resources & CPU",
+      "hardening": "Lockdown & host trust"
     },
     "change": "Change",
     "close": "Close",
@@ -301,6 +304,10 @@
       "realmsShort": "The same for users of these sign-in realms. OIDC leaves it to the identity provider.",
       "rpShort": "The domain passkeys are bound to. Usually left empty.",
       "rpAuto": "Host name in the address bar"
-    }
+    },
+    "changed": "Changed",
+    "changedOnly": "Changed only",
+    "changedNone": "Everything on this page is at its default.",
+    "chapterEmpty": "Nothing to set here yet: these settings appear once every node supports them."
   }
 }

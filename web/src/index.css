@@ -229,6 +229,12 @@ html[data-density="compact"] {
 }
 
 /* 설명 보기 끔(lib/guides.ts, 계획 110-1): 화면 소개 띠와 빈 상태 그림을 감추고 빈 상태를 짧게. ⓘ 도움말은 남는다. */
+/* 설정 "바꾼 것만"(계획 110-9): 기본값과 다른 줄(`data-setting-changed`)만, 그런 줄이 없는 카드는 통째로 감춘다 */
+[data-only-changed] [data-setting]:not([data-setting-changed]),
+[data-only-changed] [data-settings-card]:not(:has([data-setting-changed])) {
+  display: none;
+}
+
 html[data-guides="off"] [data-page-intro],
 html[data-guides="off"] [data-slot="empty-state"] [data-slot="diagram"] {
   display: none;

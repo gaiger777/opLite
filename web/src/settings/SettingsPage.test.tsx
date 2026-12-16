@@ -171,16 +171,11 @@ it("saves the changed cards in order and shows which one failed", async () => {
   );
   renderPage(<SettingsPage />);
   const monitoring = await card("Monitoring");
-  // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다.
+  // 화면 아래 카드부터 고쳐도 저장은 위에서 아래 차례다(고가용성은 계획 110-9부터 다른 장).
   await userEvent.click(within(monitoring).getByRole("switch", { name: "Prometheus" }));
-  const ha = await card("High availability");
-  await userEvent.click(within(ha).getByRole("button", { name: "Change HA VMs on host shutdown" }));
-  await userEvent.selectOptions(within(ha).getByLabelText("HA VMs on host shutdown"), "migrate");
   const updates = await card("Updates");
   await userEvent.click(within(updates).getByRole("radio", { name: /^Testing/ }));
-  expect(bar()).toHaveTextContent(
-    "3 changes — Update channel, HA VMs on host shutdown, Prometheus",
-  );
+  expect(bar()).toHaveTextContent("2 changes — Update channel, Prometheus");
   await saveAll();
   expect(await within(monitoring).findByRole("alert")).toHaveTextContent(
     "The cluster is being upgraded: node-b does not support metrics-history",
@@ -188,11 +183,10 @@ it("saves the changed cards in order and shows which one failed", async () => {
   // 카드마다 PATCH 하나, 앞 저장의 revision을 이어 쓴다.
   expect(sent).toEqual([
     { ifMatch: "0", body: { updates: { channel: "testing" } } },
-    { ifMatch: "1", body: { shutdown_policy: "migrate" } },
-    { ifMatch: "2", body: { prometheus: { enabled: true } } },
+    { ifMatch: "1", body: { prometheus: { enabled: true } } },
   ]);
   expect(within(bar()).getByRole("alert")).toHaveTextContent(
-    "Could not save: Monitoring. See the error on the card. Updates, High availability saved.",
+    "Could not save: Monitoring. See the error on the card. Updates saved.",
   );
   expect(bar()).toHaveTextContent("1 change — Prometheus");
   expect(within(updates).queryByText("Not saved")).not.toBeInTheDocument();
@@ -542,7 +536,7 @@ it("changes the shutdown policy and shows the default when none is saved", async
       });
     }),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const ha = await card("High availability");
   const row = ha.querySelector<HTMLElement>('[data-setting="shutdown"]')!;
   // 기본(conditional)은 저장하지 않으므로 없으면 기본이다.
@@ -578,7 +572,7 @@ it("says the cluster is upgrading when old nodes do not know shutdown policies",
       ),
     ),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const ha = await card("High availability");
   await userEvent.click(within(ha).getByRole("button", { name: "Change HA VMs on host shutdown" }));
   await userEvent.selectOptions(within(ha).getByLabelText("HA VMs on host shutdown"), "freeze");
@@ -609,7 +603,7 @@ it("reserves HA capacity, sets the concurrent starts and refuses bad input", asy
       });
     }),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const ha = await card("High availability");
   // 저장하지 않은 기본: 예약 없음, 동시 시작 4
   const reserveRow = ha.querySelector<HTMLElement>('[data-setting="haReserve"]')!;
@@ -662,7 +656,7 @@ it("clears the HA capacity reserve with none and sends only that", async () => {
       return HttpResponse.json({ ...DEFAULT, revision: 6 });
     }),
   );
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const ha = await card("High availability");
   expect(ha.querySelector('[data-setting="haReserve"]')).toHaveTextContent("25% of memory");
   await userEvent.click(
@@ -679,7 +673,8 @@ it("clears the HA capacity reserve with none and sends only that", async () => {
 
 it("finds a setting by name or old name and goes to its row", async () => {
   server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
-  renderPage(<SettingsPage />);
+  // 장(계획 110-9)마다 같은 화면 — 다른 장의 줄이면 그 장으로 가서 연다
+  const { router } = renderPage(<SettingsPage />, { path: "/settings/*", url: "/settings" });
   await card("General");
   const search = screen.getByRole("combobox", { name: "Find a setting" });
   // `/` 단축키가 포커스를 주는 목록 찾기 칸이다.
@@ -697,8 +692,12 @@ it("finds a setting by name or old name and goes to its row", async () => {
       .map((o) => o.firstChild?.textContent),
   ).toEqual(["Capacity reserved for HA recovery", "VMs started at once per node during recovery"]);
   await userEvent.keyboard("{ArrowDown}{Enter}");
-  const row = document.querySelector('[data-setting="haConcurrency"]')!;
-  expect(row).toHaveAttribute("data-found");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/ha"));
+  const row = await waitFor(() => {
+    const el = document.querySelector('[data-setting="haConcurrency"]');
+    expect(el).toHaveAttribute("data-found");
+    return el!;
+  });
   expect(row.contains(document.activeElement)).toBe(true);
   expect(search).toHaveValue("");
   await userEvent.type(search, "zzz");
@@ -707,7 +706,7 @@ it("finds a setting by name or old name and goes to its row", async () => {
   // 다른 설정 화면도 찾는다.
   await userEvent.type(search, "smtp");
   await userEvent.click(screen.getByRole("option", { name: /Notification targets/ }));
-  expect(await screen.findByText("moved")).toBeInTheDocument();
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/notifications"));
 });
 
 it("judges the setup guide from the lists and opens the next step in wizard mode", async () => {
@@ -772,10 +771,13 @@ it("lists only real screens in the table of contents", async () => {
   const links = within(toc).getAllByRole("link");
   expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
     ["General", "/settings"],
+    ["High availability", "/settings/ha"],
+    ["Resources & CPU", "/settings/resources"],
     ["Subscription", "/settings/subscription"],
     ["Notification targets", "/settings/notifications"],
     ["AI assistant", "/settings/ai"],
     ["Sign-in & two-factor", "/settings/security"],
+    ["Lockdown & host trust", "/settings/hardening"],
     ["Certificates", "/settings/certificates"],
     ["Key providers", "/settings/key-providers"],
     ["Security check", "/security"],
@@ -874,4 +876,37 @@ it("still scrolls to a section from an old deep link (/settings#card-updates)", 
   } finally {
     Element.prototype.scrollIntoView = original;
   }
+});
+
+// 계획 110-9(설계 D6): 장마다 짧은 화면, 기본값과 다른 줄에 "바꿈", "바꾼 것만"
+it("marks rows that differ from the default and shows only those on request", async () => {
+  server.use(
+    http.get(apiUrl("/settings"), () =>
+      HttpResponse.json({ ...DEFAULT, spec: { ...DEFAULT.spec, shutdown_policy: "migrate" } }),
+    ),
+  );
+  const user = userEvent.setup();
+  const { router } = renderPage(<SettingsPage />, { path: "/settings/ha" });
+  const ha = await card("High availability");
+  const shutdown = ha.querySelector('[data-setting="shutdown"]')!;
+  expect(shutdown).toHaveAttribute("data-setting-changed");
+  expect(within(shutdown as HTMLElement).getByText("Changed")).toBeInTheDocument();
+  const concurrency = ha.querySelector('[data-setting="haConcurrency"]')!;
+  expect(concurrency).not.toHaveAttribute("data-setting-changed");
+  expect(within(concurrency as HTMLElement).getByText("Default")).toBeInTheDocument();
+  await user.click(screen.getByRole("switch", { name: "Changed only" }));
+  await waitFor(() => expect(router.state.location.search).toBe("?changed=1"));
+  // 감추기는 CSS(`[data-only-changed]`)가 한다 — 바꾼 줄이 있으니 "모두 기본값" 글은 없다
+  expect(document.querySelector("[data-only-changed]")).toContainElement(ha);
+  expect(screen.queryByText("Everything on this page is at its default.")).not.toBeInTheDocument();
+});
+
+it("sends an old link to a card to the chapter that now has it", async () => {
+  server.use(http.get(apiUrl("/settings"), () => HttpResponse.json(DEFAULT)));
+  const { router } = renderPage(<SettingsPage />, {
+    path: "/settings/*",
+    url: "/settings#card-overcommit",
+  });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/resources"));
+  expect(router.state.location.hash).toBe("#card-overcommit");
 });

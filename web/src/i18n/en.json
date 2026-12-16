@@ -412,7 +412,10 @@
     "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS",
     "securityBaseline": "Security check",
     "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance",
-    "activityAll": "Timeline"
+    "activityAll": "Timeline",
+    "settingsHa": "High availability",
+    "settingsResources": "Resources & CPU",
+    "settingsHardening": "Lockdown & host trust"
   },
   "header": {
     "language": "Language",

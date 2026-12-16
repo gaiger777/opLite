@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useSearchParams } from "react-router";
+import { Navigate, useLocation, useSearchParams } from "react-router";
 
 import { useList, useSettings } from "@/api/live";
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
@@ -8,6 +8,7 @@ import { usePermissions } from "@/auth/usePermissions";
 import { ListPending } from "@/components/ListPending";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { CpuSettingsSection } from "@/cpu/CpuSettingsSection";
 import { clusterHas, DPM_FEATURE, POWER_FEATURE } from "@/energy/model";
 import { loadEnergyStrings } from "@/energy/strings";
@@ -19,7 +20,7 @@ import { HostTrustSection } from "@/settings/HostTrustSection";
 import { LOCKDOWN_FEATURE, LockdownSection } from "@/settings/LockdownSection";
 import { OvercommitSection } from "@/settings/OvercommitSection";
 import { PrometheusSection } from "@/settings/PrometheusSection";
-import { SettingsSearch } from "@/settings/SettingsSearch";
+import { revealSetting, SettingsSearch } from "@/settings/SettingsSearch";
 import { GUIDE_KEY, SetupGuide, useSetupSteps } from "@/settings/SetupGuide";
 import { SdnLine } from "@/settings/SetupSdnLine";
 import { TelemetrySection } from "@/settings/TelemetrySection";
@@ -109,65 +110,162 @@ function HostTrustSlot({ write, order }: { write: boolean; order: number }) {
   return <HostTrustSection write={write} order={order} />;
 }
 
+/** 설정 장(계획 110-9, 설계 D6 — 긴 한 화면을 주제별 짧은 화면으로): 주소 → 그 장의 카드 */
+export const CHAPTERS = {
+  "/settings": ["general", "updates", "monitoring", "energy-carbon", "energy-dpm"],
+  "/settings/ha": ["ha", "quorum"],
+  "/settings/resources": ["overcommit", "cpu"],
+  "/settings/hardening": ["lockdown", "host-trust"],
+} as const;
+export type Chapter = keyof typeof CHAPTERS;
+
+/** 카드가 있는 장(옛 `/settings#card-…` 링크·설정 찾기가 그 장으로 간다) */
+export function chapterOf(card: string): Chapter | undefined {
+  return (Object.keys(CHAPTERS) as Chapter[]).find((c) =>
+    (CHAPTERS[c] as readonly string[]).includes(card),
+  );
+}
+
+/** "바꾼 것만"(`?changed=1`)일 때 보이는 줄 수·모든 줄 수(카드는 늦게 그려지기도 해 DOM을 지켜본다) */
+function useRowCounts(root: HTMLElement | null) {
+  const [counts, setCounts] = useState({ all: -1, changed: 0 });
+  useEffect(() => {
+    if (!root) return;
+    const count = () =>
+      setCounts((prev) => {
+        const all = root.querySelectorAll("[data-setting]").length;
+        const changed = root.querySelectorAll("[data-setting][data-setting-changed]").length;
+        return prev.all === all && prev.changed === changed ? prev : { all, changed };
+      });
+    count();
+    const watch = new MutationObserver(count);
+    watch.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-setting-changed"],
+    });
+    return () => watch.disconnect();
+  }, [root]);
+  return counts;
+}
+
 /**
- * 설정 › 일반(계획 80-8 — 설계 §6): 처음 설정 도우미, 카드 안 줄(현재 값·기본값/권장 배지·바꾸기·선택 카드), 아래 저장
- * 막대 하나, 설정 찾기(`/`). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고 admin만 바꾼다. 구독은 따로 화면이다.
+ * 설정의 장 하나(계획 80-8 — 설계 §6, 계획 110-9 — 설계 D6): 일반(`/settings` — 처음 설정 도우미·보고·업데이트·모니터링·에너지),
+ * 고가용성(`/settings/ha` — HA·과반), 자원·CPU(`/settings/resources` — 할당 한도·CPU 모델), 잠금·호스트 신뢰
+ * (`/settings/hardening`). 카드 안 줄(현재 값·기본값/권장/바꿈 배지·바꾸기), 아래 저장 막대 하나, 설정 찾기(`/` — 다른 장의 줄이면
+ * 그 장으로 가서 연다), "바꾼 것만"(`?changed=1` — 기본값과 다른 줄만). 왼쪽 목차는 `SettingsLayout`이 그린다. 누구나 읽고
+ * admin만 바꾼다. 구독은 따로 화면이다.
  */
 export function SettingsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
   const settings = useSettings();
-  const { hash } = useLocation();
+  const { hash, pathname, state } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const path = pathname.replace(/\/+$/, "") as Chapter;
+  const chapter: readonly string[] = CHAPTERS[path] ?? CHAPTERS["/settings"];
+  const has = (card: string) => chapter.includes(card);
   const write = perms.can("write", "settings");
   const guide = useGuide();
   const steps = useSetupSteps();
   const loaded = settings.data !== undefined;
+  const onlyChanged = params.get("changed") === "1";
+  const [cards, setCards] = useState<HTMLElement | null>(null);
+  const counts = useRowCounts(cards);
   // `/settings#card-…`(설정 찾기·처음 설정 도우미·옛 링크): 카드를 그린 뒤 그리로 간다. 목차에는 화면만 있다(구획은 없다).
+  const card = hash.startsWith("#card-") ? hash.slice("#card-".length) : null;
+  const elsewhere = card ? chapterOf(card) : undefined;
   useEffect(() => {
-    if (loaded && hash.startsWith("#card-")) {
-      document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" });
+    if (loaded && card && (!elsewhere || elsewhere === path)) {
+      document.getElementById(`card-${card}`)?.scrollIntoView?.({ block: "start" });
     }
-  }, [loaded, hash]);
+  }, [loaded, card, elsewhere, path]);
+  // 다른 장에서 설정 찾기로 온 줄을 연다
+  const reveal = (state as { reveal?: string } | null)?.reveal;
+  useEffect(() => {
+    if (loaded && reveal) {
+      const timer = window.setTimeout(() => revealSetting(reveal));
+      return () => window.clearTimeout(timer);
+    }
+  }, [loaded, reveal]);
 
+  // 옛 `/settings#card-ha` 같은 링크는 그 카드가 있는 장으로(계획 110-9)
+  if (elsewhere && elsewhere !== path) {
+    return <Navigate to={`${elsewhere}${hash}`} replace />;
+  }
   if (!settings.data) {
     return <ListPending error={settings.error} />;
   }
   const allDone = steps !== null && steps.every((s) => s.done);
-  const guideShown = write && steps !== null && !guide.hidden && (!allDone || guide.reopened);
+  const guideShown =
+    path === "/settings" &&
+    write &&
+    steps !== null &&
+    !guide.hidden &&
+    (!allDone || guide.reopened);
   return (
     <SettingsDraftProvider>
       <div className="flex flex-col gap-3.5">
         <PageHeader
-          nav="/settings"
+          nav={CHAPTERS[path] ? path : "/settings"}
           help="settings"
           description={t("settingsUi.description")}
           actions={
             <>
-              {write && steps !== null && !guideShown && (
+              {path === "/settings" && write && steps !== null && !guideShown && (
                 <Button type="button" variant="ghost" size="sm" onClick={guide.show}>
                   {t("settingsUi.guide.show")}
                 </Button>
               )}
+              <label className="flex items-center gap-2 text-sm whitespace-nowrap">
+                <Switch
+                  checked={onlyChanged}
+                  onCheckedChange={(on) =>
+                    setParams(
+                      (p) => {
+                        if (on) p.set("changed", "1");
+                        else p.delete("changed");
+                        return p;
+                      },
+                      { replace: true },
+                    )
+                  }
+                />
+                {t("settingsUi.changedOnly")}
+              </label>
               <SettingsSearch />
             </>
           }
         />
         {!write && <p className="text-sm text-muted-foreground">{t("settings.adminOnly")}</p>}
-        {guideShown && (
+        {guideShown && !onlyChanged && (
           <SetupGuide steps={steps} onHide={guide.hide}>
             <SdnLine />
           </SetupGuide>
         )}
-        <TelemetrySection write={write} order={1} />
-        <UpdatesSection write={write} order={2} />
-        <HaSection write={write} order={3} />
-        <VotersSection write={write} order={4} />
-        <OvercommitSection write={write} order={5} />
-        <CpuSettingsSection write={write} order={6} />
-        <PrometheusSection write={write} order={7} />
-        <EnergySlot write={write} order={8} />
-        <LockdownSlot write={write} order={9} />
-        <HostTrustSlot write={write} order={10} />
+        {onlyChanged && counts.all > 0 && counts.changed === 0 && (
+          <p className="text-sm text-muted-foreground">{t("settingsUi.changedNone")}</p>
+        )}
+        {counts.all === 0 && (
+          <p className="text-sm text-muted-foreground">{t("settingsUi.chapterEmpty")}</p>
+        )}
+        <div
+          ref={setCards}
+          data-only-changed={onlyChanged ? "" : undefined}
+          className="flex flex-col gap-3.5"
+        >
+          {has("general") && <TelemetrySection write={write} order={1} />}
+          {has("updates") && <UpdatesSection write={write} order={2} />}
+          {has("ha") && <HaSection write={write} order={3} />}
+          {has("quorum") && <VotersSection write={write} order={4} />}
+          {has("overcommit") && <OvercommitSection write={write} order={5} />}
+          {has("cpu") && <CpuSettingsSection write={write} order={6} />}
+          {has("monitoring") && <PrometheusSection write={write} order={7} />}
+          {has("energy-carbon") && <EnergySlot write={write} order={8} />}
+          {has("lockdown") && <LockdownSlot write={write} order={9} />}
+          {has("host-trust") && <HostTrustSlot write={write} order={10} />}
+        </div>
         <SaveBar />
       </div>
     </SettingsDraftProvider>

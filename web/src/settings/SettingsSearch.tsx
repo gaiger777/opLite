@@ -2,7 +2,7 @@ import { cn } from "cn";
 import { Search } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
 import { GROUPS, pageVisible, type NavPage } from "@/layout/nav";
@@ -18,7 +18,26 @@ interface Entry {
   keywords: string;
   /** 다른 화면이면 그 주소 */
   to?: string;
+  /** 설정 줄이 있는 장(계획 110-9 — 다른 장이면 그리로 가서 연다) */
+  chapter?: string;
 }
+
+/** 설정 줄 id → 그 줄이 있는 장(`SettingsPage`의 `CHAPTERS`와 같게 — 시험이 맞춘다) */
+export const ROW_CHAPTER: Record<string, string> = {
+  telemetry: "/settings",
+  telemetryEndpoint: "/settings",
+  channel: "/settings",
+  prometheus: "/settings",
+  haReserve: "/settings/ha",
+  shutdown: "/settings/ha",
+  haConcurrency: "/settings/ha",
+  voters: "/settings/ha",
+  overcommit: "/settings/resources",
+  ocCpu: "/settings/resources",
+  ocMemory: "/settings/resources",
+  cpuMode: "/settings/resources",
+  cpuMask: "/settings/resources",
+};
 
 function useEntries(): Entry[] {
   const { t } = useTranslation();
@@ -108,7 +127,9 @@ function useEntries(): Entry[] {
       description: t("settingsUi.monitoring.prometheusShort"),
       keywords: `${t("settingsUi.monitoring.title")} metrics scrape`,
     },
-  ].filter(() => perms.reads("settings"));
+  ]
+    .map((entry) => ({ ...entry, chapter: ROW_CHAPTER[entry.id] }))
+    .filter(() => perms.reads("settings"));
   const pages: Entry[] = [
     {
       id: "notifications",
@@ -189,6 +210,7 @@ export function revealSetting(id: string) {
 export function SettingsSearch() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const entries = useEntries();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -200,6 +222,9 @@ export function SettingsSearch() {
     setQuery("");
     if (entry.to) {
       void navigate(entry.to);
+    } else if (entry.chapter && entry.chapter !== pathname.replace(/\/+$/, "")) {
+      // 다른 장의 줄: 그 장을 연 뒤 연다(`SettingsPage`가 `state.reveal`을 본다)
+      void navigate(entry.chapter, { state: { reveal: entry.id } });
     } else {
       revealSetting(entry.id);
     }

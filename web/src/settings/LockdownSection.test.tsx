@@ -81,7 +81,7 @@ it("asks before strict and sends the confirmation with the exception users", asy
       });
     }),
   );
-  renderPage(<SettingsPage />, { path: "/settings" });
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
   const user = userEvent.setup();
   const card = await screen.findByRole("region", { name: "Lockdown mode" });
   // 노드마다 맞춘 결과
@@ -107,7 +107,7 @@ it("asks before strict and sends the confirmation with the exception users", asy
 
 it("refuses root as an exception user and hides the card on old clusters", async () => {
   mockLists({ node: [A] });
-  const { unmount } = renderPage(<SettingsPage />, { path: "/settings" });
+  const { unmount } = renderPage(<SettingsPage />, { path: "/settings/hardening" });
   const user = userEvent.setup();
   const card = await screen.findByRole("region", { name: "Lockdown mode" });
   await user.click(within(card).getByRole("radio", { name: /Normal/ }));
@@ -116,7 +116,7 @@ it("refuses root as an exception user and hides the card on old clusters", async
   expect(within(card).getByRole("alert")).toHaveTextContent("root cannot be an exception user.");
   unmount();
   mockLists({ node: [A, node("old", undefined, [])] });
-  renderPage(<SettingsPage />, { path: "/settings" });
-  await screen.findByRole("region", { name: "Monitoring" });
+  renderPage(<SettingsPage />, { path: "/settings/hardening" });
+  await screen.findByText(/Nothing to set here yet/);
   expect(screen.queryByRole("region", { name: "Lockdown mode" })).not.toBeInTheDocument();
 });
