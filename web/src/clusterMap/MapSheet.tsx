@@ -30,7 +30,7 @@ import { linkText } from "@/clusterMap/labels";
 import { HardwareMini } from "@/hardware/HardwareChip";
 import { hardwareOf } from "@/hardware/model";
 import type { MapLink } from "@/clusterMap/layout";
-import { alertName, byName, placeOf } from "@/clusterMap/model";
+import { alertName, alertTarget, byName, placeOf } from "@/clusterMap/model";
 import { sceneMove } from "@/clusterMap/sceneMove";
 import { formatMib } from "@/lib/format";
 import { NodePeek } from "@/nodes/NodePeek";
@@ -144,7 +144,12 @@ function NodeAlerts({ node }: { node: Node }) {
               {t(`alerts.severity.${a.severity}`, { defaultValue: a.severity })}
             </StatusChip>
             <span>
-              {alertName(t, { condition: a.condition, rule: a.rule_name, severity: a.severity })}
+              {alertName(t, {
+                condition: a.condition,
+                rule: a.rule_name,
+                severity: a.severity,
+                target: alertTarget(a.subject),
+              })}
             </span>
           </li>
         ))}
