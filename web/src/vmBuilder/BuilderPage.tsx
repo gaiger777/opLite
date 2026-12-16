@@ -92,7 +92,6 @@ const STYLE = `
 @media(min-width:768px){.vb-pic{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}}
 .vb-stack{display:flex;flex-direction:column;gap:.5rem;min-width:0}
 .vb-opt{display:grid;gap:.5rem;grid-template-columns:minmax(0,1fr);align-items:start}
-@media(min-width:768px){.vb-opt{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .vb-sep{display:flex;align-items:center;gap:.5rem;font-size:.6875rem;font-weight:600;letter-spacing:.04em;color:var(--muted-foreground)}
 .vb-sep::after{content:"";flex:1;border-top:1px solid var(--border)}
 .vb .cx-panel{padding:.5rem .625rem;gap:.375rem}
@@ -113,6 +112,7 @@ const STYLE = `
 .vb-chip[aria-pressed=true]{border-color:var(--brand);background:var(--brand);color:var(--brand-foreground);font-weight:600}
 .vb-chip:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .vb-row{display:flex;flex-direction:column;gap:.25rem;border:1px solid transparent;border-radius:.75rem;padding:1px;min-width:0}
+.vb-row.vb-boot-row{flex-direction:row;align-items:center}
 .vb-row>.cx-problem{padding:.125rem .625rem .5rem}
 .vb-row[data-dragging]{position:relative;z-index:10;background:var(--card);box-shadow:0 10px 24px rgb(0 0 0/.16);opacity:.92}
 .vb-row[data-drop=before]{box-shadow:0 -3px 0 var(--brand)}

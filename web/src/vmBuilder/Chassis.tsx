@@ -1,5 +1,5 @@
 // VM 구성도(VM 만들기 가운데 — 눌러서 고르는 구조): VM 전체가 칸으로 한눈에 있다. 필수 — 왼쪽은 CPU·메모리와 VM 본체(머리 줄 —
-// 이름·시작점·OS 고르기, 디스크·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC. 선 아래 선택 — 첫 부팅·보호·펌웨어. 칸이나 그
+// 이름·시작점·OS 고르기, 디스크·CD 드라이브·부팅 순서), 오른쪽은 배치·NIC와 그 아래 선 너머 선택 — 첫 부팅·보호·펌웨어·GPU·암호화. 칸이나 그
 // 줄을 누르면 그 자리에 고르기 창(`Picker` — 넓은 화면 팝오버, 휴대폰 아래 서랍)이 열려 예전 부품 상자에 있던 것을 고른다.
 // 고르면 창이 닫히고 바뀐 칸이 잠깐 밝아진다. 칸은 지금 값이나 분명한 빈 상태("디스크 추가")를 보이고, 문제는 그 칸에(오류
 // 빨강·경고 노랑 — 아이콘과 글도) 붙는다. 디스크·CD·NIC 줄의 `⋮`는 빼기, 손잡이는 목록 안 자리 옮기기다. 부팅
@@ -569,7 +569,7 @@ function BootPanel() {
             <li
               key={`${d.kind}${d.index}`}
               {...(fixed ? {} : reorder.row(i))}
-              className="vb-row flex items-center gap-1 rounded-md border bg-background px-1 py-1"
+              className="vb-row vb-boot-row gap-1 rounded-md border bg-background px-1 py-1"
             >
               {!fixed && booting.length > 1 && (
                 <Grip label={t("vmBuilder.page.reorder", { name: label })} {...reorder.handle(i)} />
@@ -882,22 +882,23 @@ export function Chassis() {
             addLabel={t("vmBuilder.pic.addNic")}
             addMax={MAX_NICS}
           />
+          {/* 선택 칸은 오른쪽 열에서 배치·NIC 아래에 잇는다(왼쪽 VM 본체와 높이가 맞아 빈 자리가 준다) */}
+          <div className="vb-sep" role="separator" aria-label={t("vmBuilder.pic.optional")}>
+            <span>{t("vmBuilder.pic.optional")}</span>
+          </div>
+          <div className="vb-opt">
+            <FirstBoot />
+            <Protection />
+            <Firmware />
+            {/* 기밀 VM(계획 106)은 GPU를 쓰지 못한다 — 기밀을 고르면 GPU 칸을 빼고 청구도 비운다(고급 서랍) */}
+            {!template && v.confidential === "" && hasGpus(b.ctx.nodes ?? undefined) && (
+              <Suspense fallback={null}>
+                <GpuSlot />
+              </Suspense>
+            )}
+            <EncryptSlot />
+          </div>
         </div>
-      </div>
-      <div className="vb-sep" role="separator" aria-label={t("vmBuilder.pic.optional")}>
-        <span>{t("vmBuilder.pic.optional")}</span>
-      </div>
-      <div className="vb-opt">
-        <FirstBoot />
-        <Protection />
-        <Firmware />
-        {/* 기밀 VM(계획 106)은 GPU를 쓰지 못한다 — 기밀을 고르면 GPU 칸을 빼고 청구도 비운다(고급 서랍) */}
-        {!template && v.confidential === "" && hasGpus(b.ctx.nodes ?? undefined) && (
-          <Suspense fallback={null}>
-            <GpuSlot />
-          </Suspense>
-        )}
-        <EncryptSlot />
       </div>
     </section>
   );
