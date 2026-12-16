@@ -255,11 +255,12 @@ it.each([
   ).toEqual(tabs);
 });
 
-// GPU 개요·노드 그룹(계획 94-8a)은 인프라 › 노드와 클러스터의 화면 안 탭이다(늦게 받는 화면과 문구).
+// GPU 개요·노드 그룹(계획 94-8a)은 인프라 › 노드와 클러스터의 화면 안 탭이다(늦게 받는 화면과 문구). GPU 탭은 GPU를 알린 노드가
+// 있을 때만 보이고(계획 110-4), 주소로 연 GPU 화면에서는 남는다.
 it.each([
-  ["/gpu", "GPU"],
-  ["/node-groups", "Node groups"],
-])("opens %s lazily under Nodes & cluster", async (path, title) => {
+  ["/gpu", "GPU", true],
+  ["/node-groups", "Node groups", false],
+])("opens %s lazily under Nodes & cluster", async (path, title, gpuTab) => {
   server.use(
     http.get(apiUrl("/gpus"), () => HttpResponse.json({ items: [] })),
     ...["/gpu-pools", "/node-groups"].map((p) =>
@@ -277,7 +278,7 @@ it.each([
   ).toEqual([
     ["Nodes", "/nodes"],
     ["Capacity planning", "/capacity-planning"],
-    ["GPU", "/gpu"],
+    ...(gpuTab ? [["GPU", "/gpu"]] : []),
     ["Node groups", "/node-groups"],
   ]);
 });
