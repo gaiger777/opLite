@@ -78,7 +78,7 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
   });
   stores(() => [OFFSITE, strong, local, coded]);
   const { container } = renderPage(<BackupStoresPage />);
-  await user.click(await screen.findByRole("button", { name: "Open offsite" }));
+  await user.click(await screen.findByRole("button", { name: "offsite" }));
   let sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
   expect(sheet).toHaveTextContent("Immutable for (backup lock)30 days");
   expect(sheet).toHaveTextContent("Immutability enforced by the storeNo");
@@ -94,14 +94,14 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  await user.click(screen.getByRole("button", { name: "Open vault" }));
+  await user.click(screen.getByRole("button", { name: "vault" }));
   sheet = await screen.findByRole("dialog", { name: "Backup store vault" });
   expect(sheet).toHaveTextContent("Immutability enforced by the storeYes");
   expect(sheet).toHaveTextContent("Immutable for (backup lock)Off");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  await user.click(screen.getByRole("button", { name: "Open coded" }));
+  await user.click(screen.getByRole("button", { name: "coded" }));
   sheet = await screen.findByRole("dialog", { name: "Backup store coded" });
   const items = within(within(sheet).getByRole("list", { name: "Weak spots" })).getAllByRole(
     "listitem",
@@ -114,7 +114,7 @@ it("shows the immutability policy and whether the bucket enforces it", async () 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   // 백업 풀 안 저장소: 버킷 보호·되돌리기는 없고 한계를 말한다.
-  await user.click(screen.getByRole("button", { name: "Open local" }));
+  await user.click(screen.getByRole("button", { name: "local" }));
   sheet = await screen.findByRole("dialog", { name: "Backup store local" });
   expect(sheet).toHaveTextContent("protected only by Orbivisor locks");
   expect(within(sheet).queryByRole("button", { name: /Recover to a point/ })).toBeNull();
@@ -162,7 +162,7 @@ it("previews a recovery, asks for the store name and opens the task drawer", asy
   const opened: string[] = [];
   const release = setTaskOpener((id) => opened.push(id));
   renderPage(<BackupStoresPage />);
-  await user.click(await screen.findByRole("button", { name: "Open offsite" }));
+  await user.click(await screen.findByRole("button", { name: "offsite" }));
   const sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
   await user.click(within(sheet).getByRole("button", { name: "Recover to a point in time…" }));
   const dialog = await screen.findByRole("dialog", { name: "Recover offsite to a point in time" });
@@ -244,7 +244,7 @@ it("asks for immutable days when creating a store and never lets a policy shrink
     expect(created).toMatchObject({ name: "st", spec: { immutability: { days: 30 } } }),
   );
 
-  await user.click(await screen.findByRole("button", { name: "Open offsite" }));
+  await user.click(await screen.findByRole("button", { name: "offsite" }));
   const sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
   await user.click(within(sheet).getByRole("button", { name: "Settings" }));
   const settings = await screen.findByRole("dialog", { name: /Settings of offsite/ });
@@ -304,7 +304,7 @@ it("hides recovery and the immutability policy without backup.lock and shows a r
   renderPage(<BackupStoresPage />, { as: { ...ADMIN, role: "operator" } });
   // 되돌리기도 GC 잠금을 빌려 쓰지만 "공간 정리"가 아니라 "되돌리는 중"이다.
   expect(await screen.findByText("Recovering to a point in time")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Open offsite" }));
+  await user.click(screen.getByRole("button", { name: "offsite" }));
   const sheet = await screen.findByRole("dialog", { name: "Backup store offsite" });
   expect(within(sheet).queryByRole("button", { name: /Recover to a point/ })).toBeNull();
   await user.click(within(sheet).getByRole("button", { name: "Settings" }));

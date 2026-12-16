@@ -8,7 +8,6 @@ import { usePermissions } from "@/auth/usePermissions";
 import { type Column, DataTable } from "@/components/data-table/DataTable";
 import { useTableState } from "@/components/data-table/state";
 import { EmptyState } from "@/components/EmptyState";
-import { RowActions } from "@/components/RowActions";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { ListPending } from "@/components/ListPending";
@@ -234,17 +233,6 @@ export function MigrationsPage() {
       value: (row) => uuidTime(row.id).getTime(),
       cell: (row) => <Stamp time={uuidTime(row.id)} />,
     },
-    {
-      id: "actions",
-      header: t("vms.actions"),
-      actions: true,
-      cell: (row) => (
-        <RowActions
-          name={row.name}
-          primary={{ id: "open", label: t("table.open"), onSelect: () => void navigate(href(row)) }}
-        />
-      ),
-    },
   ];
 
   const newButton = write && (
@@ -320,6 +308,8 @@ export function MigrationsPage() {
           </div>
           <DataTable
             id="migrations"
+            // 줄을 누르면 연다(계획 110-6 — 동작이 "열기" 하나뿐이던 열을 없앴다)
+            onRowOpen={(row) => void navigate(href(row))}
             labelledBy="migrations-title"
             rows={rows}
             columns={columns}

@@ -174,11 +174,6 @@ export function RoutersPage() {
       cell: (r) => (
         <ConfigRowActions
           target={{ kind: "router", id: r.id, name: r.name }}
-          primary={{
-            id: "open",
-            label: t("table.open"),
-            onSelect: (el) => opener.from(el, () => setOpened(r.id)),
-          }}
           items={[
             delegates(r) && {
               id: "permissions",
@@ -223,6 +218,8 @@ export function RoutersPage() {
       )}
       <DataTable
         id="routers"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(r, el) => opener.from(el, () => setOpened(r.id))}
         labelledBy="routers-title"
         rows={items}
         columns={columns}

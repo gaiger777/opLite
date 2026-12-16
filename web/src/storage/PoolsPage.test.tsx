@@ -23,7 +23,7 @@ import { apiUrl, server } from "@/test/server";
 
 /** 줄의 주 동작 "열기"로 풀 서랍을 열고(탭을 주면 그 탭으로) 서랍을 돌려준다 */
 async function openPool(name: string, tab?: string) {
-  await userEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+  await userEvent.click(await screen.findByRole("button", { name }));
   const sheet = await screen.findByRole("dialog", { name });
   if (tab) {
     await userEvent.click(within(sheet).getByRole("tab", { name: tab }));
@@ -1376,7 +1376,7 @@ it("clears an address for a pool that does not exist and does not open a later o
 it("closes the drawer of a pool deleted while it is open and focuses the list", async () => {
   mockLists({ "storage-pool": [pool("local"), pool("bk")] });
   const { router, queryClient } = renderPage(<PoolsPage />, { path: "/storage-pools" });
-  await userEvent.click(await screen.findByRole("button", { name: "Open bk" }));
+  await userEvent.click(await screen.findByRole("button", { name: "bk" }));
   await screen.findByRole("dialog", { name: "bk" });
   act(() =>
     queryClient.setQueryData(["list", "storage-pool"], { revision: 2, items: [pool("local")] }),
@@ -1391,7 +1391,7 @@ it("closes the drawer of a pool deleted while it is open and focuses the list", 
 it("returns focus to the opener when Back closes the drawer", async () => {
   mockLists({ "storage-pool": [pool("local")] });
   const { router } = renderPage(<PoolsPage />, { path: "/storage-pools" });
-  const open = await screen.findByRole("button", { name: "Open local" });
+  const open = await screen.findByRole("button", { name: "local" });
   await userEvent.click(open);
   await screen.findByRole("dialog", { name: "local" });
   await act(() => router.navigate(-1));
@@ -1402,7 +1402,7 @@ it("returns focus to the opener when Back closes the drawer", async () => {
 it("keeps the row-opened state when the table writes the address, so closing goes back", async () => {
   mockLists({ "storage-pool": [pool("local")] });
   const { router } = renderPage(<PoolsPage />, { path: "/storage-pools" });
-  await userEvent.click(await screen.findByRole("button", { name: "Open local" }));
+  await userEvent.click(await screen.findByRole("button", { name: "local" }));
   await screen.findByRole("dialog", { name: "local" });
   // 서랍이 열린 채 표가 주소를 바꿔 쓴다(정렬) — 서랍을 줄에서 열었다는 기록 상태가 남아야 한다
   fireEvent.click(screen.getByRole("button", { name: /^Name/, hidden: true }));

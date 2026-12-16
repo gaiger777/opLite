@@ -189,11 +189,6 @@ export function NetworksPage() {
           : bridges
             ? (el) => from(el, () => setCreating({ from: network.id }))
             : null,
-      primary: {
-        id: "open",
-        label: t("table.open"),
-        onSelect: (el) => open(network, el),
-      },
       items: [
         writes(network) &&
           canMigrate &&
@@ -394,6 +389,8 @@ export function NetworksPage() {
         <TabsContent value="networks">
           <DataTable<Row>
             id="networks"
+            // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+            onRowOpen={(row, el) => !isBuiltin(row) && open(row, el)}
             labelledBy="networks-title"
             // 내장 NAT(`user`)는 목록에 없어 따로 문장으로 알리던 것 — 흐린 고정 첫 줄로 보인다(계획 85 §3.5)
             rows={list}

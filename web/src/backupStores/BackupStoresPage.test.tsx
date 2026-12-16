@@ -84,7 +84,7 @@ it("lists stores with backend, encryption, usage, GC and verify state", async ()
   stores([LOCAL, DR]);
   const { container } = renderPage(<BackupStoresPage />);
   const table = await screen.findByRole("table", { name: "Backup stores" });
-  const local = (await within(table).findByRole("button", { name: "Open local" })).closest("tr")!;
+  const local = (await within(table).findByRole("button", { name: "local" })).closest("tr")!;
   expect(local).toHaveTextContent("Backup pool");
   expect(local).toHaveTextContent("Not encrypted");
   expect(local).toHaveTextContent("12");
@@ -93,7 +93,7 @@ it("lists stores with backend, encryption, usage, GC and verify state", async ()
   expect(local).toHaveTextContent("Removed 3 pieces (12 MiB)");
   expect(local).toHaveTextContent("Verified");
   expect(local).toHaveTextContent("Ready");
-  const dr = within(table).getByRole("button", { name: "Open s3-dr" }).closest("tr")!;
+  const dr = within(table).getByRole("button", { name: "s3-dr" }).closest("tr")!;
   expect(dr).toHaveTextContent("Read-only");
   expect(dr).toHaveTextContent("https://s3.example.com/bk/orbi");
   expect(dr).toHaveTextContent("Encrypted");
@@ -368,7 +368,7 @@ it("opens the drawer with schedules, node reachability and the key card", async 
     }),
   );
   const { container } = renderPage(<BackupStoresPage />);
-  await user.click(await screen.findByRole("button", { name: "Open s3-dr" }));
+  await user.click(await screen.findByRole("button", { name: "s3-dr" }));
   const sheet = await screen.findByRole("dialog", { name: "Backup store s3-dr" });
   expect(sheet).toHaveTextContent("Owner clusterprod");
   expect(sheet).toHaveTextContent("Sun 06:00 UTC");
@@ -418,7 +418,7 @@ it("runs GC and verification now and takes over a read-only store", async () => 
     }),
   );
   renderPage(<BackupStoresPage />);
-  await user.click(await screen.findByRole("button", { name: "Open local" }));
+  await user.click(await screen.findByRole("button", { name: "local" }));
   let sheet = await screen.findByRole("dialog", { name: "Backup store local" });
   expect(within(sheet).getByText("This store is not encrypted.")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "Clean up now" }));
@@ -427,7 +427,7 @@ it("runs GC and verification now and takes over a read-only store", async () => 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  await user.click(screen.getByRole("button", { name: "Open s3-dr" }));
+  await user.click(screen.getByRole("button", { name: "s3-dr" }));
   sheet = await screen.findByRole("dialog", { name: "Backup store s3-dr" });
   await user.click(within(sheet).getByRole("button", { name: "Take over" }));
   const confirm = await screen.findByRole("alertdialog");
@@ -443,7 +443,7 @@ it("hides store changes and the key actions from operators", async () => {
   mockLists({ node: [NODE], "storage-pool": [pool("bk", { backups: true })] });
   stores([LOCAL, DR]);
   renderPage(<BackupStoresPage />, { as: { ...ADMIN, role: "operator" } });
-  await user.click(await screen.findByRole("button", { name: "Open s3-dr" }));
+  await user.click(await screen.findByRole("button", { name: "s3-dr" }));
   const sheet = await screen.findByRole("dialog", { name: "Backup store s3-dr" });
   expect(within(sheet).queryByRole("button", { name: "Verify now" })).toBeNull();
   expect(within(sheet).queryByRole("button", { name: "Show the recovery key" })).toBeNull();
@@ -509,7 +509,7 @@ it("offers take-over to cluster admins without storage.config and only for a rea
   });
   stores([DR, starting]);
   renderPage(<BackupStoresPage />);
-  await user.click(await screen.findByRole("button", { name: "Open s3-dr" }));
+  await user.click(await screen.findByRole("button", { name: "s3-dr" }));
   let sheet = await screen.findByRole("dialog", { name: "Backup store s3-dr" });
   await waitFor(() =>
     expect(within(sheet).queryByRole("button", { name: "Verify now" })).toBeNull(),
@@ -518,7 +518,7 @@ it("offers take-over to cluster admins without storage.config and only for a rea
   expect(within(sheet).getByRole("button", { name: "Take over" })).toBeDisabled();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await user.click(screen.getByRole("button", { name: "Open starting" }));
+  await user.click(screen.getByRole("button", { name: "starting" }));
   sheet = await screen.findByRole("dialog", { name: "Backup store starting" });
   expect(within(sheet).getByRole("button", { name: "Escrow in the store" })).toBeDisabled();
   expect(within(sheet).getByRole("button", { name: "Show the recovery key" })).toBeEnabled();

@@ -61,7 +61,7 @@ const apply = (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) =>
   user.click(within(dialog).getByRole("button", { name: "Apply" }));
 
 async function openPool(name: string, tab?: string) {
-  await userEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+  await userEvent.click(await screen.findByRole("button", { name }));
   const sheet = await screen.findByRole("dialog", { name });
   if (tab) {
     await userEvent.click(within(sheet).getByRole("tab", { name: tab }));

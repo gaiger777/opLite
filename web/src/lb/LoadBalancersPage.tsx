@@ -207,17 +207,11 @@ export function LoadBalancersPage() {
         <ConfigRowActions
           target={{ kind: "load-balancer", id: l.id, name: l.name }}
           primary={
-            writes(l)
-              ? {
-                  id: "edit",
-                  label: t("lb.edit"),
-                  onSelect: (el) => opener.from(el, () => setEditing(l)),
-                }
-              : {
-                  id: "open",
-                  label: t("table.open"),
-                  onSelect: (el) => opener.from(el, () => setOpened(l.id)),
-                }
+            writes(l) && {
+              id: "edit",
+              label: t("lb.edit"),
+              onSelect: (el) => opener.from(el, () => setEditing(l)),
+            }
           }
           items={[
             write &&
@@ -259,6 +253,8 @@ export function LoadBalancersPage() {
       )}
       <DataTable
         id="load-balancers"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(l, el) => opener.from(el, () => setOpened(l.id))}
         labelledBy="lbs-title"
         rows={items}
         columns={columns}

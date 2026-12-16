@@ -283,11 +283,6 @@ export function PoolsPage() {
             similar={
               create ? (el) => opener.from(el, () => setCreating({ from: pool.name })) : null
             }
-            primary={{
-              id: "open",
-              label: t("table.open"),
-              onSelect: (el) => open(pool, el),
-            }}
             items={[
               {
                 id: "settings",
@@ -333,6 +328,8 @@ export function PoolsPage() {
       />
       <DataTable
         id="pools"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(pool, el) => open(pool, el)}
         rows={pools.data ?? []}
         columns={columns}
         rowId={(pool) => pool.id}

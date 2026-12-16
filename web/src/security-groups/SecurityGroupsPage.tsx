@@ -114,11 +114,6 @@ export function SecurityGroupsPage() {
         return (
           <ConfigRowActions
             target={{ kind: "security-group", id: group.id, name: group.name }}
-            primary={{
-              id: "open",
-              label: t("table.open"),
-              onSelect: () => void navigate(href(group)),
-            }}
             items={[
               write && {
                 id: "delete",
@@ -171,6 +166,8 @@ export function SecurityGroupsPage() {
       )}
       <DataTable
         id="security-groups"
+        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+        onRowOpen={(group) => void navigate(href(group))}
         labelledBy="security-groups-title"
         rows={groups.data ?? []}
         columns={columns}
