@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use crate::audit::AuditNote;
 use crate::auth::Principal;
-use crate::backups::now;
 use crate::cluster::require_feature;
 use crate::error::{ApiError, Json};
 use crate::resources::{List, lookup};
@@ -584,8 +583,10 @@ pub async fn create_upgrade(
         e.details = Some(serde_json::json!({ "checks": blocking }));
         return Err(e);
     }
-    let at = now();
-    let mut upgrade: ClusterUpgrade = Resource::new(default_backup_name("upgrade", at), spec);
+    // 상태의 시각은 유닉스 ms, 이름은 초 단위 시각으로 짓는다.
+    let at = orbivisor_types::task::now_ms();
+    let mut upgrade: ClusterUpgrade =
+        Resource::new(default_backup_name("upgrade", at / 1000), spec);
     upgrade.status = ClusterUpgradeStatus::new(&upgrade.spec, at, Some(principal.name.clone()));
     match c.create(&upgrade).await {
         Ok(revision) => upgrade.revision = revision,

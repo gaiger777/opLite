@@ -22,7 +22,6 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::audit::system_entry;
-use crate::backups::now;
 use crate::cluster::missing_feature;
 use crate::state::AppState;
 use crate::tasks::create_task;
@@ -259,7 +258,8 @@ fn observe(cluster: &Cluster, u: &ClusterUpgrade) -> Result<Observation, Cluster
         .filter_map(|v| Some((v.id, v.spec.node?)))
         .collect();
     Ok(Observation {
-        now: now(),
+        // 상태 기계의 시각은 유닉스 ms다(노드 `started_at`과 같은 단위).
+        now: orbivisor_types::task::now_ms(),
         leader,
         quorum: leader.is_some(),
         nodes,
