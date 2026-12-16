@@ -1,11 +1,14 @@
 import type { Task } from "@/api/types";
 import {
   type AttentionItem,
+  bundleFailures,
   groupFailures,
   isSnoozed,
   orderItems,
+  shortReason,
   snooze,
   SNOOZE_MS,
+  targetGone,
 } from "@/dashboard/attentionItems";
 
 /** UUIDv7 id: 앞 48비트가 ms 시각 */
@@ -85,4 +88,114 @@ it("puts an item off for a week for that user only", () => {
   expect(isSnoozed("alice", "setup:pool", NOW + SNOOZE_MS - 1)).toBe(true);
   expect(isSnoozed("alice", "setup:pool", NOW + SNOOZE_MS)).toBe(false);
   expect(isSnoozed("bob", "setup:pool", NOW)).toBe(false);
+});
+
+it("puts wider impact first within the same urgency, then the newest", () => {
+  const item = (id: string, impact: AttentionItem["impact"], at: number): AttentionItem => ({
+    id,
+    tone: "warning",
+    impact,
+    at,
+    title: id,
+    snoozable: true,
+    kind: "task",
+  });
+  expect(
+    orderItems([
+      item("one-vm-new", 2, 9),
+      item("cluster", 0, 1),
+      item("many", 1, 5),
+      item("one-vm-old", undefined, 3),
+    ]).map((i) => i.id),
+  ).toEqual(["cluster", "many", "one-vm-new", "one-vm-old"]);
+});
+
+describe("shortReason", () => {
+  it("keeps the last meaningful clause without paths and ids", () => {
+    expect(
+      shortReason(
+        "qemu-img failed: qemu-img: /var/lib/orbivisor-fault/pool/.01a27ed3-f1f4-70f7-a154-3ec8d48a0605.qcow2.ae3bd2ba-22eb-4233-8b7f-01649fa22658.part: Could not write qcow2 header: Input/output error",
+      ),
+    ).toBe("Input/output error");
+  });
+
+  it("reads the last line of a multi-line error", () => {
+    expect(
+      shortReason(
+        "qemu-img failed: qemu-img: Failed to flush the L2 table cache: Input/output error\nqemu-img: /var/lib/x.part: Could not resize image: Failed to grow the L1 table: Input/output error",
+      ),
+    ).toBe("Input/output error");
+  });
+
+  it("skips a trailing bare word for the clause before it", () => {
+    expect(shortReason("connect to 10.0.0.9:9000: connection refused")).toBe("connection refused");
+    expect(shortReason("backup store s3: timeout")).toBe("backup store s3: timeout");
+  });
+
+  it("cuts at 80 characters", () => {
+    const out = shortReason(`failed: ${"very long reason ".repeat(10)}`);
+    expect(out.length).toBeLessThanOrEqual(80);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("leaves a short plain sentence as it is", () => {
+    expect(shortReason("VM was deleted")).toBe("VM was deleted");
+    expect(shortReason("")).toBe("");
+  });
+});
+
+describe("targetGone", () => {
+  const failed = (kind: string, target: string, error: string | null, labels = {}) =>
+    ({
+      id: idAt(NOW, 1),
+      labels,
+      spec: { op: { kind }, node: "n1", target },
+      status: { state: "failed", error },
+    }) as unknown as Task;
+  const vms = new Set(["vm-live"]);
+
+  it("is true when the error says the target was deleted", () => {
+    expect(targetGone(failed("vm-force-stop", "vm-live", "VM was deleted"), vms)).toBe(true);
+  });
+
+  it("is true for a VM task whose VM is no longer listed", () => {
+    expect(targetGone(failed("vm-start", "vm-gone", "boom", { "target-kind": "vm" }), vms)).toBe(
+      true,
+    );
+    expect(targetGone(failed("vm-start", "vm-live", "boom", { "target-kind": "vm" }), vms)).toBe(
+      false,
+    );
+  });
+
+  it("does not guess before the VM list is read, nor for tasks that create the VM", () => {
+    expect(
+      targetGone(failed("vm-start", "vm-gone", "boom", { "target-kind": "vm" }), undefined),
+    ).toBe(false);
+    expect(
+      targetGone(failed("backup-restore", "vm-new", "boom", { "target-kind": "vm" }), vms),
+    ).toBe(false);
+    expect(targetGone(failed("volume-create", "vol-1", "Input/output error"), vms)).toBe(false);
+  });
+});
+
+it("bundles failures of the same kind and cause across targets, newest first", () => {
+  const groups = groupFailures(
+    [
+      t(1 * HOUR, 1, "volume-create", "v1", "failed"),
+      t(2 * HOUR, 2, "volume-create", "v2", "failed"),
+      t(3 * HOUR, 3, "volume-create", "v2", "failed"),
+      t(4 * HOUR, 4, "vm-start", "a", "failed"),
+    ],
+    NOW,
+    keyOf,
+  );
+  const bundles = bundleFailures(groups, (task) =>
+    task.spec.op.kind === "volume-create" ? "Input/output error" : "other",
+  );
+  expect(
+    bundles.map((b) => [b.key, b.count, b.targets, b.latest.status.error, b.groups.length]),
+  ).toEqual([
+    ["volume-create|Input/output error", 3, 2, "boom 1", 2],
+    ["vm-start|other", 1, 1, "boom 4", 1],
+  ]);
 });

@@ -6741,7 +6741,10 @@
       "more_one": "Show {{count}} more",
       "more_other": "Show {{count}} more",
       "fewer": "Show fewer",
-      "laterOf": "Later: {{name}}"
+      "laterOf": "Later: {{name}}",
+      "tile": "{{label}}: {{value}}",
+      "failedKind_one": "{{kind}} failed {{count}} time",
+      "failedKind_other": "{{kind}} failed {{count}} times"
     },
     "more": "Dashboard menu",
     "setupAgain": "Show the setup guide again",
@@ -6755,7 +6758,6 @@
         "danger": "Critical"
       },
       "allOk": "Every status tile is healthy.",
-      "reasons": "Needs attention",
       "quorum": "Control plane (quorum)",
       "quorumHeld": "Quorum held",
       "quorumLost": "Quorum lost",
@@ -6782,8 +6784,6 @@
       "schedules_one": "{{count}} schedule",
       "schedules_other": "{{count}} schedules",
       "backups24h": "24 h: {{ok}} ok · {{failed}} failed",
-      "why_one": "Cluster state {{state}} — show {{count}} reason",
-      "why_other": "Cluster state {{state}} — show {{count}} reasons",
       "checking": "Checking",
       "partial": "Partly unknown",
       "unknown": "Unknown",
@@ -6805,7 +6805,14 @@
       "haHelpLine": "Checks whether the remaining nodes could take over and restart every HA-protected VM if one node suddenly failed.",
       "haTagTitle": "Known as N+1: one node of spare capacity.",
       "haNone": "No HA VMs to protect",
-      "haNoneLine": "No VM has HA turned on"
+      "haNoneLine": "No VM has HA turned on",
+      "storage": "Storage",
+      "noPools": "No pools",
+      "storageUsed": "{{percent}} used",
+      "goList_one": "Cluster state {{state}} — {{count}} item to handle, go to the list",
+      "goList_other": "Cluster state {{state}} — {{count}} items to handle, go to the list",
+      "andMore_one": "and {{count}} more",
+      "andMore_other": "and {{count}} more"
     },
     "res": {
       "open": "Open the {{name}} chart",
@@ -6904,6 +6911,20 @@
       "allOnHint": "Starting every VM placed on the node (stopped ones too) would go past the allocatable amount (physical × ratio). Stopped VMs without a node get one when they start, so they are not counted here.",
       "definedOver": "all VMs {{value}} — over if all start",
       "allocHelpLine": "Allocated is what the VMs set to run take ÷ what may be allocated (physical × overcommit ratio). Including stopped VMs it is \"All VMs\"."
+    },
+    "recent": {
+      "title": "Last 24 hours",
+      "all": "All activity",
+      "quiet": "Nothing went wrong in the last 24 hours.",
+      "recovered": "→ recovered",
+      "more_one": "{{count}} more in Activity",
+      "more_other": "{{count}} more in Activity"
+    },
+    "resLine": {
+      "title": "Usage at a glance",
+      "spark": "{{name}} over the last 24 hours, now {{now}}",
+      "nodes": "Node CPU",
+      "nodeCpu": "{{node}} CPU {{value}}"
     }
   },
   "hardware": {

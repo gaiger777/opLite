@@ -631,6 +631,8 @@ it("lists what is left of the setup in what needs your attention and reopens the
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   const list = await screen.findByRole("region", { name: "Needs your attention" });
+  // 처음엔 네 줄 — 나머지는 "n개 더"로 편다(계획 115)
+  await user.click(await within(list).findByRole("button", { name: /^Show \d+ more$/ }));
   // 남은 네 단계가 각각 한 줄 — 이름·까닭·그 만들기로 가는 단추
   const steps = await waitFor(() => {
     const els = list.querySelectorAll<HTMLElement>('[data-attention-kind="setup"]');
@@ -638,7 +640,7 @@ it("lists what is left of the setup in what needs your attention and reopens the
     return [...els];
   });
   expect(steps[0]).toHaveTextContent(
-    "There is no storage pool for VM disksVMs need a pool before you can create them.",
+    "There is no storage pool for VM disks · VMs need a pool before you can create them.",
   );
   expect(within(steps[0]!).getByRole("link", { name: "Add a storage pool" })).toHaveAttribute(
     "href",
@@ -659,6 +661,7 @@ it("puts a setup line off for a week with Later", async () => {
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   const list = await screen.findByRole("region", { name: "Needs your attention" });
+  await user.click(await within(list).findByRole("button", { name: /^Show \d+ more$/ }));
   await waitFor(() =>
     expect(list.querySelectorAll('[data-attention-kind="setup"]')).toHaveLength(4),
   );

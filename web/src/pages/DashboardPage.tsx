@@ -19,11 +19,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ActiveAlertsWidget } from "@/dashboard/ActiveAlertsWidget";
-import { Attention } from "@/dashboard/Attention";
+import { Attention, useAttentionItems } from "@/dashboard/Attention";
 import { CapacityWidget } from "@/dashboard/CapacityWidget";
 import { FavoritesWidget } from "@/dashboard/FavoritesWidget";
 import { FirstSteps, useFirstStepsShown } from "@/dashboard/FirstSteps";
-import { HealthPill, HealthStrip, useClusterHealth } from "@/dashboard/HealthStrip";
+import { HealthBadge, HealthStrip, useClusterHealth } from "@/dashboard/HealthStrip";
 import {
   type HomeLayout,
   placeOf,
@@ -35,6 +35,8 @@ import {
   writeLayout,
 } from "@/dashboard/layout";
 import { NodeStripWidget } from "@/dashboard/NodeStripWidget";
+import { Recent24h } from "@/dashboard/Recent24h";
+import { ResourceLine } from "@/dashboard/ResourceLine";
 import { RESOURCE_ROW_HOLD } from "@/dashboard/resourceRow";
 import { PoolUsageWidget } from "@/dashboard/PoolUsageWidget";
 import { WidgetCard } from "@/dashboard/WidgetCard";
@@ -230,22 +232,6 @@ function SetupNudge({ inline = false }: { inline?: boolean }) {
 }
 
 /**
- * 홈 위: "지금 볼 것" 한 목록(계획 110-2 — 구독 안내·남은 설정·실패 작업·경보를 급한 순으로). 새 클러스터(VM 없음)는 첫 걸음
- * 카드 + 그 안의 남은 설정 한 줄이 설정을 말하므로 목록에는 남은 설정을 넣지 않는다.
- */
-function Notices() {
-  const first = useFirstStepsShown();
-  return first ? (
-    <div className="flex flex-col gap-5">
-      <FirstSteps footer={<SetupNudge inline />} />
-      <Attention includeSetup={false} />
-    </div>
-  ) : (
-    <Attention />
-  );
-}
-
-/**
  * 홈 = 클러스터 대시보드(계획 80-5 설계 §3을 운영 화면으로 다시 짬): 머리는 클러스터 이름과 전체 상태 알약(정상·주의·위험)·
  * 리더·버전·노드·VM 수 한 줄, 기간 고르기·"화면 구성". 그 아래 위젯을 사용자가 고른 순서로 — 상태 띠(쿼럼·노드·VM·경보·장애
  * 대비·백업), 자원 줄(CPU·메모리·스토리지·네트워크와 작은 추세), 왼쪽 노드별 현황(카드·표·맵)·VM별 사용량, 오른쪽 기둥 경보·
@@ -273,6 +259,22 @@ function Dashboard() {
   const vms = useList("vm");
   const health = useClusterHealth(clusterRead);
   const cluster = health.cluster;
+  // 새 클러스터(VM 없음)는 첫 걸음 카드 + 그 안의 남은 설정 한 줄이 설정을 말하므로 목록에는 남은 설정을 넣지 않는다
+  const first = useFirstStepsShown();
+  // "지금 처리할 것" — 머리 배지와 목록이 같은 항목을 센다(계획 115). 미루면 다시 그려 다시 모은다.
+  const items = useAttentionItems(health.tiles, !first);
+  const [, setSnoozed] = useState(0);
+  const onSnooze = () => setSnoozed((n) => n + 1);
+  // 두 칸(지금 처리할 것 · 지난 24시간)과 자원 줄: 넓은 화면(1024px~)은 두 칸 나란히, 좁으면 차례로 쌓인다
+  const now = (
+    <>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Attention items={items} onSnooze={onSnooze} />
+        <Recent24h />
+      </div>
+      {clusterRead && <ResourceLine />}
+    </>
+  );
   const [saved, setLayoutState] = useState<HomeLayout>(() => readLayout(user));
   // 에너지 카드는 전력 원천이 있는 노드가 있을 때만 배치에 든다(없는 클러스터는 계획 93 전과 같은 화면·요청)
   // GPU 카드도 같다 — GPU를 알린 노드가 있을 때만(없는 클러스터는 계획 94 전과 같은 화면·요청)
@@ -315,7 +317,13 @@ function Dashboard() {
   const widget = (id: WidgetId): React.ReactNode => {
     switch (id) {
       case "health":
-        return <HealthStrip tiles={health.tiles} versions={health.versions} />;
+        // 상태 띠 → 두 칸 → 자원 줄(계획 115 — 출근 첫 화면이 한 화면에)
+        return (
+          <div className="flex flex-col gap-4">
+            <HealthStrip tiles={health.tiles} versions={health.versions} />
+            {now}
+          </div>
+        );
       case "resources":
         return <ResourcesWidget />;
       case "nodes":
@@ -451,7 +459,7 @@ function Dashboard() {
         // 폴더 사용자는 `/cluster`를 읽지 못한다 — 이름·전체 상태 없이 "대시보드"
         title={cluster ? t("home.clusterName", { name: cluster.name }) : t("nav.item.dashboard")}
         // 클러스터를 아직 못 읽었어도 알약은 있다("확인 중"·"일부 알 수 없음" — 사라지지 않는다)
-        badge={clusterRead && <HealthPill tiles={health.tiles} />}
+        badge={clusterRead && <HealthBadge tiles={health.tiles} items={items} />}
         description={summary || undefined}
         actions={
           editing ? (
@@ -498,7 +506,9 @@ function Dashboard() {
           )
         }
       />
-      <Notices />
+      {first && <FirstSteps footer={<SetupNudge inline />} />}
+      {/* 상태 띠를 숨겨도 할 일·밤사이 일·자원 줄은 맨 위에 남는다 */}
+      {!visible.includes("health") && <div className="flex flex-col gap-4">{now}</div>}
       {editing ? (
         // 편집 조각을 받는 동안은 보던 화면 그대로
         <Suspense fallback={content}>

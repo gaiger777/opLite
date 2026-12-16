@@ -118,6 +118,10 @@ export const server = setupServer(
   http.get(apiUrl("/alerts"), () =>
     HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
   ),
+  // 보낸 알림 기록: 홈 "지난 24시간"(계획 115)과 경보 화면이 읽는다
+  http.get(apiUrl("/alerts/history"), () =>
+    HttpResponse.json({ records: [], truncated: false, unreachable: [], unsupported: [] }),
+  ),
   // 운영자 대시보드(계획 75): 노드가 없는 클러스터의 물리 관계·용량. 홈과 지도가 읽는다.
   http.get(apiUrl("/topology/physical"), () => HttpResponse.json({ nodes: [], networks: [] })),
   http.get(apiUrl("/capacity"), () => {

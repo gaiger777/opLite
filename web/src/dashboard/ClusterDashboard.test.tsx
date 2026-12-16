@@ -186,10 +186,14 @@ it("warns when VMs have no backup schedule and leaves the HA tile neutral before
   const ha = await screen.findByRole("group", { name: "Node failure cover" });
   await waitFor(() => expect(ha).toHaveTextContent("Not known yet"));
   expect(ha).toHaveAttribute("data-tone", "neutral");
-  // 판정 없는 타일은 전체 상태에 넣지 않는다 — 백업 하나만 주의
-  expect(
-    await screen.findByRole("button", { name: "Cluster state Warning — show 1 reason" }),
-  ).toBeInTheDocument();
+  // 판정 없는 타일은 전체 상태에 넣지 않는다 — 백업 하나만 주의. 배지는 "지금 처리할 것" 목록과 같은 것을 센다(계획 115)
+  const badge = await screen.findByRole("button", { name: /^Cluster state Warning — 1 item/ });
+  expect(badge).toHaveTextContent("Warning 1Protection (backup): No schedule");
+  const list = screen.getByRole("region", { name: "Needs your attention" });
+  expect(list.querySelectorAll("li")).toHaveLength(1);
+  expect(list.querySelector('[data-attention-kind="health"]')).toHaveTextContent(
+    "Protection (backup): No schedule · 24 h: 0 ok · 0 failed",
+  );
 });
 
 const CLUSTER_DAY = {
@@ -293,7 +297,7 @@ it("shows each resource as a number, a live bar, labelled facts and a chart with
   ).toBeInTheDocument();
   expect(cpu).toHaveTextContent("Usage (%)");
   expect(cpu).toHaveTextContent("avg 27.5 % · max 40 %updates every 5 s");
-  expect(asked).not.toContain("day");
+  // (24시간 모으기는 위의 "자원 한눈에" 줄만 읽는다 — 자원 카드의 1시간 차트는 노드 5초 점이다)
 
   const memory = within(row).getByRole("group", { name: "Memory" });
   expect(memory).toHaveTextContent("38 %used · 36 GiB / 96 GiB");
@@ -626,7 +630,7 @@ it("warns when a cluster with every voter online cannot lose one, but not for a 
   let quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
   await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "warning"));
   expect(quorum).toHaveTextContent(
-    "No failure headroom2/2 voters online · leader node-aone stopped node stops it · add a witness",
+    "No failure headroom2/2 voters online · leader node-a · one stopped node stops it · add a witness",
   );
   // 역할 열과 과반 설명이 있는 노드 목록으로(계획 85-4 — 클러스터 화면은 노드 목록에 합침)
   expect(within(quorum).getByRole("link")).toHaveAttribute("href", "/nodes");
@@ -774,7 +778,7 @@ it("keeps quorum with one of three voters down, as a warning", async () => {
   const quorum = await screen.findByRole("group", { name: "Control plane (quorum)" });
   await waitFor(() => expect(quorum).toHaveAttribute("data-tone", "warning"));
   expect(quorum).toHaveTextContent(
-    "Quorum held2/3 voters online · leader node-aone more stopped voter stops it",
+    "Quorum held2/3 voters online · leader node-a · one more stopped voter stops it",
   );
 });
 
@@ -817,7 +821,7 @@ it("marks the alerts tile unknown when nodes did not answer", async () => {
   renderPage(<DashboardPage />);
   const alerts = await screen.findByRole("group", { name: "Alerts firing" });
   await waitFor(() =>
-    expect(alerts).toHaveTextContent("00 critical · 0 warning1 node did not answer"),
+    expect(alerts).toHaveTextContent("00 critical · 0 warning · 1 node did not answer"),
   );
   await waitFor(() => expect(pill()).toHaveAttribute("data-health", "partial"));
 });
@@ -830,8 +834,10 @@ it("turns the pill critical for a critical alert, even while another tile is loa
   await waitFor(() => expect(alerts).toHaveAttribute("data-tone", "danger"));
   expect(screen.getByRole("group", { name: "Node failure cover" })).toHaveTextContent("Loading…");
   expect(
-    await screen.findByRole("button", { name: "Cluster state Critical — show 1 reason" }),
-  ).toBeInTheDocument();
+    await screen.findByRole("button", {
+      name: "Cluster state Critical — 1 item to handle, go to the list",
+    }),
+  ).toHaveTextContent("Critical 1cpu-hot · node-a");
   expect(pill()).toHaveAttribute("data-health", "danger");
 });
 
