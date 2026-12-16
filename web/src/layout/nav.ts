@@ -159,13 +159,13 @@ export const GROUPS: NavGroup[] = [
         }),
         vmLabel: "k8s.orbivisor.io/cluster",
       },
+      // 이미지(계획 116 — 한 대상 한 집): OS 디스크 이미지·ISO·인터넷 카탈로그를 한 화면의 보기 셋으로. 옛 `/isos`는 넘기기다.
       {
-        id: "media",
-        key: "nav.menu.media",
-        pages: [
-          { to: "/images", key: "nav.item.images" },
-          { to: "/isos", key: "nav.item.isos" },
-        ],
+        ...one("media", "nav.menu.media", {
+          to: "/images",
+          key: "nav.item.images",
+          keywords: "nav.imagesKeywords",
+        }),
       },
       // 이전 묶음이 항목 하나뿐이라 VM을 들이고 내보내는 이 항목을 가상 머신 묶음에 둔다(2차 고도화 2일차 — 주소는 그대로).
       // VMware는 원본 선택지 하나다(계획 80 §5): 모든 원본의 합친 목록 `/migrations`, 새 이전 마법사 `/migrations/-new`(원본
@@ -436,6 +436,8 @@ export const LEGACY_REDIRECTS: LegacyRedirect[] = [
   { from: "/vm-folders", to: "/inventory?kind=vm" },
   { from: "/network-folders", to: "/inventory?kind=network" },
   { from: "/storage-folders", to: "/inventory?kind=storage" },
+  // ISO는 이미지 화면의 보기가 되었다(계획 116 — 한 대상 한 집)
+  { from: "/isos", to: "/images?tab=iso" },
 ];
 
 /** 옛 폴더 상세 주소의 목록 부분(계획 62 `/{종류}-folders/:id`) */

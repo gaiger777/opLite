@@ -231,7 +231,6 @@ export const appRoutes: RouteObject[] = [
                 },
               },
               { path: "volumes", lazy: page(() => import("@/storage/VolumesPage"), "VolumesPage") },
-              { path: "isos", lazy: page(() => import("@/isos/IsosPage"), "IsosPage") },
               {
                 path: "storage-pools",
                 lazy: page(() => import("@/storage/PoolsPage"), "PoolsPage"),

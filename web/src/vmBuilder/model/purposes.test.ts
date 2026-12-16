@@ -1,6 +1,6 @@
 // 계획 77-5: 용도 카드가 처음 틀을 채우는 값과 놓일 노드·여유 막대(화면 없이).
 import { CEPH, NODE_A, NODE_ARM, NODE_B, builderCtx, perms, TEMPLATE } from "@/test/builder";
-import { securityGroup, vm } from "@/test/fixtures";
+import { securityGroup, vm, volume } from "@/test/fixtures";
 import { inDrawer, needsOs, problems } from "@/vmBuilder/model/problems";
 import {
   applyPurpose,
@@ -13,6 +13,7 @@ import {
   webGroup,
   windowsOnArm,
   withImage,
+  withImageCopy,
 } from "@/vmBuilder/model/purposes";
 import { nodeRoom, percent, targetNode } from "@/vmBuilder/model/room";
 import { initialState, setName } from "@/vmBuilder/model/state";
@@ -337,5 +338,33 @@ describe("quick create (2차 고도화 1일차)", () => {
     const winOnly = builderCtx({ vms: [win] });
     expect(quickOs(start(), winOnly)).toBeUndefined();
     expect(quickState(start(), "linux", winOnly)).toBeUndefined();
+  });
+});
+
+// 계획 116: 이미지 화면의 [VM 만들기] — 이미지의 복사를 첫 디스크로, 로컬 풀 이미지면 그 노드에
+describe("making a VM from an OS image", () => {
+  const image = (name: string, pool: string, node = "n1") => ({
+    ...volume(name, pool, { node }),
+    labels: { "orbivisor.io/role": "image" },
+  });
+
+  it("copies a shared image into a first disk in its pool without pinning a node", () => {
+    const ctx = builderCtx({ volumes: [image("ubuntu", "ceph")] });
+    const s = setName(withImageCopy(start(), ctx, "ubuntu"), "web");
+    expect(s.values.disks[0]).toMatchObject({
+      kind: "new",
+      pool: "ceph",
+      from: "ubuntu",
+      sizeGib: "16",
+    });
+    expect(s.values.node).toBe("");
+    expect(needsOs(s)).toBe(false);
+  });
+
+  it("puts the VM on the node that holds an image on a local pool", () => {
+    const ctx = builderCtx({ volumes: [image("debian", "local", "n1")] });
+    const s = withImageCopy(start(), ctx, "debian");
+    expect(s.values.disks[0]).toMatchObject({ pool: "local", from: "debian" });
+    expect(s.values.node).toBe("node-a");
   });
 });

@@ -267,8 +267,8 @@
         "text": "만들어 둔 템플릿을 복사해 바로 씁니다(디스크도 복사)."
       },
       "image": {
-        "title": "이미지 라이브러리",
-        "text": "Ubuntu·Debian 같은 클라우드 이미지를 받아 템플릿으로 만듭니다 — 받은 뒤 \"템플릿에서\"로 만드세요."
+        "title": "OS 이미지에서",
+        "text": "올려 둔 qcow2·클라우드 이미지를 복사한 디스크로 시작합니다 — 이미지 화면에서 고르세요."
       },
       "blank": {
         "title": "빈 VM",
@@ -360,23 +360,27 @@
     "os": {
       "title": "OS 고르기",
       "open": "OS 고르기(이미지·ISO)",
-      "text": "디스크는 비어 있습니다. 템플릿(이미지 라이브러리에서 받은 이미지 포함 — 디스크를 그 이미지에서 복사)에서 시작하거나, 설치 ISO를 CD에 넣으세요(CD가 먼저 부팅).",
+      "text": "디스크는 비어 있습니다. OS 이미지(디스크로 복사)나 템플릿에서 시작하거나, 설치 ISO를 CD에 넣으세요(CD가 먼저 부팅).",
       "windowsText": "Windows 설치 ISO를 CD 드라이브에 넣으세요(먼저 부팅). 디스크·NIC 드라이버(virtio-win) ISO는 선택으로 둘째 CD에 넣습니다.",
       "windowsTextArm": "Windows 11 ARM64 설치 ISO를 첫 CD에(먼저 부팅), virtio-win 드라이버 ISO를 둘째 CD에 넣으세요. 설치 프로그램의 디스크 고르기에서 \"드라이버 로드\"로 viostor\\w11\\ARM64를, 네트워크는 NetKVM\\w11\\ARM64를 고릅니다.",
       "templates": "템플릿·이미지에서",
-      "noTemplates": "템플릿이 없습니다 — 이미지 라이브러리에서 이미지를 받으면 템플릿이 생깁니다.",
+      "noTemplates": "템플릿이 없습니다 — 꺼진 VM을 템플릿으로 바꾸거나 카탈로그에서 받으면 생깁니다.",
       "iso": "설치 ISO(CD)",
       "installIso": "Windows 설치 ISO",
       "installIsoArm": "Windows 11 ARM64 설치 ISO",
       "driversIso": "드라이버 ISO(virtio-win, 선택)",
       "driversIsoArm": "드라이버 ISO(virtio-win, 꼭 필요)",
-      "noIsos": "ISO가 없습니다 — ISO 파일 화면에서 올리세요.",
+      "noIsos": "ISO가 없습니다 — 이미지 화면의 ISO 탭에서 올리세요.",
       "done": "다 했음",
       "later": "나중에 고르기",
-      "library": "이미지 라이브러리 열기",
+      "library": "이미지 화면 열기",
       "fromTemplate": "템플릿 {{name}}에서 만듭니다.",
       "inserted": "ISO {{name}}을(를) CD에 넣었습니다.",
-      "close": "OS 고르기 닫기"
+      "close": "OS 고르기 닫기",
+      "images": "OS 이미지에서(디스크로 복사)",
+      "noImages": "OS 이미지가 없습니다 — 이미지 화면에서 qcow2를 올리세요.",
+      "fromImage": "이미지 {{name}}을(를) 복사한 디스크로 만듭니다.",
+      "imageInfo": "{{size}} · {{where}}"
     },
     "pick": {
       "cannot": "여기에는 고를 수 없습니다.",

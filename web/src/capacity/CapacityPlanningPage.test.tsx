@@ -122,6 +122,7 @@ it("stacks simulation steps, runs them read-only and shows the CLI file", async 
     path: "/capacity-planning",
     url: "/capacity-planning?tab=simulate",
   });
+  await user.click(await screen.findByText("Advanced: chain several steps"));
   await user.click(await screen.findByRole("button", { name: "Add nodes" }));
   await user.click(screen.getByRole("button", { name: "Add VMs" }));
   const count = screen.getByRole("textbox", { name: "VMs" });
@@ -163,6 +164,7 @@ it("does not run steps that are not filled in", async () => {
     path: "/capacity-planning",
     url: "/capacity-planning?tab=simulate",
   });
+  await user.click(await screen.findByText("Advanced: chain several steps"));
   await user.click(await screen.findByRole("button", { name: "Add VMs" }));
   await user.clear(screen.getByRole("textbox", { name: "Memory (GiB)" }));
   await user.click(screen.getByRole("button", { name: "Run" }));
@@ -261,6 +263,7 @@ it("keeps focus on the moved or nearby step and announces the result (review 1 S
     path: "/capacity-planning",
     url: "/capacity-planning?tab=simulate",
   });
+  await user.click(await screen.findByText("Advanced: chain several steps"));
   await user.click(await screen.findByRole("button", { name: "Add nodes" }));
   await user.click(screen.getByRole("button", { name: "Add VMs" }));
   await user.click(screen.getByRole("button", { name: "Node failure" }));
@@ -285,7 +288,9 @@ it("keeps focus on the moved or nearby step and announces the result (review 1 S
   await user.click(screen.getByRole("button", { name: "Node failure" }));
   await user.click(screen.getByRole("button", { name: "Run" }));
   await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent("Results are in (1 step)."),
+    expect(
+      within(document.querySelector<HTMLElement>("[data-sim-advanced]")!).getByRole("status"),
+    ).toHaveTextContent("Results are in (1 step)."),
   );
   expect(screen.getByRole("region", { name: "Result" })).toHaveAttribute("aria-busy", "false");
 });
@@ -405,4 +410,29 @@ it("asks for no GPU pools on a cluster without GPUs", async () => {
   expect(await screen.findByRole("table", { name: "Forecast by resource" })).toBeVisible();
   expect(screen.queryByRole("table", { name: "GPU room" })).not.toBeInTheDocument();
   expect(asked).toEqual([]);
+});
+
+// 계획 116: 상황 카드 — 한 번 눌러 지금 값으로 돌리고, 문장으로 읽고, 바꿔 보기로 다시
+it("runs a situation card with cluster values and reads the result as sentences", async () => {
+  const asked = setup();
+  const user = userEvent.setup();
+  const { container } = renderPage(<CapacityPlanningPage />, {
+    path: "/capacity-planning",
+    url: "/capacity-planning?tab=simulate",
+  });
+  expect(await screen.findByText(/Click a situation below/)).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: /What if a node fails\?/ }));
+  const result = await screen.findByRole("region", { name: "What happens" });
+  expect(result).toHaveTextContent("If node node-b fails, 1 of 2 HA VMs start on other nodes");
+  expect(asked.simulate).toEqual([
+    { steps: [{ fail: { nodes: ["node-a"] } }], readiness: true, use_load: true },
+  ]);
+  // 번호 붙은 짧은 폼: 그 상황의 칸만
+  const form = screen.getByRole("form", { name: "What if a node fails?" });
+  expect(within(form).getByRole("combobox", { name: "Which node fails?" })).toHaveValue("node-a");
+  // 바꿔 보기: 다른 노드로
+  await user.click(within(result).getByRole("button", { name: "node-b instead" }));
+  await waitFor(() => expect(asked.simulate).toHaveLength(2));
+  expect(asked.simulate[1]).toMatchObject({ steps: [{ fail: { nodes: ["node-b"] } }] });
+  await expectNoAxeViolations(container);
 });

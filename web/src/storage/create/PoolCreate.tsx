@@ -19,6 +19,7 @@ import { Composer } from "@/composer/Composer";
 import type { Problem } from "@/composer/problems";
 import type { ComposerSpec, CreateCtx, PanelSpec, PickerProps } from "@/composer/types";
 import { useNewFolder } from "@/folders/FolderSelect";
+import { KindDiagram } from "@/storage/kinds/KindDiagram";
 import {
   emptyPoolForm,
   holdsFiles,
@@ -150,6 +151,7 @@ function poolSpec(
           label={t("pools.kind")}
           choices={POOL_KINDS.map((kind) => ({
             id: kind,
+            picture: <KindDiagram kind={kind} className="h-auto w-full max-w-[200px]" />,
             label: t(`pools.kinds.${kind}`),
             description: t(`storageCreate.pool.kindShort.${kind}`),
             current: v.kind === kind,
@@ -290,7 +292,13 @@ function poolSpec(
         ? poolFormFrom(from, ctx.world.taken)
         : emptyPoolForm(ctx.world.taken, ctx.folder);
       const chosen = POOL_PRESETS.find((p) => p.id === preset);
-      return chosen ? chosen.apply(start, ctx.world.taken) : start;
+      // 종류 안내의 [이 종류로 풀 만들기](계획 116): `preset=kind:<종류>`
+      const kind = POOL_KINDS.find((k) => preset === `kind:${k}`);
+      return chosen
+        ? chosen.apply(start, ctx.world.taken)
+        : kind
+          ? withKind(start, kind, ctx.world.taken)
+          : start;
     },
     panels,
     links: [{ from: "kind", to: "connection" }],

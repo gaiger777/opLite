@@ -1,6 +1,7 @@
 import { Lock, Plus } from "lucide-react";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { call, useApi } from "@/api/client";
@@ -23,6 +24,9 @@ import { Button } from "@/components/ui/button";
 import { useCreateParam } from "@/lib/createParam";
 import { useDrawerParam, useDrawerTarget } from "@/lib/drawerParam";
 import { pairText } from "@/physical/disks";
+import { usePageViews } from "@/layout/pageViews";
+import { KindGuide } from "@/storage/kinds/KindGuide";
+import { usePoolKindStrings } from "@/storage/kinds/strings";
 import {
   fullestCapacity,
   poolCapacity,
@@ -69,6 +73,19 @@ export function PoolsPage() {
   const [creating, setCreating] = useState<{ from?: string; preset?: string } | null>(null);
   const [deleting, setDeleting] = useState<StoragePool | null>(null);
   const drawer = useDrawerParam(POOL_PARAM);
+  // 풀 목록 · 종류 안내(계획 116 — 화면의 보기, 머리 아래 분할 단추)
+  const [params] = useSearchParams();
+  const kindStrings = usePoolKindStrings();
+  const view = params.get("tab") === "guide" && kindStrings ? "guide" : "list";
+  usePageViews(
+    kindStrings
+      ? [
+          { id: "list", label: t("poolKinds.views.list") },
+          { id: "guide", label: t("poolKinds.views.guide") },
+        ]
+      : [],
+    view,
+  );
   const opener = useOpener();
   const openedPool = useDrawerTarget(drawer, pools.data, {
     back: opener.back,
@@ -326,38 +343,42 @@ export function PoolsPage() {
           </>
         }
       />
-      <DataTable
-        id="pools"
-        // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
-        onRowOpen={(pool, el) => open(pool, el)}
-        rows={pools.data ?? []}
-        columns={columns}
-        rowId={(pool) => pool.id}
-        rowName={(pool) => pool.name}
-        query={pools}
-        empty={t("pools.empty")}
-        emptyState={
-          <EmptyState
-            title={t("pools.empty")}
-            description={t("help.pools.empty")}
-            diagram="storageSharing"
-            help="pools.page"
-            action={
-              create && (
-                <Button onClick={() => setCreating({})}>
-                  <Plus />
-                  {t("pools.createTitle")}
-                </Button>
-              )
-            }
-          />
-        }
-        labelledBy="pools-title"
-        state={state}
-        search={(pool) => `${pool.name} ${poolLocation(pool)}`}
-        pageSize="fit"
-        keys
-      />
+      {view === "guide" ? (
+        <KindGuide canCreate={create} />
+      ) : (
+        <DataTable
+          id="pools"
+          // 줄을 누르면 연다(계획 110-6 — 줄마다 "열기" 단추를 두지 않는다)
+          onRowOpen={(pool, el) => open(pool, el)}
+          rows={pools.data ?? []}
+          columns={columns}
+          rowId={(pool) => pool.id}
+          rowName={(pool) => pool.name}
+          query={pools}
+          empty={t("pools.empty")}
+          emptyState={
+            <EmptyState
+              title={t("pools.empty")}
+              description={t("help.pools.empty")}
+              diagram="storageSharing"
+              help="pools.page"
+              action={
+                create && (
+                  <Button onClick={() => setCreating({})}>
+                    <Plus />
+                    {t("pools.createTitle")}
+                  </Button>
+                )
+              }
+            />
+          }
+          labelledBy="pools-title"
+          state={state}
+          search={(pool) => `${pool.name} ${poolLocation(pool)}`}
+          pageSize="fit"
+          keys
+        />
+      )}
       {creating && (
         <Suspense fallback={null}>
           <PoolCreate

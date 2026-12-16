@@ -472,13 +472,13 @@ it("walks a new cluster through its first steps", async () => {
   await vi.waitFor(() => expect(items()[1]).toHaveAttribute("aria-current", "step"));
   expect(items()[0]).toHaveTextContent("(done)");
   expect(within(items()[0]!).queryByRole("link")).not.toBeInTheDocument();
-  expect(within(items()[1]!).getByRole("link", { name: "Upload an ISO" })).toHaveAttribute(
+  expect(within(items()[1]!).getByRole("link", { name: "Upload an OS image" })).toHaveAttribute(
     "href",
-    "/isos?create=1",
+    "/images?create=1",
   );
-  expect(within(items()[1]!).getByRole("link", { name: "or download an image" })).toHaveAttribute(
+  expect(within(items()[1]!).getByRole("link", { name: "or upload an ISO" })).toHaveAttribute(
     "href",
-    "/images",
+    "/images?tab=iso&create=1",
   );
   second.unmount();
 

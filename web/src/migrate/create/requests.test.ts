@@ -32,6 +32,20 @@ it("sends the same disk-image VM body as the old flow", () => {
   );
 });
 
+// 계획 116: 이미지로도 남기면 VM은 복사본을 쓰고, 복사본 요청이 따로 나온다(VM 본문에는 없다)
+it("makes the VM from a copy when the disk is also kept as an image", () => {
+  const w = { volumes: [volume("upload", "fast")], networks: [LAN], nodes: [NODE], vms: [] };
+  const v = { ...initialDisk(), volume: "upload", name: "web", keepImage: true };
+  const { copy, spec } = diskRequest(v, w);
+  expect(spec.disks?.[0]?.volume).toBe("web-disk");
+  expect(copy).toMatchObject({
+    name: "web-disk",
+    labels: { "orbivisor.io/image": "upload" },
+    spec: { pool: "fast" },
+    source: { volume: "upload" },
+  });
+});
+
 it("sends the same ESXi import body as the old dialog", () => {
   const v = {
     ...initialEsxi(),

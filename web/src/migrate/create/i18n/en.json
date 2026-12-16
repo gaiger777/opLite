@@ -10,7 +10,14 @@
       "why": {
         "name": "From the disk name"
       },
-      "sentence": "Make VM {{name}} that boots from disk {{volume}}, {{size}}, on network {{network}}."
+      "sentence": "Make VM {{name}} that boots from disk {{volume}}, {{size}}, on network {{network}}.",
+      "keepImage": "Also keep as an image",
+      "keepNo": "Use it for this VM only",
+      "keepYes": "Also keep as an image",
+      "keepHint": "The uploaded disk becomes an OS image in Images, and this VM is made from a copy of it ({{name}}) — you can make more VMs from the same image.",
+      "errors": {
+        "copyExists": "A volume with the copy's name already exists — change the VM name."
+      }
     },
     "ova": {
       "file": "OVA file",

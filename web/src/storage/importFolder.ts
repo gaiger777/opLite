@@ -85,6 +85,8 @@ export function poolFileBody(
   iso: boolean,
   sourceFormat: Schemas["SourceFormat"],
   format: Schemas["ImageFormat"],
+  /** 이미지 라이브러리의 이미지로(계획 116 — 디스크만) */
+  image = false,
 ): Schemas["PoolFileImportRequest"] {
   return {
     name: v.name,
@@ -92,5 +94,6 @@ export function poolFileBody(
     source_pool: v.file.pool,
     file: v.file.name,
     ...(iso ? { content: "iso" as const } : { source_format: sourceFormat, format }),
+    ...(!iso && image && { image: true }),
   };
 }

@@ -30,7 +30,16 @@ import {
   type VmShape,
   vmShapeProblems,
 } from "@/vmBuilder/panelSet";
-import { defaultMachine, emptyForm, toSpec, validate, type VmFormValues } from "@/vms/form";
+import { FROM_IMAGE_LABEL } from "@/images/library";
+import { clusterHas } from "@/storage/san";
+import {
+  defaultMachine,
+  emptyForm,
+  toSpec,
+  validate,
+  type VmFormValues,
+  volumeRequest,
+} from "@/vms/form";
 
 type Schemas = components["schemas"];
 
@@ -43,6 +52,8 @@ export interface DiskValues {
   firmware: Schemas["Firmware"];
   bus: Schemas["DiskBus"];
   start: boolean;
+  /** 이미지로도 남기기(계획 116): 올린 디스크는 이미지가 되고 VM은 그 복사본으로 만든다 */
+  keepImage: boolean;
 }
 
 export interface DiskWorld {
@@ -53,7 +64,15 @@ export interface DiskWorld {
 }
 
 type P = PickerProps<DiskValues, DiskWorld>;
-export type DiskRequest = { name: string; spec: Schemas["VmSpec"] };
+export type DiskRequest = {
+  name: string;
+  spec: Schemas["VmSpec"];
+  /** 이미지로도 남길 때 VM 디스크로 먼저 만드는 복사본(`POST /volumes` 본문) — VM 본문에는 넣지 않는다 */
+  copy?: ReturnType<typeof volumeRequest>;
+};
+
+/** 이미지로도 남길 때 VM이 쓰는 복사본 볼륨 이름 */
+export const copyName = (name: string) => `${name}-disk`;
 
 /** `user` 네트워크(NAT — 브리지 없음): 고르기 목록의 맨 앞 */
 export const USER_NETWORK = { id: "user", name: "user" } as Network;
@@ -81,6 +100,7 @@ export function initialDisk(): DiskValues {
     firmware: "bios",
     bus: "virtio-blk",
     start: true,
+    keepImage: false,
   };
 }
 
@@ -101,7 +121,14 @@ function formOf(v: DiskValues, w: DiskWorld): VmFormValues {
     memory: v.vm.memory || String(BASE.memoryMib),
     firmware: v.firmware,
     disks: [
-      { kind: "existing", volume: v.volume, pool: "", sizeGib: "", bus: v.bus, bootOrder: "1" },
+      {
+        kind: "existing",
+        volume: v.keepImage ? copyName(v.name) : v.volume,
+        pool: "",
+        sizeGib: "",
+        bus: v.bus,
+        bootOrder: "1",
+      },
     ],
     nics: [{ ...base.nics[0]!, network, ips: v.vm.ips[0] ?? "" }],
     start: v.start,
@@ -110,8 +137,28 @@ function formOf(v: DiskValues, w: DiskWorld): VmFormValues {
 
 export function diskRequest(v: DiskValues, w: DiskWorld): DiskRequest {
   const form = formOf(v, w);
-  return { name: form.name, spec: toSpec(form, form.start ? "running" : "stopped") };
+  const request: DiskRequest = {
+    name: form.name,
+    spec: toSpec(form, form.start ? "running" : "stopped"),
+  };
+  const chosen = w.volumes.find((x) => x.name === v.volume);
+  if (v.keepImage && chosen) {
+    request.copy = {
+      name: copyName(v.name),
+      labels: { [FROM_IMAGE_LABEL]: chosen.name },
+      spec: {
+        pool: chosen.spec.pool,
+        size_bytes: chosen.spec.size_bytes,
+        format: chosen.spec.format,
+      },
+      source: { volume: chosen.name },
+    };
+  }
+  return request;
 }
+
+/** 이미지로도 남기기를 고를 수 있는지(모든 노드가 `image-library`를 앎) */
+export const canKeepImage = (w: Pick<DiskWorld, "nodes">) => clusterHas(w.nodes, "image-library");
 
 export function diskProblems(v: DiskValues, w: DiskWorld): Problem[] {
   const out: Problem[] = [];
@@ -132,6 +179,14 @@ export function diskProblems(v: DiskValues, w: DiskWorld): Problem[] {
       level: "error",
       source: "browser",
       field: "disk-vm-name",
+    });
+  }
+  if (v.keepImage && w.volumes.some((x) => x.name === copyName(v.name))) {
+    out.push({
+      at: "start",
+      key: "migrateCreate.disk.errors.copyExists",
+      level: "error",
+      source: "browser",
     });
   }
   out.push(...vmShapeProblems(v.vm, BASE, DISK_VM, { networks: w.networks }));
@@ -270,18 +325,34 @@ function BootPicker(p: P) {
   );
 }
 
-function StartPicker({ v, choose }: P) {
+function StartPicker({ v, ctx, choose }: P) {
   const { t } = useTranslation();
   return (
-    <ChoiceList
-      label={t("migrateCreate.disk.after")}
-      choices={[true, false].map((start) => ({
-        id: String(start),
-        label: t(start ? "migrations.disk.start" : "migrateCreate.disk.stay"),
-        current: v.start === start,
-        onChoose: () => choose({ ...v, start }),
-      }))}
-    />
+    <div className="flex flex-col gap-3">
+      <ChoiceList
+        label={t("migrateCreate.disk.after")}
+        choices={[true, false].map((start) => ({
+          id: String(start),
+          label: t(start ? "migrations.disk.start" : "migrateCreate.disk.stay"),
+          current: v.start === start,
+          onChoose: () => choose({ ...v, start }),
+        }))}
+      />
+      {canKeepImage(ctx.world) && (
+        <ChoiceList
+          label={t("migrateCreate.disk.keepImage")}
+          choices={[false, true].map((keepImage) => ({
+            id: `keep-${keepImage}`,
+            label: t(keepImage ? "migrateCreate.disk.keepYes" : "migrateCreate.disk.keepNo"),
+            detail: keepImage
+              ? t("migrateCreate.disk.keepHint", { name: copyName(v.name || "…") })
+              : undefined,
+            current: v.keepImage === keepImage,
+            onChoose: () => choose({ ...v, keepImage }),
+          }))}
+        />
+      )}
+    </div>
   );
 }
 
@@ -289,7 +360,12 @@ export function diskSpec(
   t: TFunction,
   host: FlowHost,
   perms: Pick<Permissions, "has" | "reads">,
-  deps: { onUpload(): void; created(name: string): Promise<void> },
+  deps: {
+    onUpload(): void;
+    created(name: string): Promise<void>;
+    /** 복사본 볼륨을 만들고 다 될 때까지 기다린다(이미지로도 남기기) */
+    copyVolume(body: NonNullable<DiskRequest["copy"]>, signal: AbortSignal): Promise<void>;
+  },
 ): ComposerSpec<DiskValues, DiskRequest, DiskWorld> {
   return {
     id: "migration-disk",
@@ -355,14 +431,30 @@ export function diskSpec(
         id: "start",
         title: t("migrateCreate.disk.after"),
         at: { col: 2, row: 4 },
-        summary: (v) => t(v.start ? "migrations.disk.start" : "migrateCreate.disk.stay"),
+        summary: (v) =>
+          [
+            t(v.start ? "migrations.disk.start" : "migrateCreate.disk.stay"),
+            v.keepImage && t("migrateCreate.disk.keepYes"),
+          ]
+            .filter(Boolean)
+            .join(" · "),
         filled: () => true,
         picker: (p) => <StartPicker {...p} />,
       },
     ],
     problems: (v, ctx) => diskProblems(v, ctx.world),
     request: (v, ctx) => diskRequest(v, ctx.world),
-    submit: async (body) => {
+    submit: async ({ copy, ...body }, signal) => {
+      // 이미지로도 남기기: 복사본을 VM 디스크로 만든 뒤 올린 디스크를 이미지로 표시한다
+      if (copy) {
+        await deps.copyVolume(copy, signal);
+        await call(
+          api.PUT("/volumes/{key}/role", {
+            params: { path: { key: copy.source!.volume } },
+            body: { image: true },
+          }),
+        );
+      }
       const vm = await call(
         api.POST("/vms", {
           // 이전 출처 레이블은 서버가 단다(옛 노드는 이 질의를 모르고 레이블 없이 만든다)

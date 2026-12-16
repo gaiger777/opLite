@@ -269,6 +269,95 @@
       "freeOf": "{{free}} of {{total}}",
       "whole": "Whole GPU",
       "method": "Free = how many more can start now: each node is filled with that profile alone, minus what running VMs hold."
+    },
+    "scn": {
+      "intro": "Pick a situation and it runs right away with values from your cluster. Read the result as sentences, then change the values and run again. Nothing in the cluster changes.",
+      "guide": {
+        "pick": "Click a situation below — it is filled with your busiest node and the usual size of your VMs, and runs right away.",
+        "read": "Read the result — where VMs start and what runs short.",
+        "change": "Change the numbered fields, or use the 'Try instead' buttons to run another case."
+      },
+      "cards": "Situations",
+      "fail": {
+        "title": "What if a node fails?",
+        "preset": "The busiest node {{node}} ({{count}} VMs) fails",
+        "q1": "Which node fails?",
+        "h1": "The node with the most VMs is chosen. You see whether its HA VMs start again on other nodes. For a whole rack or zone, pick by label under Advanced."
+      },
+      "add_vms": {
+        "title": "What if I add VMs?",
+        "preset": "{{count}} more at your usual size ({{vcpus}} vCPU · {{memory}} GiB)",
+        "q1": "How many more VMs?",
+        "h1": "For example 5. Up to 500.",
+        "q2": "vCPUs per VM",
+        "h2": "Your VMs usually have {{vcpus}}. For example 2",
+        "q3": "Memory per VM (GiB)",
+        "h3": "Your VMs usually have {{memory}} GiB. For example 4",
+        "q4": "Run them with HA",
+        "h4": "With HA, room to restart them after a node failure is kept too."
+      },
+      "add_nodes": {
+        "title": "What if I add nodes?",
+        "preset": "Add 1 node like {{node}}",
+        "q1": "Like which node?",
+        "h1": "Adds test nodes with the same CPU, memory and shared pools as that node.",
+        "q2": "How many nodes?",
+        "h2": "For example 1. Up to 32."
+      },
+      "drain": {
+        "title": "What if I move VMs off a node?",
+        "preset": "Drain {{node}} ({{count}} VMs) for maintenance",
+        "q1": "Move the VMs off which node?",
+        "h1": "Moving every VM off the node (before maintenance or an upgrade): where they go and what cannot move. To move one VM to a chosen node, the VM's Move checks the room first."
+      },
+      "nodeOption": "{{node}} ({{count}} VMs)",
+      "noNodes": "There are no nodes to simulate with.",
+      "runAgain": "Run with these values",
+      "done": "Results are in.",
+      "resultTitle": "What happens",
+      "tweakLabel": "Try instead:",
+      "details": "Details (per VM and node)",
+      "advanced": "Advanced: chain several steps",
+      "onNode_one": "{{node}} {{count}}",
+      "onNode_other": "{{node}} {{count}}",
+      "tweak": {
+        "otherNode": "{{node}} instead",
+        "twoNodes": "Both at once: {{nodes}}",
+        "moreVms": "{{count}} VMs",
+        "fewerVms": "{{count}} VMs",
+        "biggerVms": "Bigger VMs ({{vcpus}} vCPU · {{memory}} GiB)",
+        "moreNodes": "{{count}} nodes"
+      },
+      "say": {
+        "failNothing": "If node {{nodes}} fails, there are no HA VMs to restart.",
+        "failAll_one": "If node {{nodes}} fails, its {{count}} HA VM starts again on another node — {{targets}}.",
+        "failAll_other": "If node {{nodes}} fails, all {{count}} HA VMs start again on other nodes — {{targets}}.",
+        "failNone_one": "If node {{nodes}} fails, its {{count}} HA VM has nowhere to start.",
+        "failNone_other": "If node {{nodes}} fails, none of its {{count}} HA VMs has anywhere to start.",
+        "failSome": "If node {{nodes}} fails, {{moved}} of {{count}} HA VMs start on other nodes ({{targets}}) and {{stranded}} cannot start — no room.",
+        "need": "The VMs that cannot start need {{memory}} of memory in all — the other nodes need that much more room to start them all.",
+        "notHa_one": "{{count}} VM that is not HA (or set to stay off) stays off.",
+        "notHa_other": "{{count}} VMs that are not HA (or set to stay off) stay off.",
+        "over": "Memory overflows on {{nodes}} (overcommitted) — it can slow down or run out of memory.",
+        "vmsAll_one": "There is room for the {{count}} VM — {{where}}.",
+        "vmsAll_other": "There is room for all {{count}} VMs — {{where}}.",
+        "vmsNone_one": "There is no room for the {{count}} VM.",
+        "vmsNone_other": "There is no room for any of the {{count}} VMs.",
+        "vmsSome": "There is room for {{placed}} of {{count}} VMs ({{where}}); {{refused}} do not fit.",
+        "poolOver": "Pool {{pool}} overflows if every disk is filled.",
+        "nodes_one": "Adding {{count}} node like {{like}} adds {{cpus}} vCPUs and {{memory}} of memory.",
+        "nodes_other": "Adding {{count}} nodes like {{like}} adds {{cpus}} vCPUs and {{memory}} of memory.",
+        "noShared": "The added nodes have no shared pool, so VM disks have nowhere to go (test nodes only get shared pools).",
+        "drainEmpty": "Node {{node}} has no VMs to move.",
+        "drainAll_one": "The {{count}} VM on node {{node}} can move — {{where}}.",
+        "drainAll_other": "All {{count}} VMs on node {{node}} can move — {{where}}.",
+        "drainSome": "{{moved}} of {{count}} VMs on node {{node}} can move ({{where}}); {{blocked}} have nowhere to go.",
+        "after": {
+          "ok": "Afterwards, if one more node fails, every HA VM can still start again (N+1 passes).",
+          "degraded": "Afterwards, if one more node fails, HA VMs start but memory overflows on a node (N+1 warning).",
+          "insufficient": "Afterwards, if one more node fails, some HA VMs cannot start (N+1 short)."
+        }
+      }
     }
   }
 }

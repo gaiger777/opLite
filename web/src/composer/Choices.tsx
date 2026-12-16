@@ -292,6 +292,8 @@ export interface CardChoice {
   /** "이럴 때" */
   when?: string;
   icon?: ReactNode;
+  /** 카드 위 그림(풀 종류의 도식 — 계획 116) */
+  picture?: ReactNode;
   current?: boolean;
   reason?: string;
   onChoose(): void;
@@ -347,6 +349,8 @@ export function ChoiceCards({
           onClick={() => pick(c)}
           className="cx-card"
         >
+          {/* 그림은 꾸밈 — 이름은 종류 이름과 설명이 맡는다 */}
+          {c.picture && <span aria-hidden>{c.picture}</span>}
           <span className="flex items-center gap-2 font-medium">
             {c.icon}
             <span className="min-w-0 flex-1 truncate">{c.label}</span>

@@ -115,7 +115,6 @@ it.each([
   ["/vms/-new", "vms", "create"],
   ["/vms/-new/builder", "vms", "create"],
   ["/images", "vms", "media"],
-  ["/isos", "vms", "media"],
   ["/nodes", "infra", "hosts"],
   ["/nodes/node-a", "infra", "hosts"],
   ["/capacity-planning", "infra", "hosts"],

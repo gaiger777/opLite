@@ -237,8 +237,8 @@ function StepFields({
   }
 }
 
-/** 단계 하나의 결과 */
-function StepResult({ result }: { result: SimStepResult }) {
+/** 단계 하나의 결과(자세히 — 표·목록) */
+export function StepResult({ result }: { result: SimStepResult }) {
   const { t } = useTranslation();
   if ("fail" in result) {
     return <FailureResult failure={result.fail} />;
@@ -380,11 +380,11 @@ interface Focus {
 }
 
 /**
- * 시뮬레이션 탭(계획 81 설계 §4): 단계 목록 편집(더하기 단추 넷 — 노드 장애·VM 더하기·노드 더하기·노드 비우기, 위·아래·빼기,
+ * 여러 단계 편집기(계획 81 설계 §4 — 계획 116부터 시뮬레이션 탭의 "고급"): 단계 목록 편집(더하기 단추 넷 — 노드 장애·VM 더하기·노드 더하기·노드 비우기, 위·아래·빼기,
  * 끌어 놓기 없음 — DR 그룹 편집과 같은 방식), "돌려 보기", 단계마다 결과(옮겨 갈 곳·못 켜는 VM·넘침·남는 여유)와 끝의 N+1
  * 판정, "CLI로 보기"(같은 단계의 `orbivisorctl simulate -f` 파일). 읽기 전용 — 클러스터를 바꾸지 않는다.
  */
-export function SimulateTab() {
+export function StepsEditor() {
   const { t } = useTranslation();
   const names = hostNames(useList("node").data);
   const [steps, setSteps] = useState<Step[]>([]);

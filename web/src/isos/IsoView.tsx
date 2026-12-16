@@ -10,7 +10,6 @@ import type { Volume } from "@/api/types";
 import { usePermissions } from "@/auth/usePermissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { PageHeader } from "@/components/PageHeader";
 import { ChipSlot, StatusChip } from "@/components/StatusChip";
 import { RowActions, useOpener } from "@/components/RowActions";
 import { SplitButton } from "@/components/SplitButton";
@@ -30,10 +29,10 @@ const ImageCard = lazy(() => import("@/storage/create/load").then((m) => m.loadI
 const PHASES = ["pending", "ready"] as const;
 
 /**
- * ISO 이미지 라이브러리: 풀별 ISO 볼륨, 크기, 노드(노드 로컬 풀), 넣은 VM. 올리기·URL에서 받기·지우기(넣은 VM이 있으면
- * 서버가 지우지 않는다).
+ * 이미지 화면의 ISO 탭(계획 116 — 옛 `/isos`): 풀별 ISO 볼륨, 크기, 노드(노드 로컬 풀), 넣은 VM. 올리기·URL에서 받기·지우기(넣은
+ * VM이 있으면 서버가 지우지 않는다). 머리(`header`)는 이미지 화면이 그린다.
  */
-export function IsosPage() {
+export function IsoView({ header }: { header(actions: React.ReactNode): React.ReactNode }) {
   const { t } = useTranslation();
   const perms = usePermissions();
   const volumes = useList("volume");
@@ -201,13 +200,7 @@ export function IsosPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        id="isos-title"
-        nav="/isos"
-        help="isos"
-        intro={t("help.isos.intro")}
-        actions={headerActions && <div id="isos-add">{headerActions}</div>}
-      />
+      {header(headerActions && <div id="isos-add">{headerActions}</div>)}
       {adding !== null && (
         <Suspense fallback={null}>
           <ImageCard
@@ -225,7 +218,7 @@ export function IsosPage() {
       )}
       <DataTable
         id="isos"
-        labelledBy="isos-title"
+        labelledBy="images-title"
         rows={isos}
         columns={columns}
         rowId={(iso) => iso.id}

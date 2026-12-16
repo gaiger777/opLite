@@ -45,6 +45,7 @@ import {
   PURPOSES,
   quickState,
   withImage,
+  withImageCopy,
 } from "@/vmBuilder/model/purposes";
 import { parts } from "@/vmBuilder/model/parts";
 import { listOf, slotOf } from "@/vmBuilder/model/slots";
@@ -306,12 +307,16 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     // 올린 이미지·ISO로(계획 77-8 — 업로드 끝의 "이 이미지로 VM 만들기": `?disk=`·`?iso=`)
     const disk = params.get("disk");
     const iso = params.get("iso");
+    // 이미지 라이브러리의 [VM 만들기](계획 116 — `?image=`): 이미지를 복사한 디스크로
+    const image = params.get("image");
     const shaped =
-      p === "image" && disk
-        ? withImage(kept, ctx, disk)
-        : p === "iso" && iso
-          ? insertIso(applyPurpose(kept, p, ctx), ctx, iso)
-          : applyPurpose(kept, p, ctx, template);
+      p === "image" && image
+        ? withImageCopy(kept, ctx, image)
+        : p === "image" && disk
+          ? withImage(kept, ctx, disk)
+          : p === "iso" && iso
+            ? insertIso(applyPurpose(kept, p, ctx), ctx, iso)
+            : applyPurpose(kept, p, ctx, template);
     const next = setName(shaped, s.values.name);
     setApplied(p);
     setAutoModel(base.values.model);

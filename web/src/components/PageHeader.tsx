@@ -1,13 +1,21 @@
 import { cn } from "cn";
-import { Info, X } from "lucide-react";
-import { useContext, useState } from "react";
+import { BookOpen, Info, X } from "lucide-react";
+import { lazy, Suspense, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useOptionalPrincipal } from "@/auth/AuthProvider";
 import { InfoButton } from "@/components/InfoButton";
 import { navOf, pageTitleKey } from "@/layout/nav";
 import { TabsSlotContext } from "@/layout/PageTabs";
-import { readPref, readUserPref, writePref, writeUserPref } from "@/lib/prefs";
+import { loadPageGuideStrings } from "@/guide/strings";
+import { readPref, readUserPref, removePref, writePref, writeUserPref } from "@/lib/prefs";
+
+/** "이 화면" 안내(계획 116): 문구와 함께 늦게 받는다(첫 화면 묶음에 넣지 않음) */
+const PageGuide = lazy(() =>
+  Promise.all([import("@/guide/PageGuide"), loadPageGuideStrings()]).then(([m]) => ({
+    default: m.PageGuide,
+  })),
+);
 
 /** 화면 소개를 접었는지(사용자별 — 한 브라우저를 여럿이 써도 남의 것이 넘어가지 않게) */
 function useIntroClosed(help: string | undefined) {
@@ -25,6 +33,25 @@ function useIntroClosed(help: string | undefined) {
     }
   };
   return [closed, close] as const;
+}
+
+/** "이 화면" 안내를 접었는지(사용자별 — 처음엔 펼침, 접으면 기억, 다시 열 수 있음) */
+function useGuideClosed(nav: string | undefined) {
+  const user = useOptionalPrincipal()?.user;
+  const key = `guide.${nav}`;
+  const read = () => (user ? readUserPref(user, key) : readPref(key)) === "closed";
+  const [closed, setClosed] = useState(read);
+  const set = (value: boolean) => {
+    setClosed(value);
+    if (user) {
+      writeUserPref(user, key, value ? "closed" : "open");
+    } else if (value) {
+      writePref(key, "closed");
+    } else {
+      removePref(key);
+    }
+  };
+  return [closed, set] as const;
 }
 
 interface Common {
@@ -89,9 +116,12 @@ export function PageHeader({
   const key = nav === undefined ? undefined : navTitleKey(nav);
   const title = given ?? (key ? t(key) : "");
   const [closed, close] = useIntroClosed(help);
+  const [guideClosed, setGuideClosed] = useGuideClosed(nav);
   const tabsSlot = useContext(TabsSlotContext);
   // 부제가 있으면 소개 띠는 두지 않는다(같은 말을 두 번 — 리뷰 1 중요 1). 소개는 제목 옆 ⓘ에 남는다.
-  const band = intro && !closed && !description;
+  // 메뉴 화면(`nav`)은 소개 띠 대신 "이 화면" 안내(계획 116 — 소개 · 처음 할 일 · 움직임)
+  const band = nav === undefined && intro && !closed && !description;
+  const guide = nav !== undefined && !guideClosed;
   return (
     <div className="flex flex-col gap-1">
       {/* 줄 높이는 단추 높이 이상 — 오른쪽 동작이 있든 없든 제목 줄과 그 아래 탭의 자리가 화면마다 같다 */}
@@ -118,12 +148,33 @@ export function PageHeader({
               line={intro}
             />
           )}
+          {nav !== undefined && guideClosed && (
+            <button
+              type="button"
+              data-guide-open
+              onClick={() => setGuideClosed(false)}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <BookOpen aria-hidden className="size-3.5" />
+              {t("help.pageGuide")}
+            </button>
+          )}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {description && <p className="text-[13.5px] text-muted-foreground">{description}</p>}
       {/* 화면 안 탭 자리: 제목·설명 아래(셸이 채운다, 없으면 비어 숨는다) */}
       <div ref={tabsSlot} className="mt-2 empty:hidden" />
+      {guide && (
+        <Suspense fallback={null}>
+          <PageGuide
+            nav={nav}
+            intro={description ? undefined : intro}
+            help={help}
+            onClose={() => setGuideClosed(true)}
+          />
+        </Suspense>
+      )}
       {band && (
         // 중립 회색 한 줄(브랜드 파랑과 다투지 않게 — 리뷰 1 중요 1). 접으면 기억한다.
         <div

@@ -3800,6 +3800,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/image-catalog/reachability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 이 노드가 인터넷 카탈로그에 닿는지(계획 116). 설정이 폐쇄망이면 묻지 않는다. 아니면 첫 내장 이미지 주소에 HEAD를
+         *     보내고 10분 동안 그 답을 쓴다. 화면은 닿지 않으면 카탈로그 탭을 접는다.
+         */
+        get: operations["catalog_reachability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/image-catalog/{id}": {
         parameters: {
             query?: never;
@@ -8205,6 +8225,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/volumes/{key}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 볼륨을 이미지로 표시하거나 뗀다(204, 계획 116 — 설계 §2 "이미지는 풀의 이미지 볼륨"). 디스크 볼륨만(ISO는 400), 준비된
+         *     것만(409 `volume_not_ready`). VM·템플릿의 디스크는 이미지가 될 수 없다(409 `volume_in_use` — 복사해서 쓰라고). 표시는 레이블이라
+         *     데이터 형식·기능과 상관없이 모든 판이 그대로 저장한다.
+         */
+        put: operations["set_volume_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/watch": {
         parameters: {
             query?: never;
@@ -10555,6 +10596,13 @@ export interface components {
             /** @description 이미지 URL(`http`·`https`, 사용자 정보 없음) */
             url: string;
             version: string;
+        };
+        /** @description 카탈로그 닿음(계획 116 — 설계 §2 "폐쇄망이면 감춤") */
+        CatalogReachability: {
+            /** @description 설정 `images.offline`(폐쇄망) — 참이면 묻지 않고 `reachable`은 거짓이다 */
+            offline: boolean;
+            /** @description 이 노드가 내장 카탈로그 주소에 닿는다(HEAD 3초, 10분 기억) */
+            reachable: boolean;
         };
         /**
          * @description 카탈로그 항목의 출처
@@ -16597,6 +16645,20 @@ export interface components {
         ImageFile: string;
         /** @enum {string} */
         ImageFormat: "qcow2" | "raw";
+        /** @description 이미지 라이브러리 설정(계획 116 — 설계 §2 "어디에 저장하나") */
+        ImageSettings: {
+            /** @description 이 클러스터는 인터넷에 닿지 않는다(폐쇄망): 화면이 인터넷 카탈로그를 감춘다. */
+            offline?: boolean;
+            /** @description 올리는 이미지의 기본 풀(StoragePool 이름). 없으면 화면이 공유 파일 → 공유 블록 → 로컬 차례로 권한다. */
+            pool?: string;
+        };
+        /** @description 이미지 라이브러리 설정에서 바꿀 것(계획 116) */
+        ImageSettingsPatch: {
+            /** @description 폐쇄망이면 참(인터넷 카탈로그를 감춘다) */
+            offline?: boolean;
+            /** @description 이미지 저장소 풀 이름. `""`이면 지운다(화면이 추천 차례로 고른다). */
+            pool?: string;
+        };
         /** @description 불균형(0.1% 단위): 노드 CPU·메모리 사용률의 표준편차와 그 평균 */
         ImbalanceView: {
             /** Format: int32 */
@@ -23849,6 +23911,8 @@ export interface components {
             file: string;
             /** @description 만들 볼륨의 형식(생략하면 풀 종류로). ISO는 늘 raw. */
             format?: components["schemas"]["ImageFormat"];
+            /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만) */
+            image?: boolean;
             /** @description 만들 볼륨 이름 */
             name: string;
             /** @description 가져오기를 돌릴 노드(이름 또는 id). 생략하면 파일을 보고 대상 풀을 쓸 수 있는 첫 온라인 노드(이름 순). */
@@ -27182,6 +27246,11 @@ export interface components {
                  */
                 image_catalog?: components["schemas"]["CatalogImage"][];
                 /**
+                 * @description 이미지 라이브러리(계획 116): 이미지를 둘 기본 풀과 폐쇄망 표시. 없으면 기본 풀 없음·온라인이고 쓰지 않아 옛 노드도
+                 *     설정을 계속 푼다(API는 기능 `image-library`가 모두 있을 때만 받는다).
+                 */
+                images?: components["schemas"]["ImageSettings"];
+                /**
                  * @description 잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
                  *     기능 `lockdown`이 모두 있을 때만 받는다).
                  */
@@ -28914,6 +28983,11 @@ export interface components {
              */
             host_trust?: components["schemas"]["HostTrustPatch"];
             /**
+             * @description 이미지 라이브러리(계획 116): 이미지 저장소 풀(`pool` — 있는 풀 이름, `""`는 지움)·폐쇄망(`offline`). 준 칸만 바꾼다.
+             *     없는 풀은 400. 모든 노드가 `image-library`를 알아야 한다(409 `cluster_upgrading`).
+             */
+            images?: components["schemas"]["ImageSettingsPatch"];
+            /**
              * @description 잠금 모드(계획 104 §2) 전체: `mode`(`off`·`normal`·`strict`)와 SSH 예외 사용자(`exception_users`, 16개까지, `root`는
              *     400). `strict`는 로컬 콘솔 로그인까지 막으므로 `confirm: "strict"`가 있어야 한다(없으면 400
              *     `confirmation_required`). `off`가 아니면 모든 노드가 `lockdown`을 알아야 한다(409 `feature_unavailable`).
@@ -29025,6 +29099,11 @@ export interface components {
              *     설정을 계속 푼다.
              */
             image_catalog?: components["schemas"]["CatalogImage"][];
+            /**
+             * @description 이미지 라이브러리(계획 116): 이미지를 둘 기본 풀과 폐쇄망 표시. 없으면 기본 풀 없음·온라인이고 쓰지 않아 옛 노드도
+             *     설정을 계속 푼다(API는 기능 `image-library`가 모두 있을 때만 받는다).
+             */
+            images?: components["schemas"]["ImageSettings"];
             /**
              * @description 잠금 모드(계획 104 §2): 노드의 원격 셸(SSH·Cockpit)을 끈다. 없으면 `off`이고 쓰지 않아 옛 노드도 설정을 계속 푼다(API는
              *     기능 `lockdown`이 모두 있을 때만 받는다).
@@ -31999,6 +32078,8 @@ export interface components {
             format: components["schemas"]["ImageFormat"];
             /** Format: uuid */
             id: string;
+            /** @description 끝낼 때 이미지로 표시한다(계획 116). 거짓이면 쓰지 않는다(옛 기록은 없음 = 거짓). */
+            image?: boolean;
             /** @description 만들 볼륨 이름 */
             name: string;
             /**
@@ -32045,6 +32126,8 @@ export interface components {
             fingerprint?: components["schemas"]["UploadFingerprint"];
             /** @description 만들 볼륨의 형식 (생략하면 풀 종류로: lvm-thin·zfs는 raw, 그 밖은 qcow2. ISO는 늘 raw) */
             format?: components["schemas"]["ImageFormat"];
+            /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만, 끝낼 때 레이블 `orbivisor.io/role=image`) */
+            image?: boolean;
             /** @description 만들 볼륨 이름 */
             name: string;
             pool: string;
@@ -33726,6 +33809,8 @@ export interface components {
              *     ISO는 늘 raw)
              */
             format?: components["schemas"]["ImageFormat"];
+            /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 레이블 `orbivisor.io/role=image`, 디스크만) */
+            image?: boolean;
             name: string;
             pool: string;
             /** @description 받은 파일의 SHA-256(16진 64자). 있으면 다르면 실패한다. */
@@ -33763,6 +33848,11 @@ export interface components {
          * @enum {string}
          */
         VolumePhase: "pending" | "ready";
+        /** @description `PUT /volumes/{key}/role`의 본문(계획 116) */
+        VolumeRoleRequest: {
+            /** @description 참이면 이미지 라이브러리의 이미지로 표시하고(레이블 `orbivisor.io/role=image`), 거짓이면 표시를 뗀다(데이터 디스크). */
+            image: boolean;
+        };
         /**
          * @description 볼륨 하나의 스냅샷(계획 88 §7.3, 기능 `volume-snapshots`). 디스크 태그는 [`volume_snapshot_tag`]다. 볼륨의 주인(붙은 VM
          *     또는 풀)을 따라 보이고, 쓰기는 볼륨 풀의 `storage.allocate`다.
@@ -42167,6 +42257,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogImage"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    catalog_reachability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogReachability"];
                 };
             };
             "4XX": {
@@ -51386,6 +51503,8 @@ export interface operations {
                 source_format: "vmdk" | "qcow2" | "raw";
                 /** @description 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다. */
                 content?: "disk" | "iso";
+                /** @description 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만) */
+                image?: boolean;
             };
             header?: never;
             path?: never;
@@ -51628,6 +51747,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionOpened"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_volume_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumeRoleRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

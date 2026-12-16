@@ -903,6 +903,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         "/volumes/{key}/flatten",
         Object(Volume, StorageAllocate),
     ),
+    // 이미지 표시(계획 116)
+    (
+        "PUT",
+        "/volumes/{key}/role",
+        Object(Volume, StorageAllocate),
+    ),
     // 볼륨 스냅샷(계획 88): 그 볼륨의 풀을 따른다. 찍기는 볼륨 풀의 `storage.allocate`(핸들러).
     ("GET", "/volume-snapshots", List),
     ("POST", "/volume-snapshots", Handler),
@@ -947,6 +953,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // 이미지 카탈로그
     // 루트 `system.read` 또는 공간 구성원(핸들러, 계획 102)
     ("GET", "/image-catalog", Handler),
+    // 닿음(계획 116): 카탈로그 목록과 같이 루트 또는 공간 구성원(핸들러)
+    ("GET", "/image-catalog/reachability", Handler),
     ("POST", "/image-catalog", Root(ClusterAdmin)),
     ("DELETE", "/image-catalog/{id}", Root(ClusterAdmin)),
     // 받을 풀 `storage.allocate`(핸들러)

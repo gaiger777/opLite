@@ -119,6 +119,10 @@ pub struct PoolFileImportRequest {
     /// 내용 종류(기본 disk). iso는 dir·nfs 풀에 raw로 둔다.
     #[serde(default)]
     pub content: VolumeContent,
+    /// 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만)
+    #[serde(default)]
+    #[schema(default)]
+    pub image: bool,
 }
 
 fn not_found(pool: &str, file: &str) -> ApiError {
@@ -194,6 +198,7 @@ pub async fn import_pool_file(
         format: req.format,
         source_format,
         content: req.content,
+        image: req.image,
     };
     let node_name = node.name.clone();
     let (pool, format) = check_import_target_on(&state, &principal, &q, node.id, || {
@@ -213,6 +218,7 @@ pub async fn import_pool_file(
             base: None,
         },
     );
+    orbivisor_types::storage::set_image(&mut volume.labels, q.image && q.content.is_disk());
     volume.status.node = Some(node.id);
     state.cluster.create(&volume).await?;
     let op = TaskOp::VolumeImportPoolFile {

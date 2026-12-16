@@ -167,6 +167,25 @@ pub struct SettingsPatch {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub host_trust: Option<HostTrustPatch>,
+    /// 이미지 라이브러리(계획 116): 이미지 저장소 풀(`pool` — 있는 풀 이름, `""`는 지움)·폐쇄망(`offline`). 준 칸만 바꾼다.
+    /// 없는 풀은 400. 모든 노드가 `image-library`를 알아야 한다(409 `cluster_upgrading`).
+    #[serde(default)]
+    #[schema(nullable = false, default)]
+    pub images: Option<ImageSettingsPatch>,
+}
+
+/// 이미지 라이브러리 설정에서 바꿀 것(계획 116)
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSettingsPatch {
+    /// 이미지 저장소 풀 이름. `""`이면 지운다(화면이 추천 차례로 고른다).
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub pool: Option<String>,
+    /// 폐쇄망이면 참(인터넷 카탈로그를 감춘다)
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub offline: Option<bool>,
 }
 
 /// 호스트 신뢰에서 바꿀 것(계획 105)
@@ -877,10 +896,25 @@ pub async fn patch_settings(
         && req.gpu_policy.is_none()
         && req.lockdown.is_none()
         && req.host_trust.is_none()
+        && req.images.is_none()
     {
         return Err(ApiError::bad_request(
-            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown or host_trust",
+            "give updates, telemetry, web_origins, api_names, voters, shutdown_policy, ha_reserve, ha_start_concurrency, placement, prometheus, two_factor, cpu, acme, history, dr_max_parallel, metering, overcommit, energy, gpu_policy, lockdown, host_trust or images",
         ));
+    }
+    // 옛 노드는 설정 `images`를 풀지 못한다(계획 116, 검증보다 먼저).
+    if let Some(patch) = &req.images {
+        crate::cluster::require_feature(&state.cluster, orbivisor_types::node::IMAGE_LIBRARY)?;
+        if let Some(pool) = patch.pool.as_deref().filter(|p| !p.is_empty())
+            && state
+                .cluster
+                .get_by_name::<orbivisor_types::storage::StoragePoolSpec>(pool)?
+                .is_none()
+        {
+            return Err(ApiError::bad_request(format!(
+                "images.pool: storage pool {pool:?} does not exist"
+            )));
+        }
     }
     if let Some(patch) = &req.lockdown {
         check_lockdown(&state.cluster, patch)?;
@@ -1127,6 +1161,17 @@ pub async fn patch_settings(
             };
             spec.host_trust = (!next.is_default()).then_some(next);
         }
+        // 모두 기본값이면 쓰지 않는다.
+        if let Some(patch) = &req.images {
+            let mut images = spec.images.clone().unwrap_or_default();
+            if let Some(pool) = &patch.pool {
+                images.pool = (!pool.is_empty()).then(|| pool.clone());
+            }
+            if let Some(offline) = patch.offline {
+                images.offline = offline;
+            }
+            spec.images = (!images.is_default()).then_some(images);
+        }
         // 기본(4)은 쓰지 않는다.
         if let Some(n) = req.dr_max_parallel {
             spec.dr_max_parallel = (n != DEFAULT_DR_PARALLEL).then_some(n);
@@ -1267,6 +1312,14 @@ pub async fn patch_settings(
                 .collect::<Vec<_>>()
                 .join(","),
             if patch.force { " (force)" } else { "" }
+        ));
+    }
+    if req.images.is_some() {
+        let images = written.spec.images.clone().unwrap_or_default();
+        audit.detail(format!(
+            "settings images pool={} offline={}",
+            images.pool.as_deref().unwrap_or("-"),
+            images.offline
         ));
     }
     let has_id = written

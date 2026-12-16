@@ -92,6 +92,65 @@ pub(crate) fn redact_image(image: &mut CatalogImage) {
     }
 }
 
+/// 카탈로그 닿음(계획 116 — 설계 §2 "폐쇄망이면 감춤")
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CatalogReachability {
+    /// 이 노드가 내장 카탈로그 주소에 닿는다(HEAD 3초, 10분 기억)
+    pub reachable: bool,
+    /// 설정 `images.offline`(폐쇄망) — 참이면 묻지 않고 `reachable`은 거짓이다
+    pub offline: bool,
+}
+
+/// 닿음을 다시 묻는 간격
+const REACH_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+/// 닿음을 묻는 HEAD의 제한 시간
+const REACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// 마지막으로 물은 때와 답(노드마다 — 응답이 노드의 망을 말한다)
+static REACH: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+
+/// `url`에 HEAD를 보내 HTTP 답이 오면(상태와 상관없이) 닿는다.
+pub(crate) async fn probe(url: &str, timeout: std::time::Duration) -> bool {
+    let Ok(client) = reqwest::Client::builder().timeout(timeout).build() else {
+        return false;
+    };
+    client.head(url).send().await.is_ok()
+}
+
+/// 이 노드가 인터넷 카탈로그에 닿는지(계획 116). 설정이 폐쇄망이면 묻지 않는다. 아니면 첫 내장 이미지 주소에 HEAD를
+/// 보내고 10분 동안 그 답을 쓴다. 화면은 닿지 않으면 카탈로그 탭을 접는다.
+#[utoipa::path(get, path = "/image-catalog/reachability", tag = "storage",
+    responses((status = 200, body = CatalogReachability), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn catalog_reachability(
+    State(state): State<Arc<AppState>>,
+    principal: Principal,
+) -> Result<Json<CatalogReachability>, ApiError> {
+    state.authz.require_root_or_member(&principal)?;
+    let offline = crate::settings::current(&state.cluster)?
+        .spec
+        .images
+        .is_some_and(|i| i.offline);
+    if offline {
+        return Ok(Json(CatalogReachability {
+            reachable: false,
+            offline,
+        }));
+    }
+    let cached = *REACH.lock().unwrap();
+    let reachable = match cached {
+        Some((at, ok)) if at.elapsed() < REACH_TTL => ok,
+        _ => {
+            let ok = match builtin().first() {
+                Some(image) => probe(&image.url, REACH_TIMEOUT).await,
+                None => false,
+            };
+            *REACH.lock().unwrap() = Some((std::time::Instant::now(), ok));
+            ok
+        }
+    };
+    Ok(Json(CatalogReachability { reachable, offline }))
+}
+
 /// 이미지 카탈로그: 내장 항목과 관리자 항목. `arch`를 주면 그 아키텍처만. 항목마다 그 URL에서 이미 받아 준비된 볼륨을
 /// `volumes`로 함께 준다. 관리자(설정 쓰기 권한)가 아니면 URL의 쿼리 문자열과 사용자 정보를 가린다.
 #[utoipa::path(get, path = "/image-catalog", tag = "storage",
@@ -393,7 +452,15 @@ pub async fn download_catalog_image(
         checksum_url: check.checksum_url,
         template,
     };
-    let task = start_download(&state, name, &pool, format, VolumeContent::Disk, op).await?;
+    // 템플릿 없이 받은 이미지는 이미지 라이브러리의 이미지다(계획 116). 템플릿과 받으면 그 템플릿의 디스크가 된다.
+    let image = !matches!(
+        &op,
+        TaskOp::VolumeDownload {
+            template: Some(_),
+            ..
+        }
+    );
+    let task = start_download(&state, name, &pool, format, VolumeContent::Disk, image, op).await?;
     audit.detail(detail);
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
@@ -541,6 +608,29 @@ fn draft(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 계획 116: HTTP 답이 오면(상태와 상관없이) 닿고, 아무도 듣지 않는 포트는 닿지 않는다.
+    #[tokio::test]
+    async fn probe_tells_whether_a_server_answers() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await;
+        });
+        let short = std::time::Duration::from_secs(3);
+        assert!(probe(&format!("http://{addr}/img.qcow2"), short).await);
+        // 닫은 포트
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert!(!probe(&format!("http://127.0.0.1:{port}/"), short).await);
+    }
 
     /// 계획 73 리뷰 1: 관리자 아닌 주체에게 가리는 카탈로그 URL의 서명·사용자 정보는 설정 이력에도 평문으로 남지 않는다.
     #[test]

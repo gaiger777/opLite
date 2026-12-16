@@ -829,6 +829,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_volume, volumes::delete_volume))
         .routes(routes!(volumes::resize_volume))
         .routes(routes!(volumes::flatten_volume))
+        .routes(routes!(volumes::set_volume_role))
         .routes(routes!(
             r::list_volume_snapshots,
             volume_snapshots::create_volume_snapshot
@@ -839,6 +840,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(images::list_catalog, images::add_catalog_image))
         .routes(routes!(images::remove_catalog_image))
+        .routes(routes!(images::catalog_reachability))
         .routes(routes!(images::download_catalog_image))
         .routes(routes!(console::console))
         .routes(routes!(watch::watch))

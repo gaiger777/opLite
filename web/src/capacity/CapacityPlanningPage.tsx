@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router";
 
 import { ForecastTab } from "@/capacity/ForecastTab";
 import { HaTab } from "@/capacity/HaTab";
-import { SimulateTab } from "@/capacity/SimulateTab";
+import { SimulateTab } from "@/capacity/ScenarioTab";
 import { PageHeader } from "@/components/PageHeader";
 import { useList } from "@/api/live";
 import { clusterHas, DPM_FEATURE } from "@/energy/model";

@@ -267,8 +267,8 @@
         "text": "Copy a template you prepared and use it right away (disks are copied too)."
       },
       "image": {
-        "title": "Image library",
-        "text": "Download a cloud image such as Ubuntu or Debian as a template — then create from it with \"From a template\"."
+        "title": "From an OS image",
+        "text": "Start from a copy of an uploaded qcow2 or cloud image — pick it in Images."
       },
       "blank": {
         "title": "Blank VM",
@@ -360,23 +360,27 @@
     "os": {
       "title": "Pick the OS",
       "open": "Pick the OS (image or ISO)",
-      "text": "The disks are empty. Start from a template (images downloaded in the image library included — the disk is copied from that image), or put an installer ISO in the CD drive (the CD boots first).",
+      "text": "The disks are empty. Start from an OS image (copied into the disk) or a template, or put an installer ISO in the CD drive (the CD boots first).",
       "windowsText": "Put the Windows installer ISO in the CD drive (it boots first). The disk and NIC driver ISO (virtio-win) can go in a second CD, if you want.",
       "windowsTextArm": "Put the Windows 11 ARM64 installer ISO in the first CD (it boots first) and the virtio-win driver ISO in the second. At the disk step of setup use \"Load driver\" and pick viostor\\w11\\ARM64; for the network pick NetKVM\\w11\\ARM64.",
       "templates": "From a template or image",
-      "noTemplates": "No templates — download an image in the image library and it becomes a template.",
+      "noTemplates": "No templates — turn a stopped VM into one, or download one from the catalog.",
       "iso": "Installer ISO (CD)",
       "installIso": "Windows installer ISO",
       "installIsoArm": "Windows 11 ARM64 installer ISO",
       "driversIso": "Driver ISO (virtio-win, optional)",
       "driversIsoArm": "Driver ISO (virtio-win, required)",
-      "noIsos": "No ISOs — upload one in ISO files.",
+      "noIsos": "No ISOs — upload one in the ISO tab of Images.",
       "done": "Done",
       "later": "Pick later",
-      "library": "Open the image library",
+      "library": "Open Images",
       "fromTemplate": "Creating from template {{name}}.",
       "inserted": "Put ISO {{name}} in the CD drive.",
-      "close": "Close the OS picker"
+      "close": "Close the OS picker",
+      "images": "From an OS image (copied into the disk)",
+      "noImages": "No OS images — upload a qcow2 in Images.",
+      "fromImage": "Creating the disk as a copy of image {{name}}.",
+      "imageInfo": "{{size}} · {{where}}"
     },
     "pick": {
       "cannot": "Cannot be chosen here.",

@@ -3,7 +3,6 @@ import { screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 
 import { ImagesPage } from "@/images/ImagesPage";
-import { IsosPage } from "@/isos/IsosPage";
 import { LoadBalancersPage } from "@/lb/LoadBalancersPage";
 import { NetworksPage } from "@/networks/NetworksPage";
 import { FloatingIpsPage } from "@/routing/FloatingIpsPage";
@@ -62,71 +61,80 @@ it.each([
   ["Disks (volumes)", "data", "Resize data", () => <VolumesPage />],
   ["Networks", "lan", null, () => <NetworksPage />],
   ["Firewall", "ssh", null, () => <SecurityGroupsPage />],
-  ["ISO files", "alpine", null, () => <IsosPage />],
+  ["Images", "alpine", null, () => <ImagesPage />, "/images?tab=iso"],
   ["Templates", "tmpl", "Deploy tmpl", () => <TemplatesPage />],
   ["Routers", "r1", null, () => <RoutersPage />],
   ["Floating IPs", "203.0.113.120", "Attach 203-0-113-120", () => <FloatingIpsPage />],
   ["Load balancers", "web-lb", "Edit web-lb", () => <LoadBalancersPage />],
-  ["OS images", "Ubuntu 24.04 LTS", "Download Ubuntu 24.04 LTS (x86_64)", () => <ImagesPage />],
-] as const)("shows %s as phone cards with the main action", async (list, name, primary, page) => {
-  mockLists({
-    "storage-pool": [pool("local")],
-    node: [{ ...NODE, status: { ...NODE.status, pools: { local: poolState("local") } } }],
-    volume: [volume("data", "local"), isoVolume("alpine", "local"), volume("tmpl-root", "local")],
-    network: [
-      {
-        id: "019a0f3c-0000-7000-8003-000000000001",
-        name: "lan",
-        revision: 1,
-        labels: {},
-        spec: { bridge: "vmbr0" },
-        status: {},
-      },
-    ],
-    "security-group": [securityGroup("ssh")],
-    vm: [tmpl],
-  });
-  server.use(
-    http.get(apiUrl("/routers"), () =>
-      HttpResponse.json({ revision: 1, items: [routerView("r1")], routed: [] }),
-    ),
-    http.get(apiUrl("/floating-ips"), () =>
-      HttpResponse.json({ revision: 1, items: [floatingIpView("203.0.113.120", "ext")] }),
-    ),
-    http.get(apiUrl("/load-balancers"), () =>
-      HttpResponse.json({
-        revision: 1,
-        items: [lbView("web-lb", { network: "t1", vip: "10.10.0.50", listeners: [] })],
-      }),
-    ),
-    http.get(apiUrl("/image-catalog"), () =>
-      HttpResponse.json({
-        revision: 1,
-        items: [
-          {
-            id: "ubuntu-24.04",
-            title: "Ubuntu 24.04 LTS",
-            os: "ubuntu",
-            version: "24.04",
-            arch: "x86_64",
-            url: "https://x/y.img",
-            checksum: { kind: "sha256", value: "a".repeat(64) },
-            source_format: "qcow2",
-            firmware: "uefi",
-            min_size_bytes: 1,
-            source: "builtin",
-            volumes: [],
-          },
-        ],
-      }),
-    ),
-  );
-  renderPage(page());
-  const item = await card(list, name);
-  expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  if (primary) {
-    expect(await within(item).findByRole("button", { name: primary })).toBeInTheDocument();
-  } else {
-    expect(within(item).getByRole("button", { name: `Actions for ${name}` })).toBeInTheDocument();
-  }
-});
+  [
+    "Images",
+    "Ubuntu 24.04 LTS",
+    "Download Ubuntu 24.04 LTS (x86_64)",
+    () => <ImagesPage />,
+    "/images?tab=catalog",
+  ],
+] as const)(
+  "shows %s as phone cards with the main action",
+  async (list, name, primary, page, url?: string) => {
+    mockLists({
+      "storage-pool": [pool("local")],
+      node: [{ ...NODE, status: { ...NODE.status, pools: { local: poolState("local") } } }],
+      volume: [volume("data", "local"), isoVolume("alpine", "local"), volume("tmpl-root", "local")],
+      network: [
+        {
+          id: "019a0f3c-0000-7000-8003-000000000001",
+          name: "lan",
+          revision: 1,
+          labels: {},
+          spec: { bridge: "vmbr0" },
+          status: {},
+        },
+      ],
+      "security-group": [securityGroup("ssh")],
+      vm: [tmpl],
+    });
+    server.use(
+      http.get(apiUrl("/routers"), () =>
+        HttpResponse.json({ revision: 1, items: [routerView("r1")], routed: [] }),
+      ),
+      http.get(apiUrl("/floating-ips"), () =>
+        HttpResponse.json({ revision: 1, items: [floatingIpView("203.0.113.120", "ext")] }),
+      ),
+      http.get(apiUrl("/load-balancers"), () =>
+        HttpResponse.json({
+          revision: 1,
+          items: [lbView("web-lb", { network: "t1", vip: "10.10.0.50", listeners: [] })],
+        }),
+      ),
+      http.get(apiUrl("/image-catalog"), () =>
+        HttpResponse.json({
+          revision: 1,
+          items: [
+            {
+              id: "ubuntu-24.04",
+              title: "Ubuntu 24.04 LTS",
+              os: "ubuntu",
+              version: "24.04",
+              arch: "x86_64",
+              url: "https://x/y.img",
+              checksum: { kind: "sha256", value: "a".repeat(64) },
+              source_format: "qcow2",
+              firmware: "uefi",
+              min_size_bytes: 1,
+              source: "builtin",
+              volumes: [],
+            },
+          ],
+        }),
+      ),
+    );
+    renderPage(page(), url ? { path: "/images", url } : undefined);
+    const item = await card(list, name);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    if (primary) {
+      expect(await within(item).findByRole("button", { name: primary })).toBeInTheDocument();
+    } else {
+      expect(within(item).getByRole("button", { name: `Actions for ${name}` })).toBeInTheDocument();
+    }
+  },
+);

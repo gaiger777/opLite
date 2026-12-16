@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 
 import type { Principal } from "@/api/types";
 import { BackupJobsPage } from "@/backups/BackupJobsPage";
-import { IsosPage } from "@/isos/IsosPage";
+import { ImagesPage } from "@/images/ImagesPage";
 import { type CreateParams, useCreateParam } from "@/lib/createParam";
 import { NetworksPage } from "@/networks/NetworksPage";
 import { PoolsPage } from "@/storage/PoolsPage";
@@ -34,9 +34,12 @@ it.each([
 
 // 만들기 개편 CX-3: ISO는 목록 위 제자리 빠른 카드(올리기·받기 한 카드)
 it("opens the ISO card from ?create=1 and drops the query", async () => {
-  const { router } = renderPage(<IsosPage />, { path: "/isos", url: "/isos?create=1&x=1" });
+  const { router } = renderPage(<ImagesPage />, {
+    path: "/images",
+    url: "/images?tab=iso&create=1&x=1",
+  });
   expect(await screen.findByRole("form", { name: "Add an ISO image" })).toBeInTheDocument();
-  expect(router.state.location.search).toBe("?x=1");
+  expect(router.state.location.search).toBe("?tab=iso&x=1");
 });
 
 it("does not open it for a role that cannot create", async () => {

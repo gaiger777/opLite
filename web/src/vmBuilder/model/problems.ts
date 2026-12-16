@@ -289,14 +289,14 @@ export function browserProblems(s: BuilderState, ctx: BuilderCtx): Problem[] {
 
 /**
  * 부팅할 OS가 없다: 빈 VM 바탕에 디스크나 CD가 있지만 디스크는 모두 새 빈 볼륨이고 CD에도 ISO가 없다(템플릿 바탕·있는
- * 볼륨은 OS가 있다고 본다).
+ * 볼륨·이미지의 복사(계획 116)는 OS가 있다고 본다).
  */
 export function needsOs(s: BuilderState): boolean {
   const v = s.values;
   return (
     s.base.kind === "blank" &&
     v.disks.length + v.cdroms.length > 0 &&
-    v.disks.every((d) => d.kind === "new") &&
+    v.disks.every((d) => d.kind === "new" && !d.from) &&
     v.cdroms.every((c) => c.iso === "")
   );
 }

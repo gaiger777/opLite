@@ -112,7 +112,7 @@ it("lists every group's items for admins", async () => {
     "Workspaces",
     "Virtual machines",
     "Templates",
-    "Images & ISOs",
+    "Images",
     "Migrate & import",
   ]);
   expect(names("Infrastructure")).toEqual([
