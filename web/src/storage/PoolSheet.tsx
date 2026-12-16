@@ -32,6 +32,8 @@ import { formatBytes } from "@/lib/format";
 import { PermissionsPanel } from "@/permissions/lazyPanel";
 import { BackupsShared } from "@/physical/BackupsShared";
 import { pairText } from "@/physical/disks";
+import { KindDiagram } from "@/storage/kinds/KindDiagram";
+import { usePoolKindStrings } from "@/storage/kinds/strings";
 import { hasImportFolder, importFiles, POOL_IMPORT_FILES } from "@/storage/importFolder";
 import { isShared, poolCapacity, poolHealth, poolLocation, poolNodes } from "@/storage/pools";
 import { clusterHas } from "@/storage/san";
@@ -80,38 +82,49 @@ export function PoolSheet({
   const current: PoolTab = tabs.find((id) => id === tab) ?? "overview";
   const list = poolNodes(pool, nodes.data ?? []);
   const { health, ready, total } = poolHealth(list);
+  const kindStrings = usePoolKindStrings();
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent size="xl" className="overflow-y-auto">
-        <div className="flex flex-col gap-2 px-4 pt-4 pr-12">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <SheetTitle className="min-w-0 truncate text-lg">{pool.name}</SheetTitle>
-            <PinButton
-              resource={{ kind: "storage-pool", id: pool.id, name: pool.name }}
-              shortcut={false}
-            />
-            {nodes.isSuccess && <PoolHealthChip health={health} ready={ready} total={total} />}
-          </div>
-          <SheetDescription asChild>
-            <div>
-              <FactsLine
-                facts={[
-                  { label: t("pools.kind"), value: t(`pools.kinds.${pool.spec.backend.kind}`) },
-                  {
-                    label: t("pools.location"),
-                    value: <span className="font-mono text-xs">{poolLocation(pool)}</span>,
-                  },
-                  { label: t("pools.scope.title"), value: scopeText(t, pool, total) },
-                  {
-                    label: t("pools.managedCeph"),
-                    value: isManagedPool(pool, ceph.data) && (
-                      <Badge variant="outline">{t("pools.managedCeph")}</Badge>
-                    ),
-                  },
-                ]}
+        <div className="flex items-start gap-4 px-4 pt-4 pr-12">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SheetTitle className="min-w-0 truncate text-lg">{pool.name}</SheetTitle>
+              <PinButton
+                resource={{ kind: "storage-pool", id: pool.id, name: pool.name }}
+                shortcut={false}
               />
+              {nodes.isSuccess && <PoolHealthChip health={health} ready={ready} total={total} />}
             </div>
-          </SheetDescription>
+            <SheetDescription asChild>
+              <div>
+                <FactsLine
+                  facts={[
+                    { label: t("pools.kind"), value: t(`pools.kinds.${pool.spec.backend.kind}`) },
+                    {
+                      label: t("pools.location"),
+                      value: <span className="font-mono text-xs">{poolLocation(pool)}</span>,
+                    },
+                    { label: t("pools.scope.title"), value: scopeText(t, pool, total) },
+                    {
+                      label: t("pools.managedCeph"),
+                      value: isManagedPool(pool, ceph.data) && (
+                        <Badge variant="outline">{t("pools.managedCeph")}</Badge>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            </SheetDescription>
+          </div>
+          {/* 이 종류가 디스크를 어디에 두는지(계획 116 — 설계 §3) */}
+          {kindStrings && (
+            <KindDiagram
+              kind={pool.spec.backend.kind}
+              shared={isShared(pool)}
+              className="hidden h-auto w-40 shrink-0 sm:block"
+            />
+          )}
         </div>
         <Tabs
           value={current}

@@ -69,6 +69,8 @@ import accessCreateKo from "@/accounts/create/i18n/ko.json";
 import netCreateEn from "@/networks/create/i18n/en.json";
 import netCreateKo from "@/networks/create/i18n/ko.json";
 import netGuideEn from "@/networks/guide/i18n/en.json";
+import poolKindsEn from "@/storage/kinds/i18n/en.json";
+import poolKindsKo from "@/storage/kinds/i18n/ko.json";
 import netGuideKo from "@/networks/guide/i18n/ko.json";
 import alertCreateEn from "@/alerts/create/i18n/en.json";
 import alertCreateKo from "@/alerts/create/i18n/ko.json";
@@ -128,6 +130,7 @@ for (const [en, ko] of [
   [kubernetesEn, kubernetesKo],
   [flowsEn, flowsKo],
   [composerEn, composerKo],
+  [poolKindsEn, poolKindsKo],
   [fleetEn, fleetKo],
   [energyEn, energyKo],
   [sanEn, sanKo],

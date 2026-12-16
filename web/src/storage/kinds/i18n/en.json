@@ -1,0 +1,85 @@
+{
+  "poolKinds": {
+    "title": "Storage types guide",
+    "node": "Node {{n}}",
+    "store": {
+      "dir": "Directory",
+      "nfs": "NFS server",
+      "lvm-thin": "VG · thin pool",
+      "zfs": "zpool",
+      "rbd": "Ceph cluster",
+      "lvm-shared": "SAN LUN (VG)"
+    },
+    "caption": {
+      "shared": "Every node sees the same storage",
+      "local": "Each node has its own — only there"
+    },
+    "alt": {
+      "shared": "Two nodes share one {{store}}.",
+      "local": "Each node has its own {{store}}, so a disk lives on one node only."
+    },
+    "questions": "Answer three questions to get a recommended type",
+    "q": {
+      "nodes": { "label": "1. How many nodes?", "one": "1", "two": "2", "more": "3 or more" },
+      "device": {
+        "label": "2. Do you have shared storage hardware?",
+        "none": "None (node disks only)",
+        "nas": "NAS (NFS)",
+        "san": "SAN (iSCSI)"
+      },
+      "ha": {
+        "label": "3. Must VMs restart on another node when a node fails (HA)?",
+        "yes": "Yes",
+        "no": "No"
+      }
+    },
+    "advice": "Recommended: {{kind}}",
+    "also": "Also fine: {{kinds}}",
+    "createThis": "Create a pool of this type",
+    "why": {
+      "nas": "With a NAS, an NFS pool is the easiest — every node sees the disks, so HA and moves need no disk copy.",
+      "san": "With a SAN, a shared LVM pool lets every node use one LUN — HA and moves work.",
+      "single": "With one node there is nothing to share. LVM-thin (or ZFS) gives thin allocation and fast snapshots. The simplest is a directory pool.",
+      "localOk": "Without HA, node-local pools are enough. Moving a VM to another node copies its disks too.",
+      "ceph": "For HA without shared hardware, build Ceph from the node disks (3 nodes or more) — Storage › Ceph sets it up for you.",
+      "needDevice": "HA with 2 nodes needs shared storage hardware — a NAS (NFS) is recommended. Ceph starts at 3 nodes."
+    },
+    "compare": "Compare types",
+    "capability": "What it can do",
+    "cap": {
+      "shared": "Every node sees it",
+      "ha": "HA · moves without a disk copy",
+      "snapshot": "Snapshots",
+      "format": "Disk format",
+      "needs": "What you need"
+    },
+    "mark": { "yes": "Yes", "no": "No", "some": "Depends" },
+    "cell": {
+      "dir": {
+        "shared": "When every node mounts the same place and it is marked shared",
+        "ha": "On a mount marked shared",
+        "format": "qcow2",
+        "needs": "A directory on the node (or a shared mount)"
+      },
+      "nfs": { "format": "qcow2", "needs": "An NFS server (NAS)" },
+      "lvm-thin": {
+        "format": "raw (block)",
+        "needs": "A VG and thin pool with the same name on each node"
+      },
+      "zfs": {
+        "format": "raw (zvol)",
+        "needs": "A zpool and dataset with the same name on each node"
+      },
+      "rbd": {
+        "format": "raw (block)",
+        "needs": "A Ceph cluster — set up automatically from 3 nodes"
+      },
+      "lvm-shared": {
+        "snapshot": "qcow2 disks only (not raw)",
+        "format": "qcow2 (default) · raw",
+        "needs": "A LUN on an iSCSI SAN"
+      }
+    },
+    "views": { "list": "Pools", "guide": "Types guide" }
+  }
+}
