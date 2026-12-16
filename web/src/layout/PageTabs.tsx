@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 
 import { usePermissions } from "@/auth/usePermissions";
+import { useMenuGate } from "@/layout/menuGate";
 import { navOf, onListPage, visiblePages } from "@/layout/nav";
 
 /**
@@ -21,12 +22,16 @@ export const TabsSlotContext = createContext<(slot: HTMLElement | null) => void>
 export function PageTabs({ into }: { into?: HTMLElement | null }) {
   const { t } = useTranslation();
   const gate = usePermissions();
+  // 없는 기능의 탭은 뺀다(계획 110-4 `NavPage.present`) — 주소로 연 지금 화면의 탭은 남긴다
+  const { present } = useMenuGate();
   const { pathname } = useLocation();
   const hit = navOf(pathname);
   if (!hit?.page || !onListPage(pathname, hit)) {
     return null;
   }
-  const pages = visiblePages(hit.item, gate);
+  const pages = visiblePages(hit.item, gate).filter(
+    (page) => page === hit.page || !page.present || !present || present(page.present),
+  );
   // 설정은 화면 왼쪽 목차가 화면들을 잇는다(`SettingsLayout`, 계획 80-8).
   if (pages.length <= 1 || hit.item.toc) {
     return null;

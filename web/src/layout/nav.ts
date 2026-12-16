@@ -23,6 +23,11 @@ export interface NavPage {
   nodes?: boolean;
   /** 팔레트 이동 항목이 더 찾는 낱말(번역 키 — 쉼표로 나눔) */
   keywords?: string;
+  /**
+   * 그것이 이 클러스터에 있을 때만 사이드바·화면 탭에 보인다(계획 110-4 — 없는 기능의 빈 화면을 메뉴에 두지 않음): `gpu`는 GPU를
+   * 알린 노드, `sdnNetwork`는 SDN 네트워크. 팔레트와 주소로는 늘 열린다(빈 상태가 켜는 길을 알린다).
+   */
+  present?: "gpu" | "sdnNetwork";
 }
 
 /**
@@ -214,7 +219,7 @@ export const GROUPS: NavGroup[] = [
             keywords: "nav.capacityPlanningKeywords",
           },
           // GPU 개요·노드 그룹(계획 94-8a — 설계 §10.5 "인프라 영역 새 탭"): 메뉴 항목을 늘리지 않고 이 항목의 탭
-          { to: "/gpu", key: "nav.gpu", kind: "node", keywords: "nav.gpuKeywords" },
+          { to: "/gpu", key: "nav.gpu", kind: "node", keywords: "nav.gpuKeywords", present: "gpu" },
           {
             to: "/node-groups",
             key: "nav.nodeGroups",
@@ -241,9 +246,15 @@ export const GROUPS: NavGroup[] = [
           { to: "/networks", key: "nav.networks" },
           // 2.5D 토폴로지(계획 67)
           { to: "/networks/topology", key: "nav.topology", keywords: "nav.topologyKeywords" },
-          { to: "/routers", key: "nav.routers" },
-          { to: "/floating-ips", key: "nav.floatingIps", keywords: "nav.floatingIpsKeywords" },
-          { to: "/load-balancers", key: "nav.loadBalancers" },
+          // 라우터·유동 IP·부하 분산은 SDN 네트워크가 있을 때만 탭에(계획 110-4)
+          { to: "/routers", key: "nav.routers", present: "sdnNetwork" },
+          {
+            to: "/floating-ips",
+            key: "nav.floatingIps",
+            keywords: "nav.floatingIpsKeywords",
+            present: "sdnNetwork",
+          },
+          { to: "/load-balancers", key: "nav.loadBalancers", present: "sdnNetwork" },
           // SDN(OVN) 설정·상태(계획 65)
           { to: "/sdn", key: "nav.sdn", kind: "sdn" },
         ],
@@ -464,6 +475,8 @@ export type Gate = Pick<Permissions, "has" | "reads" | "anywhere" | "foldersAllo
   labelled?(key: string): boolean;
   /** 볼 수 있는 노드가 있는지(`NavPage.nodes` — 메뉴만). 없으면 볼 수 있는 폴더가 있는지로 본다. */
   seesNodes?(): boolean;
+  /** 그것이 클러스터에 있는지(`NavPage.present` — 사이드바·화면 탭만). 없으면 따지지 않는다. */
+  present?(what: NonNullable<NavPage["present"]>): boolean;
 };
 
 export function pageVisible(page: NavPage, gate: Gate) {
@@ -474,7 +487,8 @@ export function pageVisible(page: NavPage, gate: Gate) {
     (!page.folders || gate.has("system.read") || gate.foldersAllowing("system.read").length > 0) &&
     (!page.nodes ||
       gate.has("cluster.read") ||
-      (gate.seesNodes ? gate.seesNodes() : gate.foldersAllowing("system.read").length > 0))
+      (gate.seesNodes ? gate.seesNodes() : gate.foldersAllowing("system.read").length > 0)) &&
+    (!page.present || !gate.present || gate.present(page.present))
   );
 }
 

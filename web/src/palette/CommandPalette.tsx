@@ -385,8 +385,9 @@ function usePaletteItems(
 
   const go = (to: string) => () => void navigate(to);
   const perms = usePermissions();
-  // 메뉴 항목은 사이드바와 같은 판단(권한 + 노드가 모르는 기능의 화면은 뺌)
-  const menu = useMenuGate();
+  // 메뉴 항목은 사이드바와 같은 판단(권한 + 노드가 모르는 기능의 화면은 뺌). 다만 없는 기능의 화면(계획 110-4)도 찾아 연다.
+  const gate = useMenuGate();
+  const menu = useMemo(() => ({ ...gate, present: undefined }), [gate]);
   // VM마다 권한이 다르다(폴더·객체 grant). 어디서든 동작 권한이 하나라도 있어야 동작 항목을 찾는다.
   const operate = (Object.values(VERB_PRIVILEGE) as Privilege[]).some((p) => perms.anywhere(p));
 
