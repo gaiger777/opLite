@@ -598,6 +598,8 @@ pub async fn join(
 
     check_version(&state, req.node, req.version.as_deref())?;
     check_name(&req.name)?;
+    // 유예가 지난 라이선스 초과면 새 노드(위트니스 아님)를 받지 않는다(계획 119). 돌던 VM은 건드리지 않는다.
+    crate::subscription::check_join(&state.cluster, req.node, req.witness)?;
     // 링크 목록: 보낸 것, 없으면(링크 하나, 옛 노드) `cluster_address` 하나
     let links = if req.cluster_addresses.is_empty() {
         vec![req.cluster_address.clone()]

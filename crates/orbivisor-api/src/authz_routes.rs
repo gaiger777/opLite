@@ -311,6 +311,12 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/subscription", Root(ClusterRead)),
     ("PUT", "/subscription", Root(ClusterAdmin)),
     ("DELETE", "/subscription", Root(ClusterAdmin)),
+    ("GET", "/license", Root(ClusterRead)),
+    ("POST", "/license/keys", Root(ClusterAdmin)),
+    ("POST", "/license/keys/preview", Root(ClusterAdmin)),
+    ("DELETE", "/license/keys/{key}", Root(ClusterAdmin)),
+    ("GET", "/license/join-check", Root(ClusterRead)),
+    ("GET", "/license/report", Root(ClusterAdmin)),
     // Ceph
     ("GET", "/ceph", Root(ClusterRead)),
     ("POST", "/ceph", Root(ClusterAdmin)),

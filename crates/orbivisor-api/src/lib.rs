@@ -463,6 +463,12 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             subscription::put_subscription,
             subscription::delete_subscription
         ))
+        .routes(routes!(subscription::get_license))
+        .routes(routes!(subscription::add_license_key))
+        .routes(routes!(subscription::preview_license_key))
+        .routes(routes!(subscription::delete_license_key))
+        .routes(routes!(subscription::license_join_check))
+        .routes(routes!(subscription::license_report))
         .routes(routes!(ceph::get_ceph, ceph::init_ceph))
         .routes(routes!(ceph::get_ceph_status))
         .routes(routes!(ceph::add_mon))

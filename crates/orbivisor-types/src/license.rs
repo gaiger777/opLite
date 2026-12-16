@@ -90,7 +90,7 @@ pub fn fingerprint(key: &str) -> String {
 
 /// 키 하나의 지금 상태
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseKeyState))]
 #[serde(rename_all = "snake_case")]
 pub enum KeyState {
     /// 지금 권리에 든다.
@@ -111,7 +111,7 @@ pub enum KeyState {
 
 /// 키 하나(키 문자열은 담지 않는다)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseKey))]
 pub struct KeyView {
     /// 키 문자열 SHA-256의 앞 12자. 풀리지 않는 키도 이것으로 지운다.
     pub fingerprint: String,
@@ -170,7 +170,7 @@ pub struct KeyView {
 
 /// 앞으로 권리가 사용보다 적어지는 때
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseShortfall))]
 pub struct Shortfall {
     /// 그때(유닉스 초)
     pub at: u64,
@@ -182,7 +182,7 @@ pub struct Shortfall {
 
 /// 노드 하나를 센 값
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseNodeCount))]
 pub struct NodeCount {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -751,7 +751,7 @@ pub fn preview(input: &Input<'_>, key: &str) -> LicensePreview {
 
 /// 노드를 더하기 전 검사(`GET /license/join-check`)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseJoinCheck))]
 pub struct JoinCheck {
     /// 합류가 된다(유예 안의 초과는 경고와 함께 된다).
     pub allowed: bool,

@@ -42,7 +42,7 @@ impl Level {
 
 /// 권리를 세는 기준
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseMetric))]
 #[serde(rename_all = "lowercase")]
 pub enum Metric {
     /// 위트니스가 아닌 노드 수
@@ -62,7 +62,7 @@ impl Metric {
 
 /// 키의 형태
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = LicenseTerm))]
 #[serde(rename_all = "lowercase")]
 pub enum Term {
     /// 시작·끝 날짜가 있다. 끝까지 기능·지원·업데이트.

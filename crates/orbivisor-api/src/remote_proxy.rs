@@ -473,6 +473,8 @@ fn segments(path: &str) -> Vec<String> {
 fn readable(segments: &[String]) -> bool {
     match segments {
         [auth, whoami] if auth == "auth" && whoami == "whoami" => true,
+        // 계획 119: 라이선스 요약만(보고서·합류 확인은 admin이나 클러스터 안에서)
+        [license] if license == "license" => true,
         [first, rest @ ..] if first == "folders" => {
             !rest.iter().any(|s| FOLDER_ADMIN.contains(&s.as_str()))
         }
@@ -604,10 +606,13 @@ mod tests {
             "fleet/summary",
             "fleet/inventory",
             "vms/web/metrics/history",
+            "license",
         ] {
             assert!(readable(&segments(ok)), "{ok}");
         }
         for admin in [
+            "license/report",
+            "license/join-check",
             "users",
             "tokens/x",
             "realms",

@@ -858,7 +858,7 @@ fn secret_key(key: &str) -> bool {
         // `max_tokens`·`daily_tokens_per_user`는 수다.
         return false;
     }
-    const EXACT: &[&str] = &["cloud_init", "key", "headers", "subscription"];
+    const EXACT: &[&str] = &["cloud_init", "key", "headers", "subscription", "licenses"];
     const PARTS: &[&str] = &[
         "password",
         "passwd",
