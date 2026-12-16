@@ -16,6 +16,7 @@ use crate::resource::{Kind, NameError, Resource, ResourceSpec, validate_name};
 pub mod expr;
 pub mod hw;
 pub mod sdn;
+pub mod silence;
 pub mod tree;
 
 pub use tree::{Locality, Term, TermOn, Truth};
@@ -2356,6 +2357,10 @@ pub struct AlertView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub matched: Vec<tree::Match>,
+    /// 지금 이 경보의 알림을 막는 무음 이름(계획 111-2)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub silenced_by: Option<String>,
 }
 
 /// `GET /alerts`의 응답
@@ -4147,6 +4152,9 @@ mod tests {
             co2_rate: None,
             gpus: Vec::new(),
             power_gpu_w: None,
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         }
     }
 
@@ -4190,6 +4198,8 @@ mod tests {
             net_tx_bps: None,
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         };
         let rss = AlertCondition::VmMetric {
             metric: VmAlertMetric::MemRss,

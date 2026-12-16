@@ -831,6 +831,7 @@ pub const FEATURES: &[&str] = &[
     NETWORK_ZONES,
     KERNEL_IPAM,
     RECOVERY_CHECK,
+    ALERT_SILENCE,
     BACKUP_API,
 ];
 
@@ -1059,6 +1060,9 @@ pub const KERNEL_DHCP: &str = "kernel-dhcp";
 /// Raft 겹침 키 `recovery-check-backup`. 옛 노드는 새 종류·조건을 풀지 못하므로 모든 노드가 알릴 때만 시험·규칙을 만든다
 /// (409 `cluster_upgrading`). `boot_check`는 없으면 쓰지 않아 옛 노드도 백업을 푼다.
 pub const RECOVERY_CHECK: &str = "recovery-check";
+/// 경보 무음(계획 111-2): 종류 `AlertSilence`·`/alert-silences`, `GET /alerts`의 `silenced_by`. 옛 노드는 새 종류를 풀지 못하고
+/// 무음을 모른 채 알림을 보내므로 모든 노드가 알릴 때만 만든다(409 `cluster_upgrading`).
+pub const ALERT_SILENCE: &str = "alert-silence";
 /// 공개 백업 API(계획 113 §5): Task `backup-api-session`, `/vms/{key}/backup-sessions`·`/volumes/{key}/restore-sessions`·
 /// `/backup-sessions`·`/backup-data/{id}`. 옛 노드는 새 Task를 풀지 못하므로 모든 노드가 알릴 때만 세션을 연다(409
 /// `cluster_upgrading`).
@@ -1885,6 +1889,7 @@ mod tests {
                 "network-zones",
                 "kernel-ipam",
                 "recovery-check",
+                "alert-silence",
                 "backup-api",
             ])
         );
@@ -2120,9 +2125,10 @@ mod tests {
         assert_eq!(NETWORK_ZONES, "network-zones");
         assert_eq!(KERNEL_IPAM, "kernel-ipam");
         assert_eq!(KERNEL_DHCP, "kernel-dhcp");
-        assert_eq!(
-            &FEATURES[FEATURES.len() - 4..FEATURES.len() - 2],
-            [NETWORK_ZONES, KERNEL_IPAM]
+        assert!(
+            FEATURES
+                .windows(2)
+                .any(|w| w == [NETWORK_ZONES, KERNEL_IPAM])
         );
         assert!(!FEATURES.contains(&KERNEL_DHCP));
     }
@@ -2132,6 +2138,13 @@ mod tests {
     fn recovery_check_feature() {
         assert_eq!(RECOVERY_CHECK, "recovery-check");
         assert!(FEATURES.contains(&RECOVERY_CHECK));
+    }
+
+    /// 계획 111-2: 경보 무음은 `FEATURES`에 알린다.
+    #[test]
+    fn alert_silence_feature() {
+        assert_eq!(ALERT_SILENCE, "alert-silence");
+        assert!(FEATURES.contains(&ALERT_SILENCE));
     }
 
     /// 계획 113: 공개 백업 API는 `FEATURES` 끝에 알린다.

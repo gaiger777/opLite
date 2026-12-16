@@ -554,6 +554,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/alert-silences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_alert_silences"];
+        put?: never;
+        /**
+         * 경보 무음을 만든다. 정한 시간(`starts_at`~`ends_at`, 유닉스 ms, 30일까지) 동안 맞는 경보(규칙·대상 종류·대상·노드 — 빈
+         *     칸은 모두)의 알림을 보내지 않는다. 경보는 화면에 그대로 보이고(`silenced_by`), 무음이 끝났을 때 아직 울리면 곧바로
+         *     알린다. 까닭(`comment`)은 반드시 적는다.
+         */
+        post: operations["create_alert_silence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alert-silences/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_alert_silence"];
+        put?: never;
+        post?: never;
+        /**
+         * 무음을 끝낸다: 켜진 무음은 지금 끝나게 하고(목록에 7일 남는다), 아직 시작하지 않았거나 이미 끝난 무음은 지운다.
+         *     끝낸 뒤 아직 울리는 경보는 다음 평가에서 곧바로 알린다.
+         */
+        delete: operations["end_alert_silence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/alerts": {
         parameters: {
             query?: never;
@@ -9343,6 +9384,34 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** @description 경보 무음 */
+        AlertSilenceSpec: {
+            /** @description 까닭(1~512자) */
+            comment: string;
+            /**
+             * Format: int64
+             * @description 끝(유닉스 ms, 시작보다 뒤, 길이 30일까지)
+             */
+            ends_at: number;
+            /** @description 이 노드(이름)에서 일어난 경보만. 비면 모든 노드 */
+            nodes?: string[];
+            /** @description 이 규칙(이름)들의 경보만. 비면 모든 규칙 */
+            rules?: string[];
+            /**
+             * Format: int64
+             * @description 시작(유닉스 ms)
+             */
+            starts_at: number;
+            /** @description 이 종류의 대상만. 없으면 모든 종류 */
+            subject_kind?: components["schemas"]["SubjectKind"];
+            /** @description 이 대상(이름 — 노드·VM·풀 …)들만. 비면 모든 대상 */
+            subjects?: string[];
+        };
+        /** @description 무음의 상태(API가 만들 때 쓴다) */
+        AlertSilenceStatus: {
+            /** @description 만든 사용자(토큰이면 토큰 이름) */
+            created_by?: string;
+        };
         /**
          * @description 경보의 단계
          * @enum {string}
@@ -9379,6 +9448,8 @@ export interface components {
             rule: string;
             rule_name: string;
             severity: components["schemas"]["Severity"];
+            /** @description 지금 이 경보의 알림을 막는 무음 이름(계획 111-2) */
+            silenced_by?: string;
             /** Format: int64 */
             since: number;
             state: components["schemas"]["AlertState"];
@@ -11818,6 +11889,35 @@ export interface components {
                 targets: string[];
                 /** @description 이 VM(이름)들만(VM 조건만). 비면 모든 VM */
                 vms?: string[];
+            };
+        };
+        CreateRequest_AlertSilenceSpec: {
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /** @description 경보 무음 */
+            spec: {
+                /** @description 까닭(1~512자) */
+                comment: string;
+                /**
+                 * Format: int64
+                 * @description 끝(유닉스 ms, 시작보다 뒤, 길이 30일까지)
+                 */
+                ends_at: number;
+                /** @description 이 노드(이름)에서 일어난 경보만. 비면 모든 노드 */
+                nodes?: string[];
+                /** @description 이 규칙(이름)들의 경보만. 비면 모든 규칙 */
+                rules?: string[];
+                /**
+                 * Format: int64
+                 * @description 시작(유닉스 ms)
+                 */
+                starts_at: number;
+                /** @description 이 종류의 대상만. 없으면 모든 종류 */
+                subject_kind?: components["schemas"]["SubjectKind"];
+                /** @description 이 대상(이름 — 노드·VM·풀 …)들만. 비면 모든 대상 */
+                subjects?: string[];
             };
         };
         CreateRequest_BackupJobSpec: {
@@ -17288,7 +17388,7 @@ export interface components {
          * @description 클러스터 저장소가 구분하는 리소스 종류.
          * @enum {string}
          */
-        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check";
+        Kind: "vm" | "storage-pool" | "volume" | "node" | "task" | "user" | "api-token" | "cluster" | "join-token" | "network" | "snapshot" | "security-group" | "backup" | "backup-job" | "vm-import" | "settings" | "realm" | "remote" | "session" | "vip-holder" | "ha-group" | "placement-rule" | "node-fence" | "ha-check" | "ceph" | "alert-rule" | "notification-target" | "folder" | "grant" | "access-role" | "group" | "two-factor" | "cpu-catalog" | "sdn" | "router" | "floating-ip" | "load-balancer" | "network-migration" | "backup-store" | "vmware-source" | "vmware-migration" | "vmware-vm" | "vm-export" | "apply-set" | "acme-account" | "acme-dns" | "certificate" | "recovery-plan" | "dr-run" | "node-hardware" | "ai-assistant" | "volume-snapshot" | "flow-watch" | "flow-suggestion" | "node-power" | "gpu-pool" | "node-group" | "key-provider" | "node-trust" | "network-zone" | "recovery-check" | "alert-silence";
         /** @description KMIP 서버 연결 */
         KmipConfig: {
             /** @description `host:port`(앞부터 차례로 시도) */
@@ -17849,6 +17949,52 @@ export interface components {
                     notified?: {
                         [key: string]: number;
                     };
+                };
+            }[];
+            /** Format: int64 */
+            revision: number;
+        };
+        /** @description 목록과 그 목록이 반영하는 revision. `GET /api/v1/watch?since=<revision>`으로 이어서 구독한다. */
+        List_Resource_AlertSilenceSpec_AlertSilenceStatus: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                labels?: {
+                    [key: string]: string;
+                };
+                name: string;
+                /**
+                 * Format: int64
+                 * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+                 */
+                revision: number;
+                /** @description 경보 무음 */
+                spec: {
+                    /** @description 까닭(1~512자) */
+                    comment: string;
+                    /**
+                     * Format: int64
+                     * @description 끝(유닉스 ms, 시작보다 뒤, 길이 30일까지)
+                     */
+                    ends_at: number;
+                    /** @description 이 노드(이름)에서 일어난 경보만. 비면 모든 노드 */
+                    nodes?: string[];
+                    /** @description 이 규칙(이름)들의 경보만. 비면 모든 규칙 */
+                    rules?: string[];
+                    /**
+                     * Format: int64
+                     * @description 시작(유닉스 ms)
+                     */
+                    starts_at: number;
+                    /** @description 이 종류의 대상만. 없으면 모든 종류 */
+                    subject_kind?: components["schemas"]["SubjectKind"];
+                    /** @description 이 대상(이름 — 노드·VM·풀 …)들만. 비면 모든 대상 */
+                    subjects?: string[];
+                };
+                /** @description 무음의 상태(API가 만들 때 쓴다) */
+                status: {
+                    /** @description 만든 사용자(토큰이면 토큰 이름) */
+                    created_by?: string;
                 };
             }[];
             /** Format: int64 */
@@ -22206,6 +22352,22 @@ export interface components {
             cpu?: number | null;
             /**
              * Format: double
+             * @description I/O를 기다린 쉼 %(`/proc/stat` iowait, 계획 111-3). 실시간 표본에만 있다.
+             */
+            cpu_iowait?: number;
+            /**
+             * Format: double
+             * @description 하이퍼바이저가 가져간 CPU %(이 노드가 VM일 때 — `/proc/stat` steal, 계획 111-3). 실시간 표본에만 있고 기록(RRD)에는
+             *     두지 않는다. 없으면(옛 노드·macOS) 쓰지 않는다.
+             */
+            cpu_steal?: number;
+            /**
+             * Format: double
+             * @description 실제 디스크의 I/O 하나당 평균 시간 ms(`/proc/diskstats` — 그 사이 I/O가 없으면 없음, 계획 111-3). 실시간 표본에만 있다.
+             */
+            disk_latency_ms?: number;
+            /**
+             * Format: double
              * @description 실제 디스크의 읽기 바이트/초(macOS는 `null`)
              */
             disk_read_bps?: number | null;
@@ -25285,6 +25447,48 @@ export interface components {
                 notified?: {
                     [key: string]: number;
                 };
+            };
+        };
+        /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
+        Resource_AlertSilenceSpec_AlertSilenceStatus: {
+            /** Format: uuid */
+            id: string;
+            labels?: {
+                [key: string]: string;
+            };
+            name: string;
+            /**
+             * Format: int64
+             * @description 마지막 수정이 커밋된 Raft 로그 인덱스. 아직 저장되지 않았으면 0.
+             */
+            revision: number;
+            /** @description 경보 무음 */
+            spec: {
+                /** @description 까닭(1~512자) */
+                comment: string;
+                /**
+                 * Format: int64
+                 * @description 끝(유닉스 ms, 시작보다 뒤, 길이 30일까지)
+                 */
+                ends_at: number;
+                /** @description 이 노드(이름)에서 일어난 경보만. 비면 모든 노드 */
+                nodes?: string[];
+                /** @description 이 규칙(이름)들의 경보만. 비면 모든 규칙 */
+                rules?: string[];
+                /**
+                 * Format: int64
+                 * @description 시작(유닉스 ms)
+                 */
+                starts_at: number;
+                /** @description 이 종류의 대상만. 없으면 모든 종류 */
+                subject_kind?: components["schemas"]["SubjectKind"];
+                /** @description 이 대상(이름 — 노드·VM·풀 …)들만. 비면 모든 대상 */
+                subjects?: string[];
+            };
+            /** @description 무음의 상태(API가 만들 때 쓴다) */
+            status: {
+                /** @description 만든 사용자(토큰이면 토큰 이름) */
+                created_by?: string;
             };
         };
         /** @description 모든 리소스가 공유하는 봉투. spec은 API가, status는 reconciler가 쓴다. */
@@ -32731,6 +32935,18 @@ export interface components {
             cpu?: number | null;
             /**
              * Format: double
+             * @description vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 몫 %(VMware "CPU ready" — QEMU 스레드들의 schedstat 기다림 ÷ vCPU 수,
+             *     계획 111-3). 실시간 표본에만 있다. 없으면(schedstat 없는 커널·옛 노드·macOS) 쓰지 않는다.
+             */
+            cpu_wait?: number;
+            /**
+             * Format: double
+             * @description 게스트 디스크 I/O 하나당 평균 시간 ms(QMP `query-blockstats`의 읽기·쓰기 총 시간 ÷ 수 — 그 사이 I/O가 없으면 없음,
+             *     계획 111-3). 실시간 표본에만 있다.
+             */
+            disk_latency_ms?: number;
+            /**
+             * Format: double
              * @description 모든 디스크를 합한 값
              */
             disk_read_bps?: number | null;
@@ -35188,6 +35404,126 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_alert_silences: {
+        parameters: {
+            query?: {
+                /** @description `key=value` 또는 `key`(여러 번 줄 수 있다 — 모두 맞아야 한다) */
+                label?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List_Resource_AlertSilenceSpec_AlertSilenceStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_alert_silence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest_AlertSilenceSpec"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_AlertSilenceSpec_AlertSilenceStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_alert_silence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_AlertSilenceSpec_AlertSilenceStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    end_alert_silence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended */
             204: {
                 headers: {
                     [name: string]: unknown;

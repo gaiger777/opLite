@@ -81,6 +81,29 @@ API·작업·느린 디스크가 Raft 하트비트와 HA 리스 갱신을 늦춰
   그동안 리더·임기가 그대로이고 모든 노드의 리스 나이가 3초 미만이며 `WATCHDOG=1`이 멈추는지 본다. `starve-it`
   기능은 시험 빌드에만 있는 고리(`[test] block_api_ms`, 제어 소켓의 `/v1/test/…`)를 넣으므로 배포 빌드에 켜지 않는다.
 
+### 정족수를 잃었을 때 되살리기
+
+투표 멤버 과반을 영영 잃었거나(셋 중 둘의 디스크가 죽음), 리더가 새 투표 멤버를 올리는 중(공동 구성 — 옛 구성과 새 구성 모두의
+과반이 필요)에 리더를 영영 잃으면 Raft는 새 리더를 뽑지 못한다. 쓰기는 모두 막히고 읽기는 남은 노드의 마지막 상태다. 그 노드가
+돌아올 수 있으면 돌려놓는 것이 먼저다. 돌아올 수 없으면 손으로 남은 노드 하나를 유일한 투표 멤버로 만든다(계획 111-4 — etcd
+`--force-new-cluster`, Proxmox `pvecm expected 1`과 같은 자리):
+
+```bash
+# 1. 남은 노드마다 멈추고 지금 상태를 본다(바꾸지 않음): 마지막 로그(임기·번호)·투표·투표 멤버(joint면 두 구성)·learner
+systemctl stop orbivisord
+orbivisord recover-quorum
+# 2. 마지막 로그가 가장 긴(번호가 가장 큰) 노드 하나에서만
+orbivisord recover-quorum --yes      # cluster.redb를 cluster.redb.before-recover-<시각>으로 베낀 뒤 고친다
+systemctl start orbivisord           # 혼자 과반 → 리더, 앞의 커밋되지 않았던 항목까지 커밋
+# 3. 나머지 노드를 켠다: learner로 따라잡고 투표 멤버 관리가 다시 올린다
+```
+
+- 데몬이 돌고 있으면 `cluster.redb`를 열지 못해 거절한다(먼저 멈춘다). 이 노드가 저장된 멤버십에 없으면 거절한다.
+- 고친 노드보다 **더 긴 커밋된 로그**를 가진 노드가 돌아오면 로그가 맞지 않아 따르지 못한다 — 그 노드는 데이터 디렉터리를 옆으로 옮기고
+  새 조인 토큰으로 다시 합류한다. 그래서 1번에서 가장 긴 노드를 고른다. 고친 노드가 갖지 못한 마지막 쓰기는 잃는다(정족수를 잃은 값).
+- 시험: `crates/orbivisor-cluster/tests/recover.rs`(셋 중 둘을 멈추고 남은 하나를 고침 → 리더·쓰기, 앞 자료 그대로, 돌아온 노드가 따라잡음),
+  `recover.rs` 단위 시험(끊긴 공동 구성 위에서도 한 투표 멤버로). 실험실 노드에서는 돌리지 않았다.
+
 ## 앞단 프록시와 VIP (API 가용성)
 
 모든 노드가 같은 API를 연다: 읽기는 받은 노드의 복제본에서, 쓰기는 리더로 전달된다. 그래서 브라우저·CLI·자동화가
@@ -1131,6 +1154,14 @@ orbivisorctl -o json node stats --watch  # 회차마다 응답 한 줄(JSON Line
   (`interfaces: [{name, rx_bps, tx_bps, rx_errors, tx_errors, rx_dropped, tx_dropped}]`, `/sys/class/net/<if>/statistics`). 대상은 노드
   상태의 이더넷·본딩·VLAN·브리지(veth·tap·dummy 아님), 노드당 64개까지다. **마지막 점에만** 있고(앞 점의 것은 새 점이 오면 지움)
   기록 파일·클러스터 요약에는 들지 않는다 — 홈 자세히 판의 포트 트래픽이 이것을 읽는다.
+- **기다림 값(계획 111-3).** 노드 점의 `cpu_steal`·`cpu_iowait`(%, `/proc/stat`의 steal·iowait 몫 — steal은 노드가 VM일 때 하이퍼바이저가
+  가져간 시간), `disk_latency_ms`(실제 디스크의 I/O 하나당 평균 ms — `/proc/diskstats`의 읽기·쓰기 시간 ÷ 수, 바이트와 같은 장치 고르기),
+  VM 점의 `cpu_wait`(%, vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 몫 — QEMU 모든 스레드의 `/proc/<pid>/task/*/schedstat` 기다림 ns ÷
+  경과 ÷ vCPU 수, vSphere "CPU ready"·Proxmox에는 없음)와 `disk_latency_ms`(QMP `query-blockstats`의 `rd_total_time_ns + wr_total_time_ns`
+  ÷ 읽기·쓰기 수). 그 사이 I/O가 없으면 지연은 없고, Linux만이다(macOS·옛 노드는 칸 없음). **실시간 표본에만** 있고 기록 파일(RRD)·클러스터
+  요약·경보 지표·AI 도우미 도구에는 아직 없다 — Prometheus(`orbivisor_node_cpu_steal_ratio`·`orbivisor_node_cpu_iowait_ratio`·
+  `orbivisor_node_disk_latency_seconds`·`orbivisor_vm_cpu_wait_ratio`·`orbivisor_vm_disk_latency_seconds`)와 웹 노드·VM 지표의 "지금:" 줄이
+  읽는다.
 - **VM 값.** CPU %는 QEMU 프로세스의 CPU 시간을 vCPU 수(sockets × cores)로 나눈 것이라 vCPU가 모두 바쁘면 100이고
   I/O 스레드 때문에 조금 넘을 수 있다. 메모리는 QEMU 프로세스의 RSS(게스트가 쓰는 양이 아님), 디스크는 QMP
   `query-blockstats`의 모든 VM 디스크 합(바이트/초와 IOPS), 네트워크는 tap NIC 카운터의 합을 게스트 기준으로 바꾼
@@ -1705,6 +1736,34 @@ orbivisorctl alert history --since 1h   # 보낸 알림(새 것부터, 기본 �
   `sdn-lb-member-down` warning 30초를 만든다. 같은 이름이 있으면 건드리지 않으므로 다시 불러도 된다. SDN 자동 관리(계획 92)면 SDN이 준비된 뒤
   리더가 같은 여덟을 대상 없이 한 번 깐다(지운 것은 다시 깔지 않음). 모든 노드가 기능 `sdn-services`를
   알아야 SDN 조건을 쓸 수 있다(409 `cluster_upgrading`).
+
+### 경보 무음
+
+정한 시간 동안 맞는 경보의 **알림만** 보내지 않는다(계획 111-2 — Alertmanager의 silence, vSphere의 "알람 동작 끄기"). 평가는
+그대로이고 경보는 화면·`alert list`에 보이며 `silenced_by`(무음 이름)가 붙는다. 유지 보수 모드(노드의 평가를 끔)와 달리 규칙·대상을
+골라 막고, 끝나는 때가 있어 잊고 둬도 풀린다.
+
+```bash
+orbivisorctl alert silence add kernel-0112 --for 2h --comment "svc01 kernel update" --node svc01
+orbivisorctl alert silence add noisy-cpu --for 1d --comment "batch job" --rule cpu-hot --kind vm --subject etl-1
+orbivisorctl alert silence add weekend --for 2d --start-in 12h --comment "DC power work"
+orbivisorctl alert silence list          # NAME STATE(active·pending·ended) STARTS ENDS MATCH BY COMMENT
+orbivisorctl alert silence end kernel-0112
+```
+
+- **맞춤.** `rules`(규칙 이름)·`subject_kind`(`node`·`vm`·`pool` …)·`subjects`(대상 이름, 포트·부품 경보는 `노드/포트`도)·`nodes`(그 일이
+  난 노드 — 노드를 모르는 클러스터 경보는 노드를 고른 무음에 맞지 않음). 빈 칸은 모두다. 길이는 30일까지, 까닭(`comment`, 512자)은
+  반드시 적는다.
+- **보내기.** 켜진 무음에 맞는 첫 울림·반복·해제·이벤트 알림은 보내지 않는다. 울림의 첫 알림을 삼켰으면 그 경보의 해제도 보내지
+  않고(알린 적이 없다), 무음이 끝났을 때 **아직 울리면 다음 평가(5초)에서 곧바로 한 번 알린다**. 삼킨 것은 각 노드의 메모리에만
+  있다 — 그 사이 orbivisord를 다시 켜거나 리더가 바뀌면 다음 반복 알림(`repeat_secs`)까지 기다린다.
+- **끝내기.** `alert silence end`(API `DELETE /alert-silences/{key}`)는 켜진 무음을 지금 끝내고(목록에 남음), 아직 시작하지 않았거나
+  이미 끝난 무음은 지운다. 끝난 무음은 7일 뒤 리더 청소가 지운다.
+- **API.** `GET/POST /api/v1/alert-silences`, `GET/DELETE /api/v1/alert-silences/{key}`. 읽기는 `alert.read`, 만들기·끝내기는
+  `alert.manage`(경보 규칙과 같음), 감사에 남는다. `/watch?kinds=alert-silence`. 모든 노드가 기능 `alert-silence`를 알아야 만든다(옛 노드는
+  무음을 모른 채 알림을 보낸다 — **409** `cluster_upgrading`).
+- **웹.** 경보 › 무음 탭(켜짐·예정·끝남, 끝내기, 새 무음), 활성 경보 줄의 "무음…"(그 규칙·대상, 1시간·4시간·1일·직접), 무음인 경보의
+  무음 칩(누르면 무음 탭).
 
 ### 링크 경보
 

@@ -183,6 +183,8 @@ pub struct DiskCounters {
     pub wr_bytes: u64,
     pub rd_operations: u64,
     pub wr_operations: u64,
+    /// 읽기·쓰기에 쓴 누적 ns(계획 111-3 디스크 지연 — QEMU가 세지 않으면 0)
+    pub total_time_ns: u64,
 }
 
 /// 게스트에서 돌린 프로그램의 결과([`Hypervisor::guest_exec`], 계획 94-6)

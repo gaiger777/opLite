@@ -120,6 +120,133 @@ pub(crate) enum AlertCmd {
         #[command(subcommand)]
         cmd: Box<RuleCmd>,
     },
+    /// 경보 무음(계획 111-2): 정한 시간 동안 맞는 경보의 알림만 보내지 않는다(경보는 화면에 그대로)
+    Silence {
+        #[command(subcommand)]
+        cmd: SilenceCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SilenceCmd {
+    /// 무음 목록(켜짐·예정·끝남 — 끝난 것은 7일 남는다)
+    List,
+    /// 무음을 만든다. 거르는 칸을 비우면 모든 경보다.
+    Add(SilenceAddArgs),
+    /// 켜진 무음을 지금 끝낸다(아직 시작하지 않았거나 끝난 무음은 지운다). 아직 울리는 경보는 곧바로 알린다.
+    End { name: String },
+}
+
+#[derive(Args)]
+pub(crate) struct SilenceAddArgs {
+    /// 무음 이름
+    pub name: String,
+    /// 얼마 동안: `30m`·`4h`·`1d`(30일까지)
+    #[arg(long = "for")]
+    pub duration: String,
+    /// 까닭(반드시)
+    #[arg(long)]
+    pub comment: String,
+    /// 언제부터: `--for`와 같은 형식이면 지금부터 그만큼 뒤, 아니면 유닉스 밀리초. 기본은 지금
+    #[arg(long)]
+    pub start_in: Option<String>,
+    /// 이 규칙(이름)만(여러 번)
+    #[arg(long = "rule")]
+    pub rules: Vec<String>,
+    /// 이 종류의 대상만(`node`·`vm`·`pool` …)
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// 이 대상(이름)만(여러 번)
+    #[arg(long = "subject")]
+    pub subjects: Vec<String>,
+    /// 이 노드에서 난 경보만(여러 번)
+    #[arg(long = "node")]
+    pub nodes: Vec<String>,
+}
+
+const SILENCE_HEADERS: &[&str] = &["NAME", "STATE", "STARTS", "ENDS", "MATCH", "BY", "COMMENT"];
+
+/// 무음 줄: 지금(`now_ms`) 켜짐·예정·끝남
+fn silence_row(s: &Value, now_ms: i64) -> Vec<String> {
+    let spec = &s["spec"];
+    let (start, end) = (
+        spec["starts_at"].as_i64().unwrap_or(0),
+        spec["ends_at"].as_i64().unwrap_or(0),
+    );
+    let state = if now_ms < start {
+        "pending"
+    } else if now_ms < end {
+        "active"
+    } else {
+        "ended"
+    };
+    let list = |k: &str| {
+        spec[k]
+            .as_array()
+            .map(|a| a.iter().map(cell).collect::<Vec<_>>().join(","))
+            .unwrap_or_default()
+    };
+    let mut matchers = Vec::new();
+    for (label, key) in [
+        ("rule", "rules"),
+        ("subject", "subjects"),
+        ("node", "nodes"),
+    ] {
+        let v = list(key);
+        if !v.is_empty() {
+            matchers.push(format!("{label}={v}"));
+        }
+    }
+    if let Some(k) = spec["subject_kind"].as_str() {
+        matchers.push(format!("kind={k}"));
+    }
+    vec![
+        cell(&s["name"]),
+        state.into(),
+        ms_time(&spec["starts_at"]),
+        ms_time(&spec["ends_at"]),
+        if matchers.is_empty() {
+            "all".into()
+        } else {
+            matchers.join(" ")
+        },
+        cell(&s["status"]["created_by"]),
+        cell(&spec["comment"]),
+    ]
+}
+
+/// `alert silence add`의 본문
+fn silence_body(a: &SilenceAddArgs, now_ms: i64) -> anyhow::Result<Value> {
+    let Some(length) = duration_ms(&a.duration) else {
+        bail!("--for {:?}: use a length like 30m, 4h or 1d", a.duration);
+    };
+    let starts_at = match &a.start_in {
+        None => now_ms,
+        Some(s) => match duration_ms(s) {
+            Some(ms) => now_ms + ms,
+            None => s.parse().with_context(|| {
+                format!("--start-in {s:?}: use a length like 2h or unix milliseconds")
+            })?,
+        },
+    };
+    let mut spec = json!({
+        "starts_at": starts_at,
+        "ends_at": starts_at + length,
+        "comment": a.comment,
+    });
+    for (key, list) in [
+        ("rules", &a.rules),
+        ("subjects", &a.subjects),
+        ("nodes", &a.nodes),
+    ] {
+        if !list.is_empty() {
+            spec[key] = json!(list);
+        }
+    }
+    if let Some(kind) = &a.kind {
+        spec["subject_kind"] = json!(kind);
+    }
+    Ok(json!({ "name": a.name, "spec": spec }))
 }
 
 #[derive(Args)]
@@ -785,11 +912,15 @@ const ALERT_HEADERS: &[&str] = &[
 
 fn alert_row(a: &Value) -> Vec<String> {
     // 조건이 거짓이 돼 해제를 기다리는 경보
-    let state = if a["clear_since"].is_null() {
+    let mut state = if a["clear_since"].is_null() {
         cell(&a["state"])
     } else {
         "clearing".into()
     };
+    // 알림을 막는 무음(계획 111-2)
+    if let Some(silence) = a["silenced_by"].as_str() {
+        state = format!("{state} (silenced: {silence})");
+    }
     vec![
         state,
         cell(&a["severity"]),
@@ -933,6 +1064,31 @@ pub(crate) async fn alert(
                 )?;
             }
         }
+        AlertCmd::Silence { cmd } => match cmd {
+            SilenceCmd::List => {
+                let list = client.get("/alert-silences").await?;
+                let items = list["items"].as_array().cloned().unwrap_or_default();
+                if json_out {
+                    print_json(out, &Value::Array(items))?;
+                } else {
+                    let now = now_ms();
+                    let rows: Vec<_> = items.iter().map(|s| silence_row(s, now)).collect();
+                    table(out, SILENCE_HEADERS, &rows)?;
+                }
+            }
+            SilenceCmd::Add(a) => {
+                client
+                    .post("/alert-silences", &silence_body(&a, now_ms())?)
+                    .await?;
+                writeln!(out, "alert silence {} created", a.name)?;
+            }
+            SilenceCmd::End { name } => {
+                client
+                    .delete(&format!("/alert-silences/{}", seg(&name)))
+                    .await?;
+                writeln!(out, "alert silence {name} ended")?;
+            }
+        },
         AlertCmd::Rule { cmd } => match *cmd {
             RuleCmd::List => {
                 let list = client.get("/alert-rules").await?;
@@ -2494,6 +2650,80 @@ mod tests {
         assert!(
             out.contains("node.cpu > 90 and node.mem_percent > 95"),
             "{out}"
+        );
+    }
+
+    /// 계획 111-2: `alert silence add`의 본문과 목록 줄
+    #[test]
+    fn silence_body_and_row() {
+        let cli = |argv: &[&str]| {
+            let AlertCmd::Silence {
+                cmd: SilenceCmd::Add(a),
+            } = alert_cmd(argv)
+            else {
+                panic!("not a silence add");
+            };
+            a
+        };
+        let a = cli(&[
+            "silence",
+            "add",
+            "maint",
+            "--for",
+            "2h",
+            "--comment",
+            "kernel",
+            "--rule",
+            "cpu-hot",
+            "--node",
+            "svc01",
+            "--kind",
+            "node",
+        ]);
+        let body = silence_body(&a, 1_000).unwrap();
+        assert_eq!(
+            body,
+            json!({"name": "maint", "spec": {"starts_at": 1_000, "ends_at": 1_000 + 7_200_000,
+                "comment": "kernel", "rules": ["cpu-hot"], "nodes": ["svc01"], "subject_kind": "node"}})
+        );
+        let later = cli(&[
+            "silence",
+            "add",
+            "x",
+            "--for",
+            "1d",
+            "--comment",
+            "c",
+            "--start-in",
+            "1h",
+        ]);
+        assert_eq!(
+            silence_body(&later, 0).unwrap()["spec"]["starts_at"],
+            3_600_000
+        );
+        let bad = cli(&["silence", "add", "x", "--for", "soon", "--comment", "c"]);
+        assert!(silence_body(&bad, 0).is_err());
+
+        let row = silence_row(
+            &body
+                .as_object()
+                .map(|o| {
+                    let mut v = Value::Object(o.clone());
+                    v["status"] = json!({"created_by": "admin"});
+                    v
+                })
+                .unwrap(),
+            2_000,
+        );
+        assert_eq!(row[0], "maint");
+        assert_eq!(row[1], "active");
+        assert_eq!(row[4], "rule=cpu-hot node=svc01 kind=node");
+        assert_eq!(row[5], "admin");
+        assert_eq!(silence_row(&body, 0)[1], "pending");
+        assert_eq!(silence_row(&body, 1_000 + 7_200_000)[1], "ended");
+        assert_eq!(
+            silence_row(&json!({"name": "all", "spec": {}}), 0)[4],
+            "all"
         );
     }
 }

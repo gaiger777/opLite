@@ -1468,6 +1468,7 @@ pub(crate) mod tests {
                 "network-zones",
                 "kernel-ipam",
                 "recovery-check",
+                "alert-silence",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1577,6 +1578,7 @@ pub(crate) mod tests {
                 "network-zones",
                 "kernel-ipam",
                 "recovery-check",
+                "alert-silence",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1705,6 +1707,7 @@ pub(crate) mod tests {
                 "network-zones",
                 "kernel-ipam",
                 "recovery-check",
+                "alert-silence",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2012,6 +2015,7 @@ pub(crate) mod tests {
                     "network-zones",
                     "kernel-ipam",
                     "recovery-check",
+                    "alert-silence",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

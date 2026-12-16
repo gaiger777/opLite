@@ -415,6 +415,14 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             alerts::update_alert_rule,
             alerts::delete_alert_rule
         ))
+        .routes(routes!(
+            r::list_alert_silences,
+            alerts::silences::create_alert_silence
+        ))
+        .routes(routes!(
+            r::get_alert_silence,
+            alerts::silences::end_alert_silence
+        ))
         .routes(routes!(alerts::list_alerts))
         .routes(routes!(alerts::list_alert_history))
         .routes(routes!(

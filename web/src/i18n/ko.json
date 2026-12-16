@@ -3925,7 +3925,20 @@
       "usage": "사용량"
     },
     "periodTotals": "이 기간 받음 {{rxPackets}} 패킷 · {{rxBytes}} / 보냄 {{txPackets}} 패킷 · {{txBytes}}",
-    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)"
+    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)",
+    "pressure": {
+      "now": "지금:",
+      "steal": "CPU steal",
+      "iowait": "I/O 대기",
+      "cpuWait": "CPU 대기",
+      "diskLatency": "디스크 지연",
+      "help": {
+        "steal": "이 노드 아래 하이퍼바이저가 가져간 CPU 시간(노드가 VM일 때만)",
+        "iowait": "디스크 I/O를 기다리며 쉰 CPU",
+        "cpuWait": "vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 시간, vCPU당(vSphere CPU ready)",
+        "diskLatency": "지난 5초 디스크 I/O 하나당 평균 시간"
+      }
+    }
   },
   "alerts": {
     "active": "활성 경보",
@@ -3949,7 +3962,8 @@
     "tab": {
       "active": "활성",
       "rules": "규칙",
-      "history": "보낸 알림"
+      "history": "보낸 알림",
+      "silences": "무음"
     },
     "unreachable": "이 노드가 답하지 않아 그 경보가 빠졌습니다: {{nodes}}.",
     "unsupported": "이 노드는 경보가 없는 옛 버전입니다: {{nodes}}.",
@@ -4191,7 +4205,44 @@
     "watching": "규칙 {{total}}개 중 {{on}}개 켜짐",
     "watchingNone": "규칙 {{total}}개 중 0개 켜짐 — 지금은 아무것도 지켜보지 않습니다.",
     "noRules": "경보 규칙이 없어 아무것도 지켜보지 않습니다.",
-    "openRules": "규칙 보기"
+    "openRules": "규칙 보기",
+    "silenced": "무음: {{name}}",
+    "silenceAction": "무음…",
+    "silenceOf": "{{name}} 무음",
+    "silences": {
+      "new": "새 무음",
+      "none": "무음이 없습니다.",
+      "noneHelp": "무음은 맞는 경보의 알림을 정한 시간 동안 보내지 않습니다. 경보는 여기에 그대로 보입니다.",
+      "createTitle": "알림 무음",
+      "createHelp": "맞는 경보는 그대로 보이지만 무음이 끝날 때까지 알림을 보내지 않습니다. 끝났을 때 아직 울리면 곧바로 알립니다.",
+      "scopeRule": "규칙 {{rule}}",
+      "anyRule": "모든 규칙",
+      "scopeSubject": "대상 {{subject}}",
+      "anySubject": "모든 대상",
+      "name": "이름",
+      "length": "얼마 동안",
+      "hours": "시간",
+      "comment": "까닭",
+      "commentPlaceholder": "svc01 커널 업데이트",
+      "preset": {
+        "1h": "1시간",
+        "4h": "4시간",
+        "1d": "1일",
+        "custom": "직접"
+      },
+      "create": "무음",
+      "created": "무음 {{name}}을 만들었습니다",
+      "ended": "무음 {{name}}을 끝냈습니다",
+      "end": "끝내기",
+      "endOf": "무음 {{name}} 끝내기",
+      "all": "모든 경보",
+      "by": "{{who}}: {{why}}",
+      "state": {
+        "active": "켜짐",
+        "pending": "예정",
+        "ended": "끝남"
+      }
+    }
   },
   "empty": {
     "docs": "안내서 읽기"

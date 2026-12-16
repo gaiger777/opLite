@@ -341,3 +341,7 @@
 1 fb23d1f3b9b4792ea9c9a7df4f1a85424aa68f3a5144bd849e599d451a0552ae
 # 계획 108-3: 스키마 이름만 바꿈(CheckState → RecoveryCheckState, Confidence → PointConfidence — 저장 모양 그대로라 옛 판이 읽음)
 1 2b0cff079768d29564e4b76c1a9a68957967d9693777bba0d4456dcf3afd813c
+# 계획 111-2: 경보 무음 종류(AlertSilence)와 GET /alerts의 silenced_by(옛 판은 기능으로 막혀 무음을 만들지 않음 — 칸은 없으면 안 씀)
+1 5868c890e158ec6dac8bb4b592f21903a81860dd25853a248fc003e5f9511093
+# 계획 111-3: 실시간 표본의 cpu_steal·cpu_iowait·disk_latency_ms(노드), cpu_wait·disk_latency_ms(VM) — 없으면 안 씀, 기록(RRD)은 그대로
+1 f4180adda50d0759c005125028fbdbe7419ee12d1c9b49729e55961d05f3afe2

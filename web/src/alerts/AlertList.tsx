@@ -1,9 +1,11 @@
+import { BellOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { alertPhase, subjectText, type AlertView } from "@/alerts/alerts";
 import { severityTone, type Severity } from "@/alerts/severity";
 import { StatusChip } from "@/components/StatusChip";
+import { Button } from "@/components/ui/button";
 import { AskAiButton } from "@/layout/assistantEntry";
 import { formatStamp, formatTime } from "@/lib/format";
 import { useFailureStrings } from "@/tasks/failures/strings";
@@ -28,6 +30,7 @@ export function AlertList({
   compact = false,
   label,
   subjectHref,
+  onSilence,
 }: {
   alerts: AlertView[];
   compact?: boolean;
@@ -35,6 +38,8 @@ export function AlertList({
   label: string;
   /** 대상의 화면(주면 대상이 링크다) */
   subjectHref?: (subject: AlertView["subject"]) => string;
+  /** 주면 줄마다 "무음…"(계획 111-2 — `alert.manage`) */
+  onSilence?: (alert: AlertView) => void;
 }) {
   const { t, i18n } = useTranslation();
   // 경보 조건별 원인·해결(계획 77-2 — 짧은 사전, 실패 원인 사전과 같은 조각). 짧은 목록에는 보이지 않는다.
@@ -64,6 +69,16 @@ export function AlertList({
               <span className="font-mono text-xs">{subjectText(alert.subject)}</span>
             )}
             <span className="text-xs text-muted-foreground">{t(`alerts.phase.${phase}`)}</span>
+            {/* 알림을 막는 무음(계획 111-2) — 누르면 무음 목록의 그 줄 */}
+            {alert.silenced_by && (
+              <Link
+                to={`/alerts?tab=silences#silence-${alert.silenced_by}`}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground hover:underline"
+              >
+                <BellOff className="size-3" aria-hidden />
+                {t("alerts.silenced", { name: alert.silenced_by })}
+              </Link>
+            )}
             {!compact && alert.value !== undefined && (
               <span className="text-xs tabular-nums">
                 {alert.threshold !== undefined
@@ -85,6 +100,17 @@ export function AlertList({
                   : formatTime(new Date(alert.since), i18n.language),
               })}
             </span>
+            {!compact && onSilence && !alert.silenced_by && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t("alerts.silenceOf", { name: alert.rule_name })}
+                onClick={() => onSilence(alert)}
+              >
+                <BellOff />
+                {t("alerts.silenceAction")}
+              </Button>
+            )}
             {/* 이 경보를 맥락으로 AI 도우미를 연다(계획 84) — 짧은 목록(홈·종)에는 두지 않는다 */}
             {!compact && (
               <AskAiButton

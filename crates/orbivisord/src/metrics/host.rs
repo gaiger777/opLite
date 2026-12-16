@@ -9,10 +9,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// CPU 누적 시간(단위는 구현마다 다르고 비율만 쓴다)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CpuTimes {
     pub busy: u64,
     pub total: u64,
+    /// I/O를 기다린 쉼(계획 111-3 — Linux만, 그 밖은 0)
+    pub iowait: u64,
+    /// 하이퍼바이저가 가져간 시간(이 노드가 VM일 때 — 계획 111-3, Linux만)
+    pub steal: u64,
+}
+
+/// 실제 디스크의 I/O 수와 그 I/O에 쓴 누적 시간(ms) — 디스크 지연(계획 111-3)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiskIoTime {
+    /// 끝난 읽기 + 쓰기 수
+    pub ios: u64,
+    /// 읽기 + 쓰기에 쓴 ms(I/O마다 더한 것 — 겹친 I/O는 겹쳐 센다)
+    pub ms: u64,
 }
 
 /// 프로세스 하나의 누적 CPU 시간과 RSS
@@ -69,6 +82,16 @@ pub trait HostProbe: Send + Sync {
         let _ = name;
         None
     }
+    /// 실제 디스크(`disk_bytes`와 같은 고르기)의 I/O 수와 시간(계획 111-3). Linux만.
+    fn disk_io_time(&self) -> Option<DiskIoTime> {
+        None
+    }
+    /// 프로세스 `pid`의 모든 스레드가 돌 준비가 된 채 CPU를 기다린 누적 ns(`/proc/<pid>/task/*/schedstat` 둘째 값 —
+    /// VMware "CPU ready", 계획 111-3). Linux만.
+    fn run_delay_ns(&self, pid: u32) -> Option<u64> {
+        let _ = pid;
+        None
+    }
 }
 
 /// 이 OS의 [`HostProbe`]
@@ -110,6 +133,8 @@ pub fn parse_proc_stat(text: &str) -> Option<CpuTimes> {
     Some(CpuTimes {
         busy: total - values[3] - values[4],
         total,
+        iowait: values[4],
+        steal: values.get(7).copied().unwrap_or(0),
     })
 }
 
@@ -160,6 +185,37 @@ pub fn parse_diskstats(text: &str, is_disk: impl Fn(&str) -> bool) -> (u64, u64)
         written += w * 512;
     }
     (read, written)
+}
+
+/// `/proc/diskstats`에서 실제 디스크의 끝난 읽기·쓰기 수와 그에 쓴 ms(4·7·8·11번째 값 — [`parse_diskstats`]와 같은 고르기)
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_disk_io_time(text: &str, is_disk: impl Fn(&str) -> bool) -> DiskIoTime {
+    let mut out = DiskIoTime::default();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 11 {
+            continue;
+        }
+        let name = fields[2];
+        if is_stacked_or_virtual(name) || !is_disk(name) {
+            continue;
+        }
+        let num = |i: usize| fields[i].parse::<u64>().ok();
+        let (Some(reads), Some(read_ms), Some(writes), Some(write_ms)) =
+            (num(3), num(6), num(7), num(10))
+        else {
+            continue;
+        };
+        out.ios += reads + writes;
+        out.ms += read_ms + write_ms;
+    }
+    out
+}
+
+/// `/proc/<pid>/task/<tid>/schedstat`(`돈 ns 기다린 ns 횟수`)의 기다린 ns
+#[cfg(any(target_os = "linux", test))]
+pub fn parse_schedstat_delay(text: &str) -> Option<u64> {
+    text.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// `/proc/<pid>/stat`의 utime + stime(클록 틱). comm(둘째 값)에 공백·괄호가 들 수 있어 마지막 `)` 뒤를 센다.
@@ -368,6 +424,35 @@ impl HostProbe for LinuxProbe {
         statvfs_mib(path)
     }
 
+    fn disk_io_time(&self) -> Option<DiskIoTime> {
+        let text = self.read("proc/diskstats")?;
+        let sys_block = self.root.join("sys/block");
+        Some(parse_disk_io_time(&text, |name| {
+            sys_block.join(name.replace('/', "!")).exists()
+        }))
+    }
+
+    fn run_delay_ns(&self, pid: u32) -> Option<u64> {
+        let dir = std::fs::read_dir(self.root.join(format!("proc/{pid}/task"))).ok()?;
+        let mut total = 0;
+        let mut any = false;
+        for entry in dir.flatten() {
+            let tid = entry.file_name();
+            let Some(text) = self.read(&format!(
+                "proc/{pid}/task/{}/schedstat",
+                tid.to_string_lossy()
+            )) else {
+                continue;
+            };
+            if let Some(ns) = parse_schedstat_delay(&text) {
+                total += ns;
+                any = true;
+            }
+        }
+        // schedstat이 없는 커널(CONFIG_SCHED_INFO 없음)은 모름
+        any.then_some(total)
+    }
+
     fn iface_counters(&self, name: &str) -> Option<IfaceCounters> {
         if name.is_empty() || name.contains('/') || name.starts_with('.') {
             return None;
@@ -455,7 +540,7 @@ impl HostProbe for MacProbe {
         // SAFETY: `info`는 `count`개의 integer_t다.
         let ticks = unsafe { std::slice::from_raw_parts(info, count as usize) };
         let states = libc::CPU_STATE_MAX as usize;
-        let mut times = CpuTimes { busy: 0, total: 0 };
+        let mut times = CpuTimes::default();
         for cpu in ticks.chunks_exact(states) {
             let tick = |s: libc::c_int| u64::from(cpu[s as usize] as u32);
             let busy = tick(libc::CPU_STATE_USER)
@@ -630,7 +715,14 @@ intr 12345
             Some(CpuTimes {
                 busy: 100 + 20 + 30 + 6 + 7 + 8,
                 total: 621,
+                iowait: 50,
+                steal: 8,
             })
+        );
+        // 옛 커널(steal 없음 — 값 다섯)
+        assert_eq!(
+            parse_proc_stat("cpu  1 2 3 4 5\n").map(|c| (c.iowait, c.steal)),
+            Some((5, 0))
         );
         assert_eq!(parse_proc_stat("intr 1\n"), None);
         assert_eq!(parse_proc_stat("cpu  1 x 3 4 5\n"), None);
@@ -667,6 +759,28 @@ intr 12345
         assert_eq!(read, (1000 + 10) * 512);
         assert_eq!(written, (2000 + 20) * 512);
         assert_eq!(parse_diskstats("garbage\n", |_| true), (0, 0));
+    }
+
+    /// 계획 111-3: 디스크 지연은 실제 디스크의 (읽기 + 쓰기 수, 그 ms)
+    #[test]
+    fn diskstats_io_time_counts_only_real_disks() {
+        let text = "\
+   8       0 sda 100 0 1000 400 50 0 2000 600 0 0 0
+   8       1 sda1 90 0 900 300 40 0 1800 500 0 0 0
+ 253       0 dm-0 70 0 700 900 30 0 1500 900 0 0 0
+ 259       0 nvme0n1 10 0 10 20 5 0 20 30 0 0 0 0 0 0 0 0 0
+";
+        let disks = ["sda", "dm-0", "nvme0n1"];
+        assert_eq!(
+            parse_disk_io_time(text, |n| disks.contains(&n)),
+            DiskIoTime {
+                ios: 100 + 50 + 10 + 5,
+                ms: 400 + 600 + 20 + 30
+            }
+        );
+        assert_eq!(parse_disk_io_time("x\n", |_| true), DiskIoTime::default());
+        assert_eq!(parse_schedstat_delay("123 456 7\n"), Some(456));
+        assert_eq!(parse_schedstat_delay("123\n"), None);
     }
 
     #[test]
@@ -750,8 +864,13 @@ intr 12345
                 std::fs::create_dir_all(root.join(format!("sys/class/net/{name}/device"))).unwrap();
             }
         }
+        write(root, "proc/7/task/7/schedstat", "100 2000 3\n");
+        write(root, "proc/7/task/8/schedstat", "100 500 3\n");
         let probe = LinuxProbe::with_root(root);
         assert_eq!(probe.cpu_times().unwrap().total, 621);
+        assert_eq!(probe.run_delay_ns(7), Some(2500));
+        assert_eq!(probe.run_delay_ns(9), None);
+        assert_eq!(probe.disk_io_time(), Some(DiskIoTime { ios: 2, ms: 0 }));
         assert_eq!(probe.memory(), Some((1, 2)));
         assert_eq!(probe.disk_bytes(), Some((2 * 512, 4 * 512)));
         assert_eq!(probe.nic_bytes(), Some((1000, 2000)));

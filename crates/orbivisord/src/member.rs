@@ -103,7 +103,12 @@ pub fn pki_dir(config: &Config) -> PathBuf {
 }
 
 pub fn cluster_dir(config: &Config) -> PathBuf {
-    config.data_dir.join(CLUSTER_DIR)
+    cluster_dir_of(&config.data_dir)
+}
+
+/// 데이터 디렉터리 아래 클러스터 저장소 디렉터리
+pub fn cluster_dir_of(data_dir: &Path) -> PathBuf {
+    data_dir.join(CLUSTER_DIR)
 }
 
 /// 노드 인증서에 설정의 이름([`Config::cert_names`], 모든 링크의 호스트)이 빠졌으면 저장소의 클러스터 CA로 같은

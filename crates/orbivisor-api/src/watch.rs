@@ -20,7 +20,7 @@ use orbivisor_cluster::types::RawResource;
 use orbivisor_types::authz::Privilege;
 
 /// 구독할 수 있는 종류. 사용자와 토큰은 해시를 담고 있어 내보내지 않는다.
-const WATCHABLE: [Kind; 41] = [
+const WATCHABLE: [Kind; 42] = [
     Kind::Vm,
     Kind::Volume,
     Kind::StoragePool,
@@ -37,6 +37,8 @@ const WATCHABLE: [Kind; 41] = [
     Kind::PlacementRule,
     // 경보 규칙(리더 경보 포함, 비밀 없음). 알림 대상은 비밀을 담아 넣지 않는다.
     Kind::AlertRule,
+    // 계획 111-2: 경보 무음(비밀 없음 — 경보 화면이 무음 칩을 곧바로 바꾼다)
+    Kind::AlertSilence,
     // 계획 62: 폴더(볼 수 있는 것만), 역할(누구나), grant(목록과 같은 것만), 그룹(cluster.admin)
     Kind::Folder,
     Kind::AccessRole,

@@ -24,7 +24,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use uuid::Uuid;
 
 use super::gpu::{GpuRead, GpuReader};
-use super::host::{CpuTimes, HostProbe, IfaceCounters, ProcStat, TapCounters};
+use super::host::{CpuTimes, DiskIoTime, HostProbe, IfaceCounters, ProcStat, TapCounters};
 use super::store::MetricsStore;
 use crate::metering::collector::DiskCount;
 use crate::metering::{Collector, Reading, VmReader};
@@ -102,6 +102,8 @@ struct NodeCounters {
     ifaces: Vec<(String, Option<IfaceCounters>)>,
     /// 표본 대상 가운데 물리(이더넷) 포트 이름(경보 지표 `net_errors`, 계획 82)
     ethernet: Vec<String>,
+    /// 실제 디스크의 I/O 수·시간(계획 111-3 — 디스크 지연)
+    disk_io: Option<DiskIoTime>,
 }
 
 /// VM의 직전 누적 카운터. pid가 바뀌면 다시 기준을 잡는다.
@@ -116,6 +118,8 @@ struct VmCounters {
     disk_at: Instant,
     /// 모든 tap의 호스트 쪽 (받은, 보낸) 합
     tap: Option<(u64, u64)>,
+    /// QEMU 스레드들이 CPU를 기다린 누적 ns(계획 111-3 — `cpu_wait`)
+    run_delay_ns: Option<u64>,
 }
 
 /// VM 하나를 잰 것
@@ -332,6 +336,17 @@ fn node_sample(
         }
         _ => None,
     };
+    // steal·iowait 몫(계획 111-3): 바쁨과 같은 분모. 줄어든 카운터는 위에서 이미 걸렀다.
+    let share = |f: fn(&CpuTimes) -> u64| match (prev.cpu, now.cpu) {
+        (Some(p), Some(n)) if n.total > p.total => f(&n)
+            .checked_sub(f(&p))
+            .map(|d| d as f64 * 100.0 / (n.total - p.total) as f64),
+        _ => None,
+    };
+    let disk_latency_ms = match (prev.disk_io, now.disk_io) {
+        (Some(p), Some(n)) => latency(n.ios.checked_sub(p.ios), n.ms.checked_sub(p.ms), 1.0),
+        _ => None,
+    };
     let first = |c: Option<(u64, u64)>| c.map(|c| c.0);
     let second = |c: Option<(u64, u64)>| c.map(|c| c.1);
     let interfaces = iface_samples(&prev.ifaces, &now.ifaces, secs);
@@ -357,7 +372,16 @@ fn node_sample(
         co2_rate: None,
         power_gpu_w: None,
         gpus: Vec::new(),
+        cpu_steal: share(|c| c.steal),
+        cpu_iowait: share(|c| c.iowait),
+        disk_latency_ms,
     })
+}
+
+/// I/O 하나당 ms: 그 사이 I/O가 없거나 카운터가 줄었으면 없음. `scale`은 시간 단위를 ms로 바꾸는 곱이다.
+fn latency(ios: Option<u64>, time: Option<u64>, scale: f64) -> Option<f64> {
+    let ios = ios.filter(|&n| n > 0)?;
+    Some(time? as f64 * scale / ios as f64)
 }
 
 /// 물리 포트의 받기·보내기 오류 합/초(본딩·VLAN·브리지는 구성 포트의 오류를 다시 세므로 뺀다). 값이 있는 이더넷 표본이
@@ -396,6 +420,22 @@ fn vm_sample(
     };
     let tap =
         |f: fn(&(u64, u64)) -> u64| rate(prev.tap.as_ref().map(f), now.tap.as_ref().map(f), secs);
+    // vCPU가 CPU를 기다린 몫(계획 111-3): 기다린 ns/초 ÷ vCPU 수 × 100
+    let cpu_wait = prev
+        .run_delay_ns
+        .zip(now.run_delay_ns)
+        .and_then(|(p, n)| n.checked_sub(p))
+        .zip(vcpus.filter(|&n| n > 0))
+        .filter(|_| secs > 0.0)
+        .map(|(ns, n)| ns as f64 / 1e9 / secs * 100.0 / f64::from(n));
+    let disk_latency_ms = prev.disk.zip(now.disk).and_then(|(p, n)| {
+        let ios = |d: &DiskCounters| d.rd_operations + d.wr_operations;
+        latency(
+            ios(&n).checked_sub(ios(&p)),
+            n.total_time_ns.checked_sub(p.total_time_ns),
+            1e-6,
+        )
+    });
     Ok(VmSample {
         t,
         cpu,
@@ -409,6 +449,8 @@ fn vm_sample(
         net_tx_bps: tap(|t| t.0)?,
         power_w: None,
         gpus: Vec::new(),
+        cpu_wait,
+        disk_latency_ms,
     })
 }
 
@@ -620,6 +662,7 @@ impl Sampler {
                 })
                 .collect(),
             ethernet,
+            disk_io: self.probe.disk_io_time(),
         };
         self.share_base = None;
         let memory = self.probe.memory();
@@ -801,6 +844,7 @@ impl Sampler {
                             wr_bytes: sum.wr_bytes + d.wr_bytes,
                             rd_operations: sum.rd_operations + d.rd_operations,
                             wr_operations: sum.wr_operations + d.wr_operations,
+                            total_time_ns: sum.total_time_ns + d.total_time_ns,
                         }),
                 ),
                 None,
@@ -815,6 +859,7 @@ impl Sampler {
                 disk,
                 disk_at: raw.disk_at,
                 tap,
+                run_delay_ns: self.probe.run_delay_ns(pid),
             },
             rss_mib: raw.process.map(|p| p.rss_mib),
             disk_error,
@@ -856,6 +901,8 @@ mod tests {
         ifaces: HashMap<String, IfaceCounters>,
         /// `process()`가 불린 시각들
         process_calls: Vec<Instant>,
+        disk_io: Option<DiskIoTime>,
+        run_delay: HashMap<u32, u64>,
     }
 
     impl FakeProbe {
@@ -895,6 +942,12 @@ mod tests {
         }
         fn iface_counters(&self, name: &str) -> Option<IfaceCounters> {
             self.0.lock().unwrap().ifaces.get(name).copied()
+        }
+        fn disk_io_time(&self) -> Option<DiskIoTime> {
+            self.0.lock().unwrap().disk_io
+        }
+        fn run_delay_ns(&self, pid: u32) -> Option<u64> {
+            self.0.lock().unwrap().run_delay.get(&pid).copied()
         }
     }
 
@@ -1108,6 +1161,7 @@ mod tests {
             wr_bytes: bytes * 2,
             rd_operations: ops,
             wr_operations: ops * 2,
+            total_time_ns: ops * 3 * 2_000_000,
         }
     }
 
@@ -1119,11 +1173,14 @@ mod tests {
             v.cpu = Some(CpuTimes {
                 busy: 100,
                 total: 1_000,
+                iowait: 10,
+                steal: 0,
             });
             v.memory = Some((1_000, 4_000));
             v.disk = Some((0, 0));
             v.nic = Some((1_000, 2_000));
             v.fs = Some((10, 100));
+            v.disk_io = Some(DiskIoTime { ios: 100, ms: 50 });
         });
         f.sampler.tick().await;
         // 첫 측정은 기준만 잡는다.
@@ -1134,15 +1191,21 @@ mod tests {
             v.cpu = Some(CpuTimes {
                 busy: 600,
                 total: 2_000,
+                iowait: 60,
+                steal: 30,
             });
             v.disk = Some((5_000, 10_000));
             v.nic = Some((6_000, 2_000));
+            v.disk_io = Some(DiskIoTime { ios: 140, ms: 250 });
         });
         f.sampler.tick().await;
         let samples = node_samples(&f.store);
         assert_eq!(samples.len(), 1);
         let s = &samples[0];
         assert_eq!(s.cpu, Some(50.0));
+        // 계획 111-3: steal 30/1000, iowait 50/1000, I/O 40개에 200ms
+        assert_eq!((s.cpu_steal, s.cpu_iowait), (Some(3.0), Some(5.0)));
+        assert_eq!(s.disk_latency_ms, Some(5.0));
         assert_eq!(
             (s.mem_used_mib, s.mem_total_mib),
             (Some(1_000), Some(4_000))
@@ -1268,6 +1331,8 @@ mod tests {
             net_tx_bps: None,
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         };
         let mut vms = vec![
             (blank(), Some(2_000_000_000), 8_192),
@@ -1448,7 +1513,7 @@ mod tests {
         f.cluster.create(&me).await.unwrap();
         tokio::time::pause();
         f.probe.set(|v| {
-            v.cpu = Some(CpuTimes { busy: 0, total: 0 });
+            v.cpu = Some(CpuTimes::default());
             v.ifaces.insert("eno1".into(), counters(0, 0));
             v.ifaces.insert("veth1".into(), counters(0, 0));
         });
@@ -1481,12 +1546,19 @@ mod tests {
         let id = running_vm(&f).await;
         tokio::time::pause();
         set_vm(&f, id, 0, disk(0, 0), (0, 0));
+        let pid = pid_of(&f.hv, id);
+        f.probe.set(|v| {
+            v.run_delay.insert(pid, 1_000);
+        });
         f.sampler.tick().await;
         assert!(vm_samples(&f.store, id).is_empty());
 
         tokio::time::advance(INTERVAL).await;
-        // vCPU 2개 중 하나가 5초 내내 바빴다.
+        // vCPU 2개 중 하나가 5초 내내 바빴다. 스레드들이 2.5초 CPU를 기다렸다(계획 111-3).
         set_vm(&f, id, 5_000_000_000, disk(50_000, 50), (1_000, 3_000));
+        f.probe.set(|v| {
+            v.run_delay.insert(pid, 2_500_001_000);
+        });
         f.sampler.tick().await;
         let samples = vm_samples(&f.store, id);
         assert_eq!(samples.len(), 1);
@@ -1503,6 +1575,9 @@ mod tests {
         );
         // 게스트 기준: 받기는 tap의 보내기(두 tap 합)다.
         assert_eq!((s.net_rx_bps, s.net_tx_bps), (Some(1_200.0), Some(400.0)));
+        // 계획 111-3: I/O 150개에 300ms → 2ms, 기다림 2.5초/5초 ÷ vCPU 2 → 25 %
+        assert_eq!(s.disk_latency_ms, Some(2.0));
+        assert_eq!(s.cpu_wait, Some(25.0));
     }
 
     /// 틱마다 저장소의 부하 요약을 리스 갱신에 실을 값으로 둔다.
@@ -1515,6 +1590,7 @@ mod tests {
             v.cpu = Some(CpuTimes {
                 busy: 100,
                 total: 1_000,
+                ..Default::default()
             });
             v.memory = Some((1_000, 4_000));
         });
@@ -1528,6 +1604,7 @@ mod tests {
             v.cpu = Some(CpuTimes {
                 busy: 350,
                 total: 2_000,
+                ..Default::default()
             })
         });
         set_vm(&f, id, 5_000_000_000, disk(0, 0), (0, 0));

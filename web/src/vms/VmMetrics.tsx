@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router";
 
 import type { Vm } from "@/api/types";
 import { MetricCharts } from "@/charts/MetricChart";
+import { VmPressure } from "@/charts/Pressure";
 import { useVmHistory, VM_CHARTS } from "@/charts/metrics";
 import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
@@ -96,13 +97,16 @@ export function VmMetrics({ vm }: { vm: Vm }) {
           <VmUsageView vmKey={vm.id} period={period} />
         </Suspense>
       ) : (
-        <MetricCharts
-          specs={VM_CHARTS}
-          series={history.data}
-          range={range}
-          query={history}
-          extras={{ network: totals }}
-        />
+        <>
+          <VmPressure vm={vm.id} />
+          <MetricCharts
+            specs={VM_CHARTS}
+            series={history.data}
+            range={range}
+            query={history}
+            extras={{ network: totals }}
+          />
+        </>
       )}
     </section>
   );

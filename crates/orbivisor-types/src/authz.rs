@@ -347,7 +347,8 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
     }
     match action {
         Action::Read => match kind {
-            Kind::AlertRule => AlertRead,
+            // 계획 111-2: 무음은 경보 규칙처럼 읽고 쓴다.
+            Kind::AlertRule | Kind::AlertSilence => AlertRead,
             Kind::Vm
             | Kind::Volume
             | Kind::VolumeSnapshot
@@ -392,7 +393,7 @@ pub fn kind_privilege(action: Action, kind: Kind) -> Privilege {
             | Kind::LoadBalancer
             | Kind::NetworkMigration
             | Kind::NetworkZone => NetworkConfig,
-            Kind::AlertRule => AlertManage,
+            Kind::AlertRule | Kind::AlertSilence => AlertManage,
             Kind::Folder => InventoryFolder,
             Kind::VmExport => VmExport,
             _ => ClusterAdmin,

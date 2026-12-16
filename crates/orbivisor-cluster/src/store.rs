@@ -93,6 +93,9 @@ pub enum StoreError {
     /// 계획된 전환(관찰 노드 ↔ 멤버)으로 물러난 Raft의 상태 머신이 쓰려 했다.
     #[error("the state machine was retired by a mode change")]
     Retired,
+    /// 정족수 되살리기(계획 111-4)가 거절했다.
+    #[error("{0}")]
+    Recover(String),
 }
 
 macro_rules! from_redb {

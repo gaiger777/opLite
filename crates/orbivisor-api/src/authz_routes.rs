@@ -271,6 +271,11 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("GET", "/alert-rules/{key}", Root(AlertRead)),
     ("PUT", "/alert-rules/{key}", Root(AlertManage)),
     ("DELETE", "/alert-rules/{key}", Root(AlertManage)),
+    // 경보 무음(계획 111-2)
+    ("GET", "/alert-silences", Root(AlertRead)),
+    ("POST", "/alert-silences", Root(AlertManage)),
+    ("GET", "/alert-silences/{key}", Root(AlertRead)),
+    ("DELETE", "/alert-silences/{key}", Root(AlertManage)),
     ("GET", "/alerts", List),
     ("GET", "/alerts/history", List),
     ("GET", "/notification-targets", Root(ClusterAdmin)),

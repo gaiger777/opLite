@@ -316,7 +316,9 @@
       "DELETE /key-providers/{key}": "키 공급자 {{key}} 지우기",
       "POST /key-providers/{key}/rotate": "키 공급자 {{key}}의 키 바꾸기",
       "POST /vms/{key}/encrypt": "VM {{key}} 암호화",
-      "POST /vms/{key}/decrypt": "VM {{key}} 암호화 풀기"
+      "POST /vms/{key}/decrypt": "VM {{key}} 암호화 풀기",
+      "POST /alert-silences": "경보 무음 만들기",
+      "DELETE /alert-silences/{key}": "경보 무음 {{key}} 끝내기"
     },
     "vmAction": {
       "start": "켜기",

@@ -122,11 +122,13 @@ pub enum Kind {
     NetworkZone,
     /// 복구 시험 — 백업을 거품 네트워크에 복원해 부팅을 확인(계획 108)
     RecoveryCheck,
+    /// 경보 무음 — 정한 시간 동안 맞는 경보의 알림만 보내지 않음(계획 111-2)
+    AlertSilence,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 61] = [
+    pub const ALL: [Kind; 62] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -188,6 +190,7 @@ impl Kind {
         Kind::NodeTrust,
         Kind::NetworkZone,
         Kind::RecoveryCheck,
+        Kind::AlertSilence,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -253,6 +256,7 @@ impl Kind {
             Kind::NodeTrust => "node-trust",
             Kind::NetworkZone => "network-zone",
             Kind::RecoveryCheck => "recovery-check",
+            Kind::AlertSilence => "alert-silence",
         }
     }
 
@@ -319,6 +323,8 @@ impl Kind {
             | Kind::DrRun
             // 계획 108: 복구 시험은 DR 실행처럼 작업 기록이다(자기 status가 이력).
             | Kind::RecoveryCheck
+            // 계획 111-2: 무음은 운영 중의 짧은 조치다(만들기·끝내기는 감사 기록에 남는다).
+            | Kind::AlertSilence
             | Kind::VolumeSnapshot
             | Kind::FlowWatch
             | Kind::FlowSuggestion
@@ -473,7 +479,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("recovery-check"),
+            Some("alert-silence"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -500,6 +506,7 @@ mod tests {
             "snapshot",
             "dr-run",
             "recovery-check",
+            "alert-silence",
         ] {
             assert!(!tracked.contains(&k), "{k}");
         }

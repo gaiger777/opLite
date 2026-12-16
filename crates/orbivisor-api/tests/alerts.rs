@@ -5132,3 +5132,121 @@ async fn gpu_xid_and_missing_gpus_raise_alerts() {
     assert_eq!(active[0]["subject"]["component"], gone);
     engine.shutdown().await;
 }
+
+/// 계획 111-2: 무음은 알림만 막는다 — 경보는 `silenced_by`와 함께 보이고, 삼킨 울림의 해제는 보내지 않으며, 무음이 끝났는데
+/// 아직 울리면 곧바로 알린다. 끝내기(DELETE)는 켜진 무음을 지금 끝내고 아직 시작하지 않은 무음은 지운다.
+#[tokio::test]
+async fn silences_hold_notifications_and_release_them_when_they_end() {
+    use orbivisor_types::alert::silence::AlertSilenceSpec;
+    let rig = Rig::start().await;
+    rig.target("ops", "json").await;
+    rig.rule(
+        "cpu-hot",
+        json!({"condition": {"kind": "node_metric", "metric": "cpu", "op": "gt", "value": 90},
+               "repeat_secs": 600, "severity": "critical", "targets": ["ops"]}),
+    )
+    .await;
+    // 엔진은 손 시계(T0)로, API의 `silenced_by`는 벽시계로 본다 — 엔진이 보는 무음(T0 둘레)과 API가 보는 무음(지금 둘레)
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let admin = rig.env.admin().await;
+    let bad = admin
+        .post(
+            "/alert-silences",
+            json!({"name": "no-why", "spec": {"starts_at": T0, "ends_at": T0 + 1000, "comment": " "}}),
+        )
+        .await;
+    assert_error(&bad, StatusCode::BAD_REQUEST, "invalid_request");
+    let (status, body) = admin
+        .post(
+            "/alert-silences",
+            json!({"name": "kernel-update", "spec": {"rules": ["cpu-hot"], "subject_kind": "node",
+                   "starts_at": T0 - 1000, "ends_at": T0 + 3_600_000, "comment": "kernel update"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["status"]["created_by"], "admin");
+    let silence: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    let (status, body) = admin
+        .post(
+            "/alert-silences",
+            json!({"name": "wall-clock", "spec": {"subjects": ["node1"],
+                   "starts_at": wall - 1000, "ends_at": wall + 3_600_000, "comment": "for /alerts"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    rig.metrics.cpu(T0, 95.0);
+    let engine = rig.engine();
+    let a = rig.wait_alerts(|a| state_of(a) == ["firing"]).await;
+    assert_eq!(a["alerts"][0]["silenced_by"], "wall-clock");
+    settle().await;
+    assert!(rig.hook.hits().is_empty(), "{:?}", rig.hook.hits());
+
+    // 무음 중에 풀린 경보의 해제는 보내지 않는다(울림을 알린 적이 없다).
+    rig.step(1_000, 50.0);
+    rig.wait_alerts(|a| a["alerts"][0]["clear_since"].is_i64())
+        .await;
+    rig.step(RESOLVE_AFTER_MS + 1_000, 40.0);
+    rig.wait_alerts(|a| a["alerts"] == json!([])).await;
+    settle().await;
+    assert!(rig.hook.hits().is_empty(), "{:?}", rig.hook.hits());
+
+    // 다시 울린다(무음 중 — 보내지 않음). 무음이 끝나면 곧바로 한 번 알린다.
+    rig.step(1_000, 97.0);
+    rig.wait_alerts(|a| state_of(a) == ["firing"]).await;
+    settle().await;
+    assert!(rig.hook.hits().is_empty(), "{:?}", rig.hook.hits());
+    let current = rig
+        .env
+        .cluster
+        .get::<AlertSilenceSpec>(silence)
+        .unwrap()
+        .unwrap();
+    let mut spec = current.spec.clone();
+    spec.ends_at = rig.clock.now_ms() + 500;
+    rig.env
+        .cluster
+        .update_spec(silence, None, current.labels.clone(), &spec)
+        .await
+        .unwrap();
+    rig.step(1_000, 98.0);
+    let hits = rig.hook.wait(1).await;
+    assert_eq!(hits[0].json()["state"], "firing");
+    assert_eq!(hits[0].json()["rule"], "cpu-hot");
+    settle().await;
+    assert_eq!(rig.hook.hits().len(), 1);
+    engine.shutdown().await;
+
+    // 끝내기: 켜진 무음은 지금 끝나고 남는다, 아직 시작하지 않은 무음은 지운다.
+    let (status, body) = admin
+        .post(
+            "/alert-silences",
+            json!({"name": "later", "spec": {"starts_at": wall + 3_600_000,
+                   "ends_at": wall + 7_200_000, "comment": "tomorrow"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = admin
+        .post(
+            "/alert-silences",
+            json!({"name": "now", "spec": {"starts_at": wall - 1000,
+                   "ends_at": wall + 3_600_000, "comment": "now"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, _) = admin.delete("/alert-silences/later").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = admin.get("/alert-silences/later").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = admin.delete("/alert-silences/now").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = admin.get("/alert-silences/now").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["spec"]["ends_at"].as_i64().unwrap() <= wall + 60_000);
+    let (status, body) = admin.get("/alert-silences").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 3, "{body}");
+}
