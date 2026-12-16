@@ -111,10 +111,11 @@ async fn wait_state(api: &Api, nodes: &mut [Daemon], name: &str, want: &[&str]) 
                 return u;
             }
         }
-        assert!(
-            t.elapsed() < LIMIT,
-            "timed out waiting for {want:?}: {last}"
-        );
+        if t.elapsed() >= LIMIT {
+            let u = api.get(&format!("/cluster-upgrades/{name}")).await;
+            let n = api.get("/nodes").await;
+            panic!("timed out waiting for {want:?}: {last}\nupgrade: {u:?}\nnodes: {n:?}");
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
