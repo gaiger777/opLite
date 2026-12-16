@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { AlertList } from "@/alerts/AlertList";
-import { AlertRulesTab, RULE_FILTER_KEYS } from "@/alerts/AlertRulesTab";
+import { AlertRulesTab } from "@/alerts/AlertRulesTab";
 import {
   HISTORY_PERIODS,
   type NotificationRecord,
@@ -23,14 +23,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { Stamp } from "@/components/Stamp";
 import { StatusChip } from "@/components/StatusChip";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePageViews } from "@/layout/pageViews";
 import { alertHref } from "@/tasks/target";
 
 /** 보낸 알림 표가 주소에 두는 거름 키 */
 const HISTORY_FILTER_KEYS = ["status", "state", "node", "target", "period"] as const;
 const TABS = ["active", "rules", "history"] as const;
-/** 탭 안의 표가 주소에 두는 키(`useTableState`) */
-const TABLE_KEYS = ["q", "sort", ...RULE_FILTER_KEYS, ...HISTORY_FILTER_KEYS];
 
 /**
  * 경보: 활성 경보, 규칙, 보낸 알림 기록(`?tab=active|rules|history`). `/alerts/rules/-new?when=<식>&nodes=…&name=…`
@@ -39,7 +37,7 @@ const TABLE_KEYS = ["q", "sort", ...RULE_FILTER_KEYS, ...HISTORY_FILTER_KEYS];
 export function AlertsPage() {
   const { t } = useTranslation();
   const perms = usePermissions();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const creating = /\/alerts\/rules\/-new\/?$/.test(useLocation().pathname);
   // 규칙 목록은 루트 `alert.read`다(서버 `Root(AlertRead)`). 폴더에만 있으면 탭을 보이지 않는다.
@@ -48,6 +46,11 @@ export function AlertsPage() {
     creating && tabs.includes("rules")
       ? "rules"
       : (tabs.find((id) => id === params.get("tab")) ?? "active");
+  // 활성·규칙·보낸 알림은 화면 탭 줄의 보기다(계획 110-7)
+  usePageViews(
+    tabs.map((id) => ({ id, label: t(`alerts.tab.${id}`) })),
+    tab,
+  );
   const [prefill] = useState(() =>
     creating
       ? {
@@ -62,45 +65,14 @@ export function AlertsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader nav="/alerts" help="alerts" intro={t("help.alerts.intro")} />
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          creating
-            ? navigate(`/alerts?tab=${value}`, { replace: true })
-            : setParams(
-                (p) => {
-                  p.set("tab", value);
-                  // 탭마다 표가 다르다 — 앞 탭의 찾기·정렬·거름이 새 탭에 따라오지 않게 지운다
-                  for (const key of TABLE_KEYS) {
-                    p.delete(key);
-                  }
-                  return p;
-                },
-                { replace: true },
-              )
-        }
-      >
-        {/* 주소가 바뀌는 화면 탭 — 다른 화면의 밑줄 탭과 같은 모양(계획 85-7) */}
-        <TabsList variant="line" className="mb-1">
-          {tabs.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {t(`alerts.tab.${id}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <TabsContent value="active">
-          <ActiveAlerts rulesTab={tabs.includes("rules")} />
-        </TabsContent>
-        <TabsContent value="rules">
-          {tab === "rules" && (
-            <AlertRulesTab
-              prefill={creating ? prefill : undefined}
-              onPrefillDone={() => navigate("/alerts?tab=rules", { replace: true })}
-            />
-          )}
-        </TabsContent>
-        <TabsContent value="history">{tab === "history" && <NotificationHistory />}</TabsContent>
-      </Tabs>
+      {tab === "active" && <ActiveAlerts rulesTab={tabs.includes("rules")} />}
+      {tab === "rules" && (
+        <AlertRulesTab
+          prefill={creating ? prefill : undefined}
+          onPrefillDone={() => navigate("/alerts?tab=rules", { replace: true })}
+        />
+      )}
+      {tab === "history" && <NotificationHistory />}
     </div>
   );
 }

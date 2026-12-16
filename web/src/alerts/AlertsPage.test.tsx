@@ -79,7 +79,7 @@ it("lists active alerts and nodes that did not answer", async () => {
   );
   renderPage(<AlertsPage />, { path: "/alerts" });
   expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("link", { name: "Active" })).toHaveAttribute("aria-current", "page");
   const list = await screen.findByRole("list", { name: "Active" });
   expect(list).toHaveTextContent("cpu-hot");
   expect(list).toHaveTextContent("Pending");
@@ -339,8 +339,10 @@ it("hides the rules tab from users with alert.read only in a folder", async () =
   );
   // 전역 역할로 본 값(viewer)이 받은 권한으로 바뀌면 탭이 사라진다.
   renderPage(<AlertsPage />, { path: "/alerts", url: "/alerts", as: VIEWER });
-  expect(await screen.findByRole("tab", { name: "Active" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByRole("tab", { name: "Rules" })).not.toBeInTheDocument());
+  expect(await screen.findByRole("link", { name: "Active" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: "Rules" })).not.toBeInTheDocument(),
+  );
 });
 
 it("offers the DR conditions with a recovery plan filter (plan 76)", async () => {
@@ -579,9 +581,10 @@ it("finds, filters and sorts rules in the shared list and keeps the tab in the a
       HttpResponse.json({ alerts: [], unreachable: [], unsupported: [] }),
     ),
   );
-  await user.click(screen.getByRole("tab", { name: "Active" }));
-  expect(router.state.location.search).toBe("?tab=active");
-  await user.click(screen.getByRole("tab", { name: "Rules" }));
+  // 첫 보기는 ?tab 없이(계획 110-7)
+  await user.click(screen.getByRole("link", { name: "Active" }));
+  expect(router.state.location.search).toBe("");
+  await user.click(screen.getByRole("link", { name: "Rules" }));
   expect(router.state.location.search).toBe("?tab=rules");
   expect(
     within(await screen.findByRole("table", { name: "Rules" })).getAllByRole("row"),

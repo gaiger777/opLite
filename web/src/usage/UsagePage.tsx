@@ -13,8 +13,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { usePageViews } from "@/layout/pageViews";
 import { useDrawerParam } from "@/lib/drawerParam";
 import { useDebounced } from "@/lib/useDebounced";
 import {
@@ -103,14 +103,23 @@ function PeriodNotes({ head }: { head: UsagePeriodHead }) {
 }
 
 /**
- * 사용량(`/usage`, 계획 87-5 — 설계 §10.1~§10.3): 화면 탭 VM별 · 폴더별 · 붙지 않은 볼륨. 기간(롤링·달력·사용자 지정 — 고른
+ * 사용량(`/usage`, 계획 87-5 — 설계 §10.1~§10.3): 화면 탭 줄의 보기 VM별 · 폴더별 · 붙지 않은 볼륨. 기간(롤링·달력·사용자 지정 — 고른
  * 창은 늘 연도 포함 절대 시각과 시간대), 기준 실행 | 할당(vCPU·메모리 열), 내보내기(CSV·JSON). 탭·기간·기준·거름은 주소에 둔다.
  * 옛 서버·섞인 판(끝점 없음 — 404)이면 "모든 노드를 올리면 계량이 시작됩니다", 계량을 아직 켜지 않았으면 그 안내.
  */
+/** 보기(VM별·폴더별·볼륨)를 바꿔도 남는 주소 키 */
+const PERIOD_KEYS = ["period", "from", "until", "basis"];
+
 export function UsagePage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const tab: Tab = TABS.find((id) => id === params.get("tab")) ?? "vms";
+  // VM별·폴더별·붙지 않은 볼륨은 화면 탭 줄의 보기다(계획 110-7) — 기간·기준은 보기를 바꿔도 남는다
+  usePageViews(
+    TABS.map((id) => ({ id, label: t(`usage.tabs.${id}`) })),
+    tab,
+    PERIOD_KEYS,
+  );
   const period = periodOf(params);
   const basis: Basis = params.get("basis") === "allocated" ? "allocated" : "running";
   const state = useTableState("usage-vms", VM_FILTER_KEYS);
@@ -195,96 +204,68 @@ export function UsagePage() {
   return (
     <div className="flex flex-col gap-5">
       {header}
-      <Tabs
-        value={tab}
-        onValueChange={(value) =>
-          update((p) => {
-            if (value === "vms") {
-              p.delete("tab");
-            } else {
-              p.set("tab", value);
-            }
-          })
-        }
-      >
-        <TabsList>
-          {TABS.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {t(`usage.tabs.${id}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        <div className="flex flex-col gap-3 pt-3">
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-            <UsagePeriodPicker
-              key={params.get("period") ?? ""}
-              value={period}
-              onChange={setPeriod}
-            />
-            {head && (
-              <div className="flex min-h-9 items-center">
-                <PeriodWindow head={head} />
-              </div>
-            )}
-            {tab !== "volumes" && (
-              <div className="ml-auto flex flex-col gap-1">
-                <span
-                  id="usage-basis"
-                  className="text-xs text-muted-foreground"
-                  title={t("usage.basis.hint")}
-                >
-                  {t("usage.basis.label")}
-                </span>
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
-                  value={basis}
-                  onValueChange={(v) =>
-                    v &&
-                    update((p) => {
-                      if (v === "running") {
-                        p.delete("basis");
-                      } else {
-                        p.set("basis", v);
-                      }
-                    })
-                  }
-                  aria-labelledby="usage-basis"
-                  aria-describedby="usage-basis-hint"
-                >
-                  {(["running", "allocated"] as const).map((b) => (
-                    <ToggleGroupItem key={b} value={b} className="px-3 text-xs">
-                      {t(`usage.basis.${b}`)}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-                <span id="usage-basis-hint" className="sr-only">
-                  {t("usage.basis.hint")}
-                </span>
-              </div>
-            )}
-          </div>
-          {head && <PeriodNotes head={head} />}
-          <TabsContent value="vms">
-            <VmsTable
-              data={vms.data}
-              query={query}
-              basis={basis}
-              state={state}
-              range={range}
-              onOpenDeleted={(row) => drawer.open(row.vm)}
-            />
-          </TabsContent>
-          <TabsContent value="folders">
-            <FoldersTable data={folders.data} query={query} basis={basis} />
-          </TabsContent>
-          <TabsContent value="volumes">
-            <VolumesTable data={volumes.data} query={query} />
-          </TabsContent>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <UsagePeriodPicker key={params.get("period") ?? ""} value={period} onChange={setPeriod} />
+          {head && (
+            <div className="flex min-h-9 items-center">
+              <PeriodWindow head={head} />
+            </div>
+          )}
+          {tab !== "volumes" && (
+            <div className="ml-auto flex flex-col gap-1">
+              <span
+                id="usage-basis"
+                className="text-xs text-muted-foreground"
+                title={t("usage.basis.hint")}
+              >
+                {t("usage.basis.label")}
+              </span>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                spacing={0}
+                value={basis}
+                onValueChange={(v) =>
+                  v &&
+                  update((p) => {
+                    if (v === "running") {
+                      p.delete("basis");
+                    } else {
+                      p.set("basis", v);
+                    }
+                  })
+                }
+                aria-labelledby="usage-basis"
+                aria-describedby="usage-basis-hint"
+              >
+                {(["running", "allocated"] as const).map((b) => (
+                  <ToggleGroupItem key={b} value={b} className="px-3 text-xs">
+                    {t(`usage.basis.${b}`)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <span id="usage-basis-hint" className="sr-only">
+                {t("usage.basis.hint")}
+              </span>
+            </div>
+          )}
         </div>
-      </Tabs>
+        {head && <PeriodNotes head={head} />}
+        {tab === "vms" && (
+          <VmsTable
+            data={vms.data}
+            query={query}
+            basis={basis}
+            state={state}
+            range={range}
+            onOpenDeleted={(row) => drawer.open(row.vm)}
+          />
+        )}
+        {tab === "folders" && <FoldersTable data={folders.data} query={query} basis={basis} />}
+        {tab === "volumes" && <VolumesTable data={volumes.data} query={query} />}
+      </div>
       {drawer.value && (
         <VmUsageDrawer vm={drawer.value} name={drawerName} period={period} onClose={drawer.close} />
       )}

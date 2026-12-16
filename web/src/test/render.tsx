@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
 import { createQueryClient } from "@/api/queryClient";
@@ -9,6 +10,8 @@ import type { Principal, Resources, WatchKind } from "@/api/types";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { Toaster } from "@/components/ui/sonner";
+import { PageTabs } from "@/layout/PageTabs";
+import { type PageViews, PageViewsContext } from "@/layout/pageViews";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DensityProvider } from "@/lib/density";
 import { ThemeProvider } from "@/lib/theme";
@@ -66,7 +69,9 @@ export function renderPage(
             path,
             element: (
               <TaskIndexProvider>
-                <VmActionHost>{element}</VmActionHost>
+                <WithViews>
+                  <VmActionHost>{element}</VmActionHost>
+                </WithViews>
               </TaskIndexProvider>
             ),
           },
@@ -92,6 +97,17 @@ export function renderPage(
     </ThemeProvider>,
   );
   return { ...result, router, queryClient };
+}
+
+/** 화면이 화면 탭 줄에 올린 보기(계획 110-7)를 셸처럼 화면 위에 그린다 — 보기가 있을 때만 */
+function WithViews({ children }: { children: React.ReactNode }) {
+  const [views, setViews] = useState<PageViews | null>(null);
+  return (
+    <PageViewsContext.Provider value={setViews}>
+      {views && <PageTabs views={views} />}
+      {children}
+    </PageViewsContext.Provider>
+  );
 }
 
 /**

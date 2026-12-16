@@ -1,4 +1,5 @@
 import { SearchCheck } from "lucide-react";
+import { usePageViews } from "@/layout/pageViews";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -14,11 +15,8 @@ import { RecoveryPointsDialog } from "@/backups/recovery/RecoveryPointsDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const TABS = ["backups", "checks"] as const;
-/** 백업 표가 주소에 두는 키(`useTableState`) — 탭을 바꾸면 지운다 */
-const TABLE_KEYS = ["q", "sort", "guard"];
 
 /**
  * 모든 백업. VM을 지운 백업도 보인다. 주 동작은 "지금 백업"(VM을 고르고 지금 백업 — 계획 85-7, 전에는 VM 상세의 백업 탭에서만),
@@ -33,9 +31,14 @@ export function BackupsPage() {
   const can = perms.anywhere("backup.create");
   // 풀·VM 목록을 읽어야 백업할 곳과 VM을 고른다.
   const ready = vms.isSuccess && pools.isSuccess && backups.isSuccess;
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const tabs = TABS.filter((id) => id !== "checks" || perms.reads("recovery-check"));
   const tab = tabs.find((id) => id === params.get("tab")) ?? "backups";
+  // 백업·복구 시험은 화면 탭 줄의 보기다(계획 110-7)
+  usePageViews(
+    tabs.map((id) => ({ id, label: t(`recoveryChecks.tab.${id}`) })),
+    tab,
+  );
   const [finding, setFinding] = useState(false);
   const finder = useRef<HTMLButtonElement>(null);
   const backupNow = can && (
@@ -86,36 +89,7 @@ export function BackupsPage() {
         }
       />
       {finding && <RecoveryPointsDialog returnFocus={finder} onClose={() => setFinding(false)} />}
-      {tabs.length > 1 ? (
-        <Tabs
-          value={tab}
-          onValueChange={(value) =>
-            setParams(
-              (p) => {
-                p.set("tab", value);
-                for (const key of TABLE_KEYS) {
-                  p.delete(key);
-                }
-                return p;
-              },
-              { replace: true },
-            )
-          }
-        >
-          {/* 주소가 바뀌는 화면 탭 — 다른 화면의 밑줄 탭과 같은 모양 */}
-          <TabsList variant="line" className="mb-1">
-            {tabs.map((id) => (
-              <TabsTrigger key={id} value={id}>
-                {t(`recoveryChecks.tab.${id}`)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="backups">{tab === "backups" && table}</TabsContent>
-          <TabsContent value="checks">{tab === "checks" && <RecoveryChecksTab />}</TabsContent>
-        </Tabs>
-      ) : (
-        table
-      )}
+      {tab === "checks" ? <RecoveryChecksTab /> : table}
     </div>
   );
 }

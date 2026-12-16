@@ -78,7 +78,7 @@ it("shows DPM recommendations, the last decision, node phases and recent actions
     path: "/capacity-planning",
     url: "/capacity-planning?tab=power",
   });
-  const tab = await screen.findByRole("tab", { name: "Power", selected: true });
+  const tab = await screen.findByRole("link", { name: "Power", current: "page" });
   expect(tab).toBeInTheDocument();
   expect(await screen.findByText("Recommend")).toHaveAttribute("data-dpm-mode");
   expect(screen.getByText("cluster use 23 %")).toBeInTheDocument();
@@ -109,6 +109,8 @@ it("has no power tab on a cluster without DPM", async () => {
     path: "/capacity-planning",
     url: "/capacity-planning?tab=power",
   });
-  expect(await screen.findByRole("tab", { name: "Forecast", selected: true })).toBeInTheDocument();
-  expect(screen.queryByRole("tab", { name: "Power" })).not.toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: /Forecast/, current: "page" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Power" })).not.toBeInTheDocument();
 });
