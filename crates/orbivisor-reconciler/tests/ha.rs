@@ -1155,9 +1155,7 @@ async fn with_an_old_node_ha_vm_crashes_follow_the_restart_policy() {
     env.wait(vm.id, "running", running).await;
     env.hv.crash(vm.id);
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.phase == VmPhase::Failed && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.phase == VmPhase::Failed)
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(got.status.last_error.as_deref(), Some("VM crashed"));

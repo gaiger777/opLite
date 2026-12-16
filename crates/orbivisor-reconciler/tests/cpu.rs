@@ -212,9 +212,7 @@ async fn a_node_without_a_catalog_runs_only_host_and_max() {
     vm.spec.node = Some(env.node);
     env.create(&vm).await;
     let got = env
-        .wait(vm.id, "failed", |v| {
-            v.status.last_error.is_some() && v.spec.power == PowerState::Stopped
-        })
+        .wait(vm.id, "failed", |v| v.status.last_error.is_some())
         .await;
     assert_eq!(got.spec.power, PowerState::Stopped);
     assert_eq!(

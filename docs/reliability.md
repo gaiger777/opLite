@@ -352,10 +352,10 @@ VM·백업·알림 대상·경보 규칙을 만든 뒤, 한 노드씩 SIGTERM �
 없앤 것이 아니라 우회다.
 
 - `failed_start_fails_the_task`("VM was stopped") — reconciler가 `spec.power=stopped`와 `status.last_error`를 따로 써서 그 사이를 Task가
-  읽었다. 처음에는 시작 Task가 오류 없이 꺼진 VM을 5초 더 기다리는 우회였고, **계획 111-1에서 원인을 없앴다**: 포기한 까닭이 있으면
-  reconciler가 status(오류)를 먼저, spec.power를 나중에 쓴다 — spec이 stopped로 보이는 판에는 오류가 늘 있다(시험
-  `giving_up_writes_the_error_before_the_power`가 VM의 모든 판을 지켜 본다, 고치기 전 판에서 실패함을 확인). 5초 기다림은 "켜는 중에
-  사용자가 끔"을 가리는 데 남는다.
+  읽었다. 시작 Task가 오류 없이 꺼진 VM을 5초 더 기다린다(우회 — 두 쓰기를 하나로 합치지 않았다. Raft 적용이 5초 넘게 늦는 부하에서는 같은
+  실패가 확률만 줄어 남는다). 계획 111-1에서 차례를 바꿔(오류 먼저) 원인을 없애 보았으나 되돌렸다: 오류를 본 사용자가 곧바로 다시 켜면
+  뒤따르는 `spec.power=stopped` 쓰기가 그 켜기를 지웠다(`numa.rs` `hugepages_are_limited_by_the_real_free_pages`가 세 번에 두 번 실패 —
+  계획 109 에이전트가 찾음). 두 값을 한 Raft 명령으로 쓰는 것(새 명령·섞인 판 기능)이 남은 바른 고침이다.
 - `running_vm_snapshot_clone_starts`(540초 멈춤) — 작업이 끝난 뒤 QMP `query-jobs`가 답하지 않으면 고정 2초 한 번이 아니라 2초부터 두 배씩
   30초까지 다시 묻는다(전체 제한 시간 안). 첫 물음에 왜 답이 없었는지는 모른다 — QEMU 모니터가 정말 멈췄다면 다시 물어도 줄을 선다.
 - DR 시험 실행 시험 — 300ms 고정 기다림이 전체 묶음 부하에서 모자랐다. db 차례가 `waiting`으로 적히기를 기다린 뒤 단언한다. 고친 뒤
