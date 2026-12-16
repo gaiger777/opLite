@@ -833,6 +833,7 @@ pub const FEATURES: &[&str] = &[
     RECOVERY_CHECK,
     ALERT_SILENCE,
     BACKUP_API,
+    IMAGE_LIBRARY,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1067,6 +1068,9 @@ pub const ALERT_SILENCE: &str = "alert-silence";
 /// `/backup-sessions`·`/backup-data/{id}`. 옛 노드는 새 Task를 풀지 못하므로 모든 노드가 알릴 때만 세션을 연다(409
 /// `cluster_upgrading`).
 pub const BACKUP_API: &str = "backup-api";
+/// 이미지 라이브러리(계획 116): 설정 `images`(이미지 저장소 풀·폐쇄망). 옛 노드는 설정의 새 칸을 풀지 못하므로 모든 노드가 알릴
+/// 때만 받는다(409 `cluster_upgrading`). 이미지 표시 자체는 볼륨 레이블이라 기능과 상관없다.
+pub const IMAGE_LIBRARY: &str = "image-library";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -1891,6 +1895,7 @@ mod tests {
                 "recovery-check",
                 "alert-silence",
                 "backup-api",
+                "image-library",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2147,11 +2152,18 @@ mod tests {
         assert!(FEATURES.contains(&ALERT_SILENCE));
     }
 
-    /// 계획 113: 공개 백업 API는 `FEATURES` 끝에 알린다.
+    /// 계획 113: 공개 백업 API는 `FEATURES`에 알린다.
     #[test]
     fn backup_api_feature() {
         assert_eq!(BACKUP_API, "backup-api");
-        assert_eq!(FEATURES.last(), Some(&BACKUP_API));
+        assert!(FEATURES.contains(&BACKUP_API));
+    }
+
+    /// 계획 116: 이미지 라이브러리는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn image_library_feature() {
+        assert_eq!(IMAGE_LIBRARY, "image-library");
+        assert_eq!(FEATURES.last(), Some(&IMAGE_LIBRARY));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).

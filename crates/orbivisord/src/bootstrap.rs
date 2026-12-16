@@ -1470,6 +1470,7 @@ pub(crate) mod tests {
                 "recovery-check",
                 "alert-silence",
                 "backup-api",
+                "image-library",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1581,6 +1582,7 @@ pub(crate) mod tests {
                 "recovery-check",
                 "alert-silence",
                 "backup-api",
+                "image-library",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1711,6 +1713,7 @@ pub(crate) mod tests {
                 "recovery-check",
                 "alert-silence",
                 "backup-api",
+                "image-library",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2020,6 +2023,7 @@ pub(crate) mod tests {
                     "recovery-check",
                     "alert-silence",
                     "backup-api",
+                    "image-library",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 ..NodeStatus::default()

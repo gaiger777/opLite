@@ -24,7 +24,7 @@ use orbivisor_types::storage::{
     PoolBackend, SourceFormat, StoragePool, StoragePoolSpec, Volume, VolumeContent, VolumePhase,
     VolumeSnapshotSpec, VolumeSnapshotState, VolumeSpec, default_pool_format, is_shared,
     pool_error_on, pool_formats, pool_holds_isos, pool_is_block, pool_kind_supports_snapshots,
-    pool_listed_on, pool_usable_on,
+    pool_listed_on, pool_usable_on, set_image,
 };
 use orbivisor_types::task::{Task, TaskOp, TaskSpec, TaskStatus};
 use orbivisor_types::vm::{Vm, VmPhase, VmSpec};
@@ -466,6 +466,9 @@ pub struct ImportQuery {
     #[serde(default)]
     #[param(inline)]
     pub content: VolumeContent,
+    /// 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만)
+    #[serde(default)]
+    pub image: bool,
 }
 
 /// 업로드 사전 확인의 매개변수. 업로드의 것에 올릴 파일 크기(바이트)를 더한다.
@@ -591,6 +594,7 @@ pub async fn check_import_volume(
         format: q.format,
         source_format: q.source_format,
         content: q.content,
+        image: false,
     };
     check_import(&state, &principal, &q, size).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -628,6 +632,7 @@ pub async fn import_volume(
             base: None,
         },
     );
+    set_image(&mut volume.labels, q.image && q.content.is_disk());
     volume.status.node = Some(state.node);
     state.cluster.create(&volume).await?;
     // 여기서부터 실패하거나 클라이언트가 끊어 이 future가 버려지면 볼륨과 파일을 지운다.
@@ -681,6 +686,10 @@ pub struct VolumeDownloadRequest {
     #[serde(default)]
     #[schema(nullable = false, default)]
     pub checksum_url: Option<String>,
+    /// 이미지 라이브러리의 이미지로 표시한다(계획 116 — 레이블 `orbivisor.io/role=image`, 디스크만)
+    #[serde(default)]
+    #[schema(default)]
+    pub image: bool,
 }
 
 /// URL의 사용자 정보(`user:password@`)를 `***@`로, 쿼리 문자열(서명·토큰이 흔히 든다)을 `?***`로 가린다. 감사
@@ -787,6 +796,7 @@ pub(crate) async fn start_download(
     pool: &StoragePool,
     format: ImageFormat,
     content: VolumeContent,
+    image: bool,
     op: TaskOp,
 ) -> Result<Task, ApiError> {
     if state.cluster.get_by_name::<VolumeSpec>(&name)?.is_some() {
@@ -807,6 +817,7 @@ pub(crate) async fn start_download(
             base: None,
         },
     );
+    set_image(&mut volume.labels, image && content.is_disk());
     volume.status.node = Some(node);
     state.cluster.create(&volume).await?;
     let mut task = create_task(&state.cluster, op, volume.id, node).await?;
@@ -863,7 +874,7 @@ pub async fn download_volume(
         checksum_url: check.checksum_url,
         template: None,
     };
-    let task = start_download(&state, req.name, &pool, format, req.content, op).await?;
+    let task = start_download(&state, req.name, &pool, format, req.content, req.image, op).await?;
     audit.detail(detail);
     Ok((StatusCode::ACCEPTED, Json(task)))
 }
@@ -1138,6 +1149,72 @@ pub(crate) fn in_cdrom_message(volume: &str, users: &[&Vm]) -> String {
         message.push_str(&format!(" and {} more", users.len() - 1));
     }
     message
+}
+
+/// `PUT /volumes/{key}/role`의 본문(계획 116)
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeRoleRequest {
+    /// 참이면 이미지 라이브러리의 이미지로 표시하고(레이블 `orbivisor.io/role=image`), 거짓이면 표시를 뗀다(데이터 디스크).
+    pub image: bool,
+}
+
+/// 볼륨을 이미지로 표시하거나 뗀다(204, 계획 116 — 설계 §2 "이미지는 풀의 이미지 볼륨"). 디스크 볼륨만(ISO는 400), 준비된
+/// 것만(409 `volume_not_ready`). VM·템플릿의 디스크는 이미지가 될 수 없다(409 `volume_in_use` — 복사해서 쓰라고). 표시는 레이블이라
+/// 데이터 형식·기능과 상관없이 모든 판이 그대로 저장한다.
+#[utoipa::path(put, path = "/volumes/{key}/role", tag = "storage",
+    params(("key" = String, Path, description = "id or name")),
+    request_body = VolumeRoleRequest,
+    responses((status = 204), (status = "4XX", body = crate::error::ErrorBody)))]
+pub async fn set_volume_role(
+    State(state): State<Arc<AppState>>,
+    audit: AuditNote,
+    Path(key): Path<String>,
+    Json(req): Json<VolumeRoleRequest>,
+) -> Result<StatusCode, ApiError> {
+    // 권한(볼륨의 `storage.allocate`)은 경로표가 봤다.
+    let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
+    if !volume.spec.content.is_disk() {
+        return Err(ApiError::bad_request(
+            "ISO volumes are installation media, not images; only disk volumes can be images",
+        ));
+    }
+    if volume.status.phase != VolumePhase::Ready {
+        return Err(ApiError::conflict(
+            "volume_not_ready",
+            format!("volume {:?} is still being created", volume.name),
+        ));
+    }
+    if req.image {
+        let (_, vms) = state.cluster.list::<VmSpec>()?;
+        if let Some(vm) = vms.iter().find(|vm| vm_uses_volume(vm, &volume.name)) {
+            return Err(ApiError::conflict(
+                "volume_in_use",
+                format!(
+                    "volume {:?} is a disk of VM {:?}; an image is copied into new VMs, so copy the disk to a new volume first",
+                    volume.name, vm.name
+                ),
+            ));
+        }
+    }
+    let mut labels = volume.labels.clone();
+    set_image(&mut labels, req.image);
+    if labels != volume.labels {
+        state
+            .cluster
+            .update_spec(volume.id, Some(volume.revision), labels, &volume.spec)
+            .await?;
+    }
+    audit.detail(format!(
+        "volume {} {}",
+        volume.name,
+        if req.image {
+            "marked as an image"
+        } else {
+            "is a data disk"
+        }
+    ));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

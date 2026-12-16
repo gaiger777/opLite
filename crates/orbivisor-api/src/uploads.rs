@@ -133,6 +133,10 @@ pub struct UploadRequest {
     #[serde(default)]
     #[schema(nullable = false)]
     pub fingerprint: Option<UploadFingerprint>,
+    /// 이미지 라이브러리의 이미지로 표시한다(계획 116 — 디스크만, 끝낼 때 레이블 `orbivisor.io/role=image`)
+    #[serde(default)]
+    #[schema(default)]
+    pub image: bool,
 }
 
 /// 올리는 파일의 지문(이어 올리기 — 이름·고친 시각·앞부분 해시가 모두 같아야 같은 파일로 본다)
@@ -172,6 +176,10 @@ pub struct Upload {
     /// 열 때 낸 파일 지문
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<UploadFingerprint>,
+    /// 끝낼 때 이미지로 표시한다(계획 116). 거짓이면 쓰지 않는다(옛 기록은 없음 = 거짓).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schema(default)]
+    pub image: bool,
     /// 연 시각·마지막 조각 시각(유닉스 ms)
     pub created_at: u64,
     pub updated_at: u64,
@@ -670,6 +678,7 @@ pub async fn create_upload(
         format: req.format,
         source_format: req.source_format,
         content: req.content,
+        image: req.image,
     };
     let (pool, format) = check_import_target(&state, &principal, &q)?;
     let sessions = sessions_dir(&state.upload_dir);
@@ -716,6 +725,7 @@ pub async fn create_upload(
             direct: root.is_some(),
             node: state.node,
             fingerprint: req.fingerprint,
+            image: q.image && q.content.is_disk(),
             created_at: now,
             updated_at: now,
             expires_at: now + UPLOAD_IDLE.as_millis() as u64,
@@ -1026,6 +1036,7 @@ pub async fn complete_upload(
         format: Some(u.format),
         source_format: u.source_format,
         content: u.content,
+        image: u.image,
     };
     let (pool, format) = check_import_target(&state, &principal, &q)?;
     let mut volume: Volume = Resource::new(
@@ -1039,6 +1050,7 @@ pub async fn complete_upload(
             base: None,
         },
     );
+    orbivisor_types::storage::set_image(&mut volume.labels, q.image);
     volume.status.node = Some(state.node);
     let source = if u.direct {
         DirStorage::volume_path(&pool, &state.mount_root, volume.id, format)
@@ -1146,6 +1158,7 @@ mod tests {
                 direct,
                 node: Uuid::nil(),
                 fingerprint: None,
+                image: false,
                 created_at: 0,
                 updated_at: 0,
                 expires_at,

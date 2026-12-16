@@ -909,6 +909,26 @@ impl VolumeSpec {
     }
 }
 
+/// 이미지 볼륨의 레이블(계획 116 — 설계 §2): 값이 [`IMAGE_ROLE`]인 디스크 볼륨은 이미지 라이브러리의 OS 이미지다(VM이 바로
+/// 붙이지 않고 복사해 쓴다). 레이블이라 옛 노드도 그대로 저장·복제한다.
+pub const ROLE_LABEL: &str = "orbivisor.io/role";
+/// [`ROLE_LABEL`]의 이미지 값
+pub const IMAGE_ROLE: &str = "image";
+
+/// 레이블이 이미지 볼륨 표시인지
+pub fn is_image(labels: &std::collections::BTreeMap<String, String>) -> bool {
+    labels.get(ROLE_LABEL).is_some_and(|v| v == IMAGE_ROLE)
+}
+
+/// 레이블에 이미지 표시를 붙이거나(`image`) 뗀다
+pub fn set_image(labels: &mut std::collections::BTreeMap<String, String>, image: bool) {
+    if image {
+        labels.insert(ROLE_LABEL.into(), IMAGE_ROLE.into());
+    } else {
+        labels.remove(ROLE_LABEL);
+    }
+}
+
 /// 볼륨의 내용 종류
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

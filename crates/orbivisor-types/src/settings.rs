@@ -138,6 +138,32 @@ pub struct SettingsSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub host_trust: Option<crate::host_trust::HostTrustSettings>,
+    /// 이미지 라이브러리(계획 116): 이미지를 둘 기본 풀과 폐쇄망 표시. 없으면 기본 풀 없음·온라인이고 쓰지 않아 옛 노드도
+    /// 설정을 계속 푼다(API는 기능 `image-library`가 모두 있을 때만 받는다).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub images: Option<ImageSettings>,
+}
+
+/// 이미지 라이브러리 설정(계획 116 — 설계 §2 "어디에 저장하나")
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ImageSettings {
+    /// 올리는 이미지의 기본 풀(StoragePool 이름). 없으면 화면이 공유 파일 → 공유 블록 → 로컬 차례로 권한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub pool: Option<String>,
+    /// 이 클러스터는 인터넷에 닿지 않는다(폐쇄망): 화면이 인터넷 카탈로그를 감춘다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub offline: bool,
+}
+
+impl ImageSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// ACME 동작 설정(계획 73 §11.3)
@@ -584,6 +610,7 @@ mod tests {
             gpu_policy: None,
             lockdown: None,
             host_trust: None,
+            images: None,
         };
         assert_eq!(
             serde_json::to_value(&spec).unwrap(),
