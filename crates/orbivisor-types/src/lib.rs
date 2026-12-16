@@ -57,6 +57,7 @@ pub mod ipam;
 pub mod key_provider;
 pub mod layout;
 pub mod legacy;
+pub mod license;
 pub mod load_balancer;
 pub mod lockdown;
 pub mod manifest;
