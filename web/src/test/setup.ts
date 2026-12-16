@@ -197,3 +197,8 @@ afterEach(() => {
   resetAssistantEntry();
 });
 afterAll(() => server.close());
+// sonner는 닫은 알림을 200ms 뒤에야 지운다 — 파일의 마지막 시험이 알림을 닫고 곧바로 환경이 내려가면 그 타이머가
+// window 없이 돌아 "window is not defined"(처리 안 된 오류)로 실행 전체가 실패한다. 타이머가 다 돌 때까지 기다린다.
+afterAll(async () => {
+  if (!vi.isFakeTimers()) await new Promise((resolve) => setTimeout(resolve, 250));
+});
