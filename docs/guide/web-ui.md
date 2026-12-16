@@ -44,7 +44,7 @@
 | 가상 머신 | 공간 `/inventory`(계획 83·102 — [공간과 권한](folders.md#웹-화면); 계획 110-8에 개요에서 옮김) · 가상 머신 `/vms` · 템플릿 `/templates` · 이미지 `/images`(디스크 이미지 \| ISO \| 카탈로그 — 화면의 보기, 계획 116; 옛 `/isos`는 ISO 보기로 넘김) · 이전·가져오기(`/migrations` \| `/migrations/sources` 원본 연결 \| `/vm-exports` 내보내기 — 새 이전 `/migrations/-new`, [이전·가져오기 화면](#이전가져오기-화면); 2차 고도화 2일차에 항목 하나뿐이던 "이전" 묶음에서 옮김, 주소는 그대로) |
 | 인프라 | 노드·클러스터(`/nodes` \| `/capacity-planning` 용량 계획 — 옛 `/cluster`는 `/nodes`로 넘긴다 \| `/gpu` GPU \| `/node-groups` 노드 그룹 — 계획 94) · 스토리지(`/storage-pools` \| `/volumes` \| `/ceph`) · 네트워크(`/networks` \| `/networks/topology` 네트워크 구성도 \| `/routers` \| `/floating-ips` \| `/load-balancers` \| `/sdn` SDN 상태 — 계획 85-5: 구성도 둘째) · 방화벽 `/security-groups` · 가용성·배치(`/ha-groups` \| `/ha-checks` \| `/placement-rules` \| `/placement`) |
 | 보호 | 백업(`/backups` \| `/backup-jobs` \| `/backup-stores`) · 복제·재해 복구(`/remotes` \| `/remotes/-manage`(admin) \| `/dr-plans`) |
-| **관리** (아래 고정) | 전체 클러스터 `/fleet` · 설정(`/settings` 일반 · `/settings/ha` 고가용성 · `/settings/resources` 자원·CPU · `/settings/notifications` · `/settings/ai` · `/settings/security` · `/settings/hardening` 잠금·호스트 신뢰 · `/settings/certificates` · `/settings/key-providers` · `/security` 보안 점검 — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 구독 `/settings/subscription` |
+| **관리** (아래 고정) | 전체 클러스터 `/fleet` · 설정(`/settings` 일반 · `/settings/updates` 업데이트·클러스터 업그레이드 · `/settings/ha` 고가용성 · `/settings/resources` 자원·CPU · `/settings/notifications` · `/settings/ai` · `/settings/security` · `/settings/hardening` 잠금·호스트 신뢰 · `/settings/certificates` · `/settings/key-providers` · `/security` 보안 점검 — 화면 안 탭 대신 설정 화면의 왼쪽 목차, [설정 화면](#설정-화면)) · 사용자·권한(`/settings/users` \| `/settings/groups` \| `/settings/roles` \| `/settings/permissions` \| `/settings/realms`) · 구독 `/settings/subscription` |
 
 - **VM 만들기는 메뉴 항목이 아니다.** 머리줄 **+ 만들기**, VM 목록의 "VM 만들기", 팔레트 "VM 만들기"로 간다(`/vms/-new`). VMware
   전용 메뉴도 없다 — VMware는 [이전·가져오기](#이전가져오기-화면)의 원본 하나다.
@@ -1154,9 +1154,10 @@ VMware는 따로 메뉴가 없고 원본 선택지 하나다. 팔레트에서 "v
 
 ## 설정 화면
 
-계획 80·110-9. 관리 › 설정(`/settings`)은 **왼쪽 목차**(제 화면이 있는 것만 — 클러스터: 일반 · 고가용성 · 자원·CPU · 구독 / 연결: 알림 받을 곳 · AI 도우미 / 보안: 로그인·2단계 인증 · 잠금·호스트 신뢰 · 인증서 · 키 공급자 · 보안 점검 —
-휴대폰은 가로 칩)와 **카드**다. 예전 긴 일반 화면은 **장 넷**으로 나뉘었다(계획 110-9): 일반(사용 통계·업데이트·모니터링 연동·에너지), 고가용성(HA·과반),
-자원·CPU(할당 한도·CPU 기준), 잠금·호스트 신뢰. 옛 `/settings#card-ha` 같은 주소는 그 카드가 있는 장으로 넘어간다. 카드 안 줄마다 이름·설명·지금 값·
+계획 80·110-9. 관리 › 설정(`/settings`)은 **왼쪽 목차**(제 화면이 있는 것만 — 클러스터: 일반 · 업데이트 · 고가용성 · 자원·CPU · 구독 / 연결: 알림 받을 곳 · AI 도우미 / 보안: 로그인·2단계 인증 · 잠금·호스트 신뢰 · 인증서 · 키 공급자 · 보안 점검 —
+휴대폰은 가로 칩)와 **카드**다. 예전 긴 일반 화면은 **장 넷**으로 나뉘었다(계획 110-9): 일반(사용 통계·모니터링 연동·에너지), 고가용성(HA·과반),
+자원·CPU(할당 한도·CPU 기준·이동), 잠금·호스트 신뢰. 업데이트 채널은 계획 118에서 제 장 **업데이트**(`/settings/updates` — 채널·
+[클러스터 업그레이드](cluster.md#클러스터-업그레이드))로 옮겼다. 옛 `/settings#card-ha` 같은 주소는 그 카드가 있는 장으로 넘어간다. 카드 안 줄마다 이름·설명·지금 값·
 **기본값/권장/바꿈 배지**(기본값이 있는 줄은 늘 같은 자리에)·"바꾸기"(펼침 또는 스위치)이고, 업데이트 채널은 선택 카드다. 머리의 **"바꾼 것만"**
 스위치(`?changed=1`)는 기본값과 다른 줄만 남기고(그런 줄이 없는 카드는 감춤), 모두 기본값이면 그렇다고 한 줄로 말한다.
 
