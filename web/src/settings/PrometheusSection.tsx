@@ -85,7 +85,7 @@ export function PrometheusSection({ write, order }: { write: boolean; order: num
         name={t("settings.prometheus.title")}
         description={t("settingsUi.monitoring.prometheusShort")}
         value={on ? t("settings.prometheus.on") : t("settings.prometheus.off")}
-        badge={on ? undefined : "default"}
+        badge={on ? "changed" : "default"}
         control={
           <>
             <InfoButton

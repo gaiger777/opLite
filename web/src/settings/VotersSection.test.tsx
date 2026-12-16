@@ -79,7 +79,7 @@ const saveAll = () => userEvent.click(within(bar()).getByRole("button", { name: 
 
 it("shows the limit with live membership and saves a new limit", async () => {
   const patches = setup();
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
   // 저장한 적 없으면 기본 5
   expect(within(quorum).getByText("Up to 5")).toBeInTheDocument();
@@ -111,7 +111,7 @@ it("shows the limit with live membership and saves a new limit", async () => {
 
 it("warns when the cluster has fewer nodes than the limit", async () => {
   setup({ settings: { ...SETTINGS, spec: { ...SETTINGS.spec, voters: 7 } }, members: SIX });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
   expect(within(quorum).getByRole("radio", { name: "7" })).toBeChecked();
   expect(within(quorum).getByText(/up to 3 down/)).toBeInTheDocument();
@@ -127,7 +127,7 @@ it("warns when the cluster has fewer nodes than the limit", async () => {
 
 it("is read-only for users who cannot change settings", async () => {
   setup();
-  renderPage(<SettingsPage />, { as: VIEWER });
+  renderPage(<SettingsPage />, { path: "/settings/ha", as: VIEWER });
   const quorum = await card();
   for (const n of ["3", "5", "7"]) {
     expect(within(quorum).getByRole("radio", { name: n })).toBeDisabled();
@@ -142,7 +142,7 @@ it("shows the server's validation error on the card", async () => {
         { status: 400 },
       ),
   });
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   const quorum = await card();
   await userEvent.click(within(quorum).getByRole("radio", { name: "7" }));
   await saveAll();
@@ -156,7 +156,7 @@ it("shows the server's validation error on the card", async () => {
 
 it("finds the row from the settings search", async () => {
   setup();
-  renderPage(<SettingsPage />);
+  renderPage(<SettingsPage />, { path: "/settings/ha" });
   await card();
   await userEvent.type(screen.getByRole("combobox", { name: "Find a setting" }), "quorum");
   expect(screen.getByRole("option", { name: /Voting members/ })).toBeInTheDocument();

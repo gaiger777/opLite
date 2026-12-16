@@ -218,10 +218,13 @@ it.each([
     "Certificates",
     [
       "General",
+      "High availability",
+      "Resources & CPU",
       "Subscription",
       "Notification targets",
       "AI assistant",
       "Sign-in & two-factor",
+      "Lockdown & host trust",
       "Certificates",
       "Key providers",
       "Security check",

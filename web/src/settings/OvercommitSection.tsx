@@ -286,7 +286,7 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
             name={names.cpu}
             description={t("settingsUi.overcommit.cpuShort")}
             value={ratioValue(values.cpu, CPU_PCT)}
-            badge={cpuPct === CPU_PCT.default ? "default" : undefined}
+            badge={cpuPct === CPU_PCT.default ? "default" : "changed"}
             canChange={write}
             open={open.cpu ?? false}
             onOpenChange={toggle("cpu")}
@@ -315,7 +315,7 @@ export function OvercommitSection({ write, order }: { write: boolean; order: num
             name={names.memory}
             description={t("settingsUi.overcommit.memoryShort")}
             value={ratioValue(values.memory, MEMORY_PCT)}
-            badge={memoryPct === MEMORY_PCT.default ? "default" : undefined}
+            badge={memoryPct === MEMORY_PCT.default ? "default" : "changed"}
             canChange={write}
             open={open.memory ?? false}
             onOpenChange={toggle("memory")}

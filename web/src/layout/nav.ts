@@ -336,6 +336,9 @@ export const GROUPS: NavGroup[] = [
         toc: true,
         pages: [
           { to: "/settings", key: "nav.item.general", kind: "settings" },
+          // 설정의 장(계획 110-9 — 긴 일반 화면을 주제별로): 고가용성·자원·CPU
+          { to: "/settings/ha", key: "nav.settingsHa", kind: "settings" },
+          { to: "/settings/resources", key: "nav.settingsResources", kind: "settings" },
           { to: "/settings/notifications", key: "nav.notificationTargets", admin: true },
           // AI 도우미(계획 84): 키·공급자·도구 묶음·가리기·한도 — admin만
           {
@@ -345,6 +348,8 @@ export const GROUPS: NavGroup[] = [
             keywords: "nav.aiAssistantKeywords",
           },
           { to: "/settings/security", key: "nav.security", admin: true },
+          // 잠금 모드·호스트 신뢰(계획 104·105 — 계획 110-9에서 일반 화면 밖의 장으로)
+          { to: "/settings/hardening", key: "nav.settingsHardening", kind: "settings" },
           {
             to: "/settings/certificates",
             key: "nav.certificates",

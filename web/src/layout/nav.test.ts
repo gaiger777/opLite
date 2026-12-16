@@ -259,6 +259,10 @@ it.each(["operator", "viewer"] as const)("hides admin-only items from %s", (role
   const settings = allItems.find((i) => i.id === "settings")!;
   expect(settings.pages.filter((p) => pageVisible(p, gate(role))).map((p) => p.to)).toEqual([
     "/settings",
+    // 설정의 장(계획 110-9)은 일반처럼 설정을 읽는 누구나
+    "/settings/ha",
+    "/settings/resources",
+    "/settings/hardening",
     "/settings/certificates",
     // 키 공급자(계획 103)는 `cluster.read`로 읽는다(바꾸기만 admin)
     "/settings/key-providers",

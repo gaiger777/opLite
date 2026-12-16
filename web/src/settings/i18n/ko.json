@@ -10,7 +10,10 @@
       "login": "로그인·2단계 인증",
       "certificates": "인증서",
       "ai": "AI 도우미",
-      "subscription": "구독"
+      "subscription": "구독",
+      "ha": "고가용성",
+      "resources": "자원·CPU",
+      "hardening": "잠금·호스트 신뢰"
     },
     "change": "바꾸기",
     "close": "접기",
@@ -301,6 +304,10 @@
       "realmsShort": "이 로그인 방식의 사용자도 같습니다. OIDC는 IdP가 맡습니다.",
       "rpShort": "패스키가 묶이는 도메인입니다. 보통 비워 둡니다.",
       "rpAuto": "접속 주소의 호스트 이름"
-    }
+    },
+    "changed": "바꿈",
+    "changedOnly": "바꾼 것만",
+    "changedNone": "이 화면의 설정은 모두 기본값입니다.",
+    "chapterEmpty": "아직 여기서 정할 것이 없습니다 — 모든 노드가 그 기능을 알면 보입니다."
   }
 }

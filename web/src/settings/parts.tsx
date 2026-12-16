@@ -54,7 +54,7 @@ export function Pill({
   tone,
   children,
 }: {
-  tone: "neutral" | "success" | "warning";
+  tone: "neutral" | "success" | "warning" | "brand";
   children: React.ReactNode;
 }) {
   return (
@@ -64,6 +64,7 @@ export function Pill({
         tone === "neutral" && "bg-muted text-muted-foreground",
         tone === "success" && "bg-success-soft text-success-fg",
         tone === "warning" && "bg-warning-soft text-warning-fg",
+        tone === "brand" && "bg-brand-soft text-brand-fg",
       )}
     >
       {children}
@@ -71,15 +72,18 @@ export function Pill({
   );
 }
 
-/** 값이 기본값·권장이면 그 배지 */
-export function ValueBadge({ kind }: { kind?: "default" | "recommended" | undefined }) {
+/** 기본값이 있는 줄의 배지: 기본값(회색)·권장(초록)·바꿈(브랜드 — 기본값과 다름, 계획 110-9). 기본값이 없는 줄은 없음. */
+export type ValueKind = "default" | "recommended" | "changed";
+
+/** 값이 기본값·권장·바꿈이면 그 배지 */
+export function ValueBadge({ kind }: { kind?: ValueKind | undefined }) {
   const { t } = useTranslation();
   if (!kind) {
     return null;
   }
   return (
-    <Pill tone={kind === "recommended" ? "success" : "neutral"}>
-      {t(kind === "recommended" ? "settingsUi.recommended" : "settingsUi.default")}
+    <Pill tone={kind === "recommended" ? "success" : kind === "changed" ? "brand" : "neutral"}>
+      {t(`settingsUi.${kind}`)}
     </Pill>
   );
 }
@@ -105,7 +109,8 @@ export function SettingRow({
   description?: string;
   /** 오른쪽 현재 값(고칠 값이 있으면 그 값) */
   value?: React.ReactNode;
-  badge?: "default" | "recommended" | undefined;
+  /** 기본값이 있는 줄이면 기본값·권장·바꿈 — "바꾼 것만"은 `changed` 줄만 보인다 */
+  badge?: ValueKind | undefined;
   /** "바꾸기" 대신 오른쪽에 둘 입력(스위치) */
   control?: React.ReactNode;
   open?: boolean;
@@ -124,6 +129,7 @@ export function SettingRow({
   return (
     <div
       data-setting={id}
+      data-setting-changed={badge === "changed" ? "" : undefined}
       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3.5 transition-shadow data-found:ring-2 data-found:ring-brand data-found:ring-inset sm:px-[18px]"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
