@@ -124,8 +124,18 @@ ping = "ping"                     # HA 검사의 ping 대상이 부르는 실행
 - **watchdog 준비(Linux).** 하드웨어 watchdog(`iTCO_wdt`, IPMI 등)가 없으면 `softdog`를 올린다:
   `echo softdog | sudo tee /etc/modules-load.d/softdog.conf && sudo modprobe softdog`.
   `ls /sys/class/watchdog/`와 `cat /sys/class/watchdog/watchdog0/identity`로 장치를 확인한다. watchdog 장치는 한
-  프로세스만 열 수 있다. **공유 LVM 풀의 sanlock `wdmd`가 이미 쥔 장치는 쓸 수 없으므로** 그 노드에는 다른 장치(예:
-  하드웨어 watchdog를 `watchdog_device = "/dev/watchdog1"`로)가 있어야 한다. softdog는 장치를 하나만 만든다.
+  프로세스만 열 수 있다(softdog는 장치를 하나만 만든다). 다른 프로세스가 쥔 장치를 열면 status가 "cannot open the
+  watchdog device: … is held by …"다.
+- **wdmd와 함께 쓰기(공유 LVM·sanlock 노드, 계획 109).** 공유 LVM 풀은 sanlock을 쓰고 sanlock의 `wdmd`가 watchdog 장치를
+  연다. orbivisord는 `watchdog_device`가 기본값(`/dev/watchdog`)인데 `/run/wdmd/wdmd.sock`이 있으면(또는
+  `watchdog_device = "wdmd"`로 적으면) 장치를 직접 열지 않고 **wdmd의 클라이언트**로 같은 장치를 쓴다(oVirt와 같은 길 —
+  `libwdmd`를 실행 중에 불러 쓰므로 sanlock 꾸러미가 있어야 한다. 적어 둔 `"wdmd"`를 쓸 수 없으면 시작하지 않고, 저절로
+  고른 경우는 경고 뒤 장치를 직접 연다). 1초마다 "기한 = 지금 + max(`watchdog_timeout_secs`, wdmd 검사 간격 × 2)"를 알리고,
+  wdmd는 검사 간격(보통 10초)마다 모든 클라이언트의 기한을 보아 지나지 않았을 때만 장치를 쓰다듬는다. 쓰다듬기를 멈추면 기한
+  뒤 wdmd 장치 제한 시간(보통 60초) 안에 노드가 재시작되므로, 이 노드가 알리는 `recover_after_secs`는 `fence_after_secs +
+  기한 + 장치 제한 시간 + 2`다 — 기본값이면 10 + 20 + 60 + 2 = **92초**(장치를 직접 쓰면 22초). HA VM은 리스를 잃으면
+  orbivisord가 `fence_after_secs` 안에 먼저 끄므로 이 긴 시간은 다른 노드에서 다시 켜는 데만 걸린다. 시작 로그 "the watchdog
+  is shared through wdmd"에 두 시간이 찍힌다. 실험실 확인: [신뢰성 › 실험실 장애 주입](../reliability.md#실험실-장애-주입).
   **`nowayout` 장치는 쓰지 않는다** — magic close가 듣지 않아 HA VM이 없어도 orbivisord를 멈추면 노드가 재시작된다
   (`cat /sys/class/watchdog/watchdog0/nowayout`이 0이어야 한다. 커널 `CONFIG_WATCHDOG_NOWAYOUT`이나 softdog의
   `nowayout=1`이면 1이다).

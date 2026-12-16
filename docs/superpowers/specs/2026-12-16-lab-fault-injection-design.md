@@ -39,14 +39,18 @@
 
 ### 3.1 전원 끊김(`power`)
 
-넣기: 대상에서 `echo b > /proc/sysrq-trigger`(sync 없음, `echo 1 > /proc/sys/kernel/sysrq` 먼저). 기대:
+넣기: 대상에서 `echo b > /proc/sysrq-trigger`(sync 없음, `echo 1 > /proc/sys/kernel/sysrq` 먼저, ssh가 끊겨도 돌게 `systemd-run`으로).
+실험실 노드는 약 16초 만에 다시 떠서 `recover_after`(92초, §4.1)보다 빨리 돌아온다 — 그래서 **홀수 회차는 재부팅 뒤 orbivisord를
+`--power-down-secs`(기본 180초) 동안 띄우지 않는다**(`/etc/systemd/system/orbivisord.service.d/fl-hold.conf`의 `ConditionPathExists=!`
+표시 파일 — sysrq 앞에 `sync`, 끝나거나 멈추면 지운다). 오래 꺼진 노드(HA가 옮김)와 곧 돌아온 노드(HA VM이 제자리에서 다시 켜짐)를
+모두 잰다. 기대:
 
 | 번호 | 단언 | 한도 |
 |---|---|---|
 | P1 | 확인된 쓰기를 잃지 않음 — 살아 있는 노드와, 돌아온 대상 둘 다에서 모두 보임 | 0 |
 | P2 | 대상이 리더였으면 남은 쪽이 새 리더를 뽑음(`GET /cluster` leader) | 30초 |
-| P3 | HA VM이 다른 노드에서 `running` | `recover_after`(노드 기록) + 60초(TCG 시작) |
-| P4 | `node_offline` 경보가 울림(규칙의 `for_secs` 뒤), 대상이 돌아온 뒤 풀림 | `for_secs`+30초 / 돌아온 뒤 90초 |
+| P3 | 붙잡은 회차: HA VM이 다른 노드에서 `running` / 곧 돌아온 회차: 돌아온 뒤 HA VM이 (어느 노드든) 다시 `running` | `recover_after` + 60초 / 120초 |
+| P4 | `node_offline` 경보가 울림(규칙의 `for_secs` 뒤), 대상이 돌아온 뒤 풀림 — 꺼진 시간이 `for_secs`+15초보다 짧으면 건너뜀 | `for_secs`+30초 / 돌아온 뒤 90초 |
 | P5 | 대상이 다시 온라인(재부팅·orbivisord 시작·합류) | 600초 |
 | P6 | 돌아온 대상에 HA VM의 QEMU가 없음(두 벌 없음) — 1초마다 두 노드의 QEMU를 셈 | 0 |
 | 기록 | HA 아닌 VM의 돌아온 뒤 상태(`phase`·노드·`last_error`) — 기대를 단정하지 않고 적는다 | |
@@ -72,17 +76,22 @@ ssh·API는 노드마다 터널로 각자 노드에 닿으므로 끊기지 않�
 준비: 대상에 루프 파일(1 GiB) → dm `linear`(`orbivisor-fault`) → XFS → `/var/lib/orbivisor-fault/pool`(SELinux 문맥은 노드의 `local` 풀
 디렉터리와 같게) → dir 풀 `fl-<실행>-pool`(노드 대상만). 디스크 시험 VM: 부팅 디스크 = Alpine nocloud cloud-init 이미지(`local` 풀, 풀
 가져오기 폴더로), 데이터 디스크 = 결함 풀의 qcow2 256 MiB, cloud-init `runcmd`가 데이터 디스크에 0.2초마다 512바이트 직접 쓰기(`oflag=direct`)를
-되풀이한다. 넣기: `dmsetup reload … error` + `resume`(모든 I/O가 EIO), 기본 60초 뒤 `linear`로 되돌림. 기대:
+되풀이한다(`oflag=direct,dsync` — QEMU는 디스크를 writeback 캐시로 여므로 게스트가 flush하지 않는 쓰기의 오류는 호스트 페이지
+캐시에 묻혀 아무에게도 보이지 않는다. 실험실에서 dsync 없이 돌린 첫 시도가 그랬다. `bootcmd`라 VM을 다시 켜도 쓴다).
+넣기: `dmsetup reload … error` + `resume`(모든 I/O가 EIO), 기본 60초 뒤 `linear`로 되돌림. **XFS는 로그 쓰기 오류로 스스로 내려간다
+(shutdown)** — 장치가 돌아와도 그 파일 시스템은 다시 마운트하기 전까지 EIO다. 그래서 D5는 운영자 복구(VM 강제 끄기 → umount·mount(로그
+다시 적용) → VM 켜기)를 하고 VM이 오류 글 없이 돌며 게스트가 다시 쓰는지를 본다. 장치 도달은 dm 통계가 아니라(표를 바꾸면 셈이
+멈췄다) 커널이 그 dm 장치에 남긴 오류 줄 수로 본다. 기대:
 
 | 번호 | 단언 | 한도 |
 |---|---|---|
-| D1 | 오류가 실제로 장치에 닿음 — dm 통계(`dmsetup stats`)의 쓰기 수가 결함 동안 늘어남 | |
-| D2 | VM에 디스크 오류가 보임(`status.last_error`에 디스크·볼륨·풀 이름) | 30초 |
+| D1 | 오류가 실제로 장치에 닿음 — 커널 로그의 `dm-N` 오류 줄이 늘어남 | |
+| D2 | VM에 디스크 오류가 보임(`status.last_error`에 디스크·볼륨·풀 이름) | 45초(재조정 30초 주기) |
 | D3 | 결함 풀에 볼륨 만들기 → Task가 분명한 오류로 실패(걸려 있지 않음) | 120초 |
-| D4 | orbivisord가 살아 있고(API 200) 같은 노드의 HA VM은 계속 `running`, 클러스터 쓰기 계속 됨 | |
-| D5 | 되돌린 뒤 VM의 디스크 오류 글이 사라짐, 데이터 쓰기가 다시 늘어남(dm 통계) | 90초 |
+| D4 | orbivisord가 살아 있고(API 200) 같은 노드의 다른 VM은 계속 `running`, 디스크 VM도 `running`, 클러스터 쓰기 계속 됨 | |
+| D5 | 되돌린 뒤(파일 시스템이 내려갔으면 운영자 복구 뒤) VM이 오류 글 없이 `running`이고 게스트가 데이터 디스크에 다시 씀 | 900초 |
 
-D2·D5는 지금 코드로는 실패할 것으로 본다(§1) — 확인되면 §4로 고친다.
+D2는 고치기 전 코드에서 실패했다(§1) — §4로 고쳤다.
 
 ## 4. 예상 고침 — 실행 중 디스크 I/O 오류 알리기
 
@@ -93,6 +102,16 @@ failed I/O: <reason> (write); the guest sees the errors" 꼴로 쓰고, 60초 �
 경보는 기존 `vm_failed`가 `last_error`를 보는지 확인하고, 아니면 이번에는 상태 글만 둔다(새 경보 조건은 기능 목록·기본 규칙이 따라와 범위 밖).
 VM을 멈추지는 않는다(QEMU 기본 그대로 — 게스트가 오류를 처리; Proxmox도 `werror` 기본 `enospc`).
 
+### 4.1 실험실에서 찾은 다른 결함 — sanlock의 wdmd가 watchdog를 쥔 노드에서 HA VM이 켜지지 않음
+
+공유 LVM 풀(`labsan`)을 쓰는 실험실 두 노드는 sanlock의 `wdmd`가 하나뿐인 softdog 장치를 쥐고 있어, orbivisord가 장치를 열면
+`EBUSY`였다 — HA VM은 "cannot open the watchdog device: Device or resource busy"로 `starting`에 머물렀다(안내서가 시키는 대로 SAN을
+꾸린 모든 노드가 그렇다). 고침: `watchdog_device`가 기본값이고 `/run/wdmd/wdmd.sock`이 있거나 `"wdmd"`로 적으면 `libwdmd`(dlopen)로
+wdmd의 클라이언트가 되어 같은 장치를 쓴다(oVirt와 같은 길). 1초마다 `test_live(지금, 지금 + max(watchdog_timeout, 2 × 검사 간격))`,
+`refcount_set`, 정상 종료는 `test_live(0, 0)`·`refcount_clear`. 쓰다듬기를 멈추면 기한 뒤 wdmd 장치 제한 시간 안에 재시작되므로
+노드가 알리는 `recover_after_secs` = `fence_after + 기한 + fire_timeout + 2`(실험실 10 + 20 + 60 + 2 = 92초). 열 때 wdmd의 시간이
+알린 값보다 길어졌으면 받아들이지 않는다. 장치가 바쁘면 오류 글에 무엇을 할지 덧붙인다.
+
 ## 5. 보고
 
 `--report out.json`: 실행 정보(대상·리더·멤버·`recover_after`·시작 시각), 결함·회차마다 숫자(ms)와 단언 결과(`pass`/`fail`/`skip` + 까닭),
@@ -102,5 +121,8 @@ VM을 멈추지는 않는다(QEMU 기본 그대로 — 게스트가 오류를 �
 
 - 위트니스가 svc01에 있어 svc01 결함은 시험하지 않는다(셋째 기계가 생기면 `--target svc01`).
 - sysrq `b`는 전원 뽑기와 같지만 노드는 VM이라 디스크 쓰기 캐시는 바깥 하이퍼바이저의 것이다(진짜 디스크의 휘발성 캐시는 시험하지 않음).
-- 전원 끄기 펜싱(BMC)이 없어 watchdog 기다림 경로만 잰다.
+- 전원 끄기 펜싱(BMC)이 없어 watchdog 기다림 경로만 잰다. 실험실의 watchdog는 wdmd를 거치므로 복구 기다림이 92초다(장치를 직접
+  쓰는 노드는 22초).
+- 망 끊기는 대상과 다른 멤버 사이만 끊는다 — iSCSI 대상이 svc01에 있으므로 대상의 공유 LVM 경로도 함께 끊긴다(대상에 잠근 LV가
+  없어 sanlock이 노드를 재시작하지는 않았다).
 - TCG라 VM 시작 시간이 KVM보다 길다 — HA 시간 한도에 60초 여유를 둔다. x86 KVM 수치는 장비가 오면 다시 잰다.

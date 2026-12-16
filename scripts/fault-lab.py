@@ -163,7 +163,8 @@ class QemuWatcher(threading.Thread):
         self.proc = None
 
     def run(self):
-        checks = " ".join(f"{v}=$(pgrep -fc -- '-uuid {v}' || true)" for v in self.vm_ids)
+        # 'uui[d]': 이 셸 자신의 명령줄(패턴을 담음)은 맞지 않게
+        checks = " ".join(f"{v}=$(pgrep -fc -- '-uui[d] {v}' || true)" for v in self.vm_ids)
         loop = f"while :; do echo \"$(date +%s%3N) {checks}\"; sleep 1; done"
         while not self.stop.is_set():
             try:
@@ -433,12 +434,29 @@ class Run:
         return both
 
     # ---- 전원
+    HOLD_DROPIN = "/etc/systemd/system/orbivisord.service.d/fl-hold.conf"
+    HOLD_FILE = f"{FAULT_DIR}/hold"
+
+    def hold_script(self, on):
+        """`on`이면 다음 부팅에서 orbivisord가 뜨지 않게(오래 꺼진 노드 흉내), 아니면 풀고 띄운다."""
+        if on:
+            return (f"mkdir -p {FAULT_DIR} $(dirname {self.HOLD_DROPIN}); touch {self.HOLD_FILE}; "
+                    f"printf '[Unit]\\nConditionPathExists=!{self.HOLD_FILE}\\n' > {self.HOLD_DROPIN}; "
+                    "systemctl daemon-reload; sync")  # sysrq b는 sync하지 않는다 — 표시는 디스크에 있어야 한다
+        return (f"rm -f {self.HOLD_FILE} {self.HOLD_DROPIN}; systemctl daemon-reload; "
+                "systemctl is-active -q orbivisord || systemctl start orbivisord; true")
+
     def scenario_power(self, rnd):
+        """홀수 회차: 재부팅 뒤 orbivisord를 `--power-down-secs` 동안 띄우지 않음(오래 꺼진 노드 — HA가 옮김).
+        짝수 회차: 곧바로 돌아옴(실험실 노드는 16초쯤에 다시 뜬다 — `recover_after`보다 짧아 HA VM은 제자리에서 다시 켜진다)."""
         out = {"scenario": "power", "round": rnd, "metrics": {}, "assertions": {}}
+        held = rnd % 2 == 1
         ha_id = self.ensure_vm_on_target(f"{self.prefix}-ha", True)
         plain_id = self.ensure_vm_on_target(f"{self.prefix}-plain", False)
         leader_before = self.cluster()["leader"]
-        out["metrics"]["target_was_leader"] = leader_before == self.target_id
+        m = out["metrics"]
+        m["target_was_leader"] = leader_before == self.target_id
+        m["held_down_secs"] = self.args.power_down_secs if held else 0
         watchers = [QemuWatcher(self.nodes[self.target], [ha_id, plain_id]),
                     QemuWatcher(self.nodes[self.survivors[0]], [ha_id, plain_id])]
         for w in watchers:
@@ -446,11 +464,15 @@ class Run:
         writer = Writer([self.apis[n] for n in self.survivors], f"{self.prefix}-p{rnd}")
         writer.start()
         time.sleep(3)
-        log(f"power round {rnd}: sysrq b on {self.target} (leader: {out['metrics']['target_was_leader']})")
-        self.nodes[self.target].root("echo 1 > /proc/sys/kernel/sysrq; (sleep 1; echo b > /proc/sysrq-trigger) "
-                                     ">/dev/null 2>&1 &", timeout=10, check=False)
+        log(f"power round {rnd}: sysrq b on {self.target} (leader: {m['target_was_leader']}, "
+            f"orbivisord held down: {m['held_down_secs']}s)")
+        if held:
+            self.nodes[self.target].root(self.hold_script(True), timeout=20)
+        self.nodes[self.target].root("echo 1 > /proc/sys/kernel/sysrq; "
+                                     "systemd-run --quiet --on-active=1 sh -c 'echo b > /proc/sysrq-trigger'",
+                                     timeout=10, check=False)
         t0 = now_ms() + 1000
-        m = out["metrics"]
+        released = not held
         deadline = time.time() + 900
         while time.time() < deadline:
             el = now_ms() - t0
@@ -466,25 +488,35 @@ class Run:
                 m["offline_seen_ms"] = el
             if "alert_firing_ms" not in m and self.alert_firing("node_offline", self.target_id):
                 m["alert_firing_ms"] = el
-            if "offline_seen_ms" in m and "back_ms" not in m and target_online \
+            if not released and el >= self.args.power_down_secs * 1000 and self.nodes[self.target].reachable():
+                m["booted_and_held_ms"] = el
+                self.nodes[self.target].root(self.hold_script(False), timeout=60, check=False)
+                released = True
+                log(f"  released orbivisord on {self.target} after {el} ms")
+            if released and "offline_seen_ms" in m and "back_ms" not in m and target_online \
                     and self.apis[self.target].get("/cluster", timeout=5) is not None:
                 m["back_ms"] = el
                 log(f"  {self.target} back after {el} ms")
             if "back_ms" in m and "alert_cleared_ms" not in m and "alert_firing_ms" in m \
                     and self.alert_firing("node_offline", self.target_id) is False:
                 m["alert_cleared_ms"] = el
-            done = "back_ms" in m and "ha_running_elsewhere_ms" in m and (
+            if "back_ms" in m and "ha_running_after_back_ms" not in m and v.get("phase") == "running":
+                m["ha_running_after_back_ms"] = el
+                m["ha_node_after_back"] = self.target if v.get("node") == self.target_id else "survivor"
+            done = "back_ms" in m and "ha_running_after_back_ms" in m and (
                 "alert_firing_ms" not in m or "alert_cleared_ms" in m)
-            if done or ("back_ms" in m and el - m["back_ms"] > 120_000):
+            if done or ("back_ms" in m and el - m["back_ms"] > 180_000):
                 break
             time.sleep(1)
+        if not released:
+            self.nodes[self.target].root(self.hold_script(False), timeout=60, check=False)
         writer.stop.set()
         writer.join()
         m["writes_acknowledged"], m["writes_failed"] = len(writer.acked), writer.failed
         lost_survivor = missing_after(self.api(), writer.acked, 30)
         lost_target = missing_after(self.apis[self.target], writer.acked, 60) if "back_ms" in m else None
         m["lost_on_survivor"], m["lost_on_target"] = lost_survivor, lost_target
-        time.sleep(5)
+        time.sleep(10)
         t_end = now_ms()
         for w in watchers:
             w.close()
@@ -493,23 +525,32 @@ class Run:
         m["plain_vm_after"] = {"phase": pv.get("phase"),
                                "node": self.target if pv.get("node") == self.target_id else pv.get("node"),
                                "last_error": pv.get("last_error")}
-        lim_ha = (self.recover_after + 60) * 1000
+        offline_ms = m.get("back_ms", 0) - m.get("offline_seen_ms", 0)
         self.check(out, "P1_no_lost_writes", lost_survivor == 0 and lost_target == 0,
                    {"survivor": lost_survivor, "target": lost_target, "acked": len(writer.acked)})
         if m["target_was_leader"]:
             self.check(out, "P2_new_leader", m.get("new_leader_ms", 1e12) <= 30_000, m.get("new_leader_ms"))
         else:
             self.check(out, "P2_new_leader", None, why="target was not the leader")
-        self.check(out, "P3_ha_recovered", m.get("ha_running_elsewhere_ms", 1e12) <= lim_ha,
-                   m.get("ha_running_elsewhere_ms"), f"limit {lim_ha} ms")
-        if self.offline_for is not None:
+        if held:
+            lim = (self.recover_after + 60) * 1000
+            self.check(out, "P3_ha_recovered", m.get("ha_running_elsewhere_ms", 1e12) <= lim,
+                       m.get("ha_running_elsewhere_ms"), f"limit {lim} ms")
+        else:
+            self.check(out, "P3_ha_recovered", m.get("ha_running_after_back_ms", 1e12) - m.get("back_ms", 0)
+                       <= 120_000, {"after_back_ms": m.get("ha_running_after_back_ms"),
+                                    "node": m.get("ha_node_after_back")},
+                       "target returned before recover_after: HA VM runs again (any node) within 120 s")
+        if self.offline_for is not None and offline_ms > (self.offline_for + 15) * 1000:
             self.check(out, "P4_offline_alert",
-                       m.get("alert_firing_ms", 1e12) <= (self.offline_for + 30) * 1000
+                       m.get("alert_firing_ms", 1e12) - m.get("offline_seen_ms", 0) <= (self.offline_for + 30) * 1000
                        and "alert_cleared_ms" in m and m["alert_cleared_ms"] - m.get("back_ms", 0) <= 90_000,
                        {"firing": m.get("alert_firing_ms"), "cleared": m.get("alert_cleared_ms")})
         else:
-            self.check(out, "P4_offline_alert", None, why="no node_offline rule")
-        self.check(out, "P5_target_back", m.get("back_ms", 1e12) <= 600_000, m.get("back_ms"))
+            self.check(out, "P4_offline_alert", None,
+                       why=f"offline {offline_ms} ms, shorter than the rule's for_secs + 15")
+        self.check(out, "P5_target_back", m.get("back_ms", 1e12) <= 600_000 + m["held_down_secs"] * 1000,
+                   m.get("back_ms"))
         self.check(out, "P6_no_double_run", not both, len(both))
         return out
 
@@ -810,6 +851,7 @@ mv {local_path}/import/{self.prefix}-boot.qcow2.part {local_path}/import/{self.p
         log("cleanup")
         tgt = self.nodes[self.target]
         if tgt.reachable():
+            tgt.root(self.hold_script(False), check=False)
             tgt.root(self.heal_net_script(), check=False)
             tgt.root(f"dmsetup info {DM_NAME} >/dev/null 2>&1 && {{ T=$({self.dm_table('linear')}); dmsetup suspend "
                      f"--noflush {DM_NAME}; dmsetup reload {DM_NAME} --table \"$T\"; dmsetup resume {DM_NAME}; }}; true",
@@ -873,6 +915,8 @@ def main():
     p.add_argument("--rounds", type=int, default=2)
     p.add_argument("--cut-secs", type=int, default=90)
     p.add_argument("--disk-fault-secs", type=int, default=60)
+    p.add_argument("--power-down-secs", type=int, default=180,
+                   help="odd power rounds keep orbivisord down this long after the reboot")
     p.add_argument("--evacuate", action="store_true")
     p.add_argument("--image", default=DEFAULT_IMAGE, help="cloud-init qcow2 for the disk VM")
     p.add_argument("--boot-pool", default="local")
