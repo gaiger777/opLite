@@ -354,6 +354,19 @@ export const appRoutes: RouteObject[] = [
                 lazy: page(() => import("@/placement/PlacementPage"), "PlacementPage"),
               },
               { path: "tasks", lazy: page(() => import("@/tasks/TasksPage"), "TasksPage") },
+              // 활동 시간줄(계획 110-8): 감사·설정 기록 문구(첫 화면 묶음 밖)를 더한 뒤 그린다
+              {
+                path: "activity",
+                lazy: async () => {
+                  const [m, a, h] = await Promise.all([
+                    import("@/activity/ActivityPage"),
+                    import("@/audit/strings"),
+                    import("@/history/pages"),
+                  ]);
+                  await Promise.all([a.loadAuditStrings(), h.loadDeclarativeStrings()]);
+                  return { Component: m.ActivityPage };
+                },
+              },
               { path: "alerts", lazy: page(() => import("@/alerts/AlertsPage"), "AlertsPage") },
               // 미리 채운 새 경보 규칙(계획 82-6 — 하드웨어 탭 "이 부품 경보 만들기")
               {

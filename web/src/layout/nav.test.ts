@@ -60,13 +60,12 @@ it("has four task groups plus administration last, and the account group outside
     GROUPS.filter((g) => g.id !== "admin" && !g.hidden)
       .flatMap((g) => g.items)
       .filter((i) => !i.hidden),
-  ).toHaveLength(18);
+  ).toHaveLength(17);
   // 관리 영역은 항목 5개(아래 고정 — 스크롤 없음, 계획 80 §1, 계획 90의 전체 클러스터 — 1440×900 스크린샷으로 확인)
   expect(GROUPS.find((g) => g.id === "admin")!.items.map((i) => i.id)).toEqual([
     "fleet",
     "settings",
     "users",
-    "audit",
     "subscription",
   ]);
   // 메뉴에 VMware 전용 항목이 없다(계획 80 §5 — VMware는 이전·가져오기의 원본 하나).
@@ -105,12 +104,13 @@ it("has a route, an English label and its own item for every page and folder vie
 it.each([
   ["/", "overview", "dashboard"],
   ["/alerts", "overview", "alerts"],
-  ["/tasks", "overview", "tasks"],
+  ["/activity", "overview", "activity"],
+  ["/tasks", "overview", "activity"],
   ["/vms", "vms", "vms"],
   ["/vms/web", "vms", "vms"],
   ["/vms/web/edit", "vms", "vms"],
   ["/vms/web/console", "vms", "vms"],
-  ["/inventory", "overview", "folders"],
+  ["/inventory", "vms", "folders"],
   ["/templates", "vms", "templates"],
   ["/vms/-new", "vms", "create"],
   ["/vms/-new/builder", "vms", "create"],
@@ -153,10 +153,10 @@ it.each([
   ["/vmware-migrations/-new", "vms", "migrate"],
   ["/vmware-migrations/wave1", "vms", "migrate"],
   ["/vm-exports", "vms", "migrate"],
-  ["/history", "overview", "history"],
-  ["/apply-sets", "overview", "history"],
-  ["/apply-sets/web-prod", "overview", "history"],
-  ["/audit", "admin", "audit"],
+  ["/history", "overview", "activity"],
+  ["/apply-sets", "overview", "activity"],
+  ["/apply-sets/web-prod", "overview", "activity"],
+  ["/audit", "overview", "activity"],
   ["/settings", "admin", "settings"],
   ["/settings/notifications/", "admin", "settings"],
   ["/settings/security", "admin", "settings"],
@@ -203,7 +203,7 @@ it("redirects every old address that no longer has a page to a page that exists"
   expect(LEGACY_REDIRECTS).toContainEqual({ from: "/settings/remotes", to: "/fleet/connections" });
   expect(LEGACY_REDIRECTS).toContainEqual({ from: "/remotes/-manage", to: "/fleet/connections" });
   expect(LEGACY_REDIRECTS.map((r) => r.from)).toEqual(
-    expect.arrayContaining(["/infra", "/protect", "/activity"]),
+    expect.arrayContaining(["/infra", "/protect"]),
   );
   // 종류별 폴더 보기(계획 62)는 통합 폴더 화면을 그 종류로 거른 것이 되었다(계획 83). 상세 `/:id`는 `FolderRedirect`다.
   expect(LEGACY_REDIRECTS).toEqual(
@@ -279,9 +279,12 @@ it("hides root-only pages from folder users", () => {
     visibleGroups(FOLDER_ONLY).map((g) => [g.id, visibleItems(g, FOLDER_ONLY).map((i) => i.id)]),
   );
   // 선언 묶음(루트 system.read)·SDN·VMware 원본은 없다.
-  expect(items.overview).toContain("history");
-  const history = allItems.find((i) => i.id === "history")!;
-  expect(history.pages.filter((p) => pageVisible(p, FOLDER_ONLY)).map((p) => p.to)).toEqual([
+  // 활동(계획 110-8)에는 시간줄·작업·설정 기록만 — 선언 묶음과 감사(admin)는 없다
+  expect(items.overview).toContain("activity");
+  const activity = allItems.find((i) => i.id === "activity")!;
+  expect(activity.pages.filter((p) => pageVisible(p, FOLDER_ONLY)).map((p) => p.to)).toEqual([
+    "/activity",
+    "/tasks",
     "/history",
   ]);
   const network = allItems.find((i) => i.id === "network")!;
@@ -308,7 +311,7 @@ it.each([
       { label: "Storage pools" },
     ],
   ],
-  ["/inventory", [{ label: "Overview" }, { label: "Workspaces" }]],
+  ["/inventory", [{ label: "Virtual machines" }, { label: "Workspaces" }]],
   [
     "/capacity-planning",
     [
@@ -336,7 +339,7 @@ it.each([
       { label: "Notification targets" },
     ],
   ],
-  ["/tasks", [{ label: "Overview" }, { label: "Tasks" }]],
+  ["/tasks", [{ label: "Overview" }, { label: "Activity", to: "/activity" }, { label: "Tasks" }]],
   ["/vms/-new", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   ["/vms/-new/builder", [{ label: "Virtual machines" }, { label: "Create VM" }]],
   [

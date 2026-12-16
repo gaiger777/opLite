@@ -73,12 +73,11 @@ it("has four task groups in a scrolling menu and administration fixed below it",
   expect(admin).toHaveClass("max-h-[45svh]");
   expect(scroll.contains(group(nav, "Administration"))).toBe(false);
   expect(admin.contains(group(nav, "Administration"))).toBe(true);
+  // 개요는 대시보드·경보·활동 셋(계획 110-8)
   expect(links(group(nav, "Overview"))).toEqual([
     ["Dashboard", "/"],
-    ["Workspaces", "/inventory"],
     ["Alerts", "/alerts"],
-    ["Tasks", "/tasks"],
-    ["Change history", "/history"],
+    ["Activity", "/activity"],
   ]);
   expect(within(nav).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
@@ -110,6 +109,7 @@ it("lists every group's items for admins", async () => {
   // VM 만들기는 메뉴 항목이 아니다(위 "+ 만들기"·VM 목록·⌘K).
   // 이전·가져오기는 가상 머신 묶음에 있다(2차 고도화 2일차 — 예전 "이전" 묶음은 항목 하나뿐)
   expect(names("Virtual machines")).toEqual([
+    "Workspaces",
     "Virtual machines",
     "Templates",
     "Images & ISOs",
@@ -123,19 +123,12 @@ it("lists every group's items for admins", async () => {
     "Availability & placement",
   ]);
   expect(names("Protection")).toEqual(["Backups", "Replication & DR"]);
-  // 기록은 개요의 "변경 기록"(탭: 기록 · 코드로 관리) — 리뷰 1 심각 1
-  expect(names("Overview")).toEqual([
-    "Dashboard",
-    "Workspaces",
-    "Alerts",
-    "Tasks",
-    "Change history",
-  ]);
+  // 기록은 개요의 "활동"(탭: 시간줄 · 작업 · 변경 기록 · 코드로 관리 · 감사 로그 — 계획 110-8)
+  expect(names("Overview")).toEqual(["Dashboard", "Alerts", "Activity"]);
   expect(names("Administration")).toEqual([
     "Fleet",
     "Settings",
     "Users & permissions",
-    "Audit log",
     "Subscription",
   ]);
   // 내 토큰·2단계 인증은 사이드바에 없다(사용자 메뉴).
@@ -283,7 +276,11 @@ it("hides the audit log from operators but keeps the records", async () => {
   shell("/tasks", { ...ADMIN, role: "operator" });
   const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(within(nav).queryByRole("link", { name: "Audit log" })).toBeNull();
-  expect(links(group(nav, "Overview"))[4]).toEqual(["Change history", "/history"]);
+  expect(links(group(nav, "Overview"))[2]).toEqual(["Activity", "/activity"]);
+  // 활동의 화면 탭에도 감사 로그가 없다
+  const tabs = screen.getByRole("navigation", { name: "Activity pages" });
+  expect(within(tabs).queryByRole("link", { name: "Audit log" })).toBeNull();
+  expect(within(tabs).getByRole("link", { name: "Change history" })).toBeInTheDocument();
   wide.mockRestore();
 });
 
@@ -363,7 +360,7 @@ it("does not carry the task drawer query into menu links (77-1 review)", async (
   const hrefs = within(nav)
     .getAllByRole("link", { hidden: true })
     .map((a) => a.getAttribute("href"));
-  expect(hrefs).toContain("/tasks");
+  expect(hrefs).toContain("/activity");
   for (const href of hrefs) {
     expect(href).not.toContain("task=");
   }
@@ -401,7 +398,7 @@ it("counts ringing alerts and recent failed tasks beside their items", async () 
   // 하루가 지난 실패는 세지 않는다.
   expect(
     await within(nav).findByRole("link", {
-      name: /^Tasks\W+1 tasks failed in the last 24 hours/,
+      name: /^Activity\W+1 tasks failed in the last 24 hours/,
     }),
   ).toBeInTheDocument();
   wide.mockRestore();
@@ -475,7 +472,7 @@ it("names each rail icon in a tooltip on hover and keyboard focus (77-3 review)"
 });
 
 it("keeps the administration items as icons fixed below the rail", async () => {
-  const { container } = shell("/audit");
+  const { container } = shell("/settings/subscription");
   const admin = await vi.waitFor(() => {
     const el = container.querySelector<HTMLElement>("[data-sidebar-admin]");
     expect(el).not.toBeNull();
@@ -485,10 +482,9 @@ it("keeps the administration items as icons fixed below the rail", async () => {
     ["", "/fleet"],
     ["", "/settings"],
     ["", "/settings/users"],
-    ["", "/audit"],
     ["", "/settings/subscription"],
   ]);
-  expect(within(admin).getByRole("link", { name: "Audit log" })).toHaveAttribute(
+  expect(within(admin).getByRole("link", { name: "Subscription" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -524,7 +520,7 @@ it.each(["Open menu", "Menu"])("opens the menu in a sheet from the %s button", a
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
-it("has a tab bar for phones with home, VMs, alerts, tasks and the menu", async () => {
+it("has a tab bar for phones with home, VMs, alerts, activity and the menu", async () => {
   shell("/vms/web");
   const bar = await screen.findByRole("navigation", { name: "Quick navigation" });
   expect(bar).toHaveClass("md:hidden");
@@ -532,7 +528,7 @@ it("has a tab bar for phones with home, VMs, alerts, tasks and the menu", async 
     ["Home", "/"],
     ["VMs", "/vms"],
     ["Alerts", "/alerts"],
-    ["Tasks", "/tasks"],
+    ["Activity", "/activity"],
   ]);
   expect(within(bar).getByRole("link", { name: "VMs" })).toHaveAttribute("aria-current", "page");
   expect(within(bar).getByRole("button", { name: "Menu" })).toBeInTheDocument();

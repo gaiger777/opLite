@@ -346,7 +346,6 @@
       "backupJobs": "Backup schedules",
       "dr": "Disaster recovery (DR)",
       "tasks": "Tasks",
-      "history": "Change history",
       "applySets": "Managed as code (YAML)",
       "general": "General & updates",
       "realms": "Sign-in methods (realms)",
@@ -354,7 +353,8 @@
       "account": "My two-step verification",
       "folders": "Workspaces",
       "usage": "Usage",
-      "kubernetes": "Kubernetes"
+      "kubernetes": "Kubernetes",
+      "activity": "Activity"
     },
     "pageTabs": "{{item}} pages",
     "search": "Find or run a command",
@@ -370,7 +370,6 @@
     },
     "floatingIpsKeywords": "floating ip, public ip, external ip, external address, fip, elastic ip",
     "menu": {
-      "tasks": "Tasks",
       "vms": "Virtual machines",
       "media": "Images & ISOs",
       "hosts": "Nodes & cluster",
@@ -390,7 +389,6 @@
       "home": "Home",
       "vms": "VMs",
       "alerts": "Alerts",
-      "tasks": "Tasks",
       "menu": "Menu"
     },
     "tabBar": "Quick navigation",
@@ -413,7 +411,8 @@
     "keyProviders": "Key providers",
     "keyProvidersKeywords": "encryption, KMS, KMIP, disk keys, recovery key, LUKS",
     "securityBaseline": "Security check",
-    "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance"
+    "securityBaselineKeywords": "security baseline, hardening, score, lockdown, compliance",
+    "activityAll": "Timeline"
   },
   "header": {
     "language": "Language",
@@ -6979,5 +6978,34 @@
     "deleteDescription": "Only the zone is deleted. The nodes' bridges and physical networks stay as they are.",
     "deleted": "Deleted zone {{name}}.",
     "sdnSetUp": "Set up SDN"
+  },
+  "activity": {
+    "intro": "Tasks, configuration changes and requests on one timeline. Click a line for its details; the tabs keep each full log.",
+    "when": "When",
+    "kind": "Type",
+    "what": "What",
+    "who": "Who",
+    "result": "Result",
+    "why": "Why",
+    "kinds": {
+      "task": "Task",
+      "change": "Change",
+      "audit": "Request"
+    },
+    "results": {
+      "ok": "Done",
+      "failed": "Failed",
+      "running": "Running"
+    },
+    "period": "Period",
+    "periods": {
+      "1h": "1 hour",
+      "24h": "24 hours",
+      "7d": "7 days"
+    },
+    "empty": "Nothing happened in this period.",
+    "openTask": "Task details",
+    "openHistory": "Open in change history",
+    "openAudit": "Open the audit log"
   }
 }
