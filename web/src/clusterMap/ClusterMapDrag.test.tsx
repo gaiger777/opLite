@@ -298,3 +298,44 @@ describe("edge of the picture", () => {
     }
   });
 });
+
+it("shows which alert a witness's ⚠ tag is about when you point at the tag (drawn over another block), and opens its drawer with a link to Alerts", async () => {
+  const W = node(4, "w1", { witness: true });
+  world();
+  mockLists({ node: [...NODES, W], vm: VMS });
+  server.use(
+    http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json({
+        alerts: [
+          {
+            rule: "r1",
+            rule_name: "default-node-joined",
+            severity: "warning",
+            condition: "node_joined",
+            subject: { kind: "node", id: W.id, name: "w1", node: "w1" },
+            state: "firing",
+            since: 1,
+          },
+        ],
+        unreachable: [],
+        unsupported: [],
+      }),
+    ),
+  );
+  const map = await picture();
+  const tag = await within(map).findByText("⚠ 1");
+  // 꼬리표의 글 자리(장면 좌표 — 시험의 SVG 행렬은 같은 좌표)
+  const p = { x: Number(tag.getAttribute("x")), y: Number(tag.getAttribute("y")) - 4 };
+  fireEvent.pointerMove(map, at(p));
+  const card = map.parentElement!.querySelector("[data-map-card]")!;
+  expect(card).toHaveTextContent(/^w1/);
+  expect(card).toHaveTextContent("Node joined");
+  fireEvent.click(map, at(p));
+  const sheet = await screen.findByRole("dialog");
+  expect(within(sheet).getByText("Active alerts")).toBeVisible();
+  expect(within(sheet).getByText("Node joined")).toBeVisible();
+  expect(within(sheet).getByRole("link", { name: "View in Alerts" })).toHaveAttribute(
+    "href",
+    "/alerts",
+  );
+});

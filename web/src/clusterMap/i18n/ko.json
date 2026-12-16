@@ -159,7 +159,8 @@
       "templates_other": "템플릿 {{count}}개",
       "pools": "로컬 풀",
       "notReady": "준비 안 됨",
-      "vmSize": "vCPU {{vcpus}} · {{memory}}"
+      "vmSize": "vCPU {{vcpus}} · {{memory}}",
+      "alertsHint": "누르면 서랍에서 경보 화면으로 갈 수 있어요"
     },
     "sheet": {
       "migrate": "옮기기…",
@@ -179,7 +180,9 @@
       "reason": "까닭",
       "apply": "적용",
       "applyTitle": "{{vm}}을(를) 옮길까요?",
-      "applyDescription": "{{vm}}을(를) {{from}}에서 {{to}}(으)로 라이브 마이그레이션합니다(최적 배치 화면의 적용과 같음)."
+      "applyDescription": "{{vm}}을(를) {{from}}에서 {{to}}(으)로 라이브 마이그레이션합니다(최적 배치 화면의 적용과 같음).",
+      "alerts": "걸린 경보",
+      "openAlerts": "경보 화면에서 보기"
     },
     "tagAlloc": "실행 중 메모리 {{pct}}%",
     "tagFence": "강제 차단 장치 확인 실패",
