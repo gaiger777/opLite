@@ -82,7 +82,8 @@ impl WatchdogOpener for DeviceWatchdog {
             &self.path,
             rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CLOEXEC,
             rustix::fs::Mode::empty(),
-        )?;
+        )
+        .map_err(|e| busy_hint(&self.path, io::Error::from(e)))?;
         // SAFETY: WDIOC_SETTIMEOUT는 int 하나를 읽고, 장치가 실제로 정한 값을 그 자리에 쓴다.
         let set = unsafe {
             rustix::ioctl::ioctl(
@@ -125,6 +126,25 @@ impl WatchdogOpener for DeviceWatchdog {
         }
         Ok(Box::new(Device { fd, rejected: None }))
     }
+}
+
+/// 장치를 다른 프로세스가 쥐고 있으면(`EBUSY`) 무엇을 할지 덧붙인다 — 흔한 경우는 sanlock(공유 LVM 풀)의 `wdmd`다.
+fn busy_hint(path: &std::path::Path, e: io::Error) -> io::Error {
+    if e.kind() != io::ErrorKind::ResourceBusy {
+        return e;
+    }
+    let wdmd = std::path::Path::new(crate::wdmd::WDMD_SOCKET).exists();
+    io::Error::new(
+        e.kind(),
+        if wdmd {
+            format!(
+                "{} is held by wdmd (sanlock's watchdog daemon); set [ha] watchdog_device = \"wdmd\" to share it",
+                path.display()
+            )
+        } else {
+            format!("{} is held by another process: {e}", path.display())
+        },
+    )
 }
 
 /// 장치의 제한 시간을 받아들일지 정한다. `set`은 `WDIOC_SETTIMEOUT`의 결과(장치가 정한 값)이고,
