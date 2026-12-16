@@ -351,4 +351,4 @@
 # 이미지 표시는 볼륨 레이블(모든 판이 저장), 요청·응답 스키마(image 칸, VolumeRoleRequest, CatalogReachability, ImageSettingsPatch) → 같은 번호
 1 165ccda36637c37d9d3445ebb98016a261c2d7247b22f3362ff0cbd0c6f4fb6f
 # 계획 117: NodeStatus ha_profile·lease_losses·unstable, 설정 ha_flap, 경보 node_unstable, Task node-lease-lost — 모두 새 칸·새 변형(옛 판은 모르는 칸을 버리고, 새 변형은 기능 ha-flap으로 막음)
-1 3e6ed5d947e5110da74bb8eb4ef54a8e85242f78c872858e611b76100bf80987
+1 8b409e3d5d42bf1d7296f17dc0a887196b01285e66d093b2d7b09e36da0b526c
