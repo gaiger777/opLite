@@ -3920,7 +3920,20 @@
       "usage": "사용량"
     },
     "periodTotals": "이 기간 받음 {{rxPackets}} 패킷 · {{rxBytes}} / 보냄 {{txPackets}} 패킷 · {{txBytes}}",
-    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)"
+    "periodWindow": "사용량 장부의 합, {{from}} ~ {{until}}(정시 단위)",
+    "pressure": {
+      "now": "지금:",
+      "steal": "CPU steal",
+      "iowait": "I/O 대기",
+      "cpuWait": "CPU 대기",
+      "diskLatency": "디스크 지연",
+      "help": {
+        "steal": "이 노드 아래 하이퍼바이저가 가져간 CPU 시간(노드가 VM일 때만)",
+        "iowait": "디스크 I/O를 기다리며 쉰 CPU",
+        "cpuWait": "vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 시간, vCPU당(vSphere CPU ready)",
+        "diskLatency": "지난 5초 디스크 I/O 하나당 평균 시간"
+      }
+    }
   },
   "alerts": {
     "active": "활성 경보",

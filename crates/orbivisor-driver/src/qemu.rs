@@ -2211,6 +2211,7 @@ impl Hypervisor for QemuHypervisor {
                 wr_bytes: sum.wr_bytes + s.wr_bytes,
                 rd_operations: sum.rd_operations + s.rd_operations,
                 wr_operations: sum.wr_operations + s.wr_operations,
+                total_time_ns: sum.total_time_ns + s.total_time_ns,
             },
         ))
     }
@@ -2234,6 +2235,7 @@ impl Hypervisor for QemuHypervisor {
                         wr_bytes: s.wr_bytes,
                         rd_operations: s.rd_operations,
                         wr_operations: s.wr_operations,
+                        total_time_ns: s.total_time_ns,
                     },
                 ))
             })
@@ -8612,6 +8614,7 @@ time.sleep(60)
                 wr_bytes: 1224,
                 rd_operations: 4,
                 wr_operations: 6,
+                total_time_ns: 0,
             }
         );
         assert_eq!(sent(&fake, &["query-blockstats"]).len(), 1);

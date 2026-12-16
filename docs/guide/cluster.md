@@ -1154,6 +1154,14 @@ orbivisorctl -o json node stats --watch  # 회차마다 응답 한 줄(JSON Line
   (`interfaces: [{name, rx_bps, tx_bps, rx_errors, tx_errors, rx_dropped, tx_dropped}]`, `/sys/class/net/<if>/statistics`). 대상은 노드
   상태의 이더넷·본딩·VLAN·브리지(veth·tap·dummy 아님), 노드당 64개까지다. **마지막 점에만** 있고(앞 점의 것은 새 점이 오면 지움)
   기록 파일·클러스터 요약에는 들지 않는다 — 홈 자세히 판의 포트 트래픽이 이것을 읽는다.
+- **기다림 값(계획 111-3).** 노드 점의 `cpu_steal`·`cpu_iowait`(%, `/proc/stat`의 steal·iowait 몫 — steal은 노드가 VM일 때 하이퍼바이저가
+  가져간 시간), `disk_latency_ms`(실제 디스크의 I/O 하나당 평균 ms — `/proc/diskstats`의 읽기·쓰기 시간 ÷ 수, 바이트와 같은 장치 고르기),
+  VM 점의 `cpu_wait`(%, vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 몫 — QEMU 모든 스레드의 `/proc/<pid>/task/*/schedstat` 기다림 ns ÷
+  경과 ÷ vCPU 수, vSphere "CPU ready"·Proxmox에는 없음)와 `disk_latency_ms`(QMP `query-blockstats`의 `rd_total_time_ns + wr_total_time_ns`
+  ÷ 읽기·쓰기 수). 그 사이 I/O가 없으면 지연은 없고, Linux만이다(macOS·옛 노드는 칸 없음). **실시간 표본에만** 있고 기록 파일(RRD)·클러스터
+  요약·경보 지표·AI 도우미 도구에는 아직 없다 — Prometheus(`orbivisor_node_cpu_steal_ratio`·`orbivisor_node_cpu_iowait_ratio`·
+  `orbivisor_node_disk_latency_seconds`·`orbivisor_vm_cpu_wait_ratio`·`orbivisor_vm_disk_latency_seconds`)와 웹 노드·VM 지표의 "지금:" 줄이
+  읽는다.
 - **VM 값.** CPU %는 QEMU 프로세스의 CPU 시간을 vCPU 수(sockets × cores)로 나눈 것이라 vCPU가 모두 바쁘면 100이고
   I/O 스레드 때문에 조금 넘을 수 있다. 메모리는 QEMU 프로세스의 RSS(게스트가 쓰는 양이 아님), 디스크는 QMP
   `query-blockstats`의 모든 VM 디스크 합(바이트/초와 IOPS), 네트워크는 tap NIC 카운터의 합을 게스트 기준으로 바꾼

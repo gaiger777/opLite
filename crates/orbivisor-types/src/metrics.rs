@@ -69,6 +69,19 @@ pub struct NodeSample {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<GpuSample>,
+    /// 하이퍼바이저가 가져간 CPU %(이 노드가 VM일 때 — `/proc/stat` steal, 계획 111-3). 실시간 표본에만 있고 기록(RRD)에는
+    /// 두지 않는다. 없으면(옛 노드·macOS) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cpu_steal: Option<f64>,
+    /// I/O를 기다린 쉼 %(`/proc/stat` iowait, 계획 111-3). 실시간 표본에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cpu_iowait: Option<f64>,
+    /// 실제 디스크의 I/O 하나당 평균 시간 ms(`/proc/diskstats` — 그 사이 I/O가 없으면 없음, 계획 111-3). 실시간 표본에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub disk_latency_ms: Option<f64>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -122,6 +135,16 @@ pub struct VmSample {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub gpus: Vec<VmGpuSample>,
+    /// vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 몫 %(VMware "CPU ready" — QEMU 스레드들의 schedstat 기다림 ÷ vCPU 수,
+    /// 계획 111-3). 실시간 표본에만 있다. 없으면(schedstat 없는 커널·옛 노드·macOS) 쓰지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub cpu_wait: Option<f64>,
+    /// 게스트 디스크 I/O 하나당 평균 시간 ms(QMP `query-blockstats`의 읽기·쓰기 총 시간 ÷ 수 — 그 사이 I/O가 없으면 없음,
+    /// 계획 111-3). 실시간 표본에만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub disk_latency_ms: Option<f64>,
 }
 
 /// 노드 GPU 하나의 표본(계획 94-6). 읽지 못한 값은 없다(쓰지 않음).
@@ -620,6 +643,9 @@ impl NodeSample {
             co2_rate: None,
             power_gpu_w: None,
             gpus: Vec::new(),
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         }
     }
 }
@@ -659,6 +685,8 @@ impl VmSample {
             net_tx_bps: v(7).map(f64::from),
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         }
     }
 }
@@ -1137,6 +1165,8 @@ mod tests {
                     net_tx_bps: None,
                     power_w: None,
                     gpus: Vec::new(),
+                    cpu_wait: None,
+                    disk_latency_ms: None,
                 })
                 .collect(),
         }
@@ -1190,6 +1220,8 @@ mod tests {
                 net_tx_bps: None,
                 power_w: None,
                 gpus: Vec::new(),
+                cpu_wait: None,
+                disk_latency_ms: None,
             }],
         };
         let json = serde_json::to_value(&series).unwrap();
@@ -1283,6 +1315,9 @@ mod tests {
             co2_rate: None,
             gpus: Vec::new(),
             power_gpu_w: None,
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         };
         assert_eq!(
             n.values(),
@@ -1310,6 +1345,8 @@ mod tests {
             net_tx_bps: Some(f64::INFINITY),
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         };
         assert_eq!(
             v.values(),
@@ -1362,6 +1399,9 @@ mod tests {
             co2_rate: None,
             gpus: Vec::new(),
             power_gpu_w: None,
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         };
         assert_eq!(NodeSample::from_values(5_000, &n.values()), n);
         let v = VmSample {
@@ -1376,6 +1416,8 @@ mod tests {
             net_tx_bps: Some(4.0),
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         };
         assert_eq!(VmSample::from_values(10_000, &v.values()), v);
         // 반올림·음수·NaN·모자란 값

@@ -22045,6 +22045,22 @@ export interface components {
             cpu?: number | null;
             /**
              * Format: double
+             * @description I/O를 기다린 쉼 %(`/proc/stat` iowait, 계획 111-3). 실시간 표본에만 있다.
+             */
+            cpu_iowait?: number;
+            /**
+             * Format: double
+             * @description 하이퍼바이저가 가져간 CPU %(이 노드가 VM일 때 — `/proc/stat` steal, 계획 111-3). 실시간 표본에만 있고 기록(RRD)에는
+             *     두지 않는다. 없으면(옛 노드·macOS) 쓰지 않는다.
+             */
+            cpu_steal?: number;
+            /**
+             * Format: double
+             * @description 실제 디스크의 I/O 하나당 평균 시간 ms(`/proc/diskstats` — 그 사이 I/O가 없으면 없음, 계획 111-3). 실시간 표본에만 있다.
+             */
+            disk_latency_ms?: number;
+            /**
+             * Format: double
              * @description 실제 디스크의 읽기 바이트/초(macOS는 `null`)
              */
             disk_read_bps?: number | null;
@@ -32441,6 +32457,18 @@ export interface components {
              * @description vCPU 대비 사용률 %(vCPU가 모두 바쁘면 100). QEMU 프로세스 전체라 100을 조금 넘을 수 있다.
              */
             cpu?: number | null;
+            /**
+             * Format: double
+             * @description vCPU가 돌 준비가 됐는데 호스트 CPU를 기다린 몫 %(VMware "CPU ready" — QEMU 스레드들의 schedstat 기다림 ÷ vCPU 수,
+             *     계획 111-3). 실시간 표본에만 있다. 없으면(schedstat 없는 커널·옛 노드·macOS) 쓰지 않는다.
+             */
+            cpu_wait?: number;
+            /**
+             * Format: double
+             * @description 게스트 디스크 I/O 하나당 평균 시간 ms(QMP `query-blockstats`의 읽기·쓰기 총 시간 ÷ 수 — 그 사이 I/O가 없으면 없음,
+             *     계획 111-3). 실시간 표본에만 있다.
+             */
+            disk_latency_ms?: number;
             /**
              * Format: double
              * @description 모든 디스크를 합한 값

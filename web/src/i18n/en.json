@@ -3920,7 +3920,20 @@
       "usage": "Usage"
     },
     "periodTotals": "This period: received {{rxPackets}} packets · {{rxBytes}} / sent {{txPackets}} packets · {{txBytes}}",
-    "periodWindow": "From the usage ledger, {{from}} ~ {{until}} (counted per whole hour)"
+    "periodWindow": "From the usage ledger, {{from}} ~ {{until}} (counted per whole hour)",
+    "pressure": {
+      "now": "Now:",
+      "steal": "CPU steal",
+      "iowait": "I/O wait",
+      "cpuWait": "CPU wait",
+      "diskLatency": "Disk latency",
+      "help": {
+        "steal": "CPU time the hypervisor under this node took (only when the node is itself a VM)",
+        "iowait": "CPU idle while waiting for disk I/O",
+        "cpuWait": "Time the vCPUs were ready but waited for a host CPU, per vCPU (vSphere CPU ready)",
+        "diskLatency": "Average time per disk I/O over the last 5 seconds"
+      }
+    }
   },
   "alerts": {
     "active": "Active alerts",

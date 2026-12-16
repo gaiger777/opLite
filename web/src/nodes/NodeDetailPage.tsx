@@ -7,6 +7,7 @@ import { useApiScope } from "@/api/client";
 import type { Node } from "@/api/types";
 import { MetricCharts } from "@/charts/MetricChart";
 import { NODE_CHARTS, useNodeHistory } from "@/charts/metrics";
+import { NodePressure } from "@/charts/Pressure";
 import { RangePicker } from "@/charts/RangePicker";
 import { useTimeRange } from "@/charts/useTimeRange";
 import { DetailTabsList } from "@/components/DetailTabsList";
@@ -205,13 +206,16 @@ function NodeMetrics({ node }: { node: Node }) {
       {node.spec.witness ? (
         <p className="text-sm text-muted-foreground">{t("metrics.witness")}</p>
       ) : (
-        <MetricCharts
-          specs={NODE_CHARTS}
-          series={history.data}
-          range={range}
-          query={history}
-          wide
-        />
+        <>
+          <NodePressure node={node.name} />
+          <MetricCharts
+            specs={NODE_CHARTS}
+            series={history.data}
+            range={range}
+            query={history}
+            wide
+          />
+        </>
       )}
     </section>
   );

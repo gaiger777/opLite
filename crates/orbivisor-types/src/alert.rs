@@ -4152,6 +4152,9 @@ mod tests {
             co2_rate: None,
             gpus: Vec::new(),
             power_gpu_w: None,
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         }
     }
 
@@ -4195,6 +4198,8 @@ mod tests {
             net_tx_bps: None,
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         };
         let rss = AlertCondition::VmMetric {
             metric: VmAlertMetric::MemRss,

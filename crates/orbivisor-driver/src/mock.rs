@@ -3771,6 +3771,7 @@ mod tests {
             wr_bytes: 512,
             rd_operations: 2,
             wr_operations: 1,
+            total_time_ns: 0,
         };
         hv.set_disk_stats(vm.id, counters);
         assert_eq!(hv.disk_stats(vm.id).await.unwrap(), counters);

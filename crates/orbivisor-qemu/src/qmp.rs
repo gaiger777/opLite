@@ -242,6 +242,8 @@ pub struct BlockStats {
     pub wr_bytes: u64,
     pub rd_operations: u64,
     pub wr_operations: u64,
+    /// 읽기·쓰기에 쓴 누적 ns(`rd_total_time_ns + wr_total_time_ns` — 없으면 0, 계획 111-3 디스크 지연)
+    pub total_time_ns: u64,
 }
 
 impl BlockStats {
@@ -260,6 +262,10 @@ impl BlockStats {
             wr_bytes: count("wr_bytes")?,
             rd_operations: count("rd_operations")?,
             wr_operations: count("wr_operations")?,
+            total_time_ns: ["rd_total_time_ns", "wr_total_time_ns"]
+                .iter()
+                .filter_map(|k| v["stats"][*k].as_u64())
+                .sum(),
         })
     }
 }
@@ -3214,6 +3220,7 @@ mod tests {
                 wr_bytes: c[1],
                 rd_operations: c[2],
                 wr_operations: c[3],
+                total_time_ns: 0,
             };
         assert_eq!(
             got.unwrap(),

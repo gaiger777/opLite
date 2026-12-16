@@ -469,7 +469,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
         families.push(f);
     }
     if let Some(n) = &s.sample {
-        let rows: [(&'static str, &'static str, Option<f64>); 9] = [
+        let rows: [(&'static str, &'static str, Option<f64>); 12] = [
             (
                 "orbivisor_node_cpu_usage_ratio",
                 "CPU usage of the node over all cores (0-1), last 5 s sample.",
@@ -514,6 +514,22 @@ pub(crate) fn render(s: &Snapshot) -> String {
                 "orbivisor_node_fs_total_bytes",
                 "Size of the file system holding the data directory.",
                 mib(n.fs_total_mib),
+            ),
+            // 계획 111-3
+            (
+                "orbivisor_node_cpu_steal_ratio",
+                "CPU time the hypervisor under this node took (0-1, when the node is itself a VM), last 5 s sample.",
+                ratio(n.cpu_steal),
+            ),
+            (
+                "orbivisor_node_cpu_iowait_ratio",
+                "CPU time idle while waiting for I/O (0-1), last 5 s sample.",
+                ratio(n.cpu_iowait),
+            ),
+            (
+                "orbivisor_node_disk_latency_seconds",
+                "Average time per I/O on the node's physical disks, last 5 s sample (absent without I/O).",
+                n.disk_latency_ms.map(|ms| ms / 1000.0),
             ),
         ];
         for (name, help, value) in rows {
@@ -579,7 +595,7 @@ pub(crate) fn render(s: &Snapshot) -> String {
         "VMs placed on this node; joins vm_id to the VM name.",
     );
     type VmValue = fn(&VmSample) -> Option<f64>;
-    let vm_rows: [(&'static str, &'static str, VmValue); 9] = [
+    let vm_rows: [(&'static str, &'static str, VmValue); 11] = [
         (
             "orbivisor_vm_cpu_usage_ratio",
             "CPU usage of the VM relative to its vCPUs (1 = all busy), last 5 s sample.",
@@ -624,6 +640,17 @@ pub(crate) fn render(s: &Snapshot) -> String {
             "orbivisor_vm_power_watts",
             "Estimated power share of the VM in watts (CPU time share of the dynamic power plus memory share of the idle power).",
             |v| v.power_w,
+        ),
+        // 계획 111-3
+        (
+            "orbivisor_vm_cpu_wait_ratio",
+            "Time the VM's vCPUs were ready but waited for a host CPU, per vCPU (0-1, like vSphere CPU ready), last 5 s sample.",
+            |v| ratio(v.cpu_wait),
+        ),
+        (
+            "orbivisor_vm_disk_latency_seconds",
+            "Average time per guest disk I/O as QEMU measured it, last 5 s sample (absent without I/O).",
+            |v| v.disk_latency_ms.map(|ms| ms / 1000.0),
         ),
     ];
     let mut vm_families: Vec<Family> = vm_rows
@@ -834,6 +861,9 @@ mod tests {
             co2_rate: None,
             gpus: Vec::new(),
             power_gpu_w: None,
+            cpu_steal: None,
+            cpu_iowait: None,
+            disk_latency_ms: None,
         }
     }
 
@@ -850,6 +880,8 @@ mod tests {
             net_tx_bps: Some(3.0),
             power_w: None,
             gpus: Vec::new(),
+            cpu_wait: None,
+            disk_latency_ms: None,
         }
     }
 
