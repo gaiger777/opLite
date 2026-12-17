@@ -401,7 +401,8 @@
         "egress_nodes": "Nodes that connect out",
         "notice": "Disclosure note",
         "provider": "Provider",
-        "allow_http": "Allow http"
+        "allow_http": "Allow http",
+        "mcp_server": "MCP server"
       },
       "help": {
         "enabled": "When on, questions and the data answers need are sent to the provider. When off, no node connects out.",
@@ -419,7 +420,8 @@
         "provider": "Who serves the model. In a closed network, choose OpenAI-compatible (Ollama, vLLM, …) to use a local model.",
         "api_key_optional": "Local models usually have no key. Enter one only if your gateway asks for it.",
         "base_url_local": "Include /v1. Example: http://127.0.0.1:11434/v1 (Ollama)",
-        "allow_http": "When on, http addresses are accepted: loopback or private IPs only, and an API key is only sent to loopback."
+        "allow_http": "When on, http addresses are accepted: loopback or private IPs only, and an API key is only sent to loopback.",
+        "mcp_server": "MCP clients with an API token see this cluster through the assistant's read tools. They see what the token owner may see; changes only become proposals that a person approves in the web UI."
       },
       "key": {
         "stored": "Stored",
@@ -519,7 +521,12 @@
       "base": {
         "required": "None — required"
       },
-      "keyDroppedHint": "Changing the address or provider removes the stored key unless you enter a new one."
+      "keyDroppedHint": "Changing the address or provider removes the stored key unless you enter a new one.",
+      "mcp": {
+        "title": "MCP",
+        "endpoint": "Address",
+        "endpointHelp": "Give an MCP client this address and an API token (Authorization: Bearer). A login session cannot call it."
+      }
     },
     "warning": {
       "vm_force_stop": "Forces the VM off immediately (like pulling the power); unsaved data in the guest is lost.",

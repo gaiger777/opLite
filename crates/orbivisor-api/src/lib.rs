@@ -415,6 +415,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(ai::api::approve_proposal))
         .routes(routes!(ai::api::reject_proposal))
         .routes(routes!(ai::api::get_ai_usage))
+        // MCP 서버(계획 125-2)
+        .routes(routes!(ai::mcp_server::mcp))
         .routes(routes!(metrics::get_node_metrics))
         .routes(routes!(metrics::list_node_metrics))
         .routes(routes!(metrics::list_vm_metrics))

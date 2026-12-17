@@ -375,3 +375,15 @@ it("switches to a local model: fills the model, needs an address and allow http,
   expect(await screen.findByText(/Model context 8,192 tokens/)).toBeInTheDocument();
   expect(screen.getByText(/Raise OLLAMA_CONTEXT_LENGTH to 32768/)).toBeInTheDocument();
 });
+
+it("turns on the MCP server and shows its address", async () => {
+  const user = userEvent.setup();
+  const { puts } = show(SETTINGS);
+  await screen.findByRole("switch", { name: "MCP server" });
+  expect(row("ai-mcp-endpoint")).toBeNull();
+  await user.click(screen.getByRole("switch", { name: "MCP server" }));
+  expect(row("ai-mcp-endpoint")).toHaveTextContent(`${window.location.origin}/api/v1/mcp`);
+  await user.click(save());
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0]!.body).toMatchObject({ mcp_server: true });
+});

@@ -128,5 +128,6 @@ export const SETTINGS: AiSettings = {
   retention_days: 30,
   admin_transcripts: false,
   egress_nodes: [],
+  mcp_server: false,
   revision: 7,
 };

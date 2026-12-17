@@ -349,7 +349,8 @@ export interface paths {
          *     저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
          *     주소로 가지 않게 — OpenAI 호환 공급자는 키를 버린다). `base_url`은 https(`allow_http`면 루프백·사설 IP의 http — 키는
          *     루프백에만), `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를
-         *     알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도 알아야 한다(409 `cluster_upgrading`).
+         *     알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도, `mcp_server`는 `ai-mcp-server`도 알아야
+         *     한다(409 `cluster_upgrading`).
          */
         put: operations["put_ai_settings"];
         post?: never;
@@ -4387,6 +4388,27 @@ export interface paths {
          *     끈다(600초까지). 볼 수 없으면 404, 처리기의 거절(쓰는 VM이 있는 네트워크 등)은 그대로.
          */
         delete: operations["delete_manifest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * MCP 서버(Streamable HTTP, JSON 응답). 몸은 JSON-RPC 메시지 하나: `initialize`·`ping`·`tools/list`·`tools/call`, 알림
+         *     (`id` 없음)은 202. **API 토큰만**(쿠키 401 `mcp_token_required`), 꺼져 있으면 404 `mcp_disabled`, 몸 256 KiB(413),
+         *     토큰마다 분당 120(429 `mcp_rate_limited`), `Origin`은 같은 출처만(403). 도구는 그 토큰의 권한으로 돌고 쓰기는 제안만이다.
+         */
+        post: operations["mcp"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9177,6 +9199,11 @@ export interface components {
              * @default 16000
              */
             max_tokens: number;
+            /**
+             * @description 참이면 MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2, 기본 거짓 — API 토큰만, 도구는 토큰 주인의 권한).
+             * @default false
+             */
+            mcp_server: boolean;
             /** @default claude-opus-5-5 */
             model: string;
             /** @description 관리자가 쓰는 공개 문구(2000자까지) */
@@ -9632,6 +9659,7 @@ export interface components {
             limits: components["schemas"]["AiLimits"];
             /** Format: int32 */
             max_tokens: number;
+            mcp_server: boolean;
             model: string;
             notice?: string;
             provider: components["schemas"]["AiProvider"];
@@ -46165,6 +46193,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ManifestDeleted"];
                 };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    mcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description JSON-RPC 2.0 request or notification */
+        requestBody: {
+            content: {
+                "application/json": unknown;
+            };
+        };
+        responses: {
+            /** @description JSON-RPC 2.0 response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description notification accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             "4XX": {
                 headers: {

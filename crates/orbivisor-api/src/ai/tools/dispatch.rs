@@ -792,7 +792,7 @@ async fn propose_change(
         caller.ip,
         caller.by_token(),
         "ai.proposal.create",
-        run.conversation,
+        view.conversation,
         format!(
             "turn={} proposal={} kind={} request={} {} blocked={}",
             run.turn,

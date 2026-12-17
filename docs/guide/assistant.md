@@ -9,6 +9,7 @@
 - [켜기](#켜기)
 - [게이트웨이·사설 CA·바깥에 연결하는 노드](#게이트웨이사설-ca바깥에-연결하는-노드)
 - [로컬 모델(OpenAI 호환 — Ollama·vLLM)](#로컬-모델openai-호환--ollamavllm)
+- [MCP 서버 — 바깥 AI 도구에서 클러스터 읽기](#mcp-서버--바깥-ai-도구에서-클러스터-읽기)
 - [클러스터 밖으로 나가는 자료](#클러스터-밖으로-나가는-자료)
 - [가리기](#가리기)
 - [한도와 예산](#한도와-예산)
@@ -130,6 +131,29 @@ orbivisorctl ai settings test      # ok: qwen3:30b-a3b-instruct-2507-q4_K_M answ
 - **도구 수.** 작은 모델은 도구가 적을수록 잘 고른다. 쓰지 않는 [도구 묶음](#클러스터-밖으로-나가는-자료)은 끈다.
 - 사용량 한도는 그대로 센다(서버가 알려 주는 `usage`, 없으면 바이트로 어림).
 - 모든 노드가 기능 `ai-openai-compatible`을 알아야 이 공급자·`allow_http`를 저장한다(409 `cluster_upgrading`).
+
+## MCP 서버 — 바깥 AI 도구에서 클러스터 읽기
+
+Claude Desktop·IDE 같은 MCP 클라이언트가 도우미의 내장 도구(목록·지표·경보·작업·용량·구성도 …)로 클러스터를 읽는다(계획 125-2).
+**꺼짐이 기본**이다. 설정 › AI 도우미 › **MCP**에서 켜거나 `orbivisorctl ai settings set --mcp-server true`. 모든 노드가 기능
+`ai-mcp-server`를 알아야 한다(409 `cluster_upgrading`). 도우미(`enabled`)를 켜지 않아도 읽기 도구는 돈다 — 모델 공급자에 아무것도 보내지 않는다.
+
+```json
+{ "mcpServers": { "orbivisor": {
+    "type": "http", "url": "https://svc01:8006/api/v1/mcp",
+    "headers": { "Authorization": "Bearer <API 토큰>" } } } }
+```
+
+- **주소** `POST /api/v1/mcp` — MCP Streamable HTTP의 JSON 응답 꼴(JSON-RPC 메시지 하나씩, 세션·서버 SSE 없음). 프로토콜 판
+  `2025-06-18`(`2025-03-26`·`2025-11-25`도 받는다). `initialize`·`ping`·`tools/list`·`tools/call`, 알림은 202.
+- **API 토큰만**(`Authorization: Bearer`). 로그인 세션 쿠키는 401 `mcp_token_required`, 다른 출처의 `Origin`은 403 `mcp_origin`. 토큰
+  주인에게 `assistant.use`가 있어야 한다(403). 범위 토큰이면 그 범위만큼만 읽는다.
+- **도구는 토큰 주인의 권한으로** 보통 API를 부른다(REST로 읽을 수 있는 것만). 감사 기록 도구는 admin에게만 보인다. 관리자가 끈 도구
+  묶음은 없다. 가명 가리기는 하지 않는다(그 토큰은 REST로 같은 값을 읽는다) — 남이 쓴 자유 글은 `free_text` 규칙대로 `untrusted_text`로 따로 간다.
+- **쓰기는 제안만.** 도우미가 켜져 있으면 `propose_change`가 보인다. 부르면 아무것도 바꾸지 않고 그 사용자의 새 대화("MCP: …")에 제안
+  카드를 둔다. **그 토큰은 제안을 보지도 승인하지도 못하고**, 사람이 웹에서 열어 승인해야 적용된다(15분 뒤 만료).
+- 한도: 몸 256 KiB(413), 토큰마다 분당 120번(429 `mcp_rate_limited`), 도구 결과는 `max_tool_result_bytes`.
+- 감사: 요청마다 `POST /mcp` 한 줄, 설명에 `mcp tools/call tool=… status=… bytes=…`.
 
 ## 클러스터 밖으로 나가는 자료
 

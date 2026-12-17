@@ -24,7 +24,7 @@ use orbivisor_types::ai::{
     AiUsageView, AiUserUsage,
 };
 use orbivisor_types::auth::UserSpec;
-use orbivisor_types::node::{AI_ASSISTANT, AI_OPENAI_COMPATIBLE, NodeSpec};
+use orbivisor_types::node::{AI_ASSISTANT, AI_MCP_SERVER, AI_OPENAI_COMPATIBLE, NodeSpec};
 use orbivisor_types::resource::{Resource, ResourceSpec};
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -135,7 +135,8 @@ pub async fn get_ai_settings(
 /// 저장된 키가 있을 때 `base_url`이나 `ca_pem`을 바꾸려면 같은 요청에 `api_key`를 다시 줘야 한다(400 — 저장된 키가 새
 /// 주소로 가지 않게 — OpenAI 호환 공급자는 키를 버린다). `base_url`은 https(`allow_http`면 루프백·사설 IP의 http — 키는
 /// 루프백에만), `ca_pem`은 풀리는 PEM 인증서만, `egress_nodes`는 있는 노드 이름이어야 한다(400). 모든 노드가 `ai-assistant`를
-/// 알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도 알아야 한다(409 `cluster_upgrading`).
+/// 알아야 하고, 공급자 `openai_compatible`·`allow_http`는 `ai-openai-compatible`도, `mcp_server`는 `ai-mcp-server`도 알아야
+/// 한다(409 `cluster_upgrading`).
 #[utoipa::path(put, path = "/ai/settings", tag = "ai",
     params(("If-Match" = Option<u64>, Header)),
     request_body = AiAssistantSpec,
@@ -153,6 +154,10 @@ pub async fn put_ai_settings(
     // 옛 노드는 새 공급자·`allow_http`를 풀지 못한다(계획 125).
     if req.provider != orbivisor_types::ai::AiProvider::Anthropic || req.allow_http {
         require_feature(&state.cluster, AI_OPENAI_COMPATIBLE)?;
+    }
+    // 옛 노드는 `mcp_server`를 풀지 못한다(계획 125-2).
+    if req.mcp_server {
+        require_feature(&state.cluster, AI_MCP_SERVER)?;
     }
     let spec = settings_of(&state, req, old.as_ref().map(|s| &s.spec))?;
     match old {

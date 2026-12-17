@@ -696,6 +696,32 @@ function Form({ view }: { view: AiSettings }) {
         />
       </SettingsCard>
 
+      <SettingsCard id="ai-mcp" title={t("assistant.settings.mcp.title")}>
+        <SettingRow
+          id="ai-mcp_server"
+          name={t("assistant.settings.field.mcp_server")}
+          description={t("assistant.settings.help.mcp_server")}
+          control={
+            <Switch
+              aria-labelledby="setting-ai-mcp_server-name"
+              checked={spec.mcp_server}
+              disabled={disabled}
+              onCheckedChange={(next) => set("mcp_server", next)}
+            />
+          }
+        />
+        {spec.mcp_server && (
+          <SettingRow
+            id="ai-mcp-endpoint"
+            name={t("assistant.settings.mcp.endpoint")}
+            description={t("assistant.settings.mcp.endpointHelp")}
+            value={
+              <code className="text-xs break-all">{`${window.location.origin}/api/v1/mcp`}</code>
+            }
+          />
+        )}
+      </SettingsCard>
+
       <SettingsCard id="ai-limits" title={t("assistant.settings.limits.title")}>
         {limitRow("daily_tokens_per_user")}
         {limitRow("daily_tokens_cluster")}
