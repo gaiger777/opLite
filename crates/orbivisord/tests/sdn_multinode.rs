@@ -2387,7 +2387,8 @@ async fn alerts_setup(fleet: &Fleet, hook: &Hook) {
         .ctl_ok(&["alert", "rule", "add-sdn-defaults", "--target", "hook"])
         .await;
     eprintln!("{said}");
-    assert_eq!(said.matches(" created").count(), 8, "{said}");
+    // `sdn-quorum-lost`는 기본 안전 규칙 `default-sdn-quorum-lost`가 맡아 만들지 않는다(경보 두 벌 걷기) — 일곱.
+    assert_eq!(said.matches(" created").count(), 7, "{said}");
     for rule in [
         "sdn-central-down",
         "sdn-chassis-down",
