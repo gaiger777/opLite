@@ -80,6 +80,9 @@ pub struct AiAssistantSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub notice: Option<String>,
+    /// 참이면 MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2, 기본 거짓 — API 토큰만, 도구는 토큰 주인의 권한).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_server: bool,
 }
 
 impl Default for AiAssistantSpec {
@@ -102,6 +105,7 @@ impl Default for AiAssistantSpec {
             admin_transcripts: false,
             egress_nodes: Vec::new(),
             notice: None,
+            mcp_server: false,
         }
     }
 }
@@ -126,6 +130,7 @@ impl fmt::Debug for AiAssistantSpec {
             .field("admin_transcripts", &self.admin_transcripts)
             .field("egress_nodes", &self.egress_nodes)
             .field("notice", &self.notice)
+            .field("mcp_server", &self.mcp_server)
             .finish()
     }
 }
@@ -522,6 +527,7 @@ pub struct AiSettingsView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub notice: Option<String>,
+    pub mcp_server: bool,
 }
 
 impl AiSettingsView {
@@ -546,6 +552,7 @@ impl AiSettingsView {
             admin_transcripts: s.admin_transcripts,
             egress_nodes: s.egress_nodes,
             notice: s.notice,
+            mcp_server: s.mcp_server,
         }
     }
 }

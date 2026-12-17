@@ -1272,6 +1272,9 @@ pub(crate) struct SettingsSetArgs {
     /// 사용자에게 보이는 공개 문구. 빈 글이면 지운다.
     #[arg(long)]
     pub notice: Option<String>,
+    /// MCP 서버 `POST /api/v1/mcp`를 연다(계획 125-2 — API 토큰만, 기본 끔).
+    #[arg(long, value_name = "BOOL")]
+    pub mcp_server: Option<bool>,
 }
 
 /// API 키를 얻는다: 파일, 또는 표준 입력(터미널이면 보이지 않게 묻고, 아니면 한 줄). 명령줄 인자로는 받지 않는다.
@@ -1351,6 +1354,7 @@ fn settings_body(
     );
     set("egress_nodes", args.egress_nodes.as_ref().map(list));
     set("notice", args.notice.as_ref().map(|n| json!(n)));
+    set("mcp_server", args.mcp_server.map(|b| json!(b)));
     for (name, on) in &args.redact {
         body["redaction"][name] = json!(on);
     }
@@ -1415,6 +1419,7 @@ fn print_settings(out: &mut dyn Write, s: &Value) -> std::io::Result<()> {
     writeln!(out, "max tokens: {}", text(&s["max_tokens"]))?;
     writeln!(out, "server fallback: {}", on_off(&s["server_fallback"]))?;
     writeln!(out, "tools: {}", joined(&s["tools"], "-"))?;
+    writeln!(out, "mcp server: {}", on_off(&s["mcp_server"]))?;
     writeln!(
         out,
         "redaction: {}",
@@ -3124,6 +3129,7 @@ mod tests {
              max tokens: 16000\n\
              server fallback: on\n\
              tools: inventory, metrics\n\
+             mcp server: off\n\
              redaction: free_text=truncate ip=on mac=on names=off users=on\n\
              limits: daily_tokens_per_user=2000000 max_calls=12\n\
              retention days: 30\n\

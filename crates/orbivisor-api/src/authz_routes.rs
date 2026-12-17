@@ -240,6 +240,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/ai/proposals/{id}/approve", Root(AssistantUse)),
     ("POST", "/ai/proposals/{id}/reject", Root(AssistantUse)),
     ("GET", "/ai/usage", Root(AssistantUse)),
+    // MCP 서버(계획 125-2): `assistant.use` + 처리기가 토큰만 받는다. 도구는 그 주체로 보통 API를 부르므로 그 규칙이 다시 적용된다.
+    ("POST", "/mcp", Root(AssistantUse)),
     // 지표: 노드·클러스터는 루트 읽기, VM·풀은 그 객체
     ("GET", "/nodes/{key}/metrics", Read(Node)),
     ("GET", "/metrics/nodes", Root(ClusterRead)),

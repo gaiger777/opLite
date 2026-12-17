@@ -100,6 +100,7 @@ fn pinned(spec: &AiAssistantSpec) -> AiAssistantSpec {
         ca_pem: None,
         egress_nodes: Vec::new(),
         notice: None,
+        mcp_server: false,
         ..spec.clone()
     }
 }
@@ -832,6 +833,8 @@ pub struct AiService {
     model_client: Mutex<Option<Arc<dyn ModelClient>>>,
     /// 제안이 사는 시간(시험이 줄인다)
     proposal_ttl: Mutex<Duration>,
+    /// MCP 서버의 토큰별 빠르기(계획 125-2)
+    pub(crate) mcp_rate: super::mcp_server::McpRate,
 }
 
 /// 대화가 있는 곳
@@ -984,6 +987,7 @@ impl AiService {
             client_config: Mutex::new(ClientConfig::default()),
             model_client: Mutex::new(None),
             proposal_ttl: Mutex::new(PROPOSAL_TTL),
+            mcp_rate: Default::default(),
         }
     }
 
@@ -1764,6 +1768,33 @@ impl AiService {
         Ok((id, turn))
     }
 
+    /// MCP 서버의 제안(계획 125-2): 토큰 없는 새 대화(그 사용자의 것 — MCP 클라이언트의 토큰은 이 대화를 다루지 못해
+    /// 제안을 승인할 수 없다)를 이 노드에 만들고 제안 하나를 둔다. 웹에는 "MCP: …" 질문 줄과 제안 카드가 보인다.
+    pub(crate) fn mcp_proposal(
+        &self,
+        principal: &Principal,
+        spec: &AiAssistantSpec,
+        draft: Draft,
+    ) -> Result<(Uuid, AiProposalView), String> {
+        let id = Uuid::now_v7();
+        let title = format!("MCP: {}", draft.target);
+        let conversation = self
+            .create(id, principal, spec, &title, None)
+            .map_err(|e| e.message)?;
+        let turn = conversation.next_turn();
+        conversation.emit(turn, AiEvent::TurnStart { turn });
+        conversation.emit(turn, AiEvent::User { text: title });
+        let view = conversation.add_proposal(turn, draft, self.proposal_ttl());
+        conversation.emit(
+            turn,
+            AiEvent::TurnEnd {
+                stop_reason: "end_turn".into(),
+            },
+        );
+        conversation.hold_file(false);
+        Ok((id, view?))
+    }
+
     fn create(
         &self,
         id: Uuid,
@@ -1827,7 +1858,7 @@ impl AiService {
 
     /// 새 대화를 시작해도 되나: 사용자당 대화 수(`limits.max_conversations_per_user` — 이 노드에 사는 것. 넘으면 409
     /// `ai_too_many_conversations`, 사용자가 옛 대화를 지운다)와 빠르기(1분에 [`CREATE_BURST`]개 — 429 `ai_busy`).
-    async fn may_create(&self, user: Uuid, limits: &AiLimits) -> Result<(), ApiError> {
+    pub(crate) async fn may_create(&self, user: Uuid, limits: &AiLimits) -> Result<(), ApiError> {
         let dir = self.dir.clone();
         let have = tokio::task::spawn_blocking(move || store::list(&dir, Some(user)).len())
             .await

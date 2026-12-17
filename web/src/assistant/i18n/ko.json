@@ -398,7 +398,8 @@
         "egress_nodes": "바깥에 연결할 노드",
         "notice": "공개 문구",
         "provider": "공급자",
-        "allow_http": "http 허용"
+        "allow_http": "http 허용",
+        "mcp_server": "MCP 서버"
       },
       "help": {
         "enabled": "켜면 질문과 답에 필요한 자료를 공급자에게 보냅니다. 꺼져 있으면 어떤 노드도 바깥에 연결하지 않습니다.",
@@ -416,7 +417,8 @@
         "provider": "답하는 모델의 공급자. 폐쇄망이면 OpenAI 호환(Ollama·vLLM 등)으로 로컬 모델을 씁니다.",
         "api_key_optional": "로컬 모델은 보통 키가 없습니다. 게이트웨이가 요구할 때만 넣으세요.",
         "base_url_local": "/v1까지 넣습니다. 예: http://127.0.0.1:11434/v1 (Ollama)",
-        "allow_http": "켜면 http 주소를 받습니다. 루프백·사설 IP만 되고, API 키는 루프백에만 보냅니다."
+        "allow_http": "켜면 http 주소를 받습니다. 루프백·사설 IP만 되고, API 키는 루프백에만 보냅니다.",
+        "mcp_server": "API 토큰을 가진 MCP 클라이언트가 이 클러스터를 도우미의 읽기 도구로 봅니다. 토큰 주인의 권한만큼 보고, 바꾸기는 제안만 되어 웹에서 사람이 승인합니다."
       },
       "key": {
         "stored": "저장됨",
@@ -516,7 +518,12 @@
       "base": {
         "required": "없음 — 넣어야 함"
       },
-      "keyDroppedHint": "주소·공급자를 바꾸면 새 키를 넣지 않는 한 저장된 키는 지워집니다."
+      "keyDroppedHint": "주소·공급자를 바꾸면 새 키를 넣지 않는 한 저장된 키는 지워집니다.",
+      "mcp": {
+        "title": "MCP",
+        "endpoint": "주소",
+        "endpointHelp": "MCP 클라이언트에 이 주소와 API 토큰(Authorization: Bearer)을 넣습니다. 로그인 세션으로는 부를 수 없습니다."
+      }
     },
     "warning": {
       "vm_force_stop": "VM을 바로 강제로 끕니다(전원을 뽑는 것과 같음). 게스트에서 저장하지 않은 자료는 잃습니다.",
