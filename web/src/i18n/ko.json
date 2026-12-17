@@ -429,7 +429,7 @@
     "keyProvidersKeywords": "암호화, encryption, KMS, KMIP, 디스크 키, 복구 키, LUKS",
     "securityBaseline": "보안 점검",
     "securityBaselineKeywords": "보안 기준, security baseline, 강화, 점수, 잠금, 준수",
-    "activityAll": "시간줄",
+    "activityAll": "전체 활동",
     "settingsUpdates": "업데이트",
     "settingsHa": "고가용성",
     "settingsResources": "자원·CPU",
@@ -7269,7 +7269,7 @@
     "sdnSetUp": "SDN 설정하기"
   },
   "activity": {
-    "intro": "작업·설정 변경·요청을 한 시간줄로 봅니다. 줄을 누르면 자세한 것이 옆에, 탭마다 원래 기록 전체가 있습니다.",
+    "intro": "작업·설정 변경·요청을 한 목록에 시간순으로 봅니다. 줄을 누르면 자세한 것이 옆에, 탭마다 원래 기록 전체가 있습니다.",
     "when": "언제",
     "kind": "종류",
     "what": "무엇",
