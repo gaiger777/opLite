@@ -382,3 +382,5 @@
 1 23925dfa1cea1a2277bae589ea14302cf50dc5e2804ae77a43b813af7549a240
 # 계획 125-3: AiAssistantSpec mcp_servers·mcp_secrets(비면 빠짐 — 기능 ai-mcp-client로 막음) → 같은 번호
 1 eaab192de35f189c2f2538ef068c94cc48107a1e6680277d460a7367ebff6a42
+# 계획 125-3: 보기 AiDisclosure mcp_servers(비면 빠짐, 저장하지 않음) → 같은 번호
+1 8f6882dadbf5859ddda0a8fb4a9a5f474a3cbfb575c715269e97ff2831fa7e37
