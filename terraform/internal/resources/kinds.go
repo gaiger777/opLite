@@ -230,6 +230,7 @@ var Kinds = []*Kind{
 		Excluded: map[string]string{
 			"base":       "linked-clone base (server field)",
 			"encryption": "disk encryption keys are server-managed (create encrypted with `orbivisorctl volume create --encrypt`)",
+			"shared":     "multi-attach disks are turned on with `orbivisorctl volume share` (checks the VMs using the volume)",
 		},
 	},
 	{
