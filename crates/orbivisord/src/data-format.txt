@@ -360,3 +360,5 @@
 1 0fee0d35de6170cb18087105a21e7db6b6ab3658e4b2533ff3ffafc7fae5f7e7
 # 계획 119: 설정 licenses(라이선스 키 목록, 기능 license-keys로 막힘 — 비면 안 씀), 라이선스 API 응답 스키마 — 옛 판이 그대로 읽음
 1 7b5fab9e35e9d479700067c79d89db1086a086a3fa2861afc466205909a5ec17
+# 계획 123: 자원 종류 Pdu(스마트 PDU 등록·상태), PowerMeterConfig.outlets, 원천 pdu, NodePowerInfo.pdu_check, 깨우기 방법 pdu — 모두 기능 pdu-power로 막힘(새 칸은 기본값) → 같은 번호
+1 1bf98e626aa7d14af7b18c4ae8b4c371e3ffa66731dfa61e8fae29d5b90a1d6a

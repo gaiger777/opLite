@@ -726,6 +726,31 @@ impl Peer for PeerService {
         Ok(Response::new(result))
     }
 
+    async fn pdu_power(
+        &self,
+        req: Request<orbivisor_types::pdu::PduPowerReading>,
+    ) -> Result<Response<crate::wire::Empty>, Status> {
+        let from = self.authorize(&req)?;
+        // PDU를 읽는 것은 리더뿐이다 — 다른 구성원이 보낸 값은 받지 않는다(계획 123 보안 검토).
+        if self.cluster.members().leader != Some(from) {
+            return Err(Status::permission_denied(
+                "only the leader sends PDU readings",
+            ));
+        }
+        let source = self
+            .hardware
+            .clone()
+            .ok_or_else(|| Status::unimplemented("this node does not watch its hardware"))?;
+        let reading = req.into_inner();
+        if !reading.plausible() {
+            return Err(Status::invalid_argument("the PDU reading is out of range"));
+        }
+        self.offload(async move { source.pdu_power(reading).await })
+            .await?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(()))
+    }
+
     async fn read_history(
         &self,
         req: Request<HistoryRequest>,

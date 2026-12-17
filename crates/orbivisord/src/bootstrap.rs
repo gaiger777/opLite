@@ -1493,6 +1493,7 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "pdu-power",
             ])
         );
         update_node_status(&cluster, |status| {
@@ -1608,6 +1609,7 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "pdu-power",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -1742,6 +1744,7 @@ pub(crate) mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "pdu-power",
             ])
         );
         cluster.shutdown().await.unwrap();
@@ -2055,6 +2058,7 @@ pub(crate) mod tests {
                     "ha-flap",
                     "cluster-upgrade",
                     "license-keys",
+                    "pdu-power",
                 ]),
                 cluster_addresses: vec!["10.0.0.9:8007".into()],
                 started_at: Some(process_started_at()),

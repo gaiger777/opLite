@@ -330,6 +330,8 @@ pub fn is_account_kind(kind: Kind) -> bool {
             | Kind::Session
             | Kind::NodeFence
             | Kind::NodeHardware
+            // 계획 123: PDU 읽기·쓰기 자격 증명
+            | Kind::Pdu
             | Kind::AiAssistant
             | Kind::NotificationTarget
             | Kind::Grant
@@ -886,6 +888,7 @@ mod tests {
                 | Kind::Session
                 | Kind::NodeFence
                 | Kind::NodeHardware
+                | Kind::Pdu
                 | Kind::AiAssistant
                 | Kind::NotificationTarget
                 | Kind::Grant

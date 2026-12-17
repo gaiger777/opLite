@@ -105,6 +105,8 @@ mod overcommit_api;
 #[cfg(test)]
 mod overcommit_equivalence;
 pub mod ovn_sync;
+pub mod pdu;
+pub mod pdus;
 mod permissions;
 pub mod placement;
 mod placement_api;
@@ -772,6 +774,11 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         ))
         .routes(routes!(vmware_sources::check_source))
         .routes(routes!(vmware_sources::source_inventory))
+        // 스마트 PDU(계획 123 §9)
+        .routes(routes!(pdus::list_pdus, pdus::create_pdu))
+        .routes(routes!(pdus::probe_pdu))
+        .routes(routes!(pdus::get_pdu, pdus::put_pdu, pdus::delete_pdu))
+        .routes(routes!(pdus::test_pdu))
         // ACME 인증서(계획 73 §13)
         .routes(routes!(acme::api::list_accounts, acme::api::create_account))
         .routes(routes!(

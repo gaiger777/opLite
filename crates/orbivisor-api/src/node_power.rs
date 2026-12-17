@@ -155,6 +155,17 @@ pub async fn put_power_settings(
             node.name
         )));
     }
+    // 깨우기 방법 `pdu`(계획 123 §8): 콘센트를 켜고 끄므로 관리자만, 매핑한 콘센트의 PDU 모두에 쓰기 자격 증명이 있어야 한다.
+    if spec.wake.contains(&WakeMethod::Pdu) {
+        state.authorize(
+            &principal,
+            Action::Write,
+            orbivisor_types::resource::Kind::Pdu,
+        )?;
+        require_feature(&state.cluster, orbivisor_types::node::PDU_POWER)?;
+        crate::pdu::can_switch(&state, node.id)
+            .map_err(|e| ApiError::bad_request(format!("wake pdu: {e}")))?;
+    }
     // 옛 노드는 이 종류의 로그 항목을 풀지 못한다.
     require_feature(&state.cluster, DPM)?;
     match stored(&state, node.id)? {
@@ -806,6 +817,20 @@ async fn attempt(state: &AppState, node: &Node, index: usize) -> Result<Task, Ap
             };
             record(state, op, node.id, state.node, result.err()).await?
         }
+        WakeMethod::Pdu => {
+            let result = crate::pdu::switch_node(
+                state,
+                node,
+                crate::pdu::OutletAction::Wake,
+                by_str(power.status.by.unwrap_or(PowerBy::Manual)),
+            )
+            .await;
+            let op = TaskOp::NodeWake {
+                method: WakeKind::Pdu,
+                wol: None,
+            };
+            record(state, op, node.id, state.node, result.err()).await?
+        }
         WakeMethod::Command { on, status } => {
             let m = FenceMethod::Command(CommandFence {
                 off: String::new(),
@@ -1035,6 +1060,18 @@ pub(crate) async fn power_sequence_with(
                 self::target(&target),
                 format!("{by}: in standby"),
             ));
+            // 깨우기 방법에 PDU가 있으면 콘센트를 끈다(계획 123 §8 — 잠금 확인 뒤). 못 끄면 감사에 남기고 넘어간다(깨우기가
+            // 끄고 켜기로 다시 한다).
+            if power.spec.wake.iter().any(|w| matches!(w, WakeMethod::Pdu))
+                && let Err(e) =
+                    crate::pdu::switch_node(state, &target, crate::pdu::OutletAction::Cut, by).await
+            {
+                state.audit.record(system_entry(
+                    "pdu.outlet",
+                    self::target(&target),
+                    format!("{by}: outlets left on ({e})"),
+                ));
+            }
         }
         PowerPhase::Active if from != PowerPhase::Active => {
             let why = next.last_error.clone().unwrap_or_else(|| "back".into());

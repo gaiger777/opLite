@@ -1272,6 +1272,29 @@ impl Peers {
         }
     }
 
+    /// 노드 `node`(첫 링크 `addr`)에 리더가 읽은 PDU 전력을 보낸다(계획 123 §6). 그 노드가 이 RPC를 모르면 None이다.
+    pub async fn pdu_power(
+        &self,
+        node: NodeId,
+        addr: &str,
+        reading: orbivisor_types::pdu::PduPowerReading,
+        timeout: Duration,
+    ) -> Result<Option<()>, Status> {
+        let reply = self
+            .send_bulk(addr, |mut client| {
+                let mut req = Request::new(reading);
+                req.set_timeout(timeout);
+                addressed(&mut req, Some(node));
+                async move { within(timeout, client.pdu_power(req)).await }
+            })
+            .await;
+        match reply {
+            Ok(_) => Ok(Some(())),
+            Err(s) if s.code() == Code::Unimplemented => Ok(None),
+            Err(s) => Err(s),
+        }
+    }
+
     /// Raft 구성원 `node`(첫 링크 `addr`)에서 설정 이력을 읽는다(계획 73 — 관찰 노드의 API가 쓴다). 그 노드가 이 RPC를
     /// 모르면(옛 노드) None이다.
     pub async fn read_history(

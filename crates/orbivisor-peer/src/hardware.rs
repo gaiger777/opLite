@@ -4,6 +4,7 @@
 
 use async_trait::async_trait;
 use orbivisor_types::hardware::{BmcTest, HardwareLive};
+use orbivisor_types::pdu::PduPowerReading;
 use serde::{Deserialize, Serialize};
 
 /// 지금 값 읽기(값 없음). 수집기가 캐시한 값을 돌려준다(새로 읽지 않는다).
@@ -22,4 +23,10 @@ pub trait HardwareSource: Send + Sync {
 
     /// 저장된 설정의 BMC를 한 번 읽는다(읽기 작업과 같은 자물쇠). BMC 설정이 없으면 오류다(`failed_precondition`).
     async fn test_bmc(&self) -> Result<BmcTest, String>;
+
+    /// 리더가 읽은 이 노드의 PDU 전력(계획 123 §6)을 전력 캐시에 넣는다. 전력 수집기가 없으면 오류다(`failed_precondition`).
+    async fn pdu_power(&self, reading: PduPowerReading) -> Result<(), String> {
+        let _ = reading;
+        Err("this node does not take PDU power".into())
+    }
 }

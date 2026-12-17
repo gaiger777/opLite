@@ -750,6 +750,14 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
         Root(ClusterAdmin),
     ),
     ("GET", "/vmware-sources/{key}/inventory", Root(VmCreate)),
+    // 스마트 PDU(계획 123): 자격 증명을 들어 읽기·바꾸기 모두 `cluster.admin`
+    ("GET", "/pdus", Root(ClusterAdmin)),
+    ("POST", "/pdus", Root(ClusterAdmin)),
+    ("POST", "/pdus/probe", Root(ClusterAdmin)),
+    ("GET", "/pdus/{key}", Root(ClusterAdmin)),
+    ("PUT", "/pdus/{key}", Root(ClusterAdmin)),
+    ("DELETE", "/pdus/{key}", Root(ClusterAdmin)),
+    ("POST", "/pdus/{key}/test", Root(ClusterAdmin)),
     // 계획 73: ACME 계정·DNS 공급자·인증서(루트 — 읽기는 가린 보기)
     ("GET", "/acme-accounts", Root(ClusterRead)),
     ("POST", "/acme-accounts", Root(ClusterAdmin)),

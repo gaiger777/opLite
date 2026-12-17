@@ -79,7 +79,7 @@ impl Authorizer for RoleAuthorizer {
 
     fn check(&self, principal: &Principal, action: Action, kind: Kind) -> bool {
         // 계정과 비밀을 담은 종류(전원 끄기 펜싱의 BMC 비밀번호, 알림 대상의 SMTP 비밀번호·webhook 토큰, 2FA 비밀,
-        // 누가 무엇을 받았는지 담은 grant·그룹)는 admin만 읽는다.
+        // 누가 무엇을 받았는지 담은 grant·그룹, 스마트 PDU의 SNMP·Redfish 계정)는 admin만 읽는다.
         let account = matches!(
             kind,
             Kind::User
@@ -94,6 +94,7 @@ impl Authorizer for RoleAuthorizer {
                 | Kind::Grant
                 | Kind::Group
                 | Kind::TwoFactor
+                | Kind::Pdu
         );
         match principal.role {
             Role::Admin => true,

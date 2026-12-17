@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use orbivisor_types::hardware::{MAX_REASON, clip};
 use orbivisor_types::node::{InterfaceKind, NodeSpec};
+use orbivisor_types::pdu::{MismatchWatch, PduPowerReading, judge_pdu};
 use orbivisor_types::power::{
     NodePowerInfo, PowerCandidate, PowerLive, PowerMeterConfig, PowerSource, PowerSourceLive,
-    WolPort, learn_idle, model_watts, pick_source,
+    STALE_FACTOR, WolPort, learn_idle, model_watts, pick_source,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -223,6 +224,8 @@ pub struct PowerCache {
     pub wol: Vec<WolPort>,
     /// 늘 이 W(모델 원천 — 시험 빌드 `[test] power_w`)
     pub fixed_w: Option<f64>,
+    /// PDU 매핑 확인(계획 123 §7 — 5분 이어진 어긋남만)
+    pdu_watch: MismatchWatch,
 }
 
 impl PowerCache {
@@ -241,6 +244,32 @@ impl PowerCache {
         let m = self.values.entry(source).or_default();
         m.watts = watts.filter(|(w, _)| w.is_finite() && *w > 0.0);
         m.error = error.map(|e| clip(e, MAX_REASON));
+    }
+
+    /// 리더가 보낸 PDU 전력(계획 123 §6)을 두고 다른 측정 원천과 견준다(§7). 콘센트 매핑이 없으면 받지 않는다.
+    pub fn pdu(&mut self, reading: PduPowerReading) -> Result<(), String> {
+        if self.config.outlets.is_empty() {
+            return Err("this node has no PDU outlets".into());
+        }
+        let now = Instant::now();
+        let at = now
+            .checked_sub(Duration::from_millis(reading.age_ms))
+            .unwrap_or(now);
+        self.set_at(PowerSource::Pdu, Some((reading.watts, at)), None);
+        // 견줄 값: 오래되지 않은 다른 측정 원천(RAPL은 덧셈 없이)
+        let others: Vec<(PowerSource, f64)> = self
+            .values
+            .iter()
+            .filter(|(s, _)| **s != PowerSource::Pdu && !matches!(s, PowerSource::Model))
+            .filter_map(|(s, m)| {
+                let (w, at) = m.watts?;
+                let age = now.saturating_duration_since(at).as_secs();
+                (age <= STALE_FACTOR * s.interval_s()).then_some((*s, w))
+            })
+            .collect();
+        self.pdu_watch
+            .observe(super::unix_now(), judge_pdu(Some(reading.watts), &others));
+        Ok(())
     }
 
     /// 이 노드가 이 원천을 시도하지 않는다(장치·설정 없음).
@@ -270,6 +299,10 @@ impl PowerCache {
 
     /// 표본 하나: 모델 값을 CPU 사용률로 고치고 원천을 골라 돌려준다. 측정 원천 값은 유휴 배우기에 넣는다.
     pub fn sample(&mut self, cpu: Option<f64>) -> Option<PowerNow> {
+        if self.config.outlets.is_empty() && self.values.contains_key(&PowerSource::Pdu) {
+            self.clear(PowerSource::Pdu);
+            self.pdu_watch.reset();
+        }
         match (self.config.model(), cpu) {
             _ if self.fixed_w.is_some() => self.set(PowerSource::Model, self.fixed_w, None),
             (Some((idle, max)), Some(cpu)) => {
@@ -340,6 +373,7 @@ impl PowerCache {
             idle_w,
             idle_learned,
             wol: self.wol.clone(),
+            pdu_check: self.pdu_watch.current().cloned(),
         }
     }
 
@@ -390,6 +424,7 @@ pub fn changed(stored: Option<&NodePowerInfo>, now: &NodePowerInfo) -> bool {
         || old.sources != now.sources
         || old.idle_learned != now.idle_learned
         || old.wol != now.wol
+        || old.pdu_check != now.pdu_check
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -773,6 +808,7 @@ mod tests {
             idle_w: Some(100),
             max_w: Some(300),
             rapl_overhead_w: None,
+            outlets: vec![],
         };
         let now = c.sample(Some(50.0)).unwrap();
         assert_eq!((now.source, now.watts), (PowerSource::Model, 200.0));
@@ -784,6 +820,34 @@ mod tests {
                 .iter()
                 .any(|s| s.source == PowerSource::BmcRedfish && s.watts == Some(300.0))
         );
+    }
+
+    /// 계획 123: 리더가 보낸 PDU 값은 콘센트가 매핑된 노드만 받고, auto 차례의 맨 앞이며, 매핑을 지우면 사라진다
+    #[tokio::test(start_paused = true)]
+    async fn pdu_readings_come_first_and_need_mapped_outlets() {
+        let reading = PduPowerReading {
+            watts: 215.0,
+            age_ms: 1000,
+            outlets: 2,
+        };
+        let mut c = PowerCache::default();
+        assert!(c.pdu(reading).is_err());
+        c.config.outlets = vec![orbivisor_types::pdu::OutletRef {
+            pdu: "rack1-a".into(),
+            outlet: "1".into(),
+        }];
+        c.set(PowerSource::BmcRedfish, Some(230.0), None);
+        c.pdu(reading).unwrap();
+        let now = c.sample(None).unwrap();
+        assert_eq!((now.source, now.watts), (PowerSource::Pdu, 215.0));
+        assert!(!now.estimated);
+        // 맞는 값이면 어긋남이 없다
+        assert_eq!(c.info().pdu_check, None);
+        // 매핑을 지우면 PDU 값을 버리고 BMC로
+        c.config.outlets.clear();
+        let now = c.sample(None).unwrap();
+        assert_eq!(now.source, PowerSource::BmcRedfish);
+        assert!(!c.info().sources.contains(&PowerSource::Pdu));
     }
 
     /// 유휴는 전력 기록의 Min30 칸으로 배우고(측정 원천일 때만), 설정이 있으면 설정 값
@@ -821,6 +885,7 @@ mod tests {
             idle_w: Some(100),
             idle_learned: true,
             wol: vec![],
+            pdu_check: None,
         };
         assert!(changed(None, &a));
         // 원천도 유휴도 없으면(WoL만) 처음 쓰지 않는다

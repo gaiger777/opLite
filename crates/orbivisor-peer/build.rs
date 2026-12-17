@@ -165,6 +165,12 @@ fn main() {
             "orbivisor_types::hardware::BmcTest",
         ))
         .method(json(
+            "pdu_power",
+            "PduPower",
+            "orbivisor_types::pdu::PduPowerReading",
+            "crate::wire::Empty",
+        ))
+        .method(json(
             "read_history",
             "ReadHistory",
             "crate::history::HistoryRequest",

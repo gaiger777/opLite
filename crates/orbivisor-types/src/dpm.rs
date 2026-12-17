@@ -96,6 +96,8 @@ pub enum WakeMethod {
         /// 첫 줄에 `on`이나 `off`를 찍는다.
         status: String,
     },
+    /// 이 노드의 스마트 PDU 콘센트를 켠다(계획 123 — 대기에 들어갈 때 끈다). 매핑한 PDU 모두에 제어 자격 증명이 있어야 한다.
+    Pdu,
 }
 
 impl WakeMethod {
@@ -104,6 +106,7 @@ impl WakeMethod {
             WakeMethod::Wol { .. } => WakeKind::Wol,
             WakeMethod::Bmc => WakeKind::Bmc,
             WakeMethod::Command { .. } => WakeKind::Command,
+            WakeMethod::Pdu => WakeKind::Pdu,
         }
     }
 }
@@ -116,6 +119,8 @@ pub enum WakeKind {
     Wol,
     Bmc,
     Command,
+    /// 스마트 PDU 콘센트(계획 123)
+    Pdu,
 }
 
 /// DPM 넣기/빼기
@@ -172,7 +177,7 @@ impl NodePowerSpec {
                         }
                     }
                 }
-                WakeMethod::Bmc => {}
+                WakeMethod::Bmc | WakeMethod::Pdu => {}
                 WakeMethod::Command { on, status } => {
                     command(n, "on", on)?;
                     command(n, "status", status)?;
@@ -201,7 +206,7 @@ fn command(n: usize, field: &'static str, value: &str) -> Result<(), NodePowerEr
 /// 같은 길을 두 번 적었나: BMC 둘, 같은 MAC의 WoL 둘, 같은 켜기 명령 둘
 fn same_method(a: &WakeMethod, b: &WakeMethod) -> bool {
     match (a, b) {
-        (WakeMethod::Bmc, WakeMethod::Bmc) => true,
+        (WakeMethod::Bmc, WakeMethod::Bmc) | (WakeMethod::Pdu, WakeMethod::Pdu) => true,
         (WakeMethod::Wol { mac: x, .. }, WakeMethod::Wol { mac: y, .. }) => {
             parse_mac(x).is_some() && parse_mac(x) == parse_mac(y)
         }

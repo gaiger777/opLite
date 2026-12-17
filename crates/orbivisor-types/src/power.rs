@@ -21,6 +21,8 @@ pub const MIN_IDLE_CELLS: usize = 48;
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PowerSource {
+    /// 스마트 랙 PDU 콘센트(계획 123) — 리더가 PDU를 읽어 보낸다. 매핑한 콘센트의 합(이중 전원)
+    Pdu,
     /// BMC Redfish — 노드 전체(PSU 입력)
     BmcRedfish,
     /// BMC IPMI over LAN — `dcmi power reading`, 없으면 SDR W 센서
@@ -36,7 +38,8 @@ pub enum PowerSource {
 }
 
 impl PowerSource {
-    pub const ALL: [PowerSource; 6] = [
+    pub const ALL: [PowerSource; 7] = [
+        PowerSource::Pdu,
         PowerSource::BmcRedfish,
         PowerSource::BmcIpmi,
         PowerSource::IpmiInband,
@@ -47,6 +50,7 @@ impl PowerSource {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            PowerSource::Pdu => "pdu",
             PowerSource::BmcRedfish => "bmc_redfish",
             PowerSource::BmcIpmi => "bmc_ipmi",
             PowerSource::IpmiInband => "ipmi_inband",
@@ -62,9 +66,10 @@ impl PowerSource {
     }
 
     /// 노드가 이 원천을 읽는 간격(초, 설계 §4.1). BMC는 60초(BMC 요청 예산), 호스트 안 IPMI는 30초, 파일 원천·모델은
-    /// 표본마다(5초).
+    /// 표본마다(5초). PDU는 리더가 15~30초마다 보낸다(계획 123 — 90초 넘으면 다음 원천).
     pub fn interval_s(self) -> u64 {
         match self {
+            PowerSource::Pdu => 30,
             PowerSource::BmcRedfish | PowerSource::BmcIpmi => 60,
             PowerSource::IpmiInband => 30,
             PowerSource::HwmonMeter | PowerSource::Rapl | PowerSource::Model => 5,
@@ -80,6 +85,8 @@ impl PowerSource {
 pub enum PowerSourceSetting {
     #[default]
     Auto,
+    /// 스마트 PDU 콘센트만(계획 123 — `outlets`가 있어야 한다)
+    Pdu,
     Bmc,
     IpmiInband,
     Hwmon,
@@ -98,6 +105,7 @@ impl PowerSourceSetting {
         use PowerSource as S;
         match self {
             PowerSourceSetting::Auto => true,
+            PowerSourceSetting::Pdu => source == S::Pdu,
             PowerSourceSetting::Bmc => matches!(source, S::BmcRedfish | S::BmcIpmi),
             PowerSourceSetting::IpmiInband => source == S::IpmiInband,
             PowerSourceSetting::Hwmon => source == S::HwmonMeter,
@@ -129,6 +137,11 @@ pub struct PowerMeterConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
     pub rapl_overhead_w: Option<u32>,
+    /// 이 노드에 전원을 주는 스마트 PDU 콘센트(계획 123, 1~8 — 이중 전원이면 둘 다, W는 합). 비면 쓰지 않아 옛 바이트 그대로이고,
+    /// 옛 노드는 이 칸을 거절하므로 모든 노드가 `pdu-power`를 알 때만 받는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "openapi", schema(default))]
+    pub outlets: Vec<crate::pdu::OutletRef>,
 }
 
 impl PowerMeterConfig {
@@ -152,6 +165,10 @@ impl PowerMeterConfig {
         }
         if self.source == PowerSourceSetting::Model && self.model().is_none() {
             return Err("power.source model needs power.idle_w and power.max_w".into());
+        }
+        crate::pdu::validate_outlets(&self.outlets)?;
+        if self.source == PowerSourceSetting::Pdu && self.outlets.is_empty() {
+            return Err("power.source pdu needs power.outlets".into());
         }
         Ok(())
     }
@@ -199,6 +216,10 @@ pub struct NodePowerInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "openapi", schema(default))]
     pub wol: Vec<WolPort>,
+    /// PDU 콘센트 값이 이 노드의 다른 원천과 5분 넘게 크게 어긋남(계획 123 — 잘못 꽂은 콘센트). 어긋남이 시작·끝날 때만 바뀐다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(nullable = false, default))]
+    pub pdu_check: Option<crate::pdu::PduMismatch>,
 }
 
 /// 원천 하나의 지금 값(노드 사이 RPC `ReadHardware` 답의 `power`)
@@ -405,6 +426,9 @@ mod tests {
     #[test]
     fn sources_keep_their_order_and_names() {
         assert!(PowerSource::BmcRedfish < PowerSource::Model);
+        // 계획 123: PDU가 맨 앞이다.
+        assert!(PowerSource::Pdu < PowerSource::BmcRedfish);
+        assert!(!PowerSource::Pdu.estimated());
         let names: Vec<String> = PowerSource::ALL
             .iter()
             .map(|s| {
@@ -418,6 +442,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "pdu",
                 "bmc_redfish",
                 "bmc_ipmi",
                 "ipmi_inband",
@@ -444,6 +469,15 @@ mod tests {
             c(Model, 200.0, 0),
         ];
         assert_eq!(pick_source(&all, Set::Auto).unwrap().source, BmcRedfish);
+        // 계획 123: PDU 값이 있으면 먼저, 90초(3 × 30) 넘으면 BMC로
+        let with_pdu = [c(Pdu, 310.0, 25), c(BmcRedfish, 300.0, 30)];
+        assert_eq!(pick_source(&with_pdu, Set::Auto).unwrap().source, Pdu);
+        let stale_pdu = [c(Pdu, 310.0, 91), c(BmcRedfish, 300.0, 30)];
+        assert_eq!(
+            pick_source(&stale_pdu, Set::Auto).unwrap().source,
+            BmcRedfish
+        );
+        assert_eq!(pick_source(&stale_pdu, Set::Pdu), None);
         // BMC 값이 180초(3 × 60) 넘게 오래됨 → RAPL
         let stale = [c(BmcRedfish, 300.0, 181), c(Rapl, 120.0, 5)];
         assert_eq!(pick_source(&stale, Set::Auto).unwrap().source, Rapl);
@@ -591,6 +625,7 @@ mod tests {
             idle_w: Some(90),
             max_w: Some(400),
             rapl_overhead_w: Some(60),
+            outlets: Vec::new(),
         };
         assert!(ok.validate().is_ok());
         assert_eq!(ok.model(), Some((90.0, 400.0)));
@@ -636,7 +671,21 @@ mod tests {
             serde_json::from_value(json!({ "source": "ipmi_inband", "rapl_overhead_w": 40 }))
                 .unwrap();
         assert_eq!(c.source, PowerSourceSetting::IpmiInband);
-        assert!(serde_json::from_value::<PowerMeterConfig>(json!({ "source": "pdu" })).is_err());
+        assert!(serde_json::from_value::<PowerMeterConfig>(json!({ "source": "nope" })).is_err());
+        // 계획 123: 원천 pdu는 콘센트가 있어야 하고, 콘센트는 검사된다.
+        let pdu: PowerMeterConfig = serde_json::from_value(json!({ "source": "pdu" })).unwrap();
+        assert!(bad(pdu).contains("outlets"));
+        let pdu: PowerMeterConfig = serde_json::from_value(json!({
+            "source": "pdu", "outlets": [{ "pdu": "rack3-a", "outlet": "7" }, { "pdu": "rack3-b", "outlet": "7" }]
+        }))
+        .unwrap();
+        assert!(pdu.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(&pdu).unwrap()["outlets"][1]["pdu"],
+            "rack3-b"
+        );
+        assert!(PowerSourceSetting::Pdu.allows(PowerSource::Pdu));
+        assert!(!PowerSourceSetting::Pdu.allows(PowerSource::BmcRedfish));
     }
 
     #[test]
@@ -656,6 +705,7 @@ mod tests {
                 supported: true,
                 enabled: false,
             }],
+            pdu_check: None,
         };
         let v = serde_json::to_value(&info).unwrap();
         assert_eq!(v["source"], "rapl");

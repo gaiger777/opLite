@@ -246,6 +246,7 @@ struct Services {
     keys: orbivisor_api::KeyRingKeeper,
     /// 리더가 DPM대로 한가한 노드를 대기에 넣고 필요하면 깨운다(계획 93-6).
     power: orbivisor_api::PowerManager,
+    pdu: orbivisor_api::pdu::poller::PduPoller,
     /// ACME HTTP-01 리스너(`[api] http_listen`이 없으면 없다)
     http01: Option<orbivisor_api::acme::http01::Http01Server>,
     /// 리더가 SDN 네트워크를 OVN NB에 맞추고 지운 노드의 SB chassis를 지운다(계획 65).
@@ -348,6 +349,7 @@ impl Services {
         self.host_trust.shutdown().await;
         self.keys.shutdown().await;
         self.power.shutdown().await;
+        self.pdu.shutdown().await;
         if let Some(h) = self.http01 {
             h.shutdown().await;
         }
@@ -1412,6 +1414,10 @@ impl Member {
         let power = on(&rt.work, || {
             orbivisor_api::PowerManager::spawn(state.clone(), config.power_manager_config())
         });
+        // 스마트 PDU: 리더가 PDU를 읽어 노드에 전력을 보낸다(계획 123 §6).
+        let pdu = on(&rt.work, || {
+            orbivisor_api::pdu::poller::PduPoller::spawn(state.clone(), config.pdu_tick())
+        });
         let http01 = match http01_listener {
             Some(l) => Some(on(&rt.api, || {
                 orbivisor_api::acme::http01::Http01Server::spawn(
@@ -1546,6 +1552,7 @@ impl Member {
                 host_trust,
                 keys,
                 power,
+                pdu,
                 http01,
                 ovn_sync,
                 telemetry,

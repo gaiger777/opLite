@@ -126,11 +126,13 @@ pub enum Kind {
     AlertSilence,
     /// 클러스터 업그레이드 — 노드를 하나씩 비우고 올리고 되돌리는 조율(계획 118)
     ClusterUpgrade,
+    /// 스마트 랙 PDU — 콘센트 계량·제어(계획 123)
+    Pdu,
 }
 
 impl Kind {
     /// 모든 종류(선언 순서). 종류마다 도는 시험과 권한 표가 쓴다.
-    pub const ALL: [Kind; 63] = [
+    pub const ALL: [Kind; 64] = [
         Kind::Vm,
         Kind::StoragePool,
         Kind::Volume,
@@ -194,6 +196,7 @@ impl Kind {
         Kind::RecoveryCheck,
         Kind::AlertSilence,
         Kind::ClusterUpgrade,
+        Kind::Pdu,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -261,6 +264,7 @@ impl Kind {
             Kind::RecoveryCheck => "recovery-check",
             Kind::AlertSilence => "alert-silence",
             Kind::ClusterUpgrade => "cluster-upgrade",
+            Kind::Pdu => "pdu",
         }
     }
 
@@ -283,6 +287,8 @@ impl Kind {
             | Kind::NodeFence
             | Kind::NodeHardware
             | Kind::NodePower
+            // 계획 123: PDU 등록(비밀은 이력에서 가린다)
+            | Kind::Pdu
             | Kind::GpuPool
             | Kind::NodeGroup
             | Kind::KeyProvider
@@ -485,7 +491,7 @@ mod tests {
         assert_eq!(set.len(), Kind::ALL.len());
         assert_eq!(
             Kind::ALL.last().map(|k| k.as_str()),
-            Some("cluster-upgrade"),
+            Some("pdu"),
             "새 종류는 ALL 끝에도 더한다"
         );
         assert_eq!(Kind::parse("apply-set"), Some(Kind::ApplySet));
@@ -501,7 +507,7 @@ mod tests {
             .filter(|k| k.history_tracked())
             .map(Kind::as_str)
             .collect();
-        assert_eq!(tracked.len(), 37, "{tracked:?}");
+        assert_eq!(tracked.len(), 38, "{tracked:?}");
         for k in [
             "task",
             "session",

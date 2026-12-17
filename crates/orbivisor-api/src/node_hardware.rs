@@ -368,6 +368,7 @@ pub async fn put_hardware_settings(
     if spec.power.is_some() {
         require_feature(&state.cluster, POWER_METRICS)?;
     }
+    check_outlets(&state, &node, &spec)?;
     match old {
         Some(old) => {
             if spec != old.spec {
@@ -385,6 +386,37 @@ pub async fn put_hardware_settings(
     }
     let stored = stored_settings(&state, &node)?;
     Ok(Json(settings_view(&node, stored.as_ref(), fence.as_ref())))
+}
+
+/// PDU 콘센트 매핑(계획 123): 옛 노드는 모른다(`pdu-power`), PDU가 있어야 하고(400), 다른 노드의 콘센트면 409
+/// `outlet_in_use`.
+fn check_outlets(state: &AppState, node: &Node, spec: &NodeHardwareSpec) -> Result<(), ApiError> {
+    let Some(power) = &spec.power else {
+        return Ok(());
+    };
+    if power.outlets.is_empty() && power.source != orbivisor_types::power::PowerSourceSetting::Pdu {
+        return Ok(());
+    }
+    require_feature(&state.cluster, orbivisor_types::node::PDU_POWER)?;
+    let (_, pdus) = state.cluster.list::<orbivisor_types::pdu::PduSpec>()?;
+    let (_, others) = state.cluster.list::<NodeHardwareSpec>()?;
+    for o in &power.outlets {
+        if !pdus.iter().any(|p| p.name == o.pdu) {
+            return Err(ApiError::bad_request(format!(
+                "power.outlets: pdu {:?} does not exist",
+                o.pdu
+            )));
+        }
+        if let Some(other) = others.iter().find(|h| {
+            h.id != node.id && h.spec.power.as_ref().is_some_and(|p| p.outlets.contains(o))
+        }) {
+            return Err(ApiError::conflict(
+                "outlet_in_use",
+                format!("outlet {o} already powers node {:?}", other.name),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// 노드의 하드웨어 감시 설정을 지운다(기본값으로 — BMC를 읽지 않는다). 없으면 404.

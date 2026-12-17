@@ -36,6 +36,7 @@ mod migration;
 mod node_group;
 mod numa;
 mod output;
+mod pdu;
 mod power;
 mod recovery_check;
 mod routing;

@@ -977,6 +977,7 @@ pub const FEATURES: &[&str] = &[
     HA_FLAP,
     CLUSTER_UPGRADE,
     LICENSE_KEYS,
+    PDU_POWER,
 ];
 
 /// VM 사용 목록(계획 80): 노드 사이 지표 읽기의 범위 `vms`(VM 여럿을 한 번에). 옛 노드는 그 범위를 풀지 못하므로
@@ -1225,6 +1226,10 @@ pub const CLUSTER_UPGRADE: &str = "cluster-upgrade";
 /// 라이선스 키 목록(계획 119): 설정 `licenses`(여러 키, `opl2`), `/license/keys` 넣기·지우기, 옛 `PUT·DELETE /subscription`.
 /// 옛 노드는 새 칸이 든 설정을 풀지 못하므로 모든 노드가 알릴 때만 키 목록을 쓴다(409 `cluster_upgrading`).
 pub const LICENSE_KEYS: &str = "license-keys";
+/// 스마트 랙 PDU(계획 123): 종류 `Pdu`·`/pdus`, `NodeHardwareSpec.power.outlets`, 원천 `pdu`, 깨우기 방법 `pdu`, 노드 사이 RPC
+/// `PduPower`, `NodePowerInfo.pdu_check`. 옛 노드는 새 종류·칸·변형을 풀지 못하므로 모든 노드가 알릴 때만 받고(409
+/// `cluster_upgrading`), 리더는 그때만 PDU를 읽는다.
+pub const PDU_POWER: &str = "pdu-power";
 
 /// S3 저장소의 시점 되돌리기(계획 78 §4.2): Task `backup-store-recover`, 저장소 `protection`·`last_recover`. 옛 노드는
 /// 그 Task를 풀지 못하고 새 칸을 버리므로 모든 노드가 알릴 때만 Task를 만들고 칸을 쓴다(계획 78-3에서 알린다).
@@ -2053,6 +2058,7 @@ mod tests {
                 "ha-flap",
                 "cluster-upgrade",
                 "license-keys",
+                "pdu-power",
             ])
         );
         assert_eq!(serde_json::from_value::<NodeStatus>(json).unwrap(), status);
@@ -2337,11 +2343,18 @@ mod tests {
         assert!(FEATURES.contains(&CLUSTER_UPGRADE));
     }
 
-    /// 계획 119: 라이선스 키 목록은 `FEATURES` 끝에 알린다.
+    /// 계획 119: 라이선스 키 목록을 알린다.
     #[test]
     fn license_keys_feature() {
         assert_eq!(LICENSE_KEYS, "license-keys");
-        assert_eq!(FEATURES.last(), Some(&LICENSE_KEYS));
+        assert!(FEATURES.contains(&LICENSE_KEYS));
+    }
+
+    /// 계획 123: 스마트 PDU는 `FEATURES` 끝에 알린다.
+    #[test]
+    fn pdu_power_feature() {
+        assert_eq!(PDU_POWER, "pdu-power");
+        assert_eq!(FEATURES.last(), Some(&PDU_POWER));
     }
 
     /// 계획 107-1: 내장 DHCP 상태가 없으면 옛 노드 상태 그대로, 있으면 왕복한다(오류가 없으면 쓰지 않는다).
