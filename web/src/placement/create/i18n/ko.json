@@ -59,6 +59,48 @@
     "preset": {
       "spread": "둘을 다른 노드에(반드시)",
       "together": "되도록 같은 노드"
+    },
+    "preview": {
+      "clean_one": "지금 이 규칙이 고르는 VM {{count}}대는 모두 규칙에 맞습니다. 옮길 VM이 없습니다.",
+      "clean_other": "지금 이 규칙이 고르는 VM {{count}}대는 모두 규칙에 맞습니다. 옮길 VM이 없습니다.",
+      "breaking_one": "고르는 VM {{total}}대 가운데 {{count}}대가 지금 노드에서 이 규칙을 어깁니다(옮길 곳이 있는 것 {{moving}}대).",
+      "breaking_other": "고르는 VM {{total}}대 가운데 {{count}}대가 지금 노드에서 이 규칙을 어깁니다(옮길 곳이 있는 것 {{moving}}대).",
+      "soft": "{{at}} — 선호 규칙이라 벌점만 붙습니다(옮기지 않고, 다음에 놓을 때 피합니다).",
+      "stopped": "{{at}} — 꺼져 있습니다. 다음에 켤 때 규칙에 맞는 노드로 놓입니다.",
+      "move": {
+        "off": "{{at}} → {{to}}에 맞습니다(최적 배치가 꺼져 있어 손으로 옮깁니다).",
+        "recommend": "{{at}} → {{to}}(추천으로 나옵니다)",
+        "auto": "{{at}} → {{to}}(균형 조정기가 옮깁니다)"
+      },
+      "stays": "{{at}} — 그대로 둡니다: {{why}}.",
+      "why": {
+        "no_target": "규칙에 맞고 자리가 남는 노드가 없음",
+        "no_loads": "리더의 부하 요약을 읽지 못해 옮길 노드를 셈하지 못함",
+        "being moved by HA": "HA가 옮기는 중",
+        "busy with a task": "다른 작업 중",
+        "dedicated CPUs": "전용 CPU를 씀",
+        "hardware change not finished": "장치 바꾸기가 끝나지 않음",
+        "has disks on a node-local pool": "디스크가 노드 로컬 풀에 있음",
+        "kept together with other VMs by an affinity rule": "모으기 규칙으로 다른 VM과 묶임",
+        "migrated recently": "최근 1시간 안에 옮김",
+        "moved by the balancer recently": "균형 조정기가 최근에 옮김",
+        "moving to another cluster": "다른 클러스터로 옮기는 중",
+        "not placed": "노드가 정해지지 않음",
+        "not running": "꺼져 있음",
+        "pinned": "고정(균형 조정기가 옮기지 않음)",
+        "recovered by HA recently": "HA가 최근에 다시 켬",
+        "relocated by HA recently": "HA가 최근에 옮김",
+        "template": "템플릿"
+      },
+      "more": "그 밖 {{count}}대",
+      "mode": {
+        "off": "최적 배치 모드가 꺼짐이라 저장해도 저절로 옮기지 않습니다(인프라 › 가용성·배치 › 최적 배치에서 켭니다).",
+        "recommend": "저장하면 다음 회차(5분 안)에 최적 배치 화면의 추천으로 나옵니다.",
+        "auto": "저장하면 균형 조정기가 다음 회차(5분 안)에 라이브 마이그레이션으로 옮깁니다(한 번에 둘까지)."
+      },
+      "noLoads": "리더의 부하 요약을 읽지 못해 옮길 노드는 셈하지 않았습니다.",
+      "hidden_one": "볼 수 없는 VM {{count}}대도 이 규칙을 어깁니다.",
+      "hidden_other": "볼 수 없는 VM {{count}}대도 이 규칙을 어깁니다."
     }
   }
 }

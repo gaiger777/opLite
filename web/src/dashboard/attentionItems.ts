@@ -179,3 +179,40 @@ export function isSnoozed(user: string, id: string, now: number): boolean {
 export function snooze(user: string, id: string, now: number) {
   writeUserPref(user, snoozeKey(id), String(now + SNOOZE_MS));
 }
+
+/** 경보 줄을 만드는 데 쓰는 경보 칸(`AlertView`의 일부) */
+export interface AlertLike {
+  rule: string;
+  rule_name: string;
+  condition: string;
+  value?: number;
+  since: number;
+}
+
+/**
+ * 기본 안전 규칙(`default-…` — 리더가 깐 규칙)인지: 규칙 이름 대신 조건 종류의 말로 보인다(계획 120 §5 — "default-capacity-runway"는
+ * 읽히지 않는다).
+ */
+export function isDefaultRule(alert: AlertLike): boolean {
+  return alert.rule_name.startsWith("default-");
+}
+
+/**
+ * 같은 규칙의 경보를 한 묶음으로(계획 120 §5 — "용량 가득 예상 2곳"). 묶음 안은 들어온 순서 그대로, 묶음은 첫 경보가 나온 순서.
+ */
+export function groupAlerts<A extends AlertLike>(alerts: readonly A[]): A[][] {
+  const byRule = new Map<string, A[]>();
+  for (const a of alerts) {
+    const list = byRule.get(a.rule);
+    if (list) list.push(a);
+    else byRule.set(a.rule, [a]);
+  }
+  return [...byRule.values()];
+}
+
+/** 용량 가득 예상의 남은 날(값이 있을 때만 — 노드가 판단한 값, 화면은 셈하지 않는다) */
+export function runwayDays(alert: AlertLike): number | undefined {
+  return alert.condition === "capacity_runway" && alert.value !== undefined
+    ? Math.max(0, Math.round(alert.value))
+    : undefined;
+}

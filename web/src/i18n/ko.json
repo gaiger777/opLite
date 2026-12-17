@@ -6760,7 +6760,11 @@
       "laterOf": "{{name}} 나중에",
       "tile": "{{label}} {{value}}",
       "failedKind_one": "{{kind}} 실패 {{count}}건",
-      "failedKind_other": "{{kind}} 실패 {{count}}건"
+      "failedKind_other": "{{kind}} 실패 {{count}}건",
+      "daysLeft_one": "약 {{count}}일 남음",
+      "daysLeft_other": "약 {{count}}일 남음",
+      "alertGroup_one": "{{name}} {{count}}곳",
+      "alertGroup_other": "{{name}} {{count}}곳"
     },
     "more": "대시보드 메뉴",
     "setupAgain": "처음 설정 다시 보기",

@@ -111,6 +111,7 @@ export function Rail({
   onProblem,
   server,
   serverProblems = 0,
+  preview,
   bar,
   className,
 }: {
@@ -125,6 +126,8 @@ export function Rail({
   server?: ServerCheck<unknown>;
   /** 서버 확인이 찾은 문제 수 */
   serverProblems?: number;
+  /** 서버 확인 답의 미리보기(계획 120 — 흐름이 그림, 지난 답이면 흐림) */
+  preview?: { node: ReactNode; stale: boolean };
   /** 만들기 줄(좁은 화면은 밖의 고정 띠 — 없음) */
   bar?: ReactNode;
   className?: string;
@@ -156,6 +159,18 @@ export function Rail({
         {server && status && <ServerLine server={server} status={status} />}
         <ProblemList list={problems} text={text} onPick={onProblem} />
       </section>
+      {preview && (
+        <section
+          aria-labelledby={`${checks}-preview`}
+          data-stale={preview.stale ? "" : undefined}
+          className={cn("flex min-w-0 flex-col gap-1.5", preview.stale && "opacity-50")}
+        >
+          <h2 id={`${checks}-preview`} className="text-xs font-medium text-muted-foreground">
+            {t("composer.check.preview")}
+          </h2>
+          {preview.node}
+        </section>
+      )}
       {bar}
     </aside>
   );

@@ -120,7 +120,8 @@
       "problems_one": "Server check: {{count}} problem.",
       "problems_other": "Server check: {{count}} problems.",
       "forbidden": "You may not create this here.",
-      "held": "The server check is waiting."
+      "held": "The server check is waiting.",
+      "preview": "Preview"
     },
     "create": {
       "creating": "Creating…",

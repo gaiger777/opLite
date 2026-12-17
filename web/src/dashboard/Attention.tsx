@@ -8,17 +8,20 @@ import { useList, useSubscription } from "@/api/live";
 import type { Task } from "@/api/types";
 import { usePrincipal } from "@/auth/AuthProvider";
 import { usePermissions } from "@/auth/usePermissions";
-import { alertPhase, subjectText, useAlerts } from "@/alerts/alerts";
-import { severityTone } from "@/alerts/severity";
+import { alertPhase, type AlertView, subjectText, useAlerts } from "@/alerts/alerts";
+import { SEVERITIES, severityTone } from "@/alerts/severity";
 import { Button } from "@/components/ui/button";
 import {
   ATTENTION_ID,
   type AttentionItem,
   type AttentionTone,
   bundleFailures,
+  groupAlerts,
   groupFailures,
+  isDefaultRule,
   isSnoozed,
   orderItems,
+  runwayDays,
   shortReason,
   snooze,
   targetGone,
@@ -114,15 +117,42 @@ export function useAttentionItems(
       snoozable: true,
     });
   }
-  for (const alert of alerts.data?.alerts ?? []) {
-    const tone = severityTone(alert.severity);
+  // 기본 안전 규칙은 조건 종류의 말로, 같은 규칙의 경보는 한 줄로(계획 120 §5)
+  const ruleTitle = (alert: AlertView) =>
+    isDefaultRule(alert)
+      ? t(`alerts.kind.${alert.condition}`, { defaultValue: alert.rule_name })
+      : alert.rule_name;
+  const left = (alert: AlertView) => {
+    const days = runwayDays(alert);
+    return days === undefined ? [] : [t("home.attentionList.daysLeft", { count: days })];
+  };
+  for (const group of groupAlerts(alerts.data?.alerts ?? [])) {
+    const alert = group[0]!;
+    const worst = group.reduce((w, a) =>
+      SEVERITIES.indexOf(a.severity) < SEVERITIES.indexOf(w.severity) ? a : w,
+    );
+    if (group.length > 1) {
+      const shown = group.slice(0, 3).map((a) => [subjectText(a.subject), ...left(a)].join(" "));
+      items.push({
+        id: `alert:${alert.rule}:${group.length}`,
+        kind: "alert",
+        tone: severityTone(worst.severity),
+        impact: group.some((a) => a.subject.kind !== "vm") ? 0 : 1,
+        title: t("home.attentionList.alertGroup", { name: ruleTitle(alert), count: group.length }),
+        reason: [shown.join(", "), group.length > 3 ? "…" : ""].join(""),
+        action: { label: t("home.attentionList.view"), to: "/alerts" },
+        at: Math.max(...group.map((a) => a.since)),
+        snoozable: false,
+      });
+      continue;
+    }
     items.push({
       id: `alert:${alert.rule}:${alert.subject.kind}:${alert.subject.id}`,
       kind: "alert",
-      tone,
+      tone: severityTone(alert.severity),
       // 노드·풀 경보는 클러스터·데이터, VM 경보는 VM 하나
       impact: alert.subject.kind === "vm" ? 2 : 0,
-      title: `${alert.rule_name} · ${subjectText(alert.subject)}`,
+      title: [ruleTitle(alert), subjectText(alert.subject), ...left(alert)].join(" · "),
       reason: `${t(`alerts.phase.${alertPhase(alert)}`)} · ${t("alerts.since", { time: formatStamp(new Date(alert.since)) })}`,
       // 화면을 모르는 대상(새 종류)이면 경보 화면으로
       action: {

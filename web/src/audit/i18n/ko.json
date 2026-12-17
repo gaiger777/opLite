@@ -328,7 +328,10 @@
       "POST /vms/{key}/decrypt": "VM {{key}} 암호화 풀기",
       "POST /alert-silences": "경보 무음 만들기",
       "DELETE /alert-silences/{key}": "경보 무음 {{key}} 끝내기",
-      "PUT /volumes/{key}/role": "볼륨 {{key}}의 이미지 표시 바꾸기"
+      "PUT /volumes/{key}/role": "볼륨 {{key}}의 이미지 표시 바꾸기",
+      "POST /backup-jobs/-preview": "백업 일정 보관 미리보기",
+      "POST /placement-rules/-preview": "배치 규칙 미리보기",
+      "POST /security-groups/-check": "보안 그룹 통신 확인"
     },
     "vmAction": {
       "start": "켜기",

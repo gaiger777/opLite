@@ -409,6 +409,46 @@
       "options": "Options",
       "inboundOnly": "Inbound rules only",
       "nameAuto": "Named by the server"
+    },
+    "check": {
+      "title": "Connection check",
+      "intro": "See whether a new connection from this VM to that VM (or address) passes the security groups, and which rule decides — the same evaluation the nodes use.",
+      "from": "From",
+      "to": "To",
+      "address": "Enter an address",
+      "addressOf": "{{end}} address",
+      "protocol": "Protocol",
+      "port": "Port",
+      "unsaved": "Include unsaved edits",
+      "run": "Check",
+      "needVm": "One end must be a VM.",
+      "fixRules": "Fix the errors in the rule table first.",
+      "asked": "{{from}} → {{to}} {{what}}",
+      "result": {
+        "allow": "Allowed",
+        "deny": "Denied",
+        "would_deny": "Passes in audit mode, denied when enforced",
+        "unknown": "Unknown (the peer address is not known, so address rules cannot be matched)"
+      },
+      "verdict": {
+        "allow": "accepts",
+        "deny": "drops",
+        "observe": "does not block",
+        "would_deny": "logs only in audit mode (drops when enforced)"
+      },
+      "outSide": "Egress ({{vm}}, {{ip}}):",
+      "inSide": "Ingress ({{vm}}, {{ip}}):",
+      "side": {
+        "unknownPeer": "Undecided because the peer address is not known.",
+        "noGroups": "No security groups, so nothing is blocked.",
+        "missing": "Refers to a missing group, so everything is dropped.",
+        "default": {
+          "in": "No rule matches; the default {{verdict}} it (ingress default deny).",
+          "out": "No rule matches; the default {{verdict}} it (egress default allow)."
+        },
+        "rule": "Rule {{rule}} of group {{group}} {{verdict}} it."
+      },
+      "scope": "Only security groups are checked — not routing or guest firewalls. Replies on established connections always pass."
     }
   }
 }

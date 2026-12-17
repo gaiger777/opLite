@@ -162,7 +162,7 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
   const server = useServerCheck<B, R>({
     body: check ? check.body(v, ctx) : null,
     run: (b, signal) => check!.run(b, signal),
-    enabled: blocking(browser) === null,
+    enabled: (check?.always ?? false) || blocking(browser) === null,
     supported: check?.supported?.(ctx) ?? true,
   });
   const fromServer = check && server.check && !server.stale ? check.problems(server.check) : [];
@@ -540,6 +540,11 @@ export function Composer<V, Req, W, B = unknown, R = unknown>({
             onProblem={goTo}
             server={check ? server : undefined}
             serverProblems={fromServer.length}
+            preview={
+              check?.view && server.check
+                ? { node: check.view(server.check, v, ctx), stale: server.stale }
+                : undefined
+            }
             bar={fixedBar ? undefined : bar(false)}
           />
         </div>

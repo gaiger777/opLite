@@ -21,6 +21,7 @@ import type { Problem } from "@/composer/problems";
 import { uniqueName } from "@/composer/suggest";
 import type { ComposerSpec, CreateCtx, PickerProps } from "@/composer/types";
 import type { CreateParams } from "@/lib/createParam";
+import { PlacementPreview, type RulePreview } from "@/placement/create/PlacementPreview";
 import { tagMatches } from "@/placement/hard";
 import {
   checkRuleForm,
@@ -361,7 +362,7 @@ function placementSpec(
   t: TFunction,
   rule: PlacementRule | null,
   seed: (ctx: Ctx) => RuleForm,
-): ComposerSpec<RuleForm, Req, PlacementWorld> {
+): ComposerSpec<RuleForm, Req, PlacementWorld, { name: string; spec: Spec }, RulePreview> {
   const editing = rule !== null;
   const autoName = (ctx: Ctx) => uniqueName("spread", ctx.world.taken);
   return {
@@ -483,6 +484,14 @@ function placementSpec(
       await call(api.POST("/placement-rules", { body }));
       toast.success(t("placementCreate.created", { name: body.name }));
       return { name: body.name };
+    },
+    // 미리보기(계획 120): 저장하지 않은 규칙을 지금 VM에 — 어기는 VM과 균형 조정기가 옮길 노드
+    serverCheck: {
+      body: (v) => ({ name: rule?.name ?? "", spec: ruleSpecOf(v) }),
+      run: (body, signal) =>
+        call(api.POST("/placement-rules/-preview", { body, signal })) as Promise<RulePreview>,
+      problems: () => [],
+      view: (r) => <PlacementPreview t={t} preview={r} />,
     },
     sentence: (v, ctx) => {
       const m = matched(v, ctx.world);

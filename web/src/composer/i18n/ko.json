@@ -120,7 +120,8 @@
       "problems_one": "서버 확인: 문제 {{count}}개.",
       "problems_other": "서버 확인: 문제 {{count}}개.",
       "forbidden": "여기에 만들 권한이 없습니다.",
-      "held": "서버 확인을 기다립니다."
+      "held": "서버 확인을 기다립니다.",
+      "preview": "미리보기"
     },
     "create": {
       "creating": "만드는 중…",

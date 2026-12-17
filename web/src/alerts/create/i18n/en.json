@@ -77,6 +77,18 @@
         "percent": "Notify when the pool is this full. 80–90 is usual.",
         "role": "Which ports to watch for a lost link. Default: uplink, underlay and service ports with addresses, plus bridges an administrator took down.",
         "severity": "How serious the alert is. Critical: fix now; warning: will become a problem; info: good to know."
+      },
+      "preview": {
+        "none": "This condition has nothing to watch right now.",
+        "quiet_one": "With current values none of the {{count}} subject fires.",
+        "quiet_other": "With current values none of the {{count}} subjects fire.",
+        "firing_one": "With current values {{count}} of {{total}} would fire (duration not counted).",
+        "firing_other": "With current values {{count}} of {{total}} would fire (duration not counted).",
+        "value": "value {{value}}",
+        "valueThreshold": "value {{value}} / threshold {{threshold}}",
+        "more": "{{count}} more",
+        "rest": "quiet {{quiet}} · unknown {{unknown}}",
+        "partial": "Nodes that did not answer: {{nodes}}"
       }
     },
     "target": {
