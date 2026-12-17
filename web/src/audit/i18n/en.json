@@ -345,7 +345,9 @@
       "PUT /volumes/{key}/role": "Change whether volume {{key}} is an image",
       "POST /backup-jobs/-preview": "Preview backup job retention",
       "POST /placement-rules/-preview": "Preview a placement rule",
-      "POST /security-groups/-check": "Check a connection against security groups"
+      "POST /security-groups/-check": "Check a connection against security groups",
+      "POST /vm-batches": "Create several VMs",
+      "POST /vm-batch-checks": "Preview creating several VMs"
     },
     "vmAction": {
       "start": "Start",
@@ -420,6 +422,10 @@
       },
       "cluster-upgrade": {
         "finish": "Cluster upgrade {{key}} finished"
+      },
+      "vm-batch": {
+        "create": "Create several VMs: {{key}} created",
+        "failed": "Create several VMs: {{key}} not created"
       }
     },
     "ui": {

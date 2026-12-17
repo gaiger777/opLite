@@ -1,0 +1,340 @@
+// 여러 대 만들기 대화상자(계획 124): 이름 틀·첫 번호·자릿수, LAN NIC마다 DHCP | 고정 IP 범위(IP 지도에서 고름), 노드에 나누기,
+// 서버 미리 보기 표(대마다 이름·주소·놓일 노드·문제 — `POST /vm-batch-checks`). 문제가 없으면 만들기(`POST /vm-batches` — Task 하나)
+// 뒤 진행을 보이고, 끝나면 VM 목록으로 간다. 일부가 실패하면 빠진 대만 다시 만든다.
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+
+import { call, useApi } from "@/api/client";
+import { useList } from "@/api/live";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { errorMessage } from "@/i18n/errors";
+import { cidrOf } from "@/sdn/ipMap";
+import { IpMapPicker } from "@/sdn/IpMapPicker";
+import { trackTask } from "@/tasks/tasks";
+import { useBuilder } from "@/vmBuilder/context";
+import {
+  type BatchOptions,
+  batchBody,
+  checkBatchBody,
+  defaultPad,
+  defaultPattern,
+  expandNames,
+  lanNics,
+  missingNames,
+  type StaticForm,
+  type VmBatchCheck,
+} from "@/vmBuilder/model/batch";
+
+const EMPTY_STATIC: StaticForm = { start: "", prefix: "24", gateway: "" };
+
+export function BatchDialog({ count, onClose }: { count: number; onClose(): void }) {
+  const { t } = useTranslation();
+  const b = useBuilder();
+  const api = useApi();
+  const navigate = useNavigate();
+  const [o, setO] = useState<BatchOptions>(() => ({
+    count,
+    pattern: defaultPattern(b.s.values.name),
+    first: 1,
+    pad: null,
+    spread: true,
+    statics: b.s.values.nics.map(() => null),
+  }));
+  const names = useMemo(() => expandNames(o), [o]);
+  const body = useMemo(() => batchBody(b.s, b.ctx, o, names), [b.s, b.ctx, o, names]);
+  const lan = lanNics(b.s, b.ctx);
+  const [check, setCheck] = useState<VmBatchCheck | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [picking, setPicking] = useState<number | null>(null);
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const tasks = useList("task");
+  const task = taskId ? tasks.data?.find((x) => x.id === taskId) : undefined;
+  const state = task?.status.state;
+
+  // 미리 보기: 고칠 때마다(잠깐 기다려) 서버 검사
+  const text = body && names.length > 0 ? JSON.stringify(checkBatchBody(body)) : null;
+  useEffect(() => {
+    if (!text || taskId) {
+      return;
+    }
+    let live = true;
+    const id = setTimeout(() => {
+      call(api.POST("/vm-batch-checks", { body: JSON.parse(text) }))
+        .then((c) => {
+          if (live) {
+            setCheck(c);
+            setCheckError(null);
+          }
+        })
+        .catch((err: unknown) => {
+          if (live) {
+            setCheck(null);
+            setCheckError(errorMessage(t, err));
+          }
+        });
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(id);
+    };
+  }, [text, taskId, api, t]);
+
+  useEffect(() => {
+    if (state === "succeeded") {
+      onClose();
+      void navigate("/vms");
+    }
+  }, [state, onClose, navigate]);
+
+  async function send(only?: string[]) {
+    const req = only && body ? batchBody(b.s, b.ctx, o, only) : body;
+    if (!req) {
+      return;
+    }
+    setSending(true);
+    setFailure(null);
+    try {
+      const made = await call(api.POST("/vm-batches", { body: req }));
+      trackTask(made, t("tasks.op.vm-batch-create", { target: req.names[0] ?? "" }));
+      setTaskId(made.id);
+    } catch (err) {
+      setFailure(errorMessage(t, err));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const setStatic = (i: number, patch: Partial<StaticForm> | null) =>
+    setO((x) => ({
+      ...x,
+      statics: x.statics.map((f, k) =>
+        k === i ? patch && { ...(f ?? EMPTY_STATIC), ...patch } : f,
+      ),
+    }));
+  const rows = check?.rows ?? [];
+  const missing = state === "failed" ? missingNames(names, b.ctx) : [];
+  const progress = task?.status.progress?.stage;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent size="xl" className="max-h-[90dvh] overflow-y-auto">
+        <DialogTitle>{t("vmBuilder.batch.title", { count })}</DialogTitle>
+        <DialogDescription>{t("vmBuilder.batch.text")}</DialogDescription>
+        <fieldset className="grid grid-cols-3 gap-2" disabled={taskId !== null}>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="vb-batch-pattern">{t("vmBuilder.batch.pattern")}</Label>
+            <Input
+              id="vb-batch-pattern"
+              value={o.pattern}
+              onChange={(e) => setO({ ...o, pattern: e.target.value })}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="vb-batch-first">{t("vmBuilder.batch.first")}</Label>
+            <Input
+              id="vb-batch-first"
+              type="number"
+              min={0}
+              value={o.first}
+              onChange={(e) => setO({ ...o, first: Math.max(0, Number(e.target.value) || 0) })}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="vb-batch-pad">{t("vmBuilder.batch.pad")}</Label>
+            <Input
+              id="vb-batch-pad"
+              type="number"
+              min={0}
+              max={6}
+              value={o.pad ?? defaultPad(o.first, o.count)}
+              onChange={(e) =>
+                setO({ ...o, pad: Math.min(6, Math.max(0, Number(e.target.value) || 0)) })
+              }
+            />
+          </div>
+        </fieldset>
+        {names.length === 0 && (
+          <p className="text-sm text-destructive">{t("vmBuilder.batch.badPattern")}</p>
+        )}
+        {b.s.values.nics.map((n, i) =>
+          lan[i] ? (
+            <fieldset
+              key={i}
+              className="flex flex-wrap items-end gap-2 rounded-md border p-2"
+              disabled={taskId !== null}
+            >
+              <legend className="px-1 text-xs text-muted-foreground">
+                {t("vmBuilder.batch.nic", { n: i + 1, network: n.network })}
+              </legend>
+              <label className="flex items-center gap-1 text-sm">
+                <input
+                  type="radio"
+                  name={`vb-batch-ip-${i}`}
+                  checked={!o.statics[i]}
+                  onChange={() => setStatic(i, null)}
+                />
+                {t("vmBuilder.batch.dhcp")}
+              </label>
+              <label className="flex items-center gap-1 text-sm">
+                <input
+                  type="radio"
+                  name={`vb-batch-ip-${i}`}
+                  checked={!!o.statics[i]}
+                  onChange={() => setStatic(i, {})}
+                />
+                {t("vmBuilder.batch.static")}
+              </label>
+              {o.statics[i] && (
+                <>
+                  <Input
+                    aria-label={t("vmBuilder.batch.start")}
+                    placeholder="192.168.0.150"
+                    className="w-40"
+                    value={o.statics[i].start}
+                    onChange={(e) => setStatic(i, { start: e.target.value })}
+                  />
+                  <span>/</span>
+                  <Input
+                    aria-label={t("vmBuilder.batch.prefix")}
+                    className="w-16"
+                    value={o.statics[i].prefix}
+                    onChange={(e) => setStatic(i, { prefix: e.target.value })}
+                  />
+                  <Input
+                    aria-label={t("vmBuilder.batch.gateway")}
+                    placeholder={t("vmBuilder.batch.gateway")}
+                    className="w-40"
+                    value={o.statics[i].gateway}
+                    onChange={(e) => setStatic(i, { gateway: e.target.value })}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!o.statics[i].start.trim() && !o.statics[i].gateway.trim()}
+                    title={t("ipMap.needAddress")}
+                    onClick={() => setPicking(i)}
+                  >
+                    {t("ipMap.open")}
+                  </Button>
+                  <p className="basis-full text-xs" data-level="warn">
+                    {t("vmBuilder.batch.lanWarn")}
+                  </p>
+                </>
+              )}
+            </fieldset>
+          ) : null,
+        )}
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="vb-batch-spread"
+            checked={o.spread}
+            disabled={taskId !== null}
+            onCheckedChange={(c) => setO({ ...o, spread: c === true })}
+          />
+          <Label htmlFor="vb-batch-spread">{t("vmBuilder.batch.spread")}</Label>
+        </div>
+        <section aria-labelledby="vb-batch-preview" className="flex flex-col gap-1">
+          <h2 id="vb-batch-preview" className="text-sm font-medium">
+            {t("vmBuilder.batch.preview")}
+          </h2>
+          {checkError && <p className="text-sm text-destructive">{checkError}</p>}
+          {(check?.problems ?? []).map((p, k) => (
+            <p key={k} className="text-sm" data-level={p.level === "warn" ? "warn" : "error"}>
+              {p.at}: {p.message}
+            </p>
+          ))}
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-muted-foreground">
+              <tr>
+                <th>{t("common.name")}</th>
+                <th>{t("vmBuilder.batch.ips")}</th>
+                <th>{t("vmBuilder.batch.node")}</th>
+                <th>{t("vmBuilder.batch.problems")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.name} className="border-t align-top" data-ok={r.ok}>
+                  <td className="py-1 font-medium">{r.name}</td>
+                  <td>
+                    {r.ips
+                      .map((ips, i) =>
+                        ips.length ? ips.join(", ") : lan[i] ? t("vmBuilder.batch.dhcp") : "—",
+                      )
+                      .join(" · ")}
+                  </td>
+                  <td>{r.node ?? r.start_node ?? "—"}</td>
+                  <td className={r.ok ? "text-muted-foreground" : "text-destructive"}>
+                    {r.problems.map((p) => p.message).join("; ") || "✓"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {check?.spread_rule && (
+            <p className="text-xs text-muted-foreground">
+              {t("vmBuilder.batch.rule", { rule: check.spread_rule })}
+            </p>
+          )}
+        </section>
+        {taskId && (
+          <p className="text-sm" aria-live="polite">
+            {state === "failed"
+              ? t("vmBuilder.batch.failed", { error: task?.status.error ?? "" })
+              : t("vmBuilder.batch.running", { stage: progress ?? "…" })}
+          </p>
+        )}
+        {failure && (
+          <p role="alert" className="text-sm text-destructive">
+            {failure}
+          </p>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t("common.close")}
+          </Button>
+          {state === "failed" && missing.length > 0 ? (
+            <Button type="button" disabled={sending} onClick={() => void send(missing)}>
+              {t("vmBuilder.batch.retry", { count: missing.length })}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              disabled={sending || taskId !== null || !check?.ok}
+              onClick={() => void send()}
+            >
+              {t("vmBuilder.batch.create", { count: names.length })}
+            </Button>
+          )}
+        </DialogFooter>
+        {picking !== null && (
+          <IpMapPicker
+            network={b.s.values.nics[picking]?.network ?? ""}
+            cidr={(() => {
+              const f = o.statics[picking];
+              return f ? cidrOf(f.start || f.gateway, Number(f.prefix)) : null;
+            })()}
+            gateway={o.statics[picking]?.gateway || null}
+            value={o.statics[picking]?.start || null}
+            count={names.length}
+            onPick={(ip) => setStatic(picking, { start: ip })}
+            onClose={() => setPicking(null)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

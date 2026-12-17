@@ -345,7 +345,9 @@
       "PUT /volumes/{key}/role": "볼륨 {{key}}의 이미지 표시 바꾸기",
       "POST /backup-jobs/-preview": "백업 일정 보관 미리보기",
       "POST /placement-rules/-preview": "배치 규칙 미리보기",
-      "POST /security-groups/-check": "보안 그룹 통신 확인"
+      "POST /security-groups/-check": "보안 그룹 통신 확인",
+      "POST /vm-batches": "VM 여러 대 만들기",
+      "POST /vm-batch-checks": "VM 여러 대 만들기 미리 확인"
     },
     "vmAction": {
       "start": "켜기",
@@ -420,6 +422,10 @@
       },
       "cluster-upgrade": {
         "finish": "클러스터 업그레이드 {{key}} 끝남"
+      },
+      "vm-batch": {
+        "create": "VM 여러 대 만들기: {{key}} 만듦",
+        "failed": "VM 여러 대 만들기: {{key}} 만들지 못함"
       }
     },
     "ui": {

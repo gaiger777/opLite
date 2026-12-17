@@ -124,6 +124,31 @@ pub(crate) fn precheck_new_vm(
     )
 }
 
+/// 새 VM 여러 대(계획 124 묶음 — 같은 폴더)를 합계로 한 번 본다: 대마다의 사용량(VM 수 1씩)을 더한다. `planned`는
+/// 모든 대의 만들 볼륨(이름 → 크기)이다.
+pub(crate) fn precheck_new_vms(
+    cluster: &Cluster,
+    specs: &[VmSpec],
+    planned: &BTreeMap<String, u64>,
+) -> Result<(), ApiError> {
+    let Some(first) = specs.first() else {
+        return Ok(());
+    };
+    let mut usage = FolderUsage::default();
+    for spec in specs {
+        usage.add(&vm_usage_with(cluster, spec, planned)?);
+    }
+    precheck(
+        cluster,
+        Change::Vm {
+            replaces: None,
+            folder: first.folder,
+            usage,
+            count: 1,
+        },
+    )
+}
+
 /// VM 쓰기(`current`는 바꾸기 전 VM의 id와 스펙, 만들기는 None)의 사전 확인. 늘리지 않고 폴더도 그대로인 바꾸기는
 /// 보지 않는다.
 pub(crate) fn precheck_vm(

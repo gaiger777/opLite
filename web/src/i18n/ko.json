@@ -599,7 +599,8 @@
       "vm-encrypt": "{{target}} 암호화",
       "vm-decrypt": "{{target}} 암호화 풀기",
       "backup-api-session": "{{target}} 바깥 백업 세션",
-      "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기"
+      "volume-move": "볼륨 {{target}}을(를) {{pool}}(으)로 옮기기",
+      "vm-batch-create": "{{target}} 외 VM 여러 대 만들기"
     },
     "progress": {
       "copyingDisks": "디스크 복사 {{percent}}% ({{done}}/{{total}} GiB)",
@@ -7346,5 +7347,36 @@
         "local": "로컬"
       }
     }
+  },
+  "ipMap": {
+    "open": "IP 맵",
+    "needAddress": "시작 주소나 게이트웨이를 넣으면 그 범위를 봅니다.",
+    "title": "{{network}} IP 맵",
+    "managed": "서브넷이 나눠 준 주소와 예약 주소입니다. 빈 칸을 눌러 고르세요.",
+    "lan": "이 범위에서 클러스터 VM이 쓰는 주소입니다. 빈 칸을 눌러 고르세요.",
+    "block": "/24 묶음",
+    "hint": "{{cidr}} — 칸에 올리면 몇 번 주소인지 보입니다.",
+    "grid": "{{cidr}} 주소 칸",
+    "state": {
+      "free": "{{label}} / {{ip}} — 비어 있음",
+      "picked": "{{label}} / {{ip}} — 고름",
+      "used": "{{label}} / {{ip}} — {{vm}}이(가) 씀",
+      "gateway": "{{label}} / {{ip}} — 게이트웨이",
+      "network": "{{label}} / {{ip}} — 망 주소",
+      "broadcast": "{{label}} / {{ip}} — 브로드캐스트"
+    },
+    "hiddenVm": "볼 수 없는 VM",
+    "kind": {
+      "free": "빈 주소",
+      "picked": "고른 주소",
+      "used": "쓰는 주소",
+      "gateway": "게이트웨이",
+      "network": "망·브로드캐스트",
+      "broadcast": "브로드캐스트"
+    },
+    "many": "{{start}}부터 빈 주소 {{count}}개를 차례로 씁니다.",
+    "short": "{{count}}대에 빈 주소가 {{short}}개 모자랍니다. 더 앞의 주소를 고르세요.",
+    "known": "클러스터가 아는 주소만 보입니다. 다른 장비가 쓰는 주소는 따로 확인하세요.",
+    "use": "이 주소 쓰기"
   }
 }

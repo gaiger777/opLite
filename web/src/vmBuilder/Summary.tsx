@@ -19,6 +19,7 @@ import { formatBytes, formatMib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useBuilder } from "@/vmBuilder/context";
 import { partLabel, problemSlot, problemText, type Thing } from "@/vmBuilder/labels";
+import { MAX_BATCH } from "@/vmBuilder/model/batch";
 import { cliText } from "@/vmBuilder/model/cli";
 import { parts } from "@/vmBuilder/model/parts";
 import { inDrawer, type Problem } from "@/vmBuilder/model/problems";
@@ -170,6 +171,11 @@ export function CreateBar({
       onBlocked={() => blocked && focusProblem(blocked, b.openAdvanced)}
       onCreate={onCreate}
       busy={b.busy}
+      label={
+        b.count > 1 && b.s.base.kind === "blank"
+          ? t("vmBuilder.batch.open", { count: b.count })
+          : undefined
+      }
       extra={
         <>
           <Checkbox
@@ -179,6 +185,27 @@ export function CreateBar({
             onCheckedChange={(c) => b.edit({ start: c === true })}
           />
           <Label htmlFor="vb-start">{t("vmForm.startAfter")}</Label>
+          {b.s.base.kind === "blank" && (
+            <>
+              <Label htmlFor="vb-count" className="ml-2">
+                {t("vmBuilder.batch.count")}
+              </Label>
+              <Input
+                id="vb-count"
+                type="number"
+                min={1}
+                max={MAX_BATCH}
+                className="w-16"
+                value={b.count}
+                disabled={b.busy}
+                onChange={(e) =>
+                  b.setCount(
+                    Math.min(MAX_BATCH, Math.max(1, Math.floor(Number(e.target.value)) || 1)),
+                  )
+                }
+              />
+            </>
+          )}
         </>
       }
     />

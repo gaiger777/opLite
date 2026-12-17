@@ -49,6 +49,9 @@ export interface BuilderApi {
   announce(text: string): void;
   /** 보내는 중(고치지 못함) */
   busy: boolean;
+  /** 만들 개수(계획 124 — 2 이상이면 만들기가 여러 대 만들기 대화상자를 연다) */
+  count: number;
+  setCount(n: number): void;
 }
 
 export const BuilderContext = createContext<BuilderApi | null>(null);

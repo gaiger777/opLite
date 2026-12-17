@@ -526,6 +526,13 @@ pub enum TaskOp {
         /// 데이터 평면 티켓의 SHA-256(16진)
         ticket_sha256: String,
     },
+    /// 여러 VM 한꺼번에 만들기(계획 124): 받은 노드 메모리의 묶음 계획 `batch`(대상과 같은 id)대로 대마다 새 볼륨 → VM을
+    /// 만든 사용자로 만든다. 실패한 대는 그 볼륨을 지우고 다음 대로 간다. `names`는 만들 VM 이름(보이기용). 이어 가지 않는다.
+    /// 기능 `vm-batch`가 모든 노드에 있을 때만 만든다.
+    VmBatchCreate {
+        batch: Uuid,
+        names: Vec<String>,
+    },
 }
 
 impl TaskOp {
@@ -674,6 +681,11 @@ impl TaskOp {
             TaskOp::VmMigrate { pools, .. } => !pools.is_empty(),
             _ => false,
         }
+    }
+
+    /// 묶음 만들기(계획 124, `node::VM_BATCH`)를 모르는 노드가 풀지 못하는 Task인지
+    pub fn needs_vm_batch(&self) -> bool {
+        matches!(self, TaskOp::VmBatchCreate { .. })
     }
 
     /// GPU 기능(계획 94, `node::GPU`)을 모르는 노드가 풀지 못하는 Task인지

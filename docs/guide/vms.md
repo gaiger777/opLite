@@ -1384,6 +1384,68 @@ orbivisorctl -o json vm create web --disk web-disk0 --nic lan --dry-run   # 응�
 - **한계.** 그 순간의 답이다(잡아 두지 않음 — 확인과 만들기 사이 바뀌면 만들기가 알린다). 템플릿 배포(`POST /vms/{key}/clone`)의 미리 확인은
   없다. 준비 단계 문제는 첫 하나다.
 
+## 여러 VM 한꺼번에 만들기
+
+같은 구성으로 이름만 다른 VM을 1~100대 한 번에 만든다(계획 124). 서버가 먼저 모든 대를 한꺼번에 검사하고, 통과하면 Task 하나가 대마다
+디스크(새 볼륨) → VM을 차례로 만든다. 대마다 디스크는 따로 만들고 MAC은 자동이며 cloud-init 호스트 이름은 VM 이름이다.
+
+- **웹.** VM 만들기 화면 만들기 줄의 **만들 개수**를 2 이상으로 두면 만들기 단추가 "N대 만들기…"가 되고 대화상자가 열린다. 이름 틀(`web-{n}` —
+  `{n}`이 번호), 첫 번호(기본 1), 번호 자릿수(기본은 마지막 번호의 자릿수 — 10대면 `web-01`…`web-10`), 서브넷 없는 LAN NIC마다 **DHCP**(기본)
+  또는 **고정 IP 범위**(시작 주소·접두사·게이트웨이 — 대마다 다음 빈 주소를 cloud-init 고정 주소로), **노드에 고르게 나누기**(기본 켬)를 고르면
+  아래 **미리 보기 표**가 대마다 이름·NIC 주소(SDN은 IPAM이 줄 주소, LAN 고정 범위는 줄 주소)·놓일 노드·문제를 보인다. 이름 충돌·주소
+  모자람·할당량 초과는 표·위 줄에 나오고 만들기를 막는다. 만든 뒤 진행(`3/10 web-03`)을 보이고 끝나면 VM 목록으로 간다. 일부가 실패하면
+  **빠진 N대 다시 만들기**가 아직 없는 이름만 다시 보낸다(고정 범위는 그사이 쓴 주소를 건너뛰어 다시 셈한다). 템플릿 바탕에는 없다.
+- **IP 맵.** 고정 범위 옆 **IP 맵**는 그 범위(`/22`까지는 한 화면, 더 넓으면 `/24` 묶음부터 고름)의 주소를 칸으로 보인다. 쓰는 주소(클러스터
+  VM의 NIC·cloud-init 고정 주소)·게이트웨이·망·브로드캐스트는 누를 수 없고, 칸에 올리면 `.37 / 192.168.10.37`처럼 몇 번 주소인지와 쓰는
+  VM(볼 수 있을 때)이 보인다. 빈 칸을 누르면 시작 주소가 되고, 여러 대면 거기서부터 쓸 빈 주소 N개를 밝히며 모자라면 알린다. **클러스터가 아는
+  주소만** 보인다 — 회사망의 다른 장비가 쓰는 주소는 따로 확인한다. API는 `GET /api/v1/networks/{key}/ip-map?cidr=192.168.0.0/24`(네트워크 읽기
+  권한, IPv4 `/16`~`/30`, 서브넷이 있는 네트워크는 `cidr`를 빼면 첫 서브넷)이고 `{cidr, gateway, managed, used: [{ip, kind: "vm"|"reserved", vm?}]}`를
+  돌려준다. `vm`은 부른 사용자가 읽을 수 있는 VM일 때만 있다.
+- **CLI.**
+
+```bash
+orbivisorctl vm create web-{n} --count 3 --memory 2048 --new-disk local:8:rocky10 --nic lan \
+  --static-ip nic0=192.168.0.150/24,gw=192.168.0.1 --start --dry-run   # 미리 보기 표
+orbivisorctl vm create web --count 10 --pad 2 --new-disk local:8 --nic tenant --start
+# 1/10 web-01 … 10/10 web-10
+# 10 VMs created
+```
+
+  `--count N`이면 이름은 틀이다(`{n}`이 없으면 끝에 `-{n}`). `--first`·`--pad`·`--no-spread`, 대마다 새 디스크 `--new-disk POOL:GIB[:IMAGE]`(IMAGE는
+  복사할 같은 풀의 이미지 볼륨 — 디스크 이름은 `<VM 이름>-diskK`), LAN 고정 범위 `--static-ip nicN=ADDRESS/PREFIX[,gw=GATEWAY]`. `--disk`(있는 볼륨
+  하나)는 받지 않는다. `--dry-run`은 미리 보기 표(`NAME  ADDRESSES  NODE  PROBLEMS`)와 묶음 문제를 찍고 오류가 있으면 끝 코드 1이다.
+- **API.** `POST /api/v1/vm-batch-checks`(미리 보기 — 쓰지 않고 감사에 적지 않음, 문제가 있어도 200)와 `POST /api/v1/vm-batches`(202 Task
+  `vm-batch-create`). 본문은 같다:
+
+```json
+{
+  "names": ["web-1", "web-2", "web-3"],
+  "labels": {},
+  "spec": { "cpu": { "cores": 2 }, "memory_mib": 2048, "power": "running",
+            "disks": [{ "volume": "{name}-disk0", "boot_order": 1 }], "nics": [{ "network": "lan" }] },
+  "volumes": [{ "name": "{name}-disk0", "spec": { "pool": "local", "size_bytes": 8589934592 }, "source": { "volume": "rocky10" } }],
+  "static_ips": [{ "start": "192.168.0.150", "prefix": 24, "gateway": "192.168.0.1" }],
+  "spread": true
+}
+```
+
+  `names`는 1~100개(서로 다름 — 이름 틀은 클라이언트가 펼친다), `spec`은 `POST /vms`의 spec이고 `{name}`은 그 대의 VM 이름이다. `volumes`(16개까지)는
+  대마다 만들 볼륨(`POST /volumes` 본문)이고 2대 이상이면 이름에 `{name}`이 있어야 한다(아니면 400). `static_ips`는 NIC 순번마다 범위나 `null`이고
+  서브넷 없는 bridge·vxlan NIC에만 준다(SDN·IPAM이나 NAT `user` NIC면 400 `static_ip_managed`). 범위는 IPv4 `/8`~`/30`, 시작이 망·브로드캐스트가 아니고 게이트웨이가
+  범위 안이어야 하며, 게이트웨이와 클러스터가 아는 주소(다른 VM의 NIC·cloud-init 고정 주소, 앞 대)를 건너뛰고 브로드캐스트 앞에서 멈춘다(모자라면 `ip_exhausted`).
+  미리 보기 답은 `{ok, problems, rows: [{name, ok, problems, node, start_node, ips, volumes}], spread_rule}`이다 — 대마다의 검사는 [만들기 전 미리
+  확인](#만들기-전-미리-확인)과 같고 앞 대(주소·MAC·놓일 노드·볼륨)를 얹어 본다. 할당량은 **합계로 한 번**(`at: "quota"`) 본다.
+- **만들기.** 검사에 오류가 있으면 409 `vm_batch_invalid`(`details`가 미리 보기 답, 아무것도 만들지 않음), 끝나지 않은 묶음 Task가 3개면 409
+  `too_many_batches`. 통과하면 cloud-init 평문 비밀번호를 대마다 crypt 해시로 바꾼 계획을 받은 노드 메모리에 두고(30분, 평문은 Task·감사에
+  남지 않음) Task가 만든 사용자의 권한으로 대마다 만든다. 한 대가 실패하면 그 대의 새 볼륨을 지우고 다음 대로 간다. 끝에 실패한 대가 있으면
+  Task는 `vm_batch_partial`(`created`·`failed`·`total`·`reason`)로 실패하고 만든 대는 남는다. 노드가 다시 시작해 계획이 사라지면
+  `vm_batch_expired`. 감사에는 요청 한 줄(`POST /vm-batches`)과 대마다 `vm-batch.create`·`vm-batch.failed`가 남는다.
+- **나누기.** 켜진 채 노드 없이 만드는 대는 묶음의 soft anti-affinity(메모리)를 얹어 스케줄러가 서로 다른 노드를 고른다. 배치 규칙을 쓸 수
+  있으면(클러스터 관리자) 그 규칙을 `<첫 이름>-spread`로 남겨 HA·균형 조정도 따르게 하고, 아니면 미리 보기에 경고 `spread_rule_skipped`가 나온다.
+  로컬 풀의 새 디스크는 API 노드에 생기므로 다른 노드로 나누려면 공유 풀을 쓴다.
+- **권한.** 대마다 한 대 만들기와 같다(폴더 `vm.create`, NIC `network.assign`, 풀 `storage.allocate`). 섞인 판(기능 `vm-batch`를 모르는 노드가
+  있음)이면 두 경로 모두 409 `cluster_upgrading`.
+
 ## OVA로 내보내기
 
 계획 72. **꺼진** VM(템플릿도)을 VMware·Workstation·VirtualBox가 받는 OVF 묶음으로 dir·NFS 풀에 쓰고, 하나의 OVA로 내려받는다.

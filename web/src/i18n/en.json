@@ -599,7 +599,8 @@
       "vm-encrypt": "Encrypt {{target}}",
       "vm-decrypt": "Remove encryption from {{target}}",
       "backup-api-session": "External backup session for {{target}}",
-      "volume-move": "Move volume {{target}} to {{pool}}"
+      "volume-move": "Move volume {{target}} to {{pool}}",
+      "vm-batch-create": "Create VMs from {{target}}"
     },
     "progress": {
       "copyingDisks": "Copying disks {{percent}}% ({{done}}/{{total}} GiB)",
@@ -7346,5 +7347,36 @@
         "local": "local"
       }
     }
+  },
+  "ipMap": {
+    "open": "IP map",
+    "needAddress": "Enter a start address or gateway to see its range.",
+    "title": "{{network}} IP map",
+    "managed": "Addresses given out by the subnet and reserved addresses. Click a free cell to pick it.",
+    "lan": "Addresses cluster VMs use in this range. Click a free cell to pick it.",
+    "block": "/24 block",
+    "hint": "{{cidr}} — hover a cell to see its number.",
+    "grid": "{{cidr}} addresses",
+    "state": {
+      "free": "{{label}} / {{ip}} — free",
+      "picked": "{{label}} / {{ip}} — picked",
+      "used": "{{label}} / {{ip}} — used by {{vm}}",
+      "gateway": "{{label}} / {{ip}} — gateway",
+      "network": "{{label}} / {{ip}} — network address",
+      "broadcast": "{{label}} / {{ip}} — broadcast"
+    },
+    "hiddenVm": "a VM you cannot see",
+    "kind": {
+      "free": "Free",
+      "picked": "Picked",
+      "used": "Used",
+      "gateway": "Gateway",
+      "network": "Network/broadcast",
+      "broadcast": "Broadcast"
+    },
+    "many": "{{count}} free addresses are used in order from {{start}}.",
+    "short": "{{short}} of the {{count}} addresses are missing. Pick an earlier address.",
+    "known": "Only addresses the cluster knows are shown. Check addresses other devices use yourself.",
+    "use": "Use this address"
   }
 }

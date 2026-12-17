@@ -697,6 +697,8 @@ impl<S: Send + Sync> FromRequestParts<S> for AuditNote {
 
 /// 적지 않는 바꾸지 않는 POST(계획 71 VM 만들기 미리 확인)
 const QUIET_CHECK: &str = "/vm-checks";
+/// 적지 않는 여러 대 만들기 미리 보기(계획 124 — 입력마다 부름)
+const QUIET_BATCH_CHECK: &str = "/vm-batch-checks";
 /// 적지 않는 조각 업로드의 조각(계획 77-8 리뷰 I9 — 100 GiB면 6,400줄). 열기·끝내기·버리기는 적는다.
 const QUIET_CHUNK: (Method, &str) = (Method::PUT, "/uploads/{id}");
 
@@ -773,6 +775,7 @@ pub(crate) async fn layer(
         .await;
     let data = std::mem::take(&mut *slot.0.lock().unwrap());
     if template == QUIET_CHECK
+        || template == QUIET_BATCH_CHECK
         || (method == QUIET_CHUNK.0 && template == QUIET_CHUNK.1)
         || data.quiet
     {

@@ -349,6 +349,8 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     // SDN 네트워크의 서브넷 바꾸기와 주소 목록(계획 65): 그 네트워크의 `network.config`·읽기
     ("PATCH", "/networks/{key}", Object(Network, NetworkConfig)),
     ("GET", "/networks/{key}/ips", Read(Network)),
+    // IP 지도(계획 124): VM 이름은 읽을 수 있는 VM만
+    ("GET", "/networks/{key}/ip-map", Read(Network)),
     // 네트워크 영역(계획 107): 읽기는 루트 `system.read`·공간 구성원, 쓰기는 기능 → 루트 `cluster.admin` 차례라 핸들러가 본다.
     ("GET", "/network-zones", Handler),
     ("POST", "/network-zones", Handler),
@@ -520,6 +522,9 @@ pub(crate) const ROUTES: &[(&str, &str, Rule)] = &[
     ("POST", "/vms", Handler),
     // 만들기 미리 확인(계획 71): 대상 폴더 `vm.create`(403), 나머지는 문제 목록으로
     ("POST", "/vm-checks", Handler),
+    // 여러 대 만들기(계획 124): 대마다 만들기와 같은 처리기 검사(대상 폴더 `vm.create`, NIC `network.assign`, 풀 `storage.allocate`)
+    ("POST", "/vm-batch-checks", Handler),
+    ("POST", "/vm-batches", Handler),
     ("GET", "/vms/{key}", Read(Vm)),
     // 새로 붙이는 네트워크·볼륨은 핸들러가 더 본다.
     ("PUT", "/vms/{key}", Object(Vm, VmConfig)),

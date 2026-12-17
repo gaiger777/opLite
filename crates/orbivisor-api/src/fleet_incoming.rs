@@ -445,6 +445,7 @@ async fn plan(
         let planned = crate::vms::Planned {
             volumes: planned_volumes.clone(),
             rules: Vec::new(),
+            vms: Vec::new(),
             preview: true,
         };
         let mut attempt = vm.clone();

@@ -78,6 +78,7 @@ pub mod host_trust;
 mod images;
 mod incoming;
 pub mod inventory;
+mod ip_map;
 mod ipam;
 mod janitor;
 pub mod key_providers;
@@ -162,6 +163,7 @@ mod uploads;
 mod usage;
 pub mod users;
 pub mod vip;
+mod vm_batches;
 mod vm_checks;
 mod vm_disks;
 mod vm_encrypt;
@@ -495,6 +497,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
             sdn::patch_network
         ))
         .routes(routes!(sdn::network_ips))
+        .routes(routes!(ip_map::network_ip_map))
         // 라이브 마이그레이션 입장 제어(계획 118)
         .routes(routes!(admission::list_migrations))
         // 클러스터 업그레이드(계획 118)
@@ -668,6 +671,8 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .routes(routes!(r::get_task))
         .routes(routes!(r::list_vms, vms::create_vm))
         .routes(routes!(vm_checks::check_vm))
+        .routes(routes!(vm_batches::check_vm_batch))
+        .routes(routes!(vm_batches::create_vm_batch))
         .routes(routes!(r::get_vm, vms::update_vm, vms::delete_vm))
         .routes(routes!(vms::vm_action))
         .routes(routes!(vms::migrate_vm))

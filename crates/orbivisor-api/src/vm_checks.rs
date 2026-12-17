@@ -230,6 +230,12 @@ pub async fn check_vm(
 pub(crate) struct Checked {
     pub check: VmCheck,
     pub node: Option<Uuid>,
+    /// 꺼진 채 만들 때 켜면 놓일 노드 id(이름을 볼 수 있을 때만 셈 — 계획 124 묶음이 앞 대의 자리로 쓴다)
+    pub start: Option<Uuid>,
+    /// 통과했을 때 채운 VM(MAC·주소·노드 — 계획 124 묶음의 앞 대)
+    pub vm: Option<Vm>,
+    /// 이 VM의 만들 볼륨(준비된 것으로 본 것 — 계획 124 묶음의 앞 대)
+    pub volumes: Vec<Volume>,
 }
 
 impl Checked {
@@ -237,8 +243,21 @@ impl Checked {
         Self {
             check: found.answer(),
             node: None,
+            start: None,
+            vm: None,
+            volumes: Vec::new(),
         }
     }
+}
+
+/// [`check_planned_in`]의 더할 것(계획 124 묶음): 앞 대 VM, 묶음 규칙(메모리), 대마다 할당량 검사를 끌지
+#[derive(Default)]
+pub(crate) struct Extra {
+    pub vms: Vec<Vm>,
+    /// 앞 대가 만들 볼륨(준비된 것으로 본다)
+    pub volumes: Vec<Volume>,
+    pub rules: Vec<PlacementRule>,
+    pub skip_quota: bool,
 }
 
 /// [`check_vm`]의 검사(기능·개수 한도 없이 — VMware 이전의 VM마다 미리 확인도 부른다, 계획 72 §8.5). 대상 폴더에 `vm.create`가
@@ -247,6 +266,16 @@ pub(crate) async fn check_planned(
     state: &AppState,
     principal: &Principal,
     req: VmCheckRequest,
+) -> Result<Checked, ApiError> {
+    check_planned_in(state, principal, req, Extra::default()).await
+}
+
+/// [`check_planned`]에 앞 대·묶음 규칙을 얹고 할당량을 끌 수 있는 것(계획 124 묶음 미리 보기)
+pub(crate) async fn check_planned_in(
+    state: &AppState,
+    principal: &Principal,
+    req: VmCheckRequest,
+    extra: Extra,
 ) -> Result<Checked, ApiError> {
     let mut found = Problems::default();
     match check_name(&req.name) {
@@ -306,9 +335,13 @@ pub(crate) async fn check_planned(
 
     let mut planned = Planned {
         preview: true,
+        vms: extra.vms,
+        rules: extra.rules,
+        volumes: extra.volumes,
         ..Planned::default()
     };
     let mut sizes = BTreeMap::new();
+    let own = planned.volumes.len();
     for v in &req.volumes {
         let at = spec
             .disks
@@ -400,10 +433,12 @@ pub(crate) async fn check_planned(
     if found.refused {
         return Ok(Checked::answer(found));
     }
-    found.check(
-        "quota",
-        crate::quota::precheck_new_vm(&state.cluster, &spec, &sizes),
-    )?;
+    if !extra.skip_quota {
+        found.check(
+            "quota",
+            crate::quota::precheck_new_vm(&state.cluster, &spec, &sizes),
+        )?;
+    }
 
     let mut vm: Vm = Resource::new(req.name, spec);
     vm.labels = req.labels;
@@ -435,12 +470,14 @@ pub(crate) async fn check_planned(
                 }
             }
             let node = name(vm.spec.node)?;
+            let mut start = None;
             let start_node = if off && sees {
                 let (picked, hint) = start_node(state, &vm, &scoring.scorer(), &planned)?;
                 // 계획 86: 켜면 놓을 노드가 오버커밋 한도 때문에만 없으면 경고(만들기는 받는다 — 켤 때 막힌다)
                 if let Some(hint) = hint {
                     found.push("placement", VmCheckLevel::Warn, "overcommit", hint);
                 }
+                start = picked;
                 name(picked)?
             } else {
                 None
@@ -455,6 +492,9 @@ pub(crate) async fn check_planned(
                     ..found.answer()
                 },
                 node: vm.spec.node,
+                start,
+                vm: Some(vm),
+                volumes: planned.volumes.split_off(own),
             })
         }
     }
@@ -472,6 +512,7 @@ fn start_node(
     let mut inv = crate::scheduler::Inventory::load(&state.cluster)?;
     inv.volumes.extend(planned.volumes.iter().cloned());
     inv.rules.extend(planned.rules.iter().cloned());
+    inv.vms.extend(planned.vms.iter().cloned());
     let mut on = vm.clone();
     on.spec.power = PowerState::Running;
     match crate::scheduler::schedule_with(&on, &inv, scorer) {

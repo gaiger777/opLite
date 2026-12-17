@@ -2862,9 +2862,245 @@ struct VmCreate {
     cloud_init: CloudInitArgs,
     /// 만들지 않고 서버가 만들기와 같은 검사를 돌린다(`POST /vm-checks`): 문제를 `AT  CODE  MESSAGE` 표로 찍고(통과면 고를
     /// 노드·CPU 모델·머신), 오류가 있으면 끝 코드 1이다. `--start`와 함께면 켠 채로 확인해 놓을 노드·용량·배치 규칙까지
-    /// 본다(켜지도 않는다).
+    /// 본다(켜지도 않는다). `--count`면 묶음 미리 보기(`POST /vm-batch-checks`)다.
     #[arg(long)]
     dry_run: bool,
+    /// 같은 모양의 VM을 여러 대(2~100) 한꺼번에 만든다(계획 124). 이름은 틀이다: `{n}` 자리에 번호(`web-{n}` → web-1, web-2…,
+    /// `{n}`이 없으면 끝에 `-{n}`). 새 디스크는 `--new-disk`로(대마다 `<이름>-diskK`), `--disk`는 받지 않는다.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    count: Option<u16>,
+    /// 첫 번호(기본 1)
+    #[arg(long, requires = "count", default_value_t = 1)]
+    first: u32,
+    /// 번호 자릿수(0 채움, 기본은 마지막 번호의 자릿수 — web-01…web-10)
+    #[arg(long, requires = "count", value_parser = clap::value_parser!(u8).range(0..=6))]
+    pad: Option<u8>,
+    /// 대마다 만들 새 디스크 `POOL:GIB[:IMAGE]`(IMAGE는 복사할 같은 풀의 이미지 볼륨). 여러 번 줄 수 있다.
+    #[arg(long = "new-disk", value_name = "POOL:GIB[:IMAGE]", requires = "count", value_parser = parse_new_disk)]
+    new_disks: Vec<NewDiskArg>,
+    /// LAN NIC(서브넷 없는 브리지)의 고정 IPv4 범위 `nicN=ADDRESS/PREFIX[,gw=GATEWAY]`: 대마다 차례로 다음 빈 주소를 cloud-init
+    /// 고정 주소로 준다(클러스터가 아는 주소만 건너뛴다 — LAN에서 비어 있는 범위인지 확인할 것). 없으면 DHCP.
+    #[arg(long = "static-ip", value_name = "nicN=ADDRESS/PREFIX[,gw=GATEWAY]", requires = "count", value_parser = parse_static_ip)]
+    static_ips: Vec<(usize, Value)>,
+    /// 노드에 고르게 나누지 않는다(기본은 켜진 채 만드는 대를 서로 다른 노드에 — soft anti-affinity)
+    #[arg(long, requires = "count")]
+    no_spread: bool,
+}
+
+/// `--new-disk POOL:GIB[:IMAGE]`
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NewDiskArg {
+    pool: String,
+    gib: u64,
+    image: Option<String>,
+}
+
+fn parse_new_disk(s: &str) -> Result<NewDiskArg, String> {
+    let bad = || format!("invalid --new-disk {s:?}: use POOL:GIB[:IMAGE]");
+    let mut parts = s.split(':');
+    let pool = parts.next().filter(|p| !p.is_empty()).ok_or_else(bad)?;
+    let gib = parts
+        .next()
+        .and_then(|g| g.parse::<u64>().ok())
+        .filter(|g| *g > 0)
+        .ok_or_else(bad)?;
+    let image = parts.next().filter(|i| !i.is_empty()).map(str::to_string);
+    if parts.next().is_some() {
+        return Err(bad());
+    }
+    Ok(NewDiskArg {
+        pool: pool.to_string(),
+        gib,
+        image,
+    })
+}
+
+/// `--static-ip nicN=ADDRESS/PREFIX[,gw=GATEWAY]` → (NIC 순번, 범위 본문). 범위 검사는 서버가 한다.
+fn parse_static_ip(s: &str) -> Result<(usize, Value), String> {
+    let bad = || format!("invalid --static-ip {s:?}: use nicN=ADDRESS/PREFIX[,gw=GATEWAY]");
+    let (nic, rest) = s.split_once('=').ok_or_else(bad)?;
+    let nic: usize = nic
+        .strip_prefix("nic")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(bad)?;
+    let mut parts = rest.split(',');
+    let (addr, prefix) = parts
+        .next()
+        .and_then(|a| a.split_once('/'))
+        .ok_or_else(bad)?;
+    let start: std::net::IpAddr = addr.parse().map_err(|_| bad())?;
+    let prefix: u8 = prefix.parse().map_err(|_| bad())?;
+    let mut range = json!({ "start": start, "prefix": prefix });
+    for part in parts {
+        let gw = part.strip_prefix("gw=").ok_or_else(bad)?;
+        let gw: std::net::IpAddr = gw.parse().map_err(|_| bad())?;
+        range["gateway"] = json!(gw);
+    }
+    Ok((nic, range))
+}
+
+/// 이름 틀을 펼친다(`{n}`이 없으면 끝에 `-{n}`).
+fn batch_names(
+    pattern: &str,
+    first: u32,
+    pad: Option<u8>,
+    count: u16,
+) -> anyhow::Result<Vec<String>> {
+    use orbivisor_types::vm_batch::{NUMBER_SLOT, default_pad, expand_names};
+    let pattern = if pattern.contains(NUMBER_SLOT) {
+        pattern.to_string()
+    } else {
+        format!("{pattern}-{NUMBER_SLOT}")
+    };
+    let count = usize::from(count);
+    let pad = pad.map_or_else(|| default_pad(first, count), usize::from);
+    Ok(expand_names(&pattern, first, pad, count)?)
+}
+
+/// `vm create --count`의 묶음 본문: 한 대 본문(`body`)의 spec에 새 디스크·고정 범위·나누기를 더한다.
+fn batch_body(
+    body: &Value,
+    names: &[String],
+    new_disks: &[(NewDiskArg, String)],
+    static_ips: &[(usize, Value)],
+    spread: bool,
+    start: bool,
+) -> Value {
+    let mut spec = body["spec"].clone();
+    let mut disks = spec["disks"].as_array().cloned().unwrap_or_default();
+    let booted = disks.iter().any(|d| !d["boot_order"].is_null());
+    let mut volumes = Vec::new();
+    for (k, (d, format)) in new_disks.iter().enumerate() {
+        let name = format!("{{name}}-disk{k}");
+        let mut disk = json!({ "volume": name, "bus": "virtio-blk" });
+        if k == 0 && !booted {
+            disk["boot_order"] = json!(1);
+        }
+        disks.push(disk);
+        let mut v = json!({ "name": name,
+            "spec": { "pool": d.pool, "size_bytes": d.gib << 30, "format": format } });
+        if let Some(image) = &d.image {
+            v["source"] = json!({ "volume": image });
+        }
+        volumes.push(v);
+    }
+    spec["disks"] = Value::Array(disks);
+    if start {
+        spec["power"] = json!("running");
+    }
+    let mut ranges = vec![Value::Null; static_ips.iter().map(|(i, _)| i + 1).max().unwrap_or(0)];
+    for (i, r) in static_ips {
+        ranges[*i] = r.clone();
+    }
+    let mut out = json!({ "names": names, "spec": spec, "volumes": volumes, "spread": spread });
+    if !ranges.is_empty() {
+        out["static_ips"] = Value::Array(ranges);
+    }
+    if let Some(labels) = body.get("labels") {
+        out["labels"] = labels.clone();
+    }
+    out
+}
+
+/// 묶음 미리 보기 답을 표로(대마다 이름·주소·노드·문제, 묶음 문제). 오류가 있으면 `Err`.
+fn print_batch_check(out: &mut dyn Write, check: &Value, json_out: bool) -> anyhow::Result<()> {
+    if json_out {
+        print_json(out, check)?;
+    } else {
+        let rows: Vec<Vec<String>> = check["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                let ips: Vec<String> = r["ips"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|a| {
+                        let list: Vec<String> =
+                            a.as_array().into_iter().flatten().map(cell).collect();
+                        if list.is_empty() {
+                            "dhcp".into()
+                        } else {
+                            list.join("+")
+                        }
+                    })
+                    .collect();
+                let node = if r["node"].is_string() {
+                    cell(&r["node"])
+                } else {
+                    cell(&r["start_node"])
+                };
+                let problems: Vec<String> = r["problems"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| format!("{}: {}", cell(&p["at"]), cell(&p["message"])))
+                    .collect();
+                vec![cell(&r["name"]), ips.join(" "), node, problems.join("; ")]
+            })
+            .collect();
+        table(out, &["NAME", "ADDRESSES", "NODE", "PROBLEMS"], &rows)?;
+        for p in check["problems"].as_array().into_iter().flatten() {
+            let level = if p["level"] == "warn" {
+                "warning"
+            } else {
+                "error"
+            };
+            writeln!(out, "{level}: {}: {}", cell(&p["at"]), cell(&p["message"]))?;
+        }
+    }
+    if check["ok"] != true {
+        anyhow::bail!("the batch has problems; no VM would be created");
+    }
+    Ok(())
+}
+
+/// `vm create --count`: 미리 보기(`--dry-run`) 또는 묶음 Task를 보내고 진행(`3/10 web-03`)을 찍으며 기다린다.
+async fn vm_batch(
+    client: &Client,
+    body: Value,
+    dry_run: bool,
+    json_out: bool,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    if dry_run {
+        let check = client.post("/vm-batch-checks", &body).await?;
+        return print_batch_check(out, &check, json_out);
+    }
+    let task = match client.post("/vm-batches", &body).await {
+        Ok(task) => task,
+        Err(e) => {
+            if let Some(api) = e.downcast_ref::<ApiError>()
+                && api.code == "vm_batch_invalid"
+                && !api.details.is_null()
+            {
+                let _ = print_batch_check(out, &api.details, false);
+            }
+            return Err(e);
+        }
+    };
+    let total = body["names"].as_array().map_or(0, Vec::len);
+    let mut last = String::new();
+    let result = client
+        .wait_task_watch(&task, std::time::Duration::from_secs(4 * 3600), |t| {
+            let stage = t["status"]["progress"]["stage"]
+                .as_str()
+                .unwrap_or_default();
+            if !stage.is_empty() && stage != last {
+                eprintln!("{stage}");
+                last = stage.to_string();
+            }
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(_) => {
+            writeln!(out, "{total} VMs created")?;
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// `vm create --dry-run`의 확인(`POST /vm-checks`)을 보낸다. 그 API가 없는 옛 서버(404 `no API at …`)와 아직 올리지 않은
@@ -11162,6 +11398,28 @@ async fn vm(
                 apply_preset(&mut body["spec"], preset);
             }
             firmware_update(&mut body["spec"], &args.fw, false)?;
+            if let Some(count) = args.count {
+                if !args.disks.is_empty() {
+                    bail!(
+                        "--disk attaches one existing volume; with --count give --new-disk POOL:GIB[:IMAGE] so that every VM gets its own disk"
+                    );
+                }
+                let names = batch_names(&args.name, args.first, args.pad, count)?;
+                let mut new_disks = Vec::with_capacity(args.new_disks.len());
+                for d in &args.new_disks {
+                    let format = value_name(volume_format(client, &d.pool, None).await?);
+                    new_disks.push((d.clone(), format));
+                }
+                let batch = batch_body(
+                    &body,
+                    &names,
+                    &new_disks,
+                    &args.static_ips,
+                    !args.no_spread,
+                    args.start,
+                );
+                return vm_batch(client, batch, args.dry_run, json_out, out).await;
+            }
             if args.dry_run {
                 // 켤 VM은 켠 채로 확인해야 놓을 노드·용량·hard 배치 규칙을 본다(만들기는 꺼진 채 만들고 켠다).
                 if args.start {
@@ -24450,6 +24708,84 @@ datastore1  db/db.vmx        error: memsize is missing  -          -    -       
                 "labels": { "zone": "rack-b", "tier": "gold" },
                 "spec": { "address": "10.0.0.1:7443", "maintenance": false, "witness": false }
             })
+        );
+    }
+
+    /// `vm create --count`(계획 124)는 이름 틀을 펼쳐 묶음 본문을 짓는다: 대마다 새 디스크(`{name}-diskK`, 풀 종류의 형식,
+    /// 이미지 복사), LAN 고정 범위, 나누기. `--dry-run`은 `/vm-batch-checks`로만 보내고 표를 찍으며 오류면 실패다.
+    #[tokio::test]
+    async fn vm_create_count_sends_one_batch() {
+        let answer = json!({ "ok": false, "spread_rule": null,
+            "problems": [{ "at": "static_ips.0", "code": "lan_unverified", "message": "check the LAN", "level": "warn" }],
+            "rows": [
+                { "name": "web-08", "ok": true, "problems": [], "node": null, "start_node": "n1",
+                  "ips": [["192.168.0.150"]], "volumes": ["web-08-disk0"] },
+                { "name": "web-09", "ok": true, "problems": [], "node": null, "start_node": "n2",
+                  "ips": [["192.168.0.151"]], "volumes": ["web-09-disk0"] },
+                { "name": "web-10", "ok": false, "node": null, "start_node": null, "ips": [[]], "volumes": [],
+                  "problems": [{ "at": "name", "code": "name_taken", "message": "VM web-10 exists", "level": "error" }] }] });
+        let (client, seen) = crate::fake_api::fake_api(move |method, path| match (method, path) {
+            ("GET", "/api/v1/storage-pools/local") => {
+                (200, json!({ "spec": { "backend": { "kind": "dir" } } }))
+            }
+            ("POST", "/api/v1/vm-batch-checks") => (200, answer.clone()),
+            _ => (500, json!({ "code": "internal", "message": "unexpected" })),
+        })
+        .await;
+        let cli = Cli::try_parse_from([
+            "oplctl",
+            "vm",
+            "create",
+            "web",
+            "--machine",
+            "virt",
+            "--count",
+            "3",
+            "--first",
+            "8",
+            "--new-disk",
+            "local:8:rocky10",
+            "--nic",
+            "lan",
+            "--static-ip",
+            "nic0=192.168.0.150/24,gw=192.168.0.1",
+            "--start",
+            "--dry-run",
+        ])
+        .unwrap();
+        let Cmd::Vm { cmd } = cli.cmd else {
+            panic!("not a vm command");
+        };
+        let mut out = Vec::new();
+        let err = vm(&client, cmd, false, &mut out).await.unwrap_err();
+        assert!(err.to_string().contains("no VM would be created"), "{err}");
+        let seen = seen.lock().unwrap().clone();
+        let body = &seen.last().unwrap().body;
+        assert_eq!(body["names"], json!(["web-08", "web-09", "web-10"]));
+        assert_eq!(body["spread"], true);
+        assert_eq!(body["spec"]["power"], "running");
+        assert_eq!(body["spec"]["disks"][0]["volume"], "{name}-disk0");
+        assert_eq!(
+            body["volumes"],
+            json!([{ "name": "{name}-disk0", "source": { "volume": "rocky10" },
+                "spec": { "pool": "local", "size_bytes": 8u64 << 30, "format": "qcow2" } }])
+        );
+        assert_eq!(
+            body["static_ips"],
+            json!([{ "start": "192.168.0.150", "prefix": 24, "gateway": "192.168.0.1" }])
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("web-09  192.168.0.151  n2"), "{text}");
+        assert!(
+            text.contains("warning: static_ips.0: check the LAN"),
+            "{text}"
+        );
+        // `--disk`는 묶음에 받지 않고, 틀린 범위·디스크 꼴은 파싱에서 거절한다.
+        assert!(parse_static_ip("nic0=192.168.0.150").is_err());
+        assert!(parse_new_disk("local:0").is_err());
+        assert_eq!(
+            batch_names("db-{n}-x", 1, Some(2), 2).unwrap(),
+            ["db-01-x", "db-02-x"]
         );
     }
 

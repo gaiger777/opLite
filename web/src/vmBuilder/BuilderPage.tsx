@@ -60,6 +60,7 @@ import {
 } from "@/vmBuilder/model/state";
 import { HardenedSwitch } from "@/vmBuilder/HardenedSwitch";
 import { Purposes } from "@/vmBuilder/Purposes";
+import { BatchDialog } from "@/vmBuilder/BatchDialog";
 import { CodeSheet, CreateBar, focusProblem, NameFields, Summary } from "@/vmBuilder/Summary";
 import { useServerCheck } from "@/vmBuilder/useServerCheck";
 import { defaultMachine, type VmFormValues } from "@/vms/form";
@@ -510,6 +511,10 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
   // 여기서 만들기(고르기 창의 "+ 새 … 만들기"): 여는 중인 만들기, 만든 뒤 목록에 나타나면 놓을 것
   const canCreate = useCanCreate();
   const [creating, setCreating] = useState<Creating | null>(null);
+  // 만들 개수(계획 124): 2 이상이면 만들기가 여러 대 만들기 대화상자를 연다(템플릿 바탕은 한 대).
+  const [count, setCount] = useState(1);
+  const [batch, setBatch] = useState(false);
+  const many = count > 1 && s.base.kind === "blank";
   const [pending, setPending] = useState<{ id: string; slot: string; name: string } | null>(null);
 
   const builder: BuilderApi = {
@@ -589,6 +594,8 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
       const before = [...hist.past].reverse().find((p) => p.base.kind === "blank");
       apply(before ?? fresh());
     },
+    count,
+    setCount,
   };
 
   // 여기서 만든 것이 목록에 나타났으면 그 칸에 놓는다(그리는 중에 — 주소의 용도를 얹는 것과 같은 꼴).
@@ -614,6 +621,10 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
     const first = blocking(all);
     if (first) {
       focusProblem(first, openAdvanced);
+      return;
+    }
+    if (many) {
+      setBatch(true);
       return;
     }
     void create();
@@ -862,6 +873,7 @@ function Builder({ machine, folder }: { machine: VmFormValues["machine"]; folder
           </Dialog>
         )}
         {code && <CodeSheet onClose={() => setCode(false)} />}
+        {batch && many && <BatchDialog count={count} onClose={() => setBatch(false)} />}
         {creating && (
           <CreateHereHost
             creating={creating}
