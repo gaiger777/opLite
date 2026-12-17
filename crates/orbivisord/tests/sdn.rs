@@ -1079,15 +1079,21 @@ async fn cluster_init_sets_up_sdn_automatically() {
             .is_none_or(|w| !w.contains("failed")),
         "{view}"
     );
-    // 자동 관리로 준비된 SDN에는 SDN 경보 여덟이 한 번 깔린다.
+    // 자동 관리로 준비된 SDN에는 SDN 경보 여덟(기본 안전 규칙이 맡는 것은 빼고)이 한 번 깔린다.
     wait_for("the SDN alert rules", AGENT_WAIT, || async {
         sdn_view(&d).await["auto"]["sdn_rules_installed"] == true
     })
     .await;
     let rules = client(&d).get("/alert-rules").await.unwrap().to_string();
+    // 기본 안전 규칙이 같은 조건을 맡는 것(`COVERED_BY_DEFAULT`)은 깔지 않는다.
     for name in orbivisor_types::alert::sdn::default_rules(&[])
         .iter()
         .map(|(n, _)| *n)
+        .filter(|n| {
+            !orbivisor_types::alert::sdn::COVERED_BY_DEFAULT
+                .iter()
+                .any(|(c, _)| c == n)
+        })
     {
         assert!(rules.contains(&format!("\"{name}\"")), "{name}: {rules}");
     }
