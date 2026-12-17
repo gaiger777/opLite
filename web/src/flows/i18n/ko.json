@@ -436,8 +436,8 @@
         "observe": "막지 않음",
         "would_deny": "감사 모드라 기록만(강제하면 거절)"
       },
-      "outSide": "나가기({{vm}}, {{ip}}):",
-      "inSide": "들어오기({{vm}}, {{ip}}):",
+      "outSide": "나가기({{vm}}{{ip}}):",
+      "inSide": "들어오기({{vm}}{{ip}}):",
       "side": {
         "unknownPeer": "상대 주소를 몰라 정하지 못했습니다.",
         "noGroups": "보안 그룹이 없어 막지 않습니다.",

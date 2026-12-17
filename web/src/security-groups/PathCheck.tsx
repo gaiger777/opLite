@@ -269,13 +269,19 @@ export function PathCheckCard({
           </p>
           {c.out && (
             <p className="text-xs">
-              {t("flows.check.outSide", { vm: label(from, fromAddress), ip: c.from_ip ?? "?" })}{" "}
+              {t("flows.check.outSide", {
+                vm: label(from, fromAddress),
+                ip: c.from_ip ? `, ${c.from_ip}` : "",
+              })}{" "}
               {sideText(t, c.out, "out")}
             </p>
           )}
           {c.in && (
             <p className="text-xs">
-              {t("flows.check.inSide", { vm: label(to, toAddress), ip: c.to_ip ?? "?" })}{" "}
+              {t("flows.check.inSide", {
+                vm: label(to, toAddress),
+                ip: c.to_ip ? `, ${c.to_ip}` : "",
+              })}{" "}
               {sideText(t, c.in, "in")}
             </p>
           )}
