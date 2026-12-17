@@ -654,6 +654,28 @@ async fn finish_round(
     Ok((!warnings.is_empty()).then(|| warnings.join("; ")))
 }
 
+/// 계획의 모든 항목(공유 디스크 — 계획 121 §5.6)
+fn plan_items(ctx: &Ctx, migration: Uuid) -> Result<Vec<VmwareVm>, ClusterError> {
+    let (_, items) = ctx.cluster.list::<VmwareVmSpec>()?;
+    Ok(items
+        .into_iter()
+        .filter(|i| i.spec.migration == migration)
+        .collect())
+}
+
+/// 볼륨(이름)을 붙인 VM들
+fn vms_using(ctx: &Ctx, volume: &str) -> Result<Vec<Uuid>, String> {
+    let (_, vms) = ctx
+        .cluster
+        .list::<orbivisor_types::vm::VmSpec>()
+        .map_err(|e| e.to_string())?;
+    Ok(vms
+        .iter()
+        .filter(|v| v.spec.disks.iter().any(|d| d.volume == volume))
+        .map(|v| v.id)
+        .collect())
+}
+
 /// 대상 디스크 하나: 볼륨과 그 풀
 struct Target {
     volume: Volume,
@@ -664,7 +686,9 @@ struct Target {
 
 /// 디스크 표를 채우고(첫 동기화 — 볼륨 id를 먼저 적음) 대상 볼륨을 만든다(있으면 그대로). 원본 디스크가 바뀌었으면(수·키)
 /// 실패, 커졌으면 볼륨을 늘리고 그 디스크를 전체로 다시, 대상 파일이 없어졌으면 그 디스크를 전체로 다시 복사한다.
-async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
+/// multi-writer 디스크(계획 121 §5.6)는 계획에서 복사를 맡은 항목만 공유 볼륨을 만들어 적고, 나머지 항목은 그 칸을 비워
+/// 두고(`None` — 복사하지 않는다) 전환 때 맡은 항목의 볼륨을 붙인다.
+async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Option<Target>>, SyncError> {
     let ctx = run.ctx;
     let item = get_item(ctx, run.item)?;
     let qcow2_ok = lvm_shared_qcow2(&ctx.cluster).unwrap_or(false);
@@ -676,12 +700,20 @@ async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
             .map(|p| default_pool_format(&p.spec.backend, qcow2_ok))
             .unwrap_or(ImageFormat::Qcow2)
     };
+    let shared_pool = |pool: &str| {
+        ctx.cluster
+            .get_by_name::<StoragePoolSpec>(pool)
+            .ok()
+            .flatten()
+            .is_some_and(|p| orbivisor_types::storage::is_shared(&p))
+    };
     let requests = plan::disk_volumes(
         &run.migration.spec.rules,
         item.id,
         &item.spec,
         &run.vm,
         &format,
+        &shared_pool,
     )
     .map_err(|problems| {
         SyncError::fatal(
@@ -701,7 +733,8 @@ async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
                 key: d.key,
                 file: d.file.clone(),
                 capacity_bytes: d.capacity,
-                volume: Some(Uuid::now_v7()),
+                // 공유 디스크는 아래에서 복사를 맡을 때 적는다.
+                volume: (!d.multi_writer).then(Uuid::now_v7),
                 change_id: None,
                 copied_bytes: 0,
                 rounds: 0,
@@ -725,11 +758,42 @@ async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
             "the VM's disks changed; cancel and start this VM again",
         ));
     }
+    let shared = run.vm.disks.iter().any(|d| d.multi_writer);
+    let items = if shared {
+        plan_items(ctx, item.spec.migration)?
+    } else {
+        Vec::new()
+    };
     let mut out = Vec::new();
     for (i, (disk, request)) in item.status.disks.iter().zip(&requests).enumerate() {
-        let vol_id = disk
-            .volume
-            .ok_or_else(|| SyncError::fatal(format!("disk {i} has no target volume")))?;
+        let vol_id = match disk.volume {
+            Some(v) => v,
+            None if run.vm.disks[i].multi_writer => {
+                // 다른 항목이 이미 공유 볼륨을 가졌거나 다른 항목이 복사를 맡는다: 복사하지 않는다.
+                let copier = plan::shared_copier(&items, &run.inv, &disk.file);
+                if plan::shared_owner(&items, item.id, &disk.file).is_some()
+                    || copier.is_none_or(|c| c.id != item.id)
+                {
+                    out.push(None);
+                    continue;
+                }
+                let new = Uuid::now_v7();
+                let item = update_item(ctx, run.item, |s| {
+                    if let Some(d) = s.disks.get_mut(i)
+                        && d.volume.is_none()
+                    {
+                        d.volume = Some(new);
+                        d.copied_bytes = 0;
+                        d.rounds = 0;
+                    }
+                })
+                .await?;
+                item.status.disks[i]
+                    .volume
+                    .ok_or_else(|| SyncError::fatal(format!("disk {i} has no target volume")))?
+            }
+            None => return Err(SyncError::fatal(format!("disk {i} has no target volume"))),
+        };
         let capacity = run.vm.disks[i].capacity;
         if capacity < disk.capacity_bytes {
             return Err(SyncError::fatal(format!(
@@ -811,11 +875,11 @@ async fn ensure_disks(run: &Run<'_>) -> Result<Vec<Target>, SyncError> {
             .await?;
             restart_disk(ctx, run.item, i).await?;
         }
-        out.push(Target {
+        out.push(Some(Target {
             volume,
             pool,
             fresh: made,
-        });
+        }));
     }
     Ok(out)
 }
@@ -851,7 +915,11 @@ async fn remove_ours(session: &Session, snap: &VmwareSnapshotRef) -> Result<(), 
 }
 
 /// 따뜻한 회차(§9.2): CBT 켜기 → S(n+1) → S(n) 지우기 → 디스크마다 바뀐 구역. 복사한 바이트를 돌려준다.
-async fn warm_round(run: &Run<'_>, targets: &[Target], full: bool) -> Result<u64, SyncError> {
+async fn warm_round(
+    run: &Run<'_>,
+    targets: &[Option<Target>],
+    full: bool,
+) -> Result<u64, SyncError> {
     let ctx = run.ctx;
     let vm_ref = run.vm_ref();
     if !run.vm.cbt {
@@ -964,6 +1032,8 @@ async fn warm_round(run: &Run<'_>, targets: &[Target], full: bool) -> Result<u64
         .collect();
     let mut copied = 0;
     for (i, target) in targets.iter().enumerate() {
+        // 공유 디스크는 차가운 이전에서만이다(따뜻한 이전은 미리 확인이 막는다).
+        let Some(target) = target else { continue };
         let disk = get_item(ctx, run.item)?.status.disks[i].clone();
         if disk.rounds >= n {
             continue;
@@ -1041,7 +1111,7 @@ async fn warm_round(run: &Run<'_>, targets: &[Target], full: bool) -> Result<u64
 
 /// 차가운 회차(§9.2): 꺼진 VM의 기반 전체(0 조각은 `WRITE_ZEROES`). 디스크마다 시작 때 flat 파일의 수정 시각을 적고, 끝에
 /// 원본이 아직 꺼져 있는지 본다.
-async fn cold_round(run: &Run<'_>, targets: &[Target]) -> Result<u64, SyncError> {
+async fn cold_round(run: &Run<'_>, targets: &[Option<Target>]) -> Result<u64, SyncError> {
     let ctx = run.ctx;
     let n = get_item(ctx, run.item)?.status.rounds + 1;
     let mut copied = 0;
@@ -1050,6 +1120,10 @@ async fn cold_round(run: &Run<'_>, targets: &[Target]) -> Result<u64, SyncError>
         if disk.rounds >= n {
             continue;
         }
+        // 다른 항목이 복사하는 공유 디스크(계획 121 §5.6)
+        let Some(target) = target else {
+            continue;
+        };
         if disk.copied_bytes == 0 || disk.source_mtime.is_none() {
             let mtime = flat_mtime(run, &disk).await;
             update_item(ctx, run.item, |s| {
@@ -1536,6 +1610,26 @@ async fn run_cleanup(ctx: &Ctx, item: &VmwareVm, delete_target: bool) -> Result<
                         at,
                         format!(
                             "the target volume of disk {i} is on node {owner}'s local pool; that node removes it"
+                        ),
+                    );
+                })
+                .await?;
+                continue;
+            }
+            // 다른 VM(계획의 다른 항목이 만든 VM 등)이 붙인 공유 볼륨은 지우지 않는다(계획 121 §5.6).
+            if let Some(v) = ctx
+                .cluster
+                .get::<VolumeSpec>(volume)
+                .map_err(|e| e.to_string())?
+                && v.spec.shared
+                && !vms_using(ctx, &v.name)?.is_empty()
+            {
+                let at = now();
+                update_item(ctx, id, |s| {
+                    s.push_history(
+                        at,
+                        format!(
+                            "the shared target volume of disk {i} is attached to other VMs; it is kept"
                         ),
                     );
                 })
