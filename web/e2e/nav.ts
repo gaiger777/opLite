@@ -36,3 +36,10 @@ export async function openPageTab(page: Page, item: string, tab: string) {
     .getByRole("link", { name: tab, exact: true })
     .click();
 }
+
+/** 한 화면의 보기(계획 116 — 탭 줄 아래 보기 고르기 `?tab=`: 경보의 규칙 | 보낸 알림, 사용량의 VM별 | 붙지 않은 볼륨) */
+export function pageView(page: Page, view: string) {
+  return page
+    .getByRole("navigation", { name: "Views of this page", includeHidden: true })
+    .getByRole("link", { name: view, exact: true, includeHidden: true });
+}

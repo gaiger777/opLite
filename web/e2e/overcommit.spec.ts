@@ -40,8 +40,8 @@ test("turns the overcommit limit on with a preview, blocks a start over it and s
 }) => {
   await signIn(page);
 
-  // 설정 › 일반: 한도가 꺼져 있다(옛 동작) — 켜고 CPU ×1.0
-  await page.goto("/settings");
+  // 설정 › 자원(계획 110-9 짧은 장): 한도가 꺼져 있다(옛 동작) — 켜고 CPU ×1.0
+  await page.goto("/settings/resources");
   const card = page.getByRole("region", { name: "Overcommit (allocation ratios)" });
   await expect(card.getByText("Off — no limit")).toBeVisible();
   await card.getByRole("switch", { name: "Allocation limit" }).click();
