@@ -28,12 +28,12 @@ use std::time::{Duration, Instant};
 use common::{Daemon, eventually};
 use orbivisor_types::alert::{DEFAULT_RULE_LABEL, default_safety_rules};
 use orbivisor_types::node::{
-    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, CAPACITY_FORECAST, CLUSTER_UPGRADE, CONFIDENTIAL_VM,
-    DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES, FOLDER_HOSTS, FOLDER_WORKSPACES,
-    FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS, HA_FLAP, HARDENED_VM,
-    HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS, METRICS_STREAM,
-    NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS, RECOVERY_CHECK,
-    RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY,
+    AI_ASSISTANT, ALERT_SAFETY, ALERT_SILENCE, API_TOKEN_POLICY, CAPACITY_FORECAST,
+    CLUSTER_UPGRADE, CONFIDENTIAL_VM, DEPLOY_GPUS, DISK_ENCRYPTION, DISK_MOVE, DPM, FEATURES,
+    FOLDER_HOSTS, FOLDER_WORKSPACES, FREE_PAGE_REPORTING, GPU, GPU_DEFAULT_POLICY, GUEST_TOOLS,
+    HA_FLAP, HARDENED_VM, HARDWARE_HEALTH, HOST_TRUST, IMAGE_LIBRARY, KERNEL_IPAM, LICENSE_KEYS,
+    METRICS_STREAM, NETWORK_ZONES, OVN_CA, PDU_POWER, POOL_IMPORT_FILES, POWER_METRICS,
+    RECOVERY_CHECK, RULE_BUILDER, SDN_BUILTIN, SHARED_DISKS, SPACES_ONLY, USAGE_ENERGY,
 };
 use serde_json::Value;
 
@@ -84,6 +84,8 @@ const MIXED_CHECKED: &[&str] = &[
     // 계획 121: 볼륨 옮기기·공유 디스크가 섞인 판에서 409
     DISK_MOVE,
     SHARED_DISKS,
+    // 계획 122: API 토큰 정책 설정이 섞인 판에서 409
+    API_TOKEN_POLICY,
 ];
 
 /// 저장소 개발 키로 서명한 노드 기준 `opl2` 키(1년)
@@ -648,6 +650,7 @@ async fn rolling_upgrade_from_the_previous_build() {
     let cluster_upgrade_is_new = new.contains(&CLUSTER_UPGRADE);
     let license_keys_is_new = new.contains(&LICENSE_KEYS);
     let pdu_power_is_new = new.contains(&PDU_POWER);
+    let api_token_policy_is_new = new.contains(&API_TOKEN_POLICY);
     let disk_move_is_new = new.contains(&DISK_MOVE);
     let shared_disks_is_new = new.contains(&SHARED_DISKS);
     let kept = snapshot(&nodes[0]).await;
@@ -1078,6 +1081,19 @@ async fn rolling_upgrade_from_the_previous_build() {
                 &token,
                 "/license/keys",
                 serde_json::json!({ "key": dev_license_key() }),
+            )
+            .await;
+            assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
+            assert_eq!(body["code"], "cluster_upgrading", "{step}: {body}");
+        }
+        if i + 1 < nodes.len() && api_token_policy_is_new {
+            // 섞인 판: 옛 노드는 설정의 `api_tokens`를 풀지 못하므로 새 노드가 토큰 정책 설정을 409 `cluster_upgrading`으로
+            // 거절한다(계획 122).
+            let (status, body) = patch_api(
+                &nodes[i],
+                &token,
+                "/settings",
+                serde_json::json!({"api_tokens": {"max_days": 30}}),
             )
             .await;
             assert_eq!(status, reqwest::StatusCode::CONFLICT, "{step}: {body}");
