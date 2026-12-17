@@ -1262,7 +1262,6 @@
       "stop": "Stop {{name}}"
     },
     "addresses": "Addresses",
-    "createFirst": "Create your first VM",
     "fromTemplate": "Quick start from a template",
     "createVm": "Create VM",
     "disk": "Disk",
@@ -2424,7 +2423,7 @@
     "description": "Description",
     "descriptionOptional": "Description (optional)",
     "vms": "VMs",
-    "empty": "No security groups (firewall rule bundles).",
+    "empty": "No security groups.",
     "inUse": "Remove it from the VM interfaces first.",
     "createTitle": "Create a security group",
     "created": "Created security group {{name}}.",
@@ -6631,7 +6630,7 @@
     },
     "securityGroups": {
       "intro": "Security groups are bundles of firewall rules. Put one on a VM network card and incoming traffic is accepted only when a rule allows it, while outgoing traffic is sent unless a rule drops it. Running VMs pick it up right away.",
-      "empty": "To open only SSH (22) and web (443) on a VM and block the rest, create a rule bundle and put it on the VM's network card.",
+      "empty": "To open only SSH (22) and web (443) on a VM and block the rest, create a security group and put it on the VM's network card.",
       "rulesEmpty": "Cards with this group now drop all new incoming connections and send all outgoing traffic. Add rules for what to let in.",
       "name": "The name you pick in a VM's network card settings, such as web or ssh. 1 to 63 lowercase letters, digits or - (not at the start or end).",
       "description": "Optional. A note on what this group opens (up to 200 characters)."

@@ -214,7 +214,10 @@ export function NodeGroupsPage() {
         nav="/node-groups"
         intro={t("nodeGroups.pageHint")}
         actions={
-          admin && (
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          admin &&
+          !groups.isPending &&
+          !(groups.isSuccess && list.length === 0) && (
             <Button disabled={!groups.isSuccess} onClick={(e) => create(e.currentTarget)}>
               <Plus />
               {t("nodeGroups.createTitle")}

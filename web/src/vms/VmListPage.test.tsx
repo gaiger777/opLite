@@ -687,14 +687,16 @@ it("opens the details beside the list on a wide screen and follows j/k (plan 110
   }
 });
 
-it("shows the first steps while there are no VMs", async () => {
+it("shows the first steps in the page guide only while there are no VMs", async () => {
   mockLists({ node: [NODE] });
   renderPage(<VmListPage />);
-  const steps = await screen.findByRole("region", { name: "First steps" });
-  expect(within(steps).getByRole("link", { name: "Create a pool" })).toHaveAttribute(
+  const guide = await screen.findByRole("region", { name: "About this page" });
+  expect(await within(guide).findByRole("link", { name: "Create a storage pool" })).toHaveAttribute(
     "href",
     "/storage-pools?create=1",
   );
+  // 홈의 첫 걸음 카드를 VM 목록에 두 벌 두지 않는다
+  expect(screen.queryByRole("region", { name: "First steps" })).not.toBeInTheDocument();
 });
 
 it("puts a power button on each phone card", async () => {
@@ -722,10 +724,8 @@ it("offers to create the first VM when there is none", async () => {
   mockLists({ vm: [], node: [NODE] });
   renderPage(<VmListPage />);
   expect(await screen.findByText("No virtual machines.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Create your first VM" })).toHaveAttribute(
-    "href",
-    "/vms/-new",
-  );
+  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(머리에는 없다)
+  expect(screen.getByRole("link", { name: "Create VM" })).toHaveAttribute("href", "/vms/-new");
   expect(screen.getByRole("link", { name: "Quick start from a template" })).toHaveAttribute(
     "href",
     "/templates",

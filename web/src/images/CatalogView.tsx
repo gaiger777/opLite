@@ -170,12 +170,16 @@ export function CatalogView({ header }: { header(actions: React.ReactNode): Reac
   return (
     <div className="flex flex-col gap-4">
       {header(
-        admin && !adding && (
-          <Button variant="outline" onClick={() => setAdding(true)}>
-            <Plus />
-            {t("images.add")}
-          </Button>
-        ),
+        // 목록이 비었으면 추가 단추는 빈 화면 가운데 하나만 둔다
+        admin &&
+          !adding &&
+          !catalog.isPending &&
+          !(catalog.isSuccess && items.length === 0 && arch === null) && (
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              <Plus />
+              {t("images.add")}
+            </Button>
+          ),
       )}
       {adding && (
         <Suspense fallback={null}>

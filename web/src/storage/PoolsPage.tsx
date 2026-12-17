@@ -334,7 +334,8 @@ export function PoolsPage() {
         intro={t("help.pools.intro")}
         actions={
           <>
-            {create && (
+            {/* 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다(안내 탭에는 빈 화면이 없어 머리에 둔다) */}
+            {create && !(view === "list" && (pools.isPending || pools.data?.length === 0)) && (
               <Button onClick={() => setCreating({})}>
                 <Plus />
                 {t("pools.createTitle")}

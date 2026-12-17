@@ -57,21 +57,24 @@ export function IsoView({ header }: { header(actions: React.ReactNode): React.Re
     [volumes.data],
   );
   const poolsByName = new Map(pools.data?.map((p) => [p.name, p]));
-  const headerActions = write && (
-    <SplitButton
-      icon={<Upload />}
-      label={t("isos.upload")}
-      onClick={add}
-      items={[
-        {
-          id: "download",
-          icon: <Download />,
-          label: t("downloads.open"),
-          onSelect: add,
-        },
-      ]}
-    />
-  );
+  // 목록이 비었으면 올리기 단추는 빈 화면 가운데에만 둔다
+  const headerActions = write &&
+    !volumes.isPending &&
+    !(volumes.isSuccess && isos.length === 0) && (
+      <SplitButton
+        icon={<Upload />}
+        label={t("isos.upload")}
+        onClick={add}
+        items={[
+          {
+            id: "download",
+            icon: <Download />,
+            label: t("downloads.open"),
+            onSelect: add,
+          },
+        ]}
+      />
+    );
 
   const columns: Column<Volume>[] = [
     {

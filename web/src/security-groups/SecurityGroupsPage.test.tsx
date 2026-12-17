@@ -240,13 +240,11 @@ it("counts the simple and SDN interfaces that use a group", async () => {
 it("explains an empty group list with a create button and more help", async () => {
   mockLists({ "security-group": [] });
   renderPage(<SecurityGroupsPage />);
-  expect(await screen.findByText("No security groups (firewall rule bundles).")).toBeVisible();
+  expect(await screen.findByText("No security groups.")).toBeVisible();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Learn more" })).not.toBeInTheDocument();
-  // 머리의 단추와 빈 상태 판의 단추 — 둘 다 같은 빠른 카드를 연다
-  const create = screen.getAllByRole("button", { name: "Create a security group" });
-  expect(create).toHaveLength(2);
-  await userEvent.click(create[1]!);
+  // 목록이 비면 만들기 단추는 빈 화면 가운데 하나뿐이다(머리에는 없다)
+  await userEvent.click(screen.getByRole("button", { name: "Create a security group" }));
   expect(await screen.findByRole("form", { name: "Create a security group" })).toBeInTheDocument();
 });
 

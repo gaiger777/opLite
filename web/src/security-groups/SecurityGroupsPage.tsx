@@ -142,7 +142,10 @@ export function SecurityGroupsPage() {
         help="securityGroups"
         intro={t("help.securityGroups.intro")}
         actions={
-          write && (
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          write &&
+          !groups.isPending &&
+          !(groups.isSuccess && groups.data.length === 0) && (
             <Button ref={createRef} onClick={() => setCreating(true)}>
               <Plus />
               {t("securityGroups.createTitle")}
@@ -188,7 +191,7 @@ export function SecurityGroupsPage() {
             help="securityGroups.page"
             action={
               write && (
-                <Button onClick={() => setCreating(true)}>
+                <Button ref={createRef} onClick={() => setCreating(true)}>
                   <Plus />
                   {t("securityGroups.createTitle")}
                 </Button>

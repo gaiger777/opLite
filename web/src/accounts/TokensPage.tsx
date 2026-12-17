@@ -177,10 +177,14 @@ export function TokensPage() {
         help="tokens"
         intro={t("help.tokens.intro")}
         actions={
-          <Button ref={opener} aria-expanded={creating} onClick={create}>
-            <Plus />
-            {t("tokens.createTitle")}
-          </Button>
+          // 목록이 비었으면 만들기 단추는 빈 화면 가운데 하나만 둔다
+          !tokens.isPending &&
+          !(tokens.isSuccess && tokens.data.length === 0) && (
+            <Button ref={opener} aria-expanded={creating} onClick={create}>
+              <Plus />
+              {t("tokens.createTitle")}
+            </Button>
+          )
         }
       />
       {card && (
@@ -221,7 +225,7 @@ export function TokensPage() {
             description={t("help.tokens.empty")}
             help="tokens.page"
             action={
-              <Button onClick={create}>
+              <Button ref={opener} onClick={create}>
                 <Plus />
                 {t("tokens.createTitle")}
               </Button>
