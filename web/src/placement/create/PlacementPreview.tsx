@@ -57,7 +57,7 @@ export function PlacementPreview({ t, preview }: { t: TFunction; preview: RulePr
           )}
         </ul>
       )}
-      {list.some((v) => v.hard && v.running) && (
+      {moving > 0 && (
         <p className="text-xs text-muted-foreground">
           {t(`placementCreate.preview.mode.${preview.mode}`)}
         </p>

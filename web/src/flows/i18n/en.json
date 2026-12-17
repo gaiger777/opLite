@@ -436,8 +436,8 @@
         "observe": "does not block",
         "would_deny": "logs only in audit mode (drops when enforced)"
       },
-      "outSide": "Egress ({{vm}}, {{ip}}):",
-      "inSide": "Ingress ({{vm}}, {{ip}}):",
+      "outSide": "Egress ({{vm}}{{ip}}):",
+      "inSide": "Ingress ({{vm}}{{ip}}):",
       "side": {
         "unknownPeer": "Undecided because the peer address is not known.",
         "noGroups": "No security groups, so nothing is blocked.",
