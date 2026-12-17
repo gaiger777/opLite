@@ -14,6 +14,7 @@
       "image": "OS 이미지나 ISO 올리기",
       "vm": "VM 하나 만들어 보기",
       "imageVm": "이미지로 VM 만들기",
+      "imageVmNamed": "이미지로 VM 만들기 — {{name}}",
       "sharedPool": "공유 풀 고르기(종류 안내)",
       "disk": "데이터 디스크 만들기",
       "securityGroup": "보안 그룹 만들기",
