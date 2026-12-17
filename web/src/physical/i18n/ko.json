@@ -110,8 +110,7 @@
     "panel": {
       "title": "자세히",
       "cluster": "클러스터",
-      "clusterHint_one": "온라인 노드 {{count}}개의 합입니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
-      "clusterHint_other": "온라인 노드 {{count}}개의 합입니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
+      "clusterHint": "Orbivisor가 노드마다 잘 도는지 봅니다. 맵이나 표에서 노드·VM·포트·네트워크를 고르세요.",
       "faults": "물리 장애",
       "noFaults": "링크·본딩 장애가 없습니다.",
       "faultAt": "{{node}}의 {{port}}",
@@ -128,7 +127,38 @@
       "stale": "마지막으로 본 값",
       "unreachableAt": "{{node}}에 네트워크 {{network}}이(가) 없음",
       "staleRefresh": "다시 읽지 못해 마지막 답을 보입니다.",
-      "maintenance": "유지보수"
+      "maintenance": "유지보수",
+      "orbivisor": {
+        "title": "Orbivisor 상태",
+        "leader": "리더 {{name}}",
+        "noLeader": "리더 없음",
+        "voters": "투표 {{online}}/{{voters}} 응답",
+        "quorum": {
+          "success": "정상",
+          "warning": "과반 유지",
+          "danger": "과반 잃음"
+        },
+        "table": "노드별 Orbivisor",
+        "node": "노드",
+        "role": "역할",
+        "version": "버전",
+        "fencing": "HA 펜싱",
+        "answering": "응답함",
+        "silent": "응답 없음",
+        "roles": {
+          "voter": "투표",
+          "learner": "합류 중",
+          "observer": "읽기 전용"
+        },
+        "witness": "위트니스",
+        "isLeader": "리더",
+        "versionDiffers": "버전 다름",
+        "fencingMode": {
+          "watchdog": "워치독",
+          "process": "프로세스",
+          "off": "꺼짐"
+        }
+      }
     },
     "rail": {
       "bridge": "브리지",

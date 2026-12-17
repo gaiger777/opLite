@@ -1,36 +1,39 @@
-// 자세히 판(계획 75 §4.1): 고른 것 없음 → 클러스터 정보(할당 막대 + CPU·메모리 사용 기록 차트, 스토리지 막대), 노드 → 네 칸, 포트 → 그 노드의 네트워크 칸 + 포트 강조, VM → 지금
+// 자세히 판(계획 75 §4.1): 고른 것 없음 → 클러스터 정보(Orbivisor 상태 — 클러스터 이름·리더·투표 응답과 노드마다 orbivisord 응답·
+// 역할·버전·HA 펜싱, 물리 장애, 레일 요약. CPU·메모리·스토리지는 홈 위 칸에 있어 되풀이하지 않는다), 노드 → 네 칸, 포트 → 그 노드의
+// 네트워크 칸 + 포트 강조, VM → 지금
 // `VmPeek` + "이 VM의 경로", 레일(운반자) → 그것을 쓰는 네트워크마다 노드와 상태. 가운데 대화상자, 휴대폰은 아래 서랍으로 연다(`OperatorBoard`).
 import { useQueries } from "@tanstack/react-query";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { call, useApi } from "@/api/client";
-import { MetricChart } from "@/charts/MetricChart";
-import { NODE_CHARTS, type Range, useClusterHistory } from "@/charts/metrics";
-import { RangePicker } from "@/charts/RangePicker";
-import { useList } from "@/api/live";
+import { useCluster, useList } from "@/api/live";
+import type { components } from "@/api/schema";
 import type { Vm } from "@/api/types";
+import { usePermissions } from "@/auth/usePermissions";
 import { StatusChip } from "@/components/StatusChip";
 import { Sheet } from "@/components/ui/sheet";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { quorumOf } from "@/dashboard/HealthStrip";
 import { NodeDetail } from "@/dashboard/NodeDetail";
 import { pickFault } from "@/dashboard/pick";
 import type { MapSelection } from "@/dashboard/selection";
-import { MeterFacts } from "@/dashboard/MeterFacts";
-import { cpuMeter, memoryMeter, storageMeter } from "@/dashboard/texts";
 import { errorMessage } from "@/i18n/errors";
 import { formatMib } from "@/lib/format";
 import { useNodeTopology } from "@/numa/numa";
 import type { Capacity, NetRail, PhysicalTopology } from "@/physical/api";
-import { capacityRow } from "@/physical/capacity";
 import { faultList } from "@/physical/chain";
-import { clusterDisks } from "@/physical/disks";
 import { ForgetPort } from "@/physical/ForgetPort";
 import { vmPath } from "@/physical/vmPath";
 import { VmPeek } from "@/vms/VmPeek";
 
-/** 클러스터·노드 판의 사용 기록 차트(클러스터 부하 위젯과 같은 모양) */
-export const CPU_CHART = NODE_CHARTS[0]!;
-export const MEMORY_CHART = NODE_CHARTS[1]!;
+type Member = components["schemas"]["MemberView"];
 
 const RAIL_TONE = {
   up: "success",
@@ -40,8 +43,128 @@ const RAIL_TONE = {
   unknown: "neutral",
 } as const;
 
+/** 노드들 가운데 가장 많이 돌리는 버전(같으면 리더의 것). 버전을 모르는 노드(옛 노드·합류 중)는 뺀다. */
+export function commonVersion(members: readonly Member[], leader?: string | null) {
+  const count = new Map<string, number>();
+  for (const m of members) if (m.version) count.set(m.version, (count.get(m.version) ?? 0) + 1);
+  const top = Math.max(0, ...count.values());
+  const tied = [...count].filter(([, n]) => n === top).map(([v]) => v);
+  const mine = members.find((m) => m.id === leader)?.version;
+  return mine && tied.includes(mine) ? mine : tied[0];
+}
+
+/** 클러스터 상태 한 줄(이름·리더·투표 응답) + 노드마다 orbivisord 응답·역할·버전·HA 펜싱(`/cluster` — 홈의 다른 칸과 같은 캐시) */
+function OrbivisorHealth({
+  ids,
+  onSelect,
+}: {
+  ids: ReadonlySet<string>;
+  onSelect(s: MapSelection): void;
+}) {
+  const { t } = useTranslation();
+  const perms = usePermissions();
+  const cluster = useCluster(perms.has("cluster.read"));
+  if (!perms.has("cluster.read")) return null;
+  const view = cluster.data;
+  const title = <h3 className="text-sm font-semibold">{t("physical.panel.orbivisor.title")}</h3>;
+  if (!view) {
+    return (
+      <section aria-label={t("physical.panel.orbivisor.title")} className="flex flex-col gap-1">
+        {title}
+        <p className="text-sm text-muted-foreground">
+          {cluster.isError ? errorMessage(t, cluster.error) : t("common.loading")}
+        </p>
+      </section>
+    );
+  }
+  const stale = cluster.isError;
+  const q = quorumOf(view.members);
+  const leader = view.members.find((m) => m.id === view.leader);
+  const common = commonVersion(view.members, view.leader);
+  const tone = !q.held ? "danger" : q.online < q.voters ? "warning" : "success";
+  const name = (m: Member) => m.name ?? m.id.slice(0, 8);
+  return (
+    <section aria-label={t("physical.panel.orbivisor.title")} className="flex flex-col gap-2">
+      {title}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span className="font-medium">{view.name}</span>
+        <span>
+          {leader
+            ? t("physical.panel.orbivisor.leader", { name: name(leader) })
+            : t("physical.panel.orbivisor.noLeader")}
+        </span>
+        <span>{t("physical.panel.orbivisor.voters", { online: q.online, voters: q.voters })}</span>
+        <StatusChip tone={stale ? "neutral" : tone}>
+          {!q.held ? "× " : ""}
+          {t(`physical.panel.orbivisor.quorum.${tone}`)}
+        </StatusChip>
+      </p>
+      {stale && (
+        <p role="status" className="text-xs text-warning-fg">
+          {t("physical.panel.staleRefresh")}
+        </p>
+      )}
+      <Table aria-label={t("physical.panel.orbivisor.table")}>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{t("physical.panel.orbivisor.node")}</TableHead>
+            <TableHead>orbivisord</TableHead>
+            <TableHead>{t("physical.panel.orbivisor.role")}</TableHead>
+            <TableHead>{t("physical.panel.orbivisor.version")}</TableHead>
+            <TableHead>{t("physical.panel.orbivisor.fencing")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {view.members.map((m) => {
+            const differs = !!m.version && !!common && m.version !== common;
+            return (
+              <TableRow key={m.id}>
+                <TableCell className="font-medium">
+                  {ids.has(m.id) ? (
+                    <button
+                      type="button"
+                      className="underline-offset-4 hover:underline"
+                      onClick={() => onSelect({ kind: "node", id: m.id })}
+                    >
+                      {name(m)}
+                    </button>
+                  ) : (
+                    name(m)
+                  )}
+                </TableCell>
+                <TableCell>
+                  <StatusChip tone={stale ? "neutral" : m.online ? "success" : "danger"}>
+                    {m.online ? "" : "× "}
+                    {t(`physical.panel.orbivisor.${m.online ? "answering" : "silent"}`)}
+                  </StatusChip>
+                </TableCell>
+                <TableCell>
+                  {[
+                    t(`physical.panel.orbivisor.roles.${m.role}`),
+                    m.witness ? t("physical.panel.orbivisor.witness") : undefined,
+                    m.id === view.leader ? t("physical.panel.orbivisor.isLeader") : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </TableCell>
+                <TableCell className={differs ? "text-warning-fg" : undefined}>
+                  {m.version ?? "—"}
+                  {differs && ` · ${t("physical.panel.orbivisor.versionDiffers")}`}
+                </TableCell>
+                <TableCell>
+                  {t(`physical.panel.orbivisor.fencingMode.${m.fencing ?? "off"}`)}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </section>
+  );
+}
+
 function ClusterSummary({
-  capacity,
+  ids,
   physical,
   physicalError,
   physicalStale,
@@ -49,7 +172,7 @@ function ClusterSummary({
   onRetry,
   onSelect,
 }: {
-  capacity: Capacity;
+  ids: ReadonlySet<string>;
   physical?: PhysicalTopology;
   physicalError?: unknown;
   physicalStale?: boolean;
@@ -58,75 +181,17 @@ function ClusterSummary({
   onSelect(s: MapSelection): void;
 }) {
   const { t } = useTranslation();
-  const [range, setRange] = useState<Range>("hour");
-  const totals = capacity.totals;
-  // 합계도 노드 한 행과 같은 셈(공유 스레드·할당·사용)
-  const row = capacityRow({
-    id: "",
-    node: "",
-    online: true,
-    cpu: totals.cpu,
-    memory: totals.memory,
-    storage: [],
-  });
-  // 디스크마다 한 번 센 합(옛 서버면 풀마다의 합)
-  const disk = clusterDisks(capacity);
-  const storage = { total: disk.total, allocated: disk.provisioned, used: disk.used };
   const faults = faultList(physical?.nodes ?? [], maintenance);
   const rails = physical?.networks ?? [];
   const railName = new Map(rails.map((r) => [r.id, r.name]));
   const broken = rails.filter((r) =>
     r.nodes.some((n) => n.state === "down" || n.state === "degraded"),
   );
-  const history = useClusterHistory(range);
-  const left = [
-    ...(history.data?.unreachable ?? []).map((n) => t("metrics.nodeUnreachable", { node: n })),
-    ...(history.data?.unsupported ?? []).map((n) => t("metrics.nodeUnsupported", { node: n })),
-    ...(history.data?.skewed ?? []).map((n) => t("metrics.nodeSkewed", { node: n })),
-  ];
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
-        <h2 className="text-base font-semibold">{t("physical.panel.cluster")}</h2>
-        <RangePicker value={range} onChange={setRange} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {t("physical.panel.clusterHint", { count: totals.nodes })}
-      </p>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {/* CPU·메모리: 위에 할당·사용 막대(줄마다 하나), 그 아래 사용 기록(클러스터 부하와 같은 자료·차트) */}
-        <div className="flex min-w-0 flex-col gap-2">
-          <MeterFacts label={t("physical.table.cpu")} parts={cpuMeter(t, row)} />
-          <MetricChart
-            spec={CPU_CHART}
-            title={t("physical.summary.cpuUse")}
-            series={history.data}
-            range={range}
-            query={history}
-            height={120}
-          />
-        </div>
-        <div className="flex min-w-0 flex-col gap-2">
-          <MeterFacts
-            label={t("physical.table.memory")}
-            parts={memoryMeter(t, row.memory, row.limits)}
-          />
-          <MetricChart
-            spec={MEMORY_CHART}
-            title={t("physical.summary.memoryUse")}
-            series={history.data}
-            range={range}
-            query={history}
-            height={120}
-          />
-        </div>
-      </div>
-      {left.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {t("metrics.leftOut", { nodes: left.join(", ") })}
-        </p>
-      )}
-      <MeterFacts label={t("physical.table.storage")} parts={storageMeter(t, storage)} />
+      <h2 className="pr-8 text-base font-semibold">{t("physical.panel.cluster")}</h2>
+      <p className="text-xs text-muted-foreground">{t("physical.panel.clusterHint")}</p>
+      <OrbivisorHealth ids={ids} onSelect={onSelect} />
       <section aria-label={t("physical.panel.faults")} className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">{t("physical.panel.faults")}</h3>
         {!physical ? (
@@ -461,7 +526,7 @@ export function DetailPanel({
     default:
       return (
         <ClusterSummary
-          capacity={capacity}
+          ids={new Set(capacity.nodes.map((n) => n.id))}
           physical={physical}
           physicalError={physicalError}
           physicalStale={physicalStale}

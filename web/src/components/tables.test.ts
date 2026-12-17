@@ -61,6 +61,7 @@ const ALLOWED: Record<string, number> = {
   "/src/dashboard/NodesOverview.tsx": 1,
   "/src/dashboard/VmUsageWidget.tsx": 1,
   "/src/dashboard/ChainDiagram.tsx": 1,
+  "/src/dashboard/DetailPanel.tsx": 1, // 클러스터 정보 팝업: 노드별 Orbivisor
 };
 
 it("uses DataTable for every list screen (direct <Table> only where listed)", () => {

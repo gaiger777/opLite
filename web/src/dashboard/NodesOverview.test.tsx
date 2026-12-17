@@ -215,8 +215,36 @@ it("lays out the summary, the nodes overview table, VM usage and alerts on a wid
   await expectNoAxeViolations(container);
 });
 
-it("opens cluster info in a popup with allocation, use charts and storage (home popup)", async () => {
+it("opens cluster info in a popup with Orbivisor health per node, not the usage widgets (home popup)", async () => {
   dashboard();
+  const member = (id: string, name: string | null, more: object) => ({
+    id,
+    name,
+    cluster_address: "x",
+    cluster_addresses: ["x"],
+    voter: true,
+    role: "voter",
+    online: true,
+    witness: false,
+    fencing: "watchdog",
+    version: "0.9.0",
+    ...more,
+  });
+  server.use(
+    http.get(apiUrl("/cluster"), () =>
+      HttpResponse.json({
+        name: "lab",
+        ca_fingerprint: "x",
+        leader: "n1",
+        node: "n1",
+        members: [
+          member("n1", "node-a", {}),
+          member("n2", "node-b", { version: "0.8.0", fencing: null }),
+          member("n3", "wit", { online: false, witness: true, fencing: "process" }),
+        ],
+      }),
+    ),
+  );
   const user = userEvent.setup();
   renderPage(<DashboardPage />);
   const button = await screen.findByRole("button", { name: "Cluster info" });
@@ -225,28 +253,27 @@ it("opens cluster info in a popup with allocation, use charts and storage (home 
   // 초점이 팝업 안으로 옮긴다.
   expect(panel).toContainElement(document.activeElement as HTMLElement);
   expect(within(panel).getByRole("heading", { name: "Cluster" })).toBeInTheDocument();
-  // CPU·메모리: 고정 값은 숫자(리뷰 1 — 홈의 카드와 같은 규칙·같은 뜻), 막대는 지금 쓰는 양만. 켜져 있는 VM의 몫은 "실행 중"
-  // 이다(옛 서버라 있는 모든 VM의 "할당"은 모른다 — 다른 수를 "할당"이라 부르지 않는다)
-  const facts = (name: string) =>
-    [...panel.querySelectorAll<HTMLElement>(`dl[aria-label="${name}"] [data-fact]`)].map(
-      (f) => f.textContent,
+  // 홈 위 칸(CPU·메모리·스토리지)과 겹치는 막대·차트는 없다.
+  expect(within(panel).queryByRole("meter")).toBeNull();
+  expect(within(panel).queryByRole("region", { name: "CPU use" })).toBeNull();
+  expect(within(panel).queryByRole("radiogroup", { name: "Time range" })).toBeNull();
+  // 클러스터 한 줄: 이름·리더·투표 응답(3표 가운데 2 — 과반 유지)
+  const health = within(panel).getByRole("region", { name: "Orbivisor health" });
+  expect(await within(health).findByText("Leader node-a")).toBeInTheDocument();
+  expect(within(health).getByText("lab")).toBeInTheDocument();
+  expect(within(health).getByText("2/3 voters answering")).toBeInTheDocument();
+  expect(within(health).getByText("Majority held")).toBeInTheDocument();
+  // 노드마다: orbivisord 응답 · 역할 · 버전(다수와 다르면 표시) · HA 펜싱
+  const table = within(health).getByRole("table", { name: "Orbivisor by node" });
+  const row = (name: string) =>
+    [...within(table).getByRole("row", { name: new RegExp(`^${name} `) }).children].map(
+      (c) => c.textContent,
     );
-  expect(facts("CPU")).toEqual([expect.stringMatching(/^Running\d+ shared \/ \d+ vCPU/)]);
-  expect(facts("Memory")).toEqual(["Running60 GiB / 96 GiB"]);
-  expect(within(panel).queryByRole("meter", { name: "CPU Allocated" })).toBeNull();
-  expect(within(panel).queryByRole("meter", { name: "Memory Allocated" })).toBeNull();
-  expect(within(panel).getByRole("meter", { name: "Memory Used" })).toHaveAttribute(
-    "aria-valuetext",
-    "Used 38 %, 36 GiB / 96 GiB",
-  );
-  expect(within(panel).getByRole("region", { name: "CPU use" })).toBeInTheDocument();
-  expect(within(panel).getByRole("region", { name: "Memory use" })).toBeInTheDocument();
-  expect(within(panel).getByRole("radiogroup", { name: "Time range" })).toBeInTheDocument();
-  // 스토리지: 전체 용량·할당은 숫자(넘쳐도 중립 배수), 사용만 막대
-  expect(facts("Storage")).toEqual(["Capacity1.1 TiB", "Allocated450 GiB"]);
-  expect(within(panel).queryByRole("meter", { name: "Storage Allocated" })).toBeNull();
-  expect(within(panel).getByRole("meter", { name: "Storage Used" })).toBeInTheDocument();
-  expect(within(panel).queryByRole("list", { name: "How to read the bars" })).toBeNull();
+  expect(row("node-a")).toEqual(["node-a", "answering", "voter · leader", "0.9.0", "watchdog"]);
+  expect(row("node-b")).toEqual(["node-b", "answering", "voter", "0.8.0 · differs", "off"]);
+  expect(row("wit")).toEqual(["wit", "× not answering", "voter · witness", "0.9.0", "process"]);
+  // 노드 이름은 눌러 그 노드 판으로 간다.
+  expect(within(table).getByRole("button", { name: "node-b" })).toBeInTheDocument();
   expect(await within(panel).findByRole("button", { name: "bond0 on node-a" })).toBeInTheDocument();
   await expectNoAxeViolations(panel);
   // Esc로 닫으면 초점이 단추로 돌아온다.
