@@ -262,6 +262,16 @@
       "title": "Node {{node}} failed, so this task was not done.",
       "cause": "HA restarted the VM on another node; tasks left on the failed node are ended as failed.",
       "fix": "Check that the VM runs on its new node. Run the task again if still needed."
+    },
+    "vm_batch_partial": {
+      "title": "{{failed}} of the {{total}} VMs were not created.",
+      "cause": "The {{created}} VMs that were created are kept. First reason: {{reason}}",
+      "fix": "Fix the reason, then click \"Create the missing again\" in the create-several dialog of VM create."
+    },
+    "vm_batch_expired": {
+      "title": "The plan to create several VMs is gone.",
+      "cause": "The plan stays briefly in the memory of the node that received it. The node restarted or it expired.",
+      "fix": "VMs already created are kept. Create the missing ones again."
     }
   },
   "alertRunbook": {

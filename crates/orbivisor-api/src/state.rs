@@ -135,6 +135,8 @@ pub struct AppState {
     pub vmware_cache: Arc<crate::vmware_sources::VsphereCache>,
     /// 이 노드가 세운 선언형 적용 계획(계획 73 §8.3 — 30분, 적용 Task가 가져간다)
     pub(crate) plans: crate::declarative::Plans,
+    /// 묶음 만들기 계획(계획 124 — Task가 가져감)
+    pub(crate) vm_batches: crate::vm_batches::Batches,
     /// 이 노드의 ACME 설정(계획 73 — 키 디렉터리·DNS 확인 서버·만료 경보가 볼 인증서)
     pub acme: crate::acme::AcmeNodeConfig,
     /// 운영자 대시보드 두 읽기(`/topology/physical`·`/capacity`, 계획 75)의 마지막 결과
@@ -235,6 +237,7 @@ impl AppState {
             vmware: Default::default(),
             vmware_cache: Default::default(),
             plans: Default::default(),
+            vm_batches: Default::default(),
             flow_applies: Default::default(),
             flow_apply_hook: None,
             acme: Default::default(),

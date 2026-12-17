@@ -4807,6 +4807,26 @@ export interface paths {
         patch: operations["patch_network"];
         trace?: never;
     };
+    "/networks/{key}/ip-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 한 IPv4 범위에서 클러스터가 아는 쓰는 주소(빈 주소를 고르는 화면 — 계획 124). 서브넷이 있는 네트워크는 `cidr`가 없으면
+         *     첫 IPv4 서브넷을 본다. 범위가 IPv4 `/16`~`/30`이 아니면 400, 서브넷 없는 네트워크에 `cidr`가 없으면 400.
+         */
+        get: operations["network_ip_map"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/networks/{key}/ips": {
         parameters: {
             query?: never;
@@ -7029,6 +7049,48 @@ export interface paths {
         get: operations["get_version"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vm-batch-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 여러 VM 만들기를 미리 본다(아무것도 쓰지 않고 감사에도 적지 않는다 — `POST /vm-checks`와 같다): 대마다 이름·NIC 주소(IPAM
+         *     예상·LAN 고정 범위)·놓일 노드·문제, 묶음 문제(할당량 합계·주소 모자람·나누기 규칙). 문제가 있어도 200이다. 기능 `vm-batch`를
+         *     모르는 노드가 있으면 409 `cluster_upgrading`, 본문 모양이 틀리면 400, 대상 폴더에 `vm.create`가 없으면 403.
+         */
+        post: operations["check_vm_batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vm-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 여러 VM을 한꺼번에 만든다(202 Task `vm-batch-create`): 미리 보기와 같은 검사에 오류가 있으면 409 `vm_batch_invalid`(`details`가
+         *     미리 보기 답, 아무것도 만들지 않음), 끝나지 않은 묶음 Task가 3개면 409 `too_many_batches`. 통과하면 cloud-init 평문 비밀번호를
+         *     대마다 crypt 해시로 바꾼 계획을 이 노드 메모리에 두고, Task가 만든 사용자로 대마다 볼륨 → VM을 만든다.
+         */
+        post: operations["create_vm_batch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18135,6 +18197,22 @@ export interface components {
             /** @enum {string} */
             mode: "static";
         };
+        IpMap: {
+            /** @description 본 범위(망 주소/접두사) */
+            cidr: string;
+            /** @description 서브넷의 게이트웨이(서브넷이 있는 네트워크) */
+            gateway?: string | null;
+            /** @description 서브넷이 주소를 나눠 주는지(IPAM). 거짓이면 클러스터 밖 장비가 쓰는 주소는 모른다. */
+            managed: boolean;
+            /** @description 범위 안의 쓰는 주소(주소 순) */
+            used: components["schemas"]["IpMapEntry"][];
+        };
+        IpMapEntry: {
+            ip: string;
+            kind: components["schemas"]["IpUse"];
+            /** @description 쓰는 VM(부른 사용자가 읽을 수 있을 때만) */
+            vm?: string | null;
+        };
         /** @description 주소 범위(양 끝 포함) */
         IpRange: {
             /** Format: ip */
@@ -18142,6 +18220,11 @@ export interface components {
             /** Format: ip */
             start: string;
         };
+        /**
+         * @description 쓰는 주소의 종류
+         * @enum {string}
+         */
+        IpUse: "vm" | "reserved";
         /**
          * @description `ipmitool [-I lanplus] -H address -p port -U user -E chassis power off|status`. 비밀번호는 명령 인자가 아니라
          *     `IPMI_PASSWORD` 환경 변수로 넘긴다.
@@ -32135,6 +32218,24 @@ export interface components {
              */
             min?: number | null;
         };
+        /** @description LAN NIC 하나의 고정 IPv4 범위: `start`부터 차례로 다음 빈 주소를 대마다 cloud-init 고정 주소로 준다. */
+        StaticRange: {
+            /**
+             * Format: ip
+             * @description 기본 게이트웨이(서브넷 안, 건너뜀). 없으면 게이트웨이를 주지 않는다.
+             */
+            gateway?: string;
+            /**
+             * Format: int32
+             * @description 접두 길이(8~30)
+             */
+            prefix: number;
+            /**
+             * Format: ip
+             * @example 192.168.0.150
+             */
+            start: string;
+        };
         /** @description 정적 경로 */
         StaticRoute: {
             /** @example 10.20.0.0/16 */
@@ -33239,6 +33340,12 @@ export interface components {
             since?: string;
             /** @description 데이터 평면 티켓의 SHA-256(16진) */
             ticket_sha256: string;
+        } | {
+            /** Format: uuid */
+            batch: string;
+            /** @enum {string} */
+            kind: "vm-batch-create";
+            names: string[];
         };
         /** @description Task의 진행률: 단계(`copying-disks`, `migrating-memory`, 계획 118의 `queued`)와 복사한 바이트 */
         TaskProgress: {
@@ -35078,6 +35185,48 @@ export interface components {
              * @description 켜진 vCPU 수(`sockets × cores`)
              */
             vcpus: number;
+        };
+        /** @description 묶음 미리 보기의 답(`POST /vm-batch-checks`, 409 `vm_batch_invalid`의 `details`). 문제가 있어도 200이다. */
+        VmBatchCheck: {
+            /** @description 묶음 문제에도 대마다의 문제에도 오류가 없다 */
+            ok: boolean;
+            /** @description 묶음 전체의 문제(자리 `names`·`quota`·`static_ips.N`·`spread`) */
+            problems: components["schemas"]["VmCheckProblem"][];
+            rows: components["schemas"]["VmBatchRow"][];
+            /** @description 만들 때 남길 나누기 규칙 이름(남기지 않으면 없음 — 만들 때만 나눔) */
+            spread_rule?: string;
+        };
+        /** @description 묶음 본문(`POST /vm-batches`·`/vm-batch-checks`) */
+        VmBatchRequest: {
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description 만들 VM 이름(1~100, 서로 다름). 이름 틀은 클라이언트가 펼친다. */
+            names: string[];
+            /** @description `POST /vms`의 spec. `disks[].volume`에 `{name}`(그 대의 VM 이름)을 쓸 수 있다. */
+            spec: components["schemas"]["VmSpec"];
+            /** @description 노드에 고르게 나누기(기본 참) */
+            spread?: boolean;
+            /** @description NIC 순번마다 LAN 고정 IPv4 범위(서브넷 없는 bridge·vxlan NIC만). 없으면(null) 그 NIC는 그대로(DHCP 등) */
+            static_ips?: (components["schemas"]["StaticRange"] | null)[];
+            /** @description 대마다 만들 볼륨(`POST /volumes` 본문, 16개까지). 이름에 `{name}`이 있어야 한다(2대 이상). */
+            volumes?: components["schemas"]["CreateVolumeRequest"][];
+        };
+        /** @description 묶음 미리 보기의 한 대 */
+        VmBatchRow: {
+            /** @description NIC마다 주소(IPAM 예상 또는 고정 범위). DHCP NIC는 빈 목록 */
+            ips: string[][];
+            name: string;
+            /** @description 켜진 채 만들 때 놓일 노드(볼 수 있을 때만) */
+            node?: string;
+            /** @description 이 대에 오류가 없다 */
+            ok: boolean;
+            /** @description 자리는 `POST /vm-checks`와 같다(`nics.0`·`disks.1`…). */
+            problems: components["schemas"]["VmCheckProblem"][];
+            /** @description 꺼진 채 만들 때: 켜면 놓일 노드(예상) */
+            start_node?: string;
+            /** @description 이 대가 만들 볼륨 이름 */
+            volumes: string[];
         };
         /** @description 미리 확인의 답. 문제가 있어도 200이다(문제 목록이 답). */
         VmCheck: {
@@ -46914,6 +47063,39 @@ export interface operations {
             };
         };
     };
+    network_ip_map: {
+        parameters: {
+            query?: {
+                /** @description 볼 IPv4 범위(`/16`~`/30`). 서브넷이 있는 네트워크는 없으면 첫 IPv4 서브넷, 서브넷 없는 LAN은 꼭 줘야 한다. */
+                cidr?: string;
+            };
+            header?: never;
+            path: {
+                /** @description id or name */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpMap"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     network_ips: {
         parameters: {
             query?: {
@@ -52066,6 +52248,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionInfo"];
+                };
+            };
+        };
+    };
+    check_vm_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VmBatchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmBatchCheck"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_vm_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VmBatchRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource_TaskSpec_TaskStatus"];
+                };
+            };
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

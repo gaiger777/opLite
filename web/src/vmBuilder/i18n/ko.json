@@ -480,6 +480,33 @@
       "include": "부팅에 넣기",
       "included": "{{name}}을(를) 부팅 맨 뒤에 넣었습니다.",
       "hint": "위에서부터 차례로 부팅합니다. 끌거나 ↑·↓로 옮기세요. CD 드라이브는 늘 부팅 목록에 있습니다."
+    },
+    "batch": {
+      "count": "만들 개수",
+      "open": "{{count}}대 만들기…",
+      "title": "VM {{count}}대 한꺼번에 만들기",
+      "text": "같은 구성으로 이름만 다른 VM을 만듭니다. 대마다 디스크를 따로 만들고 cloud-init 호스트 이름은 VM 이름이 됩니다.",
+      "pattern": "이름 틀({n} 자리에 번호)",
+      "first": "첫 번호",
+      "pad": "번호 자릿수",
+      "badPattern": "이름 틀에 {n}이 꼭 하나 있어야 합니다.",
+      "nic": "NIC {{n}} · {{network}}",
+      "dhcp": "DHCP",
+      "static": "고정 IP 범위",
+      "start": "시작 주소",
+      "prefix": "접두사 길이",
+      "gateway": "게이트웨이",
+      "lanWarn": "클러스터가 아는 주소만 건너뜁니다. 회사망에서 비어 있는 범위인지 확인하세요.",
+      "spread": "노드에 고르게 나누기",
+      "preview": "미리 보기",
+      "ips": "주소",
+      "node": "놓일 노드",
+      "problems": "문제",
+      "rule": "배치 규칙 {{rule}}(soft anti-affinity)을 함께 만듭니다.",
+      "running": "만드는 중: {{stage}}",
+      "failed": "일부를 만들지 못했습니다: {{error}}",
+      "retry": "빠진 {{count}}대 다시 만들기",
+      "create": "{{count}}대 만들기"
     }
   }
 }

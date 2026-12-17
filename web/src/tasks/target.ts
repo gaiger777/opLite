@@ -195,6 +195,10 @@ function fallbackHref(task: Task): string | undefined {
   if (op.kind === "apply") {
     return op.set ? "/apply-sets" : "/history";
   }
+  // 여러 대 만들기(계획 124)의 대상은 묶음 — VM 목록으로
+  if (op.kind === "vm-batch-create") {
+    return "/vms";
+  }
   if (op.kind === "acme-order") {
     return "/settings/certificates";
   }

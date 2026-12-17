@@ -477,7 +477,7 @@ pub(crate) async fn wait_task(cluster: &Cluster, id: Uuid) -> Result<(), ApiErro
 }
 
 /// 진행(`n/m 동작 종류 이름`). 실패는 경고만.
-async fn progress(cluster: &Cluster, task: Uuid, stage: &str, done: u64, total: u64) {
+pub(crate) async fn progress(cluster: &Cluster, task: Uuid, stage: &str, done: u64, total: u64) {
     let progress = TaskProgress {
         stage: stage.into(),
         done_bytes: done,

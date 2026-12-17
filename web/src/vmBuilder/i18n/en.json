@@ -480,6 +480,33 @@
       "include": "Boot from it",
       "included": "{{name}} now boots last.",
       "hint": "Devices boot from the top down. Drag or use ↑ and ↓ to reorder. CD drives always stay in the boot order."
+    },
+    "batch": {
+      "count": "Count",
+      "open": "Create {{count}} VMs…",
+      "title": "Create {{count}} VMs at once",
+      "text": "Creates VMs with the same configuration and different names. Every VM gets its own disks and its VM name as the cloud-init hostname.",
+      "pattern": "Name pattern ({n} is the number)",
+      "first": "First number",
+      "pad": "Number digits",
+      "badPattern": "The name pattern must contain {n} exactly once.",
+      "nic": "NIC {{n}} · {{network}}",
+      "dhcp": "DHCP",
+      "static": "Static IP range",
+      "start": "Start address",
+      "prefix": "Prefix length",
+      "gateway": "Gateway",
+      "lanWarn": "Only addresses the cluster knows are skipped. Make sure the range is free on your LAN.",
+      "spread": "Spread across nodes",
+      "preview": "Preview",
+      "ips": "Addresses",
+      "node": "Node",
+      "problems": "Problems",
+      "rule": "Placement rule {{rule}} (soft anti-affinity) is created with them.",
+      "running": "Creating: {{stage}}",
+      "failed": "Some VMs were not created: {{error}}",
+      "retry": "Create the {{count}} missing again",
+      "create": "Create {{count}} VMs"
     }
   }
 }

@@ -31,6 +31,7 @@ use utoipa::{IntoParams, Modify, ToSchema};
 use uuid::Uuid;
 
 pub(crate) use apply::run as run_apply;
+pub(crate) use apply::{progress as task_progress, wait_task};
 pub use diff::Change;
 pub use export::{ManifestList, ManifestQuery};
 

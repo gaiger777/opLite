@@ -265,6 +265,10 @@ pub(crate) async fn create_task_with_id(
     if op.needs_gpu() {
         crate::cluster::require_feature(cluster, orbivisor_types::node::GPU)?;
     }
+    // 묶음 만들기 Task도 옛 노드가 풀지 못한다(계획 124).
+    if op.needs_vm_batch() {
+        crate::cluster::require_feature(cluster, orbivisor_types::node::VM_BATCH)?;
+    }
     let mut task: Task = Resource::new("", TaskSpec { op, target, node });
     task.id = id;
     task.name = task.id.to_string();
@@ -937,6 +941,8 @@ fn queue(ctx: &Ctx, task: &Task) -> Option<Uuid> {
         TaskOp::NetworkMigrate { .. } => return Some(target),
         // 인증서 하나에 주문 하나(계획 73 §11.2), 적용 묶음 하나에 적용 하나(대상 — 묶음 또는 계획)
         TaskOp::AcmeOrder { .. } | TaskOp::Apply { .. } => return Some(target),
+        // 묶음 하나에 Task 하나(계획 124 — 대상은 묶음 id)
+        TaskOp::VmBatchCreate { .. } => return Some(target),
         // 백업 API 읽기 세션(계획 113)은 VM의 줄 — 백업·스냅샷·마이그레이션과 겹치지 않는다(대상 = VM).
         TaskOp::BackupApiSession {
             mode: orbivisor_types::backup_api::SessionMode::Read,
@@ -1149,7 +1155,9 @@ async fn execute(ctx: &Ctx, task: Task, resume: bool) {
         // ACME 주문(계획 73)은 걸음마다 한도가 있다(인가·주문 기다림 10분, DNS 전파 `timeout_s`, 요청 30초).
         || matches!(task.spec.op, TaskOp::AcmeOrder { .. })
         // 선언형 적용(계획 73)은 단계마다 지금 길의 Task(볼륨 만들기·VM 켜기)를 기다리므로 그 한도를 따른다.
-        || matches!(task.spec.op, TaskOp::Apply { .. });
+        || matches!(task.spec.op, TaskOp::Apply { .. })
+        // 묶음 만들기(계획 124)도 대마다 볼륨 만들기·복사 Task를 기다린다(100대까지).
+        || matches!(task.spec.op, TaskOp::VmBatchCreate { .. });
     // Task가 쓰는 spec은 Task를 만든 사용자와 이 Task를 출처로 이력에 남는다(계획 73 §7.1). `perform`의 future는 크므로
     // 상자에 넣어 범위(`TaskLocalFuture`)가 스택에 싣지 않게 한다(넣지 않으면 VMware 동기화에서 스택이 넘친다).
     let change = task_change(ctx, &task);
@@ -1739,6 +1747,10 @@ async fn perform(ctx: &Ctx, task: &Task, resume: bool) -> Result<Option<String>,
                 *plan,
             ))
             .await;
+        }
+        // 묶음 만들기(계획 124): 받은 노드의 계획대로 대마다 볼륨 → VM
+        TaskOp::VmBatchCreate { batch, .. } => {
+            return Box::pin(crate::vm_batches::run(ctx.config.api.clone(), task, *batch)).await;
         }
         // ACME 주문(계획 73 §11.2): 받은 인증서(일련번호·만료)를 경고로 남긴다.
         TaskOp::AcmeOrder { certificate, node } => {

@@ -283,7 +283,7 @@ pub enum CreateVolumeSource {
 }
 
 /// `POST /volumes`의 본문: 만들기 요청에 출처를 더한 것
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateVolumeRequest {
     pub name: String,
@@ -297,7 +297,7 @@ pub struct CreateVolumeRequest {
 }
 
 /// 확인한 출처: 복사할 볼륨, 그 스냅샷, Task 노드
-struct CheckedSource {
+pub(crate) struct CheckedSource {
     volume: Volume,
     snapshot: Option<Uuid>,
     node: Uuid,
@@ -306,7 +306,7 @@ struct CheckedSource {
 /// 출처 있는 볼륨 만들기의 검사(계획 88 §7.3): 기능, 출처가 있고 볼 수 있고 준비됨(409 `volume_not_ready`·
 /// `snapshot_not_ready`), 같은 풀(400), 크기가 출처 이상(400), 출처 볼륨을 켜진 VM이 쓰는데 풀이 스냅샷을 못 하면 409
 /// `vm_running`, 켜지거나 꺼지는 중이면 409 `vm_busy`. Task 노드는 출처를 읽을 수 있는 노드다.
-fn check_source(
+pub(crate) fn check_source(
     state: &AppState,
     principal: &Principal,
     req: &CreateRequest<VolumeSpec>,

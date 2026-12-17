@@ -149,6 +149,11 @@ codes! {
     APPLY_CONFLICT = "apply_conflict", false, ["step", "action", "kind", "name", "cause", "reason"];
     /// 계획이 사라졌다(시간이 지났거나 노드가 다시 시작함)
     APPLY_PLAN_EXPIRED = "apply_plan_expired", false, [];
+    // 여러 VM 한꺼번에 만들기(계획 124)
+    /// 묶음의 몇 대를 만들지 못했다(만든 대는 남음, `reason`은 첫 실패의 원문)
+    VM_BATCH_PARTIAL = "vm_batch_partial", true, ["created", "failed", "total", "reason"];
+    /// 묶음 계획이 사라졌다(받은 노드가 다시 시작함) — 만든 대는 남음
+    VM_BATCH_EXPIRED = "vm_batch_expired", true, [];
     // VMware
     /// vCenter·ESXi에 닿지 못했다
     VMWARE_UNREACHABLE = "vmware_unreachable", true, [];

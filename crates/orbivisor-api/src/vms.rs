@@ -339,6 +339,8 @@ pub(crate) fn prepare(state: &AppState, vm: &mut Vm, scorer: &Scorer) -> Result<
 pub(crate) struct Planned {
     pub volumes: Vec<Volume>,
     pub rules: Vec<orbivisor_types::placement::PlacementRule>,
+    /// 아직 만들지 않은 다른 VM(계획 124 묶음 미리 보기의 앞 대 — MAC·주소·놓일 노드를 쓴 것으로 본다)
+    pub vms: Vec<Vm>,
     /// 미리 확인이다: 평문 cloud-init 비밀번호를 해시하지 않는다(저장하지 않으니 검증만 하면 된다 — 리뷰 1 4).
     pub preview: bool,
 }
@@ -355,6 +357,7 @@ pub(crate) fn prepare_with(
     let mut inv = Inventory::load(&state.cluster)?;
     inv.volumes.extend(planned.volumes.iter().cloned());
     inv.rules.extend(planned.rules.iter().cloned());
+    inv.vms.extend(planned.vms.iter().cloned());
     let inv = inv;
     let others = inv.vms.iter().filter(|v| v.id != id);
 
