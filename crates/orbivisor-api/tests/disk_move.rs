@@ -251,3 +251,84 @@ async fn shared_volumes_attach_to_several_vms() {
     succeeded(&admin.act("node-a", "start").await);
     succeeded(&admin.act("node-b", "start").await);
 }
+
+/// 보안 검토: 공유 볼륨의 주인은 풀이다. 풀의 `storage.allocate`와 자기 VM의 `vm.disk`만 가진 토큰은 다른 VM이 쓰는 공유
+/// 볼륨을 붙이거나 옮기거나 공유를 끄거나 늘리지 못한다(그 VM들의 디스크 권한이 있어야 한다).
+#[tokio::test]
+async fn a_shared_volume_needs_rights_on_the_vms_using_it() {
+    let (env, _) = setup().await;
+    let admin = env.admin().await;
+    let (status, body) = admin
+        .put("/volumes/quorum/shared", json!({ "shared": true }), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let victim = vm(&admin, "victim", &["quorum"]).await;
+    let mine = vm(&admin, "mine", &[]).await;
+    let (_, nas) = admin.get("/storage-pools/nas").await;
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "tenant", "scope": {
+                "privileges": ["vm.disk", "vm.config", "storage.allocate", "system.read"],
+                "targets": [
+                    { "type": "object", "kind": "vm", "id": mine },
+                    { "type": "object", "kind": "storage-pool", "id": nas["id"] },
+                ],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let tenant = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().to_string()),
+    };
+    let denied = |status: StatusCode, body: &Value| {
+        assert!(
+            status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+            "{status} {body}"
+        );
+    };
+    let (status, body) = tenant
+        .post("/vms/mine/disks", json!({ "volume": "quorum" }))
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .post("/volumes/quorum/move", json!({ "pool": "nas" }))
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .put("/volumes/quorum/shared", json!({ "shared": false }), None)
+        .await;
+    denied(status, &body);
+    let (status, body) = tenant
+        .post("/volumes/quorum/resize", json!({ "size_bytes": 4 * MIB }))
+        .await;
+    denied(status, &body);
+    let spec = env.cluster.get::<VmSpec>(mine).unwrap().unwrap().spec;
+    assert!(spec.disks.is_empty(), "{spec:?}");
+    // 쓰는 VM에도 권한이 있으면 붙인다.
+    let (status, body) = admin
+        .post(
+            "/tokens",
+            json!({ "name": "both", "scope": {
+                "privileges": ["vm.disk", "vm.config", "storage.allocate", "system.read"],
+                "targets": [
+                    { "type": "object", "kind": "vm", "id": mine },
+                    { "type": "object", "kind": "vm", "id": victim },
+                    { "type": "object", "kind": "storage-pool", "id": nas["id"] },
+                ],
+            } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let both = Client {
+        base: admin.base.clone(),
+        http: reqwest::Client::new(),
+        token: Some(body["secret"].as_str().unwrap().to_string()),
+    };
+    let (status, body) = both
+        .post("/vms/mine/disks", json!({ "volume": "quorum" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

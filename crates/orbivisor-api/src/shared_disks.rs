@@ -55,6 +55,7 @@ fn running(vm: &Vm) -> bool {
     responses((status = 200, body = Volume), (status = "4XX", body = crate::error::ErrorBody)))]
 pub async fn set_volume_shared(
     State(state): State<Arc<AppState>>,
+    principal: crate::auth::Principal,
     audit: AuditNote,
     Path(key): Path<String>,
     Json(req): Json<SharedRequest>,
@@ -63,6 +64,8 @@ pub async fn set_volume_shared(
     // VM 스펙(디스크의 공유 표시)을 함께 바꾸므로 VM 쓰기와 함께 잠근다.
     let _lock = state.vm_lock.lock().await;
     let mut volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
+    // 공유 볼륨의 주인은 풀이라 쓰는 VM들의 디스크 권한도 본다(계획 121 보안 검토).
+    state.authz.require_shared_users(&principal, &volume.name)?;
     if volume.spec.shared == req.shared {
         return Ok(Json(volume));
     }

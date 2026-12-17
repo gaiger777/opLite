@@ -391,6 +391,7 @@ pub async fn preview_move(
 ) -> Result<Json<MovePlan>, ApiError> {
     let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
     require_target(&state, &principal, &req.pool)?;
+    state.authz.require_shared_users(&principal, &volume.name)?;
     let (plan, _) = plan_move(&state, &volume, &req.pool)?;
     Ok(Json(plan))
 }
@@ -412,6 +413,7 @@ pub async fn move_volume(
     let _lock = state.vm_lock.lock().await;
     let volume = lookup::<VolumeSpec>(&state.cluster, &key)?;
     require_target(&state, &principal, &req.pool)?;
+    state.authz.require_shared_users(&principal, &volume.name)?;
     let (plan, mut problems) = plan_move(&state, &volume, &req.pool)?;
     if !problems.is_empty() {
         return Err(problems.remove(0));
@@ -493,15 +495,24 @@ pub async fn cancel_task(
             state.authz.require(&principal, Privilege::VmMigrate, &vm)?;
         }
         TaskOp::VolumeMove { .. } => {
-            if let Some(volume) = state.cluster.get::<VolumeSpec>(task.spec.target)? {
-                state.authz.require(
-                    &principal,
-                    Privilege::StorageAllocate,
-                    &crate::authz::pool_target(&state.cluster, &volume.spec.pool)?,
-                )?;
-            }
+            // 옮기기를 만들 때와 같은 권한: 볼륨(주인 — 붙은 VM 또는 풀)의 `storage.allocate`, 공유 볼륨이면 쓰는 VM들의
+            // 디스크 권한. 볼륨이 없으면 취소할 것도 없다.
+            let Some(volume) = state.cluster.get::<VolumeSpec>(task.spec.target)? else {
+                return Err(ApiError::conflict(
+                    "not_cancellable",
+                    "the task's volume no longer exists",
+                ));
+            };
+            state
+                .authz
+                .require_volumes(&principal, [volume.name.as_str()])?;
         }
-        _ => {}
+        _ => {
+            return Err(ApiError::conflict(
+                "not_cancellable",
+                "only disk moves and migrations that are still copying disks can be cancelled",
+            ));
+        }
     }
     if !cancellable(&task) {
         return Err(ApiError::conflict(

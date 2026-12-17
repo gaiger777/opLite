@@ -1259,6 +1259,8 @@ pub async fn resize_volume(
         Privilege::StorageAllocate,
         &crate::authz::pool_target(&state.cluster, &volume.spec.pool)?,
     )?;
+    // 공유 볼륨(계획 121)의 주인은 풀이라 쓰는 VM들의 디스크 권한도 본다.
+    state.authz.require_shared_users(&principal, &volume.name)?;
     if volume.status.phase != VolumePhase::Ready {
         return Err(ApiError::conflict(
             "volume_not_ready",
